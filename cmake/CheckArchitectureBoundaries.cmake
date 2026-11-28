@@ -4913,6 +4913,19 @@ require_ordered_fragments(coop_militia_source
   "BOOLEAN PayForDedicatedCoopMilitiaTraining( TacticalActor *pSoldier, INT32 *piPaid )"
   "if (iCost <= 0 || LaptopSaveInfo.iCurrentBalance < iCost) return FALSE;"
   "PayForTrainingInSector( ubSector, TOWN_MILITIA, DedicatedCoopMilitiaCostMultiplier( pSoldier ) );")
+# A finished co-op training session takes the stock "no" answer without the
+# stock continue prompt (a map-screen YES/NO the server never answers, whose
+# queued dialogue event also blocks every later checkpoint): the trainers
+# stand down as MilitiaTrainingRejected does and the list is cleared.
+require_ordered_fragments(coop_militia_source
+  "A finished co-op militia session must stand its trainers down instead of queuing the stock continue prompt"
+  "void HandleContinueOfTownTraining( void )"
+  "const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();"
+  "if ( dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop )"
+  "ResetAssignmentOfMercsThatWereTrainingMilitiaInThisSector( sectorX, sectorY, TOWN_MILITIA );"
+  "ClearSectorListForCompletedTrainingOfMilitia( );"
+  "return;"
+  "SpecialCharacterDialogueEvent( DIALOGUE_SPECIAL_EVENT_CONTINUE_TRAINING_MILITIA")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignAction.h" coop_assignment_policy_source)
 require_ordered_fragments(coop_assignment_policy_source
   "Assignment requests must be admitted only in the worldless strategic phase"

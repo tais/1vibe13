@@ -1,4 +1,5 @@
 #include "builddefines.h"
+#include "DedicatedServerOptions.h"
 #include "SoldierRepository.h"
 #include "TacticalWorldAdapter.h"
 #include "Disease.h"
@@ -1594,6 +1595,30 @@ void HandleContinueOfTownTraining( void )
 	INT32 iCounter = 0;
 	BOOLEAN fContinueEventPosted = FALSE;
 
+
+	// Dedicated co-op has no map-screen prompt: the players' militia order is
+	// the confirmation and the payment for one session. A finished session
+	// takes the stock "no" answer (its trainers stand down, as
+	// MilitiaTrainingRejected does); ordering training again pays for the next.
+	const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
+	if ( dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop )
+	{
+		while( giListOfMercsInSectorsCompletedMilitiaTraining[ iCounter ] != NOBODY )
+		{
+			pSoldier = GetJa2SoldierRepository().resolve(giListOfMercsInSectorsCompletedMilitiaTraining[ iCounter ]);
+			if( pSoldier && pSoldier->roster().active() && pSoldier->assignment().current() == TRAIN_TOWN )
+			{
+				const INT16 sectorX = pSoldier->deployment().sectorX();
+				const INT16 sectorY = pSoldier->deployment().sectorY();
+				ResetAssignmentOfMercsThatWereTrainingMilitiaInThisSector( sectorX, sectorY, TOWN_MILITIA );
+				printf( "[dedicated] militia training session finished in (%d,%d); its trainers stand down\n", sectorX, sectorY );
+				fflush( stdout );
+			}
+			iCounter++;
+		}
+		ClearSectorListForCompletedTrainingOfMilitia( );
+		return;
+	}
 
 	while( giListOfMercsInSectorsCompletedMilitiaTraining[ iCounter ] != NOBODY )
 	{

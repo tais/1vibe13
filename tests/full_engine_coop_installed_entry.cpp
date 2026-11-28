@@ -63,6 +63,10 @@
 #include "Tactical Placement GUI.h"
 #include "Overhead.h"
 #include "soldier tile.h"
+#include "LaptopSave.h"
+#include "mapscreen.h"
+#include "Strategic Town Loyalty.h"
+#include "DedicatedCoopExitGrid.h"
 #include "TacticalActorEmploymentTypes.h"
 #include "Points.h"
 #include "Soldier macros.h"
@@ -598,6 +602,67 @@ void PollContractTrigger()
 	merc->employment().endTime() = static_cast<INT32>(GetWorldTotalMin()) + 1;
 	std::printf("[co-op entry test] contract ends soon: actor=%u:%u; end=%d; now=%u\n", slot, incarnation,
 		int(merc->employment().endTime()), unsigned(GetWorldTotalMin()));
+	std::fflush(stdout);
+}
+
+// Fixture-only (JA2_COOP_ENTRY_DRASSEN=1, starter-victory mode): once the
+// players are back on the worldless map, Drassen (B13-D13, a militia-training
+// town in the 1.13 data) becomes player-held through the stock liberation call
+// with full loyalty and some volunteers, the largest squad is moved to D13, and
+// its first merc gets the leadership the stock militia gate asks for. Training
+// militia there (and paying for it) is then the players'.
+void PollDrassenSeed()
+{
+	static bool seeded = false;
+	static int lastMilitia = -1;
+	if (seeded && std::getenv("JA2_COOP_ENTRY_DRASSEN"))
+	{
+		// Observation only: Drassen D13's militia, as the stock training adds them.
+		const int militia = int(MilitiaInSectorOfRank(13, 4, GREEN_MILITIA) + MilitiaInSectorOfRank(13, 4, REGULAR_MILITIA) +
+			MilitiaInSectorOfRank(13, 4, ELITE_MILITIA));
+		if (militia != lastMilitia)
+		{
+			std::printf("[co-op entry test] drassen militia: %d; clock=%u\n", militia, GetWorldTotalSeconds());
+			std::fflush(stdout);
+			lastMilitia = militia;
+		}
+		return;
+	}
+	if (seeded || !std::getenv("JA2_COOP_ENTRY_DRASSEN") || !gfProgramIsRunning ||
+		!GetDedicatedCoopRuntime().campaignEntered() || !IsDedicatedCoopStarterMissionMapReady() ||
+		IsJa2TacticalWorldLoaded() || DedicatedCoopArrivalDecisionPending() ||
+		StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled || NumEnemiesInAnySector(9, 1, 0)) return;
+	seeded = true;
+	for (UINT8 row = 2; row <= 4; ++row)
+	{
+		auto& info = SectorInfo[SECTOR(13, row)];
+		info.ubGarrisonID = NO_GARRISON;
+		info.ubNumAdmins = info.ubNumTroops = info.ubNumElites = info.ubNumTanks = info.ubNumJeeps = info.ubNumRobots = 0;
+		StrategicMap[CALCULATE_STRATEGIC_INDEX(13, row)].fEnemyControlled = FALSE;
+		SetThisSectorAsPlayerControlled(13, row, 0, TRUE);
+	}
+	SetTownLoyalty(DRASSEN, 100);
+	if (GetVolunteerPool() < 20) AddVolunteers(20.0f);
+	// A session nearly done, so the first training hour completes it (the
+	// stock completion runs then; patrols get no time to arrive).
+	SectorInfo[SECTOR(13, 4)].ubMilitiaTrainingPercentDone = 95;
+	GROUP* group = nullptr;
+	for (SoldierID slot = gTacticalStatus.Team[OUR_TEAM].bFirstID; slot <= gTacticalStatus.Team[OUR_TEAM].bLastID && !group; ++slot)
+	{
+		auto* merc = GetJa2SoldierRepository().resolve(slot);
+		if (merc && merc->roster().active() && merc->vitals().health() >= OKLIFE && merc->deployment().groupId() &&
+			merc->deployment().sectorX() == 9 && merc->deployment().sectorY() == 1)
+			group = GetGroup(merc->deployment().groupId());
+	}
+	TacticalActor* const leader = group && group->pPlayerList ? ResolvePlayerGroupMember(group->pPlayerList) : nullptr;
+	if (!group || group->usGroupTeam != OUR_TEAM || group->fBetweenSectors || !leader)
+	{ Finish(false, "drassen fixture found no squad on the map"); return; }
+	SetGroupSectorValue(13, 4, 0, group->ubGroupID);
+	if (leader->statistics().leadership() < 70) leader->statistics().leadership() = 70;
+	const TacticalEntityId id = GetJa2TacticalEntityId(*leader);
+	std::printf("[co-op entry test] drassen seeded: group=%u; leader=%u:%u; loyalty=%u; volunteers=%d; balance=%d\n",
+		unsigned(group->ubGroupID), unsigned(id.slot), unsigned(id.incarnation),
+		unsigned(gTownLoyalty[DRASSEN].ubRating), int(GetVolunteerPool()), int(LaptopSaveInfo.iCurrentBalance));
 	std::fflush(stdout);
 }
 
@@ -1840,6 +1905,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollWoundTrigger();
 	PollDrinkTrigger();
 	PollContractTrigger();
+	PollDrassenSeed();
 	PollCombatBurstSeed();
 	PollCombatGrenadeSeed();
 	PollComplexItemsSeed();

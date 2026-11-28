@@ -3778,8 +3778,8 @@ enters A10 peacefully, the players return to the map, the non-leader orders
 A10 -> A9 and the leader runs time; in A9 every merc's `O` militia order is a
 stock refusal (no facility; two also lack leadership) and the shared balance is
 unchanged. The assignment probe shows the same refusal before the letter
-(loyalty zero). Not yet proven: the paid path (fee charged, `TRAIN_TOWN` set),
-which needs a militia town and is left to the campaign's Drassen leg.
+(loyalty zero). The paid path (fee charged, `TRAIN_TOWN` set) is proven in a
+seeded Drassen; see "Phase 3.1b/3.2: paid militia training in Drassen" below.
 
 Driver hardening found along the way (test-only): keys are retried when the
 driver refuses them because the previous pair is still queued (only against a
@@ -4803,3 +4803,37 @@ victory a merc's owner unloads the merc's hand gun through the shipping
 controller: Applied, 6 rounds -> 0 on both clients, and the owner's view shows
 pocket 25 grow from two magazines of that ammo to three. Negative control:
 with the executor discarding, the unload is refused and the probe fails.
+
+## Phase 3.1b/3.2: paid militia training in Drassen
+
+- The paid militia order runs end to end on the stock rules: the fee leaves the
+  shared balance, the merc goes on `TRAIN_TOWN`, the clock runs and the stock
+  hourly training (`TownMilitiaTrainingCompleted`) puts militia in the town.
+- A finished session no longer stops the campaign. In single player the stock
+  `HandleContinueOfTownTraining` queues a "continue training?" event that opens
+  a map-screen YES/NO box with the next price. The server never draws or
+  answers that box, and the queued dialogue event kept the dialogue queue from
+  draining, so every later checkpoint (periodic and on stop) failed with
+  "dialogue queue not drained". In dedicated co-op a finished session now
+  takes the stock "no" answer: the sector's trainers stand down
+  (`ResetAssignmentOfMercsThatWereTrainingMilitiaInThisSector`, what
+  `MilitiaTrainingRejected` does for a continuation) and the list is cleared.
+  The players' order is the confirmation and payment for one session; ordering
+  training again pays for the next. The server logs
+  "militia training session finished in (x,y); its trainers stand down".
+  Single player is unchanged.
+
+Installed evidence (`full_engine_coop_installed_drassen_militia.py`, seeded):
+after the A9 victory and the return to the map, the test host makes Drassen
+player-held (stock liberation), with full loyalty and volunteers, moves the
+squad to D13, gives its first merc enough leadership and seeds the session at
+95% so that the first training hour finishes it (a full session leaves time
+for patrols to retake Omerta, which the probe would have to fight). A player
+orders the militia with Screen `O`: Applied, $750 leaves the shared balance
+(19140 -> 18390) and both clients show `TRAIN_TOWN`. The time leader runs the
+clock; within two game hours D13 holds 10 militia, both clients show the trainer back
+on squad duty, and the server stops with a clean checkpoint. Negative control:
+with the co-op branch disabled the stock continue prompt is queued, the
+trainer stays on `TRAIN_TOWN` and the stop checkpoint fails ("dialogue queue
+not drained"). Not proven: a full-length session from 0% (only the completion
+step is), and promotion of existing militia (the first session only recruits).
