@@ -2120,6 +2120,37 @@ namespace
 		return soldier;
 	}
 
+	// The stock unload (the item box's ammo button) of an exact loaded gun in
+	// one of an exact settled co-op merc's slots: the box's reload-AP check.
+	TacticalActor* ResolveAuthoritativeUnloadGun(const AuthoritativeUnloadGunCommand& command) noexcept
+	{
+		if (!IsStructurallyValidAuthoritativeUnloadGunCommand(command) || is_networked || is_client || is_server ||
+			!IsJa2TacticalWorldLoaded() || !IsJa2TacticalWorldIntegrityValid())
+			return nullptr;
+		const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+		if (!identity || identity.worldGeneration != command.expectedWorldGeneration ||
+			identity.serial != command.expectedTurnSerial)
+			return nullptr;
+		if (IsJa2TacticalTurnBasedCombat() &&
+			(GetJa2TacticalCurrentTeam() != gbPlayerNum || GetJa2PendingTacticalCombatActions() != 0 ||
+			 CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Resolving))
+			return nullptr;
+		TacticalActor* const soldier = ResolveCoopAuthorizedLegacyCommandActor(command.soldier, command.source, command.authority);
+		if (!soldier || OK_CONTROLLABLE_MERC(soldier) == FALSE || soldier->roster().team() != gbPlayerNum ||
+			soldier->inventory().size() != NUM_INV_SLOTS || !IsSupportedInventorySwapSlot(command.slot) ||
+			(CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active &&
+			 !IsJa2TacticalInterruptActorEligible(command.soldier)) ||
+			soldier->fireControl().reloading() || !InventorySwapPoseReady(*soldier))
+			return nullptr;
+		const OBJECTTYPE& gun = soldier->inventory()[command.slot];
+		if (!gun.exists() || gun.usItem >= MAXITEMS || Item[gun.usItem].usItemClass != IC_GUN ||
+			gun.ubNumberOfObjects != 1 || CaptureOrdinaryInventoryObject(gun) != command.objectStateFingerprint ||
+			gun[0]->data.gun.ubGunShotsLeft == 0 ||
+			EnoughPoints(soldier, APBPConstants[AP_RELOAD_GUN], 0, FALSE) == FALSE)
+			return nullptr;
+		return soldier;
+	}
+
 	// The stock shot of an exact idle co-op merc's hand gun at a tile: the aimed
 	// shot's weapon, ammunition, aim and AP gates without a target actor.
 	TacticalActor* ResolveAuthoritativeFireAtTile(const AuthoritativeFireAtTileCommand& command) noexcept
@@ -3485,6 +3516,21 @@ namespace
 				return CommandDisposition::Applied;
 			}
 			else if constexpr (
+				std::is_same<Command, AuthoritativeUnloadGunCommand>::value)
+			{
+				TacticalActor* const soldier = ResolveAuthoritativeUnloadGun(value);
+				if (!soldier) return CommandDisposition::Discard;
+				// The stock box puts the magazine on the cursor, or (cursor busy)
+				// into the merc's inventory, else at its feet; the server has no
+				// cursor, so it takes the busy-cursor placement.
+				OBJECTTYPE magazine;
+				if (!EmptyWeaponMagazine(&soldier->inventory()[value.slot], &magazine, 0))
+					return CommandDisposition::Discard;
+				if (AutoPlaceObject(soldier, &magazine, TRUE) == FALSE)
+					AutoPlaceObjectToWorld(soldier, &magazine);
+				return CommandDisposition::Applied;
+			}
+			else if constexpr (
 				std::is_same<Command, AuthoritativeFireAtTileCommand>::value)
 			{
 				TacticalActor* const soldier = ResolveAuthoritativeFireAtTile(value);
@@ -4575,6 +4621,25 @@ bool PrepareAuthoritativeStealthCommand(TacticalEntityId actor, bool expectedSte
 	return true;
 }
 
+bool PrepareAuthoritativeUnloadGunCommand(TacticalEntityId actor, std::uint8_t slot,
+	AuthoritativeUnloadGunCommand& output) noexcept
+{
+	TacticalActor* const live = ResolveLiveCommandActor(actor);
+	const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+	if (!live || !identity || live->inventory().size() != NUM_INV_SLOTS || !IsSupportedInventorySwapSlot(slot) ||
+		!live->inventory()[slot].exists())
+		return false;
+	AuthoritativeUnloadGunCommand prepared;
+	prepared.soldier = actor;
+	prepared.slot = slot;
+	prepared.objectStateFingerprint = CaptureOrdinaryInventoryObject(live->inventory()[slot]);
+	prepared.expectedWorldGeneration = identity.worldGeneration;
+	prepared.expectedTurnSerial = identity.serial;
+	if (ResolveAuthoritativeUnloadGun(prepared) != live) return false;
+	output = prepared;
+	return true;
+}
+
 bool PrepareAuthoritativeFireAtTileCommand(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
 	std::uint8_t aimTime, AuthoritativeFireAtTileCommand& output) noexcept
 {
@@ -4856,7 +4921,8 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			std::is_same<Command, AuthoritativeTraverseCommand>::value ||
 			std::is_same<Command, AuthoritativeMeleeAttackCommand>::value ||
 			std::is_same<Command, AuthoritativeUseItemCommand>::value ||
-			std::is_same<Command, AuthoritativeFireAtTileCommand>::value)
+			std::is_same<Command, AuthoritativeFireAtTileCommand>::value ||
+			std::is_same<Command, AuthoritativeUnloadGunCommand>::value)
 		{
 			if (!IsValidTacticalCommandAuthorityPolicyForSource(
 					value.authority, value.source))
@@ -5033,6 +5099,11 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			else if constexpr (std::is_same<Command, AuthoritativeStealthCommand>::value)
 			{
 				return IsStructurallyValidAuthoritativeStealthCommand(value)
+					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidActor;
+			}
+			else if constexpr (std::is_same<Command, AuthoritativeUnloadGunCommand>::value)
+			{
+				return IsStructurallyValidAuthoritativeUnloadGunCommand(value) && value.soldier.slot < TOTAL_SOLDIERS
 					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidActor;
 			}
 			else if constexpr (std::is_same<Command, AuthoritativeFireAtTileCommand>::value)

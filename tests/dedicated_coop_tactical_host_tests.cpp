@@ -344,6 +344,15 @@ public:
 		return true;
 	}
 	bool fireAtTilePreparationSucceeds = true;
+	bool prepareUnloadGun(TacticalEntityId actor, std::uint8_t slot, AuthoritativeUnloadGunCommand& command) const noexcept override
+	{
+		if (!unloadPreparationSucceeds) return false;
+		command = AuthoritativeUnloadGunCommand{};
+		command.soldier = actor; command.slot = slot; command.objectStateFingerprint = 19;
+		command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
+		return true;
+	}
+	bool unloadPreparationSucceeds = true;
 	bool prepareWeaponMode(TacticalEntityId actor, std::uint8_t mode,
 		AuthoritativeWeaponModeCommand& command) const noexcept override
 	{
@@ -1174,6 +1183,16 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		FakeLiveState refusedTile; refusedTile.fireAtTilePreparationSucceeds = false;
 		rejects(refusedTile, Intent(1, FireAtTileTacticalIntent{6611, 0, 0}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"no gun, no ammunition, too much aim or too few points never enters the inbox");
+		FakeLiveState unloadLive; FakeCommandService unloadQueue; RecordingReceiptSink unloadSink;
+		DedicatedCoopTacticalHost unloadHost(unloadLive, unloadQueue, unloadSink, CampaignPackageId, 4);
+		CHECK(unloadHost.execute(Intent(1, UnloadGunTacticalIntent{5, 9})) == TacticalIntentExecutionDisposition::Retained,
+			"an unload enters the retained command inbox");
+		const auto* unload = std::get_if<AuthoritativeUnloadGunCommand>(&unloadQueue.submissions[0].command);
+		CHECK(unload && unload->slot == 5 && unload->source == SimulationCommandSource::NetworkPeer,
+			"the prepared unload keeps the slot the owner chose");
+		FakeLiveState refusedUnload; refusedUnload.unloadPreparationSucceeds = false;
+		rejects(refusedUnload, Intent(1, UnloadGunTacticalIntent{5, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
+			"an empty or changed gun, a busy merc or too few points never enters the inbox");
 		FakeLiveState wideUse;
 		rejects(wideUse, Intent(1, UseItemTacticalIntent{300, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"a slot beyond the native inventory never reaches native preparation");

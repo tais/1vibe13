@@ -5231,6 +5231,24 @@ require_ordered_fragments(coop_traverse_screen_source
   "? Controller.submitMeleeAttack(view)"
   "FullEngineCoopClientHandItemIsMelee(attacker->loadout.primaryHand.item));")
 
+# 5.2 unload: the stock item box's ammo button (EmptyWeaponMagazine) on an
+# exact loaded gun of a settled co-op merc, with the box's reload-AP check; the
+# magazine takes the box's busy-cursor placement (inventory, else the feet).
+require_ordered_fragments(coop_traverse_command_source
+  "A co-op unload must empty an exact loaded gun and place the magazine as the stock box does"
+  "TacticalActor* ResolveAuthoritativeUnloadGun(const AuthoritativeUnloadGunCommand& command) noexcept"
+  "gun[0]->data.gun.ubGunShotsLeft == 0 ||"
+  "EnoughPoints(soldier, APBPConstants[AP_RELOAD_GUN], 0, FALSE) == FALSE)"
+  "TacticalActor* const soldier = ResolveAuthoritativeUnloadGun(value);"
+  "if (!EmptyWeaponMagazine(&soldier->inventory()[value.slot], &magazine, 0))"
+  "if (AutoPlaceObject(soldier, &magazine, TRUE) == FALSE)"
+  "AutoPlaceObjectToWorld(soldier, &magazine);")
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopTacticalServer.cpp" coop_unload_server_source)
+require_ordered_fragments(coop_unload_server_source
+  "An unload must be admitted only at the owner's current private inventory revision"
+  "const auto* inventoryUnload = std::get_if<UnloadGunTacticalIntent>(&intent.payload);"
+  "(inventoryUnload && !replication_.hasInventoryRevision(peer->identity, intent.actor,")
+
 # 4.2 (second slice): the hand gun fired at a tile through the stock fire
 # sequence, with the aimed shot's weapon/ammunition/aim/AP gates and the attack
 # tracker; on the client a tile is chosen only where nobody stands.
@@ -13730,7 +13748,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "intent = std::move(decoded)")
 
 foreach(dedicated_live_aimed_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 26> payloads"
+    "const std::array<PayloadCase, 27> payloads"
     "AimedFirearmAttackTacticalIntent{"
     "attackBytes[6] == 6"
     "attackBytes[70] == 7"
@@ -14147,7 +14165,7 @@ string(REGEX MATCHALL
   "${dedicated_live_authority_command_write_slice}")
 list(LENGTH dedicated_live_authority_write_calls
   dedicated_live_authority_write_call_count)
-if(NOT dedicated_live_authority_write_call_count EQUAL 24)
+if(NOT dedicated_live_authority_write_call_count EQUAL 25)
   message(FATAL_ERROR
     "Simulation-command journal must encode every reused-command authority field")
 endif()
@@ -14161,7 +14179,7 @@ string(REGEX MATCHALL "ReadAuthorityPolicy[ \t\r\n]*\\("
   "${dedicated_live_authority_command_read_slice}")
 list(LENGTH dedicated_live_authority_read_calls
   dedicated_live_authority_read_call_count)
-if(NOT dedicated_live_authority_read_call_count EQUAL 24)
+if(NOT dedicated_live_authority_read_call_count EQUAL 25)
   message(FATAL_ERROR
     "Simulation-command journal must decode every reused-command authority field")
 endif()
@@ -15436,7 +15454,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "!IsStructurallyValidTacticalIntent(decoded)"
   "intent = std::move(decoded)")
 foreach(dedicated_live_door_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 26> payloads"
+    "const std::array<PayloadCase, 27> payloads"
     "DoorOpenCloseTacticalIntent{0x04030201, 0x0605, true}, 79"
     "doorBytes.size() == 79"
     "doorBytes[6] == 8"
@@ -45652,7 +45670,7 @@ foreach(inventory_wire_contract IN ITEMS
     "PickupWorldItem = 13" "PickupWorldItemTacticalIntent,"
     "DropInventoryItem = 14," "DropInventoryItemTacticalIntent,"
     "Talk = 15," "TalkTacticalIntent," "Converse = 16," "ConverseTacticalIntent,"
-    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26" "FireAtTileTacticalIntent>")
+    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27" "UnloadGunTacticalIntent>")
   string(FIND "${dedicated_live_intent_header_code}" "${inventory_wire_contract}" inventory_wire_position)
   if(inventory_wire_position EQUAL -1)
     message(FATAL_ERROR "Inventory intent closed vocabulary lost ${inventory_wire_contract}")

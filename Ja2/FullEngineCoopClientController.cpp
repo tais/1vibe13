@@ -1457,6 +1457,18 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::useInventoryIt
 	return {};
 }
 
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::unloadInventoryGun(
+	const FullEngineCoopClientControllerView& view, std::uint16_t slot) noexcept
+{
+	const auto* inventory = view.inventoryFor(selectedActor_);
+	if (!inventory || !actionsEnabled(view)) return {};
+	for (const auto& summary : inventory->slots)
+		if (summary.slot == slot && summary.item != 0 &&
+			summary.support == CoopSession::CoopInventorySlotSupport::OrdinarySwappable)
+			return {selectedActor_, CoopSession::UnloadGunTacticalIntent{slot, inventory->inventoryRevision}, true};
+	return {};
+}
+
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::clickInventorySlot(
 	const FullEngineCoopClientControllerView& view, std::uint16_t slot) noexcept
 {

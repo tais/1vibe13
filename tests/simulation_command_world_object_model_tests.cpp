@@ -738,6 +738,25 @@ int main()
 	for (const auto& invalid : invalidVolleys)
 		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{invalid}),
 			"a shot at a tile needs a tile, a bounded aim, a hand weapon and a co-op peer");
+	AuthoritativeUnloadGunCommand eject;
+	eject.soldier = {4, 0x01020304}; eject.slot = 5; eject.objectStateFingerprint = 0x2233445566778899ull;
+	eject.expectedWorldGeneration = 9; eject.expectedTurnSerial = 11;
+	const std::vector<RecordedSimulationCommand> ejectRecords{
+		{25, 29, CommandJournalStatus::Applied, SimulationCommand{eject}}};
+	std::vector<std::uint8_t> ejectWire, ejectReencoded;
+	std::vector<RecordedSimulationCommand> decodedEject;
+	std::uint64_t ejectDropped = 0;
+	Require(IsStructurallyValidSimulationCommand(SimulationCommand{eject}) &&
+		EncodeSimulationCommandJournal(ejectRecords, 0, ejectWire) &&
+		DecodeSimulationCommandJournal(ejectWire, decodedEject, ejectDropped) ==
+			SimulationCommandJournalDecodeResult::Success && decodedEject.size() == 1 &&
+		std::holds_alternative<AuthoritativeUnloadGunCommand>(decodedEject[0].command) &&
+		std::get<AuthoritativeUnloadGunCommand>(decodedEject[0].command).objectStateFingerprint == eject.objectStateFingerprint &&
+		EncodeSimulationCommandJournal(decodedEject, ejectDropped, ejectReencoded) && ejectReencoded == ejectWire,
+		"a co-op unload journal round trips its gun proof under its append-only tag");
+	auto unprovenEject = eject; unprovenEject.objectStateFingerprint = 0;
+	Require(!IsStructurallyValidSimulationCommand(SimulationCommand{unprovenEject}),
+		"an unload needs an exact gun state");
 	auto localSneak = sneak; localSneak.source = SimulationCommandSource::LocalPlayer;
 	Require(!IsStructurallyValidSimulationCommand(SimulationCommand{localSneak}),
 		"a co-op stealth toggle comes from a co-op peer");

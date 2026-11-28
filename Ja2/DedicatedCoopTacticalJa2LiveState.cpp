@@ -278,6 +278,14 @@ bool DedicatedCoopTacticalJa2LiveState::prepareStealth(
 	return onMainThread() && PrepareAuthoritativeStealthCommand(actor, expectedStealth, command);
 }
 
+bool DedicatedCoopTacticalJa2LiveState::prepareUnloadGun(
+	TacticalEntityId actor,
+	std::uint8_t slot,
+	AuthoritativeUnloadGunCommand& command) const noexcept
+{
+	return onMainThread() && PrepareAuthoritativeUnloadGunCommand(actor, slot, command);
+}
+
 bool DedicatedCoopTacticalJa2LiveState::prepareFireAtTile(
 	TacticalEntityId actor,
 	std::int32_t grid,

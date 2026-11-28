@@ -46,7 +46,8 @@ enum class TacticalIntentKind : std::uint8_t
 	Traverse = 23,
 	MeleeAttack = 24,
 	UseItem = 25,
-	FireAtTile = 26
+	FireAtTile = 26,
+	UnloadGun = 27
 };
 
 enum class TacticalIntentStance : std::uint8_t
@@ -185,6 +186,13 @@ struct AttachItemTacticalIntent
 	std::uint16_t targetSlot = 0;
 	std::uint64_t expectedInventoryRevision = 0;
 };
+// The stock unload of the gun in `slot` (the item box's ammo button): the
+// magazine goes into the merc's inventory, or to its feet without room.
+struct UnloadGunTacticalIntent
+{
+	std::uint16_t slot = 0;
+	std::uint64_t expectedInventoryRevision = 0;
+};
 // The stock shot of the hand gun at a tile (suppression, or where an enemy
 // was heard): aim levels as for an aimed shot.
 struct FireAtTileTacticalIntent
@@ -265,7 +273,8 @@ using TacticalIntentPayload = std::variant<
 	TraverseTacticalIntent,
 	MeleeAttackTacticalIntent,
 	UseItemTacticalIntent,
-	FireAtTileTacticalIntent>;
+	FireAtTileTacticalIntent,
+	UnloadGunTacticalIntent>;
 
 struct TacticalIntent
 {

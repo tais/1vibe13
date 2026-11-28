@@ -4782,3 +4782,24 @@ clock never moves; without the automatic return the players stay in the sector
 with the decision unreachable. The peaceful-sector, exit-grid, NPC dialogue
 (the whole Omerta chain), contracts, secured-stop, assignments, climbing and
 item-use probes all pass with the clock running.
+
+## Phase 5.2 (second slice): unloading a gun (E)
+
+- Tactical intent `UnloadGun` (kind 27, ten bytes: the slot and the owner's
+  displayed private inventory revision) and journal tag 51
+  (`AuthoritativeUnloadGun`, with the gun's state fingerprint): the stock
+  item box's ammo button. The server admits it only at the owner's current
+  inventory revision and checks the merc is the requester's, settled, not
+  reloading, in the player turn, that the slot holds that exact single loaded
+  gun, and the box's reload-AP check (which stock does not deduct). Stock
+  `EmptyWeaponMagazine` empties it; with no cursor on the server the magazine
+  takes the box's busy-cursor placement: stock `AutoPlaceObject` into the
+  merc's inventory (stacking onto a matching magazine), else at its feet.
+- Client: open the inventory, select the gun, press E. Driver verb
+  `UNLOAD slot inc inventory-slot`.
+
+Installed evidence (`full_engine_coop_installed_unload.py`): after the seeded A9
+victory a merc's owner unloads the merc's hand gun through the shipping
+controller: Applied, 6 rounds -> 0 on both clients, and the owner's view shows
+pocket 25 grow from two magazines of that ammo to three. Negative control:
+with the executor discarding, the unload is refused and the probe fails.

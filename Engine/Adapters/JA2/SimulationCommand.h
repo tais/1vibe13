@@ -1443,6 +1443,29 @@ struct AuthoritativeStealthCommand
 	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
 	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
 };
+// The stock unload of an exact loaded gun in one of an exact settled co-op
+// merc's slots (the item box's ammo button, EmptyWeaponMagazine); the
+// magazine is placed as the stock box places it when the cursor is busy.
+struct AuthoritativeUnloadGunCommand
+{
+	TacticalEntityId soldier;
+	std::uint8_t slot = 0;
+	std::uint64_t objectStateFingerprint = 0;
+	std::uint64_t expectedWorldGeneration = 0;
+	std::uint64_t expectedTurnSerial = 0;
+	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
+	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
+};
+static_assert(std::is_trivially_copyable<AuthoritativeUnloadGunCommand>::value,
+	"unload commands must remain pointer-free values");
+constexpr bool IsStructurallyValidAuthoritativeUnloadGunCommand(const AuthoritativeUnloadGunCommand& command) noexcept
+{
+	return command.soldier.valid() && command.objectStateFingerprint != 0 &&
+		command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
+		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
+		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
+}
+
 // The stock shot of an exact idle co-op merc's hand gun at a tile, with an aim
 // level, through the stock HandleItem fire sequence (no actor target proof:
 // stock fires at the location, hitting whoever the shot meets).
@@ -1946,7 +1969,8 @@ using SimulationCommand = std::variant<
 	AuthoritativeTraverseCommand,
 	AuthoritativeMeleeAttackCommand,
 	AuthoritativeUseItemCommand,
-	AuthoritativeFireAtTileCommand>;
+	AuthoritativeFireAtTileCommand,
+	AuthoritativeUnloadGunCommand>;
 
 // EngineRuntime fixes this policy into its CommandStream type. Playback gets a
 // distinct execution origin for every variant while the stream journals the
@@ -2151,6 +2175,10 @@ inline bool IsStructurallyValidSimulationCommand(
 		else if constexpr (std::is_same<Command, AuthoritativeFireAtTileCommand>::value)
 		{
 			return IsStructurallyValidAuthoritativeFireAtTileCommand(value);
+		}
+		else if constexpr (std::is_same<Command, AuthoritativeUnloadGunCommand>::value)
+		{
+			return IsStructurallyValidAuthoritativeUnloadGunCommand(value);
 		}
 		else if constexpr (std::is_same<Command, SwapInventorySlotsCommand>::value)
 		{
