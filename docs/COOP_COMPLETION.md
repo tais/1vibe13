@@ -4837,3 +4837,26 @@ with the co-op branch disabled the stock continue prompt is queued, the
 trainer stays on `TRAIN_TOWN` and the stop checkpoint fails ("dialogue queue
 not drained"). Not proven: a full-length session from 0% (only the completion
 step is), and promotion of existing militia (the first session only recruits).
+
+## Stuck native dialogue is named (risk mitigation: native popups)
+
+- A stock prompt that the server never answers can leave an item in the native
+  dialogue queue with nobody talking. Time may still run, but every later
+  checkpoint is refused ("dialogue queue not drained"), so the campaign is
+  silently no longer saved. The Drassen militia prompt was such a case.
+- The dedicated server now watches for it. When the queue holds an item and
+  nobody is talking for 60 s, it logs once per stall:
+  "[dedicated] native dialogue queued with nobody talking for 60 s (blocks
+  checkpoints): items=…; front special=0x…; character=…; quote=…; ui=…;
+  queue-paused=…; game-paused=…". The special-event flags name the stock
+  event (`DIALOGUE_SPECIAL_EVENT_*` in `Tactical/Dialogue Control.h`), which is
+  where a co-op answer belongs. The watch (`Multiplayer/CoopStallWatch.h`)
+  re-arms only after the queue drains; `coop_stall_watch_tests` covers it.
+- This is a diagnostic, not a fix: the run keeps going.
+
+Installed evidence: with the Drassen session end disabled (the stock continue
+prompt), the server logs "items=1; front special=0x00002000 data=239;
+character=0; quote=0; ui=0; queue-paused=1; game-paused=1", i.e. the
+continue-militia-training event for the trainer's profile, with the dialogue
+queue paused. With the fix, the Drassen probe and the whole Omerta NPC dialogue
+chain (`full_engine_coop_installed_npc_dialogue.py`) pass with no such line.

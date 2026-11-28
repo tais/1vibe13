@@ -15,6 +15,7 @@
 #include "TacticalInterruptHost.h"
 #include "Quests.h"
 #include "CoopOfflineInterruptGuard.h"
+#include "CoopStallWatch.h"
 #include "CoopSecuredSectorStop.h"
 #include "TacticalBattleCheckpointPolicy.h"
 #include "DedicatedCoopMeanwhile.h"
@@ -110,6 +111,7 @@ constexpr auto OfflineInterruptGrace = std::chrono::seconds(30);
 // After this long offline, a player's mercs are lent to the players who are
 // here (a client relaunch or a short drop stays within it).
 constexpr auto OfflineLendGrace = std::chrono::seconds(45);
+constexpr auto DialogueStallLimit = std::chrono::seconds(60);
 
 // The stock tactical clock: compression is forced to 1x on the game screen; a
 // pause lock (a native modal sequence) is never overridden.
@@ -2821,6 +2823,9 @@ struct DedicatedCoopRuntime::Impl
 	CoopSession::CoopActorOwnershipLedger actorOwnership;
 	std::size_t reportedJoinShares = 0;
 	CoopSession::CoopOfflineParticipantFilter offlineParticipants;
+	// Names native dialogue left queued with nobody talking (a stock prompt the
+	// server never answers), which would otherwise block every later checkpoint.
+	CoopSession::CoopStallWatch dialogueStall;
 	std::size_t reportedLeftOut = 0;
 	std::size_t minimumControllableActors = 0;
 	bool prepared = false;
@@ -3283,6 +3288,21 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	}
 
 	if (!impl_->campaignEntered) return;
+	{
+		DialogueQueueSummary dialogue{};
+		const bool stuck = SummarizeDialogueQueue(&dialogue) != FALSE && DialogueActive() == FALSE;
+		if (impl_->dialogueStall.observe(stuck, Clock::now(), DialogueStallLimit))
+		{
+			std::printf("[dedicated] native dialogue queued with nobody talking for 60 s (blocks checkpoints): "
+				"items=%u; front special=0x%08x data=%u; character=%u; quote=%u; ui=%d; queue-paused=%u; "
+				"game-paused=%u\n", static_cast<unsigned>(dialogue.items),
+				static_cast<unsigned>(dialogue.specialFlags), static_cast<unsigned>(dialogue.specialData),
+				static_cast<unsigned>(dialogue.character), static_cast<unsigned>(dialogue.quote),
+				static_cast<int>(dialogue.ui), static_cast<unsigned>(dialogue.queuePaused != FALSE),
+				static_cast<unsigned>(GamePaused() != FALSE));
+			std::fflush(stdout);
+		}
+	}
 	if (const char* failure = impl_->meanwhile.failure())
 	{
 		impl_->fail(DedicatedCoopRuntimeError::InvalidState, "campaign.meanwhile", failure);

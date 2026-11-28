@@ -320,6 +320,15 @@ target_compile_features(coop_actor_assignment_policy_tests PRIVATE cxx_std_17)
 add_test(NAME coop_actor_assignment_policy
   COMMAND coop_actor_assignment_policy_tests)
 
+# A stall watch names native work (a queued dialogue item) that should clear
+# on its own but holds past a limit, once per stall.
+add_executable(coop_stall_watch_tests coop_stall_watch_tests.cpp)
+target_include_directories(coop_stall_watch_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(coop_stall_watch_tests PRIVATE cxx_std_17)
+add_test(NAME coop_stall_watch
+  COMMAND coop_stall_watch_tests)
+
 # A fresh persistent co-op campaign preflights one complete, affordable A.I.M.
 # roster before any legacy hire mutation. Selection is allocation-free,
 # content-order independent, and either covers all four authority seats or

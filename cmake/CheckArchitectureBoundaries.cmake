@@ -6052,6 +6052,27 @@ require_ordered_fragments(dedicated_live_runtime_fresh_assignment_slice
   "drain.peersAwaitingReplication == 0"
   "drain.inFlightDeltas == 0")
 
+# Native dialogue left queued with nobody talking (a stock prompt the server
+# never answers) blocks every later checkpoint; the server names it once per
+# stall, after a minute, with the front item's special event and character.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_dialogue_stall_runtime_source)
+require_ordered_fragments(coop_dialogue_stall_runtime_source
+  "The dedicated server must name native dialogue that stays queued with nobody talking"
+  "#include \"CoopStallWatch.h\""
+  "constexpr auto DialogueStallLimit = std::chrono::seconds(60);"
+  "CoopSession::CoopStallWatch dialogueStall;"
+  "if (!impl_->campaignEntered) return;"
+  "const bool stuck = SummarizeDialogueQueue(&dialogue) != FALSE && DialogueActive() == FALSE;"
+  "if (impl_->dialogueStall.observe(stuck, Clock::now(), DialogueStallLimit))"
+  "[dedicated] native dialogue queued with nobody talking for 60 s (blocks checkpoints): ")
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopStallWatch.h" coop_stall_watch_source)
+require_ordered_fragments(coop_stall_watch_source
+  "The stall watch must report a held condition once, after the limit, and re-arm only when it clears"
+  "if (!held)"
+  "reported_ = false;"
+  "if (reported_ || now - since_ < limit) return false;"
+  "reported_ = true;")
+
 set(dedicated_live_runtime_stage_world_marker
   "bool stageCurrentWorld(const TacticalWorldSnapshot& snapshot, bool& assignmentsDeferred) noexcept")
 extract_brace_bounded_slice(dedicated_live_runtime_code

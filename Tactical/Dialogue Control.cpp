@@ -369,6 +369,23 @@ void EmptyDialogueQueue( )
 }
 
 
+BOOLEAN SummarizeDialogueQueue( DialogueQueueSummary* summary )
+{
+	if ( summary == NULL || ghDialogueQ.empty() )
+	{
+		return( FALSE );
+	}
+	const DIALOGUE_Q_STRUCT& front = ghDialogueQ.front();
+	summary->items = static_cast<UINT32>( ghDialogueQ.size() );
+	summary->specialFlags = LegacyFlagsForDialogueEffect( front.specialEvent );
+	summary->specialData = front.uiSpecialEventData;
+	summary->quote = front.usQuoteNum;
+	summary->character = front.ubCharacterNum;
+	summary->ui = front.bUIHandlerID;
+	summary->queuePaused = gfDialogueQueuePaused;
+	return( TRUE );
+}
+
 BOOLEAN DialogueQueueIsEmpty( )
 {
 	return( ghDialogueQ.empty() );
