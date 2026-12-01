@@ -6071,6 +6071,47 @@ require_ordered_fragments(coop_dialogue_stall_runtime_source
   "const bool stuck = SummarizeDialogueQueue(&dialogue) != FALSE && DialogueActive() == FALSE;"
   "if (impl_->dialogueStall.observe(stuck, Clock::now(), DialogueStallLimit))"
   "[dedicated] native dialogue queued with nobody talking for 60 s (blocks checkpoints): ")
+# 10.3: the client's tactical view shows whose turn it is (from the
+# replicated turn and the player's own interrupt eligibility) and an end-turn
+# button that resolves, before roster or terrain, to the same EndTurn T sends.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_turn_banner_source)
+require_ordered_fragments(coop_turn_banner_source
+  "The turn banner must be drawn, and name an interrupt, then another team, then a resolving phase, then the players' turn"
+  "!PrepareTurnBanner(model, layout, preparedBanner))"
+  "RenderTurnBanner(preparedBanner,"
+  "FullEngineCoopClientPassiveTurnBanner BuildFullEngineCoopClientPassiveTurnBanner("
+  "if (!turn.turnBased) return banner;"
+  "if (turn.interruptPhase == TacticalInterruptPhase::Active)"
+  "banner.endTurnAvailable = mine && !turn.commandsBlocked;"
+  "if (turn.activeTeam != PlayerTeam)"
+  "banner.state = State::OtherTeamTurn;"
+  "if (turn.interruptPhase == TacticalInterruptPhase::Resolving)"
+  "banner.state = State::PlayerTurn;"
+  "banner.endTurnAvailable = !turn.commandsBlocked;"
+  "candidate.turn = BuildFullEngineCoopClientPassiveTurnBanner(")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.h" coop_turn_banner_header)
+require_ordered_fragments(coop_turn_banner_header
+  "The turn banner geometry must stay fixed and header-only, shared by drawing and clicks"
+  "inline constexpr std::int32_t FullEngineCoopClientPassiveTurnBannerWidth = 340;"
+  "inline constexpr std::int32_t FullEngineCoopClientPassiveTurnBannerHeight = 16;"
+  "inline constexpr std::int32_t FullEngineCoopClientPassiveTurnBannerButtonWidth = 96;"
+  "inline bool BuildFullEngineCoopClientPassiveTurnBannerGeometry("
+  "candidate.endTurn = {candidate.banner.right - FullEngineCoopClientPassiveTurnBannerButtonWidth,")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationClickResolver.cpp" coop_turn_banner_resolver)
+require_ordered_fragments(coop_turn_banner_resolver
+  "The offered end-turn button must take a click before the roster, radar and terrain"
+  "if (model.turn.endTurnAvailable &&"
+  "BuildFullEngineCoopClientPassiveTurnBannerGeometry(layout, banner)"
+  "candidate.kind = FullEngineCoopClientPresentationClickKind::EndTurn;"
+  "if (HitTestFullEngineCoopClientPassiveRoster(")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_turn_banner_screen)
+require_ordered_fragments(coop_turn_banner_screen
+  "The end-turn button must submit the same EndTurn as the T key"
+  "if (click.kind == FullEngineCoopClientPresentationClickKind::EndTurn)"
+  "(void)Submit(Controller.endTurn(view), view);"
+  "case 't':"
+  "(void)Submit(Controller.endTurn(view), view);")
+
 # 10.2: a native message box on the dedicated server gets the answer of an
 # explicit table of stock callbacks (set as the box's handled value, as the
 # stock buttons do; ExitMsgBox then runs the callback), or fails the run by

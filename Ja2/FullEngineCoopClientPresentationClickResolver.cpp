@@ -79,6 +79,18 @@ bool ResolveFullEngineCoopClientPresentationClick(
 		return false;
 
 	FullEngineCoopClientPresentationClick candidate;
+	// The turn banner sits over the top of the viewport: its end-turn button
+	// takes the click first, and only while the banner offers it.
+	FullEngineCoopClientPassiveTurnBannerGeometry banner;
+	if (model.turn.endTurnAvailable &&
+		BuildFullEngineCoopClientPassiveTurnBannerGeometry(layout, banner) &&
+		screenX >= banner.endTurn.left && screenX < banner.endTurn.right &&
+		screenY >= banner.endTurn.top && screenY < banner.endTurn.bottom)
+	{
+		candidate.kind = FullEngineCoopClientPresentationClickKind::EndTurn;
+		output = candidate;
+		return true;
+	}
 	TacticalEntityId actor;
 	if (HitTestFullEngineCoopClientPassiveRoster(
 			model, layout.panel, screenX, screenY, actor))

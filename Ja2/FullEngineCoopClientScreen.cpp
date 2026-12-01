@@ -602,6 +602,11 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					static_cast<std::int32_t>(_EvMouseX(&event)),
 					static_cast<std::int32_t>(_EvMouseY(&event)), click))
 				continue;
+			if (click.kind == FullEngineCoopClientPresentationClickKind::EndTurn)
+			{
+				(void)Submit(Controller.endTurn(view), view);
+				continue;
+			}
 			if (click.kind ==
 				FullEngineCoopClientPresentationClickKind::RadarGrid)
 			{

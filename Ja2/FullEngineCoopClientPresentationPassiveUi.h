@@ -114,6 +114,45 @@ struct FullEngineCoopClientPassiveRosterEntry
 	}
 };
 
+// The turn banner across the top of the tactical view (stock shows a turn bar
+// there). None in real time; otherwise whose turn it is, from the replicated
+// turn snapshot and this player's own mercs.
+enum class FullEngineCoopClientPassiveTurnState : std::uint8_t
+{
+	None,           // real time, or not in combat: no banner
+	PlayerTurn,     // the players' team acts; the turn can be ended (T)
+	OtherTeamTurn,  // enemies, creatures, militia or civilians act
+	InterruptMine,  // an interrupt one of this player's mercs may use or pass (T)
+	InterruptOther, // an interrupt another player's merc acts in
+	Resolving       // the server is resolving an action or an interrupt
+};
+
+struct FullEngineCoopClientPassiveTurnBanner
+{
+	FullEngineCoopClientPassiveTurnState state =
+		FullEngineCoopClientPassiveTurnState::None;
+	std::uint8_t activeTeam = 0;
+	// The end-turn button: ends the players' turn, or passes this player's
+	// interrupt, exactly as T does.
+	bool endTurnAvailable = false;
+
+	bool operator==(const FullEngineCoopClientPassiveTurnBanner& other) const noexcept
+	{
+		return state == other.state && activeTeam == other.activeTeam &&
+			endTurnAvailable == other.endTurnAvailable;
+	}
+	bool operator!=(const FullEngineCoopClientPassiveTurnBanner& other) const noexcept
+	{
+		return !(*this == other);
+	}
+};
+
+// Pure: whose turn the banner shows, given the replicated turn and the
+// player's own roster (their interrupt eligibility).
+FullEngineCoopClientPassiveTurnBanner BuildFullEngineCoopClientPassiveTurnBanner(
+	const TacticalTurnSnapshot& turn,
+	const std::vector<FullEngineCoopClientPassiveRosterEntry>& roster) noexcept;
+
 struct FullEngineCoopClientPassiveUiModel
 {
 	std::uint64_t worldGeneration = 0;
@@ -129,6 +168,7 @@ struct FullEngineCoopClientPassiveUiModel
 	std::size_t rosterFirstVisible = 0;
 	FullEngineCoopClientPresentationCommandFeedbackTextPlan commandFeedback;
 	FullEngineCoopClientPresentationControlFeedbackTextPlan controlFeedback;
+	FullEngineCoopClientPassiveTurnBanner turn;
 };
 
 enum class FullEngineCoopClientPassiveUiModelResult : std::uint8_t
@@ -173,6 +213,41 @@ struct FullEngineCoopClientPassiveUiLayout
 
 	bool valid() const noexcept;
 };
+
+// Fixed geometry, independent of font metrics, so drawing, click resolution
+// and diagnostics agree: a banner centred at the top of the screen, its end
+// turn button the banner's right part.
+inline constexpr std::int32_t FullEngineCoopClientPassiveTurnBannerWidth = 340;
+inline constexpr std::int32_t FullEngineCoopClientPassiveTurnBannerHeight = 16;
+inline constexpr std::int32_t FullEngineCoopClientPassiveTurnBannerButtonWidth = 96;
+
+struct FullEngineCoopClientPassiveTurnBannerGeometry
+{
+	FullEngineCoopClientPassiveUiRect banner;
+	FullEngineCoopClientPassiveUiRect endTurn;
+};
+
+// Header-only so the click resolver needs no renderer code. Fails (output
+// unchanged) unless the screen is wide enough and the TEAM chrome lies below
+// the banner.
+inline bool BuildFullEngineCoopClientPassiveTurnBannerGeometry(
+	const FullEngineCoopClientPassiveUiLayout& layout,
+	FullEngineCoopClientPassiveTurnBannerGeometry& output) noexcept
+{
+	if (layout.screenWidth < FullEngineCoopClientPassiveTurnBannerWidth + 4 ||
+		layout.screenHeight <= 0 || !layout.panel.valid() ||
+		layout.panel.top < FullEngineCoopClientPassiveTurnBannerHeight + 4)
+		return false;
+	FullEngineCoopClientPassiveTurnBannerGeometry candidate;
+	candidate.banner.left = (layout.screenWidth - FullEngineCoopClientPassiveTurnBannerWidth) / 2;
+	candidate.banner.top = 2;
+	candidate.banner.right = candidate.banner.left + FullEngineCoopClientPassiveTurnBannerWidth;
+	candidate.banner.bottom = candidate.banner.top + FullEngineCoopClientPassiveTurnBannerHeight;
+	candidate.endTurn = {candidate.banner.right - FullEngineCoopClientPassiveTurnBannerButtonWidth,
+		candidate.banner.top, candidate.banner.right, candidate.banner.bottom};
+	output = candidate;
+	return true;
+}
 
 struct FullEngineCoopClientPassiveUiProjection
 {

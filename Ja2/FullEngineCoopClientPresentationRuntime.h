@@ -169,6 +169,14 @@ bool ResolveFullEngineCoopClientPresentationInventoryClick(
 // A false result revokes GAME_SCREEN for the current presentation attempt.
 bool RenderFullEngineCoopClientPassiveInterface() noexcept;
 
+// The turn banner the last synchronized model shows and its fixed geometry,
+// for read-only diagnostics.
+struct FullEngineCoopClientPassiveTurnBanner;
+struct FullEngineCoopClientPassiveTurnBannerGeometry;
+bool CaptureFullEngineCoopClientPresentationTurnBanner(
+	FullEngineCoopClientPassiveTurnBanner& banner,
+	FullEngineCoopClientPassiveTurnBannerGeometry& geometry) noexcept;
+
 struct FullEngineCoopClientPresentationLootModel;
 // Runs before the incremental world renderer. Requests a full repaint only
 // while a loot overlay is visible or one previous overlay needs clearing.

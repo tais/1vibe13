@@ -4957,3 +4957,38 @@ answered OK; the fixture sees it open and close. Both clients show the
 battle notice, and the clock runs again after the acknowledgement. Negative
 control: without the table entry for map notices, the box logs "requires
 handling" and the run fails with `campaign.native-prompt`.
+
+## Phase 10.3: the turn banner and an end-turn button (client)
+
+- The client's real tactical view now shows whose turn it is, as stock does
+  with its turn bar. The banner is centred at the top of the screen:
+  - "Your team's turn" (green) with an "End turn (T)" button;
+  - "Enemy turn" (red) / "Militia turn" (blue) / creature and civilian turns;
+  - "Interrupt: your merc may act" with a "Pass (T)" button when one of the
+    player's own mercs may use the interrupt, or "Interrupt: another
+    player's merc acts" when only a teammate's merc may;
+  - "Resolving..." while an interrupt resolves in the players' turn;
+  - nothing in real time.
+- The state comes from the replicated turn (`turnBased`, `activeTeam`,
+  `interruptPhase`, `commandsBlocked`) and the player's own roster
+  (`interruptActionEligible`). It is a pure function
+  (`BuildFullEngineCoopClientPassiveTurnBanner`) with unit tests. Another
+  team's turn is named even while the server resolves its moves. While a
+  player action resolves it stays "Your team's turn" with the button hidden,
+  so the banner does not flicker.
+- The banner geometry is fixed (340×16, button 96 wide), header-only and
+  shared by drawing, click resolution and diagnostics. A click on the offered
+  button resolves before the roster, radar and terrain to a new click kind,
+  `EndTurn`. The Screen submits the same `Controller.endTurn` as the T key:
+  ending the players' turn, or passing this player's interrupt.
+- Driver verbs (test-only): `TURN_UI` (banner state, team, button rect) and
+  `END_TURN_CLICK` (one physical left click queued at the button's centre).
+
+Installed evidence (`full_engine_coop_installed_turn_banner.py`): in the
+untouched starter battle both banners show "Your team's turn" with the button
+at the same place. Client A clicks it; the click becomes client A's applied
+command 1 with no merc moved, and the turn serial goes 1 → 2 on both clients,
+whose banners show "Enemy turn". Negative control: with the button's hit test
+off, the same click falls through to the terrain, a merc walks one tile, and
+the probe fails ("a merc moved: the click was not an end turn"). Not verified:
+painted pixels (the probe reads the drawn model's state).

@@ -255,8 +255,47 @@ void TestRadarPrecedenceAndExactGrid()
 }
 }
 
+void TestEndTurnButtonTakesTheClickOnlyWhileOffered()
+{
+	// A realistic layout: TEAM chrome and radar along the bottom.
+	const FullEngineCoopClientPassiveUiLayout layout{800, 480, {0, 360, 640, 480}, {640, 360, 800, 480}};
+	const FullEngineCoopClientPresentationRadarTransform radar{640, 360, 800, 480, 0.1, 0.1, 800, -1000};
+	FullEngineCoopClientPassiveTurnBannerGeometry geometry;
+	CHECK(BuildFullEngineCoopClientPassiveTurnBannerGeometry(layout, geometry) &&
+		geometry.banner.left == (800 - FullEngineCoopClientPassiveTurnBannerWidth) / 2 &&
+		geometry.banner.right - geometry.banner.left == FullEngineCoopClientPassiveTurnBannerWidth &&
+		geometry.endTurn.right == geometry.banner.right &&
+		geometry.endTurn.right - geometry.endTurn.left == FullEngineCoopClientPassiveTurnBannerButtonWidth &&
+		geometry.endTurn.top == geometry.banner.top && geometry.endTurn.bottom == geometry.banner.bottom,
+		"the banner is centred at the top and its button is its right part");
+	FullEngineCoopClientPassiveTurnBannerGeometry unchanged = geometry;
+	CHECK(!BuildFullEngineCoopClientPassiveTurnBannerGeometry(Layout(), unchanged) &&
+		unchanged.banner.left == geometry.banner.left,
+		"a layout with chrome at the top has no banner and leaves the output alone");
+	auto model = Model();
+	model.turn.state = FullEngineCoopClientPassiveTurnState::PlayerTurn;
+	model.turn.endTurnAvailable = true;
+	const std::int32_t x = (geometry.endTurn.left + geometry.endTurn.right) / 2;
+	const std::int32_t y = (geometry.endTurn.top + geometry.endTurn.bottom) / 2;
+	auto click = RetainedClick();
+	CHECK(ResolveFullEngineCoopClientPresentationClick(model, layout, radar, Viewport(), x, y, click) &&
+		click.kind == ClickKind::EndTurn && !click.actor.valid() && click.grid == -1,
+		"the offered end-turn button takes a click over the viewport");
+	model.turn.endTurnAvailable = false;
+	click = RetainedClick();
+	CHECK(ResolveFullEngineCoopClientPresentationClick(model, layout, radar, Viewport(), x, y, click) &&
+		click.kind == ClickKind::WorldGrid,
+		"without the button the same point is ordinary terrain");
+	model.turn.endTurnAvailable = true;
+	click = RetainedClick();
+	CHECK(ResolveFullEngineCoopClientPresentationClick(model, layout, radar, Viewport(),
+			geometry.endTurn.left - 1, y, click) && click.kind == ClickKind::WorldGrid,
+		"the banner's label part is not the button");
+}
+
 int main()
 {
+	TestEndTurnButtonTakesTheClickOnlyWhileOffered();
 	TestRosterWinsOverSimultaneouslyValidTerrain();
 	TestRosterPageRetainsExactAuthorityIdentity();
 	TestTerrainClickReturnsAuthorityGrid();

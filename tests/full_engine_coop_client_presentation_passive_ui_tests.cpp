@@ -116,6 +116,45 @@ FullEngineCoopClientPassiveUiProjection Projection(
 		100, 100, 100, 50};
 }
 
+void TestTurnBannerFollowsTheReplicatedTurn()
+{
+	using State = FullEngineCoopClientPassiveTurnState;
+	std::vector<FullEngineCoopClientPassiveRosterEntry> roster(2);
+	TacticalTurnSnapshot turn;
+	auto banner = BuildFullEngineCoopClientPassiveTurnBanner(turn, roster);
+	CHECK(banner.state == State::None && !banner.endTurnAvailable, "real time shows no banner");
+	turn.turnBased = true;
+	turn.inCombat = true;
+	banner = BuildFullEngineCoopClientPassiveTurnBanner(turn, roster);
+	CHECK(banner.state == State::PlayerTurn && banner.endTurnAvailable && banner.activeTeam == 0,
+		"the players' turn offers the end-turn button");
+	turn.commandsBlocked = true;
+	banner = BuildFullEngineCoopClientPassiveTurnBanner(turn, roster);
+	CHECK(banner.state == State::PlayerTurn && !banner.endTurnAvailable,
+		"while an action resolves it stays the players' turn without the button");
+	turn.commandsBlocked = false;
+	turn.activeTeam = 1;
+	banner = BuildFullEngineCoopClientPassiveTurnBanner(turn, roster);
+	CHECK(banner.state == State::OtherTeamTurn && banner.activeTeam == 1 && !banner.endTurnAvailable,
+		"the enemy's turn names its team and offers nothing");
+	turn.interruptPhase = TacticalInterruptPhase::Resolving;
+	banner = BuildFullEngineCoopClientPassiveTurnBanner(turn, roster);
+	CHECK(banner.state == State::OtherTeamTurn && banner.activeTeam == 1,
+		"the enemy's turn is named even while the server resolves its moves");
+	turn.activeTeam = 0;
+	banner = BuildFullEngineCoopClientPassiveTurnBanner(turn, roster);
+	CHECK(banner.state == State::Resolving && !banner.endTurnAvailable,
+		"an interrupt resolving in the players' turn waits");
+	turn.interruptPhase = TacticalInterruptPhase::Active;
+	banner = BuildFullEngineCoopClientPassiveTurnBanner(turn, roster);
+	CHECK(banner.state == State::InterruptOther && !banner.endTurnAvailable,
+		"another player's interrupt offers nothing here");
+	roster[1].interruptActionEligible = true;
+	banner = BuildFullEngineCoopClientPassiveTurnBanner(turn, roster);
+	CHECK(banner.state == State::InterruptMine && banner.endTurnAvailable,
+		"an interrupt for one of the player's own mercs offers the pass button");
+}
+
 void TestExactAssetsAndBounds()
 {
 	CHECK(std::strcmp(FullEngineCoopClientPassiveTeamPanelAsset(
@@ -1532,6 +1571,7 @@ void TestRosterGeometryAndPaddedRasterBounds()
 
 int main()
 {
+	TestTurnBannerFollowsTheReplicatedTurn();
 	TestExactAssetsAndBounds();
 	TestOwnedModelMembershipAndRefresh();
 	TestOwnedRosterStatusValidationAndWindowing();

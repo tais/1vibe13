@@ -4,6 +4,7 @@
 #include <Ja2/FullEngineCoopClientPresentationInteraction.h>
 #include <Ja2/FullEngineCoopClientPresentationInventory.h>
 #include <Ja2/FullEngineCoopClientPresentationLoot.h>
+#include <Ja2/FullEngineCoopClientPresentationPassiveUi.h>
 #include <Ja2/FullEngineCoopClientPresentationRuntime.h>
 #include <Ja2/FullEngineCoopClientRuntime.h>
 #include <Ja2/FullEngineCoopClientScreen.h>
@@ -1551,6 +1552,53 @@ void ReplyTurn(std::uint64_t request, TacticalEntityId actor,
 	FlushReply();
 }
 
+bool QueueInventoryUiPair(bool mouseClick, UINT32 value, std::uint64_t& accepted) noexcept;
+
+// TURN_UI: the turn banner the client's tactical view shows and its button.
+void ReplyTurnUi(std::uint64_t request) noexcept
+{
+	FullEngineCoopClientPassiveTurnBanner banner;
+	FullEngineCoopClientPassiveTurnBannerGeometry geometry;
+	const bool ready = GetCurrentScreen() == GAME_SCREEN &&
+		CaptureFullEngineCoopClientPresentationTurnBanner(banner, geometry);
+	if (!ready)
+	{
+		std::printf("%s{\"request\":%llu,\"kind\":\"turn_ui\",\"ready\":false}",
+			ReplyPrefix, static_cast<unsigned long long>(request));
+		FlushReply();
+		return;
+	}
+	std::printf("%s{\"request\":%llu,\"kind\":\"turn_ui\",\"ready\":true,\"state\":%u,"
+		"\"active_team\":%u,\"end_turn\":%s,\"banner\":[%d,%d,%d,%d],\"button\":[%d,%d,%d,%d]}",
+		ReplyPrefix, static_cast<unsigned long long>(request), static_cast<unsigned>(banner.state),
+		static_cast<unsigned>(banner.activeTeam), banner.endTurnAvailable ? "true" : "false",
+		geometry.banner.left, geometry.banner.top, geometry.banner.right, geometry.banner.bottom,
+		geometry.endTurn.left, geometry.endTurn.top, geometry.endTurn.right, geometry.endTurn.bottom);
+	FlushReply();
+}
+
+// END_TURN_CLICK: one physical left click on the banner's end-turn button
+// (only while the banner offers it), queued like a player's click.
+void ReplyEndTurnClick(std::uint64_t request) noexcept
+{
+	FullEngineCoopClientPassiveTurnBanner banner;
+	FullEngineCoopClientPassiveTurnBannerGeometry geometry;
+	if (GetCurrentScreen() != GAME_SCREEN ||
+		!CaptureFullEngineCoopClientPresentationTurnBanner(banner, geometry) || !banner.endTurnAvailable)
+	{
+		ReplyError(request, "the turn banner offers no end-turn button");
+		return;
+	}
+	const std::int32_t x = (geometry.endTurn.left + geometry.endTurn.right) / 2;
+	const std::int32_t y = (geometry.endTurn.top + geometry.endTurn.bottom) / 2;
+	std::uint64_t accepted = 0;
+	const bool queued = QueueInventoryUiPair(true,
+		(static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x), accepted);
+	std::printf("%s{\"request\":%llu,\"kind\":\"end_turn_click\",\"queued\":%s,\"x\":%d,\"y\":%d}",
+		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false", x, y);
+	FlushReply();
+}
+
 void ReplyLootUi(std::uint64_t request) noexcept
 {
 	FullEngineCoopClientPresentationLootModel model;
@@ -2955,6 +3003,13 @@ private:
 				return;
 			}
 			ReplyDropInput(request, values, dropInputSequence_);
+			return;
+		}
+		if (operation == "TURN_UI" || operation == "END_TURN_CLICK")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "turn banner verbs take only a request id");
+			else if (operation == "TURN_UI") ReplyTurnUi(request);
+			else ReplyEndTurnClick(request);
 			return;
 		}
 		if (operation == "LOOT_UI")

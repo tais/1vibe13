@@ -551,6 +551,140 @@ bool RenderStatusFeedbackText(
 			Get16BPPColor(FROMRGB(185, 190, 175)), shadow);
 }
 
+constexpr std::size_t TurnBannerTextCapacity = 48;
+
+struct PreparedTurnBanner
+{
+	bool visible = false;
+	bool button = false;
+	FullEngineCoopClientPassiveTurnBannerGeometry geometry;
+	PreparedRosterTextRun<TurnBannerTextCapacity> label;
+	PreparedRosterTextRun<16> buttonLabel;
+	PIXEL background = 0;
+};
+
+template <std::size_t Capacity>
+std::size_t Utf16FromAscii(const char* text, std::array<std::uint16_t, Capacity>& output) noexcept
+{
+	std::size_t count = 0;
+	while (text[count] != '\0' && count < Capacity)
+	{
+		output[count] = static_cast<std::uint8_t>(text[count]);
+		++count;
+	}
+	return count;
+}
+
+const char* TurnBannerLabel(const FullEngineCoopClientPassiveTurnBanner& banner) noexcept
+{
+	using State = FullEngineCoopClientPassiveTurnState;
+	switch (banner.state)
+	{
+		case State::PlayerTurn: return "Your team's turn";
+		case State::InterruptMine: return "Interrupt: your merc may act";
+		case State::InterruptOther: return "Interrupt: another player's merc acts";
+		case State::Resolving: return "Resolving...";
+		case State::OtherTeamTurn:
+			// Stock team numbers: 1 enemy, 2 creatures, 3 militia, 4 civilians.
+			switch (banner.activeTeam)
+			{
+				case 1: return "Enemy turn";
+				case 2: return "Creature turn";
+				case 3: return "Militia turn";
+				case 4: return "Civilian turn";
+				default: return "Other team's turn";
+			}
+		case State::None: break;
+	}
+	return "";
+}
+
+PIXEL TurnBannerBackground(const FullEngineCoopClientPassiveTurnBanner& banner) noexcept
+{
+	using State = FullEngineCoopClientPassiveTurnState;
+	switch (banner.state)
+	{
+		case State::PlayerTurn: return Get16BPPColor(FROMRGB(25, 90, 35));
+		case State::InterruptMine: return Get16BPPColor(FROMRGB(130, 95, 10));
+		case State::InterruptOther: return Get16BPPColor(FROMRGB(90, 70, 20));
+		case State::Resolving: return Get16BPPColor(FROMRGB(55, 55, 55));
+		case State::OtherTeamTurn:
+			return banner.activeTeam == 3 ? Get16BPPColor(FROMRGB(25, 45, 110))
+				: Get16BPPColor(FROMRGB(115, 25, 25));
+		case State::None: break;
+	}
+	return Get16BPPColor(FROMRGB(0, 0, 0));
+}
+
+bool PrepareTurnBanner(const FullEngineCoopClientPassiveUiModel& model,
+	const FullEngineCoopClientPassiveUiLayout& layout,
+	PreparedTurnBanner& output) noexcept
+{
+	PreparedTurnBanner candidate;
+	if (model.turn.state == FullEngineCoopClientPassiveTurnState::None)
+	{
+		output = candidate;
+		return true;
+	}
+	if (!gfFontsInit || TINYFONT1 < 0 || TINYFONT1 >= MAX_FONTS ||
+		!IsFontLoaded(TINYFONT1))
+		return false;
+	HVOBJECT const font = GetFontObject(TINYFONT1);
+	if (font == nullptr || font->pETRLEObject == nullptr) return false;
+	const std::int32_t fontHeight =
+		static_cast<std::int32_t>(font->pETRLEObject[0].usHeight) +
+		font->pETRLEObject[0].sOffsetY;
+	if (fontHeight <= 0 ||
+		!BuildFullEngineCoopClientPassiveTurnBannerGeometry(layout, candidate.geometry))
+		return false;
+	const auto& banner = candidate.geometry.banner;
+	const auto& button = candidate.geometry.endTurn;
+	candidate.button = model.turn.endTurnAvailable;
+	const FullEngineCoopClientPassiveUiRect labelArea{banner.left + 4, banner.top + 2,
+		(candidate.button ? button.left : banner.right) - 4, banner.bottom - 1};
+	std::array<std::uint16_t, TurnBannerTextCapacity> text{};
+	const std::size_t count = Utf16FromAscii(TurnBannerLabel(model.turn), text);
+	if (!PrepareRosterTextRun(font, text, count, labelArea, labelArea, fontHeight, true, candidate.label))
+		return false;
+	if (candidate.button)
+	{
+		std::array<std::uint16_t, 16> buttonText{};
+		const bool interrupt = model.turn.state == FullEngineCoopClientPassiveTurnState::InterruptMine;
+		const std::size_t buttonCount = Utf16FromAscii(interrupt ? "Pass (T)" : "End turn (T)", buttonText);
+		const FullEngineCoopClientPassiveUiRect buttonArea{button.left + 2, button.top + 2,
+			button.right - 2, button.bottom - 1};
+		if (!PrepareRosterTextRun(font, buttonText, buttonCount, buttonArea, buttonArea, fontHeight, true,
+				candidate.buttonLabel))
+			return false;
+	}
+	candidate.background = TurnBannerBackground(model.turn);
+	candidate.visible = true;
+	output = candidate;
+	return true;
+}
+
+bool RenderTurnBanner(const PreparedTurnBanner& prepared,
+	PIXEL* pixels, std::uint32_t pitchBytes,
+	std::int32_t surfaceWidth, std::int32_t surfaceHeight) noexcept
+{
+	if (!prepared.visible) return true;
+	const PIXEL white = Get16BPPColor(FROMRGB(245, 245, 235));
+	const PIXEL shadow = Get16BPPColor(FROMRGB(0, 0, 0));
+	if (!FillPixelRectangle(pixels, pitchBytes, surfaceWidth, surfaceHeight,
+			prepared.geometry.banner, prepared.background) ||
+		!DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.label, white, shadow))
+		return false;
+	if (!prepared.button) return true;
+	const auto& button = prepared.geometry.endTurn;
+	const FullEngineCoopClientPassiveUiRect face{button.left + 1, button.top + 1,
+		button.right - 1, button.bottom - 1};
+	return FillPixelRectangle(pixels, pitchBytes, surfaceWidth, surfaceHeight,
+			button, Get16BPPColor(FROMRGB(210, 200, 150))) &&
+		FillPixelRectangle(pixels, pitchBytes, surfaceWidth, surfaceHeight,
+			face, Get16BPPColor(FROMRGB(70, 60, 35))) &&
+		DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.buttonLabel, white, shadow);
+}
+
 bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 	const FullEngineCoopClientPassiveUiLayout& layout,
 	const FullEngineCoopClientPassiveUiProjection& projection,
@@ -560,8 +694,10 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 		return false;
 	PreparedRosterText preparedText;
 	PreparedStatusFeedbackText preparedFeedback;
+	PreparedTurnBanner preparedBanner;
 	if (!PrepareRosterText(model, layout.panel, preparedText) ||
-		!PrepareStatusFeedbackText(model, layout.panel, preparedFeedback))
+		!PrepareStatusFeedbackText(model, layout.panel, preparedFeedback) ||
+		!PrepareTurnBanner(model, layout, preparedBanner))
 		return false;
 	UINT32 pitch = 0;
 	UINT8* const pixels = LockVideoSurface(FRAME_BUFFER, &pitch);
@@ -585,6 +721,9 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 			RenderRosterText(preparedText,
 				reinterpret_cast<PIXEL*>(pixels), pitch) &&
 			RenderStatusFeedbackText(preparedFeedback,
+				reinterpret_cast<PIXEL*>(pixels), pitch,
+				SCREEN_WIDTH, SCREEN_HEIGHT) &&
+			RenderTurnBanner(preparedBanner,
 				reinterpret_cast<PIXEL*>(pixels), pitch,
 				SCREEN_WIDTH, SCREEN_HEIGHT);
 	}
@@ -686,6 +825,42 @@ bool FullEngineCoopClientPassiveUiProjection::valid() const noexcept
 		viewportWidth > 0 && viewportHeight > 0;
 }
 
+FullEngineCoopClientPassiveTurnBanner BuildFullEngineCoopClientPassiveTurnBanner(
+	const TacticalTurnSnapshot& turn,
+	const std::vector<FullEngineCoopClientPassiveRosterEntry>& roster) noexcept
+{
+	using State = FullEngineCoopClientPassiveTurnState;
+	// The players' mercs are all on the stock OUR_TEAM (0).
+	constexpr std::uint8_t PlayerTeam = 0;
+	FullEngineCoopClientPassiveTurnBanner banner;
+	if (!turn.turnBased) return banner;
+	banner.activeTeam = turn.activeTeam;
+	if (turn.interruptPhase == TacticalInterruptPhase::Active)
+	{
+		bool mine = false;
+		for (const auto& entry : roster) mine = mine || entry.interruptActionEligible;
+		banner.state = mine ? State::InterruptMine : State::InterruptOther;
+		banner.endTurnAvailable = mine && !turn.commandsBlocked;
+		return banner;
+	}
+	// Another team's turn is named even while the server resolves its moves.
+	if (turn.activeTeam != PlayerTeam)
+	{
+		banner.state = State::OtherTeamTurn;
+		return banner;
+	}
+	if (turn.interruptPhase == TacticalInterruptPhase::Resolving)
+	{
+		banner.state = State::Resolving;
+		return banner;
+	}
+	// While an action resolves it stays the players' turn; the button
+	// returns once the server accepts commands again.
+	banner.state = State::PlayerTurn;
+	banner.endTurnAvailable = !turn.commandsBlocked;
+	return banner;
+}
+
 FullEngineCoopClientPassiveUiModelResult
 BuildFullEngineCoopClientPassiveUiModel(
 	const TacticalWorldSnapshot& snapshot,
@@ -764,6 +939,8 @@ BuildFullEngineCoopClientPassiveUiModel(
 		}
 		candidate.rosterFirstVisible =
 			RosterWindowStart(candidate.roster, selectedActor);
+		candidate.turn = BuildFullEngineCoopClientPassiveTurnBanner(
+			snapshot.turn(), candidate.roster);
 		if (!BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan(
 				{candidate.worldGeneration, 0, false, {}},
 				candidate.commandFeedback))

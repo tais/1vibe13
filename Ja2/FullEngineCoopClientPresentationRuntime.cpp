@@ -361,6 +361,17 @@ public:
 		return true;
 	}
 
+	bool captureTurnBanner(FullEngineCoopClientPassiveTurnBanner& banner,
+		FullEngineCoopClientPassiveTurnBannerGeometry& geometry) const noexcept
+	{
+		if (!interfaceReady_ || !passiveUi_.ready()) return false;
+		FullEngineCoopClientPassiveTurnBannerGeometry candidate;
+		if (!BuildFullEngineCoopClientPassiveTurnBannerGeometry(passiveUi_.layout(), candidate)) return false;
+		banner = passiveUi_.model().turn;
+		geometry = candidate;
+		return true;
+	}
+
 	bool renderInterface() noexcept
 	{
 		if (!assignmentConfigurationValid_ || !interfaceReady_ ||
@@ -841,6 +852,13 @@ bool CaptureFullEngineCoopClientPresentationLoot(
 	FullEngineCoopClientPresentationLootModel& output) noexcept
 {
 	return Composition().adapter.captureLoot(output);
+}
+
+bool CaptureFullEngineCoopClientPresentationTurnBanner(
+	FullEngineCoopClientPassiveTurnBanner& banner,
+	FullEngineCoopClientPassiveTurnBannerGeometry& geometry) noexcept
+{
+	return Composition().adapter.captureTurnBanner(banner, geometry);
 }
 
 bool ResolveFullEngineCoopClientPresentationInventoryClick(
