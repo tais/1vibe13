@@ -24,10 +24,10 @@ import tempfile
 import time
 
 from full_engine_coop_installed_assignments import (
-    KEY_ASSIGN, KEY_DOWN, KEY_ENTER, KEY_TAB, SET_ASSIGNMENT, TRAIN_MILITIA, press, shared_balance, wait_assignment,
+    TRAIN_MILITIA, order_for, shared_balance, wait_assignment,
 )
-from full_engine_coop_installed_campaign import qualification_guard, wait_ui
-from full_engine_coop_installed_contracts import press_run, ready_campaigns, skip_scene
+from full_engine_coop_installed_campaign import qualification_guard, query, scoped_input, wait_ui
+from full_engine_coop_installed_contracts import KEY_PAUSE, press_run, ready_campaigns, skip_scene
 from full_engine_coop_installed_battle_notice import scope as notice_scope, validate as validate_notice
 from full_engine_coop_installed_campaign import paired_query
 from full_engine_coop_installed_militia_battle import acknowledge
@@ -73,37 +73,55 @@ def militia_count(text):
     return int(counts[-1]) if counts else None
 
 
+def time_runs_again(probes, guard, leader, timeout, evidence):
+    """After the session the leader runs time and the clock must move: no
+    native box may hold the campaign paused (the stock update box locks it).
+    Returns (world seconds before, after)."""
+    deadline = time.monotonic() + timeout
+    campaigns = ready_campaigns(probes, guard, deadline)
+    evidence["after_session_status"] = [{"pause_locked": value["pause_locked"], "paused": value["paused"],
+                                         "compression_active": value["compression_active"]} for value in campaigns]
+    before = campaigns[0]["world_seconds"]
+    last_time = 0
+    while time.monotonic() < deadline:
+        campaigns = ready_campaigns(probes, guard, deadline)
+        if campaigns[0]["world_seconds"] - before >= 300:
+            return before, campaigns[0]["world_seconds"]
+        if skip_scene(probes, guard, 60, evidence):
+            continue
+        if not campaigns[0]["compression_active"]:
+            last_time = press_run(probes[leader], guard, last_time, evidence)
+        time.sleep(2.0)
+    raise SmokeFailure(f"time did not run after the session: {evidence['after_session_status']}; "
+                       f"outcomes {evidence.get('run_outcomes')}; refusals {evidence.get('run_refusals')}")
+
+
+def pause_time(probes, guard, leader, timeout):
+    """The leader pauses; returns once both clients show the clock standing
+    still (enemy patrols near Drassen would otherwise attack while the probe
+    waits, and a pending arrival decision rightly holds every checkpoint)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        ui = query(probes[leader], "CAMPAIGN_UI", "campaign_ui", deadline, guard)
+        if ui.get("ready") and ui["enabled"] and not ui["time_pending"] and not ui["action_pending"]:
+            scoped_input(probes[leader], ui, KEY_PAUSE, deadline, guard)
+            break
+        time.sleep(0.2)
+    else:
+        raise SmokeFailure("the leader could not press pause")
+    while time.monotonic() < deadline:
+        first = ready_campaigns(probes, guard, deadline)
+        time.sleep(3)
+        second = ready_campaigns(probes, guard, deadline)
+        if all(not value["compression_active"] for value in second) and \
+                [value["world_seconds"] for value in first] == [value["world_seconds"] for value in second]:
+            return second[0]["world_seconds"]
+    raise SmokeFailure("the clock never stopped after the leader paused")
+
+
 def order_militia(probe, guard, timeout, leader):
     """O, Tab to the leader, the militia choice, Enter; returns the receipt."""
-    deadline = time.monotonic() + timeout
-    ui = press(probe, guard, deadline, lambda v: v["ready"] and v["enabled"] and not v["assigning"] and
-               v["selected"] != [0, 0], KEY_ASSIGN)
-    earlier = (ui["action_result"] or {}).get("request_id", 0)
-    ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and v["assigning"] and v["enabled"])
-    for _ in range(12):
-        if ui["assignee"] == leader:
-            break
-        before = ui["assignee"]
-        press(probe, guard, deadline, lambda v: v["ready"] and v["assigning"] and v["assignee"] == before, KEY_TAB)
-        ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and v["assigning"] and v["assignee"] != before)
-    if ui["assignee"] != leader:
-        raise SmokeFailure(f"the leader {leader} never became the assignee: {ui}")
-    for _ in range(TRAIN_MILITIA - 1):
-        before = ui["assignment_code"]
-        press(probe, guard, deadline, lambda v: v["ready"] and v["assigning"] and v["assignment_code"] == before,
-              KEY_DOWN)
-        ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and v["assigning"] and
-                     v["assignment_code"] != before)
-    if ui["assignment_code"] != TRAIN_MILITIA:
-        raise SmokeFailure(f"the Screen shows a different assignment: {ui}")
-    press(probe, guard, deadline, lambda v: v["ready"] and v["assigning"] and v["assignee"] == leader and
-          v["assignment_code"] == TRAIN_MILITIA, KEY_ENTER)
-    done = wait_ui(probe, deadline, guard, lambda v: not v["action_pending"] and v["action_result"] is not None and
-                   v["action_result"]["request_id"] > earlier)
-    receipt = done["action_result"]
-    if receipt["action"] != SET_ASSIGNMENT:
-        raise SmokeFailure(f"unexpected receipt: {receipt}")
-    return receipt
+    return order_for(probe, guard, timeout, leader, TRAIN_MILITIA)
 
 
 def main(argv=None):
@@ -197,9 +215,13 @@ def main(argv=None):
         stood = wait_assignment(probes, guard, tuple(seed["leader"]), lambda value: value != NATIVE_TRAIN_TOWN,
                                 timeout, "the trainer standing down")
         evidence["after_session"] = {"group": stood[0], "native": stood[1]}
+        evidence.pop("run_outcomes", None)
+        evidence.pop("run_refusals", None)
+        evidence["time_after_session"] = time_runs_again(probes, guard, leader, 120, evidence)
+        evidence["paused_at"] = pause_time(probes, guard, leader, 60)
         # The campaign must still save afterwards: the trainers' stock
         # "training complete" lines finish and a stop checkpoints cleanly.
-        time.sleep(45)
+        time.sleep(15)
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)
@@ -208,7 +230,8 @@ def main(argv=None):
         print(f"PASS: in seeded Drassen the militia order was applied: the stock fee of "
               f"${balance_before - balance_after} left the shared balance ({balance_before} -> {balance_after}) and "
               f"both clients show the merc on TRAIN_TOWN; the stock training then put {evidence['militia']} militia in "
-              f"D13; the trainer stood down and the server stopped with a clean checkpoint.", flush=True)
+              f"D13; the trainer stood down, time ran again ({evidence['time_after_session'][0]} -> "
+              f"{evidence['time_after_session'][1]}) and the server stopped with a clean checkpoint.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

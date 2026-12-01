@@ -2126,6 +2126,13 @@ void HandleNPCDoAction( UINT8 ubTargetNPC, UINT16 usActionCode, UINT8 ubQuoteNum
 						gModSettings.ubHideoutSectorY,
 						gModSettings.ubHideoutSectorZ);
 					gfDedicatedCoopHideoutRequested = TRUE;
+					// The stock fade carries this conversation into Carlos's
+					// welcome; co-op ends it here, as the leave-hideout branch
+					// does, so HandleDialogue releases its pause and UI locks
+					// before the traversal's checkpoint (the runtime starts the
+					// welcome afresh below).
+					gTacticalStatus.uiFlags &= ~ENGAGED_IN_CONV;
+					giNPCReferenceCount = 0;
 					break;
 				}
 

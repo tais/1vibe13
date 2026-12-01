@@ -4860,3 +4860,62 @@ character=0; quote=0; ui=0; queue-paused=1; game-paused=1", i.e. the
 continue-militia-training event for the trainer's profile, with the dialogue
 queue paused. With the fix, the Drassen probe and the whole Omerta NPC dialogue
 chain (`full_engine_coop_installed_npc_dialogue.py`) pass with no such line.
+
+## Phase 10.1: a finished assignment no longer freezes the campaign
+
+- The wall: when a doctor, patient, repair or militia-training assignment
+  finishes, stock raises the "assignment finished" update box on the map
+  (`AssignmentDone` → `AddDisplayBoxToWaitingQueue` → `ShowUpdateBox`). Drawing
+  it pause-locks the game (`LockPauseState` 5 and 4) until a click. The
+  dedicated server never clicks, so the clock stopped for good and every time
+  request was refused (outcome 5). The Drassen militia probe's earlier pass had
+  stopped the server before trying to run time again.
+- In dedicated co-op `ShowUpdateBox` and `SetUpdateBoxFlag(TRUE)` no longer
+  raise the box. The server logs "[dedicated] assignment update (reason R):
+  names; time compression stopped, no pause lock", clears the box's list and
+  keeps stock's interruption: time compression stops, and the time leader runs
+  time again. The merc's quote and the done and nothing-to-do flags are set
+  before this point and stay stock. `CreateDestroyTheUpdateBox` takes its
+  empty-list exit as a backstop. Single player is unchanged.
+- Checkpoints are refused while a native modal is open: any pause lock, an
+  open message box, or the update-box flag. This is a new eligibility reason,
+  "native modal open", in `DedicatedCheckpointEligibility`. Saving a lock
+  without the panel that owns it would resume a campaign that can never run
+  time again.
+- A second stall watch logs once, after 60 s, "[dedicated] native pause lock
+  held for 60 s (blocks time and checkpoints): reason=…; update-box=…;
+  message-box=…; screen=…".
+- The new refusal found a lock in the Omerta chain. The stock basement action
+  ("We will go down") keeps its conversation engaged across the fade into
+  Carlos's welcome. Co-op replaces that fade with a checkpointed traversal
+  through the map, and its enter-hideout branch, unlike the leave-hideout
+  branch, left the conversation engaged. Stock's dialogue code then re-took
+  the UI lock (reason 16) every frame, on the map too. The traversal's
+  required save had been saving that lock; a server restarted from that save
+  would have been pause-locked. The enter-hideout branch now ends the
+  conversation as the leave branch does (`ENGAGED_IN_CONV` cleared, NPC
+  reference count reset). Stock's "conversation left" path releases the locks,
+  and the runtime starts the welcome afresh in the basement.
+- The required return-to-map save also waits on "native modal open", as it
+  already waits on dialogue (`DedicatedCoopPostCombatCheckpointPolicy.h`): a
+  conversation's lock may still be unwinding for a frame or two. A lock nobody
+  releases still ends in the existing deadline failure; for the hideout before
+  the fix, the stall watch named it ("reason=16").
+
+Installed evidence:
+- `full_engine_coop_installed_assignment_done.py` (new, seeded). The test
+  host gives an A9 merc a toolkit, mechanical skill and a worn gun (85%). Its
+  owner orders Repair with Screen `O`: Applied, both clients show REPAIR. The
+  leader runs time until the server reports "assignment update (reason 2):
+  Kaboom". Both clients then show no pause lock, time runs again (151211 →
+  158531), the leader pauses, and the server stops with a clean checkpoint.
+- `full_engine_coop_installed_drassen_militia.py` now also runs time after the
+  session ends (118810 → 126130), then pauses before the stop. Without the
+  pause, an enemy group reached Drassen, and its arrival decision rightly held
+  the stop checkpoint.
+- Negative control: with the gate off, both probes fail. Every time request
+  is refused, the stall watch logs "reason=4; update-box=1", and the stop
+  checkpoint refuses with "native modal open" instead of saving the lock.
+- A short lock while a merc's stock quote plays (it pauses time while it
+  talks) is normal. The first time request after the militia session was
+  refused, and the next was applied.

@@ -52,6 +52,7 @@ DedicatedCheckpointEligibilityReason EvaluateDedicatedCheckpointEligibility(
 	if (snapshot.projectileActive) return Reason::ProjectileActive;
 	if (snapshot.explosionActive) return Reason::ExplosionActive;
 	if (snapshot.dialogueActive) return Reason::DialogueActive;
+	if (snapshot.nativeModalOpen) return Reason::NativeModalOpen;
 	if (snapshot.dialogueQueue == DedicatedCheckpointDrainState::Pending)
 		return Reason::DialogueQueueNotDrained;
 	if (snapshot.realtimeAiActive) return Reason::RealtimeAiActive;
@@ -135,6 +136,7 @@ const char* DedicatedCheckpointEligibilityReasonName(
 		case Reason::MiniEventsEnabled: return "MiniEvents enabled";
 		case Reason::UnrestrictedLuaRandomnessEnabled:
 			return "unrestricted Lua randomness enabled";
+		case Reason::NativeModalOpen: return "native modal open";
 	}
 	return "unknown dedicated checkpoint eligibility reason";
 }

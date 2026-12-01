@@ -78,6 +78,10 @@ struct DedicatedCheckpointEligibilitySnapshot
 	bool temporarySchedulesPresent = true;
 	bool miniEventsEnabled = true;
 	bool unrestrictedLuaRandomnessEnabled = true;
+	// A native modal the server cannot click (a message box, the update box
+	// or any other pause lock): a checkpoint would save the lock without the
+	// panel that owns it, and the resumed campaign could never run time.
+	bool nativeModalOpen = true;
 };
 
 enum class DedicatedCheckpointEligibilityReason : std::uint8_t
@@ -114,7 +118,8 @@ enum class DedicatedCheckpointEligibilityReason : std::uint8_t
 	MilitiaReinforcementsArrivedNonzero,
 	TemporarySchedulesPresent,
 	MiniEventsEnabled,
-	UnrestrictedLuaRandomnessEnabled
+	UnrestrictedLuaRandomnessEnabled,
+	NativeModalOpen
 };
 
 // Returns None only for a strategic, quiescent, cold-resume boundary. Invalid

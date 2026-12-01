@@ -64,6 +64,7 @@
 #include "Overhead.h"
 #include "soldier tile.h"
 #include "LaptopSave.h"
+#include "Tactical Save.h"
 #include "mapscreen.h"
 #include "Strategic Town Loyalty.h"
 #include "DedicatedCoopExitGrid.h"
@@ -663,6 +664,50 @@ void PollDrassenSeed()
 	std::printf("[co-op entry test] drassen seeded: group=%u; leader=%u:%u; loyalty=%u; volunteers=%d; balance=%d\n",
 		unsigned(group->ubGroupID), unsigned(id.slot), unsigned(id.incarnation),
 		unsigned(gTownLoyalty[DRASSEN].ubRating), int(GetVolunteerPool()), int(LaptopSaveInfo.iCurrentBalance));
+	std::fflush(stdout);
+}
+
+// Fixture-only (JA2_COOP_ENTRY_REPAIR=1, starter-victory mode): once the
+// players are back on the worldless map, the first healthy A9 merc with a gun
+// in hand gets a toolkit, the mechanical skill the stock repair rate wants and
+// a slightly worn gun, so a players' Repair order finishes within a few game
+// hours and the stock "assignment done" update follows.
+void PollRepairSeed()
+{
+	static bool seeded = false;
+	if (seeded || !std::getenv("JA2_COOP_ENTRY_REPAIR") || !gfProgramIsRunning ||
+		!GetDedicatedCoopRuntime().campaignEntered() || !IsDedicatedCoopStarterMissionMapReady() ||
+		IsJa2TacticalWorldLoaded() || DedicatedCoopArrivalDecisionPending() ||
+		StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled || NumEnemiesInAnySector(9, 1, 0)) return;
+	// Prefer a merc with a free second hand, where the toolkit always fits.
+	TacticalActor* merc = nullptr;
+	for (int pass = 0; pass < 2 && !merc; ++pass)
+		for (SoldierID slot = gTacticalStatus.Team[OUR_TEAM].bFirstID; slot <= gTacticalStatus.Team[OUR_TEAM].bLastID && !merc; ++slot)
+		{
+			auto* actor = GetJa2SoldierRepository().resolve(slot);
+			if (actor && actor->roster().active() && actor->vitals().health() >= OKLIFE &&
+				actor->deployment().sectorX() == 9 && actor->deployment().sectorY() == 1 &&
+				actor->inventory()[HANDPOS].exists() && (Item[actor->inventory()[HANDPOS].usItem].usItemClass & IC_GUN) &&
+				(pass == 1 || !actor->inventory()[SECONDHANDPOS].exists()))
+				merc = actor;
+		}
+	if (!merc) return;
+	seeded = true;
+	OBJECTTYPE kit;
+	if (!CreateItem(TOOLKIT, 100, &kit)) { Finish(false, "repair fixture could not create a toolkit"); return; }
+	// Starter mercs carry no load-bearing gear, so the second hand is the only
+	// free spot: whatever it holds goes to A9's stock sector stash first.
+	if (merc->inventory()[SECONDHANDPOS].exists() &&
+		!AddItemsToUnLoadedSector(9, 1, 0, merc->position().gridNo(), 1, &merc->inventory()[SECONDHANDPOS], 0,
+			WORLD_ITEM_REACHABLE, 0, VISIBLE, FALSE))
+	{ Finish(false, "repair fixture could not stash the second-hand item"); return; }
+	merc->inventory()[SECONDHANDPOS] = kit;
+	if (merc->statistics().mechanical() < 60) merc->statistics().mechanical() = 60;
+	merc->inventory()[HANDPOS][0]->data.objectStatus = 85;
+	const TacticalEntityId id = GetJa2TacticalEntityId(*merc);
+	std::printf("[co-op entry test] repair seeded: actor=%u:%u; gun=%u; status=%d; toolkit=%d\n",
+		unsigned(id.slot), unsigned(id.incarnation), unsigned(merc->inventory()[HANDPOS].usItem),
+		int(merc->inventory()[HANDPOS][0]->data.objectStatus), int(FindToolkit(merc)));
 	std::fflush(stdout);
 }
 
@@ -1906,6 +1951,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollDrinkTrigger();
 	PollContractTrigger();
 	PollDrassenSeed();
+	PollRepairSeed();
 	PollCombatBurstSeed();
 	PollCombatGrenadeSeed();
 	PollComplexItemsSeed();

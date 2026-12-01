@@ -98,6 +98,8 @@ extern BOOLEAN gfProgramIsRunning;
 extern BOOLEAN gfWaitingForTriggerTimer;
 extern UINT32 guiArrived;
 extern UINT32 guiMilitiaArrived;
+extern BOOLEAN gfInMsgBox;
+extern BOOLEAN fShowUpdateBox;
 
 namespace
 {
@@ -112,6 +114,7 @@ constexpr auto OfflineInterruptGrace = std::chrono::seconds(30);
 // here (a client relaunch or a short drop stays within it).
 constexpr auto OfflineLendGrace = std::chrono::seconds(45);
 constexpr auto DialogueStallLimit = std::chrono::seconds(60);
+constexpr auto PauseLockStallLimit = std::chrono::seconds(60);
 
 // The stock tactical clock: compression is forced to 1x on the game screen; a
 // pause lock (a native modal sequence) is never overridden.
@@ -542,6 +545,8 @@ DedicatedCheckpointEligibilitySnapshot CollectCheckpointEligibility(
 		gGameExternalOptions.fMiniEventsEnabled != FALSE;
 	snapshot.unrestrictedLuaRandomnessEnabled =
 		!DedicatedCoopLuaRandomPolicyActive();
+	snapshot.nativeModalOpen = PauseStateLocked() != FALSE ||
+		gfInMsgBox != FALSE || fShowUpdateBox != FALSE;
 	return snapshot;
 }
 
@@ -2826,6 +2831,9 @@ struct DedicatedCoopRuntime::Impl
 	// Names native dialogue left queued with nobody talking (a stock prompt the
 	// server never answers), which would otherwise block every later checkpoint.
 	CoopSession::CoopStallWatch dialogueStall;
+	// Names a native pause lock (a panel or box the server cannot click) that
+	// holds time and every checkpoint.
+	CoopSession::CoopStallWatch pauseLockStall;
 	std::size_t reportedLeftOut = 0;
 	std::size_t minimumControllableActors = 0;
 	bool prepared = false;
@@ -3300,6 +3308,15 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 				static_cast<unsigned>(dialogue.character), static_cast<unsigned>(dialogue.quote),
 				static_cast<int>(dialogue.ui), static_cast<unsigned>(dialogue.queuePaused != FALSE),
 				static_cast<unsigned>(GamePaused() != FALSE));
+			std::fflush(stdout);
+		}
+		if (impl_->pauseLockStall.observe(PauseStateLocked() != FALSE, Clock::now(), PauseLockStallLimit))
+		{
+			std::printf("[dedicated] native pause lock held for 60 s (blocks time and checkpoints): reason=%u; "
+				"update-box=%u; message-box=%u; screen=%u\n",
+				static_cast<unsigned>(guiLockPauseStateLastReasonId),
+				static_cast<unsigned>(fShowUpdateBox != FALSE), static_cast<unsigned>(gfInMsgBox != FALSE),
+				static_cast<unsigned>(GetCurrentScreen()));
 			std::fflush(stdout);
 		}
 	}

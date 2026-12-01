@@ -46,6 +46,7 @@ Snapshot AllClear()
 	snapshot.temporarySchedulesPresent = false;
 	snapshot.miniEventsEnabled = false;
 	snapshot.unrestrictedLuaRandomnessEnabled = false;
+	snapshot.nativeModalOpen = false;
 	return snapshot;
 }
 
@@ -98,7 +99,7 @@ void TestEveryUnobservedHazardDefaultsUnsafe()
 		defaults.militiaReinforcementTurn != 0 &&
 		defaults.militiaReinforcementsArrived != 0 &&
 		defaults.temporarySchedulesPresent && defaults.miniEventsEnabled &&
-		defaults.unrestrictedLuaRandomnessEnabled,
+		defaults.unrestrictedLuaRandomnessEnabled && defaults.nativeModalOpen,
 		"every unobserved hazard defaults unsafe");
 }
 
@@ -124,6 +125,9 @@ void TestOneConditionAtATime()
 		[](Snapshot& value) { value.explosionActive = true; });
 	ExpectRejected(Reason::DialogueActive, "active dialogue is rejected",
 		[](Snapshot& value) { value.dialogueActive = true; });
+	ExpectRejected(Reason::NativeModalOpen,
+		"an open native modal or pause lock is rejected",
+		[](Snapshot& value) { value.nativeModalOpen = true; });
 	ExpectRejected(Reason::DialogueQueueNotDrained,
 		"queued dialogue effects or trigger timers are rejected",
 		[](Snapshot& value) {
@@ -321,10 +325,11 @@ void TestGoldenReasonNames()
 		{Reason::TemporarySchedulesPresent, "temporary schedules present"},
 		{Reason::MiniEventsEnabled, "MiniEvents enabled"},
 		{Reason::UnrestrictedLuaRandomnessEnabled,
-			"unrestricted Lua randomness enabled"}
+			"unrestricted Lua randomness enabled"},
+		{Reason::NativeModalOpen, "native modal open"}
 	};
 	constexpr std::size_t reasonCount =
-		static_cast<std::size_t>(Reason::UnrestrictedLuaRandomnessEnabled) + 1;
+		static_cast<std::size_t>(Reason::NativeModalOpen) + 1;
 	static_assert(sizeof(golden) / sizeof(golden[0]) == reasonCount,
 		"the golden table must cover every eligibility reason");
 	for (const Golden& entry : golden)

@@ -11,9 +11,11 @@ enum class DedicatedCoopPostCombatCheckpointStep : std::uint8_t
 	TimedOut
 };
 
-// Native screen exit may leave a talking face or queued death dialogue after
-// the world unloads. Let ordinary map frames finish that work, with admission
-// still closed. This never authorizes an ineligible checkpoint or drains the
+// Native screen exit may leave a talking face, queued death dialogue or the
+// pause lock of a conversation that is still unwinding after the world
+// unloads. Let ordinary map frames finish that work, with admission still
+// closed; a lock nobody releases (a panel the server cannot click) still ends
+// in TimedOut. This never authorizes an ineligible checkpoint or drains the
 // native dialogue itself. Every other hazard remains a required-save failure.
 inline constexpr DedicatedCoopPostCombatCheckpointStep
 EvaluateDedicatedCoopPostCombatCheckpointStep(
@@ -30,6 +32,7 @@ EvaluateDedicatedCoopPostCombatCheckpointStep(
 			return Step::Commit;
 		case DedicatedCheckpointEligibilityReason::DialogueActive:
 		case DedicatedCheckpointEligibilityReason::DialogueQueueNotDrained:
+		case DedicatedCheckpointEligibilityReason::NativeModalOpen:
 			return Step::WaitForNativeExit;
 		default:
 			return Step::Reject;

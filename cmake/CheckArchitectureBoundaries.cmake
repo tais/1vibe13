@@ -1701,6 +1701,7 @@ foreach(dedicated_checkpoint_eligibility_contract IN ITEMS
     "bool temporarySchedulesPresent = true;"
     "bool miniEventsEnabled = true;"
     "bool unrestrictedLuaRandomnessEnabled = true;"
+    "bool nativeModalOpen = true;"
     "EvaluateDedicatedCheckpointEligibility("
     "DedicatedCheckpointEligibilityReasonName(")
   string(FIND "${dedicated_checkpoint_eligibility_header_code}"
@@ -1723,6 +1724,7 @@ foreach(dedicated_checkpoint_eligibility_source_contract IN ITEMS
     "Reason::NotAtCommittedFrameBoundary"
     "Reason::MilitiaReinforcementsArrivedNonzero"
     "Reason::UnrestrictedLuaRandomnessEnabled"
+    "if (snapshot.nativeModalOpen) return Reason::NativeModalOpen;"
     "return Reason::None;")
   string(FIND "${dedicated_checkpoint_eligibility_code}"
     "${dedicated_checkpoint_eligibility_source_contract}"
@@ -4839,12 +4841,16 @@ require_ordered_fragments(coop_hideout_dialogue_source
   "AddExitGridToWorld( gModSettings.iHideoutEntryGrid, &ExitGrid );"
   "if ( DedicatedCoopDefersHideoutTraversal() )"
   "gfDedicatedCoopHideoutRequested = TRUE;"
+  "gTacticalStatus.uiFlags &= ~ENGAGED_IN_CONV;"
+  "giNPCReferenceCount = 0;"
   "break;"
   "gfTacticalTraversal = TRUE;"
   "FadeOutGameScreen( );"
   "case NPC_ACTION_LEAVE_HIDEOUT:"
   "if ( DedicatedCoopDefersHideoutTraversal() )"
   "gfDedicatedCoopLeaveHideoutRequested = TRUE;"
+  "gTacticalStatus.uiFlags &= ~ENGAGED_IN_CONV;"
+  "giNPCReferenceCount = 0;"
   "break;"
   "gfTacticalTraversal = TRUE;"
   "gFadeOutDoneCallback = DoneFadeOutActionLeaveBasement;")
@@ -6065,6 +6071,42 @@ require_ordered_fragments(coop_dialogue_stall_runtime_source
   "const bool stuck = SummarizeDialogueQueue(&dialogue) != FALSE && DialogueActive() == FALSE;"
   "if (impl_->dialogueStall.observe(stuck, Clock::now(), DialogueStallLimit))"
   "[dedicated] native dialogue queued with nobody talking for 60 s (blocks checkpoints): ")
+# 10.1: the stock "assignment finished" update box pause-locks the campaign
+# until a click the dedicated server never gives (every time request then
+# fails). In dedicated co-op the box is never raised: the update is reported,
+# stock's interruption of time compression is kept, no lock is taken.
+file(READ "${SOURCE_ROOT}/Strategic/Map Screen Interface.cpp" coop_update_box_source)
+require_ordered_fragments(coop_update_box_source
+  "Dedicated co-op must report a finished assignment instead of raising the pause-locking update box"
+  "#include \"DedicatedServerOptions.h\""
+  "static bool DedicatedCoopSkipsUpdateBox()"
+  "return dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop;"
+  "static void SkipUpdateBoxForDedicatedCoop()"
+  "[dedicated] assignment update (reason %d): %s; time compression stopped, no pause lock"
+  "ResetSoldierUpdateBox();"
+  "StopTimeCompression();"
+  "void ShowUpdateBox( void )"
+  "if ( DedicatedCoopSkipsUpdateBox() )"
+  "SkipUpdateBoxForDedicatedCoop();"
+  "fShowUpdateBox = TRUE;"
+  "if( GetNumberOfMercsInUpdateList( ) == 0 || DedicatedCoopSkipsUpdateBox() )"
+  "LockPauseState( 5 );"
+  "void SetUpdateBoxFlag( BOOLEAN fFlag )"
+  "if ( fFlag && DedicatedCoopSkipsUpdateBox() )"
+  "SkipUpdateBoxForDedicatedCoop();"
+  "fShowUpdateBox = fFlag;")
+# A native modal or pause lock must never be checkpointed (the resumed campaign
+# would hold the lock without the panel that owns it); a held lock is named.
+require_ordered_fragments(coop_dialogue_stall_runtime_source
+  "The dedicated server must refuse checkpoints under a native modal and name a held pause lock"
+  "extern BOOLEAN gfInMsgBox;"
+  "extern BOOLEAN fShowUpdateBox;"
+  "constexpr auto PauseLockStallLimit = std::chrono::seconds(60);"
+  "snapshot.nativeModalOpen = PauseStateLocked() != FALSE ||"
+  "gfInMsgBox != FALSE || fShowUpdateBox != FALSE;"
+  "CoopSession::CoopStallWatch pauseLockStall;"
+  "if (impl_->pauseLockStall.observe(PauseStateLocked() != FALSE, Clock::now(), PauseLockStallLimit))"
+  "[dedicated] native pause lock held for 60 s (blocks time and checkpoints): reason=%u; ")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopStallWatch.h" coop_stall_watch_source)
 require_ordered_fragments(coop_stall_watch_source
   "The stall watch must report a held condition once, after the limit, and re-arm only when it clears"

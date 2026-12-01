@@ -248,6 +248,7 @@ int main()
 	installedCheckpointPolicy.temporarySchedulesPresent = false;
 	installedCheckpointPolicy.miniEventsEnabled = false;
 	installedCheckpointPolicy.unrestrictedLuaRandomnessEnabled = false;
+	installedCheckpointPolicy.nativeModalOpen = false;
 	if (EvaluateDedicatedCheckpointEligibility(installedCheckpointPolicy) !=
 		DedicatedCheckpointEligibilityReason::None)
 		return 65;

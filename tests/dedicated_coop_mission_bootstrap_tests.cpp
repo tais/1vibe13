@@ -992,12 +992,14 @@ void TestPostCombatCheckpointWaitsForNativeDialogue()
 	Check(EvaluateDedicatedCoopPostCombatCheckpointStep(false, Reason::None, false) == Step::WaitForNativeExit &&
 		EvaluateDedicatedCoopPostCombatCheckpointStep(true, Reason::DialogueActive, false) == Step::WaitForNativeExit &&
 		EvaluateDedicatedCoopPostCombatCheckpointStep(true, Reason::DialogueQueueNotDrained, false) == Step::WaitForNativeExit &&
+		EvaluateDedicatedCoopPostCombatCheckpointStep(true, Reason::NativeModalOpen, false) == Step::WaitForNativeExit &&
 		EvaluateDedicatedCoopPostCombatCheckpointStep(true, Reason::None, false) == Step::Commit,
 		"post-loss exit waits for native screen and dialogue completion before committing");
 	for (unsigned raw = 0; raw <= std::numeric_limits<std::uint8_t>::max(); ++raw)
 	{
 		const auto reason = static_cast<Reason>(raw);
-		if (reason != Reason::None && reason != Reason::DialogueActive && reason != Reason::DialogueQueueNotDrained)
+		if (reason != Reason::None && reason != Reason::DialogueActive && reason != Reason::DialogueQueueNotDrained &&
+			reason != Reason::NativeModalOpen)
 			Check(EvaluateDedicatedCoopPostCombatCheckpointStep(true, reason, false) == Step::Reject,
 				"other checkpoint hazards and unknown eligibility reasons cannot authorize or defer the required save");
 		Check(EvaluateDedicatedCoopPostCombatCheckpointStep(false, reason, true) == Step::TimedOut &&

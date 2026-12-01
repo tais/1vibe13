@@ -1,5 +1,6 @@
 #include "Map Screen Interface.h"
 #include "DedicatedCoopBattleNotice.h"
+#include "DedicatedServerOptions.h"
 #include "CampaignLaptopCommunicationsPolicy.h"
 #include "CampaignMapScreenPolicy.h"
 #include "GameContext.h"
@@ -8,6 +9,7 @@
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 #include <array>
+#include <cstdio>
 	#include "Map Screen Interface Map.h"
 	#include "Render Dirty.h"
 	#include "Font Control.h"
@@ -5534,8 +5536,43 @@ void AddDisplayBoxToWaitingQueue( void )
 }
 
 
+// Dedicated co-op has no map-screen panel to click: the stock update box
+// pause-locks the campaign (the clock and every time request) until a click
+// that never comes. The server reports the update instead and keeps stock's
+// interruption of time compression; the players run time again themselves.
+static bool DedicatedCoopSkipsUpdateBox()
+{
+	const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
+	return dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop;
+}
+
+static void SkipUpdateBoxForDedicatedCoop()
+{
+	char names[256] = "";
+	size_t used = 0;
+	for (MapScreenUpdateActorEntry& entry : gMapScreenUpdateActors)
+	{
+		const TacticalActor* const merc = entry.actor.resolve();
+		if (!merc) continue;
+		const int written = std::snprintf(names + used, sizeof(names) - used, "%s%ls",
+			used ? ", " : "", gMercProfiles[merc->identity().profile()].zNickname);
+		if (written < 0 || static_cast<size_t>(written) >= sizeof(names) - used) break;
+		used += static_cast<size_t>(written);
+	}
+	std::printf("[dedicated] assignment update (reason %d): %s; time compression stopped, no pause lock\n",
+		static_cast<int>(iReasonForSoldierUpDate), used ? names : "nobody");
+	std::fflush(stdout);
+	ResetSoldierUpdateBox();
+	StopTimeCompression();
+}
+
 void ShowUpdateBox( void )
 {
+	if ( DedicatedCoopSkipsUpdateBox() )
+	{
+		SkipUpdateBoxForDedicatedCoop();
+		return;
+	}
 	// we want to show the box
 	fShowUpdateBox = TRUE;
 }
@@ -6047,7 +6084,7 @@ void CreateDestroyTheUpdateBox( void )
 	if( ( fCreated == FALSE ) && ( fShowUpdateBox == TRUE ) )
 	{
 
-		if( GetNumberOfMercsInUpdateList( ) == 0 )
+		if( GetNumberOfMercsInUpdateList( ) == 0 || DedicatedCoopSkipsUpdateBox() )
 		{
 			ResetSoldierUpdateBox();
 			fShowUpdateBox = FALSE;
@@ -6237,6 +6274,11 @@ void EndUpdateBox( BOOLEAN fContinueTimeCompression )
 
 void SetUpdateBoxFlag( BOOLEAN fFlag )
 {
+	if ( fFlag && DedicatedCoopSkipsUpdateBox() )
+	{
+		SkipUpdateBoxForDedicatedCoop();
+		return;
+	}
 	// set the flag
 	fShowUpdateBox = fFlag;
 	return;

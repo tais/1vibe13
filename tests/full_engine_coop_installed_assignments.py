@@ -91,15 +91,55 @@ def press(probe, guard, deadline, predicate, key):
     raise SmokeFailure(f"the Screen driver kept refusing key {key}")
 
 
+def wait_assigning(probe, deadline, guard, predicate):
+    """wait_ui for an open assignment mode: if the Screen closes it (a new
+    control or group observation, e.g. a stock quote pausing time, does that on
+    purpose) the caller must start the key sequence again."""
+    while time.monotonic() < deadline:
+        ui = wait_ui(probe, deadline, guard, lambda v: v["ready"])
+        if not ui["assigning"]:
+            raise SmokeFailure("the strategic Screen changed before key: assignment mode closed")
+        if predicate(ui):
+            return ui
+        time.sleep(0.05)
+    raise SmokeFailure("client did not expose the expected campaign Screen state or receipt")
+
+
+def wait_opened(probe, deadline, guard):
+    """After O: the assignment mode opens within a few seconds, unless a new
+    control or group observation closed it again; then start over."""
+    try:
+        return wait_ui(probe, min(deadline, time.monotonic() + 5), guard,
+                       lambda v: v["ready"] and v["assigning"] and v["enabled"])
+    except SmokeFailure as error:
+        raise SmokeFailure(f"the strategic Screen changed before key: assignment mode did not open ({error})")
+
+
+def press_assigning(probe, guard, deadline, predicate, key):
+    """press() inside an open assignment mode: if the Screen closes the mode
+    before the key is queued, ask for the whole sequence again instead of
+    waiting for a view that will not come back."""
+    for _ in range(MAXIMUM_KEY_RETRIES):
+        ui = wait_assigning(probe, deadline, guard, predicate)
+        try:
+            scoped_input(probe, ui, key, deadline, guard)
+            return ui
+        except Exception as error:  # the driver's refusal arrives as an error reply
+            if DRIVER_REFUSED not in str(error):
+                raise
+            time.sleep(0.3)
+    raise SmokeFailure(f"the Screen driver kept refusing key {key}")
+
+
 def assign(probe, guard, timeout, code, stat=0, member_steps=0):
     """Drive O, the merc and assignment keys, then Enter; returns the action
     receipt. A new control or group observation closes the client's assignment
     mode on purpose; then the whole key sequence starts again."""
-    for attempt in range(3):
+    for attempt in range(5):
         try:
             return assign_once(probe, guard, timeout, code, stat, member_steps)
         except SmokeFailure as error:
-            if "changed before key" not in str(error) or attempt == 2:
+            if "changed before key" not in str(error) or attempt == 4:
                 raise
             time.sleep(0.5)
 
@@ -110,28 +150,81 @@ def assign_once(probe, guard, timeout, code, stat=0, member_steps=0):
     ui = press(probe, guard, deadline, lambda v: v["ready"] and v["enabled"] and not v["assigning"] and
                v["selected"] != [0, 0], KEY_ASSIGN)
     earlier = (ui["action_result"] or {}).get("request_id", 0)
-    ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and v["assigning"] and v["enabled"])
+    ui = wait_opened(probe, deadline, guard)
     # Each key must visibly take effect before the next one: the driver only
     # queues into an idle input queue, so never race the Screen.
     watched = {KEY_TAB: "assignee", KEY_DOWN: "assignment_code", KEY_RIGHT: "assignment_stat"}
     for key in [KEY_TAB] * member_steps + keys_for(code, stat):
         field, before = watched[key], ui[watched[key]]
-        press(probe, guard, deadline, lambda v: v["ready"] and v["assigning"] and v["enabled"] and
-              v[field] == before, key)
-        ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and v["assigning"] and v["enabled"] and
-                     v[field] != before)
+        press_assigning(probe, guard, deadline, lambda v: v["enabled"] and v[field] == before, key)
+        ui = wait_assigning(probe, deadline, guard, lambda v: v["enabled"] and v[field] != before)
     if ui["assignment_code"] != code or (code == TRAIN_SELF and ui["assignment_stat"] != stat):
         raise SmokeFailure(f"the Screen shows a different assignment choice: {ui}")
     assignee = ui["assignee"]
     chosen = (ui["assignee"], ui["assignment_code"], ui["assignment_stat"])
-    press(probe, guard, deadline, lambda v: v["ready"] and v["assigning"] and v["enabled"] and
-          (v["assignee"], v["assignment_code"], v["assignment_stat"]) == chosen, KEY_ENTER)
+    press_assigning(probe, guard, deadline, lambda v: v["enabled"] and
+                    (v["assignee"], v["assignment_code"], v["assignment_stat"]) == chosen, KEY_ENTER)
     done = wait_ui(probe, deadline, guard, lambda v: not v["action_pending"] and v["action_result"] is not None and
                    v["action_result"]["request_id"] > earlier)
     receipt = done["action_result"]
     if receipt["action"] != SET_ASSIGNMENT or receipt["destination"] != [code, stat if code == TRAIN_SELF else 0]:
         raise SmokeFailure(f"the assignment receipt does not match the submitted choice: {receipt}")
     return assignee, receipt
+
+
+def order_for(probe, guard, timeout, actor, code):
+    """order_for_once, started again when the Screen closes assignment mode."""
+    for attempt in range(5):
+        try:
+            return order_for_once(probe, guard, timeout, actor, code)
+        except SmokeFailure as error:
+            if "changed before key" not in str(error) or attempt == 4:
+                raise
+            time.sleep(0.5)
+
+
+def order_for_once(probe, guard, timeout, actor, code):
+    """O, Tab until `actor` is the assignee, the assignment keys for `code`
+    (no stat), Enter; returns the action receipt. Raises SmokeFailure naming
+    the assignee when this client's Screen never offers `actor` (it only
+    offers the player's own mercs)."""
+    deadline = time.monotonic() + timeout
+    actor = list(actor)
+    ui = press(probe, guard, deadline, lambda v: v["ready"] and v["enabled"] and not v["assigning"] and
+               v["selected"] != [0, 0], KEY_ASSIGN)
+    earlier = (ui["action_result"] or {}).get("request_id", 0)
+    ui = wait_opened(probe, deadline, guard)
+    seen = []
+    for _ in range(12):
+        if ui["assignee"] == actor:
+            break
+        before = ui["assignee"]
+        seen.append(before)
+        press_assigning(probe, guard, deadline, lambda v: v["assignee"] == before, KEY_TAB)
+        ui = wait_assigning(probe, deadline, guard, lambda v: v["assignee"] != before)
+        if ui["assignee"] in seen:
+            break
+    if ui["assignee"] != actor:
+        try:
+            press_assigning(probe, guard, deadline, lambda v: True, KEY_ESC)
+        except SmokeFailure as error:
+            if "changed before key" not in str(error):
+                raise
+        raise SmokeFailure(f"this Screen never offered {actor} as the assignee: {seen}")
+    for key in keys_for(code, 0):
+        before = ui["assignment_code"]
+        press_assigning(probe, guard, deadline, lambda v: v["assignment_code"] == before, key)
+        ui = wait_assigning(probe, deadline, guard, lambda v: v["assignment_code"] != before)
+    if ui["assignment_code"] != code:
+        raise SmokeFailure(f"the Screen shows a different assignment: {ui}")
+    press_assigning(probe, guard, deadline, lambda v: v["assignee"] == actor and v["assignment_code"] == code,
+                    KEY_ENTER)
+    done = wait_ui(probe, deadline, guard, lambda v: not v["action_pending"] and v["action_result"] is not None and
+                   v["action_result"]["request_id"] > earlier)
+    receipt = done["action_result"]
+    if receipt["action"] != SET_ASSIGNMENT:
+        raise SmokeFailure(f"unexpected receipt: {receipt}")
+    return receipt
 
 
 def shared_balance(probes, guard, timeout, predicate=lambda balance: True):
