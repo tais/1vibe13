@@ -6071,6 +6071,52 @@ require_ordered_fragments(coop_dialogue_stall_runtime_source
   "const bool stuck = SummarizeDialogueQueue(&dialogue) != FALSE && DialogueActive() == FALSE;"
   "if (impl_->dialogueStall.observe(stuck, Clock::now(), DialogueStallLimit))"
   "[dedicated] native dialogue queued with nobody talking for 60 s (blocks checkpoints): ")
+# 10.2: a native message box on the dedicated server gets the answer of an
+# explicit table of stock callbacks (set as the box's handled value, as the
+# stock buttons do; ExitMsgBox then runs the callback), or fails the run by
+# name. One-shot story choices are never answered automatically.
+file(READ "${SOURCE_ROOT}/Ja2/MessageBoxScreen.cpp" coop_native_prompt_box_source)
+require_ordered_fragments(coop_native_prompt_box_source
+  "A dedicated co-op message box must be answered from the co-op table or named and failed"
+  "if( gMsgBox.BackRegion.uiFlags & MSYS_REGION_EXISTS )"
+  "[dedicated] native dialog dropped while another is open: screen=%u; flags=%u; text=%.512ls"
+  "gfNewMessageBox = TRUE;"
+  "if (IsDedicatedCoopProcess())"
+  "const INT8 answer = AnswerDedicatedCoopNativePrompt(ReturnCallback, usFlags, zString);"
+  "gMsgBox.bHandled = answer;"
+  "[dedicated] native dialog requires handling: screen=%u; flags=%u; text=%.512ls")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopNativePrompt.cpp" coop_native_prompt_table_source)
+require_ordered_fragments(coop_native_prompt_table_source
+  "The co-op native prompt table must answer only the known stock callbacks"
+  "if (callback == nullptr)"
+  "if (flags & MSG_BOX_FLAG_OK) answer = MSG_BOX_RETURN_OK;"
+  "else if (callback == &MapScreenDefaultOkBoxCallback)"
+  "answer = MSG_BOX_RETURN_OK;"
+  "else if (callback == &MineSpottedMessageBoxCallBack)"
+  "answer = MSG_BOX_RETURN_YES;"
+  "else if (callback == &DialogueMessageBoxCallBack)"
+  "RepeatableNpcRequestor(gusDialogueMessageBoxType)"
+  "answer = MSG_BOX_RETURN_NO;"
+  "[dedicated] native prompt answered %s (%s): %.200ls"
+  "has no co-op answer")
+foreach(coop_native_prompt_one_shot IN ITEMS
+    "NPC_ACTION_PROMPT_PLAYER_TO_LIE"
+    "NPC_ACTION_KROTT_REQUESTOR"
+    "NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT")
+  string(FIND "${coop_native_prompt_table_source}" "${coop_native_prompt_one_shot}"
+    coop_native_prompt_one_shot_position)
+  if(NOT coop_native_prompt_one_shot_position EQUAL -1)
+    message(FATAL_ERROR
+      "One-shot story prompt ${coop_native_prompt_one_shot} must not get an automatic co-op answer")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_native_prompt_runtime_source)
+require_ordered_fragments(coop_native_prompt_runtime_source
+  "The dedicated runtime must fail by name on a native prompt without a co-op answer"
+  "#include \"DedicatedCoopNativePrompt.h\""
+  "if (const char* failure = DedicatedCoopNativePromptFailure())"
+  "impl_->fail(DedicatedCoopRuntimeError::InvalidState, \"campaign.native-prompt\", failure);")
+
 # 10.1: the stock "assignment finished" update box pause-locks the campaign
 # until a click the dedicated server never gives (every time request then
 # fails). In dedicated co-op the box is never raised: the update is reported,

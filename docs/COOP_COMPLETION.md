@@ -4919,3 +4919,41 @@ Installed evidence:
 - A short lock while a merc's stock quote plays (it pauses time while it
   talks) is normal. The first time request after the militia session was
   refused, and the next was applied.
+
+## Phase 10.2: native message boxes on the server get an answer or a name
+
+- Every stock modal box goes through `DoMessageBox`. On the dedicated server
+  nobody can click it, and a box left open stopped the campaign: the clock
+  only runs on the game and map screens. Until now the server only logged
+  "native dialog requires handling" and waited forever.
+- `Ja2/DedicatedCoopNativePrompt.cpp` holds an explicit table of stock
+  callbacks. At the end of `DoMessageBox` the server sets the box's handled
+  value to the table's answer, exactly as the stock buttons do. The next frame
+  closes the box through `ExitMsgBox`, which runs the callback and restores
+  the screen; the callback is never called directly. Answers:
+  - OK for informational boxes (no callback; e.g. SAM landing zone moved, POW
+    notice, sector lost while a world is loaded) and for
+    `MapScreenDefaultOkBoxCallback` (e.g. "militia promoted", whose callback
+    only redraws);
+  - YES for "place a blue flag?" when a move spots a mine (what the stock
+    automatic-flag option does);
+  - NO for NPC requestors a player can bring up again by talking once more:
+    the hospital, RPC salary, escort, Angel's vest, Dave's vehicle, Waldo,
+    boxing. This is a stopgap until the conversation carries yes/no answers
+    (10.9). Until then the hospital cannot be used in co-op, but it no longer
+    stalls the campaign.
+- One-shot story choices (the lie prompt, Krott, marrying Daryl) and any
+  unknown box are not answered. The server logs "native dialog requires
+  handling" and the runtime fails by name: `campaign.native-prompt ... has no
+  co-op answer`. A box dropped because another is open is also named.
+- Answered boxes log "[dedicated] native prompt answered OK|YES|NO (kind):
+  text", so a playtest log shows every decision the server took.
+
+Installed evidence (`full_engine_coop_installed_militia_battle.py --outcome
+promoted`, a new fixture mode): 12 green militia hold B9 against the
+attackers (10/10 killed, 9 militia lost). The stock "3 green militia have
+been promoted to regular militia." box opens on the server's map and is
+answered OK; the fixture sees it open and close. Both clients show the
+battle notice, and the clock runs again after the acknowledgement. Negative
+control: without the table entry for map notices, the box logs "requires
+handling" and the run fails with `campaign.native-prompt`.

@@ -312,7 +312,7 @@ void PollConversationExperiment()
 	if (last != line) { last = line; std::printf("[co-op talk test] %s\n", line); std::fflush(stdout); }
 }
 
-// Fixture-only (JA2_COOP_ENTRY_MILITIA_ATTACK=held|defeated, starter-victory
+// Fixture-only (JA2_COOP_ENTRY_MILITIA_ATTACK=held|promoted|defeated, starter-victory
 // mode): once the players are back on the worldless map, B9 becomes a player-
 // held wilderness sector that only militia defend and an army group sets out
 // from C9 to attack it. The ordinary clock and arrival rules do the rest.
@@ -1485,7 +1485,10 @@ void PollMilitiaAttackSeed()
 		!IsDedicatedCoopStarterMissionMapReady() || IsJa2TacticalWorldLoaded() || DedicatedCoopArrivalDecisionPending() ||
 		StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled || NumEnemiesInAnySector(9, 1, 0)) return;
 	seeded = true;
-	const bool held = std::strcmp(mode, "held") == 0;
+	// promoted: the held battle fought by green militia, whose kills earn the
+	// stock "militia promoted" box on the map.
+	const bool promoted = std::strcmp(mode, "promoted") == 0;
+	const bool held = promoted || std::strcmp(mode, "held") == 0;
 	// town-defeated: Omerta (A10, a town) instead of wilderness B9, attacked from A11.
 	// town-taken: undefended Omerta retaken without a battle, through the stock
 	// call the strategic AI uses (no militia, no attacker).
@@ -1510,7 +1513,7 @@ void PollMilitiaAttackSeed()
 		takenAt = std::chrono::steady_clock::now();
 		return;
 	}
-	StrategicAddMilitiaToSector(targetX, targetY, held ? ELITE_MILITIA : GREEN_MILITIA, held ? 12 : 1);
+	StrategicAddMilitiaToSector(targetX, targetY, held && !promoted ? ELITE_MILITIA : GREEN_MILITIA, held ? 12 : 1);
 	GROUP* attacker = CreateNewEnemyGroupDepartingFromSector(SECTOR(fromX, fromY), 0, held ? 3 : 0, held ? 0 : 8, 0, 0, 0);
 	if (!attacker) { Finish(false, "fixture militia attacker creation failed"); return; }
 	MoveSAIGroupToSector(&attacker, SECTOR(targetX, targetY), DIRECT, ASSAULT);

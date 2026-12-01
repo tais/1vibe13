@@ -16,6 +16,7 @@
 #include "Quests.h"
 #include "CoopOfflineInterruptGuard.h"
 #include "CoopStallWatch.h"
+#include "DedicatedCoopNativePrompt.h"
 #include "CoopSecuredSectorStop.h"
 #include "TacticalBattleCheckpointPolicy.h"
 #include "DedicatedCoopMeanwhile.h"
@@ -3333,6 +3334,11 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	if (const char* failure = impl_->battleNotice.failure())
 	{
 		impl_->fail(DedicatedCoopRuntimeError::InvalidState, "campaign.battle-notice", failure);
+		return;
+	}
+	if (const char* failure = DedicatedCoopNativePromptFailure())
+	{
+		impl_->fail(DedicatedCoopRuntimeError::InvalidState, "campaign.native-prompt", failure);
 		return;
 	}
 	if (const char* failure = impl_->surrenderDecision.failure())

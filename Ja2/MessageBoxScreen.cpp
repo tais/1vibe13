@@ -20,6 +20,7 @@
 	#include "DropDown.h"		// added by Flugente
 	#include "FeaturesScreen.h"
 	#include "DedicatedCoopRuntime.h"
+	#include "DedicatedCoopNativePrompt.h"
 	#include <cstdio>
 
 #define		MSGBOX_DEFAULT_WIDTH							300
@@ -104,14 +105,13 @@ INT32 DoMessageBox( UINT8 ubStyle, const STR16 zString, UINT32 uiExitScreen, UIN
 
 	if( gMsgBox.BackRegion.uiFlags & MSYS_REGION_EXISTS )
 	{
+		// Stock drops a second box while one is open. On a dedicated host the
+		// co-op policy below answers every box on its next frame, so name any
+		// box that is dropped instead of losing it silently.
+		if (IsDedicatedCoopProcess())
+			std::fprintf(stderr, "[dedicated] native dialog dropped while another is open: screen=%u; flags=%u; text=%.512ls\n",
+				static_cast<unsigned>(uiExitScreen), static_cast<unsigned>(usFlags), zString ? zString : L"<none>");
 		return( 0 );
-	}
-	// A dedicated host cannot click native widgets. Keep the pending question
-	// intact, but make unexpected GUI continuations diagnosable in its log.
-	if (IsDedicatedCoopProcess())
-	{
-		std::fprintf(stderr, "[dedicated] native dialog requires handling: screen=%u; flags=%u; text=%.512ls\n",
-			static_cast<unsigned>(uiExitScreen), static_cast<unsigned>(usFlags), zString ? zString : L"<none>");
 	}
 
 	// Based on style....
@@ -1020,6 +1020,21 @@ INT32 DoMessageBox( UINT8 ubStyle, const STR16 zString, UINT32 uiExitScreen, UIN
 	gfNewMessageBox = TRUE;
 
 	gfInMsgBox			= TRUE;
+
+	// A dedicated host cannot click native widgets. Answer from the explicit
+	// co-op table: the handled value is what the stock buttons set, so the
+	// next frame closes the box through ExitMsgBox (callback, then the exit
+	// screen) as a click would. A box without a safe answer stays open, is
+	// named here, and fails the run through the runtime.
+	if (IsDedicatedCoopProcess())
+	{
+		const INT8 answer = AnswerDedicatedCoopNativePrompt(ReturnCallback, usFlags, zString);
+		if (answer != 0)
+			gMsgBox.bHandled = answer;
+		else
+			std::fprintf(stderr, "[dedicated] native dialog requires handling: screen=%u; flags=%u; text=%.512ls\n",
+				static_cast<unsigned>(uiExitScreen), static_cast<unsigned>(usFlags), zString ? zString : L"<none>");
+	}
 
 	return( iId );
 }

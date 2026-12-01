@@ -39,6 +39,8 @@ RESOLVED = re.compile(r"\[dedicated\] militia battle autoresolved: sector=(\d+),
                       r"militia_lost=(\d+); enemies=(\d+); enemies_killed=(\d+); battle_seconds=(\d+); sector_lost=(\d)")
 CONTROL = re.compile(r"\[co-op entry test\] militia target enemy-controlled=(\d); message-box=(\d)")
 ACKNOWLEDGED_MARKER = "[dedicated] militia battle notice acknowledged"
+PROMOTION_ANSWERED = re.compile(r"\[dedicated\] native prompt answered OK \(map notice\): (.*)")
+HELD_OUTCOMES = ("held", "promoted")
 MILITIA_HELD, MILITIA_DEFEATED, SECTOR_LOST = 5, 6, 7
 ACKNOWLEDGE_BATTLE_NOTICE = 9
 KEY_CONTINUE, KEY_CONFIRM = 1, 2
@@ -50,7 +52,8 @@ def parse_arguments(argv=None):
     parser.add_argument("--fixture-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_entry")
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
-    parser.add_argument("--outcome", choices=("held", "defeated", "town-defeated", "town-taken"), default="held")
+    parser.add_argument("--outcome", choices=("held", "promoted", "defeated", "town-defeated", "town-taken"),
+                        default="held")
     parser.add_argument("--timeout-seconds", type=float, default=300)
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
@@ -101,11 +104,11 @@ def check_resolution(resolution, outcome):
     """The server's autoresolve summary must match the seeded battle; returns
     the notice both clients must then show."""
     target = (10, 1) if outcome == "town-defeated" else (9, 2)
-    if (resolution["x"], resolution["y"]) != target or resolution["held"] != (outcome == "held"):
+    if (resolution["x"], resolution["y"]) != target or resolution["held"] != (outcome in HELD_OUTCOMES):
         raise SmokeFailure(f"unexpected autoresolve result: {resolution}")
-    if outcome == "held" and resolution["enemies_killed"] != resolution["enemies"]:
+    if outcome in HELD_OUTCOMES and resolution["enemies_killed"] != resolution["enemies"]:
         raise SmokeFailure(f"the militia held without killing every attacker: {resolution}")
-    if outcome != "held" and resolution["militia_lost"] != resolution["militia"]:
+    if outcome not in HELD_OUTCOMES and resolution["militia_lost"] != resolution["militia"]:
         raise SmokeFailure(f"the militia lost without losing every defender: {resolution}")
     if resolution["sector_lost"] == resolution["held"]:
         raise SmokeFailure(f"the militia must keep a sector they held and lose one they did not: {resolution}")
@@ -280,7 +283,17 @@ def main(argv=None):
             raise SmokeFailure(f"the clock stopped after the militia battle: {later[0]}")
         changes = control_changes(log_text(server))
         evidence["control_changes"] = changes
-        if any(box for _, box in changes):
+        if args.outcome == "promoted":
+            # The stock promotions box opens on the server's map and the co-op
+            # policy answers it (its callback only redraws): it must have opened,
+            # been answered, and be closed again.
+            answered = PROMOTION_ANSWERED.findall(log_text(server))
+            evidence["promotion_box"] = answered
+            if not answered or not any(box for _, box in changes):
+                raise SmokeFailure(f"no militia promotion box was opened and answered on the server: {changes}")
+            if changes[-1][1]:
+                raise SmokeFailure("a native message box is still open on the server")
+        elif any(box for _, box in changes):
             raise SmokeFailure("a native message box opened on the server")
         if not changes or changes[-1][0] != (not resolution["held"]):
             raise SmokeFailure(f"the attacked sector did not end with the right owner: {changes}")
