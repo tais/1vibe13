@@ -6199,8 +6199,45 @@ require_ordered_fragments(coop_hover_passive_ui_source
   "The passive overlay must draw the hover label, leaving out a bar that would leave the view"
   "bool PrepareHoverLabel(const FullEngineCoopClientPassiveUiModel& model,"
   "candidate.bar = hover.maximumLife > 0 && candidate.barBack.left >= area.left &&"
-  "!PrepareHoverLabel(model, layout, preparedHover))"
+  "!PrepareHoverLabel(model, layout, preparedHover) ||"
   "RenderHoverLabel(preparedHover,")
+
+# 10.6b: life lost floats as stock's damage numbers. The pure tracker learns
+# of damage only as a lower life in the replicated snapshot of the same world,
+# adds a hit to a number still showing and restarts it, shows it for stock's
+# eight 250 ms steps and keeps the last pose for a killing hit; the
+# presentation observes every frame and hands the placed numbers to the
+# overlay.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientDamagePolicy.h" coop_damage_policy_source)
+require_ordered_fragments(coop_damage_policy_source
+  "Damage numbers must follow lost life the way stock's damage counter does"
+  "FullEngineCoopClientDamageStepMs * FullEngineCoopClientDamageSteps;"
+  "if (worldGeneration != generation_)"
+  "if (previous && actor.life < previous->life)"
+  "hit(actor, previous->life - actor.life, now);"
+  "number->pose = actor;"
+  "number->damage += damage;"
+  "number->latestAt = now;")
+foreach(coop_damage_policy_forbidden IN ITEMS "FindSoldier" "MercPtrs" "GetSoldier(" "damageDisplay()")
+  string(FIND "${coop_damage_policy_source}" "${coop_damage_policy_forbidden}" coop_damage_policy_forbidden_position)
+  if(NOT coop_damage_policy_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The co-op damage tracker must read only the replicated snapshot, not '${coop_damage_policy_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_damage_presentation_source)
+require_ordered_fragments(coop_damage_presentation_source
+  "The tactical view must observe lost life every frame and hand the numbers to the overlay"
+  "passiveUi_.updateHover(hover);"
+  "damageTracker_.observe(*view.snapshot, view.state.worldGeneration, now);"
+  "passiveUi_.updateDamage(damage);"
+  "const auto result = passiveUi_.render(CapturePassiveUiProjection());")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_damage_passive_ui_source)
+require_ordered_fragments(coop_damage_passive_ui_source
+  "The passive overlay must draw the damage numbers over the view only"
+  "bool PrepareDamageNumbers(const FullEngineCoopClientPassiveUiModel& model,"
+  "run.clip = {0, 0, layout.screenWidth, layout.panel.top};"
+  "!PrepareDamageNumbers(model, layout, preparedDamage))"
+  "RenderDamageNumbers(preparedDamage,")
 
 # 10.5 (first slice): the client's cursor is the stock cursor for what a
 # click would do, from a pure policy over the controller's modes; a cursor

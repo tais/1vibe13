@@ -6,6 +6,7 @@
 #include "FullEngineCoopClientPresentationPortraits.h"
 #include "FullEngineCoopClientMessageLogPolicy.h"
 #include "FullEngineCoopClientHoverPolicy.h"
+#include "FullEngineCoopClientDamagePolicy.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
@@ -155,6 +156,22 @@ FullEngineCoopClientPassiveTurnBanner BuildFullEngineCoopClientPassiveTurnBanner
 	const TacticalTurnSnapshot& turn,
 	const std::vector<FullEngineCoopClientPassiveRosterEntry>& roster) noexcept;
 
+// A damage number placed on screen (10.6b): where its text starts and how
+// much life the actor lost while it shows.
+struct FullEngineCoopClientPassiveDamageNumber
+{
+	TacticalEntityId actor;
+	std::int32_t x = 0;
+	std::int32_t y = 0;
+	std::int32_t damage = 0;
+};
+
+struct FullEngineCoopClientPassiveDamageNumbers
+{
+	std::size_t count = 0;
+	std::array<FullEngineCoopClientPassiveDamageNumber, FullEngineCoopClientDamageNumbers> numbers{};
+};
+
 struct FullEngineCoopClientPassiveUiModel
 {
 	std::uint64_t worldGeneration = 0;
@@ -176,6 +193,8 @@ struct FullEngineCoopClientPassiveUiModel
 	// The drawn actor under the mouse and its label (10.5b); none when the
 	// actor id is invalid.
 	FullEngineCoopClientHoverLabel hover;
+	// The damage numbers floating over hurt actors (10.6b).
+	FullEngineCoopClientPassiveDamageNumbers damage;
 };
 
 enum class FullEngineCoopClientPassiveUiModelResult : std::uint8_t
@@ -467,6 +486,9 @@ public:
 	// The actor label under the mouse, refreshed at the render boundary (the
 	// mouse and the camera move without any tactical revision).
 	void updateHover(const FullEngineCoopClientHoverLabel& hover) noexcept;
+	// The damage numbers to float, placed by the presentation at the render
+	// boundary (they age and drift on the client's clock).
+	void updateDamage(const FullEngineCoopClientPassiveDamageNumbers& damage) noexcept;
 
 	FullEngineCoopClientPassiveUiRenderResult render(
 		const FullEngineCoopClientPassiveUiProjection& projection) noexcept;

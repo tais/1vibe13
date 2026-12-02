@@ -11,6 +11,9 @@ the player's turn, so the owner ends the turn; at the next player turn both
 clients show the bleeding reduced. (In a secured sector the campaign clock is
 paused, so real-time treatment does not progress there.) Controller input,
 not physical OS input or painted pixels.
+
+Damage numbers (10.6b): as stock floats "-N" beside a hurt soldier, both
+clients' tactical views float the life the wound took over that merc.
 """
 import argparse
 import json
@@ -51,6 +54,36 @@ def wound(text, merc):
     return None
 
 
+def damage_numbers(probe, guard, deadline):
+    """The damage numbers the client's tactical view floats now."""
+    reply = probe.receive(probe.send("DAMAGE_UI"), ("damage_ui", "error"), deadline, guard)
+    if reply.get("kind") != "damage_ui":
+        raise SmokeFailure(f"the client did not report its damage numbers: {reply}")
+    return reply
+
+
+def floated_over(reply, actor):
+    """The number a DAMAGE_UI reply floats over `actor`, or None."""
+    return next((number for number in reply.get("numbers", []) if tuple(number["actor"]) == tuple(actor)), None)
+
+
+def wait_damage_numbers(probes, guard, deadline, actor, within=15):
+    """Polls every client until its tactical view floats a number over
+    `actor`; returns {client: number} as each first showed it."""
+    until = min(deadline, time.monotonic() + within)
+    seen = {}
+    while time.monotonic() < until and len(seen) < len(probes):
+        for index, probe in enumerate(probes):
+            if index not in seen:
+                number = floated_over(damage_numbers(probe, guard, deadline), actor)
+                if number:
+                    seen[index] = number
+        time.sleep(0.05)
+    if len(seen) < len(probes):
+        raise SmokeFailure(f"no damage number floated over {actor} on every client: {seen}")
+    return seen
+
+
 def medical_view(states, identity):
     """(bleeding, kit points, treating itself) both clients show, or None while they differ."""
     views = set()
@@ -87,14 +120,20 @@ def main(argv=None):
         if not merc:
             raise SmokeFailure("the player has no healthy merc to wound")
         evidence["merc"] = list(merc)
+        life_before = _actor(states[owner], merc)["life"]
         trigger = run / "server" / "wound-trigger.request"
         trigger.write_text(f"{merc[0]} {merc[1]}\n", encoding="ascii")
         trigger.rename(run / "server" / "wound-trigger.txt")
+        floated = wait_damage_numbers(probes, guard, deadline, merc)
         wait_for_marker(server, "[co-op entry test] wound", timeout)
         wounded = wound(log_text(server), merc)
         evidence["wound"] = wounded
         if not wounded or wounded["bleeding"] <= 0:
             raise SmokeFailure(f"the host did not leave the merc bleeding: {wounded}")
+        evidence["damage_numbers"] = {str(index): number for index, number in floated.items()}
+        lost = life_before - wounded["health"]
+        if any(number["damage"] != lost for number in floated.values()):
+            raise SmokeFailure(f"the floated damage is not the {lost} life the wound took: {floated}")
         before = None
         while time.monotonic() < deadline:
             before = medical_view(_states(probes, deadline, guard), merc)
@@ -159,8 +198,9 @@ def main(argv=None):
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
-        print(f"PASS: merc {merc[0]}:{merc[1]} bandaged itself; bleeding {before[0]} -> {after[0]}, kit "
-              f"{before[1]} -> {after[1]} on both clients after the turn.", flush=True)
+        print(f"PASS: both clients floated -{lost} over merc {merc[0]}:{merc[1]} when it was wounded; it bandaged "
+              f"itself; bleeding {before[0]} -> {after[0]}, kit {before[1]} -> {after[1]} on both clients after "
+              f"the turn.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

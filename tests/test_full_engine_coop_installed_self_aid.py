@@ -22,6 +22,13 @@ class SelfAidProbeTests(unittest.TestCase):
         self.assertEqual(self_aid.medical_view([other, other], (1, 2)), (15, 90, False))
         self.assertIsNone(self_aid.medical_view([treating, state(14, True, (1, 2))], (1, 2)))
 
+    def test_a_number_is_found_for_its_actor_only(self):
+        reply = {"numbers": [{"actor": [4, 1], "damage": 3, "at": [10, 20]},
+                             {"actor": [1, 2], "damage": 15, "at": [400, 200]}]}
+        self.assertEqual(self_aid.floated_over(reply, (1, 2))["damage"], 15)
+        self.assertIsNone(self_aid.floated_over(reply, (0, 1)))
+        self.assertIsNone(self_aid.floated_over({}, (1, 2)))
+
 
 if __name__ == "__main__":
     unittest.main()

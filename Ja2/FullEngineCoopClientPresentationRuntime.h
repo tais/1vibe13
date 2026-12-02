@@ -192,6 +192,9 @@ bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessage
 struct FullEngineCoopClientHoverLabel;
 struct FullEngineCoopClientActorScreenBox;
 bool CaptureFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept;
+// The damage numbers the tactical view floated last (10.6b), for diagnostics.
+struct FullEngineCoopClientPassiveDamageNumbers;
+bool CaptureFullEngineCoopClientPresentationDamage(FullEngineCoopClientPassiveDamageNumbers& output) noexcept;
 bool ProjectFullEngineCoopClientPresentationActor(TacticalEntityId actor,
 	FullEngineCoopClientActorScreenBox& body,
 	std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits>& name) noexcept;

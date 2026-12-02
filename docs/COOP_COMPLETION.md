@@ -5170,3 +5170,36 @@ the replicated state, and labelled nothing over the TEAM panel.
 
 Negative control (the label never handed to the overlay): the probe fails at
 once, the view labelling nothing where Kaboom stands.
+
+## Phase 10.6b: damage numbers over hurt actors
+
+- Stock does not report hits as messages. It floats the damage beside the
+  hurt soldier (`TacticalActorDamageFeedback.cpp`, `Interface Control.cpp`):
+  "-N" in the tiny font, for eight steps of 250 ms (`DAMAGE_DISPLAY_DELAY`),
+  drifting a pixel right and up per step. A hit while it shows adds to the
+  number and restarts it, and bleeding ticks show too. The co-op client
+  showed nothing, so a player could not tell a hit from a miss.
+- The client learns of damage only as a lower life in the replicated
+  snapshot. A pure tracker (`Ja2/FullEngineCoopClientDamagePolicy.h`)
+  compares each actor's life with the previous snapshot of the same world
+  and keeps stock's rules: a new number per hurt actor, adding and
+  restarting while it shows, gone two seconds after the latest hit,
+  forgotten with a new world, nothing for regained life. It keeps the
+  actor's last pose, so a killing hit still floats where the soldier was
+  last seen. The tactical view places each number beside the actor's body
+  (the hover policy's projection) and draws it in white with a shadow,
+  over the view only.
+
+Unit tests (presentation interaction): no number on a world's first
+snapshot, a hit floats its life loss, a second hit adds and keeps drifting,
+expiry after eight steps, healing floats nothing, a killing hit keeps the
+last pose, a new world forgets.
+
+Installed evidence (`full_engine_coop_installed_self_aid.py`, extended): when
+the test host wounds a merc in the starter battle, both clients float "-15"
+over it, exactly the life the wound took (73 -> 58 on the server); the merc
+then bandages itself as before.
+
+Negative control (the tracker never observing): the wound lands on both
+clients' replicated state, but no number floats on either and the probe
+fails.

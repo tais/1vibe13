@@ -1,5 +1,6 @@
 #include <Ja2/FullEngineCoopClientPresentationInteraction.h>
 #include <Ja2/FullEngineCoopClientHoverPolicy.h>
+#include <Ja2/FullEngineCoopClientDamagePolicy.h>
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
@@ -762,8 +763,41 @@ void TestHoverLabelPicksTheFrontmostDrawnActor()
 	CHECK(!ProjectFullEngineCoopClientActorBody(invalid, merc, 0, body), "no projection without a view");
 }
 
+void TestDamageNumbersFollowLostLife()
+{
+	FullEngineCoopClientDamageTracker tracker;
+	auto merc = Actor(Id(1, 2), 0, 210);
+	auto enemy = Actor(Id(40, 9), 1, 231, TacticalStance::Standing, true);
+	std::array<FullEngineCoopClientDamageNumber, FullEngineCoopClientDamageNumbers> shown{};
+	tracker.observe(Snapshot({merc, enemy}), 11, 1000);
+	CHECK(tracker.shown(1000, shown) == 0, "a world's first snapshot floats no damage");
+	enemy.life = 62;
+	tracker.observe(Snapshot({merc, enemy}), 11, 1100);
+	CHECK(tracker.shown(1100, shown) == 1 && shown[0].pose.id == Id(40, 9) && shown[0].damage == 18,
+		"life lost since the previous snapshot floats as one number");
+	enemy.life = 55;
+	tracker.observe(Snapshot({merc, enemy}), 11, 2900);
+	CHECK(tracker.shown(2900, shown) == 1 && shown[0].damage == 25 && shown[0].drift(2900) == 7,
+		"a hit while it shows adds to it and restarts it, the drift going on");
+	CHECK(tracker.shown(4899, shown) == 1 && tracker.shown(4900, shown) == 0,
+		"it shows for eight steps of 250 ms after the latest hit");
+	merc.life = 60;
+	tracker.observe(Snapshot({merc, enemy}), 11, 5000);
+	merc.life = 70;
+	tracker.observe(Snapshot({merc, enemy}), 11, 7100);
+	CHECK(tracker.shown(7100, shown) == 0, "regained life floats nothing");
+	enemy.life = 0;
+	tracker.observe(Snapshot({merc, enemy}), 11, 8000);
+	tracker.observe(Snapshot({merc}), 11, 8100);
+	CHECK(tracker.shown(8100, shown) == 1 && shown[0].pose.id == Id(40, 9) && shown[0].pose.grid == 231 &&
+		shown[0].damage == 55, "a killing hit still floats where the soldier was last seen");
+	tracker.observe(Snapshot({merc}), 12, 8200);
+	CHECK(tracker.shown(8200, shown) == 0, "a new world forgets every number");
+}
+
 int main()
 {
+	TestDamageNumbersFollowLostLife();
 	TestHoverLabelPicksTheFrontmostDrawnActor();
 	TestRadarClicksNeverMutateControllerOrProduceIntent();
 	TestRosterActorClicksUseExactIdentityAndNeverSubmit();

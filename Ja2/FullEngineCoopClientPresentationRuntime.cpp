@@ -416,6 +416,13 @@ public:
 		return false;
 	}
 
+	bool captureDamage(FullEngineCoopClientPassiveDamageNumbers& output) const noexcept
+	{
+		if (!interfaceReady_ || !passiveUi_.ready()) return false;
+		output = passiveUi_.model().damage;
+		return true;
+	}
+
 	bool captureMessages(FullEngineCoopClientMessageView& output) const noexcept
 	{
 		if (!interfaceReady_ || !passiveUi_.ready()) return false;
@@ -495,6 +502,27 @@ public:
 				}, hover))
 			hover = {};
 		passiveUi_.updateHover(hover);
+		// Life lost since the previous snapshot floats as stock's damage
+		// numbers (10.6b), placed beside the body and drifting up and right.
+		const std::uint64_t now = FullEngineCoopClientMessageClock();
+		damageTracker_.observe(*view.snapshot, view.state.worldGeneration, now);
+		std::array<FullEngineCoopClientDamageNumber, FullEngineCoopClientDamageNumbers> shown{};
+		const std::size_t shownCount = damageTracker_.shown(now, shown);
+		FullEngineCoopClientPassiveDamageNumbers damage;
+		for (std::size_t index = 0; plan != nullptr && index < shownCount; ++index)
+		{
+			std::uint16_t height = 0;
+			FullEngineCoopClientActorScreenBox body;
+			if (!LootMapHeight(shown[index].pose.grid, height,
+					const_cast<FullEngineCoopClientPresentationMapPlan*>(plan)) ||
+				!ProjectFullEngineCoopClientActorBody(CapturePresentationViewportTransform(),
+					shown[index].pose, height, body))
+				continue;
+			const std::int32_t drift = shown[index].drift(now);
+			damage.numbers[damage.count++] = {shown[index].pose.id, body.right - 4 + drift,
+				body.top + 8 - drift, shown[index].damage};
+		}
+		passiveUi_.updateDamage(damage);
 		const auto result = passiveUi_.render(CapturePassiveUiProjection());
 		if (result != FullEngineCoopClientPassiveUiRenderResult::Success)
 		{
@@ -756,6 +784,7 @@ private:
 	FullEngineCoopClientPresentationStaticGeometry geometry_;
 	FullEngineCoopClientPresentationActorProxyBank actors_;
 	FullEngineCoopClientPresentationPassiveUi passiveUi_;
+	FullEngineCoopClientDamageTracker damageTracker_;
 	FullEngineCoopClientPresentationInventory inventoryUi_{
 		MakeFullEngineCoopClientPresentationInventoryNativeServices()};
 	bool inventoryWasOpen_ = false;
@@ -956,6 +985,11 @@ bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessage
 bool CaptureFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept
 {
 	return Composition().adapter.captureHover(output);
+}
+
+bool CaptureFullEngineCoopClientPresentationDamage(FullEngineCoopClientPassiveDamageNumbers& output) noexcept
+{
+	return Composition().adapter.captureDamage(output);
 }
 
 bool ProjectFullEngineCoopClientPresentationActor(TacticalEntityId actor,

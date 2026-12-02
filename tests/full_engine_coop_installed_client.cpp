@@ -1701,6 +1701,24 @@ void ReplyHover(std::uint64_t request) noexcept
 	FlushReply();
 }
 
+// DAMAGE_UI: the damage numbers the tactical view floats now (actor, the
+// life lost while the number shows, where its text starts).
+void ReplyDamageUi(std::uint64_t request) noexcept
+{
+	FullEngineCoopClientPassiveDamageNumbers damage;
+	const bool ready = GetCurrentScreen() == GAME_SCREEN && CaptureFullEngineCoopClientPresentationDamage(damage);
+	std::printf("%s{\"request\":%llu,\"kind\":\"damage_ui\",\"ready\":%s,\"numbers\":[", ReplyPrefix,
+		static_cast<unsigned long long>(request), ready ? "true" : "false");
+	for (std::size_t index = 0; ready && index < damage.count && index < damage.numbers.size(); ++index)
+	{
+		const FullEngineCoopClientPassiveDamageNumber& number = damage.numbers[index];
+		std::printf("%s{\"actor\":[%u,%u],\"damage\":%d,\"at\":[%d,%d]}", index ? "," : "",
+			unsigned(number.actor.slot), unsigned(number.actor.incarnation), int(number.damage), number.x, number.y);
+	}
+	std::printf("]}");
+	FlushReply();
+}
+
 // ACTOR_SCREEN slot inc: where one drawn actor's body is on screen now and
 // its display name (UTF-16 units), from the same projection the label uses.
 void ReplyActorScreen(std::uint64_t request, TacticalEntityId actor) noexcept
@@ -3190,6 +3208,12 @@ private:
 			if (!cursor.exhausted()) ReplyError(request, "turn banner verbs take only a request id");
 			else if (operation == "TURN_UI") ReplyTurnUi(request);
 			else ReplyEndTurnClick(request);
+			return;
+		}
+		if (operation == "DAMAGE_UI")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "DAMAGE_UI takes only a request id");
+			else ReplyDamageUi(request);
 			return;
 		}
 		if (operation == "HOVER")

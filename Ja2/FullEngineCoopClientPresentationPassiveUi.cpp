@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 
@@ -887,6 +888,68 @@ bool RenderHoverLabel(const PreparedHoverLabel& prepared,
 			prepared.barFill, Get16BPPColor(FROMRGB(200, 20, 20)));
 }
 
+// Stock's damage counter (Interface Control.cpp): "-N" in white over black in
+// the tiny font beside the hurt soldier.
+struct PreparedDamageNumbers
+{
+	std::size_t count = 0;
+	std::array<PreparedRosterTextRun<12>, FullEngineCoopClientDamageNumbers> runs{};
+};
+
+bool PrepareDamageNumbers(const FullEngineCoopClientPassiveUiModel& model,
+	const FullEngineCoopClientPassiveUiLayout& layout,
+	PreparedDamageNumbers& output) noexcept
+{
+	PreparedDamageNumbers candidate;
+	const FullEngineCoopClientPassiveDamageNumbers& damage = model.damage;
+	if (damage.count == 0)
+	{
+		output = candidate;
+		return true;
+	}
+	if (damage.count > damage.numbers.size() || !gfFontsInit ||
+		TINYFONT1 < 0 || TINYFONT1 >= MAX_FONTS || !IsFontLoaded(TINYFONT1) || !layout.panel.valid())
+		return false;
+	HVOBJECT const font = GetFontObject(TINYFONT1);
+	if (font == nullptr || font->pETRLEObject == nullptr || font->usNumberOfObjects == 0)
+		return false;
+	for (std::size_t index = 0; index < damage.count; ++index)
+	{
+		const FullEngineCoopClientPassiveDamageNumber& number = damage.numbers[index];
+		char digits[16] = {};
+		const int written = std::snprintf(digits, sizeof(digits), "%c%d", number.damage < 0 ? '+' : '-',
+			number.damage < 0 ? -number.damage : number.damage);
+		if (written <= 0 || written >= static_cast<int>(sizeof(digits))) return false;
+		PreparedRosterTextRun<12>& run = candidate.runs[candidate.count];
+		run.font = font;
+		for (int character = 0; character < written && run.count < run.glyphs.size(); ++character)
+		{
+			INT16 glyph = -1;
+			if (!ResolveRosterGlyph(font, static_cast<CHAR16>(digits[character]), glyph)) return false;
+			run.glyphs[run.count] = static_cast<std::uint16_t>(glyph);
+			run.widths[run.count] = GetWidth(font, glyph);
+			++run.count;
+		}
+		run.x = number.x;
+		run.y = number.y;
+		// Only over the view, never over the TEAM panel.
+		run.clip = {0, 0, layout.screenWidth, layout.panel.top};
+		++candidate.count;
+	}
+	output = candidate;
+	return true;
+}
+
+bool RenderDamageNumbers(const PreparedDamageNumbers& prepared,
+	PIXEL* pixels, std::uint32_t pitchBytes) noexcept
+{
+	const PIXEL white = Get16BPPColor(FROMRGB(250, 250, 250));
+	const PIXEL shadow = Get16BPPColor(FROMRGB(0, 0, 0));
+	for (std::size_t index = 0; index < prepared.count; ++index)
+		if (!DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.runs[index], white, shadow)) return false;
+	return true;
+}
+
 bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 	const FullEngineCoopClientPassiveUiLayout& layout,
 	const FullEngineCoopClientPassiveUiProjection& projection,
@@ -899,11 +962,13 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 	PreparedTurnBanner preparedBanner;
 	PreparedMessageLog preparedMessages;
 	PreparedHoverLabel preparedHover;
+	PreparedDamageNumbers preparedDamage;
 	if (!PrepareRosterText(model, layout.panel, preparedText) ||
 		!PrepareStatusFeedbackText(model, layout.panel, preparedFeedback) ||
 		!PrepareTurnBanner(model, layout, preparedBanner) ||
 		!PrepareMessageLog(model, layout, preparedMessages) ||
-		!PrepareHoverLabel(model, layout, preparedHover))
+		!PrepareHoverLabel(model, layout, preparedHover) ||
+		!PrepareDamageNumbers(model, layout, preparedDamage))
 		return false;
 	UINT32 pitch = 0;
 	UINT8* const pixels = LockVideoSurface(FRAME_BUFFER, &pitch);
@@ -936,7 +1001,9 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 				reinterpret_cast<PIXEL*>(pixels), pitch) &&
 			RenderHoverLabel(preparedHover,
 				reinterpret_cast<PIXEL*>(pixels), pitch,
-				SCREEN_WIDTH, SCREEN_HEIGHT);
+				SCREEN_WIDTH, SCREEN_HEIGHT) &&
+			RenderDamageNumbers(preparedDamage,
+				reinterpret_cast<PIXEL*>(pixels), pitch);
 	}
 	catch (...)
 	{
@@ -1590,6 +1657,12 @@ void FullEngineCoopClientPresentationPassiveUi::updateHover(
 	const FullEngineCoopClientHoverLabel& hover) noexcept
 {
 	model_.hover = hover;
+}
+
+void FullEngineCoopClientPresentationPassiveUi::updateDamage(
+	const FullEngineCoopClientPassiveDamageNumbers& damage) noexcept
+{
+	model_.damage = damage;
 }
 
 bool FullEngineCoopClientPresentationPassiveUi::updateControlFeedback(
