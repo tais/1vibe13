@@ -132,6 +132,11 @@ TacticalEntityId GetFullEngineCoopClientTalkTarget() noexcept;
 bool CaptureFullEngineCoopClientPresentationInventoryControls(
 	FullEngineCoopClientPresentationInventoryControls& output) noexcept;
 
+// Stock's locked-door menu while it is open (11.2): the view it stays in,
+// where the door was clicked and the rows' labels; closed otherwise.
+struct FullEngineCoopClientDoorMenuView;
+bool CaptureFullEngineCoopClientPresentationDoorMenu(FullEngineCoopClientDoorMenuView& output) noexcept;
+
 // Captures only the synchronized controller's local presentation choices.
 // The caller supplies the exact committed assignment/world identity and the
 // pure feedback planner revalidates the resulting owned value against its

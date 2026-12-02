@@ -30,7 +30,8 @@ struct FullEngineCoopClientCursorInput
 	bool meleeTargeting = false;
 	bool emptyHand = false;      // the selected merc's hand is empty: a punch
 	bool throwEntry = false;
-	bool selectingDoor = false;
+	bool selectingDoor = false;    // stock's door menu is open: the plain arrow
+	bool overUsableDoor = false;   // a door the selected merc stands at (11.2)
 	bool selectingFirstAid = false;
 	bool enteringDestination = false;
 	bool hasSelection = false;
@@ -45,9 +46,10 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	if (input.targetingAttack)
 		return input.meleeTargeting ? (input.emptyHand ? Cursor::Punch : Cursor::Knife) : Cursor::Target;
 	if (input.throwEntry) return Cursor::Throw;
-	if (input.selectingDoor) return Cursor::Door;
+	if (input.selectingDoor) return Cursor::Normal;
 	if (input.selectingFirstAid) return Cursor::Aid;
 	if (input.enteringDestination || !input.hasSelection) return Cursor::Normal;
+	if (input.overUsableDoor) return Cursor::Door;
 	return input.running ? Cursor::Run : Cursor::Walk;
 }
 

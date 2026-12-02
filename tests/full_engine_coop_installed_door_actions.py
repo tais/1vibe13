@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Installed stock door-menu action: pick a locked door through the client.
+"""Installed stock door click and door menu: pick a locked door with the mouse.
 
 Two clients win the starter battle (seeded) and A9 stays loaded for peaceful
 play. The test host locks the closed door nearest a player merc and gives that
 merc a locksmith kit. The merc's owner walks it next to the door (ordinary
-MOVE) and picks the lock through the shipping controller (D, select the door,
-L). The server runs the stock animated lockpick; a failed attempt is retried as
-a player would, until the lock opens. Seeded fixture; controller input, not
-physical OS input or painted pixels.
+MOVE). Then, as in stock: the mouse on the door shows the door cursor; a click
+on it is answered "locked" by the server and stock's door menu opens beside
+the click; a click on its Lockpick row runs the stock animated lockpick, and a
+failed attempt is retried the same way, as a player would, until the lock
+opens. Out of combat stock's successful lockpick also opens the door, on both
+clients; a last click on the open door closes it, on both clients. Seeded
+fixture; queued mouse input and the menu's drawn rows, not physical OS input
+or painted pixels.
 """
 import argparse
 import json
@@ -17,6 +21,7 @@ import tempfile
 import time
 
 from full_engine_coop_installed_campaign import qualification_guard
+from full_engine_coop_installed_cursor import DOOR, click, mouse_at, wait_cursor
 from full_engine_coop_installed_exit_grid import seed_victory
 from full_engine_coop_installed_movement import _Probe, _states, _wait_move
 from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors
@@ -31,6 +36,9 @@ SEEDED = re.compile(r"\[co-op entry test\] locked door seeded: actor=(\d+):(\d+)
                     r"stand=(\d+); distance=(\d+); kit=(\d+)")
 LOCKED = re.compile(r"\[co-op entry test\] seeded door locked=(-?\d)")
 LOCKPICK = 3
+DOOR_LOCKED = 22  # CoopTacticalIntentReceiptReason::DoorLocked
+# RevisionMismatch and NotBaselineReady: the state was catching up; retry.
+TRANSIENT_REASONS = (5, 9)
 MAXIMUM_ATTEMPTS = 10
 
 
@@ -59,6 +67,73 @@ def parse_seed(text):
 def lock_states(text):
     """Every lock state the test host reported for the seeded door, in order."""
     return [int(value) for value in LOCKED.findall(text)]
+
+
+def door_point(probe, guard, deadline, grid):
+    """Puts the camera on the door's tile and returns a screen point that a
+    click resolves to it (test plumbing; a player scrolls there)."""
+    reply = probe.receive(probe.send("CENTER", grid), ("center", "error"), deadline, guard)
+    if reply.get("kind") != "center" or not reply.get("centred"):
+        raise SmokeFailure(f"the camera could not be put on the door: {reply}")
+    until = min(deadline, time.monotonic() + 15)
+    while time.monotonic() < until:
+        reply = probe.receive(probe.send("GRID_POINT", grid), ("grid_point", "error"), deadline, guard)
+        if reply.get("found"):
+            return tuple(reply["point"])
+        time.sleep(0.2)
+    raise SmokeFailure(f"the door's tile {grid} never showed on the map view: {reply}")
+
+
+def door_menu(probe, guard, deadline, door, within=15):
+    """Polls until stock's door menu is open on `door`; returns it."""
+    until = min(deadline, time.monotonic() + within)
+    reply = {}
+    while time.monotonic() < until:
+        reply = probe.receive(probe.send("DOOR_MENU"), ("door_menu", "error"), deadline, guard)
+        if reply.get("open") and reply.get("door") == door:
+            return reply
+        time.sleep(0.1)
+    raise SmokeFailure(f"stock's door menu never opened on door {door}: {reply}")
+
+
+def row_point(menu, action):
+    """The centre of the menu row that sends `action`."""
+    for row in menu["rows"]:
+        if row[0] == action:
+            if row[5] == 0:
+                raise SmokeFailure(f"the menu row for action {action} has no label: {menu}")
+            return ((row[1] + row[3]) // 2, (row[2] + row[4]) // 2)
+    raise SmokeFailure(f"the door menu has no row for action {action}: {menu}")
+
+
+def wait_receipt(probes, guard, deadline, owner, previous, within=20):
+    """The owner's next command receipt after `previous` once it is final."""
+    until = min(deadline, time.monotonic() + within)
+    while time.monotonic() < until:
+        receipt = _states(probes, deadline, guard)[owner].get("receipt") or {}
+        if receipt.get("command", 0) > previous and receipt.get("status") in (2, 3, 4, 5):
+            return receipt
+        time.sleep(0.1)
+    raise SmokeFailure(f"no final receipt after command {previous}")
+
+
+def wait_door(probes, guard, deadline, grid, open_, within=20):
+    """Waits until both clients show the door on `grid` open (or closed). A
+    door's structure changes as it opens and closes; its tile does not."""
+    until = min(deadline, time.monotonic() + within)
+    shown = []
+    while time.monotonic() < until:
+        shown = [[door[2] for door in state.get("doors", []) if door[0] == grid]
+                 for state in _states(probes, deadline, guard)]
+        if all(found == [open_] for found in shown):
+            return
+        time.sleep(0.2)
+    raise SmokeFailure(f"the door on {grid} never showed {'open' if open_ else 'closed'} on both clients: {shown}")
+
+
+def transient(receipt):
+    """A refusal that only says the state was catching up: click again."""
+    return receipt.get("status") == 2 and receipt.get("reason") in TRANSIENT_REASONS
 
 
 def owner_of(states, identity):
@@ -135,36 +210,81 @@ def main(argv=None):
                 raise SmokeFailure("the merc never reached the locked door")
         print(f"The merc stands at the locked door (grid {seed['door']}); picking the lock.", flush=True)
 
-        # 2. Pick the lock through the controller until it opens.
-        for attempt in range(MAXIMUM_ATTEMPTS):
-            request = probes[owner].send("DOOR_ACTION", *identity, seed["door"], LOCKPICK)
-            reply = probes[owner].receive(request, "door_action", deadline, guard)
-            evidence["attempts"].append(reply)
-            if reply.get("structure") != seed["structure"]:
-                raise SmokeFailure(f"the controller addressed another door: {reply}")
+        # 2. Stock's door click: the door cursor over the door; a click is
+        # answered "locked" and the door menu opens; its Lockpick row picks the
+        # lock, retried the same way until it opens.
+        probe = probes[owner]
+        point = door_point(probe, guard, deadline, seed["door"])
+        evidence["door_point"] = list(point)
+        mouse_at(probe, guard, deadline, *point)
+        wait_cursor(probe, guard, deadline, DOOR)
+        evidence["transient"] = []
+        for attempt in range(MAXIMUM_ATTEMPTS * 2):
+            if len(evidence["attempts"]) >= MAXIMUM_ATTEMPTS:
+                break
+            previous = (_states(probes, deadline, guard)[owner].get("receipt") or {}).get("command", 0)
+            click(probe, guard, deadline, *point, "LEFT")
+            opened = wait_receipt(probes, guard, deadline, owner, previous)
+            if transient(opened):
+                # "State catching up; retry", as the command line says.
+                evidence["transient"].append(opened)
+                time.sleep(0.5)
+                continue
+            if opened.get("status") != 2 or opened.get("reason") != DOOR_LOCKED:
+                raise SmokeFailure(f"the click on the locked door was not answered as locked: {opened}")
+            menu = door_menu(probe, guard, deadline, seed["door"])
+            target = row_point(menu, LOCKPICK)
+            click(probe, guard, deadline, *target, "LEFT")
+            picked = wait_receipt(probes, guard, deadline, owner, opened["command"])
+            if transient(picked):
+                evidence["transient"].append(picked)
+                mouse_at(probe, guard, deadline, *point)
+                time.sleep(0.5)
+                continue
+            evidence["attempts"].append({"menu": menu["rows"], "lockpick": target, "receipt": picked})
+            if picked.get("status") != 3:
+                raise SmokeFailure(f"the Lockpick row did not run the stock lockpick: {picked}")
             settle = time.monotonic() + 8
-            while time.monotonic() < settle:
-                states = _states(probes, deadline, guard)
-                receipt = states[owner].get("receipt") or {}
-                if receipt.get("command") == reply.get("command") and receipt.get("status") in (2, 3, 4, 5):
-                    reply["receipt"] = receipt
-                if lock_states(log_text(server))[-1:] == [0]:
-                    break
+            while time.monotonic() < settle and lock_states(log_text(server))[-1:] != [0]:
                 time.sleep(0.25)
             if lock_states(log_text(server))[-1:] == [0]:
                 break
+            mouse_at(probe, guard, deadline, *point)
         else:
             raise SmokeFailure(f"the lock never opened after {MAXIMUM_ATTEMPTS} lockpick attempts: {evidence['attempts']}")
         evidence["lock_states"] = lock_states(log_text(server))
         if evidence["lock_states"][:1] != [1]:
             raise SmokeFailure(f"the door was not locked before the attempts: {evidence['lock_states']}")
-        submitted = [attempt for attempt in evidence["attempts"] if attempt.get("submitted")]
+
+        # 3. Out of combat stock's successful lockpick also opens the door
+        # (Handle Doors.cpp), on both clients. A click on the open door closes
+        # it. The merc may still be finishing the animation; a click then is
+        # refused, as stock ignores clicks while a merc is busy, so the player
+        # clicks again a moment later.
+        wait_door(probes, guard, deadline, seed["door"], True)
+        refused = []
+        for _ in range(20):
+            previous = (_states(probes, deadline, guard)[owner].get("receipt") or {}).get("command", 0)
+            click(probe, guard, deadline, *point, "LEFT")
+            opened = wait_receipt(probes, guard, deadline, owner, previous)
+            if opened.get("status") == 3:
+                break
+            if opened.get("status") != 2 or opened.get("reason") not in (12, *TRANSIENT_REASONS):
+                raise SmokeFailure(f"the click on the unlocked door did not open it: {opened}")
+            refused.append(opened)
+            time.sleep(0.5)
+        else:
+            raise SmokeFailure(f"the open door never closed: {refused}")
+        evidence["refused_while_busy"] = len(refused)
+        wait_door(probes, guard, deadline, seed["door"], False)
+        evidence["closed"] = opened
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
-        print(f"PASS: the owner walked the merc to the locked door and picked it through the controller; the stock "
-              f"lockpick opened the lock after {len(evidence['attempts'])} attempt(s) ({len(submitted)} submitted).",
-              flush=True)
+        print(f"PASS: the owner walked the merc to the locked door; a click there showed the door cursor and was "
+              f"answered with stock's door menu; its Lockpick row opened the lock after "
+              f"{len(evidence['attempts'])} attempt(s) and stock opened the door on both clients; a last click "
+              f"closed it on both clients.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

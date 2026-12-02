@@ -1164,6 +1164,49 @@ void TestDoorSelectionProducesExactInverseIntent()
 		"an open door offers no locked-door menu");
 }
 
+void TestStockDoorClickAndMenu()
+{
+	using Cursor = FullEngineCoopClientController::ActionCursor;
+	const TacticalWorldSnapshot snapshot = Snapshot(true, 0, {
+		TacticalDoorSnapshot{1000, 41, false},
+		TacticalDoorSnapshot{1001, 42, true},
+		TacticalDoorSnapshot{1003, 43, false}});
+	const std::array<TacticalEntityId, 3> assigned{
+		TacticalEntityId{1, 1}, TacticalEntityId{2, 1},
+		TacticalEntityId{3, 1}};
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	CHECK(controller.doorUsable(view, 1000) && controller.doorUsable(view, 1001) &&
+		!controller.doorUsable(view, 1003) && !controller.doorUsable(view, 999),
+		"only a door the merc stands at is usable, as stock's door cursor shows");
+	const FullEngineCoopClientIntentRequest open = controller.clickDoor(view, 1000);
+	const auto* opening = std::get_if<CoopSession::DoorOpenCloseTacticalIntent>(&open.payload);
+	CHECK(open && open.actor == (TacticalEntityId{1, 1}) && opening && opening->baseGrid == 1000 &&
+		opening->structureId == 41 && opening->desiredOpen && !controller.selectingDoor(),
+		"a click on a closed door asks to open it; no menu before the authority answers");
+	const FullEngineCoopClientIntentRequest close = controller.clickDoor(view, 1001);
+	const auto* closing = std::get_if<CoopSession::DoorOpenCloseTacticalIntent>(&close.payload);
+	CHECK(close && closing && closing->baseGrid == 1001 && !closing->desiredOpen,
+		"a click on an open door closes it");
+	CHECK(!controller.clickDoor(view, 1003), "a far door is not opened from afar");
+	CHECK(!controller.openDoorMenu(view, 1001) && !controller.openDoorMenu(view, 1003) &&
+		!controller.selectingDoor(), "the door menu opens only on a closed door the merc stands at");
+	CHECK(controller.openDoorMenu(view, 1000) && controller.selectingDoor() &&
+		controller.selectedDoorBaseGrid() == 1000 && controller.selectedDoorStructureId() == 41,
+		"a locked answer opens stock's menu on exactly that door");
+	CHECK(!controller.clickDoor(view, 1000), "while the menu is open a door click waits");
+	const FullEngineCoopClientIntentRequest pick = controller.submitDoorAction(view, 3);
+	const auto* action = std::get_if<CoopSession::DoorActionTacticalIntent>(&pick.payload);
+	CHECK(pick && action && action->baseGrid == 1000 && action->structureId == 41 && action->action == 3 &&
+		!controller.selectingDoor(), "the menu's Lockpick row names the exact door and closes the menu");
+	CHECK(controller.openDoorMenu(view, 1000), "the menu opens again");
+	controller.cancelDoorSelection();
+	CHECK(!controller.selectingDoor(), "Cancel closes the menu");
+	CHECK(controller.beginActionCursor(view, Cursor::Fire) && !controller.clickDoor(view, 1000),
+		"the action cursor owns world clicks");
+}
+
 void TestExactDoorSelectionIsTransactionalAndEpochBound()
 {
 	const std::vector<TacticalDoorSnapshot> doors{
@@ -2200,6 +2243,7 @@ int main()
 	TestRemainingTypedActions();
 	TestExactAttackTargetSelectionFailsClosed();
 	TestStockActionCursorLocksAimsAndCancels();
+	TestStockDoorClickAndMenu();
 	TestAttackTargetingUsesCanonicalHostility();
 	TestMeleeTargetingOffersOnlyAdjacentHostiles();
 	TestFirstAidOffersSelfAid();

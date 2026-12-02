@@ -388,6 +388,7 @@ bool IsKnownCoopTacticalIntentReceiptReason(
 		case CoopTacticalIntentReceiptReason::SessionEnded:
 		case CoopTacticalIntentReceiptReason::AuthoritySequenceExhausted:
 		case CoopTacticalIntentReceiptReason::NativeAttackInterrupted:
+		case CoopTacticalIntentReceiptReason::DoorLocked:
 			return true;
 	}
 	return false;

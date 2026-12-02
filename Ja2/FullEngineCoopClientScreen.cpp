@@ -2,6 +2,7 @@
 
 #include "FullEngineCoopClientController.h"
 #include "FullEngineCoopClientCursorPolicy.h"
+#include "FullEngineCoopClientDoorMenuPolicy.h"
 #include "FullEngineCoopClientHoverPolicy.h"
 #include "FullEngineCoopClientMedicalInput.h"
 #include "FullEngineCoopClientCampaignActionInput.h"
@@ -25,6 +26,8 @@
 #include "Cursor Control.h"
 #include "Cursors.h"
 #include "Font Control.h"
+#include "Interface.h"
+#include "Text.h"
 #include "Render Dirty.h"
 #include "english.h"
 #include "input.h"
@@ -634,6 +637,13 @@ bool HoveredActor(TacticalEntityId& actor) noexcept
 	return true;
 }
 
+// True when a drawn actor is under the mouse (stock's gfUIFullTargetFound).
+bool ActorUnderMouse() noexcept
+{
+	TacticalEntityId hovered;
+	return HoveredActor(hovered) && hovered.valid();
+}
+
 // The world tile under the mouse, or -1 off the map view.
 std::int32_t GridUnderMouse() noexcept
 {
@@ -794,6 +804,99 @@ void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentat
 	}
 }
 
+// Stock's door click and door menu (11.2; Handle Doors.cpp, Interface.cpp).
+// A click on a door the selected merc stands at opens it, or closes it when
+// open. When the authority answers that the door is locked, stock's door menu
+// opens beside the click; its choice is the co-op door action.
+struct PendingDoorClick
+{
+	std::uint64_t command = 0;
+	std::uint64_t world = 0;
+	std::int32_t grid = -1;
+	std::int32_t x = 0;
+	std::int32_t y = 0;
+};
+PendingDoorClick PendingDoor;
+std::int32_t DoorMenuAnchorX = 0;
+std::int32_t DoorMenuAnchorY = 0;
+
+FullEngineCoopClientDoorMenuView CurrentDoorMenu() noexcept
+{
+	FullEngineCoopClientDoorMenuView menu;
+	if (!Controller.selectingDoor()) return menu;
+	menu.open = true;
+	menu.doorGrid = Controller.selectedDoorBaseGrid();
+	menu.viewLeft = gsVIEWPORT_START_X;
+	menu.viewTop = gsVIEWPORT_WINDOW_START_Y;
+	menu.viewRight = gsVIEWPORT_END_X;
+	menu.viewBottom = gsVIEWPORT_WINDOW_END_Y;
+	menu.anchorX = DoorMenuAnchorX;
+	menu.anchorY = DoorMenuAnchorY;
+	// Stock's button texts, by the HANDLE_DOOR_* code each row sends.
+	for (std::size_t row = 0; row < FullEngineCoopClientDoorMenuRows; ++row)
+	{
+		int icon = CANCEL_ICON;
+		switch (FullEngineCoopClientDoorMenuActions[row])
+		{
+			case 6: icon = USE_KEYRING_ICON; break;
+			case 9: icon = USE_CROWBAR_ICON; break;
+			case 3: icon = LOCKPICK_DOOR_ICON; break;
+			case 7: icon = EXPLOSIVE_DOOR_ICON; break;
+			case 2: icon = EXAMINE_DOOR_ICON; break;
+			case 4: icon = BOOT_DOOR_ICON; break;
+			case 8: icon = UNTRAP_DOOR_ICON; break;
+			default: break;
+		}
+		const CHAR16* const text = pTacticalPopupButtonStrings[icon];
+		std::size_t length = 0;
+		// '|' marks stock's hotkey underline; it is not drawn.
+		for (std::size_t unit = 0; text != nullptr && text[unit] != 0 &&
+				length < FullEngineCoopClientDoorMenuLabelUnits; ++unit)
+			if (text[unit] != L'|') menu.labels[row][length++] = static_cast<std::uint16_t>(text[unit]);
+		menu.labelLengths[row] = static_cast<std::uint8_t>(length);
+	}
+	return menu;
+}
+
+// The door click's answer: a locked door opens stock's menu on that door.
+void RefreshDoorMenu(const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view) noexcept
+{
+	if (PendingDoor.command == 0) return;
+	if (presentation.state.worldGeneration != PendingDoor.world)
+	{
+		PendingDoor = {};
+		return;
+	}
+	if (!presentation.hasLastReceipt || presentation.lastReceipt.commandId != PendingDoor.command) return;
+	const CoopSession::CoopTacticalIntentReceipt& receipt = presentation.lastReceipt;
+	if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Rejected &&
+		receipt.reason == CoopSession::CoopTacticalIntentReceiptReason::DoorLocked &&
+		Controller.openDoorMenu(view, PendingDoor.grid))
+	{
+		DoorMenuAnchorX = PendingDoor.x;
+		DoorMenuAnchorY = PendingDoor.y;
+	}
+	PendingDoor = {};
+}
+
+// A left-click while the door menu is open: a row acts (Cancel closes it),
+// and a click off the menu closes it, as stock's popup does.
+void HandleDoorMenuClick(FullEngineCoopClientControllerView& view, std::int32_t x, std::int32_t y) noexcept
+{
+	FullEngineCoopClientDoorMenuGeometry geometry;
+	std::uint8_t action = FullEngineCoopClientDoorMenuCancel;
+	bool inside = false;
+	if (!BuildFullEngineCoopClientDoorMenuGeometry(CurrentDoorMenu(), geometry) ||
+		!HitTestFullEngineCoopClientDoorMenu(geometry, x, y, action, inside))
+	{
+		if (!inside) Controller.cancelDoorSelection();
+		return;
+	}
+	if (action == FullEngineCoopClientDoorMenuCancel) Controller.cancelDoorSelection();
+	else (void)Submit(Controller.submitDoorAction(view, action), view);
+}
+
 void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view,
 	bool retirementEligible, bool medicalModal) noexcept
@@ -871,7 +974,9 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		if (event.usEvent == RIGHT_BUTTON_UP)
 		{
 			RetirementConfirmation.cancel();
-			if (!Controller.inventoryOpen() && !Controller.enteringDestination() && !Controller.selectingDoor() &&
+			// A right-click closes stock's door menu.
+			if (Controller.selectingDoor()) Controller.cancelDoorSelection();
+			else if (!Controller.inventoryOpen() && !Controller.enteringDestination() &&
 				!Controller.selectingFirstAid())
 				HandleActionRightClick(presentation, view);
 			continue;
@@ -891,6 +996,12 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				}
 				// There is no local cursor item; dropping has a separate explicit
 				// confirmation. A missed slot must never become movement or a drop.
+				continue;
+			}
+			if (Controller.selectingDoor())
+			{
+				HandleDoorMenuClick(view, static_cast<std::int32_t>(_EvMouseX(&event)),
+					static_cast<std::int32_t>(_EvMouseY(&event)));
 				continue;
 			}
 			FullEngineCoopClientPresentationClick click;
@@ -920,6 +1031,17 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					continue;
 				}
 				Controller.cancelActionCursor();
+			}
+			// Stock's door click: a door the merc stands at opens or closes; a
+			// locked one answers with the door menu (RefreshDoorMenu). A soldier
+			// under the mouse comes first, as in stock.
+			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
+				!ActorUnderMouse() && Controller.doorUsable(view, click.grid))
+			{
+				if (Submit(Controller.clickDoor(view, click.grid), view))
+					PendingDoor = {view.outstandingCommandId, presentation.state.worldGeneration, click.grid,
+						static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event))};
+				continue;
 			}
 			const auto interaction =
 				DispatchFullEngineCoopClientPresentationClick(
@@ -1068,35 +1190,10 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			}
 			continue;
 		}
+		// Stock's door menu takes the mouse; Esc closes it.
 		if (Controller.selectingDoor())
 		{
-			switch (key)
-			{
-				case TAB:
-				case DNARROW:
-					(void)Controller.selectNextDoor(view);
-					break;
-				case UPARROW:
-					(void)Controller.selectPreviousDoor(view);
-					break;
-				case ESC:
-					Controller.cancelDoorSelection();
-					break;
-				case ENTER:
-					(void)Submit(
-						Controller.submitDoorOpenClose(view), view);
-					break;
-				default:
-				{
-					// The stock locked-door menu, by key: kick, lockpick, key,
-					// crowbar, explosive, untrap, examine.
-					const std::uint8_t action = key == 'k' || key == 'K' ? 4 : key == 'l' || key == 'L' ? 3 :
-						key == 'u' || key == 'U' ? 6 : key == 'c' || key == 'C' ? 9 : key == 'x' || key == 'X' ? 7 :
-						key == 't' || key == 'T' ? 8 : key == 'e' || key == 'E' ? 2 : 0;
-					if (action) (void)Submit(Controller.submitDoorAction(view, action), view);
-					break;
-				}
-			}
+			if (key == ESC) Controller.cancelDoorSelection();
 			continue;
 		}
 
@@ -1126,10 +1223,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			case 'm':
 			case 'M':
 				(void)Controller.beginDestinationEntry(view);
-				break;
-			case 'd':
-			case 'D':
-				(void)Controller.beginDoorSelection(view);
 				break;
 			case 'q':
 			case 'Q':
@@ -1818,13 +1911,8 @@ void RenderPresentation(
 	}
 	else if (Controller.selectingDoor())
 	{
-		mprintf(20, SCREEN_HEIGHT - 64,
-			Controller.selectedDoorOpen() ? L"Door grid %d  structure %u  %ls  [Up/Down/Tab door, Enter %ls, Esc]"
-				: L"Door grid %d  structure %u  %ls  [Tab door, Enter %ls | locked: K kick L pick U key C crowbar X bomb T untrap E examine]",
-			Controller.selectedDoorBaseGrid(),
-			static_cast<unsigned>(Controller.selectedDoorStructureId()),
-			Controller.selectedDoorOpen() ? L"open" : L"closed",
-			Controller.selectedDoorOpen() ? L"close" : L"open");
+		mprintf(20, SCREEN_HEIGHT - 64, L"Locked door grid %d  [click an action, right-click or Esc closes]",
+			Controller.selectedDoorBaseGrid());
 	}
 	else if (Controller.enteringDestination())
 	{
@@ -1842,10 +1930,10 @@ void RenderPresentation(
 	else if (snapshot.turn().interruptPhase ==
 		TacticalInterruptPhase::Active)
 		mprintf(20, SCREEN_HEIGHT - 64,
-			L"Arrows scroll   click move   [ prev actor, Tab/] next   M grid   right-click act   B aid   D door   R reload   Q/E face   1/2/3 stance   Space stop/aid   T pass selected merc   Home follow   L leave");
+			L"Arrows scroll   click move   [ prev actor, Tab/] next   M grid   right-click act   B aid   click door   R reload   Q/E face   1/2/3 stance   Space stop/aid   T pass selected merc   Home follow   L leave");
 	else
 		mprintf(20, SCREEN_HEIGHT - 64,
-			L"Arrows scroll   click move   [ prev actor, Tab/] next   M grid   right-click act   B aid   D door   R reload   Q/E face   1/2/3 stance   Space stop/aid   T end   Home follow   L leave");
+			L"Arrows scroll   click move   [ prev actor, Tab/] next   M grid   right-click act   B aid   click door   R reload   Q/E face   1/2/3 stance   Space stop/aid   T end   Home follow   L leave");
 	SetFontForeground(FONT_MCOLOR_DKGRAY);
 	mprintf(20, SCREEN_HEIGHT - 40,
 		L"Worldless replica view: no local map, AI, clocks, pathing, or tactical simulation.");
@@ -1887,6 +1975,13 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	input.meleeTargeting = Controller.meleeTargeting();
 	input.throwEntry = Controller.throwTargeting();
 	input.selectingDoor = Controller.selectingDoor();
+	FullEngineCoopClientPresentationView doorPresentation;
+	if (input.overViewport && GetFullEngineCoopClientRuntime().presentationView(doorPresentation) &&
+		doorPresentation.snapshot != nullptr)
+	{
+		const FullEngineCoopClientControllerView doorView = ControllerView(doorPresentation);
+		input.overUsableDoor = !ActorUnderMouse() && Controller.doorUsable(doorView, GridUnderMouse());
+	}
 	input.selectingFirstAid = Controller.selectingFirstAid() || Controller.aidTargeting();
 	input.enteringDestination = Controller.enteringDestination();
 	input.hasSelection = Controller.selectedActor().valid();
@@ -2263,6 +2358,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	// The mouse over an enemy picks the action cursor and locks the gun before
 	// this frame's clicks, and the locked shot's preview is asked for (11.1, 10.8).
 	RefreshActionCursor(presentation, view);
+	RefreshDoorMenu(presentation, view);
 	RefreshShotPreview(presentation);
 	HandleInput(presentation, view, retirementEligible, medicalAtFrameStart);
 }
@@ -2494,6 +2590,12 @@ bool CaptureFullEngineCoopClientPresentationInventoryControls(
 			candidate.notice[i] = static_cast<unsigned char>(notice[i]);
 	}
 	output = candidate;
+	return true;
+}
+
+bool CaptureFullEngineCoopClientPresentationDoorMenu(FullEngineCoopClientDoorMenuView& output) noexcept
+{
+	output = CurrentDoorMenu();
 	return true;
 }
 

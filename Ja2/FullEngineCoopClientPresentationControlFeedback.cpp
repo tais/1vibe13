@@ -443,14 +443,12 @@ bool BuildText(TextPlan& plan, bool useMedicalPatientName = true) noexcept
 			if (!writer.append("First aid: click a wounded merc | right-click cancels")) return false;
 			break;
 		case Mode::Door:
-			if (!writer.append("Door grid ") ||
+			// Stock's locked-door menu is open on this door (11.2).
+			if (!writer.append(plan.feedback.doorOpen ? "Door grid " : "Locked door grid ") ||
 				!writer.appendSigned(plan.feedback.doorBaseGrid) ||
 				!writer.append(" structure ") ||
 				!writer.appendUnsigned(plan.feedback.doorStructureId) ||
-				!writer.append(plan.feedback.doorOpen ? " open" : " closed") ||
-				!writer.append(plan.feedback.doorOpen
-					? " | Enter close, Esc cancel"
-					: " | Enter open, Esc cancel"))
+				!writer.append(" | click an action, right-click or Esc closes"))
 				return false;
 			break;
 	}

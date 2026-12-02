@@ -9,6 +9,7 @@
 #include <Ja2/FullEngineCoopClientPresentationRuntime.h>
 #include <Ja2/FullEngineCoopClientRuntime.h>
 #include <Ja2/FullEngineCoopClientScreen.h>
+#include <Ja2/FullEngineCoopClientDoorMenuPolicy.h>
 #include <Ja2/ScreenIDs.h>
 #include <Ja2/gameloop.h>
 
@@ -351,6 +352,15 @@ void ReplyState(std::uint64_t request) noexcept
 			actor.loadout.secondaryHand.chambered ? "true" : "false",
 			actor.loadout.secondaryHand.ammunitionState && actor.loadout.secondaryHand.ammunitionCondition < 0
 				? "true" : "false");
+	}
+	// The replicated doors: base grid, structure and open.
+	std::fputs("],\"doors\":[", stdout);
+	bool firstDoor = true;
+	for (const TacticalDoorSnapshot& door : snapshot.doors())
+	{
+		std::printf("%s[%d,%u,%s]", firstDoor ? "" : ",", door.baseGrid, static_cast<unsigned>(door.structureId),
+			door.open ? "true" : "false");
+		firstDoor = false;
 	}
 	std::fputs("]}", stdout);
 	FlushReply();
@@ -1766,6 +1776,89 @@ void ReplyAimPreview(std::uint64_t request) noexcept
 		else if (character >= 32 && character < 127) std::printf("%c", character);
 	}
 	std::printf("\"}");
+	FlushReply();
+}
+
+// GRID_POINT grid: a screen point on the map view that a click resolves to
+// this tile and that no drawn body covers (the centre of all such points,
+// scanned every 4 pixels), as a player points at the tile beside a soldier
+// standing on it; found false when no such point is on the view.
+void ReplyGridPoint(std::uint64_t request, std::uint64_t grid) noexcept
+{
+	std::int64_t sumX = 0, sumY = 0, count = 0;
+	std::vector<std::array<std::int32_t, 2>> points;
+	std::vector<FullEngineCoopClientActorScreenBox> bodies;
+	FullEngineCoopClientPresentationView presentation;
+	if (GetCurrentScreen() == GAME_SCREEN && GetFullEngineCoopClientRuntime().presentationView(presentation) &&
+		presentation.snapshot != nullptr)
+		for (const TacticalActorSnapshot& actor : presentation.snapshot->actors())
+		{
+			FullEngineCoopClientActorScreenBox body;
+			std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits> name{};
+			if (ProjectFullEngineCoopClientPresentationActor(actor.id, body, name)) bodies.push_back(body);
+		}
+	if (GetCurrentScreen() == GAME_SCREEN && grid <= static_cast<std::uint64_t>(INT32_MAX))
+		for (std::int32_t y = 0; y < gsVIEWPORT_WINDOW_END_Y; y += 4)
+			for (std::int32_t x = 0; x < SCREEN_WIDTH; x += 4)
+			{
+				bool covered = false;
+				for (const FullEngineCoopClientActorScreenBox& body : bodies)
+					covered = covered || body.contains(x, y);
+				FullEngineCoopClientPresentationClick click;
+				if (!covered && ResolveFullEngineCoopClientPresentationClick(x, y, click) &&
+					click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
+					click.grid == static_cast<std::int32_t>(grid))
+				{
+					sumX += x;
+					sumY += y;
+					++count;
+					points.push_back({x, y});
+				}
+			}
+	// The sampled point nearest the centre: the centre itself may lie under a
+	// body when the uncovered part of the tile surrounds it.
+	std::array<std::int32_t, 2> best{};
+	std::int64_t bestDistance = -1;
+	for (const auto& point : points)
+	{
+		const std::int64_t dx = point[0] - (count ? sumX / count : 0);
+		const std::int64_t dy = point[1] - (count ? sumY / count : 0);
+		if (bestDistance < 0 || dx * dx + dy * dy < bestDistance)
+		{
+			bestDistance = dx * dx + dy * dy;
+			best = point;
+		}
+	}
+	std::printf("%s{\"request\":%llu,\"kind\":\"grid_point\",\"found\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), count != 0 ? "true" : "false");
+	if (count != 0)
+		std::printf(",\"point\":[%d,%d],\"samples\":%lld", best[0], best[1], static_cast<long long>(count));
+	std::printf("}");
+	FlushReply();
+}
+
+// DOOR_MENU: stock's locked-door menu as the tactical view shows it now: its
+// door and each row's HANDLE_DOOR_* action (0 = Cancel) and rectangle.
+void ReplyDoorMenu(std::uint64_t request) noexcept
+{
+	FullEngineCoopClientDoorMenuView menu;
+	FullEngineCoopClientDoorMenuGeometry geometry;
+	const bool open = GetCurrentScreen() == GAME_SCREEN && CaptureFullEngineCoopClientPresentationDoorMenu(menu) &&
+		BuildFullEngineCoopClientDoorMenuGeometry(menu, geometry);
+	std::printf("%s{\"request\":%llu,\"kind\":\"door_menu\",\"open\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), open ? "true" : "false");
+	if (open)
+	{
+		std::printf(",\"door\":%d,\"rows\":[", menu.doorGrid);
+		for (std::size_t row = 0; row < FullEngineCoopClientDoorMenuRows; ++row)
+		{
+			const FullEngineCoopClientDoorMenuRect& rect = geometry.rows[row];
+			std::printf("%s[%u,%d,%d,%d,%d,%u]", row ? "," : "", unsigned(FullEngineCoopClientDoorMenuActions[row]),
+				rect.left, rect.top, rect.right, rect.bottom, unsigned(menu.labelLengths[row]));
+		}
+		std::printf("]");
+	}
+	std::printf("}");
 	FlushReply();
 }
 
@@ -3288,6 +3381,21 @@ private:
 		{
 			if (!cursor.exhausted()) ReplyError(request, "DAMAGE_UI takes only a request id");
 			else ReplyDamageUi(request);
+			return;
+		}
+		if (operation == "GRID_POINT")
+		{
+			std::string_view token;
+			std::uint64_t grid = 0;
+			if (!cursor.next(token) || !ParseInteger(token, grid) || !cursor.exhausted())
+				ReplyError(request, "GRID_POINT takes a grid");
+			else ReplyGridPoint(request, grid);
+			return;
+		}
+		if (operation == "DOOR_MENU")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "DOOR_MENU takes no arguments");
+			else ReplyDoorMenu(request);
 			return;
 		}
 		if (operation == "CENTER")

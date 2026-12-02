@@ -28,6 +28,22 @@ constexpr std::uint8_t Ja2CrouchedStance = 3;
 constexpr std::uint8_t Ja2ProneStance = 1;
 constexpr std::uint8_t Ja2TacticalTeamCount = 11;
 
+// True when one of stock's locked-door menu actions (the HANDLE_DOOR_* codes
+// the co-op door action carries) can be prepared for this merc and door.
+bool DoorMenuOffered(const DedicatedCoopTacticalLiveState& liveState, TacticalEntityId actor,
+	TacticalWorldObjectId door) noexcept
+{
+	for (const std::uint8_t action : {std::uint8_t{6}, std::uint8_t{9}, std::uint8_t{3}, std::uint8_t{7},
+			std::uint8_t{2}, std::uint8_t{4}, std::uint8_t{8}})
+	{
+		AuthoritativeDoorActionCommand command{};
+		if (CoopSession::IsSupportedTacticalDoorAction(action) &&
+			liveState.prepareDoorAction(actor, door, action, command))
+			return true;
+	}
+	return false;
+}
+
 static_assert(CoopSession::MaximumTacticalFirearmAimTime ==
 	TacticalMaximumAimedFirearmAimTime,
 	"co-op firearm aim vocabulary must match the command boundary");
@@ -637,13 +653,17 @@ bool DedicatedCoopTacticalHost::translate(
 				return;
 			}
 			AuthoritativeDoorOpenCloseCommand prepared{};
+			const TacticalWorldObjectId door{payload.baseGrid, payload.structureId};
 			if (!liveState_->prepareDoorOpenClose(
-					intent.actor,
-					TacticalWorldObjectId{
-						payload.baseGrid, payload.structureId},
-					payload.desiredOpen, prepared))
+					intent.actor, door, payload.desiredOpen, prepared))
 			{
-				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+				// Stock brings up its door menu when a merc reaches a locked
+				// door (Handle Doors.cpp): one of the menu's actions can be
+				// prepared exactly when the door is closed, locked and seen and
+				// the merc stands at it. The client then shows the menu (11.2).
+				reason = payload.desiredOpen && DoorMenuOffered(*liveState_, intent.actor, door)
+					? CoopTacticalIntentReceiptReason::DoorLocked
+					: CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
 				return;
 			}

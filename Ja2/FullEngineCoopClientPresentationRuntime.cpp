@@ -532,6 +532,10 @@ public:
 		FullEngineCoopClientHoverLabel hover;
 		(void)chooseHover(view, hover);
 		passiveUi_.updateHover(hover);
+		// Stock's door menu while it is open (11.2).
+		FullEngineCoopClientDoorMenuView doorMenu;
+		(void)CaptureFullEngineCoopClientPresentationDoorMenu(doorMenu);
+		passiveUi_.updateDoorMenu(doorMenu);
 		const FullEngineCoopClientPresentationMapPlan* const plan = view.mapPlan;
 		// Life lost since the previous snapshot floats as stock's damage
 		// numbers (10.6b), placed beside the body and drifting up and right.

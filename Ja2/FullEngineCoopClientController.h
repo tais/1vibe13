@@ -146,6 +146,14 @@ public:
 	bool throwTargeting() const noexcept { return throwTargeting_; }
 	bool aidTargeting() const noexcept { return aidTargeting_; }
 
+	// Stock's door click (11.2; Handle Doors.cpp): a door the selected merc
+	// stands at opens, or closes when open; the authority answers a locked one
+	// with DoorLocked and the client opens the door menu on that exact door
+	// (selectingDoor), whose choice is submitDoorAction.
+	bool doorUsable(const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) const noexcept;
+	FullEngineCoopClientIntentRequest clickDoor(
+		const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) noexcept;
+	bool openDoorMenu(const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) noexcept;
 	bool beginDoorSelection(
 		const FullEngineCoopClientControllerView& view) noexcept;
 	bool selectNextDoor(

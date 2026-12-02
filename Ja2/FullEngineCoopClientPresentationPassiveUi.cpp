@@ -888,6 +888,87 @@ bool RenderHoverLabel(const PreparedHoverLabel& prepared,
 			prepared.barFill, Get16BPPColor(FROMRGB(200, 20, 20)));
 }
 
+// Stock's locked-door menu (11.2; Interface.cpp InitDoorOpenMenu): a dark box
+// beside the clicked door, one row per stock button text, Cancel last. Input
+// hit-tests the same geometry (FullEngineCoopClientDoorMenuPolicy.h).
+struct PreparedDoorMenu
+{
+	bool visible = false;
+	FullEngineCoopClientPassiveUiRect border;
+	FullEngineCoopClientPassiveUiRect inner;
+	std::array<PreparedRosterTextRun<FullEngineCoopClientDoorMenuLabelUnits>, FullEngineCoopClientDoorMenuRows> rows{};
+};
+
+bool PrepareDoorMenu(const FullEngineCoopClientPassiveUiModel& model,
+	const FullEngineCoopClientPassiveUiLayout& layout,
+	PreparedDoorMenu& output) noexcept
+{
+	PreparedDoorMenu candidate;
+	const FullEngineCoopClientDoorMenuView& menu = model.doorMenu;
+	if (!menu.open)
+	{
+		output = candidate;
+		return true;
+	}
+	FullEngineCoopClientDoorMenuGeometry geometry;
+	if (!BuildFullEngineCoopClientDoorMenuGeometry(menu, geometry) || !gfFontsInit ||
+		TINYFONT1 < 0 || TINYFONT1 >= MAX_FONTS || !IsFontLoaded(TINYFONT1))
+		return false;
+	HVOBJECT const font = GetFontObject(TINYFONT1);
+	if (font == nullptr || font->pETRLEObject == nullptr || font->usNumberOfObjects == 0)
+		return false;
+	const std::int32_t fontHeight =
+		static_cast<std::int32_t>(font->pETRLEObject[0].usHeight) +
+		font->pETRLEObject[0].sOffsetY;
+	// The menu stays above the TEAM panel, on the screen.
+	if (fontHeight <= 0 || fontHeight > FullEngineCoopClientDoorMenuRowHeight || !layout.panel.valid() ||
+		geometry.box.left < 0 || geometry.box.top < 0 || geometry.box.right > layout.screenWidth ||
+		geometry.box.bottom > layout.panel.top)
+		return false;
+	candidate.border = {geometry.box.left, geometry.box.top, geometry.box.right, geometry.box.bottom};
+	candidate.inner = {geometry.box.left + 1, geometry.box.top + 1, geometry.box.right - 1, geometry.box.bottom - 1};
+	for (std::size_t row = 0; row < FullEngineCoopClientDoorMenuRows; ++row)
+	{
+		if (menu.labelLengths[row] > FullEngineCoopClientDoorMenuLabelUnits) return false;
+		auto& run = candidate.rows[row];
+		run.font = font;
+		// A character the tiny font lacks is left out rather than losing the menu.
+		for (std::size_t unit = 0; unit < menu.labelLengths[row]; ++unit)
+		{
+			INT16 glyph = -1;
+			if (!ResolveRosterGlyph(font, static_cast<CHAR16>(menu.labels[row][unit]), glyph)) continue;
+			run.glyphs[run.count] = static_cast<std::uint16_t>(glyph);
+			run.widths[run.count] = GetWidth(font, glyph);
+			++run.count;
+		}
+		const FullEngineCoopClientDoorMenuRect& area = geometry.rows[row];
+		run.x = area.left + 4;
+		run.y = area.top + (FullEngineCoopClientDoorMenuRowHeight - fontHeight) / 2;
+		run.clip = {area.left, area.top, area.right, area.bottom};
+	}
+	candidate.visible = true;
+	output = candidate;
+	return true;
+}
+
+bool RenderDoorMenu(const PreparedDoorMenu& prepared,
+	PIXEL* pixels, std::uint32_t pitchBytes,
+	std::int32_t surfaceWidth, std::int32_t surfaceHeight) noexcept
+{
+	if (!prepared.visible) return true;
+	if (!FillPixelRectangle(pixels, pitchBytes, surfaceWidth, surfaceHeight,
+			prepared.border, Get16BPPColor(FROMRGB(150, 140, 110))) ||
+		!FillPixelRectangle(pixels, pitchBytes, surfaceWidth, surfaceHeight,
+			prepared.inner, Get16BPPColor(FROMRGB(30, 28, 24))))
+		return false;
+	const PIXEL text = Get16BPPColor(FROMRGB(240, 230, 200));
+	const PIXEL shadow = Get16BPPColor(FROMRGB(0, 0, 0));
+	for (const auto& row : prepared.rows)
+		if (row.count != 0 && !DrawPreparedRosterTextRun(pixels, pitchBytes, row, text, shadow))
+			return false;
+	return true;
+}
+
 // Stock's damage counter (Interface Control.cpp): "-N" in white over black in
 // the tiny font beside the hurt soldier.
 struct PreparedDamageNumbers
@@ -963,12 +1044,14 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 	PreparedMessageLog preparedMessages;
 	PreparedHoverLabel preparedHover;
 	PreparedDamageNumbers preparedDamage;
+	PreparedDoorMenu preparedDoorMenu;
 	if (!PrepareRosterText(model, layout.panel, preparedText) ||
 		!PrepareStatusFeedbackText(model, layout.panel, preparedFeedback) ||
 		!PrepareTurnBanner(model, layout, preparedBanner) ||
 		!PrepareMessageLog(model, layout, preparedMessages) ||
 		!PrepareHoverLabel(model, layout, preparedHover) ||
-		!PrepareDamageNumbers(model, layout, preparedDamage))
+		!PrepareDamageNumbers(model, layout, preparedDamage) ||
+		!PrepareDoorMenu(model, layout, preparedDoorMenu))
 		return false;
 	UINT32 pitch = 0;
 	UINT8* const pixels = LockVideoSurface(FRAME_BUFFER, &pitch);
@@ -1003,7 +1086,10 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 				reinterpret_cast<PIXEL*>(pixels), pitch,
 				SCREEN_WIDTH, SCREEN_HEIGHT) &&
 			RenderDamageNumbers(preparedDamage,
-				reinterpret_cast<PIXEL*>(pixels), pitch);
+				reinterpret_cast<PIXEL*>(pixels), pitch) &&
+			RenderDoorMenu(preparedDoorMenu,
+				reinterpret_cast<PIXEL*>(pixels), pitch,
+				SCREEN_WIDTH, SCREEN_HEIGHT);
 	}
 	catch (...)
 	{
@@ -1657,6 +1743,12 @@ void FullEngineCoopClientPresentationPassiveUi::updateHover(
 	const FullEngineCoopClientHoverLabel& hover) noexcept
 {
 	model_.hover = hover;
+}
+
+void FullEngineCoopClientPresentationPassiveUi::updateDoorMenu(
+	const FullEngineCoopClientDoorMenuView& menu) noexcept
+{
+	model_.doorMenu = menu;
 }
 
 void FullEngineCoopClientPresentationPassiveUi::updateDamage(

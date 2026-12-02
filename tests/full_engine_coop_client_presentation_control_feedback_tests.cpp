@@ -526,7 +526,7 @@ void TestDoorUsesExactCurrentTokenAndState()
 			snapshot, input, plan) && plan.feedback.doorBaseGrid == 22 &&
 		plan.feedback.doorStructureId == 41 && !plan.feedback.doorOpen &&
 		TextEquals(plan,
-			"Door grid 22 structure 41 closed | Enter open, Esc cancel"),
+			"Locked door grid 22 structure 41 | click an action, right-click or Esc closes"),
 		"door feedback retains the exact adjacent authority token and inverse action");
 
 	const Plan original = plan;

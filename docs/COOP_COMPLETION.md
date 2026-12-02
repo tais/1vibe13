@@ -5334,3 +5334,73 @@ Negative controls: with the right-click left unhandled the cursor probe
 fails with "the tactical view showed cursor 1, not 3"; with the mouse-over
 switch off the fire-preview probe fails the same way when the mouse is on
 the enemy.
+
+## Phase 11.2: doors by click and stock's door menu (client and server)
+
+The client opened doors with its own mode (D, then Tab or the arrows to pick an
+adjacent door, Enter to open or close, and K/L/U/C/X/T/E for the locked-door
+actions). Stock opens doors with the mouse (`Handle Doors.cpp`,
+`Interface.cpp`), and so does the client now:
+
+- With the move cursor on a door the selected merc stands at, the cursor is
+  stock's door cursor. A click opens the door, or closes it when open. A
+  soldier under the mouse comes first, as in stock: a click on a body
+  selects, so a door the merc stands in is clicked beside him.
+- When the door is locked, the server answers the open with a new receipt
+  reason, `DoorLocked` (22). It gives that answer only when one of stock's
+  locked-door menu actions can be prepared there, which proves the door is
+  closed, locked and seen and that the merc stands at it. Otherwise the answer
+  stays a plain refusal, and a refused close is never a lock.
+- On `DoorLocked` the client opens stock's door menu beside the click, with
+  stock's own localized button texts (`pTacticalPopupButtonStrings`) in
+  stock's order: Unlock, Use Crowbar, Lockpick, Use Door Explosive, Examine
+  for Traps, Force Open, Untrap, Cancel. A click on a row sends that
+  `HANDLE_DOOR_*` action, the existing co-op door action. A click off the
+  menu, a right-click or Esc closes it. The cursor is the plain arrow over
+  the open menu.
+- Drawing and clicks share one pure geometry
+  (`Ja2/FullEngineCoopClientDoorMenuPolicy.h`), and the Screen hit-tests it
+  from the controller's own state. A world update that rebuilds the overlay
+  can't lose a click on the menu.
+- Not yet:
+  - stock greys out the buttons the merc can't use (no key, kit, crowbar,
+    explosive or points); the client offers every row and the server refuses
+    the impossible ones;
+  - stock's trap check when the menu opens (`DoTrapCheckOnStartingMenu`);
+  - walking up to a far door first (11.2b): a click on a far door is still an
+    ordinary move.
+
+The `DoorLocked` receipt exposed an older client bug. The command line under
+the view knew only the receipt reasons up to 20, and a cancelled receipt
+could only be a session end. So a locked door, or an interrupted native
+attack (reason 21, cancelled), failed the whole tactical view, which then
+rebuilt itself every frame. The line now knows every reason the protocol
+sends and follows the protocol's status rules.
+
+Unit tests:
+- protocol: `DoorLocked` is a known rejection with its exact byte and never
+  accompanies an applied command;
+- host: an open refused at a locked door names the lock, a close never does,
+  and a plain refusal tries every menu action first;
+- controller: only a door the merc stands at is usable; a click asks to open
+  or close; the menu opens only on a closed door the merc stands at, and its
+  row names the exact door and stock code;
+- door-menu geometry and hit testing; the cursor policy; the command line's
+  two new reasons.
+
+Installed evidence (`full_engine_coop_installed_door_actions.py`, seeded locked
+door): with the mouse on the door the cursor was the door cursor. A click came
+back `DoorLocked` and stock's menu opened with its eight labelled rows. A click
+on the Lockpick row ran the stock animated lockpick, retried the same way
+until the lock opened. Out of combat stock's successful lockpick also opens
+the door (`Handle Doors.cpp`), and both clients showed it open. A last click
+closed it on both clients. A click while the merc is still finishing an
+animation is refused, as stock ignores clicks then, and so is one while the
+state is catching up ("retry"); the probe clicks again, as a player would. The
+driver gained `GRID_POINT grid` (a screen point that a click resolves to that
+tile, beside any soldier standing there) and `DOOR_MENU`; STATE now lists the
+doors.
+
+Negative control (the server never answering `DoorLocked`): the probe fails
+with "the click on the locked door was not answered as locked" (reason 12, a
+plain refusal).

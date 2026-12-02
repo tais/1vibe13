@@ -7,6 +7,7 @@
 #include "FullEngineCoopClientMessageLogPolicy.h"
 #include "FullEngineCoopClientHoverPolicy.h"
 #include "FullEngineCoopClientDamagePolicy.h"
+#include "FullEngineCoopClientDoorMenuPolicy.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
@@ -195,6 +196,8 @@ struct FullEngineCoopClientPassiveUiModel
 	FullEngineCoopClientHoverLabel hover;
 	// The damage numbers floating over hurt actors (10.6b).
 	FullEngineCoopClientPassiveDamageNumbers damage;
+	// Stock's locked-door menu while it is open (11.2).
+	FullEngineCoopClientDoorMenuView doorMenu;
 };
 
 enum class FullEngineCoopClientPassiveUiModelResult : std::uint8_t
@@ -486,6 +489,7 @@ public:
 	// The actor label under the mouse, refreshed at the render boundary (the
 	// mouse and the camera move without any tactical revision).
 	void updateHover(const FullEngineCoopClientHoverLabel& hover) noexcept;
+	void updateDoorMenu(const FullEngineCoopClientDoorMenuView& menu) noexcept;
 	// The damage numbers to float, placed by the presentation at the render
 	// boundary (they age and drift on the client's clock).
 	void updateDamage(const FullEngineCoopClientPassiveDamageNumbers& damage) noexcept;

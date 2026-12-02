@@ -1262,6 +1262,26 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		DoorOpenCloseTacticalIntent{1400, 91, false}),
 		CoopTacticalIntentReceiptReason::GameplayRejected,
 		"stale, locked, trapped, non-adjacent, or unaffordable door is terminal");
+	FakeLiveState lockedDoor;
+	lockedDoor.doorPreparationSucceeds = false;
+	rejects(lockedDoor, Intent(1, DoorOpenCloseTacticalIntent{1400, 91, true}),
+		CoopTacticalIntentReceiptReason::DoorLocked,
+		"an open refused at a locked door the merc stands at names the lock, for stock's door menu");
+	CHECK(lockedDoor.doorActionPreparationCalls == 1 && lockedDoor.lastDoorAction == 6,
+		"the first stock menu action that can be prepared settles it");
+	FakeLiveState refusedClose;
+	refusedClose.doorPreparationSucceeds = false;
+	rejects(refusedClose, Intent(1, DoorOpenCloseTacticalIntent{1400, 91, false}),
+		CoopTacticalIntentReceiptReason::GameplayRejected, "a refused close never names a lock");
+	CHECK(refusedClose.doorActionPreparationCalls == 0, "a close never asks for the door menu");
+	FakeLiveState farDoor;
+	farDoor.doorPreparationSucceeds = false;
+	farDoor.doorActionPreparationSucceeds = false;
+	rejects(farDoor, Intent(1, DoorOpenCloseTacticalIntent{1400, 91, true}),
+		CoopTacticalIntentReceiptReason::GameplayRejected,
+		"an unlocked, far, unseen or busy door is refused plainly");
+	CHECK(farDoor.doorActionPreparationCalls == 7,
+		"every stock menu action is tried before an open is refused plainly");
 	FakeLiveState noCampaign;
 	noCampaign.packageActive = false;
 	rejects(noCampaign, Intent(1),

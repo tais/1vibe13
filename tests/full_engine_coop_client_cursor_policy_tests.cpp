@@ -45,7 +45,18 @@ int main()
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Throw, "throwing shows the throw cursor");
 	input = OverTheMap();
 	input.selectingDoor = true;
-	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Door, "picking a door shows the grab hand");
+	input.overUsableDoor = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "stock's open door menu shows the plain arrow");
+	input = OverTheMap();
+	input.overUsableDoor = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Door,
+		"a door the merc stands at shows stock's door cursor");
+	input.targetingAttack = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Target, "the action cursor wins over a door");
+	input = OverTheMap();
+	input.overUsableDoor = true;
+	input.hasSelection = false;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "no merc, no door cursor");
 	input = OverTheMap();
 	input.selectingFirstAid = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Aid, "picking a patient shows the first-aid cross");

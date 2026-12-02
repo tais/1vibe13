@@ -6236,7 +6236,7 @@ require_ordered_fragments(coop_damage_passive_ui_source
   "The passive overlay must draw the damage numbers over the view only"
   "bool PrepareDamageNumbers(const FullEngineCoopClientPassiveUiModel& model,"
   "run.clip = {0, 0, layout.screenWidth, layout.panel.top};"
-  "!PrepareDamageNumbers(model, layout, preparedDamage))"
+  "!PrepareDamageNumbers(model, layout, preparedDamage) ||"
   "RenderDamageNumbers(preparedDamage,")
 
 # 10.8 (first slice): an aimed shot's chance and cost before it is fired. The
@@ -6378,6 +6378,50 @@ require_ordered_fragments(coop_stock_mouse_controller_source
   "bool FullEngineCoopClientController::cycleAttackAim(std::uint8_t maximum) noexcept"
   "attackAimTime_ = attackAimTime_ >= top ? 0 : static_cast<std::uint8_t>(attackAimTime_ + 1);")
 
+# 11.2: stock's door click and door menu (Handle Doors.cpp, Interface.cpp). A
+# click on a door the selected merc stands at opens it or closes it; the
+# server answers an open at a locked door with DoorLocked (only when one of
+# stock's menu actions can be prepared there), and the client opens stock's
+# door menu beside the click; a row sends that HANDLE_DOOR_* action, a click
+# off the menu, a right-click or Esc closes it. The door cursor shows over a
+# door the merc can use; the plain arrow over the open menu.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_door_screen_source)
+require_ordered_fragments(coop_stock_door_screen_source
+  "The co-op tactical Screen must open doors and stock's door menu by click"
+  "FullEngineCoopClientDoorMenuView CurrentDoorMenu() noexcept"
+  "const CHAR16* const text = pTacticalPopupButtonStrings[icon];"
+  "void RefreshDoorMenu(const FullEngineCoopClientPresentationView& presentation,"
+  "receipt.reason == CoopSession::CoopTacticalIntentReceiptReason::DoorLocked &&"
+  "Controller.openDoorMenu(view, PendingDoor.grid))"
+  "void HandleDoorMenuClick(FullEngineCoopClientControllerView& view, std::int32_t x, std::int32_t y) noexcept"
+  "if (!inside) Controller.cancelDoorSelection();"
+  "else (void)Submit(Controller.submitDoorAction(view, action), view);"
+  "if (Submit(Controller.clickDoor(view, click.grid), view))"
+  "input.overUsableDoor = !ActorUnderMouse() && Controller.doorUsable(doorView, GridUnderMouse());"
+  "RefreshDoorMenu(presentation, view);")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientDoorMenuPolicy.h" coop_stock_door_policy_source)
+require_ordered_fragments(coop_stock_door_policy_source
+  "The door menu must list stock's locked-door actions and share one geometry for drawing and clicks"
+  "FullEngineCoopClientDoorMenuActions{{6, 9, 3, 7, 2, 4, 8, FullEngineCoopClientDoorMenuCancel}};"
+  "inline bool BuildFullEngineCoopClientDoorMenuGeometry(std::int32_t viewLeft, std::int32_t viewTop,"
+  "if (left + width > viewRight) left = anchorX - 12 - width;"
+  "inline bool HitTestFullEngineCoopClientDoorMenu(const FullEngineCoopClientDoorMenuGeometry& geometry,")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_stock_door_passive_ui_source)
+require_ordered_fragments(coop_stock_door_passive_ui_source
+  "The passive overlay must draw stock's door menu from the shared geometry"
+  "bool PrepareDoorMenu(const FullEngineCoopClientPassiveUiModel& model,"
+  "if (!BuildFullEngineCoopClientDoorMenuGeometry(menu, geometry) || !gfFontsInit ||"
+  "!PrepareDoorMenu(model, layout, preparedDoorMenu))"
+  "RenderDoorMenu(preparedDoorMenu,")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationCommandFeedback.cpp" coop_stock_door_feedback_source)
+require_ordered_fragments(coop_stock_door_feedback_source
+  "The client's command line must know every receipt reason the protocol can send"
+  "case ReceiptReason::NativeAttackInterrupted:"
+  "case ReceiptReason::DoorLocked:"
+  "receipt.reason != ReceiptReason::NativeAttackInterrupted;"
+  "receipt.reason == ReceiptReason::NativeAttackInterrupted;"
+  "case ReceiptReason::DoorLocked: return \"the door is locked\";")
+
 # 10.5 (first slice): the client's cursor is the stock cursor for what a
 # click would do, from a pure policy over the controller's modes; a cursor
 # that cannot be drawn falls back to the plain arrow, never stops the client.
@@ -6388,9 +6432,10 @@ require_ordered_fragments(coop_cursor_policy_source
   "if (input.targetingAttack)"
   "return input.meleeTargeting ? (input.emptyHand ? Cursor::Punch : Cursor::Knife) : Cursor::Target;"
   "if (input.throwEntry) return Cursor::Throw;"
-  "if (input.selectingDoor) return Cursor::Door;"
+  "if (input.selectingDoor) return Cursor::Normal;"
   "if (input.selectingFirstAid) return Cursor::Aid;"
   "if (input.enteringDestination || !input.hasSelection) return Cursor::Normal;"
+  "if (input.overUsableDoor) return Cursor::Door;"
   "return input.running ? Cursor::Run : Cursor::Walk;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_cursor_screen_source)
 require_ordered_fragments(coop_cursor_screen_source
@@ -16237,9 +16282,11 @@ require_ordered_fragments(dedicated_live_reload_host_translate_slice
   "liveState_->legacyNetworkingActive()"
   "CoopTacticalIntentReceiptReason::UnavailableContext"
   "AuthoritativeDoorOpenCloseCommand prepared"
+  "const TacticalWorldObjectId door{payload.baseGrid, payload.structureId};"
   "liveState_->prepareDoorOpenClose("
-  "payload.baseGrid, payload.structureId"
-  "payload.desiredOpen, prepared"
+  "intent.actor, door, payload.desiredOpen, prepared))"
+  "reason = payload.desiredOpen && DoorMenuOffered(*liveState_, intent.actor, door)"
+  "CoopTacticalIntentReceiptReason::DoorLocked"
   "CoopTacticalIntentReceiptReason::GameplayRejected"
   "command = prepared")
 
@@ -16286,13 +16333,13 @@ require_ordered_fragments(dedicated_live_door_controller_submit_slice
 
 foreach(dedicated_live_door_ui_contract IN ITEMS
     "Controller.selectingDoor()"
-    "Controller.selectNextDoor(view)"
-    "Controller.selectPreviousDoor(view)"
     "Controller.cancelDoorSelection()"
-    "Controller.submitDoorOpenClose(view)"
-    "Controller.beginDoorSelection(view)"
-    "Door grid %d  structure %u"
-    "D door")
+    "!ActorUnderMouse() && Controller.doorUsable(view, click.grid)"
+    "Controller.clickDoor(view, click.grid)"
+    "Controller.openDoorMenu(view, PendingDoor.grid)"
+    "Controller.submitDoorAction(view, action)"
+    "Locked door grid %d"
+    "click door")
   string(FIND "${dedicated_live_client_screen_source}"
     "${dedicated_live_door_ui_contract}"
     dedicated_live_door_ui_contract_position)
@@ -16302,19 +16349,25 @@ foreach(dedicated_live_door_ui_contract IN ITEMS
   endif()
 endforeach()
 require_ordered_fragments(dedicated_live_client_screen_source
-  "Door mode no longer remains modal ahead of ordinary commands/leave"
+  "Stock's door menu no longer remains modal ahead of ordinary commands/leave"
   "const bool modal = Controller.targetingAttack() ||"
   "Controller.enteringDestination() || Controller.selectingDoor()"
   "if (modal) RetirementConfirmation.cancel()"
   "if (leaveKey && !modal && retirementEligible)"
+  "if (Controller.selectingDoor()) Controller.cancelDoorSelection();"
   "if (Controller.selectingDoor())"
-  "case ESC:"
-  "Controller.cancelDoorSelection()"
-  "case ENTER:"
-  "Controller.submitDoorOpenClose(view)"
-  "continue"
-  "case 'd':"
-  "Controller.beginDoorSelection(view)")
+  "HandleDoorMenuClick(view, static_cast<std::int32_t>(_EvMouseX(&event)),"
+  "if (Controller.selectingDoor())"
+  "if (key == ESC) Controller.cancelDoorSelection();"
+  "continue")
+foreach(coop_stock_door_forbidden IN ITEMS
+    "Controller.beginDoorSelection(" "Controller.selectNextDoor(" "Controller.selectPreviousDoor("
+    "Controller.submitDoorOpenClose(" "case 'd':")
+  string(FIND "${dedicated_live_client_screen_source}" "${coop_stock_door_forbidden}" coop_stock_door_forbidden_position)
+  if(NOT coop_stock_door_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The co-op tactical Screen must use stock's door click and menu, not '${coop_stock_door_forbidden}'")
+  endif()
+endforeach()
 
 foreach(dedicated_live_door_controller_test_contract IN ITEMS
     "TestDoorSelectionProducesExactInverseIntent()"
@@ -20186,10 +20239,11 @@ foreach(direct_legacy_text_include_candidate IN LISTS
   endif()
 endforeach()
 # The native assertion fixture adds one test-only include for the legacy
-# MSG_VERSION/pMessageStrings boundary; production consumers remain unchanged.
-if(NOT direct_legacy_text_include_count EQUAL 242)
+# MSG_VERSION/pMessageStrings boundary. The co-op tactical Screen reads stock's
+# localized door-menu button texts (pTacticalPopupButtonStrings, 11.2).
+if(NOT direct_legacy_text_include_count EQUAL 243)
   message(FATAL_ERROR
-    "The linked export adapter plus assertion fixture must leave exactly 242 direct Text.h consumers, found ${direct_legacy_text_include_count}")
+    "The linked export adapter, assertion fixture and co-op door menu must leave exactly 243 direct Text.h consumers, found ${direct_legacy_text_include_count}")
 endif()
 
 file(READ "${SOURCE_ROOT}/tests/i18n_text_catalog_tests.cpp"

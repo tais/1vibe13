@@ -847,7 +847,7 @@ void TestControlFeedbackAndExactTargetMarkerRefresh()
 	door.doorStructureId = 41;
 	CHECK(ui.updateControlFeedback(snapshot, door) &&
 		std::strcmp(ui.model().controlFeedback.ascii.data(),
-			"Door grid 22 structure 41 closed | Enter open, Esc cancel") == 0 &&
+			"Locked door grid 22 structure 41 | click an action, right-click or Esc closes") == 0 &&
 		ui.model().doors.size() == 1 && ui.model().doors[0].selected,
 		"exact adjacent door mode selects the matching authority marker and native status");
 	const auto retainedDoorPlan = ui.model().controlFeedback;
@@ -1589,8 +1589,42 @@ void TestRosterGeometryAndPaddedRasterBounds()
 }
 }
 
+void TestDoorMenuGeometryStaysInTheViewAndHitsRows()
+{
+	FullEngineCoopClientDoorMenuGeometry geometry;
+	CHECK(BuildFullEngineCoopClientDoorMenuGeometry(0, 0, 1366, 648, 683, 300, geometry) &&
+		geometry.box.left == 695 && geometry.box.right - geometry.box.left == FullEngineCoopClientDoorMenuWidth &&
+		geometry.box.top < 300 && geometry.box.bottom > 300,
+		"stock's door menu opens beside the click, centred on it");
+	std::uint8_t action = 99;
+	bool inside = false;
+	const FullEngineCoopClientDoorMenuRect lockpick = geometry.rows[2];
+	CHECK(HitTestFullEngineCoopClientDoorMenu(geometry, lockpick.left + 3, lockpick.top + 3, action, inside) &&
+		action == 3 && inside, "the third row is stock's Lockpick");
+	const FullEngineCoopClientDoorMenuRect cancel = geometry.rows[7];
+	CHECK(HitTestFullEngineCoopClientDoorMenu(geometry, cancel.left, cancel.bottom - 1, action, inside) &&
+		action == FullEngineCoopClientDoorMenuCancel, "the last row cancels");
+	CHECK(!HitTestFullEngineCoopClientDoorMenu(geometry, geometry.box.left - 1, lockpick.top + 3, action, inside) &&
+		!inside, "a click beside the menu is off it");
+	CHECK(!HitTestFullEngineCoopClientDoorMenu(geometry, geometry.box.left, geometry.box.top, action, inside) &&
+		inside, "the border belongs to the menu but sends nothing");
+	CHECK(BuildFullEngineCoopClientDoorMenuGeometry(0, 0, 1366, 648, 1360, 640, geometry) &&
+		geometry.box.right == 1348 && geometry.box.bottom == 648,
+		"near the view's corner it opens to the left and stays inside");
+	CHECK(BuildFullEngineCoopClientDoorMenuGeometry(0, 0, 1366, 648, 2, 2, geometry) &&
+		geometry.box.left == 14 && geometry.box.top == 0, "near the top it stays inside");
+	CHECK(!BuildFullEngineCoopClientDoorMenuGeometry(0, 0, 100, 648, 50, 50, geometry),
+		"a view narrower than the menu has none");
+	FullEngineCoopClientDoorMenuView closed;
+	CHECK(!BuildFullEngineCoopClientDoorMenuGeometry(closed, geometry), "a closed menu has no geometry");
+	for (std::size_t row = 0; row + 1 < FullEngineCoopClientDoorMenuRows; ++row)
+		CHECK(CoopSession::IsSupportedTacticalDoorAction(FullEngineCoopClientDoorMenuActions[row]),
+			"every row but Cancel sends a co-op door action");
+}
+
 int main()
 {
+	TestDoorMenuGeometryStaysInTheViewAndHitsRows();
 	TestTurnBannerFollowsTheReplicatedTurn();
 	TestExactAssetsAndBounds();
 	TestOwnedModelMembershipAndRefresh();

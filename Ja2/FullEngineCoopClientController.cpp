@@ -589,6 +589,44 @@ void FullEngineCoopClientController::cancelAttackTargeting() noexcept
 	actionByHover_ = false;
 }
 
+bool FullEngineCoopClientController::doorUsable(
+	const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) const noexcept
+{
+	if (!actionsEnabled(view)) return false;
+	const TacticalDoorSnapshot* const door = view.snapshot->findDoor(baseGrid);
+	return door != nullptr && doorCandidate(view, *door);
+}
+
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::clickDoor(
+	const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) noexcept
+{
+	if (inventoryOpen_ || enteringDestination_ || targetingAttack_ || throwTargeting_ || aidTargeting_ ||
+		selectingDoor_ || selectingFirstAid_ || !doorUsable(view, baseGrid))
+		return {};
+	const TacticalDoorSnapshot* const door = view.snapshot->findDoor(baseGrid);
+	return request(view, CoopSession::DoorOpenCloseTacticalIntent{door->baseGrid, door->structureId, !door->open});
+}
+
+bool FullEngineCoopClientController::openDoorMenu(
+	const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) noexcept
+{
+	if (!doorUsable(view, baseGrid)) return false;
+	const TacticalDoorSnapshot* const door = view.snapshot->findDoor(baseGrid);
+	if (door->open) return false;
+	closeInventory();
+	cancelDestinationEntry();
+	cancelAttackTargeting();
+	cancelDoorSelection();
+	cancelFirstAidSelection();
+	selectingDoor_ = true;
+	doorActor_ = selectedActor_;
+	doorWorldEpoch_ = view.snapshot->epoch();
+	selectedDoorBaseGrid_ = door->baseGrid;
+	selectedDoorStructureId_ = door->structureId;
+	selectedDoorOpen_ = door->open;
+	return true;
+}
+
 bool FullEngineCoopClientController::beginDoorSelection(
 	const FullEngineCoopClientControllerView& view) noexcept
 {

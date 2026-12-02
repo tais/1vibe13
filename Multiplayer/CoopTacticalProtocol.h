@@ -146,7 +146,11 @@ enum class CoopTacticalIntentReceiptReason : std::uint8_t
 	AuthoritySequenceExhausted = 20,
 	// The native attack chain finished without expending a round. It may have
 	// charged stance/turn AP; this is not a pre-execution rejection or a hit.
-	NativeAttackInterrupted = 21
+	NativeAttackInterrupted = 21,
+	// An open of a closed door the merc stands at, refused because the door is
+	// locked: stock brings up its door menu here (Handle Doors.cpp), and the
+	// client does (11.2). Only ever a rejection; nothing was executed.
+	DoorLocked = 22
 };
 
 struct CoopTacticalIntentReceipt

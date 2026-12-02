@@ -235,6 +235,17 @@ void TestMaximumCommandIdFormatting()
 		plan.textLength + 1 <=
 			FullEngineCoopClientPresentationCommandFeedbackTextCapacity,
 		"the longest useful terminal line remains exactly terminated in capacity");
+
+	const auto locked = Receipt(12, 42, ReceiptStatus::Rejected, ReceiptReason::DoorLocked);
+	CHECK(BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan(
+			FeedbackInput{12, 0, true, locked}, plan) &&
+		TextEquals(plan, "Command 42 rejected (the door is locked)"),
+		"a locked door is told plainly; the door menu follows (11.2)");
+	const auto interrupted = Receipt(12, 42, ReceiptStatus::Cancelled, ReceiptReason::NativeAttackInterrupted);
+	CHECK(BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan(
+			FeedbackInput{12, 0, true, interrupted}, plan) &&
+		TextEquals(plan, "Command 42 cancelled (attack interrupted)"),
+		"an interrupted attack is a known ending, not a broken view");
 }
 
 void TestInvalidInputsPreserveOutput()

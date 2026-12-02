@@ -355,10 +355,24 @@ void TestNativeAttackInterruptionReceipt()
 		std::fill(malformed.begin() + 80, malformed.begin() + 88, 0);
 		rejectsUnchanged(malformed);
 	}
-	auto invalid = value; invalid.reason = static_cast<CoopTacticalIntentReceiptReason>(22);
+	auto locked = value;
+	locked.status = CoopTacticalIntentReceiptStatus::Rejected;
+	locked.reason = CoopTacticalIntentReceiptReason::DoorLocked;
+	locked.authoritativeSequence = 0;
+	CoopTacticalIntentReceiptBytes lockedBytes{};
+	CoopTacticalIntentReceipt lockedDecoded;
+	CHECK(EncodeCoopTacticalIntentReceipt(locked, lockedBytes) == CoopTacticalCodecResult::Success &&
+		lockedBytes[9] == 22 &&
+		DecodeCoopTacticalIntentReceipt(lockedBytes.data(), lockedBytes.size(), lockedDecoded) ==
+			CoopTacticalCodecResult::Success && lockedDecoded.reason == CoopTacticalIntentReceiptReason::DoorLocked,
+		"a locked door is a known rejection reason with its exact byte");
+	locked.status = CoopTacticalIntentReceiptStatus::Applied;
+	CHECK(EncodeCoopTacticalIntentReceipt(locked, lockedBytes) == CoopTacticalCodecResult::Invalid,
+		"a locked door never accompanies an applied command");
+	auto invalid = value; invalid.reason = static_cast<CoopTacticalIntentReceiptReason>(23);
 	CHECK(EncodeCoopTacticalIntentReceipt(invalid, bytes) == CoopTacticalCodecResult::Invalid && bytes == canonical,
 		"next unknown receipt reason remains invalid without replacing encoded bytes");
-	auto malformed = canonical; malformed[9] = 22;
+	auto malformed = canonical; malformed[9] = 23;
 	rejectsUnchanged(malformed);
 }
 

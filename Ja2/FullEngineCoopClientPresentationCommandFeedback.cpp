@@ -56,6 +56,8 @@ bool KnownReason(ReceiptReason reason) noexcept
 		case ReceiptReason::AuthoritativeDiscard:
 		case ReceiptReason::SessionEnded:
 		case ReceiptReason::AuthoritySequenceExhausted:
+		case ReceiptReason::NativeAttackInterrupted:
+		case ReceiptReason::DoorLocked:
 			return true;
 	}
 	return false;
@@ -175,13 +177,17 @@ bool ValidReceipt(
 			return receipt.reason == ReceiptReason::None;
 		case ReceiptStatus::Rejected:
 			return receipt.authoritativeSequence == 0 &&
-				receipt.reason != ReceiptReason::None;
+				receipt.reason != ReceiptReason::None &&
+				receipt.reason != ReceiptReason::NativeAttackInterrupted;
 		case ReceiptStatus::Applied:
 			return receipt.reason == ReceiptReason::None;
 		case ReceiptStatus::Discarded:
 			return receipt.reason == ReceiptReason::AuthoritativeDiscard;
 		case ReceiptStatus::Cancelled:
-			return receipt.reason == ReceiptReason::SessionEnded;
+			// As the protocol's receipt rules: a session end, or a native attack
+			// that ended without a round (it may have charged points).
+			return receipt.reason == ReceiptReason::SessionEnded ||
+				receipt.reason == ReceiptReason::NativeAttackInterrupted;
 	}
 	return false;
 }
@@ -230,6 +236,8 @@ const char* ReasonText(ReceiptReason reason) noexcept
 		case ReceiptReason::SessionEnded: return "session ended";
 		case ReceiptReason::AuthoritySequenceExhausted:
 			return "authority sequence exhausted";
+		case ReceiptReason::NativeAttackInterrupted: return "attack interrupted";
+		case ReceiptReason::DoorLocked: return "the door is locked";
 	}
 	return nullptr;
 }
