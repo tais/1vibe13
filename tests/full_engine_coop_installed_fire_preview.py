@@ -20,7 +20,7 @@ import re
 import time
 
 from full_engine_coop_installed_battle_resume import prepare_run, start_new_battle, wait_for_player_turn
-from full_engine_coop_installed_cursor import TARGET, WALK, click, cursor_reply, mouse_at, wait_cursor
+from full_engine_coop_installed_cursor import TARGET, WALK, click, cursor_reply, mouse_at, wait_cursor, wheel
 from full_engine_coop_installed_hover import actor_screen, centre, hover
 from full_engine_coop_installed_movement import _actor, _states
 from full_engine_coop_installed_process_smoke import ProcessSupervisor, SmokeFailure, process_environment
@@ -180,6 +180,11 @@ def main(argv=None):
             if (answered["preview"]["ap"] < first["preview"]["ap"] or
                     answered["preview"]["chance"] < first["preview"]["chance"]):
                 raise SmokeFailure(f"more aim cost fewer points or lowered the chance: {first} -> {answered}")
+            # Stock's wheel on the locked shot: up takes an aim level, down adds one.
+            wheel(owner, guard, deadline, *point, "UP")
+            evidence["wheel_up"] = wait_answered(owner, guard, deadline, aim=0)
+            wheel(owner, guard, deadline, *point, "DOWN")
+            answered = wait_answered(owner, guard, deadline, aim=1)
         shooter, target = tuple(answered["shooter"]), tuple(answered["target"])
         preview = answered["preview"]
         chance, cost, available = shown_numbers(answered["text"])

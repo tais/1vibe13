@@ -1164,6 +1164,29 @@ void TestDoorSelectionProducesExactInverseIntent()
 		"an open door offers no locked-door menu");
 }
 
+void TestWheelStepsAimWithinTheShot()
+{
+	using Cursor = FullEngineCoopClientController::ActionCursor;
+	const TacticalWorldSnapshot snapshot = Snapshot();
+	const std::array<TacticalEntityId, 3> assigned{
+		TacticalEntityId{1, 1}, TacticalEntityId{2, 1},
+		TacticalEntityId{3, 1}};
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	CHECK(controller.beginActionCursor(view, Cursor::Fire) && !controller.stepAttackAim(1, 2),
+		"the wheel steps no aim without a lock");
+	CHECK(controller.lockAttackTarget(view, TacticalEntityId{4, 1}) && !controller.stepAttackAim(-1, 2) &&
+		controller.attackAimTime() == 0, "no aim below the first level");
+	CHECK(controller.stepAttackAim(1, 2) && controller.stepAttackAim(1, 2) && controller.attackAimTime() == 2 &&
+		!controller.stepAttackAim(1, 2) && controller.attackAimTime() == 2,
+		"wheel down adds aim and stops at the shot's limit, without starting over");
+	CHECK(controller.stepAttackAim(-1, 2) && controller.attackAimTime() == 1 && !controller.stepAttackAim(2, 2) &&
+		controller.attackAimTime() == 1, "wheel up takes one level a step");
+	CHECK(controller.beginActionCursor(view, Cursor::Melee) && !controller.stepAttackAim(1, 2),
+		"a blade's cursor takes no aim");
+}
+
 void TestStockDoorClickAndMenu()
 {
 	using Cursor = FullEngineCoopClientController::ActionCursor;
@@ -2244,6 +2267,7 @@ int main()
 	TestExactAttackTargetSelectionFailsClosed();
 	TestStockActionCursorLocksAimsAndCancels();
 	TestStockDoorClickAndMenu();
+	TestWheelStepsAimWithinTheShot();
 	TestAttackTargetingUsesCanonicalHostility();
 	TestMeleeTargetingOffersOnlyAdjacentHostiles();
 	TestFirstAidOffersSelfAid();

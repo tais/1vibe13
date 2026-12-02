@@ -1672,6 +1672,30 @@ void ReplyClick(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool ri
 	FlushReply();
 }
 
+// WHEEL x y UP|DOWN [ALT]: the pointer moved to (x, y) and one mouse-wheel
+// step queued there for the tactical Screen, with Alt held when asked.
+void ReplyWheel(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool up, bool alt) noexcept
+{
+	if (x >= static_cast<std::uint64_t>(SCREEN_WIDTH) || y >= static_cast<std::uint64_t>(SCREEN_HEIGHT) ||
+		GetCurrentScreen() != GAME_SCREEN)
+	{
+		ReplyError(request, "WHEEL needs a point on the screen while the tactical view is shown");
+		return;
+	}
+	gusMouseXPos = static_cast<INT16>(x);
+	gusMouseYPos = static_cast<INT16>(y);
+	const auto before = GetInputQueueStatistics();
+	const UINT16 held = gfAltState;
+	if (alt) gfAltState = ALT_DOWN;
+	QueueEvent(up ? MOUSE_WHEEL_UP : MOUSE_WHEEL_DOWN, 0, (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x));
+	gfAltState = held;
+	const auto after = GetInputQueueStatistics();
+	const bool queued = after.accepted - before.accepted >= 1 && after.dropped == before.dropped;
+	std::printf("%s{\"request\":%llu,\"kind\":\"wheel\",\"queued\":%s,\"up\":%s,\"alt\":%s}", ReplyPrefix,
+		static_cast<unsigned long long>(request), queued ? "true" : "false", up ? "true" : "false", alt ? "true" : "false");
+	FlushReply();
+}
+
 // TURN_UI: the turn banner the client's tactical view shows and its button.
 void ReplyTurnUi(std::uint64_t request) noexcept
 {
@@ -3423,6 +3447,23 @@ private:
 					static_cast<unsigned long long>(request), centred ? "true" : "false");
 				FlushReply();
 			}
+			return;
+		}
+		if (operation == "WHEEL")
+		{
+			std::array<std::uint64_t, 2> values{};
+			std::string_view direction, modifier;
+			bool valid = true;
+			for (auto& value : values)
+			{
+				std::string_view token;
+				valid = valid && cursor.next(token) && ParseInteger(token, value);
+			}
+			valid = valid && cursor.next(direction) && (direction == "UP" || direction == "DOWN");
+			const bool alt = valid && cursor.next(modifier);
+			valid = valid && (!alt || modifier == "ALT") && cursor.exhausted();
+			if (!valid) ReplyError(request, "WHEEL takes x, y, UP or DOWN and optionally ALT");
+			else ReplyWheel(request, values[0], values[1], direction == "UP", alt);
 			return;
 		}
 		if (operation == "CLICK")

@@ -74,6 +74,27 @@ def click(probe, guard, deadline, x, y, button):
     return reply
 
 
+def wheel(probe, guard, deadline, x, y, direction, alt=False):
+    """One mouse-wheel step (UP or DOWN, Alt held when asked) at (x, y)."""
+    args = [x, y, direction] + (["ALT"] if alt else [])
+    reply = probe.receive(probe.send("WHEEL", *args), ("wheel", "error"), deadline, guard)
+    if reply.get("kind") != "wheel" or not reply.get("queued"):
+        raise SmokeFailure(f"the wheel step {direction} at ({x}, {y}) was not queued: {reply}")
+    return reply
+
+
+def wait_selected(probe, guard, deadline, wanted, within=10):
+    """Polls until the Screen's selected merc satisfies `wanted`."""
+    until = min(deadline, time.monotonic() + within)
+    selected = None
+    while time.monotonic() < until:
+        selected = tuple(cursor_reply(probe, guard, deadline).get("selected", ()))
+        if wanted(selected):
+            return selected
+        time.sleep(0.1)
+    raise SmokeFailure(f"the selected merc stayed {selected}")
+
+
 def mouse_at(probe, guard, deadline, x, y):
     reply = probe.receive(probe.send("MOUSE_AT", x, y), ("mouse_at", "error"), deadline, guard)
     if reply.get("kind") != "mouse_at":
@@ -127,6 +148,14 @@ def main(argv=None):
         map_point = (width // 2, layout["viewport_bottom"] // 2)
         mouse_at(probe, guard, deadline, *map_point)
         steps.append(("mouse over the map", wait_cursor(probe, guard, deadline, WALK)))
+        # Stock's wheel in the move cursor: down selects the next merc, up the
+        # previous one.
+        first = tuple(cursor_reply(probe, guard, deadline)["selected"])
+        wheel(probe, guard, deadline, *map_point, "DOWN")
+        following = wait_selected(probe, guard, deadline, lambda selected: selected != first)
+        wheel(probe, guard, deadline, *map_point, "UP")
+        wait_selected(probe, guard, deadline, lambda selected: selected == first)
+        steps.append(("wheel down: next merc, wheel up: back", [list(first), list(following)]))
         press(probe, guard, deadline, "R")
         steps.append(("R: run", wait_cursor(probe, guard, deadline, RUN)))
         press(probe, guard, deadline, "R")
@@ -147,7 +176,8 @@ def main(argv=None):
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
-        print("PASS: client A's tactical cursor followed the action: walk over the map, run with R, target "
+        print("PASS: client A's tactical cursor followed the action: walk over the map (the wheel selected the next "
+              "merc and back), run with R, target "
               "after a right-click (stock's action cursor), walk again after Esc, the plain arrow over the TEAM "
               "panel.", flush=True)
         return 0

@@ -5576,3 +5576,23 @@ Installed evidence, and what it doesn't cover:
   Fatima's NPC action), so the exit-grid probe still records that it couldn't
   take one there.
 - The driver's `RETURN_MAP_INPUT` no longer has a U.
+
+## Phase 11.6: stock's mouse wheel (client)
+
+- Stock's wheel (`Turn Based Input.cpp`, `HandleMouseTBWheel`): in the move
+  cursor, wheel up selects the previous merc and wheel down the next, and the
+  camera centres on him. With Alt held the wheel steps the stance down or up.
+- On a locked turn-based shot (`HandleWheelAdjustCursorWOAB`), wheel down adds
+  an aim level and wheel up takes one. It stops at the first level and at the
+  shot's limit, unlike the right-click, which starts over.
+- The Screen now reads SGP's `MOUSE_WHEEL_UP` and `MOUSE_WHEEL_DOWN` events,
+  which it used to drop.
+
+Unit test (controller): the wheel steps no aim without a lock or with a blade,
+adds aim up to the limit without starting over, and takes one level a step.
+
+Installed evidence: the cursor probe's wheel down selected client A's other
+merc and wheel up the first again. The fire-preview probe stepped the locked
+aim from 1 to 0 and back to 1 with the wheel, each step answered by the
+server's preview, before firing at aim 1. The driver gained
+`WHEEL x y UP|DOWN [ALT]`, and its CURSOR reply names the selected merc.

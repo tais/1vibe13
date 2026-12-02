@@ -1156,6 +1156,38 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				(void)Submit(interaction.intent, view);
 			continue;
 		}
+		// Stock's mouse wheel (Turn Based Input.cpp, HandleMouseTBWheel): in the
+		// move cursor up selects the previous merc and down the next, centring
+		// on him, and with Alt steps the stance down or up; on a locked
+		// turn-based shot down adds aim and up takes it (no wrap).
+		if (event.usEvent == MOUSE_WHEEL_UP || event.usEvent == MOUSE_WHEEL_DOWN)
+		{
+			const bool up = event.usEvent == MOUSE_WHEEL_UP;
+			RetirementConfirmation.cancel();
+			if (Controller.inventoryOpen() || Controller.enteringDestination() || Controller.selectingDoor() ||
+				Controller.selectingFirstAid())
+				continue;
+			if (Controller.actionCursor() == ActionCursor::Fire && Controller.attackLocked() &&
+				TurnBasedCombat(presentation))
+			{
+				(void)Controller.stepAttackAim(up ? -1 : 1, ShotAimLimit());
+				continue;
+			}
+			if (Controller.actionCursor() != ActionCursor::None) continue;
+			if ((event.usKeyState & ALT_DOWN) != 0)
+			{
+				const TacticalActorSnapshot* const actor = presentation.snapshot != nullptr
+					? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
+				CoopSession::TacticalIntentStance stance{};
+				if (actor != nullptr && SteppedStance(actor->stance, !up, stance))
+					(void)Submit(Controller.stance(view, stance), view);
+				continue;
+			}
+			if (up ? Controller.selectPrevious(view) : Controller.selectNext(view))
+				(void)RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(
+					presentation.state.worldGeneration);
+			continue;
+		}
 		if (event.usEvent != KEY_DOWN) continue;
 		if (RetirementConfirmation.pending())
 			RetirementConfirmation.cancel();

@@ -514,6 +514,17 @@ bool FullEngineCoopClientController::cycleAttackAim(std::uint8_t maximum) noexce
 	return true;
 }
 
+bool FullEngineCoopClientController::stepAttackAim(int delta, std::uint8_t maximum) noexcept
+{
+	if (!attackLocked() || meleeTargeting_ || (delta != 1 && delta != -1)) return false;
+	const int top = maximum < CoopSession::MaximumTacticalFirearmAimTime
+		? maximum : static_cast<int>(CoopSession::MaximumTacticalFirearmAimTime);
+	const int next = static_cast<int>(attackAimTime_) + delta;
+	if (next < 0 || next > top) return false;
+	attackAimTime_ = static_cast<std::uint8_t>(next);
+	return true;
+}
+
 bool FullEngineCoopClientController::selectNextTarget(
 	const FullEngineCoopClientControllerView& view) noexcept
 {

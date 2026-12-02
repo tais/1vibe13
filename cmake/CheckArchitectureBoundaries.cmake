@@ -6523,6 +6523,24 @@ require_ordered_fragments(coop_stock_exit_plan_source
   "const std::size_t record = count != 0 && body == count * 12 ? 12 : count != 0 && body == count * 7 ? 7 : 0;"
   "mapIndex = (x + (toColumns - fromColumns) / 2) + (y + (toRows - fromRows) / 2) * toColumns;")
 
+# 11.6: stock's mouse wheel (Turn Based Input.cpp, HandleMouseTBWheel,
+# HandleWheelAdjustCursorWOAB): in the move cursor up selects the previous
+# merc and down the next, with Alt the stance steps; on a locked turn-based
+# shot down adds aim and up takes it, stopping at the ends.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_wheel_screen_source)
+require_ordered_fragments(coop_stock_wheel_screen_source
+  "The co-op tactical Screen must use stock's mouse wheel"
+  "if (event.usEvent == MOUSE_WHEEL_UP || event.usEvent == MOUSE_WHEEL_DOWN)"
+  "(void)Controller.stepAttackAim(up ? -1 : 1, ShotAimLimit());"
+  "if (actor != nullptr && SteppedStance(actor->stance, !up, stance))"
+  "if (up ? Controller.selectPrevious(view) : Controller.selectNext(view))")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_stock_wheel_controller_source)
+require_ordered_fragments(coop_stock_wheel_controller_source
+  "The wheel must step aim one level within the shot, without wrapping"
+  "bool FullEngineCoopClientController::stepAttackAim(int delta, std::uint8_t maximum) noexcept"
+  "if (!attackLocked() || meleeTargeting_ || (delta != 1 && delta != -1)) return false;"
+  "if (next < 0 || next > top) return false;")
+
 # 10.5 (first slice): the client's cursor is the stock cursor for what a
 # click would do, from a pure policy over the controller's modes; a cursor
 # that cannot be drawn falls back to the plain arrow, never stops the client.

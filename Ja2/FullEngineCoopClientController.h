@@ -143,6 +143,9 @@ public:
 	// Stock's right-click on a locked target: one more aim level up to
 	// `maximum` (the shot's allowed aiming levels), then back to the first.
 	bool cycleAttackAim(std::uint8_t maximum) noexcept;
+	// Stock's mouse wheel on a locked shot (HandleWheelAdjustCursorWOAB): one
+	// aim level more or less, stopping at 0 and `maximum` (no wrap).
+	bool stepAttackAim(int delta, std::uint8_t maximum) noexcept;
 	bool throwTargeting() const noexcept { return throwTargeting_; }
 	bool aidTargeting() const noexcept { return aidTargeting_; }
 
