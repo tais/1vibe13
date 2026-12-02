@@ -5428,11 +5428,9 @@ The client's own tactical keys give way to stock 1.13's
 - Stock's Esc closes what is open: the action cursor, the door menu and the
   inventory as before. With nothing open it stops the merc's move or
   treatment, the client's stop, which has no stock key.
-- Not yet (11.3b): B for stock's weapon mode; it still opens the client's
-  first-aid picker, and the medical probes drive that picker, so the client's
-  V keeps the weapon mode until then. Also L for stock's look cursor, talking
-  through stock's talk cursor (K now), the exit grid by click (U now), and
-  stock's mouse wheel for the next and previous merc.
+- B for stock's weapon mode followed in 11.3b. Not yet: L for stock's look
+  cursor, talking through stock's talk cursor (K now), the exit grid by click
+  (U now), and stock's mouse wheel for the next and previous merc.
 
 Installed evidence:
 - the camera probe brings the view back with `/`;
@@ -5452,3 +5450,30 @@ field is now part of the check, and a not-ready STATE carries an empty list.
 
 Negative control (the centre key bound to Home instead of `/`): the camera
 probe fails with "/ did not bring the view back to the selected merc".
+
+## Phase 11.3b: B is stock's fire-mode key (client)
+
+- B cycles the selected merc's gun through single, burst and auto (stock
+  `SetBurstMode`). The client's V for this is gone.
+- B used to open the client's own first-aid picker (Tab or the arrows to pick
+  a patient, Enter to start). No key opens it now: first aid is stock's action
+  cursor with a medical kit in hand (11.1). A click on a wounded teammate
+  treats him, and a click on the merc himself bandages him, as in stock.
+
+Unit tests: the queued medical input test opens the picker through the
+controller, and B passes through the medical router untouched.
+
+Installed evidence (`full_engine_coop_installed_weapon_mode.py`): after the
+controller cycles, the owner clicks the burst-capable merc on the map, which
+selects him as a click on a soldier does in stock. Then B moves his fire mode
+on both clients. The driver's CURSOR reply now names the Screen's selected
+merc. The first B press of the run was refused with "state catching up; retry"
+(`NotBaselineReady`), and the probe pressed again, as a player would.
+
+Negative control (the Screen ignoring B): the probe fails with "stock's B was
+refused" (no command at all).
+
+Finding to fix next: in steady real-time play a command whose base revision
+the server has not yet seen acknowledged is refused with `NotBaselineReady`
+(`FullEngineCoopTacticalServer.cpp`, `unacknowledgedEquivalentRevision`).
+The door and weapon-mode probes both met it.

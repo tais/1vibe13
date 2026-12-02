@@ -195,6 +195,9 @@ unsigned Drain(Client& h)
  return unconsumed;
 }
 void Key(Client& h, UINT32 key) { QueueEvent(KEY_DOWN, key, 0); CHECK(Drain(h) == 0, "medical router consumes its queued key"); }
+// The picker as the controller opens it (no key does since 11.3: B is stock's
+// weapon mode and first aid is the action cursor with a kit in hand).
+void OpenPicker(Client& h) { auto view = h.view(); h.controller.synchronize(view); (void)h.controller.beginFirstAidSelection(view); }
 void TestTwoOwnersQueuedMedicalWireAndCache()
 {
  auto a = std::make_unique<Client>(); auto b = std::make_unique<Client>(); auto actors = Actors();
@@ -207,7 +210,7 @@ void TestTwoOwnersQueuedMedicalWireAndCache()
   CHECK(cache != nullptr, "medical fixture owner cache is present");
   if (!cache) return;
   const auto privateBefore = *cache;
-  Key(*h, 'B');
+  OpenPicker(*h);
   CHECK(h->controller.selectingFirstAid() && h->controller.firstAidPatient() == expectedPatient,
    "B selects an exact adjacent friendly patient while medic ownership stays separate");
   if (h == a.get())
@@ -247,7 +250,7 @@ void TestTwoOwnersQueuedMedicalWireAndCache()
 }
 void TestMedicalOwnerHandoffConsumesQueuedFrame()
 {
- auto h = std::make_unique<Client>(); Activate(*h, MedicA, Actors()); Key(*h, 'B');
+ auto h = std::make_unique<Client>(); Activate(*h, MedicA, Actors()); OpenPicker(*h);
  CHECK(h->controller.activeModalWorldMatches(h->view().snapshot->epoch()) &&
   !h->controller.activeModalWorldMatches(h->view().snapshot->epoch() + 1),
   "medical mode participates in the integrated renderer exact-world modal guard");
@@ -277,7 +280,7 @@ void TestMedicalRevocationAndModalCancellation()
 {
  for (unsigned test = 0; test < 23; ++test)
  {
-  auto h = std::make_unique<Client>(); auto actors = Actors(); Activate(*h, MedicA, actors); Key(*h, 'b');
+  auto h = std::make_unique<Client>(); auto actors = Actors(); Activate(*h, MedicA, actors); OpenPicker(*h);
   CHECK(h->controller.selectingFirstAid(), "medical revocation starts with a valid choice");
   if (test == 0) actors[1].bleeding = 0;
   if (test == 1) actors[1].grid += 160;
@@ -314,14 +317,14 @@ void TestMedicalRevocationAndModalCancellation()
   CHECK(!h->controller.selectingFirstAid() && IntentCount(*h) == 0 && h->controller.firstAidPatient() == TacticalEntityId{},
    "eligibility, private revision, readiness or explicit cancellation revokes without retargeting or sending");
  }
- auto h = std::make_unique<Client>(); Activate(*h, MedicA, Actors()); Key(*h, 'b');
+ auto h = std::make_unique<Client>(); Activate(*h, MedicA, Actors()); OpenPicker(*h);
  for (const auto key : {'i', 'm', 'f', 'd', 'l', 't', 'r'}) Key(*h, static_cast<UINT32>(key));
  CHECK(h->controller.selectingFirstAid() && !h->controller.inventoryOpen() && !h->controller.enteringDestination() &&
   !h->controller.targetingAttack() && IntentCount(*h) == 0, "medical mode consumes other tactical, inventory and leave keys");
  SDL_Event quit{}; quit.type = SDL_EVENT_QUIT;
  CHECK(SgpHandleSDLEvent(&quit), "application quit remains outside the medical input modal");
  Key(*h, ESC); CHECK(h->controller.openInventory(h->view()), "inventory can open after medical cancellation");
- QueueEvent(KEY_DOWN, 'b', 0); CHECK(Drain(*h) == 1 && !h->controller.selectingFirstAid(), "medical toggle does not steal inventory modal input");
+ QueueEvent(KEY_DOWN, 'b', 0); CHECK(Drain(*h) == 1 && !h->controller.selectingFirstAid(), "B is stock's weapon mode: it opens no picker and passes through");
 }
 }
 void TestStationaryAimPosesSelectMedicalService()
@@ -348,7 +351,7 @@ void TestStationaryAimPosesSelectMedicalService()
    auto& changed = actors[medicPose ? 0 : 1];
    changed.animation = pose.animation; changed.stance = pose.stance;
    auto h = std::make_unique<Client>(); Activate(*h, MedicA, actors);
-   Key(*h, 'B');
+   OpenPicker(*h);
    const bool selected = h->controller.selectingFirstAid() && h->controller.firstAidPatient() == MedicB;
    CHECK(selected == pose.eligible,
     "stationary aim poses select medical service for medic and patient; transitions and mismatched stances do not");

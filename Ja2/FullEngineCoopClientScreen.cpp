@@ -1298,8 +1298,9 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				if ((event.usKeyState & ALT_DOWN) != 0) (void)Submit(Controller.reload(view), view);
 				else Controller.toggleRunning();
 				break;
-			case 'v':
-			case 'V':
+			// Stock B cycles the gun's fire mode (single, burst, auto).
+			case 'b':
+			case 'B':
 				(void)Submit(Controller.cycleWeaponMode(view), view);
 				break;
 			// Stock Z toggles the selected merc's stealth.
@@ -1967,10 +1968,10 @@ void RenderPresentation(
 	else if (snapshot.turn().interruptPhase ==
 		TacticalInterruptPhase::Active)
 		mprintf(20, SCREEN_HEIGHT - 64,
-			L"Arrows scroll  click move/act  right-click action cursor  Space next merc  / centre  s/c/p PgUp/PgDn stance  r run  z stealth  Alt+R reload  w turn  j climb  B aid  D pass merc  Esc stop  M map  Alt+X leave");
+			L"Arrows scroll  click move/act  right-click action cursor  Space next merc  / centre  s/c/p PgUp/PgDn stance  r run  z stealth  Alt+R reload  w turn  j climb  B fire mode  D pass merc  Esc stop  M map  Alt+X leave");
 	else
 		mprintf(20, SCREEN_HEIGHT - 64,
-			L"Arrows scroll  click move/act  right-click action cursor  Space next merc  / centre  s/c/p PgUp/PgDn stance  r run  z stealth  Alt+R reload  w turn  j climb  B aid  D end turn  Esc stop  M map  Alt+X leave");
+			L"Arrows scroll  click move/act  right-click action cursor  Space next merc  / centre  s/c/p PgUp/PgDn stance  r run  z stealth  Alt+R reload  w turn  j climb  B fire mode  D end turn  Esc stop  M map  Alt+X leave");
 	SetFontForeground(FONT_MCOLOR_DKGRAY);
 	mprintf(20, SCREEN_HEIGHT - 40,
 		L"Worldless replica view: no local map, AI, clocks, pathing, or tactical simulation.");

@@ -3,11 +3,13 @@
 
 Two clients win the starter battle (seeded) and A9 stays loaded for peaceful
 play. Each owner cycles the fire mode of the mercs it owns through the shipping
-controller (V); the server runs the stock ChangeWeaponMode and both clients
-see the same new mode. At least one starter weapon must reach burst or auto,
-and cycling it on must bring it back to single. Seeded fixture; controller
-input, not physical OS input or painted pixels. Firing a burst at an enemy is
-not part of this probe.
+controller; the server runs the stock ChangeWeaponMode and both clients see
+the same new mode. At least one starter weapon must reach burst or auto, and
+cycling it on must bring it back to single. Then, as a player: the owner
+clicks that merc on the map to select him and presses stock's B, and both
+clients show the next mode. Seeded fixture; controller input and queued
+mouse and key input, not physical OS input or painted pixels. Firing a burst
+at an enemy is not part of this probe.
 """
 import argparse
 import json
@@ -16,6 +18,9 @@ import tempfile
 import time
 
 from full_engine_coop_installed_campaign import qualification_guard
+from full_engine_coop_installed_camera import press
+from full_engine_coop_installed_cursor import click, cursor_reply
+from full_engine_coop_installed_hover import actor_screen, centre
 from full_engine_coop_installed_exit_grid import seed_victory
 from full_engine_coop_installed_movement import _Probe, _states, _actor
 from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors
@@ -84,6 +89,56 @@ def cycle_once(probes, guard, owner, identity, deadline):
     raise SmokeFailure("no receipt for the weapon-mode cycle")
 
 
+def stock_b(probes, guard, owned, transitions, deadline, within=30):
+    """Stock's B through the shipping Screen: the owner clicks the merc whose gun
+    cycles (a click on his body selects him) and presses B; both clients must
+    show the mode move on."""
+    owner, identity = next((owner, identity) for owner, identity in owned
+                           if any(mode in (1, 2) for mode in transitions[f"{identity[0]}:{identity[1]}"]))
+    probe = probes[owner]
+    grid = _actor(_states(probes, deadline, guard)[owner], identity)["grid"]
+    reply = probe.receive(probe.send("CENTER", grid), ("center", "error"), deadline, guard)
+    if reply.get("kind") != "center" or not reply.get("centred"):
+        raise SmokeFailure(f"the camera could not be put on merc {identity}: {reply}")
+    until = min(deadline, time.monotonic() + within)
+    selected = None
+    while time.monotonic() < until:
+        drawn = actor_screen(probe, guard, deadline, identity)
+        if drawn:
+            click(probe, guard, deadline, *centre(drawn["box"]), "LEFT")
+            time.sleep(0.3)
+            selected = tuple(cursor_reply(probe, guard, deadline).get("selected", ()))
+            if selected == tuple(identity):
+                break
+        time.sleep(0.2)
+    else:
+        raise SmokeFailure(f"a click on merc {identity} never selected him: {selected}")
+    before = shared_mode(_states(probes, deadline, guard), identity)
+    receipts = []
+    for _ in range(10):
+        previous = (_states(probes, deadline, guard)[owner].get("receipt") or {}).get("command", 0)
+        press(probe, guard, deadline, "B")
+        receipt = {}
+        while time.monotonic() < until and not receipt:
+            current = _states(probes, deadline, guard)[owner].get("receipt") or {}
+            if current.get("command", 0) > previous and current.get("status") in (2, 3, 4, 5):
+                receipt = current
+            time.sleep(0.1)
+        receipts.append(receipt)
+        if receipt.get("status") == 2 and receipt.get("reason") in (5, 9):
+            time.sleep(0.5)  # "state catching up; retry", as the command line says
+            continue
+        if receipt.get("status") != 3:
+            raise SmokeFailure(f"stock's B was refused: {receipts}")
+        while time.monotonic() < until:
+            mode = shared_mode(_states(probes, deadline, guard), identity)
+            if mode is not None and mode != before:
+                return {"actor": list(identity), "before": before, "after": mode, "receipts": receipts}
+            time.sleep(0.1)
+        break
+    raise SmokeFailure(f"stock's B left merc {identity}'s fire mode at {before}: {receipts}")
+
+
 def main(argv=None):
     args = parse_arguments(argv)
     fixture, client_exe = (path.resolve(strict=True) for path in (args.fixture_executable, args.client_executable))
@@ -143,11 +198,13 @@ def main(argv=None):
             evidence["transitions"][f"{identity[0]}:{identity[1]}"] = path
         if not reaches_fire_modes(evidence["transitions"]):
             raise SmokeFailure(f"no merc cycled from single through burst/auto and back: {evidence['transitions']}")
+        evidence["stock_b"] = stock_b(probes, guard, owned, evidence["transitions"], deadline)
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
         print(f"PASS: owners cycled their mercs' fire modes through the controller; both clients agreed on every stock "
-              f"mode ({evidence['transitions']}).", flush=True)
+              f"mode ({evidence['transitions']}); a click selected a merc and stock's B moved his mode "
+              f"{evidence['stock_b']['before']} -> {evidence['stock_b']['after']} on both clients.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

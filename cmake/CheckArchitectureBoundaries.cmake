@@ -6447,6 +6447,8 @@ require_ordered_fragments(coop_stock_keys_screen_source
   "if (actor != nullptr && SteppedStance(actor->stance, key == PGUP, stance))"
   "if ((event.usKeyState & ALT_DOWN) != 0) (void)Submit(Controller.reload(view), view);"
   "else Controller.toggleRunning();"
+  "case 'b':"
+  "(void)Submit(Controller.cycleWeaponMode(view), view);"
   "(void)Submit(Controller.toggleStealth(view), view);"
   "case 'd':"
   "(void)Submit(Controller.endTurn(view), view);")
@@ -6456,7 +6458,7 @@ extract_bounded_slice(coop_stock_keys_screen_source
   coop_stock_keys_switch_source
   "Cannot bound the co-op tactical key switch")
 foreach(coop_stock_keys_forbidden IN ITEMS
-    "case '[':" "case ']':" "case '1':" "case '2':" "case '3':" "case 'q':" "case 't':" "case TAB:"
+    "case '[':" "case ']':" "case '1':" "case '2':" "case '3':" "case 'q':" "case 't':" "case TAB:" "case 'v':"
     "Controller.beginDestinationEntry(view)" "Controller.selectPrevious(view)")
   string(FIND "${coop_stock_keys_switch_source}" "${coop_stock_keys_forbidden}" coop_stock_keys_forbidden_position)
   if(NOT coop_stock_keys_forbidden_position EQUAL -1)
@@ -15037,7 +15039,13 @@ require_ordered_fragments(medical_input_router_code
   "Medical router lost modal revocation consumption before ordinary key handling"
   "modalAtFrameStart || controller.selectingFirstAid()" "controller.synchronize(view)"
   "if (wasSelecting)" "FullEngineCoopClientMedicalInputResult result{true, {}}"
-  "controller.submitFirstAid(view)" "event.usParam == 'b'" "controller.beginFirstAidSelection(view)")
+  "controller.submitFirstAid(view)" "return result;" "return {};")
+# 11.3: no key opens the first-aid picker; first aid is stock's action cursor
+# with a kit in hand (11.1) and B is stock's weapon mode.
+string(FIND "${medical_input_router_code}" "beginFirstAidSelection" medical_input_router_picker_position)
+if(NOT medical_input_router_picker_position EQUAL -1)
+  message(FATAL_ERROR "The medical router must not open the first-aid picker from a key (B is stock's weapon mode)")
+endif()
 foreach(medical_input_regression IN ITEMS
     "FullEngineCoopSnapshotReplica replica" "QueueEvent(KEY_DOWN, ENTER, 0)"
     "while (DequeueEvent(&event))" "RouteFullEngineCoopClientMedicalInput"

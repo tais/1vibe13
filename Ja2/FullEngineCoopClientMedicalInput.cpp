@@ -25,13 +25,8 @@ FullEngineCoopClientMedicalInputResult RouteFullEngineCoopClientMedicalInput(
 		}
 		return result;
 	}
-	if (event.usEvent == KEY_DOWN && (event.usParam == 'b' || event.usParam == 'B') &&
-		!controller.targetingAttack() && !controller.enteringDestination() &&
-		!controller.selectingDoor() && !controller.inventoryOpen())
-	{
-		(void)controller.beginFirstAidSelection(view);
-		return {true, {}};
-	}
+	// No key opens the picker any more: first aid is stock's action cursor with
+	// a medical kit in hand (11.1), and B is stock's weapon mode (11.3).
 	return {};
 }
 

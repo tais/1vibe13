@@ -1595,13 +1595,13 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 	else if (name == "SPACE") key = SPACE;
 	else if (name == "PGUP") key = PGUP;
 	else if (name == "PGDN") key = PGDN;
-	else if (name.size() == 1 && std::string_view("RZSCPDWJ").find(name[0]) != std::string_view::npos)
+	else if (name.size() == 1 && std::string_view("RZSCPDWJB").find(name[0]) != std::string_view::npos)
 		key = static_cast<UINT32>(name[0] - 'A' + 'a');
 	if (key == 0 || GetCurrentScreen() != GAME_SCREEN)
 	{
 		char message[200];
 		std::snprintf(message, sizeof(message),
-			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, SLASH, ESC, ENTER, SPACE, PGUP, PGDN, R, Z, S, C, P, D, W or J "
+			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, SLASH, ESC, ENTER, SPACE, PGUP, PGDN, R, Z, S, C, P, D, W, J or B "
 			"on the tactical screen (key %u, screen %u)",
 			static_cast<unsigned>(key), static_cast<unsigned>(GetCurrentScreen()));
 		ReplyError(request, message);
@@ -1617,12 +1617,15 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 // CURSOR: the cursor the tactical view chose last (FullEngineCoopClientCursor).
 void ReplyCursor(std::uint64_t request) noexcept
 {
+	// The Screen's selected merc too: what a player's keys act on.
+	const TacticalEntityId selected = GetFullEngineCoopClientSelectedActor();
 	std::printf("%s{\"request\":%llu,\"kind\":\"cursor\",\"cursor\":%u,\"mouse\":[%d,%d],"
-		"\"screen\":[%d,%d],\"viewport_bottom\":%d}",
+		"\"screen\":[%d,%d],\"viewport_bottom\":%d,\"selected\":[%u,%u]}",
 		ReplyPrefix, static_cast<unsigned long long>(request),
 		static_cast<unsigned>(GetFullEngineCoopClientCursorChoice()),
 		static_cast<int>(gusMouseXPos), static_cast<int>(gusMouseYPos),
-		static_cast<int>(SCREEN_WIDTH), static_cast<int>(SCREEN_HEIGHT), static_cast<int>(gsVIEWPORT_WINDOW_END_Y));
+		static_cast<int>(SCREEN_WIDTH), static_cast<int>(SCREEN_HEIGHT), static_cast<int>(gsVIEWPORT_WINDOW_END_Y),
+		static_cast<unsigned>(selected.slot), static_cast<unsigned>(selected.incarnation));
 	FlushReply();
 }
 
