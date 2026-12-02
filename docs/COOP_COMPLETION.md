@@ -5537,3 +5537,42 @@ before they judge it. The fire-preview and cursor probes still pass.
 
 Negative control (no retries allowed): the client unit test fails with "a
 refusal that only says the view was behind sends the same command again".
+
+## Phase 11.5: exit grids by stock's exit arrows (client)
+
+- Stock takes an exit grid (stairs, a basement hatch) with the mouse
+  (`Handle UI.cpp`, `gfUIShowExitExitGrid`). Over an exit tile the cursor is
+  the exit cursor. The first click arms the exit (stock's confirm arrows),
+  and the second takes it for the squad.
+- The client now does the same. It reads the exit tiles from the loaded
+  map's own exit-grid table
+  (`FullEngineCoopClientPresentationMapPlan::exitGridAt`, 12-byte records
+  since map version 7, 7 before; a map smaller than the world is centred as
+  stock's map translation does).
+- Over an exit tile, for a selected merc on the ground floor, the cursor is
+  stock's exit cursor (`CURSOR_EXIT_GRID`). The first click arms the exit for
+  the selected merc's squad, and he walks onto the clicked tile if he doesn't
+  stand on one. The second click takes the exit. That is the existing
+  `TakeExitGrid` campaign action, and the server still checks that a squad
+  member stands on an exit tile. Esc cancels the armed exit.
+- U was the client's key for this. It is stock's action-cursor key again
+  (`M_CHANGE_TO_ACTION`).
+
+Unit tests: the map test reads the exit tile from the map's table and no tile
+from a record that points off the map; the cursor policy shows the exit
+cursor, and the action cursor wins over it.
+
+Installed evidence, and what it doesn't cover:
+- In Miguel's basement the dialogue probe puts the mouse on the exit tile up
+  to A10 before the merc walks there, and the client shows stock's exit
+  cursor. So it reads that map's exit table.
+- The probe then clicks the exit as soon as the merc stands on it. In each
+  run so far Miguel sent the squad up himself first (stock's
+  `NPC_ACTION_LEAVE_HIDEOUT` fires as the merc nears the exit). So the
+  installed runs have not yet taken an exit grid by the two clicks. The
+  clicks feed the same exit input and server action that U and Enter used,
+  which earlier runs proved through the same basement exit.
+- Stock A10 has no surface exit grid (the basement is entered through
+  Fatima's NPC action), so the exit-grid probe still records that it couldn't
+  take one there.
+- The driver's `RETURN_MAP_INPUT` no longer has a U.

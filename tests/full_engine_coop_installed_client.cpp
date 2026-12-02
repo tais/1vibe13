@@ -655,9 +655,10 @@ void ReplyReturnMapUi(std::uint64_t request) noexcept
 	std::fputs("}", stdout); FlushReply();
 }
 
-// Queues one shipping Screen key pair: 1 = W (arm return), 2 = Enter (confirm),
-// 3 = Esc, 4 = U (arm the selected merc's exit grid). `armed` is the displayed
-// confirmation mask: 1 return, 2 exit grid.
+// Queues one shipping Screen key pair: 1 = M (arm return, stock's map key),
+// 2 = Enter (confirm), 3 = Esc. An exit grid is armed and taken by clicking it
+// (stock's exit arrows, 11.5). `armed` is the displayed confirmation mask:
+// 1 return, 2 exit grid.
 void ReplyReturnMapInput(std::uint64_t request, const std::array<std::uint64_t, 6>& values, unsigned& count) noexcept
 {
 	FullEngineCoopClientReturnToMapControls c;
@@ -665,9 +666,9 @@ void ReplyReturnMapInput(std::uint64_t request, const std::array<std::uint64_t, 
 		!CaptureFullEngineCoopClientReturnToMapControls(c) || !c.enabled || c.pending || GetInputQueueStatistics().queued ||
 		c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
 		c.securedSector != values[3] || ((c.armed ? 1u : 0u) | (c.exitArmed ? 2u : 0u)) != values[4] ||
-		!values[5] || values[5] > 4)
+		!values[5] || values[5] > 3)
 	{ ReplyError(request, "return-to-map input requires the exact visible secured sector/confirmation and an idle input queue"); return; }
-	constexpr std::array<UINT32, 4> keys{{'m', ENTER, ESC, 'u'}};
+	constexpr std::array<UINT32, 3> keys{{'m', ENTER, ESC}};
 	++count;
 	const auto before = GetInputQueueStatistics();
 	QueueEvent(KEY_DOWN, keys[values[5] - 1], 0); QueueEvent(KEY_UP, keys[values[5] - 1], 0);

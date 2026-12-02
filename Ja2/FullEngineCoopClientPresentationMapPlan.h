@@ -144,6 +144,10 @@ public:
 	{
 		return sections_[static_cast<std::size_t>(value)];
 	}
+	// Whether the map's exit-grid table (stock's GetExitGrid) names this world
+	// tile. Decoded from the retained asset on each call; a map smaller than
+	// the world is centred, as stock's map translation does.
+	bool exitGridAt(std::int32_t grid) const noexcept;
 
 private:
 	friend FullEngineCoopClientPresentationMapPlanResult

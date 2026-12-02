@@ -340,6 +340,28 @@ void TestCompleteModernMapBuildsImmutableReplayPlan()
 		"all six static geometry layer counts are retained");
 }
 
+void TestExitGridTilesComeFromTheMapTable()
+{
+	const TacticalSectorSnapshot sector = LoadedSector("A9.dat");
+	const FullEngineCoopClientPresentationMapItemClassifier classifier{&SyntheticItemKind, nullptr};
+	FullEngineCoopClientPresentationMapPlan plan;
+	CHECK(ParseFullEngineCoopClientPresentationMap(sector, TacticalWorldDimensions{1, 1},
+			ModernMapWithEverySection(), classifier, plan) == FullEngineCoopClientPresentationMapPlanResult::Success &&
+		plan.exitGridAt(0) && !plan.exitGridAt(1) && !plan.exitGridAt(-1),
+		"the map's exit-grid table names its tile, as stock's GetExitGrid");
+	// The same map with its one exit record pointing outside the map.
+	auto bytes = ModernMapWithEverySection();
+	const auto& span = plan.section(FullEngineCoopClientPresentationMapSection::ExitGrids);
+	CHECK(span.present && span.size == 2 + 12, "one modern exit record is 12 bytes");
+	const std::int32_t outside = 5;
+	std::memcpy(bytes.data() + span.offset + 2, &outside, sizeof(outside));
+	FullEngineCoopClientPresentationMapPlan shifted;
+	CHECK(ParseFullEngineCoopClientPresentationMap(sector, TacticalWorldDimensions{1, 1}, std::move(bytes),
+			classifier, shifted) == FullEngineCoopClientPresentationMapPlanResult::Success &&
+		!shifted.exitGridAt(0) && !shifted.exitGridAt(5),
+		"a record naming a tile off the map names no tile");
+}
+
 void TestLegacyMapAndFailureTransactionality()
 {
 	const TacticalSectorSnapshot sector = LoadedSector("A9.dat");
@@ -609,6 +631,7 @@ int main(int argc, char** argv)
 	TestMalformedHeadersFailTransactionally();
 	TestAuthorityBindingRequiresExactIdentityAndDimensions();
 	TestCompleteModernMapBuildsImmutableReplayPlan();
+	TestExitGridTilesComeFromTheMapTable();
 	TestLegacyMapAndFailureTransactionality();
 	TestLegacyEditorRemainderIsBoundedAndInert();
 	TestLegacyEdgepointSplitIsInertMetadata();

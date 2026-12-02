@@ -18,6 +18,7 @@
 #include "FullEngineCoopClientPresentationInput.h"
 #include "FullEngineCoopClientPresentationInteraction.h"
 #include "FullEngineCoopClientPresentationInventory.h"
+#include "FullEngineCoopClientPresentationMapPlan.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientTacticalPlotRenderer.h"
@@ -380,8 +381,9 @@ bool RequestSelfRetirement() noexcept
 }
 
 // M (stock's map key) arms and a separate Enter confirms the shared return
-// from a secured sector.
-void HandleReturnToMapKey(UINT32 key, UINT32 eventKind) noexcept
+// from a secured sector; a click on an exit grid arms that exit and a second
+// click takes it (stock's exit arrows, 11.5).
+void HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UINT32 eventKind) noexcept
 {
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups;
@@ -390,10 +392,7 @@ void HandleReturnToMapKey(UINT32 key, UINT32 eventKind) noexcept
 	const bool observed = runtime.campaignStatus(status, leader) && runtime.campaignGroups(groups);
 	(void)runtime.campaignActionFeedback(action, actionPending); (void)runtime.campaignTimeFeedback(time, timePending);
 	(void)runtime.campaignHireFeedback(hire, hirePending);
-	using Key = FullEngineCoopClientReturnToMapInput::Key;
-	const Key mapped = key == 'm' || key == 'M' ? Key::Arm : key == 'u' || key == 'U' ? Key::ArmExit :
-		key == ENTER ? Key::Confirm : key == ESC ? Key::Cancel : Key::None;
-	// U names the replicated strategic group of the currently selected merc.
+	// The exit takes the replicated strategic group of the selected merc.
 	StrategicGroupId selectedGroup{};
 	const TacticalEntityId selected = Controller.selectedActor();
 	if (observed && groups.groupCount <= groups.groups.size())
@@ -411,6 +410,13 @@ void HandleReturnToMapKey(UINT32 key, UINT32 eventKind) noexcept
 	LastSendResult = runtime.requestCampaignAction(*request);
 	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
 	LastSendWorldGeneration = 0;
+}
+
+void HandleReturnToMapKey(UINT32 key, UINT32 eventKind) noexcept
+{
+	using Key = FullEngineCoopClientReturnToMapInput::Key;
+	HandleReturnToMapInput(key == 'm' || key == 'M' ? Key::Arm : key == ENTER ? Key::Confirm :
+		key == ESC ? Key::Cancel : Key::None, eventKind);
 }
 
 // Whether this player controls the selected merc in the current world.
@@ -669,6 +675,15 @@ TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& 
 	std::int64_t distance = 0;
 	return merc != nullptr && npc != nullptr && TalkCandidate(*view.snapshot, *merc, *npc, distance)
 		? hovered : TacticalEntityId{};
+}
+
+// Stock's exit grid (Handle UI.cpp, gfUIShowExitExitGrid): an exit tile of
+// the loaded map, for a selected merc on the ground floor.
+bool ExitGridAt(const FullEngineCoopClientPresentationView& presentation, std::int32_t grid) noexcept
+{
+	if (presentation.mapPlan == nullptr || presentation.snapshot == nullptr || grid < 0) return false;
+	const TacticalActorSnapshot* const merc = presentation.snapshot->find(Controller.selectedActor());
+	return merc != nullptr && merc->level == 0 && presentation.mapPlan->exitGridAt(grid);
 }
 
 // The world tile under the mouse, or -1 off the map view.
@@ -1004,7 +1019,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			HandleHandOverKey(key, event.usEvent);
 			continue;
 		}
-		const bool returnKey = key == 'm' || key == 'M' || key == 'u' || key == 'U';
+		const bool returnKey = key == 'm' || key == 'M';
 		if (returnKey) HandOverInput.reset();
 		// Releases always reach the input, even after a confirmation disarmed
 		// it; otherwise a later Enter would look like a held-key repeat. A
@@ -1103,6 +1118,24 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					(void)Submit(request, view);
 					continue;
 				}
+			}
+			// Stock's exit arrows: the first click on an exit tile arms that exit
+			// (the merc walks onto it when he does not stand on one), the second
+			// takes it for his squad.
+			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid && !ActorUnderMouse() &&
+				ExitGridAt(presentation, click.grid))
+			{
+				using ExitKey = FullEngineCoopClientReturnToMapInput::Key;
+				if (ReturnToMapInput.exitArmed())
+				{
+					HandleReturnToMapInput(ExitKey::Confirm, KEY_DOWN);
+					HandleReturnToMapInput(ExitKey::Confirm, KEY_UP);
+					continue;
+				}
+				HandleReturnToMapInput(ExitKey::ArmExit, KEY_DOWN);
+				HandleReturnToMapInput(ExitKey::ArmExit, KEY_UP);
+				const TacticalActorSnapshot* const merc = presentation.snapshot->find(Controller.selectedActor());
+				if (merc == nullptr || ExitGridAt(presentation, merc->grid)) continue;
 			}
 			// Stock's door click: a door the merc stands at opens or closes; a
 			// locked one answers with the door menu (RefreshDoorMenu). A soldier
@@ -1322,6 +1355,12 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			case 'R':
 				if ((event.usKeyState & ALT_DOWN) != 0) (void)Submit(Controller.reload(view), view);
 				else Controller.toggleRunning();
+				break;
+			// Stock U turns the move cursor into the action cursor.
+			case 'u':
+			case 'U':
+				if (Controller.actionCursor() == ActionCursor::None)
+					(void)Controller.beginActionCursor(view, ActionCursorForSelected(presentation));
 				break;
 			// Stock B cycles the gun's fire mode (single, burst, auto).
 			case 'b':
@@ -2021,6 +2060,7 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 		case Cursor::Door: return CURSOR_HANDGRAB;
 		case Cursor::Aid: return CURSOR_CROSS_REG;
 		case Cursor::Talk: return CURSOR_TALK;
+		case Cursor::ExitGrid: return CURSOR_EXIT_GRID;
 		case Cursor::Normal: break;
 	}
 	return CURSOR_NORMAL;
@@ -2046,6 +2086,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		const FullEngineCoopClientControllerView doorView = ControllerView(doorPresentation);
 		input.overUsableDoor = !ActorUnderMouse() && Controller.doorUsable(doorView, GridUnderMouse());
 		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();
+		input.overExitGrid = !ActorUnderMouse() && ExitGridAt(doorPresentation, GridUnderMouse());
 	}
 	input.selectingFirstAid = Controller.selectingFirstAid() || Controller.aidTargeting();
 	input.enteringDestination = Controller.enteringDestination();

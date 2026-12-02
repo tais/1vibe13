@@ -21,7 +21,7 @@ from full_engine_coop_installed_campaign import (
 )
 from full_engine_coop_installed_assignments import ASSIGNMENT_REFUSED, TRAIN_MILITIA, assign, press, shared_balance
 from full_engine_coop_installed_exit_grid import (
-    exit_grids, seed_victory, tactical_counts, travel_and_enter_a10, wait_count, wait_tactical,
+    click_exit, exit_grids, seed_victory, tactical_counts, travel_and_enter_a10, wait_count, wait_tactical,
 )
 from full_engine_coop_installed_movement import _Probe, _states
 from full_engine_coop_installed_cursor import TALK, click, cursor_of, mouse_at
@@ -684,9 +684,29 @@ NATIVE_TRAIN_TOWN = 48  # Strategic/Assignments.h: ON_DUTY is 40, TRAIN_TOWN 48
 LEAVE_ACCEPTED = "[dedicated] leave-hideout traversal accepted to (10,1,0)"
 
 
+def exit_cursor(probe, guard, deadline, grid):
+    """The camera on an exit tile and the mouse on it: stock's exit cursor."""
+    from full_engine_coop_installed_cursor import EXIT_GRID, mouse_at, wait_cursor
+    reply = probe.receive(probe.send("CENTER", grid), ("center", "error"), deadline, guard)
+    if reply.get("kind") != "center" or not reply.get("centred"):
+        raise SmokeFailure(f"the camera could not be put on the exit tile: {reply}")
+    until = min(deadline, time.monotonic() + 15)
+    while time.monotonic() < until:
+        reply = probe.receive(probe.send("GRID_POINT", grid), ("grid_point", "error"), deadline, guard)
+        if reply.get("found"):
+            point = tuple(reply["point"])
+            mouse_at(probe, guard, deadline, *point)
+            wait_cursor(probe, guard, deadline, EXIT_GRID)
+            return list(point)
+        time.sleep(0.2)
+    raise SmokeFailure(f"the exit tile {grid} never showed on the map view")
+
+
 def leave_basement(probes, guard, server, clients, timeout, evidence):
     """Walk the acting merc onto the basement's exit grid up to A10 and take it
-    with U + Enter: the checkpointed exit-grid traversal back to the surface."""
+    with stock's exit arrows: the checkpointed exit-grid traversal back to the
+    surface. First the mouse on the exit tile must show stock's exit cursor
+    (the client reads the basement map's exit table)."""
     exits = exit_grids(server, (10, 1, 0))
     if not exits:
         raise SmokeFailure("the basement lists no exit grid up to A10")
@@ -695,6 +715,7 @@ def leave_basement(probes, guard, server, clients, timeout, evidence):
     selected = conversations(probes[:1], guard, time.monotonic() + timeout)[0]["selected"]
     counts = tactical_counts(server, clients)
     checkpoints = log_text(server).count(CHECKPOINT_MARKER)
+    evidence["basement_exit_cursor"] = exit_cursor(probes[0], guard, time.monotonic() + timeout, source)
     request = probes[0].send("MOVE", selected[0], selected[1], source)
     reply = probes[0].receive(request, "move", time.monotonic() + timeout, guard)
     if not reply.get("submitted"):
@@ -710,30 +731,29 @@ def leave_basement(probes, guard, server, clients, timeout, evidence):
         time.sleep(0.2)
     else:
         raise SmokeFailure("the merc did not settle on the basement exit grid")
-    # Coming near the exit can make Miguel send the squad up himself (stock
-    # NPC_ACTION_LEAVE_HIDEOUT, deferred to the co-op traversal); otherwise
-    # the players take the exit grid with U + Enter.
-    settle = time.monotonic() + 5
-    while time.monotonic() < settle and LEAVE_ACCEPTED not in log_text(server):
-        time.sleep(0.2)
-    if LEAVE_ACCEPTED in log_text(server):
-        evidence["basement_left_by"] = "leave-hideout"
-        guard = qualification_guard(server, clients, planned_reconnects=3)
-    else:
-        evidence["basement_left_by"] = "exit-grid"
+    # The players take the exit grid with stock's exit arrows (two clicks) as
+    # soon as the merc stands on it. Coming near the exit can also make Miguel
+    # send the squad up himself (stock NPC_ACTION_LEAVE_HIDEOUT, deferred to
+    # the co-op traversal); whichever comes first takes the squad up.
+    exit_accepted = "[dedicated] exit-grid traversal accepted to (10,1,0)"
+    if LEAVE_ACCEPTED not in log_text(server):
         deadline = time.monotonic() + timeout
-        ready = _ui(probes[0], deadline, guard)
-        _input(probes[0], ready, 4, deadline, guard)
-        while time.monotonic() < deadline:
-            armed = _ui(probes[0], deadline, guard)
-            if armed["ready"] and armed["exit_armed"]:
-                break
-            time.sleep(0.05)
-        else:
-            raise SmokeFailure("U did not arm the basement exit grid")
-        _input(probes[0], armed, 2, deadline, guard)
-        guard = qualification_guard(server, clients, planned_reconnects=3)
-        wait_for_marker(server, "[dedicated] exit-grid traversal accepted to (10,1,0)", timeout)
+        try:
+            evidence["basement_exit_point"] = list(click_exit(probes[0], guard, deadline, source,
+                                                              lambda: exit_accepted in log_text(server)))
+        except SmokeFailure:
+            if LEAVE_ACCEPTED not in log_text(server):
+                raise
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        text = log_text(server)
+        if exit_accepted in text or LEAVE_ACCEPTED in text:
+            break
+        time.sleep(0.2)
+    else:
+        raise SmokeFailure("neither the exit clicks nor Miguel took the squad up from the basement")
+    evidence["basement_left_by"] = "exit-grid" if exit_accepted in log_text(server) else "leave-hideout"
+    guard = qualification_guard(server, clients, planned_reconnects=3)
     wait_count(server, CHECKPOINT_MARKER, checkpoints + 1, timeout)
     wait_for_marker(server, "[dedicated] exit-grid group relocated to (10,1,0)", timeout)
     wait_tactical(server, clients, counts, timeout)

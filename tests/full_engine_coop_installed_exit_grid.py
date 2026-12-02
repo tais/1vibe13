@@ -3,7 +3,9 @@
 
 Two clients win the starter battle (seeded), return to the map, travel to A10
 through Screen input, enter its native battle, win it (seeded), walk one merc
-onto A10's basement exit grid and take it with queued U + Enter. The server must
+onto A10's basement exit grid and take it as stock does: with the mouse on the
+exit tile the cursor is the exit cursor, one click arms the exit and a second
+takes it. The server must
 leave A10 through the shared return, relocate the squad to (10,1,1), enter the
 basement peacefully, and later return and resume cold on the shipping host.
 
@@ -34,6 +36,40 @@ ROOT = Path(__file__).resolve().parents[1]
 EXIT_MARKER = "[co-op entry test] exit-grid source="
 CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 MIGUEL = 57
+
+
+def click_exit(probe, guard, deadline, grid, taken_already):
+    """Stock's exit arrows: the camera on the exit tile and the mouse on it
+    (beside the merc standing there) show the exit cursor; one click arms the
+    exit, a second click takes it. `taken_already()` proves arming alone does
+    not take it. Returns the clicked point."""
+    # Imported here: the cursor probe's module imports this one's neighbours.
+    from full_engine_coop_installed_cursor import EXIT_GRID, click, mouse_at, wait_cursor
+    reply = probe.receive(probe.send("CENTER", grid), ("center", "error"), deadline, guard)
+    if reply.get("kind") != "center" or not reply.get("centred"):
+        raise SmokeFailure(f"the camera could not be put on the exit tile: {reply}")
+    point = None
+    until = min(deadline, time.monotonic() + 15)
+    while time.monotonic() < until and point is None:
+        reply = probe.receive(probe.send("GRID_POINT", grid), ("grid_point", "error"), deadline, guard)
+        point = tuple(reply["point"]) if reply.get("found") else None
+        time.sleep(0.2)
+    if point is None:
+        raise SmokeFailure(f"the exit tile {grid} never showed on the map view")
+    mouse_at(probe, guard, deadline, *point)
+    wait_cursor(probe, guard, deadline, EXIT_GRID)
+    click(probe, guard, deadline, *point, "LEFT")
+    while time.monotonic() < deadline:
+        armed = _ui(probe, deadline, guard)
+        if armed["ready"] and armed["exit_armed"]:
+            break
+        time.sleep(0.05)
+    else:
+        raise SmokeFailure("the first click on the exit tile did not arm the exit for the selected squad")
+    if taken_already():
+        raise SmokeFailure("arming the exit grid alone must not take it")
+    click(probe, guard, deadline, *point, "LEFT")
+    return point
 
 
 def parse_arguments(argv=None):
@@ -247,24 +283,15 @@ def main(argv=None):
             else:
                 raise SmokeFailure("the merc did not settle on the exit grid on both replicas")
 
-            # 5. U + Enter takes the exit for the whole squad.
+            # 5. Stock's exit arrows take the exit for the whole squad.
             counts = tactical_counts(server, clients)
             checkpoints = log_text(server).count(CHECKPOINT_MARKER)
             deadline = time.monotonic() + timeout
             ready = _ui(probes[0], deadline, guard)
             if not ready["ready"] or not ready["enabled"]:
                 raise SmokeFailure("secured A10 controls are unavailable for the exit grid")
-            _input(probes[0], ready, 4, deadline, guard)
-            while time.monotonic() < deadline:
-                armed = _ui(probes[0], deadline, guard)
-                if armed["ready"] and armed["exit_armed"]:
-                    break
-                time.sleep(0.05)
-            else:
-                raise SmokeFailure("U did not arm the exit grid for the selected squad")
-            if "[dedicated] exit-grid traversal accepted" in log_text(server):
-                raise SmokeFailure("arming the exit grid alone must not take it")
-            _input(probes[0], armed, 2, deadline, guard)
+            evidence["exit_point"] = list(click_exit(probes[0], guard, deadline, source,
+                                                     lambda: "[dedicated] exit-grid traversal accepted" in log_text(server)))
             wait_for_marker(server, "[dedicated] exit-grid traversal accepted to (10,1,1)", timeout)
             wait_count(server, CHECKPOINT_MARKER, checkpoints + 1, timeout)
             wait_for_marker(server, "[dedicated] exit-grid group relocated to (10,1,1)", timeout)

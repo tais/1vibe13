@@ -721,3 +721,37 @@ ParseFullEngineCoopClientPresentationMap(
 	output = std::move(candidate);
 	return Result::Success;
 }
+
+bool FullEngineCoopClientPresentationMapPlan::exitGridAt(std::int32_t grid) const noexcept
+{
+	const FullEngineCoopClientPresentationMapByteSpan& span =
+		section(FullEngineCoopClientPresentationMapSection::ExitGrids);
+	if (grid < 0 || !span.present || !span.validFor(bytes_.size()) || span.size < 2) return false;
+	const std::uint8_t* const data = bytes_.data() + span.offset;
+	const std::size_t count = static_cast<std::size_t>(data[0]) | (static_cast<std::size_t>(data[1]) << 8);
+	const std::size_t body = span.size - 2;
+	// 12-byte records since map version 7 (map index, placement grid, sector
+	// x, y, z, padding); 7 bytes before (16-bit map index and grid, x, y, z).
+	const std::size_t record = count != 0 && body == count * 12 ? 12 : count != 0 && body == count * 7 ? 7 : 0;
+	if (record == 0) return false;
+	const std::int64_t fromColumns = header_.dimensions.columns, fromRows = header_.dimensions.rows;
+	const std::int64_t toColumns = dimensions_.columns, toRows = dimensions_.rows;
+	if (fromColumns <= 0 || fromRows <= 0 || toColumns <= 0 || toRows <= 0) return false;
+	for (std::size_t index = 0; index < count; ++index)
+	{
+		const std::uint8_t* const at = data + 2 + index * record;
+		std::int64_t mapIndex = record == 12
+			? static_cast<std::int64_t>(static_cast<std::int32_t>(static_cast<std::uint32_t>(at[0]) |
+				(static_cast<std::uint32_t>(at[1]) << 8) | (static_cast<std::uint32_t>(at[2]) << 16) |
+				(static_cast<std::uint32_t>(at[3]) << 24)))
+			: static_cast<std::int64_t>(static_cast<std::int16_t>(static_cast<std::uint16_t>(at[0] | (at[1] << 8))));
+		if (mapIndex < 0 || mapIndex >= fromColumns * fromRows) continue;
+		if (fromColumns != toColumns || fromRows != toRows)
+		{
+			const std::int64_t y = mapIndex / fromColumns, x = mapIndex - y * fromColumns;
+			mapIndex = (x + (toColumns - fromColumns) / 2) + (y + (toRows - fromRows) / 2) * toColumns;
+		}
+		if (mapIndex == grid) return true;
+	}
+	return false;
+}

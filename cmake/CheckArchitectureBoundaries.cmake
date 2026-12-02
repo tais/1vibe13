@@ -6431,12 +6431,12 @@ require_ordered_fragments(coop_stock_door_feedback_source
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_keys_screen_source)
 require_ordered_fragments(coop_stock_keys_screen_source
   "The co-op tactical Screen must use stock's tactical keys"
-  "const Key mapped = key == 'm' || key == 'M' ? Key::Arm : key == 'u' || key == 'U' ? Key::ArmExit :"
+  "HandleReturnToMapInput(key == 'm' || key == 'M' ? Key::Arm : key == ENTER ? Key::Confirm :"
   "constexpr UINT32 StockCentreKey = '/';"
   "bool DirectionToward(const TacticalWorldSnapshot& snapshot, std::int32_t from, std::int32_t to,"
   "bool SteppedStance(TacticalStance current, bool up, CoopSession::TacticalIntentStance& stance) noexcept"
   "const bool leaveKey = (key == 'x' || key == 'X') &&"
-  "const bool returnKey = key == 'm' || key == 'M' || key == 'u' || key == 'U';"
+  "const bool returnKey = key == 'm' || key == 'M';"
   "if (key == StockCentreKey)"
   "case SPACE:"
   "(void)Controller.selectNext(view);"
@@ -6496,6 +6496,32 @@ require_ordered_fragments(coop_retry_client_source
   "const FullEngineCoopClientResult sent = sendIntentNow(lastIntentActor_, lastIntentPayload_);"
   "if (retryPending_) return FullEngineCoopClientResult::IntentOutstanding;"
   "if (sent == FullEngineCoopClientResult::Success) retryBudget_ = MaximumBaselineRetries;")
+
+# 11.5: stock's exit arrows (Handle UI.cpp, gfUIShowExitExitGrid). The client
+# reads the loaded map's exit-grid table (FullEngineCoopClientPresentationMapPlan
+# ::exitGridAt); over an exit tile the cursor is stock's exit cursor, the first
+# click arms the exit for the selected merc's squad (he walks onto the tile
+# when he does not stand on one) and the second click takes it. U is stock's
+# action-cursor key again.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_exit_screen_source)
+require_ordered_fragments(coop_stock_exit_screen_source
+  "The co-op tactical Screen must take exit grids with stock's exit arrows"
+  "void HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UINT32 eventKind) noexcept"
+  "bool ExitGridAt(const FullEngineCoopClientPresentationView& presentation, std::int32_t grid) noexcept"
+  "return merc != nullptr && merc->level == 0 && presentation.mapPlan->exitGridAt(grid);"
+  "if (ReturnToMapInput.exitArmed())"
+  "HandleReturnToMapInput(ExitKey::Confirm, KEY_DOWN);"
+  "HandleReturnToMapInput(ExitKey::ArmExit, KEY_DOWN);"
+  "if (merc == nullptr || ExitGridAt(presentation, merc->grid)) continue;"
+  "(void)Controller.beginActionCursor(view, ActionCursorForSelected(presentation));"
+  "input.overExitGrid = !ActorUnderMouse() && ExitGridAt(doorPresentation, GridUnderMouse());")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationMapPlan.cpp" coop_stock_exit_plan_source)
+require_ordered_fragments(coop_stock_exit_plan_source
+  "The map plan must read exit tiles from the map's own exit-grid table"
+  "bool FullEngineCoopClientPresentationMapPlan::exitGridAt(std::int32_t grid) const noexcept"
+  "section(FullEngineCoopClientPresentationMapSection::ExitGrids);"
+  "const std::size_t record = count != 0 && body == count * 12 ? 12 : count != 0 && body == count * 7 ? 7 : 0;"
+  "mapIndex = (x + (toColumns - fromColumns) / 2) + (y + (toRows - fromRows) / 2) * toColumns;")
 
 # 10.5 (first slice): the client's cursor is the stock cursor for what a
 # click would do, from a pure policy over the controller's modes; a cursor

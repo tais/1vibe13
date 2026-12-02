@@ -66,6 +66,12 @@ int main()
 	input.inventoryOpen = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "the open inventory keeps the plain arrow");
 	input = OverTheMap();
+	input.overExitGrid = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::ExitGrid,
+		"an exit tile shows stock's exit cursor");
+	input.targetingAttack = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Target, "the action cursor wins over an exit tile");
+	input = OverTheMap();
 	input.selectingFirstAid = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Aid, "picking a patient shows the first-aid cross");
 	input = OverTheMap();
