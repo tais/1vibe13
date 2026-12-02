@@ -203,8 +203,12 @@ private:
 FullEngineCoopClientPresentationInventoryServices
 MakeFullEngineCoopClientPresentationInventoryNativeServices() noexcept;
 // From the static item table: the item stabs or punches (an empty hand, item
-// 0, punches), so F targets an adjacent hostile instead of firing.
+// 0, punches), so the action cursor targets an adjacent hostile.
 bool FullEngineCoopClientHandItemIsMelee(std::uint16_t item) noexcept;
+// What stock's action cursor does with a hand item (UI Cursors.cpp): 1 fires a
+// gun, 2 stabs or punches, 3 throws or launches at a tile (grenades, thrown
+// items, throwing knives, launchers), 4 treats a merc (medical kits), 0 nothing.
+std::uint8_t FullEngineCoopClientHandItemActionKind(std::uint16_t item) noexcept;
 
 // Implemented by the passive screen, which owns/synchronizes the controller.
 bool CaptureFullEngineCoopClientPresentationInventoryControls(

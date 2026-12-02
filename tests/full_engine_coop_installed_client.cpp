@@ -1631,6 +1631,30 @@ void ReplyMouseAt(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexc
 	FlushReply();
 }
 
+// CLICK x y LEFT|RIGHT: the pointer moved to (x, y) and one button press and
+// release queued there for the tactical Screen, as a player's mouse would.
+void ReplyClick(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool right) noexcept
+{
+	if (x >= static_cast<std::uint64_t>(SCREEN_WIDTH) || y >= static_cast<std::uint64_t>(SCREEN_HEIGHT) ||
+		GetCurrentScreen() != GAME_SCREEN)
+	{
+		ReplyError(request, "CLICK needs a point on the screen while the tactical view is shown");
+		return;
+	}
+	gusMouseXPos = static_cast<INT16>(x);
+	gusMouseYPos = static_cast<INT16>(y);
+	const auto before = GetInputQueueStatistics();
+	const UINT32 position = (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x);
+	QueueEvent(right ? RIGHT_BUTTON_DOWN : LEFT_BUTTON_DOWN, 0, position);
+	QueueEvent(right ? RIGHT_BUTTON_UP : LEFT_BUTTON_UP, 0, position);
+	const auto after = GetInputQueueStatistics();
+	const bool queued = after.accepted - before.accepted >= 2 && after.dropped == before.dropped;
+	std::printf("%s{\"request\":%llu,\"kind\":\"click\",\"queued\":%s,\"button\":\"%s\",\"at\":[%d,%d]}",
+		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false", right ? "right" : "left",
+		static_cast<int>(x), static_cast<int>(y));
+	FlushReply();
+}
+
 // TURN_UI: the turn banner the client's tactical view shows and its button.
 void ReplyTurnUi(std::uint64_t request) noexcept
 {
@@ -3264,6 +3288,41 @@ private:
 		{
 			if (!cursor.exhausted()) ReplyError(request, "DAMAGE_UI takes only a request id");
 			else ReplyDamageUi(request);
+			return;
+		}
+		if (operation == "CENTER")
+		{
+			// Test plumbing: a player scrolls (arrows) or clicks the radar there.
+			std::string_view token;
+			std::uint64_t grid = 0;
+			FullEngineCoopClientPresentationView presentation;
+			const bool valid = cursor.next(token) && ParseInteger(token, grid) && cursor.exhausted() &&
+				grid <= static_cast<std::uint64_t>((std::numeric_limits<std::int32_t>::max)());
+			const bool centred = valid && GetFullEngineCoopClientRuntime().presentationView(presentation) &&
+				CenterFullEngineCoopClientPresentationCameraAtGrid(presentation.state.worldGeneration,
+					static_cast<std::int32_t>(grid));
+			if (!valid) ReplyError(request, "CENTER takes a grid");
+			else
+			{
+				std::printf("%s{\"request\":%llu,\"kind\":\"center\",\"centred\":%s}", ReplyPrefix,
+					static_cast<unsigned long long>(request), centred ? "true" : "false");
+				FlushReply();
+			}
+			return;
+		}
+		if (operation == "CLICK")
+		{
+			std::array<std::uint64_t, 2> values{};
+			std::string_view button;
+			bool valid = true;
+			for (auto& value : values)
+			{
+				std::string_view token;
+				valid = valid && cursor.next(token) && ParseInteger(token, value);
+			}
+			valid = valid && cursor.next(button) && cursor.exhausted() && (button == "LEFT" || button == "RIGHT");
+			if (!valid) ReplyError(request, "CLICK takes x, y and LEFT or RIGHT");
+			else ReplyClick(request, values[0], values[1], button == "RIGHT");
 			return;
 		}
 		if (operation == "HOVER")

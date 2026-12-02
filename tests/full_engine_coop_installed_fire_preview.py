@@ -2,14 +2,16 @@
 """Installed fire preview: the hit chance and AP cost of a shot before it is fired.
 
 Two clients join the untouched starter battle and wait for the players' turn.
-On client A the shipping tactical Screen aims the selected merc's gun (F) at a
-seen enemy (Tab), as a player's keyboard would. The server answers a preview
-for exactly that shot and the aim feedback line shows its chance to hit and
-its action-point cost, the numbers stock's targeting cursor shows. One aim
-click (- or +) asks again: the cost and the chance follow the aim. Enter fires
-at that aim: the shot is applied and the merc spends exactly the previewed
-points on both clients. Queued key input and the drawn feedback line, not
-painted pixels.
+On client A the camera is put on a seen enemy. With the mouse on its body the
+move cursor turns into the selected merc's gun cursor by itself and locks
+onto the enemy at the first aim level, as stock's does in turn-based combat;
+off the enemy the walk cursor comes back. The server answers a preview for
+exactly the locked shot and the aim feedback line shows its chance to hit and
+its action-point cost, the numbers stock's targeting cursor shows. A
+right-click adds an aim level (stock) and the numbers follow. A left-click
+fires at that aim: the shot is applied and the merc spends exactly the
+previewed points on both clients. A set mouse position, queued mouse input
+and the drawn feedback line, not painted pixels.
 """
 import argparse
 import json
@@ -18,13 +20,14 @@ import re
 import time
 
 from full_engine_coop_installed_battle_resume import prepare_run, start_new_battle, wait_for_player_turn
-from full_engine_coop_installed_camera import press
+from full_engine_coop_installed_cursor import TARGET, WALK, click, cursor_reply, mouse_at, wait_cursor
+from full_engine_coop_installed_hover import actor_screen, centre, hover
 from full_engine_coop_installed_movement import _actor, _states
 from full_engine_coop_installed_process_smoke import ProcessSupervisor, SmokeFailure, process_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 APPLIED, TERMINAL_REFUSALS = 3, (2, 4, 5)
-SHOWN = re.compile(r"\| hit (\d+)% \| AP (-?\d+) of (-?\d+) \| Enter fire")
+SHOWN = re.compile(r"\| hit (\d+)% \| AP (-?\d+) of (-?\d+) \| click to fire")
 
 
 def parse_arguments(argv=None):
@@ -66,6 +69,54 @@ def wait_answered(probe, guard, deadline, aim=None, within=20):
     raise SmokeFailure(f"the aim feedback never showed the server's numbers for the shot: {reply}")
 
 
+def enemy_on_screen(probe, guard, deadline, state, within=20):
+    """Puts the camera on a seen enemy and returns a screen point on its body
+    inside the map view (test plumbing; a player scrolls there)."""
+    layout = cursor_reply(probe, guard, deadline)
+    width, bottom = layout["screen"][0], layout["viewport_bottom"]
+    enemies = [actor for actor in state["actors"]
+               if actor.get("hostile") and actor.get("pose") and actor["life"] > 0]
+    if not enemies:
+        raise SmokeFailure("the starter battle shows no enemy to aim at")
+    enemy = enemies[0]
+    reply = probe.receive(probe.send("CENTER", enemy["grid"]), ("center", "error"), deadline, guard)
+    if reply.get("kind") != "center" or not reply.get("centred"):
+        raise SmokeFailure(f"the camera could not be put on the enemy: {reply}")
+    until = min(deadline, time.monotonic() + within)
+    while time.monotonic() < until:
+        drawn = actor_screen(probe, guard, deadline, (enemy["slot"], enemy["inc"]))
+        if drawn:
+            point = centre(drawn["box"])
+            if 0 <= point[0] < width and 0 <= point[1] < bottom:
+                return point
+        time.sleep(0.2)
+    raise SmokeFailure(f"enemy {enemy['slot']}:{enemy['inc']} never showed on the map view")
+
+
+def empty_point(probe, guard, deadline, enemy, within=4):
+    """Moves the mouse to a point on the map view, away from `enemy`, where no
+    actor is drawn, and returns it."""
+    layout = cursor_reply(probe, guard, deadline)
+    width, bottom = layout["screen"][0], layout["viewport_bottom"]
+    offsets = ((0, 220), (-320, 160), (320, 160), (-320, -60), (320, -60), (0, 400))
+    for dx, dy in offsets:
+        x = min(max(enemy[0] + dx, 8), width - 8)
+        y = min(max(enemy[1] + dy, 8), bottom - 8)
+        if abs(x - enemy[0]) < 120 and abs(y - enemy[1]) < 120:
+            continue
+        mouse_at(probe, guard, deadline, x, y)
+        until, empty = min(deadline, time.monotonic() + within), 0
+        while time.monotonic() < until:
+            # A world update can blank the drawn label for a frame: an empty
+            # point reads empty several times in a row.
+            reply = hover(probe, guard, deadline)
+            empty = empty + 1 if reply.get("ready") and not reply.get("actor") else 0
+            if empty >= 5:
+                return (x, y)
+            time.sleep(0.1)
+    raise SmokeFailure(f"no empty point on the map view away from the enemy at {enemy}")
+
+
 def settled_points(probes, guard, deadline, shooter, before, settle=3.0, within=60):
     """The shooter's points once both clients agree on a value below `before`
     that has held for `settle` seconds (stock deducts a shot's points once, as
@@ -104,23 +155,31 @@ def main(argv=None):
         probes, guard, states = wait_for_player_turn(clients, server, timeout)
         deadline = time.monotonic() + timeout
         owner = probes[0]
-        press(owner, guard, deadline, "F")
-        press(owner, guard, deadline, "TAB")
-        first = wait_answered(owner, guard, deadline)
+        point = enemy_on_screen(owner, guard, deadline, _states(probes, deadline, guard)[0])
+        evidence["mouse"] = list(point)
+        # Stock's mouse over a seen enemy: the gun's cursor, locked, no click.
+        mouse_at(owner, guard, deadline, *point)
+        wait_cursor(owner, guard, deadline, TARGET)
+        wait_answered(owner, guard, deadline, aim=0)
+        # Off the enemy the walk cursor comes back; back on it, it locks again.
+        away = empty_point(owner, guard, deadline, point)
+        evidence["away"] = list(away)
+        wait_cursor(owner, guard, deadline, WALK)
+        mouse_at(owner, guard, deadline, *point)
+        wait_cursor(owner, guard, deadline, TARGET)
+        first = wait_answered(owner, guard, deadline, aim=0)
         evidence["first"] = first
         answered = first
         if first["preview"]["max_aim"] >= 1:
-            # One aim click toward the other end: the preview follows it, as
-            # stock's cursor numbers do (more aim never costs fewer points or
-            # lowers the chance).
-            step, key = (-1, "MINUS") if first["aim"] > 0 else (1, "PLUS")
-            press(owner, guard, deadline, key)
-            answered = wait_answered(owner, guard, deadline, aim=first["aim"] + step)
+            # Stock's right-click on a locked target adds an aim level; the
+            # preview follows it (more aim never costs fewer points or lowers
+            # the chance).
+            click(owner, guard, deadline, *point, "RIGHT")
+            answered = wait_answered(owner, guard, deadline, aim=1)
             evidence["second"] = answered
-            low, high = (answered, first) if step < 0 else (first, answered)
-            if (high["preview"]["ap"] < low["preview"]["ap"] or
-                    high["preview"]["chance"] < low["preview"]["chance"]):
-                raise SmokeFailure(f"more aim cost fewer points or lowered the chance: {low} -> {high}")
+            if (answered["preview"]["ap"] < first["preview"]["ap"] or
+                    answered["preview"]["chance"] < first["preview"]["chance"]):
+                raise SmokeFailure(f"more aim cost fewer points or lowered the chance: {first} -> {answered}")
         shooter, target = tuple(answered["shooter"]), tuple(answered["target"])
         preview = answered["preview"]
         chance, cost, available = shown_numbers(answered["text"])
@@ -133,7 +192,7 @@ def main(argv=None):
         if available != before:
             raise SmokeFailure(f"the preview counts {available} points, the merc has {before}")
         previous = (state[0].get("receipt") or {}).get("command", 0)
-        press(owner, guard, deadline, "ENTER")
+        click(owner, guard, deadline, *point, "LEFT")
         receipt = None
         while time.monotonic() < deadline and receipt is None:
             current = _states(probes, deadline, guard)[0].get("receipt") or {}
@@ -143,7 +202,7 @@ def main(argv=None):
                 time.sleep(0.1)
         evidence["receipt"] = receipt
         if not receipt or receipt.get("status") != APPLIED:
-            raise SmokeFailure(f"Enter did not fire the previewed shot: {receipt}")
+            raise SmokeFailure(f"the left-click did not fire the previewed shot: {receipt}")
         after = settled_points(probes, guard, deadline, shooter, before)
         evidence["points"] = {"before": before, "previewed_cost": cost, "after": after}
         if after is None:
@@ -157,7 +216,7 @@ def main(argv=None):
         if "second" in evidence:
             aims += f"; aim {answered['aim']}: hit {chance}%, {cost} AP"
         print(f"PASS: client A aimed merc {shooter[0]}:{shooter[1]} at {target[0]}:{target[1]} and its feedback "
-              f"showed the server's preview ({aims}, of {available}); Enter fired at aim {answered['aim']} and "
+              f"showed the server's preview ({aims}, of {available}); a left-click fired at aim {answered['aim']} and "
               f"both clients show {before} -> {after} points.", flush=True)
         return 0
     except Exception as error:

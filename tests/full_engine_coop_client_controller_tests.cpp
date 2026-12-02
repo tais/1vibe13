@@ -951,6 +951,67 @@ void TestExactAttackTargetSelectionFailsClosed()
 		"cancelled attack mode rejects an otherwise valid exact hostile");
 }
 
+void TestStockActionCursorLocksAimsAndCancels()
+{
+	using Cursor = FullEngineCoopClientController::ActionCursor;
+	const TacticalWorldSnapshot snapshot = Snapshot();
+	const std::array<TacticalEntityId, 3> assigned{
+		TacticalEntityId{1, 1}, TacticalEntityId{2, 1},
+		TacticalEntityId{3, 1}};
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	CHECK(!controller.beginActionCursor(view, Cursor::None) && controller.actionCursor() == Cursor::None,
+		"a hand with no action gets no action cursor");
+	CHECK(controller.beginActionCursor(view, Cursor::Fire) && controller.actionCursor() == Cursor::Fire &&
+		controller.targetingAttack() && !controller.attackLocked() && controller.attackAimTime() == 0,
+		"the gun's action cursor starts with nothing locked, as stock's");
+	CHECK(!controller.cycleAttackAim(4), "no aim without a lock");
+	CHECK(controller.lockAttackTarget(view, TacticalEntityId{4, 1}) && controller.attackLocked() &&
+		controller.attackTarget() == (TacticalEntityId{4, 1}) && controller.attackAimTime() == 0,
+		"a hostile locks at stock's first aim level");
+	CHECK(controller.cycleAttackAim(2) && controller.attackAimTime() == 1 &&
+		controller.cycleAttackAim(2) && controller.attackAimTime() == 2 &&
+		controller.cycleAttackAim(2) && controller.attackAimTime() == 0,
+		"each right-click adds an aim level, then starts over past the shot's limit");
+	CHECK(controller.cycleAttackAim(1) && controller.lockAttackTarget(view, TacticalEntityId{4, 1}) &&
+		controller.attackAimTime() == 1, "re-locking the same target keeps its aim");
+	CHECK(controller.lockAttackTarget(view, TacticalEntityId{3, 1}) && controller.attackAimTime() == 0,
+		"another target starts at the first aim level again");
+	CHECK(!controller.lockAttackTarget(view, TacticalEntityId{2, 1}) &&
+		controller.attackTarget() == (TacticalEntityId{3, 1}), "a teammate never locks");
+	controller.clearAttackLock();
+	CHECK(controller.targetingAttack() && !controller.attackLocked(),
+		"moving off the target ends the lock, not the cursor");
+	CHECK(controller.lockAttackTile(view, 50) && controller.attackTileSelected() &&
+		controller.attackTileGrid() == 50 && controller.cycleAttackAim(3) && controller.attackAimTime() == 1,
+		"a tile locks and aims like a target");
+	CHECK(!controller.actionCursorByHover(), "a right-click's cursor is not the mouse-over one");
+	controller.cancelActionCursor();
+	CHECK(controller.beginActionCursor(view, Cursor::Fire, true) && controller.actionCursorByHover() &&
+		!controller.attackLocked(), "pointing at an enemy turns the move cursor into the action cursor");
+	CHECK(controller.lockAttackTarget(view, TacticalEntityId{4, 1}) && controller.actionCursorByHover(),
+		"the mouse-over cursor locks like any other");
+	CHECK(controller.beginActionCursor(view, Cursor::Fire) && !controller.actionCursorByHover() &&
+		!controller.attackLocked(), "a right-click makes it a cursor of its own");
+	CHECK(controller.beginActionCursor(view, Cursor::Melee, true) && controller.actionCursorByHover(),
+		"a blade's cursor appears over an enemy too");
+	controller.cancelActionCursor();
+	CHECK(!controller.actionCursorByHover(), "a cancel ends the mouse-over cursor");
+	CHECK(controller.actionCursor() == Cursor::None && !controller.targetingAttack(),
+		"Esc or a right-click ends the cursor");
+	CHECK(controller.beginActionCursor(view, Cursor::Melee) && controller.actionCursor() == Cursor::Melee &&
+		controller.lockAttackTarget(view, TacticalEntityId{3, 1}) == controller.lockAttackTarget(view, TacticalEntityId{3, 1}) &&
+		!controller.cycleAttackAim(4), "a blade's cursor takes no aim");
+	CHECK(controller.beginActionCursor(view, Cursor::Throw) && controller.actionCursor() == Cursor::Throw &&
+		controller.throwTargeting() && !controller.targetingAttack(), "a grenade's cursor replaces the blade's");
+	CHECK(controller.beginActionCursor(view, Cursor::Aid) && controller.actionCursor() == Cursor::Aid &&
+		controller.aidTargeting() && !controller.throwTargeting(), "a medical kit's cursor replaces the grenade's");
+	controller.cancelAttackTargeting();
+	CHECK(controller.actionCursor() == Cursor::None && !controller.aidTargeting(),
+		"every cancel ends the throw and aid cursors too");
+}
+
 void TestAttackTargetingUsesCanonicalHostility()
 {
 	std::vector<TacticalActorSnapshot> actors{
@@ -2138,6 +2199,7 @@ int main()
 	TestAuthoritativeInterruptGatesActionsAndPassesSelectedMerc();
 	TestRemainingTypedActions();
 	TestExactAttackTargetSelectionFailsClosed();
+	TestStockActionCursorLocksAimsAndCancels();
 	TestAttackTargetingUsesCanonicalHostility();
 	TestMeleeTargetingOffersOnlyAdjacentHostiles();
 	TestFirstAidOffersSelfAid();

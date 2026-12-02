@@ -387,7 +387,7 @@ void TestAttackDerivesExactAuthorityTarget()
 		plan.feedback.attackTargetLevel == 1 &&
 		plan.feedback.attackAimTime == 3 &&
 		TextEquals(plan,
-			"Fire target 7:700 grid 42 level 1 | aim 3 | Enter fire, Esc cancel"),
+			"Fire target 7:700 grid 42 level 1 | aim 3 | click to fire, right-click cancels"),
 		"attack feedback derives exact grid and level from the current authority actor");
 
 	input.attackAimTime = CoopSession::MaximumTacticalFirearmAimTime;
@@ -415,21 +415,47 @@ void TestAttackShowsTheAuthorityShotPreview()
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
 		plan.feedback.shotPreview == input.shotPreview &&
 		TextEquals(plan,
-			"Fire target 7:700 grid 42 level 1 | aim 2 of 4 | hit 63% | AP 8 of 22 | Enter fire, Esc cancel"),
+			"Fire target 7:700 grid 42 level 1 | aim 2 of 4 | hit 63% | AP 8 of 22 | click to fire, right-click cancels"),
 		"an answered preview shows stock's numbers for exactly the aimed shot");
 	input.shotPreview.possible = false;
 	input.shotPreview.actionPoints = 30;
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
 		TextEquals(plan,
-			"Fire target 7:700 grid 42 level 1 | aim 2 of 4 | hit 63% | AP 30 of 22 | can't fire now, Esc cancel"),
+			"Fire target 7:700 grid 42 level 1 | aim 2 of 4 | hit 63% | AP 30 of 22 | can't fire now, right-click cancels"),
 		"a refused shot still shows its numbers and says it cannot be fired now");
 	input.shotPreview.chance = 101;
 	CHECK(!BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan),
 		"a chance above 100 is not a preview");
 	input.shotPreview = {};
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
-		TextEquals(plan, "Fire target 7:700 grid 42 level 1 | aim 2 | Enter fire, Esc cancel"),
+		TextEquals(plan, "Fire target 7:700 grid 42 level 1 | aim 2 | click to fire, right-click cancels"),
 		"until the answer arrives the line is the plain aim");
+	TacticalTurnSnapshot combat;
+	combat.turnBased = true;
+	combat.inCombat = true;
+	const auto turnBased = Snapshot(17, {Actor(1, 101, 21), Actor(2, 202, 23), Actor(7, 700, 42, true, 1),
+		Actor(8, 800, 43, false), Actor(9, 900, 44, true, 0, 0)}, {{22, 41, false}, {80, 42, true}}, combat);
+	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(turnBased, input, plan) &&
+		TextEquals(plan, "Fire target 7:700 grid 42 level 1 | aim 2 | click to fire, right-click aim"),
+		"in turn-based combat a right-click adds aim, as stock's");
+}
+
+void TestThrowAndAidCursorsExplainTheirClick()
+{
+	const auto snapshot = Snapshot();
+	Input input = BaseInput();
+	input.mode = Mode::Throw;
+	Plan plan;
+	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
+		TextEquals(plan, "Throw: click a tile | right-click cancels"),
+		"a grenade's action cursor throws at the clicked tile");
+	input.mode = Mode::Aid;
+	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
+		TextEquals(plan, "First aid: click a wounded merc | right-click cancels"),
+		"a medical kit's action cursor treats the clicked merc");
+	input.attackTarget = {7, 700};
+	CHECK(!BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan),
+		"the aid cursor carries no attack target");
 }
 
 void TestAttackWithoutAnActorAimsAtATileOrWaits()
@@ -441,12 +467,12 @@ void TestAttackWithoutAnActorAimsAtATileOrWaits()
 	Plan plan;
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
 		!plan.feedback.attackTarget.valid() && plan.feedback.attackTargetGrid == -1 &&
-		TextEquals(plan, "Fire: Tab picks a seen enemy, click picks a tile | Esc cancel"),
+		TextEquals(plan, "Fire: point at an enemy or click a tile | right-click cancels"),
 		"a gun aimed with nothing picked yet explains how to pick (it used to fail the whole view)");
 	input.attackTileGrid = 44;
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
 		plan.feedback.attackTargetGrid == 44 &&
-		TextEquals(plan, "Fire at grid 44 | aim 1 | Enter fire, Esc cancel"),
+		TextEquals(plan, "Fire at grid 44 | aim 1 | click to fire, right-click cancels"),
 		"a gun aimed at a tile names the tile");
 	const Plan original = plan;
 	input.attackTileGrid = 1 << 20;
@@ -597,6 +623,7 @@ int main()
 	TestDestinationDigitsAndReverse();
 	TestAttackDerivesExactAuthorityTarget();
 	TestAttackShowsTheAuthorityShotPreview();
+	TestThrowAndAidCursorsExplainTheirClick();
 	TestAttackWithoutAnActorAimsAtATileOrWaits();
 	TestAttackRejectsStaleOrIneligibleTargetsTransactionally();
 	TestDoorUsesExactCurrentTokenAndState();

@@ -420,12 +420,11 @@ void TestEquippedMedicalKitUsesExactAdjacentPatient()
 	controller.synchronize(view);
 	const auto result = DispatchFullEngineCoopClientPresentationClick(
 		controller, view, GridClick(patient.grid));
-	const auto* aid = std::get_if<CoopSession::BeginFirstAidTacticalIntent>(
-		&result.intent.payload);
-	CHECK(result.kind == InteractionKind::IntentReady && result.intent && aid &&
-		aid->target == patientId && result.intent.actor == medicId &&
-		controller.selectedActor() == medicId && snapshot.find(patientId)->bleeding == 12,
-		"held-kit world click requests exact patient without selection or local treatment");
+	CHECK(result.kind == InteractionKind::ActorSelected && !result.intent &&
+		controller.selectedActor() == patientId && snapshot.find(patientId)->bleeding == 12,
+		"a move-cursor click on a teammate selects him even with a kit in hand: first aid is the "
+		"action cursor's, as in stock");
+	CHECK(controller.selectActor(view, medicId), "the medic is selected again");
 	const auto otherPeerView = View(snapshot, assigned.data(), 1);
 	CHECK(controller.beginFirstAid(otherPeerView, patientId),
 		"a medic may request treatment of another peer's adjacent teammate");
@@ -522,8 +521,8 @@ void TestEquippedMedicalKitUsesExactAdjacentPatient()
 	const auto ambiguous = Snapshot({medic, patient, secondPatient});
 	const auto ambiguousResult = DispatchFullEngineCoopClientPresentationClick(
 		controller, View(ambiguous, assigned.data(), 1), GridClick(patient.grid));
-	CHECK(ambiguousResult.kind == InteractionKind::Ignored && !ambiguousResult.intent,
-		"multiple eligible patients on one tile never pick an arbitrary identity");
+	CHECK(!std::get_if<CoopSession::BeginFirstAidTacticalIntent>(&ambiguousResult.intent.payload),
+		"a move-cursor click never starts first aid, on a shared tile or anywhere");
 }
 
 void TestOutstandingLockBlocksMovesButNotRosterSelection()
@@ -700,9 +699,10 @@ void TestLootClicksMoveOrOpenPickupWithoutChangingPriority()
 	const auto medicalSnapshot = Snapshot({selected,other});
 	view.snapshot = &medicalSnapshot;
 	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(22));
-	const auto* aid = std::get_if<CoopSession::BeginFirstAidTacticalIntent>(&result.intent.payload);
-	CHECK(result.kind == InteractionKind::IntentReady && aid && aid->target == other.id &&
-		!controller.inventoryOpen(),"adjacent wounded teammate with held kit retains aid priority over loot");
+	CHECK(result.kind == InteractionKind::ActorSelected && !result.intent && !controller.inventoryOpen() &&
+		controller.selectedActor() == other.id,
+		"a move-cursor click on a wounded teammate's loot tile selects him, kit or not: first aid is the action "
+		"cursor's, as in stock");
 	view.snapshot = &snapshot;
 	auto wrongOwner = lootClick(43); ++wrongOwner.loot.context.owner[0];
 	CHECK(!DispatchFullEngineCoopClientPresentationClick(controller,view,wrongOwner).intent,

@@ -197,3 +197,14 @@ bool FullEngineCoopClientHandItemIsMelee(std::uint16_t item) noexcept
 {
 	return item < MAXITEMS && (Item[item].usItemClass == IC_BLADE || Item[item].usItemClass == IC_PUNCH);
 }
+
+std::uint8_t FullEngineCoopClientHandItemActionKind(std::uint16_t item) noexcept
+{
+	if (item >= MAXITEMS) return 0;
+	const UINT32 itemClass = Item[item].usItemClass;
+	if (itemClass & IC_GUN) return 1;
+	if (itemClass & (IC_BLADE | IC_PUNCH)) return 2;
+	if (itemClass & (IC_GRENADE | IC_THROWN | IC_THROWING_KNIFE | IC_LAUNCHER)) return 3;
+	if (itemClass & IC_MEDKIT) return 4;
+	return 0;
+}

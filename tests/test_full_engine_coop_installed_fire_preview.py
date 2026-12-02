@@ -7,13 +7,13 @@ import full_engine_coop_installed_fire_preview as fire_preview
 
 class FirePreviewProbeTests(unittest.TestCase):
     def test_the_drawn_line_is_read_back(self):
-        text = "Fire target 40:9 grid 1234 level 0 | aim 0 of 4 | hit 63% | AP 8 of 22 | Enter fire, Esc cancel"
+        text = "Fire target 40:9 grid 1234 level 0 | aim 0 of 4 | hit 63% | AP 8 of 22 | click to fire, right-click aim"
         self.assertEqual(fire_preview.shown_numbers(text), (63, 8, 22))
 
     def test_a_refused_or_unanswered_line_has_no_numbers(self):
         self.assertIsNone(fire_preview.shown_numbers(
-            "Fire target 40:9 grid 1234 level 0 | aim 0 of 4 | hit 63% | AP 30 of 22 | can't fire now, Esc cancel"))
-        self.assertIsNone(fire_preview.shown_numbers("Fire target 40:9 grid 1234 level 0 | aim 0 | Enter fire, Esc cancel"))
+            "Fire target 40:9 grid 1234 level 0 | aim 0 of 4 | hit 63% | AP 30 of 22 | can't fire now, right-click cancels"))
+        self.assertIsNone(fire_preview.shown_numbers("Fire target 40:9 grid 1234 level 0 | aim 0 | click to fire, right-click aim"))
         self.assertIsNone(fire_preview.shown_numbers(None))
 
     def test_points_settle_only_once_both_clients_agree_below_the_start(self):

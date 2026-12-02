@@ -86,7 +86,7 @@ void FullEngineCoopClientController::synchronize(
 	{
 		selectedActor_ = TacticalEntityId{};
 		cancelDestinationEntry();
-		cancelAttackTargeting();
+		cancelActionCursor();
 		cancelDoorSelection();
 		cancelFirstAidSelection();
 		closeInventory();
@@ -141,7 +141,7 @@ void FullEngineCoopClientController::synchronize(
 		if (!actionsEnabled(view))
 		{
 			cancelDestinationEntry();
-			cancelAttackTargeting();
+			cancelActionCursor();
 			cancelDoorSelection();
 			cancelFirstAidSelection();
 		}
@@ -153,14 +153,13 @@ void FullEngineCoopClientController::synchronize(
 			if (targetingAttack_ &&
 				view.snapshot->epoch() != attackWorldEpoch_)
 				cancelAttackTargeting();
-			else if (targetingAttack_ && attackTileGrid_ < 0 &&
+			else if (targetingAttack_ && attackTarget_.valid() &&
 				!attackTargetCandidate(view, attackTarget_))
-			{
-				// A lost target moves to the next one; fire targeting may stay
-				// without one (a tile can still be chosen), melee may not.
-				attackTarget_ = TacticalEntityId{};
-				if (!selectTargetRelative(view, true) && meleeTargeting_) cancelAttackTargeting();
-			}
+				// A lost target ends the lock and keeps the cursor, as moving
+				// the cursor off it does in stock.
+				clearAttackLock();
+			if ((throwTargeting_ || aidTargeting_) && view.snapshot->epoch() != actionWorldEpoch_)
+				cancelActionCursor();
 			if (selectingDoor_ && !exactDoorSelectionCurrent(view))
 				cancelDoorSelection();
 		}
@@ -177,7 +176,7 @@ void FullEngineCoopClientController::synchronize(
 		break;
 	}
 	cancelDestinationEntry();
-	cancelAttackTargeting();
+	cancelActionCursor();
 	cancelDoorSelection();
 	cancelFirstAidSelection();
 }
@@ -437,6 +436,84 @@ bool FullEngineCoopClientController::beginAttackTargeting(
 	return false;
 }
 
+bool FullEngineCoopClientController::beginActionCursor(
+	const FullEngineCoopClientControllerView& view, ActionCursor kind, bool byHover) noexcept
+{
+	if (kind == ActionCursor::None || !actionsEnabled(view)) return false;
+	closeInventory();
+	cancelDestinationEntry();
+	cancelDoorSelection();
+	cancelFirstAidSelection();
+	cancelActionCursor();
+	actionByHover_ = byHover;
+	if (kind == ActionCursor::Fire || kind == ActionCursor::Melee)
+	{
+		targetingAttack_ = true;
+		meleeTargeting_ = kind == ActionCursor::Melee;
+		attackTarget_ = TacticalEntityId{};
+		attackTileGrid_ = -1;
+		attackWorldEpoch_ = view.snapshot->epoch();
+		attackAimTime_ = 0;
+		return true;
+	}
+	throwTargeting_ = kind == ActionCursor::Throw;
+	aidTargeting_ = kind == ActionCursor::Aid;
+	actionWorldEpoch_ = view.snapshot->epoch();
+	return true;
+}
+
+FullEngineCoopClientController::ActionCursor FullEngineCoopClientController::actionCursor() const noexcept
+{
+	if (targetingAttack_) return meleeTargeting_ ? ActionCursor::Melee : ActionCursor::Fire;
+	if (throwTargeting_) return ActionCursor::Throw;
+	if (aidTargeting_) return ActionCursor::Aid;
+	return ActionCursor::None;
+}
+
+void FullEngineCoopClientController::cancelActionCursor() noexcept
+{
+	cancelAttackTargeting();
+}
+
+bool FullEngineCoopClientController::lockAttackTarget(
+	const FullEngineCoopClientControllerView& view, TacticalEntityId target) noexcept
+{
+	if (!targetingAttack_ || !attackTargetCandidate(view, target)) return false;
+	if (attackTarget_ != target)
+	{
+		attackTarget_ = target;
+		attackTileGrid_ = -1;
+		attackAimTime_ = 0;
+	}
+	return true;
+}
+
+bool FullEngineCoopClientController::lockAttackTile(
+	const FullEngineCoopClientControllerView& view, std::int32_t grid) noexcept
+{
+	const std::int32_t previous = attackTileGrid_;
+	if (!selectAttackTile(view, grid)) return false;
+	if (previous != grid) attackAimTime_ = 0;
+	return true;
+}
+
+void FullEngineCoopClientController::clearAttackLock() noexcept
+{
+	if (!targetingAttack_) return;
+	attackTarget_ = TacticalEntityId{};
+	attackTileGrid_ = -1;
+	attackAimTime_ = 0;
+}
+
+bool FullEngineCoopClientController::cycleAttackAim(std::uint8_t maximum) noexcept
+{
+	if (!attackLocked() || meleeTargeting_) return false;
+	const std::uint8_t top = maximum < CoopSession::MaximumTacticalFirearmAimTime
+		? maximum : static_cast<std::uint8_t>(CoopSession::MaximumTacticalFirearmAimTime);
+	attackAimTime_ = attackAimTime_ >= top ? 0 : static_cast<std::uint8_t>(attackAimTime_ + 1);
+	return true;
+}
+
 bool FullEngineCoopClientController::selectNextTarget(
 	const FullEngineCoopClientControllerView& view) noexcept
 {
@@ -505,6 +582,11 @@ void FullEngineCoopClientController::cancelAttackTargeting() noexcept
 	targetingAttack_ = false;
 	meleeTargeting_ = false;
 	attackTileGrid_ = -1;
+	// One action cursor at a time: every cancel ends the throw and aid ones too.
+	throwTargeting_ = false;
+	aidTargeting_ = false;
+	actionWorldEpoch_ = 0;
+	actionByHover_ = false;
 }
 
 bool FullEngineCoopClientController::beginDoorSelection(

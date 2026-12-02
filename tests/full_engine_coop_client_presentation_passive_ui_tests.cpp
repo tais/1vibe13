@@ -767,7 +767,7 @@ void TestControlFeedbackAndExactTargetMarkerRefresh()
 		ui.model().controlFeedback.feedback.attackTarget ==
 			(TacticalEntityId{7, 9}) &&
 		std::strcmp(ui.model().controlFeedback.ascii.data(),
-			"Fire target 7:9 grid 42 level 1 | aim 4 | Enter fire, Esc cancel") == 0 &&
+			"Fire target 7:9 grid 42 level 1 | aim 4 | click to fire, right-click aim") == 0 &&
 		std::count_if(ui.model().markers.begin(), ui.model().markers.end(),
 			[](const auto& marker) { return marker.targeted; }) == 1 &&
 		ui.model().markers[1].targeted &&
@@ -782,14 +782,14 @@ void TestControlFeedbackAndExactTargetMarkerRefresh()
 	untargeted.attackAimTime = 1;
 	CHECK(ui.updateControlFeedback(snapshot, untargeted) &&
 		std::strcmp(ui.model().controlFeedback.ascii.data(),
-			"Fire: Tab picks a seen enemy, click picks a tile | Esc cancel") == 0 &&
+			"Fire: point at an enemy or click a tile | right-click cancels") == 0 &&
 		std::none_of(ui.model().markers.begin(), ui.model().markers.end(),
 			[](const auto& marker) { return marker.targeted; }),
 		"aiming with nothing picked keeps the view and marks no actor");
 	untargeted.attackTileGrid = 44;
 	CHECK(ui.updateControlFeedback(snapshot, untargeted) &&
 		std::strcmp(ui.model().controlFeedback.ascii.data(),
-			"Fire at grid 44 | aim 1 | Enter fire, Esc cancel") == 0 &&
+			"Fire at grid 44 | aim 1 | click to fire, right-click aim") == 0 &&
 		std::none_of(ui.model().markers.begin(), ui.model().markers.end(),
 			[](const auto& marker) { return marker.targeted; }),
 		"aiming at a tile keeps the view and marks no actor");

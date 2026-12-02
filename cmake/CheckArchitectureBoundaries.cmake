@@ -5245,10 +5245,10 @@ require_ordered_fragments(coop_melee_strike_source
   "RecordDedicatedCoopAttackStrike( *pSoldier, pSoldier->attackSelection().weapon() );"
   "UseHandToHand( pSoldier, sTargetGridNo, FALSE );")
 require_ordered_fragments(coop_traverse_screen_source
-  "F must pick melee targeting from the hand item and Enter submit the matching attack"
-  "(void)Submit(Controller.meleeTargeting()"
-  "? Controller.submitMeleeAttack(view)"
-  "FullEngineCoopClientHandItemIsMelee(attacker->loadout.primaryHand.item));")
+  "Stock's action cursor must follow the hand item and a left-click must submit the matching attack"
+  "switch (FullEngineCoopClientHandItemActionKind(actor->loadout.primaryHand.item))"
+  "case 2: return ActionCursor::Melee;"
+  "(void)Submit(melee ? Controller.submitMeleeAttack(view)")
 
 # 5.2 unload: the stock item box's ammo button (EmptyWeaponMagazine) on an
 # exact loaded gun of a settled co-op merc, with the box's reload-AP check; the
@@ -6314,8 +6314,69 @@ require_ordered_fragments(coop_preview_screen_source
   "FullEngineCoopClientPresentationShotPreview CurrentShotPreview() noexcept"
   "!(CurrentShotPreviewKey(presentation) == ShotPreviewAsked) ||"
   "answered.request.requestId != ShotPreviewAskedId || !answered.computed)"
-  "if (presentationReady) RefreshShotPreview(presentation);"
+  "RefreshActionCursor(presentation, view);"
+  "RefreshShotPreview(presentation);"
   "candidate.shotPreview = CurrentShotPreview();")
+
+# 11.1: stock's tactical mouse. The right button turns the move cursor into
+# the action cursor for the hand item and back; a hovered enemy locks the gun
+# cursor; a turn-based right-click on a lock adds aim up to the shot's limit and
+# starts over; a left-click locks, fires, strikes, throws or treats; real time
+# fires on one click at the first aim level. Pointing at a seen enemy turns the
+# move cursor into the action cursor until the mouse leaves (stock's
+# mouse-over switch). The old key-driven targeting (Tab/arrows, +/-, Enter,
+# F, typed throw grid) is gone.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_mouse_screen_source)
+require_ordered_fragments(coop_stock_mouse_screen_source
+  "The co-op tactical Screen must use stock's mouse for actions"
+  "ActionCursor ActionCursorForSelected(const FullEngineCoopClientPresentationView& presentation) noexcept"
+  "bool TurnBasedCombat(const FullEngineCoopClientPresentationView& presentation) noexcept"
+  "presentation.snapshot->turn().inCombat;"
+  "TacticalEntityId HostileUnderMouse(const FullEngineCoopClientControllerView& view, TacticalEntityId hovered,"
+  "if (actor != nullptr && actor->hostileToPlayerTeam) return hovered;"
+  "ResolveFullEngineCoopClientHostileActorAtGrid(*view.snapshot, Controller.selectedActor(),"
+  "void RefreshActionCursor(const FullEngineCoopClientPresentationView& presentation,"
+  "if (!HoveredActor(hovered)) return;"
+  "const TacticalEntityId target = HostileUnderMouse(view, hovered, grid);"
+  "if (!target.valid() || kind == ActionCursor::None || kind == ActionCursor::Aid ||"
+  "Controller.selectingFirstAid() || !Controller.beginActionCursor(view, kind, true))"
+  "else if (Controller.actionCursorByHover() && !target.valid())"
+  "if (target.valid() && Controller.lockAttackTarget(view, target)) return;"
+  "void HandleActionRightClick(const FullEngineCoopClientPresentationView& presentation,"
+  "(void)Controller.beginActionCursor(view, ActionCursorForSelected(presentation));"
+  "(void)Controller.cycleAttackAim(ShotAimLimit());"
+  "Controller.cancelActionCursor();"
+  "void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentation,"
+  "if (locked || !turnBased) fire();"
+  "const FullEngineCoopClientIntentRequest thrown = Controller.throwAt(view, grid);"
+  "if (event.usEvent == RIGHT_BUTTON_UP)"
+  "HandleActionRightClick(presentation, view);"
+  "HandleActionLeftClick(presentation, view, click.grid);")
+foreach(coop_stock_mouse_forbidden IN ITEMS
+    "Controller.adjustAttackAim(" "Controller.selectNextTarget(" "Controller.selectPreviousTarget("
+    "Controller.beginThrowEntry(" "Controller.beginAttackTargeting(")
+  string(FIND "${coop_stock_mouse_screen_source}" "${coop_stock_mouse_forbidden}" coop_stock_mouse_forbidden_position)
+  if(NOT coop_stock_mouse_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The co-op tactical Screen must act through stock's mouse, not '${coop_stock_mouse_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_stock_mouse_runtime_source)
+require_ordered_fragments(coop_stock_mouse_runtime_source
+  "Input must find the actor under the mouse when it is handled, not from the last drawn label"
+  "static bool chooseHover(const FullEngineCoopClientPresentationView& view,"
+  "GetMousePos(&mouse);"
+  "bool resolveHover(FullEngineCoopClientHoverLabel& output) const noexcept"
+  "view.snapshot == nullptr || view.resynchronizing)"
+  "return chooseHover(view, output);"
+  "(void)chooseHover(view, hover);"
+  "passiveUi_.updateHover(hover);")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_stock_mouse_controller_source)
+require_ordered_fragments(coop_stock_mouse_controller_source
+  "The controller's action cursor must start unlocked and step aim as stock does"
+  "bool FullEngineCoopClientController::beginActionCursor("
+  "attackAimTime_ = 0;"
+  "bool FullEngineCoopClientController::cycleAttackAim(std::uint8_t maximum) noexcept"
+  "attackAimTime_ = attackAimTime_ >= top ? 0 : static_cast<std::uint8_t>(attackAimTime_ + 1);")
 
 # 10.5 (first slice): the client's cursor is the stock cursor for what a
 # click would do, from a pure policy over the controller's modes; a cursor
@@ -13931,7 +13992,7 @@ require_ordered_fragments(dedicated_live_client_busy_synchronize_slice
   "assignedAndPresent(view, selectedActor_)"
   "!actionsEnabled(view)"
   "cancelDestinationEntry()"
-  "cancelAttackTargeting()"
+  "cancelActionCursor()"
   "cancelDoorSelection()"
   "enteringDestination_ &&"
   "view.snapshot->epoch() != destinationWorldEpoch_"
@@ -14471,17 +14532,12 @@ extract_brace_bounded_slice(dedicated_live_client_screen_code
   dedicated_live_client_input_slice
   "Cannot bound passive co-op screen input")
 require_ordered_fragments(dedicated_live_client_input_slice
-  "Worldless screen lost aimed-fire target/aim/cancel/submit or reload controls"
-  "Controller.targetingAttack()"
-  "Controller.selectNextTarget(view)"
-  "Controller.selectPreviousTarget(view)"
-  "Controller.adjustAttackAim(-1)"
-  "Controller.adjustAttackAim(1)"
-  "Controller.cancelAttackTargeting()"
-  "Controller.submitAimedFirearmAttack(view)"
+  "Worldless screen lost stock's mouse actions (right-click cursor and aim, left-click act, Esc) or reload"
+  "HandleActionRightClick(presentation, view);"
+  "HandleActionLeftClick(presentation, view, click.grid);"
+  "Controller.cancelActionCursor();"
   "Controller.toggleReverse()"
   "Controller.beginDestinationEntry(view)"
-  "(void)Controller.beginAttackTargeting(view, attacker != nullptr &&"
   "Controller.reload(view)")
 foreach(dedicated_live_client_authority_mutation_forbidden IN ITEMS
     "ResolveJa2TacticalEntity("

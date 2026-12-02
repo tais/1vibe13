@@ -122,6 +122,30 @@ public:
 	FullEngineCoopClientIntentRequest submitFireAtTile(const FullEngineCoopClientControllerView& view) noexcept;
 	std::uint8_t attackAimTime() const noexcept { return attackAimTime_; }
 
+	// Stock's action cursor (Turn Based Input.cpp, UI Cursors.cpp): the right
+	// button toggles the move and action cursors, and what the action cursor
+	// does follows the hand item. Fire and melee start with nothing locked (a
+	// hovered or clicked target locks); throw and aid act on one left-click.
+	enum class ActionCursor : std::uint8_t { None, Fire, Melee, Throw, Aid };
+	// byHover: stock's mouse-over switch (the move cursor became the action
+	// cursor because it points at an enemy; it goes back when it leaves).
+	bool beginActionCursor(const FullEngineCoopClientControllerView& view, ActionCursor kind,
+		bool byHover = false) noexcept;
+	bool actionCursorByHover() const noexcept { return actionByHover_ && actionCursor() != ActionCursor::None; }
+	ActionCursor actionCursor() const noexcept;
+	void cancelActionCursor() noexcept;
+	// A lock on an actor or a tile keeps the action cursor; a new lock starts
+	// at stock's first aim level (REFINE_AIM_1, 0).
+	bool lockAttackTarget(const FullEngineCoopClientControllerView& view, TacticalEntityId target) noexcept;
+	bool lockAttackTile(const FullEngineCoopClientControllerView& view, std::int32_t grid) noexcept;
+	void clearAttackLock() noexcept;
+	bool attackLocked() const noexcept { return targetingAttack_ && (attackTarget_.valid() || attackTileGrid_ >= 0); }
+	// Stock's right-click on a locked target: one more aim level up to
+	// `maximum` (the shot's allowed aiming levels), then back to the first.
+	bool cycleAttackAim(std::uint8_t maximum) noexcept;
+	bool throwTargeting() const noexcept { return throwTargeting_; }
+	bool aidTargeting() const noexcept { return aidTargeting_; }
+
 	bool beginDoorSelection(
 		const FullEngineCoopClientControllerView& view) noexcept;
 	bool selectNextDoor(
@@ -304,6 +328,11 @@ private:
 	std::uint8_t destinationLength_ = 0;
 	bool enteringDestination_ = false;
 	bool throwEntry_ = false;
+	// Stock action cursor for a grenade or a medical kit (one left-click).
+	bool throwTargeting_ = false;
+	bool aidTargeting_ = false;
+	std::uint64_t actionWorldEpoch_ = 0;
+	bool actionByHover_ = false;
 	bool reverse_ = false;
 	bool running_ = false;
 	TacticalEntityId attackTarget_{};

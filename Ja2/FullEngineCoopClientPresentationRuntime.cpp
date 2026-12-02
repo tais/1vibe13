@@ -386,11 +386,43 @@ public:
 		return true;
 	}
 
+	// The drawn actor under the mouse now (10.5b), from the live mouse, camera
+	// and snapshot. The mouse and the camera move without any tactical revision.
+	static bool chooseHover(const FullEngineCoopClientPresentationView& view,
+		FullEngineCoopClientHoverLabel& hover) noexcept
+	{
+		SGPPoint mouse{};
+		GetMousePos(&mouse);
+		const FullEngineCoopClientPresentationMapPlan* const plan = view.mapPlan;
+		if (plan == nullptr || !ChooseFullEngineCoopClientHoverLabel(*view.snapshot,
+				CapturePresentationViewportTransform(), mouse.iX, mouse.iY,
+				[plan](std::int32_t grid, std::uint16_t& height) noexcept {
+					return LootMapHeight(grid, height, const_cast<FullEngineCoopClientPresentationMapPlan*>(plan));
+				}, hover))
+		{
+			hover = {};
+			return false;
+		}
+		return true;
+	}
+
 	bool captureHover(FullEngineCoopClientHoverLabel& output) const noexcept
 	{
 		if (!interfaceReady_ || !passiveUi_.ready()) return false;
 		output = passiveUi_.model().hover;
 		return true;
+	}
+
+	// The same choice for input, made when the input is handled: a world
+	// update rebuilds the drawn model (and its label) before the next render,
+	// and stock finds the soldier under the mouse at input time too (11.1).
+	bool resolveHover(FullEngineCoopClientHoverLabel& output) const noexcept
+	{
+		FullEngineCoopClientPresentationView view;
+		if (!interfaceReady_ || !GetFullEngineCoopClientRuntime().presentationView(view) ||
+			view.snapshot == nullptr || view.resynchronizing)
+			return false;
+		return chooseHover(view, output);
 	}
 
 	bool projectActor(TacticalEntityId actor, FullEngineCoopClientActorScreenBox& body,
@@ -496,19 +528,11 @@ public:
 		passiveUi_.updateMessages(history
 			? SelectFullEngineCoopClientMessageView(*history, FullEngineCoopClientMessageClock())
 			: FullEngineCoopClientMessageView{});
-		// The drawn actor under the mouse (10.5b), every frame: the mouse and
-		// the camera move without any tactical revision.
+		// The drawn actor under the mouse (10.5b), every frame.
 		FullEngineCoopClientHoverLabel hover;
-		SGPPoint mouse{};
-		GetMousePos(&mouse);
-		const FullEngineCoopClientPresentationMapPlan* const plan = view.mapPlan;
-		if (plan == nullptr || !ChooseFullEngineCoopClientHoverLabel(*view.snapshot,
-				CapturePresentationViewportTransform(), mouse.iX, mouse.iY,
-				[plan](std::int32_t grid, std::uint16_t& height) noexcept {
-					return LootMapHeight(grid, height, const_cast<FullEngineCoopClientPresentationMapPlan*>(plan));
-				}, hover))
-			hover = {};
+		(void)chooseHover(view, hover);
 		passiveUi_.updateHover(hover);
+		const FullEngineCoopClientPresentationMapPlan* const plan = view.mapPlan;
 		// Life lost since the previous snapshot floats as stock's damage
 		// numbers (10.6b), placed beside the body and drifting up and right.
 		const std::uint64_t now = FullEngineCoopClientMessageClock();
@@ -992,6 +1016,11 @@ bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessage
 bool CaptureFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept
 {
 	return Composition().adapter.captureHover(output);
+}
+
+bool ResolveFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept
+{
+	return Composition().adapter.resolveHover(output);
 }
 
 bool CaptureFullEngineCoopClientPresentationControlFeedbackText(

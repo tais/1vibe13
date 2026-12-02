@@ -5263,3 +5263,74 @@ the controller's live aim and shows nothing until the answer for it arrives.
 
 Negative control (the server reporting one point more than the shot's
 cost): the probe fails with "the shot cost 31 points, the preview said 32".
+
+## Phase 11.1: stock's mouse aims, fires, strikes, throws and treats (client)
+
+The client had grown its own keys for actions (F to aim, Tab and the arrows
+to pick a target, + and - for aim, Enter to fire, H and a typed grid to
+throw, a move click with a kit in hand for first aid). Players know JA2, so
+the client now uses stock 1.13's mouse model (`Turn Based Input.cpp`,
+`Real Time Input.cpp`, `Handle UI.cpp`, `UI Cursors.cpp`):
+
+- A right-click turns the move cursor into the action cursor for the
+  selected merc's hand item, and back. A gun gives the fire cursor, a blade
+  or a fist the melee cursor, a grenade, thrown weapon or launcher the throw
+  cursor, and a medical kit the first-aid cursor. Esc also ends it, and a
+  click on a portrait selects and returns to the move cursor, as in stock.
+- Pointing at a seen enemy turns the move cursor into the action cursor by
+  itself, and moving off the enemy turns it back (stock's mouse-over switch,
+  `gUIActionModeChangeDueToMouseOver`); a medical kit's cursor does not
+  appear that way. The enemy is found when the input is handled, from the
+  body under the mouse, or else a hostile standing on the tile under it
+  (stock's `FindSoldierFromMouse`).
+- Fire cursor in turn-based combat: it locks onto the enemy under it at the
+  first aim level (stock's automatic confirm, `A_CHANGE_TO_CONFIM_ACTION`).
+  Each right-click on a lock adds one aim level up to the shot's limit (from
+  the server's preview, 10.8) and then starts over, and a left-click fires.
+  With nothing locked, the first left-click on a tile locks it and the
+  second fires at it (4.2); a right-click with nothing locked ends the
+  cursor. Out of combat one left-click fires at the first aim level, as
+  stock's `HandleLeftClickCursor` shoots directly.
+- Melee cursor in turn-based combat: the first left-click locks the target,
+  the second strikes (stock's confirm mode for knives and fists). Throw
+  cursor: one left-click throws at the tile. First-aid cursor: one left-click
+  treats the merc clicked (an ambiguous shared tile picks no one). A
+  move-cursor click on a teammate now only selects him, kit or not.
+- The aim line follows: "Fire: point at an enemy or click a tile |
+  right-click cancels", and on a lock "... | click to fire, right-click aim"
+  (turn-based) or "... | click to fire, right-click cancels" (real time).
+- The old keys are gone from the tactical Screen; the ratchet forbids the
+  key-driven targeting calls there. Run, reload, stance, doors, talking and
+  the other hotkeys follow in 11.2 and 11.3.
+
+Unit tests: the controller test (the action cursor starts unlocked, locks a
+hostile at aim 0, steps the aim and wraps, keeps the aim when the same target
+is locked again, never locks a teammate, keeps the cursor when the lock ends,
+and every cancel ends the throw and aid cursors too), the control-feedback
+test (the new hints in turn-based and real time, the throw and aid lines),
+and the interaction test (a move click never starts first aid).
+
+Installed evidence: `full_engine_coop_installed_cursor.py` right-clicks the
+map and sees the target cursor, then Esc gives the walk cursor back.
+`full_engine_coop_installed_fire_preview.py` puts the camera on a seen enemy
+and the mouse on its body. With no click, the cursor became the target cursor
+and locked the enemy; on an empty spot it became the walk cursor again, and
+back on the enemy it locked again. The line showed the server's numbers
+("aim 0 of 1 | hit 0% | AP 29 of 96 | click to fire, right-click aim"). A
+right-click added an aim level ("aim 1 of 1", 33 AP), and a left-click
+fired. Both clients show the merc's points 96 -> 63, exactly the preview. The driver gained `CLICK x y LEFT|RIGHT` (a
+queued press and release) and `CENTER grid` (the camera, as a player
+scrolls).
+
+The probe found a real bug first: the lock flickered. Every server update
+rebuilds the drawn overlay, which blanks its hover label until the next
+render, and the Screen read that label before the render. So on those frames
+the lock ended, the aim went back to 0, and a right-click there ended the
+cursor. The Screen now asks for the actor under the mouse when it handles
+input (`ResolveFullEngineCoopClientPresentationHover`), as stock does, and a
+frame whose view can't tell keeps the lock.
+
+Negative controls: with the right-click left unhandled the cursor probe
+fails with "the tactical view showed cursor 1, not 3"; with the mouse-over
+switch off the fire-preview probe fails the same way when the mouse is on
+the enemy.

@@ -16,7 +16,11 @@ enum class FullEngineCoopClientPresentationControlMode : std::uint8_t
 	None,
 	Destination,
 	Attack,
-	Door
+	Door,
+	// Stock's action cursor with a grenade, thrown item or launcher, and with
+	// a medical kit (one left-click each).
+	Throw,
+	Aid
 };
 
 inline constexpr std::size_t
@@ -92,6 +96,8 @@ struct FullEngineCoopClientPresentationControlFeedback
 	std::int8_t attackTargetLevel = 0;
 	std::uint8_t attackAimTime = 0;
 	FullEngineCoopClientPresentationShotPreview shotPreview;
+	// From the snapshot: stock's right-click aims in turn-based combat only.
+	bool turnBased = false;
 
 	std::int32_t doorBaseGrid = -1;
 	std::uint16_t doorStructureId = 0;
@@ -119,7 +125,7 @@ struct FullEngineCoopClientPresentationControlFeedback
 			attackTargetGrid == other.attackTargetGrid &&
 			attackTargetLevel == other.attackTargetLevel &&
 			attackAimTime == other.attackAimTime &&
-			shotPreview == other.shotPreview &&
+			shotPreview == other.shotPreview && turnBased == other.turnBased &&
 			doorBaseGrid == other.doorBaseGrid &&
 			doorStructureId == other.doorStructureId &&
 			doorOpen == other.doorOpen && bleeding == other.bleeding &&

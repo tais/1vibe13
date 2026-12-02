@@ -3,10 +3,11 @@
 
 Two clients win the starter battle (seeded) and A9 stays loaded for peaceful
 play. On client A, with the mouse over the map, the tactical view shows the
-walk cursor; Z (run) switches it to the run cursor and back; F (fire
-targeting with the merc's gun) shows the target cursor and Esc ends it; over
-the TEAM panel it is the plain arrow. Queued key input, a set mouse position
-and the cursor the Screen chose, not painted pixels.
+walk cursor; Z (run) switches it to the run cursor and back; a right-click
+(stock's action cursor, with the merc's gun) shows the target cursor and Esc
+ends it; over the TEAM panel it is the plain arrow. Queued key and mouse
+input, a set mouse position and the cursor the Screen chose, not painted
+pixels.
 """
 import argparse
 import json
@@ -65,6 +66,14 @@ def wait_cursor(probe, guard, deadline, wanted, within=10):
     raise SmokeFailure(f"the tactical view showed cursor {seen}, not {wanted}")
 
 
+def click(probe, guard, deadline, x, y, button):
+    """One mouse click (LEFT or RIGHT) at (x, y), queued for the tactical Screen."""
+    reply = probe.receive(probe.send("CLICK", x, y, button), ("click", "error"), deadline, guard)
+    if reply.get("kind") != "click" or not reply.get("queued"):
+        raise SmokeFailure(f"the {button} click at ({x}, {y}) was not queued: {reply}")
+    return reply
+
+
 def mouse_at(probe, guard, deadline, x, y):
     reply = probe.receive(probe.send("MOUSE_AT", x, y), ("mouse_at", "error"), deadline, guard)
     if reply.get("kind") != "mouse_at":
@@ -115,14 +124,15 @@ def main(argv=None):
         layout = cursor_reply(probe, guard, deadline)
         width, height = layout["screen"]
         evidence["screen"], evidence["viewport_bottom"] = layout["screen"], layout["viewport_bottom"]
-        mouse_at(probe, guard, deadline, width // 2, layout["viewport_bottom"] // 2)
+        map_point = (width // 2, layout["viewport_bottom"] // 2)
+        mouse_at(probe, guard, deadline, *map_point)
         steps.append(("mouse over the map", wait_cursor(probe, guard, deadline, WALK)))
         press(probe, guard, deadline, "Z")
         steps.append(("Z: run", wait_cursor(probe, guard, deadline, RUN)))
         press(probe, guard, deadline, "Z")
         steps.append(("Z again: walk", wait_cursor(probe, guard, deadline, WALK)))
-        press(probe, guard, deadline, "F")
-        steps.append(("F: aim the gun", wait_cursor(probe, guard, deadline, TARGET)))
+        click(probe, guard, deadline, *map_point, "RIGHT")
+        steps.append(("right-click: the gun's action cursor", wait_cursor(probe, guard, deadline, TARGET)))
         press(probe, guard, deadline, "ESC")
         steps.append(("Esc: done aiming", wait_cursor(probe, guard, deadline, WALK)))
         mouse_at(probe, guard, deadline, 100, (layout["viewport_bottom"] + height) // 2)
@@ -138,7 +148,8 @@ def main(argv=None):
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
         print("PASS: client A's tactical cursor followed the action: walk over the map, run with Z, target "
-              "while aiming (F), walk again after Esc, the plain arrow over the TEAM panel.", flush=True)
+              "after a right-click (stock's action cursor), walk again after Esc, the plain arrow over the TEAM "
+              "panel.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

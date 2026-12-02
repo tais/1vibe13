@@ -18,6 +18,8 @@ bool KnownMode(Mode mode) noexcept
 		case Mode::Destination:
 		case Mode::Attack:
 		case Mode::Door:
+		case Mode::Throw:
+		case Mode::Aid:
 			return true;
 	}
 	return false;
@@ -220,7 +222,15 @@ bool Classify(const TacticalWorldSnapshot& snapshot, const Input& input,
 			candidate.doorOpen = door->open;
 			break;
 		}
+
+		case Mode::Throw:
+		case Mode::Aid:
+			if (!SelectedCanControl(snapshot, selected) ||
+				!EmptyDestination(input) || !EmptyAttack(input) || input.doorBaseGrid != -1)
+				return false;
+			break;
 	}
+	candidate.turnBased = snapshot.turn().turnBased && snapshot.turn().inCombat;
 	output = candidate;
 	return true;
 }
@@ -378,11 +388,16 @@ bool BuildText(TextPlan& plan, bool useMedicalPatientName = true) noexcept
 			if (!writer.append(" | Enter move, Esc cancel")) return false;
 			break;
 		case Mode::Attack:
+		{
+			// Stock's mouse: a left-click fires a locked shot; in turn-based
+			// combat a right-click adds aim, in real time it ends the cursor.
+			const char* const fire = plan.feedback.turnBased
+				? " | click to fire, right-click aim" : " | click to fire, right-click cancels";
 			if (!plan.feedback.attackTarget.valid())
 			{
 				if (plan.feedback.attackTargetGrid < 0)
 				{
-					if (!writer.append("Fire: Tab picks a seen enemy, click picks a tile | Esc cancel"))
+					if (!writer.append("Fire: point at an enemy or click a tile | right-click cancels"))
 						return false;
 					break;
 				}
@@ -390,7 +405,7 @@ bool BuildText(TextPlan& plan, bool useMedicalPatientName = true) noexcept
 					!writer.appendSigned(plan.feedback.attackTargetGrid) ||
 					!writer.append(" | aim ") ||
 					!writer.appendUnsigned(plan.feedback.attackAimTime) ||
-					!writer.append(" | Enter fire, Esc cancel"))
+					!writer.append(fire))
 					return false;
 				break;
 			}
@@ -413,12 +428,19 @@ bool BuildText(TextPlan& plan, bool useMedicalPatientName = true) noexcept
 					!writer.append(" | hit ") || !writer.appendUnsigned(preview.chance) ||
 					!writer.append("% | AP ") || !writer.appendSigned(preview.actionPoints) ||
 					!writer.append(" of ") || !writer.appendSigned(preview.availablePoints) ||
-					!writer.append(preview.possible ? " | Enter fire, Esc cancel" : " | can't fire now, Esc cancel"))
+					!writer.append(preview.possible ? fire : " | can't fire now, right-click cancels"))
 					return false;
 				break;
 			}
-			if (!writer.append(" | Enter fire, Esc cancel"))
+			if (!writer.append(fire))
 				return false;
+			break;
+		}
+		case Mode::Throw:
+			if (!writer.append("Throw: click a tile | right-click cancels")) return false;
+			break;
+		case Mode::Aid:
+			if (!writer.append("First aid: click a wounded merc | right-click cancels")) return false;
 			break;
 		case Mode::Door:
 			if (!writer.append("Door grid ") ||

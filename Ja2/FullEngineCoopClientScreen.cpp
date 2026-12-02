@@ -2,6 +2,7 @@
 
 #include "FullEngineCoopClientController.h"
 #include "FullEngineCoopClientCursorPolicy.h"
+#include "FullEngineCoopClientHoverPolicy.h"
 #include "FullEngineCoopClientMedicalInput.h"
 #include "FullEngineCoopClientCampaignActionInput.h"
 #include "FullEngineCoopClientSurrenderInput.h"
@@ -588,6 +589,211 @@ FullEngineCoopClientPresentationShotPreview CurrentShotPreview() noexcept
 	return preview;
 }
 
+// Stock's tactical mouse (11.1; Turn Based Input.cpp, Real Time Input.cpp,
+// Handle UI.cpp, UI Cursors.cpp): the right button turns the move cursor into
+// the action cursor for the hand item and back, and pointing at a seen enemy
+// turns it into the action cursor by itself until the mouse leaves. In
+// turn-based combat the gun cursor locks onto the enemy under it (stock's
+// automatic confirm), each right-click on a lock adds one aim level up to the
+// shot's limit and then starts over, and a left-click fires; with nothing
+// locked the first left-click locks (a tile, or a blade's or fist's target)
+// and the second fires or strikes. Out of combat one left-click acts at the
+// first aim level. A grenade or launcher throws at the clicked tile and a
+// medical kit treats the clicked merc, each on one left-click.
+using ActionCursor = FullEngineCoopClientController::ActionCursor;
+
+ActionCursor ActionCursorForSelected(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	const TacticalActorSnapshot* const actor = presentation.snapshot != nullptr
+		? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
+	if (actor == nullptr) return ActionCursor::None;
+	switch (FullEngineCoopClientHandItemActionKind(actor->loadout.primaryHand.item))
+	{
+		case 1: return ActionCursor::Fire;
+		case 2: return ActionCursor::Melee;
+		case 3: return ActionCursor::Throw;
+		case 4: return ActionCursor::Aid;
+		default: return ActionCursor::None;
+	}
+}
+
+// Stock's IsJa2TacticalTurnBasedCombat: turn-based mode and in combat.
+bool TurnBasedCombat(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	return presentation.snapshot != nullptr && presentation.snapshot->turn().turnBased &&
+		presentation.snapshot->turn().inCombat;
+}
+
+// The actor under the mouse now (the frontmost drawn body), or false when
+// the view cannot tell this frame.
+bool HoveredActor(TacticalEntityId& actor) noexcept
+{
+	FullEngineCoopClientHoverLabel hover;
+	if (!ResolveFullEngineCoopClientPresentationHover(hover)) return false;
+	actor = hover.actor;
+	return true;
+}
+
+// The world tile under the mouse, or -1 off the map view.
+std::int32_t GridUnderMouse() noexcept
+{
+	FullEngineCoopClientPresentationClick under;
+	return ResolveFullEngineCoopClientPresentationClick(static_cast<std::int32_t>(gusMouseXPos),
+			static_cast<std::int32_t>(gusMouseYPos), under) &&
+		under.kind == FullEngineCoopClientPresentationClickKind::WorldGrid ? under.grid : -1;
+}
+
+// The hostile the mouse means, as stock's FindSoldierFromMouse: the hovered
+// body when it is hostile, else a hostile standing on the tile.
+TacticalEntityId HostileUnderMouse(const FullEngineCoopClientControllerView& view, TacticalEntityId hovered,
+	std::int32_t grid) noexcept
+{
+	if (hovered.valid())
+	{
+		const TacticalActorSnapshot* const actor = view.snapshot->find(hovered);
+		if (actor != nullptr && actor->hostileToPlayerTeam) return hovered;
+	}
+	TacticalEntityId target;
+	return grid >= 0 && ResolveFullEngineCoopClientHostileActorAtGrid(*view.snapshot, Controller.selectedActor(),
+		TacticalEntityId{}, grid, target) ? target : TacticalEntityId{};
+}
+
+// The shot's aim limit from the authority's preview, or the protocol's.
+std::uint8_t ShotAimLimit() noexcept
+{
+	const FullEngineCoopClientPresentationShotPreview preview = CurrentShotPreview();
+	return preview.ready ? preview.maximumAim
+		: static_cast<std::uint8_t>(CoopSession::MaximumTacticalFirearmAimTime);
+}
+
+// Every frame, before the frame's clicks. Stock's mouse over a seen enemy
+// (Handle UI.cpp): the move cursor becomes the hand item's action cursor and
+// goes back when the mouse leaves (a medical kit's does not: it treats
+// teammates). Stock's automatic confirm (UI Cursors.cpp): the gun cursor
+// locks onto the enemy under it; off it an actor lock ends, and a tile lock
+// ends when the mouse leaves the tile. A frame whose view cannot tell (it is
+// resynchronizing) keeps the cursor and the lock.
+void RefreshActionCursor(const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view) noexcept
+{
+	if (view.snapshot == nullptr) return;
+	TacticalEntityId hovered;
+	if (!HoveredActor(hovered)) return;
+	const std::int32_t grid = GridUnderMouse();
+	const TacticalEntityId target = HostileUnderMouse(view, hovered, grid);
+	ActionCursor cursor = Controller.actionCursor();
+	if (cursor == ActionCursor::None)
+	{
+		const ActionCursor kind = ActionCursorForSelected(presentation);
+		if (!target.valid() || kind == ActionCursor::None || kind == ActionCursor::Aid ||
+			Controller.inventoryOpen() || Controller.enteringDestination() || Controller.selectingDoor() ||
+			Controller.selectingFirstAid() || !Controller.beginActionCursor(view, kind, true))
+			return;
+		cursor = kind;
+	}
+	else if (Controller.actionCursorByHover() && !target.valid())
+	{
+		Controller.cancelActionCursor();
+		return;
+	}
+	if (cursor != ActionCursor::Fire) return;
+	if (target.valid() && Controller.lockAttackTarget(view, target)) return;
+	if (Controller.attackTarget().valid() ||
+		(Controller.attackTileSelected() && grid != Controller.attackTileGrid()))
+		Controller.clearAttackLock();
+}
+
+void HandleActionRightClick(const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view) noexcept
+{
+	const ActionCursor current = Controller.actionCursor();
+	if (current == ActionCursor::None)
+	{
+		(void)Controller.beginActionCursor(view, ActionCursorForSelected(presentation));
+		return;
+	}
+	if (current == ActionCursor::Fire && Controller.attackLocked() && TurnBasedCombat(presentation))
+	{
+		(void)Controller.cycleAttackAim(ShotAimLimit());
+		return;
+	}
+	Controller.cancelActionCursor();
+}
+
+void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view, std::int32_t grid) noexcept
+{
+	if (view.snapshot == nullptr) return;
+	const bool turnBased = TurnBasedCombat(presentation);
+	switch (Controller.actionCursor())
+	{
+		case ActionCursor::Fire:
+		case ActionCursor::Melee:
+		{
+			const bool melee = Controller.actionCursor() == ActionCursor::Melee;
+			TacticalEntityId hovered;
+			(void)HoveredActor(hovered);
+			const TacticalEntityId target = HostileUnderMouse(view, hovered, grid);
+			const auto fire = [&]() {
+				(void)Submit(melee ? Controller.submitMeleeAttack(view)
+					: Controller.attackTileSelected() ? Controller.submitFireAtTile(view)
+					: Controller.submitAimedFirearmAttack(view), view);
+			};
+			if (target.valid())
+			{
+				const bool locked = Controller.attackTarget() == target;
+				if (!Controller.lockAttackTarget(view, target)) return;
+				if (locked || !turnBased) fire();
+				return;
+			}
+			if (melee) return;
+			// No one is shot through a teammate or a civilian standing there.
+			for (const TacticalActorSnapshot& actor : view.snapshot->actors())
+				if (actor.active && actor.inSector && actor.grid == grid) return;
+			const bool locked = Controller.attackTileSelected() && Controller.attackTileGrid() == grid;
+			if (!Controller.lockAttackTile(view, grid)) return;
+			if (locked || !turnBased) fire();
+			return;
+		}
+		case ActionCursor::Throw:
+		{
+			const FullEngineCoopClientIntentRequest thrown = Controller.throwAt(view, grid);
+			if (thrown)
+			{
+				Controller.cancelActionCursor();
+				(void)Submit(thrown, view);
+			}
+			return;
+		}
+		case ActionCursor::Aid:
+		{
+			// The hovered merc, else the one on the clicked tile (an ambiguous
+			// shared tile picks nobody).
+			TacticalEntityId patient;
+			(void)HoveredActor(patient);
+			FullEngineCoopClientIntentRequest aid = patient.valid()
+				? Controller.beginFirstAid(view, patient) : FullEngineCoopClientIntentRequest{};
+			if (!aid)
+				for (const TacticalActorSnapshot& candidate : view.snapshot->actors())
+				{
+					if (candidate.grid != grid) continue;
+					const FullEngineCoopClientIntentRequest request = Controller.beginFirstAid(view, candidate.id);
+					if (!request) continue;
+					if (aid) return;
+					aid = request;
+				}
+			if (aid)
+			{
+				Controller.cancelActionCursor();
+				(void)Submit(aid, view);
+			}
+			return;
+		}
+		case ActionCursor::None:
+			return;
+	}
+}
+
 void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view,
 	bool retirementEligible, bool medicalModal) noexcept
@@ -662,6 +868,14 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				retirementEligible = false;
 			continue;
 		}
+		if (event.usEvent == RIGHT_BUTTON_UP)
+		{
+			RetirementConfirmation.cancel();
+			if (!Controller.inventoryOpen() && !Controller.enteringDestination() && !Controller.selectingDoor() &&
+				!Controller.selectingFirstAid())
+				HandleActionRightClick(presentation, view);
+			continue;
+		}
 		if (event.usEvent == LEFT_BUTTON_UP)
 		{
 			RetirementConfirmation.cancel();
@@ -695,6 +909,17 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				(void)CenterFullEngineCoopClientPresentationCameraAtGrid(
 					presentation.state.worldGeneration, click.grid);
 				continue;
+			}
+			// The action cursor owns world clicks; a portrait still selects
+			// (and, as in stock, returns to the move cursor).
+			if (Controller.actionCursor() != ActionCursor::None)
+			{
+				if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
+				{
+					HandleActionLeftClick(presentation, view, click.grid);
+					continue;
+				}
+				Controller.cancelActionCursor();
 			}
 			const auto interaction =
 				DispatchFullEngineCoopClientPresentationClick(
@@ -800,37 +1025,10 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				presentation.state.worldGeneration);
 			continue;
 		}
-		if (Controller.targetingAttack())
+		// Stock Esc ends the action cursor; the mouse does the rest.
+		if (Controller.actionCursor() != ActionCursor::None && key == ESC)
 		{
-			switch (key)
-			{
-				case TAB:
-				case DNARROW:
-					(void)Controller.selectNextTarget(view);
-					break;
-				case UPARROW:
-					(void)Controller.selectPreviousTarget(view);
-					break;
-				case '-':
-				case '[':
-					(void)Controller.adjustAttackAim(-1);
-					break;
-				case '+':
-				case '=':
-				case ']':
-					(void)Controller.adjustAttackAim(1);
-					break;
-				case ESC:
-					Controller.cancelAttackTargeting();
-					break;
-				case ENTER:
-					(void)Submit(Controller.meleeTargeting()
-						? Controller.submitMeleeAttack(view)
-						: Controller.attackTileSelected()
-						? Controller.submitFireAtTile(view)
-						: Controller.submitAimedFirearmAttack(view), view);
-					break;
-			}
+			Controller.cancelActionCursor();
 			continue;
 		}
 		if (Controller.enteringDestination())
@@ -855,11 +1053,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					break;
 				case ENTER:
 				{
-					if (Controller.throwEntry())
-					{
-						(void)Submit(Controller.submitThrow(view), view);
-						break;
-					}
 					const TacticalActorSnapshot* const actor =
 						presentation.snapshot != nullptr
 						? presentation.snapshot->find(
@@ -934,20 +1127,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			case 'M':
 				(void)Controller.beginDestinationEntry(view);
 				break;
-			case 'h':
-			case 'H':
-				(void)Controller.beginThrowEntry(view);
-				break;
-			case 'f':
-			case 'F':
-			{
-				// A knife, a punching item or an empty hand: an adjacent stab or punch.
-				const TacticalActorSnapshot* const attacker = presentation.snapshot != nullptr
-					? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
-				(void)Controller.beginAttackTargeting(view, attacker != nullptr &&
-					FullEngineCoopClientHandItemIsMelee(attacker->loadout.primaryHand.item));
-				break;
-			}
 			case 'd':
 			case 'D':
 				(void)Controller.beginDoorSelection(view);
@@ -1620,18 +1799,18 @@ void RenderPresentation(
 		const TacticalActorSnapshot* const targetActor = snapshot.find(target);
 		if (Controller.meleeTargeting())
 			mprintf(20, SCREEN_HEIGHT - 64,
-				L"Melee target %u:%u grid %d  [Up/Down/Tab adjacent target, Enter strike, Esc]",
+				L"Melee target %u:%u grid %d  [click to strike, right-click or Esc cancels]",
 				static_cast<unsigned>(target.slot), static_cast<unsigned>(target.incarnation),
 				targetActor != nullptr ? targetActor->grid : -1);
 		else if (Controller.attackTileSelected())
 			mprintf(20, SCREEN_HEIGHT - 64,
-				L"Fire at tile %d  aim %u  [click a target or a tile, +/- aim, Enter, Esc]",
+				L"Fire at tile %d  aim %u  [click to fire, right-click aim, Esc cancels]",
 				Controller.attackTileGrid(), static_cast<unsigned>(Controller.attackAimTime()));
 		else if (!target.valid())
-			mprintf(20, SCREEN_HEIGHT - 64, L"Fire: no target seen  [click a tile to fire at it, Esc]");
+			mprintf(20, SCREEN_HEIGHT - 64, L"Fire: point at an enemy or click a tile  [right-click or Esc cancels]");
 		else
 		mprintf(20, SCREEN_HEIGHT - 64,
-			L"Fire target %u:%u grid %d  aim %u  [Up/Down/Tab target, +/- aim, Enter, Esc]",
+			L"Fire target %u:%u grid %d  aim %u  [click to fire, right-click aim, Esc cancels]",
 			static_cast<unsigned>(target.slot),
 			static_cast<unsigned>(target.incarnation),
 			targetActor != nullptr ? targetActor->grid : -1,
@@ -1656,20 +1835,17 @@ void RenderPresentation(
 			(sizeof(destination) / sizeof(destination[0])); ++index)
 			destination[index] = static_cast<wchar_t>(source[index]);
 		destination[index] = L'\0';
-		if (Controller.throwEntry())
-			mprintf(20, SCREEN_HEIGHT - 64, L"Throw the hand item at grid: %ls  [digits, Backspace, Enter, Esc]", destination);
-		else
-			mprintf(20, SCREEN_HEIGHT - 64,
-				L"Move destination grid: %ls%ls  [digits, Backspace, R reverse, Enter, Esc]",
-				destination, Controller.reverse() ? L" reverse" : L"");
+		mprintf(20, SCREEN_HEIGHT - 64,
+			L"Move destination grid: %ls%ls  [digits, Backspace, R reverse, Enter, Esc]",
+			destination, Controller.reverse() ? L" reverse" : L"");
 	}
 	else if (snapshot.turn().interruptPhase ==
 		TacticalInterruptPhase::Active)
 		mprintf(20, SCREEN_HEIGHT - 64,
-			L"Arrows scroll   click move   [ prev actor, Tab/] next   M grid   F fire   B aid   D door   R reload   Q/E face   1/2/3 stance   Space stop/aid   T pass selected merc   Home follow   L leave");
+			L"Arrows scroll   click move   [ prev actor, Tab/] next   M grid   right-click act   B aid   D door   R reload   Q/E face   1/2/3 stance   Space stop/aid   T pass selected merc   Home follow   L leave");
 	else
 		mprintf(20, SCREEN_HEIGHT - 64,
-			L"Arrows scroll   click move   [ prev actor, Tab/] next   M grid   F fire   B aid   D door   R reload   Q/E face   1/2/3 stance   Space stop/aid   T end   Home follow   L leave");
+			L"Arrows scroll   click move   [ prev actor, Tab/] next   M grid   right-click act   B aid   D door   R reload   Q/E face   1/2/3 stance   Space stop/aid   T end   Home follow   L leave");
 	SetFontForeground(FONT_MCOLOR_DKGRAY);
 	mprintf(20, SCREEN_HEIGHT - 40,
 		L"Worldless replica view: no local map, AI, clocks, pathing, or tactical simulation.");
@@ -1709,9 +1885,9 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	input.inventoryOpen = Controller.inventoryOpen();
 	input.targetingAttack = Controller.targetingAttack();
 	input.meleeTargeting = Controller.meleeTargeting();
-	input.throwEntry = Controller.throwEntry();
+	input.throwEntry = Controller.throwTargeting();
 	input.selectingDoor = Controller.selectingDoor();
-	input.selectingFirstAid = Controller.selectingFirstAid();
+	input.selectingFirstAid = Controller.selectingFirstAid() || Controller.aidTargeting();
 	input.enteringDestination = Controller.enteringDestination();
 	input.hasSelection = Controller.selectedActor().valid();
 	input.running = Controller.running();
@@ -1927,7 +2103,6 @@ void HandleFullEngineCoopClientInput() noexcept
 		runtime.selfRetirementPending() || runtime.retired())
 		RetirementConfirmation.cancel();
 	PreviousPresentationReady = presentationReady;
-	if (presentationReady) RefreshShotPreview(presentation);
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
 	{
@@ -2085,6 +2260,10 @@ void HandleFullEngineCoopClientInput() noexcept
 	CampaignHireInput.reset();
 	FullEngineCoopClientControllerView view = ControllerView(presentation);
 	Controller.synchronize(view);
+	// The mouse over an enemy picks the action cursor and locks the gun before
+	// this frame's clicks, and the locked shot's preview is asked for (11.1, 10.8).
+	RefreshActionCursor(presentation, view);
+	RefreshShotPreview(presentation);
 	HandleInput(presentation, view, retirementEligible, medicalAtFrameStart);
 }
 
@@ -2372,6 +2551,10 @@ bool CaptureFullEngineCoopClientPresentationControlFeedback(
 		candidate.doorStructureId = Controller.selectedDoorStructureId();
 		candidate.doorOpen = Controller.selectedDoorOpen();
 	}
+	else if (Controller.throwTargeting())
+		candidate.mode = FullEngineCoopClientPresentationControlMode::Throw;
+	else if (Controller.aidTargeting())
+		candidate.mode = FullEngineCoopClientPresentationControlMode::Aid;
 	output = candidate;
 	return true;
 }

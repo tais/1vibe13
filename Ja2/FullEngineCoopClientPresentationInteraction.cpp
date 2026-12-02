@@ -56,30 +56,14 @@ DispatchFullEngineCoopClientPresentationClick(
 	if (click.hasLoot && !controller.nearbyLootHitCurrent(view, click.loot)) return {};
 	const auto grid = click.hasLoot ? click.loot.grid : click.grid;
 
-	// With a usable medical kit held, a world click on an adjacent wounded
-	// teammate uses that kit. Roster clicks above always remain selection.
-	// Clicking the current patient again must not fall through to movement and
-	// inadvertently cancel the service after the duplicate aid request is filtered.
+	// First aid is stock's action cursor with a kit in hand (the Screen), not a
+	// move click. Clicking the current patient must still not fall through to
+	// movement and inadvertently end the service.
 	const auto* const servicingActor = view.snapshot->find(controller.selectedActor());
 	if (servicingActor != nullptr && servicingActor->medicalService.providing)
 	{
 		const auto* const patient = view.snapshot->find(servicingActor->medicalService.patient);
 		if (patient != nullptr && patient->grid == grid) return {};
-	}
-	FullEngineCoopClientIntentRequest firstAid;
-	for (const TacticalActorSnapshot& candidate : view.snapshot->actors())
-	{
-		if (candidate.grid != grid) continue;
-		const auto request = controller.beginFirstAid(view, candidate.id);
-		if (!request) continue;
-		if (firstAid) return {}; // An ambiguous shared tile must not pick a patient.
-		firstAid = request;
-	}
-	if (firstAid)
-	{
-		auto result = Result(ResultKind::IntentReady);
-		result.intent = firstAid;
-		return result;
 	}
 
 	TacticalEntityId actor;
