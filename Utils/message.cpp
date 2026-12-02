@@ -3,6 +3,7 @@
 	#include "types.h"
 	#include "Font Control.h"
 	#include "message.h"
+#include "ScreenMessageObserver.h"
 	#include "memory.h"
 	#include "Timer Control.h"
 	#include "Render Dirty.h"
@@ -66,6 +67,14 @@ UINT8 gubCurrentMapMessageString = 0;
 
 // are allowed to beep on message scroll?
 BOOLEAN fOkToBeepNewMessage = TRUE;
+
+// The stock history's listener (the dedicated co-op server); null otherwise.
+static ScreenMessageObserver gScreenMessageObserver = NULL;
+
+void SetScreenMessageObserver( ScreenMessageObserver observer )
+{
+	gScreenMessageObserver = observer;
+}
 
 
 // HEADROCK HAM 3.6: Increased size of absolute MAXIMUM possible displayed messages to 36 (the most that can be seen
@@ -1143,6 +1152,12 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 	{		
 		usColor = INTERFACE_COLOR;
 	}*/
+
+	// The line the history keeps, after stock's filters and colour change.
+	if ( gScreenMessageObserver != NULL )
+	{
+		gScreenMessageObserver( usColor, ubPriority, DestString );
+	}
 
 	// HEADROCK HAM 3.6: Allow for longer lines.
 	// Lejardo ARSProject

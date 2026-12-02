@@ -455,6 +455,10 @@ public:
 	// initiator, or the owner of its merc when native gameplay opened it, or
 	// any player (leave only) for a scripted NPC-to-NPC scene.
 	bool conversationAnswerable(const CoopSession::CoopConversation& conversation) const noexcept;
+	// The server's stock message lines this client received (10.6), oldest
+	// first, each stamped on arrival with FullEngineCoopClientMessageClock().
+	// Kept across reconnects within one server session; null before opening.
+	const CoopSession::CoopMessageHistory* messageHistory() const noexcept;
 	// Display label from the synchronized passive checkpoint; never offer,
 	// price or hiring authority. Empty/invalid labels use a caller fallback.
 	bool campaignProfileNickname(std::uint16_t profile, std::array<wchar_t,32>& output) const noexcept;
@@ -492,6 +496,9 @@ private:
 	struct Impl;
 	Impl* impl_ = nullptr;
 };
+
+// Monotonic milliseconds used to age received message lines.
+std::uint64_t FullEngineCoopClientMessageClock() noexcept;
 
 FullEngineCoopClientRuntime& GetFullEngineCoopClientRuntime() noexcept;
 

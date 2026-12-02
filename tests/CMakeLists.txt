@@ -127,6 +127,13 @@ target_include_directories(coop_conversation_tests PRIVATE
 target_compile_features(coop_conversation_tests PRIVATE cxx_std_17)
 add_test(NAME coop_conversation COMMAND coop_conversation_tests)
 
+add_executable(coop_message_log_tests coop_message_log_tests.cpp)
+target_include_directories(coop_message_log_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_message_log_tests PRIVATE cxx_std_17)
+add_test(NAME coop_message_log COMMAND coop_message_log_tests)
+
 add_executable(coop_campaign_groups_tests coop_campaign_groups_tests.cpp)
 target_include_directories(coop_campaign_groups_tests PRIVATE
   ${CMAKE_SOURCE_DIR}

@@ -15,6 +15,17 @@ class UseItemProbeTests(unittest.TestCase):
         self.assertEqual(use_item.shared_breath([state(80), state(80)], (1, 2)), 80)
         self.assertIsNone(use_item.shared_breath([state(80), state(60)], (1, 2)))
 
+    def test_message_lines_decode_the_replicated_units(self):
+        reply = {"history": [{"seq": 4, "color": 144, "priority": 0, "text": [ord(c) for c in "Vinny drank Canteen"]},
+                             {"seq": 5, "color": 160, "priority": 1, "text": [ord(c) for c in "Interrupt!"]}]}
+        self.assertEqual(use_item.lines(reply), [(4, "Vinny drank Canteen", 144), (5, "Interrupt!", 160)])
+        self.assertEqual(use_item.lines({}), [])
+
+    def test_the_drink_line_is_stock_text(self):
+        self.assertTrue(use_item.DRANK.search("Vinny drank Canteen"))
+        self.assertTrue(use_item.DRANK.search("Vinny drank some Beer"))
+        self.assertFalse(use_item.DRANK.search("Vinny is all bandaged."))
+
 
 if __name__ == "__main__":
     unittest.main()

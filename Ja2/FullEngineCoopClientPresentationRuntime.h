@@ -181,6 +181,10 @@ struct FullEngineCoopClientPassiveTurnBannerGeometry;
 bool CaptureFullEngineCoopClientPresentationTurnBanner(
 	FullEngineCoopClientPassiveTurnBanner& banner,
 	FullEngineCoopClientPassiveTurnBannerGeometry& geometry) noexcept;
+// The server's stock message lines the tactical view showed last (10.6),
+// for read-only diagnostics.
+struct FullEngineCoopClientMessageView;
+bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessageView& output) noexcept;
 
 struct FullEngineCoopClientPresentationLootModel;
 // Runs before the incremental world renderer. Requests a full repaint only

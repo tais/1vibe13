@@ -293,8 +293,31 @@ void TestEndTurnButtonTakesTheClickOnlyWhileOffered()
 		"the banner's label part is not the button");
 }
 
+void TestMessageAreaFollowsStockPlacement()
+{
+	// 1366x768 over a 120-pixel TEAM panel: the newest row's top at 618 (stock's
+	// SCREEN_HEIGHT - 150), six rows stacked upward, stock's tactical width.
+	const FullEngineCoopClientPassiveUiLayout layout{1366, 768, {0, 648, 1366, 768}, {1200, 648, 1366, 768}};
+	FullEngineCoopClientPassiveMessageArea area;
+	CHECK(BuildFullEngineCoopClientPassiveMessageArea(layout, 10, area) &&
+		area.newestRowTop == 618 && area.rowHeight == 11 &&
+		area.area.left == 2 && area.area.right == 1366 - 320 &&
+		area.area.top == 618 - 5 * 11 && area.area.bottom == 618 + 11,
+		"messages sit where stock's tactical scroll puts them");
+	FullEngineCoopClientPassiveMessageArea unchanged = area;
+	CHECK(!BuildFullEngineCoopClientPassiveMessageArea(layout, 0, unchanged) && unchanged.newestRowTop == 618,
+		"no font height, no area, and the output stays");
+	const FullEngineCoopClientPassiveUiLayout narrow{300, 768, {0, 648, 300, 768}, {200, 648, 300, 768}};
+	CHECK(!BuildFullEngineCoopClientPassiveMessageArea(narrow, 10, unchanged),
+		"a screen narrower than stock's margin has no message area");
+	const FullEngineCoopClientPassiveUiLayout high{1366, 768, {0, 40, 1366, 768}, {1200, 40, 1366, 768}};
+	CHECK(!BuildFullEngineCoopClientPassiveMessageArea(high, 10, unchanged),
+		"rows never go above the screen");
+}
+
 int main()
 {
+	TestMessageAreaFollowsStockPlacement();
 	TestEndTurnButtonTakesTheClickOnlyWhileOffered();
 	TestRosterWinsOverSimultaneouslyValidTerrain();
 	TestRosterPageRetainsExactAuthorityIdentity();

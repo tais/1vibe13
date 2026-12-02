@@ -386,6 +386,13 @@ public:
 		return true;
 	}
 
+	bool captureMessages(FullEngineCoopClientMessageView& output) const noexcept
+	{
+		if (!interfaceReady_ || !passiveUi_.ready()) return false;
+		output = passiveUi_.model().messages;
+		return true;
+	}
+
 	bool captureTurnBanner(FullEngineCoopClientPassiveTurnBanner& banner,
 		FullEngineCoopClientPassiveTurnBannerGeometry& geometry) const noexcept
 	{
@@ -439,6 +446,12 @@ public:
 			lastFailureDetail_ = "passive nearby-loot overlay rendering failed";
 			return false;
 		}
+		// The server's stock message lines age on this client's clock (10.6).
+		const CoopSession::CoopMessageHistory* history =
+			GetFullEngineCoopClientRuntime().messageHistory();
+		passiveUi_.updateMessages(history
+			? SelectFullEngineCoopClientMessageView(*history, FullEngineCoopClientMessageClock())
+			: FullEngineCoopClientMessageView{});
 		const auto result = passiveUi_.render(CapturePassiveUiProjection());
 		if (result != FullEngineCoopClientPassiveUiRenderResult::Success)
 		{
@@ -890,6 +903,11 @@ bool CaptureFullEngineCoopClientPresentationTurnBanner(
 	FullEngineCoopClientPassiveTurnBannerGeometry& geometry) noexcept
 {
 	return Composition().adapter.captureTurnBanner(banner, geometry);
+}
+
+bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessageView& output) noexcept
+{
+	return Composition().adapter.captureMessages(output);
 }
 
 bool ResolveFullEngineCoopClientPresentationInventoryClick(

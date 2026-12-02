@@ -685,6 +685,117 @@ bool RenderTurnBanner(const PreparedTurnBanner& prepared,
 		DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.buttonLabel, white, shadow);
 }
 
+// The server's stock message lines (10.6), wrapped like stock's LineWrap at
+// word boundaries to stock's tactical width; the newest six rows are drawn,
+// the newest lowest, each in the stock colour of its line.
+struct PreparedMessageLog
+{
+	std::size_t count = 0;
+	std::array<PreparedRosterTextRun<CoopSession::CoopMessageLogLineUnits>,
+		FullEngineCoopClientMessageViewLines> rows{};
+	std::array<PIXEL, FullEngineCoopClientMessageViewLines> colors{};
+};
+
+// Stock draws a message colour as the message font's palette entry.
+PIXEL MessagePixel(HVOBJECT font, std::uint8_t color) noexcept
+{
+	if (font == nullptr || font->pPaletteEntry == nullptr)
+		return Get16BPPColor(FROMRGB(255, 255, 0));
+	const SGPPaletteEntry& entry = font->pPaletteEntry[color];
+	return Get16BPPColor(FROMRGB(entry.peRed, entry.peGreen, entry.peBlue));
+}
+
+bool PrepareMessageLog(const FullEngineCoopClientPassiveUiModel& model,
+	const FullEngineCoopClientPassiveUiLayout& layout,
+	PreparedMessageLog& output) noexcept
+{
+	PreparedMessageLog candidate;
+	const FullEngineCoopClientMessageView& view = model.messages;
+	if (view.count == 0)
+	{
+		output = candidate;
+		return true;
+	}
+	if (view.count > FullEngineCoopClientMessageViewLines || !gfFontsInit ||
+		TINYFONT1 < 0 || TINYFONT1 >= MAX_FONTS || !IsFontLoaded(TINYFONT1))
+		return false;
+	HVOBJECT const font = GetFontObject(TINYFONT1);
+	if (font == nullptr || font->pETRLEObject == nullptr || font->usNumberOfObjects == 0)
+		return false;
+	const std::int32_t fontHeight =
+		static_cast<std::int32_t>(font->pETRLEObject[0].usHeight) +
+		font->pETRLEObject[0].sOffsetY;
+	FullEngineCoopClientPassiveMessageArea area;
+	if (!BuildFullEngineCoopClientPassiveMessageArea(layout, fontHeight, area)) return false;
+	const std::int64_t width = area.area.right - area.area.left;
+	std::array<std::uint16_t, CoopSession::CoopMessageLogLineUnits> glyphs{};
+	std::array<std::uint32_t, CoopSession::CoopMessageLogLineUnits> widths{};
+	std::array<std::size_t, CoopSession::CoopMessageLogLineUnits + 1> rowStarts{};
+	// Newest line first, its last row first, until the rows are full.
+	for (std::size_t line = view.count; line-- > 0 && candidate.count < candidate.rows.size();)
+	{
+		const CoopSession::CoopMessageLine& source = view.lines[line];
+		if (source.length == 0 || source.length > CoopSession::CoopMessageLogLineUnits) return false;
+		for (std::size_t index = 0; index < source.length; ++index)
+		{
+			INT16 glyph = -1;
+			if (!ResolveRosterGlyph(font, static_cast<CHAR16>(source.text[index]), glyph)) return false;
+			glyphs[index] = static_cast<std::uint16_t>(glyph);
+			widths[index] = GetWidth(font, glyph);
+		}
+		std::size_t rows = 0;
+		std::size_t begin = 0;
+		while (begin < source.length)
+		{
+			std::int64_t used = 0;
+			std::size_t end = begin;
+			std::size_t lastBreak = begin;
+			while (end < source.length && (end == begin || used + widths[end] <= width))
+			{
+				used += widths[end];
+				++end;
+				if (source.text[end - 1] == u' ') lastBreak = end;
+			}
+			if (end < source.length && lastBreak > begin) end = lastBreak;
+			rowStarts[rows++] = begin;
+			begin = end;
+			while (begin < source.length && source.text[begin] == u' ') ++begin;
+		}
+		rowStarts[rows] = source.length;
+		for (std::size_t row = rows; row-- > 0 && candidate.count < candidate.rows.size();)
+		{
+			std::size_t end = rowStarts[row + 1];
+			while (end > rowStarts[row] && source.text[end - 1] == u' ') --end;
+			PreparedRosterTextRun<CoopSession::CoopMessageLogLineUnits>& run = candidate.rows[candidate.count];
+			run.font = font;
+			run.count = 0;
+			for (std::size_t index = rowStarts[row]; index < end; ++index)
+			{
+				run.glyphs[run.count] = glyphs[index];
+				run.widths[run.count] = widths[index];
+				++run.count;
+			}
+			run.x = area.area.left;
+			run.y = area.newestRowTop - static_cast<std::int32_t>(candidate.count) * area.rowHeight;
+			run.clip = {area.area.left, area.area.top, area.area.right, area.area.bottom};
+			candidate.colors[candidate.count] = MessagePixel(font, source.color);
+			++candidate.count;
+		}
+	}
+	output = candidate;
+	return true;
+}
+
+bool RenderMessageLog(const PreparedMessageLog& prepared,
+	PIXEL* pixels, std::uint32_t pitchBytes) noexcept
+{
+	const PIXEL shadow = Get16BPPColor(FROMRGB(0, 0, 0));
+	for (std::size_t row = 0; row < prepared.count; ++row)
+		if (!DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.rows[row], prepared.colors[row], shadow))
+			return false;
+	return true;
+}
+
 bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 	const FullEngineCoopClientPassiveUiLayout& layout,
 	const FullEngineCoopClientPassiveUiProjection& projection,
@@ -695,9 +806,11 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 	PreparedRosterText preparedText;
 	PreparedStatusFeedbackText preparedFeedback;
 	PreparedTurnBanner preparedBanner;
+	PreparedMessageLog preparedMessages;
 	if (!PrepareRosterText(model, layout.panel, preparedText) ||
 		!PrepareStatusFeedbackText(model, layout.panel, preparedFeedback) ||
-		!PrepareTurnBanner(model, layout, preparedBanner))
+		!PrepareTurnBanner(model, layout, preparedBanner) ||
+		!PrepareMessageLog(model, layout, preparedMessages))
 		return false;
 	UINT32 pitch = 0;
 	UINT8* const pixels = LockVideoSurface(FRAME_BUFFER, &pitch);
@@ -725,7 +838,9 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 				SCREEN_WIDTH, SCREEN_HEIGHT) &&
 			RenderTurnBanner(preparedBanner,
 				reinterpret_cast<PIXEL*>(pixels), pitch,
-				SCREEN_WIDTH, SCREEN_HEIGHT);
+				SCREEN_WIDTH, SCREEN_HEIGHT) &&
+			RenderMessageLog(preparedMessages,
+				reinterpret_cast<PIXEL*>(pixels), pitch);
 	}
 	catch (...)
 	{
@@ -1367,6 +1482,12 @@ bool FullEngineCoopClientPresentationPassiveUi::updateCommandFeedback(
 		return false;
 	model_.commandFeedback = candidate;
 	return true;
+}
+
+void FullEngineCoopClientPresentationPassiveUi::updateMessages(
+	const FullEngineCoopClientMessageView& messages) noexcept
+{
+	model_.messages = messages;
 }
 
 bool FullEngineCoopClientPresentationPassiveUi::updateControlFeedback(

@@ -1,0 +1,142 @@
+#include "CoopMessageLog.h"
+#include "Ja2/FullEngineCoopClientMessageLogPolicy.h"
+#include <cstdio>
+
+using namespace CoopSession;
+namespace
+{
+int failures = 0;
+#define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
+
+CoopMessageLine Line(const char16_t* text, std::uint8_t color = 144, std::uint8_t priority = 0)
+{
+	CoopMessageLine line;
+	line.color = color; line.priority = priority;
+	for (std::size_t i = 0; text[i] && i < CoopMessageLogLineUnits; ++i) line.text[line.length++] = text[i];
+	return line;
+}
+
+void Codec()
+{
+	CoopMessageLog log;
+	log.sessionEpoch = 7; log.revision = 3; log.firstSequence = 41; log.count = 2;
+	log.lines[0] = Line(u"Vinny drank Canteen");
+	log.lines[1] = Line(u"Interrupt for Kaboom", 5, 1);
+	CoopMessageLogBytes bytes{};
+	CHECK(EncodeCoopMessageLog(log, bytes) && bytes[0] == 'J' && bytes[2] == 'M' && bytes[3] == 'L' &&
+		bytes[6] == 1 && bytes[7] == 2 && bytes[8] == 7 && bytes[16] == 3 && bytes[24] == 41 &&
+		bytes[32] == 144 && bytes[33] == 0 && bytes[34] == 19 && bytes[36] == 'V' && bytes[37] == 0 &&
+		bytes[32 + CoopMessageLogLineWireSize] == 5 && bytes[33 + CoopMessageLogLineWireSize] == 1,
+		"fixed little-endian message-log layout");
+	CoopMessageLog decoded;
+	CHECK(DecodeCoopMessageLog(bytes.data(), bytes.size(), decoded) && SameCoopMessageLogContent(decoded, log) &&
+		decoded.revision == 3 && decoded.sessionEpoch == 7, "the window roundtrips exactly");
+	for (std::size_t size : {std::size_t(0), CoopMessageLogWireSize - 1, CoopMessageLogWireSize + 1})
+		CHECK(!DecodeCoopMessageLog(bytes.data(), size, decoded), "only the exact width decodes");
+	for (std::size_t at : {std::size_t(3), std::size_t(6), std::size_t(36 + 2 * 19),
+		CoopMessageLogHeaderSize + 2 * CoopMessageLogLineWireSize})
+	{
+		auto bad = bytes; bad[at] ^= 0x5a;
+		CHECK(!DecodeCoopMessageLog(bad.data(), bad.size(), decoded), "magic, format, a line tail and unused lines are checked");
+	}
+	auto many = bytes; many[7] = CoopMessageLogLines + 1;
+	CHECK(!DecodeCoopMessageLog(many.data(), many.size(), decoded), "at most a full window");
+	auto hole = log; hole.lines[0].text[3] = 0;
+	CHECK(!EncodeCoopMessageLog(hole, bytes), "a line has no zero unit inside its length");
+	auto loud = log; loud.lines[1].priority = MaximumCoopMessagePriority + 1;
+	CHECK(!EncodeCoopMessageLog(loud, bytes), "only stock history priorities");
+	CoopMessageLog none; none.sessionEpoch = 7; none.revision = 1;
+	CHECK(EncodeCoopMessageLog(none, bytes) && DecodeCoopMessageLog(bytes.data(), bytes.size(), decoded) &&
+		decoded.count == 0 && decoded.firstSequence == 0, "an empty history encodes");
+	auto stray = none; stray.firstSequence = 5;
+	CHECK(!EncodeCoopMessageLog(stray, bytes), "an empty window has no first sequence");
+	auto unnumbered = log; unnumbered.firstSequence = 0;
+	CHECK(!EncodeCoopMessageLog(unnumbered, bytes), "lines are numbered from 1");
+	auto empty = log; empty.lines[1] = {};
+	CHECK(!EncodeCoopMessageLog(empty, bytes), "an empty line is never sent");
+}
+
+void Ledger()
+{
+	CoopMessageLogLedger ledger;
+	CHECK(!ledger.append(Line(u"before")), "no line outside a session");
+	CHECK(ledger.beginSession(9) && !ledger.beginSession(10), "one session at a time");
+	CHECK(ledger.value().count == 0 && ledger.value().revision == 1, "a new session starts empty");
+	CHECK(!ledger.append(CoopMessageLine{}) && !ledger.append(Line(u"x", 1, 13)) && ledger.value().revision == 1,
+		"an unsendable line changes nothing");
+	for (int i = 1; i <= 10; ++i)
+	{
+		char16_t text[] = u"line 00";
+		text[5] = static_cast<char16_t>(u'0' + i / 10); text[6] = static_cast<char16_t>(u'0' + i % 10);
+		CHECK(ledger.append(Line(text)), "a line appends");
+	}
+	const auto& window = ledger.value();
+	CHECK(window.count == CoopMessageLogLines && window.firstSequence == 3 && window.revision == 11 &&
+		window.lines[0].text[6] == u'3' && window.lines[7].text[5] == u'1' && window.lines[7].text[6] == u'0',
+		"the window keeps the newest lines in order");
+	CoopMessageLogBytes bytes{};
+	CHECK(EncodeCoopMessageLog(window, bytes), "every ledger window is sendable");
+	ledger.clear();
+	CHECK(!ledger.append(Line(u"after")) && ledger.beginSession(11) && ledger.append(Line(u"again")) &&
+		ledger.value().firstSequence == 1, "a new session numbers from 1 again");
+}
+
+void History()
+{
+	CoopMessageLogLedger ledger;
+	ledger.beginSession(5);
+	CoopMessageHistory history;
+	for (int i = 0; i < 3; ++i) ledger.append(Line(u"first"));
+	CHECK(history.merge(ledger.value(), 100) == 3 && history.size() == 3 && history.lastSequence() == 3 &&
+		history.at(0).sequence == 1 && history.at(2).receivedAt == 100, "a window's lines are appended in order");
+	CHECK(history.merge(ledger.value(), 200) == 0 && history.size() == 3, "a repeated window adds nothing");
+	for (int i = 0; i < 7; ++i) ledger.append(Line(u"more"));
+	CHECK(ledger.value().firstSequence == 3 && history.merge(ledger.value(), 300) == 7 &&
+		history.lastSequence() == 10 && history.missed() == 0 && history.at(3).sequence == 4,
+		"overlapping windows join without repeats");
+	for (int i = 0; i < 12; ++i) ledger.append(Line(u"burst"));
+	CHECK(history.merge(ledger.value(), 400) == 8 && history.missed() == 4 && history.lastSequence() == 22,
+		"lines a coalesced window skipped are counted, never invented");
+	CoopMessageHistory late;
+	CHECK(late.merge(ledger.value(), 50) == 8 && late.missed() == 0 && late.at(0).sequence == 15,
+		"a late joiner's first window misses nothing");
+	for (int i = 0; i < 40; ++i) { ledger.append(Line(u"long")); history.merge(ledger.value(), 500); }
+	CHECK(history.size() == CoopMessageHistoryLines && history.lastSequence() == 62 &&
+		history.at(0).sequence == 62 - CoopMessageHistoryLines + 1, "the history keeps its newest lines");
+	CoopMessageLogLedger next;
+	next.beginSession(6); next.append(Line(u"new server"));
+	CHECK(history.merge(next.value(), 600) == 1 && history.size() == 1 && history.sessionEpoch() == 6 &&
+		history.lastSequence() == 1 && history.missed() == 0, "a new session starts a new history");
+	CoopMessageLog invalid = next.value(); invalid.revision = 0;
+	CHECK(history.merge(invalid, 700) == 0 && history.size() == 1, "an invalid window is ignored");
+}
+}
+
+void View()
+{
+	CoopMessageLogLedger ledger;
+	ledger.beginSession(3);
+	CoopMessageHistory history;
+	for (int i = 0; i < 4; ++i) ledger.append(Line(u"old"));
+	history.merge(ledger.value(), 1000);
+	for (int i = 0; i < 5; ++i) ledger.append(Line(u"new"));
+	history.merge(ledger.value(), 8000);
+	auto view = SelectFullEngineCoopClientMessageView(history, 9000);
+	CHECK(view.count == FullEngineCoopClientMessageViewLines && view.sequences[0] == 4 && view.sequences[5] == 9 &&
+		view.lines[5].text[0] == u'n', "at most six lines, oldest first, the newest last");
+	view = SelectFullEngineCoopClientMessageView(history, 11000);
+	CHECK(view.count == 5 && view.sequences[0] == 5, "a line shows for ten seconds, as stock's");
+	CHECK(SelectFullEngineCoopClientMessageView(history, 18000).count == 0, "every line fades");
+	CHECK(SelectFullEngineCoopClientMessageView(CoopMessageHistory{}, 5).count == 0, "no history, no lines");
+}
+
+int main()
+{
+	Codec();
+	Ledger();
+	History();
+	View();
+	if (failures) return 1;
+	std::printf("coop message log tests passed\n");
+	return 0;
+}

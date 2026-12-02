@@ -581,6 +581,7 @@ struct FullEngineCoopClientRuntime::Impl
 		lastTransportConnectResult =
 			CoopSession::FullEngineCoopClientTransportConnectResult::Success;
 	MonotonicClock::time_point reconnectAt{};
+	CoopSession::CoopMessageHistory messageHistory;
 	FullEngineCoopClientTacticalReadyMarker tacticalReadyMarker;
 	FullEngineCoopClientPresentationMapPlanBinding presentationMap;
 	unsigned reconnectAttempts = 0;
@@ -934,6 +935,8 @@ void FullEngineCoopClientRuntime::pumpAfterCommittedFrame() noexcept
 		return;
 	Impl::Composition& live = *impl_->composition;
 	live.transport.poll();
+	if (const auto* log = live.client.messageLog())
+		(void)impl_->messageHistory.merge(*log, FullEngineCoopClientMessageClock());
 
 	impl_->commitPendingFailure();
 	if (!impl_->lifecycle.failed() && live.client.sessionEpoch() != 0 &&
@@ -1234,6 +1237,17 @@ bool FullEngineCoopClientRuntime::conversation(CoopSession::CoopConversation& ou
 	const auto* value = impl_->composition->client.conversation();
 	if (!value) return false;
 	output = *value; return true;
+}
+
+const CoopSession::CoopMessageHistory* FullEngineCoopClientRuntime::messageHistory() const noexcept
+{
+	return impl_ ? &impl_->messageHistory : nullptr;
+}
+
+std::uint64_t FullEngineCoopClientMessageClock() noexcept
+{
+	return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+		MonotonicClock::now().time_since_epoch()).count());
 }
 
 bool FullEngineCoopClientRuntime::conversationAnswerable(const CoopSession::CoopConversation& conversation) const noexcept

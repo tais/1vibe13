@@ -8,6 +8,11 @@ owner selects the canteen in the inventory and presses U through the shipping
 controller: the stock use on the merc itself (the item dropped on its own
 portrait). Both clients show the merc's breath restored. Controller input, not
 physical OS input or painted pixels.
+
+Message log (10.6): stock prints "<merc> drank <item>" on the server; both
+clients receive that line from the server's stock message history (same
+sequence, text and colour) and their tactical views show it, as stock's
+tactical scroll would.
 """
 import argparse
 import json
@@ -28,6 +33,7 @@ from full_engine_coop_installed_process_smoke import (
 
 ROOT = Path(__file__).resolve().parents[1]
 THIRSTY = re.compile(r"\[co-op entry test\] thirsty: actor=(\d+):(\d+); breath=(-?\d+); canteen=(\d+)")
+DRANK = re.compile(r"\S drank \S")
 HAND = 5  # native HANDPOS
 APPLIED, TERMINAL_REFUSALS = 3, (2, 4, 5)
 
@@ -51,6 +57,41 @@ def thirsty(text, merc):
         if tuple(values[:2]) == tuple(merc):
             return {"breath": values[2], "canteen": values[3]}
     return None
+
+
+def message_log(probe, guard, deadline):
+    """The client's replicated message history and the sequences its view shows."""
+    reply = probe.receive(probe.send("MESSAGES"), ("messages", "error"), deadline, guard)
+    if reply.get("kind") != "messages":
+        raise SmokeFailure(f"the client did not report its message log: {reply}")
+    return reply
+
+
+def lines(reply):
+    """[(sequence, text, colour)] from a MESSAGES reply, oldest first."""
+    return [(entry["seq"], "".join(chr(unit) for unit in entry["text"]), entry["color"])
+            for entry in reply.get("history", [])]
+
+
+def wait_shown_line(probes, guard, deadline, pattern, within=30):
+    """Polls every client until each received a line matching `pattern` and its
+    tactical view shows it; returns {client: line}. Lines must agree."""
+    until = min(deadline, time.monotonic() + within)
+    replies = []
+    while time.monotonic() < until:
+        replies = [message_log(probe, guard, deadline) for probe in probes]
+        found = {}
+        for index, reply in enumerate(replies):
+            for sequence, text, colour in lines(reply):
+                if pattern.search(text) and reply.get("shown") and sequence in reply.get("visible", []):
+                    found[index] = {"seq": sequence, "text": text, "color": colour}
+        if len(found) == len(probes):
+            if len({(line["seq"], line["text"], line["color"]) for line in found.values()}) != 1:
+                raise SmokeFailure(f"the clients disagree on the line: {found}")
+            return found
+        time.sleep(0.2)
+    raise SmokeFailure("the clients' message logs never showed the line: " +
+                       str([[text for _, text, _ in lines(reply)][-6:] for reply in replies]))
 
 
 def shared_breath(states, identity):
@@ -154,10 +195,16 @@ def main(argv=None):
         else:
             raise SmokeFailure(f"the use was never applied: {evidence.get('receipts')}")
         evidence["after"] = after
+        shown = wait_shown_line(probes, guard, deadline, DRANK)
+        evidence["message_log"] = shown
+        if not any(DRANK.search(line) for line in log_text(server).splitlines()):
+            raise SmokeFailure("the server never printed the stock line itself")
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
-        print(f"PASS: merc {merc[0]}:{merc[1]} drank from its canteen; breath {before} -> {after} on both clients.",
+        line = shown[0]
+        print(f"PASS: merc {merc[0]}:{merc[1]} drank from its canteen; breath {before} -> {after} on both clients; "
+              f"both message logs showed stock's line #{line['seq']} \"{line['text']}\" (colour {line['color']}).",
               flush=True)
         return 0
     except Exception as error:

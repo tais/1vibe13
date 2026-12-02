@@ -29,6 +29,7 @@
 #include "DedicatedCoopAssignment.h"
 #include "DedicatedCoopContract.h"
 #include "DedicatedCoopConversation.h"
+#include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopPostCombatCheckpointPolicy.h"
 #include "DedicatedCoopTacticalHost.h"
 #include "DedicatedCoopInventoryPublication.h"
@@ -1141,6 +1142,25 @@ struct DedicatedCoopRuntime::Impl
 			conversationLedger.value().revision, conversationDeliveries);
 	}
 
+	// The stock message history (10.6), replicated to every campaign-ready peer
+	// as its newest lines. The bound observer fills the ledger as stock prints;
+	// the window is encoded once per revision.
+	bool publishMessageLog() noexcept
+	{
+		const auto& log = messageLogLedger.value();
+		if (messageLogEncodedRevision != log.revision)
+		{
+			if (!CoopSession::EncodeCoopMessageLog(log, messageLogBytes))
+			{
+				fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "message.log", "message log encoding failed");
+				return false;
+			}
+			messageLogEncodedRevision = log.revision;
+		}
+		return queueCampaignEconomicObservation(CoopSession::CoopMessageLogMessageName, messageLogBytes.data(),
+			messageLogBytes.size(), log.revision, messageLogDeliveries);
+	}
+
 	bool campaignEconomicObservationsDelivered(const CoopSession::PeerIdentity& peer,
 		CoopSession::TransportPeer transport) const noexcept
 	{
@@ -1960,11 +1980,13 @@ struct DedicatedCoopRuntime::Impl
 			campaignHireAuthority.clear();
 			campaignEconomyLedger.clear(); campaignQuotesLedger.clear(); conversationLedger.clear();
 			campaignEconomyDeliveries = {}; campaignQuotesDeliveries = {}; conversationDeliveries = {};
+			messageLogLedger.clear(); messageLogDeliveries = {}; messageLogEncodedRevision = 0;
 			lastCampaignEconomyDiagnostic = lastCampaignQuotesDiagnostic = nullptr;
 			if (!campaignStatusLedger.beginSession(epoch)) return false;
 			if (!campaignGroupsLedger.beginSession(epoch)) return false;
 			if (!campaignEconomyLedger.beginSession(epoch) || !campaignQuotesLedger.beginSession(epoch) ||
-				!conversationLedger.beginSession(epoch)) return false;
+				!conversationLedger.beginSession(epoch) || !messageLogLedger.beginSession(epoch)) return false;
+			BindDedicatedCoopMessageLog(messageLogLedger);
 			admissionConfigured = true;
 		}
 
@@ -2599,14 +2621,15 @@ struct DedicatedCoopRuntime::Impl
 			return finishSelfRetirementAtBoundary();
 		if (!reconcileCampaignPeersAndGateTactical()) return false;
 		pauseStrategicTimeWithoutLeader();
-		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignEconomyAndQuotes() || !publishConversation() || !reconcileCampaignTimePeers() ||
+		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignEconomyAndQuotes() || !publishConversation() ||
+			!publishMessageLog() || !reconcileCampaignTimePeers() ||
 			!reconcileCampaignActionPeers() || !reconcileCampaignHirePeers() || !pumpCampaignInboundAndOutbound(runtime))
 			return false;
 		// A resync in this FIFO can remove readiness too. Never auto-resume on
 		// reconnect or overwrite a native event pause on a later frame.
 		pauseStrategicTimeWithoutLeader();
 		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignEconomyAndQuotes() || !publishConversation() ||
-			!flushCampaignTimeResults() || !flushCampaignActionResults() || !flushCampaignHireResults())
+			!publishMessageLog() || !flushCampaignTimeResults() || !flushCampaignActionResults() || !flushCampaignHireResults())
 			return false;
 		const CoopSession::FullEngineCoopTacticalServerResult reconciled =
 			tactical->server.reconcilePeers();
@@ -2777,6 +2800,10 @@ struct DedicatedCoopRuntime::Impl
 	CoopSession::CoopCampaignAimQuotesLedger campaignQuotesLedger;
 	CoopSession::CoopConversationLedger conversationLedger;
 	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> conversationDeliveries{};
+	CoopSession::CoopMessageLogLedger messageLogLedger;
+	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> messageLogDeliveries{};
+	CoopSession::CoopMessageLogBytes messageLogBytes{};
+	std::uint64_t messageLogEncodedRevision = 0;
 	std::uint32_t conversation = 0, lastConversation = 0;
 	CoopSession::PeerIdentity conversationInitiator{};
 	bool talkPanelWasOpen = false;
@@ -4095,6 +4122,7 @@ void DedicatedCoopRuntime::stopAdmissionTransport() noexcept
 void DedicatedCoopRuntime::close() noexcept
 {
 	if (!impl_) return;
+	UnbindDedicatedCoopMessageLog(impl_->messageLogLedger);
 	UnbindDedicatedCoopArrivalState(impl_->arrivalDecisions);
 	UnbindDedicatedCoopSurrenderState(impl_->surrenderDecision);
 	UnbindDedicatedCoopBattleNoticeState(impl_->battleNotice);

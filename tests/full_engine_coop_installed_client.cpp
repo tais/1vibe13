@@ -1649,6 +1649,35 @@ void ReplyTurnUi(std::uint64_t request) noexcept
 	FlushReply();
 }
 
+// MESSAGES: the server's stock message lines this client received (oldest
+// first: sequence, stock colour, priority and UTF-16 text units) and the
+// sequences its tactical view shows now.
+void ReplyMessages(std::uint64_t request) noexcept
+{
+	const CoopSession::CoopMessageHistory* history = GetFullEngineCoopClientRuntime().messageHistory();
+	FullEngineCoopClientMessageView visible;
+	const bool shown = GetCurrentScreen() == GAME_SCREEN && CaptureFullEngineCoopClientPresentationMessages(visible);
+	std::printf("%s{\"request\":%llu,\"kind\":\"messages\",\"session\":%llu,\"last\":%llu,\"missed\":%llu,"
+		"\"history\":[", ReplyPrefix, static_cast<unsigned long long>(request),
+		static_cast<unsigned long long>(history ? history->sessionEpoch() : 0),
+		static_cast<unsigned long long>(history ? history->lastSequence() : 0),
+		static_cast<unsigned long long>(history ? history->missed() : 0));
+	for (std::size_t index = 0; history && index < history->size(); ++index)
+	{
+		const CoopSession::CoopMessageHistoryEntry& entry = history->at(index);
+		std::printf("%s{\"seq\":%llu,\"color\":%u,\"priority\":%u,\"text\":[", index ? "," : "",
+			static_cast<unsigned long long>(entry.sequence), unsigned(entry.line.color), unsigned(entry.line.priority));
+		for (std::size_t unit = 0; unit < entry.line.length; ++unit)
+			std::printf("%s%u", unit ? "," : "", unsigned(entry.line.text[unit]));
+		std::printf("]}");
+	}
+	std::printf("],\"shown\":%s,\"visible\":[", shown ? "true" : "false");
+	for (std::size_t index = 0; shown && index < visible.count; ++index)
+		std::printf("%s%llu", index ? "," : "", static_cast<unsigned long long>(visible.sequences[index]));
+	std::printf("]}");
+	FlushReply();
+}
+
 // END_TURN_CLICK: one physical left click on the banner's end-turn button
 // (only while the banner offers it), queued like a player's click.
 void ReplyEndTurnClick(std::uint64_t request) noexcept
@@ -3111,6 +3140,12 @@ private:
 			if (!cursor.exhausted()) ReplyError(request, "turn banner verbs take only a request id");
 			else if (operation == "TURN_UI") ReplyTurnUi(request);
 			else ReplyEndTurnClick(request);
+			return;
+		}
+		if (operation == "MESSAGES")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "MESSAGES takes only a request id");
+			else ReplyMessages(request);
 			return;
 		}
 		if (operation == "LOOT_UI")

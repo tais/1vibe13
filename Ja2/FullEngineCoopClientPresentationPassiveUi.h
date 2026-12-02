@@ -4,6 +4,7 @@
 #include "FullEngineCoopClientPresentationCommandFeedback.h"
 #include "FullEngineCoopClientPresentationControlFeedback.h"
 #include "FullEngineCoopClientPresentationPortraits.h"
+#include "FullEngineCoopClientMessageLogPolicy.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
@@ -169,6 +170,8 @@ struct FullEngineCoopClientPassiveUiModel
 	FullEngineCoopClientPresentationCommandFeedbackTextPlan commandFeedback;
 	FullEngineCoopClientPresentationControlFeedbackTextPlan controlFeedback;
 	FullEngineCoopClientPassiveTurnBanner turn;
+	// The server's stock message lines shown now (10.6), oldest first.
+	FullEngineCoopClientMessageView messages;
 };
 
 enum class FullEngineCoopClientPassiveUiModelResult : std::uint8_t
@@ -245,6 +248,42 @@ inline bool BuildFullEngineCoopClientPassiveTurnBannerGeometry(
 	candidate.banner.bottom = candidate.banner.top + FullEngineCoopClientPassiveTurnBannerHeight;
 	candidate.endTurn = {candidate.banner.right - FullEngineCoopClientPassiveTurnBannerButtonWidth,
 		candidate.banner.top, candidate.banner.right, candidate.banner.bottom};
+	output = candidate;
+	return true;
+}
+
+// Stock's tactical message placement: two pixels in from the left, the
+// newest row's top 30 pixels above the TEAM panel (stock's SCREEN_HEIGHT - 150
+// over a 120-pixel panel, - 210 over the 180-pixel one), older rows stacked
+// upward, as wide as stock's tactical line (screen width - 320).
+inline constexpr std::int32_t FullEngineCoopClientPassiveMessageLeft = 2;
+inline constexpr std::int32_t FullEngineCoopClientPassiveMessageAbovePanel = 30;
+inline constexpr std::int32_t FullEngineCoopClientPassiveMessageWidthMargin = 320;
+
+struct FullEngineCoopClientPassiveMessageArea
+{
+	// Where message rows may draw (their clip).
+	FullEngineCoopClientPassiveUiRect area;
+	std::int32_t newestRowTop = 0;
+	std::int32_t rowHeight = 0;
+};
+
+inline bool BuildFullEngineCoopClientPassiveMessageArea(
+	const FullEngineCoopClientPassiveUiLayout& layout, std::int32_t fontHeight,
+	FullEngineCoopClientPassiveMessageArea& output) noexcept
+{
+	if (fontHeight <= 0 || fontHeight > 64 || !layout.panel.valid() ||
+		layout.screenWidth <= FullEngineCoopClientPassiveMessageWidthMargin + FullEngineCoopClientPassiveMessageLeft)
+		return false;
+	FullEngineCoopClientPassiveMessageArea candidate;
+	candidate.rowHeight = fontHeight + 1;
+	candidate.newestRowTop = layout.panel.top - FullEngineCoopClientPassiveMessageAbovePanel;
+	const std::int32_t top = candidate.newestRowTop -
+		static_cast<std::int32_t>(FullEngineCoopClientMessageViewLines - 1) * candidate.rowHeight;
+	if (top < 0) return false;
+	candidate.area = {FullEngineCoopClientPassiveMessageLeft, top,
+		layout.screenWidth - FullEngineCoopClientPassiveMessageWidthMargin,
+		candidate.newestRowTop + candidate.rowHeight};
 	output = candidate;
 	return true;
 }
@@ -418,6 +457,9 @@ public:
 		const TacticalWorldSnapshot& snapshot,
 		const FullEngineCoopClientPresentationControlFeedbackInput& input)
 		noexcept;
+	// The message lines to show, refreshed at the render boundary like the
+	// command feedback (they age without any tactical revision).
+	void updateMessages(const FullEngineCoopClientMessageView& messages) noexcept;
 
 	FullEngineCoopClientPassiveUiRenderResult render(
 		const FullEngineCoopClientPassiveUiProjection& projection) noexcept;

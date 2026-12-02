@@ -6103,6 +6103,71 @@ require_ordered_fragments(coop_postponed_arrival_runtime
   "const bool holdClock = impl_->returnToMapRequested || DedicatedCoopArrivalDecisionPending() ||"
   "DedicatedCoopArrivalWaitsForMap() ||")
 
+# 10.6 (first slice): the stock message history reaches both players. The
+# observer sits in MapScreenMessage after stock's own filters (the immediate
+# feedback popups and debug lines never reach it), the dedicated runtime binds
+# it to a revisioned ledger and publishes the newest lines every frame, and the
+# client merges them by sequence and draws them where stock's tactical scroll
+# does, fading on its own clock.
+file(READ "${SOURCE_ROOT}/Utils/message.cpp" coop_message_log_stock_source)
+require_ordered_fragments(coop_message_log_stock_source
+  "The stock message history must be observed after stock's own filters"
+  "void SetScreenMessageObserver( ScreenMessageObserver observer )"
+  "void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )"
+  "if ( ubPriority == MSG_UI_FEEDBACK )"
+  "if ( ubPriority == MSG_ERROR )"
+  "if ( ubPriority == MSG_DEBUG )"
+  "usColor = DIALOGUE_COLOR;"
+  "gScreenMessageObserver( usColor, ubPriority, DestString );"
+  "pStringWrapperHead=LineWrap(uiFont, MAP_LINE_WIDTH")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMessageLog.cpp" coop_message_log_binding_source)
+require_ordered_fragments(coop_message_log_binding_source
+  "The dedicated server must feed stock's history into the replicated ledger"
+  "if (bound && MakeDedicatedCoopMessageLine(color, priority, text, line)) (void)bound->append(line);"
+  "if (!text || priority > CoopSession::MaximumCoopMessagePriority) return false;"
+  "SetScreenMessageObserver(&ObserveStockMessage);"
+  "SetScreenMessageObserver(nullptr);")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_message_log_runtime_source)
+require_ordered_fragments(coop_message_log_runtime_source
+  "The dedicated runtime must publish the message log every frame and unbind it on close"
+  "bool publishMessageLog() noexcept"
+  "queueCampaignEconomicObservation(CoopSession::CoopMessageLogMessageName"
+  "!messageLogLedger.beginSession(epoch)) return false;"
+  "BindDedicatedCoopMessageLog(messageLogLedger);"
+  "!publishMessageLog() || !reconcileCampaignTimePeers() ||"
+  "!publishMessageLog() || !flushCampaignTimeResults() ||"
+  "UnbindDedicatedCoopMessageLog(impl_->messageLogLedger);")
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopAdmissionListener.cpp" coop_message_log_listener_source)
+require_ordered_fragments(coop_message_log_listener_source
+  "The listener must send the message log only at its exact width"
+  "if (std::strcmp(name, CoopMessageLogMessageName) == 0)"
+  "return size == CoopMessageLogWireSize;")
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopClientTransport.cpp" coop_message_log_transport_source)
+require_ordered_fragments(coop_message_log_transport_source
+  "The client must accept the message log only at its exact width"
+  "return client_->receiveMessageLog(message.bytes.data(), message.size);"
+  "&FullEngineCoopClientTransport::HandleMessageLog, this) &&"
+  "case InboundKind::MessageLog:\n\t\t\treturn size == CoopMessageLogWireSize;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientRuntime.cpp" coop_message_log_client_runtime_source)
+require_ordered_fragments(coop_message_log_client_runtime_source
+  "The client must merge each received window into its history"
+  "live.transport.poll();"
+  "(void)impl_->messageHistory.merge(*log, FullEngineCoopClientMessageClock());")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_message_log_presentation_source)
+require_ordered_fragments(coop_message_log_presentation_source
+  "The tactical view must refresh the shown lines on every render"
+  "passiveUi_.updateMessages(history"
+  "SelectFullEngineCoopClientMessageView(*history, FullEngineCoopClientMessageClock())"
+  "const auto result = passiveUi_.render(CapturePassiveUiProjection());")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_message_log_passive_ui_source)
+require_ordered_fragments(coop_message_log_passive_ui_source
+  "The passive overlay must draw the message rows in stock's colours"
+  "const SGPPaletteEntry& entry = font->pPaletteEntry[color];"
+  "bool PrepareMessageLog(const FullEngineCoopClientPassiveUiModel& model,"
+  "if (!ResolveRosterGlyph(font, static_cast<CHAR16>(source.text[index]), glyph)) return false;"
+  "!PrepareMessageLog(model, layout, preparedMessages))"
+  "RenderMessageLog(preparedMessages,")
+
 # 10.5 (first slice): the client's cursor is the stock cursor for what a
 # click would do, from a pure policy over the controller's modes; a cursor
 # that cannot be drawn falls back to the plain arrow, never stops the client.
@@ -6147,7 +6212,7 @@ require_ordered_fragments(coop_camera_scroll_source
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_turn_banner_source)
 require_ordered_fragments(coop_turn_banner_source
   "The turn banner must be drawn, and name an interrupt, then another team, then a resolving phase, then the players' turn"
-  "!PrepareTurnBanner(model, layout, preparedBanner))"
+  "!PrepareTurnBanner(model, layout, preparedBanner) ||"
   "RenderTurnBanner(preparedBanner,"
   "FullEngineCoopClientPassiveTurnBanner BuildFullEngineCoopClientPassiveTurnBanner("
   "if (!turn.turnBased) return banner;"
@@ -17050,6 +17115,7 @@ foreach(dedicated_live_client_inbound_name IN ITEMS
     "CoopCampaignEconomyMessageName"
     "CoopCampaignAimQuotesMessageName"
     "CoopConversationMessageName"
+    "CoopMessageLogMessageName"
     "CoopCampaignHireResultMessageName"
     "CoopAdmissionSelfRetirementResultMessageName"
     "CoopCampaignSyncMetadataMessageName"
@@ -17072,9 +17138,9 @@ string(REGEX MATCHALL "RegisterMessage\\("
   "${dedicated_live_client_transport_register_slice}")
 list(LENGTH dedicated_live_client_inbound_handlers
   dedicated_live_client_inbound_handler_count)
-if(NOT dedicated_live_client_inbound_handler_count EQUAL 19)
+if(NOT dedicated_live_client_inbound_handler_count EQUAL 20)
   message(FATAL_ERROR
-    "Co-op client transport must register exactly nineteen inbound handlers")
+    "Co-op client transport must register exactly twenty inbound handlers")
 endif()
 
 # Friendly strategic groups are an independent read-only observation. Neither

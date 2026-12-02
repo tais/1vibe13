@@ -889,7 +889,7 @@ FullEngineCoopClientResult FullEngineCoopClient::fail(
 {
 	campaignStatus_ = {}; lastArrivalDecision_ = lastSurrenderOffer_ = lastBattleNotice_ = lastMeanwhile_ = 0;
 	campaignGroups_ = {};
-	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {};
+	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0; nextCampaignHireRequestId_ = 1;
 	pendingCampaignAction_ = {}; lastCampaignActionResult_ = {}; nextCampaignActionRequestId_ = 1;
 	pendingCampaignTime_ = {}; lastCampaignTimeResult_ = {};
@@ -1007,7 +1007,7 @@ void FullEngineCoopClient::clearCredentials() noexcept
 {
 	campaignStatus_ = {}; lastArrivalDecision_ = lastSurrenderOffer_ = lastBattleNotice_ = lastMeanwhile_ = 0;
 	campaignGroups_ = {};
-	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {};
+	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0; nextCampaignHireRequestId_ = 1;
 	pendingCampaignAction_ = {}; lastCampaignActionResult_ = {}; nextCampaignActionRequestId_ = 1;
 	pendingCampaignTime_ = {}; lastCampaignTimeResult_ = {}; nextCampaignTimeRequestId_ = 1;
@@ -1081,7 +1081,7 @@ void FullEngineCoopClient::clearConnectionState() noexcept
 {
 	campaignStatus_ = {}; lastArrivalDecision_ = lastSurrenderOffer_ = lastBattleNotice_ = lastMeanwhile_ = 0;
 	campaignGroups_ = {};
-	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {};
+	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0; nextCampaignHireRequestId_ = 1;
 	// A lost campaign, hire or time request has an unknown outcome. Observe fresh server state on
 	// reconnect; never replay a resume (unlike deliberate permanent retirement).
@@ -1219,6 +1219,27 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveConversation(const std::
 		 (candidate.revision == conversation_.revision && !SameCoopConversationContent(candidate, conversation_)))))
 		return fail(FullEngineCoopClientResult::InvalidMessage);
 	conversation_ = candidate;
+	return FullEngineCoopClientResult::Success;
+}
+
+const CoopMessageLog* FullEngineCoopClient::messageLog() const noexcept
+{
+	return messageLog_.sessionEpoch == sessionEpoch_ && messageLog_.revision ? &messageLog_ : nullptr;
+}
+
+FullEngineCoopClientResult FullEngineCoopClient::receiveMessageLog(const std::uint8_t* bytes, std::size_t size) noexcept
+{
+	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_ ||
+		(state_ != FullEngineCoopClientState::AwaitingBaseline && state_ != FullEngineCoopClientState::Active &&
+		 state_ != FullEngineCoopClientState::ResyncRequired && state_ != FullEngineCoopClientState::Retiring))
+		return FullEngineCoopClientResult::InvalidState;
+	CoopMessageLog candidate;
+	// Revisions only move forward; an equal revision must carry equal lines.
+	if (!DecodeCoopMessageLog(bytes, size, candidate) || candidate.sessionEpoch != sessionEpoch_ ||
+		(messageLog_.sessionEpoch == sessionEpoch_ && (candidate.revision < messageLog_.revision ||
+		 (candidate.revision == messageLog_.revision && !SameCoopMessageLogContent(candidate, messageLog_)))))
+		return fail(FullEngineCoopClientResult::InvalidMessage);
+	messageLog_ = candidate;
 	return FullEngineCoopClientResult::Success;
 }
 

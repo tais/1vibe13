@@ -5096,3 +5096,44 @@ forever in "secured-sector return waiting".
 
 Regression: the peaceful-clock, NPC-dialogue and contracts probes pass with
 the change.
+
+## Phase 10.6 (first slice): the stock message log on both clients
+
+- Stock prints what happens in a fight and around it into its message
+  history: interrupts, special hits and stat loss ("is hit in the legs and
+  loses 3 points of agility"), drinks and bandaging, finished repairs,
+  arrivals, battle cries. On the dedicated server those lines only reached
+  its stdout; the clients saw none of them.
+- Now the server keeps them. `MapScreenMessage` (`Utils/message.cpp`, the
+  funnel for every line stock keeps) calls an observer after stock's own
+  filters and colour change, so debug, beta and test lines and the
+  immediate feedback popups never reach it, exactly as in a release build.
+  The dedicated runtime binds the observer to a revisioned ledger
+  (`Multiplayer/CoopMessageLog.h`, `Ja2/DedicatedCoopMessageLog.cpp`) and
+  publishes the newest eight lines, with consecutive sequence numbers, to
+  every campaign-ready peer each frame (`coop.message.log`, a fixed
+  3904-byte message; lines are cut at 240 UTF-16 units).
+- Each client merges those windows by sequence into its own history (32
+  lines, kept across reconnects within one server session, no repeats; a
+  burst larger than the window under backpressure is counted as missed,
+  never reordered). Its tactical view draws them the way stock's tactical
+  scroll does: the lines received in the last ten seconds, at most six,
+  wrapped at word boundaries to stock's line width (screen width - 320),
+  newest lowest, 30 pixels above the TEAM panel, in stock's colour for each
+  line (the font palette entry), with a shadow.
+- Not yet: damage numbers over the target and misses, which stock shows as
+  floating text and tracers rather than as messages (a client-side
+  follow-up), and the strategic map screen's message list.
+
+Unit tests: `coop_message_log` (codec, ledger window, history merge with
+repeats, gaps, late joiners and a new session, the ten-second view) and the
+click-resolver test (the message area sits where stock puts it).
+
+Installed evidence (`full_engine_coop_installed_use_item.py`, extended):
+after the merc drinks from its canteen, the server prints stock's "Kaboom
+drank Canteen"; both clients received it as line #8 with stock's light
+yellow (colour 144) and their tactical views showed it.
+
+Negative control (the observer left unbound): the drink is applied and both
+breath values rise, but both clients' message histories stay empty and the
+probe fails waiting for the line.

@@ -41,6 +41,8 @@ static_assert(MaximumCoopCampaignAimQuotesWireSize <= MaximumFullEngineCoopClien
 	"the client callback FIFO must retain all current AIM quotes");
 static_assert(CoopCampaignHireResultWireSize <= MaximumFullEngineCoopClientInboundWireSize,
 	"the client callback FIFO must retain the terminal hire result");
+static_assert(CoopMessageLogWireSize <= MaximumFullEngineCoopClientInboundWireSize,
+	"the client callback FIFO must retain the message-log window");
 static_assert(MaximumFullEngineCoopClientInboundWireSize < 64u * 1024u,
 	"the client callback slot must remain below the public payload ceiling");
 inline constexpr std::size_t MaximumFullEngineCoopClientPendingWriteBytes =
@@ -171,6 +173,7 @@ private:
 		CampaignEconomy,
 		CampaignAimQuotes,
 		Conversation,
+		MessageLog,
 		CampaignHireResult,
 		SelfRetirementResult,
 		CampaignMetadata,
@@ -211,6 +214,8 @@ private:
 	static void HandleCampaignEconomy(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleConversation(
+		ja2::mp::net::SdlNetMessage* message, void* context);
+	static void HandleMessageLog(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleCampaignAimQuotes(
 		ja2::mp::net::SdlNetMessage* message, void* context);

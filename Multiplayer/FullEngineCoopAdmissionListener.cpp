@@ -3,6 +3,7 @@
 #include "CoopCampaignStatus.h"
 #include "CoopCampaignGroups.h"
 #include "CoopConversation.h"
+#include "CoopMessageLog.h"
 
 #include <SDL3/SDL.h>
 
@@ -90,6 +91,8 @@ bool ValidOutboundMessage(
 		return size == CoopCampaignHireResultWireSize;
 	if (std::strcmp(name, CoopConversationMessageName) == 0)
 		return size == CoopConversationWireSize;
+	if (std::strcmp(name, CoopMessageLogMessageName) == 0)
+		return size == CoopMessageLogWireSize;
 	if (std::strcmp(name, CoopCampaignSyncMetadataMessageName) == 0)
 		return size == CoopCampaignSyncMetadataWireSize;
 	if (std::strcmp(name, CoopCampaignSyncChunkMessageName) == 0)
