@@ -170,7 +170,7 @@ void ReplyState(std::uint64_t request) noexcept
 			"\"in_combat\":false,\"commands_blocked\":false,"
 			"\"interrupt_phase\":0,\"interrupt_serial\":0,"
 			"\"resynchronizing\":false,\"outstanding\":0,"
-			"\"receipt\":null,\"assigned\":[],\"inventories\":[],\"actors\":[]}");
+			"\"receipt\":null,\"assigned\":[],\"inventories\":[],\"actors\":[],\"doors\":[]}");
 		FlushReply();
 		return;
 	}
@@ -667,7 +667,7 @@ void ReplyReturnMapInput(std::uint64_t request, const std::array<std::uint64_t, 
 		c.securedSector != values[3] || ((c.armed ? 1u : 0u) | (c.exitArmed ? 2u : 0u)) != values[4] ||
 		!values[5] || values[5] > 4)
 	{ ReplyError(request, "return-to-map input requires the exact visible secured sector/confirmation and an idle input queue"); return; }
-	constexpr std::array<UINT32, 4> keys{{'w', ENTER, ESC, 'u'}};
+	constexpr std::array<UINT32, 4> keys{{'m', ENTER, ESC, 'u'}};
 	++count;
 	const auto before = GetInputQueueStatistics();
 	QueueEvent(KEY_DOWN, keys[values[5] - 1], 0); QueueEvent(KEY_UP, keys[values[5] - 1], 0);
@@ -1584,24 +1584,25 @@ void ReplyCamera(std::uint64_t request) noexcept
 void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 {
 	UINT32 key = 0;
+	// Stock's tactical keys (11.3).
 	if (name == "UP") key = UPARROW;
 	else if (name == "DOWN") key = DNARROW;
 	else if (name == "LEFT") key = LEFTARROW;
 	else if (name == "RIGHT") key = RIGHTARROW;
-	else if (name == "HOME") key = HOME;
-	else if (name == "F") key = 'f';
-	else if (name == "Z") key = 'z';
+	else if (name == "SLASH") key = '/';
 	else if (name == "ESC") key = ESC;
-	else if (name == "TAB") key = TAB;
 	else if (name == "ENTER") key = ENTER;
-	else if (name == "PLUS") key = '+';
-	else if (name == "MINUS") key = '-';
+	else if (name == "SPACE") key = SPACE;
+	else if (name == "PGUP") key = PGUP;
+	else if (name == "PGDN") key = PGDN;
+	else if (name.size() == 1 && std::string_view("RZSCPDWJ").find(name[0]) != std::string_view::npos)
+		key = static_cast<UINT32>(name[0] - 'A' + 'a');
 	if (key == 0 || GetCurrentScreen() != GAME_SCREEN)
 	{
-		char message[180];
+		char message[200];
 		std::snprintf(message, sizeof(message),
-			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, HOME, F, Z, ESC, TAB, ENTER, PLUS or MINUS on the tactical "
-			"screen (key %u, screen %u)",
+			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, SLASH, ESC, ENTER, SPACE, PGUP, PGDN, R, Z, S, C, P, D, W or J "
+			"on the tactical screen (key %u, screen %u)",
 			static_cast<unsigned>(key), static_cast<unsigned>(GetCurrentScreen()));
 		ReplyError(request, message);
 		return;

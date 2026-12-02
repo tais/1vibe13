@@ -51,7 +51,7 @@ def states():
     state = {"request": 10, "kind": "state", "ready": True, "session": 2, "world": 1, "revision": 20, "columns": 160,
              "rows": 160, "turn_serial": 1, "team": 0, "turn_based": True, "in_combat": True, "commands_blocked": False,
              "resynchronizing": False, "interrupt_phase": 0, "interrupt_serial": 0, "outstanding": 0, "receipt": None,
-             "assigned": [[0, 1], [1, 2]], "inventories": [], "actors": actors}
+             "assigned": [[0, 1], [1, 2]], "inventories": [], "actors": actors, "doors": []}
     return [state, dict(deepcopy(state), assigned=[[2, 3], [3, 4]])]
 
 

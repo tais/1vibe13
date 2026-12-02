@@ -37,7 +37,7 @@ ASSIGNMENT_DEAD = 57
 OKLIFE = 15
 STATE_FIELDS = {"request", "kind", "ready", "session", "world", "revision", "columns", "rows", "turn_serial", "team",
                 "turn_based", "in_combat", "commands_blocked", "resynchronizing", "interrupt_phase", "interrupt_serial",
-                "outstanding", "receipt", "assigned", "inventories", "actors"}
+                "outstanding", "receipt", "assigned", "inventories", "actors", "doors"}
 
 
 def parse_arguments(argv=None):
@@ -120,7 +120,8 @@ def validate_tactical_state(value):
             any(not integer(value[key]) for key in ("session", "world", "revision", "turn_serial", "interrupt_serial", "outstanding")) or
             not integer(value["team"], 0, 255) or not integer(value["interrupt_phase"], 0, 255) or
             any(not integer(value[key], 0, 65535) for key in ("columns", "rows")) or
-            any(not isinstance(value[key], list) or len(value[key]) > 65535 for key in ("actors", "assigned", "inventories"))):
+            any(not isinstance(value[key], list) or len(value[key]) > 65535
+                for key in ("actors", "assigned", "inventories", "doors"))):
         raise SmokeFailure("malformed defensive tactical observation")
     if (len(value["assigned"]) > 260 or len(value["inventories"]) > 260 or any(not entity(actor) for actor in value["assigned"]) or
             len({tuple(actor) for actor in value["assigned"]}) != len(value["assigned"])):

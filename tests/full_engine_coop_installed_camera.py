@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Installed camera: the arrow keys scroll the map, Home follows the merc again.
+"""Installed camera: the arrow keys scroll the map, / centres on the merc again.
 
 Two clients win the starter battle (seeded) and A9 stays loaded for peaceful
 play. On client A a right-arrow key press (queued for the shipping tactical
 Screen, as a keyboard would) scrolls the view: the render centre moves right on
 screen (world x up, y down), no merc moves and no command is sent (stock arrow
-keys scroll; moving is a click). Home brings the view back to the selected
+keys scroll; moving is a click). Stock's / brings the view back to the selected
 merc, where it started. Queued key input and the renderer's centre, not
 painted pixels.
 """
@@ -129,16 +129,16 @@ def main(argv=None):
         receipt = state.get("receipt") or {}
         if moved or receipt.get("command", 0) > previous:
             raise SmokeFailure(f"the arrow key moved a merc or sent a command: {moved} {receipt}")
-        press(owner, guard, deadline, "HOME")
+        press(owner, guard, deadline, "SLASH")
         back = wait_camera(owner, guard, deadline, lambda centre: centre == before, within=15)
         evidence["after_home"] = list(back) if back else None
         if back != before:
-            raise SmokeFailure(f"Home did not bring the view back to the selected merc: {before} -> {back}")
+            raise SmokeFailure(f"/ did not bring the view back to the selected merc: {before} -> {back}")
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
         print(f"PASS: the right arrow scrolled client A's view {before} -> {after} with no merc moved and no "
-              f"command sent; Home brought it back to {back}.", flush=True)
+              f"command sent; / brought it back to {back}.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

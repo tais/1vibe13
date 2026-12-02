@@ -6422,6 +6422,48 @@ require_ordered_fragments(coop_stock_door_feedback_source
   "receipt.reason == ReceiptReason::NativeAttackInterrupted;"
   "case ReceiptReason::DoorLocked: return \"the door is locked\";")
 
+# 11.3 (first slice): stock's tactical keys (Turn Based Input.cpp): Space the
+# next merc, / centres, W turns toward the mouse, S/C/P and PgUp/PgDn change
+# stance, R runs and Alt+R reloads, Z toggles stealth, D ends the turn or
+# passes an interrupt, M arms the return to the map (Enter confirms), Alt+X
+# leaves the session, Esc with nothing open stops the merc. The client's own
+# keys for these (Tab/[/], M grid, Q/E, 1/2/3, T, Home, L) are gone.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_keys_screen_source)
+require_ordered_fragments(coop_stock_keys_screen_source
+  "The co-op tactical Screen must use stock's tactical keys"
+  "const Key mapped = key == 'm' || key == 'M' ? Key::Arm : key == 'u' || key == 'U' ? Key::ArmExit :"
+  "constexpr UINT32 StockCentreKey = '/';"
+  "bool DirectionToward(const TacticalWorldSnapshot& snapshot, std::int32_t from, std::int32_t to,"
+  "bool SteppedStance(TacticalStance current, bool up, CoopSession::TacticalIntentStance& stance) noexcept"
+  "const bool leaveKey = (key == 'x' || key == 'X') &&"
+  "const bool returnKey = key == 'm' || key == 'M' || key == 'u' || key == 'U';"
+  "if (key == StockCentreKey)"
+  "case SPACE:"
+  "(void)Controller.selectNext(view);"
+  "case ESC:"
+  "(void)Submit(Controller.stop(view), view);"
+  "if (actor != nullptr && DirectionToward(*presentation.snapshot, actor->grid, GridUnderMouse(), direction))"
+  "(void)Submit(Controller.stance(view, CoopSession::TacticalIntentStance::Standing), view);"
+  "if (actor != nullptr && SteppedStance(actor->stance, key == PGUP, stance))"
+  "if ((event.usKeyState & ALT_DOWN) != 0) (void)Submit(Controller.reload(view), view);"
+  "else Controller.toggleRunning();"
+  "(void)Submit(Controller.toggleStealth(view), view);"
+  "case 'd':"
+  "(void)Submit(Controller.endTurn(view), view);")
+extract_bounded_slice(coop_stock_keys_screen_source
+  "// Stock's tactical keys (Turn Based Input.cpp, 11.3)."
+  "std::array<wchar_t,32> CampaignProfileLabel("
+  coop_stock_keys_switch_source
+  "Cannot bound the co-op tactical key switch")
+foreach(coop_stock_keys_forbidden IN ITEMS
+    "case '[':" "case ']':" "case '1':" "case '2':" "case '3':" "case 'q':" "case 't':" "case TAB:"
+    "Controller.beginDestinationEntry(view)" "Controller.selectPrevious(view)")
+  string(FIND "${coop_stock_keys_switch_source}" "${coop_stock_keys_forbidden}" coop_stock_keys_forbidden_position)
+  if(NOT coop_stock_keys_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The co-op tactical Screen must use stock's keys, not '${coop_stock_keys_forbidden}'")
+  endif()
+endforeach()
+
 # 10.5 (first slice): the client's cursor is the stock cursor for what a
 # click would do, from a pure policy over the controller's modes; a cursor
 # that cannot be drawn falls back to the plain arrow, never stops the client.
@@ -6496,10 +6538,10 @@ require_ordered_fragments(coop_turn_banner_resolver
   "if (HitTestFullEngineCoopClientPassiveRoster(")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_turn_banner_screen)
 require_ordered_fragments(coop_turn_banner_screen
-  "The end-turn button must submit the same EndTurn as the T key"
+  "The end-turn button must submit the same EndTurn as stock's D key"
   "if (click.kind == FullEngineCoopClientPresentationClickKind::EndTurn)"
   "(void)Submit(Controller.endTurn(view), view);"
-  "case 't':"
+  "case 'd':"
   "(void)Submit(Controller.endTurn(view), view);")
 
 # 10.2: a native message box on the dedicated server gets the answer of an
@@ -8311,10 +8353,10 @@ foreach(dedicated_live_client_direct_input_contract IN ITEMS
     "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, 1, 1)"
     "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, 1, -1)"
     "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, -1, 1)"
-    "Controller.beginDestinationEntry(view)"
+    "case SPACE:"
+    "(void)Controller.selectNext(view);"
     "Arrows scroll"
-    "[ prev actor, Tab/] next"
-    "M grid")
+    "Space next merc")
   string(FIND "${dedicated_live_client_screen_source}"
     "${dedicated_live_client_direct_input_contract}"
     dedicated_live_client_direct_input_contract_position)
@@ -9920,12 +9962,12 @@ foreach(dedicated_live_client_native_click_dispatch_forbidden IN ITEMS
 endforeach()
 
 extract_brace_bounded_slice(dedicated_live_client_screen_code
-  "if (key == HOME)"
+  "if (key == StockCentreKey)"
   dedicated_live_client_camera_home_slice
-  "Cannot bound passive camera Home handling")
+  "Cannot bound passive camera recentre handling (stock /)")
 require_ordered_fragments(dedicated_live_client_camera_home_slice
-  "Passive Home handling lost exact-world selected-actor recenter"
-  "key == HOME"
+  "Passive / handling lost exact-world selected-actor recenter"
+  "key == StockCentreKey"
   "RecenterFullEngineCoopClientPresentationCameraOnSelectedActor("
   "presentation.state.worldGeneration"
   "continue")
@@ -14582,7 +14624,6 @@ require_ordered_fragments(dedicated_live_client_input_slice
   "HandleActionLeftClick(presentation, view, click.grid);"
   "Controller.cancelActionCursor();"
   "Controller.toggleReverse()"
-  "Controller.beginDestinationEntry(view)"
   "Controller.reload(view)")
 foreach(dedicated_live_client_authority_mutation_forbidden IN ITEMS
     "ResolveJa2TacticalEntity("
@@ -16338,8 +16379,7 @@ foreach(dedicated_live_door_ui_contract IN ITEMS
     "Controller.clickDoor(view, click.grid)"
     "Controller.openDoorMenu(view, PendingDoor.grid)"
     "Controller.submitDoorAction(view, action)"
-    "Locked door grid %d"
-    "click door")
+    "Locked door grid %d")
   string(FIND "${dedicated_live_client_screen_source}"
     "${dedicated_live_door_ui_contract}"
     dedicated_live_door_ui_contract_position)
@@ -16362,7 +16402,7 @@ require_ordered_fragments(dedicated_live_client_screen_source
   "continue")
 foreach(coop_stock_door_forbidden IN ITEMS
     "Controller.beginDoorSelection(" "Controller.selectNextDoor(" "Controller.selectPreviousDoor("
-    "Controller.submitDoorOpenClose(" "case 'd':")
+    "Controller.submitDoorOpenClose(")
   string(FIND "${dedicated_live_client_screen_source}" "${coop_stock_door_forbidden}" coop_stock_door_forbidden_position)
   if(NOT coop_stock_door_forbidden_position EQUAL -1)
     message(FATAL_ERROR "The co-op tactical Screen must use stock's door click and menu, not '${coop_stock_door_forbidden}'")

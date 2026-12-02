@@ -37,6 +37,7 @@
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cwchar>
@@ -378,7 +379,8 @@ bool RequestSelfRetirement() noexcept
 	return LastSendResult == CoopSession::FullEngineCoopClientResult::Success;
 }
 
-// W arms and a separate Enter confirms the shared return from a secured sector.
+// M (stock's map key) arms and a separate Enter confirms the shared return
+// from a secured sector.
 void HandleReturnToMapKey(UINT32 key, UINT32 eventKind) noexcept
 {
 	auto& runtime = GetFullEngineCoopClientRuntime();
@@ -389,7 +391,7 @@ void HandleReturnToMapKey(UINT32 key, UINT32 eventKind) noexcept
 	(void)runtime.campaignActionFeedback(action, actionPending); (void)runtime.campaignTimeFeedback(time, timePending);
 	(void)runtime.campaignHireFeedback(hire, hirePending);
 	using Key = FullEngineCoopClientReturnToMapInput::Key;
-	const Key mapped = key == 'w' || key == 'W' ? Key::Arm : key == 'u' || key == 'U' ? Key::ArmExit :
+	const Key mapped = key == 'm' || key == 'M' ? Key::Arm : key == 'u' || key == 'U' ? Key::ArmExit :
 		key == ENTER ? Key::Confirm : key == ESC ? Key::Cancel : Key::None;
 	// U names the replicated strategic group of the currently selected merc.
 	StrategicGroupId selectedGroup{};
@@ -804,6 +806,35 @@ void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentat
 	}
 }
 
+// Stock's / (LocateSoldier): the camera back on the selected merc.
+constexpr UINT32 StockCentreKey = '/';
+
+// Stock's direction from one tile to another (N = 0, clockwise), for W.
+bool DirectionToward(const TacticalWorldSnapshot& snapshot, std::int32_t from, std::int32_t to,
+	std::uint8_t& direction) noexcept
+{
+	const TacticalWorldDimensions dimensions = snapshot.dimensions();
+	if (!dimensions.contains(from) || !dimensions.contains(to) || from == to) return false;
+	const double dx = static_cast<double>(to % dimensions.columns - from % dimensions.columns);
+	const double dy = static_cast<double>(to / dimensions.columns - from / dimensions.columns);
+	const double degrees = std::atan2(dy, dx) * 180.0 / 3.14159265358979323846;
+	direction = static_cast<std::uint8_t>(static_cast<int>(std::lround((degrees + 90.0) / 45.0) + 8) % 8);
+	return true;
+}
+
+// Stock's PgUp and PgDn: one stance up or down from the merc's.
+bool SteppedStance(TacticalStance current, bool up, CoopSession::TacticalIntentStance& stance) noexcept
+{
+	using Stance = CoopSession::TacticalIntentStance;
+	switch (current)
+	{
+		case TacticalStance::Standing: if (up) return false; stance = Stance::Crouched; return true;
+		case TacticalStance::Crouched: stance = up ? Stance::Standing : Stance::Prone; return true;
+		case TacticalStance::Prone: if (!up) return false; stance = Stance::Crouched; return true;
+		default: return false;
+	}
+}
+
 // Stock's door click and door menu (11.2; Handle Doors.cpp, Interface.cpp).
 // A click on a door the selected merc stands at opens it, or closes it when
 // open. When the authority answers that the door is locked, stock's door menu
@@ -926,7 +957,9 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			InventoryDropKeyGate.release();
 			continue;
 		}
-		const bool leaveKey = key == 'l' || key == 'L';
+		// Stock Alt+X leaves the game; here it leaves the co-op session.
+		const bool leaveKey = (key == 'x' || key == 'X') &&
+			(event.usEvent == KEY_UP || (event.usKeyState & ALT_DOWN) != 0);
 		const bool modal = Controller.targetingAttack() ||
 			Controller.enteringDestination() || Controller.selectingDoor() || Controller.inventoryOpen() || Controller.selectingFirstAid();
 		if (modal) RetirementConfirmation.cancel();
@@ -946,7 +979,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			HandleHandOverKey(key, event.usEvent);
 			continue;
 		}
-		const bool returnKey = key == 'w' || key == 'W' || key == 'u' || key == 'U';
+		const bool returnKey = key == 'm' || key == 'M' || key == 'u' || key == 'U';
 		if (returnKey) HandOverInput.reset();
 		// Releases always reach the input, even after a confirmation disarmed
 		// it; otherwise a later Enter would look like a held-key repeat. A
@@ -1141,7 +1174,8 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			else if (key == '[') (void)Controller.selectPrevious(view);
 			continue;
 		}
-		if (key == HOME)
+		// Stock / centres the camera on the selected merc.
+		if (key == StockCentreKey)
 		{
 			(void)RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(
 				presentation.state.worldGeneration);
@@ -1197,17 +1231,20 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			continue;
 		}
 
+		// Stock's tactical keys (Turn Based Input.cpp, 11.3).
 		switch (key)
 		{
-			case TAB:
-			case ']':
+			// Stock Space selects the next merc.
+			case SPACE:
 				(void)Controller.selectNext(view);
 				break;
-			case '[':
-				(void)Controller.selectPrevious(view);
+			// Stock Esc closes what is open; with nothing open it stops the
+			// selected merc's move or treatment here.
+			case ESC:
+				(void)Submit(Controller.stop(view), view);
 				break;
 			// Stock arrow keys scroll the map (screen up, down, left, right);
-			// moving stays a click (or M with a grid). Home recentres.
+			// moving stays a click. / recentres.
 			case UPARROW:
 				(void)ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, -1, -1);
 				break;
@@ -1220,59 +1257,59 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			case RIGHTARROW:
 				(void)ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, -1, 1);
 				break;
-			case 'm':
-			case 'M':
-				(void)Controller.beginDestinationEntry(view);
-				break;
-			case 'q':
-			case 'Q':
-			case 'e':
-			case 'E':
+			// Stock W turns the merc to face the mouse.
+			case 'w':
+			case 'W':
 			{
-				const TacticalActorSnapshot* const actor =
-					presentation.snapshot != nullptr
-					? presentation.snapshot->find(
-						Controller.selectedActor()) : nullptr;
-				if (actor == nullptr) break;
-				const std::uint8_t direction =
-					(key == 'q' || key == 'Q')
-					? static_cast<std::uint8_t>((actor->direction + 7) % 8)
-					: static_cast<std::uint8_t>((actor->direction + 1) % 8);
-				(void)Submit(Controller.face(view, direction), view);
+				const TacticalActorSnapshot* const actor = presentation.snapshot != nullptr
+					? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
+				std::uint8_t direction = 0;
+				if (actor != nullptr && DirectionToward(*presentation.snapshot, actor->grid, GridUnderMouse(), direction))
+					(void)Submit(Controller.face(view, direction), view);
 				break;
 			}
-			case '1':
-				(void)Submit(Controller.stance(view,
-					CoopSession::TacticalIntentStance::Standing), view);
+			// Stock S, C and P stand, crouch and go prone; PgUp and PgDn step
+			// the stance up and down.
+			case 's':
+			case 'S':
+				(void)Submit(Controller.stance(view, CoopSession::TacticalIntentStance::Standing), view);
 				break;
-			case '2':
-				(void)Submit(Controller.stance(view,
-					CoopSession::TacticalIntentStance::Crouched), view);
+			case 'c':
+			case 'C':
+				(void)Submit(Controller.stance(view, CoopSession::TacticalIntentStance::Crouched), view);
 				break;
-			case '3':
-				(void)Submit(Controller.stance(view,
-					CoopSession::TacticalIntentStance::Prone), view);
+			case 'p':
+			case 'P':
+				(void)Submit(Controller.stance(view, CoopSession::TacticalIntentStance::Prone), view);
 				break;
-			case SPACE:
-				(void)Submit(Controller.stop(view), view);
+			case PGUP:
+			case PGDN:
+			{
+				const TacticalActorSnapshot* const actor = presentation.snapshot != nullptr
+					? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
+				CoopSession::TacticalIntentStance stance{};
+				if (actor != nullptr && SteppedStance(actor->stance, key == PGUP, stance))
+					(void)Submit(Controller.stance(view, stance), view);
 				break;
+			}
+			// Stock R makes later moves run; Alt+R reloads.
 			case 'r':
 			case 'R':
-				(void)Submit(Controller.reload(view), view);
+				if ((event.usKeyState & ALT_DOWN) != 0) (void)Submit(Controller.reload(view), view);
+				else Controller.toggleRunning();
 				break;
 			case 'v':
 			case 'V':
 				(void)Submit(Controller.cycleWeaponMode(view), view);
 				break;
+			// Stock Z toggles the selected merc's stealth.
 			case 'z':
 			case 'Z':
-				// Alt+Z: the selected merc's stealth (stock Z; Z is the run toggle
-				// here). Z: later moves of a standing merc run (stock R; R is reload).
-				if ((event.usKeyState & ALT_DOWN) != 0) (void)Submit(Controller.toggleStealth(view), view);
-				else Controller.toggleRunning();
+				(void)Submit(Controller.toggleStealth(view), view);
 				break;
-			case 't':
-			case 'T':
+			// Stock D ends the players' turn, or passes this player's interrupt.
+			case 'd':
+			case 'D':
 				(void)Submit(Controller.endTurn(view), view);
 				break;
 			case 'j':
@@ -1930,10 +1967,10 @@ void RenderPresentation(
 	else if (snapshot.turn().interruptPhase ==
 		TacticalInterruptPhase::Active)
 		mprintf(20, SCREEN_HEIGHT - 64,
-			L"Arrows scroll   click move   [ prev actor, Tab/] next   M grid   right-click act   B aid   click door   R reload   Q/E face   1/2/3 stance   Space stop/aid   T pass selected merc   Home follow   L leave");
+			L"Arrows scroll  click move/act  right-click action cursor  Space next merc  / centre  s/c/p PgUp/PgDn stance  r run  z stealth  Alt+R reload  w turn  j climb  B aid  D pass merc  Esc stop  M map  Alt+X leave");
 	else
 		mprintf(20, SCREEN_HEIGHT - 64,
-			L"Arrows scroll   click move   [ prev actor, Tab/] next   M grid   right-click act   B aid   click door   R reload   Q/E face   1/2/3 stance   Space stop/aid   T end   Home follow   L leave");
+			L"Arrows scroll  click move/act  right-click action cursor  Space next merc  / centre  s/c/p PgUp/PgDn stance  r run  z stealth  Alt+R reload  w turn  j climb  B aid  D end turn  Esc stop  M map  Alt+X leave");
 	SetFontForeground(FONT_MCOLOR_DKGRAY);
 	mprintf(20, SCREEN_HEIGHT - 40,
 		L"Worldless replica view: no local map, AI, clocks, pathing, or tactical simulation.");
@@ -2333,7 +2370,8 @@ void HandleFullEngineCoopClientInput() noexcept
 				LastSendWorldGeneration = 0;
 			}
 			if (hireOwnsKey) { RetirementConfirmation.cancel(); continue; }
-			const bool leaveKey = event.usParam == 'l' || event.usParam == 'L';
+			const bool leaveKey = (event.usParam == 'x' || event.usParam == 'X') &&
+				(event.usEvent == KEY_UP || (event.usKeyState & ALT_DOWN) != 0);
 			if (retirementEligible && leaveKey && event.usEvent == KEY_UP)
 				RetirementConfirmation.releaseLeave(ScreenFrame);
 			else if (retirementEligible && leaveKey && event.usEvent == KEY_DOWN)

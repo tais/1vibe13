@@ -5404,3 +5404,51 @@ doors.
 Negative control (the server never answering `DoorLocked`): the probe fails
 with "the click on the locked door was not answered as locked" (reason 12, a
 plain refusal).
+
+## Phase 11.3 (first slice): stock's tactical keys (client)
+
+The client's own tactical keys give way to stock 1.13's
+(`Turn Based Input.cpp`, checked in this tree):
+
+| Action | Was | Now (stock) |
+| --- | --- | --- |
+| Next merc | Tab or `]` (`[` previous) | Space |
+| Centre on the merc | Home | `/` |
+| Turn | Q / E | W (toward the mouse) |
+| Stance | 1 / 2 / 3 | S / C / P, PgUp / PgDn |
+| Run | Z | R |
+| Reload | R | Alt+R |
+| Stealth | Alt+Z | Z |
+| End turn, pass interrupt | T | D |
+| Back to the map | W, then Enter | M, then Enter |
+| Leave the session | L | Alt+X (stock's exit) |
+| Stop the merc | Space | Esc, with nothing open |
+| Typed move grid | M | gone (moves are clicks) |
+
+- Stock's Esc closes what is open: the action cursor, the door menu and the
+  inventory as before. With nothing open it stops the merc's move or
+  treatment, the client's stop, which has no stock key.
+- Not yet (11.3b): B for stock's weapon mode; it still opens the client's
+  first-aid picker, and the medical probes drive that picker, so the client's
+  V keeps the weapon mode until then. Also L for stock's look cursor, talking
+  through stock's talk cursor (K now), the exit grid by click (U now), and
+  stock's mouse wheel for the next and previous merc.
+
+Installed evidence:
+- the camera probe brings the view back with `/`;
+- the cursor probe shows the run cursor with R;
+- the battle-return and peaceful-sector probes arm the return to the map
+  with M;
+- the fire-preview and door probes still pass.
+
+The driver's `TACTICAL_KEY` takes the stock key names, and its
+`RETURN_MAP_INPUT` presses M.
+
+This also fixes a regression from 11.2. STATE gained a `doors` list, and the
+defensive probes' exact field check refused every observation. That check
+is shared by the peaceful-sector, defensive-battle and battle-return probes;
+CI runs only their helper tests, whose sample state had no doors either. The
+field is now part of the check, and a not-ready STATE carries an empty list.
+
+Negative control (the centre key bound to Home instead of `/`): the camera
+probe fails with "/ did not bring the view back to the selected merc".

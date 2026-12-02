@@ -3,7 +3,7 @@
 
 Two clients win the starter battle (seeded) and A9 stays loaded for peaceful
 play. On client A, with the mouse over the map, the tactical view shows the
-walk cursor; Z (run) switches it to the run cursor and back; a right-click
+walk cursor; R (stock's run) switches it to the run cursor and back; a right-click
 (stock's action cursor, with the merc's gun) shows the target cursor and Esc
 ends it; over the TEAM panel it is the plain arrow. Queued key and mouse
 input, a set mouse position and the cursor the Screen chose, not painted
@@ -127,10 +127,10 @@ def main(argv=None):
         map_point = (width // 2, layout["viewport_bottom"] // 2)
         mouse_at(probe, guard, deadline, *map_point)
         steps.append(("mouse over the map", wait_cursor(probe, guard, deadline, WALK)))
-        press(probe, guard, deadline, "Z")
-        steps.append(("Z: run", wait_cursor(probe, guard, deadline, RUN)))
-        press(probe, guard, deadline, "Z")
-        steps.append(("Z again: walk", wait_cursor(probe, guard, deadline, WALK)))
+        press(probe, guard, deadline, "R")
+        steps.append(("R: run", wait_cursor(probe, guard, deadline, RUN)))
+        press(probe, guard, deadline, "R")
+        steps.append(("R again: walk", wait_cursor(probe, guard, deadline, WALK)))
         click(probe, guard, deadline, *map_point, "RIGHT")
         steps.append(("right-click: the gun's action cursor", wait_cursor(probe, guard, deadline, TARGET)))
         press(probe, guard, deadline, "ESC")
@@ -147,7 +147,7 @@ def main(argv=None):
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
-        print("PASS: client A's tactical cursor followed the action: walk over the map, run with Z, target "
+        print("PASS: client A's tactical cursor followed the action: walk over the map, run with R, target "
               "after a right-click (stock's action cursor), walk again after Esc, the plain arrow over the TEAM "
               "panel.", flush=True)
         return 0
