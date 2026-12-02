@@ -4,10 +4,15 @@
 
 #include <algorithm>
 #include <limits>
+#include <type_traits>
 #include <vector>
 
 namespace CoopSession
 {
+static_assert(std::is_nothrow_copy_assignable<TacticalIntentPayload>::value &&
+	std::is_nothrow_copy_constructible<TacticalIntentPayload>::value,
+	"the client keeps its last command, without allocating, to send it again after NotBaselineReady");
+
 namespace
 {
 bool ZeroContentManifest(const ContentManifestSha256& digest) noexcept
@@ -519,6 +524,7 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveBaseline(
 		outstandingCommandId_ = 0;
 		outstandingNextExpectedCommandId_ = 0;
 	}
+	retryPending_ = false;
 	lastDeltaId_ = 0;
 	acceptedBaselineId_ = baseline.baselineId;
 	acceptedDimensions_ = baseline.snapshot.dimensions();
@@ -667,7 +673,8 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveDelta(
 		return fail(FullEngineCoopClientResult::WireFailure);
 
 	lastResult_ = FullEngineCoopClientResult::Success;
-	return lastResult_;
+	// The ack goes first, so the authority has this view before the retry.
+	return sendRetryIfCaughtUp();
 }
 
 FullEngineCoopClientResult FullEngineCoopClient::receiveIntentReceipt(
@@ -748,10 +755,48 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveIntentReceipt(
 	outstandingCommandId_ = 0;
 	outstandingNextExpectedCommandId_ = 0;
 	lastResult_ = FullEngineCoopClientResult::Success;
+	// "State catching up; retry": the same command again once this view has
+	// reached the refusal, at the latest right after the next delta's ack.
+	if (receipt.status == CoopTacticalIntentReceiptStatus::Rejected &&
+		receipt.reason == CoopTacticalIntentReceiptReason::NotBaselineReady && retryBudget_ != 0)
+	{
+		--retryBudget_;
+		retryPending_ = true;
+		retryState_ = receipt.state;
+		return sendRetryIfCaughtUp();
+	}
 	return lastResult_;
 }
 
+FullEngineCoopClientResult FullEngineCoopClient::sendRetryIfCaughtUp() noexcept
+{
+	if (!retryPending_) return FullEngineCoopClientResult::Success;
+	if (!hasAcceptedState_ || state_ != FullEngineCoopClientState::Active ||
+		acceptedState_.sessionEpoch != retryState_.sessionEpoch ||
+		acceptedState_.worldGeneration != retryState_.worldGeneration)
+	{
+		retryPending_ = false;
+		return FullEngineCoopClientResult::Success;
+	}
+	if (acceptedState_.revision < retryState_.revision) return FullEngineCoopClientResult::Success;
+	retryPending_ = false;
+	const FullEngineCoopClientResult sent = sendIntentNow(lastIntentActor_, lastIntentPayload_);
+	// Only a broken wire or memory fails the client; any other refusal here
+	// (the actor no longer assigned, say) quietly ends the retry.
+	return state_ == FullEngineCoopClientState::Failed ? sent : FullEngineCoopClientResult::Success;
+}
+
 FullEngineCoopClientResult FullEngineCoopClient::sendIntent(
+	TacticalEntityId actor,
+	const TacticalIntentPayload& payload) noexcept
+{
+	if (retryPending_) return FullEngineCoopClientResult::IntentOutstanding;
+	const FullEngineCoopClientResult sent = sendIntentNow(actor, payload);
+	if (sent == FullEngineCoopClientResult::Success) retryBudget_ = MaximumBaselineRetries;
+	return sent;
+}
+
+FullEngineCoopClientResult FullEngineCoopClient::sendIntentNow(
 	TacticalEntityId actor,
 	const TacticalIntentPayload& payload) noexcept
 {
@@ -794,6 +839,8 @@ FullEngineCoopClientResult FullEngineCoopClient::sendIntent(
 
 	outstandingCommandId_ = intent.commandId;
 	outstandingNextExpectedCommandId_ = CommandAfter(intent.commandId);
+	lastIntentActor_ = actor;
+	lastIntentPayload_ = payload;
 	lastResult_ = FullEngineCoopClientResult::Success;
 	return lastResult_;
 }
@@ -1072,6 +1119,7 @@ void FullEngineCoopClient::clearReplicaState() noexcept
 	assignedActorCount_ = 0;
 	outstandingCommandId_ = 0;
 	outstandingNextExpectedCommandId_ = 0;
+	retryPending_ = false;
 	lastDeltaId_ = 0;
 	acceptedBaselineId_ = 0;
 	acceptedDimensions_ = {};

@@ -6482,6 +6482,21 @@ if(NOT coop_stock_talk_key_position EQUAL -1)
   message(FATAL_ERROR "The co-op tactical Screen must not talk from a key (stock talks by clicking the NPC)")
 endif()
 
+# The client core sends a command again, unchanged and at most
+# MaximumBaselineRetries times, when the authority refused it only because the
+# client's view was behind (NotBaselineReady); any other refusal stands.
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopClient.cpp" coop_retry_client_source)
+require_ordered_fragments(coop_retry_client_source
+  "The client must send a command again when its view was only behind, a bounded number of times"
+  "receipt.reason == CoopTacticalIntentReceiptReason::NotBaselineReady && retryBudget_ != 0"
+  "--retryBudget_;"
+  "return sendRetryIfCaughtUp();"
+  "FullEngineCoopClientResult FullEngineCoopClient::sendRetryIfCaughtUp() noexcept"
+  "if (acceptedState_.revision < retryState_.revision) return FullEngineCoopClientResult::Success;"
+  "const FullEngineCoopClientResult sent = sendIntentNow(lastIntentActor_, lastIntentPayload_);"
+  "if (retryPending_) return FullEngineCoopClientResult::IntentOutstanding;"
+  "if (sent == FullEngineCoopClientResult::Success) retryBudget_ = MaximumBaselineRetries;")
+
 # 10.5 (first slice): the client's cursor is the stock cursor for what a
 # click would do, from a pure policy over the controller's modes; a cursor
 # that cannot be drawn falls back to the plain arrow, never stops the client.

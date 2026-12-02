@@ -5502,3 +5502,38 @@ one.
 
 Negative control (the click on the NPC not talking, the talk cursor still
 shown): the probe fails with "the command neither completed nor was refused".
+
+## The client sends a command again when it was only behind (client)
+
+In real time the server publishes a delta almost every frame. After each
+command or gameplay delta it raises a command floor
+(`FullEngineCoopTacticalServer.cpp`, `invalidateCommandWindow`), and it
+refuses a command with `NotBaselineReady` until the client has acknowledged
+that floor. So a command that crossed a delta still in flight was refused with
+"state catching up; retry", although nothing was wrong. The door and
+weapon-mode probes met it about once a run, and a player would have to click
+again.
+
+The client core now does the retry. When a final receipt says
+`NotBaselineReady`, the client sends the same command again as its next
+command. It does so as soon as its view holds the refusal's revision, which
+is right away, since a receipt never runs ahead of the deltas before it,
+and the acks for those deltas are already sent. It retries at most three
+times per command and keeps the one-command lock meanwhile. The server
+re-checks everything, so a retry can only be refused, never applied to the
+wrong thing. Any other refusal stands. A world change or resync drops a
+pending retry.
+
+Unit test (client): three retries go out as consecutive commands with the
+same actor and payload, the fourth refusal stands and unlocks, and a plain
+refusal is never retried.
+
+Installed evidence: in the weapon-mode probe the B press went out as command 5.
+The next reading showed command 6 applied and nothing outstanding; the probe
+had sent one B, so the client had sent command 5 again itself. The door probe
+no longer met a refusal to click through (before, about one per run). The
+probes now wait for the last receipt of such a chain (nothing outstanding)
+before they judge it. The fire-preview and cursor probes still pass.
+
+Negative control (no retries allowed): the client unit test fails with "a
+refusal that only says the view was behind sends the same command again".

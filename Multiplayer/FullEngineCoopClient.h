@@ -260,10 +260,15 @@ public:
 	{
 		return nextExpectedCommandId_;
 	}
+	// Busy while a command is outstanding, or about to be sent again after a
+	// refusal that only said this view was behind the authority's (see
+	// retryPending_): then the command it will be sent as.
 	std::uint64_t outstandingCommandId() const noexcept
 	{
-		return outstandingCommandId_;
+		return outstandingCommandId_ != 0 ? outstandingCommandId_
+			: (retryPending_ ? nextExpectedCommandId_ : 0);
 	}
+	bool retryPending() const noexcept { return retryPending_; }
 	std::size_t assignedActorCount() const noexcept
 	{
 		return assignedActorCount_;
@@ -302,6 +307,10 @@ private:
 	FullEngineCoopClientResult requestResync(
 		CoopTacticalResyncReason reason, bool retry = false) noexcept;
 	FullEngineCoopClientResult retireCredential() noexcept;
+	FullEngineCoopClientResult sendIntentNow(
+		TacticalEntityId actor,
+		const TacticalIntentPayload& payload) noexcept;
+	FullEngineCoopClientResult sendRetryIfCaughtUp() noexcept;
 	bool sendFrame(const char* messageName,
 		const std::uint8_t* bytes, std::size_t size) noexcept;
 	void closeWire() noexcept;
@@ -363,6 +372,17 @@ private:
 	std::uint64_t nextExpectedCommandId_ = 1;
 	std::uint64_t outstandingCommandId_ = 0;
 	std::uint64_t outstandingNextExpectedCommandId_ = 0;
+	// A command refused only because this client's view was behind the
+	// authority's (NotBaselineReady: in real time a delta is often still in
+	// flight) is sent again, unchanged, once this view has reached the
+	// refusal's revision: what the command line asks a player to do, at most
+	// MaximumBaselineRetries times per command. The authority re-checks it.
+	static constexpr std::uint8_t MaximumBaselineRetries = 3;
+	bool retryPending_ = false;
+	std::uint8_t retryBudget_ = 0;
+	CoopTacticalStateIdentity retryState_{};
+	TacticalEntityId lastIntentActor_{};
+	TacticalIntentPayload lastIntentPayload_{};
 	std::uint64_t lastDeltaId_ = 0;
 	std::uint64_t acceptedBaselineId_ = 0;
 	TacticalWorldDimensions acceptedDimensions_{};

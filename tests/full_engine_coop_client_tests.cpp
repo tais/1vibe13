@@ -800,6 +800,53 @@ void TestNativeAttackCancellationUnlocksWithoutReplay()
 		"a later player choice gets a fresh command identity");
 }
 
+void TestNotBaselineReadyRetriesTheSameCommand()
+{
+	Harness harness;
+	const FullEngineCoopClientConfiguration configuration = Configuration();
+	const PeerIdentity peer = Identity(0x31);
+	const ReconnectToken token = Token(0x61);
+	ReachBaseline(harness, configuration, 300, peer, token);
+	harness.wire.messages.clear();
+	Activate(harness, 300, 10, 21, 4, 5);
+	harness.wire.messages.clear();
+	const TacticalEntityId actor{1, 1};
+	CHECK(harness.client.sendIntent(actor, ReloadTacticalIntent{}) == FullEngineCoopClientResult::Success,
+		"a command goes out");
+	const CoopTacticalStateIdentity state = harness.client.acceptedState();
+	auto lastIntent = [&](std::uint64_t command) {
+		TacticalIntent decoded;
+		return harness.wire.messages.back().name == CoopTacticalIntentMessageName &&
+			DecodeTacticalIntent(harness.wire.messages.back().bytes, decoded) == TacticalIntentCodecResult::Success &&
+			decoded.commandId == command && decoded.actor == actor &&
+			KindOf(decoded.payload) == TacticalIntentKind::Reload;
+	};
+	for (std::uint64_t command = 10; command < 13; ++command)
+	{
+		const CoopTacticalIntentReceiptBytes refused = ReceiptBytes(state, peer, command, command + 1,
+			CoopTacticalIntentReceiptStatus::Rejected, CoopTacticalIntentReceiptReason::NotBaselineReady);
+		CHECK(harness.client.receiveIntentReceipt(refused.data(), refused.size()) ==
+				FullEngineCoopClientResult::Success &&
+			!harness.client.retryPending() && harness.client.outstandingCommandId() == command + 1 &&
+			lastIntent(command + 1),
+			"a refusal that only says the view was behind sends the same command again, as the next command");
+	}
+	const std::size_t sent = harness.wire.messages.size();
+	const CoopTacticalIntentReceiptBytes last = ReceiptBytes(state, peer, 13, 14,
+		CoopTacticalIntentReceiptStatus::Rejected, CoopTacticalIntentReceiptReason::NotBaselineReady);
+	CHECK(harness.client.receiveIntentReceipt(last.data(), last.size()) == FullEngineCoopClientResult::Success &&
+		harness.client.outstandingCommandId() == 0 && harness.wire.messages.size() == sent,
+		"after three retries the refusal stands and the lock opens");
+	CHECK(harness.client.sendIntent(actor, ReloadTacticalIntent{}) == FullEngineCoopClientResult::Success &&
+		harness.client.outstandingCommandId() == 14, "a new command gets its own retries");
+	const CoopTacticalIntentReceiptBytes plain = ReceiptBytes(state, peer, 14, 15,
+		CoopTacticalIntentReceiptStatus::Rejected, CoopTacticalIntentReceiptReason::GameplayRejected);
+	const std::size_t beforePlain = harness.wire.messages.size();
+	CHECK(harness.client.receiveIntentReceipt(plain.data(), plain.size()) == FullEngineCoopClientResult::Success &&
+		harness.client.outstandingCommandId() == 0 && !harness.client.retryPending() &&
+		harness.wire.messages.size() == beforePlain, "any other refusal is final");
+}
+
 void TestDeltaChainAndOlderReceipt()
 {
 	Harness harness;
@@ -2643,6 +2690,7 @@ void TestPrivateInventoryMalformedPayloadsAndReassignment()
 
 int main()
 {
+	TestNotBaselineReadyRetriesTheSameCommand();
 	TestCampaignReceiptsDuringRetirement();
 	TestCampaignMeanwhileLifecycle();
 	TestCampaignBattleNoticeLifecycle();

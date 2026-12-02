@@ -120,8 +120,12 @@ def stock_b(probes, guard, owned, transitions, deadline, within=30):
         press(probe, guard, deadline, "B")
         receipt = {}
         while time.monotonic() < until and not receipt:
-            current = _states(probes, deadline, guard)[owner].get("receipt") or {}
-            if current.get("command", 0) > previous and current.get("status") in (2, 3, 4, 5):
+            # The final receipt once nothing is outstanding: the client itself
+            # resends a command refused only because its view was behind.
+            state = _states(probes, deadline, guard)[owner]
+            current = state.get("receipt") or {}
+            if (current.get("command", 0) > previous and current.get("status") in (2, 3, 4, 5) and
+                    state.get("outstanding") == 0):
                 receipt = current
             time.sleep(0.1)
         receipts.append(receipt)

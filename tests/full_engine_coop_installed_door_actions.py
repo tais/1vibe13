@@ -107,11 +107,15 @@ def row_point(menu, action):
 
 
 def wait_receipt(probes, guard, deadline, owner, previous, within=20):
-    """The owner's next command receipt after `previous` once it is final."""
+    """The owner's next command receipt after `previous` once it is final and
+    nothing is outstanding (the client resends a command refused only because
+    its view was behind; the last receipt of that chain counts)."""
     until = min(deadline, time.monotonic() + within)
     while time.monotonic() < until:
-        receipt = _states(probes, deadline, guard)[owner].get("receipt") or {}
-        if receipt.get("command", 0) > previous and receipt.get("status") in (2, 3, 4, 5):
+        state = _states(probes, deadline, guard)[owner]
+        receipt = state.get("receipt") or {}
+        if (receipt.get("command", 0) > previous and receipt.get("status") in (2, 3, 4, 5) and
+                state.get("outstanding") == 0):
             return receipt
         time.sleep(0.1)
     raise SmokeFailure(f"no final receipt after command {previous}")
