@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Installed cursors: the stock cursor for what a click would do.
+
+Two clients win the starter battle (seeded) and A9 stays loaded for peaceful
+play. On client A, with the mouse over the map, the tactical view shows the
+walk cursor; Z (run) switches it to the run cursor and back; F (fire
+targeting with the merc's gun) shows the target cursor and Esc ends it; over
+the TEAM panel it is the plain arrow. Queued key input, a set mouse position
+and the cursor the Screen chose, not painted pixels.
+"""
+import argparse
+import json
+from pathlib import Path
+import tempfile
+import time
+
+from full_engine_coop_installed_campaign import qualification_guard
+from full_engine_coop_installed_exit_grid import seed_victory
+from full_engine_coop_installed_movement import _Probe, _states
+from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors
+from full_engine_coop_installed_process_smoke import (
+    READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
+    client_command, free_loopback_port, installed_content_roots, log_text, make_private_directory, make_run_root,
+    process_environment, selected_configuration, server_command, wait_for_marker, wait_for_markers,
+)
+from full_engine_coop_installed_camera import press
+
+ROOT = Path(__file__).resolve().parents[1]
+# FullEngineCoopClientCursor
+NORMAL, WALK, RUN, TARGET, PUNCH, KNIFE, THROW, DOOR, AID = range(9)
+
+
+def parse_arguments(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fixture-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_entry")
+    parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
+    parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
+    parser.add_argument("--timeout-seconds", type=float, default=300)
+    args = parser.parse_args(argv)
+    if not 1 <= args.timeout_seconds <= 900:
+        parser.error("timeout must be 1..900 seconds")
+    return args
+
+
+def cursor_reply(probe, guard, deadline):
+    reply = probe.receive(probe.send("CURSOR"), ("cursor", "error"), deadline, guard)
+    if reply.get("kind") != "cursor":
+        raise SmokeFailure(f"the client did not report its cursor: {reply}")
+    return reply
+
+
+def cursor_of(probe, guard, deadline):
+    return cursor_reply(probe, guard, deadline)["cursor"]
+
+
+def wait_cursor(probe, guard, deadline, wanted, within=10):
+    """Polls until the Screen chose `wanted` (each read keeps the run's deadline)."""
+    until = min(deadline, time.monotonic() + within)
+    seen = None
+    while time.monotonic() < until:
+        seen = cursor_of(probe, guard, deadline)
+        if seen == wanted:
+            return seen
+        time.sleep(0.1)
+    raise SmokeFailure(f"the tactical view showed cursor {seen}, not {wanted}")
+
+
+def mouse_at(probe, guard, deadline, x, y):
+    reply = probe.receive(probe.send("MOUSE_AT", x, y), ("mouse_at", "error"), deadline, guard)
+    if reply.get("kind") != "mouse_at":
+        raise SmokeFailure(f"the mouse could not be placed: {reply}")
+
+
+def main(argv=None):
+    args = parse_arguments(argv)
+    fixture, client_exe = (path.resolve(strict=True) for path in (args.fixture_executable, args.client_executable))
+    if fixture.name != "full_engine_coop_installed_entry":
+        raise SmokeFailure("cursor probe requires the test-only host")
+    installed = args.installed_data_root.resolve(strict=True)
+    ja2_ini, configuration = selected_configuration(installed)
+    roots = installed_content_roots(installed)
+    run = Path(tempfile.mkdtemp(prefix="ja2-coop-cursor-"))
+    print(f"Installed cursor logs: {run}", flush=True)
+    for name in ("server", "client-a", "client-b"):
+        make_run_root(run / name, ja2_ini, configuration, roots)
+        make_private_directory(run / f"{name}-state")
+    evidence = {"qualification_scope": "peaceful_sector_cursor_per_action", "seeded_native_fixture": False,
+                "physical_input_verified": False, "queued_key_input": True, "paint_verified": False,
+                "passed": False, "steps": []}
+    supervisor = ProcessSupervisor()
+    environment = process_environment()
+    environment.pop("JA2_COOP_ENTRY_TEST_MODE", None)
+    timeout = args.timeout_seconds
+    try:
+        port = free_loopback_port()
+        server = supervisor.start("server", server_command(fixture, run / "server-state", port, "new"), run / "server",
+                                  dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory"))
+        wait_for_marker(server, f"[dedicated] co-op campaign created; admission listening on 127.0.0.1:{port}", timeout)
+        clients = [supervisor.start(name, client_command(client_exe, run / f"{name}-state", port), run / name,
+                                    environment, driven=True) for name in ("client-a", "client-b")]
+        wait_for_markers([(clients[0], READY_MARKER), (clients[1], READY_MARKER), (server, TACTICAL_SERVER_MARKER),
+                          (clients[0], TACTICAL_PRESENTATION_READY_MARKER),
+                          (clients[1], TACTICAL_PRESENTATION_READY_MARKER)], timeout)
+        guard = qualification_guard(server, clients)
+        probes = [_Probe(client) for client in clients]
+        seed_victory(run / "server", _states(probes, time.monotonic() + timeout, guard), 1)
+        deadline = time.monotonic() + timeout
+        while not _secured_marker_sectors(server):
+            if time.monotonic() > deadline:
+                raise SmokeFailure("the seeded A9 victory never secured the sector")
+            time.sleep(0.2)
+        time.sleep(3)
+        probe = probes[0]
+        steps = evidence["steps"]
+        layout = cursor_reply(probe, guard, deadline)
+        width, height = layout["screen"]
+        evidence["screen"], evidence["viewport_bottom"] = layout["screen"], layout["viewport_bottom"]
+        mouse_at(probe, guard, deadline, width // 2, layout["viewport_bottom"] // 2)
+        steps.append(("mouse over the map", wait_cursor(probe, guard, deadline, WALK)))
+        press(probe, guard, deadline, "Z")
+        steps.append(("Z: run", wait_cursor(probe, guard, deadline, RUN)))
+        press(probe, guard, deadline, "Z")
+        steps.append(("Z again: walk", wait_cursor(probe, guard, deadline, WALK)))
+        press(probe, guard, deadline, "F")
+        steps.append(("F: aim the gun", wait_cursor(probe, guard, deadline, TARGET)))
+        press(probe, guard, deadline, "ESC")
+        steps.append(("Esc: done aiming", wait_cursor(probe, guard, deadline, WALK)))
+        mouse_at(probe, guard, deadline, 100, (layout["viewport_bottom"] + height) // 2)
+        steps.append(("mouse over the TEAM panel", wait_cursor(probe, guard, deadline, NORMAL)))
+        # Aiming a gun with no enemy in view used to fail the control feedback
+        # and drop the tactical view every frame.
+        failures = [line for line in log_text(clients[0]).splitlines()
+                    if "passive native tactical interface failed" in line]
+        evidence["interface_failures"] = failures[:5]
+        if failures:
+            raise SmokeFailure(f"the tactical view failed while aiming: {failures[0]}")
+        for client in clients:
+            supervisor.stop(client, expected_exit=0, timeout_seconds=30)
+        evidence["passed"] = True
+        print("PASS: client A's tactical cursor followed the action: walk over the map, run with Z, target "
+              "while aiming (F), walk again after Esc, the plain arrow over the TEAM panel.", flush=True)
+        return 0
+    except Exception as error:
+        evidence["failure"] = str(error)
+        print(f"Installed cursor failed: {error}", flush=True)
+        return 1
+    finally:
+        supervisor.cleanup()
+        with (run / "cursor-evidence.json").open("w", encoding="utf-8") as output:
+            json.dump(evidence, output, indent=2, default=str)
+            output.write("\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

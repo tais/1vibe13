@@ -6071,6 +6071,30 @@ require_ordered_fragments(coop_dialogue_stall_runtime_source
   "const bool stuck = SummarizeDialogueQueue(&dialogue) != FALSE && DialogueActive() == FALSE;"
   "if (impl_->dialogueStall.observe(stuck, Clock::now(), DialogueStallLimit))"
   "[dedicated] native dialogue queued with nobody talking for 60 s (blocks checkpoints): ")
+# 10.5 (first slice): the client's cursor is the stock cursor for what a
+# click would do, from a pure policy over the controller's modes; a cursor
+# that cannot be drawn falls back to the plain arrow, never stops the client.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_cursor_policy_source)
+require_ordered_fragments(coop_cursor_policy_source
+  "The client cursor policy must keep the stock precedence"
+  "if (!input.ready || input.inventoryOpen || !input.overViewport) return Cursor::Normal;"
+  "if (input.targetingAttack)"
+  "return input.meleeTargeting ? (input.emptyHand ? Cursor::Punch : Cursor::Knife) : Cursor::Target;"
+  "if (input.throwEntry) return Cursor::Throw;"
+  "if (input.selectingDoor) return Cursor::Door;"
+  "if (input.selectingFirstAid) return Cursor::Aid;"
+  "if (input.enteringDestination || !input.hasSelection) return Cursor::Normal;"
+  "return input.running ? Cursor::Run : Cursor::Walk;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_cursor_screen_source)
+require_ordered_fragments(coop_cursor_screen_source
+  "The client must draw the policy's stock cursor and fall back to the plain arrow"
+  "case Cursor::Walk: return CURSOR_WALK1;"
+  "case Cursor::Target: return CURSOR_TARGET;"
+  "bool RefreshFullEngineCoopClientCursor() noexcept"
+  "const FullEngineCoopClientCursor choice = ChooseFullEngineCoopClientCursor(CurrentCursorInput());"
+  "if (SetPresentationCursorFromDatabase(CursorIndexFor(choice)))"
+  "if (SetPresentationCursorFromDatabase(CURSOR_NORMAL))")
+
 # 10.4: stock arrow-key scrolling on the client (moving stays a click): the
 # camera re-centres a few tiles away in the arrow's screen direction, clamped
 # to the map, and stops following the selected merc until Home.

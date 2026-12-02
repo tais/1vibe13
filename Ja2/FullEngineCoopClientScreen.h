@@ -115,6 +115,10 @@ void HandleFullEngineCoopClientInput() noexcept;
 // This touches only cursor presentation, never legacy tactical hover/aim hooks.
 // Failure is reported and must stop the client rather than leave blind input.
 bool RefreshFullEngineCoopClientCursor() noexcept;
+// The cursor the last refresh chose (FullEngineCoopClientCursorPolicy.h),
+// for read-only diagnostics.
+enum class FullEngineCoopClientCursor : std::uint8_t;
+FullEngineCoopClientCursor GetFullEngineCoopClientCursorChoice() noexcept;
 
 // Read-only campaign status overlay in the existing native tactical renderer.
 void RenderFullEngineCoopClientCampaignStatus() noexcept;

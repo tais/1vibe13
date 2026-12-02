@@ -398,6 +398,32 @@ void TestAttackDerivesExactAuthorityTarget()
 		"maximum authoritative firearm aim time remains representable");
 }
 
+void TestAttackWithoutAnActorAimsAtATileOrWaits()
+{
+	const auto snapshot = Snapshot();
+	Input input = BaseInput();
+	input.mode = Mode::Attack;
+	input.attackAimTime = 1;
+	Plan plan;
+	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
+		!plan.feedback.attackTarget.valid() && plan.feedback.attackTargetGrid == -1 &&
+		TextEquals(plan, "Fire: Tab picks a seen enemy, click picks a tile | Esc cancel"),
+		"a gun aimed with nothing picked yet explains how to pick (it used to fail the whole view)");
+	input.attackTileGrid = 44;
+	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
+		plan.feedback.attackTargetGrid == 44 &&
+		TextEquals(plan, "Fire at grid 44 | aim 1 | Enter fire, Esc cancel"),
+		"a gun aimed at a tile names the tile");
+	const Plan original = plan;
+	input.attackTileGrid = 1 << 20;
+	CHECK(!BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) && plan == original,
+		"a tile outside the map fails transactionally");
+	input.attackTileGrid = 44;
+	input.attackTarget = {7, 700};
+	CHECK(!BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) && plan == original,
+		"an actor and a tile at once is malformed");
+}
+
 void TestAttackRejectsStaleOrIneligibleTargetsTransactionally()
 {
 	const auto snapshot = Snapshot();
@@ -411,13 +437,13 @@ void TestAttackRejectsStaleOrIneligibleTargetsTransactionally()
 	const Plan original = retained;
 
 	const TacticalEntityId rejected[]{{7, 701}, {8, 800}, {9, 900},
-		{1, 101}, TacticalEntityId{}};
+		{1, 101}};
 	for (const TacticalEntityId target : rejected)
 	{
 		input.attackTarget = target;
 		CHECK(!BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(
 				snapshot, input, retained) && retained == original,
-			"stale, friendly, dead, self, and invalid targets preserve output");
+			"stale, friendly, dead and self targets preserve output");
 	}
 	input.attackTarget = {7, 700};
 	input.attackAimTime =
@@ -536,6 +562,7 @@ int main()
 	TestMedicalPatientNamesClearAndStayBounded();
 	TestDestinationDigitsAndReverse();
 	TestAttackDerivesExactAuthorityTarget();
+	TestAttackWithoutAnActorAimsAtATileOrWaits();
 	TestAttackRejectsStaleOrIneligibleTargetsTransactionally();
 	TestDoorUsesExactCurrentTokenAndState();
 	TestMalformedInputsPreserveOutput();

@@ -1387,8 +1387,10 @@ bool FullEngineCoopClientPresentationPassiveUi::updateControlFeedback(
 
 	std::size_t targetIndex = model_.markers.size();
 	std::size_t doorIndex = model_.doors.size();
+	// A gun aimed at a tile, or with nothing picked yet, marks no actor.
 	if (candidate.feedback.mode ==
-		FullEngineCoopClientPresentationControlMode::Attack)
+			FullEngineCoopClientPresentationControlMode::Attack &&
+		candidate.feedback.attackTarget.valid())
 	{
 		for (std::size_t index = 0; index < model_.markers.size(); ++index)
 		{

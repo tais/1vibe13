@@ -1,6 +1,7 @@
 #include "FullEngineCoopClientScreen.h"
 
 #include "FullEngineCoopClientController.h"
+#include "FullEngineCoopClientCursorPolicy.h"
 #include "FullEngineCoopClientMedicalInput.h"
 #include "FullEngineCoopClientCampaignActionInput.h"
 #include "FullEngineCoopClientSurrenderInput.h"
@@ -26,6 +27,7 @@
 #include "Render Dirty.h"
 #include "english.h"
 #include "input.h"
+#include "renderworld.h"
 #include "sgp.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
@@ -1579,11 +1581,78 @@ void RenderPresentation(
 }
 }
 
+namespace
+{
+FullEngineCoopClientCursor LastCursorChoice = FullEngineCoopClientCursor::Normal;
+
+UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
+{
+	using Cursor = FullEngineCoopClientCursor;
+	switch (cursor)
+	{
+		case Cursor::Walk: return CURSOR_WALK1;
+		case Cursor::Run: return CURSOR_RUN1;
+		case Cursor::Target: return CURSOR_TARGET;
+		case Cursor::Punch: return CURSOR_PUNCHRED;
+		case Cursor::Knife: return CURSOR_KNIFE_REG;
+		case Cursor::Throw: return CURSOR_GOOD_THROW;
+		case Cursor::Door: return CURSOR_HANDGRAB;
+		case Cursor::Aid: return CURSOR_CROSS_REG;
+		case Cursor::Normal: break;
+	}
+	return CURSOR_NORMAL;
+}
+
+FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
+{
+	FullEngineCoopClientCursorInput input;
+	// The tactical presentation is ready only while the tactical view is
+	// shown (the world unloads for the map).
+	input.ready = GetFullEngineCoopClientPresentationReadiness().ready();
+	input.overViewport = gusMouseXPos >= gsVIEWPORT_START_X && gusMouseXPos < gsVIEWPORT_END_X &&
+		gusMouseYPos >= gsVIEWPORT_WINDOW_START_Y && gusMouseYPos < gsVIEWPORT_WINDOW_END_Y;
+	input.inventoryOpen = Controller.inventoryOpen();
+	input.targetingAttack = Controller.targetingAttack();
+	input.meleeTargeting = Controller.meleeTargeting();
+	input.throwEntry = Controller.throwEntry();
+	input.selectingDoor = Controller.selectingDoor();
+	input.selectingFirstAid = Controller.selectingFirstAid();
+	input.enteringDestination = Controller.enteringDestination();
+	input.hasSelection = Controller.selectedActor().valid();
+	input.running = Controller.running();
+	FullEngineCoopClientPresentationView presentation;
+	if (input.meleeTargeting && GetFullEngineCoopClientRuntime().presentationView(presentation) &&
+		presentation.snapshot != nullptr)
+	{
+		const TacticalActorSnapshot* const actor = presentation.snapshot->find(Controller.selectedActor());
+		input.emptyHand = actor != nullptr && actor->loadout.primaryHand.item == 0;
+	}
+	return input;
+}
+}
+
+FullEngineCoopClientCursor GetFullEngineCoopClientCursorChoice() noexcept
+{
+	return LastCursorChoice;
+}
+
 bool RefreshFullEngineCoopClientCursor() noexcept
 {
 	try
 	{
-		if (SetPresentationCursorFromDatabase(CURSOR_NORMAL)) return true;
+		// The stock cursor for what a click would do; the plain arrow if that
+		// cursor cannot be drawn here.
+		const FullEngineCoopClientCursor choice = ChooseFullEngineCoopClientCursor(CurrentCursorInput());
+		if (SetPresentationCursorFromDatabase(CursorIndexFor(choice)))
+		{
+			LastCursorChoice = choice;
+			return true;
+		}
+		if (SetPresentationCursorFromDatabase(CURSOR_NORMAL))
+		{
+			LastCursorChoice = FullEngineCoopClientCursor::Normal;
+			return true;
+		}
 	}
 	catch (...) {}
 	std::fputs("[co-op client] game cursor could not be rendered; stopping client to prevent blind input\n",
@@ -2197,6 +2266,7 @@ bool CaptureFullEngineCoopClientPresentationControlFeedback(
 		candidate.mode = FullEngineCoopClientPresentationControlMode::Attack;
 		candidate.attackTarget = Controller.attackTarget();
 		candidate.attackAimTime = Controller.attackAimTime();
+		candidate.attackTileGrid = Controller.attackTileSelected() ? Controller.attackTileGrid() : -1;
 	}
 	else if (Controller.selectingDoor())
 	{

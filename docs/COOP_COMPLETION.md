@@ -5013,3 +5013,40 @@ A9 victory, client A's right arrow moves its render centre from (785,405) to
 sent; Home brings the view back to (785,405). Negative control: with the
 scroll disabled, the centre never moves and the probe fails. Not yet: the
 roof view toggle (stock's change-level), which also needs roof-level clicks.
+
+## Phase 10.5 (first slice): the stock cursor for each action (client)
+
+- The client's cursor was always the plain arrow. It is now the stock cursor
+  for what a click would do: walk or run over the map (following Z), the
+  target cursor while aiming a gun (F), the knife or punch cursor for a blade
+  or an empty hand, the throw cursor (H), the grab hand while picking a door
+  (D), the first-aid cross while picking a patient (B). It is the plain arrow
+  over the panels, with the inventory open, while typing a grid (M) or with
+  nobody selected.
+- The choice is a pure policy (`Ja2/FullEngineCoopClientCursorPolicy.h`,
+  `full_engine_coop_client_cursor_policy_tests`) over the controller's
+  modes. The Screen maps it to stock cursor IDs. A cursor that cannot be drawn
+  falls back to the plain arrow; only a failing plain arrow still stops the
+  client, as before.
+- Driver verbs (test-only): `CURSOR` (the chosen cursor, screen size, map
+  view bottom) and `MOUSE_AT x y` (sets the mouse position); `TACTICAL_KEY`
+  also takes F, Z and ESC.
+- Fixed along the way (a bug from 4.2, fire at a tile): pressing F with a
+  gun when no enemy is in view, or picking a tile, made the client drop its
+  tactical view on every frame and flip to the fallback screen. The control
+  feedback required an actor target twice: in its text plan and in the
+  target-marker refresh. Aiming with nothing picked now reads "Fire: Tab
+  picks a seen enemy, click picks a tile | Esc cancel", aiming at a tile
+  reads "Fire at grid N | aim A | Enter fire, Esc cancel", and neither marks
+  an actor (unit tests in the control-feedback and passive-UI suites). The
+  fire-at-tile probe had used the driver's FIRE_TILE verb, so it never drew
+  this state.
+
+Installed evidence (`full_engine_coop_installed_cursor.py`): after the seeded
+A9 victory, with the mouse over client A's map the cursor is walk; Z gives
+run, and Z again walk; F (aiming the gun) gives target; Esc returns to walk;
+over the TEAM panel (below y=648 on a 1366×768 screen) it is the plain
+arrow. The probe also fails if the client logs any tactical-interface
+failure; before the aiming fix it failed there, after F. Negative control:
+with the policy bypassed, the cursor stays the plain arrow and the probe
+fails. Not yet: name and health when hovering an actor (10.5b).

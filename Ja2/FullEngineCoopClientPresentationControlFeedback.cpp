@@ -45,7 +45,8 @@ bool ValidDestination(const Input& input) noexcept
 bool EmptyAttack(const Input& input) noexcept
 {
 	return !input.attackTarget.valid() && input.attackTarget ==
-		TacticalEntityId{} && input.attackAimTime == 0;
+		TacticalEntityId{} && input.attackAimTime == 0 &&
+		input.attackTileGrid == -1;
 }
 
 bool EmptyDoor(const Input& input) noexcept
@@ -163,10 +164,23 @@ bool Classify(const TacticalWorldSnapshot& snapshot, const Input& input,
 		{
 			if (!SelectedCanControl(snapshot, selected) ||
 				!EmptyDestination(input) || !EmptyDoor(input) ||
-				!input.attackTarget.valid() ||
-				input.attackTarget == input.selectedActor ||
 				input.attackAimTime >
 					CoopSession::MaximumTacticalFirearmAimTime)
+				return false;
+			if (!input.attackTarget.valid())
+			{
+				// A gun aimed at a tile (fire at a tile), or nothing picked
+				// yet: stock lets a gun aim at the ground as well.
+				if (input.attackTarget != TacticalEntityId{} ||
+					(input.attackTileGrid != -1 &&
+					 !snapshot.dimensions().contains(input.attackTileGrid)))
+					return false;
+				candidate.attackTargetGrid = input.attackTileGrid;
+				candidate.attackAimTime = input.attackAimTime;
+				break;
+			}
+			if (input.attackTarget == input.selectedActor ||
+				input.attackTileGrid != -1)
 				return false;
 			const TacticalActorSnapshot* const target =
 				snapshot.find(input.attackTarget);
@@ -359,6 +373,22 @@ bool BuildText(TextPlan& plan, bool useMedicalPatientName = true) noexcept
 			if (!writer.append(" | Enter move, Esc cancel")) return false;
 			break;
 		case Mode::Attack:
+			if (!plan.feedback.attackTarget.valid())
+			{
+				if (plan.feedback.attackTargetGrid < 0)
+				{
+					if (!writer.append("Fire: Tab picks a seen enemy, click picks a tile | Esc cancel"))
+						return false;
+					break;
+				}
+				if (!writer.append("Fire at grid ") ||
+					!writer.appendSigned(plan.feedback.attackTargetGrid) ||
+					!writer.append(" | aim ") ||
+					!writer.appendUnsigned(plan.feedback.attackAimTime) ||
+					!writer.append(" | Enter fire, Esc cancel"))
+					return false;
+				break;
+			}
 			if (!writer.append("Fire target ") ||
 				!writer.appendUnsigned(plan.feedback.attackTarget.slot) ||
 				!writer.append(':') ||

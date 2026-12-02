@@ -1,4 +1,5 @@
 #include <Ja2/FullEngineCoopClientController.h>
+#include <Ja2/FullEngineCoopClientCursorPolicy.h>
 #include <Ja2/FullEngineCoopClientOptions.h>
 #include <Ja2/FullEngineCoopClientPresentationInput.h>
 #include <Ja2/FullEngineCoopClientPresentationInteraction.h>
@@ -36,6 +37,7 @@
 extern UINT16 gfAltState; // sgp/input.cpp: the modifier state queued events are stamped with
 extern INT16 gsRenderCenterX; // TileEngine/renderworld.cpp: the tactical view's render centre
 extern INT16 gsRenderCenterY;
+extern INT16 gsVIEWPORT_WINDOW_END_Y; // TileEngine/renderworld.cpp: the map view's bottom edge
 
 namespace
 {
@@ -1577,15 +1579,50 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 	else if (name == "LEFT") key = LEFTARROW;
 	else if (name == "RIGHT") key = RIGHTARROW;
 	else if (name == "HOME") key = HOME;
+	else if (name == "F") key = 'f';
+	else if (name == "Z") key = 'z';
+	else if (name == "ESC") key = ESC;
 	if (key == 0 || GetCurrentScreen() != GAME_SCREEN)
 	{
-		ReplyError(request, "TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT or HOME on the tactical screen");
+		char message[160];
+		std::snprintf(message, sizeof(message),
+			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, HOME, F, Z or ESC on the tactical screen (key %u, screen %u)",
+			static_cast<unsigned>(key), static_cast<unsigned>(GetCurrentScreen()));
+		ReplyError(request, message);
 		return;
 	}
 	std::uint64_t accepted = 0;
 	const bool queued = QueueInventoryUiPair(false, key, accepted);
 	std::printf("%s{\"request\":%llu,\"kind\":\"tactical_key\",\"queued\":%s}",
 		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false");
+	FlushReply();
+}
+
+// CURSOR: the cursor the tactical view chose last (FullEngineCoopClientCursor).
+void ReplyCursor(std::uint64_t request) noexcept
+{
+	std::printf("%s{\"request\":%llu,\"kind\":\"cursor\",\"cursor\":%u,\"mouse\":[%d,%d],"
+		"\"screen\":[%d,%d],\"viewport_bottom\":%d}",
+		ReplyPrefix, static_cast<unsigned long long>(request),
+		static_cast<unsigned>(GetFullEngineCoopClientCursorChoice()),
+		static_cast<int>(gusMouseXPos), static_cast<int>(gusMouseYPos),
+		static_cast<int>(SCREEN_WIDTH), static_cast<int>(SCREEN_HEIGHT), static_cast<int>(gsVIEWPORT_WINDOW_END_Y));
+	FlushReply();
+}
+
+// MOUSE_AT x y: the mouse moves there (what an SDL motion event sets).
+void ReplyMouseAt(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
+{
+	if (x >= static_cast<std::uint64_t>(SCREEN_WIDTH) || y >= static_cast<std::uint64_t>(SCREEN_HEIGHT))
+	{
+		ReplyError(request, "MOUSE_AT is outside the screen");
+		return;
+	}
+	gusMouseXPos = static_cast<INT16>(x);
+	gusMouseYPos = static_cast<INT16>(y);
+	std::printf("%s{\"request\":%llu,\"kind\":\"mouse_at\",\"mouse\":[%d,%d]}",
+		ReplyPrefix, static_cast<unsigned long long>(request),
+		static_cast<int>(gusMouseXPos), static_cast<int>(gusMouseYPos));
 	FlushReply();
 }
 
@@ -3038,6 +3075,22 @@ private:
 				return;
 			}
 			ReplyDropInput(request, values, dropInputSequence_);
+			return;
+		}
+		if (operation == "CURSOR")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "CURSOR takes only a request id");
+			else ReplyCursor(request);
+			return;
+		}
+		if (operation == "MOUSE_AT")
+		{
+			std::array<std::uint64_t, 2> values{};
+			std::string_view token;
+			bool valid = true;
+			for (auto& value : values) valid = valid && cursor.next(token) && ParseInteger(token, value);
+			if (!valid || !cursor.exhausted()) ReplyError(request, "MOUSE_AT takes x and y");
+			else ReplyMouseAt(request, values[0], values[1]);
 			return;
 		}
 		if (operation == "CAMERA")

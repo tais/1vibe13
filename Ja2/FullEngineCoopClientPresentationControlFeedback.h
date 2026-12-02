@@ -42,6 +42,8 @@ struct FullEngineCoopClientPresentationControlFeedbackInput
 
 	TacticalEntityId attackTarget;
 	std::uint8_t attackAimTime = 0;
+	// A gun aimed at a tile (fire at a tile) instead of an actor; -1 if none.
+	std::int32_t attackTileGrid = -1;
 
 	std::int32_t doorBaseGrid = -1;
 	std::uint16_t doorStructureId = 0;

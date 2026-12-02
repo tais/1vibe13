@@ -322,6 +322,13 @@ add_test(NAME coop_actor_assignment_policy
 
 # A stall watch names native work (a queued dialogue item) that should clear
 # on its own but holds past a limit, once per stall.
+add_executable(full_engine_coop_client_cursor_policy_tests full_engine_coop_client_cursor_policy_tests.cpp)
+target_include_directories(full_engine_coop_client_cursor_policy_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(full_engine_coop_client_cursor_policy_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_cursor_policy
+  COMMAND full_engine_coop_client_cursor_policy_tests)
+
 add_executable(coop_stall_watch_tests coop_stall_watch_tests.cpp)
 target_include_directories(coop_stall_watch_tests PRIVATE
   ${CMAKE_SOURCE_DIR})
@@ -2295,6 +2302,11 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
       -s ${CMAKE_CURRENT_SOURCE_DIR}
       -p test_full_engine_coop_installed_camera.py)
+  add_test(
+    NAME full_engine_coop_installed_cursor_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_cursor.py)
   add_test(
     NAME full_engine_coop_installed_peaceful_clock_probe
     COMMAND ${Python3_EXECUTABLE} -m unittest discover

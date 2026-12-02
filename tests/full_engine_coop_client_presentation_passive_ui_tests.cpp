@@ -775,6 +775,26 @@ void TestControlFeedbackAndExactTargetMarkerRefresh()
 			FullEngineCoopClientPassiveUiColor::TargetRoof,
 		"attack mode publishes exact native text and one distinct target marker");
 
+	// A gun aimed with no actor (nothing picked yet, or a tile) keeps the view:
+	// it used to fail the refresh, which dropped the whole tactical view.
+	auto untargeted = attack;
+	untargeted.attackTarget = {};
+	untargeted.attackAimTime = 1;
+	CHECK(ui.updateControlFeedback(snapshot, untargeted) &&
+		std::strcmp(ui.model().controlFeedback.ascii.data(),
+			"Fire: Tab picks a seen enemy, click picks a tile | Esc cancel") == 0 &&
+		std::none_of(ui.model().markers.begin(), ui.model().markers.end(),
+			[](const auto& marker) { return marker.targeted; }),
+		"aiming with nothing picked keeps the view and marks no actor");
+	untargeted.attackTileGrid = 44;
+	CHECK(ui.updateControlFeedback(snapshot, untargeted) &&
+		std::strcmp(ui.model().controlFeedback.ascii.data(),
+			"Fire at grid 44 | aim 1 | Enter fire, Esc cancel") == 0 &&
+		std::none_of(ui.model().markers.begin(), ui.model().markers.end(),
+			[](const auto& marker) { return marker.targeted; }),
+		"aiming at a tile keeps the view and marks no actor");
+	CHECK(ui.updateControlFeedback(snapshot, attack), "an actor target can be picked again");
+
 	const auto retainedPlan = ui.model().controlFeedback;
 	const auto retainedMarkers = ui.model().markers;
 	auto stale = attack;

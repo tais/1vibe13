@@ -1,0 +1,71 @@
+#include "Ja2/FullEngineCoopClientCursorPolicy.h"
+
+#include <cstdio>
+
+namespace
+{
+int failures = 0;
+
+void Check(bool condition, const char* label)
+{
+	if (!condition)
+	{
+		std::fprintf(stderr, "FAIL: %s\n", label);
+		++failures;
+	}
+}
+
+FullEngineCoopClientCursorInput OverTheMap()
+{
+	FullEngineCoopClientCursorInput input;
+	input.ready = true;
+	input.overViewport = true;
+	input.hasSelection = true;
+	return input;
+}
+}
+
+int main()
+{
+	using Cursor = FullEngineCoopClientCursor;
+	auto input = OverTheMap();
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Walk, "a selected merc over the map shows the walk cursor");
+	input.running = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Run, "with running on it is the run cursor");
+	input = OverTheMap();
+	input.targetingAttack = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Target, "aiming a gun shows the target cursor");
+	input.meleeTargeting = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Knife, "a blade attack shows the knife cursor");
+	input.emptyHand = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Punch, "an empty hand shows the punch cursor");
+	input = OverTheMap();
+	input.enteringDestination = true;
+	input.throwEntry = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Throw, "throwing shows the throw cursor");
+	input = OverTheMap();
+	input.selectingDoor = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Door, "picking a door shows the grab hand");
+	input = OverTheMap();
+	input.selectingFirstAid = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Aid, "picking a patient shows the first-aid cross");
+	input = OverTheMap();
+	input.enteringDestination = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "typing a grid shows the plain arrow");
+	input = OverTheMap();
+	input.hasSelection = false;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "nothing selected shows the plain arrow");
+	input = OverTheMap();
+	input.targetingAttack = true;
+	input.overViewport = false;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "over the panels it is always the plain arrow");
+	input = OverTheMap();
+	input.inventoryOpen = true;
+	input.targetingAttack = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "an open inventory shows the plain arrow");
+	input = OverTheMap();
+	input.ready = false;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "without the tactical view it is the plain arrow");
+	if (failures == 0) std::puts("co-op client cursor policy: all checks passed");
+	return failures == 0 ? 0 : 1;
+}
