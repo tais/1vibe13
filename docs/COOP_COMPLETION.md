@@ -5137,3 +5137,36 @@ yellow (colour 144) and their tactical views showed it.
 Negative control (the observer left unbound): the drink is applied and both
 breath values rise, but both clients' message histories stay empty and the
 probe fails waiting for the line.
+
+## Phase 10.5b: the name and life of the actor under the mouse
+
+- Stock labels the soldier under the cursor (`DrawSelectedUIAboveGuy`): its
+  name centred above it and, with health bars on heads, how much life it has
+  left. The co-op client showed nothing, so a player could not tell which
+  merc was which or how hurt an enemy was without the TEAM panel.
+- Now the tactical view does the same for every actor it draws: the team's
+  mercs, militia, civilians and the enemies the team sees (the replicated
+  snapshot holds only those). The name is drawn centred above the body,
+  hostiles in red, with a 30-pixel life bar under it; a bar that would leave
+  the view is left out rather than clipped.
+- Stock picks the soldier whose sprite is under the cursor. The client keeps
+  no sprite boxes, so a pure policy (`Ja2/FullEngineCoopClientHoverPolicy.h`)
+  places a stance-sized body box over each drawn actor's feet exactly where
+  the stock renderer places the soldier (its world position, raised by the
+  terrain height and by its own height adjustment, which holds the roof) and
+  takes the frontmost body. It reads only the replicated snapshot and is
+  recomputed every frame, since the mouse and the camera move without any
+  tactical revision.
+
+Unit tests (presentation interaction): the body under the mouse is labelled
+with name and life; where two bodies overlap the frontmost wins; nothing
+outside the view, over open ground or for an undrawn actor; terrain height
+and a roof's height adjustment raise the body; prone bodies are low and wide.
+
+Installed evidence (`full_engine_coop_installed_hover.py`): on each client the
+mouse is put where that client says one merc's body is drawn, clear of the
+others. Both tactical views labelled it "Kaboom" with life 71 of 71, matching
+the replicated state, and labelled nothing over the TEAM panel.
+
+Negative control (the label never handed to the overlay): the probe fails at
+once, the view labelling nothing where Kaboom stands.

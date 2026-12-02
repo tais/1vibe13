@@ -386,6 +386,36 @@ public:
 		return true;
 	}
 
+	bool captureHover(FullEngineCoopClientHoverLabel& output) const noexcept
+	{
+		if (!interfaceReady_ || !passiveUi_.ready()) return false;
+		output = passiveUi_.model().hover;
+		return true;
+	}
+
+	bool projectActor(TacticalEntityId actor, FullEngineCoopClientActorScreenBox& body,
+		std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits>& name) const noexcept
+	{
+		FullEngineCoopClientPresentationView view;
+		if (!interfaceReady_ || !GetFullEngineCoopClientRuntime().presentationView(view) ||
+			view.snapshot == nullptr || view.resynchronizing || view.mapPlan == nullptr)
+			return false;
+		for (const TacticalActorSnapshot& candidate : view.snapshot->actors())
+		{
+			if (candidate.id != actor) continue;
+			std::uint16_t height = 0;
+			if (!IsFullEngineCoopClientDrawnActor(candidate, view.snapshot->dimensions()) ||
+				!LootMapHeight(candidate.grid, height,
+					const_cast<FullEngineCoopClientPresentationMapPlan*>(view.mapPlan)) ||
+				!ProjectFullEngineCoopClientActorBody(CapturePresentationViewportTransform(),
+					candidate, height, body))
+				return false;
+			name = candidate.presentation.displayNameUtf16;
+			return true;
+		}
+		return false;
+	}
+
 	bool captureMessages(FullEngineCoopClientMessageView& output) const noexcept
 	{
 		if (!interfaceReady_ || !passiveUi_.ready()) return false;
@@ -452,6 +482,19 @@ public:
 		passiveUi_.updateMessages(history
 			? SelectFullEngineCoopClientMessageView(*history, FullEngineCoopClientMessageClock())
 			: FullEngineCoopClientMessageView{});
+		// The drawn actor under the mouse (10.5b), every frame: the mouse and
+		// the camera move without any tactical revision.
+		FullEngineCoopClientHoverLabel hover;
+		SGPPoint mouse{};
+		GetMousePos(&mouse);
+		const FullEngineCoopClientPresentationMapPlan* const plan = view.mapPlan;
+		if (plan == nullptr || !ChooseFullEngineCoopClientHoverLabel(*view.snapshot,
+				CapturePresentationViewportTransform(), mouse.iX, mouse.iY,
+				[plan](std::int32_t grid, std::uint16_t& height) noexcept {
+					return LootMapHeight(grid, height, const_cast<FullEngineCoopClientPresentationMapPlan*>(plan));
+				}, hover))
+			hover = {};
+		passiveUi_.updateHover(hover);
 		const auto result = passiveUi_.render(CapturePassiveUiProjection());
 		if (result != FullEngineCoopClientPassiveUiRenderResult::Success)
 		{
@@ -908,6 +951,18 @@ bool CaptureFullEngineCoopClientPresentationTurnBanner(
 bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessageView& output) noexcept
 {
 	return Composition().adapter.captureMessages(output);
+}
+
+bool CaptureFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept
+{
+	return Composition().adapter.captureHover(output);
+}
+
+bool ProjectFullEngineCoopClientPresentationActor(TacticalEntityId actor,
+	FullEngineCoopClientActorScreenBox& body,
+	std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits>& name) noexcept
+{
+	return Composition().adapter.projectActor(actor, body, name);
 }
 
 bool ResolveFullEngineCoopClientPresentationInventoryClick(

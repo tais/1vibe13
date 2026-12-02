@@ -1,4 +1,5 @@
 #include <Ja2/FullEngineCoopClientPresentationInteraction.h>
+#include <Ja2/FullEngineCoopClientHoverPolicy.h>
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
@@ -711,8 +712,59 @@ void TestLootClicksMoveOrOpenPickupWithoutChangingPriority()
 }
 }
 
+void TestHoverLabelPicksTheFrontmostDrawnActor()
+{
+	// Tile (10,10) projects to the screen origin; (11,11) lies 20 pixels lower.
+	FullEngineCoopClientPresentationViewportTransform transform;
+	transform.viewportRight = 800;
+	transform.viewportBottom = 480;
+	transform.screenOriginX = 400;
+	transform.screenOriginY = 240;
+	transform.renderCenterWorldX = 100;
+	transform.renderCenterWorldY = 100;
+	auto merc = Actor(Id(1, 2), 0, 10 * 20 + 10);
+	const char16_t name[] = u"Kaboom";
+	for (std::size_t i = 0; name[i]; ++i) merc.presentation.displayNameUtf16[i] = name[i];
+	merc.life = 37;
+	auto enemy = Actor(Id(40, 9), 1, 11 * 20 + 11, TacticalStance::Standing, true);
+	auto ghost = Actor(Id(41, 9), 1, 10 * 20 + 10, TacticalStance::Standing, true);
+	ghost.presentation.flags = 0;
+	ghost.presentation.animationDirection = 0;
+	ghost.presentation.worldXQ8 = ghost.presentation.worldYQ8 = 0;
+	ghost.presentation.animationSurface = TacticalAnimationSurfaceAbsent;
+	const auto world = Snapshot({merc, enemy, ghost});
+	std::uint16_t terrain = 0;
+	const auto heights = [&terrain](std::int32_t, std::uint16_t& height) noexcept { height = terrain; return true; };
+	FullEngineCoopClientHoverLabel label;
+	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 400, 200, heights, label) &&
+		label.actor == Id(1, 2) && !label.hostile && label.life == 37 && label.maximumLife == 80 &&
+		label.nameLength == 6 && label.name[0] == u'K' && label.body.footX == 400 && label.body.footY == 240 &&
+		label.body.top == 192 && label.body.left == 388 && label.body.right == 412,
+		"the merc whose body is under the mouse is labelled with its name and life");
+	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 400, 230, heights, label) &&
+		label.actor == Id(40, 9) && label.hostile,
+		"where two bodies overlap the frontmost (lowest) one wins");
+	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 400, 500, heights, label) &&
+		!label.actor.valid(), "outside the view nothing is labelled");
+	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 470, 200, heights, label) &&
+		!label.actor.valid(), "open ground has no label, and an undrawn actor never gets one");
+	terrain = 6;
+	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 400, 190, heights, label) &&
+		label.actor == Id(1, 2) && label.body.footY == 234, "terrain height raises the body as the renderer does");
+	auto roof = merc;
+	roof.presentation.heightAdjustment = 58;
+	roof.stance = TacticalStance::Prone;
+	FullEngineCoopClientActorScreenBox body;
+	CHECK(ProjectFullEngineCoopClientActorBody(transform, roof, 0, body) && body.footY == 182 &&
+		body.right - body.left == 40 && body.bottom - body.top == 22,
+		"a merc on a roof is raised by its height adjustment; prone is low and wide");
+	FullEngineCoopClientPresentationViewportTransform invalid;
+	CHECK(!ProjectFullEngineCoopClientActorBody(invalid, merc, 0, body), "no projection without a view");
+}
+
 int main()
 {
+	TestHoverLabelPicksTheFrontmostDrawnActor();
 	TestRadarClicksNeverMutateControllerOrProduceIntent();
 	TestRosterActorClicksUseExactIdentityAndNeverSubmit();
 	TestNormalGridClicksSelectBeforeMoving();

@@ -7,6 +7,7 @@
 
 #include <Multiplayer/CoopTacticalProtocol.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -185,6 +186,15 @@ bool CaptureFullEngineCoopClientPresentationTurnBanner(
 // for read-only diagnostics.
 struct FullEngineCoopClientMessageView;
 bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessageView& output) noexcept;
+// The label the tactical view drew over the actor under the mouse (10.5b),
+// and the current screen body box and display name of one drawn actor, for
+// read-only diagnostics.
+struct FullEngineCoopClientHoverLabel;
+struct FullEngineCoopClientActorScreenBox;
+bool CaptureFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept;
+bool ProjectFullEngineCoopClientPresentationActor(TacticalEntityId actor,
+	FullEngineCoopClientActorScreenBox& body,
+	std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits>& name) noexcept;
 
 struct FullEngineCoopClientPresentationLootModel;
 // Runs before the incremental world renderer. Requests a full repaint only

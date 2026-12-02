@@ -6165,8 +6165,42 @@ require_ordered_fragments(coop_message_log_passive_ui_source
   "const SGPPaletteEntry& entry = font->pPaletteEntry[color];"
   "bool PrepareMessageLog(const FullEngineCoopClientPassiveUiModel& model,"
   "if (!ResolveRosterGlyph(font, static_cast<CHAR16>(source.text[index]), glyph)) return false;"
-  "!PrepareMessageLog(model, layout, preparedMessages))"
+  "!PrepareMessageLog(model, layout, preparedMessages) ||"
   "RenderMessageLog(preparedMessages,")
+
+# 10.5b: the actor under the mouse is labelled with its name and life, as
+# stock labels the soldier under the cursor. The pure policy places bodies the
+# way the stock renderer places soldiers (terrain height and the soldier's own
+# height adjustment, which holds the roof), picks the frontmost body, reads
+# only the replicated snapshot, and the label is refreshed every frame.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientHoverPolicy.h" coop_hover_policy_source)
+require_ordered_fragments(coop_hover_policy_source
+  "The hover label must follow the drawn actors, stock's soldier placement and the frontmost body"
+  "(actor.presentation.flags & TacticalActorRenderPosePresent) != 0;"
+  "terrainHeight - actor.presentation.heightAdjustment + transform.renderHeight;"
+  "if (!IsFullEngineCoopClientDrawnActor(actor, snapshot.dimensions()) ||"
+  "!body.contains(mouseX, mouseY) || (best && body.footY <= bestBody.footY))"
+  "candidate.name = best->presentation.displayNameUtf16;")
+foreach(coop_hover_policy_forbidden IN ITEMS
+    "FindSoldier" "MercPtrs" "GetSoldier(" "gusSelectedSoldier" "DrawSelectedUIAboveGuy(")
+  string(FIND "${coop_hover_policy_source}" "${coop_hover_policy_forbidden}" coop_hover_policy_forbidden_position)
+  if(NOT coop_hover_policy_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The co-op hover policy must read only the replicated snapshot, not '${coop_hover_policy_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_hover_presentation_source)
+require_ordered_fragments(coop_hover_presentation_source
+  "The tactical view must refresh the hover label on every render"
+  "if (plan == nullptr || !ChooseFullEngineCoopClientHoverLabel(*view.snapshot,"
+  "passiveUi_.updateHover(hover);"
+  "const auto result = passiveUi_.render(CapturePassiveUiProjection());")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_hover_passive_ui_source)
+require_ordered_fragments(coop_hover_passive_ui_source
+  "The passive overlay must draw the hover label, leaving out a bar that would leave the view"
+  "bool PrepareHoverLabel(const FullEngineCoopClientPassiveUiModel& model,"
+  "candidate.bar = hover.maximumLife > 0 && candidate.barBack.left >= area.left &&"
+  "!PrepareHoverLabel(model, layout, preparedHover))"
+  "RenderHoverLabel(preparedHover,")
 
 # 10.5 (first slice): the client's cursor is the stock cursor for what a
 # click would do, from a pure policy over the controller's modes; a cursor

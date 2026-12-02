@@ -1678,6 +1678,56 @@ void ReplyMessages(std::uint64_t request) noexcept
 	FlushReply();
 }
 
+// HOVER: the label the tactical view drew over the actor under the mouse
+// (actor, UTF-16 name units, life and its maximum, hostile, body box).
+void ReplyHover(std::uint64_t request) noexcept
+{
+	FullEngineCoopClientHoverLabel hover;
+	const bool ready = GetCurrentScreen() == GAME_SCREEN && CaptureFullEngineCoopClientPresentationHover(hover);
+	std::printf("%s{\"request\":%llu,\"kind\":\"hover\",\"ready\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), ready ? "true" : "false");
+	if (ready && hover.actor.valid())
+	{
+		std::printf(",\"actor\":[%u,%u],\"hostile\":%s,\"life\":%d,\"max\":%d,\"box\":[%d,%d,%d,%d],\"name\":[",
+			unsigned(hover.actor.slot), unsigned(hover.actor.incarnation), hover.hostile ? "true" : "false",
+			int(hover.life), int(hover.maximumLife), hover.body.left, hover.body.top, hover.body.right,
+			hover.body.bottom);
+		for (std::size_t unit = 0; unit < hover.nameLength && unit < hover.name.size(); ++unit)
+			std::printf("%s%u", unit ? "," : "", unsigned(hover.name[unit]));
+		std::printf("]");
+	}
+	else std::printf(",\"actor\":null");
+	std::printf("}");
+	FlushReply();
+}
+
+// ACTOR_SCREEN slot inc: where one drawn actor's body is on screen now and
+// its display name (UTF-16 units), from the same projection the label uses.
+void ReplyActorScreen(std::uint64_t request, TacticalEntityId actor) noexcept
+{
+	FullEngineCoopClientActorScreenBox body;
+	std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits> name{};
+	const bool found = GetCurrentScreen() == GAME_SCREEN &&
+		ProjectFullEngineCoopClientPresentationActor(actor, body, name);
+	std::printf("%s{\"request\":%llu,\"kind\":\"actor_screen\",\"found\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), found ? "true" : "false");
+	if (found)
+	{
+		std::printf(",\"box\":[%d,%d,%d,%d],\"foot\":[%d,%d],\"name\":[", body.left, body.top, body.right,
+			body.bottom, body.footX, body.footY);
+		bool first = true;
+		for (const std::uint16_t unit : name)
+		{
+			if (!unit) break;
+			std::printf("%s%u", first ? "" : ",", unsigned(unit));
+			first = false;
+		}
+		std::printf("]");
+	}
+	std::printf("}");
+	FlushReply();
+}
+
 // END_TURN_CLICK: one physical left click on the banner's end-turn button
 // (only while the banner offers it), queued like a player's click.
 void ReplyEndTurnClick(std::uint64_t request) noexcept
@@ -3140,6 +3190,27 @@ private:
 			if (!cursor.exhausted()) ReplyError(request, "turn banner verbs take only a request id");
 			else if (operation == "TURN_UI") ReplyTurnUi(request);
 			else ReplyEndTurnClick(request);
+			return;
+		}
+		if (operation == "HOVER")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "HOVER takes only a request id");
+			else ReplyHover(request);
+			return;
+		}
+		if (operation == "ACTOR_SCREEN")
+		{
+			std::array<std::uint64_t, 2> values{};
+			bool valid = true;
+			for (auto& value : values)
+			{
+				std::string_view token;
+				valid = valid && cursor.next(token) && ParseInteger(token, value);
+			}
+			if (!valid || !cursor.exhausted() || values[0] > UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX)
+				ReplyError(request, "ACTOR_SCREEN takes an actor slot and incarnation");
+			else ReplyActorScreen(request, TacticalEntityId{static_cast<std::uint16_t>(values[0]),
+				static_cast<std::uint32_t>(values[1])});
 			return;
 		}
 		if (operation == "MESSAGES")

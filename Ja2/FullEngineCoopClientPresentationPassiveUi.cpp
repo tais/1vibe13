@@ -796,6 +796,97 @@ bool RenderMessageLog(const PreparedMessageLog& prepared,
 	return true;
 }
 
+// The label over the actor under the mouse (10.5b): its name centred above
+// its body, as stock's DrawSelectedUIAboveGuy, and a life bar like stock's
+// health bars on heads. Hostiles' names are drawn red.
+struct PreparedHoverLabel
+{
+	bool visible = false;
+	PreparedRosterTextRun<TacticalActorDisplayNameCodeUnits> name;
+	PIXEL nameColor = 0;
+	bool bar = false;
+	FullEngineCoopClientPassiveUiRect barBack;
+	FullEngineCoopClientPassiveUiRect barFill;
+};
+
+constexpr std::int32_t HoverBarWidth = 30;
+
+bool PrepareHoverLabel(const FullEngineCoopClientPassiveUiModel& model,
+	const FullEngineCoopClientPassiveUiLayout& layout,
+	PreparedHoverLabel& output) noexcept
+{
+	PreparedHoverLabel candidate;
+	const FullEngineCoopClientHoverLabel& hover = model.hover;
+	if (!hover.actor.valid())
+	{
+		output = candidate;
+		return true;
+	}
+	if (hover.nameLength > hover.name.size() || !gfFontsInit ||
+		TINYFONT1 < 0 || TINYFONT1 >= MAX_FONTS || !IsFontLoaded(TINYFONT1))
+		return false;
+	HVOBJECT const font = GetFontObject(TINYFONT1);
+	if (font == nullptr || font->pETRLEObject == nullptr || font->usNumberOfObjects == 0)
+		return false;
+	const std::int32_t fontHeight =
+		static_cast<std::int32_t>(font->pETRLEObject[0].usHeight) +
+		font->pETRLEObject[0].sOffsetY;
+	if (fontHeight <= 0 || !layout.panel.valid()) return false;
+	// Everything stays above the TEAM panel: the view's own area.
+	const FullEngineCoopClientPassiveUiRect area{0, 0, layout.screenWidth, layout.panel.top};
+	const std::int32_t centreX = (hover.body.left + hover.body.right) / 2;
+	const std::int32_t barTop = hover.body.top - 6;
+	std::int64_t width = 0;
+	candidate.name.font = font;
+	for (std::size_t index = 0; index < hover.nameLength; ++index)
+	{
+		INT16 glyph = -1;
+		if (!ResolveRosterGlyph(font, static_cast<CHAR16>(hover.name[index]), glyph)) return false;
+		candidate.name.glyphs[candidate.name.count] = static_cast<std::uint16_t>(glyph);
+		candidate.name.widths[candidate.name.count] = GetWidth(font, glyph);
+		width += candidate.name.widths[candidate.name.count];
+		++candidate.name.count;
+	}
+	candidate.name.x = static_cast<std::int32_t>(centreX - width / 2);
+	candidate.name.y = barTop - 2 - fontHeight;
+	candidate.name.clip = {area.left, area.top, area.right, area.bottom};
+	candidate.nameColor = hover.hostile ? Get16BPPColor(FROMRGB(255, 90, 70))
+		: Get16BPPColor(FROMRGB(245, 245, 235));
+	candidate.barBack = {centreX - HoverBarWidth / 2 - 1, barTop, centreX + HoverBarWidth / 2 + 1, barTop + 5};
+	// A bar that would leave the view is left out, never clipped into a lie.
+	candidate.bar = hover.maximumLife > 0 && candidate.barBack.left >= area.left &&
+		candidate.barBack.top >= area.top && candidate.barBack.right <= area.right &&
+		candidate.barBack.bottom <= area.bottom;
+	if (candidate.bar)
+	{
+		const std::int32_t life = (std::max)(0, (std::min)(static_cast<std::int32_t>(hover.life),
+			static_cast<std::int32_t>(hover.maximumLife)));
+		const std::int32_t filled = life * HoverBarWidth / hover.maximumLife;
+		candidate.barFill = {candidate.barBack.left + 1, barTop + 1,
+			candidate.barBack.left + 1 + filled, barTop + 4};
+	}
+	candidate.visible = true;
+	output = candidate;
+	return true;
+}
+
+bool RenderHoverLabel(const PreparedHoverLabel& prepared,
+	PIXEL* pixels, std::uint32_t pitchBytes,
+	std::int32_t surfaceWidth, std::int32_t surfaceHeight) noexcept
+{
+	if (!prepared.visible) return true;
+	const PIXEL shadow = Get16BPPColor(FROMRGB(0, 0, 0));
+	if (!DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.name, prepared.nameColor, shadow))
+		return false;
+	if (!prepared.bar) return true;
+	if (!FillPixelRectangle(pixels, pitchBytes, surfaceWidth, surfaceHeight,
+			prepared.barBack, Get16BPPColor(FROMRGB(10, 10, 10))))
+		return false;
+	return prepared.barFill.right <= prepared.barFill.left ||
+		FillPixelRectangle(pixels, pitchBytes, surfaceWidth, surfaceHeight,
+			prepared.barFill, Get16BPPColor(FROMRGB(200, 20, 20)));
+}
+
 bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 	const FullEngineCoopClientPassiveUiLayout& layout,
 	const FullEngineCoopClientPassiveUiProjection& projection,
@@ -807,10 +898,12 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 	PreparedStatusFeedbackText preparedFeedback;
 	PreparedTurnBanner preparedBanner;
 	PreparedMessageLog preparedMessages;
+	PreparedHoverLabel preparedHover;
 	if (!PrepareRosterText(model, layout.panel, preparedText) ||
 		!PrepareStatusFeedbackText(model, layout.panel, preparedFeedback) ||
 		!PrepareTurnBanner(model, layout, preparedBanner) ||
-		!PrepareMessageLog(model, layout, preparedMessages))
+		!PrepareMessageLog(model, layout, preparedMessages) ||
+		!PrepareHoverLabel(model, layout, preparedHover))
 		return false;
 	UINT32 pitch = 0;
 	UINT8* const pixels = LockVideoSurface(FRAME_BUFFER, &pitch);
@@ -840,7 +933,10 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 				reinterpret_cast<PIXEL*>(pixels), pitch,
 				SCREEN_WIDTH, SCREEN_HEIGHT) &&
 			RenderMessageLog(preparedMessages,
-				reinterpret_cast<PIXEL*>(pixels), pitch);
+				reinterpret_cast<PIXEL*>(pixels), pitch) &&
+			RenderHoverLabel(preparedHover,
+				reinterpret_cast<PIXEL*>(pixels), pitch,
+				SCREEN_WIDTH, SCREEN_HEIGHT);
 	}
 	catch (...)
 	{
@@ -1488,6 +1584,12 @@ void FullEngineCoopClientPresentationPassiveUi::updateMessages(
 	const FullEngineCoopClientMessageView& messages) noexcept
 {
 	model_.messages = messages;
+}
+
+void FullEngineCoopClientPresentationPassiveUi::updateHover(
+	const FullEngineCoopClientHoverLabel& hover) noexcept
+{
+	model_.hover = hover;
 }
 
 bool FullEngineCoopClientPresentationPassiveUi::updateControlFeedback(

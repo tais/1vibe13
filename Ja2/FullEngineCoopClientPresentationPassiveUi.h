@@ -5,6 +5,7 @@
 #include "FullEngineCoopClientPresentationControlFeedback.h"
 #include "FullEngineCoopClientPresentationPortraits.h"
 #include "FullEngineCoopClientMessageLogPolicy.h"
+#include "FullEngineCoopClientHoverPolicy.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
@@ -172,6 +173,9 @@ struct FullEngineCoopClientPassiveUiModel
 	FullEngineCoopClientPassiveTurnBanner turn;
 	// The server's stock message lines shown now (10.6), oldest first.
 	FullEngineCoopClientMessageView messages;
+	// The drawn actor under the mouse and its label (10.5b); none when the
+	// actor id is invalid.
+	FullEngineCoopClientHoverLabel hover;
 };
 
 enum class FullEngineCoopClientPassiveUiModelResult : std::uint8_t
@@ -460,6 +464,9 @@ public:
 	// The message lines to show, refreshed at the render boundary like the
 	// command feedback (they age without any tactical revision).
 	void updateMessages(const FullEngineCoopClientMessageView& messages) noexcept;
+	// The actor label under the mouse, refreshed at the render boundary (the
+	// mouse and the camera move without any tactical revision).
+	void updateHover(const FullEngineCoopClientHoverLabel& hover) noexcept;
 
 	FullEngineCoopClientPassiveUiRenderResult render(
 		const FullEngineCoopClientPassiveUiProjection& projection) noexcept;
