@@ -147,6 +147,11 @@ bool CenterFullEngineCoopClientPresentationCameraAtGrid(
 	std::uint64_t worldGeneration, std::int32_t grid) noexcept;
 bool RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(
 	std::uint64_t worldGeneration) noexcept;
+// Stock arrow-key scrolling: a few tiles in the screen direction of
+// (deltaRow, deltaColumn), each -1, 0 or 1; the camera stops following the
+// selected merc until Home recentres it.
+bool ScrollFullEngineCoopClientPresentationCamera(
+	std::uint64_t worldGeneration, int deltaRow, int deltaColumn) noexcept;
 
 // Resolves one physical left-button release against the adapter-owned TEAM
 // roster first, then the passive radar and renderer-owned tactical viewport.

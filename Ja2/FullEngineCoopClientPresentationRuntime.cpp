@@ -332,6 +332,31 @@ public:
 		return true;
 	}
 
+	// Stock arrow-key scrolling: the camera moves a few tiles in the screen
+	// direction of (deltaRow, deltaColumn) and stops following the selected
+	// merc (Home follows it again). Clamped to the map.
+	bool scrollCamera(std::uint64_t worldGeneration,
+		int deltaRow, int deltaColumn) noexcept
+	{
+		constexpr int StepTiles = 3;
+		FullEngineCoopClientPresentationView view;
+		if (!interfaceReady_ || !cameraInitialized_ || deltaRow < -1 || deltaRow > 1 ||
+			deltaColumn < -1 || deltaColumn > 1 ||
+			!GetFullEngineCoopClientRuntime().presentationView(view) ||
+			view.snapshot == nullptr || view.state.worldGeneration != worldGeneration)
+			return false;
+		const TacticalWorldDimensions dimensions = view.snapshot->dimensions();
+		if (!dimensions.valid() || gsRenderCenterX < 0 || gsRenderCenterY < 0) return false;
+		const std::int64_t column = (std::min)(static_cast<std::int64_t>(dimensions.columns) - 1,
+			(std::max)(std::int64_t{0}, static_cast<std::int64_t>(gsRenderCenterX / TacticalWorldCellSize) +
+				deltaColumn * StepTiles));
+		const std::int64_t row = (std::min)(static_cast<std::int64_t>(dimensions.rows) - 1,
+			(std::max)(std::int64_t{0}, static_cast<std::int64_t>(gsRenderCenterY / TacticalWorldCellSize) +
+				deltaRow * StepTiles));
+		return centerCameraAtGrid(worldGeneration,
+			static_cast<std::int32_t>(row * dimensions.columns + column));
+	}
+
 	bool recenterCameraOnSelectedActor(
 		std::uint64_t worldGeneration) noexcept
 	{
@@ -852,6 +877,12 @@ bool CaptureFullEngineCoopClientPresentationLoot(
 	FullEngineCoopClientPresentationLootModel& output) noexcept
 {
 	return Composition().adapter.captureLoot(output);
+}
+
+bool ScrollFullEngineCoopClientPresentationCamera(
+	std::uint64_t worldGeneration, int deltaRow, int deltaColumn) noexcept
+{
+	return Composition().adapter.scrollCamera(worldGeneration, deltaRow, deltaColumn);
 }
 
 bool CaptureFullEngineCoopClientPresentationTurnBanner(

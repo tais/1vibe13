@@ -6071,6 +6071,20 @@ require_ordered_fragments(coop_dialogue_stall_runtime_source
   "const bool stuck = SummarizeDialogueQueue(&dialogue) != FALSE && DialogueActive() == FALSE;"
   "if (impl_->dialogueStall.observe(stuck, Clock::now(), DialogueStallLimit))"
   "[dedicated] native dialogue queued with nobody talking for 60 s (blocks checkpoints): ")
+# 10.4: stock arrow-key scrolling on the client (moving stays a click): the
+# camera re-centres a few tiles away in the arrow's screen direction, clamped
+# to the map, and stops following the selected merc until Home.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_camera_scroll_source)
+require_ordered_fragments(coop_camera_scroll_source
+  "Client arrow keys must scroll the camera through the presentation's own centring, never move a merc"
+  "bool scrollCamera(std::uint64_t worldGeneration,"
+  "constexpr int StepTiles = 3;"
+  "deltaColumn * StepTiles));"
+  "deltaRow * StepTiles));"
+  "return centerCameraAtGrid(worldGeneration,"
+  "bool ScrollFullEngineCoopClientPresentationCamera("
+  "return Composition().adapter.scrollCamera(worldGeneration, deltaRow, deltaColumn);")
+
 # 10.3: the client's tactical view shows whose turn it is (from the
 # replicated turn and the player's own interrupt eligibility) and an end-turn
 # button that resolves, before roster or terrain, to the same EndTurn T sends.
@@ -7917,12 +7931,12 @@ foreach(dedicated_live_client_direct_input_contract IN ITEMS
     "Controller.selectNext(view)"
     "case '['"
     "Controller.selectPrevious(view)"
-    "SubmitRelativeMove(presentation, view, -1, -1)"
-    "SubmitRelativeMove(presentation, view, 1, 1)"
-    "SubmitRelativeMove(presentation, view, 1, -1)"
-    "SubmitRelativeMove(presentation, view, -1, 1)"
+    "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, -1, -1)"
+    "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, 1, 1)"
+    "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, 1, -1)"
+    "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, -1, 1)"
     "Controller.beginDestinationEntry(view)"
-    "Arrows move"
+    "Arrows scroll"
     "[ prev actor, Tab/] next"
     "M grid")
   string(FIND "${dedicated_live_client_screen_source}"

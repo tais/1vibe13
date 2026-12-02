@@ -34,6 +34,8 @@
 #include <unistd.h>
 
 extern UINT16 gfAltState; // sgp/input.cpp: the modifier state queued events are stamped with
+extern INT16 gsRenderCenterX; // TileEngine/renderworld.cpp: the tactical view's render centre
+extern INT16 gsRenderCenterY;
 
 namespace
 {
@@ -1554,6 +1556,39 @@ void ReplyTurn(std::uint64_t request, TacticalEntityId actor,
 
 bool QueueInventoryUiPair(bool mouseClick, UINT32 value, std::uint64_t& accepted) noexcept;
 
+// CAMERA: the tactical view's render centre (world units).
+void ReplyCamera(std::uint64_t request) noexcept
+{
+	const bool ready = GetCurrentScreen() == GAME_SCREEN &&
+		GetFullEngineCoopClientPresentationReadiness().ready();
+	std::printf("%s{\"request\":%llu,\"kind\":\"camera\",\"ready\":%s,\"center\":[%d,%d]}",
+		ReplyPrefix, static_cast<unsigned long long>(request), ready ? "true" : "false",
+		static_cast<int>(gsRenderCenterX), static_cast<int>(gsRenderCenterY));
+	FlushReply();
+}
+
+// TACTICAL_KEY UP|DOWN|LEFT|RIGHT|HOME: one key press queued for the tactical
+// Screen, as a player's keyboard would.
+void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
+{
+	UINT32 key = 0;
+	if (name == "UP") key = UPARROW;
+	else if (name == "DOWN") key = DNARROW;
+	else if (name == "LEFT") key = LEFTARROW;
+	else if (name == "RIGHT") key = RIGHTARROW;
+	else if (name == "HOME") key = HOME;
+	if (key == 0 || GetCurrentScreen() != GAME_SCREEN)
+	{
+		ReplyError(request, "TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT or HOME on the tactical screen");
+		return;
+	}
+	std::uint64_t accepted = 0;
+	const bool queued = QueueInventoryUiPair(false, key, accepted);
+	std::printf("%s{\"request\":%llu,\"kind\":\"tactical_key\",\"queued\":%s}",
+		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false");
+	FlushReply();
+}
+
 // TURN_UI: the turn banner the client's tactical view shows and its button.
 void ReplyTurnUi(std::uint64_t request) noexcept
 {
@@ -3003,6 +3038,19 @@ private:
 				return;
 			}
 			ReplyDropInput(request, values, dropInputSequence_);
+			return;
+		}
+		if (operation == "CAMERA")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "CAMERA takes only a request id");
+			else ReplyCamera(request);
+			return;
+		}
+		if (operation == "TACTICAL_KEY")
+		{
+			std::string_view name;
+			if (!cursor.next(name) || !cursor.exhausted()) ReplyError(request, "TACTICAL_KEY takes one key name");
+			else ReplyTacticalKey(request, name);
 			return;
 		}
 		if (operation == "TURN_UI" || operation == "END_TURN_CLICK")

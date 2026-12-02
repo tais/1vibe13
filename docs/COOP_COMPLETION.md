@@ -4992,3 +4992,24 @@ whose banners show "Enemy turn". Negative control: with the button's hit test
 off, the same click falls through to the terrain, a merc walks one tile, and
 the probe fails ("a merc moved: the click was not an end turn"). Not verified:
 painted pixels (the probe reads the drawn model's state).
+
+## Phase 10.4 (first slice): the arrow keys scroll the map (client)
+
+- As in stock, the arrow keys now scroll the client's tactical view. Before,
+  they moved the selected merc one tile, which left no way to look around the
+  map. Each press re-centres the camera three tiles away in the arrow's
+  screen direction, clamped to the map, through the presentation's own
+  centring (`ScrollFullEngineCoopClientPresentationCamera`, which reuses
+  `centerCameraAtGrid`). The camera then stops following the selected merc
+  until Home recentres it. Moving stays a click, or M with a grid. The help
+  line reads "Arrows scroll   click move". The controller keeps its
+  relative-move request; no key is bound to it any more.
+- Driver verbs (test-only): `CAMERA` (the render centre) and `TACTICAL_KEY
+  UP|DOWN|LEFT|RIGHT|HOME` (one key press queued for the tactical Screen).
+
+Installed evidence (`full_engine_coop_installed_camera.py`): after the seeded
+A9 victory, client A's right arrow moves its render centre from (785,405) to
+(815,375) (screen right: world x up, y down). No merc moves and no command is
+sent; Home brings the view back to (785,405). Negative control: with the
+scroll disabled, the centre never moves and the probe fails. Not yet: the
+roof view toggle (stock's change-level), which also needs roof-level clicks.

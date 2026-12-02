@@ -358,21 +358,6 @@ bool Submit(FullEngineCoopClientIntentRequest request,
 	return true;
 }
 
-bool SubmitRelativeMove(
-	const FullEngineCoopClientPresentationView& presentation,
-	FullEngineCoopClientControllerView& view,
-	int deltaRow, int deltaColumn) noexcept
-{
-	const TacticalActorSnapshot* const actor =
-		presentation.snapshot != nullptr
-		? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
-	bool validMode = false;
-	const std::uint16_t movementMode = actor != nullptr
-		? MovementModeFor(*actor, validMode) : 0;
-	return validMode && Submit(Controller.submitRelativeMove(
-		view, deltaRow, deltaColumn, movementMode), view);
-}
-
 bool RequestSelfRetirement() noexcept
 {
 	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
@@ -834,17 +819,19 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			case '[':
 				(void)Controller.selectPrevious(view);
 				break;
+			// Stock arrow keys scroll the map (screen up, down, left, right);
+			// moving stays a click (or M with a grid). Home recentres.
 			case UPARROW:
-				(void)SubmitRelativeMove(presentation, view, -1, -1);
+				(void)ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, -1, -1);
 				break;
 			case DNARROW:
-				(void)SubmitRelativeMove(presentation, view, 1, 1);
+				(void)ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, 1, 1);
 				break;
 			case LEFTARROW:
-				(void)SubmitRelativeMove(presentation, view, 1, -1);
+				(void)ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, 1, -1);
 				break;
 			case RIGHTARROW:
-				(void)SubmitRelativeMove(presentation, view, -1, 1);
+				(void)ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, -1, 1);
 				break;
 			case 'm':
 			case 'M':
@@ -1582,10 +1569,10 @@ void RenderPresentation(
 	else if (snapshot.turn().interruptPhase ==
 		TacticalInterruptPhase::Active)
 		mprintf(20, SCREEN_HEIGHT - 64,
-			L"Arrows move   [ prev actor, Tab/] next   M grid   F fire   B aid   D door   R reload   Q/E face   1/2/3 stance   Space stop/aid   T pass selected merc   Home follow   L leave");
+			L"Arrows scroll   click move   [ prev actor, Tab/] next   M grid   F fire   B aid   D door   R reload   Q/E face   1/2/3 stance   Space stop/aid   T pass selected merc   Home follow   L leave");
 	else
 		mprintf(20, SCREEN_HEIGHT - 64,
-			L"Arrows move   [ prev actor, Tab/] next   M grid   F fire   B aid   D door   R reload   Q/E face   1/2/3 stance   Space stop/aid   T end   Home follow   L leave");
+			L"Arrows scroll   click move   [ prev actor, Tab/] next   M grid   F fire   B aid   D door   R reload   Q/E face   1/2/3 stance   Space stop/aid   T end   Home follow   L leave");
 	SetFontForeground(FONT_MCOLOR_DKGRAY);
 	mprintf(20, SCREEN_HEIGHT - 40,
 		L"Worldless replica view: no local map, AI, clocks, pathing, or tactical simulation.");
