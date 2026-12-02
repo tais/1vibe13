@@ -122,6 +122,15 @@ bool UsesCheckedDedicatedCoopAimArrivals() noexcept;
 // false leaves the normal GUI path in charge. Always pauses a handled arrival.
 bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind kind, const GROUP* group,
 	const GROUP* dialogGroup = nullptr) noexcept;
+// Peaceful play in a loaded sector runs the clock, and no stock box can be
+// answered there. A battle arriving elsewhere is postponed one game minute,
+// as stock postpones one during a battle, and marks that it wants the map:
+// the runtime brings both players back, where the arrival then happens and is
+// deferred as usual. Called from the native arrival before the group moves;
+// true means the arrival was postponed.
+bool PostponeDedicatedCoopArrivalForMap(GROUP* group) noexcept;
+// True from a postponement until the strategic map is up again.
+bool DedicatedCoopArrivalWaitsForMap() noexcept;
 // Internal native entry, not exposed to peers. Only final NPC acknowledgment or
 // stopping an NPC-interrupted route is supported. Battles and coordination stay
 // pending: preparation is separate and does not make the player's choice.

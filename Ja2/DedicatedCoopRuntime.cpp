@@ -3454,8 +3454,10 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	// map can make (an arrival or an attack elsewhere, an ended contract) can
 	// come due while it is loaded. It holds the clock and takes everyone back to
 	// the map through the shared return, where the existing decision flow runs.
+	// A battle arriving elsewhere is postponed until then (it waits for the map).
 	if (impl_->starterMission == StarterMissionState::PeacefulTactical &&
-		(DedicatedCoopArrivalDecisionPending() || CountDedicatedCoopExpiredContracts() != 0))
+		(DedicatedCoopArrivalDecisionPending() || CountDedicatedCoopExpiredContracts() != 0 ||
+		 DedicatedCoopArrivalWaitsForMap()))
 	{
 		StopTimeCompression();
 		PauseGame();
@@ -3706,6 +3708,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		// any pending campaign decision or notice, an ended contract, the end of
 		// the campaign, and while an accepted return to the map waits for quiet.
 		const bool holdClock = impl_->returnToMapRequested || DedicatedCoopArrivalDecisionPending() ||
+			DedicatedCoopArrivalWaitsForMap() ||
 			DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() ||
 			CountDedicatedCoopExpiredContracts() != 0 || CheckFact(FACT_QUEEN_DEAD, 0);
 		if (holdClock)

@@ -1481,14 +1481,29 @@ void PollMilitiaAttackSeed()
 			lastControl = control; lastPending = pending;
 		}
 	}
+	// held-loaded: the held battle, seeded while the players are still in the
+	// won A9 (world loaded, clock running); the attackers arrive two game
+	// minutes later, elsewhere.
+	const bool whileLoaded = mode && std::strcmp(mode, "held-loaded") == 0;
+	static std::chrono::steady_clock::time_point calmSince{};
 	if (seeded || !mode || !gfProgramIsRunning || !GetDedicatedCoopRuntime().campaignEntered() ||
-		!IsDedicatedCoopStarterMissionMapReady() || IsJa2TacticalWorldLoaded() || DedicatedCoopArrivalDecisionPending() ||
+		DedicatedCoopArrivalDecisionPending() ||
 		StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled || NumEnemiesInAnySector(9, 1, 0)) return;
+	if (whileLoaded)
+	{
+		if (!IsJa2TacticalWorldLoaded() || gWorldSectorX != 9 || gWorldSectorY != 1 || gbWorldSectorZ != 0 ||
+			IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector)
+		{ calmSince = {}; return; }
+		const auto now = std::chrono::steady_clock::now();
+		if (calmSince == std::chrono::steady_clock::time_point{}) { calmSince = now; return; }
+		if (now - calmSince < std::chrono::seconds(5)) return;
+	}
+	else if (!IsDedicatedCoopStarterMissionMapReady() || IsJa2TacticalWorldLoaded()) return;
 	seeded = true;
 	// promoted: the held battle fought by green militia, whose kills earn the
 	// stock "militia promoted" box on the map.
 	const bool promoted = std::strcmp(mode, "promoted") == 0;
-	const bool held = promoted || std::strcmp(mode, "held") == 0;
+	const bool held = promoted || whileLoaded || std::strcmp(mode, "held") == 0;
 	// town-defeated: Omerta (A10, a town) instead of wilderness B9, attacked from A11.
 	// town-taken: undefended Omerta retaken without a battle, through the stock
 	// call the strategic AI uses (no militia, no attacker).
@@ -1519,6 +1534,14 @@ void PollMilitiaAttackSeed()
 	MoveSAIGroupToSector(&attacker, SECTOR(targetX, targetY), DIRECT, ASSAULT);
 	if (!attacker || attacker->ubNextX != targetX || attacker->ubNextY != targetY)
 	{ Finish(false, "fixture militia attacker did not set out for its target"); return; }
+	if (whileLoaded)
+	{
+		// The stock way to move an arrival (DelayEnemyGroupsIfPathsCross).
+		DeleteStrategicEvent(EVENT_GROUP_ARRIVAL, attacker->ubGroupID);
+		SetGroupArrivalTime(attacker, GetWorldTotalMin() + 2);
+		if (!AddStrategicEvent(EVENT_GROUP_ARRIVAL, attacker->uiArrivalTime, attacker->ubGroupID))
+		{ Finish(false, "fixture could not reschedule the attackers' arrival"); return; }
+	}
 	std::printf("[co-op entry test] militia attack seeded: mode=%s; militia=%u; attackers=%u; group=%u; clock=%u\n", mode,
 		unsigned(NumNonPlayerTeamMembersInSector(targetX, targetY, MILITIA_TEAM)), unsigned(attacker->ubGroupSize), unsigned(attacker->ubGroupID),
 		GetWorldTotalSeconds());

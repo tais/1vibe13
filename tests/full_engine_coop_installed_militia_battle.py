@@ -40,7 +40,8 @@ RESOLVED = re.compile(r"\[dedicated\] militia battle autoresolved: sector=(\d+),
 CONTROL = re.compile(r"\[co-op entry test\] militia target enemy-controlled=(\d); message-box=(\d)")
 ACKNOWLEDGED_MARKER = "[dedicated] militia battle notice acknowledged"
 PROMOTION_ANSWERED = re.compile(r"\[dedicated\] native prompt answered OK \(map notice\): (.*)")
-HELD_OUTCOMES = ("held", "promoted")
+HELD_OUTCOMES = ("held", "promoted", "held-loaded")
+MAP_RETURN_MARKER = "[dedicated] a campaign decision needs the map; returning to the strategic map"
 MILITIA_HELD, MILITIA_DEFEATED, SECTOR_LOST = 5, 6, 7
 ACKNOWLEDGE_BATTLE_NOTICE = 9
 KEY_CONTINUE, KEY_CONFIRM = 1, 2
@@ -52,7 +53,8 @@ def parse_arguments(argv=None):
     parser.add_argument("--fixture-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_entry")
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
-    parser.add_argument("--outcome", choices=("held", "promoted", "defeated", "town-defeated", "town-taken"),
+    parser.add_argument("--outcome", choices=("held", "promoted", "held-loaded", "defeated", "town-defeated",
+                                              "town-taken"),
                         default="held")
     parser.add_argument("--timeout-seconds", type=float, default=300)
     args = parser.parse_args(argv)
@@ -217,9 +219,18 @@ def main(argv=None):
             if time.monotonic() > deadline:
                 raise SmokeFailure("the seeded A9 victory never secured the sector")
             time.sleep(0.2)
-        evidence["return"] = return_from_secured_sector(probes, guard, server, timeout)
-        wait_count(server, CHECKPOINT_MARKER, 1, timeout)
-        wait_for_marker(server, SEEDED_MARKER, timeout)
+        if args.outcome == "held-loaded":
+            # The players stay in the won A9 (world loaded, clock running); the
+            # attackers reach B9 elsewhere and the server brings both players
+            # back to the map for it, instead of a stock box nobody answers.
+            wait_for_marker(server, SEEDED_MARKER, timeout)
+            wait_for_marker(server, MAP_RETURN_MARKER, timeout)
+            wait_count(server, CHECKPOINT_MARKER, 1, timeout)
+            evidence["returned_for_the_decision"] = True
+        else:
+            evidence["return"] = return_from_secured_sector(probes, guard, server, timeout)
+            wait_count(server, CHECKPOINT_MARKER, 1, timeout)
+            wait_for_marker(server, SEEDED_MARKER, timeout)
         guard = qualification_guard(server, clients, planned_reconnects=1)
         probes = [_Probe(client) for client in clients]
 

@@ -4989,7 +4989,7 @@ require_ordered_fragments(dedicated_live_runtime_source
   "if (PauseStateLocked()) return;"
   "if (giTimeCompressMode != TIME_COMPRESS_X1) SetGameTimeCompressionLevel(TIME_COMPRESS_X1);"
   "if (GamePaused()) UnPauseGame();"
-  "(DedicatedCoopArrivalDecisionPending() || CountDedicatedCoopExpiredContracts() != 0))"
+  "(DedicatedCoopArrivalDecisionPending() || CountDedicatedCoopExpiredContracts() != 0 ||"
   "impl_->returnToMapRequested = true;"
   "[dedicated] a campaign decision needs the map; returning to the strategic map"
   "!(impl_->starterMission == StarterMissionState::PeacefulTactical && impl_->returnToMapRequested))")
@@ -6071,6 +6071,38 @@ require_ordered_fragments(coop_dialogue_stall_runtime_source
   "const bool stuck = SummarizeDialogueQueue(&dialogue) != FALSE && DialogueActive() == FALSE;"
   "if (impl_->dialogueStall.observe(stuck, Clock::now(), DialogueStallLimit))"
   "[dedicated] native dialogue queued with nobody talking for 60 s (blocks checkpoints): ")
+# 10.7: during peaceful play in a loaded sector (the clock runs there) a
+# battle arriving elsewhere is postponed a game minute, as stock postpones one
+# during a battle, and the runtime brings both players back to the map first;
+# the arrival then happens there and is deferred as usual.
+file(READ "${SOURCE_ROOT}/Strategic/Strategic Movement.cpp" coop_postponed_arrival_movement)
+require_ordered_fragments(coop_postponed_arrival_movement
+  "A battle arriving elsewhere during co-op peaceful play must be postponed before the stock arrival"
+  "if (fCheckForBattle &&"
+  "NumNonPlayerTeamMembersInSector(pGroup->ubNextX, pGroup->ubNextY, MILITIA_TEAM) > 0))) &&"
+  "PostponeDedicatedCoopArrivalForMap(pGroup))"
+  "// if this group arrival would cause a simultaneous combat, then delay it!"
+  "pGroup->ubSectorX = pGroup->ubNextX;")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopArrival.cpp" coop_postponed_arrival_source)
+require_ordered_fragments(coop_postponed_arrival_source
+  "The postponement must apply only to peaceful play elsewhere and must want the map"
+  "bool PostponeDedicatedCoopArrivalForMap(GROUP* group) noexcept"
+  "IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector ||"
+  "(group->ubNextX == gWorldSectorX && group->ubNextY == gWorldSectorY && group->ubSectorZ == gbWorldSectorZ))"
+  "group->uiArrivalTime += 1;"
+  "AddStrategicEvent(EVENT_GROUP_ARRIVAL, group->uiArrivalTime, group->ubGroupID)"
+  "arrivalWaitsForMap = true;"
+  "bool DedicatedCoopArrivalWaitsForMap() noexcept"
+  "if (arrivalWaitsForMap && IsDedicatedCoopStarterMissionMapReady()) arrivalWaitsForMap = false;")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_postponed_arrival_runtime)
+require_ordered_fragments(coop_postponed_arrival_runtime
+  "A postponed arrival must take both players back to the map and hold the clock"
+  "(DedicatedCoopArrivalDecisionPending() || CountDedicatedCoopExpiredContracts() != 0 ||"
+  "DedicatedCoopArrivalWaitsForMap()))"
+  "[dedicated] a campaign decision needs the map; returning to the strategic map"
+  "const bool holdClock = impl_->returnToMapRequested || DedicatedCoopArrivalDecisionPending() ||"
+  "DedicatedCoopArrivalWaitsForMap() ||")
+
 # 10.5 (first slice): the client's cursor is the stock cursor for what a
 # click would do, from a pure policy over the controller's modes; a cursor
 # that cannot be drawn falls back to the plain arrow, never stops the client.

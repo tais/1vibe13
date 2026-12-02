@@ -2012,6 +2012,20 @@ void GroupArrivedAtSector( UINT8 ubGroupID, BOOLEAN fCheckForBattle, BOOLEAN fNe
 		}
 	}
 
+	// Dedicated co-op: a battle arriving elsewhere during peaceful play in a
+	// loaded sector waits a game minute while the players are brought back to
+	// the map (no stock prompt can be answered there); it then arrives as usual.
+	// Only an arrival that checks for battle: the groups stock adds without a
+	// check (simultaneous arrivals, placed groups) never prompt.
+	if (fCheckForBattle &&
+		(((pGroup->usGroupTeam == OUR_TEAM || pGroup->usGroupTeam == MILITIA_TEAM) &&
+			NumHostilesInSector(pGroup->ubNextX, pGroup->ubNextY, pGroup->ubSectorZ) > 0) ||
+		 (pGroup->usGroupTeam == ENEMY_TEAM &&
+			(NumPlayerTeamMembersInSector(pGroup->ubNextX, pGroup->ubNextY, pGroup->ubSectorZ) +
+			 NumNonPlayerTeamMembersInSector(pGroup->ubNextX, pGroup->ubNextY, MILITIA_TEAM) > 0))) &&
+		PostponeDedicatedCoopArrivalForMap(pGroup))
+		return;
+
 	// if this group arrival would cause a simultaneous combat, then delay it!
 	// we can't have more that one battle at a time.
 	const bool isArulcoMeanwhile =

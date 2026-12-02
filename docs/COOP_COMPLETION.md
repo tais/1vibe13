@@ -5050,3 +5050,49 @@ arrow. The probe also fails if the client logs any tactical-interface
 failure; before the aiming fix it failed there, after F. Negative control:
 with the policy bypassed, the cursor stays the plain arrow and the probe
 fails. Not yet: name and health when hovering an actor (10.5b).
+
+## Phase 10.7: battles elsewhere while players are in a loaded sector
+
+- Since won sectors run the clock (2026-11-28), enemy groups move on while the
+  players are in a loaded sector. A battle arriving elsewhere (an army group
+  reaching a militia-held sector, an enemy at a player-held town) then went
+  through the stock flow for a world-loaded game: invasion and
+  reinforcement boxes, the pre-battle quote with its pause lock, the
+  pre-battle screen. The co-op arrival deferral only works on a ready map.
+- Now such an arrival is postponed one game minute, before the group moves,
+  as stock postpones one during a battle. The postponement uses no random
+  draw. It marks that it wants the map (`PostponeDedicatedCoopArrivalForMap`
+  in `Ja2/DedicatedCoopArrival.cpp`, called from `GroupArrivedAtSector`).
+  The runtime's existing automatic return then brings both players back to
+  the map with the clock held (it saves there as usual). Once time runs, the
+  arrival happens on the map and the existing deferral, militia autoresolve
+  and battle notices take over.
+- Only arrivals that would start a battle are postponed (stock's own
+  would-fight test, and only an arrival that checks for battle: the groups
+  stock adds alongside a battle without a check are never postponed), and
+  only during peaceful play: a world loaded on the tactical screen, no
+  combat, no enemy in the loaded sector, and the arrival in another sector. An arrival in the
+  loaded sector itself stays stock (it contests that sector). Players cannot
+  stall an attack by staying in a sector, because the postponement forces
+  the return.
+- First approach, dropped: deferring the decision while the world is loaded.
+  The return's required save refuses while an arrival decision is pending
+  (such decisions are not saved yet, see 6.5), and clients reload the
+  campaign from that save, so the return deadlocked.
+
+Installed evidence (`full_engine_coop_installed_militia_battle.py --outcome
+held-loaded`, a new fixture mode): the players stay in the won A9; the test
+host sends an army group at militia-held B9, arriving two game minutes later.
+The server logs "a campaign decision needs the map; returning to the
+strategic map", commits the return checkpoint, and once time runs it
+autoresolves the battle (12 militia held, 16/16 attackers killed). Both
+clients show the notice, and the clock runs again after the acknowledgement.
+
+Negative control (the postponement removed): the server logs "Enemy forces
+have just been spotted in B9.", leaves the tactical screen for the stock
+autoresolve screen (`game-screen=0 autoresolve=1/0`) and never returns to the
+map. The probe fails waiting for the return marker, and the stop then waits
+forever in "secured-sector return waiting".
+
+Regression: the peaceful-clock, NPC-dialogue and contracts probes pass with
+the change.

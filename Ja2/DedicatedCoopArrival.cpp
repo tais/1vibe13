@@ -16,6 +16,8 @@
 #include "Strategic Path Types.h"
 #include "Overhead.h"
 #include "random.h"
+#include "strategicmap.h"
+#include "Game Events.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <algorithm>
 #include <cstdio>
@@ -24,6 +26,7 @@ extern BOOLEAN gfProcessingGameEvents;
 namespace
 {
 DedicatedCoopArrivalState* bound = nullptr;
+bool arrivalWaitsForMap = false;
 bool SameContext(const DedicatedCoopArrivalDecision& a, const DedicatedCoopArrivalDecision& b) noexcept
 {
 	return a.kind == b.kind && a.group == b.group && a.dialogGroup == b.dialogGroup &&
@@ -175,6 +178,27 @@ void UnbindDedicatedCoopArrivalState(DedicatedCoopArrivalState& state) noexcept
 	if (bound != &state) return;
 	if (state.battlePreparationStarted_) ResetHeadlessPreBattle();
 	bound = nullptr;
+	arrivalWaitsForMap = false;
+}
+
+bool PostponeDedicatedCoopArrivalForMap(GROUP* group) noexcept
+{
+	if (!bound || !group || IsDedicatedCoopStarterMissionMapReady() || GetCurrentScreen() != GAME_SCREEN ||
+		!IsJa2TacticalWorldLoaded() || IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector ||
+		(group->ubNextX == gWorldSectorX && group->ubNextY == gWorldSectorY && group->ubSectorZ == gbWorldSectorZ))
+		return false;
+	// One game minute: the clock holds while the players return, so the
+	// arrival happens on the map once time runs again. No random draw.
+	group->uiArrivalTime += 1;
+	if (!AddStrategicEvent(EVENT_GROUP_ARRIVAL, group->uiArrivalTime, group->ubGroupID)) return false;
+	arrivalWaitsForMap = true;
+	return true;
+}
+
+bool DedicatedCoopArrivalWaitsForMap() noexcept
+{
+	if (arrivalWaitsForMap && IsDedicatedCoopStarterMissionMapReady()) arrivalWaitsForMap = false;
+	return arrivalWaitsForMap;
 }
 bool DedicatedCoopArrivalDecisionPending() noexcept
 { return bound && (bound->size() || bound->failure()); }
