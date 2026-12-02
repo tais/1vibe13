@@ -91,6 +91,30 @@ bool PrepareAimedFirearmAttackCommand(
 	std::uint8_t aimTime,
 	AimedFirearmAttackCommand& output) noexcept;
 
+// The numbers stock's targeting cursor shows for an aimed shot (10.8),
+// computed on the server without firing. The shot's own checks
+// (PrepareAimedFirearmAttackCommand) decide whether it can be fired now; the
+// cost is CalcTotalAPsToAttack as those checks compute it, the chance is
+// stock's readout (CalcChanceToHitGun with the used weapon and the target's
+// level, restored afterwards, approximated when INACCURATE_CTH_READOUT is on).
+// Runs inside a private random stream (ScopedReconstructionRandom's fixed-seed
+// stream), so it never moves the campaign's. False for malformed input; true with
+// computed == false when there is no live shooter, target or gun.
+struct AimedFirearmAttackPreview
+{
+	bool computed = false;
+	bool possible = false;
+	std::int16_t actionPointCost = 0;
+	std::int16_t actionPointsAvailable = 0;
+	std::uint8_t chanceToHit = 0;
+	std::uint8_t maximumAim = 0;
+};
+bool PreviewAimedFirearmAttack(
+	TacticalEntityId actor,
+	TacticalEntityId target,
+	std::uint8_t aimTime,
+	AimedFirearmAttackPreview& output) noexcept;
+
 // Main-thread server seam for the native selected-actor reload action. The
 // client chooses neither an inventory slot nor ammunition: JA2 resolves both
 // under the same live checks at preparation and retained-command execution.

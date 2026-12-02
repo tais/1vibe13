@@ -463,6 +463,13 @@ public:
 	// price or hiring authority. Empty/invalid labels use a caller fallback.
 	bool campaignProfileNickname(std::uint16_t profile, std::array<wchar_t,32>& output) const noexcept;
 	CoopSession::FullEngineCoopClientResult requestCampaignHire(std::uint16_t profile, std::uint8_t days, bool buyGear) noexcept;
+	// A shot preview (10.8): see FullEngineCoopClient::requestTacticalPreview.
+	CoopSession::FullEngineCoopClientResult requestTacticalPreview(
+		const CoopSession::CoopTacticalPreviewRequest& request) noexcept;
+	// The latest answered preview and the request in flight (zeroed when
+	// absent); false while the campaign is not ready.
+	bool tacticalPreview(CoopSession::CoopTacticalPreviewResult& answered,
+		CoopSession::CoopTacticalPreviewRequest& pending) const noexcept;
 	bool campaignHireFeedback(CoopSession::CoopCampaignHireResult& output, bool& pending) const noexcept;
 	// Copied server observation, independent of tactical geometry/baseline.
 	// Never exposes the paused local checkpoint's clock as live campaign time.

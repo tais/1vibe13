@@ -9,6 +9,7 @@
 #include "CoopCampaignHire.h"
 #include "CoopConversation.h"
 #include "CoopMessageLog.h"
+#include "CoopTacticalPreview.h"
 #include "CoopInventoryProtocol.h"
 #include "CoopTacticalIntent.h"
 #include "CoopTacticalProtocol.h"
@@ -164,6 +165,14 @@ public:
 	FullEngineCoopClientResult receiveCampaignAimQuotes(const std::uint8_t* bytes, std::size_t size) noexcept;
 	FullEngineCoopClientResult receiveConversation(const std::uint8_t* bytes, std::size_t size) noexcept;
 	FullEngineCoopClientResult receiveMessageLog(const std::uint8_t* bytes, std::size_t size) noexcept;
+	FullEngineCoopClientResult receiveTacticalPreviewResult(const std::uint8_t* bytes, std::size_t size) noexcept;
+	// A shot preview (10.8): asks the authority for the numbers stock's
+	// targeting cursor shows. The caller sets world generation, shooter,
+	// target, kind and aim; the session and request id are filled here. The
+	// newest request replaces an unanswered one, and only its answer is kept.
+	FullEngineCoopClientResult requestTacticalPreview(CoopTacticalPreviewRequest request) noexcept;
+	const CoopTacticalPreviewRequest* pendingTacticalPreview() const noexcept;
+	const CoopTacticalPreviewResult* tacticalPreview() const noexcept;
 	const CoopCampaignEconomy* campaignEconomy() const noexcept;
 	// Old offers are hidden while the newer economy replacement is waiting for
 	// its matching quotes in the ordered inbound stream.
@@ -319,6 +328,9 @@ private:
 	CoopCampaignAimQuotes campaignAimQuotes_;
 	CoopConversation conversation_;
 	CoopMessageLog messageLog_;
+	CoopTacticalPreviewRequest pendingTacticalPreview_{};
+	CoopTacticalPreviewResult tacticalPreview_{};
+	std::uint64_t nextTacticalPreviewRequestId_ = 1;
 	CoopCampaignHireRequest pendingCampaignHire_;
 	CoopCampaignHireResult lastCampaignHireResult_;
 	std::int32_t pendingCampaignHireQuotedTotal_ = 0;

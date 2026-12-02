@@ -101,6 +101,37 @@ int TestInstalledSeed(std::uint64_t seed, std::uint64_t replacementSeed)
 		"reinstallation cannot replace or rewind the installed source");
 	return 0;
 }
+
+// The dedicated server's private stream (ScopedReconstructionRandom), used by
+// world reconstruction and the co-op shot preview: Random() inside the scope
+// draws from it, a nested scope does not take over, and the campaign stream
+// continues afterwards exactly as if nothing had been drawn.
+int TestPrivateScope()
+{
+	constexpr std::uint64_t seed = 0x5eed1234u;
+	Check(InstallGameSimulationRandom(seed) == GameSimulationRandomInstallError::None,
+		"the campaign stream installs");
+	SimulationRandom* installed = GetGameSimulationRandomSource();
+	SimulationRandom expected(seed);
+	Check(installed != nullptr && Random(1000) == expected.tryNext(1000).value,
+		"the campaign stream draws before the scope");
+	const SimulationRandomCheckpoint before = installed->checkpoint();
+	{
+		ScopedReconstructionRandom scope;
+		Check(scope.active(), "the first scope takes over Random()");
+		{
+			ScopedReconstructionRandom nested;
+			Check(!nested.active(), "a nested scope reports that it is not in charge");
+		}
+		for (int draw = 0; draw < 64; ++draw) (void)Random(1000);
+		Check(installed->checkpoint() == before, "draws inside the scope never touch the campaign stream");
+	}
+	for (int draw = 0; draw < 16; ++draw)
+		Check(Random(1000) == expected.tryNext(1000).value,
+			"after the scope the campaign stream continues exactly where it was");
+	Check(installed->checkpoint() == expected.checkpoint(), "the campaign stream position matches a fresh one");
+	return 0;
+}
 }
 
 int main(int argc, char** argv)
@@ -117,6 +148,8 @@ int main(int argc, char** argv)
 		return TestTypedObservation();
 	if (std::strcmp(argv[1], "--install-zero") == 0)
 		return TestInstalledSeed(0, std::numeric_limits<std::uint64_t>::max());
+	if (std::strcmp(argv[1], "--private-scope") == 0)
+		return TestPrivateScope();
 	if (std::strcmp(argv[1], "--install-max") == 0)
 		return TestInstalledSeed(
 			std::numeric_limits<std::uint64_t>::max(), 0);

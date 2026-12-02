@@ -493,6 +493,101 @@ bool HandleConversationKey(UINT32 key, UINT32 eventKind, FullEngineCoopClientCon
 	return true;
 }
 
+// The shot preview the aim feedback shows (10.8). While a gun is aimed at an
+// actor, the authority's numbers for exactly this shooter, target and aim are
+// kept current: asked again when the aim, the target, the shooter's points or
+// the target's tile change, or when an answer is overdue (a dropped request).
+struct ShotPreviewKey
+{
+	std::uint64_t worldGeneration = 0;
+	TacticalEntityId shooter;
+	TacticalEntityId target;
+	std::uint8_t aim = 0;
+	std::int16_t shooterPoints = 0;
+	std::int32_t targetGrid = -1;
+
+	bool valid() const noexcept { return worldGeneration != 0 && shooter.valid() && target.valid(); }
+	bool operator==(const ShotPreviewKey& other) const noexcept
+	{
+		return worldGeneration == other.worldGeneration && shooter == other.shooter && target == other.target &&
+			aim == other.aim && shooterPoints == other.shooterPoints && targetGrid == other.targetGrid;
+	}
+};
+ShotPreviewKey ShotPreviewAsked;
+std::uint64_t ShotPreviewAskedId = 0;
+std::uint64_t ShotPreviewAskedAt = 0;
+constexpr std::uint64_t ShotPreviewOverdueMs = 1000;
+constexpr std::uint64_t ShotPreviewSpacingMs = 100;
+
+// The shot aimed now: the controller's live state, never a copy taken earlier
+// in the frame (a key handled since then may have changed the aim).
+ShotPreviewKey CurrentShotPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	ShotPreviewKey key;
+	if (presentation.snapshot != nullptr && Controller.targetingAttack() && !Controller.meleeTargeting() &&
+		!Controller.attackTileSelected() && Controller.attackTarget().valid())
+	{
+		const TacticalActorSnapshot* const shooter = presentation.snapshot->find(Controller.selectedActor());
+		const TacticalActorSnapshot* const target = presentation.snapshot->find(Controller.attackTarget());
+		if (shooter != nullptr && target != nullptr)
+			key = {presentation.state.worldGeneration, shooter->id, target->id, Controller.attackAimTime(),
+				shooter->actionPoints, target->grid};
+	}
+	return key;
+}
+
+void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	const ShotPreviewKey wanted = CurrentShotPreviewKey(presentation);
+	if (!wanted.valid()) return;
+	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
+	CoopSession::CoopTacticalPreviewResult answered;
+	CoopSession::CoopTacticalPreviewRequest pending;
+	if (!runtime.tacticalPreview(answered, pending)) return;
+	const std::uint64_t now = FullEngineCoopClientMessageClock();
+	if (wanted == ShotPreviewAsked && ShotPreviewAskedId != 0)
+	{
+		// A usable answer stands; one in flight, or an answer without numbers,
+		// is given a second before asking again.
+		if (answered.request.requestId == ShotPreviewAskedId && answered.computed) return;
+		if (now - ShotPreviewAskedAt < ShotPreviewOverdueMs) return;
+	}
+	if (ShotPreviewAskedAt != 0 && now - ShotPreviewAskedAt < ShotPreviewSpacingMs) return;
+	CoopSession::CoopTacticalPreviewRequest request;
+	request.worldGeneration = wanted.worldGeneration;
+	request.shooter = wanted.shooter;
+	request.target = wanted.target;
+	request.aim = wanted.aim;
+	if (runtime.requestTacticalPreview(request) != CoopSession::FullEngineCoopClientResult::Success ||
+		!runtime.tacticalPreview(answered, pending) || pending.requestId == 0)
+		return;
+	ShotPreviewAsked = wanted;
+	ShotPreviewAskedId = pending.requestId;
+	ShotPreviewAskedAt = now;
+}
+
+// The answered preview for exactly the shot aimed now, or not ready.
+FullEngineCoopClientPresentationShotPreview CurrentShotPreview() noexcept
+{
+	FullEngineCoopClientPresentationShotPreview preview;
+	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
+	FullEngineCoopClientPresentationView presentation;
+	CoopSession::CoopTacticalPreviewResult answered;
+	CoopSession::CoopTacticalPreviewRequest pending;
+	if (ShotPreviewAskedId == 0 || !ShotPreviewAsked.valid() || !runtime.presentationView(presentation) ||
+		!(CurrentShotPreviewKey(presentation) == ShotPreviewAsked) ||
+		!runtime.tacticalPreview(answered, pending) ||
+		answered.request.requestId != ShotPreviewAskedId || !answered.computed)
+		return preview;
+	preview.ready = true;
+	preview.possible = answered.outcome == CoopSession::CoopTacticalPreviewOutcome::Ready;
+	preview.chance = answered.chance;
+	preview.maximumAim = answered.maximumAim;
+	preview.actionPoints = answered.actionPoints;
+	preview.availablePoints = answered.availablePoints;
+	return preview;
+}
+
 void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view,
 	bool retirementEligible, bool medicalModal) noexcept
@@ -1832,6 +1927,7 @@ void HandleFullEngineCoopClientInput() noexcept
 		runtime.selfRetirementPending() || runtime.retired())
 		RetirementConfirmation.cancel();
 	PreviousPresentationReady = presentationReady;
+	if (presentationReady) RefreshShotPreview(presentation);
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
 	{
@@ -2267,6 +2363,7 @@ bool CaptureFullEngineCoopClientPresentationControlFeedback(
 		candidate.attackTarget = Controller.attackTarget();
 		candidate.attackAimTime = Controller.attackAimTime();
 		candidate.attackTileGrid = Controller.attackTileSelected() ? Controller.attackTileGrid() : -1;
+		candidate.shotPreview = CurrentShotPreview();
 	}
 	else if (Controller.selectingDoor())
 	{

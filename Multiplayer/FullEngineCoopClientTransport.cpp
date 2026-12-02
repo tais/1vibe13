@@ -428,6 +428,12 @@ void FullEngineCoopClientTransport::HandleMessageLog(
 	QueueFromCallback(message, context, InboundKind::MessageLog);
 }
 
+void FullEngineCoopClientTransport::HandleTacticalPreviewResult(
+	ja2::mp::net::SdlNetMessage* message, void* context)
+{
+	QueueFromCallback(message, context, InboundKind::TacticalPreviewResult);
+}
+
 void FullEngineCoopClientTransport::HandleCampaignHireResult(
 	ja2::mp::net::SdlNetMessage* message, void* context)
 {
@@ -652,6 +658,8 @@ FullEngineCoopClientResult FullEngineCoopClientTransport::deliver(
 			return client_->receiveConversation(message.bytes.data(), message.size);
 		case InboundKind::MessageLog:
 			return client_->receiveMessageLog(message.bytes.data(), message.size);
+		case InboundKind::TacticalPreviewResult:
+			return client_->receiveTacticalPreviewResult(message.bytes.data(), message.size);
 		case InboundKind::CampaignHireResult:
 			return client_->receiveCampaignHireResult(message.bytes.data(), message.size);
 		case InboundKind::SelfRetirementResult:
@@ -793,6 +801,8 @@ bool FullEngineCoopClientTransport::registerMessages() noexcept
 				&FullEngineCoopClientTransport::HandleConversation, this) &&
 			transport_->RegisterMessage(CoopMessageLogMessageName,
 				&FullEngineCoopClientTransport::HandleMessageLog, this) &&
+			transport_->RegisterMessage(CoopTacticalPreviewResultMessageName,
+				&FullEngineCoopClientTransport::HandleTacticalPreviewResult, this) &&
 			transport_->RegisterMessage(CoopCampaignHireResultMessageName,
 				&FullEngineCoopClientTransport::HandleCampaignHireResult, this) &&
 			transport_->RegisterMessage(
@@ -849,6 +859,8 @@ bool FullEngineCoopClientTransport::validInbound(
 			return size == CoopConversationWireSize;
 		case InboundKind::MessageLog:
 			return size == CoopMessageLogWireSize;
+		case InboundKind::TacticalPreviewResult:
+			return size == CoopTacticalPreviewResultWireSize;
 		case InboundKind::CampaignHireResult:
 			return size == CoopCampaignHireResultWireSize;
 		case InboundKind::CampaignMetadata:
@@ -917,6 +929,8 @@ bool FullEngineCoopClientTransport::validOutbound(
 		return size == CoopCampaignActionRequestWireSize;
 	if (SameName(messageName, CoopCampaignHireRequestMessageName))
 		return size == CoopCampaignHireRequestWireSize;
+	if (SameName(messageName, CoopTacticalPreviewRequestMessageName))
+		return size == CoopTacticalPreviewRequestWireSize;
 	return false;
 }
 }

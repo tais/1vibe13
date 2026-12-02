@@ -134,6 +134,13 @@ target_include_directories(coop_message_log_tests PRIVATE
 target_compile_features(coop_message_log_tests PRIVATE cxx_std_17)
 add_test(NAME coop_message_log COMMAND coop_message_log_tests)
 
+add_executable(coop_tactical_preview_tests coop_tactical_preview_tests.cpp)
+target_include_directories(coop_tactical_preview_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_tactical_preview_tests PRIVATE cxx_std_17)
+add_test(NAME coop_tactical_preview COMMAND coop_tactical_preview_tests)
+
 add_executable(coop_campaign_groups_tests coop_campaign_groups_tests.cpp)
 target_include_directories(coop_campaign_groups_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
@@ -1160,6 +1167,8 @@ add_test(NAME game_random_install_zero
   COMMAND game_random_installation_tests --install-zero)
 add_test(NAME game_random_install_max
   COMMAND game_random_installation_tests --install-max)
+add_test(NAME game_random_private_scope
+  COMMAND game_random_installation_tests --private-scope)
 
 add_executable(dedicated_checkpoint_eligibility_tests
   dedicated_checkpoint_eligibility_tests.cpp)
@@ -2319,6 +2328,11 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
       -s ${CMAKE_CURRENT_SOURCE_DIR}
       -p test_full_engine_coop_installed_hover.py)
+  add_test(
+    NAME full_engine_coop_installed_fire_preview_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_fire_preview.py)
   add_test(
     NAME full_engine_coop_installed_peaceful_clock_probe
     COMMAND ${Python3_EXECUTABLE} -m unittest discover

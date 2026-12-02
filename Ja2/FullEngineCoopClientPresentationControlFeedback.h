@@ -25,6 +25,30 @@ inline constexpr std::size_t
 // Pointer-free capture of one synchronized controller state.  Fields outside
 // the selected mode must retain their canonical defaults; this prevents stale
 // local choices from leaking from a previous mode into native presentation.
+// The numbers stock's targeting cursor shows, as the authority computed them
+// for exactly the shot being aimed (10.8): its chance to hit and its cost at
+// this aim, and whether it can be fired now.
+struct FullEngineCoopClientPresentationShotPreview
+{
+	bool ready = false;
+	bool possible = false;
+	std::uint8_t chance = 0;
+	std::uint8_t maximumAim = 0;
+	std::int16_t actionPoints = 0;
+	std::int16_t availablePoints = 0;
+
+	bool operator==(const FullEngineCoopClientPresentationShotPreview& other) const noexcept
+	{
+		return ready == other.ready && possible == other.possible && chance == other.chance &&
+			maximumAim == other.maximumAim && actionPoints == other.actionPoints &&
+			availablePoints == other.availablePoints;
+	}
+	bool operator!=(const FullEngineCoopClientPresentationShotPreview& other) const noexcept
+	{
+		return !(*this == other);
+	}
+};
+
 struct FullEngineCoopClientPresentationControlFeedbackInput
 {
 	std::uint64_t currentWorldGeneration = 0;
@@ -44,6 +68,8 @@ struct FullEngineCoopClientPresentationControlFeedbackInput
 	std::uint8_t attackAimTime = 0;
 	// A gun aimed at a tile (fire at a tile) instead of an actor; -1 if none.
 	std::int32_t attackTileGrid = -1;
+	// The authority's numbers for an aimed shot at an actor, once answered.
+	FullEngineCoopClientPresentationShotPreview shotPreview;
 
 	std::int32_t doorBaseGrid = -1;
 	std::uint16_t doorStructureId = 0;
@@ -65,6 +91,7 @@ struct FullEngineCoopClientPresentationControlFeedback
 	std::int32_t attackTargetGrid = -1;
 	std::int8_t attackTargetLevel = 0;
 	std::uint8_t attackAimTime = 0;
+	FullEngineCoopClientPresentationShotPreview shotPreview;
 
 	std::int32_t doorBaseGrid = -1;
 	std::uint16_t doorStructureId = 0;
@@ -92,6 +119,7 @@ struct FullEngineCoopClientPresentationControlFeedback
 			attackTargetGrid == other.attackTargetGrid &&
 			attackTargetLevel == other.attackTargetLevel &&
 			attackAimTime == other.attackAimTime &&
+			shotPreview == other.shotPreview &&
 			doorBaseGrid == other.doorBaseGrid &&
 			doorStructureId == other.doorStructureId &&
 			doorOpen == other.doorOpen && bleeding == other.bleeding &&

@@ -30,6 +30,7 @@
 #include "DedicatedCoopContract.h"
 #include "DedicatedCoopConversation.h"
 #include "DedicatedCoopMessageLog.h"
+#include "DedicatedCoopTacticalPreview.h"
 #include "DedicatedCoopPostCombatCheckpointPolicy.h"
 #include "DedicatedCoopTacticalHost.h"
 #include "DedicatedCoopInventoryPublication.h"
@@ -1644,6 +1645,39 @@ struct DedicatedCoopRuntime::Impl
 		return true;
 	}
 
+	// A shot preview (10.8): answered at once to the asking peer only, from the
+	// live world, changing nothing. A malformed request, a second one from the
+	// same peer in one frame (an honest client keeps one in flight) and an
+	// answer the transport cannot take now are dropped; the client asks again.
+	void answerTacticalPreview(const CoopSession::FullEngineCoopCampaignInboundMessage& message,
+		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers>& answered,
+		std::size_t& answeredCount) noexcept
+	{
+		CoopSession::CoopTacticalPreviewRequest request;
+		if (!CoopSession::DecodeCoopTacticalPreviewRequest(message.bytes.data(), message.size, request) ||
+			request.sessionEpoch != sessionEpoch ||
+			std::find(answered.begin(), answered.begin() + answeredCount, message.peerIdentity) !=
+				answered.begin() + answeredCount ||
+			answeredCount == answered.size())
+			return;
+		answered[answeredCount++] = message.peerIdentity;
+		// Only the player the shooter is assigned to now gets numbers.
+		bool shooterOwned = false;
+		const auto& replication = tactical->server.replication();
+		for (std::size_t index = 0; index < replication.assignmentCount(); ++index)
+			if (const auto* assignment = replication.assignment(index); assignment && assignment->actor == request.shooter)
+			{
+				shooterOwned = assignment->peerIdentity == message.peerIdentity;
+				break;
+			}
+		const CoopSession::CoopTacticalPreviewResult result =
+			AnswerDedicatedCoopTacticalPreview(request, shooterOwned);
+		CoopSession::CoopTacticalPreviewResultBytes bytes;
+		if (CoopSession::EncodeCoopTacticalPreviewResult(result, bytes))
+			(void)tactical->listener.sendToPeer(message.peerIdentity,
+				CoopSession::CoopTacticalPreviewResultMessageName, bytes.data(), bytes.size());
+	}
+
 	bool pumpCampaignInboundAndOutbound(DedicatedCoopRuntime& runtime) noexcept
 	{
 		if (tactical == nullptr || tactical->campaignSync == nullptr)
@@ -1652,9 +1686,16 @@ struct DedicatedCoopRuntime::Impl
 				"campaign-sync.pump", "campaign synchronizer is unavailable");
 			return false;
 		}
+		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> previewed{};
+		std::size_t previewedCount = 0;
 		CoopSession::FullEngineCoopCampaignInboundMessage message;
 		while (tactical->listener.popCampaignInbound(message))
 		{
+			if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::PreviewRequest)
+			{
+				answerTacticalPreview(message, previewed, previewedCount);
+				continue;
+			}
 			if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::HireRequest)
 			{
 				if (!handleCampaignHireRequest(message)) return false;

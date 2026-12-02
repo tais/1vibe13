@@ -6239,6 +6239,84 @@ require_ordered_fragments(coop_damage_passive_ui_source
   "!PrepareDamageNumbers(model, layout, preparedDamage))"
   "RenderDamageNumbers(preparedDamage,")
 
+# 10.8 (first slice): an aimed shot's chance and cost before it is fired. The
+# server computes stock's numbers with the shot's own checks inside a private
+# random stream, restores what it touched and never fires or spends; it
+# answers the asking player only, only for a shooter assigned to that player
+# and in the same world; the client keeps only the answer to its request in
+# flight and shows it in the aim feedback.
+file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_preview_command_source)
+require_ordered_fragments(coop_preview_command_source
+  "The shot preview must use the shot's own checks and stock's readout without changing anything"
+  "bool PreviewAimedFirearmAttack("
+  "ScopedReconstructionRandom privateRandom;"
+  "if (!privateRandom.active()) return false;"
+  "const INT16 cost = CalcTotalAPsToAttack(shooter, grid, TRUE, static_cast<INT16>(aimTime));"
+  "shooter->targeting().level() = aimed->position().level();"
+  "if (gGameExternalOptions.fApproximateCTH) chance = ChanceToHitApproximation(shooter, chance);"
+  "shooter->targeting().level() = previousLevel;"
+  "shooter->attackSelection().weapon() = previousWeapon;"
+  "preview.possible = PrepareAimedFirearmAttackCommand(actor, target, aimTime, prepared);")
+extract_bounded_slice(coop_preview_command_source
+  "bool PreviewAimedFirearmAttack("
+  "std::uint64_t CaptureInventorySwapObjectState("
+  coop_preview_command_slice
+  "The shot preview must sit before the inventory capture helpers")
+foreach(coop_preview_forbidden IN ITEMS "HandleItem" "FireWeapon" "DeductPoints" "SendBeginFireWeaponEvent")
+  string(FIND "${coop_preview_command_slice}" "${coop_preview_forbidden}" coop_preview_forbidden_position)
+  if(NOT coop_preview_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The shot preview must never fire or spend points: found '${coop_preview_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTacticalPreview.cpp" coop_preview_answer_source)
+require_ordered_fragments(coop_preview_answer_source
+  "A preview must be refused for another world or another player's merc before anything is computed"
+  "if (identity.worldGeneration != request.worldGeneration)"
+  "if (!shooterOwned)"
+  "PreviewAimedFirearmAttack(request.shooter, request.target, request.aim, preview)")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_preview_runtime_source)
+require_ordered_fragments(coop_preview_runtime_source
+  "The runtime must answer each preview to the asking peer only, once per frame per peer"
+  "void answerTacticalPreview("
+  "shooterOwned = assignment->peerIdentity == message.peerIdentity;"
+  "AnswerDedicatedCoopTacticalPreview(request, shooterOwned);"
+  "(void)tactical->listener.sendToPeer(message.peerIdentity,"
+  "CoopSession::CoopTacticalPreviewResultMessageName"
+  "if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::PreviewRequest)"
+  "answerTacticalPreview(message, previewed, previewedCount);")
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopAdmissionListener.cpp" coop_preview_listener_source)
+require_ordered_fragments(coop_preview_listener_source
+  "The listener must take preview requests and send answers only at their exact widths"
+  "if (std::strcmp(name, CoopTacticalPreviewResultMessageName) == 0)"
+  "return size == CoopTacticalPreviewResultWireSize;"
+  "case FullEngineCoopCampaignInboundKind::PreviewRequest:"
+  "return size == CoopTacticalPreviewRequestWireSize;")
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopClient.cpp" coop_preview_client_source)
+require_ordered_fragments(coop_preview_client_source
+  "The client must keep only the answer to its preview in flight"
+  "FullEngineCoopClientResult FullEngineCoopClient::requestTacticalPreview(CoopTacticalPreviewRequest request) noexcept"
+  "pendingTacticalPreview_ = request;"
+  "!SameCoopTacticalPreviewRequest(candidate.request, pendingTacticalPreview_))"
+  "tacticalPreview_ = candidate;")
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopClientTransport.cpp" coop_preview_transport_source)
+require_ordered_fragments(coop_preview_transport_source
+  "The client transport must carry preview requests and answers at their exact widths"
+  "return client_->receiveTacticalPreviewResult(message.bytes.data(), message.size);"
+  "case InboundKind::TacticalPreviewResult:\n\t\t\treturn size == CoopTacticalPreviewResultWireSize;"
+  "if (SameName(messageName, CoopTacticalPreviewRequestMessageName))")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_preview_screen_source)
+require_ordered_fragments(coop_preview_screen_source
+  "The Screen must keep the preview for the shot aimed now and show only its answer"
+  "ShotPreviewKey CurrentShotPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept"
+  "void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation) noexcept"
+  "const ShotPreviewKey wanted = CurrentShotPreviewKey(presentation);"
+  "if (answered.request.requestId == ShotPreviewAskedId && answered.computed) return;"
+  "FullEngineCoopClientPresentationShotPreview CurrentShotPreview() noexcept"
+  "!(CurrentShotPreviewKey(presentation) == ShotPreviewAsked) ||"
+  "answered.request.requestId != ShotPreviewAskedId || !answered.computed)"
+  "if (presentationReady) RefreshShotPreview(presentation);"
+  "candidate.shotPreview = CurrentShotPreview();")
+
 # 10.5 (first slice): the client's cursor is the stock cursor for what a
 # click would do, from a pure policy over the controller's modes; a cursor
 # that cannot be drawn falls back to the plain arrow, never stops the client.
@@ -11707,7 +11785,8 @@ foreach(dedicated_live_listener_registration IN ITEMS
     "CoopCampaignSyncResyncMessageName"
     "CoopCampaignTimeRequestMessageName"
     "CoopCampaignActionRequestMessageName"
-    "CoopCampaignHireRequestMessageName")
+    "CoopCampaignHireRequestMessageName"
+    "CoopTacticalPreviewRequestMessageName")
   string(REGEX MATCHALL
     "RegisterMessage\\([ \t\r\n]*${dedicated_live_listener_registration}"
     dedicated_live_listener_registration_matches
@@ -11723,9 +11802,9 @@ string(REGEX MATCHALL "RegisterMessage\\(" dedicated_live_listener_handlers
   "${dedicated_live_listener_start_slice}")
 list(LENGTH dedicated_live_listener_handlers
   dedicated_live_listener_handler_count)
-if(NOT dedicated_live_listener_handler_count EQUAL 14)
+if(NOT dedicated_live_listener_handler_count EQUAL 15)
   message(FATAL_ERROR
-    "Full-engine co-op listener must register exactly fourteen isolated handlers")
+    "Full-engine co-op listener must register exactly fifteen isolated handlers")
 endif()
 
 set(dedicated_live_listener_admission_marker
@@ -17187,6 +17266,7 @@ foreach(dedicated_live_client_inbound_name IN ITEMS
     "CoopCampaignAimQuotesMessageName"
     "CoopConversationMessageName"
     "CoopMessageLogMessageName"
+    "CoopTacticalPreviewResultMessageName"
     "CoopCampaignHireResultMessageName"
     "CoopAdmissionSelfRetirementResultMessageName"
     "CoopCampaignSyncMetadataMessageName"
@@ -17209,9 +17289,9 @@ string(REGEX MATCHALL "RegisterMessage\\("
   "${dedicated_live_client_transport_register_slice}")
 list(LENGTH dedicated_live_client_inbound_handlers
   dedicated_live_client_inbound_handler_count)
-if(NOT dedicated_live_client_inbound_handler_count EQUAL 20)
+if(NOT dedicated_live_client_inbound_handler_count EQUAL 21)
   message(FATAL_ERROR
-    "Co-op client transport must register exactly twenty inbound handlers")
+    "Co-op client transport must register exactly twenty-one inbound handlers")
 endif()
 
 # Friendly strategic groups are an independent read-only observation. Neither
@@ -17918,14 +17998,16 @@ require_ordered_fragments(dedicated_live_client_transport_outbound_slice
   "CoopCampaignActionRequestWireSize"
   "CoopCampaignHireRequestMessageName"
   "CoopCampaignHireRequestWireSize"
+  "CoopTacticalPreviewRequestMessageName"
+  "CoopTacticalPreviewRequestWireSize"
   "return false")
 string(REGEX MATCHALL "SameName\\(" dedicated_live_client_outbound_names
   "${dedicated_live_client_transport_outbound_slice}")
 list(LENGTH dedicated_live_client_outbound_names
   dedicated_live_client_outbound_name_count)
-if(NOT dedicated_live_client_outbound_name_count EQUAL 14)
+if(NOT dedicated_live_client_outbound_name_count EQUAL 15)
   message(FATAL_ERROR
-    "Co-op client transport must admit exactly fourteen outbound namespaces")
+    "Co-op client transport must admit exactly fifteen outbound namespaces")
 endif()
 
 set(dedicated_live_client_transport_callback_marker

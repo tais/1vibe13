@@ -4,6 +4,7 @@
 #include "CoopCampaignBootstrapProtocol.h"
 #include "CoopCampaignAction.h"
 #include "CoopCampaignHire.h"
+#include "CoopTacticalPreview.h"
 #include "CoopCampaignSyncProtocol.h"
 #include "CoopCampaignTime.h"
 #include "CoopHandshakeProtocol.h"
@@ -41,6 +42,9 @@ constexpr std::size_t MaximumCoopCampaignInboundWireSize =
 static_assert(CoopCampaignSyncResultWireSize <=
 	MaximumCoopCampaignInboundWireSize,
 	"the bounded campaign inbox must hold a sync result");
+static_assert(CoopTacticalPreviewRequestWireSize <=
+	MaximumCoopCampaignInboundWireSize,
+	"the bounded campaign inbox must hold a shot preview request");
 static_assert(CoopCampaignSyncResyncWireSize <=
 	MaximumCoopCampaignInboundWireSize,
 	"the bounded campaign inbox must hold a resync request");
@@ -86,7 +90,9 @@ enum class FullEngineCoopCampaignInboundKind : std::uint8_t
 	Resync = 3,
 	TimeRequest = 4,
 	ActionRequest = 5,
-	HireRequest = 6
+	HireRequest = 6,
+	// A read-only question about a shot (10.8); answered to the asking peer only.
+	PreviewRequest = 7
 };
 
 // Campaign-control callbacks use the same transport-authenticated identity as
@@ -289,6 +295,8 @@ private:
 	static void HandleCampaignActionRequestMessage(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleCampaignHireRequestMessage(
+		ja2::mp::net::SdlNetMessage* message, void* context);
+	static void HandleTacticalPreviewRequestMessage(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleCampaignResyncMessage(
 		ja2::mp::net::SdlNetMessage* message, void* context);

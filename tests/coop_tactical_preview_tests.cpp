@@ -1,0 +1,85 @@
+#include "CoopTacticalPreview.h"
+#include <cstdio>
+
+using namespace CoopSession;
+namespace
+{
+int failures = 0;
+#define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
+
+CoopTacticalPreviewRequest Request()
+{
+	CoopTacticalPreviewRequest value;
+	value.sessionEpoch = 7; value.worldGeneration = 3; value.requestId = 41;
+	value.shooter = {1, 2}; value.target = {40, 9}; value.aim = 2;
+	return value;
+}
+
+void RequestCodec()
+{
+	const auto request = Request();
+	CoopTacticalPreviewRequestBytes bytes{};
+	CHECK(EncodeCoopTacticalPreviewRequest(request, bytes) && bytes[0] == 'J' && bytes[2] == 'P' && bytes[3] == 'Q' &&
+		bytes[6] == 1 && bytes[7] == 2 && bytes[8] == 7 && bytes[16] == 3 && bytes[24] == 41 && bytes[32] == 1 &&
+		bytes[34] == 2 && bytes[38] == 40 && bytes[40] == 9, "fixed little-endian request layout");
+	CoopTacticalPreviewRequest decoded;
+	CHECK(DecodeCoopTacticalPreviewRequest(bytes.data(), bytes.size(), decoded) &&
+		SameCoopTacticalPreviewRequest(decoded, request), "the request roundtrips exactly");
+	for (std::size_t size : {std::size_t(0), CoopTacticalPreviewRequestWireSize - 1, CoopTacticalPreviewRequestWireSize + 1})
+		CHECK(!DecodeCoopTacticalPreviewRequest(bytes.data(), size, decoded), "only the exact width decodes");
+	for (std::size_t at : {std::size_t(3), std::size_t(4), std::size_t(6), std::size_t(44)})
+	{
+		auto bad = bytes; bad[at] ^= 0x5a;
+		CHECK(!DecodeCoopTacticalPreviewRequest(bad.data(), bad.size(), decoded), "magic, version, kind and reserved bytes are checked");
+	}
+	auto self = request; self.target = self.shooter;
+	CHECK(!EncodeCoopTacticalPreviewRequest(self, bytes), "a shooter never aims at itself");
+	auto wide = request; wide.aim = MaximumCoopTacticalPreviewAim + 1;
+	CHECK(!EncodeCoopTacticalPreviewRequest(wide, bytes), "aim is a small count");
+	auto anonymous = request; anonymous.requestId = 0;
+	CHECK(!EncodeCoopTacticalPreviewRequest(anonymous, bytes), "every request has an id");
+}
+
+void ResultCodec()
+{
+	CoopTacticalPreviewResult result;
+	result.request = Request();
+	result.outcome = CoopTacticalPreviewOutcome::Ready;
+	result.computed = true; result.chance = 63; result.maximumAim = 4;
+	result.actionPoints = 8; result.availablePoints = 22; result.turnSerial = 5;
+	CoopTacticalPreviewResultBytes bytes{};
+	CHECK(EncodeCoopTacticalPreviewResult(result, bytes) && bytes[3] == 'R' && bytes[24] == 41 && bytes[48] == 1 &&
+		bytes[49] == 1 && bytes[50] == 63 && bytes[51] == 4 && bytes[52] == 8 && bytes[54] == 22 && bytes[56] == 5,
+		"fixed little-endian result layout echoing the request");
+	CoopTacticalPreviewResult decoded;
+	CHECK(DecodeCoopTacticalPreviewResult(bytes.data(), bytes.size(), decoded) &&
+		SameCoopTacticalPreviewRequest(decoded.request, result.request) && decoded.chance == 63 &&
+		decoded.actionPoints == 8 && decoded.availablePoints == 22 && decoded.turnSerial == 5,
+		"the result roundtrips exactly");
+	auto refused = result; refused.outcome = CoopTacticalPreviewOutcome::Refused;
+	CHECK(EncodeCoopTacticalPreviewResult(refused, bytes), "a refused shot can still carry its numbers");
+	auto blind = result; blind.outcome = CoopTacticalPreviewOutcome::Ready; blind.computed = false;
+	blind.chance = 0; blind.maximumAim = 0; blind.actionPoints = 0; blind.availablePoints = 0;
+	CHECK(!EncodeCoopTacticalPreviewResult(blind, bytes), "a ready shot always has its numbers");
+	auto stale = blind; stale.outcome = CoopTacticalPreviewOutcome::Stale;
+	CHECK(EncodeCoopTacticalPreviewResult(stale, bytes), "a stale answer has no numbers");
+	auto leaking = result; leaking.outcome = CoopTacticalPreviewOutcome::NotYours;
+	CHECK(!EncodeCoopTacticalPreviewResult(leaking, bytes), "an answer for another player's merc never carries numbers");
+	auto sure = result; sure.chance = 101;
+	CHECK(!EncodeCoopTacticalPreviewResult(sure, bytes), "a chance is a percentage");
+	EncodeCoopTacticalPreviewResult(result, bytes);
+	auto flag = bytes; flag[49] = 2;
+	CHECK(!DecodeCoopTacticalPreviewResult(flag.data(), flag.size(), decoded), "the computed flag is a strict boolean");
+	auto outcome = bytes; outcome[48] = 6;
+	CHECK(!DecodeCoopTacticalPreviewResult(outcome.data(), outcome.size(), decoded), "only known outcomes decode");
+}
+}
+
+int main()
+{
+	RequestCodec();
+	ResultCodec();
+	if (failures) return 1;
+	std::printf("coop tactical preview tests passed\n");
+	return 0;
+}

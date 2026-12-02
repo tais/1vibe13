@@ -1582,11 +1582,16 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 	else if (name == "F") key = 'f';
 	else if (name == "Z") key = 'z';
 	else if (name == "ESC") key = ESC;
+	else if (name == "TAB") key = TAB;
+	else if (name == "ENTER") key = ENTER;
+	else if (name == "PLUS") key = '+';
+	else if (name == "MINUS") key = '-';
 	if (key == 0 || GetCurrentScreen() != GAME_SCREEN)
 	{
-		char message[160];
+		char message[180];
 		std::snprintf(message, sizeof(message),
-			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, HOME, F, Z or ESC on the tactical screen (key %u, screen %u)",
+			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, HOME, F, Z, ESC, TAB, ENTER, PLUS or MINUS on the tactical "
+			"screen (key %u, screen %u)",
 			static_cast<unsigned>(key), static_cast<unsigned>(GetCurrentScreen()));
 		ReplyError(request, message);
 		return;
@@ -1698,6 +1703,45 @@ void ReplyHover(std::uint64_t request) noexcept
 	}
 	else std::printf(",\"actor\":null");
 	std::printf("}");
+	FlushReply();
+}
+
+// AIM_PREVIEW: the Screen's aim (shooter, target, aim), the authority's
+// numbers its feedback holds for exactly that shot (10.8), and the feedback
+// line the tactical view drew last.
+void ReplyAimPreview(std::uint64_t request) noexcept
+{
+	FullEngineCoopClientPresentationView presentation;
+	FullEngineCoopClientPresentationControlFeedbackInput feedback;
+	FullEngineCoopClientPresentationControlFeedbackTextPlan drawn;
+	const bool ready = GetCurrentScreen() == GAME_SCREEN &&
+		GetFullEngineCoopClientRuntime().presentationView(presentation) &&
+		CaptureFullEngineCoopClientPresentationControlFeedback(presentation.state.worldGeneration,
+			presentation.assignedActors.data(), presentation.assignedActorCount, feedback);
+	const bool aiming = ready && feedback.mode == FullEngineCoopClientPresentationControlMode::Attack &&
+		feedback.attackTarget.valid();
+	const bool text = ready && CaptureFullEngineCoopClientPresentationControlFeedbackText(drawn);
+	std::printf("%s{\"request\":%llu,\"kind\":\"aim_preview\",\"aiming\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), aiming ? "true" : "false");
+	if (aiming)
+	{
+		const FullEngineCoopClientPresentationShotPreview& preview = feedback.shotPreview;
+		std::printf(",\"shooter\":[%u,%u],\"target\":[%u,%u],\"aim\":%u,\"preview\":{\"ready\":%s,"
+			"\"possible\":%s,\"chance\":%u,\"max_aim\":%u,\"ap\":%d,\"available\":%d}",
+			unsigned(feedback.selectedActor.slot), unsigned(feedback.selectedActor.incarnation),
+			unsigned(feedback.attackTarget.slot), unsigned(feedback.attackTarget.incarnation),
+			unsigned(feedback.attackAimTime), preview.ready ? "true" : "false", preview.possible ? "true" : "false",
+			unsigned(preview.chance), unsigned(preview.maximumAim), int(preview.actionPoints),
+			int(preview.availablePoints));
+	}
+	std::printf(",\"text\":\"");
+	for (std::size_t index = 0; text && index < drawn.textLength && index < drawn.ascii.size(); ++index)
+	{
+		const char character = drawn.ascii[index];
+		if (character == '"' || character == '\\') std::printf("\\%c", character);
+		else if (character >= 32 && character < 127) std::printf("%c", character);
+	}
+	std::printf("\"}");
 	FlushReply();
 }
 
@@ -3208,6 +3252,12 @@ private:
 			if (!cursor.exhausted()) ReplyError(request, "turn banner verbs take only a request id");
 			else if (operation == "TURN_UI") ReplyTurnUi(request);
 			else ReplyEndTurnClick(request);
+			return;
+		}
+		if (operation == "AIM_PREVIEW")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "AIM_PREVIEW takes only a request id");
+			else ReplyAimPreview(request);
 			return;
 		}
 		if (operation == "DAMAGE_UI")

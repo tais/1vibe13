@@ -890,6 +890,7 @@ FullEngineCoopClientResult FullEngineCoopClient::fail(
 	campaignStatus_ = {}; lastArrivalDecision_ = lastSurrenderOffer_ = lastBattleNotice_ = lastMeanwhile_ = 0;
 	campaignGroups_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
+	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0; nextCampaignHireRequestId_ = 1;
 	pendingCampaignAction_ = {}; lastCampaignActionResult_ = {}; nextCampaignActionRequestId_ = 1;
 	pendingCampaignTime_ = {}; lastCampaignTimeResult_ = {};
@@ -1008,6 +1009,7 @@ void FullEngineCoopClient::clearCredentials() noexcept
 	campaignStatus_ = {}; lastArrivalDecision_ = lastSurrenderOffer_ = lastBattleNotice_ = lastMeanwhile_ = 0;
 	campaignGroups_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
+	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0; nextCampaignHireRequestId_ = 1;
 	pendingCampaignAction_ = {}; lastCampaignActionResult_ = {}; nextCampaignActionRequestId_ = 1;
 	pendingCampaignTime_ = {}; lastCampaignTimeResult_ = {}; nextCampaignTimeRequestId_ = 1;
@@ -1082,6 +1084,7 @@ void FullEngineCoopClient::clearConnectionState() noexcept
 	campaignStatus_ = {}; lastArrivalDecision_ = lastSurrenderOffer_ = lastBattleNotice_ = lastMeanwhile_ = 0;
 	campaignGroups_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
+	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0; nextCampaignHireRequestId_ = 1;
 	// A lost campaign, hire or time request has an unknown outcome. Observe fresh server state on
 	// reconnect; never replay a resume (unlike deliberate permanent retirement).
@@ -1241,6 +1244,55 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveMessageLog(const std::ui
 		return fail(FullEngineCoopClientResult::InvalidMessage);
 	messageLog_ = candidate;
 	return FullEngineCoopClientResult::Success;
+}
+
+FullEngineCoopClientResult FullEngineCoopClient::requestTacticalPreview(CoopTacticalPreviewRequest request) noexcept
+{
+	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_ || !sessionEpoch_ ||
+		state_ != FullEngineCoopClientState::Active)
+		return FullEngineCoopClientResult::InvalidState;
+	if (!nextTacticalPreviewRequestId_) return FullEngineCoopClientResult::SequenceExhausted;
+	request.sessionEpoch = sessionEpoch_;
+	request.requestId = nextTacticalPreviewRequestId_;
+	CoopTacticalPreviewRequestBytes bytes;
+	if (!EncodeCoopTacticalPreviewRequest(request, bytes)) return FullEngineCoopClientResult::InvalidIntent;
+	if (!sendFrame(CoopTacticalPreviewRequestMessageName, bytes.data(), bytes.size()))
+		return fail(FullEngineCoopClientResult::WireFailure);
+	pendingTacticalPreview_ = request;
+	nextTacticalPreviewRequestId_ = request.requestId == UINT64_MAX ? 0 : request.requestId + 1;
+	return FullEngineCoopClientResult::Success;
+}
+
+FullEngineCoopClientResult FullEngineCoopClient::receiveTacticalPreviewResult(
+	const std::uint8_t* bytes, std::size_t size) noexcept
+{
+	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_ ||
+		(state_ != FullEngineCoopClientState::AwaitingBaseline && state_ != FullEngineCoopClientState::Active &&
+		 state_ != FullEngineCoopClientState::ResyncRequired && state_ != FullEngineCoopClientState::Retiring))
+		return FullEngineCoopClientResult::InvalidState;
+	CoopTacticalPreviewResult candidate;
+	if (!DecodeCoopTacticalPreviewResult(bytes, size, candidate))
+		return fail(FullEngineCoopClientResult::InvalidMessage);
+	// Only the answer to the request in flight is kept; an older one is late
+	// and a preview is advisory, so it is simply dropped.
+	if (candidate.request.sessionEpoch != sessionEpoch_ || !pendingTacticalPreview_.requestId ||
+		!SameCoopTacticalPreviewRequest(candidate.request, pendingTacticalPreview_))
+		return FullEngineCoopClientResult::Success;
+	tacticalPreview_ = candidate;
+	pendingTacticalPreview_ = {};
+	return FullEngineCoopClientResult::Success;
+}
+
+const CoopTacticalPreviewRequest* FullEngineCoopClient::pendingTacticalPreview() const noexcept
+{
+	return pendingTacticalPreview_.requestId && pendingTacticalPreview_.sessionEpoch == sessionEpoch_
+		? &pendingTacticalPreview_ : nullptr;
+}
+
+const CoopTacticalPreviewResult* FullEngineCoopClient::tacticalPreview() const noexcept
+{
+	return tacticalPreview_.request.requestId && tacticalPreview_.request.sessionEpoch == sessionEpoch_
+		? &tacticalPreview_ : nullptr;
 }
 
 FullEngineCoopClientResult FullEngineCoopClient::requestCampaignHire(std::uint16_t profile, std::uint8_t days, bool buyGear) noexcept

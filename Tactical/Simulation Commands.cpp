@@ -56,6 +56,9 @@
 #include "Interface Items.h"
 #include "Isometric Utils.h"
 #include "Items.h"
+#include "random.h"
+#include "TacticalActorEquipment.h"
+#include "UI Cursors.h"
 #include "LOS.h"
 #include "Map Information.h"
 #include "Keys.h"
@@ -4309,6 +4312,57 @@ bool PrepareAimedFirearmAttackCommand(
 		checkedActor != liveActor || checkedTarget != liveTarget)
 		return false;
 	output = prepared;
+	return true;
+}
+
+bool PreviewAimedFirearmAttack(
+	TacticalEntityId actor,
+	TacticalEntityId target,
+	std::uint8_t aimTime,
+	AimedFirearmAttackPreview& output) noexcept
+{
+	output = {};
+	if (!actor.valid() || !target.valid() || actor == target ||
+		aimTime > TacticalMaximumAimedFirearmAimTime || !IsJa2TacticalWorldLoaded())
+		return false;
+	// A preview never moves the campaign's random numbers.
+	ScopedReconstructionRandom privateRandom;
+	if (!privateRandom.active()) return false;
+	TacticalActor* const shooter = ResolveLiveCommandActor(actor);
+	TacticalActor* const aimed = ResolveLiveCommandActor(target);
+	if (!shooter || !aimed || shooter->inventory().size() <= HANDPOS ||
+		shooter->attackSelection().hand() != HANDPOS) return true;
+	const OBJECTTYPE& hand = shooter->inventory()[HANDPOS];
+	const INT32 grid = aimed->position().gridNo();
+	if (!hand.exists() || hand.usItem >= MAXITEMS || Item[hand.usItem].usItemClass != IC_GUN ||
+		TileIsOutOfBounds(grid)) return true;
+	AimedFirearmAttackPreview preview;
+	// The cost exactly as the shot's own checks compute it.
+	const INT16 cost = CalcTotalAPsToAttack(shooter, grid, TRUE, static_cast<INT16>(aimTime));
+	if (cost < 0) return true;
+	const UINT8 allowedAim = AllowedAimingLevels(shooter, grid);
+	// The chance as stock's own readout computes it (DisplayCover.cpp): the
+	// weapon actually used and the target's level set, restored afterwards,
+	// and the approximation a player sees when INACCURATE_CTH_READOUT is on.
+	const INT8 previousLevel = shooter->targeting().level();
+	const UINT16 previousWeapon = shooter->attackSelection().weapon();
+	OBJECTTYPE* const used = TacticalActorEquipment::usedWeapon(*shooter, &shooter->inventory()[HANDPOS]);
+	shooter->attackSelection().weapon() = used != nullptr ? used->usItem : hand.usItem;
+	shooter->targeting().level() = aimed->position().level();
+	UINT32 chance = CalcChanceToHitGun(shooter, grid, static_cast<INT16>(aimTime),
+		shooter->attackSelection().shotLocation());
+	if (gGameExternalOptions.fApproximateCTH) chance = ChanceToHitApproximation(shooter, chance);
+	shooter->targeting().level() = previousLevel;
+	shooter->attackSelection().weapon() = previousWeapon;
+	AimedFirearmAttackCommand prepared;
+	preview.possible = PrepareAimedFirearmAttackCommand(actor, target, aimTime, prepared);
+	preview.computed = true;
+	preview.actionPointCost = cost;
+	preview.actionPointsAvailable = static_cast<std::int16_t>(std::max<INT32>(0, shooter->actionPoints().current()));
+	preview.chanceToHit = static_cast<std::uint8_t>(chance > 100 ? 100 : chance);
+	preview.maximumAim = static_cast<std::uint8_t>(allowedAim > TacticalMaximumAimedFirearmAimTime
+		? TacticalMaximumAimedFirearmAimTime : allowedAim);
+	output = preview;
 	return true;
 }
 

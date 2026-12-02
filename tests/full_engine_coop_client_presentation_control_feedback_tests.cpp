@@ -398,6 +398,40 @@ void TestAttackDerivesExactAuthorityTarget()
 		"maximum authoritative firearm aim time remains representable");
 }
 
+void TestAttackShowsTheAuthorityShotPreview()
+{
+	const auto snapshot = Snapshot();
+	Input input = BaseInput();
+	input.mode = Mode::Attack;
+	input.attackTarget = {7, 700};
+	input.attackAimTime = 2;
+	input.shotPreview.ready = true;
+	input.shotPreview.possible = true;
+	input.shotPreview.chance = 63;
+	input.shotPreview.maximumAim = 4;
+	input.shotPreview.actionPoints = 8;
+	input.shotPreview.availablePoints = 22;
+	Plan plan;
+	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
+		plan.feedback.shotPreview == input.shotPreview &&
+		TextEquals(plan,
+			"Fire target 7:700 grid 42 level 1 | aim 2 of 4 | hit 63% | AP 8 of 22 | Enter fire, Esc cancel"),
+		"an answered preview shows stock's numbers for exactly the aimed shot");
+	input.shotPreview.possible = false;
+	input.shotPreview.actionPoints = 30;
+	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
+		TextEquals(plan,
+			"Fire target 7:700 grid 42 level 1 | aim 2 of 4 | hit 63% | AP 30 of 22 | can't fire now, Esc cancel"),
+		"a refused shot still shows its numbers and says it cannot be fired now");
+	input.shotPreview.chance = 101;
+	CHECK(!BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan),
+		"a chance above 100 is not a preview");
+	input.shotPreview = {};
+	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
+		TextEquals(plan, "Fire target 7:700 grid 42 level 1 | aim 2 | Enter fire, Esc cancel"),
+		"until the answer arrives the line is the plain aim");
+}
+
 void TestAttackWithoutAnActorAimsAtATileOrWaits()
 {
 	const auto snapshot = Snapshot();
@@ -562,6 +596,7 @@ int main()
 	TestMedicalPatientNamesClearAndStayBounded();
 	TestDestinationDigitsAndReverse();
 	TestAttackDerivesExactAuthorityTarget();
+	TestAttackShowsTheAuthorityShotPreview();
 	TestAttackWithoutAnActorAimsAtATileOrWaits();
 	TestAttackRejectsStaleOrIneligibleTargetsTransactionally();
 	TestDoorUsesExactCurrentTokenAndState();

@@ -5203,3 +5203,63 @@ then bandages itself as before.
 Negative control (the tracker never observing): the wound lands on both
 clients' replicated state, but no number floats on either and the probe
 fails.
+
+## Phase 10.8 (first slice): an aimed shot's chance and cost before firing
+
+- Stock's targeting cursor shows, before a shot, what it will cost in action
+  points at the chosen aim and its chance to hit. A co-op client has neither
+  the shooter's stats nor the rules, so its aim line showed only the target
+  and the aim.
+- Now the client asks the server (`coop.tactical.preview.request`, 48
+  bytes; answer `coop.tactical.preview.result`, 64 bytes; see
+  `Multiplayer/CoopTacticalPreview.h`). The request names the world, the
+  shooter, the target and the aim. The answer says Ready (the shot can be
+  fired now), Refused (its own checks refuse it now, with the numbers when
+  they could be computed), Stale (another world), NotYours (another
+  player's merc: no numbers) or Unavailable.
+- The server computes stock's numbers with the shot's own code
+  (`PreviewAimedFirearmAttack` in `Tactical/Simulation Commands.cpp`): the
+  shot's checks (`PrepareAimedFirearmAttackCommand`) decide Ready or
+  Refused, the cost is `CalcTotalAPsToAttack` as those checks compute it,
+  and the chance is stock's own readout (`DisplayCover.cpp`): the weapon
+  actually used and the target's level set, `CalcChanceToHitGun`, and
+  `ChanceToHitApproximation` when `INACCURATE_CTH_READOUT` is on (it is in
+  the shipped 1.13 options, so a player sees the rounded chance, as in
+  stock). Everything runs inside the private random stream
+  (`ScopedReconstructionRandom`) and the touched soldier fields are
+  restored, so a preview changes nothing; it never fires or spends points.
+- Requests travel the campaign inbox and are answered at once to the asking
+  peer only, at most one per peer per frame. The client keeps one request
+  in flight for exactly the shot being aimed (shooter, target, aim, the
+  shooter's points and the target's tile) and asks again when one of those
+  changes or an answer is overdue; only the answer to its latest request is
+  kept. The aim line then reads, for example, "aim 1 of 1 | hit 0% | AP 35
+  of 100 | Enter fire, Esc cancel", or "can't fire now" when refused.
+- Not yet: previews for bursts, melee, throws and moves (10.10, 10.11), and
+  the reason a shot is refused.
+
+Unit tests: `coop_tactical_preview` (both codecs, widths, strict fields,
+numbers only for Ready and Refused), the control-feedback test (the line
+with an answered, a refused and no preview), and `game_random_private_scope`
+(Random() inside the private scope never moves the campaign stream, a nested
+scope does not take over, and the campaign stream continues exactly where
+it was).
+
+Installed evidence (`full_engine_coop_installed_fire_preview.py`): in the
+untouched starter battle, client A's Screen aims the selected merc's gun
+(F picks the first seen enemy, Tab the next one; a gun's aim starts at 1).
+The feedback line showed the server's numbers, "aim 1 of 1 | hit 0% | AP 33
+of 96". One aim click down asked again and showed "aim 0 of 1 | hit 0% | AP
+29 of 96". Enter fired at aim 0 and both clients show the merc's points 96 ->
+67, exactly the previewed 29. The 0% is honest: the target stood 21 tiles
+away against the gun's 10.5-tile range, and the shipped options set the
+minimum chance to 0.
+
+The stepped aim found a real bug first: the Screen matched the answer against
+the aim as it was when the frame began, so for the rest of a frame in which
+a key changed the aim, the line showed the old aim's numbers under the new
+aim (aim 0 with aim 1's 35 points). The Screen now matches answers against
+the controller's live aim and shows nothing until the answer for it arrives.
+
+Negative control (the server reporting one point more than the shot's
+cost): the probe fails with "the shot cost 31 points, the preview said 32".

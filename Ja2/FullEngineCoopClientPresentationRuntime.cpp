@@ -416,6 +416,13 @@ public:
 		return false;
 	}
 
+	bool captureControlFeedbackText(FullEngineCoopClientPresentationControlFeedbackTextPlan& output) const noexcept
+	{
+		if (!interfaceReady_ || !passiveUi_.ready()) return false;
+		output = passiveUi_.model().controlFeedback;
+		return true;
+	}
+
 	bool captureDamage(FullEngineCoopClientPassiveDamageNumbers& output) const noexcept
 	{
 		if (!interfaceReady_ || !passiveUi_.ready()) return false;
@@ -985,6 +992,12 @@ bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessage
 bool CaptureFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept
 {
 	return Composition().adapter.captureHover(output);
+}
+
+bool CaptureFullEngineCoopClientPresentationControlFeedbackText(
+	FullEngineCoopClientPresentationControlFeedbackTextPlan& output) noexcept
+{
+	return Composition().adapter.captureControlFeedbackText(output);
 }
 
 bool CaptureFullEngineCoopClientPresentationDamage(FullEngineCoopClientPassiveDamageNumbers& output) noexcept

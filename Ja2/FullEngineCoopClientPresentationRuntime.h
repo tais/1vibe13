@@ -192,6 +192,11 @@ bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessage
 struct FullEngineCoopClientHoverLabel;
 struct FullEngineCoopClientActorScreenBox;
 bool CaptureFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept;
+// The control feedback line the tactical view drew last (its text plan), for
+// read-only diagnostics.
+struct FullEngineCoopClientPresentationControlFeedbackTextPlan;
+bool CaptureFullEngineCoopClientPresentationControlFeedbackText(
+	FullEngineCoopClientPresentationControlFeedbackTextPlan& output) noexcept;
 // The damage numbers the tactical view floated last (10.6b), for diagnostics.
 struct FullEngineCoopClientPassiveDamageNumbers;
 bool CaptureFullEngineCoopClientPresentationDamage(FullEngineCoopClientPassiveDamageNumbers& output) noexcept;

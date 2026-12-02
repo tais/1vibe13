@@ -193,6 +193,11 @@ bool Classify(const TacticalWorldSnapshot& snapshot, const Input& input,
 			candidate.attackTargetGrid = target->grid;
 			candidate.attackTargetLevel = target->level;
 			candidate.attackAimTime = input.attackAimTime;
+			if (input.shotPreview.ready &&
+				(input.shotPreview.chance > 100 || input.shotPreview.actionPoints < 0 ||
+				 input.shotPreview.availablePoints < 0))
+				return false;
+			candidate.shotPreview = input.shotPreview;
 			break;
 		}
 
@@ -398,8 +403,21 @@ bool BuildText(TextPlan& plan, bool useMedicalPatientName = true) noexcept
 				!writer.append(" level ") ||
 				!writer.appendSigned(plan.feedback.attackTargetLevel) ||
 				!writer.append(" | aim ") ||
-				!writer.appendUnsigned(plan.feedback.attackAimTime) ||
-				!writer.append(" | Enter fire, Esc cancel"))
+				!writer.appendUnsigned(plan.feedback.attackAimTime))
+				return false;
+			if (plan.feedback.shotPreview.ready)
+			{
+				// The authority's numbers, as stock's targeting cursor shows them.
+				const FullEngineCoopClientPresentationShotPreview& preview = plan.feedback.shotPreview;
+				if (!writer.append(" of ") || !writer.appendUnsigned(preview.maximumAim) ||
+					!writer.append(" | hit ") || !writer.appendUnsigned(preview.chance) ||
+					!writer.append("% | AP ") || !writer.appendSigned(preview.actionPoints) ||
+					!writer.append(" of ") || !writer.appendSigned(preview.availablePoints) ||
+					!writer.append(preview.possible ? " | Enter fire, Esc cancel" : " | can't fire now, Esc cancel"))
+					return false;
+				break;
+			}
+			if (!writer.append(" | Enter fire, Esc cancel"))
 				return false;
 			break;
 		case Mode::Door:

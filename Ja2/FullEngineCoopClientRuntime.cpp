@@ -1280,6 +1280,26 @@ CoopSession::FullEngineCoopClientResult FullEngineCoopClientRuntime::requestCamp
 	return impl_->composition->client.requestCampaignHire(profile, days, buyGear);
 }
 
+CoopSession::FullEngineCoopClientResult FullEngineCoopClientRuntime::requestTacticalPreview(
+	const CoopSession::CoopTacticalPreviewRequest& request) noexcept
+{
+	if (!campaignReady() || failed() || selfRetirementPending() || retired())
+		return CoopSession::FullEngineCoopClientResult::InvalidState;
+	return impl_->composition->client.requestTacticalPreview(request);
+}
+
+bool FullEngineCoopClientRuntime::tacticalPreview(CoopSession::CoopTacticalPreviewResult& answered,
+	CoopSession::CoopTacticalPreviewRequest& pending) const noexcept
+{
+	answered = {};
+	pending = {};
+	if (!campaignReady() || failed()) return false;
+	const auto& client = impl_->composition->client;
+	if (const auto* value = client.tacticalPreview()) answered = *value;
+	if (const auto* value = client.pendingTacticalPreview()) pending = *value;
+	return true;
+}
+
 bool FullEngineCoopClientRuntime::campaignHireFeedback(CoopSession::CoopCampaignHireResult& output, bool& pending) const noexcept
 {
 	output = {}; pending = false;

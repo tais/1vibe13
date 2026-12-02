@@ -877,6 +877,7 @@ bool CampaignInboundKind(FullEngineCoopCampaignInboundKind kind,
 		case FullEngineCoopCampaignInboundKind::TimeRequest:
 		case FullEngineCoopCampaignInboundKind::ActionRequest:
 		case FullEngineCoopCampaignInboundKind::HireRequest:
+		case FullEngineCoopCampaignInboundKind::PreviewRequest:
 			return false;
 	}
 	return false;
