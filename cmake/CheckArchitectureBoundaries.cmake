@@ -6466,6 +6466,22 @@ foreach(coop_stock_keys_forbidden IN ITEMS
   endif()
 endforeach()
 
+# 11.4: stock's talk cursor (Turn Based Input.cpp, T_CHANGE_TO_TALKING): with
+# the move cursor on an NPC the merc can talk to now, the cursor is stock's
+# talk cursor and a click opens the conversation. K no longer talks.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_talk_screen_source)
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op tactical Screen must talk through stock's talk cursor"
+  "bool TalkCandidate(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,"
+  "TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& view) noexcept"
+  "const TacticalEntityId npc = TalkTargetUnderMouse(view);"
+  "request.payload = CoopSession::TalkTacticalIntent{npc};"
+  "input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();")
+string(FIND "${coop_stock_talk_screen_source}" "CoopSession::TalkTacticalIntent{target}" coop_stock_talk_key_position)
+if(NOT coop_stock_talk_key_position EQUAL -1)
+  message(FATAL_ERROR "The co-op tactical Screen must not talk from a key (stock talks by clicking the NPC)")
+endif()
+
 # 10.5 (first slice): the client's cursor is the stock cursor for what a
 # click would do, from a pure policy over the controller's modes; a cursor
 # that cannot be drawn falls back to the plain arrow, never stops the client.
@@ -6480,6 +6496,7 @@ require_ordered_fragments(coop_cursor_policy_source
   "if (input.selectingFirstAid) return Cursor::Aid;"
   "if (input.enteringDestination || !input.hasSelection) return Cursor::Normal;"
   "if (input.overUsableDoor) return Cursor::Door;"
+  "if (input.overTalkTarget) return Cursor::Talk;"
   "return input.running ? Cursor::Run : Cursor::Walk;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_cursor_screen_source)
 require_ordered_fragments(coop_cursor_screen_source

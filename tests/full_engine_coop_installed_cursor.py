@@ -28,7 +28,7 @@ from full_engine_coop_installed_camera import press
 
 ROOT = Path(__file__).resolve().parents[1]
 # FullEngineCoopClientCursor
-NORMAL, WALK, RUN, TARGET, PUNCH, KNIFE, THROW, DOOR, AID = range(9)
+NORMAL, WALK, RUN, TARGET, PUNCH, KNIFE, THROW, DOOR, AID, TALK = range(10)
 
 
 def parse_arguments(argv=None):

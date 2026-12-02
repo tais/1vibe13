@@ -2,7 +2,8 @@
 """Installed NPC conversation: talk to Fatima in Omerta A9 through Screen input.
 
 Two clients win the starter battle (seeded) and stay in the secured A9 sector.
-Client A walks its selected merc next to Fatima (profile 101) and presses K. The
+Client A walks its selected merc next to Fatima (profile 101); with the mouse on
+her the cursor is stock's talk cursor, and a click talks to her. The
 authority opens the single native talk panel; both clients must receive the
 same replicated conversation, only client A may answer, and client A's queued
 1 (friendly) must advance Fatima's native line on both replicas before Esc
@@ -23,6 +24,8 @@ from full_engine_coop_installed_exit_grid import (
     exit_grids, seed_victory, tactical_counts, travel_and_enter_a10, wait_count, wait_tactical,
 )
 from full_engine_coop_installed_movement import _Probe, _states
+from full_engine_coop_installed_cursor import TALK, click, cursor_of, mouse_at
+from full_engine_coop_installed_hover import actor_screen, centre
 from full_engine_coop_installed_peaceful_sector import (
     _input, _secured_marker_sectors, _ui, return_from_secured_sector,
 )
@@ -157,6 +160,29 @@ def command_outcome(probe, guard, previous, done, timeout):
     raise SmokeFailure(f"{probe.managed.name}: the command neither completed nor was refused")
 
 
+def talk_click(probe, guard, npc, timeout):
+    """Stock's talk cursor: with the camera on the NPC and the mouse on his
+    body the cursor is the talk cursor, and a click opens the conversation."""
+    deadline = time.monotonic() + timeout
+    reply = probe.receive(probe.send("CENTER", npc["grid"]), ("center", "error"), deadline, guard)
+    if reply.get("kind") != "center" or not reply.get("centred"):
+        raise SmokeFailure(f"the camera could not be put on the NPC: {reply}")
+    until = min(deadline, time.monotonic() + 20)
+    seen = None
+    while time.monotonic() < until:
+        drawn = actor_screen(probe, guard, deadline, (npc["slot"], npc["inc"]))
+        if drawn:
+            point = centre(drawn["box"])
+            mouse_at(probe, guard, deadline, *point)
+            time.sleep(0.2)
+            seen = cursor_of(probe, guard, deadline)
+            if seen == TALK:
+                click(probe, guard, deadline, *point, "LEFT")
+                return point
+        time.sleep(0.2)
+    raise SmokeFailure(f"the mouse on NPC {npc['slot']}:{npc['inc']} never showed the talk cursor (cursor {seen})")
+
+
 def converse(probe, guard, conversation, approach, timeout):
     request = probe.send("CONVERSATION_INPUT", conversation, approach)
     reply = probe.receive(request, "conversation_input", time.monotonic() + timeout, guard)
@@ -228,11 +254,11 @@ def talk_to_npc(probes, guard, server, npc_profile, timeout, evidence=None):
     evidence["npc"] = [npc["slot"], npc["inc"]]
     ready = wait_conversations(probes, guard, lambda r: tuple(r[0]["talk_target"]) == (npc["slot"], npc["inc"]),
                                timeout, "the NPC as client A's talk target")
-    # Client B cannot answer a conversation that does not exist; nor press K
-    # on A's behalf: K only ever addresses B's own selected merc.
+    # Client B cannot answer a conversation that does not exist; nor talk on
+    # A's behalf: a click on the NPC only ever talks with B's own selected merc.
     for attempt in range(MAXIMUM_STALE_RETRIES):
         previous = last_command(conversations([probes[0]], guard, time.monotonic() + timeout)[0])
-        converse(probes[0], guard, 0, 0, timeout)
+        talk_click(probes[0], guard, npc, timeout)
         if command_outcome(probes[0], guard, previous, lambda r: r["conversation"] != 0, timeout) == "done":
             break
         evidence["stale_talk_retries"] = attempt + 1
@@ -591,7 +617,7 @@ def attempt_recruit(probes, guard, server, recruiter, npc_profile, timeout, evid
         raise SmokeFailure(f"profile {npc_profile} never became the nearest talk target")
     for _ in range(MAXIMUM_STALE_RETRIES):
         previous = last_command(conversations([probe], guard, time.monotonic() + timeout)[0])
-        converse(probe, guard, 0, 0, timeout)
+        talk_click(probe, guard, npc, timeout)
         if command_outcome(probe, guard, previous, lambda r: r["conversation"] != 0, timeout) == "done":
             break
         time.sleep(0.5)
@@ -827,7 +853,7 @@ def main(argv=None):
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
-        print("PASS: K opened Fatima's conversation on both replicas (only the initiator answers), 1 advanced and "
+        print("PASS: a click on Fatima under stock's talk cursor opened her conversation on both replicas (only the initiator answers), 1 advanced and "
               "Esc closed it; the letter holder gave her Enrico's letter, she led the squad across A9, and after a "
               "shared return, travel and peaceful entry she led it through A10 until her hideout action took the squad down "
               "into Miguel's basement through the checkpointed co-op traversal, where the basement conversations played "

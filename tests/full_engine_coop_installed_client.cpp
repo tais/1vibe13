@@ -762,13 +762,15 @@ void ReplyConversationInput(std::uint64_t request, std::uint64_t conversation, s
 {
 	CoopSession::CoopConversation c;
 	const bool open = GetFullEngineCoopClientRuntime().conversation(c) && c.conversation;
-	const bool talk = conversation == 0;
+	// Stock opens a conversation with a click on the NPC under its talk cursor
+	// (11.4): MOUSE_AT and CLICK do that; this verb only answers one.
+	if (conversation == 0)
+	{ ReplyError(request, "a conversation opens with a click on the NPC (stock's talk cursor): MOUSE_AT and CLICK"); return; }
 	if (count >= MaximumCampaignUiInputs || GetCurrentScreen() != GAME_SCREEN || GetInputQueueStatistics().queued ||
-		(talk ? open : (!open || c.conversation != conversation || c.speaking || approach > 5 ||
-			(c.npcSource && approach != 0) ||
-			!GetFullEngineCoopClientRuntime().conversationAnswerable(c))))
+		!open || c.conversation != conversation || c.speaking || approach > 5 ||
+		(c.npcSource && approach != 0) || !GetFullEngineCoopClientRuntime().conversationAnswerable(c))
 	{ ReplyError(request, "conversation input requires the exact visible conversation state and an idle input queue"); return; }
-	const UINT32 key = talk ? UINT32('k') : approach == 0 ? UINT32(ESC) : UINT32('0' + approach);
+	const UINT32 key = approach == 0 ? UINT32(ESC) : UINT32('0' + approach);
 	++count;
 	const auto before = GetInputQueueStatistics();
 	QueueEvent(KEY_DOWN, key, 0); QueueEvent(KEY_UP, key, 0);

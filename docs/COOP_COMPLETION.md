@@ -5477,3 +5477,28 @@ Finding to fix next: in steady real-time play a command whose base revision
 the server has not yet seen acknowledged is refused with `NotBaselineReady`
 (`FullEngineCoopTacticalServer.cpp`, `unacknowledgedEquivalentRevision`).
 The door and weapon-mode probes both met it.
+
+## Phase 11.4: talking through stock's talk cursor (client)
+
+- Stock talks with the mouse (`Turn Based Input.cpp`, `T_CHANGE_TO_TALKING`).
+  With the move cursor on an NPC the merc can talk to now, the cursor turns
+  into stock's talk cursor (`CURSOR_TALK`), and a click opens the
+  conversation through the existing talk intent. The client's K for this is
+  gone. An NPC qualifies when he is a named, friendly, conscious actor of
+  another team on the merc's level within four tiles, the rules K used.
+- Answering stays as before: 1 to 5 choose an approach, Esc leaves.
+- Not yet: stock walks the merc over to a far NPC first; here the merc must
+  be within four tiles. Giving an item still uses the inventory's K;
+  stock's drag onto the NPC comes with the inventory slice.
+
+Unit test: the cursor policy shows the talk cursor over such an NPC, running
+or not, and the plain arrow while the inventory is open.
+
+Installed evidence (`full_engine_coop_installed_npc_dialogue.py`): client A
+walks its merc next to Fatima, puts the mouse on her (talk cursor) and clicks.
+The talk panel opens on both clients and the conversation runs as before. The
+driver's `CONVERSATION_INPUT` no longer opens a conversation; it only answers
+one.
+
+Negative control (the click on the NPC not talking, the talk cursor still
+shown): the probe fails with "the command neither completed nor was refused".

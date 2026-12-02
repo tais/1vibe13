@@ -6,8 +6,9 @@
 // The cursor the co-op client's tactical view shows, as stock does per action:
 // the walk or run cursor over the map, the target, punch, knife or throw
 // cursor while aiming, the grab hand while picking a door, the first-aid
-// cross while picking a patient, and the plain arrow over the panels or when
-// nothing is selected. Pure, so it is unit-tested without the renderer.
+// cross while picking a patient, stock's talk cursor over an NPC the merc can
+// talk to, and the plain arrow over the panels or when nothing is selected.
+// Pure, so it is unit-tested without the renderer.
 enum class FullEngineCoopClientCursor : std::uint8_t
 {
 	Normal,
@@ -18,7 +19,8 @@ enum class FullEngineCoopClientCursor : std::uint8_t
 	Knife,
 	Throw,
 	Door,
-	Aid
+	Aid,
+	Talk
 };
 
 struct FullEngineCoopClientCursorInput
@@ -32,6 +34,7 @@ struct FullEngineCoopClientCursorInput
 	bool throwEntry = false;
 	bool selectingDoor = false;    // stock's door menu is open: the plain arrow
 	bool overUsableDoor = false;   // a door the selected merc stands at (11.2)
+	bool overTalkTarget = false;   // an NPC near enough to talk to (11.4)
 	bool selectingFirstAid = false;
 	bool enteringDestination = false;
 	bool hasSelection = false;
@@ -50,6 +53,7 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	if (input.selectingFirstAid) return Cursor::Aid;
 	if (input.enteringDestination || !input.hasSelection) return Cursor::Normal;
 	if (input.overUsableDoor) return Cursor::Door;
+	if (input.overTalkTarget) return Cursor::Talk;
 	return input.running ? Cursor::Run : Cursor::Walk;
 }
 

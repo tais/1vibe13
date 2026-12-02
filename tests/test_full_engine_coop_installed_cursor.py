@@ -15,7 +15,7 @@ class CursorProbeTests(unittest.TestCase):
         names = [name.strip() for name in body.split(",") if name.strip()]
         expected = {"Normal": cursor.NORMAL, "Walk": cursor.WALK, "Run": cursor.RUN, "Target": cursor.TARGET,
                     "Punch": cursor.PUNCH, "Knife": cursor.KNIFE, "Throw": cursor.THROW, "Door": cursor.DOOR,
-                    "Aid": cursor.AID}
+                    "Aid": cursor.AID, "Talk": cursor.TALK}
         self.assertEqual({name: index for index, name in enumerate(names)}, expected)
 
 

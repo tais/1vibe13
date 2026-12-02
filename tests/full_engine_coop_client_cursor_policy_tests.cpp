@@ -58,6 +58,14 @@ int main()
 	input.hasSelection = false;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "no merc, no door cursor");
 	input = OverTheMap();
+	input.overTalkTarget = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Talk,
+		"an NPC the merc can talk to shows stock's talk cursor");
+	input.running = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Talk, "running or not, the talk cursor shows");
+	input.inventoryOpen = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "the open inventory keeps the plain arrow");
+	input = OverTheMap();
 	input.selectingFirstAid = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Aid, "picking a patient shows the first-aid cross");
 	input = OverTheMap();

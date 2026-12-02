@@ -455,23 +455,33 @@ void HandleHandOverKey(UINT32 key, UINT32 eventKind) noexcept
 
 // The nearest replicated non-hostile NPC within the stock talk radius of the
 // selected merc. A public preflight only; the authority rechecks everything.
+// An NPC the merc can talk to now: a named, friendly, conscious actor of
+// another team on the merc's level within four tiles; the squared distance.
+bool TalkCandidate(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,
+	const TacticalActorSnapshot& actor, std::int64_t& distance) noexcept
+{
+	const std::int64_t columns = snapshot.dimensions().columns;
+	if (columns <= 0 || actor.id == merc.id || actor.team == merc.team || !actor.profile ||
+		actor.hostileToPlayerTeam || !actor.active || !actor.inSector || actor.life < 15 || actor.level != merc.level)
+		return false;
+	const std::int64_t dx = actor.grid % columns - merc.grid % columns;
+	const std::int64_t dy = actor.grid / columns - merc.grid / columns;
+	distance = dx * dx + dy * dy;
+	return distance <= 16;
+}
+
 TacticalEntityId NearestTalkTarget(const FullEngineCoopClientControllerView& view) noexcept
 {
 	if (!view.snapshot) return {};
 	const auto* merc = view.snapshot->find(Controller.selectedActor());
 	if (!merc) return {};
-	const std::int64_t columns = view.snapshot->dimensions().columns;
-	if (columns <= 0) return {};
 	TacticalEntityId best{};
 	std::int64_t bestDistance = 0;
 	for (const auto& actor : view.snapshot->actors())
 	{
-		if (actor.id == merc->id || actor.team == merc->team || !actor.profile || actor.hostileToPlayerTeam ||
-			!actor.active || !actor.inSector || actor.life < 15 || actor.level != merc->level) continue;
-		const std::int64_t dx = actor.grid % columns - merc->grid % columns;
-		const std::int64_t dy = actor.grid / columns - merc->grid / columns;
-		const std::int64_t distance = dx * dx + dy * dy;
-		if (distance > 16 || (best.valid() && distance >= bestDistance)) continue;
+		std::int64_t distance = 0;
+		if (!TalkCandidate(*view.snapshot, *merc, actor, distance) ||
+			(best.valid() && distance >= bestDistance)) continue;
 		best = actor.id; bestDistance = distance;
 	}
 	return best;
@@ -644,6 +654,21 @@ bool ActorUnderMouse() noexcept
 {
 	TacticalEntityId hovered;
 	return HoveredActor(hovered) && hovered.valid();
+}
+
+// Stock's talk cursor (Turn Based Input.cpp, T_CHANGE_TO_TALKING): the NPC
+// under the mouse when the merc can talk to him now.
+TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& view) noexcept
+{
+	TacticalEntityId hovered;
+	if (view.snapshot == nullptr || !Controller.actionsEnabled(view) || !HoveredActor(hovered) ||
+		!hovered.valid())
+		return {};
+	const TacticalActorSnapshot* const merc = view.snapshot->find(Controller.selectedActor());
+	const TacticalActorSnapshot* const npc = view.snapshot->find(hovered);
+	std::int64_t distance = 0;
+	return merc != nullptr && npc != nullptr && TalkCandidate(*view.snapshot, *merc, *npc, distance)
+		? hovered : TacticalEntityId{};
 }
 
 // The world tile under the mouse, or -1 off the map view.
@@ -1065,6 +1090,20 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				}
 				Controller.cancelActionCursor();
 			}
+			// Stock's talk cursor: a click on an NPC the merc can talk to talks.
+			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
+			{
+				const TacticalEntityId npc = TalkTargetUnderMouse(view);
+				if (npc.valid())
+				{
+					FullEngineCoopClientIntentRequest request;
+					request.actor = Controller.selectedActor();
+					request.payload = CoopSession::TalkTacticalIntent{npc};
+					request.valid = true;
+					(void)Submit(request, view);
+					continue;
+				}
+			}
 			// Stock's door click: a door the merc stands at opens or closes; a
 			// locked one answers with the door menu (RefreshDoorMenu). A soldier
 			// under the mouse comes first, as in stock.
@@ -1087,20 +1126,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		if (event.usEvent != KEY_DOWN) continue;
 		if (RetirementConfirmation.pending())
 			RetirementConfirmation.cancel();
-		if ((key == 'k' || key == 'K') && !Controller.inventoryOpen() && !Controller.enteringDestination() &&
-			!Controller.targetingAttack() && !Controller.selectingDoor() && Controller.actionsEnabled(view))
-		{
-			const TacticalEntityId target = NearestTalkTarget(view);
-			if (target.valid())
-			{
-				FullEngineCoopClientIntentRequest request;
-				request.actor = Controller.selectedActor();
-				request.payload = CoopSession::TalkTacticalIntent{target};
-				request.valid = true;
-				(void)Submit(request, view);
-			}
-			continue;
-		}
 		if (key == 'i' || key == 'I')
 		{
 			if (Controller.inventoryOpen()) Controller.closeInventory();
@@ -1995,6 +2020,7 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 		case Cursor::Throw: return CURSOR_GOOD_THROW;
 		case Cursor::Door: return CURSOR_HANDGRAB;
 		case Cursor::Aid: return CURSOR_CROSS_REG;
+		case Cursor::Talk: return CURSOR_TALK;
 		case Cursor::Normal: break;
 	}
 	return CURSOR_NORMAL;
@@ -2019,6 +2045,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	{
 		const FullEngineCoopClientControllerView doorView = ControllerView(doorPresentation);
 		input.overUsableDoor = !ActorUnderMouse() && Controller.doorUsable(doorView, GridUnderMouse());
+		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();
 	}
 	input.selectingFirstAid = Controller.selectingFirstAid() || Controller.aidTargeting();
 	input.enteringDestination = Controller.enteringDestination();
