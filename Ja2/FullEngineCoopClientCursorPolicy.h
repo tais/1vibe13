@@ -21,7 +21,8 @@ enum class FullEngineCoopClientCursor : std::uint8_t
 	Door,
 	Aid,
 	Talk,
-	ExitGrid
+	ExitGrid,
+	Look
 };
 
 struct FullEngineCoopClientCursorInput
@@ -37,6 +38,7 @@ struct FullEngineCoopClientCursorInput
 	bool overUsableDoor = false;   // a door the selected merc stands at (11.2)
 	bool overTalkTarget = false;   // an NPC near enough to talk to (11.4)
 	bool overExitGrid = false;     // an exit tile of the loaded map (11.5)
+	bool lookCursor = false;       // stock's look cursor (L) is up (11.7)
 	bool selectingFirstAid = false;
 	bool enteringDestination = false;
 	bool hasSelection = false;
@@ -51,6 +53,7 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	if (input.targetingAttack)
 		return input.meleeTargeting ? (input.emptyHand ? Cursor::Punch : Cursor::Knife) : Cursor::Target;
 	if (input.throwEntry) return Cursor::Throw;
+	if (input.lookCursor) return Cursor::Look;
 	if (input.selectingDoor) return Cursor::Normal;
 	if (input.selectingFirstAid) return Cursor::Aid;
 	if (input.enteringDestination || !input.hasSelection) return Cursor::Normal;

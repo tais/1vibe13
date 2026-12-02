@@ -5596,3 +5596,24 @@ merc and wheel up the first again. The fire-preview probe stepped the locked
 aim from 1 to 0 and back to 1 with the wheel, each step answered by the
 server's preview, before firing at aim 1. The driver gained
 `WHEEL x y UP|DOWN [ALT]`, and its CURSOR reply names the selected merc.
+
+## Phase 11.7: stock's look cursor (client)
+
+- Stock's L raises the look cursor (`LOOKCURSOR_MODE`, `CURSOR_LOOK`). A click
+  turns the selected merc toward the clicked tile (`LC_LOOK`), and a
+  right-click or Esc puts the cursor away.
+- The client does the same through its existing face intent, with stock's
+  eight directions from the merc to the tile. The cursor belongs to the merc
+  it was raised for; it ends when the selection changes or another cursor
+  takes over. W still turns the merc toward the mouse at once, as stock's W
+  does.
+
+Unit test: the cursor policy shows the look cursor while L is up, ahead of an
+exit tile.
+
+Installed evidence: the cursor probe presses L over a tile three steps
+opposite client A's merc's facing and clicks it. Both clients show the merc
+turned toward that tile. The driver's `TACTICAL_KEY` takes L.
+
+Negative control (L ignored): the cursor probe fails with "the tactical view
+showed cursor 1, not 11".

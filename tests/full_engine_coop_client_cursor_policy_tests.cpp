@@ -72,6 +72,10 @@ int main()
 	input.targetingAttack = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Target, "the action cursor wins over an exit tile");
 	input = OverTheMap();
+	input.lookCursor = true;
+	input.overExitGrid = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Look, "stock's look cursor shows while L is up");
+	input = OverTheMap();
 	input.selectingFirstAid = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Aid, "picking a patient shows the first-aid cross");
 	input = OverTheMap();

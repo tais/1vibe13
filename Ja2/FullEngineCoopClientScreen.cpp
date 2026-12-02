@@ -849,6 +849,21 @@ void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentat
 // Stock's / (LocateSoldier): the camera back on the selected merc.
 constexpr UINT32 StockCentreKey = '/';
 
+// Stock's look cursor (L, LOOKCURSOR_MODE): a click turns the selected merc
+// toward the clicked tile (LC_LOOK); a right-click or Esc ends it. It belongs
+// to the merc it was raised for.
+bool LookCursor = false;
+TacticalEntityId LookCursorActor{};
+
+bool LookCursorUp() noexcept
+{
+	if (LookCursor && (LookCursorActor != Controller.selectedActor() ||
+			Controller.actionCursor() != FullEngineCoopClientController::ActionCursor::None ||
+			Controller.inventoryOpen() || Controller.selectingDoor() || Controller.selectingFirstAid()))
+		LookCursor = false;
+	return LookCursor;
+}
+
 // Stock's direction from one tile to another (N = 0, clockwise), for W.
 bool DirectionToward(const TacticalWorldSnapshot& snapshot, std::int32_t from, std::int32_t to,
 	std::uint8_t& direction) noexcept
@@ -1044,6 +1059,12 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				retirementEligible = false;
 			continue;
 		}
+		if (event.usEvent == RIGHT_BUTTON_UP && LookCursorUp())
+		{
+			// A right-click puts the look cursor away (stock: back to moving).
+			LookCursor = false;
+			continue;
+		}
 		if (event.usEvent == RIGHT_BUTTON_UP)
 		{
 			RetirementConfirmation.cancel();
@@ -1092,6 +1113,17 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			{
 				(void)CenterFullEngineCoopClientPresentationCameraAtGrid(
 					presentation.state.worldGeneration, click.grid);
+				continue;
+			}
+			// Stock's look cursor: a click turns the merc toward the tile.
+			if (LookCursorUp() && click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
+			{
+				LookCursor = false;
+				const TacticalActorSnapshot* const actor = presentation.snapshot != nullptr
+					? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
+				std::uint8_t direction = 0;
+				if (actor != nullptr && DirectionToward(*presentation.snapshot, actor->grid, click.grid, direction))
+					(void)Submit(Controller.face(view, direction), view);
 				continue;
 			}
 			// The action cursor owns world clicks; a portrait still selects
@@ -1271,6 +1303,11 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				presentation.state.worldGeneration);
 			continue;
 		}
+		if (key == ESC && LookCursorUp())
+		{
+			LookCursor = false;
+			continue;
+		}
 		// Stock Esc ends the action cursor; the mouse does the rest.
 		if (Controller.actionCursor() != ActionCursor::None && key == ESC)
 		{
@@ -1346,6 +1383,15 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				break;
 			case RIGHTARROW:
 				(void)ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, -1, 1);
+				break;
+			// Stock L raises the look cursor: the next click turns the merc.
+			case 'l':
+			case 'L':
+				if (Controller.actionsEnabled(view) && Controller.actionCursor() == ActionCursor::None)
+				{
+					LookCursor = true;
+					LookCursorActor = Controller.selectedActor();
+				}
 				break;
 			// Stock W turns the merc to face the mouse.
 			case 'w':
@@ -2093,6 +2139,7 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 		case Cursor::Aid: return CURSOR_CROSS_REG;
 		case Cursor::Talk: return CURSOR_TALK;
 		case Cursor::ExitGrid: return CURSOR_EXIT_GRID;
+		case Cursor::Look: return CURSOR_LOOK;
 		case Cursor::Normal: break;
 	}
 	return CURSOR_NORMAL;
@@ -2111,6 +2158,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	input.meleeTargeting = Controller.meleeTargeting();
 	input.throwEntry = Controller.throwTargeting();
 	input.selectingDoor = Controller.selectingDoor();
+	input.lookCursor = LookCursorUp();
 	FullEngineCoopClientPresentationView doorPresentation;
 	if (input.overViewport && GetFullEngineCoopClientRuntime().presentationView(doorPresentation) &&
 		doorPresentation.snapshot != nullptr)

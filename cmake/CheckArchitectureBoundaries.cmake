@@ -6541,6 +6541,20 @@ require_ordered_fragments(coop_stock_wheel_controller_source
   "if (!attackLocked() || meleeTargeting_ || (delta != 1 && delta != -1)) return false;"
   "if (next < 0 || next > top) return false;")
 
+# 11.7: stock's look cursor (L, LOOKCURSOR_MODE / LC_LOOK): L raises it, a
+# click turns the selected merc toward the clicked tile, a right-click or Esc
+# puts it away; it ends when the selection or the cursor mode changes.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_look_screen_source)
+require_ordered_fragments(coop_stock_look_screen_source
+  "The co-op tactical Screen must turn mercs with stock's look cursor"
+  "bool LookCursorUp() noexcept"
+  "if (event.usEvent == RIGHT_BUTTON_UP && LookCursorUp())"
+  "if (LookCursorUp() && click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)"
+  "if (actor != nullptr && DirectionToward(*presentation.snapshot, actor->grid, click.grid, direction))"
+  "if (key == ESC && LookCursorUp())"
+  "LookCursorActor = Controller.selectedActor();"
+  "input.lookCursor = LookCursorUp();")
+
 # 10.5 (first slice): the client's cursor is the stock cursor for what a
 # click would do, from a pure policy over the controller's modes; a cursor
 # that cannot be drawn falls back to the plain arrow, never stops the client.

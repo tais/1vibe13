@@ -28,7 +28,9 @@ from full_engine_coop_installed_camera import press
 
 ROOT = Path(__file__).resolve().parents[1]
 # FullEngineCoopClientCursor
-NORMAL, WALK, RUN, TARGET, PUNCH, KNIFE, THROW, DOOR, AID, TALK, EXIT_GRID = range(11)
+NORMAL, WALK, RUN, TARGET, PUNCH, KNIFE, THROW, DOOR, AID, TALK, EXIT_GRID, LOOK = range(12)
+# Stock directions, N = 0 clockwise: (columns, rows) per step.
+STEPS = {0: (0, -1), 1: (1, -1), 2: (1, 0), 3: (1, 1), 4: (0, 1), 5: (-1, 1), 6: (-1, 0), 7: (-1, -1)}
 
 
 def parse_arguments(argv=None):
@@ -95,6 +97,43 @@ def wait_selected(probe, guard, deadline, wanted, within=10):
     raise SmokeFailure(f"the selected merc stayed {selected}")
 
 
+def look_turn(probes, guard, deadline):
+    """Stock's look cursor: L raises it, and a click on a tile three steps
+    opposite the merc's facing turns him toward it on both clients. Returns
+    the merc, the old and the new direction."""
+    probe = probes[0]
+    selected = tuple(cursor_reply(probe, guard, deadline)["selected"])
+    state = _states(probes, deadline, guard)[0]
+    actor = next(a for a in state["actors"] if (a["slot"], a["inc"]) == selected)
+    want = (actor["direction"] + 4) % 8
+    dx, dy = STEPS[want]
+    columns = state["columns"]
+    target = actor["grid"] + 3 * dy * columns + 3 * dx
+    reply = probe.receive(probe.send("CENTER", actor["grid"]), ("center", "error"), deadline, guard)
+    if reply.get("kind") != "center" or not reply.get("centred"):
+        raise SmokeFailure(f"the camera could not be put on the merc: {reply}")
+    point = None
+    until = min(deadline, time.monotonic() + 15)
+    while time.monotonic() < until and point is None:
+        reply = probe.receive(probe.send("GRID_POINT", target), ("grid_point", "error"), deadline, guard)
+        point = tuple(reply["point"]) if reply.get("found") else None
+        time.sleep(0.2)
+    if point is None:
+        raise SmokeFailure(f"the tile {target} beside the merc never showed on the map view")
+    mouse_at(probe, guard, deadline, *point)
+    press(probe, guard, deadline, "L")
+    wait_cursor(probe, guard, deadline, LOOK)
+    click(probe, guard, deadline, *point, "LEFT")
+    until = min(deadline, time.monotonic() + 20)
+    while time.monotonic() < until:
+        directions = {next(a for a in s["actors"] if (a["slot"], a["inc"]) == selected)["direction"]
+                      for s in _states(probes, deadline, guard)}
+        if directions == {want}:
+            return [list(selected), actor["direction"], want]
+        time.sleep(0.1)
+    raise SmokeFailure(f"the look click did not turn merc {selected} to {want} on both clients: {directions}")
+
+
 def mouse_at(probe, guard, deadline, x, y):
     reply = probe.receive(probe.send("MOUSE_AT", x, y), ("mouse_at", "error"), deadline, guard)
     if reply.get("kind") != "mouse_at":
@@ -156,6 +195,9 @@ def main(argv=None):
         wheel(probe, guard, deadline, *map_point, "UP")
         wait_selected(probe, guard, deadline, lambda selected: selected == first)
         steps.append(("wheel down: next merc, wheel up: back", [list(first), list(following)]))
+        steps.append(("L and a click: the merc turns toward the tile", look_turn(probes, guard, deadline)))
+        mouse_at(probe, guard, deadline, *map_point)
+        wait_cursor(probe, guard, deadline, WALK)
         press(probe, guard, deadline, "R")
         steps.append(("R: run", wait_cursor(probe, guard, deadline, RUN)))
         press(probe, guard, deadline, "R")
@@ -177,7 +219,7 @@ def main(argv=None):
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
         print("PASS: client A's tactical cursor followed the action: walk over the map (the wheel selected the next "
-              "merc and back), run with R, target "
+              "merc and back; L and a click turned him), run with R, target "
               "after a right-click (stock's action cursor), walk again after Esc, the plain arrow over the TEAM "
               "panel.", flush=True)
         return 0
