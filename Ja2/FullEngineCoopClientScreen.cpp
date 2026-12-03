@@ -515,10 +515,13 @@ bool HandleConversationKey(UINT32 key, UINT32 eventKind, FullEngineCoopClientCon
 	return true;
 }
 
-// The shot preview the aim feedback shows (10.8). While a gun is aimed at an
-// actor, the authority's numbers for exactly this shooter, target and aim are
-// kept current: asked again when the aim, the target, the shooter's points or
-// the target's tile change, or when an answer is overdue (a dropped request).
+// The one preview asked of the authority at a time. While a gun is aimed at an
+// actor, the shot preview the aim feedback shows (10.8): the authority's
+// numbers for exactly this shooter, target and aim are kept current, asked
+// again when the aim, the target, the shooter's points or the target's tile
+// change, or when an answer is overdue (a dropped request). Otherwise, in
+// turn-based combat with the move cursor, the price of a move to the tile
+// under the mouse (10.10; `aim` holds the movement mode, `targetGrid` the tile).
 struct ShotPreviewKey
 {
 	std::uint64_t worldGeneration = 0;
@@ -527,14 +530,21 @@ struct ShotPreviewKey
 	std::uint8_t aim = 0;
 	std::int16_t shooterPoints = 0;
 	std::int32_t targetGrid = -1;
+	CoopSession::CoopTacticalPreviewKind kind = CoopSession::CoopTacticalPreviewKind::AimedFire;
 
-	bool valid() const noexcept { return worldGeneration != 0 && shooter.valid() && target.valid(); }
+	bool valid() const noexcept
+	{
+		return worldGeneration != 0 && shooter.valid() &&
+			(kind == CoopSession::CoopTacticalPreviewKind::Move ? targetGrid >= 0 : target.valid());
+	}
 	bool operator==(const ShotPreviewKey& other) const noexcept
 	{
 		return worldGeneration == other.worldGeneration && shooter == other.shooter && target == other.target &&
-			aim == other.aim && shooterPoints == other.shooterPoints && targetGrid == other.targetGrid;
+			aim == other.aim && shooterPoints == other.shooterPoints && targetGrid == other.targetGrid &&
+			kind == other.kind;
 	}
 };
+ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept;
 ShotPreviewKey ShotPreviewAsked;
 std::uint64_t ShotPreviewAskedId = 0;
 std::uint64_t ShotPreviewAskedAt = 0;
@@ -560,7 +570,8 @@ ShotPreviewKey CurrentShotPreviewKey(const FullEngineCoopClientPresentationView&
 
 void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation) noexcept
 {
-	const ShotPreviewKey wanted = CurrentShotPreviewKey(presentation);
+	ShotPreviewKey wanted = CurrentShotPreviewKey(presentation);
+	if (!wanted.valid()) wanted = CurrentMovePreviewKey(presentation);
 	if (!wanted.valid()) return;
 	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
 	CoopSession::CoopTacticalPreviewResult answered;
@@ -580,6 +591,8 @@ void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation
 	request.shooter = wanted.shooter;
 	request.target = wanted.target;
 	request.aim = wanted.aim;
+	request.kind = wanted.kind;
+	if (wanted.kind == CoopSession::CoopTacticalPreviewKind::Move) request.destination = wanted.targetGrid;
 	if (runtime.requestTacticalPreview(request) != CoopSession::FullEngineCoopClientResult::Success ||
 		!runtime.tacticalPreview(answered, pending) || pending.requestId == 0)
 		return;
@@ -693,6 +706,53 @@ std::int32_t GridUnderMouse() noexcept
 	return ResolveFullEngineCoopClientPresentationClick(static_cast<std::int32_t>(gusMouseXPos),
 			static_cast<std::int32_t>(gusMouseYPos), under) &&
 		under.kind == FullEngineCoopClientPresentationClickKind::WorldGrid ? under.grid : -1;
+}
+
+// Stock's move cursor cost (10.10): in turn-based combat, with the move cursor
+// and nothing open, a move of the selected merc to the tile under the mouse in
+// the mode a click would use.
+ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	ShotPreviewKey key;
+	if (presentation.snapshot == nullptr || !TurnBasedCombat(presentation) ||
+		Controller.actionCursor() != ActionCursor::None || Controller.inventoryOpen() ||
+		Controller.enteringDestination() || Controller.selectingDoor() || Controller.selectingFirstAid())
+		return key;
+	const TacticalActorSnapshot* const merc = presentation.snapshot->find(Controller.selectedActor());
+	const std::int32_t grid = GridUnderMouse();
+	bool validMode = false;
+	const std::uint16_t mode = merc != nullptr ? MovementModeFor(*merc, validMode) : 0;
+	if (merc == nullptr || !validMode || grid < 0 || grid == merc->grid ||
+		mode > CoopSession::MaximumCoopTacticalPreviewAim)
+		return key;
+	key.worldGeneration = presentation.state.worldGeneration;
+	key.shooter = merc->id;
+	key.aim = static_cast<std::uint8_t>(mode);
+	key.shooterPoints = merc->actionPoints;
+	key.targetGrid = grid;
+	key.kind = CoopSession::CoopTacticalPreviewKind::Move;
+	return key;
+}
+
+// The answered move preview for exactly the move under the mouse now.
+FullEngineCoopClientPresentationMovePreview CurrentMovePreview() noexcept
+{
+	FullEngineCoopClientPresentationMovePreview preview;
+	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
+	FullEngineCoopClientPresentationView presentation;
+	CoopSession::CoopTacticalPreviewResult answered;
+	CoopSession::CoopTacticalPreviewRequest pending;
+	if (ShotPreviewAskedId == 0 || ShotPreviewAsked.kind != CoopSession::CoopTacticalPreviewKind::Move ||
+		!runtime.presentationView(presentation) || !(CurrentMovePreviewKey(presentation) == ShotPreviewAsked) ||
+		!runtime.tacticalPreview(answered, pending) || answered.request.requestId != ShotPreviewAskedId ||
+		!answered.computed)
+		return preview;
+	preview.ready = true;
+	preview.possible = answered.outcome == CoopSession::CoopTacticalPreviewOutcome::Ready;
+	preview.grid = ShotPreviewAsked.targetGrid;
+	preview.actionPoints = answered.actionPoints;
+	preview.availablePoints = answered.availablePoints;
+	return preview;
 }
 
 // The hostile the mouse means, as stock's FindSoldierFromMouse: the hovered
@@ -2345,11 +2405,11 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 			{
 				static const wchar_t* const Modes[] = {L"single", L"burst", L"auto", L"launcher", L"launcher burst",
 					L"launcher auto", L"underbarrel", L"underbarrel burst", L"underbarrel auto", L"mode 9"};
-				mprintf(12, 46, L"B first aid | equipped kit %u | bleeding %d | V fire mode: %ls | Z %ls | Alt+Z %ls", unsigned(actor->handMedicalKitPoints),
+				mprintf(12, 46, L"Kit %u | bleeding %d | B fire mode: %ls | R %ls | Z %ls", unsigned(actor->handMedicalKitPoints),
 					actor->bleeding, Modes[actor->weaponMode < 10 ? actor->weaponMode : 9], Controller.running() ? L"running" : L"walking",
 					actor->stealth ? L"sneaking" : L"no stealth");
 			}
-			mprintf(12, 62, L"Providing aid %ls | receiving %u | Space stop aid", actor->medicalService.providing ? L"yes" : L"no",
+			mprintf(12, 62, L"Providing aid %ls | receiving %u | Esc stops aid", actor->medicalService.providing ? L"yes" : L"no",
 				unsigned(actor->medicalService.receivingCount));
 		}
 	}
@@ -2844,6 +2904,8 @@ bool CaptureFullEngineCoopClientPresentationControlFeedback(
 		candidate.mode = FullEngineCoopClientPresentationControlMode::Throw;
 	else if (Controller.aidTargeting())
 		candidate.mode = FullEngineCoopClientPresentationControlMode::Aid;
+	else
+		candidate.movePreview = CurrentMovePreview();
 	output = candidate;
 	return true;
 }

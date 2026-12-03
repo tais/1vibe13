@@ -1810,6 +1810,42 @@ void ReplyAimPreview(std::uint64_t request) noexcept
 	FlushReply();
 }
 
+// MOVE_PREVIEW: the move cursor's preview (10.10): the authority's price its
+// feedback holds for a move of the selected merc to the tile under the mouse,
+// and the feedback line the tactical view drew last.
+void ReplyMovePreview(std::uint64_t request) noexcept
+{
+	FullEngineCoopClientPresentationView presentation;
+	FullEngineCoopClientPresentationControlFeedbackInput feedback;
+	FullEngineCoopClientPresentationControlFeedbackTextPlan drawn;
+	const bool ready = GetCurrentScreen() == GAME_SCREEN &&
+		GetFullEngineCoopClientRuntime().presentationView(presentation) &&
+		CaptureFullEngineCoopClientPresentationControlFeedback(presentation.state.worldGeneration,
+			presentation.assignedActors.data(), presentation.assignedActorCount, feedback);
+	const bool moving = ready && feedback.mode == FullEngineCoopClientPresentationControlMode::None &&
+		feedback.movePreview.ready;
+	const bool text = ready && CaptureFullEngineCoopClientPresentationControlFeedbackText(drawn);
+	std::printf("%s{\"request\":%llu,\"kind\":\"move_preview\",\"moving\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), moving ? "true" : "false");
+	if (moving)
+	{
+		const FullEngineCoopClientPresentationMovePreview& preview = feedback.movePreview;
+		std::printf(",\"mover\":[%u,%u],\"preview\":{\"possible\":%s,\"grid\":%d,\"ap\":%d,\"available\":%d}",
+			unsigned(feedback.selectedActor.slot), unsigned(feedback.selectedActor.incarnation),
+			preview.possible ? "true" : "false", int(preview.grid), int(preview.actionPoints),
+			int(preview.availablePoints));
+	}
+	std::printf(",\"text\":\"");
+	for (std::size_t index = 0; text && index < drawn.textLength && index < drawn.ascii.size(); ++index)
+	{
+		const char character = drawn.ascii[index];
+		if (character == '"' || character == '\\') std::printf("\\%c", character);
+		else if (character >= 32 && character < 127) std::printf("%c", character);
+	}
+	std::printf("\"}");
+	FlushReply();
+}
+
 // GRID_POINT grid: a screen point on the map view that a click resolves to
 // this tile and that no drawn body covers (the centre of all such points,
 // scanned every 4 pixels), as a player points at the tile beside a soldier
@@ -3406,6 +3442,12 @@ private:
 		{
 			if (!cursor.exhausted()) ReplyError(request, "AIM_PREVIEW takes only a request id");
 			else ReplyAimPreview(request);
+			return;
+		}
+		if (operation == "MOVE_PREVIEW")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "MOVE_PREVIEW takes only a request id");
+			else ReplyMovePreview(request);
 			return;
 		}
 		if (operation == "DAMAGE_UI")

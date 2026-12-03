@@ -100,6 +100,20 @@ bool PrepareAimedFirearmAttackCommand(
 // Runs inside a private random stream (ScopedReconstructionRandom's fixed-seed
 // stream), so it never moves the campaign's. False for malformed input; true with
 // computed == false when there is no live shooter, target or gun.
+// Stock's move cursor cost (10.10): the action points a move of this merc to
+// the tile in this movement mode would cost (PlotPath inside a probe scope that
+// restores every path global it borrows), and whether he could pay them now.
+// Nothing changes; computed is false when no path exists.
+struct TacticalMovePreview
+{
+	bool computed = false;
+	bool possible = false;
+	std::int16_t actionPointCost = 0;
+	std::int16_t actionPointsAvailable = 0;
+};
+bool PreviewTacticalMove(TacticalEntityId actor, std::int32_t destination, std::uint16_t movementMode,
+	TacticalMovePreview& output) noexcept;
+
 struct AimedFirearmAttackPreview
 {
 	bool computed = false;

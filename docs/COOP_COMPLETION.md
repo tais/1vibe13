@@ -5235,7 +5235,7 @@ fails.
   changes or an answer is overdue; only the answer to its latest request is
   kept. The aim line then reads, for example, "aim 1 of 1 | hit 0% | AP 35
   of 100 | Enter fire, Esc cancel", or "can't fire now" when refused.
-- Not yet: previews for bursts, melee, throws and moves (10.10, 10.11), and
+- Not yet: previews for bursts, melee and throws (10.11), and
   the reason a shot is refused.
 
 Unit tests: `coop_tactical_preview` (both codecs, widths, strict fields,
@@ -5263,6 +5263,68 @@ the controller's live aim and shows nothing until the answer for it arrives.
 
 Negative control (the server reporting one point more than the shot's
 cost): the probe fails with "the shot cost 31 points, the preview said 32".
+
+## Phase 10.10: a move's cost on the move cursor (turn-based)
+
+- In turn-based combat stock's move cursor shows what a move to the tile
+  under the mouse would cost (`DrawUIMovementPath` in `Handle UI.cpp`:
+  `UIPlotPath`, then `PlotPath` with the merc's movement mode, shown as
+  `gsCurrentActionPoints`). The co-op client showed nothing.
+- The preview message from 10.8 gains a second kind, Move
+  (`CoopTacticalPreviewKind::Move`). The request names the merc, the tile
+  (bytes 44-47, which a shot leaves zero) and the movement mode a click would
+  use (in the aim byte), and carries the empty target. The widths and the wire
+  version stay the same.
+- The server prices the move with stock's own `PlotPath`, copying no route
+  and plotting nothing (`PreviewPlotPathCost` in `Tactical/PATHAI.cpp`). It
+  runs inside the probe scope the move admission already used, now shared as
+  `PathProbeScope`, and inside the private random stream
+  (`PreviewTacticalMove` in `Tactical/Simulation Commands.cpp`). The answer
+  is Ready when the merc has the points now, or Refused with the price when
+  he doesn't. The merc's own tile, an unknown movement mode and a tile with
+  no path get no price.
+- The client asks through the one preview slot it already keeps, only in
+  turn-based combat with the move cursor up and nothing open, for the
+  selected merc and the tile under the mouse. It asks again when the tile,
+  the merc, his points or the movement mode change. The line then reads
+  "Move to grid 5193 | AP 38 of 96", or adds "too few points"; a bleeding
+  merc's bleeding follows. The first-aid hints come back when the mouse
+  leaves the map.
+- Unlike stock, no footsteps are drawn (only the number), and the line names
+  the grid.
+- Stock's own gap is kept. Stock's cursor prices every walk as a plain walk:
+  `PlotPath` leaves the raised-weapon modifier out (`if ( 0 && ...)`). But
+  1.13 walks a merc whose rifle is raised with it raised
+  (`ALLOW_WALKING_WITH_WEAPON_RAISED`) and charges `AP_MODIFIER_WEAPON_READY`
+  per tile. Such a walk costs more than the cursor says, in stock as here;
+  the native fixture pins the gap.
+- Stale hints fixed on the way: the aid lines said Space stops aid (Space
+  selects the next merc since 11.1; Esc stops aid), the kit hint now says
+  "Right-click, then click an adjacent wounded merc", and the fallback HUD's
+  key list reads B fire mode, R run, Z stealth.
+
+Unit tests: `coop_tactical_preview` (the move kind's layout and round trip,
+one encoding for the empty target, no tile for a shot, no negative tile, only
+known kinds, a refused move keeps its price); the control-feedback test (the
+line, too few points, another tile, the bleeding kept, an off-map tile,
+negative points and a move preview outside the move cursor refused, nothing
+until the answer arrives); `native_coop_move_preflight` (the price refuses
+other threads, restores the poisoned path globals, the actor and the campaign
+stream, and has no price without a path; with both pathfinders a plain
+five-tile walk debits exactly the 20 previewed points, and the raised walk
+debits 25, stock's 20 plus one per tile).
+
+Installed evidence (`full_engine_coop_installed_move_preview.py`): in the
+untouched starter battle client A's merc stood on grid 4710 with 96 AP, his
+weapon lowered. With the mouse on free tiles three steps away the line showed
+the server's price: grid 5193 at 38 AP of 96, grid 4230 at 30 AP. Two other
+tiles got no price, as tiles without a path do. Back on grid 5193 a
+left-click walked there, and both clients show 96 -> 58 points, exactly the
+38 previewed. The driver gained `MOVE_PREVIEW`.
+
+Negative control (the server reporting one point more than the price): the
+probe fails with "the move cost 33 points, the preview said 34" (that run
+picked another tile), and the native fixture fails its price checks.
 
 ## Phase 11.1: stock's mouse aims, fires, strikes, throws and treats (client)
 

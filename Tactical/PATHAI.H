@@ -213,6 +213,9 @@ private:
 BOOLEAN InitPathAI( void );
 void ShutDownPathAI( void );
 INT32 PlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
+// Stock's move cursor cost for a preview: PlotPath inside a probe scope that
+// restores every path global it borrows. False when there is no path.
+bool PreviewPlotPathCost(TacticalActor& actor, INT32 destination, UINT16 movementMode, INT16& apCost) noexcept;
 INT32 UIPlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
 INT32 EstimatePlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
 

@@ -6309,7 +6309,7 @@ require_ordered_fragments(coop_preview_screen_source
   "The Screen must keep the preview for the shot aimed now and show only its answer"
   "ShotPreviewKey CurrentShotPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept"
   "void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation) noexcept"
-  "const ShotPreviewKey wanted = CurrentShotPreviewKey(presentation);"
+  "ShotPreviewKey wanted = CurrentShotPreviewKey(presentation);"
   "if (answered.request.requestId == ShotPreviewAskedId && answered.computed) return;"
   "FullEngineCoopClientPresentationShotPreview CurrentShotPreview() noexcept"
   "!(CurrentShotPreviewKey(presentation) == ShotPreviewAsked) ||"
@@ -6317,6 +6317,100 @@ require_ordered_fragments(coop_preview_screen_source
   "RefreshActionCursor(presentation, view);"
   "RefreshShotPreview(presentation);"
   "candidate.shotPreview = CurrentShotPreview();")
+
+# 10.10: stock's move cursor cost in turn-based combat. The server prices a
+# move with stock's own PlotPath (no route copied, nothing plotted) inside the
+# probe scope the move admission uses, which restores every path global it
+# borrows, and inside the private random stream; it never moves or spends.
+# The protocol's move kind names a tile and the empty target only; the client
+# asks only with the move cursor in turn-based combat and shows only the
+# answer for the tile under the mouse now.
+file(READ "${SOURCE_ROOT}/Tactical/PATHAI.cpp" coop_move_preview_path_source)
+require_ordered_fragments(coop_move_preview_path_source
+  "The move preview must price a path with stock's PlotPath inside the shared probe scope"
+  "struct PathProbeScope"
+  "moveAdmissionRandom = &random;"
+  "guiPathingData = data; giPathDataSize = dataSize; gusAPtsToMove = apsToMove;"
+  "gfPlotPathEndDirection = endDirection;"
+  "bool PreviewPlotPathCost(TacticalActor& actor, INT32 destination, UINT16 movementMode, INT16& apCost) noexcept"
+  "if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||"
+  "const PathProbeScope scope(actor, scratch.data(), probeRandom);"
+  "PlotPath(&actor, destination, NO_COPYROUTE, NO_PLOT, TEMPORARY, movementMode,"
+  "bool FindBestPathForMoveAdmission(TacticalActor& actor, INT32 destination,"
+  "const PathProbeScope scope(actor, scratch.data(), probeRandom);"
+  "const INT32 length = FindBestPath(&actor, destination, level, movementMode, NO_COPYROUTE, 0);")
+extract_bounded_slice(coop_move_preview_path_source
+  "bool PreviewPlotPathCost("
+  "bool FindBestPathForMoveAdmission("
+  coop_move_preview_path_slice
+  "The move preview must sit before the move admission probe")
+foreach(coop_move_preview_forbidden IN ITEMS " COPYROUTE" " PLOT," "ErasePath" "DeductPoints" "EVENT_")
+  string(FIND "${coop_move_preview_path_slice}" "${coop_move_preview_forbidden}" coop_move_preview_forbidden_position)
+  if(NOT coop_move_preview_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The move preview must never keep a route, plot or spend: found '${coop_move_preview_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_move_preview_command_source)
+require_ordered_fragments(coop_move_preview_command_source
+  "The move preview must price the live merc's move privately and only say whether it is affordable now"
+  "bool PreviewTacticalMove(TacticalEntityId actor, std::int32_t destination, std::uint16_t movementMode,"
+  "ScopedReconstructionRandom privateRandom;"
+  "if (!privateRandom.active()) return false;"
+  "TacticalActor* const mover = ResolveLiveCommandActor(actor);"
+  "!TacticalActorMobility::isValidMovementMode(*mover, movementMode))"
+  "if (!PreviewPlotPathCost(*mover, destination, movementMode, cost)) return true;"
+  "output.possible = cost <= output.actionPointsAvailable;"
+  "bool PreviewAimedFirearmAttack(")
+extract_bounded_slice(coop_move_preview_command_source
+  "bool PreviewTacticalMove("
+  "bool PreviewAimedFirearmAttack("
+  coop_move_preview_command_slice
+  "The move preview must sit before the shot preview")
+foreach(coop_move_preview_forbidden IN ITEMS "TryDispatch" "MoveToGrid" "SendGetNewSoldierPathEvent" "DeductPoints")
+  string(FIND "${coop_move_preview_command_slice}" "${coop_move_preview_forbidden}" coop_move_preview_forbidden_position)
+  if(NOT coop_move_preview_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The move preview must never move or spend: found '${coop_move_preview_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTacticalPreview.cpp" coop_move_preview_answer_source)
+require_ordered_fragments(coop_move_preview_answer_source
+  "A move preview must be refused for another world or another player's merc before it is priced"
+  "if (identity.worldGeneration != request.worldGeneration)"
+  "if (!shooterOwned)"
+  "if (request.kind == CoopSession::CoopTacticalPreviewKind::Move)"
+  "PreviewTacticalMove(request.shooter, request.destination, request.aim, move)")
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopTacticalPreview.h" coop_move_preview_protocol_source)
+require_ordered_fragments(coop_move_preview_protocol_source
+  "A move preview must name a tile and the empty target, a shot a target and no tile"
+  "case CoopTacticalPreviewKind::AimedFire:"
+  "return value.target.valid() && value.shooter != value.target && value.destination == -1;"
+  "case CoopTacticalPreviewKind::Move:"
+  "return value.target == TacticalEntityId{} && value.destination >= 0;"
+  "if (value.kind == CoopTacticalPreviewKind::Move)"
+  "else if (!Zero(bytes + 44, 4)) return false;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_move_preview_screen_source)
+require_ordered_fragments(coop_move_preview_screen_source
+  "The Screen must ask for a move's price only with the turn-based move cursor and show only its answer"
+  "void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation) noexcept"
+  "if (!wanted.valid()) wanted = CurrentMovePreviewKey(presentation);"
+  "if (wanted.kind == CoopSession::CoopTacticalPreviewKind::Move) request.destination = wanted.targetGrid;"
+  "ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept"
+  "if (presentation.snapshot == nullptr || !TurnBasedCombat(presentation) ||"
+  "Controller.actionCursor() != ActionCursor::None || Controller.inventoryOpen() ||"
+  "key.kind = CoopSession::CoopTacticalPreviewKind::Move;"
+  "FullEngineCoopClientPresentationMovePreview CurrentMovePreview() noexcept"
+  "!runtime.presentationView(presentation) || !(CurrentMovePreviewKey(presentation) == ShotPreviewAsked) ||"
+  "candidate.shotPreview = CurrentShotPreview();"
+  "candidate.movePreview = CurrentMovePreview();")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp" coop_move_preview_feedback_source)
+require_ordered_fragments(coop_move_preview_feedback_source
+  "The move cursor line must hold only a move preview for a tile on the map"
+  "if (input.mode != Mode::None && !(input.movePreview == FullEngineCoopClientPresentationMovePreview{}))"
+  "case Mode::None:"
+  "if (input.movePreview.ready && (!snapshot.dimensions().contains(input.movePreview.grid) ||"
+  "candidate.movePreview = input.movePreview;"
+  "if (plan.feedback.movePreview.ready)"
+  "!writer.append(\"Move to grid \")")
 
 # 11.1: stock's tactical mouse. The right button turns the move cursor into
 # the action cursor for the hand item and back; a hovered enemy locks the gun
@@ -13370,7 +13464,7 @@ require_ordered_fragments(dedicated_live_client_control_feedback_source
   "candidate.medicalPatientBleeding = patient->bleeding")
 foreach(dedicated_live_medical_service_feedback_literal IN ITEMS
     "Providing aid | Patient unavailable" "Bandaging self" "Patient bleed "
-    "Receiving aid x" "Space stops aid" "end turn advances aid")
+    "Receiving aid x" "Esc stops aid" "end turn advances aid")
   string(FIND "${dedicated_live_client_control_feedback_source}"
     "${dedicated_live_medical_service_feedback_literal}" dedicated_live_medical_service_position)
   if(dedicated_live_medical_service_position EQUAL -1)

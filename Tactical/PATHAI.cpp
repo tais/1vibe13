@@ -4013,6 +4013,69 @@ ENDOFLOOP:
 	}
 }
 
+// The path globals a probe borrows (scratch route storage, search limits, the
+// plotted end direction and AP count, the private random source), restored on
+// every exit: a probe changes nothing a later search or the UI reads.
+struct PathProbeScope
+{
+	TacticalActor& actor;
+	INT32 source, dataSize;
+	UINT32* data;
+	INT16 apBudget;
+	UINT16 apsToMove;
+	UINT8 distance, flags, endDirection, building;
+	BOOLEAN circular, direct, estimate, around, exitGrid, edgepoints;
+	PathProbeScope(TacticalActor& value, UINT32* output, RandomSource& random)
+		: actor(value), source(value.runtime().pendingAction.pathSearchSourceGrid),
+		  dataSize(giPathDataSize), data(guiPathingData), apBudget(gubNPCAPBudget), apsToMove(gusAPtsToMove),
+		  distance(gubNPCDistLimit), flags(gubGlobalPathFlags), endDirection(gfPlotPathEndDirection),
+		  building(gubBuildingInfoToSet), circular(gfNPCCircularDistLimit), direct(gfPlotDirectPath),
+		  estimate(gfEstimatePath), around(gfPathAroundObstacles), exitGrid(gfPlotPathToExitGrid),
+		  edgepoints(gfGeneratingMapEdgepoints)
+	{
+		guiPathingData = output; giPathDataSize = 0;
+		gubNPCAPBudget = 0; gubNPCDistLimit = 0; gubGlobalPathFlags = 0;
+		gubBuildingInfoToSet = 0; gfNPCCircularDistLimit = FALSE;
+		gfPlotDirectPath = FALSE; gfEstimatePath = FALSE; gfPathAroundObstacles = TRUE;
+		gfPlotPathToExitGrid = FALSE; gfGeneratingMapEdgepoints = FALSE;
+		moveAdmissionRandom = &random;
+	}
+	~PathProbeScope()
+	{
+		moveAdmissionRandom = nullptr;
+		actor.runtime().pendingAction.pathSearchSourceGrid = source;
+		guiPathingData = data; giPathDataSize = dataSize; gusAPtsToMove = apsToMove;
+		gubNPCAPBudget = apBudget; gubNPCDistLimit = distance; gubGlobalPathFlags = flags;
+		gfPlotPathEndDirection = endDirection; gubBuildingInfoToSet = building;
+		gfNPCCircularDistLimit = circular; gfPlotDirectPath = direct; gfEstimatePath = estimate;
+		gfPathAroundObstacles = around; gfPlotPathToExitGrid = exitGrid; gfGeneratingMapEdgepoints = edgepoints;
+	}
+	PathProbeScope(const PathProbeScope&) = delete;
+	PathProbeScope& operator=(const PathProbeScope&) = delete;
+};
+
+// Stock's move cursor cost (PlotPath without copying the route or plotting
+// it): the action points this merc's move to `destination` in `movementMode`
+// would cost, inside a probe scope. False when there is no path.
+bool PreviewPlotPathCost(TacticalActor& actor, INT32 destination, UINT16 movementMode, INT16& apCost) noexcept
+{
+	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||
+		!guiPathingData || !pathQ || !trailTree)
+		return false;
+	try
+	{
+		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH);
+		SimulationRandom probeRandom(0);
+		const PathProbeScope scope(actor, scratch.data(), probeRandom);
+		const INT32 points = PlotPath(&actor, destination, NO_COPYROUTE, NO_PLOT, TEMPORARY, movementMode,
+			NOT_STEALTH, FORWARD, actor.actionPoints().current());
+		if (giPathDataSize <= 0 || points <= 0 || points > INT16_MAX || !probeRandom.healthy()) return false;
+		apCost = static_cast<INT16>(points);
+		return true;
+	}
+	catch (...) { return false; }
+}
+
 bool FindBestPathForMoveAdmission(TacticalActor& actor, INT32 destination,
 	INT8 level, INT16 movementMode, UINT8& firstDirection, TacticalMoveFailure* failure) noexcept
 {
@@ -4028,40 +4091,7 @@ bool FindBestPathForMoveAdmission(TacticalActor& actor, INT32 destination,
 	{
 		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH);
 		SimulationRandom probeRandom(0);
-		struct ProbeScope
-		{
-			TacticalActor& actor;
-			INT32 source, dataSize;
-			UINT32* data;
-			INT16 apBudget;
-			UINT8 distance, flags, endDirection, building;
-			BOOLEAN circular, direct, estimate, around, exitGrid, edgepoints;
-			ProbeScope(TacticalActor& value, UINT32* output, RandomSource& random)
-				: actor(value), source(value.runtime().pendingAction.pathSearchSourceGrid),
-				  dataSize(giPathDataSize), data(guiPathingData), apBudget(gubNPCAPBudget),
-				  distance(gubNPCDistLimit), flags(gubGlobalPathFlags), endDirection(gfPlotPathEndDirection),
-				  building(gubBuildingInfoToSet), circular(gfNPCCircularDistLimit), direct(gfPlotDirectPath),
-				  estimate(gfEstimatePath), around(gfPathAroundObstacles), exitGrid(gfPlotPathToExitGrid),
-				  edgepoints(gfGeneratingMapEdgepoints)
-			{
-				guiPathingData = output; giPathDataSize = 0;
-				gubNPCAPBudget = 0; gubNPCDistLimit = 0; gubGlobalPathFlags = 0;
-				gubBuildingInfoToSet = 0; gfNPCCircularDistLimit = FALSE;
-				gfPlotDirectPath = FALSE; gfEstimatePath = FALSE; gfPathAroundObstacles = TRUE;
-				gfPlotPathToExitGrid = FALSE; gfGeneratingMapEdgepoints = FALSE;
-				moveAdmissionRandom = &random;
-			}
-			~ProbeScope()
-			{
-				moveAdmissionRandom = nullptr;
-				actor.runtime().pendingAction.pathSearchSourceGrid = source;
-				guiPathingData = data; giPathDataSize = dataSize;
-				gubNPCAPBudget = apBudget; gubNPCDistLimit = distance; gubGlobalPathFlags = flags;
-				gfPlotPathEndDirection = endDirection; gubBuildingInfoToSet = building;
-				gfNPCCircularDistLimit = circular; gfPlotDirectPath = direct; gfEstimatePath = estimate;
-				gfPathAroundObstacles = around; gfPlotPathToExitGrid = exitGrid; gfGeneratingMapEdgepoints = edgepoints;
-			}
-		} scope(actor, scratch.data(), probeRandom);
+		const PathProbeScope scope(actor, scratch.data(), probeRandom);
 		const INT32 length = FindBestPath(&actor, destination, level, movementMode, NO_COPYROUTE, 0);
 		if (length <= 0) return reject(TacticalMoveFailure::NoPath);
 		if (scratch[0] >= NUM_WORLD_DIRECTIONS) return reject(TacticalMoveFailure::ProbeDirection);

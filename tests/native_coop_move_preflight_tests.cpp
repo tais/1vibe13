@@ -223,6 +223,26 @@ int main()
 	other.join();
 	CHECK(!offThreadAccepted && offThreadFailure == TacticalMoveFailure::ProbeWrongThread && offThreadDirection == 255 && state() == before,
 		"path admission refuses other threads without touching native globals or output");
+	// 10.10: stock's move cursor cost (PlotPath) runs in the same probe scope:
+	// never on another thread, nothing without a path, and every borrowed
+	// global (the poisoned ones above and the path scratch) comes back.
+	{
+		const auto previewBefore = state();
+		INT16 offThreadCost = -1;
+		bool offThreadPriced = true;
+		std::thread previewer([&] { offThreadPriced = PreviewPlotPathCost(actor, newDestination, WALKING, offThreadCost); });
+		previewer.join();
+		CHECK(!offThreadPriced && offThreadCost == -1 && state() == previewBefore,
+			"the move preview refuses other threads without touching native globals or output");
+		INT16 cost = -1;
+		CHECK(PreviewPlotPathCost(actor, newDestination, WALKING, cost) && cost > 0 && state() == previewBefore,
+			"the move preview prices a route and restores the path globals, the actor and the campaign stream");
+		std::memset(gubWorldMovementCosts, TRAVELCOST_BLOCKED, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+		INT16 blockedCost = -1;
+		CHECK(!PreviewPlotPathCost(actor, newDestination, WALKING, blockedCost) && blockedCost == -1 &&
+			state() == previewBefore, "a move without a path has no price and changes nothing");
+		std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+	}
 	CHECK(!live.canBeginMoveToGrid(id, origin, WALKING, false) && state() == before,
 		"same-tile request does not cancel the old route");
 	std::memset(gubWorldMovementCosts, TRAVELCOST_BLOCKED, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
@@ -543,6 +563,23 @@ int main()
 		actor.animationPlayback().state() = AIM_RIFLE_STAND;
 		CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "raised route carries a real native rifle");
 		const INT16 initialAP = actor.actionPoints().current();
+		// 10.10: a co-op client's move preview is stock's move cursor number,
+		// and asking changes nothing. Stock's cursor prices a walk as a plain
+		// walk (PlotPath leaves out the raised-weapon modifier: `0 &&`), while
+		// the walk below raises the rifle (ALLOW_WALKING_WITH_WEAPON_RAISED)
+		// and debits that modifier per tile; the final check pins the gap.
+		TacticalMovePreview raisedPreview;
+		{
+			const auto previewBefore = state();
+			TacticalMovePreview here, invalid;
+			CHECK(PreviewTacticalMove(id, 15455, WALKING, raisedPreview) && raisedPreview.computed &&
+				raisedPreview.possible && raisedPreview.actionPointCost == 20 &&
+				raisedPreview.actionPointsAvailable == initialAP && state() == previewBefore,
+				"the move preview prices the five-tile walk as stock's cursor does, without side effects");
+			CHECK(PreviewTacticalMove(id, actor.position().gridNo(), WALKING, here) && !here.computed &&
+				PreviewTacticalMove(id, 15455, 0xffff, invalid) && !invalid.computed && state() == previewBefore,
+				"the merc's own tile and an unknown movement mode have no price");
+		}
 		CHECK(dispatchTo(15455, WALKING).status == SimulationCommandDispatchStatus::Applied &&
 			actor.animationPlayback().state() == WALKING_WEAPON_RDY && actor.pathing().pathSize() == 5 &&
 			actor.actionPoints().current() == initialAP - 5,
@@ -625,7 +662,40 @@ int main()
 			actor.pathing().finalDestinationGrid() == 15455 && actor.pathing().pathIndex() == 0 && actor.pathing().pathSize() == 0 &&
 			actor.animationPlayback().state() == AIM_RIFLE_STAND && actor.actionPoints().current() == initialAP - 25,
 			"both pathfinders complete a real five-tile raised route with exact native AP debit, including Stop recovery");
+		CHECK(25 == raisedPreview.actionPointCost + 5 * APBPConstants[AP_MODIFIER_READY],
+			"a raised walk debits stock's cursor price plus the raised-weapon modifier per tile, as in stock");
 		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "raised-rifle fixture releases native world placement");
+	}
+	// 10.10: a plain walk debits exactly what stock's move cursor, and so the
+	// co-op preview, priced for it.
+	for (bool alternate : {false, true})
+	{
+		gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = alternate;
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = 16255;
+		INT16 startX = 0, startY = 0;
+		ConvertGridNoToCenterCellXY(actor.position().gridNo(), &startX, &startY);
+		actor.position().setWorldCoordinates(startX, startY);
+		actor.pathing().destinationX() = startX; actor.pathing().destinationY() = startY;
+		actor.renderBindings().faceIndex() = -1;
+		actor.animationPlayback().state() = STANDING;
+		const INT16 initialAP = actor.actionPoints().current();
+		TacticalMovePreview plain;
+		CHECK(PreviewTacticalMove(id, 15455, WALKING, plain) && plain.computed && plain.possible &&
+			plain.actionPointCost == 20 && plain.actionPointsAvailable == initialAP,
+			"the move preview prices a plain five-tile walk");
+		CHECK(dispatchTo(15455, WALKING).status == SimulationCommandDispatchStatus::Applied &&
+			actor.animationPlayback().state() == WALKING, "the plain walk starts");
+		for (unsigned tick = 0; tick < 512; ++tick)
+		{
+			raisedTick();
+			if (actor.animationPlayback().state() != WALKING || actor.movement().outOfActionPoints()) break;
+		}
+		CHECK(actor.position().gridNo() == 15455 && actor.actionPoints().current() == initialAP - plain.actionPointCost,
+			"both pathfinders debit a plain walk exactly the previewed points");
+		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "plain-walk fixture releases native world placement");
 	}
 	gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
 

@@ -53,6 +53,23 @@ struct FullEngineCoopClientPresentationShotPreview
 	}
 };
 
+// Stock's move cursor cost in turn-based combat (10.10): the authority's
+// action points for a move of the selected merc to the tile under the mouse.
+struct FullEngineCoopClientPresentationMovePreview
+{
+	bool ready = false;
+	bool possible = false;
+	std::int32_t grid = -1;
+	std::int16_t actionPoints = 0;
+	std::int16_t availablePoints = 0;
+
+	bool operator==(const FullEngineCoopClientPresentationMovePreview& other) const noexcept
+	{
+		return ready == other.ready && possible == other.possible && grid == other.grid &&
+			actionPoints == other.actionPoints && availablePoints == other.availablePoints;
+	}
+};
+
 struct FullEngineCoopClientPresentationControlFeedbackInput
 {
 	std::uint64_t currentWorldGeneration = 0;
@@ -74,6 +91,8 @@ struct FullEngineCoopClientPresentationControlFeedbackInput
 	std::int32_t attackTileGrid = -1;
 	// The authority's numbers for an aimed shot at an actor, once answered.
 	FullEngineCoopClientPresentationShotPreview shotPreview;
+	// The authority's cost of a move to the tile under the mouse (move cursor).
+	FullEngineCoopClientPresentationMovePreview movePreview;
 
 	std::int32_t doorBaseGrid = -1;
 	std::uint16_t doorStructureId = 0;
@@ -96,6 +115,7 @@ struct FullEngineCoopClientPresentationControlFeedback
 	std::int8_t attackTargetLevel = 0;
 	std::uint8_t attackAimTime = 0;
 	FullEngineCoopClientPresentationShotPreview shotPreview;
+	FullEngineCoopClientPresentationMovePreview movePreview;
 	// From the snapshot: stock's right-click aims in turn-based combat only.
 	bool turnBased = false;
 
@@ -125,7 +145,7 @@ struct FullEngineCoopClientPresentationControlFeedback
 			attackTargetGrid == other.attackTargetGrid &&
 			attackTargetLevel == other.attackTargetLevel &&
 			attackAimTime == other.attackAimTime &&
-			shotPreview == other.shotPreview && turnBased == other.turnBased &&
+			shotPreview == other.shotPreview && movePreview == other.movePreview && turnBased == other.turnBased &&
 			doorBaseGrid == other.doorBaseGrid &&
 			doorStructureId == other.doorStructureId &&
 			doorOpen == other.doorOpen && bleeding == other.bleeding &&

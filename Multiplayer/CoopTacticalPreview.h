@@ -23,7 +23,11 @@ inline constexpr std::uint8_t MaximumCoopTacticalPreviewAim = 63;
 
 enum class CoopTacticalPreviewKind : std::uint8_t
 {
-	AimedFire = 1
+	AimedFire = 1,
+	// Stock's move cursor in turn-based combat (10.10): the action points a
+	// move to a tile would cost. No target actor; the destination tile and the
+	// movement mode (in `aim`) name the move.
+	Move = 2
 };
 
 enum class CoopTacticalPreviewOutcome : std::uint8_t
@@ -50,7 +54,10 @@ struct CoopTacticalPreviewRequest
 	TacticalEntityId shooter{};
 	TacticalEntityId target{};
 	CoopTacticalPreviewKind kind = CoopTacticalPreviewKind::AimedFire;
+	// The aim for a shot; the JA2 movement mode for a move.
 	std::uint8_t aim = 0;
+	// The move's tile; -1 for a shot.
+	std::int32_t destination = -1;
 };
 
 struct CoopTacticalPreviewResult
@@ -91,16 +98,26 @@ inline bool Zero(const std::uint8_t* at, std::size_t count) noexcept
 
 inline bool ValidCoopTacticalPreviewRequest(const CoopTacticalPreviewRequest& value) noexcept
 {
-	return value.sessionEpoch && value.worldGeneration && value.requestId && value.shooter.valid() &&
-		value.target.valid() && value.shooter != value.target && value.kind == CoopTacticalPreviewKind::AimedFire &&
-		value.aim <= MaximumCoopTacticalPreviewAim;
+	if (!value.sessionEpoch || !value.worldGeneration || !value.requestId || !value.shooter.valid() ||
+		value.aim > MaximumCoopTacticalPreviewAim)
+		return false;
+	switch (value.kind)
+	{
+		case CoopTacticalPreviewKind::AimedFire:
+			return value.target.valid() && value.shooter != value.target && value.destination == -1;
+		case CoopTacticalPreviewKind::Move:
+			// The one encoding of "no target": the default id.
+			return value.target == TacticalEntityId{} && value.destination >= 0;
+	}
+	return false;
 }
 
 inline bool SameCoopTacticalPreviewRequest(const CoopTacticalPreviewRequest& a,
 	const CoopTacticalPreviewRequest& b) noexcept
 {
 	return a.sessionEpoch == b.sessionEpoch && a.worldGeneration == b.worldGeneration && a.requestId == b.requestId &&
-		a.shooter == b.shooter && a.target == b.target && a.kind == b.kind && a.aim == b.aim;
+		a.shooter == b.shooter && a.target == b.target && a.kind == b.kind && a.aim == b.aim &&
+		a.destination == b.destination;
 }
 
 inline bool EncodeCoopTacticalPreviewRequest(const CoopTacticalPreviewRequest& value,
@@ -119,6 +136,8 @@ inline bool EncodeCoopTacticalPreviewRequest(const CoopTacticalPreviewRequest& v
 	Put(bytes.data() + 34, value.shooter.incarnation, 4);
 	Put(bytes.data() + 38, value.target.slot, 2);
 	Put(bytes.data() + 40, value.target.incarnation, 4);
+	if (value.kind == CoopTacticalPreviewKind::Move)
+		Put(bytes.data() + 44, static_cast<std::uint32_t>(value.destination), 4);
 	output = bytes;
 	return true;
 }
@@ -126,9 +145,13 @@ inline bool EncodeCoopTacticalPreviewRequest(const CoopTacticalPreviewRequest& v
 inline bool DecodeCoopTacticalPreviewRequestBody(const std::uint8_t* bytes, CoopTacticalPreviewRequest& output) noexcept
 {
 	using namespace TacticalPreviewWire;
-	if (Get(bytes + 4, 2) != CurrentProtocolVersion || !Zero(bytes + 44, 4)) return false;
+	if (Get(bytes + 4, 2) != CurrentProtocolVersion) return false;
 	CoopTacticalPreviewRequest value;
 	value.kind = static_cast<CoopTacticalPreviewKind>(bytes[6]);
+	// Bytes 44-47 carry a move's tile and stay zero for a shot.
+	if (value.kind == CoopTacticalPreviewKind::Move)
+		value.destination = static_cast<std::int32_t>(static_cast<std::uint32_t>(Get(bytes + 44, 4)));
+	else if (!Zero(bytes + 44, 4)) return false;
 	value.aim = bytes[7];
 	value.sessionEpoch = Get(bytes + 8, 8);
 	value.worldGeneration = Get(bytes + 16, 8);

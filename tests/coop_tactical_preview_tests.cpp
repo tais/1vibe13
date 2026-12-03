@@ -40,6 +40,57 @@ void RequestCodec()
 	CHECK(!EncodeCoopTacticalPreviewRequest(anonymous, bytes), "every request has an id");
 }
 
+// 10.10: a move preview names a tile instead of a target actor; the movement
+// mode travels in the aim byte and the tile in the bytes a shot leaves zero.
+CoopTacticalPreviewRequest MoveRequest()
+{
+	CoopTacticalPreviewRequest value;
+	value.sessionEpoch = 7; value.worldGeneration = 3; value.requestId = 42;
+	value.shooter = {1, 2}; value.kind = CoopTacticalPreviewKind::Move; value.aim = 6;
+	value.destination = 0x0102a3;
+	return value;
+}
+
+void MoveRequestCodec()
+{
+	const auto request = MoveRequest();
+	CoopTacticalPreviewRequestBytes bytes{};
+	CHECK(EncodeCoopTacticalPreviewRequest(request, bytes) && bytes[6] == 2 && bytes[7] == 6 && bytes[38] == 0xff &&
+		bytes[39] == 0xff && bytes[40] == 0 && bytes[43] == 0 && bytes[44] == 0xa3 && bytes[45] == 0x02 &&
+		bytes[46] == 0x01 && bytes[47] == 0,
+		"a move request carries its mode and tile, and the empty target");
+	CoopTacticalPreviewRequest decoded;
+	CHECK(DecodeCoopTacticalPreviewRequest(bytes.data(), bytes.size(), decoded) &&
+		SameCoopTacticalPreviewRequest(decoded, request) && decoded.destination == 0x0102a3 && !decoded.target.valid(),
+		"the move request roundtrips exactly");
+	auto targeted = request; targeted.target = {40, 9};
+	CHECK(!EncodeCoopTacticalPreviewRequest(targeted, bytes), "a move names no target actor");
+	auto halfEmpty = request; halfEmpty.target = {40, 0};
+	CHECK(!EncodeCoopTacticalPreviewRequest(halfEmpty, bytes), "a move's empty target has one encoding");
+	auto nowhere = request; nowhere.destination = -1;
+	CHECK(!EncodeCoopTacticalPreviewRequest(nowhere, bytes), "a move names a tile");
+	auto shot = Request(); shot.destination = 5;
+	CHECK(!EncodeCoopTacticalPreviewRequest(shot, bytes), "a shot names no tile");
+	EncodeCoopTacticalPreviewRequest(request, bytes);
+	auto negative = bytes; negative[47] = 0x80;
+	CHECK(!DecodeCoopTacticalPreviewRequest(negative.data(), negative.size(), decoded), "a negative tile never decodes");
+	auto unknown = bytes; unknown[6] = 3;
+	CHECK(!DecodeCoopTacticalPreviewRequest(unknown.data(), unknown.size(), decoded), "only known kinds decode");
+	auto shotWithTile = bytes; shotWithTile[6] = 1; shotWithTile[38] = 40; shotWithTile[40] = 9;
+	CHECK(!DecodeCoopTacticalPreviewRequest(shotWithTile.data(), shotWithTile.size(), decoded),
+		"a shot's reserved bytes stay zero");
+	CoopTacticalPreviewResult result;
+	result.request = request;
+	result.outcome = CoopTacticalPreviewOutcome::Refused;
+	result.computed = true; result.actionPoints = 30; result.availablePoints = 22; result.turnSerial = 5;
+	CoopTacticalPreviewResultBytes answer{};
+	CoopTacticalPreviewResult answered;
+	CHECK(EncodeCoopTacticalPreviewResult(result, answer) && DecodeCoopTacticalPreviewResult(answer.data(), answer.size(), answered) &&
+		SameCoopTacticalPreviewRequest(answered.request, request) && answered.actionPoints == 30 &&
+		answered.availablePoints == 22 && answered.outcome == CoopTacticalPreviewOutcome::Refused,
+		"a move the merc can't pay for now still carries its price");
+}
+
 void ResultCodec()
 {
 	CoopTacticalPreviewResult result;
@@ -78,6 +129,7 @@ void ResultCodec()
 int main()
 {
 	RequestCodec();
+	MoveRequestCodec();
 	ResultCodec();
 	if (failures) return 1;
 	std::printf("coop tactical preview tests passed\n");

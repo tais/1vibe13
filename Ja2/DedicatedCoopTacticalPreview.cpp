@@ -21,6 +21,17 @@ CoopSession::CoopTacticalPreviewResult AnswerDedicatedCoopTacticalPreview(
 		result.outcome = Outcome::NotYours;
 		return result;
 	}
+	if (request.kind == CoopSession::CoopTacticalPreviewKind::Move)
+	{
+		TacticalMovePreview move;
+		if (!PreviewTacticalMove(request.shooter, request.destination, request.aim, move) || !move.computed)
+			return result;
+		result.outcome = move.possible ? Outcome::Ready : Outcome::Refused;
+		result.computed = true;
+		result.actionPoints = move.actionPointCost;
+		result.availablePoints = move.actionPointsAvailable;
+		return result;
+	}
 	AimedFirearmAttackPreview preview;
 	if (!PreviewAimedFirearmAttack(request.shooter, request.target, request.aim, preview) || !preview.computed)
 		return result;

@@ -4315,6 +4315,27 @@ bool PrepareAimedFirearmAttackCommand(
 	return true;
 }
 
+bool PreviewTacticalMove(TacticalEntityId actor, std::int32_t destination, std::uint16_t movementMode,
+	TacticalMovePreview& output) noexcept
+{
+	output = {};
+	if (!actor.valid() || destination < 0 || !IsJa2TacticalWorldLoaded()) return false;
+	// A preview never moves the campaign's random numbers.
+	ScopedReconstructionRandom privateRandom;
+	if (!privateRandom.active()) return false;
+	TacticalActor* const mover = ResolveLiveCommandActor(actor);
+	if (!mover || TileIsOutOfBounds(destination) || destination == mover->position().gridNo() ||
+		!TacticalActorMobility::isValidMovementMode(*mover, movementMode))
+		return true;
+	INT16 cost = 0;
+	if (!PreviewPlotPathCost(*mover, destination, movementMode, cost)) return true;
+	output.computed = true;
+	output.actionPointCost = cost;
+	output.actionPointsAvailable = mover->actionPoints().current();
+	output.possible = cost <= output.actionPointsAvailable;
+	return true;
+}
+
 bool PreviewAimedFirearmAttack(
 	TacticalEntityId actor,
 	TacticalEntityId target,

@@ -118,6 +118,8 @@ bool Classify(const TacticalWorldSnapshot& snapshot, const Input& input,
 
 	const TacticalActorSnapshot* selected = nullptr;
 	if (!AssignedActorsValid(snapshot, input, selected)) return false;
+	if (input.mode != Mode::None && !(input.movePreview == FullEngineCoopClientPresentationMovePreview{}))
+		return false;
 
 	Feedback candidate;
 	candidate.mode = input.mode;
@@ -128,6 +130,10 @@ bool Classify(const TacticalWorldSnapshot& snapshot, const Input& input,
 			if (!EmptyDestination(input) || !EmptyAttack(input) ||
 				!EmptyDoor(input))
 				return false;
+			if (input.movePreview.ready && (!snapshot.dimensions().contains(input.movePreview.grid) ||
+					input.movePreview.actionPoints < 0 || input.movePreview.availablePoints < 0))
+				return false;
+			candidate.movePreview = input.movePreview;
 			if (selected != nullptr)
 			{
 				if (!selected->medicalStateValid()) return false;
@@ -313,6 +319,21 @@ bool BuildText(TextPlan& plan, bool useMedicalPatientName = true) noexcept
 	switch (plan.feedback.mode)
 	{
 		case Mode::None:
+			// Stock's move cursor cost in turn-based combat (10.10): while a
+			// tile is under the mouse the line is that move's price, and the
+			// merc's bleeding; the medical hints come back off the map.
+			if (plan.feedback.movePreview.ready)
+			{
+				const FullEngineCoopClientPresentationMovePreview& move = plan.feedback.movePreview;
+				if (!writer.append("Move to grid ") || !writer.appendSigned(move.grid) ||
+					!writer.append(" | AP ") || !writer.appendSigned(move.actionPoints) ||
+					!writer.append(" of ") || !writer.appendSigned(move.availablePoints) ||
+					(!move.possible && !writer.append(" | too few points")) ||
+					(plan.feedback.bleeding != 0 &&
+						(!writer.append(" | Bleeding ") || !writer.appendUnsigned(plan.feedback.bleeding))))
+					return false;
+				break;
+			}
 			if (plan.feedback.medicalService.providing ||
 				plan.feedback.medicalService.receivingCount != 0)
 			{
@@ -354,7 +375,7 @@ bool BuildText(TextPlan& plan, bool useMedicalPatientName = true) noexcept
 						!writer.appendUnsigned(plan.feedback.bleeding))) return false;
 				}
 				const char* const stopHint = plan.feedback.medicalActorConscious
-					? " | Space stops aid" : (service.providing
+					? " | Esc stops aid" : (service.providing
 						? " | Stop unavailable" : " | Select medic to stop aid");
 				if (!writer.append(stopHint) ||
 					(plan.feedback.turnBasedFirstAid && !writer.append("; end turn advances aid"))) return false;
@@ -367,7 +388,7 @@ bool BuildText(TextPlan& plan, bool useMedicalPatientName = true) noexcept
 				if (plan.feedback.handMedicalKitPoints != 0 &&
 					(!writer.append(" | Kit points ") ||
 					 !writer.appendUnsigned(plan.feedback.handMedicalKitPoints) ||
-					 !writer.append(" | Click adjacent wounded teammate; Space stops aid")))
+					 !writer.append(" | Right-click, then click an adjacent wounded merc; Esc stops aid")))
 					return false;
 				if (plan.feedback.turnBasedFirstAid &&
 					!writer.append("; end turn advances aid"))

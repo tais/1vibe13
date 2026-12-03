@@ -143,14 +143,14 @@ void TestMedicalFeedbackUsesReplicatedState()
 	const auto snapshot = Snapshot(17, {medic, Actor(2, 202, 23)});
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
 		plan.feedback.bleeding == 12 && plan.feedback.handMedicalKitPoints == 80 &&
-		TextEquals(plan, "Bleeding 12 | Kit points 80 | Click adjacent wounded teammate; Space stops aid"),
+		TextEquals(plan, "Bleeding 12 | Kit points 80 | Right-click, then click an adjacent wounded merc; Esc stops aid"),
 		"the idle hint exposes authoritative bleeding and held-kit points, not a cure receipt");
 	const auto previous = plan;
 	const auto combat = Snapshot(17, {medic, Actor(2, 202, 23)}, {},
 		TacticalTurnSnapshot{true, true, 0, 7});
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(combat, input, plan) &&
 		plan.feedback.turnBasedFirstAid &&
-		TextEquals(plan, "Bleeding 12 | Kit points 80 | Click adjacent wounded teammate; Space stops aid; end turn advances aid"),
+		TextEquals(plan, "Bleeding 12 | Kit points 80 | Right-click, then click an adjacent wounded merc; Esc stops aid; end turn advances aid"),
 		"combat feedback explains that first-aid progression waits for native turn processing");
 	medic.bleeding = 7;
 	medic.handMedicalKitPoints = 70;
@@ -189,7 +189,7 @@ void TestActiveMedicalServicesAreCurrentAndBounded()
 	auto current = Snapshot(17, {medic, patient});
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(current, input, plan) &&
 		plan.feedback.medicalPatientPresent && plan.feedback.medicalPatientBleeding == 12 &&
-		TextEquals(plan, "Treating 2:202 | Patient bleed 12 | Kit 80 | Space stops aid"),
+		TextEquals(plan, "Treating 2:202 | Patient bleed 12 | Kit 80 | Esc stops aid"),
 		"active aid names the exact current patient, current bleeding and kit points without claiming healing");
 	const auto before = plan;
 	patient.bleeding = 0;
@@ -197,11 +197,11 @@ void TestActiveMedicalServicesAreCurrentAndBounded()
 	current = Snapshot(17, {medic, patient});
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(current, input, plan) &&
 		plan != before && plan.feedback.medicalService.providing &&
-		TextEquals(plan, "Treating 2:202 | Patient bleed 0 | Kit 70 | Space stops aid"),
+		TextEquals(plan, "Treating 2:202 | Patient bleed 0 | Kit 70 | Esc stops aid"),
 		"zero bleeding alone does not declare the native service completed");
 	input.selectedActor = patient.id;
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(current, input, plan) &&
-		TextEquals(plan, "Receiving aid x1 | Bleeding 0 | Space stops aid"),
+		TextEquals(plan, "Receiving aid x1 | Bleeding 0 | Esc stops aid"),
 		"patient feedback reflects receiving service even after bleeding reaches zero");
 	patient.life = 10;
 	current = Snapshot(17, {medic, patient});
@@ -216,12 +216,12 @@ void TestActiveMedicalServicesAreCurrentAndBounded()
 	current = Snapshot(17, {medic, patient});
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(current, input, plan) &&
 		!plan.feedback.medicalPatientPresent && plan.feedback.medicalPatientBleeding == 0 &&
-		TextEquals(plan, "Providing aid | Patient unavailable | Kit 70 | Space stops aid"),
+		TextEquals(plan, "Providing aid | Patient unavailable | Kit 70 | Esc stops aid"),
 		"a reused patient slot never leaks the replacement actor's medical state");
 	medic.medicalService.patient = {};
 	current = Snapshot(17, {medic});
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(current, input, plan) &&
-		TextEquals(plan, "Providing aid | Patient unavailable | Kit 70 | Space stops aid"),
+		TextEquals(plan, "Providing aid | Patient unavailable | Kit 70 | Esc stops aid"),
 		"unresolved or withheld patient identity does not invent a target or fail presentation");
 	medic.medicalService = {};
 	medic.handMedicalKitPoints = 0;
@@ -233,7 +233,7 @@ void TestActiveMedicalServicesAreCurrentAndBounded()
 	medic.medicalService = {true, medic.id, 1};
 	current = Snapshot(17, {medic});
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(current, input, plan) &&
-		TextEquals(plan, "Bandaging self | Patient bleed 0 | Kit 0 | Receiving aid x1 | Space stops aid"),
+		TextEquals(plan, "Bandaging self | Patient bleed 0 | Kit 0 | Receiving aid x1 | Esc stops aid"),
 		"native self service can be presented without enabling unsupported self-treatment input");
 	patient.id = {65534, UINT32_MAX};
 	patient.bleeding = 127;
@@ -241,7 +241,7 @@ void TestActiveMedicalServicesAreCurrentAndBounded()
 	medic.handMedicalKitPoints = UINT16_MAX;
 	current = Snapshot(17, {medic, patient}, {}, TacticalTurnSnapshot{true, true, 0, 7});
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(current, input, plan) &&
-		TextEquals(plan, "Treating 65534:4294967295 | Patient bleed 127 | Kit 65535 | Receiving aid x255 | Space stops aid; end turn advances aid"),
+		TextEquals(plan, "Treating 65534:4294967295 | Patient bleed 127 | Kit 65535 | Receiving aid x255 | Esc stops aid; end turn advances aid"),
 		"simultaneous native service and maximum wire values fit the bounded HUD text without truncation");
 }
 
@@ -259,20 +259,20 @@ void TestMedicalPatientNamesPreserveAuthorityUtf16()
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(
 		Snapshot(17, {medic, patient}), input, plan) &&
 		plan.feedback.medicalPatientNameUtf16 == patient.presentation.displayNameUtf16 &&
-		TextEquals(plan, "Treating Bull | Patient bleed 12 | Kit 80 | Space stops aid"),
+		TextEquals(plan, "Treating Bull | Patient bleed 12 | Kit 80 | Esc stops aid"),
 		"medical service uses the current published patient name instead of raw identity when available");
 	const auto bull = plan;
 	SetPatientName(patient, u"Vinny");
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(
 		Snapshot(17, {medic, patient}), input, plan) && plan != bull &&
 		plan.feedback != bull.feedback &&
-		TextEquals(plan, "Treating Vinny | Patient bleed 12 | Kit 80 | Space stops aid"),
+		TextEquals(plan, "Treating Vinny | Patient bleed 12 | Kit 80 | Esc stops aid"),
 		"a patient name-only snapshot change invalidates the complete medical feedback plan");
 	SetPatientName(patient, u"\u0416e\u0301\U0001f680");
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(
 		Snapshot(17, {medic, patient}), input, plan) &&
-		TextEqualsUtf16(plan, u"Treating \u0416e\u0301\U0001f680 | Patient bleed 12 | Kit 80 | Space stops aid",
-			"Treating ?e??? | Patient bleed 12 | Kit 80 | Space stops aid"),
+		TextEqualsUtf16(plan, u"Treating \u0416e\u0301\U0001f680 | Patient bleed 12 | Kit 80 | Esc stops aid",
+			"Treating ?e??? | Patient bleed 12 | Kit 80 | Esc stops aid"),
 		"UTF-16 patient rendering preserves non-Latin, combining and surrogate-pair units while diagnostics use question marks");
 	SetPatientName(patient, u"\u00e9");
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(
@@ -286,8 +286,8 @@ void TestMedicalPatientNamesPreserveAuthorityUtf16()
 	SetPatientName(patient, u"");
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(
 		Snapshot(17, {medic, patient}), input, plan) &&
-		TextEqualsUtf16(plan, u"Treating 2:202 | Patient bleed 12 | Kit 80 | Space stops aid",
-			"Treating 2:202 | Patient bleed 12 | Kit 80 | Space stops aid"),
+		TextEqualsUtf16(plan, u"Treating 2:202 | Patient bleed 12 | Kit 80 | Esc stops aid",
+			"Treating 2:202 | Patient bleed 12 | Kit 80 | Esc stops aid"),
 		"a canonical empty patient name falls back to exact identity and clears all prior UTF-16 tail units");
 }
 
@@ -438,6 +438,57 @@ void TestAttackShowsTheAuthorityShotPreview()
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(turnBased, input, plan) &&
 		TextEquals(plan, "Fire target 7:700 grid 42 level 1 | aim 2 | click to fire, right-click aim"),
 		"in turn-based combat a right-click adds aim, as stock's");
+}
+
+// 10.10: stock's move cursor cost in turn-based combat. The line is the
+// authority's price for the tile under the mouse, and the merc's bleeding.
+void TestMoveCursorShowsTheAuthorityMovePreview()
+{
+	const auto snapshot = Snapshot();
+	Input input = BaseInput();
+	input.movePreview.ready = true;
+	input.movePreview.possible = true;
+	input.movePreview.grid = 45;
+	input.movePreview.actionPoints = 16;
+	input.movePreview.availablePoints = 22;
+	Plan plan;
+	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
+		plan.feedback.mode == Mode::None && plan.feedback.movePreview == input.movePreview &&
+		TextEquals(plan, "Move to grid 45 | AP 16 of 22"),
+		"an answered move preview shows stock's price for the tile under the mouse");
+	input.movePreview.possible = false;
+	input.movePreview.actionPoints = 30;
+	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
+		TextEquals(plan, "Move to grid 45 | AP 30 of 22 | too few points"),
+		"a move the merc can't pay for now still shows its price");
+	const auto previous = plan;
+	input.movePreview.grid = 46;
+	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
+		!(plan == previous) && TextEquals(plan, "Move to grid 46 | AP 30 of 22 | too few points"),
+		"another tile is another line");
+	auto medic = Actor(1, 101, 21);
+	medic.loadout.primaryHand = {99, 1, 80};
+	medic.handMedicalKitPoints = 80;
+	medic.bleeding = 12;
+	const auto wounded = Snapshot(17, {medic, Actor(2, 202, 23)});
+	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(wounded, input, plan) &&
+		TextEquals(plan, "Move to grid 46 | AP 30 of 22 | too few points | Bleeding 12"),
+		"a hovered tile keeps the merc's bleeding and leaves the aid hints for later");
+	input.movePreview.grid = Dimensions.columns * Dimensions.rows;
+	CHECK(!BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan),
+		"a tile off the map is not a preview");
+	input.movePreview.grid = 46;
+	input.movePreview.actionPoints = -1;
+	CHECK(!BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan),
+		"negative points are not a preview");
+	input.movePreview.actionPoints = 16;
+	input.mode = Mode::Attack;
+	input.attackTarget = {7, 700};
+	CHECK(!BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan),
+		"a move preview belongs to the move cursor only");
+	input = BaseInput();
+	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
+		plan.textLength == 0, "until the answer arrives the move cursor line is empty");
 }
 
 void TestThrowAndAidCursorsExplainTheirClick()
@@ -623,6 +674,7 @@ int main()
 	TestDestinationDigitsAndReverse();
 	TestAttackDerivesExactAuthorityTarget();
 	TestAttackShowsTheAuthorityShotPreview();
+	TestMoveCursorShowsTheAuthorityMovePreview();
 	TestThrowAndAidCursorsExplainTheirClick();
 	TestAttackWithoutAnActorAimsAtATileOrWaits();
 	TestAttackRejectsStaleOrIneligibleTargetsTransactionally();
