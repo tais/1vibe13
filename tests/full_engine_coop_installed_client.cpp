@@ -2948,6 +2948,46 @@ void ReplyPassInput(std::uint64_t request, const std::array<std::uint64_t, 5>& v
 	FlushReply();
 }
 
+// USE_INPUT actor-slot incarnation source inventory-revision: stock's item
+// cursor over the merc's body in his panel (11.15). With the source held, one
+// click on the centre of the rendered body region; the Screen sends the use.
+void ReplyUseInput(std::uint64_t request, const std::array<std::uint64_t, 4>& values, unsigned& inputs) noexcept
+{
+	InventoryUiObservation observation;
+	const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
+	const auto source = static_cast<std::uint16_t>(values[2]);
+	FullEngineCoopClientPresentationInventoryLayout layout;
+	if (inputs >= MaximumInventoryUiInputs || GetCurrentScreen() != GAME_SCREEN || !ObserveInventoryUi(observation) ||
+		observation.actor != actor || !observation.controls.open || !observation.controls.actionsEnabled ||
+		observation.controls.selectedSourceSlot != source || observation.owner->inventoryRevision != values[3] ||
+		observation.presentation.outstandingCommandId != 0 || GetInputQueueStatistics().queued != 0 ||
+		INTERFACE_WIDTH < 0 || INTERFACE_WIDTH > UINT16_MAX ||
+		!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
+			static_cast<std::uint16_t>(INTERFACE_WIDTH), observation.owner->usesNewInventory, layout) ||
+		!layout.body.valid())
+	{
+		ReplyError(request, "use input requires the held source and the rendered body region; no retry");
+		return;
+	}
+	const auto x = (layout.body.left + layout.body.right) / 2, y = (layout.body.top + layout.body.bottom) / 2;
+	FullEngineCoopClientPresentationInventoryClick hit;
+	if (!ResolveFullEngineCoopClientPresentationInventoryClick(x, y, hit) || !hit.consumed || !hit.body ||
+		hit.slot != FullEngineCoopClientInventoryNoSlot)
+	{
+		ReplyError(request, "native inventory hit resolver did not return the body region");
+		return;
+	}
+	++inputs;
+	gusMouseXPos = static_cast<INT16>(x);
+	gusMouseYPos = static_cast<INT16>(y);
+	std::uint64_t accepted = 0;
+	const bool queued = QueueInventoryUiPair(true, (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x), accepted);
+	std::printf("%s{\"request\":%llu,\"kind\":\"use_input\",\"queued\":%s,\"source\":%u,\"at\":[%d,%d]}",
+		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false", unsigned(source),
+		int(x), int(y));
+	FlushReply();
+}
+
 void ReplyRosterCapture(std::uint64_t request, const std::array<std::uint64_t, 6>& values,
 	bool priorCapture, bool& captured) noexcept
 {
@@ -3278,36 +3318,6 @@ private:
 			FlushReply();
 			return;
 		}
-		if (operation == "USE")
-		{
-			std::uint64_t values[3]{};
-			bool valid = true;
-			for (auto& value : values)
-			{
-				std::string_view token;
-				valid = valid && cursor.next(token) && ParseInteger(token, value);
-			}
-			FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
-			FullEngineCoopClientPresentationView presentation;
-			if (!valid || !cursor.exhausted() || values[0] >= UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX ||
-				values[2] >= 256 || !runtime.presentationView(presentation))
-			{ ReplyError(request, "USE needs slot/incarnation/inventory slot of a visible owned merc"); return; }
-			FullEngineCoopClientControllerView view = ControllerView(presentation);
-			controller_.synchronize(view);
-			const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
-			const auto intent = controller_.selectActor(view, actor)
-				? controller_.useInventoryItem(view, static_cast<std::uint16_t>(values[2]))
-				: FullEngineCoopClientIntentRequest{};
-			std::uint64_t command = 0;
-			const bool submitted = intent && runtime.sendIntent(intent.actor, intent.payload) ==
-				CoopSession::FullEngineCoopClientResult::Success;
-			FullEngineCoopClientPresentationView refreshed;
-			if (submitted && runtime.presentationView(refreshed)) command = refreshed.outstandingCommandId;
-			std::printf("%s{\"request\":%llu,\"kind\":\"use\",\"submitted\":%s,\"command\":%llu}", ReplyPrefix,
-				static_cast<unsigned long long>(request), submitted ? "true" : "false", static_cast<unsigned long long>(command));
-			FlushReply();
-			return;
-		}
 		if (operation == "STEALTH")
 		{
 			std::uint64_t values[2]{};
@@ -3475,6 +3485,20 @@ private:
 				values[2] > UINT16_MAX || values[3] == 0 || values[3] > UINT32_MAX || values[4] > UINT16_MAX)
 				ReplyError(request, "PASS_INPUT needs holder slot/incarnation, recipient slot/incarnation and a pocket");
 			else ReplyPassInput(request, values, inventoryUiInputs_);
+			return;
+		}
+		if (operation == "USE_INPUT")
+		{
+			std::array<std::uint64_t, 4> values{}; bool parsed = true;
+			for (auto& value : values)
+			{
+				std::string_view token;
+				if (!cursor.next(token) || !ParseInteger(token, value)) { parsed = false; break; }
+			}
+			if (!parsed || !cursor.exhausted() || values[0] > UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX ||
+				values[2] > UINT16_MAX || values[3] == 0)
+				ReplyError(request, "USE_INPUT needs actor slot, incarnation, source and inventory revision");
+			else ReplyUseInput(request, values, inventoryUiInputs_);
 			return;
 		}
 		if (operation == "ATTACH_INPUT")

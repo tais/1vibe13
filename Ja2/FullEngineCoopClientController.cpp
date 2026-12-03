@@ -1527,6 +1527,20 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::dropHeldItem(
 	return result;
 }
 
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::useHeldItem(
+	const FullEngineCoopClientControllerView& view) noexcept
+{
+	synchronize(view);
+	if (!inventoryOpen_ || transferringInventory() || pickingUpInventory() || !inventorySourceCurrent(view))
+		return {};
+	const FullEngineCoopClientIntentRequest result = useInventoryItem(view, inventorySourceSlot_);
+	if (!result) return {};
+	inventorySourceSlot_ = 0xffff;
+	inventorySourceRevision_ = 0;
+	inventoryNotice_ = "";
+	return result;
+}
+
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::giveHeldItem(
 	const FullEngineCoopClientControllerView& view, TacticalEntityId target) noexcept
 {

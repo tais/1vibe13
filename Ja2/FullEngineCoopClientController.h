@@ -212,6 +212,10 @@ public:
 	// the held object (the selected source pocket) dropped by a click on the
 	// merc's own tile or one beside him. The authority drops it at his feet.
 	FullEngineCoopClientIntentRequest dropHeldItem(const FullEngineCoopClientControllerView& view) noexcept;
+	// Stock's item cursor over the merc's body in his panel (11.15;
+	// SMInvClickCamoCallback -> ApplyConsumable): the held item used on him.
+	// The object leaves the cursor; the authority decides whether it applies.
+	FullEngineCoopClientIntentRequest useHeldItem(const FullEngineCoopClientControllerView& view) noexcept;
 	// Stock's item cursor over an NPC (11.12; HandleItemPointerClick): the held
 	// hand or pocket object given to him. The authority checks he stands beside
 	// the merc and that he takes it.

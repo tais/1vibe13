@@ -228,11 +228,33 @@ void TestGeometryAndHits()
 					!HitTestFullEngineCoopClientPresentationInventory(model,layout,0,layout.covered.top-1).consumed &&
 					!HitTestFullEngineCoopClientPresentationInventory(model,layout,screen,767).consumed,
 					"background, native unused controls and status consume clicks without terrain leakage");
+				// Stock's body region (Interface Panels.cpp SM_BODYINV_X/Y, Interface
+				// Items.cpp CAMO_REGION_WIDTH/HEIGHT 75; 11.15). Stock overlaps it
+				// with the head pockets; a pocket wins there, the centre is the body.
+				const std::int32_t bodyX = !newInventory ? 244 : width == 640 ? 141 : 151;
+				const std::int32_t bodyY = newInventory ? 68 : 6;
+				CHECK(layout.body.left == layout.panel.left + bodyX && layout.body.top == layout.panel.top + bodyY &&
+					layout.body.right == layout.body.left + 75 && layout.body.bottom == layout.body.top + 75,
+					"the body region is stock's SM_BODYINV square");
+				const auto body = HitTestFullEngineCoopClientPresentationInventory(model,layout,
+					(layout.body.left+layout.body.right)/2,(layout.body.top+layout.body.bottom)/2);
+				CHECK(body.consumed && body.body && body.slot == NoSlot, "the body's centre is the body region");
+				for (std::size_t index = 0; index < layout.slots.size(); ++index)
+				{
+					const Rect& slot = layout.slots[index];
+					if (!slot.valid()) continue;
+					const auto hit = HitTestFullEngineCoopClientPresentationInventory(model,layout,slot.left,slot.top);
+					CHECK(hit.slot == index && !hit.body, "a pocket click is never a body click, even over the body");
+				}
+				CHECK(!HitTestFullEngineCoopClientPresentationInventory(model,layout,0,layout.covered.top).body &&
+					!HitTestFullEngineCoopClientPresentationInventory(model,layout,layout.body.right,layout.body.top).body,
+					"outside the square is no body click (right edge exclusive)");
 				Model invalid = model;
 				invalid.inventoryRevision = 0;
 				const auto inert = HitTestFullEngineCoopClientPresentationInventory(invalid,layout,
 					layout.slots[14].left,layout.slots[14].top);
-				CHECK(inert.consumed && inert.slot == NoSlot,
+				CHECK(inert.consumed && inert.slot == NoSlot && !HitTestFullEngineCoopClientPresentationInventory(invalid,layout,
+					(layout.body.left+layout.body.right)/2,(layout.body.top+layout.body.bottom)/2).body,
 					"incoherent owner model consumes its panel but exposes no operation");
 			}
 	Layout layout;
@@ -598,7 +620,7 @@ void TestHeldItemInstructionsFollowStocksItemCursor()
 			"minimum old/new native panel geometry");
 		Fake fake; FullEngineCoopClientPresentationInventory renderer(fake.services());
 		CHECK(renderer.render(model,layout) && fake.destinations > 0 &&
-			fake.saw("Click: pocket place/fit on | beside merc drop | NPC give | Space pass | again: back") &&
+			fake.saw("Pocket: place/fit | body: use | by merc: drop | NPC: give | Space: pass | again: back") &&
 			!fake.saw("Drop whole stack here? X confirm / Esc cancel"),
 			"a held object offers stock's placements and no drop confirmation");
 		controls.selectedSourceSlot = NoSlot;

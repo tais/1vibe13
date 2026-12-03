@@ -5963,3 +5963,36 @@ pays 2 AP. The probe used to call the controller directly (`TRANSFER`).
 
 Negative control (Space ignored in the merc panel): the transfer smoke fails
 with "the inventory never showed Space change the shown panel".
+
+## Phase 11.15: stock's item cursor uses an item on the merc's body (client)
+
+- In stock, the merc panel shows the merc's body; an item put on it is used
+  on him (`SMInvClickCamoCallback` -> `ApplyConsumable`: camouflage, a
+  canteen, food, a drug). The region is `SM_BODYINV_X/Y`, 75 x 75
+  (`CAMO_REGION_WIDTH/HEIGHT`): new inventory at 141 (640 family) or 151, 68;
+  old inventory at 244, 6.
+- The client used the selected item on the merc with its own U key. Now the
+  panel layout has stock's body region; with an item held, a click there
+  sends the existing use intent for that slot (`useHeldItem`) and the item
+  leaves the cursor. Stock overlaps the body square with the head pockets; a
+  pocket wins there. U in the panel is gone (U stays stock's action key
+  outside it).
+- Unlike stock: over a teammate's panel (Space while holding, 11.14) the body
+  is his, and the client does not yet use the holder's item on another merc.
+
+Tests: the panel geometry (stock's square for each inventory and width
+family; its centre is the body; a pocket is never a body click, even where
+they overlap; an incoherent model offers no body click), the controller test
+(one use of exactly the held slot; the item leaves the cursor and cannot be
+used twice; no use over a teammate's panel) and ratchet rules (stock's square,
+behind the pockets; the use from the body click; no U in the panel).
+
+Installed evidence (`full_engine_coop_installed_use_item.py`): the owner's
+Screen selects the tired merc with Space, opens his panel with `` ` ``, holds
+the canteen with a click on the hand and clicks the merc's body (driver
+`USE_INPUT`, which checks the native hit resolver returns the body region).
+The merc drinks, both clients show his breath restored and stock's "drank"
+line. The old controller-direct `USE` driver verb is gone.
+
+Negative control (the body click ignored): the use probe fails with "the click
+on the merc's body sent no use: no receipt within 30 s".

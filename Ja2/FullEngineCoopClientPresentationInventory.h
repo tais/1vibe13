@@ -38,6 +38,9 @@ struct FullEngineCoopClientPresentationInventoryClick
 	// The whole covered strip consumes input, even between/around native slots.
 	bool consumed = false;
 	std::uint16_t slot = FullEngineCoopClientInventoryNoSlot;
+	// Stock's body picture in the merc panel (gSMInvCamoRegion, 11.15): an
+	// item dropped there is used on the merc.
+	bool body = false;
 };
 
 enum class FullEngineCoopClientInventorySlotKind : std::uint8_t
@@ -114,6 +117,8 @@ struct FullEngineCoopClientPresentationInventoryLayout
 	FullEngineCoopClientPassiveUiRect title;
 	FullEngineCoopClientPassiveUiRect instructions;
 	FullEngineCoopClientPassiveUiRect detail;
+	// Stock's body region (SM_BODYINV_X/Y, CAMO_REGION_WIDTH/HEIGHT 75).
+	FullEngineCoopClientPassiveUiRect body;
 	std::array<FullEngineCoopClientPassiveUiRect,
 		FullEngineCoopClientInventoryNativeSlots> slots{};
 	std::uint16_t panelWidth = 0;

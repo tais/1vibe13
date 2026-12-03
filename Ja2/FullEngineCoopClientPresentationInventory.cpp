@@ -195,7 +195,7 @@ bool ValidLayout(const FullEngineCoopClientPresentationInventoryLayout& layout) 
 		layout.covered.bottom, layout.panelWidth, layout.newInventory, expected) ||
 		!SameRect(expected.panel, layout.panel) || !SameRect(expected.covered, layout.covered) ||
 		!SameRect(expected.title, layout.title) || !SameRect(expected.instructions, layout.instructions) ||
-		!SameRect(expected.detail, layout.detail)) return false;
+		!SameRect(expected.detail, layout.detail) || !SameRect(expected.body, layout.body)) return false;
 	for (std::size_t i = 0; i < layout.slots.size(); ++i)
 		if (!SameRect(expected.slots[i], layout.slots[i])) return false;
 	return true;
@@ -294,6 +294,14 @@ bool BuildFullEngineCoopClientPresentationInventoryLayout(
 	result.title = {x + 4, y - 30, x + nativePanelWidth - 4, y - 16};
 	result.instructions = {x + 4, y - 15, x + nativePanelWidth - 4, y - 1};
 	result.detail = {x + 4, y + 4, x + 115, screenHeight - 4};
+	// Stock's body region (Interface Panels.cpp: SM_BODYINV_X/Y; Interface
+	// Items.cpp: CAMO_REGION_WIDTH/HEIGHT): NIV 141 (640) or 151, 68; OIV 244, 6.
+	{
+		const std::int32_t bodyX = !newInventory ? 244 : nativePanelWidth == 640 ? 141 : 151;
+		const std::int32_t bodyY = newInventory ? 68 : 6;
+		result.body = {x + bodyX, y + bodyY, x + bodyX + 75, y + bodyY + 75};
+		if (!Contains(result.panel, result.body)) return false;
+	}
 	const auto& positions = nativePanelWidth == 640 ? New640 :
 		nativePanelWidth == 800 ? New800 : New1024;
 	for (std::size_t slot = 0; slot < result.slots.size(); ++slot)
@@ -355,6 +363,7 @@ HitTestFullEngineCoopClientPresentationInventory(
 			result.slot = static_cast<std::uint16_t>(slot);
 			return result;
 		}
+	result.body = Contains(layout.body, x, y);
 	return result;
 }
 
@@ -470,7 +479,7 @@ bool FullEngineCoopClientPresentationInventory::render(
 	}
 	else if (model.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot)
 	{
-		if (!label("Click: pocket place/fit on | beside merc drop | NPC give | Space pass | again: back",
+		if (!label("Pocket: place/fit | body: use | by merc: drop | NPC: give | Space: pass | again: back",
 			layout.instructions, Paint::Text)) return false;
 	}
 	else if (model.commandFeedback.textLength &&

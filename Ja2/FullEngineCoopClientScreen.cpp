@@ -1265,6 +1265,13 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				{
 					(void)Submit(InventorySlotClick(view, inventoryClick.slot), view);
 				}
+				// Stock's item cursor over the merc's body (SMInvClickCamoCallback,
+				// 11.15): the held item is used on him.
+				else if (onPanel && inventoryClick.body &&
+					Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot)
+				{
+					(void)Submit(Controller.useHeldItem(view), view);
+				}
 				// Stock's item cursor (Interface Items.cpp, HandleItemPointerClick):
 				// with an object held, a click on an NPC gives it to him (11.12) and
 				// a click on the merc's own tile or one beside him drops it. A
@@ -1456,10 +1463,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				// Eject the magazine of the selected gun, as the stock item box's
 				// ammo button does; it goes into the pockets, or to the merc's feet.
 				(void)Submit(Controller.unloadInventoryGun(view, Controller.inventorySourceSlot()), view);
-			else if (key == 'u' || key == 'U')
-				// Use the selected item on the merc itself, as dropping it on the
-				// merc's own portrait does in stock: drink, camouflage, a drug, food.
-				(void)Submit(Controller.useInventoryItem(view, Controller.inventorySourceSlot()), view);
 			else if (key == 'p' || key == 'P') (void)Controller.beginInventoryPickup(view);
 			else if (key == ESC) Controller.closeInventory();
 			continue;

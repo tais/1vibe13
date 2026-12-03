@@ -6761,6 +6761,35 @@ foreach(coop_stock_pass_forbidden IN ITEMS
   endif()
 endforeach()
 
+# 11.15: stock's item cursor over the merc's body in his panel uses the held
+# item on him (SMInvClickCamoCallback -> ApplyConsumable). The body region is
+# stock's SM_BODYINV square; a pocket wins where stock overlaps them. The
+# panel's U key is gone (U stays stock's action key outside the panel).
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInventory.cpp" coop_stock_body_inventory_source)
+require_ordered_fragments(coop_stock_body_inventory_source
+  "The merc panel's body region must be stock's SM_BODYINV square, behind the pockets"
+  "const std::int32_t bodyX = !newInventory ? 244 : nativePanelWidth == 640 ? 141 : 151;"
+  "const std::int32_t bodyY = newInventory ? 68 : 6;"
+  "result.body = {x + bodyX, y + bodyY, x + bodyX + 75, y + bodyY + 75};"
+  "result.slot = static_cast<std::uint16_t>(slot);"
+  "result.body = Contains(layout.body, x, y);")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op inventory must use a held item by a click on the merc's body"
+  "else if (onPanel && inventoryClick.body &&"
+  "(void)Submit(Controller.useHeldItem(view), view);")
+require_ordered_fragments(coop_stock_drop_controller_source
+  "A held item used on the merc must leave the cursor"
+  "FullEngineCoopClientIntentRequest FullEngineCoopClientController::useHeldItem("
+  "const FullEngineCoopClientIntentRequest result = useInventoryItem(view, inventorySourceSlot_);"
+  "inventorySourceSlot_ = 0xffff;")
+foreach(coop_stock_use_forbidden IN ITEMS "key == 'u'" "key == 'U'"
+    "useInventoryItem(view, Controller.inventorySourceSlot())")
+  string(FIND "${coop_stock_talk_screen_source}" "${coop_stock_use_forbidden}" coop_stock_use_position)
+  if(NOT coop_stock_use_position EQUAL -1)
+    message(FATAL_ERROR "The co-op inventory must use items with stock's item cursor, not '${coop_stock_use_forbidden}'")
+  endif()
+endforeach()
+
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the
 # client's view was behind (NotBaselineReady); any other refusal stands.

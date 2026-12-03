@@ -4,10 +4,11 @@
 Two clients win the starter battle (seeded) and A9 stays loaded for peaceful
 play. The test host tires one of a player's mercs through the stock breath
 cost and gives it a full canteen from the game data (a seeded state). The
-owner selects the canteen in the inventory and presses U through the shipping
-controller: the stock use on the merc itself (the item dropped on its own
-portrait). Both clients show the merc's breath restored. Controller input, not
-physical OS input or painted pixels.
+owner uses it with stock's item cursor (11.15): Space selects the merc, `
+opens his panel, a click on the hand holds the canteen and a click on the
+merc's body in the panel uses it on him (stock's SMInvClickCamoCallback ->
+ApplyConsumable), all as queued Screen input. Both clients show the merc's
+breath restored. Queued Screen input, not physical OS input or painted pixels.
 
 Message log (10.6): stock prints "<merc> drank <item>" on the server; both
 clients receive that line from the server's stock message history (same
@@ -23,7 +24,9 @@ import time
 
 from full_engine_coop_installed_campaign import qualification_guard
 from full_engine_coop_installed_exit_grid import seed_victory
+from full_engine_coop_installed_attach import select_merc
 from full_engine_coop_installed_movement import _Probe, _states, _actor
+from full_engine_coop_installed_npc_dialogue import wait_inventory_ui
 from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
@@ -166,27 +169,51 @@ def main(argv=None):
         evidence["before"] = before
         time.sleep(1.5)
         after = None
+        # Stock's item cursor (11.15): Space to the merc, ` for his panel.
+        probe = probes[owner]
+        select_merc(probe, guard, merc, len(states[owner]["assigned"]), timeout)
+        closed = wait_inventory_ui(probe, guard, lambda ui: not ui["open"] and ui["outstanding"] == 0 and
+                                   tuple(ui["actor"]) == merc, timeout, "the merc's closed panel")
+        reply = probe.receive(probe.send("INVENTORY_INPUT", 1, *merc, 0xFFFF, closed["inventory_revision"]),
+                              ("inventory_input", "error"), deadline, guard)
+        if not reply.get("queued"):
+            raise SmokeFailure(f"` was not queued: {reply}")
         for attempt in range(6):
             # A merc still settling is refused before anything changes (status 2,
-            # GameplayRejected); press U again then. Any other end is final.
-            reply = probes[owner].receive(probes[owner].send("USE", *merc, HAND), ("use", "error"), deadline, guard)
+            # GameplayRejected); hold the canteen and click the body again then.
+            # Any other end is final.
+            ui = wait_inventory_ui(probe, guard, lambda ui: ui["open"] and ui["outstanding"] == 0 and
+                                   tuple(ui["actor"]) == merc, timeout, "the merc's open panel")
+            previous = (ui.get("receipt") or {}).get("command", 0)
+            revision = ui["inventory_revision"]
+            reply = probe.receive(probe.send("INVENTORY_INPUT", 2, *merc, HAND, revision),
+                                  ("inventory_input", "error"), deadline, guard)
+            if not reply.get("queued"):
+                raise SmokeFailure(f"the click on the canteen was not queued: {reply}")
+            wait_inventory_ui(probe, guard, lambda ui: ui["open"] and ui["source"] == HAND, timeout,
+                              "the canteen held")
+            reply = probe.receive(probe.send("USE_INPUT", *merc, HAND, revision), ("use_input", "error"),
+                                  deadline, guard)
             evidence.setdefault("replies", []).append(reply)
-            if reply.get("kind") != "use" or not reply.get("submitted"):
-                raise SmokeFailure(f"the controller did not submit the use: {reply}")
+            if reply.get("kind") != "use_input" or not reply.get("queued"):
+                raise SmokeFailure(f"the click on the merc's body was not queued: {reply}")
             outcome = None
-            while time.monotonic() < deadline:
+            answered_by = min(deadline, time.monotonic() + 30)
+            while time.monotonic() < answered_by:
                 states = _states(probes, deadline, guard)
                 receipt = states[owner].get("receipt") or {}
                 after = shared_breath(states, merc)
-                if receipt.get("command") == reply["command"] and receipt.get("status") in TERMINAL_REFUSALS:
+                mine = receipt.get("command", 0) > previous
+                if mine and receipt.get("status") in TERMINAL_REFUSALS:
                     outcome = receipt
                     break
-                if receipt.get("command") == reply["command"] and receipt.get("status") == APPLIED and \
-                        after is not None and after > before:
+                if mine and receipt.get("status") == APPLIED and after is not None and after > before:
                     outcome = receipt
                     break
                 time.sleep(0.2)
             evidence.setdefault("receipts", []).append(outcome)
+            if outcome is None:
+                raise SmokeFailure("the click on the merc's body sent no use: no receipt within 30 s")
             if outcome and outcome.get("status") == APPLIED:
                 break
             if not outcome or outcome.get("status") != 2 or outcome.get("reason") != 12:

@@ -1652,6 +1652,27 @@ void TestSpaceWithThePanelUpFollowsStock()
 		"held armour does not pass; Space leaves it held");
 }
 
+// 11.15: stock's item cursor over the merc's body in his panel uses the held
+// item on him (SMInvClickCamoCallback -> ApplyConsumable): one use command for
+// exactly the held slot, and the object leaves the cursor.
+void TestHeldItemIsUsedByAClickOnTheBody()
+{
+	InventoryFixture fixture; auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	CHECK(!controller.useHeldItem(view) && controller.openInventory(view) && !controller.useHeldItem(view),
+		"nothing is used without a held object");
+	CHECK(controller.selectInventorySource(view,14), "a pocket item is held");
+	const auto result = controller.useHeldItem(view);
+	const auto* use = std::get_if<CoopSession::UseItemTacticalIntent>(&result.payload);
+	CHECK(result && result.actor == (TacticalEntityId{1,1}) && use && use->slot == 14 &&
+		use->expectedInventoryRevision == fixture.first.inventoryRevision && controller.inventorySourceSlot() == 65535 &&
+		controller.inventoryOpen(), "the click uses exactly the held pocket on the merc and empties the cursor");
+	CHECK(!controller.useHeldItem(view), "the used object left the cursor; receipt loss cannot replay the use");
+	CHECK(controller.selectInventorySource(view,14) && controller.cycleInventoryPanel(view) &&
+		controller.transferringInventory() && !controller.useHeldItem(view) && controller.inventorySourceSlot() == 14,
+		"over a teammate's panel the body is his: the holder's item is not used on the holder");
+}
+
 // The held object is checked when it is dropped, not armed earlier: a stale
 // private token, view or readiness refuses; where the merc stands, faces or
 // how he is posed does not matter (stock drops at his feet whatever he does).
@@ -2356,6 +2377,7 @@ int main()
 	TestHeldItemIsGivenByAClickOnAnNpc();
 	TestHeldItemFittedOntoAnotherLeavesTheCursor();
 	TestSpaceWithThePanelUpFollowsStock();
+	TestHeldItemIsUsedByAClickOnTheBody();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();
 	TestInventoryContextChangesRevokeRetainedChoices();
