@@ -118,7 +118,7 @@ def _ui(probe, guard, initial, sender, identity, deadline):
                 ("session", "world", "baseline", "inventory_revision", "revision")) or
             (reply["session"], reply["world"], reply["baseline"], reply["inventory_revision"]) !=
             (*world, owner["baseline"], owner["revision"]) or
-            not _integer(reply["source"], 0, NO_SLOT) or not _integer(reply["step"], 0, 8) or
+            not _integer(reply["source"], 0, NO_SLOT) or not _integer(reply["step"], 0, 7) or
             not _integer(reply["queued_events"], 0, 256) or not _integer(reply["ground_count"], 0, 64) or
             not isinstance(reply["ground_item"], list) or len(reply["ground_item"]) != 2 or
             any(not _integer(value, 0, 0xFFFFFFFF) for value in reply["ground_item"]) or
@@ -135,10 +135,8 @@ def _ui(probe, guard, initial, sender, identity, deadline):
 
 def _expected_ui(step, source, item):
     selected = source if step in (2, 4) else NO_SLOT
-    pickup = step == 6
-    return {"open": step != 8, "source": selected,
-            "pickup_open": pickup, "ground_item": list(item) if pickup else INVALID_ITEM,
-            "ground_count": 1 if pickup else 0, "ground_truncated": False}
+    return {"open": step != 7, "source": selected, "pickup_open": False, "ground_item": INVALID_ITEM,
+            "ground_count": 0, "ground_truncated": False}
 
 
 def _wait_ui(probes, guard, sender, identity, source, initial, deadline, step, item=(0, 0)):
@@ -154,7 +152,7 @@ def _wait_ui(probes, guard, sender, identity, source, initial, deadline, step, i
         if ui["step"] != step:
             raise DropInputFailure("shipping drop UI consumed an unrelated or duplicate input step; no replay")
         if not ui["queued_events"] and all(ui[field] == value for field, value in expected.items()):
-            if step != 8 and (not ui["actions_enabled"] or not _ready(after, identity)):
+            if step != 7 and (not ui["actions_enabled"] or not _ready(after, identity)):
                 raise DropInputFailure("shipping drop input lost player control/readiness; no replay")
             return after, ui
         time.sleep(0.05)
@@ -186,14 +184,15 @@ def _queue(probe, guard, sender, identity, source, initial, deadline, step, item
                 for field, value in expected.items()) or
             any(type(value) is not int for field in ("actor", "item") for value in reply[field]) or
             not _integer(reply["revision"], initial[sender]["revision"], U64_MAX) or
-            not _integer(reply["queued_events"], count, count + (step in (2, 3, 4, 5, 7)))):
+            not _integer(reply["queued_events"], count, count + (step in (2, 3, 4, 5, 6)))):
         raise DropInputFailure(f"Screen drop input step {step} was rejected or ambiguous; no replay: {reply}")
     return previous + 1, reply
 
 
 def certify_two_client_drop_input(clients, server, timeout_seconds):
     """Stock's item cursor: hold, put back, hold again and drop beside the merc,
-    then one exact Screen pickup back into the same pocket."""
+    then stock's hand: a click on the merc's own tile picks the stack up again,
+    the authority placing it as stock's AutoPlaceObject does (11.17)."""
     try:
         if len(clients) != 2 or type(timeout_seconds) not in (int, float) or not 0 < timeout_seconds <= 300:
             raise DropInputFailure("Screen drop certification requires two clients and a deadline at most 300 seconds")
@@ -246,31 +245,39 @@ def certify_two_client_drop_input(clients, server, timeout_seconds):
         dropped, dropped_action = drop._wait_action(probes, guard, sender, command, identity, source, initial, deadline)
         dropped, _ = _wait_ui(probes, guard, sender, identity, source, dropped, deadline, 5)
         item = tuple(dropped_action["item"])
-        _, queued = _queue(probes[sender], guard, sender, identity, source, dropped, deadline, 6, item)
-        inputs.append(queued)
-        dropped, observed = _wait_ui(probes, guard, sender, identity, source, dropped, deadline, 6, item)
-        modes.append(observed)
-        pickup_command, queued = _queue(probes[sender], guard, sender, identity, source, dropped, deadline, 7, item)
+        # 6: stock's hand: a click on the merc's own tile picks the stack up
+        # again; the authority places it as stock's AutoPlaceObject does.
+        pickup_command, queued = _queue(probes[sender], guard, sender, identity, source, dropped, deadline, 6, item)
         inputs.append(queued)
         if pickup_command != command + 1:
             raise DropInputFailure("Screen recovery did not follow the exact drop command; no replay")
         restored, pickup_action = drop._wait_action(probes, guard, sender, pickup_command, identity, source,
             dropped, deadline, pickup=True, item=item, summary=dropped_action["summary"],
-            expected_ap_cost=dropped_action["combat_ap_cost"])
-        restored, _ = _wait_ui(probes, guard, sender, identity, source, restored, deadline, 7)
-        _, queued = _queue(probes[sender], guard, sender, identity, source, restored, deadline, 8, item)
+            expected_ap_cost=dropped_action["combat_ap_cost"], auto_place=True)
+        restored, observed = _wait_ui(probes, guard, sender, identity, source, restored, deadline, 6)
+        modes.append(observed)
+        _, queued = _queue(probes[sender], guard, sender, identity, source, restored, deadline, 7, item)
         inputs.append(queued)
-        restored, _ = _wait_ui(probes, guard, sender, identity, source, restored, deadline, 8)
+        restored, _ = _wait_ui(probes, guard, sender, identity, source, restored, deadline, 7)
         final = drop._caches(restored, world)
+        summary = dropped_action["summary"]
         if any(drop._payload(final[peer][actor]) != drop._payload(inventory)
-               for peer, cache in enumerate(original) for actor, inventory in cache.items()):
-            raise DropInputFailure("Screen drop/pickup did not restore every original slot, ground and marker summary")
+               for peer, cache in enumerate(original) for actor, inventory in cache.items()
+               if (peer, actor) != (sender, tuple(identity))):
+            raise DropInputFailure("Screen drop/pickup changed another owner's slots, ground or markers")
+        restored_owner, original_owner = final[sender][tuple(identity)], original[sender][tuple(identity)]
+        emptied = {**original_owner, "slots": [drop._empty_slot(slot["slot"]) if slot["slot"] == source else slot
+                                              for slot in original_owner["slots"]]}
+        if not drop._auto_place_matches(restored_owner, original_owner, emptied, summary):
+            raise DropInputFailure("stock's placement did not take the whole stack back with the ground cleared")
+        placed = [slot["slot"] for slot, old in zip(restored_owner["slots"], emptied["slots"]) if slot != old]
         return {"session": world[0], "world": world[1], "readiness": readiness,
                 "actions": [dropped_action, pickup_action], "input_steps": inputs, "observed_modes": modes,
                 "selection_inputs": selection_inputs,
-                "restored": True, "submitted_attempts": 2, "queued_input_steps": 8,
+                "restored": True, "submitted_attempts": 2, "queued_input_steps": 7,
                 "put_back_did_not_drop": True, "dropped_by_click_beside_merc": True,
-                "exact_ground_identity_retired": True, "exact_original_slot_restored": True,
+                "picked_up_by_click_at_feet": True, "stock_placement_slots": placed,
+                "exact_ground_identity_retired": True, "whole_stack_taken_back": True,
                 "screen_queued_input_verified": True, "controller_only": False,
                 "paint_verified": False, "physical_input_verified": False, "full_object_graphs_verified": False,
                 "equal_combat_ap_costs_verified": dropped_action["combat_ap_cost_verified"] and

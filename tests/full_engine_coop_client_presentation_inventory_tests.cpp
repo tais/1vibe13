@@ -626,7 +626,7 @@ void TestHeldItemInstructionsFollowStocksItemCursor()
 		controls.selectedSourceSlot = NoSlot;
 		CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model),"nothing is held");
 		Fake idle; FullEngineCoopClientPresentationInventory idleRenderer(idle.services());
-		CHECK(idleRenderer.render(model,layout) && idle.saw("`/Esc close | Click an item to hold it | P ground pickup"),
+		CHECK(idleRenderer.render(model,layout) && idle.saw("`/Esc close | Click an item to hold it | Click items at the feet: pick up"),
 			"with nothing held the panel says how stock's item cursor starts");
 	}
 }

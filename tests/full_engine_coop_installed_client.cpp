@@ -68,9 +68,20 @@ struct DropInputSequence
 	std::array<TacticalEntityId, CoopSession::MaximumCoopTacticalAssignedActors> assignments{};
 	std::size_t assignmentCount = 0;
 	CoopSession::CoopInventorySlotSummary original;
+	// How many of the original item the merc carried before the drop; stock's
+	// auto placement may stack the picked-up stack anywhere (11.17).
+	std::uint32_t originalTotal = 0;
 	TacticalWorldItemId droppedItem;
 	std::uint64_t droppedRevision = 0;
 };
+
+std::uint32_t CarriedCount(const CoopSession::CoopOwnerInventorySnapshot& owner, std::uint16_t item) noexcept
+{
+	std::uint32_t total = 0;
+	for (const auto& slot : owner.slots)
+		if (slot.item == item) total += slot.count;
+	return total;
+}
 
 struct TokenCursor
 {
@@ -2303,8 +2314,9 @@ void ReplyDropInputUi(std::uint64_t request, const DropInputSequence& sequence) 
 //            session world baseline inventory-revision
 // Stock's item cursor (11.11): 1 `, 2 source click (held), 3 source click
 // again (put back), 4 source click (held), 5 a click on the merc's tile or one
-// beside him above the panel (dropped), 6 P, 7 exact empty source-pocket click,
-// 8 Esc close. Only the shipping Screen drain submits.
+// beside him above the panel (dropped), 6 a click on the merc's own tile
+// (stock's hand: picked up again with stock's auto placement, 11.17), 7 Esc
+// close. Only the shipping Screen drain submits.
 void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 	DropInputSequence& sequence) noexcept
 {
@@ -2313,7 +2325,7 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 	const auto source = static_cast<std::uint16_t>(values[3]);
 	const TacticalWorldItemId item{static_cast<std::uint32_t>(values[4]), static_cast<std::uint32_t>(values[5])};
 	InventoryUiObservation observation;
-	if (step != sequence.step + 1 || step > 8 || GetCurrentScreen() != GAME_SCREEN ||
+	if (step != sequence.step + 1 || step > 7 || GetCurrentScreen() != GAME_SCREEN ||
 		!ObserveInventoryUi(observation) || observation.actor != actor ||
 		observation.owner->sessionEpoch != values[6] || observation.owner->worldGeneration != values[7] ||
 		observation.owner->baselineId != values[8] || observation.owner->inventoryRevision != values[9] ||
@@ -2356,32 +2368,34 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 			ReplyError(request, "drop recovery input lost its exact newly exposed ground identity");
 			return;
 		}
-		if (step < 8)
+		if (step < 7)
 		{
 			auto expected = sequence.original;
 			expected.slot = 0;
 			if (owner.groundItems.size() != 1 || owner.groundItemsTruncated || owner.groundItems[0].id != item ||
 				owner.groundItems[0].summary != expected || owner.slots[source].support != CoopSession::CoopInventorySlotSupport::Empty ||
-				values[9] <= sequence.initial[9] || (step == 7 && values[9] != sequence.droppedRevision))
+				values[9] <= sequence.initial[9])
 			{
 				ReplyError(request, "drop recovery requires the one conserved stack and original empty pocket");
 				return;
 			}
 		}
-		else if (values[9] <= sequence.droppedRevision || owner.slots[source] != sequence.original ||
+		else if (values[9] <= sequence.droppedRevision ||
+			CarriedCount(owner, sequence.original.item) != sequence.originalTotal ||
 			!owner.groundItems.empty() || owner.groundItemsTruncated)
 		{
-			ReplyError(request, "drop recovery did not restore the original pocket and retire the ground entry");
+			ReplyError(request, "drop recovery did not take the whole stack back and retire the ground entry");
 			return;
 		}
 	}
 	const bool sourceClick = step == 2 || step == 3 || step == 4;
 	const bool mapClick = step == 5;
-	const bool click = sourceClick || step == 7;
+	const bool feetClick = step == 6;
+	const bool click = sourceClick;
 	const auto expectedSource = (step == 3 || step == 5) ? source : FullEngineCoopClientInventoryNoSlot;
-	if (controls.open != (step != 1) || controls.pickupOpen != (step == 7) ||
+	if (controls.open != (step != 1) || controls.pickupOpen ||
 		controls.transferSource.valid() || controls.selectedSourceSlot != expectedSource ||
-		(step != 1 && step != 8 && !controls.actionsEnabled))
+		(step != 1 && step != 7 && !controls.actionsEnabled))
 	{
 		ReplyError(request, "drop input shipping modal/source state does not match the next step; no replay");
 		return;
@@ -2396,9 +2410,7 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 			!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
 				static_cast<std::uint16_t>(INTERFACE_WIDTH), model.newInventory, layout) ||
 			source >= model.slotCount || !layout.slots[source].valid() ||
-			(sourceClick ? model.slots[source].kind != FullEngineCoopClientInventorySlotKind::Ordinary :
-				model.slots[source].kind != FullEngineCoopClientInventorySlotKind::Empty) ||
-			(step == 7 && (model.groundItem != item || model.groundItemCount != 1 || model.groundItemsTruncated)))
+			model.slots[source].kind != FullEngineCoopClientInventorySlotKind::Ordinary)
 		{
 			ReplyError(request, "drop input source/recovery does not match the copied rendered inventory model");
 			return;
@@ -2436,6 +2448,21 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 		}
 		position = (static_cast<UINT32>(point[1]) << 16) | static_cast<UINT32>(point[0]);
 	}
+	if (feetClick)
+	{
+		// Stock's hand over the item at the merc's feet, above the open panel.
+		const TacticalActorSnapshot* const merc = presentation.snapshot->find(actor);
+		std::array<std::int32_t, 2> point{};
+		std::int64_t samples = 0;
+		if (merc == nullptr || !FindUncoveredGridPoint(static_cast<std::uint64_t>(merc->grid), true, point, samples))
+		{
+			ReplyError(request, "the merc's own tile shows no uncovered point above the open panel; centre the camera");
+			return;
+		}
+		gusMouseXPos = static_cast<INT16>(point[0]);
+		gusMouseYPos = static_cast<INT16>(point[1]);
+		position = (static_cast<UINT32>(point[1]) << 16) | static_cast<UINT32>(point[0]);
+	}
 	if (step == 1)
 	{
 		sequence.initial = values;
@@ -2443,6 +2470,7 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 		sequence.assignments = presentation.assignedActors;
 		sequence.assignmentCount = presentation.assignedActorCount;
 		sequence.original = owner.slots[source];
+		sequence.originalTotal = CarriedCount(owner, owner.slots[source].item);
 	}
 	if (step == 6)
 	{
@@ -2451,21 +2479,21 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 	}
 	sequence.step = step; // Spend before any possibly partial queue publication.
 	const auto before = GetInputQueueStatistics();
-	if (click || mapClick)
+	if (click || mapClick || feetClick)
 	{
 		QueueEvent(LEFT_BUTTON_DOWN, 0, position);
 		QueueEvent(LEFT_BUTTON_UP, 0, position);
 	}
 	else
 	{
-		const auto key = step == 1 ? '`' : step == 6 ? 'p' : ESC;
+		const auto key = step == 1 ? '`' : ESC;
 		QueueEvent(KEY_DOWN, key, 0);
 		QueueEvent(KEY_UP, key, 0);
 	}
 	const auto after = GetInputQueueStatistics();
 	const auto accepted = after.accepted - before.accepted;
 	const unsigned expected = 2u;
-	const bool queued = accepted >= expected && accepted <= expected + (click || mapClick ? 1u : 0u) &&
+	const bool queued = accepted >= expected && accepted <= expected + (click || mapClick || feetClick ? 1u : 0u) &&
 		after.dropped == before.dropped && after.evictedForRelease == before.evictedForRelease && after.queued == accepted;
 	std::printf("%s{\"request\":%llu,\"kind\":\"drop_input\",\"queued\":%s,\"step\":%u,"
 		"\"actor\":[%u,%u],\"source\":%u,\"item\":[%u,%u],\"session\":%llu,\"world\":%llu,"

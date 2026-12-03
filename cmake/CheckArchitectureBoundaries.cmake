@@ -6835,6 +6835,16 @@ require_ordered_fragments(coop_autoplace_cursor_source
   "if (input.overItemsAtFeet) return input.turnBasedCombat ? Cursor::PickupCombat : Cursor::Pickup;"
   "if (input.overUsableDoor) return Cursor::Door;")
 
+# 11.17: the panel's own P ground list (P, then Tab/[/] and a pocket) is gone:
+# stock's hand at the merc's feet (11.16) picks up, and stock's p is prone.
+foreach(coop_stock_pickup_forbidden IN ITEMS
+    "key == 'p'" "key == 'P'" "Controller.beginInventoryPickup(" "Controller.selectNextInventoryGroundItem(")
+  string(FIND "${coop_stock_talk_screen_source}" "${coop_stock_pickup_forbidden}" coop_stock_pickup_position)
+  if(NOT coop_stock_pickup_position EQUAL -1)
+    message(FATAL_ERROR "The co-op Screen must pick up with stock's hand at the feet, not '${coop_stock_pickup_forbidden}'")
+  endif()
+endforeach()
+
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the
 # client's view was behind (NotBaselineReady); any other refusal stands.

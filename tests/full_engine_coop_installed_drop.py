@@ -112,6 +112,35 @@ def _payload(inventory):
     return {field: inventory[field] for field in ("slots", "ground", "nearby_loot")}
 
 
+def _auto_place_matches(inventory, expected, previous, summary):
+    """Stock's auto placement (11.16/11.17): ground and markers exactly as
+    expected; every slot as before except those that took the stack: an empty
+    pocket holds the stack's kind of object (exactly the stack when it took it
+    whole), a pocket with the same item keeps its first object and grows; the
+    whole count and resource total arrive, nothing else changes."""
+    if inventory["ground"] != expected["ground"] or inventory["nearby_loot"] != expected["nearby_loot"]:
+        return False
+    if len(inventory["slots"]) != len(previous["slots"]):
+        return False
+    gained = resource = 0
+    for now, old in zip(inventory["slots"], previous["slots"]):
+        if now == old:
+            continue
+        if now["slot"] != old["slot"] or now["item"] != summary["item"]:
+            return False
+        if old["item"] == 0:
+            if now["support"] != summary["support"] or now["status_kind"] != summary["status_kind"]:
+                return False
+            if now["count"] == summary["count"] and now != {**summary, "slot": now["slot"]}:
+                return False
+        elif (old["item"] != summary["item"] or now["count"] <= old["count"] or
+              any(now[field] != old[field] for field in ("condition", "support", "status_kind"))):
+            return False
+        gained += now["count"] - old["count"]
+        resource += now["resource_total"] - old["resource_total"]
+    return gained == summary["count"] and resource == summary["resource_total"]
+
+
 def _expected(before, sender, identity, source, item, summary, *, pickup, columns):
     expected = copy.deepcopy(before)
     origin = before[sender][identity]["ground"]
@@ -138,7 +167,7 @@ def _expected(before, sender, identity, source, item, summary, *, pickup, column
 
 
 def _wait_action(probes, guard, sender, command, identity, source, initial, deadline,
-                 *, pickup=False, item=None, summary=None, expected_ap_cost=None):
+                 *, pickup=False, item=None, summary=None, expected_ap_cost=None, auto_place=False):
     world = initial[0]["session"], initial[0]["world"]
     before = _caches(initial, world)
     original = before[sender][identity]
@@ -209,14 +238,21 @@ def _wait_action(probes, guard, sender, command, identity, source, initial, dead
                         inventory["revision"] < previous["revision"]):
                     raise DropFailure("drop/pickup changed private lineage or rewound revision")
                 unchanged = _payload(inventory) == _payload(previous)
-                final = expected is not None and _payload(inventory) == _payload(expected[peer][actor_id])
+                if auto_place and pickup and peer == sender and actor_id == identity:
+                    final = expected is not None and _auto_place_matches(inventory, expected[peer][actor_id],
+                                                                         previous, summary)
+                else:
+                    final = expected is not None and _payload(inventory) == _payload(expected[peer][actor_id])
                 if not unchanged and not final:
                     raise DropFailure("drop/pickup changed unrelated inventory or ground/marker metrics")
                 if not unchanged and inventory["revision"] <= previous["revision"]:
                     raise DropFailure("drop/pickup mutated inventory without advancing private revision")
                 complete = complete and final
-        private_complete = (expected is not None and _payload(owner) == _payload(expected[sender][identity]) and
-                            owner["revision"] > original["revision"])
+        if auto_place and pickup:
+            matched = expected is not None and _auto_place_matches(owner, expected[sender][identity], original, summary)
+        else:
+            matched = expected is not None and _payload(owner) == _payload(expected[sender][identity])
+        private_complete = matched and owner["revision"] > original["revision"]
         if applied is not None and not private_complete:
             raise DropFailure("Applied preceded exact source/ground private replacement; no replay")
         coherent = (actors[0] == actors[1] and _phase(states[0]) == _phase(states[1]) and

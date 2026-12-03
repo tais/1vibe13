@@ -6052,3 +6052,36 @@ seeded pocket before.
 
 Negative control (the authority refuses pocket 255): the complex-items probe
 fails with "the pickup was refused" (status 2, reason 12).
+
+## Phase 11.17: no P ground list; stock's hand picks up (client)
+
+- Stock's `p` makes the merc go prone (and `P` transforms a gun's stock); the
+  co-op panel used P for its own ground list (P, then Tab/[/] through the
+  items at the feet and a click on an empty pocket). Stock picks up with the
+  hand at the feet, which 11.16 added, so the panel's P mode is gone: its
+  key, the list's Tab/[/] keys and the "P ground pickup" instructions.
+- What remains of it: the controller's pickup-into-a-pocket API and the
+  panel's ground-list drawing are no longer reachable from the Screen; the
+  driver's controller-direct `PICKUP` verb still uses the API for the
+  controller drop certificate. Stock's multi-item pickup menu would be the
+  place to reuse the ground list later.
+- The smoke's Screen drop certificate (`--verify-drop-input`) now has 7
+  queued steps: open with `` ` ``, hold, put back, hold, a click beside the
+  merc drops, a click on the merc's own tile picks the stack up again, Esc.
+  The pickup goes through stock's auto placement, so the certificate no
+  longer demands the original pocket: the ground entry is retired, other
+  owners are untouched, and the whole stack arrived in pockets that were
+  empty (holding exactly the stack when it took it whole) or held the same
+  item (first object kept), with count and resources conserved
+  (`_auto_place_matches`).
+
+Tests: the probe helpers (7 steps; a partial, foreign or altered placement,
+a rejected pickup, an old ground entry or an extra AP cost fails without a
+replay) and the matcher's own cases; ratchet rule (no P, no pickup-list keys
+in the Screen).
+
+Installed evidence (smoke `--verify-drop-input`): the stack dropped from
+pocket 21 (12 AP) and a click at the merc's feet with the panel up picked it
+up; stock's placement put it back in pocket 21 for the same 12 AP. Negative
+control (the feet click with the panel up ignored): the certificate fails
+with "drop/pickup 3 did not settle; Applied=False".

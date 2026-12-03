@@ -96,8 +96,9 @@ class Harness:
             if self.pending[1] <= 0:
                 step = self.pending[0]
                 self.pending, self.queued = None, 0
-                # Stock's item cursor (11.11): 1 open, 2 hold, 3 put back,
-                # 4 hold, 5 drop beside the merc, 6 P, 7 pick up, 8 close.
+                # Stock's item cursor (11.11) and hand (11.17): 1 open, 2 hold,
+                # 3 put back, 4 hold, 5 drop beside the merc, 6 a click at the
+                # merc's feet picks it up again, 7 close.
                 if step == 1:
                     self.open = True
                 elif step in (2, 4):
@@ -109,11 +110,8 @@ class Harness:
                     self.states[0]["receipt"]["command"] += self.command_offset
                     self.source = inventory.NO_SLOT
                 elif step == 6:
-                    self.picking, self.item = True, [99, 1]
-                elif step == 7:
                     self.states = after_states(self.states, pickup=True)
-                    self.picking, self.item = False, screen.INVALID_ITEM[:]
-                elif step == 8:
+                elif step == 7:
                     self.open = False
                 if self.after_process:
                     self.after_process(self, step)
@@ -137,23 +135,24 @@ class Harness:
 
 
 class DropInputTests(unittest.TestCase):
-    def test_delayed_shipping_steps_hold_put_back_drop_and_restore_exact_original_slot_once(self):
+    def test_delayed_shipping_steps_hold_put_back_drop_and_pick_up_at_the_feet_once(self):
         harness = Harness()
         harness.delay = 5
         before = copy.deepcopy(harness.owner()["slots"])
         evidence = harness.certify()
-        self.assertEqual([message[2][0] for message in harness.inputs()], list(range(1, 9)))
+        self.assertEqual([message[2][0] for message in harness.inputs()], list(range(1, 8)))
         self.assertEqual(harness.owner()["slots"], before)
         self.assertEqual([action["command"] for action in evidence["actions"]], [2, 3])
-        self.assertTrue(evidence["restored"] and evidence["exact_original_slot_restored"])
+        self.assertTrue(evidence["restored"] and evidence["whole_stack_taken_back"])
+        self.assertTrue(evidence["picked_up_by_click_at_feet"] and evidence["stock_placement_slots"] == [14])
         self.assertTrue(evidence["screen_queued_input_verified"])
         self.assertTrue(evidence["put_back_did_not_drop"] and evidence["dropped_by_click_beside_merc"])
-        self.assertEqual(evidence["queued_input_steps"], 8)
+        self.assertEqual(evidence["queued_input_steps"], 7)
         self.assertEqual(evidence["submitted_attempts"], 2)
         self.assertFalse(evidence["controller_only"] or evidence["physical_input_verified"] or
                          evidence["paint_verified"] or evidence["full_object_graphs_verified"])
-        recovery = harness.inputs()[6][2]
-        self.assertEqual(recovery, (7, 0, 1, 14, 99, 1, 1, 2, 1, 2))
+        recovery = harness.inputs()[5][2]
+        self.assertEqual(recovery, (6, 0, 1, 14, 99, 1, 1, 2, 1, 2))
 
     def test_natural_candidate_missing_does_not_queue_input_or_inject_items(self):
         harness = Harness()
@@ -176,7 +175,7 @@ class DropInputTests(unittest.TestCase):
             self.assertEqual(len(harness.inputs()), bad_step)
 
     def test_hold_and_put_back_require_actual_modal_changes_not_just_queue_acceptance(self):
-        for bad_step in (1, 2, 3, 4, 6, 8):
+        for bad_step in (1, 2, 3, 4, 7):
             harness = Harness()
             harness.never_consume = bad_step
             with self.subTest(step=bad_step), self.assertRaisesRegex(screen.DropInputFailure, "not consumed"):
@@ -258,25 +257,19 @@ class DropInputTests(unittest.TestCase):
                 harness.certify(3.0)
             self.assertEqual(len(harness.inputs()), 5)
 
-    def test_pickup_ui_must_select_the_exact_dropped_identity_before_recovery_click(self):
-        for wrong in ([99, 2], [100, 1], screen.INVALID_ITEM):
-            harness = Harness()
-            harness.after_process = lambda h, step: setattr(h, "item", wrong[:]) if step == 6 else None
-            with self.subTest(item=wrong), self.assertRaises(screen.DropInputFailure):
-                harness.certify(3.0)
-            self.assertEqual(len(harness.inputs()), 6)
-
-    def test_recovery_failure_or_wrong_slot_never_submits_another_gameplay_command(self):
-        for failure in ("rejected", "wrong_slot", "old_ground", "changed_resource", "extra_ap"):
+    def test_recovery_failure_or_a_partial_or_foreign_placement_never_submits_again(self):
+        for failure in ("rejected", "partial", "foreign_slot", "old_ground", "changed_resource", "extra_ap"):
             harness = Harness()
             def broken(h, step):
-                if step != 7:
+                if step != 6:
                     return
                 if failure == "rejected":
                     h.states[0]["receipt"].update(status=2, reason=12)
-                elif failure == "wrong_slot":
+                elif failure == "partial":
+                    h.owner()["slots"][14]["count"] -= 1
+                elif failure == "foreign_slot":
                     slot = h.owner()["slots"][14]
-                    h.owner()["slots"][15] = {**slot, "slot": 15}
+                    h.owner()["slots"][16] = {**slot, "slot": 16, "item": slot["item"] + 1}
                     h.owner()["slots"][14] = drop._empty_slot(14)
                 elif failure == "old_ground":
                     h.owner()["ground"]["items"] = after_states()[0]["inventories"][0]["ground"]["items"]
@@ -288,7 +281,7 @@ class DropInputTests(unittest.TestCase):
             harness.after_process = broken
             with self.subTest(failure=failure), self.assertRaises(screen.DropInputFailure):
                 harness.certify()
-            self.assertEqual(len(harness.inputs()), 7)
+            self.assertEqual(len(harness.inputs()), 6)
 
     def test_driver_seam_is_queued_screen_only_and_consumes_before_enqueue(self):
         text = (Path(__file__).parent / "full_engine_coop_installed_client.cpp").read_text()
@@ -300,12 +293,12 @@ class DropInputTests(unittest.TestCase):
                          "QueueEvent(LEFT_BUTTON_DOWN, 0, position)", "step != sequence.step + 1",
                          "sequence.assignments != presentation.assignedActors"):
             self.assertIn(required, body)
-        for forbidden in ("sendIntent(", "dropHeldItem(", "inventoryPickup(", "selectInventorySource(", "'x'",
+        for forbidden in ("sendIntent(", "dropHeldItem(", "inventoryPickup(", "selectInventorySource(", "'x'", "'p'",
                           "gpItemPointer", "OBJECTTYPE", "AddItemToPool", "TryDispatch"):
             self.assertNotIn(forbidden, body)
 
     def test_deadline_never_queues_a_late_drop_or_recovery(self):
-        for step in (5, 7):
+        for step in (5, 6):
             harness = Harness()
             with patch.object(screen.time, "monotonic", return_value=5.0), \
                     self.subTest(step=step), self.assertRaisesRegex(screen.DropInputFailure, "deadline expired"):
@@ -315,7 +308,7 @@ class DropInputTests(unittest.TestCase):
 
     def test_extra_queue_atom_is_only_tolerated_for_native_mouse_double_click(self):
         harness = Harness()
-        harness.change_reply = lambda h, reply: reply.update(queued_events=3) if h.step in (2, 3, 4, 5, 7) else None
+        harness.change_reply = lambda h, reply: reply.update(queued_events=3) if h.step in (2, 3, 4, 5, 6) else None
         self.assertTrue(harness.certify()["restored"])
 
     def test_tab_selection_accepts_nonzero_prior_process_count_without_reset_or_extra_input(self):

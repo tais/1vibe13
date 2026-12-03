@@ -318,5 +318,49 @@ class DropTests(unittest.TestCase):
             self.wait(after, before=before, pickup=True, expected_cost=3)
 
 
+class AutoPlaceMatchTests(unittest.TestCase):
+    """11.16/11.17: stock's auto placement may put the stack anywhere it fits."""
+
+    def setUp(self):
+        self.summary = {"slot": 0, "item": 77, "count": 2, "condition": 6, "support": 1, "status_kind": 2,
+                        "resource_total": 12}
+        empty = lambda slot: {"slot": slot, "item": 0, "count": 0, "condition": 0, "support": 0,
+                              "status_kind": 0, "resource_total": 0}
+        self.previous = {"ground": {"grid": 5, "level": 0, "items": [{"id": [9, 1]}], "truncated": False},
+                         "nearby_loot": {"markers": [], "truncated": False},
+                         "slots": [empty(14), {**self.summary, "slot": 15, "count": 1, "resource_total": 6,
+                                               "condition": 9}, empty(16)]}
+        self.expected = {**self.previous, "ground": {**self.previous["ground"], "items": []}}
+
+    def placed(self, *changes):
+        inventory = {**self.expected, "slots": [dict(slot) for slot in self.previous["slots"]]}
+        for index, change in changes:
+            inventory["slots"][index].update(change)
+        return inventory
+
+    def test_whole_stack_into_an_empty_pocket_or_onto_the_same_item(self):
+        match = drop._auto_place_matches
+        self.assertTrue(match(self.placed((0, {**self.summary, "slot": 14})), self.expected, self.previous, self.summary))
+        self.assertTrue(match(self.placed((1, {"count": 3, "resource_total": 18})), self.expected, self.previous,
+                              self.summary))
+        self.assertTrue(match(self.placed((1, {"count": 2, "resource_total": 12}),
+                                          (2, {**self.summary, "slot": 16, "count": 1, "resource_total": 6})),
+                              self.expected, self.previous, self.summary))
+
+    def test_partial_foreign_altered_or_uncleared_placements_do_not_match(self):
+        match = drop._auto_place_matches
+        self.assertFalse(match(self.placed((0, {**self.summary, "slot": 14, "count": 1, "resource_total": 6})),
+                               self.expected, self.previous, self.summary))
+        self.assertFalse(match(self.placed((0, {**self.summary, "slot": 14, "item": 78})), self.expected,
+                               self.previous, self.summary))
+        self.assertFalse(match(self.placed((0, {**self.summary, "slot": 14, "condition": 5})), self.expected,
+                               self.previous, self.summary))
+        self.assertFalse(match(self.placed((1, {"count": 3, "resource_total": 18, "condition": 6})), self.expected,
+                               self.previous, self.summary))
+        uncleared = self.placed((0, {**self.summary, "slot": 14}))
+        uncleared["ground"] = self.previous["ground"]
+        self.assertFalse(match(uncleared, self.expected, self.previous, self.summary))
+
+
 if __name__ == "__main__":
     unittest.main()
