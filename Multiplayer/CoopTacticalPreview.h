@@ -27,8 +27,15 @@ enum class CoopTacticalPreviewKind : std::uint8_t
 	// Stock's move cursor in turn-based combat (10.10): the action points a
 	// move to a tile would cost. No target actor; the destination tile and the
 	// movement mode (in `aim`) name the move.
-	Move = 2
+	Move = 2,
+	// Stock's locked-door menu (11.22; Interface.cpp, InitDoorOpenMenu): which
+	// of its actions the merc can try now (DoorMenuActionAvailable). No target
+	// and no aim; the door tile in `destination`. The result's `chance` holds
+	// one bit per HANDLE_DOOR_* code, bit (code - HANDLE_DOOR_EXAMINE) for the
+	// codes EXAMINE (2) to CROWBAR (9), and `availablePoints` the merc's points.
+	DoorMenu = 3
 };
+inline constexpr std::uint8_t CoopTacticalDoorMenuFirstCode = 2; // HANDLE_DOOR_EXAMINE
 
 enum class CoopTacticalPreviewOutcome : std::uint8_t
 {
@@ -108,6 +115,8 @@ inline bool ValidCoopTacticalPreviewRequest(const CoopTacticalPreviewRequest& va
 		case CoopTacticalPreviewKind::Move:
 			// The one encoding of "no target": the default id.
 			return value.target == TacticalEntityId{} && value.destination >= 0;
+		case CoopTacticalPreviewKind::DoorMenu:
+			return value.target == TacticalEntityId{} && value.destination >= 0 && value.aim == 0;
 	}
 	return false;
 }
@@ -136,7 +145,7 @@ inline bool EncodeCoopTacticalPreviewRequest(const CoopTacticalPreviewRequest& v
 	Put(bytes.data() + 34, value.shooter.incarnation, 4);
 	Put(bytes.data() + 38, value.target.slot, 2);
 	Put(bytes.data() + 40, value.target.incarnation, 4);
-	if (value.kind == CoopTacticalPreviewKind::Move)
+	if (value.kind == CoopTacticalPreviewKind::Move || value.kind == CoopTacticalPreviewKind::DoorMenu)
 		Put(bytes.data() + 44, static_cast<std::uint32_t>(value.destination), 4);
 	output = bytes;
 	return true;
@@ -148,8 +157,8 @@ inline bool DecodeCoopTacticalPreviewRequestBody(const std::uint8_t* bytes, Coop
 	if (Get(bytes + 4, 2) != CurrentProtocolVersion) return false;
 	CoopTacticalPreviewRequest value;
 	value.kind = static_cast<CoopTacticalPreviewKind>(bytes[6]);
-	// Bytes 44-47 carry a move's tile and stay zero for a shot.
-	if (value.kind == CoopTacticalPreviewKind::Move)
+	// Bytes 44-47 carry a move's or a door's tile and stay zero for a shot.
+	if (value.kind == CoopTacticalPreviewKind::Move || value.kind == CoopTacticalPreviewKind::DoorMenu)
 		value.destination = static_cast<std::int32_t>(static_cast<std::uint32_t>(Get(bytes + 44, 4)));
 	else if (!Zero(bytes + 44, 4)) return false;
 	value.aim = bytes[7];
@@ -180,6 +189,9 @@ inline bool ValidCoopTacticalPreviewResult(const CoopTacticalPreviewResult& valu
 	if (value.outcome != Outcome::Ready && value.outcome != Outcome::Refused && value.computed) return false;
 	if (!value.computed)
 		return !value.chance && !value.maximumAim && !value.actionPoints && !value.availablePoints;
+	// A door menu's `chance` is its availability bits, any byte.
+	if (value.request.kind == CoopTacticalPreviewKind::DoorMenu)
+		return !value.maximumAim && !value.actionPoints && value.availablePoints >= 0;
 	return value.chance <= 100 && value.maximumAim <= MaximumCoopTacticalPreviewAim &&
 		value.actionPoints >= 0 && value.availablePoints >= 0;
 }

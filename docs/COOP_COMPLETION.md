@@ -6250,3 +6250,43 @@ it in his slot 25; in combat each paid 3 AP (92 -> 89, 84 -> 81). Negative
 control (the authority refuses slot 255): after the Space give and return
 pass, the smoke fails with "the world-click pass was refused" (status 2,
 reason 12).
+
+## Phase 11.22: stock's door menu greys what the merc cannot try (protocol + server + client)
+
+- Stock's locked-door menu (Interface.cpp, `InitDoorOpenMenu`) disables each
+  button the merc cannot use now (`DoorMenuActionAvailable`: a key for
+  Unlock, a usable crowbar, a locksmith kit, a lock bomb, and the points for
+  each; nothing for an EPC); a disabled button does nothing. The client's
+  menu (11.2) offered every row, and the authority refused the impossible ones
+  after the click.
+- Protocol: a third preview kind, `DoorMenu`: the door tile, no target or
+  aim; the answer's `chance` byte holds one bit per `HANDLE_DOOR_*` code,
+  bit (code - EXAMINE) for EXAMINE (2) to CROWBAR (9), and `availablePoints`
+  the merc's points. Server: `PreviewTacticalDoorMenu` is stock's
+  `DoorMenuActionAvailable` for each code, read-only.
+- Client: while the menu is open it asks for exactly that merc, door and
+  points (the one preview slot: a shot first, then the door menu, then the
+  move price); once answered the unavailable rows draw muted and ignore a
+  click (the menu stays), as stock's disabled buttons. Until the answer
+  arrives every row shows as before.
+
+Tests: the preview codec (the door-menu request and its byte of bits; no
+price or aim in the answer), the native preview (exactly
+`DoorMenuActionAvailable` per code, no side effects; no merc or door, no
+menu), the row rule (only Lockpick and Cancel live with just a kit; the
+crowbar is the top bit; Cancel never greys) and ratchet rules (two 10.10
+rules follow the shared door/move encoding).
+
+Installed evidence (`full_engine_coop_installed_door_actions.py`): when the
+"locked" answer opens the menu, the authority's availability shows: the
+Lockpick row is live (the seeded locksmith kit) and, the merc carrying no
+key, the key row is greyed; a click on it sends nothing for 1.5 s and the
+menu stays; then the Lockpick row picks the lock as before.
+
+Run: with only the seeded locksmith kit the authority greyed the key,
+crowbar and explosive rows (6, 9, 7); a click on the greyed key row sent
+nothing and the menu stayed; the Lockpick row then picked the lock. Negative
+control (the authority answers no row available): the probe fails with "the
+Lockpick row is greyed although the merc carries a kit" (every row greyed).
+The check runs on the first menu, which the client's own click on arrival
+(11.9) usually opens.

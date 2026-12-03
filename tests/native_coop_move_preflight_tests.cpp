@@ -20,6 +20,8 @@
 #include "Soldier Profile Constants.h"
 #include "SoldierRepository.h"
 #include "Simulation Commands.h"
+#include "Handle Doors.h"
+#include "Interface.h"
 #include "TacticalActor.h"
 #include "TacticalActorMovementState.h"
 #include "TacticalActorWorldPlacement.h"
@@ -568,6 +570,22 @@ int main()
 		// walk (PlotPath leaves out the raised-weapon modifier: `0 &&`), while
 		// the walk below raises the rifle (ALLOW_WALKING_WITH_WEAPON_RAISED)
 		// and debits that modifier per tile; the final check pins the gap.
+		// 11.22: stock's door menu greys what the merc cannot try; the preview is
+		// exactly DoorMenuActionAvailable per HANDLE_DOOR_* code, and asking
+		// changes nothing.
+		{
+			const auto before = state();
+			TacticalDoorMenuPreview door, nobody;
+			bool same = PreviewTacticalDoorMenu(id, actor.position().gridNo() + 1, door) && door.computed &&
+				door.actionPointsAvailable == actor.actionPoints().current();
+			for (UINT8 code = HANDLE_DOOR_EXAMINE; code <= HANDLE_DOOR_CROWBAR; ++code)
+				same = same && (((door.available >> (code - HANDLE_DOOR_EXAMINE)) & 1u) != 0) ==
+					(DoorMenuActionAvailable(&actor, code, FALSE) != FALSE);
+			CHECK(same && (door.available & (1u << (HANDLE_DOOR_LOCK - HANDLE_DOOR_EXAMINE))) == 0 &&
+				state() == before, "the door menu preview is stock's DoorMenuActionAvailable per row, without side effects");
+			CHECK(!PreviewTacticalDoorMenu(TacticalEntityId{}, actor.position().gridNo() + 1, nobody) &&
+				!PreviewTacticalDoorMenu(id, -1, nobody) && !nobody.computed, "no merc or no door is no menu");
+		}
 		TacticalMovePreview raisedPreview;
 		{
 			const auto previewBefore = state();

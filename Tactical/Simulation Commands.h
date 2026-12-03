@@ -114,6 +114,19 @@ struct TacticalMovePreview
 bool PreviewTacticalMove(TacticalEntityId actor, std::int32_t destination, std::uint16_t movementMode,
 	TacticalMovePreview& output) noexcept;
 
+// Stock's locked-door menu (Interface.cpp, InitDoorOpenMenu; 11.22): which of
+// its actions the merc can try now (DoorMenuActionAvailable: keys, kits,
+// points), bit (code - HANDLE_DOOR_EXAMINE) for each HANDLE_DOOR_* code from
+// EXAMINE to CROWBAR. Nothing changes; computed is false without a live merc.
+struct TacticalDoorMenuPreview
+{
+	bool computed = false;
+	std::uint8_t available = 0;
+	std::int16_t actionPointsAvailable = 0;
+};
+bool PreviewTacticalDoorMenu(TacticalEntityId actor, std::int32_t doorGrid,
+	TacticalDoorMenuPreview& output) noexcept;
+
 struct AimedFirearmAttackPreview
 {
 	bool computed = false;

@@ -1622,8 +1622,28 @@ void TestDoorMenuGeometryStaysInTheViewAndHitsRows()
 			"every row but Cancel sends a co-op door action");
 }
 
+// 11.22: stock greys the door-menu buttons the merc cannot use: a row's
+// HANDLE_DOOR_* code is greyed when the authority's bit (code - EXAMINE) is
+// clear; Cancel never is.
+void TestDoorMenuRowsGreyWhatTheMercCannotTry()
+{
+	const std::uint8_t lockpickOnly = static_cast<std::uint8_t>(1u << (3 - 2));
+	bool rows = true;
+	for (std::size_t row = 0; row < FullEngineCoopClientDoorMenuRows; ++row)
+	{
+		const std::uint8_t action = FullEngineCoopClientDoorMenuActions[row];
+		const bool expected = action != FullEngineCoopClientDoorMenuCancel && action != 3;
+		rows = rows && FullEngineCoopClientDoorMenuRowDisabled(action, lockpickOnly) == expected;
+	}
+	CHECK(rows, "with only a locksmith kit, every row but Lockpick and Cancel is greyed");
+	CHECK(!FullEngineCoopClientDoorMenuRowDisabled(9, 0xff) && FullEngineCoopClientDoorMenuRowDisabled(9, 0x7f) &&
+		!FullEngineCoopClientDoorMenuRowDisabled(FullEngineCoopClientDoorMenuCancel, 0),
+		"the crowbar is the top bit; Cancel is never greyed");
+}
+
 int main()
 {
+	TestDoorMenuRowsGreyWhatTheMercCannotTry();
 	TestDoorMenuGeometryStaysInTheViewAndHitsRows();
 	TestTurnBannerFollowsTheReplicatedTurn();
 	TestExactAssetsAndBounds();

@@ -21,6 +21,18 @@ CoopSession::CoopTacticalPreviewResult AnswerDedicatedCoopTacticalPreview(
 		result.outcome = Outcome::NotYours;
 		return result;
 	}
+	if (request.kind == CoopSession::CoopTacticalPreviewKind::DoorMenu)
+	{
+		// Stock's door menu (11.22): which rows the merc can use now.
+		TacticalDoorMenuPreview door;
+		if (!PreviewTacticalDoorMenu(request.shooter, request.destination, door) || !door.computed)
+			return result;
+		result.outcome = Outcome::Ready;
+		result.computed = true;
+		result.chance = door.available;
+		result.availablePoints = door.actionPointsAvailable;
+		return result;
+	}
 	if (request.kind == CoopSession::CoopTacticalPreviewKind::Move)
 	{
 		TacticalMovePreview move;

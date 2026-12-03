@@ -897,6 +897,8 @@ struct PreparedDoorMenu
 	FullEngineCoopClientPassiveUiRect border;
 	FullEngineCoopClientPassiveUiRect inner;
 	std::array<PreparedRosterTextRun<FullEngineCoopClientDoorMenuLabelUnits>, FullEngineCoopClientDoorMenuRows> rows{};
+	// Stock's greyed buttons (11.22).
+	std::array<bool, FullEngineCoopClientDoorMenuRows> disabled{};
 };
 
 bool PrepareDoorMenu(const FullEngineCoopClientPassiveUiModel& model,
@@ -945,6 +947,7 @@ bool PrepareDoorMenu(const FullEngineCoopClientPassiveUiModel& model,
 		run.x = area.left + 4;
 		run.y = area.top + (FullEngineCoopClientDoorMenuRowHeight - fontHeight) / 2;
 		run.clip = {area.left, area.top, area.right, area.bottom};
+		candidate.disabled[row] = menu.disabled[row];
 	}
 	candidate.visible = true;
 	output = candidate;
@@ -962,10 +965,15 @@ bool RenderDoorMenu(const PreparedDoorMenu& prepared,
 			prepared.inner, Get16BPPColor(FROMRGB(30, 28, 24))))
 		return false;
 	const PIXEL text = Get16BPPColor(FROMRGB(240, 230, 200));
+	const PIXEL greyed = Get16BPPColor(FROMRGB(110, 104, 92));
 	const PIXEL shadow = Get16BPPColor(FROMRGB(0, 0, 0));
-	for (const auto& row : prepared.rows)
-		if (row.count != 0 && !DrawPreparedRosterTextRun(pixels, pitchBytes, row, text, shadow))
+	for (std::size_t index = 0; index < prepared.rows.size(); ++index)
+	{
+		const auto& row = prepared.rows[index];
+		if (row.count != 0 && !DrawPreparedRosterTextRun(pixels, pitchBytes, row,
+				prepared.disabled[index] ? greyed : text, shadow))
 			return false;
+	}
 	return true;
 }
 

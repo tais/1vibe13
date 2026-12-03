@@ -99,6 +99,48 @@ def door_menu(probe, guard, deadline, door, within=15):
     raise SmokeFailure(f"stock's door menu never opened on door {door}: {reply}")
 
 
+UNLOCK = 6  # HANDLE_DOOR_UNLOCK: stock's key row
+
+
+def greyed_menu(probe, guard, deadline, door, within=15):
+    """Stock greys the rows the merc cannot use (11.22): polls until the
+    authority's availability shows on the open menu; returns it."""
+    until = min(deadline, time.monotonic() + within)
+    reply = {}
+    while time.monotonic() < until:
+        reply = probe.receive(probe.send("DOOR_MENU"), ("door_menu", "error"), deadline, guard)
+        if reply.get("open") and reply.get("door") == door and reply.get("availability_known"):
+            return reply
+        time.sleep(0.1)
+    raise SmokeFailure(f"stock's door menu never showed which rows the merc can use: {reply}")
+
+
+def row_disabled(menu, action):
+    return next(row[6] for row in menu["rows"] if row[0] == action) == 1
+
+
+def check_greyed(probes, guard, deadline, probe, owner, door, evidence):
+    """Stock greys what the merc cannot try (11.22): the kit's Lockpick is
+    live; a greyed row (the key row, without a key) ignores a click and the
+    menu stays. Returns the menu."""
+    menu = greyed_menu(probe, guard, deadline, door)
+    evidence["greyed"] = [row[0] for row in menu["rows"] if row[6]]
+    if row_disabled(menu, LOCKPICK):
+        raise SmokeFailure(f"the Lockpick row is greyed although the merc carries a kit: {menu}")
+    if row_disabled(menu, UNLOCK):
+        before = (_states(probes, deadline, guard)[owner].get("receipt") or {}).get("command", 0)
+        click(probe, guard, deadline, *row_point(menu, UNLOCK), "LEFT")
+        quiet = time.monotonic() + 1.5
+        while time.monotonic() < quiet:
+            state = _states(probes, deadline, guard)[owner]
+            if state["outstanding"] or (state.get("receipt") or {}).get("command", 0) > before:
+                raise SmokeFailure("a click on the greyed key row sent a door action")
+            time.sleep(0.1)
+        menu = door_menu(probe, guard, deadline, door)
+        evidence["greyed_click_ignored"] = True
+    return menu
+
+
 def row_point(menu, action):
     """The centre of the menu row that sends `action`."""
     for row in menu["rows"]:
@@ -318,6 +360,8 @@ def main(argv=None):
                 if opened.get("status") != 2 or opened.get("reason") != DOOR_LOCKED:
                     raise SmokeFailure(f"the click on the locked door was not answered as locked: {opened}")
                 menu = door_menu(probe, guard, deadline, seed["door"])
+            if "greyed" not in evidence:
+                menu = check_greyed(probes, guard, deadline, probe, owner, seed["door"], evidence)
             target = row_point(menu, LOCKPICK)
             shown, menu = menu, None
             previous = (_states(probes, deadline, guard)[owner].get("receipt") or {}).get("command", 0)

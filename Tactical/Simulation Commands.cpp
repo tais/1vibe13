@@ -4498,6 +4498,27 @@ bool PreviewTacticalMove(TacticalEntityId actor, std::int32_t destination, std::
 	return true;
 }
 
+bool PreviewTacticalDoorMenu(TacticalEntityId actor, std::int32_t doorGrid,
+	TacticalDoorMenuPreview& output) noexcept
+{
+	output = {};
+	if (!actor.valid() || doorGrid < 0 || !IsJa2TacticalWorldLoaded()) return false;
+	TacticalActor* const merc = ResolveLiveCommandActor(actor);
+	if (!merc || TileIsOutOfBounds(doorGrid)) return true;
+	try
+	{
+		std::uint8_t available = 0;
+		for (UINT8 code = HANDLE_DOOR_EXAMINE; code <= HANDLE_DOOR_CROWBAR; ++code)
+			if (DoorMenuActionAvailable(merc, code, FALSE))
+				available = static_cast<std::uint8_t>(available | (1u << (code - HANDLE_DOOR_EXAMINE)));
+		output.computed = true;
+		output.available = available;
+		output.actionPointsAvailable = merc->actionPoints().current();
+	}
+	catch (...) { output = {}; }
+	return true;
+}
+
 bool PreviewAimedFirearmAttack(
 	TacticalEntityId actor,
 	TacticalEntityId target,

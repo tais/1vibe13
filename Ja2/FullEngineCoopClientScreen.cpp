@@ -547,7 +547,8 @@ struct ShotPreviewKey
 	bool valid() const noexcept
 	{
 		return worldGeneration != 0 && shooter.valid() &&
-			(kind == CoopSession::CoopTacticalPreviewKind::Move ? targetGrid >= 0 : target.valid());
+			(kind == CoopSession::CoopTacticalPreviewKind::Move ||
+				kind == CoopSession::CoopTacticalPreviewKind::DoorMenu ? targetGrid >= 0 : target.valid());
 	}
 	bool operator==(const ShotPreviewKey& other) const noexcept
 	{
@@ -557,6 +558,22 @@ struct ShotPreviewKey
 	}
 };
 ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept;
+
+// Stock's door menu (11.22): while it is open, which rows the selected merc can
+// use, asked of the authority for exactly that merc, door and points.
+ShotPreviewKey CurrentDoorMenuPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	ShotPreviewKey key;
+	if (presentation.snapshot == nullptr || !Controller.selectingDoor()) return key;
+	const TacticalActorSnapshot* const merc = presentation.snapshot->find(Controller.selectedActor());
+	if (merc == nullptr || Controller.selectedDoorBaseGrid() < 0) return key;
+	key.worldGeneration = presentation.state.worldGeneration;
+	key.shooter = merc->id;
+	key.shooterPoints = merc->actionPoints;
+	key.targetGrid = Controller.selectedDoorBaseGrid();
+	key.kind = CoopSession::CoopTacticalPreviewKind::DoorMenu;
+	return key;
+}
 ShotPreviewKey ShotPreviewAsked;
 std::uint64_t ShotPreviewAskedId = 0;
 std::uint64_t ShotPreviewAskedAt = 0;
@@ -583,6 +600,7 @@ ShotPreviewKey CurrentShotPreviewKey(const FullEngineCoopClientPresentationView&
 void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation) noexcept
 {
 	ShotPreviewKey wanted = CurrentShotPreviewKey(presentation);
+	if (!wanted.valid()) wanted = CurrentDoorMenuPreviewKey(presentation);
 	if (!wanted.valid()) wanted = CurrentMovePreviewKey(presentation);
 	if (!wanted.valid()) return;
 	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
@@ -604,7 +622,9 @@ void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation
 	request.target = wanted.target;
 	request.aim = wanted.aim;
 	request.kind = wanted.kind;
-	if (wanted.kind == CoopSession::CoopTacticalPreviewKind::Move) request.destination = wanted.targetGrid;
+	if (wanted.kind == CoopSession::CoopTacticalPreviewKind::Move ||
+		wanted.kind == CoopSession::CoopTacticalPreviewKind::DoorMenu)
+		request.destination = wanted.targetGrid;
 	if (runtime.requestTacticalPreview(request) != CoopSession::FullEngineCoopClientResult::Success ||
 		!runtime.tacticalPreview(answered, pending) || pending.requestId == 0)
 		return;
@@ -1031,6 +1051,24 @@ FullEngineCoopClientDoorMenuView CurrentDoorMenu() noexcept
 	FullEngineCoopClientDoorMenuView menu;
 	if (!Controller.selectingDoor()) return menu;
 	menu.open = true;
+	// Stock greys what the merc cannot try (11.22): the authority's answer for
+	// exactly this merc, door and points.
+	{
+		FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
+		FullEngineCoopClientPresentationView presentation;
+		CoopSession::CoopTacticalPreviewResult answered;
+		CoopSession::CoopTacticalPreviewRequest pending;
+		if (ShotPreviewAskedId != 0 && ShotPreviewAsked.kind == CoopSession::CoopTacticalPreviewKind::DoorMenu &&
+			runtime.presentationView(presentation) && CurrentDoorMenuPreviewKey(presentation) == ShotPreviewAsked &&
+			runtime.tacticalPreview(answered, pending) && answered.request.requestId == ShotPreviewAskedId &&
+			answered.computed)
+		{
+			menu.availabilityKnown = true;
+			for (std::size_t row = 0; row < FullEngineCoopClientDoorMenuRows; ++row)
+				menu.disabled[row] = FullEngineCoopClientDoorMenuRowDisabled(
+					FullEngineCoopClientDoorMenuActions[row], answered.chance);
+		}
+	}
 	menu.doorGrid = Controller.selectedDoorBaseGrid();
 	menu.viewLeft = gsVIEWPORT_START_X;
 	menu.viewTop = gsVIEWPORT_WINDOW_START_Y;
@@ -1149,12 +1187,16 @@ void HandleDoorMenuClick(FullEngineCoopClientControllerView& view, std::int32_t 
 	FullEngineCoopClientDoorMenuGeometry geometry;
 	std::uint8_t action = FullEngineCoopClientDoorMenuCancel;
 	bool inside = false;
-	if (!BuildFullEngineCoopClientDoorMenuGeometry(CurrentDoorMenu(), geometry) ||
+	const FullEngineCoopClientDoorMenuView menu = CurrentDoorMenu();
+	if (!BuildFullEngineCoopClientDoorMenuGeometry(menu, geometry) ||
 		!HitTestFullEngineCoopClientDoorMenu(geometry, x, y, action, inside))
 	{
 		if (!inside) Controller.cancelDoorSelection();
 		return;
 	}
+	// Stock's greyed button does nothing; the menu stays (11.22).
+	for (std::size_t row = 0; row < FullEngineCoopClientDoorMenuRows; ++row)
+		if (FullEngineCoopClientDoorMenuActions[row] == action && menu.disabled[row]) return;
 	if (action == FullEngineCoopClientDoorMenuCancel) Controller.cancelDoorSelection();
 	else (void)Submit(Controller.submitDoorAction(view, action), view);
 }

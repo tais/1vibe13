@@ -56,7 +56,18 @@ struct FullEngineCoopClientDoorMenuView
 	std::array<std::array<std::uint16_t, FullEngineCoopClientDoorMenuLabelUnits>, FullEngineCoopClientDoorMenuRows>
 		labels{};
 	std::array<std::uint8_t, FullEngineCoopClientDoorMenuRows> labelLengths{};
+	// Stock greys the buttons the merc cannot use (DisableButton unless
+	// DoorMenuActionAvailable; 11.22): known once the authority answered.
+	bool availabilityKnown = false;
+	std::array<bool, FullEngineCoopClientDoorMenuRows> disabled{};
 };
+// The stock row for a HANDLE_DOOR_* code is greyed when the authority's bits
+// (bit code - HANDLE_DOOR_EXAMINE) lack it; Cancel never is.
+inline bool FullEngineCoopClientDoorMenuRowDisabled(std::uint8_t action, std::uint8_t availableBits) noexcept
+{
+	if (action == FullEngineCoopClientDoorMenuCancel || action < 2 || action > 9) return false;
+	return (availableBits & (1u << (action - 2))) == 0;
+}
 
 // The menu beside (anchorX, anchorY), kept inside the view [left, right) x
 // [top, bottom): to the right of the point unless that leaves the view, and

@@ -126,11 +126,47 @@ void ResultCodec()
 }
 }
 
+// 11.22: stock's door menu: a door tile and no target or aim; the answer's
+// `chance` is a byte of availability bits, not a percentage.
+void DoorMenuCodec()
+{
+	CoopTacticalPreviewRequest request;
+	request.sessionEpoch = 7; request.worldGeneration = 3; request.requestId = 43;
+	request.shooter = {1, 2}; request.kind = CoopTacticalPreviewKind::DoorMenu;
+	request.destination = 0x01a4;
+	CoopTacticalPreviewRequestBytes bytes{};
+	CoopTacticalPreviewRequest decoded;
+	CHECK(EncodeCoopTacticalPreviewRequest(request, bytes) && bytes[6] == 3 && bytes[7] == 0 && bytes[44] == 0xa4 &&
+		bytes[45] == 0x01 && DecodeCoopTacticalPreviewRequest(bytes.data(), bytes.size(), decoded) &&
+		SameCoopTacticalPreviewRequest(decoded, request), "a door-menu request carries its door tile and roundtrips");
+	auto aimed = request; aimed.aim = 1;
+	auto targeted = request; targeted.target = {40, 9};
+	auto nowhere = request; nowhere.destination = -1;
+	CHECK(!EncodeCoopTacticalPreviewRequest(aimed, bytes) && !EncodeCoopTacticalPreviewRequest(targeted, bytes) &&
+		!EncodeCoopTacticalPreviewRequest(nowhere, bytes), "a door menu has no aim, no target and needs its door");
+	CoopTacticalPreviewResult result;
+	result.request = request;
+	result.outcome = CoopTacticalPreviewOutcome::Ready;
+	result.computed = true;
+	result.chance = 0xff;
+	result.availablePoints = 40;
+	CoopTacticalPreviewResultBytes answer{};
+	CoopTacticalPreviewResult back;
+	CHECK(ValidCoopTacticalPreviewResult(result) && EncodeCoopTacticalPreviewResult(result, answer) &&
+		DecodeCoopTacticalPreviewResult(answer.data(), answer.size(), back) && back.chance == 0xff &&
+		back.availablePoints == 40, "every availability bit fits the answer");
+	auto priced = result; priced.actionPoints = 4;
+	auto aimedAnswer = result; aimedAnswer.maximumAim = 2;
+	CHECK(!ValidCoopTacticalPreviewResult(priced) && !ValidCoopTacticalPreviewResult(aimedAnswer),
+		"a door-menu answer carries no price or aim");
+}
+
 int main()
 {
 	RequestCodec();
 	MoveRequestCodec();
 	ResultCodec();
+	DoorMenuCodec();
 	if (failures) return 1;
 	std::printf("coop tactical preview tests passed\n");
 	return 0;

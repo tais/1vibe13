@@ -6410,14 +6410,15 @@ require_ordered_fragments(coop_move_preview_protocol_source
   "return value.target.valid() && value.shooter != value.target && value.destination == -1;"
   "case CoopTacticalPreviewKind::Move:"
   "return value.target == TacticalEntityId{} && value.destination >= 0;"
-  "if (value.kind == CoopTacticalPreviewKind::Move)"
+  "if (value.kind == CoopTacticalPreviewKind::Move || value.kind == CoopTacticalPreviewKind::DoorMenu)"
   "else if (!Zero(bytes + 44, 4)) return false;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_move_preview_screen_source)
 require_ordered_fragments(coop_move_preview_screen_source
   "The Screen must ask for a move's price only with the turn-based move cursor and show only its answer"
   "void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation) noexcept"
   "if (!wanted.valid()) wanted = CurrentMovePreviewKey(presentation);"
-  "if (wanted.kind == CoopSession::CoopTacticalPreviewKind::Move) request.destination = wanted.targetGrid;"
+  "if (wanted.kind == CoopSession::CoopTacticalPreviewKind::Move ||"
+  "request.destination = wanted.targetGrid;"
   "ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept"
   "if (presentation.snapshot == nullptr || !TurnBasedCombat(presentation) ||"
   "Controller.actionCursor() != ActionCursor::None || Controller.inventoryOpen() ||"
@@ -6949,6 +6950,37 @@ require_ordered_fragments(coop_stock_drop_controller_source
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::passHeldItem("
   "CoopSession::TransferInventoryItemAutoPlaceSlot, inventorySourceRevision_, recipient->inventoryRevision}, true};"
   "inventorySourceSlot_ = 0xffff;")
+
+# 11.22: stock's door menu greys what the merc cannot try (InitDoorOpenMenu:
+# DisableButton unless DoorMenuActionAvailable). The client asks the authority
+# with the DoorMenu preview while the menu is open; the authority answers with
+# stock's DoorMenuActionAvailable per HANDLE_DOOR_* code; a greyed row ignores
+# the click and draws muted.
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopTacticalPreview.h" coop_door_menu_preview_source)
+require_ordered_fragments(coop_door_menu_preview_source
+  "The door-menu preview must name a door and carry availability bits"
+  "DoorMenu = 3"
+  "case CoopTacticalPreviewKind::DoorMenu:"
+  "return value.target == TacticalEntityId{} && value.destination >= 0 && value.aim == 0;"
+  "if (value.request.kind == CoopTacticalPreviewKind::DoorMenu)")
+require_ordered_fragments(coop_autoplace_pickup_source
+  "The door-menu preview must be stock's DoorMenuActionAvailable per code"
+  "bool PreviewTacticalDoorMenu(TacticalEntityId actor, std::int32_t doorGrid,"
+  "for (UINT8 code = HANDLE_DOOR_EXAMINE; code <= HANDLE_DOOR_CROWBAR; ++code)"
+  "if (DoorMenuActionAvailable(merc, code, FALSE))")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTacticalPreview.cpp" coop_door_menu_answer_source)
+require_ordered_fragments(coop_door_menu_answer_source
+  "The authority must answer the door menu with the native availability"
+  "if (request.kind == CoopSession::CoopTacticalPreviewKind::DoorMenu)"
+  "PreviewTacticalDoorMenu(request.shooter, request.destination, door)"
+  "result.chance = door.available;")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The client must ask for the door menu's rows and ignore a greyed one"
+  "ShotPreviewKey CurrentDoorMenuPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept"
+  "key.kind = CoopSession::CoopTacticalPreviewKind::DoorMenu;"
+  "if (!wanted.valid()) wanted = CurrentDoorMenuPreviewKey(presentation);"
+  "menu.disabled[row] = FullEngineCoopClientDoorMenuRowDisabled("
+  "if (FullEngineCoopClientDoorMenuActions[row] == action && menu.disabled[row]) return;")
 
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the

@@ -1980,12 +1980,14 @@ void ReplyDoorMenu(std::uint64_t request) noexcept
 		static_cast<unsigned long long>(request), open ? "true" : "false");
 	if (open)
 	{
-		std::printf(",\"door\":%d,\"rows\":[", menu.doorGrid);
+		std::printf(",\"door\":%d,\"availability_known\":%s,\"rows\":[", menu.doorGrid,
+			menu.availabilityKnown ? "true" : "false");
 		for (std::size_t row = 0; row < FullEngineCoopClientDoorMenuRows; ++row)
 		{
 			const FullEngineCoopClientDoorMenuRect& rect = geometry.rows[row];
-			std::printf("%s[%u,%d,%d,%d,%d,%u]", row ? "," : "", unsigned(FullEngineCoopClientDoorMenuActions[row]),
-				rect.left, rect.top, rect.right, rect.bottom, unsigned(menu.labelLengths[row]));
+			std::printf("%s[%u,%d,%d,%d,%d,%u,%u]", row ? "," : "", unsigned(FullEngineCoopClientDoorMenuActions[row]),
+				rect.left, rect.top, rect.right, rect.bottom, unsigned(menu.labelLengths[row]),
+				menu.disabled[row] ? 1u : 0u);
 		}
 		std::printf("]");
 	}
