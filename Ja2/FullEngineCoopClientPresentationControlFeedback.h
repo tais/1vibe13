@@ -62,11 +62,14 @@ struct FullEngineCoopClientPresentationMovePreview
 	std::int32_t grid = -1;
 	std::int16_t actionPoints = 0;
 	std::int16_t availablePoints = 0;
+	// Stock's turn-based confirm mode: the next click moves (11.20).
+	bool armed = false;
 
 	bool operator==(const FullEngineCoopClientPresentationMovePreview& other) const noexcept
 	{
 		return ready == other.ready && possible == other.possible && grid == other.grid &&
-			actionPoints == other.actionPoints && availablePoints == other.availablePoints;
+			actionPoints == other.actionPoints && availablePoints == other.availablePoints &&
+			armed == other.armed;
 	}
 };
 

@@ -344,6 +344,8 @@ bool Submit(FullEngineCoopClientIntentRequest request,
 	FullEngineCoopClientControllerView& view) noexcept
 {
 	if (!request) return false;
+	// Any command sent ends stock's turn-based confirm mode (11.20).
+	Controller.disarmMove();
 	LastSendResult = GetFullEngineCoopClientRuntime().sendIntent(
 		request.actor, request.payload);
 	HaveSendResult = LastSendResult !=
@@ -785,6 +787,8 @@ FullEngineCoopClientPresentationMovePreview CurrentMovePreview() noexcept
 	FullEngineCoopClientPresentationView presentation;
 	CoopSession::CoopTacticalPreviewResult answered;
 	CoopSession::CoopTacticalPreviewRequest pending;
+	if (runtime.presentationView(presentation) && presentation.snapshot != nullptr)
+		preview.armed = Controller.moveArmed(ControllerView(presentation));
 	if (ShotPreviewAskedId == 0 || ShotPreviewAsked.kind != CoopSession::CoopTacticalPreviewKind::Move ||
 		!runtime.presentationView(presentation) || !(CurrentMovePreviewKey(presentation) == ShotPreviewAsked) ||
 		!runtime.tacticalPreview(answered, pending) || answered.request.requestId != ShotPreviewAskedId ||
@@ -1268,6 +1272,13 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					(void)Controller.openInventory(view);
 				continue;
 			}
+			// A right-click in stock's turn-based confirm mode returns to the
+			// move mode (A_CHANGE_TO_MOVE), not to the action cursor (11.20).
+			if (Controller.moveArmed(view))
+			{
+				Controller.disarmMove();
+				continue;
+			}
 			// A right-click closes stock's door menu.
 			if (Controller.selectingDoor()) Controller.cancelDoorSelection();
 			else if (!Controller.inventoryOpen() && !Controller.enteringDestination() &&
@@ -1570,6 +1581,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			// Stock Esc closes what is open; with nothing open it stops the
 			// selected merc's move or treatment here.
 			case ESC:
+				Controller.disarmMove();
 				(void)Submit(Controller.stop(view), view);
 				break;
 			// Stock arrow keys scroll the map (screen up, down, left, right);

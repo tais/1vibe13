@@ -69,6 +69,14 @@ public:
 	// The player's run toggle: later moves of a standing merc run.
 	void toggleRunning() noexcept { running_ = !running_; }
 	bool running() const noexcept { return running_; }
+	// Stock's turn-based confirm mode (Turn Based Input.cpp, 11.20): in
+	// turn-based combat the first move click only arms (C_WAIT_FOR_CONFIRM);
+	// the next one moves to the tile clicked then (C_MOVE_MERC). Another
+	// merc, turn or world, a right-click or any sent command disarms it. Real
+	// time moves at once. confirmMove answers whether this click moves now.
+	bool moveArmed(const FullEngineCoopClientControllerView& view) const noexcept;
+	bool confirmMove(const FullEngineCoopClientControllerView& view) noexcept;
+	void disarmMove() noexcept { moveArmed_ = false; }
 	bool enteringDestination() const noexcept { return enteringDestination_; }
 	// H: the grid entry names a throw target instead of a move destination.
 	bool beginThrowEntry(const FullEngineCoopClientControllerView& view) noexcept;
@@ -353,6 +361,10 @@ private:
 	bool actionByHover_ = false;
 	bool reverse_ = false;
 	bool running_ = false;
+	bool moveArmed_ = false;
+	TacticalEntityId armedMoveActor_;
+	std::uint64_t armedMoveEpoch_ = 0;
+	std::uint64_t armedMoveTurn_ = 0;
 	TacticalEntityId attackTarget_{};
 	std::uint64_t attackWorldEpoch_ = 0;
 	std::uint8_t attackAimTime_ = 1;

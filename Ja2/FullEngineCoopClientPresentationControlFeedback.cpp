@@ -329,9 +329,16 @@ bool BuildText(TextPlan& plan, bool useMedicalPatientName = true) noexcept
 					!writer.append(" | AP ") || !writer.appendSigned(move.actionPoints) ||
 					!writer.append(" of ") || !writer.appendSigned(move.availablePoints) ||
 					(!move.possible && !writer.append(" | too few points")) ||
+					(move.armed && !writer.append(" | click again to move")) ||
 					(plan.feedback.bleeding != 0 &&
 						(!writer.append(" | Bleeding ") || !writer.appendUnsigned(plan.feedback.bleeding))))
 					return false;
+				break;
+			}
+			// Stock's confirm mode with no priced tile under the mouse.
+			if (plan.feedback.movePreview.armed)
+			{
+				if (!writer.append("Click again to move")) return false;
 				break;
 			}
 			if (plan.feedback.medicalService.providing ||

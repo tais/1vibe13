@@ -6894,6 +6894,29 @@ if(NOT coop_loot_marker_list_position EQUAL -1)
   message(FATAL_ERROR "The loot marker must not open the old ground list")
 endif()
 
+# 11.20: stock's turn-based move takes two clicks (Turn Based Input.cpp: the
+# first click arms, C_WAIT_FOR_CONFIRM; the next moves, C_MOVE_MERC); real time
+# moves at once. A right-click or any sent command ends the confirm mode.
+require_ordered_fragments(coop_loot_marker_source
+  "A turn-based move click must first arm, as stock's confirm mode"
+  "controller.moveToGrid(view, grid, movementMode);"
+  "if (!controller.confirmMove(view)) return Result(ResultKind::MoveArmed);"
+  "result.kind = ResultKind::IntentReady;")
+require_ordered_fragments(coop_stock_drop_controller_source
+  "Stock's confirm mode is turn-based combat only, for one merc, world and turn"
+  "bool FullEngineCoopClientController::moveArmed("
+  "return turn.turnBased && turn.inCombat && armedMoveActor_ == selectedActor_ &&"
+  "armedMoveEpoch_ == view.snapshot->epoch() && armedMoveTurn_ == turn.serial;"
+  "bool FullEngineCoopClientController::confirmMove("
+  "if (!turn.turnBased || !turn.inCombat || moveArmed(view))")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "A right-click or a sent command must end stock's confirm mode"
+  "Controller.disarmMove();"
+  "LastSendResult = GetFullEngineCoopClientRuntime().sendIntent("
+  "if (Controller.moveArmed(view))"
+  "Controller.disarmMove();"
+  "// A right-click closes stock's door menu.")
+
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the
 # client's view was behind (NotBaselineReady); any other refusal stands.

@@ -741,6 +741,32 @@ FullEngineCoopClientController::moveToGrid(
 		grid, movementMode, reverse});
 }
 
+bool FullEngineCoopClientController::moveArmed(
+	const FullEngineCoopClientControllerView& view) const noexcept
+{
+	if (!moveArmed_ || view.snapshot == nullptr) return false;
+	const TacticalTurnSnapshot& turn = view.snapshot->turn();
+	return turn.turnBased && turn.inCombat && armedMoveActor_ == selectedActor_ &&
+		armedMoveEpoch_ == view.snapshot->epoch() && armedMoveTurn_ == turn.serial;
+}
+
+bool FullEngineCoopClientController::confirmMove(
+	const FullEngineCoopClientControllerView& view) noexcept
+{
+	if (view.snapshot == nullptr) return false;
+	const TacticalTurnSnapshot& turn = view.snapshot->turn();
+	if (!turn.turnBased || !turn.inCombat || moveArmed(view))
+	{
+		moveArmed_ = false;
+		return true;
+	}
+	moveArmed_ = true;
+	armedMoveActor_ = selectedActor_;
+	armedMoveEpoch_ = view.snapshot->epoch();
+	armedMoveTurn_ = turn.serial;
+	return false;
+}
+
 FullEngineCoopClientIntentRequest
 FullEngineCoopClientController::submitRelativeMove(
 	const FullEngineCoopClientControllerView& view,

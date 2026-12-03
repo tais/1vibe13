@@ -13,7 +13,9 @@ enum class FullEngineCoopClientPresentationInteractionKind : std::uint8_t
 	TargetSelected,
 	DoorSelected,
 	InventoryOpened,
-	IntentReady
+	IntentReady,
+	// Stock's turn-based confirm mode: the first move click only arms (11.20).
+	MoveArmed
 };
 
 struct FullEngineCoopClientPresentationInteractionResult

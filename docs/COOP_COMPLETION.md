@@ -6163,3 +6163,38 @@ choice was the held item, but the drawn picture stayed 0, 0).
   with pocket 255 and no list; the panel up: no move and no pickup). No
   installed probe clicks a loot marker; the feet click it mirrors is the
   11.16/11.17 installed evidence.
+
+## Phase 11.20: stock's turn-based move takes two clicks (client)
+
+- In stock turn-based combat the first click on a destination only enters the
+  confirm mode (Turn Based Input.cpp: `C_WAIT_FOR_CONFIRM`, the path drawn);
+  the next click moves the merc to the tile under the mouse then
+  (`C_MOVE_MERC`). A right-click in the confirm mode goes back to the move
+  mode (`A_CHANGE_TO_MOVE`). Real time moves on the first click.
+- The client moved on the first click everywhere. Now, in turn-based combat
+  (turn based and in combat), a move click first only arms
+  (`confirmMove`; the click dispatch answers `MoveArmed`); the next move
+  click sends the move to the tile clicked then. The confirm mode belongs to
+  one merc, world and turn; another merc, a new turn, a right-click (which
+  then does not toggle the action cursor), Esc or any sent command ends it.
+  The move line tells "click again to move" after stock's price (or alone
+  when no tile is priced).
+- Unlike stock: stock's confirm cursor is a walk/run marker snapped onto the
+  tile (`GOODWALK1`/`GOODRUN1` as a world UI element), which the client
+  doesn't draw; the line says it instead.
+
+Tests: the click dispatch (real time at once; in combat arm, then move to the
+tile clicked then; disarm, another merc and a new turn end it; existing
+combat tests click twice), the feedback line (the armed hint with and without
+a price) and ratchet rules.
+
+Installed evidence (`full_engine_coop_installed_move_preview.py`, the starter
+battle in turn-based combat): the first left-click on the priced tile sends
+nothing for 1.5 s and the line shows "| click again to move" after the price;
+the second click walks there and both clients show exactly the previewed AP
+spent.
+
+Run: the first click on grid 5353 showed "Move to grid 5353 | AP 33 of 100 |
+click again to move" and sent nothing; the second walked there, 100 -> 67
+points on both clients. Negative control (no confirm mode): the probe fails
+with "the first click never armed the move" (the first click moved at once).

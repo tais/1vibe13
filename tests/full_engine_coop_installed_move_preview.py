@@ -73,6 +73,23 @@ def wait_priced(probe, guard, deadline, grid, within=20):
     raise SmokeFailure(f"the move cursor never showed the server's price for grid {grid}: {reply}")
 
 
+ARMED = " | click again to move"
+
+
+def wait_armed(probe, guard, deadline, grid, within=20):
+    """Stock's turn-based confirm mode (11.20): after the first click the drawn
+    line still prices `grid` and tells the next click moves."""
+    until = min(deadline, time.monotonic() + within)
+    reply = {}
+    while time.monotonic() < until:
+        reply = move_preview(probe, guard, deadline)
+        shown = shown_price(reply.get("text"))
+        if shown and shown[0] == grid and ARMED in (reply.get("text") or ""):
+            return reply
+        time.sleep(0.1)
+    raise SmokeFailure(f"the first click never armed the move to grid {grid}: {reply}")
+
+
 def candidate_tiles(state, merc, distance=3):
     """Free tiles `distance` steps from the merc in stock's eight directions,
     farthest from the living enemies first (a walk away from them is the least
@@ -186,6 +203,16 @@ def main(argv=None):
         if available != before:
             raise SmokeFailure(f"the price counts {available} points, the merc has {before}")
         previous = (state[0].get("receipt") or {}).get("command", 0)
+        # Stock's turn-based confirm mode (11.20): the first click only arms;
+        # nothing is sent until the second click.
+        click(owner, guard, deadline, *point, "LEFT")
+        evidence["armed"] = wait_armed(owner, guard, deadline, grid)
+        quiet = min(deadline, time.monotonic() + 1.5)
+        while time.monotonic() < quiet:
+            current = _states(probes, deadline, guard)[0]
+            if current["outstanding"] or (current.get("receipt") or {}).get("command", 0) > previous:
+                raise SmokeFailure("the first turn-based click sent the move; stock's confirm mode arms first")
+            time.sleep(0.1)
         click(owner, guard, deadline, *point, "LEFT")
         receipt = None
         while time.monotonic() < deadline and receipt is None:
@@ -210,8 +237,9 @@ def main(argv=None):
         evidence["passed"] = True
         other = priced[1]
         print(f"PASS: client A's move cursor showed the server's price for merc {merc[0]}:{merc[1]} (grid "
-              f"{grid}: {cost} AP of {available}; grid {other[0]}: {other[2]['preview']['ap']} AP); a left-click "
-              f"walked there and both clients show {before} -> {after} points.", flush=True)
+              f"{grid}: {cost} AP of {available}; grid {other[0]}: {other[2]['preview']['ap']} AP); the first "
+              f"left-click armed the move (stock's confirm mode, nothing sent), the second walked there and both "
+              f"clients show {before} -> {after} points.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

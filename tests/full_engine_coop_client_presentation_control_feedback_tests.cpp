@@ -486,6 +486,21 @@ void TestMoveCursorShowsTheAuthorityMovePreview()
 	input.attackTarget = {7, 700};
 	CHECK(!BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan),
 		"a move preview belongs to the move cursor only");
+	// 11.20: stock's turn-based confirm mode: the next click moves.
+	input = BaseInput();
+	input.movePreview.ready = true;
+	input.movePreview.possible = true;
+	input.movePreview.grid = 45;
+	input.movePreview.actionPoints = 16;
+	input.movePreview.availablePoints = 22;
+	input.movePreview.armed = true;
+	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
+		TextEquals(plan, "Move to grid 45 | AP 16 of 22 | click again to move"),
+		"the armed move tells the next click moves, after stock's price");
+	input = BaseInput();
+	input.movePreview.armed = true;
+	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
+		TextEquals(plan, "Click again to move"), "armed with no priced tile under the mouse");
 	input = BaseInput();
 	CHECK(BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(snapshot, input, plan) &&
 		plan.textLength == 0, "until the answer arrives the move cursor line is empty");

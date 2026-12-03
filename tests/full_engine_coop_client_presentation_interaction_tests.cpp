@@ -286,6 +286,11 @@ void TestEmptyGridProducesStanceMovementModesWithoutMutation()
 		const auto view = View(snapshot, assigned.data(), assigned.size());
 		FullEngineCoopClientController controller;
 		controller.synchronize(view);
+		// Stock's turn-based confirm mode (11.20): the first click only arms.
+		const auto armed = DispatchFullEngineCoopClientPresentationClick(
+			controller, view, GridClick(42));
+		CHECK(armed.kind == InteractionKind::MoveArmed && !armed.intent && controller.moveArmed(view),
+			"in turn-based combat the first click on an empty grid only arms");
 		const auto result = DispatchFullEngineCoopClientPresentationClick(
 			controller, view, GridClick(42));
 		const auto* const move =
@@ -535,6 +540,8 @@ void TestOutstandingLockBlocksMovesButNotRosterSelection()
 	auto view = View(snapshot, assigned.data(), assigned.size());
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
+	CHECK(DispatchFullEngineCoopClientPresentationClick(controller, view, GridClick(42)).kind ==
+		InteractionKind::MoveArmed, "stock's turn-based confirm mode arms first");
 	const auto firstMove = DispatchFullEngineCoopClientPresentationClick(
 		controller, view, GridClick(42));
 	CHECK(firstMove.kind == InteractionKind::IntentReady && firstMove.intent,
@@ -644,6 +651,8 @@ void TestLootClicksMoveOrOpenPickupWithoutChangingPriority()
 	};
 	FullEngineCoopClientController controller; controller.synchronize(view);
 	auto result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(43));
+	CHECK(result.kind == InteractionKind::MoveArmed && !result.intent, "a marker move arms first in turn-based combat");
+	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(43));
 	const auto* move = std::get_if<CoopSession::MoveTacticalIntent>(&result.intent.payload);
 	CHECK(result.kind == InteractionKind::IntentReady && result.intent && move && move->destinationGrid == 43 &&
 		!controller.inventoryOpen() && owner.groundItems.size() == 1 && snapshot.find(assigned[0])->grid == 21,
@@ -798,6 +807,57 @@ void TestDamageNumbersFollowLostLife()
 	CHECK(tracker.shown(8200, shown) == 0, "a new world forgets every number");
 }
 
+// 11.20: stock's move clicks (Turn Based Input.cpp): in turn-based combat the
+// first click only arms (C_WAIT_FOR_CONFIRM) and the next one moves to the tile
+// clicked then (C_MOVE_MERC); real time moves at once. Another merc, a new turn
+// or a disarm (right-click, a sent command) ends the confirm mode.
+void TestTurnBasedMovesNeedStocksConfirmClick()
+{
+	const TacticalEntityId first = Id(1, 101);
+	const TacticalEntityId second = Id(2, 202);
+	const std::array<TacticalEntityId, 2> assigned{first, second};
+	TacticalTurnSnapshot realTime;
+	TacticalWorldSnapshot peaceful;
+	CHECK(TacticalWorldSnapshot::create(11, TacticalWorldDimensions{20, 20}, TacticalSectorSnapshot{9, 2, 0, true},
+		realTime, {Actor(first, 0, 21), Actor(second, 0, 22)}, {}, peaceful) == TacticalSnapshotCreateError::None,
+		"real-time fixture is canonical");
+	auto calm = View(peaceful, assigned.data(), assigned.size());
+	FullEngineCoopClientController controller;
+	controller.synchronize(calm);
+	const auto now = DispatchFullEngineCoopClientPresentationClick(controller, calm, GridClick(42));
+	CHECK(now.kind == InteractionKind::IntentReady && !controller.moveArmed(calm), "real time moves on the first click");
+
+	const TacticalWorldSnapshot combat = Snapshot({Actor(first, 0, 21), Actor(second, 0, 22)});
+	auto view = View(combat, assigned.data(), assigned.size());
+	FullEngineCoopClientController tb;
+	tb.synchronize(view);
+	CHECK(DispatchFullEngineCoopClientPresentationClick(tb, view, GridClick(42)).kind == InteractionKind::MoveArmed &&
+		tb.moveArmed(view), "the first combat click arms");
+	const auto moved = DispatchFullEngineCoopClientPresentationClick(tb, view, GridClick(43));
+	const auto* const move = std::get_if<CoopSession::MoveTacticalIntent>(&moved.intent.payload);
+	CHECK(moved.kind == InteractionKind::IntentReady && move && move->destinationGrid == 43 && !tb.moveArmed(view),
+		"the confirming click moves to the tile clicked then and ends the confirm mode");
+	CHECK(DispatchFullEngineCoopClientPresentationClick(tb, view, GridClick(42)).kind == InteractionKind::MoveArmed,
+		"armed again");
+	tb.disarmMove();
+	CHECK(!tb.moveArmed(view) &&
+		DispatchFullEngineCoopClientPresentationClick(tb, view, GridClick(42)).kind == InteractionKind::MoveArmed,
+		"a disarm (a right-click or a sent command) makes the next click arm again");
+	CHECK(tb.selectActor(view, second) && !tb.moveArmed(view), "another merc ends the confirm mode");
+	CHECK(DispatchFullEngineCoopClientPresentationClick(tb, view, GridClick(44)).kind == InteractionKind::MoveArmed,
+		"the other merc arms anew");
+	TacticalTurnSnapshot later;
+	later.turnBased = true; later.inCombat = true; later.activeTeam = 0; later.serial = 8;
+	TacticalWorldSnapshot nextTurn;
+	CHECK(TacticalWorldSnapshot::create(11, TacticalWorldDimensions{20, 20}, TacticalSectorSnapshot{9, 2, 0, true},
+		later, {Actor(first, 0, 21), Actor(second, 0, 22)}, {}, nextTurn) == TacticalSnapshotCreateError::None,
+		"next-turn fixture is canonical");
+	const auto turned = View(nextTurn, assigned.data(), assigned.size());
+	CHECK(!tb.moveArmed(turned) &&
+		DispatchFullEngineCoopClientPresentationClick(tb, turned, GridClick(44)).kind == InteractionKind::MoveArmed,
+		"a new turn ends the confirm mode");
+}
+
 int main()
 {
 	TestDamageNumbersFollowLostLife();
@@ -812,6 +872,7 @@ int main()
 	TestOutstandingLockBlocksMovesButNotRosterSelection();
 	TestInventoryAndTransferConsumeAllWorldAndRosterClicks();
 	TestLootClicksMoveOrOpenPickupWithoutChangingPriority();
+	TestTurnBasedMovesNeedStocksConfirmClick();
 	if (Failures != 0)
 	{
 		std::printf("%d full-engine co-op presentation interaction test(s) failed\n",

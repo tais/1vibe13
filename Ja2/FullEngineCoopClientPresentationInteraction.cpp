@@ -106,6 +106,10 @@ DispatchFullEngineCoopClientPresentationClick(
 	FullEngineCoopClientIntentRequest intent =
 		controller.moveToGrid(view, grid, movementMode);
 	if (!intent) return {};
+	// Stock's turn-based move (Turn Based Input.cpp): the first click on a
+	// destination enters the confirm mode (C_WAIT_FOR_CONFIRM); the next click
+	// moves to the tile clicked then (C_MOVE_MERC). Real time moves at once.
+	if (!controller.confirmMove(view)) return Result(ResultKind::MoveArmed);
 	FullEngineCoopClientPresentationInteractionResult result;
 	result.kind = ResultKind::IntentReady;
 	result.intent = intent;
