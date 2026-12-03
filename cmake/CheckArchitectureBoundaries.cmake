@@ -6708,6 +6708,33 @@ foreach(coop_stock_give_forbidden IN ITEMS "key == 'k'" "key == 'K'")
   endif()
 endforeach()
 
+# 11.13: stock's item cursor fits a held item onto the item it is placed on
+# (an attachment onto a gun, a grenade into a launcher), checked against the
+# native attachment and launcher tables; the client's A key is gone.
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op inventory must fit a held item by a click on the item it fits onto"
+  "FullEngineCoopClientIntentRequest InventorySlotClick(FullEngineCoopClientControllerView& view, std::uint16_t slot) noexcept"
+  "if (FullEngineCoopClientItemFitsOnto(heldItem, targetItem))"
+  "return Controller.attachInventoryItem(view, held, slot);"
+  "return Controller.clickInventorySlot(view, slot);"
+  "(void)Submit(InventorySlotClick(view, inventoryClick.slot), view);")
+require_ordered_fragments(coop_stock_drop_controller_source
+  "A held item fitted onto another must leave the cursor"
+  "FullEngineCoopClientIntentRequest FullEngineCoopClientController::attachInventoryItem("
+  "if (sourceSlot == inventorySourceSlot_)"
+  "CoopSession::AttachItemTacticalIntent{sourceSlot, targetSlot, inventory->inventoryRevision}, true};")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInventoryNative.cpp" coop_stock_attach_native_source)
+require_ordered_fragments(coop_stock_attach_native_source
+  "The fit preflight must use the native attachment and launcher tables"
+  "bool FullEngineCoopClientItemFitsOnto(std::uint16_t held, std::uint16_t target) noexcept"
+  "(ValidAttachment(held, target) || ValidLaunchable(held, target));")
+foreach(coop_stock_attach_forbidden IN ITEMS "key == 'a'" "key == 'A'")
+  string(FIND "${coop_stock_talk_screen_source}" "${coop_stock_attach_forbidden}" coop_stock_attach_position)
+  if(NOT coop_stock_attach_position EQUAL -1)
+    message(FATAL_ERROR "The co-op tactical Screen must attach with stock's item cursor, not '${coop_stock_attach_forbidden}'")
+  endif()
+endforeach()
+
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the
 # client's view was behind (NotBaselineReady); any other refusal stands.

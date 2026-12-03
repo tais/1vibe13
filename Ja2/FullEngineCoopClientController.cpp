@@ -1520,6 +1520,12 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::attachInventor
 		return false;
 	};
 	if (!ordinary(sourceSlot) || !ordinary(targetSlot)) return {};
+	// A held object fitted onto another leaves the cursor (stock's item cursor).
+	if (sourceSlot == inventorySourceSlot_)
+	{
+		inventorySourceSlot_ = 0xffff;
+		inventorySourceRevision_ = 0;
+	}
 	return {selectedActor_, CoopSession::AttachItemTacticalIntent{sourceSlot, targetSlot, inventory->inventoryRevision}, true};
 }
 

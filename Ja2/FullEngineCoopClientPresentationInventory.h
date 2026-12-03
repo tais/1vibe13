@@ -203,6 +203,11 @@ MakeFullEngineCoopClientPresentationInventoryNativeServices() noexcept;
 // From the static item table: the item stabs or punches (an empty hand, item
 // 0, punches), so the action cursor targets an adjacent hostile.
 bool FullEngineCoopClientHandItemIsMelee(std::uint16_t item) noexcept;
+// Stock's item cursor fits a held item onto the one it is placed on when the
+// item data allows it (an attachment onto a gun, a grenade into a launcher;
+// 11.13). A public preflight from item numbers only: the authority repeats the
+// full native check on the real objects.
+bool FullEngineCoopClientItemFitsOnto(std::uint16_t held, std::uint16_t target) noexcept;
 // What stock's action cursor does with a hand item (UI Cursors.cpp): 1 fires a
 // gun, 2 stabs or punches, 3 throws or launches at a tile (grenades, thrown
 // items, throwing knives, launchers), 4 treats a merc (medical kits), 0 nothing.

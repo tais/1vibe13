@@ -1590,6 +1590,27 @@ void TestHeldItemIsGivenByAClickOnAnNpc()
 	CHECK(controller.selectInventorySource(view,5) && controller.giveHeldItem(view, npc), "the hand item is given too");
 }
 
+// 11.13: stock's item cursor fits a held item onto the item it is placed on.
+// The attach names the held pocket and the clicked one and empties the cursor;
+// fitting a source that is not held leaves the held object alone.
+void TestHeldItemFittedOntoAnotherLeavesTheCursor()
+{
+	InventoryFixture fixture; auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	CHECK(controller.openInventory(view) && controller.selectInventorySource(view,14), "a pocket item is held");
+	CHECK(!controller.attachInventoryItem(view,14,15) && !controller.attachInventoryItem(view,14,14) &&
+		!controller.attachInventoryItem(view,14,20) && controller.inventorySourceSlot() == 14,
+		"a complex target, the item itself or an empty pocket is refused and the object stays held");
+	const auto result = controller.attachInventoryItem(view,14,5);
+	const auto* attach = std::get_if<CoopSession::AttachItemTacticalIntent>(&result.payload);
+	CHECK(result && result.actor == (TacticalEntityId{1,1}) && attach && attach->sourceSlot == 14 &&
+		attach->targetSlot == 5 && attach->expectedInventoryRevision == fixture.first.inventoryRevision &&
+		controller.inventorySourceSlot() == 65535 && controller.inventoryOpen(),
+		"the click fits exactly the held pocket onto the clicked item and empties the cursor");
+	CHECK(controller.selectInventorySource(view,14) && controller.attachInventoryItem(view,0,5) &&
+		controller.inventorySourceSlot() == 14, "fitting another pocket's item leaves the held one alone");
+}
+
 // The held object is checked when it is dropped, not armed earlier: a stale
 // private token, view or readiness refuses; where the merc stands, faces or
 // how he is posed does not matter (stock drops at his feet whatever he does).
@@ -2292,6 +2313,7 @@ int main()
 	TestInventoryDropIsStocksItemCursorClick();
 	TestInventoryDropRefusesStaleContextOnly();
 	TestHeldItemIsGivenByAClickOnAnNpc();
+	TestHeldItemFittedOntoAnotherLeavesTheCursor();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();
 	TestInventoryContextChangesRevokeRetainedChoices();

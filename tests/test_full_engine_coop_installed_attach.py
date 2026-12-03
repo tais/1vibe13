@@ -16,6 +16,41 @@ class AttachProbeTests(unittest.TestCase):
     def test_the_hand_is_the_native_hand_slot_not_the_helmet(self):
         self.assertEqual(attach.HAND, 5)
 
+    def test_select_merc_tabs_until_the_seeded_merc_is_selected(self):
+        ring = [(0, 1), (1, 1), (2, 1)]
+        probe = FakeProbe(ring)
+        ui = attach.select_merc(probe, None, (2, 1), len(ring), 1.0)
+        self.assertEqual(tuple(ui["actor"]), (2, 1))
+        self.assertEqual(probe.sent.count("SELECT_NEXT_INPUT"), 2)
+        probe = FakeProbe(ring, start=2)
+        attach.select_merc(probe, None, (2, 1), len(ring), 1.0)
+        self.assertNotIn("SELECT_NEXT_INPUT", probe.sent)
+
+    def test_select_merc_fails_when_tab_does_nothing_or_never_reaches_the_merc(self):
+        with self.assertRaises(attach.SmokeFailure):
+            attach.select_merc(FakeProbe([(0, 1), (1, 1)], tab_works=False), None, (1, 1), 2, 0.3)
+        probe = FakeProbe([(0, 1), (1, 1)])
+        with self.assertRaises(attach.SmokeFailure):
+            attach.select_merc(probe, None, (9, 1), 2, 1.0)
+        self.assertEqual(probe.sent.count("SELECT_NEXT_INPUT"), 3)
+
+
+class FakeProbe:
+    """INVENTORY_UI reports the selected merc; SELECT_NEXT_INPUT is stock's Tab."""
+    def __init__(self, ring, start=0, tab_works=True):
+        self.ring, self.index, self.tab_works, self.sent = ring, start, tab_works, []
+
+    def send(self, verb, *arguments):
+        self.sent.append(verb)
+        if verb == "SELECT_NEXT_INPUT" and self.tab_works:
+            self.index = (self.index + 1) % len(self.ring)
+        return len(self.sent)
+
+    def receive(self, request, kind, deadline, guard):
+        if self.sent[request - 1] == "INVENTORY_UI":
+            return {"kind": "inventory_ui", "ready": True, "actor": list(self.ring[self.index])}
+        return {"kind": "select_next_input", "queued": True}
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5878,3 +5878,40 @@ panel instead of sending K.
 
 Negative control (the click on the NPC ignored): the dialogue probe fails at
 the letter with "the command neither completed nor was refused".
+
+## Phase 11.13: stock's item cursor fits an attachment (client)
+
+- With an item on stock's cursor, a click on an item it fits onto attaches it
+  (`HandleItemPointerClick` over an inventory slot: `ValidAttachment` /
+  `ValidLaunchable`, then the stock attach). A scope or silencer goes onto a
+  gun, a grenade into a launcher.
+- The client fitted the selected item onto the hand item with its own A key.
+  Now a click on any pocket whose item the held one fits onto sends the
+  existing attach intent for exactly those two pockets, and the held item
+  leaves the cursor. The fit is a public preflight from item numbers only
+  (`FullEngineCoopClientItemFitsOnto`, the native attachment and launcher
+  tables); the authority repeats the full native check on the real objects.
+  A click on a pocket the item doesn't fit onto still places or swaps it.
+  A is gone.
+- Unlike stock: no attach onto an item lying on the ground or in another
+  merc's inventory, and a failed attach shows no stock message yet (the
+  receipt reason only).
+
+Tests: the controller test (the attach names the held pocket and the clicked
+one and empties the cursor; a complex target, the item itself or an empty
+pocket is refused with the item still held; fitting a pocket that is not held
+leaves the held item alone), the panel's instructions and ratchet rules (the
+Screen fits through the native tables; no A key).
+
+Installed evidence (`full_engine_coop_installed_attach.py`): the owner's
+Screen selects the seeded merc with Tab, opens the inventory with `` ` ``,
+holds the attachment with a click on its pocket and clicks the gun in the
+hand with it (the driver's new `ATTACH_INPUT` clicks the rendered hand slot
+only when the native tables say the held item fits). The attach receipt is
+Applied, the server's gun carries the attachment, and the owner's view shows
+the pocket empty.
+
+Negative control (the fit check off, so the click on the gun is an ordinary
+place/swap): the attach probe fails with "the attach was not applied"; the
+same click became a swap of the gun into the attachment's small pocket, which
+the authority rejects (status 2, reason 12).

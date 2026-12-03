@@ -2810,6 +2810,54 @@ void ReplyGiveInput(std::uint64_t request, const std::array<std::uint64_t, 4>& v
 	FlushReply();
 }
 
+// ATTACH_INPUT actor-slot incarnation source target inventory-revision:
+// stock's item cursor (11.13). With the source held, one click on the
+// rendered target pocket whose item the held one fits onto (item data only);
+// the shipping Screen turns that click into the attach.
+void ReplyAttachInput(std::uint64_t request, const std::array<std::uint64_t, 5>& values, unsigned& inputs) noexcept
+{
+	InventoryUiObservation observation;
+	const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
+	const auto source = static_cast<std::uint16_t>(values[2]);
+	const auto target = static_cast<std::uint16_t>(values[3]);
+	FullEngineCoopClientPresentationInventoryModel model;
+	FullEngineCoopClientPresentationInventoryLayout layout;
+	if (inputs >= MaximumInventoryUiInputs || GetCurrentScreen() != GAME_SCREEN || !ObserveInventoryUi(observation) ||
+		observation.actor != actor || !observation.controls.open || !observation.controls.actionsEnabled ||
+		source == target || observation.controls.selectedSourceSlot != source ||
+		observation.owner->inventoryRevision != values[4] ||
+		observation.presentation.outstandingCommandId != 0 || GetInputQueueStatistics().queued != 0 ||
+		!BuildFullEngineCoopClientPresentationInventoryModel(*observation.presentation.snapshot, *observation.owner,
+			observation.controls, model) ||
+		INTERFACE_WIDTH < 0 || INTERFACE_WIDTH > UINT16_MAX ||
+		!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
+			static_cast<std::uint16_t>(INTERFACE_WIDTH), model.newInventory, layout) ||
+		source >= model.slotCount || target >= model.slotCount || !layout.slots[target].valid() ||
+		!FullEngineCoopClientItemFitsOnto(model.slots[source].item, model.slots[target].item))
+	{
+		ReplyError(request, "attach input requires the held source and a rendered item it fits onto; no retry");
+		return;
+	}
+	const auto& rect = layout.slots[target];
+	const auto x = (rect.left + rect.right) / 2, y = (rect.top + rect.bottom) / 2;
+	FullEngineCoopClientPresentationInventoryClick hit;
+	if (!ResolveFullEngineCoopClientPresentationInventoryClick(x, y, hit) || !hit.consumed || hit.slot != target)
+	{
+		ReplyError(request, "native inventory hit resolver did not return the exact target slot");
+		return;
+	}
+	++inputs;
+	gusMouseXPos = static_cast<INT16>(x);
+	gusMouseYPos = static_cast<INT16>(y);
+	std::uint64_t accepted = 0;
+	const bool queued = QueueInventoryUiPair(true, (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x), accepted);
+	std::printf("%s{\"request\":%llu,\"kind\":\"attach_input\",\"queued\":%s,\"source\":%u,\"target\":%u,"
+		"\"held_item\":%u,\"target_item\":%u,\"at\":[%d,%d]}",
+		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false", unsigned(source),
+		unsigned(target), unsigned(model.slots[source].item), unsigned(model.slots[target].item), int(x), int(y));
+	FlushReply();
+}
+
 void ReplyRosterCapture(std::uint64_t request, const std::array<std::uint64_t, 6>& values,
 	bool priorCapture, bool& captured) noexcept
 {
@@ -3074,36 +3122,6 @@ private:
 			else ReplyReturnMapInput(request, values, campaignUiInputs_);
 			return;
 		}
-		if (operation == "ATTACH")
-		{
-			std::uint64_t values[4]{};
-			bool valid = true;
-			for (auto& value : values)
-			{
-				std::string_view token;
-				valid = valid && cursor.next(token) && ParseInteger(token, value);
-			}
-			FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
-			FullEngineCoopClientPresentationView presentation;
-			if (!valid || !cursor.exhausted() || values[0] >= UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX ||
-				values[2] >= 256 || values[3] >= 256 || !runtime.presentationView(presentation))
-			{ ReplyError(request, "ATTACH needs slot/incarnation/source/target of a visible owned merc"); return; }
-			FullEngineCoopClientControllerView view = ControllerView(presentation);
-			controller_.synchronize(view);
-			const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
-			const auto intent = controller_.selectActor(view, actor)
-				? controller_.attachInventoryItem(view, static_cast<std::uint16_t>(values[2]), static_cast<std::uint16_t>(values[3]))
-				: FullEngineCoopClientIntentRequest{};
-			std::uint64_t command = 0;
-			const bool submitted = intent && runtime.sendIntent(intent.actor, intent.payload) ==
-				CoopSession::FullEngineCoopClientResult::Success;
-			FullEngineCoopClientPresentationView refreshed;
-			if (submitted && runtime.presentationView(refreshed)) command = refreshed.outstandingCommandId;
-			std::printf("%s{\"request\":%llu,\"kind\":\"attach\",\"submitted\":%s,\"command\":%llu}", ReplyPrefix,
-				static_cast<unsigned long long>(request), submitted ? "true" : "false", static_cast<unsigned long long>(command));
-			FlushReply();
-			return;
-		}
 		if (operation == "FIRE_TILE")
 		{
 			std::uint64_t values[4]{};
@@ -3339,6 +3357,20 @@ private:
 				values[2] > UINT16_MAX || values[3] == 0)
 				ReplyError(request, "GIVE_INPUT needs actor slot, incarnation, source slot and inventory revision");
 			else ReplyGiveInput(request, values, inventoryUiInputs_);
+			return;
+		}
+		if (operation == "ATTACH_INPUT")
+		{
+			std::array<std::uint64_t, 5> values{}; bool parsed = true;
+			for (auto& value : values)
+			{
+				std::string_view token;
+				if (!cursor.next(token) || !ParseInteger(token, value)) { parsed = false; break; }
+			}
+			if (!parsed || !cursor.exhausted() || values[0] > UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX ||
+				values[2] > UINT16_MAX || values[3] > UINT16_MAX || values[4] == 0)
+				ReplyError(request, "ATTACH_INPUT needs actor slot, incarnation, source, target and inventory revision");
+			else ReplyAttachInput(request, values, inventoryUiInputs_);
 			return;
 		}
 		if (operation == "CONVERSATION_INPUT")

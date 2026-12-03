@@ -3,11 +3,13 @@
 
 Two clients win the starter battle (seeded) and A9 stays loaded for peaceful
 play. The test host puts a gun from the game data in a merc's hand and an
-attachment that gun accepts in a pocket. The owner fits it (the controller's
-attach, A in the Screen's inventory); the server runs the stock attach. The
-receipt is Applied, the gun carries the attachment on the server, and the
-owner's private view shows the pocket empty. Seeded fixture; controller
-input, not physical OS input or painted pixels.
+attachment that gun accepts in a pocket. The owner fits it with stock's item
+cursor (11.13): ` opens the inventory, a click on the pocket holds the
+attachment and a click on the gun in the hand fits it, all as queued Screen
+input. The server runs the stock attach. The receipt is Applied, the gun
+carries the attachment on the server, and the owner's private view shows the
+pocket empty. Seeded fixture; queued Screen input, not physical OS input or
+painted pixels.
 """
 import argparse
 import json
@@ -21,6 +23,7 @@ from full_engine_coop_installed_complex_items import inventory_of
 from full_engine_coop_installed_door_actions import owner_of
 from full_engine_coop_installed_exit_grid import seed_victory
 from full_engine_coop_installed_movement import _Probe, _states
+from full_engine_coop_installed_npc_dialogue import inventory_ui, wait_inventory_ui
 from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
@@ -52,6 +55,24 @@ def parse_seed(text):
         return None
     slot, inc, gun, attachment, pocket = (int(value) for value in match.groups())
     return {"actor": (slot, inc), "gun": gun, "attachment": attachment, "pocket": pocket}
+
+
+def select_merc(probe, guard, identity, assigned, timeout):
+    """Tab (stock's next merc) until the owner's Screen selects the merc."""
+    for _ in range(assigned + 1):
+        ui = inventory_ui(probe, guard, timeout)
+        if ui["ready"] and tuple(ui["actor"]) == tuple(identity):
+            return ui
+        reply = probe.receive(probe.send("SELECT_NEXT_INPUT"), ("select_next_input", "error"),
+                              time.monotonic() + timeout, guard)
+        if not reply.get("queued"):
+            raise SmokeFailure(f"Tab was not queued: {reply}")
+        deadline = time.monotonic() + timeout
+        while tuple(inventory_ui(probe, guard, timeout)["actor"]) == tuple(ui["actor"]):
+            if time.monotonic() > deadline:
+                raise SmokeFailure("Tab did not select another merc")
+            time.sleep(0.2)
+    raise SmokeFailure(f"Tab never selected the seeded merc {identity}")
 
 
 def slot_item(inventory, slot):
@@ -113,15 +134,31 @@ def main(argv=None):
         else:
             seen = {slot: slot_item(inventory, slot) for slot in (HAND, seed["pocket"])} if inventory else None
             raise SmokeFailure(f"the owner never saw the seeded gun and attachment: {seen}")
-        reply = probes[owner].receive(probes[owner].send("ATTACH", *identity, seed["pocket"], HAND),
-                                      ("attach", "error"), deadline, guard)
+        # Stock's item cursor (11.13): select the merc, open the inventory with
+        # `, hold the attachment and click the gun with it.
+        probe = probes[owner]
+        select_merc(probe, guard, identity, len(states[owner]["assigned"]), timeout)
+        closed = wait_inventory_ui(probe, guard, lambda ui: not ui["open"] and ui["outstanding"] == 0 and
+                                   tuple(ui["actor"]) == tuple(identity), timeout, "the merc's closed inventory")
+        revision = closed["inventory_revision"]
+        previous = (closed.get("receipt") or {}).get("command", 0)
+        for action, slot, predicate, what in (
+                (1, 0xFFFF, lambda ui: ui["open"], "the open inventory"),
+                (2, seed["pocket"], lambda ui: ui["open"] and ui["source"] == seed["pocket"], "the attachment held")):
+            reply = probe.receive(probe.send("INVENTORY_INPUT", action, *identity, slot, revision),
+                                  ("inventory_input", "error"), deadline, guard)
+            if not reply.get("queued"):
+                raise SmokeFailure(f"inventory input {action} was not queued: {reply}")
+            wait_inventory_ui(probe, guard, predicate, timeout, what)
+        reply = probe.receive(probe.send("ATTACH_INPUT", *identity, seed["pocket"], HAND, revision),
+                              ("attach_input", "error"), deadline, guard)
         evidence["reply"] = reply
-        if reply.get("kind") != "attach" or not reply.get("submitted"):
-            raise SmokeFailure(f"the controller did not submit the attach: {reply}")
+        if reply.get("kind") != "attach_input" or not reply.get("queued"):
+            raise SmokeFailure(f"the click on the gun was not queued: {reply}")
         receipt = None
         while time.monotonic() < deadline:
             current = _states(probes, deadline, guard)[owner].get("receipt") or {}
-            if current.get("command") == reply["command"] and current.get("status") in (2, 3, 4, 5):
+            if current.get("command", 0) > previous and current.get("status") in (2, 3, 4, 5):
                 receipt = current
                 break
             time.sleep(0.1)
@@ -139,8 +176,9 @@ def main(argv=None):
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
-        print(f"PASS: the owner fitted attachment {seed['attachment']} onto gun {seed['gun']} through the controller; "
-              "the server's gun carries it and the pocket is empty in the owner's view.", flush=True)
+        print(f"PASS: the owner held attachment {seed['attachment']} and clicked gun {seed['gun']} with it "
+              "(stock's item cursor); the server's gun carries it and the pocket is empty in the owner's view.",
+              flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

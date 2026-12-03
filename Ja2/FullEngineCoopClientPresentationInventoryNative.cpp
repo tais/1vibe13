@@ -193,6 +193,16 @@ MakeFullEngineCoopClientPresentationInventoryNativeServices() noexcept
 		ItemGraphic, ItemName, nullptr};
 }
 
+bool FullEngineCoopClientItemFitsOnto(std::uint16_t held, std::uint16_t target) noexcept
+{
+	try
+	{
+		return held != 0 && target != 0 && held < MAXITEMS && target < MAXITEMS && held != target &&
+			(ValidAttachment(held, target) || ValidLaunchable(held, target));
+	}
+	catch (...) { return false; }
+}
+
 bool FullEngineCoopClientHandItemIsMelee(std::uint16_t item) noexcept
 {
 	return item < MAXITEMS && (Item[item].usItemClass == IC_BLADE || Item[item].usItemClass == IC_PUNCH);

@@ -696,6 +696,28 @@ TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& 
 	return merc != nullptr && npc != nullptr && Talkable(*view.snapshot, *merc, *npc) ? hovered : TacticalEntityId{};
 }
 
+// A click on a pocket with an item held (stock's item cursor, 11.13): an item
+// the held one fits onto (an attachment onto a gun, a grenade into a launcher)
+// takes it as an attachment; otherwise the click places, swaps or inspects.
+FullEngineCoopClientIntentRequest InventorySlotClick(FullEngineCoopClientControllerView& view, std::uint16_t slot) noexcept
+{
+	const std::uint16_t held = Controller.inventorySourceSlot();
+	const auto* owner = view.inventoryFor(Controller.selectedActor());
+	if (held != FullEngineCoopClientInventoryNoSlot && held != slot && owner != nullptr &&
+		!Controller.transferringInventory() && !Controller.pickingUpInventory())
+	{
+		std::uint16_t heldItem = 0, targetItem = 0;
+		for (const auto& summary : owner->slots)
+		{
+			if (summary.slot == held) heldItem = summary.item;
+			if (summary.slot == slot) targetItem = summary.item;
+		}
+		if (FullEngineCoopClientItemFitsOnto(heldItem, targetItem))
+			return Controller.attachInventoryItem(view, held, slot);
+	}
+	return Controller.clickInventorySlot(view, slot);
+}
+
 // The selected merc's own tile or one of the eight around it (stock's item
 // cursor drops there: PythSpacesAway <= 1).
 bool TileBesideSelected(const FullEngineCoopClientPresentationView& presentation, std::int32_t grid) noexcept
@@ -1241,7 +1263,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					inventoryClick.consumed;
 				if (onPanel && inventoryClick.slot != FullEngineCoopClientInventoryNoSlot)
 				{
-					(void)Submit(Controller.clickInventorySlot(view, inventoryClick.slot), view);
+					(void)Submit(InventorySlotClick(view, inventoryClick.slot), view);
 				}
 				// Stock's item cursor (Interface Items.cpp, HandleItemPointerClick):
 				// with an object held, a click on an NPC gives it to him (11.12) and
@@ -1426,10 +1448,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				continue;
 			}
 			if (key == 'g' || key == 'G') (void)Controller.beginInventoryTransfer(view);
-			else if (key == 'a' || key == 'A')
-				// Fit the selected item onto the hand item (a scope or a silencer onto
-				// the gun, a grenade into a launcher), as the stock item box does.
-				(void)Submit(Controller.attachInventoryItem(view, Controller.inventorySourceSlot(), 5 /* native HANDPOS */), view);
 			else if (key == 'e' || key == 'E')
 				// Eject the magazine of the selected gun, as the stock item box's
 				// ammo button does; it goes into the pockets, or to the merc's feet.
