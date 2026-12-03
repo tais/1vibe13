@@ -6882,6 +6882,18 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (FullEngineCoopClientItemCursorGraphic(input.heldItem, picture, frame) &&"
   "SetPresentationItemCursor(picture, frame))")
 
+# 11.17 follow-up: the loot marker at the merc's own feet is stock's hand too
+# (the top item with stock's auto placement), never the old ground list.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInteraction.cpp" coop_loot_marker_source)
+require_ordered_fragments(coop_loot_marker_source
+  "The loot marker at the merc's feet must pick up with stock's hand"
+  "if (grid == click.loot.context.originGrid)"
+  "controller.pickUpAtFeet(view, grid);")
+string(FIND "${coop_loot_marker_source}" "beginInventoryPickup(" coop_loot_marker_list_position)
+if(NOT coop_loot_marker_list_position EQUAL -1)
+  message(FATAL_ERROR "The loot marker must not open the old ground list")
+endif()
+
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the
 # client's view was behind (NotBaselineReady); any other refusal stands.
@@ -10252,8 +10264,8 @@ require_ordered_fragments(dedicated_live_client_presentation_interaction_dispatc
   "controller.selectDoor(view, click.grid)"
   "click.hasLoot && !controller.nearbyLootHitCurrent(view, click.loot)"
   "const auto grid = click.hasLoot ? click.loot.grid : click.grid"
-  "controller.openInventory(view) && controller.beginInventoryPickup(view)"
-  "ResultKind::InventoryOpened"
+  "controller.pickUpAtFeet(view, grid)"
+  "picked.kind = ResultKind::IntentReady"
   "ResolveFullEngineCoopClientAssignedActorAtGrid("
   "controller.selectActor(view, actor)"
   "FullEngineCoopClientMovementModeFor(*selected, controller.running(), movementMode)"

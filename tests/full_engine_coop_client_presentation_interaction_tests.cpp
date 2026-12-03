@@ -652,16 +652,20 @@ void TestLootClicksMoveOrOpenPickupWithoutChangingPriority()
 	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(43));
 	CHECK(result.kind == InteractionKind::Ignored && !result.intent,"queued marker click cannot bypass outstanding lock");
 	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(21));
-	CHECK(result.kind == InteractionKind::InventoryOpened && !result.intent && controller.pickingUpInventory() &&
-		controller.inventoryGroundItem() == (TacticalWorldItemId{70000,8}),
-		"current selected tile opens read-only I/P even while busy, without issuing any command");
+	CHECK(result.kind == InteractionKind::Ignored && !result.intent && !controller.inventoryOpen(),
+		"the marker at the merc's own feet picks nothing up and opens nothing while a command is outstanding");
+	view.outstandingCommandId = 0;
+	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(21));
+	const auto* pickup = std::get_if<CoopSession::PickupWorldItemTacticalIntent>(&result.intent.payload);
+	CHECK(result.kind == InteractionKind::IntentReady && pickup && pickup->item == (TacticalWorldItemId{70000,8}) &&
+		pickup->destinationSlot == CoopSession::PickupWorldItemAutoPlaceSlot && !controller.inventoryOpen() &&
+		!controller.pickingUpInventory() && owner.groundItems.size() == 1,
+		"the marker at the merc's own feet is stock's hand: the top item with stock's auto placement, no list");
+	CHECK(controller.openInventory(view), "the panel opens over the loot fixture");
 	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(43));
-	CHECK(result.kind == InteractionKind::Ignored && !result.intent && controller.pickingUpInventory(),
-		"inventory modal consumes marker clicks without moving or auto-picking up");
-	controller.cancelInventoryPickup();
-	CHECK(controller.inventoryOpen() && !controller.pickingUpInventory() && owner.groundItems.size() == 1,
-		"pickup cancellation does not remove ground items");
-	controller.closeInventory(); view.outstandingCommandId = 0;
+	CHECK(result.kind == InteractionKind::Ignored && !result.intent,
+		"the open panel consumes marker clicks without moving or picking up");
+	controller.closeInventory();
 	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(22));
 	CHECK(result.kind == InteractionKind::ActorSelected && !result.intent && controller.selectedActor() == assigned[1],
 		"other owned actor keeps priority over a loot marker on its tile");

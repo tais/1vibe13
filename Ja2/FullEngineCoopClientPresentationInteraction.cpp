@@ -79,9 +79,17 @@ DispatchFullEngineCoopClientPresentationClick(
 				other->grid == grid && other->level == click.loot.level)
 				return Result(controller.selectActor(view, id) ? ResultKind::ActorSelected : ResultKind::Ignored);
 		}
+		// The marker at the merc's own feet is stock's hand there (11.16): the
+		// top item, placed by the authority as stock's AutoPlaceObject does.
 		if (grid == click.loot.context.originGrid)
-			return Result(controller.openInventory(view) && controller.beginInventoryPickup(view)
-				? ResultKind::InventoryOpened : ResultKind::Ignored);
+		{
+			const FullEngineCoopClientIntentRequest pickup = controller.pickUpAtFeet(view, grid);
+			if (!pickup) return Result(ResultKind::Ignored);
+			FullEngineCoopClientPresentationInteractionResult picked;
+			picked.kind = ResultKind::IntentReady;
+			picked.intent = pickup;
+			return picked;
+		}
 	}
 	if (!click.hasLoot && ResolveFullEngineCoopClientAssignedActorAtGrid(
 			*view.snapshot, view.assignedActors, view.assignedActorCount,

@@ -6148,3 +6148,18 @@ Run: the held attachment (item 207) drew its picture (video object 8, frame
 52) as the cursor. Negative control (the item cursor not drawn): the attach
 probe fails with "the cursor never showed the held item's picture" (the
 choice was the held item, but the drawn picture stayed 0, 0).
+
+## Phase 11.17 follow-up: the loot marker at the merc's feet picks up too
+
+- 11.17 said the old ground list was unreachable from the Screen, but the
+  click dispatcher still opened it when a click hit the loot marker drawn at
+  the merc's own feet (the marker may lie over a neighbouring tile's screen
+  area, so the Screen's feet click of 11.16 does not always see it). That
+  click is now stock's hand as well: the top item with stock's auto
+  placement (`pickUpAtFeet`), ignored while a command is outstanding; the
+  open panel still swallows marker clicks. A ratchet rule keeps the marker
+  away from the ground list.
+- Evidence: the click-dispatch unit test (busy: nothing; idle: the top item
+  with pocket 255 and no list; the panel up: no move and no pickup). No
+  installed probe clicks a loot marker; the feet click it mirrors is the
+  11.16/11.17 installed evidence.
