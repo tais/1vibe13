@@ -79,6 +79,29 @@ def talk_tiles(state, merc, npc):
     return sorted(tiles, key=lambda grid: (squared(grid, npc["grid"]), squared(grid, merc["grid"]), grid))
 
 
+def ring_tiles(state, merc, npc, near=5, far=7, toward=None):
+    """Free same-level tiles `near`..`far` tiles (stock PythSpacesAway) from
+    `npc`, nearest to the NPC first, then nearest to `toward` (default the
+    merc): beyond the talk radius, so a talk click from there has the
+    authority walk the merc up first (stock, 11.8)."""
+    columns, rows = state["columns"], state["rows"]
+    occupied = {actor["grid"] for actor in state["actors"] if actor["level"] == npc["level"] and actor["life"] > 0}
+    row, column = divmod(npc["grid"], columns)
+    tiles = []
+    for dr in range(-far, far + 1):
+        for dc in range(-far, far + 1):
+            r, c = row + dr, column + dc
+            grid = r * columns + c
+            if 0 <= r < rows and 0 <= c < columns and grid not in occupied and \
+                    near <= pyth_spaces(grid, npc["grid"], columns) <= far:
+                tiles.append(grid)
+
+    def squared(a, b):
+        return (a // columns - b // columns) ** 2 + (a % columns - b % columns) ** 2
+    toward = merc["grid"] if toward is None else toward
+    return sorted(tiles, key=lambda grid: (pyth_spaces(grid, npc["grid"], columns), squared(grid, toward), grid))
+
+
 def find_actor(state, predicate):
     matches = [actor for actor in state["actors"] if predicate(actor)]
     return matches[0] if len(matches) == 1 else None
@@ -111,10 +134,17 @@ def wait_conversations(probes, guard, predicate, timeout, what):
 
 def walk_into_talk_range(probes, guard, sender, merc, npc, timeout, skip=()):
     """MOVE the merc onto a free tile within the talk radius; returns the tile."""
+    state = _states(probes, time.monotonic() + timeout, guard)[sender]
+    return walk_onto(probes, guard, sender, merc, [tile for tile in talk_tiles(state, merc, npc) if tile not in skip],
+                     timeout, "no talk-range tile next to the NPC accepted the merc")
+
+
+def walk_onto(probes, guard, sender, merc, tiles, timeout, failure="no tile accepted the merc"):
+    """MOVE the merc onto the first of `tiles` (at most eight tried) that the
+    authority accepts and both clients show him on; returns the tile."""
     deadline = time.monotonic() + timeout
     identity = (merc["slot"], merc["inc"])
-    state = _states(probes, deadline, guard)[sender]
-    for target in [tile for tile in talk_tiles(state, merc, npc) if tile not in skip][:8]:
+    for target in tiles[:8]:
         request = probes[sender].send("MOVE", *identity, target)
         reply = probes[sender].receive(request, "move", deadline, guard)
         if not reply.get("submitted") or not reply.get("command"):
@@ -129,7 +159,7 @@ def walk_into_talk_range(probes, guard, sender, merc, npc, timeout, skip=()):
             if all(a and a["grid"] == target for a in actors) and states[sender]["outstanding"] == 0:
                 return target
             time.sleep(0.1)
-    raise SmokeFailure("no talk-range tile next to the NPC accepted the merc")
+    raise SmokeFailure(failure)
 
 
 # RevisionMismatch / NotBaselineReady: explicit refusals before execution
@@ -218,10 +248,65 @@ def fixture_npc_position(server, npc_profile):
     return {"grid": int(fields["grid"]), "level": int(fields["level"])}
 
 
-def talk_to_npc(probes, guard, server, npc_profile, timeout, evidence=None):
+def talk_from_afar(probes, guard, npc, timeout, evidence):
+    """Stock's talk walk-up (11.8), by client B: client A's merc stands next
+    to the NPC, so the team sees him; B's selected merc, beyond the talk
+    radius (stepping out first if he stands inside it), clicks him with the
+    talk cursor. The authority walks B's merc up and the panel opens for that
+    pair with B as its initiator, on both clients; B then leaves it (Esc)."""
+    identity = (npc["slot"], npc["inc"])
+    record = conversations(probes[1:], guard, time.monotonic() + timeout)[0]
+    selected = tuple(record["selected"])
+    states = _states(probes, time.monotonic() + timeout, guard)
+    columns = states[1]["columns"]
+    merc = find_actor(states[1], lambda a: (a["slot"], a["inc"]) == selected)
+    seen = find_actor(states[1], lambda a: (a["slot"], a["inc"]) == identity)
+    if not merc or not seen:
+        raise SmokeFailure(f"client B does not show its merc {selected} and the NPC {identity}")
+    if pyth_spaces(merc["grid"], seen["grid"], columns) <= TALK_RADIUS:
+        evidence["afar_step_out"] = walk_onto(probes, guard, 1, merc, ring_tiles(states[1], merc, seen), timeout,
+                                              "no tile beyond the talk radius accepted client B's merc")
+        states = _states(probes, time.monotonic() + timeout, guard)
+        merc = find_actor(states[1], lambda a: (a["slot"], a["inc"]) == selected)
+        seen = find_actor(states[1], lambda a: (a["slot"], a["inc"]) == identity) or seen
+    afar = {"merc": list(selected), "from": merc["grid"], "npc": seen["grid"],
+            "distance": pyth_spaces(merc["grid"], seen["grid"], columns)}
+    evidence["talk_from_afar"] = afar
+    if afar["distance"] <= TALK_RADIUS:
+        raise SmokeFailure(f"client B's merc is not beyond the talk radius: {afar}")
+    for _ in range(MAXIMUM_STALE_RETRIES):
+        previous = last_command(conversations([probes[1]], guard, time.monotonic() + timeout)[0])
+        talk_click(probes[1], guard, seen, timeout)
+        if command_outcome(probes[1], guard, previous, lambda r: r["conversation"] != 0, timeout) == "done":
+            break
+        time.sleep(0.5)
+    else:
+        raise SmokeFailure("client B's talk from afar stayed stale")
+    opened = wait_conversations(
+        probes, guard, lambda r: r[0]["conversation"] != 0 and not r[0]["speaking"], timeout, "the walked-up panel")
+    if (tuple(opened[0]["merc"]), tuple(opened[0]["npc"])) != (selected, identity) or \
+            not opened[1]["answerable"] or opened[0]["answerable"]:
+        raise SmokeFailure(f"the walked-up panel is not B's merc with the NPC, answered by B: {opened}")
+    here = _states(probes, time.monotonic() + timeout, guard)
+    walked = [find_actor(s, lambda a: (a["slot"], a["inc"]) == selected) for s in here]
+    npc_now = find_actor(here[1], lambda a: (a["slot"], a["inc"]) == identity) or seen
+    if not all(walked) or len({a["grid"] for a in walked}) != 1 or walked[0]["grid"] == afar["from"] or \
+            pyth_spaces(walked[0]["grid"], npc_now["grid"], columns) > TALK_RADIUS:
+        raise SmokeFailure(f"the talk did not walk client B's merc up: {afar} -> {[a and a['grid'] for a in walked]}")
+    afar["walked_to"] = walked[0]["grid"]
+    afar["greeting"] = quote_text(opened[0])
+    answer(probes[1], guard, opened[1]["conversation"], 0, timeout)
+    wait_conversations(probes, guard, lambda r: r[0]["conversation"] == 0 and r[0]["revision"] > opened[0]["revision"],
+                       timeout, "the walked-up panel closed")
+    return evidence
+
+
+def talk_to_npc(probes, guard, server, npc_profile, timeout, evidence=None, from_afar=False):
     """Walk A's selected merc to the NPC, open, answer friendly and leave.
 
-    Records progress into `evidence` as it goes, so a failure keeps its stage."""
+    With `from_afar`, client B first talks to the NPC from beyond the talk
+    radius while A's merc stands by (stock's walk-up, 11.8). Records progress
+    into `evidence` as it goes, so a failure keeps its stage."""
     evidence = {} if evidence is None else evidence
     evidence["walks"] = []
     idle = wait_conversations(probes, guard, lambda r: r[0]["conversation"] == 0, timeout, "no open conversation")
@@ -252,8 +337,10 @@ def talk_to_npc(probes, guard, server, npc_profile, timeout, evidence=None):
     else:
         raise SmokeFailure(f"profile {npc_profile} never became client A's talk target")
     evidence["npc"] = [npc["slot"], npc["inc"]]
-    ready = wait_conversations(probes, guard, lambda r: tuple(r[0]["talk_target"]) == (npc["slot"], npc["inc"]),
-                               timeout, "the NPC as client A's talk target")
+    wait_conversations(probes, guard, lambda r: tuple(r[0]["talk_target"]) == (npc["slot"], npc["inc"]),
+                       timeout, "the NPC as client A's talk target")
+    if from_afar:
+        talk_from_afar(probes, guard, npc, timeout, evidence)
     # Client B cannot answer a conversation that does not exist; nor talk on
     # A's behalf: a click on the NPC only ever talks with B's own selected merc.
     for attempt in range(MAXIMUM_STALE_RETRIES):
@@ -859,7 +946,7 @@ def main(argv=None):
             evidence["acting_client"] = "client-b"
         else:
             evidence["acting_client"] = "client-a"
-        talk_to_npc(probes, guard, server, FATIMA, timeout, evidence)
+        talk_to_npc(probes, guard, server, FATIMA, timeout, evidence, from_afar=True)
         give_letter(probes, guard, timeout, evidence)
         follow_npc_once(probes, guard, server, FATIMA, timeout, evidence)
         ordered = [probe.managed for probe in probes]

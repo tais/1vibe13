@@ -10,6 +10,7 @@
 #include "Isometric Utils.h"
 #include "Overhead.h"
 #include "NPC.h"
+#include "PATHAI.H"
 
 namespace
 {
@@ -61,7 +62,7 @@ bool CaptureDedicatedCoopConversation(std::uint32_t conversation,
 }
 
 DedicatedCoopTalkCode PrepareDedicatedCoopTalk(TacticalEntityId actor, TacticalEntityId target,
-	StartConversationCommand& output) noexcept
+	SimulationCommand& output) noexcept
 {
 	using Code = DedicatedCoopTalkCode;
 	if (!IsJa2TacticalWorldLoaded()) return Code::WorldUnavailable;
@@ -74,9 +75,20 @@ DedicatedCoopTalkCode PrepareDedicatedCoopTalk(TacticalEntityId actor, TacticalE
 	if (!npc || npc == merc || !npc->roster().active() || !npc->roster().inSector() ||
 		npc->roster().team() == OUR_TEAM || npc->identity().profile() == NO_PROFILE ||
 		npc->vitals().health() < OKLIFE) return Code::TargetUnavailable;
-	if (npc->position().level() != merc->position().level() ||
-		PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) > NPC_TALK_RADIUS) return Code::OutOfRange;
-	output = StartConversationCommand{actor, target, SimulationCommandSource::NetworkPeer};
+	if (npc->position().level() != merc->position().level()) return Code::OutOfRange;
+	if (PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) <= NPC_TALK_RADIUS)
+	{
+		output = StartConversationCommand{actor, target, SimulationCommandSource::NetworkPeer};
+		return Code::Prepared;
+	}
+	// Beyond the radius stock walks up first (HandleTalkInit; real time only,
+	// and talk in combat is refused above): to its talk spot in the merc's
+	// movement mode, with the talk pending (MERC_TALK) until he arrives.
+	const UINT16 mode = merc->movement().mode();
+	const INT32 spot = FindTalkApproachGrid(*merc, npc->position().gridNo(), mode, NPC_TALK_RADIUS - 1);
+	if (TileIsOutOfBounds(spot)) return Code::NoPath;
+	output = ApproachConversationCommand{actor, target, spot, mode, merc->movement().outOfActionPoints() != FALSE,
+		SimulationCommandSource::NetworkPeer};
 	return Code::Prepared;
 }
 

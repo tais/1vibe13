@@ -5679,3 +5679,47 @@ turned toward that tile. The driver's `TACTICAL_KEY` takes L.
 
 Negative control (L ignored): the cursor probe fails with "the tactical view
 showed cursor 1, not 11".
+
+## Phase 11.8: stock's talk walk-up (client and server)
+
+- Stock's talk cursor shows on any NPC the merc can talk to, near or far
+  (`Real Time Input.cpp`, `IsValidTalkableNPC`). A click within the talk
+  radius (four tiles, `NPC_TALK_RADIUS`) talks at once. Beyond it, in real
+  time, the merc walks up first and talks on arrival (`HandleTalkInit`: the
+  sweet spot within three tiles of the NPC, then a pending `MERC_TALK`).
+- The co-op client showed the talk cursor only within four tiles, and the
+  server refused a talk from farther.
+- Now the client shows the talk cursor on a talkable NPC at any distance. K
+  (give to the nearest NPC) keeps the radius and the server's adjacency.
+- The server's talk preflight (`PrepareDedicatedCoopTalk`) either talks now
+  or prepares stock's walk-up (`ApproachConversationCommand`). Its spot comes
+  from `FindTalkApproachGrid` in `Tactical/PATHAI.cpp`, which runs stock's
+  steps: the NPC's adjacent tile must be reachable, then the sweet spot,
+  searched with the circular distance limit. It runs inside the path probe
+  scope from 10.10, so finding the spot draws nothing from the campaign's
+  random stream and leaves no path global changed.
+- On arrival stock's own pending-talk completion opens the panel. The player
+  who clicked is its initiator, as for a talk on the spot.
+- The host accepts only these two commands from a talk preflight.
+- As in stock there is no walk-up in turn-based combat; co-op still refuses
+  talk in combat altogether.
+
+Unit tests: the host test (a far talk enters the inbox as the walk-up with
+the exact pair and the authority's spot; a preflight that yields any other
+command is refused) and the dialogue probe's helper test (`ring_tiles`: free
+tiles just beyond the talk radius, back toward a given tile).
+
+Installed evidence (`full_engine_coop_installed_npc_dialogue.py`): in A9 a
+merc sees Fatima only from close by (from seven tiles five steps north of
+her, none kept her in sight), and stock's talk cursor needs her drawn. So the
+probe uses the shared team view: client A's merc stands next to her, and
+client B's merc, 46 tiles away on grid 4710, clicks her under the talk
+cursor. The server walked B's merc to grid 10809, three tiles from her.
+The panel ("Why are you here?") opened on both clients for B's merc,
+answerable by B only, and B left it. The rest of the run passed unchanged:
+A's talk, the letter, the lead across A9 and A10, Miguel's basement, Miguel
+reading the letter, Ira recruited, and the basement exit.
+
+Negative control (the server refusing talks beyond the radius, as before):
+the probe fails with "the authority rejected the command" (status 2, reason
+12) on client B's far click.

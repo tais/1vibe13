@@ -2,6 +2,7 @@
 #define JA2_DEDICATED_COOP_CONVERSATION_H
 
 #include <Multiplayer/CoopConversation.h>
+#include <Engine/Adapters/JA2/SimulationCommand.h>
 
 // Read-only observation of the native talk panel (gTalkPanel/gfInTalkPanel)
 // on the dedicated authority. Never opens, advances or closes a conversation.
@@ -13,19 +14,19 @@ bool CaptureDedicatedCoopConversation(std::uint32_t conversation,
 // True while the native talk panel is open.
 bool DedicatedCoopTalkPanelOpen() noexcept;
 
-struct StartConversationCommand;
-
 // Preflight for a co-op Talk intent: peaceful realtime (no combat), no open
 // talk panel (merc chatter may play; the stock start queues behind it), an
-// exact controllable merc and an exact
-// non-player NPC on the same level within the stock talk radius. Fills the
-// native StartConversationCommand on success.
+// exact controllable merc and an exact non-player NPC on the same level. Within
+// the stock talk radius it fills the native StartConversationCommand; beyond
+// it stock's walk-up (ApproachConversationCommand to the talk spot).
 enum class DedicatedCoopTalkCode : std::uint8_t
 {
-	Prepared = 1, WorldUnavailable, CombatActive, PanelBusy, ActorUnavailable, TargetUnavailable, OutOfRange
+	Prepared = 1, WorldUnavailable, CombatActive, PanelBusy, ActorUnavailable, TargetUnavailable, OutOfRange, NoPath
 };
+// Stock's talk click (HandleTalkInit): within the talk radius a talk now;
+// beyond it (real time) a walk to stock's talk spot with the talk pending.
 DedicatedCoopTalkCode PrepareDedicatedCoopTalk(TacticalEntityId actor, TacticalEntityId target,
-	StartConversationCommand& output) noexcept;
+	SimulationCommand& output) noexcept;
 
 // The peer whose accepted Talk intent asked for this exact merc/NPC pair. The
 // next panel that opens for exactly that pair takes it as its initiator.

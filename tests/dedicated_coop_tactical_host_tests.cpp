@@ -158,11 +158,16 @@ public:
 		return true;
 	}
 	bool prepareTalk(const CoopSession::PeerIdentity& peer, TacticalEntityId actor,
-		TacticalEntityId target, StartConversationCommand& command) noexcept override
+		TacticalEntityId target, SimulationCommand& command) noexcept override
 	{
 		++talkPreparationCalls; lastTalkPeer = peer;
 		if (!talkPreparationSucceeds) return false;
-		command = StartConversationCommand{actor, target, SimulationCommandSource::NetworkPeer};
+		if (talkPreparationApproaches)
+			command = ApproachConversationCommand{actor, target, 1234, 0, false, SimulationCommandSource::NetworkPeer};
+		else if (talkPreparationOther)
+			command = StopMovementCommand{actor, SimulationCommandSource::NetworkPeer};
+		else
+			command = StartConversationCommand{actor, target, SimulationCommandSource::NetworkPeer};
 		return true;
 	}
 	bool prepareConverse(const CoopSession::PeerIdentity& peer, TacticalEntityId actor,
@@ -461,6 +466,8 @@ public:
 	mutable std::size_t reloadPreparationCalls = 0;
 	bool firstAidPreparationSucceeds = true;
 	bool talkPreparationSucceeds = true;
+	bool talkPreparationApproaches = false;
+	bool talkPreparationOther = false;
 	bool givePreparationSucceeds = true;
 	mutable std::size_t givePreparationCalls = 0;
 	bool doorActionPreparationSucceeds = true;
@@ -1214,6 +1221,26 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	rejects(invalidTalk, Intent(1, TalkTacticalIntent{ActorTwo}),
 		CoopTacticalIntentReceiptReason::GameplayRejected,
 		"combat, a busy panel, a far or non-NPC target cannot open a conversation");
+	// 11.8: a preparation may only yield a talk or stock's walk-up to talk.
+	FakeLiveState strayTalk;
+	strayTalk.talkPreparationOther = true;
+	rejects(strayTalk, Intent(1, TalkTacticalIntent{ActorTwo}),
+		CoopTacticalIntentReceiptReason::GameplayRejected,
+		"a talk preparation that yields any other command never enters the inbox");
+	{
+		FakeLiveState walking;
+		walking.talkPreparationApproaches = true;
+		FakeCommandService commands;
+		RecordingReceiptSink receipts;
+		DedicatedCoopTacticalHost host(walking, commands, receipts, CampaignPackageId, 4);
+		CHECK(host.execute(Intent(1, TalkTacticalIntent{ActorTwo})) == TacticalIntentExecutionDisposition::Retained &&
+			commands.submissionCount == 1, "a far talk enters the inbox as stock's walk-up");
+		const auto* approach = commands.submissionCount == 1
+			? std::get_if<ApproachConversationCommand>(&commands.submissions[0].command) : nullptr;
+		CHECK(approach && approach->soldier == ActorOne && approach->target == ActorTwo &&
+			approach->destinationGrid == 1234 && approach->source == SimulationCommandSource::NetworkPeer &&
+			walking.talkPreparationCalls == 1, "the walk-up keeps the exact pair and the authority's talk spot");
+	}
 	FakeLiveState staleAnswer;
 	rejects(staleAnswer, Intent(1, ConverseTacticalIntent{2, 1}),
 		CoopTacticalIntentReceiptReason::GameplayRejected,

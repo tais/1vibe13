@@ -459,23 +459,32 @@ void HandleHandOverKey(UINT32 key, UINT32 eventKind) noexcept
 	LastSendWorldGeneration = 0;
 }
 
-// The nearest replicated non-hostile NPC within the stock talk radius of the
-// selected merc. A public preflight only; the authority rechecks everything.
-// An NPC the merc can talk to now: a named, friendly, conscious actor of
-// another team on the merc's level within four tiles; the squared distance.
+// An NPC the merc can talk to (stock's IsValidTalkableNPC for the talk
+// cursor): a named, friendly, conscious actor of another team on the merc's
+// level, at any distance. A click beyond the talk radius has the authority
+// walk the merc up first, as stock's does (11.8). A public preflight only; the
+// authority rechecks everything.
+bool Talkable(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,
+	const TacticalActorSnapshot& actor) noexcept
+{
+	return snapshot.dimensions().columns > 0 && actor.id != merc.id && actor.team != merc.team && actor.profile &&
+		!actor.hostileToPlayerTeam && actor.active && actor.inSector && actor.life >= 15 && actor.level == merc.level;
+}
+
+// A talkable NPC within four tiles of the merc (stock's talk radius, where a
+// talk or a give needs no walk); the squared distance.
 bool TalkCandidate(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,
 	const TacticalActorSnapshot& actor, std::int64_t& distance) noexcept
 {
+	if (!Talkable(snapshot, merc, actor)) return false;
 	const std::int64_t columns = snapshot.dimensions().columns;
-	if (columns <= 0 || actor.id == merc.id || actor.team == merc.team || !actor.profile ||
-		actor.hostileToPlayerTeam || !actor.active || !actor.inSector || actor.life < 15 || actor.level != merc.level)
-		return false;
 	const std::int64_t dx = actor.grid % columns - merc.grid % columns;
 	const std::int64_t dy = actor.grid / columns - merc.grid / columns;
 	distance = dx * dx + dy * dy;
 	return distance <= 16;
 }
 
+// The nearest talkable NPC within the talk radius of the selected merc.
 TacticalEntityId NearestTalkTarget(const FullEngineCoopClientControllerView& view) noexcept
 {
 	if (!view.snapshot) return {};
@@ -675,8 +684,8 @@ bool ActorUnderMouse() noexcept
 	return HoveredActor(hovered) && hovered.valid();
 }
 
-// Stock's talk cursor (Turn Based Input.cpp, T_CHANGE_TO_TALKING): the NPC
-// under the mouse when the merc can talk to him now.
+// Stock's talk cursor (Real Time Input.cpp, T_CHANGE_TO_TALKING): the NPC
+// under the mouse when the merc can talk to him, near or far.
 TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& view) noexcept
 {
 	TacticalEntityId hovered;
@@ -685,9 +694,7 @@ TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& 
 		return {};
 	const TacticalActorSnapshot* const merc = view.snapshot->find(Controller.selectedActor());
 	const TacticalActorSnapshot* const npc = view.snapshot->find(hovered);
-	std::int64_t distance = 0;
-	return merc != nullptr && npc != nullptr && TalkCandidate(*view.snapshot, *merc, *npc, distance)
-		? hovered : TacticalEntityId{};
+	return merc != nullptr && npc != nullptr && Talkable(*view.snapshot, *merc, *npc) ? hovered : TacticalEntityId{};
 }
 
 // Stock's exit grid (Handle UI.cpp, gfUIShowExitExitGrid): an exit tile of

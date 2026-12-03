@@ -101,11 +101,12 @@ public:
 	virtual bool prepareBeginFirstAid(
 		TacticalEntityId actor, TacticalEntityId target,
 		BeginFirstAidCommand& command) const noexcept = 0;
-	// Talk preflight; on success remembers `peer` as the requester of exactly
-	// this merc/NPC pair so the panel that opens takes it as initiator.
+	// Talk preflight: a talk now, or stock's walk-up with the talk pending.
+	// On success remembers `peer` as the requester of exactly this merc/NPC
+	// pair so the panel that opens takes it as initiator.
 	virtual bool prepareTalk(const CoopSession::PeerIdentity& peer,
 		TacticalEntityId actor, TacticalEntityId target,
-		StartConversationCommand& command) noexcept = 0;
+		SimulationCommand& command) noexcept = 0;
 	// Answer preflight against the exact published conversation.
 	virtual bool prepareConverse(const CoopSession::PeerIdentity& peer,
 		TacticalEntityId actor, std::uint32_t conversation, std::uint8_t approach,
@@ -227,7 +228,7 @@ public:
 		BeginFirstAidCommand& command) const noexcept override;
 	bool prepareTalk(const CoopSession::PeerIdentity& peer,
 		TacticalEntityId actor, TacticalEntityId target,
-		StartConversationCommand& command) noexcept override;
+		SimulationCommand& command) noexcept override;
 	bool prepareConverse(const CoopSession::PeerIdentity& peer,
 		TacticalEntityId actor, std::uint32_t conversation, std::uint8_t approach,
 		std::uint64_t worldGeneration, AuthoritativeConverseCommand& command) const noexcept override;

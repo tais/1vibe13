@@ -54,6 +54,8 @@
 #include <thread>
 #include <vector>
 #include <Engine/Core/SimulationRandom.h>
+#include "Overhead.h"
+#include "Soldier Add.h"
 
 namespace
 {
@@ -4074,6 +4076,33 @@ bool PreviewPlotPathCost(TacticalActor& actor, INT32 destination, UINT16 movemen
 		return true;
 	}
 	catch (...) { return false; }
+}
+
+// Stock's talk walk-up spot (HandleTalkInit in Handle UI.cpp): the NPC's
+// adjacent tile must be reachable, then the sweet spot within `radius` of him,
+// nearest the merc, searched with the circular distance limit. Inside a probe
+// scope: no campaign random, and every borrowed path global comes back.
+// NOWHERE when the merc can't get there.
+INT32 FindTalkApproachGrid(TacticalActor& merc, INT32 npcGrid, UINT16 movementMode, INT8 radius) noexcept
+{
+	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||
+		!guiPathingData || !pathQ || !trailTree)
+		return NOWHERE;
+	try
+	{
+		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH);
+		SimulationRandom probeRandom(0);
+		const PathProbeScope scope(merc, scratch.data(), probeRandom);
+		UINT8 direction = 0;
+		const INT32 adjacent = FindAdjacentGridEx(&merc, npcGrid, &direction, nullptr, FALSE, TRUE);
+		if (adjacent == -1 || PlotPath(&merc, adjacent, NO_COPYROUTE, NO_PLOT, TEMPORARY, movementMode,
+				NOT_STEALTH, FORWARD, merc.actionPoints().current()) == 0)
+			return NOWHERE;
+		gfNPCCircularDistLimit = TRUE;
+		const INT32 spot = FindGridNoFromSweetSpotWithStructData(&merc, movementMode, npcGrid, radius, &direction, TRUE);
+		return probeRandom.healthy() ? spot : NOWHERE;
+	}
+	catch (...) { return NOWHERE; }
 }
 
 bool FindBestPathForMoveAdmission(TacticalActor& actor, INT32 destination,

@@ -211,7 +211,7 @@ bool DedicatedCoopTacticalJa2LiveState::prepareBeginFirstAid(
 
 bool DedicatedCoopTacticalJa2LiveState::prepareTalk(const CoopSession::PeerIdentity& peer,
 	TacticalEntityId actor, TacticalEntityId target,
-	StartConversationCommand& command) noexcept
+	SimulationCommand& command) noexcept
 {
 	if (!onMainThread()) return false;
 	const DedicatedCoopTalkCode code = PrepareDedicatedCoopTalk(actor, target, command);

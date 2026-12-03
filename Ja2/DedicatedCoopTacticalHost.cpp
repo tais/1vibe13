@@ -421,8 +421,11 @@ bool DedicatedCoopTacticalHost::translate(
 				translated = false;
 				return;
 			}
-			StartConversationCommand prepared{};
-			if (!liveState_->prepareTalk(intent.peerIdentity, intent.actor, payload.target, prepared))
+			// A talk now, or stock's walk-up with the talk pending; nothing else.
+			SimulationCommand prepared = StopMovementCommand{intent.actor, SimulationCommandSource::NetworkPeer};
+			if (!liveState_->prepareTalk(intent.peerIdentity, intent.actor, payload.target, prepared) ||
+				(!std::holds_alternative<StartConversationCommand>(prepared) &&
+					!std::holds_alternative<ApproachConversationCommand>(prepared)))
 			{
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;

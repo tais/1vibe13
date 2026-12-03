@@ -39,6 +39,22 @@ class NpcDialogueTests(unittest.TestCase):
         tiles = dialogue.talk_tiles(state([npc]), actor(99), npc)
         self.assertTrue(tiles and all(0 <= tile < 100 and tile % 10 <= 2 for tile in tiles))
 
+    def test_ring_tiles_stand_just_beyond_the_talk_radius_back_toward_the_origin(self):
+        # 20 x 20 map: the NPC in the middle, the merc beside it, a bystander on the ring.
+        npc, merc, bystander = actor(210), actor(211), actor(205)
+        world = dict(state([npc, merc, bystander]), columns=20, rows=20)
+        tiles = dialogue.ring_tiles(world, merc, npc, toward=0)
+        self.assertTrue(tiles)
+        self.assertNotIn(205, tiles, "occupied tiles are never chosen")
+        distances = [dialogue.pyth_spaces(tile, 210, 20) for tile in tiles]
+        self.assertTrue(all(5 <= distance <= 7 for distance in distances), "beyond the talk radius, within seven")
+        self.assertEqual(distances, sorted(distances), "just beyond the radius first")
+        nearest = [tile for tile, distance in zip(tiles, distances) if distance == 5]
+        squared = [(tile // 20) ** 2 + (tile % 20) ** 2 for tile in nearest]
+        self.assertEqual(squared, sorted(squared), "then back toward where the merc came from")
+        edge = dict(world, rows=12)
+        self.assertTrue(all(0 <= tile < 240 for tile in dialogue.ring_tiles(edge, merc, npc)))
+
     def test_fixture_npc_position_uses_the_latest_line(self):
         server = Managed([
             "[co-op entry test] npc profile=101 grid=11291 level=0",

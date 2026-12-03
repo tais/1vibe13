@@ -4734,16 +4734,40 @@ foreach(coop_conversation_mutation IN ITEMS "Converse(" "HandleTalkingMenuEscape
   endif()
 endforeach()
 extract_brace_bounded_slice(coop_conversation_source
-  "DedicatedCoopTalkCode PrepareDedicatedCoopTalk(TacticalEntityId actor, TacticalEntityId target,\n\tStartConversationCommand& output) noexcept"
+  "DedicatedCoopTalkCode PrepareDedicatedCoopTalk(TacticalEntityId actor, TacticalEntityId target,\n\tSimulationCommand& output) noexcept"
   coop_conversation_talk_slice "Cannot bound talk preflight")
+# 11.8: within stock's talk radius a talk now; beyond it stock's walk-up
+# (HandleTalkInit): to the talk spot found inside the path probe scope, with
+# the talk pending until the merc arrives.
 require_ordered_fragments(coop_conversation_talk_slice
-  "Talk preflight lost its peaceful, idle-panel, exact-pair or stock-radius checks"
+  "Talk preflight lost its peaceful, idle-panel, exact-pair, stock-radius or walk-up checks"
   "if (IsJa2TacticalCombatActive()) return Code::CombatActive;"
   "if (gfInTalkPanel) return Code::PanelBusy;"
   "merc->roster().team() != OUR_TEAM"
   "npc->roster().team() == OUR_TEAM || npc->identity().profile() == NO_PROFILE"
-  "PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) > NPC_TALK_RADIUS"
-  "SimulationCommandSource::NetworkPeer")
+  "if (npc->position().level() != merc->position().level()) return Code::OutOfRange;"
+  "if (PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) <= NPC_TALK_RADIUS)"
+  "output = StartConversationCommand{actor, target, SimulationCommandSource::NetworkPeer};"
+  "FindTalkApproachGrid(*merc, npc->position().gridNo(), mode, NPC_TALK_RADIUS - 1);"
+  "if (TileIsOutOfBounds(spot)) return Code::NoPath;"
+  "output = ApproachConversationCommand{actor, target, spot, mode,")
+file(READ "${SOURCE_ROOT}/Tactical/PATHAI.cpp" coop_talk_walk_up_path_source)
+require_ordered_fragments(coop_talk_walk_up_path_source
+  "The talk walk-up spot must be stock's, found inside the shared path probe scope"
+  "INT32 FindTalkApproachGrid(TacticalActor& merc, INT32 npcGrid, UINT16 movementMode, INT8 radius) noexcept"
+  "if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||"
+  "const PathProbeScope scope(merc, scratch.data(), probeRandom);"
+  "const INT32 adjacent = FindAdjacentGridEx(&merc, npcGrid, &direction, nullptr, FALSE, TRUE);"
+  "PlotPath(&merc, adjacent, NO_COPYROUTE, NO_PLOT, TEMPORARY, movementMode,"
+  "gfNPCCircularDistLimit = TRUE;"
+  "FindGridNoFromSweetSpotWithStructData(&merc, movementMode, npcGrid, radius, &direction, TRUE);"
+  "bool FindBestPathForMoveAdmission(")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTacticalHost.cpp" coop_talk_walk_up_host_source)
+require_ordered_fragments(coop_talk_walk_up_host_source
+  "A talk may only enter the inbox as a talk or stock's walk-up to talk"
+  "if (!liveState_->prepareTalk(intent.peerIdentity, intent.actor, payload.target, prepared) ||"
+  "(!std::holds_alternative<StartConversationCommand>(prepared) &&"
+  "!std::holds_alternative<ApproachConversationCommand>(prepared)))")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTacticalJa2LiveState.cpp" coop_conversation_live_source)
 extract_brace_bounded_slice(coop_conversation_live_source
   "bool DedicatedCoopTacticalJa2LiveState::prepareConverse(const CoopSession::PeerIdentity& peer,\n\tTacticalEntityId actor, std::uint32_t conversation, std::uint8_t approach,\n\tstd::uint64_t worldGeneration, AuthoritativeConverseCommand& command) const noexcept"
@@ -6564,10 +6588,16 @@ endforeach()
 # the move cursor on an NPC the merc can talk to now, the cursor is stock's
 # talk cursor and a click opens the conversation. K no longer talks.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_talk_screen_source)
+# 11.8: stock's talk cursor shows on a talkable NPC at any distance (the
+# authority walks the merc up); the talk radius stays for K's nearest NPC.
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op tactical Screen must talk through stock's talk cursor"
+  "bool Talkable(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,"
   "bool TalkCandidate(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,"
+  "if (!Talkable(snapshot, merc, actor)) return false;"
+  "return distance <= 16;"
   "TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& view) noexcept"
+  "Talkable(*view.snapshot, *merc, *npc) ? hovered : TacticalEntityId{};"
   "const TacticalEntityId npc = TalkTargetUnderMouse(view);"
   "request.payload = CoopSession::TalkTacticalIntent{npc};"
   "input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();")
