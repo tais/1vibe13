@@ -3131,6 +3131,64 @@ void ReplyUnloadInput(std::uint64_t request, const std::array<std::uint64_t, 4>&
 	FlushReply();
 }
 
+// PASS_CLICK holder-slot incarnation teammate-slot incarnation source
+//            inventory-revision: stock's item cursor over a teammate in the
+// world (11.21). With the source held, one click on a point of the teammate's
+// body that no other body covers, above the open panel; the shipping Screen
+// sends the pass.
+void ReplyPassClick(std::uint64_t request, const std::array<std::uint64_t, 6>& values, unsigned& inputs) noexcept
+{
+	InventoryUiObservation observation;
+	const TacticalEntityId holder{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
+	const TacticalEntityId teammate{static_cast<std::uint16_t>(values[2]), static_cast<std::uint32_t>(values[3])};
+	if (inputs >= MaximumInventoryUiInputs || GetCurrentScreen() != GAME_SCREEN || !ObserveInventoryUi(observation) ||
+		observation.actor != holder || teammate == holder || !observation.controls.open ||
+		!observation.controls.actionsEnabled || observation.controls.selectedSourceSlot != values[4] ||
+		observation.owner->inventoryRevision != values[5] || observation.presentation.inventoryFor(teammate) == nullptr ||
+		observation.presentation.outstandingCommandId != 0 || GetInputQueueStatistics().queued != 0)
+	{
+		ReplyError(request, "pass click requires the held source and an owned teammate; no retry");
+		return;
+	}
+	std::vector<FullEngineCoopClientActorScreenBox> others;
+	FullEngineCoopClientActorScreenBox body;
+	bool projected = false;
+	for (const TacticalActorSnapshot& candidate : observation.presentation.snapshot->actors())
+	{
+		FullEngineCoopClientActorScreenBox box;
+		std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits> name{};
+		if (!ProjectFullEngineCoopClientPresentationActor(candidate.id, box, name)) continue;
+		if (candidate.id == teammate) { body = box; projected = true; }
+		else others.push_back(box);
+	}
+	std::int32_t x = -1, y = -1;
+	for (std::int32_t py = body.top; projected && x < 0 && py < body.bottom; py += 2)
+		for (std::int32_t px = body.left; px < body.right; px += 2)
+		{
+			bool covered = false;
+			for (const auto& other : others) covered = covered || other.contains(px, py);
+			FullEngineCoopClientPresentationInventoryClick panel;
+			if (covered || (ResolveFullEngineCoopClientPresentationInventoryClick(px, py, panel) && panel.consumed))
+				continue;
+			x = px; y = py;
+			break;
+		}
+	if (x < 0)
+	{
+		ReplyError(request, "the teammate shows no free point above the open panel; centre the camera; no retry");
+		return;
+	}
+	++inputs;
+	gusMouseXPos = static_cast<INT16>(x);
+	gusMouseYPos = static_cast<INT16>(y);
+	std::uint64_t accepted = 0;
+	const bool queued = QueueInventoryUiPair(true, (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x), accepted);
+	std::printf("%s{\"request\":%llu,\"kind\":\"pass_click\",\"queued\":%s,\"teammate\":[%u,%u],\"at\":[%d,%d]}",
+		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false",
+		unsigned(teammate.slot), unsigned(teammate.incarnation), int(x), int(y));
+	FlushReply();
+}
+
 void ReplyRosterCapture(std::uint64_t request, const std::array<std::uint64_t, 6>& values,
 	bool priorCapture, bool& captured) noexcept
 {
@@ -3598,6 +3656,21 @@ private:
 				values[2] > UINT16_MAX || values[3] == 0 || values[3] > UINT32_MAX || values[4] > UINT16_MAX)
 				ReplyError(request, "PASS_INPUT needs holder slot/incarnation, recipient slot/incarnation and a pocket");
 			else ReplyPassInput(request, values, inventoryUiInputs_);
+			return;
+		}
+		if (operation == "PASS_CLICK")
+		{
+			std::array<std::uint64_t, 6> values{}; bool parsed = true;
+			for (auto& value : values)
+			{
+				std::string_view token;
+				if (!cursor.next(token) || !ParseInteger(token, value)) { parsed = false; break; }
+			}
+			if (!parsed || !cursor.exhausted() || values[0] > UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX ||
+				values[2] > UINT16_MAX || values[3] == 0 || values[3] > UINT32_MAX || values[4] > UINT16_MAX ||
+				values[5] == 0)
+				ReplyError(request, "PASS_CLICK needs holder and teammate slot/incarnation, source and inventory revision");
+			else ReplyPassClick(request, values, inventoryUiInputs_);
 			return;
 		}
 		if (operation == "UNLOAD_INPUT")

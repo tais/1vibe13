@@ -1313,9 +1313,15 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				// missed slot never becomes movement.
 				else if (!onPanel && Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot)
 				{
-					const TacticalEntityId npc = TalkTargetUnderMouse(view);
+					// A teammate under the item cursor takes it as stock's pass
+					// (11.21); an NPC is given it; beside the merc it drops.
+					TacticalEntityId hovered;
+					const bool teammate = HoveredActor(hovered) && Controller.passTarget(view, hovered);
+					const TacticalEntityId npc = teammate ? TacticalEntityId{} : TalkTargetUnderMouse(view);
 					FullEngineCoopClientPresentationClick click;
-					if (npc.valid())
+					if (teammate)
+						(void)Submit(Controller.passHeldItem(view, hovered), view);
+					else if (npc.valid())
 						(void)Submit(Controller.giveHeldItem(view, npc), view);
 					else if (ResolveFullEngineCoopClientPresentationClick(x, y, click) &&
 						click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&

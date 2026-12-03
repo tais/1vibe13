@@ -1296,6 +1296,20 @@ namespace
 				command.expectedTargetAnimationState, command.expectedTargetDirection,
 				command.expectedTargetStateFingerprint)) return false;
 		OBJECTTYPE& object = from->inventory()[command.sourceSlot];
+		if (command.destinationSlot == TransferInventoryAutoPlaceSlot)
+		{
+			// Stock's world-click pass (HandleItemPointerClick): within 3 tiles,
+			// the teammate sees the giver, both have 3 AP (the readiness gate);
+			// the teammate's whole inventory is as prepared.
+			if (!object.exists() || CaptureOrdinaryInventoryObject(object) != command.sourceStateFingerprint ||
+				CaptureAutoPlaceInventoryState(*to) != command.destinationStateFingerprint ||
+				PythSpacesAway(command.expectedActorGrid, command.expectedTargetGrid) > PASSING_ITEM_DISTANCE_OKLIFE ||
+				!SoldierTo3DLocationLineOfSightTest(to, command.expectedActorGrid,
+					command.expectedLevel, 3, TRUE, CALC_FROM_ALL_DIRS)) return false;
+			actor = from;
+			target = to;
+			return true;
+		}
 		OBJECTTYPE& empty = to->inventory()[command.destinationSlot];
 		const bool pocketOnly = command.sourceSlot >= 14 && command.destinationSlot >= 14;
 		if (!object.exists() || !IsCanonicalEmptyInventoryObject(empty) ||
@@ -1466,6 +1480,39 @@ namespace
 		return true;
 	}
 
+	// The co-op equipment continuation after a hand changed (the exact
+	// transfer's; the auto placements share it, 11.21).
+	void CompleteCoopHandEquipmentChange(TacticalActor& merc, UINT8 slot, UINT16 before, UINT16 after)
+	{
+		TacticalWeaponConfigurationResult result{};
+		bool refreshHand = false;
+		(void)ResolveEquipmentTacticalWeaponConfiguration(merc, slot, before, after, result, refreshHand);
+		if (!IsValidTacticalWeaponConfigurationResult(result))
+			throw std::runtime_error("invalid transfer equipment continuation");
+		ApplyResolvedEquipmentChange(merc, result,
+			TacticalWeaponConfigurationPostApplyPolicy::None, slot, before, after, refreshHand);
+		if (!ApplyEquipmentBonusesChecked(merc))
+			throw std::runtime_error("transfer equipment bonuses failed after mutation");
+	}
+
+	// The merc's hand items, before an auto placement may change them.
+	std::array<UINT16, 2> CoopHandItems(const TacticalActor& merc) noexcept
+	{
+		const auto item = [&](UINT8 slot) {
+			return merc.inventory()[slot].exists() ? merc.inventory()[slot].usItem : static_cast<UINT16>(NOTHING);
+		};
+		return {item(HANDPOS), item(SECONDHANDPOS)};
+	}
+
+	// Stock's AutoPlaceObject may put a gun into an empty hand: the hand's
+	// equipment continuation follows, as for an exact transfer into a hand.
+	void CompleteAutoPlacedHands(TacticalActor& merc, const std::array<UINT16, 2>& before)
+	{
+		const std::array<UINT16, 2> after = CoopHandItems(merc);
+		if (after[0] != before[0]) CompleteCoopHandEquipmentChange(merc, HANDPOS, before[0], after[0]);
+		if (after[1] != before[1]) CompleteCoopHandEquipmentChange(merc, SECONDHANDPOS, before[1], after[1]);
+	}
+
 	// Stock's single-item pickup (Handle Items.cpp, SoldierGetItemFromWorld)
 	// for a command with pocket 255 (11.16): the ground object itself goes
 	// through AutoPlaceObject. Taken whole, it leaves the pool and the merc pays
@@ -1478,7 +1525,15 @@ namespace
 	{
 		try
 		{
+			const std::array<UINT16, 2> hands = CoopHandItems(*actor);
 			const BOOLEAN placed = AutoPlaceObject(actor, &item->object, TRUE);
+			if (item->object.exists() && CaptureOrdinaryInventoryObject(item->object) == value.sourceStateFingerprint)
+			{
+				if (placed || CaptureAutoPlaceInventoryState(*actor) != value.destinationStateFingerprint)
+					throw std::runtime_error("authoritative auto-placed pickup changed the merc but not the object");
+				return CommandDisposition::Discard;
+			}
+			CompleteAutoPlacedHands(*actor, hands);
 			if (!item->object.exists())
 			{
 				if (!placed ||
@@ -1495,15 +1550,52 @@ namespace
 					throw std::runtime_error("authoritative auto-placed pickup accounting failed after mutation");
 				return CommandDisposition::Applied;
 			}
-			if (CaptureOrdinaryInventoryObject(item->object) == value.sourceStateFingerprint)
-			{
-				if (placed || CaptureAutoPlaceInventoryState(*actor) != value.destinationStateFingerprint)
-					throw std::runtime_error("authoritative auto-placed pickup changed the merc but not the object");
-				return CommandDisposition::Discard;
-			}
 			if (!IsJa2TacticalWorldIntegrityValid() || ResolveJa2TacticalEntity(value.soldier) != actor ||
 				ResolveJa2TacticalWorldItem(value.item) != item || actor->actionPoints().current() != beforeAP)
 				throw std::runtime_error("authoritative partial pickup failed after mutation");
+			return CommandDisposition::Applied;
+		}
+		catch (...)
+		{
+			MarkJa2TacticalWorldIntegrityFailure();
+			throw;
+		}
+	}
+
+	// Stock's pass by a click on a teammate (Interface Items.cpp,
+	// HandleItemPointerClick; 11.21): the giver's object goes through
+	// AutoPlaceObject into the teammate and both pay stock's 3 AP, whole or in
+	// part (the rest stays in the giver's slot, as stock leaves it on the
+	// cursor). Nothing placed: refused, nothing changed (stock spends the AP and
+	// says there is no room). No turn-to-face or pass animation.
+	CommandDisposition ExecuteWorldClickPass(const TransferInventoryItemCommand& value,
+		TacticalActor* actor, TacticalActor* target)
+	{
+		try
+		{
+			OBJECTTYPE& object = actor->inventory()[value.sourceSlot];
+			const UINT16 item = object.usItem;
+			const std::array<UINT16, 2> targetHands = CoopHandItems(*target);
+			const BOOLEAN placed = AutoPlaceObject(target, &object, TRUE);
+			const bool whole = !object.exists();
+			if (!whole && CaptureOrdinaryInventoryObject(object) == value.sourceStateFingerprint)
+			{
+				if (placed || CaptureAutoPlaceInventoryState(*target) != value.destinationStateFingerprint)
+					throw std::runtime_error("world-click pass changed the teammate but not the object");
+				return CommandDisposition::Discard;
+			}
+			if (whole && !placed) throw std::runtime_error("world-click pass lost the object");
+			CompleteAutoPlacedHands(*target, targetHands);
+			if (whole && value.sourceSlot < 14) CompleteCoopHandEquipmentChange(*actor, value.sourceSlot, item, NOTHING);
+			const auto validSurface = [](const TacticalActor& merc) {
+				const auto surface = merc.animationPlayback().surface();
+				return surface < NUMANIMATIONSURFACETYPES && gAnimSurfaceDatabase[surface].hVideoObject;
+			};
+			if (ResolveJa2TacticalEntity(value.soldier) != actor || ResolveJa2TacticalEntity(value.target) != target ||
+				!validSurface(*actor) || !validSurface(*target))
+				throw std::runtime_error("world-click pass failed after mutation");
+			DeductPoints(actor, value.expectedActionPointCost, 0, UNTRIGGERED_INTERRUPT);
+			DeductPoints(target, value.expectedActionPointCost, 0, UNTRIGGERED_INTERRUPT);
 			return CommandDisposition::Applied;
 		}
 		catch (...)
@@ -3105,6 +3197,8 @@ namespace
 				TacticalActor* actor = nullptr;
 				TacticalActor* target = nullptr;
 				if (!ResolveInventoryTransfer(value, actor, target)) return CommandDisposition::Discard;
+				if (value.destinationSlot == TransferInventoryAutoPlaceSlot)
+					return ExecuteWorldClickPass(value, actor, target);
 				const UINT16 item = actor->inventory()[value.sourceSlot].usItem;
 				try
 				{
@@ -3113,17 +3207,7 @@ namespace
 					static_assert(std::is_nothrow_swappable<OBJECTTYPE>::value,
 						"retained transfer must exchange native storage without allocation");
 					std::swap(actor->inventory()[value.sourceSlot], target->inventory()[value.destinationSlot]);
-					const auto complete = [](TacticalActor& merc, UINT8 slot, UINT16 before, UINT16 after) {
-						TacticalWeaponConfigurationResult result{};
-						bool refreshHand = false;
-						(void)ResolveEquipmentTacticalWeaponConfiguration(merc, slot, before, after, result, refreshHand);
-						if (!IsValidTacticalWeaponConfigurationResult(result))
-							throw std::runtime_error("invalid transfer equipment continuation");
-						ApplyResolvedEquipmentChange(merc, result,
-							TacticalWeaponConfigurationPostApplyPolicy::None, slot, before, after, refreshHand);
-						if (!ApplyEquipmentBonusesChecked(merc))
-							throw std::runtime_error("transfer equipment bonuses failed after mutation");
-					};
+					const auto complete = CompleteCoopHandEquipmentChange;
 					// Ordinary pockets (14..54) contribute no worn bonuses and
 					// trigger no human hand/head equipment continuation. Leaving
 					// opaque untouched hands alone is essential to normal rosters.
@@ -4589,9 +4673,10 @@ bool PrepareTransferInventoryItemCommand(TacticalEntityId actor, TacticalEntityI
 		TacticalActor* const from = ResolveLiveCommandActor(actor);
 		TacticalActor* const to = ResolveLiveCommandActor(target);
 		const auto identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+		const bool pass = destinationSlot == TransferInventoryAutoPlaceSlot;
 		if (!from || !to || !identity || from->inventory().size() != NUM_INV_SLOTS ||
 			to->inventory().size() != NUM_INV_SLOTS || !IsSupportedInventoryTransferSlot(sourceSlot) ||
-			!IsSupportedInventoryTransferSlot(destinationSlot)) return false;
+			(!pass && !IsSupportedInventoryTransferSlot(destinationSlot))) return false;
 		TransferInventoryItemCommand prepared;
 		prepared.soldier = actor;
 		prepared.target = target;
@@ -4609,15 +4694,16 @@ bool PrepareTransferInventoryItemCommand(TacticalEntityId actor, TacticalEntityI
 		prepared.expectedActorStateFingerprint = CaptureInventorySwapActorState(*from);
 		prepared.expectedTargetStateFingerprint = CaptureInventorySwapActorState(*to);
 		prepared.sourceStateFingerprint = CaptureOrdinaryInventoryObject(from->inventory()[sourceSlot]);
-		prepared.destinationStateFingerprint = CaptureOrdinaryInventoryObject(to->inventory()[destinationSlot]);
-		if (sourceSlot < 14 || destinationSlot < 14)
+		prepared.destinationStateFingerprint = pass ? CaptureAutoPlaceInventoryState(*to) :
+			CaptureOrdinaryInventoryObject(to->inventory()[destinationSlot]);
+		if (!pass && (sourceSlot < 14 || destinationSlot < 14))
 		{
 			prepared.handStateFingerprint = CaptureOrdinaryInventoryObject(from->inventory()[HANDPOS]);
 			prepared.offhandStateFingerprint = CaptureOrdinaryInventoryObject(from->inventory()[SECONDHANDPOS]);
 			prepared.targetHandStateFingerprint = CaptureOrdinaryInventoryObject(to->inventory()[HANDPOS]);
 			prepared.targetOffhandStateFingerprint = CaptureOrdinaryInventoryObject(to->inventory()[SECONDHANDPOS]);
 		}
-		prepared.expectedActionPointCost = 2;
+		prepared.expectedActionPointCost = pass ? 3 : 2;
 		TacticalActor* checkedActor = nullptr;
 		TacticalActor* checkedTarget = nullptr;
 		if (!ResolveInventoryTransfer(prepared, checkedActor, checkedTarget)) return false;

@@ -6198,3 +6198,55 @@ Run: the first click on grid 5353 showed "Move to grid 5353 | AP 33 of 100 |
 click again to move" and sent nothing; the second walked there, 100 -> 67
 points on both clients. Negative control (no confirm mode): the probe fails
 with "the first click never armed the move" (the first click moved at once).
+
+## Phase 11.21: stock's item cursor passes to a teammate in the world (server + client)
+
+- In stock, with an item on the cursor, a click on a teammate within 3 tiles
+  passes it (Interface Items.cpp, `HandleItemPointerClick`): the teammate
+  must see the giver (`SoldierTo3DLocationLineOfSightTest`), both need and
+  pay 3 AP, and the item goes through `AutoPlaceObject` into him (stock then
+  turns both to face each other and plays `PASS_OBJECT`).
+- Wire: the transfer intent takes slot 255 for this pass
+  (`TransferInventoryItemAutoPlaceSlot`; same payload). Server: the same
+  retained transfer command with slot 255 pins the teammate's whole
+  inventory instead of one empty slot and costs stock's 3 AP; its execution
+  is its own function (`ExecuteWorldClickPass`, so the exact transfer keeps
+  its guard against any implicit placement): `AutoPlaceObject` into the
+  teammate, whole or in part (the rest stays in the giver's slot, as stock
+  leaves it on the cursor), then both pay 3 AP. Nothing placed: refused,
+  nothing changed (stock spends the AP and says there is no room).
+- Shared hand continuation: the exact transfer's equipment continuation for a
+  changed hand is now a function (`CompleteCoopHandEquipmentChange`), and the
+  auto placements follow it for any hand they change: the pass (a gun lands
+  in the teammate's empty hand, as stock's `AutoPlaceObject` prefers; the
+  giver's hand empties) and the 11.16 pickup (a picked-up gun into an empty
+  hand), so worn bonuses and the palette follow as for an exact transfer.
+- Client: with the panel up and an item held, a click on one of the player's
+  own mercs in the world (`passTarget`; his inventory is known to this
+  client) passes it with slot 255; the item leaves the cursor. Teammates come
+  before NPCs (give) and the drop, as stock checks the soldier under the
+  mouse first.
+- Unlike stock: no turn-to-face or pass animation; the other player's mercs
+  are not pass targets yet (5.3: needs consent); no "no room" message.
+
+Tests: the native transfer fixture (a pass is prepared at 3 AP with the
+teammate's whole inventory pinned and journals as the same command; the whole
+stack goes where `AutoPlaceObject` puts it and both pay 3 AP; a replay cannot
+pass twice; a teammate inventory changed after preparation refuses; no room
+moves and charges nothing; a gun passed into the teammate's empty hand
+carries its worn camo across, 3 AP each), the intent codec (slot 255), the
+controller (only the player's own other mercs; exactly the held pocket; the
+cursor empties; held armour does not pass) and ratchet rules (the 11.12 and
+11.16 rules follow the new code shape).
+
+Installed evidence (smoke `--verify-transfer`): after the Space give and
+return, the giver holds the stack again and a click on the receiver's body
+(driver `PASS_CLICK`, a point no other body covers, above the panel) passes
+it; the receiver's inventory gains the whole stack where stock's placement
+puts it (`_auto_place_matches`) and, in combat, both pay 3 AP.
+
+Run: a click on the receiver's body passed the stack; stock's placement put
+it in his slot 25; in combat each paid 3 AP (92 -> 89, 84 -> 81). Negative
+control (the authority refuses slot 255): after the Space give and return
+pass, the smoke fails with "the world-click pass was refused" (status 2,
+reason 12).

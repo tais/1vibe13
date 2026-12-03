@@ -1673,6 +1673,30 @@ void TestHeldItemIsUsedByAClickOnTheBody()
 		"over a teammate's panel the body is his: the holder's item is not used on the holder");
 }
 
+// 11.21: stock's item cursor over a teammate in the world passes the held
+// object to him; the authority places it as stock's AutoPlaceObject does.
+void TestHeldItemIsPassedByAClickOnATeammate()
+{
+	InventoryFixture fixture; auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	CHECK(!controller.passTarget(view, {2,1}) && controller.openInventory(view) &&
+		controller.selectInventorySource(view,14), "the panel down passes nothing; a pocket item is held");
+	CHECK(controller.passTarget(view, {2,1}) && !controller.passTarget(view, {1,1}) &&
+		!controller.passTarget(view, {8,1}) && !controller.passTarget(view, {7,700}),
+		"only another of the player's mercs whose inventory this client holds");
+	const auto result = controller.passHeldItem(view, {2,1});
+	const auto* pass = std::get_if<CoopSession::TransferInventoryItemTacticalIntent>(&result.payload);
+	CHECK(result && result.actor == (TacticalEntityId{1,1}) && pass && pass->target == (TacticalEntityId{2,1}) &&
+		pass->sourceSlot == 14 && pass->destinationSlot == CoopSession::TransferInventoryItemAutoPlaceSlot &&
+		pass->expectedInventoryRevision == fixture.first.inventoryRevision &&
+		pass->expectedTargetInventoryRevision == fixture.second.inventoryRevision &&
+		controller.inventorySourceSlot() == 65535,
+		"the click passes exactly the held pocket for stock's placement and empties the cursor");
+	CHECK(!controller.passHeldItem(view, {2,1}), "the passed object left the cursor; a lost receipt cannot pass it twice");
+	CHECK(controller.selectInventorySource(view,0) && !controller.passHeldItem(view, {2,1}) &&
+		controller.inventorySourceSlot() == 0, "held armour does not pass");
+}
+
 // The held object is checked when it is dropped, not armed earlier: a stale
 // private token, view or readiness refuses; where the merc stands, faces or
 // how he is posed does not matter (stock drops at his feet whatever he does).
@@ -2406,6 +2430,7 @@ int main()
 	TestHeldItemFittedOntoAnotherLeavesTheCursor();
 	TestSpaceWithThePanelUpFollowsStock();
 	TestHeldItemIsUsedByAClickOnTheBody();
+	TestHeldItemIsPassedByAClickOnATeammate();
 	TestItemsAtFeetArePickedUpByAClickWithStocksAutoPlacement();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();

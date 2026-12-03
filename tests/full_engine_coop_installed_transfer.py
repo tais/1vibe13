@@ -220,6 +220,56 @@ def _screen_pass(probes, guard, sender, giver, receiver, left, right, states, de
     return _submitted(probes, guard, sender, previous, deadline), reply
 
 
+def _world_pass(probes, guard, sender, giver, receiver, source, states, deadline):
+    """Stock's pass by a click on a teammate in the world (11.21): the giver
+    holds the stack and a click on the receiver's body passes it; the authority
+    places it as stock's AutoPlaceObject does, at stock's 3 AP each."""
+    from full_engine_coop_installed_drop import _auto_place_matches
+    probe = probes[sender]
+    # The giver's own panel (Space with nothing held goes round the panels).
+    _space_until(probe, guard, deadline, lambda ui: ui["ready"] and ui["open"] and tuple(ui["actor"]) == giver,
+                 len(states[sender]["assigned"]) + 1, "the giver's own panel")
+    states = _states(probes, deadline, guard)
+    before = _inventories(states)[sender]
+    revision = before[giver]["revision"]
+    summary = before[giver]["slots"][source]
+    if summary["support"] != ORDINARY:
+        raise InventoryFailure("the world pass needs the original ordinary stack back in the giver's pocket")
+    _queued(probe.receive(probe.send("INVENTORY_INPUT", 2, *giver, source, revision), ("inventory_input", "error"),
+                          deadline, guard), "inventory_input")
+    _ui_until(probe, guard, deadline, lambda ui: ui["ready"] and ui["open"] and ui["source"] == source,
+              "the held stack")
+    receiver_grid = _actor(states[sender], receiver)["grid"]
+    centred = probe.receive(probe.send("CENTER", receiver_grid), ("center", "error"), deadline, guard)
+    if centred.get("kind") != "center" or not centred.get("centred"):
+        raise InventoryFailure(f"the camera could not be put on the receiver: {centred}")
+    previous = (states[sender].get("receipt") or {}).get("command", 0)
+    reply = _queued(probe.receive(probe.send("PASS_CLICK", *giver, *receiver, source, revision),
+                                  ("pass_click", "error"), deadline, guard), "pass_click")
+    command = _submitted(probes, guard, sender, previous, deadline)
+    same_combat = _same_combat_ap_phase(states, states)
+    ap_before = [_actor(states[0], actor)["ap"] for actor in (giver, receiver)]
+    while time.monotonic() < deadline:
+        now = _states(probes, deadline, guard)
+        receipt = now[sender].get("receipt") or {}
+        if receipt.get("command") == command and receipt.get("status") in (2, 4, 5):
+            raise InventoryFailure(f"the world-click pass was refused; no replay: {receipt}")
+        if receipt.get("command") == command and receipt.get("status") == 3 and not now[sender]["outstanding"]:
+            caches = _inventories(now)[sender]
+            if (caches[giver]["slots"][source]["support"] == EMPTY and
+                    _auto_place_matches(caches[receiver], before[receiver], before[receiver], summary)):
+                ap_after = [_actor(now[0], actor)["ap"] for actor in (giver, receiver)]
+                combat = same_combat and _same_combat_ap_phase(states, now)
+                if combat and ap_after != [ap - 3 for ap in ap_before]:
+                    raise InventoryFailure(f"the world-click pass did not charge stock's 3 AP each: {ap_before} -> {ap_after}")
+                placed = [slot["slot"] for slot, old in zip(caches[receiver]["slots"], before[receiver]["slots"])
+                          if slot != old]
+                return now, {"command": command, "click": reply["at"], "stock_placement_slots": placed,
+                             "ap_before": ap_before, "ap_after": ap_after, "combat_ap_cost_verified": combat}
+        time.sleep(0.1)
+    raise InventoryFailure(f"the world-click pass {command} never settled; no replay")
+
+
 def certify_two_client_transfer(clients, server, timeout_seconds):
     try:
         if len(clients) != 2:
@@ -266,6 +316,10 @@ def certify_two_client_transfer(clients, server, timeout_seconds):
         if any(_inventories(states)[sender][actor_id]["slots"] != _inventories(initial)[sender][actor_id]["slots"]
                for actor_id in (identity, target)):
             raise InventoryFailure("transfer return did not restore both complete owner summaries")
+        # 11.21: then stock's pass by a click on the teammate in the world.
+        states, world_pass = _world_pass(probes, guard, sender, identity, target, source, states, deadline)
+        print(f"installed transfer: world pass, client {sender + 1}, {identity}->{target}, stock's placement "
+              f"put it in slot(s) {world_pass['stock_placement_slots']}", flush=True)
         ui = _ui(probe, guard, deadline)
         if ui["ready"] and ui["open"]:
             _queued(probe.receive(probe.send("INVENTORY_INPUT", 4, *tuple(ui["actor"]), 0xFFFF,
@@ -273,7 +327,8 @@ def certify_two_client_transfer(clients, server, timeout_seconds):
                                   deadline, guard), "inventory_input")
         return {"session": world[0], "world": world[1], "actions": actions,
                 "restored": True, "submitted_attempts": 2, "readiness": readiness,
-                "controller_only": False, "screen_input": True, "full_object_graphs_verified": False}
+                "controller_only": False, "screen_input": True, "full_object_graphs_verified": False,
+                "world_pass": world_pass}
     except InventoryFailure:
         raise
     except (MovementFailure, KeyError, TypeError, ValueError, IndexError, OSError) as error:

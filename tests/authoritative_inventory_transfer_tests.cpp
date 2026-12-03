@@ -23,6 +23,9 @@
 #include "connect.h"
 #include "worlddef.h"
 
+#include <Engine/Adapters/JA2/SimulationCommandCodec.h>
+#include <vector>
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -347,6 +350,62 @@ int main(int argc, char** argv)
 		immediateReceiver->actionPoints == receiver.actionPoints().current(),
 		"receiver equipped medical loadout, kit points and AP synchronize at dispatch completion");
 
+	// 11.21: stock's pass by a click on a teammate (Interface Items.cpp,
+	// HandleItemPointerClick): AutoPlaceObject into him at stock's 3 AP each;
+	// pocket 255 pins his whole inventory instead of one empty slot.
+	receiver.inventory()[HANDPOS].initialize();
+	MakeObject(source, FIRSTAIDKIT, 2, 66);
+	sender.actionPoints().current() = 20;
+	receiver.actionPoints().current() = 20;
+	TransferInventoryItemCommand pass;
+	CHECK(PrepareTransferInventoryItemCommand(from, to, BIGPOCK1POS, TransferInventoryAutoPlaceSlot, pass) &&
+		pass.destinationSlot == TransferInventoryAutoPlaceSlot && pass.expectedActionPointCost == 3 &&
+		pass.destinationStateFingerprint != 0 && pass.handStateFingerprint == 0 &&
+		IsStructurallyValidSimulationCommand(SimulationCommand{pass}),
+		"the world-click pass is prepared at stock's 3 AP with the teammate's whole inventory pinned");
+	std::vector<std::uint8_t> passBytes, passAgain;
+	std::vector<RecordedSimulationCommand> passDecoded;
+	std::uint64_t passDropped = 5;
+	CHECK(EncodeSimulationCommandJournal({RecordedSimulationCommand{7, 11, CommandJournalStatus::Queued,
+			SimulationCommand{pass}}}, 0, passBytes) &&
+		DecodeSimulationCommandJournal(passBytes, passDecoded, passDropped) == SimulationCommandJournalDecodeResult::Success &&
+		EncodeSimulationCommandJournal(passDecoded, passDropped, passAgain) && passAgain == passBytes,
+		"the pass journals as the same transfer command with slot 255");
+	const auto kitsOf = [](const TacticalActor& merc) {
+		unsigned total = 0;
+		for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+			if (merc.inventory()[slot].exists() && merc.inventory()[slot].usItem == FIRSTAIDKIT)
+				total += merc.inventory()[slot].ubNumberOfObjects;
+		return total;
+	};
+	const unsigned receiverKits = kitsOf(receiver);
+	CHECK(dispatch(pass).status == SimulationCommandDispatchStatus::Applied && !source.exists() &&
+		kitsOf(receiver) == receiverKits + 2 && sender.actionPoints().current() == 17 &&
+		receiver.actionPoints().current() == 17 && IsJa2TacticalWorldIntegrityValid(),
+		"the whole stack goes where stock's AutoPlaceObject puts it and both pay stock's 3 AP");
+	CHECK(dispatch(pass).status == SimulationCommandDispatchStatus::Discarded && sender.actionPoints().current() == 17 &&
+		kitsOf(receiver) == receiverKits + 2, "a replayed pass cannot pass twice or charge again");
+	MakeObject(source, FIRSTAIDKIT, 1, 50);
+	CHECK(PrepareTransferInventoryItemCommand(from, to, BIGPOCK1POS, TransferInventoryAutoPlaceSlot, pass),
+		"a second pass is prepared");
+	MakeObject(receiver.inventory()[SMALLPOCK8POS], KEY_1, 1, 100);
+	CHECK(dispatch(pass).status == SimulationCommandDispatchStatus::Discarded && source.exists() &&
+		sender.actionPoints().current() == 17, "a teammate inventory changed after preparation refuses the pass");
+	receiver.inventory()[SMALLPOCK8POS].initialize();
+	std::vector<OBJECTTYPE> keptReceiver;
+	for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) keptReceiver.push_back(receiver.inventory()[slot]);
+	for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) MakeObject(receiver.inventory()[slot], COMBAT_KNIFE, 1, 90);
+	CHECK(PrepareTransferInventoryItemCommand(from, to, BIGPOCK1POS, TransferInventoryAutoPlaceSlot, pass) &&
+		dispatch(pass).status == SimulationCommandDispatchStatus::Discarded && source.exists() &&
+		source.ubNumberOfObjects == 1 && sender.actionPoints().current() == 17 &&
+		receiver.actionPoints().current() == 17 && IsJa2TacticalWorldIntegrityValid(),
+		"with no room nothing moves and nobody pays");
+	for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) receiver.inventory()[slot] = keptReceiver[slot];
+	source.initialize();
+	for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+		if (receiver.inventory()[slot].exists() && receiver.inventory()[slot].usItem == FIRSTAIDKIT)
+			receiver.inventory()[slot].initialize();
+
 	// Verify real held-equipment consequences on BOTH actors, including palette
 	// updates. These bounded in-memory definitions do not touch installed data.
 	receiver.inventory()[HANDPOS].initialize();
@@ -355,6 +414,8 @@ int main(int argc, char** argv)
 	Item[SW38].ubPerPocket = 1;
 	Item[SW38].usItemFlag &= ~ITEM_twohanded;
 	Weapon[SW38].ubShotsPerBurst = 0;
+	// Stock's placement clamps the rounds to the magazine (CleanUpItemStats).
+	Weapon[SW38].ubMagSize = 6;
 	Weapon[SW38].NoSemiAuto = FALSE;
 	Item[SW38].camobonus = 5;
 	Item[SW38].urbanCamobonus = 7;
@@ -408,6 +469,20 @@ int main(int argc, char** argv)
 		sender.actionPoints().current() == 96 && receiver.actionPoints().current() == 96 &&
 		IsJa2TacticalWorldIntegrityValid(),
 		"hand transfer return restores exact donor gun/camo and clears recipient bonuses without changing applied camo");
+	// 11.21: a gun passed with the world click lands in the teammate's empty hand
+	// (stock's AutoPlaceObject); both hands' equipment continuation follows.
+	TransferInventoryItemCommand gunPass;
+	CHECK(PrepareTransferInventoryItemCommand(from, to, HANDPOS, TransferInventoryAutoPlaceSlot, gunPass) &&
+		dispatch(gunPass).status == SimulationCommandDispatchStatus::Applied &&
+		// Stock's PlaceObject adjusts a gun placed in a hand, so the same gun,
+		// rounds and condition rather than the exact object fingerprint.
+		!sender.inventory()[HANDPOS].exists() && receiver.inventory()[HANDPOS].usItem == SW38 &&
+		receiver.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft == 6 &&
+		receiver.inventory()[HANDPOS][0]->data.gun.bGunStatus == 94 &&
+		wornIs(sender, false) && wornIs(receiver, true) &&
+		sender.actionPoints().current() == 93 && receiver.actionPoints().current() == 93 &&
+		IsJa2TacticalWorldIntegrityValid(),
+		"the passed gun goes into the empty hand with its worn camo, at stock's 3 AP each");
 	cleanup();
 	std::printf("authoritative inventory transfer: %s\n", failures ? "FAIL" : "PASS");
 	return failures ? 1 : 0;

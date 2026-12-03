@@ -663,6 +663,18 @@ void TestIntentCodec()
 		CHECK(EncodeTacticalIntent(invalidPickup, output) == TacticalIntentCodecResult::Invalid &&
 			output == std::vector<std::uint8_t>({0xaa}), "malformed direct pickup encoding preserves bytes");
 	}
+	// 11.21: slot 255 asks for stock's world-click pass into the teammate.
+	{
+		TacticalIntent passIntent = intent;
+		passIntent.payload = TransferInventoryItemTacticalIntent{{0x1234, 0x50607080}, 14,
+			TransferInventoryItemAutoPlaceSlot, UINT64_C(0x1817161514131211), UINT64_C(0x2827262524232221)};
+		std::vector<std::uint8_t> passBytes;
+		TacticalIntent passDecoded = sentinel;
+		CHECK(TransferInventoryItemAutoPlaceSlot == 255 &&
+			EncodeTacticalIntent(passIntent, passBytes) == TacticalIntentCodecResult::Success &&
+			DecodeTacticalIntent(passBytes, passDecoded) == TacticalIntentCodecResult::Success &&
+			SameIntent(passDecoded, passIntent), "the world-click pass is the same transfer payload with slot 255");
+	}
 	// 11.16: pocket 255 asks the authority for stock's AutoPlaceObject.
 	TacticalIntent autoPickup = pickupIntent;
 	std::get<PickupWorldItemTacticalIntent>(autoPickup.payload).destinationSlot = PickupWorldItemAutoPlaceSlot;

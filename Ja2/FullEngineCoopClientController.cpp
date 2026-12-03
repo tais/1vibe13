@@ -1589,6 +1589,34 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::useHeldItem(
 	return result;
 }
 
+bool FullEngineCoopClientController::passTarget(
+	const FullEngineCoopClientControllerView& view, TacticalEntityId teammate) const noexcept
+{
+	if (!inventoryOpen_ || transferringInventory() || pickingUpInventory() || !actionsEnabled(view) ||
+		!teammate.valid() || teammate == selectedActor_ || view.inventoryFor(teammate) == nullptr) return false;
+	for (std::size_t index = 0; index < view.assignedActorCount; ++index)
+		if (view.assignedActors[index] == teammate) return true;
+	return false;
+}
+
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::passHeldItem(
+	const FullEngineCoopClientControllerView& view, TacticalEntityId teammate) noexcept
+{
+	synchronize(view);
+	const std::uint16_t source = inventorySourceSlot_;
+	if (!passTarget(view, teammate) || !inventorySourceCurrent(view) || !SupportedInventoryTransferSlot(source))
+		return {};
+	const auto* recipient = view.inventoryFor(teammate);
+	const FullEngineCoopClientIntentRequest result{selectedActor_,
+		CoopSession::TransferInventoryItemTacticalIntent{teammate, source,
+			CoopSession::TransferInventoryItemAutoPlaceSlot, inventorySourceRevision_, recipient->inventoryRevision}, true};
+	// The object leaves the cursor with the click, as for a drop or a give.
+	inventorySourceSlot_ = 0xffff;
+	inventorySourceRevision_ = 0;
+	inventoryNotice_ = "";
+	return result;
+}
+
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::giveHeldItem(
 	const FullEngineCoopClientControllerView& view, TacticalEntityId target) noexcept
 {

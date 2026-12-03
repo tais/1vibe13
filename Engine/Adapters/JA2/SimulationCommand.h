@@ -280,26 +280,35 @@ struct TransferInventoryItemCommand
 static_assert(std::is_trivially_copyable<TransferInventoryItemCommand>::value,
 	"inventory transfer commands must remain pointer-free values");
 
+// A transfer with this destination is stock's pass by a click on a teammate
+// (Interface Items.cpp, HandleItemPointerClick; 11.21): the object goes through
+// AutoPlaceObject into him, both pay stock's 3 AP, and the destination
+// fingerprint pins his whole inventory instead of one empty slot.
+constexpr std::uint8_t TransferInventoryAutoPlaceSlot = UINT8_MAX;
+
 constexpr bool IsStructurallyValidTransferInventoryItemCommand(
 	const TransferInventoryItemCommand& command) noexcept
 {
+	const bool pass = command.destinationSlot == TransferInventoryAutoPlaceSlot;
 	const bool pocketOnly = command.sourceSlot >= 14 && command.destinationSlot >= 14;
-	const bool handProofs = pocketOnly
+	const bool handProofs = pass || pocketOnly
 		? command.handStateFingerprint == 0 && command.offhandStateFingerprint == 0 &&
 			command.targetHandStateFingerprint == 0 && command.targetOffhandStateFingerprint == 0
 		: command.handStateFingerprint != 0 && command.offhandStateFingerprint != 0 &&
 			command.targetHandStateFingerprint != 0 && command.targetOffhandStateFingerprint != 0;
 	return command.soldier.valid() && command.target.valid() && command.soldier != command.target &&
-		IsSupportedInventoryTransferSlot(command.sourceSlot) && IsSupportedInventoryTransferSlot(command.destinationSlot) &&
+		IsSupportedInventoryTransferSlot(command.sourceSlot) &&
+		(pass || IsSupportedInventoryTransferSlot(command.destinationSlot)) &&
 		command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
 		command.expectedActorGrid >= 0 && command.expectedTargetGrid >= 0 &&
 		(command.expectedLevel == 0 || command.expectedLevel == 1) &&
 		command.expectedAnimationState != UINT16_MAX && command.expectedTargetAnimationState != UINT16_MAX &&
 		command.expectedDirection < 8 && command.expectedTargetDirection < 8 &&
 		command.expectedActorStateFingerprint != 0 && command.expectedTargetStateFingerprint != 0 &&
-		command.sourceStateFingerprint != 0 && command.destinationStateFingerprint == 1 &&
+		command.sourceStateFingerprint != 0 &&
+		(pass ? command.destinationStateFingerprint != 0 : command.destinationStateFingerprint == 1) &&
 		handProofs &&
-		command.expectedActionPointCost == 2 &&
+		command.expectedActionPointCost == (pass ? 3 : 2) &&
 		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
 		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
 }

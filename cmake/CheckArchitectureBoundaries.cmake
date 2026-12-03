@@ -6692,7 +6692,9 @@ endforeach()
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op tactical Screen must give a held object by a click on the NPC"
   "else if (!onPanel && Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot)"
-  "const TacticalEntityId npc = TalkTargetUnderMouse(view);"
+  "const bool teammate = HoveredActor(hovered) && Controller.passTarget(view, hovered);"
+  "const TacticalEntityId npc = teammate ? TacticalEntityId{} : TalkTargetUnderMouse(view);"
+  "(void)Submit(Controller.passHeldItem(view, hovered), view);"
   "(void)Submit(Controller.giveHeldItem(view, npc), view);"
   "(void)Submit(Controller.dropHeldItem(view), view);")
 require_ordered_fragments(coop_stock_drop_controller_source
@@ -6801,9 +6803,11 @@ require_ordered_fragments(coop_autoplace_pickup_source
   "std::uint64_t CaptureAutoPlaceInventoryState(const TacticalActor& actor) noexcept"
   "if (CaptureAutoPlaceInventoryState(*live) != command.destinationStateFingerprint ||"
   "CommandDisposition ExecuteAutoPlacedGroundPickup(const AuthoritativePickupWorldItemCommand& value,"
+  "const std::array<UINT16, 2> hands = CoopHandItems(*actor);"
   "const BOOLEAN placed = AutoPlaceObject(actor, &item->object, TRUE);"
-  "DeductPoints(actor, value.expectedActionPointCost, 0);"
   "return CommandDisposition::Discard;"
+  "CompleteAutoPlacedHands(*actor, hands);"
+  "DeductPoints(actor, value.expectedActionPointCost, 0);"
   "MarkJa2TacticalWorldIntegrityFailure();"
   "if (value.destinationSlot == AuthoritativePickupAutoPlaceSlot)"
   "return ExecuteAutoPlacedGroundPickup(value, actor, item, beforeAP, chargedAP);"
@@ -6916,6 +6920,35 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (Controller.moveArmed(view))"
   "Controller.disarmMove();"
   "// A right-click closes stock's door menu.")
+
+# 11.21: stock's pass by a click on a teammate (HandleItemPointerClick): the
+# wire's transfer with slot 255; the authority pins the teammate's whole
+# inventory, checks stock's 3 tiles and sight, runs AutoPlaceObject into him in
+# its own function (the exact transfer keeps its no-placement guard), follows
+# the hands' equipment continuation and charges stock's 3 AP each.
+require_ordered_fragments(coop_autoplace_intent_source
+  "The wire's transfer must name stock's world-click pass as slot 255"
+  "constexpr std::uint16_t TransferInventoryItemAutoPlaceSlot = 255;")
+require_ordered_fragments(coop_autoplace_pickup_source
+  "The world-click pass must be stock's AutoPlaceObject into the teammate at 3 AP each"
+  "if (command.destinationSlot == TransferInventoryAutoPlaceSlot)"
+  "CaptureAutoPlaceInventoryState(*to) != command.destinationStateFingerprint ||"
+  "PythSpacesAway(command.expectedActorGrid, command.expectedTargetGrid) > PASSING_ITEM_DISTANCE_OKLIFE ||"
+  "!SoldierTo3DLocationLineOfSightTest(to, command.expectedActorGrid,"
+  "CommandDisposition ExecuteWorldClickPass(const TransferInventoryItemCommand& value,"
+  "const BOOLEAN placed = AutoPlaceObject(target, &object, TRUE);"
+  "return CommandDisposition::Discard;"
+  "CompleteAutoPlacedHands(*target, targetHands);"
+  "DeductPoints(actor, value.expectedActionPointCost, 0, UNTRIGGERED_INTERRUPT);"
+  "DeductPoints(target, value.expectedActionPointCost, 0, UNTRIGGERED_INTERRUPT);"
+  "return ExecuteWorldClickPass(value, actor, target);"
+  "prepared.expectedActionPointCost = pass ? 3 : 2;")
+require_ordered_fragments(coop_stock_drop_controller_source
+  "The client must pass a held object to its own teammate for stock's placement"
+  "bool FullEngineCoopClientController::passTarget("
+  "FullEngineCoopClientIntentRequest FullEngineCoopClientController::passHeldItem("
+  "CoopSession::TransferInventoryItemAutoPlaceSlot, inventorySourceRevision_, recipient->inventoryRevision}, true};"
+  "inventorySourceSlot_ = 0xffff;")
 
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the

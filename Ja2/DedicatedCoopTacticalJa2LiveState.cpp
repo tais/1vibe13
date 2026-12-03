@@ -392,6 +392,9 @@ bool DedicatedCoopTacticalJa2LiveState::prepareSwapInventorySlots(
 	return true;
 }
 
+static_assert(CoopSession::TransferInventoryItemAutoPlaceSlot == TransferInventoryAutoPlaceSlot,
+	"the wire's world-click pass is the native command's");
+
 bool DedicatedCoopTacticalJa2LiveState::prepareTransferInventoryItem(
 	TacticalEntityId actor, TacticalEntityId target,
 	std::uint16_t sourceSlot, std::uint16_t destinationSlot,

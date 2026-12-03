@@ -105,6 +105,11 @@ struct TransferInventoryItemTacticalIntent
 	std::uint64_t expectedInventoryRevision = 0;
 	std::uint64_t expectedTargetInventoryRevision = 0;
 };
+// The destination of stock's pass by a click on a teammate (Interface
+// Items.cpp, HandleItemPointerClick; 11.21): the authority places the object as
+// stock's AutoPlaceObject does, at stock's 3 AP each. Any other value names an
+// empty slot (stock's merc-panel placement, 2 AP each).
+constexpr std::uint16_t TransferInventoryItemAutoPlaceSlot = 255;
 
 // One exact visible ground stack into an explicitly selected empty pocket.
 struct PickupWorldItemTacticalIntent

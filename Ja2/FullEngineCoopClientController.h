@@ -236,6 +236,13 @@ public:
 	// the merc and that he takes it.
 	FullEngineCoopClientIntentRequest giveHeldItem(const FullEngineCoopClientControllerView& view,
 		TacticalEntityId target) noexcept;
+	// Stock's item cursor over a teammate in the world (11.21;
+	// HandleItemPointerClick): the held hand or pocket object passed to him,
+	// the authority placing it as stock's AutoPlaceObject does at 3 AP each.
+	// Only the player's own mercs (whose inventories this client holds).
+	bool passTarget(const FullEngineCoopClientControllerView& view, TacticalEntityId teammate) const noexcept;
+	FullEngineCoopClientIntentRequest passHeldItem(const FullEngineCoopClientControllerView& view,
+		TacticalEntityId teammate) noexcept;
 	// Fit the object in `sourceSlot` onto the one in `targetSlot` (the Screen
 	// uses the selected inventory item and the hand). A public preflight only:
 	// both slots must hold an ordinary object of the selected owned merc.
