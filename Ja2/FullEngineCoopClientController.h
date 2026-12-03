@@ -212,6 +212,13 @@ public:
 	// the held object (the selected source pocket) dropped by a click on the
 	// merc's own tile or one beside him. The authority drops it at his feet.
 	FullEngineCoopClientIntentRequest dropHeldItem(const FullEngineCoopClientControllerView& view) noexcept;
+	// Stock's hand cursor over the items at the selected merc's feet (11.16;
+	// Handle UI.cpp, UIHandleInteractiveTilesAndItemsOnTerrain): a click on his
+	// own tile picks the top item up, the authority placing it as stock's
+	// AutoPlaceObject does (SoldierGetItemFromWorld). Not with an item held.
+	bool itemsAtFeet(const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept;
+	FullEngineCoopClientIntentRequest pickUpAtFeet(const FullEngineCoopClientControllerView& view,
+		std::int32_t grid) noexcept;
 	// Stock's item cursor over the merc's body in his panel (11.15;
 	// SMInvClickCamoCallback -> ApplyConsumable): the held item used on him.
 	// The object leaves the cursor; the authority decides whether it applies.

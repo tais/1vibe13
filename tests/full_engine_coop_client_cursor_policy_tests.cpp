@@ -75,6 +75,21 @@ int main()
 	input.lookCursor = true;
 	input.overExitGrid = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Look, "stock's look cursor shows while L is up");
+	// 11.16: stock's hand over the items at the merc's feet; the OK hand in
+	// turn-based combat. Stock looks for items before interactive tiles.
+	input = OverTheMap();
+	input.overItemsAtFeet = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Pickup, "items at the merc's feet show stock's hand");
+	input.turnBasedCombat = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat, "in turn-based combat it is the OK hand");
+	input.overUsableDoor = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat, "items come before a door, as in stock");
+	input.targetingAttack = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Target, "the action cursor wins over items");
+	input = OverTheMap();
+	input.overItemsAtFeet = true;
+	input.inventoryOpen = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "the open inventory keeps the plain arrow");
 	input = OverTheMap();
 	input.selectingFirstAid = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Aid, "picking a patient shows the first-aid cross");

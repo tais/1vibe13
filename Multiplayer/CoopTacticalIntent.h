@@ -113,6 +113,10 @@ struct PickupWorldItemTacticalIntent
 	std::uint16_t destinationSlot = 0;
 	std::uint64_t expectedInventoryRevision = 0;
 };
+// The destination of stock's ground pickup (Handle Items.cpp,
+// SoldierGetItemFromWorld): the authority places the object as stock's
+// AutoPlaceObject does (11.16). Every other value names an empty pocket.
+constexpr std::uint16_t PickupWorldItemAutoPlaceSlot = 255;
 
 // Whole ordinary pocket stack onto the actor's current safe, empty tile.
 // The client names no destination, world item, or native object properties.

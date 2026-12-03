@@ -2138,6 +2138,34 @@ struct PickupFixture : InventoryFixture
 	}
 };
 
+// 11.16: stock's hand over the items at the merc's feet. A click on his own
+// tile picks the top item up as one command asking the authority for stock's
+// AutoPlaceObject; nothing else is a pickup.
+void TestItemsAtFeetArePickedUpByAClickWithStocksAutoPlacement()
+{
+	PickupFixture fixture; auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	const std::int32_t feet = fixture.snapshot.find({1,1})->grid;
+	CHECK(feet == fixture.first.groundGrid, "the fixture's ground list lies at the merc's feet");
+	CHECK(controller.itemsAtFeet(view, feet) && !controller.itemsAtFeet(view, feet + 1) &&
+		!controller.itemsAtFeet(view, -1), "only the merc's own tile with items shows the hand");
+	const auto result = controller.pickUpAtFeet(view, feet);
+	const auto* pickup = std::get_if<CoopSession::PickupWorldItemTacticalIntent>(&result.payload);
+	CHECK(result && result.actor == (TacticalEntityId{1,1}) && pickup && pickup->item == (TacticalWorldItemId{30,7}) &&
+		pickup->destinationSlot == CoopSession::PickupWorldItemAutoPlaceSlot &&
+		pickup->expectedInventoryRevision == fixture.first.inventoryRevision,
+		"the click picks the top item up and lets the authority place it as stock does");
+	CHECK(!controller.pickUpAtFeet(view, feet + 1), "another tile is no pickup");
+	CHECK(controller.openInventory(view) && controller.pickUpAtFeet(view, feet),
+		"with the panel up and nothing held the click still picks up");
+	CHECK(controller.selectInventorySource(view,14) && !controller.itemsAtFeet(view, feet) &&
+		!controller.pickUpAtFeet(view, feet), "with an item held the click is the drop, not a pickup");
+	const auto busy = fixture.view(1);
+	CHECK(!controller.itemsAtFeet(busy, feet), "an outstanding command shows no hand");
+	fixture.first.groundItems.clear();
+	CHECK(!controller.itemsAtFeet(fixture.view(), feet), "no items, no hand");
+}
+
 void TestGroundPickupSelectsExactAuthorityIdAndEmptyPocket()
 {
 	PickupFixture fixture;
@@ -2378,6 +2406,7 @@ int main()
 	TestHeldItemFittedOntoAnotherLeavesTheCursor();
 	TestSpaceWithThePanelUpFollowsStock();
 	TestHeldItemIsUsedByAClickOnTheBody();
+	TestItemsAtFeetArePickedUpByAClickWithStocksAutoPlacement();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();
 	TestInventoryContextChangesRevokeRetainedChoices();

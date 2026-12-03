@@ -1527,6 +1527,28 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::dropHeldItem(
 	return result;
 }
 
+bool FullEngineCoopClientController::itemsAtFeet(
+	const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept
+{
+	if (!actionsEnabled(view) || transferringInventory() || pickingUpInventory() ||
+		(inventoryOpen_ && inventorySourceSlot_ != 0xffff)) return false;
+	const TacticalActorSnapshot* const actor = view.snapshot->find(selectedActor_);
+	const auto* inventory = view.inventoryFor(selectedActor_);
+	return actor != nullptr && inventory != nullptr && grid >= 0 && grid == actor->grid &&
+		inventory->groundGrid == actor->grid && inventory->groundLevel == actor->level &&
+		!inventory->groundItems.empty();
+}
+
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::pickUpAtFeet(
+	const FullEngineCoopClientControllerView& view, std::int32_t grid) noexcept
+{
+	synchronize(view);
+	if (!itemsAtFeet(view, grid)) return {};
+	const auto* inventory = view.inventoryFor(selectedActor_);
+	return {selectedActor_, CoopSession::PickupWorldItemTacticalIntent{inventory->groundItems.front().id,
+		CoopSession::PickupWorldItemAutoPlaceSlot, inventory->inventoryRevision}, true};
+}
+
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::useHeldItem(
 	const FullEngineCoopClientControllerView& view) noexcept
 {

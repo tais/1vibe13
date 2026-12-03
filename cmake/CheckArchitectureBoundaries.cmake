@@ -6790,6 +6790,51 @@ foreach(coop_stock_use_forbidden IN ITEMS "key == 'u'" "key == 'U'"
   endif()
 endforeach()
 
+# 11.16: stock's ground pickup (SoldierGetItemFromWorld). A click on the items
+# at the merc's feet (stock's hand cursor, items before doors) asks for pocket
+# 255; the authority runs stock's AutoPlaceObject on the ground object with the
+# whole inventory pinned, charges stock's AP only for a whole pickup, leaves a
+# partly placed rest on the ground and refuses when nothing fits.
+file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_autoplace_pickup_source)
+require_ordered_fragments(coop_autoplace_pickup_source
+  "The auto-placed ground pickup must be stock's AutoPlaceObject on the ground object"
+  "std::uint64_t CaptureAutoPlaceInventoryState(const TacticalActor& actor) noexcept"
+  "if (CaptureAutoPlaceInventoryState(*live) != command.destinationStateFingerprint ||"
+  "CommandDisposition ExecuteAutoPlacedGroundPickup(const AuthoritativePickupWorldItemCommand& value,"
+  "const BOOLEAN placed = AutoPlaceObject(actor, &item->object, TRUE);"
+  "DeductPoints(actor, value.expectedActionPointCost, 0);"
+  "return CommandDisposition::Discard;"
+  "MarkJa2TacticalWorldIntegrityFailure();"
+  "if (value.destinationSlot == AuthoritativePickupAutoPlaceSlot)"
+  "return ExecuteAutoPlacedGroundPickup(value, actor, item, beforeAP, chargedAP);"
+  "prepared.destinationStateFingerprint = autoPlace ? CaptureAutoPlaceInventoryState(*live) :")
+extract_brace_bounded_slice(coop_autoplace_pickup_source
+  "TacticalActor* actor, WORLDITEM* item, INT16 beforeAP, INT16 chargedAP)"
+  coop_autoplace_pickup_execute "Cannot bound the auto-placed ground pickup")
+foreach(coop_autoplace_forbidden IN ITEMS
+    "gpItemPointer" "TryDispatch" "SoldierGetItemFromWorld" "SoldierPickupItem" "HandleAutoPlaceFail"
+    "InternalBeginItemPointer" "AddItemToPool")
+  string(FIND "${coop_autoplace_pickup_execute}" "${coop_autoplace_forbidden}" coop_autoplace_forbidden_position)
+  if(NOT coop_autoplace_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The auto-placed ground pickup gained a cursor or UI path: ${coop_autoplace_forbidden}")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopTacticalIntent.h" coop_autoplace_intent_source)
+require_ordered_fragments(coop_autoplace_intent_source
+  "The wire's ground pickup must name stock's auto placement as pocket 255"
+  "constexpr std::uint16_t PickupWorldItemAutoPlaceSlot = 255;")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op Screen must pick up the items at the merc's feet by a click, before doors"
+  "Controller.itemsAtFeet(view, click.grid))"
+  "(void)Submit(Controller.pickUpAtFeet(view, click.grid), view);"
+  "// Stock's door click: a door the merc stands at opens or closes; a"
+  "input.overItemsAtFeet = !ActorUnderMouse() && Controller.itemsAtFeet(doorView, GridUnderMouse());")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_autoplace_cursor_source)
+require_ordered_fragments(coop_autoplace_cursor_source
+  "The co-op cursor must show stock's hand over items before a door"
+  "if (input.overItemsAtFeet) return input.turnBasedCombat ? Cursor::PickupCombat : Cursor::Pickup;"
+  "if (input.overUsableDoor) return Cursor::Door;")
+
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the
 # client's view was behind (NotBaselineReady); any other refusal stands.

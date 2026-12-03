@@ -5996,3 +5996,59 @@ line. The old controller-direct `USE` driver verb is gone.
 
 Negative control (the body click ignored): the use probe fails with "the click
 on the merc's body sent no use: no receipt within 30 s".
+
+## Phase 11.16: stock's hand picks up the items at the merc's feet (server + client)
+
+- In stock, the move cursor turns into a hand over a visible item pool
+  (`UIHandleInteractiveTilesAndItemsOnTerrain`: the normal hand in real time,
+  the OK hand in turn-based combat; items are checked before doors). A click
+  walks there and picks the item up: one item goes through `AutoPlaceObject`
+  into the inventory (`SoldierGetItemFromWorld`), the AP is charged only when
+  it is taken whole, and if nothing fits it lands on the cursor.
+- The co-op pickup needed the client to name an exact empty pocket (P, then a
+  pocket), which the client cannot choose as stock does: it doesn't know the
+  pocket sizes or stock's placement order (stack first, guns to the hands,
+  armour to the body...).
+- Now the wire's pickup takes pocket 255 for "stock's auto placement"
+  (`PickupWorldItemAutoPlaceSlot`; same 18-byte payload). The authority
+  prepares the same retained pickup command with pocket 255 and the whole
+  inventory pinned (`CaptureAutoPlaceInventoryState`) instead of one pocket.
+  At execution it runs stock's `AutoPlaceObject` on the ground object itself
+  (`ExecuteAutoPlacedGroundPickup`):
+  - taken whole: it leaves the pool and the merc pays stock's AP;
+  - partly placed (a stack that only partly fits): the rest stays on the
+    ground and nothing is charged, as in stock;
+  - nothing fits: refused, nothing changed (stock puts it on the cursor; the
+    client has no native cursor for it yet).
+  The exact-pocket pickup is unchanged and keeps its ratchet guard against
+  any implicit placement; the auto placement lives in its own function with
+  its own guard (no cursor, no stock UI pickup, no pool insertion).
+- Client: with the merc selected, the cursor shows stock's hand over his own
+  tile when items lie there (not over his body); a click picks the top item
+  up with pocket 255, with the panel down or up (with an item held the same
+  click is the drop, 11.11).
+- Unlike stock: only the merc's own tile (no walk-up to a pool further away),
+  the top item per click (no multi-item pickup menu), and the P list stays
+  for picking into a chosen pocket until the cursor fallback exists.
+
+Tests: the native ground pickup fixture (an auto placement is prepared with
+the whole inventory pinned and journals as the same tag-38 command with pocket
+255; an inventory changed after preparation refuses; taken whole: the item
+leaves the pool and stock's 4 AP are charged once, and a replay cannot take it
+twice; no room: nothing moves and nothing is charged; a partly placed stack
+leaves the rest on the ground free), the intent codec (pocket 255 round
+trips), the controller test (the hand only on the merc's own tile with items;
+the top item with pocket 255; with the panel up too; not with an item held,
+an outstanding command or no items), the cursor policy (the hand, the OK hand
+in turn-based combat, before doors, after the action cursor, the arrow with
+the panel up) and ratchet rules.
+
+Installed evidence (`full_engine_coop_installed_complex_items.py`): the test
+host drops a grenade at the merc's feet; Space selects the merc and clicks on
+his own tile (driver `FEET_CLICK`, a point no body covers) pick up the top
+item until the grenade is taken; the merc's grenades grow by one wherever
+stock's placement put it. The probe used the controller-direct `PICKUP` into a
+seeded pocket before.
+
+Negative control (the authority refuses pocket 255): the complex-items probe
+fails with "the pickup was refused" (status 2, reason 12).

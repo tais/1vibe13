@@ -6,8 +6,11 @@ play. The test host gives the first player merc a gun from the game data with
 an attachment fitted through the stock attach, a key and a grenade, and drops
 a second grenade at that merc's feet. The owner's private inventory view then
 lists all three as ordinary (movable) rather than complex, and the owner picks
-the grounded grenade up through the shipping controller (the stock pickup).
-Seeded fixture; controller input, not physical OS input or painted pixels.
+the grounded grenade up with stock's hand (11.16): Space selects the merc and a
+click on his own tile picks up the top item there; the authority places it as
+stock's AutoPlaceObject does (SoldierGetItemFromWorld), so the probe checks
+the merc's grenades grew by one wherever stock put it. Seeded fixture; queued
+Screen input, not physical OS input or painted pixels.
 """
 import argparse
 import json
@@ -20,6 +23,7 @@ from full_engine_coop_installed_campaign import qualification_guard
 from full_engine_coop_installed_door_actions import owner_of
 from full_engine_coop_installed_exit_grid import seed_victory
 from full_engine_coop_installed_movement import _Probe, _states
+from full_engine_coop_installed_npc_dialogue import wait_inventory_ui
 from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
@@ -73,6 +77,11 @@ def ground_grenade(inventory, item):
         if ground["summary"]["item"] == item:
             return tuple(ground["id"]), ground["summary"]
     return None, None
+
+
+def carried(inventory, item):
+    """How many of the item the merc carries, over all his slots."""
+    return sum(slot["count"] for slot in inventory["slots"] if slot["item"] == item)
 
 
 def main(argv=None):
@@ -134,45 +143,57 @@ def main(argv=None):
         evidence["support"] = support
         if any(value != ORDINARY for value in support.values()):
             raise SmokeFailure(f"seeded campaign loot is still complex in the owner's view: {support}")
-        picked = None
-        # The pocket the stock fit rule accepts (the client cannot know pocket
-        # capacities); a stale view gets a fresh revision, never another pocket.
-        for destination in [seed["pocket"]] * 3:
-            states = _states(probes, deadline, guard)
-            inventory = inventory_of(states[owner], identity)
-            item, _ = ground_grenade(inventory, seed["grenade"])
-            reply = probes[owner].receive(probes[owner].send("PICKUP", *identity, *item, destination, inventory["revision"]),
-                                          ("pickup", "error"), deadline, guard)
-            attempt = {"destination": destination, "reply": reply}
+        # Stock's hand (11.16): Space to the merc, then clicks on his own tile
+        # until the grounded grenade is taken (other loot may lie on top); the
+        # authority places each item as stock's AutoPlaceObject does.
+        from full_engine_coop_installed_attach import select_merc
+        probe = probes[owner]
+        select_merc(probe, guard, identity, len(states[owner]["assigned"]), timeout)
+        before = carried(inventory, seed["grenade"])
+        evidence["grenades_before"] = before
+        for _ in range(6):
+            inventory = inventory_of(_states(probes, deadline, guard)[owner], identity)
+            if not ground_grenade(inventory, seed["grenade"])[0]:
+                break
+            ui = wait_inventory_ui(probe, guard, lambda ui: not ui["open"] and ui["outstanding"] == 0 and
+                                   tuple(ui["actor"]) == identity, timeout, "the merc idle with the panel down")
+            previous = (ui.get("receipt") or {}).get("command", 0)
+            reply = probe.receive(probe.send("FEET_CLICK", *identity, ui["inventory_revision"]),
+                                  ("feet_click", "error"), deadline, guard)
+            attempt = {"reply": reply}
             evidence["attempts"].append(attempt)
-            if reply.get("kind") != "pickup" or not reply.get("submitted"):
-                continue
+            if reply.get("kind") != "feet_click" or not reply.get("queued"):
+                raise SmokeFailure(f"the click on the merc's tile was not queued: {reply}")
             receipt = None
-            while time.monotonic() < deadline:
+            answered_by = min(deadline, time.monotonic() + 30)
+            while time.monotonic() < answered_by:
                 current = (_states(probes, deadline, guard)[owner].get("receipt") or {})
-                if current.get("command") == reply["command"] and current.get("status") in (2, 3, 4, 5):
+                if current.get("command", 0) > previous and current.get("status") in (2, 3, 4, 5):
                     receipt = current
                     break
                 time.sleep(0.1)
             attempt["receipt"] = receipt
-            if receipt and receipt["status"] == 3:
-                picked = destination
-                break
-        if picked is None:
-            raise SmokeFailure(f"the grounded grenade was never picked up: {evidence['attempts']}")
+            if receipt is None:
+                raise SmokeFailure("the click on the merc's tile sent no pickup: no receipt within 30 s")
+            if receipt["status"] != 3:
+                raise SmokeFailure(f"the pickup was refused: {receipt}")
+        else:
+            raise SmokeFailure(f"six clicks never took the grounded grenade: {evidence['attempts']}")
         while time.monotonic() < deadline:
             inventory = inventory_of(_states(probes, deadline, guard)[owner], identity)
-            slot = next(slot for slot in inventory["slots"] if slot["slot"] == picked)
-            if slot["item"] == seed["grenade"] and not ground_grenade(inventory, seed["grenade"])[0]:
+            if carried(inventory, seed["grenade"]) == before + 1 and not ground_grenade(inventory, seed["grenade"])[0]:
                 break
             time.sleep(0.2)
         else:
-            raise SmokeFailure("the picked-up grenade never showed in the pocket")
+            raise SmokeFailure("the picked-up grenade never showed in the merc's inventory")
+        picked = [slot["slot"] for slot in inventory["slots"] if slot["item"] == seed["grenade"]]
+        evidence["grenade_slots_after"] = picked
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
-        print(f"PASS: a gun with a fitted attachment, a key and a grenade are ordinary in the owner's view; the "
-              f"grounded grenade was picked up into pocket {picked}.", flush=True)
+        print(f"PASS: a gun with a fitted attachment, a key and a grenade are ordinary in the owner's view; a "
+              f"click on the merc's tile picked the grounded grenade up and stock's placement put it in slot(s) "
+              f"{picked} ({before} -> {before + 1} grenades).", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

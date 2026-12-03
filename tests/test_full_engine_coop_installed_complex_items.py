@@ -23,6 +23,12 @@ class ComplexItemsProbeTests(unittest.TestCase):
         self.assertEqual(complex_items.ground_grenade(inventory, 999), (None, None))
         self.assertIs(complex_items.inventory_of({"inventories": [inventory]}, (0, 1)), inventory)
 
+    def test_carried_counts_the_item_over_every_slot(self):
+        inventory = {"slots": [{"slot": 5, "item": 131, "count": 1}, {"slot": 21, "item": 131, "count": 3},
+                               {"slot": 22, "item": 5, "count": 2}, {"slot": 23, "item": 0, "count": 0}]}
+        self.assertEqual(complex_items.carried(inventory, 131), 4)
+        self.assertEqual(complex_items.carried(inventory, 999), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

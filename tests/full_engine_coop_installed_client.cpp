@@ -2988,6 +2988,46 @@ void ReplyUseInput(std::uint64_t request, const std::array<std::uint64_t, 4>& va
 	FlushReply();
 }
 
+// FEET_CLICK actor-slot incarnation inventory-revision: stock's hand over the
+// items at the merc's feet (11.16). One click on a point of the selected
+// merc's own tile that no body covers (above the panel when it is up); the
+// shipping Screen sends the pickup with stock's auto placement.
+void ReplyFeetClick(std::uint64_t request, const std::array<std::uint64_t, 3>& values, unsigned& inputs) noexcept
+{
+	InventoryUiObservation observation;
+	const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
+	const TacticalActorSnapshot* merc = nullptr;
+	if (inputs >= MaximumInventoryUiInputs || GetCurrentScreen() != GAME_SCREEN || !ObserveInventoryUi(observation) ||
+		observation.actor != actor || observation.owner->inventoryRevision != values[2] ||
+		observation.presentation.outstandingCommandId != 0 || GetInputQueueStatistics().queued != 0 ||
+		(merc = observation.presentation.snapshot->find(actor)) == nullptr ||
+		observation.owner->groundGrid != merc->grid || observation.owner->groundLevel != merc->level ||
+		observation.owner->groundItems.empty())
+	{
+		ReplyError(request, "feet click requires the selected merc with items at his feet; no retry");
+		return;
+	}
+	std::array<std::int32_t, 2> point{};
+	std::int64_t samples = 0;
+	if (!FindUncoveredGridPoint(static_cast<std::uint64_t>(merc->grid), observation.controls.open, point, samples))
+	{
+		ReplyError(request, "no uncovered point of the merc's tile is on screen; centre the camera");
+		return;
+	}
+	++inputs;
+	gusMouseXPos = static_cast<INT16>(point[0]);
+	gusMouseYPos = static_cast<INT16>(point[1]);
+	std::uint64_t accepted = 0;
+	const bool queued = QueueInventoryUiPair(true,
+		(static_cast<UINT32>(point[1]) << 16) | static_cast<UINT32>(point[0]), accepted);
+	const auto top = observation.owner->groundItems.front().id;
+	std::printf("%s{\"request\":%llu,\"kind\":\"feet_click\",\"queued\":%s,\"grid\":%d,\"top\":[%u,%u],"
+		"\"ground_count\":%u,\"at\":[%d,%d]}", ReplyPrefix, static_cast<unsigned long long>(request),
+		queued ? "true" : "false", int(merc->grid), unsigned(top.slot), unsigned(top.incarnation),
+		unsigned(observation.owner->groundItems.size()), int(point[0]), int(point[1]));
+	FlushReply();
+}
+
 void ReplyRosterCapture(std::uint64_t request, const std::array<std::uint64_t, 6>& values,
 	bool priorCapture, bool& captured) noexcept
 {
@@ -3485,6 +3525,20 @@ private:
 				values[2] > UINT16_MAX || values[3] == 0 || values[3] > UINT32_MAX || values[4] > UINT16_MAX)
 				ReplyError(request, "PASS_INPUT needs holder slot/incarnation, recipient slot/incarnation and a pocket");
 			else ReplyPassInput(request, values, inventoryUiInputs_);
+			return;
+		}
+		if (operation == "FEET_CLICK")
+		{
+			std::array<std::uint64_t, 3> values{}; bool parsed = true;
+			for (auto& value : values)
+			{
+				std::string_view token;
+				if (!cursor.next(token) || !ParseInteger(token, value)) { parsed = false; break; }
+			}
+			if (!parsed || !cursor.exhausted() || values[0] > UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX ||
+				values[2] == 0)
+				ReplyError(request, "FEET_CLICK needs the merc's slot, incarnation and inventory revision");
+			else ReplyFeetClick(request, values, inventoryUiInputs_);
 			return;
 		}
 		if (operation == "USE_INPUT")

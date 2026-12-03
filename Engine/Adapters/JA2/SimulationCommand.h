@@ -1731,12 +1731,18 @@ constexpr bool IsSupportedAuthoritativePickupPocket(std::uint8_t slot) noexcept
 	return slot >= 14 && slot < 55;
 }
 
+// A prepared pickup with this destination runs stock's AutoPlaceObject on the
+// ground object (SoldierGetItemFromWorld, 11.16); its destination fingerprint
+// pins the whole inventory instead of one empty pocket.
+constexpr std::uint8_t AuthoritativePickupAutoPlaceSlot = UINT8_MAX;
+
 constexpr bool IsStructurallyValidAuthoritativePickupWorldItemCommand(
 	const AuthoritativePickupWorldItemCommand& command) noexcept
 {
 	return command.soldier.valid() && command.item.valid() &&
 		command.item.slot <= TacticalMaximumWorldItemSlot &&
-		IsSupportedAuthoritativePickupPocket(command.destinationSlot) &&
+		(IsSupportedAuthoritativePickupPocket(command.destinationSlot) ||
+			command.destinationSlot == AuthoritativePickupAutoPlaceSlot) &&
 		command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
 		command.expectedActorGrid >= 0 &&
 		(command.expectedActorLevel == 0 || command.expectedActorLevel == 1) &&

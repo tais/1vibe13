@@ -412,6 +412,9 @@ bool DedicatedCoopTacticalJa2LiveState::prepareTransferInventoryItem(
 			static_cast<std::uint8_t>(destinationSlot), command);
 }
 
+static_assert(CoopSession::PickupWorldItemAutoPlaceSlot == AuthoritativePickupAutoPlaceSlot,
+	"the wire's auto-placement destination is the native command's");
+
 bool DedicatedCoopTacticalJa2LiveState::preparePickupWorldItem(
 	TacticalEntityId actor, TacticalWorldItemId item, std::uint16_t destinationSlot,
 	std::uint64_t expectedInventoryRevision, AuthoritativePickupWorldItemCommand& command) const noexcept

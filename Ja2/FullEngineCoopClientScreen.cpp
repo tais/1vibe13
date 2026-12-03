@@ -1287,6 +1287,16 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 						TileBesideSelected(presentation, click.grid))
 						(void)Submit(Controller.dropHeldItem(view), view);
 				}
+				// With nothing held, stock's hand over the items at the merc's feet
+				// still picks the top one up with the panel up (11.16).
+				else if (!onPanel && !ActorUnderMouse())
+				{
+					FullEngineCoopClientPresentationClick click;
+					if (ResolveFullEngineCoopClientPresentationClick(x, y, click) &&
+						click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
+						Controller.itemsAtFeet(view, click.grid))
+						(void)Submit(Controller.pickUpAtFeet(view, click.grid), view);
+				}
 				continue;
 			}
 			if (Controller.selectingDoor())
@@ -1365,6 +1375,15 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				HandleReturnToMapInput(ExitKey::ArmExit, KEY_UP);
 				const TacticalActorSnapshot* const merc = presentation.snapshot->find(Controller.selectedActor());
 				if (merc == nullptr || ExitGridAt(presentation, merc->grid)) continue;
+			}
+			// Stock's hand over the items at the merc's feet (11.16): the click
+			// picks the top one up, the authority placing it as stock's
+			// AutoPlaceObject does. Stock looks for items before doors.
+			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid && !ActorUnderMouse() &&
+				Controller.itemsAtFeet(view, click.grid))
+			{
+				(void)Submit(Controller.pickUpAtFeet(view, click.grid), view);
+				continue;
 			}
 			// Stock's door click: a door the merc stands at opens or closes; a
 			// locked one answers with the door menu (RefreshDoorMenu); a far one
@@ -2311,6 +2330,8 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 		case Cursor::Talk: return CURSOR_TALK;
 		case Cursor::ExitGrid: return CURSOR_EXIT_GRID;
 		case Cursor::Look: return CURSOR_LOOK;
+		case Cursor::Pickup: return CURSOR_NORMGRAB;
+		case Cursor::PickupCombat: return CURSOR_HANDGRAB;
 		case Cursor::Normal: break;
 	}
 	return CURSOR_NORMAL;
@@ -2338,6 +2359,8 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		input.overUsableDoor = !ActorUnderMouse() && Controller.doorReachable(doorView, GridUnderMouse());
 		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();
 		input.overExitGrid = !ActorUnderMouse() && ExitGridAt(doorPresentation, GridUnderMouse());
+		input.overItemsAtFeet = !ActorUnderMouse() && Controller.itemsAtFeet(doorView, GridUnderMouse());
+		input.turnBasedCombat = TurnBasedCombat(doorPresentation);
 	}
 	input.selectingFirstAid = Controller.selectingFirstAid() || Controller.aidTargeting();
 	input.enteringDestination = Controller.enteringDestination();

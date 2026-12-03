@@ -663,7 +663,17 @@ void TestIntentCodec()
 		CHECK(EncodeTacticalIntent(invalidPickup, output) == TacticalIntentCodecResult::Invalid &&
 			output == std::vector<std::uint8_t>({0xaa}), "malformed direct pickup encoding preserves bytes");
 	}
-	TacticalIntent dropIntent = intent;
+	// 11.16: pocket 255 asks the authority for stock's AutoPlaceObject.
+	TacticalIntent autoPickup = pickupIntent;
+	std::get<PickupWorldItemTacticalIntent>(autoPickup.payload).destinationSlot = PickupWorldItemAutoPlaceSlot;
+	std::vector<std::uint8_t> autoBytes;
+	TacticalIntent autoDecoded = sentinel;
+	CHECK(PickupWorldItemAutoPlaceSlot == 255 &&
+		EncodeTacticalIntent(autoPickup, autoBytes) == TacticalIntentCodecResult::Success && autoBytes.size() == 90 &&
+		autoBytes[80] == 255 && autoBytes[81] == 0 &&
+		DecodeTacticalIntent(autoBytes, autoDecoded) == TacticalIntentCodecResult::Success &&
+		SameIntent(autoDecoded, autoPickup), "the auto-placement pickup is the same 18-byte payload with pocket 255");
+		TacticalIntent dropIntent = intent;
 	dropIntent.payload = DropInventoryItemTacticalIntent{54, UINT64_C(0x1817161514131211)};
 	std::vector<std::uint8_t> dropBytes;
 	CHECK(EncodeTacticalIntent(dropIntent, dropBytes) == TacticalIntentCodecResult::Success &&

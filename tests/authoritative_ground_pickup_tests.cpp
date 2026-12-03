@@ -751,7 +751,8 @@ int main(int argc, char** argv)
 	for (const auto offset : {std::size_t{35}, std::size_t{50}, std::size_t{71}, std::size_t{109}, std::size_t{110}})
 	{
 		auto malformed = encoded;
-		malformed[offset] = 255;
+		// 255 in the pocket byte (offset 50) is stock's auto placement (11.16).
+		malformed[offset] = offset == 50 ? 254 : 255;
 		dropped = 42;
 		CHECK(DecodeSimulationCommandJournal(malformed, decoded, dropped) == SimulationCommandJournalDecodeResult::Invalid &&
 			dropped == 42 && decoded.size() == 1, "malformed pickup wire tag/pocket/floor/source/authority rejects transactionally");
@@ -798,6 +799,71 @@ int main(int argc, char** argv)
 		dispatch(competing).status == SimulationCommandDispatchStatus::Applied &&
 		competitor.actionPoints().current() == 0 && competitor.inventory()[BIGPOCK2POS][0]->data.objectStatus == 49,
 		"native real-time pickup needs no combat AP and still moves the exact object once");
+	// 11.16: stock's single-item pickup (Handle Items.cpp, SoldierGetItemFromWorld)
+	// when the client names no pocket: the ground object goes through stock's
+	// AutoPlaceObject; the whole inventory is pinned instead of one pocket.
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+	actor.actionPoints().current() = 20;
+	const auto kitsCarried = [&] {
+		unsigned total = 0;
+		for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+			if (actor.inventory()[slot].exists() && actor.inventory()[slot].usItem == FIRSTAIDKIT)
+				total += actor.inventory()[slot].ubNumberOfObjects;
+		return total;
+	};
+	const unsigned carriedBefore = kitsCarried();
+	const auto autoItem = insert(FIRSTAIDKIT, 1, 61);
+	AuthoritativePickupWorldItemCommand autoPick;
+	CHECK(autoItem.valid() &&
+		PrepareAuthoritativePickupWorldItemCommand(actorId, autoItem, AuthoritativePickupAutoPlaceSlot, autoPick) &&
+		autoPick.destinationSlot == AuthoritativePickupAutoPlaceSlot && autoPick.destinationStateFingerprint != 0 &&
+		IsStructurallyValidSimulationCommand(SimulationCommand{autoPick}),
+		"the server prepares stock's auto placement with the whole inventory pinned");
+	std::vector<std::uint8_t> autoEncoded, autoReencoded;
+	std::vector<RecordedSimulationCommand> autoDecoded;
+	std::uint64_t autoDropped = 7;
+	CHECK(EncodeSimulationCommandJournal({RecordedSimulationCommand{7, 10, CommandJournalStatus::Queued,
+			SimulationCommand{autoPick}}}, 0, autoEncoded) && autoEncoded.size() == 111 && autoEncoded[50] == 255 &&
+		DecodeSimulationCommandJournal(autoEncoded, autoDecoded, autoDropped) == SimulationCommandJournalDecodeResult::Success &&
+		EncodeSimulationCommandJournal(autoDecoded, autoDropped, autoReencoded) && autoReencoded == autoEncoded,
+		"the auto placement journals as the same tag-38 command with pocket 255");
+	AuthoritativePickupWorldItemCommand staleAuto;
+	CHECK(PrepareAuthoritativePickupWorldItemCommand(actorId, autoItem, AuthoritativePickupAutoPlaceSlot, staleAuto),
+		"a second auto placement of the same object is prepared");
+	MakeObject(actor.inventory()[SMALLPOCK8POS], KEY_1, 1, 100);
+	CHECK(dispatch(staleAuto).status == SimulationCommandDispatchStatus::Discarded &&
+		ResolveJa2TacticalWorldItem(autoItem) != nullptr && actor.actionPoints().current() == 20,
+		"an inventory that changed after preparation refuses the auto placement");
+	actor.inventory()[SMALLPOCK8POS].initialize();
+	CHECK(PrepareAuthoritativePickupWorldItemCommand(actorId, autoItem, AuthoritativePickupAutoPlaceSlot, autoPick) &&
+		dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied &&
+		ResolveJa2TacticalWorldItem(autoItem) == nullptr && !ItemExistsAtLocation(origin, autoItem.slot, FIRST_LEVEL) &&
+		kitsCarried() == carriedBefore + 1 && actor.actionPoints().current() == 16 && gpItemPointer == nullptr,
+		"stock's auto placement takes the whole object, retires the ground item and charges stock's 4 AP once");
+	CHECK(dispatch(autoPick).status == SimulationCommandDispatchStatus::Discarded && kitsCarried() == carriedBefore + 1 &&
+		actor.actionPoints().current() == 16, "a replayed auto placement cannot pick the object up twice");
+	// No room: every slot holds a knife a kit cannot stack with.
+	std::vector<OBJECTTYPE> kept;
+	for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) kept.push_back(actor.inventory()[slot]);
+	for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+		MakeObject(actor.inventory()[slot], COMBAT_KNIFE, 1, 90);
+	const auto noRoom = insert(FIRSTAIDKIT, 1, 55);
+	CHECK(PrepareAuthoritativePickupWorldItemCommand(actorId, noRoom, AuthoritativePickupAutoPlaceSlot, autoPick) &&
+		dispatch(autoPick).status == SimulationCommandDispatchStatus::Discarded &&
+		ResolveJa2TacticalWorldItem(noRoom) != nullptr &&
+		ResolveJa2TacticalWorldItem(noRoom)->object.ubNumberOfObjects == 1 &&
+		actor.actionPoints().current() == 16 && IsJa2TacticalWorldIntegrityValid(),
+		"with no room nothing moves, nothing is charged and the world stays valid");
+	// Room for part of a stack: stock stacks what fits and leaves the rest.
+	MakeObject(actor.inventory()[BIGPOCK1POS], FIRSTAIDKIT, 2, 70);
+	const auto partial = insert(FIRSTAIDKIT, 4, 66);
+	CHECK(PrepareAuthoritativePickupWorldItemCommand(actorId, partial, AuthoritativePickupAutoPlaceSlot, autoPick) &&
+		dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied &&
+		actor.inventory()[BIGPOCK1POS].ubNumberOfObjects == 4 && ResolveJa2TacticalWorldItem(partial) != nullptr &&
+		ResolveJa2TacticalWorldItem(partial)->object.ubNumberOfObjects == 2 &&
+		actor.actionPoints().current() == 16 && IsJa2TacticalWorldIntegrityValid(),
+		"a partly placed stack leaves the rest on the ground and, as in stock, charges nothing");
+	for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) actor.inventory()[slot] = kept[slot];
 	cleanup();
 	std::printf("authoritative ground pickup: %d failure(s)\n", failures);
 	return failures ? 1 : 0;

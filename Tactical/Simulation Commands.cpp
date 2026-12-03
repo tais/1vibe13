@@ -1072,6 +1072,27 @@ namespace
 		return fingerprint != 0 ? fingerprint : 1;
 	}
 
+	// Every slot of the merc's inventory, for stock's AutoPlaceObject (11.16):
+	// the ordinary fingerprint where the slice has one, otherwise the item and
+	// count (load-bearing gear, money and other kept objects stay as they are).
+	std::uint64_t CaptureAutoPlaceInventoryState(const TacticalActor& actor) noexcept
+	{
+		if (actor.inventory().size() != NUM_INV_SLOTS) return 0;
+		std::uint64_t fingerprint = 1469598103934665603ull;
+		for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+		{
+			const OBJECTTYPE& object = actor.inventory()[slot];
+			const std::uint64_t ordinary = CaptureOrdinaryInventoryObject(object);
+			MixTraversalState(fingerprint, ordinary);
+			if (ordinary == 0)
+			{
+				MixTraversalState(fingerprint, object.usItem);
+				MixTraversalState(fingerprint, object.ubNumberOfObjects);
+			}
+		}
+		return fingerprint != 0 ? fingerprint : 1;
+	}
+
 	std::uint64_t CaptureInventorySwapCommandActorState(const TacticalActor& actor,
 		std::uint8_t source, std::uint8_t destination) noexcept
 	{
@@ -1420,14 +1441,22 @@ namespace
 		std::uint64_t objectState = 0, poolState = 0;
 		if (!CaptureGroundPickupPool(*live, command.item, selected, objectState, poolState) ||
 			objectState != command.sourceStateFingerprint || poolState != command.expectedPoolStateFingerprint) return false;
-		OBJECTTYPE& destination = live->inventory()[command.destinationSlot];
-		if (!IsCanonicalEmptyInventoryObject(destination) ||
-			CaptureOrdinaryInventoryObject(destination) != command.destinationStateFingerprint ||
-			!InventorySwapSlotAccessible(*live, command.destinationSlot, selected->object)) return false;
-		const UINT8 capacity = ItemSlotLimit(&selected->object, command.destinationSlot, live, FALSE);
-		if (capacity == 0 || selected->object.ubNumberOfObjects > capacity ||
-			!CanItemFitInPosition(live, &selected->object, command.destinationSlot, FALSE) ||
-			AdjustGridNoForItemPlacement(live, command.expectedActorGrid) != command.expectedActorGrid) return false;
+		if (command.destinationSlot == AuthoritativePickupAutoPlaceSlot)
+		{
+			if (CaptureAutoPlaceInventoryState(*live) != command.destinationStateFingerprint ||
+				AdjustGridNoForItemPlacement(live, command.expectedActorGrid) != command.expectedActorGrid) return false;
+		}
+		else
+		{
+			OBJECTTYPE& destination = live->inventory()[command.destinationSlot];
+			if (!IsCanonicalEmptyInventoryObject(destination) ||
+				CaptureOrdinaryInventoryObject(destination) != command.destinationStateFingerprint ||
+				!InventorySwapSlotAccessible(*live, command.destinationSlot, selected->object)) return false;
+			const UINT8 capacity = ItemSlotLimit(&selected->object, command.destinationSlot, live, FALSE);
+			if (capacity == 0 || selected->object.ubNumberOfObjects > capacity ||
+				!CanItemFitInPosition(live, &selected->object, command.destinationSlot, FALSE) ||
+				AdjustGridNoForItemPlacement(live, command.expectedActorGrid) != command.expectedActorGrid) return false;
+		}
 		const UINT16 cost = GetAPsToPickupItem(live, command.expectedActorGrid);
 		if (cost == 0 || cost > INT16_MAX || cost != command.expectedActionPointCost ||
 			(IsJa2TacticalTurnBasedCombat() && live->actionPoints().current() < cost) ||
@@ -1435,6 +1464,53 @@ namespace
 		actor = live;
 		item = selected;
 		return true;
+	}
+
+	// Stock's single-item pickup (Handle Items.cpp, SoldierGetItemFromWorld)
+	// for a command with pocket 255 (11.16): the ground object itself goes
+	// through AutoPlaceObject. Taken whole, it leaves the pool and the merc pays
+	// stock's AP. A part stacked into the inventory leaves the rest on the
+	// ground, free, as stock's failed placement charges nothing (the co-op
+	// client has no native cursor to take the rest). Nothing placed: refused,
+	// nothing changed.
+	CommandDisposition ExecuteAutoPlacedGroundPickup(const AuthoritativePickupWorldItemCommand& value,
+		TacticalActor* actor, WORLDITEM* item, INT16 beforeAP, INT16 chargedAP)
+	{
+		try
+		{
+			const BOOLEAN placed = AutoPlaceObject(actor, &item->object, TRUE);
+			if (!item->object.exists())
+			{
+				if (!placed ||
+					!RemoveItemFromPool(value.expectedActorGrid,
+						static_cast<INT32>(value.item.slot), value.expectedActorLevel) ||
+					ResolveJa2TacticalWorldItem(value.item) != nullptr ||
+					ItemExistsAtLocation(value.expectedActorGrid, static_cast<INT32>(value.item.slot),
+						value.expectedActorLevel) ||
+					ResolveJa2TacticalEntity(value.soldier) != actor)
+					throw std::runtime_error("authoritative auto-placed pickup failed after mutation");
+				DeductPoints(actor, value.expectedActionPointCost, 0);
+				if (!IsJa2TacticalWorldIntegrityValid() || ResolveJa2TacticalEntity(value.soldier) != actor ||
+					actor->actionPoints().current() != beforeAP - chargedAP)
+					throw std::runtime_error("authoritative auto-placed pickup accounting failed after mutation");
+				return CommandDisposition::Applied;
+			}
+			if (CaptureOrdinaryInventoryObject(item->object) == value.sourceStateFingerprint)
+			{
+				if (placed || CaptureAutoPlaceInventoryState(*actor) != value.destinationStateFingerprint)
+					throw std::runtime_error("authoritative auto-placed pickup changed the merc but not the object");
+				return CommandDisposition::Discard;
+			}
+			if (!IsJa2TacticalWorldIntegrityValid() || ResolveJa2TacticalEntity(value.soldier) != actor ||
+				ResolveJa2TacticalWorldItem(value.item) != item || actor->actionPoints().current() != beforeAP)
+				throw std::runtime_error("authoritative partial pickup failed after mutation");
+			return CommandDisposition::Applied;
+		}
+		catch (...)
+		{
+			MarkJa2TacticalWorldIntegrityFailure();
+			throw;
+		}
 	}
 
 	bool ResolveAuthoritativeInventoryDrop(const AuthoritativeDropInventoryItemCommand& command,
@@ -3085,6 +3161,8 @@ namespace
 				if (!ResolveAuthoritativeGroundPickup(value, actor, item)) return CommandDisposition::Discard;
 				const INT16 beforeAP = actor->actionPoints().current();
 				const INT16 chargedAP = IsJa2TacticalTurnBasedCombat() ? value.expectedActionPointCost : 0;
+				if (value.destinationSlot == AuthoritativePickupAutoPlaceSlot)
+					return ExecuteAutoPlacedGroundPickup(value, actor, item, beforeAP, chargedAP);
 				try
 				{
 					// The only object mutation exchanges native list storage with an
@@ -4592,8 +4670,9 @@ bool PrepareAuthoritativePickupWorldItemCommand(TacticalEntityId actor,
 	{
 		TacticalActor* const live = ResolveLiveCommandActor(actor);
 		const auto identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+		const bool autoPlace = destinationSlot == AuthoritativePickupAutoPlaceSlot;
 		if (!live || !identity || live->inventory().size() != NUM_INV_SLOTS ||
-			!IsSupportedAuthoritativePickupPocket(destinationSlot)) return false;
+			(!autoPlace && !IsSupportedAuthoritativePickupPocket(destinationSlot))) return false;
 		WORLDITEM* selected = nullptr;
 		std::uint64_t objectState = 0, poolState = 0;
 		if (!CaptureGroundPickupPool(*live, item, selected, objectState, poolState) ||
@@ -4612,7 +4691,8 @@ bool PrepareAuthoritativePickupWorldItemCommand(TacticalEntityId actor,
 		prepared.expectedDirection = live->position().direction();
 		prepared.expectedActorStateFingerprint = CaptureInventorySwapActorState(*live);
 		prepared.sourceStateFingerprint = objectState;
-		prepared.destinationStateFingerprint = CaptureOrdinaryInventoryObject(live->inventory()[destinationSlot]);
+		prepared.destinationStateFingerprint = autoPlace ? CaptureAutoPlaceInventoryState(*live) :
+			CaptureOrdinaryInventoryObject(live->inventory()[destinationSlot]);
 		prepared.expectedPoolStateFingerprint = poolState;
 		prepared.expectedActionPointCost = static_cast<INT16>(cost);
 		TacticalActor* checkedActor = nullptr;
