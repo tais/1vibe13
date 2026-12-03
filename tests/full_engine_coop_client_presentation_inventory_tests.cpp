@@ -598,7 +598,7 @@ void TestHeldItemInstructionsFollowStocksItemCursor()
 			"minimum old/new native panel geometry");
 		Fake fake; FullEngineCoopClientPresentationInventory renderer(fake.services());
 		CHECK(renderer.render(model,layout) && fake.destinations > 0 &&
-			fake.saw("Click a pocket: place | click beside the merc: drop | G give | click it again: put back") &&
+			fake.saw("Click a pocket: place | beside the merc: drop | an NPC: give | G give | again: put back") &&
 			!fake.saw("Drop whole stack here? X confirm / Esc cancel"),
 			"a held object offers stock's placements and no drop confirmation");
 		controls.selectedSourceSlot = NoSlot;

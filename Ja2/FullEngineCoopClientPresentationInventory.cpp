@@ -470,7 +470,7 @@ bool FullEngineCoopClientPresentationInventory::render(
 	}
 	else if (model.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot)
 	{
-		if (!label("Click a pocket: place | click beside the merc: drop | G give | click it again: put back",
+		if (!label("Click a pocket: place | beside the merc: drop | an NPC: give | G give | again: put back",
 			layout.instructions, Paint::Text)) return false;
 	}
 	else if (model.commandFeedback.textLength &&

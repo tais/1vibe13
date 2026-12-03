@@ -5848,3 +5848,33 @@ the diagnostic on showed the server refusing 21->22 at its placement check.
 
 Negative control (a client that never drops on a map click): the drop-input
 step fails with "drop/pickup 2 did not settle; Applied=False".
+
+## Phase 11.12: stock's item cursor gives to an NPC (client)
+
+- With an item on stock's cursor, a click on a person gives it to him
+  (`HandleItemPointerClick`: an NPC takes it through `SoldierGiveItem`).
+- The client gave the selected item to the nearest NPC in reach with its own
+  K key. Now, with an item held and the inventory open, a click on an NPC the
+  merc can talk to (the talk cursor's target, 11.8) gives it to him in one
+  command (`giveHeldItem`, the existing give intent), and the item leaves the
+  cursor. The authority still checks that the NPC stands beside the merc and
+  takes the item. K is gone.
+- Unlike stock: the merc does not walk up to a far NPC first (the give needs
+  him adjacent), and giving to a teammate still uses G (next slice: stock's
+  click on the teammate with the authority placing the item as stock's
+  `AutoPlaceObject` does).
+
+Tests: the controller test (only a held hand or pocket object is given, as one
+command naming that NPC, the pocket and its token; nobody or the merc himself
+is no recipient; the object leaves the cursor and cannot be given twice) and
+the panel's instructions ("Click a pocket: place | beside the merc: drop | an
+NPC: give | G give | again: put back").
+
+Installed evidence (`full_engine_coop_installed_npc_dialogue.py`): after the
+talk, client A opens the inventory with `` ` ``, holds Enrico's letter and,
+with the camera on Fatima, clicks her: she takes the letter and answers. The
+driver's `GIVE_INPUT` now clicks a free point on the NPC's body above the open
+panel instead of sending K.
+
+Negative control (the click on the NPC ignored): the dialogue probe fails at
+the letter with "the command neither completed nor was refused".

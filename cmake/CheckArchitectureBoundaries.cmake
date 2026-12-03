@@ -6687,6 +6687,27 @@ foreach(coop_stock_drop_forbidden IN ITEMS "InventoryDropKeyGate" "beginInventor
   endforeach()
 endforeach()
 
+# 11.12: stock's item cursor over an NPC gives him the held object
+# (giveHeldItem); the client's K key for giving is gone.
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op tactical Screen must give a held object by a click on the NPC"
+  "else if (!onPanel && Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot)"
+  "const TacticalEntityId npc = TalkTargetUnderMouse(view);"
+  "(void)Submit(Controller.giveHeldItem(view, npc), view);"
+  "(void)Submit(Controller.dropHeldItem(view), view);")
+require_ordered_fragments(coop_stock_drop_controller_source
+  "The held object must be given as one command to the clicked NPC"
+  "FullEngineCoopClientIntentRequest FullEngineCoopClientController::giveHeldItem("
+  "!inventorySourceCurrent(view) || !(source == 5 || source == 6 || (source >= 14 && source < 55)))"
+  "CoopSession::GiveItemTacticalIntent{target, source, inventorySourceRevision_}, true};"
+  "inventorySourceSlot_ = 0xffff;")
+foreach(coop_stock_give_forbidden IN ITEMS "key == 'k'" "key == 'K'")
+  string(FIND "${coop_stock_talk_screen_source}" "${coop_stock_give_forbidden}" coop_stock_give_position)
+  if(NOT coop_stock_give_position EQUAL -1)
+    message(FATAL_ERROR "The co-op tactical Screen must give with stock's item cursor, not '${coop_stock_give_forbidden}'")
+  endif()
+endforeach()
+
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the
 # client's view was behind (NotBaselineReady); any other refusal stands.

@@ -1244,12 +1244,16 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					(void)Submit(Controller.clickInventorySlot(view, inventoryClick.slot), view);
 				}
 				// Stock's item cursor (Interface Items.cpp, HandleItemPointerClick):
-				// with an object held, a click on the merc's own tile or one beside
-				// him drops it. A missed slot never becomes movement.
+				// with an object held, a click on an NPC gives it to him (11.12) and
+				// a click on the merc's own tile or one beside him drops it. A
+				// missed slot never becomes movement.
 				else if (!onPanel && Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot)
 				{
+					const TacticalEntityId npc = TalkTargetUnderMouse(view);
 					FullEngineCoopClientPresentationClick click;
-					if (ResolveFullEngineCoopClientPresentationClick(x, y, click) &&
+					if (npc.valid())
+						(void)Submit(Controller.giveHeldItem(view, npc), view);
+					else if (ResolveFullEngineCoopClientPresentationClick(x, y, click) &&
 						click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
 						TileBesideSelected(presentation, click.grid))
 						(void)Submit(Controller.dropHeldItem(view), view);
@@ -1419,23 +1423,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				if (key == ESC || key == 'g' || key == 'G') Controller.cancelInventoryTransfer();
 				else if (key == TAB || key == ']') (void)Controller.selectNextInventoryRecipient(view);
 				else if (key == '[') (void)Controller.selectNextInventoryRecipient(view, false);
-				continue;
-			}
-			if ((key == 'k' || key == 'K') && Controller.actionsEnabled(view))
-			{
-				// Give the selected hand or pocket item to the nearest NPC (stock:
-				// drop the cursor item on them). The authority checks adjacency.
-				const std::uint16_t source = Controller.inventorySourceSlot();
-				const auto* owner = view.inventoryFor(Controller.selectedActor());
-				const TacticalEntityId target = NearestTalkTarget(view);
-				if (owner && target.valid() && (source == 5 || source == 6 || (source >= 14 && source < 55)))
-				{
-					FullEngineCoopClientIntentRequest request;
-					request.actor = Controller.selectedActor();
-					request.payload = CoopSession::GiveItemTacticalIntent{target, source, owner->inventoryRevision};
-					request.valid = true;
-					if (Submit(request, view)) Controller.closeInventory();
-				}
 				continue;
 			}
 			if (key == 'g' || key == 'G') (void)Controller.beginInventoryTransfer(view);

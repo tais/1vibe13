@@ -1566,6 +1566,30 @@ void TestInventoryDropIsStocksItemCursorClick()
 	CHECK(!controller.dropHeldItem(view), "closing the panel puts the held object back");
 }
 
+// 11.12: stock's item cursor over an NPC gives him the held hand or pocket
+// object as one command; the object leaves the cursor. The authority checks
+// that he stands beside the merc and takes it.
+void TestHeldItemIsGivenByAClickOnAnNpc()
+{
+	DropFixture fixture; auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	const TacticalEntityId npc{7,700};
+	CHECK(!controller.giveHeldItem(view, npc) && controller.openInventory(view) && !controller.giveHeldItem(view, npc),
+		"nothing is given without a held object");
+	CHECK(controller.selectInventorySource(view,0) && !controller.giveHeldItem(view, npc),
+		"worn equipment is not given from the cursor");
+	CHECK(controller.selectInventorySource(view,14), "a pocket stack is held");
+	CHECK(!controller.giveHeldItem(view, TacticalEntityId{}) && !controller.giveHeldItem(view, {1,1}) &&
+		controller.inventorySourceSlot() == 14, "nobody or the merc himself is not a recipient; the object stays held");
+	const auto result = controller.giveHeldItem(view, npc);
+	const auto* give = std::get_if<CoopSession::GiveItemTacticalIntent>(&result.payload);
+	CHECK(result && result.actor == (TacticalEntityId{1,1}) && give && give->target == npc && give->sourceSlot == 14 &&
+		give->expectedInventoryRevision == fixture.first.inventoryRevision && controller.inventorySourceSlot() == 65535 &&
+		controller.inventoryOpen(), "the click gives exactly the held pocket to that NPC and empties the cursor");
+	CHECK(!controller.giveHeldItem(view, npc), "the given object is spent; receipt loss cannot replay the give");
+	CHECK(controller.selectInventorySource(view,5) && controller.giveHeldItem(view, npc), "the hand item is given too");
+}
+
 // The held object is checked when it is dropped, not armed earlier: a stale
 // private token, view or readiness refuses; where the merc stands, faces or
 // how he is posed does not matter (stock drops at his feet whatever he does).
@@ -2267,6 +2291,7 @@ int main()
 	TestOrdinaryArmorAndFaceSwapsKeepTransferAndDropBounded();
 	TestInventoryDropIsStocksItemCursorClick();
 	TestInventoryDropRefusesStaleContextOnly();
+	TestHeldItemIsGivenByAClickOnAnNpc();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();
 	TestInventoryContextChangesRevokeRetainedChoices();

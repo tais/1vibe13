@@ -1491,6 +1491,23 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::dropHeldItem(
 	return result;
 }
 
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::giveHeldItem(
+	const FullEngineCoopClientControllerView& view, TacticalEntityId target) noexcept
+{
+	synchronize(view);
+	const std::uint16_t source = inventorySourceSlot_;
+	if (!inventoryOpen_ || !actionsEnabled(view) || !target.valid() || target == selectedActor_ ||
+		!inventorySourceCurrent(view) || !(source == 5 || source == 6 || (source >= 14 && source < 55)))
+		return {};
+	const FullEngineCoopClientIntentRequest result{selectedActor_,
+		CoopSession::GiveItemTacticalIntent{target, source, inventorySourceRevision_}, true};
+	// The object leaves the cursor with the click, as for a drop.
+	inventorySourceSlot_ = 0xffff;
+	inventorySourceRevision_ = 0;
+	inventoryNotice_ = "";
+	return result;
+}
+
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::attachInventoryItem(
 	const FullEngineCoopClientControllerView& view, std::uint16_t sourceSlot, std::uint16_t targetSlot) noexcept
 {

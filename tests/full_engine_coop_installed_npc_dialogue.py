@@ -400,7 +400,7 @@ def wait_inventory_ui(probe, guard, predicate, timeout, what):
 
 
 def give_letter(probes, guard, timeout, evidence):
-    """Client A opens its inventory, selects the letter and presses K at Fatima."""
+    """Client A opens its inventory with `, holds the letter and clicks Fatima with it (stock's item cursor)."""
     holder = letter_holder(_states(probes, time.monotonic() + timeout, guard)[0])
     if not holder:
         raise SmokeFailure("client A does not hold exactly one letter")
@@ -421,6 +421,13 @@ def give_letter(probes, guard, timeout, evidence):
                 raise SmokeFailure(f"inventory input {action} was not queued: {reply}")
             wait_inventory_ui(probes[0], guard, predicate, timeout, what)
         previous = last_command(conversations([probes[0]], guard, time.monotonic() + timeout)[0])
+        # Stock's item cursor gives by a click on the NPC (11.12): put the camera
+        # on Fatima so her body shows above the open panel (test plumbing).
+        fatima = find_actor(_states(probes[:1], time.monotonic() + timeout, guard)[0],
+                            lambda a: a["profile"] == FATIMA and a["life"] > 0)
+        if fatima:
+            probes[0].receive(probes[0].send("CENTER", fatima["grid"]), ("center", "error"),
+                              time.monotonic() + timeout, guard)
         request = probes[0].send("GIVE_INPUT", slot_id, incarnation, source, closed["inventory_revision"])
         reply = probes[0].receive(request, "give_input", time.monotonic() + timeout, guard)
         if not reply.get("queued"):

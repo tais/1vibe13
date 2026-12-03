@@ -2752,8 +2752,9 @@ void ReplySelectNextInput(std::uint64_t request, unsigned& inputs) noexcept
 	FlushReply();
 }
 
-// Queues the shipping inventory's K (give the selected item to the nearest
-// NPC) only while the exact actor, source slot and inventory revision show.
+// Queues stock's item-cursor click on the nearest NPC in reach (give the held
+// item, 11.12) only while the exact actor, source slot and inventory revision
+// show.
 void ReplyGiveInput(std::uint64_t request, const std::array<std::uint64_t, 4>& values, unsigned& inputs) noexcept
 {
 	InventoryUiObservation observation;
@@ -2767,12 +2768,45 @@ void ReplyGiveInput(std::uint64_t request, const std::array<std::uint64_t, 4>& v
 		ReplyError(request, "give input requires the open inventory, exact source and an NPC in reach; no retry");
 		return;
 	}
+	// Stock's item cursor over the NPC (11.12): the pointer on his body, where
+	// no other body is drawn and above the open panel, and one click there.
+	const TacticalEntityId target = GetFullEngineCoopClientTalkTarget();
+	std::vector<FullEngineCoopClientActorScreenBox> others;
+	FullEngineCoopClientActorScreenBox body;
+	bool projected = false;
+	for (const TacticalActorSnapshot& candidate : observation.presentation.snapshot->actors())
+	{
+		FullEngineCoopClientActorScreenBox box;
+		std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits> name{};
+		if (!ProjectFullEngineCoopClientPresentationActor(candidate.id, box, name)) continue;
+		if (candidate.id == target) { body = box; projected = true; }
+		else others.push_back(box);
+	}
+	std::int32_t x = -1, y = -1;
+	for (std::int32_t py = body.top; projected && x < 0 && py < body.bottom; py += 2)
+		for (std::int32_t px = body.left; px < body.right; px += 2)
+		{
+			bool covered = false;
+			for (const auto& other : others) covered = covered || other.contains(px, py);
+			FullEngineCoopClientPresentationInventoryClick panel;
+			if (covered || (ResolveFullEngineCoopClientPresentationInventoryClick(px, py, panel) && panel.consumed))
+				continue;
+			x = px; y = py;
+			break;
+		}
+	if (x < 0)
+	{
+		ReplyError(request, "the NPC shows no free point above the open panel; centre the camera; no retry");
+		return;
+	}
 	++inputs;
+	gusMouseXPos = static_cast<INT16>(x);
+	gusMouseYPos = static_cast<INT16>(y);
 	std::uint64_t accepted = 0;
-	const bool queued = QueueInventoryUiPair(false, 'k', accepted);
-	std::printf("%s{\"request\":%llu,\"kind\":\"give_input\",\"queued\":%s,\"target\":[%u,%u]}", ReplyPrefix,
-		static_cast<unsigned long long>(request), queued ? "true" : "false",
-		unsigned(GetFullEngineCoopClientTalkTarget().slot), unsigned(GetFullEngineCoopClientTalkTarget().incarnation));
+	const bool queued = QueueInventoryUiPair(true, (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x), accepted);
+	std::printf("%s{\"request\":%llu,\"kind\":\"give_input\",\"queued\":%s,\"target\":[%u,%u],\"at\":[%d,%d]}",
+		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false",
+		unsigned(target.slot), unsigned(target.incarnation), int(x), int(y));
 	FlushReply();
 }
 
