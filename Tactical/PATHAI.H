@@ -220,6 +220,9 @@ bool PreviewPlotPathCost(TacticalActor& actor, INT32 destination, UINT16 movemen
 // the NPC the merc walks to before talking, found inside a probe scope (no
 // campaign random, every path global restored). NOWHERE when he can't get there.
 INT32 FindTalkApproachGrid(TacticalActor& merc, INT32 npcGrid, UINT16 movementMode, INT8 radius) noexcept;
+// Stock's tile for using a door (FindAdjacentGridEx with the door flag), found
+// inside a probe scope. NOWHERE when the merc can't get there.
+INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction) noexcept;
 INT32 UIPlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
 INT32 EstimatePlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
 

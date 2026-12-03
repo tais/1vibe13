@@ -256,6 +256,22 @@ public:
 			: TacticalWorldObjectOperation::Close;
 		return true;
 	}
+	bool prepareDoorApproach(
+		TacticalEntityId actor,
+		TacticalWorldObjectId object,
+		bool desiredOpen,
+		MoveToGridCommand& command) const noexcept override
+	{
+		++doorApproachCalls;
+		lastDoorActor = actor;
+		lastDoorObject = object;
+		lastDoorDesiredOpen = desiredOpen;
+		if (!doorApproachSucceeds) return false;
+		command = MoveToGridCommand{actor, 1450, 6, false, false, SimulationCommandSource::NetworkPeer,
+			TacticalMoveOrigin::TeamAwareUi, TacticalPendingActionPolicy::Clear,
+			TacticalCommandAuthorityPolicy::DedicatedCoop};
+		return true;
+	}
 	bool preparePickupWorldItem(TacticalEntityId actor, TacticalWorldItemId item,
 		std::uint16_t destination, std::uint64_t revision,
 		AuthoritativePickupWorldItemCommand& command) const noexcept override
@@ -451,6 +467,8 @@ public:
 	bool attackPreparationSucceeds = true;
 	bool reloadPreparationSucceeds = true;
 	bool doorPreparationSucceeds = true;
+	bool doorApproachSucceeds = false;
+	mutable std::size_t doorApproachCalls = 0;
 	std::int32_t attackTargetGrid = 1300;
 	std::int8_t attackTargetLevel = 0;
 	std::uint32_t attackHandItem = 22;
@@ -1309,6 +1327,43 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		"an unlocked, far, unseen or busy door is refused plainly");
 	CHECK(farDoor.doorActionPreparationCalls == 7,
 		"every stock menu action is tried before an open is refused plainly");
+	// 11.9: stock's door click from afar walks the merc to the door's action
+	// tile as an ordinary move; the door itself is asked for again on arrival.
+	{
+		FakeLiveState walking;
+		walking.doorPreparationSucceeds = false;
+		walking.doorActionPreparationSucceeds = false;
+		walking.doorApproachSucceeds = true;
+		FakeCommandService commands;
+		RecordingReceiptSink receipts;
+		DedicatedCoopTacticalHost host(walking, commands, receipts, CampaignPackageId, 4);
+		CHECK(host.execute(Intent(1, DoorOpenCloseTacticalIntent{1400, 91, true})) ==
+			TacticalIntentExecutionDisposition::Retained && commands.submissionCount == 1,
+			"a door the merc does not stand at enters the inbox as stock's walk to it");
+		const auto* move = commands.submissionCount == 1
+			? std::get_if<MoveToGridCommand>(&commands.submissions[0].command) : nullptr;
+		CHECK(move && move->soldier == ActorOne && move->destinationGrid == 1450 && move->movementMode == 6 &&
+			!move->reverse && move->source == SimulationCommandSource::NetworkPeer &&
+			move->authority == TacticalCommandAuthorityPolicy::DedicatedCoop &&
+			walking.doorApproachCalls == 1 && walking.lastDoorDesiredOpen &&
+			walking.movePreparationCalls == 1 && walking.lastMoveDestination == 1450 && walking.lastMoveMode == 6,
+			"the walk goes to the authority's action tile in its mode, after the ordinary move admission");
+	}
+	FakeLiveState blockedWalk;
+	blockedWalk.doorPreparationSucceeds = false;
+	blockedWalk.doorActionPreparationSucceeds = false;
+	blockedWalk.doorApproachSucceeds = true;
+	blockedWalk.movePreparationSucceeds = false;
+	rejects(blockedWalk, Intent(1, DoorOpenCloseTacticalIntent{1400, 91, true}),
+		CoopTacticalIntentReceiptReason::GameplayRejected,
+		"a walk to the door that the move admission refuses is refused plainly");
+	FakeLiveState lockedNearby;
+	lockedNearby.doorPreparationSucceeds = false;
+	lockedNearby.doorApproachSucceeds = true;
+	rejects(lockedNearby, Intent(1, DoorOpenCloseTacticalIntent{1400, 91, true}),
+		CoopTacticalIntentReceiptReason::DoorLocked,
+		"a merc at a locked door gets stock's door menu, not a walk");
+	CHECK(lockedNearby.doorApproachCalls == 0, "the door menu is settled before any walk is prepared");
 	FakeLiveState noCampaign;
 	noCampaign.packageActive = false;
 	rejects(noCampaign, Intent(1),

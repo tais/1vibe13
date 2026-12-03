@@ -960,7 +960,10 @@ bool SteppedStance(TacticalStance current, bool up, CoopSession::TacticalIntentS
 // Stock's door click and door menu (11.2; Handle Doors.cpp, Interface.cpp).
 // A click on a door the selected merc stands at opens it, or closes it when
 // open. When the authority answers that the door is locked, stock's door menu
-// opens beside the click; its choice is the co-op door action.
+// opens beside the click; its choice is the co-op door action. A click on a
+// door farther away walks the merc to it first (11.9, Handle UI.cpp): the
+// authority applies that walk, and once he has stood still by the door for a
+// moment the click is sent again, now as the door click above.
 struct PendingDoorClick
 {
 	std::uint64_t command = 0;
@@ -968,7 +971,17 @@ struct PendingDoorClick
 	std::int32_t grid = -1;
 	std::int32_t x = 0;
 	std::int32_t y = 0;
+	bool approach = false;
+	bool walking = false;
+	bool desiredOpen = false;
+	TacticalEntityId merc;
+	std::int32_t lastGrid = -1;
+	std::uint64_t stillSince = 0;
+	unsigned sendFailures = 0;
 };
+constexpr std::uint64_t DoorArrivalStillMs = 500;
+constexpr unsigned DoorArrivalSendAttempts = 3;
+constexpr std::uint64_t DoorArrivalGiveUpMs = 10000;
 PendingDoorClick PendingDoor;
 std::int32_t DoorMenuAnchorX = 0;
 std::int32_t DoorMenuAnchorY = 0;
@@ -1011,10 +1024,57 @@ FullEngineCoopClientDoorMenuView CurrentDoorMenu() noexcept
 	return menu;
 }
 
-// The door click's answer: a locked door opens stock's menu on that door.
+// The walk to a far door (11.9): once the merc that walked has stood still by
+// the door for a moment, the door click goes again. Any other command, another
+// selection, the door already as wanted or a stop away from it ends the wait.
+void RefreshDoorArrival(const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view) noexcept
+{
+	const TacticalActorSnapshot* const merc =
+		presentation.snapshot != nullptr ? presentation.snapshot->find(PendingDoor.merc) : nullptr;
+	const TacticalDoorSnapshot* const door =
+		presentation.snapshot != nullptr ? presentation.snapshot->findDoor(PendingDoor.grid) : nullptr;
+	if (presentation.state.worldGeneration != PendingDoor.world || merc == nullptr || door == nullptr ||
+		door->open == PendingDoor.desiredOpen || Controller.selectedActor() != PendingDoor.merc ||
+		view.outstandingCommandId != 0)
+	{
+		PendingDoor = {};
+		return;
+	}
+	const std::uint64_t now = FullEngineCoopClientMessageClock();
+	if (merc->grid != PendingDoor.lastGrid)
+	{
+		PendingDoor.lastGrid = merc->grid;
+		PendingDoor.stillSince = now;
+		return;
+	}
+	if (now - PendingDoor.stillSince < DoorArrivalStillMs) return;
+	if (!Controller.doorUsable(view, PendingDoor.grid))
+	{
+		// He stopped short of the door (no points left, or another way).
+		if (now - PendingDoor.stillSince >= DoorArrivalGiveUpMs) PendingDoor = {};
+		return;
+	}
+	// A send the client core refuses for a moment is tried again a little later.
+	const PendingDoorClick arrived = PendingDoor;
+	if (Submit(Controller.clickDoor(view, arrived.grid), view))
+		PendingDoor = {view.outstandingCommandId, arrived.world, arrived.grid, arrived.x, arrived.y};
+	else if (++PendingDoor.sendFailures >= DoorArrivalSendAttempts)
+		PendingDoor = {};
+	else
+		PendingDoor.stillSince = now;
+}
+
+// The door click's answer: a locked door opens stock's menu on that door; a
+// far door's walk waits for the merc to arrive (RefreshDoorArrival).
 void RefreshDoorMenu(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view) noexcept
 {
+	if (PendingDoor.walking)
+	{
+		RefreshDoorArrival(presentation, view);
+		return;
+	}
 	if (PendingDoor.command == 0) return;
 	if (presentation.state.worldGeneration != PendingDoor.world)
 	{
@@ -1023,12 +1083,21 @@ void RefreshDoorMenu(const FullEngineCoopClientPresentationView& presentation,
 	}
 	if (!presentation.hasLastReceipt || presentation.lastReceipt.commandId != PendingDoor.command) return;
 	const CoopSession::CoopTacticalIntentReceipt& receipt = presentation.lastReceipt;
+	// Queued is not an answer yet: the walk (or the door) is applied later.
+	if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Queued) return;
 	if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Rejected &&
 		receipt.reason == CoopSession::CoopTacticalIntentReceiptReason::DoorLocked &&
 		Controller.openDoorMenu(view, PendingDoor.grid))
 	{
 		DoorMenuAnchorX = PendingDoor.x;
 		DoorMenuAnchorY = PendingDoor.y;
+	}
+	else if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Applied && PendingDoor.approach)
+	{
+		PendingDoor.walking = true;
+		PendingDoor.command = 0;
+		PendingDoor.lastGrid = -1;
+		return;
 	}
 	PendingDoor = {};
 }
@@ -1237,14 +1306,24 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				if (merc == nullptr || ExitGridAt(presentation, merc->grid)) continue;
 			}
 			// Stock's door click: a door the merc stands at opens or closes; a
-			// locked one answers with the door menu (RefreshDoorMenu). A soldier
-			// under the mouse comes first, as in stock.
+			// locked one answers with the door menu (RefreshDoorMenu); a far one
+			// walks him there first (RefreshDoorArrival). A soldier under the
+			// mouse comes first, as in stock.
 			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
-				!ActorUnderMouse() && Controller.doorUsable(view, click.grid))
+				!ActorUnderMouse() && Controller.doorReachable(view, click.grid))
 			{
+				const bool atDoor = Controller.doorUsable(view, click.grid);
+				const TacticalDoorSnapshot* const door = view.snapshot->findDoor(click.grid);
+				const bool desiredOpen = door != nullptr && !door->open;
+				const TacticalEntityId merc = Controller.selectedActor();
 				if (Submit(Controller.clickDoor(view, click.grid), view))
+				{
 					PendingDoor = {view.outstandingCommandId, presentation.state.worldGeneration, click.grid,
 						static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event))};
+					PendingDoor.approach = !atDoor;
+					PendingDoor.desiredOpen = desiredOpen;
+					PendingDoor.merc = merc;
+				}
 				continue;
 			}
 			const auto interaction =
@@ -2231,7 +2310,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		doorPresentation.snapshot != nullptr)
 	{
 		const FullEngineCoopClientControllerView doorView = ControllerView(doorPresentation);
-		input.overUsableDoor = !ActorUnderMouse() && Controller.doorUsable(doorView, GridUnderMouse());
+		input.overUsableDoor = !ActorUnderMouse() && Controller.doorReachable(doorView, GridUnderMouse());
 		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();
 		input.overExitGrid = !ActorUnderMouse() && ExitGridAt(doorPresentation, GridUnderMouse());
 	}

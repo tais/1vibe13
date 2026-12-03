@@ -126,6 +126,12 @@ public:
 		TacticalWorldObjectId object,
 		bool desiredOpen,
 		AuthoritativeDoorOpenCloseCommand& command) const noexcept = 0;
+	// Stock's door click from afar: the walk to the door's action tile (11.9).
+	virtual bool prepareDoorApproach(
+		TacticalEntityId actor,
+		TacticalWorldObjectId object,
+		bool desiredOpen,
+		MoveToGridCommand& command) const noexcept = 0;
 	virtual bool prepareDoorAction(
 		TacticalEntityId actor,
 		TacticalWorldObjectId object,
@@ -259,6 +265,11 @@ public:
 		TacticalWorldObjectId object,
 		bool desiredOpen,
 		AuthoritativeDoorOpenCloseCommand& command) const noexcept override;
+	bool prepareDoorApproach(
+		TacticalEntityId actor,
+		TacticalWorldObjectId object,
+		bool desiredOpen,
+		MoveToGridCommand& command) const noexcept override;
 	bool prepareDoorAction(
 		TacticalEntityId actor,
 		TacticalWorldObjectId object,

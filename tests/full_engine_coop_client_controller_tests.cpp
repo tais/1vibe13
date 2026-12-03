@@ -1212,7 +1212,11 @@ void TestStockDoorClickAndMenu()
 	const auto* closing = std::get_if<CoopSession::DoorOpenCloseTacticalIntent>(&close.payload);
 	CHECK(close && closing && closing->baseGrid == 1001 && !closing->desiredOpen,
 		"a click on an open door closes it");
-	CHECK(!controller.clickDoor(view, 1003), "a far door is not opened from afar");
+	const FullEngineCoopClientIntentRequest far = controller.clickDoor(view, 1003);
+	const auto* walking = std::get_if<CoopSession::DoorOpenCloseTacticalIntent>(&far.payload);
+	CHECK(controller.doorReachable(view, 1003) && !controller.doorReachable(view, 999) && far && walking &&
+		walking->baseGrid == 1003 && walking->desiredOpen && !controller.selectingDoor(),
+		"a far door is clicked too: the authority walks the merc up first (11.9)");
 	CHECK(!controller.openDoorMenu(view, 1001) && !controller.openDoorMenu(view, 1003) &&
 		!controller.selectingDoor(), "the door menu opens only on a closed door the merc stands at");
 	CHECK(controller.openDoorMenu(view, 1000) && controller.selectingDoor() &&

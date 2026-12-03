@@ -347,6 +347,15 @@ bool DedicatedCoopTacticalJa2LiveState::prepareDoorOpenClose(
 		actor, object, desiredOpen, command);
 }
 
+bool DedicatedCoopTacticalJa2LiveState::prepareDoorApproach(
+	TacticalEntityId actor,
+	TacticalWorldObjectId object,
+	bool desiredOpen,
+	MoveToGridCommand& command) const noexcept
+{
+	return onMainThread() && PrepareDedicatedCoopDoorApproach(actor, object, desiredOpen, command);
+}
+
 bool DedicatedCoopTacticalJa2LiveState::captureInventory(TacticalEntityId actor,
 	std::uint64_t worldGeneration, CoopSession::CoopOwnerInventorySnapshot& inventory) const noexcept
 {

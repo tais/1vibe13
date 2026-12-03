@@ -4105,6 +4105,26 @@ INT32 FindTalkApproachGrid(TacticalActor& merc, INT32 npcGrid, UINT16 movementMo
 	catch (...) { return NOWHERE; }
 }
 
+// Stock's tile for using a door (FindAdjacentGridEx with the door flag, as
+// Handle UI.cpp walks a merc there before opening it), found inside a probe
+// scope: no campaign random, and every borrowed path global comes back.
+// NOWHERE when the merc can't get there.
+INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction) noexcept
+{
+	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||
+		!guiPathingData || !pathQ || !trailTree)
+		return NOWHERE;
+	try
+	{
+		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH);
+		SimulationRandom probeRandom(0);
+		const PathProbeScope scope(merc, scratch.data(), probeRandom);
+		const INT32 grid = FindAdjacentGridEx(&merc, doorGrid, &direction, nullptr, FALSE, TRUE);
+		return probeRandom.healthy() ? grid : NOWHERE;
+	}
+	catch (...) { return NOWHERE; }
+}
+
 bool FindBestPathForMoveAdmission(TacticalActor& actor, INT32 destination,
 	INT8 level, INT16 movementMode, UINT8& firstDirection, TacticalMoveFailure* failure) noexcept
 {

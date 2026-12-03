@@ -237,6 +237,16 @@ bool PrepareAuthoritativeDoorOpenCloseCommand(
 	bool desiredOpen,
 	AuthoritativeDoorOpenCloseCommand& output) noexcept;
 
+// Stock's door click from afar (Handle UI.cpp, 11.9): a walk in the merc's
+// movement mode to the door's action tile, for a door on his level that is
+// not yet as wanted and that he does not stand at. Only the walk; the open or
+// close is asked for again on arrival, through the door seam above.
+bool PrepareDedicatedCoopDoorApproach(
+	TacticalEntityId actor,
+	TacticalWorldObjectId object,
+	bool desiredOpen,
+	MoveToGridCommand& output) noexcept;
+
 enum class SimulationCommandDispatchStatus
 {
 	Applied,

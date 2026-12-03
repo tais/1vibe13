@@ -152,8 +152,11 @@ public:
 	// Stock's door click (11.2; Handle Doors.cpp): a door the selected merc
 	// stands at opens, or closes when open; the authority answers a locked one
 	// with DoorLocked and the client opens the door menu on that exact door
-	// (selectingDoor), whose choice is submitDoorAction.
+	// (selectingDoor), whose choice is submitDoorAction. A door farther away
+	// is clicked too (11.9): the authority walks the merc to it first, and the
+	// Screen asks for the door again once he stands at it (doorUsable).
 	bool doorUsable(const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) const noexcept;
+	bool doorReachable(const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) const noexcept;
 	FullEngineCoopClientIntentRequest clickDoor(
 		const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) noexcept;
 	bool openDoorMenu(const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) noexcept;
@@ -310,7 +313,7 @@ private:
 		bool forward) noexcept;
 	bool doorCandidate(
 		const FullEngineCoopClientControllerView& view,
-		const TacticalDoorSnapshot& door) const noexcept;
+		const TacticalDoorSnapshot& door, bool adjacent = true) const noexcept;
 	bool exactDoorSelectionCurrent(
 		const FullEngineCoopClientControllerView& view) const noexcept;
 	bool selectDoorRelative(

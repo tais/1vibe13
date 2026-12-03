@@ -5550,7 +5550,7 @@ The door and weapon-mode probes both met it.
   another team on the merc's level within four tiles, the rules K used.
 - Answering stays as before: 1 to 5 choose an approach, Esc leaves.
 - Not yet: stock walks the merc over to a far NPC first; here the merc must
-  be within four tiles. Giving an item still uses the inventory's K;
+  be within four tiles (11.8 adds the walk-up). Giving an item still uses the inventory's K;
   stock's drag onto the NPC comes with the inventory slice.
 
 Unit test: the cursor policy shows the talk cursor over such an NPC, running
@@ -5723,3 +5723,50 @@ reading the letter, Ira recruited, and the basement exit.
 Negative control (the server refusing talks beyond the radius, as before):
 the probe fails with "the authority rejected the command" (status 2, reason
 12) on client B's far click.
+
+## Phase 11.9: stock's door click from afar (client and server)
+
+- In stock a click on a door the merc does not stand at walks him to the
+  door's action tile and then opens it, or brings up the door menu when it is
+  locked (`Handle UI.cpp`: `ApproachWorldObjectCommand` with the door
+  pending). The co-op client only used doors the merc already stood at.
+- Now the client shows the door cursor on, and clicks, any door the team
+  sees on the merc's level.
+- The server answers a door the merc does not stand at with a walk to its
+  action tile, as an ordinary move through the move admission. The tile is
+  stock's (`FindAdjacentGridEx` with the door flag), found inside the path
+  probe scope from 10.10 (`FindDoorActionGrid`). This happens only for a door
+  not yet as wanted, and after the locked-door menu answer.
+- Once the merc that walked has stood still at the door for half a second,
+  the client sends the click again, once. A send the client core refuses is
+  tried again, at most three times.
+- The wait ends on another command, another selection, or the door already
+  as wanted. A stop short of the door gives up after ten seconds. The
+  locked-door answer (11.2) then opens stock's menu as before.
+- Unlike stock, the open (or the menu) follows on arrival as a second
+  command, not as part of the walk. And only doors the team sees can be
+  clicked, because the client is only told about doors in sight.
+- Found on the way: a door click's first answer is Queued, and the client
+  took it as the final answer and dropped the pending click. When the Queued
+  and Applied answers arrived in the same frame it worked, which made the walk-up
+  flaky. The client now waits for the final answer.
+
+Unit tests: the host test (a far door enters the inbox as the walk to the
+authority's action tile in the merc's mode, after the move admission; a
+refused walk is refused plainly; a merc at a locked door still gets the
+menu), the controller test (a far door is clicked too) and the door probe's
+helpers (`door_seen`, `near_door_tiles`).
+
+Installed evidence (`full_engine_coop_installed_door_actions.py`): the test
+host locks the closed door nearest a player merc, 105 steps away at grid
+21061. The team sees only doors in sight, so the owner first walks the merc
+(ordinary move) to grid 20258, five steps out, where the door shows. There
+the mouse on the door shows stock's door cursor, and a click was applied as
+the walk. Both clients showed him on 20258, 20419, 20580, 20901 and then the
+door tile 21061. The client clicked again on its own, the server answered
+"locked", and stock's door menu opened. Its Lockpick row opened the lock on
+the third try (each failed try retried by click, "locked", menu), stock
+opened the door on both clients, and a last click closed it.
+
+Negative control (a server that never walks to a door): the probe fails with
+"the click on the far door did not walk the merc to it" (status 2, reason 12).

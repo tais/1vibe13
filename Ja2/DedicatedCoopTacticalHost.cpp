@@ -664,9 +664,25 @@ bool DedicatedCoopTacticalHost::translate(
 				// door (Handle Doors.cpp): one of the menu's actions can be
 				// prepared exactly when the door is closed, locked and seen and
 				// the merc stands at it. The client then shows the menu (11.2).
-				reason = payload.desiredOpen && DoorMenuOffered(*liveState_, intent.actor, door)
-					? CoopTacticalIntentReceiptReason::DoorLocked
-					: CoopTacticalIntentReceiptReason::GameplayRejected;
+				if (payload.desiredOpen && DoorMenuOffered(*liveState_, intent.actor, door))
+				{
+					reason = CoopTacticalIntentReceiptReason::DoorLocked;
+					translated = false;
+					return;
+				}
+				// Stock's door click from afar (Handle UI.cpp): the merc walks
+				// to the door's action tile first, as an ordinary move; the
+				// client asks for the door again once he stands there (11.9).
+				MoveToGridCommand approach{};
+				if (liveState_->prepareDoorApproach(intent.actor, door, payload.desiredOpen, approach) &&
+					approach.soldier == intent.actor &&
+					liveState_->canBeginMoveToGrid(intent.actor, approach.destinationGrid,
+						approach.movementMode, false))
+				{
+					command = approach;
+					return;
+				}
+				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
 				return;
 			}

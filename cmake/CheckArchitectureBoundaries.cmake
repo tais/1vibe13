@@ -6515,8 +6515,44 @@ require_ordered_fragments(coop_stock_door_screen_source
   "if (!inside) Controller.cancelDoorSelection();"
   "else (void)Submit(Controller.submitDoorAction(view, action), view);"
   "if (Submit(Controller.clickDoor(view, click.grid), view))"
-  "input.overUsableDoor = !ActorUnderMouse() && Controller.doorUsable(doorView, GridUnderMouse());"
+  "input.overUsableDoor = !ActorUnderMouse() && Controller.doorReachable(doorView, GridUnderMouse());"
   "RefreshDoorMenu(presentation, view);")
+# 11.9: stock's door click from afar (Handle UI.cpp). The client clicks any
+# door on the merc's level; the server walks him to the door's action tile
+# (stock's FindAdjacentGridEx inside the path probe scope) as an ordinary,
+# admitted move, after the door menu answer; once the merc that walked has
+# stood still at the door the client clicks it again, once, unless anything
+# else happened meanwhile.
+require_ordered_fragments(coop_stock_door_screen_source
+  "A far door click must wait for the merc to stand at the door and then click it again, once"
+  "void RefreshDoorArrival(const FullEngineCoopClientPresentationView& presentation,"
+  "door->open == PendingDoor.desiredOpen || Controller.selectedActor() != PendingDoor.merc ||"
+  "view.outstandingCommandId != 0)"
+  "if (now - PendingDoor.stillSince < DoorArrivalStillMs) return;"
+  "if (!Controller.doorUsable(view, PendingDoor.grid))"
+  "if (Submit(Controller.clickDoor(view, arrived.grid), view))"
+  "void RefreshDoorMenu(const FullEngineCoopClientPresentationView& presentation,"
+  "RefreshDoorArrival(presentation, view);"
+  "if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Queued) return;"
+  "else if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Applied && PendingDoor.approach)"
+  "!ActorUnderMouse() && Controller.doorReachable(view, click.grid))"
+  "PendingDoor.approach = !atDoor;")
+file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_door_walk_up_command_source)
+require_ordered_fragments(coop_door_walk_up_command_source
+  "The door walk-up must go to stock's action tile for a door that is not yet as wanted"
+  "bool PrepareDedicatedCoopDoorApproach("
+  "(liveStructure->fFlags & STRUCTURE_ANYDOOR) == 0 ||"
+  "((liveStructure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen)"
+  "const INT32 actionGrid = FindDoorActionGrid(*liveActor, object.grid, direction);"
+  "if (TileIsOutOfBounds(actionGrid) || actionGrid == liveActor->position().gridNo())"
+  "TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};")
+file(READ "${SOURCE_ROOT}/Tactical/PATHAI.cpp" coop_door_walk_up_path_source)
+require_ordered_fragments(coop_door_walk_up_path_source
+  "The door's action tile must be found inside the shared path probe scope"
+  "INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction) noexcept"
+  "const PathProbeScope scope(merc, scratch.data(), probeRandom);"
+  "const INT32 grid = FindAdjacentGridEx(&merc, doorGrid, &direction, nullptr, FALSE, TRUE);"
+  "bool FindBestPathForMoveAdmission(")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientDoorMenuPolicy.h" coop_stock_door_policy_source)
 require_ordered_fragments(coop_stock_door_policy_source
   "The door menu must list stock's locked-door actions and share one geometry for drawing and clicks"
@@ -16548,9 +16584,14 @@ require_ordered_fragments(dedicated_live_reload_host_translate_slice
   "const TacticalWorldObjectId door{payload.baseGrid, payload.structureId};"
   "liveState_->prepareDoorOpenClose("
   "intent.actor, door, payload.desiredOpen, prepared))"
-  "reason = payload.desiredOpen && DoorMenuOffered(*liveState_, intent.actor, door)"
-  "CoopTacticalIntentReceiptReason::DoorLocked"
-  "CoopTacticalIntentReceiptReason::GameplayRejected"
+  "if (payload.desiredOpen && DoorMenuOffered(*liveState_, intent.actor, door))"
+  "reason = CoopTacticalIntentReceiptReason::DoorLocked;"
+  "MoveToGridCommand approach{};"
+  "if (liveState_->prepareDoorApproach(intent.actor, door, payload.desiredOpen, approach) &&"
+  "approach.soldier == intent.actor &&"
+  "liveState_->canBeginMoveToGrid(intent.actor, approach.destinationGrid,"
+  "command = approach;"
+  "reason = CoopTacticalIntentReceiptReason::GameplayRejected;"
   "command = prepared")
 
 extract_brace_bounded_slice(dedicated_live_client_controller_code
@@ -16569,7 +16610,7 @@ require_ordered_fragments(dedicated_live_door_controller_begin_slice
   "selectDoorRelative(view, true)"
   "cancelDoorSelection()")
 extract_brace_bounded_slice(dedicated_live_client_controller_code
-  "bool FullEngineCoopClientController::doorCandidate(\n\tconst FullEngineCoopClientControllerView& view,\n\tconst TacticalDoorSnapshot& door) const noexcept"
+  "bool FullEngineCoopClientController::doorCandidate(\n\tconst FullEngineCoopClientControllerView& view,\n\tconst TacticalDoorSnapshot& door, bool adjacent) const noexcept"
   dedicated_live_door_controller_candidate_slice
   "Cannot bound passive projected-door filtering")
 require_ordered_fragments(dedicated_live_door_controller_candidate_slice
@@ -16578,6 +16619,7 @@ require_ordered_fragments(dedicated_live_door_controller_candidate_slice
   "actor->level != 0"
   "dimensions().contains(actor->grid)"
   "dimensions().contains(door.baseGrid)"
+  "if (!adjacent) return true;"
   "rowDistance + columnDistance <= 1")
 extract_brace_bounded_slice(dedicated_live_client_controller_code
   "FullEngineCoopClientController::submitDoorOpenClose(\n\tconst FullEngineCoopClientControllerView& view) noexcept"
@@ -16597,7 +16639,7 @@ require_ordered_fragments(dedicated_live_door_controller_submit_slice
 foreach(dedicated_live_door_ui_contract IN ITEMS
     "Controller.selectingDoor()"
     "Controller.cancelDoorSelection()"
-    "!ActorUnderMouse() && Controller.doorUsable(view, click.grid)"
+    "!ActorUnderMouse() && Controller.doorReachable(view, click.grid)"
     "Controller.clickDoor(view, click.grid)"
     "Controller.openDoorMenu(view, PendingDoor.grid)"
     "Controller.submitDoorAction(view, action)"

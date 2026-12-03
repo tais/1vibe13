@@ -4962,6 +4962,29 @@ bool PrepareAuthoritativeDoorOpenCloseCommand(
 	return true;
 }
 
+bool PrepareDedicatedCoopDoorApproach(
+	TacticalEntityId actor,
+	TacticalWorldObjectId object,
+	bool desiredOpen,
+	MoveToGridCommand& output) noexcept
+{
+	if (!actor.valid() || object.grid < 0 || object.structureId == 0)
+		return false;
+	TacticalActor* const liveActor = ResolveLiveCommandActor(actor);
+	STRUCTURE* const liveStructure = ResolveLiveWorldObject(object);
+	if (!liveActor || !liveStructure || (liveStructure->fFlags & STRUCTURE_ANYDOOR) == 0 ||
+		((liveStructure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen)
+		return false;
+	UINT8 direction = 0;
+	const INT32 actionGrid = FindDoorActionGrid(*liveActor, object.grid, direction);
+	if (TileIsOutOfBounds(actionGrid) || actionGrid == liveActor->position().gridNo())
+		return false;
+	output = MoveToGridCommand{actor, actionGrid, static_cast<std::uint16_t>(liveActor->movement().mode()), false, false,
+		SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
+		TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
+	return true;
+}
+
 SimulationCommandDomainError ValidateSimulationCommandDomain(
 	const SimulationCommand& command) noexcept
 {

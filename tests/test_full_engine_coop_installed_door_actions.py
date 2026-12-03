@@ -25,5 +25,24 @@ class DoorActionProbeTests(unittest.TestCase):
             doors.owner_of([{"assigned": [[0, 1]]}, {"assigned": [[0, 1]]}], (0, 1))
 
 
+    def test_a_door_shows_only_when_listed(self):
+        state = {"doors": [[21061, 3052, False], [400, 7, True]]}
+        self.assertTrue(doors.door_seen(state, 21061))
+        self.assertFalse(doors.door_seen(state, 21062))
+        self.assertFalse(doors.door_seen({}, 21061))
+
+    def test_near_door_tiles_are_a_few_free_steps_away_nearest_the_merc_first(self):
+        # 20 x 20 map: the door in the middle, the merc in a corner, a bystander three steps out.
+        state = {"columns": 20, "rows": 20, "actors": [
+            {"grid": 0, "level": 0, "life": 50}, {"grid": 213, "level": 0, "life": 50}]}
+        tiles = doors.near_door_tiles(state, 0, 210)
+        self.assertTrue(tiles)
+        self.assertNotIn(213, tiles, "occupied tiles are never chosen")
+        distances = [int(((tile // 20 - 10) ** 2 + (tile % 20 - 10) ** 2) ** 0.5) for tile in tiles]
+        self.assertTrue(all(3 <= distance <= 5 for distance in distances), "close enough to see, too far to use")
+        squared = [(tile // 20) ** 2 + (tile % 20) ** 2 for tile in tiles]
+        self.assertEqual(squared, sorted(squared), "nearest to the merc first")
+
+
 if __name__ == "__main__":
     unittest.main()

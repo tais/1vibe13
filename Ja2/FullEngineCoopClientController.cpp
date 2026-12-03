@@ -608,11 +608,19 @@ bool FullEngineCoopClientController::doorUsable(
 	return door != nullptr && doorCandidate(view, *door);
 }
 
+bool FullEngineCoopClientController::doorReachable(
+	const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) const noexcept
+{
+	if (!actionsEnabled(view)) return false;
+	const TacticalDoorSnapshot* const door = view.snapshot->findDoor(baseGrid);
+	return door != nullptr && doorCandidate(view, *door, false);
+}
+
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::clickDoor(
 	const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) noexcept
 {
 	if (inventoryOpen_ || enteringDestination_ || targetingAttack_ || throwTargeting_ || aidTargeting_ ||
-		selectingDoor_ || selectingFirstAid_ || !doorUsable(view, baseGrid))
+		selectingDoor_ || selectingFirstAid_ || !doorReachable(view, baseGrid))
 		return {};
 	const TacticalDoorSnapshot* const door = view.snapshot->findDoor(baseGrid);
 	return request(view, CoopSession::DoorOpenCloseTacticalIntent{door->baseGrid, door->structureId, !door->open});
@@ -1002,7 +1010,7 @@ bool FullEngineCoopClientController::selectTargetRelative(
 
 bool FullEngineCoopClientController::doorCandidate(
 	const FullEngineCoopClientControllerView& view,
-	const TacticalDoorSnapshot& door) const noexcept
+	const TacticalDoorSnapshot& door, bool adjacent) const noexcept
 {
 	if (!ValidView(view) || !view.snapshot->dimensions().valid() ||
 		door.baseGrid < 0 || door.structureId == 0)
@@ -1014,6 +1022,7 @@ bool FullEngineCoopClientController::doorCandidate(
 		!view.snapshot->dimensions().contains(actor->grid) ||
 		!view.snapshot->dimensions().contains(door.baseGrid))
 		return false;
+	if (!adjacent) return true;
 	const std::int32_t columns = view.snapshot->dimensions().columns;
 	const std::int32_t actorRow = actor->grid / columns;
 	const std::int32_t actorColumn = actor->grid % columns;
