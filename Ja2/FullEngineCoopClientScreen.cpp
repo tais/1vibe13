@@ -1204,6 +1204,18 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		if (event.usEvent == RIGHT_BUTTON_UP)
 		{
 			RetirementConfirmation.cancel();
+			// Stock: a right-click on a merc's face in the TEAM panel opens that
+			// merc's panel (Interface Panels.cpp, gbNewPanel = SM_PANEL).
+			FullEngineCoopClientPresentationClick portrait;
+			if (!Controller.inventoryOpen() && !Controller.selectingDoor() &&
+				ResolveFullEngineCoopClientPresentationClick(static_cast<std::int32_t>(_EvMouseX(&event)),
+					static_cast<std::int32_t>(_EvMouseY(&event)), portrait) &&
+				portrait.kind == FullEngineCoopClientPresentationClickKind::RosterActor)
+			{
+				if (Controller.selectedActor() == portrait.actor || Controller.selectActor(view, portrait.actor))
+					(void)Controller.openInventory(view);
+				continue;
+			}
 			// A right-click closes stock's door menu.
 			if (Controller.selectingDoor()) Controller.cancelDoorSelection();
 			else if (!Controller.inventoryOpen() && !Controller.enteringDestination() &&
@@ -1369,7 +1381,9 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		if (event.usEvent != KEY_DOWN) continue;
 		if (RetirementConfirmation.pending())
 			RetirementConfirmation.cancel();
-		if (key == 'i' || key == 'I')
+		// Stock's ` switches between the TEAM panel and the selected merc's
+		// panel (ToggleTacticalPanels); the merc's panel is his inventory.
+		if (key == '`')
 		{
 			if (Controller.inventoryOpen()) Controller.closeInventory();
 			else (void)Controller.openInventory(view);

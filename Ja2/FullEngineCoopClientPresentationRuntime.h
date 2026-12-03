@@ -192,6 +192,10 @@ bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessage
 struct FullEngineCoopClientHoverLabel;
 struct FullEngineCoopClientActorScreenBox;
 bool CaptureFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept;
+// The centre of one actor's face in the TEAM panel's current page, for
+// read-only diagnostics; false when it is not shown.
+bool CaptureFullEngineCoopClientPresentationPortraitPoint(TacticalEntityId actor, std::int32_t& x,
+	std::int32_t& y) noexcept;
 // The actor under the mouse now, for input (11.1): false when the view cannot
 // tell (not ready or resynchronizing); an empty label when there is none.
 bool ResolveFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept;

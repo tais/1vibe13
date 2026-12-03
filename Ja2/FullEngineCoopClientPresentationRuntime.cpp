@@ -6,6 +6,7 @@
 #include "FullEngineCoopClientPresentationInventory.h"
 #include "FullEngineCoopClientPresentationLoot.h"
 #include "FullEngineCoopClientPresentationPassiveUi.h"
+#include "FullEngineCoopClientPresentationPassiveUiRosterRaster.h"
 #include "FullEngineCoopClientPresentationStaticGeometry.h"
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientScreen.h"
@@ -404,6 +405,28 @@ public:
 			return false;
 		}
 		return true;
+	}
+
+	// The centre of the actor's face in the TEAM panel's current page, for
+	// read-only diagnostics (a probe clicks a portrait as a player does).
+	bool capturePortraitPoint(TacticalEntityId actor, std::int32_t& x, std::int32_t& y) const noexcept
+	{
+		if (!interfaceReady_ || !passiveUi_.ready() || !actor.valid()) return false;
+		const FullEngineCoopClientPassiveUiModel& model = passiveUi_.model();
+		if (model.rosterFirstVisible > model.roster.size()) return false;
+		const std::size_t visible = (std::min)(model.roster.size() - model.rosterFirstVisible,
+			FullEngineCoopClientPassiveUiRosterVisibleSlots);
+		for (std::size_t slot = 0; slot < visible; ++slot)
+		{
+			if (model.roster[model.rosterFirstVisible + slot].actor != actor) continue;
+			FullEngineCoopClientPassiveRosterSlotGeometry geometry;
+			if (!BuildFullEngineCoopClientPassiveRosterSlotGeometry(passiveUi_.layout().panel, slot, geometry))
+				return false;
+			x = (geometry.face.left + geometry.face.right) / 2;
+			y = (geometry.face.top + geometry.face.bottom) / 2;
+			return true;
+		}
+		return false;
 	}
 
 	bool captureHover(FullEngineCoopClientHoverLabel& output) const noexcept
@@ -1020,6 +1043,12 @@ bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessage
 bool CaptureFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept
 {
 	return Composition().adapter.captureHover(output);
+}
+
+bool CaptureFullEngineCoopClientPresentationPortraitPoint(TacticalEntityId actor, std::int32_t& x,
+	std::int32_t& y) noexcept
+{
+	return Composition().adapter.capturePortraitPoint(actor, x, y);
 }
 
 bool ResolveFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept

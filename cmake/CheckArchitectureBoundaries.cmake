@@ -6642,6 +6642,24 @@ if(NOT coop_stock_talk_key_position EQUAL -1)
   message(FATAL_ERROR "The co-op tactical Screen must not talk from a key (stock talks by clicking the NPC)")
 endif()
 
+# 11.10: stock's panel controls. A right-click on a merc's face in the TEAM
+# panel opens his panel (Interface Panels.cpp, gbNewPanel = SM_PANEL) and `
+# switches panels (ToggleTacticalPanels); the merc's panel is his inventory.
+# The client's own I key is gone.
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op tactical Screen must open the merc's panel the stock way"
+  "FullEngineCoopClientPresentationClick portrait;"
+  "portrait.kind == FullEngineCoopClientPresentationClickKind::RosterActor)"
+  "if (Controller.selectedActor() == portrait.actor || Controller.selectActor(view, portrait.actor))"
+  "(void)Controller.openInventory(view);"
+  "if (key == '`')")
+foreach(coop_stock_panel_forbidden IN ITEMS "key == 'i'" "key == 'I'")
+  string(FIND "${coop_stock_talk_screen_source}" "${coop_stock_panel_forbidden}" coop_stock_panel_forbidden_position)
+  if(NOT coop_stock_panel_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The co-op tactical Screen must open the merc's panel with stock's ` and right-click, not '${coop_stock_panel_forbidden}'")
+  endif()
+endforeach()
+
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the
 # client's view was behind (NotBaselineReady); any other refusal stands.

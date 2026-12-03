@@ -86,6 +86,16 @@ class ClickHarness:
                     self.select_delay -= 1
             return {**copy.deepcopy(self.ui), "outstanding": self.snapshots[sender]["outstanding"],
                     "receipt": copy.deepcopy(self.snapshots[sender].get("receipt"))}
+        # 11.10: the panel opens with stock's right-click on the merc's face.
+        if verb == "PORTRAIT_POINT":
+            if tuple(args) != tuple(self.ui["actor"]):
+                raise AssertionError("portrait lookup did not name the Screen's merc")
+            return {"kind": "portrait_point", "found": True, "point": [40, 700]}
+        if verb == "CLICK":
+            if tuple(args) != (40, 700, "RIGHT") or self.ui["open"]:
+                raise AssertionError(f"unexpected click {args}")
+            self.ui["open"] = True
+            return {"kind": "click", "queued": True}
         if verb == "INVENTORY_INPUT":
             action, slot, inc, source, revision = args
             if (slot, inc) != self.identity or revision != self.owner()["revision"]:
@@ -484,7 +494,9 @@ class InventoryClickPostfixTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaisesRegex(inventory.InventoryFailure, "read-only inventory input"):
                 self.readonly_postfix(harness)
             inputs = harness.mutating("INVENTORY_INPUT")
-            self.assertEqual([(message[2], message[5]) for message in inputs], [(1, inventory.NO_SLOT), (2, 6), (2, 7)])
+            # The panel opened with the portrait right-click (11.10), then two inspections.
+            self.assertEqual(len(harness.mutating("CLICK")), 1)
+            self.assertEqual([(message[2], message[5]) for message in inputs], [(2, 6), (2, 7)])
             self.assertEqual(harness.mutating(), [])
 
     def test_mutating_postfix_equips_restores_then_keeps_inspection_capture_close_read_only(self):
@@ -509,7 +521,10 @@ class InventoryClickPostfixTests(unittest.TestCase):
         self.assertTrue(evidence["unsupported_inspected"])
         self.assertTrue(evidence["inspections"][-1]["same_source_cancel"])
         inputs = [command for command in harness.commands if command[1] == "INVENTORY_INPUT"]
-        self.assertEqual(len(inputs), 8)  # Shipping driver cap is unchanged.
+        # The portrait right-click opens the panel (11.10); the rest stays under
+        # the shipping driver's unchanged cap of eight inventory inputs.
+        self.assertEqual(len(harness.mutating("CLICK")), 1)
+        self.assertEqual(len(inputs), 7)
 
     def test_default_postfix_remains_read_only_without_swap_plan(self):
         harness = ClickHarness()

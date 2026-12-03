@@ -517,7 +517,14 @@ def _certify_inventory_ui(probes, guard, clients, sender, world, deadline, swap_
     unsupported = next(iter(unsupported_candidates), None)
     if ordinary is None:
         raise InventoryFailure("actual Screen actor has no real visible ordinary item to inspect")
-    _ui_input(probe, guard, 1, identity, NO_SLOT, owner, deadline)
+    # Stock opens the merc's panel with a right-click on his face in the TEAM
+    # panel (11.10); the other probes open it with stock's `.
+    portrait = probe.receive(probe.send("PORTRAIT_POINT", *identity), ("portrait_point", "error"), deadline, guard)
+    if portrait.get("kind") != "portrait_point" or not portrait.get("found"):
+        raise InventoryFailure(f"the TEAM panel does not show actor {identity}'s face: {portrait}")
+    clicked = probe.receive(probe.send("CLICK", *portrait["point"], "RIGHT"), ("click", "error"), deadline, guard)
+    if clicked.get("kind") != "click" or not clicked.get("queued"):
+        raise InventoryFailure(f"inventory portrait right-click was not queued; no replay: {clicked}")
     _ui_wait(probe, guard, world, deadline, identity, owner, lambda ui: ui["open"],
              read_only_state=before[sender])
     swaps = []
@@ -578,9 +585,10 @@ def _certify_inventory_ui(probes, guard, clients, sender, world, deadline, swap_
                 for state, previous in zip(after, before))):
         raise InventoryFailure("read-only inventory UI controls changed owner state or submitted a gameplay command")
     print(f"installed inventory UI: client {sender + 1}, actual Screen actor {identity}, "
-          f"I open / {len(swaps)} click-driven swaps / {len(observations)} real item inspections / "
+          f"portrait right-click open / {len(swaps)} click-driven swaps / {len(observations)} real item inspections / "
           f"Esc close; PNG: {path}", flush=True)
-    return {"sender": sender + 1, "actor": list(identity), "inspections": observations,
+    return {"sender": sender + 1, "actor": list(identity), "opened_by": "portrait right-click",
+            "portrait_point": portrait["point"], "inspections": observations,
             "unsupported_inspected": unsupported is not None, "screenshot": str(path),
             "screenshot_bytes": size, "pixel_size": [observed["width"], observed["height"]],
             "closed": True, "no_gameplay_submission": not swaps,

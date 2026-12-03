@@ -489,6 +489,19 @@ class InventoryUiTests(unittest.TestCase):
 
             def receive(probe, request, kind, deadline, guard):
                 command = self.commands[request - 1]
+                # 11.10: the panel opens with stock's right-click on the face.
+                if command[0] == "PORTRAIT_POINT":
+                    self.assertEqual(kind, ("portrait_point", "error"))
+                    self.assertEqual(list(command[1:]), list(identity))
+                    return {"kind": "portrait_point", "found": True, "point": [40, 700]}
+                if command[0] == "CLICK":
+                    self.assertEqual(kind, ("click", "error"))
+                    self.assertEqual(command[1:], (40, 700, "RIGHT"))
+                    if delayed:
+                        pending[0] = 1, inventory.NO_SLOT
+                    else:
+                        apply(1, inventory.NO_SLOT)
+                    return {"kind": "click", "queued": reject_action != 1}
                 if command[0] == "INVENTORY_UI":
                     self.assertEqual(kind, "inventory_ui")
                     observations[0] += 1
@@ -524,7 +537,9 @@ class InventoryUiTests(unittest.TestCase):
                                                    [client, client], 0, (1, 2), 20.0)
 
     def inputs(self):
-        return [command for command in self.commands if command[0] == "INVENTORY_INPUT"]
+        # The portrait right-click stands in for the old open input (action 1).
+        return [("INVENTORY_INPUT", 1, *command[1:3], 65535) if command[0] == "CLICK" else command
+                for command in self.commands if command[0] in ("INVENTORY_INPUT", "CLICK")]
 
     def test_real_control_sequence_opens_inspects_ordinary_and_unsupported_captures_and_closes(self):
         evidence = self.certify(delayed=True)
@@ -537,7 +552,9 @@ class InventoryUiTests(unittest.TestCase):
         self.assertEqual(evidence["pixel_size"], [640, 480])
         self.assertEqual(len(self.png_waits), 1)
         self.assertGreater(self.clock, 0)
-        self.assertTrue(all(command[0] in ("INVENTORY_UI", "INVENTORY_INPUT") for command in self.commands))
+        self.assertTrue(all(command[0] in ("INVENTORY_UI", "INVENTORY_INPUT", "PORTRAIT_POINT", "CLICK")
+                            for command in self.commands))
+        self.assertEqual(evidence["opened_by"], "portrait right-click")
 
     def test_busy_turn_can_inspect_without_selecting_any_source(self):
         evidence = self.certify(actions=False)

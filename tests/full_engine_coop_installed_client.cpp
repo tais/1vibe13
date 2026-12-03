@@ -1810,6 +1810,20 @@ void ReplyAimPreview(std::uint64_t request) noexcept
 	FlushReply();
 }
 
+// PORTRAIT_POINT slot inc: the centre of that actor's face in the TEAM panel's
+// current page, where a player clicks or right-clicks his portrait (11.10).
+void ReplyPortraitPoint(std::uint64_t request, TacticalEntityId actor) noexcept
+{
+	std::int32_t x = 0, y = 0;
+	const bool found = GetCurrentScreen() == GAME_SCREEN &&
+		CaptureFullEngineCoopClientPresentationPortraitPoint(actor, x, y);
+	std::printf("%s{\"request\":%llu,\"kind\":\"portrait_point\",\"found\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), found ? "true" : "false");
+	if (found) std::printf(",\"point\":[%d,%d]", int(x), int(y));
+	std::printf("}");
+	FlushReply();
+}
+
 // MOVE_PREVIEW: the move cursor's preview (10.10): the authority's price its
 // feedback holds for a move of the selected merc to the tile under the mouse,
 // and the feedback line the tactical view drew last.
@@ -2397,7 +2411,7 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 	else if (step == 8) QueueEvent(KEY_UP, 'x', 0);
 	else
 	{
-		const auto key = step == 5 ? ESC : step == 9 ? 'x' : step == 10 ? 'p' : 'i';
+		const auto key = step == 5 ? ESC : step == 9 ? 'x' : step == 10 ? 'p' : '`';
 		QueueEvent(KEY_DOWN, key, 0);
 		QueueEvent(KEY_UP, key, 0);
 		if (step == 5) QueueEvent(KEY_UP, 'x', 0);
@@ -2665,8 +2679,9 @@ void ReplyInventoryInput(std::uint64_t request, unsigned action, TacticalEntityI
 		}
 		else
 		{
-			QueueEvent(KEY_DOWN, action == 1 ? 'i' : ESC, 0);
-			QueueEvent(KEY_UP, action == 1 ? 'i' : ESC, 0);
+			// Stock's ` opens the merc's panel (11.10); Esc closes it.
+			QueueEvent(KEY_DOWN, action == 1 ? '`' : ESC, 0);
+			QueueEvent(KEY_UP, action == 1 ? '`' : ESC, 0);
 		}
 		const auto after = GetInputQueueStatistics();
 		// A rapid native mouse release can append one LEFT_BUTTON_DBL_CLK.
@@ -3442,6 +3457,18 @@ private:
 		{
 			if (!cursor.exhausted()) ReplyError(request, "AIM_PREVIEW takes only a request id");
 			else ReplyAimPreview(request);
+			return;
+		}
+		if (operation == "PORTRAIT_POINT")
+		{
+			std::string_view token;
+			std::uint64_t slot = 0, incarnation = 0;
+			if (!cursor.next(token) || !ParseInteger(token, slot) || slot > UINT16_MAX || !cursor.next(token) ||
+				!ParseInteger(token, incarnation) || incarnation == 0 || incarnation > UINT32_MAX || !cursor.exhausted())
+				ReplyError(request, "PORTRAIT_POINT takes an actor slot and incarnation");
+			else
+				ReplyPortraitPoint(request, TacticalEntityId{static_cast<std::uint16_t>(slot),
+					static_cast<std::uint32_t>(incarnation)});
 			return;
 		}
 		if (operation == "MOVE_PREVIEW")

@@ -5770,3 +5770,32 @@ opened the door on both clients, and a last click closed it.
 
 Negative control (a server that never walks to a door): the probe fails with
 "the click on the far door did not walk the merc to it" (status 2, reason 12).
+
+## Phase 11.10: stock's panel controls (client)
+
+- Stock shows the selected merc's own panel, with his inventory, in two ways.
+  `` ` `` switches between the TEAM panel and that panel
+  (`ToggleTacticalPanels`), and a right-click on a merc's face in the TEAM
+  panel opens his panel (`Interface Panels.cpp`, `gbNewPanel = SM_PANEL`).
+  Stock's plain I does nothing.
+- The client opened its inventory with its own I. Now `` ` `` opens and
+  closes it, and a right-click on a portrait selects that merc and opens his
+  inventory. I is gone.
+- Still the client's own: the inventory opens as a modal panel (stock's
+  merc panel leaves the map clickable), and its keys for giving, attaching,
+  unloading, picking up and dropping remain. Stock's item cursor replaces
+  them in the next slices.
+
+Tests: the probe helpers (the inventory certification now opens the panel by
+the portrait right-click, and the mocked probes learned `PORTRAIT_POINT` and
+the right-click). The driver gained `PORTRAIT_POINT`, and `INVENTORY_INPUT`'s
+open and the drop input's open now send `` ` ``.
+
+Installed evidence: the process smoke's inventory certification opened client
+A's inventory with a right-click on the merc's face in the TEAM panel, made two
+click-driven swaps and three inspections and closed it with Esc. Its
+drop-input step, and the dialogue probe's letter step, opened the inventory
+with `` ` ``.
+
+Negative control (the portrait right-click ignored): the smoke fails with
+"shipping inventory input did not reach its requested visible state".
