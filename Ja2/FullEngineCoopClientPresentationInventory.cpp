@@ -146,10 +146,6 @@ bool ValidModel(const FullEngineCoopClientPresentationInventoryModel& model) noe
 	else if (model.transferSource != TacticalEntityId{} || model.transferItem || model.transferCount ||
 		model.transferSourceName != decltype(model.transferSourceName){}) return false;
 	if (!ValidStatus(model.groundItemSummary)) return false;
-	if (model.dropOpen && (model.pickupOpen || model.transferSource.valid() ||
-		model.selectedSourceSlot < 14 || model.selectedSourceSlot >= model.slotCount ||
-		model.selectedSourceSlot >= 55 || model.inspectedSlot != FullEngineCoopClientInventoryNoSlot ||
-		model.slots[model.selectedSourceSlot].kind != Kind::Ordinary)) return false;
 	if (model.pickupOpen)
 	{
 		if (model.transferSource.valid() || model.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot ||
@@ -243,7 +239,6 @@ bool BuildFullEngineCoopClientPresentationInventoryModel(
 	candidate.transferCount = controls.transferCount;
 	candidate.notice = controls.notice;
 	candidate.pickupOpen = controls.pickupOpen;
-	candidate.dropOpen = controls.dropOpen;
 	candidate.groundItem = controls.groundItem;
 	if (controls.pickupOpen)
 	{
@@ -354,7 +349,6 @@ HitTestFullEngineCoopClientPresentationInventory(
 	if (!ValidLayout(layout) || !Contains(layout.covered, x, y)) return result;
 	result.consumed = true;
 	if (!ValidModel(model) || model.newInventory != layout.newInventory) return result;
-	if (model.dropOpen) return result; // Confirmation consumes every slot, not a swap or destination.
 	for (std::size_t slot = 0; slot < model.slotCount; ++slot)
 		if (Contains(layout.slots[slot], x, y))
 		{
@@ -428,23 +422,21 @@ bool FullEngineCoopClientPresentationInventory::render(
 	std::array<std::uint16_t, 160> heading{};
 	const bool transferring = model.transferSource.valid();
 	const bool pickup = model.pickupOpen;
-	const bool dropping = model.dropOpen;
 	std::size_t cursor = 0;
 	const auto append = [&](const auto& text) noexcept {
 		for (auto unit : text) { if (!unit || cursor + 1 >= heading.size()) break; heading[cursor++] = unit; }
 	};
-	append(Ascii(transferring ? "Give: " : pickup ? "Pickup: " : dropping ? "Drop: " : "Inventory: "));
+	append(Ascii(transferring ? "Give: " : pickup ? "Pickup: " : "Inventory: "));
 	if (transferring)
 	{
 		append(model.transferSourceName);
 		append(Ascii(" -> "));
 	}
 	append(model.actorName);
-	if (transferring || dropping || (pickup && model.groundItem.valid()))
+	if (transferring || (pickup && model.groundItem.valid()))
 	{
 		append(Ascii(" | "));
-		const auto item = transferring ? model.transferItem : dropping
-			? model.slots[model.selectedSourceSlot].item : model.groundItemSummary.item;
+		const auto item = transferring ? model.transferItem : model.groundItemSummary.item;
 		std::array<std::uint16_t, FullEngineCoopClientInventoryNameCapacity> name{};
 		if (services_.itemName(item, name.data(), name.size(), services_.context)) append(name);
 		else
@@ -454,8 +446,8 @@ bool FullEngineCoopClientPresentationInventory::render(
 			append(Ascii(fallback));
 		}
 		char count[16];
-		std::snprintf(count, sizeof(count), " x%u", unsigned(transferring ? model.transferCount : dropping
-			? model.slots[model.selectedSourceSlot].count : model.groundItemSummary.count));
+		std::snprintf(count, sizeof(count), " x%u", unsigned(transferring ? model.transferCount
+			: model.groundItemSummary.count));
 		append(Ascii(count));
 	}
 	else if (pickup) append(Ascii(" | No supported items on this tile"));
@@ -464,11 +456,6 @@ bool FullEngineCoopClientPresentationInventory::render(
 	if (model.notice[0])
 	{
 		if (!services_.text(model.notice.data(), layout.instructions, Paint::Destination, services_.context)) return false;
-	}
-	else if (dropping)
-	{
-		if (!label(model.actionsEnabled ? "Drop whole stack here? X confirm / Esc cancel"
-			: "Drop unavailable now | Esc cancel", layout.instructions, Paint::Destination)) return false;
 	}
 	else if (pickup)
 	{
@@ -483,7 +470,8 @@ bool FullEngineCoopClientPresentationInventory::render(
 	}
 	else if (model.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot)
 	{
-		if (!label("Click slot: swap | G give | X drop pocket stack | P pickup | I/Esc close", layout.instructions, Paint::Text)) return false;
+		if (!label("Click a pocket: place | click beside the merc: drop | G give | click it again: put back",
+			layout.instructions, Paint::Text)) return false;
 	}
 	else if (model.commandFeedback.textLength &&
 		model.commandFeedback.textLength < model.commandFeedback.utf16.size() &&
@@ -494,8 +482,8 @@ bool FullEngineCoopClientPresentationInventory::render(
 			Paint::Destination, services_.context)) return false;
 	}
 	else if (!label(model.actionsEnabled
-		? "I/Esc close | Select item: swap / G give / X drop | P ground pickup"
-		: "I/Esc close | Click items to inspect | P ground inspection | Server busy",
+		? "`/Esc close | Click an item to hold it | P ground pickup"
+		: "`/Esc close | Click items to inspect | P ground inspection | Server busy",
 		layout.instructions, model.actionsEnabled ? Paint::Text : Paint::Muted)) return false;
 	std::int32_t detailY = layout.detail.top;
 	const auto detail = [&](const char* text, Paint paint) noexcept {
@@ -532,16 +520,7 @@ bool FullEngineCoopClientPresentationInventory::render(
 	// top instruction strip carries close/select/destination controls.
 	char transferSummary[24];
 	std::snprintf(transferSummary, sizeof(transferSummary), "Whole stack x%u", unsigned(model.transferCount));
-	if (dropping)
-	{
-		const auto& source = model.slots[model.selectedSourceSlot];
-		char summary[32];
-		std::snprintf(summary, sizeof(summary), "Whole stack x%u", unsigned(source.count));
-		if (!detail("Drop from pocket", Paint::Destination) || !detail(summary, Paint::Text) ||
-			!detail("X: confirm", Paint::Destination) || !detail("Esc: cancel", Paint::Text) ||
-			!detail("Server checks tile", Paint::Muted) || !metrics(source)) return false;
-	}
-	else if (pickup)
+	if (pickup)
 	{
 		char groundSummary[32];
 		std::snprintf(groundSummary, sizeof(groundSummary), "Ground %u/%u%s",
@@ -568,7 +547,7 @@ bool FullEngineCoopClientPresentationInventory::render(
 		const bool inspected = model.inspectedSlot == index;
 		const bool supportedSlot = transferring ? TransferSlot(index) : pickup ? index >= 14 && index < 55 : SwapSlot(index);
 		const bool unsupported = slot.kind == Kind::Unsupported || !supportedSlot;
-		const bool destination = !dropping && model.actionsEnabled && supportedSlot &&
+		const bool destination = model.actionsEnabled && supportedSlot &&
 			(pickup ? model.groundItem.valid() && index >= 14 && slot.kind == Kind::Empty :
 			 transferring ? slot.kind == Kind::Empty :
 			 (model.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot &&

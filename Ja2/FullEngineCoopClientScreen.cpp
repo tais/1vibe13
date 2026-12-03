@@ -51,7 +51,6 @@ CoopSession::FullEngineCoopClientResult LastSendResult =
 bool HaveSendResult = false;
 std::uint64_t LastSendWorldGeneration = 0;
 FullEngineCoopClientRetirementConfirmation RetirementConfirmation;
-FullEngineCoopClientInventoryDropKeyGate InventoryDropKeyGate;
 FullEngineCoopClientCampaignActionInput CampaignActionInput;
 FullEngineCoopClientSurrenderInput SurrenderInput;
 FullEngineCoopClientBattleNoticeInput BattleNoticeInput;
@@ -697,6 +696,19 @@ TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& 
 	return merc != nullptr && npc != nullptr && Talkable(*view.snapshot, *merc, *npc) ? hovered : TacticalEntityId{};
 }
 
+// The selected merc's own tile or one of the eight around it (stock's item
+// cursor drops there: PythSpacesAway <= 1).
+bool TileBesideSelected(const FullEngineCoopClientPresentationView& presentation, std::int32_t grid) noexcept
+{
+	if (presentation.snapshot == nullptr || grid < 0) return false;
+	const TacticalActorSnapshot* const merc = presentation.snapshot->find(Controller.selectedActor());
+	const std::int32_t columns = presentation.snapshot->dimensions().columns;
+	if (merc == nullptr || columns <= 0 || !presentation.snapshot->dimensions().contains(grid)) return false;
+	const std::int32_t rows = grid / columns - merc->grid / columns;
+	const std::int32_t cols = grid % columns - merc->grid % columns;
+	return rows >= -1 && rows <= 1 && cols >= -1 && cols <= 1;
+}
+
 // Stock's exit grid (Handle UI.cpp, gfUIShowExitExitGrid): an exit tile of
 // the loaded map, for a selected merc on the ground floor.
 bool ExitGridAt(const FullEngineCoopClientPresentationView& presentation, std::int32_t grid) noexcept
@@ -1142,12 +1154,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			RetirementConfirmation.cancel();
 			continue;
 		}
-		if (!Controller.droppingInventory()) InventoryDropKeyGate.cancel();
-		if (event.usEvent == KEY_UP && (key == 'x' || key == 'X') && Controller.droppingInventory())
-		{
-			InventoryDropKeyGate.release();
-			continue;
-		}
 		// Stock Alt+X leaves the game; here it leaves the co-op session.
 		const bool leaveKey = (key == 'x' || key == 'X') &&
 			(event.usEvent == KEY_UP || (event.usKeyState & ALT_DOWN) != 0);
@@ -1229,15 +1235,25 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			if (Controller.inventoryOpen())
 			{
 				FullEngineCoopClientPresentationInventoryClick inventoryClick;
-				if (ResolveFullEngineCoopClientPresentationInventoryClick(
-						static_cast<std::int32_t>(_EvMouseX(&event)),
-						static_cast<std::int32_t>(_EvMouseY(&event)), inventoryClick) &&
-					inventoryClick.consumed && inventoryClick.slot != FullEngineCoopClientInventoryNoSlot)
+				const std::int32_t x = static_cast<std::int32_t>(_EvMouseX(&event));
+				const std::int32_t y = static_cast<std::int32_t>(_EvMouseY(&event));
+				const bool onPanel = ResolveFullEngineCoopClientPresentationInventoryClick(x, y, inventoryClick) &&
+					inventoryClick.consumed;
+				if (onPanel && inventoryClick.slot != FullEngineCoopClientInventoryNoSlot)
 				{
 					(void)Submit(Controller.clickInventorySlot(view, inventoryClick.slot), view);
 				}
-				// There is no local cursor item; dropping has a separate explicit
-				// confirmation. A missed slot must never become movement or a drop.
+				// Stock's item cursor (Interface Items.cpp, HandleItemPointerClick):
+				// with an object held, a click on the merc's own tile or one beside
+				// him drops it. A missed slot never becomes movement.
+				else if (!onPanel && Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot)
+				{
+					FullEngineCoopClientPresentationClick click;
+					if (ResolveFullEngineCoopClientPresentationClick(x, y, click) &&
+						click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
+						TileBesideSelected(presentation, click.grid))
+						(void)Submit(Controller.dropHeldItem(view), view);
+				}
 				continue;
 			}
 			if (Controller.selectingDoor())
@@ -1391,17 +1407,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		}
 		if (Controller.inventoryOpen())
 		{
-			if (Controller.droppingInventory())
-			{
-				if (key == ESC)
-				{
-					Controller.cancelInventoryDrop();
-					InventoryDropKeyGate.cancel();
-				}
-				else if ((key == 'x' || key == 'X') && InventoryDropKeyGate.confirm())
-					(void)Submit(Controller.inventoryDrop(view), view);
-				continue;
-			}
 			if (Controller.pickingUpInventory())
 			{
 				if (key == ESC || key == 'p' || key == 'P') Controller.cancelInventoryPickup();
@@ -1447,10 +1452,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				// merc's own portrait does in stock: drink, camouflage, a drug, food.
 				(void)Submit(Controller.useInventoryItem(view, Controller.inventorySourceSlot()), view);
 			else if (key == 'p' || key == 'P') (void)Controller.beginInventoryPickup(view);
-			else if (key == 'x' || key == 'X')
-			{
-				if (Controller.beginInventoryDrop(view)) InventoryDropKeyGate.arm();
-			}
 			else if (key == ESC) Controller.closeInventory();
 			else if (key == TAB || key == ']') (void)Controller.selectNext(view);
 			else if (key == '[') (void)Controller.selectPrevious(view);
@@ -2918,8 +2919,6 @@ bool CaptureFullEngineCoopClientPresentationInventoryControls(
 		candidate.inspectedSlot = Controller.inventoryInspectedSlot();
 		candidate.actionsEnabled = Controller.actionsEnabled(view);
 		candidate.pickupOpen = Controller.pickingUpInventory();
-		candidate.dropOpen = Controller.droppingInventory();
-		if (candidate.dropOpen) candidate.inspectedSlot = FullEngineCoopClientInventoryNoSlot;
 		candidate.groundItem = Controller.inventoryGroundItem();
 		if (candidate.pickupOpen) candidate.actionsEnabled = Controller.inventoryPickupActionsEnabled(view);
 		if (Controller.transferringInventory())

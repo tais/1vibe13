@@ -5799,3 +5799,52 @@ with `` ` ``.
 
 Negative control (the portrait right-click ignored): the smoke fails with
 "shipping inventory input did not reach its requested visible state".
+
+## Phase 11.11: stock's item cursor drops (client)
+
+- Stock picks an item up onto the cursor with a click on its pocket and
+  drops it with a click on the merc's own tile or one beside him
+  (`Interface Items.cpp`, `HandleItemPointerClick`). A click back on a pocket
+  places it there instead, with no confirmation either way.
+- The client held the item the same way (a click on its pocket, a click on
+  another pocket swaps), but dropped it only through its own X key, armed and
+  then confirmed by a second X after a physical release.
+- Now, with an item held and the inventory open, a click on the merc's tile
+  or one of the eight around him drops it (`dropHeldItem`). A click on the
+  held pocket puts it back. The X key, its arm-and-confirm gate and the drop
+  modal are gone from the controller, the Screen and the panel. The panel
+  says "Click a pocket: place | click beside the merc: drop | G give | click
+  it again: put back" while an item is held.
+- The checks that made sense for one click stay: an ordinary pocket stack, a
+  current private token and view, and a merc ready to act. The ones that
+  guarded the gap between arming and confirming went with it: the merc's tile,
+  facing and pose.
+- Unlike stock: the item lands at the merc's feet even when the click was on
+  the tile beside him (the co-op drop places it there), the held item does not
+  replace the mouse cursor yet (the presentation cursor refuses the extern item
+  cursor; a small SGP addition is needed), and a far click does not throw the
+  item.
+
+Tests: the controller test (only a held ordinary pocket stack drops, as one
+command naming the pocket and its token, the object leaves the cursor, a click
+back puts it back, closing puts it back; a stale token, view or readiness
+refuses, the merc's pose or tile does not), the panel test (the held-item
+instructions, no confirmation), the interaction test, and the drop-input
+probe's helper tests (eight steps).
+
+Installed evidence (process smoke, `--verify-drop-input`): the merc's owner
+opens the inventory with `` ` ``, clicks a pocket stack (held), clicks it again
+(put back, no command), clicks it again (held) and clicks a tile beside the
+merc: the server drops the whole stack at his feet. P and a click on the
+original pocket pick it up again, and Esc closes the panel; the original pocket
+and the ground are restored exactly. The driver's `DROP_INPUT` has the eight
+steps, and `GRID_POINT`'s search is shared to find a tile beside the merc
+above the open panel.
+
+Found on the way (not fixed here): the smoke's inventory step picks a pair of
+adjacent pockets on the same gear without knowing pocket sizes. It passed once
+today and then failed four runs in a row at that pocket move; the one run with
+the diagnostic on showed the server refusing 21->22 at its placement check.
+
+Negative control (a client that never drops on a map click): the drop-input
+step fails with "drop/pickup 2 did not settle; Applied=False".

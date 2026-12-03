@@ -23,7 +23,7 @@ class DropInputFailure(drop.DropFailure):
 
 INVALID_ITEM = [0xFFFFFFFF, 0]
 UI_FIELDS = {"request", "kind", "ready", "open", "actor", "session", "world", "baseline",
-             "inventory_revision", "source", "drop_open", "pickup_open", "ground_item",
+             "inventory_revision", "source", "pickup_open", "ground_item",
              "ground_count", "ground_truncated", "actions_enabled", "step", "queued_events",
              "revision", "outstanding", "receipt"}
 QUEUE_FIELDS = {"request", "kind", "queued", "step", "actor", "source", "item", "session",
@@ -113,12 +113,12 @@ def _ui(probe, guard, initial, sender, identity, deadline):
             reply["actor"] != list(identity) or
             not isinstance(reply["actor"], list) or any(type(value) is not int for value in reply["actor"]) or
             any(type(reply[field]) is not bool for field in
-                ("open", "drop_open", "pickup_open", "ground_truncated", "actions_enabled")) or
+                ("open", "pickup_open", "ground_truncated", "actions_enabled")) or
             any(not _integer(reply[field], 1, U64_MAX) for field in
                 ("session", "world", "baseline", "inventory_revision", "revision")) or
             (reply["session"], reply["world"], reply["baseline"], reply["inventory_revision"]) !=
             (*world, owner["baseline"], owner["revision"]) or
-            not _integer(reply["source"], 0, NO_SLOT) or not _integer(reply["step"], 0, 12) or
+            not _integer(reply["source"], 0, NO_SLOT) or not _integer(reply["step"], 0, 8) or
             not _integer(reply["queued_events"], 0, 256) or not _integer(reply["ground_count"], 0, 64) or
             not isinstance(reply["ground_item"], list) or len(reply["ground_item"]) != 2 or
             any(not _integer(value, 0, 0xFFFFFFFF) for value in reply["ground_item"]) or
@@ -134,9 +134,9 @@ def _ui(probe, guard, initial, sender, identity, deadline):
 
 
 def _expected_ui(step, source, item):
-    selected = source if step in (2, 3, 4, 6, 7, 8) else NO_SLOT
-    pickup = step == 10
-    return {"open": step != 12, "source": selected, "drop_open": step in (3, 4, 7, 8),
+    selected = source if step in (2, 4) else NO_SLOT
+    pickup = step == 6
+    return {"open": step != 8, "source": selected,
             "pickup_open": pickup, "ground_item": list(item) if pickup else INVALID_ITEM,
             "ground_count": 1 if pickup else 0, "ground_truncated": False}
 
@@ -154,7 +154,7 @@ def _wait_ui(probes, guard, sender, identity, source, initial, deadline, step, i
         if ui["step"] != step:
             raise DropInputFailure("shipping drop UI consumed an unrelated or duplicate input step; no replay")
         if not ui["queued_events"] and all(ui[field] == value for field, value in expected.items()):
-            if step != 12 and (not ui["actions_enabled"] or not _ready(after, identity)):
+            if step != 8 and (not ui["actions_enabled"] or not _ready(after, identity)):
                 raise DropInputFailure("shipping drop input lost player control/readiness; no replay")
             return after, ui
         time.sleep(0.05)
@@ -180,19 +180,20 @@ def _queue(probe, guard, sender, identity, source, initial, deadline, step, item
                 "inventory_revision": owner["revision"], "outstanding": 0,
                 "previous_command": previous, "previous_status": receipt["status"] if receipt else 0,
                 "previous_reason": receipt["reason"] if receipt else 0}
-    count = 1 if step in (3, 7, 8) else 3 if step == 5 else 2
+    count = 2
     if (not isinstance(reply, dict) or set(reply) != QUEUE_FIELDS or
             any(reply.get(field) != value or type(reply.get(field)) is not type(value)
                 for field, value in expected.items()) or
             any(type(value) is not int for field in ("actor", "item") for value in reply[field]) or
             not _integer(reply["revision"], initial[sender]["revision"], U64_MAX) or
-            not _integer(reply["queued_events"], count, count + (step in (2, 6, 11)))):
+            not _integer(reply["queued_events"], count, count + (step in (2, 3, 4, 5, 7)))):
         raise DropInputFailure(f"Screen drop input step {step} was rejected or ambiguous; no replay: {reply}")
     return previous + 1, reply
 
 
 def certify_two_client_drop_input(clients, server, timeout_seconds):
-    """One cancellation/held-key check and one exact Screen drop/pickup pair."""
+    """Stock's item cursor: hold, put back, hold again and drop beside the merc,
+    then one exact Screen pickup back into the same pocket."""
     try:
         if len(clients) != 2 or type(timeout_seconds) not in (int, float) or not 0 < timeout_seconds <= 300:
             raise DropInputFailure("Screen drop certification requires two clients and a deadline at most 300 seconds")
@@ -221,37 +222,45 @@ def certify_two_client_drop_input(clients, server, timeout_seconds):
         _same_read_only(initial, selected, sender, identity)
         initial = selected
         ui = _ui(probes[sender], guard, initial, sender, identity, deadline)
-        if (ui["open"] or ui["drop_open"] or ui["pickup_open"] or ui["step"] or ui["queued_events"] or
+        if (ui["open"] or ui["pickup_open"] or ui["step"] or ui["queued_events"] or
                 ui["source"] != NO_SLOT or ui["ground_item"] != INVALID_ITEM):
             raise DropInputFailure("Screen drop requires a fresh closed modal-free input sequence")
+        # The open panel covers the bottom of the view: centre the camera on
+        # the merc so a tile beside him shows above it (test plumbing).
+        merc = next(actor for actor in initial[sender]["actors"] if (actor["slot"], actor["inc"]) == tuple(identity))
+        centred = probes[sender].receive(probes[sender].send("CENTER", merc["grid"]), ("center", "error"),
+                                         deadline, guard)
+        if centred.get("kind") != "center" or not centred.get("centred"):
+            raise DropInputFailure(f"the camera could not be put on the merc: {centred}")
         inputs, modes = [], []
-        # Steps 1-8 contain no intended gameplay: inspect, arm, hold/repeat,
-        # cancel, reselect, arm and release. Every atom is queued exactly once.
-        for step in range(1, 9):
+        # Steps 1-4 contain no intended gameplay: open, hold, put back, hold
+        # again. Every atom is queued exactly once.
+        for step in range(1, 5):
             _, queued = _queue(probes[sender], guard, sender, identity, source, initial, deadline, step)
             initial, observed = _wait_ui(probes, guard, sender, identity, source, initial, deadline, step)
             inputs.append(queued)
             modes.append(observed)
-        command, queued = _queue(probes[sender], guard, sender, identity, source, initial, deadline, 9)
+        # 5: a click beside the merc drops the held stack (stock's item cursor).
+        command, queued = _queue(probes[sender], guard, sender, identity, source, initial, deadline, 5)
         inputs.append(queued)
         dropped, dropped_action = drop._wait_action(probes, guard, sender, command, identity, source, initial, deadline)
-        dropped, _ = _wait_ui(probes, guard, sender, identity, source, dropped, deadline, 9)
+        dropped, _ = _wait_ui(probes, guard, sender, identity, source, dropped, deadline, 5)
         item = tuple(dropped_action["item"])
-        _, queued = _queue(probes[sender], guard, sender, identity, source, dropped, deadline, 10, item)
+        _, queued = _queue(probes[sender], guard, sender, identity, source, dropped, deadline, 6, item)
         inputs.append(queued)
-        dropped, observed = _wait_ui(probes, guard, sender, identity, source, dropped, deadline, 10, item)
+        dropped, observed = _wait_ui(probes, guard, sender, identity, source, dropped, deadline, 6, item)
         modes.append(observed)
-        pickup_command, queued = _queue(probes[sender], guard, sender, identity, source, dropped, deadline, 11, item)
+        pickup_command, queued = _queue(probes[sender], guard, sender, identity, source, dropped, deadline, 7, item)
         inputs.append(queued)
         if pickup_command != command + 1:
             raise DropInputFailure("Screen recovery did not follow the exact drop command; no replay")
         restored, pickup_action = drop._wait_action(probes, guard, sender, pickup_command, identity, source,
             dropped, deadline, pickup=True, item=item, summary=dropped_action["summary"],
             expected_ap_cost=dropped_action["combat_ap_cost"])
-        restored, _ = _wait_ui(probes, guard, sender, identity, source, restored, deadline, 11)
-        _, queued = _queue(probes[sender], guard, sender, identity, source, restored, deadline, 12, item)
+        restored, _ = _wait_ui(probes, guard, sender, identity, source, restored, deadline, 7)
+        _, queued = _queue(probes[sender], guard, sender, identity, source, restored, deadline, 8, item)
         inputs.append(queued)
-        restored, _ = _wait_ui(probes, guard, sender, identity, source, restored, deadline, 12)
+        restored, _ = _wait_ui(probes, guard, sender, identity, source, restored, deadline, 8)
         final = drop._caches(restored, world)
         if any(drop._payload(final[peer][actor]) != drop._payload(inventory)
                for peer, cache in enumerate(original) for actor, inventory in cache.items()):
@@ -259,8 +268,8 @@ def certify_two_client_drop_input(clients, server, timeout_seconds):
         return {"session": world[0], "world": world[1], "readiness": readiness,
                 "actions": [dropped_action, pickup_action], "input_steps": inputs, "observed_modes": modes,
                 "selection_inputs": selection_inputs,
-                "restored": True, "submitted_attempts": 2, "queued_input_steps": 12,
-                "held_repeat_did_not_confirm": True, "escape_cancel_did_not_drop": True,
+                "restored": True, "submitted_attempts": 2, "queued_input_steps": 8,
+                "put_back_did_not_drop": True, "dropped_by_click_beside_merc": True,
                 "exact_ground_identity_retired": True, "exact_original_slot_restored": True,
                 "screen_queued_input_verified": True, "controller_only": False,
                 "paint_verified": False, "physical_input_verified": False, "full_object_graphs_verified": False,

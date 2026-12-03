@@ -1351,13 +1351,13 @@ void ReplyDrop(std::uint64_t request, TacticalEntityId actor, std::uint16_t sour
 	const auto* inventory = view.inventoryFor(actor);
 	if (!inventory || inventory->inventoryRevision != expectedRevision ||
 		!controller.selectActor(view, actor) || !controller.openInventory(view) ||
-		!controller.selectInventorySource(view, source) || !controller.beginInventoryDrop(view))
+		!controller.selectInventorySource(view, source))
 	{
 		controller.closeInventory();
 		ReplyControllerRejected(request, "drop");
 		return;
 	}
-	const auto action = controller.inventoryDrop(view);
+	const auto action = controller.dropHeldItem(view);
 	controller.closeInventory();
 	const auto* drop = std::get_if<CoopSession::DropInventoryItemTacticalIntent>(&action.payload);
 	if (!action || action.actor != actor || !drop || drop->sourceSlot != source ||
@@ -1864,7 +1864,11 @@ void ReplyMovePreview(std::uint64_t request) noexcept
 // this tile and that no drawn body covers (the centre of all such points,
 // scanned every 4 pixels), as a player points at the tile beside a soldier
 // standing on it; found false when no such point is on the view.
-void ReplyGridPoint(std::uint64_t request, std::uint64_t grid) noexcept
+// A screen point that a click resolves to `grid` and no drawn body covers
+// (the sampled point nearest the centre of all such points), optionally kept
+// off the open inventory panel; `samples` counts the qualifying points.
+bool FindUncoveredGridPoint(std::uint64_t grid, bool offInventoryPanel, std::array<std::int32_t, 2>& output,
+	std::int64_t& samples) noexcept
 {
 	std::int64_t sumX = 0, sumY = 0, count = 0;
 	std::vector<std::array<std::int32_t, 2>> points;
@@ -1890,6 +1894,10 @@ void ReplyGridPoint(std::uint64_t request, std::uint64_t grid) noexcept
 					click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
 					click.grid == static_cast<std::int32_t>(grid))
 				{
+					FullEngineCoopClientPresentationInventoryClick panel;
+					if (offInventoryPanel && ResolveFullEngineCoopClientPresentationInventoryClick(x, y, panel) &&
+						panel.consumed)
+						continue;
 					sumX += x;
 					sumY += y;
 					++count;
@@ -1910,9 +1918,19 @@ void ReplyGridPoint(std::uint64_t request, std::uint64_t grid) noexcept
 			best = point;
 		}
 	}
+	output = best;
+	samples = count;
+	return count != 0;
+}
+
+void ReplyGridPoint(std::uint64_t request, std::uint64_t grid) noexcept
+{
+	std::array<std::int32_t, 2> best{};
+	std::int64_t count = 0;
+	const bool found = FindUncoveredGridPoint(grid, false, best, count);
 	std::printf("%s{\"request\":%llu,\"kind\":\"grid_point\",\"found\":%s", ReplyPrefix,
-		static_cast<unsigned long long>(request), count != 0 ? "true" : "false");
-	if (count != 0)
+		static_cast<unsigned long long>(request), found ? "true" : "false");
+	if (found)
 		std::printf(",\"point\":[%d,%d],\"samples\":%lld", best[0], best[1], static_cast<long long>(count));
 	std::printf("}");
 	FlushReply();
@@ -2241,7 +2259,7 @@ void ReplyDropInputUi(std::uint64_t request, const DropInputSequence& sequence) 
 	const auto& controls = observation.controls;
 	std::printf("%s{\"request\":%llu,\"kind\":\"drop_input_ui\",\"ready\":true,"
 		"\"open\":%s,\"actor\":[%u,%u],\"session\":%llu,\"world\":%llu,\"baseline\":%llu,"
-		"\"inventory_revision\":%llu,\"source\":%u,\"drop_open\":%s,\"pickup_open\":%s,"
+		"\"inventory_revision\":%llu,\"source\":%u,\"pickup_open\":%s,"
 		"\"ground_item\":[%u,%u],\"ground_count\":%zu,\"ground_truncated\":%s,"
 		"\"actions_enabled\":%s,\"step\":%u,\"queued_events\":%u,\"revision\":%llu,"
 		"\"outstanding\":%llu,\"receipt\":",
@@ -2249,7 +2267,7 @@ void ReplyDropInputUi(std::uint64_t request, const DropInputSequence& sequence) 
 		static_cast<unsigned>(observation.actor.slot), static_cast<unsigned>(observation.actor.incarnation),
 		static_cast<unsigned long long>(owner.sessionEpoch), static_cast<unsigned long long>(owner.worldGeneration),
 		static_cast<unsigned long long>(owner.baselineId), static_cast<unsigned long long>(owner.inventoryRevision),
-		static_cast<unsigned>(controls.selectedSourceSlot), controls.dropOpen ? "true" : "false",
+		static_cast<unsigned>(controls.selectedSourceSlot),
 		controls.pickupOpen ? "true" : "false", static_cast<unsigned>(model.groundItem.slot),
 		static_cast<unsigned>(model.groundItem.incarnation), model.groundItemCount,
 		model.groundItemsTruncated ? "true" : "false", controls.actionsEnabled ? "true" : "false",
@@ -2270,9 +2288,10 @@ void ReplyDropInputUi(std::uint64_t request, const DropInputSequence& sequence) 
 
 // DROP_INPUT step actor-slot incarnation source item-slot item-incarnation
 //            session world baseline inventory-revision
-// 1 I, 2 source click, 3 X down, 4 repeat + extra down (no up), 5 Esc cancel/X up,
-// 6 source click, 7 X down, 8 X up, 9 X down/up confirm, 10 P, 11 exact empty
-// source-pocket click, 12 I close. Only the shipping Screen drain submits.
+// Stock's item cursor (11.11): 1 `, 2 source click (held), 3 source click
+// again (put back), 4 source click (held), 5 a click on the merc's tile or one
+// beside him above the panel (dropped), 6 P, 7 exact empty source-pocket click,
+// 8 Esc close. Only the shipping Screen drain submits.
 void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 	DropInputSequence& sequence) noexcept
 {
@@ -2281,7 +2300,7 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 	const auto source = static_cast<std::uint16_t>(values[3]);
 	const TacticalWorldItemId item{static_cast<std::uint32_t>(values[4]), static_cast<std::uint32_t>(values[5])};
 	InventoryUiObservation observation;
-	if (step != sequence.step + 1 || step > 12 || GetCurrentScreen() != GAME_SCREEN ||
+	if (step != sequence.step + 1 || step > 8 || GetCurrentScreen() != GAME_SCREEN ||
 		!ObserveInventoryUi(observation) || observation.actor != actor ||
 		observation.owner->sessionEpoch != values[6] || observation.owner->worldGeneration != values[7] ||
 		observation.owner->baselineId != values[8] || observation.owner->inventoryRevision != values[9] ||
@@ -2305,7 +2324,7 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 		ReplyError(request, "drop input crossed a receipt or retained owner/assignment scope; no replay");
 		return;
 	}
-	if (step <= 9)
+	if (step <= 5)
 	{
 		if (item.valid() || values[4] != 0 || values[5] != 0 || owner.groundGrid < 0 || owner.groundLevel != 0 ||
 			owner.groundItemsTruncated || !owner.groundItems.empty() ||
@@ -2319,18 +2338,18 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 	}
 	else
 	{
-		if (!item.valid() || (step > 10 && item != sequence.droppedItem))
+		if (!item.valid() || (step > 6 && item != sequence.droppedItem))
 		{
 			ReplyError(request, "drop recovery input lost its exact newly exposed ground identity");
 			return;
 		}
-		if (step < 12)
+		if (step < 8)
 		{
 			auto expected = sequence.original;
 			expected.slot = 0;
 			if (owner.groundItems.size() != 1 || owner.groundItemsTruncated || owner.groundItems[0].id != item ||
 				owner.groundItems[0].summary != expected || owner.slots[source].support != CoopSession::CoopInventorySlotSupport::Empty ||
-				values[9] <= sequence.initial[9] || (step == 11 && values[9] != sequence.droppedRevision))
+				values[9] <= sequence.initial[9] || (step == 7 && values[9] != sequence.droppedRevision))
 			{
 				ReplyError(request, "drop recovery requires the one conserved stack and original empty pocket");
 				return;
@@ -2343,14 +2362,13 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 			return;
 		}
 	}
-	const bool sourceClick = step == 2 || step == 6;
-	const bool click = sourceClick || step == 11;
-	const bool dropModal = step == 4 || step == 5 || step == 8 || step == 9;
-	const auto expectedSource = (step == 3 || step == 4 || step == 5 || step == 7 || step == 8 || step == 9)
-		? source : FullEngineCoopClientInventoryNoSlot;
-	if (controls.open != (step != 1) || controls.dropOpen != dropModal || controls.pickupOpen != (step == 11) ||
+	const bool sourceClick = step == 2 || step == 3 || step == 4;
+	const bool mapClick = step == 5;
+	const bool click = sourceClick || step == 7;
+	const auto expectedSource = (step == 3 || step == 5) ? source : FullEngineCoopClientInventoryNoSlot;
+	if (controls.open != (step != 1) || controls.pickupOpen != (step == 7) ||
 		controls.transferSource.valid() || controls.selectedSourceSlot != expectedSource ||
-		(step != 1 && step != 12 && !controls.actionsEnabled))
+		(step != 1 && step != 8 && !controls.actionsEnabled))
 	{
 		ReplyError(request, "drop input shipping modal/source state does not match the next step; no replay");
 		return;
@@ -2367,7 +2385,7 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 			source >= model.slotCount || !layout.slots[source].valid() ||
 			(sourceClick ? model.slots[source].kind != FullEngineCoopClientInventorySlotKind::Ordinary :
 				model.slots[source].kind != FullEngineCoopClientInventorySlotKind::Empty) ||
-			(step == 11 && (model.groundItem != item || model.groundItemCount != 1 || model.groundItemsTruncated)))
+			(step == 7 && (model.groundItem != item || model.groundItemCount != 1 || model.groundItemsTruncated)))
 		{
 			ReplyError(request, "drop input source/recovery does not match the copied rendered inventory model");
 			return;
@@ -2382,6 +2400,29 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 		}
 		position = (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x);
 	}
+	if (mapClick)
+	{
+		// The merc's own tile or one beside him, above the open panel.
+		const TacticalActorSnapshot* const merc = presentation.snapshot->find(actor);
+		const std::int32_t columns = presentation.snapshot->dimensions().columns;
+		bool found = false;
+		std::array<std::int32_t, 2> point{};
+		std::int64_t samples = 0;
+		for (std::int32_t dr = -1; merc != nullptr && columns > 0 && dr <= 1 && !found; ++dr)
+			for (std::int32_t dc = -1; dc <= 1 && !found; ++dc)
+			{
+				const std::int32_t row = merc->grid / columns + dr, column = merc->grid % columns + dc;
+				const std::int32_t grid = row * columns + column;
+				found = column >= 0 && column < columns && presentation.snapshot->dimensions().contains(grid) &&
+					FindUncoveredGridPoint(static_cast<std::uint64_t>(grid), true, point, samples);
+			}
+		if (!found)
+		{
+			ReplyError(request, "no tile beside the merc shows above the open inventory panel; centre the camera");
+			return;
+		}
+		position = (static_cast<UINT32>(point[1]) << 16) | static_cast<UINT32>(point[0]);
+	}
 	if (step == 1)
 	{
 		sequence.initial = values;
@@ -2390,36 +2431,28 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 		sequence.assignmentCount = presentation.assignedActorCount;
 		sequence.original = owner.slots[source];
 	}
-	if (step == 10)
+	if (step == 6)
 	{
 		sequence.droppedItem = item;
 		sequence.droppedRevision = values[9];
 	}
 	sequence.step = step; // Spend before any possibly partial queue publication.
 	const auto before = GetInputQueueStatistics();
-	if (click)
+	if (click || mapClick)
 	{
 		QueueEvent(LEFT_BUTTON_DOWN, 0, position);
 		QueueEvent(LEFT_BUTTON_UP, 0, position);
 	}
-	else if (step == 3 || step == 7) QueueEvent(KEY_DOWN, 'x', 0);
-	else if (step == 4)
-	{
-		QueueEvent(KEY_REPEAT, 'x', 0);
-		QueueEvent(KEY_DOWN, 'x', 0);
-	}
-	else if (step == 8) QueueEvent(KEY_UP, 'x', 0);
 	else
 	{
-		const auto key = step == 5 ? ESC : step == 9 ? 'x' : step == 10 ? 'p' : '`';
+		const auto key = step == 1 ? '`' : step == 6 ? 'p' : ESC;
 		QueueEvent(KEY_DOWN, key, 0);
 		QueueEvent(KEY_UP, key, 0);
-		if (step == 5) QueueEvent(KEY_UP, 'x', 0);
 	}
 	const auto after = GetInputQueueStatistics();
 	const auto accepted = after.accepted - before.accepted;
-	const unsigned expected = step == 3 || step == 7 || step == 8 ? 1u : step == 5 ? 3u : 2u;
-	const bool queued = accepted >= expected && accepted <= expected + (click ? 1u : 0u) &&
+	const unsigned expected = 2u;
+	const bool queued = accepted >= expected && accepted <= expected + (click || mapClick ? 1u : 0u) &&
 		after.dropped == before.dropped && after.evictedForRelease == before.evictedForRelease && after.queued == accepted;
 	std::printf("%s{\"request\":%llu,\"kind\":\"drop_input\",\"queued\":%s,\"step\":%u,"
 		"\"actor\":[%u,%u],\"source\":%u,\"item\":[%u,%u],\"session\":%llu,\"world\":%llu,"
@@ -3406,7 +3439,7 @@ private:
 				std::string_view token;
 				valid = valid && cursor.next(token) && ParseInteger(token, value);
 			}
-			if (!valid || !cursor.exhausted() || values[0] < 1 || values[0] > 12 ||
+			if (!valid || !cursor.exhausted() || values[0] < 1 || values[0] > 8 ||
 				values[1] > UINT16_MAX || values[2] == 0 || values[2] > UINT32_MAX ||
 				values[3] < 14 || values[3] >= 55 || values[4] > UINT32_MAX || values[5] > UINT32_MAX ||
 				values[6] == 0 || values[7] == 0 || values[8] == 0 || values[9] == 0)

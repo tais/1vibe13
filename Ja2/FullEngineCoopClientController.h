@@ -34,24 +34,6 @@ struct FullEngineCoopClientIntentRequest
 	explicit operator bool() const noexcept { return valid; }
 };
 
-// The physical inventory shortcut must be released between arming and
-// confirming. The installed controller driver uses the explicit methods below
-// instead; neither path can turn a held/repeated key into an implicit retry.
-class FullEngineCoopClientInventoryDropKeyGate final
-{
-public:
-	void arm() noexcept { armed_ = true; released_ = false; }
-	void release() noexcept { if (armed_) released_ = true; }
-	bool confirm() noexcept
-	{
-		if (!armed_ || !released_) return false;
-		cancel(); return true;
-	}
-	void cancel() noexcept { armed_ = released_ = false; }
-private:
-	bool armed_ = false, released_ = false;
-};
-
 // Allocation-free input model for the worldless co-op screen. It retains only
 // local presentation choices; every gameplay field comes from the current
 // committed replica and every action becomes a typed server intent.
@@ -219,10 +201,10 @@ public:
 	bool inventoryPickupActionsEnabled(const FullEngineCoopClientControllerView& view) const noexcept;
 	FullEngineCoopClientIntentRequest inventoryPickup(
 		const FullEngineCoopClientControllerView& view, std::uint16_t destinationSlot) noexcept;
-	bool beginInventoryDrop(const FullEngineCoopClientControllerView& view) noexcept;
-	void cancelInventoryDrop() noexcept;
-	bool droppingInventory() const noexcept { return inventoryDropOpen_; }
-	FullEngineCoopClientIntentRequest inventoryDrop(const FullEngineCoopClientControllerView& view) noexcept;
+	// Stock's item cursor (11.11; Interface Items.cpp, HandleItemPointerClick):
+	// the held object (the selected source pocket) dropped by a click on the
+	// merc's own tile or one beside him. The authority drops it at his feet.
+	FullEngineCoopClientIntentRequest dropHeldItem(const FullEngineCoopClientControllerView& view) noexcept;
 	// Fit the object in `sourceSlot` onto the one in `targetSlot` (the Screen
 	// uses the selected inventory item and the hand). A public preflight only:
 	// both slots must hold an ordinary object of the selected owned merc.
@@ -334,7 +316,6 @@ private:
 	bool inventoryGroundViewCurrent(const FullEngineCoopClientControllerView& view) const noexcept;
 	bool inventoryPickupContextCurrent(const FullEngineCoopClientControllerView& view) const noexcept;
 	bool inventoryDropCandidate(const FullEngineCoopClientControllerView& view) const noexcept;
-	bool inventoryDropContextCurrent(const FullEngineCoopClientControllerView& view) const noexcept;
 
 	TacticalEntityId selectedActor_{};
 	char destination_[11]{};
@@ -395,16 +376,6 @@ private:
 	std::array<TacticalEntityId, CoopSession::MaximumCoopTacticalAssignedActors>
 		inventoryPickupAssignments_{};
 	std::size_t inventoryPickupAssignmentCount_ = 0;
-	bool inventoryDropOpen_ = false;
-	CoopSession::PeerIdentity inventoryDropOwner_{};
-	std::int32_t inventoryDropGrid_ = -1, inventoryDropWorldXQ8_ = 0, inventoryDropWorldYQ8_ = 0;
-	std::int8_t inventoryDropLevel_ = -1;
-	std::uint8_t inventoryDropDirection_ = 0, inventoryDropStance_ = 0, inventoryDropBodyType_ = 0;
-	std::uint16_t inventoryDropAnimation_ = 0;
-	std::int16_t inventoryDropHeightAdjustment_ = 0;
-	std::uint32_t inventoryDropPresentationFlags_ = 0;
-	std::array<TacticalEntityId, CoopSession::MaximumCoopTacticalAssignedActors> inventoryDropAssignments_{};
-	std::size_t inventoryDropAssignmentCount_ = 0;
 	const char* inventoryNotice_ = "";
 };
 

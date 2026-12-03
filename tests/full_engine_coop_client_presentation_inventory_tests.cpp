@@ -579,59 +579,33 @@ FullEngineCoopClientPresentationInventoryControls GroundControls()
 	return controls;
 }
 
-void TestDropConfirmationUsesNativePanelWithoutDestinations()
+// 11.11: stock's item cursor. A held pocket stack goes into a pocket by a
+// click or drops by a click beside the merc; the panel says so, every
+// supported pocket is a destination, and nothing asks for a confirmation.
+void TestHeldItemInstructionsFollowStocksItemCursor()
 {
 	for (const bool newInventory : {false,true})
 	{
 		auto owner = Owner(newInventory);
 		owner.slots[14] = {14,45,2,91,CoopInventorySlotSupport::OrdinarySwappable,
 			CoopInventoryStatusKind::MedicalKitPoints,146};
-		auto controls = Controls(); controls.dropOpen = true; controls.inspectedSlot = NoSlot;
+		auto controls = Controls(); controls.inspectedSlot = NoSlot;
 		Model model;
-		CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model) && model.dropOpen &&
-			model.selectedSourceSlot == 14 && model.slots[14].count == 2,"drop confirmation copies only the chosen ordinary pocket stack");
+		CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model) &&
+			model.selectedSourceSlot == 14,"the held pocket stack is the selected source");
 		Layout layout;
 		CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(640,480,640,newInventory,layout),
-			"minimum old/new native panel supports explicit drop confirmation");
+			"minimum old/new native panel geometry");
 		Fake fake; FullEngineCoopClientPresentationInventory renderer(fake.services());
-		CHECK(renderer.render(model,layout) && fake.destinations == 0 &&
-			fake.saw("Drop: Bull | First Aid Kit x2") && fake.saw("Drop whole stack here? X confirm / Esc cancel") &&
-			fake.saw("Whole stack x2") && fake.saw("Server checks tile") && fake.saw("Medical points") &&
-			fake.saw("Total 146"),"drop panel shows source name, whole-stack warning, cancellation, server validation and typed totals");
-		for (std::size_t index = 0; index < layout.slots.size(); ++index)
-		{
-			const auto& slot = layout.slots[index]; if (!slot.valid()) continue;
-			const auto hit = HitTestFullEngineCoopClientPresentationInventory(model,layout,slot.left,slot.top);
-			CHECK(hit.consumed && hit.slot == NoSlot,"drop confirmation consumes every pocket click without exposing a swap destination");
-		}
-		for (std::size_t index = 0; index < fake.texts.size(); ++index)
-		{
-			const auto& rect = fake.textRects[index];
-			CHECK(rect.left >= 0 && rect.right <= 640 && rect.top >= 0 && rect.bottom <= 480,
-				"confirmation labels remain clipped within minimum-resolution native geometry");
-		}
-		controls.actionsEnabled = false;
-		CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model),"read-only drop confirmation model can express unready state");
-		Fake busy; FullEngineCoopClientPresentationInventory busyRenderer(busy.services());
-		CHECK(busyRenderer.render(model,layout) && busy.saw("Drop unavailable now | Esc cancel") && busy.destinations == 0,
-			"unready confirmation does not advertise executable action");
-	}
-	for (unsigned bad = 0; bad < 7; ++bad)
-	{
-		auto owner = Owner(); auto controls = Controls(); controls.dropOpen = true; controls.inspectedSlot = NoSlot;
-		switch (bad)
-		{
-			case 0: controls.selectedSourceSlot = 5; break;
-			case 1: controls.selectedSourceSlot = 0; break;
-			case 2: controls.selectedSourceSlot = 25; break;
-			case 3: controls.selectedSourceSlot = 16; break;
-			case 4: controls.selectedSourceSlot = NoSlot; break;
-			case 5: controls.pickupOpen = true; break;
-			case 6: controls.inspectedSlot = 14; break;
-		}
-		Model retained = GoodModel();
-		CHECK(!BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,retained) && !retained.dropOpen,
-			"hands/equipment/complex/empty/missing source and conflicting inventory modes cannot draw drop confirmation");
+		CHECK(renderer.render(model,layout) && fake.destinations > 0 &&
+			fake.saw("Click a pocket: place | click beside the merc: drop | G give | click it again: put back") &&
+			!fake.saw("Drop whole stack here? X confirm / Esc cancel"),
+			"a held object offers stock's placements and no drop confirmation");
+		controls.selectedSourceSlot = NoSlot;
+		CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model),"nothing is held");
+		Fake idle; FullEngineCoopClientPresentationInventory idleRenderer(idle.services());
+		CHECK(idleRenderer.render(model,layout) && idle.saw("`/Esc close | Click an item to hold it | P ground pickup"),
+			"with nothing held the panel says how stock's item cursor starts");
 	}
 }
 
@@ -743,7 +717,7 @@ int main()
 	TestBoundedNames();
 	TestTransferRecipientModelAndRendering();
 	TestGroundPickupModelAndNativeGeometry();
-	TestDropConfirmationUsesNativePanelWithoutDestinations();
+	TestHeldItemInstructionsFollowStocksItemCursor();
 	TestGroundPickupEmptyTruncatedAndInvalidViews();
 	std::printf("passive inventory presentation: %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
 	return failures ? 1 : 0;

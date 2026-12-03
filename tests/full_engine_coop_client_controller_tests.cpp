@@ -1531,67 +1531,59 @@ struct DropFixture : InventoryFixture
 	}
 };
 
-void TestInventoryDropRequiresExplicitWholePocketConfirmation()
+// 11.11: stock's item cursor (Interface Items.cpp, HandleItemPointerClick).
+// A held ordinary pocket stack drops with one click beside the merc; there is
+// no separate confirmation, and the object leaves the cursor with the click.
+void TestInventoryDropIsStocksItemCursorClick()
 {
 	DropFixture fixture; auto view = fixture.view();
 	FullEngineCoopClientController controller; controller.synchronize(view);
 	const auto before = fixture.first; const auto actorBefore = *fixture.snapshot.find({1,1});
-	CHECK(!controller.inventoryDrop(view) && controller.openInventory(view) && !controller.beginInventoryDrop(view),
-		"drop cannot occur without inventory source and explicit confirmation");
-	CHECK(controller.selectInventorySource(view,5) && !controller.beginInventoryDrop(view) && !controller.inventoryDrop(view),
-		"hand source may swap but is not part of the first drop slice");
-	CHECK(controller.selectInventorySource(view,0) && !controller.beginInventoryDrop(view) &&
+	CHECK(!controller.dropHeldItem(view) && controller.openInventory(view) && !controller.dropHeldItem(view),
+		"nothing drops without a held object");
+	CHECK(controller.selectInventorySource(view,5) && !controller.dropHeldItem(view),
+		"the hand may swap but is not part of the drop slice");
+	CHECK(controller.selectInventorySource(view,0) && !controller.dropHeldItem(view) &&
 		!controller.selectInventorySource(view,15) && !controller.selectInventorySource(view,16),
-		"equipment may swap but equipment, complex and empty sources cannot arm drop");
-	CHECK(controller.selectInventorySource(view,14) && !controller.inventoryDrop(view) && controller.beginInventoryDrop(view) &&
-		controller.droppingInventory() && !controller.beginInventoryDrop(view),
-		"first explicit X arms exactly the chosen ordinary whole pocket stack and is not itself confirmation");
-	CHECK(!controller.clickInventorySlot(view,16) && !controller.inventorySwap(view,16) &&
-		!controller.selectInventorySource(view,5) && !controller.inspectInventorySlot(view,5) &&
-		!controller.beginInventoryTransfer(view) && !controller.beginInventoryPickup(view) &&
-		!controller.moveToGrid(view,1010,0) && controller.droppingInventory() && controller.inventorySourceSlot() == 14,
-		"drop confirmation consumes inventory/other mode actions without swapping, moving, giving or rebinding source");
-	const auto result = controller.inventoryDrop(view);
+		"equipment may swap but equipment, complex and empty pockets cannot be dropped");
+	CHECK(controller.selectInventorySource(view,14) && controller.inventorySourceSlot() == 14,
+		"an ordinary pocket stack is held");
+	const auto result = controller.dropHeldItem(view);
 	const auto* drop = std::get_if<CoopSession::DropInventoryItemTacticalIntent>(&result.payload);
 	CHECK(result && result.actor == (TacticalEntityId{1,1}) && drop && drop->sourceSlot == 14 &&
 		drop->expectedInventoryRevision == before.inventoryRevision && fixture.first == before &&
-		*fixture.snapshot.find({1,1}) == actorBefore && controller.inventoryOpen() && !controller.droppingInventory() &&
-		controller.inventorySourceSlot() == 65535 && controller.inventoryInspectedSlot() == 65535,
-		"confirmation emits exactly source slot/private token without destination, local item/AP mutation or inventory close");
-	CHECK(!controller.inventoryDrop(view) && !controller.beginInventoryDrop(view),
-		"submitted choice is spent; receipt loss cannot autonomously replay the drop");
-	CHECK(controller.selectInventorySource(view,14) && controller.beginInventoryDrop(view),"new deliberate source can arm a new confirmation");
-	controller.cancelInventoryDrop();
-	CHECK(!controller.droppingInventory() && controller.inventoryOpen() && controller.inventorySourceSlot() == 65535 &&
-		!controller.inventoryDrop(view) && fixture.first == before && controller.selectInventorySource(view,14) &&
-		controller.inventorySwap(view,16),"Esc cancellation leaves all authority state unchanged and existing swaps usable");
-	CHECK(controller.selectInventorySource(view,14) && controller.beginInventoryDrop(view),"drop can be explicitly armed before closing");
+		*fixture.snapshot.find({1,1}) == actorBefore && controller.inventoryOpen() &&
+		controller.inventorySourceSlot() == 65535,
+		"the click emits exactly the held pocket and its private token; the object leaves the cursor, nothing changes locally");
+	CHECK(!controller.dropHeldItem(view), "the dropped object is spent; receipt loss cannot replay the drop");
+	CHECK(controller.selectInventorySource(view,14) && controller.selectInventorySource(view,14) &&
+		controller.inventorySourceSlot() == 65535 && !controller.dropHeldItem(view),
+		"a click on the held pocket puts it back; then nothing drops");
+	CHECK(controller.selectInventorySource(view,14) && controller.inventorySwap(view,16),
+		"a held object still goes into another pocket");
+	CHECK(controller.selectInventorySource(view,14), "held again");
 	controller.closeInventory();
-	CHECK(!controller.droppingInventory() && !controller.inventoryDrop(view),"I close revokes the drop confirmation");
-
-	FullEngineCoopClientInventoryDropKeyGate key;
-	key.release(); CHECK(!key.confirm(),"release before arming cannot pre-confirm a later drop");
-	key.arm();
-	CHECK(!key.confirm() && !key.confirm(),"held key or repeated key-down cannot confirm the first X");
-	key.release(); CHECK(key.confirm() && !key.confirm(),"physical release enables exactly one explicit second-X confirmation");
-	key.arm(); key.release(); key.cancel(); CHECK(!key.confirm(),"modal cancellation also revokes the physical confirmation gate");
+	CHECK(!controller.dropHeldItem(view), "closing the panel puts the held object back");
 }
 
-void TestInventoryDropCancelsStaleContextAndPose()
+// The held object is checked when it is dropped, not armed earlier: a stale
+// private token, view or readiness refuses; where the merc stands, faces or
+// how he is posed does not matter (stock drops at his feet whatever he does).
+void TestInventoryDropRefusesStaleContextOnly()
 {
 	for (unsigned change = 0; change < 23; ++change)
 	{
+		if (change == 3 || change == 4) continue; // owner/assignment bookkeeping is the transfer's concern
 		DropFixture fixture; auto view = fixture.view();
 		FullEngineCoopClientController controller; controller.synchronize(view);
-		CHECK(controller.openInventory(view) && controller.selectInventorySource(view,14) && controller.beginInventoryDrop(view),
-			"stale drop fixture is explicitly armed");
+		CHECK(controller.openInventory(view) && controller.selectInventorySource(view,14),
+			"drop fixture holds the pocket stack");
+		bool refuses = true;
 		switch (change)
 		{
 			case 0: ++fixture.first.inventoryRevision; break;
 			case 1: ++fixture.first.baselineId; break;
 			case 2: ++fixture.first.sessionEpoch; break;
-			case 3: ++fixture.first.owner[0]; break;
-			case 4: fixture.assigned[2] = {9,1}; break;
 			case 5: view.outstandingCommandId = 1; break;
 			case 6: view.resynchronizing = true; break;
 			case 7: fixture.snapshot = Snapshot(true,0,{},12); break;
@@ -1603,37 +1595,28 @@ void TestInventoryDropCancelsStaleContextAndPose()
 				auto actors = fixture.snapshot.actors(); auto& actor = actors[0]; auto turn = Turn(0);
 				switch (change)
 				{
-					case 11: ++actor.grid; actor.presentation.worldXQ8 += TacticalWorldCellSize*TacticalWorldCoordinateScale; break;
+					case 11: ++actor.grid; actor.presentation.worldXQ8 += TacticalWorldCellSize*TacticalWorldCoordinateScale;
+						refuses = false; break;
 					case 12: actor.level = 1; break;
-					case 13: ++actor.direction; actor.presentation.animationDirection = actor.direction; break;
-					case 14: actor.stance = TacticalStance::Crouched; break;
-					case 15: ++actor.animation; break;
-					case 16: ++actor.presentation.worldXQ8; break;
-					case 17: ++actor.presentation.worldYQ8; break;
-					case 18: ++actor.presentation.bodyType; break;
+					case 13: ++actor.direction; actor.presentation.animationDirection = actor.direction; refuses = false; break;
+					case 14: actor.stance = TacticalStance::Crouched; refuses = false; break;
+					case 15: ++actor.animation; refuses = false; break;
+					case 16: ++actor.presentation.worldXQ8; refuses = false; break;
+					case 17: ++actor.presentation.worldYQ8; refuses = false; break;
+					case 18: actor.presentation.bodyType = 4; break;
 					case 19: actor.life = 14; break;
 					case 20: actor.actionPoints = 0; break;
 					case 21: turn.activeTeam = 1; break;
-					case 22: ++actor.presentation.heightAdjustment; break;
+					case 22: ++actor.presentation.heightAdjustment; refuses = false; break;
 				}
 				CHECK(TacticalWorldSnapshot::create(11,{160,160},{9,2,0,true},turn,std::move(actors),fixture.snapshot) ==
 					TacticalSnapshotCreateError::None,"changed drop pose/readiness remains canonical public state");
 			}
 		}
-		CHECK(!controller.inventoryDrop(view) && !controller.droppingInventory() &&
-			controller.inventorySourceSlot() == 65535 && controller.inventoryInspectedSlot() == 65535,
-			"direct confirmation rejects and cancels stale owner/token/context/pose before synchronization");
-		controller.synchronize(view);
-		CHECK(!controller.droppingInventory() && !controller.inventoryDrop(view),"later synchronization never re-arms or replays a cancelled drop");
+		const auto result = controller.dropHeldItem(view);
+		CHECK(static_cast<bool>(result) != refuses,
+			refuses ? "a stale token, view or readiness refuses the drop" : "the merc's pose or tile does not stop a drop");
 	}
-	DropFixture fixture; auto view = fixture.view();
-	FullEngineCoopClientController controller; controller.synchronize(view);
-	CHECK(controller.openInventory(view) && controller.selectInventorySource(view,14) && controller.beginInventoryDrop(view),
-		"passive cancellation fixture armed");
-	++fixture.first.inventoryRevision;
-	controller.synchronize(view);
-	CHECK(!controller.droppingInventory() && controller.inventorySourceSlot() == 65535 &&
-		controller.inventoryNotice()[0] != 0,"private updates cancel even without a confirmation attempt");
 }
 
 void TestInventoryOrdinarySwapsArePureAndSlotBounded()
@@ -1691,7 +1674,7 @@ void TestOrdinaryArmorAndFaceSwapsKeepTransferAndDropBounded()
 		CHECK(controller.openInventory(view) && controller.selectInventorySource(view,equipment),
 			"ordinary helmet, vest, legs and face equipment can be selected without local unequip");
 		CHECK(!controller.beginInventoryTransfer(view) && !controller.selectInventoryRecipient(view,{2,1}) &&
-			!controller.beginInventoryDrop(view) && controller.inventorySourceSlot()==equipment && fixture.first==before,
+			!controller.dropHeldItem(view) && controller.inventorySourceSlot()==equipment && fixture.first==before,
 			"widening swaps does not implicitly give or drop worn equipment");
 		const auto remove = controller.inventorySwap(view,16);
 		const auto* request = std::get_if<CoopSession::SwapInventorySlotsTacticalIntent>(&remove.payload);
@@ -1958,7 +1941,7 @@ void TestInventoryTransferAndDropFollowInterruptEligibility()
 		}
 		controller.cancelInventoryTransfer();
 		const bool drop = (controller.inventoryOpen() || controller.openInventory(view)) &&
-			controller.selectInventorySource(view,14) && controller.beginInventoryDrop(view);
+			controller.selectInventorySource(view,14) && static_cast<bool>(controller.dropHeldItem(view));
 		CHECK(drop == test.drop,
 			"drop during an interrupt requires the selected actor to be interrupt-eligible and never runs while resolving");
 	}
@@ -2282,8 +2265,8 @@ int main()
 	TestNormalTacticalUiTranslationFailsClosed();
 	TestInventoryOrdinarySwapsArePureAndSlotBounded();
 	TestOrdinaryArmorAndFaceSwapsKeepTransferAndDropBounded();
-	TestInventoryDropRequiresExplicitWholePocketConfirmation();
-	TestInventoryDropCancelsStaleContextAndPose();
+	TestInventoryDropIsStocksItemCursorClick();
+	TestInventoryDropRefusesStaleContextOnly();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();
 	TestInventoryContextChangesRevokeRetainedChoices();

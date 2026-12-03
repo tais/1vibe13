@@ -6660,6 +6660,33 @@ foreach(coop_stock_panel_forbidden IN ITEMS "key == 'i'" "key == 'I'")
   endif()
 endforeach()
 
+# 11.11: stock's item cursor drops (Interface Items.cpp, HandleItemPointerClick).
+# With an object held (the selected source pocket) a click on the merc's own
+# tile or one beside him drops it in one command; the client's X drop key, its
+# arm/confirm gate and the drop modal are gone.
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op tactical Screen must drop a held object the stock way"
+  "bool TileBesideSelected(const FullEngineCoopClientPresentationView& presentation, std::int32_t grid) noexcept"
+  "return rows >= -1 && rows <= 1 && cols >= -1 && cols <= 1;"
+  "else if (!onPanel && Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot)"
+  "TileBesideSelected(presentation, click.grid))"
+  "(void)Submit(Controller.dropHeldItem(view), view);")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_stock_drop_controller_source)
+require_ordered_fragments(coop_stock_drop_controller_source
+  "The held object must drop as one command from the selected source pocket"
+  "FullEngineCoopClientIntentRequest FullEngineCoopClientController::dropHeldItem("
+  "if (!inventoryOpen_ || !actionsEnabled(view) || !inventoryDropCandidate(view)) return {};"
+  "CoopSession::DropInventoryItemTacticalIntent{inventorySourceSlot_, inventorySourceRevision_}, true};"
+  "inventorySourceSlot_ = 0xffff;")
+foreach(coop_stock_drop_forbidden IN ITEMS "InventoryDropKeyGate" "beginInventoryDrop" "droppingInventory")
+  foreach(coop_stock_drop_source IN ITEMS coop_stock_talk_screen_source coop_stock_drop_controller_source)
+    string(FIND "${${coop_stock_drop_source}}" "${coop_stock_drop_forbidden}" coop_stock_drop_position)
+    if(NOT coop_stock_drop_position EQUAL -1)
+      message(FATAL_ERROR "The co-op client must drop with stock's item cursor, not '${coop_stock_drop_forbidden}'")
+    endif()
+  endforeach()
+endforeach()
+
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the
 # client's view was behind (NotBaselineReady); any other refusal stands.

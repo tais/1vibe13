@@ -31,7 +31,6 @@ struct FullEngineCoopClientPresentationInventoryControls
 	std::array<std::uint16_t, 96> notice{};
 	bool pickupOpen = false;
 	TacticalWorldItemId groundItem;
-	bool dropOpen = false;
 };
 
 struct FullEngineCoopClientPresentationInventoryClick
@@ -95,7 +94,6 @@ struct FullEngineCoopClientPresentationInventoryModel
 	std::size_t groundItemIndex = 0;
 	std::size_t groundItemCount = 0;
 	bool groundItemsTruncated = false;
-	bool dropOpen = false;
 	FullEngineCoopClientPresentationCommandFeedbackTextPlan commandFeedback;
 };
 

@@ -98,11 +98,6 @@ void FullEngineCoopClientController::synchronize(
 
 	if (inventoryOpen_)
 	{
-		if (droppingInventory() && !inventoryDropContextCurrent(view))
-		{
-			cancelInventoryDrop();
-			inventoryNotice_ = "Drop cancelled: inventory, ownership, actor pose or readiness changed";
-		}
 		if (pickingUpInventory() && !inventoryPickupContextCurrent(view))
 		{
 			cancelInventoryPickup();
@@ -1233,7 +1228,6 @@ bool FullEngineCoopClientController::openInventory(
 
 void FullEngineCoopClientController::closeInventory() noexcept
 {
-	cancelInventoryDrop();
 	cancelInventoryPickup();
 	cancelInventoryTransfer();
 	inventoryNotice_ = "";
@@ -1253,7 +1247,7 @@ bool FullEngineCoopClientController::inspectInventorySlot(
 	const FullEngineCoopClientControllerView& view, std::uint16_t slot) noexcept
 {
 	synchronize(view);
-	if (transferringInventory() || pickingUpInventory() || droppingInventory()) return false;
+	if (transferringInventory() || pickingUpInventory()) return false;
 	const auto* inventory = view.inventoryFor(selectedActor_);
 	if (!inventoryOpen_ || inventoryActor_ != selectedActor_ || !ready(view) ||
 		!inventory || inventoryWorldEpoch_ != view.snapshot->epoch() ||
@@ -1269,7 +1263,7 @@ bool FullEngineCoopClientController::selectInventorySource(
 	const FullEngineCoopClientControllerView& view, std::uint16_t slot) noexcept
 {
 	synchronize(view);
-	if (transferringInventory() || pickingUpInventory() || droppingInventory()) return false;
+	if (transferringInventory() || pickingUpInventory()) return false;
 	const auto* inventory = view.inventoryFor(selectedActor_);
 	if (!inventoryOpen_ || inventoryActor_ != selectedActor_ ||
 		inventoryWorldEpoch_ != (view.snapshot ? view.snapshot->epoch() : 0) ||
@@ -1299,7 +1293,7 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::inventorySwap(
 	const FullEngineCoopClientControllerView& view, std::uint16_t destinationSlot) noexcept
 {
 	synchronize(view);
-	if (transferringInventory() || pickingUpInventory() || droppingInventory()) return {};
+	if (transferringInventory() || pickingUpInventory()) return {};
 	const auto* inventory = view.inventoryFor(selectedActor_);
 	if (!inventoryOpen_ || inventoryActor_ != selectedActor_ ||
 		inventoryWorldEpoch_ != (view.snapshot ? view.snapshot->epoch() : 0) ||
@@ -1340,7 +1334,7 @@ bool FullEngineCoopClientController::inventorySourceCurrent(
 bool FullEngineCoopClientController::inventoryRecipientCandidate(
 	const FullEngineCoopClientControllerView& view, TacticalEntityId target) const noexcept
 {
-	if (droppingInventory() || !inventorySourceCurrent(view) ||
+	if (!inventorySourceCurrent(view) ||
 		!SupportedInventoryTransferSlot(inventorySourceSlot_) ||
 		target == selectedActor_ || !assignedAndPresent(view, target)) return false;
 	const auto* sourceInventory = view.inventoryFor(selectedActor_);
@@ -1482,90 +1476,17 @@ bool FullEngineCoopClientController::inventoryDropCandidate(
 		(!turn.turnBased || !turn.inCombat || actor->actionPoints > 0);
 }
 
-bool FullEngineCoopClientController::inventoryDropContextCurrent(
-	const FullEngineCoopClientControllerView& view) const noexcept
-{
-	if (!droppingInventory() || !inventoryDropCandidate(view) ||
-		view.assignedActorCount != inventoryDropAssignmentCount_) return false;
-	for (std::size_t i = 0; i < view.assignedActorCount; ++i)
-		if (view.assignedActors[i] != inventoryDropAssignments_[i]) return false;
-	const auto* actor = view.snapshot->find(selectedActor_);
-	return view.inventoryFor(selectedActor_)->owner == inventoryDropOwner_ &&
-		actor->grid == inventoryDropGrid_ && actor->level == inventoryDropLevel_ &&
-		actor->direction == inventoryDropDirection_ && actor->animation == inventoryDropAnimation_ &&
-		static_cast<std::uint8_t>(actor->stance) == inventoryDropStance_ &&
-		actor->presentation.bodyType == inventoryDropBodyType_ &&
-		actor->presentation.worldXQ8 == inventoryDropWorldXQ8_ &&
-		actor->presentation.worldYQ8 == inventoryDropWorldYQ8_ &&
-		actor->presentation.heightAdjustment == inventoryDropHeightAdjustment_ &&
-		actor->presentation.flags == inventoryDropPresentationFlags_;
-}
-
-bool FullEngineCoopClientController::beginInventoryDrop(
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::dropHeldItem(
 	const FullEngineCoopClientControllerView& view) noexcept
 {
-	if (droppingInventory()) return false;
-	if (!inventoryDropCandidate(view))
-	{
-		inventoryNotice_ = "Select an ordinary pocket stack (14-54) to drop; actor must be ready on ground level";
-		return false;
-	}
-	const auto* actor = view.snapshot->find(selectedActor_);
-	inventoryDropOpen_ = true;
-	inventoryDropOwner_ = view.inventoryFor(selectedActor_)->owner;
-	inventoryDropGrid_ = actor->grid;
-	inventoryDropLevel_ = actor->level;
-	inventoryDropDirection_ = actor->direction;
-	inventoryDropAnimation_ = actor->animation;
-	inventoryDropStance_ = static_cast<std::uint8_t>(actor->stance);
-	inventoryDropBodyType_ = actor->presentation.bodyType;
-	inventoryDropWorldXQ8_ = actor->presentation.worldXQ8;
-	inventoryDropWorldYQ8_ = actor->presentation.worldYQ8;
-	inventoryDropHeightAdjustment_ = actor->presentation.heightAdjustment;
-	inventoryDropPresentationFlags_ = actor->presentation.flags;
-	inventoryDropAssignmentCount_ = view.assignedActorCount;
-	for (std::size_t i = 0; i < view.assignedActorCount; ++i) inventoryDropAssignments_[i] = view.assignedActors[i];
-	inventoryNotice_ = "";
-	return true;
-}
-
-void FullEngineCoopClientController::cancelInventoryDrop() noexcept
-{
-	if (inventoryDropOpen_)
-	{
-		inventorySourceSlot_ = inventoryInspectedSlot_ = 0xffff;
-		inventorySourceRevision_ = inventoryInspectedRevision_ = 0;
-	}
-	inventoryDropOpen_ = false;
-	inventoryDropOwner_ = {};
-	inventoryDropGrid_ = -1;
-	inventoryDropLevel_ = -1;
-	inventoryDropDirection_ = inventoryDropStance_ = inventoryDropBodyType_ = 0;
-	inventoryDropAnimation_ = 0;
-	inventoryDropHeightAdjustment_ = 0;
-	inventoryDropWorldXQ8_ = inventoryDropWorldYQ8_ = 0;
-	inventoryDropPresentationFlags_ = 0;
-	inventoryDropAssignments_.fill({});
-	inventoryDropAssignmentCount_ = 0;
-}
-
-FullEngineCoopClientIntentRequest FullEngineCoopClientController::inventoryDrop(
-	const FullEngineCoopClientControllerView& view) noexcept
-{
-	if (!inventoryDropContextCurrent(view))
-	{
-		if (droppingInventory())
-		{
-			cancelInventoryDrop();
-			inventoryNotice_ = "Drop cancelled: inventory, ownership, actor pose or readiness changed";
-		}
-		return {};
-	}
+	synchronize(view);
+	if (!inventoryOpen_ || !actionsEnabled(view) || !inventoryDropCandidate(view)) return {};
 	const FullEngineCoopClientIntentRequest result{selectedActor_,
 		CoopSession::DropInventoryItemTacticalIntent{inventorySourceSlot_, inventorySourceRevision_}, true};
-	// Confirmation spends only this local choice. The authority alone moves
+	// The object leaves the cursor with the click. The authority alone moves
 	// the complete object, charges AP, and publishes the new exact ground ID.
-	cancelInventoryDrop();
+	inventorySourceSlot_ = 0xffff;
+	inventorySourceRevision_ = 0;
 	inventoryNotice_ = "";
 	return result;
 }
@@ -1612,7 +1533,6 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::unloadInventor
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::clickInventorySlot(
 	const FullEngineCoopClientControllerView& view, std::uint16_t slot) noexcept
 {
-	if (droppingInventory()) return {};
 	if (transferringInventory()) return inventoryTransfer(view, inventoryRecipient_, slot);
 	if (pickingUpInventory()) return inventoryPickup(view, slot);
 	(void)inspectInventorySlot(view, slot);
@@ -1657,7 +1577,7 @@ bool FullEngineCoopClientController::inventoryPickupContextCurrent(
 bool FullEngineCoopClientController::beginInventoryPickup(
 	const FullEngineCoopClientControllerView& view) noexcept
 {
-	if (transferringInventory() || droppingInventory() || !inventoryGroundViewCurrent(view))
+	if (transferringInventory() || !inventoryGroundViewCurrent(view))
 	{
 		inventoryNotice_ = "Pickup view unavailable here; wait for the current tile's server inventory";
 		return false;
@@ -1681,7 +1601,7 @@ bool FullEngineCoopClientController::beginInventoryPickup(
 bool FullEngineCoopClientController::selectInventoryGroundItem(
 	const FullEngineCoopClientControllerView& view, TacticalWorldItemId item) noexcept
 {
-	if (!item.valid() || transferringInventory() || droppingInventory() || !inventoryGroundViewCurrent(view) ||
+	if (!item.valid() || transferringInventory() || !inventoryGroundViewCurrent(view) ||
 		(pickingUpInventory() && !inventoryPickupContextCurrent(view))) return false;
 	const auto* inventory = view.inventoryFor(selectedActor_);
 	for (const auto& entry : inventory->groundItems)

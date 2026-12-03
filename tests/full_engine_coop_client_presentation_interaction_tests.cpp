@@ -603,14 +603,13 @@ void TestInventoryAndTransferConsumeAllWorldAndRosterClicks()
 			"ground pickup mode consumes terrain/roster/radar clicks without moving, switching mercs or dropping items");
 	}
 	controller.cancelInventoryPickup();
-	CHECK(controller.selectInventorySource(view,14) && controller.beginInventoryDrop(view),
-		"explicit drop confirmation becomes the active inventory modal");
+	CHECK(controller.selectInventorySource(view,14), "an object is held on stock's item cursor (11.11)");
 	for (const auto click : {GridClick(42),GridClick(22),ActorClick(assigned[1]),RadarClick(42)})
 	{
 		const auto result = DispatchFullEngineCoopClientPresentationClick(controller,view,click);
-		CHECK(result.kind == InteractionKind::Ignored && !result.intent && controller.droppingInventory() &&
+		CHECK(result.kind == InteractionKind::Ignored && !result.intent &&
 			controller.selectedActor() == assigned[0] && controller.inventorySourceSlot() == 14,
-			"drop confirmation consumes terrain/roster/radar clicks without confirming or dispatching movement");
+			"the generic dispatch never moves, switches mercs or drops a held object (the Screen drops it)");
 	}
 }
 
