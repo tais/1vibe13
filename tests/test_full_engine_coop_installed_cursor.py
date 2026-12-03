@@ -16,7 +16,7 @@ class CursorProbeTests(unittest.TestCase):
         expected = {"Normal": cursor.NORMAL, "Walk": cursor.WALK, "Run": cursor.RUN, "Target": cursor.TARGET,
                     "Punch": cursor.PUNCH, "Knife": cursor.KNIFE, "Throw": cursor.THROW, "Door": cursor.DOOR,
                     "Aid": cursor.AID, "Talk": cursor.TALK, "ExitGrid": cursor.EXIT_GRID, "Look": cursor.LOOK,
-                    "Pickup": cursor.PICKUP, "PickupCombat": cursor.PICKUP_COMBAT}
+                    "Pickup": cursor.PICKUP, "PickupCombat": cursor.PICKUP_COMBAT, "HeldItem": cursor.HELD_ITEM}
         self.assertEqual({name: index for index, name in enumerate(names)}, expected)
 
 

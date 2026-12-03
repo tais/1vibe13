@@ -213,6 +213,10 @@ bool FullEngineCoopClientHandItemIsMelee(std::uint16_t item) noexcept;
 // 11.13). A public preflight from item numbers only: the authority repeats the
 // full native check on the real objects.
 bool FullEngineCoopClientItemFitsOnto(std::uint16_t held, std::uint16_t target) noexcept;
+// Stock's item cursor shows the held item's interface picture (11.19): the
+// same video object and frame the panel draws for that item.
+bool FullEngineCoopClientItemCursorGraphic(std::uint16_t item, std::uint32_t& videoObject,
+	std::uint16_t& frame) noexcept;
 // What stock's action cursor does with a hand item (UI Cursors.cpp): 1 fires a
 // gun, 2 stabs or punches, 3 throws or launches at a tile (grenades, thrown
 // items, throwing knives, launchers), 4 treats a merc (medical kits), 0 nothing.

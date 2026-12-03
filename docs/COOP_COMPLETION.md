@@ -6114,3 +6114,37 @@ Run: the merc's gun went from 6 rounds to 0 on both clients and the magazine
 went to pocket 25. Negative control (the Shift+right-click ignored): the
 unload probe fails with "the Shift+right-click on the gun sent no unload: no
 receipt within 30 s".
+
+## Phase 11.19: stock's item cursor shows the held item (client + SGP)
+
+- In stock the item on the cursor is drawn as the cursor itself: the item's
+  interface picture through `EXTERN_CURSOR` (`guiExternVo`,
+  `gusExternVoSubIndex`; Interface Items.cpp). The co-op client's held item
+  (11.11 to 11.15) was only marked in the panel; the cursor stayed the arrow,
+  because the presentation cursor refuses `EXTERN_CURSOR`.
+- New SGP `SetPresentationItemCursor`: the given picture through
+  `EXTERN_CURSOR` without the legacy blit decorations, inside the same cursor
+  clip scope as the database cursors (now shared at file scope); the previous
+  external picture is kept if this one cannot be drawn.
+- Client: with the panel up and an item held (also the passed item over a
+  teammate's panel, 11.14), the cursor is that item's picture everywhere,
+  the same picture and frame the panel draws
+  (`FullEngineCoopClientItemCursorGraphic`); the cursor policy's new
+  `HeldItem` choice comes first once the tactical view is shown.
+- Unlike stock: no throw or drop indicator on the item cursor over the map.
+
+Tests: the cursor policy (the held item's cursor over the map and the panel,
+whatever else is armed; not without the tactical view or with the panel
+down), the probe's cursor numbering, the probe helper (the cursor must be the
+held item's own picture) and ratchet rules (the SGP item cursor; the policy
+order; the Screen drawing the panel's picture).
+
+Installed evidence (`full_engine_coop_installed_attach.py`): after the click
+that holds the attachment, the driver's `CURSOR` reports the held-item cursor,
+the attachment as the held item, and the external picture the cursor draws
+equal to the attachment's own picture.
+
+Run: the held attachment (item 207) drew its picture (video object 8, frame
+52) as the cursor. Negative control (the item cursor not drawn): the attach
+probe fails with "the cursor never showed the held item's picture" (the
+choice was the held item, but the drawn picture stayed 0, 0).

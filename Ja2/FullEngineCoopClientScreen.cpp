@@ -311,6 +311,8 @@ const wchar_t* ReceiptReasonName(
 		case CoopSession::CoopTacticalIntentReceiptReason::
 			AuthoritySequenceExhausted:
 			return L"authority sequence exhausted";
+		case CoopSession::CoopTacticalIntentReceiptReason::DoorLocked:
+			return L"door locked";
 	}
 	return L"unknown reason";
 }
@@ -2342,6 +2344,7 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 		case Cursor::Look: return CURSOR_LOOK;
 		case Cursor::Pickup: return CURSOR_NORMGRAB;
 		case Cursor::PickupCombat: return CURSOR_HANDGRAB;
+		case Cursor::HeldItem: // drawn from the item's picture, not the database
 		case Cursor::Normal: break;
 	}
 	return CURSOR_NORMAL;
@@ -2356,6 +2359,22 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	input.overViewport = gusMouseXPos >= gsVIEWPORT_START_X && gusMouseXPos < gsVIEWPORT_END_X &&
 		gusMouseYPos >= gsVIEWPORT_WINDOW_START_Y && gusMouseYPos < gsVIEWPORT_WINDOW_END_Y;
 	input.inventoryOpen = Controller.inventoryOpen();
+	FullEngineCoopClientPresentationInventoryControls panel;
+	if (input.inventoryOpen && CaptureFullEngineCoopClientPresentationInventoryControls(panel))
+	{
+		// Stock's item cursor (11.19): the held item, also over a teammate's
+		// panel (11.14), where the panel names it as the passed item.
+		if (panel.transferSource.valid()) input.heldItem = panel.transferItem;
+		else if (panel.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot)
+		{
+			FullEngineCoopClientPresentationView held;
+			const auto* owner = GetFullEngineCoopClientRuntime().presentationView(held) && held.snapshot != nullptr
+				? held.inventoryFor(Controller.selectedActor()) : nullptr;
+			if (owner != nullptr)
+				for (const auto& summary : owner->slots)
+					if (summary.slot == panel.selectedSourceSlot) input.heldItem = summary.item;
+		}
+	}
 	input.targetingAttack = Controller.targetingAttack();
 	input.meleeTargeting = Controller.meleeTargeting();
 	input.throwEntry = Controller.throwTargeting();
@@ -2398,8 +2417,21 @@ bool RefreshFullEngineCoopClientCursor() noexcept
 	{
 		// The stock cursor for what a click would do; the plain arrow if that
 		// cursor cannot be drawn here.
-		const FullEngineCoopClientCursor choice = ChooseFullEngineCoopClientCursor(CurrentCursorInput());
-		if (SetPresentationCursorFromDatabase(CursorIndexFor(choice)))
+		const FullEngineCoopClientCursorInput input = CurrentCursorInput();
+		const FullEngineCoopClientCursor choice = ChooseFullEngineCoopClientCursor(input);
+		if (choice == FullEngineCoopClientCursor::HeldItem)
+		{
+			// Stock's item cursor: the held item's picture (11.19).
+			std::uint32_t picture = 0;
+			std::uint16_t frame = 0;
+			if (FullEngineCoopClientItemCursorGraphic(input.heldItem, picture, frame) &&
+				SetPresentationItemCursor(picture, frame))
+			{
+				LastCursorChoice = choice;
+				return true;
+			}
+		}
+		else if (SetPresentationCursorFromDatabase(CursorIndexFor(choice)))
 		{
 			LastCursorChoice = choice;
 			return true;

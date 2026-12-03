@@ -764,6 +764,29 @@ BOOLEAN SetCurrentCursorFromDatabase(UINT32 uiCursorIndex)
 	return SelectCursorFromDatabase(uiCursorIndex, true);
 }
 
+namespace
+{
+// A panel or world renderer can leave a clip rectangle which excludes the
+// cursor buffer's origin. Restore that caller-owned state on all exits,
+// including exceptions raised while loading a cursor asset.
+struct CursorClipScope
+{
+	SGPRect previous{};
+	CursorClipScope()
+	{
+		GetClippingRect(&previous);
+		SGPRect cursorClip{0, 0, MAX_CURSOR_WIDTH, MAX_CURSOR_HEIGHT};
+		SetClippingRect(&cursorClip);
+	}
+	~CursorClipScope() noexcept
+	{
+		// Startup can legitimately leave the inherited rectangle empty.
+		// Restore it verbatim: the public setter asserts nonempty geometry.
+		ClippingRect = previous;
+	}
+};
+}
+
 BOOLEAN SetPresentationCursorFromDatabase(UINT32 uiCursorIndex) noexcept
 {
 	if (!gfCursorDatabaseInit || !IsCursorIndex(uiCursorIndex) ||
@@ -771,25 +794,6 @@ BOOLEAN SetPresentationCursorFromDatabase(UINT32 uiCursorIndex) noexcept
 		uiCursorIndex == EXTERN2_CURSOR)
 		return FALSE;
 
-	// A panel or world renderer can leave a clip rectangle which excludes the
-	// cursor buffer's origin. Restore that caller-owned state on all exits,
-	// including exceptions raised while loading a cursor asset.
-	struct CursorClipScope
-	{
-		SGPRect previous{};
-		CursorClipScope()
-		{
-			GetClippingRect(&previous);
-			SGPRect cursorClip{0, 0, MAX_CURSOR_WIDTH, MAX_CURSOR_HEIGHT};
-			SetClippingRect(&cursorClip);
-		}
-		~CursorClipScope() noexcept
-		{
-			// Startup can legitimately leave the inherited rectangle empty.
-			// Restore it verbatim: the public setter asserts nonempty geometry.
-			ClippingRect = previous;
-		}
-	};
 	try
 	{
 		const CursorClipScope clip;
@@ -799,6 +803,24 @@ BOOLEAN SetPresentationCursorFromDatabase(UINT32 uiCursorIndex) noexcept
 	{
 		return FALSE;
 	}
+}
+
+BOOLEAN SetPresentationItemCursor(UINT32 uiVideoObject, UINT16 usSubIndex) noexcept
+{
+	if (!gfCursorDatabaseInit) return FALSE;
+	const UINT32 previousObject = guiExternVo;
+	const UINT16 previousSubIndex = gusExternVoSubIndex;
+	guiExternVo = uiVideoObject;
+	gusExternVoSubIndex = usSubIndex;
+	try
+	{
+		const CursorClipScope clip;
+		if (SelectCursorFromDatabase(EXTERN_CURSOR, false)) return TRUE;
+	}
+	catch (...) {}
+	guiExternVo = previousObject;
+	gusExternVoSubIndex = previousSubIndex;
+	return FALSE;
 }
 
 void SetMouseBltHook( MOUSEBLT_HOOK pMouseBltOverride )

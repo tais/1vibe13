@@ -90,6 +90,20 @@ int main()
 	input.overItemsAtFeet = true;
 	input.inventoryOpen = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "the open inventory keeps the plain arrow");
+	// 11.19: stock's item cursor: with the panel up and an item held, the
+	// cursor is the item's picture, over the map and over the panels.
+	input = OverTheMap();
+	input.inventoryOpen = true;
+	input.heldItem = 207;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::HeldItem, "a held item is the cursor");
+	input.overViewport = false;
+	input.targetingAttack = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::HeldItem, "over the panel too, whatever else is armed");
+	input.ready = false;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "no tactical view, no item cursor");
+	input = OverTheMap();
+	input.heldItem = 207;
+	Check(ChooseFullEngineCoopClientCursor(input) != Cursor::HeldItem, "the panel down holds nothing");
 	input = OverTheMap();
 	input.selectingFirstAid = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Aid, "picking a patient shows the first-aid cross");

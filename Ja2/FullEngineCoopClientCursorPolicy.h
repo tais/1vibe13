@@ -10,7 +10,9 @@
 // talk to, stock's hand over the items at the merc's feet (the normal hand in
 // real time and the OK hand in turn-based combat as in stock's
 // UIHandleInteractiveTilesAndItemsOnTerrain; 11.16), and the plain arrow over
-// the panels or when nothing is selected.
+// the panels or when nothing is selected. While the panel is up with an item
+// held, the cursor is that item's picture everywhere, as stock's item cursor
+// (11.19).
 // Pure, so it is unit-tested without the renderer.
 enum class FullEngineCoopClientCursor : std::uint8_t
 {
@@ -27,7 +29,8 @@ enum class FullEngineCoopClientCursor : std::uint8_t
 	ExitGrid,
 	Look,
 	Pickup,
-	PickupCombat
+	PickupCombat,
+	HeldItem
 };
 
 struct FullEngineCoopClientCursorInput
@@ -45,6 +48,7 @@ struct FullEngineCoopClientCursorInput
 	bool overExitGrid = false;     // an exit tile of the loaded map (11.5)
 	bool lookCursor = false;       // stock's look cursor (L) is up (11.7)
 	bool overItemsAtFeet = false;  // items at the selected merc's own tile (11.16)
+	std::uint16_t heldItem = 0;    // the item on stock's item cursor (11.19)
 	bool turnBasedCombat = false;
 	bool selectingFirstAid = false;
 	bool enteringDestination = false;
@@ -56,7 +60,9 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	const FullEngineCoopClientCursorInput& input) noexcept
 {
 	using Cursor = FullEngineCoopClientCursor;
-	if (!input.ready || input.inventoryOpen || !input.overViewport) return Cursor::Normal;
+	if (!input.ready) return Cursor::Normal;
+	if (input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;
+	if (input.inventoryOpen || !input.overViewport) return Cursor::Normal;
 	if (input.targetingAttack)
 		return input.meleeTargeting ? (input.emptyHand ? Cursor::Punch : Cursor::Knife) : Cursor::Target;
 	if (input.throwEntry) return Cursor::Throw;

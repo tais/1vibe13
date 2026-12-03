@@ -23,6 +23,10 @@ extern BOOLEAN	SetCurrentCursorFromDatabase( UINT32 uiCursorIndex	);
 // this never invokes tactical overlays, inherits a roof offset, or falls back
 // to a separately loaded legacy cursor file. The caller must handle failure.
 BOOLEAN SetPresentationCursorFromDatabase(UINT32 uiCursorIndex) noexcept;
+// The held item's picture as the presentation cursor, as stock's item cursor
+// (guiExternVo/gusExternVoSubIndex through EXTERN_CURSOR), without the legacy
+// blit decorations. On failure the previous external picture is kept.
+BOOLEAN SetPresentationItemCursor(UINT32 uiVideoObject, UINT16 usSubIndex) noexcept;
 
 #define ANIMATED_CURSOR							0x02
 #define	USE_EXTERN_VO_CURSOR				0x04

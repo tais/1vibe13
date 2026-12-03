@@ -37,6 +37,8 @@
 
 extern UINT16 gfAltState; // sgp/input.cpp: the modifier state queued events are stamped with
 extern UINT16 gfShiftState; // sgp/input.cpp: likewise for Shift (stock's Shift+right-click unload)
+extern UINT32 guiExternVo; // sgp/Cursor Control.cpp: the picture of stock's item cursor (11.19)
+extern UINT16 gusExternVoSubIndex;
 extern INT16 gsRenderCenterX; // TileEngine/renderworld.cpp: the tactical view's render centre
 extern INT16 gsRenderCenterY;
 extern INT16 gsVIEWPORT_WINDOW_END_Y; // TileEngine/renderworld.cpp: the map view's bottom edge
@@ -1634,13 +1636,31 @@ void ReplyCursor(std::uint64_t request) noexcept
 {
 	// The Screen's selected merc too: what a player's keys act on.
 	const TacticalEntityId selected = GetFullEngineCoopClientSelectedActor();
+	// Stock's item cursor (11.19): the external picture the cursor draws and
+	// the held item's own picture, for the probe to compare.
+	std::uint16_t held = 0;
+	FullEngineCoopClientPresentationInventoryControls panel;
+	FullEngineCoopClientPresentationView view;
+	if (CaptureFullEngineCoopClientPresentationInventoryControls(panel) && panel.open &&
+		GetFullEngineCoopClientRuntime().presentationView(view) && view.snapshot != nullptr)
+	{
+		if (panel.transferSource.valid()) held = panel.transferItem;
+		else if (const auto* owner = view.inventoryFor(selected))
+			for (const auto& summary : owner->slots)
+				if (summary.slot == panel.selectedSourceSlot) held = summary.item;
+	}
+	std::uint32_t picture = 0;
+	std::uint16_t frame = 0;
+	if (held == 0 || !FullEngineCoopClientItemCursorGraphic(held, picture, frame)) picture = frame = 0;
 	std::printf("%s{\"request\":%llu,\"kind\":\"cursor\",\"cursor\":%u,\"mouse\":[%d,%d],"
-		"\"screen\":[%d,%d],\"viewport_bottom\":%d,\"selected\":[%u,%u]}",
+		"\"screen\":[%d,%d],\"viewport_bottom\":%d,\"selected\":[%u,%u],\"held_item\":%u,"
+		"\"held_picture\":[%u,%u],\"extern_picture\":[%u,%u]}",
 		ReplyPrefix, static_cast<unsigned long long>(request),
 		static_cast<unsigned>(GetFullEngineCoopClientCursorChoice()),
 		static_cast<int>(gusMouseXPos), static_cast<int>(gusMouseYPos),
 		static_cast<int>(SCREEN_WIDTH), static_cast<int>(SCREEN_HEIGHT), static_cast<int>(gsVIEWPORT_WINDOW_END_Y),
-		static_cast<unsigned>(selected.slot), static_cast<unsigned>(selected.incarnation));
+		static_cast<unsigned>(selected.slot), static_cast<unsigned>(selected.incarnation), unsigned(held),
+		unsigned(picture), unsigned(frame), unsigned(guiExternVo), unsigned(gusExternVoSubIndex));
 	FlushReply();
 }
 

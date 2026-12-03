@@ -6861,6 +6861,27 @@ foreach(coop_stock_unload_forbidden IN ITEMS "key == 'e'" "key == 'E'"
   endif()
 endforeach()
 
+# 11.19: stock's item cursor. With the panel up and an item held the cursor is
+# that item's picture (guiExternVo through EXTERN_CURSOR, without the legacy
+# decorations), the same picture the panel draws.
+file(READ "${SOURCE_ROOT}/sgp/Cursor Control.cpp" coop_item_cursor_sgp_source)
+require_ordered_fragments(coop_item_cursor_sgp_source
+  "The presentation item cursor must draw the external picture without legacy decorations"
+  "BOOLEAN SetPresentationItemCursor(UINT32 uiVideoObject, UINT16 usSubIndex) noexcept"
+  "guiExternVo = uiVideoObject;"
+  "if (SelectCursorFromDatabase(EXTERN_CURSOR, false)) return TRUE;"
+  "guiExternVo = previousObject;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_item_cursor_policy_source)
+require_ordered_fragments(coop_item_cursor_policy_source
+  "The co-op cursor must be the held item's picture while the panel is up"
+  "if (input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;"
+  "if (input.inventoryOpen || !input.overViewport) return Cursor::Normal;")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op Screen must draw the held item's own picture as the cursor"
+  "if (choice == FullEngineCoopClientCursor::HeldItem)"
+  "if (FullEngineCoopClientItemCursorGraphic(input.heldItem, picture, frame) &&"
+  "SetPresentationItemCursor(picture, frame))")
+
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the
 # client's view was behind (NotBaselineReady); any other refusal stands.
@@ -6940,7 +6961,8 @@ require_ordered_fragments(coop_stock_look_screen_source
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_cursor_policy_source)
 require_ordered_fragments(coop_cursor_policy_source
   "The client cursor policy must keep the stock precedence"
-  "if (!input.ready || input.inventoryOpen || !input.overViewport) return Cursor::Normal;"
+  "if (!input.ready) return Cursor::Normal;"
+  "if (input.inventoryOpen || !input.overViewport) return Cursor::Normal;"
   "if (input.targetingAttack)"
   "return input.meleeTargeting ? (input.emptyHand ? Cursor::Punch : Cursor::Knife) : Cursor::Target;"
   "if (input.throwEntry) return Cursor::Throw;"
@@ -6956,7 +6978,8 @@ require_ordered_fragments(coop_cursor_screen_source
   "case Cursor::Walk: return CURSOR_WALK1;"
   "case Cursor::Target: return CURSOR_TARGET;"
   "bool RefreshFullEngineCoopClientCursor() noexcept"
-  "const FullEngineCoopClientCursor choice = ChooseFullEngineCoopClientCursor(CurrentCursorInput());"
+  "const FullEngineCoopClientCursorInput input = CurrentCursorInput();"
+  "const FullEngineCoopClientCursor choice = ChooseFullEngineCoopClientCursor(input);"
   "if (SetPresentationCursorFromDatabase(CursorIndexFor(choice)))"
   "if (SetPresentationCursorFromDatabase(CURSOR_NORMAL))")
 
@@ -34378,14 +34401,20 @@ extract_brace_bounded_slice(runtime_sgp_cursor_gateway_contents
   "BOOLEAN SetPresentationCursorFromDatabase(UINT32 uiCursorIndex) noexcept"
   passive_client_cursor_gateway
   "Cannot bound presentation-only cursor selection")
-require_ordered_fragments(passive_client_cursor_gateway
-  "Passive pointer must isolate cursor clipping and reject missing data"
-  "!gfCursorDatabaseInit"
-  "return FALSE"
+# The clip scope is shared by the database and the item cursor (11.19).
+require_ordered_fragments(runtime_sgp_cursor_gateway_contents
+  "Presentation cursors must isolate cursor clipping"
+  "struct CursorClipScope"
   "GetClippingRect(&previous)"
   "MAX_CURSOR_WIDTH, MAX_CURSOR_HEIGHT"
   "SetClippingRect(&cursorClip)"
   "ClippingRect = previous"
+  "BOOLEAN SetPresentationCursorFromDatabase(UINT32 uiCursorIndex) noexcept")
+require_ordered_fragments(passive_client_cursor_gateway
+  "Passive pointer must isolate cursor clipping and reject missing data"
+  "!gfCursorDatabaseInit"
+  "return FALSE"
+  "const CursorClipScope clip;"
   "SelectCursorFromDatabase(uiCursorIndex, false)"
   "catch (...)"
   "return FALSE")

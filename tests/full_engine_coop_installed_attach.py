@@ -75,6 +75,22 @@ def select_merc(probe, guard, identity, assigned, timeout):
     raise SmokeFailure(f"Tab never selected the seeded merc {identity}")
 
 
+HELD_ITEM_CURSOR = 14  # FullEngineCoopClientCursor::HeldItem
+
+
+def held_cursor(probe, guard, item, timeout):
+    """The cursor shows the held item's picture (stock's item cursor, 11.19)."""
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        last = probe.receive(probe.send("CURSOR"), ("cursor", "error"), deadline, guard)
+        if (last.get("cursor") == HELD_ITEM_CURSOR and last.get("held_item") == item and
+                last.get("held_picture") != [0, 0] and last.get("extern_picture") == last.get("held_picture")):
+            return last
+        time.sleep(0.1)
+    raise SmokeFailure(f"the cursor never showed the held item's picture: {last}")
+
+
 def slot_item(inventory, slot):
     return next((entry["item"] for entry in inventory["slots"] if entry["slot"] == slot), None)
 
@@ -150,6 +166,8 @@ def main(argv=None):
             if not reply.get("queued"):
                 raise SmokeFailure(f"inventory input {action} was not queued: {reply}")
             wait_inventory_ui(probe, guard, predicate, timeout, what)
+        # Stock's item cursor (11.19): the held attachment's own picture.
+        evidence["held_cursor"] = held_cursor(probe, guard, seed["attachment"], timeout)
         reply = probe.receive(probe.send("ATTACH_INPUT", *identity, seed["pocket"], HAND, revision),
                               ("attach_input", "error"), deadline, guard)
         evidence["reply"] = reply

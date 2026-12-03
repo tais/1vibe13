@@ -35,6 +35,24 @@ class AttachProbeTests(unittest.TestCase):
         self.assertEqual(probe.sent.count("SELECT_NEXT_INPUT"), 3)
 
 
+class HeldCursorTests(unittest.TestCase):
+    def test_the_cursor_must_be_the_held_items_own_picture(self):
+        class Cursor:
+            def __init__(self, replies):
+                self.replies, self.sent = list(replies), 0
+            def send(self, verb):
+                self.sent += 1
+                return self.sent
+            def receive(self, request, kind, deadline, guard):
+                return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        good = {"cursor": 14, "held_item": 207, "held_picture": [12, 3], "extern_picture": [12, 3]}
+        self.assertEqual(attach.held_cursor(Cursor([{"cursor": 0}, good]), None, 207, 1.0), good)
+        for bad in ({**good, "extern_picture": [12, 4]}, {**good, "held_item": 5}, {**good, "cursor": 0},
+                    {**good, "held_picture": [0, 0], "extern_picture": [0, 0]}):
+            with self.assertRaises(attach.SmokeFailure):
+                attach.held_cursor(Cursor([bad]), None, 207, 0.3)
+
+
 class FakeProbe:
     """INVENTORY_UI reports the selected merc; SELECT_NEXT_INPUT is stock's Tab."""
     def __init__(self, ring, start=0, tab_works=True):

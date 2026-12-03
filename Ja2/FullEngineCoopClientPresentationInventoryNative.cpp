@@ -193,6 +193,24 @@ MakeFullEngineCoopClientPresentationInventoryNativeServices() noexcept
 		ItemGraphic, ItemName, nullptr};
 }
 
+bool FullEngineCoopClientItemCursorGraphic(std::uint16_t item, std::uint32_t& videoObject,
+	std::uint16_t& frame) noexcept
+{
+	if (!KnownItem(item)) return false;
+	try
+	{
+		const UINT32 handle = GetInterfaceGraphicForItem(&Item[item]);
+		HVOBJECT object = nullptr;
+		if (!GetVideoObject(&object, handle) || !object || !object->pETRLEObject) return false;
+		const UINT16 index = g_bUsePngItemImages ? 0 : Item[item].ubGraphicNum;
+		if (index >= object->usNumberOfObjects) return false;
+		videoObject = handle;
+		frame = index;
+		return true;
+	}
+	catch (...) { return false; }
+}
+
 bool FullEngineCoopClientItemFitsOnto(std::uint16_t held, std::uint16_t target) noexcept
 {
 	try
