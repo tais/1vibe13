@@ -491,7 +491,7 @@ bool FullEngineCoopClientPresentationInventory::render(
 			Paint::Destination, services_.context)) return false;
 	}
 	else if (!label(model.actionsEnabled
-		? "`/Esc close | Click an item to hold it | Click items at the feet: pick up"
+		? "`/Esc close | Click: hold an item | Shift+right-click a gun: unload"
 		: "`/Esc close | Click items to inspect | Server busy",
 		layout.instructions, model.actionsEnabled ? Paint::Text : Paint::Muted)) return false;
 	std::int32_t detailY = layout.detail.top;

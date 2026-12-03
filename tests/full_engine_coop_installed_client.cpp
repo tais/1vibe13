@@ -36,6 +36,7 @@
 #include <unistd.h>
 
 extern UINT16 gfAltState; // sgp/input.cpp: the modifier state queued events are stamped with
+extern UINT16 gfShiftState; // sgp/input.cpp: likewise for Shift (stock's Shift+right-click unload)
 extern INT16 gsRenderCenterX; // TileEngine/renderworld.cpp: the tactical view's render centre
 extern INT16 gsRenderCenterY;
 extern INT16 gsVIEWPORT_WINDOW_END_Y; // TileEngine/renderworld.cpp: the map view's bottom edge
@@ -3056,6 +3057,60 @@ void ReplyFeetClick(std::uint64_t request, const std::array<std::uint64_t, 3>& v
 	FlushReply();
 }
 
+// UNLOAD_INPUT actor-slot incarnation gun-slot inventory-revision: stock's
+// Shift+right-click on a gun in the merc's panel with nothing held (11.18).
+// One right press and release at the rendered pocket with Shift held.
+void ReplyUnloadInput(std::uint64_t request, const std::array<std::uint64_t, 4>& values, unsigned& inputs) noexcept
+{
+	InventoryUiObservation observation;
+	const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
+	const auto slot = static_cast<std::uint16_t>(values[2]);
+	FullEngineCoopClientPresentationInventoryModel model;
+	FullEngineCoopClientPresentationInventoryLayout layout;
+	if (inputs >= MaximumInventoryUiInputs || GetCurrentScreen() != GAME_SCREEN || !ObserveInventoryUi(observation) ||
+		observation.actor != actor || !observation.controls.open || !observation.controls.actionsEnabled ||
+		observation.controls.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot ||
+		observation.owner->inventoryRevision != values[3] ||
+		observation.presentation.outstandingCommandId != 0 || GetInputQueueStatistics().queued != 0 ||
+		!BuildFullEngineCoopClientPresentationInventoryModel(*observation.presentation.snapshot, *observation.owner,
+			observation.controls, model) ||
+		INTERFACE_WIDTH < 0 || INTERFACE_WIDTH > UINT16_MAX ||
+		!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
+			static_cast<std::uint16_t>(INTERFACE_WIDTH), model.newInventory, layout) ||
+		slot >= model.slotCount || !layout.slots[slot].valid() ||
+		FullEngineCoopClientHandItemActionKind(model.slots[slot].item) != 1)
+	{
+		ReplyError(request, "unload input requires the open panel, nothing held and a rendered gun; no retry");
+		return;
+	}
+	const auto& rect = layout.slots[slot];
+	const auto x = (rect.left + rect.right) / 2, y = (rect.top + rect.bottom) / 2;
+	FullEngineCoopClientPresentationInventoryClick hit;
+	if (!ResolveFullEngineCoopClientPresentationInventoryClick(x, y, hit) || !hit.consumed || hit.slot != slot)
+	{
+		ReplyError(request, "native inventory hit resolver did not return the exact gun pocket");
+		return;
+	}
+	++inputs;
+	gusMouseXPos = static_cast<INT16>(x);
+	gusMouseYPos = static_cast<INT16>(y);
+	const auto before = GetInputQueueStatistics();
+	const UINT16 shift = gfShiftState;
+	gfShiftState = SHIFT_DOWN;
+	const UINT32 position = (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x);
+	QueueEvent(RIGHT_BUTTON_DOWN, 0, position);
+	QueueEvent(RIGHT_BUTTON_UP, 0, position);
+	gfShiftState = shift;
+	const auto after = GetInputQueueStatistics();
+	const auto accepted = after.accepted - before.accepted;
+	const bool queued = before.queued == 0 && accepted >= 2 && accepted <= 3 && after.dropped == before.dropped &&
+		after.evictedForRelease == before.evictedForRelease && after.queued == accepted;
+	std::printf("%s{\"request\":%llu,\"kind\":\"unload_input\",\"queued\":%s,\"slot\":%u,\"item\":%u,"
+		"\"at\":[%d,%d]}", ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false",
+		unsigned(slot), unsigned(model.slots[slot].item), int(x), int(y));
+	FlushReply();
+}
+
 void ReplyRosterCapture(std::uint64_t request, const std::array<std::uint64_t, 6>& values,
 	bool priorCapture, bool& captured) noexcept
 {
@@ -3356,36 +3411,6 @@ private:
 			FlushReply();
 			return;
 		}
-		if (operation == "UNLOAD")
-		{
-			std::uint64_t values[3]{};
-			bool valid = true;
-			for (auto& value : values)
-			{
-				std::string_view token;
-				valid = valid && cursor.next(token) && ParseInteger(token, value);
-			}
-			FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
-			FullEngineCoopClientPresentationView presentation;
-			if (!valid || !cursor.exhausted() || values[0] >= UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX ||
-				values[2] >= 256 || !runtime.presentationView(presentation))
-			{ ReplyError(request, "UNLOAD needs slot/incarnation/inventory slot of a visible owned merc"); return; }
-			FullEngineCoopClientControllerView view = ControllerView(presentation);
-			controller_.synchronize(view);
-			const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
-			const auto intent = controller_.selectActor(view, actor)
-				? controller_.unloadInventoryGun(view, static_cast<std::uint16_t>(values[2]))
-				: FullEngineCoopClientIntentRequest{};
-			std::uint64_t command = 0;
-			const bool submitted = intent && runtime.sendIntent(intent.actor, intent.payload) ==
-				CoopSession::FullEngineCoopClientResult::Success;
-			FullEngineCoopClientPresentationView refreshed;
-			if (submitted && runtime.presentationView(refreshed)) command = refreshed.outstandingCommandId;
-			std::printf("%s{\"request\":%llu,\"kind\":\"unload\",\"submitted\":%s,\"command\":%llu}", ReplyPrefix,
-				static_cast<unsigned long long>(request), submitted ? "true" : "false", static_cast<unsigned long long>(command));
-			FlushReply();
-			return;
-		}
 		if (operation == "STEALTH")
 		{
 			std::uint64_t values[2]{};
@@ -3553,6 +3578,20 @@ private:
 				values[2] > UINT16_MAX || values[3] == 0 || values[3] > UINT32_MAX || values[4] > UINT16_MAX)
 				ReplyError(request, "PASS_INPUT needs holder slot/incarnation, recipient slot/incarnation and a pocket");
 			else ReplyPassInput(request, values, inventoryUiInputs_);
+			return;
+		}
+		if (operation == "UNLOAD_INPUT")
+		{
+			std::array<std::uint64_t, 4> values{}; bool parsed = true;
+			for (auto& value : values)
+			{
+				std::string_view token;
+				if (!cursor.next(token) || !ParseInteger(token, value)) { parsed = false; break; }
+			}
+			if (!parsed || !cursor.exhausted() || values[0] > UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX ||
+				values[2] > UINT16_MAX || values[3] == 0)
+				ReplyError(request, "UNLOAD_INPUT needs the merc's slot, incarnation, gun slot and inventory revision");
+			else ReplyUnloadInput(request, values, inventoryUiInputs_);
 			return;
 		}
 		if (operation == "FEET_CLICK")

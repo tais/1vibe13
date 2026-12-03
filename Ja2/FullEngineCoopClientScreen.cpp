@@ -1229,6 +1229,28 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			LookCursor = false;
 			continue;
 		}
+		// Stock's Shift+right-click on a gun in the merc's panel with nothing
+		// held unloads it (Interface Panels.cpp, SMInvClickCallback:
+		// EmptyWeaponMagazine; 11.18). The authority checks the rest.
+		if (event.usEvent == RIGHT_BUTTON_UP && Controller.inventoryOpen() && (event.usKeyState & SHIFT_DOWN) != 0)
+		{
+			RetirementConfirmation.cancel();
+			FullEngineCoopClientPresentationInventoryClick gunClick;
+			const auto* owner = view.inventoryFor(Controller.selectedActor());
+			if (owner != nullptr && Controller.inventorySourceSlot() == FullEngineCoopClientInventoryNoSlot &&
+				!Controller.transferringInventory() &&
+				ResolveFullEngineCoopClientPresentationInventoryClick(static_cast<std::int32_t>(_EvMouseX(&event)),
+					static_cast<std::int32_t>(_EvMouseY(&event)), gunClick) &&
+				gunClick.consumed && gunClick.slot != FullEngineCoopClientInventoryNoSlot)
+			{
+				std::uint16_t item = 0;
+				for (const auto& summary : owner->slots)
+					if (summary.slot == gunClick.slot) item = summary.item;
+				if (FullEngineCoopClientHandItemActionKind(item) == 1 /* a gun: stock's IC_GUN */)
+					(void)Submit(Controller.unloadInventoryGun(view, gunClick.slot), view);
+			}
+			continue;
+		}
 		if (event.usEvent == RIGHT_BUTTON_UP)
 		{
 			RetirementConfirmation.cancel();
@@ -1471,11 +1493,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				if (key == ESC) Controller.cancelInventoryTransfer();
 				continue;
 			}
-			if (key == 'e' || key == 'E')
-				// Eject the magazine of the selected gun, as the stock item box's
-				// ammo button does; it goes into the pockets, or to the merc's feet.
-				(void)Submit(Controller.unloadInventoryGun(view, Controller.inventorySourceSlot()), view);
-			else if (key == ESC) Controller.closeInventory();
+			if (key == ESC) Controller.closeInventory();
 			continue;
 		}
 		// Stock / centres the camera on the selected merc.

@@ -6845,6 +6845,22 @@ foreach(coop_stock_pickup_forbidden IN ITEMS
   endif()
 endforeach()
 
+# 11.18: stock's Shift+right-click on a gun in the merc's panel unloads it
+# (SMInvClickCallback: EmptyWeaponMagazine); the panel's E key is gone.
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op inventory must unload a gun with stock's Shift+right-click"
+  "if (event.usEvent == RIGHT_BUTTON_UP && Controller.inventoryOpen() && (event.usKeyState & SHIFT_DOWN) != 0)"
+  "Controller.inventorySourceSlot() == FullEngineCoopClientInventoryNoSlot &&"
+  "if (FullEngineCoopClientHandItemActionKind(item) == 1 /* a gun: stock's IC_GUN */)"
+  "(void)Submit(Controller.unloadInventoryGun(view, gunClick.slot), view);")
+foreach(coop_stock_unload_forbidden IN ITEMS "key == 'e'" "key == 'E'"
+    "unloadInventoryGun(view, Controller.inventorySourceSlot())")
+  string(FIND "${coop_stock_talk_screen_source}" "${coop_stock_unload_forbidden}" coop_stock_unload_position)
+  if(NOT coop_stock_unload_position EQUAL -1)
+    message(FATAL_ERROR "The co-op inventory must unload with stock's Shift+right-click, not '${coop_stock_unload_forbidden}'")
+  endif()
+endforeach()
+
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the
 # client's view was behind (NotBaselineReady); any other refusal stands.

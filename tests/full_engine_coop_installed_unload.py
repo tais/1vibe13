@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Installed unload: E ejects a gun's magazine, as the stock item box does.
+"""Installed unload: stock's Shift+right-click on a gun empties its magazine.
 
 Two clients win the starter battle (seeded) and A9 stays loaded for peaceful
-play. A merc's owner selects the merc's loaded hand gun in the inventory and
-presses E through the shipping controller: the stock unload. Both clients
-show the gun empty, and the owner's view shows the magazine (the gun's ammo
-item) in a pocket or at the merc's feet. Controller input, not physical OS
-input or painted pixels.
+play. A merc's owner selects the merc with Space, opens his panel with ` and
+Shift+right-clicks his loaded hand gun, as stock's merc panel does
+(SMInvClickCallback: EmptyWeaponMagazine; 11.18), all as queued Screen input.
+Both clients show the gun empty, and the owner's view shows the magazine (the
+gun's ammo item) in a pocket or at the merc's feet. Queued Screen input, not
+physical OS input or painted pixels.
 """
 import argparse
 import json
@@ -115,18 +116,37 @@ def main(argv=None):
         stored = magazines(states[owner], merc, before["ammo_item"])
         evidence["merc"], evidence["before"], evidence["stored_before"] = list(merc), dict(before), stored
         applied = None
+        # Stock's merc panel (11.18): Space to the merc, ` for his panel, then a
+        # Shift+right-click on the gun in his hand.
+        from full_engine_coop_installed_attach import select_merc
+        from full_engine_coop_installed_npc_dialogue import wait_inventory_ui
+        probe = probes[owner]
+        select_merc(probe, guard, merc, len(states[owner]["assigned"]), timeout)
+        closed = wait_inventory_ui(probe, guard, lambda ui: not ui["open"] and ui["outstanding"] == 0 and
+                                   tuple(ui["actor"]) == merc, timeout, "the merc's closed panel")
+        opened = probe.receive(probe.send("INVENTORY_INPUT", 1, *merc, 0xFFFF, closed["inventory_revision"]),
+                               ("inventory_input", "error"), deadline, guard)
+        if not opened.get("queued"):
+            raise SmokeFailure(f"` was not queued: {opened}")
         for attempt in range(6):
-            reply = probes[owner].receive(probes[owner].send("UNLOAD", *merc, HAND), ("unload", "error"), deadline, guard)
+            ui = wait_inventory_ui(probe, guard, lambda ui: ui["open"] and ui["outstanding"] == 0 and
+                                   tuple(ui["actor"]) == merc, timeout, "the merc's open panel")
+            previous = (ui.get("receipt") or {}).get("command", 0)
+            reply = probe.receive(probe.send("UNLOAD_INPUT", *merc, HAND, ui["inventory_revision"]),
+                                  ("unload_input", "error"), deadline, guard)
             evidence.setdefault("replies", []).append(reply)
-            if reply.get("kind") != "unload" or not reply.get("submitted"):
-                raise SmokeFailure(f"the controller did not submit the unload: {reply}")
+            if reply.get("kind") != "unload_input" or not reply.get("queued"):
+                raise SmokeFailure(f"the Shift+right-click on the gun was not queued: {reply}")
             outcome = None
-            while outcome is None and time.monotonic() < deadline:
+            answered_by = min(deadline, time.monotonic() + 30)
+            while outcome is None and time.monotonic() < answered_by:
                 receipt = _states(probes, deadline, guard)[owner].get("receipt") or {}
-                if receipt.get("command") == reply["command"] and receipt.get("status") in (APPLIED, *TERMINAL_REFUSALS):
+                if receipt.get("command", 0) > previous and receipt.get("status") in (APPLIED, *TERMINAL_REFUSALS):
                     outcome = receipt
                 else:
                     time.sleep(0.2)
+            if outcome is None:
+                raise SmokeFailure("the Shift+right-click on the gun sent no unload: no receipt within 30 s")
             if outcome and outcome.get("status") == APPLIED:
                 applied = outcome
                 break

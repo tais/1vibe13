@@ -6085,3 +6085,32 @@ pocket 21 (12 AP) and a click at the merc's feet with the panel up picked it
 up; stock's placement put it back in pocket 21 for the same 12 AP. Negative
 control (the feet click with the panel up ignored): the certificate fails
 with "drop/pickup 3 did not settle; Applied=False".
+
+## Phase 11.18: stock's Shift+right-click unloads a gun (client)
+
+- Stock's merc panel unloads a gun with Shift+right-click when nothing is on
+  the cursor and the gun has rounds (`SMInvClickCallback`:
+  `EmptyWeaponMagazine`; a plain right-click opens the item description box,
+  whose ammo button does the same).
+- The client unloaded the selected gun with its own E key. Now, with the
+  panel up and nothing held, a Shift+right-click on a pocket whose item is a
+  gun (stock's `IC_GUN`, from the item data) sends the existing unload for
+  that pocket; the authority checks the rest. E is gone.
+- Unlike stock: the magazine goes into the pockets (stock's auto placement)
+  or to the merc's feet, not onto the cursor; and a plain right-click does
+  not open the description box yet.
+
+Tests: ratchet rules (the Shift+right-click unload with nothing held and a gun
+only; no E in the panel) and the panel's instructions.
+
+Installed evidence (`full_engine_coop_installed_unload.py`): the owner's
+Screen selects the merc with Space, opens his panel with `` ` `` and
+Shift+right-clicks the loaded gun in his hand (driver `UNLOAD_INPUT`, which
+queues the right press and release with Shift held); both clients show the
+gun empty and the magazine in a pocket or at his feet. The controller-direct
+`UNLOAD` driver verb is gone.
+
+Run: the merc's gun went from 6 rounds to 0 on both clients and the magazine
+went to pocket 25. Negative control (the Shift+right-click ignored): the
+unload probe fails with "the Shift+right-click on the gun sent no unload: no
+receipt within 30 s".
