@@ -5915,3 +5915,51 @@ Negative control (the fit check off, so the click on the gun is an ordinary
 place/swap): the attach probe fails with "the attach was not applied"; the
 same click became a swap of the gun into the attachment's small pocket, which
 the authority rejects (status 2, reason 12).
+
+## Phase 11.14: stock's Space passes a held item to a teammate (client)
+
+- In stock, selecting another merc with his panel up keeps the panel and
+  shows that merc (`InternalSelectSoldier` -> `SetCurrentTacticalPanelCurrentMerc`;
+  Space is stock's next merc). With an item on the cursor the item keeps its
+  owner, the panel shows the other merc (greyed out unless he is within 3
+  tiles and in sight, `CheckForDisabledForGiveItem`), and a click on his
+  pocket passes the item.
+- The client had its own give mode: G, then Tab/[/] through the recipients.
+  And with the panel up, Tab/[/] selected the next merc but closed the panel.
+  Now Space with the panel up does what stock does (`cycleInventoryPanel`):
+  - nothing held: the next merc is selected and his panel stays up;
+  - an item held: the next teammate in reach shows (the holder stays
+    selected); past the last one the holder's own panel shows again, the item
+    still held. A click on the shown teammate's empty pocket sends the
+    existing transfer.
+  G, and Tab/[/] in the merc panel, are gone. (Tab/[/] still step through the
+  ground list of the P pickup, which a later slice replaces.)
+- Unlike stock: teammates out of reach are skipped rather than shown greyed
+  out; only an empty pocket takes the item (no stack or swap); armour and
+  other equipment slots don't pass; and if the shown teammate's inventory
+  changes meanwhile, the pass is cancelled with a notice and the item leaves
+  the cursor (the client's existing staleness rule; stock keeps it held).
+- Also fixed: the driver's `INVENTORY_SELECT_NEXT` still sent Tab, which has
+  not selected a merc since 11.3a (Space does); it sends Space now.
+
+Tests: the controller test (Space with the panel down does nothing; nothing
+held selects the next merc with the panel up; an item held shows the
+teammate in reach, then the holder's own panel with the item still held,
+then the teammate again; his empty pocket takes the item; held armour does not
+pass; a teammate panel that changes meanwhile cancels the pass with a
+notice), the panel's instructions, ratchet rules (no G, no Tab/[/] merc
+cycling in the panel), and the probe helpers (Space names the merc selected
+at that moment; a Space that changes nothing fails; the submitted command is
+the outstanding one or a newer receipt).
+
+Installed evidence (`full_engine_coop_installed_transfer.py`, process smoke
+`--verify-transfer`): the giver is selected with Space and his panel opened
+with `` ` ``; a click on his pocket holds the ammo stack; Space shows the
+receiver's panel (driver `PANEL_NEXT_INPUT`); a click on the receiver's empty
+pocket passes it (`PASS_INPUT`). The return: Space with nothing held brings
+the receiver's panel up, and the same hold, Space and click send it back.
+Both owner inventories change exactly and are restored; in combat each merc
+pays 2 AP. The probe used to call the controller directly (`TRANSFER`).
+
+Negative control (Space ignored in the merc panel): the transfer smoke fails
+with "the inventory never showed Space change the shown panel".

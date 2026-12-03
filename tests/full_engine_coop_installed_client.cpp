@@ -2086,15 +2086,27 @@ bool ObserveInventoryUi(InventoryUiObservation& observation) noexcept
 		 observation.controls.worldGeneration == observation.owner->worldGeneration));
 }
 
+// Stock's item cursor over another merc's panel (11.14): the panel shows the
+// teammate (controls.actor) while the item stays on the selected holder.
+bool InventoryGiveModeShown(const InventoryUiObservation& observation) noexcept
+{
+	const auto& controls = observation.controls;
+	return controls.open && observation.actor.valid() && controls.transferSource == observation.actor &&
+		controls.actor.valid() && controls.actor != observation.actor &&
+		observation.presentation.snapshot != nullptr && observation.presentation.inventoryFor(controls.actor) != nullptr;
+}
+
 void ReplyInventoryUi(std::uint64_t request) noexcept
 {
 	InventoryUiObservation observation;
 	const bool ready = ObserveInventoryUi(observation);
 	const auto* owner = ready ? observation.owner : nullptr;
+	const bool giving = InventoryGiveModeShown(observation);
+	const TacticalEntityId shown = observation.controls.open ? observation.controls.actor : observation.actor;
 	std::printf("%s{\"request\":%llu,\"kind\":\"inventory_ui\",\"ready\":%s,\"open\":%s,"
 		"\"actor\":[%u,%u],\"session\":%llu,\"world\":%llu,\"baseline\":%llu,\"inventory_revision\":%llu,"
 		"\"source\":%u,\"inspected\":%u,\"actions_enabled\":%s,\"width\":%u,\"height\":%u,"
-		"\"revision\":%llu,\"outstanding\":%llu,\"receipt\":",
+		"\"revision\":%llu,\"outstanding\":%llu,\"giving\":%s,\"shown\":[%u,%u],\"receipt\":",
 		ReplyPrefix, static_cast<unsigned long long>(request), ready ? "true" : "false",
 		ready && observation.controls.open ? "true" : "false",
 		static_cast<unsigned>(observation.actor.slot), static_cast<unsigned>(observation.actor.incarnation),
@@ -2107,7 +2119,8 @@ void ReplyInventoryUi(std::uint64_t request) noexcept
 		ready && observation.controls.actionsEnabled ? "true" : "false",
 		static_cast<unsigned>(SCREEN_WIDTH), static_cast<unsigned>(SCREEN_HEIGHT),
 		static_cast<unsigned long long>(ready ? observation.presentation.state.revision : 0),
-		static_cast<unsigned long long>(ready ? observation.presentation.outstandingCommandId : 0));
+		static_cast<unsigned long long>(ready ? observation.presentation.outstandingCommandId : 0),
+		giving ? "true" : "false", static_cast<unsigned>(shown.slot), static_cast<unsigned>(shown.incarnation));
 	if (ready && observation.presentation.hasLastReceipt)
 	{
 		const auto& receipt = observation.presentation.lastReceipt;
@@ -2563,7 +2576,7 @@ void ReplyInventorySelectNext(std::uint64_t request, const InventoryUiArguments&
 	FullEngineCoopClientMedicalControls medical;
 	if (CaptureFullEngineCoopClientMedicalControls(medical) && medical.selecting)
 	{
-		ReplyError(request, "medical selection owns Tab; actor-cycle was not queued"); return;
+		ReplyError(request, "medical selection is open; actor-cycle was not queued"); return;
 	}
 	InventoryUiObservation observation;
 	if (actorKeys >= MaximumInventoryUiActorKeys || !ObserveInventoryUi(observation) ||
@@ -2586,7 +2599,7 @@ void ReplyInventorySelectNext(std::uint64_t request, const InventoryUiArguments&
 		feedback.selectedActor != observation.actor ||
 		feedback.mode != FullEngineCoopClientPresentationControlMode::None)
 	{
-		ReplyError(request, "inventory actor-cycle target is not owned/present or a modal owns Tab");
+		ReplyError(request, "inventory actor-cycle target is not owned/present or a modal owns the keys");
 		return;
 	}
 	std::size_t currentIndex = presentation.assignedActorCount;
@@ -2609,7 +2622,8 @@ void ReplyInventorySelectNext(std::uint64_t request, const InventoryUiArguments&
 	}
 	++actorKeys;
 	std::uint64_t accepted = 0;
-	const bool queued = QueueInventoryUiPair(false, TAB, accepted);
+	// Stock's Space selects the next merc (Turn Based Input.cpp, 11.3a).
+	const bool queued = QueueInventoryUiPair(false, SPACE, accepted);
 	std::printf("%s{\"request\":%llu,\"kind\":\"inventory_select_next\",\"queued\":%s,"
 		"\"current\":[%u,%u],\"target\":[%u,%u],\"expected_next\":[%u,%u],"
 		"\"session\":%llu,\"world\":%llu,\"baseline\":%llu,\"inventory_revision\":%llu,"
@@ -2855,6 +2869,82 @@ void ReplyAttachInput(std::uint64_t request, const std::array<std::uint64_t, 5>&
 		"\"held_item\":%u,\"target_item\":%u,\"at\":[%d,%d]}",
 		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false", unsigned(source),
 		unsigned(target), unsigned(model.slots[source].item), unsigned(model.slots[target].item), int(x), int(y));
+	FlushReply();
+}
+
+// PANEL_NEXT_INPUT holder-slot incarnation: stock's Space with the merc panel
+// up (11.14). The panel shows the next merc, or with an item held the next
+// teammate in reach; allowed in the holder's own panel and in give mode.
+void ReplyPanelNextInput(std::uint64_t request, TacticalEntityId holder, unsigned& inputs) noexcept
+{
+	InventoryUiObservation observation;
+	const bool observed = ObserveInventoryUi(observation);
+	const bool giving = InventoryGiveModeShown(observation);
+	const auto& controls = observation.controls;
+	if (inputs >= MaximumInventoryUiInputs || GetCurrentScreen() != GAME_SCREEN || !(observed || giving) ||
+		observation.actor != holder || !controls.open || observation.presentation.outstandingCommandId != 0 ||
+		GetInputQueueStatistics().queued != 0)
+	{
+		ReplyError(request, "panel-next input requires the holder's open panel and an idle queue; no retry");
+		return;
+	}
+	++inputs;
+	std::uint64_t accepted = 0;
+	const bool queued = QueueInventoryUiPair(false, SPACE, accepted);
+	std::printf("%s{\"request\":%llu,\"kind\":\"panel_next_input\",\"queued\":%s,\"giving\":%s,"
+		"\"shown\":[%u,%u],\"source\":%u}", ReplyPrefix, static_cast<unsigned long long>(request),
+		queued ? "true" : "false", giving ? "true" : "false", unsigned(controls.actor.slot),
+		unsigned(controls.actor.incarnation), unsigned(controls.selectedSourceSlot));
+	FlushReply();
+}
+
+// PASS_INPUT holder-slot incarnation recipient-slot incarnation destination:
+// with the item held and the panel showing the teammate (11.14), one click on
+// his rendered empty pocket; the shipping Screen sends the transfer.
+void ReplyPassInput(std::uint64_t request, const std::array<std::uint64_t, 5>& values, unsigned& inputs) noexcept
+{
+	InventoryUiObservation observation;
+	(void)ObserveInventoryUi(observation);
+	const auto& controls = observation.controls;
+	const TacticalEntityId holder{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
+	const TacticalEntityId recipient{static_cast<std::uint16_t>(values[2]), static_cast<std::uint32_t>(values[3])};
+	const auto destination = static_cast<std::uint16_t>(values[4]);
+	const auto* shown = observation.presentation.snapshot ? observation.presentation.inventoryFor(recipient) : nullptr;
+	FullEngineCoopClientPresentationInventoryModel model;
+	FullEngineCoopClientPresentationInventoryLayout layout;
+	if (inputs >= MaximumInventoryUiInputs || GetCurrentScreen() != GAME_SCREEN ||
+		!InventoryGiveModeShown(observation) || observation.actor != holder || controls.actor != recipient ||
+		!controls.actionsEnabled || shown == nullptr || observation.presentation.outstandingCommandId != 0 ||
+		GetInputQueueStatistics().queued != 0 ||
+		!BuildFullEngineCoopClientPresentationInventoryModel(*observation.presentation.snapshot, *shown, controls, model) ||
+		INTERFACE_WIDTH < 0 || INTERFACE_WIDTH > UINT16_MAX ||
+		!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
+			static_cast<std::uint16_t>(INTERFACE_WIDTH), model.newInventory, layout) ||
+		destination >= model.slotCount || model.slots[destination].item != 0 || !layout.slots[destination].valid())
+	{
+		ReplyError(request, "pass input requires the teammate's shown panel and his rendered empty pocket; no retry");
+		return;
+	}
+	const auto& rect = layout.slots[destination];
+	const auto x = (rect.left + rect.right) / 2, y = (rect.top + rect.bottom) / 2;
+	FullEngineCoopClientPresentationInventoryClick hit;
+	if (!ResolveFullEngineCoopClientPresentationInventoryClick(x, y, hit) || !hit.consumed || hit.slot != destination)
+	{
+		ReplyError(request, "native inventory hit resolver did not return the exact destination slot");
+		return;
+	}
+	++inputs;
+	gusMouseXPos = static_cast<INT16>(x);
+	gusMouseYPos = static_cast<INT16>(y);
+	std::uint64_t accepted = 0;
+	const bool queued = QueueInventoryUiPair(true, (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x), accepted);
+	// Give mode shows the held stack as transferItem/Count (the panel is the
+	// teammate's, so no slot of his is marked as the source).
+	std::printf("%s{\"request\":%llu,\"kind\":\"pass_input\",\"queued\":%s,\"holder\":[%u,%u],"
+		"\"recipient\":[%u,%u],\"item\":%u,\"count\":%u,\"destination\":%u,\"at\":[%d,%d]}",
+		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false",
+		unsigned(holder.slot), unsigned(holder.incarnation), unsigned(recipient.slot), unsigned(recipient.incarnation),
+		unsigned(controls.transferItem), unsigned(controls.transferCount), unsigned(destination), int(x), int(y));
 	FlushReply();
 }
 
@@ -3357,6 +3447,34 @@ private:
 				values[2] > UINT16_MAX || values[3] == 0)
 				ReplyError(request, "GIVE_INPUT needs actor slot, incarnation, source slot and inventory revision");
 			else ReplyGiveInput(request, values, inventoryUiInputs_);
+			return;
+		}
+		if (operation == "PANEL_NEXT_INPUT")
+		{
+			std::array<std::uint64_t, 2> values{}; bool parsed = true;
+			for (auto& value : values)
+			{
+				std::string_view token;
+				if (!cursor.next(token) || !ParseInteger(token, value)) { parsed = false; break; }
+			}
+			if (!parsed || !cursor.exhausted() || values[0] > UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX)
+				ReplyError(request, "PANEL_NEXT_INPUT needs the holder's slot and incarnation");
+			else ReplyPanelNextInput(request, TacticalEntityId{static_cast<std::uint16_t>(values[0]),
+				static_cast<std::uint32_t>(values[1])}, inventoryUiInputs_);
+			return;
+		}
+		if (operation == "PASS_INPUT")
+		{
+			std::array<std::uint64_t, 5> values{}; bool parsed = true;
+			for (auto& value : values)
+			{
+				std::string_view token;
+				if (!cursor.next(token) || !ParseInteger(token, value)) { parsed = false; break; }
+			}
+			if (!parsed || !cursor.exhausted() || values[0] > UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX ||
+				values[2] > UINT16_MAX || values[3] == 0 || values[3] > UINT32_MAX || values[4] > UINT16_MAX)
+				ReplyError(request, "PASS_INPUT needs holder slot/incarnation, recipient slot/incarnation and a pocket");
+			else ReplyPassInput(request, values, inventoryUiInputs_);
 			return;
 		}
 		if (operation == "ATTACH_INPUT")

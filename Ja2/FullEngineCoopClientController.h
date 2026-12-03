@@ -177,6 +177,13 @@ public:
 	FullEngineCoopClientIntentRequest inventorySwap(
 		const FullEngineCoopClientControllerView& view, std::uint16_t destinationSlot) noexcept;
 	bool beginInventoryTransfer(const FullEngineCoopClientControllerView& view) noexcept;
+	// Stock's Space with the merc panel up (InternalSelectSoldier ->
+	// SetCurrentTacticalPanelCurrentMerc; 11.14): the panel stays up and shows
+	// the next merc. With an item held (stock's item cursor keeps its owner)
+	// it shows the next teammate in reach, whose empty pocket then takes the
+	// item; past the last one it is the holder's own panel again, the item
+	// still held.
+	bool cycleInventoryPanel(const FullEngineCoopClientControllerView& view) noexcept;
 	bool selectInventoryRecipient(const FullEngineCoopClientControllerView& view,
 		TacticalEntityId target) noexcept;
 	bool selectNextInventoryRecipient(const FullEngineCoopClientControllerView& view,
@@ -355,6 +362,8 @@ private:
 	std::uint64_t firstAidBaselineId_ = 0;
 	std::uint64_t firstAidWorldEpoch_ = 0;
 	std::uint64_t firstAidInventoryRevision_ = 0;
+	// The shown teammate (give mode) only; the held item stays.
+	void clearInventoryRecipient() noexcept;
 	bool inventoryOpen_ = false;
 	TacticalEntityId inventoryActor_;
 	// Owner stream that opened the modal; a different owner closes it.

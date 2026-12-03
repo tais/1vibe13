@@ -527,8 +527,8 @@ void TestTransferRecipientModelAndRendering()
 		Fake fake;
 		FullEngineCoopClientPresentationInventory renderer(fake.services());
 		CHECK(renderer.render(model,layout) && fake.saw("Give: Vinny -> Bull | First Aid Kit x2") &&
-			fake.saw("Click EMPTY hand/pocket to give | Tab/[ / ] recipient | Esc/G cancel") &&
-			fake.saw("Whole stack x2") && fake.saw("Empty slots only") && fake.saw("Esc/G: cancel") &&
+			fake.saw("Click EMPTY hand/pocket to give | Space next merc | Esc cancel") &&
+			fake.saw("Whole stack x2") && fake.saw("Empty slots only") && fake.saw("Esc: cancel") &&
 			fake.selected == 0 && fake.inspected == 0,
 			"native panel clearly labels both mercs, whole source stack, recipient controls and cancellation");
 		unsigned expectedDestinations = 0;
@@ -598,7 +598,7 @@ void TestHeldItemInstructionsFollowStocksItemCursor()
 			"minimum old/new native panel geometry");
 		Fake fake; FullEngineCoopClientPresentationInventory renderer(fake.services());
 		CHECK(renderer.render(model,layout) && fake.destinations > 0 &&
-			fake.saw("Click: pocket place/fit on | beside the merc drop | an NPC give | G give | again: back") &&
+			fake.saw("Click: pocket place/fit on | beside merc drop | NPC give | Space pass | again: back") &&
 			!fake.saw("Drop whole stack here? X confirm / Esc cancel"),
 			"a held object offers stock's placements and no drop confirmation");
 		controls.selectedSourceSlot = NoSlot;

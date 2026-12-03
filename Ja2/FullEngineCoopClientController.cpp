@@ -1409,6 +1409,37 @@ bool FullEngineCoopClientController::beginInventoryTransfer(
 	return false;
 }
 
+bool FullEngineCoopClientController::cycleInventoryPanel(
+	const FullEngineCoopClientControllerView& view) noexcept
+{
+	synchronize(view);
+	if (!inventoryOpen_) return false;
+	if (!transferringInventory() && !inventorySourceCurrent(view))
+	{
+		// Nothing held: the next merc, his panel up.
+		if (!selectNext(view)) return false;
+		return openInventory(view);
+	}
+	if (!SupportedInventoryTransferSlot(inventorySourceSlot_)) return false;
+	const TacticalEntityId shown = transferringInventory() ? inventoryRecipient_ : selectedActor_;
+	std::size_t current = 0;
+	while (current < view.assignedActorCount && view.assignedActors[current] != shown) ++current;
+	if (current == view.assignedActorCount) return false;
+	for (std::size_t offset = 1; offset <= view.assignedActorCount; ++offset)
+	{
+		const TacticalEntityId candidate = view.assignedActors[(current + offset) % view.assignedActorCount];
+		if (candidate == selectedActor_)
+		{
+			// Round to the holder: his own panel, the item still on the cursor.
+			clearInventoryRecipient();
+			inventoryNotice_ = "";
+			return true;
+		}
+		if (selectInventoryRecipient(view, candidate)) return true;
+	}
+	return false;
+}
+
 bool FullEngineCoopClientController::selectNextInventoryRecipient(
 	const FullEngineCoopClientControllerView& view, bool forward) noexcept
 {
@@ -1423,13 +1454,18 @@ bool FullEngineCoopClientController::selectNextInventoryRecipient(
 	return false;
 }
 
-void FullEngineCoopClientController::cancelInventoryTransfer() noexcept
+void FullEngineCoopClientController::clearInventoryRecipient() noexcept
 {
 	inventoryRecipient_ = {};
 	inventoryRecipientRevision_ = 0;
 	inventoryTransferOwner_ = {};
 	inventoryTransferAssignmentCount_ = 0;
 	inventoryTransferAssignments_ = {};
+}
+
+void FullEngineCoopClientController::cancelInventoryTransfer() noexcept
+{
+	clearInventoryRecipient();
 	inventorySourceSlot_ = 0xffff;
 	inventorySourceRevision_ = 0;
 	inventoryInspectedSlot_ = 0xffff;

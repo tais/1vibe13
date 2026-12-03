@@ -1105,7 +1105,7 @@ def main() -> int:
             print("installed equipment certification passed: see supported roundtrip categories in evidence; "
                   "no physical OS input, painted pixels or hidden object-graph claim")
         if arguments.verify_transfer:
-            print("installed transfer certification passed: controller give/return, both private revisions advanced, exact owner summaries restored")
+            print("installed transfer certification passed: Screen give/return (stock Space + item cursor), both private revisions advanced, exact owner summaries restored")
         if arguments.verify_drop:
             print("installed drop certification passed: controller drop/pickup, exact ground identity retired, owner summaries restored")
         if arguments.verify_drop_input:

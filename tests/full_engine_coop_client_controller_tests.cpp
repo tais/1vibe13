@@ -1611,6 +1611,47 @@ void TestHeldItemFittedOntoAnotherLeavesTheCursor()
 		controller.inventorySourceSlot() == 14, "fitting another pocket's item leaves the held one alone");
 }
 
+// 11.14: stock's Space with the merc panel up (InternalSelectSoldier keeps the
+// panel and shows the new merc). Nothing held: the next merc, his panel up.
+// An item held: the next teammate in reach shows while the holder stays
+// selected; round to the holder shows his own panel with the item still held;
+// the shown teammate's empty pocket takes the item.
+void TestSpaceWithThePanelUpFollowsStock()
+{
+	InventoryFixture fixture; auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	CHECK(!controller.cycleInventoryPanel(view), "Space here needs the panel up");
+	CHECK(controller.openInventory(view) && controller.cycleInventoryPanel(view) && controller.inventoryOpen() &&
+		controller.selectedActor() == (TacticalEntityId{2,1}) && controller.inventoryDisplayActor() == (TacticalEntityId{2,1}),
+		"nothing held: the next merc is selected and the panel stays up on him");
+	CHECK(controller.selectActor(view,{1,1}) && controller.openInventory(view) &&
+		controller.selectInventorySource(view,14) && controller.cycleInventoryPanel(view) &&
+		controller.transferringInventory() && controller.inventoryDisplayActor() == (TacticalEntityId{2,1}) &&
+		controller.selectedActor() == (TacticalEntityId{1,1}) && controller.inventorySourceSlot() == 14,
+		"an item held: the teammate in reach shows and the holder keeps the item");
+	CHECK(controller.cycleInventoryPanel(view) && !controller.transferringInventory() && controller.inventoryOpen() &&
+		controller.inventoryDisplayActor() == (TacticalEntityId{1,1}) && controller.inventorySourceSlot() == 14,
+		"past the last teammate in reach: the holder's own panel, the item still held");
+	CHECK(controller.cycleInventoryPanel(view) && controller.inventoryDisplayActor() == (TacticalEntityId{2,1}),
+		"Space goes round again");
+	fixture.second.inventoryRevision = 64;
+	controller.synchronize(view);
+	CHECK(!controller.transferringInventory() && controller.inventorySourceSlot() == 65535 &&
+		controller.inventoryOpen() && controller.inventoryNotice()[0],
+		"a teammate panel that changed under it cancels the pass with a notice; nothing is sent");
+	CHECK(controller.selectInventorySource(view,14) && controller.cycleInventoryPanel(view) &&
+		controller.inventoryDisplayActor() == (TacticalEntityId{2,1}), "held again, Space shows his current panel");
+	const auto result = controller.clickInventorySlot(view,6);
+	const auto* pass = std::get_if<CoopSession::TransferInventoryItemTacticalIntent>(&result.payload);
+	CHECK(result && result.actor == (TacticalEntityId{1,1}) && pass && pass->target == (TacticalEntityId{2,1}) &&
+		pass->sourceSlot == 14 && pass->destinationSlot == 6 && pass->expectedTargetInventoryRevision == 64 &&
+		controller.inventorySourceSlot() == 65535 && !controller.transferringInventory(),
+		"the shown teammate's empty pocket takes the held item against his current panel");
+	CHECK(controller.selectInventorySource(view,0) && !controller.cycleInventoryPanel(view) &&
+		controller.inventorySourceSlot() == 0 && !controller.transferringInventory(),
+		"held armour does not pass; Space leaves it held");
+}
+
 // The held object is checked when it is dropped, not armed earlier: a stale
 // private token, view or readiness refuses; where the merc stands, faces or
 // how he is posed does not matter (stock drops at his feet whatever he does).
@@ -1946,7 +1987,7 @@ void TestInventoryTransferUsesBothPrivateRevisionsWithoutMutation()
 	controller.cancelInventoryTransfer();
 	CHECK(controller.inventoryOpen() && !controller.transferringInventory() && controller.inventorySourceSlot() == 65535 &&
 		fixture.first == first && fixture.second == second && !controller.moveToGrid(view,1010,0),
-		"Esc/G cancellation returns to source inventory with no drop, transfer or movement");
+		"Esc cancellation returns to source inventory with no drop, transfer or movement");
 }
 
 void TestInventoryTransferAndDropFollowInterruptEligibility()
@@ -2314,6 +2355,7 @@ int main()
 	TestInventoryDropRefusesStaleContextOnly();
 	TestHeldItemIsGivenByAClickOnAnNpc();
 	TestHeldItemFittedOntoAnotherLeavesTheCursor();
+	TestSpaceWithThePanelUpFollowsStock();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();
 	TestInventoryContextChangesRevokeRetainedChoices();

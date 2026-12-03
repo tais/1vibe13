@@ -466,11 +466,11 @@ bool FullEngineCoopClientPresentationInventory::render(
 	}
 	else if (transferring)
 	{
-		if (!label("Click EMPTY hand/pocket to give | Tab/[ / ] recipient | Esc/G cancel", layout.instructions, Paint::Text)) return false;
+		if (!label("Click EMPTY hand/pocket to give | Space next merc | Esc cancel", layout.instructions, Paint::Text)) return false;
 	}
 	else if (model.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot)
 	{
-		if (!label("Click: pocket place/fit on | beside the merc drop | an NPC give | G give | again: back",
+		if (!label("Click: pocket place/fit on | beside merc drop | NPC give | Space pass | again: back",
 			layout.instructions, Paint::Text)) return false;
 	}
 	else if (model.commandFeedback.textLength &&
@@ -537,7 +537,7 @@ bool FullEngineCoopClientPresentationInventory::render(
 	}
 	else if (!detail(transferring ? transferSummary : "Click: inspect", Paint::Text) ||
 		!detail(transferring ? "Empty slots only" : "!: inspect only", Paint::Unsupported) ||
-		!detail(transferring ? "Esc/G: cancel" : "P: ground pickup", Paint::Muted)) return false;
+		!detail(transferring ? "Esc: cancel" : "P: ground pickup", Paint::Muted)) return false;
 	for (std::size_t index = 0; index < model.slotCount; ++index)
 	{
 		const Rect& rect = layout.slots[index];

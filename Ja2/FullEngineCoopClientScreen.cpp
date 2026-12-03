@@ -1440,15 +1440,19 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				else if (key == '[') (void)Controller.selectNextInventoryGroundItem(view, false);
 				continue;
 			}
-			if (Controller.transferringInventory())
+			// Stock's Space with the merc panel up: the next merc's panel; with
+			// an item held, the next teammate in reach (11.14).
+			if (key == SPACE)
 			{
-				if (key == ESC || key == 'g' || key == 'G') Controller.cancelInventoryTransfer();
-				else if (key == TAB || key == ']') (void)Controller.selectNextInventoryRecipient(view);
-				else if (key == '[') (void)Controller.selectNextInventoryRecipient(view, false);
+				(void)Controller.cycleInventoryPanel(view);
 				continue;
 			}
-			if (key == 'g' || key == 'G') (void)Controller.beginInventoryTransfer(view);
-			else if (key == 'e' || key == 'E')
+			if (Controller.transferringInventory())
+			{
+				if (key == ESC) Controller.cancelInventoryTransfer();
+				continue;
+			}
+			if (key == 'e' || key == 'E')
 				// Eject the magazine of the selected gun, as the stock item box's
 				// ammo button does; it goes into the pockets, or to the merc's feet.
 				(void)Submit(Controller.unloadInventoryGun(view, Controller.inventorySourceSlot()), view);
@@ -1458,8 +1462,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				(void)Submit(Controller.useInventoryItem(view, Controller.inventorySourceSlot()), view);
 			else if (key == 'p' || key == 'P') (void)Controller.beginInventoryPickup(view);
 			else if (key == ESC) Controller.closeInventory();
-			else if (key == TAB || key == ']') (void)Controller.selectNext(view);
-			else if (key == '[') (void)Controller.selectPrevious(view);
 			continue;
 		}
 		// Stock / centres the camera on the selected merc.

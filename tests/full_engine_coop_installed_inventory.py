@@ -327,7 +327,7 @@ def _ui_wait(probe, guard, world, deadline, actor, owner, predicate, *, read_onl
 
 
 def _ui_select_actor(probes, guard, sender, identity, world, deadline):
-    """Select only through bounded ordinary Tab events, never a Screen setter."""
+    """Select only through bounded ordinary stock Space events, never a Screen setter."""
     probe = probes[sender]
     for count in range(5):
         states = _states(probes, deadline, guard)
@@ -357,7 +357,7 @@ def _ui_select_actor(probes, guard, sender, identity, world, deadline):
                 reply.get("queued_events") != 2 or
                 not isinstance(next_actor, list) or len(next_actor) != 2 or
                 tuple(next_actor) not in cache or tuple(next_actor) == selected):
-            raise InventoryFailure(f"inventory Tab input was rejected or ambiguous; no replay: {reply}")
+            raise InventoryFailure(f"inventory Space input was rejected or ambiguous; no replay: {reply}")
         next_actor = tuple(next_actor)
         actual = selected
         for _ in range(128):
@@ -366,20 +366,20 @@ def _ui_select_actor(probes, guard, sender, identity, world, deadline):
             observed = _ui_read(probe, guard, world, deadline)
             actual = tuple(observed["actor"])
             if observed["open"] or actual not in (selected, next_actor):
-                raise InventoryFailure("inventory Tab selected an unrelated actor; no replay")
+                raise InventoryFailure("inventory Space selected an unrelated actor; no replay")
             if actual == next_actor:
                 break
             time.sleep(0.05)
         else:
-            raise InventoryFailure("inventory Tab was not consumed within its observation bound; no replay")
+            raise InventoryFailure("inventory Space was not consumed within its observation bound; no replay")
         if actual != next_actor:
-            raise InventoryFailure("inventory Tab was not consumed before deadline; no replay")
+            raise InventoryFailure("inventory Space was not consumed before deadline; no replay")
         after = _states(probes, deadline, guard)
         if (not _same_world(after, world) or _inventories(after) != _inventories(states) or
                 any(state["outstanding"] or state.get("receipt") != previous.get("receipt")
                     for state, previous in zip(after, states))):
             raise InventoryFailure("read-only actor selection changed inventory or submitted gameplay")
-    raise InventoryFailure("inventory actor selection exceeded four ordinary Tab inputs")
+    raise InventoryFailure("inventory actor selection exceeded four ordinary Space inputs")
 
 
 def _ui_swap(probes, guard, sender, identity, source, destination,

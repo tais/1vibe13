@@ -46,7 +46,7 @@ def _same_read_only(initial, states, sender, identity):
 
 
 def _select_actor(probes, guard, sender, identity, initial, deadline):
-    """Reuse ordinary Tab input without assuming its process-global counter is zero."""
+    """Reuse ordinary stock Space input without assuming its process-global counter is zero."""
     world = initial[0]["session"], initial[0]["world"]
     cache = drop._caches(initial, world)[sender]
     probe = probes[sender]
@@ -82,7 +82,7 @@ def _select_actor(probes, guard, sender, identity, initial, deadline):
                 not isinstance(following, list) or len(following) != 2 or
                 any(type(value) is not int for value in following) or
                 tuple(following) not in cache or tuple(following) == selected):
-            raise DropInputFailure(f"Screen drop Tab was rejected or ambiguous; no replay: {reply}")
+            raise DropInputFailure(f"Screen drop Space was rejected or ambiguous; no replay: {reply}")
         last_count = reply["key_count"]
         inputs.append(reply)
         observed = ui
@@ -91,15 +91,15 @@ def _select_actor(probes, guard, sender, identity, initial, deadline):
                 break
             observed = _ui_read(probe, guard, world, deadline)
             if observed["open"] or tuple(observed["actor"]) not in (selected, tuple(following)):
-                raise DropInputFailure("Screen drop Tab selected an unrelated actor or modal")
+                raise DropInputFailure("Screen drop Space selected an unrelated actor or modal")
             if observed["actor"] == following:
                 break
             time.sleep(0.05)
         else:
-            raise DropInputFailure("Screen drop Tab was not consumed within its observation bound; no replay")
+            raise DropInputFailure("Screen drop Space was not consumed within its observation bound; no replay")
         if observed["actor"] != following:
-            raise DropInputFailure("Screen drop Tab was not consumed before deadline; no replay")
-    raise DropInputFailure("Screen drop actor selection exceeded its bounded ordinary Tab inputs")
+            raise DropInputFailure("Screen drop Space was not consumed before deadline; no replay")
+    raise DropInputFailure("Screen drop actor selection exceeded its bounded ordinary Space inputs")
 
 
 def _ui(probe, guard, initial, sender, identity, deadline):

@@ -1,8 +1,13 @@
-"""Opt-in whole-stack transfer/return through the real installed controller.
+"""Opt-in whole-stack transfer/return through the shipping Screen's stock input.
 
-Only owner summaries are compared, not hidden native object graphs. No supply,
-actor, placement metadata or game state is injected. A gameplay rejection or
-ambiguous submission fails the check without retrying the transfer.
+Stock's item cursor (11.14): the giver's panel comes up with `, a click on his
+pocket holds the stack, stock's Space shows the next teammate in reach until
+the receiver's panel shows, and a click on the receiver's empty pocket passes
+it. The return goes the same way after Space (nothing held) brings the
+receiver's panel up. Only owner summaries are compared, not hidden native
+object graphs. No supply, actor, placement metadata or game state is
+injected. A gameplay rejection or ambiguous submission fails the check
+without retrying the transfer.
 """
 
 from __future__ import annotations
@@ -13,7 +18,9 @@ import time
 from full_engine_coop_installed_fire import (
     SETTLED_SECONDS, _actor, _phase, _primary, _projection, _same_combat_ap_phase, _same_world,
 )
-from full_engine_coop_installed_inventory import EMPTY, ORDINARY, InventoryFailure, _inventories, _ready
+from full_engine_coop_installed_inventory import (
+    EMPTY, ORDINARY, InventoryFailure, _inventories, _ready, _ui_select_actor,
+)
 from full_engine_coop_installed_movement import MovementFailure, _Probe, _guard, _states
 from full_engine_coop_installed_turns import wait_for_two_client_player_control
 
@@ -141,6 +148,78 @@ def _wait_transfer(probes, guard, sender, command, identity, target, source, des
     raise InventoryFailure(f"transfer {command} failed exact two-inventory conservation; Applied={applied}; no replay")
 
 
+def _ui(probe, guard, deadline):
+    return probe.receive(probe.send("INVENTORY_UI"), "inventory_ui", deadline, guard)
+
+
+def _ui_until(probe, guard, deadline, predicate, what):
+    while time.monotonic() < deadline:
+        ui = _ui(probe, guard, deadline)
+        if predicate(ui):
+            return ui
+        time.sleep(0.05)
+    raise InventoryFailure(f"the inventory never showed {what}; no replay")
+
+
+def _queued(reply, kind):
+    if reply.get("kind") != kind or reply.get("queued") is not True:
+        raise InventoryFailure(f"{kind} was not queued; no replay: {reply}")
+    return reply
+
+
+def _space_until(probe, guard, deadline, predicate, limit, what):
+    """Stock's Space with the panel up, at most `limit` times, until `predicate`.
+    Each Space names the merc selected at that moment (the item's holder)."""
+    ui = _ui(probe, guard, deadline)
+    for _ in range(limit):
+        if predicate(ui):
+            return ui
+        before = (ui["giving"], tuple(ui["shown"]), tuple(ui["actor"]))
+        _queued(probe.receive(probe.send("PANEL_NEXT_INPUT", *ui["actor"]), ("panel_next_input", "error"),
+                              deadline, guard), "panel_next_input")
+        ui = _ui_until(probe, guard, deadline, lambda now: (now["giving"], tuple(now["shown"]),
+                                                            tuple(now["actor"])) != before,
+                       "Space change the shown panel")
+    if predicate(ui):
+        return ui
+    raise InventoryFailure(f"stock's Space never showed {what}; no replay")
+
+
+def _submitted(probes, guard, sender, previous, deadline):
+    """The command the Screen sent for the click (outstanding, or already receipted)."""
+    while time.monotonic() < deadline:
+        state = _states(probes, deadline, guard)[sender]
+        receipt = state.get("receipt") or {}
+        if state["outstanding"] and state["outstanding"] > previous:
+            return state["outstanding"]
+        if receipt.get("command", 0) > previous:
+            return receipt["command"]
+        time.sleep(0.02)
+    raise InventoryFailure("the Screen never submitted the pass; no replay")
+
+
+def _screen_pass(probes, guard, sender, giver, receiver, left, right, states, deadline):
+    """Hold `left` in the giver's open panel, Space to the receiver's, click `right`."""
+    probe = probes[sender]
+    revision = _inventories(states)[sender][giver]["revision"]
+    _queued(probe.receive(probe.send("INVENTORY_INPUT", 2, *giver, left, revision),
+                          ("inventory_input", "error"), deadline, guard), "inventory_input")
+    _ui_until(probe, guard, deadline, lambda ui: ui["ready"] and ui["open"] and ui["source"] == left,
+              "the held stack")
+    assigned = len(states[sender]["assigned"])
+    _space_until(probe, guard, deadline,
+                 lambda ui: ui["giving"] and tuple(ui["shown"]) == receiver and tuple(ui["actor"]) == giver,
+                 assigned + 1, "the receiver's panel")
+    previous = (states[sender].get("receipt") or {}).get("command", 0)
+    held = _inventories(states)[sender][giver]["slots"][left]
+    reply = _queued(probe.receive(probe.send("PASS_INPUT", *giver, *receiver, right), ("pass_input", "error"),
+                                  deadline, guard), "pass_input")
+    if (tuple(reply["holder"]), tuple(reply["recipient"]), reply["item"], reply["count"], reply["destination"]) != (
+            giver, receiver, held["item"], held["count"], right):
+        raise InventoryFailure(f"the pass click named another stack or pocket; no replay: {reply}")
+    return _submitted(probes, guard, sender, previous, deadline), reply
+
+
 def certify_two_client_transfer(clients, server, timeout_seconds):
     try:
         if len(clients) != 2:
@@ -159,29 +238,42 @@ def certify_two_client_transfer(clients, server, timeout_seconds):
             raise InventoryFailure("no nearby same-owner ordinary ammo-pocket transfer candidate")
         sender, identity, target, source, destination = candidate
         states, actions = initial, []
+        probe = probes[sender]
+        # The giver selected with stock's Space and his panel up with `.
+        _ui_select_actor(probes, guard, sender, identity, world, deadline)
+        revision = _inventories(initial)[sender][identity]["revision"]
+        _queued(probe.receive(probe.send("INVENTORY_INPUT", 1, *identity, 0xFFFF, revision),
+                              ("inventory_input", "error"), deadline, guard), "inventory_input")
+        _ui_until(probe, guard, deadline, lambda ui: ui["ready"] and ui["open"] and tuple(ui["actor"]) == identity,
+                  "the giver's open panel")
         for label, giver, receiver, left, right in (("give", identity, target, source, destination),
                                                    ("return", target, identity, destination, source)):
-            cache = _inventories(states)[sender]
-            revisions = cache[giver]["revision"], cache[receiver]["revision"]
-            request = probes[sender].send("TRANSFER", *giver, *receiver, left, right, *revisions)
-            reply = probes[sender].receive(request, "transfer", deadline, guard)
-            command = reply.get("command")
-            previous = (states[sender].get("receipt") or {}).get("command", 0)
-            if (not reply.get("submitted") or not isinstance(command, int) or isinstance(command, bool) or
-                    command <= previous or (reply.get("inventory_revision"), reply.get("target_inventory_revision")) != revisions):
-                raise InventoryFailure(f"transfer submission rejected or ambiguous; no replay: {reply}")
+            if label == "return":
+                # Stock's Space with nothing held: the next merc's panel stays up.
+                _space_until(probe, guard, deadline,
+                             lambda ui: ui["ready"] and ui["open"] and tuple(ui["actor"]) == giver,
+                             len(states[sender]["assigned"]) + 1, "the receiver's own panel")
+                _ui_until(probe, guard, deadline, lambda ui: ui["ready"] and ui["outstanding"] == 0,
+                          "an idle receiver panel")
+            command, reply = _screen_pass(probes, guard, sender, giver, receiver, left, right, states, deadline)
             states, evidence = _wait_transfer(probes, guard, sender, command, giver, receiver,
                                               left, right, states, deadline)
             evidence["action"] = label
+            evidence["click"] = reply["at"]
             actions.append(evidence)
             print(f"installed transfer: {label}, client {sender + 1}, {giver}->{receiver}, "
                   f"both owner revisions advanced; exact stack metrics conserved", flush=True)
         if any(_inventories(states)[sender][actor_id]["slots"] != _inventories(initial)[sender][actor_id]["slots"]
                for actor_id in (identity, target)):
             raise InventoryFailure("transfer return did not restore both complete owner summaries")
+        ui = _ui(probe, guard, deadline)
+        if ui["ready"] and ui["open"]:
+            _queued(probe.receive(probe.send("INVENTORY_INPUT", 4, *tuple(ui["actor"]), 0xFFFF,
+                                             ui["inventory_revision"]), ("inventory_input", "error"),
+                                  deadline, guard), "inventory_input")
         return {"session": world[0], "world": world[1], "actions": actions,
                 "restored": True, "submitted_attempts": 2, "readiness": readiness,
-                "controller_only": True, "full_object_graphs_verified": False}
+                "controller_only": False, "screen_input": True, "full_object_graphs_verified": False}
     except InventoryFailure:
         raise
     except (MovementFailure, KeyError, TypeError, ValueError, IndexError, OSError) as error:

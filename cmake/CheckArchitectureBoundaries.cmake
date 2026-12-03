@@ -6735,6 +6735,32 @@ foreach(coop_stock_attach_forbidden IN ITEMS "key == 'a'" "key == 'A'")
   endif()
 endforeach()
 
+# 11.14: stock's Space with the merc panel up shows the next merc's panel;
+# with an item held, the next teammate in reach, whose empty pocket takes it.
+# The client's G give mode and the inventory's Tab/[/] cycling are gone.
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op inventory must switch mercs with stock's Space and keep the panel up"
+  "if (key == SPACE)"
+  "(void)Controller.cycleInventoryPanel(view);"
+  "if (Controller.transferringInventory())"
+  "if (key == ESC) Controller.cancelInventoryTransfer();")
+require_ordered_fragments(coop_stock_drop_controller_source
+  "Stock's Space with the panel up must keep it up on the next merc or teammate in reach"
+  "bool FullEngineCoopClientController::cycleInventoryPanel("
+  "if (!selectNext(view)) return false;"
+  "return openInventory(view);"
+  "if (candidate == selectedActor_)"
+  "if (selectInventoryRecipient(view, candidate)) return true;")
+foreach(coop_stock_pass_forbidden IN ITEMS
+    "key == 'g'" "key == 'G'" "(void)Controller.selectNextInventoryRecipient(view"
+    "else if (key == TAB || key == ']') (void)Controller.selectNext(view);"
+    "else if (key == '[') (void)Controller.selectPrevious(view);")
+  string(FIND "${coop_stock_talk_screen_source}" "${coop_stock_pass_forbidden}" coop_stock_pass_position)
+  if(NOT coop_stock_pass_position EQUAL -1)
+    message(FATAL_ERROR "The co-op inventory must pass items with stock's Space and item cursor, not '${coop_stock_pass_forbidden}'")
+  endif()
+endforeach()
+
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the
 # client's view was behind (NotBaselineReady); any other refusal stands.

@@ -39,6 +39,73 @@ def after_states(before=None):
     return result
 
 
+class FakePanel:
+    """INVENTORY_UI shows panels[index]; stock's Space (PANEL_NEXT_INPUT) moves on."""
+    def __init__(self, panels):
+        self.panels, self.index, self.sent = panels, 0, []
+
+    def send(self, verb, *arguments):
+        self.sent.append((verb, arguments))
+        if verb == "PANEL_NEXT_INPUT":
+            self.index = min(self.index + 1, len(self.panels) - 1)
+        return len(self.sent)
+
+    def receive(self, request, kind, deadline, guard):
+        verb, _ = self.sent[request - 1]
+        if verb == "INVENTORY_UI":
+            return dict(self.panels[self.index], kind="inventory_ui", ready=True, open=True)
+        return {"kind": "panel_next_input", "queued": True}
+
+
+class ScreenPassHelperTests(unittest.TestCase):
+    def test_space_goes_round_to_the_receiver_naming_the_selected_holder(self):
+        probe = FakePanel([{"giving": False, "shown": [0, 1], "actor": [0, 1]},
+                           {"giving": True, "shown": [2, 1], "actor": [0, 1]},
+                           {"giving": True, "shown": [3, 4], "actor": [0, 1]}])
+        ui = transfer._space_until(probe, None, transfer.time.monotonic() + 5,
+                                   lambda ui: ui["giving"] and tuple(ui["shown"]) == (3, 4), 3, "the receiver")
+        self.assertEqual(tuple(ui["shown"]), (3, 4))
+        self.assertEqual([arguments for verb, arguments in probe.sent if verb == "PANEL_NEXT_INPUT"],
+                         [(0, 1), (0, 1)])
+
+    def test_space_with_nothing_held_selects_the_next_merc_and_names_him_next_time(self):
+        probe = FakePanel([{"giving": False, "shown": [0, 1], "actor": [0, 1]},
+                           {"giving": False, "shown": [2, 1], "actor": [2, 1]},
+                           {"giving": False, "shown": [3, 4], "actor": [3, 4]}])
+        ui = transfer._space_until(probe, None, transfer.time.monotonic() + 5,
+                                   lambda ui: tuple(ui["actor"]) == (3, 4), 3, "the receiver's panel")
+        self.assertEqual(tuple(ui["actor"]), (3, 4))
+        self.assertEqual([arguments for verb, arguments in probe.sent if verb == "PANEL_NEXT_INPUT"],
+                         [(0, 1), (2, 1)])
+
+    def test_space_that_changes_nothing_or_never_reaches_the_receiver_fails(self):
+        with self.assertRaises(transfer.InventoryFailure):
+            transfer._space_until(FakePanel([{"giving": False, "shown": [0, 1], "actor": [0, 1]}]), None,
+                                  transfer.time.monotonic() + 0.3, lambda ui: ui["giving"], 2, "a teammate")
+        probe = FakePanel([{"giving": False, "shown": [0, 1], "actor": [0, 1]},
+                           {"giving": True, "shown": [2, 1], "actor": [0, 1]}])
+        with self.assertRaises(transfer.InventoryFailure):
+            transfer._space_until(probe, None, transfer.time.monotonic() + 0.3,
+                                  lambda ui: tuple(ui["shown"]) == (9, 9), 1, "a stranger")
+
+    def test_submitted_command_is_the_outstanding_or_newer_receipt_only(self):
+        sequences = (
+            ([{"outstanding": 0, "receipt": {"command": 4}}, {"outstanding": 5, "receipt": {"command": 4}}], 5),
+            ([{"outstanding": 0, "receipt": {"command": 5}}], 5),
+        )
+        for sequence, expected in sequences:
+            observed = iter(sequence)
+            last = [None]
+            def states(*_):
+                last[0] = next(observed, last[0])
+                return [copy.deepcopy(last[0])]
+            with patch.object(transfer, "_states", side_effect=states):
+                self.assertEqual(transfer._submitted([None], None, 0, 4, transfer.time.monotonic() + 2), expected)
+        with patch.object(transfer, "_states", return_value=[{"outstanding": 0, "receipt": {"command": 4}}]), \
+                self.assertRaises(transfer.InventoryFailure):
+            transfer._submitted([None], None, 0, 4, transfer.time.monotonic() + 0.2)
+
+
 class TransferCertificateTests(unittest.TestCase):
     def wait(self, after=None, before=None, sequence=None):
         observed = iter(sequence or [after or after_states()])
