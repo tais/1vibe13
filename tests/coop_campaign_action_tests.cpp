@@ -350,6 +350,47 @@ void TakeExitGridFromSecuredSector()
 	CHECK(allowed(exitRequest(5)) == CoopCampaignActionOutcome::Unavailable, "exit grids need a group observation");
 }
 
+// 1.3: stock's map-edge exit names the exact group, the exact secured sector
+// and the surface sector across one edge of the group's own.
+void ExitSectorFromSecuredSector()
+{
+	Fixture f;
+	const auto allowed = [&](const CoopCampaignActionRequest& r) {
+		return ValidateCoopCampaignActionRequest(r, f.status.value(), f.groups, f.identities[1], true, true, false);
+	};
+	const auto edgeRequest = [&](std::uint64_t decision, std::uint8_t x, std::uint8_t y) {
+		auto r = f.arrival(CoopCampaignAction::ExitSector); r.decision = decision; r.group = f.groups.groups[0].id;
+		r.destinationX = x; r.destinationY = y;
+		return r;
+	};
+	CoopCampaignActionRequestBytes bytes{}; CoopCampaignActionRequest decoded;
+	CHECK(EncodeCoopCampaignActionRequest(edgeRequest(5, 10, 1), bytes) && bytes[6] == 21 &&
+		DecodeCoopCampaignActionRequest(bytes.data(), bytes.size(), decoded) && SameCoopCampaignActionRequest(decoded, edgeRequest(5, 10, 1)),
+		"exit-sector is kind 21 and roundtrips the secured sector, the exact group and the sector across the edge");
+	auto noGroup = edgeRequest(5, 10, 1); noGroup.group = {};
+	CHECK(!ValidCoopCampaignActionRequest(noGroup) && !ValidCoopCampaignActionRequest(edgeRequest(0, 10, 1)) &&
+		!ValidCoopCampaignActionRequest(edgeRequest(5, 0, 1)) && !ValidCoopCampaignActionRequest(edgeRequest(5, 10, 17)),
+		"a map-edge exit needs a sector token, a group and a valid destination");
+	CHECK(allowed(edgeRequest(5, 10, 1)) == CoopCampaignActionOutcome::Unavailable, "strategic play has no map edge to cross");
+	auto clock = f.status.value(); clock.phase = CoopCampaignPhase::Tactical; clock.securedSector = 5;
+	CHECK(f.status.observe(clock, f.identities, 2), "observe secured sector");
+	CHECK(allowed(edgeRequest(5, 10, 1)) == CoopCampaignActionOutcome::Applied &&
+		allowed(edgeRequest(5, 8, 1)) == CoopCampaignActionOutcome::Applied &&
+		allowed(edgeRequest(5, 9, 2)) == CoopCampaignActionOutcome::Applied,
+		"any ready player may leave across the east, west or south edge of the group's sector");
+	CHECK(allowed(edgeRequest(5, 11, 1)) == CoopCampaignActionOutcome::Stale &&
+		allowed(edgeRequest(5, 10, 2)) == CoopCampaignActionOutcome::Stale &&
+		allowed(edgeRequest(5, 9, 1)) == CoopCampaignActionOutcome::Stale,
+		"a sector two edges away, a diagonal one or the group's own is not across one edge");
+	CHECK(allowed(edgeRequest(4, 10, 1)) == CoopCampaignActionOutcome::Stale, "older secured sector is stale");
+	f.groups.groups[0].z = 1;
+	CHECK(allowed(edgeRequest(5, 10, 1)) == CoopCampaignActionOutcome::Unsupported, "underground edges are not crossed yet");
+	f.groups.groups[0].z = 0; f.groups.groups[0].vehicle = true;
+	CHECK(allowed(edgeRequest(5, 10, 1)) == CoopCampaignActionOutcome::Unsupported, "vehicle groups cannot cross a map edge");
+	f.groups.groups[0].vehicle = false; f.groups.available = false; f.groups.groupCount = f.groups.memberCount = 0;
+	CHECK(allowed(edgeRequest(5, 10, 1)) == CoopCampaignActionOutcome::Unavailable, "map edges need a group observation");
+}
+
 void SetAssignmentOnTheMap()
 {
 	Fixture f;
@@ -653,4 +694,4 @@ void SurrenderSerialization()
 }
 
 }
-int main() { BattleNoticeSerialization(); MilitiaBattleNoticeOnTheMap();  Codec(); SurrenderSerialization(); PolicyAndState(); HandOverInALoadedSector(); ReturnToMapFromSecuredSector(); EnterSectorForPeacefulPlay(); TakeExitGridFromSecuredSector(); SetAssignmentOnTheMap(); ContractDecisions(); TimeLeadTransfer(); ReceiptsAndSerialization(); TransportAndFailure(); return failures ? 1 : 0; }
+int main() { BattleNoticeSerialization(); MilitiaBattleNoticeOnTheMap();  Codec(); SurrenderSerialization(); PolicyAndState(); HandOverInALoadedSector(); ReturnToMapFromSecuredSector(); EnterSectorForPeacefulPlay(); TakeExitGridFromSecuredSector(); ExitSectorFromSecuredSector(); SetAssignmentOnTheMap(); ContractDecisions(); TimeLeadTransfer(); ReceiptsAndSerialization(); TransportAndFailure(); return failures ? 1 : 0; }

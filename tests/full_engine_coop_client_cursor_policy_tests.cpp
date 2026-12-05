@@ -124,6 +124,50 @@ int main()
 	input = OverTheMap();
 	input.ready = false;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "without the tactical view it is the plain arrow");
+	// 1.3: stock's exit arrows on a screen edge the view cannot scroll past.
+	using Edge = FullEngineCoopClientEdge;
+	input = OverTheMap();
+	input.edge = Edge::East;
+	input.edgeAllowed = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::ExitEast, "the squad at the east edge shows stock's exit arrow");
+	input.edgeArmed = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::ConfirmExitEast, "an armed edge shows stock's confirm arrow");
+	input.edgeAllowed = false;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::NoExitEast, "a squad that cannot leave shows the no-exit arrow");
+	const Edge edges[] = {Edge::North, Edge::South, Edge::West};
+	const Cursor exits[] = {Cursor::ExitNorth, Cursor::ExitSouth, Cursor::ExitWest};
+	const Cursor blocked[] = {Cursor::NoExitNorth, Cursor::NoExitSouth, Cursor::NoExitWest};
+	for (int i = 0; i < 3; ++i)
+	{
+		input = OverTheMap();
+		input.edge = edges[i];
+		input.edgeAllowed = true;
+		Check(ChooseFullEngineCoopClientCursor(input) == exits[i], "each edge has its own exit arrow");
+		input.edgeAllowed = false;
+		Check(ChooseFullEngineCoopClientCursor(input) == blocked[i], "each edge has its own no-exit arrow");
+	}
+	input = OverTheMap();
+	input.edge = Edge::South;
+	input.edgeAllowed = true;
+	input.overViewport = false;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::ExitSouth,
+		"the south arrow shows over the panel at the screen's bottom edge, as stock's");
+	input = OverTheMap();
+	input.edge = Edge::West;
+	input.edgeAllowed = true;
+	input.targetingAttack = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Target, "the exit arrows belong to the move mode");
+	input.targetingAttack = false;
+	input.inventoryOpen = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "no exit arrows with the panel up");
+	input.inventoryOpen = false;
+	input.hasSelection = false;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "no merc, no exit arrow");
+	input = OverTheMap();
+	input.overItemsAtFeet = true;
+	input.edge = Edge::North;
+	input.edgeAllowed = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::ExitNorth, "an exit arrow wins over the map below it");
 	if (failures == 0) std::puts("co-op client cursor policy: all checks passed");
 	return failures == 0 ? 0 : 1;
 }

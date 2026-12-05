@@ -336,10 +336,12 @@ public:
 	// Stock arrow-key scrolling: the camera moves a few tiles in the screen
 	// direction of (deltaRow, deltaColumn) and stops following the selected
 	// merc (Home follows it again). Clamped to the map.
+	static constexpr int ScrollStepTiles = 3;
+
 	bool scrollCamera(std::uint64_t worldGeneration,
 		int deltaRow, int deltaColumn) noexcept
 	{
-		constexpr int StepTiles = 3;
+		constexpr int StepTiles = ScrollStepTiles;
 		FullEngineCoopClientPresentationView view;
 		if (!interfaceReady_ || !cameraInitialized_ || deltaRow < -1 || deltaRow > 1 ||
 			deltaColumn < -1 || deltaColumn > 1 ||
@@ -356,6 +358,31 @@ public:
 				deltaRow * StepTiles));
 		return centerCameraAtGrid(worldGeneration,
 			static_cast<std::int32_t>(row * dimensions.columns + column));
+	}
+
+	bool cameraAtEdge(std::uint64_t worldGeneration,
+		int deltaRow, int deltaColumn) const noexcept
+	{
+		FullEngineCoopClientPresentationView view;
+		if (!interfaceReady_ || !cameraInitialized_ || deltaRow < -1 || deltaRow > 1 ||
+			deltaColumn < -1 || deltaColumn > 1 || (deltaRow == 0 && deltaColumn == 0) ||
+			!GetFullEngineCoopClientRuntime().presentationView(view) ||
+			view.snapshot == nullptr || view.state.worldGeneration != worldGeneration ||
+			passiveWorldGeneration() != worldGeneration || gsRenderCenterX < 0 || gsRenderCenterY < 0)
+			return false;
+		// One scroll step, as stock raises its arrows when its own step fails:
+		// the limit's forced correction snaps to a cell and may stop short of
+		// the exact edge, so a single cell could still fit.
+		const std::int64_t worldX = static_cast<std::int64_t>(gsRenderCenterX) +
+			deltaColumn * ScrollStepTiles * TacticalWorldCellSize;
+		const std::int64_t worldY = static_cast<std::int64_t>(gsRenderCenterY) +
+			deltaRow * ScrollStepTiles * TacticalWorldCellSize;
+		if (worldX < 0 || worldY < 0 || worldX > (std::numeric_limits<INT16>::max)() ||
+			worldY > (std::numeric_limits<INT16>::max)())
+			return true;
+		// Check only, no adjustment: FALSE when the step leaves the limits.
+		return !ApplyScrollingForStaticPresentation(static_cast<INT16>(worldX), static_cast<INT16>(worldY),
+			FALSE, TRUE);
 	}
 
 	bool recenterCameraOnSelectedActor(
@@ -1026,6 +1053,12 @@ bool ScrollFullEngineCoopClientPresentationCamera(
 	std::uint64_t worldGeneration, int deltaRow, int deltaColumn) noexcept
 {
 	return Composition().adapter.scrollCamera(worldGeneration, deltaRow, deltaColumn);
+}
+
+bool FullEngineCoopClientPresentationCameraAtEdge(
+	std::uint64_t worldGeneration, int deltaRow, int deltaColumn) noexcept
+{
+	return Composition().adapter.cameraAtEdge(worldGeneration, deltaRow, deltaColumn);
 }
 
 bool CaptureFullEngineCoopClientPresentationTurnBanner(

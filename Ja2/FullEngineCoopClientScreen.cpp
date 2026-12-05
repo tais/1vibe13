@@ -34,10 +34,15 @@
 #include "input.h"
 #include "renderworld.h"
 #include "sgp.h"
+#include "strategicmap.h"
+#include "Strategic Movement.h"
+#include "Campaign Types.h"
+#include "Overhead Types.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -383,10 +388,26 @@ bool RequestSelfRetirement() noexcept
 	return LastSendResult == CoopSession::FullEngineCoopClientResult::Success;
 }
 
+// The replicated strategic group of the selected merc, or nullptr.
+const CoopSession::CoopCampaignGroup* SelectedMercGroup(const CoopSession::CoopCampaignGroups& groups) noexcept
+{
+	const TacticalEntityId selected = Controller.selectedActor();
+	if (!selected.valid() || groups.groupCount > groups.groups.size()) return nullptr;
+	for (std::size_t g = 0; g < groups.groupCount; ++g)
+		for (std::size_t m = 0; m < groups.groups[g].memberCount; ++m)
+		{
+			const std::size_t index = groups.groups[g].firstMember + m;
+			if (index < groups.memberCount && groups.members[index].actor == selected) return &groups.groups[g];
+		}
+	return nullptr;
+}
+
 // M (stock's map key) arms and a separate Enter confirms the shared return
 // from a secured sector; a click on an exit grid arms that exit and a second
-// click takes it (stock's exit arrows, 11.5).
-void HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UINT32 eventKind) noexcept
+// click takes it (stock's exit arrows, 11.5), as does a click on stock's exit
+// arrow at a map edge (1.3: ArmEdge names the sector across that edge).
+void HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UINT32 eventKind,
+	std::uint8_t edgeX = 0, std::uint8_t edgeY = 0, std::uint8_t edge = 0) noexcept
 {
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups;
@@ -396,19 +417,12 @@ void HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UI
 	(void)runtime.campaignActionFeedback(action, actionPending); (void)runtime.campaignTimeFeedback(time, timePending);
 	(void)runtime.campaignHireFeedback(hire, hirePending);
 	// The exit takes the replicated strategic group of the selected merc.
-	StrategicGroupId selectedGroup{};
-	const TacticalEntityId selected = Controller.selectedActor();
-	if (observed && groups.groupCount <= groups.groups.size())
-		for (std::size_t g = 0; g < groups.groupCount && !selectedGroup.valid(); ++g)
-			for (std::size_t m = 0; m < groups.groups[g].memberCount; ++m)
-			{
-				const std::size_t index = groups.groups[g].firstMember + m;
-				if (index < groups.memberCount && groups.members[index].actor == selected)
-				{ selectedGroup = groups.groups[g].id; break; }
-			}
+	const CoopSession::CoopCampaignGroup* const group = observed ? SelectedMercGroup(groups) : nullptr;
+	const StrategicGroupId selectedGroup = group != nullptr ? group->id : StrategicGroupId{};
 	const auto request = ReturnToMapInput.handle(mapped, eventKind == KEY_DOWN, eventKind == KEY_UP,
 		observed ? &status : nullptr, observed ? &groups : nullptr,
-		!runtime.selfRetirementPending() && !runtime.retired(), actionPending || timePending || hirePending, selectedGroup);
+		!runtime.selfRetirementPending() && !runtime.retired(), actionPending || timePending || hirePending, selectedGroup,
+		edgeX, edgeY, edge);
 	if (!request) return;
 	LastSendResult = runtime.requestCampaignAction(*request);
 	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
@@ -762,6 +776,149 @@ bool ExitGridAt(const FullEngineCoopClientPresentationView& presentation, std::i
 	if (presentation.mapPlan == nullptr || presentation.snapshot == nullptr || grid < 0) return false;
 	const TacticalActorSnapshot* const merc = presentation.snapshot->find(Controller.selectedActor());
 	return merc != nullptr && merc->level == 0 && presentation.mapPlan->exitGridAt(grid);
+}
+
+// Stock's exit arrows at a map edge (1.3). renderworld's ApplyScrolling raises
+// gfUIShowExit* when the mouse sits on a screen edge the view cannot scroll
+// past, and Handle UI.cpp shows OKForSectorExit's verdict there in the move
+// mode. The co-op squad leaves whole (stock's all-squad move), so every member
+// of the selected merc's group must stand in stock's band near that edge
+// (GridNoNearSectorExitEdge, which SoldierOKForSectorExit uses); the edge of
+// the world and a barrier cannot be crossed on foot (the static SectorInfo
+// every process loads at start, read as stock's GetSectorMvtTimeForGroup
+// does). Only in a secured sector; the server decides.
+struct EdgeExit
+{
+	FullEngineCoopClientEdge edge = FullEngineCoopClientEdge::None;
+	std::uint8_t direction = 0;    // stock's NORTH, EAST, SOUTH or WEST
+	bool allowed = false, impassable = false, selectedNear = false;
+	StrategicGroupId group{};
+	std::uint8_t x = 0, y = 0;     // the sector across that edge
+};
+
+EdgeExit EdgeExitAt(std::int32_t mouseX, std::int32_t mouseY) noexcept
+{
+	EdgeExit result;
+	FullEngineCoopClientPresentationView presentation;
+	if (!GetFullEngineCoopClientPresentationReadiness().ready() ||
+		!GetFullEngineCoopClientRuntime().presentationView(presentation) || presentation.snapshot == nullptr)
+		return result;
+	// Stock tests east, west, north, then south; the last one wins at a corner.
+	struct Side { FullEngineCoopClientEdge edge; std::uint8_t direction; bool onScreenEdge; int deltaRow, deltaColumn; };
+	const Side sides[] = {
+		{FullEngineCoopClientEdge::East, EAST, mouseX >= static_cast<std::int32_t>(SCREEN_WIDTH) - 1, -1, 1},
+		{FullEngineCoopClientEdge::West, WEST, mouseX <= 0, 1, -1},
+		{FullEngineCoopClientEdge::North, NORTH, mouseY <= 0, -1, -1},
+		{FullEngineCoopClientEdge::South, SOUTH, mouseY >= static_cast<std::int32_t>(SCREEN_HEIGHT) - 1, 1, 1}};
+	for (const Side& side : sides)
+		if (side.onScreenEdge && FullEngineCoopClientPresentationCameraAtEdge(
+				presentation.state.worldGeneration, side.deltaRow, side.deltaColumn))
+		{
+			result.edge = side.edge;
+			result.direction = side.direction;
+		}
+	if (result.edge == FullEngineCoopClientEdge::None) return result;
+	auto& runtime = GetFullEngineCoopClientRuntime();
+	CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups;
+	bool leader = false;
+	if (!runtime.campaignStatus(status, leader) || !runtime.campaignGroups(groups) ||
+		!FullEngineCoopClientReturnToMapInput::available(&status, &groups))
+		return {};
+	const CoopSession::CoopCampaignGroup* const group = SelectedMercGroup(groups);
+	if (group == nullptr || group->betweenSectors || group->vehicle) return result;
+	result.group = group->id;
+	const std::uint8_t move = result.direction == NORTH ? NORTH_STRATEGIC_MOVE : result.direction == EAST ?
+		EAST_STRATEGIC_MOVE : result.direction == SOUTH ? SOUTH_STRATEGIC_MOVE : WEST_STRATEGIC_MOVE;
+	const int x = group->x + (move == EAST_STRATEGIC_MOVE ? 1 : move == WEST_STRATEGIC_MOVE ? -1 : 0);
+	const int y = group->y + (move == SOUTH_STRATEGIC_MOVE ? 1 : move == NORTH_STRATEGIC_MOVE ? -1 : 0);
+	// Underground edges are not crossed in co-op yet.
+	const bool onMap = group->z == 0 && group->x >= 1 && group->x <= 16 && group->y >= 1 && group->y <= 16 &&
+		x >= 1 && x <= 16 && y >= 1 && y <= 16;
+	const UINT8 terrain = onMap ? SectorInfo[SECTOR(group->x, group->y)].ubTraversability[move] : EDGEOFWORLD;
+	result.impassable = !onMap || terrain == EDGEOFWORLD || terrain == GROUNDBARRIER;
+	result.x = onMap ? static_cast<std::uint8_t>(x) : 0;
+	result.y = onMap ? static_cast<std::uint8_t>(y) : 0;
+	bool everyone = group->memberCount != 0;
+	for (std::size_t m = 0; m < group->memberCount; ++m)
+	{
+		const std::size_t index = group->firstMember + m;
+		const TacticalActorSnapshot* const member = index < groups.memberCount
+			? presentation.snapshot->find(groups.members[index].actor) : nullptr;
+		const bool near = member != nullptr && member->level == 0 &&
+			GridNoNearSectorExitEdge(member->grid, static_cast<INT8>(move));
+		everyone = everyone && near;
+		if (member != nullptr && member->id == Controller.selectedActor()) result.selectedNear = near;
+	}
+	result.allowed = !result.impassable && everyone;
+	return result;
+}
+
+// Stock's ScreenMsg for a click on a no-exit arrow (HandleCheckForExitArrowsInput),
+// shown in the secured-sector hint for a few seconds: the client draws no
+// message log of its own.
+std::array<wchar_t, 192> EdgeNotice{};
+std::chrono::steady_clock::time_point EdgeNoticeUntil{};
+
+void SetEdgeNotice(const wchar_t* format, const wchar_t* name) noexcept
+{
+	// Stock's own text; its %s (and line breaks) become the merc's name (and spaces).
+	std::size_t out = 0;
+	for (const wchar_t* at = format; at != nullptr && *at != L'\0' && out + 1 < EdgeNotice.size(); ++at)
+	{
+		if (at[0] == L'%' && at[1] == L's' && name != nullptr)
+		{
+			for (const wchar_t* n = name; *n != L'\0' && out + 1 < EdgeNotice.size(); ++n) EdgeNotice[out++] = *n;
+			++at;
+			continue;
+		}
+		EdgeNotice[out++] = *at == L'\n' ? L' ' : *at;
+	}
+	EdgeNotice[out] = L'\0';
+	EdgeNoticeUntil = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+}
+
+bool EdgeNoticeShown() noexcept
+{
+	return EdgeNotice[0] != L'\0' && std::chrono::steady_clock::now() < EdgeNoticeUntil;
+}
+
+// A click on stock's exit arrow arms leaving across that edge with the squad
+// and a second click there confirms; a click on the no-exit arrow sends
+// nothing and says why, as stock's HandleCheckForExitArrowsInput does.
+void HandleEdgeExitClick(const EdgeExit& edge) noexcept
+{
+	using ExitKey = FullEngineCoopClientReturnToMapInput::Key;
+	if (!edge.allowed)
+	{
+		if (edge.impassable)
+		{
+			SetEdgeNotice(TacticalStr[CANNOT_LEAVE_SECTOR_FROM_SIDE_STR], nullptr);
+			return;
+		}
+		if (!edge.selectedNear)
+		{
+			std::array<wchar_t, TacticalActorDisplayNameCodeUnits + 1> name{};
+			FullEngineCoopClientPresentationView presentation;
+			const TacticalActorSnapshot* const merc = GetFullEngineCoopClientRuntime().presentationView(presentation) &&
+				presentation.snapshot != nullptr ? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
+			if (merc != nullptr)
+				for (std::size_t index = 0; index < TacticalActorDisplayNameCodeUnits; ++index)
+					name[index] = static_cast<wchar_t>(merc->presentation.displayNameUtf16[index]);
+			SetEdgeNotice(TacticalStr[MERC_IS_TOO_FAR_AWAY_STR], name.data());
+			return;
+		}
+		SetEdgeNotice(pExitingSectorHelpText[EXIT_GUI_ALL_MERCS_MUST_BE_TOGETHER_TO_ALLOW_HELPTEXT], nullptr);
+		return;
+	}
+	EdgeNotice[0] = L'\0';
+	if (ReturnToMapInput.edgeArmed() && ReturnToMapInput.edgeX() == edge.x && ReturnToMapInput.edgeY() == edge.y)
+	{
+		HandleReturnToMapInput(ExitKey::Confirm, KEY_DOWN);
+		HandleReturnToMapInput(ExitKey::Confirm, KEY_UP);
+		return;
+	}
+	HandleReturnToMapInput(ExitKey::ArmEdge, KEY_DOWN, edge.x, edge.y, edge.direction);
+	HandleReturnToMapInput(ExitKey::ArmEdge, KEY_UP, edge.x, edge.y, edge.direction);
 }
 
 // The world tile under the mouse, or -1 off the map view.
@@ -1252,10 +1409,11 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		// it; otherwise a later Enter would look like a held-key repeat. A
 		// release never submits, so it is not consumed here.
 		if (event.usEvent == KEY_UP && (key == ENTER || key == ESC) &&
-			!ReturnToMapInput.armed() && !ReturnToMapInput.exitArmed())
+			!ReturnToMapInput.armed() && !ReturnToMapInput.exitArmed() && !ReturnToMapInput.edgeArmed())
 			HandleReturnToMapKey(key, event.usEvent);
 		if (!modal && (event.usEvent == KEY_DOWN || event.usEvent == KEY_UP) &&
-			(returnKey || ((ReturnToMapInput.armed() || ReturnToMapInput.exitArmed()) && (key == ENTER || key == ESC))))
+			(returnKey || ((ReturnToMapInput.armed() || ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) &&
+				(key == ENTER || key == ESC))))
 		{
 			RetirementConfirmation.cancel();
 			HandleReturnToMapKey(key, event.usEvent);
@@ -1387,6 +1545,19 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				HandleDoorMenuClick(view, static_cast<std::int32_t>(_EvMouseX(&event)),
 					static_cast<std::int32_t>(_EvMouseY(&event)));
 				continue;
+			}
+			// Stock's exit arrows at a map edge (HandleCheckForExitArrowsInput,
+			// first in the move mode; 1.3).
+			if (Controller.actionCursor() == ActionCursor::None && !LookCursorUp() &&
+				!Controller.enteringDestination() && !Controller.selectingFirstAid())
+			{
+				const EdgeExit edge = EdgeExitAt(static_cast<std::int32_t>(_EvMouseX(&event)),
+					static_cast<std::int32_t>(_EvMouseY(&event)));
+				if (edge.edge != FullEngineCoopClientEdge::None)
+				{
+					HandleEdgeExitClick(edge);
+					continue;
+				}
 			}
 			FullEngineCoopClientPresentationClick click;
 			if (!ResolveFullEngineCoopClientPresentationClick(
@@ -2404,6 +2575,18 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 		case Cursor::Look: return CURSOR_LOOK;
 		case Cursor::Pickup: return CURSOR_NORMGRAB;
 		case Cursor::PickupCombat: return CURSOR_HANDGRAB;
+		case Cursor::ExitNorth: return CURSOR_EXIT_NORTH;
+		case Cursor::ExitEast: return CURSOR_EXIT_EAST;
+		case Cursor::ExitSouth: return CURSOR_EXIT_SOUTH;
+		case Cursor::ExitWest: return CURSOR_EXIT_WEST;
+		case Cursor::NoExitNorth: return CURSOR_NOEXIT_NORTH;
+		case Cursor::NoExitEast: return CURSOR_NOEXIT_EAST;
+		case Cursor::NoExitSouth: return CURSOR_NOEXIT_SOUTH;
+		case Cursor::NoExitWest: return CURSOR_NOEXIT_WEST;
+		case Cursor::ConfirmExitNorth: return CURSOR_CONEXIT_NORTH;
+		case Cursor::ConfirmExitEast: return CURSOR_CONEXIT_EAST;
+		case Cursor::ConfirmExitSouth: return CURSOR_CONEXIT_SOUTH;
+		case Cursor::ConfirmExitWest: return CURSOR_CONEXIT_WEST;
 		case Cursor::HeldItem: // drawn from the item's picture, not the database
 		case Cursor::Normal: break;
 	}
@@ -2454,6 +2637,14 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	input.selectingFirstAid = Controller.selectingFirstAid() || Controller.aidTargeting();
 	input.enteringDestination = Controller.enteringDestination();
 	input.hasSelection = Controller.selectedActor().valid();
+	if (input.ready && !input.inventoryOpen && Controller.actionCursor() == ActionCursor::None)
+	{
+		const EdgeExit edge = EdgeExitAt(static_cast<std::int32_t>(gusMouseXPos), static_cast<std::int32_t>(gusMouseYPos));
+		input.edge = edge.edge;
+		input.edgeAllowed = edge.allowed;
+		input.edgeArmed = edge.allowed && ReturnToMapInput.edgeArmed() && ReturnToMapInput.edgeX() == edge.x &&
+			ReturnToMapInput.edgeY() == edge.y;
+	}
 	input.running = Controller.running();
 	FullEngineCoopClientPresentationView presentation;
 	if (input.meleeTargeting && GetFullEngineCoopClientRuntime().presentationView(presentation) &&
@@ -2595,9 +2786,19 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 		!status.surrenderOffer && !status.battleNotice.id && !status.meanwhile.id)
 	{
 		SetFontForeground(FONT_MCOLOR_LTYELLOW);
-		mprintf(300, 26, ReturnToMapInput.armed() ? L"Return to map? Enter: confirm  Esc: cancel" :
-			ReturnToMapInput.exitArmed() ? L"Take the exit with this squad? Enter: confirm  Esc: cancel" :
-			L"Sector secured. W: map  U: take exit (stand on it)");
+		const std::uint8_t side = ReturnToMapInput.edge();
+		const wchar_t* const across = side == NORTH ? L"north" : side == EAST ? L"east" : side == SOUTH ? L"south" : L"west";
+		if (EdgeNoticeShown()) mprintf(300, 26, L"%ls", EdgeNotice.data());
+		else if (ReturnToMapInput.edgeArmed())
+		{
+			const wchar_t row[] = {static_cast<wchar_t>(L'A' + ReturnToMapInput.edgeY() - 1), L'\0'};
+			mprintf(300, 26, L"Leave %ls to %ls%u with this squad? Click again or Enter: confirm  Esc: cancel", across,
+				row, unsigned(ReturnToMapInput.edgeX()));
+		}
+		else
+			mprintf(300, 26, L"%ls", ReturnToMapInput.armed() ? L"Return to map? Enter: confirm  Esc: cancel" :
+				ReturnToMapInput.exitArmed() ? L"Take the exit with this squad? Click again or Enter: confirm  Esc: cancel" :
+				L"Sector secured. M: map   Leave: an exit, or the map's edge");
 		SetFontForeground(FONT_MCOLOR_LTGRAY);
 	}
 	if (HandOverInput.armed())
@@ -2940,6 +3141,8 @@ bool CaptureFullEngineCoopClientReturnToMapControls(FullEngineCoopClientReturnTo
 	output.groupsRevision = groups.revision; output.securedSector = status.securedSector;
 	output.armed = ReturnToMapInput.armed(); output.enabled = ReturnToMapInput.enabled();
 	output.exitArmed = ReturnToMapInput.exitArmed(); output.exitGroup = ReturnToMapInput.exitGroup();
+	output.edgeArmed = ReturnToMapInput.edgeArmed();
+	output.edgeX = ReturnToMapInput.edgeX(); output.edgeY = ReturnToMapInput.edgeY();
 	return true;
 }
 

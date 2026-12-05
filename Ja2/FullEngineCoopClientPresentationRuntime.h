@@ -153,6 +153,12 @@ bool RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(
 // selected merc until Home recentres it.
 bool ScrollFullEngineCoopClientPresentationCamera(
 	std::uint64_t worldGeneration, int deltaRow, int deltaColumn) noexcept;
+// Whether the view stands at the map's scroll limit in that screen direction
+// (stock's ApplyScrolling fOut* test, which raises the exit arrows when the
+// mouse sits on that screen edge and its scroll step fails): one scroll step
+// there (the arrow keys' tiles) would leave it. Read-only.
+bool FullEngineCoopClientPresentationCameraAtEdge(
+	std::uint64_t worldGeneration, int deltaRow, int deltaColumn) noexcept;
 
 // Resolves one physical left-button release against the adapter-owned TEAM
 // roster first, then the passive radar and renderer-owned tactical viewport.

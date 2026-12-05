@@ -10,7 +10,11 @@
 // A whole on-foot player group leaving a secured, loaded sector through a
 // native exit grid (stairs, trapdoor, tunnel): the stock exit-grid insertion and
 // strategic group relocation without the walk-off animation or exit dialog.
+// Also across a map edge (stock's exit arrows): a crossing of at most five
+// minutes into a hostile-free sector enters it as stock's tactical traversal
+// does, any other one travels on the map.
 inline constexpr std::size_t MaximumDedicatedCoopExitGridMembers = 32;
+inline constexpr std::uint8_t NoDedicatedCoopEdge = 0xff;
 
 enum class DedicatedCoopExitGridCode : std::uint8_t
 {
@@ -23,7 +27,11 @@ enum class DedicatedCoopExitGridCode : std::uint8_t
 	AmbiguousExitGrid,
 	InvalidDestination,
 	HostileDestination,
-	Changed
+	Changed,
+	// A map edge: a member does not stand near it (stock's band), or the edge
+	// cannot be crossed on foot (the edge of the world, a barrier).
+	NotAtEdge,
+	ImpassableEdge
 };
 
 struct DedicatedCoopExitGridPlan
@@ -39,6 +47,12 @@ struct DedicatedCoopExitGridPlan
 	// exit-grid tile: each member gets its own native insertion grid instead.
 	bool scripted = false;
 	std::array<std::int32_t, MaximumDedicatedCoopExitGridMembers> insertionGrids{};
+	// A map-edge exit: stock's tactical direction (NORTH, EAST, SOUTH, WEST;
+	// NoDedicatedCoopEdge otherwise), the native crossing minutes, and whether
+	// the squad travels there on the map instead of entering it at once.
+	std::uint8_t edge = NoDedicatedCoopEdge;
+	std::uint32_t edgeMinutes = 0;
+	bool edgeTravel = false;
 };
 
 bool SameDedicatedCoopExitGridPlan(const DedicatedCoopExitGridPlan& a, const DedicatedCoopExitGridPlan& b) noexcept;
@@ -56,7 +70,15 @@ DedicatedCoopExitGridCode PlanDedicatedCoopScriptedTraversal(StrategicGroupId gr
 	std::uint8_t x, std::uint8_t y, std::uint8_t z, const std::int32_t* grids, std::size_t gridCount,
 	DedicatedCoopExitGridPlan& output) noexcept;
 
-// Re-plans an accepted traversal of either kind against the current world.
+// Read-only, for stock's map-edge exit to the surface sector (x,y) across one
+// edge of the loaded one: the same whole-group readiness, every member near
+// that edge (stock's SoldierOKForSectorExit for an all-squad move) and a native
+// crossing (GetSectorMvtTimeForGroup). Five minutes or less into a hostile-free
+// sector enters it at once; otherwise `edgeTravel` sends the squad on the map.
+DedicatedCoopExitGridCode PlanDedicatedCoopEdgeTraversal(StrategicGroupId group,
+	std::uint8_t x, std::uint8_t y, DedicatedCoopExitGridPlan& output) noexcept;
+
+// Re-plans an accepted traversal of any kind against the current world.
 DedicatedCoopExitGridCode ReplanDedicatedCoopTraversal(const DedicatedCoopExitGridPlan& accepted,
 	DedicatedCoopExitGridPlan& fresh) noexcept;
 
@@ -69,7 +91,9 @@ StrategicGroupId DedicatedCoopGroupNearestToProfile(std::uint8_t profile) noexce
 StrategicGroupId DedicatedCoopLargestInSectorGroup() noexcept;
 
 // Applies the stock exit-grid insertion values (INSERTION_CODE_GRIDNO at the
-// destination grid, exit-grid re-entry direction) and relocates the group. Runs
+// destination grid, exit-grid re-entry direction), or for a map edge the
+// opposite edge's insertion code (SetInsertionDataFromAdjacentMoveDirection),
+// and relocates the group. Runs
 // only after the origin world was unloaded through the co-op return path, so
 // SetGroupSectorValue's native unload check cannot tear down a live world.
 // Returns Changed (no mutation) when the group no longer matches the plan.

@@ -1313,6 +1313,26 @@ struct DedicatedCoopRuntime::Impl
 			std::fflush(stdout);
 			return {Outcome::Applied, static_cast<std::uint16_t>(code)};
 		}
+		// Stock's map-edge exit (exit arrows): the whole squad at one edge of the
+		// secured sector leaves through the same shared return as an exit grid.
+		if (request.action == Action::ExitSector)
+		{
+			if (selfRetirementActive || starterMission != StarterMissionState::PeacefulTactical ||
+				!securedSector || request.decision != securedSector || returnToMapRequested)
+				return {Outcome::NativeRejected, 0};
+			DedicatedCoopExitGridPlan plan;
+			const auto code = PlanDedicatedCoopEdgeTraversal(request.group, request.destinationX, request.destinationY, plan);
+			using Code = DedicatedCoopExitGridCode;
+			if (code != Code::Planned)
+				return {code == Code::UnsupportedGroup ? Outcome::Unsupported : Outcome::NativeRejected,
+					static_cast<std::uint16_t>(code)};
+			exitGrid = plan; exitGridPending = true; returnToMapRequested = true; returnWaitLogged = false;
+			std::printf("[dedicated] map-edge exit accepted to (%u,%u) across edge %u, %u minute(s), %zu mercs, %s\n",
+				unsigned(plan.x), unsigned(plan.y), unsigned(plan.edge), unsigned(plan.edgeMinutes), plan.memberCount,
+				plan.edgeTravel ? "travel" : "enter");
+			std::fflush(stdout);
+			return {Outcome::Applied, static_cast<std::uint16_t>(code)};
+		}
 		if (request.action == Action::AcknowledgeBattleNotice)
 		{
 			if (selfRetirementActive) return {Outcome::NativeRejected, 0};
@@ -3980,6 +4000,24 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			impl_->exitGridPending = false;
 			const bool hideout = impl_->hideoutTraversal;
 			impl_->hideoutTraversal = false;
+			const DedicatedCoopExitGridPlan& plan = impl_->exitGrid;
+			const bool edge = plan.edge != NoDedicatedCoopEdge;
+			if (edge && plan.edgeTravel)
+			{
+				// A long or hostile crossing: the squad travels there on the map,
+				// as stock's AllMercsHaveWalkedOffSector sends it to the map
+				// screen; the time leader runs the time and a hostile arrival
+				// asks the usual battle decision.
+				const auto travel = StartDedicatedCoopTravel(plan.group, plan.x, plan.y);
+				if (travel.code != DedicatedCoopTravelStartCode::Started)
+					std::printf("[dedicated] map-edge travel refused (%u); the group waits on the map\n",
+						static_cast<unsigned>(travel.code));
+				else
+					std::printf("[dedicated] map-edge travel to (%u,%u) started, arriving in %u minute(s)\n",
+						unsigned(plan.x), unsigned(plan.y), unsigned(travel.arrivalMinutes));
+				std::fflush(stdout);
+				return;
+			}
 			StrategicGroupId moved{};
 			const auto relocated = ApplyDedicatedCoopExitGridRelocation(impl_->exitGrid, moved);
 			if (relocated == DedicatedCoopExitGridCode::Planned && hideout)
@@ -3995,9 +4033,14 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 				std::fflush(stdout);
 				return;
 			}
-			std::printf("[dedicated] exit-grid group relocated to (%u,%u,%u)\n", unsigned(impl_->exitGrid.x),
+			std::printf(edge ? "[dedicated] map-edge group relocated to (%u,%u,%u)\n"
+				: "[dedicated] exit-grid group relocated to (%u,%u,%u)\n", unsigned(impl_->exitGrid.x),
 				unsigned(impl_->exitGrid.y), unsigned(impl_->exitGrid.z));
 			std::fflush(stdout);
+			// Stock's tactical traversal takes five minutes before the adjacent
+			// sector loads (AllMercsHaveWalkedOffSector, surface).
+			if (edge)
+				WarpGameTime((GetWorldTotalMin() + 5) * 60 - GetWorldTotalSeconds(), WARPTIME_PROCESS_TARGET_TIME_FIRST);
 			const auto entered = enterPeacefulSector(moved);
 			if (entered != DedicatedCoopPeacefulEntryCode::Entered && !impl_->fatal)
 			{

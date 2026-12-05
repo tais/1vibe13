@@ -509,13 +509,23 @@ int main(int argc, char** argv)
 			actor.pathing().finalDestinationGrid() = actor.position().gridNo()+1; }, "incomplete stopped route is preserved") ||
 		!rejectsBusyState([&] { actor.movement().waitForGrid(actor.position().gridNo()+1, 1); }, "delayed tile wait is preserved") ||
 		!rejectsBusyState([&] { actor.movement().setContinuedPath(actor.position().gridNo()+1); }, "continued route is preserved") ||
-		!rejectsBusyState([&] { actor.movement().paused() = TRUE; }, "paused movement is preserved") ||
+		!rejectsBusyState([&] { actor.movement().paused() = TRUE; actor.pathing().pathSize() = 1; actor.pathing().pathIndex() = 0; },
+			"paused movement with route left is preserved") ||
 		!rejectsBusyState([&] { actor.pendingAction().begin(1); }, "pending native action is preserved") ||
 		!rejectsBusyState([&] { actor.status().flags() |= SOLDIER_LOCKPENDINGACTIONCOUNTER; }, "pending-action lock is preserved") ||
 		!rejectsBusyState([&] { actor.fireControl().bulletsLeft() = 1; }, "pending bullets are preserved") ||
 		!rejectsBusyState([&] { actor.runtime().pendingAction.delayedDamage = [] {}; }, "delayed native damage is preserved"))
 	{
 		cleanup(); return 1;
+	}
+	// A pause left from a finished route is stale (stock's next walk lifts it
+	// before its first step): the swap still prepares.
+	{
+		actor.movement().paused() = TRUE;
+		SwapInventorySlotsCommand stale;
+		CHECK(PrepareSwapInventorySlotsCommand(id, BIGPOCK1POS, HANDPOS, stale),
+			"a stale movement pause from a finished route does not hold the swap");
+		actor.movement() = idleMovement;
 	}
 
 	const auto original = CaptureInventorySwapObjectState(id, BIGPOCK1POS);

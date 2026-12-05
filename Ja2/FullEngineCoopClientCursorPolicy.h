@@ -12,7 +12,9 @@
 // UIHandleInteractiveTilesAndItemsOnTerrain; 11.16), and the plain arrow over
 // the panels or when nothing is selected. While the panel is up with an item
 // held, the cursor is that item's picture everywhere, as stock's item cursor
-// (11.19).
+// (11.19). On a screen edge the view cannot scroll past, in the move mode,
+// stock's exit arrow for that map edge: the exit arrow when the squad can leave
+// that way, the no-exit arrow when not, the confirm arrow once armed (1.3).
 // Pure, so it is unit-tested without the renderer.
 enum class FullEngineCoopClientCursor : std::uint8_t
 {
@@ -30,8 +32,23 @@ enum class FullEngineCoopClientCursor : std::uint8_t
 	Look,
 	Pickup,
 	PickupCombat,
-	HeldItem
+	HeldItem,
+	ExitNorth,
+	ExitEast,
+	ExitSouth,
+	ExitWest,
+	NoExitNorth,
+	NoExitEast,
+	NoExitSouth,
+	NoExitWest,
+	ConfirmExitNorth,
+	ConfirmExitEast,
+	ConfirmExitSouth,
+	ConfirmExitWest
 };
+
+// A map edge under the mouse, in screen terms (stock's gfUIShowExit*).
+enum class FullEngineCoopClientEdge : std::uint8_t { None, North, East, South, West };
 
 struct FullEngineCoopClientCursorInput
 {
@@ -49,6 +66,12 @@ struct FullEngineCoopClientCursorInput
 	bool lookCursor = false;       // stock's look cursor (L) is up (11.7)
 	bool overItemsAtFeet = false;  // items at the selected merc's own tile (11.16)
 	std::uint16_t heldItem = 0;    // the item on stock's item cursor (11.19)
+	// The mouse on a screen edge the view cannot scroll past (1.3), whether the
+	// squad may leave across it (stock's OKForSectorExit), and whether that
+	// exit is armed for the confirming click.
+	FullEngineCoopClientEdge edge = FullEngineCoopClientEdge::None;
+	bool edgeAllowed = false;
+	bool edgeArmed = false;
 	bool turnBasedCombat = false;
 	bool selectingFirstAid = false;
 	bool enteringDestination = false;
@@ -62,6 +85,17 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	using Cursor = FullEngineCoopClientCursor;
 	if (!input.ready) return Cursor::Normal;
 	if (input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;
+	// Stock's exit arrows belong to the move mode and win there, also over the
+	// panel at the bottom edge (Handle UI.cpp, MOVE_MODE).
+	if (input.edge != FullEngineCoopClientEdge::None && !input.inventoryOpen && !input.targetingAttack &&
+		!input.throwEntry && !input.lookCursor && !input.selectingDoor && !input.selectingFirstAid &&
+		!input.enteringDestination && input.hasSelection)
+	{
+		const int side = static_cast<int>(input.edge) - static_cast<int>(FullEngineCoopClientEdge::North);
+		const Cursor first = !input.edgeAllowed ? Cursor::NoExitNorth
+			: input.edgeArmed ? Cursor::ConfirmExitNorth : Cursor::ExitNorth;
+		return static_cast<Cursor>(static_cast<int>(first) + side);
+	}
 	if (input.inventoryOpen || !input.overViewport) return Cursor::Normal;
 	if (input.targetingAttack)
 		return input.meleeTargeting ? (input.emptyHand ? Cursor::Punch : Cursor::Knife) : Cursor::Target;

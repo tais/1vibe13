@@ -921,8 +921,9 @@ namespace
 			!actor.schedule().assigned() && !actor.schedule().doorContinuationPending() &&
 			// A settled merc may still carry the stock halted flag (out of AP
 			// to finish a move after a sighting or interrupt); stock treats it
-			// as idle and clears the flag when the next animation starts.
-			!movement.delayed() && !movement.movementPaused() &&
+			// as idle and clears the flag when the next animation starts. A
+			// pause left from a finished route is stale the same way.
+			!movement.delayed() && !TacticalActorRouteExecution::movementPausedEnRoute(actor) &&
 			!movement.waitingForAction() && !movement.turnActive() &&
 			!movement.continuedPathValid() && !movement.delayedByNetwork() &&
 			path.pathSize() <= MAX_PATH_LIST_SIZE && path.pathIndex() == path.pathSize() &&
@@ -1763,8 +1764,9 @@ namespace
 			!actor.schedule().assigned() && !actor.schedule().doorContinuationPending() &&
 			// A settled merc may still carry the stock halted flag (out of AP
 			// to finish a move after a sighting or interrupt); stock treats it
-			// as idle and clears the flag when the next animation starts.
-			!movement.delayed() && !movement.movementPaused() &&
+			// as idle and clears the flag when the next animation starts. A
+			// pause left from a finished route is stale the same way.
+			!movement.delayed() && !TacticalActorRouteExecution::movementPausedEnRoute(actor) &&
 			!movement.waitingForAction() && !movement.turnActive() &&
 			!movement.continuedPathValid() && !movement.delayedByNetwork() &&
 			path.desiredDirection() == actor.position().direction() &&

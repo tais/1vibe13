@@ -32,7 +32,11 @@ enum class CoopCampaignAction : std::uint8_t
 	// In a loaded sector the player controlling a merc gives it to the next
 	// player there (the teammate, with two players). Decision packs the merc as
 	// for SetAssignment; only the server knows who controls it.
-	HandOverMerc = 20
+	HandOverMerc = 20,
+	// Stock's map-edge exit (exit arrows, JumpIntoAdjacentSector): one exact
+	// group leaves the exact secured sector (decision) across one map edge into
+	// the adjacent surface sector destinationX/Y the client displayed.
+	ExitSector = 21
 };
 enum class CoopCampaignActionOutcome : std::uint8_t
 {
@@ -65,7 +69,7 @@ using CoopCampaignActionResultBytes = std::array<std::uint8_t, CoopCampaignActio
 
 inline bool ValidCoopCampaignAction(CoopCampaignAction action) noexcept
 {
-	return action >= CoopCampaignAction::Travel && action <= CoopCampaignAction::HandOverMerc;
+	return action >= CoopCampaignAction::Travel && action <= CoopCampaignAction::ExitSector;
 }
 inline bool ValidCoopCampaignActionRequest(const CoopCampaignActionRequest& request) noexcept
 {
@@ -78,6 +82,9 @@ inline bool ValidCoopCampaignActionRequest(const CoopCampaignActionRequest& requ
 	// An exit grid moves one exact group out of the exact secured sector.
 	if (request.action == CoopCampaignAction::TakeExitGrid)
 		return request.decision && request.group.valid() && !request.destinationX && !request.destinationY;
+	// A map edge does too, into the named adjacent sector.
+	if (request.action == CoopCampaignAction::ExitSector)
+		return request.decision && request.group.valid() && ValidCoopCampaignSector(request.destinationX, request.destinationY);
 	const bool packedMerc = (request.decision & 0xFFFFu) != 0xFFFFu && (request.decision >> 16) != 0 &&
 		(request.decision >> 48) == 0 && !request.group.slot && !request.group.incarnation;
 	if (request.action == CoopCampaignAction::SetAssignment)
@@ -223,6 +230,27 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 			if (group.betweenSectors || group.destinationX) return Outcome::Unavailable;
 			// Native rules decide whether a member stands on an exit grid.
 			return group.vehicle ? Outcome::Unsupported : Outcome::Applied;
+		}
+		return Outcome::Stale;
+	}
+	// Stock's map-edge exit: the destination is the surface sector across one
+	// edge of the group's own; native rules decide whether the squad stands at
+	// that edge and whether the edge can be crossed.
+	if (request.action == CoopCampaignAction::ExitSector)
+	{
+		if (status.phase != CoopCampaignPhase::Tactical || !status.securedSector ||
+			status.surrenderOffer || status.battleNotice.id || !groups.available) return Outcome::Unavailable;
+		if (request.decision != status.securedSector) return Outcome::Stale;
+		for (std::size_t i = 0; i < groups.groupCount; ++i)
+		{
+			const auto& group = groups.groups[i];
+			if (group.id != request.group) continue;
+			if (group.betweenSectors || group.destinationX) return Outcome::Unavailable;
+			if (group.vehicle || group.z) return Outcome::Unsupported;
+			const int dx = static_cast<int>(request.destinationX) - group.x;
+			const int dy = static_cast<int>(request.destinationY) - group.y;
+			return (dx == 0) != (dy == 0) && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1
+				? Outcome::Applied : Outcome::Stale;
 		}
 		return Outcome::Stale;
 	}

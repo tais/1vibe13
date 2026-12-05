@@ -29,7 +29,8 @@ from full_engine_coop_installed_camera import press
 ROOT = Path(__file__).resolve().parents[1]
 # FullEngineCoopClientCursor
 (NORMAL, WALK, RUN, TARGET, PUNCH, KNIFE, THROW, DOOR, AID, TALK, EXIT_GRID, LOOK, PICKUP, PICKUP_COMBAT,
- HELD_ITEM) = range(15)
+ HELD_ITEM, EXIT_NORTH, EXIT_EAST, EXIT_SOUTH, EXIT_WEST, NO_EXIT_NORTH, NO_EXIT_EAST, NO_EXIT_SOUTH, NO_EXIT_WEST,
+ CONFIRM_EXIT_NORTH, CONFIRM_EXIT_EAST, CONFIRM_EXIT_SOUTH, CONFIRM_EXIT_WEST) = range(27)
 # Stock directions, N = 0 clockwise: (columns, rows) per step.
 STEPS = {0: (0, -1), 1: (1, -1), 2: (1, 0), 3: (1, 1), 4: (0, 1), 5: (-1, 1), 6: (-1, 0), 7: (-1, -1)}
 

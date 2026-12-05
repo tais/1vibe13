@@ -160,6 +160,13 @@ def travel_and_enter_a10(probes, guard, server, clients, run, timeout, evidence)
                         lambda value: not value["action_pending"] and value["action_result"] is not None and
                         value["action_result"]["request_id"] > earlier)
     require_applied(travelled["action_result"], destination, 1, identity, [10, 1])
+    return enter_a10_after_travel(probes, guard, server, clients, run, timeout, evidence, leader, follower, identity)
+
+
+def enter_a10_after_travel(probes, guard, server, clients, run, timeout, evidence, leader, follower, identity):
+    """The squad `identity` travels to A10: the time leader runs the time and
+    any player enters A10, peacefully or by winning its native battle (seeded).
+    Returns fresh probes once A10 is secured for peaceful play."""
     _, running = apply_time(probes[leader], 16, 4, time.monotonic() + timeout, guard)
 
     def at_a10(snapshot):

@@ -1,7 +1,7 @@
 """Installed secured-sector hold and shared return through queued Screen input.
 
 After a native victory the server keeps the sector loaded for peaceful play
-instead of returning to the map immediately. Either player then arms (W) and
+instead of returning to the map immediately. Either player then arms (M) and
 separately confirms (Enter) the shared return. This proves queued Screen input
 and replicated state only; it does not prove physical OS input or painted text.
 """
@@ -12,7 +12,7 @@ from full_engine_coop_installed_process_smoke import SmokeFailure, log_text
 SECURED_MARKER = "[dedicated] co-op sector secured; peaceful tactical play ("
 RETURNING_MARKER = "[dedicated] secured sector returning to the strategic map"
 UI_KEYS = {"request", "kind", "ready", "session", "control_revision", "groups_revision",
-           "sector", "armed", "exit_armed", "exit_group", "enabled", "pending"}
+           "sector", "armed", "exit_armed", "exit_group", "edge_armed", "edge", "enabled", "pending"}
 
 
 def _secured_marker_sectors(server):
@@ -36,7 +36,7 @@ def _ui(probe, deadline, guard):
 
 
 def _input(probe, ui, key, deadline, guard):
-    mask = int(ui["armed"]) | (2 if ui["exit_armed"] else 0)
+    mask = int(ui["armed"]) | (2 if ui["exit_armed"] else 0) | (4 if ui["edge_armed"] else 0)
     request = probe.send("RETURN_MAP_INPUT", ui["session"], ui["control_revision"], ui["groups_revision"],
                          ui["sector"], mask, key)
     answer = probe.receive(request, "return_map_input", deadline, guard)

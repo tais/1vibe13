@@ -184,6 +184,9 @@ struct FullEngineCoopClientReturnToMapControls
 	bool armed = false, enabled = false, pending = false;
 	bool exitArmed = false;
 	StrategicGroupId exitGroup{};
+	// Stock's exit arrow at a map edge, armed for the sector across it (1.3).
+	bool edgeArmed = false;
+	std::uint8_t edgeX = 0, edgeY = 0;
 };
 bool CaptureFullEngineCoopClientReturnToMapControls(FullEngineCoopClientReturnToMapControls& output) noexcept;
 struct FullEngineCoopClientHandOverControls

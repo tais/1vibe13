@@ -27,6 +27,13 @@ namespace TacticalActorRouteExecution
 	// left, it waits for its next order. A stable state: the save carries it
 	// exactly, and a load must not execute its next animation instruction.
 	[[nodiscard]] bool haltedMidStride(const TacticalActor& actor) noexcept;
+	// Stock pauses a walking merc on a moving animation's do-not-move frame
+	// (Soldier Ani.cpp, code 402) and lifts the pause on its next moving frame
+	// (Overhead.cpp). A merc whose route ended on such a frame keeps the pause
+	// standing or holding the movement pose, and stock ignores it: the next
+	// walk lifts it before its first step. Only a pause with route left to walk
+	// (an unconsumed path or an unreached final tile) holds the merc.
+	[[nodiscard]] bool movementPausedEnRoute(const TacticalActor& actor) noexcept;
 	// Dedicated co-op admission and immediate execution revalidation. This
 	// checks a fresh ordinary route without changing actor, path policy or RNG.
 	[[nodiscard]] bool canBeginMoveToGrid(

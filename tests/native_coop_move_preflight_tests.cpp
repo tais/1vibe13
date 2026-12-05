@@ -214,6 +214,12 @@ int main()
 	rejected(TacticalMoveFailure::RetainedRoute, "escalated through-people wait cannot lend its old policy to a new destination");
 	actor = stopped; actor.movement().pauseMovement();
 	rejected(TacticalMoveFailure::MovementPaused, "paused native movement is not an ordinary tile wait");
+	CHECK(TacticalActorRouteExecution::movementPausedEnRoute(actor), "a pause with an unreached final tile holds the merc");
+	actor.movement().clearDelay(); actor.pathing().finalDestinationGrid() = origin;
+	CHECK(!TacticalActorRouteExecution::movementPausedEnRoute(actor),
+		"a pause left from a finished route is stale (stock's next walk lifts it before its first step)");
+	actor.pathing().pathIndex() = 29;
+	CHECK(TacticalActorRouteExecution::movementPausedEnRoute(actor), "a pause with path left to walk holds the merc");
 	actor = stopped;
 	const auto before = state();
 	UINT8 offThreadDirection = 255;
@@ -283,6 +289,16 @@ int main()
 	const auto completedBefore = state();
 	CHECK(live.canBeginMoveToGrid(id, newDestination, WALKING, false) && state() == completedBefore,
 		"completed native locomotion presentation remains eligible for a fresh move");
+	// A route that ended on stock's do-not-move frame (code 402) leaves the
+	// pause set; stock ignores it and the next walk lifts it.
+	actor.movement().pauseMovement();
+	const auto stalePausedBefore = state();
+	CHECK(live.canBeginMoveToGrid(id, newDestination, WALKING, false) && state() == stalePausedBefore,
+		"a stale pause on completed locomotion does not hold the merc");
+	actor.animationPlayback().state() = STANDING;
+	const auto stalePausedStanding = state();
+	CHECK(live.canBeginMoveToGrid(id, newDestination, WALKING, false) && state() == stalePausedStanding,
+		"a stale pause on a merc standing at his finished route does not hold him");
 	actor = stopped;
 	const auto noncombatBefore = state();
 	const bool admitted = live.canBeginMoveToGrid(id, newDestination, WALKING, false);

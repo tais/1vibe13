@@ -15,7 +15,7 @@ def ui(sector=3, armed=False, enabled=True, pending=False, ready=True):
         return {"kind": "return_map_ui", "ready": False}
     return {"kind": "return_map_ui", "ready": True, "session": 7, "control_revision": 9,
             "groups_revision": 4, "sector": sector, "armed": armed, "exit_armed": False, "exit_group": [0, 0],
-            "enabled": enabled, "pending": pending}
+            "edge_armed": False, "edge": [0, 0], "enabled": enabled, "pending": pending}
 
 
 class FakeProbe:

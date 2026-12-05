@@ -5343,10 +5343,10 @@ require_ordered_fragments(coop_traverse_command_source
   "Settled-pose gates must accept the stock halted flag and self-aid must keep the medic's facing"
   "bool InventorySwapPoseReady(const TacticalActor& actor) noexcept"
   "// as idle and clears the flag when the next animation starts."
-  "!movement.delayed() && !movement.movementPaused() &&"
+  "!movement.delayed() && !TacticalActorRouteExecution::movementPausedEnRoute(actor) &&"
   "bool FirstAidStartPoseReady(const TacticalActor& actor) noexcept"
   "// as idle and clears the flag when the next animation starts."
-  "!movement.delayed() && !movement.movementPaused() &&"
+  "!movement.delayed() && !TacticalActorRouteExecution::movementPausedEnRoute(actor) &&"
   "bool ResolveFirstAidActionTile(TacticalActor& medic, const TacticalActor& patient,"
   "if (&medic == &patient)"
   "direction = medic.position().direction();"
@@ -6982,6 +6982,102 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "menu.disabled[row] = FullEngineCoopClientDoorMenuRowDisabled("
   "if (FullEngineCoopClientDoorMenuActions[row] == action && menu.disabled[row]) return;")
 
+# 1.3: stock's map-edge exit (exit arrows: OKForSectorExit, InitSectorExitMenu,
+# JumpIntoAdjacentSector, AllMercsHaveWalkedOffSector). The band near an edge
+# is stock's own, kept in one helper (GridNoNearSectorExitEdge) that
+# SoldierOKForSectorExit and the client's arrows share. The server plans the
+# whole squad with SoldierOKForSectorExit per member and
+# GetSectorMvtTimeForGroup, leaves through the shared return, then travels (a
+# long or hostile crossing) or relocates with stock's insertion setter, warps
+# stock's five minutes and enters. The client shows stock's exit, no-exit and
+# confirm arrows on a screen edge the view cannot scroll past; the first click
+# arms, the second confirms.
+require_ordered_fragments(dedicated_live_strategic_map_source
+  "Stock's sector exit must keep its map-edge band in one helper"
+  "BOOLEAN GridNoNearSectorExitEdge( INT32 sGridNo, INT8 bExitDirection )"
+  "return( sWorldX >= ((gsTRX - gsTLX) - CHECK_DIR_X_DELTA) );"
+  "return( sWorldX <= CHECK_DIR_X_DELTA );"
+  "return( sWorldY >= ((gsBLY - gsTRY) - CHECK_DIR_Y_DELTA) );"
+  "return( sWorldY <= CHECK_DIR_Y_DELTA );"
+  "BOOLEAN SoldierOKForSectorExit( TacticalActor * pSoldier, INT8 bExitDirection, INT32 usAdditionalData )"
+  "if ( !GridNoNearSectorExitEdge( pSoldier->position().gridNo(), bExitDirection ) )")
+require_ordered_fragments(coop_exit_grid_source
+  "The map-edge exit must plan with stock's sector-exit rules"
+  "DedicatedCoopExitGridCode PlanDedicatedCoopEdgeTraversal(StrategicGroupId identity,"
+  "const INT32 minutes = GetSectorMvtTimeForGroupWithoutUiCache("
+  "if (minutes <= 0) return Code::ImpassableEdge;"
+  "if (!SoldierOKForSectorExit(member, static_cast<INT8>(move), 0)) return Code::NotAtEdge;"
+  "plan.edgeTravel = minutes > 5 || NumHostilesInSector(x, y, 0) != 0;"
+  "if (accepted.edge != NoDedicatedCoopEdge)"
+  "(void)SetInsertionDataFromAdjacentMoveDirection(member, plan.edge, 0);")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_map_edge_runtime_source)
+require_ordered_fragments(coop_map_edge_runtime_source
+  "The server must leave across a map edge through the shared return, then travel or enter"
+  "if (request.action == Action::ExitSector)"
+  "PlanDedicatedCoopEdgeTraversal(request.group, request.destinationX, request.destinationY, plan)"
+  "exitGrid = plan; exitGridPending = true; returnToMapRequested = true; returnWaitLogged = false;"
+  "if (edge && plan.edgeTravel)"
+  "const auto travel = StartDedicatedCoopTravel(plan.group, plan.x, plan.y);"
+  "const auto relocated = ApplyDedicatedCoopExitGridRelocation(impl_->exitGrid, moved);"
+  "WarpGameTime((GetWorldTotalMin() + 5) * 60 - GetWorldTotalSeconds(), WARPTIME_PROCESS_TARGET_TIME_FIRST);"
+  "const auto entered = enterPeacefulSector(moved);")
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignAction.h" coop_map_edge_action_source)
+require_ordered_fragments(coop_map_edge_action_source
+  "ExitSector must name the exact group and the sector across one edge"
+  "ExitSector = 21"
+  "action <= CoopCampaignAction::ExitSector"
+  "if (request.action == CoopCampaignAction::ExitSector)"
+  "return request.decision && request.group.valid() && ValidCoopCampaignSector(request.destinationX, request.destinationY);"
+  "if (request.action == CoopCampaignAction::ExitSector)"
+  "return (dx == 0) != (dy == 0) && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1")
+require_ordered_fragments(client_return_to_map_input_source
+  "The exit arrow at a map edge must arm and confirm the exact sector across it"
+  "enum class Key : unsigned { None, Arm, Confirm, Cancel, ArmExit, ArmEdge, Count };"
+  "if (key == Key::ArmEdge)"
+  "const bool across = observedEdge(*groups, selectedGroup, edgeX, edgeY);"
+  "request.action = CoopSession::CoopCampaignAction::ExitSector;"
+  "request.destinationX = edgeX_; request.destinationY = edgeY_;"
+  "return !group.z && (dx == 0) != (dy == 0) && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_map_edge_cursor_source)
+require_ordered_fragments(coop_map_edge_cursor_source
+  "The cursor policy must show stock's exit arrows in the move mode, over the panel too"
+  "if (input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;"
+  "if (input.edge != FullEngineCoopClientEdge::None && !input.inventoryOpen && !input.targetingAttack &&"
+  "const Cursor first = !input.edgeAllowed ? Cursor::NoExitNorth"
+  "if (input.inventoryOpen || !input.overViewport) return Cursor::Normal;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_map_edge_camera_source)
+require_ordered_fragments(coop_map_edge_camera_source
+  "The view's map-edge test must be stock's scroll limit, read-only"
+  "bool cameraAtEdge(std::uint64_t worldGeneration,"
+  "return !ApplyScrollingForStaticPresentation(static_cast<INT16>(worldX), static_cast<INT16>(worldY),"
+  "FALSE, TRUE);")
+# A stale stock movement pause (a route that ended on the do-not-move frame,
+# Soldier Ani.cpp code 402) must not hold a merc for good: stock's next walk
+# lifts it. Only a pause with route left to walk refuses a new move or a
+# settled-pose action.
+file(READ "${SOURCE_ROOT}/Tactical/TacticalActorRouteExecution.cpp" coop_stale_pause_route_source)
+require_ordered_fragments(coop_stale_pause_route_source
+  "Move admission must ignore a stale stock movement pause"
+  "bool TacticalActorRouteExecution::movementPausedEnRoute(const TacticalActor& actor) noexcept"
+  "(path.pathIndex() < path.pathSize() ||"
+  "(path.pathSize() != 0 && path.finalDestinationGrid() != actor.position().gridNo()));"
+  "if (movementPausedEnRoute(actor)) return reject(TacticalMoveFailure::MovementPaused);")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_map_edge_screen_source)
+require_ordered_fragments(coop_map_edge_screen_source
+  "The co-op tactical Screen must leave across a map edge with stock's exit arrows"
+  "EdgeExit EdgeExitAt(std::int32_t mouseX, std::int32_t mouseY) noexcept"
+  "FullEngineCoopClientPresentationCameraAtEdge("
+  "result.impassable = !onMap || terrain == EDGEOFWORLD || terrain == GROUNDBARRIER;"
+  "GridNoNearSectorExitEdge(member->grid, static_cast<INT8>(move));"
+  "void HandleEdgeExitClick(const EdgeExit& edge) noexcept"
+  "SetEdgeNotice(TacticalStr[CANNOT_LEAVE_SECTOR_FROM_SIDE_STR], nullptr);"
+  "HandleReturnToMapInput(ExitKey::Confirm, KEY_DOWN);"
+  "HandleReturnToMapInput(ExitKey::ArmEdge, KEY_DOWN, edge.x, edge.y, edge.direction);"
+  "const EdgeExit edge = EdgeExitAt(static_cast<std::int32_t>(_EvMouseX(&event)),"
+  "HandleEdgeExitClick(edge);"
+  "case Cursor::ExitNorth: return CURSOR_EXIT_NORTH;"
+  "input.edge = edge.edge;")
+
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the
 # client's view was behind (NotBaselineReady); any other refusal stands.
@@ -7006,7 +7102,7 @@ require_ordered_fragments(coop_retry_client_source
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_exit_screen_source)
 require_ordered_fragments(coop_stock_exit_screen_source
   "The co-op tactical Screen must take exit grids with stock's exit arrows"
-  "void HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UINT32 eventKind) noexcept"
+  "void HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UINT32 eventKind,"
   "bool ExitGridAt(const FullEngineCoopClientPresentationView& presentation, std::int32_t grid) noexcept"
   "return merc != nullptr && merc->level == 0 && presentation.mapPlan->exitGridAt(grid);"
   "if (ReturnToMapInput.exitArmed())"
@@ -7089,8 +7185,9 @@ require_ordered_fragments(coop_cursor_screen_source
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_camera_scroll_source)
 require_ordered_fragments(coop_camera_scroll_source
   "Client arrow keys must scroll the camera through the presentation's own centring, never move a merc"
+  "static constexpr int ScrollStepTiles = 3;"
   "bool scrollCamera(std::uint64_t worldGeneration,"
-  "constexpr int StepTiles = 3;"
+  "constexpr int StepTiles = ScrollStepTiles;"
   "deltaColumn * StepTiles));"
   "deltaRow * StepTiles));"
   "return centerCameraAtGrid(worldGeneration,"

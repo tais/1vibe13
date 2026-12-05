@@ -230,6 +230,23 @@ void ReportLoadedWorldExitGrids()
 	for (const auto& exit : exits)
 		std::printf("[co-op entry test] exit-grid source=%d destination=%d,%d,%d grid=%d\n",
 			exit[0], exit[1], exit[2], exit[3], exit[4]);
+	// Map-edge probes (1.3): sittable tiles of the visible map inside stock's
+	// band near each edge (GridNoNearSectorExitEdge, as SoldierOKForSectorExit
+	// checks), at most 64 per edge spread along it, for a probe to walk to.
+	static const char* const edges[] = {"north", "east", "south", "west"};
+	for (INT8 move = NORTH_STRATEGIC_MOVE; move <= WEST_STRATEGIC_MOVE; ++move)
+	{
+		std::vector<INT32> band;
+		for (INT32 grid = 0; grid < MAX_MAP_POS; ++grid)
+			if (GridNoOnVisibleWorldTile(grid) && GridNoNearSectorExitEdge(grid, move) && IsLocationSittable(grid, FALSE))
+				band.push_back(grid);
+		std::printf("[co-op entry test] edge-band %s sector=%d,%d,%d count=%zu grids=", edges[move],
+			world.sector.x, world.sector.y, world.sector.z, band.size());
+		const std::size_t step = band.size() > 64 ? band.size() / 64 : 1;
+		for (std::size_t i = 0, n = 0; i < band.size() && n < 64; i += step, ++n)
+			std::printf("%s%d", n ? "," : "", static_cast<int>(band[i]));
+		std::printf("\n");
+	}
 	std::fflush(stdout);
 }
 

@@ -661,6 +661,14 @@ bool TacticalActorRouteExecution::haltedMidStride(const TacticalActor& actor) no
 		actor.movement().outOfActionPoints() && actor.pathing().pathIndex() >= actor.pathing().pathSize();
 }
 
+bool TacticalActorRouteExecution::movementPausedEnRoute(const TacticalActor& actor) noexcept
+{
+	const auto& path = actor.pathing();
+	return actor.movement().movementPaused() &&
+		(path.pathIndex() < path.pathSize() ||
+			(path.pathSize() != 0 && path.finalDestinationGrid() != actor.position().gridNo()));
+}
+
 bool TacticalActorRouteExecution::setOutOfActionPoints(
 	TacticalActor& actor,
 	bool stopped,
@@ -746,7 +754,7 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	if (actor.movement().waitingForAction()) return reject(TacticalMoveFailure::WaitingAction);
 	if (actor.movement().turnActive()) return reject(TacticalMoveFailure::MovementTurn);
 	if (actor.pathing().desiredDirection() != actor.position().direction()) return reject(TacticalMoveFailure::DirectionMismatch);
-	if (actor.movement().movementPaused()) return reject(TacticalMoveFailure::MovementPaused);
+	if (movementPausedEnRoute(actor)) return reject(TacticalMoveFailure::MovementPaused);
 	if (actor.movement().continuedPathValid()) return reject(TacticalMoveFailure::ContinuedPath);
 	if (actor.schedule().assigned()) return reject(TacticalMoveFailure::ScheduleAssigned);
 	if (actor.schedule().doorContinuationPending()) return reject(TacticalMoveFailure::ScheduleDoor);

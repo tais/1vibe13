@@ -6290,3 +6290,118 @@ control (the authority answers no row available): the probe fails with "the
 Lockpick row is greyed although the merc carries a kit" (every row greyed).
 The check runs on the first menu, which the client's own click on arrival
 (11.9) usually opens.
+
+## Phase 1.3: stock's map-edge exit (protocol + server + client)
+
+- Stock leaves a sector across a map edge with its exit arrows. When the view
+  cannot scroll further and the mouse sits on that screen edge, Handle UI.cpp
+  shows `OKForSectorExit`'s verdict in the move mode: the exit arrow or the
+  no-exit arrow. A click opens the sector-exit dialog (`InitSectorExitMenu`);
+  its OK walks the squad off the edge (`JumpIntoAdjacentSector`), and
+  `AllMercsHaveWalkedOffSector` then either warps five minutes and loads the
+  adjacent sector (a crossing of five minutes or less, between town sectors)
+  or sends the squad, travelling, to the map screen.
+- Client: on a screen edge the view cannot scroll past (stock's
+  `ApplyScrolling` limit test, read-only:
+  `FullEngineCoopClientPresentationCameraAtEdge`), in the move mode, the
+  cursor is stock's exit arrow for that edge (`CURSOR_EXIT_*`), its no-exit
+  arrow (`CURSOR_NOEXIT_*`), or once armed its confirm arrow
+  (`CURSOR_CONEXIT_*`). The bottom edge is the screen's last row, over the
+  panel, as in stock.
+  - The exit arrow needs every member of the selected merc's squad in stock's
+    band near that edge. The band is stock's own code, moved into
+    `GridNoNearSectorExitEdge`, which `SoldierOKForSectorExit` now calls; the
+    client applies it to the replicated positions. The edge of the world and
+    a barrier show the no-exit arrow (the static `SectorInfo` traversability
+    every process loads at start, read as `GetSectorMvtTimeForGroup` does).
+  - The first click on the exit arrow arms leaving that way. The hint reads
+    "Leave east to A10 with this squad? Click again or Enter: confirm  Esc:
+    cancel". A second click (or Enter) sends the new campaign action
+    `ExitSector` (kind 21: the secured sector, the squad's group and the
+    sector across the edge); Esc cancels. A click on the no-exit arrow sends
+    nothing and shows stock's message in the hint for four seconds: "You
+    can't leave the sector from this side.", "%s is too far away." or "All of
+    your mercs must be in the vicinity in order to allow the squad to
+    traverse."
+- Server (`PlanDedicatedCoopEdgeTraversal`): the whole squad must pass stock's
+  `SoldierOKForSectorExit`, and the crossing comes from
+  `GetSectorMvtTimeForGroup` (the edge of the world or a barrier is refused).
+  The squad leaves through the same shared return as an exit grid (drain,
+  unload, checkpoint), re-planned first; a merc who walked away abandons it.
+  Then:
+  - a crossing of five minutes or less into a hostile-free sector (stock's
+    town crossing): the squad moves with stock's own
+    `SetInsertionDataFromAdjacentMoveDirection` (the opposite edge's insertion
+    code), the clock warps as stock's does (to the whole minute five minutes
+    later), and the sector loads with the squad in it;
+  - any other crossing (a longer one, or into a hostile sector):
+    `StartDedicatedCoopTravel` sends the squad on the map, the time leader
+    runs the time, and a hostile arrival asks the usual battle decision.
+- The secured-sector hint no longer names the old W and U keys: "Sector
+  secured. M: map   Leave: an exit, or the map's edge".
+
+Not like stock (yet):
+- Only the whole squad leaves; stock's dialog also offers the selected merc
+  alone.
+- No exit dialog and no walk-off: the second click stands in for the
+  dialog's OK with its default (a town crossing loads the sector, others go
+  to the map). Mercs enter the next sector at its standard entry point for
+  that edge, not mirrored from where each one left (stock's edgepoint
+  classes).
+- A hostile town neighbour is reached by travel and its battle decision;
+  stock loads it at once and skips the pre-battle dialog.
+- No crossing at underground edges, and no retreat across an edge during a
+  battle.
+- The view scrolls with the arrow keys only; stock also scrolls while the
+  mouse rests on a screen edge.
+
+Tests: the action codec (kind 21; a group, a sector token and a valid
+destination are required) and its policy (only the sector across one edge of
+the group's own; underground and vehicle groups are unsupported); the
+client's arming (a sector two edges away, a diagonal one or an unknown group
+does not arm; exit grid, map return and edge replace each other; Esc and a
+new group observation disarm); the cursor policy (an arrow per edge, the
+confirm and no-exit arrows, the south arrow over the panel, none while aiming
+or with the panel up); the native planner on a loaded fixture (stock's band
+and the all-squad rule, a roof, adjacency, a town crossing in five minutes, a
+hostile neighbour by travel, a barrier, a long crossing, the re-plan, and the
+relocation's opposite-edge insertion code); ratchet rules.
+
+Installed evidence (`full_engine_coop_installed_map_edge.py`): after the
+seeded A9 victory, on client A the arrow keys bring the view to each limit
+and the mouse rests on that screen edge. A9's north edge (the edge of the
+world) shows the no-exit arrow and a click sends nothing; the east edge shows
+the no-exit arrow while the squad stands away. Each client walks its own
+mercs into stock's band (tiles the test host reports from
+`GridNoNearSectorExitEdge`), the arrow becomes the exit arrow, one click arms
+(the confirm arrow; nothing reaches the server for 1.5 s) and a second
+leaves. A9 to A10 is a town crossing: with A10 peaceful the squad is entered
+at once and both clients' clocks read at least five whole minutes later;
+with A10 hostile it travels and the A10 battle is entered and won (seeded).
+The second crossing takes the other path (A10 south to B10 by travel, or
+A10 west back to A9 at once), so each run proves both.
+
+Fix found by this probe: a merc could be refused every move for good. Stock
+pauses a walking merc on a moving animation's do-not-move frame (Soldier
+Ani.cpp, code 402) and lifts the pause on its next moving frame (Overhead.cpp);
+a merc whose route ended on such a frame keeps the pause while standing, which
+stock ignores because the next walk lifts it before its first step. The co-op
+move admission, and the inventory and first-aid pose checks, refused any
+paused merc ("movement-paused"), so after some walks one merc never moved
+again. Now only a pause with route left to walk (an unconsumed path or an
+unreached final tile) holds him (`movementPausedEnRoute`). Native test: a
+stale pause on a finished route, standing or in the movement pose, is
+admitted; a pause on a tile wait or with path left is not. Negative control
+(any pause holds): those three checks fail.
+
+Run: A9's north edge showed the no-exit arrow and a click there sent nothing;
+the east edge showed it while the squad stood away. The squad walked into the
+band (2006, 1845, 2167, 2489), the exit arrow showed, the first click armed
+and the second left: "(10,1) across edge 2, 5 minute(s), 4 mercs, enter", A10
+loaded with the squad, the clock 111809 -> 112082 s. From A10's south edge
+(the bottom row, over the panel): "(10,2) across edge 4, 104 minute(s), 4
+mercs, travel", the squad on the map travelling to B10 (104 minutes).
+Negative controls: without the server's warp the probe fails with "the
+crossing did not take stock's five minutes: 111658 -> 111662 seconds"; with
+the client's first click also confirming, it fails with "the first click left
+the sector; stock's arrow opens the exit first".

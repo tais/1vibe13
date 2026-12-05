@@ -390,6 +390,45 @@ void ExitGridConfirmation()
 	CHECK(!key(K::Confirm) && !input.exitArmed(), "a new group observation disarms the exit");
 }
 
+// 1.3: stock's exit arrow at a map edge arms leaving across it with the
+// selected merc's group; the confirmation names the sector across that edge.
+void MapEdgeConfirmation()
+{
+	using K = FullEngineCoopClientReturnToMapInput::Key;
+	Fixture f; FullEngineCoopClientReturnToMapInput input;
+	f.status.phase = CoopCampaignPhase::Tactical; f.status.securedSector = 4;
+	const StrategicGroupId squad{1, 10}; // in (9,1)
+	auto key = [&](K k, StrategicGroupId group = {}, std::uint8_t x = 0, std::uint8_t y = 0, std::uint8_t edge = 0) {
+		return input.handle(k, true, false, &f.status, &f.groups, f.enabled, f.pending, group, x, y, edge); };
+	auto release = [&](K k) { (void)input.handle(k, false, true, &f.status, &f.groups, f.enabled, f.pending); };
+	CHECK(!key(K::ArmEdge, squad, 11, 1, 2) && !input.edgeArmed(), "a sector two edges away cannot be armed");
+	release(K::ArmEdge);
+	CHECK(!key(K::ArmEdge, squad, 10, 2, 2) && !input.edgeArmed(), "a diagonal sector is not across one edge");
+	release(K::ArmEdge);
+	CHECK(!key(K::ArmEdge, StrategicGroupId{7, 7}, 10, 1, 2) && !input.edgeArmed(), "an unknown group cannot arm an edge");
+	release(K::ArmEdge);
+	CHECK(!key(K::ArmEdge, squad, 10, 1, 2) && input.edgeArmed() && !input.armed() && !input.exitArmed() &&
+		input.edgeX() == 10 && input.edgeY() == 1 && input.edge() == 2, "the exit arrow arms the sector across that edge");
+	const auto answer = key(K::Confirm);
+	CHECK(answer && answer->action == CoopCampaignAction::ExitSector && answer->decision == 4 && answer->group == squad &&
+		answer->destinationX == 10 && answer->destinationY == 1 && !input.edgeArmed(),
+		"the confirmation leaves across that edge with exactly that group from that secured sector");
+	release(K::Confirm); release(K::ArmEdge);
+	(void)key(K::ArmEdge, squad, 9, 2, 4); release(K::ArmEdge); (void)key(K::ArmExit, squad);
+	CHECK(input.exitArmed() && !input.edgeArmed(), "an exit grid replaces an armed edge");
+	release(K::ArmExit); (void)key(K::ArmEdge, squad, 9, 2, 4);
+	CHECK(input.edgeArmed() && !input.exitArmed(), "an edge replaces an armed exit grid");
+	release(K::ArmEdge); (void)key(K::Arm);
+	CHECK(input.armed() && !input.edgeArmed(), "M replaces an armed edge with the map return");
+	release(K::Arm); (void)key(K::ArmEdge, squad, 9, 2, 4); release(K::ArmEdge); (void)key(K::Cancel);
+	CHECK(!input.edgeArmed(), "Esc disarms the edge");
+	release(K::Cancel); (void)key(K::ArmEdge, squad, 9, 2, 4);
+	f.groups.groups[0].z = 1; ++f.groups.revision; release(K::ArmEdge);
+	CHECK(!key(K::Confirm) && !input.edgeArmed(), "a new group observation disarms the edge");
+	release(K::Confirm);
+	CHECK(!key(K::ArmEdge, squad, 9, 2, 4) && !input.edgeArmed(), "an underground group cannot arm a map edge");
+}
+
 void SurrenderConfirmation()
 {
 	using K = FullEngineCoopClientSurrenderInput::Key;
@@ -428,4 +467,4 @@ void SurrenderConfirmation()
 
 }
 
-int main() { BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); ContractMode(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }
+int main() { BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); ContractMode(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }

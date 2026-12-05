@@ -661,25 +661,27 @@ void ReplyReturnMapUi(std::uint64_t request) noexcept
 	const bool ready = CaptureFullEngineCoopClientReturnToMapControls(c);
 	std::printf("%s{\"request\":%llu,\"kind\":\"return_map_ui\",\"ready\":%s", ReplyPrefix,
 		static_cast<unsigned long long>(request), ready ? "true" : "false");
-	if (ready) std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"sector\":%u,\"armed\":%s,\"exit_armed\":%s,\"exit_group\":[%u,%u],\"enabled\":%s,\"pending\":%s",
+	if (ready) std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"sector\":%u,\"armed\":%s,\"exit_armed\":%s,\"exit_group\":[%u,%u],\"edge_armed\":%s,\"edge\":[%u,%u],\"enabled\":%s,\"pending\":%s",
 		static_cast<unsigned long long>(c.sessionEpoch), static_cast<unsigned long long>(c.controlRevision),
 		static_cast<unsigned long long>(c.groupsRevision), static_cast<unsigned>(c.securedSector),
 		c.armed ? "true" : "false", c.exitArmed ? "true" : "false", unsigned(c.exitGroup.slot), unsigned(c.exitGroup.incarnation),
+		c.edgeArmed ? "true" : "false", unsigned(c.edgeX), unsigned(c.edgeY),
 		c.enabled ? "true" : "false", c.pending ? "true" : "false");
 	std::fputs("}", stdout); FlushReply();
 }
 
 // Queues one shipping Screen key pair: 1 = M (arm return, stock's map key),
 // 2 = Enter (confirm), 3 = Esc. An exit grid is armed and taken by clicking it
-// (stock's exit arrows, 11.5). `armed` is the displayed confirmation mask:
-// 1 return, 2 exit grid.
+// (stock's exit arrows, 11.5), a map edge by clicking its exit arrow (1.3).
+// `armed` is the displayed confirmation mask: 1 return, 2 exit grid, 4 map edge.
 void ReplyReturnMapInput(std::uint64_t request, const std::array<std::uint64_t, 6>& values, unsigned& count) noexcept
 {
 	FullEngineCoopClientReturnToMapControls c;
 	if (count >= MaximumCampaignUiInputs || (GetCurrentScreen() != INIT_SCREEN && GetCurrentScreen() != GAME_SCREEN) ||
 		!CaptureFullEngineCoopClientReturnToMapControls(c) || !c.enabled || c.pending || GetInputQueueStatistics().queued ||
 		c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
-		c.securedSector != values[3] || ((c.armed ? 1u : 0u) | (c.exitArmed ? 2u : 0u)) != values[4] ||
+		c.securedSector != values[3] ||
+		((c.armed ? 1u : 0u) | (c.exitArmed ? 2u : 0u) | (c.edgeArmed ? 4u : 0u)) != values[4] ||
 		!values[5] || values[5] > 3)
 	{ ReplyError(request, "return-to-map input requires the exact visible secured sector/confirmation and an idle input queue"); return; }
 	constexpr std::array<UINT32, 3> keys{{'m', ENTER, ESC}};

@@ -21,6 +21,9 @@
 #include "World Tile Map.h"
 #include "strategicmap.h"
 #include "Soldier Profile Constants.h"
+#include "Campaign Types.h"
+#include "renderworld.h"
+#include <vector>
 #include <Engine/Core/SimulationRandom.h>
 #include <cstdio>
 #include <cstdlib>
@@ -138,6 +141,70 @@ int main()
 		SameDedicatedCoopExitGridPlan(replanned, plan), "an exit-grid plan re-plans through the exit-grid rules");
 	CHECK(!SameDedicatedCoopExitGridPlan(scripted, plan), "scripted and exit-grid plans never compare equal");
 
+	// 1.3: stock's map-edge exit across one edge of the loaded (10,1,0). The
+	// band is stock's screen-space band near that edge (SoldierOKForSectorExit),
+	// the crossing stock's GetSectorMvtTimeForGroup over SectorInfo.
+	InitRenderParams(0);
+	auto& omerta = SectorInfo[SECTOR(10, 1)];
+	omerta.ubTraversability[EAST_STRATEGIC_MOVE] = TOWN;
+	omerta.ubTraversability[SOUTH_STRATEGIC_MOVE] = PLAINS;
+	omerta.ubTraversability[WEST_STRATEGIC_MOVE] = GROUNDBARRIER;
+	const auto band = [](INT8 move) {
+		std::vector<INT32> grids;
+		for (INT32 grid = 0; grid < WORLD_MAX && grids.size() < 2; ++grid)
+			if (GridNoOnVisibleWorldTile(grid) && GridNoNearSectorExitEdge(grid, move)) grids.push_back(grid);
+		return grids;
+	};
+	const auto east = band(EAST_STRATEGIC_MOVE), south = band(SOUTH_STRATEGIC_MOVE), west = band(WEST_STRATEGIC_MOVE);
+	CHECK(east.size() == 2 && south.size() == 2 && west.size() == 2 &&
+		!GridNoNearSectorExitEdge(stairs, EAST_STRATEGIC_MOVE) && !GridNoNearSectorExitEdge(otherGrid, EAST_STRATEGIC_MOVE),
+		"stock's bands hold visible tiles; the stairs are near no edge");
+	DedicatedCoopExitGridPlan edge, edgeUntouched;
+	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 11, 1, edge) == Code::NotAtEdge && SameDedicatedCoopExitGridPlan(edge, edgeUntouched),
+		"a squad away from the edge cannot leave across it, without output");
+	first.position().gridNo() = east[0];
+	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 11, 1, edge) == Code::NotAtEdge,
+		"stock's all-squad move needs every member at that edge");
+	second.position().gridNo() = east[1];
+	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 11, 1, edge) == Code::Planned && edge.group == identity &&
+		edge.edge == EAST && edge.edgeMinutes == 5 && !edge.edgeTravel && edge.x == 11 && edge.y == 1 && edge.z == 0 &&
+		edge.originX == 10 && edge.originY == 1 && edge.originZ == 0 && edge.memberCount == 2 && !edge.scripted &&
+		edge.sourceGrid == -1 && edge.members[0] == members[0].actor && edge.members[1] == members[1].actor,
+		"the whole squad at the east edge of a town enters the next town sector at once (stock's five minutes)");
+	DedicatedCoopExitGridPlan refused;
+	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 12, 1, refused) == Code::InvalidDestination &&
+		PlanDedicatedCoopEdgeTraversal(identity, 11, 2, refused) == Code::InvalidDestination &&
+		PlanDedicatedCoopEdgeTraversal(identity, 10, 1, refused) == Code::InvalidDestination &&
+		PlanDedicatedCoopEdgeTraversal(identity, 10, 0, refused) == Code::InvalidDestination,
+		"only the sector across one edge, on the map, is a destination");
+	second.position().level() = 1;
+	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 11, 1, refused) == Code::NotAtEdge,
+		"a member on a roof cannot leave (stock's SoldierOKForSectorExit)");
+	second.position().level() = 0;
+	SectorInfo[SECTOR(11, 1)].ubNumTroops = 1;
+	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 11, 1, refused) == Code::Planned && refused.edgeTravel &&
+		refused.edgeMinutes == 5, "a hostile neighbour is reached by travel and its arrival, not entered at once");
+	SectorInfo[SECTOR(11, 1)].ubNumTroops = 0;
+	first.position().gridNo() = west[0]; second.position().gridNo() = west[1];
+	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 9, 1, refused) == Code::ImpassableEdge,
+		"a barrier cannot be crossed on foot (stock's gfInvalidTraversal)");
+	first.position().gridNo() = south[0]; second.position().gridNo() = south[1];
+	DedicatedCoopExitGridPlan travel;
+	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 10, 2, travel) == Code::Planned && travel.edge == SOUTH &&
+		travel.edgeTravel && travel.edgeMinutes > 5, "a longer crossing travels there on the map");
+	DedicatedCoopExitGridPlan again;
+	CHECK(ReplanDedicatedCoopTraversal(travel, again) == Code::Planned && SameDedicatedCoopExitGridPlan(again, travel),
+		"an edge plan re-plans through the edge rules");
+	first.position().gridNo() = stairs;
+	CHECK(ReplanDedicatedCoopTraversal(travel, again) == Code::NotAtEdge, "a member who walked away abandons the crossing");
+	CHECK(!SameDedicatedCoopExitGridPlan(edge, plan) && !SameDedicatedCoopExitGridPlan(edge, travel),
+		"edge, travel and exit-grid plans never compare equal");
+	group.ubSectorZ = 1;
+	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 11, 1, refused) == Code::GroupUnavailable,
+		"a group outside the loaded sector cannot cross its edges");
+	group.ubSectorZ = 0;
+	second.position().gridNo() = otherGrid;
+
 	// Relocation is worldless only: a live world would be torn down by the
 	// native SetGroupSectorValue unload check outside the co-op drain path.
 	StrategicGroupId moved{};
@@ -169,6 +236,21 @@ int main()
 		first.deployment().strategicInsertionCode() == INSERTION_CODE_GRIDNO &&
 		!first.deployment().useExitGridForReentryDirection() && !second.deployment().useExitGridForReentryDirection(),
 		"each member gets its own stock insertion grid and no exit-grid facing");
+	// The map-edge relocation, from where the group now is: stock's own setter
+	// gives an east crossing the west edge's insertion code.
+	first.deployment().useExitGridForReentryDirection() = TRUE;
+	auto across = edge; across.originZ = 2;
+	CHECK(ApplyDedicatedCoopExitGridRelocation(across, moved) == Code::Planned && group.ubSectorX == 11 &&
+		group.ubSectorY == 1 && group.ubSectorZ == 0, "a map-edge plan relocates the whole group across the edge");
+	for (auto* actor : {&first, &second})
+		CHECK(actor->deployment().sectorX() == 11 && actor->deployment().strategicInsertionCode() == INSERTION_CODE_WEST &&
+			!actor->deployment().useExitGridForReentryDirection(),
+			"every member enters from the opposite edge (SetInsertionDataFromAdjacentMoveDirection)");
+	SectorInfo[SECTOR(12, 1)].ubNumTroops = 1;
+	auto hostile = edge; hostile.originX = 11; hostile.x = 12;
+	CHECK(ApplyDedicatedCoopExitGridRelocation(hostile, moved) == Code::HostileDestination && group.ubSectorX == 11,
+		"a destination that turned hostile is not entered");
+	SectorInfo[SECTOR(12, 1)].ubNumTroops = 0;
 
 	TrashExitGridTable();
 	gpGroupList = nullptr; ResetJa2StrategicGroupDirectory();

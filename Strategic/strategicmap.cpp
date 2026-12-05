@@ -4600,12 +4600,46 @@ void DoneFadeOutAdjacentSector( )
 
 
 
-BOOLEAN SoldierOKForSectorExit( TacticalActor * pSoldier, INT8 bExitDirection, INT32 usAdditionalData )//dnl ch56 151009
+// Whether sGridNo lies near enough to the map edge bExitDirection (NORTH/EAST/
+// SOUTH/WEST_STRATEGIC_MOVE) for a merc standing there to leave across it: the
+// screen-space band SoldierOKForSectorExit checks. Also the co-op client's
+// preflight for stock's exit arrows.
+BOOLEAN GridNoNearSectorExitEdge( INT32 sGridNo, INT8 bExitDirection )
 {
 	INT16 sXMapPos;
 	INT16 sYMapPos;
 	INT16 sWorldX;
 	INT16 sWorldY;
+
+	if ( TileIsOutOfBounds( sGridNo ) )
+		return(FALSE);
+
+	// get world absolute XY
+	ConvertGridNoToXY( sGridNo, &sXMapPos, &sYMapPos );
+
+	// Get screen coordinates for current position of soldier
+	GetWorldXYAbsoluteScreenXY( sXMapPos, sYMapPos, &sWorldX, &sWorldY );
+
+	// Check direction
+	switch ( bExitDirection )
+	{
+	case EAST_STRATEGIC_MOVE:
+		return( sWorldX >= ((gsTRX - gsTLX) - CHECK_DIR_X_DELTA) );
+
+	case WEST_STRATEGIC_MOVE:
+		return( sWorldX <= CHECK_DIR_X_DELTA );
+
+	case SOUTH_STRATEGIC_MOVE:
+		return( sWorldY >= ((gsBLY - gsTRY) - CHECK_DIR_Y_DELTA) );
+
+	case NORTH_STRATEGIC_MOVE:
+		return( sWorldY <= CHECK_DIR_Y_DELTA );
+	}
+	return(FALSE);
+}
+
+BOOLEAN SoldierOKForSectorExit( TacticalActor * pSoldier, INT8 bExitDirection, INT32 usAdditionalData )//dnl ch56 151009
+{
 	UINT8	ubDirection;
 	INT32 sGridNo;
 	INT16	sAPs;
@@ -4618,45 +4652,15 @@ BOOLEAN SoldierOKForSectorExit( TacticalActor * pSoldier, INT8 bExitDirection, I
 	if ( pSoldier->position().level() > 0 )
 		return(FALSE);
 
-	// get world absolute XY
-	ConvertGridNoToXY( pSoldier->position().gridNo(), &sXMapPos, &sYMapPos );
-
-	// Get screen coordinates for current position of soldier
-	GetWorldXYAbsoluteScreenXY( sXMapPos, sYMapPos, &sWorldX, &sWorldY );
-
 	// Check direction
 	switch ( bExitDirection )
 	{
 	case EAST_STRATEGIC_MOVE:
-
-		if ( sWorldX < ((gsTRX - gsTLX) - CHECK_DIR_X_DELTA) )
-		{
-			// NOT OK, return FALSE
-			return(FALSE);
-		}
-		break;
-
 	case WEST_STRATEGIC_MOVE:
-
-		if ( sWorldX > CHECK_DIR_X_DELTA )
-		{
-			// NOT OK, return FALSE
-			return(FALSE);
-		}
-		break;
-
 	case SOUTH_STRATEGIC_MOVE:
-
-		if ( sWorldY < ((gsBLY - gsTRY) - CHECK_DIR_Y_DELTA) )
-		{
-			// NOT OK, return FALSE
-			return(FALSE);
-		}
-		break;
-
 	case NORTH_STRATEGIC_MOVE:
 
-		if ( sWorldY > CHECK_DIR_Y_DELTA )
+		if ( !GridNoNearSectorExitEdge( pSoldier->position().gridNo(), bExitDirection ) )
 		{
 			// NOT OK, return FALSE
 			return(FALSE);

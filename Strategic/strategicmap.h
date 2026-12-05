@@ -175,6 +175,12 @@ BOOLEAN SectorIsPartOfTown( INT8 bTownId, INT16 sSectorX, INT16 sSectorY );
 //BOOLEAN IsThereAnyOneInThisTown( UINT8 ubTownId );
 
 
+// The map-edge band of SoldierOKForSectorExit for a ground-floor grid (also the
+// co-op client's exit-arrow preflight).
+BOOLEAN GridNoNearSectorExitEdge( INT32 sGridNo, INT8 bExitDirection );
+// Stock's insertion values for a merc arriving across a map edge (the opposite
+// edge's code) or through the exit grid at sAdditionalData (direction 255).
+UINT8 SetInsertionDataFromAdjacentMoveDirection( TacticalActor *pSoldier, UINT8 ubTacticalDirection, INT32 sAdditionalData );
 BOOLEAN SoldierOKForSectorExit( TacticalActor * pSoldier, INT8 bExitDirection, INT32 usAdditionalData );//dnl ch56 151009
 BOOLEAN OKForSectorExit( INT8 bExitDirection, INT32 usAdditionalData, UINT32 *puiTraverseTimeInMinutes );//dnl ch56 151009
 void SetupNewStrategicGame( );
