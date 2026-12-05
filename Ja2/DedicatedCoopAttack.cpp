@@ -4,11 +4,16 @@
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 #include "Items.h"
+#include "Animation Control.h"
+#include "TacticalActorPendingActionTypes.h"
 #include "connect.h"
 
 namespace
 {
 DedicatedCoopAttackState* bound = nullptr;
+// A walk-up that has not arrived after this many committed frames (two
+// minutes at the default 60 frames a second) has stalled.
+constexpr std::uint32_t ApproachFrameLimit = 7200;
 // A gun (with its rounds) or a melee weapon: a blade, a punching item or an
 // empty hand, which punches (item NOTHING is of the punch class).
 bool NativeWeapon(const TacticalActor& actor, std::uint16_t& item,
@@ -39,6 +44,8 @@ void DedicatedCoopAttackState::reset() noexcept
 {
 	occupied_ = false; sequence_ = world_ = 0; actor_ = {};
 	handItem_ = ammunition_ = 0; roundCommitted_ = false; melee_ = false;
+	approaching_ = false; approachAction_ = approachDirection_ = 0;
+	approachStrikeGrid_ = 0; approachFrames_ = 0;
 	outcome_ = DedicatedCoopAttackOutcome::Untracked; failure_ = nullptr;
 }
 bool BindDedicatedCoopAttackState(DedicatedCoopAttackState& state) noexcept
@@ -76,9 +83,78 @@ bool BeginDedicatedCoopAttack(std::uint64_t sequence, TacticalActor& actor) noex
 	return true;
 }
 
+bool BeginDedicatedCoopMeleeApproach(std::uint64_t sequence, TacticalActor& actor,
+	std::int32_t strikeGrid, std::uint8_t direction) noexcept
+{
+	if (!bound) return true;
+	if (!BeginDedicatedCoopAttack(sequence, actor)) return false;
+	if (!bound->melee_) { bound->reset(); return false; }
+	bound->approaching_ = true;
+	bound->approachAction_ = Item[bound->handItem_].usItemClass == IC_BLADE
+		? static_cast<std::uint8_t>(MERC_KNIFEATTACK) : static_cast<std::uint8_t>(MERC_PUNCH);
+	bound->approachStrikeGrid_ = strikeGrid;
+	bound->approachDirection_ = direction;
+	bound->approachFrames_ = 0;
+	return true;
+}
+
+void NoteDedicatedCoopMeleeArrival(TacticalActor& actor, bool began) noexcept
+{
+	if (!bound || !bound->occupied_ || !bound->approaching_ || bound->failure_ ||
+		bound->outcome_ != DedicatedCoopAttackOutcome::Pending ||
+		GetJa2TacticalEntityId(actor) != bound->actor_) return;
+	// From here the native chain is this attack's, as for an adjacent strike.
+	bound->approaching_ = false;
+	if (!began) bound->outcome_ = DedicatedCoopAttackOutcome::Interrupted;
+}
+
+const char* UpdateDedicatedCoopMeleeApproach() noexcept
+{
+	if (!bound || !bound->occupied_ || !bound->approaching_ || bound->failure_ ||
+		bound->outcome_ != DedicatedCoopAttackOutcome::Pending) return nullptr;
+	const auto& world = CaptureJa2TacticalWorld();
+	TacticalActor* const actor = world.loaded && world.worldGeneration == bound->world_
+		? ResolveJa2TacticalEntity(bound->actor_) : nullptr;
+	const char* why = nullptr;
+	if (!actor) why = "merc gone";
+	else
+	{
+		auto& pending = actor->pendingAction();
+		const bool ours = pending.action() == bound->approachAction_ &&
+			pending.secondaryData() == bound->approachStrikeGrid_ &&
+			static_cast<std::uint8_t>(pending.tertiaryData()) == bound->approachDirection_;
+		// Stock walks on while its route lasts (a door on the way, a tile wait)
+		// unless a sighting or interrupt halted it ("no AP to finish the move",
+		// which a new animation clears); a moving pose or a queued move is a
+		// walk under way.
+		const UINT16 animation = actor->animationPlayback().state();
+		const UINT16 queued = actor->animationIntent().pendingAnimation();
+		const bool moving = (animation < NUMANIMATIONSTATES && (gAnimControl[animation].uiFlags & ANIM_MOVING)) ||
+			(queued < NUMANIMATIONSTATES && (gAnimControl[queued].uiFlags & ANIM_MOVING));
+		const bool walking = !actor->movement().outOfActionPoints() &&
+			(actor->pathing().pathIndex() < actor->pathing().pathSize() || actor->movement().delayed() || moving);
+		if (!actor->roster().active() || !actor->roster().inSector() || actor->vitals().health() < OKLIFE)
+			why = "merc down";
+		else if (!ours) why = "cancelled";
+		else if (!walking) why = "stopped";
+		else if (++bound->approachFrames_ > ApproachFrameLimit) why = "stalled";
+		if (ours && why) pending.clearAction();
+	}
+	if (why)
+	{
+		bound->approaching_ = false;
+		bound->outcome_ = DedicatedCoopAttackOutcome::Interrupted;
+	}
+	return why;
+}
+
 void AbandonDedicatedCoopAttack(std::uint64_t sequence) noexcept
 {
 	if (!bound || !bound->occupied_ || bound->sequence_ != sequence) return;
+	// A walk-up refused before its route started: the caller restored stock's
+	// pending action, and no native chain began.
+	if (bound->approaching_ && bound->outcome_ == DedicatedCoopAttackOutcome::Pending && !bound->failure_)
+	{ bound->reset(); return; }
 	// This is only the synchronous pre-fire HandleItem refusal. A native
 	// completion already observed here is evidence that execution did mutate.
 	if (bound->outcome_ != DedicatedCoopAttackOutcome::Pending)
@@ -100,6 +176,9 @@ bool ResolveDedicatedCoopAttackOwner(TacticalActor*& actor) noexcept
 	if (!bound || !bound->occupied_ ||
 		bound->outcome_ != DedicatedCoopAttackOutcome::Pending) return false;
 	if (bound->failure_) return true;
+	// A merc still walking up owns no native chain yet; a chain ending now is
+	// someone else's (an enemy's interrupt, militia in real time).
+	if (bound->approaching_) return false;
 	const auto& world = CaptureJa2TacticalWorld();
 	if (!world.loaded || world.worldGeneration != bound->world_ ||
 		!(actor = ResolveJa2TacticalEntity(bound->actor_)))
@@ -112,7 +191,7 @@ bool ResolveDedicatedCoopAttackOwner(TacticalActor*& actor) noexcept
 
 void CompleteDedicatedCoopAttack(TacticalActor& actor) noexcept
 {
-	if (!bound || !bound->occupied_ || bound->failure_ ||
+	if (!bound || !bound->occupied_ || bound->failure_ || bound->approaching_ ||
 		bound->outcome_ != DedicatedCoopAttackOutcome::Pending) return;
 	TacticalActor* exact = nullptr;
 	if (!ResolveDedicatedCoopAttackOwner(exact) || exact != &actor)
@@ -142,6 +221,8 @@ void RecordDedicatedCoopAttackStrike(TacticalActor& actor, std::uint16_t item) n
 {
 	if (!bound || !bound->occupied_ || bound->outcome_ != DedicatedCoopAttackOutcome::Pending ||
 		GetJa2TacticalEntityId(actor) != bound->actor_) return;
+	if (bound->approaching_)
+	{ bound->failure_ = "native attack struck before its walk-up arrived"; return; }
 	TacticalActor* exact = nullptr;
 	if (!ResolveDedicatedCoopAttackOwner(exact) || exact != &actor || !bound->melee_ || item != bound->handItem_)
 	{ bound->failure_ = "native attack struck with a different weapon or actor"; return; }

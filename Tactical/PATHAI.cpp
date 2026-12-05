@@ -4125,6 +4125,41 @@ INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction) 
 	catch (...) { return NOWHERE; }
 }
 
+// Stock's melee walk-up tile (HandleItem: a punch searches the four straight
+// neighbours, a blade all eight) and its cursor cost (CalcTotalAPsToAttack,
+// which plots the walk), inside a probe scope: no campaign random, every
+// borrowed path global and the merc's melee path cache come back. NOWHERE
+// when there is no tile or no path to it.
+INT32 FindMeleeActionGrid(TacticalActor& merc, INT32 targetGrid, bool blade, UINT8& direction,
+	INT32& strikeGrid, INT16& apCost) noexcept
+{
+	strikeGrid = NOWHERE;
+	apCost = 0;
+	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||
+		!guiPathingData || !pathQ || !trailTree)
+		return NOWHERE;
+	try
+	{
+		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH);
+		SimulationRandom probeRandom(0);
+		const SoldierMeleeApproachComponent cache = merc.meleeApproach();
+		INT32 grid = NOWHERE;
+		{
+			const PathProbeScope scope(merc, scratch.data(), probeRandom);
+			grid = blade ? FindAdjacentGridEx(&merc, targetGrid, &direction, &strikeGrid, TRUE, FALSE, true)
+				: FindAdjacentGridEx(&merc, targetGrid, &direction, &strikeGrid, TRUE, FALSE);
+			if (grid != NOWHERE && grid != merc.position().gridNo() &&
+				PlotPath(&merc, grid, NO_COPYROUTE, NO_PLOT, TEMPORARY, merc.movement().mode(), NOT_STEALTH, FORWARD,
+					merc.actionPoints().current()) <= 0)
+				grid = NOWHERE;
+			if (grid != NOWHERE) apCost = CalcTotalAPsToAttack(&merc, targetGrid, TRUE, 0);
+		}
+		merc.meleeApproach() = cache;
+		return probeRandom.healthy() ? grid : NOWHERE;
+	}
+	catch (...) { return NOWHERE; }
+}
+
 bool FindBestPathForMoveAdmission(TacticalActor& actor, INT32 destination,
 	INT8 level, INT16 movementMode, UINT8& firstDirection, TacticalMoveFailure* failure) noexcept
 {

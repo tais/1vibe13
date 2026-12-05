@@ -417,11 +417,13 @@ void PollClimbTrigger()
 	std::fflush(stdout);
 }
 
-// Fixture-only: "melee-trigger.txt" ("<slot> <incarnation> fist|knife"), in
-// the player's turn of a battle: that merc's hand is emptied (fist) or given a
-// knife from the game data (its old hand item is set aside), the merc is put
-// on a free tile next to the nearest enemy, facing it, and looks. The stab or
-// punch is the player's F + Enter through the shipping controller.
+// Fixture-only: "melee-trigger.txt" ("<slot> <incarnation> fist|knife [far]"),
+// in the player's turn of a battle: that merc's hand is emptied (fist) or given
+// a knife from the game data (its old hand item is set aside), the merc is put
+// on a free tile next to the nearest enemy (with "far": two or three tiles
+// from an enemy it then sees, where stock's melee walks it up first and the
+// walk and strike are affordable), facing it, and looks. The stab or punch is
+// the player's through the shipping client.
 void PollMeleeTrigger()
 {
 	static bool done = false;
@@ -430,15 +432,18 @@ void PollMeleeTrigger()
 	done = true;
 	unsigned slot = 0, incarnation = 0;
 	char mode[16] = {};
+	char reach[16] = {};
 	bool parsed = false; // slot 0 is a real merc slot
 	if (FILE* file = std::fopen("melee-trigger.txt", "r"))
 	{
-		parsed = std::fscanf(file, "%u %u %15s", &slot, &incarnation, mode) == 3;
+		const int fields = std::fscanf(file, "%u %u %15s %15s", &slot, &incarnation, mode, reach);
+		parsed = fields == 3 || (fields == 4 && std::strcmp(reach, "far") == 0);
 		std::fclose(file);
 	}
 	std::error_code ignored;
 	std::filesystem::rename(trigger, "melee-trigger.consumed", ignored);
 	const bool knife = std::strcmp(mode, "knife") == 0;
+	const bool walkUp = std::strcmp(reach, "far") == 0;
 	TacticalActor* merc = parsed ? ResolveJa2TacticalEntity(TacticalEntityId{static_cast<std::uint16_t>(slot), static_cast<std::uint32_t>(incarnation)}) : nullptr;
 	const auto refuse = [&](const char* why) {
 		std::printf("[co-op entry test] melee placement refused: actor=%u:%u; %s\n", slot, incarnation, why);
@@ -475,7 +480,7 @@ void PollMeleeTrigger()
 			break;
 		}
 	}
-	if (!enemy || (site != origin && !TeleportSoldier(merc, site, TRUE))) { refuse("no free tile next to an enemy"); return; }
+	if (!walkUp && (!enemy || (site != origin && !TeleportSoldier(merc, site, TRUE)))) { refuse("no free tile next to an enemy"); return; }
 	OBJECTTYPE& hand = merc->inventory()[HANDPOS];
 	if (hand.exists())
 	{
@@ -489,19 +494,86 @@ void PollMeleeTrigger()
 		if (!CreateItem(blade, 100, &object)) { refuse("could not create the knife"); return; }
 		hand = object;
 	}
-	const UINT8 facing = static_cast<UINT8>(GetDirectionToGridNoFromGridNo(enemy->position().gridNo(), merc->position().gridNo()));
-	(void)TacticalActorOrientation::setDirection(*merc, facing);
-	HandleSight(merc, SIGHT_LOOK);
-	const UINT8 direction = 0;
-	INT32 adjusted = NOWHERE;
-	UINT8 found = direction;
-	const INT32 action = FindAdjacentGridEx(merc, enemy->position().gridNo(), &found, &adjusted, TRUE, FALSE);
+	// Stock's HandleItem search: a punch from the four straight neighbours, a
+	// blade from all eight.
+	const auto actionGrid = [&](TacticalActor& foe) {
+		UINT8 found = 0;
+		INT32 adjusted = NOWHERE;
+		return knife ? FindAdjacentGridEx(merc, foe.position().gridNo(), &found, &adjusted, TRUE, FALSE, true)
+			: FindAdjacentGridEx(merc, foe.position().gridNo(), &found, &adjusted, TRUE, FALSE);
+	};
+	const auto look = [&](TacticalActor& foe) {
+		// Facing it at rest, as stock's paired direction events leave a merc:
+		// a half-finished turn would hold every later move. (Stock's
+		// GetDirectionToGridNoFromGridNo(a, b) points from a to b.)
+		const UINT8 facing = GetDirectionFromGridNo(foe.position().gridNo(), merc);
+		(void)TacticalActorOrientation::setDirection(*merc, facing);
+		(void)TacticalActorOrientation::setDesiredDirection(*merc, facing);
+		HandleSight(merc, SIGHT_LOOK);
+		// Stock's melee cursor takes any hostile the team sees.
+		return merc->awareness().opponentKnowledge()[foe.identity().id()] == SEEN_CURRENTLY ||
+			gbPublicOpplist[OUR_TEAM][foe.identity().id()] == SEEN_CURRENTLY;
+	};
+	if (walkUp)
+	{
+		// The free tiles two or three steps from the enemies, those the team
+		// sees now first, then nearest the merc's own tile; the first the
+		// enemy is seen from (walls hide many), whose walk-up and strike the
+		// merc can afford, is the site.
+		const auto searchStart = std::chrono::steady_clock::now();
+		enemy = nullptr;
+		std::vector<std::pair<INT32, std::pair<INT32, TacticalActor*>>> sites;
+		for (SoldierID id = gTacticalStatus.Team[ENEMY_TEAM].bFirstID; id <= gTacticalStatus.Team[ENEMY_TEAM].bLastID; ++id)
+		{
+			auto* candidate = GetJa2SoldierRepository().resolve(id);
+			if (!candidate || OK_ENEMY_MERC(candidate) == FALSE || candidate->position().level() != 0) continue;
+			INT16 x = 0, y = 0;
+			ConvertGridNoToXY(candidate->position().gridNo(), &x, &y);
+			for (INT16 dy = -3; dy <= 3; ++dy)
+				for (INT16 dx = -3; dx <= 3; ++dx)
+				{
+					if (x + dx < 0 || y + dy < 0 || x + dx >= WORLD_COLS || y + dy >= WORLD_ROWS) continue;
+					const INT32 grid = MAPROWCOLTOPOS(y + dy, x + dx);
+					const INT32 steps = PythSpacesAway(grid, candidate->position().gridNo());
+					if (steps < 2 || steps > 3 || (grid != origin && !NewOKDestination(merc, grid, TRUE, 0))) continue;
+					const bool seenNow = gbPublicOpplist[OUR_TEAM][candidate->identity().id()] == SEEN_CURRENTLY;
+					sites.push_back({(seenNow ? 0 : 1000) + PythSpacesAway(origin, grid), {grid, candidate}});
+				}
+		}
+		std::stable_sort(sites.begin(), sites.end(),
+			[](const auto& left, const auto& right) { return left.first < right.first; });
+		std::size_t tried = 0;
+		unsigned moved = 0, unseen = 0, unreachable = 0, beside = 0, unaffordable = 0;
+		for (; tried < sites.size() && tried < 400 && !enemy; ++tried)
+		{
+			TacticalActor& foe = *sites[tried].second.second;
+			const INT32 grid = sites[tried].second.first;
+			if (grid != merc->position().gridNo() && !TeleportSoldier(merc, grid, TRUE)) continue;
+			++moved;
+			const bool seen = look(foe);
+			const INT32 action = actionGrid(foe);
+			const INT16 cost = CalcTotalAPsToAttack(merc, foe.position().gridNo(), TRUE, 0);
+			if (!seen) ++unseen;
+			else if (action == NOWHERE) ++unreachable;
+			else if (action == grid) ++beside;
+			else if (cost <= 0 || cost > merc->actionPoints().current()) ++unaffordable;
+			else enemy = &foe;
+		}
+		std::printf("[co-op entry test] melee walk-up search: sites=%zu; tried=%zu; moved=%u; unseen=%u; "
+			"unreachable=%u; beside=%u; unaffordable=%u; ms=%lld\n", sites.size(), tried, moved, unseen, unreachable,
+			beside, unaffordable, static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+				std::chrono::steady_clock::now() - searchStart).count()));
+		if (!enemy) { refuse("no tile two or three steps from an enemy to walk up from"); return; }
+	}
+	const bool sees = look(*enemy);
+	const INT32 action = actionGrid(*enemy);
+	const INT16 cost = CalcTotalAPsToAttack(merc, enemy->position().gridNo(), TRUE, 0);
 	const TacticalEntityId target = GetJa2TacticalEntityId(*enemy);
 	std::printf("[co-op entry test] melee placed: actor=%u:%u; target=%u:%u; grid=%d; target-grid=%d; hand=%u; "
-		"action-grid=%d; sees=%d\n", slot, incarnation, unsigned(target.slot), unsigned(target.incarnation),
-		int(merc->position().gridNo()), int(enemy->position().gridNo()),
+		"action-grid=%d; sees=%d; cost=%d; ap=%d\n", slot, incarnation, unsigned(target.slot),
+		unsigned(target.incarnation), int(merc->position().gridNo()), int(enemy->position().gridNo()),
 		unsigned(merc->inventory()[HANDPOS].exists() ? merc->inventory()[HANDPOS].usItem : NOTHING), int(action),
-		merc->awareness().opponentKnowledge()[enemy->identity().id()] == SEEN_CURRENTLY ? 1 : 0);
+		sees ? 1 : 0, int(cost), int(merc->actionPoints().current()));
 	std::fflush(stdout);
 }
 

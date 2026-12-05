@@ -30,6 +30,9 @@ public:
 
 private:
 	friend bool BeginDedicatedCoopAttack(std::uint64_t, TacticalActor&) noexcept;
+	friend bool BeginDedicatedCoopMeleeApproach(std::uint64_t, TacticalActor&, std::int32_t, std::uint8_t) noexcept;
+	friend void NoteDedicatedCoopMeleeArrival(TacticalActor&, bool) noexcept;
+	friend const char* UpdateDedicatedCoopMeleeApproach() noexcept;
 	friend void AbandonDedicatedCoopAttack(std::uint64_t) noexcept;
 	friend bool ResolveDedicatedCoopAttackOwner(TacticalActor*&) noexcept;
 	friend void CompleteDedicatedCoopAttack(TacticalActor&) noexcept;
@@ -47,6 +50,13 @@ private:
 	std::uint16_t ammunition_ = 0;
 	bool roundCommitted_ = false; // a round fired or, in melee, the strike resolved
 	bool melee_ = false;
+	// A stab or punch at a distant target walks first (stock's pending strike):
+	// the attack is the merc's until the walk ends, but no native chain is yet.
+	bool approaching_ = false;
+	std::uint8_t approachAction_ = 0; // stock's MERC_PUNCH or MERC_KNIFEATTACK
+	std::uint8_t approachDirection_ = 0;
+	std::int32_t approachStrikeGrid_ = 0;
+	std::uint32_t approachFrames_ = 0;
 	DedicatedCoopAttackOutcome outcome_ = DedicatedCoopAttackOutcome::Untracked;
 	const char* failure_ = nullptr;
 };
@@ -55,6 +65,21 @@ bool BindDedicatedCoopAttackState(DedicatedCoopAttackState&) noexcept;
 void UnbindDedicatedCoopAttackState(DedicatedCoopAttackState&) noexcept;
 bool DedicatedCoopAttackPending() noexcept;
 bool BeginDedicatedCoopAttack(std::uint64_t sequence, TacticalActor& actor) noexcept;
+// A stab or punch that walks up first: stock's HandleItem gives the merc a
+// pending strike at strikeGrid in `direction` and a route to its action tile.
+// The attack stays pending (orders wait) while the merc walks; its native chain
+// starts on arrival (NoteDedicatedCoopMeleeArrival), when the tracker takes
+// ownership of it as for an adjacent strike.
+bool BeginDedicatedCoopMeleeApproach(std::uint64_t sequence, TacticalActor& actor,
+	std::int32_t strikeGrid, std::uint8_t direction) noexcept;
+// Stock's arrival (Overhead's pending MERC_PUNCH / MERC_KNIFEATTACK) after it
+// asked the native attack to begin: `began` is what that returned.
+void NoteDedicatedCoopMeleeArrival(TacticalActor& actor, bool began) noexcept;
+// Once per committed frame: a walk that stopped short (a sighting or interrupt
+// halt, a cancelled pending strike, the merc down or gone, or a stall) ends the
+// attack as interrupted, and stock's leftover pending strike is dropped so it
+// can never fire untracked. Returns why it ended the walk, or null.
+const char* UpdateDedicatedCoopMeleeApproach() noexcept;
 void AbandonDedicatedCoopAttack(std::uint64_t sequence) noexcept;
 // true means this chain belongs to the co-op tracker, including a failed
 // resolution. A null output must never fall back to the UI-selected actor.

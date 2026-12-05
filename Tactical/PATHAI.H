@@ -223,6 +223,12 @@ INT32 FindTalkApproachGrid(TacticalActor& merc, INT32 npcGrid, UINT16 movementMo
 // Stock's tile for using a door (FindAdjacentGridEx with the door flag), found
 // inside a probe scope. NOWHERE when the merc can't get there.
 INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction) noexcept;
+// Stock's melee walk-up (HandleItem's punch and blade searches) and the cost
+// stock's melee cursor shows (CalcTotalAPsToAttack, the walk included), found
+// inside a probe scope: the tile the merc strikes from, the tile and direction
+// it strikes. NOWHERE when there is no such tile or no path to it.
+INT32 FindMeleeActionGrid(TacticalActor& merc, INT32 targetGrid, bool blade, UINT8& direction,
+	INT32& strikeGrid, INT16& apCost) noexcept;
 INT32 UIPlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
 INT32 EstimatePlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
 

@@ -3552,7 +3552,7 @@ private:
 			FullEngineCoopClientPresentationView presentation;
 			if (!valid || !cursor.exhausted() || values[0] >= UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX ||
 				values[2] >= UINT16_MAX || values[3] == 0 || values[3] > UINT32_MAX || !runtime.presentationView(presentation))
-			{ ReplyError(request, "MELEE needs the slot/incarnation of an owned merc and of an adjacent hostile"); return; }
+			{ ReplyError(request, "MELEE needs the slot/incarnation of an owned merc and of a hostile on its level"); return; }
 			FullEngineCoopClientControllerView view = ControllerView(presentation);
 			controller_.synchronize(view);
 			controller_.cancelAttackTargeting();

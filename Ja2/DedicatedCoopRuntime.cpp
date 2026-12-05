@@ -3452,6 +3452,13 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		impl_->fail(DedicatedCoopRuntimeError::InvalidState, "campaign.meanwhile", failure);
 		return;
 	}
+	// A stab or punch that walks up first (4.4b) and stopped short ends as
+	// interrupted; stock's leftover pending strike goes with it.
+	if (const char* const why = UpdateDedicatedCoopMeleeApproach())
+	{
+		std::printf("[dedicated] melee walk-up ended (%s)\n", why);
+		std::fflush(stdout);
+	}
 	if (const char* failure = impl_->nativeAttack.failure())
 	{
 		impl_->fail(DedicatedCoopRuntimeError::InvalidState, "tactical.attack", failure);

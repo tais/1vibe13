@@ -5236,21 +5236,59 @@ require_ordered_fragments(coop_traverse_screen_source
   "case 'j':"
   "(void)Submit(Controller.traverse(view,")
 
-# 4.4 melee (first slice): a stock stab or punch (hand item class; an empty
-# hand punches) at an adjacent hostile the merc sees, from the tile the stock
-# action-grid search would walk it to (no walk-up), through the stock
-# HandleItem; the attack tracker counts the strike as the committed attack.
+# 4.4 melee: a stock stab or punch (hand item class; an empty hand punches)
+# at a hostile on the merc's level the team sees, with stock's melee cursor AP
+# (walk and strike), through the stock HandleItem; the attack tracker counts
+# the strike as the committed attack. 4.4b walk-up: stock's HandleItem search
+# (FindMeleeActionGrid, a path probe with its own random) picks the tile to
+# strike from; a merc not standing there gets stock's pending strike and walks
+# first, admitted as any co-op walk, and the tracker takes the native chain
+# only on arrival. A route that started against the plan fails closed.
 require_ordered_fragments(coop_traverse_command_source
-  "A co-op stab or punch must be adjacent, seen, by a melee hand item, with the stock AP"
+  "A co-op stab or punch must be seen, by a melee hand item, from stock's action tile, with the stock AP"
   "bool ResolveAuthoritativeMeleeAttack(const AuthoritativeMeleeAttackCommand& command,"
   "gbPublicOpplist[attacker->roster().team()][targetId] != SEEN_CURRENTLY)"
   "const UINT16 item = hand.exists() ? hand.usItem : NOTHING;"
   "(Item[item].usItemClass != IC_BLADE && Item[item].usItemClass != IC_PUNCH))"
-  "if (FindAdjacentGridEx(attacker, command.expectedTargetGrid, &direction, &adjustedGrid, TRUE, FALSE) !="
-  "const INT16 actionPointCost = CalcTotalAPsToAttack(attacker, command.expectedTargetGrid, TRUE, 0);"
-  "if (!ResolveAuthoritativeMeleeAttack(value, soldier, target))"
-  "if (!BeginDedicatedCoopAttack(sequence, *soldier))"
-  "const INT32 result = HandleItemFromWeaponConfigurationCommand(")
+  "found.actionGrid = FindMeleeActionGrid(*attacker, command.expectedTargetGrid,"
+  "EnoughPoints(attacker, actionPointCost, 0, FALSE) == FALSE)"
+  "if (found.actionGrid != attacker->position().gridNo() &&"
+  "!TacticalActorRouteExecution::canBeginMoveToGrid(*attacker, found.actionGrid,"
+  "if (!ResolveAuthoritativeMeleeAttack(value, soldier, target, plan))"
+  "const bool walkUp = plan.actionGrid != soldier->position().gridNo();"
+  "if (walkUp ? !BeginDedicatedCoopMeleeApproach(sequence, *soldier, plan.strikeGrid, plan.direction)"
+  ": !BeginDedicatedCoopAttack(sequence, *soldier))"
+  "const INT32 result = HandleItemFromWeaponConfigurationCommand("
+  "pending.secondaryData() == plan.strikeGrid && UINT8(pending.tertiaryData()) == plan.direction;"
+  "if (walkUp && routeStarted)"
+  "MarkJa2TacticalWorldIntegrityFailure();"
+  "soldier->pendingAction().action() = previousAction;"
+  "AbandonDedicatedCoopAttack(sequence);")
+file(READ "${SOURCE_ROOT}/Tactical/PATHAI.cpp" coop_melee_probe_source)
+require_ordered_fragments(coop_melee_probe_source
+  "The melee action tile must come from stock's HandleItem search inside a path probe that changes nothing"
+  "INT32 FindMeleeActionGrid(TacticalActor& merc, INT32 targetGrid, bool blade, UINT8& direction,"
+  "const PathProbeScope scope(merc, scratch.data(), probeRandom);"
+  "FindAdjacentGridEx(&merc, targetGrid, &direction, &strikeGrid, TRUE, FALSE, true)"
+  ": FindAdjacentGridEx(&merc, targetGrid, &direction, &strikeGrid, TRUE, FALSE);"
+  "apCost = CalcTotalAPsToAttack(&merc, targetGrid, TRUE, 0);"
+  "merc.meleeApproach() = cache;"
+  "return probeRandom.healthy() ? grid : NOWHERE;")
+file(READ "${SOURCE_ROOT}/Tactical/Overhead.cpp" coop_melee_arrival_source)
+require_ordered_fragments(coop_melee_arrival_source
+  "Both stock walk-up arrivals must hand the co-op attack tracker its native chain"
+  "else if ( pSoldier->pendingAction().action() == MERC_PUNCH    )"
+  "const bool began = TacticalActorCombatActions::beginPunchAttack("
+  "NoteDedicatedCoopMeleeArrival( *pSoldier, began );"
+  "pSoldier->pendingAction().clearAction();"
+  "const bool began = TacticalActorCombatActions::beginBladeAttack("
+  "NoteDedicatedCoopMeleeArrival( *pSoldier, began );"
+  "pSoldier->pendingAction().clearAction();")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_melee_runtime_source)
+require_ordered_fragments(coop_melee_runtime_source
+  "The runtime must end a halted walk-up every committed frame, before the attack tracker's failure check"
+  "if (const char* const why = UpdateDedicatedCoopMeleeApproach())"
+  "if (const char* failure = impl_->nativeAttack.failure())")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopAttack.cpp" coop_melee_tracker_source)
 require_ordered_fragments(coop_melee_tracker_source
   "The attack tracker must accept melee hands and commit a melee attack only at its strike"
@@ -5260,6 +5298,21 @@ require_ordered_fragments(coop_melee_tracker_source
   "void RecordDedicatedCoopAttackStrike(TacticalActor& actor, std::uint16_t item) noexcept"
   "!bound->melee_ || item != bound->handItem_)"
   "bound->roundCommitted_ = true;")
+require_ordered_fragments(coop_melee_tracker_source
+  "A walk-up must own no native chain and strike nothing until it arrives, and a halted walk must end interrupted"
+  "bool BeginDedicatedCoopMeleeApproach(std::uint64_t sequence, TacticalActor& actor,"
+  "if (!bound->melee_) { bound->reset(); return false; }"
+  "bound->approaching_ = true;"
+  "void NoteDedicatedCoopMeleeArrival(TacticalActor& actor, bool began) noexcept"
+  "if (!began) bound->outcome_ = DedicatedCoopAttackOutcome::Interrupted;"
+  "const char* UpdateDedicatedCoopMeleeApproach() noexcept"
+  "else if (!ours) why = \"cancelled\";"
+  "else if (!walking) why = \"stopped\";"
+  "else if (++bound->approachFrames_ > ApproachFrameLimit) why = \"stalled\";"
+  "if (ours && why) pending.clearAction();"
+  "bound->outcome_ = DedicatedCoopAttackOutcome::Interrupted;"
+  "if (bound->approaching_) return false;"
+  "{ bound->failure_ = \"native attack struck before its walk-up arrived\"; return; }")
 file(READ "${SOURCE_ROOT}/Tactical/Weapons.cpp" coop_melee_strike_source)
 require_ordered_fragments(coop_melee_strike_source
   "The native melee dispatch must report each strike to the attack tracker"
@@ -15452,6 +15505,11 @@ require_ordered_fragments(dedicated_live_aimed_controller_candidate_slice
   "candidate->inSector"
   "candidate->life <= 0"
   "candidate->hostileToPlayerTeam")
+# 4.4b: stock's melee cursor offers any hostile on the merc's level; the
+# authority walks the merc up to one farther than a neighbouring tile.
+require_ordered_fragments(dedicated_live_aimed_controller_candidate_slice
+  "Melee targeting must offer every hostile on the merc's level, as stock's melee cursor does"
+  "return !meleeTargeting_ || (candidate->level == actor->level && candidate->grid >= 0);")
 
 extract_brace_bounded_slice(dedicated_live_client_controller_code
   "bool FullEngineCoopClientController::adjustAttackAim(int delta) noexcept"

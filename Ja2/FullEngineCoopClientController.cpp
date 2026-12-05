@@ -989,13 +989,9 @@ bool FullEngineCoopClientController::attackTargetCandidate(
 	if (actor == nullptr || candidate == nullptr || !candidate->active ||
 		!candidate->inSector || candidate->life <= 0 || !candidate->hostileToPlayerTeam)
 		return false;
-	if (!meleeTargeting_) return true;
-	// A stab or punch reaches the eight tiles around the merc on its level.
-	const std::int32_t columns = view.snapshot->dimensions().columns;
-	if (columns <= 0 || candidate->level != actor->level || actor->grid < 0 || candidate->grid < 0) return false;
-	const std::int32_t rows = actor->grid / columns - candidate->grid / columns;
-	const std::int32_t cols = actor->grid % columns - candidate->grid % columns;
-	return rows >= -1 && rows <= 1 && cols >= -1 && cols <= 1 && (rows != 0 || cols != 0);
+	// As stock's melee cursor: any hostile on the merc's level; one farther
+	// than a neighbouring tile is walked up to first (the authority's call).
+	return !meleeTargeting_ || (candidate->level == actor->level && candidate->grid >= 0);
 }
 
 bool FullEngineCoopClientController::selectTargetRelative(

@@ -4615,8 +4615,9 @@ clients show the stock attack AP spent (punch 100 -> 83; knife 96 -> 72 or
 miss 50 -> 50 (knife). Negative control: with the executor discarding, every
 strike is refused and the probe fails. Codec, journal, host, intent and
 controller tests cover the new command, intent and targeting. Not yet: walking
-up to a distant target before striking (stock does it with a pending action),
-stealing, and throwing knives (the throw slice covers thrown items generally).
+up to a distant target before striking (stock does it with a pending action;
+done in Phase 4.4b below), stealing, and throwing knives (the throw slice
+covers thrown items generally).
 
 ## Phase 5.5 (first slice): a merc bandages itself; halted mercs can act
 
@@ -6524,3 +6525,115 @@ by stock's auto-bandage charge: 111608 -> 111674"; with stock's first aid
 skipped in the headless run, it ends "stalled" after the 120 s limit (stock's
 cap of 125 s charged) and the probe fails with "did not run to stock's
 completion".
+
+## Phase 4.4b: stock's melee walk-up (server + client)
+
+- Stock: the knife or fist cursor shows on any hostile on the merc's level.
+  A click from afar walks the merc to the tile stock's `HandleItem` picks
+  (`FindAdjacentGridEx`: the four straight neighbours for a punch, all eight
+  for a blade), with a pending `MERC_KNIFEATTACK` / `MERC_PUNCH`. The strike
+  starts on arrival, in the pending-action block of `Overhead.cpp`. The
+  cursor's AP is the walk plus the strike (`CalcTotalAPsToAttack` plots the
+  path).
+- Before: the co-op client offered only hostiles on the eight neighbouring
+  tiles. The server refused unless the merc already stood on the action tile.
+  It also used the four-direction search for knives, so it refused a diagonal
+  stab that stock allows.
+- Server: `ResolveAuthoritativeMeleeAttack` asks `FindMeleeActionGrid`
+  (`Tactical/PATHAI.cpp`). That runs stock's `HandleItem` search per weapon
+  class, requires a path to the tile and computes stock's cursor AP. It runs
+  inside the path probe scope from 10.10: its own random, and every path
+  global plus the merc's melee path cache come back. The AP must be
+  affordable. A walk-up must also pass the co-op move admission
+  (`canBeginMoveToGrid`), as any walk does.
+- The executor runs stock's `HandleItem`. For a walk-up it then checks that
+  `HandleItem` gave the merc exactly the planned pending strike and a route
+  to the planned tile. If a route started against the plan, the run fails
+  closed (world integrity). If no route started, stock's previous pending
+  action is put back and the command is discarded.
+- Attack tracker: a walk-up binds the attack as "approaching". While the merc
+  walks, no native attack chain is its own, so one ending meanwhile (an
+  enemy's interrupt shot) is someone else's. A strike before arrival fails
+  the run. On arrival both stock branches (punch and blade) report to the
+  tracker (`NoteDedicatedCoopMeleeArrival`). From then on it follows the
+  native chain as for an adjacent strike, or ends as interrupted if stock's
+  begin refused.
+- Each committed frame the runtime checks the walk
+  (`UpdateDedicatedCoopMeleeApproach`). The attack ends as interrupted when
+  the merc is gone or down, when stock's pending strike was replaced
+  (cancelled), when the walk halted (stopped: stock's halt for a sighting or
+  an interrupt), or after 7200 frames (stalled). Stock's leftover pending
+  strike is cleared. The receipt is Cancelled with `NativeAttackInterrupted`,
+  and the server logs "[dedicated] melee walk-up ended (why)".
+- Client: melee targeting offers every hostile on the merc's level. In
+  turn-based combat the first click locks the target and the second strikes,
+  as before (11.1).
+
+Not like stock:
+- Every player's orders wait during the walk (`commandsBlocked`: an attack is
+  pending). Stock locks its own interface during a walk-up too (`SetUIBusy`).
+- A walk halted short drops the strike, and the owner clicks again. Stock
+  keeps the pending strike until the next order replaces it.
+
+Tests: native `native_coop_melee_approach` (the attack fixture's
+`--melee-approach` mode):
+- an unbound tracker tracks nothing; a walk-up stays pending while the merc
+  walks, owns no native chain and refuses a second attack; walking counts a
+  moving pose, a queued move and a delayed step; an unrelated attack ending
+  meanwhile is not claimed;
+- stock's sighting halt ends it "stopped" (stock's pending strike cleared);
+  a stop ends it "cancelled", as does another pending action, which it leaves
+  untouched; a merc below OKLIFE ends it "merc down"; 7200 frames end it
+  "stalled"; an abandoned walk-up resets;
+- another merc's arrival is ignored; the arrival hands over the native
+  chain, which completes the attack at the strike; an arrival whose begin
+  refused ends it interrupted;
+- for a knife, a pending punch does not match, and a strike before arrival
+  fails closed.
+
+Also: the controller test (`TestMeleeTargetingOffersHostilesOnTheMercsLevel`:
+a hostile two tiles away is offered and locked, one on a roof is not), the
+probe's helper tests, and ratchet rules (the resolve and executor, the
+probe, both arrival branches, the tracker, the runtime poll and the client's
+candidate rule).
+
+Negative controls (native): without the leftover-strike clear the fixture
+fails three checks; without the owner guard during the walk, two.
+
+Installed evidence (`full_engine_coop_installed_melee.py --walk-up
+--mode knife|fist`). In the untouched starter battle at the player's turn,
+the test host arms the merc (a knife from the game data, or an empty hand),
+puts it two or three tiles from an enemy the team sees, facing it, and logs
+stock's action tile and cursor cost. Client A then uses stock's mouse: a
+click on the merc's TEAM face selects it, the mouse on the enemy shows
+stock's knife or fist cursor, one click locks the target and a second
+strikes. The probe requires that:
+- both clients showed every order waiting during the walk;
+- both clients showed the merc moving from its tile onto stock's action
+  tile, next to the enemy;
+- the receipt was Applied after the strike;
+- both clients showed the AP spent.
+
+Runs:
+- knife: 6133 -> 6292 -> 6451 with one click, AP 100 -> 54 (46 spent;
+  stock's cursor shows 49 for this strike), enemy life 50 -> 16;
+- knife: 6294 -> 6293 -> 6292 -> 6451, AP 96 -> 45 (51 spent, as the cursor
+  shows), and the stab killed the enemy;
+- fist: 6294 -> 6293 -> 6292 -> 6451, AP 96 -> 49 (47 spent, as the cursor
+  shows), enemy life 50 -> 44.
+
+None of the walks was halted, so the halt path is proven only by the native
+fixture. The probe clicks again after a halted attempt, at most three times.
+
+The adjacent modes still pass: knife AP 96 -> 76 (enemy life 50 -> 23),
+fist AP 96 -> 80 (a miss). Negative control (the server refusing a strike
+unless the merc already stands on the action tile, the old rule): the
+walk-up probe fails with "the knife walk-up was refused" (status 2,
+reason 12).
+
+Fixed along the way in the test host: its placement turned the merc away
+from the enemy. Stock's `GetDirectionToGridNoFromGridNo(a, b)` points from
+`a` to `b`, despite its name; the host now uses stock's
+`GetDirectionFromGridNo`. The placement also leaves the merc at rest
+(direction and desired direction equal): a half-finished turn holds every
+co-op move.

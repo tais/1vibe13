@@ -1433,10 +1433,12 @@ BOOLEAN ExecuteOverhead( )
                                         // for the benefit of the AI
                                         pSoldier->aiPlanning().action() = AI_ACTION_KNIFE_STAB;
 
-                                        (void)TacticalActorCombatActions::beginPunchAttack(
+                                        const bool began = TacticalActorCombatActions::beginPunchAttack(
                                             *pSoldier,
                                             pSoldier->pendingAction().secondaryData(),
                                             pSoldier->pendingAction().tertiaryData() );
+                                        // A co-op walk-up's attack takes its native chain from here.
+                                        NoteDedicatedCoopMeleeArrival( *pSoldier, began );
                                         pSoldier->pendingAction().clearAction();
                                     }
                                     else if ( pSoldier->pendingAction().action() == MERC_TALK )
@@ -1458,10 +1460,12 @@ BOOLEAN ExecuteOverhead( )
                                         // for the benefit of the AI
                                         pSoldier->aiPlanning().action() = AI_ACTION_KNIFE_STAB;
 
-                                        (void)TacticalActorCombatActions::beginBladeAttack(
+                                        const bool began = TacticalActorCombatActions::beginBladeAttack(
                                             *pSoldier,
                                             pSoldier->pendingAction().secondaryData(),
                                             pSoldier->pendingAction().tertiaryData() );
+                                        // A co-op walk-up's attack takes its native chain from here.
+                                        NoteDedicatedCoopMeleeArrival( *pSoldier, began );
                                         pSoldier->pendingAction().clearAction();
                                     }
                                     else if ( pSoldier->pendingAction().action() == MERC_GIVEAID  )

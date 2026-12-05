@@ -1077,9 +1077,11 @@ void TestFirstAidOffersSelfAid()
 		"a medic with nothing to treat does not treat itself");
 }
 
-// Melee targeting (F with a knife, punching item or empty hand): only hostiles
-// on the eight neighbouring tiles of the merc's level, no aim, a melee intent.
-void TestMeleeTargetingOffersOnlyAdjacentHostiles()
+// Melee targeting (F with a knife, punching item or empty hand): as stock's
+// melee cursor, hostiles on the merc's level at any distance (one farther than
+// a neighbouring tile is walked up to first, the authority's call), no aim, a
+// melee intent.
+void TestMeleeTargetingOffersHostilesOnTheMercsLevel()
 {
 	// Grid 1001 on a 160-column map: 1162 is diagonal, 1002 beside, 1003 two away.
 	std::vector<TacticalActorSnapshot> actors{
@@ -1098,20 +1100,24 @@ void TestMeleeTargetingOffersOnlyAdjacentHostiles()
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
 	CHECK(controller.beginAttackTargeting(view, true) && controller.meleeTargeting() &&
-		controller.attackTarget() == (TacticalEntityId{4, 1}) && controller.attackAimTime() == 0,
-		"melee targeting starts on the adjacent hostile, without aim");
-	CHECK(!controller.selectNextTarget(view) || controller.attackTarget() == (TacticalEntityId{4, 1}),
-		"the hostile two tiles away and the one on the roof are never offered");
-	CHECK(!controller.selectAttackTarget(view, TacticalEntityId{3, 1}) &&
-		!controller.selectAttackTarget(view, TacticalEntityId{5, 1}) && !controller.adjustAttackAim(1),
-		"a distant or other-level hostile cannot be chosen and a stab has no aim");
+		controller.attackTarget() == (TacticalEntityId{3, 1}) && controller.attackAimTime() == 0,
+		"melee targeting starts on the first hostile on the merc's level, two tiles away, without aim");
+	CHECK(controller.selectNextTarget(view) && controller.attackTarget() == (TacticalEntityId{4, 1}) &&
+		controller.selectNextTarget(view) && controller.attackTarget() == (TacticalEntityId{3, 1}),
+		"the diagonal hostile comes next and the one on the roof is never offered");
+	CHECK(!controller.selectAttackTarget(view, TacticalEntityId{5, 1}) && !controller.adjustAttackAim(1),
+		"an other-level hostile cannot be chosen and a stab has no aim");
+	CHECK(controller.lockAttackTarget(view, TacticalEntityId{3, 1}) &&
+		!controller.lockAttackTarget(view, TacticalEntityId{5, 1}) &&
+		controller.attackTarget() == (TacticalEntityId{3, 1}),
+		"the melee cursor locks a hostile two tiles away, never one on the roof");
 	CHECK(!controller.submitAimedFirearmAttack(view) && controller.targetingAttack(),
 		"melee targeting never submits an aimed shot");
 	const FullEngineCoopClientIntentRequest strike = controller.submitMeleeAttack(view);
 	const auto* melee = std::get_if<CoopSession::MeleeAttackTacticalIntent>(&strike.payload);
-	CHECK(strike && melee != nullptr && melee->target == (TacticalEntityId{4, 1}) &&
+	CHECK(strike && melee != nullptr && melee->target == (TacticalEntityId{3, 1}) &&
 		!controller.targetingAttack() && !controller.meleeTargeting(),
-		"Enter sends the stab or punch at the exact adjacent hostile and ends targeting");
+		"Enter sends the stab or punch at the exact distant hostile and ends targeting");
 	CHECK(controller.beginAttackTargeting(view) && !controller.meleeTargeting() &&
 		controller.attackTarget() == (TacticalEntityId{3, 1}) && !controller.submitMeleeAttack(view),
 		"fire targeting still offers every hostile and never submits a melee intent");
@@ -2415,7 +2421,7 @@ int main()
 	TestStockDoorClickAndMenu();
 	TestWheelStepsAimWithinTheShot();
 	TestAttackTargetingUsesCanonicalHostility();
-	TestMeleeTargetingOffersOnlyAdjacentHostiles();
+	TestMeleeTargetingOffersHostilesOnTheMercsLevel();
 	TestFirstAidOffersSelfAid();
 	TestDoorSelectionProducesExactInverseIntent();
 	TestExactDoorSelectionIsTransactionalAndEpochBound();

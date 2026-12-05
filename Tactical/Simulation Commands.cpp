@@ -2398,14 +2398,27 @@ namespace
 		return consumable ? soldier : nullptr;
 	}
 
+	// Where stock's HandleItem strikes from: its action tile (the merc's own
+	// when adjacent), the tile it strikes and the direction.
+	struct MeleeStrikePlan
+	{
+		INT32 actionGrid = NOWHERE;
+		INT32 strikeGrid = NOWHERE;
+		UINT8 direction = 0;
+	};
+
 	// A stock knife stab or punch (the hand item's class; an empty hand punches)
-	// of an exact settled co-op merc at an exact adjacent hostile it sees, with
-	// the stock AP, from the tile the stock action-grid search would walk it to.
+	// of an exact settled co-op merc at an exact hostile on its level that the
+	// team sees, with the stock AP for the walk and the strike (stock's melee
+	// cursor cost). Stock's HandleItem search picks the tile to strike from; a
+	// merc not standing there walks first (stock's pending strike), which must
+	// pass the co-op move admission as any walk does.
 	bool ResolveAuthoritativeMeleeAttack(const AuthoritativeMeleeAttackCommand& command,
-		TacticalActor*& soldier, TacticalActor*& target) noexcept
+		TacticalActor*& soldier, TacticalActor*& target, MeleeStrikePlan& plan) noexcept
 	{
 		soldier = nullptr;
 		target = nullptr;
+		plan = {};
 		if (!IsStructurallyValidAuthoritativeMeleeAttackCommand(command) || is_networked || is_client || is_server ||
 			!IsJa2TacticalWorldLoaded() || !IsJa2TacticalWorldIntegrityValid())
 			return false;
@@ -2440,17 +2453,20 @@ namespace
 		if (item != command.expectedHandItem || item >= MAXITEMS ||
 			(Item[item].usItemClass != IC_BLADE && Item[item].usItemClass != IC_PUNCH))
 			return false;
-		// No walk-up: the merc already stands where the stock search puts it.
-		UINT8 direction = 0;
-		INT32 adjustedGrid = NOWHERE;
-		if (FindAdjacentGridEx(attacker, command.expectedTargetGrid, &direction, &adjustedGrid, TRUE, FALSE) !=
-			attacker->position().gridNo())
+		MeleeStrikePlan found;
+		INT16 actionPointCost = 0;
+		found.actionGrid = FindMeleeActionGrid(*attacker, command.expectedTargetGrid,
+			Item[item].usItemClass == IC_BLADE, found.direction, found.strikeGrid, actionPointCost);
+		if (TileIsOutOfBounds(found.actionGrid) || actionPointCost <= 0 ||
+			EnoughPoints(attacker, actionPointCost, 0, FALSE) == FALSE)
 			return false;
-		const INT16 actionPointCost = CalcTotalAPsToAttack(attacker, command.expectedTargetGrid, TRUE, 0);
-		if (actionPointCost < 0 || EnoughPoints(attacker, actionPointCost, 0, FALSE) == FALSE)
+		if (found.actionGrid != attacker->position().gridNo() &&
+			!TacticalActorRouteExecution::canBeginMoveToGrid(*attacker, found.actionGrid,
+				static_cast<std::uint16_t>(attacker->movement().mode()), false))
 			return false;
 		soldier = attacker;
 		target = victim;
+		plan = found;
 		return true;
 	}
 
@@ -3735,20 +3751,51 @@ namespace
 			{
 				TacticalActor* soldier = nullptr;
 				TacticalActor* target = nullptr;
-				if (!ResolveAuthoritativeMeleeAttack(value, soldier, target))
+				MeleeStrikePlan plan;
+				if (!ResolveAuthoritativeMeleeAttack(value, soldier, target, plan))
 					return CommandDisposition::Discard;
 				(void)target;
-				if (!BeginDedicatedCoopAttack(sequence, *soldier))
+				// Stock's walk-up: HandleItem gives the merc a pending strike and a
+				// route to the action tile; the strike starts on arrival (Overhead),
+				// where the attack tracker takes the native chain.
+				const bool walkUp = plan.actionGrid != soldier->position().gridNo();
+				if (walkUp ? !BeginDedicatedCoopMeleeApproach(sequence, *soldier, plan.strikeGrid, plan.direction)
+					: !BeginDedicatedCoopAttack(sequence, *soldier))
 					return CommandDisposition::Discard;
 				const INT8 previousAimTime = soldier->aiPlanning().aimTime();
 				const INT8 previousShownAimTime = soldier->aiPlanning().shownAimTime();
+				const UINT8 previousAction = soldier->pendingAction().action();
+				const UINT8 previousAnimCount = soldier->pendingAction().animationCount();
+				const INT32 previousData2 = soldier->pendingAction().secondaryData();
+				const INT8 previousData3 = soldier->pendingAction().tertiaryData();
 				soldier->aiPlanning().aimTime() = 0;
 				soldier->aiPlanning().shownAimTime() = 0;
 				const INT32 result = HandleItemFromWeaponConfigurationCommand(
 					soldier, value.expectedTargetGrid, value.expectedTargetLevel,
 					static_cast<UINT16>(value.expectedHandItem), value.source, TacticalEventPolicy::LocalOnly);
-				if (result != ITEM_HANDLE_OK)
+				const auto& pending = soldier->pendingAction();
+				const bool routeStarted = soldier->pathing().pathIndex() < soldier->pathing().pathSize();
+				const bool walking = result == ITEM_HANDLE_OK && routeStarted &&
+					soldier->pathing().finalDestinationGrid() == plan.actionGrid &&
+					pending.action() == (Item[value.expectedHandItem].usItemClass == IC_BLADE
+						? UINT8(MERC_KNIFEATTACK) : UINT8(MERC_PUNCH)) &&
+					pending.secondaryData() == plan.strikeGrid && UINT8(pending.tertiaryData()) == plan.direction;
+				if (result != ITEM_HANDLE_OK || (walkUp && !walking))
 				{
+					// HandleItem ignores a route that did not start; nothing moved
+					// then, and stock's pending strike is put back as it was.
+					if (walkUp && routeStarted)
+					{
+						MarkJa2TacticalWorldIntegrityFailure();
+						throw std::runtime_error("authoritative melee walk-up started an unexpected route");
+					}
+					if (walkUp)
+					{
+						soldier->pendingAction().action() = previousAction;
+						soldier->pendingAction().animationCount() = previousAnimCount;
+						soldier->pendingAction().secondaryData() = previousData2;
+						soldier->pendingAction().tertiaryData() = previousData3;
+					}
 					AbandonDedicatedCoopAttack(sequence);
 					soldier->aiPlanning().aimTime() = previousAimTime;
 					soldier->aiPlanning().shownAimTime() = previousShownAimTime;
@@ -4962,7 +5009,8 @@ bool PrepareAuthoritativeMeleeAttackCommand(TacticalEntityId actor, TacticalEnti
 	prepared.expectedHandItem = hand.exists() ? hand.usItem : NOTHING;
 	TacticalActor* checked = nullptr;
 	TacticalActor* checkedTarget = nullptr;
-	if (!ResolveAuthoritativeMeleeAttack(prepared, checked, checkedTarget) || checked != live ||
+	MeleeStrikePlan plan;
+	if (!ResolveAuthoritativeMeleeAttack(prepared, checked, checkedTarget, plan) || checked != live ||
 		checkedTarget != liveTarget)
 		return false;
 	output = prepared;

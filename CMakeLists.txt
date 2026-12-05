@@ -836,7 +836,8 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_test(NAME native_coop_attack_lifecycle COMMAND native_coop_remote_attack_completion_tests --attack-lifecycle)
   add_test(NAME native_coop_suppression_stance_cost COMMAND native_coop_remote_attack_completion_tests --suppression-stance)
   add_test(NAME native_coop_stance_command COMMAND native_coop_remote_attack_completion_tests --stance-command)
-  set_tests_properties(native_coop_remote_attack_completion native_coop_remote_attack_completion_points native_coop_attack_lifecycle native_coop_suppression_stance_cost native_coop_stance_command PROPERTIES TIMEOUT 30)
+  add_test(NAME native_coop_melee_approach COMMAND native_coop_remote_attack_completion_tests --melee-approach)
+  set_tests_properties(native_coop_remote_attack_completion native_coop_remote_attack_completion_points native_coop_attack_lifecycle native_coop_suppression_stance_cost native_coop_stance_command native_coop_melee_approach PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_coop_remote_attack_completion_tests)
 
   # Queued medical input uses the shipping controller, replica, private cache and input manager.

@@ -26,6 +26,7 @@
 #include "TacticalActorAnimationState.h"
 #include "TacticalActorInterrupts.h"
 #include "TacticalActorOrientation.h"
+#include "TacticalActorPendingActionTypes.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
@@ -66,7 +67,9 @@ int main(int argc, char** argv)
     const bool attackLifecycle = argc == 2 && std::strcmp(argv[1], "--attack-lifecycle") == 0;
     const bool suppressionStance = argc == 2 && std::strcmp(argv[1], "--suppression-stance") == 0;
     const bool stanceCommand = argc == 2 && std::strcmp(argv[1], "--stance-command") == 0;
-    if (argc > 2 || (argc == 2 && !pointsOnly && !attackLifecycle && !suppressionStance && !stanceCommand)) return 2;
+    const bool meleeApproach = argc == 2 && std::strcmp(argv[1], "--melee-approach") == 0;
+    if (argc > 2 || (argc == 2 && !pointsOnly && !attackLifecycle && !suppressionStance && !stanceCommand &&
+        !meleeApproach)) return 2;
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     CHECK(InstallGameSimulationRandom(20260922) == GameSimulationRandomInstallError::None,
         "native deterministic RNG installed");
@@ -276,6 +279,145 @@ int main(int argc, char** argv)
         gAnimSurfaceDatabase[0] = retainedSurface;
         MemFree(gubWorldMovementCosts); gubWorldMovementCosts = nullptr; ReleaseWorldTileMap();
         std::printf("Native suppression stance cost: %s\n", failures ? "FAIL" : "PASS");
+        return failures ? 1 : 0;
+    }
+
+    if (meleeApproach)
+    {
+        // A stab or punch that walks up first (stock's pending strike): the
+        // attack is pending while the merc walks but owns no native chain until
+        // stock's arrival begins the strike; a walk that stops short ends it as
+        // interrupted and drops the leftover strike. Real native halts, attack
+        // ends and the merc's own state; the route itself is staged.
+        using Outcome = DedicatedCoopAttackOutcome;
+        DedicatedServerOptions options; options.enabled = true; options.mode = DedicatedServerMode::Coop;
+        InstallDedicatedServerOptions(options);
+        Item[NOTHING].usItemClass = IC_PUNCH; // an empty hand punches
+        Item[4].usItemClass = IC_BLADE;
+        const auto id = GetJa2TacticalEntityId(shooter);
+        const INT32 strike = target.position().gridNo();
+        const INT32 actionTile = strike + 160;
+        const auto walk = [&](UINT8 action) {
+            shooter.position().gridNo() = 8123;
+            shooter.vitals().health() = 100;
+            shooter.pendingAction().begin(action);
+            shooter.pendingAction().secondaryData() = strike;
+            shooter.pendingAction().tertiaryData() = NORTHEAST;
+            shooter.pathing().finalDestinationGrid() = actionTile;
+            shooter.pathing().pathIndex() = 0; shooter.pathing().pathSize() = 2;
+            shooter.animationPlayback().state() = WALKING;
+            shooter.animationIntent().clearPendingAnimations();
+            shooter.movement().setOutOfActionPoints(false);
+            shooter.movement().clearDelay();
+        };
+        std::uint64_t sequence = 10;
+        const auto begin = [&](UINT8 action) {
+            walk(action);
+            return BeginDedicatedCoopMeleeApproach(++sequence, shooter, strike, NORTHEAST);
+        };
+        DedicatedCoopAttackState state;
+        CHECK(begin(MERC_PUNCH) && !DedicatedCoopAttackPending() && !UpdateDedicatedCoopMeleeApproach(),
+            "an unbound seam leaves a stock walk-up untracked");
+        CHECK(BindDedicatedCoopAttackState(state), "the co-op tracker binds");
+
+        CHECK(begin(MERC_PUNCH) && DedicatedCoopAttackPending() &&
+            CaptureDedicatedCoopAttackOutcome(sequence, 1, id) == Outcome::Pending,
+            "a walk-up is a pending attack: orders wait while the merc walks");
+        TacticalActor* owner = &selected;
+        CHECK(!ResolveDedicatedCoopAttackOwner(owner) && owner == nullptr && !BeginDedicatedCoopAttack(99, selected),
+            "a merc still walking up owns no native chain, and no second attack starts");
+        CHECK(!UpdateDedicatedCoopMeleeApproach(), "a moving merc with its route ahead keeps walking");
+        shooter.animationPlayback().state() = STANDING;
+        shooter.animationIntent().pendingAnimation() = WALKING;
+        CHECK(!UpdateDedicatedCoopMeleeApproach(), "a merc readying before its first step keeps walking");
+        shooter.animationIntent().clearPendingAnimations();
+        shooter.pathing().pathIndex() = shooter.pathing().pathSize();
+        shooter.movement().waitForGrid(actionTile, 3);
+        CHECK(!UpdateDedicatedCoopMeleeApproach(), "a merc waiting for a tile to clear keeps walking");
+        shooter.movement().clearDelay();
+        shooter.pathing().pathIndex() = 0;
+        selected.targeting().lastGridNo() = 42;
+        CHECK(BeginJa2TacticalCombatAction(), "an unrelated native attack starts during the walk");
+        (void)ReduceAttackBusyCount();
+        CHECK(CaptureDedicatedCoopAttackOutcome(sequence, 1, id) == Outcome::Pending && !state.failure(),
+            "an unrelated attack ending during the walk is not this attack's");
+
+        CHECK(TacticalActorRouteExecution::haltForSighting(shooter, true) && shooter.movement().outOfActionPoints(),
+            "stock's turn-based sighting halt stops the walk");
+        const char* why = UpdateDedicatedCoopMeleeApproach();
+        CHECK(why && std::strcmp(why, "stopped") == 0 && !shooter.pendingAction().active() &&
+            CaptureDedicatedCoopAttackOutcome(sequence, 1, id) == Outcome::Interrupted && !DedicatedCoopAttackPending(),
+            "a halted walk-up ends as interrupted and its leftover pending strike is dropped");
+        CHECK(ReleaseDedicatedCoopAttack(sequence, 1, id), "the interrupted walk-up's receipt retires it");
+
+        CHECK(begin(MERC_PUNCH), "a second walk-up starts");
+        CHECK(TacticalActorRouteExecution::stopAt(shooter, shooter.position().gridNo(), NORTH),
+            "stock's stop drops a real-time walk and its pending strike");
+        why = UpdateDedicatedCoopMeleeApproach();
+        CHECK(why && std::strcmp(why, "cancelled") == 0 &&
+            CaptureDedicatedCoopAttackOutcome(sequence, 1, id) == Outcome::Interrupted,
+            "a walk-up whose stock pending strike is gone ends as interrupted");
+        CHECK(ReleaseDedicatedCoopAttack(sequence, 1, id), "the cancelled walk-up retires");
+
+        CHECK(begin(MERC_PUNCH), "a third walk-up starts");
+        shooter.pendingAction().begin(MERC_TALK);
+        why = UpdateDedicatedCoopMeleeApproach();
+        CHECK(why && std::strcmp(why, "cancelled") == 0 && shooter.pendingAction().action() == MERC_TALK,
+            "another pending action ends the walk-up without being touched");
+        CHECK(ReleaseDedicatedCoopAttack(sequence, 1, id), "the replaced walk-up retires");
+
+        CHECK(begin(MERC_PUNCH), "a fourth walk-up starts");
+        shooter.vitals().health() = OKLIFE - 1;
+        why = UpdateDedicatedCoopMeleeApproach();
+        CHECK(why && std::strcmp(why, "merc down") == 0 && !shooter.pendingAction().active(),
+            "a merc going down ends its walk-up and drops its strike");
+        shooter.vitals().health() = 100;
+        CHECK(ReleaseDedicatedCoopAttack(sequence, 1, id), "the downed walk-up retires");
+
+        CHECK(begin(MERC_PUNCH), "a fifth walk-up starts");
+        for (int frame = 0; frame < 7200; ++frame)
+            if (UpdateDedicatedCoopMeleeApproach()) { why = "early"; break; }
+        why = UpdateDedicatedCoopMeleeApproach();
+        CHECK(why && std::strcmp(why, "stalled") == 0 && !shooter.pendingAction().active(),
+            "a walk-up that never arrives stalls out after its frame limit");
+        CHECK(ReleaseDedicatedCoopAttack(sequence, 1, id), "the stalled walk-up retires");
+
+        CHECK(begin(MERC_PUNCH), "a refused walk-up starts its record");
+        AbandonDedicatedCoopAttack(sequence);
+        CHECK(!DedicatedCoopAttackPending() && !state.failure() && begin(MERC_PUNCH),
+            "a walk-up refused before its route started leaves nothing behind");
+
+        NoteDedicatedCoopMeleeArrival(selected, true);
+        CHECK(!ResolveDedicatedCoopAttackOwner(owner), "another merc's arrival is not this walk-up's");
+        NoteDedicatedCoopMeleeArrival(shooter, true);
+        shooter.pendingAction().clearAction();
+        shooter.position().gridNo() = actionTile;
+        CHECK(!UpdateDedicatedCoopMeleeApproach() && ResolveDedicatedCoopAttackOwner(owner) && owner == &shooter,
+            "on stock's arrival the strike's native chain is this attack's");
+        CHECK(BeginJa2TacticalCombatAction(), "the strike's native action starts");
+        RecordDedicatedCoopAttackStrike(shooter, NOTHING);
+        (void)ReduceAttackBusyCount();
+        CHECK(CaptureDedicatedCoopAttackOutcome(sequence, 1, id) == Outcome::Completed && !state.failure(),
+            "the walked-up punch completes like an adjacent one");
+        CHECK(ReleaseDedicatedCoopAttack(sequence, 1, id), "the completed walk-up retires");
+
+        CHECK(begin(MERC_PUNCH), "a walk-up whose strike cannot begin starts");
+        NoteDedicatedCoopMeleeArrival(shooter, false);
+        CHECK(CaptureDedicatedCoopAttackOutcome(sequence, 1, id) == Outcome::Interrupted && !DedicatedCoopAttackPending(),
+            "an arrival whose stock strike does not begin ends as interrupted");
+        CHECK(ReleaseDedicatedCoopAttack(sequence, 1, id), "the strikeless arrival retires");
+
+        CHECK(CreateItem(4, 100, &shooter.inventory()[HANDPOS]), "the merc holds a knife");
+        CHECK(begin(MERC_PUNCH) && UpdateDedicatedCoopMeleeApproach() && shooter.pendingAction().action() == MERC_PUNCH,
+            "a knife walks up to stab: a pending punch is not its strike");
+        CHECK(ReleaseDedicatedCoopAttack(sequence, 1, id), "the mismatched walk-up retires");
+        CHECK(begin(MERC_KNIFEATTACK) && !UpdateDedicatedCoopMeleeApproach(), "a knife walk-up keeps its stab");
+        RecordDedicatedCoopAttackStrike(shooter, 4);
+        CHECK(state.failure() != nullptr, "a strike before the walk-up arrives fails closed");
+        state.reset();
+        DeleteObj(&shooter.inventory()[HANDPOS]);
+        MemFree(gubWorldMovementCosts); gubWorldMovementCosts = nullptr; ReleaseWorldTileMap();
+        std::printf("Native melee walk-up: %s\n", failures ? "FAIL" : "PASS");
         return failures ? 1 : 0;
     }
 
