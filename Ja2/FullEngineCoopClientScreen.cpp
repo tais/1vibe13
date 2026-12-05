@@ -3,6 +3,7 @@
 #include "FullEngineCoopClientController.h"
 #include "FullEngineCoopClientCursorPolicy.h"
 #include "FullEngineCoopClientDoorMenuPolicy.h"
+#include "FullEngineCoopClientEdgeScroll.h"
 #include "FullEngineCoopClientHoverPolicy.h"
 #include "FullEngineCoopClientMedicalInput.h"
 #include "FullEngineCoopClientCampaignActionInput.h"
@@ -33,6 +34,7 @@
 #include "english.h"
 #include "input.h"
 #include "renderworld.h"
+#include "local.h"
 #include "sgp.h"
 #include "strategicmap.h"
 #include "Strategic Movement.h"
@@ -1357,6 +1359,36 @@ void HandleDoorMenuClick(FullEngineCoopClientControllerView& view, std::int32_t 
 		if (FullEngineCoopClientDoorMenuActions[row] == action && menu.disabled[row]) return;
 	if (action == FullEngineCoopClientDoorMenuCancel) Controller.cancelDoorSelection();
 	else (void)Submit(Controller.submitDoorAction(view, action), view);
+}
+
+// Stock's mouse scrolling (renderworld.cpp, ScrollWorld; 10.4): the mouse
+// resting on a screen edge scrolls the view that way after stock's start
+// wait, until the view stands at the map's limit, where stock's exit arrows
+// take over (1.3). Each edge of a corner scrolls on its own, so a view at one
+// limit still slides along it. Stock ignores it with Alt or Ctrl down, under
+// its popups (gfIgnoreScrolling: the door menu, the talk panel) and when
+// DISABLE_MOUSE_SCROLLING is set.
+FullEngineCoopClientEdgeScroll MouseEdgeScroll;
+
+void RefreshMouseEdgeScroll(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	CoopSession::CoopConversation conversation;
+	const bool blocked = iDisableMouseScrolling != 0 || _KeyDown(ALT) || _KeyDown(CTRL) ||
+		!GetFullEngineCoopClientPresentationReadiness().ready() || Controller.selectingDoor() ||
+		(GetFullEngineCoopClientRuntime().conversation(conversation) && conversation.conversation);
+	const unsigned edges = MouseEdgeScroll.update(FullEngineCoopClientMouseEdges(gusMouseXPos, gusMouseYPos,
+		static_cast<std::int32_t>(SCREEN_WIDTH), static_cast<std::int32_t>(SCREEN_HEIGHT)), blocked,
+		FullEngineCoopClientEdgeScroll::Clock::now());
+	// Screen up is world (-1,-1), down (1,1), left (1,-1), right (-1,1).
+	struct Step { unsigned edge; int deltaRow, deltaColumn; };
+	static constexpr Step Steps[] = {
+		{FullEngineCoopClientScreenEdgeUp, -1, -1}, {FullEngineCoopClientScreenEdgeDown, 1, 1},
+		{FullEngineCoopClientScreenEdgeLeft, 1, -1}, {FullEngineCoopClientScreenEdgeRight, -1, 1}};
+	const std::uint64_t generation = presentation.state.worldGeneration;
+	for (const Step& step : Steps)
+		if ((edges & step.edge) != 0 &&
+			!FullEngineCoopClientPresentationCameraAtEdge(generation, step.deltaRow, step.deltaColumn))
+			(void)ScrollFullEngineCoopClientPresentationCamera(generation, step.deltaRow, step.deltaColumn);
 }
 
 void HandleInput(const FullEngineCoopClientPresentationView& presentation,
@@ -3045,6 +3077,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	RefreshActionCursor(presentation, view);
 	RefreshDoorMenu(presentation, view);
 	RefreshShotPreview(presentation);
+	RefreshMouseEdgeScroll(presentation);
 	HandleInput(presentation, view, retirementEligible, medicalAtFrameStart);
 }
 

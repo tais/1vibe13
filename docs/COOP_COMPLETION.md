@@ -6405,3 +6405,38 @@ Negative controls: without the server's warp the probe fails with "the
 crossing did not take stock's five minutes: 111658 -> 111662 seconds"; with
 the client's first click also confirming, it fails with "the first click left
 the sector; stock's arrow opens the exit first".
+
+## Phase 10.4 (second slice): stock's mouse scrolling (client)
+
+- Stock scrolls the tactical view while the mouse rests on a screen edge
+  (renderworld.cpp, `ScrollWorld`): the first or last row or column of the
+  screen, the bottom row over the panel, a corner both ways. It waits its
+  start timer first (STARTSCROLL, 200 ms), keeps scrolling while the mouse
+  stays, and at the map's limit shows the exit arrows instead (1.3). It
+  ignores the mouse with Alt or Ctrl down, under its popups
+  (`gfIgnoreScrolling`: the door menu, the talk panel) and when
+  `DISABLE_MOUSE_SCROLLING` is set in Ja2.ini.
+- The client now does the same: after 200 ms on an edge the view takes the
+  arrow keys' step (10.4) every 80 ms until stock's scroll limit
+  (`FullEngineCoopClientPresentationCameraAtEdge`), where stock's exit or
+  no-exit arrow takes over; each edge of a corner scrolls on its own, so a
+  view at one limit still slides along it. Blocked as stock blocks it. The
+  timing is a pure policy (`FullEngineCoopClientEdgeScroll`).
+- The port confines the mouse to the window while it has focus and ignores
+  mouse input without focus, so a windowed player scrolls as stock does in
+  full screen.
+
+Unit tests: the screen's edges (outermost rows and columns only, a corner is
+two), the start wait, one step per interval while the mouse stays, leaving
+and coming back waits again, a block stops it, a corner waits once.
+
+Installed evidence (`full_engine_coop_installed_camera.py`): after the arrow
+and / checks, the mouse rests on the bottom row: the view scrolled down by
+itself from (795,395) to (1215,815) in 10 steps, stopped at the map's limit
+where the bottom edge showed stock's no-exit arrow (the squad stands away from
+that edge), and with the mouse back in the middle it stayed put, no merc moved
+and no command was sent. (A9 at 1366x768 is only one step wider than the view
+around the merc, so the probe uses its height.) Negative control (scrolling
+always blocked): "the mouse on the bottom edge did not scroll the view". The
+map-edge probe now parks the mouse mid-screen before it scrolls with the
+arrow keys.

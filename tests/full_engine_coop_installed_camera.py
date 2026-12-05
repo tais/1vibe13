@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Installed camera: the arrow keys scroll the map, / centres on the merc again.
+"""Installed camera: the arrow keys and the screen's edges scroll the map, / centres on the merc again.
 
 Two clients win the starter battle (seeded) and A9 stays loaded for peaceful
 play. On client A a right-arrow key press (queued for the shipping tactical
 Screen, as a keyboard would) scrolls the view: the render centre moves right on
 screen (world x up, y down), no merc moves and no command is sent (stock arrow
 keys scroll; moving is a click). Stock's / brings the view back to the selected
-merc, where it started. Queued key input and the renderer's centre, not
-painted pixels.
+merc, where it started. Then the mouse rests on the screen's bottom edge
+(the last row, over the panel): as stock's mouse scrolling, the view scrolls
+down by itself, step after step, until the map's limit, where stock's exit
+arrow (or no-exit arrow) shows; with the mouse back in the middle the view
+stays put. (A9 is wide enough at this resolution that its east limit is a
+single step from the merc; its height leaves room for many.) Queued key input, a set mouse position
+and the renderer's centre, not painted pixels.
 """
 import argparse
 import json
@@ -49,6 +54,11 @@ def camera(probe, guard, deadline):
 def scrolled_right(before, after):
     """Screen right in JA2's isometric view: world x grows and y shrinks."""
     return after is not None and after[0] > before[0] and after[1] < before[1]
+
+
+def scrolled_down(before, after):
+    """Screen down in JA2's isometric view: world x and y both grow."""
+    return after is not None and after[0] > before[0] and after[1] > before[1]
 
 
 def press(probe, guard, deadline, name):
@@ -134,11 +144,48 @@ def main(argv=None):
         evidence["after_home"] = list(back) if back else None
         if back != before:
             raise SmokeFailure(f"/ did not bring the view back to the selected merc: {before} -> {back}")
+        # 10.4: stock's mouse scrolling. Imported here: the cursor probe's
+        # module imports this one.
+        from full_engine_coop_installed_cursor import EXIT_SOUTH, NO_EXIT_SOUTH, cursor_reply, mouse_at
+        width, height = cursor_reply(owner, guard, deadline)["screen"]
+        previous = (_states(probes, deadline, guard)[0].get("receipt") or {}).get("command", 0)
+        mouse_at(owner, guard, deadline, width // 2, height - 1)
+        started = wait_camera(owner, guard, deadline, lambda centre: scrolled_down(back, centre), within=10)
+        if not scrolled_down(back, started):
+            raise SmokeFailure(f"the mouse on the bottom edge did not scroll the view: {back} -> {started}")
+        # It keeps scrolling while the mouse stays, until the map's limit.
+        trail, settled_since = [started], time.monotonic()
+        until = min(deadline, time.monotonic() + 60)
+        while time.monotonic() < until and time.monotonic() - settled_since < 2.0:
+            centre = camera(owner, guard, deadline)
+            if centre is not None and centre != trail[-1]:
+                trail.append(centre)
+                settled_since = time.monotonic()
+            time.sleep(0.1)
+        limit = trail[-1]
+        evidence["mouse_scroll"] = {"from": list(back), "trail": [list(c) for c in trail]}
+        if time.monotonic() - settled_since < 2.0 or len(trail) < 3 or not scrolled_down(started, limit):
+            raise SmokeFailure(f"the view did not keep scrolling down to the map's limit: {trail}")
+        arrow = cursor_reply(owner, guard, deadline)["cursor"]
+        evidence["arrow_at_limit"] = arrow
+        if arrow not in (EXIT_SOUTH, NO_EXIT_SOUTH):
+            raise SmokeFailure(f"at the map's limit the bottom edge showed cursor {arrow}, not stock's exit arrows")
+        mouse_at(owner, guard, deadline, width // 2, height // 3)
+        time.sleep(1.5)
+        still = camera(owner, guard, deadline)
+        state = _states(probes, deadline, guard)[0]
+        moved = {f"{a[0]}:{a[1]}": (grid, own_positions(state).get(a)) for a, grid in positions.items()
+                 if own_positions(state).get(a) not in (None, grid)}
+        if still != limit or moved or (state.get("receipt") or {}).get("command", 0) > previous:
+            raise SmokeFailure(f"away from the edge the view kept moving or a merc moved: {limit} -> {still} {moved}")
+        evidence["mouse_scroll"]["still"] = list(still)
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
         print(f"PASS: the right arrow scrolled client A's view {before} -> {after} with no merc moved and no "
-              f"command sent; / brought it back to {back}.", flush=True)
+              f"command sent; / brought it back to {back}; the mouse on the bottom edge scrolled it "
+              f"{back} -> {limit} in {len(trail)} steps to the map's limit (cursor {arrow}), and away from the "
+              f"edge it stayed.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

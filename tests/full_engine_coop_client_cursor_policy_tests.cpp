@@ -1,4 +1,5 @@
 #include "Ja2/FullEngineCoopClientCursorPolicy.h"
+#include "Ja2/FullEngineCoopClientEdgeScroll.h"
 
 #include <cstdio>
 
@@ -168,6 +169,40 @@ int main()
 	input.edge = Edge::North;
 	input.edgeAllowed = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::ExitNorth, "an exit arrow wins over the map below it");
+	// 10.4: stock's mouse scrolling at the screen's edges (ScrollWorld).
+	Check(FullEngineCoopClientMouseEdges(0, 300, 1366, 768) == FullEngineCoopClientScreenEdgeLeft &&
+		FullEngineCoopClientMouseEdges(1365, 300, 1366, 768) == FullEngineCoopClientScreenEdgeRight &&
+		FullEngineCoopClientMouseEdges(600, 0, 1366, 768) == FullEngineCoopClientScreenEdgeUp &&
+		FullEngineCoopClientMouseEdges(600, 767, 1366, 768) == FullEngineCoopClientScreenEdgeDown &&
+		FullEngineCoopClientMouseEdges(1365, 0, 1366, 768) ==
+			(FullEngineCoopClientScreenEdgeUp | FullEngineCoopClientScreenEdgeRight) &&
+		FullEngineCoopClientMouseEdges(1, 1, 1366, 768) == 0 && FullEngineCoopClientMouseEdges(1364, 766, 1366, 768) == 0,
+		"only the screen's outermost rows and columns are its edges, a corner is two");
+	{
+		using Clock = FullEngineCoopClientEdgeScroll::Clock;
+		using std::chrono::milliseconds;
+		FullEngineCoopClientEdgeScroll scroll;
+		const Clock::time_point start{};
+		const unsigned right = FullEngineCoopClientScreenEdgeRight;
+		Check(scroll.update(right, false, start) == 0 && scroll.update(right, false, start + milliseconds(199)) == 0,
+			"the view waits stock's start time before it scrolls");
+		Check(scroll.update(right, false, start + milliseconds(200)) == right, "then it scrolls toward the edge");
+		Check(scroll.update(right, false, start + milliseconds(250)) == 0 &&
+			scroll.update(right, false, start + milliseconds(280)) == right,
+			"and keeps scrolling one step at a time while the mouse stays");
+		Check(scroll.update(0, false, start + milliseconds(300)) == 0 && scroll.held() == 0 &&
+			scroll.update(right, false, start + milliseconds(310)) == 0 &&
+			scroll.update(right, false, start + milliseconds(500)) == 0 &&
+			scroll.update(right, false, start + milliseconds(510)) == right,
+			"leaving the edge stops it, and coming back waits again");
+		Check(scroll.update(right, true, start + milliseconds(600)) == 0 && scroll.held() == 0 &&
+			scroll.update(right, false, start + milliseconds(610)) == 0,
+			"a popup or Alt/Ctrl stops it and restarts the wait");
+		const unsigned corner = right | FullEngineCoopClientScreenEdgeUp;
+		Check(scroll.update(corner, false, start + milliseconds(700)) == 0 &&
+			scroll.update(corner, false, start + milliseconds(900)) == corner,
+			"a corner waits once and then scrolls both ways");
+	}
 	if (failures == 0) std::puts("co-op client cursor policy: all checks passed");
 	return failures == 0 ? 0 : 1;
 }

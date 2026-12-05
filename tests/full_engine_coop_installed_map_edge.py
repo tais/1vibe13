@@ -145,7 +145,11 @@ PROGRESS = {"RIGHT": lambda c: c[0] - c[1], "LEFT": lambda c: c[1] - c[0],
 
 def scroll_to_limit(probe, guard, deadline, key):
     """Presses `key` until the view goes no further that way: the map's scroll
-    limit (the clamped centre may still shift by a snapped cell)."""
+    limit (the clamped centre may still shift by a snapped cell). The mouse
+    waits in the middle of the screen first: on an edge it scrolls the view
+    too (stock's mouse scrolling, 10.4)."""
+    width, height = cursor_reply(probe, guard, deadline)["screen"]
+    mouse_at(probe, guard, deadline, width // 2, height // 3)
     progress = PROGRESS[key]
     last = wait_camera(probe, guard, deadline, lambda centre: True, within=10)
     if last is None:

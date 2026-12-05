@@ -7062,6 +7062,28 @@ require_ordered_fragments(coop_stale_pause_route_source
   "(path.pathIndex() < path.pathSize() ||"
   "(path.pathSize() != 0 && path.finalDestinationGrid() != actor.position().gridNo()));"
   "if (movementPausedEnRoute(actor)) return reject(TacticalMoveFailure::MovementPaused);")
+# 10.4 (mouse): stock's mouse scrolling (ScrollWorld). The mouse resting on a
+# screen edge scrolls the view after stock's start wait, step by step, until
+# the map's limit (where the exit arrows take over); never under the door menu
+# or the talk panel, with Alt or Ctrl down, or with DISABLE_MOUSE_SCROLLING.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientEdgeScroll.h" coop_edge_scroll_policy_source)
+require_ordered_fragments(coop_edge_scroll_policy_source
+  "Mouse scrolling must wait stock's start time and stop off the edge"
+  "static constexpr std::chrono::milliseconds StartDelay{200};"
+  "if (blocked || edges == 0)"
+  "next_ = now + StartDelay;"
+  "next_ = now + StepInterval;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_edge_scroll_screen_source)
+require_ordered_fragments(coop_edge_scroll_screen_source
+  "The co-op tactical Screen must scroll with the mouse on a screen edge as stock does"
+  "void RefreshMouseEdgeScroll(const FullEngineCoopClientPresentationView& presentation) noexcept"
+  "const bool blocked = iDisableMouseScrolling != 0 || _KeyDown(ALT) || _KeyDown(CTRL) ||"
+  "Controller.selectingDoor() ||"
+  "conversation.conversation);"
+  "!FullEngineCoopClientPresentationCameraAtEdge(generation, step.deltaRow, step.deltaColumn))"
+  "(void)ScrollFullEngineCoopClientPresentationCamera(generation, step.deltaRow, step.deltaColumn);"
+  "RefreshMouseEdgeScroll(presentation);"
+  "HandleInput(presentation, view, retirementEligible, medicalAtFrameStart);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_map_edge_screen_source)
 require_ordered_fragments(coop_map_edge_screen_source
   "The co-op tactical Screen must leave across a map edge with stock's exit arrows"
