@@ -1252,7 +1252,9 @@ world. Once the ordinary deferred transition reaches a worldless `MAP_SCREEN`,
 the server commits a required cold strategic checkpoint, supersedes the campaign
 transfer with that immutable generation, and only then reopens admission in the
 same session epoch. Dedicated co-op also suppresses the interactive auto-bandage
-prompt at victory. These fixed enter/return rules are the current automatic
+prompt at victory; in a secured sector players start stock auto-bandage
+themselves with Alt+A, which the server runs headless (COOP_COMPLETION.md,
+Phase 5.6). These fixed enter/return rules are the current automatic
 mission/session control; there is still no replicated strategic map, arbitrary
 mission selection, or client sector-transition intent.
 

@@ -8,14 +8,16 @@
 // Leaving a secured sector is a shared, irreversible campaign action: M (stock's
 // map key) arms the return to the map, a click on an exit grid (stairs) arms
 // taking it for the selected merc's group (11.5), and a click on stock's exit
-// arrow at a map edge arms leaving across that edge (1.3); Enter or a second
-// click confirms. Key repeat, a stale or replaced secured sector or group,
-// another pending campaign request, or any modal decision disarms it.
-// Authentication/revisions are filled by Client.
+// arrow at a map edge arms leaving across that edge (1.3), and stock's Alt+A
+// arms auto-bandage (5.6, stock's "Apply first aid automatically?"); Enter or
+// a second click confirms. While auto-bandage runs only its stop (stock's Esc)
+// is offered, as stock masks the rest. Key repeat, a stale or replaced secured
+// sector or group, another pending campaign request, or any modal decision
+// disarms it. Authentication/revisions are filled by Client.
 class FullEngineCoopClientReturnToMapInput
 {
 public:
-	enum class Key : unsigned { None, Arm, Confirm, Cancel, ArmExit, ArmEdge, Count };
+	enum class Key : unsigned { None, Arm, Confirm, Cancel, ArmExit, ArmEdge, ArmBandage, StopBandage, Count };
 	void reset() noexcept { *this = {}; }
 	static bool available(const CoopSession::CoopCampaignStatus* status,
 		const CoopSession::CoopCampaignGroups* groups) noexcept
@@ -33,11 +35,13 @@ public:
 		const auto control = valid ? status->timeControlRevision : 0;
 		const auto revision = valid ? groups->revision : 0;
 		const auto sector = valid ? status->securedSector : 0;
-		if (!enabled || pending || session != session_ || control != control_ || revision != groups_ || sector != sector_)
+		if (!enabled || pending || session != session_ || control != control_ || revision != groups_ || sector != sector_ ||
+			(valid && status->autoBandage))
 		{
 			armed_ = false;
 			exitGroup_ = {};
 			edgeGroup_ = {};
+			bandageArmed_ = false;
 		}
 		session_ = session; control_ = control; groups_ = revision; sector_ = sector;
 		enabled_ = enabled && valid && !pending;
@@ -56,17 +60,32 @@ public:
 		if (!down) return {};
 		const bool wasHeld = held_[index]; held_[index] = true;
 		if (wasHeld || !enabled_) return {};
-		if (key == Key::Cancel) { armed_ = false; exitGroup_ = {}; edgeGroup_ = {}; return {}; }
-		if (key == Key::Arm) { armed_ = true; exitGroup_ = {}; edgeGroup_ = {}; return {}; }
+		if (key == Key::Cancel) { armed_ = false; exitGroup_ = {}; edgeGroup_ = {}; bandageArmed_ = false; return {}; }
+		if (key == Key::StopBandage)
+		{
+			if (!status->autoBandage) return {};
+			CoopSession::CoopCampaignActionRequest request;
+			request.action = CoopSession::CoopCampaignAction::StopAutoBandage;
+			request.decision = sector_;
+			return request;
+		}
+		// Stock masks every other input while auto-bandage runs.
+		if (status->autoBandage) return {};
+		if (key == Key::Arm) { armed_ = true; exitGroup_ = {}; edgeGroup_ = {}; bandageArmed_ = false; return {}; }
+		if (key == Key::ArmBandage)
+		{
+			armed_ = false; exitGroup_ = {}; edgeGroup_ = {}; bandageArmed_ = true;
+			return {};
+		}
 		if (key == Key::ArmExit)
 		{
-			armed_ = false; edgeGroup_ = {};
+			armed_ = false; edgeGroup_ = {}; bandageArmed_ = false;
 			exitGroup_ = observedGroup(*groups, selectedGroup) ? selectedGroup : StrategicGroupId{};
 			return {};
 		}
 		if (key == Key::ArmEdge)
 		{
-			armed_ = false; exitGroup_ = {};
+			armed_ = false; exitGroup_ = {}; bandageArmed_ = false;
 			const bool across = observedEdge(*groups, selectedGroup, edgeX, edgeY);
 			edgeGroup_ = across ? selectedGroup : StrategicGroupId{};
 			edgeX_ = across ? edgeX : 0; edgeY_ = across ? edgeY : 0; edge_ = across ? edge : 0;
@@ -88,10 +107,13 @@ public:
 			request.group = edgeGroup_;
 			request.destinationX = edgeX_; request.destinationY = edgeY_;
 		}
+		else if (bandageArmed_)
+			request.action = CoopSession::CoopCampaignAction::AutoBandage;
 		else return {};
-		armed_ = false; exitGroup_ = {}; edgeGroup_ = {};
+		armed_ = false; exitGroup_ = {}; edgeGroup_ = {}; bandageArmed_ = false;
 		return request;
 	}
+	bool bandageArmed() const noexcept { return bandageArmed_; }
 	bool armed() const noexcept { return armed_; }
 	bool exitArmed() const noexcept { return exitGroup_.valid(); }
 	StrategicGroupId exitGroup() const noexcept { return exitGroup_; }
@@ -127,6 +149,7 @@ private:
 	std::uint8_t edgeX_ = 0, edgeY_ = 0, edge_ = 0;
 	std::uint64_t session_ = 0, control_ = 0, groups_ = 0, sector_ = 0;
 	bool armed_ = false;
+	bool bandageArmed_ = false;
 	bool enabled_ = false;
 };
 #endif

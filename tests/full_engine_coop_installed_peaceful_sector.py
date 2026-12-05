@@ -12,7 +12,8 @@ from full_engine_coop_installed_process_smoke import SmokeFailure, log_text
 SECURED_MARKER = "[dedicated] co-op sector secured; peaceful tactical play ("
 RETURNING_MARKER = "[dedicated] secured sector returning to the strategic map"
 UI_KEYS = {"request", "kind", "ready", "session", "control_revision", "groups_revision",
-           "sector", "armed", "exit_armed", "exit_group", "edge_armed", "edge", "enabled", "pending"}
+           "sector", "armed", "exit_armed", "exit_group", "edge_armed", "edge", "bandage_armed", "enabled", "pending",
+           "notice"}
 
 
 def _secured_marker_sectors(server):
@@ -36,7 +37,8 @@ def _ui(probe, deadline, guard):
 
 
 def _input(probe, ui, key, deadline, guard):
-    mask = int(ui["armed"]) | (2 if ui["exit_armed"] else 0) | (4 if ui["edge_armed"] else 0)
+    mask = (int(ui["armed"]) | (2 if ui["exit_armed"] else 0) | (4 if ui["edge_armed"] else 0) |
+            (8 if ui["bandage_armed"] else 0))
     request = probe.send("RETURN_MAP_INPUT", ui["session"], ui["control_revision"], ui["groups_revision"],
                          ui["sector"], mask, key)
     answer = probe.receive(request, "return_map_input", deadline, guard)
@@ -209,7 +211,12 @@ def main(argv=None):
                 log_text(client).count(READY_MARKER) <= count for client, count in zip(clients, ready_before)):
             time.sleep(0.1)
         probes = [_Probe(client) for client in clients]
-        campaigns = paired_query(probes, "CAMPAIGN", "campaign", time.monotonic() + args.timeout_seconds, guard)
+        # A client prints its ready line just before its first campaign status
+        # lands; wait for both to report one.
+        campaigns = paired_query(probes, "CAMPAIGN", "campaign", deadline, guard)
+        while time.monotonic() < deadline and not all(campaign.get("ready") for campaign in campaigns):
+            time.sleep(0.1)
+            campaigns = paired_query(probes, "CAMPAIGN", "campaign", deadline, guard)
         if any(campaign.get("phase") != 2 for campaign in campaigns):
             raise SmokeFailure("clients did not return to shared strategic play after the secured sector")
         evidence["returned_campaigns"] = campaigns

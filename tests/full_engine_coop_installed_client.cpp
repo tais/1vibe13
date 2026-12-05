@@ -37,6 +37,7 @@
 
 extern UINT16 gfAltState; // sgp/input.cpp: the modifier state queued events are stamped with
 extern UINT16 gfShiftState; // sgp/input.cpp: likewise for Shift (stock's Shift+right-click unload)
+extern UINT16 gfAltState; // sgp/input.cpp: likewise for Alt (stock's Alt+A auto-bandage)
 extern UINT32 guiExternVo; // sgp/Cursor Control.cpp: the picture of stock's item cursor (11.19)
 extern UINT16 gusExternVoSubIndex;
 extern INT16 gsRenderCenterX; // TileEngine/renderworld.cpp: the tactical view's render centre
@@ -413,8 +414,8 @@ void ReplyCampaign(std::uint64_t request) noexcept
 			static_cast<unsigned>(a.pendingCount), static_cast<unsigned>(a.involvedMercs), static_cast<unsigned>(a.uninvolvedMercs),
 			a.finalDestination ? "true" : "false", a.nativeAutoResolve ? "true" : "false", a.nativeEnterSector ? "true" : "false",
 			a.nativeRetreat ? "true" : "false", a.nativePlacement ? "true" : "false");
-		std::printf(",\"contracts_due\":%u,\"campaign_complete\":%s", static_cast<unsigned>(status.contractsDue),
-			status.campaignComplete ? "true" : "false");
+		std::printf(",\"contracts_due\":%u,\"campaign_complete\":%s,\"auto_bandage\":%s", static_cast<unsigned>(status.contractsDue),
+			status.campaignComplete ? "true" : "false", status.autoBandage ? "true" : "false");
 	}
 	std::fputs("}", stdout);
 	FlushReply();
@@ -661,19 +662,31 @@ void ReplyReturnMapUi(std::uint64_t request) noexcept
 	const bool ready = CaptureFullEngineCoopClientReturnToMapControls(c);
 	std::printf("%s{\"request\":%llu,\"kind\":\"return_map_ui\",\"ready\":%s", ReplyPrefix,
 		static_cast<unsigned long long>(request), ready ? "true" : "false");
-	if (ready) std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"sector\":%u,\"armed\":%s,\"exit_armed\":%s,\"exit_group\":[%u,%u],\"edge_armed\":%s,\"edge\":[%u,%u],\"enabled\":%s,\"pending\":%s",
+	if (ready) std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"sector\":%u,\"armed\":%s,\"exit_armed\":%s,\"exit_group\":[%u,%u],\"edge_armed\":%s,\"edge\":[%u,%u],\"bandage_armed\":%s,\"enabled\":%s,\"pending\":%s",
 		static_cast<unsigned long long>(c.sessionEpoch), static_cast<unsigned long long>(c.controlRevision),
 		static_cast<unsigned long long>(c.groupsRevision), static_cast<unsigned>(c.securedSector),
 		c.armed ? "true" : "false", c.exitArmed ? "true" : "false", unsigned(c.exitGroup.slot), unsigned(c.exitGroup.incarnation),
-		c.edgeArmed ? "true" : "false", unsigned(c.edgeX), unsigned(c.edgeY),
+		c.edgeArmed ? "true" : "false", unsigned(c.edgeX), unsigned(c.edgeY), c.bandageArmed ? "true" : "false",
 		c.enabled ? "true" : "false", c.pending ? "true" : "false");
+	if (ready)
+	{
+		std::printf(",\"notice\":\"");
+		for (const char character : c.notice)
+		{
+			if (character == '\0') break;
+			if (character == '"' || character == '\\') std::printf("\\%c", character);
+			else if (character >= 32 && character < 127) std::printf("%c", character);
+		}
+		std::printf("\"");
+	}
 	std::fputs("}", stdout); FlushReply();
 }
 
 // Queues one shipping Screen key pair: 1 = M (arm return, stock's map key),
 // 2 = Enter (confirm), 3 = Esc. An exit grid is armed and taken by clicking it
 // (stock's exit arrows, 11.5), a map edge by clicking its exit arrow (1.3).
-// `armed` is the displayed confirmation mask: 1 return, 2 exit grid, 4 map edge.
+// `armed` is the displayed confirmation mask: 1 return, 2 exit grid, 4 map edge,
+// 8 auto-bandage (stock's Alt+A, sent with TACTICAL_KEY ALT_A).
 void ReplyReturnMapInput(std::uint64_t request, const std::array<std::uint64_t, 6>& values, unsigned& count) noexcept
 {
 	FullEngineCoopClientReturnToMapControls c;
@@ -681,7 +694,7 @@ void ReplyReturnMapInput(std::uint64_t request, const std::array<std::uint64_t, 
 		!CaptureFullEngineCoopClientReturnToMapControls(c) || !c.enabled || c.pending || GetInputQueueStatistics().queued ||
 		c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
 		c.securedSector != values[3] ||
-		((c.armed ? 1u : 0u) | (c.exitArmed ? 2u : 0u) | (c.edgeArmed ? 4u : 0u)) != values[4] ||
+		((c.armed ? 1u : 0u) | (c.exitArmed ? 2u : 0u) | (c.edgeArmed ? 4u : 0u) | (c.bandageArmed ? 8u : 0u)) != values[4] ||
 		!values[5] || values[5] > 3)
 	{ ReplyError(request, "return-to-map input requires the exact visible secured sector/confirmation and an idle input queue"); return; }
 	constexpr std::array<UINT32, 3> keys{{'m', ENTER, ESC}};
@@ -1614,20 +1627,25 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 	else if (name == "SPACE") key = SPACE;
 	else if (name == "PGUP") key = PGUP;
 	else if (name == "PGDN") key = PGDN;
+	else if (name == "ALT_A") key = 'a';
 	else if (name.size() == 1 && std::string_view("RZSCPDWJBL").find(name[0]) != std::string_view::npos)
 		key = static_cast<UINT32>(name[0] - 'A' + 'a');
 	if (key == 0 || GetCurrentScreen() != GAME_SCREEN)
 	{
 		char message[200];
 		std::snprintf(message, sizeof(message),
-			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, SLASH, ESC, ENTER, SPACE, PGUP, PGDN, R, Z, S, C, P, D, W, J, B or L "
+			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, SLASH, ESC, ENTER, SPACE, PGUP, PGDN, ALT_A, R, Z, S, C, P, D, W, J, B or L "
 			"on the tactical screen (key %u, screen %u)",
 			static_cast<unsigned>(key), static_cast<unsigned>(GetCurrentScreen()));
 		ReplyError(request, message);
 		return;
 	}
 	std::uint64_t accepted = 0;
+	// ALT_A: the pair is queued with Alt held, as a player's Alt+A.
+	const UINT16 alt = gfAltState;
+	if (name == "ALT_A") gfAltState = ALT_DOWN;
 	const bool queued = QueueInventoryUiPair(false, key, accepted);
+	gfAltState = alt;
 	std::printf("%s{\"request\":%llu,\"kind\":\"tactical_key\",\"queued\":%s}",
 		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false");
 	FlushReply();

@@ -3441,7 +3441,8 @@ require_ordered_fragments(client_return_to_map_input_source
   "Secured-sector exits must stay held-key-safe W/U arms plus a separate Enter for the exact sector and group"
   "status->phase == CoopSession::CoopCampaignPhase::Tactical && status->securedSector"
   "!status->surrenderOffer && !status->battleNotice.id && !status->meanwhile.id"
-  "sector != sector_)"
+  "sector != sector_ ||"
+  "(valid && status->autoBandage))"
   "armed_ = false;"
   "exitGroup_ = {};"
   "if (wasHeld || !enabled_) return {};"
@@ -6731,12 +6732,25 @@ require_ordered_fragments(coop_stock_attach_native_source
   "The fit preflight must use the native attachment and launcher tables"
   "bool FullEngineCoopClientItemFitsOnto(std::uint16_t held, std::uint16_t target) noexcept"
   "(ValidAttachment(held, target) || ValidLaunchable(held, target));")
+# The letter A is stock's Alt+A auto-bandage (5.6) and nothing else: one
+# named test of it, always paired with Alt, never an attach key.
 foreach(coop_stock_attach_forbidden IN ITEMS "key == 'a'" "key == 'A'")
   string(FIND "${coop_stock_talk_screen_source}" "${coop_stock_attach_forbidden}" coop_stock_attach_position)
-  if(NOT coop_stock_attach_position EQUAL -1)
+  string(FIND "${coop_stock_talk_screen_source}" "${coop_stock_attach_forbidden}" coop_stock_attach_last REVERSE)
+  if(NOT coop_stock_attach_position EQUAL coop_stock_attach_last)
     message(FATAL_ERROR "The co-op tactical Screen must attach with stock's item cursor, not '${coop_stock_attach_forbidden}'")
   endif()
 endforeach()
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The letter A must only be stock's Alt+A auto-bandage"
+  "const bool bandageLetter = key == 'a' || key == 'A'"
+  "if (event.usEvent == KEY_UP && bandageLetter) HandleReturnToMapInput(ReturnKey::ArmBandage, KEY_UP)"
+  "const bool bandageKey = bandageLetter && (event.usKeyState & ALT_DOWN) != 0")
+string(REGEX MATCHALL "bandageLetter" coop_stock_bandage_letter_uses "${coop_stock_talk_screen_source}")
+list(LENGTH coop_stock_bandage_letter_uses coop_stock_bandage_letter_count)
+if(NOT coop_stock_bandage_letter_count EQUAL 3)
+  message(FATAL_ERROR "The letter A must feed only stock's Alt+A auto-bandage (found ${coop_stock_bandage_letter_count} uses)")
+endif()
 
 # 11.14: stock's Space with the merc panel up shows the next merc's panel;
 # with an item held, the next teammate in reach, whose empty pocket takes it.
@@ -7025,14 +7039,14 @@ file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignAction.h" coop_map_edge_action
 require_ordered_fragments(coop_map_edge_action_source
   "ExitSector must name the exact group and the sector across one edge"
   "ExitSector = 21"
-  "action <= CoopCampaignAction::ExitSector"
+  "action <= CoopCampaignAction::StopAutoBandage"
   "if (request.action == CoopCampaignAction::ExitSector)"
   "return request.decision && request.group.valid() && ValidCoopCampaignSector(request.destinationX, request.destinationY);"
   "if (request.action == CoopCampaignAction::ExitSector)"
   "return (dx == 0) != (dy == 0) && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1")
 require_ordered_fragments(client_return_to_map_input_source
   "The exit arrow at a map edge must arm and confirm the exact sector across it"
-  "enum class Key : unsigned { None, Arm, Confirm, Cancel, ArmExit, ArmEdge, Count };"
+  "enum class Key : unsigned { None, Arm, Confirm, Cancel, ArmExit, ArmEdge, ArmBandage, StopBandage, Count };"
   "if (key == Key::ArmEdge)"
   "const bool across = observedEdge(*groups, selectedGroup, edgeX, edgeY);"
   "request.action = CoopSession::CoopCampaignAction::ExitSector;"
@@ -7099,6 +7113,142 @@ require_ordered_fragments(coop_map_edge_screen_source
   "HandleEdgeExitClick(edge);"
   "case Cursor::ExitNorth: return CURSOR_EXIT_NORTH;"
   "input.edge = edge.edge;")
+
+# 5.6: stock auto-bandage (Alt+A). The server answers with stock
+# BeginAutoBandage's own checks instead of its boxes and runs stock's state and
+# per-frame simulation headless (no panel, popup, mask, keys or boxes); it ends
+# at stock's completion, at a player's stop (stock's Esc), after a bounded
+# stall, or when the sector stops being secured, through stock's exit (stand
+# up, return borrowed kits, warp the time it took). Meanwhile the clock holds
+# and every tactical command waits, as stock masks all input.
+file(READ "${SOURCE_ROOT}/Tactical/Auto Bandage.cpp" coop_auto_bandage_stock_source)
+require_ordered_fragments(coop_auto_bandage_stock_source
+  "Stock BeginAutoBandage must ask through its own checks, shared with the headless server"
+  "UINT8 AutoBandageStartRefusal( )"
+  "return( AUTOBANDAGE_REFUSED_NOT_CLEARED );"
+  "return( AUTOBANDAGE_REFUSED_NOT_NEEDED );"
+  "return( AUTOBANDAGE_REFUSED_NO_KIT );"
+  "if ( ! CanAutoBandage( FALSE ) )"
+  "return( AUTOBANDAGE_REFUSED_CANNOT );"
+  "void BeginAutoBandage( )"
+  "switch ( AutoBandageStartRefusal( ) )"
+  "MSG_BOX_FLAG_YESNO, BeginAutoBandageCallBack, NULL )")
+require_ordered_fragments(coop_auto_bandage_stock_source
+  "Headless auto-bandage must run stock's whole per-frame simulation and skip only its drawing and keys"
+  "BOOLEAN HandleAutoBandage( )"
+  "if ( !gfHeadlessAutoBandage )"
+  "DisplayAutoBandageUpdatePanel( );"
+  "HandleStrategicTurn( );"
+  "HandleTeamServices( OUR_TEAM );"
+  "guiAutoBandageSeconds += 5;"
+  "ExecuteOverhead( );"
+  "DequeAllGameEvents( TRUE );"
+  "while ( !gfHeadlessAutoBandage && DequeueSpecificEvent(&InputEvent, KEY_DOWN|KEY_UP|KEY_REPEAT))"
+  "if( fEndAutoBandage )")
+require_ordered_fragments(coop_auto_bandage_stock_source
+  "Headless auto-bandage must enter and leave through stock's AutoBandage"
+  "void AutoBandage( BOOLEAN fStart )"
+  "gfAutoBandageFailed = FALSE;"
+  "PauseGame();"
+  "gfBeginningAutoBandage = TRUE;"
+  "UnPauseGame();"
+  "WarpGameTime( guiAutoBandageSeconds, WARPTIME_NO_PROCESSING_OF_EVENTS );"
+  "ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pDoctorWarningString[ 1 ] );"
+  "void BeginHeadlessAutoBandage( )"
+  "gfHeadlessAutoBandage = TRUE;"
+  "AutoBandage( TRUE );"
+  "void EndHeadlessAutoBandage( )"
+  "AutoBandage( FALSE );"
+  "gfHeadlessAutoBandage = FALSE;")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_auto_bandage_runtime_source)
+require_ordered_fragments(coop_auto_bandage_runtime_source
+  "The server must start auto-bandage only through stock's checks in the exact secured sector"
+  "if (request.action == Action::AutoBandage)"
+  "starterMission != StarterMissionState::PeacefulTactical ||"
+  "!securedSector || request.decision != securedSector || returnToMapRequested ||"
+  "autoBandageRunning || gTacticalStatus.fAutoBandageMode)"
+  "const UINT8 refusal = AutoBandageStartRefusal();"
+  "if (refusal != AUTOBANDAGE_MAY_START) return {Outcome::NativeRejected, refusal};"
+  "BeginHeadlessAutoBandage();"
+  "if (request.action == Action::StopAutoBandage)"
+  "!securedSector || request.decision != securedSector || !autoBandageRunning)"
+  "autoBandageStopRequested = true;")
+require_ordered_fragments(coop_auto_bandage_runtime_source
+  "The server must end auto-bandage through stock's exit and hold the clock while it runs"
+  "if (impl_->autoBandageRunning)"
+  "const bool stalled = Clock::now() - impl_->autoBandageStarted > AutoBandageStallLimit;"
+  "if (!gTacticalStatus.fAutoBandageMode || AutoBandageComplete() || impl_->autoBandageStopRequested ||"
+  "stalled || !secured)"
+  "EndHeadlessAutoBandage();"
+  "const bool holdClock = impl_->returnToMapRequested ||"
+  "gTacticalStatus.fAutoBandageMode;")
+foreach(coop_auto_bandage_forbidden IN ITEMS "BeginAutoBandage()" "AutoBandage(TRUE)" "AutoBandage(FALSE)" "SetAutoBandageComplete(")
+  string(FIND "${coop_auto_bandage_runtime_source}" "${coop_auto_bandage_forbidden}" coop_auto_bandage_forbidden_position)
+  if(NOT coop_auto_bandage_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The server must run auto-bandage only headless through stock's own state, not '${coop_auto_bandage_forbidden}'")
+  endif()
+endforeach()
+string(FIND "${coop_auto_bandage_runtime_source}"
+  "captured.autoBandage = captured.securedSector != 0 && autoBandageRunning && gTacticalStatus.fAutoBandageMode;"
+  coop_auto_bandage_status_position)
+if(coop_auto_bandage_status_position EQUAL -1)
+  message(FATAL_ERROR "The campaign status must publish auto-bandage only while the server runs it in a secured sector")
+endif()
+file(READ "${SOURCE_ROOT}/Ja2/TacticalWorldAdapter.cpp" coop_auto_bandage_adapter_source)
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTacticalJa2LiveState.cpp" coop_auto_bandage_live_source)
+string(FIND "${coop_auto_bandage_adapter_source}"
+  "projectedTurn.commandsBlocked = DedicatedCoopAttackPending() || gTacticalStatus.fAutoBandageMode ||"
+  coop_auto_bandage_blocked_position)
+string(FIND "${coop_auto_bandage_live_source}" "DedicatedCoopAttackPending() ||\n\t\tgTacticalStatus.fAutoBandageMode;"
+  coop_auto_bandage_pending_position)
+if(coop_auto_bandage_blocked_position EQUAL -1 OR coop_auto_bandage_pending_position EQUAL -1)
+  message(FATAL_ERROR "Every tactical command must wait while stock auto-bandage moves the team")
+endif()
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignAction.h" coop_auto_bandage_action_source)
+require_ordered_fragments(coop_auto_bandage_action_source
+  "Auto-bandage must name only the secured sector, start when idle and stop while it runs"
+  "AutoBandage = 22, StopAutoBandage = 23"
+  "if (request.action == CoopCampaignAction::AutoBandage || request.action == CoopCampaignAction::StopAutoBandage)"
+  "return request.decision && !request.group.slot && !request.group.incarnation &&"
+  "!request.destinationX && !request.destinationY;"
+  "if (request.action == CoopCampaignAction::AutoBandage || request.action == CoopCampaignAction::StopAutoBandage)"
+  "if (request.decision != status.securedSector) return Outcome::Stale;"
+  "return start != status.autoBandage ? Outcome::Applied : Outcome::Unavailable;")
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignStatus.h" coop_auto_bandage_status_source)
+require_ordered_fragments(coop_auto_bandage_status_source
+  "Auto-bandage must travel as a strict flag in byte 127 and only in a secured sector"
+  "(!value.autoBandage || (value.phase == CoopCampaignPhase::Tactical && value.securedSector));"
+  "a.autoBandage == b.autoBandage;"
+  "bytes[127] = value.autoBandage ? 1 : 0;"
+  "if (bytes[126] > 1 || bytes[127] > 1) return false;"
+  "for (std::size_t i = 128; i < CoopCampaignStatusWireSize; ++i) if (bytes[i]) return false;"
+  "value.autoBandage = bytes[127] != 0;")
+require_ordered_fragments(client_return_to_map_input_source
+  "Alt+A must arm stock's question, Enter answer it and, while it runs, only Esc stop it"
+  "(valid && status->autoBandage))"
+  "bandageArmed_ = false;"
+  "if (key == Key::StopBandage)"
+  "if (!status->autoBandage) return {};"
+  "request.action = CoopSession::CoopCampaignAction::StopAutoBandage;"
+  "request.decision = sector_;"
+  "if (status->autoBandage) return {};"
+  "if (key == Key::ArmBandage)"
+  "bandageArmed_ = true;"
+  "else if (bandageArmed_)"
+  "request.action = CoopSession::CoopCampaignAction::AutoBandage;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_auto_bandage_screen_source)
+require_ordered_fragments(coop_auto_bandage_screen_source
+  "The co-op tactical Screen must answer a refused auto-bandage with stock's own box texts"
+  "void NoteAutoBandageRefusal() noexcept"
+  "result.request.action != CoopSession::CoopCampaignAction::AutoBandage ||"
+  "result.nativeDetail == AUTOBANDAGE_REFUSED_NOT_CLEARED ? Message[STR_SECTOR_NOT_CLEARED] :"
+  "result.nativeDetail == AUTOBANDAGE_REFUSED_NOT_NEEDED ? TacticalStr[AUTOBANDAGE_NOT_NEEDED] :"
+  "result.nativeDetail == AUTOBANDAGE_REFUSED_NO_KIT ? gzLateLocalizedString[9] :"
+  "result.nativeDetail == AUTOBANDAGE_REFUSED_CANNOT ? TacticalStr[CANT_AUTOBANDAGE_PROMPT] : nullptr;"
+  "if (!modal && event.usEvent == KEY_DOWN && (bandageKey || (key == ESC && AutoBandageRunning())))"
+  "HandleReturnToMapInput(bandageKey ? ReturnKey::ArmBandage : ReturnKey::StopBandage, KEY_DOWN);"
+  "NoteAutoBandageRefusal();"
+  "TacticalStr[BEGIN_AUTOBANDAGE_PROMPT_STR]")
 
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the

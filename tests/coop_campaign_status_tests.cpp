@@ -94,8 +94,18 @@ void TestSecuredSector()
 	CoopCampaignStatus out;
 	CHECK(DecodeCoopCampaignStatus(bytes.data(), bytes.size(), out) && SameCoopCampaignStatus(s, out) &&
 		out.securedSector == 0x01020304u, "secured sector roundtrips exactly");
-	auto padded = bytes; padded[127] = 1; out = s;
-	CHECK(!DecodeCoopCampaignStatus(padded.data(), padded.size(), out), "reserved tail after the completion flag stays zero");
+	auto padded = bytes; padded[127] = 2; out = s;
+	CHECK(!DecodeCoopCampaignStatus(padded.data(), padded.size(), out), "the auto-bandage flag is a strict boolean");
+	// 5.6: stock auto-bandage runs in the secured sector, flagged in byte 127.
+	auto bandaging = s; bandaging.autoBandage = true;
+	CoopCampaignStatusBytes bandageBytes{};
+	CHECK(EncodeCoopCampaignStatus(bandaging, bandageBytes) && bandageBytes[127] == 1 &&
+		DecodeCoopCampaignStatus(bandageBytes.data(), bandageBytes.size(), out) && SameCoopCampaignStatus(bandaging, out) &&
+		out.autoBandage, "auto-bandage in a secured sector travels in byte 127");
+	CHECK(!SameCoopCampaignTimeState(bandaging, s), "auto-bandage is part of the time-control state");
+	auto unsecured = bandaging; unsecured.securedSector = 0;
+	CoopCampaignStatusBytes unsecuredBytes{};
+	CHECK(!EncodeCoopCampaignStatus(unsecured, unsecuredBytes), "auto-bandage exists only in a secured sector");
 	padded = bytes; padded[126] = 2;
 	CHECK(!DecodeCoopCampaignStatus(padded.data(), padded.size(), out), "the completion flag is a strict boolean");
 	auto won = Sample(); won.campaignComplete = true;

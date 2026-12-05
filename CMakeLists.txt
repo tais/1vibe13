@@ -852,7 +852,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   target_compile_definitions(native_integrated_first_aid_tests PRIVATE ${debugFlags})
   target_link_libraries(native_integrated_first_aid_tests PRIVATE ${campaign_aim_native_libraries})
   add_test(NAME native_integrated_first_aid_allocation_failure COMMAND native_integrated_first_aid_tests)
-  foreach(integrated_aid_case IN ITEMS missing-animation missing-mapping missing-prone-mapping standing-missing-mapping standing-start prone-start native-success prone-recipient prone-pair)
+  foreach(integrated_aid_case IN ITEMS missing-animation missing-mapping missing-prone-mapping standing-missing-mapping standing-start prone-start native-success prone-recipient prone-pair auto-bandage)
     string(REPLACE "-" "_" integrated_aid_name ${integrated_aid_case})
     add_test(NAME native_integrated_first_aid_${integrated_aid_name}
       COMMAND native_integrated_first_aid_tests --${integrated_aid_case})

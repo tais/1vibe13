@@ -391,6 +391,43 @@ void ExitSectorFromSecuredSector()
 	CHECK(allowed(edgeRequest(5, 10, 1)) == CoopCampaignActionOutcome::Unavailable, "map edges need a group observation");
 }
 
+// 5.6: stock auto-bandage in the exact secured sector, started when it is not
+// running and stopped while it runs.
+void AutoBandageInSecuredSector()
+{
+	Fixture f;
+	const auto allowed = [&](const CoopCampaignActionRequest& r) {
+		return ValidateCoopCampaignActionRequest(r, f.status.value(), f.groups, f.identities[1], true, true, false);
+	};
+	const auto bandage = [&](CoopCampaignAction action, std::uint64_t decision) {
+		auto r = f.arrival(action); r.decision = decision; return r;
+	};
+	CoopCampaignActionRequestBytes bytes{}; CoopCampaignActionRequest decoded;
+	CHECK(EncodeCoopCampaignActionRequest(bandage(CoopCampaignAction::AutoBandage, 5), bytes) && bytes[6] == 22 &&
+		DecodeCoopCampaignActionRequest(bytes.data(), bytes.size(), decoded) &&
+		SameCoopCampaignActionRequest(decoded, bandage(CoopCampaignAction::AutoBandage, 5)) &&
+		EncodeCoopCampaignActionRequest(bandage(CoopCampaignAction::StopAutoBandage, 5), bytes) && bytes[6] == 23,
+		"auto-bandage is kind 22 and its stop kind 23, both carrying only the secured sector");
+	auto withGroup = bandage(CoopCampaignAction::AutoBandage, 5); withGroup.group = f.groups.groups[0].id;
+	auto withDestination = bandage(CoopCampaignAction::StopAutoBandage, 5); withDestination.destinationX = 9;
+	CHECK(!ValidCoopCampaignActionRequest(bandage(CoopCampaignAction::AutoBandage, 0)) &&
+		!ValidCoopCampaignActionRequest(withGroup) && !ValidCoopCampaignActionRequest(withDestination),
+		"an auto-bandage request names the sector token and nothing else");
+	CHECK(allowed(bandage(CoopCampaignAction::AutoBandage, 5)) == CoopCampaignActionOutcome::Unavailable,
+		"strategic play has nobody to bandage in a sector");
+	auto clock = f.status.value(); clock.phase = CoopCampaignPhase::Tactical; clock.securedSector = 5;
+	CHECK(f.status.observe(clock, f.identities, 2), "observe secured sector");
+	CHECK(allowed(bandage(CoopCampaignAction::AutoBandage, 5)) == CoopCampaignActionOutcome::Applied &&
+		allowed(bandage(CoopCampaignAction::StopAutoBandage, 5)) == CoopCampaignActionOutcome::Unavailable,
+		"any ready player may start it in the secured sector; there is nothing to stop yet");
+	CHECK(allowed(bandage(CoopCampaignAction::AutoBandage, 4)) == CoopCampaignActionOutcome::Stale, "an older secured sector is stale");
+	clock = f.status.value(); clock.autoBandage = true;
+	CHECK(f.status.observe(clock, f.identities, 2), "observe auto-bandage running");
+	CHECK(allowed(bandage(CoopCampaignAction::StopAutoBandage, 5)) == CoopCampaignActionOutcome::Applied &&
+		allowed(bandage(CoopCampaignAction::AutoBandage, 5)) == CoopCampaignActionOutcome::Unavailable,
+		"while it runs any ready player may stop it and nobody can start it again");
+}
+
 void SetAssignmentOnTheMap()
 {
 	Fixture f;
@@ -694,4 +731,4 @@ void SurrenderSerialization()
 }
 
 }
-int main() { BattleNoticeSerialization(); MilitiaBattleNoticeOnTheMap();  Codec(); SurrenderSerialization(); PolicyAndState(); HandOverInALoadedSector(); ReturnToMapFromSecuredSector(); EnterSectorForPeacefulPlay(); TakeExitGridFromSecuredSector(); ExitSectorFromSecuredSector(); SetAssignmentOnTheMap(); ContractDecisions(); TimeLeadTransfer(); ReceiptsAndSerialization(); TransportAndFailure(); return failures ? 1 : 0; }
+int main() { BattleNoticeSerialization(); MilitiaBattleNoticeOnTheMap();  Codec(); SurrenderSerialization(); PolicyAndState(); HandOverInALoadedSector(); ReturnToMapFromSecuredSector(); EnterSectorForPeacefulPlay(); TakeExitGridFromSecuredSector(); ExitSectorFromSecuredSector(); AutoBandageInSecuredSector(); SetAssignmentOnTheMap(); ContractDecisions(); TimeLeadTransfer(); ReceiptsAndSerialization(); TransportAndFailure(); return failures ? 1 : 0; }

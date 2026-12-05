@@ -508,13 +508,12 @@ void PollMeleeTrigger()
 // Fixture-only: "wound-trigger.txt" ("<slot> <incarnation>") wounds that merc
 // through the stock damage path (gunfire, so it bleeds), sets its hand item
 // aside and gives it a first-aid kit from the game data. Treating the wound is
-// the player's. One trigger per run.
+// the player's. Each trigger file wounds once (it is consumed); a later one
+// wounds again.
 void PollWoundTrigger()
 {
-	static bool done = false;
 	const std::filesystem::path trigger("wound-trigger.txt");
-	if (done || !gfProgramIsRunning || !IsJa2TacticalWorldLoaded() || !std::filesystem::exists(trigger)) return;
-	done = true;
+	if (!gfProgramIsRunning || !IsJa2TacticalWorldLoaded() || !std::filesystem::exists(trigger)) return;
 	unsigned slot = 0, incarnation = 0;
 	bool parsed = false; // slot 0 is a real merc slot
 	if (FILE* file = std::fopen("wound-trigger.txt", "r"))

@@ -102,6 +102,9 @@ struct CoopCampaignStatus
 	// Deidranna is dead: the stock campaign is won. The clock and map actions
 	// stop; the stock end cinematic does not run on a dedicated server.
 	bool campaignComplete = false;
+	// Stock auto-bandage (5.6) runs in the secured sector: the clock is held,
+	// tactical orders wait, and any player may stop it.
+	bool autoBandage = false;
 };
 using CoopCampaignStatusBytes = std::array<std::uint8_t, CoopCampaignStatusWireSize>;
 
@@ -127,7 +130,8 @@ inline bool ValidCoopCampaignStatus(const CoopCampaignStatus& value) noexcept
 		ValidCoopCampaignMeanwhileNotice(value.meanwhile) && (!value.meanwhile.id ||
 			(value.phase != CoopCampaignPhase::Transition && value.gamePaused && value.pauseLocked && !value.compressionActive &&
 			 !value.arrival.decision && !value.surrenderOffer && !value.battleNotice.id)) &&
-		(!value.securedSector || value.phase == CoopCampaignPhase::Tactical);
+		(!value.securedSector || value.phase == CoopCampaignPhase::Tactical) &&
+		(!value.autoBandage || (value.phase == CoopCampaignPhase::Tactical && value.securedSector));
 }
 
 inline bool SameCoopCampaignTimeState(const CoopCampaignStatus& a, const CoopCampaignStatus& b) noexcept
@@ -139,7 +143,7 @@ inline bool SameCoopCampaignTimeState(const CoopCampaignStatus& a, const CoopCam
 		a.timeLeaderReady == b.timeLeaderReady && SameCoopCampaignArrival(a.arrival, b.arrival) &&
 		a.surrenderOffer == b.surrenderOffer && SameCoopCampaignBattleNotice(a.battleNotice, b.battleNotice) &&
 		SameCoopCampaignMeanwhileNotice(a.meanwhile, b.meanwhile) && a.securedSector == b.securedSector &&
-		a.contractsDue == b.contractsDue && a.campaignComplete == b.campaignComplete;
+		a.contractsDue == b.contractsDue && a.campaignComplete == b.campaignComplete && a.autoBandage == b.autoBandage;
 }
 
 inline bool SameCoopCampaignStatus(const CoopCampaignStatus& a, const CoopCampaignStatus& b) noexcept
@@ -189,6 +193,7 @@ inline bool EncodeCoopCampaignStatus(const CoopCampaignStatus& value, CoopCampai
 	put(121, value.securedSector, 4);
 	bytes[125] = value.contractsDue;
 	bytes[126] = value.campaignComplete ? 1 : 0;
+	bytes[127] = value.autoBandage ? 1 : 0;
 	output = bytes;
 	return true;
 }
@@ -201,8 +206,8 @@ inline bool DecodeCoopCampaignStatus(const std::uint8_t* bytes, std::size_t size
 	if (bytes[94] || bytes[95]) return false;
 	if (bytes[108] > 1) return false;
 	if (bytes[111]) return false;
-	if (bytes[126] > 1) return false;
-	for (std::size_t i = 127; i < CoopCampaignStatusWireSize; ++i) if (bytes[i]) return false;
+	if (bytes[126] > 1 || bytes[127] > 1) return false;
+	for (std::size_t i = 128; i < CoopCampaignStatusWireSize; ++i) if (bytes[i]) return false;
 	const auto get = [&](std::size_t at, unsigned count) {
 		std::uint64_t number = 0;
 		for (unsigned i = 0; i < count; ++i) number |= static_cast<std::uint64_t>(bytes[at + i]) << (8 * i);
@@ -236,6 +241,7 @@ inline bool DecodeCoopCampaignStatus(const std::uint8_t* bytes, std::size_t size
 	value.securedSector = static_cast<std::uint32_t>(get(121, 4));
 	value.contractsDue = bytes[125];
 	value.campaignComplete = bytes[126] != 0;
+	value.autoBandage = bytes[127] != 0;
 	if (!ValidCoopCampaignStatus(value)) return false;
 	output = value;
 	return true;

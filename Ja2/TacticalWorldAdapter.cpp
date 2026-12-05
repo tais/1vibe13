@@ -301,7 +301,8 @@ TacticalWorldCaptureResult Ja2TacticalWorldAdapter::capture(
 		projectedTurn.inCombat = state.turn.inCombat;
 		projectedTurn.activeTeam = state.turn.currentTeam;
 		projectedTurn.serial = state.turnSerial;
-		projectedTurn.commandsBlocked = DedicatedCoopAttackPending() ||
+		// Stock auto-bandage (5.6) moves the team itself; orders wait.
+		projectedTurn.commandsBlocked = DedicatedCoopAttackPending() || gTacticalStatus.fAutoBandageMode ||
 			(state.turn.turnBased && state.turn.inCombat &&
 			 state.turn.pendingCombatActions != 0) ||
 			interruptPhase == TacticalInterruptPhase::Resolving;

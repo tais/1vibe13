@@ -36,7 +36,12 @@ enum class CoopCampaignAction : std::uint8_t
 	// Stock's map-edge exit (exit arrows, JumpIntoAdjacentSector): one exact
 	// group leaves the exact secured sector (decision) across one map edge into
 	// the adjacent surface sector destinationX/Y the client displayed.
-	ExitSector = 21
+	ExitSector = 21,
+	// Stock auto-bandage (Alt+A; 5.6) in the exact secured sector (decision):
+	// the server runs stock's own pairing and bandaging for the whole team with
+	// the clock held, and ends it when stock reports it complete. Any player may
+	// stop it early (stock's Esc).
+	AutoBandage = 22, StopAutoBandage = 23
 };
 enum class CoopCampaignActionOutcome : std::uint8_t
 {
@@ -69,7 +74,7 @@ using CoopCampaignActionResultBytes = std::array<std::uint8_t, CoopCampaignActio
 
 inline bool ValidCoopCampaignAction(CoopCampaignAction action) noexcept
 {
-	return action >= CoopCampaignAction::Travel && action <= CoopCampaignAction::ExitSector;
+	return action >= CoopCampaignAction::Travel && action <= CoopCampaignAction::StopAutoBandage;
 }
 inline bool ValidCoopCampaignActionRequest(const CoopCampaignActionRequest& request) noexcept
 {
@@ -85,6 +90,10 @@ inline bool ValidCoopCampaignActionRequest(const CoopCampaignActionRequest& requ
 	// A map edge does too, into the named adjacent sector.
 	if (request.action == CoopCampaignAction::ExitSector)
 		return request.decision && request.group.valid() && ValidCoopCampaignSector(request.destinationX, request.destinationY);
+	// Auto-bandage names only the secured sector.
+	if (request.action == CoopCampaignAction::AutoBandage || request.action == CoopCampaignAction::StopAutoBandage)
+		return request.decision && !request.group.slot && !request.group.incarnation &&
+			!request.destinationX && !request.destinationY;
 	const bool packedMerc = (request.decision & 0xFFFFu) != 0xFFFFu && (request.decision >> 16) != 0 &&
 		(request.decision >> 48) == 0 && !request.group.slot && !request.group.incarnation;
 	if (request.action == CoopCampaignAction::SetAssignment)
@@ -232,6 +241,16 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 			return group.vehicle ? Outcome::Unsupported : Outcome::Applied;
 		}
 		return Outcome::Stale;
+	}
+	// Stock auto-bandage (5.6) in the secured sector: started when nothing else
+	// is pending there, stopped while it runs; native rules decide who bandages.
+	if (request.action == CoopCampaignAction::AutoBandage || request.action == CoopCampaignAction::StopAutoBandage)
+	{
+		if (status.phase != CoopCampaignPhase::Tactical || !status.securedSector ||
+			status.surrenderOffer || status.battleNotice.id) return Outcome::Unavailable;
+		if (request.decision != status.securedSector) return Outcome::Stale;
+		const bool start = request.action == CoopCampaignAction::AutoBandage;
+		return start != status.autoBandage ? Outcome::Applied : Outcome::Unavailable;
 	}
 	// Stock's map-edge exit: the destination is the surface sector across one
 	// edge of the group's own; native rules decide whether the squad stands at

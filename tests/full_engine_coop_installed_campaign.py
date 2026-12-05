@@ -54,7 +54,7 @@ def validate_action_result(result):
     if (not isinstance(result, dict) or set(result) != ACTION_FIELDS or
             any(not integer(result[key], 1) for key in ("request_id", "session", "control_revision", "groups_revision",
                                                         "result_control_revision", "result_groups_revision")) or
-            not integer(result["action"], 1, 19) or not integer(result["outcome"], 1, 8) or
+            not integer(result["action"], 1, 23) or not integer(result["outcome"], 1, 8) or
             not integer(result["decision"]) or not integer(result["native_detail"], 0, 65535) or
             not pair(result["group"], 255, 2**32 - 1) or
             (result["action"] not in (14, 15, 16) and not pair(result["destination"], 16, 16))):
@@ -66,6 +66,10 @@ def validate_action_result(result):
     elif result["action"] == 13:
         if not result["decision"] or result["group"] == [0, 0] or result["destination"] != [0, 0]:
             raise SmokeFailure("exit-grid receipt has noncanonical group/decision/destination")
+    elif result["action"] == 21:
+        # A map edge: the secured sector, the exact group and the sector across the edge.
+        if not result["decision"] or result["group"] == [0, 0] or result["destination"] == [0, 0]:
+            raise SmokeFailure("map-edge receipt has noncanonical group/decision/destination")
     elif result["action"] in (18, 19):
         if not result["decision"] or result["group"] != [0, 0] or result["destination"] != [0, 0]:
             raise SmokeFailure("reinforcement receipt must name only its battle decision")

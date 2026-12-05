@@ -22,6 +22,8 @@
 #include "SoldierRepository.h"
 #include "Squads.h"
 #include "TacticalActor.h"
+#include "Auto Bandage.h"
+#include "Game Clock.h"
 #include "TacticalActorPendingActionTypes.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
@@ -113,6 +115,7 @@ int main(int argc, char** argv)
 	const bool proneRecipient = argc == 2 && std::strcmp(argv[1], "--prone-recipient") == 0;
 	const bool missingAnimation = argc == 2 && std::strcmp(argv[1], "--missing-animation") == 0;
 	const bool standingStart = argc == 2 && std::strcmp(argv[1], "--standing-start") == 0;
+	const bool autoBandageCase = argc == 2 && std::strcmp(argv[1], "--auto-bandage") == 0;
 	CHECK(InstallGameSimulationRandom(20260928) == GameSimulationRandomInstallError::None,
 		"first-aid fixture installs the authoritative random stream");
 	GameContext& game = GetGameContext();
@@ -258,6 +261,37 @@ int main(int argc, char** argv)
 		ShutDownPathAI();
 		ReleaseWorldTileMap();
 	};
+	// 5.6: stock BeginAutoBandage's own checks without its boxes, and the
+	// headless begin and end the dedicated co-op server uses.
+	if (autoBandageCase)
+	{
+		CHECK(AutoBandageStartRefusal() == AUTOBANDAGE_REFUSED_NOT_CLEARED,
+			"in combat stock auto-bandage refuses: the sector is not cleared");
+		RestoreJa2TacticalTurnState(ACTIVE, OUR_TEAM, 0);
+		CHECK(!IsJa2TacticalCombatActive() && AutoBandageStartRefusal() == AUTOBANDAGE_MAY_START,
+			"out of combat a bleeding patient and a medic with a kit may start");
+		patient.vitals().bleeding() = 0;
+		CHECK(AutoBandageStartRefusal() == AUTOBANDAGE_REFUSED_NOT_NEEDED, "nobody bleeding: no one needs first aid");
+		patient.vitals().bleeding() = 50;
+		Item[FIRSTAIDKIT].usItemClass = IC_NONE;
+		CHECK(AutoBandageStartRefusal() == AUTOBANDAGE_REFUSED_NO_KIT, "no medical kit on the team");
+		Item[FIRSTAIDKIT].usItemClass = IC_MEDKIT;
+		medic.statistics().medical() = 0;
+		CHECK(AutoBandageStartRefusal() == AUTOBANDAGE_REFUSED_CANNOT,
+			"a kit but nobody able to use it: stock's CanAutoBandage refuses");
+		medic.statistics().medical() = 90;
+		BeginHeadlessAutoBandage();
+		CHECK(gTacticalStatus.fAutoBandageMode && (gTacticalStatus.uiFlags & OUR_MERCS_AUTO_MOVE) != 0 &&
+			GamePaused() && !AutoBandageComplete(), "the headless start enters stock's mode with the clock paused");
+		SetAutoBandageComplete();
+		CHECK(AutoBandageComplete(), "stock's completion is visible to the server");
+		EndHeadlessAutoBandage();
+		CHECK(!gTacticalStatus.fAutoBandageMode && (gTacticalStatus.uiFlags & OUR_MERCS_AUTO_MOVE) == 0 &&
+			!GamePaused(), "the headless end leaves stock's mode through AutoBandage(FALSE) and unpauses");
+		cleanup();
+		std::printf("authoritative first-aid auto-bandage: %s\n", failures == 0 ? "PASS" : "FAIL");
+		return failures == 0 ? 0 : 1;
+	}
 	if (normalAid)
 	{
 		// Retained arrival is locomotion at a completed 0/0 route with the

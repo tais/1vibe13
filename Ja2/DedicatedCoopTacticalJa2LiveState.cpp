@@ -143,7 +143,9 @@ bool DedicatedCoopTacticalJa2LiveState::captureTurn(
 	captured.interruptPending =
 		captured.interruptPhase == TacticalInterruptPhase::Resolving;
 	captured.interruptSerial = interrupt.serial;
-	captured.sharedDecisionPending = DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() || DedicatedCoopAttackPending();
+	// Stock auto-bandage (5.6) moves the team itself; stock masks all input meanwhile.
+	captured.sharedDecisionPending = DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() || DedicatedCoopAttackPending() ||
+		gTacticalStatus.fAutoBandageMode;
 	state = captured;
 	return true;
 }

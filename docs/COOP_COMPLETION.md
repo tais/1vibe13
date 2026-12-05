@@ -6440,3 +6440,87 @@ around the merc, so the probe uses its height.) Negative control (scrolling
 always blocked): "the mouse on the bottom edge did not scroll the view". The
 map-edge probe now parks the mouse mid-screen before it scrolls with the
 arrow keys.
+
+## Phase 5.6: stock auto-bandage, Alt+A (protocol + server + client)
+
+- Stock bandages everyone in a cleared sector with Alt+A (Turn Based
+  Input.cpp, `BeginAutoBandage`). Its checks answer with a box when it cannot
+  start: "The sector isn't cleared", "No one needs first aid.", no medical kit,
+  "Can't autobandage right now". Otherwise it asks "Apply first aid
+  automatically?". Yes runs `AutoBandage(TRUE)`: the clock pauses and, every
+  frame, `HandleAutoBandage` runs the strategic turn, the team's services, the
+  overhead (the AI walks each medic to a patient) and the game events, while
+  a panel shows the faces. It ends when `CanAutoBandage` finds nobody left
+  (Done), or earlier on Esc or the Stop button. `AutoBandage(FALSE)` stands
+  everyone up, gives back borrowed kits, unpauses and warps the clock by the
+  time it charged (5 seconds a frame, at most 125).
+- Stock code: `BeginAutoBandage`'s checks are now `AutoBandageStartRefusal`
+  (the same order and the same result, without the boxes); `BeginAutoBandage`
+  shows the same boxes from it. `BeginHeadlessAutoBandage` and
+  `EndHeadlessAutoBandage` enter and leave through stock's own `AutoBandage`
+  with only its drawing skipped (panel, popup, mouse mask, UI lock, keys and
+  boxes); the per-frame simulation in `HandleAutoBandage` is unchanged. A
+  headless run that could not bandage everyone says so in a message line
+  (the replicated message log) instead of stock's box.
+- Protocol: campaign actions `AutoBandage` (kind 22) and `StopAutoBandage`
+  (kind 23) name only the secured sector. The campaign status carries
+  `autoBandage` in byte 127 (a strict flag, only in a secured sector, part of
+  the time-control state). Policy: any ready player may start it in the exact
+  secured sector while it is not running, and stop it while it runs.
+- Server: a start passes the runtime's own gates (peaceful play in the exact
+  secured sector, no return to the map pending, not already running), then
+  stock's checks; a refusal returns the check's code as the native detail.
+  It ends at stock's completion, at a player's stop, after 120 s of real time
+  (a stall), or when the sector stops being secured, always through stock's
+  exit. While it runs the clock holds (stock's pause), every tactical command
+  waits (`commandsBlocked`, as stock masks all input), and shared decisions
+  hold. Log: "[dedicated] auto-bandage started at N seconds" and
+  "[dedicated] auto-bandage ended (complete|stopped|stalled|unsecured|gone) at
+  N seconds".
+- Client: Alt+A in a secured sector raises stock's question in the hint
+  ("Apply first aid automatically?   Enter: yes  Esc: no") and sends nothing;
+  Enter sends `AutoBandage`, Esc answers no, and M, an exit grid or a map
+  edge replaces it. A refusal shows stock's own box text in the hint for four
+  seconds. While it runs every client shows "Applying first aid
+  automatically...   Esc: stop"; Esc sends `StopAutoBandage`, and nothing
+  else arms. The secured-sector hint now reads "Sector secured. M: map
+  Alt+A: first aid   Leave: an exit or the map's edge". The letter A is used
+  only with Alt; stock binds no attach key to it.
+
+Not like stock (yet):
+- No question after a won battle: stock asks by itself when someone bleeds
+  (`ShouldBeginAutoBandage`); co-op still suppresses that, so a player
+  presses Alt+A.
+- No panel with the medics' and patients' faces, and no Done click: a run
+  ends at stock's completion by itself.
+- It is shared: either player starts it for the whole team and either player
+  stops it.
+
+Tests: native (`native_integrated_first_aid_auto_bandage`): stock's checks in
+combat (not cleared), out of combat (may start), with nobody bleeding, without
+a kit and without medical skill; the headless start enters stock's mode with
+the clock paused and the headless end leaves it and unpauses. Action codec and
+policy (kinds 22 and 23 carry only the sector token; start when idle, stop
+while running, an older sector is stale), status byte 127 (round trip, strict
+flag, only in a secured sector, part of the time state), the client's arming
+(Alt+A, Enter, Esc, M replacing it, nothing to stop before it runs, only the
+stop while it runs); ratchet rules.
+
+Installed evidence (`full_engine_coop_installed_auto_bandage.py`; the server
+runs at JA2_MAX_FPS=10 so that a run of a few frames leaves time for the
+checks while it runs): after the seeded A9 victory, with nobody bleeding, Alt+A
+on client A raised the question (on A only) and sent nothing; Enter got
+"refused, detail 2" and A showed "No one needs first aid.". The test host
+wounded one of client B's mercs (bleeding 15, a first-aid kit in hand; its
+wound trigger may now fire more than once). On B, Alt+A then Esc sent
+nothing. Alt+A then Enter: both clients showed it running with the clock held
+at 111608 s, both showed commands blocked and a move from client A was not
+sent; it ran to stock's completion (bleeding 15 -> 0 on both clients), the
+clock charged 65 s (13 frames) and then ran again (111674). A second wound on
+one of A's mercs, Alt+A, Enter on A and Esc while it ran: "ended (stopped)"
+after 5 s charged, the merc still bleeding 15, the clock running again.
+Negative controls: without the server's clock hold, "the clock did not move
+by stock's auto-bandage charge: 111608 -> 111674"; with stock's first aid
+skipped in the headless run, it ends "stalled" after the 120 s limit (stock's
+cap of 125 s charged) and the probe fails with "did not run to stock's
+completion".

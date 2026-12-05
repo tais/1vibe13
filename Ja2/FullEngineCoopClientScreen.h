@@ -7,6 +7,7 @@
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 #include <Engine/Adapters/JA2/StrategicGroup.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <Engine/Adapters/JA2/StrategicGroup.h>
@@ -187,6 +188,11 @@ struct FullEngineCoopClientReturnToMapControls
 	// Stock's exit arrow at a map edge, armed for the sector across it (1.3).
 	bool edgeArmed = false;
 	std::uint8_t edgeX = 0, edgeY = 0;
+	// Stock's Alt+A auto-bandage question is up (5.6).
+	bool bandageArmed = false;
+	// The stock line the hint shows for a few seconds (a no-exit click, a
+	// refused auto-bandage), as ASCII; empty when none is shown.
+	std::array<char, 192> notice{};
 };
 bool CaptureFullEngineCoopClientReturnToMapControls(FullEngineCoopClientReturnToMapControls& output) noexcept;
 struct FullEngineCoopClientHandOverControls

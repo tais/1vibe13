@@ -40,6 +40,7 @@
 #include "Strategic Movement.h"
 #include "Campaign Types.h"
 #include "Overhead Types.h"
+#include "Auto Bandage.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
@@ -388,6 +389,14 @@ bool RequestSelfRetirement() noexcept
 		CoopSession::FullEngineCoopClientResult::Success;
 	LastSendWorldGeneration = HaveSendResult ? attemptedWorldGeneration : 0;
 	return LastSendResult == CoopSession::FullEngineCoopClientResult::Success;
+}
+
+// Stock auto-bandage (5.6) runs in this secured sector (the server's status).
+bool AutoBandageRunning() noexcept
+{
+	CoopSession::CoopCampaignStatus status;
+	bool leader = false;
+	return GetFullEngineCoopClientRuntime().campaignStatus(status, leader) && status.autoBandage;
 }
 
 // The replicated strategic group of the selected merc, or nullptr.
@@ -883,6 +892,25 @@ void SetEdgeNotice(const wchar_t* format, const wchar_t* name) noexcept
 bool EdgeNoticeShown() noexcept
 {
 	return EdgeNotice[0] != L'\0' && std::chrono::steady_clock::now() < EdgeNoticeUntil;
+}
+
+// Stock BeginAutoBandage's boxes when it cannot start, from the server's
+// refusal detail (Auto Bandage.h, AUTOBANDAGE_REFUSED_*), once per request.
+void NoteAutoBandageRefusal() noexcept
+{
+	static std::uint64_t shown = 0;
+	CoopSession::CoopCampaignActionResult result;
+	bool pending = false;
+	if (!GetFullEngineCoopClientRuntime().campaignActionFeedback(result, pending) || pending ||
+		result.request.action != CoopSession::CoopCampaignAction::AutoBandage ||
+		result.outcome != CoopSession::CoopCampaignActionOutcome::NativeRejected || result.request.requestId == shown)
+		return;
+	shown = result.request.requestId;
+	const wchar_t* const text = result.nativeDetail == AUTOBANDAGE_REFUSED_NOT_CLEARED ? Message[STR_SECTOR_NOT_CLEARED] :
+		result.nativeDetail == AUTOBANDAGE_REFUSED_NOT_NEEDED ? TacticalStr[AUTOBANDAGE_NOT_NEEDED] :
+		result.nativeDetail == AUTOBANDAGE_REFUSED_NO_KIT ? gzLateLocalizedString[9] :
+		result.nativeDetail == AUTOBANDAGE_REFUSED_CANNOT ? TacticalStr[CANT_AUTOBANDAGE_PROMPT] : nullptr;
+	if (text != nullptr) SetEdgeNotice(text, nullptr);
 }
 
 // A click on stock's exit arrow arms leaving across that edge with the squad
@@ -1438,15 +1466,32 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		}
 		const bool returnKey = key == 'm' || key == 'M';
 		if (returnKey) HandOverInput.reset();
+		// Stock's Alt+A (auto-bandage, 5.6) arms the shared order and Enter
+		// answers stock's "Apply first aid automatically?"; while it runs, Esc
+		// stops it (stock's Esc and Stop button). Every A and Esc release reaches
+		// the input (a release never submits).
+		using ReturnKey = FullEngineCoopClientReturnToMapInput::Key;
+		const bool bandageLetter = key == 'a' || key == 'A'; // only ever with Alt: stock binds no attach key
+		if (event.usEvent == KEY_UP && bandageLetter) HandleReturnToMapInput(ReturnKey::ArmBandage, KEY_UP);
+		if (event.usEvent == KEY_UP && key == ESC) HandleReturnToMapInput(ReturnKey::StopBandage, KEY_UP);
+		const bool bandageKey = bandageLetter && (event.usKeyState & ALT_DOWN) != 0;
+		if (!modal && event.usEvent == KEY_DOWN && (bandageKey || (key == ESC && AutoBandageRunning())))
+		{
+			RetirementConfirmation.cancel();
+			HandOverInput.reset();
+			HandleReturnToMapInput(bandageKey ? ReturnKey::ArmBandage : ReturnKey::StopBandage, KEY_DOWN);
+			continue;
+		}
 		// Releases always reach the input, even after a confirmation disarmed
 		// it; otherwise a later Enter would look like a held-key repeat. A
 		// release never submits, so it is not consumed here.
 		if (event.usEvent == KEY_UP && (key == ENTER || key == ESC) &&
-			!ReturnToMapInput.armed() && !ReturnToMapInput.exitArmed() && !ReturnToMapInput.edgeArmed())
+			!ReturnToMapInput.armed() && !ReturnToMapInput.exitArmed() && !ReturnToMapInput.edgeArmed() &&
+			!ReturnToMapInput.bandageArmed())
 			HandleReturnToMapKey(key, event.usEvent);
 		if (!modal && (event.usEvent == KEY_DOWN || event.usEvent == KEY_UP) &&
-			(returnKey || ((ReturnToMapInput.armed() || ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) &&
-				(key == ENTER || key == ESC))))
+			(returnKey || ((ReturnToMapInput.armed() || ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed() ||
+				ReturnToMapInput.bandageArmed()) && (key == ENTER || key == ESC))))
 		{
 			RetirementConfirmation.cancel();
 			HandleReturnToMapKey(key, event.usEvent);
@@ -2821,7 +2866,12 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 		SetFontForeground(FONT_MCOLOR_LTYELLOW);
 		const std::uint8_t side = ReturnToMapInput.edge();
 		const wchar_t* const across = side == NORTH ? L"north" : side == EAST ? L"east" : side == SOUTH ? L"south" : L"west";
+		// Stock's answer when auto-bandage cannot start (BeginAutoBandage's boxes).
+		NoteAutoBandageRefusal();
 		if (EdgeNoticeShown()) mprintf(300, 26, L"%ls", EdgeNotice.data());
+		else if (status.autoBandage) mprintf(300, 26, L"Applying first aid automatically...   Esc: stop");
+		else if (ReturnToMapInput.bandageArmed())
+			mprintf(300, 26, L"%ls   Enter: yes  Esc: no", TacticalStr[BEGIN_AUTOBANDAGE_PROMPT_STR]);
 		else if (ReturnToMapInput.edgeArmed())
 		{
 			const wchar_t row[] = {static_cast<wchar_t>(L'A' + ReturnToMapInput.edgeY() - 1), L'\0'};
@@ -2831,7 +2881,7 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 		else
 			mprintf(300, 26, L"%ls", ReturnToMapInput.armed() ? L"Return to map? Enter: confirm  Esc: cancel" :
 				ReturnToMapInput.exitArmed() ? L"Take the exit with this squad? Click again or Enter: confirm  Esc: cancel" :
-				L"Sector secured. M: map   Leave: an exit, or the map's edge");
+				L"Sector secured. M: map   Alt+A: first aid   Leave: an exit or the map's edge");
 		SetFontForeground(FONT_MCOLOR_LTGRAY);
 	}
 	if (HandOverInput.armed())
@@ -3177,6 +3227,9 @@ bool CaptureFullEngineCoopClientReturnToMapControls(FullEngineCoopClientReturnTo
 	output.exitArmed = ReturnToMapInput.exitArmed(); output.exitGroup = ReturnToMapInput.exitGroup();
 	output.edgeArmed = ReturnToMapInput.edgeArmed();
 	output.edgeX = ReturnToMapInput.edgeX(); output.edgeY = ReturnToMapInput.edgeY();
+	output.bandageArmed = ReturnToMapInput.bandageArmed();
+	for (std::size_t i = 0; EdgeNoticeShown() && EdgeNotice[i] != L'\0' && i + 1 < output.notice.size(); ++i)
+		output.notice[i] = EdgeNotice[i] < 128 ? static_cast<char>(EdgeNotice[i]) : '?';
 	return true;
 }
 

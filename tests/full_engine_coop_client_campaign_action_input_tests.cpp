@@ -429,6 +429,38 @@ void MapEdgeConfirmation()
 	CHECK(!key(K::ArmEdge, squad, 9, 2, 4) && !input.edgeArmed(), "an underground group cannot arm a map edge");
 }
 
+// 5.6: stock's Alt+A arms auto-bandage and Enter answers stock's question;
+// while it runs only its stop (stock's Esc) is offered.
+void AutoBandageConfirmation()
+{
+	using K = FullEngineCoopClientReturnToMapInput::Key;
+	Fixture f; FullEngineCoopClientReturnToMapInput input;
+	f.status.phase = CoopCampaignPhase::Tactical; f.status.securedSector = 4;
+	auto key = [&](K k) { return input.handle(k, true, false, &f.status, &f.groups, f.enabled, f.pending); };
+	auto release = [&](K k) { (void)input.handle(k, false, true, &f.status, &f.groups, f.enabled, f.pending); };
+	CHECK(!key(K::ArmBandage) && input.bandageArmed() && !input.armed() && !input.exitArmed() && !input.edgeArmed(),
+		"Alt+A raises stock's question and sends nothing");
+	const auto answer = key(K::Confirm);
+	CHECK(answer && answer->action == CoopCampaignAction::AutoBandage && answer->decision == 4 &&
+		!answer->group.valid() && !input.bandageArmed(), "Enter starts auto-bandage in exactly that secured sector");
+	release(K::Confirm); release(K::ArmBandage);
+	(void)key(K::ArmBandage); release(K::ArmBandage); (void)key(K::Cancel);
+	CHECK(!input.bandageArmed(), "Esc answers no");
+	release(K::Cancel); (void)key(K::ArmBandage); release(K::ArmBandage); (void)key(K::Arm);
+	CHECK(input.armed() && !input.bandageArmed(), "M replaces the question with the map return");
+	release(K::Arm);
+	CHECK(!key(K::StopBandage), "there is nothing to stop before auto-bandage runs");
+	release(K::StopBandage);
+	(void)key(K::ArmBandage); release(K::ArmBandage);
+	f.status.autoBandage = true;
+	CHECK(!key(K::Arm) && !input.armed() && !input.bandageArmed(),
+		"once it runs every question is gone and nothing else arms (stock masks the rest)");
+	release(K::Arm);
+	const auto stop = key(K::StopBandage);
+	CHECK(stop && stop->action == CoopCampaignAction::StopAutoBandage && stop->decision == 4,
+		"Esc stops it in exactly that secured sector");
+}
+
 void SurrenderConfirmation()
 {
 	using K = FullEngineCoopClientSurrenderInput::Key;
@@ -467,4 +499,4 @@ void SurrenderConfirmation()
 
 }
 
-int main() { BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); ContractMode(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }
+int main() { BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); ContractMode(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }

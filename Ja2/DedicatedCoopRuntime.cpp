@@ -48,6 +48,7 @@
 #include "Dialogue Control.h"
 #include "Explosion Control.h"
 #include "Game Clock.h"
+#include "Auto Bandage.h"
 #include "Handle UI.h"
 #include "Meanwhile.h"
 #include "Overhead.h"
@@ -118,6 +119,9 @@ constexpr auto OfflineInterruptGrace = std::chrono::seconds(30);
 constexpr auto OfflineLendGrace = std::chrono::seconds(45);
 constexpr auto DialogueStallLimit = std::chrono::seconds(60);
 constexpr auto PauseLockStallLimit = std::chrono::seconds(60);
+// Stock auto-bandage finishes once no medic can treat anyone (its "complete");
+// a session that never gets there is ended rather than holding the clock.
+constexpr auto AutoBandageStallLimit = std::chrono::seconds(120);
 
 // The stock tactical clock: compression is forced to 1x on the game screen; a
 // pause lock (a native modal sequence) is never overridden.
@@ -900,6 +904,7 @@ struct DedicatedCoopRuntime::Impl
 				   starterMission == StarterMissionState::WaitingForStrategicCheckpoint)
 					? CoopSession::CoopCampaignPhase::Transition : CoopSession::CoopCampaignPhase::Starting;
 		if (starterMission == StarterMissionState::PeacefulTactical) captured.securedSector = securedSector;
+		captured.autoBandage = captured.securedSector != 0 && autoBandageRunning && gTacticalStatus.fAutoBandageMode;
 		if (captured.phase == CoopSession::CoopCampaignPhase::Strategic)
 			captured.contractsDue = CountDedicatedCoopExpiredContracts();
 		// The stock fact survives saves and restarts.
@@ -1312,6 +1317,34 @@ struct DedicatedCoopRuntime::Impl
 				unsigned(plan.x), unsigned(plan.y), unsigned(plan.z), plan.destinationGrid, plan.memberCount);
 			std::fflush(stdout);
 			return {Outcome::Applied, static_cast<std::uint16_t>(code)};
+		}
+		// Stock auto-bandage (Alt+A; 5.6): stock BeginAutoBandage's own checks
+		// answer instead of its boxes (detail: AUTOBANDAGE_REFUSED_*), then stock's
+		// simulation runs headless on the game screen with the clock held.
+		if (request.action == Action::AutoBandage)
+		{
+			if (selfRetirementActive || starterMission != StarterMissionState::PeacefulTactical ||
+				!securedSector || request.decision != securedSector || returnToMapRequested ||
+				autoBandageRunning || gTacticalStatus.fAutoBandageMode)
+				return {Outcome::NativeRejected, 0};
+			const UINT8 refusal = AutoBandageStartRefusal();
+			if (refusal != AUTOBANDAGE_MAY_START) return {Outcome::NativeRejected, refusal};
+			BeginHeadlessAutoBandage();
+			autoBandageRunning = true;
+			autoBandageStopRequested = false;
+			autoBandageStarted = Clock::now();
+			std::printf("[dedicated] auto-bandage started at %u seconds\n", unsigned(GetWorldTotalSeconds()));
+			std::fflush(stdout);
+			return {Outcome::Applied, 0};
+		}
+		// Stock's Esc while auto-bandage runs: the frame loop ends it.
+		if (request.action == Action::StopAutoBandage)
+		{
+			if (selfRetirementActive || starterMission != StarterMissionState::PeacefulTactical ||
+				!securedSector || request.decision != securedSector || !autoBandageRunning)
+				return {Outcome::NativeRejected, 0};
+			autoBandageStopRequested = true;
+			return {Outcome::Applied, 0};
 		}
 		// Stock's map-edge exit (exit arrows): the whole squad at one edge of the
 		// secured sector leaves through the same shared return as an exit grid.
@@ -2958,6 +2991,11 @@ struct DedicatedCoopRuntime::Impl
 	bool hideoutTraversal = false;
 	bool hideoutWelcomePending = false;
 	DedicatedCoopExitGridPlan exitGrid{};
+	// Stock auto-bandage (5.6) started by a player's AutoBandage action: ended
+	// at stock's completion, by StopAutoBandage, or after AutoBandageStallLimit.
+	bool autoBandageRunning = false;
+	bool autoBandageStopRequested = false;
+	Clock::time_point autoBandageStarted{};
 
 	DedicatedCoopPostCombatReturnEvidence captureSecuredSectorEvidence() const noexcept
 	{
@@ -3789,16 +3827,38 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		}
 		return;
 	}
+	// Stock auto-bandage (5.6) ends when stock reports it complete (its Done),
+	// when a player stops it (its Esc), after a bounded stall, or when the
+	// sector stops being secured; stock's exit stands everyone up, returns the
+	// borrowed kits and warps the time it took.
+	if (impl_->autoBandageRunning)
+	{
+		const bool secured = impl_->starterMission == StarterMissionState::PeacefulTactical;
+		const bool stalled = Clock::now() - impl_->autoBandageStarted > AutoBandageStallLimit;
+		if (!gTacticalStatus.fAutoBandageMode || AutoBandageComplete() || impl_->autoBandageStopRequested ||
+			stalled || !secured)
+		{
+			const char* const why = !gTacticalStatus.fAutoBandageMode ? "gone" : !secured ? "unsecured" :
+				impl_->autoBandageStopRequested ? "stopped" : stalled ? "stalled" : "complete";
+			EndHeadlessAutoBandage();
+			impl_->autoBandageRunning = false;
+			impl_->autoBandageStopRequested = false;
+			std::printf("[dedicated] auto-bandage ended (%s) at %u seconds\n", why, unsigned(GetWorldTotalSeconds()));
+			std::fflush(stdout);
+		}
+	}
 	if (impl_->starterMission == StarterMissionState::PeacefulTactical)
 	{
 		// The campaign clock runs at the tactical rate, as in stock, so wounds
 		// bleed, bandages take, breath returns and schedules move. It holds for
 		// any pending campaign decision or notice, an ended contract, the end of
-		// the campaign, and while an accepted return to the map waits for quiet.
+		// the campaign, while an accepted return to the map waits for quiet, and
+		// during stock auto-bandage (stock pauses it and warps at the end).
 		const bool holdClock = impl_->returnToMapRequested || DedicatedCoopArrivalDecisionPending() ||
 			DedicatedCoopArrivalWaitsForMap() ||
 			DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() ||
-			CountDedicatedCoopExpiredContracts() != 0 || CheckFact(FACT_QUEEN_DEAD, 0);
+			CountDedicatedCoopExpiredContracts() != 0 || CheckFact(FACT_QUEEN_DEAD, 0) ||
+			gTacticalStatus.fAutoBandageMode;
 		if (holdClock)
 		{
 			StopTimeCompression();

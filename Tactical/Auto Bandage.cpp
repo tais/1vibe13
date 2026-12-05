@@ -49,6 +49,10 @@ BOOLEAN fEndAutoBandage = FALSE;
 
 BOOLEAN gfAutoBandageFailed;
 
+// The dedicated co-op server runs stock auto-bandage headless (5.6): the same
+// state and simulation, without the panel, popup, mouse mask, keys or boxes.
+static BOOLEAN gfHeadlessAutoBandage = FALSE;
+
 // the button and associated image for ending autobandage
 INT32 iEndAutoBandageButton[ 2 ];
 INT32 iEndAutoBandageButtonImage[ 2 ];
@@ -89,16 +93,16 @@ extern BOOLEAN CanCharacterAutoBandageTeammate( TacticalActor *pSoldier );
 extern BOOLEAN CanCharacterBeAutoBandagedByTeammate( TacticalActor *pSoldier );
 extern UINT16 NumEnemyInSector( );
 
-void BeginAutoBandage( )
+// The checks stock BeginAutoBandage makes before it asks, without its boxes.
+UINT8 AutoBandageStartRefusal( )
 {
 	BOOLEAN fFoundAGuy = FALSE;
 	BOOLEAN fFoundAMedKit = FALSE;
-	
+
 	// If we are in combat, we con't...
 	if ( (IsJa2TacticalCombatActive()) || (NumEnemyInSector() != 0) )
 	{
-		DoMessageBox( MSG_BOX_BASIC_STYLE, Message[ STR_SECTOR_NOT_CLEARED ], GAME_SCREEN, ( UINT8 )MSG_BOX_FLAG_OK, NULL, NULL );
-		return;
+		return( AUTOBANDAGE_REFUSED_NOT_CLEARED );
 	}
 
 	SoldierID soldierId = gTacticalStatus.Team[ gbPlayerNum ].bFirstID;
@@ -126,23 +130,39 @@ void BeginAutoBandage( )
 
 	if ( !fFoundAGuy )
 	{
+		return( AUTOBANDAGE_REFUSED_NOT_NEEDED );
+	}
+	if ( !fFoundAMedKit )
+	{
+		return( AUTOBANDAGE_REFUSED_NO_KIT );
+	}
+	if ( ! CanAutoBandage( FALSE ) )
+	{
+		return( AUTOBANDAGE_REFUSED_CANNOT );
+	}
+	return( AUTOBANDAGE_MAY_START );
+}
+
+void BeginAutoBandage( )
+{
+	switch ( AutoBandageStartRefusal( ) )
+	{
+	case AUTOBANDAGE_REFUSED_NOT_CLEARED:
+		DoMessageBox( MSG_BOX_BASIC_STYLE, Message[ STR_SECTOR_NOT_CLEARED ], GAME_SCREEN, ( UINT8 )MSG_BOX_FLAG_OK, NULL, NULL );
+		return;
+	case AUTOBANDAGE_REFUSED_NOT_NEEDED:
 		DoMessageBox( MSG_BOX_BASIC_STYLE, TacticalStr[ AUTOBANDAGE_NOT_NEEDED ], GAME_SCREEN, ( UINT8 )MSG_BOX_FLAG_OK, NULL, NULL );
-	}
-	else if ( !fFoundAMedKit )
-	{
+		break;
+	case AUTOBANDAGE_REFUSED_NO_KIT:
 		DoMessageBox( MSG_BOX_BASIC_STYLE, gzLateLocalizedString[ 9 ], GAME_SCREEN, ( UINT8 )MSG_BOX_FLAG_OK, NULL, NULL );
-	}
-	else
-	{
-		if ( ! CanAutoBandage( FALSE ) )
-		{
-			DoMessageBox( MSG_BOX_BASIC_STYLE, TacticalStr[ CANT_AUTOBANDAGE_PROMPT ], GAME_SCREEN, ( UINT8 )MSG_BOX_FLAG_OK, NULL, NULL );
-		}
-		else
-		{
-			// Confirm if we want to start or not....
-			DoMessageBox( MSG_BOX_BASIC_STYLE, TacticalStr[ BEGIN_AUTOBANDAGE_PROMPT_STR ], GAME_SCREEN, ( UINT8 )MSG_BOX_FLAG_YESNO, BeginAutoBandageCallBack, NULL );
-		}
+		break;
+	case AUTOBANDAGE_REFUSED_CANNOT:
+		DoMessageBox( MSG_BOX_BASIC_STYLE, TacticalStr[ CANT_AUTOBANDAGE_PROMPT ], GAME_SCREEN, ( UINT8 )MSG_BOX_FLAG_OK, NULL, NULL );
+		break;
+	default:
+		// Confirm if we want to start or not....
+		DoMessageBox( MSG_BOX_BASIC_STYLE, TacticalStr[ BEGIN_AUTOBANDAGE_PROMPT_STR ], GAME_SCREEN, ( UINT8 )MSG_BOX_FLAG_YESNO, BeginAutoBandageCallBack, NULL );
+		break;
 	}
 	
 #ifdef NEWMUSIC
@@ -244,9 +264,12 @@ BOOLEAN HandleAutoBandage( )
 		if ( gfBeginningAutoBandage )
 		{
 			//Shadow area
-			ShadowVideoSurfaceRect( FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT );
-			InvalidateScreen( );
-			RefreshScreen( NULL );
+			if ( !gfHeadlessAutoBandage )
+			{
+				ShadowVideoSurfaceRect( FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT );
+				InvalidateScreen( );
+				RefreshScreen( NULL );
+			}
 
 			SoldierID soldierId = gTacticalStatus.Team[OUR_TEAM].bFirstID;
 			for ( ; soldierId <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++soldierId)
@@ -261,13 +284,16 @@ BOOLEAN HandleAutoBandage( )
 			}
 		}
 
-		DisplayAutoBandageUpdatePanel( );
+		if ( !gfHeadlessAutoBandage )
+		{
+			DisplayAutoBandageUpdatePanel( );
 
-		//RenderMercPopUpBoxFromIndex( giBoxId, gsX, gsY,	FRAME_BUFFER );
+			//RenderMercPopUpBoxFromIndex( giBoxId, gsX, gsY,	FRAME_BUFFER );
 
-		//InvalidateRegion( gsX, gsY, gsX + gusTextBoxWidth, gsY + gusTextBoxHeight );
+			//InvalidateRegion( gsX, gsY, gsX + gusTextBoxWidth, gsY + gusTextBoxHeight );
 
-		EndFrameBufferRender( );
+			EndFrameBufferRender( );
+		}
 
 		// Handle strategic engine
 		HandleStrategicTurn( );
@@ -285,7 +311,7 @@ BOOLEAN HandleAutoBandage( )
 		// Deque all game events
 		DequeAllGameEvents( TRUE );
 
-		while (DequeueSpecificEvent(&InputEvent, KEY_DOWN|KEY_UP|KEY_REPEAT))
+		while ( !gfHeadlessAutoBandage && DequeueSpecificEvent(&InputEvent, KEY_DOWN|KEY_UP|KEY_REPEAT))
 		{
 			if ( InputEvent.usEvent == KEY_UP )
 			{
@@ -416,11 +442,19 @@ void AutoBandage( BOOLEAN fStart )
 		gfAutoBandageFailed = FALSE;
 
 		// ste up the autobandage panel
-		SetUpAutoBandageUpdatePanel( );
+		if ( gfHeadlessAutoBandage )
+		{
+			// The panel's one state line.
+			fAutoBandageComplete = FALSE;
+		}
+		else
+		{
+			SetUpAutoBandageUpdatePanel( );
 
-		// Lock UI!
-		//guiPendingOverrideEvent = LU_BEGINUILOCK;
-		HandleTacticalUI( );
+			// Lock UI!
+			//guiPendingOverrideEvent = LU_BEGINUILOCK;
+			HandleTacticalUI( );
+		}
 
 		PauseGame();
 		// Compress time...
@@ -440,7 +474,7 @@ void AutoBandage( BOOLEAN fStart )
 
 		ScreenMsg( MSG_FONT_RED, MSG_DEBUG, L"Begin auto bandage." );
 
-		if (CreateAutoBandageString())
+		if ( !gfHeadlessAutoBandage && CreateAutoBandageString())
 		{
 			giBoxId = PrepareMercPopupBox( -1, DIALOG_MERC_POPUP_BACKGROUND, DIALOG_MERC_POPUP_BORDER, sAutoBandageString, 200, 40, 10, 30, &gusTextBoxWidth, &gusTextBoxHeight );
 		}
@@ -455,8 +489,11 @@ void AutoBandage( BOOLEAN fStart )
 		gsY = (INT16)( ( ( ( aRect.iBottom - aRect.iTop ) - gusTextBoxHeight ) / 2 ) + aRect.iTop );
 		
 		// build a mask
-		MSYS_DefineRegion( &gAutoBandageRegion, 0,0, SCREEN_WIDTH, SCREEN_HEIGHT, MSYS_PRIORITY_HIGHEST - 1,
-						CURSOR_NORMAL, MSYS_NO_CALLBACK, MSYS_NO_CALLBACK );
+		if ( !gfHeadlessAutoBandage )
+		{
+			MSYS_DefineRegion( &gAutoBandageRegion, 0,0, SCREEN_WIDTH, SCREEN_HEIGHT, MSYS_PRIORITY_HIGHEST - 1,
+							CURSOR_NORMAL, MSYS_NO_CALLBACK, MSYS_NO_CALLBACK );
+		}
 
 		gfBeginningAutoBandage = TRUE;
 
@@ -511,8 +548,11 @@ void AutoBandage( BOOLEAN fStart )
 		}
 
 		// UnLock UI!
-		guiPendingOverrideEvent = LU_ENDUILOCK;
-		HandleTacticalUI( );
+		if ( !gfHeadlessAutoBandage )
+		{
+			guiPendingOverrideEvent = LU_ENDUILOCK;
+			HandleTacticalUI( );
+		}
 
 		UnPauseGame();
 		// Bring time back...
@@ -521,26 +561,36 @@ void AutoBandage( BOOLEAN fStart )
 		//Warp game time by the amount of time it took to autobandage.
 		WarpGameTime( guiAutoBandageSeconds, WARPTIME_NO_PROCESSING_OF_EVENTS );
 
-		DestroyTerminateAutoBandageButton( );
+		if ( !gfHeadlessAutoBandage )
+		{
+			DestroyTerminateAutoBandageButton( );
 
-		// Delete popup!
-		RemoveMercPopupBoxFromIndex( giBoxId );
-		giBoxId = -1;
+			// Delete popup!
+			RemoveMercPopupBoxFromIndex( giBoxId );
+			giBoxId = -1;
+		}
 		ScreenMsg( MSG_FONT_RED, MSG_DEBUG, L"End auto bandage." );
 
-		// build a mask
-		MSYS_RemoveRegion( &gAutoBandageRegion );
+		if ( !gfHeadlessAutoBandage )
+		{
+			// build a mask
+			MSYS_RemoveRegion( &gAutoBandageRegion );
 
-		// clear faces for auto bandage
-		RemoveFacesForAutoBandage( );
+			// clear faces for auto bandage
+			RemoveFacesForAutoBandage( );
 
-		SetRenderFlags( RENDER_FLAG_FULL );
-		fInterfacePanelDirty = DIRTYLEVEL2;
+			SetRenderFlags( RENDER_FLAG_FULL );
+			fInterfacePanelDirty = DIRTYLEVEL2;
+		}
 
 		if( gfAutoBandageFailed )
 		{
-			// inform player some mercs could not be bandaged
-			DoScreenIndependantMessageBox(pDoctorWarningString[ 1 ], MSG_BOX_FLAG_OK, NULL );
+			// inform player some mercs could not be bandaged (headless: a
+			// message line every player sees instead of a box)
+			if ( gfHeadlessAutoBandage )
+				ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pDoctorWarningString[ 1 ] );
+			else
+				DoScreenIndependantMessageBox(pDoctorWarningString[ 1 ], MSG_BOX_FLAG_OK, NULL );
 			gfAutoBandageFailed = FALSE;
 		}
 
@@ -554,6 +604,28 @@ void AutoBandage( BOOLEAN fStart )
 	ResetAllMercSpeeds( );
 }
 
+
+void BeginHeadlessAutoBandage( )
+{
+	gfHeadlessAutoBandage = TRUE;
+	fEndAutoBandage = FALSE;
+	AutoBandage( TRUE );
+}
+
+void EndHeadlessAutoBandage( )
+{
+	if ( gTacticalStatus.fAutoBandageMode )
+	{
+		AutoBandage( FALSE );
+	}
+	fEndAutoBandage = FALSE;
+	gfHeadlessAutoBandage = FALSE;
+}
+
+BOOLEAN AutoBandageComplete( )
+{
+	return( fAutoBandageComplete );
+}
 
 void BeginAutoBandageCallBack( UINT8 bExitValue )
 {
