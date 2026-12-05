@@ -844,10 +844,11 @@ EdgeExit EdgeExitAt(std::int32_t mouseX, std::int32_t mouseY) noexcept
 		const std::size_t index = group->firstMember + m;
 		const TacticalActorSnapshot* const member = index < groups.memberCount
 			? presentation.snapshot->find(groups.members[index].actor) : nullptr;
-		const bool near = member != nullptr && member->level == 0 &&
+		// Not "near": the Windows headers define near (and far) away.
+		const bool atEdge = member != nullptr && member->level == 0 &&
 			GridNoNearSectorExitEdge(member->grid, static_cast<INT8>(move));
-		everyone = everyone && near;
-		if (member != nullptr && member->id == Controller.selectedActor()) result.selectedNear = near;
+		everyone = everyone && atEdge;
+		if (member != nullptr && member->id == Controller.selectedActor()) result.selectedNear = atEdge;
 	}
 	result.allowed = !result.impassable && everyone;
 	return result;
