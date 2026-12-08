@@ -10,6 +10,8 @@ namespace
 {
 constexpr std::uint32_t MinimumCheckpointSeconds = 30;
 constexpr std::uint32_t MaximumCheckpointSeconds = 24u * 60u * 60u;
+constexpr std::uint32_t MinimumAutosaveSeconds = 60;
+constexpr std::uint32_t MaximumAutosaveSeconds = 24u * 60u * 60u;
 constexpr std::size_t MaximumCampaignIdBytes = 48;
 constexpr std::size_t MaximumStateDirectoryBytes = 4096;
 constexpr std::size_t MaximumCoopBindAddressBytes = 255;
@@ -106,6 +108,7 @@ DedicatedServerOptionParseResult ParseDedicatedServerOptions(
 	bool sawAction = false;
 	bool sawCampaignSeed = false;
 	bool sawCheckpoint = false;
+	bool sawAutosave = false;
 	bool sawStateDirectory = false;
 	bool sawCoopBindAddress = false;
 	bool sawCoopPort = false;
@@ -260,6 +263,30 @@ DedicatedServerOptionParseResult ParseDedicatedServerOptions(
 				continue;
 			}
 
+			if (readValue("--checkpoint-autosave-seconds"))
+			{
+				sawDedicatedOption = true;
+				if (sawAutosave)
+					return Failure(options,
+						DedicatedServerOptionError::DuplicateOption, argument);
+				sawAutosave = true;
+				if (value.empty())
+					return Failure(options,
+						DedicatedServerOptionError::MissingValue, argument);
+				std::uint32_t seconds = 0;
+				const char* first = value.data();
+				const char* last = value.data() + value.size();
+				const auto parsed = std::from_chars(first, last, seconds);
+				if (parsed.ec != std::errc{} || parsed.ptr != last ||
+					seconds < MinimumAutosaveSeconds ||
+					seconds > MaximumAutosaveSeconds)
+					return Failure(options,
+						DedicatedServerOptionError::InvalidAutosaveInterval,
+						argument);
+				options.autosaveSeconds = seconds;
+				continue;
+			}
+
 			if (readValue("--dedicated-coop-bind"))
 			{
 				sawDedicatedOption = true;
@@ -313,7 +340,7 @@ DedicatedServerOptionParseResult ParseDedicatedServerOptions(
 		if (!options.enabled) return {options, DedicatedServerOptionError::None, {}};
 		if (options.mode == DedicatedServerMode::Pvp &&
 			(sawCampaign || sawAction || sawCampaignSeed || sawCheckpoint ||
-				sawStateDirectory))
+				sawAutosave || sawStateDirectory))
 			return Failure(options,
 				DedicatedServerOptionError::PvpCampaignOption, {});
 		if (options.mode == DedicatedServerMode::Pvp &&
@@ -437,6 +464,7 @@ const char* DedicatedServerOptionErrorName(
 		case DedicatedServerOptionError::InvalidCampaignSeed: return "invalid campaign seed";
 		case DedicatedServerOptionError::InvalidStateDirectory: return "invalid dedicated state directory";
 		case DedicatedServerOptionError::InvalidCheckpointInterval: return "invalid checkpoint interval";
+		case DedicatedServerOptionError::InvalidAutosaveInterval: return "invalid autosave interval";
 		case DedicatedServerOptionError::UnknownDedicatedOption: return "unknown dedicated option";
 		case DedicatedServerOptionError::DedicatedOptionWithoutDedicated: return "dedicated option requires --dedicated";
 		case DedicatedServerOptionError::PvpCampaignOption: return "campaign options require co-op mode";

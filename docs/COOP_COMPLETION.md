@@ -6711,3 +6711,61 @@ Installed evidence (`full_engine_coop_installed_complex_items.py --walk`):
 Negative control (a client that never sends the pickup on arrival): the probe
 fails with "the merc never picked the grenade up after the hand click". The
 walk was Applied, and both clients showed the merc on the grenade's tile.
+
+## Saving while connected: autosave on the time leader's pause (server)
+
+- Before: any save disconnects every client (about a second to reconnect,
+  plus a checkpoint download). So while players were connected, the optional
+  timer never saved, and the campaign was saved only at map returns and at
+  shutdown. A crash during long map or sector play lost that time.
+- The user's choice (2026-12-08): save on the map when the time leader
+  pauses, at most every ten minutes, accepting the short reconnect.
+- When the time leader's pause is applied on the worldless map (the stock
+  time keys; only the ready leader's request is applied), the server asks for
+  an autosave. It saves through the same drain a map return uses: admission
+  stops, every client disconnects, the checkpoint is committed and
+  superseded, and admission reopens. Both clients reconnect to the paused map.
+- The pure policy (`EvaluateDedicatedCoopPauseAutosave`):
+  - drop the request when time runs again or the map is no longer worldless;
+  - "not due" within `--checkpoint-autosave-seconds` of the last save (a new
+    server option: default 600 s, ten minutes; 60 to 86400; any save counts,
+    a map return too);
+  - wait while the pause's own result is still on its way to the leader;
+  - else save.
+- A save that is not eligible at that moment (a decision or a command in
+  flight) is skipped with its reason and waits for the next pause. The server
+  logs "pause autosave not due", "committed at world minute N" or
+  "skipped: reason".
+- Other optional checkpoints still never disconnect players. Saving in a
+  loaded sector stays as before (at the map return and at shutdown).
+- The installed probes' shared guard (`qualification_guard`) counts each
+  "pause autosave committed" as a planned reconnect, so a long probe whose
+  leader pauses on the map keeps qualifying.
+
+Tests:
+- the policy test (`TestPauseAutosaveFollowsTheLeadersPause`);
+- the option tests (`--checkpoint-autosave-seconds`: the ten-minute default,
+  both bounds, given once, co-op only);
+- the probe's helper tests;
+- ratchet rules:
+  - only the leader's applied pause asks for the autosave;
+  - only the autosave passes the connected-players guard;
+  - the autosave follows the policy and saves through the drain;
+  - the policy keeps its order.
+
+Installed evidence (`full_engine_coop_installed_pause_autosave.py`). The probe
+starts the server with `--checkpoint-autosave-seconds=60`. The other probes keep
+the ten-minute default, so their pauses stay clear of autosave reconnects:
+- After the seeded A9 victory, the clients return to the map, which saves the
+  campaign.
+- The time leader uses the stock time keys: five minutes a second, then pause.
+  The pause came 4 s after that save, so the server logged "not due" and did
+  not save.
+- After the 60 s the leader ran the clock and paused again. The server saved
+  the campaign at world minute 1870, the minute the clients showed paused.
+- Both clients reconnected to the map, still paused at world second 112210,
+  with the same time leader.
+
+Negative control (the old rule: no optional checkpoint while clients are
+connected): the probe fails with "the pause autosave was skipped: [dedicated]
+pause autosave skipped: network queue not drained".

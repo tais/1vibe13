@@ -60,6 +60,7 @@ int main()
 		const auto parsed = Parse({"JA2", "--dedicated",
 			"--dedicated-mode=COOP", "--campaign", "shared_01",
 			"--campaign-action", "resume", "--checkpoint-seconds=600",
+			"--checkpoint-autosave-seconds", "900",
 			"--dedicated-coop-bind", "127.0.0.1",
 			"--dedicated-coop-port=60123",
 			"--dedicated-state-dir", StateRoot});
@@ -68,6 +69,7 @@ int main()
 			parsed.options.campaignAction == DedicatedCampaignAction::Resume &&
 			parsed.options.stateDirectory == StateRoot &&
 			parsed.options.checkpointSeconds == 600 &&
+			parsed.options.autosaveSeconds == 900 &&
 			parsed.options.coopBindAddress == "127.0.0.1" &&
 			parsed.options.coopPort == 60123,
 			"co-op resume options parse in split and equals forms");
@@ -213,6 +215,33 @@ int main()
 		"--checkpoint-seconds=86401"}).error ==
 		DedicatedServerOptionError::InvalidCheckpointInterval,
 		"checkpoint interval has an upper bound");
+	{
+		const auto parsed = Parse({"JA2", "--dedicated", "--dedicated-mode=coop",
+			"--campaign=one", "--campaign-action=new", "--campaign-seed=7",
+			"--dedicated-state-dir", StateRoot});
+		Check(parsed && parsed.options.autosaveSeconds == 600,
+			"the pause autosave keeps to ten minutes by default");
+	}
+	Check(Parse({"JA2", "--dedicated", "--dedicated-mode=coop",
+		"--campaign=one", "--campaign-action=new",
+		"--checkpoint-autosave-seconds=59"}).error ==
+		DedicatedServerOptionError::InvalidAutosaveInterval,
+		"autosave interval has a lower bound");
+	Check(Parse({"JA2", "--dedicated", "--dedicated-mode=coop",
+		"--campaign=one", "--campaign-action=new",
+		"--checkpoint-autosave-seconds=86401"}).error ==
+		DedicatedServerOptionError::InvalidAutosaveInterval,
+		"autosave interval has an upper bound");
+	Check(Parse({"JA2", "--dedicated", "--dedicated-mode=coop",
+		"--campaign=one", "--campaign-action=new",
+		"--checkpoint-autosave-seconds=60",
+		"--checkpoint-autosave-seconds=61"}).error ==
+		DedicatedServerOptionError::DuplicateOption,
+		"autosave interval is given once");
+	Check(Parse({"JA2", "--dedicated",
+		"--checkpoint-autosave-seconds=600"}).error ==
+		DedicatedServerOptionError::PvpCampaignOption,
+		"the autosave interval is a co-op campaign option");
 	for (const char* invalidPort : {"0", "65536", "-1", "+1", "60x"})
 	{
 		std::string option = "--dedicated-coop-port=";

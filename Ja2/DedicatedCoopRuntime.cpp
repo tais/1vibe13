@@ -1231,12 +1231,16 @@ struct DedicatedCoopRuntime::Impl
 			!CoopSession::DecodeCoopCampaignTimeRequest(message.bytes.data(), message.size, request)) return;
 		(void)campaignTimeAuthority.submit(request, {message.peerIdentity, current},
 			campaignTimePeerReady(message.peerIdentity), worldlessStrategicTimeControl(), campaignStatusLedger,
-			[](CoopSession::CoopCampaignTimeAction action) {
+			[this](CoopSession::CoopCampaignTimeAction action) {
 				static_assert(static_cast<UINT32>(CoopSession::CoopCampaignTimeAction::FiveMinutes) == TIME_COMPRESS_5MINS &&
 					static_cast<UINT32>(CoopSession::CoopCampaignTimeAction::ThirtyMinutes) == TIME_COMPRESS_30MINS &&
 					static_cast<UINT32>(CoopSession::CoopCampaignTimeAction::SixtyMinutes) == TIME_COMPRESS_60MINS);
 				const UINT32 mode = action == CoopSession::CoopCampaignTimeAction::Pause ? TIME_COMPRESS_X0 : static_cast<UINT32>(action);
-				return TrySetWorldlessStrategicTimeCompression(mode) != FALSE;
+				const bool applied = TrySetWorldlessStrategicTimeCompression(mode) != FALSE;
+				// Only the ready time leader's request is applied: that pause on
+				// the map asks for an autosave (autosaveOnPause).
+				if (applied && action == CoopSession::CoopCampaignTimeAction::Pause) pauseAutosaveRequested = true;
+				return applied;
 			});
 	}
 
@@ -2146,7 +2150,7 @@ struct DedicatedCoopRuntime::Impl
 		return EvaluateDedicatedCheckpointEligibility(snapshot);
 	}
 
-	bool checkpointNow(GameContext& context, bool required, bool battle = false) noexcept
+	bool checkpointNow(GameContext& context, bool required, bool battle = false, bool autosave = false) noexcept
 	{
 		if (context.campaignSimulation().failed())
 		{
@@ -2158,8 +2162,10 @@ struct DedicatedCoopRuntime::Impl
 		// client and reloading its campaign. An optional timer must not interrupt
 		// admission, campaign input or an outstanding receipt. Defer it while any
 		// transport is attached, including peers still joining or syncing.
-		// Required shutdown/victory checkpoints retain their explicit drain path.
-		if (!required && tactical != nullptr && tactical->listener.hasConnections())
+		// Required shutdown/victory checkpoints retain their explicit drain path,
+		// as does the autosave on the time leader's pause (autosaveOnPause),
+		// which only skips when it is not eligible.
+		if (!required && !autosave && tactical != nullptr && tactical->listener.hasConnections())
 		{
 			lastEligibility = DedicatedCheckpointEligibilityReason::NetworkQueueNotDrained;
 			return false;
@@ -2224,6 +2230,41 @@ struct DedicatedCoopRuntime::Impl
 		nextCheckpointAttempt = lastCheckpoint + checkpointInterval;
 		if (restartListener && !startAdmission()) return false;
 		return true;
+	}
+
+	// Saving while players are connected (the user's choice, 2026-12-08): the
+	// time leader's pause on the map saves the campaign through the drain path a
+	// map return uses, so every client reconnects for about a second. At most
+	// one such save per --checkpoint-autosave-seconds (ten minutes by default),
+	// and only once the pause's result has reached the leader; a save that is
+	// not eligible at that moment waits for the leader's next pause.
+	bool pauseAutosaveRequested = false;
+
+	void autosaveOnPause(GameContext& context, Clock::time_point now) noexcept
+	{
+		bool resultPending = false;
+		for (const auto& delivery : campaignTimeAuthority.deliveries())
+			resultPending = resultPending || delivery.pending;
+		const auto since = now - lastCheckpoint;
+		const auto step = EvaluateDedicatedCoopPauseAutosave(
+			tactical != nullptr && worldlessStrategicTimeControl(), giTimeCompressMode == TIME_COMPRESS_X0,
+			since >= autosaveInterval, resultPending);
+		if (step == DedicatedCoopPauseAutosaveStep::Wait) return;
+		pauseAutosaveRequested = false;
+		if (step == DedicatedCoopPauseAutosaveStep::NotDue)
+			std::printf("[dedicated] pause autosave not due: %lld s since the last save\n",
+				static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(since).count()));
+		if (step == DedicatedCoopPauseAutosaveStep::Save)
+		{
+			const UINT32 minute = GetWorldTotalMin();
+			if (checkpointNow(context, false, false, true))
+				std::printf("[dedicated] pause autosave committed at world minute %u; clients reconnect\n",
+					static_cast<unsigned>(minute));
+			else if (!fatal)
+				std::printf("[dedicated] pause autosave skipped: %s\n",
+					DedicatedCheckpointEligibilityReasonName(lastEligibility));
+		}
+		std::fflush(stdout);
 	}
 
 	bool freshAssignmentBaselineBoundary() const noexcept
@@ -2927,6 +2968,7 @@ struct DedicatedCoopRuntime::Impl
 		CoopSession::MaximumCoopTacticalAssignments> publishedAssignments{};
 	CoopSession::CoopOfflineInterruptGuard offlineInterrupt{OfflineInterruptGrace};
 	std::chrono::seconds checkpointInterval{300};
+	std::chrono::seconds autosaveInterval{600};
 	Clock::time_point lastCheckpoint{};
 	Clock::time_point nextCheckpointAttempt{};
 	Clock::time_point starterPeerGatherDeadline{};
@@ -3109,6 +3151,8 @@ bool DedicatedCoopRuntime::prepareEarly() noexcept
 		: DedicatedCoopCampaignEntry::Resume;
 	impl_->checkpointInterval =
 		std::chrono::seconds(impl_->options.checkpointSeconds);
+	impl_->autosaveInterval =
+		std::chrono::seconds(impl_->options.autosaveSeconds);
 	impl_->prepared = true;
 	return true;
 }
@@ -4117,6 +4161,11 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			}
 		}
 		return;
+	}
+	if (impl_->pauseAutosaveRequested)
+	{
+		impl_->autosaveOnPause(context, now);
+		if (impl_->fatal) return;
 	}
 	if (now < impl_->nextCheckpointAttempt) return;
 	if (!impl_->checkpointNow(context, false) && !impl_->fatal)

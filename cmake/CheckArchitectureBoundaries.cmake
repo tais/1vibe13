@@ -5096,7 +5096,7 @@ require_ordered_fragments(coop_battle_runtime_source
   "snapshot.tacticalWorldLoaded = false;" "snapshot.worldItemsLoaded = false;" "snapshot.combatActive = false;"
   "snapshot.temporarySchedulesPresent = false;"
   "return EvaluateDedicatedCheckpointEligibility(snapshot);"
-  "bool checkpointNow(GameContext& context, bool required, bool battle = false) noexcept"
+  "bool checkpointNow(GameContext& context, bool required, bool battle = false, bool autosave = false) noexcept"
   "return battle ? BattleCheckpointEligibility(snapshot) : EvaluateDedicatedCheckpointEligibility(snapshot);")
 require_ordered_fragments(coop_battle_runtime_source
   "A battle stop must wait for the whole preflight at a quiet player turn"
@@ -6017,14 +6017,14 @@ foreach(dedicated_live_runtime_endpoint_contract IN ITEMS
 endforeach()
 
 set(dedicated_live_runtime_checkpoint_marker
-  "bool checkpointNow(GameContext& context, bool required, bool battle = false) noexcept")
+  "bool checkpointNow(GameContext& context, bool required, bool battle = false, bool autosave = false) noexcept")
 extract_brace_bounded_slice(dedicated_live_runtime_code
   "${dedicated_live_runtime_checkpoint_marker}"
   dedicated_live_runtime_checkpoint_slice
   "Cannot bound dedicated co-op checkpoint boundary")
 require_ordered_fragments(dedicated_live_runtime_checkpoint_slice
   "Dedicated co-op checkpoint no longer drains host/server before persistence"
-  "if (!required && tactical != nullptr && tactical->listener.hasConnections())"
+  "if (!required && !autosave && tactical != nullptr && tactical->listener.hasConnections())"
   "lastEligibility = DedicatedCheckpointEligibilityReason::NetworkQueueNotDrained"
   "return false"
   "const bool restartListener = tactical != nullptr"
@@ -6969,6 +6969,37 @@ require_ordered_fragments(coop_autoplace_cursor_source
   "if (input.overItemsAtFeet) return input.turnBasedCombat ? Cursor::PickupCombat : Cursor::Pickup;"
   "if (input.handOverItems) return Cursor::PickupCombat;"
   "if (input.overUsableDoor) return Cursor::Door;")
+
+# Saving while connected (the user's choice, 2026-12-08): the time leader's
+# applied pause on the map asks for an autosave; it saves through the drain a
+# map return uses (every client reconnects), at most once per
+# --checkpoint-autosave-seconds, after the pause's own result went out. Other
+# optional checkpoints still never disconnect players.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_pause_autosave_runtime_source)
+require_ordered_fragments(coop_pause_autosave_runtime_source
+  "Only the time leader's applied pause may ask for the co-op autosave"
+  "const bool applied = TrySetWorldlessStrategicTimeCompression(mode) != FALSE;"
+  "if (applied && action == CoopSession::CoopCampaignTimeAction::Pause) pauseAutosaveRequested = true;")
+require_ordered_fragments(coop_pause_autosave_runtime_source
+  "Optional checkpoints must not disconnect players, except the autosave on the leader's pause"
+  "bool checkpointNow(GameContext& context, bool required, bool battle = false, bool autosave = false) noexcept"
+  "if (!required && !autosave && tactical != nullptr && tactical->listener.hasConnections())")
+require_ordered_fragments(coop_pause_autosave_runtime_source
+  "The co-op autosave must follow its policy and save through the checkpoint drain"
+  "void autosaveOnPause(GameContext& context, Clock::time_point now) noexcept"
+  "const auto step = EvaluateDedicatedCoopPauseAutosave("
+  "since >= autosaveInterval, resultPending);"
+  "if (step == DedicatedCoopPauseAutosaveStep::Wait) return;"
+  "if (checkpointNow(context, false, false, true))"
+  "std::chrono::seconds(impl_->options.autosaveSeconds)"
+  "impl_->autosaveOnPause(context, now);"
+  "if (now < impl_->nextCheckpointAttempt) return;")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopPostCombatCheckpointPolicy.h" coop_pause_autosave_policy_source)
+require_ordered_fragments(coop_pause_autosave_policy_source
+  "The co-op autosave policy must drop off the paused map, keep its interval and wait for the pause's result"
+  "if (!onMap || !paused) return Step::Drop;"
+  "if (!due) return Step::NotDue;"
+  "return resultPending ? Step::Wait : Step::Save;")
 
 # 11.18: stock's Shift+right-click on a gun in the merc's panel unloads it
 # (SMInvClickCallback: EmptyWeaponMagazine); the panel's E key is gone.
@@ -47944,7 +47975,7 @@ require_ordered_fragments(native_campaign_failure_loop "Later native frames must
   "GetGameContext().campaignSimulation().throwIfFailed();" "BeginJa2TacticalCommandFrame(" "frameDriver().runFrame(")
 foreach(native_failure_boundary IN ITEMS
     "bool startAdmission() noexcept"
-    "bool checkpointNow(GameContext& context, bool required, bool battle = false) noexcept"
+    "bool checkpointNow(GameContext& context, bool required, bool battle = false, bool autosave = false) noexcept"
     "void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcept"
     "bool DedicatedCoopRuntime::shutdownAtCommittedBoundary(\n\tGameContext& context) noexcept")
   extract_brace_bounded_slice(native_campaign_failure_runtime_source "${native_failure_boundary}"
@@ -48143,7 +48174,7 @@ require_ordered_fragments(native_campaign_failure_loop "Later native frames must
   "GetGameContext().campaignSimulation().throwIfFailed();" "BeginJa2TacticalCommandFrame(" "frameDriver().runFrame(")
 foreach(native_failure_boundary IN ITEMS
     "bool startAdmission() noexcept"
-    "bool checkpointNow(GameContext& context, bool required, bool battle = false) noexcept"
+    "bool checkpointNow(GameContext& context, bool required, bool battle = false, bool autosave = false) noexcept"
     "void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcept"
     "bool DedicatedCoopRuntime::shutdownAtCommittedBoundary(\n\tGameContext& context) noexcept")
   extract_brace_bounded_slice(native_campaign_failure_runtime_source "${native_failure_boundary}"

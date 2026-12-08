@@ -27,6 +27,10 @@ struct DedicatedServerOptions
 	std::uint64_t campaignSeed = 0;
 	std::string stateDirectory;
 	std::uint32_t checkpointSeconds = 300;
+	// The co-op autosave on the time leader's pause on the map saves at most
+	// once per this many seconds (any save counts); each such save reconnects
+	// every client for about a second.
+	std::uint32_t autosaveSeconds = 600;
 	// Keep permissionless, plaintext first-join admission private unless the
 	// operator explicitly opts into a LAN-facing interface.
 	std::string coopBindAddress = "127.0.0.1";
@@ -44,6 +48,7 @@ enum class DedicatedServerOptionError : std::uint8_t
 	InvalidCampaignSeed,
 	InvalidStateDirectory,
 	InvalidCheckpointInterval,
+	InvalidAutosaveInterval,
 	UnknownDedicatedOption,
 	DedicatedOptionWithoutDedicated,
 	PvpCampaignOption,

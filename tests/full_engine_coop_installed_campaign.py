@@ -168,8 +168,14 @@ def paired_query(probes, verb, kind, deadline, guard):
     return [probe.receive(request, kind, deadline, guard) for probe, request in zip(probes, requests)]
 
 
+# Saving while connected: the time leader's pause on the map may save the
+# campaign, which reconnects both clients on purpose.
+PAUSE_AUTOSAVE_MARKER = "[dedicated] pause autosave committed"
+
+
 def qualification_guard(server, clients, planned_reconnects=0):
-    """`planned_reconnects` counts transitions that disconnect clients on purpose."""
+    """`planned_reconnects` counts transitions that disconnect clients on purpose;
+    the server's pause autosaves count too."""
     alive = _guard([server, *clients])
 
     def check():
@@ -184,7 +190,8 @@ def qualification_guard(server, clients, planned_reconnects=0):
         # A single reconnect may recover. Repeated immediate Ready/loss cycles
         # in both clients cannot qualify a stable shared campaign; keep the
         # ordinary checkpoint interval and preserve the failure for diagnosis.
-        if all(log_text(client).count("[co-op client] reconnecting to server;") >= 2 + planned_reconnects
+        planned = planned_reconnects + log_text(server).count(PAUSE_AUTOSAVE_MARKER)
+        if all(log_text(client).count("[co-op client] reconnecting to server;") >= 2 + planned
                for client in clients):
             raise SmokeFailure("both clients repeatedly lost their campaign connection after becoming Ready")
 

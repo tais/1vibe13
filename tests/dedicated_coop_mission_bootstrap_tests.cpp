@@ -1033,6 +1033,25 @@ void TestCanonicalArrivalMinute()
 }
 }
 
+
+// Saving while connected: the leader's pause on the map saves once its result
+// is out, at most once per interval; anything else drops the request.
+void TestPauseAutosaveFollowsTheLeadersPause()
+{
+	using Step = DedicatedCoopPauseAutosaveStep;
+	Check(EvaluateDedicatedCoopPauseAutosave(true, true, true, false) == Step::Save,
+		"a pause on the map, due, with its result delivered saves");
+	Check(EvaluateDedicatedCoopPauseAutosave(true, true, true, true) == Step::Wait,
+		"the pause's result reaches the leader before the reconnect");
+	Check(EvaluateDedicatedCoopPauseAutosave(true, true, false, false) == Step::NotDue &&
+		EvaluateDedicatedCoopPauseAutosave(true, true, false, true) == Step::NotDue,
+		"a pause sooner than the interval does not save");
+	Check(EvaluateDedicatedCoopPauseAutosave(true, false, true, false) == Step::Drop &&
+		EvaluateDedicatedCoopPauseAutosave(false, true, true, false) == Step::Drop &&
+		EvaluateDedicatedCoopPauseAutosave(false, false, false, true) == Step::Drop,
+		"time running again, or no longer on the worldless map, drops it");
+}
+
 int main()
 {
 	TestCanonicalCompleteSelection();
@@ -1055,6 +1074,7 @@ int main()
 	TestPostCombatReturnRequiresEveryQuiescenceFact();
 	TestSecuredSectorStaysLoadedUntilExplicitReturn();
 	TestPostCombatCheckpointWaitsForNativeDialogue();
+	TestPauseAutosaveFollowsTheLeadersPause();
 	TestCanonicalArrivalMinute();
 	if (failures != 0)
 	{

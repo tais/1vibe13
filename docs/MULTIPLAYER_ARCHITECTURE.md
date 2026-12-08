@@ -1175,7 +1175,7 @@ absolute, private to their process, and intentionally not shared:
   --campaign=lan-demo --campaign-action=new --campaign-seed=20260817 \
   --dedicated-state-dir=/home/ja2/.local/state/ja2/coop-server \
   --dedicated-coop-bind=0.0.0.0 --dedicated-coop-port=60005 \
-  --checkpoint-seconds=300
+  --checkpoint-seconds=300 --checkpoint-autosave-seconds=600
 
 /opt/ja2/JA2_ENGLISH --coop-client --coop-server=192.168.1.50 \
   --coop-port=60005 \
