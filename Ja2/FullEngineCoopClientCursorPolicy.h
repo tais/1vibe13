@@ -46,7 +46,11 @@ enum class FullEngineCoopClientCursor : std::uint8_t
 	ConfirmExitNorth,
 	ConfirmExitEast,
 	ConfirmExitSouth,
-	ConfirmExitWest
+	ConfirmExitWest,
+	// The strategic map's plot (S1): stock's walking foot, and the
+	// checkmark over the plotted destination (mapscreen.cpp, HandleMapUI).
+	MapFoot,
+	MapConfirm
 };
 
 // A map edge under the mouse, in screen terms (stock's gfUIShowExit*).
@@ -80,13 +84,16 @@ struct FullEngineCoopClientCursorInput
 	bool enteringDestination = false;
 	bool hasSelection = false;
 	bool running = false;
+	bool mapPlotting = false;    // the strategic map plots a route; the mouse is over the map
+	bool overPlotEnd = false;    // ... over the destination a second click confirms
 };
 
 inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	const FullEngineCoopClientCursorInput& input) noexcept
 {
 	using Cursor = FullEngineCoopClientCursor;
-	if (!input.ready) return Cursor::Normal;
+	if (!input.ready)
+		return !input.mapPlotting ? Cursor::Normal : input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;
 	if (input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;
 	// Stock's exit arrows belong to the move mode and win there, also over the
 	// panel at the bottom edge (Handle UI.cpp, MOVE_MODE).

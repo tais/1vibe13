@@ -6970,6 +6970,59 @@ require_ordered_fragments(coop_autoplace_cursor_source
   "if (input.handOverItems) return Cursor::PickupCombat;"
   "if (input.overUsableDoor) return Cursor::Door;")
 
+# S1, the strategic map: the co-op client draws the stock strategic map (map
+# picture, frame, labels, highlight, squads, route arrows) from the replicated
+# groups and plots travel the stock way: a click on the squad's sector, the
+# route under the mouse, a click on the destination, and a second click there
+# sends the existing Travel action. Never the native map screen or a native
+# route, and never the save buffer the tactical view restores from.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapPlot.h" coop_map_plot_source)
+require_ordered_fragments(coop_map_plot_source
+  "A squad the map may send must be on the surface, standing, on foot, without a route"
+  "return group.memberCount > 0 && !group.betweenSectors && !group.vehicle && group.z == 0 &&"
+  "group.destinationX == 0 && CoopSession::ValidCoopCampaignSector(group.x, group.y);")
+require_ordered_fragments(coop_map_plot_source
+  "The map plot must start on a routable squad's own sector and send only on the second click on its destination"
+  "if (Routable(squad) && Sector{squad.x, squad.y} == sector)"
+  "if (sector == from_) return {};"
+  "if (sector == destination_)"
+  "const Click order{Answer::Send, group_, destination_};"
+  "destination_ = sector;"
+  "return {Answer::Plotted};")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientStrategicMap.cpp" coop_strategic_map_raw)
+strip_cxx_comments(coop_strategic_map_raw coop_strategic_map_source)
+require_ordered_fragments(coop_strategic_map_source
+  "The client map must load stock's pictures and the static travel costs, and draw routes planned by stock's UI-free query"
+  "initMapViewAndBorderCoordinates();"
+  "return InitStrategicMovementCosts() != FALSE && LoadMapBorderGraphics() != FALSE &&"
+  "TracePathRoute(FALSE, TRUE, nodes.data());"
+  "if (QueryStrategicPathWithoutUi(group, to.x, to.y, path))")
+foreach(coop_strategic_map_forbidden IN ITEMS "guiSAVEBUFFER" "MapScreenHandle" "DrawMap(" "BuildAStrategicPath"
+    "SaveGame" "LoadSavedGame" "SetGroupSectorValue" "AddWaypointToPGroup")
+  string(FIND "${coop_strategic_map_source}" "${coop_strategic_map_forbidden}" coop_strategic_map_position)
+  if(NOT coop_strategic_map_position EQUAL -1)
+    message(FATAL_ERROR "The co-op client's strategic map must not use ${coop_strategic_map_forbidden}: it draws replicated state into the frame buffer only")
+  endif()
+endforeach()
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op Screen's map clicks must plot, and only the confirming click sends the existing Travel action"
+  "bool MapPlotEnabled(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus& campaign) noexcept"
+  "!campaign.meanwhile.id && !actionPending && !timePending && !hirePending && !CampaignHireInput.open() &&"
+  "const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));"
+  "if (click.answer != FullEngineCoopClientMapPlot::Answer::Send) return;"
+  "request.action = CoopSession::CoopCampaignAction::Travel;"
+  "LastSendResult = runtime.requestCampaignAction(request);"
+  "SetFontDestBuffer(FRAME_BUFFER, 0, 0, mapLeft - 2, SCREEN_HEIGHT, FALSE);"
+  "case Cursor::MapFoot: return CURSOR_STRATEGIC_FOOT;"
+  "case Cursor::MapConfirm: return CURSOR_CHECKMARK;"
+  "input.overPlotEnd = MapPlot.confirming() && overMap == MapPlot.destination();"
+  "HandleMapClick(runtime, event, haveCampaign ? &campaign : nullptr, haveGroups ? &groups : nullptr);")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_map_cursor_policy_source)
+require_ordered_fragments(coop_map_cursor_policy_source
+  "The map phase must show stock's foot while plotting and its checkmark over the plotted destination"
+  "if (!input.ready)"
+  "return !input.mapPlotting ? Cursor::Normal : input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;")
+
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a
 # map return uses (every client reconnects), at most once per
@@ -7466,7 +7519,8 @@ require_ordered_fragments(coop_stock_look_screen_source
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_cursor_policy_source)
 require_ordered_fragments(coop_cursor_policy_source
   "The client cursor policy must keep the stock precedence"
-  "if (!input.ready) return Cursor::Normal;"
+  "if (!input.ready)"
+  "return !input.mapPlotting ? Cursor::Normal : input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;"
   "if (input.inventoryOpen || !input.overViewport) return Cursor::Normal;"
   "if (input.targetingAttack)"
   "return input.meleeTargeting ? (input.emptyHand ? Cursor::Punch : Cursor::Knife) : Cursor::Target;"

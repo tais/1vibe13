@@ -1,0 +1,295 @@
+#include "FullEngineCoopClientStrategicMap.h"
+
+#include "Campaign Types.h"
+#include "Map Screen Interface Border.h"
+#include "Map Screen Interface Map.h"
+#include "Overhead Types.h"
+#include "Strategic Movement.h"
+#include "Strategic Path Types.h"
+#include "Strategic Pathing.h"
+#include "StrategicPathQuery.h"
+#include "Utilities.h"
+#include "himage.h"
+#include "local.h"
+#include "mapscreen.h"
+#include "vobject.h"
+#include "vobject_blitters.h"
+#include "vsurface.h"
+#include "video.h"
+
+#include <array>
+#include <cstdio>
+#include <cstring>
+
+extern UILayout_Map UI_MAP;
+extern UINT32 guiMapBorder;
+extern BOOLEAN InitStrategicMovementCosts();
+// Stock map screen helpers (mapscreen.cpp), not in its header.
+BOOLEAN GetMapXY(INT16 sX, INT16 sY, INT16* psMapWorldX, INT16* psMapWorldY);
+void RenderMapHighlight(INT16 sMapX, INT16 sMapY, PIXEL usLineColor, BOOLEAN fStationary);
+
+namespace
+{
+using Sector = FullEngineCoopClientMapPlot::Sector;
+
+enum class Load : std::uint8_t { NotTried, Ready, Failed };
+Load MapLoad = Load::NotTried;
+
+// Stock's resolution tiers for the map pictures (MapScreenHandle's first entry).
+bool LargeMap() noexcept { return isWidescreenUI() || iResolution >= _1024x768; }
+bool MediumMap() noexcept { return !LargeMap() && iResolution >= _800x600; }
+
+bool LoadObject(const char* file, UINT32& handle) noexcept
+{
+	VOBJECT_DESC desc{};
+	desc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
+	FilenameForBPP(const_cast<STR>(file), desc.ImageFile);
+	return AddVideoObject(&desc, &handle) != FALSE;
+}
+
+bool LoadMap()
+{
+	VSURFACE_DESC surface{};
+	surface.fCreateFlags = VSURFACE_CREATE_FROMFILE | VSURFACE_SYSTEM_MEM_USAGE;
+	std::strcpy(surface.ImageFile, isWidescreenUI() ? "INTERFACE\\b_map_1280x720.pcx"
+		: iResolution < _800x600 ? "INTERFACE\\b_map.pcx"
+		: iResolution < _1024x768 ? "INTERFACE\\b_map_800x600.pcx" : "INTERFACE\\b_map_1024x768.pcx");
+	initMapViewAndBorderCoordinates();
+	// The route preview runs stock's path search on the client: it needs the
+	// static sector-edge costs (TableData MovementCosts), as a new campaign loads them.
+	return InitStrategicMovementCosts() != FALSE && LoadMapBorderGraphics() != FALSE &&
+		AddVideoSurface(&surface, &guiBIGMAP) != FALSE &&
+		LoadObject("INTERFACE\\mapcursr.sti", guiMAPCURSORS) &&
+		LoadObject(LargeMap() ? "INTERFACE\\boxes_1024x768.sti" : MediumMap() ? "INTERFACE\\boxes_800x600.sti"
+			: "INTERFACE\\boxes.sti", guiCHARICONS) &&
+		LoadObject(LargeMap() ? "INTERFACE\\merc_between_sector_icons_1024.sti"
+			: MediumMap() ? "INTERFACE\\merc_between_sector_icons_800.sti"
+			: "INTERFACE\\merc_between_sector_icons_640.sti", guiCHARBETWEENSECTORICONS);
+}
+
+// DrawMap's map rectangle (Map Screen Interface Map.cpp), which stock's map
+// clipping (ClipBlitsToMapViewRegion) uses.
+void SetMapScreenRect() noexcept
+{
+	MapScreenRect.iLeft = UI_MAP.ViewRegion.x + UI_MAP.GridSize.iX - 2;
+	MapScreenRect.iTop = UI_MAP.ViewRegion.y + UI_MAP.GridSize.iY - 1;
+	MapScreenRect.iRight = UI_MAP.ViewRegion.x + UI_MAP.ViewRegion.width - 1 + UI_MAP.GridSize.iX;
+	MapScreenRect.iBottom = UI_MAP.ViewRegion.y + UI_MAP.ViewRegion.height - 10 + UI_MAP.GridSize.iY;
+}
+
+// DrawMap's half-size blit of the surface map, into the frame buffer.
+void DrawMapPicture() noexcept
+{
+	HVSURFACE source = nullptr;
+	if (!GetVideoSurface(&source, guiBIGMAP) || source == nullptr) return;
+	UINT32 destinationPitch = 0, sourcePitch = 0;
+	PIXEL* destination = reinterpret_cast<PIXEL*>(LockVideoSurface(FRAME_BUFFER, &destinationPitch));
+	UINT8* pixels = LockVideoSurface(guiBIGMAP, &sourcePitch);
+	if (destination != nullptr && pixels != nullptr)
+		Blt8BPPDataTo16BPPBufferHalf(destination, destinationPitch, source, pixels, sourcePitch,
+			UI_MAP.ViewRegion.x + 1, UI_MAP.ViewRegion.y);
+	UnLockVideoSurface(guiBIGMAP);
+	UnLockVideoSurface(FRAME_BUFFER);
+}
+
+// Stock's DrawMapBoxIcon (Map Screen Interface Map.cpp) into the frame buffer:
+// the client never touches the save buffer its tactical view restores from.
+void DrawSquadBox(HVOBJECT icons, Sector sector, unsigned position) noexcept
+{
+	constexpr unsigned perLine = 6, rows = 5, smallYellowBox = 0;   // MERC_ICONS_PER_LINE, ROWS_PER_SECTOR
+	if (position >= perLine * rows) return;
+	const int size = LargeMap() ? 6 : MediumMap() ? 4 : 3;
+	const int x = UI_MAP.ViewRegion.x + sector.x * UI_MAP.GridSize.iX + 2 + size * static_cast<int>(position % perLine);
+	const int y = UI_MAP.ViewRegion.y + sector.y * UI_MAP.GridSize.iY + 1 + size * static_cast<int>(position / perLine);
+	BltVideoObject(FRAME_BUFFER, icons, smallYellowBox, x, y, VO_BLT_SRCTRANSPARENCY, nullptr);
+}
+
+// Stock's people-in-motion icon (ShowPeopleInMotion): the arrow for the
+// direction of travel, on the edge the squad is crossing.
+void DrawMovingSquad(HVOBJECT icons, const CoopSession::CoopCampaignGroup& group) noexcept
+{
+	const Sector from{group.x, group.y}, to{group.nextX, group.nextY};
+	if (!from.valid() || !to.valid() || from == to) return;
+	const UINT16 frame = to.y < from.y ? 0 : to.x > from.x ? 1 : to.y > from.y ? 2 : 3;   // N, E, S, W
+	if (icons == nullptr || icons->pETRLEObject == nullptr || frame >= icons->usNumberOfObjects) return;
+	INT16 fromX = 0, fromY = 0, toX = 0, toY = 0;
+	GetScreenXYFromMapXY(from.x, from.y, &fromX, &fromY);
+	GetScreenXYFromMapXY(to.x, to.y, &toX, &toY);
+	const int x = (fromX + toX + UI_MAP.GridSize.iX) / 2 - icons->pETRLEObject[frame].usWidth / 2;
+	const int y = (fromY + toY + UI_MAP.GridSize.iY) / 2 - icons->pETRLEObject[frame].usHeight / 2;
+	BltVideoObject(FRAME_BUFFER, icons, frame, x, y, VO_BLT_SRCTRANSPARENCY, nullptr);
+}
+
+// Stock's route arrows (TracePathRoute) for a chain of sectors.
+void DrawRoute(const std::uint32_t* indices, std::size_t count) noexcept
+{
+	if (count < 2) return;
+	std::array<PathSt, 257> nodes{};
+	if (count > nodes.size()) return;
+	for (std::size_t index = 0; index < count; ++index)
+	{
+		nodes[index].uiSectorId = indices[index];
+		nodes[index].fSpeed = NORMAL_MVT;
+		nodes[index].pPrev = index ? &nodes[index - 1] : nullptr;
+		nodes[index].pNext = index + 1 < count ? &nodes[index + 1] : nullptr;
+	}
+	TracePathRoute(FALSE, TRUE, nodes.data());
+}
+
+// Routes cost a stock path search each: keep the last few.
+struct CachedRoute
+{
+	Sector from, to;
+	FullEngineCoopClientMapRoute route;
+	bool found = false;
+};
+std::array<CachedRoute, 8> RouteCache{};
+std::size_t RouteCacheNext = 0;
+}
+
+bool FullEngineCoopClientStrategicMapReady() noexcept
+{
+	if (MapLoad == Load::NotTried)
+	{
+		MapLoad = Load::Failed;
+		try
+		{
+			if (LoadMap()) MapLoad = Load::Ready;
+		}
+		catch (...) {}
+		if (MapLoad != Load::Ready)
+		{
+			std::fputs("[co-op client] the stock strategic map could not be loaded; the map phase stays text-only\n", stderr);
+			std::fflush(stderr);
+		}
+	}
+	return MapLoad == Load::Ready;
+}
+
+bool FullEngineCoopClientMapFrame(std::int32_t& left, std::int32_t& bottom) noexcept
+{
+	if (MapLoad != Load::Ready) return false;
+	left = UI_MAP.BorderRegion.x;
+	bottom = UI_MAP.BorderRegion.y + UI_MAP.BorderRegion.height;
+	return true;
+}
+
+bool FullEngineCoopClientMapSectorAt(std::int32_t x, std::int32_t y, Sector& sector) noexcept
+{
+	if (MapLoad != Load::Ready || x < 0 || y < 0 || x > INT16_MAX || y > INT16_MAX) return false;
+	INT16 mapX = 0, mapY = 0;
+	if (!GetMapXY(static_cast<INT16>(x), static_cast<INT16>(y), &mapX, &mapY)) return false;
+	const Sector found{static_cast<std::uint8_t>(mapX), static_cast<std::uint8_t>(mapY)};
+	if (mapX < 1 || mapX > 16 || mapY < 1 || mapY > 16 || !found.valid()) return false;
+	sector = found;
+	return true;
+}
+
+bool FullEngineCoopClientMapSectorCentre(Sector sector, std::int32_t& x, std::int32_t& y) noexcept
+{
+	if (MapLoad != Load::Ready || !sector.valid()) return false;
+	INT16 left = 0, top = 0;
+	GetScreenXYFromMapXY(sector.x, sector.y, &left, &top);
+	x = left + UI_MAP.GridSize.iX / 2;
+	y = top + UI_MAP.GridSize.iY / 2;
+	Sector check;
+	return FullEngineCoopClientMapSectorAt(x, y, check) && check == sector;
+}
+
+bool FullEngineCoopClientMapRouteBetween(Sector from, Sector to, FullEngineCoopClientMapRoute& route) noexcept
+{
+	if (MapLoad != Load::Ready || !from.valid() || !to.valid() || from == to) return false;
+	for (const auto& cached : RouteCache)
+		if (cached.from == from && cached.to == to)
+		{
+			if (cached.found) route = cached.route;
+			return cached.found;
+		}
+	CachedRoute entry;
+	entry.from = from;
+	entry.to = to;
+	// A foot squad of no one in particular, as the server's travel order plans
+	// for the squad itself (DedicatedCoopTravel.cpp); members' modifiers
+	// change the times, not the stock map's least-time shape.
+	GROUP group{};
+	group.ubGroupID = 1;
+	group.usGroupTeam = OUR_TEAM;
+	group.ubTransportationMask = FOOT;
+	group.ubSectorX = from.x;
+	group.ubSectorY = from.y;
+	StrategicPathDirections path;
+	if (QueryStrategicPathWithoutUi(group, to.x, to.y, path))
+	{
+		entry.route.count = FullEngineCoopClientRouteIndices(from, path.directions.data(), path.count,
+			entry.route.indices.data(), entry.route.indices.size());
+		entry.found = entry.route.count > 1;
+	}
+	RouteCache[RouteCacheNext] = entry;
+	RouteCacheNext = (RouteCacheNext + 1) % RouteCache.size();
+	if (entry.found) route = entry.route;
+	return entry.found;
+}
+
+void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroups* groups,
+	const FullEngineCoopClientMapPlot& plot, Sector hovered) noexcept
+{
+	if (!FullEngineCoopClientStrategicMapReady()) return;
+	SetMapScreenRect();
+	DrawMapPicture();
+	HVOBJECT border = nullptr, icons = nullptr, moving = nullptr;
+	if (GetVideoObject(&border, guiMapBorder) && border != nullptr)
+		BltVideoObject(FRAME_BUFFER, border, 0, UI_MAP.BorderRegion.x, UI_MAP.BorderRegion.y, VO_BLT_SRCTRANSPARENCY, nullptr);
+	// Stock's sector labels, the hovered sector's lit (DrawMapIndexBigMap).
+	gsHighlightSectorX = hovered.valid() ? hovered.x : -1;
+	gsHighlightSectorY = hovered.valid() ? hovered.y : -1;
+	DrawMapIndexBigMap(FALSE);
+	if (groups != nullptr && groups->available && GetVideoObject(&icons, guiCHARICONS) && icons != nullptr &&
+		GetVideoObject(&moving, guiCHARBETWEENSECTORICONS))
+	{
+		std::array<std::uint8_t, 18 * 18> used{};
+		for (std::size_t index = 0; index < groups->groupCount && index < groups->groups.size(); ++index)
+		{
+			const auto& group = groups->groups[index];
+			if (group.z != 0 || !Sector{group.x, group.y}.valid()) continue;
+			if (group.betweenSectors)
+			{
+				DrawMovingSquad(moving, group);
+				continue;
+			}
+			auto& slot = used[group.x + 18 * group.y];
+			for (std::size_t member = 0; member < group.memberCount; ++member)
+				DrawSquadBox(icons, {group.x, group.y}, slot++);
+		}
+	}
+	if (hovered.valid()) RenderMapHighlight(hovered.x, hovered.y, Get16BPPColor(FROMRGB(255, 255, 255)), FALSE);
+	// Stock's arrows: the travelling squads' routes, then the plot.
+	ClipBlitsToMapViewRegion();
+	if (groups != nullptr && groups->available)
+		for (std::size_t index = 0; index < groups->groupCount && index < groups->groups.size(); ++index)
+		{
+			const auto& group = groups->groups[index];
+			const Sector at{group.x, group.y}, next{group.nextX, group.nextY},
+				destination{group.destinationX, group.destinationY};
+			if (group.z != 0 || !at.valid() || !destination.valid() || !group.betweenSectors || !next.valid()) continue;
+			FullEngineCoopClientMapRoute route;
+			route.indices[0] = at.x + 18u * at.y;
+			route.count = 1;
+			FullEngineCoopClientMapRoute rest;
+			if (next == destination || !FullEngineCoopClientMapRouteBetween(next, destination, rest))
+			{
+				route.indices[1] = next.x + 18u * next.y;
+				route.count = 2;
+			}
+			else
+			{
+				for (std::size_t step = 0; step < rest.count && route.count < route.indices.size(); ++step)
+					route.indices[route.count++] = rest.indices[step];
+			}
+			DrawRoute(route.indices.data(), route.count);
+		}
+	const Sector end = plot.routeEnd(hovered);
+	FullEngineCoopClientMapRoute preview;
+	if (end.valid() && FullEngineCoopClientMapRouteBetween(plot.from(), end, preview))
+		DrawRoute(preview.indices.data(), preview.count);
+	RestoreClipRegionToFullScreen();
+}

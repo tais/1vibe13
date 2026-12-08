@@ -6864,3 +6864,81 @@ Installed evidence:
   order wrapped back to the first merc, and Ira never got one. The probe now
   reads the squad before each order and requires every member to be ordered
   once.
+
+## Strategic map S1: stock's map and route plotting on the client (client)
+
+On the map, the co-op client used to show only a text screen, with travel
+ordered by arrow keys and Enter. It now draws the stock strategic map on the
+right, where stock puts it, and orders travel the stock way, with the mouse.
+The status text keeps to the column left of the map.
+
+What the client draws, from the replicated groups only (the client still never
+loads the campaign or runs the native map screen):
+- Stock's map picture, frame, sector labels and hover highlight, loaded with
+  stock's file names for each screen resolution (`b_map*.pcx`, `MBS*.sti`,
+  `mapcursr.sti`, `boxes*.sti`, `merc_between_sector_icons_*.sti`).
+- One small yellow box per merc in each squad's sector (stock's
+  `DrawMapBoxIcon` layout), and the between-sectors arrow for squads on the
+  move.
+- Stock's route arrows (`TracePathRoute`) for squads on the move and for the
+  route being plotted. Routes come from stock's UI-free path search
+  (`QueryStrategicPathWithoutUi`), the one the server's travel order uses. On
+  the client it runs for a squad without members' modifiers, so it gives the
+  route's shape, not its times. The client loads the static sector-edge costs
+  (`TableData` movement costs) for it, as a new campaign does.
+- Everything goes into the frame buffer. The client never touches the save
+  buffer its tactical view restores from.
+
+Plotting (`Ja2/FullEngineCoopClientMapPlot.h`, pure and unit-tested), as in
+stock's map screen:
+1. A left click on a sector with a squad that can travel starts its plot. The
+   squad must be on the surface, standing, on foot, and without a route.
+2. While plotting, the route to the sector under the mouse is drawn, with
+   stock's foot cursor.
+3. A left click on another sector plots the route there and asks for a second
+   click (stock's checkmark cursor over that sector, and a prompt under the
+   map). A click on a different sector moves the destination instead.
+4. A second left click on the destination sends the campaign's existing
+   travel order. The server plans and applies the route, as before.
+5. A right click or Esc cancels. The plot also ends when the squad starts
+   moving, leaves its sector, gets a route from the other player, or when the
+   map stops taking orders (an arrival decision, a Meanwhile scene, a pending
+   campaign request).
+
+Differences from stock, for later slices:
+- Stock adds waypoints when you click further sectors. This slice moves the
+  destination instead, because the travel order takes one destination.
+- Stock picks the squad from the team list. Here it is the first squad that
+  can travel in the clicked sector. The team list, the time buttons and the
+  move box are still the text screen and its keys, which keep working.
+- No route times (stock's ETA box) yet.
+
+Tests: plot state machine and route-index checks in
+`full_engine_coop_client_campaign_action_input_tests`; cursor checks in
+`full_engine_coop_client_cursor_policy_tests`; ratchet rules (the plot sends
+only on the second click; the map draws from replicated state into the frame
+buffer, with no native map screen, route or save); the probe's helper tests.
+The test client's `MAP x y` verb reports whether the map is shown, the plot's
+state, a sector's centre on the screen, the cursor and the drawn route. CLICK
+now also works on the map, which the client draws in its INIT shell.
+
+Installed evidence (`full_engine_coop_installed_map_travel.py`):
+- Both clients drew the map after the starter victory at A9 (1366x768
+  layout: A9's centre at (848, 62), D13's at (1020, 167)).
+- A click on A9 started the plot for the squad (group 30:31). Hovering B10
+  drew the route there under stock's foot cursor; a right click cancelled.
+- After a new start, a click on D13 plotted A9, A10, B10, B11, B12, B13, C13,
+  D13 with stock's checkmark over D13 and the prompt under the map. Nothing
+  went to the server on that click.
+- The second click sent the travel order. The server applied it (Travel, group
+  30:31, destination D13), and the squad left for A10: the route's first step.
+  The plot ended and the cursor went back to the arrow.
+- Both clients and the server stopped cleanly.
+- A screenshot of that moment (the probe's `--screenshot`, through the test
+  client's new `SCREENSHOT` verb, which calls the engine's own `PrintScreen`)
+  shows the stock map, frame and labels, the squad's four boxes at A9, and
+  stock's orange route arrows ending in its red X at D13. The status text sits
+  in the column left of the map. The frame's filter buttons under the map are
+  empty slots for now.
+- Negative control (`--no-confirm-click`): the same plot without the second
+  click fails with "no travel order reached the server after the plot".

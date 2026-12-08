@@ -120,6 +120,10 @@ bool RefreshFullEngineCoopClientCursor() noexcept;
 // for read-only diagnostics.
 enum class FullEngineCoopClientCursor : std::uint8_t;
 FullEngineCoopClientCursor GetFullEngineCoopClientCursorChoice() noexcept;
+class FullEngineCoopClientMapPlot;
+// The strategic map's route plot (S1), for the test driver; null while the
+// map is not shown.
+const FullEngineCoopClientMapPlot* GetFullEngineCoopClientMapPlot() noexcept;
 
 // Read-only campaign status overlay in the existing native tactical renderer.
 void RenderFullEngineCoopClientCampaignStatus() noexcept;

@@ -30,6 +30,21 @@ FullEngineCoopClientCursorInput OverTheMap()
 int main()
 {
 	using Cursor = FullEngineCoopClientCursor;
+	{
+		// The strategic map's plot (S1): stock's foot, the checkmark over the
+		// destination a second click confirms; the arrow otherwise.
+		FullEngineCoopClientCursorInput strategic;
+		Check(ChooseFullEngineCoopClientCursor(strategic) == Cursor::Normal, "the map phase shows the arrow");
+		strategic.mapPlotting = true;
+		Check(ChooseFullEngineCoopClientCursor(strategic) == Cursor::MapFoot, "plotting over the map shows the foot");
+		strategic.overPlotEnd = true;
+		Check(ChooseFullEngineCoopClientCursor(strategic) == Cursor::MapConfirm,
+			"over the plotted destination it is the checkmark");
+		strategic.ready = true;
+		strategic.overViewport = true;
+		Check(ChooseFullEngineCoopClientCursor(strategic) != Cursor::MapFoot &&
+			ChooseFullEngineCoopClientCursor(strategic) != Cursor::MapConfirm, "the tactical view never shows them");
+	}
 	auto input = OverTheMap();
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Walk, "a selected merc over the map shows the walk cursor");
 	input.running = true;

@@ -9,6 +9,7 @@
 #include <Ja2/FullEngineCoopClientPresentationRuntime.h>
 #include <Ja2/FullEngineCoopClientRuntime.h>
 #include <Ja2/FullEngineCoopClientScreen.h>
+#include <Ja2/FullEngineCoopClientStrategicMap.h>
 #include <Ja2/FullEngineCoopClientDoorMenuPolicy.h>
 #include <Ja2/ScreenIDs.h>
 #include <Ja2/gameloop.h>
@@ -1652,6 +1653,39 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 }
 
 // CURSOR: the cursor the tactical view chose last (FullEngineCoopClientCursor).
+// MAP x y: the strategic map (S1): whether the client shows it, the route
+// plot's state, sector (x, y)'s centre on the screen, the Screen's cursor,
+// and the route the map shows for the mouse where it is (stock's arrows).
+void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
+{
+	using Sector = FullEngineCoopClientMapPlot::Sector;
+	const FullEngineCoopClientMapPlot* const plot = GetFullEngineCoopClientMapPlot();
+	std::int32_t centreX = -1, centreY = -1;
+	if (plot == nullptr || x > 16 || y > 16 || !FullEngineCoopClientMapSectorCentre(
+		Sector{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y)}, centreX, centreY))
+		centreX = centreY = -1;
+	Sector hovered;
+	(void)FullEngineCoopClientMapSectorAt(gusMouseXPos, gusMouseYPos, hovered);
+	const Sector end = plot != nullptr ? plot->routeEnd(hovered) : Sector{};
+	FullEngineCoopClientMapRoute route;
+	if (plot == nullptr || !end.valid() || !FullEngineCoopClientMapRouteBetween(plot->from(), end, route)) route.count = 0;
+	const Sector from = plot != nullptr ? plot->from() : Sector{};
+	const Sector destination = plot != nullptr ? plot->destination() : Sector{};
+	const StrategicGroupId group = plot != nullptr ? plot->group() : StrategicGroupId{};
+	std::printf("%s{\"request\":%llu,\"kind\":\"map\",\"shown\":%s,\"plotting\":%s,\"confirming\":%s,"
+		"\"group\":[%u,%u],\"from\":[%u,%u],\"destination\":[%u,%u],\"hovered\":[%u,%u],\"centre\":[%d,%d],"
+		"\"cursor\":%u,\"route\":[",
+		ReplyPrefix, static_cast<unsigned long long>(request), plot != nullptr ? "true" : "false",
+		plot != nullptr && plot->plotting() ? "true" : "false", plot != nullptr && plot->confirming() ? "true" : "false",
+		unsigned(group.slot), unsigned(group.incarnation), unsigned(from.x), unsigned(from.y),
+		unsigned(destination.x), unsigned(destination.y), unsigned(hovered.x), unsigned(hovered.y),
+		static_cast<int>(centreX), static_cast<int>(centreY), static_cast<unsigned>(GetFullEngineCoopClientCursorChoice()));
+	for (std::size_t index = 0; index < route.count; ++index)
+		std::printf("%s[%u,%u]", index ? "," : "", unsigned(route.indices[index] % 18), unsigned(route.indices[index] / 18));
+	std::printf("]}");
+	FlushReply();
+}
+
 void ReplyCursor(std::uint64_t request) noexcept
 {
 	// The Screen's selected merc too: what a player's keys act on.
@@ -1704,10 +1738,12 @@ void ReplyMouseAt(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexc
 // release queued there for the tactical Screen, as a player's mouse would.
 void ReplyClick(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool right) noexcept
 {
+	// The tactical view, or the strategic map the client's INIT shell draws (S1).
+	const bool strategicMap = GetCurrentScreen() == INIT_SCREEN && GetFullEngineCoopClientMapPlot() != nullptr;
 	if (x >= static_cast<std::uint64_t>(SCREEN_WIDTH) || y >= static_cast<std::uint64_t>(SCREEN_HEIGHT) ||
-		GetCurrentScreen() != GAME_SCREEN)
+		(GetCurrentScreen() != GAME_SCREEN && !strategicMap))
 	{
-		ReplyError(request, "CLICK needs a point on the screen while the tactical view is shown");
+		ReplyError(request, "CLICK needs a point on the screen while the tactical view or the strategic map is shown");
 		return;
 	}
 	gusMouseXPos = static_cast<INT16>(x);
@@ -3898,6 +3934,30 @@ private:
 		{
 			if (!cursor.exhausted()) ReplyError(request, "CURSOR takes only a request id");
 			else ReplyCursor(request);
+			return;
+		}
+		if (operation == "SCREENSHOT")
+		{
+			// The engine's own screenshot (PrintScreen): the next presented
+			// frame goes to Screenshots/SCREENnnnnn.png in the client's run root.
+			if (!cursor.exhausted()) ReplyError(request, "SCREENSHOT takes only a request id");
+			else
+			{
+				PrintScreen();
+				std::printf("%s{\"request\":%llu,\"kind\":\"screenshot\",\"requested\":true}", ReplyPrefix,
+					static_cast<unsigned long long>(request));
+				FlushReply();
+			}
+			return;
+		}
+		if (operation == "MAP")
+		{
+			std::array<std::uint64_t, 2> values{};
+			std::string_view token;
+			bool valid = true;
+			for (auto& value : values) valid = valid && cursor.next(token) && ParseInteger(token, value);
+			if (!valid || !cursor.exhausted()) ReplyError(request, "MAP takes a sector's x and y");
+			else ReplyMap(request, values[0], values[1]);
 			return;
 		}
 		if (operation == "MOUSE_AT")

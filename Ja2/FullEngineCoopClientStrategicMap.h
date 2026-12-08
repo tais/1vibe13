@@ -1,0 +1,38 @@
+#ifndef JA2_FULL_ENGINE_COOP_CLIENT_STRATEGIC_MAP_H
+#define JA2_FULL_ENGINE_COOP_CLIENT_STRATEGIC_MAP_H
+
+#include "FullEngineCoopClientMapPlot.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+// The stock strategic map for the co-op client's map phase (S1): stock's map
+// image, frame, sector labels and sector highlight, the squads' boxes in their
+// sectors and routes in stock's arrows, drawn from the replicated groups. The
+// client never loads the campaign or runs the stock map screen
+// (MapScreenHandle); it loads the stock images into the stock globals once and
+// draws every frame into the frame buffer.
+struct FullEngineCoopClientMapRoute
+{
+	std::array<std::uint32_t, 257> indices{};   // stock strategic indices (x + 18 * y)
+	std::size_t count = 0;
+};
+
+// Loads the stock images once; false if they cannot be loaded (the map is not drawn).
+bool FullEngineCoopClientStrategicMapReady() noexcept;
+void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroups* groups,
+	const FullEngineCoopClientMapPlot& plot, FullEngineCoopClientMapPlot::Sector hovered) noexcept;
+// The map frame's left edge and bottom on the screen (stock's UI_MAP.BorderRegion).
+bool FullEngineCoopClientMapFrame(std::int32_t& left, std::int32_t& bottom) noexcept;
+// The surface sector under a screen point (stock's GetMapXY).
+bool FullEngineCoopClientMapSectorAt(std::int32_t x, std::int32_t y, FullEngineCoopClientMapPlot::Sector& sector) noexcept;
+// A sector's centre on the screen (stock's GetScreenXYFromMapXY).
+bool FullEngineCoopClientMapSectorCentre(FullEngineCoopClientMapPlot::Sector sector, std::int32_t& x,
+	std::int32_t& y) noexcept;
+// A foot route between two surface sectors, planned as the server plans it
+// (QueryStrategicPathWithoutUi) for a squad without members' modifiers.
+bool FullEngineCoopClientMapRouteBetween(FullEngineCoopClientMapPlot::Sector from,
+	FullEngineCoopClientMapPlot::Sector to, FullEngineCoopClientMapRoute& route) noexcept;
+
+#endif

@@ -1,0 +1,152 @@
+#ifndef JA2_FULL_ENGINE_COOP_CLIENT_MAP_PLOT_H
+#define JA2_FULL_ENGINE_COOP_CLIENT_MAP_PLOT_H
+
+#include <Multiplayer/CoopCampaignGroups.h>
+
+#include <cstddef>
+#include <cstdint>
+
+// Stock's travel plotting on the strategic map, for the co-op client's map
+// (mapscreen.cpp: PollLeftButtonInMapView, HandleMapUI, StartConfirmMapMoveMode,
+// CheckIfClickOnLastSectorInPath, CancelOrShortenPlottedPath):
+// - a left click on a squad's sector starts plotting for that squad (stock
+//   also gets there through the team list's destination column or the
+//   sector's move box, which this map does not draw yet);
+// - while plotting, the route to the sector under the mouse is shown;
+// - a left click on another sector plots the route there and asks for a
+//   second click ("click again to confirm"; a click elsewhere moves it);
+// - a left click on that sector again sends the travel order;
+// - a right click or Esc cancels.
+// The server plans the route the squad actually takes. Pure, so it is
+// unit-tested without the renderer.
+class FullEngineCoopClientMapPlot
+{
+public:
+	struct Sector
+	{
+		std::uint8_t x = 0, y = 0;
+		bool valid() const noexcept { return CoopSession::ValidCoopCampaignSector(x, y); }
+		friend bool operator==(Sector left, Sector right) noexcept { return left.x == right.x && left.y == right.y; }
+		friend bool operator!=(Sector left, Sector right) noexcept { return !(left == right); }
+	};
+	enum class Answer : std::uint8_t { None, Started, Plotted, Send, Cancelled };
+	struct Click
+	{
+		Answer answer = Answer::None;
+		StrategicGroupId group{};   // with Send: the squad and its destination
+		Sector destination{};
+	};
+
+	// A squad the map may send: on the surface, standing in its sector, on
+	// foot, with no route yet (the squads the server's travel order takes).
+	static bool Routable(const CoopSession::CoopCampaignGroup& group) noexcept
+	{
+		return group.memberCount > 0 && !group.betweenSectors && !group.vehicle && group.z == 0 &&
+			group.destinationX == 0 && CoopSession::ValidCoopCampaignSector(group.x, group.y);
+	}
+
+	// The plot ends when the map may not be used, or the squad can no longer
+	// be sent from where the plot started (another player sent it, say).
+	void synchronize(const CoopSession::CoopCampaignGroups* groups, bool enabled) noexcept
+	{
+		if (!plotting()) return;
+		const auto* squad = enabled && groups != nullptr && groups->available ? find(*groups, group_) : nullptr;
+		if (squad == nullptr || !Routable(*squad) || Sector{squad->x, squad->y} != from_) cancel();
+	}
+
+	Click leftClick(const CoopSession::CoopCampaignGroups* groups, Sector sector, bool enabled) noexcept
+	{
+		synchronize(groups, enabled);
+		if (!enabled || groups == nullptr || !groups->available || !sector.valid()) return {};
+		if (!plotting())
+		{
+			for (std::size_t index = 0; index < groups->groupCount && index < groups->groups.size(); ++index)
+			{
+				const auto& squad = groups->groups[index];
+				if (Routable(squad) && Sector{squad.x, squad.y} == sector)
+				{
+					group_ = squad.id;
+					from_ = sector;
+					destination_ = {};
+					return {Answer::Started};
+				}
+			}
+			return {};
+		}
+		if (sector == from_) return {};
+		if (sector == destination_)
+		{
+			const Click order{Answer::Send, group_, destination_};
+			cancel();
+			return order;
+		}
+		destination_ = sector;
+		return {Answer::Plotted};
+	}
+	Answer rightClick() noexcept
+	{
+		if (!plotting()) return Answer::None;
+		cancel();
+		return Answer::Cancelled;
+	}
+	void cancel() noexcept
+	{
+		group_ = {};
+		from_ = destination_ = {};
+	}
+
+	bool plotting() const noexcept { return from_.valid(); }
+	bool confirming() const noexcept { return destination_.valid(); }
+	StrategicGroupId group() const noexcept { return group_; }
+	Sector from() const noexcept { return from_; }
+	Sector destination() const noexcept { return destination_; }
+	// Where the shown route ends: the plotted destination, else the sector
+	// under the mouse (none over the squad's own sector).
+	Sector routeEnd(Sector hovered) const noexcept
+	{
+		if (!plotting()) return {};
+		if (confirming()) return destination_;
+		return hovered.valid() && hovered != from_ ? hovered : Sector{};
+	}
+
+private:
+	static const CoopSession::CoopCampaignGroup* find(const CoopSession::CoopCampaignGroups& groups,
+		StrategicGroupId id) noexcept
+	{
+		for (std::size_t index = 0; index < groups.groupCount && index < groups.groups.size(); ++index)
+			if (groups.groups[index].id == id) return &groups.groups[index];
+		return nullptr;
+	}
+
+	StrategicGroupId group_{};
+	Sector from_{};
+	Sector destination_{};
+};
+
+// The sectors a route visits, as stock's strategic indices (x + 18 * y, the
+// map's PathSt nodes): the start sector, then one per direction of
+// QueryStrategicPathWithoutUi (0 north, 2 east, 4 south, 6 west). Returns the
+// count written; 0 for a route that leaves the map or does not fit.
+inline std::size_t FullEngineCoopClientRouteIndices(FullEngineCoopClientMapPlot::Sector from,
+	const std::uint16_t* directions, std::size_t count, std::uint32_t* out, std::size_t capacity) noexcept
+{
+	if (!from.valid() || out == nullptr || count + 1 > capacity || (count > 0 && directions == nullptr)) return 0;
+	int x = from.x, y = from.y;
+	out[0] = static_cast<std::uint32_t>(x + 18 * y);
+	for (std::size_t index = 0; index < count; ++index)
+	{
+		switch (directions[index])
+		{
+			case 0: --y; break;
+			case 2: ++x; break;
+			case 4: ++y; break;
+			case 6: --x; break;
+			default: return 0;
+		}
+		if (x < 1 || x > 16 || y < 1 || y > 16) return 0;
+		out[index + 1] = static_cast<std::uint32_t>(x + 18 * y);
+	}
+	return count + 1;
+}
+
+#endif

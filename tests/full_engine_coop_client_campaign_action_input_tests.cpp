@@ -2,6 +2,7 @@
 #include <Ja2/FullEngineCoopClientSurrenderInput.h>
 #include <Ja2/FullEngineCoopClientBattleNoticeInput.h>
 #include <Ja2/FullEngineCoopClientReturnToMapInput.h>
+#include <Ja2/FullEngineCoopClientMapPlot.h>
 #include <cstdio>
 
 using namespace CoopSession;
@@ -499,4 +500,70 @@ void SurrenderConfirmation()
 
 }
 
-int main() { BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); ContractMode(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }
+// The strategic map's route plot (S1): stock's click on the squad's sector,
+// click on the destination, click it again to send; a right click cancels.
+void MapPlot()
+{
+	using Plot = FullEngineCoopClientMapPlot;
+	using Answer = Plot::Answer;
+	Fixture f;
+	Plot plot;
+	const Plot::Sector a9{9, 1}, a10{10, 1}, d13{13, 4}, nowhere{3, 3};
+	const StrategicGroupId squad{1, 10};
+	CHECK(plot.leftClick(&f.groups, nowhere, true).answer == Answer::None && !plot.plotting(),
+		"a click on a sector without a squad starts nothing");
+	CHECK(plot.leftClick(&f.groups, a9, false).answer == Answer::None && !plot.plotting(),
+		"the map takes no clicks while it is disabled");
+	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::Started && plot.plotting() && !plot.confirming() &&
+		plot.group() == squad && plot.from() == a9, "a click on the squad's sector starts its plot");
+	CHECK(plot.routeEnd(d13) == d13 && !plot.routeEnd(a9).valid() && !plot.routeEnd({}).valid(),
+		"while plotting, the route runs to the sector under the mouse, not the squad's own");
+	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None && plot.plotting() && !plot.confirming(),
+		"a click on the squad's own sector plots nothing");
+	CHECK(plot.leftClick(&f.groups, a10, true).answer == Answer::Plotted && plot.confirming() &&
+		plot.destination() == a10 && plot.routeEnd(d13) == a10, "a click plots the route and asks for a second click");
+	CHECK(plot.leftClick(&f.groups, d13, true).answer == Answer::Plotted && plot.destination() == d13,
+		"a click elsewhere moves the destination");
+	const auto order = plot.leftClick(&f.groups, d13, true);
+	CHECK(order.answer == Answer::Send && order.group == squad && order.destination == d13 &&
+		!plot.plotting(), "the second click on the destination sends the order and ends the plot");
+	CHECK(plot.rightClick() == Answer::None, "a right click with no plot does nothing");
+	(void)plot.leftClick(&f.groups, a9, true);
+	(void)plot.leftClick(&f.groups, d13, true);
+	CHECK(plot.rightClick() == Answer::Cancelled && !plot.plotting() && !plot.confirming(), "a right click cancels");
+	(void)plot.leftClick(&f.groups, a9, true);
+	plot.synchronize(&f.groups, false);
+	CHECK(!plot.plotting(), "the plot ends when the map stops taking orders");
+	(void)plot.leftClick(&f.groups, a9, true);
+	f.groups.groups[0].destinationX = 13; f.groups.groups[0].destinationY = 4;
+	plot.synchronize(&f.groups, true);
+	CHECK(!plot.plotting(), "the plot ends when the squad got a route elsewhere");
+	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None, "a squad with a route cannot start a plot");
+	f.groups.groups[0].destinationX = f.groups.groups[0].destinationY = 0;
+	f.groups.groups[0].betweenSectors = true;
+	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None, "nor a squad between sectors");
+	f.groups.groups[0].betweenSectors = false; f.groups.groups[0].vehicle = true;
+	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None, "nor a vehicle");
+	f.groups.groups[0].vehicle = false; f.groups.groups[0].z = 1;
+	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None, "nor a squad underground");
+	f.groups.groups[0].z = 0;
+	(void)plot.leftClick(&f.groups, a9, true);
+	f.groups.groups[0].x = 10;
+	plot.synchronize(&f.groups, true);
+	CHECK(!plot.plotting(), "the plot ends when the squad left the sector it started from");
+	CHECK(plot.leftClick(nullptr, a10, true).answer == Answer::None, "no groups, no plot");
+
+	// Route indices: stock's x + 18 * y, one per direction (0 N, 2 E, 4 S, 6 W).
+	std::uint32_t out[8]{};
+	const std::uint16_t east[] = {2, 2, 4};
+	CHECK(FullEngineCoopClientRouteIndices(a9, east, 3, out, 8) == 4 && out[0] == 9 + 18 && out[1] == 10 + 18 &&
+		out[2] == 11 + 18 && out[3] == 11 + 36, "a route lists its sectors from the squad's");
+	const std::uint16_t north[] = {0};
+	CHECK(FullEngineCoopClientRouteIndices(a9, north, 1, out, 8) == 0, "a route off the map is none");
+	const std::uint16_t odd[] = {1};
+	CHECK(FullEngineCoopClientRouteIndices(a9, odd, 1, out, 8) == 0, "a diagonal direction is none");
+	CHECK(FullEngineCoopClientRouteIndices(a9, east, 3, out, 3) == 0, "a route that does not fit is none");
+	CHECK(FullEngineCoopClientRouteIndices({}, east, 3, out, 8) == 0, "no start, no route");
+}
+
+int main() { MapPlot(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); ContractMode(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }

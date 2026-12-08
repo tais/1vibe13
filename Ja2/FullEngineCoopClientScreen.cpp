@@ -17,6 +17,7 @@
 #include "FullEngineCoopClientCampaignHireInput.h"
 #include "FullEngineCoopClientCampaignStatusText.h"
 #include "FullEngineCoopClientCampaignTimeInput.h"
+#include "FullEngineCoopClientStrategicMap.h"
 #include "FullEngineCoopClientPresentationInput.h"
 #include "FullEngineCoopClientPresentationInteraction.h"
 #include "FullEngineCoopClientPresentationInventory.h"
@@ -61,6 +62,9 @@ bool HaveSendResult = false;
 std::uint64_t LastSendWorldGeneration = 0;
 FullEngineCoopClientRetirementConfirmation RetirementConfirmation;
 FullEngineCoopClientCampaignActionInput CampaignActionInput;
+// The stock strategic map's route plot (S1), and whether this frame drew the map.
+FullEngineCoopClientMapPlot MapPlot;
+bool MapShown = false;
 FullEngineCoopClientSurrenderInput SurrenderInput;
 FullEngineCoopClientBattleNoticeInput BattleNoticeInput;
 FullEngineCoopClientReturnToMapInput ReturnToMapInput;
@@ -2232,12 +2236,98 @@ bool RenderSurrender(const FullEngineCoopClientRuntime& runtime) noexcept
 	return true;
 }
 
+// The map takes clicks while a travel order could go out: the strategic map
+// with no arrival decision, Meanwhile scene, or campaign request in flight.
+bool MapPlotEnabled(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus& campaign) noexcept
+{
+	CoopSession::CoopCampaignActionResult action;
+	CoopSession::CoopCampaignTimeResult time;
+	CoopSession::CoopCampaignHireResult hire;
+	bool actionPending = false, timePending = false, hirePending = false;
+	(void)runtime.campaignActionFeedback(action, actionPending);
+	(void)runtime.campaignTimeFeedback(time, timePending);
+	(void)runtime.campaignHireFeedback(hire, hirePending);
+	return MapShown && campaign.phase == CoopSession::CoopCampaignPhase::Strategic && !campaign.arrival.decision &&
+		!campaign.meanwhile.id && !actionPending && !timePending && !hirePending && !CampaignHireInput.open() &&
+		!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending();
+}
+
+// The stock strategic map for the map phase (S1): drawn from the replicated
+// groups, with the plot's route under the mouse.
+bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus* campaign) noexcept
+{
+	using Phase = FullEngineCoopClientConnectionPhase;
+	const Phase phase = runtime.connectionPhase();
+	MapShown = campaign != nullptr && campaign->phase == CoopSession::CoopCampaignPhase::Strategic &&
+		!campaign->meanwhile.id && (phase == Phase::AwaitingBaseline || phase == Phase::Ready) &&
+		!CampaignHireInput.open() && !runtime.retired() && FullEngineCoopClientStrategicMapReady();
+	CoopSession::CoopCampaignGroups groups;
+	const bool haveGroups = MapShown && runtime.campaignGroups(groups) && CoopSession::ValidCoopCampaignGroups(groups) &&
+		groups.sessionEpoch == campaign->sessionEpoch;
+	MapPlot.synchronize(haveGroups ? &groups : nullptr, MapShown && MapPlotEnabled(runtime, *campaign));
+	if (!MapShown) return false;
+	FullEngineCoopClientMapPlot::Sector hovered;
+	(void)FullEngineCoopClientMapSectorAt(gusMouseXPos, gusMouseYPos, hovered);
+	RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered);
+	return true;
+}
+
+// Stock's map clicks (S1): a left click plots and confirms, a right click
+// cancels; the confirming click sends the campaign's travel order.
+void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event,
+	const CoopSession::CoopCampaignStatus* campaign, const CoopSession::CoopCampaignGroups* groups) noexcept
+{
+	if (!MapShown || campaign == nullptr) return;
+	if (event.usEvent == RIGHT_BUTTON_UP)
+	{
+		(void)MapPlot.rightClick();
+		return;
+	}
+	FullEngineCoopClientMapPlot::Sector sector;
+	if (!FullEngineCoopClientMapSectorAt(static_cast<std::int32_t>(_EvMouseX(&event)),
+		static_cast<std::int32_t>(_EvMouseY(&event)), sector)) return;
+	const bool sameSession = groups != nullptr && CoopSession::ValidCoopCampaignGroups(*groups) &&
+		groups->sessionEpoch == campaign->sessionEpoch;
+	const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));
+	if (click.answer != FullEngineCoopClientMapPlot::Answer::Send) return;
+	CoopSession::CoopCampaignActionRequest request;
+	request.action = CoopSession::CoopCampaignAction::Travel;
+	request.group = click.group;
+	request.destinationX = click.destination.x;
+	request.destinationY = click.destination.y;
+	CampaignActionInput.cancel();
+	LastSendResult = runtime.requestCampaignAction(request);
+	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
+	LastSendWorldGeneration = 0;
+}
+
+struct FontDestinationRestore
+{
+	~FontDestinationRestore() { SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE); }
+};
+
 void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 {
 	CoopSession::CoopCampaignStatus campaign;
 	bool localLeader = false;
 	const bool haveCampaign = runtime.campaignStatus(campaign, localLeader);
 	const FullEngineCoopClientConnectionPhase phase = runtime.connectionPhase();
+	// The stock strategic map on the right (S1); the status text keeps to the
+	// column left of it.
+	const FontDestinationRestore restoreFontDestination;
+	std::int32_t mapLeft = SCREEN_WIDTH, mapBottom = 0;
+	if (RenderStrategicMap(runtime, haveCampaign ? &campaign : nullptr) &&
+		FullEngineCoopClientMapFrame(mapLeft, mapBottom))
+	{
+		if (MapPlot.confirming() && mapBottom + 16 < SCREEN_HEIGHT)
+		{
+			SetFont(FONT12ARIAL);
+			SetFontForeground(FONT_MCOLOR_LTYELLOW);
+			mprintf(mapLeft + 8, mapBottom + 4,
+				L"Click the destination again to confirm the route, or another sector to change it. Right-click cancels.");
+		}
+		SetFontDestBuffer(FRAME_BUFFER, 0, 0, mapLeft - 2, SCREEN_HEIGHT, FALSE);
+	}
 	SetFont(FONT14ARIAL);
 	SetFontForeground(FONT_MCOLOR_WHITE);
 	mprintf(24, 24, L"Dedicated co-op client");
@@ -2766,6 +2856,8 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 		case Cursor::ConfirmExitEast: return CURSOR_CONEXIT_EAST;
 		case Cursor::ConfirmExitSouth: return CURSOR_CONEXIT_SOUTH;
 		case Cursor::ConfirmExitWest: return CURSOR_CONEXIT_WEST;
+		case Cursor::MapFoot: return CURSOR_STRATEGIC_FOOT;
+		case Cursor::MapConfirm: return CURSOR_CHECKMARK;
 		case Cursor::HeldItem: // drawn from the item's picture, not the database
 		case Cursor::Normal: break;
 	}
@@ -2778,6 +2870,15 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	// The tactical presentation is ready only while the tactical view is
 	// shown (the world unloads for the map).
 	input.ready = GetFullEngineCoopClientPresentationReadiness().ready();
+	// The strategic map's plot (S1): stock's foot over the map, the checkmark
+	// over the destination a second click confirms (mapscreen.cpp).
+	FullEngineCoopClientMapPlot::Sector overMap;
+	if (!input.ready && MapShown && MapPlot.plotting() &&
+		FullEngineCoopClientMapSectorAt(gusMouseXPos, gusMouseYPos, overMap))
+	{
+		input.mapPlotting = true;
+		input.overPlotEnd = MapPlot.confirming() && overMap == MapPlot.destination();
+	}
 	input.overViewport = gusMouseXPos >= gsVIEWPORT_START_X && gusMouseXPos < gsVIEWPORT_END_X &&
 		gusMouseYPos >= gsVIEWPORT_WINDOW_START_Y && gusMouseYPos < gsVIEWPORT_WINDOW_END_Y;
 	input.inventoryOpen = Controller.inventoryOpen();
@@ -2842,6 +2943,11 @@ FullEngineCoopClientCursor GetFullEngineCoopClientCursorChoice() noexcept
 	return LastCursorChoice;
 }
 
+const FullEngineCoopClientMapPlot* GetFullEngineCoopClientMapPlot() noexcept
+{
+	return MapShown ? &MapPlot : nullptr;
+}
+
 bool RefreshFullEngineCoopClientCursor() noexcept
 {
 	try
@@ -2903,6 +3009,9 @@ void HandleFullEngineCoopClientScreen() noexcept
 		return;
 	}
 
+	// The tactical view replaces the strategic map: a plot never outlives it.
+	MapShown = false;
+	MapPlot.cancel();
 	FullEngineCoopClientControllerView view = ControllerView(presentation);
 	Controller.synchronize(view);
 	RenderPresentation(presentation, view);
@@ -3170,6 +3279,18 @@ void HandleFullEngineCoopClientInput() noexcept
 			(void)runtime.campaignTimeFeedback(timeResult, pending);
 			(void)runtime.campaignHireFeedback(hireResult, hirePending);
 			const bool haveEconomy = runtime.campaignEconomy(economy), haveQuotes = runtime.campaignAimQuotes(quotes);
+			// The stock strategic map's route plot (S1): left clicks plot and
+			// confirm; a right click or Esc cancels.
+			if (event.usEvent == LEFT_BUTTON_UP || event.usEvent == RIGHT_BUTTON_UP)
+			{
+				HandleMapClick(runtime, event, haveCampaign ? &campaign : nullptr, haveGroups ? &groups : nullptr);
+				continue;
+			}
+			if (event.usEvent == KEY_DOWN && event.usParam == ESC && MapPlot.plotting())
+			{
+				MapPlot.cancel();
+				continue;
+			}
 			const bool hireWasOpen = CampaignHireInput.open();
 			const auto hire = CampaignHireInput.handle(CampaignHireKey(event.usParam),event.usEvent == KEY_DOWN,event.usEvent == KEY_UP,
 				haveCampaign ? &campaign : nullptr,haveEconomy ? &economy : nullptr,haveQuotes ? &quotes : nullptr,
