@@ -6901,8 +6901,9 @@ stock's map screen:
 2. While plotting, the route to the sector under the mouse is drawn, with
    stock's foot cursor.
 3. A left click on another sector plots the route there and asks for a second
-   click (stock's checkmark cursor over that sector, and a prompt under the
-   map). A click on a different sector moves the destination instead.
+   click (stock's checkmark cursor over that sector, and a prompt; since S3
+   the prompt is stock's popup box in the map). A click on a different sector
+   moves the destination instead.
 4. A second left click on the destination sends the campaign's existing
    travel order. The server plans and applies the route, as before.
 5. A right click or Esc cancels. The plot also ends when the squad starts
@@ -6962,3 +6963,112 @@ Installed evidence (`full_engine_coop_installed_map_travel.py`):
   too. Its screenshot shows every status line wrapped inside the 235 px
   column, including "Arrow keys + Enter: order travel   E: enter this sector
   O: assign   C: contracts", and the prompt under the map in full.
+
+## Strategic map S3: stock's bottom panel, clock and time controls (client)
+
+Under the map the co-op client now draws stock's map-screen bottom panel, and
+time is worked there the stock way. Before, time had its own keys (P, 1, 2,
+3) and the clock was a line of text.
+
+What the panel shows (`Ja2/FullEngineCoopClientMapPanel.cpp`), from the
+replicated status and economy only; the client still never runs the native
+map screen, its clock or its compression functions:
+- Stock's panel picture for the screen resolution (`map_screen_bottom*.sti`)
+  at stock's place (`InitMapScreenInterfaceBottomCoords`; its layout structs
+  moved into `Map Screen Interface Bottom.h` so the client can read them).
+- The clock, "Day N, HH:MM", from the server's world time, in stock's clock
+  box and colours, with the day label stock's clock writes whenever time
+  moves (`GameClockDay`; Italian differs from the plain "Day" word).
+- Stock's two arrows (`map_screen_bottom_arrows.sti`, grayed, normal and
+  pressed frames) with the speed text between them ("Paused", "5 min",
+  "30 min", "60 min"; the paused text flashes white and green every 500 ms,
+  as in stock).
+- The balance under stock's "Current Balance" title. Income and expenses are
+  not replicated, so their boxes stay empty.
+
+Time controls (`Ja2/FullEngineCoopClientMapTime.h`, pure and unit-tested),
+as stock's map screen:
+- '>' starts stopped time at 5 minutes per second and otherwise steps 5, 30,
+  60; it is grayed at 60 while time runs.
+- '<' steps 60, 30, 5 and then stops time; it is grayed while time is stopped.
+- A click on the speed text, or Space, stops running time and resumes stopped
+  time at the kept speed. Stock keeps the speed when it stops; the server's
+  pause forgets it, so the client remembers the last running speed it saw (a
+  server stop that kept the level resumes there). A tactical visit forgets
+  it, as in stock (tactical runs at X1 and the map entry stops it at X0), so
+  after a battle time resumes at 5 minutes. The client notes this in every
+  frame, the tactical view's included.
+- '+' / '=' and '-' / '_' are '>' and '<'.
+- An arrow or the speed text presses on button-down and acts on release over
+  the same control, as stock's buttons.
+- While a route is being plotted, a time control only cancels the plot
+  (stock's `CommonTimeCompressionChecks`).
+The co-op request is absolute (pause, 5, 30 or 60), so the client works out
+the request from the latest replicated status; if that status is old the
+server answers Stale and nothing changes. Only the ready time leader's
+controls work. They are grayed, as stock grays them when time may not run,
+whenever the server would refuse the request (an arrival decision, a
+Meanwhile scene, contracts due, a notice, a surrender offer, the finished
+campaign, or a native pause lock such as a merc's quote on the map, which
+stock's `AllowedToTimeCompress` refuses too), while a campaign request is in
+flight, while a keyboard prompt or
+the hire screen is open, and while plotting. The other player sees the same
+clock and speed with both arrows grayed. P, 1, 2 and 3 still work as before
+(probes use them); the status column now names the stock controls instead.
+
+Also:
+- The prompt for the confirming click (S1) moved from under the map, where
+  the panel now sits, to stock's map message: a merc popup box on a shaded
+  backing (`RenderUIMessage`), centred in the map, 100 px below the middle
+  for a destination in rows A-G and 100 px above it otherwise
+  (`StartConfirmMapMoveMode`, `BeginMapUIMessage`). As in stock it keeps the
+  place it appeared at, each new destination restarts it, and it goes after
+  1000 ms plus 50 ms per character (`MonitorMapUIMessage`) while the route
+  keeps waiting for its click under the checkmark.
+- The status column stops above the panel.
+
+Differences from stock, for later slices:
+- No message list in the panel yet (its area is empty), no radar picture,
+  and no laptop, tactical or options buttons.
+- No right click on '>' ("run 60 minutes until the next hour"): there is no
+  co-op request for it.
+- No income or expenses.
+
+Tests: `MapTime` in `full_engine_coop_client_campaign_action_input_tests`
+(stock's steps, enable rules, the kept speed, the allow rule against every
+server refusal); ratchet rules (the policy's steps and refusals; the panel
+draws stock's pictures into the frame buffer and uses no native panel,
+clock, compression or save-buffer code; the Screen sends through the
+existing time request, the plot taking a press first); the probe's helper
+tests. The test client's `MAP` reply now carries what the panel and the
+prompt last drew (clock, speed and balance texts, arrow frames, the
+controls' rectangles), and a new `MAP_KEY` verb presses Space, + or -.
+
+Installed evidence (`full_engine_coop_installed_map_time.py`):
+- After the starter victory at A9 both clients drew the panel with the
+  server's clock ("Day 1, 07:00") and balance ("$19,140"), time stopped
+  ("Paused"). The time leader's '>' was working and '<' grayed; the other
+  player's arrows were both grayed.
+- The other player's click on '>' sent nothing: no time request, the time
+  control revision unchanged, time still stopped.
+- After every step both panels showed the new speed text, the leader's
+  arrows working as stock enables them and the other player's grayed; at the
+  end both clocks showed the stopped time.
+- The leader's '>' ran time at 5 minutes per second ("5 min"), a second '>'
+  at 30 ("30 min", shown on the other player's panel too).
+- A click on the speed text stopped time; Space resumed it at the kept 30.
+- '-' stepped back to 5; '<' at 5 stopped time. Each step was checked on the
+  server's status, agreed by both clients. Both clocks stopped at
+  "Day 1, 07:50".
+- A screenshot at 30 minutes per second shows the panel under the map with
+  "Current Balance $19,140", "30 min" between the arrows and "Day 1, 07:13".
+- Negative control (`--miss-arrow`): the same first click 3 px beside '>',
+  on the panel, fails with "no time request reached the server".
+- The S1 travel probe now also checks the moved prompt: none while the route
+  follows the mouse; while confirming D13 it is shown at (694, 367), below
+  the map's middle (y 324) as stock places it for rows A-G; it went after
+  6.2 s (stock's 1000 + 50 ms per character) with the route still waiting
+  under the checkmark, and the second click then sent the order. Its helper
+  tests cover both sides of the placement rule. In the screenshot a
+  text-free patch inside the box measures 47% of its brightness without the
+  shading (stock's shade is 48%); the map beside it is unchanged.

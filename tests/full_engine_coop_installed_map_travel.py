@@ -103,6 +103,11 @@ def route_to(target, squad):
                           value["drawn_route"] == value["route"])
 
 
+def prompt_placed(prompt, middle_y, row):
+    """Stock's confirm prompt is shown 100 px below the map's middle for a destination in rows A-G, above it otherwise."""
+    return prompt["shown"] and (prompt["y"] > middle_y if row < 8 else prompt["y"] < middle_y)
+
+
 def screenshot(probe, guard, deadline):
     reply = probe.receive(probe.send("SCREENSHOT"), ("screenshot", "error"), deadline, guard)
     if reply.get("kind") != "screenshot":
@@ -117,12 +122,14 @@ def plot_travel(probe, guard, timeout, squad, target, confirm, evidence, capture
                  not value["action_pending"] and value["decision"] == 0)
     start, detour, goal = (centre(probe, guard, deadline, sector) for sector in (squad, DETOUR, target))
     evidence["screen"] = {"squad": start, "detour": detour, "destination": goal}
+    middle_y = (centre(probe, guard, deadline, [1, 1])[1] + centre(probe, guard, deadline, [16, 16])[1]) // 2
 
     # 1. The squad's sector starts the plot; the route follows the mouse.
     click(probe, guard, deadline, *start, "LEFT")
     plotting = wait_map(probe, guard, deadline, target,
-                        lambda value: value["plotting"] and not value["confirming"] and value["from"] == squad,
-                        "a plot from the squad's sector")
+                        lambda value: value["plotting"] and not value["confirming"] and value["from"] == squad and
+                        not value["prompt"]["shown"],
+                        "a plot from the squad's sector, no prompt yet")
     group = plotting["group"]
     mouse_at(probe, guard, deadline, detour)
     wait_map(probe, guard, deadline, target, lambda value: route_to(DETOUR, squad)(value) and value["cursor"] == MAP_FOOT,
@@ -139,14 +146,27 @@ def plot_travel(probe, guard, timeout, squad, target, confirm, evidence, capture
     wait_map(probe, guard, deadline, target, lambda value: value["plotting"] and value["group"] == group,
              "the plot started again")
     click(probe, guard, deadline, *goal, "LEFT")
+    clicked = time.monotonic()
     confirming = wait_map(probe, guard, deadline, target,
                           lambda value: route_to(target, squad)(value) and value["confirming"] and
                           value["destination"] == target and value["cursor"] == MAP_CONFIRM,
                           "the plotted route and stock's checkmark over its end")
     route = confirming["route"]
     evidence["route_shown"] = route
+    prompted = wait_map(probe, guard, deadline, target,
+                        lambda value: value["confirming"] and prompt_placed(value["prompt"], middle_y, target[1]),
+                        "stock's confirm prompt in the map, on the side stock puts it")
+    evidence["prompt"] = dict(prompted["prompt"], map_middle_y=middle_y)
     if capture:
         screenshot(probe, guard, deadline)
+    # Stock's map message goes after 1000 ms + 50 ms per character (about 6 s
+    # here); the route keeps waiting for its click under the checkmark.
+    wait_map(probe, guard, deadline, target,
+             lambda value: value["confirming"] and not value["prompt"]["shown"] and value["cursor"] == MAP_CONFIRM,
+             "stock's prompt gone after its time, the route still waiting for the click", within=15)
+    evidence["prompt_hidden_after_s"] = round(time.monotonic() - clicked, 1)
+    if evidence["prompt_hidden_after_s"] < 4:
+        raise SmokeFailure(f"the prompt went after {evidence['prompt_hidden_after_s']} s, before stock's time")
     before = query(probe, "CAMPAIGN_UI", "campaign_ui", deadline, guard)
     if before["action_pending"] or (before["action_result"] or {}).get("request_id", 0) != earlier:
         raise SmokeFailure("the first click on the destination already sent an order")
@@ -162,8 +182,9 @@ def plot_travel(probe, guard, timeout, squad, target, confirm, evidence, capture
         raise SmokeFailure("no travel order reached the server after the plot") from None
     require_applied(done["action_result"], before, TRAVEL, group, target)
     after = wait_map(probe, guard, deadline, target,
-                     lambda value: not value["plotting"] and not value["drawn_route"] and value["cursor"] == NORMAL,
-                     "the plot ended, its route gone and the plain arrow back")
+                     lambda value: not value["plotting"] and not value["drawn_route"] and value["cursor"] == NORMAL and
+                     not value["prompt"]["shown"],
+                     "the plot ended, its route and prompt gone and the plain arrow back")
     evidence["plot_after_order"] = {"plotting": after["plotting"], "cursor": after["cursor"],
                                     "drawn_frames": after["drawn_frames"]}
     return group, route, done["action_result"]

@@ -32,6 +32,13 @@ class MapTravelProbeTests(unittest.TestCase):
         self.assertFalse(check(dict(shown, route=[[9, 1]])))
         self.assertFalse(check(dict(shown, route=[[10, 1], [13, 4]], drawn_route=[[10, 1], [13, 4]])))
 
+    def test_the_prompt_sits_where_stock_puts_it(self):
+        self.assertTrue(probe.prompt_placed({"shown": True, "x": 600, "y": 400}, 330, 4))
+        self.assertFalse(probe.prompt_placed({"shown": True, "x": 600, "y": 250}, 330, 4), "rows A-G: below the middle")
+        self.assertTrue(probe.prompt_placed({"shown": True, "x": 600, "y": 200}, 330, 12))
+        self.assertFalse(probe.prompt_placed({"shown": True, "x": 600, "y": 400}, 330, 12), "rows H-P: above the middle")
+        self.assertFalse(probe.prompt_placed({"shown": False, "x": 600, "y": 400}, 330, 4), "it must be shown")
+
     def test_the_negative_control_skips_only_the_confirming_click(self):
         self.assertTrue(probe.parse_arguments(["--no-confirm-click"]).no_confirm_click)
         self.assertFalse(probe.parse_arguments([]).no_confirm_click)

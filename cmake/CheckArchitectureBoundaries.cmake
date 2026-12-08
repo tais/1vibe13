@@ -7014,7 +7014,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (click.answer != FullEngineCoopClientMapPlot::Answer::Send) return;"
   "request.action = CoopSession::CoopCampaignAction::Travel;"
   "LastSendResult = runtime.requestCampaignAction(request);"
-  "SetFontDestBuffer(FRAME_BUFFER, 0, 0, mapLeft - 2, SCREEN_HEIGHT, FALSE);"
+  "if (mapShown) SetFontDestBuffer(FRAME_BUFFER, 0, 0, mapLeft - 2, columnBottom, FALSE);"
   "case Cursor::MapFoot: return CURSOR_STRATEGIC_FOOT;"
   "case Cursor::MapConfirm: return CURSOR_CHECKMARK;"
   "input.overPlotEnd = MapPlot.confirming() && overMap == MapPlot.destination();"
@@ -7024,12 +7024,84 @@ require_ordered_fragments(coop_stock_talk_screen_source
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op status column must wrap at the map's left edge instead of running under it"
   "const std::size_t count = FullEngineCoopClientWrapCount(text.data() + start, length - start,"
-  "StatusColumn Column(24, 24, mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24);")
+  "StatusColumn Column(24, 24, mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24, columnBottom);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_map_cursor_policy_source)
 require_ordered_fragments(coop_map_cursor_policy_source
   "The map phase must show stock's foot while plotting and its checkmark over the plotted destination"
   "if (!input.ready)"
   "return !input.mapPlotting ? Cursor::Normal : input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;")
+
+# S3, the map's bottom panel: the co-op client draws stock's panel under the
+# map (its picture, the clock, the time arrows with the speed text, the
+# balance) from the replicated status and economy, and works stock's time
+# controls (the arrows, the speed text, Space, + and -) through the existing
+# absolute time request. Never the native panel, clock or compression
+# functions, and never the save buffer the tactical view restores from.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapTime.h" coop_map_time_source)
+require_ordered_fragments(coop_map_time_source
+  "The map's time controls must follow stock's relative rules over the replicated clock"
+  "if (!allowed) return {};"
+  "if (!on) return Action::FiveMinutes;"
+  "if (status.compressionMode == FiveMinutes) return Action::ThirtyMinutes;"
+  "if (status.compressionMode == ThirtyMinutes) return Action::SixtyMinutes;"
+  "if (!on) return {};"
+  "if (status.compressionMode >= SixtyMinutes) return Action::ThirtyMinutes;"
+  "if (status.compressionMode == ThirtyMinutes) return Action::FiveMinutes;"
+  "return Action::Pause;"
+  "if (on) return Action::Pause;"
+  "return Speed(resumeSpeed(status));")
+require_ordered_fragments(coop_map_time_source
+  "The map's time controls must refuse whatever the server's time rule refuses"
+  "return localLeader && status.timeLeaderReady && status.phase == CoopSession::CoopCampaignPhase::Strategic &&"
+  "!status.pauseLocked && !status.arrival.decision && !status.meanwhile.id && !status.contractsDue &&"
+  "!status.battleNotice.id && !status.surrenderOffer && !status.campaignComplete && !requestPending && !plotting;")
+require_ordered_fragments(coop_map_time_source
+  "The map's kept speed must be forgotten by a tactical visit, as stock's X1 and map entry forget it"
+  "if (status.sessionEpoch != session_) { session_ = status.sessionEpoch; resume_ = FiveMinutes; }"
+  "if (status.phase == CoopSession::CoopCampaignPhase::Tactical) resume_ = FiveMinutes;"
+  "else if (running(status) && status.compressionMode <= SixtyMinutes) resume_ = status.compressionMode;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapPanel.cpp" coop_map_panel_raw)
+strip_cxx_comments(coop_map_panel_raw coop_map_panel_source)
+require_ordered_fragments(coop_map_panel_source
+  "The client's map panel must draw stock's pictures into the frame buffer from the view it is given"
+  "InitMapScreenInterfaceBottomCoords();"
+  "map_screen_bottom_arrows.sti\", Arrows)"
+  "BltVideoObject(FRAME_BUFFER, panel, 0, UI_BOTTOM.Region.x, UI_BOTTOM.Region.y, VO_BLT_SRCTRANSPARENCY, nullptr);"
+  "i18n::TextTableKey::TimeCompression, view.speedText"
+  "i18n::TextKey::GameClockDay"
+  "view.worldSeconds / NUM_SEC_IN_DAY")
+foreach(coop_map_panel_forbidden IN ITEMS "guiSAVEBUFFER" "RestoreExternBackgroundRect" "RenderClock"
+    "RenderMapScreenInterfaceBottom" "LoadMapScreenInterfaceBottom" "giTimeCompressMode" "WORLDTIMESTR"
+    "GetWorldTotalMin" "LaptopSaveInfo" "TimeCompression(" "SetGameTimeCompressionLevel" "Compression()"
+    "TextTableKey::Day,")
+  string(FIND "${coop_map_panel_source}" "${coop_map_panel_forbidden}" coop_map_panel_position)
+  if(NOT coop_map_panel_position EQUAL -1)
+    message(FATAL_ERROR "The co-op client's map panel must not use ${coop_map_panel_forbidden}: it draws replicated state into the frame buffer only")
+  endif()
+endforeach()
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op Screen must work the map's time controls through the existing time request, a plot taking the press first"
+  "void HandleMapTime(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMapTime::Control control,"
+  "MapPlot.cancel();"
+  "const auto request = MapTime.request(control, campaign, MapTimeAllowed(runtime, campaign, localLeader));"
+  "LastSendResult = runtime.requestCampaignTime(*request);"
+  "RenderFullEngineCoopClientMapPanel(MapPanelView(runtime, campaign, localLeader));"
+  "if (MapPanelShown && (event.usEvent == LEFT_BUTTON_DOWN || event.usEvent == LEFT_BUTTON_UP))"
+  "else if (event.usEvent == LEFT_BUTTON_UP && control && hit == pressed && haveCampaign)"
+  "HandleMapClick(runtime, event, haveCampaign ? &campaign : nullptr, haveGroups ? &groups : nullptr);")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op Screen's per-frame hook must feed the map's kept speed in the tactical view too, and end the map there"
+  "void HandleFullEngineCoopClientInput() noexcept"
+  "if (runtime.campaignStatus(status, leader)) MapTime.observe(status);"
+  "if (presentationReady) LeaveMapForTactical();")
+require_ordered_fragments(coop_strategic_map_source
+  "The client's map prompt must be stock's UI message: placed once, timed out, drawn on a shaded backing"
+  "PromptStarted = nowMs;"
+  "if (!PromptShown)"
+  "(destination.y < 8 ? 100 : -100);"
+  "nowMs - PromptStarted > 1000 + 50 * static_cast<std::uint64_t>(PromptText.size())"
+  "ShadowVideoSurfaceRect(FRAME_BUFFER, PromptX, PromptY, PromptX + PromptWidth - 2, PromptY + PromptHeight - 2);"
+  "RenderMercPopUpBoxFromIndex(PromptBox, static_cast<INT16>(PromptX), static_cast<INT16>(PromptY), FRAME_BUFFER)")
 
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a

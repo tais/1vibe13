@@ -3,6 +3,7 @@
 #include <Ja2/FullEngineCoopClientBattleNoticeInput.h>
 #include <Ja2/FullEngineCoopClientReturnToMapInput.h>
 #include <Ja2/FullEngineCoopClientMapPlot.h>
+#include <Ja2/FullEngineCoopClientMapTime.h>
 #include <Ja2/FullEngineCoopClientTextWrap.h>
 #include <cstring>
 #include <cstdio>
@@ -579,6 +580,105 @@ void MapPlot()
 	CHECK(keys.input.destinationX() != 0 && keys.input.armed(), "a keyboard destination counts as armed");
 }
 
+// Stock's map time controls over the replicated clock (S3).
+void MapTime()
+{
+	using Time = FullEngineCoopClientMapTime;
+	using Control = FullEngineCoopClientMapTime::Control;
+	using Action = CoopSession::CoopCampaignTimeAction;
+	CoopSession::CoopCampaignStatus status;
+	status.sessionEpoch = 7;
+	status.phase = CoopSession::CoopCampaignPhase::Strategic;
+	status.timeLeaderReady = true;
+	status.gamePaused = true;
+	Time time;
+	time.observe(status);
+
+	// Stopped: "faster" starts over at 5 minutes, "slower" is grayed and does
+	// nothing, the toggle resumes at 5 minutes; the speed text says paused.
+	CHECK(Time::fasterEnabled(status, true) && !Time::slowerEnabled(status, true), "stopped: only faster works");
+	CHECK(time.request(Control::Faster, status, true) == Action::FiveMinutes, "stopped: faster starts at 5 minutes");
+	CHECK(!time.request(Control::Slower, status, true), "stopped: slower does nothing");
+	CHECK(time.request(Control::Toggle, status, true) == Action::FiveMinutes, "stopped: the toggle resumes at 5 minutes");
+	CHECK(Time::speedText(status) == 0, "stopped: the paused text");
+	CHECK(!Time::speedTextWhite(status, 0) && Time::speedTextWhite(status, 500) && !Time::speedTextWhite(status, 1000),
+		"stopped: the speed text flashes every 500 ms");
+
+	// Running at 30 minutes: one step either way, the toggle stops.
+	status.gamePaused = false;
+	status.compressionActive = true;
+	status.compressionMode = Time::ThirtyMinutes;
+	time.observe(status);
+	CHECK(time.request(Control::Faster, status, true) == Action::SixtyMinutes, "30 -> 60");
+	CHECK(time.request(Control::Slower, status, true) == Action::FiveMinutes, "30 -> 5");
+	CHECK(time.request(Control::Toggle, status, true) == Action::Pause, "running: the toggle stops");
+	CHECK(Time::speedText(status) == 3 && !Time::speedTextWhite(status, 500), "running: the level's text, steady");
+
+	// At the top speed "faster" is grayed; at 5 minutes "slower" stops time.
+	status.compressionMode = Time::SixtyMinutes;
+	time.observe(status);
+	CHECK(!Time::fasterEnabled(status, true) && !time.request(Control::Faster, status, true), "60: no faster");
+	CHECK(time.request(Control::Slower, status, true) == Action::ThirtyMinutes, "60 -> 30");
+	status.compressionMode = Time::FiveMinutes;
+	CHECK(time.request(Control::Slower, status, true) == Action::Pause, "5 -> stop");
+
+	// The server's pause forgets the level (X0): the toggle resumes at the
+	// last running speed seen. A native stop that kept the level resumes there.
+	status.compressionActive = false;
+	status.gamePaused = true;
+	status.compressionMode = 0;
+	time.observe(status);
+	CHECK(time.request(Control::Toggle, status, true) == Action::SixtyMinutes, "resume at the last running speed");
+	status.compressionMode = Time::ThirtyMinutes;
+	CHECK(time.request(Control::Toggle, status, true) == Action::ThirtyMinutes, "resume at a kept level");
+	status.compressionMode = 0;
+	status.sessionEpoch = 8;
+	time.observe(status);
+	CHECK(time.request(Control::Toggle, status, true) == Action::FiveMinutes, "a new session forgets the speed");
+
+	// A tactical visit forgets it too, as stock's X1 and map entry do; a
+	// strategic stop without one (autoresolve kept the level) does not.
+	status.gamePaused = false;
+	status.compressionActive = true;
+	status.compressionMode = Time::SixtyMinutes;
+	time.observe(status);
+	status.compressionActive = false;
+	status.gamePaused = true;
+	status.compressionMode = 0;
+	time.observe(status);
+	CHECK(time.request(Control::Toggle, status, true) == Action::SixtyMinutes, "a strategic stop keeps the speed");
+	status.phase = CoopSession::CoopCampaignPhase::Tactical;
+	status.gamePaused = false;
+	status.compressionMode = 1;
+	time.observe(status);
+	status.phase = CoopSession::CoopCampaignPhase::Strategic;
+	status.gamePaused = true;
+	status.compressionMode = 0;
+	time.observe(status);
+	CHECK(time.request(Control::Toggle, status, true) == Action::FiveMinutes, "after tactical the toggle resumes at 5");
+
+	// Not allowed: nothing works.
+	CHECK(!Time::fasterEnabled(status, false) && !Time::slowerEnabled(status, false) &&
+		!time.request(Control::Faster, status, false) && !time.request(Control::Toggle, status, false),
+		"not allowed: grayed and silent");
+
+	// Allowed only for the ready leader with nothing holding the clock.
+	CHECK(FullEngineCoopClientMapTimeAllowed(status, true, false, false), "the ready leader may");
+	CHECK(!FullEngineCoopClientMapTimeAllowed(status, false, false, false), "another player may not");
+	CHECK(!FullEngineCoopClientMapTimeAllowed(status, true, true, false), "not while a request is in flight");
+	CHECK(!FullEngineCoopClientMapTimeAllowed(status, true, false, true), "not while plotting a route");
+	const auto held = [&](auto change) { auto copy = status; change(copy); return !FullEngineCoopClientMapTimeAllowed(copy, true, false, false); };
+	CHECK(held([](auto& value) { value.timeLeaderReady = false; }), "not while the leader is offline");
+	CHECK(held([](auto& value) { value.pauseLocked = true; }), "not while a native pause lock holds the clock (a merc's quote)");
+	CHECK(held([](auto& value) { value.phase = CoopSession::CoopCampaignPhase::Tactical; }), "only on the strategic map");
+	CHECK(held([](auto& value) { value.arrival.decision = 3; }), "not during an arrival decision");
+	CHECK(held([](auto& value) { value.meanwhile.id = 3; }), "not during a Meanwhile scene");
+	CHECK(held([](auto& value) { value.contractsDue = 1; }), "not while contracts are due");
+	CHECK(held([](auto& value) { value.battleNotice.id = 3; }), "not during a notice");
+	CHECK(held([](auto& value) { value.surrenderOffer = 3; }), "not during a surrender offer");
+	CHECK(held([](auto& value) { value.campaignComplete = true; }), "not after the campaign is won");
+}
+
 // The status column's word wrap: 6 px per character.
 void TextWrap()
 {
@@ -594,4 +694,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); ContractMode(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapTime(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); ContractMode(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }

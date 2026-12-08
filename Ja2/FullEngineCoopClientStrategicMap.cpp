@@ -3,6 +3,7 @@
 #include "Campaign Types.h"
 #include "Map Screen Interface Border.h"
 #include "Map Screen Interface Map.h"
+#include "MercTextBox.h"
 #include "Overhead Types.h"
 #include "Strategic Movement.h"
 #include "Strategic Path Types.h"
@@ -17,9 +18,12 @@
 #include "vsurface.h"
 #include "video.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
+#include <string>
 
 extern UILayout_Map UI_MAP;
 extern UINT32 guiMapBorder;
@@ -146,6 +150,26 @@ struct CachedRoute
 std::array<CachedRoute, 8> RouteCache{};
 std::size_t RouteCacheNext = 0;
 FullEngineCoopClientMapDrawn Drawn;
+// The prompt's prepared popup box and its text, and stock's overlay state:
+// whether it shows, where it appeared, and the destination and time it was
+// last started for.
+INT32 PromptBox = -1;
+std::wstring PromptText;
+UINT16 PromptWidth = 0, PromptHeight = 0;
+bool PromptShown = false;
+std::int32_t PromptX = 0, PromptY = 0;
+FullEngineCoopClientMapPlot::Sector PromptFor;
+std::uint64_t PromptStarted = 0;
+
+void RemovePrompt() noexcept
+{
+	if (PromptBox != -1) RemoveMercPopupBoxFromIndex(static_cast<UINT32>(PromptBox));
+	PromptBox = -1;
+	PromptText.clear();
+	PromptShown = false;
+	PromptFor = {};
+	Drawn.prompt = false;
+}
 }
 
 bool FullEngineCoopClientStrategicMapReady() noexcept
@@ -174,6 +198,68 @@ bool FullEngineCoopClientMapFrame(std::int32_t& left, std::int32_t& right, std::
 	right = UI_MAP.BorderRegion.x + UI_MAP.BorderRegion.width;
 	bottom = UI_MAP.BorderRegion.y + UI_MAP.BorderRegion.height;
 	return true;
+}
+
+void RenderFullEngineCoopClientMapPrompt(const wchar_t* text, FullEngineCoopClientMapPlot::Sector destination,
+	std::uint64_t nowMs) noexcept
+{
+	if (text == nullptr || MapLoad != Load::Ready)
+	{
+		RemovePrompt();
+		return;
+	}
+	if (PromptBox == -1 || PromptText != text)
+	{
+		RemovePrompt();
+		CHAR16 message[512];
+		const std::size_t length = std::min(std::wcslen(text), std::size_t(511));
+		std::copy(text, text + length, message);
+		message[length] = L'\0';
+		// As BeginMapUIMessage prepares it.
+		SetPrepareMercPopupFlags(MERC_POPUP_PREPARE_FLAGS_TRANS_BACK | MERC_POPUP_PREPARE_FLAGS_MARGINS);
+		PromptBox = PrepareMercPopupBox(-1, BASIC_MERC_POPUP_BACKGROUND, BASIC_MERC_POPUP_BORDER, message, 200, 10, 0, 0,
+			&PromptWidth, &PromptHeight);
+		if (PromptBox == -1) return;
+		PromptText = text;
+	}
+	// Each new destination is stock's next BeginMapUIMessage: it restarts the
+	// time, and places the overlay only if none shows (MSG_MAP_UI_POSITION_LOWER
+	// for rows A-G, UPPER otherwise).
+	if (destination.x != PromptFor.x || destination.y != PromptFor.y)
+	{
+		PromptFor = destination;
+		PromptStarted = nowMs;
+		if (!PromptShown)
+		{
+			PromptShown = true;
+			PromptX = 20 + UI_MAP.ViewRegion.x + (UI_MAP.ViewRegion.width - PromptWidth) / 2;
+			PromptY = UI_MAP.ViewRegion.y + (UI_MAP.ViewRegion.height - PromptHeight) / 2 +
+				(destination.y < 8 ? 100 : -100);
+		}
+	}
+	// MonitorMapUIMessage: gone after CalcUIMessageDuration, even while confirming.
+	if (PromptShown && nowMs - PromptStarted > 1000 + 50 * static_cast<std::uint64_t>(PromptText.size()))
+		PromptShown = false;
+	if (!PromptShown)
+	{
+		Drawn.prompt = false;
+		return;
+	}
+	// RenderUIMessage: shade the area first, then the see-through box.
+	ShadowVideoSurfaceRect(FRAME_BUFFER, PromptX, PromptY, PromptX + PromptWidth - 2, PromptY + PromptHeight - 2);
+	if (!RenderMercPopUpBoxFromIndex(PromptBox, static_cast<INT16>(PromptX), static_cast<INT16>(PromptY), FRAME_BUFFER))
+	{
+		// The box is gone (another screen cleared the popup boxes): prepare it again next frame.
+		PromptBox = -1;
+		PromptText.clear();
+		PromptShown = false;
+		PromptFor = {};
+		Drawn.prompt = false;
+		return;
+	}
+	Drawn.prompt = true;
+	Drawn.promptX = PromptX;
+	Drawn.promptY = PromptY;
 }
 
 const FullEngineCoopClientMapDrawn& GetFullEngineCoopClientMapDrawn() noexcept

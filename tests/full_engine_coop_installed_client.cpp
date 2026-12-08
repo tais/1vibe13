@@ -9,6 +9,7 @@
 #include <Ja2/FullEngineCoopClientPresentationRuntime.h>
 #include <Ja2/FullEngineCoopClientRuntime.h>
 #include <Ja2/FullEngineCoopClientScreen.h>
+#include <Ja2/FullEngineCoopClientMapPanel.h>
 #include <Ja2/FullEngineCoopClientStrategicMap.h>
 #include <Ja2/FullEngineCoopClientDoorMenuPolicy.h>
 #include <Ja2/ScreenIDs.h>
@@ -30,6 +31,7 @@
 #include <cstring>
 #include <limits>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 #include <fcntl.h>
@@ -1657,6 +1659,20 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 // plot's state, sector (x, y)'s centre on the screen, the Screen's cursor,
 // the route the plot asks for with the mouse where it is, and what the
 // renderer last drew (frames with the map; the plot's route in stock's arrows).
+// `"name":"text"` with the printable ASCII of a wide string (quotes and
+// backslashes escaped; anything else dropped).
+void PrintAsciiField(const char* name, const wchar_t* text) noexcept
+{
+	std::printf(",\"%s\":\"", name);
+	for (std::size_t index = 0; text != nullptr && text[index] != L'\0' && index < 256; ++index)
+	{
+		const wchar_t character = text[index];
+		if (character == L'"' || character == L'\\') std::printf("\\%c", static_cast<char>(character));
+		else if (character >= 32 && character < 127) std::printf("%c", static_cast<char>(character));
+	}
+	std::printf("\"");
+}
+
 void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 {
 	using Sector = FullEngineCoopClientMapPlot::Sector;
@@ -1688,7 +1704,48 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	for (std::size_t index = 0; index < drawn.plotRoute.count; ++index)
 		std::printf("%s[%u,%u]", index ? "," : "", unsigned(drawn.plotRoute.indices[index] % 18),
 			unsigned(drawn.plotRoute.indices[index] / 18));
-	std::printf("]}");
+	std::printf("],\"prompt\":{\"shown\":%s,\"x\":%d,\"y\":%d}", drawn.prompt ? "true" : "false",
+		static_cast<int>(drawn.promptX), static_cast<int>(drawn.promptY));
+	// Stock's bottom panel (S3): what the renderer last drew, and where its controls are.
+	const FullEngineCoopClientMapPanelDrawn& panel = GetFullEngineCoopClientMapPanelDrawn();
+	std::printf(",\"panel\":{\"frames\":%llu", static_cast<unsigned long long>(panel.frames));
+	PrintAsciiField("clock", panel.clock.data());
+	PrintAsciiField("speed", panel.speed.data());
+	PrintAsciiField("balance", panel.balance.data());
+	std::printf(",\"faster_frame\":%u,\"slower_frame\":%u", unsigned(panel.fasterFrame), unsigned(panel.slowerFrame));
+	using Hit = FullEngineCoopClientMapPanelHit;
+	const std::pair<const char*, Hit> parts[] = {{"panel_rect", Hit::Panel}, {"faster_rect", Hit::Faster},
+		{"slower_rect", Hit::Slower}, {"speed_rect", Hit::Speed}};
+	for (const auto& part : parts)
+	{
+		FullEngineCoopClientMapPanelRect rect;
+		if (!FullEngineCoopClientMapPanelRegion(part.second, rect)) rect = {};
+		std::printf(",\"%s\":[%d,%d,%d,%d]", part.first, static_cast<int>(rect.x), static_cast<int>(rect.y),
+			static_cast<int>(rect.width), static_cast<int>(rect.height));
+	}
+	std::printf("}}");
+	FlushReply();
+}
+
+// MAP_KEY name: one of stock's strategic-map time keys (S3), queued as a
+// key press while the client shows the map: SPACE, PLUS, EQUALS, MINUS or UNDERSCORE.
+void ReplyMapKey(std::uint64_t request, std::string_view name) noexcept
+{
+	const std::pair<std::string_view, UINT32> keys[] = {{"SPACE", SPACE}, {"PLUS", '+'}, {"EQUALS", '='},
+		{"MINUS", '-'}, {"UNDERSCORE", '_'}};
+	UINT32 key = 0;
+	for (const auto& entry : keys) if (entry.first == name) key = entry.second;
+	if (key == 0 || GetCurrentScreen() != INIT_SCREEN || GetFullEngineCoopClientMapPlot() == nullptr ||
+		GetInputQueueStatistics().queued)
+	{ ReplyError(request, "MAP_KEY needs SPACE, PLUS, EQUALS, MINUS or UNDERSCORE, the map shown and an idle input queue"); return; }
+	const auto before = GetInputQueueStatistics();
+	QueueEvent(KEY_DOWN, key, 0);
+	QueueEvent(KEY_UP, key, 0);
+	const auto after = GetInputQueueStatistics();
+	if (after.accepted - before.accepted != 2 || after.queued != 2 || after.dropped != before.dropped)
+	{ ReplyError(request, "map key pair was not queued completely"); return; }
+	std::printf("%s{\"request\":%llu,\"kind\":\"map_key\",\"queued\":true,\"key\":%u}", ReplyPrefix,
+		static_cast<unsigned long long>(request), static_cast<unsigned>(key));
 	FlushReply();
 }
 
@@ -3964,6 +4021,13 @@ private:
 			for (auto& value : values) valid = valid && cursor.next(token) && ParseInteger(token, value);
 			if (!valid || !cursor.exhausted()) ReplyError(request, "MAP takes a sector's x and y");
 			else ReplyMap(request, values[0], values[1]);
+			return;
+		}
+		if (operation == "MAP_KEY")
+		{
+			std::string_view token;
+			if (!cursor.next(token) || !cursor.exhausted()) ReplyError(request, "MAP_KEY takes a key name");
+			else ReplyMapKey(request, token);
 			return;
 		}
 		if (operation == "MOUSE_AT")

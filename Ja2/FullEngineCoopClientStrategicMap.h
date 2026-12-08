@@ -31,6 +31,10 @@ struct FullEngineCoopClientMapDrawn
 {
 	std::uint64_t frames = 0;   // frames the map was drawn
 	FullEngineCoopClientMapRoute plotRoute;
+	// The last prompt box drawn (RenderFullEngineCoopClientMapPrompt): its
+	// top-left corner, or shown = false.
+	bool prompt = false;
+	std::int32_t promptX = 0, promptY = 0;
 };
 const FullEngineCoopClientMapDrawn& GetFullEngineCoopClientMapDrawn() noexcept;
 // The surface sector under a screen point (stock's GetMapXY).
@@ -44,5 +48,15 @@ bool FullEngineCoopClientMapSectorCentre(FullEngineCoopClientMapPlot::Sector sec
 // the non-town edges, so its route can differ from this one.
 bool FullEngineCoopClientMapRouteBetween(FullEngineCoopClientMapPlot::Sector from,
 	FullEngineCoopClientMapPlot::Sector to, FullEngineCoopClientMapRoute& route) noexcept;
+// Stock's map prompt (StartConfirmMapMoveMode, BeginMapUIMessage,
+// RenderUIMessage, MonitorMapUIMessage): `text` in a merc popup box on a
+// shaded backing, centred in the map, 100 px below the middle for a
+// destination in rows A-G and 100 px above it otherwise. A new destination
+// (stock's next BeginMapUIMessage) restarts it; it keeps the place it
+// appeared at, and hides after stock's 1000 + 50 ms per character while the
+// route still waits for its click. Call it every frame with a millisecond
+// clock; null text (or no map) removes the box.
+void RenderFullEngineCoopClientMapPrompt(const wchar_t* text, FullEngineCoopClientMapPlot::Sector destination,
+	std::uint64_t nowMs) noexcept;
 
 #endif

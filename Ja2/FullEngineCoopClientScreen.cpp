@@ -17,6 +17,8 @@
 #include "FullEngineCoopClientCampaignHireInput.h"
 #include "FullEngineCoopClientCampaignStatusText.h"
 #include "FullEngineCoopClientCampaignTimeInput.h"
+#include "FullEngineCoopClientMapPanel.h"
+#include "FullEngineCoopClientMapTime.h"
 #include "FullEngineCoopClientStrategicMap.h"
 #include "FullEngineCoopClientTextWrap.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -55,6 +57,7 @@
 #include <array>
 #include <cstdarg>
 #include <cwchar>
+#include <string>
 
 namespace
 {
@@ -68,6 +71,10 @@ FullEngineCoopClientCampaignActionInput CampaignActionInput;
 // The stock strategic map's route plot (S1), and whether this frame drew the map.
 FullEngineCoopClientMapPlot MapPlot;
 bool MapShown = false;
+// Stock's map bottom panel (S3): shown with the map; its time controls.
+bool MapPanelShown = false;
+FullEngineCoopClientMapTime MapTime;
+FullEngineCoopClientMapPanelHit MapTimePressed = FullEngineCoopClientMapPanelHit::None;
 FullEngineCoopClientSurrenderInput SurrenderInput;
 FullEngineCoopClientBattleNoticeInput BattleNoticeInput;
 FullEngineCoopClientReturnToMapInput ReturnToMapInput;
@@ -2308,6 +2315,92 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 	LastSendWorldGeneration = 0;
 }
 
+// Whether the local player may use the map's time controls now: the ready
+// time leader with nothing holding the clock (FullEngineCoopClientMapTimeAllowed),
+// no campaign request in flight, and, as stock's AllowedToTimeCompress, no
+// open menu or prompt and no route being plotted.
+bool MapTimeAllowed(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus& campaign,
+	bool localLeader) noexcept
+{
+	CoopSession::CoopCampaignTimeResult time; CoopSession::CoopCampaignActionResult action;
+	CoopSession::CoopCampaignHireResult hire;
+	bool timePending = false, actionPending = false, hirePending = false;
+	(void)runtime.campaignTimeFeedback(time, timePending);
+	(void)runtime.campaignActionFeedback(action, actionPending);
+	(void)runtime.campaignHireFeedback(hire, hirePending);
+	return MapPanelShown && FullEngineCoopClientMapTimeAllowed(campaign, localLeader,
+			timePending || actionPending || hirePending, MapPlot.plotting()) &&
+		!CampaignHireInput.open() && !CampaignActionInput.armed() && !runtime.selfRetirementPending() &&
+		!runtime.retired() && !RetirementConfirmation.pending();
+}
+
+bool MapTimeControlEnabled(FullEngineCoopClientMapPanelHit control, const CoopSession::CoopCampaignStatus& campaign,
+	bool allowed) noexcept
+{
+	switch (control)
+	{
+		case FullEngineCoopClientMapPanelHit::Faster: return FullEngineCoopClientMapTime::fasterEnabled(campaign, allowed);
+		case FullEngineCoopClientMapPanelHit::Slower: return FullEngineCoopClientMapTime::slowerEnabled(campaign, allowed);
+		case FullEngineCoopClientMapPanelHit::Speed: return allowed;
+		default: return false;
+	}
+}
+
+// One of stock's map time controls: the arrows, the speed text, Space, + and
+// -. As stock's CommonTimeCompressionChecks, while a route is being plotted
+// the control only cancels the plot.
+void HandleMapTime(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMapTime::Control control,
+	const CoopSession::CoopCampaignStatus& campaign, bool localLeader) noexcept
+{
+	if (MapPlot.plotting())
+	{
+		MapPlot.cancel();
+		return;
+	}
+	const auto request = MapTime.request(control, campaign, MapTimeAllowed(runtime, campaign, localLeader));
+	if (!request) return;
+	LastSendResult = runtime.requestCampaignTime(*request);
+	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
+	LastSendWorldGeneration = 0;
+}
+
+// The tactical view replaces the strategic map: a plot, a pressed time
+// control or the map's prompt never outlives it.
+void LeaveMapForTactical() noexcept
+{
+	MapShown = false;
+	MapPlot.cancel();
+	MapPanelShown = false;
+	MapTimePressed = FullEngineCoopClientMapPanelHit::None;
+	RenderFullEngineCoopClientMapPrompt(nullptr, {}, 0);
+}
+
+// The panel's balance text for this frame (stock's FormatMoney).
+std::wstring MapPanelBalance;
+
+FullEngineCoopClientMapPanelView MapPanelView(const FullEngineCoopClientRuntime& runtime,
+	const CoopSession::CoopCampaignStatus& campaign, bool localLeader) noexcept
+{
+	FullEngineCoopClientMapPanelView view;
+	const bool allowed = MapTimeAllowed(runtime, campaign, localLeader);
+	view.worldSeconds = campaign.worldSeconds;
+	view.speedText = FullEngineCoopClientMapTime::speedText(campaign);
+	view.speedWhite = FullEngineCoopClientMapTime::speedTextWhite(campaign, FullEngineCoopClientMessageClock());
+	view.fasterEnabled = FullEngineCoopClientMapTime::fasterEnabled(campaign, allowed);
+	view.slowerEnabled = FullEngineCoopClientMapTime::slowerEnabled(campaign, allowed);
+	view.fasterPressed = MapTimePressed == FullEngineCoopClientMapPanelHit::Faster;
+	view.slowerPressed = MapTimePressed == FullEngineCoopClientMapPanelHit::Slower;
+	CoopSession::CoopCampaignEconomy economy;
+	MapPanelBalance.clear();
+	if (runtime.campaignEconomy(economy) && economy.available)
+	{
+		try { MapPanelBalance = FormatMoney(economy.balance); } catch (...) { MapPanelBalance.clear(); }
+	}
+	view.balanceTitle = pMapScreenBottomText[0];
+	view.balance = MapPanelBalance.c_str();
+	return view;
+}
+
 // The status text in the column left of the stock map (the whole width
 // without it): every line wraps at the column's right edge, in the current
 // font and colour, and the next line starts below it. `row` is the line's row
@@ -2315,7 +2408,8 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 class StatusColumn
 {
 public:
-	StatusColumn(std::int32_t left, std::int32_t top, std::int32_t right) noexcept : left_(left), y_(top), right_(right) {}
+	StatusColumn(std::int32_t left, std::int32_t top, std::int32_t right, std::int32_t bottom = SCREEN_HEIGHT) noexcept
+		: left_(left), y_(top), right_(right), bottom_(bottom) {}
 	void print(std::int32_t row, const wchar_t* format, ...) noexcept
 	{
 		if (row - row_ > 20 && row_ >= 0) y_ += 6;
@@ -2337,7 +2431,7 @@ public:
 		};
 		const std::size_t length = std::wcslen(text.data());
 		std::size_t start = 0;
-		while (start < length && y_ + lineHeight <= SCREEN_HEIGHT)
+		while (start < length && y_ + lineHeight <= bottom_)
 		{
 			const std::size_t count = FullEngineCoopClientWrapCount(text.data() + start, length - start,
 				right_ - left_, measure);
@@ -2352,7 +2446,7 @@ public:
 	}
 
 private:
-	std::int32_t left_, y_, right_, row_ = -1;
+	std::int32_t left_, y_, right_, bottom_, row_ = -1;
 };
 
 struct FontDestinationRestore
@@ -2372,19 +2466,22 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	std::int32_t mapLeft = SCREEN_WIDTH, mapRight = SCREEN_WIDTH, mapBottom = 0;
 	const bool mapShown = RenderStrategicMap(runtime, haveCampaign ? &campaign : nullptr) &&
 		FullEngineCoopClientMapFrame(mapLeft, mapRight, mapBottom);
-	if (mapShown)
+	// Stock's prompt for the confirming click, in stock's place in the map.
+	RenderFullEngineCoopClientMapPrompt(mapShown && MapPlot.confirming()
+		? L"Click the destination again to confirm the route, or another sector to change it. Right-click cancels."
+		: nullptr, MapPlot.destination(), FullEngineCoopClientMessageClock());
+	// Stock's bottom panel under the map (S3): clock, time controls, balance.
+	MapPanelShown = mapShown && FullEngineCoopClientMapPanelReady();
+	if (!MapPanelShown) MapTimePressed = FullEngineCoopClientMapPanelHit::None;
+	FullEngineCoopClientMapPanelRect panel;
+	std::int32_t columnBottom = SCREEN_HEIGHT;
+	if (MapPanelShown)
 	{
-		if (MapPlot.confirming())
-		{
-			SetFont(FONT12ARIAL);
-			SetFontForeground(FONT_MCOLOR_LTYELLOW);
-			StatusColumn prompt(mapLeft + 8, mapBottom + 4, (mapRight < SCREEN_WIDTH ? mapRight : SCREEN_WIDTH) - 8);
-			prompt.print(0,
-				L"Click the destination again to confirm the route, or another sector to change it. Right-click cancels.");
-		}
-		SetFontDestBuffer(FRAME_BUFFER, 0, 0, mapLeft - 2, SCREEN_HEIGHT, FALSE);
+		RenderFullEngineCoopClientMapPanel(MapPanelView(runtime, campaign, localLeader));
+		if (FullEngineCoopClientMapPanelRegion(FullEngineCoopClientMapPanelHit::Panel, panel)) columnBottom = panel.y - 2;
 	}
-	StatusColumn Column(24, 24, mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24);
+	if (mapShown) SetFontDestBuffer(FRAME_BUFFER, 0, 0, mapLeft - 2, columnBottom, FALSE);
+	StatusColumn Column(24, 24, mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24, columnBottom);
 	SetFont(FONT14ARIAL);
 	SetFontForeground(FONT_MCOLOR_WHITE);
 	Column.print(24, L"Dedicated co-op client");
@@ -2451,8 +2548,9 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			Column.print(190, L"Time is held until a player resolves this arrival.");
 		if (campaign.phase == CoopSession::CoopCampaignPhase::Strategic)
 		{
-			if (!campaign.arrival.decision) Column.print(190, localLeader ? L"P: pause   1: 5 min/sec   2: 30 min/sec   3: 60 min/sec"
-				: L"Strategic time is controlled by the designated leader.");
+			if (!campaign.arrival.decision) Column.print(190, !localLeader ? L"Strategic time is controlled by the designated leader."
+				: MapPanelShown ? L"Time: the arrows under the map, Space to start or stop, + and - for the speed."
+				: L"P: pause   1: 5 min/sec   2: 30 min/sec   3: 60 min/sec");
 			CoopSession::CoopCampaignTimeResult result;
 			bool pending = false;
 			const bool haveResult = runtime.campaignTimeFeedback(result, pending);
@@ -3062,9 +3160,7 @@ void HandleFullEngineCoopClientScreen() noexcept
 		return;
 	}
 
-	// The tactical view replaces the strategic map: a plot never outlives it.
-	MapShown = false;
-	MapPlot.cancel();
+	LeaveMapForTactical();
 	FullEngineCoopClientControllerView view = ControllerView(presentation);
 	Controller.synchronize(view);
 	RenderPresentation(presentation, view);
@@ -3228,6 +3324,14 @@ void HandleFullEngineCoopClientInput() noexcept
 		runtime.selfRetirementPending() || runtime.retired())
 		RetirementConfirmation.cancel();
 	PreviousPresentationReady = presentationReady;
+	// The map's kept speed follows the server's clock in every frame, the
+	// tactical view's included (S3); this hook runs in both.
+	{
+		CoopSession::CoopCampaignStatus status;
+		bool leader = false;
+		if (runtime.campaignStatus(status, leader)) MapTime.observe(status);
+	}
+	if (presentationReady) LeaveMapForTactical();
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
 	{
@@ -3332,6 +3436,39 @@ void HandleFullEngineCoopClientInput() noexcept
 			(void)runtime.campaignTimeFeedback(timeResult, pending);
 			(void)runtime.campaignHireFeedback(hireResult, hirePending);
 			const bool haveEconomy = runtime.campaignEconomy(economy), haveQuotes = runtime.campaignAimQuotes(quotes);
+			// Stock's map bottom panel (S3): an arrow or the speed text presses
+			// on button-down and acts on release over the same control; the
+			// panel takes its own clicks. Space, + and - work the same controls.
+			if (MapPanelShown && (event.usEvent == LEFT_BUTTON_DOWN || event.usEvent == LEFT_BUTTON_UP))
+			{
+				using Hit = FullEngineCoopClientMapPanelHit;
+				const Hit hit = FullEngineCoopClientMapPanelAt(static_cast<std::int32_t>(_EvMouseX(&event)),
+					static_cast<std::int32_t>(_EvMouseY(&event)));
+				const Hit pressed = MapTimePressed;
+				MapTimePressed = Hit::None;
+				const bool control = hit == Hit::Faster || hit == Hit::Slower || hit == Hit::Speed;
+				if (event.usEvent == LEFT_BUTTON_DOWN && control && haveCampaign)
+				{
+					// While plotting, a press only cancels the plot (stock's CommonTimeCompressionChecks).
+					if (MapPlot.plotting()) MapPlot.cancel();
+					else if (MapTimeControlEnabled(hit, campaign, MapTimeAllowed(runtime, campaign, localLeader)))
+						MapTimePressed = hit;
+				}
+				else if (event.usEvent == LEFT_BUTTON_UP && control && hit == pressed && haveCampaign)
+					HandleMapTime(runtime, hit == Hit::Faster ? FullEngineCoopClientMapTime::Control::Faster
+						: hit == Hit::Slower ? FullEngineCoopClientMapTime::Control::Slower
+						: FullEngineCoopClientMapTime::Control::Toggle, campaign, localLeader);
+				if (hit != Hit::None || pressed != Hit::None) continue;
+			}
+			if (MapPanelShown && haveCampaign && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&
+				(event.usParam == SPACE || event.usParam == '+' || event.usParam == '=' || event.usParam == '-' ||
+				 event.usParam == '_'))
+			{
+				HandleMapTime(runtime, event.usParam == SPACE ? FullEngineCoopClientMapTime::Control::Toggle
+					: event.usParam == '+' || event.usParam == '=' ? FullEngineCoopClientMapTime::Control::Faster
+					: FullEngineCoopClientMapTime::Control::Slower, campaign, localLeader);
+				continue;
+			}
 			// The stock strategic map's route plot (S1): left clicks plot and
 			// confirm; a right click or Esc cancels.
 			if (event.usEvent == LEFT_BUTTON_UP || event.usEvent == RIGHT_BUTTON_UP)

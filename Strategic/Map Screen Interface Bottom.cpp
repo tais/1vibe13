@@ -61,34 +61,6 @@
 
 #include <language.hpp>
 
-struct UILayout_BottomButtons
-{
-	SGPPoint CompressTime;
-	SGPPoint CompressLess;
-	SGPPoint Laptop;
-	SGPPoint Options;
-	SGPPoint Tactical;
-	SGPPoint ScrollUp;
-	SGPPoint ScrollDown;
-};
-struct UILayout_BottomTexts
-{
-	SGPRectangle BalanceTitle;
-	SGPRectangle IncomeTitle;
-	SGPRectangle ExpensesTitle;
-	SGPRectangle CurrentBalance;
-	SGPRectangle CurrentIncome;
-	SGPRectangle CurrentExpenses;
-	SGPRectangle CompressTime;
-	SGPRectangle LoadedSector;
-};
-struct BottomUILayout
-{
-	SGPRectangle Region;
-	UILayout_BottomButtons Button;
-	UILayout_BottomTexts Text;
-};
-
 BottomUILayout UI_BOTTOM;
 UINT16 UI_BOTTOM_X;
 UINT16 UI_BOTTOM_Y;
