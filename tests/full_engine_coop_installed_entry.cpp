@@ -1704,11 +1704,22 @@ void PollControlledBattleTrigger()
 		if (requestedWorld <= lastSeededWorld) { Finish(false, "repeated starter victory trigger for one world"); return; }
 		lastSeededWorld = requestedWorld;
 		const auto world = CaptureJa2TacticalWorld();
-		if (!world.loaded || world.worldGeneration != requestedWorld || world.turnSerial != requestedTurn ||
-			world.turn.pendingCombatActions || (world.turn.inCombat && world.turn.currentTeam != OUR_TEAM) ||
-			DedicatedCoopArrivalDecisionPending() || DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() ||
-			GetTacticalTeamMenInSector(ENEMY_TEAM) <= 0)
-		{ Finish(false, "starter victory lacks an idle native starter battle with enemies"); return; }
+		const char* const notIdle =
+			!world.loaded ? "no world loaded" :
+			world.worldGeneration != requestedWorld ? "another world" :
+			world.turnSerial != requestedTurn ? "another turn" :
+			world.turn.pendingCombatActions ? "combat actions pending" :
+			(world.turn.inCombat && world.turn.currentTeam != OUR_TEAM) ? "not the players' turn" :
+			DedicatedCoopArrivalDecisionPending() ? "arrival decision pending" :
+			DedicatedCoopSurrenderPending() ? "surrender pending" :
+			DedicatedCoopBattleNoticePending() ? "battle notice pending" :
+			GetTacticalTeamMenInSector(ENEMY_TEAM) <= 0 ? "no enemies" : nullptr;
+		if (notIdle != nullptr)
+		{
+			std::printf("[co-op entry test] starter victory refused: %s\n", notIdle);
+			Finish(false, "starter victory lacks an idle native starter battle with enemies");
+			return;
+		}
 		std::vector<TacticalActor*> enemies;
 		auto& repository = GetJa2SoldierRepository();
 		for (std::size_t slot = 0; slot < repository.capacity(); ++slot)

@@ -6769,3 +6769,55 @@ the ten-minute default, so their pauses stay clear of autosave reconnects:
 Negative control (the old rule: no optional checkpoint while clients are
 connected): the probe fails with "the pause autosave was skipped: [dedicated]
 pause autosave skipped: network queue not drained".
+
+## Phase 9.1: Omerta to Drassen, the first real leg (installed qualification)
+
+`full_engine_coop_installed_drassen_leg.py` plays the campaign's first trip
+the way two players would, through stock Screen input only:
+- Two clients win the starter battle at A9 (seeded) and return to the map.
+- One player orders the squad to Drassen's airport (D13) with the map's
+  arrow keys and Enter. The time leader runs the clock.
+- No fixture moves the squad or clears its route. Every battle on the way,
+  and the airport's garrison, is entered from its arrival decision and won
+  with a seeded victory, as the starter battle is.
+- After each win the squad returns to the map, which saves the campaign, and
+  the player orders it on again. That is stock behaviour: entering a battle
+  clears the route of every player group in it
+  (`ClearMovementForAllInvolvedPlayerGroups`, `Strategic/PreBattle
+  Interface.cpp`). A run that waited instead saw the squad stay put after each
+  battle (B11, B13, C13), as in stock.
+  Meanwhile scenes are skipped and campaign notices acknowledged, as players
+  would.
+- The leg ends with the airport taken, the squad on the map at D13, and the
+  server stopping with a clean checkpoint.
+
+Not qualified here: the battles themselves (seeded victories, not fought),
+and physical input or painted pixels. The NPC chain in Omerta (Fatima,
+Miguel, Ira) is proven separately by `full_engine_coop_installed_npc_dialogue.py`,
+and paid militia in Drassen by `full_engine_coop_installed_drassen_militia.py`;
+chaining all three into one campaign driver is the next step (0.3).
+
+Tests: the probe's helper tests (the route keys from Omerta, and a re-order
+from where a battle left the squad). This slice is test-only, so it adds no
+ratchet rules. The probe fails if a squad on its way sits in one sector for an
+hour of running time (a route lost without a battle).
+
+Installed evidence:
+- The squad went A9, A10, B10, B11, B12, B13, C13, D13. The route was
+  ordered four times: from A9, then after the battles at B11, B13 and C13.
+- It won four battles on the way: B11, then Drassen's three sectors B13, C13
+  and the airport D13 (world seconds 123480 to 134760, about three game hours
+  from B11 to the airport). One Meanwhile scene was skipped.
+- The squad was on the map at D13 at world second 134767, and the server
+  stopped with a clean checkpoint.
+- Five runs: four passed. One early run failed when the probe seeded the C13
+  victory while the enemy still had the turn on entering the town; the
+  fixture refuses that and stops. The probe now waits until both clients
+  agree on an idle player boundary (no interrupt, the players' turn if in
+  combat, nothing outstanding) on two reads a second apart. The fixture now
+  also names the refused condition ("starter victory refused: ..."). Two
+  runs in a row passed after that change.
+
+Negative control (`--trust-route`: the squad is not ordered on after a
+battle): the probe fails with "the squad sat in [11, 2] for an hour of running
+time: its route to D13 was lost".
