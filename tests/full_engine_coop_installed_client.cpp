@@ -1655,7 +1655,8 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 // CURSOR: the cursor the tactical view chose last (FullEngineCoopClientCursor).
 // MAP x y: the strategic map (S1): whether the client shows it, the route
 // plot's state, sector (x, y)'s centre on the screen, the Screen's cursor,
-// and the route the map shows for the mouse where it is (stock's arrows).
+// the route the plot asks for with the mouse where it is, and what the
+// renderer last drew (frames with the map; the plot's route in stock's arrows).
 void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 {
 	using Sector = FullEngineCoopClientMapPlot::Sector;
@@ -1682,6 +1683,11 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 		static_cast<int>(centreX), static_cast<int>(centreY), static_cast<unsigned>(GetFullEngineCoopClientCursorChoice()));
 	for (std::size_t index = 0; index < route.count; ++index)
 		std::printf("%s[%u,%u]", index ? "," : "", unsigned(route.indices[index] % 18), unsigned(route.indices[index] / 18));
+	const FullEngineCoopClientMapDrawn& drawn = GetFullEngineCoopClientMapDrawn();
+	std::printf("],\"drawn_frames\":%llu,\"drawn_route\":[", static_cast<unsigned long long>(drawn.frames));
+	for (std::size_t index = 0; index < drawn.plotRoute.count; ++index)
+		std::printf("%s[%u,%u]", index ? "," : "", unsigned(drawn.plotRoute.indices[index] % 18),
+			unsigned(drawn.plotRoute.indices[index] / 18));
 	std::printf("]}");
 	FlushReply();
 }

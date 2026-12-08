@@ -18,6 +18,7 @@
 #include "FullEngineCoopClientCampaignStatusText.h"
 #include "FullEngineCoopClientCampaignTimeInput.h"
 #include "FullEngineCoopClientStrategicMap.h"
+#include "FullEngineCoopClientTextWrap.h"
 #include "FullEngineCoopClientPresentationInput.h"
 #include "FullEngineCoopClientPresentationInteraction.h"
 #include "FullEngineCoopClientPresentationInventory.h"
@@ -51,6 +52,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <array>
+#include <cstdarg>
 #include <cwchar>
 
 namespace
@@ -2248,7 +2251,8 @@ bool MapPlotEnabled(const FullEngineCoopClientRuntime& runtime, const CoopSessio
 	(void)runtime.campaignTimeFeedback(time, timePending);
 	(void)runtime.campaignHireFeedback(hire, hirePending);
 	return MapShown && campaign.phase == CoopSession::CoopCampaignPhase::Strategic && !campaign.arrival.decision &&
-		!campaign.meanwhile.id && !actionPending && !timePending && !hirePending && !CampaignHireInput.open() &&
+		!campaign.meanwhile.id && !campaign.battleNotice.id && !campaign.surrenderOffer && !campaign.campaignComplete &&
+		!actionPending && !timePending && !hirePending && !CampaignHireInput.open() &&
 		!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending();
 }
 
@@ -2289,6 +2293,9 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 	const bool sameSession = groups != nullptr && CoopSession::ValidCoopCampaignGroups(*groups) &&
 		groups->sessionEpoch == campaign->sessionEpoch;
 	const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));
+	// As in stock, plotting closes any keyboard menu or prompt.
+	if (click.answer == FullEngineCoopClientMapPlot::Answer::Started ||
+		click.answer == FullEngineCoopClientMapPlot::Answer::Plotted) CampaignActionInput.cancel();
 	if (click.answer != FullEngineCoopClientMapPlot::Answer::Send) return;
 	CoopSession::CoopCampaignActionRequest request;
 	request.action = CoopSession::CoopCampaignAction::Travel;
@@ -2300,6 +2307,53 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
 	LastSendWorldGeneration = 0;
 }
+
+// The status text in the column left of the stock map (the whole width
+// without it): every line wraps at the column's right edge, in the current
+// font and colour, and the next line starts below it. `row` is the line's row
+// in the old fixed layout; a jump of more than one row leaves a small gap.
+class StatusColumn
+{
+public:
+	StatusColumn(std::int32_t left, std::int32_t top, std::int32_t right) noexcept : left_(left), y_(top), right_(right) {}
+	void print(std::int32_t row, const wchar_t* format, ...) noexcept
+	{
+		if (row - row_ > 20 && row_ >= 0) y_ += 6;
+		row_ = row;
+		std::array<wchar_t, 512> text{};
+		va_list arguments;
+		va_start(arguments, format);
+		const int written = std::vswprintf(text.data(), text.size(), format, arguments);
+		va_end(arguments);
+		if (written < 0) text.back() = L'\0';
+		const INT32 font = FontDefault;
+		const std::int32_t lineHeight = static_cast<std::int32_t>(GetFontHeight(font)) + 2;
+		const auto measure = [font](const wchar_t* piece, std::size_t count) noexcept
+		{
+			std::array<wchar_t, 512> prefix{};
+			const std::size_t used = count < prefix.size() - 1 ? count : prefix.size() - 1;
+			std::copy(piece, piece + used, prefix.begin());
+			return static_cast<int>(StringPixLength(prefix.data(), font));
+		};
+		const std::size_t length = std::wcslen(text.data());
+		std::size_t start = 0;
+		while (start < length && y_ + lineHeight <= SCREEN_HEIGHT)
+		{
+			const std::size_t count = FullEngineCoopClientWrapCount(text.data() + start, length - start,
+				right_ - left_, measure);
+			if (count == 0) break;
+			std::array<wchar_t, 512> line{};
+			std::copy(text.data() + start, text.data() + start + count, line.begin());
+			mprintf(left_, y_, L"%ls", line.data());
+			y_ += lineHeight;
+			start += count;
+			while (start < length && text[start] == L' ') ++start;
+		}
+	}
+
+private:
+	std::int32_t left_, y_, right_, row_ = -1;
+};
 
 struct FontDestinationRestore
 {
@@ -2315,71 +2369,70 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	// The stock strategic map on the right (S1); the status text keeps to the
 	// column left of it.
 	const FontDestinationRestore restoreFontDestination;
-	std::int32_t mapLeft = SCREEN_WIDTH, mapBottom = 0;
-	if (RenderStrategicMap(runtime, haveCampaign ? &campaign : nullptr) &&
-		FullEngineCoopClientMapFrame(mapLeft, mapBottom))
+	std::int32_t mapLeft = SCREEN_WIDTH, mapRight = SCREEN_WIDTH, mapBottom = 0;
+	const bool mapShown = RenderStrategicMap(runtime, haveCampaign ? &campaign : nullptr) &&
+		FullEngineCoopClientMapFrame(mapLeft, mapRight, mapBottom);
+	if (mapShown)
 	{
-		if (MapPlot.confirming() && mapBottom + 16 < SCREEN_HEIGHT)
+		if (MapPlot.confirming())
 		{
 			SetFont(FONT12ARIAL);
 			SetFontForeground(FONT_MCOLOR_LTYELLOW);
-			mprintf(mapLeft + 8, mapBottom + 4,
+			StatusColumn prompt(mapLeft + 8, mapBottom + 4, (mapRight < SCREEN_WIDTH ? mapRight : SCREEN_WIDTH) - 8);
+			prompt.print(0,
 				L"Click the destination again to confirm the route, or another sector to change it. Right-click cancels.");
 		}
 		SetFontDestBuffer(FRAME_BUFFER, 0, 0, mapLeft - 2, SCREEN_HEIGHT, FALSE);
 	}
+	StatusColumn Column(24, 24, mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24);
 	SetFont(FONT14ARIAL);
 	SetFontForeground(FONT_MCOLOR_WHITE);
-	mprintf(24, 24, L"Dedicated co-op client");
+	Column.print(24, L"Dedicated co-op client");
 	SetFont(FONT12ARIAL);
 	SetFontForeground(FONT_MCOLOR_LTYELLOW);
 	if (RetirementConfirmation.pending())
-		mprintf(24, 58, RetirementConfirmation.armed()
+		Column.print(58, RetirementConfirmation.armed()
 			? L"Press L again to permanently leave this server, or Esc to cancel."
 			: L"Release L, then press L again to confirm leaving this server.");
 	else if (runtime.retired())
-		mprintf(24, 58,
-			L"This client state directory permanently left. A different client state directory may take the seat.");
+		Column.print(58, L"This client state directory permanently left. A different client state directory may take the seat.");
 	else if (runtime.selfRetirementPending())
-		mprintf(24, 58,
-			L"Leaving the server at its next committed boundary...");
+		Column.print(58, L"Leaving the server at its next committed boundary...");
 	else if (phase == FullEngineCoopClientConnectionPhase::Reconnecting)
 	{
 		SetFontForeground(FONT_MCOLOR_LTRED);
-		mprintf(24, 58,
-			L"Connection unavailable. Reconnecting to the server automatically...");
+		Column.print(58, L"Connection unavailable. Reconnecting to the server automatically...");
 	}
 	else if (phase == FullEngineCoopClientConnectionPhase::Failed)
 	{
 		SetFontForeground(FONT_MCOLOR_LTRED);
-		mprintf(24, 58, L"The server session failed. See the client log for details.");
+		Column.print(58, L"The server session failed. See the client log for details.");
 	}
 	else if (phase == FullEngineCoopClientConnectionPhase::OpeningSession)
-		mprintf(24, 58, L"Opening the server session...");
+		Column.print(58, L"Opening the server session...");
 	else if (phase == FullEngineCoopClientConnectionPhase::SynchronizingCampaign)
-		mprintf(24, 58, L"Synchronizing the passive campaign checkpoint...");
+		Column.print(58, L"Synchronizing the passive campaign checkpoint...");
 	else if (haveCampaign && campaign.arrival.decision)
-		mprintf(24, 58, L"The campaign is paused for a server arrival decision.");
+		Column.print(58, L"The campaign is paused for a server arrival decision.");
 	else if (haveCampaign && campaign.phase == CoopSession::CoopCampaignPhase::Strategic)
-		mprintf(24, 58, L"Strategic campaign: either player can order shared travel and arrival actions.");
+		Column.print(58, L"Strategic campaign: either player can order shared travel and arrival actions.");
 	else
-		mprintf(24, 58, L"Waiting for a committed tactical baseline...");
-	mprintf(24, 88,
-		L"The local JA2 campaign, clocks, AI, and tactical simulation are paused.");
+		Column.print(58, L"Waiting for a committed tactical baseline...");
+	Column.print(88, L"The local JA2 campaign, clocks, AI, and tactical simulation are paused.");
 	// A retained command result is historical feedback. It must never replace
 	// the current connection/recovery phase while presentation is unavailable.
 	if (HaveSendResult)
 	{
 		SetFontForeground(FONT_MCOLOR_LTRED);
-		mprintf(24, 118, L"Last command: %ls", SendResultName(LastSendResult));
+		Column.print(118, L"Last command: %ls", SendResultName(LastSendResult));
 	}
 	if (haveCampaign)
 	{
 		const auto text = BuildFullEngineCoopClientCampaignStatusText(&campaign, localLeader);
 		SetFont(FONT10ARIAL);
 		SetFontForeground(FONT_MCOLOR_LTGRAY);
-		mprintf(24, 150, L"%ls", text.clock.data());
-		mprintf(24, 164, L"%ls", text.leader.data());
+		Column.print(150, L"%ls", text.clock.data());
+		Column.print(164, L"%ls", text.leader.data());
 		CoopSession::CoopCampaignEconomy economy; CoopSession::CoopCampaignAimQuotes quotes;
 		CoopSession::CoopCampaignHireResult hireResult; CoopSession::CoopCampaignActionResult heldAction; CoopSession::CoopCampaignTimeResult heldTime;
 		bool hirePending = false, heldActionPending = false, heldTimePending = false;
@@ -2395,22 +2448,22 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			return;
 		}
 		if (campaign.arrival.decision)
-			mprintf(24, 190, L"Time is held until a player resolves this arrival.");
+			Column.print(190, L"Time is held until a player resolves this arrival.");
 		if (campaign.phase == CoopSession::CoopCampaignPhase::Strategic)
 		{
-			if (!campaign.arrival.decision) mprintf(24, 190, localLeader ? L"P: pause   1: 5 min/sec   2: 30 min/sec   3: 60 min/sec"
+			if (!campaign.arrival.decision) Column.print(190, localLeader ? L"P: pause   1: 5 min/sec   2: 30 min/sec   3: 60 min/sec"
 				: L"Strategic time is controlled by the designated leader.");
 			CoopSession::CoopCampaignTimeResult result;
 			bool pending = false;
 			const bool haveResult = runtime.campaignTimeFeedback(result, pending);
-			if (pending) mprintf(24, 210, L"Waiting for the server's time-control result...");
-			else if (haveResult) mprintf(24, 210, L"Last time request: %ls", FullEngineCoopClientCampaignTimeOutcomeText(result.outcome));
+			if (pending) Column.print(210, L"Waiting for the server's time-control result...");
+			else if (haveResult) Column.print(210, L"Last time request: %ls", FullEngineCoopClientCampaignTimeOutcomeText(result.outcome));
 		}
 		if (campaign.arrival.decision)
 		{
 			SetFontForeground(FONT_MCOLOR_LTYELLOW);
-			mprintf(24, 236, L"%ls", text.arrival.data());
-			mprintf(24, 252, L"%ls", text.arrivalDetail.data());
+			Column.print(236, L"%ls", text.arrival.data());
+			Column.print(252, L"%ls", text.arrivalDetail.data());
 		}
 		CoopSession::CoopCampaignGroups groups;
 		CoopSession::CoopCampaignActionResult actionResult;
@@ -2430,36 +2483,36 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			if (arrival.decision)
 			{
 				if (arrival.kind == Kind::WildernessNpc && arrival.stage == Stage::Pending)
-					mprintf(24, 282, arrival.finalDestination ? L"A: acknowledge this destination notice"
+					Column.print(282, arrival.finalDestination ? L"A: acknowledge this destination notice"
 						: L"S: stop the interrupted route at this sector");
 				else if (arrival.kind == Kind::Battle && arrival.stage == Stage::Prepared && arrival.pendingCount == 1)
 				{
 					if (arrival.nativeEnterSector)
-						mprintf(24, 282, arrival.nativePlacement ? L"E: enter battle with native spread deployment"
+						Column.print(282, arrival.nativePlacement ? L"E: enter battle with native spread deployment"
 							: L"E: enter battle with native forced insertion");
 					if (arrival.nativeRetreat)
-						mprintf(24, 300, CampaignActionInput.retreatArmed() ? L"Retreat this encounter? Enter: confirm   Esc: cancel"
+						Column.print(300, CampaignActionInput.retreatArmed() ? L"Retreat this encounter? Enter: confirm   Esc: cancel"
 							: L"R: choose retreat");
 				}
 				else if (arrival.kind == Kind::Battle && arrival.stage == Stage::ReinforcementsRequired)
 				{
-					mprintf(24, 282, L"Militia in neighbouring sectors can join this battle.");
+					Column.print(282, L"Militia in neighbouring sectors can join this battle.");
 					const unsigned armed = CampaignActionInput.reinforcementArmed();
-					mprintf(24, 300, armed == 1 ? L"Call the militia in? Enter: confirm   Esc: cancel"
+					Column.print(300, armed == 1 ? L"Call the militia in? Enter: confirm   Esc: cancel"
 						: armed == 2 ? L"Fight without the militia? Enter: confirm   Esc: cancel"
 						: L"Y: call them in   N: fight without them");
 				}
-				else mprintf(24, 282, L"No supported remote choice is available for this arrival.");
+				else Column.print(282, L"No supported remote choice is available for this arrival.");
 			}
 			else if (const auto* group = haveGroups ? CampaignActionInput.selectedGroup(groups) : nullptr)
 			{
-				mprintf(24, 236, L"Selected group %u:%u at %lc%u (level %u) | %u mercs",
+				Column.print(236, L"Selected group %u:%u at %lc%u (level %u) | %u mercs",
 					static_cast<unsigned>(group->id.slot), static_cast<unsigned>(group->id.incarnation),
 					static_cast<wint_t>(L'A' + group->y - 1), static_cast<unsigned>(group->x),
 					static_cast<unsigned>(group->z), static_cast<unsigned>(group->memberCount));
-				mprintf(24, 254, L"Tab / ]: next group   [: previous group");
+				Column.print(254, L"Tab / ]: next group   [: previous group");
 				if (group->betweenSectors)
-					mprintf(24, 282, L"Travelling to %lc%u | native arrival day %u %02u:%02u",
+					Column.print(282, L"Travelling to %lc%u | native arrival day %u %02u:%02u",
 						static_cast<wint_t>(L'A' + group->nextY - 1), static_cast<unsigned>(group->nextX),
 						group->arrivalMinutes / 1440u, (group->arrivalMinutes / 60u) % 24u, group->arrivalMinutes % 60u);
 				else if (CampaignActionInput.contracting())
@@ -2467,12 +2520,12 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 					static const wchar_t* const Choices[] = {L"extend 1 day", L"extend 1 week", L"extend 2 weeks", L"dismiss"};
 					const auto* member = CampaignActionInput.assignedMember(groups);
 					if (member)
-						mprintf(24, 282, CampaignActionInput.dismissArmed()
+						Column.print(282, CampaignActionInput.dismissArmed()
 							? L"Dismiss merc %u (profile %u)? Its gear stays in this sector. Enter: confirm   Esc: cancel"
 							: L"Contract of merc %u (profile %u): %ls? Enter: confirm   Esc: cancel",
 							static_cast<unsigned>(member->actor.slot), static_cast<unsigned>(member->profile),
 							Choices[CampaignActionInput.contractChoice() % 4]);
-					mprintf(24, 300, L"Tab/[ ]: merc   Up/Down: extend 1 day / 1 week / 2 weeks / dismiss");
+					Column.print(300, L"Tab/[ ]: merc   Up/Down: extend 1 day / 1 week / 2 weeks / dismiss");
 				}
 				else if (CampaignActionInput.assigning())
 				{
@@ -2483,45 +2536,45 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 					const auto* member = CampaignActionInput.assignedMember(groups);
 					const auto code = CampaignActionInput.assignmentCode();
 					if (member)
-						mprintf(24, 282, L"Assign merc %u (profile %u) to %ls%ls%ls? Enter: confirm   Esc: cancel",
+						Column.print(282, L"Assign merc %u (profile %u) to %ls%ls%ls? Enter: confirm   Esc: cancel",
 							static_cast<unsigned>(member->actor.slot), static_cast<unsigned>(member->profile),
 							code < 9 ? Assignments[code] : L"?", code == 5 ? L": " : L"",
 							code == 5 ? Stats[CampaignActionInput.assignmentStat() % 10] : L"");
-					mprintf(24, 300, L"Tab/[ ]: merc   Up/Down: assignment   Left/Right: stat to train");
+					Column.print(300, L"Tab/[ ]: merc   Up/Down: assignment   Left/Right: stat to train");
 				}
 				else if (CampaignActionInput.enterArmed())
-					mprintf(24, 282, L"Enter %lc%u (level %u) for peaceful play? Enter: confirm   Esc: cancel",
+					Column.print(282, L"Enter %lc%u (level %u) for peaceful play? Enter: confirm   Esc: cancel",
 						static_cast<wint_t>(L'A' + group->y - 1), static_cast<unsigned>(group->x), static_cast<unsigned>(group->z));
 				else if (group->vehicle || group->z || group->destinationX)
-					mprintf(24, 282, group->vehicle || group->destinationX ? L"Travel controls currently require an idle, surface, on-foot group."
+					Column.print(282, group->vehicle || group->destinationX ? L"Travel controls currently require an idle, surface, on-foot group."
 						: L"E: enter this sector");
 				else if (CampaignActionInput.destinationX())
-					mprintf(24, 282, L"Travel from %lc%u to %lc%u? Enter: order travel   Esc: cancel",
+					Column.print(282, L"Travel from %lc%u to %lc%u? Enter: order travel   Esc: cancel",
 						static_cast<wint_t>(L'A' + group->y - 1), static_cast<unsigned>(group->x),
 						static_cast<wint_t>(L'A' + CampaignActionInput.destinationY() - 1),
 						static_cast<unsigned>(CampaignActionInput.destinationX()));
-				else mprintf(24, 282, L"Arrow keys + Enter: order travel   E: enter this sector   O: assign   C: contracts");
+				else Column.print(282, L"Arrow keys + Enter: order travel   E: enter this sector   O: assign   C: contracts");
 				if (CampaignActionInput.timeLeadArmed())
-					mprintf(24, 336, localLeader ? L"Hand the time controls to the other player? Enter: confirm   Esc: cancel"
+					Column.print(336, localLeader ? L"Hand the time controls to the other player? Enter: confirm   Esc: cancel"
 						: L"Take the time controls (the leader is offline)? Enter: confirm   Esc: cancel");
 				if (campaign.contractsDue)
 				{
 					SetFontForeground(FONT_MCOLOR_LTYELLOW);
-					mprintf(24, 318, L"%u contract(s) have ended: time is held until each merc is extended or dismissed (C).",
+					Column.print(318, L"%u contract(s) have ended: time is held until each merc is extended or dismissed (C).",
 						static_cast<unsigned>(campaign.contractsDue));
 					SetFontForeground(FONT_MCOLOR_LTGRAY);
 				}
 			}
-			else mprintf(24, 236, L"Waiting for the server's friendly group observation...");
-			if (actionPending) mprintf(24, 336, L"Waiting for the server's campaign-action result...");
+			else Column.print(236, L"Waiting for the server's friendly group observation...");
+			if (actionPending) Column.print(336, L"Waiting for the server's campaign-action result...");
 			else if (haveActionResult)
-				mprintf(24, 336, L"Last campaign action: %ls", FullEngineCoopClientCampaignActionOutcomeText(actionResult.outcome));
+				Column.print(336, L"Last campaign action: %ls", FullEngineCoopClientCampaignActionOutcomeText(actionResult.outcome));
 			if (!campaign.arrival.decision)
 			{
-				if (haveEconomy && economy.available) mprintf(24,358,L"Shared funds: $%d | H: AIM hiring",int(economy.balance));
-				else mprintf(24,358,L"Waiting for the server's campaign balance and AIM offers...");
-				if (hirePending) mprintf(24,380,L"Waiting for the server's hire result...");
-				else if (haveHireResult) mprintf(24,380,L"Last hire: %ls",FullEngineCoopClientCampaignHireOutcomeText(hireResult.outcome));
+				if (haveEconomy && economy.available) Column.print(358, L"Shared funds: $%d | H: AIM hiring",int(economy.balance));
+				else Column.print(358, L"Waiting for the server's campaign balance and AIM offers...");
+				if (hirePending) Column.print(380, L"Waiting for the server's hire result...");
+				else if (haveHireResult) Column.print(380, L"Last hire: %ls",FullEngineCoopClientCampaignHireOutcomeText(hireResult.outcome));
 			}
 		}
 	}
@@ -3178,7 +3231,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
 	{
-		BattleNoticeInput.reset(); SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); timeInput.reset();
+		BattleNoticeInput.reset(); SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); timeInput.reset(); MapPlot.cancel();
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
 		InputAtom event;
@@ -3205,7 +3258,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientBattleNoticeControls notice;
 	if (CaptureFullEngineCoopClientBattleNoticeControls(notice))
 	{
-		SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); timeInput.reset();
+		SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); timeInput.reset(); MapPlot.cancel();
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
 		InputAtom event;
@@ -3232,7 +3285,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientSurrenderControls surrender;
 	if (CaptureFullEngineCoopClientSurrenderControls(surrender))
 	{
-		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); timeInput.reset();
+		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); timeInput.reset(); MapPlot.cancel();
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
 		InputAtom event;
@@ -3286,11 +3339,7 @@ void HandleFullEngineCoopClientInput() noexcept
 				HandleMapClick(runtime, event, haveCampaign ? &campaign : nullptr, haveGroups ? &groups : nullptr);
 				continue;
 			}
-			if (event.usEvent == KEY_DOWN && event.usParam == ESC && MapPlot.plotting())
-			{
-				MapPlot.cancel();
-				continue;
-			}
+			if (event.usEvent == KEY_DOWN && event.usParam == ESC) MapPlot.cancel();
 			const bool hireWasOpen = CampaignHireInput.open();
 			const auto hire = CampaignHireInput.handle(CampaignHireKey(event.usParam),event.usEvent == KEY_DOWN,event.usEvent == KEY_UP,
 				haveCampaign ? &campaign : nullptr,haveEconomy ? &economy : nullptr,haveQuotes ? &quotes : nullptr,
@@ -3305,6 +3354,8 @@ void HandleFullEngineCoopClientInput() noexcept
 				event.usEvent == KEY_DOWN, event.usEvent == KEY_UP,
 				haveCampaign ? &campaign : nullptr, haveGroups ? &groups : nullptr,
 				!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending() && !hireOwnsKey, actionPending || pending || hirePending);
+			// A keyboard menu or prompt ends the map's route plot, as in stock.
+			if (CampaignActionInput.armed()) MapPlot.cancel();
 			if (action)
 			{
 				LastSendResult = runtime.requestCampaignAction(*action);

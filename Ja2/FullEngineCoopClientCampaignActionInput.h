@@ -241,6 +241,13 @@ public:
 	bool assigning() const noexcept { return assigning_; }
 	bool contracting() const noexcept { return contracting_; }
 	bool timeLeadArmed() const noexcept { return timeLeadArmed_; }
+	// Anything a keyboard confirmation waits on (stock's open menus and
+	// prompts): the strategic map's route plot never runs beside one.
+	bool armed() const noexcept
+	{
+		return destinationX_ || retreatArmed_ || reinforcementArmed_ || enterArmed_ || assigning_ || contracting_ ||
+			dismissArmed_ || timeLeadArmed_;
+	}
 	// 0 = extend one day, 1 = one week, 2 = two weeks, 3 = dismiss.
 	std::uint8_t contractChoice() const noexcept { return contractChoice_; }
 	bool dismissArmed() const noexcept { return dismissArmed_; }

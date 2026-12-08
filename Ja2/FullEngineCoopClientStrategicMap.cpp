@@ -145,6 +145,7 @@ struct CachedRoute
 };
 std::array<CachedRoute, 8> RouteCache{};
 std::size_t RouteCacheNext = 0;
+FullEngineCoopClientMapDrawn Drawn;
 }
 
 bool FullEngineCoopClientStrategicMapReady() noexcept
@@ -166,12 +167,18 @@ bool FullEngineCoopClientStrategicMapReady() noexcept
 	return MapLoad == Load::Ready;
 }
 
-bool FullEngineCoopClientMapFrame(std::int32_t& left, std::int32_t& bottom) noexcept
+bool FullEngineCoopClientMapFrame(std::int32_t& left, std::int32_t& right, std::int32_t& bottom) noexcept
 {
 	if (MapLoad != Load::Ready) return false;
 	left = UI_MAP.BorderRegion.x;
+	right = UI_MAP.BorderRegion.x + UI_MAP.BorderRegion.width;
 	bottom = UI_MAP.BorderRegion.y + UI_MAP.BorderRegion.height;
 	return true;
+}
+
+const FullEngineCoopClientMapDrawn& GetFullEngineCoopClientMapDrawn() noexcept
+{
+	return Drawn;
 }
 
 bool FullEngineCoopClientMapSectorAt(std::int32_t x, std::int32_t y, Sector& sector) noexcept
@@ -208,9 +215,9 @@ bool FullEngineCoopClientMapRouteBetween(Sector from, Sector to, FullEngineCoopC
 	CachedRoute entry;
 	entry.from = from;
 	entry.to = to;
-	// A foot squad of no one in particular, as the server's travel order plans
-	// for the squad itself (DedicatedCoopTravel.cpp); members' modifiers
-	// change the times, not the stock map's least-time shape.
+	// A foot squad of no one in particular. The server's travel order plans
+	// for the squad itself (DedicatedCoopTravel.cpp): encumbrance and traits
+	// scale its non-town edges, so this is the route's likely shape only.
 	GROUP group{};
 	group.ubGroupID = 1;
 	group.usGroupTeam = OUR_TEAM;
@@ -291,5 +298,8 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 	FullEngineCoopClientMapRoute preview;
 	if (end.valid() && FullEngineCoopClientMapRouteBetween(plot.from(), end, preview))
 		DrawRoute(preview.indices.data(), preview.count);
+	else preview.count = 0;
 	RestoreClipRegionToFullScreen();
+	++Drawn.frames;
+	Drawn.plotRoute = preview;
 }

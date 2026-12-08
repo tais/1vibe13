@@ -22,12 +22,15 @@ class MapTravelProbeTests(unittest.TestCase):
 
     def test_the_route_check_needs_the_whole_route_under_the_mouse(self):
         check = probe.route_to([13, 4], [9, 1])
-        shown = {"plotting": True, "hovered": [13, 4], "route": [[9, 1], [10, 1], [13, 4]]}
+        route = [[9, 1], [10, 1], [13, 4]]
+        shown = {"plotting": True, "hovered": [13, 4], "route": route, "drawn_route": route}
         self.assertTrue(check(shown))
+        self.assertFalse(check(dict(shown, drawn_route=[])), "the renderer must have drawn the route")
+        self.assertFalse(check(dict(shown, drawn_route=route[:2])), "the whole route")
         self.assertFalse(check(dict(shown, plotting=False)))
         self.assertFalse(check(dict(shown, hovered=[10, 1])))
         self.assertFalse(check(dict(shown, route=[[9, 1]])))
-        self.assertFalse(check(dict(shown, route=[[10, 1], [13, 4]])))
+        self.assertFalse(check(dict(shown, route=[[10, 1], [13, 4]], drawn_route=[[10, 1], [13, 4]])))
 
     def test_the_negative_control_skips_only_the_confirming_click(self):
         self.assertTrue(probe.parse_arguments(["--no-confirm-click"]).no_confirm_click)

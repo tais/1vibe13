@@ -7007,8 +7007,10 @@ endforeach()
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen's map clicks must plot, and only the confirming click sends the existing Travel action"
   "bool MapPlotEnabled(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus& campaign) noexcept"
-  "!campaign.meanwhile.id && !actionPending && !timePending && !hirePending && !CampaignHireInput.open() &&"
+  "!campaign.meanwhile.id && !campaign.battleNotice.id && !campaign.surrenderOffer && !campaign.campaignComplete &&"
+  "!actionPending && !timePending && !hirePending && !CampaignHireInput.open() &&"
   "const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));"
+  "click.answer == FullEngineCoopClientMapPlot::Answer::Plotted) CampaignActionInput.cancel();"
   "if (click.answer != FullEngineCoopClientMapPlot::Answer::Send) return;"
   "request.action = CoopSession::CoopCampaignAction::Travel;"
   "LastSendResult = runtime.requestCampaignAction(request);"
@@ -7016,7 +7018,13 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "case Cursor::MapFoot: return CURSOR_STRATEGIC_FOOT;"
   "case Cursor::MapConfirm: return CURSOR_CHECKMARK;"
   "input.overPlotEnd = MapPlot.confirming() && overMap == MapPlot.destination();"
-  "HandleMapClick(runtime, event, haveCampaign ? &campaign : nullptr, haveGroups ? &groups : nullptr);")
+  "HandleMapClick(runtime, event, haveCampaign ? &campaign : nullptr, haveGroups ? &groups : nullptr);"
+  "if (event.usEvent == KEY_DOWN && event.usParam == ESC) MapPlot.cancel();"
+  "if (CampaignActionInput.armed()) MapPlot.cancel();")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op status column must wrap at the map's left edge instead of running under it"
+  "const std::size_t count = FullEngineCoopClientWrapCount(text.data() + start, length - start,"
+  "StatusColumn Column(24, 24, mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_map_cursor_policy_source)
 require_ordered_fragments(coop_map_cursor_policy_source
   "The map phase must show stock's foot while plotting and its checkmark over the plotted destination"
@@ -9579,7 +9587,7 @@ require_ordered_fragments(dedicated_live_client_waiting_status_slice
   "FullEngineCoopClientConnectionPhase::OpeningSession"
   "FullEngineCoopClientConnectionPhase::SynchronizingCampaign"
   "if (HaveSendResult)"
-  "mprintf(24, 118,")
+  "Column.print(118,")
 foreach(dedicated_live_client_local_failure_screen_header_contract IN ITEMS
     "bool CaptureFullEngineCoopClientPresentationLocalFailure("
     "std::uint64_t& worldGeneration"

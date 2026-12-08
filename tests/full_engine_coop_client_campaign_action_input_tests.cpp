@@ -3,6 +3,8 @@
 #include <Ja2/FullEngineCoopClientBattleNoticeInput.h>
 #include <Ja2/FullEngineCoopClientReturnToMapInput.h>
 #include <Ja2/FullEngineCoopClientMapPlot.h>
+#include <Ja2/FullEngineCoopClientTextWrap.h>
+#include <cstring>
 #include <cstdio>
 
 using namespace CoopSession;
@@ -564,6 +566,32 @@ void MapPlot()
 	CHECK(FullEngineCoopClientRouteIndices(a9, odd, 1, out, 8) == 0, "a diagonal direction is none");
 	CHECK(FullEngineCoopClientRouteIndices(a9, east, 3, out, 3) == 0, "a route that does not fit is none");
 	CHECK(FullEngineCoopClientRouteIndices({}, east, 3, out, 8) == 0, "no start, no route");
+
+	// The keyboard prompts the plot never runs beside (the Screen cancels
+	// the plot when one is armed, and every prompt when a plot starts).
+	Fixture keys;
+	CHECK(!keys.input.armed(), "nothing armed at first");
+	(void)keys.press(Key::Contract);
+	CHECK(keys.input.contracting() && keys.input.armed(), "the contract menu counts as armed");
+	keys.input.cancel();
+	CHECK(!keys.input.armed(), "cancel clears it");
+	(void)keys.press(Key::East);
+	CHECK(keys.input.destinationX() != 0 && keys.input.armed(), "a keyboard destination counts as armed");
 }
 
-int main() { MapPlot(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); ContractMode(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }
+// The status column's word wrap: 6 px per character.
+void TextWrap()
+{
+	const auto measure = [](const wchar_t*, std::size_t count) { return static_cast<int>(count) * 6; };
+	const wchar_t* text = L"abc def ghi";
+	const std::size_t length = std::wcslen(text);
+	CHECK(FullEngineCoopClientWrapCount(text, length, 66, measure) == length, "a line that fits stays whole");
+	CHECK(FullEngineCoopClientWrapCount(text, length, 42, measure) == 7, "a long line breaks after the last space that fits");
+	CHECK(FullEngineCoopClientWrapCount(text, length, 20, measure) == 3, "one word per line when only one fits");
+	CHECK(FullEngineCoopClientWrapCount(text, length, 10, measure) == 1, "a word wider than the line breaks where it must");
+	CHECK(FullEngineCoopClientWrapCount(text, length, 0, measure) == 1, "at least one character, so the caller advances");
+	CHECK(FullEngineCoopClientWrapCount(text, 0, 42, measure) == 0, "an empty line takes nothing");
+	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
+}
+
+int main() { MapPlot(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); ContractMode(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }

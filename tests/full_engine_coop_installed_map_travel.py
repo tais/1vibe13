@@ -17,11 +17,12 @@ negative control: without the second click no order goes out and the probe fails
 import argparse
 import json
 from pathlib import Path
+import re
 import tempfile
 import time
 
 from full_engine_coop_installed_campaign import group_with_id, paired_query, query, require_applied, wait_shared, wait_ui
-from full_engine_coop_installed_cursor import MAP_CONFIRM, MAP_FOOT, click
+from full_engine_coop_installed_cursor import MAP_CONFIRM, MAP_FOOT, NORMAL, click
 from full_engine_coop_installed_drassen_leg import A9, D13, STRATEGIC, TRAVEL, Leg
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
@@ -41,6 +42,9 @@ def parse_arguments(argv=None):
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
     parser.add_argument("--timeout-seconds", type=float, default=300)
+    parser.add_argument("--client-resolution", type=int,
+                        help="evidence only: the clients' SCREEN_RESOLUTION (Ja2/local.h ids, e.g. 0 640x480, "
+                             "2 800x600, 5 1024x768) instead of the installed Ja2.ini's")
     parser.add_argument("--screenshot", action="store_true",
                         help="evidence only: save the acting client's frame while it asks for the second click")
     parser.add_argument("--no-confirm-click", action="store_true",
@@ -48,7 +52,18 @@ def parse_arguments(argv=None):
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
+    if args.client_resolution is not None and not 0 <= args.client_resolution <= 30:
+        parser.error("the client resolution must be a Ja2/local.h id")
     return args
+
+
+def set_resolution(ini, resolution):
+    """The client's Ja2.ini with SCREEN_RESOLUTION replaced (the run root's own copy)."""
+    text = ini.read_text(encoding="utf-8", errors="surrogateescape")
+    patched, count = re.subn(r"(?m)^(\s*SCREEN_RESOLUTION\s*=\s*)\d+", rf"\g<1>{resolution}", text)
+    if count != 1:
+        raise SmokeFailure(f"{ini} has {count} SCREEN_RESOLUTION lines")
+    ini.write_text(patched, encoding="utf-8", errors="surrogateescape")
 
 
 def map_state(probe, guard, deadline, sector):
@@ -82,8 +97,10 @@ def mouse_at(probe, guard, deadline, point):
 
 
 def route_to(target, squad):
+    """The plot asks for the route from the squad to `target`, and the renderer drew exactly that route."""
     return lambda value: (value["plotting"] and value["hovered"] == target and len(value["route"]) > 1 and
-                          value["route"][0] == squad and value["route"][-1] == target)
+                          value["route"][0] == squad and value["route"][-1] == target and
+                          value["drawn_route"] == value["route"])
 
 
 def screenshot(probe, guard, deadline):
@@ -144,8 +161,11 @@ def plot_travel(probe, guard, timeout, squad, target, confirm, evidence, capture
     except SmokeFailure:
         raise SmokeFailure("no travel order reached the server after the plot") from None
     require_applied(done["action_result"], before, TRAVEL, group, target)
-    after = wait_map(probe, guard, deadline, target, lambda value: not value["plotting"], "the plot ended")
-    evidence["plot_after_order"] = {"plotting": after["plotting"], "cursor": after["cursor"]}
+    after = wait_map(probe, guard, deadline, target,
+                     lambda value: not value["plotting"] and not value["drawn_route"] and value["cursor"] == NORMAL,
+                     "the plot ended, its route gone and the plain arrow back")
+    evidence["plot_after_order"] = {"plotting": after["plotting"], "cursor": after["cursor"],
+                                    "drawn_frames": after["drawn_frames"]}
     return group, route, done["action_result"]
 
 
@@ -162,6 +182,8 @@ def main(argv=None):
     for name in ("server", "client-a", "client-b"):
         make_run_root(run / name, ja2_ini, configuration, roots)
         make_private_directory(run / f"{name}-state")
+        if name != "server" and args.client_resolution is not None:
+            set_resolution(run / name / ja2_ini.name, args.client_resolution)
     evidence = {"qualification_scope": "stock_strategic_map_mouse_travel_order", "seeded_native_fixture": True,
                 "physical_input_verified": False, "paint_verified": False, "negative_control": args.no_confirm_click,
                 "passed": False}
@@ -187,7 +209,9 @@ def main(argv=None):
         if not squads:
             raise SmokeFailure(f"no squad stands at A9 after the starter victory: {snapshot['groups'][0]}")
         deadline = time.monotonic() + timeout
-        evidence["both_show_map"] = [map_state(probe, leg.guard, deadline, A9)["shown"] for probe in leg.probes]
+        evidence["both_show_map"] = [wait_map(probe, leg.guard, deadline, A9, lambda value: value["shown"] and
+                                              value["drawn_frames"] > 0, "the map drawn")["shown"]
+                                     for probe in leg.probes]
         if not all(evidence["both_show_map"]):
             raise SmokeFailure(f"not both clients show the strategic map: {evidence['both_show_map']}")
 

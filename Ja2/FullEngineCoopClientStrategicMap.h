@@ -23,15 +23,25 @@ struct FullEngineCoopClientMapRoute
 bool FullEngineCoopClientStrategicMapReady() noexcept;
 void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroups* groups,
 	const FullEngineCoopClientMapPlot& plot, FullEngineCoopClientMapPlot::Sector hovered) noexcept;
-// The map frame's left edge and bottom on the screen (stock's UI_MAP.BorderRegion).
-bool FullEngineCoopClientMapFrame(std::int32_t& left, std::int32_t& bottom) noexcept;
+// The map frame's left and right edges and its bottom on the screen (stock's UI_MAP.BorderRegion).
+bool FullEngineCoopClientMapFrame(std::int32_t& left, std::int32_t& right, std::int32_t& bottom) noexcept;
+// What the last frame drew: whether the map was drawn, and the plot's route
+// (stock strategic indices) when one was drawn.
+struct FullEngineCoopClientMapDrawn
+{
+	std::uint64_t frames = 0;   // frames the map was drawn
+	FullEngineCoopClientMapRoute plotRoute;
+};
+const FullEngineCoopClientMapDrawn& GetFullEngineCoopClientMapDrawn() noexcept;
 // The surface sector under a screen point (stock's GetMapXY).
 bool FullEngineCoopClientMapSectorAt(std::int32_t x, std::int32_t y, FullEngineCoopClientMapPlot::Sector& sector) noexcept;
 // A sector's centre on the screen (stock's GetScreenXYFromMapXY).
 bool FullEngineCoopClientMapSectorCentre(FullEngineCoopClientMapPlot::Sector sector, std::int32_t& x,
 	std::int32_t& y) noexcept;
-// A foot route between two surface sectors, planned as the server plans it
-// (QueryStrategicPathWithoutUi) for a squad without members' modifiers.
+// A foot route between two surface sectors from stock's UI-free path search
+// (QueryStrategicPathWithoutUi), for a squad without members: an estimate.
+// The server plans with the real squad, whose encumbrance and traits scale
+// the non-town edges, so its route can differ from this one.
 bool FullEngineCoopClientMapRouteBetween(FullEngineCoopClientMapPlot::Sector from,
 	FullEngineCoopClientMapPlot::Sector to, FullEngineCoopClientMapRoute& route) noexcept;
 
