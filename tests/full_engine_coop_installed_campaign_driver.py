@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Installed campaign driver (0.3): Omerta to Drassen in one two-player campaign.
+
+Chains the qualified legs in one campaign, each from the state the last one
+left, through stock Screen input only:
+1. the starter battle at A9 (a seeded victory), held for peaceful play;
+2. Omerta's story (the steps of full_engine_coop_installed_npc_dialogue.py):
+   Fatima, Enrico's letter, Miguel's basement, Ira joins, back on the map at
+   A9, where militia orders are a stock refusal (no facility in Omerta);
+3. the trip to Drassen (full_engine_coop_installed_drassen_leg.py): A9 to the
+   airport D13, every battle on the way entered and won (seeded victories);
+4. militia orders in the real Drassen: each member's order is recorded,
+   applied (the stock fee leaves the shared balance) or a stock refusal with
+   its reason (the seeded Drassen probe proves the paid training itself);
+5. the server stops with a clean checkpoint.
+Seeded victories only; queued Screen input, not physical OS input or pixels.
+"""
+import argparse
+import json
+from pathlib import Path
+import tempfile
+import time
+
+from full_engine_coop_installed_assignments import TRAIN_MILITIA, assign, shared_balance
+from full_engine_coop_installed_campaign import paired_query
+from full_engine_coop_installed_drassen_leg import Leg, drassen_leg
+from full_engine_coop_installed_exit_grid import seed_victory
+from full_engine_coop_installed_movement import _states
+from full_engine_coop_installed_npc_dialogue import (
+    FATIMA, IRA, follow_into_a10, follow_npc_once, follow_to_hideout, give_letter, leave_basement, letter_holder,
+    miguel_reads_letter, militia_in_omerta, recruit_npc, settle_basement, talk_to_npc,
+)
+from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors
+from full_engine_coop_installed_process_smoke import (
+    READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
+    client_command, free_loopback_port, installed_content_roots, make_private_directory, make_run_root,
+    process_environment, selected_configuration, server_command, wait_for_marker, wait_for_markers,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+APPLIED = 1
+# militia_in_omerta's guard: the planned reconnects Omerta's story makes.
+OMERTA_RECONNECTS = 4
+
+
+def parse_arguments(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fixture-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_entry")
+    parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
+    parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
+    parser.add_argument("--timeout-seconds", type=float, default=300)
+    parser.add_argument("--leg-seconds", type=float, default=1800)
+    args = parser.parse_args(argv)
+    if not 1 <= args.timeout_seconds <= 900:
+        parser.error("timeout must be 1..900 seconds")
+    if not 60 <= args.leg_seconds <= 7200:
+        parser.error("the Drassen leg's budget must be 60..7200 seconds")
+    return args
+
+
+def omerta(leg, timeout, evidence):
+    """Omerta's story from the secured A9; returns the probes on the map at A9."""
+    server, probes, guard = leg.server, leg.probes, leg.guard
+    states = _states(probes, time.monotonic() + timeout, guard)
+    if letter_holder(states[1]) and not letter_holder(states[0]):
+        probes = list(reversed(probes))
+    evidence["acting_client"] = probes[0].managed.name
+    talk_to_npc(probes, guard, server, FATIMA, timeout, evidence, from_afar=True)
+    give_letter(probes, guard, timeout, evidence)
+    follow_npc_once(probes, guard, server, FATIMA, timeout, evidence)
+    ordered = [probe.managed for probe in probes]
+    probes, guard = follow_into_a10(probes, guard, server, ordered, leg.run / "server", timeout, evidence)
+    probes, guard = follow_to_hideout(probes, guard, server, ordered, timeout, evidence)
+    miguel_reads_letter(probes, guard, server, timeout, evidence)
+    settle_basement(probes, guard, timeout, evidence)
+    recruit_npc(probes, guard, server, IRA, timeout, evidence)
+    probes, guard = leave_basement(probes, guard, server, ordered, timeout, evidence)
+    probes, guard = militia_in_omerta(probes, guard, server, ordered, timeout, evidence)
+    return probes
+
+
+def squad_members(leg, group, timeout):
+    groups = paired_query(leg.probes, "GROUPS", "groups", time.monotonic() + timeout, leg.guard)[0]["groups"]
+    squad = [value for value in groups if [value["slot"], value["inc"]] == group]
+    return [[member["slot"], member["inc"]] for member in squad[0]["members"]] if squad else []
+
+
+def drassen_militia_orders(leg, timeout, evidence):
+    """Every squad member's militia order at D13: applied or a stock refusal.
+    As in stock, an applied training assignment takes the merc off the squad,
+    so the squad is read again before each order."""
+    group = evidence["omerta"]["a9_group"]
+    members = squad_members(leg, group, timeout)
+    before = shared_balance(leg.probes, leg.guard, timeout)
+    tried, attempts = [], []
+    for _ in range(2 * len(members) + 2):
+        current = squad_members(leg, group, timeout)
+        pending = [index for index, member in enumerate(current) if member not in tried]
+        if not pending:
+            break
+        actor, receipt = assign(leg.probes[0], leg.guard, timeout, TRAIN_MILITIA, member_steps=pending[0])
+        if actor != current[pending[0]]:
+            raise SmokeFailure(f"the assignment keys reached {actor}, not {current[pending[0]]}")
+        tried.append(actor)
+        attempt = {"actor": actor, "outcome": receipt["outcome"], "native_detail": receipt["native_detail"]}
+        if receipt["outcome"] == APPLIED:
+            deadline = time.monotonic() + timeout
+            while actor in squad_members(leg, group, timeout):
+                if time.monotonic() > deadline:
+                    raise SmokeFailure(f"the trainer {actor} stayed on the squad")
+                time.sleep(0.5)
+            attempt["left_squad"] = True
+        attempts.append(attempt)
+    if sorted(tried) != sorted(members):
+        raise SmokeFailure(f"not every squad member got a militia order: {tried} of {members}")
+    after = shared_balance(leg.probes, leg.guard, timeout)
+    applied = [attempt for attempt in attempts if attempt["outcome"] == APPLIED]
+    if applied and after >= before:
+        raise SmokeFailure(f"an applied militia order left the balance at {before} -> {after}")
+    if not applied and after != before:
+        raise SmokeFailure(f"refused militia orders changed the balance {before} -> {after}")
+    return {"members": len(members), "attempts": attempts, "balance": [before, after], "applied": len(applied)}
+
+
+def main(argv=None):
+    args = parse_arguments(argv)
+    fixture, client_exe = (path.resolve(strict=True) for path in (args.fixture_executable, args.client_executable))
+    if fixture.name != "full_engine_coop_installed_entry":
+        raise SmokeFailure("campaign driver requires the test-only host")
+    installed = args.installed_data_root.resolve(strict=True)
+    ja2_ini, configuration = selected_configuration(installed)
+    roots = installed_content_roots(installed)
+    run = Path(tempfile.mkdtemp(prefix="ja2-coop-campaign-driver-"))
+    print(f"Installed campaign driver logs: {run}", flush=True)
+    for name in ("server", "client-a", "client-b"):
+        make_run_root(run / name, ja2_ini, configuration, roots)
+        make_private_directory(run / f"{name}-state")
+    evidence = {"qualification_scope": "seeded_victories_omerta_story_and_drassen_leg_one_campaign",
+                "seeded_native_fixture": True, "physical_input_verified": False, "paint_verified": False,
+                "passed": False, "steps": []}
+    supervisor = ProcessSupervisor()
+    environment = process_environment()
+    environment.pop("JA2_COOP_ENTRY_TEST_MODE", None)
+    timeout = args.timeout_seconds
+    try:
+        port = free_loopback_port()
+        server = supervisor.start("server", server_command(fixture, run / "server-state", port, "new"), run / "server",
+                                  dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory"))
+        wait_for_marker(server, f"[dedicated] co-op campaign created; admission listening on 127.0.0.1:{port}", timeout)
+        clients = [supervisor.start(name, client_command(client_exe, run / f"{name}-state", port), run / name,
+                                    environment, driven=True) for name in ("client-a", "client-b")]
+        wait_for_markers([(clients[0], READY_MARKER), (clients[1], READY_MARKER), (server, TACTICAL_SERVER_MARKER),
+                          (clients[0], TACTICAL_PRESENTATION_READY_MARKER),
+                          (clients[1], TACTICAL_PRESENTATION_READY_MARKER)], timeout)
+        leg = Leg(server, clients, run, timeout, evidence.setdefault("drassen", {}))
+
+        # 1. The starter battle, held for peaceful play: Omerta's story starts in A9.
+        leg.sequence += 1
+        seed_victory(run / "server", leg.settled(), leg.sequence)
+        deadline = time.monotonic() + timeout
+        while not _secured_marker_sectors(server):
+            if time.monotonic() > deadline:
+                raise SmokeFailure("the seeded A9 victory never secured the sector")
+            time.sleep(0.2)
+        evidence["steps"].append("starter battle won; A9 secured")
+
+        # 2. Omerta's story, back on the map at A9.
+        probes = omerta(leg, timeout, evidence.setdefault("omerta", {}))
+        evidence["steps"].append("Omerta: letter given, Miguel read it, Ira joined, back at A9; militia refused")
+
+        # 3. The trip to Drassen from where Omerta left the squad.
+        leg.adopt(probes, OMERTA_RECONNECTS)
+        drassen_leg(leg, args.leg_seconds)
+        battles = [battle["sector"] for battle in evidence["drassen"]["battles"]]
+        evidence["steps"].append(f"Drassen: travelled A9 -> D13, won {battles}")
+
+        # 4. Militia orders in the real Drassen.
+        evidence["drassen_militia"] = drassen_militia_orders(leg, timeout, evidence)
+        evidence["steps"].append(f"Drassen militia: {evidence['drassen_militia']['applied']} of "
+                                 f"{evidence['drassen_militia']['members']} orders applied")
+
+        # 5. A clean stop.
+        for client in clients:
+            supervisor.stop(client, expected_exit=0, timeout_seconds=30)
+        supervisor.stop(server, expected_exit=0, timeout_seconds=120)
+        evidence["clean_stop"] = True
+        evidence["passed"] = True
+        print("PASS: one campaign, " + "; ".join(evidence["steps"]) + "; the server stopped with a clean checkpoint.",
+              flush=True)
+        return 0
+    except Exception as error:
+        evidence["failure"] = str(error)
+        print(f"Installed campaign driver failed: {error}", flush=True)
+        return 1
+    finally:
+        supervisor.cleanup()
+        with (run / "campaign-driver-evidence.json").open("w", encoding="utf-8") as output:
+            json.dump(evidence, output, indent=2, default=str)
+            output.write("\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

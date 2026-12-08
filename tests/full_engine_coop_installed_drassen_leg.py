@@ -31,7 +31,7 @@ from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors, 
 from full_engine_coop_installed_turns import _coherent, _unlocked
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
-    client_command, free_loopback_port, installed_content_roots, make_private_directory, make_run_root,
+    client_command, free_loopback_port, installed_content_roots, log_text, make_private_directory, make_run_root,
     process_environment, selected_configuration, server_command, wait_for_marker, wait_for_markers,
 )
 
@@ -104,13 +104,21 @@ class Leg:
 
     def __init__(self, server, clients, run, timeout, evidence):
         self.server, self.clients, self.run, self.timeout, self.evidence = server, clients, run, timeout, evidence
-        self.returns = 0     # map returns: each saves the campaign and reconnects both clients
-        self.sequence = 0    # seeded victories
+        self.checkpoints = 0  # committed map-return saves (CHECKPOINT_MARKER lines)
+        self.planned = 0      # reconnects each client has had on purpose
+        self.sequence = 0     # seeded victory triggers
         self.probes = [_Probe(client) for client in clients]
         self.guard = qualification_guard(server, clients)
 
+    def adopt(self, probes, planned):
+        """Go on from where another leg left the campaign (the campaign driver)."""
+        self.probes, self.planned = probes, planned
+        self.guard = qualification_guard(self.server, self.clients, planned_reconnects=planned)
+        self.checkpoints = log_text(self.server).count(CHECKPOINT_MARKER)
+        self.sequence = len(list((self.run / "server").glob("controlled-battle-trigger.request.*")))
+
     def readmit(self):
-        self.guard = qualification_guard(self.server, self.clients, planned_reconnects=self.returns)
+        self.guard = qualification_guard(self.server, self.clients, planned_reconnects=self.planned)
         self.probes = [_Probe(client) for client in self.clients]
 
     def settled(self):
@@ -138,8 +146,9 @@ class Leg:
         self.sequence += 1
         seed_victory(self.run / "server", self.settled(), self.sequence)
         returned = return_from_secured_sector(self.probes, self.guard, self.server, self.timeout, previous=previous)
-        self.returns += 1
-        wait_count(self.server, CHECKPOINT_MARKER, self.returns, self.timeout)
+        self.checkpoints += 1
+        self.planned += 1
+        wait_count(self.server, CHECKPOINT_MARKER, self.checkpoints, self.timeout)
         self.readmit()
         return returned
 

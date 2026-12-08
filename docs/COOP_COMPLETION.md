@@ -6821,3 +6821,46 @@ Installed evidence:
 Negative control (`--trust-route`: the squad is not ordered on after a
 battle): the probe fails with "the squad sat in [11, 2] for an hour of running
 time: its route to D13 was lost".
+
+## Phase 0.3: the campaign driver, Omerta to Drassen in one campaign (installed qualification)
+
+`full_engine_coop_installed_campaign_driver.py` chains the qualified legs in
+one two-player campaign, each starting from the state the last one left,
+through stock Screen input only:
+1. The starter battle at A9 (a seeded victory), held for peaceful play.
+2. Omerta's story, the steps of `full_engine_coop_installed_npc_dialogue.py`:
+   Fatima, Enrico's letter, Miguel's basement, Ira joins, back on the map at
+   A9, where militia orders are a stock refusal (no facility in Omerta).
+3. The trip to Drassen, the leg of `full_engine_coop_installed_drassen_leg.py`
+   (9.1): A9 to the airport D13, every battle on the way entered and won.
+4. Militia orders in the real Drassen (not the seeded one): every squad member
+   gets an order, which is applied (the stock fee leaves the shared balance) or
+   refused by a stock rule. As in stock, an applied training assignment takes
+   the merc off the squad, so the probe reads the squad again before each
+   order.
+5. The server stops with a clean checkpoint.
+
+The legs are shared code: the driver calls the dialogue probe's steps and the
+leg probe's `Leg`/`drassen_leg`. `Leg.adopt` takes over the counts another leg
+left: the map-return saves, the planned reconnects and the seeded victories.
+
+Not qualified here: the battles themselves (seeded victories), the militia
+session finishing (proven by `full_engine_coop_installed_drassen_militia.py`),
+and resuming the campaign from its save.
+
+Tests: the driver's helper tests (the legs run in campaign order, and the
+Drassen leg takes over Omerta's planned reconnects). Test-only, no ratchet
+rules.
+
+Installed evidence:
+- One campaign: the starter battle, Omerta's story (the letter given, Miguel
+  read it, Ira joined), back at A9 with militia refused, then A9 to D13 with
+  four battles won (B11, B13, C13, D13; world seconds 124260 to 135540).
+- In D13, the order for one of the four starting mercs was applied. The stock
+  fee of $750 left the shared balance (19140 to 18390), and the trainer left
+  the squad. Stock rules refused the other three starting mercs and Ira.
+- The server stopped with a clean checkpoint.
+- A first run read the squad only once. After the trainer left, the fifth
+  order wrapped back to the first merc, and Ira never got one. The probe now
+  reads the squad before each order and requires every member to be ordered
+  once.
