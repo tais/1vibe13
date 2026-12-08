@@ -2196,6 +2196,34 @@ void TestItemsAtFeetArePickedUpByAClickWithStocksAutoPlacement()
 	CHECK(!controller.itemsAtFeet(fixture.view(), feet), "no items, no hand");
 }
 
+// 11.23: stock's hand over items farther away. Only a pool the merc's private
+// view marks on his level, not his own tile, and only while he can act.
+void TestItemsNearbyAreThePoolsTheMercsViewMarks()
+{
+	PickupFixture fixture;
+	const std::int32_t feet = fixture.snapshot.find({1,1})->grid;
+	fixture.first.nearbyLoot = {{feet, 0, false}, {feet + 3, 0, false}, {feet + 5, 0, true}};
+	auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	CHECK(controller.itemsNearby(view, feet + 3) && controller.itemsNearby(view, feet + 5),
+		"a marked pool farther away is one the hand can walk to");
+	CHECK(!controller.itemsNearby(view, feet), "his own tile is the pickup at his feet (11.16), not a walk");
+	CHECK(!controller.itemsNearby(view, feet + 4) && !controller.itemsNearby(view, -1), "an unmarked tile is no pool");
+	fixture.first.nearbyLoot = {{feet + 3, 1, false}};
+	view = fixture.view();
+	CHECK(!controller.itemsNearby(view, feet + 3), "a pool on another level is not his");
+	fixture.first.nearbyLoot = {{feet + 3, 0, false}};
+	fixture.first.groundGrid = feet + 1;
+	view = fixture.view();
+	CHECK(!controller.itemsNearby(view, feet + 3), "a private view from another tile is stale");
+	fixture.first.groundGrid = feet;
+	view = fixture.view();
+	CHECK(controller.itemsNearby(view, feet + 3) && !controller.itemsNearby(fixture.view(1), feet + 3),
+		"an outstanding command shows no hand");
+	CHECK(controller.openInventory(view) && controller.selectInventorySource(view, 14) &&
+		!controller.itemsNearby(view, feet + 3), "with an item held there is no hand");
+}
+
 void TestGroundPickupSelectsExactAuthorityIdAndEmptyPocket()
 {
 	PickupFixture fixture;
@@ -2438,6 +2466,7 @@ int main()
 	TestHeldItemIsUsedByAClickOnTheBody();
 	TestHeldItemIsPassedByAClickOnATeammate();
 	TestItemsAtFeetArePickedUpByAClickWithStocksAutoPlacement();
+	TestItemsNearbyAreThePoolsTheMercsViewMarks();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();
 	TestInventoryContextChangesRevokeRetainedChoices();

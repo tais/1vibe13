@@ -9,12 +9,14 @@
 // cross while picking a patient, stock's talk cursor over an NPC the merc can
 // talk to, stock's hand over the items at the merc's feet (the normal hand in
 // real time and the OK hand in turn-based combat as in stock's
-// UIHandleInteractiveTilesAndItemsOnTerrain; 11.16), and the plain arrow over
-// the panels or when nothing is selected. While the panel is up with an item
-// held, the cursor is that item's picture everywhere, as stock's item cursor
-// (11.19). On a screen edge the view cannot scroll past, in the move mode,
-// stock's exit arrow for that map edge: the exit arrow when the squad can leave
-// that way, the no-exit arrow when not, the confirm arrow once armed (1.3).
+// UIHandleInteractiveTilesAndItemsOnTerrain; 11.16) and the OK hand over a
+// pool farther away once the mouse rested on it (stock's hand mode; 11.23),
+// and the plain arrow over the panels or when nothing is selected. While the
+// panel is up with an item held, the cursor is that item's picture
+// everywhere, as stock's item cursor (11.19). On a screen edge the view cannot
+// scroll past, in the move mode, stock's exit arrow for that map edge: the exit
+// arrow when the squad can leave that way, the no-exit arrow when not, the
+// confirm arrow once armed (1.3).
 // Pure, so it is unit-tested without the renderer.
 enum class FullEngineCoopClientCursor : std::uint8_t
 {
@@ -65,6 +67,7 @@ struct FullEngineCoopClientCursorInput
 	bool overExitGrid = false;     // an exit tile of the loaded map (11.5)
 	bool lookCursor = false;       // stock's look cursor (L) is up (11.7)
 	bool overItemsAtFeet = false;  // items at the selected merc's own tile (11.16)
+	bool handOverItems = false;    // stock's hand over a pool farther away, once the mouse rested there (11.23)
 	std::uint16_t heldItem = 0;    // the item on stock's item cursor (11.19)
 	// The mouse on a screen edge the view cannot scroll past (1.3), whether the
 	// squad may leave across it (stock's OKForSectorExit), and whether that
@@ -106,6 +109,8 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	if (input.enteringDestination || !input.hasSelection) return Cursor::Normal;
 	// Stock looks for items before interactive tiles such as doors.
 	if (input.overItemsAtFeet) return input.turnBasedCombat ? Cursor::PickupCombat : Cursor::Pickup;
+	// The hand mode over a pool farther away shows stock's OK hand (UIHandleHCOnTerrain).
+	if (input.handOverItems) return Cursor::PickupCombat;
 	if (input.overUsableDoor) return Cursor::Door;
 	if (input.overTalkTarget) return Cursor::Talk;
 	if (input.overExitGrid) return Cursor::ExitGrid;

@@ -6028,7 +6028,8 @@ on the merc's body sent no use: no receipt within 30 s".
   tile when items lie there (not over his body); a click picks the top item
   up with pocket 255, with the panel down or up (with an item held the same
   click is the drop, 11.11).
-- Unlike stock: only the merc's own tile (no walk-up to a pool further away),
+- Unlike stock: only the merc's own tile (the walk-up to a pool further away
+  came in 11.23),
   the top item per click (no multi-item pickup menu), and the P list stays
   for picking into a chosen pocket until the cursor fallback exists.
 
@@ -6637,3 +6638,76 @@ from the enemy. Stock's `GetDirectionToGridNoFromGridNo(a, b)` points from
 `GetDirectionFromGridNo`. The placement also leaves the merc at rest
 (direction and desired direction equal): a half-finished turn holds every
 co-op move.
+
+## Phase 11.23: stock's hand walks to items farther away (client)
+
+- Stock: in the move mode, the mouse resting on a visible item pool for more
+  than 1.5 s switches to the hand mode (`UIHandleMOnTerrain`:
+  `M_CHANGE_TO_HANDMODE`), and leaving the pool switches back
+  (`UIHandleHCOnTerrain`). Over the pool the hand mode shows the OK hand, in
+  real time too. Its click (`HandleHandCursorClick`) needs no turn-based
+  confirm: `SoldierPickupItem` walks the merc to the pool with a pending
+  `MERC_PICKUPITEM` and picks the item up on arrival. Before the hand shows,
+  a click there is an ordinary move.
+- Before: the co-op hand worked only on the merc's own tile (11.16). A click
+  on a pool farther away just moved him there.
+- Now the client copies stock's hand mode over a pool the merc's private view
+  marks (the nearby-loot markers: on his level, within 12 tiles, not his own
+  tile). After the 1.5 s rest the cursor is stock's OK hand, which wins over
+  an exit tile as in stock's hand mode. The hand click sends an ordinary move
+  to the pool's tile, in turn-based combat too, without the confirm click.
+- Once the move is applied and the merc has stood still on the pool for half
+  a second with items at his feet, the client sends stock's hand click there,
+  once. That picks up the top item, which the authority places as stock's
+  `AutoPlaceObject` does (11.16). A send the client core refuses is tried
+  again, at most three times.
+- As with the walk to a door (11.9), the wait ends on another command,
+  another selection, another world, a refused walk, or a stop short of the
+  pool (after ten seconds).
+- No server change: the walk goes through the ordinary move admission, and
+  the pickup is the 11.16 pickup.
+
+Not like stock:
+- The pickup follows on arrival as a second command, not as stock's pending
+  action. So in turn-based combat the click is not refused up front when the
+  walk plus the pickup costs more than the merc has (stock's
+  `UIOkForItemPickup`). He walks, and the pickup is refused if his points
+  ran out.
+- A pool the merc cannot stand on (on a table or another structure) gets the
+  hand, but the walk there is refused. Stock walks him beside it
+  (`AdjustGridNoForItemPlacement`); that is the adjacent pickup of 5.4.
+- Only pools within the private view's 12-tile markers.
+- The top item per click, with no multi-item pickup menu (as in 11.16).
+- Selecting another merc ends the wait; stock keeps the pending pickup.
+
+Tests:
+- The helper test (`FullEngineCoopClientItemWalk.h`, in the cursor policy
+  executable):
+  - the 1.5 s rest; another pool, another world or no pool restarts it;
+  - the walk waits for the applied move, then for the merc standing still
+    on the pool with items at his feet, and sends the pickup once;
+  - a refused send is retried, at most three times;
+  - the wait ends on another command, another selection, another world, the
+    merc gone, a refused walk, or ten seconds short of the pool.
+- The cursor policy: the OK hand over a pool farther away, after the feet's
+  hand and the action cursor, before a door, and not with the panel up.
+- The controller test (`TestItemsNearbyAreThePoolsTheMercsViewMarks`): only a
+  marked pool on the merc's level, not his own tile, not from a stale view,
+  not with a command outstanding or an item held.
+- The probe's helper tests and the ratchet rules.
+
+Installed evidence (`full_engine_coop_installed_complex_items.py --walk`):
+- After the seeded A9 victory, the test host lays the grenade on an empty
+  tile three to six steps from the merc. The tile is one he can walk to and
+  stand on, with no exit grid; here 4387, three steps from 4870.
+- On client A, Tab selects the merc and the view centres on the grenade's
+  tile. With the mouse there, the cursor was first the walk cursor and showed
+  stock's OK hand 1.62 s later.
+- One click: both clients showed the merc on 4870, 4709, 4548 and then 4387.
+  Client A's two commands, the walk and then the pickup it sent on its own,
+  were both Applied. The merc's grenades went from 1 to 2, with stock's
+  placement putting the new one in slot 25, and the marker was gone.
+
+Negative control (a client that never sends the pickup on arrival): the probe
+fails with "the merc never picked the grenade up after the hand click". The
+walk was Applied, and both clients showed the merc on the grenade's tile.

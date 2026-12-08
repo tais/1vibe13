@@ -6917,6 +6917,59 @@ foreach(coop_stock_pickup_forbidden IN ITEMS
   endif()
 endforeach()
 
+# 11.23: stock's hand over items farther away (Handle UI.cpp): the mouse
+# resting on a pool the merc's private view marks switches to stock's OK hand;
+# the hand click walks him there as an ordinary move, without the turn-based
+# confirm, and once he stands still on the pool the client sends stock's hand
+# click at his feet (11.16), once.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientItemWalk.h" coop_item_walk_source)
+require_ordered_fragments(coop_item_walk_source
+  "Stock's hand mode must wait for the mouse to rest more than 1500 ms on the same pool"
+  "static constexpr std::uint64_t RestMs = 1500;"
+  "if (grid != grid_ || world != world_)"
+  "hand_ = now - since_ > RestMs;")
+require_ordered_fragments(coop_item_walk_source
+  "The walk to a pool must wait for the applied walk, then for the merc standing still on the pool with items at his feet"
+  "(seen.outstanding != 0 && seen.outstanding != move_))"
+  "if (seen.move == Answer::None || seen.move == Answer::Queued) return false;"
+  "if (seen.move != Answer::Applied)"
+  "if (now - stillSince_ < StillMs) return false;"
+  "if (seen.mercGrid != grid_ || !seen.itemsAtFeet)"
+  "if (now - stillSince_ >= GiveUpMs) disarm();")
+require_ordered_fragments(coop_stock_drop_controller_source
+  "The co-op hand over a pool farther away must be a pool the merc's view marks on his level, not his own tile"
+  "bool FullEngineCoopClientController::itemsNearby("
+  "if (actor == nullptr || inventory == nullptr || grid < 0 || grid == actor->grid ||"
+  "inventory->groundGrid != actor->grid || inventory->groundLevel != actor->level) return false;"
+  "if (marker.grid == grid && marker.level == actor->level) return true;")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op Screen's hand click on a pool farther away must walk there and pick up on arrival"
+  "if (click.hasLoot && Controller.nearbyLootHitCurrent(view, click.loot) &&"
+  "if (validMode && Submit(Controller.moveToGrid(view, pool, movementMode), view))"
+  "ItemWalk.arm(presentation.state.worldGeneration, walker, pool, view.outstandingCommandId);"
+  "if (ItemWalk.update(seen, now))"
+  "ItemWalk.sent(Submit(Controller.pickUpAtFeet(view, ItemWalk.grid()), view), now);"
+  "if (pool >= 0 && ItemHover.handOver(presentation.state.worldGeneration, pool))"
+  "WalkToItems(presentation, view, pool);"
+  "// Stock's exit arrows: the first click on an exit tile arms that exit"
+  "(void)Submit(Controller.pickUpAtFeet(view, click.grid), view);"
+  "// Stock's door click: a door the merc stands at opens or closes; a"
+  "input.handOverItems = ItemHover.handOver(doorPresentation.state.worldGeneration, PoolUnderMouse(doorView));"
+  "RefreshItemWalk(presentation, view);"
+  "RefreshItemHover(presentation, view);")
+extract_brace_bounded_slice(coop_stock_talk_screen_source
+  "FullEngineCoopClientControllerView& view, std::int32_t pool) noexcept"
+  coop_item_walk_click "Cannot bound the co-op hand click on a pool farther away")
+string(FIND "${coop_item_walk_click}" "confirmMove" coop_item_walk_confirm)
+if(NOT coop_item_walk_confirm EQUAL -1)
+  message(FATAL_ERROR "Stock's hand click needs no turn-based confirm; the co-op walk to a pool must not arm one")
+endif()
+require_ordered_fragments(coop_autoplace_cursor_source
+  "The co-op cursor must show stock's OK hand over a pool farther away, after the feet and before a door"
+  "if (input.overItemsAtFeet) return input.turnBasedCombat ? Cursor::PickupCombat : Cursor::Pickup;"
+  "if (input.handOverItems) return Cursor::PickupCombat;"
+  "if (input.overUsableDoor) return Cursor::Door;")
+
 # 11.18: stock's Shift+right-click on a gun in the merc's panel unloads it
 # (SMInvClickCallback: EmptyWeaponMagazine); the panel's E key is gone.
 require_ordered_fragments(coop_stock_talk_screen_source

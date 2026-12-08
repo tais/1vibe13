@@ -4,6 +4,7 @@
 #include "FullEngineCoopClientCursorPolicy.h"
 #include "FullEngineCoopClientDoorMenuPolicy.h"
 #include "FullEngineCoopClientEdgeScroll.h"
+#include "FullEngineCoopClientItemWalk.h"
 #include "FullEngineCoopClientHoverPolicy.h"
 #include "FullEngineCoopClientMedicalInput.h"
 #include "FullEngineCoopClientCampaignActionInput.h"
@@ -1368,6 +1369,91 @@ void RefreshDoorMenu(const FullEngineCoopClientPresentationView& presentation,
 	PendingDoor = {};
 }
 
+// Stock's hand over items farther away (11.23; Handle UI.cpp): the mouse
+// resting on a pool the merc can walk to switches the move cursor to the hand
+// (FullEngineCoopClientItemHover); the hand click walks him there and he picks
+// the top item up on arrival (FullEngineCoopClientItemWalk).
+FullEngineCoopClientItemHover ItemHover;
+FullEngineCoopClientItemWalk ItemWalk;
+
+// The pool farther away a click or the mouse means: a drawn loot marker
+// first, else the tile; -1 for none.
+std::int32_t PoolAt(const FullEngineCoopClientControllerView& view,
+	const FullEngineCoopClientPresentationClick& click) noexcept
+{
+	if (click.kind != FullEngineCoopClientPresentationClickKind::WorldGrid) return -1;
+	if (click.hasLoot && Controller.nearbyLootHitCurrent(view, click.loot) &&
+		Controller.itemsNearby(view, click.loot.grid))
+		return click.loot.grid;
+	return Controller.itemsNearby(view, click.grid) ? click.grid : -1;
+}
+
+std::int32_t PoolUnderMouse(const FullEngineCoopClientControllerView& view) noexcept
+{
+	FullEngineCoopClientPresentationClick under;
+	if (ActorUnderMouse() || !ResolveFullEngineCoopClientPresentationClick(static_cast<std::int32_t>(gusMouseXPos),
+			static_cast<std::int32_t>(gusMouseYPos), under))
+		return -1;
+	return PoolAt(view, under);
+}
+
+// The hand mode needs the move cursor: nothing open, no other cursor up.
+void RefreshItemHover(const FullEngineCoopClientPresentationView& presentation,
+	const FullEngineCoopClientControllerView& view) noexcept
+{
+	const bool moveCursor = !Controller.inventoryOpen() && Controller.actionCursor() == ActionCursor::None &&
+		!Controller.targetingAttack() && !Controller.throwTargeting() && !LookCursorUp() &&
+		!Controller.enteringDestination() && !Controller.selectingDoor() && !Controller.selectingFirstAid() &&
+		!Controller.aidTargeting();
+	(void)ItemHover.update(presentation.state.worldGeneration, moveCursor ? PoolUnderMouse(view) : -1,
+		FullEngineCoopClientMessageClock());
+}
+
+// The hand click on a pool farther away: the walk there, an ordinary move in
+// the merc's mode (stock's hand click needs no turn-based confirm), with the
+// pickup waiting for his arrival.
+void WalkToItems(const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view, std::int32_t pool) noexcept
+{
+	const TacticalEntityId walker = Controller.selectedActor();
+	const TacticalActorSnapshot* const merc =
+		presentation.snapshot != nullptr ? presentation.snapshot->find(walker) : nullptr;
+	if (merc == nullptr) return;
+	bool validMode = false;
+	const std::uint16_t movementMode = MovementModeFor(*merc, validMode);
+	if (validMode && Submit(Controller.moveToGrid(view, pool, movementMode), view))
+		ItemWalk.arm(presentation.state.worldGeneration, walker, pool, view.outstandingCommandId);
+}
+
+// Once the merc who walked has stood still on the pool for a moment, stock's
+// hand click there picks the top item up (11.16), once.
+void RefreshItemWalk(const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view) noexcept
+{
+	if (!ItemWalk.armed()) return;
+	using Answer = FullEngineCoopClientItemWalk::Answer;
+	using Status = CoopSession::CoopTacticalIntentReceiptStatus;
+	FullEngineCoopClientItemWalk::Seen seen;
+	seen.world = presentation.state.worldGeneration;
+	seen.selected = Controller.selectedActor();
+	seen.outstanding = view.outstandingCommandId;
+	if (!ItemWalk.walking() && presentation.hasLastReceipt &&
+		presentation.lastReceipt.commandId == ItemWalk.command())
+	{
+		const Status status = presentation.lastReceipt.status;
+		seen.move = status == Status::Queued ? Answer::Queued
+			: status == Status::Applied ? Answer::Applied : Answer::Refused;
+	}
+	const TacticalActorSnapshot* const merc =
+		presentation.snapshot != nullptr ? presentation.snapshot->find(seen.selected) : nullptr;
+	seen.mercPresent = merc != nullptr && merc->active && merc->inSector && merc->life > 0;
+	seen.mercGrid = merc != nullptr ? merc->grid : -1;
+	seen.itemsAtFeet = seen.mercPresent && Controller.itemsAtFeet(view, ItemWalk.grid());
+	const std::uint64_t now = FullEngineCoopClientMessageClock();
+	if (ItemWalk.update(seen, now))
+		ItemWalk.sent(Submit(Controller.pickUpAtFeet(view, ItemWalk.grid()), view), now);
+}
+
 // A left-click while the door menu is open: a row acts (Cancel closes it),
 // and a click off the menu closes it, as stock's popup does.
 void HandleDoorMenuClick(FullEngineCoopClientControllerView& view, std::int32_t x, std::int32_t y) noexcept
@@ -1687,6 +1773,21 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					request.payload = CoopSession::TalkTacticalIntent{npc};
 					request.valid = true;
 					(void)Submit(request, view);
+					continue;
+				}
+			}
+			// Stock's hand over items farther away (11.23): once the hand shows
+			// over a pool (the mouse rested there), a click walks the merc to it
+			// and he picks the top item up on arrival (RefreshItemWalk). Before
+			// that a click there is an ordinary move, as in stock.
+			// The hand shows over an exit tile too, and wins there, as in stock's
+			// hand mode.
+			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid && !ActorUnderMouse())
+			{
+				const std::int32_t pool = PoolAt(view, click);
+				if (pool >= 0 && ItemHover.handOver(presentation.state.worldGeneration, pool))
+				{
+					WalkToItems(presentation, view, pool);
 					continue;
 				}
 			}
@@ -2710,6 +2811,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();
 		input.overExitGrid = !ActorUnderMouse() && ExitGridAt(doorPresentation, GridUnderMouse());
 		input.overItemsAtFeet = !ActorUnderMouse() && Controller.itemsAtFeet(doorView, GridUnderMouse());
+		input.handOverItems = ItemHover.handOver(doorPresentation.state.worldGeneration, PoolUnderMouse(doorView));
 		input.turnBasedCombat = TurnBasedCombat(doorPresentation);
 	}
 	input.selectingFirstAid = Controller.selectingFirstAid() || Controller.aidTargeting();
@@ -3126,6 +3228,8 @@ void HandleFullEngineCoopClientInput() noexcept
 	// this frame's clicks, and the locked shot's preview is asked for (11.1, 10.8).
 	RefreshActionCursor(presentation, view);
 	RefreshDoorMenu(presentation, view);
+	RefreshItemWalk(presentation, view);
+	RefreshItemHover(presentation, view);
 	RefreshShotPreview(presentation);
 	RefreshMouseEdgeScroll(presentation);
 	HandleInput(presentation, view, retirementEligible, medicalAtFrameStart);

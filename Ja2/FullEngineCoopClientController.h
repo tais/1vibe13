@@ -227,6 +227,12 @@ public:
 	bool itemsAtFeet(const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept;
 	FullEngineCoopClientIntentRequest pickUpAtFeet(const FullEngineCoopClientControllerView& view,
 		std::int32_t grid) noexcept;
+	// Stock's hand over items farther away (11.23; Turn Based Input.cpp,
+	// HandleMoveModeInteractiveClick): a pool the selected merc's private view
+	// marks within reach, on his level, not at his feet. One click walks him
+	// there (a move, also in turn-based combat); the Screen picks the top item
+	// up once he stands on the tile (FullEngineCoopClientItemWalk).
+	bool itemsNearby(const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept;
 	// Stock's item cursor over the merc's body in his panel (11.15;
 	// SMInvClickCamoCallback -> ApplyConsumable): the held item used on him.
 	// The object leaves the cursor; the authority decides whether it applies.

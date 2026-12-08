@@ -62,6 +62,9 @@
 #include "Structure.h"
 #include "Tactical Placement GUI.h"
 #include "Overhead.h"
+#include "PATHAI.H"
+#include "Handle Items.h"
+#include "worldman.h"
 #include "soldier tile.h"
 #include "LaptopSave.h"
 #include "Tactical Save.h"
@@ -1140,12 +1143,16 @@ void PollCombatGrenadeSeed()
 // is secured for peaceful play, give the first player merc campaign loot the
 // co-op inventory used to refuse: a gun from the game data with an attachment
 // fitted through the stock AttachObject, a key and a grenade (stock
-// AutoPlaceObject), and drop a second grenade at the merc's feet.
+// AutoPlaceObject), and drop a second grenade at the merc's feet. With
+// JA2_COOP_ENTRY_COMPLEX_ITEMS=walk (11.23) the second grenade lies three to
+// six steps away instead, for stock's hand to walk him over.
 void PollComplexItemsSeed()
 {
 	static bool seeded = false;
 	static std::chrono::steady_clock::time_point calmSince{};
-	if (seeded || !std::getenv("JA2_COOP_ENTRY_COMPLEX_ITEMS") || !gfProgramIsRunning) return;
+	const char* const complexItems = std::getenv("JA2_COOP_ENTRY_COMPLEX_ITEMS");
+	if (seeded || !complexItems || !gfProgramIsRunning) return;
+	const bool walkUp = std::strcmp(complexItems, "walk") == 0;
 	if (!IsJa2TacticalWorldLoaded() || gWorldSectorX != 9 || gWorldSectorY != 1 || gbWorldSectorZ ||
 		NumEnemiesInAnySector(9, 1, 0) || IsJa2TacticalCombatActive())
 	{ calmSince = {}; return; }
@@ -1208,11 +1215,41 @@ void PollComplexItemsSeed()
 	int pocket = -1;
 	for (INT8 slot = BIGPOCK1POS; slot < static_cast<INT8>(merc->inventory().size()) && pocket < 0; ++slot)
 		if (!merc->inventory()[slot].exists() && CanItemFitInPosition(merc, &ground, slot, FALSE)) pocket = slot;
-	AddItemToPool(merc->position().gridNo(), &ground, VISIBLE, merc->position().level(), 0, -1);
+	// The walk mode's tile: empty, on his level and height, one he can walk to
+	// and stand on (stock's AdjustGridNoForItemPlacement keeps it), and no exit
+	// grid (a click there would be stock's exit arrow).
+	const INT32 origin = merc->position().gridNo();
+	const INT8 level = merc->position().level();
+	INT32 groundGrid = origin;
+	if (walkUp)
+	{
+		groundGrid = NOWHERE;
+		for (INT32 steps = 3; steps <= 6 && groundGrid == NOWHERE; ++steps)
+			for (INT32 dy = -steps; dy <= steps && groundGrid == NOWHERE; ++dy)
+				for (INT32 dx = -steps; dx <= steps && groundGrid == NOWHERE; ++dx)
+				{
+					const INT32 row = origin / WORLD_COLS + dy, column = origin % WORLD_COLS + dx;
+					if (std::max(std::abs(dx), std::abs(dy)) != steps || row < 0 || row >= WORLD_ROWS ||
+						column < 0 || column >= WORLD_COLS) continue;
+					const INT32 grid = row * WORLD_COLS + column;
+					ITEM_POOL* pool = nullptr;
+					EXITGRID exit;
+					INT16 cost = 0;
+					if (gpWorldLevelData[grid].sHeight != gpWorldLevelData[origin].sHeight ||
+						GetItemPool(grid, &pool, level) || GetExitGrid(static_cast<UINT32>(grid), &exit) ||
+						WhoIsThere2(grid, level) != NOBODY || !NewOKDestination(merc, grid, TRUE, level) ||
+						AdjustGridNoForItemPlacement(merc, grid) != grid ||
+						!PreviewPlotPathCost(*merc, grid, WALKING, cost) || cost <= 0) continue;
+					groundGrid = grid;
+				}
+		if (groundGrid == NOWHERE)
+		{ Finish(false, "complex items fixture found no tile for the grenade a few steps away"); return; }
+	}
+	AddItemToPool(groundGrid, &ground, VISIBLE, level, 0, -1);
 	const auto id = GetJa2TacticalEntityId(*merc);
 	std::printf("[co-op entry test] complex items seeded: actor=%u:%u; gun=%u; attachment=%u; attached=%u; key=%u; grenade=%u; "
-		"pocket=%d\n", unsigned(id.slot), unsigned(id.incarnation), unsigned(gunItem), unsigned(attachmentItem), attached,
-		unsigned(keyItem), unsigned(grenadeItem), pocket);
+		"pocket=%d; grid=%d; ground-grid=%d\n", unsigned(id.slot), unsigned(id.incarnation), unsigned(gunItem),
+		unsigned(attachmentItem), attached, unsigned(keyItem), unsigned(grenadeItem), pocket, origin, groundGrid);
 	std::fflush(stdout);
 }
 

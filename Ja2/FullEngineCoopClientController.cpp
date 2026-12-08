@@ -1561,6 +1561,20 @@ bool FullEngineCoopClientController::itemsAtFeet(
 		!inventory->groundItems.empty();
 }
 
+bool FullEngineCoopClientController::itemsNearby(
+	const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept
+{
+	if (!actionsEnabled(view) || transferringInventory() || pickingUpInventory() ||
+		(inventoryOpen_ && inventorySourceSlot_ != 0xffff)) return false;
+	const TacticalActorSnapshot* const actor = view.snapshot->find(selectedActor_);
+	const auto* inventory = view.inventoryFor(selectedActor_);
+	if (actor == nullptr || inventory == nullptr || grid < 0 || grid == actor->grid ||
+		inventory->groundGrid != actor->grid || inventory->groundLevel != actor->level) return false;
+	for (const auto& marker : inventory->nearbyLoot)
+		if (marker.grid == grid && marker.level == actor->level) return true;
+	return false;
+}
+
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::pickUpAtFeet(
 	const FullEngineCoopClientControllerView& view, std::int32_t grid) noexcept
 {

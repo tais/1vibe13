@@ -1,5 +1,6 @@
 #include "Ja2/FullEngineCoopClientCursorPolicy.h"
 #include "Ja2/FullEngineCoopClientEdgeScroll.h"
+#include "Ja2/FullEngineCoopClientItemWalk.h"
 
 #include <cstdio>
 
@@ -202,6 +203,124 @@ int main()
 		Check(scroll.update(corner, false, start + milliseconds(700)) == 0 &&
 			scroll.update(corner, false, start + milliseconds(900)) == corner,
 			"a corner waits once and then scrolls both ways");
+	}
+	// 11.23: stock's hand mode over a pool farther away shows the OK hand, in
+	// real time too (UIHandleHCOnTerrain), after the action cursor and before
+	// doors; the open panel keeps the arrow.
+	{
+		input = OverTheMap();
+		input.handOverItems = true;
+		Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat,
+			"the hand mode over a pool farther away is stock's OK hand");
+		input.overUsableDoor = true;
+		Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat, "the pool comes before a door");
+		input.overItemsAtFeet = true;
+		Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Pickup, "the merc's own tile keeps 11.16's hand");
+		input.overItemsAtFeet = false;
+		input.targetingAttack = true;
+		Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Target, "the action cursor wins over the hand");
+		input = OverTheMap();
+		input.handOverItems = true;
+		input.inventoryOpen = true;
+		Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "the open panel keeps the plain arrow");
+	}
+	// 11.23: the hand shows once the mouse rested on the same pool for more
+	// than stock's 1500 ms; another pool, another world or no pool restarts.
+	{
+		FullEngineCoopClientItemHover hover;
+		Check(!hover.update(7, 6451, 1000) && !hover.handOver(7, 6451), "the first frame over a pool is the move cursor");
+		Check(!hover.update(7, 6451, 2500) && !hover.handOver(7, 6451), "1500 ms is not yet more than stock's wait");
+		Check(hover.update(7, 6451, 2501) && hover.handOver(7, 6451) && !hover.handOver(7, 6452) &&
+			!hover.handOver(8, 6451) && !hover.handOver(7, -1), "then the hand shows over that pool only");
+		Check(!hover.update(7, 6452, 2600) && !hover.handOver(7, 6451) && !hover.update(7, 6452, 4000),
+			"another pool waits again");
+		Check(hover.update(7, 6452, 4101), "and shows the hand after its own wait");
+		Check(!hover.update(7, -1, 4200) && !hover.handOver(7, 6452) && !hover.update(7, 6452, 5800),
+			"leaving the pool switches back, and coming back waits again");
+		Check(!hover.update(8, 6452, 9000), "a new world waits again");
+	}
+	// 11.23: the walk to the pool, then one pickup at the merc's feet.
+	{
+		using Walk = FullEngineCoopClientItemWalk;
+		const TacticalEntityId merc{3, 9};
+		const auto seenAt = [&](std::int32_t grid) {
+			Walk::Seen seen;
+			seen.world = 7;
+			seen.selected = merc;
+			seen.mercPresent = true;
+			seen.mercGrid = grid;
+			return seen;
+		};
+		Walk walk;
+		walk.arm(7, merc, 6451, 41);
+		Check(walk.armed() && !walk.walking() && walk.command() == 41 && walk.grid() == 6451, "a hand click arms the walk");
+		auto seen = seenAt(6133);
+		seen.outstanding = 41;
+		seen.move = Walk::Answer::Queued;
+		Check(!walk.update(seen, 0) && walk.armed() && !walk.walking(), "Queued is not the walk's answer yet");
+		seen.move = Walk::Answer::Applied;
+		Check(!walk.update(seen, 10) && walk.walking(), "the applied walk starts the wait for his arrival");
+		seen.move = Walk::Answer::None;
+		Check(!walk.update(seen, 20) && walk.armed(), "the walk's own command still outstanding is no other order");
+		seen = seenAt(6292);
+		Check(!walk.update(seen, 100) && !walk.update(seen, 599), "a merc on his way waits");
+		seen = seenAt(6451);
+		Check(!walk.update(seen, 700) && !walk.update(seen, 1300), "on the pool he stands still for a moment first");
+		Check(!walk.update(seen, 1300) && walk.armed(), "no items listed at his feet yet: wait");
+		seen.itemsAtFeet = true;
+		Check(!walk.update(seen, 1199) && walk.update(seen, 1200), "then the pickup at his feet goes, once");
+		walk.sent(false, 1200);
+		Check(walk.armed() && !walk.update(seen, 1699) && walk.update(seen, 1700), "a send the core refused is retried");
+		walk.sent(false, 1700);
+		Check(walk.update(seen, 2200), "a second time");
+		walk.sent(false, 2200);
+		Check(!walk.armed(), "and the third refusal ends it");
+		walk.arm(7, merc, 6451, 42);
+		seen.move = Walk::Answer::Applied;
+		(void)walk.update(seen, 3000);
+		seen.move = Walk::Answer::None;
+		(void)walk.update(seen, 3010);
+		Check(walk.update(seen, 3510), "a merc already standing there picks up after the moment");
+		walk.sent(true, 3510);
+		Check(!walk.armed(), "a pickup the core took ends the walk");
+		walk.arm(7, merc, 6451, 43);
+		seen = seenAt(6133);
+		seen.move = Walk::Answer::Refused;
+		Check(!walk.update(seen, 4000) && !walk.armed(), "a refused walk ends it");
+		const auto walking = [&](std::uint64_t command) {
+			Walk armed;
+			armed.arm(7, merc, 6451, command);
+			auto applied = seenAt(6133);
+			applied.move = Walk::Answer::Applied;
+			(void)armed.update(applied, 5000);
+			return armed;
+		};
+		walk = walking(44);
+		seen = seenAt(6133);
+		seen.outstanding = 45;
+		Check(!walk.update(seen, 5100) && !walk.armed(), "another command the owner sends ends it");
+		walk = walking(46);
+		seen = seenAt(6133);
+		seen.selected = TacticalEntityId{4, 1};
+		Check(!walk.update(seen, 5100) && !walk.armed(), "another selection ends it");
+		walk = walking(47);
+		seen = seenAt(6133);
+		seen.world = 8;
+		Check(!walk.update(seen, 5100) && !walk.armed(), "another world ends it");
+		walk = walking(48);
+		seen = seenAt(6133);
+		seen.mercPresent = false;
+		Check(!walk.update(seen, 5100) && !walk.armed(), "a merc gone or down ends it");
+		walk = walking(49);
+		seen = seenAt(6292);
+		seen.itemsAtFeet = true;
+		Check(!walk.update(seen, 5100) && !walk.update(seen, 15099) && walk.armed(),
+			"a merc stopped short of the pool waits");
+		Check(!walk.update(seen, 15100) && !walk.armed(), "and gives up after ten seconds");
+		walk.arm(7, merc, 6451, 0);
+		Check(!walk.armed(), "no command, no walk");
+		walk.arm(7, TacticalEntityId{}, 6451, 50);
+		Check(!walk.armed(), "no merc, no walk");
 	}
 	if (failures == 0) std::puts("co-op client cursor policy: all checks passed");
 	return failures == 0 ? 0 : 1;
