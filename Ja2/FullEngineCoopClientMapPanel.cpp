@@ -2,6 +2,7 @@
 
 #include "Font Control.h"
 #include "Game Clock.h"
+#include "Interface.h"
 #include "Map Screen Interface Bottom.h"
 #include "TextCatalog.h"
 #include "Utilities.h"
@@ -30,8 +31,31 @@ FullEngineCoopClientMapPanelDrawn Drawn;
 // LoadButtonImage calls on map_screen_bottom_arrows.sti): grayed, normal, pressed.
 constexpr UINT16 FasterGrayed = 10, FasterNormal = 1, FasterPressed = 3;
 constexpr UINT16 SlowerGrayed = 9, SlowerNormal = 0, SlowerPressed = 2;
+// Stock's message-scroll arrow frames (the same LoadButtonImage calls): grayed, normal, pressed.
+constexpr UINT16 UpGrayed = 11, UpNormal = 4, UpPressed = 6;
+constexpr UINT16 DownGrayed = 12, DownNormal = 5, DownPressed = 7;
+constexpr UINT16 SliderFrame = 8;
 // Stock's balance colours (DisplayCurrentBalanceTitleForMapBottom, DisplayCurrentBalanceForMapBottom).
 constexpr UINT8 TitleColour = 32 * 4 - 9, BalanceColour = 183;
+// The message list's font (Utils/Message.cpp MAP_SCREEN_MESSAGE_FONT) and the
+// slider bar's rows and slider (MESSAGE_SCROLL_AREA_START_Y/END_Y, SLIDER_HEIGHT
+// in Map Screen Interface Bottom.cpp; its columns are the exported
+// MESSAGE_SCROLL_AREA_START_X/END_X).
+#define COOP_MAP_MESSAGE_FONT TINYFONT1
+constexpr std::int32_t MessageBarTopFromBottom = 90, MessageBarEndFromBottom = 32, MessageSlider = 11;
+// The rows' text column, right of the list's left edge (DisplayStringsInMapScreenMessageList).
+constexpr std::int32_t MessageTextIndent = 20;
+
+// DisplayStringsInMapScreenMessageList's columns: the list's left edge and
+// its clip's right edge; false before the interface width is known.
+bool MessageColumns(std::int32_t& start, std::int32_t& end) noexcept
+{
+	if (isWidescreenUI()) { start = 0; end = 705; return true; }
+	if (INTERFACE_WIDTH <= 330 || INTERFACE_WIDTH > SCREEN_WIDTH) return false;
+	start = (SCREEN_WIDTH - INTERFACE_WIDTH) / 2;
+	end = start + (INTERFACE_WIDTH - 330);
+	return true;
+}
 
 bool LoadObject(const char* file, UINT32& handle) noexcept
 {
@@ -79,7 +103,8 @@ FullEngineCoopClientMapPanelRect ClockBox() noexcept
 	return box;
 }
 
-void Copy(std::array<wchar_t, 64>& to, const wchar_t* from) noexcept
+template <std::size_t Size>
+void Copy(std::array<wchar_t, Size>& to, const wchar_t* from) noexcept
 {
 	to.fill(L'\0');
 	if (from == nullptr) return;
@@ -160,17 +185,75 @@ bool FullEngineCoopClientMapPanelRegion(FullEngineCoopClientMapPanelHit part, Fu
 			rect.x = UI_BOTTOM.Button.CompressLess.iX;
 			rect.y = UI_BOTTOM.Button.CompressLess.iY;
 			return FrameSize(SlowerNormal, rect.width, rect.height);
+		case FullEngineCoopClientMapPanelHit::MessageUp:
+			rect.x = UI_BOTTOM.Button.ScrollUp.iX;
+			rect.y = UI_BOTTOM.Button.ScrollUp.iY;
+			return FrameSize(UpNormal, rect.width, rect.height);
+		case FullEngineCoopClientMapPanelHit::MessageDown:
+			rect.x = UI_BOTTOM.Button.ScrollDown.iX;
+			rect.y = UI_BOTTOM.Button.ScrollDown.iY;
+			return FrameSize(DownNormal, rect.width, rect.height);
+		case FullEngineCoopClientMapPanelHit::MessageBar:
+			// gMapMessageScrollBarRegion.
+			// MSYS regions include their last column and row.
+			rect.x = MESSAGE_SCROLL_AREA_START_X;
+			rect.y = SCREEN_HEIGHT - MessageBarTopFromBottom;
+			rect.width = MESSAGE_SCROLL_AREA_END_X - MESSAGE_SCROLL_AREA_START_X + 1;
+			rect.height = MessageBarTopFromBottom - MessageBarEndFromBottom + 1;
+			return rect.width > 0;
+		case FullEngineCoopClientMapPanelHit::MessageList:
+			// gMapMessageRegion.
+			rect.x = UI_BOTTOM.Region.x + 16;
+			rect.y = SCREEN_HEIGHT - MessageBarTopFromBottom - 16;
+			rect.width = MESSAGE_SCROLL_AREA_END_X - 22 - rect.x + 1;
+			rect.height = MessageBarTopFromBottom - MessageBarEndFromBottom + 28 + 1;
+			return rect.width > 0;
 		case FullEngineCoopClientMapPanelHit::None:
 			break;
 	}
 	return false;
 }
 
+std::size_t FullEngineCoopClientMapPanelMessageShown() noexcept
+{
+	return static_cast<std::size_t>(std::clamp(MAX_MESSAGES_ON_MAP_BOTTOM, 0,
+		static_cast<int>(FullEngineCoopClientMapPanelMessageRows)));
+}
+
+std::int32_t FullEngineCoopClientMapPanelMessageWidth() noexcept
+{
+	// The width a row shows in: from the text column to the list's clip.
+	// That is stock's MAP_LINE_WIDTH in the wide layout (685); in the others
+	// stock wraps 20 px wider than its clip and cuts off a full row's end.
+	std::int32_t start = 0, end = 0;
+	return MessageColumns(start, end) ? end - (start + MessageTextIndent) : 0;
+}
+
+std::int32_t FullEngineCoopClientMapPanelTextWidth(const wchar_t* text, std::size_t length) noexcept
+{
+	CHAR16 line[256];
+	length = text == nullptr ? 0 : std::min(length, std::size_t(255));
+	std::copy(text, text + length, line);
+	line[length] = L'\0';
+	return StringPixLength(line, COOP_MAP_MESSAGE_FONT);
+}
+
+bool FullEngineCoopClientMapPanelMessageBar(std::int32_t& top, std::int32_t& height, std::int32_t& slider) noexcept
+{
+	if (PanelLoad != Load::Ready) return false;
+	top = SCREEN_HEIGHT - MessageBarTopFromBottom;
+	height = MessageBarTopFromBottom - MessageBarEndFromBottom + 1;  // MESSAGE_SCROLL_AREA_HEIGHT
+	slider = MessageSlider;
+	return true;
+}
+
 FullEngineCoopClientMapPanelHit FullEngineCoopClientMapPanelAt(std::int32_t x, std::int32_t y) noexcept
 {
 	FullEngineCoopClientMapPanelRect rect;
 	for (const auto part : {FullEngineCoopClientMapPanelHit::Faster, FullEngineCoopClientMapPanelHit::Slower,
-			FullEngineCoopClientMapPanelHit::Speed, FullEngineCoopClientMapPanelHit::Panel})
+			FullEngineCoopClientMapPanelHit::Speed, FullEngineCoopClientMapPanelHit::MessageUp,
+			FullEngineCoopClientMapPanelHit::MessageDown, FullEngineCoopClientMapPanelHit::MessageBar,
+			FullEngineCoopClientMapPanelHit::MessageList, FullEngineCoopClientMapPanelHit::Panel})
 		if (FullEngineCoopClientMapPanelRegion(part, rect) && Inside(rect, x, y)) return part;
 	return FullEngineCoopClientMapPanelHit::None;
 }
@@ -220,10 +303,54 @@ void RenderFullEngineCoopClientMapPanel(const FullEngineCoopClientMapPanelView& 
 	if (view.balance != nullptr && view.balance[0] != L'\0')
 		Centred(Rect(UI_BOTTOM.Text.CurrentBalance), view.balance, BalanceColour, FONT_BLACK);
 
+	// The message list (DisplayStringsInMapScreenMessageList), its arrows as
+	// stock's buttons draw them, and the slider (DisplayScrollBarSlider).
+	std::int32_t messageStart = 0, messageEnd = 0;
+	const bool columns = MessageColumns(messageStart, messageEnd);
+	std::size_t drawn = 0;
+	if (columns)
+	{
+		SetFontDestBuffer(FRAME_BUFFER, messageStart + 17, SCREEN_HEIGHT - 114, messageEnd, SCREEN_HEIGHT - 114 + 101, FALSE);
+		SetFont(COOP_MAP_MESSAGE_FONT);
+		SetFontBackground(FONT_BLACK);
+		SetFontShadow(DEFAULT_SHADOW);
+		std::int32_t y = SCREEN_HEIGHT - 103;
+		const std::int32_t spacing = GetFontHeight(COOP_MAP_MESSAGE_FONT);
+		for (; drawn < view.messageCount && drawn < view.messages.size(); ++drawn)
+		{
+			const FullEngineCoopClientMapPanelMessage& row = view.messages[drawn];
+			if (row.text == nullptr) break;
+			SetFontForeground(row.color);
+			// The row as an argument, not as the format (a '%' in a message stays text).
+			mprintf_coded(messageStart + MessageTextIndent, y, L"%ls", row.text);
+			y += spacing;
+		}
+		SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
+	}
+	const UINT16 up = !view.upEnabled ? UpGrayed : view.upPressed ? UpPressed : UpNormal;
+	const UINT16 down = !view.downEnabled ? DownGrayed : view.downPressed ? DownPressed : DownNormal;
+	BltVideoObject(FRAME_BUFFER, arrows, up, UI_BOTTOM.Button.ScrollUp.iX, UI_BOTTOM.Button.ScrollUp.iY,
+		VO_BLT_SRCTRANSPARENCY, nullptr);
+	BltVideoObject(FRAME_BUFFER, arrows, down, UI_BOTTOM.Button.ScrollDown.iX, UI_BOTTOM.Button.ScrollDown.iY,
+		VO_BLT_SRCTRANSPARENCY, nullptr);
+	std::int32_t sliderY = -1;
+	if (view.sliderOffset >= 0)
+	{
+		sliderY = SCREEN_HEIGHT - MessageBarTopFromBottom + view.sliderOffset;
+		BltVideoObject(FRAME_BUFFER, arrows, SliderFrame, MESSAGE_SCROLL_AREA_START_X + 2, sliderY,
+			VO_BLT_SRCTRANSPARENCY, nullptr);
+	}
+
 	++Drawn.frames;
 	Copy(Drawn.clock, clock);
 	Copy(Drawn.speed, speed.c_str());
 	Copy(Drawn.balance, view.balance);
 	Drawn.fasterFrame = faster;
 	Drawn.slowerFrame = slower;
+	Drawn.upFrame = up;
+	Drawn.downFrame = down;
+	Drawn.sliderY = sliderY;
+	Drawn.messageCount = drawn;
+	for (std::size_t index = 0; index < Drawn.messages.size(); ++index)
+		Copy(Drawn.messages[index], index < drawn ? view.messages[index].text : nullptr);
 }

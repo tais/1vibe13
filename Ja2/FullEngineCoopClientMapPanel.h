@@ -7,8 +7,17 @@
 
 // Stock's strategic-map bottom panel on the co-op client (S3): the panel art,
 // the clock, the time-compression arrows with the speed text between them,
-// and the balance. Drawn into the frame buffer from replicated state only;
-// the client never runs the native map screen or its clock.
+// the balance, and the message list with its arrows and slider (S3d). Drawn
+// into the frame buffer from replicated state only; the client never runs the
+// native map screen, its clock or its message list.
+inline constexpr std::size_t FullEngineCoopClientMapPanelMessageRows = 16;
+
+struct FullEngineCoopClientMapPanelMessage
+{
+	const wchar_t* text = nullptr;  // one wrapped row, null-terminated
+	std::uint8_t color = 0;         // stock font colour
+};
+
 struct FullEngineCoopClientMapPanelView
 {
 	std::uint32_t worldSeconds = 0;
@@ -20,9 +29,20 @@ struct FullEngineCoopClientMapPanelView
 	// the economy is not known); the Screen supplies stock's texts.
 	const wchar_t* balanceTitle = nullptr;
 	const wchar_t* balance = nullptr;
+	// The message list's rows shown, top first; the arrows' state and the
+	// slider's offset down its bar (-1: no slider).
+	std::array<FullEngineCoopClientMapPanelMessage, FullEngineCoopClientMapPanelMessageRows> messages{};
+	std::size_t messageCount = 0;
+	bool upEnabled = false, downEnabled = false, upPressed = false, downPressed = false;
+	std::int32_t sliderOffset = -1;
 };
 
-enum class FullEngineCoopClientMapPanelHit : std::uint8_t { None, Panel, Faster, Slower, Speed };
+// What a point is over. MessageList is stock's message region (the wheel
+// scrolls there); MessageBar is the slider's bar.
+enum class FullEngineCoopClientMapPanelHit : std::uint8_t
+{
+	None, Panel, Faster, Slower, Speed, MessageUp, MessageDown, MessageBar, MessageList
+};
 
 struct FullEngineCoopClientMapPanelRect
 {
@@ -35,7 +55,22 @@ struct FullEngineCoopClientMapPanelDrawn
 	std::uint64_t frames = 0;  // frames the panel was drawn
 	std::array<wchar_t, 64> clock{}, speed{}, balance{};
 	std::uint16_t fasterFrame = 0, slowerFrame = 0;  // stock arrow frames: grayed, normal or pressed
+	std::uint16_t upFrame = 0, downFrame = 0;        // the message arrows' frames
+	std::size_t messageCount = 0;                    // rows drawn
+	std::int32_t sliderY = -1;                       // the slider's top, or -1
+	// The rows drawn, cut at 191 characters (wider than any row at stock's widths).
+	std::array<std::array<wchar_t, 192>, FullEngineCoopClientMapPanelMessageRows> messages{};
 };
+
+// Stock's message list geometry for the Screen: how many rows it shows
+// (MAX_MESSAGES_ON_MAP_BOTTOM, at most FullEngineCoopClientMapPanelMessageRows),
+// the width a row shows in (stock's MAP_LINE_WIDTH in the wide layout; 20 px
+// less in the others, where stock's rows run 20 px past its clip), a text's
+// width in the list's font, and the slider bar (its height and the slider's).
+std::size_t FullEngineCoopClientMapPanelMessageShown() noexcept;
+std::int32_t FullEngineCoopClientMapPanelMessageWidth() noexcept;
+std::int32_t FullEngineCoopClientMapPanelTextWidth(const wchar_t* text, std::size_t length) noexcept;
+bool FullEngineCoopClientMapPanelMessageBar(std::int32_t& top, std::int32_t& height, std::int32_t& slider) noexcept;
 
 // Loads the panel's stock pictures once; false (logged) leaves it off.
 bool FullEngineCoopClientMapPanelReady() noexcept;

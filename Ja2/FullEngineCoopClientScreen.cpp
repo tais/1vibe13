@@ -17,6 +17,7 @@
 #include "FullEngineCoopClientCampaignHireInput.h"
 #include "FullEngineCoopClientCampaignStatusText.h"
 #include "FullEngineCoopClientCampaignTimeInput.h"
+#include "FullEngineCoopClientMapMessages.h"
 #include "FullEngineCoopClientMapPanel.h"
 #include "FullEngineCoopClientMapTime.h"
 #include "FullEngineCoopClientStrategicMap.h"
@@ -33,6 +34,7 @@
 #include "Cursor Control.h"
 #include "Cursors.h"
 #include "Font Control.h"
+#include "GameSettings.h"
 #include "Interface.h"
 #include "Text.h"
 #include "Render Dirty.h"
@@ -58,6 +60,7 @@
 #include <cstdarg>
 #include <cwchar>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -71,10 +74,15 @@ FullEngineCoopClientCampaignActionInput CampaignActionInput;
 // The stock strategic map's route plot (S1), and whether this frame drew the map.
 FullEngineCoopClientMapPlot MapPlot;
 bool MapShown = false;
-// Stock's map bottom panel (S3): shown with the map; its time controls.
+// Stock's map bottom panel (S3): shown with the map; its time controls; the
+// control a button press latched (released over it, it acts) and whether the
+// right button pressed it; the message list (S3d) and its next held step.
 bool MapPanelShown = false;
 FullEngineCoopClientMapTime MapTime;
-FullEngineCoopClientMapPanelHit MapTimePressed = FullEngineCoopClientMapPanelHit::None;
+FullEngineCoopClientMapPanelHit MapPanelPressed = FullEngineCoopClientMapPanelHit::None;
+bool MapPanelPressedRight = false;
+FullEngineCoopClientMapMessages MapMessages;
+std::uint64_t MapMessageRepeatAt = 0;
 FullEngineCoopClientSurrenderInput SurrenderInput;
 FullEngineCoopClientBattleNoticeInput BattleNoticeInput;
 FullEngineCoopClientReturnToMapInput ReturnToMapInput;
@@ -2371,8 +2379,158 @@ void LeaveMapForTactical() noexcept
 	MapShown = false;
 	MapPlot.cancel();
 	MapPanelShown = false;
-	MapTimePressed = FullEngineCoopClientMapPanelHit::None;
+	MapPanelPressed = FullEngineCoopClientMapPanelHit::None;
 	RenderFullEngineCoopClientMapPrompt(nullptr, {}, 0);
+}
+
+// The map's message list rows (S3d): stock wraps each message at the list's
+// width in its font before listing it (MapScreenMessage's LineWrap). Rebuilt
+// only when the history or the width changes.
+struct MapMessageRow
+{
+	std::wstring text;
+	std::uint8_t color = 0;
+};
+std::vector<MapMessageRow> MapMessageRowList;
+std::uint64_t MapMessageRowSession = 0, MapMessageRowLast = 0;
+std::size_t MapMessageRowLines = SIZE_MAX;
+std::int32_t MapMessageRowWidth = -1;
+
+const std::vector<MapMessageRow>& MapMessageRows(const CoopSession::CoopMessageHistory* history) noexcept
+{
+	const std::int32_t width = FullEngineCoopClientMapPanelMessageWidth();
+	const std::uint64_t session = history ? history->sessionEpoch() : 0;
+	const std::uint64_t last = history ? history->lastSequence() : 0;
+	const std::size_t lines = history ? history->size() : 0;
+	if (session == MapMessageRowSession && last == MapMessageRowLast && lines == MapMessageRowLines &&
+		width == MapMessageRowWidth)
+		return MapMessageRowList;
+	MapMessageRowSession = session;
+	MapMessageRowLast = last;
+	MapMessageRowLines = lines;
+	MapMessageRowWidth = width;
+	MapMessageRowList.clear();
+	const auto measure = [](const wchar_t* text, std::size_t count) {
+		return static_cast<int>(FullEngineCoopClientMapPanelTextWidth(text, count));
+	};
+	try
+	{
+		for (std::size_t index = 0; index < lines; ++index)
+		{
+			// Each UTF-16 unit as a CHAR16, as the tactical list draws them.
+			const CoopSession::CoopMessageLine& line = history->at(index).line;
+			const std::size_t length = std::min<std::size_t>(line.length, line.text.size());
+			const std::wstring text(line.text.begin(), line.text.begin() + length);
+			std::size_t begin = 0;
+			while (begin < text.size())
+			{
+				const std::size_t count = width > 0
+					? FullEngineCoopClientWrapCount(text.c_str() + begin, text.size() - begin, width, measure)
+					: text.size() - begin;
+				MapMessageRowList.push_back({text.substr(begin, count), line.color});
+				begin += count;
+				while (begin < text.size() && text[begin] == L' ') ++begin;
+			}
+		}
+	}
+	catch (...)
+	{
+		MapMessageRowList.clear();
+	}
+	return MapMessageRowList;
+}
+
+// One step of a message arrow: a line, or a page for the right button.
+void StepMapMessages(FullEngineCoopClientMapPanelHit arrow, bool page) noexcept
+{
+	const std::size_t lines = page ? FullEngineCoopClientMapPanelMessageShown() : 1;
+	if (arrow == FullEngineCoopClientMapPanelHit::MessageUp) MapMessages.up(lines);
+	else MapMessages.down(lines);
+}
+
+// A press in the slider bar at screen row y (MapScreenMessageScrollBarCallBack).
+void PressMapMessageBar(std::int32_t y) noexcept
+{
+	std::int32_t top = 0, height = 0, slider = 0;
+	if (FullEngineCoopClientMapPanelMessageBar(top, height, slider)) MapMessages.barAt(y - top, height, slider);
+}
+
+// The panel's message list under the mouse (S3d), as stock's: an arrow
+// presses on button-down and steps on release over it (a line, or a page for
+// the right button), and while held over it again every 100 ms
+// (MESSAGE_BTN_SCROLL_TIME), the first held step at once; a grayed arrow does
+// nothing. The slider bar jumps where it is pressed or held. The wheel steps
+// a line over the list or its bar (PollWheelInMapView), reversed by the
+// invert-wheel option. The panel takes its right clicks: stock cancels a
+// route plot only on a right click over the map. True when the event is taken.
+bool HandleMapMessageMouse(const InputAtom& event) noexcept
+{
+	using Hit = FullEngineCoopClientMapPanelHit;
+	const std::uint16_t kind = event.usEvent;
+	const bool wheel = kind == MOUSE_WHEEL_UP || kind == MOUSE_WHEEL_DOWN;
+	const bool press = kind == LEFT_BUTTON_DOWN || kind == RIGHT_BUTTON_DOWN;
+	const bool release = kind == LEFT_BUTTON_UP || kind == RIGHT_BUTTON_UP;
+	const bool held = kind == LEFT_BUTTON_REPEAT || kind == RIGHT_BUTTON_REPEAT;
+	if (!wheel && !press && !release && !held) return false;
+	const std::int32_t y = static_cast<std::int32_t>(_EvMouseY(&event));
+	const Hit hit = FullEngineCoopClientMapPanelAt(static_cast<std::int32_t>(_EvMouseX(&event)), y);
+	const bool arrow = hit == Hit::MessageUp || hit == Hit::MessageDown;
+	const bool latched = MapPanelPressed == Hit::MessageUp || MapPanelPressed == Hit::MessageDown;
+	const bool right = kind == RIGHT_BUTTON_DOWN || kind == RIGHT_BUTTON_UP || kind == RIGHT_BUTTON_REPEAT;
+	if (wheel)
+	{
+		if (hit != Hit::MessageList && hit != Hit::MessageBar) return false;
+		if ((kind == MOUSE_WHEEL_UP) != (gGameSettings.fOptions[TOPTION_INVERT_WHEEL] != FALSE)) MapMessages.up(1);
+		else MapMessages.down(1);
+		return true;
+	}
+	if (press)
+	{
+		if (arrow)
+		{
+			const bool enabled = hit == Hit::MessageUp ? MapMessages.upEnabled() : MapMessages.downEnabled();
+			MapPanelPressed = enabled ? hit : Hit::None;
+			MapPanelPressedRight = right;
+			MapMessageRepeatAt = 0;
+			return true;
+		}
+		if (hit == Hit::MessageBar && !right)
+		{
+			PressMapMessageBar(y);
+			return true;
+		}
+		return right && hit != Hit::None;
+	}
+	if (release)
+	{
+		if (latched)
+		{
+			if (right != MapPanelPressedRight) return true;
+			const Hit pressed = MapPanelPressed;
+			MapPanelPressed = Hit::None;
+			if (hit == pressed) StepMapMessages(pressed, right);
+			return true;
+		}
+		if (right) return hit != Hit::None;
+		// A time control's release goes to its own handler, which clears its latch.
+		return MapPanelPressed == Hit::None && (arrow || hit == Hit::MessageBar);
+	}
+	if (latched)
+	{
+		const std::uint64_t now = FullEngineCoopClientMessageClock();
+		if (hit == MapPanelPressed && right == MapPanelPressedRight && now >= MapMessageRepeatAt)
+		{
+			StepMapMessages(MapPanelPressed, right);
+			MapMessageRepeatAt = now + 100;
+		}
+		return true;
+	}
+	if (hit == Hit::MessageBar && !right)
+	{
+		PressMapMessageBar(y);
+		return true;
+	}
+	return false;
 }
 
 // The panel's balance text for this frame (stock's FormatMoney).
@@ -2388,8 +2546,23 @@ FullEngineCoopClientMapPanelView MapPanelView(const FullEngineCoopClientRuntime&
 	view.speedWhite = FullEngineCoopClientMapTime::speedTextWhite(campaign, FullEngineCoopClientMessageClock());
 	view.fasterEnabled = FullEngineCoopClientMapTime::fasterEnabled(campaign, allowed);
 	view.slowerEnabled = FullEngineCoopClientMapTime::slowerEnabled(campaign, allowed);
-	view.fasterPressed = MapTimePressed == FullEngineCoopClientMapPanelHit::Faster;
-	view.slowerPressed = MapTimePressed == FullEngineCoopClientMapPanelHit::Slower;
+	view.fasterPressed = MapPanelPressed == FullEngineCoopClientMapPanelHit::Faster;
+	view.slowerPressed = MapPanelPressed == FullEngineCoopClientMapPanelHit::Slower;
+	// The message list (S3d): the history's rows from the list's top row.
+	const CoopSession::CoopMessageHistory* history = runtime.messageHistory();
+	const std::vector<MapMessageRow>& rows = MapMessageRows(history);
+	MapMessages.observe(history ? history->sessionEpoch() : 0, history ? history->lastSequence() : 0, rows.size(),
+		FullEngineCoopClientMapPanelMessageShown());
+	view.messageCount = std::min(MapMessages.count(), view.messages.size());
+	for (std::size_t index = 0; index < view.messageCount; ++index)
+		view.messages[index] = {rows[MapMessages.first() + index].text.c_str(), rows[MapMessages.first() + index].color};
+	view.upEnabled = MapMessages.upEnabled();
+	view.downEnabled = MapMessages.downEnabled();
+	view.upPressed = view.upEnabled && MapPanelPressed == FullEngineCoopClientMapPanelHit::MessageUp;
+	view.downPressed = view.downEnabled && MapPanelPressed == FullEngineCoopClientMapPanelHit::MessageDown;
+	std::int32_t barTop = 0, barHeight = 0, slider = 0;
+	view.sliderOffset = FullEngineCoopClientMapPanelMessageBar(barTop, barHeight, slider)
+		? MapMessages.sliderOffset(barHeight - slider) : -1;
 	CoopSession::CoopCampaignEconomy economy;
 	MapPanelBalance.clear();
 	if (runtime.campaignEconomy(economy) && economy.available)
@@ -2472,7 +2645,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 		: nullptr, MapPlot.destination(), FullEngineCoopClientMessageClock());
 	// Stock's bottom panel under the map (S3): clock, time controls, balance.
 	MapPanelShown = mapShown && FullEngineCoopClientMapPanelReady();
-	if (!MapPanelShown) MapTimePressed = FullEngineCoopClientMapPanelHit::None;
+	if (!MapPanelShown) MapPanelPressed = FullEngineCoopClientMapPanelHit::None;
 	FullEngineCoopClientMapPanelRect panel;
 	std::int32_t columnBottom = SCREEN_HEIGHT;
 	if (MapPanelShown)
@@ -3099,6 +3272,11 @@ const FullEngineCoopClientMapPlot* GetFullEngineCoopClientMapPlot() noexcept
 	return MapShown ? &MapPlot : nullptr;
 }
 
+const FullEngineCoopClientMapMessages* GetFullEngineCoopClientMapMessages() noexcept
+{
+	return MapPanelShown ? &MapMessages : nullptr;
+}
+
 bool RefreshFullEngineCoopClientCursor() noexcept
 {
 	try
@@ -3436,6 +3614,8 @@ void HandleFullEngineCoopClientInput() noexcept
 			(void)runtime.campaignTimeFeedback(timeResult, pending);
 			(void)runtime.campaignHireFeedback(hireResult, hirePending);
 			const bool haveEconomy = runtime.campaignEconomy(economy), haveQuotes = runtime.campaignAimQuotes(quotes);
+			// The panel's message list first (S3d): its arrows, slider bar and wheel.
+			if (MapPanelShown && HandleMapMessageMouse(event)) continue;
 			// Stock's map bottom panel (S3): an arrow or the speed text presses
 			// on button-down and acts on release over the same control; the
 			// panel takes its own clicks. Space, + and - work the same controls.
@@ -3444,15 +3624,15 @@ void HandleFullEngineCoopClientInput() noexcept
 				using Hit = FullEngineCoopClientMapPanelHit;
 				const Hit hit = FullEngineCoopClientMapPanelAt(static_cast<std::int32_t>(_EvMouseX(&event)),
 					static_cast<std::int32_t>(_EvMouseY(&event)));
-				const Hit pressed = MapTimePressed;
-				MapTimePressed = Hit::None;
+				const Hit pressed = MapPanelPressed;
+				MapPanelPressed = Hit::None;
 				const bool control = hit == Hit::Faster || hit == Hit::Slower || hit == Hit::Speed;
 				if (event.usEvent == LEFT_BUTTON_DOWN && control && haveCampaign)
 				{
 					// While plotting, a press only cancels the plot (stock's CommonTimeCompressionChecks).
 					if (MapPlot.plotting()) MapPlot.cancel();
 					else if (MapTimeControlEnabled(hit, campaign, MapTimeAllowed(runtime, campaign, localLeader)))
-						MapTimePressed = hit;
+						MapPanelPressed = hit;
 				}
 				else if (event.usEvent == LEFT_BUTTON_UP && control && hit == pressed && haveCampaign)
 					HandleMapTime(runtime, hit == Hit::Faster ? FullEngineCoopClientMapTime::Control::Faster
@@ -3467,6 +3647,19 @@ void HandleFullEngineCoopClientInput() noexcept
 				HandleMapTime(runtime, event.usParam == SPACE ? FullEngineCoopClientMapTime::Control::Toggle
 					: event.usParam == '+' || event.usParam == '=' ? FullEngineCoopClientMapTime::Control::Faster
 					: FullEngineCoopClientMapTime::Control::Slower, campaign, localLeader);
+				continue;
+			}
+			// Stock's message-list keys (S3d): Home and End jump to its ends,
+			// Shift+PgUp and Shift+PgDn step a page. Stock's Up and Down arrows
+			// still order travel here until the text keys retire.
+			if (MapPanelShown && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&
+				(event.usParam == HOME || event.usParam == END || event.usParam == SHIFT_PGUP ||
+				 event.usParam == SHIFT_PGDN))
+			{
+				if (event.usParam == HOME) MapMessages.top();
+				else if (event.usParam == END) MapMessages.bottom();
+				else StepMapMessages(event.usParam == SHIFT_PGUP ? FullEngineCoopClientMapPanelHit::MessageUp
+					: FullEngineCoopClientMapPanelHit::MessageDown, true);
 				continue;
 			}
 			// The stock strategic map's route plot (S1): left clicks plot and

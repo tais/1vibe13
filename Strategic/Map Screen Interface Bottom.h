@@ -33,6 +33,9 @@ struct BottomUILayout
 	UILayout_BottomTexts Text;
 };
 extern BottomUILayout UI_BOTTOM;
+// The message list's slider bar columns (InitMapScreenInterfaceBottomCoords).
+extern UINT16 MESSAGE_SCROLL_AREA_START_X;
+extern UINT16 MESSAGE_SCROLL_AREA_END_X;
 
 extern	INT8 gbExitingMapScreenToWhere;
 // exit to where defines

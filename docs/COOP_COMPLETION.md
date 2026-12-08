@@ -7028,8 +7028,8 @@ Also:
 - The status column stops above the panel.
 
 Differences from stock, for later slices:
-- No message list in the panel yet (its area is empty), no radar picture,
-  and no laptop, tactical or options buttons.
+- No radar picture, and no laptop, tactical or options buttons. (The
+  message list came in S3d, below.)
 - No right click on '>' ("run 60 minutes until the next hour"): there is no
   co-op request for it.
 - No income or expenses.
@@ -7072,3 +7072,98 @@ Installed evidence (`full_engine_coop_installed_map_time.py`):
   tests cover both sides of the placement rule. In the screenshot a
   text-free patch inside the box measures 47% of its brightness without the
   shading (stock's shade is 48%); the map beside it is unchanged.
+
+## Strategic map S3d: stock's message list in the map panel (client)
+
+The empty area on the left of the map's bottom panel now holds stock's map
+message list, drawn from the message history the server already replicates
+(10.6). The client still never runs the native list, its index or its
+scroll functions; scrolling it is each player's own view and sends nothing.
+
+What it shows (`Ja2/FullEngineCoopClientMapPanel.cpp`), as stock's
+`DisplayStringsInMapScreenMessageList`:
+- The messages, oldest at the top and newest at the bottom, in stock's font
+  (`TINYFONT1`), colours, place and clip; 9 rows in English, 6 in Chinese
+  (`MAX_MESSAGES_ON_MAP_BOTTOM`).
+- Each message wrapped at spaces, as stock's `MapScreenMessage` wraps a
+  message before listing it, at the width a row shows in. The rows are
+  rebuilt only when the history or the width changes.
+- Stock's up and down arrows (`map_screen_bottom_arrows.sti`: grayed, normal
+  and pressed frames) and the slider on its bar where stock's
+  `DisplayScrollBarSlider` puts it; no slider while every row fits.
+
+How it works (`Ja2/FullEngineCoopClientMapMessages.h`, pure and
+unit-tested), as stock's:
+- A new message moves the list to its end (`MoveToEndOfMapScreenMessageList`
+  runs for every message); otherwise the list stays where the player left
+  it. A new session starts over.
+- An arrow scrolls a line when released over it, a page with the right
+  button; held, it scrolls again every 100 ms (`MESSAGE_BTN_SCROLL_TIME`),
+  the first held step at once. An arrow is grayed at its end of the list and
+  then does nothing.
+- A press or hold on the slider bar jumps: within half a slider of its top
+  or foot to the list's ends, elsewhere to the row whose slider sits centred
+  there (stock's formula, halves rounded up).
+- The mouse wheel over the list or its bar scrolls a line
+  (`PollWheelInMapView`), reversed by the invert-wheel option.
+- Home and End jump to the ends; Shift+PgUp and Shift+PgDn scroll a page.
+
+Also:
+- The panel now takes its own right clicks. Before, a right click anywhere
+  on it cancelled a route being plotted; stock cancels a plot only on a
+  right click over the map.
+
+Differences from stock, for later slices:
+- Stock's Up and Down arrow keys also scroll the list a line; in co-op they
+  still order travel until the text keys retire.
+- The client's history keeps the last 32 messages (stock keeps 256 rows).
+- Rows wrap at the width they show in: stock's `MAP_LINE_WIDTH` (685) in the
+  wide layout, and 20 px less than stock's (the interface width less 350)
+  in the others. There stock's rows start 20 px into the list but wrap at
+  its whole width, so stock cuts off the end of a full row at the list's
+  clip (measured in a 640x480 screenshot before this change: the text
+  stopped at the clip, x 309, mid-letter).
+
+Tests: `MapMessages` in `full_engine_coop_client_campaign_action_input_tests`
+(the end on each new message, the arrows' stops and enable rules, pages,
+Home and End, the bar's formula at its top, foot and middle, a new session);
+ratchet rules (the list's stock rules and formulas; the panel draws stock's
+list, arrows and slider from its view; the Screen wraps at stock's width and
+works the wheel, arrows and keys the stock ways; neither uses the native
+list, its index or its scroll functions); the probe's helper tests. The test
+client's `MAP` reply now carries the list: its lines and rows, its top row,
+the rows drawn, the arrows' frames, the slider's place and the list's
+rectangles. `WHEEL` works on the map, `MAP_KEY` takes HOME, END, SHIFT_PGUP
+and SHIFT_PGDN, and a new `MAP_HOLD` verb holds a button for repeat events.
+A fixture trigger (`messages-trigger.txt`) prints a long line and N short
+ones through stock's `ScreenMsg`, one every 150 ms, since the replicated log
+carries only the newest 8 lines per update.
+
+Installed evidence (`full_engine_coop_installed_map_messages.py`, 1366x768,
+where the 1024 px panel's rows show in 674 px):
+- After the starter victory, with both players readmitted after its
+  checkpoint, both lists ended on "Co-op test line 12 of 12": 9 of 22 rows
+  shown (20 messages), up arrow working, down arrow grayed, the slider at the
+  foot of its bar (y 726).
+- The long line showed in 2 rows that join back into the message; the
+  battle's CTRL+X hint wrapped too. Every drawn row fit the list (the
+  widest 594 px).
+- One player then scrolled, each step drawn with stock's arrow frames and
+  slider place:
+  - the up arrow: a line (row 13 to 12); its right click: a page (to 3);
+  - the down arrow held for 3 repeat events: 2 rows, one at once and one on
+    release;
+  - the bar's top, foot and middle: rows 0, 13 and 7 (slider at 678, 726
+    and 703; the up or down arrow grayed at the ends);
+  - the wheel over the list: up a line, then back;
+  - Home 0, Shift+PgDn 9, End 13, Shift+PgUp 4.
+- The other player's list stayed at its end throughout.
+- A screenshot a page up shows the rows in stock's font and colours (the
+  arrivals in white, the test lines in yellow) and the slider beside the
+  bar.
+- Negative control (`--miss-arrow`): the same first click 3 px beside the
+  up arrow, on the panel, fails with the list still at its end (row 13).
+- At 640x480 (`--client-resolution 0`) the rows show in 290 px: 26 rows,
+  the long line in 5, the widest 284 px; every step passed the same way
+  (the bar's top, foot and middle gave rows 0, 17 and 9). In its screenshot
+  the rightmost text pixel is at x 302, inside the clip (309).

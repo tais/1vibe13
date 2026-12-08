@@ -10,6 +10,7 @@
 #include <Ja2/FullEngineCoopClientRuntime.h>
 #include <Ja2/FullEngineCoopClientScreen.h>
 #include <Ja2/FullEngineCoopClientMapPanel.h>
+#include <Ja2/FullEngineCoopClientMapMessages.h>
 #include <Ja2/FullEngineCoopClientStrategicMap.h>
 #include <Ja2/FullEngineCoopClientDoorMenuPolicy.h>
 #include <Ja2/ScreenIDs.h>
@@ -1713,9 +1714,44 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	PrintAsciiField("speed", panel.speed.data());
 	PrintAsciiField("balance", panel.balance.data());
 	std::printf(",\"faster_frame\":%u,\"slower_frame\":%u", unsigned(panel.fasterFrame), unsigned(panel.slowerFrame));
+	std::printf(",\"up_frame\":%u,\"down_frame\":%u,\"slider_y\":%d", unsigned(panel.upFrame),
+		unsigned(panel.downFrame), static_cast<int>(panel.sliderY));
+	// The message list (S3d): the history's lines, the list's wrapped rows,
+	// its top row, and the rows drawn.
+	const FullEngineCoopClientMapMessages* list = GetFullEngineCoopClientMapMessages();
+	const CoopSession::CoopMessageHistory* history = GetFullEngineCoopClientRuntime().messageHistory();
+	std::printf(",\"history_lines\":%llu,\"rows\":%llu,\"first\":%llu,\"messages\":[",
+		static_cast<unsigned long long>(history ? history->size() : 0),
+		static_cast<unsigned long long>(list ? list->rows() : 0), static_cast<unsigned long long>(list ? list->first() : 0));
+	for (std::size_t index = 0; index < panel.messageCount && index < panel.messages.size(); ++index)
+	{
+		std::printf("%s\"", index ? "," : "");
+		for (const wchar_t character : panel.messages[index])
+		{
+			if (character == L'\0') break;
+			if (character == L'"' || character == L'\\') std::printf("\\%c", static_cast<char>(character));
+			else if (character >= 32 && character < 127) std::printf("%c", static_cast<char>(character));
+		}
+		std::printf("\"");
+	}
+	std::printf("]");
+	// Each drawn row's width in the list's font, and the width a row shows in.
+	std::printf(",\"text_width\":%d,\"row_widths\":[", static_cast<int>(FullEngineCoopClientMapPanelMessageWidth()));
+	for (std::size_t index = 0; index < panel.messageCount && index < panel.messages.size(); ++index)
+	{
+		const auto& row = panel.messages[index];
+		std::size_t length = 0;
+		while (length < row.size() && row[length] != L'\0') ++length;
+		std::printf("%s%d", index ? "," : "", static_cast<int>(FullEngineCoopClientMapPanelTextWidth(row.data(), length)));
+	}
+	std::printf("]");
+	std::int32_t barTop = 0, barHeight = 0, slider = 0;
+	if (!FullEngineCoopClientMapPanelMessageBar(barTop, barHeight, slider)) barTop = barHeight = slider = 0;
+	std::printf(",\"bar\":[%d,%d,%d]", static_cast<int>(barTop), static_cast<int>(barHeight), static_cast<int>(slider));
 	using Hit = FullEngineCoopClientMapPanelHit;
 	const std::pair<const char*, Hit> parts[] = {{"panel_rect", Hit::Panel}, {"faster_rect", Hit::Faster},
-		{"slower_rect", Hit::Slower}, {"speed_rect", Hit::Speed}};
+		{"slower_rect", Hit::Slower}, {"speed_rect", Hit::Speed}, {"up_rect", Hit::MessageUp},
+		{"down_rect", Hit::MessageDown}, {"bar_rect", Hit::MessageBar}, {"list_rect", Hit::MessageList}};
 	for (const auto& part : parts)
 	{
 		FullEngineCoopClientMapPanelRect rect;
@@ -1727,17 +1763,19 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	FlushReply();
 }
 
-// MAP_KEY name: one of stock's strategic-map time keys (S3), queued as a
-// key press while the client shows the map: SPACE, PLUS, EQUALS, MINUS or UNDERSCORE.
+// MAP_KEY name: one of stock's strategic-map keys, queued as a key press
+// while the client shows the map: the time keys (S3) SPACE, PLUS, EQUALS,
+// MINUS, UNDERSCORE and the message list's (S3d) HOME, END, SHIFT_PGUP, SHIFT_PGDN.
 void ReplyMapKey(std::uint64_t request, std::string_view name) noexcept
 {
 	const std::pair<std::string_view, UINT32> keys[] = {{"SPACE", SPACE}, {"PLUS", '+'}, {"EQUALS", '='},
-		{"MINUS", '-'}, {"UNDERSCORE", '_'}};
+		{"MINUS", '-'}, {"UNDERSCORE", '_'}, {"HOME", HOME}, {"END", END}, {"SHIFT_PGUP", SHIFT_PGUP},
+		{"SHIFT_PGDN", SHIFT_PGDN}};
 	UINT32 key = 0;
 	for (const auto& entry : keys) if (entry.first == name) key = entry.second;
 	if (key == 0 || GetCurrentScreen() != INIT_SCREEN || GetFullEngineCoopClientMapPlot() == nullptr ||
 		GetInputQueueStatistics().queued)
-	{ ReplyError(request, "MAP_KEY needs SPACE, PLUS, EQUALS, MINUS or UNDERSCORE, the map shown and an idle input queue"); return; }
+	{ ReplyError(request, "MAP_KEY needs a stock map key name, the map shown and an idle input queue"); return; }
 	const auto before = GetInputQueueStatistics();
 	QueueEvent(KEY_DOWN, key, 0);
 	QueueEvent(KEY_UP, key, 0);
@@ -1799,6 +1837,32 @@ void ReplyMouseAt(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexc
 
 // CLICK x y LEFT|RIGHT: the pointer moved to (x, y) and one button press and
 // release queued there for the tactical Screen, as a player's mouse would.
+// MAP_HOLD x y LEFT|RIGHT n: a button held on the strategic map at (x, y)
+// for n of the input system's repeat events, then released there (S3d).
+void ReplyMapHold(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool right, std::uint64_t repeats) noexcept
+{
+	if (x >= static_cast<std::uint64_t>(SCREEN_WIDTH) || y >= static_cast<std::uint64_t>(SCREEN_HEIGHT) ||
+		repeats == 0 || repeats > 8 || GetCurrentScreen() != INIT_SCREEN || GetFullEngineCoopClientMapPlot() == nullptr ||
+		GetInputQueueStatistics().queued)
+	{
+		ReplyError(request, "MAP_HOLD needs a point, 1 to 8 repeats, the strategic map shown and an idle input queue");
+		return;
+	}
+	gusMouseXPos = static_cast<INT16>(x);
+	gusMouseYPos = static_cast<INT16>(y);
+	const auto before = GetInputQueueStatistics();
+	const UINT32 position = (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x);
+	QueueEvent(right ? RIGHT_BUTTON_DOWN : LEFT_BUTTON_DOWN, 0, position);
+	for (std::uint64_t repeat = 0; repeat < repeats; ++repeat)
+		QueueEvent(right ? RIGHT_BUTTON_REPEAT : LEFT_BUTTON_REPEAT, 0, position);
+	QueueEvent(right ? RIGHT_BUTTON_UP : LEFT_BUTTON_UP, 0, position);
+	const auto after = GetInputQueueStatistics();
+	const bool queued = after.accepted - before.accepted == repeats + 2 && after.dropped == before.dropped;
+	std::printf("%s{\"request\":%llu,\"kind\":\"map_hold\",\"queued\":%s,\"repeats\":%llu}", ReplyPrefix,
+		static_cast<unsigned long long>(request), queued ? "true" : "false", static_cast<unsigned long long>(repeats));
+	FlushReply();
+}
+
 void ReplyClick(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool right) noexcept
 {
 	// The tactical view, or the strategic map the client's INIT shell draws (S1).
@@ -1827,10 +1891,12 @@ void ReplyClick(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool ri
 // step queued there for the tactical Screen, with Alt held when asked.
 void ReplyWheel(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool up, bool alt) noexcept
 {
+	// The tactical view, or the strategic map the client's INIT shell draws (S3d).
+	const bool strategicMap = GetCurrentScreen() == INIT_SCREEN && GetFullEngineCoopClientMapPlot() != nullptr;
 	if (x >= static_cast<std::uint64_t>(SCREEN_WIDTH) || y >= static_cast<std::uint64_t>(SCREEN_HEIGHT) ||
-		GetCurrentScreen() != GAME_SCREEN)
+		(GetCurrentScreen() != GAME_SCREEN && !strategicMap))
 	{
-		ReplyError(request, "WHEEL needs a point on the screen while the tactical view is shown");
+		ReplyError(request, "WHEEL needs a point on the screen while the tactical view or the strategic map is shown");
 		return;
 	}
 	gusMouseXPos = static_cast<INT16>(x);
@@ -4021,6 +4087,17 @@ private:
 			for (auto& value : values) valid = valid && cursor.next(token) && ParseInteger(token, value);
 			if (!valid || !cursor.exhausted()) ReplyError(request, "MAP takes a sector's x and y");
 			else ReplyMap(request, values[0], values[1]);
+			return;
+		}
+		if (operation == "MAP_HOLD")
+		{
+			std::array<std::uint64_t, 3> values{};
+			std::string_view token, button;
+			bool valid = cursor.next(token) && ParseInteger(token, values[0]) && cursor.next(token) &&
+				ParseInteger(token, values[1]) && cursor.next(button) && (button == "LEFT" || button == "RIGHT") &&
+				cursor.next(token) && ParseInteger(token, values[2]) && cursor.exhausted();
+			if (!valid) ReplyError(request, "MAP_HOLD takes x, y, LEFT or RIGHT and a repeat count");
+			else ReplyMapHold(request, values[0], values[1], button == "RIGHT", values[2]);
 			return;
 		}
 		if (operation == "MAP_KEY")

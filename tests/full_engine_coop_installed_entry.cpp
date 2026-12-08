@@ -3,6 +3,7 @@
 // Native-only modes test preparation/entry/placement. The travel mode leaves
 // an A9 squad in the shipping runtime for the two-client campaign input runner.
 // The fixture never qualifies physical input or full campaign completion.
+#include "message.h"
 #include "types.h"
 #include "DedicatedCoopArrival.h"
 #include "DedicatedCoopRuntime.h"
@@ -851,6 +852,47 @@ void PollSectorMarker()
 // Fixture-only (JA2_COOP_ENTRY_QUEEN_DEATH=1, starter-victory mode): once A9 is
 // secured for peaceful play, run the stock death handling of Deidranna as if a
 // player merc had just killed her there (the finale itself is not seeded).
+// Fixture-only: once the probe writes messages-trigger.txt (a line count N)
+// with the players on the worldless map and readmitted after its checkpoint,
+// one long line and then N short ones go through stock's ScreenMsg, one every
+// 150 ms so each reaches the clients' history (the replicated log carries
+// only the newest lines). The map's message list then holds more rows than it
+// shows and wraps a message (S3d).
+void PollMessageSeed()
+{
+	static int lines = -1, sent = 0;
+	static std::chrono::steady_clock::time_point next{};
+	if (!gfProgramIsRunning || (lines >= 0 && sent > lines)) return;
+	if (lines < 0)
+	{
+		const std::filesystem::path trigger("messages-trigger.txt");
+		if (!std::filesystem::exists(trigger) || !GetDedicatedCoopRuntime().campaignEntered() ||
+			!IsDedicatedCoopStarterMissionMapReady() || IsJa2TacticalWorldLoaded() || DedicatedCoopArrivalDecisionPending())
+			return;
+		int count = 0;
+		if (FILE* file = std::fopen("messages-trigger.txt", "r"))
+		{
+			if (std::fscanf(file, "%d", &count) != 1) count = 0;
+			std::fclose(file);
+		}
+		lines = std::max(1, std::min(count, 30));
+	}
+	const auto now = std::chrono::steady_clock::now();
+	if (now < next) return;
+	next = now + std::chrono::milliseconds(150);
+	if (sent == 0)
+		ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"Co-op test long line: the map's message list wraps a message "
+			L"wider than its column into rows, as stock's MapScreenMessage does, so this one, long enough at every "
+			L"resolution, takes more than one row.");
+	else
+		ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"Co-op test line %d of %d", sent, lines);
+	if (++sent > lines)
+	{
+		std::printf("[co-op entry test] messages seeded: %d\n", lines);
+		std::fflush(stdout);
+	}
+}
+
 void PollQueenDeathSeed()
 {
 	static bool seeded = false;
@@ -2105,6 +2147,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollThrowItemSeed();
 	PollClearRouteSeed();
 	PollQueenDeathSeed();
+	PollMessageSeed();
 	PollSectorMarker();
 	PollKnockOutTrigger();
 	PollClimbTrigger();

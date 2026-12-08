@@ -3,6 +3,7 @@
 #include <Ja2/FullEngineCoopClientBattleNoticeInput.h>
 #include <Ja2/FullEngineCoopClientReturnToMapInput.h>
 #include <Ja2/FullEngineCoopClientMapPlot.h>
+#include <Ja2/FullEngineCoopClientMapMessages.h>
 #include <Ja2/FullEngineCoopClientMapTime.h>
 #include <Ja2/FullEngineCoopClientTextWrap.h>
 #include <cstring>
@@ -581,6 +582,54 @@ void MapPlot()
 }
 
 // Stock's map time controls over the replicated clock (S3).
+void MapMessages()
+{
+	FullEngineCoopClientMapMessages list;
+	list.observe(1, 0, 0, 9);
+	CHECK(list.first() == 0 && list.count() == 0 && !list.scrolls() && !list.upEnabled() && !list.downEnabled() &&
+		list.sliderOffset(48) == -1, "empty: nothing shows, no arrows, no slider");
+	list.observe(1, 5, 5, 9);
+	CHECK(list.first() == 0 && list.count() == 5 && !list.scrolls() && !list.upEnabled() && !list.downEnabled(),
+		"fewer rows than the list holds: all show, no scrolling");
+
+	// More rows than fit: stock moves to the end for each new message.
+	list.observe(1, 14, 14, 9);
+	CHECK(list.first() == 5 && list.count() == 9 && list.upEnabled() && !list.downEnabled() &&
+		list.sliderOffset(48) == 48, "a new message shows the end, the slider at the bottom");
+	list.up(1);
+	CHECK(list.first() == 4 && list.downEnabled() && list.sliderOffset(48) == 38, "a line up");
+	list.up(100);
+	CHECK(list.first() == 0 && !list.upEnabled() && list.downEnabled() && list.sliderOffset(48) == 0,
+		"up stops at the top");
+	list.down(9);
+	CHECK(list.first() == 5 && !list.downEnabled(), "a page down stops at the end");
+	list.top();
+	CHECK(list.first() == 0, "Home");
+	list.bottom();
+	CHECK(list.first() == 5, "End");
+
+	// The slider bar: its top and bottom half-slider jump to the ends;
+	// elsewhere the row whose slider sits centred there, halves rounded up.
+	list.barAt(2, 59, 11);
+	CHECK(list.first() == 0, "the bar's top");
+	list.barAt(58, 59, 11);
+	CHECK(list.first() == 5, "the bar's bottom");
+	list.barAt(29, 59, 11);
+	CHECK(list.first() == 3, "the bar's middle: (24 * 5 + 24) / 48");
+	list.barAt(59, 59, 11);
+	CHECK(list.first() == 3, "a press below the bar changes nothing");
+
+	// The same history keeps the place; a new message moves to the end; a
+	// new session starts over.
+	list.up(2);
+	list.observe(1, 14, 14, 9);
+	CHECK(list.first() == 1, "no new message: the place stays");
+	list.observe(1, 15, 15, 9);
+	CHECK(list.first() == 6, "a new message: the end");
+	list.observe(2, 3, 3, 9);
+	CHECK(list.first() == 0 && list.count() == 3 && !list.scrolls(), "a new session");
+}
+
 void MapTime()
 {
 	using Time = FullEngineCoopClientMapTime;
@@ -694,4 +743,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapTime(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); ContractMode(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapTime(); MapMessages(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); ContractMode(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }

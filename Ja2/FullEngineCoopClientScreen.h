@@ -124,6 +124,10 @@ class FullEngineCoopClientMapPlot;
 // The strategic map's route plot (S1), for the test driver; null while the
 // map is not shown.
 const FullEngineCoopClientMapPlot* GetFullEngineCoopClientMapPlot() noexcept;
+class FullEngineCoopClientMapMessages;
+// The map panel's message list (S3d), for the test driver; null while the
+// panel is not shown.
+const FullEngineCoopClientMapMessages* GetFullEngineCoopClientMapMessages() noexcept;
 
 // Read-only campaign status overlay in the existing native tactical renderer.
 void RenderFullEngineCoopClientCampaignStatus() noexcept;

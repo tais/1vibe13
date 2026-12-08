@@ -7073,7 +7073,9 @@ require_ordered_fragments(coop_map_panel_source
 foreach(coop_map_panel_forbidden IN ITEMS "guiSAVEBUFFER" "RestoreExternBackgroundRect" "RenderClock"
     "RenderMapScreenInterfaceBottom" "LoadMapScreenInterfaceBottom" "giTimeCompressMode" "WORLDTIMESTR"
     "GetWorldTotalMin" "LaptopSaveInfo" "TimeCompression(" "SetGameTimeCompressionLevel" "Compression()"
-    "TextTableKey::Day,")
+    "TextTableKey::Day," "DisplayStringsInMapScreenMessageList" "gMapScreenMessageList" "MapScreenMsgScroll"
+    "ChangeCurrentMapscreenMessageIndex" "MoveToEndOfMapScreenMessageList" "gubFirstMapscreenMessageIndex"
+    "DisplayScrollBarSlider" "guiSliderBar")
   string(FIND "${coop_map_panel_source}" "${coop_map_panel_forbidden}" coop_map_panel_position)
   if(NOT coop_map_panel_position EQUAL -1)
     message(FATAL_ERROR "The co-op client's map panel must not use ${coop_map_panel_forbidden}: it draws replicated state into the frame buffer only")
@@ -7102,6 +7104,58 @@ require_ordered_fragments(coop_strategic_map_source
   "nowMs - PromptStarted > 1000 + 50 * static_cast<std::uint64_t>(PromptText.size())"
   "ShadowVideoSurfaceRect(FRAME_BUFFER, PromptX, PromptY, PromptX + PromptWidth - 2, PromptY + PromptHeight - 2);"
   "RenderMercPopUpBoxFromIndex(PromptBox, static_cast<INT16>(PromptX), static_cast<INT16>(PromptY), FRAME_BUFFER)")
+
+# Stock's map message list in the client's panel (S3d): the client's own
+# view over the replicated message history, wrapped at stock's width, with
+# stock's arrows, slider bar, wheel and keys. Never the native list, its
+# index or its scroll functions.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapMessages.h" coop_map_messages_raw)
+strip_cxx_comments(coop_map_messages_raw coop_map_messages_source)
+require_ordered_fragments(coop_map_messages_source
+  "The map's message list must follow stock's: a new message shows the end, and the arrows and keys stop at its ends"
+  "if (lastSequence != last_) { last_ = lastSequence; first_ = end(); }"
+  "bool upEnabled() const noexcept { return scrolls() && first_ > 0; }"
+  "bool downEnabled() const noexcept { return scrolls() && first_ + shown_ < rows_; }"
+  "void up(std::size_t lines) noexcept { first_ -= (std::min)(lines, first_); }"
+  "void down(std::size_t lines) noexcept { first_ = (std::min)(first_ + lines, end()); }")
+require_ordered_fragments(coop_map_messages_source
+  "The map's message slider must use stock's formulas"
+  "return static_cast<std::int32_t>(static_cast<std::int64_t>(range) * static_cast<std::int64_t>(first_) /"
+  "if (offset < slider / 2) first_ = 0;"
+  "else if (offset >= height - slider / 2) first_ = end();"
+  "first_ = static_cast<std::size_t>((desired * static_cast<std::int64_t>(end()) + range / 2) / range);")
+require_ordered_fragments(coop_map_panel_source
+  "The client's map panel must draw stock's message list, its arrows and its slider from the view it is given"
+  "#define COOP_MAP_MESSAGE_FONT TINYFONT1"
+  "SetFontDestBuffer(FRAME_BUFFER, messageStart + 17, SCREEN_HEIGHT - 114, messageEnd, SCREEN_HEIGHT - 114 + 101, FALSE);"
+  "mprintf_coded(messageStart + MessageTextIndent, y, L\"%ls\", row.text);"
+  "SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);"
+  "BltVideoObject(FRAME_BUFFER, arrows, up, UI_BOTTOM.Button.ScrollUp.iX, UI_BOTTOM.Button.ScrollUp.iY,"
+  "BltVideoObject(FRAME_BUFFER, arrows, down, UI_BOTTOM.Button.ScrollDown.iX, UI_BOTTOM.Button.ScrollDown.iY,"
+  "BltVideoObject(FRAME_BUFFER, arrows, SliderFrame, MESSAGE_SCROLL_AREA_START_X + 2, sliderY,")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op Screen must list the message history in the map panel, wrapped at the list's width, from the list's own top row"
+  "const std::int32_t width = FullEngineCoopClientMapPanelMessageWidth();"
+  "FullEngineCoopClientWrapCount(text.c_str() + begin, text.size() - begin, width, measure)"
+  "MapMessages.observe(history ? history->sessionEpoch() : 0, history ? history->lastSequence() : 0, rows.size(),"
+  "view.messages[index] = {rows[MapMessages.first() + index].text.c_str(), rows[MapMessages.first() + index].color};")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op Screen must work the map's message list the stock ways: the wheel, the arrows on release and held, the keys"
+  "if (hit != Hit::MessageList && hit != Hit::MessageBar) return false;"
+  "if ((kind == MOUSE_WHEEL_UP) != (gGameSettings.fOptions[TOPTION_INVERT_WHEEL] != FALSE)) MapMessages.up(1);"
+  "if (hit == pressed) StepMapMessages(pressed, right);"
+  "MapMessageRepeatAt = now + 100;"
+  "if (MapPanelShown && HandleMapMessageMouse(event)) continue;"
+  "if (event.usParam == HOME) MapMessages.top();"
+  "else if (event.usParam == END) MapMessages.bottom();")
+foreach(coop_map_messages_forbidden IN ITEMS "DisplayStringsInMapScreenMessageList" "gMapScreenMessageList"
+    "MapScreenMsgScroll" "ChangeCurrentMapscreenMessageIndex" "MoveToEndOfMapScreenMessageList"
+    "gubFirstMapscreenMessageIndex" "DisplayScrollBarSlider")
+  string(FIND "${coop_stock_talk_screen_source}" "${coop_map_messages_forbidden}" coop_map_messages_position)
+  if(NOT coop_map_messages_position EQUAL -1)
+    message(FATAL_ERROR "The co-op Screen must not use the native map message list (${coop_map_messages_forbidden}): the client's list is its own view over the replicated history")
+  endif()
+endforeach()
 
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a
