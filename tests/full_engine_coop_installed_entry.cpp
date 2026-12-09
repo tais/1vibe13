@@ -6,6 +6,7 @@
 #include "message.h"
 #include "types.h"
 #include "DedicatedCoopArrival.h"
+#include "DedicatedCoopAssignment.h"
 #include "DedicatedCoopRuntime.h"
 #include "DedicatedCoopMissionBootstrap.h"
 #include "Exit Grids.h"
@@ -756,6 +757,22 @@ void PollDrassenSeed()
 	std::printf("[co-op entry test] drassen seeded: group=%u; leader=%u:%u; loyalty=%u; volunteers=%d; balance=%d\n",
 		unsigned(group->ubGroupID), unsigned(id.slot), unsigned(id.incarnation),
 		unsigned(gTownLoyalty[DRASSEN].ubRating), int(GetVolunteerPool()), int(LaptopSaveInfo.iCurrentBalance));
+	std::fflush(stdout);
+	// The militia box probe (S2e, JA2_COOP_ENTRY_MILITIA_BOX=1): the squad's
+	// second merc gets no leadership, so stock's militia box shows that merc's
+	// Train yellow with stock's leadership box; and the leader's training
+	// order without the player's yes to the unpaid fee (parameter 0) must be
+	// refused before anything is charged.
+	if (!std::getenv("JA2_COOP_ENTRY_MILITIA_BOX")) return;
+	TacticalActor* const second = group->pPlayerList->next ? ResolvePlayerGroupMember(group->pPlayerList->next) : nullptr;
+	if (!second) { Finish(false, "militia box fixture found no second merc in the squad"); return; }
+	second->statistics().leadership() = 0;
+	const TacticalEntityId leaderless = GetJa2TacticalEntityId(*second);
+	const INT32 before = LaptopSaveInfo.iCurrentBalance;
+	const auto unagreed = ApplyDedicatedCoopAssignment(id, static_cast<std::uint8_t>(DedicatedCoopAssignmentKind::TrainMilitia), 0);
+	std::printf("[co-op entry test] militia box seeded: leaderless=%u:%u; unagreed=%u; assignment=%d; charged=%d; fee=%d\n",
+		unsigned(leaderless.slot), unsigned(leaderless.incarnation), unsigned(unagreed), int(leader->assignment().current()),
+		int(before - LaptopSaveInfo.iCurrentBalance), int(DedicatedCoopMilitiaTrainingCost(leader)));
 	std::fflush(stdout);
 }
 

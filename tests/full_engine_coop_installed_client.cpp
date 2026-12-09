@@ -1745,7 +1745,9 @@ void PrintMapTeam() noexcept
 		// The squad box's results for the squads it lists (S2d).
 		for (std::size_t squad = 0; squad < replica.squadLines && squad < member.squadJoin.size(); ++squad)
 			std::printf("%s%u", squad ? "," : "", unsigned(member.squadJoin[squad]));
-		std::printf("]}");
+		// The militia box's reason, its number and the fee (S2e).
+		std::printf("],\"militia\":[%u,%u,%u]}", unsigned(member.militiaRefusal), unsigned(member.militiaValue),
+			unsigned(member.militiaFee));
 	}
 	std::printf("],\"squad_size\":%u,\"squad_lines\":%u,\"squad_counts\":[", haveTeam ? unsigned(replica.squadSize) : 0u,
 		haveTeam ? unsigned(replica.squadLines) : 0u);
@@ -1843,12 +1845,14 @@ void PrintMapAssign() noexcept
 	const FullEngineCoopClientMapAssignDrawn& drawn = GetFullEngineCoopClientMapAssignDrawn();
 	const TacticalEntityId merc = assign != nullptr ? assign->merc() : TacticalEntityId{};
 	std::printf(",\"assign\":{\"first\":%u,\"second\":%u,\"attribute\":%s,\"message\":%u,\"message_squad\":%u,"
-		"\"merc\":[%u,%u],\"frames\":%llu,\"boxes\":[",
+		"\"message_value\":%u,\"message_fee\":%u,\"merc\":[%u,%u],\"frames\":%llu,\"boxes\":[",
 		unsigned(assign != nullptr ? static_cast<unsigned>(assign->first()) : 0u),
 		unsigned(assign != nullptr ? static_cast<unsigned>(assign->second()) : 0u),
 		assign != nullptr && assign->attribute() ? "true" : "false",
 		unsigned(assign != nullptr ? static_cast<unsigned>(assign->message()) : 0u),
-		unsigned(assign != nullptr ? assign->messageSquad() : 0u), unsigned(merc.slot),
+		unsigned(assign != nullptr ? assign->messageSquad() : 0u),
+		unsigned(assign != nullptr ? assign->messageValue() : 0u),
+		unsigned(assign != nullptr ? assign->messageFee() : 0u), unsigned(merc.slot),
 		unsigned(merc.incarnation), static_cast<unsigned long long>(drawn.frames));
 	for (std::size_t column = 0; column < drawn.boxes.size(); ++column)
 	{
@@ -1867,11 +1871,15 @@ void PrintMapAssign() noexcept
 		}
 		std::printf("]}");
 	}
-	std::printf("],\"message_shown\":%s,\"message_rect\":[%d,%d,%d,%d],\"button\":[%d,%d,%d,%d],\"pressed\":%d",
+	// "button" is OK or YES, "button_no" NO (S2e's question).
+	std::printf("],\"message_shown\":%s,\"message_rect\":[%d,%d,%d,%d],\"button_count\":%u,\"button\":[%d,%d,%d,%d],"
+		"\"button_no\":[%d,%d,%d,%d],\"pressed\":%d",
 		drawn.message ? "true" : "false", static_cast<int>(drawn.messageX), static_cast<int>(drawn.messageY),
-		static_cast<int>(drawn.messageWidth), static_cast<int>(drawn.messageHeight), static_cast<int>(drawn.buttonX),
-		static_cast<int>(drawn.buttonY), static_cast<int>(drawn.buttonWidth), static_cast<int>(drawn.buttonHeight),
-		static_cast<int>(drawn.pressed));
+		static_cast<int>(drawn.messageWidth), static_cast<int>(drawn.messageHeight), unsigned(drawn.buttonCount),
+		static_cast<int>(drawn.buttonX[0]), static_cast<int>(drawn.buttonY[0]), static_cast<int>(drawn.buttonWidth),
+		static_cast<int>(drawn.buttonHeight), static_cast<int>(drawn.buttonX[1]), static_cast<int>(drawn.buttonY[1]),
+		static_cast<int>(drawn.buttonCount > 1 ? drawn.buttonWidth : 0),
+		static_cast<int>(drawn.buttonCount > 1 ? drawn.buttonHeight : 0), static_cast<int>(drawn.pressed));
 	PrintAsciiField("text", drawn.text.data());
 	std::printf("}");
 }

@@ -70,6 +70,13 @@ struct CoopCampaignTeamMember
 	// assignment menu's checks; NotListed past the listed squads and for
 	// everyone else.
 	std::array<std::uint8_t, CoopCampaignSquads> squadJoin{};
+	// The militia box (S2e), for a merc who passes BasicCanCharacterTrainMilitia
+	// (zero for everyone else): why stock's error report refuses training
+	// (CoopCampaignMilitiaRefusal), the number its message prints (the trainer
+	// slots for Trainers, the town for Full: 0 is no town, stock then names the
+	// sector), and the fee stock's question asks for the merc's sector (0 paid).
+	std::uint8_t militiaRefusal = 0, militiaValue = 0;
+	std::uint32_t militiaFee = 0;
 	std::int32_t contractEnd = 0;          // stock iEndofContractTime, in world minutes
 	std::uint16_t contractDays = 0;        // stock iTotalContractLength
 	// The Assignment column's training bar (DrawAssignment): progress of max.
@@ -105,7 +112,22 @@ inline constexpr std::uint16_t Repair = 1 << 4;       // CanCharacterRepair
 inline constexpr std::uint16_t RepairNoKit = 1 << 5;  // CanCharacterRepairButDoesntHaveARepairkit
 inline constexpr std::uint16_t RepairItems = 1 << 6;  // DoesCharacterHaveAnyItemsToRepair, every pass
 inline constexpr std::uint16_t Practise = 1 << 7;     // CanCharacterPractise
-inline constexpr std::uint16_t All = (1 << 8) - 1;
+inline constexpr std::uint16_t TrainMilitia = 1 << 8;       // CanCharacterTrainMilitia (S2e)
+inline constexpr std::uint16_t TrainMilitiaBasic = 1 << 9;  // BasicCanCharacterTrainMilitia (S2e)
+inline constexpr std::uint16_t All = (1 << 10) - 1;
+}
+// The militia box (S2e): stock's MilitiaTrainingRefusal codes, the checks
+// CanCharacterTrainMilitiaWithErrorReport makes in its order.
+namespace CoopCampaignMilitiaRefusal
+{
+inline constexpr std::uint8_t Allowed = 0;
+inline constexpr std::uint8_t Enemies = 1;       // New113HAMMessage[5]
+inline constexpr std::uint8_t NoVolunteers = 2;  // szSMilitiaResourceText[4]
+inline constexpr std::uint8_t NoGuns = 3;        // szSMilitiaResourceText[5]
+inline constexpr std::uint8_t Leadership = 4;    // New113HAMMessage[6]
+inline constexpr std::uint8_t Loyalty = 5;       // zMarksMapScreenText[20]
+inline constexpr std::uint8_t Full = 6;          // zMarksMapScreenText[21]
+inline constexpr std::uint8_t Trainers = 7;      // gzLateLocalizedString[47]
 }
 // The squad box (S2d): stock's CanCharacterSquad results (CHARACTER_*_SQUAD,
 // -6..1) plus 7, so that 0 can stand for a squad the box does not list.
@@ -163,6 +185,16 @@ inline bool ValidCoopCampaignTeam(const CoopCampaignTeam& value) noexcept
 			if (join > CoopCampaignSquadJoin::Can ||
 				(join && (squad >= value.squadLines || member.vehicleActor || !member.life))) return false;
 		}
+		// The militia box: stock's full check includes its basic one; a
+		// reason, its number and a fee only for a merc who passes the basic
+		// check, the number only for the two messages that print one.
+		namespace Refusal = CoopCampaignMilitiaRefusal;
+		const bool basic = (member.assignMenu & CoopCampaignAssignMenu::TrainMilitiaBasic) != 0;
+		if ((member.assignMenu & CoopCampaignAssignMenu::TrainMilitia) && !basic) return false;
+		if (member.militiaRefusal > Refusal::Trainers || member.militiaFee > 0x7FFFFFFFu) return false;
+		if (!basic && (member.militiaRefusal || member.militiaValue || member.militiaFee)) return false;
+		if (member.militiaValue && member.militiaRefusal != Refusal::Full && member.militiaRefusal != Refusal::Trainers)
+			return false;
 	}
 	return true;
 }
@@ -178,7 +210,8 @@ inline bool SameCoopCampaignTeamMember(const CoopCampaignTeamMember& a, const Co
 		a.destinationFromPath == b.destinationFromPath && a.vehicleActor == b.vehicleActor &&
 		a.tacticalVehicle == b.tacticalVehicle && a.aimMerc == b.aimMerc && a.vehiclePassengers == b.vehiclePassengers &&
 		a.salary == b.salary && a.epc == b.epc && a.assignMenu == b.assignMenu && a.trainable == b.trainable &&
-		a.squadJoin == b.squadJoin &&
+		a.squadJoin == b.squadJoin && a.militiaRefusal == b.militiaRefusal && a.militiaValue == b.militiaValue &&
+		a.militiaFee == b.militiaFee &&
 		a.contractEnd == b.contractEnd && a.contractDays == b.contractDays && a.progress == b.progress &&
 		a.progressMax == b.progressMax;
 }
@@ -232,10 +265,12 @@ inline bool EncodeCoopCampaignTeam(const CoopCampaignTeam& value, CoopCampaignTe
 		put(at + 26, m.progress, 2); put(at + 28, m.progressMax, 2); put(at + 30, m.assignMenu, 2);
 		put(at + 32, m.salary[0], 4); put(at + 36, m.salary[1], 4); put(at + 40, m.salary[2], 4);
 		put(at + 44, m.trainable, 2);
+		bytes[at + 46] = m.militiaRefusal; bytes[at + 47] = m.militiaValue;
 		// Two squads a byte, the lower squad in the low nibble.
 		for (std::size_t squad = 0; squad < CoopCampaignSquads; ++squad)
 			bytes[at + 48 + squad / 2] = static_cast<std::uint8_t>(bytes[at + 48 + squad / 2] |
 				(m.squadJoin[squad] << (squad % 2 ? 4 : 0)));
+		put(at + 48 + CoopCampaignSquads / 2, m.militiaFee, 4);
 	}
 	output = bytes; size = at;
 	return true;
@@ -265,10 +300,6 @@ inline bool DecodeCoopCampaignTeam(const std::uint8_t* bytes, std::size_t size, 
 	for (std::size_t i = 0; i < value.memberCount; ++i, at += CoopCampaignTeamMemberWireSize)
 	{
 		if (bytes[at + 19] & ~63u) return false;
-		for (std::size_t spare = at + 46; spare < at + 48; ++spare)
-			if (bytes[spare]) return false;
-		for (std::size_t spare = at + 48 + CoopCampaignSquads / 2; spare < at + CoopCampaignTeamMemberWireSize; ++spare)
-			if (bytes[spare]) return false;
 		auto& m = value.members[i];
 		m.actor = {static_cast<std::uint16_t>(get(at, 2)), static_cast<std::uint32_t>(get(at + 2, 4))};
 		m.profile = static_cast<std::uint16_t>(get(at + 6, 2));
@@ -292,6 +323,8 @@ inline bool DecodeCoopCampaignTeam(const std::uint8_t* bytes, std::size_t size, 
 		m.assignMenu = static_cast<std::uint16_t>(get(at + 30, 2)); m.trainable = static_cast<std::uint16_t>(get(at + 44, 2));
 		for (std::size_t squad = 0; squad < CoopCampaignSquads; ++squad)
 			m.squadJoin[squad] = static_cast<std::uint8_t>((bytes[at + 48 + squad / 2] >> (squad % 2 ? 4 : 0)) & 15);
+		m.militiaRefusal = bytes[at + 46]; m.militiaValue = bytes[at + 47];
+		m.militiaFee = static_cast<std::uint32_t>(get(at + 48 + CoopCampaignSquads / 2, 4));
 	}
 	if (!ValidCoopCampaignTeam(value)) return false;
 	output = value;

@@ -2718,8 +2718,9 @@ const wchar_t* MapSquadName(std::uint8_t squad, bool messages) noexcept
 
 // A line of stock's assignment boxes (CreateAssignmentsBox, CreateEPCBox,
 // CreateMercRemoveAssignBox, CreateTrainingBox, CreateAttributeBox,
-// CreateRepairBox's Items and Cancel, and CreateSquadBox: each listed squad
-// with its headcount of stock's squad size, then Cancel).
+// CreateRepairBox's Items and Cancel, CreateSquadBox: each listed squad
+// with its headcount of stock's squad size, then Cancel; DisplayMilitiaMenu's
+// Train and Cancel).
 const wchar_t* MapAssignLine(FullEngineCoopClientMapAssign::Box box, std::uint8_t line,
 	const CoopSession::CoopCampaignTeamMember& member) noexcept
 {
@@ -2757,6 +2758,8 @@ const wchar_t* MapAssignLine(FullEngineCoopClientMapAssign::Box box, std::uint8_
 		case Assign::Box::Attribute: return pAttributeMenuStrings[line];
 		// pRepairStrings: 0 Items, 2 Cancel.
 		case Assign::Box::RepairItems: return pRepairStrings[line == Assign::RepairItems ? 0 : 2];
+		// szMilitiaText: MILITIA_MENU_TRAIN 0, MILITIA_MENU_CANCEL 3 (Assignments.cpp's own enum).
+		case Assign::Box::Militia: return szMilitiaText[line == Assign::MilitiaTrain ? 0 : 3];
 		default: return L"";
 	}
 }
@@ -2804,9 +2807,11 @@ void RenderMapAssign(const FullEngineCoopClientRuntime& runtime) noexcept
 		fill(view.boxes[0], MapAssign.first());
 		if (MapAssign.second() != Assign::Box::None) fill(view.boxes[1], MapAssign.second());
 		if (MapAssign.attribute()) fill(view.boxes[2], Assign::Box::Attribute);
-		// The squad box hangs from On Duty, the first line of the main and EPC boxes.
+		// The squad box hangs from On Duty, the first line of the main and EPC
+		// boxes; the militia box from Militia (DetermineBoxPositions).
 		view.parentLine = MapAssign.second() == Assign::Box::RepairItems ? Assign::Repair
-			: MapAssign.second() == Assign::Box::Squad ? Assign::OnDuty : Assign::Train;
+			: MapAssign.second() == Assign::Box::Squad ? Assign::OnDuty
+			: MapAssign.second() == Assign::Box::Militia ? Assign::Militia : Assign::Train;
 		RenderFullEngineCoopClientMapAssign(&view);
 		// Boxes that could not be drawn must not take the mouse.
 		if (GetFullEngineCoopClientMapAssignDrawn().boxes[0].kind == Assign::Box::None) CloseMapAssign();
@@ -2816,32 +2821,66 @@ void RenderMapAssign(const FullEngineCoopClientRuntime& runtime) noexcept
 	{
 		// Stock's boxes: pMapErrorString[41], zMarksMapScreenText[19] and
 		// [18] with the merc's name for their %s; the squad box's
-		// (SquadMenuBtnCallback) with the merc's name, then the squad's.
+		// (SquadMenuBtnCallback) with the merc's name, then the squad's; the
+		// militia box's (CanCharacterTrainMilitiaWithErrorReport) with the
+		// merc's name, the town (a sector without one by its short name) or
+		// the trainer slots; the fee's question as stock builds it
+		// ("%s%d. %s") and its "can't afford" box with the fee.
 		const std::uint8_t squad = MapAssign.messageSquad();
+		const wchar_t* const name = MapTeamNames[static_cast<std::size_t>(member - MapTeamReplica.members.data())].data();
+		std::array<wchar_t, 16> number{};
+		std::array<wchar_t, 64> place{};
+		const auto count = [&number](std::uint32_t value) noexcept {
+			if ((std::swprintf)(number.data(), number.size(), L"%u", unsigned(value)) < 0) number[0] = L'\0';
+			return number.data();
+		};
 		const wchar_t* format = L"";
-		const wchar_t* squadName = L"";
+		std::array<const wchar_t*, 3> args{};
 		switch (MapAssign.message())
 		{
-			case Assign::Message::OnTheMove: format = pMapErrorString[41]; break;
-			case Assign::Message::NoMedKit: format = zMarksMapScreenText[19]; break;
-			case Assign::Message::NoRepairKit: format = zMarksMapScreenText[18]; break;
-			case Assign::Message::SquadMoving: format = pMapErrorString[36]; squadName = MapSquadName(squad, true); break;
-			case Assign::Message::SquadVehicle: format = pMapErrorString[37]; break;
-			case Assign::Message::SquadTooFar: format = pMapErrorString[20]; squadName = MapSquadName(squad, true); break;
-			case Assign::Message::SquadFull: format = pMapErrorString[19]; squadName = MapSquadName(squad, true); break;
-			case Assign::Message::SquadCannot: format = pMapErrorString[38]; squadName = pLongAssignmentStrings[squad]; break;
+			case Assign::Message::OnTheMove: format = pMapErrorString[41]; args = {name}; break;
+			case Assign::Message::NoMedKit: format = zMarksMapScreenText[19]; args = {name}; break;
+			case Assign::Message::NoRepairKit: format = zMarksMapScreenText[18]; args = {name}; break;
+			case Assign::Message::SquadMoving: format = pMapErrorString[36]; args = {name, MapSquadName(squad, true)}; break;
+			case Assign::Message::SquadVehicle: format = pMapErrorString[37]; args = {name}; break;
+			case Assign::Message::SquadTooFar: format = pMapErrorString[20]; args = {name, MapSquadName(squad, true)}; break;
+			case Assign::Message::SquadFull: format = pMapErrorString[19]; args = {name, MapSquadName(squad, true)}; break;
+			case Assign::Message::SquadCannot: format = pMapErrorString[38]; args = {name, pLongAssignmentStrings[squad]}; break;
+			case Assign::Message::MilitiaEnemies: format = New113HAMMessage[5]; break;
+			case Assign::Message::MilitiaNoVolunteers: format = szSMilitiaResourceText[4]; break;
+			case Assign::Message::MilitiaNoGuns: format = szSMilitiaResourceText[5]; break;
+			case Assign::Message::MilitiaLeadership: format = New113HAMMessage[6]; args = {name}; break;
+			case Assign::Message::MilitiaLoyalty: format = zMarksMapScreenText[20]; break;
+			case Assign::Message::MilitiaFull:
+				format = zMarksMapScreenText[21];
+				if (MapAssign.messageValue() > BLANK_SECTOR && MapAssign.messageValue() < MAX_TOWNS)
+					args = {pTownNames[MapAssign.messageValue()]};
+				else
+				{
+					// GetShortSectorString's "A9" (its buffer is stock's 128-character string).
+					std::array<CHAR16, 128> sector{};
+					GetShortSectorString(member->x, member->y, sector.data());
+					for (std::size_t at = 0; at + 1 < place.size() && sector[at] != L'\0'; ++at) place[at] = sector[at];
+					args = {place.data()};
+				}
+				break;
+			case Assign::Message::MilitiaTrainers: format = gzLateLocalizedString[47]; args = {count(MapAssign.messageValue())}; break;
+			case Assign::Message::MilitiaFee:
+				format = L"%s%d. %s";
+				args = {pMilitiaConfirmStrings[0], count(MapAssign.messageFee()), pMilitiaConfirmStrings[1]};
+				break;
+			case Assign::Message::MilitiaCantAfford: format = pMilitiaConfirmStrings[8]; args = {count(MapAssign.messageFee())}; break;
 			default: break;
 		}
-		const std::array<const wchar_t*, 2> names{
-			MapTeamNames[static_cast<std::size_t>(member - MapTeamReplica.members.data())].data(), squadName};
+		// Each %s and %d takes the next argument, as stock's swprintf calls do.
 		std::size_t out = 0, used = 0;
 		for (const wchar_t* at = format; at != nullptr && *at != L'\0' && out + 1 < MapAssignText.size(); ++at)
 		{
-			if (at[0] == L'%' && at[1] == L's')
+			if (at[0] == L'%' && (at[1] == L's' || at[1] == L'd'))
 			{
-				const wchar_t* name = used < names.size() && names[used] != nullptr ? names[used] : L"";
+				const wchar_t* arg = used < args.size() && args[used] != nullptr ? args[used] : L"";
 				++used;
-				for (const wchar_t* n = name; *n != L'\0' && out + 1 < MapAssignText.size(); ++n) MapAssignText[out++] = *n;
+				for (const wchar_t* n = arg; *n != L'\0' && out + 1 < MapAssignText.size(); ++n) MapAssignText[out++] = *n;
 				++at;
 				continue;
 			}
@@ -2850,7 +2889,8 @@ void RenderMapAssign(const FullEngineCoopClientRuntime& runtime) noexcept
 		MapAssignText[out] = L'\0';
 		FullEngineCoopClientMapAssignMessageView message;
 		message.text = MapAssignText.data();
-		message.ok = pMessageStrings[MSG_OK];
+		message.ok = pMessageStrings[MapAssign.question() ? MSG_YES : MSG_OK];
+		message.no = MapAssign.question() ? pMessageStrings[MSG_NO] : nullptr;
 		message.pressed = MapAssignPressed;
 		RenderFullEngineCoopClientMapAssignMessage(&message);
 		// Nor a box nobody can see.
@@ -3055,10 +3095,11 @@ void SendMapSleep(FullEngineCoopClientRuntime& runtime, const CoopSession::CoopC
 	SendMapTeamAction(runtime, request);
 }
 
-// An assignment menu choice (the co-op assignment codes: 2 doctor, 3
-// patient, 4 repair, 5 train self with stock's stat + 1); the server checks
-// it again (DedicatedCoopAssignment). False when the choice should have gone
-// out and did not (a request still in flight).
+// An assignment menu choice (the co-op assignment codes: 1 squad with the
+// squad + 1, 2 doctor, 3 patient, 4 repair, 5 train self with stock's stat +
+// 1, 6 train militia with 1 for the player's yes to the fee); the server
+// checks it again (DedicatedCoopAssignment). False when the choice should
+// have gone out and did not (a request still in flight).
 bool SendMapAssign(FullEngineCoopClientRuntime& runtime, const FullEngineCoopClientMapAssign::Choice& choice) noexcept
 {
 	if (!choice.send()) return true;
@@ -3126,10 +3167,13 @@ bool HandleMapContractInput(FullEngineCoopClientRuntime& runtime, const InputAto
 
 // Stock's assignment menu (S2c) sits over everything, like the contract
 // menu. Its OK box takes all input, as stock's message box screen does:
-// Enter, Esc, n or o close it, and OK acts on release over the button. The
-// boxes take every click and the wheel (their line callbacks, the screen
-// mask's AssignmentScreenMaskBtnCallback elsewhere), and Esc closes them. A
-// choice that cannot go out leaves the menu as it was for another try.
+// Enter, Esc, n or o close it, and OK acts on release over the button; the
+// militia fee's question (S2e) answers YES to Enter or y, NO to Esc or n,
+// and a button on release over the button it was pressed on. The boxes take
+// every click and the wheel (their line callbacks, the screen mask's
+// AssignmentScreenMaskBtnCallback elsewhere), and Esc closes them. A choice
+// that cannot go out leaves the menu (or the question) as it was for another
+// try.
 bool HandleMapAssignInput(FullEngineCoopClientRuntime& runtime, const InputAtom& event) noexcept
 {
 	using Assign = FullEngineCoopClientMapAssign;
@@ -3145,14 +3189,23 @@ bool HandleMapAssignInput(FullEngineCoopClientRuntime& runtime, const InputAtom&
 	}
 	if (MapAssign.message() != Assign::Message::None)
 	{
-		if (kind == KEY_DOWN && (event.usParam == ESC || event.usParam == ENTER || event.usParam == 'n' || event.usParam == 'o'))
-			MapAssign.answer();
-		else if (kind == LEFT_BUTTON_DOWN) MapAssignPressed = FullEngineCoopClientMapAssignMessageButtonAt(x, y) ? 0 : -1;
+		const Assign before = MapAssign;
+		const auto answer = [&](bool yes) noexcept {
+			if (!SendMapAssign(runtime, MapAssign.answer(yes))) MapAssign = before;
+		};
+		if (MapAssign.question())
+		{
+			if (kind == KEY_DOWN && (event.usParam == ESC || event.usParam == 'n')) answer(false);
+			else if (kind == KEY_DOWN && (event.usParam == ENTER || event.usParam == 'y')) answer(true);
+		}
+		else if (kind == KEY_DOWN && (event.usParam == ESC || event.usParam == ENTER || event.usParam == 'n' || event.usParam == 'o'))
+			answer(true);
+		if (kind == LEFT_BUTTON_DOWN) MapAssignPressed = FullEngineCoopClientMapAssignMessageButtonAt(x, y);
 		else if (kind == LEFT_BUTTON_UP)
 		{
 			const std::int32_t pressed = MapAssignPressed;
 			MapAssignPressed = -1;
-			if (pressed == 0 && FullEngineCoopClientMapAssignMessageButtonAt(x, y)) MapAssign.answer();
+			if (pressed >= 0 && pressed == FullEngineCoopClientMapAssignMessageButtonAt(x, y)) answer(pressed == 0);
 		}
 		if (MapAssign.message() == Assign::Message::None) MapAssignPressed = -1;
 		return true;
@@ -3170,7 +3223,10 @@ bool HandleMapAssignInput(FullEngineCoopClientRuntime& runtime, const InputAtom&
 	{
 		const Assign before = MapAssign;
 		const FullEngineCoopClientMapAssignHit hit = FullEngineCoopClientMapAssignAt(x, y);
-		if (!SendMapAssign(runtime, MapAssign.release(hit.box, hit.line, kind == RIGHT_BUTTON_UP, *member))) MapAssign = before;
+		std::int32_t balance = 0;
+		const bool known = MapContractBalance(runtime, balance);
+		if (!SendMapAssign(runtime, MapAssign.release(hit.box, hit.line, kind == RIGHT_BUTTON_UP, *member, known, balance)))
+			MapAssign = before;
 	}
 	return true;
 }

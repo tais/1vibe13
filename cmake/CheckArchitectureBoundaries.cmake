@@ -7415,14 +7415,15 @@ endforeach()
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapAssignPanel.cpp" coop_map_assign_panel_raw)
 strip_cxx_comments(coop_map_assign_panel_raw coop_map_assign_panel_source)
 require_ordered_fragments(coop_map_assign_panel_source
-  "The client's assignment boxes must be stock's popup boxes, centred but for the squad box (CreateSquadBox), placed as DetermineBoxPositions places them, the message DoMapMessageBox's OK"
+  "The client's assignment boxes must be stock's popup boxes, centred but for the squad box (CreateSquadBox), placed as DetermineBoxPositions places them, the message DoMapMessageBox's OK (YES and NO for the militia fee's question)"
   "(column > 0 && Drawn.boxes[column - 1].kind == Box::None))"
   "x = before.x + before.width;"
   "y = before.y + (column == 1 ? before.lineHeight * view->parentLine : 0);"
   "popup.centred = box->kind != FullEngineCoopClientMapAssign::Box::Squad;"
   "Boxes[column].render(&popup);"
   "for (std::size_t column = Boxes.size(); column-- > 0;)"
-  "message.buttonCount = 1;"
+  "message.buttons = {view->ok, view->no};"
+  "message.buttonCount = view->no != nullptr ? 2 : 1;"
   "Message.render(&message);")
 foreach(coop_map_assign_panel_forbidden IN ITEMS "guiSAVEBUFFER" "Text.h" "ghAssignmentBox" "ghTrainingBox"
     "ghAttributeBox" "ghRepairBox" "ghEpcBox" "fShowAssignmentMenu" "CreateAssignmentsBox" "PauseGame"
@@ -7438,7 +7439,8 @@ require_ordered_fragments(coop_map_team_screen_source
   "request.destinationY = choice.stat;"
   "if (kind == KEY_DOWN && (event.usParam == ESC || event.usParam == ENTER || event.usParam == 'n' || event.usParam == 'o'))"
   "if (kind == MOUSE_WHEEL_UP || kind == MOUSE_WHEEL_DOWN) return true;"
-  "if (!SendMapAssign(runtime, MapAssign.release(hit.box, hit.line, kind == RIGHT_BUTTON_UP, *member))) MapAssign = before;"
+  "const bool known = MapContractBalance(runtime, balance);"
+  "if (!SendMapAssign(runtime, MapAssign.release(hit.box, hit.line, kind == RIGHT_BUTTON_UP, *member, known, balance)))"
   "if (hit.part == Part::Assignment && leftRelease)"
   "!FullEngineCoopClientMapTeamRegion(list) || !MapTeamRowY(member->actor, rowY))"
   "MapAssignX = list.x + 120;"
@@ -7460,10 +7462,10 @@ require_ordered_fragments(coop_map_team_screen_source
   "case Assign::Box::RepairItems: return pRepairStrings[line == Assign::RepairItems ? 0 : 2];"
   "if (!MapAssignAllowed(runtime)) CloseMapAssign();"
   "if (GetFullEngineCoopClientMapAssignDrawn().boxes[0].kind == Assign::Box::None) CloseMapAssign();"
-  "case Assign::Message::OnTheMove: format = pMapErrorString[41]; break;"
-  "case Assign::Message::NoMedKit: format = zMarksMapScreenText[19]; break;"
-  "case Assign::Message::NoRepairKit: format = zMarksMapScreenText[18]; break;"
-  "message.ok = pMessageStrings[MSG_OK];"
+  "case Assign::Message::OnTheMove: format = pMapErrorString[41]; args = {name}; break;"
+  "case Assign::Message::NoMedKit: format = zMarksMapScreenText[19]; args = {name}; break;"
+  "case Assign::Message::NoRepairKit: format = zMarksMapScreenText[18]; args = {name}; break;"
+  "message.ok = pMessageStrings[MapAssign.question() ? MSG_YES : MSG_OK];"
   "if (!GetFullEngineCoopClientMapAssignDrawn().message) CloseMapAssign();"
   "MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !MapAssign.active() &&"
   "CloseMapContract(); CloseMapAssign();"
@@ -7540,12 +7542,12 @@ require_ordered_fragments(coop_map_team_screen_source
   "return messages ? pLongAssignmentStrings[squad] : pSquadMenuStrings[squad];"
   "if (line >= Assign::SquadLines(member)) return pSquadMenuStrings[NUMBER_OF_SQUADS];"
   "L\"%ls ( %d/%d )\", MapSquadName(line, false), count, size)"
-  ": MapAssign.second() == Assign::Box::Squad ? Assign::OnDuty : Assign::Train;"
-  "case Assign::Message::SquadMoving: format = pMapErrorString[36]; squadName = MapSquadName(squad, true); break;"
-  "case Assign::Message::SquadVehicle: format = pMapErrorString[37]; break;"
-  "case Assign::Message::SquadTooFar: format = pMapErrorString[20]; squadName = MapSquadName(squad, true); break;"
-  "case Assign::Message::SquadFull: format = pMapErrorString[19]; squadName = MapSquadName(squad, true); break;"
-  "case Assign::Message::SquadCannot: format = pMapErrorString[38]; squadName = pLongAssignmentStrings[squad]; break;")
+  ": MapAssign.second() == Assign::Box::Squad ? Assign::OnDuty"
+  "case Assign::Message::SquadMoving: format = pMapErrorString[36]; args = {name, MapSquadName(squad, true)}; break;"
+  "case Assign::Message::SquadVehicle: format = pMapErrorString[37]; args = {name}; break;"
+  "case Assign::Message::SquadTooFar: format = pMapErrorString[20]; args = {name, MapSquadName(squad, true)}; break;"
+  "case Assign::Message::SquadFull: format = pMapErrorString[19]; args = {name, MapSquadName(squad, true)}; break;"
+  "case Assign::Message::SquadCannot: format = pMapErrorString[38]; args = {name, pLongAssignmentStrings[squad]}; break;")
 require_ordered_fragments(coop_assignment_source
   "The server's squad orders (a squad, or any squad) must follow stock's SquadMenuBtnCallback and refuse what co-op leaves out"
   "bool DedicatedCoopSquadChangeDeferred(const TacticalActor& merc) noexcept"
@@ -7559,6 +7561,115 @@ require_ordered_fragments(coop_assignment_source
   "SetSoldierExitVehicleInsertionData(merc, merc->deployment().vehicleId(), merc->deployment().groupId());"
   "merc->assignment().mergeTraversalAllowance() = 0;"
   "merc->assignment().desiredSquad() = NO_ASSIGNMENT;")
+
+# S2e, stock's militia box from the main box's Militia line: stock's militia
+# error report becomes MilitiaTrainingRefusal's reasons (its boxes stay, over
+# the reasons, in its order); the server sends the Train line's two checks,
+# the reason with the number its message prints and the sector's fee; the
+# client's model shades and answers as HandleShadingOfLinesForMilitiaMenu and
+# MilitiaMenuBtnCallback do and asks stock's fee question; the Screen draws
+# stock's texts; the server charges a fee only with the player's yes to it.
+file(READ "${SOURCE_ROOT}/Strategic/Assignments.cpp" coop_militia_stock_source)
+require_ordered_fragments(coop_militia_stock_source
+  "Stock's militia error report must show its boxes over MilitiaTrainingRefusal's reasons, checked in stock's order, and stock's militia box lines must keep their order (the client names them szMilitiaText[0] and [3])"
+  "MILITIA_MENU_TRAIN,"
+  "MILITIA_MENU_DRILL,"
+  "MILITIA_MENU_DOCTOR,"
+  "MILITIA_MENU_CANCEL,"
+  "UINT8 MilitiaTrainingRefusal( TacticalActor *pSoldier, UINT8 *pubTrainersAllowed )"
+  "return( MILITIA_TRAINING_REFUSED_ENEMIES );"
+  "return ( MILITIA_TRAINING_REFUSED_NO_VOLUNTEERS );"
+  "return ( MILITIA_TRAINING_REFUSED_NO_GUNS );"
+  "return ( MILITIA_TRAINING_REFUSED_LEADERSHIP );"
+  "return ( MILITIA_TRAINING_REFUSED_LOYALTY );"
+  "return ( MILITIA_TRAINING_REFUSED_FULL );"
+  "*pubTrainersAllowed = ubFacilityTrainersAllowed;"
+  "return ( MILITIA_TRAINING_REFUSED_TRAINERS );"
+  "return ( MILITIA_TRAINING_ALLOWED );"
+  "BOOLEAN CanCharacterTrainMilitiaWithErrorReport( TacticalActor *pSoldier )"
+  "switch ( MilitiaTrainingRefusal( pSoldier, &ubTrainersAllowed ) )"
+  "DoScreenIndependantMessageBox( New113HAMMessage[5], MSG_BOX_FLAG_OK, NULL );"
+  "swprintf( sString, szSMilitiaResourceText[4] );"
+  "swprintf( sString, szSMilitiaResourceText[5] );"
+  "swprintf(sString, New113HAMMessage[6], pSoldier->GetName());"
+  "DoScreenIndependantMessageBox( zMarksMapScreenText[ 20 ], MSG_BOX_FLAG_OK, NULL );"
+  "swprintf( sString, zMarksMapScreenText[ 21 ], sStringA );"
+  "swprintf( sString, zMarksMapScreenText[ 21 ], pTownNames[ bTownId ] );"
+  "swprintf( sString, gzLateLocalizedString[ 47 ], ubTrainersAllowed );")
+require_ordered_fragments(coop_map_assign_capture_source
+  "The server must send the militia box's Train checks, stock's reason with the number its message prints, and the fee stock's question asks, worked out for every merc on every capture"
+  "check(CanCharacterPractise(&soldier), Menu::Practise);"
+  "void WorkOutMilitiaChecks(TacticalActor& soldier, CoopSession::CoopCampaignTeamMember& member) noexcept"
+  "member.assignMenu = static_cast<std::uint16_t>(member.assignMenu & ~(Menu::TrainMilitia | Menu::TrainMilitiaBasic));"
+  "if (BasicCanCharacterTrainMilitia(&soldier) == FALSE) return;"
+  "member.assignMenu = static_cast<std::uint16_t>(member.assignMenu | Menu::TrainMilitiaBasic);"
+  "if (CanCharacterTrainMilitia(&soldier) != FALSE)"
+  "member.assignMenu = static_cast<std::uint16_t>(member.assignMenu | Menu::TrainMilitia);"
+  "member.militiaRefusal = MilitiaTrainingRefusal(&soldier, &trainers);"
+  "if (member.militiaRefusal == MILITIA_TRAINING_REFUSED_TRAINERS) member.militiaValue = trainers;"
+  "else if (member.militiaRefusal == MILITIA_TRAINING_REFUSED_FULL)"
+  "member.militiaValue = town != BLANK_SECTOR && town < MAX_TOWNS ? town : 0;"
+  "member.militiaFee = static_cast<std::uint32_t>(std::clamp<INT32>(DedicatedCoopMilitiaTrainingCost(&soldier), 0, 0x7FFFFFFF));"
+  "menuCache[cached++] = {member.actor, member.assignMenu, member.trainable};"
+  "WorkOutMilitiaChecks(*menuSoldiers[index], member);")
+# The fee the question quotes must be the fee the server charges: the
+# militia checks never come from the menu cache's earlier captures.
+foreach(coop_militia_cached IN ITEMS "known->militiaFee" "known->militiaRefusal" "known->militiaValue")
+  string(FIND "${coop_map_assign_capture_source}" "${coop_militia_cached}" coop_militia_cached_position)
+  if(NOT coop_militia_cached_position EQUAL -1)
+    message(FATAL_ERROR "The militia checks must be worked out on every capture, not cached ('${coop_militia_cached}')")
+  endif()
+endforeach()
+require_ordered_fragments(coop_assignment_source
+  "The server must charge a militia training fee only with the player's yes to it (the order's parameter 1)"
+  "case Kind::TrainMilitia:"
+  "if (parameter > 1) return Code::InvalidParameter;"
+  "if (before == TRAIN_TOWN) return Code::Unchanged;"
+  "if (!CanCharacterTrainMilitia(merc))"
+  "if (parameter == 0 && DedicatedCoopMilitiaTrainingCost(merc) > 0) return Code::FeeNotAgreed;"
+  "if (!PayForDedicatedCoopMilitiaTraining(merc, &paid)) return Code::InsufficientFunds;")
+require_ordered_fragments(coop_map_assign_source
+  "The militia box must open from Militia, shade Train and answer clicks as stock's militia box does, asking stock's question before a fee and closing it once its quote no longer holds"
+  "case Militia: return green(has(Menu::OnDuty));"
+  "return has(Menu::TrainMilitia) ? Shade::Green : has(Menu::TrainMilitiaBasic) ? Shade::Yellow : Shade::Gray;"
+  "if ((message_ == Message::MilitiaFee || message_ == Message::MilitiaCantAfford) &&"
+  "(OnTheMove(*member) || member->x != quoted_[0] || member->y != quoted_[1] || member->z != quoted_[2] ||"
+  "member->militiaFee != messageFee_ || member->militiaRefusal != CoopSession::CoopCampaignMilitiaRefusal::Allowed ||"
+  "close();"
+  "else if (second_ == Box::Militia) firstHighlight_ = Militia;"
+  "case Militia: second_ = Box::Militia; break;"
+  "if (box == Box::Militia)"
+  "if (shade == Shade::Gray) return choice;"
+  "return trainMilitia(member, balanceKnown, balance);"
+  "if (message_ == Message::MilitiaFee && yes) return assign(Kind::TrainMilitia, 1);"
+  "quoted_ = {member.x, member.y, member.z};"
+  "case Refusal::Allowed: break;"
+  "case Refusal::Enemies: message_ = Message::MilitiaEnemies; return {};"
+  "default: message_ = Message::MilitiaTrainers; return {};"
+  "if (!member.militiaFee) return assign(Kind::TrainMilitia, 0);"
+  "closeBoxes();"
+  "? Message::MilitiaCantAfford : Message::MilitiaFee;")
+require_ordered_fragments(coop_map_team_screen_source
+  "The co-op Screen must draw stock's militia box and its boxes in stock's texts, and answer the fee's question as stock's message box does"
+  "case Assign::Box::Militia: return szMilitiaText[line == Assign::MilitiaTrain ? 0 : 3];"
+  ": MapAssign.second() == Assign::Box::Militia ? Assign::Militia : Assign::Train;"
+  "case Assign::Message::MilitiaEnemies: format = New113HAMMessage[5]; break;"
+  "case Assign::Message::MilitiaNoVolunteers: format = szSMilitiaResourceText[4]; break;"
+  "case Assign::Message::MilitiaNoGuns: format = szSMilitiaResourceText[5]; break;"
+  "case Assign::Message::MilitiaLeadership: format = New113HAMMessage[6]; args = {name}; break;"
+  "case Assign::Message::MilitiaLoyalty: format = zMarksMapScreenText[20]; break;"
+  "format = zMarksMapScreenText[21];"
+  "args = {pTownNames[MapAssign.messageValue()]};"
+  "GetShortSectorString(member->x, member->y, sector.data());"
+  "case Assign::Message::MilitiaTrainers: format = gzLateLocalizedString[47]; args = {count(MapAssign.messageValue())}; break;"
+  "format = L\"%s%d. %s\";"
+  "args = {pMilitiaConfirmStrings[0], count(MapAssign.messageFee()), pMilitiaConfirmStrings[1]};"
+  "case Assign::Message::MilitiaCantAfford: format = pMilitiaConfirmStrings[8]; args = {count(MapAssign.messageFee())}; break;"
+  "if (at[0] == L'%' && (at[1] == L's' || at[1] == L'd'))"
+  "message.no = MapAssign.question() ? pMessageStrings[MSG_NO] : nullptr;"
+  "if (kind == KEY_DOWN && (event.usParam == ESC || event.usParam == 'n')) answer(false);"
+  "else if (kind == KEY_DOWN && (event.usParam == ENTER || event.usParam == 'y')) answer(true);"
+  "if (pressed >= 0 && pressed == FullEngineCoopClientMapAssignMessageButtonAt(x, y)) answer(pressed == 0);")
 
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a

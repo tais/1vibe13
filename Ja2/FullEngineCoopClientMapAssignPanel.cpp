@@ -111,11 +111,12 @@ void RenderFullEngineCoopClientMapAssignMessage(const FullEngineCoopClientMapAss
 		Drawn.text.fill(L'\0');
 		return;
 	}
-	// DoScreenIndependantMessageBox with MSG_BOX_FLAG_OK, on the map: DoMapMessageBox.
+	// DoScreenIndependantMessageBox with MSG_BOX_FLAG_OK, on the map:
+	// DoMapMessageBox; the fee's question with MSG_BOX_FLAG_YESNO.
 	FullEngineCoopClientMapMessageView message;
 	message.text = view->text;
-	message.buttons = {view->ok, nullptr};
-	message.buttonCount = 1;
+	message.buttons = {view->ok, view->no};
+	message.buttonCount = view->no != nullptr ? 2 : 1;
 	message.pressed = view->pressed;
 	Message.render(&message);
 	const FullEngineCoopClientMapMessageDrawn& drawn = Message.drawn();
@@ -125,8 +126,9 @@ void RenderFullEngineCoopClientMapAssignMessage(const FullEngineCoopClientMapAss
 	Drawn.messageY = drawn.y;
 	Drawn.messageWidth = drawn.width;
 	Drawn.messageHeight = drawn.height;
-	Drawn.buttonX = drawn.buttonX[0];
-	Drawn.buttonY = drawn.buttonY[0];
+	Drawn.buttonCount = drawn.buttonCount;
+	Drawn.buttonX = drawn.buttonX;
+	Drawn.buttonY = drawn.buttonY;
 	Drawn.buttonWidth = drawn.buttonWidth;
 	Drawn.buttonHeight = drawn.buttonHeight;
 	Drawn.pressed = drawn.pressed;
@@ -135,9 +137,9 @@ void RenderFullEngineCoopClientMapAssignMessage(const FullEngineCoopClientMapAss
 	++Drawn.frames;
 }
 
-bool FullEngineCoopClientMapAssignMessageButtonAt(std::int32_t x, std::int32_t y) noexcept
+std::int32_t FullEngineCoopClientMapAssignMessageButtonAt(std::int32_t x, std::int32_t y) noexcept
 {
-	return Message.buttonAt(x, y) == 0;
+	return Message.buttonAt(x, y);
 }
 
 const FullEngineCoopClientMapAssignDrawn& GetFullEngineCoopClientMapAssignDrawn() noexcept

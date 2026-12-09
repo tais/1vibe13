@@ -18,7 +18,11 @@ squad box beside the main box (S2d), with stock's squad lines and headcounts
 and the server's CanCharacterSquad shading: a merc's own squad closes the
 menu without a request, a squad stock refuses brings its OK box, and a squad
 the merc can join sends the order (both lists show the merc on it, and the
-box lists one squad more once the merc fills the empty last one). Last,
+box lists one squad more once the merc fills the empty last one). Militia
+opens stock's militia box beside the main box at the Militia line (S2e),
+Train and Cancel in stock's texts: Omerta has no militia-training facility in
+the 1.13 data, so Train is gray (stock's basic check fails) and neither
+lights nor acts, and Cancel closes the militia box only. Last,
 client B dismisses the first merc on client A's list while A's menu is open
 for the last one: the box moves up with its merc's row. Seeded victory only;
 queued Screen input,
@@ -51,7 +55,7 @@ KEY_ESC, KEY_RUN, KEY_O, KEY_SPACE = 8, 16, 17, 22
 SET_ASSIGNMENT = 14
 APPLIED, NATIVE_REJECTED = 1, 6
 # The model's boxes and messages (FullEngineCoopClientMapAssign::Box, ::Message).
-NONE, MAIN, EPC, REMOVE, TRAINING, REPAIR_BOX, ATTRIBUTE, SQUAD = range(8)
+NONE, MAIN, EPC, REMOVE, TRAINING, REPAIR_BOX, ATTRIBUTE, SQUAD, MILITIA = range(9)
 NO_MESSAGE, ON_THE_MOVE, NO_MED_KIT, NO_REPAIR_KIT = range(4)
 SQUAD_MOVING, SQUAD_VEHICLE, SQUAD_TOO_FAR, SQUAD_FULL, SQUAD_CANNOT = range(4, 9)
 # The team record's squad results (CoopCampaignSquadJoin: CanCharacterSquad + 7).
@@ -62,14 +66,19 @@ JOIN_MESSAGE = {JOIN_SQUAD_MOVING: SQUAD_MOVING, JOIN_VEHICLE: SQUAD_VEHICLE, JO
                 JOIN_FULL: SQUAD_FULL, JOIN_MOVING: SQUAD_CANNOT, JOIN_CANNOT: SQUAD_CANNOT}
 SQUADS = 40
 # Stock's ASSIGN_MENU_* lines, TRAIN_MENU_* lines and the client's repair box.
-ON_DUTY_LINE, DOCTOR_LINE, PATIENT_LINE, VEHICLE_LINE, REPAIR_LINE, TRAIN_LINE, CANCEL_LINE = 0, 1, 3, 4, 5, 8, 16
+ON_DUTY_LINE, DOCTOR_LINE, PATIENT_LINE, VEHICLE_LINE, REPAIR_LINE, TRAIN_LINE, MILITIA_LINE, CANCEL_LINE = \
+    0, 1, 3, 4, 5, 8, 9, 16
 MAIN_LINES = 17
 PRACTICE, TRAINING_CANCEL, TRAINING_LINES = 0, 4, 5
 ITEMS, REPAIR_CANCEL = 0, 1
+# The militia box (S2e): stock's szMilitiaText[MILITIA_MENU_TRAIN] and [MILITIA_MENU_CANCEL].
+MILITIA_TRAIN, MILITIA_CANCEL = 0, 1
+MILITIA_LINES = ["Train new militia", "Cancel"]
 STATS = 9  # stock's trainable stats, HEALTH..MEDICAL; then Cancel
 # The team record's assignMenu bits (CoopCampaignAssignMenu).
 ON_DUTY_BIT, DOCTOR_BIT, DOCTOR_NO_KIT_BIT, PATIENT_BIT = 1, 2, 4, 8
 REPAIR_BIT, REPAIR_NO_KIT_BIT, REPAIR_ITEMS_BIT, PRACTISE_BIT = 16, 32, 64, 128
+TRAIN_MILITIA_BIT, TRAIN_MILITIA_BASIC_BIT = 256, 512
 GREEN, YELLOW, GRAY = range(3)
 # The co-op assignment codes the menu sends, and the native assignments they set.
 SQUAD_KIND, DOCTOR, PATIENT, REPAIR, TRAIN_SELF = 1, 2, 3, 4, 5
@@ -114,6 +123,8 @@ def main_shade(menu, line, listed=True):
         return GREEN if menu & REPAIR_BIT else YELLOW if menu & REPAIR_NO_KIT_BIT else GRAY
     if line == TRAIN_LINE:
         return GREEN if menu & PRACTISE_BIT else GRAY
+    if line == MILITIA_LINE:  # stock's "very basic check", CanCharacterOnDuty (S2e)
+        return GREEN if menu & ON_DUTY_BIT else GRAY
     return GREEN if line == CANCEL_LINE else GRAY
 
 
@@ -138,6 +149,75 @@ def attribute_shading(trainable):
 
 def repair_shading(menu):
     return shading([GREEN if menu & REPAIR_ITEMS_BIT else GRAY, GREEN])
+
+
+def militia_shading(menu):
+    """HandleShadingOfLinesForMilitiaMenu: Train green when the merc can train
+    now, yellow on the basic check alone, else gray; Cancel green."""
+    train = GREEN if menu & TRAIN_MILITIA_BIT else YELLOW if menu & TRAIN_MILITIA_BASIC_BIT else GRAY
+    return shading([train, GREEN])
+
+
+def militia_box(probe, guard, deadline, actor, what):
+    """Open the merc's menu and click its green Militia line: stock's militia
+    box beside the main box, level with the Militia line (DetermineBoxPositions),
+    Militia lit, Train and Cancel in stock's texts, shaded by the server's checks."""
+    _, _, _, wait_map = _map()
+    shown, _ = open_menu(probe, guard, deadline, actor)
+    box = shown["assign"]["boxes"][0]
+    if box["shaded"] & (1 << MILITIA_LINE) or box["secondary"] & (1 << MILITIA_LINE):
+        raise SmokeFailure(f"{what}: the Militia line is not green: {box} {member_of(shown['team'], actor)}")
+    click(probe, guard, deadline, *lit(probe, guard, deadline, 0, MILITIA_LINE, f"{what}: the Militia line"), "LEFT")
+    opened = wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["second"] == MILITIA and
+                      v["assign"]["boxes"][1]["kind"] == MILITIA, f"{what}: stock's militia box")
+    first, second = opened["assign"]["boxes"][0], opened["assign"]["boxes"][1]
+    if (second["rect"][0] != first["rect"][0] + first["rect"][2] or
+            second["rect"][1] != first["rect"][1] + first["line_height"] * MILITIA_LINE or
+            first["highlight"] != MILITIA_LINE):
+        raise SmokeFailure(f"{what}: the militia box is not beside the main box at the Militia line, or Militia is "
+                           f"not lit: {first} {second}")
+    if second["lines"] != MILITIA_LINES:
+        raise SmokeFailure(f"{what}: the militia box's lines are not stock's: {second['lines']}")
+    menu = member_of(opened["team"], actor)["assign_menu"]
+    if (second["shaded"], second["secondary"]) != militia_shading(menu):
+        raise SmokeFailure(f"{what}: the militia box's shading is not the server's: {second} {menu}")
+    return opened
+
+
+def militia_gray(probes, guard, timeout):
+    """Militia > a gray Train (Omerta trains no militia in the 1.13 data):
+    it neither lights nor acts; Cancel closes the militia box only."""
+    _, _, mouse_at, wait_map = _map()
+    probe = probes[0]
+    deadline = time.monotonic() + timeout
+    value = wait_map(probe, guard, deadline, A9, lambda v: v["shown"] and v["team"]["shown"], "the list")
+    listed = value["team"]
+    rows = listed["order"][listed["first"]:listed["first"] + min(listed["count"], listed["shown_rows"])]
+    able = [actor for actor in rows if member_of(listed, actor)["assign_menu"] & ON_DUTY_BIT and
+            not member_of(listed, actor)["assign_menu"] & TRAIN_MILITIA_BASIC_BIT]
+    if not able:
+        raise SmokeFailure(f"no merc in Omerta may go on duty with stock's basic militia check failing: "
+                           f"{listed['members']}")
+    actor = able[0]
+    earlier = last_request(probe, guard, deadline)
+    opened = militia_box(probe, guard, deadline, actor, f"merc {actor}")
+    second = opened["assign"]["boxes"][1]
+    if not second["shaded"] & (1 << MILITIA_TRAIN):
+        raise SmokeFailure(f"Train is not gray for merc {actor} in Omerta: {second}")
+    mouse_at(probe, guard, deadline, line_spot(second, MILITIA_TRAIN))
+    hovered = frames_under_mouse(probe, guard, deadline, "frames over the gray Train")
+    if hovered["assign"]["boxes"][1]["highlight"] != -1:
+        raise SmokeFailure(f"the gray Train lit under the mouse: {hovered['assign']['boxes'][1]}")
+    click(probe, guard, deadline, *line_spot(second, MILITIA_TRAIN), "LEFT")
+    clicked = frames_under_mouse(probe, guard, deadline, "frames after the gray Train's click")
+    if clicked["assign"]["message"] != NO_MESSAGE or clicked["assign"]["second"] != MILITIA:
+        raise SmokeFailure(f"the gray Train acted: {clicked['assign']}")
+    click(probe, guard, deadline, *lit(probe, guard, deadline, 1, MILITIA_CANCEL, "the militia box's Cancel"), "LEFT")
+    wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["first"] == MAIN and v["assign"]["second"] == NONE and
+             v["assign"]["boxes"][1]["kind"] == NONE, "Cancel closing the militia box only")
+    close_with_escape(probe, guard, deadline, "Esc closing the menu")
+    no_request(probe, guard, deadline, earlier, "the gray Train and Cancel")
+    return {"actor": actor, "box": second, "assign_menu": member_of(opened["team"], actor)["assign_menu"]}
 
 
 def squad_joins(member):
@@ -687,7 +767,9 @@ def main(argv=None):
         evidence["menu_holds_time"] = menu_holds_time(probes, guard, timeout)
         # 6. On Duty > a squad through stock's squad box.
         evidence["squads"] = squad_by_menu(probes, guard, timeout)
-        # 7. The open box keeps to its merc's row as another player's dismissal
+        # 7. Militia > the militia box, its Train gray in Omerta.
+        evidence["militia"] = militia_gray(probes, guard, timeout)
+        # 8. The open box keeps to its merc's row as another player's dismissal
         # closes up the list (last: it removes a merc).
         evidence["follows_row"] = menu_follows_row(probes, guard, timeout)
         for client in clients:
@@ -705,6 +787,8 @@ def main(argv=None):
               f"{'squad ' + str(evidence['squads']['refused']['squad'] + 1) + ' brought stock' + chr(39) + 's refusal, ' if 'refused' in evidence['squads'] else ''}"
               f"and merc {evidence['squads']['joined']['actor']} joined squad {evidence['squads']['joined']['squad'] + 1} "
               f"(squads listed {evidence['squads']['joined']['lines'][0]} -> {evidence['squads']['joined']['lines'][1]}); "
+              f"merc {evidence['militia']['actor']}'s militia box showed Train gray in Omerta, which did nothing, "
+              f"and Cancel closed it; "
               f"as client B dismissed merc "
               f"{evidence['follows_row']['dismissed']}, client A's open box moved from row "
               f"{evidence['follows_row']['rows'][0]} to {evidence['follows_row']['rows'][1]} with merc "

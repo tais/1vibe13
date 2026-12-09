@@ -22,6 +22,13 @@ class AssignmentProbeTests(unittest.TestCase):
         self.assertEqual(assignments.member_assignment(reply, (0, 1)), ([3, 4], 0))
         self.assertEqual(assignments.member_assignment(reply, [1, 3]), (None, None))
 
+    def test_the_order_carries_the_stat_or_the_militia_fee_consent(self):
+        a = assignments
+        self.assertEqual(a.parameter_for(a.TRAIN_SELF, 3), 3)
+        self.assertEqual(a.parameter_for(a.TRAIN_MILITIA, 0), 1)
+        self.assertEqual(a.parameter_for(a.DOCTOR, 0), 0)
+        self.assertEqual(a.parameter_for(a.SQUAD, 0), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

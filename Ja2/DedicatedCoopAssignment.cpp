@@ -15,9 +15,6 @@
 #include "Map Screen Helicopter.h"
 #include "Queen Command.h"
 
-// Assignments.cpp's basic militia check (not exported by its header); diagnostics only.
-BOOLEAN BasicCanCharacterTrainMilitia( TacticalActor *pCharacter );
-
 bool DedicatedCoopSquadChangeDeferred(const TacticalActor& merc) noexcept
 {
 	const INT8 assignment = merc.assignment().current();
@@ -108,6 +105,12 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 				// The co-op request is the confirmation the stock prompt asks for:
 				// gate first, then pay the stock fee (if this session is unpaid),
 				// then assign; the paid sector keeps the stock prompt from opening.
+				// Parameter 1 says the player agreed to the fee: the militia box
+				// asks stock's question first and closes it once its quote no
+				// longer holds. Without it an unpaid sector is refused before
+				// anything is paid. The O key's militia choice (until S2f retires
+				// it) sends 1 without showing a fee, as it always paid at once.
+				if (parameter > 1) return Code::InvalidParameter;
 				if (before == TRAIN_TOWN) return Code::Unchanged;
 				if (!CanCharacterTrainMilitia(merc))
 				{
@@ -128,6 +131,7 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 					}
 					return Code::Refused;
 				}
+				if (parameter == 0 && DedicatedCoopMilitiaTrainingCost(merc) > 0) return Code::FeeNotAgreed;
 				INT32 paid = 0;
 				if (!PayForDedicatedCoopMilitiaTraining(merc, &paid)) return Code::InsufficientFunds;
 				SetSoldierAssignment(merc, TRAIN_TOWN, 0, 0, 0);

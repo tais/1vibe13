@@ -124,6 +124,10 @@ void AssignmentMode()
 	CHECK(f.input.assignmentCode() == 6, "militia training sits between self-training and rest");
 	(void)f.press(Key::West);
 	CHECK(f.input.assignmentStat() == 9, "Left wraps the stat to the last trainable one");
+	auto militia = f.press(Key::Confirm);
+	CHECK(militia && militia->destinationX == 6 && militia->destinationY == 1,
+		"the militia order carries the player's yes to the sector's fee (S2e)");
+	(void)f.press(Key::Assign);
 	(void)f.press(Key::Cancel);
 	CHECK(!f.input.assigning() && !f.press(Key::Confirm), "Esc leaves the mode without a request");
 	(void)f.press(Key::Assign); f.groups.revision = 2;
@@ -346,6 +350,135 @@ void MapAssignSquads()
 		"a gray On Duty opens nothing");
 }
 
+void MapAssignMilitia()
+{
+	using Assign = FullEngineCoopClientMapAssign;
+	using Box = Assign::Box;
+	using Shade = Assign::Shade;
+	using Message = Assign::Message;
+	using Kind = Assign::Kind;
+	namespace Menu = CoopCampaignAssignMenu;
+	namespace Refusal = CoopCampaignMilitiaRefusal;
+	CoopCampaignTeam team;
+	team.sessionEpoch = 7; team.revision = 1; team.available = true; team.memberCount = 1;
+	auto& merc = team.members[0];
+	merc.actor = {3, 11}; merc.profile = 7; merc.life = 80; merc.lifeMax = 80; merc.assignment = 0; merc.x = 9; merc.y = 1;
+	merc.assignMenu = Menu::OnDuty | Menu::TrainMilitiaBasic | Menu::TrainMilitia;
+	merc.militiaFee = 750;
+	CHECK(ValidCoopCampaignTeam(team), "the militia fixture is a valid team");
+
+	// The main box's Militia line: stock's "very basic check", CanCharacterOnDuty.
+	CHECK(Assign::ShadeOf(Box::Main, merc, Assign::Militia) == Shade::Green, "Militia is green for a merc who can go on duty");
+	auto offDuty = merc; offDuty.assignMenu = Menu::TrainMilitiaBasic | Menu::TrainMilitia;
+	CHECK(Assign::ShadeOf(Box::Main, offDuty, Assign::Militia) == Shade::Gray, "and gray for one who can't");
+	// HandleShadingOfLinesForMilitiaMenu.
+	auto basic = merc; basic.assignMenu = Menu::OnDuty | Menu::TrainMilitiaBasic; basic.militiaRefusal = Refusal::Loyalty;
+	auto unfit = merc; unfit.assignMenu = Menu::OnDuty; unfit.militiaFee = 0;
+	CHECK(Assign::LineCountOf(Box::Militia, merc) == 2 && Assign::ShadeOf(Box::Militia, merc, Assign::MilitiaTrain) == Shade::Green &&
+		Assign::ShadeOf(Box::Militia, basic, Assign::MilitiaTrain) == Shade::Yellow &&
+		Assign::ShadeOf(Box::Militia, unfit, Assign::MilitiaTrain) == Shade::Gray &&
+		Assign::ShadeOf(Box::Militia, unfit, Assign::MilitiaCancel) == Shade::Green,
+		"Train and Cancel: Train green when the merc can train now, yellow on the basic check alone, else gray");
+
+	Assign menu;
+	CHECK(menu.openFor(merc) && !menu.release(Box::Main, Assign::Militia, false, merc).send() && menu.second() == Box::Militia,
+		"Militia opens the militia box");
+	menu.hover(Box::Militia, Assign::MilitiaTrain, merc);
+	CHECK(menu.highlight(Box::Main) == Assign::Militia && menu.highlight(Box::Militia) == Assign::MilitiaTrain,
+		"Militia stays lit and Train lights");
+	CHECK(!menu.release(Box::Main, Assign::Doctor, false, merc).send() && menu.second() == Box::Militia,
+		"the main box ignores clicks while the militia box shows");
+	CHECK(!menu.release(Box::Militia, Assign::MilitiaTrain, true, merc).send() && menu.second() == Box::Militia &&
+		menu.message() == Message::None, "the militia box takes the left button only");
+	CHECK(!menu.release(Box::Militia, Assign::MilitiaCancel, false, merc).send() && menu.first() == Box::Main &&
+		menu.second() == Box::None, "Cancel closes the militia box only");
+	CHECK(menu.openFor(unfit) && !menu.release(Box::Main, Assign::Militia, false, unfit).send() &&
+		!menu.release(Box::Militia, Assign::MilitiaTrain, false, unfit).send() && menu.second() == Box::Militia &&
+		menu.message() == Message::None, "a gray Train is ignored");
+	menu.hover(Box::Militia, Assign::MilitiaTrain, unfit);
+	CHECK(menu.highlight(Box::Militia) == -1, "a gray Train does not light");
+
+	// CanCharacterTrainMilitiaWithErrorReport: each refusal shows its box and the menu stays.
+	struct Said { std::uint8_t refusal, value; Message message; };
+	for (const Said said : {Said{Refusal::Enemies, 0, Message::MilitiaEnemies},
+		Said{Refusal::NoVolunteers, 0, Message::MilitiaNoVolunteers}, Said{Refusal::NoGuns, 0, Message::MilitiaNoGuns},
+		Said{Refusal::Leadership, 0, Message::MilitiaLeadership}, Said{Refusal::Loyalty, 0, Message::MilitiaLoyalty},
+		Said{Refusal::Full, 4, Message::MilitiaFull}, Said{Refusal::Trainers, 2, Message::MilitiaTrainers}})
+	{
+		auto refused = basic; refused.militiaRefusal = said.refusal; refused.militiaValue = said.value;
+		CHECK(menu.openFor(refused) && !menu.release(Box::Main, Assign::Militia, false, refused).send() &&
+			!menu.release(Box::Militia, Assign::MilitiaTrain, false, refused, true, 100000).send() &&
+			menu.message() == said.message && menu.messageValue() == said.value && menu.second() == Box::Militia &&
+			!menu.question(), "a refusal shows stock's box saying why over the menu");
+		CHECK(!menu.answer().send() && menu.message() == Message::None && menu.second() == Box::Militia,
+			"OK leaves the militia box");
+	}
+	// A green line whose error report still refuses (stock's two checks can differ) says why too.
+	auto stale = merc; stale.militiaRefusal = Refusal::Trainers; stale.militiaValue = 1;
+	CHECK(menu.openFor(stale) && !menu.release(Box::Main, Assign::Militia, false, stale).send() &&
+		!menu.release(Box::Militia, Assign::MilitiaTrain, false, stale).send() && menu.message() == Message::MilitiaTrainers,
+		"the error report decides a click, as in stock");
+
+	// The fee (HandleInterfaceMessageForCostOfTrainingMilitia).
+	auto paid = merc; paid.militiaFee = 0;
+	CHECK(menu.openFor(paid) && !menu.release(Box::Main, Assign::Militia, false, paid).send(), "the militia box opens");
+	const auto trained = menu.release(Box::Militia, Assign::MilitiaTrain, false, paid, true, 0);
+	CHECK(trained.send() && trained.kind == Kind::TrainMilitia && trained.stat == 0 && trained.merc == paid.actor &&
+		!menu.active(), "in a paid sector Train goes out at once, with no yes to a fee, and the menu closes");
+	CHECK(menu.openFor(merc) && !menu.release(Box::Main, Assign::Militia, false, merc).send() &&
+		!menu.release(Box::Militia, Assign::MilitiaTrain, false, merc, true, 750).send() && menu.question() &&
+		menu.message() == Message::MilitiaFee && menu.messageFee() == 750 && !menu.open() && menu.active(),
+		"in an unpaid sector the menu closes and stock's question asks about the fee the balance covers");
+	menu.hover(Box::Militia, Assign::MilitiaTrain, merc);
+	CHECK(menu.highlight(Box::Militia) == -1 && menu.follow(&team) == &team.members[0] && menu.question(),
+		"the question stands alone while its merc is on the team");
+	CHECK(!menu.answer(false).send() && !menu.active(), "NO sends nothing and ends it");
+	(void)menu.openFor(merc); (void)menu.release(Box::Main, Assign::Militia, false, merc);
+	(void)menu.release(Box::Militia, Assign::MilitiaTrain, false, merc, true, 5000);
+	const auto agreed = menu.answer(true);
+	CHECK(agreed.send() && agreed.kind == Kind::TrainMilitia && agreed.stat == 1 && agreed.merc == merc.actor && !menu.active(),
+		"YES sends the training with the player's yes to the fee");
+	(void)menu.openFor(merc); (void)menu.release(Box::Main, Assign::Militia, false, merc);
+	CHECK(!menu.release(Box::Militia, Assign::MilitiaTrain, false, merc, true, 749).send() &&
+		menu.message() == Message::MilitiaCantAfford && !menu.question() && menu.messageFee() == 750 && !menu.open(),
+		"a balance short of the fee gets stock's \"can't afford\" box instead");
+	CHECK(!menu.answer().send() && !menu.active(), "its OK ends it without an order");
+	(void)menu.openFor(merc); (void)menu.release(Box::Main, Assign::Militia, false, merc);
+	CHECK(!menu.release(Box::Militia, Assign::MilitiaTrain, false, merc).send() && menu.question(),
+		"an unknown balance asks (the server checks the funds)");
+	// The fee's boxes close once their quote no longer holds: another player
+	// or the clock can change it under them, and YES must not pay a fee the
+	// player was not shown.
+	const auto quoteBreaks = [&](auto change, const char* what) {
+		const auto before = team.members[0];
+		(void)menu.openFor(merc); (void)menu.release(Box::Main, Assign::Militia, false, merc);
+		(void)menu.release(Box::Militia, Assign::MilitiaTrain, false, merc, true, 5000);
+		CHECK(menu.question() && menu.follow(&team) == &team.members[0] && menu.question(), "the question stands while its quote holds");
+		change(team.members[0]);
+		CHECK(menu.follow(&team) == nullptr && !menu.active() && !menu.answer(true).send(), what);
+		team.members[0] = before;
+	};
+	quoteBreaks([](auto& m) { m.x = 10; }, "the merc in another sector closes the question");
+	quoteBreaks([](auto& m) { m.z = 1; }, "the merc underground closes the question");
+	quoteBreaks([](auto& m) { m.betweenSectors = true; }, "the merc setting off closes the question");
+	quoteBreaks([](auto& m) { m.militiaFee = 1500; }, "a new fee closes the question (Train asks again)");
+	quoteBreaks([](auto& m) { m.militiaFee = 0; }, "a sector paid meanwhile closes the question");
+	quoteBreaks([](auto& m) { m.militiaRefusal = Refusal::Full; m.militiaValue = 1;
+		m.assignMenu = static_cast<std::uint16_t>(m.assignMenu & ~Menu::TrainMilitia); },
+		"a training check that now refuses closes the question");
+	(void)menu.openFor(merc); (void)menu.release(Box::Main, Assign::Militia, false, merc);
+	(void)menu.release(Box::Militia, Assign::MilitiaTrain, false, merc, true, 10);
+	CHECK(menu.message() == Message::MilitiaCantAfford && menu.follow(&team) == &team.members[0],
+		"the \"can't afford\" box stands while its quote holds");
+	merc.militiaFee = 0;
+	CHECK(menu.follow(&team) == nullptr && !menu.active(), "and closes as well once the quote no longer holds");
+	merc.militiaFee = 750;
+	(void)menu.openFor(merc); (void)menu.release(Box::Main, Assign::Militia, false, merc);
+	(void)menu.release(Box::Militia, Assign::MilitiaTrain, false, merc, true, 5000);
+	team.memberCount = 0;
+	CHECK(menu.follow(&team) == nullptr && !menu.active(), "the question goes when its merc leaves the team");
+}
+
 void MapAssign()
 {
 	using Assign = FullEngineCoopClientMapAssign;
@@ -383,7 +516,6 @@ void MapAssign()
 		Assign::ShadeOf(Box::Main, merc, Assign::Train) == Shade::Green &&
 		Assign::ShadeOf(Box::Main, merc, Assign::Cancel) == Shade::Green, "the server's checks light their lines");
 	CHECK(Assign::ShadeOf(Box::Main, merc, Assign::OnDuty) == Shade::Gray &&
-		Assign::ShadeOf(Box::Main, merc, Assign::Militia) == Shade::Gray &&
 		Assign::ShadeOf(Box::Main, merc, Assign::Vehicle) == Shade::Gray &&
 		Assign::ShadeOf(Box::Main, merc, Assign::Facility) == Shade::Gray, "lines the client cannot assign yet are gray");
 	CHECK(Assign::ShadeOf(Box::Main, kitless, Assign::Doctor) == Shade::Yellow &&
@@ -1403,4 +1535,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); MapContract(); MapAssign(); MapAssignSquads(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }

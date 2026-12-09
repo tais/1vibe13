@@ -7766,3 +7766,179 @@ assignment probe still passes, its "back onto a squad" order now through the
 same steps as the squad box's. Negative controls: with On Duty no longer
 opening the squad box, `MapAssignSquads` fails; the probe's `--miss-line`
 control still fails it at the attribute box, before this step.
+
+## Strategic map S2e: stock's militia box from the Militia line (protocol + server + client)
+
+The assignment menu's Militia line now opens stock's militia box, as stock's
+`AssignmentMenuBtnCallback` does. Its Train line sends the `SetAssignment`
+order with the militia kind (6) once the player has agreed to the sector's
+fee; the server checks it again. The `O` key's assignment mode stays until
+S2f retires it.
+
+What the server sends: the team record's members use their last spare bytes,
+so a member stays 72 bytes and the record 18,800 at most. The protocol
+version stays. Each member now carries:
+- two menu bits: `TrainMilitia` (stock's `CanCharacterTrainMilitia`, 256)
+  and `TrainMilitiaBasic` (stock's `BasicCanCharacterTrainMilitia`, 512);
+- why stock refuses the training (byte 46): enemies in the sector, no
+  volunteers left, not enough resources, not enough leadership, not enough
+  loyalty, the town or sector is full of militia, or the sector has its
+  most trainers already;
+- a number for that reason (byte 47): the town for "full", the trainers the
+  sector allows for "trainers";
+- the fee for the merc's sector (bytes 68-71), stock's cost with its
+  regular and veteran multipliers, 0 once the sector is paid.
+
+The decoder rejects:
+- `TrainMilitia` without `TrainMilitiaBasic`;
+- an unknown reason, or a fee above 2^31 - 1;
+- a reason, number or fee without `TrainMilitiaBasic`;
+- a number with any reason but "full" and "trainers".
+
+Stock's `CanCharacterTrainMilitiaWithErrorReport` (`Strategic/Assignments.cpp`)
+is split in two. The new `MilitiaTrainingRefusal` runs the same checks in
+the same order and returns the reason, the first failing check as before,
+and for "trainers" the number allowed. It builds no strings and shows no
+boxes. The error report switches on that reason and shows exactly the boxes
+it showed before. `BasicCanCharacterTrainMilitia` is now exported,
+unchanged. The server fills the bytes above from these for every merc on
+every capture. S2c's menu checks, by contrast, are worked out for a few mercs
+in turn, because the repair checks search every sector-mate's pockets. The
+militia checks search no pockets, and the question must quote the fee as it
+stands. A cached fee could still say 0 after a paid session ended, and the
+click would then be refused without a word.
+
+The server now asks for the player's consent to the fee. The militia order's
+parameter 1 means the player agreed to the fee. With parameter 0, a sector
+that still costs money refuses the order with the new code `FeeNotAgreed`
+before anything is charged. A paid sector takes parameter 0 or 1. The `O`
+key's militia choice sends 1 without showing a fee, as it always paid at
+once; S2f retires it.
+
+The militia box (`Ja2/FullEngineCoopClientMapAssign.h`; drawn by the shared
+popup box):
+- **Drawing.** Stock's `CreateMilitiaBox`: "Train new militia" and "Cancel"
+  (`szMilitiaText`), centred like the other boxes. The box opens right of
+  the main box, level with the Militia line, as `DetermineBoxPositions`
+  places it; Militia stays lit while it shows.
+- **Shading** (stock's `HandleShadingOfLinesForMilitiaMenu`): Train is green
+  when the merc can train now, yellow when only the basic check passes, else
+  grey. Cancel is green. The Militia line itself is green when
+  `CanCharacterOnDuty` allows it, stock's "very basic check".
+- **Hover.** The line under the mouse lights white unless it is grey.
+- **Clicks** (stock's `MilitiaMenuBtnCallback`):
+  - a grey Train does nothing (stock's basic check stops it);
+  - a yellow Train shows stock's box saying why, as the error report does,
+    with the merc's name, the town or sector, or the trainer limit
+    (`New113HAMMessage[5]`, `[6]`, `szSMilitiaResourceText[4]`, `[5]`,
+    `zMarksMapScreenText[20]`, `[21]`, `gzLateLocalizedString[47]`); OK
+    leaves the militia box open;
+  - a green Train in a paid sector sends the order and closes the menu;
+  - a green Train in an unpaid sector closes the menu and asks stock's
+    question, "Training a squad of town militia will cost $N. Approve
+    expenditure?" (`pMilitiaConfirmStrings[0]`, the fee, `[1]`), with YES
+    and NO. YES sends the order with the player's yes; NO sends nothing.
+  - if the shared balance is below the fee, the menu closes and stock's
+    `pMilitiaConfirmStrings[8]` says so, with OK;
+  - Cancel closes the militia box;
+  - the main box ignores clicks while the militia box shows.
+- **The quote holds.** The question and the "can't afford" box close once
+  what they quoted no longer holds: the merc moves, goes underground or sets
+  off, or the record's fee or training checks change. In stock nothing can
+  change under the modal box. Here another player can move the merc, or a
+  new day can raise the fee, so YES never pays a fee the player was not
+  shown. Train asks again with the new fee.
+
+The message box gains stock's YES/NO buttons for the question. The keys are
+stock's: Enter or `y` answer YES, Esc or `n` answer NO. The OK box keeps
+Enter, Esc, `o` and `n`.
+
+Differences from stock, for later slices:
+- Stock sets the merc to `TRAIN_TOWN` before asking and undoes it on NO. The
+  co-op client sends the order only after YES, so the other player never
+  sees an assignment that may still be withdrawn. The end state is the same.
+- Stock's question totals the fee of every unpaid sector any selected merc
+  trains in. Without multi-selection the co-op question names the merc's
+  own sector's fee.
+- Stock's Drill and Doctor lines (individual militia, off in the stock
+  settings) are not shown.
+
+Tests:
+- `MapAssignMilitia` in `full_engine_coop_client_campaign_action_input_tests`:
+  - the Militia line's shading, opening and hover;
+  - the main box ignoring clicks, left button only;
+  - Cancel, and a grey Train doing nothing;
+  - every refusal's message with OK;
+  - a green Train whose error report still refuses (stock's two checks can
+    differ) showing that box too;
+  - a paid sector sending parameter 0;
+  - the question, NO, YES sending parameter 1;
+  - a fee above the balance, and an unknown balance still asking;
+  - the fee's boxes closing once the quote no longer holds (another sector,
+    underground, setting off, a new fee, a sector paid meanwhile, a check
+    that now refuses);
+  - the box closing when the merc leaves the list.
+- The `O`-key test checks its militia order sends 1.
+- `coop_campaign_team_tests`: the new bytes' golden values, every new
+  rejection and the ledger's new revisions.
+- Ratchet rules:
+  - stock's militia box order and the split error report (the reasons in
+    stock's order, the boxes unchanged);
+  - the server captures the militia checks, the reason and the fee for
+    every merc on every capture, never from the menu cache;
+  - the server refuses an unagreed fee before paying;
+  - the model opens, shades and answers as stock's militia box, and closes
+    the fee's boxes once their quote no longer holds;
+  - the Screen draws stock's texts and the YES/NO question.
+- The assignment menu probe's helper tests: the Militia line's and the
+  militia box's shading. The new militia box probe's helper tests: its seed
+  lines and stock's texts.
+
+The test client's `MAP` reply now carries each merc's militia reason, number
+and fee, the message's number and fee, and the message box's buttons.
+
+The test host has a new switch, `JA2_COOP_ENTRY_MILITIA_BOX=1`, on top of
+the Drassen seed. It takes all leadership from the squad's second merc, then
+sends the leader's training order once with parameter 0 and logs the result
+and what was charged.
+
+Installed evidence, mouse only:
+- `full_engine_coop_installed_assign_menu.py`, a new step before the
+  row-follow step. Omerta has no militia-training facility in the 1.13 data
+  (`Facilities.xml` lists none for A9), so stock's basic check fails there.
+  Bull's Militia line was green. A click opened the militia box at 361,222:
+  right of the main box (291 + 70) and nine 10-pixel lines below its top
+  (132), with "Train new militia" and "Cancel". Train was grey: it did not
+  light under the mouse and its click did nothing. Cancel closed the militia
+  box only, Esc the menu, and no request went out.
+- `full_engine_coop_installed_militia_box.py`, new, on the Drassen seed with
+  the new switch. The seed's own order (Kaboom's training without the yes,
+  parameter 0) came back `FeeNotAgreed` with nothing charged and Kaboom not
+  on `TRAIN_TOWN`. On client A, in D13:
+  - Vinny's militia box opened at 361,252 with Train yellow (reason:
+    leadership; the 1.13 ini asks for 20). Its click showed stock's box "Vinny
+    lacks sufficient Leadership score to train militia." with one button; OK
+    left the militia box open, Cancel closed it, Esc closed the menu, and no
+    request went out.
+  - Kaboom's Train was green, with the record's fee of $750. Its click
+    closed the menu and asked "Training a squad of town militia will cost
+    $750. Approve expenditure?" with YES and NO. NO sent nothing. Asked
+    again, YES sent the order (`[6, 1]`), which was applied. The shared
+    balance went from 19140 to 18390, exactly the fee, and both lists
+    showed Kaboom on `TRAIN_TOWN`.
+- The `O`-key probes' shared order helper now expects the militia order's
+  parameter 1 (`parameter_for`). With it, the `O`-key assignment probe
+  passes; its Omerta militia order is still a stock refusal with nothing
+  charged. The Drassen militia probe passes unchanged: the `O` key's order
+  paid the $750 fee (19140 to 18390), and the training put 10 militia in
+  D13.
+
+Negative controls:
+- `--miss-yes` clicks 3 pixels below the YES button. Nothing is sent, and
+  the probe fails waiting for the order's receipt, after the yellow-Train
+  step has passed.
+- With the Militia line no longer opening the militia box, `MapAssignMilitia`
+  fails ("Militia opens the militia box").
+- With the fee's boxes not following their quote, `MapAssignMilitia` fails
+  at every quote check ("the merc in another sector closes the question"
+  first).

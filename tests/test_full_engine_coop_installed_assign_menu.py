@@ -1,6 +1,6 @@
 """Assignment menu probe helpers: stock's shading over the server's checks, the
-On Duty line's squad, the yellow lines that bring the kit messages, and the
-squad box's squads and shading."""
+On Duty line's squad, the yellow lines that bring the kit messages, the
+squad box's squads and shading, and the militia box's shading."""
 import unittest
 
 import full_engine_coop_installed_assign_menu as menu
@@ -65,6 +65,19 @@ class AssignMenuProbeTests(unittest.TestCase):
         self.assertNotIn(m.JOIN_CAN, m.JOIN_MESSAGE)
         self.assertEqual(m.JOIN_MESSAGE[m.JOIN_MOVING], m.SQUAD_CANNOT)
         self.assertEqual(m.JOIN_MESSAGE[m.JOIN_FULL], m.SQUAD_FULL)
+
+    def test_militia_line_and_box_shading(self):
+        m = menu
+        # The main box's Militia line is stock's "very basic check", CanCharacterOnDuty.
+        shaded, secondary = m.main_shading(m.ON_DUTY_BIT)
+        self.assertFalse(shaded & (1 << m.MILITIA_LINE) or secondary & (1 << m.MILITIA_LINE))
+        shaded, _ = m.main_shading(m.TRAIN_MILITIA_BIT | m.TRAIN_MILITIA_BASIC_BIT)
+        self.assertTrue(shaded & (1 << m.MILITIA_LINE))
+        # Train: green when the merc can train now, yellow on the basic check alone, else gray.
+        self.assertEqual(m.militia_shading(m.TRAIN_MILITIA_BIT | m.TRAIN_MILITIA_BASIC_BIT), (0, 0))
+        self.assertEqual(m.militia_shading(m.TRAIN_MILITIA_BASIC_BIT), (0, 1 << m.MILITIA_TRAIN))
+        self.assertEqual(m.militia_shading(m.ON_DUTY_BIT), (1 << m.MILITIA_TRAIN, 0))
+        self.assertEqual(m.MILITIA_LINES, ["Train new militia", "Cancel"])
 
     def test_line_spot_is_the_line_middle(self):
         box = {"rect": [100, 50, 80, 200], "line_top": 54, "line_height": 12}

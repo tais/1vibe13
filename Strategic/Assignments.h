@@ -260,6 +260,9 @@ BOOLEAN CanCharacterPatient( TacticalActor *pCharacter );
 // can character train militia?
 BOOLEAN CanCharacterDrillMilitia( TacticalActor *pSoldier, BOOLEAN aErrorReport = FALSE );
 BOOLEAN CanCharacterTrainMilitia( TacticalActor *pCharacter );
+// The basic merc and sector checks (S2e: the co-op server shades stock's
+// militia box with it).
+BOOLEAN BasicCanCharacterTrainMilitia( TacticalActor *pCharacter );
 
 BOOLEAN CanCharacterTrainWorkers( TacticalActor *pSoldier );
 
@@ -600,6 +603,21 @@ BOOLEAN FindAnyAwakeTrainees( TacticalActor *pTrainer );
 
 // HEADROCK HAM 3.6: Functions for testing and reporting reasons why character can't train here.
 BOOLEAN CanCharacterTrainMilitiaWithErrorReport( TacticalActor *pSoldier );
+// The checks CanCharacterTrainMilitiaWithErrorReport makes, in its order,
+// without its boxes (S2e: the co-op server sends the reason).
+enum
+{
+	MILITIA_TRAINING_ALLOWED = 0,
+	MILITIA_TRAINING_REFUSED_ENEMIES,		// New113HAMMessage[5]
+	MILITIA_TRAINING_REFUSED_NO_VOLUNTEERS,	// szSMilitiaResourceText[4]
+	MILITIA_TRAINING_REFUSED_NO_GUNS,		// szSMilitiaResourceText[5]
+	MILITIA_TRAINING_REFUSED_LEADERSHIP,	// New113HAMMessage[6] with the merc's name
+	MILITIA_TRAINING_REFUSED_LOYALTY,		// zMarksMapScreenText[20]
+	MILITIA_TRAINING_REFUSED_FULL,			// zMarksMapScreenText[21] with the town, or the SAM site's sector
+	MILITIA_TRAINING_REFUSED_TRAINERS,		// gzLateLocalizedString[47] with the trainers the sector allows
+};
+// pubTrainersAllowed (may be NULL) gets the sector's trainer slots for the last.
+UINT8 MilitiaTrainingRefusal( TacticalActor *pSoldier, UINT8 *pubTrainersAllowed );
 // HEADROCK HAM 3.6: Function for testing and reporting reasons why character can't staff a facility.
 BOOLEAN CanCharacterFacilityWithErrorReport( TacticalActor *pSoldier, UINT8 ubFacilityType, UINT8 ubAssignmentType );
 void HandleInterfaceMessageForCostOfOperatingFacility( TacticalActor *pSoldier, UINT8 ubAssignmentType );

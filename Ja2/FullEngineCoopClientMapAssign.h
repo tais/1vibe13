@@ -5,6 +5,7 @@
 
 #include <Multiplayer/CoopCampaignTeam.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -20,13 +21,19 @@
 //   stock's "can't reassign" box instead, a vehicle nothing;
 // - the lines shade as stock's do, from the server's own checks in the
 //   replicated team: gray can't, yellow could but for the kit. Lines whose
-//   assignments the server can't apply yet are gray (Militia until its box
-//   comes, and the rest);
+//   assignments the server can't apply yet are gray;
 // - On Duty (the main or the EPC box's) opens stock's squad box beside it
 //   (S2d; CreateSquadBox, HandleShadingOfLinesForSquadMenu,
 //   SquadMenuBtnCallback): a squad the merc can join assigns, the merc's own
 //   squad closes the menu, any other squad, gray ones too, shows stock's box
 //   saying why;
+// - Militia opens stock's militia box beside it (S2e; DisplayMilitiaMenu,
+//   HandleShadingOfLinesForMilitiaMenu, MilitiaMenuBtnCallback; its Drill and
+//   Doctor lines, INDIVIDUAL_MILITIA's, are not here): a yellow Train shows
+//   stock's box saying why the merc can't train (the menu stays), a green one
+//   closes the menu and, in a sector whose training is unpaid, asks stock's
+//   question about the fee (or says the balance can't cover it); training
+//   goes out at once in a paid sector, on YES in an unpaid one;
 // - Doctor and Patient assign; Train opens the training box, whose Practice
 //   opens the attribute box, whose stats assign self-training; Repair (on the
 //   surface) opens the repair box, whose Items assigns. A yellow Doctor or
@@ -55,26 +62,36 @@ public:
 	enum RemoveLine : std::uint8_t { RemoveMerc, RemoveCancel, RemoveLineCount };
 	enum TrainLine : std::uint8_t { TrainSelf, TrainWorkers, TrainTeammate, TrainByOther, TrainCancel, TrainLineCount };
 	enum RepairLine : std::uint8_t { RepairItems, RepairCancel, RepairLineCount };
+	// Stock's militia box without INDIVIDUAL_MILITIA: MILITIA_MENU_TRAIN and MILITIA_MENU_CANCEL.
+	enum MilitiaLine : std::uint8_t { MilitiaTrain, MilitiaCancel, MilitiaLineCount };
 	// The attribute box: stock's HEALTH..MEDICAL, then Cancel.
 	static constexpr std::uint8_t AttributeCancel = CoopSession::CoopCampaignTrainableStats;
 	static constexpr std::uint8_t AttributeLineCount = AttributeCancel + 1;
 	// The boxes: the first column (main, EPC or Remove), the second (squad,
-	// training or repair) and the third (attribute).
-	enum class Box : std::uint8_t { None, Main, Epc, Remove, Training, RepairItems, Attribute, Squad };
+	// training, repair or militia) and the third (attribute).
+	enum class Box : std::uint8_t { None, Main, Epc, Remove, Training, RepairItems, Attribute, Squad, Militia };
 	// Stock's line colours: FONT_LTGREEN, the secondary FONT_YELLOW, the shaded FONT_GRAY7.
 	enum class Shade : std::uint8_t { Green, Yellow, Gray };
 	// Stock's OK boxes: pMapErrorString[41], zMarksMapScreenText[19] and [18];
-	// the squad box's pMapErrorString[36], [37], [20], [19] and [38].
+	// the squad box's pMapErrorString[36], [37], [20], [19] and [38]; the
+	// militia box's CanCharacterTrainMilitiaWithErrorReport boxes, in
+	// CoopCampaignMilitiaRefusal order, and the fee's
+	// HandleInterfaceMessageForCostOfTrainingMilitia boxes: the YES/NO
+	// question (pMilitiaConfirmStrings[0] and [1]) and pMilitiaConfirmStrings[8].
 	enum class Message : std::uint8_t
 	{
-		None, OnTheMove, NoMedKit, NoRepairKit, SquadMoving, SquadVehicle, SquadTooFar, SquadFull, SquadCannot
+		None, OnTheMove, NoMedKit, NoRepairKit, SquadMoving, SquadVehicle, SquadTooFar, SquadFull, SquadCannot,
+		MilitiaEnemies, MilitiaNoVolunteers, MilitiaNoGuns, MilitiaLeadership, MilitiaLoyalty, MilitiaFull,
+		MilitiaTrainers, MilitiaFee, MilitiaCantAfford
 	};
 	// What a click asks the Screen to send (the server's assignment kinds).
-	enum class Kind : std::uint8_t { None = 0, Squad = 1, Doctor = 2, Patient = 3, Repair = 4, TrainSelf = 5 };
+	enum class Kind : std::uint8_t { None = 0, Squad = 1, Doctor = 2, Patient = 3, Repair = 4, TrainSelf = 5, TrainMilitia = 6 };
 	struct Choice
 	{
 		Kind kind = Kind::None;
-		std::uint8_t stat = 0;  // TrainSelf: stock's stat + 1; Squad: the squad + 1
+		// TrainSelf: stock's stat + 1; Squad: the squad + 1; TrainMilitia: 1
+		// when the player said yes to the fee, 0 when none was asked.
+		std::uint8_t stat = 0;
 		TacticalEntityId merc{};
 		bool send() const noexcept { return kind != Kind::None; }
 	};
@@ -114,6 +131,7 @@ public:
 			case Box::RepairItems: return RepairLineCount;
 			case Box::Attribute: return AttributeLineCount;
 			case Box::Squad: return static_cast<std::uint8_t>(SquadLines(member) + 1);
+			case Box::Militia: return MilitiaLineCount;
 			default: return 0;
 		}
 	}
@@ -121,7 +139,8 @@ public:
 	// (HandleShadingOfLinesForAssignmentMenus, ...ForTrainingMenu,
 	// ...ForAttributeMenus, ...ForRepairMenu's Items line, ...ForSquadMenu:
 	// a squad the merc can join green, one stock can't explain gray, the
-	// rest yellow).
+	// rest yellow; ...ForMilitiaMenu: Train green when the merc can train
+	// now, yellow when only the basic check passes).
 	static Shade ShadeOf(Box box, const Member& member, std::uint8_t line) noexcept
 	{
 		namespace Menu = CoopSession::CoopCampaignAssignMenu;
@@ -138,6 +157,8 @@ public:
 					case Patient: return green(has(Menu::Patient));
 					case Repair: return has(Menu::Repair) ? Shade::Green : has(Menu::RepairNoKit) ? Shade::Yellow : Shade::Gray;
 					case Train: return green(has(Menu::Practise));
+					// Stock's "very basic check" for the militia box.
+					case Militia: return green(has(Menu::OnDuty));
 					case Cancel: return Shade::Green;
 					default: return Shade::Gray;
 				}
@@ -164,6 +185,10 @@ public:
 				const std::uint8_t join = member.squadJoin[line];
 				return join == Join::Can ? Shade::Green : join == Join::Cannot ? Shade::Gray : Shade::Yellow;
 			}
+			case Box::Militia:
+				if (line == MilitiaTrain)
+					return has(Menu::TrainMilitia) ? Shade::Green : has(Menu::TrainMilitiaBasic) ? Shade::Yellow : Shade::Gray;
+				return green(line == MilitiaCancel);
 			default: return Shade::Gray;
 		}
 	}
@@ -174,6 +199,12 @@ public:
 	Message message() const noexcept { return message_; }
 	// The squad a squad box message names.
 	std::uint8_t messageSquad() const noexcept { return messageSquad_; }
+	// The number a militia message prints (the trainer slots; for Full the
+	// town, 0 none) and the fee the question asks, as the click saw them.
+	std::uint8_t messageValue() const noexcept { return messageValue_; }
+	std::uint32_t messageFee() const noexcept { return messageFee_; }
+	// The fee's YES/NO question rather than an OK box.
+	bool question() const noexcept { return message_ == Message::MilitiaFee; }
 	bool open() const noexcept { return first_ != Box::None; }
 	bool active() const noexcept { return open() || message_ != Message::None; }
 	TacticalEntityId merc() const noexcept { return merc_; }
@@ -205,7 +236,11 @@ public:
 
 	// Follows the replicated team: everything closes once the merc is gone,
 	// the boxes once the merc starts moving or no longer gets the open box.
-	// Returns the merc's record while anything shows.
+	// The fee's boxes close once what they quoted no longer holds (the merc
+	// moved, or the sector's fee or the merc's training checks changed): in
+	// stock nothing changes under them, here another player or the clock can,
+	// and YES must never pay a fee the player was not shown. Returns the
+	// merc's record while anything shows.
 	const Member* follow(const Team* team) noexcept
 	{
 		if (!active()) return nullptr;
@@ -216,6 +251,11 @@ public:
 			return nullptr;
 		}
 		if (first_ != Box::None && (OnTheMove(*member) || FirstBox(*member) != first_)) closeBoxes();
+		if ((message_ == Message::MilitiaFee || message_ == Message::MilitiaCantAfford) &&
+			(OnTheMove(*member) || member->x != quoted_[0] || member->y != quoted_[1] || member->z != quoted_[2] ||
+			 member->militiaFee != messageFee_ || member->militiaRefusal != CoopSession::CoopCampaignMilitiaRefusal::Allowed ||
+			 !(member->assignMenu & CoopSession::CoopCampaignAssignMenu::TrainMilitia)))
+			close();
 		if (!active())
 		{
 			close();
@@ -239,6 +279,7 @@ public:
 		if (second_ == Box::Training) firstHighlight_ = Train;
 		else if (second_ == Box::RepairItems) firstHighlight_ = Repair;
 		else if (second_ == Box::Squad) firstHighlight_ = first_ == Box::Epc ? std::int32_t(EpcOnDuty) : std::int32_t(OnDuty);
+		else if (second_ == Box::Militia) firstHighlight_ = Militia;
 		else firstHighlight_ = lit(first_);
 		if (second_ != Box::None) secondHighlight_ = attribute_ ? std::int32_t(TrainSelf) : lit(second_);
 		if (attribute_) attributeHighlight_ = lit(Box::Attribute);
@@ -246,8 +287,11 @@ public:
 
 	// A mouse release while the boxes show, on a box's line (Box::None or -1:
 	// off the lines, where stock's screen mask closes every box). The message
-	// box takes the input while it shows (answer()).
-	Choice release(Box box, std::int32_t line, bool right, const Member& member) noexcept
+	// box takes the input while it shows (answer()). The balance decides
+	// between the militia fee's question and its "can't afford" box; an
+	// unknown one asks (the server checks the funds again).
+	Choice release(Box box, std::int32_t line, bool right, const Member& member, bool balanceKnown = false,
+		std::int32_t balance = 0) noexcept
 	{
 		Choice choice;
 		if (!open() || message_ != Message::None) return choice;
@@ -297,6 +341,7 @@ public:
 					else if (member.z == 0) second_ = Box::RepairItems;
 					break;
 				case Train: second_ = Box::Training; break;
+				case Militia: second_ = Box::Militia; break;
 				case Cancel: close(); break;
 				default: break;
 			}
@@ -327,6 +372,17 @@ public:
 			messageSquad_ = at;
 			return choice;
 		}
+		if (box == Box::Militia)
+		{
+			// MilitiaMenuBtnCallback ignores gray lines; Cancel closes the box.
+			if (shade == Shade::Gray) return choice;
+			if (at == MilitiaCancel)
+			{
+				second_ = Box::None;
+				return choice;
+			}
+			return trainMilitia(member, balanceKnown, balance);
+		}
 		if (box == second_)
 		{
 			// TrainingMenuBtnCallback: with the attribute box up, any click on
@@ -353,15 +409,48 @@ public:
 		return choice;
 	}
 
-	// Stock's OK box: its button, Enter, Esc, n or o. The menu under a kit or
-	// squad message stays open.
-	void answer() noexcept
+	// Stock's OK box (its button, Enter, Esc, n or o) or the fee's question
+	// (YES: its button, Enter or y; NO: its button, Esc or n). The menu under
+	// a kit, squad or militia refusal stays open; the fee's boxes come after
+	// the menu closed, and YES sends the training with the player's yes.
+	Choice answer(bool yes = true) noexcept
 	{
-		if (message_ == Message::OnTheMove) close();
+		if (message_ == Message::MilitiaFee && yes) return assign(Kind::TrainMilitia, 1);
+		if (message_ == Message::OnTheMove || message_ == Message::MilitiaFee || message_ == Message::MilitiaCantAfford)
+			close();
 		else message_ = Message::None;
+		return {};
 	}
 
 private:
+	// MilitiaMenuBtnCallback's Train line (not gray): stock's error report
+	// first, its box keeping the menu; then the menu closes and a sector whose
+	// training is unpaid asks about the fee
+	// (HandleInterfaceMessageForCostOfTrainingMilitia) or says the balance
+	// can't cover it; a paid one trains at once.
+	Choice trainMilitia(const Member& member, bool balanceKnown, std::int32_t balance) noexcept
+	{
+		namespace Refusal = CoopSession::CoopCampaignMilitiaRefusal;
+		messageValue_ = member.militiaValue;
+		messageFee_ = member.militiaFee;
+		quoted_ = {member.x, member.y, member.z};
+		switch (member.militiaRefusal)
+		{
+			case Refusal::Allowed: break;
+			case Refusal::Enemies: message_ = Message::MilitiaEnemies; return {};
+			case Refusal::NoVolunteers: message_ = Message::MilitiaNoVolunteers; return {};
+			case Refusal::NoGuns: message_ = Message::MilitiaNoGuns; return {};
+			case Refusal::Leadership: message_ = Message::MilitiaLeadership; return {};
+			case Refusal::Loyalty: message_ = Message::MilitiaLoyalty; return {};
+			case Refusal::Full: message_ = Message::MilitiaFull; return {};
+			default: message_ = Message::MilitiaTrainers; return {};
+		}
+		if (!member.militiaFee) return assign(Kind::TrainMilitia, 0);
+		closeBoxes();
+		message_ = balanceKnown && static_cast<std::int64_t>(balance) < static_cast<std::int64_t>(member.militiaFee)
+			? Message::MilitiaCantAfford : Message::MilitiaFee;
+		return {};
+	}
 	Choice assign(Kind kind, std::uint8_t stat) noexcept
 	{
 		Choice choice;
@@ -381,7 +470,10 @@ private:
 	Box first_ = Box::None, second_ = Box::None;
 	bool attribute_ = false;
 	Message message_ = Message::None;
-	std::uint8_t messageSquad_ = 0;
+	std::uint8_t messageSquad_ = 0, messageValue_ = 0;
+	std::uint32_t messageFee_ = 0;
+	// The merc's sector when the fee was quoted.
+	std::array<std::uint8_t, 3> quoted_{};
 	TacticalEntityId merc_{};
 	std::int32_t firstHighlight_ = -1, secondHighlight_ = -1, attributeHighlight_ = -1;
 };

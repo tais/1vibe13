@@ -15,7 +15,8 @@ CoopCampaignTeam Fixture()
 	a.life = 100; a.lifeMax = 100; a.asleep = true; a.sleepChangeable = true; a.timedContract = true;
 	a.contractSortTimed = true; a.contractEnd = 10080; a.contractDays = 7;
 	a.aimMerc = true; a.salary = {1000, 0x12345, 0x7FFFFFFF};
-	a.epc = true; a.assignMenu = 0x00A5; a.trainable = 0x0155;
+	a.epc = true; a.assignMenu = 0x02A5; a.trainable = 0x0155;
+	a.militiaRefusal = CoopCampaignMilitiaRefusal::Full; a.militiaValue = 1; a.militiaFee = 0x12345678;
 	value.squadSize = 6; value.squadLines = 3; value.squadCount[0] = 4; value.squadCount[2] = 2;
 	a.squadJoin[0] = CoopCampaignSquadJoin::AlreadyIn; a.squadJoin[1] = CoopCampaignSquadJoin::Can;
 	a.squadJoin[2] = CoopCampaignSquadJoin::Full;
@@ -36,8 +37,8 @@ void Protocol()
 		bytes[5] == static_cast<std::uint8_t>(CurrentProtocolVersion >> 8) && bytes[6] == 1 && bytes[7] == 1 &&
 		bytes[8] == 8 && bytes[15] == 1 && bytes[24] == 3 && bytes[80] == 0 && bytes[82] == 0x44 && bytes[85] == 0x11 &&
 		bytes[86] == 255 && bytes[88] == 0 && bytes[89] == (1 | 2 | 16) && bytes[99] == (2 | 8 | 32) && bytes[100] == 0x60 &&
-		bytes[101] == 0x27 && bytes[110] == 0xa5 && bytes[111] == 0 && bytes[112] == 0xe8 && bytes[113] == 0x03 && bytes[115] == 0 && bytes[116] == 0x45 &&
-		bytes[118] == 0x01 && bytes[120] == 0xff && bytes[123] == 0x7f && bytes[124] == 0x55 && bytes[125] == 1 && bytes[127] == 0 &&
+		bytes[101] == 0x27 && bytes[110] == 0xa5 && bytes[111] == 0x02 && bytes[112] == 0xe8 && bytes[113] == 0x03 && bytes[115] == 0 && bytes[116] == 0x45 &&
+		bytes[118] == 0x01 && bytes[120] == 0xff && bytes[123] == 0x7f && bytes[124] == 0x55 && bytes[125] == 1 && bytes[126] == 6 && bytes[127] == 1 &&
 		bytes[152] == 7 && bytes[153] == 1 && bytes[160] == 255 && bytes[161] == (4 | 8 | 32 | 64 | 128) && bytes[164] == 13 &&
 		bytes[171] == (1 | 4 | 16) && bytes[172] == 0xfb && bytes[175] == 0xff && bytes[176] == 0x10 && bytes[177] == 0x27 &&
 		bytes[178] == 0xff && bytes[180] == 1 && bytes[184] == 0 && bytes[224] == 0xfe && bytes[225] == 0xff && bytes[232] == 128,
@@ -46,6 +47,9 @@ void Protocol()
 		bytes[80 + 48] == (CoopCampaignSquadJoin::AlreadyIn | (CoopCampaignSquadJoin::Can << 4)) &&
 		bytes[80 + 49] == CoopCampaignSquadJoin::Full && bytes[80 + 50] == 0 && bytes[152 + 48] == 0,
 		"the squad box: size, lines and headcounts in the header, two squads a byte per merc");
+	CHECK(bytes[80 + 46] == CoopCampaignMilitiaRefusal::Full && bytes[80 + 47] == 1 && bytes[80 + 68] == 0x78 &&
+		bytes[80 + 69] == 0x56 && bytes[80 + 70] == 0x34 && bytes[80 + 71] == 0x12 && bytes[152 + 46] == 0 &&
+		bytes[152 + 68] == 0, "the militia box: reason, number and the fee little-endian per merc (S2e)");
 	CoopCampaignTeam decoded;
 	CHECK(DecodeCoopCampaignTeam(bytes.data(), size, decoded) && SameCoopCampaignTeam(original, decoded), "round trip exact identities and all fields");
 	for (std::size_t length = 0; length < size; ++length)
@@ -53,13 +57,13 @@ void Protocol()
 	CHECK(!DecodeCoopCampaignTeam(nullptr, size, decoded) && !DecodeCoopCampaignTeam(bytes.data(), size + 1, decoded) &&
 		!DecodeCoopCampaignTeam(bytes.data(), bytes.size() + 1, decoded), "null, trailing data and oversized wire rejected");
 	for (const std::size_t offset : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 26u, 27u, 28u, 31u, 33u, 71u, 72u, 79u, 99u, 111u, 123u,
-		125u, 126u, 127u, 148u, 151u, 171u, 182u, 184u, 196u, 199u, 200u})
+		125u, 126u, 151u, 171u, 182u, 184u, 196u, 198u, 199u, 200u, 220u})
 	{
 		auto bad = bytes; bad[offset] ^= 0x80;
 		CHECK(!DecodeCoopCampaignTeam(bad.data(), size, decoded) && SameCoopCampaignTeam(original, decoded),
 			"wrong header/version or nonzero reserved bytes rejected transactionally");
 	}
-	for (unsigned fault = 0; fault < 31; ++fault)
+	for (unsigned fault = 0; fault < 37; ++fault)
 	{
 		auto bad = original;
 		switch (fault)
@@ -95,6 +99,14 @@ void Protocol()
 		case 28: bad.members[2].squadJoin[1] = CoopCampaignSquadJoin::Cannot; break;   // nor have the dead
 		case 29: bad.available = false; bad.memberCount = 0; bad.squadCount = {}; break;  // no squads unavailable
 		case 30: bad.available = false; bad.memberCount = 0; bad.squadSize = 0; bad.squadLines = 0; break;  // nor counts
+		case 31: bad.members[0].militiaRefusal = CoopCampaignMilitiaRefusal::Trainers + 1; break;
+		case 32: bad.members[0].militiaRefusal = CoopCampaignMilitiaRefusal::Loyalty; break;  // its message prints no number
+		case 33: bad.members[0].militiaFee = 0x80000000u; break;                               // stock's fees are INT32
+		case 34: bad.members[0].assignMenu &= ~CoopCampaignAssignMenu::TrainMilitiaBasic; break;  // no reason without the basic check
+		case 35: bad.members[0].assignMenu = (bad.members[0].assignMenu & ~CoopCampaignAssignMenu::TrainMilitiaBasic) |
+			CoopCampaignAssignMenu::TrainMilitia; bad.members[0].militiaRefusal = 0; bad.members[0].militiaValue = 0;
+			bad.members[0].militiaFee = 0; break;                                              // the full check includes the basic
+		case 36: bad.members[1].militiaFee = 1; break;                                        // a vehicle has no militia box
 		}
 		auto untouched = bytes; std::size_t untouchedSize = 999;
 		CHECK(!EncodeCoopCampaignTeam(bad, untouched, untouchedSize) && untouched == bytes && untouchedSize == 999,
@@ -168,6 +180,10 @@ void Ledger()
 	CHECK(ledger.observe(value) && ledger.value().revision == 8, "a changed squad result is a new revision");
 	++value.squadCount[2];
 	CHECK(ledger.observe(value) && ledger.value().revision == 9, "a changed squad headcount is a new revision");
+	value.members[0].militiaFee = 750;
+	CHECK(ledger.observe(value) && ledger.value().revision == 10, "a changed militia fee is a new revision");
+	value.members[0].militiaRefusal = CoopCampaignMilitiaRefusal::Trainers; value.members[0].militiaValue = 2;
+	CHECK(ledger.observe(value) && ledger.value().revision == 11, "a changed militia reason is a new revision");
 	ledger.clear(); CHECK(ledger.beginSession(99) && ledger.observe(value) && ledger.value().revision == 1, "new session starts a fresh lineage");
 }
 }

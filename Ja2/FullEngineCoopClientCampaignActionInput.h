@@ -143,7 +143,9 @@ public:
 				request.decision = static_cast<std::uint64_t>(member->actor.slot) |
 					(static_cast<std::uint64_t>(member->actor.incarnation) << 16);
 				request.destinationX = AssignmentChoiceCodes[assignKind_];
-				request.destinationY = request.destinationX == AssignmentTrainSelfCode ? assignStat_ : 0;
+				// Train militia's 1: this order is the player's yes to the fee.
+				request.destinationY = request.destinationX == AssignmentTrainSelfCode ? assignStat_
+					: request.destinationX == AssignmentTrainMilitiaCode ? 1 : 0;
 				cancel(); return request;
 			}
 			return {};
@@ -243,6 +245,7 @@ public:
 	// rest, wake.
 	static constexpr std::uint8_t AssignmentChoiceCount = 8;
 	static constexpr std::uint8_t AssignmentTrainSelfCode = 5;
+	static constexpr std::uint8_t AssignmentTrainMilitiaCode = 6;
 	static constexpr std::uint8_t AssignmentStatCount = 9;
 	static constexpr std::uint8_t AssignmentChoiceCodes[AssignmentChoiceCount] = {1, 2, 3, 4, 5, 6, 7, 8};
 

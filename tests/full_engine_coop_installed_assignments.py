@@ -60,6 +60,12 @@ def member_assignment(groups_reply, actor):
     return None, None
 
 
+def parameter_for(code, stat):
+    """The order's parameter: the stat to practise, or for militia the
+    player's yes to the sector's fee, which the O key always gives (S2e)."""
+    return stat if code == TRAIN_SELF else 1 if code == TRAIN_MILITIA else 0
+
+
 def keys_for(code, stat):
     """The Screen keys after O that select co-op assignment `code` (menu
     order 1, 2, 3, 4, 5, 7, 8) and, for self-training, the 1-based `stat`."""
@@ -167,7 +173,7 @@ def assign_once(probe, guard, timeout, code, stat=0, member_steps=0):
     done = wait_ui(probe, deadline, guard, lambda v: not v["action_pending"] and v["action_result"] is not None and
                    v["action_result"]["request_id"] > earlier)
     receipt = done["action_result"]
-    if receipt["action"] != SET_ASSIGNMENT or receipt["destination"] != [code, stat if code == TRAIN_SELF else 0]:
+    if receipt["action"] != SET_ASSIGNMENT or receipt["destination"] != [code, parameter_for(code, stat)]:
         raise SmokeFailure(f"the assignment receipt does not match the submitted choice: {receipt}")
     return assignee, receipt
 

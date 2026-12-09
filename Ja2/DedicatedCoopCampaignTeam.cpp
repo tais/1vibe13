@@ -12,12 +12,14 @@
 #include "Squads.h"
 #include "Strategic Movement.h"
 #include "Strategic Pathing.h"
+#include "Town Militia.h"
 #include "TacticalActor.h"
 #include "TacticalActorEmploymentTypes.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
 #include "Vehicles.h"
 #include "mapscreen.h"
+#include "strategicmap.h"
 #include <algorithm>
 
 namespace
@@ -128,13 +130,44 @@ void WorkOutMenuChecks(TacticalActor& soldier, CoopSession::CoopCampaignTeamMemb
 			member.trainable = static_cast<std::uint16_t>(member.trainable | (1u << stat));
 }
 
+// The militia box (S2e, HandleShadingOfLinesForMilitiaMenu and
+// MilitiaMenuBtnCallback): its Train line's two checks, and for a merc who
+// passes the basic one why the error report refuses and the fee stock's
+// question asks (the server charges that fee when the player agrees). They
+// read the merc, the sector and the team but no pockets, so every capture
+// works them out for every merc: the question quotes the fee as it stands,
+// and a sector whose paid session ended asks again at once.
+void WorkOutMilitiaChecks(TacticalActor& soldier, CoopSession::CoopCampaignTeamMember& member) noexcept
+{
+	namespace Menu = CoopSession::CoopCampaignAssignMenu;
+	member.assignMenu = static_cast<std::uint16_t>(member.assignMenu & ~(Menu::TrainMilitia | Menu::TrainMilitiaBasic));
+	member.militiaRefusal = member.militiaValue = 0;
+	member.militiaFee = 0;
+	if (BasicCanCharacterTrainMilitia(&soldier) == FALSE) return;
+	member.assignMenu = static_cast<std::uint16_t>(member.assignMenu | Menu::TrainMilitiaBasic);
+	if (CanCharacterTrainMilitia(&soldier) != FALSE)
+		member.assignMenu = static_cast<std::uint16_t>(member.assignMenu | Menu::TrainMilitia);
+	static_assert(MILITIA_TRAINING_REFUSED_ENEMIES == CoopSession::CoopCampaignMilitiaRefusal::Enemies &&
+		MILITIA_TRAINING_REFUSED_LOYALTY == CoopSession::CoopCampaignMilitiaRefusal::Loyalty &&
+		MILITIA_TRAINING_REFUSED_TRAINERS == CoopSession::CoopCampaignMilitiaRefusal::Trainers, "stock's militia refusals");
+	UINT8 trainers = 0;
+	member.militiaRefusal = MilitiaTrainingRefusal(&soldier, &trainers);
+	if (member.militiaRefusal == MILITIA_TRAINING_REFUSED_TRAINERS) member.militiaValue = trainers;
+	else if (member.militiaRefusal == MILITIA_TRAINING_REFUSED_FULL)
+	{
+		const UINT8 town = GetTownIdForSector(soldier.deployment().sectorX(), soldier.deployment().sectorY());
+		member.militiaValue = town != BLANK_SECTOR && town < MAX_TOWNS ? town : 0;
+	}
+	member.militiaFee = static_cast<std::uint32_t>(std::clamp<INT32>(DedicatedCoopMilitiaTrainingCost(&soldier), 0, 0x7FFFFFFF));
+}
+
 // Stock's repair checks look through every sector-mate's pockets, so working
 // out every merc's menu checks on every capture (at least twice a server
 // frame) would cost a square of the team each time. A capture works them out
 // for a merc new to the team at once and for MenuChecksPerCapture others in
 // turn; the rest keep the ones from earlier captures. They are display only
 // (the server checks every order again), so a line may lag a change by a few
-// frames.
+// frames. The militia checks (WorkOutMilitiaChecks) are not cached.
 struct MenuChecks
 {
 	TacticalEntityId actor{};
@@ -251,7 +284,8 @@ const char* CaptureDedicatedCoopCampaignTeam(CoopSession::CoopCampaignTeam& outp
 		TrainingBar(*soldier, member.progress, member.progressMax);
 	}
 	// The assignment menu's checks: new mercs at once, a few others in turn
-	// from MenuTurn, the rest as the last capture had them.
+	// from MenuTurn, the rest as the last capture had them; the militia
+	// checks for everyone.
 	std::size_t worked = 0, cached = 0;
 	std::array<MenuChecks, MaximumCoopCampaignTeamMembers> menuCache{};
 	for (std::size_t step = 0; step < captured.memberCount; ++step)
@@ -269,6 +303,7 @@ const char* CaptureDedicatedCoopCampaignTeam(CoopSession::CoopCampaignTeam& outp
 			member.trainable = known->trainable;
 		}
 		menuCache[cached++] = {member.actor, member.assignMenu, member.trainable};
+		WorkOutMilitiaChecks(*menuSoldiers[index], member);
 	}
 	std::sort(captured.members.begin(), captured.members.begin() + captured.memberCount,
 		[](const CoopCampaignTeamMember& a, const CoopCampaignTeamMember& b) { return a.actor.slot < b.actor.slot; });

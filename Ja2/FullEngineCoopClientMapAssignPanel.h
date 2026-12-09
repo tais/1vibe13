@@ -15,8 +15,8 @@
 // lines flush left (CreateSquadBox, S2d); the first opens at the anchor, the
 // second beside it level with its parent line, the third beside the second
 // (DetermineBoxPositions). The message is DoMapMessageBox's
-// box with OK. Drawn into the frame buffer every frame from the view the
-// Screen builds.
+// box with OK, or with YES and NO for the militia fee's question (S2e).
+// Drawn into the frame buffer every frame from the view the Screen builds.
 // The main box's lines, or a squad box listing every squad and Cancel.
 inline constexpr std::size_t FullEngineCoopClientMapAssignMostLines =
 	CoopSession::CoopCampaignSquads + 1 > FullEngineCoopClientMapAssign::LineCount
@@ -43,8 +43,9 @@ struct FullEngineCoopClientMapAssignView
 struct FullEngineCoopClientMapAssignMessageView
 {
 	const wchar_t* text = nullptr;
-	const wchar_t* ok = nullptr;
-	std::int32_t pressed = -1;  // 0 while OK is held down
+	const wchar_t* ok = nullptr;   // OK, or YES with a NO
+	const wchar_t* no = nullptr;   // null: an OK box
+	std::int32_t pressed = -1;     // the button held down (0 OK or YES, 1 NO)
 };
 
 // The box and line under a screen point, as stock's line regions place them.
@@ -70,7 +71,9 @@ struct FullEngineCoopClientMapAssignDrawn
 	std::array<FullEngineCoopClientMapAssignDrawnBox, FullEngineCoopClientMapAssignColumns> boxes{};
 	bool message = false;
 	std::int32_t messageX = 0, messageY = 0, messageWidth = 0, messageHeight = 0;
-	std::int32_t buttonX = 0, buttonY = 0, buttonWidth = 0, buttonHeight = 0, pressed = -1;
+	std::size_t buttonCount = 0;
+	std::array<std::int32_t, 2> buttonX{}, buttonY{};
+	std::int32_t buttonWidth = 0, buttonHeight = 0, pressed = -1;
 	std::array<wchar_t, 160> text{};
 };
 
@@ -82,8 +85,8 @@ void RenderFullEngineCoopClientMapAssign(const FullEngineCoopClientMapAssignView
 FullEngineCoopClientMapAssignHit FullEngineCoopClientMapAssignAt(std::int32_t x, std::int32_t y) noexcept;
 // Draws the OK box (null: none, and its box is released).
 void RenderFullEngineCoopClientMapAssignMessage(const FullEngineCoopClientMapAssignMessageView* view) noexcept;
-// True over the OK button.
-bool FullEngineCoopClientMapAssignMessageButtonAt(std::int32_t x, std::int32_t y) noexcept;
+// The button under a point: 0 OK or YES, 1 NO, -1 none.
+std::int32_t FullEngineCoopClientMapAssignMessageButtonAt(std::int32_t x, std::int32_t y) noexcept;
 const FullEngineCoopClientMapAssignDrawn& GetFullEngineCoopClientMapAssignDrawn() noexcept;
 
 #endif
