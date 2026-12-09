@@ -251,6 +251,8 @@ BOOLEAN CanCharacterRepair( TacticalActor *pCharacter );
 BOOLEAN CanCharacterRepairButDoesntHaveARepairkit( TacticalActor *pSoldier );
 // anything to repair in any pass (the repair menu's Items line)
 BOOLEAN DoesCharacterHaveAnyItemsToRepairInAnyPass( TacticalActor *pSoldier );
+// The squad box lists squads 0 to this one (S2d: the co-op server sends it).
+UINT32 GetLastSquadListedInSquadMenu( void );
 
 // can character be patient?
 BOOLEAN CanCharacterPatient( TacticalActor *pCharacter );

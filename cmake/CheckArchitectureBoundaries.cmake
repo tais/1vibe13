@@ -7284,8 +7284,8 @@ require_ordered_fragments(coop_map_boxes_source
   "SetBoxShade(box, FONT_GRAY7);"
   "SetBoxSecondaryShade(box, FONT_YELLOW);"
   "SetBoxLineForeground(box, view.titleLine, FONT_YELLOW);"
-  "if (view->shaded & (1u << line)) ShadeStringInBox(box_, at);"
-  "if (view->secondary & (1u << line)) SecondaryShadeStringInBox(box_, at);"
+  "if (view->shaded & (std::uint64_t{1} << line)) ShadeStringInBox(box_, at);"
+  "if (view->secondary & (std::uint64_t{1} << line)) SecondaryShadeStringInBox(box_, at);"
   "ForceUpDateOfBox(static_cast<UINT32>(box_));"
   "DisplayOnePopupBox(static_cast<UINT32>(box_), FRAME_BUFFER);"
   "drawn_.lineTop = placed.iY + static_cast<std::int32_t>(GetTopMarginSize(box_));"
@@ -7415,11 +7415,11 @@ endforeach()
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapAssignPanel.cpp" coop_map_assign_panel_raw)
 strip_cxx_comments(coop_map_assign_panel_raw coop_map_assign_panel_source)
 require_ordered_fragments(coop_map_assign_panel_source
-  "The client's assignment boxes must be stock's centred popup boxes placed as DetermineBoxPositions places them, the message DoMapMessageBox's OK"
+  "The client's assignment boxes must be stock's popup boxes, centred but for the squad box (CreateSquadBox), placed as DetermineBoxPositions places them, the message DoMapMessageBox's OK"
   "(column > 0 && Drawn.boxes[column - 1].kind == Box::None))"
   "x = before.x + before.width;"
   "y = before.y + (column == 1 ? before.lineHeight * view->parentLine : 0);"
-  "popup.centred = true;"
+  "popup.centred = box->kind != FullEngineCoopClientMapAssign::Box::Squad;"
   "Boxes[column].render(&popup);"
   "for (std::size_t column = Boxes.size(); column-- > 0;)"
   "message.buttonCount = 1;"
@@ -7460,8 +7460,9 @@ require_ordered_fragments(coop_map_team_screen_source
   "case Assign::Box::RepairItems: return pRepairStrings[line == Assign::RepairItems ? 0 : 2];"
   "if (!MapAssignAllowed(runtime)) CloseMapAssign();"
   "if (GetFullEngineCoopClientMapAssignDrawn().boxes[0].kind == Assign::Box::None) CloseMapAssign();"
-  "const wchar_t* format = MapAssign.message() == Assign::Message::OnTheMove ? pMapErrorString[41]"
-  ": MapAssign.message() == Assign::Message::NoMedKit ? zMarksMapScreenText[19] : zMarksMapScreenText[18];"
+  "case Assign::Message::OnTheMove: format = pMapErrorString[41]; break;"
+  "case Assign::Message::NoMedKit: format = zMarksMapScreenText[19]; break;"
+  "case Assign::Message::NoRepairKit: format = zMarksMapScreenText[18]; break;"
   "message.ok = pMessageStrings[MSG_OK];"
   "if (!GetFullEngineCoopClientMapAssignDrawn().message) CloseMapAssign();"
   "MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !MapAssign.active() &&"
@@ -7502,6 +7503,62 @@ require_ordered_fragments(coop_map_assign_capture_source
   "member.assignMenu = known->assignMenu;"
   "if (!ValidCoopCampaignTeam(captured)) return \"invalid team projection\";"
   "MenuCache = menuCache;")
+
+# S2d, stock's squad box from On Duty: the server sends stock's squad size, the
+# squads the box lists (GetLastSquadListedInSquadMenu) with their headcounts,
+# and every merc's CanCharacterSquad result for each; the client's model shades
+# and answers as HandleShadingOfLinesForSquadMenu and SquadMenuBtnCallback do,
+# the Screen draws CreateSquadBox's lines and SquadMenuBtnCallback's boxes, and
+# the order is the Squad assignment the server checks and applies as stock's
+# callback does.
+require_ordered_fragments(coop_map_assign_capture_source
+  "The server must send the squad box's squads and stock's CanCharacterSquad for each merc, a change co-op leaves out as a squad the merc can't join, and no squads for a squad size outside stock's squads"
+  "if (gGameOptions.ubSquadSize >= 1 && gGameOptions.ubSquadSize <= NUMBER_OF_SOLDIERS_PER_SQUAD)"
+  "captured.squadSize = gGameOptions.ubSquadSize;"
+  "captured.squadLines = static_cast<std::uint8_t>(std::min<UINT32>(GetLastSquadListedInSquadMenu() + 1, NUMBER_OF_SQUADS));"
+  "static_cast<std::uint8_t>(NumberOfPeopleInSquad(squad));"
+  "const bool deferred = DedicatedCoopSquadChangeDeferred(*soldier);"
+  "for (std::uint8_t squad = 0; squad < captured.squadLines; ++squad)"
+  "INT8 join = CanCharacterSquad(soldier, static_cast<INT8>(squad));"
+  "if (deferred && join == CHARACTER_CAN_JOIN_SQUAD) join = CHARACTER_CANT_JOIN_SQUAD;"
+  "member.squadJoin[squad] = static_cast<std::uint8_t>(join + 7);")
+require_ordered_fragments(coop_map_assign_source
+  "The squad box must open from On Duty, shade its squads and answer clicks as stock's squad box does"
+  "case OnDuty: return green(has(Menu::OnDuty) && SquadLines(member) > 0);"
+  "if (line == EpcOnDuty) return green(has(Menu::OnDuty) && SquadLines(member) > 0);"
+  "return join == Join::Can ? Shade::Green : join == Join::Cannot ? Shade::Gray : Shade::Yellow;"
+  "else if (second_ == Box::Squad) firstHighlight_ = first_ == Box::Epc ? std::int32_t(EpcOnDuty) : std::int32_t(OnDuty);"
+  "else if (box == Box::Epc && at == EpcOnDuty) second_ = Box::Squad;"
+  "case OnDuty: second_ = Box::Squad; break;"
+  "if (box == Box::Squad)"
+  "if (at == SquadLines(member))"
+  "case Join::Can: return assign(Kind::Squad, static_cast<std::uint8_t>(at + 1));"
+  "case Join::AlreadyIn: close(); return choice;"
+  "default: message_ = Message::SquadCannot; break;")
+require_ordered_fragments(coop_map_team_screen_source
+  "The co-op Screen must draw stock's squad box lines and SquadMenuBtnCallback's boxes"
+  "return messages ? pLongAssignmentStrings[squad] : pSquadMenuStrings[squad];"
+  "if (line >= Assign::SquadLines(member)) return pSquadMenuStrings[NUMBER_OF_SQUADS];"
+  "L\"%ls ( %d/%d )\", MapSquadName(line, false), count, size)"
+  ": MapAssign.second() == Assign::Box::Squad ? Assign::OnDuty : Assign::Train;"
+  "case Assign::Message::SquadMoving: format = pMapErrorString[36]; squadName = MapSquadName(squad, true); break;"
+  "case Assign::Message::SquadVehicle: format = pMapErrorString[37]; break;"
+  "case Assign::Message::SquadTooFar: format = pMapErrorString[20]; squadName = MapSquadName(squad, true); break;"
+  "case Assign::Message::SquadFull: format = pMapErrorString[19]; squadName = MapSquadName(squad, true); break;"
+  "case Assign::Message::SquadCannot: format = pMapErrorString[38]; squadName = pLongAssignmentStrings[squad]; break;")
+require_ordered_fragments(coop_assignment_source
+  "The server's squad orders (a squad, or any squad) must follow stock's SquadMenuBtnCallback and refuse what co-op leaves out"
+  "bool DedicatedCoopSquadChangeDeferred(const TacticalActor& merc) noexcept"
+  "return SPY_LOCATION(assignment) || (assignment == VEHICLE && merc.deployment().vehicleId() == iHelicopterVehicleId &&"
+  "NumNonPlayerTeamMembersInSector(merc.deployment().sectorX(), merc.deployment().sectorY(), ENEMY_TEAM) > 0);"
+  "if (squad >= 0 && CanCharacterSquad(merc, squad) != CHARACTER_CAN_JOIN_SQUAD) return Code::Refused;"
+  "if (DedicatedCoopSquadChangeDeferred(*merc)) return Code::Refused;"
+  "merc->assignment().previous() = before;"
+  "? AddCharacterToAnySquad(merc) != FALSE && merc->assignment().current() < ON_DUTY"
+  ": AddCharacterToSquad(merc, squad) != FALSE && merc->assignment().current() == squad;"
+  "SetSoldierExitVehicleInsertionData(merc, merc->deployment().vehicleId(), merc->deployment().groupId());"
+  "merc->assignment().mergeTraversalAllowance() = 0;"
+  "merc->assignment().desiredSquad() = NO_ASSIGNMENT;")
 
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a

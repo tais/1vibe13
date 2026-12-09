@@ -16,6 +16,9 @@ CoopCampaignTeam Fixture()
 	a.contractSortTimed = true; a.contractEnd = 10080; a.contractDays = 7;
 	a.aimMerc = true; a.salary = {1000, 0x12345, 0x7FFFFFFF};
 	a.epc = true; a.assignMenu = 0x00A5; a.trainable = 0x0155;
+	value.squadSize = 6; value.squadLines = 3; value.squadCount[0] = 4; value.squadCount[2] = 2;
+	a.squadJoin[0] = CoopCampaignSquadJoin::AlreadyIn; a.squadJoin[1] = CoopCampaignSquadJoin::Can;
+	a.squadJoin[2] = CoopCampaignSquadJoin::Full;
 	auto& b = value.members[1];
 	b.actor = {263, 13}; b.profile = 3; b.assignment = 127; b.x = 16; b.y = 16; b.z = 13;
 	b.destinationX = 13; b.destinationY = 4; b.destinationFromPath = true; b.betweenSectors = true;
@@ -28,31 +31,35 @@ CoopCampaignTeam Fixture()
 void Protocol()
 {
 	auto original = Fixture(); CoopCampaignTeamBytes bytes; std::size_t size = 0;
-	CHECK(EncodeCoopCampaignTeam(original, bytes, size) && size == 32 + 3 * 48, "bounded team fixture encodes");
+	CHECK(EncodeCoopCampaignTeam(original, bytes, size) && size == 80 + 3 * 72, "bounded team fixture encodes");
 	CHECK(bytes[0] == 'J' && bytes[2] == 'T' && bytes[3] == 'M' && bytes[4] == static_cast<std::uint8_t>(CurrentProtocolVersion) &&
 		bytes[5] == static_cast<std::uint8_t>(CurrentProtocolVersion >> 8) && bytes[6] == 1 && bytes[7] == 1 &&
-		bytes[8] == 8 && bytes[15] == 1 && bytes[24] == 3 && bytes[32] == 0 && bytes[34] == 0x44 && bytes[37] == 0x11 &&
-		bytes[38] == 255 && bytes[40] == 0 && bytes[41] == (1 | 2 | 16) && bytes[51] == (2 | 8 | 32) && bytes[52] == 0x60 &&
-		bytes[53] == 0x27 && bytes[62] == 0xa5 && bytes[63] == 0 && bytes[64] == 0xe8 && bytes[65] == 0x03 && bytes[67] == 0 && bytes[68] == 0x45 &&
-		bytes[70] == 0x01 && bytes[72] == 0xff && bytes[75] == 0x7f && bytes[76] == 0x55 && bytes[77] == 1 && bytes[79] == 0 &&
-		bytes[80] == 7 && bytes[81] == 1 && bytes[88] == 255 && bytes[89] == (4 | 8 | 32 | 64 | 128) && bytes[92] == 13 &&
-		bytes[99] == (1 | 4 | 16) && bytes[100] == 0xfb && bytes[103] == 0xff && bytes[104] == 0x10 && bytes[105] == 0x27 &&
-		bytes[106] == 0xff && bytes[108] == 1 && bytes[112] == 0 && bytes[128] == 0xfe && bytes[129] == 0xff && bytes[136] == 128,
+		bytes[8] == 8 && bytes[15] == 1 && bytes[24] == 3 && bytes[80] == 0 && bytes[82] == 0x44 && bytes[85] == 0x11 &&
+		bytes[86] == 255 && bytes[88] == 0 && bytes[89] == (1 | 2 | 16) && bytes[99] == (2 | 8 | 32) && bytes[100] == 0x60 &&
+		bytes[101] == 0x27 && bytes[110] == 0xa5 && bytes[111] == 0 && bytes[112] == 0xe8 && bytes[113] == 0x03 && bytes[115] == 0 && bytes[116] == 0x45 &&
+		bytes[118] == 0x01 && bytes[120] == 0xff && bytes[123] == 0x7f && bytes[124] == 0x55 && bytes[125] == 1 && bytes[127] == 0 &&
+		bytes[152] == 7 && bytes[153] == 1 && bytes[160] == 255 && bytes[161] == (4 | 8 | 32 | 64 | 128) && bytes[164] == 13 &&
+		bytes[171] == (1 | 4 | 16) && bytes[172] == 0xfb && bytes[175] == 0xff && bytes[176] == 0x10 && bytes[177] == 0x27 &&
+		bytes[178] == 0xff && bytes[180] == 1 && bytes[184] == 0 && bytes[224] == 0xfe && bytes[225] == 0xff && bytes[232] == 128,
 		"explicit little-endian vector, flag bits and signed endpoints");
+	CHECK(bytes[26] == 6 && bytes[27] == 3 && bytes[32] == 4 && bytes[33] == 0 && bytes[34] == 2 && bytes[71] == 0 &&
+		bytes[80 + 48] == (CoopCampaignSquadJoin::AlreadyIn | (CoopCampaignSquadJoin::Can << 4)) &&
+		bytes[80 + 49] == CoopCampaignSquadJoin::Full && bytes[80 + 50] == 0 && bytes[152 + 48] == 0,
+		"the squad box: size, lines and headcounts in the header, two squads a byte per merc");
 	CoopCampaignTeam decoded;
 	CHECK(DecodeCoopCampaignTeam(bytes.data(), size, decoded) && SameCoopCampaignTeam(original, decoded), "round trip exact identities and all fields");
 	for (std::size_t length = 0; length < size; ++length)
 		CHECK(!DecodeCoopCampaignTeam(bytes.data(), length, decoded) && SameCoopCampaignTeam(original, decoded), "every truncation preserves output");
 	CHECK(!DecodeCoopCampaignTeam(nullptr, size, decoded) && !DecodeCoopCampaignTeam(bytes.data(), size + 1, decoded) &&
 		!DecodeCoopCampaignTeam(bytes.data(), bytes.size() + 1, decoded), "null, trailing data and oversized wire rejected");
-	for (const std::size_t offset : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 26u, 27u, 28u, 31u, 51u, 63u, 75u, 77u, 78u, 79u, 99u, 110u,
-		112u, 124u, 127u})
+	for (const std::size_t offset : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 26u, 27u, 28u, 31u, 33u, 71u, 72u, 79u, 99u, 111u, 123u,
+		125u, 126u, 127u, 148u, 151u, 171u, 182u, 184u, 196u, 199u, 200u})
 	{
 		auto bad = bytes; bad[offset] ^= 0x80;
 		CHECK(!DecodeCoopCampaignTeam(bad.data(), size, decoded) && SameCoopCampaignTeam(original, decoded),
 			"wrong header/version or nonzero reserved bytes rejected transactionally");
 	}
-	for (unsigned fault = 0; fault < 21; ++fault)
+	for (unsigned fault = 0; fault < 31; ++fault)
 	{
 		auto bad = original;
 		switch (fault)
@@ -78,6 +85,16 @@ void Protocol()
 		case 18: bad.members[0].trainable = CoopCampaignAllTrainableStats + 1; break;
 		case 19: bad.members[1].assignMenu = CoopCampaignAssignMenu::Patient; break;  // a vehicle has no menu
 		case 20: bad.members[2].trainable = 1; break;                                  // nor have the dead
+		case 21: bad.squadLines = 0; break;                                            // a size needs its lines
+		case 22: bad.squadSize = CoopCampaignMostSquadSize + 1; break;
+		case 23: bad.squadLines = CoopCampaignSquads + 1; break;
+		case 24: bad.squadCount[5] = CoopCampaignMostSquadSize + 1; break;
+		case 25: bad.members[0].squadJoin[3] = CoopCampaignSquadJoin::Can; break;      // past the listed squads
+		case 26: bad.members[0].squadJoin[0] = CoopCampaignSquadJoin::Can + 1; break;
+		case 27: bad.members[1].squadJoin[0] = CoopCampaignSquadJoin::Can; break;      // a vehicle has no squad box
+		case 28: bad.members[2].squadJoin[1] = CoopCampaignSquadJoin::Cannot; break;   // nor have the dead
+		case 29: bad.available = false; bad.memberCount = 0; bad.squadCount = {}; break;  // no squads unavailable
+		case 30: bad.available = false; bad.memberCount = 0; bad.squadSize = 0; bad.squadLines = 0; break;  // nor counts
 		}
 		auto untouched = bytes; std::size_t untouchedSize = 999;
 		CHECK(!EncodeCoopCampaignTeam(bad, untouched, untouchedSize) && untouched == bytes && untouchedSize == 999,
@@ -103,7 +120,7 @@ void Protocol()
 	CoopCampaignTeam maximum; maximum.sessionEpoch = 1; maximum.revision = 1; maximum.available = true;
 	maximum.memberCount = 260;
 	for (unsigned i = 0; i < maximum.members.size(); ++i) maximum.members[i].actor = {static_cast<std::uint16_t>(i), i + 1};
-	CHECK(EncodeCoopCampaignTeam(maximum, bytes, size) && size == MaximumCoopCampaignTeamWireSize && size == 12512 &&
+	CHECK(EncodeCoopCampaignTeam(maximum, bytes, size) && size == MaximumCoopCampaignTeamWireSize && size == 18800 &&
 		DecodeCoopCampaignTeam(bytes.data(), size, decoded) && SameCoopCampaignTeam(maximum, decoded),
 		"all 254 mercenaries and six vehicle actors fit below transport capacity");
 	const auto fullBytes = bytes; const auto fullSize = size;
@@ -120,7 +137,7 @@ void Protocol()
 	CHECK(!DecodeCoopCampaignTeam(extended.data(), extended.size(), decoded) && SameCoopCampaignTeam(maximum, decoded),
 		"a complete 261-record packet still exceeds native capacity");
 	maximum = {}; maximum.sessionEpoch = 1; maximum.revision = 2;
-	CHECK(EncodeCoopCampaignTeam(maximum, bytes, size) && size == 32 && DecodeCoopCampaignTeam(bytes.data(), size, decoded) &&
+	CHECK(EncodeCoopCampaignTeam(maximum, bytes, size) && size == 80 && DecodeCoopCampaignTeam(bytes.data(), size, decoded) &&
 		!decoded.available && !decoded.memberCount, "unavailable explicitly clears every old record");
 	const auto fixture = Fixture();
 	CHECK(FindCoopCampaignTeamMember(fixture, {263, 13}) == &fixture.members[1] && !FindCoopCampaignTeamMember(fixture, {263, 14}),
@@ -147,6 +164,10 @@ void Ledger()
 	value.members[0].trainable ^= 1;
 	value.members[0].epc = false;
 	CHECK(ledger.observe(value) && ledger.value().revision == 7, "changed stats and box kind are a new revision");
+	value.members[0].squadJoin[1] = CoopCampaignSquadJoin::Full;
+	CHECK(ledger.observe(value) && ledger.value().revision == 8, "a changed squad result is a new revision");
+	++value.squadCount[2];
+	CHECK(ledger.observe(value) && ledger.value().revision == 9, "a changed squad headcount is a new revision");
 	ledger.clear(); CHECK(ledger.beginSession(99) && ledger.observe(value) && ledger.value().revision == 1, "new session starts a fresh lineage");
 }
 }

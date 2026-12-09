@@ -7621,3 +7621,148 @@ Negative control: `--miss-line` lands the stat click just below the
 attribute box, which closes the menu without a request, and the probe fails.
 The `O`-key assignment probe and the contracts probe still pass, the latter
 with its balance now checked decision by decision (see S2b above).
+
+## Strategic map S2d: stock's squad box from On Duty (protocol + server + client)
+
+The assignment menu's On Duty line now opens stock's squad box, as stock's
+`AssignmentMenuBtnCallback` does. So does the On Duty line of an escorted
+civilian's EPC box. A squad the merc can join sends the `SetAssignment`
+order with the squad kind (1) and the squad + 1; the server checks it again.
+The militia box comes in S2e. The `O` key's assignment mode stays until S2f
+retires it.
+
+What the server sends: the team record (`coop.campaign.team`) grows:
+- The header grows from 32 to 80 bytes. It now carries stock's squad size
+  (`gGameOptions.ubSquadSize`), how many squads the box lists
+  (`GetLastSquadListedInSquadMenu` + 1: the last squad in use and one empty
+  squad after it, or all 40 with XML squad names) and each listed squad's
+  headcount (`NumberOfPeopleInSquad`).
+- Each member grows from 48 to 72 bytes. It now carries stock's
+  `CanCharacterSquad` result for every listed squad, four bits a squad:
+  - can join;
+  - already in it;
+  - the squad is moving;
+  - the merc is moving;
+  - the squad has a vehicle;
+  - the squad is too far away;
+  - the squad is full;
+  - can't join.
+
+The record is 18,800 bytes at most. The protocol version stays. The decoder
+rejects:
+- a squad size without listed squads, or the reverse;
+- more than 10 mercs a squad, or more than 40 squads;
+- unknown results;
+- results for squads the box does not list;
+- results for a vehicle or the dead.
+
+`GetLastSquadListedInSquadMenu` is now exported from
+`Strategic/Assignments.cpp`, unchanged. `CanCharacterSquad` only reads the
+merc and the squads, so the server checks every merc on every capture. The
+squad results are always current, unlike the menu checks S2c spreads over
+captures.
+
+A squad size outside stock's squads (0 or above 10, from a bad `SQUAD_SIZE`
+in the ini, which the co-op hiring path refuses too) lists no squads. The
+rest of the record stays valid, so a bad setting greys On Duty instead of
+taking the whole team list away.
+
+The squad box (`Ja2/FullEngineCoopClientMapAssign.h`; drawn by the shared
+popup box):
+- **Drawing.** Stock's `CreateSquadBox`. A line per listed squad, "Squad  1
+  ( 3/6 )" (the squad's headcount of stock's squad size; with XML squad names
+  the squad's own name), then Cancel. The lines are flush left, the only box
+  of the menu stock does not centre. The box opens right of the main or EPC
+  box, level with its top (On Duty is its first line), as
+  `DetermineBoxPositions` places it; On Duty stays lit while it shows.
+- **Shading** (stock's `HandleShadingOfLinesForSquadMenu`): a squad the merc
+  can join is green, one stock gives no reason for is grey, the rest are
+  yellow (the merc's own squad among them). Cancel is green. On Duty itself
+  is green when `CanCharacterOnDuty` allows it and the server listed squads,
+  else grey.
+- **Hover.** The line under the mouse lights white unless it is grey.
+- **Clicks** (stock's `SquadMenuBtnCallback`, which does not look at the
+  shading, so grey lines act too):
+  - a squad the merc can join sends the order and closes the menu;
+  - the merc's own squad closes the menu without an order;
+  - any other squad shows stock's OK box saying why, with the merc's name
+    and the squad's ("Bull could not join Squad 2 as it is already full",
+    `pMapErrorString[19]`, `[20]`, `[36]`, `[37]` and `[38]`); OK leaves
+    the squad box open;
+  - Cancel closes the squad box;
+  - a right click on the squad box does nothing; on the main box it closes
+    the squad box;
+  - the main box ignores clicks while the squad box shows.
+
+The server's squad orders, the squad box's squad and the `O` key's "any
+squad" alike, now follow `SquadMenuBtnCallback` more closely. They record
+the merc's previous assignment and set a vehicle passenger's exit insertion
+data. They also clear the merc's desired squad and merge allowance, so a
+later arrival does not move the merc back. Two cases are refused until their
+features come (`DedicatedCoopSquadChangeDeferred`):
+- a merc leaving the helicopter over a hostile sector (stock starts everyone
+  aboard's battle);
+- a spy leaving cover (stock checks whether the spy now meets the enemy).
+
+The server sends these mercs' joinable squads as squads they can't join, so
+the box shows them grey and a click brings stock's "can't join" box
+(`pMapErrorString[38]`) instead of an order the server then refuses.
+
+The shared popup boxes now take up to 64 lines (stock's popup box takes 128),
+with 64-bit shading masks, so a squad box listing all 40 squads fits.
+
+Differences from stock, for later slices:
+- There is no multi-selection, so an order goes to one merc (stock's
+  `SetAssignmentForList` gives it to every selected merc).
+- The helicopter over a hostile sector and spies can't change squads, as
+  above.
+
+Tests:
+- `MapAssignSquads` in `full_engine_coop_client_campaign_action_input_tests`:
+  - On Duty's shading in the main and EPC boxes;
+  - the box's lines;
+  - every result's shade;
+  - hover;
+  - every click above, every message with the squad it names, and the EPC
+    box's On Duty.
+- `MapAssignSquads` also checks On Duty is grey when the server listed no
+  squads.
+- `coop_campaign_team_tests`: the new layout's golden bytes, every new
+  rejection (squad data and headcounts on an unavailable team each on their
+  own) and the ledger's new revisions.
+- Ratchet rules:
+  - the server sends stock's squad checks;
+  - the model opens, shades and answers as stock's squad box;
+  - the Screen draws stock's squad lines and boxes;
+  - the server's order follows `SquadMenuBtnCallback` and refuses the
+    helicopter and spies;
+  - the moved pins of S2c (the 64-bit masks, the flush-left squad box, the
+    message switch).
+- The probe's helper tests: the squads the box lists and their shading, and
+  On Duty's shading with and without listed squads. The probe's grey-line
+  hover checks (S2c's and the new one) now count frames from after the mouse
+  moved, so they test frames drawn with the mouse on the line.
+
+The test client's `MAP` reply now carries the squad size, the listed squads'
+headcounts, each merc's squad results and the squad a message names.
+
+Installed evidence (`full_engine_coop_installed_assign_menu.py`, a new step
+before the row-follow step; mouse only). By then Bull was practising
+strength; Kaboom, Vinny and Gary were on squad 1; squads 1 and 2 were listed
+at stock's size 6. On client A:
+- Gary's On Duty line was green. A click opened the squad box at 361,142,
+  right of the main box (291 + 70) and level with its top. Its lines were
+  "Squad  1 ( 3/6 )", "Squad  2 ( 0/6 )" and "Cancel", flush left. Squad 1,
+  Gary's own, was yellow; squad 2 green. Clicking squad 1 closed the menu
+  without a request.
+- Bull's squad box at 361,132 showed both squads green. Clicking squad 2, the
+  empty one, sent the order (`[1, 2]`), which was applied. Both lists showed
+  Bull on squad 2, squad 2's headcount became 1 and the box now listed three
+  squads, as stock's does once a squad is in use.
+
+No squad was refused in this setup (no squad was full, moving or far away),
+so the OK box path is covered by the model's tests only. The `O`-key
+assignment probe still passes, its "back onto a squad" order now through the
+same steps as the squad box's. Negative controls: with On Duty no longer
+opening the squad box, `MapAssignSquads` fails; the probe's `--miss-line`
+control still fails it at the attribute box, before this step.

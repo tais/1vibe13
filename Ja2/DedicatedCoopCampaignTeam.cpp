@@ -2,12 +2,14 @@
 #include "Assignments.h"
 #include "Campaign Types.h"
 #include "CampaignMercenaryPolicy.h"
+#include "DedicatedCoopAssignment.h"
 #include "GameContext.h"
 #include "GameSettings.h"
 #include "Merc Hiring.h"
 #include "Overhead.h"
 #include "Soldier Profile.h"
 #include "SoldierRepository.h"
+#include "Squads.h"
 #include "Strategic Movement.h"
 #include "Strategic Pathing.h"
 #include "TacticalActor.h"
@@ -154,6 +156,23 @@ const char* CaptureDedicatedCoopCampaignTeam(CoopSession::CoopCampaignTeam& outp
 	CoopCampaignTeam captured;
 	captured.available = true;
 	std::array<TacticalActor*, MaximumCoopCampaignTeamMembers> menuSoldiers{};
+	// The squad box (S2d): stock's squad size, the squads CreateSquadBox lists
+	// and their headcounts.
+	static_assert(NUMBER_OF_SQUADS == CoopCampaignSquads && NUMBER_OF_SOLDIERS_PER_SQUAD == CoopCampaignMostSquadSize,
+		"stock's squads");
+	static_assert(CHARACTER_CANT_JOIN_SQUAD_ALREADY_IN_IT + 7 == CoopCampaignSquadJoin::AlreadyIn &&
+		CHARACTER_CANT_JOIN_SQUAD + 7 == CoopCampaignSquadJoin::Cannot && CHARACTER_CAN_JOIN_SQUAD + 7 == CoopCampaignSquadJoin::Can,
+		"stock's squad results");
+	// A squad size outside stock's squads (a bad SQUAD_SIZE in the ini, which
+	// the hiring path refuses too) lists no squads rather than invalidate the
+	// whole team.
+	if (gGameOptions.ubSquadSize >= 1 && gGameOptions.ubSquadSize <= NUMBER_OF_SOLDIERS_PER_SQUAD)
+	{
+		captured.squadSize = gGameOptions.ubSquadSize;
+		captured.squadLines = static_cast<std::uint8_t>(std::min<UINT32>(GetLastSquadListedInSquadMenu() + 1, NUMBER_OF_SQUADS));
+		for (INT8 squad = 0; squad < NUMBER_OF_SQUADS; ++squad)
+			captured.squadCount[static_cast<std::size_t>(squad)] = static_cast<std::uint8_t>(NumberOfPeopleInSquad(squad));
+	}
 	// ReBuildCharactersList: the active soldiers of the player team, in slot order.
 	for (std::size_t slot = first; slot <= last; ++slot)
 	{
@@ -216,7 +235,19 @@ const char* CaptureDedicatedCoopCampaignTeam(CoopSession::CoopCampaignTeam& outp
 		member.epc = soldier->employment().mercenaryType() == MERC_TYPE__EPC;
 		if (!member.vehicleActor && member.life > 0 && member.assignment != ASSIGNMENT_POW &&
 			member.assignment != ASSIGNMENT_DEAD)
+		{
 			menuSoldiers[captured.memberCount - 1] = soldier;
+			// The squad box's lines: CanCharacterSquad only reads the squads'
+			// places, moves, vehicles and headcounts, cheap enough for every
+			// capture. A change co-op leaves out is a squad the merc can't join.
+			const bool deferred = DedicatedCoopSquadChangeDeferred(*soldier);
+			for (std::uint8_t squad = 0; squad < captured.squadLines; ++squad)
+			{
+				INT8 join = CanCharacterSquad(soldier, static_cast<INT8>(squad));
+				if (deferred && join == CHARACTER_CAN_JOIN_SQUAD) join = CHARACTER_CANT_JOIN_SQUAD;
+				member.squadJoin[squad] = static_cast<std::uint8_t>(join + 7);
+			}
+		}
 		TrainingBar(*soldier, member.progress, member.progressMax);
 	}
 	// The assignment menu's checks: new mercs at once, a few others in turn

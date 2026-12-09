@@ -20,8 +20,13 @@
 //   stock's "can't reassign" box instead, a vehicle nothing;
 // - the lines shade as stock's do, from the server's own checks in the
 //   replicated team: gray can't, yellow could but for the kit. Lines whose
-//   assignments the server can't apply yet are gray (On Duty and Militia
-//   until their boxes come, and the rest);
+//   assignments the server can't apply yet are gray (Militia until its box
+//   comes, and the rest);
+// - On Duty (the main or the EPC box's) opens stock's squad box beside it
+//   (S2d; CreateSquadBox, HandleShadingOfLinesForSquadMenu,
+//   SquadMenuBtnCallback): a squad the merc can join assigns, the merc's own
+//   squad closes the menu, any other squad, gray ones too, shows stock's box
+//   saying why;
 // - Doctor and Patient assign; Train opens the training box, whose Practice
 //   opens the attribute box, whose stats assign self-training; Repair (on the
 //   surface) opens the repair box, whose Items assigns. A yellow Doctor or
@@ -53,19 +58,23 @@ public:
 	// The attribute box: stock's HEALTH..MEDICAL, then Cancel.
 	static constexpr std::uint8_t AttributeCancel = CoopSession::CoopCampaignTrainableStats;
 	static constexpr std::uint8_t AttributeLineCount = AttributeCancel + 1;
-	// The boxes: the first column (main, EPC or Remove), the second (training
-	// or repair) and the third (attribute).
-	enum class Box : std::uint8_t { None, Main, Epc, Remove, Training, RepairItems, Attribute };
+	// The boxes: the first column (main, EPC or Remove), the second (squad,
+	// training or repair) and the third (attribute).
+	enum class Box : std::uint8_t { None, Main, Epc, Remove, Training, RepairItems, Attribute, Squad };
 	// Stock's line colours: FONT_LTGREEN, the secondary FONT_YELLOW, the shaded FONT_GRAY7.
 	enum class Shade : std::uint8_t { Green, Yellow, Gray };
-	// Stock's OK boxes: pMapErrorString[41], zMarksMapScreenText[19] and [18].
-	enum class Message : std::uint8_t { None, OnTheMove, NoMedKit, NoRepairKit };
+	// Stock's OK boxes: pMapErrorString[41], zMarksMapScreenText[19] and [18];
+	// the squad box's pMapErrorString[36], [37], [20], [19] and [38].
+	enum class Message : std::uint8_t
+	{
+		None, OnTheMove, NoMedKit, NoRepairKit, SquadMoving, SquadVehicle, SquadTooFar, SquadFull, SquadCannot
+	};
 	// What a click asks the Screen to send (the server's assignment kinds).
-	enum class Kind : std::uint8_t { None = 0, Doctor = 2, Patient = 3, Repair = 4, TrainSelf = 5 };
+	enum class Kind : std::uint8_t { None = 0, Squad = 1, Doctor = 2, Patient = 3, Repair = 4, TrainSelf = 5 };
 	struct Choice
 	{
 		Kind kind = Kind::None;
-		std::uint8_t stat = 0;  // TrainSelf: stock's stat + 1
+		std::uint8_t stat = 0;  // TrainSelf: stock's stat + 1; Squad: the squad + 1
 		TacticalEntityId merc{};
 		bool send() const noexcept { return kind != Kind::None; }
 	};
@@ -85,7 +94,16 @@ public:
 		return !member.vehicleActor && member.life > 0 && member.assignment != FullEngineCoopClientMapTeam::Dead &&
 			member.betweenSectors;
 	}
-	static std::uint8_t LineCountOf(Box box) noexcept
+	// The squads the squad box lists for the merc (GetLastSquadListedInSquadMenu
+	// + 1: the server's results run that far), before its Cancel line.
+	static std::uint8_t SquadLines(const Member& member) noexcept
+	{
+		std::uint8_t lines = 0;
+		while (lines < member.squadJoin.size() && member.squadJoin[lines] != CoopSession::CoopCampaignSquadJoin::NotListed)
+			++lines;
+		return lines;
+	}
+	static std::uint8_t LineCountOf(Box box, const Member& member) noexcept
 	{
 		switch (box)
 		{
@@ -95,12 +113,15 @@ public:
 			case Box::Training: return TrainLineCount;
 			case Box::RepairItems: return RepairLineCount;
 			case Box::Attribute: return AttributeLineCount;
+			case Box::Squad: return static_cast<std::uint8_t>(SquadLines(member) + 1);
 			default: return 0;
 		}
 	}
 	// The shading functions over the server's checks
 	// (HandleShadingOfLinesForAssignmentMenus, ...ForTrainingMenu,
-	// ...ForAttributeMenus, ...ForRepairMenu's Items line).
+	// ...ForAttributeMenus, ...ForRepairMenu's Items line, ...ForSquadMenu:
+	// a squad the merc can join green, one stock can't explain gray, the
+	// rest yellow).
 	static Shade ShadeOf(Box box, const Member& member, std::uint8_t line) noexcept
 	{
 		namespace Menu = CoopSession::CoopCampaignAssignMenu;
@@ -111,6 +132,8 @@ public:
 			case Box::Main:
 				switch (line)
 				{
+					// CanCharacterOnDuty, and squads to list (none: a bad squad size).
+					case OnDuty: return green(has(Menu::OnDuty) && SquadLines(member) > 0);
 					case Doctor: return has(Menu::Doctor) ? Shade::Green : has(Menu::DoctorNoKit) ? Shade::Yellow : Shade::Gray;
 					case Patient: return green(has(Menu::Patient));
 					case Repair: return has(Menu::Repair) ? Shade::Green : has(Menu::RepairNoKit) ? Shade::Yellow : Shade::Gray;
@@ -119,6 +142,7 @@ public:
 					default: return Shade::Gray;
 				}
 			case Box::Epc:
+				if (line == EpcOnDuty) return green(has(Menu::OnDuty) && SquadLines(member) > 0);
 				if (line == EpcPatient) return green(has(Menu::Patient));
 				return green(line == EpcCancel);
 			case Box::Remove: return green(line == RemoveCancel);
@@ -131,6 +155,15 @@ public:
 			case Box::Attribute:
 				if (line == AttributeCancel) return Shade::Green;
 				return green(line < AttributeCancel && (member.trainable & (1u << line)) != 0);
+			case Box::Squad:
+			{
+				namespace Join = CoopSession::CoopCampaignSquadJoin;
+				const std::uint8_t squads = SquadLines(member);
+				if (line == squads) return Shade::Green;
+				if (line > squads) return Shade::Gray;
+				const std::uint8_t join = member.squadJoin[line];
+				return join == Join::Can ? Shade::Green : join == Join::Cannot ? Shade::Gray : Shade::Yellow;
+			}
 			default: return Shade::Gray;
 		}
 	}
@@ -139,6 +172,8 @@ public:
 	Box second() const noexcept { return second_; }
 	bool attribute() const noexcept { return attribute_; }
 	Message message() const noexcept { return message_; }
+	// The squad a squad box message names.
+	std::uint8_t messageSquad() const noexcept { return messageSquad_; }
 	bool open() const noexcept { return first_ != Box::None; }
 	bool active() const noexcept { return open() || message_ != Message::None; }
 	TacticalEntityId merc() const noexcept { return merc_; }
@@ -189,20 +224,21 @@ public:
 		return member;
 	}
 
-	// The movement callbacks: the line under the mouse lights unless gray;
-	// a box whose submenu is open keeps that submenu's line lit
-	// (HandleAssignmentExpansionAndHighLightFor{Assign,Training}Menu). Stock's
-	// message box holds the mouse while it shows.
+	// The movement callbacks: the line under the mouse lights unless gray
+	// (the squad box's Cancel always); a box whose submenu is open keeps that
+	// submenu's line lit (HandleAssignmentExpansionAndHighLightFor{Assign,
+	// Training}Menu). Stock's message box holds the mouse while it shows.
 	void hover(Box box, std::int32_t line, const Member& member) noexcept
 	{
 		firstHighlight_ = secondHighlight_ = attributeHighlight_ = -1;
 		if (!open() || message_ != Message::None) return;
 		const auto lit = [&](Box which) noexcept -> std::int32_t {
-			if (box != which || line < 0 || line >= LineCountOf(which)) return -1;
+			if (box != which || line < 0 || line >= LineCountOf(which, member)) return -1;
 			return ShadeOf(which, member, static_cast<std::uint8_t>(line)) != Shade::Gray ? line : -1;
 		};
 		if (second_ == Box::Training) firstHighlight_ = Train;
 		else if (second_ == Box::RepairItems) firstHighlight_ = Repair;
+		else if (second_ == Box::Squad) firstHighlight_ = first_ == Box::Epc ? std::int32_t(EpcOnDuty) : std::int32_t(OnDuty);
 		else firstHighlight_ = lit(first_);
 		if (second_ != Box::None) secondHighlight_ = attribute_ ? std::int32_t(TrainSelf) : lit(second_);
 		if (attribute_) attributeHighlight_ = lit(Box::Attribute);
@@ -215,7 +251,7 @@ public:
 	{
 		Choice choice;
 		if (!open() || message_ != Message::None) return choice;
-		if (box == Box::None || line < 0 || line >= LineCountOf(box) ||
+		if (box == Box::None || line < 0 || line >= LineCountOf(box, member) ||
 			(box != first_ && box != second_ && !(box == Box::Attribute && attribute_)))
 		{
 			close();
@@ -226,8 +262,8 @@ public:
 		if (right)
 		{
 			// AssignmentMenuBtnCallback's right button closes the submenus;
-			// TrainingMenuBtnCallback's the attribute box. The others take
-			// the left button only.
+			// TrainingMenuBtnCallback's the attribute box. The others (the
+			// squad box's too) take the left button only.
 			if (box == first_ && box != Box::Remove)
 			{
 				second_ = Box::None;
@@ -244,10 +280,12 @@ public:
 			{
 				if (at == (box == Box::Remove ? std::uint8_t(RemoveCancel) : std::uint8_t(EpcCancel))) close();
 				else if (box == Box::Epc && at == EpcPatient) return assign(Kind::Patient, 0);
+				else if (box == Box::Epc && at == EpcOnDuty) second_ = Box::Squad;
 				return choice;
 			}
 			switch (at)
 			{
+				case OnDuty: second_ = Box::Squad; break;
 				case Doctor:
 					if (shade == Shade::Yellow) message_ = Message::NoMedKit;
 					else return assign(Kind::Doctor, 0);
@@ -262,6 +300,31 @@ public:
 				case Cancel: close(); break;
 				default: break;
 			}
+			return choice;
+		}
+		if (box == Box::Squad)
+		{
+			// SquadMenuBtnCallback takes every line, gray ones too: Cancel
+			// closes the box; a squad the merc can join assigns; the merc's
+			// own squad closes the menu; any other squad keeps the menu up
+			// under stock's box saying why.
+			namespace Join = CoopSession::CoopCampaignSquadJoin;
+			if (at == SquadLines(member))
+			{
+				second_ = Box::None;
+				return choice;
+			}
+			switch (member.squadJoin[at])
+			{
+				case Join::Can: return assign(Kind::Squad, static_cast<std::uint8_t>(at + 1));
+				case Join::AlreadyIn: close(); return choice;
+				case Join::SquadMoving: message_ = Message::SquadMoving; break;
+				case Join::Vehicle: message_ = Message::SquadVehicle; break;
+				case Join::TooFar: message_ = Message::SquadTooFar; break;
+				case Join::Full: message_ = Message::SquadFull; break;
+				default: message_ = Message::SquadCannot; break;
+			}
+			messageSquad_ = at;
 			return choice;
 		}
 		if (box == second_)
@@ -290,8 +353,8 @@ public:
 		return choice;
 	}
 
-	// Stock's OK box: its button, Enter, Esc or n. The menu under a kit
-	// message stays open.
+	// Stock's OK box: its button, Enter, Esc, n or o. The menu under a kit or
+	// squad message stays open.
 	void answer() noexcept
 	{
 		if (message_ == Message::OnTheMove) close();
@@ -318,6 +381,7 @@ private:
 	Box first_ = Box::None, second_ = Box::None;
 	bool attribute_ = false;
 	Message message_ = Message::None;
+	std::uint8_t messageSquad_ = 0;
 	TacticalEntityId merc_{};
 	std::int32_t firstHighlight_ = -1, secondHighlight_ = -1, attributeHighlight_ = -1;
 };

@@ -170,9 +170,9 @@ void FullEngineCoopClientMapPopup::render(const FullEngineCoopClientMapPopupView
 		for (std::size_t line = 0; line < view->lineCount; ++line)
 		{
 			const auto at = static_cast<INT32>(line);
-			if (view->shaded & (1u << line)) ShadeStringInBox(box_, at);
+			if (view->shaded & (std::uint64_t{1} << line)) ShadeStringInBox(box_, at);
 			else UnShadeStringInBox(box_, at);
-			if (view->secondary & (1u << line)) SecondaryShadeStringInBox(box_, at);
+			if (view->secondary & (std::uint64_t{1} << line)) SecondaryShadeStringInBox(box_, at);
 			else UnSecondaryShadeStringInBox(box_, at);
 		}
 		UnHighLightBox(box_);

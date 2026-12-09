@@ -27,8 +27,8 @@ struct FullEngineCoopClientMapPopupView
 	std::size_t lineCount = 0;
 	bool centred = false;                   // POPUP_BOX_FLAG_CENTER_TEXT
 	std::int32_t titleLine = -1;            // a line drawn in FONT_YELLOW (SetBoxLineForeground)
-	std::uint32_t shaded = 0;               // a bit per line: FONT_GRAY7 (ShadeStringInBox)
-	std::uint32_t secondary = 0;            // a bit per line: FONT_YELLOW (SecondaryShadeStringInBox)
+	std::uint64_t shaded = 0;               // a bit per line: FONT_GRAY7 (ShadeStringInBox)
+	std::uint64_t secondary = 0;            // a bit per line: FONT_YELLOW (SecondaryShadeStringInBox)
 	std::int32_t highlight = -1;            // the line in FONT_WHITE
 	std::int32_t x = 0, y = 0;              // where the box opens (stock's DrawBox clamps it)
 };
@@ -44,7 +44,7 @@ struct FullEngineCoopClientMapPopupDrawn
 class FullEngineCoopClientMapPopup
 {
 public:
-	static constexpr std::size_t MostLines = 32;  // a bit per line
+	static constexpr std::size_t MostLines = 64;  // a bit per line
 
 	// Draws the box (null: none, and its box is released).
 	void render(const FullEngineCoopClientMapPopupView* view) noexcept;

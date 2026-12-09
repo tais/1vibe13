@@ -125,6 +125,8 @@ std::array<std::array<wchar_t, 64>, FullEngineCoopClientMapContractLines> MapCon
 FullEngineCoopClientMapAssign MapAssign;
 std::int32_t MapAssignPressed = -1;
 std::array<wchar_t, 64> MapAssignOnDuty{};
+// The squad box's lines this frame (S2d), a squad each.
+std::array<std::array<wchar_t, 64>, CoopSession::CoopCampaignSquads> MapAssignSquadTexts{};
 std::array<wchar_t, 160> MapAssignText{};
 std::int32_t MapAssignX = 0, MapAssignY = 0;
 FullEngineCoopClientSurrenderInput SurrenderInput;
@@ -2706,9 +2708,18 @@ const wchar_t* MapAssignOnDutyText(const CoopSession::CoopCampaignTeamMember& me
 	return MapAssignOnDuty.data();
 }
 
+// A squad's name as stock's squad box (pSquadMenuStrings) and its messages
+// (pLongAssignmentStrings) print it, or with XML squad names its own.
+const wchar_t* MapSquadName(std::uint8_t squad, bool messages) noexcept
+{
+	if (gGameExternalOptions.fUseXMLSquadNames && squad < gSquadNameVector.size()) return gSquadNameVector[squad].c_str();
+	return messages ? pLongAssignmentStrings[squad] : pSquadMenuStrings[squad];
+}
+
 // A line of stock's assignment boxes (CreateAssignmentsBox, CreateEPCBox,
-// CreateMercRemoveAssignBox, CreateTrainingBox, CreateAttributeBox, and
-// CreateRepairBox's Items and Cancel).
+// CreateMercRemoveAssignBox, CreateTrainingBox, CreateAttributeBox,
+// CreateRepairBox's Items and Cancel, and CreateSquadBox: each listed squad
+// with its headcount of stock's squad size, then Cancel).
 const wchar_t* MapAssignLine(FullEngineCoopClientMapAssign::Box box, std::uint8_t line,
 	const CoopSession::CoopCampaignTeamMember& member) noexcept
 {
@@ -2724,8 +2735,21 @@ const wchar_t* MapAssignLine(FullEngineCoopClientMapAssign::Box box, std::uint8_
 		Assign::TrainCancel == TRAIN_MENU_CANCEL, "stock's training box lines");
 	static_assert(Assign::AttributeLineCount == MAX_ATTRIBUTE_STRING_COUNT && Assign::AttributeCancel == ATTRIB_MENU_CANCEL,
 		"stock's attribute box lines");
+	static_assert(Assign::EpcOnDuty == EPC_MENU_ON_DUTY && Assign::OnDuty == ASSIGN_MENU_ON_DUTY &&
+		CoopSession::CoopCampaignSquads == NUMBER_OF_SQUADS, "stock's On Duty lines and squads");
 	switch (box)
 	{
+		case Assign::Box::Squad:
+		{
+			if (line >= Assign::SquadLines(member)) return pSquadMenuStrings[NUMBER_OF_SQUADS];
+			auto& text = MapAssignSquadTexts[line];
+			text.fill(L'\0');
+			const int count = MapTeamKnown ? MapTeamReplica.squadCount[line] : 0;
+			const int size = MapTeamKnown ? MapTeamReplica.squadSize : 0;
+			if ((std::swprintf)(text.data(), text.size(), L"%ls ( %d/%d )", MapSquadName(line, false), count, size) < 0)
+				text.back() = L'\0';
+			return text.data();
+		}
 		case Assign::Box::Main: return line == Assign::OnDuty ? MapAssignOnDutyText(member) : pAssignMenuStrings[line];
 		case Assign::Box::Epc: return pEpcMenuStrings[line];
 		case Assign::Box::Remove: return pRemoveMercStrings[line];
@@ -2767,20 +2791,22 @@ void RenderMapAssign(const FullEngineCoopClientRuntime& runtime) noexcept
 		view.y = MapAssignY;
 		const auto fill = [&](FullEngineCoopClientMapAssignBoxView& out, Assign::Box box) noexcept {
 			out.kind = box;
-			out.lineCount = Assign::LineCountOf(box);
+			out.lineCount = Assign::LineCountOf(box, *member);
 			for (std::uint8_t line = 0; line < out.lineCount; ++line)
 			{
 				out.lines[line] = MapAssignLine(box, line, *member);
 				const Assign::Shade shade = Assign::ShadeOf(box, *member, line);
-				if (shade == Assign::Shade::Gray) out.shaded |= 1u << line;
-				else if (shade == Assign::Shade::Yellow) out.secondary |= 1u << line;
+				if (shade == Assign::Shade::Gray) out.shaded |= std::uint64_t{1} << line;
+				else if (shade == Assign::Shade::Yellow) out.secondary |= std::uint64_t{1} << line;
 			}
 			out.highlight = MapAssign.highlight(box);
 		};
 		fill(view.boxes[0], MapAssign.first());
 		if (MapAssign.second() != Assign::Box::None) fill(view.boxes[1], MapAssign.second());
 		if (MapAssign.attribute()) fill(view.boxes[2], Assign::Box::Attribute);
-		view.parentLine = MapAssign.second() == Assign::Box::RepairItems ? Assign::Repair : Assign::Train;
+		// The squad box hangs from On Duty, the first line of the main and EPC boxes.
+		view.parentLine = MapAssign.second() == Assign::Box::RepairItems ? Assign::Repair
+			: MapAssign.second() == Assign::Box::Squad ? Assign::OnDuty : Assign::Train;
 		RenderFullEngineCoopClientMapAssign(&view);
 		// Boxes that could not be drawn must not take the mouse.
 		if (GetFullEngineCoopClientMapAssignDrawn().boxes[0].kind == Assign::Box::None) CloseMapAssign();
@@ -2788,16 +2814,33 @@ void RenderMapAssign(const FullEngineCoopClientRuntime& runtime) noexcept
 	else RenderFullEngineCoopClientMapAssign(nullptr);
 	if (MapAssign.message() != Assign::Message::None && member != nullptr)
 	{
-		// Stock's boxes: pMapErrorString[41], and zMarksMapScreenText[19]
-		// and [18] with the merc's name for its %s.
-		const wchar_t* format = MapAssign.message() == Assign::Message::OnTheMove ? pMapErrorString[41]
-			: MapAssign.message() == Assign::Message::NoMedKit ? zMarksMapScreenText[19] : zMarksMapScreenText[18];
-		const wchar_t* name = MapTeamNames[static_cast<std::size_t>(member - MapTeamReplica.members.data())].data();
-		std::size_t out = 0;
+		// Stock's boxes: pMapErrorString[41], zMarksMapScreenText[19] and
+		// [18] with the merc's name for their %s; the squad box's
+		// (SquadMenuBtnCallback) with the merc's name, then the squad's.
+		const std::uint8_t squad = MapAssign.messageSquad();
+		const wchar_t* format = L"";
+		const wchar_t* squadName = L"";
+		switch (MapAssign.message())
+		{
+			case Assign::Message::OnTheMove: format = pMapErrorString[41]; break;
+			case Assign::Message::NoMedKit: format = zMarksMapScreenText[19]; break;
+			case Assign::Message::NoRepairKit: format = zMarksMapScreenText[18]; break;
+			case Assign::Message::SquadMoving: format = pMapErrorString[36]; squadName = MapSquadName(squad, true); break;
+			case Assign::Message::SquadVehicle: format = pMapErrorString[37]; break;
+			case Assign::Message::SquadTooFar: format = pMapErrorString[20]; squadName = MapSquadName(squad, true); break;
+			case Assign::Message::SquadFull: format = pMapErrorString[19]; squadName = MapSquadName(squad, true); break;
+			case Assign::Message::SquadCannot: format = pMapErrorString[38]; squadName = pLongAssignmentStrings[squad]; break;
+			default: break;
+		}
+		const std::array<const wchar_t*, 2> names{
+			MapTeamNames[static_cast<std::size_t>(member - MapTeamReplica.members.data())].data(), squadName};
+		std::size_t out = 0, used = 0;
 		for (const wchar_t* at = format; at != nullptr && *at != L'\0' && out + 1 < MapAssignText.size(); ++at)
 		{
 			if (at[0] == L'%' && at[1] == L's')
 			{
+				const wchar_t* name = used < names.size() && names[used] != nullptr ? names[used] : L"";
+				++used;
 				for (const wchar_t* n = name; *n != L'\0' && out + 1 < MapAssignText.size(); ++n) MapAssignText[out++] = *n;
 				++at;
 				continue;

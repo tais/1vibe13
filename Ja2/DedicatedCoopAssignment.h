@@ -4,6 +4,8 @@
 #include "Engine/Adapters/JA2/TacticalEntity.h"
 #include <cstdint>
 
+class TacticalActor;
+
 // A player-chosen assignment for one merc on the strategic map (no tactical
 // world loaded), executed through the stock setters and their own gates. The
 // wire values are co-op codes, never native assignment numbers.
@@ -35,5 +37,12 @@ enum class DedicatedCoopAssignmentCode : std::uint8_t
 
 DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId merc, std::uint8_t kind,
 	std::uint8_t parameter) noexcept;
+
+// Squad changes co-op leaves out of stock's SquadMenuBtnCallback: a merc
+// leaving the helicopter over a hostile sector (stock starts everyone
+// aboard's battle) and a spy leaving cover (stock checks whether the spy now
+// meets the enemy). The server refuses them and the squad box shows them as
+// squads the merc can't join.
+bool DedicatedCoopSquadChangeDeferred(const TacticalActor& merc) noexcept;
 
 #endif

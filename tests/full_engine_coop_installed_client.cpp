@@ -1731,7 +1731,7 @@ void PrintMapTeam() noexcept
 			"\"from_path\":%s,\"asleep\":%s,\"sleep_changeable\":%s,\"life\":%u,\"vehicle\":%u,"
 			"\"contract_end\":%d,\"contract_sort_timed\":%s,\"timed_contract\":%s,\"assignment_done\":%s,"
 			"\"progress\":[%u,%u],\"aim\":%s,\"passengers\":%s,\"salary\":[%u,%u,%u],\"epc\":%s,"
-			"\"assign_menu\":%u,\"trainable\":%u}",
+			"\"assign_menu\":%u,\"trainable\":%u,\"squad_join\":[",
 			static_cast<int>(member.assignment), unsigned(member.x), unsigned(member.y), unsigned(member.z),
 			member.betweenSectors ? "true" : "false", unsigned(member.destinationX), unsigned(member.destinationY),
 			member.destinationFromPath ? "true" : "false", member.asleep ? "true" : "false",
@@ -1742,7 +1742,15 @@ void PrintMapTeam() noexcept
 			member.vehiclePassengers ? "true" : "false", unsigned(member.salary[0]), unsigned(member.salary[1]),
 			unsigned(member.salary[2]), member.epc ? "true" : "false", unsigned(member.assignMenu),
 			unsigned(member.trainable));
+		// The squad box's results for the squads it lists (S2d).
+		for (std::size_t squad = 0; squad < replica.squadLines && squad < member.squadJoin.size(); ++squad)
+			std::printf("%s%u", squad ? "," : "", unsigned(member.squadJoin[squad]));
+		std::printf("]}");
 	}
+	std::printf("],\"squad_size\":%u,\"squad_lines\":%u,\"squad_counts\":[", haveTeam ? unsigned(replica.squadSize) : 0u,
+		haveTeam ? unsigned(replica.squadLines) : 0u);
+	for (std::size_t squad = 0; haveTeam && squad < replica.squadLines && squad < replica.squadCount.size(); ++squad)
+		std::printf("%s%u", squad ? "," : "", unsigned(replica.squadCount[squad]));
 	std::printf("],\"rows\":[");
 	for (std::size_t index = 0; index < listed.rowCount && index < listed.rows.size(); ++index)
 	{
@@ -1834,21 +1842,22 @@ void PrintMapAssign() noexcept
 	const Assign* assign = GetFullEngineCoopClientMapAssign();
 	const FullEngineCoopClientMapAssignDrawn& drawn = GetFullEngineCoopClientMapAssignDrawn();
 	const TacticalEntityId merc = assign != nullptr ? assign->merc() : TacticalEntityId{};
-	std::printf(",\"assign\":{\"first\":%u,\"second\":%u,\"attribute\":%s,\"message\":%u,\"merc\":[%u,%u],"
-		"\"frames\":%llu,\"boxes\":[",
+	std::printf(",\"assign\":{\"first\":%u,\"second\":%u,\"attribute\":%s,\"message\":%u,\"message_squad\":%u,"
+		"\"merc\":[%u,%u],\"frames\":%llu,\"boxes\":[",
 		unsigned(assign != nullptr ? static_cast<unsigned>(assign->first()) : 0u),
 		unsigned(assign != nullptr ? static_cast<unsigned>(assign->second()) : 0u),
 		assign != nullptr && assign->attribute() ? "true" : "false",
-		unsigned(assign != nullptr ? static_cast<unsigned>(assign->message()) : 0u), unsigned(merc.slot),
+		unsigned(assign != nullptr ? static_cast<unsigned>(assign->message()) : 0u),
+		unsigned(assign != nullptr ? assign->messageSquad() : 0u), unsigned(merc.slot),
 		unsigned(merc.incarnation), static_cast<unsigned long long>(drawn.frames));
 	for (std::size_t column = 0; column < drawn.boxes.size(); ++column)
 	{
 		const FullEngineCoopClientMapAssignDrawnBox& box = drawn.boxes[column];
-		std::printf("%s{\"kind\":%u,\"rect\":[%d,%d,%d,%d],\"line_top\":%d,\"line_height\":%d,\"shaded\":%u,"
-			"\"secondary\":%u,\"highlight\":%d,\"lines\":[", column ? "," : "", static_cast<unsigned>(box.kind),
+		std::printf("%s{\"kind\":%u,\"rect\":[%d,%d,%d,%d],\"line_top\":%d,\"line_height\":%d,\"shaded\":%llu,"
+			"\"secondary\":%llu,\"highlight\":%d,\"lines\":[", column ? "," : "", static_cast<unsigned>(box.kind),
 			static_cast<int>(box.x), static_cast<int>(box.y), static_cast<int>(box.width), static_cast<int>(box.height),
-			static_cast<int>(box.lineTop), static_cast<int>(box.lineHeight), unsigned(box.shaded), unsigned(box.secondary),
-			static_cast<int>(box.highlight));
+			static_cast<int>(box.lineTop), static_cast<int>(box.lineHeight), static_cast<unsigned long long>(box.shaded),
+			static_cast<unsigned long long>(box.secondary), static_cast<int>(box.highlight));
 		for (std::size_t line = 0; line < box.lineCount && line < box.lines.size(); ++line)
 		{
 			std::printf("%s\"", line ? "," : "");

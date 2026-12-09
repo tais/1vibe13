@@ -17,8 +17,12 @@ namespace CoopSession
 inline constexpr const char* CoopCampaignTeamMessageName = "coop.campaign.team";
 // Native player slots: up to 254 mercenaries and six vehicle actors.
 inline constexpr std::size_t MaximumCoopCampaignTeamMembers = 260;
-inline constexpr std::size_t CoopCampaignTeamHeaderSize = 32;
-inline constexpr std::size_t CoopCampaignTeamMemberWireSize = 48;
+inline constexpr std::size_t CoopCampaignTeamHeaderSize = 80;
+inline constexpr std::size_t CoopCampaignTeamMemberWireSize = 72;
+// Stock's squads (NUMBER_OF_SQUADS) and the most soldiers one holds
+// (NUMBER_OF_SOLDIERS_PER_SQUAD), for the squad box (S2d).
+inline constexpr std::size_t CoopCampaignSquads = 40;
+inline constexpr std::uint8_t CoopCampaignMostSquadSize = 10;
 inline constexpr std::size_t MaximumCoopCampaignTeamWireSize =
 	CoopCampaignTeamHeaderSize + MaximumCoopCampaignTeamMembers * CoopCampaignTeamMemberWireSize;
 
@@ -61,6 +65,11 @@ struct CoopCampaignTeamMember
 	bool epc = false;
 	std::uint16_t assignMenu = 0;
 	std::uint16_t trainable = 0;
+	// The squad box (S2d): stock's CanCharacterSquad for each squad the box
+	// lists, as CoopCampaignSquadJoin values, for the same mercs as the
+	// assignment menu's checks; NotListed past the listed squads and for
+	// everyone else.
+	std::array<std::uint8_t, CoopCampaignSquads> squadJoin{};
 	std::int32_t contractEnd = 0;          // stock iEndofContractTime, in world minutes
 	std::uint16_t contractDays = 0;        // stock iTotalContractLength
 	// The Assignment column's training bar (DrawAssignment): progress of max.
@@ -74,6 +83,11 @@ struct CoopCampaignTeam
 	// a native transition or a fault in the capture.
 	bool available = false;
 	std::uint16_t memberCount = 0;
+	// The squad box (S2d): stock's squad size (gGameOptions.ubSquadSize), the
+	// squads its box lists (GetLastSquadListedInSquadMenu + 1) and each
+	// squad's headcount (NumberOfPeopleInSquad). Zero while unavailable.
+	std::uint8_t squadSize = 0, squadLines = 0;
+	std::array<std::uint8_t, CoopCampaignSquads> squadCount{};
 	std::array<CoopCampaignTeamMember, MaximumCoopCampaignTeamMembers> members{};
 };
 using CoopCampaignTeamBytes = std::array<std::uint8_t, MaximumCoopCampaignTeamWireSize>;
@@ -93,6 +107,20 @@ inline constexpr std::uint16_t RepairItems = 1 << 6;  // DoesCharacterHaveAnyIte
 inline constexpr std::uint16_t Practise = 1 << 7;     // CanCharacterPractise
 inline constexpr std::uint16_t All = (1 << 8) - 1;
 }
+// The squad box (S2d): stock's CanCharacterSquad results (CHARACTER_*_SQUAD,
+// -6..1) plus 7, so that 0 can stand for a squad the box does not list.
+namespace CoopCampaignSquadJoin
+{
+inline constexpr std::uint8_t NotListed = 0;
+inline constexpr std::uint8_t AlreadyIn = 1;    // CHARACTER_CANT_JOIN_SQUAD_ALREADY_IN_IT
+inline constexpr std::uint8_t SquadMoving = 2;  // CHARACTER_CANT_JOIN_SQUAD_SQUAD_MOVING
+inline constexpr std::uint8_t Moving = 3;       // CHARACTER_CANT_JOIN_SQUAD_MOVING
+inline constexpr std::uint8_t Vehicle = 4;      // CHARACTER_CANT_JOIN_SQUAD_VEHICLE
+inline constexpr std::uint8_t TooFar = 5;       // CHARACTER_CANT_JOIN_SQUAD_TOO_FAR
+inline constexpr std::uint8_t Full = 6;         // CHARACTER_CANT_JOIN_SQUAD_FULL
+inline constexpr std::uint8_t Cannot = 7;       // CHARACTER_CANT_JOIN_SQUAD
+inline constexpr std::uint8_t Can = 8;          // CHARACTER_CAN_JOIN_SQUAD
+}
 // Stock's trainable stats, HEALTH..MEDICAL (NUM_TRAINABLE_STATS).
 inline constexpr std::uint8_t CoopCampaignTrainableStats = 9;
 inline constexpr std::uint16_t CoopCampaignAllTrainableStats = (1 << CoopCampaignTrainableStats) - 1;
@@ -106,6 +134,12 @@ inline bool ValidCoopCampaignTeam(const CoopCampaignTeam& value) noexcept
 {
 	if (!value.sessionEpoch || !value.revision || value.memberCount > MaximumCoopCampaignTeamMembers ||
 		(!value.available && value.memberCount)) return false;
+	// The squad box: both or neither of its size and lines (a team captured
+	// without them lists no squads), never while unavailable.
+	if ((!value.squadSize) != (!value.squadLines) || value.squadSize > CoopCampaignMostSquadSize ||
+		value.squadLines > CoopCampaignSquads || (!value.available && value.squadSize)) return false;
+	for (const std::uint8_t count : value.squadCount)
+		if (count > CoopCampaignMostSquadSize || (count && !value.available)) return false;
 	for (std::size_t i = 0; i < value.memberCount; ++i)
 	{
 		const auto& member = value.members[i];
@@ -123,6 +157,12 @@ inline bool ValidCoopCampaignTeam(const CoopCampaignTeam& value) noexcept
 			if (price > 0x7FFFFFFFu || (price && !member.aimMerc)) return false;
 		if (member.assignMenu > CoopCampaignAssignMenu::All || member.trainable > CoopCampaignAllTrainableStats) return false;
 		if ((member.assignMenu || member.trainable) && (member.vehicleActor || !member.life)) return false;
+		for (std::size_t squad = 0; squad < CoopCampaignSquads; ++squad)
+		{
+			const std::uint8_t join = member.squadJoin[squad];
+			if (join > CoopCampaignSquadJoin::Can ||
+				(join && (squad >= value.squadLines || member.vehicleActor || !member.life))) return false;
+		}
 	}
 	return true;
 }
@@ -138,13 +178,15 @@ inline bool SameCoopCampaignTeamMember(const CoopCampaignTeamMember& a, const Co
 		a.destinationFromPath == b.destinationFromPath && a.vehicleActor == b.vehicleActor &&
 		a.tacticalVehicle == b.tacticalVehicle && a.aimMerc == b.aimMerc && a.vehiclePassengers == b.vehiclePassengers &&
 		a.salary == b.salary && a.epc == b.epc && a.assignMenu == b.assignMenu && a.trainable == b.trainable &&
+		a.squadJoin == b.squadJoin &&
 		a.contractEnd == b.contractEnd && a.contractDays == b.contractDays && a.progress == b.progress &&
 		a.progressMax == b.progressMax;
 }
 
 inline bool SameCoopCampaignTeamContent(const CoopCampaignTeam& a, const CoopCampaignTeam& b) noexcept
 {
-	if (a.available != b.available || a.memberCount != b.memberCount || a.memberCount > MaximumCoopCampaignTeamMembers)
+	if (a.available != b.available || a.memberCount != b.memberCount || a.memberCount > MaximumCoopCampaignTeamMembers ||
+		a.squadSize != b.squadSize || a.squadLines != b.squadLines || a.squadCount != b.squadCount)
 		return false;
 	for (std::size_t i = 0; i < a.memberCount; ++i)
 		if (!SameCoopCampaignTeamMember(a.members[i], b.members[i])) return false;
@@ -169,6 +211,8 @@ inline bool EncodeCoopCampaignTeam(const CoopCampaignTeam& value, CoopCampaignTe
 	bytes[0] = 'J'; bytes[1] = '2'; bytes[2] = 'T'; bytes[3] = 'M';
 	put(4, CurrentProtocolVersion, 2); bytes[6] = 1; bytes[7] = value.available ? 1 : 0;
 	put(8, value.sessionEpoch, 8); put(16, value.revision, 8); put(24, value.memberCount, 2);
+	bytes[26] = value.squadSize; bytes[27] = value.squadLines;
+	for (std::size_t squad = 0; squad < CoopCampaignSquads; ++squad) bytes[32 + squad] = value.squadCount[squad];
 	std::size_t at = CoopCampaignTeamHeaderSize;
 	for (std::size_t i = 0; i < value.memberCount; ++i, at += CoopCampaignTeamMemberWireSize)
 	{
@@ -188,6 +232,10 @@ inline bool EncodeCoopCampaignTeam(const CoopCampaignTeam& value, CoopCampaignTe
 		put(at + 26, m.progress, 2); put(at + 28, m.progressMax, 2); put(at + 30, m.assignMenu, 2);
 		put(at + 32, m.salary[0], 4); put(at + 36, m.salary[1], 4); put(at + 40, m.salary[2], 4);
 		put(at + 44, m.trainable, 2);
+		// Two squads a byte, the lower squad in the low nibble.
+		for (std::size_t squad = 0; squad < CoopCampaignSquads; ++squad)
+			bytes[at + 48 + squad / 2] = static_cast<std::uint8_t>(bytes[at + 48 + squad / 2] |
+				(m.squadJoin[squad] << (squad % 2 ? 4 : 0)));
 	}
 	output = bytes; size = at;
 	return true;
@@ -198,7 +246,8 @@ inline bool DecodeCoopCampaignTeam(const std::uint8_t* bytes, std::size_t size, 
 	if (!bytes || size < CoopCampaignTeamHeaderSize || size > MaximumCoopCampaignTeamWireSize ||
 		bytes[0] != 'J' || bytes[1] != '2' || bytes[2] != 'T' || bytes[3] != 'M' || bytes[6] != 1 || bytes[7] > 1)
 		return false;
-	for (std::size_t at = 26; at < CoopCampaignTeamHeaderSize; ++at) if (bytes[at]) return false;
+	for (std::size_t at = 28; at < 32; ++at) if (bytes[at]) return false;
+	for (std::size_t at = 32 + CoopCampaignSquads; at < CoopCampaignTeamHeaderSize; ++at) if (bytes[at]) return false;
 	const auto get = [&](std::size_t at, unsigned count) {
 		std::uint64_t number = 0;
 		for (unsigned i = 0; i < count; ++i) number |= static_cast<std::uint64_t>(bytes[at + i]) << (8 * i);
@@ -208,13 +257,17 @@ inline bool DecodeCoopCampaignTeam(const std::uint8_t* bytes, std::size_t size, 
 	CoopCampaignTeam value;
 	value.sessionEpoch = get(8, 8); value.revision = get(16, 8); value.available = bytes[7] != 0;
 	value.memberCount = static_cast<std::uint16_t>(get(24, 2));
+	value.squadSize = bytes[26]; value.squadLines = bytes[27];
+	for (std::size_t squad = 0; squad < CoopCampaignSquads; ++squad) value.squadCount[squad] = bytes[32 + squad];
 	if (value.memberCount > MaximumCoopCampaignTeamMembers ||
 		size != CoopCampaignTeamHeaderSize + value.memberCount * CoopCampaignTeamMemberWireSize) return false;
 	std::size_t at = CoopCampaignTeamHeaderSize;
 	for (std::size_t i = 0; i < value.memberCount; ++i, at += CoopCampaignTeamMemberWireSize)
 	{
 		if (bytes[at + 19] & ~63u) return false;
-		for (std::size_t spare = at + 46; spare < at + CoopCampaignTeamMemberWireSize; ++spare)
+		for (std::size_t spare = at + 46; spare < at + 48; ++spare)
+			if (bytes[spare]) return false;
+		for (std::size_t spare = at + 48 + CoopCampaignSquads / 2; spare < at + CoopCampaignTeamMemberWireSize; ++spare)
 			if (bytes[spare]) return false;
 		auto& m = value.members[i];
 		m.actor = {static_cast<std::uint16_t>(get(at, 2)), static_cast<std::uint32_t>(get(at + 2, 4))};
@@ -237,6 +290,8 @@ inline bool DecodeCoopCampaignTeam(const std::uint8_t* bytes, std::size_t size, 
 		for (std::size_t price = 0; price < m.salary.size(); ++price)
 			m.salary[price] = static_cast<std::uint32_t>(get(at + 32 + 4 * price, 4));
 		m.assignMenu = static_cast<std::uint16_t>(get(at + 30, 2)); m.trainable = static_cast<std::uint16_t>(get(at + 44, 2));
+		for (std::size_t squad = 0; squad < CoopCampaignSquads; ++squad)
+			m.squadJoin[squad] = static_cast<std::uint8_t>((bytes[at + 48 + squad / 2] >> (squad % 2 ? 4 : 0)) & 15);
 	}
 	if (!ValidCoopCampaignTeam(value)) return false;
 	output = value;

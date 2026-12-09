@@ -1,5 +1,6 @@
 """Assignment menu probe helpers: stock's shading over the server's checks, the
-On Duty line's squad and the yellow lines that bring the kit messages."""
+On Duty line's squad, the yellow lines that bring the kit messages, and the
+squad box's squads and shading."""
 import unittest
 
 import full_engine_coop_installed_assign_menu as menu
@@ -14,8 +15,13 @@ class AssignMenuProbeTests(unittest.TestCase):
         for line in (m.DOCTOR_LINE, m.PATIENT_LINE, m.REPAIR_LINE, m.TRAIN_LINE, m.CANCEL_LINE):
             self.assertFalse(shaded & (1 << line))
         self.assertEqual(secondary, 0)
-        # On Duty and Vehicle stay gray until their boxes come.
+        # On Duty follows CanCharacterOnDuty; Vehicle stays gray.
         self.assertTrue(shaded & (1 << m.ON_DUTY_LINE) and shaded & (1 << m.VEHICLE_LINE))
+        shaded, secondary = m.main_shading(m.ON_DUTY_BIT)
+        self.assertFalse(shaded & (1 << m.ON_DUTY_LINE) or secondary & (1 << m.ON_DUTY_LINE))
+        # Without squads to list (a bad squad size on the server) On Duty is gray.
+        shaded, _ = m.main_shading(m.ON_DUTY_BIT, listed=False)
+        self.assertTrue(shaded & (1 << m.ON_DUTY_LINE))
         # A missing kit is yellow, and only while the line is not green.
         shaded, secondary = m.main_shading(m.DOCTOR_NO_KIT_BIT | m.REPAIR_NO_KIT_BIT)
         self.assertEqual(secondary, (1 << m.DOCTOR_LINE) | (1 << m.REPAIR_LINE))
@@ -44,6 +50,21 @@ class AssignMenuProbeTests(unittest.TestCase):
         self.assertEqual(m.yellow_line({"assign_menu": m.REPAIR_NO_KIT_BIT}), (m.REPAIR_LINE, m.NO_REPAIR_KIT))
         self.assertIsNone(m.yellow_line({"assign_menu": m.DOCTOR_BIT | m.DOCTOR_NO_KIT_BIT}))
         self.assertIsNone(m.yellow_line({"assign_menu": 0}))
+
+    def test_squad_box_lists_and_shades_the_servers_squads(self):
+        m = menu
+        joins = [m.ALREADY_IN, m.JOIN_CAN, m.JOIN_FULL, m.JOIN_CANNOT, m.JOIN_TOO_FAR]
+        self.assertEqual(m.squad_joins({"squad_join": joins + [m.NOT_LISTED, m.JOIN_CAN]}), joins)
+        self.assertEqual(m.squad_joins({"squad_join": []}), [])
+        self.assertEqual(m.squad_joins({}), [])
+        # Can green, Cannot gray, the rest yellow; Cancel (the last line) green.
+        self.assertEqual(m.squad_shading(joins), (1 << 3, (1 << 0) | (1 << 2) | (1 << 4)))
+        self.assertEqual(m.squad_shading([]), (0, 0))
+        # Every squad stock refuses brings a box; the merc's own squad and a joinable one none.
+        self.assertNotIn(m.ALREADY_IN, m.JOIN_MESSAGE)
+        self.assertNotIn(m.JOIN_CAN, m.JOIN_MESSAGE)
+        self.assertEqual(m.JOIN_MESSAGE[m.JOIN_MOVING], m.SQUAD_CANNOT)
+        self.assertEqual(m.JOIN_MESSAGE[m.JOIN_FULL], m.SQUAD_FULL)
 
     def test_line_spot_is_the_line_middle(self):
         box = {"rect": [100, 50, 80, 200], "line_top": 54, "line_height": 12}

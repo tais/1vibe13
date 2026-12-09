@@ -13,9 +13,15 @@ the menu, a click off the boxes closes it too, all without a request. A line
 stock shows yellow (a doctor or repairer without a kit) brings stock's OK box
 with the merc's name; OK, or stock's o key, leaves the menu. Doctor, Patient
 and Repair > Items assign whoever the server's checks offer them to. The time
-leader's run key sends nothing while the menu shows. Last, client B dismisses
-the first merc on client A's list while A's menu is open for the last one: the
-box moves up with its merc's row. Seeded victory only; queued Screen input,
+leader's run key sends nothing while the menu shows. On Duty opens stock's
+squad box beside the main box (S2d), with stock's squad lines and headcounts
+and the server's CanCharacterSquad shading: a merc's own squad closes the
+menu without a request, a squad stock refuses brings its OK box, and a squad
+the merc can join sends the order (both lists show the merc on it, and the
+box lists one squad more once the merc fills the empty last one). Last,
+client B dismisses the first merc on client A's list while A's menu is open
+for the last one: the box moves up with its merc's row. Seeded victory only;
+queued Screen input,
 not physical OS input or painted pixels. --miss-line is the negative
 control: the stat click lands just below the attribute box, which closes the
 menu without a request.
@@ -45,8 +51,16 @@ KEY_ESC, KEY_RUN, KEY_O, KEY_SPACE = 8, 16, 17, 22
 SET_ASSIGNMENT = 14
 APPLIED, NATIVE_REJECTED = 1, 6
 # The model's boxes and messages (FullEngineCoopClientMapAssign::Box, ::Message).
-NONE, MAIN, EPC, REMOVE, TRAINING, REPAIR_BOX, ATTRIBUTE = range(7)
+NONE, MAIN, EPC, REMOVE, TRAINING, REPAIR_BOX, ATTRIBUTE, SQUAD = range(8)
 NO_MESSAGE, ON_THE_MOVE, NO_MED_KIT, NO_REPAIR_KIT = range(4)
+SQUAD_MOVING, SQUAD_VEHICLE, SQUAD_TOO_FAR, SQUAD_FULL, SQUAD_CANNOT = range(4, 9)
+# The team record's squad results (CoopCampaignSquadJoin: CanCharacterSquad + 7).
+NOT_LISTED, ALREADY_IN, JOIN_SQUAD_MOVING, JOIN_MOVING, JOIN_VEHICLE, JOIN_TOO_FAR, JOIN_FULL, JOIN_CANNOT, \
+    JOIN_CAN = range(9)
+# SquadMenuBtnCallback's box for a squad the merc can't join.
+JOIN_MESSAGE = {JOIN_SQUAD_MOVING: SQUAD_MOVING, JOIN_VEHICLE: SQUAD_VEHICLE, JOIN_TOO_FAR: SQUAD_TOO_FAR,
+                JOIN_FULL: SQUAD_FULL, JOIN_MOVING: SQUAD_CANNOT, JOIN_CANNOT: SQUAD_CANNOT}
+SQUADS = 40
 # Stock's ASSIGN_MENU_* lines, TRAIN_MENU_* lines and the client's repair box.
 ON_DUTY_LINE, DOCTOR_LINE, PATIENT_LINE, VEHICLE_LINE, REPAIR_LINE, TRAIN_LINE, CANCEL_LINE = 0, 1, 3, 4, 5, 8, 16
 MAIN_LINES = 17
@@ -58,7 +72,7 @@ ON_DUTY_BIT, DOCTOR_BIT, DOCTOR_NO_KIT_BIT, PATIENT_BIT = 1, 2, 4, 8
 REPAIR_BIT, REPAIR_NO_KIT_BIT, REPAIR_ITEMS_BIT, PRACTISE_BIT = 16, 32, 64, 128
 GREEN, YELLOW, GRAY = range(3)
 # The co-op assignment codes the menu sends, and the native assignments they set.
-DOCTOR, PATIENT, REPAIR, TRAIN_SELF = 2, 3, 4, 5
+SQUAD_KIND, DOCTOR, PATIENT, REPAIR, TRAIN_SELF = 1, 2, 3, 4, 5
 NATIVE = {DOCTOR: 41, PATIENT: 42, REPAIR: 45, TRAIN_SELF: 47}
 NATIVE_ON_DUTY, NATIVE_VEHICLE = 40, 43
 STRENGTH = 3
@@ -87,9 +101,11 @@ def parse_arguments(argv=None):
     return args
 
 
-def main_shade(menu, line):
-    """HandleShadingOfLinesForAssignmentMenus over the server's checks; lines the
-    client cannot assign yet are gray."""
+def main_shade(menu, line, listed=True):
+    """HandleShadingOfLinesForAssignmentMenus over the server's checks (On Duty
+    also needs squads to list); lines the client cannot assign yet are gray."""
+    if line == ON_DUTY_LINE:
+        return GREEN if menu & ON_DUTY_BIT and listed else GRAY
     if line == DOCTOR_LINE:
         return GREEN if menu & DOCTOR_BIT else YELLOW if menu & DOCTOR_NO_KIT_BIT else GRAY
     if line == PATIENT_LINE:
@@ -108,8 +124,8 @@ def shading(shades):
     return shaded, secondary
 
 
-def main_shading(menu):
-    return shading([main_shade(menu, line) for line in range(MAIN_LINES)])
+def main_shading(menu, listed=True):
+    return shading([main_shade(menu, line, listed) for line in range(MAIN_LINES)])
 
 
 def training_shading(menu):
@@ -122,6 +138,19 @@ def attribute_shading(trainable):
 
 def repair_shading(menu):
     return shading([GREEN if menu & REPAIR_ITEMS_BIT else GRAY, GREEN])
+
+
+def squad_joins(member):
+    """The squads the squad box lists for the merc: the server's leading results."""
+    joins = member.get("squad_join", [])
+    listed = next((at for at, join in enumerate(joins) if join == NOT_LISTED), len(joins))
+    return joins[:listed]
+
+
+def squad_shading(joins):
+    """HandleShadingOfLinesForSquadMenu: a squad the merc can join green, one
+    stock can't explain gray, the rest yellow; Cancel green."""
+    return shading([GREEN if join == JOIN_CAN else GRAY if join == JOIN_CANNOT else YELLOW for join in joins] + [GREEN])
 
 
 def on_duty_suffix(assignment):
@@ -176,6 +205,14 @@ def receipt_after(probe, guard, deadline, earlier):
     done = wait_ui(probe, deadline, guard, lambda v: not v["action_pending"] and v["action_result"] is not None and
                    v["action_result"]["request_id"] > earlier)
     return done["action_result"]
+
+
+def frames_under_mouse(probe, guard, deadline, what):
+    """The map five frames after the mouse moved (MOUSE_AT returns once the
+    client has the new place)."""
+    _, _, _, wait_map = _map()
+    now = wait_map(probe, guard, deadline, A9, lambda v: True, what)["assign"]["frames"]
+    return wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["frames"] > now + 5, what)
 
 
 def lit(probe, guard, deadline, column, line, what):
@@ -242,7 +279,7 @@ def train_by_menu(probes, guard, timeout, actor, miss_line):
             "main": box}
     if shown["assign"]["first"] != MAIN or len(box["lines"]) != MAIN_LINES or not box["lines"][CANCEL_LINE]:
         raise SmokeFailure(f"merc {actor} did not get stock's assignment box: {shown['assign']}")
-    if (box["shaded"], box["secondary"]) != main_shading(member["assign_menu"]):
+    if (box["shaded"], box["secondary"]) != main_shading(member["assign_menu"], bool(squad_joins(member))):
         raise SmokeFailure(f"the box's shading is not the server's checks': {box} {member}")
     suffix = on_duty_suffix(member["assignment"])
     if suffix and not box["lines"][ON_DUTY_LINE].endswith(suffix):
@@ -251,8 +288,7 @@ def train_by_menu(probes, guard, timeout, actor, miss_line):
     gray = box["lines"][VEHICLE_LINE]
     spot = line_spot(box, VEHICLE_LINE)
     mouse_at(probe, guard, deadline, spot)
-    frames = shown["assign"]["frames"]
-    hovered = wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["frames"] > frames + 5, "frames over a gray line")
+    hovered = frames_under_mouse(probe, guard, deadline, "frames over a gray line")
     if hovered["assign"]["boxes"][0]["highlight"] != -1:
         raise SmokeFailure(f"the gray line {gray!r} lit under the mouse: {hovered['assign']['boxes'][0]}")
     click(probe, guard, deadline, *spot, "LEFT")
@@ -435,6 +471,124 @@ def menu_holds_time(probes, guard, timeout):
     return {"actor": actor}
 
 
+def squad_box(probe, guard, deadline, actor, what):
+    """Open the merc's menu and click its green On Duty line: stock's squad box
+    beside the main box at its top (DetermineBoxPositions), On Duty lit, a
+    line a listed squad with its headcount of stock's squad size, then
+    Cancel, shaded by the server's CanCharacterSquad."""
+    _, _, _, wait_map = _map()
+    shown, _ = open_menu(probe, guard, deadline, actor)
+    box = shown["assign"]["boxes"][0]
+    if box["shaded"] & (1 << ON_DUTY_LINE) or box["secondary"] & (1 << ON_DUTY_LINE):
+        raise SmokeFailure(f"{what}: the On Duty line is not green: {box} {member_of(shown['team'], actor)}")
+    spot = lit(probe, guard, deadline, 0, ON_DUTY_LINE, f"{what}: the On Duty line")
+    click(probe, guard, deadline, *spot, "LEFT")
+    opened = wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["second"] == SQUAD and
+                      v["assign"]["boxes"][1]["kind"] == SQUAD, f"{what}: stock's squad box")
+    first, second = opened["assign"]["boxes"][0], opened["assign"]["boxes"][1]
+    listed = opened["team"]
+    joins = squad_joins(member_of(listed, actor))
+    if (second["rect"][0] != first["rect"][0] + first["rect"][2] or second["rect"][1] != first["rect"][1] or
+            first["highlight"] != ON_DUTY_LINE):
+        raise SmokeFailure(f"{what}: the squad box is not beside the main box's top, or On Duty is not lit: "
+                           f"{first} {second}")
+    if not joins or len(joins) != listed["squad_lines"] or len(second["lines"]) != len(joins) + 1 or \
+            not second["lines"][-1]:
+        raise SmokeFailure(f"{what}: the squad box does not list the server's {listed['squad_lines']} squads and "
+                           f"Cancel: {second['lines']} {joins}")
+    for squad, line in enumerate(second["lines"][:-1]):
+        if not line.endswith(f"( {listed['squad_counts'][squad]}/{listed['squad_size']} )"):
+            raise SmokeFailure(f"{what}: squad {squad + 1}'s line is not stock's headcount: {line!r} "
+                               f"{listed['squad_counts']} {listed['squad_size']}")
+    if (second["shaded"], second["secondary"]) != squad_shading(joins):
+        raise SmokeFailure(f"{what}: the squad box's shading is not the server's CanCharacterSquad: {second} {joins}")
+    return opened, joins
+
+
+def squad_by_menu(probes, guard, timeout):
+    """On Duty > a squad through stock's squad box: the merc's own squad closes
+    the menu without a request; a squad stock refuses (if the box shows one)
+    brings stock's box naming the merc, whose OK leaves the squad box; a squad
+    the merc can join sends the order, and both lists show the merc on it."""
+    _, middle, mouse_at, wait_map = _map()
+    probe = probes[0]
+    deadline = time.monotonic() + timeout
+    value = wait_map(probe, guard, deadline, A9, lambda v: v["shown"] and v["team"]["shown"] and
+                     v["team"]["squad_lines"] > 0, "the list with the squad box's squads")
+    listed = value["team"]
+    rows = listed["order"][listed["first"]:listed["first"] + min(listed["count"], listed["shown_rows"])]
+    able = [actor for actor in rows if member_of(listed, actor)["assign_menu"] & ON_DUTY_BIT]
+    on_squad = [actor for actor in able if 0 <= member_of(listed, actor)["assignment"] < NATIVE_ON_DUTY]
+    off_duty = [actor for actor in able if member_of(listed, actor)["assignment"] >= NATIVE_ON_DUTY and
+                JOIN_CAN in squad_joins(member_of(listed, actor))]
+    if not on_squad or not off_duty:
+        raise SmokeFailure(f"the list lacks a merc on a squad or one off duty who can join one: {listed['members']}")
+    seen = {"squad_size": listed["squad_size"], "squad_lines": listed["squad_lines"]}
+
+    # The merc's own squad: yellow, and its click closes the menu without an order.
+    actor = on_squad[0]
+    earlier = last_request(probe, guard, deadline)
+    opened, joins = squad_box(probe, guard, deadline, actor, f"merc {actor}")
+    own = member_of(opened["team"], actor)["assignment"]
+    if own >= len(joins) or joins[own] != ALREADY_IN:
+        raise SmokeFailure(f"merc {actor}'s own squad {own + 1} is not listed as theirs: {joins}")
+    click(probe, guard, deadline, *lit(probe, guard, deadline, 1, own, "the merc's own squad"), "LEFT")
+    wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["first"] == NONE and v["assign"]["boxes"][0]["kind"] == NONE,
+             "the merc's own squad closing the menu")
+    no_request(probe, guard, deadline, earlier, "a click on the merc's own squad")
+    seen["own"] = {"actor": actor, "squad": own, "box": opened["assign"]["boxes"][1]}
+
+    # A merc off duty: a squad stock refuses (if any) says why; one it can join assigns.
+    actor = off_duty[0]
+    name = member_of(listed, actor)["name"]
+    earlier = last_request(probe, guard, deadline)
+    opened, joins = squad_box(probe, guard, deadline, actor, f"merc {actor}")
+    refused = [squad for squad, join in enumerate(joins) if join in JOIN_MESSAGE]
+    if refused:
+        squad = refused[0]
+        message = JOIN_MESSAGE[joins[squad]]
+        box = opened["assign"]["boxes"][1]
+        if joins[squad] == JOIN_CANNOT:
+            mouse_at(probe, guard, deadline, line_spot(box, squad))
+            hovered = frames_under_mouse(probe, guard, deadline, "frames over a gray squad")
+            if hovered["assign"]["boxes"][1]["highlight"] != -1:
+                raise SmokeFailure(f"the gray squad {squad + 1} lit under the mouse: {hovered['assign']['boxes'][1]}")
+            click(probe, guard, deadline, *line_spot(box, squad), "LEFT")
+        else:
+            click(probe, guard, deadline, *lit(probe, guard, deadline, 1, squad, f"the refused squad {squad + 1}"), "LEFT")
+        boxed = wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["message"] == message and
+                         v["assign"]["message_shown"] and v["assign"]["message_squad"] == squad and
+                         v["assign"]["second"] == SQUAD, f"stock's box for squad {squad + 1}")
+        if name not in boxed["assign"]["text"]:
+            raise SmokeFailure(f"stock's box does not name merc {name}: {boxed['assign']['text']!r}")
+        click(probe, guard, deadline, *middle(boxed["assign"]["button"]), "LEFT")
+        wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["message"] == NO_MESSAGE and
+                 not v["assign"]["message_shown"] and v["assign"]["second"] == SQUAD, "OK leaving the squad box")
+        no_request(probe, guard, deadline, earlier, f"the refused squad {squad + 1}")
+        seen["refused"] = {"squad": squad, "join": joins[squad], "text": boxed["assign"]["text"]}
+    # The last squad the merc can join (the empty last one, when the box lists it).
+    target = max(squad for squad, join in enumerate(joins) if join == JOIN_CAN)
+    count = opened["team"]["squad_counts"][target]
+    lines = opened["team"]["squad_lines"]
+    click(probe, guard, deadline, *lit(probe, guard, deadline, 1, target, f"squad {target + 1}"), "LEFT")
+    wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["first"] == NONE and v["assign"]["boxes"][0]["kind"] == NONE,
+             "the squad's click closing the menu")
+    receipt = receipt_after(probe, guard, deadline, earlier)
+    if (receipt["action"] != SET_ASSIGNMENT or receipt["decision"] != actor[0] | (actor[1] << 16) or
+            receipt["destination"] != [SQUAD_KIND, target + 1] or receipt["outcome"] != APPLIED):
+        raise SmokeFailure(f"squad {target + 1}'s click did not put merc {actor} on it: {receipt}")
+    both_show(probes, guard, deadline, actor, target, f"merc {actor} on squad {target + 1}")
+    # The headcount, and the box's squads once the merc fills the empty last one.
+    grows = count == 0 and target == lines - 1 and lines < SQUADS
+    for other in probes:
+        wait_map(other, guard, deadline, A9, lambda v: v["team"]["squad_counts"][target] == count + 1 and
+                 v["team"]["squad_lines"] == lines + (1 if grows else 0),
+                 f"squad {target + 1}'s headcount {count + 1}" + (f" and {lines + 1} squads listed" if grows else ""))
+    seen["joined"] = {"actor": actor, "squad": target, "receipt": receipt, "headcount": count + 1,
+                      "lines": [lines, lines + (1 if grows else 0)], "box": opened["assign"]["boxes"][1]}
+    return seen
+
+
 def menu_follows_row(probes, guard, timeout):
     """Client B dismisses the first merc on client A's list while A's menu is
     open for the last one: A's list closes up, and the open box moves up with
@@ -513,7 +667,7 @@ def main(argv=None):
                          v["team"]["count"] > 0 and all("assign_menu" in m for m in v["team"]["members"]), "the list")
         listed = value["team"]
         evidence["team"] = [{key: member[key] for key in ("actor", "name", "assignment", "life", "vehicle", "epc",
-                                                           "assign_menu", "trainable", "sector")}
+                                                           "assign_menu", "trainable", "squad_join", "sector")}
                             for member in listed["members"]]
         trainers = [actor for actor in listed["order"] if not member_of(listed, actor)["vehicle"] and
                     member_of(listed, actor)["assign_menu"] & PRACTISE_BIT and member_of(listed, actor)["trainable"]]
@@ -531,7 +685,9 @@ def main(argv=None):
         evidence["assigned"] = assign_by_menu(probes, guard, timeout, value["team"])
         # 5. The time leader's keys under the menu.
         evidence["menu_holds_time"] = menu_holds_time(probes, guard, timeout)
-        # 6. The open box keeps to its merc's row as another player's dismissal
+        # 6. On Duty > a squad through stock's squad box.
+        evidence["squads"] = squad_by_menu(probes, guard, timeout)
+        # 7. The open box keeps to its merc's row as another player's dismissal
         # closes up the list (last: it removes a merc).
         evidence["follows_row"] = menu_follows_row(probes, guard, timeout)
         for client in clients:
@@ -544,7 +700,12 @@ def main(argv=None):
               f"the kit message was {'shown and closed with OK and the o key' if evidence['ok_box']['offered'] else 'not offered'}; "
               f"{len(offered)} more orders went out "
               f"({[(item['kind'], item['receipt']['outcome']) for item in offered]}); "
-              f"the leader's run key and Space sent nothing under the menu; as client B dismissed merc "
+              f"the leader's run key and Space sent nothing under the menu; "
+              f"merc {evidence['squads']['own']['actor']}'s own squad closed the squad box without a request, "
+              f"{'squad ' + str(evidence['squads']['refused']['squad'] + 1) + ' brought stock' + chr(39) + 's refusal, ' if 'refused' in evidence['squads'] else ''}"
+              f"and merc {evidence['squads']['joined']['actor']} joined squad {evidence['squads']['joined']['squad'] + 1} "
+              f"(squads listed {evidence['squads']['joined']['lines'][0]} -> {evidence['squads']['joined']['lines'][1]}); "
+              f"as client B dismissed merc "
               f"{evidence['follows_row']['dismissed']}, client A's open box moved from row "
               f"{evidence['follows_row']['rows'][0]} to {evidence['follows_row']['rows'][1]} with merc "
               f"{evidence['follows_row']['actor']}.", flush=True)

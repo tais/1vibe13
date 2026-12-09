@@ -257,6 +257,95 @@ void MapContract()
 	CHECK(list.contractGlow() == 0 && list.sleepLine() == -1, "with nothing glowing the contract glow goes black");
 }
 
+// Stock's squad box from On Duty (S2d): CreateSquadBox,
+// HandleShadingOfLinesForSquadMenu, SquadMenuMvtCallBack, SquadMenuBtnCallback.
+void MapAssignSquads()
+{
+	using Assign = FullEngineCoopClientMapAssign;
+	using Box = Assign::Box;
+	using Shade = Assign::Shade;
+	using Message = Assign::Message;
+	namespace Menu = CoopCampaignAssignMenu;
+	namespace Join = CoopCampaignSquadJoin;
+	CoopCampaignTeam team;
+	team.sessionEpoch = 7; team.revision = 1; team.available = true; team.memberCount = 2;
+	team.squadSize = 6; team.squadLines = 8;
+	auto& merc = team.members[0];
+	merc.actor = {3, 11}; merc.profile = 7; merc.life = 80; merc.lifeMax = 80; merc.assignment = 0;
+	merc.assignMenu = Menu::OnDuty;
+	const std::uint8_t joins[] = {Join::AlreadyIn, Join::Can, Join::Full, Join::TooFar, Join::SquadMoving, Join::Vehicle,
+		Join::Cannot, Join::Moving};
+	for (std::size_t squad = 0; squad < 8; ++squad) merc.squadJoin[squad] = joins[squad];
+	auto& escort = team.members[1];
+	escort.actor = {4, 12}; escort.profile = 60; escort.life = 70; escort.lifeMax = 70; escort.epc = true;
+	escort.assignMenu = Menu::OnDuty; escort.squadJoin[0] = Join::Can;
+	CHECK(ValidCoopCampaignTeam(team), "the squad fixture is a valid team");
+
+	CHECK(Assign::ShadeOf(Box::Main, merc, Assign::OnDuty) == Shade::Green &&
+		Assign::ShadeOf(Box::Epc, escort, Assign::EpcOnDuty) == Shade::Green, "On Duty is green for a merc who can go on duty");
+	auto unlisted = merc; unlisted.squadJoin = {};
+	auto unlistedEscort = escort; unlistedEscort.squadJoin = {};
+	CHECK(Assign::ShadeOf(Box::Main, unlisted, Assign::OnDuty) == Shade::Gray &&
+		Assign::ShadeOf(Box::Epc, unlistedEscort, Assign::EpcOnDuty) == Shade::Gray,
+		"without squads to list (the server's squad size is bad) On Duty is gray");
+	CHECK(Assign::SquadLines(merc) == 8 && Assign::LineCountOf(Box::Squad, merc) == 9 && Assign::SquadLines(escort) == 1 &&
+		Assign::LineCountOf(Box::Squad, escort) == 2, "the squads the box lists, then Cancel");
+	CHECK(Assign::ShadeOf(Box::Squad, merc, 1) == Shade::Green && Assign::ShadeOf(Box::Squad, merc, 6) == Shade::Gray &&
+		Assign::ShadeOf(Box::Squad, merc, 0) == Shade::Yellow && Assign::ShadeOf(Box::Squad, merc, 2) == Shade::Yellow &&
+		Assign::ShadeOf(Box::Squad, merc, 3) == Shade::Yellow && Assign::ShadeOf(Box::Squad, merc, 4) == Shade::Yellow &&
+		Assign::ShadeOf(Box::Squad, merc, 5) == Shade::Yellow && Assign::ShadeOf(Box::Squad, merc, 7) == Shade::Yellow &&
+		Assign::ShadeOf(Box::Squad, merc, 8) == Shade::Green,
+		"a squad the merc can join green, one stock can't explain gray, the rest yellow, Cancel green");
+
+	Assign menu;
+	CHECK(menu.openFor(merc) && !menu.release(Box::Main, Assign::OnDuty, false, merc).send() && menu.second() == Box::Squad,
+		"On Duty opens the squad box");
+	menu.hover(Box::Squad, 6, merc);
+	CHECK(menu.highlight(Box::Main) == Assign::OnDuty && menu.highlight(Box::Squad) == -1,
+		"On Duty stays lit, and a gray squad does not light");
+	menu.hover(Box::Squad, 2, merc);
+	CHECK(menu.highlight(Box::Squad) == 2, "a yellow squad lights");
+	menu.hover(Box::Squad, 8, merc);
+	CHECK(menu.highlight(Box::Squad) == 8, "Cancel lights");
+	CHECK(!menu.release(Box::Main, Assign::Train, false, merc).send() && menu.second() == Box::Squad,
+		"the main box ignores clicks while the squad box shows");
+	CHECK(!menu.release(Box::Squad, 1, true, merc).send() && menu.second() == Box::Squad,
+		"the squad box takes the left button only");
+	struct Said { std::uint8_t line; Message message; };
+	for (const Said said : {Said{2, Message::SquadFull}, Said{3, Message::SquadTooFar}, Said{4, Message::SquadMoving},
+		Said{5, Message::SquadVehicle}, Said{6, Message::SquadCannot}, Said{7, Message::SquadCannot}})
+	{
+		CHECK(!menu.release(Box::Squad, said.line, false, merc).send() && menu.message() == said.message &&
+			menu.messageSquad() == said.line && menu.second() == Box::Squad, "a squad the merc can't join says why, gray ones too");
+		menu.hover(Box::Squad, 1, merc);
+		CHECK(menu.highlight(Box::Squad) == -1, "nothing lights under the message");
+		menu.answer();
+		CHECK(menu.message() == Message::None && menu.second() == Box::Squad, "OK leaves the squad box");
+	}
+	CHECK(!menu.release(Box::Squad, 0, false, merc).send() && !menu.active(), "the merc's own squad closes the menu, no order");
+	CHECK(menu.openFor(merc) && !menu.release(Box::Main, Assign::OnDuty, false, merc).send() &&
+		!menu.release(Box::Squad, 8, false, merc).send() && menu.first() == Box::Main && menu.second() == Box::None,
+		"Cancel closes the squad box only");
+	(void)menu.release(Box::Main, Assign::OnDuty, false, merc);
+	const auto joined = menu.release(Box::Squad, 1, false, merc);
+	CHECK(joined.send() && joined.kind == Assign::Kind::Squad && joined.stat == 2 && joined.merc == merc.actor && !menu.active(),
+		"a squad the merc can join assigns it (the squad + 1) and closes the menu");
+	CHECK(menu.openFor(merc) && !menu.release(Box::Main, Assign::OnDuty, false, merc).send() &&
+		!menu.release(Box::Main, Assign::Doctor, true, merc).send() && menu.first() == Box::Main && menu.second() == Box::None,
+		"a right click on the main box closes the squad box");
+	(void)menu.release(Box::Main, Assign::OnDuty, false, merc);
+	CHECK(!menu.release(Box::Squad, 9, false, merc).send() && !menu.active(), "past the box's lines the mask closes everything");
+	CHECK(menu.openFor(escort) && !menu.release(Box::Epc, Assign::EpcOnDuty, false, escort).send() && menu.second() == Box::Squad,
+		"the EPC box's On Duty opens the squad box");
+	menu.hover(Box::None, -1, escort);
+	CHECK(menu.highlight(Box::Epc) == Assign::EpcOnDuty, "the EPC box keeps On Duty lit");
+	const auto escorted = menu.release(Box::Squad, 0, false, escort);
+	CHECK(escorted.send() && escorted.kind == Assign::Kind::Squad && escorted.stat == 1, "an escort joins squad 1");
+	auto unfit = merc; unfit.assignMenu = 0;
+	CHECK(menu.openFor(unfit) && !menu.release(Box::Main, Assign::OnDuty, false, unfit).send() && menu.second() == Box::None,
+		"a gray On Duty opens nothing");
+}
+
 void MapAssign()
 {
 	using Assign = FullEngineCoopClientMapAssign;
@@ -1314,4 +1403,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); MapContract(); MapAssign(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); MapContract(); MapAssign(); MapAssignSquads(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }

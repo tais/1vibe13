@@ -2,6 +2,9 @@
 
 #include "FullEngineCoopClientMapBoxes.h"
 
+static_assert(FullEngineCoopClientMapAssignMostLines <= FullEngineCoopClientMapPopup::MostLines,
+	"a squad box listing every squad fits a popup box");
+
 namespace
 {
 using Box = FullEngineCoopClientMapAssign::Box;
@@ -48,7 +51,7 @@ void RenderFullEngineCoopClientMapAssign(const FullEngineCoopClientMapAssignView
 		FullEngineCoopClientMapPopupView popup;
 		popup.lines = box->lines.data();
 		popup.lineCount = box->lineCount;
-		popup.centred = true;
+		popup.centred = box->kind != FullEngineCoopClientMapAssign::Box::Squad;
 		popup.shaded = box->shaded;
 		popup.secondary = box->secondary;
 		popup.highlight = box->highlight;

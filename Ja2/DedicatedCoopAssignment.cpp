@@ -12,9 +12,18 @@
 #include "GameSettings.h"
 #include "DedicatedCoopInventoryDiagnostic.h"
 #include "strategicmap.h"
+#include "Map Screen Helicopter.h"
+#include "Queen Command.h"
 
 // Assignments.cpp's basic militia check (not exported by its header); diagnostics only.
 BOOLEAN BasicCanCharacterTrainMilitia( TacticalActor *pCharacter );
+
+bool DedicatedCoopSquadChangeDeferred(const TacticalActor& merc) noexcept
+{
+	const INT8 assignment = merc.assignment().current();
+	return SPY_LOCATION(assignment) || (assignment == VEHICLE && merc.deployment().vehicleId() == iHelicopterVehicleId &&
+		NumNonPlayerTeamMembersInSector(merc.deployment().sectorX(), merc.deployment().sectorY(), ENEMY_TEAM) > 0);
+}
 
 DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identity, std::uint8_t kind,
 	std::uint8_t parameter) noexcept
@@ -44,17 +53,24 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 			case Kind::Squad:
 			{
 				if (parameter > NUMBER_OF_SQUADS) return Code::InvalidParameter;
-				if (parameter == 0)
-				{
-					if (before < ON_DUTY) return Code::Unchanged;
-					if (before == VEHICLE) (void)TakeSoldierOutOfVehicle(merc);
-					return settle(AddCharacterToAnySquad(merc) != FALSE && merc->assignment().current() < ON_DUTY);
-				}
-				const INT8 squad = static_cast<INT8>(parameter - 1);
-				if (before == squad) return Code::Unchanged;
-				if (CanCharacterSquad(merc, squad) != CHARACTER_CAN_JOIN_SQUAD) return Code::Refused;
+				// A squad (the squad box), or any squad (the O key).
+				const INT8 squad = static_cast<INT8>(static_cast<int>(parameter) - 1);
+				if (squad < 0 ? before < ON_DUTY : before == squad) return Code::Unchanged;
+				if (squad >= 0 && CanCharacterSquad(merc, squad) != CHARACTER_CAN_JOIN_SQUAD) return Code::Refused;
+				if (DedicatedCoopSquadChangeDeferred(*merc)) return Code::Refused;
+				// SquadMenuBtnCallback.
+				merc->assignment().previous() = before;
 				if (before == VEHICLE) (void)TakeSoldierOutOfVehicle(merc);
-				return settle(AddCharacterToSquad(merc, squad) != FALSE && merc->assignment().current() == squad);
+				const bool joined = squad < 0
+					? AddCharacterToAnySquad(merc) != FALSE && merc->assignment().current() < ON_DUTY
+					: AddCharacterToSquad(merc, squad) != FALSE && merc->assignment().current() == squad;
+				if (!joined) return settle(false);
+				if (before == VEHICLE)
+					SetSoldierExitVehicleInsertionData(merc, merc->deployment().vehicleId(), merc->deployment().groupId());
+				// The player has physically changed the squad: no desired squad remains.
+				merc->assignment().mergeTraversalAllowance() = 0;
+				merc->assignment().desiredSquad() = NO_ASSIGNMENT;
+				return settle(true);
 			}
 			case Kind::Doctor:
 				if (before == DOCTOR) return Code::Unchanged;
