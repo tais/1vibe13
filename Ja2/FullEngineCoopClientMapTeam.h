@@ -85,8 +85,11 @@ public:
 		for (std::size_t index = 0; index < count_; ++index)
 			members_[index] = order_[index] = team->members[index].actor;
 		sort(*team, names, false);
-		// Nobody selected, or the selected merc left: the first row.
-		if (selectedRow() < 0) choose(count_ ? 0 : -1);
+		// Stock re-selects after its sort (ChangeSelectedInfoChar), which keeps
+		// the selected row in the shown window; nobody selected, or the
+		// selected merc left: the first row.
+		const std::int32_t row = selectedRow();
+		choose(row >= 0 ? row : count_ ? 0 : -1);
 	}
 
 	// A sort button (ChangeCharacterListSortMethod): the same button again
@@ -98,7 +101,11 @@ public:
 		if (method == Sort::Name && alt) method = Sort::Id;
 		if (method == method_) ascending_ = !ascending_;
 		method_ = method;
-		if (team != nullptr && known_ && team->available && team->memberCount == count_) sort(*team, names, ascending_);
+		if (team == nullptr || !known_ || !team->available || team->memberCount != count_) return;
+		sort(*team, names, ascending_);
+		// SortListOfMercsInTeamPanel re-selects the selected merc (ChangeSelectedInfoChar).
+		const std::int32_t row = selectedRow();
+		if (row >= 0) choose(row);
 	}
 
 	std::size_t count() const noexcept { return count_; }
@@ -164,6 +171,16 @@ public:
 	void defaultSector(Sector sector) noexcept
 	{
 		if (!sector_.valid()) selectSector(sector, false);
+	}
+	// Stock's map screen entry: with nobody hired, the default arrival sector;
+	// with a sector loaded (the client: the sector its tactical view last
+	// showed), that sector; else the selection stays, the default arrival
+	// sector when there is none.
+	void enterMap(Sector loaded, Sector arrival, bool anyHired) noexcept
+	{
+		if (!anyHired) selectSector(arrival, false);
+		else if (loaded.valid()) selectSector(loaded, false);
+		else defaultSector(arrival);
 	}
 	// The rows the list shows (maxNumberOfMercVisibleInStrategyList); as
 	// HandleDisplayOfSelectedMercArrows, the window follows a selected row below it.

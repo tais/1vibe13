@@ -23,9 +23,14 @@ def parse_arguments(argv=None):
     parser.add_argument("--client-executable", type=Path, required=True)
     parser.add_argument("--installed-data-root", type=Path, required=True)
     parser.add_argument("--timeout-seconds", type=float, default=180)
+    parser.add_argument("--client-resolution", type=int,
+                        help="evidence only: the clients' SCREEN_RESOLUTION (Ja2/local.h ids, e.g. 0 640x480, "
+                             "4 1280x720); the screenshot then shows the decision in that layout")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 600:
         parser.error("timeout must be between 1 and 600 seconds")
+    if args.client_resolution is not None and not 0 <= args.client_resolution <= 30:
+        parser.error("client resolution must be a Ja2/local.h resolution id")
     return args
 
 
@@ -60,6 +65,10 @@ def main():
         for name in ("server", "client-a", "client-b"):
             make_run_root(run / name, ja2_ini, configuration, roots)
             make_private_directory(run / f"{name}-state")
+            if name != "server" and args.client_resolution is not None:
+                # Imported here: the campaign helpers the map probes use import this module.
+                from full_engine_coop_installed_map_travel import set_resolution
+                set_resolution(run / name / ja2_ini.name, args.client_resolution)
         port = free_loopback_port()
         environment = process_environment()
         server_environment = dict(environment, JA2_COOP_ENTRY_TEST_MODE="observe")

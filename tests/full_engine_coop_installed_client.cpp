@@ -1713,7 +1713,7 @@ void PrintMapTeam() noexcept
 	{
 		const CoopSession::CoopCampaignTeamMember& member = replica.members[index];
 		std::array<wchar_t, 32> name{};
-		(void)runtime.campaignTeamNickname(member.profile, name);
+		(void)FullEngineCoopClientMapTeamName(runtime, member, name);
 		std::printf("%s{\"actor\":[%u,%u],\"profile\":%u", index ? "," : "", unsigned(member.actor.slot),
 			unsigned(member.actor.incarnation), unsigned(member.profile));
 		PrintAsciiField("name", name.data());

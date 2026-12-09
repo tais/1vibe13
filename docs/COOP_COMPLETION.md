@@ -7186,7 +7186,9 @@ What it shows (`Ja2/FullEngineCoopClientMapTeamPanel.cpp`), as stock's
 - Stock's list picture for the resolution (`newgoldpiece3*.sti`) and its six
   sort buttons (`MLG_GOLDPIECEBUTTONS`).
 - Name, assignment, sleep, location, destination and time left, from stock's
-  text tables (squad names, vehicles, "Wrecked", a facility's asterisk,
+  text tables (a vehicle's row named after its type, cut to a soldier's 9
+  letters as stock names the vehicle's soldier; squad names, vehicles,
+  "Wrecked", a facility's asterisk,
   POWs and mini events as "??", spies' levels, brackets between sectors,
   "N/A", days and hours), centred in stock's cells in `BLOCKFONT2`.
 - Stock's colours: the hovered row white, the dead grey, the rows getting a
@@ -7204,7 +7206,9 @@ What it shows (`Ja2/FullEngineCoopClientMapTeamPanel.cpp`), as stock's
 How it works (`Ja2/FullEngineCoopClientMapTeam.h`, pure and unit-tested):
 - The order changes only when stock's does: when who is on the team changes
   or the map opens, the list is rebuilt (slot order, then the current sort,
-  never reversed); a sort button sorts it. The same button again flips the
+  never reversed); a sort button sorts it. Each sort re-selects the
+  selected merc, which scrolls the list back to him, as stock's
+  `ChangeSelectedInfoChar` does after its sort. The same button again flips the
   order, another keeps it; Alt with the name button sorts by soldier id.
   Stock's exchange sort runs as in stock, ties included.
 - A click on a name or location selects the merc and, unless he is dead,
@@ -7215,7 +7219,11 @@ How it works (`Ja2/FullEngineCoopClientMapTeam.h`, pure and unit-tested):
   follow the selection.
 - A click on a map sector selects it: stock's yellow box, which flashes
   white under the mouse every 300 ms and hides while a route is plotted.
-  The map opens on stock's default arrival sector when none is selected.
+  The map opens on the sector stock's map screen entry picks: the default
+  arrival sector with nobody hired, else the loaded sector (the client: the
+  sector its tactical view showed last, since the server unloads it before
+  the map opens), else the selection stays (the default arrival sector when
+  there is none).
 - A plot started on the map selects the squad's first merc in the list and
   glows his destination, as stock's squad move box does when it closes.
 
@@ -7224,7 +7232,10 @@ Also:
   at 640x480 to 1366x768, beside it (with the empty inventory box below) in
   the 1280x720 layout. It drops what the map now shows (the title, the
   clock, the balance, the time keys' hint, the selected group) and keeps
-  prompts, results and errors.
+  prompts, results and errors. The leader line and the held-time note come
+  last, so in the 106 px box the arrival's lines and key prompts always
+  show and those two drop off first (found in review: before, at 640x480 to
+  1366x768 they pushed an arrival's E/R and Y/N prompts out of the box).
 - The test client's `CLICK` takes an optional `ALT`.
 
 Differences from stock, for later slices:
@@ -7275,3 +7286,12 @@ Installed evidence (`full_engine_coop_installed_map_team.py`):
   light blue, the hovered row in white, the arrows and the glow box.
 - Negative control (`--miss-row`): the name click on the first empty row
   fails with the selected sector still A10.
+- After the review fixes, the Omerta to Drassen leg
+  (`full_engine_coop_installed_drassen_leg.py --client-resolution 0
+  --decision-screenshot`, new evidence-only options) passed at 640x480 with
+  4 battles on the way. Its screenshot of the first decision (B11) shows,
+  in the 106 px box above the list: the last time request's result, the
+  battle line and its detail, "E: enter battle with native spread
+  deployment", "R: choose retreat", then the leader line; the held-time
+  note no longer fit and was dropped. The list beside it showed the squad
+  at B11 bound for D13.

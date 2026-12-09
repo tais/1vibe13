@@ -132,6 +132,13 @@ class FullEngineCoopClientMapTeam;
 // Stock's team list beside the map (S2a), for the test driver; null while
 // the list is not shown.
 const FullEngineCoopClientMapTeam* GetFullEngineCoopClientMapTeam() noexcept;
+// The name a team member's row shows and sorts by: the profile's nickname,
+// or for a vehicle its type's name cut to a soldier's name, as stock names
+// the vehicle's soldier.
+class FullEngineCoopClientRuntime;
+namespace CoopSession { struct CoopCampaignTeamMember; }
+bool FullEngineCoopClientMapTeamName(const FullEngineCoopClientRuntime& runtime,
+	const CoopSession::CoopCampaignTeamMember& member, std::array<wchar_t, 32>& output) noexcept;
 
 // Read-only campaign status overlay in the existing native tactical renderer.
 void RenderFullEngineCoopClientCampaignStatus() noexcept;

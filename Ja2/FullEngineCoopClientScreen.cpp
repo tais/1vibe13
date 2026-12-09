@@ -53,6 +53,7 @@
 #include "Map Screen Interface.h"
 #include "Map Screen Interface Map.h"
 #include "Vehicles.h"
+#include "Soldier Components.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
@@ -99,6 +100,9 @@ std::uint64_t MapTeamSession = 0;
 std::int32_t MapTeamPressed = -1;
 CoopSession::CoopCampaignTeam MapTeamReplica;
 FullEngineCoopClientMapTeam::Names MapTeamNames{};
+// The sector the tactical view last showed: stock's map screen opens on the
+// loaded sector, and the server unloads it before the client's map opens.
+FullEngineCoopClientMapTeam::Sector MapTeamTacticalSector{};
 struct MapTeamRowText
 {
 	std::array<wchar_t, 32> name{}, assignment{}, location{}, destination{}, departure{};
@@ -2296,12 +2300,12 @@ bool MapPlotEnabled(const FullEngineCoopClientRuntime& runtime, const CoopSessio
 void ReadMapTeamNames(const FullEngineCoopClientRuntime& runtime) noexcept
 {
 	for (std::size_t index = 0; index < MapTeamReplica.memberCount && index < MapTeamNames.size(); ++index)
-		(void)runtime.campaignTeamNickname(MapTeamReplica.members[index].profile, MapTeamNames[index]);
+		(void)FullEngineCoopClientMapTeamName(runtime, MapTeamReplica.members[index], MapTeamNames[index]);
 }
 
 // The list follows the replicated team while the map shows. The map opening
-// rebuilds it and, with no sector selected, selects stock's default arrival
-// sector (stock's map screen entry); a new session starts it over.
+// rebuilds it and selects the sector as stock's map screen entry does; a new
+// session starts it over.
 void SynchronizeMapTeam(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus* campaign) noexcept
 {
 	bool opened = MapShown && !MapTeamOpen;
@@ -2324,7 +2328,13 @@ void SynchronizeMapTeam(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	if (MapTeamKnown) ReadMapTeamNames(runtime);
 	MapTeam.synchronize(MapTeamKnown ? &MapTeamReplica : nullptr, MapTeamNames, opened);
 	if (opened)
-		MapTeam.defaultSector({gGameExternalOptions.ubDefaultArrivalSectorX, gGameExternalOptions.ubDefaultArrivalSectorY, 0});
+	{
+		// Stock's map screen entry (AnyMercsHired: any active player soldier).
+		MapTeam.enterMap(MapTeamTacticalSector,
+			{gGameExternalOptions.ubDefaultArrivalSectorX, gGameExternalOptions.ubDefaultArrivalSectorY, 0},
+			!MapTeamKnown || MapTeamReplica.memberCount != 0);
+		MapTeamTacticalSector = {};
+	}
 	MapTeam.show(MapTeamShown ? FullEngineCoopClientMapTeamShown() : 0);
 }
 
@@ -2619,7 +2629,7 @@ void HandleMapTime(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 
 // The tactical view replaces the strategic map: a plot, a pressed time
 // control or the map's prompt never outlives it.
-void LeaveMapForTactical() noexcept
+void LeaveMapForTactical(const TacticalWorldSnapshot* snapshot) noexcept
 {
 	MapShown = false;
 	MapPlot.cancel();
@@ -2629,6 +2639,11 @@ void LeaveMapForTactical() noexcept
 	// The team list rebuilds when the map opens again, as stock's map screen entry does.
 	MapTeamOpen = MapTeamShown = false;
 	MapTeamPressed = -1;
+	if (snapshot == nullptr) return;
+	const TacticalSectorSnapshot& sector = snapshot->sector();
+	if (sector.loaded && sector.x >= 1 && sector.x <= 16 && sector.y >= 1 && sector.y <= 16 && sector.z >= 0)
+		MapTeamTacticalSector = {static_cast<std::uint8_t>(sector.x), static_cast<std::uint8_t>(sector.y),
+			static_cast<std::uint8_t>(sector.z)};
 }
 
 // Stock's team list under the mouse (S2a). A sort button presses on
@@ -3020,7 +3035,10 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	else if (phase == FullEngineCoopClientConnectionPhase::SynchronizingCampaign)
 		Column.print(58, L"Synchronizing the passive campaign checkpoint...");
 	else if (haveCampaign && campaign.arrival.decision)
-		Column.print(58, L"The campaign is paused for a server arrival decision.");
+	{
+		// The short form shows the arrival itself; see below.
+		if (!compact) Column.print(58, L"The campaign is paused for a server arrival decision.");
+	}
 	else if (haveCampaign && campaign.phase == CoopSession::CoopCampaignPhase::Strategic)
 	{
 		if (!compact) Column.print(58, L"Strategic campaign: either player can order shared travel and arrival actions.");
@@ -3041,7 +3059,10 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 		SetFont(FONT10ARIAL);
 		SetFontForeground(FONT_MCOLOR_LTGRAY);
 		if (!compact) Column.print(150, L"%ls", text.clock.data());
-		Column.print(164, L"%ls", text.leader.data());
+		// In stock's small character panel box the prompts and results come
+		// first: the leader line and the held-time note go last, where the
+		// box's foot drops them when nothing else is left to show.
+		if (!compact) Column.print(164, L"%ls", text.leader.data());
 		CoopSession::CoopCampaignEconomy economy; CoopSession::CoopCampaignAimQuotes quotes;
 		CoopSession::CoopCampaignHireResult hireResult; CoopSession::CoopCampaignActionResult heldAction; CoopSession::CoopCampaignTimeResult heldTime;
 		bool hirePending = false, heldActionPending = false, heldTimePending = false;
@@ -3056,7 +3077,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			RenderCampaignHiring(runtime,campaign,haveEconomy ? &economy : nullptr,haveQuotes ? &quotes : nullptr,haveHireResult ? &hireResult : nullptr,hirePending);
 			return;
 		}
-		if (campaign.arrival.decision)
+		if (campaign.arrival.decision && !compact)
 			Column.print(190, L"Time is held until a player resolves this arrival.");
 		if (campaign.phase == CoopSession::CoopCampaignPhase::Strategic)
 		{
@@ -3192,6 +3213,13 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 				if (hirePending) Column.print(380, L"Waiting for the server's hire result...");
 				else if (haveHireResult) Column.print(380, L"Last hire: %ls",FullEngineCoopClientCampaignHireOutcomeText(hireResult.outcome));
 			}
+		}
+		if (compact)
+		{
+			SetFont(FONT10ARIAL);
+			SetFontForeground(FONT_MCOLOR_LTGRAY);
+			Column.print(400, L"%ls", text.leader.data());
+			if (campaign.arrival.decision) Column.print(418, L"Time is held until a player resolves this arrival.");
 		}
 	}
 }
@@ -3622,6 +3650,20 @@ const FullEngineCoopClientMapMessages* GetFullEngineCoopClientMapMessages() noex
 	return MapPanelShown ? &MapMessages : nullptr;
 }
 
+bool FullEngineCoopClientMapTeamName(const FullEngineCoopClientRuntime& runtime,
+	const CoopSession::CoopCampaignTeamMember& member, std::array<wchar_t, 32>& output) noexcept
+{
+	if (!member.vehicleActor || member.profile >= NUM_PROFILES) return runtime.campaignTeamNickname(member.profile, output);
+	// A vehicle's soldier is named after its type, cut to a soldier's name
+	// (SetVehicleValuesIntoSoldierType); its profile is that type.
+	const wchar_t* const vehicle = gNewVehicle[member.profile].NewVehicleName;
+	const std::size_t most = (std::min)(output.size() - 1, std::size_t(SOLDIER_NAME_LENGTH - 1));
+	const std::size_t length = static_cast<std::size_t>(std::find(vehicle, vehicle + most, L'\0') - vehicle);
+	output = {};
+	std::copy(vehicle, vehicle + length, output.begin());
+	return true;
+}
+
 const FullEngineCoopClientMapTeam* GetFullEngineCoopClientMapTeam() noexcept
 {
 	return MapTeamShown ? &MapTeam : nullptr;
@@ -3688,7 +3730,7 @@ void HandleFullEngineCoopClientScreen() noexcept
 		return;
 	}
 
-	LeaveMapForTactical();
+	LeaveMapForTactical(presentation.snapshot);
 	FullEngineCoopClientControllerView view = ControllerView(presentation);
 	Controller.synchronize(view);
 	RenderPresentation(presentation, view);
@@ -3859,7 +3901,7 @@ void HandleFullEngineCoopClientInput() noexcept
 		bool leader = false;
 		if (runtime.campaignStatus(status, leader)) MapTime.observe(status);
 	}
-	if (presentationReady) LeaveMapForTactical();
+	if (presentationReady) LeaveMapForTactical(presentation.snapshot);
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
 	{

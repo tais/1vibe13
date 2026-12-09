@@ -7022,11 +7022,15 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (event.usEvent == KEY_DOWN && event.usParam == ESC) MapPlot.cancel();"
   "if (CampaignActionInput.armed()) MapPlot.cancel();")
 require_ordered_fragments(coop_stock_talk_screen_source
-  "The co-op status column must wrap at the map's left edge instead of running under it, and beside the team list keep to stock's character panel box"
+  "The co-op status column must wrap at the map's left edge instead of running under it, and beside the team list keep to stock's character panel box with its prompts ahead of the leader line"
   "const std::size_t count = FullEngineCoopClientWrapCount(text.data() + start, length - start,"
   "const bool compact = mapShown && MapTeamShown && FullEngineCoopClientMapTeamStatusBox(statusBox);"
   "StatusColumn Column(compact ? statusBox.x + 8 : 24, compact ? statusBox.y + 8 : 24,"
-  "compact ? statusBox.x + statusBox.width - 8 : mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24, columnBottom);")
+  "compact ? statusBox.x + statusBox.width - 8 : mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24, columnBottom);"
+  "if (!compact) Column.print(164, L\"%ls\", text.leader.data());"
+  "if (campaign.arrival.decision && !compact)"
+  "Column.print(282, L\"Militia in neighbouring sectors can join this battle.\");"
+  "Column.print(400, L\"%ls\", text.leader.data());")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_map_cursor_policy_source)
 require_ordered_fragments(coop_map_cursor_policy_source
   "The map phase must show stock's foot while plotting and its checkmark over the plotted destination"
@@ -7097,7 +7101,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen's per-frame hook must feed the map's kept speed in the tactical view too, and end the map there"
   "void HandleFullEngineCoopClientInput() noexcept"
   "if (runtime.campaignStatus(status, leader)) MapTime.observe(status);"
-  "if (presentationReady) LeaveMapForTactical();")
+  "if (presentationReady) LeaveMapForTactical(presentation.snapshot);")
 require_ordered_fragments(coop_strategic_map_source
   "The client's map prompt must be stock's UI message: placed once, timed out, drawn on a shaded backing"
   "PromptStarted = nowMs;"
@@ -7209,7 +7213,8 @@ endforeach()
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen must keep the team list in the list's model and work it the stock ways"
   "MapTeam.synchronize(MapTeamKnown ? &MapTeamReplica : nullptr, MapTeamNames, opened);"
-  "MapTeam.defaultSector({gGameExternalOptions.ubDefaultArrivalSectorX, gGameExternalOptions.ubDefaultArrivalSectorY, 0});"
+  "MapTeam.enterMap(MapTeamTacticalSector,"
+  "{gGameExternalOptions.ubDefaultArrivalSectorX, gGameExternalOptions.ubDefaultArrivalSectorY, 0},"
   "MapTeam.selectSector({sector.x, sector.y, 0}, false);"
   "if (click.answer == FullEngineCoopClientMapPlot::Answer::Started) MapTeamPlotStarted(sameSession ? groups : nullptr);"
   "MapTeamOpen = MapTeamShown = false;"

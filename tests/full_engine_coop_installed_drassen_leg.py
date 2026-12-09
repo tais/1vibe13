@@ -54,7 +54,13 @@ def parse_arguments(argv=None):
     parser.add_argument("--leg-seconds", type=float, default=1800)
     parser.add_argument("--trust-route", action="store_true",
                         help="negative control: do not order the squad again after a battle")
+    parser.add_argument("--client-resolution", type=int,
+                        help="evidence only: the clients' SCREEN_RESOLUTION (Ja2/local.h ids, e.g. 0 640x480)")
+    parser.add_argument("--decision-screenshot", action="store_true",
+                        help="evidence only: both clients screenshot the first battle decision before it is entered")
     args = parser.parse_args(argv)
+    if args.client_resolution is not None and not 0 <= args.client_resolution <= 30:
+        parser.error("client resolution must be a Ja2/local.h resolution id")
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
     if not 60 <= args.leg_seconds <= 7200:
@@ -163,7 +169,20 @@ class Leg:
         self.probes = [_Probe(client) for client in self.clients]
 
 
-def drassen_leg(leg, budget, trust_route=False):
+def capture_decision(leg, arrival):
+    """Evidence only: both clients' screens while the battle decision waits on the map."""
+    from full_engine_coop_installed_map_travel import screenshot  # the map probes import this module
+    deadline = time.monotonic() + leg.timeout
+    for probe in leg.probes:
+        wait_ui(probe, deadline, leg.guard, lambda value: value["ready"] and value["enabled"] and
+                value["decision"] == arrival["decision"])
+    for probe in leg.probes:
+        screenshot(probe, leg.guard, deadline)
+    leg.evidence["decision_screenshots"] = [str(client.log_path.parent / "Screenshots" / "SCREEN00000.png")
+                                            for client in leg.clients]
+
+
+def drassen_leg(leg, budget, trust_route=False, capture=False):
     """From the map after the A9 victory to Drassen's airport, taken and saved."""
     evidence = leg.evidence
     battles = evidence.setdefault("battles", [])
@@ -183,6 +202,8 @@ def drassen_leg(leg, budget, trust_route=False):
             if arrival["kind"] != BATTLE_DECISION:
                 raise SmokeFailure(f"the route met an arrival decision the leg does not take: {arrival}")
             print(f"Battle at {sector} on the way to Drassen; entering it.", flush=True)
+            if capture and "decision_screenshots" not in evidence:
+                capture_decision(leg, arrival)
             leg.enter_battle(arrival, follower)
             returned = leg.win_here()
             battles.append({"sector": sector, "secured": returned.get("secured_sector")
@@ -241,6 +262,9 @@ def main(argv=None):
     for name in ("server", "client-a", "client-b"):
         make_run_root(run / name, ja2_ini, configuration, roots)
         make_private_directory(run / f"{name}-state")
+        if name != "server" and args.client_resolution is not None:
+            from full_engine_coop_installed_map_travel import set_resolution  # see capture_decision
+            set_resolution(run / name / ja2_ini.name, args.client_resolution)
     evidence = {"qualification_scope": "seeded_victories_real_route_omerta_to_drassen", "seeded_native_fixture": True,
                 "physical_input_verified": False, "paint_verified": False, "passed": False}
     supervisor = ProcessSupervisor()
@@ -259,7 +283,7 @@ def main(argv=None):
                           (clients[1], TACTICAL_PRESENTATION_READY_MARKER)], args.timeout_seconds)
         leg = Leg(server, clients, run, args.timeout_seconds, evidence)
         evidence["starter"] = leg.win_here()
-        drassen_leg(leg, args.leg_seconds, args.trust_route)
+        drassen_leg(leg, args.leg_seconds, args.trust_route, args.decision_screenshot)
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)

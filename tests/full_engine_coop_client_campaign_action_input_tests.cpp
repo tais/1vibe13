@@ -699,6 +699,24 @@ void MapTeam()
 	pick.sortBy(0, false, &team, names);
 	pick.show(2);
 	CHECK(pick.selectedRow() == 4 && pick.first() == 3, "Z to A: the selected row below the window brings it down");
+	pick.sortBy(0, false, &team, names);
+	pick.show(2);
+	CHECK(pick.selectedRow() == 0 && pick.first() == 0,
+		"A to Z again: the sort re-selects him (ChangeSelectedInfoChar) and the window goes back up to his row");
+	pick.sortBy(0, false, &team, names);
+	pick.synchronize(&team, names, true);
+	CHECK(pick.selectedRow() == 0 && pick.first() == 0, "the map opening rebuilds A to Z and the window follows him up too");
+
+	// Stock's map screen entry: nobody hired, the default arrival sector; a
+	// sector loaded (the client: its last tactical sector), that sector; else
+	// the selection stays.
+	pick.selectSector({4, 4, 0}, false);
+	pick.enterMap({}, {9, 1, 0}, true);
+	CHECK(pick.selectedSector().x == 4 && pick.selectedSector().y == 4, "no loaded sector: the selection stays");
+	pick.enterMap({13, 4, 0}, {9, 1, 0}, true);
+	CHECK(pick.selectedSector().x == 13 && pick.selectedSector().y == 4, "the loaded sector is selected");
+	pick.enterMap({13, 4, 0}, {9, 1, 0}, false);
+	CHECK(pick.selectedSector().x == 9 && pick.selectedSector().y == 1, "nobody hired: the default arrival sector");
 
 	// Row colours (DisplayCharacterList) and the Departure column.
 	List::Member merc;
