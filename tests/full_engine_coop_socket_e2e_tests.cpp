@@ -1169,7 +1169,10 @@ void TestMalformedCampaignControlsDoNotStopOtherPeers()
 		"malformed-control campaign starts");
 	FullEngineCoopClientTransportConfiguration clientConfiguration;
 	clientConfiguration.serverEndpoint = configuration.endpoint;
-	SocketCampaignClient first(source, bootstrap);
+	// Each client holds a full replica (~100 KB); keep them on the heap too:
+	// MSVC's main thread has a 1 MB stack.
+	auto firstStorage = std::make_unique<SocketCampaignClient>(source, bootstrap);
+	auto& first = *firstStorage;
 	first.wire.blocked = true;
 	CHECK(first.transport.connect(first.admission, first.sink, clientConfiguration) ==
 		FullEngineCoopClientTransportConnectResult::Success,
@@ -1225,7 +1228,8 @@ void TestMalformedCampaignControlsDoNotStopOtherPeers()
 		!rejectMalformed(CoopCampaignSyncResultMessageName, result) ||
 		!rejectMalformed(CoopCampaignSyncResyncMessageName, resync)) return;
 
-	SocketCampaignClient second(source, bootstrap);
+	auto secondStorage = std::make_unique<SocketCampaignClient>(source, bootstrap);
+	auto& second = *secondStorage;
 	CHECK(second.transport.connect(second.admission, second.sink, clientConfiguration) ==
 		FullEngineCoopClientTransportConnectResult::Success,
 		"second client can still join after malformed authenticated traffic");
@@ -1287,9 +1291,15 @@ void TestSharedCampaignActionsOverTwoSockets()
 	CHECK(StartListener(listener, listenerConfiguration), "shared-action listener binds");
 	if (!listener.running()) return;
 	ListenerCampaignWire serverWire(listener);
-	FullEngineCoopCampaignSyncServer server(source, serverWire);
+	// The coordinator (~250 KB) and the clients' replicas (~100 KB each) stay
+	// on the heap: MSVC's main thread has a 1 MB stack.
+	auto serverStorage = std::make_unique<FullEngineCoopCampaignSyncServer>(source, serverWire);
+	auto& server = *serverStorage;
 	CHECK(server.beginSession(configuration.sessionEpoch) == FullEngineCoopCampaignSyncServerResult::Success, "shared-action campaign starts");
-	SocketCampaignClient first(source, bootstrap), second(source, bootstrap);
+	auto firstStorage = std::make_unique<SocketCampaignClient>(source, bootstrap);
+	auto secondStorage = std::make_unique<SocketCampaignClient>(source, bootstrap);
+	auto& first = *firstStorage;
+	auto& second = *secondStorage;
 	FullEngineCoopClientTransportConfiguration clientConfiguration; clientConfiguration.serverEndpoint = listenerConfiguration.endpoint;
 	CHECK(first.transport.connect(first.admission, first.sink, clientConfiguration) == FullEngineCoopClientTransportConnectResult::Success &&
 		second.transport.connect(second.admission, second.sink, clientConfiguration) == FullEngineCoopClientTransportConnectResult::Success,
@@ -1531,8 +1541,10 @@ void TestRealSocketCampaignSyncAndReconnect()
 		FullEngineCoopCampaignSyncClient firstCampaignClient(
 			firstScratch, firstClientCampaignWire);
 		RecordingSnapshotReplica firstReplica;
-		FullEngineCoopClient firstAdmissionClient(
+		// The client's replica (~100 KB) stays off the 1 MB MSVC main-thread stack.
+		auto firstAdmissionStorage = std::make_unique<FullEngineCoopClient>(
 			firstClientTransport, firstReplica, &credentialStore);
+		auto& firstAdmissionClient = *firstAdmissionStorage;
 		firstReplica.client = &firstAdmissionClient;
 		CampaignClientSink firstCampaignSink(
 			observedBootstrap, firstAdmissionClient, firstCampaignClient);
@@ -1600,8 +1612,9 @@ void TestRealSocketCampaignSyncAndReconnect()
 	FullEngineCoopCampaignSyncClient campaignClient(
 		scratch, clientCampaignWire);
 	RecordingSnapshotReplica replica;
-	FullEngineCoopClient admissionClient(
+	auto admissionStorage = std::make_unique<FullEngineCoopClient>(
 		clientTransport, replica, &credentialStore);
+	auto& admissionClient = *admissionStorage;
 	replica.client = &admissionClient;
 	CampaignClientSink campaignSink(
 		observedBootstrap, admissionClient, campaignClient);
