@@ -25,6 +25,21 @@ class ContractProbeTests(unittest.TestCase):
     def test_actions_address_a_merc_by_slot_and_incarnation(self):
         self.assertEqual(contracts.packed([3, 11]), 3 | (11 << 16))
 
+    def test_choices_prove_a_week_then_a_dismissal(self):
+        c = contracts
+
+        def made(choice, outcome=c.APPLIED):
+            return {"choice": choice, "receipt": {"outcome": outcome}}
+
+        self.assertEqual(c.next_choice([]), c.ONE_WEEK)
+        self.assertEqual(c.next_choice([made(c.ONE_WEEK)]), c.DISMISS)
+        self.assertEqual(c.next_choice([made(c.ONE_WEEK), made(c.DISMISS)]), c.ONE_DAY)
+        # A merc stock's WillMercRenew lets go is dismissed: the next merc is
+        # offered the week, and the dismissal already happened.
+        refused = [made(c.ONE_WEEK, c.NATIVE_REJECTED), made(c.DISMISS)]
+        self.assertEqual(c.next_choice(refused), c.ONE_WEEK)
+        self.assertEqual(c.next_choice(refused + [made(c.ONE_WEEK)]), c.ONE_DAY)
+
     def test_roster_row_finds_the_exact_actor(self):
         economy = {"roster": [{"actor": [0, 1], "contract_end_minutes": 10}, {"actor": [1, 2], "contract_end_minutes": 20}]}
         self.assertEqual(contracts.roster_row(economy, (1, 2))["contract_end_minutes"], 20)

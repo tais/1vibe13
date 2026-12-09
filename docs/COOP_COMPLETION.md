@@ -7326,7 +7326,10 @@ by `Ja2/FullEngineCoopClientMapContractPanel.cpp`), as stock's
 - Stock's popup box with stock's lines, font and colours: the title in yellow,
   a blank line, a day, a week and two weeks with the merc's prices ("Offer
   One Week ( $1,950 )"), Dismiss and Cancel. The cell glows in stock's reds
-  while the mouse is over it and while its menu is open.
+  while the mouse is over it; once the menu opens the glow goes out, as in
+  stock (the menu's screen mask takes the mouse from the list, and
+  `HandleChangeOfHighLightedLine` clears the glow a frame later; the S2b
+  commit first kept it lit).
 - Stock's shading: the three offers are grey unless the merc is an AIM merc
   with at least `OKLIFE` and the shared balance covers the price (the day's
   price compared unsigned, as stock does, so in debt the day stays offered;
@@ -7403,8 +7406,12 @@ player then:
 - dismissed the second merc: Dismiss, then stock's "Are you sure?" and its
   YES button;
 - extended the other two a day each.
-$2,810 left the shared balance (the week and the two days) and the
-dismissed merc left both rosters. A click in a merc's sleep column then put
+$2,810 left the shared balance, exactly the prices the menus showed for the
+week and the two days, and the dismissed merc left both rosters. Each
+choice proves what is still unproven (the week, then a dismissal, then a
+day): when stock's `WillMercRenew` lets a merc go, the probe dismisses that
+merc and offers the next one the week. The contract cell glowed under the mouse
+before each click and was dark while the menu showed. A click in a merc's sleep column then put
 him to sleep on both lists (`SetAssignment` rest, applied). With every
 contract decided the time leader opened a merc's menu and pressed the run
 key and Space: neither sent a time request (the client itself refuses them

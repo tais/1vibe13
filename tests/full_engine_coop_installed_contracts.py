@@ -218,6 +218,19 @@ def listed_row(probe, guard, deadline, actor, what):
     return value, row
 
 
+def next_choice(decisions):
+    """Each decision proves what is still unproven: first a week extension,
+    then a dismissal (stock's "Are you sure?"), then a day for the rest. A merc
+    whom stock's WillMercRenew lets go is dismissed instead, so the next merc
+    is offered the week."""
+    applied = {d["choice"] for d in decisions if d["receipt"]["outcome"] == APPLIED}
+    if ONE_WEEK not in applied:
+        return ONE_WEEK
+    if DISMISS not in applied:
+        return DISMISS
+    return ONE_DAY
+
+
 def decide(probe, guard, timeout, choice, actor, balance, miss_line=False):
     """Stock's contract menu: a click in the merc's contract column, then the
     choice's line (for Dismiss, then YES in stock's "Are you sure?"); the receipt
@@ -229,10 +242,16 @@ def decide(probe, guard, timeout, choice, actor, balance, miss_line=False):
     value, row = listed_row(probe, guard, deadline, actor, f"merc {actor} in the list")
     member = member_of(value["team"], actor)
     spot = middle(team.cell(value["team"], team.DEPARTURE_CELL, row))
+    # The contract cell glows under the mouse (ContractListRegionBoxGlow) ...
+    mouse_at(probe, guard, deadline, spot)
+    wait_map(probe, guard, deadline, A9, lambda v: v["team"]["contract_line"] == v["team"]["first"] + row and
+             v["team"]["rows"][row]["contract_glow"], f"merc {actor}'s contract cell glowing under the mouse")
     click(probe, guard, deadline, *spot, "LEFT")
+    # ... and goes out once the menu's screen mask takes the mouse.
     shown = wait_map(probe, guard, deadline, A9, lambda v: v["contract"]["state"] == MENU and
                      v["contract"]["merc"] == actor and v["contract"]["menu"] and
-                     v["team"]["rows"][row]["contract_glow"] and v["team"]["order"][v["team"]["selected_row"]] == actor,
+                     not any(line["contract_glow"] for line in v["team"]["rows"]) and
+                     v["team"]["order"][v["team"]["selected_row"]] == actor,
                      f"stock's contract menu for merc {actor}")
     menu = shown["contract"]
     lines = menu["lines"]
@@ -253,7 +272,8 @@ def decide(probe, guard, timeout, choice, actor, balance, miss_line=False):
         wait_map(probe, guard, deadline, A9, lambda v: v["contract"]["drawn_highlight"] == choice,
                  f"the menu's line {choice} lit under the mouse")
     click(probe, guard, deadline, x, y, "LEFT")
-    seen = {"menu": menu, "spot": spot, "line": [x, y]}
+    seen = {"menu": menu, "spot": spot, "line": [x, y],
+            "price": 0 if choice == DISMISS else member["salary"][choice - ONE_DAY]}
     if choice == DISMISS and not miss_line:
         asked = wait_map(probe, guard, deadline, A9, lambda v: v["contract"]["state"] == QUESTION and
                          v["contract"]["question"] and v["contract"]["merc"] == actor and not v["contract"]["menu"],
@@ -412,14 +432,13 @@ def main(argv=None):
         economy = paired_query(probes, "ECONOMY", "economy", time.monotonic() + timeout, guard)[0]
         balance = shared_balance(probes, guard, timeout)
         decisions = []
-        plan = [ONE_WEEK, DISMISS]
         while True:
             campaigns = ready_campaigns(probes, guard, time.monotonic() + timeout)
             if not campaigns[0]["contracts_due"]:
                 break
             if len(decisions) > 12:
                 raise SmokeFailure("contracts kept ending while being decided")
-            choice = plan[len(decisions)] if len(decisions) < len(plan) else ONE_DAY
+            choice = next_choice(decisions)
             actor = next_due(probes[0], guard, timeout)
             if actor is None:
                 raise SmokeFailure("the server holds the clock for ended contracts the roster does not show")
@@ -439,15 +458,22 @@ def main(argv=None):
         evidence["decisions"] = decisions
         # 4. Their effects on both replicas.
         after_economy = paired_query(probes, "ECONOMY", "economy", time.monotonic() + timeout, guard)
-        week = decisions[0]["actor"]
+        applied = [d for d in decisions if d["receipt"]["outcome"] == APPLIED]
+        week = next((d["actor"] for d in applied if d["choice"] == ONE_WEEK), None)
+        if week is None or not any(d["choice"] == DISMISS for d in applied):
+            raise SmokeFailure(f"no merc took the week extension, or none was dismissed: {decisions}")
         before_row, after_row = roster_row(economy, week), roster_row(after_economy[0], week)
         if not before_row or not after_row or after_row["contract_end_minutes"] < before_row["contract_end_minutes"] + 6 * 1440:
             raise SmokeFailure(f"the week extension did not move the contract end: {before_row} -> {after_row}")
-        dismissed = decisions[1]["actor"]
-        if any(roster_row(value, dismissed) for value in after_economy):
-            raise SmokeFailure("the dismissed merc is still on a replicated roster")
-        after_balance = shared_balance(probes, guard, timeout, lambda value: value < balance)
+        for dismissed in (d["actor"] for d in applied if d["choice"] == DISMISS):
+            if any(roster_row(value, dismissed) for value in after_economy):
+                raise SmokeFailure(f"dismissed merc {dismissed} is still on a replicated roster")
+        # The shared balance paid exactly the prices the menus showed.
+        expected = sum(d["menu"]["price"] for d in applied)
+        after_balance = shared_balance(probes, guard, timeout, lambda value: value <= balance - expected)
         evidence["paid"] = balance - after_balance
+        if evidence["paid"] != expected:
+            raise SmokeFailure(f"the balance paid ${evidence['paid']}, the menus' prices add up to ${expected}")
         # 5. Stock's sleep column.
         evidence["sleep"] = sleep_click(probes, guard, timeout)
         # 6. With nothing left to decide the clock may run again, but not while

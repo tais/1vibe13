@@ -2506,8 +2506,10 @@ void RenderMapTeam(const CoopSession::CoopCampaignStatus& campaign, const CoopSe
 	if (!MapTeamShown) return;
 	using Part = FullEngineCoopClientMapTeamPart;
 	using List = FullEngineCoopClientMapTeam;
-	// Stock's contract menu and its question hold the mouse: no row lights
-	// under them, and the menu's merc's contract cell glows (S2b).
+	// Stock's contract menu and its question hold the mouse (S2b): no row
+	// lights under them and no cell glows (the menu's screen mask takes the
+	// mouse from the list, and stock's HandleChangeOfHighLightedLine then
+	// clears the contract cell's glow a frame after the menu opens).
 	const bool menus = MapContract.state() != FullEngineCoopClientMapContract::State::Closed;
 	const auto hit = FullEngineCoopClientMapTeamAt(gusMouseXPos, gusMouseYPos);
 	const bool cell = !menus && hit.part != Part::None && hit.part != Part::List && hit.part != Part::Sort;
@@ -2516,12 +2518,7 @@ void RenderMapTeam(const CoopSession::CoopCampaignStatus& campaign, const CoopSe
 	MapTeam.hover(overRow ? static_cast<std::int32_t>(hoveredRow) : -1,
 		overRow && hit.part == Part::Destination ? static_cast<std::int32_t>(hoveredRow) : -1, MapPlot.plotting());
 	std::int32_t sleepRow = -1, contractRow = -1;
-	if (MapContract.open())
-	{
-		for (std::size_t row = 0; row < MapTeam.count(); ++row)
-			if (MapTeam.actor(row) == MapContract.merc()) contractRow = static_cast<std::int32_t>(row);
-	}
-	else if (overRow && MapTeamKnown)
+	if (overRow && MapTeamKnown)
 	{
 		const CoopSession::CoopCampaignTeamMember* member = MapTeam.member(MapTeamReplica, hoveredRow);
 		if (member != nullptr && hit.part == Part::Sleep && member->sleepChangeable)
