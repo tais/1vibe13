@@ -148,6 +148,13 @@ target_include_directories(coop_campaign_groups_tests PRIVATE
 target_compile_features(coop_campaign_groups_tests PRIVATE cxx_std_17)
 add_test(NAME coop_campaign_groups COMMAND coop_campaign_groups_tests)
 
+add_executable(coop_campaign_team_tests coop_campaign_team_tests.cpp)
+target_include_directories(coop_campaign_team_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_team_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_team COMMAND coop_campaign_team_tests)
+
 add_executable(coop_offline_interrupt_guard_tests
   coop_offline_interrupt_guard_tests.cpp)
 target_include_directories(coop_offline_interrupt_guard_tests PRIVATE
@@ -2298,6 +2305,11 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
       -s ${CMAKE_CURRENT_SOURCE_DIR}
       -p test_full_engine_coop_installed_map_messages.py)
+  add_test(
+    NAME full_engine_coop_installed_map_team_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_map_team.py)
   add_test(
     NAME full_engine_coop_installed_running_probe
     COMMAND ${Python3_EXECUTABLE} -m unittest discover

@@ -30,6 +30,7 @@
 #include "DedicatedCoopContract.h"
 #include "DedicatedCoopConversation.h"
 #include "DedicatedCoopMessageLog.h"
+#include "DedicatedCoopCampaignTeam.h"
 #include "DedicatedCoopTacticalPreview.h"
 #include "DedicatedCoopPostCombatCheckpointPolicy.h"
 #include "DedicatedCoopTacticalHost.h"
@@ -1148,6 +1149,44 @@ struct DedicatedCoopRuntime::Impl
 			conversationLedger.value().revision, conversationDeliveries);
 	}
 
+	// The player team for stock's strategic-map team list (S2), replicated to
+	// every campaign-ready peer as a full replacement. Display only: no
+	// receipt or campaign request waits for it.
+	bool publishCampaignTeam() noexcept
+	{
+		CoopSession::CoopCampaignTeam captured;
+		const char* diagnostic = nullptr;
+		if (!worldDraining && (starterMission == StarterMissionState::Playable ||
+			starterMission == StarterMissionState::PeacefulTactical || starterMission == StarterMissionState::StrategicIdle))
+			diagnostic = CaptureDedicatedCoopCampaignTeam(captured);
+		if (diagnostic)
+		{
+			// Read-only observation must not crash the campaign or show a
+			// partial team. Log once per changed fault and publish unavailable.
+			captured = {};
+			if (!lastCampaignTeamDiagnostic || std::strcmp(lastCampaignTeamDiagnostic, diagnostic) != 0)
+				std::fprintf(stderr, "[dedicated] campaign team unavailable: %s\n", diagnostic);
+		}
+		lastCampaignTeamDiagnostic = diagnostic;
+		if (!campaignTeamLedger.observe(captured))
+		{
+			fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "campaign.team", "invalid campaign team observation");
+			return false;
+		}
+		const auto& team = campaignTeamLedger.value();
+		if (campaignTeamEncodedRevision != team.revision)
+		{
+			if (!CoopSession::EncodeCoopCampaignTeam(team, campaignTeamBytes, campaignTeamSize))
+			{
+				fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "campaign.team", "team encoding failed");
+				return false;
+			}
+			campaignTeamEncodedRevision = team.revision;
+		}
+		return queueCampaignEconomicObservation(CoopSession::CoopCampaignTeamMessageName, campaignTeamBytes.data(),
+			campaignTeamSize, team.revision, campaignTeamDeliveries);
+	}
+
 	// The stock message history (10.6), replicated to every campaign-ready peer
 	// as its newest lines. The bound observer fills the ledger as stock prints;
 	// the window is encoded once per revision.
@@ -1593,7 +1632,7 @@ struct DedicatedCoopRuntime::Impl
 		}
 		// Recapture before another peer's queued request can validate against the
 		// old group/arrival state, and before the receipt can release client input.
-		return publishCampaignStatus() && publishCampaignGroups() && publishCampaignEconomyAndQuotes() && publishConversation();
+		return publishCampaignStatus() && publishCampaignGroups() && publishCampaignTeam() && publishCampaignEconomyAndQuotes() && publishConversation();
 	}
 
 	bool flushCampaignActionResults() noexcept
@@ -1670,7 +1709,7 @@ struct DedicatedCoopRuntime::Impl
 		}
 		// A second queued player request sees the new roster, balance, offers and
 		// shared control barrier. Every receipt waits for those observations.
-		return publishCampaignStatus() && publishCampaignGroups() && publishCampaignEconomyAndQuotes() && publishConversation();
+		return publishCampaignStatus() && publishCampaignGroups() && publishCampaignTeam() && publishCampaignEconomyAndQuotes() && publishConversation();
 	}
 
 	bool flushCampaignHireResults() noexcept
@@ -1766,7 +1805,7 @@ struct DedicatedCoopRuntime::Impl
 			if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::TimeRequest)
 			{
 				handleCampaignTimeRequest(message);
-				if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignEconomyAndQuotes() || !publishConversation()) return false;
+				if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishCampaignEconomyAndQuotes() || !publishConversation()) return false;
 				continue;
 			}
 			CoopSession::FullEngineCoopCampaignSyncInboundKind kind;
@@ -2073,6 +2112,8 @@ struct DedicatedCoopRuntime::Impl
 			campaignGroupsLedger.clear();
 			campaignGroupsDeliveries = {};
 			lastCampaignGroupsDiagnostic = nullptr;
+			campaignTeamLedger.clear(); campaignTeamDeliveries = {}; campaignTeamEncodedRevision = 0; campaignTeamSize = 0;
+			lastCampaignTeamDiagnostic = nullptr;
 			campaignTimeAuthority.clear();
 			campaignActionAuthority.clear();
 			campaignHireAuthority.clear();
@@ -2081,7 +2122,7 @@ struct DedicatedCoopRuntime::Impl
 			messageLogLedger.clear(); messageLogDeliveries = {}; messageLogEncodedRevision = 0;
 			lastCampaignEconomyDiagnostic = lastCampaignQuotesDiagnostic = nullptr;
 			if (!campaignStatusLedger.beginSession(epoch)) return false;
-			if (!campaignGroupsLedger.beginSession(epoch)) return false;
+			if (!campaignGroupsLedger.beginSession(epoch) || !campaignTeamLedger.beginSession(epoch)) return false;
 			if (!campaignEconomyLedger.beginSession(epoch) || !campaignQuotesLedger.beginSession(epoch) ||
 				!conversationLedger.beginSession(epoch) || !messageLogLedger.beginSession(epoch)) return false;
 			BindDedicatedCoopMessageLog(messageLogLedger);
@@ -2756,14 +2797,14 @@ struct DedicatedCoopRuntime::Impl
 			return finishSelfRetirementAtBoundary();
 		if (!reconcileCampaignPeersAndGateTactical()) return false;
 		pauseStrategicTimeWithoutLeader();
-		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignEconomyAndQuotes() || !publishConversation() ||
+		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishCampaignEconomyAndQuotes() || !publishConversation() ||
 			!publishMessageLog() || !reconcileCampaignTimePeers() ||
 			!reconcileCampaignActionPeers() || !reconcileCampaignHirePeers() || !pumpCampaignInboundAndOutbound(runtime))
 			return false;
 		// A resync in this FIFO can remove readiness too. Never auto-resume on
 		// reconnect or overwrite a native event pause on a later frame.
 		pauseStrategicTimeWithoutLeader();
-		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignEconomyAndQuotes() || !publishConversation() ||
+		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishCampaignEconomyAndQuotes() || !publishConversation() ||
 			!publishMessageLog() || !flushCampaignTimeResults() || !flushCampaignActionResults() || !flushCampaignHireResults())
 			return false;
 		const CoopSession::FullEngineCoopTacticalServerResult reconciled =
@@ -2928,6 +2969,12 @@ struct DedicatedCoopRuntime::Impl
 	CoopSession::CoopCampaignGroupsLedger campaignGroupsLedger;
 	const char* lastCampaignGroupsDiagnostic = nullptr;
 	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> campaignGroupsDeliveries{};
+	CoopSession::CoopCampaignTeamLedger campaignTeamLedger;
+	const char* lastCampaignTeamDiagnostic = nullptr;
+	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> campaignTeamDeliveries{};
+	CoopSession::CoopCampaignTeamBytes campaignTeamBytes{};
+	std::size_t campaignTeamSize = 0;
+	std::uint64_t campaignTeamEncodedRevision = 0;
 	CoopSession::CoopCampaignTimeAuthority campaignTimeAuthority;
 	CoopSession::CoopCampaignActionAuthority campaignActionAuthority;
 	CoopSession::CoopCampaignHireAuthority campaignHireAuthority;

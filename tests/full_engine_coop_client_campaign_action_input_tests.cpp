@@ -5,6 +5,7 @@
 #include <Ja2/FullEngineCoopClientMapPlot.h>
 #include <Ja2/FullEngineCoopClientMapMessages.h>
 #include <Ja2/FullEngineCoopClientMapTime.h>
+#include <Ja2/FullEngineCoopClientMapTeam.h>
 #include <Ja2/FullEngineCoopClientTextWrap.h>
 #include <cstring>
 #include <cstdio>
@@ -581,6 +582,247 @@ void MapPlot()
 	CHECK(keys.input.destinationX() != 0 && keys.input.armed(), "a keyboard destination counts as armed");
 }
 
+// Stock's team list (S2a): order, selection, colours, Departure, glow, flashes.
+void MapTeam()
+{
+	using List = FullEngineCoopClientMapTeam;
+	using Shade = List::Departure::Shade;
+	using Kind = List::Departure::Kind;
+	List::Team team;
+	List::Names names{};
+	team.sessionEpoch = 7; team.revision = 1; team.available = true; team.memberCount = 5;
+	const wchar_t* const nicknames[] = {L"Ira", L"Dimitri", L"Barry", L"Fox", L"Ivan"};
+	const std::int8_t assignments[] = {1, 0, 1, 0, 1};
+	for (std::size_t index = 0; index < 5; ++index)
+	{
+		auto& member = team.members[index];
+		member.actor = {static_cast<std::uint16_t>(index + 1), 1};
+		member.profile = static_cast<std::uint16_t>(50 + index);
+		member.assignment = assignments[index];
+		member.x = 9; member.y = 1; member.life = member.lifeMax = 80;
+		std::wcsncpy(names[index].data(), nicknames[index], names[index].size() - 1);
+	}
+	const auto slots = [&](const List& list)
+	{
+		unsigned value = 0;
+		for (std::size_t row = 0; row < list.count(); ++row) value = value * 10 + list.actor(row).slot;
+		return value;
+	};
+	List list;
+	list.show(22);
+	list.synchronize(&team, names, false);
+	CHECK(list.count() == 5 && slots(list) == 32415 && list.selectedRow() == 0 && list.selected() == (TacticalEntityId{3, 1}),
+		"a new team lists in slot order sorted by name, and the first row is selected");
+	list.sortBy(1, false, &team, names);
+	CHECK(list.method() == List::Sort::Assignment && list.ascending() && slots(list) == 31524,
+		"another button keeps stock's order flag: its first sort runs reversed (assignment, high first)");
+	list.sortBy(1, false, &team, names);
+	CHECK(!list.ascending() && slots(list) == 24531,
+		"the same button again flips it; stock's exchange loop leaves equal assignments 5, 3, 1, not 3, 1, 5");
+	list.synchronize(&team, names, false);
+	CHECK(slots(list) == 24531, "an unchanged team keeps the order, even when a key changes");
+	list.synchronize(&team, names, true);
+	CHECK(slots(list) == 24315 && list.selected() == (TacticalEntityId{3, 1}),
+		"the map opening rebuilds from slot order, unreversed, and keeps the selected merc");
+	team.members[2].actor.incarnation = 2;
+	list.synchronize(&team, names, false);
+	CHECK(slots(list) == 24315 && list.selected() == (TacticalEntityId{2, 1}) && list.selectedRow() == 0,
+		"a team change rebuilds; the selected merc gone, the first row is selected");
+	list.sortBy(0, true, &team, names);
+	CHECK(list.method() == List::Sort::Id && !list.ascending() && slots(list) == 12345,
+		"Alt with the name button sorts by soldier id, in the order flag's direction");
+
+	// The keyed sorts read the moving entry's key once: an insertion, stable.
+	std::uint16_t order[] = {0, 1, 2, 3, 4};
+	team.members[0].x = 9; team.members[1].x = 10; team.members[2].y = 2; team.members[3].x = 9;
+	team.members[4].z = 1;
+	List::SortList(order, 5, List::Sort::Location, false, team, names);
+	CHECK(order[0] == 0 && order[1] == 3 && order[2] == 1 && order[3] == 2 && order[4] == 4,
+		"location: stock's sector byte plus 1000 a level, equal keys keep their order");
+	team.members[1].assignment = List::Pow;
+	CHECK(List::LocationKey(team.members[1]) == 0 && List::LocationKey(team.members[4]) == 1008,
+		"a POW's location sorts as 0");
+	team.members[1].assignment = 0;
+	team.members[0].destinationX = 13; team.members[0].destinationY = 4; team.members[0].destinationFromPath = true;
+	team.members[1].destinationX = 13; team.members[1].destinationY = 4;
+	CHECK(List::DestinationKey(team.members[0]) == 13 + 72 && List::DestinationKey(team.members[1]) == 9999,
+		"only a path's end sorts as a destination");
+	team.members[0].contractSortTimed = true; team.members[0].contractEnd = 500;
+	CHECK(List::ExpiryKey(team.members[0]) == 500 && List::ExpiryKey(team.members[1]) == 999999,
+		"untimed contracts sort as never ending");
+	std::uint16_t vehicles[] = {0, 1};
+	team.members[0].assignment = team.members[1].assignment = List::Vehicle;
+	team.members[0].vehicle = 3; team.members[1].vehicle = 2;
+	List::SortList(vehicles, 2, List::Sort::Assignment, false, team, names);
+	CHECK(vehicles[0] == 1 && vehicles[1] == 0, "passengers sort by their vehicle's id");
+	std::uint16_t sleepers[] = {0, 1, 2};
+	team.members[0].asleep = true; team.members[1].asleep = false; team.members[2].asleep = true;
+	List::SortList(sleepers, 3, List::Sort::Sleep, false, team, names);
+	CHECK(sleepers[0] == 1 && sleepers[1] == 0 && sleepers[2] == 2, "the awake first, then the sleepers");
+
+	// Selection and the selected sector (TeamListInfoRegionBtnCallBack, ChangeSelectedMapSector).
+	List pick;
+	for (std::size_t index = 0; index < 5; ++index)
+	{
+		team.members[index].assignment = 0; team.members[index].x = static_cast<std::uint8_t>(index + 1);
+		team.members[index].y = 2; team.members[index].z = 0;
+	}
+	pick.show(2);
+	pick.synchronize(&team, names, false);
+	pick.defaultSector({9, 1, 0});
+	CHECK(pick.selectedSector().x == 9 && pick.selectedSector().y == 1, "the map opens on stock's arrival sector");
+	pick.clickName(team, 4, false);
+	CHECK(pick.selectedRow() == 4 && pick.first() == 3 && pick.selectedSector().x == pick.member(team, 4)->x &&
+		pick.selectedSector().y == 2, "a click selects the merc and his sector; the window follows");
+	pick.defaultSector({9, 1, 0});
+	CHECK(pick.selectedSector().y == 2, "the default never replaces a selection");
+	auto* dead = const_cast<List::Member*>(pick.member(team, 0));
+	dead->life = 0;
+	pick.clickName(team, 0, false);
+	CHECK(pick.selectedRow() == 0 && pick.first() == 0 && pick.selectedSector().y == 2 &&
+		pick.selectedSector().x != dead->x, "a dead merc is selected without his sector");
+	dead->life = 80; dead->assignment = List::RebelCommand;
+	pick.clickName(team, 0, false);
+	CHECK(pick.selectedSector().x != dead->x, "nor a merc away on rebel command");
+	pick.rightClickName(team, 0, false);
+	CHECK(pick.selectedSector().x == dead->x, "a right click selects that one's sector (stock's test)");
+	dead->assignment = 0;
+	pick.selectSector({4, 4, 11}, false);
+	CHECK(pick.selectedSector().x == 4 && pick.selectedSector().z == 1, "a spy's level shows less 10");
+	pick.selectSector({5, 5, 1}, true);
+	CHECK(pick.selectedSector().x == 4, "no level change while plotting");
+	pick.selectSector({0, 5, 0}, false);
+	CHECK(pick.selectedSector().x == 4, "no sector off the map");
+	pick.choose(0);
+	pick.sortBy(0, false, &team, names);
+	CHECK(pick.selectedRow() == 0 && pick.first() == 0, "the name button's first click keeps stock's A to Z");
+	pick.sortBy(0, false, &team, names);
+	pick.show(2);
+	CHECK(pick.selectedRow() == 4 && pick.first() == 3, "Z to A: the selected row below the window brings it down");
+
+	// Row colours (DisplayCharacterList) and the Departure column.
+	List::Member merc;
+	merc.life = 50; merc.x = 9; merc.y = 1; merc.assignment = 3;
+	const List::Sector a9{9, 1, 0}, b9{9, 2, 0};
+	CHECK(List::RowColour(merc, true, true, a9) == List::Colour::Highlight &&
+		List::RowColour(merc, false, true, a9) == List::Colour::Plotted &&
+		List::RowColour(merc, false, false, a9) == List::Colour::SectorMobile &&
+		List::RowColour(merc, false, false, b9) == List::Colour::Away, "hovered, plotted, in the sector, elsewhere");
+	merc.assignment = List::OnDuty + 1;
+	CHECK(List::RowColour(merc, false, false, a9) == List::Colour::SectorStatic, "on an assignment there: dark yellow");
+	merc.assignment = List::Vehicle;
+	CHECK(List::RowColour(merc, false, false, a9) == List::Colour::SectorMobile, "in a vehicle: mobile");
+	merc.life = 0;
+	CHECK(List::RowColour(merc, false, true, a9) == List::Colour::Dead, "the dead before the plotted");
+	merc.life = 50; merc.assignment = 0;
+	auto departure = List::DepartureOf(merc, 0, false);
+	CHECK(departure.kind == Kind::NotApplicable && departure.shade == Shade::Row, "no timed contract: N/A in the row's colour");
+	merc.timedContract = true; merc.contractEnd = 10080;
+	departure = List::DepartureOf(merc, 0, true);
+	CHECK(departure.kind == Kind::Days && departure.value == 7 && departure.shade == Shade::Green, "three days or more: days, green");
+	merc.contractEnd = 4319;
+	departure = List::DepartureOf(merc, 0, true);
+	CHECK(departure.kind == Kind::Hours && departure.value == 72 && departure.shade == Shade::Red, "less: hours rounded up, red");
+	merc.contractEnd = 1240;
+	departure = List::DepartureOf(merc, 1000, true);
+	CHECK(departure.value == 4 && departure.shade == Shade::White, "the last four hours flash white");
+	departure = List::DepartureOf(merc, 1000, false);
+	CHECK(departure.shade == Shade::Red, "and red");
+	merc.contractEnd = 1241;
+	CHECK(List::DepartureOf(merc, 1000, true).shade == Shade::Red && List::DepartureOf(merc, 1000, true).value == 5,
+		"a minute more does not flash");
+	merc.contractEnd = 1005;
+	CHECK(List::DepartureOf(merc, 1000, true).value == 0, "five minutes or less: 0 hours");
+	merc.contractEnd = 900;
+	CHECK(List::DepartureOf(merc, 1000, true).value == 0 && List::DepartureOf(merc, 1000, false).shade == Shade::Red,
+		"an ended contract: 0 hours");
+	merc.assignment = List::InTransit; merc.contractDays = 1; merc.contractEnd = 99999;
+	departure = List::DepartureOf(merc, 0, false);
+	CHECK(departure.kind == Kind::Hours && departure.value == 24, "in transit: no more than the contract's length");
+	merc.life = 0;
+	CHECK(List::DepartureOf(merc, 0, false).kind == Kind::NotApplicable, "the dead: N/A");
+
+	// The destination glow (70 ms steps from 5, bouncing at 0 and 10) and the flashes (500 ms).
+	List glow;
+	glow.synchronize(&team, names, false);
+	glow.hover(2, 2, false);
+	glow.tick(1000, false);
+	CHECK(glow.glow() == 6 && glow.contractFlash() && !glow.assignmentFlash(), "a new line starts at 5 and steps");
+	glow.tick(1050, true);
+	CHECK(glow.glow() == 6 && glow.contractFlash() && !glow.assignmentFlash(), "nothing before 70 and 500 ms");
+	for (std::uint64_t at = 1070; at <= 1350; at += 70) glow.tick(at, true);
+	CHECK(glow.glow() == 9, "up to 10, then down");
+	glow.tick(1500, true);
+	CHECK(!glow.contractFlash() && glow.assignmentFlash(), "an assignment done flashes");
+	glow.tick(2000, false);
+	CHECK(!glow.assignmentFlash(), "a flash left on turns off");
+	glow.hover(3, 3, false);
+	glow.tick(2070, false);
+	CHECK(glow.glow() == 6, "another line starts over");
+	glow.hover(-1, -1, true);
+	CHECK(glow.destinationLine() == 3, "leaving the column keeps the line while plotting");
+	glow.hover(-1, -1, false);
+	CHECK(glow.destinationLine() == -1 && glow.hovered() == -1, "and drops it otherwise");
+
+	// The rows getting a route plotted and the arrows: the squad while plotting.
+	CoopCampaignGroups groups;
+	groups.sessionEpoch = 7; groups.revision = 1; groups.available = true; groups.groupCount = 1; groups.memberCount = 2;
+	groups.groups[0].id = {1, 10}; groups.groups[0].memberCount = 2;
+	groups.members[0].actor = glow.actor(1); groups.members[1].actor = glow.actor(3);
+	const StrategicGroupId squad{1, 10};
+	CHECK(glow.plotted(1, &groups, squad) && glow.plotted(3, &groups, squad) && !glow.plotted(0, &groups, squad) &&
+		glow.arrow(3, &groups, squad) && glow.arrow(0, &groups, squad) && !glow.arrow(2, &groups, squad),
+		"while plotting: the squad glows and has arrows, beside the selected merc's");
+	glow.hover(2, 2, false);
+	CHECK(glow.plotted(2, &groups, {}) && !glow.plotted(1, &groups, {}) && glow.arrow(0, &groups, {}) &&
+		!glow.arrow(1, &groups, {}), "otherwise the hovered destination glows; the selected merc has the arrow");
+	// A plot started on the map lights its squad's first row; the glow walks there.
+	glow.hover(-1, -1, true);
+	glow.plotStarted(1);
+	CHECK(glow.destinationLine() == 1, "a started plot's row is the destination line");
+	glow.plotStarted(9);
+	CHECK(glow.destinationLine() == 1, "a row past the list changes nothing");
+	glow.hover(-1, -1, false);
+
+	// The selected sector's box: yellow, and under the mouse yellow and white by turns every 300 ms.
+	List cursor;
+	CHECK(cursor.sectorYellow(1000, false), "yellow away from the mouse");
+	CHECK(cursor.sectorYellow(1000, true) && cursor.sectorYellow(1200, true) && !cursor.sectorYellow(1301, true) &&
+		!cursor.sectorYellow(1500, true) && cursor.sectorYellow(1602, true), "under the mouse it flashes every 300 ms");
+	CHECK(cursor.sectorYellow(1700, false) && cursor.sectorYellow(1800, true), "the flash keeps its phase");
+
+	// The map opening stops the assignment flash, as stock's map screen entry does.
+	List flash;
+	team.available = true;
+	flash.synchronize(&team, names, true);
+	flash.tick(500, true);
+	CHECK(flash.assignmentFlash(), "an idle merc flashes his assignment");
+	flash.synchronize(&team, names, false);
+	CHECK(flash.assignmentFlash(), "the same team keeps the flash");
+	flash.synchronize(&team, names, true);
+	CHECK(!flash.assignmentFlash(), "the map opening stops it");
+
+	// The team leaving the map's view keeps nothing.
+	team.available = false;
+	glow.synchronize(&team, names, false);
+	CHECK(glow.count() == 0 && !glow.member(team, 0), "an unavailable team shows no rows");
+
+	// The destination column starts the squad's plot; the list selects the keys' squad.
+	Fixture f;
+	FullEngineCoopClientMapPlot plot;
+	CHECK(plot.start(&f.groups, {1, 10}, true) == FullEngineCoopClientMapPlot::Answer::Started && plot.plotting() &&
+		plot.from().x == 9 && plot.from().y == 1, "a routable squad starts its plot");
+	CHECK(plot.start(&f.groups, {9, 9}, true) == FullEngineCoopClientMapPlot::Answer::None && plot.plotting() &&
+		plot.group() == (StrategicGroupId{1, 10}), "an unknown squad starts nothing; the plot stays");
+	CHECK(plot.start(&f.groups, {1, 10}, false) == FullEngineCoopClientMapPlot::Answer::None && !plot.plotting(),
+		"nothing while disabled, and the plot ends");
+	f.input.synchronize(&f.status, &f.groups, true, false);
+	f.input.select({2, 20}, 0);
+	f.input.synchronize(&f.status, &f.groups, true, false);
+	CHECK(f.input.selected() == (StrategicGroupId{2, 20}) && f.input.assignedMember(f.groups) &&
+		f.input.assignedMember(f.groups)->actor == (TacticalEntityId{2, 1}), "the keys follow the list's merc");
+}
+
 // Stock's map time controls over the replicated clock (S3).
 void MapMessages()
 {
@@ -743,4 +985,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapTime(); MapMessages(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); ContractMode(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); ContractMode(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }

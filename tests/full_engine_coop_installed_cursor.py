@@ -71,9 +71,10 @@ def wait_cursor(probe, guard, deadline, wanted, within=10):
     raise SmokeFailure(f"the tactical view showed cursor {seen}, not {wanted}")
 
 
-def click(probe, guard, deadline, x, y, button):
-    """One mouse click (LEFT or RIGHT) at (x, y), queued for the tactical Screen."""
-    reply = probe.receive(probe.send("CLICK", x, y, button), ("click", "error"), deadline, guard)
+def click(probe, guard, deadline, x, y, button, alt=False):
+    """One mouse click (LEFT or RIGHT, Alt held when asked) at (x, y), queued for the tactical Screen."""
+    args = [x, y, button] + (["ALT"] if alt else [])
+    reply = probe.receive(probe.send("CLICK", *args), ("click", "error"), deadline, guard)
     if reply.get("kind") != "click" or not reply.get("queued"):
         raise SmokeFailure(f"the {button} click at ({x}, {y}) was not queued: {reply}")
     return reply

@@ -7022,9 +7022,11 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (event.usEvent == KEY_DOWN && event.usParam == ESC) MapPlot.cancel();"
   "if (CampaignActionInput.armed()) MapPlot.cancel();")
 require_ordered_fragments(coop_stock_talk_screen_source
-  "The co-op status column must wrap at the map's left edge instead of running under it"
+  "The co-op status column must wrap at the map's left edge instead of running under it, and beside the team list keep to stock's character panel box"
   "const std::size_t count = FullEngineCoopClientWrapCount(text.data() + start, length - start,"
-  "StatusColumn Column(24, 24, mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24, columnBottom);")
+  "const bool compact = mapShown && MapTeamShown && FullEngineCoopClientMapTeamStatusBox(statusBox);"
+  "StatusColumn Column(compact ? statusBox.x + 8 : 24, compact ? statusBox.y + 8 : 24,"
+  "compact ? statusBox.x + statusBox.width - 8 : mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24, columnBottom);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_map_cursor_policy_source)
 require_ordered_fragments(coop_map_cursor_policy_source
   "The map phase must show stock's foot while plotting and its checkmark over the plotted destination"
@@ -7154,6 +7156,73 @@ foreach(coop_map_messages_forbidden IN ITEMS "DisplayStringsInMapScreenMessageLi
   string(FIND "${coop_stock_talk_screen_source}" "${coop_map_messages_forbidden}" coop_map_messages_position)
   if(NOT coop_map_messages_position EQUAL -1)
     message(FATAL_ERROR "The co-op Screen must not use the native map message list (${coop_map_messages_forbidden}): the client's list is its own view over the replicated history")
+  endif()
+endforeach()
+
+# S2a, stock's team list beside the client's map: the client's own list over
+# the replicated team (coop.campaign.team, display only), ordered, selected,
+# coloured and drawn by stock's rules from stock's pictures and text tables.
+# Never the native list, its globals or its sort, and never the save buffer
+# the tactical view restores from.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapTeam.h" coop_map_team_raw)
+strip_cxx_comments(coop_map_team_raw coop_map_team_source)
+require_ordered_fragments(coop_map_team_source
+  "The team list must change its order only as stock's does: a team change or the map opening rebuilds it, a sort button sorts it"
+  "if (same && !opened) return;"
+  "members_[index] = order_[index] = team->members[index].actor;"
+  "sort(*team, names, false);"
+  "if (method == Sort::Name && alt) method = Sort::Id;"
+  "if (method == method_) ascending_ = !ascending_;"
+  "sort(*team, names, ascending_);")
+require_ordered_fragments(coop_map_team_source
+  "The team list must sort with stock's exchange loop, the keyed sorts reading the moving entry's key once"
+  "for (std::size_t i = 1; i < count; ++i)"
+  "const std::int32_t mine = key(at(i));"
+  "if ((!reverse && other > mine) || (reverse && other < mine)) std::swap(list[i], list[a]);"
+  "const int order = std::wcsncmp(names[list[a]].data(), names[list[i]].data(), names[0].size());")
+foreach(coop_map_team_forbidden IN ITEMS "#include \"" "Text.h" "gCharactersList")
+  string(FIND "${coop_map_team_source}" "${coop_map_team_forbidden}" coop_map_team_position)
+  if(NOT coop_map_team_position EQUAL -1)
+    message(FATAL_ERROR "The co-op team list model must stay a pure model over the replicated team (${coop_map_team_forbidden})")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapTeamPanel.cpp" coop_map_team_panel_raw)
+strip_cxx_comments(coop_map_team_panel_raw coop_map_team_panel_source)
+require_ordered_fragments(coop_map_team_panel_source
+  "The client's team list must draw stock's pictures into the frame buffer from the view it is given"
+  "initMapViewAndBorderCoordinates();"
+  "if (UsingNewInventorySystem()) InitializeInvPanelCoordsNew();"
+  "GetMLGFilename(buttons, MLG_GOLDPIECEBUTTONS)"
+  "sleepicon.sti\", SleepIcon) && LoadObject("
+  "selectedchararrow.sti\", Arrow);"
+  "BltVideoObject(FRAME_BUFFER, list, 0, UI_CHARLIST.Region.x, UI_CHARLIST.Region.y, VO_BLT_SRCTRANSPARENCY, nullptr);"
+  "Blt16BPPBufferHatchRectWithColor(reinterpret_cast<PIXEL*>(buffer), pitch, &clip, barColour);"
+  "LineDraw(TRUE, x, y, x, y + height, glow, buffer);")
+foreach(coop_map_team_panel_forbidden IN ITEMS "guiSAVEBUFFER" "Text.h" "gCharactersList" "DisplayCharacterList"
+    "SortListOfMercsInTeamPanel" "ReBuildCharactersList" "bSelectedInfoChar" "FIRSTmercTOdisplay" "giHighLine"
+    "giDestHighLine" "MapScreenHandle" "fTeamPanelDirty")
+  string(FIND "${coop_map_team_panel_source}" "${coop_map_team_panel_forbidden}" coop_map_team_panel_position)
+  if(NOT coop_map_team_panel_position EQUAL -1)
+    message(FATAL_ERROR "The co-op client's team list must not use ${coop_map_team_panel_forbidden}: it draws the view it is given into the frame buffer only")
+  endif()
+endforeach()
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The co-op Screen must keep the team list in the list's model and work it the stock ways"
+  "MapTeam.synchronize(MapTeamKnown ? &MapTeamReplica : nullptr, MapTeamNames, opened);"
+  "MapTeam.defaultSector({gGameExternalOptions.ubDefaultArrivalSectorX, gGameExternalOptions.ubDefaultArrivalSectorY, 0});"
+  "MapTeam.selectSector({sector.x, sector.y, 0}, false);"
+  "if (click.answer == FullEngineCoopClientMapPlot::Answer::Started) MapTeamPlotStarted(sameSession ? groups : nullptr);"
+  "MapTeamOpen = MapTeamShown = false;"
+  "MapTeam.sortBy(hit.button, (event.usKeyState & ALT_DOWN) != 0, MapTeamKnown ? &MapTeamReplica : nullptr,"
+  "MapPlot.start(squads, group, enabled) == FullEngineCoopClientMapPlot::Answer::Started)"
+  "if (leftRelease) MapTeam.clickName(MapTeamReplica, row, false);"
+  "if (MapTeamShown && HandleMapTeamMouse(runtime, event, haveCampaign ? &campaign : nullptr,")
+strip_cxx_comments(coop_stock_talk_screen_source coop_map_team_screen_source)
+foreach(coop_map_team_screen_forbidden IN ITEMS "gCharactersList" "SortListOfMercsInTeamPanel" "ReBuildCharactersList"
+    "bSelectedInfoChar" "ChangeSelectedInfoChar" "ChangeSelectedMapSector" "FIRSTmercTOdisplay" "giDestHighLine")
+  string(FIND "${coop_map_team_screen_source}" "${coop_map_team_screen_forbidden}" coop_map_team_screen_position)
+  if(NOT coop_map_team_screen_position EQUAL -1)
+    message(FATAL_ERROR "The co-op Screen must not use the native team list (${coop_map_team_screen_forbidden}): the client's list is its own view over the replicated team")
   endif()
 endforeach()
 
@@ -18605,6 +18674,7 @@ foreach(dedicated_live_client_inbound_name IN ITEMS
     "CoopOwnerInventoryMessageName"
     "CoopCampaignStatusMessageName"
     "CoopCampaignGroupsMessageName"
+    "CoopCampaignTeamMessageName"
     "CoopCampaignTimeResultMessageName"
     "CoopCampaignActionResultMessageName"
     "CoopCampaignEconomyMessageName"
@@ -18643,9 +18713,9 @@ string(REGEX MATCHALL "RegisterMessage\\("
   "${dedicated_live_client_transport_register_slice}")
 list(LENGTH dedicated_live_client_inbound_handlers
   dedicated_live_client_inbound_handler_count)
-if(NOT dedicated_live_client_inbound_handler_count EQUAL 21)
+if(NOT dedicated_live_client_inbound_handler_count EQUAL 22)
   message(FATAL_ERROR
-    "Co-op client transport must register exactly twenty-one inbound handlers")
+    "Co-op client transport must register exactly twenty-two inbound handlers")
 endif()
 
 # Friendly strategic groups are an independent read-only observation. Neither
@@ -48560,7 +48630,7 @@ require_ordered_fragments(campaign_runtime_hire
   "worldlessStrategicTimeControl() && !selfRetirementActive" "campaignStatusLedger"
   "campaignEconomyLedger.value()" "campaignQuotesLedger.value()" "HireDedicatedCoopAimMerc("
   "hired.mutationMayHaveStarted" "campaignHireAuthority.failed()" "fail(DedicatedCoopRuntimeError::InvalidState"
-  "publishCampaignStatus() && publishCampaignGroups() && publishCampaignEconomyAndQuotes()")
+  "publishCampaignStatus() && publishCampaignGroups() && publishCampaignTeam() && publishCampaignEconomyAndQuotes()")
 extract_brace_bounded_slice(dedicated_live_runtime_code "bool publishCampaignEconomyAndQuotes() noexcept"
   campaign_runtime_economy "Cannot bound native campaign economic observation")
 require_ordered_fragments(campaign_runtime_economy

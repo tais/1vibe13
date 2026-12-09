@@ -232,6 +232,14 @@ public:
 		return nullptr;
 	}
 	StrategicGroupId selected() const noexcept { return selected_; }
+	// The team list's selection (S2a): the keys' squad and merc follow the
+	// merc chosen in the list (his position in his squad).
+	void select(StrategicGroupId group, std::uint16_t member) noexcept
+	{
+		cancel();
+		selected_ = group;
+		assignMember_ = member;
+	}
 	std::uint8_t destinationX() const noexcept { return destinationX_; }
 	std::uint8_t destinationY() const noexcept { return destinationY_; }
 	bool retreatArmed() const noexcept { return retreatArmed_; }

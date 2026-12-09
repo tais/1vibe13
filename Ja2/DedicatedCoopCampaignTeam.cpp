@@ -1,0 +1,174 @@
+#include "DedicatedCoopCampaignTeam.h"
+#include "Assignments.h"
+#include "Campaign Types.h"
+#include "CampaignMercenaryPolicy.h"
+#include "GameContext.h"
+#include "GameSettings.h"
+#include "Merc Hiring.h"
+#include "Overhead.h"
+#include "Soldier Profile.h"
+#include "SoldierRepository.h"
+#include "Strategic Movement.h"
+#include "Strategic Pathing.h"
+#include "TacticalActor.h"
+#include "TacticalActorEmploymentTypes.h"
+#include "TacticalActorStateFlags.h"
+#include "TacticalEntityHost.h"
+#include "Vehicles.h"
+#include "mapscreen.h"
+#include <algorithm>
+
+namespace
+{
+// The sector stock's Destination column shows (GetMapscreenMercDestinationString):
+// none for the dead, POWs and those away on a mission; the landing zone for
+// mercs in transit; the last sector of a plotted path; else, between sectors,
+// the sector the group is heading to. fromPath tells the destination sort
+// (SortListOfMercsInTeamPanel case 4) that the path supplied it.
+void Destination(TacticalActor& soldier, std::uint8_t& x, std::uint8_t& y, bool& fromPath) noexcept
+{
+	x = y = 0;
+	fromPath = false;
+	const INT8 assignment = soldier.assignment().current();
+	if (assignment == ASSIGNMENT_DEAD || assignment == ASSIGNMENT_POW || assignment == ASSIGNMENT_MINIEVENT ||
+		assignment == ASSIGNMENT_REBELCOMMAND || SPY_LOCATION(assignment) || soldier.vitals().health() == 0) return;
+	INT32 sectorX = 0, sectorY = 0;
+	if (assignment == IN_TRANSIT)
+	{
+		sectorX = gsMercArriveSectorX;
+		sectorY = gsMercArriveSectorY;
+	}
+	else if (GetLengthOfMercPath(&soldier) > 0)
+	{
+		const INT16 sector = GetLastSectorIdInCharactersPath(&soldier);
+		sectorX = sector % MAP_WORLD_X;
+		sectorY = sector / MAP_WORLD_Y;
+		fromPath = true;
+	}
+	else if (soldier.deployment().isBetweenSectors())
+	{
+		// Stock asserts the group exists; a capture never crashes the campaign.
+		const GROUP* group = GetGroup(GetSoldierGroupId(&soldier));
+		if (group == nullptr) return;
+		sectorX = group->ubNextX;
+		sectorY = group->ubNextY;
+	}
+	else return;
+	if (!CoopSession::ValidCoopCampaignTeamSector(static_cast<std::uint8_t>(std::clamp<INT32>(sectorX, 0, 255)),
+		static_cast<std::uint8_t>(std::clamp<INT32>(sectorY, 0, 255))))
+	{
+		fromPath = false;
+		return;
+	}
+	x = static_cast<std::uint8_t>(sectorX);
+	y = static_cast<std::uint8_t>(sectorY);
+}
+
+// DrawAssignment's training bar: the training assignments it draws for, and
+// stock's progress (a UINT8, as stock keeps it) out of its maximum.
+void TrainingBar(const TacticalActor& soldier, std::uint16_t& progress, std::uint16_t& maximum) noexcept
+{
+	progress = maximum = 0;
+	const INT8 assignment = soldier.assignment().current();
+	if (assignment < TRAIN_SELF || assignment > TRAIN_BY_OTHER || assignment == TRAIN_TEAMMATE) return;
+	UINT8 value = 0;
+	UINT16 limit = 100;
+	const auto x = soldier.deployment().sectorX(), y = soldier.deployment().sectorY();
+	const auto profile = soldier.identity().profile();
+	if (assignment == TRAIN_TOWN)
+	{
+		if (x >= 1 && x <= 16 && y >= 1 && y <= 16) value = SectorInfo[SECTOR(x, y)].ubMilitiaTrainingPercentDone;
+	}
+	else if ((assignment == TRAIN_SELF || assignment == TRAIN_BY_OTHER) && profile < NUM_PROFILES)
+	{
+		const MERCPROFILESTRUCT& merc = gMercProfiles[profile];
+		switch (soldier.assignment().trainingStat())
+		{
+			case STRENGTH: value = merc.sStrengthGain + 1; limit = gGameExternalOptions.usStrengthSubpointsToImprove; break;
+			case AGILITY: value = merc.sAgilityGain + 1; limit = gGameExternalOptions.usAgilitySubpointsToImprove; break;
+			case DEXTERITY: value = merc.sDexterityGain + 1; limit = gGameExternalOptions.usDexteritySubpointsToImprove; break;
+			case HEALTH: value = merc.sLifeGain + 1; limit = gGameExternalOptions.usHealthSubpointsToImprove; break;
+			case MARKSMANSHIP: value = merc.sMarksmanshipGain + 1; limit = gGameExternalOptions.usMarksmanshipSubpointsToImprove; break;
+			case LEADERSHIP: value = merc.sLeadershipGain + 1; limit = gGameExternalOptions.usLeadershipSubpointsToImprove; break;
+			case MECHANICAL: value = merc.sMechanicGain + 1; limit = gGameExternalOptions.usMechanicalSubpointsToImprove; break;
+			case MEDICAL: value = merc.sMedicalGain + 1; limit = gGameExternalOptions.usMedicalSubpointsToImprove; break;
+			case EXPLOSIVE_ASSIGN: value = merc.sExplosivesGain + 1; limit = gGameExternalOptions.usExplosivesSubpointsToImprove; break;
+			default: break;
+		}
+	}
+	// A zero maximum would divide by zero in stock's bar: draw none.
+	if (!limit) return;
+	progress = value;
+	maximum = limit;
+}
+}
+
+const char* CaptureDedicatedCoopCampaignTeam(CoopSession::CoopCampaignTeam& output) noexcept
+{
+	using namespace CoopSession;
+	auto& repository = GetJa2SoldierRepository();
+	const auto first = gTacticalStatus.Team[OUR_TEAM].bFirstID.i;
+	const auto last = gTacticalStatus.Team[OUR_TEAM].bLastID.i;
+	if (first > last || last >= repository.capacity()) return "invalid player team bounds";
+	const CampaignMercenaryPolicy policy(GetGameContext().capabilities());
+	CoopCampaignTeam captured;
+	captured.available = true;
+	// ReBuildCharactersList: the active soldiers of the player team, in slot order.
+	for (std::size_t slot = first; slot <= last; ++slot)
+	{
+		TacticalActor* soldier = repository.resolve(slot);
+		if (!soldier || !repository.contains(slot, *soldier)) return "invalid player team slot";
+		if (!soldier->roster().active()) continue;
+		if (soldier->roster().team() != OUR_TEAM) return "invalid player team slot";
+		if (captured.memberCount == captured.members.size()) return "team capacity exceeded";
+		auto& member = captured.members[captured.memberCount++];
+		member.actor = GetJa2TacticalEntityId(*soldier);
+		if (!member.actor.valid() || ResolveJa2TacticalEntity(member.actor) != soldier)
+			return "unresolved team member identity";
+		member.profile = soldier->identity().profile();
+		member.assignment = soldier->assignment().current();
+		const auto& deployment = soldier->deployment();
+		if (deployment.sectorX() >= 1 && deployment.sectorX() <= 16 && deployment.sectorY() >= 1 &&
+			deployment.sectorY() <= 16 && deployment.sectorZ() >= 0 && deployment.sectorZ() <= 13)
+		{
+			member.x = static_cast<std::uint8_t>(deployment.sectorX());
+			member.y = static_cast<std::uint8_t>(deployment.sectorY());
+			member.z = static_cast<std::uint8_t>(deployment.sectorZ());
+		}
+		member.betweenSectors = deployment.isBetweenSectors();
+		Destination(*soldier, member.destinationX, member.destinationY, member.destinationFromPath);
+		member.life = static_cast<std::uint8_t>(std::max<INT8>(soldier->vitals().health(), 0));
+		member.lifeMax = static_cast<std::uint8_t>(std::max<INT8>(soldier->vitals().maximumHealth(), 0));
+		if (member.assignment == VEHICLE && deployment.vehicleId() >= 0 && deployment.vehicleId() < ubNumberOfVehicles &&
+			deployment.vehicleId() < 255 && pVehicleList != nullptr)
+		{
+			member.vehicle = static_cast<std::uint8_t>(deployment.vehicleId() + 1);
+			member.vehicleType = pVehicleList[deployment.vehicleId()].ubVehicleType;
+		}
+		member.asleep = soldier->assignment().isAsleep();
+		member.sleepChangeable = CanChangeSleepStatusForSoldier(soldier) != FALSE;
+		member.facility = soldier->assignment().facilityType() != -1;
+		// GetMapscreenMercDepartureString shows a time for these contracts;
+		// GetContractExpiryTime sorts these by their end.
+		const bool slay = policy.isProfile(member.profile, CampaignProfileCode::Role::Slay);
+		const bool aim = soldier->employment().mercenaryType() == MERC_TYPE__AIM_MERC;
+		member.timedContract = slay || (!policy.usesUnfinishedBusinessRules() && aim);
+		member.contractSortTimed = !policy.usesUnfinishedBusinessRules() && (aim || slay);
+		member.contractEnd = soldier->employment().endTime();
+		member.contractDays = static_cast<std::uint16_t>(std::clamp<INT32>(soldier->employment().totalLength(), 0, 10000));
+		member.assignmentDone = soldier->assignment().assignmentCompleteAndIdle();
+		member.powLocationKnown = (soldier->featureFlags().secondaryFlags() & SOLDIER_MERC_POW_LOCATIONKNOWN) != 0;
+		member.vehicleActor = (soldier->status().flags() & SOLDIER_VEHICLE) != 0;
+		member.tacticalVehicle = soldier->vehicleState().tacticalVehicleId() != 0;
+		TrainingBar(*soldier, member.progress, member.progressMax);
+	}
+	std::sort(captured.members.begin(), captured.members.begin() + captured.memberCount,
+		[](const CoopCampaignTeamMember& a, const CoopCampaignTeamMember& b) { return a.actor.slot < b.actor.slot; });
+	// Validate the projection with temporary stamps. The session ledger owns
+	// real stamps; capture never reads or advances clocks or simulation state.
+	captured.sessionEpoch = 1; captured.revision = 1;
+	if (!ValidCoopCampaignTeam(captured)) return "invalid team projection";
+	captured.sessionEpoch = 0; captured.revision = 0;
+	output = captured;
+	return nullptr;
+}

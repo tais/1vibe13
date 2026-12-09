@@ -21,8 +21,12 @@ struct FullEngineCoopClientMapRoute
 
 // Loads the stock images once; false if they cannot be loaded (the map is not drawn).
 bool FullEngineCoopClientStrategicMapReady() noexcept;
+// `selected` is the team list's selected sector (S2a), drawn as stock's yellow
+// box with its labels lit, none while a route is plotted; `selectedYellow`
+// false draws it white (it flashes under the mouse).
 void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroups* groups,
-	const FullEngineCoopClientMapPlot& plot, FullEngineCoopClientMapPlot::Sector hovered) noexcept;
+	const FullEngineCoopClientMapPlot& plot, FullEngineCoopClientMapPlot::Sector hovered,
+	FullEngineCoopClientMapPlot::Sector selected, bool selectedYellow) noexcept;
 // The map frame's left and right edges and its bottom on the screen (stock's UI_MAP.BorderRegion).
 bool FullEngineCoopClientMapFrame(std::int32_t& left, std::int32_t& right, std::int32_t& bottom) noexcept;
 // What the last frame drew: whether the map was drawn, and the plot's route
@@ -35,6 +39,9 @@ struct FullEngineCoopClientMapDrawn
 	// top-left corner, or shown = false.
 	bool prompt = false;
 	std::int32_t promptX = 0, promptY = 0;
+	// The selected sector's box (S2a), when one was drawn, and its colour.
+	bool selected = false, selectedYellow = false;
+	std::uint8_t selectedX = 0, selectedY = 0;
 };
 const FullEngineCoopClientMapDrawn& GetFullEngineCoopClientMapDrawn() noexcept;
 // The surface sector under a screen point (stock's GetMapXY).

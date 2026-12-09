@@ -83,6 +83,19 @@ public:
 		destination_ = sector;
 		return {Answer::Plotted};
 	}
+	// Stock's team list (S2a, TeamListDestinationRegionBtnCallBack): a click
+	// on a merc's destination starts plotting for his squad, if it may travel.
+	Answer start(const CoopSession::CoopCampaignGroups* groups, StrategicGroupId group, bool enabled) noexcept
+	{
+		synchronize(groups, enabled);
+		if (!enabled || groups == nullptr || !groups->available) return Answer::None;
+		const auto* squad = find(*groups, group);
+		if (squad == nullptr || !Routable(*squad)) return Answer::None;
+		group_ = squad->id;
+		from_ = {squad->x, squad->y};
+		destination_ = {};
+		return Answer::Started;
+	}
 	Answer rightClick() noexcept
 	{
 		if (!plotting()) return Answer::None;

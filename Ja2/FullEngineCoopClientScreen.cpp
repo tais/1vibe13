@@ -19,6 +19,7 @@
 #include "FullEngineCoopClientCampaignTimeInput.h"
 #include "FullEngineCoopClientMapMessages.h"
 #include "FullEngineCoopClientMapPanel.h"
+#include "FullEngineCoopClientMapTeamPanel.h"
 #include "FullEngineCoopClientMapTime.h"
 #include "FullEngineCoopClientStrategicMap.h"
 #include "FullEngineCoopClientTextWrap.h"
@@ -48,6 +49,10 @@
 #include "Campaign Types.h"
 #include "Overhead Types.h"
 #include "Auto Bandage.h"
+#include "Assignments.h"
+#include "Map Screen Interface.h"
+#include "Map Screen Interface Map.h"
+#include "Vehicles.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
@@ -83,6 +88,22 @@ FullEngineCoopClientMapPanelHit MapPanelPressed = FullEngineCoopClientMapPanelHi
 bool MapPanelPressedRight = false;
 FullEngineCoopClientMapMessages MapMessages;
 std::uint64_t MapMessageRepeatAt = 0;
+// Stock's team list beside the map (S2a): its order and selection; whether
+// the map was open last frame (opening it rebuilds the list, as stock's map
+// screen entry does) and whether this frame shows the list; the session it
+// follows; the sort button a press latched; the replicated team and its
+// names this frame; and the texts the rows draw.
+FullEngineCoopClientMapTeam MapTeam;
+bool MapTeamOpen = false, MapTeamShown = false, MapTeamKnown = false;
+std::uint64_t MapTeamSession = 0;
+std::int32_t MapTeamPressed = -1;
+CoopSession::CoopCampaignTeam MapTeamReplica;
+FullEngineCoopClientMapTeam::Names MapTeamNames{};
+struct MapTeamRowText
+{
+	std::array<wchar_t, 32> name{}, assignment{}, location{}, destination{}, departure{};
+};
+std::array<MapTeamRowText, FullEngineCoopClientMapTeamMostRows> MapTeamTexts{};
 FullEngineCoopClientSurrenderInput SurrenderInput;
 FullEngineCoopClientBattleNoticeInput BattleNoticeInput;
 FullEngineCoopClientReturnToMapInput ReturnToMapInput;
@@ -2271,6 +2292,220 @@ bool MapPlotEnabled(const FullEngineCoopClientRuntime& runtime, const CoopSessio
 		!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending();
 }
 
+// Stock's team list (S2a): the replicated team's names, for its sort and rows.
+void ReadMapTeamNames(const FullEngineCoopClientRuntime& runtime) noexcept
+{
+	for (std::size_t index = 0; index < MapTeamReplica.memberCount && index < MapTeamNames.size(); ++index)
+		(void)runtime.campaignTeamNickname(MapTeamReplica.members[index].profile, MapTeamNames[index]);
+}
+
+// The list follows the replicated team while the map shows. The map opening
+// rebuilds it and, with no sector selected, selects stock's default arrival
+// sector (stock's map screen entry); a new session starts it over.
+void SynchronizeMapTeam(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus* campaign) noexcept
+{
+	bool opened = MapShown && !MapTeamOpen;
+	MapTeamOpen = MapShown;
+	MapTeamShown = MapShown && FullEngineCoopClientMapTeamReady();
+	if (!MapTeamShown) MapTeamPressed = -1;
+	if (!MapShown || campaign == nullptr)
+	{
+		MapTeamKnown = false;
+		return;
+	}
+	if (campaign->sessionEpoch != MapTeamSession)
+	{
+		MapTeam.reset();
+		MapTeamSession = campaign->sessionEpoch;
+		opened = true;
+	}
+	MapTeamKnown = runtime.campaignTeam(MapTeamReplica) && MapTeamReplica.available &&
+		MapTeamReplica.sessionEpoch == campaign->sessionEpoch;
+	if (MapTeamKnown) ReadMapTeamNames(runtime);
+	MapTeam.synchronize(MapTeamKnown ? &MapTeamReplica : nullptr, MapTeamNames, opened);
+	if (opened)
+		MapTeam.defaultSector({gGameExternalOptions.ubDefaultArrivalSectorX, gGameExternalOptions.ubDefaultArrivalSectorY, 0});
+	MapTeam.show(MapTeamShown ? FullEngineCoopClientMapTeamShown() : 0);
+}
+
+// The squad a merc travels with and his place in it.
+bool MapTeamSquadOf(const CoopSession::CoopCampaignGroups* groups, TacticalEntityId actor, StrategicGroupId& group,
+	std::uint16_t& place) noexcept
+{
+	if (groups == nullptr || !groups->available || actor == TacticalEntityId{}) return false;
+	for (std::size_t index = 0; index < groups->groupCount && index < groups->groups.size(); ++index)
+	{
+		const auto& squad = groups->groups[index];
+		for (std::size_t member = squad.firstMember; member < std::size_t(squad.firstMember) + squad.memberCount &&
+			member < groups->memberCount && member < groups->members.size(); ++member)
+			if (groups->members[member].actor == actor)
+			{
+				group = squad.id;
+				place = static_cast<std::uint16_t>(member - squad.firstMember);
+				return true;
+			}
+	}
+	return false;
+}
+
+// The keys' squad and merc follow the list's selected merc.
+void SelectMapTeamSquad(const CoopSession::CoopCampaignGroups* groups) noexcept
+{
+	StrategicGroupId group{};
+	std::uint16_t place = 0;
+	if (MapTeamSquadOf(groups, MapTeam.selected(), group, place)) CampaignActionInput.select(group, place);
+}
+
+// A route plot started on the map: as when stock's squad move box closes
+// (HandleSettingTheSelectedListOfMercs), the squad's first merc in the list
+// becomes the selected merc and his destination glows.
+void MapTeamPlotStarted(const CoopSession::CoopCampaignGroups* groups) noexcept
+{
+	for (std::size_t row = 0; row < MapTeam.count(); ++row)
+	{
+		StrategicGroupId group{};
+		std::uint16_t place = 0;
+		if (!MapTeamSquadOf(groups, MapTeam.actor(row), group, place) || group != MapPlot.group()) continue;
+		MapTeam.choose(static_cast<std::int32_t>(row));
+		MapTeam.plotStarted(static_cast<std::int32_t>(row));
+		CampaignActionInput.select(group, place);
+		return;
+	}
+}
+
+// The list's column texts, from stock's tables as stock's mapscreen.cpp
+// GetMapscreenMerc*String build them, cut to the 32 characters stock's rows hold.
+using MapTeamText = std::array<wchar_t, 32>;
+
+void MapTeamCopy(MapTeamText& out, const wchar_t* text) noexcept
+{
+	out.fill(L'\0');
+	for (std::size_t index = 0; text != nullptr && index + 1 < out.size() && text[index] != L'\0'; ++index)
+		out[index] = text[index];
+}
+
+template <typename... Arguments>
+void MapTeamFormat(MapTeamText& out, const wchar_t* format, Arguments... arguments) noexcept
+{
+	out.fill(L'\0');
+	if ((std::swprintf)(out.data(), out.size(), format, arguments...) < 0) out.back() = L'\0';
+}
+
+// Stock's sector name parts; pMapDepthIndex names levels 0 to 3.
+const wchar_t* MapTeamRowName(std::uint8_t y) noexcept { return pMapVertIndex[y <= 16 ? y : 0]; }
+const wchar_t* MapTeamColumnName(std::uint8_t x) noexcept { return pMapHortIndex[x <= 16 ? x : 0]; }
+const wchar_t* MapTeamLevelName(int z) noexcept { return z >= 0 && z <= 3 ? pMapDepthIndex[z] : L""; }
+
+// GetMapscreenMercAssignmentString.
+void MapTeamAssignmentText(const CoopSession::CoopCampaignTeamMember& member, MapTeamText& out) noexcept
+{
+	const int assignment = member.assignment;
+	if (assignment == VEHICLE)
+		MapTeamCopy(out, member.vehicle != 0 && member.vehicleType < NUM_PROFILES
+			? gNewVehicle[member.vehicleType].NewShortVehicleStrings : nullptr);
+	else if (gGameExternalOptions.fUseXMLSquadNames && assignment >= 0 &&
+		static_cast<std::size_t>(assignment) < (std::min)(static_cast<std::size_t>(ON_DUTY), gSquadNameVector.size()))
+		MapTeamFormat(out, L" %ls", gSquadNameVector[static_cast<std::size_t>(assignment)].c_str());
+	else if (member.tacticalVehicle && assignment == ASSIGNMENT_DEAD) MapTeamCopy(out, L"Wrecked");
+	else MapTeamCopy(out, assignment >= 0 && assignment < NUM_ASSIGNMENTS ? pAssignmentStrings[assignment] : nullptr);
+	// At a facility, stock adds an asterisk.
+	const std::size_t length = std::wcslen(out.data());
+	if (member.facility && length + 1 < out.size()) out[length] = L'*';
+}
+
+// GetMapscreenMercLocationString.
+void MapTeamLocationText(const CoopSession::CoopCampaignTeamMember& member, MapTeamText& out) noexcept
+{
+	const int assignment = member.assignment;
+	const wchar_t* row = MapTeamRowName(member.y);
+	const wchar_t* column = MapTeamColumnName(member.x);
+	if (assignment == IN_TRANSIT) MapTeamCopy(out, L"--");
+	else if ((assignment == ASSIGNMENT_POW && !member.powLocationKnown) || assignment == ASSIGNMENT_MINIEVENT)
+		MapTeamCopy(out, pPOWStrings[1]);
+	else if (assignment == ASSIGNMENT_REBELCOMMAND) MapTeamFormat(out, L"%ls%ls*", row, column);
+	else if (SPY_LOCATION(assignment))
+		MapTeamFormat(out, L"%ls%ls%ls*", row, column, MapTeamLevelName((std::max)(0, member.z - 10)));
+	else MapTeamFormat(out, member.betweenSectors ? L"(%ls%ls%ls)" : L"%ls%ls%ls", row, column, MapTeamLevelName(member.z));
+}
+
+// GetMapscreenMercDestinationString: the server sends the sector, or none.
+void MapTeamDestinationText(const CoopSession::CoopCampaignTeamMember& member, MapTeamText& out) noexcept
+{
+	out.fill(L'\0');
+	if (CoopSession::ValidCoopCampaignTeamSector(member.destinationX, member.destinationY))
+		MapTeamFormat(out, L"%ls%ls", MapTeamRowName(member.destinationY), MapTeamColumnName(member.destinationX));
+}
+
+// GetMapscreenMercDepartureString's text.
+void MapTeamDepartureText(const FullEngineCoopClientMapTeam::Departure& departure, MapTeamText& out) noexcept
+{
+	using Kind = FullEngineCoopClientMapTeam::Departure::Kind;
+	if (departure.kind == Kind::Days)
+		MapTeamFormat(out, L"%d%ls", static_cast<int>(departure.value), gpStrategicString[STR_PB_DAYS_ABBREVIATION]);
+	else if (departure.kind == Kind::Hours)
+		MapTeamFormat(out, L"%d%ls", static_cast<int>(departure.value), gpStrategicString[STR_PB_HOURS_ABBREVIATION]);
+	else MapTeamFormat(out, L"%ls", gpStrategicString[STR_PB_NOTAPPLICABLE_ABBREVIATION]);
+}
+
+// Stock's team list beside the map (S2a), drawn from the list's top row in
+// stock's texts and colours (DisplayCharacterList), with the training bars,
+// the sleep icons, the selected arrows and the destination glow. Once the
+// list scrolls, stock mixes shown and list rows in its highlights; the client
+// keeps to list rows.
+void RenderMapTeam(const CoopSession::CoopCampaignStatus& campaign, const CoopSession::CoopCampaignGroups* groups) noexcept
+{
+	if (!MapTeamShown) return;
+	using Part = FullEngineCoopClientMapTeamPart;
+	using List = FullEngineCoopClientMapTeam;
+	const auto hit = FullEngineCoopClientMapTeamAt(gusMouseXPos, gusMouseYPos);
+	const bool cell = hit.part != Part::None && hit.part != Part::List && hit.part != Part::Sort;
+	const std::size_t hoveredRow = MapTeam.first() + hit.row;
+	const bool overRow = cell && hoveredRow < MapTeam.count();
+	MapTeam.hover(overRow ? static_cast<std::int32_t>(hoveredRow) : -1,
+		overRow && hit.part == Part::Destination ? static_cast<std::int32_t>(hoveredRow) : -1, MapPlot.plotting());
+	bool anyDone = false;
+	for (std::size_t index = 0; MapTeamKnown && index < MapTeamReplica.memberCount; ++index)
+		anyDone = anyDone || MapTeamReplica.members[index].assignmentDone;
+	MapTeam.tick(FullEngineCoopClientMessageClock(), anyDone);
+	const StrategicGroupId plot = MapPlot.plotting() ? MapPlot.group() : StrategicGroupId{};
+	const List::Sector sector = MapTeam.selectedSector();
+	const std::uint32_t minutes = campaign.worldSeconds / 60;
+	FullEngineCoopClientMapTeamView view;
+	view.pressedSort = MapTeamPressed;
+	view.glow = MapTeam.glow();
+	const std::size_t shown = (std::min)(FullEngineCoopClientMapTeamShown(), view.rows.size());
+	for (std::size_t index = 0; MapTeamKnown && index < shown; ++index)
+	{
+		const std::size_t row = MapTeam.first() + index;
+		const CoopSession::CoopCampaignTeamMember* member = MapTeam.member(MapTeamReplica, row);
+		if (member == nullptr) break;
+		MapTeamRowText& text = MapTeamTexts[index];
+		MapTeamCopy(text.name, MapTeamNames[static_cast<std::size_t>(member - MapTeamReplica.members.data())].data());
+		MapTeamAssignmentText(*member, text.assignment);
+		MapTeamLocationText(*member, text.location);
+		MapTeamDestinationText(*member, text.destination);
+		const List::Departure departure = List::DepartureOf(*member, minutes, MapTeam.contractFlash());
+		MapTeamDepartureText(departure, text.departure);
+		const bool plotted = MapTeam.plotted(row, groups, plot);
+		FullEngineCoopClientMapTeamRow& line = view.rows[index];
+		line.name = text.name.data();
+		line.assignment = text.assignment.data();
+		line.location = text.location.data();
+		line.destination = text.destination.data();
+		line.departure = text.departure.data();
+		line.colour = List::RowColour(*member, MapTeam.hovered() == static_cast<std::int32_t>(row), plotted, sector);
+		line.assignmentRed = MapTeam.assignmentFlash() && member->assignmentDone;
+		line.departureShade = departure.shade;
+		line.asleep = member->asleep && member->sleepChangeable;
+		line.arrow = MapTeam.arrow(row, groups, plot);
+		line.glow = plotted;
+		line.progress = member->progress;
+		line.progressMax = member->progressMax;
+		view.rowCount = index + 1;
+	}
+	RenderFullEngineCoopClientMapTeam(view);
+}
+
 // The stock strategic map for the map phase (S1): drawn from the replicated
 // groups, with the plot's route under the mouse.
 bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus* campaign) noexcept
@@ -2284,10 +2519,16 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	const bool haveGroups = MapShown && runtime.campaignGroups(groups) && CoopSession::ValidCoopCampaignGroups(groups) &&
 		groups.sessionEpoch == campaign->sessionEpoch;
 	MapPlot.synchronize(haveGroups ? &groups : nullptr, MapShown && MapPlotEnabled(runtime, *campaign));
+	SynchronizeMapTeam(runtime, campaign);
 	if (!MapShown) return false;
 	FullEngineCoopClientMapPlot::Sector hovered;
 	(void)FullEngineCoopClientMapSectorAt(gusMouseXPos, gusMouseYPos, hovered);
-	RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered);
+	// The list's selected sector, flashing under the mouse (S2a).
+	const FullEngineCoopClientMapTeam::Sector chosen = MapTeam.selectedSector();
+	const FullEngineCoopClientMapPlot::Sector selected{chosen.x, chosen.y};
+	const bool yellow = MapPlot.plotting() ||
+		MapTeam.sectorYellow(FullEngineCoopClientMessageClock(), hovered.valid() && hovered == selected);
+	RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered, selected, yellow);
 	return true;
 }
 
@@ -2307,10 +2548,14 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 		static_cast<std::int32_t>(_EvMouseY(&event)), sector)) return;
 	const bool sameSession = groups != nullptr && CoopSession::ValidCoopCampaignGroups(*groups) &&
 		groups->sessionEpoch == campaign->sessionEpoch;
+	// Stock's click on a sector selects it (its yellow box), unless a route is being plotted (S2a).
+	if (!MapPlot.plotting() && IsTheCursorAllowedToHighLightThisSector(sector.x, sector.y))
+		MapTeam.selectSector({sector.x, sector.y, 0}, false);
 	const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));
 	// As in stock, plotting closes any keyboard menu or prompt.
 	if (click.answer == FullEngineCoopClientMapPlot::Answer::Started ||
 		click.answer == FullEngineCoopClientMapPlot::Answer::Plotted) CampaignActionInput.cancel();
+	if (click.answer == FullEngineCoopClientMapPlot::Answer::Started) MapTeamPlotStarted(sameSession ? groups : nullptr);
 	if (click.answer != FullEngineCoopClientMapPlot::Answer::Send) return;
 	CoopSession::CoopCampaignActionRequest request;
 	request.action = CoopSession::CoopCampaignAction::Travel;
@@ -2381,6 +2626,81 @@ void LeaveMapForTactical() noexcept
 	MapPanelShown = false;
 	MapPanelPressed = FullEngineCoopClientMapPanelHit::None;
 	RenderFullEngineCoopClientMapPrompt(nullptr, {}, 0);
+	// The team list rebuilds when the map opens again, as stock's map screen entry does.
+	MapTeamOpen = MapTeamShown = false;
+	MapTeamPressed = -1;
+}
+
+// Stock's team list under the mouse (S2a). A sort button presses on
+// button-down and sorts on release over it (Alt on the name button: by
+// soldier id), ending a route plot (ChangeCharacterListSortMethod). A row's
+// release (stock's TeamList*RegionBtnCallBack): on the name or location it
+// selects the merc and his sector (the right button the merc); on the
+// destination it starts his squad's route plot, and the right button ends
+// the plot (stock also cancels the squad's route, which the server does not
+// offer here); on the other columns it selects the merc (their menus are not
+// here yet). Each but the plot's start ends a plot first, as stock's do; on
+// an empty row it only ends it. The keys' squad and merc follow the
+// selection. True when the event is the list's.
+bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& event,
+	const CoopSession::CoopCampaignStatus* campaign, const CoopSession::CoopCampaignGroups* groups) noexcept
+{
+	using Part = FullEngineCoopClientMapTeamPart;
+	const std::uint16_t kind = event.usEvent;
+	const bool leftPress = kind == LEFT_BUTTON_DOWN, leftRelease = kind == LEFT_BUTTON_UP;
+	const bool rightRelease = kind == RIGHT_BUTTON_UP;
+	if (!MapTeamShown || (!leftPress && !leftRelease && !rightRelease && kind != RIGHT_BUTTON_DOWN)) return false;
+	const auto hit = FullEngineCoopClientMapTeamAt(static_cast<std::int32_t>(_EvMouseX(&event)),
+		static_cast<std::int32_t>(_EvMouseY(&event)));
+	const std::int32_t pressed = MapTeamPressed;
+	if (leftPress || leftRelease) MapTeamPressed = -1;
+	if (hit.part == Part::Sort)
+	{
+		if (leftPress) MapTeamPressed = hit.button;
+		else if (leftRelease && pressed == hit.button)
+		{
+			MapPlot.cancel();
+			MapTeam.sortBy(hit.button, (event.usKeyState & ALT_DOWN) != 0, MapTeamKnown ? &MapTeamReplica : nullptr,
+				MapTeamNames);
+		}
+		return true;
+	}
+	if (hit.part == Part::None) return (leftPress || leftRelease) && pressed >= 0;
+	if (hit.part == Part::List || (!leftRelease && !rightRelease)) return true;
+	const bool sameSession = campaign != nullptr && groups != nullptr && CoopSession::ValidCoopCampaignGroups(*groups) &&
+		groups->sessionEpoch == campaign->sessionEpoch;
+	const CoopSession::CoopCampaignGroups* squads = sameSession ? groups : nullptr;
+	const std::size_t row = MapTeam.first() + hit.row;
+	if (!MapTeamKnown || row >= MapTeam.count())
+	{
+		MapPlot.cancel();
+		return true;
+	}
+	const auto at = static_cast<std::int32_t>(row);
+	if (hit.part == Part::Destination && leftRelease)
+	{
+		MapTeam.choose(at);
+		SelectMapTeamSquad(squads);
+		StrategicGroupId group{};
+		std::uint16_t place = 0;
+		const bool enabled = campaign != nullptr && MapPlotEnabled(runtime, *campaign);
+		if (MapTeamSquadOf(squads, MapTeam.actor(row), group, place) &&
+			MapPlot.start(squads, group, enabled) == FullEngineCoopClientMapPlot::Answer::Started)
+		{
+			CampaignActionInput.cancel();
+			MapTeam.plotStarted(at);
+		}
+		return true;
+	}
+	MapPlot.cancel();
+	if (hit.part == Part::Name || hit.part == Part::Location)
+	{
+		if (leftRelease) MapTeam.clickName(MapTeamReplica, row, false);
+		else MapTeam.rightClickName(MapTeamReplica, row, false);
+	}
+	else MapTeam.choose(at);
+	SelectMapTeamSquad(squads);
+	return true;
 }
 
 // The map's message list rows (S3d): stock wraps each message at the list's
@@ -2653,11 +2973,28 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 		RenderFullEngineCoopClientMapPanel(MapPanelView(runtime, campaign, localLeader));
 		if (FullEngineCoopClientMapPanelRegion(FullEngineCoopClientMapPanelHit::Panel, panel)) columnBottom = panel.y - 2;
 	}
-	if (mapShown) SetFontDestBuffer(FRAME_BUFFER, 0, 0, mapLeft - 2, columnBottom, FALSE);
-	StatusColumn Column(24, 24, mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24, columnBottom);
+	// Stock's team list beside the map (S2a).
+	if (mapShown && MapTeamShown && haveCampaign)
+	{
+		CoopSession::CoopCampaignGroups teamGroups;
+		const bool sameGroups = runtime.campaignGroups(teamGroups) && CoopSession::ValidCoopCampaignGroups(teamGroups) &&
+			teamGroups.sessionEpoch == campaign.sessionEpoch;
+		RenderMapTeam(campaign, sameGroups ? &teamGroups : nullptr);
+	}
+	// With the list there, the status text keeps to stock's character panel
+	// box (in the wide layout with the empty inventory box under it), in its
+	// short form: the clock, the balance and the usual hints are on the map's
+	// panel and list.
+	FullEngineCoopClientMapTeamRect statusBox;
+	const bool compact = mapShown && MapTeamShown && FullEngineCoopClientMapTeamStatusBox(statusBox);
+	if (compact) columnBottom = (std::min)(columnBottom, statusBox.y + statusBox.height - 2);
+	if (compact) SetFontDestBuffer(FRAME_BUFFER, statusBox.x, statusBox.y, statusBox.x + statusBox.width, columnBottom, FALSE);
+	else if (mapShown) SetFontDestBuffer(FRAME_BUFFER, 0, 0, mapLeft - 2, columnBottom, FALSE);
+	StatusColumn Column(compact ? statusBox.x + 8 : 24, compact ? statusBox.y + 8 : 24,
+		compact ? statusBox.x + statusBox.width - 8 : mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24, columnBottom);
 	SetFont(FONT14ARIAL);
 	SetFontForeground(FONT_MCOLOR_WHITE);
-	Column.print(24, L"Dedicated co-op client");
+	if (!compact) Column.print(24, L"Dedicated co-op client");
 	SetFont(FONT12ARIAL);
 	SetFontForeground(FONT_MCOLOR_LTYELLOW);
 	if (RetirementConfirmation.pending())
@@ -2685,10 +3022,12 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	else if (haveCampaign && campaign.arrival.decision)
 		Column.print(58, L"The campaign is paused for a server arrival decision.");
 	else if (haveCampaign && campaign.phase == CoopSession::CoopCampaignPhase::Strategic)
-		Column.print(58, L"Strategic campaign: either player can order shared travel and arrival actions.");
+	{
+		if (!compact) Column.print(58, L"Strategic campaign: either player can order shared travel and arrival actions.");
+	}
 	else
 		Column.print(58, L"Waiting for a committed tactical baseline...");
-	Column.print(88, L"The local JA2 campaign, clocks, AI, and tactical simulation are paused.");
+	if (!compact) Column.print(88, L"The local JA2 campaign, clocks, AI, and tactical simulation are paused.");
 	// A retained command result is historical feedback. It must never replace
 	// the current connection/recovery phase while presentation is unavailable.
 	if (HaveSendResult)
@@ -2701,7 +3040,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 		const auto text = BuildFullEngineCoopClientCampaignStatusText(&campaign, localLeader);
 		SetFont(FONT10ARIAL);
 		SetFontForeground(FONT_MCOLOR_LTGRAY);
-		Column.print(150, L"%ls", text.clock.data());
+		if (!compact) Column.print(150, L"%ls", text.clock.data());
 		Column.print(164, L"%ls", text.leader.data());
 		CoopSession::CoopCampaignEconomy economy; CoopSession::CoopCampaignAimQuotes quotes;
 		CoopSession::CoopCampaignHireResult hireResult; CoopSession::CoopCampaignActionResult heldAction; CoopSession::CoopCampaignTimeResult heldTime;
@@ -2721,7 +3060,8 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			Column.print(190, L"Time is held until a player resolves this arrival.");
 		if (campaign.phase == CoopSession::CoopCampaignPhase::Strategic)
 		{
-			if (!campaign.arrival.decision) Column.print(190, !localLeader ? L"Strategic time is controlled by the designated leader."
+			if (!campaign.arrival.decision && !(compact && MapPanelShown))
+				Column.print(190, !localLeader ? L"Strategic time is controlled by the designated leader."
 				: MapPanelShown ? L"Time: the arrows under the map, Space to start or stop, + and - for the speed."
 				: L"P: pause   1: 5 min/sec   2: 30 min/sec   3: 60 min/sec");
 			CoopSession::CoopCampaignTimeResult result;
@@ -2777,11 +3117,15 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			}
 			else if (const auto* group = haveGroups ? CampaignActionInput.selectedGroup(groups) : nullptr)
 			{
-				Column.print(236, L"Selected group %u:%u at %lc%u (level %u) | %u mercs",
-					static_cast<unsigned>(group->id.slot), static_cast<unsigned>(group->id.incarnation),
-					static_cast<wint_t>(L'A' + group->y - 1), static_cast<unsigned>(group->x),
-					static_cast<unsigned>(group->z), static_cast<unsigned>(group->memberCount));
-				Column.print(254, L"Tab / ]: next group   [: previous group");
+				// The list shows the selected merc; the keys' squad is his.
+				if (!compact)
+				{
+					Column.print(236, L"Selected group %u:%u at %lc%u (level %u) | %u mercs",
+						static_cast<unsigned>(group->id.slot), static_cast<unsigned>(group->id.incarnation),
+						static_cast<wint_t>(L'A' + group->y - 1), static_cast<unsigned>(group->x),
+						static_cast<unsigned>(group->z), static_cast<unsigned>(group->memberCount));
+					Column.print(254, L"Tab / ]: next group   [: previous group");
+				}
 				if (group->betweenSectors)
 					Column.print(282, L"Travelling to %lc%u | native arrival day %u %02u:%02u",
 						static_cast<wint_t>(L'A' + group->nextY - 1), static_cast<unsigned>(group->nextX),
@@ -2842,7 +3186,8 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 				Column.print(336, L"Last campaign action: %ls", FullEngineCoopClientCampaignActionOutcomeText(actionResult.outcome));
 			if (!campaign.arrival.decision)
 			{
-				if (haveEconomy && economy.available) Column.print(358, L"Shared funds: $%d | H: AIM hiring",int(economy.balance));
+				if (haveEconomy && economy.available && compact) Column.print(358, L"H: AIM hiring");
+				else if (haveEconomy && economy.available) Column.print(358, L"Shared funds: $%d | H: AIM hiring",int(economy.balance));
 				else Column.print(358, L"Waiting for the server's campaign balance and AIM offers...");
 				if (hirePending) Column.print(380, L"Waiting for the server's hire result...");
 				else if (haveHireResult) Column.print(380, L"Last hire: %ls",FullEngineCoopClientCampaignHireOutcomeText(hireResult.outcome));
@@ -3277,6 +3622,11 @@ const FullEngineCoopClientMapMessages* GetFullEngineCoopClientMapMessages() noex
 	return MapPanelShown ? &MapMessages : nullptr;
 }
 
+const FullEngineCoopClientMapTeam* GetFullEngineCoopClientMapTeam() noexcept
+{
+	return MapTeamShown ? &MapTeam : nullptr;
+}
+
 bool RefreshFullEngineCoopClientCursor() noexcept
 {
 	try
@@ -3640,6 +3990,9 @@ void HandleFullEngineCoopClientInput() noexcept
 						: FullEngineCoopClientMapTime::Control::Toggle, campaign, localLeader);
 				if (hit != Hit::None || pressed != Hit::None) continue;
 			}
+			// Stock's team list beside the map (S2a): its sort buttons and rows.
+			if (MapTeamShown && HandleMapTeamMouse(runtime, event, haveCampaign ? &campaign : nullptr,
+				haveGroups ? &groups : nullptr)) continue;
 			if (MapPanelShown && haveCampaign && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&
 				(event.usParam == SPACE || event.usParam == '+' || event.usParam == '=' || event.usParam == '-' ||
 				 event.usParam == '_'))

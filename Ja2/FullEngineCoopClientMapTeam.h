@@ -1,0 +1,417 @@
+#ifndef JA2_FULL_ENGINE_COOP_CLIENT_MAP_TEAM_H
+#define JA2_FULL_ENGINE_COOP_CLIENT_MAP_TEAM_H
+
+#include <Multiplayer/CoopCampaignGroups.h>
+#include <Multiplayer/CoopCampaignTeam.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cwchar>
+#include <utility>
+
+// Stock's team list on the co-op client's strategic map (S2a), as a pure
+// model over the replicated team (mapscreen.cpp ReBuildCharactersList,
+// SortListOfMercsInTeamPanel, ChangeCharacterListSortMethod,
+// ChangeSelectedInfoChar, ChangeSelectedMapSector, DisplayCharacterList,
+// GetMapscreenMercDepartureString, HighLightDestLine, HandleCommonGlowTimer,
+// HandleContractTimeFlashForMercThatIsAboutLeave,
+// HandleAssignmentsDoneAndAwaitingFurtherOrders, TeamListInfoRegionBtnCallBack;
+// Map Screen Interface.cpp CharacterIsGettingPathPlotted,
+// HandleDisplayOfSelectedMercArrows):
+// - the list's order changes only when stock's does: when who is on the team
+//   changes or the map opens (a rebuild: slot order, then the current sort,
+//   never reversed), and on a sort button. Stock sorts with an exchange loop
+//   whose ties depend on the order it starts from; it runs here as in stock;
+// - the selected merc (stock's info character; kept by identity, where stock
+//   keeps a list index) and the selected sector (the map's yellow sector);
+// - each row's colour, its Departure column, the destination column's glow and
+//   the contract and assignment flashes.
+// The strings come from the Screen (stock's text tables); the panel draws.
+class FullEngineCoopClientMapTeam
+{
+public:
+	using Team = CoopSession::CoopCampaignTeam;
+	using Member = CoopSession::CoopCampaignTeamMember;
+	using Name = std::array<wchar_t, 32>;
+	// Each member's name, by the member's index in the team.
+	using Names = std::array<Name, CoopSession::MaximumCoopCampaignTeamMembers>;
+	static constexpr std::size_t Capacity = CoopSession::MaximumCoopCampaignTeamMembers;
+	// Stock's assignment values (Strategic/Assignments.h); the panel checks them against the enum.
+	static constexpr std::int8_t OnDuty = 40, Vehicle = 43, InTransit = 44, Dead = 57, Pow = 59, Concealed = 76,
+		GatherIntel = 77, MiniEvent = 83, RebelCommand = 84;
+	// The sort buttons left to right (gMapSortButtons), and the name button with Alt (by soldier id).
+	enum class Sort : std::uint8_t { Name, Assignment, Sleep, Location, Destination, Departure, Id };
+	static constexpr std::uint8_t SortButtons = 6;
+	struct Sector
+	{
+		std::uint8_t x = 0, y = 0, z = 0;
+		bool valid() const noexcept { return CoopSession::ValidCoopCampaignTeamSector(x, y); }
+	};
+	// DisplayCharacterList's row colours: the hovered row, the dead, the rows
+	// getting a route plotted, the selected sector's mobile and other mercs, the rest.
+	enum class Colour : std::uint8_t { Highlight, Dead, Plotted, SectorMobile, SectorStatic, Away };
+	// GetMapscreenMercDepartureString: what the Departure column shows, and its colour.
+	struct Departure
+	{
+		enum class Kind : std::uint8_t { NotApplicable, Days, Hours };
+		enum class Shade : std::uint8_t { Row, Green, Red, White };
+		Kind kind = Kind::NotApplicable;
+		std::int32_t value = 0;
+		Shade shade = Shade::Row;
+	};
+
+	void reset() noexcept { *this = {}; }
+
+	// Follows the replicated team (null or unavailable: no rows). `opened`
+	// is stock's map screen opening, which rebuilds the list like a team change.
+	void synchronize(const Team* team, const Names& names, bool opened) noexcept
+	{
+		if (team == nullptr || !team->available || team->memberCount > Capacity)
+		{
+			count_ = 0;
+			known_ = false;
+			return;
+		}
+		bool same = known_ && count_ == team->memberCount;
+		for (std::size_t index = 0; same && index < count_; ++index)
+			same = members_[index] == team->members[index].actor;
+		if (same && !opened) return;
+		// Stock's map screen entry also stops the assignment flash.
+		if (opened) assignmentFlash_ = false;
+		// ReBuildCharactersList: the active soldiers in slot order, then the current sort, not reversed.
+		count_ = team->memberCount;
+		known_ = true;
+		for (std::size_t index = 0; index < count_; ++index)
+			members_[index] = order_[index] = team->members[index].actor;
+		sort(*team, names, false);
+		// Nobody selected, or the selected merc left: the first row.
+		if (selectedRow() < 0) choose(count_ ? 0 : -1);
+	}
+
+	// A sort button (ChangeCharacterListSortMethod): the same button again
+	// flips the order, another one keeps it; Alt on the name button sorts by soldier id.
+	void sortBy(std::uint8_t button, bool alt, const Team* team, const Names& names) noexcept
+	{
+		if (button >= SortButtons) return;
+		Sort method = static_cast<Sort>(button);
+		if (method == Sort::Name && alt) method = Sort::Id;
+		if (method == method_) ascending_ = !ascending_;
+		method_ = method;
+		if (team != nullptr && known_ && team->available && team->memberCount == count_) sort(*team, names, ascending_);
+	}
+
+	std::size_t count() const noexcept { return count_; }
+	TacticalEntityId actor(std::size_t row) const noexcept { return row < count_ ? order_[row] : TacticalEntityId{}; }
+	const Member* member(const Team& team, std::size_t row) const noexcept
+	{
+		return row < count_ ? CoopSession::FindCoopCampaignTeamMember(team, order_[row]) : nullptr;
+	}
+	Sort method() const noexcept { return method_; }
+	bool ascending() const noexcept { return ascending_; }
+
+	// The selected merc's row, or -1.
+	std::int32_t selectedRow() const noexcept
+	{
+		for (std::size_t row = 0; row < count_; ++row)
+			if (order_[row] == selected_) return static_cast<std::int32_t>(row);
+		return -1;
+	}
+	TacticalEntityId selected() const noexcept { return selected_; }
+	Sector selectedSector() const noexcept { return sector_; }
+	// The first row shown (stock's FIRSTmercTOdisplay).
+	std::size_t first() const noexcept { return first_; }
+
+	// A left click on a merc's name or location (TeamListInfoRegionBtnCallBack):
+	// select him and, unless dead or away (a POW, an event, rebel command), his sector.
+	void clickName(const Team& team, std::size_t row, bool plotting) noexcept
+	{
+		const Member* clicked = member(team, row);
+		if (clicked == nullptr) return;
+		choose(static_cast<std::int32_t>(row));
+		if (clicked->life > 0 && clicked->assignment != Pow && clicked->assignment != MiniEvent &&
+			clicked->assignment != RebelCommand)
+			selectSector({clicked->x, clicked->y, clicked->z}, plotting);
+	}
+	// A right click there selects him; stock's sector test there only passes
+	// for rebel command (its `== ASSIGNMENT_REBELCOMMAND`), and that is kept.
+	void rightClickName(const Team& team, std::size_t row, bool plotting) noexcept
+	{
+		const Member* clicked = member(team, row);
+		if (clicked == nullptr) return;
+		choose(static_cast<std::int32_t>(row));
+		if (clicked->life > 0 && clicked->assignment == RebelCommand)
+			selectSector({clicked->x, clicked->y, clicked->z}, plotting);
+	}
+	// Selects a row without touching the sector (the destination column).
+	void choose(std::int32_t row) noexcept
+	{
+		selected_ = row >= 0 && static_cast<std::size_t>(row) < count_ ? order_[row] : TacticalEntityId{};
+		if (row < 0) return;
+		// ChangeSelectedInfoChar keeps the selected row in the shown window.
+		const auto at = static_cast<std::size_t>(row);
+		if (at < first_) first_ = at;
+		else if (visible_ && at > first_ + visible_ - 1) first_ = at - (visible_ - 1);
+	}
+	// ChangeSelectedMapSector: no level while plotting, spies' levels less 10.
+	void selectSector(Sector sector, bool plotting) noexcept
+	{
+		if (!sector.valid() || (sector.z != 0 && plotting)) return;
+		if (sector.z >= 10) sector.z = static_cast<std::uint8_t>(sector.z - 10);
+		sector_ = sector;
+	}
+	// The map opening with no sector selected: stock's default arrival sector.
+	void defaultSector(Sector sector) noexcept
+	{
+		if (!sector_.valid()) selectSector(sector, false);
+	}
+	// The rows the list shows (maxNumberOfMercVisibleInStrategyList); as
+	// HandleDisplayOfSelectedMercArrows, the window follows a selected row below it.
+	void show(std::size_t visible) noexcept
+	{
+		visible_ = visible;
+		const std::int32_t row = selectedRow();
+		if (visible && row >= 0 && static_cast<std::size_t>(row) >= first_ + visible)
+			first_ = static_cast<std::size_t>(row) - (visible - 1);
+	}
+
+	// The list rows hovered this frame (-1 none): any column, and the destination
+	// column's. Leaving the destination column keeps its row while a route is
+	// plotted (TeamListDestinationRegionMvtCallBack).
+	void hover(std::int32_t row, std::int32_t destinationRow, bool plotting) noexcept
+	{
+		hovered_ = row;
+		if (destinationRow >= 0) destinationLine_ = destinationRow;
+		else if (!plotting) destinationLine_ = -1;
+	}
+	std::int32_t hovered() const noexcept { return hovered_; }
+	std::int32_t destinationLine() const noexcept { return destinationLine_; }
+	// A route plot starting for a row's squad: that row's destination glows
+	// (TeamListDestinationRegionBtnCallBack; for a plot started on the map,
+	// HandleSettingTheSelectedListOfMercs's first merc of the squad).
+	void plotStarted(std::int32_t row) noexcept
+	{
+		if (row >= 0 && static_cast<std::size_t>(row) < count_) destinationLine_ = row;
+	}
+	// RenderMapCursorsIndexesAnims: the selected sector's box is yellow; under
+	// the mouse it trades yellow and white every 300 ms (call it with a
+	// millisecond clock while no route is being plotted).
+	bool sectorYellow(std::uint64_t nowMs, bool hovered) noexcept
+	{
+		if (!hovered) return true;
+		if (nowMs - cursorBase_ > 300)
+		{
+			cursorBase_ = nowMs;
+			cursorYellow_ = !cursorYellow_;
+		}
+		return cursorYellow_;
+	}
+
+	// The timers, once a frame with a millisecond clock: the common glow
+	// timer (70 ms) and the destination glow's colour walk, and the contract
+	// and assignment flashes (500 ms).
+	void tick(std::uint64_t nowMs, bool anyAssignmentDone) noexcept
+	{
+		const bool expired = nowMs - glowBase_ >= 70;
+		if (expired) glowBase_ = nowMs;
+		if (destinationLine_ == -1) glowLine_ = NoLine;
+		else if (expired)
+		{
+			if (glowLine_ != destinationLine_)
+			{
+				glow_ = 5;
+				glowDown_ = false;
+				glowLine_ = destinationLine_;
+			}
+			if (glow_ == 0 || glow_ == 10) glowDown_ = !glowDown_;
+			glow_ += glowDown_ ? -1 : 1;
+		}
+		if (nowMs - contractBase_ >= 500)
+		{
+			contractBase_ = nowMs;
+			contractFlash_ = !contractFlash_;
+		}
+		if (nowMs - assignmentBase_ >= 500)
+		{
+			assignmentBase_ = nowMs;
+			if (anyAssignmentDone || assignmentFlash_) assignmentFlash_ = !assignmentFlash_;
+		}
+	}
+	// GlowColorsA's index for the destination glow (0 black .. 10 bright red).
+	std::int32_t glow() const noexcept { return glow_; }
+	bool contractFlash() const noexcept { return contractFlash_; }
+	bool assignmentFlash() const noexcept { return assignmentFlash_; }
+
+	// CharacterIsGettingPathPlotted with the co-op selection: while a route is
+	// plotted, the squad's members (stock selects those who must move with
+	// the merc); else the hovered destination row.
+	bool plotted(std::size_t row, const CoopSession::CoopCampaignGroups* groups, StrategicGroupId plot) const noexcept
+	{
+		if (row >= count_) return false;
+		if (plot.valid()) return InGroup(groups, plot, order_[row]);
+		return destinationLine_ >= 0 && row == static_cast<std::size_t>(destinationLine_);
+	}
+	// HandleDisplayOfSelectedMercArrows: the selected merc, and while plotting his squad.
+	bool arrow(std::size_t row, const CoopSession::CoopCampaignGroups* groups, StrategicGroupId plot) const noexcept
+	{
+		if (row >= count_) return false;
+		return order_[row] == selected_ || (plot.valid() && InGroup(groups, plot, order_[row]));
+	}
+
+	static Colour RowColour(const Member& member, bool hovered, bool plotted, Sector selected) noexcept
+	{
+		if (hovered) return Colour::Highlight;
+		if (member.life == 0) return Colour::Dead;
+		if (plotted) return Colour::Plotted;
+		if (member.x == selected.x && member.y == selected.y && member.z == selected.z)
+			return member.assignment < OnDuty || member.assignment == Vehicle ? Colour::SectorMobile : Colour::SectorStatic;
+		return Colour::Away;
+	}
+
+	// The Departure column at a world minute; `flash` is the contract flash.
+	static Departure DepartureOf(const Member& member, std::uint32_t nowMinutes, bool flash) noexcept
+	{
+		Departure departure;
+		if (!member.timedContract || member.life == 0) return departure;
+		// Stock subtracts the unsigned world minute from the signed end.
+		std::int32_t minutes = static_cast<std::int32_t>(static_cast<std::uint32_t>(member.contractEnd) - nowMinutes);
+		// In transit, no more than the contract's length.
+		if (member.assignment == InTransit && minutes > static_cast<std::int32_t>(member.contractDays) * 1440)
+			minutes = static_cast<std::int32_t>(member.contractDays) * 1440;
+		if (minutes >= 3 * 24 * 60)
+		{
+			departure.kind = Departure::Kind::Days;
+			departure.value = minutes / (24 * 60);
+			departure.shade = Departure::Shade::Green;
+			return departure;
+		}
+		departure.kind = Departure::Kind::Hours;
+		departure.value = minutes > 5 ? (minutes + 59) / 60 : 0;
+		// The last four hours flash red and white.
+		departure.shade = minutes <= 4 * 60 && flash ? Departure::Shade::White : Departure::Shade::Red;
+		return departure;
+	}
+
+	// CalcLocationValueForChar: stock's SECTOR as a byte, 1000 a level; 0 for the hidden.
+	static std::int32_t LocationKey(const Member& member) noexcept
+	{
+		if (member.assignment == Pow || member.assignment == MiniEvent || member.assignment == RebelCommand) return 0;
+		return static_cast<std::uint8_t>((member.y - 1) * 16 + member.x - 1) + 1000 * member.z;
+	}
+	// The destination sort: the path's last sector (x + 18 y), else 9999.
+	static std::int32_t DestinationKey(const Member& member) noexcept
+	{
+		return member.destinationFromPath ? member.destinationX + 18 * member.destinationY : 9999;
+	}
+	// GetContractExpiryTime.
+	static std::int32_t ExpiryKey(const Member& member) noexcept
+	{
+		return member.contractSortTimed ? member.contractEnd : 999999;
+	}
+
+	// SortListOfMercsInTeamPanel over a list of member indices, as stock runs
+	// it: for each entry, every earlier entry that compares after it trades
+	// places with it. The name, assignment and sleep tests read the entry's
+	// current occupant; the others keep the key read before the inner loop.
+	static void SortList(std::uint16_t* list, std::size_t count, Sort method, bool reverse, const Team& team,
+		const Names& names) noexcept
+	{
+		const auto at = [&](std::size_t position) -> const Member& { return team.members[list[position]]; };
+		for (std::size_t i = 1; i < count; ++i)
+		{
+			const auto keyed = [&](std::int32_t (*key)(const Member&)) noexcept
+			{
+				const std::int32_t mine = key(at(i));
+				for (std::size_t a = 0; a < i; ++a)
+				{
+					const std::int32_t other = key(at(a));
+					if ((!reverse && other > mine) || (reverse && other < mine)) std::swap(list[i], list[a]);
+				}
+			};
+			switch (method)
+			{
+				case Sort::Name:
+					for (std::size_t a = 0; a < i; ++a)
+					{
+						const int order = std::wcsncmp(names[list[a]].data(), names[list[i]].data(), names[0].size());
+						if ((reverse && order < 0) || (!reverse && order > 0)) std::swap(list[i], list[a]);
+					}
+					break;
+				case Sort::Assignment:
+					for (std::size_t a = 0; a < i; ++a)
+					{
+						const Member& first = at(a);
+						const Member& second = at(i);
+						if (!reverse && first.assignment > second.assignment) std::swap(list[i], list[a]);
+						else if (reverse && first.assignment < second.assignment) std::swap(list[i], list[a]);
+						// The same assignment: vehicles by their id.
+						else if (first.assignment == second.assignment && first.assignment == Vehicle &&
+							first.vehicle > second.vehicle) std::swap(list[i], list[a]);
+					}
+					break;
+				case Sort::Sleep:
+					for (std::size_t a = 0; a < i; ++a)
+					{
+						const Member& first = at(a);
+						const Member& second = at(i);
+						if ((!reverse && first.asleep && !second.asleep) || (reverse && !first.asleep && second.asleep))
+							std::swap(list[i], list[a]);
+					}
+					break;
+				case Sort::Location: keyed(&LocationKey); break;
+				case Sort::Destination: keyed(&DestinationKey); break;
+				case Sort::Departure: keyed(&ExpiryKey); break;
+				case Sort::Id: keyed([](const Member& member) noexcept { return std::int32_t(member.actor.slot); }); break;
+			}
+		}
+	}
+
+private:
+	static constexpr std::int32_t NoLine = 1 << 20;
+
+	static bool InGroup(const CoopSession::CoopCampaignGroups* groups, StrategicGroupId group, TacticalEntityId actor) noexcept
+	{
+		if (groups == nullptr || !groups->available) return false;
+		for (std::size_t index = 0; index < groups->groupCount && index < groups->groups.size(); ++index)
+		{
+			const auto& squad = groups->groups[index];
+			if (squad.id != group) continue;
+			for (std::size_t member = squad.firstMember;
+				member < std::size_t(squad.firstMember) + squad.memberCount && member < groups->memberCount &&
+				member < groups->members.size(); ++member)
+				if (groups->members[member].actor == actor) return true;
+			return false;
+		}
+		return false;
+	}
+
+	void sort(const Team& team, const Names& names, bool reverse) noexcept
+	{
+		std::array<std::uint16_t, Capacity> list{};
+		for (std::size_t row = 0; row < count_; ++row)
+		{
+			const Member* found = CoopSession::FindCoopCampaignTeamMember(team, order_[row]);
+			if (found == nullptr) return;
+			list[row] = static_cast<std::uint16_t>(found - team.members.data());
+		}
+		SortList(list.data(), count_, method_, reverse, team, names);
+		for (std::size_t row = 0; row < count_; ++row) order_[row] = team.members[list[row]].actor;
+	}
+
+	std::array<TacticalEntityId, Capacity> order_{}, members_{};
+	std::size_t count_ = 0, first_ = 0, visible_ = 0;
+	bool known_ = false;
+	Sort method_ = Sort::Name;
+	bool ascending_ = true;
+	TacticalEntityId selected_{};
+	Sector sector_{};
+	std::int32_t hovered_ = -1, destinationLine_ = -1;
+	std::int32_t glow_ = 5, glowLine_ = NoLine;
+	bool glowDown_ = false;
+	std::uint64_t glowBase_ = 0, contractBase_ = 0, assignmentBase_ = 0;
+	bool contractFlash_ = false, assignmentFlash_ = false;
+	std::uint64_t cursorBase_ = 0;
+	bool cursorYellow_ = false;
+};
+
+#endif

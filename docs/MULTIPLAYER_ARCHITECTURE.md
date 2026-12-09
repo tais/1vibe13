@@ -526,6 +526,21 @@ or whole-route ETA is exposed. Idle next-sector/timing fields are canonical zero
 Groups and each group's member slice are sorted by slot; duplicates, invalid
 coordinates, nonadjacent next legs and inconsistent slices are rejected.
 
+The team list beside the client's map (S2a) reads a third server-only
+observation, `coop.campaign.team`, at the same protocol version: a 32-byte
+header (magic `J2TM`, session/revision, availability, count) and one 32-byte
+record per merc on the player team (at most 260: 8,352 bytes). A record holds
+what stock's list shows and sorts by: the actor and profile, assignment,
+sector and between-sectors flag, the Destination column's sector, life,
+vehicle and its type, sleep and whether it can change, a facility flag,
+contract end and length with stock's two "timed" rules (the column's and the
+sort's), the assignment-done flag, a known POW location, the vehicle flags and
+the training bar's progress. Records are sorted by slot; duplicates, invalid
+sectors and unknown flag bits are rejected. The server captures it read-only
+(`Ja2/DedicatedCoopCampaignTeam.cpp`) at the same stable phases as the groups
+and sends it through the economic observation's delivery on change. It is
+display only: no action or receipt waits on it.
+
 The committed server boundary captures only stable tactical/strategic phases.
 List traversal is bounded before identity gateways; native incoherence publishes
 an unavailable replacement and a diagnostic rather than a partial/stale roster

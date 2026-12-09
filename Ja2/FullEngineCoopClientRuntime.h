@@ -448,6 +448,12 @@ public:
 	// Copied friendly-group observation, independent of tactical geometry.
 	// True means a current message exists; inspect output.available separately.
 	bool campaignGroups(CoopSession::CoopCampaignGroups& output) const noexcept;
+	// Copied player team for the strategic map's team list (S2); like groups,
+	// true means a current message exists (inspect output.available).
+	bool campaignTeam(CoopSession::CoopCampaignTeam& output) const noexcept;
+	// A current team member's display name, from the synchronized passive
+	// checkpoint (stock's nickname for the profile); false for other profiles.
+	bool campaignTeamNickname(std::uint16_t profile, std::array<wchar_t,32>& output) const noexcept;
 	bool campaignEconomy(CoopSession::CoopCampaignEconomy& output) const noexcept;
 	bool campaignAimQuotes(CoopSession::CoopCampaignAimQuotes& output) const noexcept;
 	bool conversation(CoopSession::CoopConversation& output) const noexcept;

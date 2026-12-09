@@ -935,7 +935,7 @@ FullEngineCoopClientResult FullEngineCoopClient::fail(
 	FullEngineCoopClientResult result) noexcept
 {
 	campaignStatus_ = {}; lastArrivalDecision_ = lastSurrenderOffer_ = lastBattleNotice_ = lastMeanwhile_ = 0;
-	campaignGroups_ = {};
+	campaignGroups_ = {}; campaignTeam_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0; nextCampaignHireRequestId_ = 1;
@@ -1054,7 +1054,7 @@ void FullEngineCoopClient::closeWire() noexcept
 void FullEngineCoopClient::clearCredentials() noexcept
 {
 	campaignStatus_ = {}; lastArrivalDecision_ = lastSurrenderOffer_ = lastBattleNotice_ = lastMeanwhile_ = 0;
-	campaignGroups_ = {};
+	campaignGroups_ = {}; campaignTeam_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0; nextCampaignHireRequestId_ = 1;
@@ -1130,7 +1130,7 @@ void FullEngineCoopClient::clearReplicaState() noexcept
 void FullEngineCoopClient::clearConnectionState() noexcept
 {
 	campaignStatus_ = {}; lastArrivalDecision_ = lastSurrenderOffer_ = lastBattleNotice_ = lastMeanwhile_ = 0;
-	campaignGroups_ = {};
+	campaignGroups_ = {}; campaignTeam_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0; nextCampaignHireRequestId_ = 1;
@@ -1205,6 +1205,29 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveCampaignGroups(const std
 		(candidate.revision == campaignGroups_.revision && !SameCoopCampaignGroups(candidate, campaignGroups_)))
 		return fail(FullEngineCoopClientResult::InvalidMessage);
 	campaignGroups_ = candidate;
+	return FullEngineCoopClientResult::Success;
+}
+
+const CoopCampaignTeam* FullEngineCoopClient::campaignTeam() const noexcept
+{
+	return campaignTeam_.sessionEpoch == sessionEpoch_ && campaignTeam_.revision &&
+		(state_ == FullEngineCoopClientState::AwaitingBaseline || state_ == FullEngineCoopClientState::Active ||
+		 state_ == FullEngineCoopClientState::ResyncRequired) ? &campaignTeam_ : nullptr;
+}
+
+FullEngineCoopClientResult FullEngineCoopClient::receiveCampaignTeam(const std::uint8_t* bytes, std::size_t size) noexcept
+{
+	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_ ||
+		(state_ != FullEngineCoopClientState::AwaitingBaseline && state_ != FullEngineCoopClientState::Active &&
+		 state_ != FullEngineCoopClientState::ResyncRequired && state_ != FullEngineCoopClientState::Retiring))
+		return FullEngineCoopClientResult::InvalidState;
+	CoopCampaignTeam candidate;
+	// Revisions only move forward; an equal revision must carry an equal team.
+	if (!DecodeCoopCampaignTeam(bytes, size, candidate) || candidate.sessionEpoch != sessionEpoch_ ||
+		(campaignTeam_.sessionEpoch == sessionEpoch_ && (candidate.revision < campaignTeam_.revision ||
+		 (candidate.revision == campaignTeam_.revision && !SameCoopCampaignTeamContent(candidate, campaignTeam_)))))
+		return fail(FullEngineCoopClientResult::InvalidMessage);
+	campaignTeam_ = candidate;
 	return FullEngineCoopClientResult::Success;
 }
 

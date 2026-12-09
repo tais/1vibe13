@@ -324,7 +324,7 @@ bool FullEngineCoopClientMapRouteBetween(Sector from, Sector to, FullEngineCoopC
 }
 
 void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroups* groups,
-	const FullEngineCoopClientMapPlot& plot, Sector hovered) noexcept
+	const FullEngineCoopClientMapPlot& plot, Sector hovered, Sector selected, bool selectedYellow) noexcept
 {
 	if (!FullEngineCoopClientStrategicMapReady()) return;
 	SetMapScreenRect();
@@ -332,10 +332,15 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 	HVOBJECT border = nullptr, icons = nullptr, moving = nullptr;
 	if (GetVideoObject(&border, guiMapBorder) && border != nullptr)
 		BltVideoObject(FRAME_BUFFER, border, 0, UI_MAP.BorderRegion.x, UI_MAP.BorderRegion.y, VO_BLT_SRCTRANSPARENCY, nullptr);
-	// Stock's sector labels, the hovered sector's lit (DrawMapIndexBigMap).
+	// Stock's sector labels, the hovered sector's lit (DrawMapIndexBigMap),
+	// the selected sector's in its box's colour; while a route is plotted
+	// stock shows no selected sector (RenderMapCursorsIndexesAnims).
+	const bool drawSelected = selected.valid() && !plot.plotting();
 	gsHighlightSectorX = hovered.valid() ? hovered.x : -1;
 	gsHighlightSectorY = hovered.valid() ? hovered.y : -1;
-	DrawMapIndexBigMap(FALSE);
+	sSelMapX = drawSelected ? selected.x : 0;
+	sSelMapY = drawSelected ? selected.y : 0;
+	DrawMapIndexBigMap(selectedYellow ? TRUE : FALSE);
 	if (groups != nullptr && groups->available && GetVideoObject(&icons, guiCHARICONS) && icons != nullptr &&
 		GetVideoObject(&moving, guiCHARBETWEENSECTORICONS))
 	{
@@ -355,6 +360,14 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 		}
 	}
 	if (hovered.valid()) RenderMapHighlight(hovered.x, hovered.y, Get16BPPColor(FROMRGB(255, 255, 255)), FALSE);
+	// The selected sector's box over the hovered one's, as stock draws them.
+	if (drawSelected)
+		RenderMapHighlight(selected.x, selected.y,
+			Get16BPPColor(selectedYellow ? FROMRGB(255, 255, 0) : FROMRGB(255, 255, 255)), TRUE);
+	Drawn.selected = drawSelected;
+	Drawn.selectedYellow = drawSelected && selectedYellow;
+	Drawn.selectedX = drawSelected ? selected.x : 0;
+	Drawn.selectedY = drawSelected ? selected.y : 0;
 	// Stock's arrows: the travelling squads' routes, then the plot.
 	ClipBlitsToMapViewRegion();
 	if (groups != nullptr && groups->available)

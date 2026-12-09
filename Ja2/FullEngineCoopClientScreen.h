@@ -128,6 +128,10 @@ class FullEngineCoopClientMapMessages;
 // The map panel's message list (S3d), for the test driver; null while the
 // panel is not shown.
 const FullEngineCoopClientMapMessages* GetFullEngineCoopClientMapMessages() noexcept;
+class FullEngineCoopClientMapTeam;
+// Stock's team list beside the map (S2a), for the test driver; null while
+// the list is not shown.
+const FullEngineCoopClientMapTeam* GetFullEngineCoopClientMapTeam() noexcept;
 
 // Read-only campaign status overlay in the existing native tactical renderer.
 void RenderFullEngineCoopClientCampaignStatus() noexcept;

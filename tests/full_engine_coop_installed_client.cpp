@@ -11,6 +11,7 @@
 #include <Ja2/FullEngineCoopClientScreen.h>
 #include <Ja2/FullEngineCoopClientMapPanel.h>
 #include <Ja2/FullEngineCoopClientMapMessages.h>
+#include <Ja2/FullEngineCoopClientMapTeamPanel.h>
 #include <Ja2/FullEngineCoopClientStrategicMap.h>
 #include <Ja2/FullEngineCoopClientDoorMenuPolicy.h>
 #include <Ja2/ScreenIDs.h>
@@ -1674,6 +1675,111 @@ void PrintAsciiField(const char* name, const wchar_t* text) noexcept
 	std::printf("\"");
 }
 
+void PrintTeamRect(const FullEngineCoopClientMapTeamRect& rect) noexcept
+{
+	std::printf("[%d,%d,%d,%d]", static_cast<int>(rect.x), static_cast<int>(rect.y), static_cast<int>(rect.width),
+		static_cast<int>(rect.height));
+}
+
+// The MAP reply's team list (S2a): the list's order and selection, the
+// replicated team it lists (in the team's order), the rows the panel drew
+// last, and where its parts are (the sort buttons; the cells of the first two
+// rows shown, a row's pitch apart; the list; the status text's box).
+void PrintMapTeam() noexcept
+{
+	const FullEngineCoopClientMapTeam* team = GetFullEngineCoopClientMapTeam();
+	const FullEngineCoopClientMapTeamDrawn& listed = GetFullEngineCoopClientMapTeamDrawn();
+	const FullEngineCoopClientMapTeam::Sector chosen = team != nullptr ? team->selectedSector()
+		: FullEngineCoopClientMapTeam::Sector{};
+	std::printf(",\"team\":{\"shown\":%s,\"frames\":%llu,\"count\":%llu,\"first\":%llu,\"shown_rows\":%llu,"
+		"\"method\":%u,\"ascending\":%s,\"selected_row\":%d,\"selected_sector\":[%u,%u,%u],\"hovered\":%d,"
+		"\"destination_line\":%d,\"glow\":%d,\"drawn_glow\":%d,\"order\":[",
+		team != nullptr ? "true" : "false", static_cast<unsigned long long>(listed.frames),
+		static_cast<unsigned long long>(team != nullptr ? team->count() : 0),
+		static_cast<unsigned long long>(team != nullptr ? team->first() : 0),
+		static_cast<unsigned long long>(FullEngineCoopClientMapTeamShown()),
+		static_cast<unsigned>(team != nullptr ? team->method() : FullEngineCoopClientMapTeam::Sort::Name),
+		team != nullptr && team->ascending() ? "true" : "false", static_cast<int>(team != nullptr ? team->selectedRow() : -1),
+		unsigned(chosen.x), unsigned(chosen.y), unsigned(chosen.z), static_cast<int>(team != nullptr ? team->hovered() : -1),
+		static_cast<int>(team != nullptr ? team->destinationLine() : -1), static_cast<int>(team != nullptr ? team->glow() : -1),
+		static_cast<int>(listed.glow));
+	for (std::size_t row = 0; team != nullptr && row < team->count(); ++row)
+		std::printf("%s[%u,%u]", row ? "," : "", unsigned(team->actor(row).slot), unsigned(team->actor(row).incarnation));
+	std::printf("],\"members\":[");
+	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
+	static CoopSession::CoopCampaignTeam replica;
+	const bool haveTeam = runtime.campaignTeam(replica) && replica.available;
+	for (std::size_t index = 0; haveTeam && index < replica.memberCount && index < replica.members.size(); ++index)
+	{
+		const CoopSession::CoopCampaignTeamMember& member = replica.members[index];
+		std::array<wchar_t, 32> name{};
+		(void)runtime.campaignTeamNickname(member.profile, name);
+		std::printf("%s{\"actor\":[%u,%u],\"profile\":%u", index ? "," : "", unsigned(member.actor.slot),
+			unsigned(member.actor.incarnation), unsigned(member.profile));
+		PrintAsciiField("name", name.data());
+		std::printf(",\"assignment\":%d,\"sector\":[%u,%u,%u],\"between\":%s,\"destination\":[%u,%u],"
+			"\"from_path\":%s,\"asleep\":%s,\"sleep_changeable\":%s,\"life\":%u,\"vehicle\":%u,"
+			"\"contract_end\":%d,\"contract_sort_timed\":%s,\"timed_contract\":%s,\"assignment_done\":%s,"
+			"\"progress\":[%u,%u]}",
+			static_cast<int>(member.assignment), unsigned(member.x), unsigned(member.y), unsigned(member.z),
+			member.betweenSectors ? "true" : "false", unsigned(member.destinationX), unsigned(member.destinationY),
+			member.destinationFromPath ? "true" : "false", member.asleep ? "true" : "false",
+			member.sleepChangeable ? "true" : "false", unsigned(member.life), unsigned(member.vehicle),
+			static_cast<int>(member.contractEnd), member.contractSortTimed ? "true" : "false",
+			member.timedContract ? "true" : "false", member.assignmentDone ? "true" : "false",
+			unsigned(member.progress), unsigned(member.progressMax));
+	}
+	std::printf("],\"rows\":[");
+	for (std::size_t index = 0; index < listed.rowCount && index < listed.rows.size(); ++index)
+	{
+		const FullEngineCoopClientMapTeamDrawnRow& row = listed.rows[index];
+		std::printf("%s{\"row\":%u", index ? "," : "", unsigned(index));
+		PrintAsciiField("name", row.name.data());
+		PrintAsciiField("assignment", row.assignment.data());
+		PrintAsciiField("location", row.location.data());
+		PrintAsciiField("destination", row.destination.data());
+		PrintAsciiField("departure", row.departure.data());
+		std::printf(",\"colour\":%u,\"assignment_colour\":%u,\"departure_colour\":%u,\"asleep\":%s,\"arrow\":%s,"
+			"\"glow\":%s,\"bar\":%d}", unsigned(row.colour), unsigned(row.assignmentColour),
+			unsigned(row.departureColour), row.asleep ? "true" : "false", row.arrow ? "true" : "false",
+			row.glow ? "true" : "false", static_cast<int>(row.bar));
+	}
+	std::printf("],\"sort_frames\":[");
+	for (std::size_t button = 0; button < listed.sortFrames.size(); ++button)
+		std::printf("%s%u", button ? "," : "", unsigned(listed.sortFrames[button]));
+	std::printf("],\"sort_rects\":[");
+	for (std::uint8_t button = 0; button < FullEngineCoopClientMapTeam::SortButtons; ++button)
+	{
+		FullEngineCoopClientMapTeamRect rect;
+		if (!FullEngineCoopClientMapTeamSortButton(button, rect)) rect = {};
+		std::printf("%s", button ? "," : "");
+		PrintTeamRect(rect);
+	}
+	using Part = FullEngineCoopClientMapTeamPart;
+	std::printf("],\"cells\":[");
+	for (std::size_t row = 0; row < 2; ++row)
+	{
+		std::printf("%s[", row ? "," : "");
+		const Part parts[] = {Part::Name, Part::Assignment, Part::Sleep, Part::Location, Part::Destination, Part::Departure};
+		for (std::size_t index = 0; index < std::size(parts); ++index)
+		{
+			FullEngineCoopClientMapTeamRect rect;
+			if (!FullEngineCoopClientMapTeamCell(parts[index], row, rect)) rect = {};
+			std::printf("%s", index ? "," : "");
+			PrintTeamRect(rect);
+		}
+		std::printf("]");
+	}
+	FullEngineCoopClientMapTeamRect region, box;
+	if (!FullEngineCoopClientMapTeamRegion(region)) region = {};
+	if (!FullEngineCoopClientMapTeamStatusBox(box)) box = {};
+	std::printf("],\"region\":");
+	PrintTeamRect(region);
+	std::printf(",\"status_box\":");
+	PrintTeamRect(box);
+	std::printf("}");
+}
+
 void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 {
 	using Sector = FullEngineCoopClientMapPlot::Sector;
@@ -1707,6 +1813,9 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 			unsigned(drawn.plotRoute.indices[index] / 18));
 	std::printf("],\"prompt\":{\"shown\":%s,\"x\":%d,\"y\":%d}", drawn.prompt ? "true" : "false",
 		static_cast<int>(drawn.promptX), static_cast<int>(drawn.promptY));
+	// The team list's selected sector as the map last drew it (S2a): stock's yellow box.
+	std::printf(",\"selected\":{\"shown\":%s,\"x\":%u,\"y\":%u,\"yellow\":%s}", drawn.selected ? "true" : "false",
+		unsigned(drawn.selectedX), unsigned(drawn.selectedY), drawn.selectedYellow ? "true" : "false");
 	// Stock's bottom panel (S3): what the renderer last drew, and where its controls are.
 	const FullEngineCoopClientMapPanelDrawn& panel = GetFullEngineCoopClientMapPanelDrawn();
 	std::printf(",\"panel\":{\"frames\":%llu", static_cast<unsigned long long>(panel.frames));
@@ -1759,7 +1868,9 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 		std::printf(",\"%s\":[%d,%d,%d,%d]", part.first, static_cast<int>(rect.x), static_cast<int>(rect.y),
 			static_cast<int>(rect.width), static_cast<int>(rect.height));
 	}
-	std::printf("}}");
+	std::printf("}");
+	PrintMapTeam();
+	std::printf("}");
 	FlushReply();
 }
 
@@ -1835,8 +1946,9 @@ void ReplyMouseAt(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexc
 	FlushReply();
 }
 
-// CLICK x y LEFT|RIGHT: the pointer moved to (x, y) and one button press and
-// release queued there for the tactical Screen, as a player's mouse would.
+// CLICK x y LEFT|RIGHT [ALT]: the pointer moved to (x, y) and one button
+// press and release queued there for the tactical Screen, as a player's mouse
+// would, with Alt held when asked (the team list's Alt+name sort, S2a).
 // MAP_HOLD x y LEFT|RIGHT n: a button held on the strategic map at (x, y)
 // for n of the input system's repeat events, then released there (S3d).
 void ReplyMapHold(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool right, std::uint64_t repeats) noexcept
@@ -1863,7 +1975,7 @@ void ReplyMapHold(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool 
 	FlushReply();
 }
 
-void ReplyClick(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool right) noexcept
+void ReplyClick(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool right, bool alt) noexcept
 {
 	// The tactical view, or the strategic map the client's INIT shell draws (S1).
 	const bool strategicMap = GetCurrentScreen() == INIT_SCREEN && GetFullEngineCoopClientMapPlot() != nullptr;
@@ -1877,8 +1989,11 @@ void ReplyClick(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool ri
 	gusMouseYPos = static_cast<INT16>(y);
 	const auto before = GetInputQueueStatistics();
 	const UINT32 position = (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x);
+	const UINT16 held = gfAltState;
+	if (alt) gfAltState = ALT_DOWN;
 	QueueEvent(right ? RIGHT_BUTTON_DOWN : LEFT_BUTTON_DOWN, 0, position);
 	QueueEvent(right ? RIGHT_BUTTON_UP : LEFT_BUTTON_UP, 0, position);
+	gfAltState = held;
 	const auto after = GetInputQueueStatistics();
 	const bool queued = after.accepted - before.accepted >= 2 && after.dropped == before.dropped;
 	std::printf("%s{\"request\":%llu,\"kind\":\"click\",\"queued\":%s,\"button\":\"%s\",\"at\":[%d,%d]}",
@@ -4229,9 +4344,12 @@ private:
 				std::string_view token;
 				valid = valid && cursor.next(token) && ParseInteger(token, value);
 			}
-			valid = valid && cursor.next(button) && cursor.exhausted() && (button == "LEFT" || button == "RIGHT");
-			if (!valid) ReplyError(request, "CLICK takes x, y and LEFT or RIGHT");
-			else ReplyClick(request, values[0], values[1], button == "RIGHT");
+			std::string_view modifier;
+			valid = valid && cursor.next(button) && (button == "LEFT" || button == "RIGHT");
+			const bool alt = valid && cursor.next(modifier);
+			valid = valid && (!alt || modifier == "ALT") && cursor.exhausted();
+			if (!valid) ReplyError(request, "CLICK takes x, y, LEFT or RIGHT and optionally ALT");
+			else ReplyClick(request, values[0], values[1], button == "RIGHT", alt);
 			return;
 		}
 		if (operation == "HOVER")

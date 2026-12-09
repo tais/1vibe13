@@ -7167,3 +7167,111 @@ where the 1024 px panel's rows show in 674 px):
   the long line in 5, the widest 284 px; every step passed the same way
   (the bar's top, foot and middle gave rows 0, 17 and 9). In its screenshot
   the rightmost text pixel is at x 302, inside the clip (309).
+
+## Strategic map S2a: stock's team list beside the map (protocol + server + client)
+
+Stock's team list now sits beside the client's map: a row per merc with
+stock's columns, colours and pictures. The client still never runs the native
+list, its globals or its sort; the list is each player's own view over a new
+replicated team, and working it sends nothing to the server (except the
+route plot it can start, which goes out as before).
+
+What the server sends: `coop.campaign.team` (`Multiplayer/CoopCampaignTeam.h`,
+see `MULTIPLAYER_ARCHITECTURE.md`), a record per merc with what stock's list
+shows and sorts by, captured read-only (`Ja2/DedicatedCoopCampaignTeam.cpp`)
+and sent on change only. It is display only: nothing waits on it.
+
+What it shows (`Ja2/FullEngineCoopClientMapTeamPanel.cpp`), as stock's
+`DisplayCharacterList` and its helpers:
+- Stock's list picture for the resolution (`newgoldpiece3*.sti`) and its six
+  sort buttons (`MLG_GOLDPIECEBUTTONS`).
+- Name, assignment, sleep, location, destination and time left, from stock's
+  text tables (squad names, vehicles, "Wrecked", a facility's asterisk,
+  POWs and mini events as "??", spies' levels, brackets between sectors,
+  "N/A", days and hours), centred in stock's cells in `BLOCKFONT2`.
+- Stock's colours: the hovered row white, the dead grey, the rows getting a
+  route plotted light blue, the selected sector's mercs yellow (dark yellow
+  for those not on a squad or in a vehicle), the rest stock's colour 5. The
+  time left in green for 3 days or more, else red, flashing white in the
+  last 4 hours; a finished assignment flashing red.
+- The training bar under a training assignment, the sleep icon, the
+  selected arrows, and the destination glow box walking through stock's
+  reds every 70 ms.
+- The rows stock shows at each resolution (22 at 640x480, 34 at 800x600, 51
+  from 1024x768, 57 in the 1280x720 layout); the list scrolls to keep the
+  selected merc shown.
+
+How it works (`Ja2/FullEngineCoopClientMapTeam.h`, pure and unit-tested):
+- The order changes only when stock's does: when who is on the team changes
+  or the map opens, the list is rebuilt (slot order, then the current sort,
+  never reversed); a sort button sorts it. The same button again flips the
+  order, another keeps it; Alt with the name button sorts by soldier id.
+  Stock's exchange sort runs as in stock, ties included.
+- A click on a name or location selects the merc and, unless he is dead,
+  a POW, on a mini event or with rebel command, his sector; a click on
+  another column selects the merc. A click on the destination starts the route plot for
+  his squad; a right click there ends the plot. Each click but the plot's
+  start ends a plot first, as stock's do. The keyboard's squad and merc
+  follow the selection.
+- A click on a map sector selects it: stock's yellow box, which flashes
+  white under the mouse every 300 ms and hides while a route is plotted.
+  The map opens on stock's default arrival sector when none is selected.
+- A plot started on the map selects the squad's first merc in the list and
+  glows his destination, as stock's squad move box does when it closes.
+
+Also:
+- The status text moves into stock's character panel box: above the list
+  at 640x480 to 1366x768, beside it (with the empty inventory box below) in
+  the 1280x720 layout. It drops what the map now shows (the title, the
+  clock, the balance, the time keys' hint, the selected group) and keeps
+  prompts, results and errors.
+- The test client's `CLICK` takes an optional `ALT`.
+
+Differences from stock, for later slices:
+- The assignment, sleep and contract columns only select the merc; their
+  menus come later. A right click on a name only selects (stock also opens
+  the inventory outside the 1280x720 layout); stock's right click selects
+  the sector only for rebel command, and that quirk is kept.
+- A right click on the destination ends only the local plot; stock also
+  cancels the squad's route, which the server does not offer yet.
+- No Ctrl or Shift multi-select. The selection is kept by merc, where stock
+  keeps a row number.
+- Once the list scrolls (more mercs than rows), stock mixes shown rows and
+  list rows in its highlights; the client uses list rows.
+- The underground map is not drawn; an underground merc's sector shows its
+  surface box.
+- The flashes and the glow run on the client's own millisecond clock.
+
+Tests: `MapTeam` in `full_engine_coop_client_campaign_action_input_tests`
+(rebuilds, stock's sort with its ties, every key and colour, the time-left
+cases, the glow walk, the flashes, the selection and scroll rules, plotted
+rows and arrows, the map's sector flash); `coop_campaign_team_tests` (the
+wire format); ratchet rules (the list's order and sort rules; the panel
+draws stock's pictures from its view; the Screen works the list through the
+model; none uses the native list or its globals; the client registers the
+new channel; hiring re-sends the team); the probe's helper tests. The test
+client's `MAP` reply now carries the list: its order and selection, the
+replicated team, the rows drawn and where the cells, buttons and status box
+are, and the map's selected sector.
+
+Installed evidence (`full_engine_coop_installed_map_team.py`):
+- After the starter victory both clients listed the 4 mercs in stock's
+  rebuilt order (Bull, Gary, Kaboom, Vinny), each "Squad 1", "A9", "7D" in
+  green, in yellow for the selected sector A9, the first merc selected.
+- One player then worked the list:
+  - the mouse over row 1 lit it white;
+  - a click on A10 moved the yellow box there, every row in colour 5;
+  - a click on Vinny's name selected him and A9;
+  - the name button kept name order, again reversed it, and with Alt sorted
+    by soldier id (slots 3, 2, 1, 0), Vinny selected throughout;
+  - a click on his destination plotted his squad's route: all 4 rows light
+    blue with arrows and the glow, the map's box hidden; a right click
+    ended the plot.
+- The other player's list kept its own order and selection.
+- The same steps passed at 1366x768 (the 1024 layout centred: list at
+  171,106 262x540, status box 171,0 262x106), 1280x720 (list at 0,0 254x600,
+  status box 254,0 262x596) and 640x480 (list at 0,106 262x254, status box
+  0,0 262x106). The screenshots show stock's list with the plotted squad in
+  light blue, the hovered row in white, the arrows and the glow box.
+- Negative control (`--miss-row`): the name click on the first empty row
+  fails with the selected sector still A10.

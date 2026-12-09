@@ -1,0 +1,232 @@
+#ifndef MULTIPLAYER_COOP_CAMPAIGN_TEAM_H
+#define MULTIPLAYER_COOP_CAMPAIGN_TEAM_H
+
+#include "CoopSessionProtocol.h"
+#include <Engine/Adapters/JA2/TacticalEntity.h>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace CoopSession
+{
+// The player team as stock's strategic-map team list shows it (S2): every
+// active OUR_TEAM soldier in soldier-slot order (stock's ReBuildCharactersList
+// order before sorting), with what the list's columns, colours and sort
+// methods read. Values are stock's own results on the server; the client
+// only formats them in stock's tables. Full replacement, bounded.
+inline constexpr const char* CoopCampaignTeamMessageName = "coop.campaign.team";
+// Native player slots: up to 254 mercenaries and six vehicle actors.
+inline constexpr std::size_t MaximumCoopCampaignTeamMembers = 260;
+inline constexpr std::size_t CoopCampaignTeamHeaderSize = 32;
+inline constexpr std::size_t CoopCampaignTeamMemberWireSize = 32;
+inline constexpr std::size_t MaximumCoopCampaignTeamWireSize =
+	CoopCampaignTeamHeaderSize + MaximumCoopCampaignTeamMembers * CoopCampaignTeamMemberWireSize;
+
+struct CoopCampaignTeamMember
+{
+	TacticalEntityId actor{};
+	std::uint16_t profile = 0;
+	std::int8_t assignment = 0;            // stock bAssignment
+	std::uint8_t x = 0, y = 0, z = 0;      // stock sSectorX/Y, bSectorZ (0 x/y: no sector)
+	// The Destination column's sector (GetMapscreenMercDestinationString), 0 for blank.
+	std::uint8_t destinationX = 0, destinationY = 0;
+	std::uint8_t life = 0, lifeMax = 0;    // stock bLife, bLifeMax
+	// The vehicle a VEHICLE assignment rides (stock iVehicleId + 1, 0 none) and its
+	// type (pVehicleList's ubVehicleType), for the Assignment column and its sort.
+	std::uint8_t vehicle = 0, vehicleType = 0;
+	bool asleep = false;                   // stock fMercAsleep
+	bool sleepChangeable = false;          // CanChangeSleepStatusForSoldier
+	bool betweenSectors = false;           // stock fBetweenSectors
+	bool facility = false;                 // a facility assignment: stock adds an asterisk
+	bool timedContract = false;            // GetMapscreenMercDepartureString shows a time
+	bool contractSortTimed = false;        // GetContractExpiryTime returns the end time
+	bool assignmentDone = false;           // stock fDoneAssignmentAndNothingToDoFlag
+	bool powLocationKnown = false;         // SOLDIER_MERC_POW_LOCATIONKNOWN
+	bool destinationFromPath = false;      // the destination ends the merc's path (the sort's key)
+	bool vehicleActor = false;             // SOLDIER_VEHICLE
+	bool tacticalVehicle = false;          // a tactical vehicle (stock shows a dead one as "Wrecked")
+	std::int32_t contractEnd = 0;          // stock iEndofContractTime, in world minutes
+	std::uint16_t contractDays = 0;        // stock iTotalContractLength
+	// The Assignment column's training bar (DrawAssignment): progress of max.
+	std::uint16_t progress = 0, progressMax = 0;
+};
+
+struct CoopCampaignTeam
+{
+	std::uint64_t sessionEpoch = 0, revision = 0;
+	// Unavailable is an explicit replacement: never retain a stale team during
+	// a native transition or a fault in the capture.
+	bool available = false;
+	std::uint16_t memberCount = 0;
+	std::array<CoopCampaignTeamMember, MaximumCoopCampaignTeamMembers> members{};
+};
+using CoopCampaignTeamBytes = std::array<std::uint8_t, MaximumCoopCampaignTeamWireSize>;
+
+inline bool ValidCoopCampaignTeamSector(std::uint8_t x, std::uint8_t y) noexcept
+{
+	return x >= 1 && x <= 16 && y >= 1 && y <= 16;
+}
+
+inline bool ValidCoopCampaignTeam(const CoopCampaignTeam& value) noexcept
+{
+	if (!value.sessionEpoch || !value.revision || value.memberCount > MaximumCoopCampaignTeamMembers ||
+		(!value.available && value.memberCount)) return false;
+	for (std::size_t i = 0; i < value.memberCount; ++i)
+	{
+		const auto& member = value.members[i];
+		// Soldier-slot order, one record per slot.
+		if (!member.actor.valid() || (i && value.members[i - 1].actor.slot >= member.actor.slot)) return false;
+		// A sector, or none (0, 0); spies' levels run 10 above stock's (SPY_LOCATION).
+		if (member.x > 16 || member.y > 16 || (!member.x) != (!member.y) || member.z > 13) return false;
+		if ((member.destinationX || member.destinationY) &&
+			!ValidCoopCampaignTeamSector(member.destinationX, member.destinationY)) return false;
+		if (member.destinationFromPath && !member.destinationX) return false;
+		if (!member.vehicle && member.vehicleType) return false;
+		if (member.contractDays > 10000) return false;
+	}
+	return true;
+}
+
+inline bool SameCoopCampaignTeamMember(const CoopCampaignTeamMember& a, const CoopCampaignTeamMember& b) noexcept
+{
+	return a.actor == b.actor && a.profile == b.profile && a.assignment == b.assignment && a.x == b.x && a.y == b.y &&
+		a.z == b.z && a.destinationX == b.destinationX && a.destinationY == b.destinationY && a.life == b.life &&
+		a.lifeMax == b.lifeMax && a.vehicle == b.vehicle && a.vehicleType == b.vehicleType && a.asleep == b.asleep &&
+		a.sleepChangeable == b.sleepChangeable && a.betweenSectors == b.betweenSectors && a.facility == b.facility &&
+		a.timedContract == b.timedContract && a.contractSortTimed == b.contractSortTimed &&
+		a.assignmentDone == b.assignmentDone && a.powLocationKnown == b.powLocationKnown &&
+		a.destinationFromPath == b.destinationFromPath && a.vehicleActor == b.vehicleActor &&
+		a.tacticalVehicle == b.tacticalVehicle &&
+		a.contractEnd == b.contractEnd && a.contractDays == b.contractDays && a.progress == b.progress &&
+		a.progressMax == b.progressMax;
+}
+
+inline bool SameCoopCampaignTeamContent(const CoopCampaignTeam& a, const CoopCampaignTeam& b) noexcept
+{
+	if (a.available != b.available || a.memberCount != b.memberCount || a.memberCount > MaximumCoopCampaignTeamMembers)
+		return false;
+	for (std::size_t i = 0; i < a.memberCount; ++i)
+		if (!SameCoopCampaignTeamMember(a.members[i], b.members[i])) return false;
+	return true;
+}
+
+inline bool SameCoopCampaignTeam(const CoopCampaignTeam& a, const CoopCampaignTeam& b) noexcept
+{
+	return a.sessionEpoch == b.sessionEpoch && a.revision == b.revision && SameCoopCampaignTeamContent(a, b);
+}
+
+// Variable length, bounded full replacement. No names, native pointers,
+// padding or gameplay authority cross this channel: the client names a
+// profile from its passive checkpoint view.
+inline bool EncodeCoopCampaignTeam(const CoopCampaignTeam& value, CoopCampaignTeamBytes& output, std::size_t& size) noexcept
+{
+	if (!ValidCoopCampaignTeam(value)) return false;
+	CoopCampaignTeamBytes bytes{};
+	const auto put = [&](std::size_t at, std::uint64_t number, unsigned count) {
+		for (unsigned i = 0; i < count; ++i) bytes[at + i] = static_cast<std::uint8_t>(number >> (8 * i));
+	};
+	bytes[0] = 'J'; bytes[1] = '2'; bytes[2] = 'T'; bytes[3] = 'M';
+	put(4, CurrentProtocolVersion, 2); bytes[6] = 1; bytes[7] = value.available ? 1 : 0;
+	put(8, value.sessionEpoch, 8); put(16, value.revision, 8); put(24, value.memberCount, 2);
+	std::size_t at = CoopCampaignTeamHeaderSize;
+	for (std::size_t i = 0; i < value.memberCount; ++i, at += CoopCampaignTeamMemberWireSize)
+	{
+		const auto& m = value.members[i];
+		put(at, m.actor.slot, 2); put(at + 2, m.actor.incarnation, 4); put(at + 6, m.profile, 2);
+		bytes[at + 8] = static_cast<std::uint8_t>(static_cast<int>(m.assignment) + 128);
+		bytes[at + 9] = static_cast<std::uint8_t>((m.asleep ? 1 : 0) | (m.sleepChangeable ? 2 : 0) |
+			(m.betweenSectors ? 4 : 0) | (m.facility ? 8 : 0) | (m.timedContract ? 16 : 0) |
+			(m.assignmentDone ? 32 : 0) | (m.powLocationKnown ? 64 : 0) | (m.destinationFromPath ? 128 : 0));
+		bytes[at + 10] = m.x; bytes[at + 11] = m.y; bytes[at + 12] = m.z;
+		bytes[at + 13] = m.destinationX; bytes[at + 14] = m.destinationY;
+		bytes[at + 15] = m.life; bytes[at + 16] = m.lifeMax;
+		bytes[at + 17] = m.vehicle; bytes[at + 18] = m.vehicleType;
+		bytes[at + 19] = static_cast<std::uint8_t>((m.vehicleActor ? 1 : 0) | (m.contractSortTimed ? 2 : 0) |
+			(m.tacticalVehicle ? 4 : 0));
+		put(at + 20, static_cast<std::uint32_t>(m.contractEnd), 4); put(at + 24, m.contractDays, 2);
+		put(at + 26, m.progress, 2); put(at + 28, m.progressMax, 2);
+	}
+	output = bytes; size = at;
+	return true;
+}
+
+inline bool DecodeCoopCampaignTeam(const std::uint8_t* bytes, std::size_t size, CoopCampaignTeam& output) noexcept
+{
+	if (!bytes || size < CoopCampaignTeamHeaderSize || size > MaximumCoopCampaignTeamWireSize ||
+		bytes[0] != 'J' || bytes[1] != '2' || bytes[2] != 'T' || bytes[3] != 'M' || bytes[6] != 1 || bytes[7] > 1)
+		return false;
+	for (std::size_t at = 26; at < CoopCampaignTeamHeaderSize; ++at) if (bytes[at]) return false;
+	const auto get = [&](std::size_t at, unsigned count) {
+		std::uint64_t number = 0;
+		for (unsigned i = 0; i < count; ++i) number |= static_cast<std::uint64_t>(bytes[at + i]) << (8 * i);
+		return number;
+	};
+	if (get(4, 2) != CurrentProtocolVersion) return false;
+	CoopCampaignTeam value;
+	value.sessionEpoch = get(8, 8); value.revision = get(16, 8); value.available = bytes[7] != 0;
+	value.memberCount = static_cast<std::uint16_t>(get(24, 2));
+	if (value.memberCount > MaximumCoopCampaignTeamMembers ||
+		size != CoopCampaignTeamHeaderSize + value.memberCount * CoopCampaignTeamMemberWireSize) return false;
+	std::size_t at = CoopCampaignTeamHeaderSize;
+	for (std::size_t i = 0; i < value.memberCount; ++i, at += CoopCampaignTeamMemberWireSize)
+	{
+		if ((bytes[at + 19] & ~7u) || bytes[at + 30] || bytes[at + 31]) return false;
+		auto& m = value.members[i];
+		m.actor = {static_cast<std::uint16_t>(get(at, 2)), static_cast<std::uint32_t>(get(at + 2, 4))};
+		m.profile = static_cast<std::uint16_t>(get(at + 6, 2));
+		m.assignment = static_cast<std::int8_t>(static_cast<int>(bytes[at + 8]) - 128);
+		const std::uint8_t flags = bytes[at + 9];
+		m.asleep = (flags & 1) != 0; m.sleepChangeable = (flags & 2) != 0; m.betweenSectors = (flags & 4) != 0;
+		m.facility = (flags & 8) != 0; m.timedContract = (flags & 16) != 0; m.assignmentDone = (flags & 32) != 0;
+		m.powLocationKnown = (flags & 64) != 0; m.destinationFromPath = (flags & 128) != 0;
+		m.x = bytes[at + 10]; m.y = bytes[at + 11]; m.z = bytes[at + 12];
+		m.destinationX = bytes[at + 13]; m.destinationY = bytes[at + 14];
+		m.life = bytes[at + 15]; m.lifeMax = bytes[at + 16];
+		m.vehicle = bytes[at + 17]; m.vehicleType = bytes[at + 18];
+		m.vehicleActor = (bytes[at + 19] & 1) != 0; m.contractSortTimed = (bytes[at + 19] & 2) != 0;
+		m.tacticalVehicle = (bytes[at + 19] & 4) != 0;
+		m.contractEnd = static_cast<std::int32_t>(static_cast<std::uint32_t>(get(at + 20, 4)));
+		m.contractDays = static_cast<std::uint16_t>(get(at + 24, 2));
+		m.progress = static_cast<std::uint16_t>(get(at + 26, 2)); m.progressMax = static_cast<std::uint16_t>(get(at + 28, 2));
+	}
+	if (!ValidCoopCampaignTeam(value)) return false;
+	output = value;
+	return true;
+}
+
+inline const CoopCampaignTeamMember* FindCoopCampaignTeamMember(const CoopCampaignTeam& team, TacticalEntityId actor) noexcept
+{
+	for (std::size_t i = 0; i < team.memberCount && i < team.members.size(); ++i)
+		if (team.members[i].actor == actor) return &team.members[i];
+	return nullptr;
+}
+
+class CoopCampaignTeamLedger
+{
+public:
+	bool beginSession(std::uint64_t epoch) noexcept
+	{
+		if (!epoch || value_.sessionEpoch) return false;
+		value_ = {}; value_.sessionEpoch = epoch; return true;
+	}
+	void clear() noexcept { value_ = {}; }
+	const CoopCampaignTeam& value() const noexcept { return value_; }
+	// A captured team (any stamps) becomes the session's next revision when
+	// its content changed.
+	bool observe(CoopCampaignTeam captured) noexcept
+	{
+		if (!value_.sessionEpoch) return false;
+		captured.sessionEpoch = value_.sessionEpoch; captured.revision = value_.revision ? value_.revision : 1;
+		if (!ValidCoopCampaignTeam(captured)) return false;
+		if (value_.revision && !SameCoopCampaignTeamContent(value_, captured))
+		{
+			if (captured.revision == UINT64_MAX) return false;
+			++captured.revision;
+		}
+		value_ = captured; return true;
+	}
+private:
+	CoopCampaignTeam value_;
+};
+}
+#endif

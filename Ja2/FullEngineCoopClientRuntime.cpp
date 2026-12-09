@@ -1212,6 +1212,29 @@ bool FullEngineCoopClientRuntime::campaignGroups(CoopSession::CoopCampaignGroups
 	return true;
 }
 
+bool FullEngineCoopClientRuntime::campaignTeam(CoopSession::CoopCampaignTeam& output) const noexcept
+{
+	output = {};
+	if (!campaignReady() || failed()) return false;
+	const auto* team = impl_->composition->client.campaignTeam();
+	if (!team) return false;
+	output = *team;
+	return true;
+}
+
+bool FullEngineCoopClientRuntime::campaignTeamNickname(std::uint16_t profile, std::array<wchar_t,32>& output) const noexcept
+{
+	output = {};
+	if (!campaignReady() || failed()) return false;
+	const auto* team = impl_->composition->client.campaignTeam();
+	if (!team) return false;
+	bool member = false;
+	for (std::size_t index = 0; index < team->memberCount && index < team->members.size() && !member; ++index)
+		member = team->members[index].profile == profile;
+	const auto* view = impl_->scratch.activeView();
+	return member && view && PassiveCampaignNickname(*view, profile, output);
+}
+
 bool FullEngineCoopClientRuntime::campaignEconomy(CoopSession::CoopCampaignEconomy& output) const noexcept
 {
 	output = {};

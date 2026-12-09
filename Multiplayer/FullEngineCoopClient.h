@@ -9,6 +9,7 @@
 #include "CoopCampaignHire.h"
 #include "CoopConversation.h"
 #include "CoopMessageLog.h"
+#include "CoopCampaignTeam.h"
 #include "CoopTacticalPreview.h"
 #include "CoopInventoryProtocol.h"
 #include "CoopTacticalIntent.h"
@@ -161,6 +162,9 @@ public:
 	const CoopCampaignStatus* campaignStatus() const noexcept;
 	FullEngineCoopClientResult receiveCampaignGroups(const std::uint8_t* bytes, std::size_t size) noexcept;
 	const CoopCampaignGroups* campaignGroups() const noexcept;
+	// The player team for the strategic map's team list (S2): display only.
+	FullEngineCoopClientResult receiveCampaignTeam(const std::uint8_t* bytes, std::size_t size) noexcept;
+	const CoopCampaignTeam* campaignTeam() const noexcept;
 	FullEngineCoopClientResult receiveCampaignEconomy(const std::uint8_t* bytes, std::size_t size) noexcept;
 	FullEngineCoopClientResult receiveCampaignAimQuotes(const std::uint8_t* bytes, std::size_t size) noexcept;
 	FullEngineCoopClientResult receiveConversation(const std::uint8_t* bytes, std::size_t size) noexcept;
@@ -333,6 +337,7 @@ private:
 	std::uint64_t lastBattleNotice_ = 0;
 	std::uint64_t lastMeanwhile_ = 0;
 	CoopCampaignGroups campaignGroups_;
+	CoopCampaignTeam campaignTeam_;
 	CoopCampaignEconomy campaignEconomy_;
 	CoopCampaignAimQuotes campaignAimQuotes_;
 	CoopConversation conversation_;

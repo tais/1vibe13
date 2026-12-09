@@ -1,0 +1,136 @@
+#include "Multiplayer/CoopCampaignTeam.h"
+#include <cstdio>
+
+using namespace CoopSession;
+namespace
+{
+int failures = 0;
+#define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
+CoopCampaignTeam Fixture()
+{
+	CoopCampaignTeam value;
+	value.sessionEpoch = 0x0102030405060708ull; value.revision = 9; value.available = true; value.memberCount = 3;
+	auto& a = value.members[0];
+	a.actor = {0, 0x11223344}; a.profile = 255; a.assignment = -128; a.x = 9; a.y = 1; a.z = 0;
+	a.life = 100; a.lifeMax = 100; a.asleep = true; a.sleepChangeable = true; a.timedContract = true;
+	a.contractSortTimed = true; a.contractEnd = 10080; a.contractDays = 7;
+	auto& b = value.members[1];
+	b.actor = {263, 13}; b.profile = 3; b.assignment = 127; b.x = 16; b.y = 16; b.z = 13;
+	b.destinationX = 13; b.destinationY = 4; b.destinationFromPath = true; b.betweenSectors = true;
+	b.vehicle = 7; b.vehicleType = 2; b.facility = true; b.assignmentDone = true; b.powLocationKnown = true;
+	b.vehicleActor = true; b.tacticalVehicle = true; b.contractEnd = -5; b.contractDays = 10000; b.progress = 65535; b.progressMax = 1;
+	auto& c = value.members[2];
+	c.actor = {65534, 99}; c.profile = 0; c.assignment = 0; c.life = 0; c.lifeMax = 255;
+	return value;
+}
+void Protocol()
+{
+	auto original = Fixture(); CoopCampaignTeamBytes bytes; std::size_t size = 0;
+	CHECK(EncodeCoopCampaignTeam(original, bytes, size) && size == 32 + 3 * 32, "bounded team fixture encodes");
+	CHECK(bytes[0] == 'J' && bytes[2] == 'T' && bytes[3] == 'M' && bytes[4] == static_cast<std::uint8_t>(CurrentProtocolVersion) &&
+		bytes[5] == static_cast<std::uint8_t>(CurrentProtocolVersion >> 8) && bytes[6] == 1 && bytes[7] == 1 &&
+		bytes[8] == 8 && bytes[15] == 1 && bytes[24] == 3 && bytes[32] == 0 && bytes[34] == 0x44 && bytes[37] == 0x11 &&
+		bytes[38] == 255 && bytes[40] == 0 && bytes[41] == (1 | 2 | 16) && bytes[51] == 2 && bytes[52] == 0x60 && bytes[53] == 0x27 &&
+		bytes[64] == 7 && bytes[65] == 1 && bytes[72] == 255 && bytes[73] == (4 | 8 | 32 | 64 | 128) && bytes[76] == 13 &&
+		bytes[83] == (1 | 4) && bytes[84] == 0xfb && bytes[87] == 0xff && bytes[88] == 0x10 && bytes[89] == 0x27 &&
+		bytes[90] == 0xff && bytes[92] == 1 && bytes[96] == 0xfe && bytes[97] == 0xff && bytes[104] == 128,
+		"explicit little-endian vector, flag bits and signed endpoints");
+	CoopCampaignTeam decoded;
+	CHECK(DecodeCoopCampaignTeam(bytes.data(), size, decoded) && SameCoopCampaignTeam(original, decoded), "round trip exact identities and all fields");
+	for (std::size_t length = 0; length < size; ++length)
+		CHECK(!DecodeCoopCampaignTeam(bytes.data(), length, decoded) && SameCoopCampaignTeam(original, decoded), "every truncation preserves output");
+	CHECK(!DecodeCoopCampaignTeam(nullptr, size, decoded) && !DecodeCoopCampaignTeam(bytes.data(), size + 1, decoded) &&
+		!DecodeCoopCampaignTeam(bytes.data(), bytes.size() + 1, decoded), "null, trailing data and oversized wire rejected");
+	for (const std::size_t offset : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 26u, 27u, 28u, 31u, 51u, 62u, 63u})
+	{
+		auto bad = bytes; bad[offset] ^= 0x80;
+		CHECK(!DecodeCoopCampaignTeam(bad.data(), size, decoded) && SameCoopCampaignTeam(original, decoded),
+			"wrong header/version or nonzero reserved bytes rejected transactionally");
+	}
+	for (unsigned fault = 0; fault < 14; ++fault)
+	{
+		auto bad = original;
+		switch (fault)
+		{
+		case 0: bad.sessionEpoch = 0; break;
+		case 1: bad.revision = 0; break;
+		case 2: bad.available = false; break;
+		case 3: bad.memberCount = 261; break;
+		case 4: bad.members[0].actor = {}; break;
+		case 5: bad.members[1].actor.slot = 0; break;
+		case 6: bad.members[0].x = 17; break;
+		case 7: bad.members[0].y = 0; break;
+		case 8: bad.members[1].z = 14; break;
+		case 9: bad.members[1].destinationY = 0; break;
+		case 10: bad.members[2].destinationFromPath = true; break;
+		case 11: bad.members[2].vehicleType = 1; break;
+		case 12: bad.members[1].contractDays = 10001; break;
+		case 13: bad.members[2].destinationX = 17; bad.members[2].destinationY = 1; break;
+		}
+		auto untouched = bytes; std::size_t untouchedSize = 999;
+		CHECK(!EncodeCoopCampaignTeam(bad, untouched, untouchedSize) && untouched == bytes && untouchedSize == 999,
+			"invalid native projections cannot alter encoded output");
+	}
+	{
+		auto bad = bytes; bad[24] = 255; bad[25] = 255;
+		CHECK(!DecodeCoopCampaignTeam(bad.data(), size, decoded), "the wire count is checked before record access");
+	}
+	for (std::size_t at = 0; at < size; ++at)
+		for (unsigned bit = 0; bit < 8; ++bit)
+		{
+			auto changed = bytes; changed[at] ^= static_cast<std::uint8_t>(1u << bit);
+			auto output = original;
+			if (DecodeCoopCampaignTeam(changed.data(), size, output))
+			{
+				CoopCampaignTeamBytes canonical; std::size_t canonicalSize = 0;
+				CHECK(EncodeCoopCampaignTeam(output, canonical, canonicalSize) && canonicalSize == size && canonical == changed,
+					"every accepted single-bit mutation has one canonical representation");
+			}
+			else CHECK(SameCoopCampaignTeam(output, original), "every rejected single-bit mutation preserves output");
+		}
+	CoopCampaignTeam maximum; maximum.sessionEpoch = 1; maximum.revision = 1; maximum.available = true;
+	maximum.memberCount = 260;
+	for (unsigned i = 0; i < maximum.members.size(); ++i) maximum.members[i].actor = {static_cast<std::uint16_t>(i), i + 1};
+	CHECK(EncodeCoopCampaignTeam(maximum, bytes, size) && size == MaximumCoopCampaignTeamWireSize && size == 8352 &&
+		DecodeCoopCampaignTeam(bytes.data(), size, decoded) && SameCoopCampaignTeam(maximum, decoded),
+		"all 254 mercenaries and six vehicle actors fit below transport capacity");
+	const auto fullBytes = bytes; const auto fullSize = size;
+	maximum.memberCount = 261;
+	CHECK(!EncodeCoopCampaignTeam(maximum, bytes, size) && bytes == fullBytes && size == fullSize,
+		"261 members reject before reading beyond the native-sized array and preserve encoded output");
+	maximum.memberCount = 260;
+	std::array<std::uint8_t, MaximumCoopCampaignTeamWireSize + CoopCampaignTeamMemberWireSize> extended{};
+	std::copy(fullBytes.begin(), fullBytes.end(), extended.begin());
+	extended[24] = 5; extended[25] = 1;                          // 261 records
+	extended[fullSize] = 4; extended[fullSize + 1] = 1;          // actor slot 260
+	extended[fullSize + 2] = 5; extended[fullSize + 3] = 1;      // incarnation 261
+	extended[fullSize + 8] = 128;
+	CHECK(!DecodeCoopCampaignTeam(extended.data(), extended.size(), decoded) && SameCoopCampaignTeam(maximum, decoded),
+		"a complete 261-record packet still exceeds native capacity");
+	maximum = {}; maximum.sessionEpoch = 1; maximum.revision = 2;
+	CHECK(EncodeCoopCampaignTeam(maximum, bytes, size) && size == 32 && DecodeCoopCampaignTeam(bytes.data(), size, decoded) &&
+		!decoded.available && !decoded.memberCount, "unavailable explicitly clears every old record");
+	const auto fixture = Fixture();
+	CHECK(FindCoopCampaignTeamMember(fixture, {263, 13}) == &fixture.members[1] && !FindCoopCampaignTeamMember(fixture, {263, 14}),
+		"members are found by exact identity");
+}
+void Ledger()
+{
+	CoopCampaignTeamLedger ledger;
+	CHECK(!ledger.observe(Fixture()) && !ledger.beginSession(0) && ledger.beginSession(77) && !ledger.beginSession(88), "session lifecycle is explicit");
+	auto value = Fixture();
+	CHECK(ledger.observe(value) && ledger.value().sessionEpoch == 77 && ledger.value().revision == 1, "ledger owns stamps");
+	CHECK(ledger.observe(value) && ledger.value().revision == 1, "unchanged captures coalesce");
+	value.members[0].asleep = false;
+	CHECK(ledger.observe(value) && ledger.value().revision == 2, "a changed column is a new revision");
+	++value.members[0].actor.incarnation;
+	CHECK(ledger.observe(value) && ledger.value().revision == 3, "slot reuse changes identity and revision");
+	auto invalid = value; invalid.members[1].actor.slot = 0;
+	CHECK(!ledger.observe(invalid) && ledger.value().revision == 3 && ledger.value().available, "invalid capture cannot replace coherent data");
+	CHECK(ledger.observe({}) && !ledger.value().available && ledger.value().revision == 4 && !ledger.value().memberCount,
+		"explicit transition/unavailable is a new full replacement");
+	CHECK(ledger.observe(value) && ledger.value().revision == 5, "recovery cannot reuse pre-transition revision");
+	ledger.clear(); CHECK(ledger.beginSession(99) && ledger.observe(value) && ledger.value().revision == 1, "new session starts a fresh lineage");
+}
+}
+int main() { Protocol(); Ledger(); return failures ? 1 : 0; }
