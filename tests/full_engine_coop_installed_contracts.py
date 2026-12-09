@@ -5,12 +5,17 @@ Two clients win the starter battle (seeded) and return to the map. The time
 leader runs the clock (Meanwhile scenes are skipped) until the starter AIM
 contracts end: the server must then hold the clock (time requests refused,
 world time still) and publish the count of ended contracts on both clients.
-Client A decides every ended contract through the shipping strategic Screen
-(C, Up/Down, Enter): one merc is extended by a week (the shared balance pays
-the stock weekly salary and the contract end moves), one is dismissed (Enter
-twice; it leaves the roster), the rest are extended by a day. With no contract
-left to decide the clock runs again. Seeded victory only; queued Screen input,
-not physical OS input or painted pixels.
+Client A decides every ended contract with stock's contract menu (S2b): a
+click in the merc's contract column of the team list opens the menu beside
+the mouse, with stock's lines, the merc's prices and stock's shading for the
+shared balance; one merc is extended by a week (the shared balance pays the
+stock weekly salary and the contract end moves), one is dismissed (Dismiss,
+then YES in stock's "Are you sure?"; it leaves the roster), the rest are
+extended by a day. A click in a merc's sleep column then asks for stock's
+sleep or wake for that merc. With no contract left to decide the clock runs
+again. Seeded victory only; queued Screen input, not physical OS input or
+painted pixels. --miss-line is the negative control: the menu click lands
+just below the menu, which closes it without a request.
 """
 import argparse
 import json
@@ -22,6 +27,7 @@ from full_engine_coop_installed_assignments import press, shared_balance
 from full_engine_coop_installed_campaign import (
     apply_time, paired_query, qualification_guard, query, scoped_input, wait_ui,
 )
+from full_engine_coop_installed_cursor import click
 from full_engine_coop_installed_exit_grid import seed_victory, wait_count
 from full_engine_coop_installed_movement import _Probe, _states
 from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors, return_from_secured_sector
@@ -34,13 +40,27 @@ from full_engine_coop_installed_process_smoke import (
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 # CAMPAIGN_INPUT keys.
-KEY_TAB, KEY_UP, KEY_DOWN, KEY_ENTER, KEY_PAUSE, KEY_RUN, KEY_CONTRACT = 1, 3, 4, 7, 13, 16, 18
+KEY_ESC, KEY_PAUSE, KEY_RUN, KEY_SPACE = 8, 13, 16, 22
 # Campaign actions and time actions.
-EXTEND_CONTRACT, DISMISS_MERC, SKIP_MEANWHILE = 15, 16, 10
+SET_ASSIGNMENT, EXTEND_CONTRACT, DISMISS_MERC, SKIP_MEANWHILE = 14, 15, 16, 10
+APPLIED, NATIVE_REJECTED = 1, 6
 MERC_REFUSES = 6  # DedicatedCoopContractCode::MercRefuses
+ASSIGNMENT_REFUSED = 6  # DedicatedCoopAssignmentCode::Refused (a stock gate said no)
+REST, WAKE = 7, 8  # the co-op assignment codes the sleep column sends
 TIME_PAUSE, TIME_SIXTY_MINUTES, TIME_NATIVE_BLOCKED = 1, 4, 5
-# Contract mode choices (Up/Down order).
-ONE_DAY, ONE_WEEK, DISMISS = 0, 1, 3
+# Stock's contract menu lines (CONTRACT_MENU_*) and the model's states.
+FUNDS, SPACE, ONE_DAY, ONE_WEEK, TWO_WEEKS, DISMISS, CANCEL = range(7)
+CLOSED, MENU, QUESTION = 0, 1, 2
+OKLIFE = 15
+A9 = [9, 1]
+
+
+def _map():
+    """The map probes' helpers, imported late: they import this module (press_run, skip_scene)."""
+    import full_engine_coop_installed_map_team as team
+    import full_engine_coop_installed_map_time as clock
+    import full_engine_coop_installed_map_travel as travel
+    return team, clock.middle, travel.mouse_at, travel.wait_map
 
 
 def parse_arguments(argv=None):
@@ -49,6 +69,8 @@ def parse_arguments(argv=None):
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
     parser.add_argument("--timeout-seconds", type=float, default=600)
+    parser.add_argument("--miss-line", action="store_true",
+                        help="negative control: click just below the contract menu instead of its line")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 1800:
         parser.error("timeout must be 1..1800 seconds")
@@ -66,9 +88,24 @@ def ready_campaigns(probes, guard, deadline):
     raise SmokeFailure("the clients never reported a ready campaign status")
 
 
-def choice_keys(choice):
-    """Screen keys after C that select a contract-mode choice (0-3)."""
-    return [KEY_DOWN] * choice if choice <= 2 else [KEY_UP]
+def packed(actor):
+    """A merc as the campaign actions address him (slot | incarnation << 16)."""
+    return actor[0] | (actor[1] << 16)
+
+
+def shaded_lines(member, balance):
+    """HandleShadingOfLinesForContractMenu for one merc: the extensions need an AIM merc
+    well enough to decide and the price in the bank (stock compares the day's price unsigned)."""
+    mask = 0
+    for line, price in zip((ONE_DAY, ONE_WEEK, TWO_WEEKS), member["salary"]):
+        if (not member["aim"] or member["life"] < OKLIFE or
+                (price > (balance & 0xFFFFFFFF) if line == ONE_DAY else price > balance)):
+            mask |= 1 << line
+    return mask
+
+
+def member_of(team, actor):
+    return next(member for member in team["members"] if member["actor"] == actor)
 
 
 def roster_row(economy, actor):
@@ -159,50 +196,152 @@ def run_until_contracts_due(probes, guard, timeout, evidence):
 
 
 def next_due(probe, guard, timeout):
-    """(member steps within the selected group, actor) of a merc whose contract
-    has ended, from the client's own replicated roster and groups."""
+    """A merc whose contract has ended, from the client's own replicated roster (None: none)."""
     deadline = time.monotonic() + timeout
-    ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and v["enabled"] and v["selected"] != [0, 0])
     campaign = query(probe, "CAMPAIGN", "campaign", deadline, guard)
     economy = query(probe, "ECONOMY", "economy", deadline, guard)
-    groups = query(probe, "GROUPS", "groups", deadline, guard)
     now = campaign["world_seconds"] // 60
-    due = {tuple(row["actor"]) for row in economy.get("roster", [])
-           if 0 < row["contract_end_minutes"] <= now and not row["pending_hire"]}
-    group = next((g for g in groups["groups"] if [g["slot"], g["inc"]] == ui["selected"]), None)
-    if group:
-        for index, member in enumerate(group["members"]):
-            if (member["slot"], member["inc"]) in due:
-                return index, [member["slot"], member["inc"]]
-    return None, sorted(due)
+    due = sorted(row["actor"] for row in economy.get("roster", [])
+                 if 0 < row["contract_end_minutes"] <= now and not row["pending_hire"])
+    return due[0] if due else None
 
 
-def decide(probe, guard, timeout, choice, member_steps):
-    """C, the merc and choice keys, Enter (twice for a dismissal); the receipt."""
+def listed_row(probe, guard, deadline, actor, what):
+    """The map showing the list with no contract menu open, and the merc's shown row."""
+    _, _, _, wait_map = _map()
+    value = wait_map(probe, guard, deadline, A9, lambda v: v["shown"] and v["team"]["shown"] and
+                     v["contract"]["state"] == CLOSED and actor in v["team"]["order"], what)
+    team = value["team"]
+    row = team["order"].index(actor) - team["first"]
+    if not 0 <= row < min(team["count"], team["shown_rows"]):
+        raise SmokeFailure(f"merc {actor} is not on the list's shown rows: {team}")
+    return value, row
+
+
+def decide(probe, guard, timeout, choice, actor, balance, miss_line=False):
+    """Stock's contract menu: a click in the merc's contract column, then the
+    choice's line (for Dismiss, then YES in stock's "Are you sure?"); the receipt
+    and what the menu showed."""
+    team, middle, mouse_at, wait_map = _map()
     deadline = time.monotonic() + timeout
-    ui = press(probe, guard, deadline, lambda v: v["ready"] and v["enabled"] and not v["contracting"] and
-               v["selected"] != [0, 0], KEY_CONTRACT)
+    ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and v["enabled"] and not v["action_pending"])
     earlier = (ui["action_result"] or {}).get("request_id", 0)
-    ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and v["contracting"] and v["enabled"])
-    watched = {KEY_TAB: "assignee", KEY_DOWN: "contract_choice", KEY_UP: "contract_choice"}
-    for key in [KEY_TAB] * member_steps + choice_keys(choice):
-        field, before = watched[key], ui[watched[key]]
-        press(probe, guard, deadline, lambda v: v["ready"] and v["contracting"] and v["enabled"] and v[field] == before, key)
-        ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and v["contracting"] and v[field] != before)
-    if ui["contract_choice"] != choice:
-        raise SmokeFailure(f"the Screen shows a different contract choice: {ui}")
-    actor = ui["assignee"]
-    if choice == DISMISS:
-        press(probe, guard, deadline, lambda v: v["ready"] and v["contracting"] and not v["dismiss_armed"], KEY_ENTER)
-        ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and v["dismiss_armed"])
-    press(probe, guard, deadline, lambda v: v["ready"] and v["contracting"] and v["assignee"] == actor, KEY_ENTER)
+    value, row = listed_row(probe, guard, deadline, actor, f"merc {actor} in the list")
+    member = member_of(value["team"], actor)
+    spot = middle(team.cell(value["team"], team.DEPARTURE_CELL, row))
+    click(probe, guard, deadline, *spot, "LEFT")
+    shown = wait_map(probe, guard, deadline, A9, lambda v: v["contract"]["state"] == MENU and
+                     v["contract"]["merc"] == actor and v["contract"]["menu"] and
+                     v["team"]["rows"][row]["contract_glow"] and v["team"]["order"][v["team"]["selected_row"]] == actor,
+                     f"stock's contract menu for merc {actor}")
+    menu = shown["contract"]
+    lines = menu["lines"]
+    if (not lines[FUNDS] or lines[SPACE] or not lines[DISMISS] or not lines[CANCEL] or
+            any(str(price) not in lines[line].replace(",", "")
+                for line, price in zip((ONE_DAY, ONE_WEEK, TWO_WEEKS), member["salary"]))):
+        raise SmokeFailure(f"the menu does not show stock's lines with the merc's prices: {lines} {member}")
+    if menu["shaded"] != shaded_lines(member, balance):
+        raise SmokeFailure(f"the menu's shading is not stock's for balance {balance}: {menu['shaded']} {member}")
+    if menu["menu_rect"][0] < spot[0] or menu["shaded"] & (1 << choice):
+        raise SmokeFailure(f"the menu is not beside the click, or the choice is shaded: {menu} {spot}")
+    x = menu["menu_rect"][0] + menu["menu_rect"][2] // 2
+    y = menu["line_top"] + menu["line_height"] * choice + menu["line_height"] // 2
+    if miss_line:
+        y = menu["menu_rect"][1] + menu["menu_rect"][3] + 3
+    mouse_at(probe, guard, deadline, [x, y])
+    if not miss_line:
+        wait_map(probe, guard, deadline, A9, lambda v: v["contract"]["drawn_highlight"] == choice,
+                 f"the menu's line {choice} lit under the mouse")
+    click(probe, guard, deadline, x, y, "LEFT")
+    seen = {"menu": menu, "spot": spot, "line": [x, y]}
+    if choice == DISMISS and not miss_line:
+        asked = wait_map(probe, guard, deadline, A9, lambda v: v["contract"]["state"] == QUESTION and
+                         v["contract"]["question"] and v["contract"]["merc"] == actor and not v["contract"]["menu"],
+                         "stock's \"Are you sure?\"")
+        seen["question"] = {"rect": asked["contract"]["question_rect"], "buttons": asked["contract"]["buttons"]}
+        click(probe, guard, deadline, *middle(asked["contract"]["buttons"][0]), "LEFT")
+    wait_map(probe, guard, deadline, A9, lambda v: v["contract"]["state"] == CLOSED and not v["contract"]["menu"] and
+             not v["contract"]["question"], "the menu closed")
+    if miss_line:
+        time.sleep(3)
+        after = wait_ui(probe, deadline, guard, lambda v: v["ready"])
+        if (after["action_result"] or {}).get("request_id", 0) == earlier and not after["action_pending"]:
+            raise SmokeFailure("the click below the menu closed it without a contract request (negative control)")
     done = wait_ui(probe, deadline, guard, lambda v: not v["action_pending"] and v["action_result"] is not None and
                    v["action_result"]["request_id"] > earlier)
     receipt = done["action_result"]
     expected = DISMISS_MERC if choice == DISMISS else EXTEND_CONTRACT
-    if receipt["action"] != expected:
-        raise SmokeFailure(f"the contract receipt does not match the choice: {receipt}")
-    return actor, receipt
+    length = 0 if choice == DISMISS else choice - ONE_DAY + 1
+    if receipt["action"] != expected or receipt["decision"] != packed(actor) or receipt["destination"][0] != length:
+        raise SmokeFailure(f"the contract receipt does not match the menu's choice for merc {actor}: {receipt}")
+    return receipt, seen
+
+
+def menu_holds_time(probe, guard, timeout):
+    """Stock's AllowedToTimeCompress: while a contract menu shows, the time
+    leader's keys (the run key, and Space, the map's time toggle) send no time
+    request; Esc then closes the menu."""
+    team, middle, _, wait_map = _map()
+    deadline = time.monotonic() + timeout
+    ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and not v["time_pending"] and not v["action_pending"])
+    before = (ui["time_result"] or {}).get("request_id", 0)
+    value = wait_map(probe, guard, deadline, A9, lambda v: v["shown"] and v["team"]["shown"] and v["team"]["count"] > 0 and
+                     v["contract"]["state"] == CLOSED, "the leader's list")
+    actor = value["team"]["order"][value["team"]["first"]]
+    click(probe, guard, deadline, *middle(team.cell(value["team"], team.DEPARTURE_CELL, 0)), "LEFT")
+    wait_map(probe, guard, deadline, A9, lambda v: v["contract"]["state"] == MENU and v["contract"]["merc"] == actor and
+             v["contract"]["menu"], "the leader's contract menu")
+    for key, name in ((KEY_RUN, "the run key"), (KEY_SPACE, "Space")):
+        ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and not v["time_pending"])
+        scoped_input(probe, ui, key, deadline, guard)
+        time.sleep(2)
+        after = wait_ui(probe, deadline, guard, lambda v: v["ready"])
+        sent = (after["time_result"] or {}).get("request_id", 0)
+        if after["time_pending"] or sent != before:
+            raise SmokeFailure(f"{name} sent a time request under the open contract menu: {after['time_result']}")
+    ui = wait_ui(probe, deadline, guard, lambda v: v["ready"])
+    scoped_input(probe, ui, KEY_ESC, deadline, guard)
+    wait_map(probe, guard, deadline, A9, lambda v: v["contract"]["state"] == CLOSED and not v["contract"]["menu"],
+             "Esc closing the menu")
+    return {"actor": actor, "time_receipt": before}
+
+
+def sleep_click(probes, guard, timeout):
+    """A click in a merc's sleep column asks the server for stock's SetMercAsleep
+    (SetMercAwake for a sleeper) for that merc; an applied answer turns the merc's
+    sleep on both lists, a stock refusal leaves it."""
+    team, middle, mouse_at, wait_map = _map()
+    probe = probes[0]
+    deadline = time.monotonic() + timeout
+    value = wait_map(probe, guard, deadline, A9, lambda v: v["shown"] and v["team"]["shown"] and
+                     v["contract"]["state"] == CLOSED and any(m["sleep_changeable"] for m in v["team"]["members"]),
+                     "a merc whose sleep can change")
+    listed = value["team"]
+    actor = next(actor for actor in listed["order"] if member_of(listed, actor)["sleep_changeable"])
+    value, row = listed_row(probe, guard, deadline, actor, f"merc {actor} in the list")
+    before = member_of(value["team"], actor)["asleep"]
+    spot = middle(team.cell(value["team"], team.SLEEP_CELL, row))
+    mouse_at(probe, guard, deadline, spot)
+    lit = wait_map(probe, guard, deadline, A9, lambda v: v["team"]["sleep_line"] == v["team"]["first"] + row and
+                   v["team"]["rows"][row]["sleep_glow"] and 0 <= v["team"]["drawn_sleep_glow"] <= 10,
+                   "the sleep cell's glow under the mouse")
+    ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and v["enabled"] and not v["action_pending"])
+    earlier = (ui["action_result"] or {}).get("request_id", 0)
+    click(probe, guard, deadline, *spot, "LEFT")
+    done = wait_ui(probe, deadline, guard, lambda v: not v["action_pending"] and v["action_result"] is not None and
+                   v["action_result"]["request_id"] > earlier)
+    receipt = done["action_result"]
+    code = WAKE if before else REST
+    if receipt["action"] != SET_ASSIGNMENT or receipt["decision"] != packed(actor) or receipt["destination"][0] != code:
+        raise SmokeFailure(f"the sleep click's receipt does not name merc {actor} and code {code}: {receipt}")
+    if receipt["outcome"] == APPLIED:
+        for other in probes:
+            wait_map(other, guard, deadline, A9, lambda v: v["team"]["shown"] and
+                     member_of(v["team"], actor)["asleep"] != before, f"merc {actor}'s sleep turned on both lists")
+    elif receipt["outcome"] != NATIVE_REJECTED or receipt["native_detail"] != ASSIGNMENT_REFUSED:
+        raise SmokeFailure(f"the sleep click was neither applied nor refused by stock: {receipt}")
+    return {"actor": actor, "was_asleep": before, "code": code, "receipt": receipt,
+            "glow": lit["team"]["drawn_sleep_glow"]}
 
 
 def main(argv=None):
@@ -281,21 +420,20 @@ def main(argv=None):
             if len(decisions) > 12:
                 raise SmokeFailure("contracts kept ending while being decided")
             choice = plan[len(decisions)] if len(decisions) < len(plan) else ONE_DAY
-            steps, due_actor = next_due(probes[0], guard, timeout)
-            if steps is None:
-                raise SmokeFailure(f"no ended contract in the selected group; due={due_actor}")
-            actor, receipt = decide(probes[0], guard, timeout, choice, member_steps=steps)
-            if actor != due_actor:
-                raise SmokeFailure(f"contract mode addressed {actor}, not the due merc {due_actor}")
-            decisions.append({"actor": actor, "choice": choice, "receipt": receipt})
-            if receipt["outcome"] == 6 and receipt["native_detail"] == MERC_REFUSES and choice != DISMISS:
+            actor = next_due(probes[0], guard, timeout)
+            if actor is None:
+                raise SmokeFailure("the server holds the clock for ended contracts the roster does not show")
+            balance_now = shared_balance(probes, guard, timeout)
+            receipt, seen = decide(probes[0], guard, timeout, choice, actor, balance_now, args.miss_line)
+            decisions.append({"actor": actor, "choice": choice, "receipt": receipt, "menu": seen})
+            if receipt["outcome"] == NATIVE_REJECTED and receipt["native_detail"] == MERC_REFUSES and choice != DISMISS:
                 # Stock WillMercRenew said no (morale, a hated or dismissed
                 # teammate...): such a merc leaves, so the players dismiss it.
                 time.sleep(1.0)
-                steps, due_actor = next_due(probes[0], guard, timeout)
-                actor, receipt = decide(probes[0], guard, timeout, DISMISS, member_steps=steps)
-                decisions.append({"actor": actor, "choice": DISMISS, "receipt": receipt, "after_refusal": True})
-            if receipt["outcome"] != 1:
+                receipt, seen = decide(probes[0], guard, timeout, DISMISS, actor, shared_balance(probes, guard, timeout))
+                decisions.append({"actor": actor, "choice": DISMISS, "receipt": receipt, "menu": seen,
+                                  "after_refusal": True})
+            if receipt["outcome"] != APPLIED:
                 raise SmokeFailure(f"a contract decision was not applied: {receipt}")
             time.sleep(1.0)
         evidence["decisions"] = decisions
@@ -310,7 +448,13 @@ def main(argv=None):
             raise SmokeFailure("the dismissed merc is still on a replicated roster")
         after_balance = shared_balance(probes, guard, timeout, lambda value: value < balance)
         evidence["paid"] = balance - after_balance
-        # 5. With nothing left to decide the clock runs again.
+        # 5. Stock's sleep column.
+        evidence["sleep"] = sleep_click(probes, guard, timeout)
+        # 6. With nothing left to decide the clock may run again, but not while
+        # a contract menu shows (the client itself refuses time requests while
+        # contracts are due, so the menu's hold is only visible now).
+        evidence["menu_holds_time"] = menu_holds_time(probes[leader], guard, timeout)
+        # With nothing left to decide and the menu closed the clock runs again.
         press_run(probes[leader], guard, last_time, evidence)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -324,9 +468,12 @@ def main(argv=None):
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
         print(f"PASS: the starter contracts ended on day {evidence['due_at_world_seconds'] // 86400 + 1} and held the clock; "
-              f"through Screen C one merc was extended a week, one dismissed and the rest decided "
-              f"({[d['choice'] for d in decisions]}), "
-              f"${evidence['paid']} was paid from the shared balance and the clock ran again.", flush=True)
+              f"through stock's contract menu one merc was extended a week, one dismissed after stock's "
+              f"\"Are you sure?\" and the rest decided ({[d['choice'] for d in decisions]}), "
+              f"${evidence['paid']} was paid from the shared balance; a click in merc {evidence['sleep']['actor']}'s "
+              f"sleep column was {'applied' if evidence['sleep']['receipt']['outcome'] == APPLIED else 'refused by stock'}; "
+              f"the leader's run key and Space sent nothing under an open contract menu, "
+              f"and with the menu closed the clock ran again.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

@@ -160,6 +160,18 @@ const char* CaptureDedicatedCoopCampaignTeam(CoopSession::CoopCampaignTeam& outp
 		member.powLocationKnown = (soldier->featureFlags().secondaryFlags() & SOLDIER_MERC_POW_LOCATIONKNOWN) != 0;
 		member.vehicleActor = (soldier->status().flags() & SOLDIER_VEHICLE) != 0;
 		member.tacticalVehicle = soldier->vehicleState().tacticalVehicleId() != 0;
+		// The contract menu (CanExtendContractForCharSlot, CreateContractBox).
+		member.aimMerc = aim;
+		member.vehiclePassengers = member.vehicleActor &&
+			DoesVehicleHaveAnyPassengers(soldier->vehicleState().tacticalVehicleId()) != FALSE;
+		if (aim && member.profile < NUM_PROFILES)
+		{
+			const MERCPROFILESTRUCT& merc = gMercProfiles[member.profile];
+			const auto price = [](INT64 value) noexcept {
+				return static_cast<std::uint32_t>(std::clamp<INT64>(value, 0, 0x7FFFFFFF));
+			};
+			member.salary = {price(merc.sSalary), price(merc.uiWeeklySalary), price(merc.uiBiWeeklySalary)};
+		}
 		TrainingBar(*soldier, member.progress, member.progressMax);
 	}
 	std::sort(captured.members.begin(), captured.members.begin() + captured.memberCount,

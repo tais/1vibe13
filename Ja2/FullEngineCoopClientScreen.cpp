@@ -19,6 +19,8 @@
 #include "FullEngineCoopClientCampaignTimeInput.h"
 #include "FullEngineCoopClientMapMessages.h"
 #include "FullEngineCoopClientMapPanel.h"
+#include "FullEngineCoopClientMapContract.h"
+#include "FullEngineCoopClientMapContractPanel.h"
 #include "FullEngineCoopClientMapTeamPanel.h"
 #include "FullEngineCoopClientMapTime.h"
 #include "FullEngineCoopClientStrategicMap.h"
@@ -108,6 +110,11 @@ struct MapTeamRowText
 	std::array<wchar_t, 32> name{}, assignment{}, location{}, destination{}, departure{};
 };
 std::array<MapTeamRowText, FullEngineCoopClientMapTeamMostRows> MapTeamTexts{};
+// Stock's contract menu from the list's contract column (S2b), the YES or NO
+// button its "Are you sure?" holds down, and the menu's texts this frame.
+FullEngineCoopClientMapContract MapContract;
+std::int32_t MapContractPressed = -1;
+std::array<std::array<wchar_t, 64>, FullEngineCoopClientMapContractLines> MapContractTexts{};
 FullEngineCoopClientSurrenderInput SurrenderInput;
 FullEngineCoopClientBattleNoticeInput BattleNoticeInput;
 FullEngineCoopClientReturnToMapInput ReturnToMapInput;
@@ -135,7 +142,6 @@ FullEngineCoopClientCampaignActionKey CampaignActionKey(UINT32 key) noexcept
 		case 'e': case 'E': return Key::EnterBattle;
 		case 'r': case 'R': return Key::Retreat;
 		case 'o': case 'O': return Key::Assign;
-		case 'c': case 'C': return Key::Contract;
 		case 't': case 'T': return Key::TimeLead;
 		case 'y': case 'Y': return Key::Yes;
 		case 'n': case 'N': return Key::No;
@@ -2296,7 +2302,40 @@ bool MapPlotEnabled(const FullEngineCoopClientRuntime& runtime, const CoopSessio
 		!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending();
 }
 
+// Stock's contract menu (S2b) shows only on the strategic map with no arrival
+// decision, battle notice, surrender offer or Meanwhile scene (stock's
+// InitPreBattleInterface hides it, HideAllBoxes and fShowContractMenu =
+// FALSE), and only while the player is still in the campaign. A request in
+// flight does not close it: a choice that cannot go out keeps it open.
+bool MapContractAllowed(const FullEngineCoopClientRuntime& runtime) noexcept
+{
+	CoopSession::CoopCampaignStatus campaign;
+	bool leader = false;
+	return MapTeamShown && runtime.campaignStatus(campaign, leader) &&
+		campaign.phase == CoopSession::CoopCampaignPhase::Strategic && !campaign.arrival.decision &&
+		!campaign.meanwhile.id && !campaign.battleNotice.id && !campaign.surrenderOffer && !campaign.campaignComplete &&
+		!CampaignHireInput.open() && !runtime.selfRetirementPending() && !runtime.retired() &&
+		!RetirementConfirmation.pending();
+}
+
+// Closes the contract menu and its question, and forgets a pressed button.
+void CloseMapContract() noexcept
+{
+	MapContract.close();
+	MapContractPressed = -1;
+}
+
 // Stock's team list (S2a): the replicated team's names, for its sort and rows.
+// The shared balance stock's contract menu weighs its prices against
+// (LaptopSaveInfo.iCurrentBalance); false while the economy is not known.
+bool MapContractBalance(const FullEngineCoopClientRuntime& runtime, std::int32_t& balance) noexcept
+{
+	CoopSession::CoopCampaignEconomy economy;
+	if (!runtime.campaignEconomy(economy) || !economy.available) return false;
+	balance = economy.balance;
+	return true;
+}
+
 void ReadMapTeamNames(const FullEngineCoopClientRuntime& runtime) noexcept
 {
 	for (std::size_t index = 0; index < MapTeamReplica.memberCount && index < MapTeamNames.size(); ++index)
@@ -2467,12 +2506,30 @@ void RenderMapTeam(const CoopSession::CoopCampaignStatus& campaign, const CoopSe
 	if (!MapTeamShown) return;
 	using Part = FullEngineCoopClientMapTeamPart;
 	using List = FullEngineCoopClientMapTeam;
+	// Stock's contract menu and its question hold the mouse: no row lights
+	// under them, and the menu's merc's contract cell glows (S2b).
+	const bool menus = MapContract.state() != FullEngineCoopClientMapContract::State::Closed;
 	const auto hit = FullEngineCoopClientMapTeamAt(gusMouseXPos, gusMouseYPos);
-	const bool cell = hit.part != Part::None && hit.part != Part::List && hit.part != Part::Sort;
+	const bool cell = !menus && hit.part != Part::None && hit.part != Part::List && hit.part != Part::Sort;
 	const std::size_t hoveredRow = MapTeam.first() + hit.row;
 	const bool overRow = cell && hoveredRow < MapTeam.count();
 	MapTeam.hover(overRow ? static_cast<std::int32_t>(hoveredRow) : -1,
 		overRow && hit.part == Part::Destination ? static_cast<std::int32_t>(hoveredRow) : -1, MapPlot.plotting());
+	std::int32_t sleepRow = -1, contractRow = -1;
+	if (MapContract.open())
+	{
+		for (std::size_t row = 0; row < MapTeam.count(); ++row)
+			if (MapTeam.actor(row) == MapContract.merc()) contractRow = static_cast<std::int32_t>(row);
+	}
+	else if (overRow && MapTeamKnown)
+	{
+		const CoopSession::CoopCampaignTeamMember* member = MapTeam.member(MapTeamReplica, hoveredRow);
+		if (member != nullptr && hit.part == Part::Sleep && member->sleepChangeable)
+			sleepRow = static_cast<std::int32_t>(hoveredRow);
+		if (member != nullptr && hit.part == Part::Departure && FullEngineCoopClientMapContract::Available(*member))
+			contractRow = static_cast<std::int32_t>(hoveredRow);
+	}
+	MapTeam.glowCells(sleepRow, contractRow);
 	bool anyDone = false;
 	for (std::size_t index = 0; MapTeamKnown && index < MapTeamReplica.memberCount; ++index)
 		anyDone = anyDone || MapTeamReplica.members[index].assignmentDone;
@@ -2483,6 +2540,8 @@ void RenderMapTeam(const CoopSession::CoopCampaignStatus& campaign, const CoopSe
 	FullEngineCoopClientMapTeamView view;
 	view.pressedSort = MapTeamPressed;
 	view.glow = MapTeam.glow();
+	view.sleepGlow = MapTeam.sleepGlow();
+	view.contractGlow = MapTeam.contractGlow();
 	const std::size_t shown = (std::min)(FullEngineCoopClientMapTeamShown(), view.rows.size());
 	for (std::size_t index = 0; MapTeamKnown && index < shown; ++index)
 	{
@@ -2509,11 +2568,72 @@ void RenderMapTeam(const CoopSession::CoopCampaignStatus& campaign, const CoopSe
 		line.asleep = member->asleep && member->sleepChangeable;
 		line.arrow = MapTeam.arrow(row, groups, plot);
 		line.glow = plotted;
+		line.sleepGlow = MapTeam.sleepLine() == static_cast<std::int32_t>(row);
+		line.contractGlow = MapTeam.contractLine() == static_cast<std::int32_t>(row);
 		line.progress = member->progress;
 		line.progressMax = member->progressMax;
 		view.rowCount = index + 1;
 	}
 	RenderFullEngineCoopClientMapTeam(view);
+}
+
+// Stock's contract menu and its "Are you sure?" over the map (S2b), in
+// stock's texts: CreateContractBox's lines with the merc's prices (0 for
+// anyone but an AIM merc), shaded and highlighted as stock does.
+void RenderMapContract(const FullEngineCoopClientRuntime& runtime) noexcept
+{
+	using Contract = FullEngineCoopClientMapContract;
+	const CoopSession::CoopCampaignTeamMember* member = nullptr;
+	if (!MapContractAllowed(runtime)) CloseMapContract();
+	else member = MapContract.follow(MapTeamKnown ? &MapTeamReplica : nullptr);
+	if (MapContract.open() && member != nullptr)
+	{
+		std::int32_t balance = 0;
+		const bool known = MapContractBalance(runtime, balance);
+		MapContract.hover(FullEngineCoopClientMapContractMenuLineAt(gusMouseXPos, gusMouseYPos), *member, known, balance);
+		FullEngineCoopClientMapContractMenuView view;
+		for (std::size_t line = 0; line < MapContractTexts.size(); ++line)
+		{
+			auto& text = MapContractTexts[line];
+			text.fill(L'\0');
+			if (line >= Contract::Day && line <= Contract::TwoWeeks)
+			{
+				const std::wstring money = FormatMoney(static_cast<INT32>(member->salary[line - Contract::Day]));
+				if ((std::swprintf)(text.data(), text.size(), L"%ls ( %ls )", pContractStrings[line], money.c_str()) < 0)
+					text.back() = L'\0';
+			}
+			else
+				for (std::size_t at = 0; pContractStrings[line] != nullptr && at + 1 < text.size() &&
+					pContractStrings[line][at] != L'\0'; ++at) text[at] = pContractStrings[line][at];
+			view.lines[line] = text.data();
+			if (Contract::Shaded(*member, static_cast<std::uint8_t>(line), known, balance))
+				view.shaded = static_cast<std::uint8_t>(view.shaded | (1u << line));
+		}
+		view.highlight = MapContract.highlight();
+		view.x = MapContract.x();
+		view.y = MapContract.y();
+		RenderFullEngineCoopClientMapContractMenu(&view);
+		// A menu that could not be drawn must not take the mouse.
+		if (!GetFullEngineCoopClientMapContractDrawn().menu) CloseMapContract();
+	}
+	else RenderFullEngineCoopClientMapContractMenu(nullptr);
+	if (MapContract.confirming())
+	{
+		FullEngineCoopClientMapContractQuestionView question;
+		question.text = gzLateLocalizedString[48];
+		question.yes = pMessageStrings[MSG_YES];
+		question.no = pMessageStrings[MSG_NO];
+		question.pressed = MapContractPressed;
+		RenderFullEngineCoopClientMapContractQuestion(&question);
+		// Nor a question nobody can see (its box could not be prepared): no merc
+		// is dismissed by a key without it on the screen.
+		if (!GetFullEngineCoopClientMapContractDrawn().question) CloseMapContract();
+	}
+	else
+	{
+		MapContractPressed = -1;
+		RenderFullEngineCoopClientMapContractQuestion(nullptr);
+	}
 }
 
 // The stock strategic map for the map phase (S1): drawn from the replicated
@@ -2593,7 +2713,8 @@ bool MapTimeAllowed(const FullEngineCoopClientRuntime& runtime, const CoopSessio
 	(void)runtime.campaignHireFeedback(hire, hirePending);
 	return MapPanelShown && FullEngineCoopClientMapTimeAllowed(campaign, localLeader,
 			timePending || actionPending || hirePending, MapPlot.plotting()) &&
-		!CampaignHireInput.open() && !CampaignActionInput.armed() && !runtime.selfRetirementPending() &&
+		!CampaignHireInput.open() && !CampaignActionInput.armed() &&
+		MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !runtime.selfRetirementPending() &&
 		!runtime.retired() && !RetirementConfirmation.pending();
 }
 
@@ -2639,11 +2760,120 @@ void LeaveMapForTactical(const TacticalWorldSnapshot* snapshot) noexcept
 	// The team list rebuilds when the map opens again, as stock's map screen entry does.
 	MapTeamOpen = MapTeamShown = false;
 	MapTeamPressed = -1;
+	// Stock's contract menu and its question close with the map (S2b).
+	CloseMapContract();
+	RenderFullEngineCoopClientMapContractMenu(nullptr);
+	RenderFullEngineCoopClientMapContractQuestion(nullptr);
 	if (snapshot == nullptr) return;
 	const TacticalSectorSnapshot& sector = snapshot->sector();
 	if (sector.loaded && sector.x >= 1 && sector.x <= 16 && sector.y >= 1 && sector.y <= 16 && sector.z >= 0)
 		MapTeamTacticalSector = {static_cast<std::uint8_t>(sector.x), static_cast<std::uint8_t>(sector.y),
 			static_cast<std::uint8_t>(sector.z)};
+}
+
+// A merc packed as the campaign actions address him.
+std::uint64_t MapTeamDecision(TacticalEntityId merc) noexcept
+{
+	return static_cast<std::uint64_t>(merc.slot) | (static_cast<std::uint64_t>(merc.incarnation) << 16);
+}
+
+bool SendMapTeamAction(FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignActionRequest& request) noexcept
+{
+	CampaignActionInput.cancel();
+	LastSendResult = runtime.requestCampaignAction(request);
+	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
+	LastSendWorldGeneration = 0;
+	return !HaveSendResult;
+}
+
+// A contract menu choice; the server checks it again
+// (ExtendDedicatedCoopContract, DismissDedicatedCoopMerc). False when the
+// choice should have gone out and did not (a request still in flight).
+bool SendMapContract(FullEngineCoopClientRuntime& runtime, const FullEngineCoopClientMapContract::Choice& choice) noexcept
+{
+	if (!choice.send) return true;
+	CoopSession::CoopCampaignActionRequest request;
+	request.action = choice.dismiss ? CoopSession::CoopCampaignAction::DismissMerc
+		: CoopSession::CoopCampaignAction::ExtendContract;
+	request.decision = MapTeamDecision(choice.merc);
+	request.destinationX = choice.dismiss ? 0 : choice.length;
+	return SendMapTeamAction(runtime, request);
+}
+
+// The menu's or the question's answer: one the client could not send (its
+// result line says why) leaves the menu or the question up for another try.
+void AnswerMapContract(FullEngineCoopClientRuntime& runtime, const FullEngineCoopClientMapContract& before,
+	const FullEngineCoopClientMapContract::Choice& choice) noexcept
+{
+	if (!SendMapContract(runtime, choice)) MapContract = before;
+}
+
+// Stock's click in the sleep column (TeamListSleepRegionBtnCallBack): a merc
+// whose sleep can change goes to sleep or wakes up (the co-op assignment codes
+// 7 rest and 8 wake; the server runs stock's SetMercAsleep or SetMercAwake,
+// after its own rule that nobody between sectors changes assignment, which
+// also holds a passenger of a moving vehicle stock would let sleep).
+void SendMapSleep(FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignTeamMember& member) noexcept
+{
+	constexpr std::uint8_t Rest = 7, Wake = 8;
+	if (!member.sleepChangeable) return;
+	CoopSession::CoopCampaignActionRequest request;
+	request.action = CoopSession::CoopCampaignAction::SetAssignment;
+	request.decision = MapTeamDecision(member.actor);
+	request.destinationX = member.asleep ? Wake : Rest;
+	SendMapTeamAction(runtime, request);
+}
+
+// Stock's contract menu (S2b) sits over everything. Its "Are you sure?" takes
+// all input, as stock's message box screen does: Enter or y answers YES, Esc
+// or n NO, and a button acts on release over the button it was pressed on.
+// The menu takes every click (ContractMenuBtnCallback on its lines, the
+// screen mask's AssignmentScreenMaskBtnCallback elsewhere), and Esc closes it.
+bool HandleMapContractInput(FullEngineCoopClientRuntime& runtime, const InputAtom& event) noexcept
+{
+	const std::uint16_t kind = event.usEvent;
+	const auto x = static_cast<std::int32_t>(_EvMouseX(&event)), y = static_cast<std::int32_t>(_EvMouseY(&event));
+	if (MapContract.state() == FullEngineCoopClientMapContract::State::Closed) return false;
+	if (!MapContractAllowed(runtime))
+	{
+		CloseMapContract();
+		return false;
+	}
+	const FullEngineCoopClientMapContract before = MapContract;
+	if (MapContract.confirming())
+	{
+		if (kind == KEY_DOWN && (event.usParam == ESC || event.usParam == 'n')) (void)MapContract.answer(false);
+		else if (kind == KEY_DOWN && (event.usParam == ENTER || event.usParam == 'y'))
+			AnswerMapContract(runtime, before, MapContract.answer(true));
+		else if (kind == LEFT_BUTTON_DOWN) MapContractPressed = FullEngineCoopClientMapContractQuestionButtonAt(x, y);
+		else if (kind == LEFT_BUTTON_UP)
+		{
+			const std::int32_t pressed = MapContractPressed;
+			MapContractPressed = -1;
+			if (pressed >= 0 && pressed == FullEngineCoopClientMapContractQuestionButtonAt(x, y))
+				AnswerMapContract(runtime, before, MapContract.answer(pressed == 0));
+		}
+		if (!MapContract.confirming()) MapContractPressed = -1;
+		return true;
+	}
+	if (!MapContract.open()) return false;
+	if (kind == KEY_DOWN && event.usParam == ESC)
+	{
+		MapContract.close();
+		return true;
+	}
+	if (kind != LEFT_BUTTON_DOWN && kind != LEFT_BUTTON_UP && kind != RIGHT_BUTTON_DOWN && kind != RIGHT_BUTTON_UP)
+		return false;
+	if (kind == LEFT_BUTTON_UP || kind == RIGHT_BUTTON_UP)
+	{
+		const CoopSession::CoopCampaignTeamMember* member = MapContract.follow(MapTeamKnown ? &MapTeamReplica : nullptr);
+		std::int32_t balance = 0;
+		const bool known = MapContractBalance(runtime, balance);
+		if (member != nullptr)
+			AnswerMapContract(runtime, before, MapContract.release(FullEngineCoopClientMapContractMenuLineAt(x, y),
+				kind == RIGHT_BUTTON_UP, *member, known, balance));
+	}
+	return true;
 }
 
 // Stock's team list under the mouse (S2a). A sort button presses on
@@ -2653,10 +2883,13 @@ void LeaveMapForTactical(const TacticalWorldSnapshot* snapshot) noexcept
 // selects the merc and his sector (the right button the merc); on the
 // destination it starts his squad's route plot, and the right button ends
 // the plot (stock also cancels the squad's route, which the server does not
-// offer here); on the other columns it selects the merc (their menus are not
-// here yet). Each but the plot's start ends a plot first, as stock's do; on
-// an empty row it only ends it. The keys' squad and merc follow the
-// selection. True when the event is the list's.
+// offer here); on the sleep column it selects the merc and turns his sleep,
+// on the contract column it selects him and opens stock's contract menu
+// (S2b), and the right button there only ends a plot; on the assignment
+// column it selects the merc (its menu is not here yet). Each but the plot's
+// start ends a plot first, as stock's do; on an empty row it only ends it.
+// The keys' squad and merc follow the selection. True when the event is the
+// list's.
 bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& event,
 	const CoopSession::CoopCampaignStatus* campaign, const CoopSession::CoopCampaignGroups* groups) noexcept
 {
@@ -2708,6 +2941,22 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		return true;
 	}
 	MapPlot.cancel();
+	// The sleep and contract columns (S2b): a right click only resets the
+	// list's modes (ResetAllSelectedCharacterModes); a left click selects the
+	// merc, then acts (TeamListSleepRegionBtnCallBack, TeamListContractRegionBtnCallBack).
+	if (hit.part == Part::Sleep || hit.part == Part::Departure)
+	{
+		if (!leftRelease) return true;
+		MapTeam.choose(at);
+		SelectMapTeamSquad(squads);
+		const CoopSession::CoopCampaignTeamMember* member = MapTeam.member(MapTeamReplica, row);
+		if (member == nullptr || !MapContractAllowed(runtime)) return true;
+		if (hit.part == Part::Sleep) SendMapSleep(runtime, *member);
+		else if (FullEngineCoopClientMapContractReady() &&
+			MapContract.openFor(*member, static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event))))
+			CampaignActionInput.cancel();
+		return true;
+	}
 	if (hit.part == Part::Name || hit.part == Part::Location)
 	{
 		if (leftRelease) MapTeam.clickName(MapTeamReplica, row, false);
@@ -3075,6 +3324,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 		{
 			CampaignActionInput.cancel();
 			RenderCampaignHiring(runtime,campaign,haveEconomy ? &economy : nullptr,haveQuotes ? &quotes : nullptr,haveHireResult ? &hireResult : nullptr,hirePending);
+			RenderMapContract(runtime);
 			return;
 		}
 		if (campaign.arrival.decision && !compact)
@@ -3151,18 +3401,6 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 					Column.print(282, L"Travelling to %lc%u | native arrival day %u %02u:%02u",
 						static_cast<wint_t>(L'A' + group->nextY - 1), static_cast<unsigned>(group->nextX),
 						group->arrivalMinutes / 1440u, (group->arrivalMinutes / 60u) % 24u, group->arrivalMinutes % 60u);
-				else if (CampaignActionInput.contracting())
-				{
-					static const wchar_t* const Choices[] = {L"extend 1 day", L"extend 1 week", L"extend 2 weeks", L"dismiss"};
-					const auto* member = CampaignActionInput.assignedMember(groups);
-					if (member)
-						Column.print(282, CampaignActionInput.dismissArmed()
-							? L"Dismiss merc %u (profile %u)? Its gear stays in this sector. Enter: confirm   Esc: cancel"
-							: L"Contract of merc %u (profile %u): %ls? Enter: confirm   Esc: cancel",
-							static_cast<unsigned>(member->actor.slot), static_cast<unsigned>(member->profile),
-							Choices[CampaignActionInput.contractChoice() % 4]);
-					Column.print(300, L"Tab/[ ]: merc   Up/Down: extend 1 day / 1 week / 2 weeks / dismiss");
-				}
 				else if (CampaignActionInput.assigning())
 				{
 					static const wchar_t* const Assignments[] = {L"", L"Squad", L"Doctor", L"Patient", L"Repair",
@@ -3189,14 +3427,14 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 						static_cast<wint_t>(L'A' + group->y - 1), static_cast<unsigned>(group->x),
 						static_cast<wint_t>(L'A' + CampaignActionInput.destinationY() - 1),
 						static_cast<unsigned>(CampaignActionInput.destinationX()));
-				else Column.print(282, L"Arrow keys + Enter: order travel   E: enter this sector   O: assign   C: contracts");
+				else Column.print(282, L"Arrow keys + Enter: order travel   E: enter this sector   O: assign");
 				if (CampaignActionInput.timeLeadArmed())
 					Column.print(336, localLeader ? L"Hand the time controls to the other player? Enter: confirm   Esc: cancel"
 						: L"Take the time controls (the leader is offline)? Enter: confirm   Esc: cancel");
 				if (campaign.contractsDue)
 				{
 					SetFontForeground(FONT_MCOLOR_LTYELLOW);
-					Column.print(318, L"%u contract(s) have ended: time is held until each merc is extended or dismissed (C).",
+					Column.print(318, L"%u contract(s) have ended: time is held until each is extended or dismissed (contract column).",
 						static_cast<unsigned>(campaign.contractsDue));
 					SetFontForeground(FONT_MCOLOR_LTGRAY);
 				}
@@ -3222,6 +3460,9 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			if (campaign.arrival.decision) Column.print(418, L"Time is held until a player resolves this arrival.");
 		}
 	}
+	// Stock's contract menu and its question over everything else (S2b).
+	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
+	RenderMapContract(runtime);
 }
 
 void RenderPresentation(
@@ -3669,6 +3910,11 @@ const FullEngineCoopClientMapTeam* GetFullEngineCoopClientMapTeam() noexcept
 	return MapTeamShown ? &MapTeam : nullptr;
 }
 
+const FullEngineCoopClientMapContract* GetFullEngineCoopClientMapContract() noexcept
+{
+	return MapTeamShown ? &MapContract : nullptr;
+}
+
 bool RefreshFullEngineCoopClientCursor() noexcept
 {
 	try
@@ -3905,7 +4151,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
 	{
-		BattleNoticeInput.reset(); SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); timeInput.reset(); MapPlot.cancel();
+		BattleNoticeInput.reset(); SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); timeInput.reset(); MapPlot.cancel(); CloseMapContract();
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
 		InputAtom event;
@@ -3932,7 +4178,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientBattleNoticeControls notice;
 	if (CaptureFullEngineCoopClientBattleNoticeControls(notice))
 	{
-		SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); timeInput.reset(); MapPlot.cancel();
+		SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); timeInput.reset(); MapPlot.cancel(); CloseMapContract();
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
 		InputAtom event;
@@ -3959,7 +4205,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientSurrenderControls surrender;
 	if (CaptureFullEngineCoopClientSurrenderControls(surrender))
 	{
-		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); timeInput.reset(); MapPlot.cancel();
+		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); timeInput.reset(); MapPlot.cancel(); CloseMapContract();
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
 		InputAtom event;
@@ -4006,7 +4252,9 @@ void HandleFullEngineCoopClientInput() noexcept
 			(void)runtime.campaignTimeFeedback(timeResult, pending);
 			(void)runtime.campaignHireFeedback(hireResult, hirePending);
 			const bool haveEconomy = runtime.campaignEconomy(economy), haveQuotes = runtime.campaignAimQuotes(quotes);
-			// The panel's message list first (S3d): its arrows, slider bar and wheel.
+			// Stock's contract menu and its question first (S2b): they sit over everything.
+			if (HandleMapContractInput(runtime, event)) continue;
+			// The panel's message list next (S3d): its arrows, slider bar and wheel.
 			if (MapPanelShown && HandleMapMessageMouse(event)) continue;
 			// Stock's map bottom panel (S3): an arrow or the speed text presses
 			// on button-down and acts on release over the same control; the
@@ -4089,7 +4337,8 @@ void HandleFullEngineCoopClientInput() noexcept
 			}
 			const bool enabled = haveCampaign && localLeader && !pending && !actionPending && !hirePending && !hireOwnsKey &&
 				!runtime.selfRetirementPending() && !RetirementConfirmation.pending() &&
-				campaign.phase == CoopSession::CoopCampaignPhase::Strategic && !campaign.arrival.decision;
+				campaign.phase == CoopSession::CoopCampaignPhase::Strategic && !campaign.arrival.decision &&
+				MapContract.state() == FullEngineCoopClientMapContract::State::Closed;
 			const auto timeAction = timeInput.handle(event.usParam, event.usEvent == KEY_DOWN, event.usEvent == KEY_UP, enabled);
 			if (timeAction)
 			{
@@ -4294,15 +4543,11 @@ bool CaptureFullEngineCoopClientCampaignControls(FullEngineCoopClientCampaignCon
 	output.retreatArmed = CampaignActionInput.retreatArmed();
 	output.enterArmed = CampaignActionInput.enterArmed();
 	output.assigning = CampaignActionInput.assigning();
-	output.contracting = CampaignActionInput.contracting();
 	output.timeLeadArmed = CampaignActionInput.timeLeadArmed();
 	output.reinforcementArmed = CampaignActionInput.reinforcementArmed();
-	output.contractChoice = CampaignActionInput.contractChoice();
-	output.dismissArmed = CampaignActionInput.dismissArmed();
 	output.assignmentCode = CampaignActionInput.assignmentCode();
 	output.assignmentStat = CampaignActionInput.assignmentStat();
-	if (const auto* member = CampaignActionInput.assigning() || CampaignActionInput.contracting()
-			? CampaignActionInput.assignedMember(groups) : nullptr)
+	if (const auto* member = CampaignActionInput.assigning() ? CampaignActionInput.assignedMember(groups) : nullptr)
 		output.assignee = member->actor;
 	output.enabled = eligible && !actionPending && !timePending && !hirePending;
 	return true;

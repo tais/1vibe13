@@ -1,16 +1,29 @@
-"""Contract probe helpers: Screen key plans and replicated roster lookup."""
+"""Contract probe helpers: stock's contract menu shading, the action address and replicated roster lookup."""
 import unittest
 
 import full_engine_coop_installed_contracts as contracts
 
 
 class ContractProbeTests(unittest.TestCase):
-    def test_choice_keys_follow_the_menu_order(self):
+    def test_menu_lines_follow_stock(self):
         c = contracts
-        self.assertEqual(c.choice_keys(c.ONE_DAY), [])
-        self.assertEqual(c.choice_keys(c.ONE_WEEK), [c.KEY_DOWN])
-        self.assertEqual(c.choice_keys(2), [c.KEY_DOWN, c.KEY_DOWN])
-        self.assertEqual(c.choice_keys(c.DISMISS), [c.KEY_UP])  # Up wraps to dismiss
+        self.assertEqual([c.FUNDS, c.SPACE, c.ONE_DAY, c.ONE_WEEK, c.TWO_WEEKS, c.DISMISS, c.CANCEL], list(range(7)))
+
+    def test_shading_follows_stock(self):
+        c = contracts
+        aim = {"aim": True, "life": 80, "salary": [1000, 6000, 11000]}
+        extensions = (1 << c.ONE_DAY) | (1 << c.ONE_WEEK) | (1 << c.TWO_WEEKS)
+        self.assertEqual(c.shaded_lines(aim, 100000), 0)
+        self.assertEqual(c.shaded_lines(aim, 6000), 1 << c.TWO_WEEKS)
+        self.assertEqual(c.shaded_lines(aim, 999), extensions)
+        # Stock compares the day's price unsigned: in debt the day stays unshaded.
+        self.assertEqual(c.shaded_lines(aim, -5), (1 << c.ONE_WEEK) | (1 << c.TWO_WEEKS))
+        self.assertEqual(c.shaded_lines(dict(aim, aim=False), 100000), extensions)
+        self.assertEqual(c.shaded_lines(dict(aim, life=c.OKLIFE - 1), 100000), extensions)
+        self.assertEqual(c.shaded_lines(dict(aim, life=c.OKLIFE), 100000), 0)
+
+    def test_actions_address_a_merc_by_slot_and_incarnation(self):
+        self.assertEqual(contracts.packed([3, 11]), 3 | (11 << 16))
 
     def test_roster_row_finds_the_exact_actor(self):
         economy = {"roster": [{"actor": [0, 1], "contract_end_minutes": 10}, {"actor": [1, 2], "contract_end_minutes": 20}]}

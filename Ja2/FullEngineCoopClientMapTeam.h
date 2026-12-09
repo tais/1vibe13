@@ -203,6 +203,17 @@ public:
 	}
 	std::int32_t hovered() const noexcept { return hovered_; }
 	std::int32_t destinationLine() const noexcept { return destinationLine_; }
+	// The sleep and contract cells that glow this frame (-1 none): the
+	// hovered row's where stock's click would act (TeamListSleepRegionMvtCallBack,
+	// TeamListContractRegionMvtCallBack), and the contract cell of the merc
+	// whose contract menu is open (RequestContractMenu's giContractHighLine).
+	void glowCells(std::int32_t sleepRow, std::int32_t contractRow) noexcept
+	{
+		sleepLine_ = sleepRow;
+		contractLine_ = contractRow;
+	}
+	std::int32_t sleepLine() const noexcept { return sleepLine_; }
+	std::int32_t contractLine() const noexcept { return contractLine_; }
 	// A route plot starting for a row's squad: that row's destination glows
 	// (TeamListDestinationRegionBtnCallBack; for a plot started on the map,
 	// HandleSettingTheSelectedListOfMercs's first merc of the squad).
@@ -243,6 +254,30 @@ public:
 			if (glow_ == 0 || glow_ == 10) glowDown_ = !glowDown_;
 			glow_ += glowDown_ ? -1 : 1;
 		}
+		// HighLightSleepLine: from 5 again on each new row.
+		if (sleepLine_ == -1) sleepGlowLine_ = NoLine;
+		else if (expired)
+		{
+			if (sleepGlowLine_ != sleepLine_)
+			{
+				sleepGlow_ = 5;
+				sleepGlowDown_ = false;
+				sleepGlowLine_ = sleepLine_;
+			}
+			if (sleepGlow_ == 0 || sleepGlow_ == 10) sleepGlowDown_ = !sleepGlowDown_;
+			sleepGlow_ += sleepGlowDown_ ? -1 : 1;
+		}
+		// ContractListRegionBoxGlow: from black whenever no cell glows.
+		if (contractLine_ == -1)
+		{
+			contractGlow_ = 0;
+			contractGlowDown_ = true;
+		}
+		else if (expired)
+		{
+			if (contractGlow_ == 0 || contractGlow_ == 10) contractGlowDown_ = !contractGlowDown_;
+			contractGlow_ += contractGlowDown_ ? -1 : 1;
+		}
 		if (nowMs - contractBase_ >= 500)
 		{
 			contractBase_ = nowMs;
@@ -256,6 +291,8 @@ public:
 	}
 	// GlowColorsA's index for the destination glow (0 black .. 10 bright red).
 	std::int32_t glow() const noexcept { return glow_; }
+	std::int32_t sleepGlow() const noexcept { return sleepGlow_; }
+	std::int32_t contractGlow() const noexcept { return contractGlow_; }
 	bool contractFlash() const noexcept { return contractFlash_; }
 	bool assignmentFlash() const noexcept { return assignmentFlash_; }
 
@@ -425,6 +462,9 @@ private:
 	std::int32_t hovered_ = -1, destinationLine_ = -1;
 	std::int32_t glow_ = 5, glowLine_ = NoLine;
 	bool glowDown_ = false;
+	std::int32_t sleepLine_ = -1, contractLine_ = -1;
+	std::int32_t sleepGlow_ = 5, sleepGlowLine_ = NoLine, contractGlow_ = 0;
+	bool sleepGlowDown_ = false, contractGlowDown_ = true;
 	std::uint64_t glowBase_ = 0, contractBase_ = 0, assignmentBase_ = 0;
 	bool contractFlash_ = false, assignmentFlash_ = false;
 	std::uint64_t cursorBase_ = 0;

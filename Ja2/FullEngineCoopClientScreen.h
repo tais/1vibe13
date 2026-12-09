@@ -19,9 +19,8 @@ struct FullEngineCoopClientCampaignControls
 	std::uint8_t destinationX = 0, destinationY = 0;
 	bool retreatArmed = false, enterArmed = false, enabled = false;
 	// Assignment mode: the addressed merc, co-op assignment code and stat.
-	bool assigning = false, contracting = false, dismissArmed = false, timeLeadArmed = false;
+	bool assigning = false, timeLeadArmed = false;
 	unsigned reinforcementArmed = 0;
-	std::uint8_t contractChoice = 0;
 	TacticalEntityId assignee{};
 	std::uint8_t assignmentCode = 0, assignmentStat = 0;
 };
@@ -132,6 +131,10 @@ class FullEngineCoopClientMapTeam;
 // Stock's team list beside the map (S2a), for the test driver; null while
 // the list is not shown.
 const FullEngineCoopClientMapTeam* GetFullEngineCoopClientMapTeam() noexcept;
+class FullEngineCoopClientMapContract;
+// Stock's contract menu from the list's contract column (S2b), for the test
+// driver; null while the list is not shown.
+const FullEngineCoopClientMapContract* GetFullEngineCoopClientMapContract() noexcept;
 // The name a team member's row shows and sorts by: the profile's nickname,
 // or for a vehicle its type's name cut to a soldier's name, as stock names
 // the vehicle's soldier.

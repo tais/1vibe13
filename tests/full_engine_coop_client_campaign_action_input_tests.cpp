@@ -6,6 +6,7 @@
 #include <Ja2/FullEngineCoopClientMapMessages.h>
 #include <Ja2/FullEngineCoopClientMapTime.h>
 #include <Ja2/FullEngineCoopClientMapTeam.h>
+#include <Ja2/FullEngineCoopClientMapContract.h>
 #include <Ja2/FullEngineCoopClientTextWrap.h>
 #include <cstring>
 #include <cstdio>
@@ -131,26 +132,128 @@ void AssignmentMode()
 	CHECK(!f.input.assigning(), "a travelling group cannot be reassigned");
 }
 
-void ContractMode()
+// Stock's contract menu from the list's contract column (S2b).
+void MapContract()
 {
-	Fixture f;
-	CHECK(!f.press(Key::Contract) && f.input.contracting() && f.input.contractChoice() == 0,
-		"C opens contract mode with a one-day extension offered first");
-	(void)f.press(Key::South);
-	auto week = f.press(Key::Confirm);
-	CHECK(week && week->action == CoopCampaignAction::ExtendContract && week->destinationX == 2 && !week->destinationY &&
-		week->decision == (1u | (std::uint64_t(1) << 16)) && !f.input.contracting(),
-		"Down then Enter extends the addressed merc by one week");
-	(void)f.press(Key::Contract); (void)f.press(Key::North);
-	CHECK(f.input.contractChoice() == 3 && !f.press(Key::Confirm) && f.input.dismissArmed() && f.input.contracting(),
-		"Up wraps to dismiss, and the first Enter only arms it");
-	auto fire = f.press(Key::Confirm);
-	CHECK(fire && fire->action == CoopCampaignAction::DismissMerc && !fire->destinationX && !f.input.contracting(),
-		"the second Enter dismisses exactly the addressed merc");
-	(void)f.press(Key::Contract); (void)f.press(Key::North); (void)f.press(Key::Confirm); (void)f.press(Key::South);
-	CHECK(!f.input.dismissArmed() && f.input.contractChoice() == 0, "changing the choice disarms a dismissal");
-	(void)f.press(Key::Cancel);
-	CHECK(!f.input.contracting() && !f.press(Key::Confirm), "Esc leaves contract mode without a request");
+	using Contract = FullEngineCoopClientMapContract;
+	CoopCampaignTeam team;
+	team.sessionEpoch = 7; team.revision = 1; team.available = true; team.memberCount = 2;
+	auto& aim = team.members[0];
+	aim.actor = {3, 11}; aim.profile = 7; aim.life = 80; aim.lifeMax = 80; aim.aimMerc = true;
+	aim.salary = {1000, 6000, 11000};
+	auto& other = team.members[1];
+	other.actor = {4, 12}; other.profile = 60; other.life = 70; other.lifeMax = 70;
+	const auto shadedLines = [](const CoopCampaignTeamMember& member, bool known, std::int32_t balance) {
+		unsigned mask = 0;
+		for (std::uint8_t line = 0; line < Contract::LineCount; ++line)
+			if (Contract::Shaded(member, line, known, balance)) mask |= 1u << line;
+		return mask;
+	};
+	constexpr unsigned extensions = (1u << Contract::Day) | (1u << Contract::Week) | (1u << Contract::TwoWeeks);
+
+	// CanExtendContractForCharSlot (and the dead's Remove Merc menu, not here).
+	CHECK(Contract::Available(aim) && Contract::Available(other), "living mercs on the map have the menu");
+	auto away = aim; away.assignment = FullEngineCoopClientMapTeam::InTransit;
+	CHECK(!Contract::Available(away), "no menu in transit");
+	away.assignment = FullEngineCoopClientMapTeam::Pow;
+	CHECK(!Contract::Available(away), "no menu for a POW");
+	away = aim; away.vehicleActor = true; away.vehiclePassengers = true;
+	CHECK(!Contract::Available(away), "no menu for a vehicle carrying passengers");
+	away.vehiclePassengers = false;
+	CHECK(Contract::Available(away), "an empty vehicle has the menu");
+	away = aim; away.life = 0;
+	CHECK(!Contract::Available(away), "the dead have stock's Remove Merc menu, not this one");
+
+	// HandleShadingOfLinesForContractMenu.
+	CHECK(shadedLines(aim, true, 100000) == 0, "an AIM merc with the money in the bank: nothing shaded");
+	CHECK(shadedLines(aim, true, 6000) == (1u << Contract::TwoWeeks), "a price above the balance is shaded");
+	CHECK(shadedLines(aim, true, 999) == extensions, "no price within the balance");
+	CHECK(shadedLines(aim, true, -5) == ((1u << Contract::Week) | (1u << Contract::TwoWeeks)),
+		"in debt, stock's unsigned day comparison leaves the day unshaded");
+	CHECK(shadedLines(other, true, 100000) == extensions, "only AIM contracts extend");
+	auto hurt = aim; hurt.life = Contract::OkLife - 1;
+	CHECK(shadedLines(hurt, true, 100000) == extensions, "a merc below OKLIFE cannot decide");
+	hurt.life = Contract::OkLife;
+	CHECK(shadedLines(hurt, true, 100000) == 0, "OKLIFE is enough");
+	CHECK(shadedLines(aim, false, 0) == extensions, "an unknown balance shades the extensions");
+
+	// Opening, highlight and the lines.
+	Contract menu;
+	CHECK(menu.state() == Contract::State::Closed && !menu.open() && !menu.confirming(), "closed at first");
+	CHECK(!menu.openFor(away, 100, 200) && menu.state() == Contract::State::Closed, "no menu for the dead");
+	CHECK(menu.openFor(aim, 100, 200) && menu.open() && menu.merc() == aim.actor && menu.x() == 115 && menu.y() == 200,
+		"the menu opens 15 pixels right of the mouse");
+	menu.hover(Contract::Week, aim, true, 100000);
+	CHECK(menu.highlight() == Contract::Week, "the line under the mouse lights");
+	menu.hover(Contract::Funds, aim, true, 100000);
+	CHECK(menu.highlight() == -1, "the title never lights");
+	menu.hover(Contract::TwoWeeks, aim, true, 6000);
+	CHECK(menu.highlight() == -1, "a shaded line never lights");
+	menu.hover(-1, aim, true, 100000);
+	CHECK(menu.highlight() == -1, "off the lines nothing lights");
+	auto choice = menu.release(Contract::TwoWeeks, false, aim, true, 6000);
+	CHECK(!choice.send && menu.open(), "a shaded line does nothing");
+	choice = menu.release(Contract::Funds, false, aim, true, 100000);
+	CHECK(!choice.send && menu.open(), "the title does nothing");
+	choice = menu.release(Contract::Week, false, aim, true, 100000);
+	CHECK(choice.send && !choice.dismiss && choice.length == 2 && choice.merc == aim.actor &&
+		menu.state() == Contract::State::Closed, "a week extends that merc's contract and closes the menu");
+	CHECK(menu.openFor(aim, 0, 0) && !menu.release(Contract::Cancel, false, aim, true, 100000).send && !menu.open(),
+		"Cancel closes the menu");
+	CHECK(menu.openFor(aim, 0, 0) && !menu.release(Contract::Day, true, aim, true, 100000).send && !menu.open(),
+		"a right click on a line closes the menu");
+	CHECK(menu.openFor(aim, 0, 0) && !menu.release(-1, false, aim, true, 100000).send && !menu.open(),
+		"a click off the menu closes it");
+
+	// Dismiss and stock's "Are you sure?".
+	CHECK(menu.openFor(other, 0, 0), "a merc from elsewhere has the menu to be dismissed");
+	choice = menu.release(Contract::Dismiss, false, other, true, 0);
+	CHECK(!choice.send && menu.confirming() && !menu.open() && menu.merc() == other.actor,
+		"Dismiss closes the menu and asks first");
+	choice = menu.release(Contract::Day, false, other, true, 0);
+	CHECK(!choice.send && menu.confirming(), "the question takes no menu clicks");
+	choice = menu.answer(false);
+	CHECK(!choice.send && menu.state() == Contract::State::Closed, "NO fires nobody");
+	(void)menu.openFor(other, 0, 0);
+	(void)menu.release(Contract::Dismiss, false, other, true, 0);
+	choice = menu.answer(true);
+	CHECK(choice.send && choice.dismiss && choice.merc == other.actor && menu.state() == Contract::State::Closed,
+		"YES dismisses exactly that merc");
+	CHECK(!menu.answer(true).send, "no question, no answer");
+
+	// The menu follows its merc on the replicated team.
+	(void)menu.openFor(aim, 0, 0);
+	CHECK(menu.follow(&team) == &team.members[0] && menu.open(), "the menu stays while its merc can have it");
+	team.members[0].assignment = FullEngineCoopClientMapTeam::Pow;
+	CHECK(!menu.follow(&team) && !menu.open(), "the menu closes once its merc can no longer have it");
+	team.members[0].assignment = 0;
+	(void)menu.openFor(other, 0, 0);
+	(void)menu.release(Contract::Dismiss, false, other, true, 0);
+	team.members[1].actor.incarnation = 13;
+	CHECK(!menu.follow(&team) && menu.state() == Contract::State::Closed, "the question closes once its merc is gone");
+	(void)menu.openFor(aim, 0, 0);
+	CHECK(!menu.follow(nullptr) && !menu.open(), "no team, no menu");
+
+	// The sleep and contract cells' glows (HighLightSleepLine, ContractListRegionBoxGlow).
+	FullEngineCoopClientMapTeam list;
+	list.tick(1000, false);
+	CHECK(list.sleepLine() == -1 && list.contractLine() == -1 && list.contractGlow() == 0, "no cell glows at first");
+	list.glowCells(2, 4);
+	list.tick(1070, false);
+	CHECK(list.sleepLine() == 2 && list.sleepGlow() == 6 && list.contractLine() == 4 && list.contractGlow() == 1,
+		"the sleep glow starts from 5, the contract glow from black, each a step per 70 ms");
+	list.tick(1100, false);
+	CHECK(list.sleepGlow() == 6 && list.contractGlow() == 1, "no step before the glow timer runs out");
+	for (std::uint64_t now = 1140; now <= 1140 + 70 * 7; now += 70) list.tick(now, false);
+	CHECK(list.contractGlow() == 9, "the contract glow climbs to bright red");
+	list.glowCells(3, 4);
+	list.tick(2000, false);
+	CHECK(list.sleepGlow() == 6 && list.contractGlow() == 10, "a new sleep row starts over; the contract glow walks on");
+	list.tick(2070, false);
+	CHECK(list.contractGlow() == 9, "and turns back at the top");
+	list.glowCells(-1, -1);
+	list.tick(2140, false);
+	CHECK(list.contractGlow() == 0 && list.sleepLine() == -1, "with nothing glowing the contract glow goes black");
 }
 
 void TimeLeadConfirmation()
@@ -574,8 +677,8 @@ void MapPlot()
 	// the plot when one is armed, and every prompt when a plot starts).
 	Fixture keys;
 	CHECK(!keys.input.armed(), "nothing armed at first");
-	(void)keys.press(Key::Contract);
-	CHECK(keys.input.contracting() && keys.input.armed(), "the contract menu counts as armed");
+	(void)keys.press(Key::Assign);
+	CHECK(keys.input.assigning() && keys.input.armed(), "the assignment prompt counts as armed");
 	keys.input.cancel();
 	CHECK(!keys.input.armed(), "cancel clears it");
 	(void)keys.press(Key::East);
@@ -1003,4 +1106,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); ContractMode(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); MapContract(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }

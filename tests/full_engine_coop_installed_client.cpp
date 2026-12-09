@@ -11,6 +11,8 @@
 #include <Ja2/FullEngineCoopClientScreen.h>
 #include <Ja2/FullEngineCoopClientMapPanel.h>
 #include <Ja2/FullEngineCoopClientMapMessages.h>
+#include <Ja2/FullEngineCoopClientMapContract.h>
+#include <Ja2/FullEngineCoopClientMapContractPanel.h>
 #include <Ja2/FullEngineCoopClientMapTeamPanel.h>
 #include <Ja2/FullEngineCoopClientStrategicMap.h>
 #include <Ja2/FullEngineCoopClientDoorMenuPolicy.h>
@@ -576,7 +578,7 @@ void ReplyCampaignUi(std::uint64_t request) noexcept
 		std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"decision\":%llu,"
 			"\"selected\":[%u,%u],\"destination\":[%u,%u],\"retreat_armed\":%s,\"enter_armed\":%s,\"enabled\":%s,"
 			"\"assigning\":%s,\"assignee\":[%u,%u],\"assignment_code\":%u,\"assignment_stat\":%u,"
-			"\"contracting\":%s,\"contract_choice\":%u,\"dismiss_armed\":%s,\"time_lead_armed\":%s,\"reinforcement_armed\":%u",
+			"\"time_lead_armed\":%s,\"reinforcement_armed\":%u",
 			static_cast<unsigned long long>(controls.sessionEpoch), static_cast<unsigned long long>(controls.controlRevision),
 			static_cast<unsigned long long>(controls.groupsRevision), static_cast<unsigned long long>(controls.decision),
 			unsigned(controls.selected.slot), unsigned(controls.selected.incarnation),
@@ -584,7 +586,6 @@ void ReplyCampaignUi(std::uint64_t request) noexcept
 			controls.enterArmed ? "true" : "false", controls.enabled ? "true" : "false",
 			controls.assigning ? "true" : "false", unsigned(controls.assignee.slot), unsigned(controls.assignee.incarnation),
 			unsigned(controls.assignmentCode), unsigned(controls.assignmentStat),
-			controls.contracting ? "true" : "false", unsigned(controls.contractChoice), controls.dismissArmed ? "true" : "false",
 			controls.timeLeadArmed ? "true" : "false", controls.reinforcementArmed);
 	std::fputs("}", stdout); FlushReply();
 }
@@ -861,14 +862,17 @@ void ReplyCampaignInput(std::uint64_t request, const CampaignInputArguments& val
 		controls.decision != values[3] || controls.selected.slot != values[4] || controls.selected.incarnation != values[5] ||
 		controls.destinationX != values[6] || controls.destinationY != values[7] ||
 		((controls.retreatArmed ? 1u : 0u) | (controls.enterArmed ? 2u : 0u) | (controls.assigning ? 4u : 0u) |
-		 (controls.contracting ? 8u : 0u) | (controls.dismissArmed ? 16u : 0u) | (controls.timeLeadArmed ? 32u : 0u) |
+		 (controls.timeLeadArmed ? 32u : 0u) |
 		 (controls.reinforcementArmed == 1 ? 64u : controls.reinforcementArmed == 2 ? 128u : 0u)) != values[8])
 	{ ReplyError(request, "campaign input requires exact current strategic screen choices and an idle input queue"); return; }
-	constexpr std::array<UINT32, 21> keys{{TAB, '[', UPARROW, DNARROW, LEFTARROW, RIGHTARROW,
-		ENTER, ESC, 'a', 's', 'e', 'r', 'p', '1', '2', '3', 'o', 'c', 't', 'y', 'n'}};
+	// Key 18 was 'c', the contract keys the list's contract column retired
+	// (S2b); the later keys keep their numbers. Key 22 is stock's Space on the
+	// map (S3's time toggle).
+	constexpr std::array<UINT32, 22> keys{{TAB, '[', UPARROW, DNARROW, LEFTARROW, RIGHTARROW,
+		ENTER, ESC, 'a', 's', 'e', 'r', 'p', '1', '2', '3', 'o', 0, 't', 'y', 'n', SPACE}};
 	const auto key = static_cast<unsigned>(values[9]);
-	if (!key || key > keys.size()) { ReplyError(request, "unknown campaign screen key"); return; }
-	if (key >= 13 && key <= 16)
+	if (!key || key > keys.size() || !keys[key - 1]) { ReplyError(request, "unknown campaign screen key"); return; }
+	if ((key >= 13 && key <= 16) || key == 22)
 	{
 		CoopSession::CoopCampaignStatus status; bool leader = false;
 		if (!GetFullEngineCoopClientRuntime().campaignStatus(status, leader) || !leader || status.arrival.decision)
@@ -1693,7 +1697,8 @@ void PrintMapTeam() noexcept
 		: FullEngineCoopClientMapTeam::Sector{};
 	std::printf(",\"team\":{\"shown\":%s,\"frames\":%llu,\"count\":%llu,\"first\":%llu,\"shown_rows\":%llu,"
 		"\"method\":%u,\"ascending\":%s,\"selected_row\":%d,\"selected_sector\":[%u,%u,%u],\"hovered\":%d,"
-		"\"destination_line\":%d,\"glow\":%d,\"drawn_glow\":%d,\"order\":[",
+		"\"destination_line\":%d,\"glow\":%d,\"drawn_glow\":%d,\"sleep_line\":%d,\"contract_line\":%d,"
+		"\"drawn_sleep_glow\":%d,\"drawn_contract_glow\":%d,\"order\":[",
 		team != nullptr ? "true" : "false", static_cast<unsigned long long>(listed.frames),
 		static_cast<unsigned long long>(team != nullptr ? team->count() : 0),
 		static_cast<unsigned long long>(team != nullptr ? team->first() : 0),
@@ -1702,7 +1707,9 @@ void PrintMapTeam() noexcept
 		team != nullptr && team->ascending() ? "true" : "false", static_cast<int>(team != nullptr ? team->selectedRow() : -1),
 		unsigned(chosen.x), unsigned(chosen.y), unsigned(chosen.z), static_cast<int>(team != nullptr ? team->hovered() : -1),
 		static_cast<int>(team != nullptr ? team->destinationLine() : -1), static_cast<int>(team != nullptr ? team->glow() : -1),
-		static_cast<int>(listed.glow));
+		static_cast<int>(listed.glow), static_cast<int>(team != nullptr ? team->sleepLine() : -1),
+		static_cast<int>(team != nullptr ? team->contractLine() : -1), static_cast<int>(listed.sleepGlow),
+		static_cast<int>(listed.contractGlow));
 	for (std::size_t row = 0; team != nullptr && row < team->count(); ++row)
 		std::printf("%s[%u,%u]", row ? "," : "", unsigned(team->actor(row).slot), unsigned(team->actor(row).incarnation));
 	std::printf("],\"members\":[");
@@ -1720,14 +1727,16 @@ void PrintMapTeam() noexcept
 		std::printf(",\"assignment\":%d,\"sector\":[%u,%u,%u],\"between\":%s,\"destination\":[%u,%u],"
 			"\"from_path\":%s,\"asleep\":%s,\"sleep_changeable\":%s,\"life\":%u,\"vehicle\":%u,"
 			"\"contract_end\":%d,\"contract_sort_timed\":%s,\"timed_contract\":%s,\"assignment_done\":%s,"
-			"\"progress\":[%u,%u]}",
+			"\"progress\":[%u,%u],\"aim\":%s,\"passengers\":%s,\"salary\":[%u,%u,%u]}",
 			static_cast<int>(member.assignment), unsigned(member.x), unsigned(member.y), unsigned(member.z),
 			member.betweenSectors ? "true" : "false", unsigned(member.destinationX), unsigned(member.destinationY),
 			member.destinationFromPath ? "true" : "false", member.asleep ? "true" : "false",
 			member.sleepChangeable ? "true" : "false", unsigned(member.life), unsigned(member.vehicle),
 			static_cast<int>(member.contractEnd), member.contractSortTimed ? "true" : "false",
 			member.timedContract ? "true" : "false", member.assignmentDone ? "true" : "false",
-			unsigned(member.progress), unsigned(member.progressMax));
+			unsigned(member.progress), unsigned(member.progressMax), member.aimMerc ? "true" : "false",
+			member.vehiclePassengers ? "true" : "false", unsigned(member.salary[0]), unsigned(member.salary[1]),
+			unsigned(member.salary[2]));
 	}
 	std::printf("],\"rows\":[");
 	for (std::size_t index = 0; index < listed.rowCount && index < listed.rows.size(); ++index)
@@ -1740,9 +1749,10 @@ void PrintMapTeam() noexcept
 		PrintAsciiField("destination", row.destination.data());
 		PrintAsciiField("departure", row.departure.data());
 		std::printf(",\"colour\":%u,\"assignment_colour\":%u,\"departure_colour\":%u,\"asleep\":%s,\"arrow\":%s,"
-			"\"glow\":%s,\"bar\":%d}", unsigned(row.colour), unsigned(row.assignmentColour),
-			unsigned(row.departureColour), row.asleep ? "true" : "false", row.arrow ? "true" : "false",
-			row.glow ? "true" : "false", static_cast<int>(row.bar));
+			"\"glow\":%s,\"sleep_glow\":%s,\"contract_glow\":%s,\"bar\":%d}", unsigned(row.colour),
+			unsigned(row.assignmentColour), unsigned(row.departureColour), row.asleep ? "true" : "false",
+			row.arrow ? "true" : "false", row.glow ? "true" : "false", row.sleepGlow ? "true" : "false",
+			row.contractGlow ? "true" : "false", static_cast<int>(row.bar));
 	}
 	std::printf("],\"sort_frames\":[");
 	for (std::size_t button = 0; button < listed.sortFrames.size(); ++button)
@@ -1778,6 +1788,36 @@ void PrintMapTeam() noexcept
 	std::printf(",\"status_box\":");
 	PrintTeamRect(box);
 	std::printf("}");
+}
+
+// The MAP reply's contract menu (S2b): the model's state and merc, and what
+// the menu and its "Are you sure?" drew last (where their lines and buttons are).
+void PrintMapContract() noexcept
+{
+	const FullEngineCoopClientMapContract* contract = GetFullEngineCoopClientMapContract();
+	const FullEngineCoopClientMapContractDrawn& drawn = GetFullEngineCoopClientMapContractDrawn();
+	const TacticalEntityId merc = contract != nullptr ? contract->merc() : TacticalEntityId{};
+	std::printf(",\"contract\":{\"state\":%u,\"merc\":[%u,%u],\"highlight\":%d,\"frames\":%llu,\"menu\":%s,"
+		"\"menu_rect\":[%d,%d,%d,%d],\"line_top\":%d,\"line_height\":%d,\"shaded\":%u,\"drawn_highlight\":%d,\"lines\":[",
+		unsigned(contract != nullptr ? static_cast<unsigned>(contract->state()) : 0u), unsigned(merc.slot),
+		unsigned(merc.incarnation), static_cast<int>(contract != nullptr ? contract->highlight() : -1),
+		static_cast<unsigned long long>(drawn.frames), drawn.menu ? "true" : "false", static_cast<int>(drawn.menuX),
+		static_cast<int>(drawn.menuY), static_cast<int>(drawn.menuWidth), static_cast<int>(drawn.menuHeight),
+		static_cast<int>(drawn.lineTop), static_cast<int>(drawn.lineHeight), unsigned(drawn.shaded),
+		static_cast<int>(drawn.highlight));
+	for (std::size_t line = 0; line < drawn.lines.size(); ++line)
+	{
+		std::printf("%s\"", line ? "," : "");
+		for (const wchar_t* at = drawn.lines[line].data(); *at != L'\0'; ++at)
+			std::putchar(*at >= 32 && *at < 127 && *at != L'"' && *at != L'\\' ? static_cast<char>(*at) : '?');
+		std::printf("\"");
+	}
+	std::printf("],\"question\":%s,\"question_rect\":[%d,%d,%d,%d],\"buttons\":[[%d,%d,%d,%d],[%d,%d,%d,%d]],"
+		"\"pressed\":%d}", drawn.question ? "true" : "false", static_cast<int>(drawn.questionX),
+		static_cast<int>(drawn.questionY), static_cast<int>(drawn.questionWidth), static_cast<int>(drawn.questionHeight),
+		static_cast<int>(drawn.buttonX[0]), static_cast<int>(drawn.buttonY[0]), static_cast<int>(drawn.buttonWidth),
+		static_cast<int>(drawn.buttonHeight), static_cast<int>(drawn.buttonX[1]), static_cast<int>(drawn.buttonY[1]),
+		static_cast<int>(drawn.buttonWidth), static_cast<int>(drawn.buttonHeight), static_cast<int>(drawn.pressed));
 }
 
 void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
@@ -1870,6 +1910,7 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	}
 	std::printf("}");
 	PrintMapTeam();
+	PrintMapContract();
 	std::printf("}");
 	FlushReply();
 }
@@ -4109,8 +4150,8 @@ private:
 			}
 			if (!parsed || !cursor.exhausted() || !values[0] || !values[1] || !values[2] ||
 				values[4] > 255 || values[5] > UINT32_MAX || values[6] > 16 || values[7] > 16 || values[8] > 255 ||
-				!values[9] || values[9] > 21)
-				ReplyError(request, "CAMPAIGN_INPUT requires exact session/control/groups/decision/group/destination/retreat state and key 1..16");
+				!values[9] || values[9] > 22)
+				ReplyError(request, "CAMPAIGN_INPUT requires exact session/control/groups/decision/group/destination/retreat state and key 1..22");
 			else ReplyCampaignInput(request, values, campaignUiInputs_);
 			return;
 		}

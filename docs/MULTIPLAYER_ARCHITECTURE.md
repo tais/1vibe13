@@ -528,15 +528,19 @@ coordinates, nonadjacent next legs and inconsistent slices are rejected.
 
 The team list beside the client's map (S2a) reads a third server-only
 observation, `coop.campaign.team`, at the same protocol version: a 32-byte
-header (magic `J2TM`, session/revision, availability, count) and one 32-byte
-record per merc on the player team (at most 260: 8,352 bytes). A record holds
+header (magic `J2TM`, session/revision, availability, count) and one 48-byte
+record per merc on the player team (at most 260: 12,512 bytes). A record holds
 what stock's list shows and sorts by: the actor and profile, assignment,
 sector and between-sectors flag, the Destination column's sector, life,
 vehicle and its type, sleep and whether it can change, a facility flag,
 contract end and length with stock's two "timed" rules (the column's and the
 sort's), the assignment-done flag, a known POW location, the vehicle flags and
-the training bar's progress. Records are sorted by slot; duplicates, invalid
-sectors and unknown flag bits are rejected. The server captures it read-only
+the training bar's progress. Since S2b it also holds what stock's contract
+menu needs: whether the merc is an AIM merc, whether a vehicle carries
+passengers, and an AIM merc's three prices (a day, a week, two weeks, from the
+profile; zero for anyone else, at most `0x7FFFFFFF`). Records are sorted by
+slot; duplicates, invalid sectors, unknown flag bits, nonzero spare bytes,
+prices on a non-AIM merc and passengers without a vehicle are rejected. The server captures it read-only
 (`Ja2/DedicatedCoopCampaignTeam.cpp`) at the same stable phases as the groups
 and sends it through the economic observation's delivery on change. It is
 display only: no action or receipt waits on it.

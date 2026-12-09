@@ -351,6 +351,8 @@ void RenderFullEngineCoopClientMapTeam(const FullEngineCoopClientMapTeamView& vi
 		drawn.arrow = row.arrow;
 		drawn.asleep = row.asleep;
 		drawn.glow = row.glow;
+		drawn.sleepGlow = row.sleepGlow;
+		drawn.contractGlow = row.contractGlow;
 	}
 	for (std::size_t index = rows; index < Drawn.rows.size(); ++index) Drawn.rows[index] = {};
 
@@ -366,36 +368,41 @@ void RenderFullEngineCoopClientMapTeam(const FullEngineCoopClientMapTeamView& vi
 			BltVideoObject(FRAME_BUFFER, sleep, 0, UI_CHARLIST.xSleep + 2, top, VO_BLT_SRCTRANSPARENCY, nullptr);
 	}
 
-	// The destination glow (HighLightDestLine): a red box around the rows
-	// getting a route plotted, its shade walking with stock's glow timer.
-	Drawn.glow = -1;
-	bool any = false;
-	for (std::size_t index = 0; index < rows; ++index) any = any || view.rows[index].glow;
-	if (any)
+	// The cells' glows, a red box whose shade walks with stock's glow timer:
+	// the rows getting a route plotted (HighLightDestLine), and the sleep and
+	// contract cells (HighLightSleepLine, ContractListRegionBoxGlow).
+	const auto glowColumn = [&](bool FullEngineCoopClientMapTeamRow::*flag, std::int32_t shadeIndex, int x, int width)
+		-> std::int32_t
 	{
-		const std::int32_t shade = std::clamp(view.glow, 0, 10);
+		bool any = false;
+		for (std::size_t index = 0; index < rows; ++index) any = any || view.rows[index].*flag;
+		if (!any) return -1;
+		const std::int32_t shade = std::clamp(shadeIndex, 0, 10);
 		const PIXEL glow = Get16BPPColor(FROMRGB(static_cast<UINT8>(25 * shade), 0, 0));
 		UINT32 destPitch = 0;
 		UINT8* buffer = LockVideoSurface(FRAME_BUFFER, &destPitch);
-		if (buffer != nullptr)
+		if (buffer == nullptr) return -1;
+		SetClippingRegionAndImageWidth(destPitch, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+		const int height = RowHeight() + 2;
+		for (std::size_t index = 0; index < rows; ++index)
 		{
-			SetClippingRegionAndImageWidth(destPitch, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
-			const int x = UI_CHARLIST.xETA, width = UI_CHARLIST.widthETA, height = RowHeight() + 2;
-			for (std::size_t index = 0; index < rows; ++index)
-			{
-				if (!view.rows[index].glow) continue;
-				const int r = static_cast<int>(index);
-				const int y = (UI_CHARLIST.yOffset * r - 1) + (UI_CHARLIST.y + r * RowHeight());
-				if (index == 0 || !view.rows[index - 1].glow) LineDraw(TRUE, x, y, x + width, y, glow, buffer);
-				if (index + 1 >= rows || !view.rows[index + 1].glow)
-					LineDraw(TRUE, x, y + height, x + width, y + height, glow, buffer);
-				LineDraw(TRUE, x, y, x, y + height, glow, buffer);
-				LineDraw(TRUE, x + width, y, x + width, y + height, glow, buffer);
-			}
-			UnLockVideoSurface(FRAME_BUFFER);
-			Drawn.glow = shade;
+			if (!(view.rows[index].*flag)) continue;
+			const int r = static_cast<int>(index);
+			const int y = (UI_CHARLIST.yOffset * r - 1) + (UI_CHARLIST.y + r * RowHeight());
+			if (index == 0 || !(view.rows[index - 1].*flag)) LineDraw(TRUE, x, y, x + width, y, glow, buffer);
+			if (index + 1 >= rows || !(view.rows[index + 1].*flag))
+				LineDraw(TRUE, x, y + height, x + width, y + height, glow, buffer);
+			LineDraw(TRUE, x, y, x, y + height, glow, buffer);
+			LineDraw(TRUE, x + width, y, x + width, y + height, glow, buffer);
 		}
-	}
+		UnLockVideoSurface(FRAME_BUFFER);
+		return shade;
+	};
+	Drawn.glow = glowColumn(&FullEngineCoopClientMapTeamRow::glow, view.glow, UI_CHARLIST.xETA, UI_CHARLIST.widthETA);
+	Drawn.sleepGlow = glowColumn(&FullEngineCoopClientMapTeamRow::sleepGlow, view.sleepGlow, UI_CHARLIST.xSleep,
+		UI_CHARLIST.widthSleep);
+	Drawn.contractGlow = glowColumn(&FullEngineCoopClientMapTeamRow::contractGlow, view.contractGlow,
+		UI_CHARLIST.xTimeRemaining, UI_CHARLIST.widthTimeRemaining);
 	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
 	++Drawn.frames;
 	Drawn.rowCount = rows;

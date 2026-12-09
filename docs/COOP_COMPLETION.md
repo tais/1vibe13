@@ -3812,9 +3812,11 @@ In dedicated co-op:
   that only a loaded world sets) and then removes it with `StrategicRemoveMerc`.
   A merc who will not renew (stock morale, hated or dismissed teammates, another
   contract) is a native rejection; the players then dismiss it.
-- Client: on the strategic map `C` opens contract mode for the selected group;
-  Tab picks the merc, Up/Down chooses extend 1 day / 1 week / 2 weeks /
-  dismiss, Enter extends; a dismissal needs a second Enter.
+- Client: on the strategic map `C` opened contract mode for the selected group;
+  Tab picked the merc, Up/Down chose extend 1 day / 1 week / 2 weeks /
+  dismiss, Enter extended; a dismissal needed a second Enter. Since S2b
+  (below) stock's contract menu from the team list's contract column does
+  this instead, and the `C` keys are gone.
 
 Simplifications against stock, documented rather than hidden: life insurance is
 not extended on renewal (the stock prompt is a modal box), the stock
@@ -7240,7 +7242,7 @@ Also:
 
 Differences from stock, for later slices:
 - The assignment, sleep and contract columns only select the merc; their
-  menus come later. A right click on a name only selects (stock also opens
+  menus come later (S2b, below, brings the sleep and contract columns). A right click on a name only selects (stock also opens
   the inventory outside the 1280x720 layout); stock's right click selects
   the sector only for rebel command, and that quirk is kept.
 - A right click on the destination ends only the local plot; stock also
@@ -7295,3 +7297,119 @@ Installed evidence (`full_engine_coop_installed_map_team.py`):
   deployment", "R: choose retreat", then the leader line; the held-time
   note no longer fit and was dropped. The list beside it showed the squad
   at B11 bound for D13.
+
+## Strategic map S2b: stock's contract menu and the sleep column (protocol + server + client)
+
+The team list's contract column now opens stock's contract menu, and its
+sleep column puts a merc to sleep or wakes him, as stock's do. The
+contract keys (`C`, Tab, Up/Down, Enter, Enter again to dismiss) are gone.
+Every choice is a campaign action the server checks again, as before:
+`ExtendContract` (kind 15), `DismissMerc` (16) and `SetAssignment` (14) with
+the rest and wake codes.
+
+What the server sends: the team record (`coop.campaign.team`) grows from 32
+to 48 bytes (12,512 bytes at most) with what the menu needs: whether the merc
+is an AIM merc, whether a vehicle carries passengers, and an AIM merc's three
+prices (stock's `sSalary`, `uiWeeklySalary` and `uiBiWeeklySalary`; zero for
+anyone else). The protocol version stays; the decoder rejects unknown flag
+bits, nonzero spare bytes, prices on a non-AIM merc and passengers without a
+vehicle.
+
+The menu (`Ja2/FullEngineCoopClientMapContract.h`, pure and unit-tested; drawn
+by `Ja2/FullEngineCoopClientMapContractPanel.cpp`), as stock's
+`TeamListContractRegionBtnCallBack`, `CreateContractBox` and
+`ContractMenuBtnCallback`:
+- A left click in a merc's contract column selects him, ends a route plot and
+  opens the menu 15 pixels right of the mouse, unless he is in transit, a POW
+  or a vehicle carrying passengers (`CanExtendContractForCharSlot`). A right
+  click there only ends a plot.
+- Stock's popup box with stock's lines, font and colours: the title in yellow,
+  a blank line, a day, a week and two weeks with the merc's prices ("Offer
+  One Week ( $1,950 )"), Dismiss and Cancel. The cell glows in stock's reds
+  while the mouse is over it and while its menu is open.
+- Stock's shading: the three offers are grey unless the merc is an AIM merc
+  with at least `OKLIFE` and the shared balance covers the price (the day's
+  price compared unsigned, as stock does, so in debt the day stays offered;
+  the server then refuses it). The line under the mouse lights white, except
+  the title and the grey lines.
+- A day, a week or two weeks sends the extension and closes the menu. Cancel,
+  a right click and any click off the menu close it; Esc too. A grey line
+  does nothing.
+- Dismiss closes the menu and asks stock's "Are you sure?"
+  (`gzLateLocalizedString[48]`) in stock's basic message box, centred over
+  the map, with stock's YES and NO buttons (pressed on button-down, acting on
+  release over the same button). YES, Enter or `y` dismisses the merc; NO,
+  Esc or `n` does not. The question takes all input while it shows.
+
+The sleep column, as stock's `TeamListSleepRegionBtnCallBack`: a left click
+selects the merc and, if his sleep can change, asks for stock's
+`SetMercAsleep` (or `SetMercAwake` for a sleeper) as a `SetAssignment`. The
+cell glows in stock's reds under the mouse when his sleep can change. The
+server's refusal (for example a merc who is not tired) shows as the action's
+result.
+
+While the menu or its question shows, the time controls are held (stock's
+`AllowedToTimeCompress`): the bottom panel's arrows, Space, + and - and the
+leader's older time keys send nothing. A battle notice, a surrender offer, a
+Meanwhile scene, an arrival decision, the hiring screen or leaving the
+campaign close the menu and its question, as stock's
+`InitPreBattleInterface` hides them; the menu and the sleep column don't
+open then. A choice the client could not send (its own request still in
+flight) leaves the menu or the question up, its result line saying why. A
+menu or question whose box could not be drawn closes rather than take input
+unseen. (All found in review: before, Space ran the clock under the menu, a
+key meant for a battle notice could answer the question left behind, and a
+choice made while a request was in flight was lost with the menu.)
+
+Differences from stock, for later slices:
+- The shared clock does not pause while the menu or the question shows
+  (stock pauses the game). The menu closes by itself when its merc leaves the
+  team or can no longer have one, so a decision can't land on someone else.
+- A dead merc's menu (stock's Remove Merc) is not here, nor the menus for
+  several selected mercs (no Ctrl or Shift multi-select yet).
+- No salary quote when the menu opens (stock's merc remarks on a raise) and
+  no life insurance on renewal (as since 3.3).
+- The sleep click does not wake or sleep the merc's trainers or trainees with
+  him (HAM's `HandleTraining*Synchronize`) or the other selected mercs.
+- A passenger of a moving vehicle: stock lets him sleep, but the server
+  refuses every assignment change between sectors (vehicles are deferred),
+  so his sleep cell glows and the click comes back refused.
+
+Tests: `MapContract` in `full_engine_coop_client_campaign_action_input_tests`
+(who has the menu, stock's shading with the unsigned day and the unknown
+balance, opening, highlighting, every line's click, the question's answers,
+following the merc, the sleep and contract cells' glows);
+`coop_campaign_team_tests` (the 48-byte record, its golden bytes and the new
+rejections); ratchet rules (the menu's rules; the panel draws stock's popup
+box and message box from its view; the Screen sends the choices as campaign
+actions and gives the menu the mouse first; none uses the native menu, its
+globals or the native contract handling; the campaign keys no longer decide
+contracts); the probe's helper tests. The test client's `MAP` reply now
+carries the menu (state, merc, highlight, its drawn lines, shading and where
+its lines and the question's buttons are), the new record fields and the
+cells' glows; its `CAMPAIGN_UI` reply drops the contract keys' fields, and
+`CAMPAIGN_INPUT` key 18 (the retired `C`) is refused while key 22 is the
+map's Space for the time leader.
+
+Installed evidence (`full_engine_coop_installed_contracts.py`, now with the
+mouse): after the seeded A9 victory the leader ran the clock until the four
+starter contracts ended (day 9) and the clock held. Through stock's menu one
+player then:
+- extended the first merc due (slot 0) a week: the menu opened at 415,157
+  beside the click at 400,157 with "Contract Options:", a blank line,
+  "Offer One Day ( $340 )", "Offer One Week ( $1,950 )", "Offer Two Weeks
+  ( $3,700 )", "Dismiss" and "Cancel", nothing grey; the week lit under the
+  mouse;
+- dismissed the second merc: Dismiss, then stock's "Are you sure?" and its
+  YES button;
+- extended the other two a day each.
+$2,810 left the shared balance (the week and the two days) and the
+dismissed merc left both rosters. A click in a merc's sleep column then put
+him to sleep on both lists (`SetAssignment` rest, applied). With every
+contract decided the time leader opened a merc's menu and pressed the run
+key and Space: neither sent a time request (the client itself refuses them
+while contracts are due, so this is checked after). Esc closed the menu and
+the clock ran again. Negative controls: `--miss-line` lands the click just
+below the menu, which closes it without a request, and the probe fails; a
+client built without the menu's hold on the time controls sends the run
+key's request under the menu (60 min/sec, applied) and the probe fails.

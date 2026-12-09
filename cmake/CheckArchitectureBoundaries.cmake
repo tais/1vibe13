@@ -7231,6 +7231,119 @@ foreach(coop_map_team_screen_forbidden IN ITEMS "gCharactersList" "SortListOfMer
   endif()
 endforeach()
 
+# S2b, stock's contract menu from the team list's contract column and the
+# sleep column's toggle: the client's own menu model over the replicated team
+# (salaries, AIM and passengers in coop.campaign.team), drawn with stock's
+# popup box and stock's "Are you sure?" box; every choice is a campaign action
+# the server checks again. Never the native menu, its globals or the native
+# contract handling, and never a pause of the shared clock. The C contract
+# keys are retired.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapContract.h" coop_map_contract_raw)
+strip_cxx_comments(coop_map_contract_raw coop_map_contract_source)
+require_ordered_fragments(coop_map_contract_source
+  "The contract menu must follow stock's CanExtendContractForCharSlot and HandleShadingOfLinesForContractMenu"
+  "return member.life > 0 && member.assignment != FullEngineCoopClientMapTeam::InTransit &&"
+  "member.assignment != FullEngineCoopClientMapTeam::Pow && !member.vehiclePassengers;"
+  "if (line != Day && line != Week && line != TwoWeeks) return false;"
+  "if (!member.aimMerc || member.life < OkLife || !balanceKnown) return true;"
+  "if (line == Day) return price > static_cast<std::uint32_t>(balance);"
+  "return static_cast<std::int32_t>(price) > balance;")
+require_ordered_fragments(coop_map_contract_source
+  "The contract menu must open beside the mouse and answer clicks as stock's menu, its screen mask and its question do"
+  "x_ = mouseX + 15;"
+  "if (member == nullptr || !Available(*member))"
+  "if (state_ != State::Menu || line <= Funds || line >= LineCount) return;"
+  "if (right || line < 0 || line >= LineCount)"
+  "if (Shaded(member, at, balanceKnown, balance)) return choice;"
+  "choice.length = static_cast<std::uint8_t>(at - Day + 1);"
+  "state_ = State::Confirm;"
+  "if (state_ != State::Confirm) return choice;")
+string(REPLACE "#include \"FullEngineCoopClientMapTeam.h\"" "" coop_map_contract_rest "${coop_map_contract_source}")
+foreach(coop_map_contract_forbidden IN ITEMS "#include \"" "Text.h" "ghContractBox" "PauseGame" "MercContractHandling"
+    "BeginRemoveMercFromContract" "LaptopSaveInfo")
+  string(FIND "${coop_map_contract_rest}" "${coop_map_contract_forbidden}" coop_map_contract_position)
+  if(NOT coop_map_contract_position EQUAL -1)
+    message(FATAL_ERROR "The co-op contract menu model must stay a pure model over the replicated team (${coop_map_contract_forbidden})")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapContractPanel.cpp" coop_map_contract_panel_raw)
+strip_cxx_comments(coop_map_contract_panel_raw coop_map_contract_panel_source)
+require_ordered_fragments(coop_map_contract_panel_source
+  "The client's contract menu must be stock's popup box with CreateContractBox's settings, hit-tested as stock's line regions"
+  "FilenameForBPP(const_cast<STR>(\"INTERFACE\\\\popup.sti\"), borders.ImageFile);"
+  "if (!CreatePopUpBox(&box, dimensions, position, POPUP_BOX_FLAG_CLIP_TEXT | POPUP_BOX_FLAG_RESIZE) || box < 0)"
+  "SetMargins(box, 6, 6, 4, 4);"
+  "SetLineSpace(box, 2);"
+  "SetBoxFont(box, MAP_SCREEN_FONT);"
+  "SetBoxLineForeground(box, 0, FONT_YELLOW);"
+  "if (view->shaded & (1u << line)) ShadeStringInBox(MenuBox, static_cast<INT32>(line));"
+  "ForceUpDateOfBox(static_cast<UINT32>(MenuBox));"
+  "DisplayOnePopupBox(static_cast<UINT32>(MenuBox), FRAME_BUFFER);"
+  "Drawn.lineTop = placed.iY + static_cast<std::int32_t>(GetTopMarginSize(MenuBox));"
+  "Drawn.lineHeight = static_cast<std::int32_t>(GetLineSpace(MenuBox)) + GetFontHeight(GetBoxFont(MenuBox));")
+require_ordered_fragments(coop_map_contract_panel_source
+  "The client's \"Are you sure?\" must be stock's basic message box, centred as DoMapMessageBox centres it, with stock's buttons"
+  "QuestionBox = PrepareMercPopupBox(-1, DIALOG_MERC_POPUP_BACKGROUND, DIALOG_MERC_POPUP_BORDER, message,"
+  "QuestionDefaultWidth, 40, 10, 30, &QuestionWidth, &QuestionHeight);"
+  "const std::int32_t bottom = INV_INTERFACE_START_Y > top ? INV_INTERFACE_START_Y : SCREEN_HEIGHT;"
+  "if (!RenderMercPopUpBoxFromIndex(QuestionBox, static_cast<INT16>(x), static_cast<INT16>(y), FRAME_BUFFER))"
+  "const std::int32_t buttonY = QuestionHeight - ButtonHeight - 10;")
+foreach(coop_map_contract_panel_forbidden IN ITEMS "guiSAVEBUFFER" "Text.h" "ghContractBox" "CreateContractBox"
+    "gContractMenuRegion" "fShowContractMenu" "guiPOPUPTEX" "guiPOPUPBORDERS" "PauseGame" "DoMapMessageBox"
+    "DoMessageBox" "MercContractHandling" "MapScreenHandle")
+  string(FIND "${coop_map_contract_panel_source}" "${coop_map_contract_panel_forbidden}" coop_map_contract_panel_position)
+  if(NOT coop_map_contract_panel_position EQUAL -1)
+    message(FATAL_ERROR "The co-op client's contract menu must not use ${coop_map_contract_panel_forbidden}: it draws the view it is given into the frame buffer only")
+  endif()
+endforeach()
+require_ordered_fragments(coop_map_team_screen_source
+  "The co-op Screen must send the contract menu's choices and the sleep column's toggle as campaign actions"
+  "request.action = choice.dismiss ? CoopSession::CoopCampaignAction::DismissMerc"
+  "request.destinationX = choice.dismiss ? 0 : choice.length;"
+  "if (!SendMapContract(runtime, choice)) MapContract = before;"
+  "if (!member.sleepChangeable) return;"
+  "request.action = CoopSession::CoopCampaignAction::SetAssignment;"
+  "request.destinationX = member.asleep ? Wake : Rest;"
+  "if (!MapContractAllowed(runtime))"
+  "AnswerMapContract(runtime, before, MapContract.answer(true));"
+  "AnswerMapContract(runtime, before, MapContract.release(FullEngineCoopClientMapContractMenuLineAt(x, y),"
+  "if (hit.part == Part::Sleep || hit.part == Part::Departure)"
+  "if (member == nullptr || !MapContractAllowed(runtime)) return true;"
+  "if (hit.part == Part::Sleep) SendMapSleep(runtime, *member);"
+  "MapContract.openFor(*member, static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event))))")
+require_ordered_fragments(coop_map_team_screen_source
+  "The co-op Screen must draw stock's contract menu texts and its question, close them as stock's InitPreBattleInterface does, and give the menu the mouse before the map's other controls"
+  "!campaign.meanwhile.id && !campaign.battleNotice.id && !campaign.surrenderOffer && !campaign.campaignComplete &&"
+  "if (!MapContractAllowed(runtime)) CloseMapContract();"
+  "else member = MapContract.follow(MapTeamKnown ? &MapTeamReplica : nullptr);"
+  "(std::swprintf)(text.data(), text.size(), L\"%ls ( %ls )\", pContractStrings[line], money.c_str())"
+  "if (!GetFullEngineCoopClientMapContractDrawn().menu) CloseMapContract();"
+  "question.text = gzLateLocalizedString[48];"
+  "if (!GetFullEngineCoopClientMapContractDrawn().question) CloseMapContract();"
+  "MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !runtime.selfRetirementPending() &&"
+  "timeInput.reset(); MapPlot.cancel(); CloseMapContract();"
+  "timeInput.reset(); MapPlot.cancel(); CloseMapContract();"
+  "timeInput.reset(); MapPlot.cancel(); CloseMapContract();"
+  "if (HandleMapContractInput(runtime, event)) continue;"
+  "if (MapPanelShown && HandleMapMessageMouse(event)) continue;"
+  "MapContract.state() == FullEngineCoopClientMapContract::State::Closed;")
+foreach(coop_map_contract_screen_forbidden IN ITEMS "ghContractBox" "giContractHighLine" "giSleepHighLine"
+    "fShowContractMenu" "MercContractHandling" "BeginRemoveMercFromContract" "gDismissConfirmationSoldier"
+    "PauseGame(" "Key::Contract" "contracting" "dismissArmed" "contractChoice")
+  string(FIND "${coop_map_team_screen_source}" "${coop_map_contract_screen_forbidden}" coop_map_contract_screen_position)
+  if(NOT coop_map_contract_screen_position EQUAL -1)
+    message(FATAL_ERROR "The co-op Screen must not use ${coop_map_contract_screen_forbidden}: contracts go through the client's contract menu, as campaign actions")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCampaignActionInput.h" coop_map_contract_keys_raw)
+strip_cxx_comments(coop_map_contract_keys_raw coop_map_contract_keys_source)
+foreach(coop_map_contract_keys_forbidden IN ITEMS "Contract" "Dismiss")
+  string(FIND "${coop_map_contract_keys_source}" "${coop_map_contract_keys_forbidden}" coop_map_contract_keys_position)
+  if(NOT coop_map_contract_keys_position EQUAL -1)
+    message(FATAL_ERROR "The campaign keys must not decide contracts (${coop_map_contract_keys_forbidden}): stock's contract menu does")
+  endif()
+endforeach()
+
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a
 # map return uses (every client reconnects), at most once per
