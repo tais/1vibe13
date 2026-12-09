@@ -101,6 +101,46 @@ void TrainingBar(const TacticalActor& soldier, std::uint16_t& progress, std::uin
 	progress = value;
 	maximum = limit;
 }
+
+// The assignment menu (S2c): stock's checks behind its lines, for a merc
+// stock gives the main or EPC box (alive, no vehicle, no POW). They only read
+// the merc, the sector's mercs and their pockets.
+void WorkOutMenuChecks(TacticalActor& soldier, CoopSession::CoopCampaignTeamMember& member) noexcept
+{
+	namespace Menu = CoopSession::CoopCampaignAssignMenu;
+	member.assignMenu = member.trainable = 0;
+	const auto check = [&member](BOOLEAN allowed, std::uint16_t bit) noexcept {
+		if (allowed != FALSE) member.assignMenu = static_cast<std::uint16_t>(member.assignMenu | bit);
+	};
+	check(CanCharacterOnDuty(&soldier), Menu::OnDuty);
+	check(CanCharacterDoctor(&soldier), Menu::Doctor);
+	check(CanCharacterDoctorButDoesntHaveMedKit(&soldier), Menu::DoctorNoKit);
+	check(CanCharacterPatient(&soldier), Menu::Patient);
+	check(CanCharacterRepair(&soldier), Menu::Repair);
+	check(CanCharacterRepairButDoesntHaveARepairkit(&soldier), Menu::RepairNoKit);
+	check(DoesCharacterHaveAnyItemsToRepairInAnyPass(&soldier), Menu::RepairItems);
+	check(CanCharacterPractise(&soldier), Menu::Practise);
+	static_assert(NUM_TRAINABLE_STATS == CoopSession::CoopCampaignTrainableStats, "stock's trainable stats");
+	for (INT8 stat = HEALTH; stat < NUM_TRAINABLE_STATS; ++stat)
+		if (CanCharacterTrainStat(&soldier, stat, TRUE, FALSE) != FALSE)
+			member.trainable = static_cast<std::uint16_t>(member.trainable | (1u << stat));
+}
+
+// Stock's repair checks look through every sector-mate's pockets, so working
+// out every merc's menu checks on every capture (at least twice a server
+// frame) would cost a square of the team each time. A capture works them out
+// for a merc new to the team at once and for MenuChecksPerCapture others in
+// turn; the rest keep the ones from earlier captures. They are display only
+// (the server checks every order again), so a line may lag a change by a few
+// frames.
+struct MenuChecks
+{
+	TacticalEntityId actor{};
+	std::uint16_t assignMenu = 0, trainable = 0;
+};
+constexpr std::size_t MenuChecksPerCapture = 2;
+std::array<MenuChecks, CoopSession::MaximumCoopCampaignTeamMembers> MenuCache{};
+std::size_t MenuCacheCount = 0, MenuTurn = 0;
 }
 
 const char* CaptureDedicatedCoopCampaignTeam(CoopSession::CoopCampaignTeam& output) noexcept
@@ -113,6 +153,7 @@ const char* CaptureDedicatedCoopCampaignTeam(CoopSession::CoopCampaignTeam& outp
 	const CampaignMercenaryPolicy policy(GetGameContext().capabilities());
 	CoopCampaignTeam captured;
 	captured.available = true;
+	std::array<TacticalActor*, MaximumCoopCampaignTeamMembers> menuSoldiers{};
 	// ReBuildCharactersList: the active soldiers of the player team, in slot order.
 	for (std::size_t slot = first; slot <= last; ++slot)
 	{
@@ -172,7 +213,31 @@ const char* CaptureDedicatedCoopCampaignTeam(CoopSession::CoopCampaignTeam& outp
 			};
 			member.salary = {price(merc.sSalary), price(merc.uiWeeklySalary), price(merc.uiBiWeeklySalary)};
 		}
+		member.epc = soldier->employment().mercenaryType() == MERC_TYPE__EPC;
+		if (!member.vehicleActor && member.life > 0 && member.assignment != ASSIGNMENT_POW &&
+			member.assignment != ASSIGNMENT_DEAD)
+			menuSoldiers[captured.memberCount - 1] = soldier;
 		TrainingBar(*soldier, member.progress, member.progressMax);
+	}
+	// The assignment menu's checks: new mercs at once, a few others in turn
+	// from MenuTurn, the rest as the last capture had them.
+	std::size_t worked = 0, cached = 0;
+	std::array<MenuChecks, MaximumCoopCampaignTeamMembers> menuCache{};
+	for (std::size_t step = 0; step < captured.memberCount; ++step)
+	{
+		const std::size_t index = (MenuTurn + step) % captured.memberCount;
+		if (menuSoldiers[index] == nullptr) continue;
+		auto& member = captured.members[index];
+		const auto known = std::find_if(MenuCache.begin(), MenuCache.begin() + MenuCacheCount,
+			[&member](const MenuChecks& entry) { return entry.actor == member.actor; });
+		if (known == MenuCache.begin() + MenuCacheCount || worked++ < MenuChecksPerCapture)
+			WorkOutMenuChecks(*menuSoldiers[index], member);
+		else
+		{
+			member.assignMenu = known->assignMenu;
+			member.trainable = known->trainable;
+		}
+		menuCache[cached++] = {member.actor, member.assignMenu, member.trainable};
 	}
 	std::sort(captured.members.begin(), captured.members.begin() + captured.memberCount,
 		[](const CoopCampaignTeamMember& a, const CoopCampaignTeamMember& b) { return a.actor.slot < b.actor.slot; });
@@ -182,5 +247,8 @@ const char* CaptureDedicatedCoopCampaignTeam(CoopSession::CoopCampaignTeam& outp
 	if (!ValidCoopCampaignTeam(captured)) return "invalid team projection";
 	captured.sessionEpoch = 0; captured.revision = 0;
 	output = captured;
+	MenuCache = menuCache;
+	MenuCacheCount = cached;
+	MenuTurn = captured.memberCount ? (MenuTurn + MenuChecksPerCapture) % captured.memberCount : 0;
 	return nullptr;
 }

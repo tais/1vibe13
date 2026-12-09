@@ -15,6 +15,7 @@ CoopCampaignTeam Fixture()
 	a.life = 100; a.lifeMax = 100; a.asleep = true; a.sleepChangeable = true; a.timedContract = true;
 	a.contractSortTimed = true; a.contractEnd = 10080; a.contractDays = 7;
 	a.aimMerc = true; a.salary = {1000, 0x12345, 0x7FFFFFFF};
+	a.epc = true; a.assignMenu = 0x00A5; a.trainable = 0x0155;
 	auto& b = value.members[1];
 	b.actor = {263, 13}; b.profile = 3; b.assignment = 127; b.x = 16; b.y = 16; b.z = 13;
 	b.destinationX = 13; b.destinationY = 4; b.destinationFromPath = true; b.betweenSectors = true;
@@ -31,9 +32,9 @@ void Protocol()
 	CHECK(bytes[0] == 'J' && bytes[2] == 'T' && bytes[3] == 'M' && bytes[4] == static_cast<std::uint8_t>(CurrentProtocolVersion) &&
 		bytes[5] == static_cast<std::uint8_t>(CurrentProtocolVersion >> 8) && bytes[6] == 1 && bytes[7] == 1 &&
 		bytes[8] == 8 && bytes[15] == 1 && bytes[24] == 3 && bytes[32] == 0 && bytes[34] == 0x44 && bytes[37] == 0x11 &&
-		bytes[38] == 255 && bytes[40] == 0 && bytes[41] == (1 | 2 | 16) && bytes[51] == (2 | 8) && bytes[52] == 0x60 &&
-		bytes[53] == 0x27 && bytes[64] == 0xe8 && bytes[65] == 0x03 && bytes[67] == 0 && bytes[68] == 0x45 &&
-		bytes[70] == 0x01 && bytes[72] == 0xff && bytes[75] == 0x7f && bytes[76] == 0 && bytes[79] == 0 &&
+		bytes[38] == 255 && bytes[40] == 0 && bytes[41] == (1 | 2 | 16) && bytes[51] == (2 | 8 | 32) && bytes[52] == 0x60 &&
+		bytes[53] == 0x27 && bytes[62] == 0xa5 && bytes[63] == 0 && bytes[64] == 0xe8 && bytes[65] == 0x03 && bytes[67] == 0 && bytes[68] == 0x45 &&
+		bytes[70] == 0x01 && bytes[72] == 0xff && bytes[75] == 0x7f && bytes[76] == 0x55 && bytes[77] == 1 && bytes[79] == 0 &&
 		bytes[80] == 7 && bytes[81] == 1 && bytes[88] == 255 && bytes[89] == (4 | 8 | 32 | 64 | 128) && bytes[92] == 13 &&
 		bytes[99] == (1 | 4 | 16) && bytes[100] == 0xfb && bytes[103] == 0xff && bytes[104] == 0x10 && bytes[105] == 0x27 &&
 		bytes[106] == 0xff && bytes[108] == 1 && bytes[112] == 0 && bytes[128] == 0xfe && bytes[129] == 0xff && bytes[136] == 128,
@@ -44,13 +45,14 @@ void Protocol()
 		CHECK(!DecodeCoopCampaignTeam(bytes.data(), length, decoded) && SameCoopCampaignTeam(original, decoded), "every truncation preserves output");
 	CHECK(!DecodeCoopCampaignTeam(nullptr, size, decoded) && !DecodeCoopCampaignTeam(bytes.data(), size + 1, decoded) &&
 		!DecodeCoopCampaignTeam(bytes.data(), bytes.size() + 1, decoded), "null, trailing data and oversized wire rejected");
-	for (const std::size_t offset : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 26u, 27u, 28u, 31u, 51u, 62u, 63u, 75u, 76u, 79u, 99u, 112u, 127u})
+	for (const std::size_t offset : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 26u, 27u, 28u, 31u, 51u, 63u, 75u, 77u, 78u, 79u, 99u, 110u,
+		112u, 124u, 127u})
 	{
 		auto bad = bytes; bad[offset] ^= 0x80;
 		CHECK(!DecodeCoopCampaignTeam(bad.data(), size, decoded) && SameCoopCampaignTeam(original, decoded),
 			"wrong header/version or nonzero reserved bytes rejected transactionally");
 	}
-	for (unsigned fault = 0; fault < 17; ++fault)
+	for (unsigned fault = 0; fault < 21; ++fault)
 	{
 		auto bad = original;
 		switch (fault)
@@ -72,6 +74,10 @@ void Protocol()
 		case 14: bad.members[2].salary[0] = 1; break;           // a price only for AIM mercs
 		case 15: bad.members[0].vehiclePassengers = true; break; // passengers only in a vehicle
 		case 16: bad.members[0].salary[1] = 0x80000000u; break;  // stock compares prices as INT32
+		case 17: bad.members[0].assignMenu = CoopCampaignAssignMenu::All + 1; break;
+		case 18: bad.members[0].trainable = CoopCampaignAllTrainableStats + 1; break;
+		case 19: bad.members[1].assignMenu = CoopCampaignAssignMenu::Patient; break;  // a vehicle has no menu
+		case 20: bad.members[2].trainable = 1; break;                                  // nor have the dead
 		}
 		auto untouched = bytes; std::size_t untouchedSize = 999;
 		CHECK(!EncodeCoopCampaignTeam(bad, untouched, untouchedSize) && untouched == bytes && untouchedSize == 999,
@@ -136,6 +142,11 @@ void Ledger()
 	CHECK(ledger.observe({}) && !ledger.value().available && ledger.value().revision == 4 && !ledger.value().memberCount,
 		"explicit transition/unavailable is a new full replacement");
 	CHECK(ledger.observe(value) && ledger.value().revision == 5, "recovery cannot reuse pre-transition revision");
+	value.members[0].assignMenu ^= CoopCampaignAssignMenu::Doctor;
+	CHECK(ledger.observe(value) && ledger.value().revision == 6, "a changed menu check is a new revision");
+	value.members[0].trainable ^= 1;
+	value.members[0].epc = false;
+	CHECK(ledger.observe(value) && ledger.value().revision == 7, "changed stats and box kind are a new revision");
 	ledger.clear(); CHECK(ledger.beginSession(99) && ledger.observe(value) && ledger.value().revision == 1, "new session starts a fresh lineage");
 }
 }

@@ -6,12 +6,10 @@
 #include <cstdint>
 
 // Stock's contract menu and its "Are you sure?" question on the co-op client's
-// map (S2b). The menu is stock's popup box (PopUpBox.cpp, with popup.sti's
-// borders over popupbackground.pcx, in MAP_SCREEN_FONT and stock's colours:
-// Assignments.cpp CreateContractBox); the question is stock's basic message
-// box (MessageBoxScreen.cpp DoMessageBox for DoMapMessageBox: a dialog merc
-// popup box centred over the map, with popupbuttons.sti's YES and NO). Both are
-// drawn into the frame buffer every frame from the view the Screen builds.
+// map (S2b), in the shared map boxes (FullEngineCoopClientMapBoxes.h): the
+// menu is stock's popup box with CreateContractBox's left-aligned lines and
+// yellow title; the question is DoMapMessageBox's box with YES and NO. Both
+// are drawn into the frame buffer every frame from the view the Screen builds.
 inline constexpr std::size_t FullEngineCoopClientMapContractLines = 7;  // stock's MAX_CONTRACT_MENU_STRING_COUNT
 
 struct FullEngineCoopClientMapContractMenuView
@@ -46,7 +44,7 @@ struct FullEngineCoopClientMapContractDrawn
 	std::int32_t buttonWidth = 0, buttonHeight = 0, pressed = -1;
 };
 
-// Loads stock's pictures once; false (logged) leaves the menu off.
+// Loads stock's pictures once (the shared map boxes); false (logged) leaves the menu off.
 bool FullEngineCoopClientMapContractReady() noexcept;
 // Draws the menu (null: none, and its box is released).
 void RenderFullEngineCoopClientMapContractMenu(const FullEngineCoopClientMapContractMenuView* view) noexcept;

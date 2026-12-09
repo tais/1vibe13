@@ -538,9 +538,17 @@ sort's), the assignment-done flag, a known POW location, the vehicle flags and
 the training bar's progress. Since S2b it also holds what stock's contract
 menu needs: whether the merc is an AIM merc, whether a vehicle carries
 passengers, and an AIM merc's three prices (a day, a week, two weeks, from the
-profile; zero for anyone else, at most `0x7FFFFFFF`). Records are sorted by
-slot; duplicates, invalid sectors, unknown flag bits, nonzero spare bytes,
-prices on a non-AIM merc and passengers without a vehicle are rejected. The server captures it read-only
+profile; zero for anyone else, at most `0x7FFFFFFF`). Since S2c it also holds
+what stock's assignment menu shades its lines by, from the server's own stock
+checks: whether the merc is an escorted civilian (EPC), an 8-bit menu mask
+(`CanCharacterOnDuty`, `CanCharacterDoctor`, the doctor without a medical kit,
+`CanCharacterPatient`, `CanCharacterRepair`, the repairer without a repair kit,
+items to repair in any pass, `CanCharacterPractise`) and a 9-bit mask of the
+stats `CanCharacterTrainStat` lets the merc practise; both zero for a vehicle,
+the dead and POWs. Records are sorted by slot; duplicates, invalid sectors,
+unknown flag bits, nonzero spare bytes, prices on a non-AIM merc, passengers
+without a vehicle, mask bits beyond the known ones and menu bits on a vehicle
+or the dead are rejected. The server captures it read-only
 (`Ja2/DedicatedCoopCampaignTeam.cpp`) at the same stable phases as the groups
 and sends it through the economic observation's delivery on change. It is
 display only: no action or receipt waits on it.

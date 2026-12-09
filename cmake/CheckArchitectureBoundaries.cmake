@@ -7020,7 +7020,10 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "input.overPlotEnd = MapPlot.confirming() && overMap == MapPlot.destination();"
   "HandleMapClick(runtime, event, haveCampaign ? &campaign : nullptr, haveGroups ? &groups : nullptr);"
   "if (event.usEvent == KEY_DOWN && event.usParam == ESC) MapPlot.cancel();"
-  "if (CampaignActionInput.armed()) MapPlot.cancel();")
+  "if (CampaignActionInput.armed())"
+  "MapPlot.cancel();"
+  "CloseMapContract();"
+  "CloseMapAssign();")
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op status column must wrap at the map's left edge instead of running under it, and beside the team list keep to stock's character panel box with its prompts ahead of the leader line"
   "const std::size_t count = FullEngineCoopClientWrapCount(text.data() + start, length - start,"
@@ -7266,35 +7269,59 @@ foreach(coop_map_contract_forbidden IN ITEMS "#include \"" "Text.h" "ghContractB
     message(FATAL_ERROR "The co-op contract menu model must stay a pure model over the replicated team (${coop_map_contract_forbidden})")
   endif()
 endforeach()
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapContractPanel.cpp" coop_map_contract_panel_raw)
-strip_cxx_comments(coop_map_contract_panel_raw coop_map_contract_panel_source)
-require_ordered_fragments(coop_map_contract_panel_source
-  "The client's contract menu must be stock's popup box with CreateContractBox's settings, hit-tested as stock's line regions"
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapBoxes.cpp" coop_map_boxes_raw)
+strip_cxx_comments(coop_map_boxes_raw coop_map_boxes_source)
+require_ordered_fragments(coop_map_boxes_source
+  "The client's map menus must be stock's popup box with the map menus' settings, hit-tested as stock's line regions"
   "FilenameForBPP(const_cast<STR>(\"INTERFACE\\\\popup.sti\"), borders.ImageFile);"
-  "if (!CreatePopUpBox(&box, dimensions, position, POPUP_BOX_FLAG_CLIP_TEXT | POPUP_BOX_FLAG_RESIZE) || box < 0)"
+  "const UINT32 flags = POPUP_BOX_FLAG_CLIP_TEXT | POPUP_BOX_FLAG_RESIZE | (view.centred ? POPUP_BOX_FLAG_CENTER_TEXT : 0u);"
+  "if (!CreatePopUpBox(&box, dimensions, position, flags) || box < 0) return false;"
   "SetMargins(box, 6, 6, 4, 4);"
   "SetLineSpace(box, 2);"
   "SetBoxFont(box, MAP_SCREEN_FONT);"
-  "SetBoxLineForeground(box, 0, FONT_YELLOW);"
-  "if (view->shaded & (1u << line)) ShadeStringInBox(MenuBox, static_cast<INT32>(line));"
-  "ForceUpDateOfBox(static_cast<UINT32>(MenuBox));"
-  "DisplayOnePopupBox(static_cast<UINT32>(MenuBox), FRAME_BUFFER);"
-  "Drawn.lineTop = placed.iY + static_cast<std::int32_t>(GetTopMarginSize(MenuBox));"
-  "Drawn.lineHeight = static_cast<std::int32_t>(GetLineSpace(MenuBox)) + GetFontHeight(GetBoxFont(MenuBox));")
-require_ordered_fragments(coop_map_contract_panel_source
-  "The client's \"Are you sure?\" must be stock's basic message box, centred as DoMapMessageBox centres it, with stock's buttons"
-  "QuestionBox = PrepareMercPopupBox(-1, DIALOG_MERC_POPUP_BACKGROUND, DIALOG_MERC_POPUP_BORDER, message,"
-  "QuestionDefaultWidth, 40, 10, 30, &QuestionWidth, &QuestionHeight);"
+  "SetBoxHighLight(box, FONT_WHITE);"
+  "SetBoxForeground(box, FONT_LTGREEN);"
+  "SetBoxShade(box, FONT_GRAY7);"
+  "SetBoxSecondaryShade(box, FONT_YELLOW);"
+  "SetBoxLineForeground(box, view.titleLine, FONT_YELLOW);"
+  "if (view->shaded & (1u << line)) ShadeStringInBox(box_, at);"
+  "if (view->secondary & (1u << line)) SecondaryShadeStringInBox(box_, at);"
+  "ForceUpDateOfBox(static_cast<UINT32>(box_));"
+  "DisplayOnePopupBox(static_cast<UINT32>(box_), FRAME_BUFFER);"
+  "drawn_.lineTop = placed.iY + static_cast<std::int32_t>(GetTopMarginSize(box_));"
+  "drawn_.lineHeight = static_cast<std::int32_t>(GetLineSpace(box_)) + GetFontHeight(GetBoxFont(box_));")
+require_ordered_fragments(coop_map_boxes_source
+  "The client's map messages must be stock's basic message box, centred as DoMapMessageBox centres it, with stock's buttons"
+  "const INT32 box = PrepareMercPopupBox(-1, DIALOG_MERC_POPUP_BACKGROUND, DIALOG_MERC_POPUP_BORDER, message,"
+  "MessageDefaultWidth, 40, 10, 30, &width, &height);"
   "const std::int32_t bottom = INV_INTERFACE_START_Y > top ? INV_INTERFACE_START_Y : SCREEN_HEIGHT;"
-  "if (!RenderMercPopUpBoxFromIndex(QuestionBox, static_cast<INT16>(x), static_cast<INT16>(y), FRAME_BUFFER))"
-  "const std::int32_t buttonY = QuestionHeight - ButtonHeight - 10;")
-foreach(coop_map_contract_panel_forbidden IN ITEMS "guiSAVEBUFFER" "Text.h" "ghContractBox" "CreateContractBox"
-    "gContractMenuRegion" "fShowContractMenu" "guiPOPUPTEX" "guiPOPUPBORDERS" "PauseGame" "DoMapMessageBox"
-    "DoMessageBox" "MercContractHandling" "MapScreenHandle")
-  string(FIND "${coop_map_contract_panel_source}" "${coop_map_contract_panel_forbidden}" coop_map_contract_panel_position)
-  if(NOT coop_map_contract_panel_position EQUAL -1)
-    message(FATAL_ERROR "The co-op client's contract menu must not use ${coop_map_contract_panel_forbidden}: it draws the view it is given into the frame buffer only")
+  "if (!RenderMercPopUpBoxFromIndex(box_, static_cast<INT16>(x), static_cast<INT16>(y), FRAME_BUFFER))"
+  "const std::int32_t row = count * ButtonWidth + (count - 1) * ButtonGap;"
+  "const std::int32_t buttonY = height_ - ButtonHeight - 10;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapContractPanel.cpp" coop_map_contract_panel_raw)
+strip_cxx_comments(coop_map_contract_panel_raw coop_map_contract_panel_source)
+require_ordered_fragments(coop_map_contract_panel_source
+  "The client's contract menu must be CreateContractBox's box (left-aligned, a yellow title) and its question DoMapMessageBox's YES and NO"
+  "box.centred = false;"
+  "box.titleLine = 0;"
+  "Menu.render(&box);"
+  "message.buttons = {view->yes, view->no};"
+  "message.buttonCount = 2;"
+  "Question.render(&message);")
+foreach(coop_map_boxes_file IN ITEMS boxes contract_panel)
+  if(coop_map_boxes_file STREQUAL "boxes")
+    set(coop_map_boxes_checked "${coop_map_boxes_source}")
+  else()
+    set(coop_map_boxes_checked "${coop_map_contract_panel_source}")
   endif()
+  foreach(coop_map_contract_panel_forbidden IN ITEMS "guiSAVEBUFFER" "Text.h" "ghContractBox" "CreateContractBox("
+      "gContractMenuRegion" "fShowContractMenu" "guiPOPUPTEX" "guiPOPUPBORDERS" "PauseGame" "DoMapMessageBox("
+      "DoMessageBox(" "MercContractHandling" "MapScreenHandle" "ghAssignmentBox" "fShowAssignmentMenu")
+    string(FIND "${coop_map_boxes_checked}" "${coop_map_contract_panel_forbidden}" coop_map_contract_panel_position)
+    if(NOT coop_map_contract_panel_position EQUAL -1)
+      message(FATAL_ERROR "The co-op client's map menus must not use ${coop_map_contract_panel_forbidden}: they draw the view they are given into the frame buffer only")
+    endif()
+  endforeach()
 endforeach()
 require_ordered_fragments(coop_map_team_screen_source
   "The co-op Screen must send the contract menu's choices and the sleep column's toggle as campaign actions"
@@ -7320,13 +7347,13 @@ require_ordered_fragments(coop_map_team_screen_source
   "if (!GetFullEngineCoopClientMapContractDrawn().menu) CloseMapContract();"
   "question.text = gzLateLocalizedString[48];"
   "if (!GetFullEngineCoopClientMapContractDrawn().question) CloseMapContract();"
-  "MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !runtime.selfRetirementPending() &&"
+  "MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !MapAssign.active() &&"
   "timeInput.reset(); MapPlot.cancel(); CloseMapContract();"
   "timeInput.reset(); MapPlot.cancel(); CloseMapContract();"
   "timeInput.reset(); MapPlot.cancel(); CloseMapContract();"
   "if (HandleMapContractInput(runtime, event)) continue;"
   "if (MapPanelShown && HandleMapMessageMouse(event)) continue;"
-  "MapContract.state() == FullEngineCoopClientMapContract::State::Closed;")
+  "MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !MapAssign.active();")
 foreach(coop_map_contract_screen_forbidden IN ITEMS "ghContractBox" "giContractHighLine" "giSleepHighLine"
     "fShowContractMenu" "MercContractHandling" "BeginRemoveMercFromContract" "gDismissConfirmationSoldier"
     "PauseGame(" "Key::Contract" "contracting" "dismissArmed" "contractChoice")
@@ -7343,6 +7370,138 @@ foreach(coop_map_contract_keys_forbidden IN ITEMS "Contract" "Dismiss")
     message(FATAL_ERROR "The campaign keys must not decide contracts (${coop_map_contract_keys_forbidden}): stock's contract menu does")
   endif()
 endforeach()
+
+# S2c, stock's assignment menu from the team list's assignment column: the
+# client's own model of stock's boxes over the replicated team, the lines
+# shaded from the server's own stock checks (coop.campaign.team's assignMenu
+# and trainable bits), drawn with stock's popup boxes and OK box; every order
+# is a campaign action the server checks again. Never the native boxes, their
+# globals or SetSoldierAssignment on the client, and never a pause of the
+# shared clock.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapAssign.h" coop_map_assign_raw)
+strip_cxx_comments(coop_map_assign_raw coop_map_assign_source)
+require_ordered_fragments(coop_map_assign_source
+  "The assignment menu must open stock's box for the merc and shade its lines from the server's checks as stock's shading functions do"
+  "if (member.vehicleActor) return Box::None;"
+  "member.assignment == FullEngineCoopClientMapTeam::Pow) return Box::Remove;"
+  "return member.epc ? Box::Epc : Box::Main;"
+  "member.betweenSectors;"
+  "case Doctor: return has(Menu::Doctor) ? Shade::Green : has(Menu::DoctorNoKit) ? Shade::Yellow : Shade::Gray;"
+  "case Repair: return has(Menu::Repair) ? Shade::Green : has(Menu::RepairNoKit) ? Shade::Yellow : Shade::Gray;"
+  "case Train: return green(has(Menu::Practise));"
+  "return green(line < AttributeCancel && (member.trainable & (1u << line)) != 0);")
+require_ordered_fragments(coop_map_assign_source
+  "The assignment menu must answer clicks as stock's boxes, their callbacks and the screen mask do"
+  "if (OnTheMove(member))"
+  "if (second_ == Box::Training) firstHighlight_ = Train;"
+  "if (!open() || message_ != Message::None) return choice;"
+  "close();"
+  "if (box == first_ && box != Box::Remove)"
+  "else if (box == Box::Training) attribute_ = false;"
+  "if (second_ != Box::None || shade == Shade::Gray) return choice;"
+  "if (shade == Shade::Yellow) message_ = Message::NoMedKit;"
+  "if (shade == Shade::Yellow) message_ = Message::NoRepairKit;"
+  "else if (member.z == 0) second_ = Box::RepairItems;"
+  "if (box == Box::Training && attribute_)"
+  "else return assign(Kind::TrainSelf, static_cast<std::uint8_t>(at + 1));")
+string(REPLACE "#include \"FullEngineCoopClientMapTeam.h\"" "" coop_map_assign_rest "${coop_map_assign_source}")
+foreach(coop_map_assign_forbidden IN ITEMS "#include \"" "Text.h" "ghAssignmentBox" "PauseGame" "SetSoldierAssignment"
+    "CanCharacter" "gCharactersList")
+  string(FIND "${coop_map_assign_rest}" "${coop_map_assign_forbidden}" coop_map_assign_position)
+  if(NOT coop_map_assign_position EQUAL -1)
+    message(FATAL_ERROR "The co-op assignment menu model must stay a pure model over the replicated team (${coop_map_assign_forbidden})")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapAssignPanel.cpp" coop_map_assign_panel_raw)
+strip_cxx_comments(coop_map_assign_panel_raw coop_map_assign_panel_source)
+require_ordered_fragments(coop_map_assign_panel_source
+  "The client's assignment boxes must be stock's centred popup boxes placed as DetermineBoxPositions places them, the message DoMapMessageBox's OK"
+  "(column > 0 && Drawn.boxes[column - 1].kind == Box::None))"
+  "x = before.x + before.width;"
+  "y = before.y + (column == 1 ? before.lineHeight * view->parentLine : 0);"
+  "popup.centred = true;"
+  "Boxes[column].render(&popup);"
+  "for (std::size_t column = Boxes.size(); column-- > 0;)"
+  "message.buttonCount = 1;"
+  "Message.render(&message);")
+foreach(coop_map_assign_panel_forbidden IN ITEMS "guiSAVEBUFFER" "Text.h" "ghAssignmentBox" "ghTrainingBox"
+    "ghAttributeBox" "ghRepairBox" "ghEpcBox" "fShowAssignmentMenu" "CreateAssignmentsBox" "PauseGame"
+    "DoMapMessageBox(" "DoScreenIndependantMessageBox" "SetSoldierAssignment" "MapScreenHandle")
+  string(FIND "${coop_map_assign_panel_source}" "${coop_map_assign_panel_forbidden}" coop_map_assign_panel_position)
+  if(NOT coop_map_assign_panel_position EQUAL -1)
+    message(FATAL_ERROR "The co-op client's assignment menu must not use ${coop_map_assign_panel_forbidden}: it draws the view it is given into the frame buffer only")
+  endif()
+endforeach()
+require_ordered_fragments(coop_map_team_screen_source
+  "The co-op Screen must open the assignment menu from the assignment column and send its orders as campaign actions"
+  "request.destinationX = static_cast<std::uint8_t>(choice.kind);"
+  "request.destinationY = choice.stat;"
+  "if (kind == KEY_DOWN && (event.usParam == ESC || event.usParam == ENTER || event.usParam == 'n' || event.usParam == 'o'))"
+  "if (kind == MOUSE_WHEEL_UP || kind == MOUSE_WHEEL_DOWN) return true;"
+  "if (!SendMapAssign(runtime, MapAssign.release(hit.box, hit.line, kind == RIGHT_BUTTON_UP, *member))) MapAssign = before;"
+  "if (hit.part == Part::Assignment && leftRelease)"
+  "!FullEngineCoopClientMapTeamRegion(list) || !MapTeamRowY(member->actor, rowY))"
+  "MapAssignX = list.x + 120;"
+  "MapAssignY = rowY;"
+  "if (MapAssign.openFor(*member)) CampaignActionInput.cancel();")
+require_ordered_fragments(coop_map_team_screen_source
+  "The co-op Screen's contract and assignment menus must keep to their merc's row, closing once the list no longer shows the merc, and stop the wheel as stock's screen mask does"
+  "bool MapTeamRowY(TacticalEntityId actor, std::int32_t& y) noexcept"
+  "const std::int32_t shown = MapTeamShown ? MapTeam.shownRow(actor) : -1;"
+  "if (MapContract.open() && member != nullptr && !MapTeamRowY(MapContract.merc(), rowY))"
+  "view.y = MapContract.y() + rowY - MapContractRowY;"
+  "if (FullEngineCoopClientMapTeamRegion(list) && MapTeamRowY(MapAssign.merc(), MapAssignY)) MapAssignX = list.x + 120;"
+  "if (kind == MOUSE_WHEEL_UP || kind == MOUSE_WHEEL_DOWN) return true;"
+  "else if (FullEngineCoopClientMapContractReady() && MapTeamRowY(member->actor, MapContractRowY) &&")
+require_ordered_fragments(coop_map_team_screen_source
+  "The co-op Screen must draw stock's assignment texts and messages, close the menu as stock's InitPreBattleInterface does, and give it the mouse before the map's other controls"
+  "MapTeam.glowCells(sleepRow, contractRow, assignRow);"
+  "if (squad < 0 || squad >= ON_DUTY) return pAssignMenuStrings[ASSIGN_MENU_ON_DUTY];"
+  "case Assign::Box::RepairItems: return pRepairStrings[line == Assign::RepairItems ? 0 : 2];"
+  "if (!MapAssignAllowed(runtime)) CloseMapAssign();"
+  "if (GetFullEngineCoopClientMapAssignDrawn().boxes[0].kind == Assign::Box::None) CloseMapAssign();"
+  "const wchar_t* format = MapAssign.message() == Assign::Message::OnTheMove ? pMapErrorString[41]"
+  ": MapAssign.message() == Assign::Message::NoMedKit ? zMarksMapScreenText[19] : zMarksMapScreenText[18];"
+  "message.ok = pMessageStrings[MSG_OK];"
+  "if (!GetFullEngineCoopClientMapAssignDrawn().message) CloseMapAssign();"
+  "MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !MapAssign.active() &&"
+  "CloseMapContract(); CloseMapAssign();"
+  "CloseMapContract(); CloseMapAssign();"
+  "CloseMapContract(); CloseMapAssign();"
+  "if (HandleMapContractInput(runtime, event)) continue;"
+  "if (HandleMapAssignInput(runtime, event)) continue;"
+  "MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !MapAssign.active();")
+foreach(coop_map_assign_screen_forbidden IN ITEMS "ghAssignmentBox" "fShowAssignmentMenu" "bSelectedAssignChar"
+    "giAssignHighLine" "SetSoldierAssignment" "DoScreenIndependantMessageBox" "CreateDestroyAssignmentPopUpBoxes")
+  string(FIND "${coop_map_team_screen_source}" "${coop_map_assign_screen_forbidden}" coop_map_assign_screen_position)
+  if(NOT coop_map_assign_screen_position EQUAL -1)
+    message(FATAL_ERROR "The co-op Screen must not use ${coop_map_assign_screen_forbidden}: assignments go through the client's assignment menu, as campaign actions")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopCampaignTeam.cpp" coop_map_assign_capture_raw)
+strip_cxx_comments(coop_map_assign_capture_raw coop_map_assign_capture_source)
+require_ordered_fragments(coop_map_assign_capture_source
+  "The server must shade the client's assignment menu with stock's own checks"
+  "void WorkOutMenuChecks(TacticalActor& soldier, CoopSession::CoopCampaignTeamMember& member) noexcept"
+  "check(CanCharacterOnDuty(&soldier), Menu::OnDuty);"
+  "check(CanCharacterDoctor(&soldier), Menu::Doctor);"
+  "check(CanCharacterDoctorButDoesntHaveMedKit(&soldier), Menu::DoctorNoKit);"
+  "check(CanCharacterPatient(&soldier), Menu::Patient);"
+  "check(CanCharacterRepair(&soldier), Menu::Repair);"
+  "check(CanCharacterRepairButDoesntHaveARepairkit(&soldier), Menu::RepairNoKit);"
+  "check(DoesCharacterHaveAnyItemsToRepairInAnyPass(&soldier), Menu::RepairItems);"
+  "check(CanCharacterPractise(&soldier), Menu::Practise);"
+  "if (CanCharacterTrainStat(&soldier, stat, TRUE, FALSE) != FALSE)"
+  "member.epc = soldier->employment().mercenaryType() == MERC_TYPE__EPC;")
+require_ordered_fragments(coop_map_assign_capture_source
+  "The server must work out the menu's checks for a merc new to the team at once and spread the others over its captures (stock's repair checks look through every sector-mate's pockets)"
+  "constexpr std::size_t MenuChecksPerCapture = 2;"
+  "menuSoldiers[captured.memberCount - 1] = soldier;"
+  "if (known == MenuCache.begin() + MenuCacheCount || worked++ < MenuChecksPerCapture)"
+  "WorkOutMenuChecks(*menuSoldiers[index], member);"
+  "member.assignMenu = known->assignMenu;"
+  "if (!ValidCoopCampaignTeam(captured)) return \"invalid team projection\";"
+  "MenuCache = menuCache;")
 
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a

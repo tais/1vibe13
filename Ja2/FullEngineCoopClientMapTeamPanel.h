@@ -32,6 +32,7 @@ struct FullEngineCoopClientMapTeamRow
 	bool arrow = false;                        // the selected arrow
 	bool glow = false;                         // inside the destination glow
 	bool sleepGlow = false, contractGlow = false;  // the sleep and contract cells' glows (S2b)
+	bool assignGlow = false;                       // the assignment cell's glow (S2c)
 	std::uint16_t progress = 0, progressMax = 0;  // the training bar (max 0: none)
 };
 
@@ -42,6 +43,7 @@ struct FullEngineCoopClientMapTeamView
 	std::int32_t pressedSort = -1;     // the sort button held down
 	std::int32_t glow = 5;             // GlowColorsA's index
 	std::int32_t sleepGlow = 5, contractGlow = 0;  // the same, for the sleep and contract cells
+	std::int32_t assignGlow = 5;                   // and the assignment cell
 };
 
 enum class FullEngineCoopClientMapTeamPart : std::uint8_t
@@ -66,7 +68,7 @@ struct FullEngineCoopClientMapTeamDrawnRow
 {
 	std::array<wchar_t, 32> name{}, assignment{}, location{}, destination{}, departure{};
 	std::uint8_t colour = 0, assignmentColour = 0, departureColour = 0;  // stock font colours
-	bool asleep = false, arrow = false, glow = false, sleepGlow = false, contractGlow = false;
+	bool asleep = false, arrow = false, glow = false, sleepGlow = false, contractGlow = false, assignGlow = false;
 	std::int32_t bar = -1;  // the training bar's width, or -1
 };
 struct FullEngineCoopClientMapTeamDrawn
@@ -77,6 +79,7 @@ struct FullEngineCoopClientMapTeamDrawn
 	std::array<std::uint16_t, FullEngineCoopClientMapTeam::SortButtons> sortFrames{};
 	std::int32_t glow = -1;  // the glow's colour index when one was drawn
 	std::int32_t sleepGlow = -1, contractGlow = -1;  // the same, for the sleep and contract cells
+	std::int32_t assignGlow = -1;                    // and the assignment cell
 };
 
 // Loads the list's stock pictures once and sets its layout; false (logged) leaves it off.

@@ -7420,3 +7420,204 @@ the clock ran again. Negative controls: `--miss-line` lands the click just
 below the menu, which closes it without a request, and the probe fails; a
 client built without the menu's hold on the time controls sends the run
 key's request under the menu (60 min/sec, applied) and the probe fails.
+
+Since S2c the probe settles the shared balance around every decision rather
+than checking one total. Each extension must move it by exactly its menu's
+price; a dismissal must cost nothing. A total check failed whenever the
+dismissed merc was one hired with a medical deposit, which stock refunds when
+the merc leaves at full health (`CalculateMedicalDepositRefund`): a later run
+dismissed Kaboom after stock's `WillMercRenew` refused a week, and the refund
+read as a missing charge. The evidence now records what was paid and what came
+back.
+
+## Strategic map S2c: stock's assignment menu (protocol + server + client)
+
+The team list's assignment column now opens stock's assignment menu, as
+stock's `TeamListAssignmentRegionBtnCallBack` does. The menu covers Doctor,
+Patient, Repair > Items and Train > Practice > a stat. Every order is a
+`SetAssignment` campaign action (kind 14) that the server checks again, as
+before: doctor 2, patient 3, repair 4, train self 5 with stock's stat + 1.
+The `O` key's assignment mode stays until S2d brings the squad and militia
+boxes.
+
+What the server sends: the team record (`coop.campaign.team`) keeps its 48
+bytes. Spare bytes now carry what stock shades the menu's lines by, from the
+server's own stock checks on each merc:
+- whether the merc is an escorted civilian (stock's EPC box);
+- an 8-bit menu mask: `CanCharacterOnDuty`, `CanCharacterDoctor`,
+  `CanCharacterDoctorButDoesntHaveMedKit`, `CanCharacterPatient`,
+  `CanCharacterRepair`, `CanCharacterRepairButDoesntHaveARepairkit`, items to
+  repair in any pass (`DoesCharacterHaveAnyItemsToRepair` at its final pass),
+  `CanCharacterPractise`;
+- a 9-bit mask of the stats `CanCharacterTrainStat` lets the merc practise.
+
+Both masks are zero for a vehicle, the dead and POWs. The protocol version
+stays; the decoder rejects unknown bits and menu bits on a vehicle or the
+dead. The three doctor and repair checks are now exported from
+`Strategic/Assignments.cpp`, unchanged.
+
+Stock runs these checks only while its menu shows, but the server captures
+the team record at least twice a server frame, and stock's repair checks
+look through every sector-mate's pockets. Checking every merc on every
+capture would cost a square of the team each time. So a capture checks a
+merc new to the team at once and two others in turn; the rest keep their
+last values. A line may lag a change by a few frames, and the server checks
+every order again.
+
+The menu (`Ja2/FullEngineCoopClientMapAssign.h`, pure and unit-tested; drawn
+by `Ja2/FullEngineCoopClientMapAssignPanel.cpp`):
+- **Opening.** A left click in a merc's assignment column selects the merc,
+  ends a route plot and opens stock's box beside the list at the merc's row
+  (`POP_UP_BOX_X`, `giBoxY`):
+  - the main box;
+  - an escorted civilian's EPC box;
+  - for the dead and POWs, the Remove Merc box;
+  - for a living merc between sectors, stock's OK box "You can't reassign
+    mercs who are on the move" instead;
+  - for a vehicle, nothing.
+
+  A right click there only selects. The cell glows in stock's reds under the
+  mouse (`HighLightAssignLine`) for any merc but a vehicle; once the menu
+  opens the glow goes out, as with the contract menu.
+- **Drawing.** Stock's popup boxes with stock's centred lines, font and
+  colours (`CreateAssignmentsBox`, `CreateEPCBox`,
+  `CreateMercRemoveAssignBox`, `CreateTrainingBox`, `CreateAttributeBox`). The
+  On Duty line names a merc's squad ("On Duty(1)"); with XML squad names it
+  names the merc's own squad (stock names squad 1 for everyone there). The
+  submenus open where stock's `DetermineBoxPositions` puts them:
+  - the training box right of the main box, level with the Train line;
+  - the attribute box right of the training box;
+  - the repair box level with the Repair line.
+
+  A submenu's parent line stays lit while it shows.
+- **Shading** (stock's `HandleShadingOfLines*`, over the server's checks):
+  - Doctor and Repair are green when the merc can, yellow when only the kit
+    is missing, else grey.
+  - Patient and Train (Practice) are green or grey.
+  - Each stat is green when it can be practised; Items when something can be
+    repaired.
+  - Lines the client cannot assign yet are grey: On Duty and Militia (S2d),
+    and the rest of 1.13's lines (Disease, Vehicle, Radio Scan, Snitch,
+    Get Item, Fortify, Intel, Administer, Explore, Facility; the training
+    box's Train workers, Trainer and Student; the EPC box's On Duty, Vehicle
+    and Unescort; Remove Merc).
+
+  The line under the mouse lights white unless it is grey.
+- **Clicks** (stock's `AssignmentMenuBtnCallback`, `TrainingMenuBtnCallback`,
+  `AttributesMenuBtnCallback`, `RepairMenuBtnCallback` and the screen mask's
+  `AssignmentScreenMaskBtnCallback`):
+  - Doctor and Patient send their order and close the menu.
+  - Train opens the training box, Practice the attribute box; a stat sends
+    the self-training order and closes everything.
+  - Repair opens the repair box on the surface (underground nothing), whose
+    Items sends the repair order.
+  - A yellow Doctor or Repair line shows stock's OK box ("Kaboom doesn't have
+    a medical kit.", `zMarksMapScreenText[19]` and `[18]`) and the menu
+    stays.
+  - A grey line does nothing. The main box ignores clicks while a submenu
+    shows.
+  - Each box's Cancel closes that box (the main box's, everything).
+  - A right click on the main box closes its submenus; on the training box,
+    the attribute box.
+  - Any click on the training box while the attribute box shows only closes
+    the attribute box.
+  - A click off the boxes closes them all, and so does Esc.
+- **The OK box.** DoMapMessageBox's box with stock's OK button, centred over
+  the map, takes all input while it shows. OK, Enter, Esc, `n` or `o` close
+  it, as in stock's message box screen.
+
+As with the contract menu:
+- The menu keeps to its merc's row. Stock works `giBoxY` out from the row
+  every frame; here the list also re-sorts and grows under an open menu as
+  other players hire or dismiss. The menu moves with the row and closes once
+  the list no longer shows the merc, so it never sits beside another merc.
+  The contract menu (S2b) used to stay where it opened; it now follows its
+  row the same way.
+- The menus take the mouse wheel, as stock's screen mask does: the message
+  list no longer scrolls under them.
+- Arming the `O` key's menu closes them, just as opening one of them ends
+  the `O` key's.
+- While the menu or its OK box shows, the time controls are held.
+- A battle notice, a surrender offer, a Meanwhile scene, an arrival decision,
+  the hiring screen or leaving the campaign close it.
+- An order the client could not send leaves the menu as it was.
+- A box that could not be drawn closes rather than take input unseen.
+
+The contract menu's own drawing moved into the shared
+`Ja2/FullEngineCoopClientMapBoxes.{h,cpp}` (stock's popup box and message box
+for both menus), unchanged in behaviour.
+
+Differences from stock, for later slices:
+- The squad and militia boxes come in S2d. Until then On Duty and Militia are
+  grey and the `O` key assigns them.
+- The shared clock does not pause while the menu shows. The menu closes by
+  itself when its merc leaves the team, starts moving, needs another box or
+  is no longer on the list's shown rows.
+- The repair box lists no vehicles, SAM site or robot (vehicles are
+  deferred).
+- Stock's surgery question for a trained doctor under the new trait system
+  is not asked; the doctor just doctors.
+- There is no multi-selection, so an order goes to one merc (stock's
+  `SetAssignmentForList` gives it to every selected merc).
+- The other 1.13 assignments (facilities, snitches, radio, fortify and the
+  rest) stay grey.
+
+Tests:
+- `MapAssign` in `full_engine_coop_client_campaign_action_input_tests`: which
+  box opens, every shade, hover and the parent lines, every click above, the
+  kit messages, following the merc, and the assignment cell's glow. The
+  team list test checks a merc's place among the shown rows (the menus'
+  anchor).
+- `coop_campaign_team_tests`: the new fields, golden bytes and rejections.
+- Ratchet rules:
+  - the model's rules;
+  - the shared boxes draw stock's popup box and message box with the map
+    menus' settings;
+  - the assignment boxes are placed as `DetermineBoxPositions` places them;
+  - the Screen sends the orders as campaign actions and gives the menu the
+    mouse after the contract menu;
+  - both menus keep to their merc's row and take the wheel;
+  - the server shades the menu with stock's own checks, for new mercs at
+    once and for the others in turn;
+  - none of them uses the native boxes, their globals or
+    `SetSoldierAssignment`.
+- The probe's helper tests.
+
+The test client's `MAP` reply now carries the menu (its boxes, merc, message,
+each drawn box's lines, shading and place, the OK box's text and button), the
+new record fields and the assignment cell's glow.
+
+Installed evidence (`full_engine_coop_installed_assign_menu.py`, new; mouse
+only): after the seeded A9 victory both clients returned to the map. The
+four starter mercs all had the same masks: On Duty, the doctor and repairer
+without a kit, items to repair, practice, every stat. On client A:
+- Bull's assignment cell glowed under the mouse. A click opened stock's box at
+  291,132 (the list's x + 120, Bull's row), with "On Duty(1)", "Doctor" ...
+  "Cancel". Doctor and Repair were yellow, Train and Cancel green, the rest
+  grey; the glow was out.
+- The grey Vehicle line did not light and its click sent nothing.
+- Train opened the training box at 361,212, right of the box and level with
+  the Train line, which stayed lit. Practice opened the attribute box at
+  448,212. Strength sent the self-training order, which was applied, and
+  both lists showed Bull training.
+- With the menu open again, a right click on the box closed the training box,
+  Esc closed the menu, and a click just below the box closed it too, none
+  with a request.
+- Kaboom's yellow Doctor line showed stock's OK box, "Kaboom doesn't have a
+  medical kit.", centred over the map. OK closed it and the menu stayed.
+  Clicked again, the line brought the box back, and stock's `o` key closed
+  it the same way.
+- Under an open menu the time leader's run key and Space sent no time
+  request.
+- Last, client A opened the menu for the last merc on its list, and client
+  B dismissed Bull, the first, through stock's contract menu. A's list
+  closed up, the menu stayed open for its merc, and the box moved up with
+  the merc's row, from 291,162 to 291,152 (row 3 to row 2).
+
+The green Doctor, Patient and Repair > Items lines were not offered: no
+starter merc carries a medical kit or a toolkit, and nobody was hurt. The
+model's tests cover those clicks and the server checks each order again.
+Negative control: `--miss-line` lands the stat click just below the
+attribute box, which closes the menu without a request, and the probe fails.
+The `O`-key assignment probe and the contracts probe still pass, the latter
+with its balance now checked decision by decision (see S2b above).

@@ -297,6 +297,55 @@ def decide(probe, guard, timeout, choice, actor, balance, miss_line=False):
     return receipt, seen
 
 
+def settled_balance(probes, guard, timeout, predicate=lambda balance: True):
+    """The shared balance once both replicas agree on a value `predicate`
+    accepts and it held for two seconds: a decision's charge, or the medical
+    deposit stock refunds a dismissed merc, has landed (the clock is held, so
+    nothing else moves it)."""
+    deadline = time.monotonic() + timeout
+    last = shared_balance(probes, guard, timeout, predicate)
+    while time.monotonic() < deadline:
+        time.sleep(2.0)
+        now = shared_balance(probes, guard, timeout, predicate)
+        if now == last:
+            return now
+        last = now
+    raise SmokeFailure(f"the shared balance never settled; last={last}")
+
+
+def decide_measured(probes, guard, timeout, choice, actor, miss_line=False):
+    """decide() with the shared balance settled before and after: the
+    decision's record carries what it moved the balance by."""
+    before = settled_balance(probes, guard, timeout)
+    receipt, seen = decide(probes[0], guard, timeout, choice, actor, before, miss_line)
+    charged = receipt["outcome"] == APPLIED and choice != DISMISS and seen["price"]
+    after = settled_balance(probes, guard, timeout, (lambda value: value != before) if charged else (lambda value: True))
+    return {"actor": actor, "choice": choice, "receipt": receipt, "menu": seen, "change": after - before}
+
+
+def balance_changes(decisions):
+    """(paid, refunded) by the decisions: an applied extension pays exactly its
+    menu's price, an applied dismissal costs nothing and may bring back the
+    merc's medical deposit (stock's CalculateMedicalDepositRefund), a refused
+    decision moves nothing. Raises on anything else."""
+    paid = refunded = 0
+    for decision in decisions:
+        change, price = decision["change"], decision["menu"]["price"]
+        if decision["receipt"]["outcome"] != APPLIED:
+            if change:
+                raise SmokeFailure(f"a refused decision moved the balance by ${change}: {decision['receipt']}")
+        elif decision["choice"] == DISMISS:
+            if change < 0:
+                raise SmokeFailure(f"dismissing merc {decision['actor']} cost ${-change}")
+            refunded += change
+        elif change != -price:
+            raise SmokeFailure(f"merc {decision['actor']}'s extension moved the balance by ${change}, "
+                               f"the menu showed ${price}")
+        else:
+            paid += price
+    return paid, refunded
+
+
 def menu_holds_time(probe, guard, timeout):
     """Stock's AllowedToTimeCompress: while a contract menu shows, the time
     leader's keys (the run key, and Space, the map's time toggle) send no time
@@ -430,7 +479,6 @@ def main(argv=None):
 
         # 3. Decide every ended contract through the Screen.
         economy = paired_query(probes, "ECONOMY", "economy", time.monotonic() + timeout, guard)[0]
-        balance = shared_balance(probes, guard, timeout)
         decisions = []
         while True:
             campaigns = ready_campaigns(probes, guard, time.monotonic() + timeout)
@@ -442,16 +490,14 @@ def main(argv=None):
             actor = next_due(probes[0], guard, timeout)
             if actor is None:
                 raise SmokeFailure("the server holds the clock for ended contracts the roster does not show")
-            balance_now = shared_balance(probes, guard, timeout)
-            receipt, seen = decide(probes[0], guard, timeout, choice, actor, balance_now, args.miss_line)
-            decisions.append({"actor": actor, "choice": choice, "receipt": receipt, "menu": seen})
+            decisions.append(decide_measured(probes, guard, timeout, choice, actor, args.miss_line))
+            receipt = decisions[-1]["receipt"]
             if receipt["outcome"] == NATIVE_REJECTED and receipt["native_detail"] == MERC_REFUSES and choice != DISMISS:
                 # Stock WillMercRenew said no (morale, a hated or dismissed
                 # teammate...): such a merc leaves, so the players dismiss it.
                 time.sleep(1.0)
-                receipt, seen = decide(probes[0], guard, timeout, DISMISS, actor, shared_balance(probes, guard, timeout))
-                decisions.append({"actor": actor, "choice": DISMISS, "receipt": receipt, "menu": seen,
-                                  "after_refusal": True})
+                decisions.append(dict(decide_measured(probes, guard, timeout, DISMISS, actor), after_refusal=True))
+                receipt = decisions[-1]["receipt"]
             if receipt["outcome"] != APPLIED:
                 raise SmokeFailure(f"a contract decision was not applied: {receipt}")
             time.sleep(1.0)
@@ -468,12 +514,9 @@ def main(argv=None):
         for dismissed in (d["actor"] for d in applied if d["choice"] == DISMISS):
             if any(roster_row(value, dismissed) for value in after_economy):
                 raise SmokeFailure(f"dismissed merc {dismissed} is still on a replicated roster")
-        # The shared balance paid exactly the prices the menus showed.
-        expected = sum(d["menu"]["price"] for d in applied)
-        after_balance = shared_balance(probes, guard, timeout, lambda value: value <= balance - expected)
-        evidence["paid"] = balance - after_balance
-        if evidence["paid"] != expected:
-            raise SmokeFailure(f"the balance paid ${evidence['paid']}, the menus' prices add up to ${expected}")
+        # Each extension paid exactly the price its menu showed; a dismissal
+        # cost nothing (stock refunds a medical deposit when the merc leaves).
+        evidence["paid"], evidence["refunded"] = balance_changes(decisions)
         # 5. Stock's sleep column.
         evidence["sleep"] = sleep_click(probes, guard, timeout)
         # 6. With nothing left to decide the clock may run again, but not while
@@ -496,7 +539,8 @@ def main(argv=None):
         print(f"PASS: the starter contracts ended on day {evidence['due_at_world_seconds'] // 86400 + 1} and held the clock; "
               f"through stock's contract menu one merc was extended a week, one dismissed after stock's "
               f"\"Are you sure?\" and the rest decided ({[d['choice'] for d in decisions]}), "
-              f"${evidence['paid']} was paid from the shared balance; a click in merc {evidence['sleep']['actor']}'s "
+              f"${evidence['paid']} was paid from the shared balance (each extension its menu's price) and "
+              f"${evidence['refunded']} of medical deposit came back; a click in merc {evidence['sleep']['actor']}'s "
               f"sleep column was {'applied' if evidence['sleep']['receipt']['outcome'] == APPLIED else 'refused by stock'}; "
               f"the leader's run key and Space sent nothing under an open contract menu, "
               f"and with the menu closed the clock ran again.", flush=True)

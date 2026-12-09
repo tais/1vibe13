@@ -7,6 +7,7 @@
 #include <Ja2/FullEngineCoopClientMapTime.h>
 #include <Ja2/FullEngineCoopClientMapTeam.h>
 #include <Ja2/FullEngineCoopClientMapContract.h>
+#include <Ja2/FullEngineCoopClientMapAssign.h>
 #include <Ja2/FullEngineCoopClientTextWrap.h>
 #include <cstring>
 #include <cstdio>
@@ -254,6 +255,211 @@ void MapContract()
 	list.glowCells(-1, -1);
 	list.tick(2140, false);
 	CHECK(list.contractGlow() == 0 && list.sleepLine() == -1, "with nothing glowing the contract glow goes black");
+}
+
+void MapAssign()
+{
+	using Assign = FullEngineCoopClientMapAssign;
+	using Box = Assign::Box;
+	using Shade = Assign::Shade;
+	namespace Menu = CoopCampaignAssignMenu;
+	CoopCampaignTeam team;
+	team.sessionEpoch = 7; team.revision = 1; team.available = true; team.memberCount = 3;
+	auto& merc = team.members[0];
+	merc.actor = {3, 11}; merc.profile = 7; merc.life = 80; merc.lifeMax = 80; merc.assignment = 0;
+	merc.assignMenu = Menu::Doctor | Menu::Patient | Menu::Repair | Menu::RepairItems | Menu::Practise;
+	merc.trainable = (1u << 3) | (1u << 5);
+	auto& escort = team.members[1];
+	escort.actor = {4, 12}; escort.profile = 60; escort.life = 70; escort.lifeMax = 70; escort.epc = true;
+	escort.assignMenu = Menu::Patient;
+	auto& kitless = team.members[2];
+	kitless.actor = {5, 13}; kitless.profile = 61; kitless.life = 70; kitless.lifeMax = 70;
+	kitless.assignMenu = Menu::DoctorNoKit | Menu::RepairNoKit;
+
+	// The box stock opens (TeamListAssignmentRegionBtnCallBack).
+	CHECK(Assign::FirstBox(merc) == Box::Main && Assign::FirstBox(escort) == Box::Epc, "the main box, an escort's EPC box");
+	auto other = merc; other.life = 0;
+	CHECK(Assign::FirstBox(other) == Box::Remove && !Assign::OnTheMove(other), "the dead get Remove Merc");
+	other = merc; other.assignment = FullEngineCoopClientMapTeam::Pow;
+	CHECK(Assign::FirstBox(other) == Box::Remove, "a POW gets Remove Merc");
+	other = merc; other.vehicleActor = true; other.betweenSectors = true;
+	CHECK(Assign::FirstBox(other) == Box::None && !Assign::OnTheMove(other), "a vehicle gets nothing, moving or not");
+	other = merc; other.betweenSectors = true;
+	CHECK(Assign::OnTheMove(other), "a living merc between sectors is on the move");
+
+	// HandleShadingOfLinesFor*Menu over the server's checks.
+	CHECK(Assign::ShadeOf(Box::Main, merc, Assign::Doctor) == Shade::Green &&
+		Assign::ShadeOf(Box::Main, merc, Assign::Patient) == Shade::Green &&
+		Assign::ShadeOf(Box::Main, merc, Assign::Repair) == Shade::Green &&
+		Assign::ShadeOf(Box::Main, merc, Assign::Train) == Shade::Green &&
+		Assign::ShadeOf(Box::Main, merc, Assign::Cancel) == Shade::Green, "the server's checks light their lines");
+	CHECK(Assign::ShadeOf(Box::Main, merc, Assign::OnDuty) == Shade::Gray &&
+		Assign::ShadeOf(Box::Main, merc, Assign::Militia) == Shade::Gray &&
+		Assign::ShadeOf(Box::Main, merc, Assign::Vehicle) == Shade::Gray &&
+		Assign::ShadeOf(Box::Main, merc, Assign::Facility) == Shade::Gray, "lines the client cannot assign yet are gray");
+	CHECK(Assign::ShadeOf(Box::Main, kitless, Assign::Doctor) == Shade::Yellow &&
+		Assign::ShadeOf(Box::Main, kitless, Assign::Repair) == Shade::Yellow, "a missing kit is yellow");
+	auto both = kitless; both.assignMenu = Menu::Doctor | Menu::DoctorNoKit;
+	CHECK(Assign::ShadeOf(Box::Main, both, Assign::Doctor) == Shade::Green, "green wins over the kit's yellow");
+	CHECK(Assign::ShadeOf(Box::Main, kitless, Assign::Train) == Shade::Gray, "no practice, no Train");
+	CHECK(Assign::ShadeOf(Box::Epc, escort, Assign::EpcPatient) == Shade::Green &&
+		Assign::ShadeOf(Box::Epc, escort, Assign::EpcOnDuty) == Shade::Gray &&
+		Assign::ShadeOf(Box::Epc, escort, Assign::EpcCancel) == Shade::Green, "the EPC box");
+	CHECK(Assign::ShadeOf(Box::Remove, other, Assign::RemoveMerc) == Shade::Gray &&
+		Assign::ShadeOf(Box::Remove, other, Assign::RemoveCancel) == Shade::Green, "Remove Merc waits; Cancel works");
+	CHECK(Assign::ShadeOf(Box::Training, merc, Assign::TrainSelf) == Shade::Green &&
+		Assign::ShadeOf(Box::Training, merc, Assign::TrainTeammate) == Shade::Gray, "the training box");
+	CHECK(Assign::ShadeOf(Box::Attribute, merc, 3) == Shade::Green && Assign::ShadeOf(Box::Attribute, merc, 0) == Shade::Gray &&
+		Assign::ShadeOf(Box::Attribute, merc, Assign::AttributeCancel) == Shade::Green, "the attribute box: CanCharacterTrainStat");
+	CHECK(Assign::ShadeOf(Box::RepairItems, merc, Assign::RepairItems) == Shade::Green &&
+		Assign::ShadeOf(Box::RepairItems, kitless, Assign::RepairItems) == Shade::Gray, "the repair box's Items");
+
+	// Opening and the boxes' hover.
+	Assign menu;
+	CHECK(!menu.active() && menu.first() == Box::None, "closed at first");
+	other = merc; other.vehicleActor = true;
+	CHECK(!menu.openFor(other) && !menu.active(), "nothing for a vehicle");
+	other = merc; other.betweenSectors = true;
+	CHECK(menu.openFor(other) && !menu.open() && menu.message() == Assign::Message::OnTheMove,
+		"a merc on the move gets stock's can't-reassign box");
+	menu.answer();
+	CHECK(!menu.active(), "its OK closes it");
+	CHECK(menu.openFor(merc) && menu.first() == Box::Main && menu.merc() == merc.actor, "the main box opens");
+	menu.hover(Box::Main, Assign::Doctor, merc);
+	CHECK(menu.highlight(Box::Main) == Assign::Doctor, "a green line lights under the mouse");
+	menu.hover(Box::Main, Assign::Vehicle, merc);
+	CHECK(menu.highlight(Box::Main) == -1, "a gray line never lights");
+	menu.hover(Box::None, -1, merc);
+	CHECK(menu.highlight(Box::Main) == -1, "off the boxes nothing lights");
+
+	// Gray lines do nothing; Train > Practice > a stat.
+	auto choice = menu.release(Box::Main, Assign::Vehicle, false, merc);
+	CHECK(!choice.send() && menu.first() == Box::Main && menu.second() == Box::None, "a gray line does nothing");
+	choice = menu.release(Box::Main, Assign::Train, false, merc);
+	CHECK(!choice.send() && menu.second() == Box::Training, "Train opens the training box");
+	menu.hover(Box::Main, Assign::Doctor, merc);
+	CHECK(menu.highlight(Box::Main) == Assign::Train, "the Train line stays lit under its submenu");
+	choice = menu.release(Box::Main, Assign::Doctor, false, merc);
+	CHECK(!choice.send() && menu.second() == Box::Training, "the main box ignores clicks while a submenu shows");
+	choice = menu.release(Box::Training, Assign::TrainSelf, false, merc);
+	CHECK(!choice.send() && menu.attribute(), "Practice opens the attribute box");
+	menu.hover(Box::Attribute, 3, merc);
+	CHECK(menu.highlight(Box::Training) == Assign::TrainSelf && menu.highlight(Box::Attribute) == 3,
+		"Practice stays lit; the stat under the mouse lights");
+	choice = menu.release(Box::Attribute, 0, false, merc);
+	CHECK(!choice.send() && menu.attribute(), "an untrainable stat does nothing");
+	choice = menu.release(Box::Training, Assign::TrainCancel, false, merc);
+	CHECK(!choice.send() && !menu.attribute() && menu.second() == Box::Training,
+		"any click on the training box under the attribute box only closes the attribute box");
+	(void)menu.release(Box::Training, Assign::TrainSelf, false, merc);
+	choice = menu.release(Box::Attribute, Assign::AttributeCancel, false, merc);
+	CHECK(!choice.send() && !menu.attribute() && menu.second() == Box::Training, "the attribute box's Cancel closes it");
+	(void)menu.release(Box::Training, Assign::TrainSelf, false, merc);
+	choice = menu.release(Box::Attribute, 3, false, merc);
+	CHECK(choice.send() && choice.kind == Assign::Kind::TrainSelf && choice.stat == 4 && choice.merc == merc.actor &&
+		!menu.active(), "a trainable stat trains it (stock's stat + 1) and closes every box");
+
+	// The right button, Cancel and the screen mask.
+	(void)menu.openFor(merc);
+	(void)menu.release(Box::Main, Assign::Train, false, merc);
+	(void)menu.release(Box::Training, Assign::TrainSelf, false, merc);
+	choice = menu.release(Box::Training, Assign::TrainCancel, true, merc);
+	CHECK(!choice.send() && !menu.attribute() && menu.second() == Box::Training, "a right click on the training box closes the attribute box");
+	choice = menu.release(Box::Main, Assign::Cancel, true, merc);
+	CHECK(!choice.send() && menu.first() == Box::Main && menu.second() == Box::None, "a right click on the main box closes its submenus");
+	(void)menu.release(Box::Main, Assign::Train, false, merc);
+	choice = menu.release(Box::Training, Assign::TrainCancel, false, merc);
+	CHECK(!choice.send() && menu.second() == Box::None && menu.first() == Box::Main, "the training box's Cancel closes it");
+	choice = menu.release(Box::None, -1, false, merc);
+	CHECK(!choice.send() && !menu.active(), "a click off the boxes closes them all");
+	(void)menu.openFor(merc);
+	(void)menu.release(Box::Main, Assign::Train, false, merc);
+	choice = menu.release(Box::Attribute, 3, false, merc);
+	CHECK(!choice.send() && !menu.active(), "a click where no box shows is the mask's");
+	(void)menu.openFor(merc);
+	CHECK(!menu.release(Box::Main, Assign::Cancel, false, merc).send() && !menu.active(), "Cancel closes the menu");
+
+	// Doctor, Patient, Repair > Items.
+	(void)menu.openFor(merc);
+	choice = menu.release(Box::Main, Assign::Doctor, false, merc);
+	CHECK(choice.send() && choice.kind == Assign::Kind::Doctor && choice.stat == 0 && !menu.active(), "Doctor assigns");
+	(void)menu.openFor(merc);
+	choice = menu.release(Box::Main, Assign::Patient, false, merc);
+	CHECK(choice.send() && choice.kind == Assign::Kind::Patient && !menu.active(), "Patient assigns");
+	(void)menu.openFor(merc);
+	choice = menu.release(Box::Main, Assign::Repair, false, merc);
+	CHECK(!choice.send() && menu.second() == Box::RepairItems, "Repair opens the repair box on the surface");
+	menu.hover(Box::Main, Assign::Doctor, merc);
+	CHECK(menu.highlight(Box::Main) == Assign::Repair, "the Repair line stays lit under its box");
+	choice = menu.release(Box::RepairItems, Assign::RepairItems, false, merc);
+	CHECK(choice.send() && choice.kind == Assign::Kind::Repair && !menu.active(), "Items repairs");
+	other = merc; other.z = 1;
+	(void)menu.openFor(other);
+	choice = menu.release(Box::Main, Assign::Repair, false, other);
+	CHECK(!choice.send() && menu.second() == Box::None && menu.first() == Box::Main, "underground the repair box stays shut");
+	menu.close();
+
+	// Stock's kit messages.
+	(void)menu.openFor(kitless);
+	choice = menu.release(Box::Main, Assign::Doctor, false, kitless);
+	CHECK(!choice.send() && menu.message() == Assign::Message::NoMedKit && menu.first() == Box::Main,
+		"a yellow Doctor line shows the medical kit message; the menu stays");
+	menu.hover(Box::Main, Assign::Repair, kitless);
+	CHECK(menu.highlight(Box::Main) == -1, "the message box holds the mouse");
+	CHECK(!menu.release(Box::Main, Assign::Repair, false, kitless).send() && menu.message() == Assign::Message::NoMedKit,
+		"the menu takes no clicks under the message");
+	menu.answer();
+	CHECK(menu.message() == Assign::Message::None && menu.first() == Box::Main, "OK closes the message, not the menu");
+	choice = menu.release(Box::Main, Assign::Repair, false, kitless);
+	CHECK(!choice.send() && menu.message() == Assign::Message::NoRepairKit && menu.second() == Box::None,
+		"a yellow Repair line shows the repair kit message");
+	menu.close();
+
+	// The EPC and Remove boxes.
+	(void)menu.openFor(escort);
+	choice = menu.release(Box::Epc, Assign::EpcPatient, false, escort);
+	CHECK(choice.send() && choice.kind == Assign::Kind::Patient && choice.merc == escort.actor, "an escort's Patient assigns");
+	(void)menu.openFor(escort);
+	CHECK(!menu.release(Box::Epc, Assign::EpcUnescort, false, escort).send() && menu.first() == Box::Epc, "Unescort waits");
+	CHECK(!menu.release(Box::Epc, Assign::EpcCancel, false, escort).send() && !menu.active(), "the EPC box's Cancel");
+	other = merc; other.life = 0; other.assignMenu = 0; other.trainable = 0;
+	(void)menu.openFor(other);
+	CHECK(menu.first() == Box::Remove && !menu.release(Box::Remove, Assign::RemoveMerc, false, other).send() &&
+		menu.first() == Box::Remove, "Remove Merc waits");
+	CHECK(!menu.release(Box::Remove, Assign::RemoveCancel, true, other).send() && menu.first() == Box::Remove,
+		"the Remove box takes the left button only");
+
+	// The menu follows its merc on the replicated team.
+	(void)menu.openFor(merc);
+	(void)menu.release(Box::Main, Assign::Train, false, merc);
+	CHECK(menu.follow(&team) == &team.members[0] && menu.second() == Box::Training, "the menu stays while nothing changed");
+	team.members[0].betweenSectors = true;
+	CHECK(!menu.follow(&team) && !menu.active(), "the boxes close once the merc starts moving");
+	team.members[0].betweenSectors = false;
+	(void)menu.openFor(kitless);
+	(void)menu.release(Box::Main, Assign::Doctor, false, kitless);
+	team.members[2].life = 0;
+	CHECK(menu.follow(&team) == &team.members[2] && menu.message() == Assign::Message::NoMedKit && !menu.open(),
+		"the boxes close once the merc needs another box; the message stays for its OK");
+	team.members[2].actor.incarnation = 14;
+	CHECK(!menu.follow(&team) && !menu.active(), "everything closes once the merc is gone");
+	(void)menu.openFor(merc);
+	CHECK(!menu.follow(nullptr) && !menu.active(), "no team, no menu");
+
+	// HighLightAssignLine: from 5 again on each new row, a step per 70 ms.
+	FullEngineCoopClientMapTeam list;
+	list.tick(1000, false);
+	CHECK(list.assignLine() == -1 && list.assignGlow() == 5, "no assignment cell glows at first");
+	list.glowCells(-1, -1, 2);
+	list.tick(1070, false);
+	CHECK(list.assignLine() == 2 && list.assignGlow() == 6, "the assignment glow starts from 5");
+	for (std::uint64_t now = 1140; now <= 1140 + 70 * 3; now += 70) list.tick(now, false);
+	CHECK(list.assignGlow() == 10, "and climbs to bright red");
+	list.tick(1500, false);
+	CHECK(list.assignGlow() == 9, "then turns back");
+	list.glowCells(-1, -1, 3);
+	list.tick(1570, false);
+	CHECK(list.assignGlow() == 6, "a new row starts over");
 }
 
 void TimeLeadConfirmation()
@@ -777,6 +983,8 @@ void MapTeam()
 	pick.clickName(team, 4, false);
 	CHECK(pick.selectedRow() == 4 && pick.first() == 3 && pick.selectedSector().x == pick.member(team, 4)->x &&
 		pick.selectedSector().y == 2, "a click selects the merc and his sector; the window follows");
+	CHECK(pick.shownRow(pick.actor(4)) == 1 && pick.shownRow(pick.actor(3)) == 0 && pick.shownRow(pick.actor(2)) == -1 &&
+		pick.shownRow(TacticalEntityId{}) == -1, "a merc's place among the rows shown (the menus' anchor)");
 	pick.defaultSector({9, 1, 0});
 	CHECK(pick.selectedSector().y == 2, "the default never replaces a selection");
 	auto* dead = const_cast<List::Member*>(pick.member(team, 0));
@@ -1106,4 +1314,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); MapContract(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); MapContract(); MapAssign(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }

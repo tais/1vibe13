@@ -1,0 +1,108 @@
+#ifndef JA2_FULL_ENGINE_COOP_CLIENT_MAP_BOXES_H
+#define JA2_FULL_ENGINE_COOP_CLIENT_MAP_BOXES_H
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Stock's strategic-map menus and message box on the co-op client's map, for
+// the team list's contract (S2b) and assignment (S2c) menus:
+// - a menu is stock's popup box (PopUpBox.cpp, popup.sti's borders over
+//   popupbackground.pcx, MAP_SCREEN_FONT, stock's colours, margins and line
+//   space: Assignments.cpp CreateContractBox, CreateAssignmentsBox);
+// - a message is stock's basic message box (MessageBoxScreen.cpp DoMessageBox
+//   for DoMapMessageBox: a dialog merc popup box centred over the map, with
+//   popupbuttons.sti's OK, or YES and NO).
+// Each draws the view its owner built into the frame buffer every frame;
+// nothing here reads game state or decides anything.
+
+// Loads stock's pictures once; false (logged once) leaves the menus off.
+bool FullEngineCoopClientMapBoxesReady() noexcept;
+
+struct FullEngineCoopClientMapPopupView
+{
+	const wchar_t* const* lines = nullptr;  // the texts, null-terminated
+	std::size_t lineCount = 0;
+	bool centred = false;                   // POPUP_BOX_FLAG_CENTER_TEXT
+	std::int32_t titleLine = -1;            // a line drawn in FONT_YELLOW (SetBoxLineForeground)
+	std::uint32_t shaded = 0;               // a bit per line: FONT_GRAY7 (ShadeStringInBox)
+	std::uint32_t secondary = 0;            // a bit per line: FONT_YELLOW (SecondaryShadeStringInBox)
+	std::int32_t highlight = -1;            // the line in FONT_WHITE
+	std::int32_t x = 0, y = 0;              // where the box opens (stock's DrawBox clamps it)
+};
+
+// Where the last frame drew a box: its line regions.
+struct FullEngineCoopClientMapPopupDrawn
+{
+	bool shown = false;
+	std::int32_t x = 0, y = 0, width = 0, height = 0, lineTop = 0, lineHeight = 0;
+	std::size_t lineCount = 0;
+};
+
+class FullEngineCoopClientMapPopup
+{
+public:
+	static constexpr std::size_t MostLines = 32;  // a bit per line
+
+	// Draws the box (null: none, and its box is released).
+	void render(const FullEngineCoopClientMapPopupView* view) noexcept;
+	// The line under a screen point as stock's line regions place it (-1: none,
+	// the box's margins included).
+	std::int32_t lineAt(std::int32_t x, std::int32_t y) const noexcept;
+	const FullEngineCoopClientMapPopupDrawn& drawn() const noexcept { return drawn_; }
+	// A line's text as the box was built.
+	const wchar_t* text(std::size_t line) const noexcept
+	{
+		return line < texts_.size() ? texts_[line].c_str() : L"";
+	}
+
+private:
+	bool build(const FullEngineCoopClientMapPopupView& view);
+	bool same(const FullEngineCoopClientMapPopupView& view) const noexcept;
+	void release() noexcept;
+
+	std::int32_t box_ = -1;
+	std::vector<std::wstring> texts_;
+	bool centred_ = false;
+	std::int32_t titleLine_ = -1, x_ = 0, y_ = 0;
+	FullEngineCoopClientMapPopupDrawn drawn_;
+};
+
+struct FullEngineCoopClientMapMessageView
+{
+	const wchar_t* text = nullptr;               // the message
+	std::array<const wchar_t*, 2> buttons{};     // OK alone, or YES and NO
+	std::size_t buttonCount = 1;
+	std::int32_t pressed = -1;                   // the button held down
+};
+
+struct FullEngineCoopClientMapMessageDrawn
+{
+	bool shown = false;
+	std::int32_t x = 0, y = 0, width = 0, height = 0;
+	std::size_t buttonCount = 0;
+	std::array<std::int32_t, 2> buttonX{}, buttonY{};
+	std::int32_t buttonWidth = 0, buttonHeight = 0, pressed = -1;
+};
+
+class FullEngineCoopClientMapMessage
+{
+public:
+	// Draws the message (null: none, and its box is released).
+	void render(const FullEngineCoopClientMapMessageView* view) noexcept;
+	// The button under a screen point (-1: none).
+	std::int32_t buttonAt(std::int32_t x, std::int32_t y) const noexcept;
+	const FullEngineCoopClientMapMessageDrawn& drawn() const noexcept { return drawn_; }
+
+private:
+	void release() noexcept;
+
+	std::int32_t box_ = -1;
+	std::wstring text_;
+	std::uint16_t width_ = 0, height_ = 0;
+	FullEngineCoopClientMapMessageDrawn drawn_;
+};
+
+#endif

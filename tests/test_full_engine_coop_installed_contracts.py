@@ -40,6 +40,23 @@ class ContractProbeTests(unittest.TestCase):
         self.assertEqual(c.next_choice(refused), c.ONE_WEEK)
         self.assertEqual(c.next_choice(refused + [made(c.ONE_WEEK)]), c.ONE_DAY)
 
+    def test_balance_changes_match_the_menus(self):
+        c = contracts
+
+        def made(choice, price, change, outcome=c.APPLIED):
+            return {"actor": [0, 1], "choice": choice, "receipt": {"outcome": outcome}, "menu": {"price": price},
+                    "change": change}
+
+        week, day = made(c.ONE_WEEK, 1950, -1950), made(c.ONE_DAY, 340, -340)
+        self.assertEqual(c.balance_changes([week, day]), (2290, 0))
+        # Stock refunds a dismissed merc's medical deposit.
+        self.assertEqual(c.balance_changes([week, made(c.DISMISS, 0, 1500), day]), (2290, 1500))
+        self.assertEqual(c.balance_changes([made(c.ONE_WEEK, 1950, 0, c.NATIVE_REJECTED)]), (0, 0))
+        for wrong in (made(c.ONE_WEEK, 1950, -1949), made(c.ONE_DAY, 340, 0), made(c.DISMISS, 0, -1),
+                      made(c.ONE_WEEK, 1950, -1950, c.NATIVE_REJECTED)):
+            with self.assertRaises(c.SmokeFailure):
+                c.balance_changes([wrong])
+
     def test_roster_row_finds_the_exact_actor(self):
         economy = {"roster": [{"actor": [0, 1], "contract_end_minutes": 10}, {"actor": [1, 2], "contract_end_minutes": 20}]}
         self.assertEqual(contracts.roster_row(economy, (1, 2))["contract_end_minutes"], 20)

@@ -1388,6 +1388,13 @@ BOOLEAN DoesCharacterHaveAnyItemsToRepair( TacticalActor *pSoldier, INT8 bHighes
 	return( FALSE );
 }
 
+// The repair menu's Items line (HandleShadingOfLinesForRepairMenu): anything
+// to repair in any pass.
+BOOLEAN DoesCharacterHaveAnyItemsToRepairInAnyPass( TacticalActor *pSoldier )
+{
+	return DoesCharacterHaveAnyItemsToRepair( pSoldier, FINAL_REPAIR_PASS );
+}
+
 static BOOLEAN BasicCanCharacterRepair( TacticalActor * pSoldier )
 {
 	AssertNotNIL(pSoldier);

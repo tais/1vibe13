@@ -1,0 +1,85 @@
+#ifndef JA2_FULL_ENGINE_COOP_CLIENT_MAP_ASSIGN_PANEL_H
+#define JA2_FULL_ENGINE_COOP_CLIENT_MAP_ASSIGN_PANEL_H
+
+#include "FullEngineCoopClientMapAssign.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+// Stock's assignment menu and its OK boxes on the co-op client's map (S2c),
+// in the shared map boxes (FullEngineCoopClientMapBoxes.h): each box is
+// stock's popup box with centred lines and the secondary yellow
+// (CreateAssignmentsBox, CreateEPCBox, CreateMercRemoveAssignBox,
+// CreateTrainingBox, CreateAttributeBox, CreateRepairBox); the first opens at
+// the anchor, the second beside it level with its parent line, the third
+// beside the second (DetermineBoxPositions). The message is DoMapMessageBox's
+// box with OK. Drawn into the frame buffer every frame from the view the
+// Screen builds.
+inline constexpr std::size_t FullEngineCoopClientMapAssignMostLines = FullEngineCoopClientMapAssign::LineCount;
+inline constexpr std::size_t FullEngineCoopClientMapAssignColumns = 3;
+
+struct FullEngineCoopClientMapAssignBoxView
+{
+	FullEngineCoopClientMapAssign::Box kind = FullEngineCoopClientMapAssign::Box::None;  // None: no box
+	std::array<const wchar_t*, FullEngineCoopClientMapAssignMostLines> lines{};          // stock's texts
+	std::size_t lineCount = 0;
+	std::uint32_t shaded = 0, secondary = 0;  // a bit per line: gray, yellow
+	std::int32_t highlight = -1;
+};
+
+struct FullEngineCoopClientMapAssignView
+{
+	// The first box's place: beside the list (POP_UP_BOX_X), level with the merc's row (giBoxY).
+	std::int32_t x = 0, y = 0;
+	std::array<FullEngineCoopClientMapAssignBoxView, FullEngineCoopClientMapAssignColumns> boxes{};
+	std::int32_t parentLine = 0;  // the first box's line the second box hangs from
+};
+
+struct FullEngineCoopClientMapAssignMessageView
+{
+	const wchar_t* text = nullptr;
+	const wchar_t* ok = nullptr;
+	std::int32_t pressed = -1;  // 0 while OK is held down
+};
+
+// The box and line under a screen point, as stock's line regions place them.
+struct FullEngineCoopClientMapAssignHit
+{
+	FullEngineCoopClientMapAssign::Box box = FullEngineCoopClientMapAssign::Box::None;
+	std::int32_t line = -1;
+};
+
+// What the last frame drew, for the test client.
+struct FullEngineCoopClientMapAssignDrawnBox
+{
+	FullEngineCoopClientMapAssign::Box kind = FullEngineCoopClientMapAssign::Box::None;
+	std::int32_t x = 0, y = 0, width = 0, height = 0, lineTop = 0, lineHeight = 0;
+	std::size_t lineCount = 0;
+	std::uint32_t shaded = 0, secondary = 0;
+	std::int32_t highlight = -1;
+	std::array<std::array<wchar_t, 32>, FullEngineCoopClientMapAssignMostLines> lines{};
+};
+struct FullEngineCoopClientMapAssignDrawn
+{
+	std::uint64_t frames = 0;
+	std::array<FullEngineCoopClientMapAssignDrawnBox, FullEngineCoopClientMapAssignColumns> boxes{};
+	bool message = false;
+	std::int32_t messageX = 0, messageY = 0, messageWidth = 0, messageHeight = 0;
+	std::int32_t buttonX = 0, buttonY = 0, buttonWidth = 0, buttonHeight = 0, pressed = -1;
+	std::array<wchar_t, 160> text{};
+};
+
+// Loads stock's pictures once (the shared map boxes); false (logged) leaves the menu off.
+bool FullEngineCoopClientMapAssignReady() noexcept;
+// Draws the boxes (null: none, and their boxes are released). A box that
+// could not be drawn reads as kind None in the drawn record.
+void RenderFullEngineCoopClientMapAssign(const FullEngineCoopClientMapAssignView* view) noexcept;
+FullEngineCoopClientMapAssignHit FullEngineCoopClientMapAssignAt(std::int32_t x, std::int32_t y) noexcept;
+// Draws the OK box (null: none, and its box is released).
+void RenderFullEngineCoopClientMapAssignMessage(const FullEngineCoopClientMapAssignMessageView* view) noexcept;
+// True over the OK button.
+bool FullEngineCoopClientMapAssignMessageButtonAt(std::int32_t x, std::int32_t y) noexcept;
+const FullEngineCoopClientMapAssignDrawn& GetFullEngineCoopClientMapAssignDrawn() noexcept;
+
+#endif

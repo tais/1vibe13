@@ -353,6 +353,7 @@ void RenderFullEngineCoopClientMapTeam(const FullEngineCoopClientMapTeamView& vi
 		drawn.glow = row.glow;
 		drawn.sleepGlow = row.sleepGlow;
 		drawn.contractGlow = row.contractGlow;
+		drawn.assignGlow = row.assignGlow;
 	}
 	for (std::size_t index = rows; index < Drawn.rows.size(); ++index) Drawn.rows[index] = {};
 
@@ -369,8 +370,9 @@ void RenderFullEngineCoopClientMapTeam(const FullEngineCoopClientMapTeamView& vi
 	}
 
 	// The cells' glows, a red box whose shade walks with stock's glow timer:
-	// the rows getting a route plotted (HighLightDestLine), and the sleep and
-	// contract cells (HighLightSleepLine, ContractListRegionBoxGlow).
+	// the rows getting a route plotted (HighLightDestLine), and the sleep,
+	// contract and assignment cells (HighLightSleepLine,
+	// ContractListRegionBoxGlow, HighLightAssignLine).
 	const auto glowColumn = [&](bool FullEngineCoopClientMapTeamRow::*flag, std::int32_t shadeIndex, int x, int width)
 		-> std::int32_t
 	{
@@ -403,6 +405,8 @@ void RenderFullEngineCoopClientMapTeam(const FullEngineCoopClientMapTeamView& vi
 		UI_CHARLIST.widthSleep);
 	Drawn.contractGlow = glowColumn(&FullEngineCoopClientMapTeamRow::contractGlow, view.contractGlow,
 		UI_CHARLIST.xTimeRemaining, UI_CHARLIST.widthTimeRemaining);
+	Drawn.assignGlow = glowColumn(&FullEngineCoopClientMapTeamRow::assignGlow, view.assignGlow,
+		UI_CHARLIST.xAssignment, UI_CHARLIST.widthAssignment);
 	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
 	++Drawn.frames;
 	Drawn.rowCount = rows;

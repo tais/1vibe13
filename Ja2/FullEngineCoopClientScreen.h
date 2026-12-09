@@ -135,6 +135,10 @@ class FullEngineCoopClientMapContract;
 // Stock's contract menu from the list's contract column (S2b), for the test
 // driver; null while the list is not shown.
 const FullEngineCoopClientMapContract* GetFullEngineCoopClientMapContract() noexcept;
+class FullEngineCoopClientMapAssign;
+// Stock's assignment menu from the list's assignment column (S2c), for the
+// test driver; null while the list is not shown.
+const FullEngineCoopClientMapAssign* GetFullEngineCoopClientMapAssign() noexcept;
 // The name a team member's row shows and sorts by: the profile's nickname,
 // or for a vehicle its type's name cut to a soldier's name, as stock names
 // the vehicle's soldier.

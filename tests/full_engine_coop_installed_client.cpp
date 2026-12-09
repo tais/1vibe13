@@ -13,6 +13,8 @@
 #include <Ja2/FullEngineCoopClientMapMessages.h>
 #include <Ja2/FullEngineCoopClientMapContract.h>
 #include <Ja2/FullEngineCoopClientMapContractPanel.h>
+#include <Ja2/FullEngineCoopClientMapAssign.h>
+#include <Ja2/FullEngineCoopClientMapAssignPanel.h>
 #include <Ja2/FullEngineCoopClientMapTeamPanel.h>
 #include <Ja2/FullEngineCoopClientStrategicMap.h>
 #include <Ja2/FullEngineCoopClientDoorMenuPolicy.h>
@@ -1698,7 +1700,7 @@ void PrintMapTeam() noexcept
 	std::printf(",\"team\":{\"shown\":%s,\"frames\":%llu,\"count\":%llu,\"first\":%llu,\"shown_rows\":%llu,"
 		"\"method\":%u,\"ascending\":%s,\"selected_row\":%d,\"selected_sector\":[%u,%u,%u],\"hovered\":%d,"
 		"\"destination_line\":%d,\"glow\":%d,\"drawn_glow\":%d,\"sleep_line\":%d,\"contract_line\":%d,"
-		"\"drawn_sleep_glow\":%d,\"drawn_contract_glow\":%d,\"order\":[",
+		"\"drawn_sleep_glow\":%d,\"drawn_contract_glow\":%d,\"assign_line\":%d,\"drawn_assign_glow\":%d,\"order\":[",
 		team != nullptr ? "true" : "false", static_cast<unsigned long long>(listed.frames),
 		static_cast<unsigned long long>(team != nullptr ? team->count() : 0),
 		static_cast<unsigned long long>(team != nullptr ? team->first() : 0),
@@ -1709,7 +1711,8 @@ void PrintMapTeam() noexcept
 		static_cast<int>(team != nullptr ? team->destinationLine() : -1), static_cast<int>(team != nullptr ? team->glow() : -1),
 		static_cast<int>(listed.glow), static_cast<int>(team != nullptr ? team->sleepLine() : -1),
 		static_cast<int>(team != nullptr ? team->contractLine() : -1), static_cast<int>(listed.sleepGlow),
-		static_cast<int>(listed.contractGlow));
+		static_cast<int>(listed.contractGlow), static_cast<int>(team != nullptr ? team->assignLine() : -1),
+		static_cast<int>(listed.assignGlow));
 	for (std::size_t row = 0; team != nullptr && row < team->count(); ++row)
 		std::printf("%s[%u,%u]", row ? "," : "", unsigned(team->actor(row).slot), unsigned(team->actor(row).incarnation));
 	std::printf("],\"members\":[");
@@ -1727,7 +1730,8 @@ void PrintMapTeam() noexcept
 		std::printf(",\"assignment\":%d,\"sector\":[%u,%u,%u],\"between\":%s,\"destination\":[%u,%u],"
 			"\"from_path\":%s,\"asleep\":%s,\"sleep_changeable\":%s,\"life\":%u,\"vehicle\":%u,"
 			"\"contract_end\":%d,\"contract_sort_timed\":%s,\"timed_contract\":%s,\"assignment_done\":%s,"
-			"\"progress\":[%u,%u],\"aim\":%s,\"passengers\":%s,\"salary\":[%u,%u,%u]}",
+			"\"progress\":[%u,%u],\"aim\":%s,\"passengers\":%s,\"salary\":[%u,%u,%u],\"epc\":%s,"
+			"\"assign_menu\":%u,\"trainable\":%u}",
 			static_cast<int>(member.assignment), unsigned(member.x), unsigned(member.y), unsigned(member.z),
 			member.betweenSectors ? "true" : "false", unsigned(member.destinationX), unsigned(member.destinationY),
 			member.destinationFromPath ? "true" : "false", member.asleep ? "true" : "false",
@@ -1736,7 +1740,8 @@ void PrintMapTeam() noexcept
 			member.timedContract ? "true" : "false", member.assignmentDone ? "true" : "false",
 			unsigned(member.progress), unsigned(member.progressMax), member.aimMerc ? "true" : "false",
 			member.vehiclePassengers ? "true" : "false", unsigned(member.salary[0]), unsigned(member.salary[1]),
-			unsigned(member.salary[2]));
+			unsigned(member.salary[2]), member.epc ? "true" : "false", unsigned(member.assignMenu),
+			unsigned(member.trainable));
 	}
 	std::printf("],\"rows\":[");
 	for (std::size_t index = 0; index < listed.rowCount && index < listed.rows.size(); ++index)
@@ -1749,10 +1754,10 @@ void PrintMapTeam() noexcept
 		PrintAsciiField("destination", row.destination.data());
 		PrintAsciiField("departure", row.departure.data());
 		std::printf(",\"colour\":%u,\"assignment_colour\":%u,\"departure_colour\":%u,\"asleep\":%s,\"arrow\":%s,"
-			"\"glow\":%s,\"sleep_glow\":%s,\"contract_glow\":%s,\"bar\":%d}", unsigned(row.colour),
+			"\"glow\":%s,\"sleep_glow\":%s,\"contract_glow\":%s,\"assign_glow\":%s,\"bar\":%d}", unsigned(row.colour),
 			unsigned(row.assignmentColour), unsigned(row.departureColour), row.asleep ? "true" : "false",
 			row.arrow ? "true" : "false", row.glow ? "true" : "false", row.sleepGlow ? "true" : "false",
-			row.contractGlow ? "true" : "false", static_cast<int>(row.bar));
+			row.contractGlow ? "true" : "false", row.assignGlow ? "true" : "false", static_cast<int>(row.bar));
 	}
 	std::printf("],\"sort_frames\":[");
 	for (std::size_t button = 0; button < listed.sortFrames.size(); ++button)
@@ -1818,6 +1823,48 @@ void PrintMapContract() noexcept
 		static_cast<int>(drawn.buttonX[0]), static_cast<int>(drawn.buttonY[0]), static_cast<int>(drawn.buttonWidth),
 		static_cast<int>(drawn.buttonHeight), static_cast<int>(drawn.buttonX[1]), static_cast<int>(drawn.buttonY[1]),
 		static_cast<int>(drawn.buttonWidth), static_cast<int>(drawn.buttonHeight), static_cast<int>(drawn.pressed));
+}
+
+// The MAP reply's assignment menu (S2c): the model's boxes, merc and
+// message, and what the boxes and the OK box drew last (where their lines
+// and the button are, each line's text and shading).
+void PrintMapAssign() noexcept
+{
+	using Assign = FullEngineCoopClientMapAssign;
+	const Assign* assign = GetFullEngineCoopClientMapAssign();
+	const FullEngineCoopClientMapAssignDrawn& drawn = GetFullEngineCoopClientMapAssignDrawn();
+	const TacticalEntityId merc = assign != nullptr ? assign->merc() : TacticalEntityId{};
+	std::printf(",\"assign\":{\"first\":%u,\"second\":%u,\"attribute\":%s,\"message\":%u,\"merc\":[%u,%u],"
+		"\"frames\":%llu,\"boxes\":[",
+		unsigned(assign != nullptr ? static_cast<unsigned>(assign->first()) : 0u),
+		unsigned(assign != nullptr ? static_cast<unsigned>(assign->second()) : 0u),
+		assign != nullptr && assign->attribute() ? "true" : "false",
+		unsigned(assign != nullptr ? static_cast<unsigned>(assign->message()) : 0u), unsigned(merc.slot),
+		unsigned(merc.incarnation), static_cast<unsigned long long>(drawn.frames));
+	for (std::size_t column = 0; column < drawn.boxes.size(); ++column)
+	{
+		const FullEngineCoopClientMapAssignDrawnBox& box = drawn.boxes[column];
+		std::printf("%s{\"kind\":%u,\"rect\":[%d,%d,%d,%d],\"line_top\":%d,\"line_height\":%d,\"shaded\":%u,"
+			"\"secondary\":%u,\"highlight\":%d,\"lines\":[", column ? "," : "", static_cast<unsigned>(box.kind),
+			static_cast<int>(box.x), static_cast<int>(box.y), static_cast<int>(box.width), static_cast<int>(box.height),
+			static_cast<int>(box.lineTop), static_cast<int>(box.lineHeight), unsigned(box.shaded), unsigned(box.secondary),
+			static_cast<int>(box.highlight));
+		for (std::size_t line = 0; line < box.lineCount && line < box.lines.size(); ++line)
+		{
+			std::printf("%s\"", line ? "," : "");
+			for (const wchar_t* at = box.lines[line].data(); *at != L'\0'; ++at)
+				std::putchar(*at >= 32 && *at < 127 && *at != L'"' && *at != L'\\' ? static_cast<char>(*at) : '?');
+			std::printf("\"");
+		}
+		std::printf("]}");
+	}
+	std::printf("],\"message_shown\":%s,\"message_rect\":[%d,%d,%d,%d],\"button\":[%d,%d,%d,%d],\"pressed\":%d",
+		drawn.message ? "true" : "false", static_cast<int>(drawn.messageX), static_cast<int>(drawn.messageY),
+		static_cast<int>(drawn.messageWidth), static_cast<int>(drawn.messageHeight), static_cast<int>(drawn.buttonX),
+		static_cast<int>(drawn.buttonY), static_cast<int>(drawn.buttonWidth), static_cast<int>(drawn.buttonHeight),
+		static_cast<int>(drawn.pressed));
+	PrintAsciiField("text", drawn.text.data());
+	std::printf("}");
 }
 
 void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
@@ -1911,6 +1958,7 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	std::printf("}");
 	PrintMapTeam();
 	PrintMapContract();
+	PrintMapAssign();
 	std::printf("}");
 	FlushReply();
 }

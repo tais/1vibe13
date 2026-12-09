@@ -128,6 +128,15 @@ public:
 	Sector selectedSector() const noexcept { return sector_; }
 	// The first row shown (stock's FIRSTmercTOdisplay).
 	std::size_t first() const noexcept { return first_; }
+	// A merc's place among the rows shown (stock's row less FIRSTmercTOdisplay),
+	// or -1 when the list does not show the merc.
+	std::int32_t shownRow(TacticalEntityId actor) const noexcept
+	{
+		if (!actor.valid()) return -1;
+		for (std::size_t row = first_; row < count_ && row < first_ + visible_; ++row)
+			if (order_[row] == actor) return static_cast<std::int32_t>(row - first_);
+		return -1;
+	}
 
 	// A left click on a merc's name or location (TeamListInfoRegionBtnCallBack):
 	// select him and, unless dead or away (a POW, an event, rebel command), his sector.
@@ -203,17 +212,19 @@ public:
 	}
 	std::int32_t hovered() const noexcept { return hovered_; }
 	std::int32_t destinationLine() const noexcept { return destinationLine_; }
-	// The sleep and contract cells that glow this frame (-1 none): the
-	// hovered row's where stock's click would act (TeamListSleepRegionMvtCallBack,
-	// TeamListContractRegionMvtCallBack), and the contract cell of the merc
-	// whose contract menu is open (RequestContractMenu's giContractHighLine).
-	void glowCells(std::int32_t sleepRow, std::int32_t contractRow) noexcept
+	// The sleep, contract and assignment cells that glow this frame (-1
+	// none): the hovered row's where stock's click would act
+	// (TeamListSleepRegionMvtCallBack, TeamListContractRegionMvtCallBack,
+	// TeamListAssignmentRegionMvtCallBack's giAssignHighLine for any but a vehicle).
+	void glowCells(std::int32_t sleepRow, std::int32_t contractRow, std::int32_t assignRow = -1) noexcept
 	{
 		sleepLine_ = sleepRow;
 		contractLine_ = contractRow;
+		assignLine_ = assignRow;
 	}
 	std::int32_t sleepLine() const noexcept { return sleepLine_; }
 	std::int32_t contractLine() const noexcept { return contractLine_; }
+	std::int32_t assignLine() const noexcept { return assignLine_; }
 	// A route plot starting for a row's squad: that row's destination glows
 	// (TeamListDestinationRegionBtnCallBack; for a plot started on the map,
 	// HandleSettingTheSelectedListOfMercs's first merc of the squad).
@@ -267,6 +278,19 @@ public:
 			if (sleepGlow_ == 0 || sleepGlow_ == 10) sleepGlowDown_ = !sleepGlowDown_;
 			sleepGlow_ += sleepGlowDown_ ? -1 : 1;
 		}
+		// HighLightAssignLine: the same walk, its own timer state.
+		if (assignLine_ == -1) assignGlowLine_ = NoLine;
+		else if (expired)
+		{
+			if (assignGlowLine_ != assignLine_)
+			{
+				assignGlow_ = 5;
+				assignGlowDown_ = false;
+				assignGlowLine_ = assignLine_;
+			}
+			if (assignGlow_ == 0 || assignGlow_ == 10) assignGlowDown_ = !assignGlowDown_;
+			assignGlow_ += assignGlowDown_ ? -1 : 1;
+		}
 		// ContractListRegionBoxGlow: from black whenever no cell glows.
 		if (contractLine_ == -1)
 		{
@@ -293,6 +317,7 @@ public:
 	std::int32_t glow() const noexcept { return glow_; }
 	std::int32_t sleepGlow() const noexcept { return sleepGlow_; }
 	std::int32_t contractGlow() const noexcept { return contractGlow_; }
+	std::int32_t assignGlow() const noexcept { return assignGlow_; }
 	bool contractFlash() const noexcept { return contractFlash_; }
 	bool assignmentFlash() const noexcept { return assignmentFlash_; }
 
@@ -462,9 +487,10 @@ private:
 	std::int32_t hovered_ = -1, destinationLine_ = -1;
 	std::int32_t glow_ = 5, glowLine_ = NoLine;
 	bool glowDown_ = false;
-	std::int32_t sleepLine_ = -1, contractLine_ = -1;
+	std::int32_t sleepLine_ = -1, contractLine_ = -1, assignLine_ = -1;
 	std::int32_t sleepGlow_ = 5, sleepGlowLine_ = NoLine, contractGlow_ = 0;
-	bool sleepGlowDown_ = false, contractGlowDown_ = true;
+	std::int32_t assignGlow_ = 5, assignGlowLine_ = NoLine;
+	bool sleepGlowDown_ = false, contractGlowDown_ = true, assignGlowDown_ = false;
 	std::uint64_t glowBase_ = 0, contractBase_ = 0, assignmentBase_ = 0;
 	bool contractFlash_ = false, assignmentFlash_ = false;
 	std::uint64_t cursorBase_ = 0;

@@ -225,6 +225,8 @@ typedef struct TOWN_TRAINER_TYPE
 
 // can this character be assigned as a doctor?
 BOOLEAN CanCharacterDoctor( TacticalActor *pCharacter );
+// able to doctor but for a medical kit (the assignment menu's yellow Doctor line)
+BOOLEAN CanCharacterDoctorButDoesntHaveMedKit( TacticalActor *pSoldier );
 
 // can this character doctor militia (assignmentwise)?
 BOOLEAN CanCharacterDoctorMilitia( TacticalActor *pSoldier );
@@ -245,6 +247,10 @@ BOOLEAN CanCharacterExplore( TacticalActor *pSoldier );
 
 // can this character be assigned as a repairman?
 BOOLEAN CanCharacterRepair( TacticalActor *pCharacter );
+// able to repair but for a tool kit (the assignment menu's yellow Repair line)
+BOOLEAN CanCharacterRepairButDoesntHaveARepairkit( TacticalActor *pSoldier );
+// anything to repair in any pass (the repair menu's Items line)
+BOOLEAN DoesCharacterHaveAnyItemsToRepairInAnyPass( TacticalActor *pSoldier );
 
 // can character be patient?
 BOOLEAN CanCharacterPatient( TacticalActor *pCharacter );
