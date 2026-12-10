@@ -118,6 +118,42 @@ class InstalledCampaignTests(unittest.TestCase):
         self.assertEqual(campaign.next_time_key(cleared, campaign.TIME_FIVE_MINUTES), ("PLUS", campaign.TIME_FIVE_MINUTES))
         running = {"compression_active": True, "compression_mode": 3, "paused": False, "player_paused": False}
         self.assertEqual(campaign.next_time_key(running, campaign.TIME_PAUSE), ("SPACE", campaign.TIME_PAUSE))
+        # Asked for by name, stock's Pause key brings the box, running or stopped.
+        for status in (running, cleared, stopped):
+            self.assertEqual(campaign.next_time_key(status, campaign.TIME_PLAYER_PAUSE),
+                             ("PAUSE", campaign.TIME_PLAYER_PAUSE))
+        self.assertIsNone(campaign.next_time_key(boxed, campaign.TIME_PLAYER_PAUSE))
+
+    def test_time_answer_lost_to_a_reconnect_reads_the_clock(self):
+        # The server's autosave on the leader's pause reconnects every client;
+        # a client forgets the request it holds no answer to, so the clock it
+        # reads once back says whether the pause stands.
+        running = {"compression_active": True, "compression_mode": 2, "paused": False, "player_paused": False}
+        boxed = {"compression_active": False, "compression_mode": 0, "paused": True, "player_paused": True}
+        old = {"request_id": 4}
+        views = iter([
+            dict(ready=True, enabled=True, time_pending=False, decision=0, time_result=old),
+            dict(ready=True, enabled=True, time_pending=False, decision=0, time_result=old),
+            dict(ready=True, enabled=True, time_pending=True, decision=0, time_result=old),
+            dict(ready=False, time_pending=False, time_result=None),
+            dict(ready=True, enabled=True, time_pending=False, decision=0, time_result=None),
+        ])
+
+        def wait_ui(probe, deadline, guard, predicate):
+            for view in views:
+                if predicate(view):
+                    return view
+            self.fail("apply_time waited past the scripted client views")
+
+        with patch.object(campaign, "wait_ui", wait_ui), \
+                patch.object(campaign, "clock_status", side_effect=[running, boxed]), \
+                patch.object(campaign, "map_key") as key:
+            presses, after = campaign.apply_time(object(), campaign.TIME_PLAYER_PAUSE, 0, None, 3)
+        key.assert_called_once()
+        self.assertEqual(presses, [{"key": "PAUSE", "action": campaign.TIME_PLAYER_PAUSE, "request_id": None,
+                                    "answer": "lost to a reconnect"}])
+        self.assertTrue(after["ready"])
+        self.assertIsNone(next(views, None))
 
     def test_receipt_validation_preserves_copied_evidence(self):
         value = self.receipt()

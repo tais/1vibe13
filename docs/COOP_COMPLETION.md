@@ -8829,3 +8829,50 @@ Evidence (2026-12-10, headless against the installed 1.13 data, 1366x768):
   - With a client that does not take the leader's input while the box
     stands, the probe fails: "the leader's click on the box: no time
     request reached the server".
+
+## Pause autosave: the lost pause answer, and stock's box across the save
+
+The pause-autosave probe failed now and then (in the S4c and S5c batches)
+and passed when run again. The cause was in the probe, not the game:
+- The server saves once the pause's answer has gone out to the leader, then
+  reconnects every client.
+- A client that loses its connection forgets a time request it holds no
+  answer to, since its outcome is unknown, and numbers new requests from 1.
+- The reconnect could therefore clear the answer before the probe read it.
+  The probe's `apply_time` then waited for an answer that would never come,
+  and timed out after 300 s.
+
+What changed:
+- `apply_time` (tests/full_engine_coop_installed_campaign.py) also stops
+  waiting when the client loses its connection with no answer. It records the
+  press as "lost to a reconnect", waits until the client is back, and reads
+  the clock to decide whether another key is needed.
+- `next_time_key` takes TIME_PLAYER_PAUSE as a target: stock's Pause key,
+  running or stopped.
+- The server comment now says "sent", not "reached".
+
+The probe also covers S5c now. The second pause, the one that saves, uses
+stock's Pause key. After the reconnect, the probe requires:
+- the player's pause on both clients;
+- stock's "Game Paused" box on both;
+- the leader's next key to only unpause, with time running at the five
+  minutes it ran at before.
+
+Tests:
+- Two unit tests in test_full_engine_coop_installed_campaign.py:
+  - a scripted client loses its connection after the Pause key, and
+    `apply_time` reads the clock once the client is back;
+  - the TIME_PLAYER_PAUSE target.
+- Both fail against the old helper (two errors) and pass with the fix. The
+  Python suite passes (838 tests).
+
+Evidence (installed probe, one run):
+- The early pause came 4 s after the map return's save: not due, no save.
+- After 60 s the leader's Pause key (request 4, action 5) saved the campaign
+  at world minute 1872, the paused minute.
+- Both clients came back on the map, paused, with `player_paused` true and
+  the same leader. Both drew the box: "Game Paused" at (637, 367), 92×33.
+- The leader's Space (request 1 after the reconnect, action 6) resumed time
+  at five minutes in one press, and the box went away on both clients.
+- The answer arrived before the reconnect in this run, so the lost-answer
+  path is shown only by the unit test.

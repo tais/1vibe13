@@ -2305,8 +2305,10 @@ struct DedicatedCoopRuntime::Impl
 	// time leader's pause on the map saves the campaign through the drain path a
 	// map return uses, so every client reconnects for about a second. At most
 	// one such save per --checkpoint-autosave-seconds (ten minutes by default),
-	// and only once the pause's result has reached the leader; a save that is
-	// not eligible at that moment waits for the leader's next pause.
+	// and only once the pause's result is sent to the leader. The reconnect can
+	// still beat the leader's client to it: that client then forgets the
+	// request, as after any lost connection, and its clock shows the pause. A
+	// save that is not eligible at that moment waits for the leader's next pause.
 	bool pauseAutosaveRequested = false;
 	// Stock's pause by the player (S5c): set by the time leader's PlayerPause,
 	// with the compression mode time ran at (X0: it was stopped).

@@ -5,11 +5,14 @@ Two clients win the starter battle (seeded) and return to the map, which saves
 the campaign. The time leader runs the clock and pauses at once: too soon after
 that save, so the server only notes the pause autosave is not due. Once the
 autosave interval has passed (60 s here, --checkpoint-autosave-seconds=60; ten
-minutes by default), the leader runs the clock and pauses again: the server
-saves the campaign at the paused world minute through the drain a map return
-uses, both clients reconnect, and they come back on the map, paused at that
-minute, with the same time leader. Seeded victory only; queued Screen input,
-not physical OS input or painted pixels.
+minutes by default), the leader runs the clock and pauses again, this time
+with stock's Pause key: the server saves the campaign at the paused world
+minute through the drain a map return uses, both clients reconnect, and they
+come back on the map, paused at that minute, with the same time leader and
+stock's "Game Paused" box still up (S5c). The leader's next key then puts the
+clock back at the five minutes it ran at. The reconnect can take the pause's
+answer with it; the leader's clock shows the pause then (apply_time). Seeded
+victory only; queued Screen input, not physical OS input or painted pixels.
 """
 import argparse
 import json
@@ -17,10 +20,12 @@ from pathlib import Path
 import re
 import tempfile
 import time
+from types import SimpleNamespace
 
 from full_engine_coop_installed_campaign import apply_time, qualification_guard
 from full_engine_coop_installed_contracts import ready_campaigns
 from full_engine_coop_installed_exit_grid import seed_victory, wait_count
+from full_engine_coop_installed_map_time import paused_boxes
 from full_engine_coop_installed_movement import _Probe, _states
 from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors, return_from_secured_sector
 from full_engine_coop_installed_process_smoke import (
@@ -34,7 +39,7 @@ CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 NOT_DUE = re.compile(r"\[dedicated\] pause autosave not due: (\d+) s since the last save")
 SAVED = re.compile(r"\[dedicated\] pause autosave committed at world minute (\d+); clients reconnect")
 SKIPPED = "[dedicated] pause autosave skipped:"
-PAUSE, FIVE_MINUTES = 1, 2
+PAUSE, FIVE_MINUTES, PLAYER_PAUSE, PLAYER_UNPAUSE = 1, 2, 5, 6
 # The shortest interval the server takes; the other probes keep the ten-minute
 # default, so their pauses stay clear of autosave reconnects.
 AUTOSAVE_INTERVAL_SECONDS = 60
@@ -63,14 +68,17 @@ def leader_index(campaigns):
     return leaders[0] if len(leaders) == 1 else None
 
 
-def run_and_pause(probes, leader, guard, timeout, previous_id):
-    """The leader's stock time keys: five minutes a second, then pause. Returns the pause's request id."""
+def run_and_pause(probes, leader, guard, timeout, previous_id, pause=PAUSE):
+    """The leader's stock time keys: five minutes a second, then Space's stop (PAUSE) or stock's Pause key
+    (PLAYER_PAUSE). Returns the pause's presses and its request id (0 when a reconnect took the answer)."""
     _, running = apply_time(probes[leader], FIVE_MINUTES, time.monotonic() + timeout, guard,
                             previous_id)
     time.sleep(1)
-    _, paused = apply_time(probes[leader], PAUSE, time.monotonic() + timeout, guard,
-                           running["time_result"]["request_id"])
-    return paused["time_result"]["request_id"]
+    presses, paused = apply_time(probes[leader], pause, time.monotonic() + timeout, guard,
+                                 running["time_result"]["request_id"])
+    if [press["action"] for press in presses] != [pause]:
+        raise SmokeFailure(f"the leader's pause took other presses: {presses}")
+    return presses, (paused["time_result"] or {}).get("request_id", 0)
 
 
 def main(argv=None):
@@ -122,7 +130,7 @@ def main(argv=None):
             raise SmokeFailure("exactly one client must hold the time controls")
 
         # 1. A pause soon after the map return's save: not due, no save.
-        request = run_and_pause(probes, leader, guard, timeout, 0)
+        _, request = run_and_pause(probes, leader, guard, timeout, 0)
         deadline = time.monotonic() + 15
         while not autosaves(log_text(server))[0]:
             if time.monotonic() > deadline:
@@ -133,11 +141,13 @@ def main(argv=None):
         if saves or early[0] >= AUTOSAVE_INTERVAL_SECONDS:
             raise SmokeFailure(f"a pause soon after the last save must not save: {evidence['early_pause']}")
 
-        # 2. Two checkpoint intervals later the leader's pause saves the campaign.
+        # 2. Once the interval has passed, the leader's pause with stock's Pause key
+        # (S5c) saves the campaign.
         rest = AUTOSAVE_INTERVAL_SECONDS + 3 - (time.monotonic() - saved_at)
         if rest > 0:
             time.sleep(rest)
-        request = run_and_pause(probes, leader, guard, timeout, request)
+        presses, request = run_and_pause(probes, leader, guard, timeout, request, PLAYER_PAUSE)
+        evidence["player_pause"] = presses
         paused = ready_campaigns(probes, guard, time.monotonic() + timeout)
         minute = paused[leader]["world_seconds"] // 60
         deadline = time.monotonic() + timeout
@@ -165,17 +175,31 @@ def main(argv=None):
             time.sleep(0.2)
         else:
             raise SmokeFailure("the clients did not come back on the paused map after the autosave")
-        evidence["after"] = [{key: value[key] for key in ("phase", "paused", "world_seconds", "leader", "local_leader")}
-                             for value in after]
+        evidence["after"] = [{key: value[key] for key in ("phase", "paused", "player_paused", "world_seconds",
+                                                          "leader", "local_leader")} for value in after]
         if (any(value["world_seconds"] // 60 != saved_minute for value in after) or
                 leader_index(after) != leader or after[0]["leader"] != after[1]["leader"]):
             raise SmokeFailure(f"the reconnected clients lost the paused minute or the leader: {evidence['after']}")
+        # The player's pause outlives the save: stock's box stands on both clients.
+        if not all(value["player_paused"] for value in after):
+            raise SmokeFailure(f"the autosave ended the leader's pause: {evidence['after']}")
+        shared = SimpleNamespace(probes=probes, guard=guard)
+        evidence["paused_box"] = paused_boxes(shared, time.monotonic() + timeout, True,
+                                              "stock's \"Game Paused\" box after the autosave")[0]
+
+        # 4. The leader's next key ends that pause: time runs again at the five minutes it ran at.
+        presses, resumed = apply_time(probes[leader], FIVE_MINUTES, time.monotonic() + timeout, guard)
+        evidence["resume"] = presses
+        if [press["action"] for press in presses] != [PLAYER_UNPAUSE]:
+            raise SmokeFailure(f"the leader's key after the autosave did not resume the clock it paused: {presses}")
+        paused_boxes(shared, time.monotonic() + timeout, False, "the box gone after the leader's key")
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
         print(f"PASS: a pause {early[0]} s after the map return's save did not save; after {AUTOSAVE_INTERVAL_SECONDS} "
-              f"s the leader's pause saved the campaign at world minute {saved_minute}, and both clients reconnected "
-              f"to the paused map with the same leader.", flush=True)
+              f"s the leader's Pause key saved the campaign at world minute {saved_minute}, both clients reconnected "
+              f"to the paused map with the same leader and stock's \"Game Paused\" box, and the leader's next key "
+              f"ran the clock again at five minutes.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

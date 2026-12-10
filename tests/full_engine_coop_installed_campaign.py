@@ -519,9 +519,12 @@ def next_time_key(status, action):
     peaceful arrival) pauses with stock's Pause key, where Space would start
     it (S5a). That key's pause stands under stock's "Game Paused" box, which
     takes the leader's keys and clicks (S5c), so the next key only unpauses
-    it: time is then as it was, stopped (and paused) after a native stop."""
+    it: time is then as it was, stopped (and paused) after a native stop.
+    TIME_PLAYER_PAUSE asks for that box itself, running or stopped."""
     if status.get("player_paused"):
-        return "SPACE", TIME_PLAYER_UNPAUSE
+        return None if action == TIME_PLAYER_PAUSE else ("SPACE", TIME_PLAYER_UNPAUSE)
+    if action == TIME_PLAYER_PAUSE:
+        return "PAUSE", TIME_PLAYER_PAUSE
     running = clock_running(status)
     if action == TIME_PAUSE:
         if running:
@@ -599,11 +602,20 @@ def apply_time(probe, action, deadline, guard, previous_id=0):
         earlier = max(previous_id, (before["time_result"] or {}).get("request_id", 0))
         map_key(probe, guard, deadline, key)
         # The answer, or an arrival's hold that came first: the client takes no
-        # time control while an arrival waits (stock's map holds it too).
+        # time control while an arrival waits (stock's map holds it too). Or a
+        # lost connection: the server's autosave on the leader's pause
+        # reconnects every client, and a client forgets a request it holds no
+        # answer to (its outcome is unknown) and numbers requests from 1 again.
         after = wait_ui(probe, deadline, guard,
                         lambda value: not value["time_pending"] and (
                             (value["time_result"] is not None and value["time_result"]["request_id"] > earlier) or
-                            (value["ready"] and value["decision"] != 0)))
+                            not value["ready"] or value["decision"] != 0))
+        if not after["ready"]:
+            # The clock the client reads once it is back says where time is.
+            presses.append({"key": key, "action": expected, "request_id": None, "answer": "lost to a reconnect"})
+            previous_id = 0
+            after = wait_ui(probe, deadline, guard, lambda value: value["ready"])
+            continue
         result = after["time_result"]
         if result is None or result["request_id"] <= earlier or (result["outcome"] != 1 and after["decision"]):
             return presses, after
