@@ -37,7 +37,7 @@ import tempfile
 import time
 
 import full_engine_coop_installed_contracts as contracts
-from full_engine_coop_installed_campaign import paired_query, qualification_guard, query, scoped_input, wait_ui
+from full_engine_coop_installed_campaign import map_key, paired_query, qualification_guard, query, scoped_input, wait_ui
 from full_engine_coop_installed_cursor import click
 from full_engine_coop_installed_exit_grid import seed_victory, wait_count
 from full_engine_coop_installed_movement import _Probe, _states
@@ -51,7 +51,7 @@ from full_engine_coop_installed_process_smoke import (
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 # CAMPAIGN_INPUT keys.
-KEY_ESC, KEY_RUN, KEY_O, KEY_SPACE = 8, 16, 17, 22
+KEY_ESC, KEY_O = 8, 17
 SET_ASSIGNMENT = 14
 APPLIED, NATIVE_REJECTED = 1, 6
 # The model's boxes and messages (FullEngineCoopClientMapAssign::Box, ::Message).
@@ -579,9 +579,9 @@ def menu_holds_time(probes, guard, timeout):
                      "the leader's list")
     actor = value["team"]["order"][value["team"]["first"]]
     open_menu(leader, guard, deadline, actor)
-    for key, name in ((KEY_RUN, "the run key"), (KEY_SPACE, "Space")):
-        ui = wait_ui(leader, deadline, guard, lambda v: v["ready"] and not v["time_pending"])
-        scoped_input(leader, ui, key, deadline, guard)
+    for key, name in (("SPACE", "Space"), ("PLUS", "+")):
+        wait_ui(leader, deadline, guard, lambda v: v["ready"] and not v["time_pending"])
+        map_key(leader, guard, deadline, key)
         time.sleep(2)
         after = wait_ui(leader, deadline, guard, lambda v: v["ready"])
         if after["time_pending"] or (after["time_result"] or {}).get("request_id", 0) != before:

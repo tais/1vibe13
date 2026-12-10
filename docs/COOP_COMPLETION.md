@@ -8324,3 +8324,127 @@ Evidence (2026-12-10, headless against the installed 1.13 data, 1366x768):
   - `MapReinforcement` fails when an answer may go out beside a request in
     flight.
   - The ratchet fails with "Y: call them in" planted in the Screen.
+
+## Strategic map S5a: the P, 1, 2 and 3 time keys retired (client + probes)
+
+Stock's map runs time only from its controls under the map: the two arrow
+buttons, the speed text, Space, + and - (S3). The co-op client also had the
+P, 1, 2 and 3 keys, which asked the server for a pause or a speed directly.
+They are gone: time runs only from stock's controls, which ask the server
+for the speed stock would set (`FullEngineCoopClientMapTime`):
+- + (or the faster arrow) starts stopped time at 5 minutes per second and
+  steps running time up to 30 and 60;
+- - (or the slower arrow) steps it down, and below 5 minutes stops it;
+- Space stops running time, or resumes it at the speed it ran at.
+When the bottom panel cannot be drawn, the status column now says that
+stock's time controls could not be shown, instead of naming the old keys.
+
+The P key's stock counterpart is now there too: stock's pause
+(`HandlePlayerPauseUnPauseOfGame`), from the keyboard's Pause key or a
+click on the clock (stock's region around it, one pixel wider on each
+side). It pauses the game whether time runs or not. That matters after a
+peaceful arrival, which stops the clock without pausing the game; there
+Space would start time again. Pressed on a paused game it unpauses: the
+co-op pause also stops the clock, so time resumes at the kept speed. The
+leader's pause also asks for the autosave, as Space's does. Not drawn yet:
+stock's "Game Paused" box, and its rule that any key unpauses.
+
+The SDL3 port never delivered the Pause key: its key table had no entry,
+so stock's pause key was dead in the single-player game too. It now maps
+to stock's `PAUSE`.
+
+The server did not change.
+
+Removed:
+- the client's time-key latch (`FullEngineCoopClientCampaignTimeInput`)
+  and its tests; the header keeps only the status line for the server's
+  answer;
+- the test client's keys 13 to 16 ('p', '1', '2' and '3'). The later keys
+  keep their numbers.
+
+Added to the test client: `MAP_KEY PAUSE`, and the clock region
+(`clock_rect`) in the MAP reply's panel.
+
+The probes set time the way a player does, with the test client's
+`MAP_KEY` (SPACE, PLUS, MINUS, PAUSE):
+- the shared `apply_time` (campaign probe) presses the key that moves the
+  clock toward the wanted setting, waits for the server's applied answer
+  and for the client's clock to show it, and repeats (at most three
+  presses, from stopped to 60 minutes per second);
+- `press_run` (contracts probe), used by the run-until loops, reaches 60
+  minutes per second the same way in one call and stops at the first
+  refusal, recording each outcome;
+- the contract and assignment menu probes now check that Space and + send
+  nothing while the menu is open (the run key's check went with the key);
+- the Drassen militia probe pauses with Space;
+- the controlled-battle and pending-hire probes' command lists allow
+  `MAP_KEY` PLUS (and SPACE for the pending-hire flight) instead of keys 13
+  and 16;
+- the hiring probe's non-leader refusal check presses Space instead of the
+  old run key;
+- the map-time probe also clicks the clock while time runs at 30 minutes
+  (a pause, the game paused) and then presses the Pause key (time runs
+  again at 30).
+
+Stepping takes several presses, so the clock runs a little at 5 and 30
+minutes per second on its way to 60, and a native arrival can stop it
+between presses (the A9 to A10 leg arrives within the first minutes). The
+helpers treat that as stock would: a press whose answer shows a decision
+instead, or a clock the server stopped before it showed the asked speed
+(the control revision of the server's answer, not wall time), ends the
+helper with the presses so far, and the probe handles the decision as it
+did before. A probe that wants the game paused before a checkpoint after a
+peaceful arrival presses stock's Pause key, so no time runs.
+
+Tests:
+- `MapTime` covers stock's pause: running time pauses, a native stop
+  pauses (where Space would resume), a paused game resumes at the kept
+  speed, and nothing works for a player who may not lead time.
+- Ratchet rule (S5a): no time-key latch, no 'p' key, no P/1/2/3 hint in the
+  Screen, and no 'p', '1', '2', '3' in the test client's key table; the
+  Screen's map time comes from stock's controls under the map. Stock's
+  pause stays: the model's rule, the Screen's routing of the clock and the
+  Pause key, the panel's clock region and the SDL key entry.
+
+Evidence (2026-12-10, headless against the installed 1.13 data, 1366x768):
+- All 386 tests pass, the architecture ratchet included; JA2, JA2UB and
+  the map editor build.
+- The map-time probe passes with stock's pause added. At 30 minutes per
+  second the leader's click on the clock, at (1142, 751), paused the game
+  (both panels showed the flashing "Paused"); the Pause key then ran time
+  again at 30 on both clients. The other steps are S3's: '>' twice (5, 30),
+  the speed text, Space, '-' and '<'.
+- The campaign probe passes both ways. Entering A10: the leader's first +
+  started time at 5 minutes per second and the second made it 30; the A10
+  arrival stopped the clock before a third press, and the battle was
+  entered from the panel.
+  Retreating: the return leg reached A9 at 112260 s with the clock stopped
+  but the game not paused; one press of the Pause key paused it with no
+  time run, and the cold checkpoint followed.
+- From that retreat the hiring probe (`--stop-after-hire`) passes: the
+  non-leader's Space was refused at the leadership boundary, the hire was
+  applied once with a single debit on both clients, and the pending hire
+  was saved.
+- With the new helpers these probes pass too: reinforcements (call and
+  decline), multi-leg travel, pause autosave, exit grid, assignment menu,
+  contracts, assignment done, militia battle, Drassen militia (its pause
+  goes through the shared helper), campaign complete, Omerta's story (NPC
+  dialogue) and the campaign driver.
+- Not run end to end: the controlled-battle, defensive-entry and
+  pending-hire probes. They start from a pending-hire checkpoint whose
+  numbers the restore checks pin (Grunty, profile 6, hired at minute 1870
+  leaving $13640, from a run no longer on disk); today's hiring probe hires
+  profile 14 and leaves $12740, with the previous build too, so the chain
+  drifted before S5a. Their S5a edits (`MAP_KEY` in place of keys 13 and
+  16 in their command lists) are covered by their unit tests.
+- The full hiring run (time until the hired merc lands at minute 2250)
+  still meets the enemy group that reaches A9 at 112500 s first, as S3e
+  recorded. With the stepped start (5, 30, then 60 minutes per second)
+  that happened in all ten runs; the previous build's direct 60 met it in
+  one of two runs from the same checkpoint.
+- Negative controls:
+  - The ratchet fails with "P: pause" planted in the Screen.
+  - `MapTime` fails when the Pause key acts like Space on a stopped clock.
+  - A client whose clock click does nothing fails the map-time probe: "a
+    click on the clock: no time request reached the server".
+

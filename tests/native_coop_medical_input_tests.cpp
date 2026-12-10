@@ -260,19 +260,14 @@ void TestMedicalOwnerHandoffConsumesQueuedFrame()
  for (const auto key : {UINT32('1'), UINT32(ENTER), UINT32('L')}) QueueEvent(KEY_DOWN, key, 0);
  CHECK(ConsumeFullEngineCoopClientMedicalOwnerChange(h->controller, medicalAtFrameStart),
   "medical owner handoff consumes the queued frame even after selection revocation");
- FullEngineCoopClientCampaignTimeInput time;
- InputAtom event{}; unsigned remaining = 0, campaignActions = 0;
- while (DequeueEvent(&event))
- {
-  ++remaining;
-  if (time.handle(event.usParam, event.usEvent == KEY_DOWN, event.usEvent == KEY_UP, true)) ++campaignActions;
- }
- CHECK(remaining == 0 && campaignActions == 0 && IntentCount(*h) == 0,
-  "queued medical 1/Enter/L cannot become campaign ResumeNormal, notice confirmation or leave");
+ InputAtom event{}; unsigned remaining = 0;
+ while (DequeueEvent(&event)) ++remaining;
+ CHECK(remaining == 0 && IntentCount(*h) == 0,
+  "queued medical 1/Enter/L cannot reach the next input owner as a notice confirmation or leave");
  // The next fresh input frame belongs to the new owner normally.
  QueueEvent(KEY_DOWN, '1', 0);
  CHECK(!ConsumeFullEngineCoopClientMedicalOwnerChange(h->controller, false) && DequeueEvent(&event) &&
-  time.handle(event.usParam, true, false, true).has_value(), "fresh campaign input remains available after handoff");
+  event.usEvent == KEY_DOWN && event.usParam == '1', "fresh campaign input remains available after handoff");
  SDL_Event quit{}; quit.type = SDL_EVENT_QUIT;
  CHECK(SgpHandleSDLEvent(&quit), "medical handoff never consumes the application-close event");
 }

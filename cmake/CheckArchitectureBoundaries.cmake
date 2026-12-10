@@ -7348,12 +7348,11 @@ require_ordered_fragments(coop_map_team_screen_source
   "question.text = gzLateLocalizedString[48];"
   "if (!GetFullEngineCoopClientMapContractDrawn().question) CloseMapContract();"
   "MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !MapAssign.active() &&"
-  "timeInput.reset(); MapPlot.cancel(); CloseMapContract();"
-  "timeInput.reset(); MapPlot.cancel(); CloseMapContract();"
-  "timeInput.reset(); MapPlot.cancel(); CloseMapContract();"
+  "ReturnToMapInput.reset(); MapPlot.cancel(); CloseMapContract();"
+  "ReturnToMapInput.reset(); MapPlot.cancel(); CloseMapContract();"
+  "ReturnToMapInput.reset(); MapPlot.cancel(); CloseMapContract();"
   "if (HandleMapContractInput(runtime, event)) continue;"
-  "if (MapPanelShown && HandleMapMessageMouse(event)) continue;"
-  "MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !MapAssign.active();")
+  "if (MapPanelShown && HandleMapMessageMouse(event)) continue;")
 foreach(coop_map_contract_screen_forbidden IN ITEMS "ghContractBox" "giContractHighLine" "giSleepHighLine"
     "fShowContractMenu" "MercContractHandling" "BeginRemoveMercFromContract" "gDismissConfirmationSoldier"
     "PauseGame(" "Key::Contract" "contracting" "dismissArmed" "contractChoice")
@@ -7472,8 +7471,7 @@ require_ordered_fragments(coop_map_team_screen_source
   "CloseMapContract(); CloseMapAssign();"
   "CloseMapContract(); CloseMapAssign();"
   "if (HandleMapContractInput(runtime, event)) continue;"
-  "if (HandleMapAssignInput(runtime, event)) continue;"
-  "MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !MapAssign.active();")
+  "if (HandleMapAssignInput(runtime, event)) continue;")
 foreach(coop_map_assign_screen_forbidden IN ITEMS "ghAssignmentBox" "fShowAssignmentMenu" "bSelectedAssignChar"
     "giAssignHighLine" "SetSoldierAssignment" "DoScreenIndependantMessageBox" "CreateDestroyAssignmentPopUpBoxes")
   string(FIND "${coop_map_team_screen_source}" "${coop_map_assign_screen_forbidden}" coop_map_assign_screen_position)
@@ -7887,6 +7885,58 @@ require_ordered_fragments(coop_map_battle_screen_source
   "RenderMapReinforcement(haveCampaign ? &campaign : nullptr);"
   "if (HandleMapReinforcementInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;"
   "if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;")
+
+# S5a: the map's time keys P, 1, 2 and 3 are gone. Time runs only from
+# stock's controls under the map (S3): the arrows, Space, + and -, which ask
+# the server for the speed stock would set (FullEngineCoopClientMapTime).
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCampaignTimeInput.h" coop_time_keys_input_source)
+foreach(coop_time_keys_pair IN ITEMS
+    "coop_time_keys_input_source|class FullEngineCoopClientCampaignTimeInput"
+    "coop_time_keys_input_source|key == 'p'"
+    "coop_map_battle_screen_source|FullEngineCoopClientCampaignTimeInput timeInput"
+    "coop_map_battle_screen_source|timeInput."
+    "coop_map_battle_screen_source|P: pause"
+    "coop_map_battle_screen_source|1: 5 min/sec"
+    "coop_map_battle_driver_source|'p', '1', '2', '3'"
+    "coop_map_battle_driver_source|key >= 13 && key <= 16")
+  string(FIND "${coop_time_keys_pair}" "|" coop_time_keys_bar)
+  string(SUBSTRING "${coop_time_keys_pair}" 0 ${coop_time_keys_bar} coop_time_keys_variable)
+  math(EXPR coop_time_keys_bar "${coop_time_keys_bar} + 1")
+  string(SUBSTRING "${coop_time_keys_pair}" ${coop_time_keys_bar} -1 coop_time_keys_fragment)
+  string(FIND "${${coop_time_keys_variable}}" "${coop_time_keys_fragment}" coop_time_keys_position)
+  if(NOT coop_time_keys_position EQUAL -1)
+    message(FATAL_ERROR "Stock's time controls under the map run the co-op clock (S5a); found '${coop_time_keys_fragment}'")
+  endif()
+endforeach()
+require_ordered_fragments(coop_map_battle_screen_source
+  "The co-op Screen's map time must come only from stock's controls under the map"
+  ": L\"Stock's time controls could not be shown; see the client log.\");"
+  "if (MapPanelShown && haveCampaign && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&"
+  "HandleMapTime(runtime, event.usParam == SPACE ? FullEngineCoopClientMapTime::Control::Toggle")
+# Stock's pause on the map (S5a), the stock replacement for the P key: the
+# Pause key and a click on the clock (HandlePlayerPauseUnPauseOfGame) pause
+# the game, a clock a native event stopped included, and resume a paused one.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapTime.h" coop_map_pause_model_source)
+require_ordered_fragments(coop_map_pause_model_source
+  "Stock's Pause key and clock must pause the co-op game, a native stop included"
+  "case Control::Pause:"
+  "if (on || !status.gamePaused) return Action::Pause;"
+  "return Speed(resumeSpeed(status));")
+require_ordered_fragments(coop_map_battle_screen_source
+  "The co-op Screen must route stock's clock and Pause key to the pause"
+  ": hit == Hit::Clock ? FullEngineCoopClientMapTime::Control::Pause"
+  "event.usParam == '_' || event.usParam == PAUSE))"
+  ": event.usParam == PAUSE ? FullEngineCoopClientMapTime::Control::Pause")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapPanel.cpp" coop_map_pause_panel_source)
+require_ordered_fragments(coop_map_pause_panel_source
+  "The co-op map panel must keep stock's pause region around the clock"
+  "case FullEngineCoopClientMapPanelHit::Clock:"
+  "rect = ClockBox();"
+  "rect.x -= CLOCK_REGION_OFFSET_X;")
+file(READ "${SOURCE_ROOT}/sgp/sdl_input.cpp" coop_map_pause_input_source)
+require_ordered_fragments(coop_map_pause_input_source
+  "The SDL input must deliver stock's Pause key"
+  "case SDL_SCANCODE_PAUSE:     return 19;   // PAUSE")
 
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a
@@ -10499,8 +10549,7 @@ require_ordered_fragments(shared_campaign_input
   "if (!presentationReady)" "Controller.synchronize(FullEngineCoopClientControllerView{})"
   "CampaignHireInput.handle(" "runtime.requestCampaignHire("
   "CampaignActionInput.handle(" "runtime.requestCampaignAction(*action)"
-  "haveCampaign && localLeader" "timeInput.handle(" "runtime.requestCampaignTime(*timeAction)"
-  "timeInput.reset()" "CampaignActionInput.reset()" "CampaignHireInput.reset()"
+  "CampaignActionInput.reset()" "CampaignHireInput.reset()"
   "HandleInput(presentation, view, retirementEligible")
 foreach(shared_observation IN ITEMS Groups Economy AimQuotes)
   set(shared_type "CoopCampaign${shared_observation}")

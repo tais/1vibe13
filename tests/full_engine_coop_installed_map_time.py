@@ -255,6 +255,20 @@ def main(argv=None):
                                THIRTY, "stock's Space after a stop at 30 minutes"))
         panels_show(leg, leader, deadline, evidence["speed_30"], True, "Space's resume at the kept 30")
 
+        # 3b. Stock's pause (S5a): a click on the clock pauses running time;
+        # stock's Pause key unpauses, resuming at the kept 30.
+        clock = middle(leader_panel["clock_rect"])
+        evidence["controls"]["clock"] = clock
+        steps.append(time_step(leg, leader, deadline, lambda: click(leg.probes[leader], leg.guard, deadline, *clock, "LEFT"),
+                               PAUSE, "a click on the clock"))
+        panels_show(leg, leader, deadline, paused_text, False, "the clock's pause")
+        paused = query(leg.probes[leader], "CAMPAIGN", "campaign", deadline, leg.guard)
+        if not paused["paused"]:
+            raise SmokeFailure(f"the click on the clock stopped time without pausing the game: {paused}")
+        steps.append(time_step(leg, leader, deadline, lambda: map_key(leg.probes[leader], leg.guard, deadline, "PAUSE"),
+                               THIRTY, "stock's Pause key on the paused game"))
+        panels_show(leg, leader, deadline, evidence["speed_30"], True, "the Pause key's resume at the kept 30")
+
         # 4. '-' steps back to 5; '<' at 5 minutes stops time.
         steps.append(time_step(leg, leader, deadline, lambda: map_key(leg.probes[leader], leg.guard, deadline, "MINUS"),
                                FIVE, "stock's '-' at 30 minutes"))
@@ -278,7 +292,8 @@ def main(argv=None):
         print(f"PASS: both clients drew stock's map panel (clock {evidence['clock'][0]}, balance "
               f"{evidence['balance'][0]}); the other player's click did nothing; the leader's '>' ran time at 5 "
               f"then 30 min/sec ({evidence['speed_5']!r}, {evidence['speed_30']!r}), the speed text stopped it, "
-              f"Space resumed at the kept 30, '-' stepped back to 5 and '<' stopped it, each on both panels; "
+              f"Space resumed at the kept 30, a click on the clock paused it and the Pause key resumed at 30, "
+              f"'-' stepped back to 5 and '<' stopped it, each on both panels; "
               f"both clocks stopped at {evidence['clock_after'][0]}.",
               flush=True)
         return 0

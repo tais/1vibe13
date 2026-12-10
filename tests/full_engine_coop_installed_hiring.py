@@ -472,7 +472,7 @@ def main():
         follower_ui = wait_ui(probes[follower], time.monotonic() + args.timeout_seconds, guard, lambda v: v["ready"] and v["enabled"])
         validate_campaign_ui(follower_ui)
         request = probes[follower].send("CAMPAIGN_INPUT", follower_ui["session"], follower_ui["control_revision"], follower_ui["groups_revision"], follower_ui["decision"],
-                                         *follower_ui["selected"], *follower_ui["destination"], armed_mask(follower_ui), 16)
+                                         *follower_ui["selected"], *follower_ui["destination"], armed_mask(follower_ui), 22)
         rejected = probes[follower].receive(request, "error", time.monotonic() + args.timeout_seconds, guard)
         if rejected != {"request": request, "kind": "error", "error": "campaign time input requires the current time leader without an arrival hold"}:
             raise SmokeFailure("nonleader time UI was not refused at its exact leadership boundary")
@@ -481,7 +481,7 @@ def main():
             settled = hired
             evidence["stopped_before_time_resume"] = True
         else:
-            queued, running = apply_time(probes[leader], 16, 4, time.monotonic() + args.timeout_seconds, guard)
+            queued, running = apply_time(probes[leader], 4, time.monotonic() + args.timeout_seconds, guard)
             evidence.update(time_input=queued, time_receipt=running, leader_time_verified=True)
 
             arrived = wait_snapshot(probes, guard, args.timeout_seconds,
@@ -493,7 +493,7 @@ def main():
                 require_arrived(settled, hired, actor, args.contract_days)
             evidence["arrival_dialogue_settled"] = settled
             if not settled["campaign"][0]["paused"] or settled["campaign"][0]["compression_active"]:
-                queued, paused = apply_time(probes[leader], 13, 1, time.monotonic() + args.timeout_seconds, guard, running["time_result"]["request_id"])
+                queued, paused = apply_time(probes[leader], 1, time.monotonic() + args.timeout_seconds, guard, running["time_result"]["request_id"])
                 evidence.update(pause_input=queued, pause_receipt=paused)
                 settled = wait_snapshot(probes, guard, args.timeout_seconds, lambda s: s["campaign"][0]["paused"] and not s["campaign"][0]["compression_active"], evidence, settled)
                 require_arrived(settled, hired, actor, args.contract_days)

@@ -376,14 +376,114 @@ def require_time_applied(receipt, before, action, previous_id=0):
         raise SmokeFailure("campaign time input lacks a fresh exact authoritative Applied receipt")
 
 
-def apply_time(probe, key, action, deadline, guard, previous_id=0):
-    before = wait_ui(probe, deadline, guard, lambda value: value["ready"] and value["enabled"])
-    queued = scoped_input(probe, before, key, deadline, guard)
-    after = wait_ui(probe, deadline, guard,
-                    lambda value: not value["time_pending"] and value["time_result"] is not None and
-                    value["time_result"]["request_id"] > previous_id)
-    require_time_applied(after["time_result"], before, action, previous_id)
-    return queued, after
+# The server's time actions, and the compression mode each runs the clock at.
+TIME_PAUSE, TIME_FIVE_MINUTES, TIME_THIRTY_MINUTES, TIME_SIXTY_MINUTES = 1, 2, 3, 4
+TIME_MODES = {TIME_FIVE_MINUTES: 2, TIME_THIRTY_MINUTES: 3, TIME_SIXTY_MINUTES: 4}
+
+
+def map_key(probe, guard, deadline, name):
+    """One of stock's strategic-map keys (the test client's MAP_KEY): SPACE,
+    PLUS and MINUS work the time controls under the map (S3)."""
+    reply = probe.receive(probe.send("MAP_KEY", name), ("map_key", "error"), deadline, guard)
+    if reply.get("kind") != "map_key" or not reply.get("queued"):
+        raise SmokeFailure(f"the client refused MAP_KEY {name}: {reply}")
+    return reply
+
+
+def clock_running(status):
+    """Stock's IsTimeBeingCompressed on the replicated clock (FullEngineCoopClientMapTime::running)."""
+    return status["compression_active"] and status["compression_mode"] >= TIME_MODES[TIME_FIVE_MINUTES]
+
+
+def next_time_key(status, action):
+    """The stock map key that moves the clock toward `action`, with the request
+    stock's control asks for (FullEngineCoopClientMapTime::request), or None
+    when the clock is there: Space stops running time; + starts stopped time at
+    5 minutes and steps running time up; - steps it down. A pause is the
+    server's paused game: a clock a native event stopped without pausing (a
+    peaceful arrival) pauses with stock's Pause key, where Space would start
+    it (S5a)."""
+    running = clock_running(status)
+    if action == TIME_PAUSE:
+        if running:
+            return "SPACE", TIME_PAUSE
+        return None if status["paused"] else ("PAUSE", TIME_PAUSE)
+    mode, target = status["compression_mode"], TIME_MODES[action]
+    if running and mode == target:
+        return None
+    if not running:
+        return "PLUS", TIME_FIVE_MINUTES
+    if mode < target:
+        return "PLUS", TIME_THIRTY_MINUTES if mode == TIME_MODES[TIME_FIVE_MINUTES] else TIME_SIXTY_MINUTES
+    return "MINUS", TIME_THIRTY_MINUTES if mode == TIME_MODES[TIME_SIXTY_MINUTES] else TIME_FIVE_MINUTES
+
+
+def clock_status(probe, deadline, guard):
+    """The client's replicated campaign status, once it is ready."""
+    while True:
+        status = query(probe, "CAMPAIGN", "campaign", deadline, guard)
+        if validate_campaign(status):
+            return status
+        if time.monotonic() > deadline:
+            raise SmokeFailure("the client's campaign status never became ready")
+        time.sleep(0.05)
+
+
+def clock_caught_up(probe, deadline, guard, receipt, action):
+    """The client's clock once it reflects an applied time answer (its control
+    revision); true when it shows `action`'s setting, false when the server
+    stopped the clock after it (an arrival, a native event), as a player's
+    clock stops."""
+    until = min(deadline, time.monotonic() + 20)
+    while True:
+        status = clock_status(probe, deadline, guard)
+        if status["time_control_revision"] >= receipt["result_control_revision"]:
+            break
+        if time.monotonic() > until:
+            raise SmokeFailure(f"the client's clock never caught up with time action {action}")
+        time.sleep(0.05)
+    if action == TIME_PAUSE:
+        return not clock_running(status)
+    return clock_running(status) and status["compression_mode"] == TIME_MODES[action]
+
+
+def apply_time(probe, action, deadline, guard, previous_id=0):
+    """The time leader sets the clock to `action` with stock's time controls
+    under the map (S3), the way a player does: each press of Space, + or -
+    waits for the server's applied answer and for the client's clock to show
+    it before the next. When the server stops the clock on the way (an
+    arrival, a native event) the presses end there. Returns the presses and
+    the Screen view after the last answer (or the current view when the
+    clock was already there)."""
+    presses = []
+    after = wait_ui(probe, deadline, guard, lambda value: value["ready"])
+    while True:
+        step = next_time_key(clock_status(probe, deadline, guard), action)
+        if step is None:
+            return presses, after
+        if len(presses) >= 3:
+            raise SmokeFailure(f"stock's time controls did not reach action {action}: {presses}")
+        key, expected = step
+        before = wait_ui(probe, deadline, guard,
+                         lambda value: value["ready"] and value["enabled"] and not value["time_pending"])
+        if before["decision"]:
+            return presses, before
+        earlier = max(previous_id, (before["time_result"] or {}).get("request_id", 0))
+        map_key(probe, guard, deadline, key)
+        # The answer, or an arrival's hold that came first: the client takes no
+        # time control while an arrival waits (stock's map holds it too).
+        after = wait_ui(probe, deadline, guard,
+                        lambda value: not value["time_pending"] and (
+                            (value["time_result"] is not None and value["time_result"]["request_id"] > earlier) or
+                            (value["ready"] and value["decision"] != 0)))
+        result = after["time_result"]
+        if result is None or result["request_id"] <= earlier or (result["outcome"] != 1 and after["decision"]):
+            return presses, after
+        require_time_applied(result, before, expected, earlier)
+        previous_id = result["request_id"]
+        presses.append({"key": key, "action": expected, "request_id": previous_id})
+        if not clock_caught_up(probe, deadline, guard, after["time_result"], expected):
+            return presses, after
 
 
 def group_with_id(snapshot, identity):
@@ -440,7 +540,7 @@ def certify_retreat(probes, guard, clients, leader, follower, identity, arrived,
     print("Nonleader's Retreat click on stock's pre-battle panel committed native retreat; both clients see the same "
           "paused A10-to-A9 return leg.", flush=True)
 
-    queued, running = apply_time(probes[leader], 16, 4, time.monotonic() + timeout, guard, previous_time)
+    queued, running = apply_time(probes[leader], 4, time.monotonic() + timeout, guard, previous_time)
     evidence.update(return_time_input=queued, return_time_receipt=running)
     returned = wait_shared(probes, guard, timeout,
                            lambda snapshot: not group_with_id(snapshot, identity)["between"] and not snapshot["campaign"][0]["arrival"]["decision"], returning)
@@ -454,10 +554,11 @@ def certify_retreat(probes, guard, clients, leader, follower, identity, arrived,
                                lambda snapshot: not snapshot["campaign"][0]["pause_locked"], returned)
         require_return_arrival(returned, returning, identity, running["time_result"])
         evidence["return_pause_lock_cleared"] = returned
-    # Peaceful native arrival may stop compression without pausing. Use the
-    # shipping leader pause control before copying the final checkpoint state.
+    # Peaceful native arrival may stop compression without pausing (stock's
+    # StopTimeCompression). The leader pauses with stock's Pause key before
+    # the final checkpoint, so no time runs.
     if not returned["campaign"][0]["paused"] or returned["campaign"][0]["compression_active"]:
-        queued, paused = apply_time(probes[leader], 13, 1, time.monotonic() + timeout, guard, running["time_result"]["request_id"])
+        queued, paused = apply_time(probes[leader], 1, time.monotonic() + timeout, guard, running["time_result"]["request_id"])
         evidence.update(return_pause_input=queued, return_pause_receipt=paused)
         returned = wait_shared(probes, guard, timeout,
                                lambda snapshot: snapshot["campaign"][0]["paused"] and not snapshot["campaign"][0]["compression_active"], returned)
@@ -633,7 +734,7 @@ def main():
         evidence.update(travel_input=[east, confirm], travel_receipt=travelled, moving=moving, travel_verified=True)
         print("Nonleader Screen input committed one native A9-to-A10 leg; both clients see the same paused transit.", flush=True)
 
-        time_input, running = apply_time(probes[leader], 16, 4, time.monotonic() + args.timeout_seconds, guard)
+        time_input, running = apply_time(probes[leader], 4, time.monotonic() + args.timeout_seconds, guard)
         time_result = running["time_result"]
         arrived = wait_shared(probes, guard, args.timeout_seconds,
                               lambda snapshot: snapshot["campaign"][0]["arrival"]["stage"] == 2, moving)

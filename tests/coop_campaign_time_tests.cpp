@@ -128,22 +128,6 @@ void Authority()
 	CHECK(!authority.reconcile(duplicated, 2) && authority.deliveries()[0].pending &&
 		SameCoopCampaignTimeRequest(retained.request, authority.deliveries()[0].result.request), "invalid peer reconciliation cannot erase a queued outcome");
 }
-void Input()
-{
-	FullEngineCoopClientCampaignTimeInput input;
-	CHECK(!input.handle('1', true, false, false) && !input.handle('1', true, false, true), "held while disabled cannot become a resume");
-	CHECK(!input.handle('1', false, true, true), "release does not resume");
-	CHECK(input.handle('1', true, false, true) == CoopCampaignTimeAction::FiveMinutes &&
-		!input.handle('1', true, false, true) && !input.handle('1', false, false, true), "one down, no held/repeat retry");
-	CHECK(input.handle('2', true, false, true) == CoopCampaignTimeAction::ThirtyMinutes &&
-		input.handle('3', true, false, true) == CoopCampaignTimeAction::SixtyMinutes &&
-		input.handle('P', true, false, true) == CoopCampaignTimeAction::Pause &&
-		!input.handle('4', true, false, true), "exact UI action mapping");
-	input.reset();
-	CHECK(!input.handle('P', false, false, true) && input.handle('P', true, false, true) == CoopCampaignTimeAction::Pause,
-		"changing input owners clears lost-release latches but never synthesizes a new press");
-}
-
 void ArrivalHold()
 {
 	CoopCampaignStatusLedger ledger;
@@ -185,4 +169,4 @@ void ArrivalHold()
 		"an unacknowledged militia notice holds the clock");
 }
 }
-int main() { Codec(); Authority(); Input(); ArrivalHold(); return failures ? 1 : 0; }
+int main() { Codec(); Authority(); ArrivalHold(); return failures ? 1 : 0; }

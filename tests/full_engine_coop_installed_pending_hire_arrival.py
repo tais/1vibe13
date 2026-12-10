@@ -65,7 +65,9 @@ class FlightProbe(ReadOnlyProbe):
             return self.probe.send(verb, *args)
         if verb == "CAMPAIGN_UI" and not args:
             return self.probe.send(verb)
-        if verb == "CAMPAIGN_INPUT" and len(args) == 10 and args[-1] in (13, 16):
+        # The leader's time: stock's Space and + under the map (S5a: the
+        # retired 'p' and '3' keys were keys 13 and 16 of CAMPAIGN_INPUT).
+        if verb == "MAP_KEY" and args in (("SPACE",), ("PLUS",)):
             self.sent.append({"verb": verb, "arguments": list(args)})
             return self.probe.send(verb, *args)
         return super().send(verb, *args)
@@ -216,7 +218,7 @@ def main():
         actor = next(row for row in restored["economy"][0]["roster"] if row["pending_hire"])
         leader = next(index for index, row in enumerate(restored["campaign"]) if row["local_leader"])
         evidence.update(restored=restored, pending_actor=actor)
-        queued, running = apply_time(probes[leader], 16, 4, time.monotonic() + args.timeout_seconds, guard)
+        queued, running = apply_time(probes[leader], 4, time.monotonic() + args.timeout_seconds, guard)
         evidence.update(restored=restored, pending_actor=actor, time_input=queued, time_receipt=running)
         if args.skip_first_battle_scene:
             held = wait_snapshot(probes, guard, args.timeout_seconds,
@@ -233,7 +235,7 @@ def main():
             require_scene_completed(completed, held, restored)
             evidence.update(meanwhile_completed=completed, nonleader_meanwhile_skip_verified=True,
                             meanwhile_completed_stability=stable_hold(probes, guard, args.timeout_seconds, completed))
-            queued, running = apply_time(probes[leader], 16, 4, time.monotonic() + args.timeout_seconds, guard,
+            queued, running = apply_time(probes[leader], 4, time.monotonic() + args.timeout_seconds, guard,
                                          running["time_result"]["request_id"])
             evidence.update(after_meanwhile_time_input=queued, after_meanwhile_time_receipt=running)
         arrived = wait_snapshot(probes, guard, args.timeout_seconds, lambda value: hired_arrival_reached(value, actor), evidence, restored)
@@ -243,7 +245,7 @@ def main():
         settled = wait_snapshot(probes, guard, args.timeout_seconds, lambda value: not value["campaign"][0]["pause_locked"], evidence, arrived)
         require_arrived(settled, restored, actor, 7)
         if not settled["campaign"][0]["paused"] or settled["campaign"][0]["compression_active"]:
-            queued, paused = apply_time(probes[leader], 13, 1, time.monotonic() + args.timeout_seconds, guard, running["time_result"]["request_id"])
+            queued, paused = apply_time(probes[leader], 1, time.monotonic() + args.timeout_seconds, guard, running["time_result"]["request_id"])
             evidence.update(pause_input=queued, pause_receipt=paused)
             settled = wait_snapshot(probes, guard, args.timeout_seconds, lambda value: value["campaign"][0]["paused"] and
                                     not value["campaign"][0]["compression_active"], evidence, settled)

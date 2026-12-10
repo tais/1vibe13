@@ -33,14 +33,16 @@ class ControlledBattleReturnTests(unittest.TestCase):
             with self.subTest(verb=verb), self.assertRaises(controlled.SmokeFailure):
                 probe.send(verb, 1)
         for verb, args in (("STATE", (1,)), ("CAMPAIGN_INPUT", (1,) * 9), ("CAMPAIGN_INPUT", (1,) * 10),
-                           ("CAMPAIGN_INPUT", (1,) * 9 + (11,)), ("MAP", ()), ("CLICK", (10, 20, "RIGHT")),
+                           ("CAMPAIGN_INPUT", (1,) * 9 + (11,)), ("CAMPAIGN_INPUT", (1,) * 9 + (16,)),
+                           ("MAP_KEY", ()), ("MAP_KEY", ("SPACE",)), ("MAP_KEY", ("MINUS",)),
+                           ("MAP", ()), ("CLICK", (10, 20, "RIGHT")),
                            ("CLICK", (10, 20, "LEFT", "ALT")),
                            ("BATTLE_NOTICE_INPUT", (1,) * 5), ("BATTLE_NOTICE_INPUT", (1,) * 5 + (3,)),
                            ("RETURN_MAP_UI", (1,)), ("RETURN_MAP_INPUT", (1,) * 5 + (3,)), ("RETURN_MAP_INPUT", (1,) * 5)):
             with self.subTest(verb=verb, args=args), self.assertRaises(controlled.SmokeFailure):
                 probe.send(verb, *args)
         underlying.send.assert_not_called()
-        for verb, args in (("STATE", ()), ("CAMPAIGN_INPUT", (1,) * 9 + (16,)), ("MAP", (9, 1)),
+        for verb, args in (("STATE", ()), ("MAP_KEY", ("PLUS",)), ("MAP", (9, 1)),
                            ("CLICK", (10, 20, "LEFT")), ("BATTLE_NOTICE_INPUT", (1,) * 5 + (2,)),
                            ("RETURN_MAP_UI", ()), ("RETURN_MAP_INPUT", (1,) * 5 + (1,)), ("RETURN_MAP_INPUT", (1,) * 5 + (2,))):
             probe.send(verb, *args)

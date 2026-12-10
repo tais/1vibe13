@@ -1608,8 +1608,35 @@ void MapTime()
 
 	// Not allowed: nothing works.
 	CHECK(!Time::fasterEnabled(status, false) && !Time::slowerEnabled(status, false) &&
-		!time.request(Control::Faster, status, false) && !time.request(Control::Toggle, status, false),
+		!time.request(Control::Faster, status, false) && !time.request(Control::Toggle, status, false) &&
+		!time.request(Control::Pause, status, false),
 		"not allowed: grayed and silent");
+
+	// Stock's Pause key and the clock (HandlePlayerPauseUnPauseOfGame, S5a):
+	// running time pauses; a clock a native event stopped without pausing the
+	// game (a peaceful arrival) pauses too, where the toggle would start it;
+	// a paused game resumes at the kept speed.
+	{
+		CoopSession::CoopCampaignStatus pausing;
+		pausing.sessionEpoch = 9;
+		pausing.phase = CoopSession::CoopCampaignPhase::Strategic;
+		pausing.timeLeaderReady = true;
+		pausing.gamePaused = false;
+		pausing.compressionActive = true;
+		pausing.compressionMode = Time::SixtyMinutes;
+		Time pauseTime;
+		pauseTime.observe(pausing);
+		CHECK(pauseTime.request(Control::Pause, pausing, true) == Action::Pause, "Pause: running time pauses");
+		pausing.compressionActive = false;
+		CHECK(pauseTime.request(Control::Pause, pausing, true) == Action::Pause &&
+			pauseTime.request(Control::Toggle, pausing, true) == Action::SixtyMinutes,
+			"Pause: a native stop pauses, where Space would resume");
+		pausing.gamePaused = true;
+		pausing.compressionMode = 0;
+		pauseTime.observe(pausing);
+		CHECK(pauseTime.request(Control::Pause, pausing, true) == Action::SixtyMinutes, "Pause: a paused game resumes at the kept speed");
+		CHECK(!pauseTime.request(Control::Pause, pausing, false), "Pause: not for a player who may not lead time");
+	}
 
 	// Allowed only for the ready leader with nothing holding the clock.
 	CHECK(FullEngineCoopClientMapTimeAllowed(status, true, false, false), "the ready leader may");

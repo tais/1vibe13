@@ -79,14 +79,16 @@ class BoundaryProbe:
     def send(self, verb, *args):
         observation = verb in {"CAMPAIGN", "GROUPS", "ECONOMY", "AIM_QUOTES", "AIM_UI", "CAMPAIGN_UI", "STATE",
                                "BATTLE_NOTICE_UI", "RETURN_MAP_UI"} and not args
-        campaign_input = verb == "CAMPAIGN_INPUT" and len(args) == 10 and args[-1] == 16
+        # The leader runs time with stock's + key under the map (S5a: the
+        # retired '3' key was key 16 of CAMPAIGN_INPUT).
+        time_input = verb == "MAP_KEY" and args == ("PLUS",)
         # The battle is entered on stock's pre-battle panel (S4a): the map's
         # drawn state, and one plain left click on its Go to Sector button.
         panel_input = (verb == "MAP" and len(args) == 2) or (verb == "CLICK" and len(args) == 3 and args[-1] == "LEFT")
         notice_input = verb == "BATTLE_NOTICE_INPUT" and len(args) == 6 and args[-1] in (1, 2)
         # A won sector stays loaded; only M (arm, stock's map key) and Enter (confirm) may leave it.
         return_input = verb == "RETURN_MAP_INPUT" and len(args) == 6 and args[-1] in (1, 2) and args[-2] in (0, 1)
-        if not (observation or campaign_input or panel_input or notice_input or return_input):
+        if not (observation or time_input or panel_input or notice_input or return_input):
             raise SmokeFailure("controlled boundary runner forbids unrelated gameplay and unscoped input")
         self.sent.append({"verb": verb, "arguments": list(args)})
         return self.probe.send(verb, *args)
@@ -180,7 +182,7 @@ def enter_battle(probes, guard, clients, previous, timeout, evidence):
     restored = wait_snapshot(probes, guard, timeout, lambda value: value["campaign"][0]["phase"] == 2, evidence)
     require_restored(restored, previous)
     leader = next(index for index, row in enumerate(restored["campaign"]) if row["local_leader"])
-    queued, running = apply_time(probes[leader], 16, 4, time.monotonic() + timeout, guard)
+    queued, running = apply_time(probes[leader], 4, time.monotonic() + timeout, guard)
     arrived = wait_snapshot(probes, guard, timeout, defense_prepared, evidence, restored)
     require_defense(arrived, restored, running["time_result"])
     deadline = time.monotonic() + timeout

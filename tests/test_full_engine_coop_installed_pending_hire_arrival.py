@@ -81,12 +81,14 @@ class PendingFlightTests(unittest.TestCase):
         probe = flight.FlightProbe(underlying)
         for verb, args in (('HIRE', ()), ('FIRE', (1,)), ('AIM_INPUT', (1,) * 5), ('STATE', ()),
                            ('CAMPAIGN_INPUT', (1,) * 9), ('CAMPAIGN_INPUT', (1,) * 9 + (11,)),
+                           ('CAMPAIGN_INPUT', (1,) * 9 + (16,)), ('CAMPAIGN_INPUT', (1,) * 9 + (13,)),
+                           ('MAP_KEY', ()), ('MAP_KEY', ('MINUS',)),
                            ('CAMPAIGN_UI', (1,)), ('ECONOMY', (1,))):
             with self.subTest(verb=verb, args=args), self.assertRaises(flight.SmokeFailure):
                 probe.send(verb, *args)
         underlying.send.assert_not_called()
         for verb, args in (('ECONOMY', ()), ('CAMPAIGN_UI', ()),
-                           ('CAMPAIGN_INPUT', (1,) * 9 + (16,)), ('CAMPAIGN_INPUT', (1,) * 9 + (13,))):
+                           ('MAP_KEY', ('PLUS',)), ('MAP_KEY', ('SPACE',))):
             probe.send(verb, *args)
         self.assertEqual(underlying.send.call_count, 4)
 

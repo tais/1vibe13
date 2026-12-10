@@ -568,7 +568,7 @@ def main():
             from full_engine_coop_installed_defensive_battle import capture_history_before
             history_context = capture_history_before(run / "server-state", run)
             evidence["native_history_before_battle_path"] = history_context[2]
-        queued, running = apply_time(probes[leader], 16, 4, time.monotonic() + args.timeout_seconds, guard)
+        queued, running = apply_time(probes[leader], 4, time.monotonic() + args.timeout_seconds, guard)
         evidence.update(time_input=queued, time_receipt=running, leader_time_verified=True)
         arrived = wait_snapshot(probes, guard, args.timeout_seconds, defense_prepared, evidence, restored)
         require_defense(arrived, restored, running["time_result"])

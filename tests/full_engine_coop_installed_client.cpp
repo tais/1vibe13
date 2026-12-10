@@ -873,11 +873,13 @@ void ReplyCampaignInput(std::uint64_t request, const CampaignInputArguments& val
 	// entry and retreat, which stock's pre-battle panel answers now (S4a).
 	// Keys 20 and 21, 'y' and 'n', answer stock's YES/NO boxes, as stock's
 	// message box takes them (S4b's reinforcement question, S2e's fee).
+	// Keys 13 to 16 were 'p', '1', '2' and '3', the time keys stock's time
+	// controls under the map replaced (S5a: MAP_KEY SPACE, PLUS and MINUS).
 	constexpr std::array<UINT32, 22> keys{{TAB, '[', UPARROW, DNARROW, LEFTARROW, RIGHTARROW,
-		ENTER, ESC, 'a', 's', 0, 0, 'p', '1', '2', '3', 'o', 0, 't', 'y', 'n', SPACE}};
+		ENTER, ESC, 'a', 's', 0, 0, 0, 0, 0, 0, 'o', 0, 't', 'y', 'n', SPACE}};
 	const auto key = static_cast<unsigned>(values[9]);
 	if (!key || key > keys.size() || !keys[key - 1]) { ReplyError(request, "unknown campaign screen key"); return; }
-	if ((key >= 13 && key <= 16) || key == 22)
+	if (key == 22)
 	{
 		CoopSession::CoopCampaignStatus status; bool leader = false;
 		if (!GetFullEngineCoopClientRuntime().campaignStatus(status, leader) || !leader || status.arrival.decision)
@@ -2032,7 +2034,8 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	const std::pair<const char*, Hit> parts[] = {{"panel_rect", Hit::Panel}, {"faster_rect", Hit::Faster},
 		{"slower_rect", Hit::Slower}, {"speed_rect", Hit::Speed}, {"up_rect", Hit::MessageUp},
 		{"down_rect", Hit::MessageDown}, {"bar_rect", Hit::MessageBar}, {"list_rect", Hit::MessageList},
-		{"laptop_rect", Hit::Laptop}, {"tactical_rect", Hit::Tactical}, {"options_rect", Hit::Options}};
+		{"laptop_rect", Hit::Laptop}, {"tactical_rect", Hit::Tactical}, {"options_rect", Hit::Options},
+		{"clock_rect", Hit::Clock}};
 	for (const auto& part : parts)
 	{
 		FullEngineCoopClientMapPanelRect rect;
@@ -2051,12 +2054,13 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 
 // MAP_KEY name: one of stock's strategic-map keys, queued as a key press
 // while the client shows the map: the time keys (S3) SPACE, PLUS, EQUALS,
-// MINUS, UNDERSCORE and the message list's (S3d) HOME, END, SHIFT_PGUP, SHIFT_PGDN.
+// MINUS, UNDERSCORE, stock's PAUSE (S5a) and the message list's (S3d) HOME,
+// END, SHIFT_PGUP, SHIFT_PGDN.
 void ReplyMapKey(std::uint64_t request, std::string_view name) noexcept
 {
 	const std::pair<std::string_view, UINT32> keys[] = {{"SPACE", SPACE}, {"PLUS", '+'}, {"EQUALS", '='},
-		{"MINUS", '-'}, {"UNDERSCORE", '_'}, {"HOME", HOME}, {"END", END}, {"SHIFT_PGUP", SHIFT_PGUP},
-		{"SHIFT_PGDN", SHIFT_PGDN}};
+		{"MINUS", '-'}, {"UNDERSCORE", '_'}, {"PAUSE", PAUSE}, {"HOME", HOME}, {"END", END},
+		{"SHIFT_PGUP", SHIFT_PGUP}, {"SHIFT_PGDN", SHIFT_PGDN}};
 	UINT32 key = 0;
 	for (const auto& entry : keys) if (entry.first == name) key = entry.second;
 	if (key == 0 || GetCurrentScreen() != INIT_SCREEN || GetFullEngineCoopClientMapPlot() == nullptr ||

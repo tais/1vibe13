@@ -19,7 +19,9 @@
 class FullEngineCoopClientMapTime
 {
 public:
-	enum class Control : std::uint8_t { Faster, Slower, Toggle };
+	// Faster, Slower and Toggle are the arrows, the speed text, +, - and
+	// Space; Pause is stock's Pause key and a click on the clock (S5a).
+	enum class Control : std::uint8_t { Faster, Slower, Toggle, Pause };
 
 	// Stock's compression levels on the map (Game Clock.h TIME_COMPRESS_*):
 	// 5, 30 and 60 minutes per second. X1 is skipped on the map and 6 hours
@@ -89,6 +91,13 @@ public:
 			case Control::Toggle:
 				// RequestToggleTimeCompression: stop, or resume at the kept speed.
 				if (on) return Action::Pause;
+				return Speed(resumeSpeed(status));
+			case Control::Pause:
+				// HandlePlayerPauseUnPauseOfGame: pauses the game, running or
+				// stopped (a native stop such as a peaceful arrival leaves it
+				// unpaused); pressed again it unpauses. The co-op pause also
+				// stops the clock, so the unpause resumes at the kept speed.
+				if (on || !status.gamePaused) return Action::Pause;
 				return Speed(resumeSpeed(status));
 		}
 		return {};

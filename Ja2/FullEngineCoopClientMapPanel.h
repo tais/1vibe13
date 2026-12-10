@@ -47,10 +47,11 @@ struct FullEngineCoopClientMapPanelView
 };
 
 // What a point is over. MessageList is stock's message region (the wheel
-// scrolls there); MessageBar is the slider's bar.
+// scrolls there); MessageBar is the slider's bar; Clock is stock's pause
+// region around the clock (CreateMouseRegionForPauseOfClock).
 enum class FullEngineCoopClientMapPanelHit : std::uint8_t
 {
-	None, Panel, Faster, Slower, Speed, MessageUp, MessageDown, MessageBar, MessageList, Laptop, Tactical, Options
+	None, Panel, Faster, Slower, Speed, MessageUp, MessageDown, MessageBar, MessageList, Laptop, Tactical, Options, Clock
 };
 
 struct FullEngineCoopClientMapPanelRect

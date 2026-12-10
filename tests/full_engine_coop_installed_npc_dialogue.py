@@ -882,10 +882,10 @@ def travel_to_a9(probes, guard, timeout, evidence):
                         lambda value: not value["action_pending"] and value["action_result"] is not None and
                         value["action_result"]["request_id"] > earlier)
     require_applied(travelled["action_result"], destination, 1, identity, [9, 1])
-    _, running = apply_time(probes[leader], 16, 4, time.monotonic() + timeout, guard)
+    _, running = apply_time(probes[leader], 4, time.monotonic() + timeout, guard)
     arrived = wait_shared(probes, guard, timeout, lambda snapshot: (lambda group: group["x"] == 9 and not group["between"])(
         group_with_id(snapshot, identity)) and not snapshot["campaign"][0]["arrival"]["decision"])
-    apply_time(probes[leader], 13, 1, time.monotonic() + timeout, guard, running["time_result"]["request_id"])
+    apply_time(probes[leader], 1, time.monotonic() + timeout, guard, running["time_result"]["request_id"])
     evidence["a9_group"] = identity
     return arrived
 

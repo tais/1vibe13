@@ -25,7 +25,8 @@ import time
 
 from full_engine_coop_installed_assignments import press, shared_balance
 from full_engine_coop_installed_campaign import (
-    apply_time, paired_query, qualification_guard, query, scoped_input, wait_ui,
+    TIME_SIXTY_MINUTES, apply_time, clock_caught_up, clock_status, map_key, next_time_key, paired_query,
+    qualification_guard, query, scoped_input, wait_ui,
 )
 from full_engine_coop_installed_cursor import click
 from full_engine_coop_installed_exit_grid import seed_victory, wait_count
@@ -40,7 +41,7 @@ from full_engine_coop_installed_process_smoke import (
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 # CAMPAIGN_INPUT keys.
-KEY_ESC, KEY_PAUSE, KEY_RUN, KEY_SPACE = 8, 13, 16, 22
+KEY_ESC = 8
 # Campaign actions and time actions.
 SET_ASSIGNMENT, EXTEND_CONTRACT, DISMISS_MERC, SKIP_MEANWHILE = 14, 15, 16, 10
 APPLIED, NATIVE_REJECTED = 1, 6
@@ -147,26 +148,42 @@ def skip_scene(probes, guard, timeout, evidence):
 
 
 def press_run(probe, guard, last_time, evidence):
-    """One cheap leader press of 60 min/sec against an idle Screen; waits at
-    most ten seconds (polling twice a second) for its receipt and records the
-    outcome. Returns the newest time receipt id seen."""
-    deadline = time.monotonic() + 10
-    ui = query(probe, "CAMPAIGN_UI", "campaign_ui", deadline, guard)
-    if not ui.get("ready") or not ui["enabled"] or ui["time_pending"] or ui["action_pending"]:
-        return last_time
-    last_time = max(last_time, (ui["time_result"] or {}).get("request_id", 0))
-    try:
-        scoped_input(probe, ui, KEY_RUN, deadline, guard)
-    except SmokeFailure as error:
-        evidence.setdefault("run_refusals", []).append(str(error)[:120])
-        return last_time
-    while time.monotonic() < deadline:
+    """The leader runs the clock at 60 min/sec with stock's time controls under
+    the map (S3): + starts stopped time at 5 minutes and steps it up to 60.
+    Each press goes against an idle Screen once the client shows the last
+    answer, waits at most ten seconds (polling twice a second) for its
+    receipt and records the outcome; a refusal ends the run. Returns the
+    newest time receipt id seen."""
+    for _ in range(3):
+        deadline = time.monotonic() + 10
         ui = query(probe, "CAMPAIGN_UI", "campaign_ui", deadline, guard)
-        result = ui.get("time_result") if ui.get("ready") else None
-        if result and result["request_id"] > last_time and not ui["time_pending"]:
-            evidence.setdefault("run_outcomes", []).append(result["outcome"])
-            return result["request_id"]
-        time.sleep(0.5)
+        if not ui.get("ready") or not ui["enabled"] or ui["time_pending"] or ui["action_pending"]:
+            return last_time
+        last_time = max(last_time, (ui["time_result"] or {}).get("request_id", 0))
+        step = next_time_key(clock_status(probe, deadline, guard), TIME_SIXTY_MINUTES)
+        if step is None:
+            return last_time
+        try:
+            map_key(probe, guard, deadline, step[0])
+        except SmokeFailure as error:
+            evidence.setdefault("run_refusals", []).append(str(error)[:120])
+            return last_time
+        result = None
+        while time.monotonic() < deadline and result is None:
+            ui = query(probe, "CAMPAIGN_UI", "campaign_ui", deadline, guard)
+            answer = ui.get("time_result") if ui.get("ready") else None
+            if answer and answer["request_id"] > last_time and not ui["time_pending"]:
+                result = answer
+            else:
+                time.sleep(0.5)
+        if result is None:
+            return last_time
+        evidence.setdefault("run_outcomes", []).append(result["outcome"])
+        last_time = result["request_id"]
+        # The next press works from the clock the client shows; a clock the
+        # server stopped meanwhile ends the run.
+        if result["outcome"] != 1 or not clock_caught_up(probe, deadline + 10, guard, result, step[1]):
+            return last_time
     return last_time
 
 
@@ -360,9 +377,9 @@ def menu_holds_time(probe, guard, timeout):
     click(probe, guard, deadline, *middle(team.cell(value["team"], team.DEPARTURE_CELL, 0)), "LEFT")
     wait_map(probe, guard, deadline, A9, lambda v: v["contract"]["state"] == MENU and v["contract"]["merc"] == actor and
              v["contract"]["menu"], "the leader's contract menu")
-    for key, name in ((KEY_RUN, "the run key"), (KEY_SPACE, "Space")):
-        ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and not v["time_pending"])
-        scoped_input(probe, ui, key, deadline, guard)
+    for key, name in (("SPACE", "Space"), ("PLUS", "+")):
+        wait_ui(probe, deadline, guard, lambda v: v["ready"] and not v["time_pending"])
+        map_key(probe, guard, deadline, key)
         time.sleep(2)
         after = wait_ui(probe, deadline, guard, lambda v: v["ready"])
         sent = (after["time_result"] or {}).get("request_id", 0)

@@ -3027,6 +3027,8 @@ bool MapTimeControlEnabled(FullEngineCoopClientMapPanelHit control, const CoopSe
 		case FullEngineCoopClientMapPanelHit::Faster: return FullEngineCoopClientMapTime::fasterEnabled(campaign, allowed);
 		case FullEngineCoopClientMapPanelHit::Slower: return FullEngineCoopClientMapTime::slowerEnabled(campaign, allowed);
 		case FullEngineCoopClientMapPanelHit::Speed: return allowed;
+		// Stock's clock region pauses and unpauses (PauseOfClockBtnCallback).
+		case FullEngineCoopClientMapPanelHit::Clock: return allowed;
 		default: return false;
 	}
 }
@@ -4020,7 +4022,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			if (!campaign.arrival.decision && !(compact && MapPanelShown))
 				Column.print(190, !localLeader ? L"Strategic time is controlled by the designated leader."
 				: MapPanelShown ? L"Time: the arrows under the map, Space to start or stop, + and - for the speed."
-				: L"P: pause   1: 5 min/sec   2: 30 min/sec   3: 60 min/sec");
+				: L"Stock's time controls could not be shown; see the client log.");
 			CoopSession::CoopCampaignTimeResult result;
 			bool pending = false;
 			const bool haveResult = runtime.campaignTimeFeedback(result, pending);
@@ -4789,7 +4791,6 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 void HandleFullEngineCoopClientInput() noexcept
 {
 	const bool medicalAtFrameStart = Controller.selectingFirstAid();
-	static FullEngineCoopClientCampaignTimeInput timeInput;
 	FullEngineCoopClientRuntime& runtime =
 		GetFullEngineCoopClientRuntime();
 	bool retirementEligible =
@@ -4822,7 +4823,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
 	{
-		BattleNoticeInput.reset(); SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); timeInput.reset(); MapPlot.cancel(); CloseMapContract(); CloseMapAssign();
+		BattleNoticeInput.reset(); SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); MapPlot.cancel(); CloseMapContract(); CloseMapAssign();
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
 		InputAtom event;
@@ -4849,7 +4850,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientBattleNoticeControls notice;
 	if (CaptureFullEngineCoopClientBattleNoticeControls(notice))
 	{
-		SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); timeInput.reset(); MapPlot.cancel(); CloseMapContract(); CloseMapAssign();
+		SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); MapPlot.cancel(); CloseMapContract(); CloseMapAssign();
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
 		InputAtom event;
@@ -4876,7 +4877,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientSurrenderControls surrender;
 	if (CaptureFullEngineCoopClientSurrenderControls(surrender))
 	{
-		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); timeInput.reset(); MapPlot.cancel(); CloseMapContract(); CloseMapAssign();
+		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); MapPlot.cancel(); CloseMapContract(); CloseMapAssign();
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
 		InputAtom event;
@@ -4933,9 +4934,10 @@ void HandleFullEngineCoopClientInput() noexcept
 			if (HandleMapAssignInput(runtime, event)) continue;
 			// The panel's message list next (S3d): its arrows, slider bar and wheel.
 			if (MapPanelShown && HandleMapMessageMouse(event)) continue;
-			// Stock's map bottom panel (S3): an arrow or the speed text presses
-			// on button-down and acts on release over the same control; the
-			// panel takes its own clicks. Space, + and - work the same controls.
+			// Stock's map bottom panel (S3): an arrow, the speed text or the
+			// clock presses on button-down and acts on release over the same
+			// control; the panel takes its own clicks. Space, +, - and stock's
+			// Pause key work the same controls.
 			if (MapPanelShown && (event.usEvent == LEFT_BUTTON_DOWN || event.usEvent == LEFT_BUTTON_UP))
 			{
 				using Hit = FullEngineCoopClientMapPanelHit;
@@ -4943,19 +4945,22 @@ void HandleFullEngineCoopClientInput() noexcept
 					static_cast<std::int32_t>(_EvMouseY(&event)));
 				const Hit pressed = MapPanelPressed;
 				MapPanelPressed = Hit::None;
-				const bool control = hit == Hit::Faster || hit == Hit::Slower || hit == Hit::Speed;
+				const bool control = hit == Hit::Faster || hit == Hit::Slower || hit == Hit::Speed || hit == Hit::Clock;
 				// Stock's exit buttons (S3e) press and act the same way.
 				const std::size_t exit = MapExitIndex(hit);
 				if (event.usEvent == LEFT_BUTTON_DOWN && control && haveCampaign)
 				{
-					// While plotting, a press only cancels the plot (stock's CommonTimeCompressionChecks).
-					if (MapPlot.plotting()) MapPlot.cancel();
+					// While plotting, a press on a compression control only cancels
+					// the plot (stock's CommonTimeCompressionChecks); the clock's
+					// region does not check.
+					if (MapPlot.plotting() && hit != Hit::Clock) MapPlot.cancel();
 					else if (MapTimeControlEnabled(hit, campaign, MapTimeAllowed(runtime, campaign, localLeader)))
 						MapPanelPressed = hit;
 				}
 				else if (event.usEvent == LEFT_BUTTON_UP && control && hit == pressed && haveCampaign)
 					HandleMapTime(runtime, hit == Hit::Faster ? FullEngineCoopClientMapTime::Control::Faster
 						: hit == Hit::Slower ? FullEngineCoopClientMapTime::Control::Slower
+						: hit == Hit::Clock ? FullEngineCoopClientMapTime::Control::Pause
 						: FullEngineCoopClientMapTime::Control::Toggle, campaign, localLeader);
 				else if (event.usEvent == LEFT_BUTTON_DOWN && exit < FullEngineCoopClientMapExitCount && haveCampaign &&
 					MapExitsEnabled(runtime, campaign)[exit])
@@ -4970,10 +4975,11 @@ void HandleFullEngineCoopClientInput() noexcept
 				haveGroups ? &groups : nullptr)) continue;
 			if (MapPanelShown && haveCampaign && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&
 				(event.usParam == SPACE || event.usParam == '+' || event.usParam == '=' || event.usParam == '-' ||
-				 event.usParam == '_'))
+				 event.usParam == '_' || event.usParam == PAUSE))
 			{
 				HandleMapTime(runtime, event.usParam == SPACE ? FullEngineCoopClientMapTime::Control::Toggle
 					: event.usParam == '+' || event.usParam == '=' ? FullEngineCoopClientMapTime::Control::Faster
+					: event.usParam == PAUSE ? FullEngineCoopClientMapTime::Control::Pause
 					: FullEngineCoopClientMapTime::Control::Slower, campaign, localLeader);
 				continue;
 			}
@@ -5027,17 +5033,8 @@ void HandleFullEngineCoopClientInput() noexcept
 				HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
 				LastSendWorldGeneration = 0;
 			}
-			const bool enabled = haveCampaign && localLeader && !pending && !actionPending && !hirePending && !hireOwnsKey &&
-				!runtime.selfRetirementPending() && !RetirementConfirmation.pending() &&
-				campaign.phase == CoopSession::CoopCampaignPhase::Strategic && !campaign.arrival.decision &&
-				MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !MapAssign.active();
-			const auto timeAction = timeInput.handle(event.usParam, event.usEvent == KEY_DOWN, event.usEvent == KEY_UP, enabled);
-			if (timeAction)
-			{
-				LastSendResult = runtime.requestCampaignTime(*timeAction);
-				HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
-				LastSendWorldGeneration = 0;
-			}
+			// Time runs from stock's controls under the map (S3): its arrows,
+			// Space, + and -. The P, 1, 2 and 3 keys are gone (S5a).
 			if (hireOwnsKey) { RetirementConfirmation.cancel(); continue; }
 			const bool leaveKey = (event.usParam == 'x' || event.usParam == 'X') &&
 				(event.usEvent == KEY_UP || (event.usKeyState & ALT_DOWN) != 0);
@@ -5057,7 +5054,6 @@ void HandleFullEngineCoopClientInput() noexcept
 
 	// Tactical input owns key releases while its presentation is active. Do not
 	// retain a strategic key latch across that different input owner.
-	timeInput.reset();
 	CampaignActionInput.reset();
 	CampaignHireInput.reset();
 	FullEngineCoopClientControllerView view = ControllerView(presentation);

@@ -1,29 +1,10 @@
 #ifndef JA2_FULL_ENGINE_COOP_CLIENT_CAMPAIGN_TIME_INPUT_H
 #define JA2_FULL_ENGINE_COOP_CLIENT_CAMPAIGN_TIME_INPUT_H
 #include <Multiplayer/CoopCampaignTime.h>
-#include <optional>
 
-// Physical down/up latch, independent of rendering/network latency. Holding a
-// key cannot retry a stale or native-rejected resume after its obstacle clears.
-class FullEngineCoopClientCampaignTimeInput
-{
-public:
-	void reset() noexcept { held_ = {}; }
-	std::optional<CoopSession::CoopCampaignTimeAction> handle(unsigned key, bool down, bool up, bool enabled) noexcept
-	{
-		const unsigned index = key == 'p' || key == 'P' ? 0 : key >= '1' && key <= '3' ? key - '1' + 1 : 4;
-		if (index == 4) return {};
-		if (up) { held_[index] = false; return {}; }
-		if (!down) return {};
-		const bool held = held_[index];
-		held_[index] = true;
-		if (held || !enabled) return {};
-		return static_cast<CoopSession::CoopCampaignTimeAction>(index + 1);
-	}
-private:
-	std::array<bool, 4> held_{};
-};
-
+// The status line for the server's answer to a time request. The requests
+// come from stock's time controls under the map (FullEngineCoopClientMapTime,
+// S3); the P, 1, 2 and 3 keys are gone (S5a).
 inline const wchar_t* FullEngineCoopClientCampaignTimeOutcomeText(CoopSession::CoopCampaignTimeOutcome outcome) noexcept
 {
 	switch (outcome)

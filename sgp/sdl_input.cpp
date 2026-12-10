@@ -42,6 +42,9 @@ static UINT16 sdl_to_vk(SDL_Scancode sc, SDL_Keycode key)
 		case SDL_SCANCODE_HOME:      return 252;  // HOME
 		case SDL_SCANCODE_UP:        return 253;  // UPARROW
 		case SDL_SCANCODE_PAGEUP:    return 254;  // PGUP
+		// Stock's Pause key (english.h PAUSE): HandlePlayerPauseUnPauseOfGame on
+		// the map and in tactical. Without it the key never reached the game.
+		case SDL_SCANCODE_PAUSE:     return 19;   // PAUSE
 		// Modifier keys: JA2 polls _KeyDown(SHIFT/CTRL/ALT), and those
 		// english.h constants are 16/17/18 (== generic VK_SHIFT/CONTROL/
 		// MENU) -- NOT the L/R-specific VK_LSHIFT (0xA0) etc. Returning

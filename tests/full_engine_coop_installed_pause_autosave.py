@@ -34,7 +34,6 @@ CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 NOT_DUE = re.compile(r"\[dedicated\] pause autosave not due: (\d+) s since the last save")
 SAVED = re.compile(r"\[dedicated\] pause autosave committed at world minute (\d+); clients reconnect")
 SKIPPED = "[dedicated] pause autosave skipped:"
-KEY_PAUSE, KEY_FIVE_MINUTES = 13, 14
 PAUSE, FIVE_MINUTES = 1, 2
 # The shortest interval the server takes; the other probes keep the ten-minute
 # default, so their pauses stay clear of autosave reconnects.
@@ -66,10 +65,10 @@ def leader_index(campaigns):
 
 def run_and_pause(probes, leader, guard, timeout, previous_id):
     """The leader's stock time keys: five minutes a second, then pause. Returns the pause's request id."""
-    _, running = apply_time(probes[leader], KEY_FIVE_MINUTES, FIVE_MINUTES, time.monotonic() + timeout, guard,
+    _, running = apply_time(probes[leader], FIVE_MINUTES, time.monotonic() + timeout, guard,
                             previous_id)
     time.sleep(1)
-    _, paused = apply_time(probes[leader], KEY_PAUSE, PAUSE, time.monotonic() + timeout, guard,
+    _, paused = apply_time(probes[leader], PAUSE, time.monotonic() + timeout, guard,
                            running["time_result"]["request_id"])
     return paused["time_result"]["request_id"]
 

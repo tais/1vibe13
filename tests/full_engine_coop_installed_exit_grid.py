@@ -168,7 +168,7 @@ def enter_a10_after_travel(probes, guard, server, clients, run, timeout, evidenc
     """The squad `identity` travels to A10: the time leader runs the time and
     any player enters A10, peacefully or by winning its native battle (seeded).
     Returns fresh probes once A10 is secured for peaceful play."""
-    _, running = apply_time(probes[leader], 16, 4, time.monotonic() + timeout, guard)
+    _, running = apply_time(probes[leader], 4, time.monotonic() + timeout, guard)
 
     def at_a10(snapshot):
         group = group_with_id(snapshot, identity)
@@ -196,7 +196,7 @@ def enter_a10_after_travel(probes, guard, server, clients, run, timeout, evidenc
         # 3b. A peaceful A10: the leader pauses, then any player enters it with
         # stock's Tactical button under the map (S3e).
         print("Squad travelled A9 -> A10 and arrived peacefully; entering the sector from the map.", flush=True)
-        apply_time(probes[leader], 13, 1, time.monotonic() + timeout, guard, running["time_result"]["request_id"])
+        apply_time(probes[leader], 1, time.monotonic() + timeout, guard, running["time_result"]["request_id"])
         deadline = time.monotonic() + timeout
         wait_ui(probes[follower], deadline, guard,
                 lambda value: value["ready"] and value["enabled"] and value["decision"] == 0 and

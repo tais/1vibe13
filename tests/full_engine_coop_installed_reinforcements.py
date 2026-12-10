@@ -35,7 +35,7 @@ CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 SEEDED_MARKER = "[co-op entry test] reinforcement battle seeded"
 ANSWERED = re.compile(r"\[dedicated\] militia reinforcements (called|declined): id=(\d+); sector=(\d+),(\d+); "
                       r"militia_before=(\d+); militia_after=(\d+); prepared=(\d)")
-KEY_SOUTH, KEY_ENTER, KEY_RUN = 4, 7, 16
+KEY_SOUTH, KEY_ENTER = 4, 7
 TIME_SIXTY_MINUTES = 4
 TRAVEL, ENTER_FORCED, ENTER_SPREAD, ACCEPT, DECLINE = 1, 4, 5, 18, 19
 STAGE_PREPARED, STAGE_REINFORCEMENTS = 2, 3
@@ -136,7 +136,7 @@ def main(argv=None):
                             lambda value: not value["action_pending"] and value["action_result"] is not None and
                             value["action_result"]["request_id"] > earlier)
         require_applied(travelled["action_result"], destination, TRAVEL, identity, [9, 2])
-        apply_time(probes[leader], KEY_RUN, TIME_SIXTY_MINUTES, time.monotonic() + timeout, guard)
+        apply_time(probes[leader], TIME_SIXTY_MINUTES, time.monotonic() + timeout, guard)
 
         # 2. Both clients show the battle asking for the militia answer.
         asking = wait_shared(probes, guard, timeout, lambda snapshot: snapshot["campaign"][0]["arrival"]["decision"] and

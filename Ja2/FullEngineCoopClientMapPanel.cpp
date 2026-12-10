@@ -231,6 +231,16 @@ bool FullEngineCoopClientMapPanelRegion(FullEngineCoopClientMapPanelHit part, Fu
 		case FullEngineCoopClientMapPanelHit::Speed:
 			rect = Rect(UI_BOTTOM.Text.CompressTime);
 			return true;
+		case FullEngineCoopClientMapPanelHit::Clock:
+			// CreateMouseRegionForPauseOfClock: the clock box grown by
+			// CLOCK_REGION_OFFSET_X/Y on each side; MSYS regions include
+			// their last column and row.
+			rect = ClockBox();
+			rect.x -= CLOCK_REGION_OFFSET_X;
+			rect.y -= CLOCK_REGION_OFFSET_Y;
+			rect.width += 2 * CLOCK_REGION_OFFSET_X + 1;
+			rect.height += 2 * CLOCK_REGION_OFFSET_Y + 1;
+			return true;
 		case FullEngineCoopClientMapPanelHit::Faster:
 			rect.x = UI_BOTTOM.Button.CompressTime.iX;
 			rect.y = UI_BOTTOM.Button.CompressTime.iY;
@@ -311,7 +321,7 @@ FullEngineCoopClientMapPanelHit FullEngineCoopClientMapPanelAt(std::int32_t x, s
 {
 	FullEngineCoopClientMapPanelRect rect;
 	for (const auto part : {FullEngineCoopClientMapPanelHit::Faster, FullEngineCoopClientMapPanelHit::Slower,
-			FullEngineCoopClientMapPanelHit::Speed, FullEngineCoopClientMapPanelHit::Laptop,
+			FullEngineCoopClientMapPanelHit::Speed, FullEngineCoopClientMapPanelHit::Clock, FullEngineCoopClientMapPanelHit::Laptop,
 			FullEngineCoopClientMapPanelHit::Tactical, FullEngineCoopClientMapPanelHit::Options,
 			FullEngineCoopClientMapPanelHit::MessageUp,
 			FullEngineCoopClientMapPanelHit::MessageDown, FullEngineCoopClientMapPanelHit::MessageBar,

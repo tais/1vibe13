@@ -26,8 +26,8 @@ import time
 
 from full_engine_coop_installed_assign_menu import TRAIN_MILITIA, order_by_menu
 from full_engine_coop_installed_assignments import shared_balance, wait_assignment
-from full_engine_coop_installed_campaign import qualification_guard, query, scoped_input, wait_ui
-from full_engine_coop_installed_contracts import KEY_PAUSE, press_run, ready_campaigns, skip_scene
+from full_engine_coop_installed_campaign import TIME_PAUSE, apply_time, qualification_guard, query, scoped_input, wait_ui
+from full_engine_coop_installed_contracts import press_run, ready_campaigns, skip_scene
 from full_engine_coop_installed_battle_notice import scope as notice_scope, validate as validate_notice
 from full_engine_coop_installed_campaign import paired_query
 from full_engine_coop_installed_militia_battle import acknowledge
@@ -101,14 +101,7 @@ def pause_time(probes, guard, leader, timeout):
     still (enemy patrols near Drassen would otherwise attack while the probe
     waits, and a pending arrival decision rightly holds every checkpoint)."""
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        ui = query(probes[leader], "CAMPAIGN_UI", "campaign_ui", deadline, guard)
-        if ui.get("ready") and ui["enabled"] and not ui["time_pending"] and not ui["action_pending"]:
-            scoped_input(probes[leader], ui, KEY_PAUSE, deadline, guard)
-            break
-        time.sleep(0.2)
-    else:
-        raise SmokeFailure("the leader could not press pause")
+    apply_time(probes[leader], TIME_PAUSE, deadline, guard)
     while time.monotonic() < deadline:
         first = ready_campaigns(probes, guard, deadline)
         time.sleep(3)

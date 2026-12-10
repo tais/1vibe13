@@ -29,7 +29,7 @@ from full_engine_coop_installed_process_smoke import (
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 SEEDED_MARKER = "[co-op entry test] route seeded"
-KEY_SOUTH, KEY_ENTER, KEY_RUN = 4, 7, 16
+KEY_SOUTH, KEY_ENTER = 4, 7
 TIME_SIXTY_MINUTES = 4
 TRAVEL = 1
 DESTINATION = [9, 3]
@@ -118,7 +118,7 @@ def main(argv=None):
                             lambda value: not value["action_pending"] and value["action_result"] is not None and
                             value["action_result"]["request_id"] > earlier)
         require_applied(travelled["action_result"], destination, TRAVEL, identity, DESTINATION)
-        apply_time(probes[leader], KEY_RUN, TIME_SIXTY_MINUTES, time.monotonic() + timeout, guard)
+        apply_time(probes[leader], TIME_SIXTY_MINUTES, time.monotonic() + timeout, guard)
         samples = []
 
         def arrived(snapshot):
