@@ -144,7 +144,7 @@ def main(argv=None):
     import json
     import tempfile
     from pathlib import Path
-    from full_engine_coop_installed_campaign import paired_query, qualification_guard, scoped_input, wait_ui
+    from full_engine_coop_installed_campaign import paired_query, qualification_guard, wait_ui
     from full_engine_coop_installed_controlled_battle_return import write_trigger
     from full_engine_coop_installed_movement import _Probe, _states, certify_two_client_movement
     from full_engine_coop_installed_process_smoke import (
@@ -221,15 +221,14 @@ def main(argv=None):
             raise SmokeFailure("clients did not return to shared strategic play after the secured sector")
         evidence["returned_campaigns"] = campaigns
         # Re-enter the same now player-held sector peacefully from the map.
-        enter_ui = wait_ui(probes[0], time.monotonic() + args.timeout_seconds, guard,
-                           lambda value: value["ready"] and value["enabled"] and value["decision"] == 0 and
-                           value["selected"] != [0, 0] and not value["action_pending"])
-        scoped_input(probes[0], enter_ui, 11, time.monotonic() + args.timeout_seconds, guard)
-        armed_ui = wait_ui(probes[0], time.monotonic() + args.timeout_seconds, guard,
-                           lambda value: value["ready"] and value["enter_armed"])
+        wait_ui(probes[0], time.monotonic() + args.timeout_seconds, guard,
+                lambda value: value["ready"] and value["enabled"] and value["decision"] == 0 and
+                value["selected"] != [0, 0] and not value["action_pending"])
         checkpoints_before = log_text(server).count("[dedicated] post-combat strategic checkpoint committed")
         ready_before = [log_text(client).count(READY_MARKER) for client in clients]
-        scoped_input(probes[0], armed_ui, 7, time.monotonic() + args.timeout_seconds, guard)
+        # Stock's Tactical button under the map enters the selected squad's sector (S3e).
+        from full_engine_coop_installed_map_time import press_exit
+        press_exit(probes[0], guard, time.monotonic() + args.timeout_seconds, "tactical")
         wait_for_marker(server, "[dedicated] peaceful sector entered (9,1,0)", args.timeout_seconds)
         wait_for_markers([(server, TACTICAL_SERVER_MARKER), (clients[0], TACTICAL_PRESENTATION_READY_MARKER),
                           (clients[1], TACTICAL_PRESENTATION_READY_MARKER)], args.timeout_seconds)

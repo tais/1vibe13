@@ -7689,6 +7689,47 @@ foreach(coop_retired_assign_fragment IN ITEMS "return Key::Assign;" "CampaignAct
   endif()
 endforeach()
 
+# S3e: stock's exit buttons under the map. Tactical has the server load the
+# selected squad's sector, so the E key's peaceful entry is gone; Laptop opens
+# the hiring panel, so the H key is gone; the panel draws all three from
+# stock's map_border_buttons.sti, hatched while disabled.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCampaignActionInput.h" coop_map_exit_keys_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCampaignHireInput.h" coop_map_exit_hire_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_map_exit_screen_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapPanel.cpp" coop_map_exit_panel_source)
+foreach(coop_map_exit_pair IN ITEMS
+    "coop_map_exit_keys_source|enterArmed"
+    "coop_map_exit_hire_source|Toggle"
+    "coop_map_exit_screen_source|return Key::Toggle"
+    "coop_map_exit_screen_source|enterArmed"
+    "coop_map_exit_screen_source|E: enter this sector"
+    "coop_map_exit_screen_source|H: AIM hiring")
+  string(FIND "${coop_map_exit_pair}" "|" coop_map_exit_bar)
+  string(SUBSTRING "${coop_map_exit_pair}" 0 ${coop_map_exit_bar} coop_map_exit_variable)
+  math(EXPR coop_map_exit_bar "${coop_map_exit_bar} + 1")
+  string(SUBSTRING "${coop_map_exit_pair}" ${coop_map_exit_bar} -1 coop_map_exit_fragment)
+  string(FIND "${${coop_map_exit_variable}}" "${coop_map_exit_fragment}" coop_map_exit_position)
+  if(NOT coop_map_exit_position EQUAL -1)
+    message(FATAL_ERROR "Stock's exit buttons replaced the E and H keys (S3e); found '${coop_map_exit_fragment}'")
+  endif()
+endforeach()
+foreach(coop_map_exit_pair IN ITEMS
+    "coop_map_exit_keys_source|request.action = CoopSession::CoopCampaignAction::EnterSector"
+    "coop_map_exit_hire_source|bool laptop("
+    "coop_map_exit_screen_source|MapExitsEnabled(runtime, campaign)[exit]"
+    "coop_map_exit_screen_source|HandleMapExit(runtime, hit, campaign)"
+    "coop_map_exit_panel_source|map_border_buttons.sti"
+    "coop_map_exit_panel_source|Blt16BPPBufferHatchRect(")
+  string(FIND "${coop_map_exit_pair}" "|" coop_map_exit_bar)
+  string(SUBSTRING "${coop_map_exit_pair}" 0 ${coop_map_exit_bar} coop_map_exit_variable)
+  math(EXPR coop_map_exit_bar "${coop_map_exit_bar} + 1")
+  string(SUBSTRING "${coop_map_exit_pair}" ${coop_map_exit_bar} -1 coop_map_exit_fragment)
+  string(FIND "${${coop_map_exit_variable}}" "${coop_map_exit_fragment}" coop_map_exit_position)
+  if(coop_map_exit_position EQUAL -1)
+    message(FATAL_ERROR "Stock's exit buttons under the map (S3e) must keep '${coop_map_exit_fragment}'")
+  endif()
+endforeach()
+
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a
 # map return uses (every client reconnects), at most once per

@@ -18,7 +18,7 @@ import tempfile
 import time
 
 from full_engine_coop_installed_campaign import (
-    checkpoint_record, qualification_guard, scoped_input, wait_shared, wait_ui,
+    checkpoint_record, qualification_guard, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_exit_grid import seed_victory
 from full_engine_coop_installed_movement import _Probe, _states
@@ -38,7 +38,6 @@ STOP_MARKERS = ("[dedicated] stop requested in a secured sector; returning to th
                 "[dedicated] secured-sector stop: back on the strategic map; stopping")
 FAILED_MARKERS = ("[dedicated] final co-op checkpoint failed:", "[dedicated] co-op runtime failed:",
                   "[dedicated] secured-sector stop: the return did not complete")
-KEY_ENTER, KEY_ENTER_SECTOR = 7, 11
 
 
 def parse_arguments(argv=None):
@@ -163,12 +162,12 @@ def main(argv=None):
         leader = next(index for index, value in enumerate(initial["campaign"]) if value["local_leader"])
         follower = 1 - leader
         deadline = time.monotonic() + timeout
-        enter_ui = wait_ui(probes[follower], deadline, guard,
-                           lambda value: value["ready"] and value["enabled"] and value["decision"] == 0 and
-                           value["selected"] != [0, 0] and not value["action_pending"])
-        scoped_input(probes[follower], enter_ui, KEY_ENTER_SECTOR, deadline, guard)
-        armed = wait_ui(probes[follower], deadline, guard, lambda value: value["ready"] and value["enter_armed"])
-        scoped_input(probes[follower], armed, KEY_ENTER, deadline, guard)
+        wait_ui(probes[follower], deadline, guard,
+                lambda value: value["ready"] and value["enabled"] and value["decision"] == 0 and
+                value["selected"] != [0, 0] and not value["action_pending"])
+        # Stock's Tactical button under the map enters the selected squad's sector (S3e).
+        from full_engine_coop_installed_map_time import press_exit
+        press_exit(probes[follower], guard, deadline, "tactical")
         wait_for_marker(server, "[dedicated] peaceful sector entered (9,1,0)", timeout)
         deadline = time.monotonic() + timeout
         while not parse_found(log_text(server)):

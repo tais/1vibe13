@@ -515,9 +515,12 @@ void ReplyAimInput(std::uint64_t request, const AimInputArguments& values, unsig
 		c.economyRevision != values[2] || c.quoteRevision != values[3] || c.profile != values[4] || c.days != values[5] ||
 		c.open != (values[6] != 0) || c.armed != (values[7] != 0) || c.buyGear != (values[8] != 0))
 	{ ReplyError(request,"AIM input requires exact current screen choices and an idle input queue"); return; }
-	constexpr std::array<UINT32,9> keys{{'h',DNARROW,UPARROW,'1','2','3',ENTER,ESC,'g'}};
+	// Key 1 was 'h', which opened the panel; stock's Laptop button under the
+	// map opens it now (S3e, a MAP_CLICK), so the keys only work while it is
+	// open. The later keys keep their numbers.
+	constexpr std::array<UINT32,9> keys{{0,DNARROW,UPARROW,'1','2','3',ENTER,ESC,'g'}};
 	const auto key = static_cast<unsigned>(values[9]);
-	if (!key || key > keys.size() || (!c.open && key != 1)) { ReplyError(request,"unknown or inactive AIM key"); return; }
+	if (!key || key > keys.size() || !keys[key - 1] || !c.open) { ReplyError(request,"unknown or inactive AIM key"); return; }
 	++count; const auto before = GetInputQueueStatistics();
 	QueueEvent(KEY_DOWN,keys[key - 1],0); QueueEvent(KEY_UP,keys[key - 1],0);
 	const auto after = GetInputQueueStatistics();
@@ -578,13 +581,13 @@ void ReplyCampaignUi(std::uint64_t request) noexcept
 	else std::fputs("null", stdout);
 	if (ready)
 		std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"decision\":%llu,"
-			"\"selected\":[%u,%u],\"destination\":[%u,%u],\"retreat_armed\":%s,\"enter_armed\":%s,\"enabled\":%s,"
+			"\"selected\":[%u,%u],\"destination\":[%u,%u],\"retreat_armed\":%s,\"enabled\":%s,"
 			"\"time_lead_armed\":%s,\"reinforcement_armed\":%u",
 			static_cast<unsigned long long>(controls.sessionEpoch), static_cast<unsigned long long>(controls.controlRevision),
 			static_cast<unsigned long long>(controls.groupsRevision), static_cast<unsigned long long>(controls.decision),
 			unsigned(controls.selected.slot), unsigned(controls.selected.incarnation),
 			unsigned(controls.destinationX), unsigned(controls.destinationY), controls.retreatArmed ? "true" : "false",
-			controls.enterArmed ? "true" : "false", controls.enabled ? "true" : "false",
+			controls.enabled ? "true" : "false",
 			controls.timeLeadArmed ? "true" : "false", controls.reinforcementArmed);
 	std::fputs("}", stdout); FlushReply();
 }
@@ -860,8 +863,7 @@ void ReplyCampaignInput(std::uint64_t request, const CampaignInputArguments& val
 		controls.sessionEpoch != values[0] || controls.controlRevision != values[1] || controls.groupsRevision != values[2] ||
 		controls.decision != values[3] || controls.selected.slot != values[4] || controls.selected.incarnation != values[5] ||
 		controls.destinationX != values[6] || controls.destinationY != values[7] ||
-		((controls.retreatArmed ? 1u : 0u) | (controls.enterArmed ? 2u : 0u) |
-		 (controls.timeLeadArmed ? 32u : 0u) |
+		((controls.retreatArmed ? 1u : 0u) | (controls.timeLeadArmed ? 32u : 0u) |
 		 (controls.reinforcementArmed == 1 ? 64u : controls.reinforcementArmed == 2 ? 128u : 0u)) != values[8])
 	{ ReplyError(request, "campaign input requires exact current strategic screen choices and an idle input queue"); return; }
 	// Key 17, 'o', no longer arms an assignment mode (S2f: stock's assignment
@@ -1928,6 +1930,11 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	std::printf(",\"faster_frame\":%u,\"slower_frame\":%u", unsigned(panel.fasterFrame), unsigned(panel.slowerFrame));
 	std::printf(",\"up_frame\":%u,\"down_frame\":%u,\"slider_y\":%d", unsigned(panel.upFrame),
 		unsigned(panel.downFrame), static_cast<int>(panel.sliderY));
+	// Stock's exit buttons (S3e), Laptop, Tactical and Options: the frames
+	// drawn and whether each was hatched (disabled).
+	std::printf(",\"exit_frames\":[%u,%u,%u],\"exit_hatched\":[%s,%s,%s]", unsigned(panel.exitFrames[0]),
+		unsigned(panel.exitFrames[1]), unsigned(panel.exitFrames[2]), panel.exitHatched[0] ? "true" : "false",
+		panel.exitHatched[1] ? "true" : "false", panel.exitHatched[2] ? "true" : "false");
 	// The message list (S3d): the history's lines, the list's wrapped rows,
 	// its top row, and the rows drawn.
 	const FullEngineCoopClientMapMessages* list = GetFullEngineCoopClientMapMessages();
@@ -1963,7 +1970,8 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	using Hit = FullEngineCoopClientMapPanelHit;
 	const std::pair<const char*, Hit> parts[] = {{"panel_rect", Hit::Panel}, {"faster_rect", Hit::Faster},
 		{"slower_rect", Hit::Slower}, {"speed_rect", Hit::Speed}, {"up_rect", Hit::MessageUp},
-		{"down_rect", Hit::MessageDown}, {"bar_rect", Hit::MessageBar}, {"list_rect", Hit::MessageList}};
+		{"down_rect", Hit::MessageDown}, {"bar_rect", Hit::MessageBar}, {"list_rect", Hit::MessageList},
+		{"laptop_rect", Hit::Laptop}, {"tactical_rect", Hit::Tactical}, {"options_rect", Hit::Options}};
 	for (const auto& part : parts)
 	{
 		FullEngineCoopClientMapPanelRect rect;

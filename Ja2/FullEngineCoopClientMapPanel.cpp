@@ -6,6 +6,7 @@
 #include "Map Screen Interface Bottom.h"
 #include "TextCatalog.h"
 #include "Utilities.h"
+#include "line.h"
 #include "local.h"
 #include "mapscreen.h"
 #include "vobject.h"
@@ -24,7 +25,7 @@ namespace
 {
 enum class Load : std::uint8_t { NotTried, Ready, Failed };
 Load PanelLoad = Load::NotTried;
-UINT32 Panel = 0, Arrows = 0;
+UINT32 Panel = 0, Arrows = 0, Borders = 0;
 FullEngineCoopClientMapPanelDrawn Drawn;
 
 // Stock's time-compression arrow frames (LoadMapScreenInterfaceBottom's
@@ -35,6 +36,11 @@ constexpr UINT16 SlowerGrayed = 9, SlowerNormal = 0, SlowerPressed = 2;
 constexpr UINT16 UpGrayed = 11, UpNormal = 4, UpPressed = 6;
 constexpr UINT16 DownGrayed = 12, DownNormal = 5, DownPressed = 7;
 constexpr UINT16 SliderFrame = 8;
+// Stock's exit buttons (CreateButtonsForMapScreenInterfaceBottom's
+// LoadButtonImage calls on map_border_buttons.sti), by
+// FullEngineCoopClientMapExit: normal and pressed. None has a grayed frame,
+// so stock's button system draws a disabled one normal and hatched.
+constexpr std::array<UINT16, FullEngineCoopClientMapExitCount> ExitNormal{{6, 7, 18}}, ExitPressed{{15, 16, 19}};
 // Stock's balance colours (DisplayCurrentBalanceTitleForMapBottom, DisplayCurrentBalanceForMapBottom).
 constexpr UINT8 TitleColour = 32 * 4 - 9, BalanceColour = 183;
 // The message list's font (Utils/Message.cpp MAP_SCREEN_MESSAGE_FONT) and the
@@ -78,7 +84,8 @@ bool LoadPanel()
 {
 	// Pure coordinate set-up, as InitializeJA2 runs it.
 	InitMapScreenInterfaceBottomCoords();
-	return LoadObject(PanelFile(), Panel) && LoadObject("INTERFACE\\map_screen_bottom_arrows.sti", Arrows);
+	return LoadObject(PanelFile(), Panel) && LoadObject("INTERFACE\\map_screen_bottom_arrows.sti", Arrows) &&
+		LoadObject("INTERFACE\\map_border_buttons.sti", Borders);
 }
 
 bool FrameSize(UINT16 frame, std::int32_t& width, std::int32_t& height) noexcept
@@ -89,6 +96,53 @@ bool FrameSize(UINT16 frame, std::int32_t& width, std::int32_t& height) noexcept
 	width = object->pETRLEObject[frame].usWidth;
 	height = object->pETRLEObject[frame].usHeight;
 	return true;
+}
+
+// An exit button's place (UI_BOTTOM.Button.Laptop, .Tactical, .Options).
+const SGPPoint& ExitOrigin(std::size_t exit) noexcept
+{
+	return exit == 0 ? UI_BOTTOM.Button.Laptop : exit == 1 ? UI_BOTTOM.Button.Tactical : UI_BOTTOM.Button.Options;
+}
+
+// An exit button's region, as stock's QuickCreateButton defines it: from its
+// place to the place plus the largest of its frames (LoadButtonImage's
+// MaxWidth and MaxHeight, offsets included); MSYS regions include their last
+// column and row.
+bool ExitRegion(std::size_t exit, FullEngineCoopClientMapPanelRect& rect) noexcept
+{
+	HVOBJECT object = nullptr;
+	if (exit >= FullEngineCoopClientMapExitCount || !GetVideoObject(&object, Borders) || object == nullptr ||
+		object->pETRLEObject == nullptr) return false;
+	std::int32_t width = 0, height = 0;
+	for (const UINT16 frame : {ExitNormal[exit], ExitPressed[exit]})
+	{
+		if (frame >= object->usNumberOfObjects) return false;
+		const ETRLEObject& picture = object->pETRLEObject[frame];
+		width = std::max(width, static_cast<std::int32_t>(picture.usWidth + picture.sOffsetX));
+		height = std::max(height, static_cast<std::int32_t>(picture.usHeight + picture.sOffsetY));
+	}
+	rect.x = ExitOrigin(exit).iX;
+	rect.y = ExitOrigin(exit).iY;
+	rect.width = width + 1;
+	rect.height = height + 1;
+	return width > 0 && height > 0;
+}
+
+// DrawHatchOnButton: stock's black hatch over a disabled button's region,
+// less the region's last column and row.
+void Hatch(const FullEngineCoopClientMapPanelRect& rect) noexcept
+{
+	UINT32 pitch = 0;
+	UINT8* const buffer = LockVideoSurface(FRAME_BUFFER, &pitch);
+	if (buffer == nullptr) return;
+	SetClippingRegionAndImageWidth(pitch, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+	SGPRect clip;
+	clip.iLeft = rect.x;
+	clip.iTop = rect.y;
+	clip.iRight = rect.x + rect.width - 2;
+	clip.iBottom = rect.y + rect.height - 2;
+	Blt16BPPBufferHatchRect(reinterpret_cast<PIXEL*>(buffer), pitch, &clip);
+	UnLockVideoSurface(FRAME_BUFFER);
 }
 
 // Stock's map clock box (INTERFACE_CLOCK_X/Y as InitializeSMPanelCoords sets
@@ -208,6 +262,12 @@ bool FullEngineCoopClientMapPanelRegion(FullEngineCoopClientMapPanelHit part, Fu
 			rect.width = MESSAGE_SCROLL_AREA_END_X - 22 - rect.x + 1;
 			rect.height = MessageBarTopFromBottom - MessageBarEndFromBottom + 28 + 1;
 			return rect.width > 0;
+		case FullEngineCoopClientMapPanelHit::Laptop:
+			return ExitRegion(0, rect);
+		case FullEngineCoopClientMapPanelHit::Tactical:
+			return ExitRegion(1, rect);
+		case FullEngineCoopClientMapPanelHit::Options:
+			return ExitRegion(2, rect);
 		case FullEngineCoopClientMapPanelHit::None:
 			break;
 	}
@@ -251,7 +311,9 @@ FullEngineCoopClientMapPanelHit FullEngineCoopClientMapPanelAt(std::int32_t x, s
 {
 	FullEngineCoopClientMapPanelRect rect;
 	for (const auto part : {FullEngineCoopClientMapPanelHit::Faster, FullEngineCoopClientMapPanelHit::Slower,
-			FullEngineCoopClientMapPanelHit::Speed, FullEngineCoopClientMapPanelHit::MessageUp,
+			FullEngineCoopClientMapPanelHit::Speed, FullEngineCoopClientMapPanelHit::Laptop,
+			FullEngineCoopClientMapPanelHit::Tactical, FullEngineCoopClientMapPanelHit::Options,
+			FullEngineCoopClientMapPanelHit::MessageUp,
 			FullEngineCoopClientMapPanelHit::MessageDown, FullEngineCoopClientMapPanelHit::MessageBar,
 			FullEngineCoopClientMapPanelHit::MessageList, FullEngineCoopClientMapPanelHit::Panel})
 		if (FullEngineCoopClientMapPanelRegion(part, rect) && Inside(rect, x, y)) return part;
@@ -266,8 +328,8 @@ const FullEngineCoopClientMapPanelDrawn& GetFullEngineCoopClientMapPanelDrawn() 
 void RenderFullEngineCoopClientMapPanel(const FullEngineCoopClientMapPanelView& view) noexcept
 {
 	if (!FullEngineCoopClientMapPanelReady()) return;
-	HVOBJECT panel = nullptr, arrows = nullptr;
-	if (!GetVideoObject(&panel, Panel) || !GetVideoObject(&arrows, Arrows)) return;
+	HVOBJECT panel = nullptr, arrows = nullptr, borders = nullptr;
+	if (!GetVideoObject(&panel, Panel) || !GetVideoObject(&arrows, Arrows) || !GetVideoObject(&borders, Borders)) return;
 	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
 	BltVideoObject(FRAME_BUFFER, panel, 0, UI_BOTTOM.Region.x, UI_BOTTOM.Region.y, VO_BLT_SRCTRANSPARENCY, nullptr);
 
@@ -278,6 +340,23 @@ void RenderFullEngineCoopClientMapPanel(const FullEngineCoopClientMapPanelView& 
 		VO_BLT_SRCTRANSPARENCY, nullptr);
 	BltVideoObject(FRAME_BUFFER, arrows, slower, UI_BOTTOM.Button.CompressLess.iX, UI_BOTTOM.Button.CompressLess.iY,
 		VO_BLT_SRCTRANSPARENCY, nullptr);
+
+	// The exit buttons (S3e), as stock's buttons draw them: pressed while
+	// held, and a disabled one normal with stock's hatch over it.
+	std::array<UINT16, FullEngineCoopClientMapExitCount> exitFrames{};
+	std::array<bool, FullEngineCoopClientMapExitCount> exitHatched{};
+	for (std::size_t exit = 0; exit < FullEngineCoopClientMapExitCount; ++exit)
+	{
+		exitFrames[exit] = view.exitEnabled[exit] && view.exitPressed[exit] ? ExitPressed[exit] : ExitNormal[exit];
+		BltVideoObject(FRAME_BUFFER, borders, exitFrames[exit], ExitOrigin(exit).iX, ExitOrigin(exit).iY,
+			VO_BLT_SRCTRANSPARENCY, nullptr);
+		FullEngineCoopClientMapPanelRect region;
+		if (!view.exitEnabled[exit] && ExitRegion(exit, region))
+		{
+			Hatch(region);
+			exitHatched[exit] = true;
+		}
+	}
 
 	// The speed text between them (DisplayCompressMode), in a 33 x 13 box.
 	const auto speedRow = i18n::GetCompiledTextPack().text(i18n::TextTableKey::TimeCompression, view.speedText);
@@ -350,6 +429,11 @@ void RenderFullEngineCoopClientMapPanel(const FullEngineCoopClientMapPanelView& 
 	Drawn.upFrame = up;
 	Drawn.downFrame = down;
 	Drawn.sliderY = sliderY;
+	for (std::size_t exit = 0; exit < FullEngineCoopClientMapExitCount; ++exit)
+	{
+		Drawn.exitFrames[exit] = exitFrames[exit];
+		Drawn.exitHatched[exit] = exitHatched[exit];
+	}
 	Drawn.messageCount = drawn;
 	for (std::size_t index = 0; index < Drawn.messages.size(); ++index)
 		Copy(Drawn.messages[index], index < drawn ? view.messages[index].text : nullptr);

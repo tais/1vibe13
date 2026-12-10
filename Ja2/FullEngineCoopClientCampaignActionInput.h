@@ -120,20 +120,6 @@ public:
 				: (current + groups->groupCount - 1) % groups->groupCount;
 			selected_ = groups->groups[next].id; cancel(); return {};
 		}
-		// Without an arrival decision, E arms loading the selected group's own
-		// sector (underground included) for peaceful play; Enter confirms.
-		if (key == Key::EnterBattle)
-		{
-			cancel();
-			if (!group->betweenSectors && !group->vehicle && !group->destinationX) enterArmed_ = true;
-			return {};
-		}
-		if (key == Key::Confirm && enterArmed_)
-		{
-			request.action = Action::EnterSector; request.group = selected_;
-			request.destinationX = group->x; request.destinationY = group->y;
-			cancel(); return request;
-		}
 		if (group->betweenSectors || group->vehicle || group->z || group->destinationX) return {};
 		if (key == Key::Confirm && destinationX_)
 		{
@@ -153,6 +139,33 @@ public:
 		cancel();
 		destinationX_ = static_cast<std::uint8_t>(x); destinationY_ = static_cast<std::uint8_t>(y);
 		return {};
+	}
+
+	// Stock's Tactical button under the map (S3e), which replaced E and Enter:
+	// stock goes to tactical in the selected sector; here the server loads the
+	// selected squad's own sector (underground included) for peaceful play.
+	// Any ready player may; the server and the native rules decide whether the
+	// sector is free of hostiles. E only answers a battle's arrival now.
+	bool tacticalAvailable(const CoopSession::CoopCampaignStatus* status,
+		const CoopSession::CoopCampaignGroups* groups, bool enabled, bool pending) noexcept
+	{
+		synchronize(status, groups, enabled, pending);
+		if (!enabled_ || status->arrival.decision || !groupsRevision_) return false;
+		const auto* group = selectedGroup(*groups);
+		return group && !group->betweenSectors && !group->vehicle && !group->destinationX;
+	}
+	std::optional<CoopSession::CoopCampaignActionRequest> tactical(const CoopSession::CoopCampaignStatus* status,
+		const CoopSession::CoopCampaignGroups* groups, bool enabled, bool pending) noexcept
+	{
+		if (!tacticalAvailable(status, groups, enabled, pending)) return {};
+		const auto* group = selectedGroup(*groups);
+		CoopSession::CoopCampaignActionRequest request;
+		request.action = CoopSession::CoopCampaignAction::EnterSector;
+		request.group = selected_;
+		request.destinationX = group->x;
+		request.destinationY = group->y;
+		cancel();
+		return request;
 	}
 
 	const CoopSession::CoopCampaignGroup* selectedGroup(const CoopSession::CoopCampaignGroups& groups) const noexcept
@@ -176,17 +189,16 @@ public:
 	bool retreatArmed() const noexcept { return retreatArmed_; }
 	// 0 none, 1 call the militia in, 2 fight without them.
 	unsigned reinforcementArmed() const noexcept { return reinforcementArmed_; }
-	bool enterArmed() const noexcept { return enterArmed_; }
 	bool timeLeadArmed() const noexcept { return timeLeadArmed_; }
 	// Anything a keyboard confirmation waits on (stock's open menus and
 	// prompts): the strategic map's route plot never runs beside one.
 	bool armed() const noexcept
 	{
-		return destinationX_ || retreatArmed_ || reinforcementArmed_ || enterArmed_ || timeLeadArmed_;
+		return destinationX_ || retreatArmed_ || reinforcementArmed_ || timeLeadArmed_;
 	}
 	void cancel() noexcept
 	{
-		destinationX_ = destinationY_ = 0; retreatArmed_ = enterArmed_ = false; reinforcementArmed_ = 0;
+		destinationX_ = destinationY_ = 0; retreatArmed_ = false; reinforcementArmed_ = 0;
 		timeLeadArmed_ = false;
 	}
 
@@ -195,7 +207,7 @@ private:
 	StrategicGroupId selected_{};
 	std::uint64_t session_ = 0, control_ = 0, groupsRevision_ = 0, decision_ = 0;
 	std::uint8_t destinationX_ = 0, destinationY_ = 0;
-	bool retreatArmed_ = false, enterArmed_ = false, enabled_ = false;
+	bool retreatArmed_ = false, enabled_ = false;
 	unsigned reinforcementArmed_ = 0;
 	bool timeLeadArmed_ = false;
 };

@@ -27,7 +27,10 @@ struct Fixture
 	auto key(Key key, bool down = true, bool up = false)
 	{ return input.handle(key,down,up,&status,&economy,&quotes,enabled,pending); }
 	auto press(Key key) { (void)this->key(key,false,true); return this->key(key); }
-	void open() { CHECK(!press(Key::Toggle) && input.open(), "H opens local AIM panel without request"); }
+	// Stock's Laptop button under the map opens the panel (S3e; the H key is gone).
+	bool laptop() { return input.laptop(&status,&economy,&quotes,enabled,pending); }
+	bool laptopAvailable() { return input.laptopAvailable(&status,&economy,&quotes,enabled,pending); }
+	void open() { CHECK(laptop() && input.open(), "Laptop opens local AIM panel without request"); }
 };
 void SelectionAndConfirmation()
 {
@@ -45,7 +48,9 @@ void SelectionAndConfirmation()
 	CHECK(!f.key(Key::Confirm) && !f.input.armed(), "held confirmation cannot start another hire");
 	CHECK(!f.press(Key::Confirm) && f.input.armed() && !f.press(Key::Cancel) && !f.input.armed() && f.input.open(), "Esc cancels confirmation before closing panel");
 	CHECK(!f.press(Key::Cancel) && !f.input.open(), "second Esc closes panel");
-	f.open(); CHECK(!f.press(Key::Toggle) && !f.input.open(), "H closes panel");
+	f.open(); CHECK(!f.laptopAvailable() && !f.laptop() && f.input.open(), "Laptop does nothing while the panel is open");
+	CHECK(!f.press(Key::Cancel) && !f.input.open(), "Esc closes panel");
+	CHECK(!f.press(Key::Next) && !f.input.open(), "no key opens the panel");
 }
 void EquipmentSelection()
 {
@@ -97,8 +102,8 @@ void Invalidation()
 	CHECK(!f.press(Key::Next) && !f.input.armed() && f.input.profile() == 7, "changing selected mercenary cancels confirmation");
 	(void)f.press(Key::Confirm);
 	CHECK(!f.press(Key::SevenDays) && !f.input.armed(), "contract choice clears confirmation even if same length is selected");
-	f.pending = true; CHECK(!f.press(Key::Toggle) && !f.input.open(), "panel may close while server mutation remains pending");
-	CHECK(!f.press(Key::Toggle) && !f.input.open(), "pending campaign mutation cannot open new hiring controls");
+	f.pending = true; CHECK(!f.press(Key::Cancel) && !f.input.open(), "panel may close while server mutation remains pending");
+	CHECK(!f.laptopAvailable() && !f.laptop() && !f.input.open(), "pending campaign mutation cannot open new hiring controls");
 }
 void ServerEligibility()
 {

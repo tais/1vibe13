@@ -41,6 +41,11 @@ PAUSE, FIVE, THIRTY, SIXTY = 1, 2, 3, 4
 APPLIED = 1
 # Stock's compression levels (TIME_COMPRESS_*): 5, 30 and 60 minutes per second.
 LEVEL = {FIVE: 2, THIRTY: 3, SIXTY: 4}
+# Stock's exit buttons under the map (S3e), in its MAP_EXIT_TO_* order, and
+# their frames in map_border_buttons.sti: normal and pressed. A disabled one
+# is drawn normal with stock's hatch over it.
+EXITS = ("laptop", "tactical", "options")
+EXIT_NORMAL, EXIT_PRESSED = (6, 7, 18), (15, 16, 19)
 
 
 def parse_arguments(argv=None):
@@ -80,6 +85,23 @@ def panel(probe, guard, deadline, predicate, what, within=20):
     """The panel as last drawn, once `predicate` holds for it."""
     return wait_map(probe, guard, deadline, A9, lambda value: value["shown"] and predicate(value["panel"]),
                     what, within)["panel"]
+
+
+def exit_works(name):
+    """A panel predicate: stock's `name` exit button is drawn working (normal, no hatch)."""
+    index = EXITS.index(name)
+    return lambda value: (value["frames"] > 0 and not value["exit_hatched"][index] and
+                          value["exit_frames"][index] == EXIT_NORMAL[index])
+
+
+def press_exit(probe, guard, deadline, name, within=20):
+    """A left click on one of stock's exit buttons under the map (S3e), once
+    it is drawn working: Laptop opens the hiring panel, Tactical has the
+    server load the selected squad's sector. The client acts on the release
+    over the button, as stock's buttons do. Returns the panel it clicked."""
+    shown = panel(probe, guard, deadline, exit_works(name), f"stock's {name} button working", within)
+    click(probe, guard, deadline, *middle(shown[f"{name}_rect"]), "LEFT")
+    return shown
 
 
 def expected_frames(is_leader, running):

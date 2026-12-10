@@ -671,30 +671,53 @@ void TimeLeadConfirmation()
 	CHECK(!f.input.timeLeadArmed(), "Esc disarms it");
 }
 
-void EnterSectorConfirmation()
+// Stock's Tactical button under the map (S3e) replaced E and Enter for
+// peaceful entry: one release loads the selected squad's own sector; E only
+// answers a battle's arrival now.
+void TacticalButton()
 {
 	Fixture f;
-	CHECK(!f.press(Key::Confirm), "Enter alone cannot load a sector");
-	CHECK(!f.press(Key::EnterBattle) && f.input.enterArmed() && !f.input.destinationX(),
-		"E arms entry into the selected group's own sector without choosing travel");
-	const auto request = f.press(Key::Confirm);
+	const auto tactical = [&f] { return f.input.tactical(&f.status, &f.groups, f.enabled, f.pending); };
+	const auto available = [&f] { return f.input.tacticalAvailable(&f.status, &f.groups, f.enabled, f.pending); };
+	CHECK(!f.press(Key::EnterBattle) && !f.press(Key::Confirm) && !f.input.armed(),
+		"E and Enter no longer load a sector");
+	CHECK(available(), "Tactical works for the selected squad in its sector");
+	auto request = tactical();
 	CHECK(request && request->action == CoopCampaignAction::EnterSector && request->group == (StrategicGroupId{1, 10}) &&
-		request->destinationX == 9 && request->destinationY == 1 && !request->decision && !f.input.enterArmed(),
-		"Enter submits the exact selected group and its displayed sector");
-	(void)f.press(Key::EnterBattle); (void)f.press(Key::Cancel);
-	CHECK(!f.press(Key::Confirm), "Esc cancels the armed entry");
-	(void)f.press(Key::EnterBattle); (void)f.press(Key::East);
-	CHECK(!f.input.enterArmed() && f.input.destinationX() == 10, "choosing travel replaces an armed entry");
+		request->destinationX == 9 && request->destinationY == 1 && !request->decision,
+		"Tactical sends the exact selected squad and its sector");
+	f.input.select({2, 20});
+	request = tactical();
+	CHECK(request && request->group == (StrategicGroupId{2, 20}) && request->destinationX == 4 && request->destinationY == 8,
+		"Tactical follows the list's selection");
+	(void)f.press(Key::East);
+	CHECK(f.input.destinationX() == 5 && tactical() && !f.input.destinationX(), "Tactical ends a keyboard plot");
 	f.input.reset(); f.groups.groups[0].z = 1;
-	(void)f.press(Key::EnterBattle);
-	const auto underground = f.press(Key::Confirm);
-	CHECK(underground && underground->action == CoopCampaignAction::EnterSector,
-		"an underground group may request peaceful entry of its level");
-	f.input.reset(); f.groups.groups[0].z = 0; f.groups.groups[0].vehicle = true;
-	CHECK(!f.press(Key::EnterBattle) && !f.input.enterArmed(), "vehicle groups cannot arm peaceful entry");
-	f.input.reset(); f.groups.groups[0].vehicle = false; f.battle();
-	(void)f.press(Key::EnterBattle);
-	CHECK(!f.input.enterArmed(), "with a pending battle, E answers the arrival decision instead");
+	CHECK(tactical() && f.groups.groups[0].z == 1, "an underground squad may enter its level");
+	f.input.reset(); f.groups.groups[0].z = 0;
+	for (int change = 0; change < 6; ++change)
+	{
+		Fixture g;
+		if (change == 0) g.groups.groups[0].vehicle = true;
+		// A valid moving squad names its next sector, and a destination both coordinates.
+		if (change == 1) { g.groups.groups[0].betweenSectors = true; g.groups.groups[0].nextX = 10; g.groups.groups[0].nextY = 1; }
+		if (change == 2) { g.groups.groups[0].destinationX = 10; g.groups.groups[0].destinationY = 1; }
+		CHECK(change > 2 || CoopSession::ValidCoopCampaignGroups(g.groups), "the restricted squad is still a valid observation");
+		if (change == 3) g.battle();
+		if (change == 4) g.pending = true;
+		if (change == 5) g.enabled = false;
+		CHECK(!g.input.tacticalAvailable(&g.status, &g.groups, g.enabled, g.pending) &&
+			!g.input.tactical(&g.status, &g.groups, g.enabled, g.pending),
+			"Tactical is disabled for a vehicle, a moving squad, an arrival, a pending request or a retired player");
+	}
+	Fixture none;
+	none.groups.available = false;
+	CHECK(!none.input.tacticalAvailable(&none.status, &none.groups, true, false), "Tactical needs the replicated groups");
+	CHECK(!none.input.tacticalAvailable(nullptr, nullptr, true, false), "Tactical needs the campaign status");
+	Fixture battle; battle.battle();
+	(void)battle.press(Key::EnterBattle);
+	CHECK(!battle.input.tacticalAvailable(&battle.status, &battle.groups, true, false),
+		"with a pending battle, Tactical stays disabled and E answers the arrival");
 }
 
 void StaleAndPending()
@@ -1508,4 +1531,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); NoAssignmentKeys(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); NoAssignmentKeys(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); TimeLeadConfirmation(); TacticalButton(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }

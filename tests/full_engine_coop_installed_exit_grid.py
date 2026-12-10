@@ -192,16 +192,16 @@ def enter_a10_after_travel(probes, guard, server, clients, run, timeout, evidenc
         probes = [_Probe(client) for client in clients]
         evidence["a10_trigger"] = seed_victory(run / "server", _states(probes, time.monotonic() + timeout, guard), 2)
     else:
-        # 3b. A peaceful A10: the leader pauses, then any player enters it (E + Enter).
+        # 3b. A peaceful A10: the leader pauses, then any player enters it with
+        # stock's Tactical button under the map (S3e).
         print("Squad travelled A9 -> A10 and arrived peacefully; entering the sector from the map.", flush=True)
         apply_time(probes[leader], 13, 1, time.monotonic() + timeout, guard, running["time_result"]["request_id"])
         deadline = time.monotonic() + timeout
-        enter_ui = wait_ui(probes[follower], deadline, guard,
-                           lambda value: value["ready"] and value["enabled"] and value["decision"] == 0 and
-                           value["selected"] == identity and not value["action_pending"])
-        scoped_input(probes[follower], enter_ui, 11, deadline, guard)
-        armed_ui = wait_ui(probes[follower], deadline, guard, lambda value: value["ready"] and value["enter_armed"])
-        scoped_input(probes[follower], armed_ui, 7, deadline, guard)
+        wait_ui(probes[follower], deadline, guard,
+                lambda value: value["ready"] and value["enabled"] and value["decision"] == 0 and
+                value["selected"] == identity and not value["action_pending"])
+        from full_engine_coop_installed_map_time import press_exit
+        evidence["a10_tactical_button"] = press_exit(probes[follower], guard, deadline, "tactical")["tactical_rect"]
         wait_for_marker(server, "[dedicated] peaceful sector entered (10,1,0)", timeout)
         wait_tactical(server, clients, counts, timeout)
         evidence["a10_entered_peacefully"] = True

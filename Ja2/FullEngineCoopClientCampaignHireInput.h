@@ -6,7 +6,7 @@
 
 enum class FullEngineCoopClientCampaignHireKey : unsigned
 {
-	None, Toggle, Next, Previous, OneDay, SevenDays, FourteenDays, Confirm, Cancel, Equipment, Count
+	None, Next, Previous, OneDay, SevenDays, FourteenDays, Confirm, Cancel, Equipment, Count
 };
 struct FullEngineCoopClientCampaignHireSelection
 {
@@ -60,11 +60,8 @@ public:
 		if (!down) return {};
 		const bool held = held_[index]; held_[index] = true;
 		if (held) return {};
-		if (key == Key::Toggle && open_) { open_ = armed_ = false; return {}; }
 		if (key == Key::Cancel && open_) { if (armed_) armed_ = false; else open_ = false; return {}; }
-		if (!enabled_) return {};
-		if (key == Key::Toggle) { open_ = true; armed_ = false; return {}; }
-		if (!open_) return {};
+		if (!enabled_ || !open_) return {};
 		const auto* quote = selectedQuote(*quotes);
 		if (!quote) return {};
 		if (key == Key::Next || key == Key::Previous)
@@ -99,6 +96,23 @@ public:
 	const CoopSession::CoopCampaignAimQuote* selectedQuote(const CoopSession::CoopCampaignAimQuotes& quotes) const noexcept
 	{ return profile_ == NoProfile ? nullptr : CoopSession::FindCoopCampaignAimQuote(quotes,profile_); }
 	bool open() const noexcept { return open_; }
+	// Stock's Laptop button under the map (S3e), which replaced the H key:
+	// stock opens the laptop, where AIM hires; here it opens this hiring
+	// panel. Esc closes it.
+	bool laptopAvailable(const CoopSession::CoopCampaignStatus* status, const CoopSession::CoopCampaignEconomy* economy,
+		const CoopSession::CoopCampaignAimQuotes* quotes, bool enabled, bool pending) noexcept
+	{
+		synchronize(status, economy, quotes, enabled, pending);
+		return enabled_ && !open_;
+	}
+	bool laptop(const CoopSession::CoopCampaignStatus* status, const CoopSession::CoopCampaignEconomy* economy,
+		const CoopSession::CoopCampaignAimQuotes* quotes, bool enabled, bool pending) noexcept
+	{
+		if (!laptopAvailable(status, economy, quotes, enabled, pending)) return false;
+		open_ = true;
+		armed_ = false;
+		return true;
+	}
 	bool buyGear() const noexcept { return buyGear_; }
 	bool armed() const noexcept { return armed_; }
 	bool enabled() const noexcept { return enabled_; }

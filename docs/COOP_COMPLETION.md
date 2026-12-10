@@ -8019,3 +8019,91 @@ Evidence (2026-12-09, headless against the installed 1.13 data): ctest
 - the campaign driver: in the real Drassen, stock's menu offered Train to 1
   of 5 mercs, who trained for the stock fee (19140 -> 18390); the other 4
   were not offered, so nothing was sent for them.
+
+## Strategic map S3e: stock's exit buttons under the map (client + probes)
+
+Stock's map-screen bottom panel has three exit buttons beside the clock:
+Laptop, Tactical and Options (`CreateButtonsForMapScreenInterfaceBottom`).
+The co-op client now draws them where stock does (`UI_BOTTOM.Button.*`),
+with stock's `map_border_buttons.sti` frames: normal, and pressed while
+held. A disabled one is drawn normal with stock's black hatch over its
+area, as stock's button system draws a disabled button that has no grayed
+frame (`DrawQuickButton`, `DrawHatchOnButton`). A button presses on
+button-down and acts on release over the same button, as stock's
+`BUTTON_TOGGLE` callbacks do. These buttons replaced two custom keys:
+- **Tactical** replaces E then Enter. Stock goes to tactical in the selected
+  sector when mercs are there and nothing holds the map
+  (`AllowedToExitFromMapscreenTo`). Here the server loads the selected
+  squad's own sector for peaceful play (`EnterSector`), the same request E
+  then Enter sent. The squad is the one the team list selects (S2a), and an
+  underground level counts. It is disabled for a squad between sectors,
+  with a destination, or in a vehicle; during an arrival decision; while a
+  campaign request is in flight; and for a retired player. Any ready player
+  may use it, as the server allows; the server and the native rules still
+  decide whether the sector is free of hostiles. A route being plotted ends.
+- **Laptop** replaces the H key. Stock opens the laptop, where AIM hires;
+  here it opens the co-op hiring panel. Esc closes the panel (the H key also
+  closed it). Laptop is disabled while the economy or AIM offers are not
+  known, and while a campaign request is in flight.
+- **Options** stays disabled. The co-op client has no options or save
+  screen: the server saves.
+
+E still answers a battle's arrival (enter the battle) until stock's
+pre-battle panel replaces it. The status column names the stock buttons
+instead of the keys.
+
+Removed:
+- the input model's armed peaceful entry (`enterArmed`) and its prompt;
+- the hiring model's `Toggle` key and the Screen's H mapping;
+- the test client's `enter_armed` view field and bit 1 of the
+  `CAMPAIGN_INPUT` armed mask;
+- `AIM_INPUT` key 1, which was H. The later keys keep their numbers and
+  only work while the panel is open.
+
+The probes press the buttons with the shared `press_exit` helper (in the
+map-time probe). It waits until the panel draws the button working (its
+normal frame, no hatch), then clicks the middle of its area. Moved to it:
+- peaceful entry in `full_engine_coop_installed_peaceful_sector.py`,
+  `full_engine_coop_installed_secured_stop.py` and the exit-grid probe's
+  peaceful A10 (shared with the map-edge probe, Omerta's story and the
+  campaign driver): the Tactical button;
+- `full_engine_coop_installed_hiring.py`: Laptop opens the panel; at the end
+  Esc closes it (twice when a choice is armed).
+The test client's map view reports the buttons' frames, hatching and areas
+(`exit_frames`, `exit_hatched`, `laptop_rect`, `tactical_rect`,
+`options_rect`).
+
+Tests:
+- `TacticalButton` in `full_engine_coop_client_campaign_action_input_tests`
+  replaces the E key's test. Tactical sends the selected squad and its
+  sector, and follows the list's selection. E and Enter no longer load a
+  sector. Tactical is disabled for a vehicle, a moving squad, a destination,
+  an arrival, a pending request, a retired player and unknown groups.
+- The hiring model's tests open the panel with Laptop: Laptop does nothing
+  while the panel is open or a request is pending, and Esc closes it.
+- Ratchet rule: no E entry, no H mapping and no "E: enter this sector" or
+  "H: AIM hiring" hint. The Tactical request, the Laptop method, the
+  Screen's button handling and the panel's stock frames and hatch stay.
+  Planting `case 'h': return Key::Toggle;` in the Screen fails the ratchet
+  with this rule.
+
+Evidence (2026-12-10, headless against the installed 1.13 data):
+- The map-time probe passes with the new buttons on the panel.
+- Peaceful entry through the Tactical button passes in the peaceful-sector,
+  secured-stop and exit-grid probes. The exit-grid probe recorded its click
+  on the button at (1051, 698), 33 x 33 px. Omerta's story and the campaign
+  driver enter A10 the same way and pass. The map-edge probe passes too.
+- The campaign probe (retreat choice) passes. The hiring probe resumed from
+  its run: the Laptop button opened the panel, the hire was applied once
+  with a single debit on both clients, Esc closed the panel, and with
+  `--stop-after-hire` the probe passes, the pending hire saved.
+- The hiring probe's full run then lets time run until the merc lands. Here
+  an enemy group (80:81) reached A9 first (world time 112500) and stopped
+  time for a battle; the probe treats any arrival decision during the
+  flight as a failure. That is the server's campaign simulation, which S3e
+  does not touch. It was not checked against the previous build.
+- The Tactical test's negative controls: without the between-sectors check,
+  or without the destination check, `TacticalButton` fails.
+- The probe's negative control: a client whose Tactical button sends nothing
+  fails the secured-stop probe, because the server never logs "peaceful
+  sector entered (9,1,0)".

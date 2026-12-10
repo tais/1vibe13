@@ -17,7 +17,7 @@ struct FullEngineCoopClientCampaignControls
 	std::uint64_t sessionEpoch = 0, controlRevision = 0, groupsRevision = 0, decision = 0;
 	StrategicGroupId selected{};
 	std::uint8_t destinationX = 0, destinationY = 0;
-	bool retreatArmed = false, enterArmed = false, enabled = false;
+	bool retreatArmed = false, enabled = false;
 	bool timeLeadArmed = false;
 	unsigned reinforcementArmed = 0;
 };

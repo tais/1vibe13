@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Opt-in two-client native AIM hire, arrival and cold-checkpoint qualification."""
+"""Opt-in two-client native AIM hire, arrival and cold-checkpoint qualification.
+
+Stock's Laptop button under the strategic map opens the hiring panel (S3e; the
+H key is gone) and Esc closes it."""
 import argparse
 import hashlib
 import json
@@ -248,10 +251,21 @@ def aim_input(probe, ui, key, deadline, guard):
     return {"client": probe.managed.name, "before": ui, "reply": value}
 
 
+# AIM_INPUT's Esc (Key 1 was H, which stock's Laptop button replaced).
+AIM_ESC = 8
+
+
+def open_laptop(probe, deadline, guard):
+    """Stock's Laptop button under the map opens the hiring panel (S3e)."""
+    from full_engine_coop_installed_map_time import press_exit
+    shown = press_exit(probe, guard, deadline, "laptop")
+    return {"client": probe.managed.name, "laptop": shown["laptop_rect"]}
+
+
 def select_offer(probe, profile, deadline, guard, steps):
     ui = wait_aim(probe, deadline, guard, lambda v: v["ready"] and v["enabled"])
     if not ui["open"]:
-        steps.append(aim_input(probe, ui, 1, deadline, guard))
+        steps.append(open_laptop(probe, deadline, guard))
         ui = wait_aim(probe, deadline, guard, lambda v: v["ready"] and v["open"])
     for _ in range(255):
         if ui["profile"] == profile:
@@ -445,7 +459,13 @@ def main():
         for probe in probes:
             ui = wait_aim(probe, time.monotonic() + args.timeout_seconds, guard, lambda v: v["ready"] and v["enabled"])
             if ui["open"]:
-                steps.append(aim_input(probe, ui, 1, time.monotonic() + args.timeout_seconds, guard))
+                # Esc disarms an armed choice first, then closes the panel.
+                for _ in range(2):
+                    steps.append(aim_input(probe, ui, AIM_ESC, time.monotonic() + args.timeout_seconds, guard))
+                    ui = wait_aim(probe, time.monotonic() + args.timeout_seconds, guard,
+                                  lambda v, before=ui: v["ready"] and (not v["open"] or v["armed"] != before["armed"]))
+                    if not ui["open"]:
+                        break
                 wait_aim(probe, time.monotonic() + args.timeout_seconds, guard, lambda v: v["ready"] and not v["open"])
         # A driver refusal establishes UI scoping only; authoritative leader
         # enforcement is separately covered by the protocol/socket tests.

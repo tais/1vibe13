@@ -167,7 +167,6 @@ FullEngineCoopClientCampaignHireKey CampaignHireKey(UINT32 key) noexcept
 	using Key = FullEngineCoopClientCampaignHireKey;
 	switch (key)
 	{
-		case 'h': case 'H': return Key::Toggle;
 		case TAB: case ']': case DNARROW: return Key::Next;
 		case '[': case UPARROW: return Key::Previous;
 		case '1': return Key::OneDay;
@@ -2993,6 +2992,85 @@ bool MapTimeControlEnabled(FullEngineCoopClientMapPanelHit control, const CoopSe
 	}
 }
 
+// What stock's exit buttons under the map (S3e) act on: the campaign's
+// groups, economy and AIM offers, whether this player may act at all, and
+// whether a campaign request is in flight.
+struct MapExitInputs
+{
+	CoopSession::CoopCampaignGroups groups;
+	CoopSession::CoopCampaignEconomy economy;
+	CoopSession::CoopCampaignAimQuotes quotes;
+	bool haveGroups = false, haveEconomy = false, haveQuotes = false, usable = false, pending = false;
+};
+
+MapExitInputs CaptureMapExitInputs(const FullEngineCoopClientRuntime& runtime) noexcept
+{
+	MapExitInputs inputs;
+	inputs.haveGroups = runtime.campaignGroups(inputs.groups);
+	inputs.haveEconomy = runtime.campaignEconomy(inputs.economy);
+	inputs.haveQuotes = runtime.campaignAimQuotes(inputs.quotes);
+	CoopSession::CoopCampaignTimeResult time; CoopSession::CoopCampaignActionResult action;
+	CoopSession::CoopCampaignHireResult hire;
+	bool timePending = false, actionPending = false, hirePending = false;
+	(void)runtime.campaignTimeFeedback(time, timePending);
+	(void)runtime.campaignActionFeedback(action, actionPending);
+	(void)runtime.campaignHireFeedback(hire, hirePending);
+	inputs.usable = !runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending();
+	inputs.pending = timePending || actionPending || hirePending;
+	return inputs;
+}
+
+// Whether each exit button works now. Laptop opens the hiring panel and
+// Tactical has the server load the selected squad's sector, for any ready
+// player, as the server allows; Options has no co-op screen behind it and
+// stays disabled. Stock disables an exit the same way when it may not leave
+// the map (AllowedToExitFromMapscreenTo).
+std::array<bool, FullEngineCoopClientMapExitCount> MapExitsEnabled(const FullEngineCoopClientRuntime& runtime,
+	const CoopSession::CoopCampaignStatus& campaign) noexcept
+{
+	std::array<bool, FullEngineCoopClientMapExitCount> enabled{};
+	MapExitInputs inputs = CaptureMapExitInputs(runtime);
+	enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Laptop)] = CampaignHireInput.laptopAvailable(&campaign,
+		inputs.haveEconomy ? &inputs.economy : nullptr, inputs.haveQuotes ? &inputs.quotes : nullptr, inputs.usable,
+		inputs.pending);
+	enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Tactical)] = CampaignActionInput.tacticalAvailable(
+		&campaign, inputs.haveGroups ? &inputs.groups : nullptr, inputs.usable && !CampaignHireInput.open(), inputs.pending);
+	return enabled;
+}
+
+std::size_t MapExitIndex(FullEngineCoopClientMapPanelHit hit) noexcept
+{
+	using Hit = FullEngineCoopClientMapPanelHit;
+	return hit == Hit::Laptop ? 0 : hit == Hit::Tactical ? 1 : hit == Hit::Options ? 2 : FullEngineCoopClientMapExitCount;
+}
+
+// An exit button released over the button it was pressed on (S3e), as
+// stock's BtnLaptopCallback and BtnTacticalCallback act on the release.
+// Leaving the map ends a route being plotted, as in stock.
+void HandleMapExit(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMapPanelHit exit,
+	const CoopSession::CoopCampaignStatus& campaign) noexcept
+{
+	MapExitInputs inputs = CaptureMapExitInputs(runtime);
+	if (exit == FullEngineCoopClientMapPanelHit::Laptop)
+	{
+		if (!CampaignHireInput.laptop(&campaign, inputs.haveEconomy ? &inputs.economy : nullptr,
+			inputs.haveQuotes ? &inputs.quotes : nullptr, inputs.usable, inputs.pending)) return;
+		MapPlot.cancel();
+		CampaignActionInput.cancel();
+		CloseMapContract();
+		CloseMapAssign();
+		return;
+	}
+	if (exit != FullEngineCoopClientMapPanelHit::Tactical) return;
+	const auto request = CampaignActionInput.tactical(&campaign, inputs.haveGroups ? &inputs.groups : nullptr,
+		inputs.usable && !CampaignHireInput.open(), inputs.pending);
+	if (!request) return;
+	MapPlot.cancel();
+	LastSendResult = runtime.requestCampaignAction(*request);
+	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
+	LastSendWorldGeneration = 0;
+}
+
 // One of stock's map time controls: the arrows, the speed text, Space, + and
 // -. As stock's CommonTimeCompressionChecks, while a route is being plotted
 // the control only cancels the plot.
@@ -3524,6 +3602,10 @@ FullEngineCoopClientMapPanelView MapPanelView(const FullEngineCoopClientRuntime&
 	}
 	view.balanceTitle = pMapScreenBottomText[0];
 	view.balance = MapPanelBalance.c_str();
+	// Stock's exit buttons (S3e): pressed while held over a working one.
+	view.exitEnabled = MapExitsEnabled(runtime, campaign);
+	for (std::size_t exit = 0; exit < FullEngineCoopClientMapExitCount; ++exit)
+		view.exitPressed[exit] = view.exitEnabled[exit] && MapExitIndex(MapPanelPressed) == exit;
 	return view;
 }
 
@@ -3771,18 +3853,15 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 					Column.print(282, L"Travelling to %lc%u | native arrival day %u %02u:%02u",
 						static_cast<wint_t>(L'A' + group->nextY - 1), static_cast<unsigned>(group->nextX),
 						group->arrivalMinutes / 1440u, (group->arrivalMinutes / 60u) % 24u, group->arrivalMinutes % 60u);
-				else if (CampaignActionInput.enterArmed())
-					Column.print(282, L"Enter %lc%u (level %u) for peaceful play? Enter: confirm   Esc: cancel",
-						static_cast<wint_t>(L'A' + group->y - 1), static_cast<unsigned>(group->x), static_cast<unsigned>(group->z));
 				else if (group->vehicle || group->z || group->destinationX)
 					Column.print(282, group->vehicle || group->destinationX ? L"Travel controls currently require an idle, surface, on-foot group."
-						: L"E: enter this sector");
+						: L"The Tactical button under the map enters this sector.");
 				else if (CampaignActionInput.destinationX())
 					Column.print(282, L"Travel from %lc%u to %lc%u? Enter: order travel   Esc: cancel",
 						static_cast<wint_t>(L'A' + group->y - 1), static_cast<unsigned>(group->x),
 						static_cast<wint_t>(L'A' + CampaignActionInput.destinationY() - 1),
 						static_cast<unsigned>(CampaignActionInput.destinationX()));
-				else Column.print(282, L"Arrow keys + Enter: order travel   E: enter this sector");
+				else Column.print(282, L"Arrow keys + Enter: order travel   Tactical button: enter this sector");
 				if (CampaignActionInput.timeLeadArmed())
 					Column.print(336, localLeader ? L"Hand the time controls to the other player? Enter: confirm   Esc: cancel"
 						: L"Take the time controls (the leader is offline)? Enter: confirm   Esc: cancel");
@@ -3800,8 +3879,8 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 				Column.print(336, L"Last campaign action: %ls", FullEngineCoopClientCampaignActionOutcomeText(actionResult.outcome));
 			if (!campaign.arrival.decision)
 			{
-				if (haveEconomy && economy.available && compact) Column.print(358, L"H: AIM hiring");
-				else if (haveEconomy && economy.available) Column.print(358, L"Shared funds: $%d | H: AIM hiring",int(economy.balance));
+				if (haveEconomy && economy.available && compact) Column.print(358, L"Laptop button: AIM hiring");
+				else if (haveEconomy && economy.available) Column.print(358, L"Shared funds: $%d | Laptop button: AIM hiring",int(economy.balance));
 				else Column.print(358, L"Waiting for the server's campaign balance and AIM offers...");
 				if (hirePending) Column.print(380, L"Waiting for the server's hire result...");
 				else if (haveHireResult) Column.print(380, L"Last hire: %ls",FullEngineCoopClientCampaignHireOutcomeText(hireResult.outcome));
@@ -4630,6 +4709,8 @@ void HandleFullEngineCoopClientInput() noexcept
 				const Hit pressed = MapPanelPressed;
 				MapPanelPressed = Hit::None;
 				const bool control = hit == Hit::Faster || hit == Hit::Slower || hit == Hit::Speed;
+				// Stock's exit buttons (S3e) press and act the same way.
+				const std::size_t exit = MapExitIndex(hit);
 				if (event.usEvent == LEFT_BUTTON_DOWN && control && haveCampaign)
 				{
 					// While plotting, a press only cancels the plot (stock's CommonTimeCompressionChecks).
@@ -4641,6 +4722,12 @@ void HandleFullEngineCoopClientInput() noexcept
 					HandleMapTime(runtime, hit == Hit::Faster ? FullEngineCoopClientMapTime::Control::Faster
 						: hit == Hit::Slower ? FullEngineCoopClientMapTime::Control::Slower
 						: FullEngineCoopClientMapTime::Control::Toggle, campaign, localLeader);
+				else if (event.usEvent == LEFT_BUTTON_DOWN && exit < FullEngineCoopClientMapExitCount && haveCampaign &&
+					MapExitsEnabled(runtime, campaign)[exit])
+					MapPanelPressed = hit;
+				else if (event.usEvent == LEFT_BUTTON_UP && exit < FullEngineCoopClientMapExitCount && hit == pressed &&
+					haveCampaign)
+					HandleMapExit(runtime, hit, campaign);
 				if (hit != Hit::None || pressed != Hit::None) continue;
 			}
 			// Stock's team list beside the map (S2a): its sort buttons and rows.
@@ -4911,7 +4998,6 @@ bool CaptureFullEngineCoopClientCampaignControls(FullEngineCoopClientCampaignCon
 	output.selected = CampaignActionInput.selected();
 	output.destinationX = CampaignActionInput.destinationX(); output.destinationY = CampaignActionInput.destinationY();
 	output.retreatArmed = CampaignActionInput.retreatArmed();
-	output.enterArmed = CampaignActionInput.enterArmed();
 	output.timeLeadArmed = CampaignActionInput.timeLeadArmed();
 	output.reinforcementArmed = CampaignActionInput.reinforcementArmed();
 	output.enabled = eligible && !actionPending && !timePending && !hirePending;
