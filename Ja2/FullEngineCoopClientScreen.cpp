@@ -2157,11 +2157,11 @@ void RenderCampaignHiring(const FullEngineCoopClientRuntime& runtime, const Coop
 	SetFont(FONT10ARIAL); SetFontForeground(FONT_MCOLOR_LTGRAY);
 	if (!economy || !quotes || !economy->available || !quotes->available)
 	{
-		mprintf(24,190,L"AIM: waiting for current campaign balance and offers. H / Esc: close");
+		mprintf(24,190,L"AIM: waiting for current campaign balance and offers. Esc: close");
 		return;
 	}
 	mprintf(24,184,L"AIM | Shared funds: $%d | Mercenaries: %u / %u",int(economy->balance),unsigned(economy->mercenaryCount),unsigned(economy->mercenaryLimit));
-	mprintf(24,200,L"Up / Down: select mercenary   H: close AIM");
+	mprintf(24,200,L"Up / Down: select mercenary   Esc: close AIM");
 	const auto* selected = CampaignHireInput.selectedQuote(*quotes);
 	const auto selectedIndex = selected ? static_cast<std::size_t>(selected - quotes->quotes.data()) : 0;
 	const auto first = (selectedIndex / 6) * 6;

@@ -7703,7 +7703,9 @@ foreach(coop_map_exit_pair IN ITEMS
     "coop_map_exit_screen_source|return Key::Toggle"
     "coop_map_exit_screen_source|enterArmed"
     "coop_map_exit_screen_source|E: enter this sector"
-    "coop_map_exit_screen_source|H: AIM hiring")
+    "coop_map_exit_screen_source|H: AIM hiring"
+    "coop_map_exit_screen_source|H: close AIM"
+    "coop_map_exit_screen_source|H / Esc: close")
   string(FIND "${coop_map_exit_pair}" "|" coop_map_exit_bar)
   string(SUBSTRING "${coop_map_exit_pair}" 0 ${coop_map_exit_bar} coop_map_exit_variable)
   math(EXPR coop_map_exit_bar "${coop_map_exit_bar} + 1")
