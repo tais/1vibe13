@@ -58,9 +58,9 @@ class FlightProbe(ReadOnlyProbe):
     def send(self, verb, *args):
         if verb == "MEANWHILE_UI" and not args:
             return self.probe.send(verb)
-        if (self.allow_scene_skip and verb == "MEANWHILE_INPUT" and len(args) == 6 and
+        if (self.allow_scene_skip and verb == "MEANWHILE_INPUT" and len(args) == 5 and
                 all(type(value) is int and 0 <= value < 2**64 for value in args) and all(args[:4]) and
-                (args[4], args[5]) in ((0, 1), (10, 2))):
+                args[4] == 1):
             self.sent.append({"verb": verb, "arguments": list(args)})
             return self.probe.send(verb, *args)
         if verb == "CAMPAIGN_UI" and not args:

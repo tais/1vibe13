@@ -91,5 +91,12 @@ void RenderFullEngineCoopClientMapAssignMessage(const FullEngineCoopClientMapAss
 // The button under a point: 0 OK or YES, 1 NO, -1 none.
 std::int32_t FullEngineCoopClientMapAssignMessageButtonAt(std::int32_t x, std::int32_t y) noexcept;
 const FullEngineCoopClientMapAssignDrawn& GetFullEngineCoopClientMapAssignDrawn() noexcept;
+// Stock's message box for the campaign's shared decisions (11.25): the
+// Meanwhile scene, a battle's notice and the enemy's surrender offer. Its own
+// box, apart from the one the map's menus and questions and the tactical
+// confirmations share; the record fills only the message's fields.
+void RenderFullEngineCoopClientCampaignMessage(const FullEngineCoopClientMapAssignMessageView* view) noexcept;
+std::int32_t FullEngineCoopClientCampaignMessageButtonAt(std::int32_t x, std::int32_t y) noexcept;
+const FullEngineCoopClientMapAssignDrawn& GetFullEngineCoopClientCampaignMessageDrawn() noexcept;
 
 #endif

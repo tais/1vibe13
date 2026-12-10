@@ -99,19 +99,18 @@ class PendingFlightTests(unittest.TestCase):
                     'physical_input_verified', 'paint_verified', 'native_hire_arrival_verified', 'passed'):
             self.assertIs(value[key], False)
 
-    def test_scene_input_requires_opt_in_and_exact_released_confirmation(self):
+    def test_scene_input_requires_opt_in_and_stocks_enter_on_the_box(self):
         underlying = Mock()
-        for enabled, arguments in ((False, (1, 2, 3, 4, 0, 1)), (True, (1, 2, 3, 4, 0, True)),
-                                   (True, (1, 2, 3, 4, 9, 2)), (True, (1, 2, 3, 4, 10, 3)),
-                                   (True, (0, 2, 3, 4, 0, 1))):
+        for enabled, arguments in ((False, (1, 2, 3, 4, 1)), (True, (1, 2, 3, 4, True)),
+                                   (True, (1, 2, 3, 4, 2)), (True, (1, 2, 3, 4, 0, 1)),
+                                   (True, (0, 2, 3, 4, 1))):
             with self.subTest(enabled=enabled, arguments=arguments), self.assertRaises(flight.SmokeFailure):
                 flight.FlightProbe(underlying, enabled).send('MEANWHILE_INPUT', *arguments)
         underlying.send.assert_not_called()
         probe = flight.FlightProbe(underlying, True)
         probe.send('MEANWHILE_UI')
-        probe.send('MEANWHILE_INPUT', 1, 2, 3, 4, 0, 1)
-        probe.send('MEANWHILE_INPUT', 1, 2, 3, 4, 10, 2)
-        self.assertEqual(underlying.send.call_count, 3)
+        probe.send('MEANWHILE_INPUT', 1, 2, 3, 4, 1)
+        self.assertEqual(underlying.send.call_count, 2)
 
     def test_scene_completion_cannot_resume_time_or_change_player_campaign(self):
         original = snapshot()

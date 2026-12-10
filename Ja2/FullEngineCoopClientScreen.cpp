@@ -2396,21 +2396,189 @@ void RenderCampaignHiring(const FullEngineCoopClientRuntime& runtime, const Coop
 	else if (result) mprintf(24,436,L"%ls",FullEngineCoopClientCampaignHireOutcomeText(result->outcome));
 }
 
-bool RenderMeanwhile(const FullEngineCoopClientRuntime& runtime) noexcept
+// Stock's message box over the campaign's shared decisions (11.25): a
+// Meanwhile scene (stock's BringupMeanwhileBox asks "Meanwhile....." with OK
+// and SKIP; co-op cannot play the scene, so its one button skips it), a
+// battle's notice in an OK box, and the enemy's surrender offer in stock's
+// "Surrender?" YES/NO box. Over the map it stands where DoMapMessageBox puts
+// it, over the tactical view where DoMessageBox does. Either player answers;
+// the box closes on the answer, as stock's does, and on the other screen once
+// the authority applies it. It is its own box, apart from the one the map's
+// menus and the tactical confirmations share.
+enum class CampaignBox : std::uint8_t { None, Meanwhile, Notice, Surrender };
+CampaignBox CampaignBoxKind = CampaignBox::None;
+std::uint64_t CampaignBoxDecision = 0;
+std::int32_t CampaignBoxPressed = -1;
+bool CampaignBoxDrawn = false, CampaignBoxWholeScreen = false;
+
+// A press belongs to the box it was made on: another decision forgets it.
+void KeepCampaignBoxPress(CampaignBox box, std::uint64_t decision) noexcept
 {
-	FullEngineCoopClientMeanwhileControls controls;
-	if (!CaptureFullEngineCoopClientMeanwhileControls(controls)) return false;
-	ColorFillVideoSurfaceArea(FRAME_BUFFER, 12, 70, std::min(620, static_cast<int>(SCREEN_WIDTH) - 12), 178, 0);
-	SetFontBackground(FONT_MCOLOR_BLACK); SetFontShadow(FONT_MCOLOR_BLACK);
-	SetFont(FONT14ARIAL); SetFontForeground(FONT_MCOLOR_LTYELLOW);
-	mprintf(24, 82, L"Meanwhile: %ls", FullEngineCoopClientMeanwhileTitle(static_cast<CoopSession::CoopCampaignMeanwhileScene>(controls.scene)));
-	SetFont(FONT12ARIAL); SetFontForeground(FONT_MCOLOR_WHITE);
-	if (controls.pending) mprintf(24, 106, L"Waiting for the shared choice...");
-	else if (controls.armed) mprintf(24, 106, L"Skip this scene? Enter: confirm   Esc: cancel");
-	else mprintf(24, 106, L"S: skip scene");
-	mprintf(24, 130, L"Its campaign effects still apply. Time stays paused.");
-	mprintf(24, 154, L"Either player may skip; the time leader can then resume time.");
-	return true;
+	if (box == CampaignBoxKind && decision == CampaignBoxDecision) return;
+	CampaignBoxKind = box;
+	CampaignBoxDecision = decision;
+	CampaignBoxPressed = -1;
+}
+
+// The decision that stands, in the order the input takes them: the scene,
+// then a battle's notice, then the surrender offer.
+CampaignBox StandingCampaignBox(std::uint64_t& decision, bool& pending) noexcept
+{
+	decision = 0;
+	pending = false;
+	FullEngineCoopClientMeanwhileControls scene;
+	if (CaptureFullEngineCoopClientMeanwhileControls(scene))
+	{
+		decision = scene.notice;
+		pending = scene.pending;
+		return CampaignBox::Meanwhile;
+	}
+	FullEngineCoopClientBattleNoticeControls notice;
+	if (CaptureFullEngineCoopClientBattleNoticeControls(notice))
+	{
+		decision = notice.notice;
+		pending = notice.pending;
+		return CampaignBox::Notice;
+	}
+	FullEngineCoopClientSurrenderControls surrender;
+	if (CaptureFullEngineCoopClientSurrenderControls(surrender))
+	{
+		decision = surrender.offer;
+		pending = surrender.pending;
+		return CampaignBox::Surrender;
+	}
+	return CampaignBox::None;
+}
+
+// The box's words: stock's where stock has the box ("Meanwhile",
+// "Surrender?"), the co-op's own for what stock tells another way.
+const wchar_t* CampaignBoxText(CampaignBox box, const CoopSession::CoopCampaignStatus& status) noexcept
+{
+	static std::array<wchar_t, 256> text{};
+	text.fill(L'\0');
+	using Kind = CoopSession::CoopCampaignBattleNoticeKind;
+	const auto& notice = status.battleNotice;
+	const wint_t row = static_cast<wint_t>(L'A' + notice.y - 1);
+	const wchar_t* const lost = notice.sectorControlLost ? L" Enemy forces have taken control of this sector." : L"";
+	int written = 0;
+	if (box == CampaignBox::Meanwhile)
+		written = (std::swprintf)(text.data(), text.size(), L"%ls..... %ls. Co-op skips the scene; its effects still apply.",
+			pMessageStrings[MSG_MEANWHILE], FullEngineCoopClientMeanwhileTitle(status.meanwhile.scene));
+	else if (box == CampaignBox::Surrender)
+		written = (std::swprintf)(text.data(), text.size(), L"The enemy offers to take your squad prisoner. %ls",
+			Message[STR_SURRENDER]);
+	else if (notice.kind == Kind::SectorLost)
+		written = (std::swprintf)(text.data(), text.size(), L"Enemy forces have taken %lc%u.", row, unsigned(notice.x));
+	else if (CoopSession::IsCoopCampaignMilitiaBattleNotice(notice.kind))
+		written = (std::swprintf)(text.data(), text.size(),
+			L"Enemy forces attacked the militia at %lc%u. %ls %u militia lost, %u enemies killed.%ls", row,
+			unsigned(notice.x), notice.kind == Kind::MilitiaHeld ? L"The militia held:" : L"The militia were defeated:",
+			unsigned(notice.militiaLost), unsigned(notice.enemiesKilled), lost);
+	else
+		written = (std::swprintf)(text.data(), text.size(), L"%ls at %lc%u (level %u).%ls",
+			notice.kind == Kind::Defeated ? L"Your squad was defeated" :
+			notice.kind == Kind::DefeatedByCreatures ? L"Your squad was defeated by creatures" :
+			notice.kind == Kind::Captured ? L"Your unconscious mercs were captured" : L"Your squad surrendered",
+			row, unsigned(notice.x), unsigned(notice.z), lost);
+	if (written < 0) text.back() = L'\0';
+	return text.data();
+}
+
+// Draws the standing decision's box, or releases the one drawn before. While
+// this player's answer is on its way the box is down, as stock's closes on
+// the answer; a refused answer leaves the decision standing, and its box
+// returns.
+void RenderCampaignBox(bool wholeScreen) noexcept
+{
+	std::uint64_t decision = 0;
+	bool pending = false;
+	const CampaignBox box = StandingCampaignBox(decision, pending);
+	KeepCampaignBoxPress(box, decision);
+	CoopSession::CoopCampaignStatus status;
+	bool leader = false;
+	if (box != CampaignBox::None && !pending && GetFullEngineCoopClientRuntime().campaignStatus(status, leader) &&
+		FullEngineCoopClientMapAssignReady())
+	{
+		FullEngineCoopClientMapAssignMessageView message;
+		message.text = CampaignBoxText(box, status);
+		message.ok = pMessageStrings[box == CampaignBox::Meanwhile ? MSG_SKIP : box == CampaignBox::Surrender ? MSG_YES : MSG_OK];
+		message.no = box == CampaignBox::Surrender ? pMessageStrings[MSG_NO] : nullptr;
+		message.pressed = CampaignBoxPressed;
+		message.wholeScreen = wholeScreen;
+		RenderFullEngineCoopClientCampaignMessage(&message);
+		if (GetFullEngineCoopClientCampaignMessageDrawn().message)
+		{
+			CampaignBoxDrawn = true;
+			CampaignBoxWholeScreen = wholeScreen;
+			return;
+		}
+	}
+	CampaignBoxPressed = -1;
+	if (!CampaignBoxDrawn) return;
+	// Release the box, and redraw the tactical world it stood over.
+	RenderFullEngineCoopClientCampaignMessage(nullptr);
+	if (CampaignBoxWholeScreen) SetRenderFlags(RENDER_FLAG_FULL);
+	CampaignBoxDrawn = false;
+}
+
+// One event against the standing box, as MSG_BOX_SCREEN reads it: Enter or Y
+// answers YES, Esc or N NO; on a box of one button Enter, Esc, N and O answer
+// it. A button answers when released where it was pressed. A key's release
+// comes back as a release, so the inputs' held keys clear; a click as a press
+// with its release.
+struct CampaignBoxEvent
+{
+	bool answer = false, yes = false, down = false, up = false;
+};
+
+CampaignBoxEvent ReadCampaignBoxEvent(const InputAtom& event, bool question) noexcept
+{
+	CampaignBoxEvent read;
+	const UINT32 key = event.usParam;
+	if (event.usEvent == KEY_DOWN || event.usEvent == KEY_UP)
+	{
+		const bool yes = key == ENTER || (question ? key == 'y' : key == 'o');
+		if (!yes && key != ESC && key != 'n') return read;
+		read.answer = true;
+		read.yes = yes || !question;
+		read.down = event.usEvent == KEY_DOWN;
+		read.up = !read.down;
+		CampaignBoxPressed = -1;
+		return read;
+	}
+	const std::int32_t button = FullEngineCoopClientCampaignMessageButtonAt(
+		static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event)));
+	switch (event.usEvent)
+	{
+	case LEFT_BUTTON_DOWN:
+		CampaignBoxPressed = button;
+		break;
+	case LEFT_BUTTON_UP:
+		if (button >= 0 && button == CampaignBoxPressed)
+		{
+			read.answer = true;
+			read.yes = button == 0;
+			read.down = read.up = true;
+		}
+		CampaignBoxPressed = -1;
+		break;
+	default:
+		break;
+	}
+	return read;
+}
+
+// Hands a read event to the decision's input: a press, a release, or a click
+// as a press and its release.
+template <typename Input>
+std::optional<CoopSession::CoopCampaignActionRequest> FeedCampaignBox(Input& input, typename Input::Key key,
+	const CampaignBoxEvent& read, const CoopSession::CoopCampaignStatus* status,
+	const CoopSession::CoopCampaignGroups* groups, bool enabled, bool pending) noexcept
+{
+	if (!read.answer) return {};
+	const auto answer = input.handle(key, read.down, read.up && !read.down, status, groups, enabled, pending);
+	if (read.down && read.up) (void)input.handle(key, false, true, status, groups, enabled, pending);
+	return answer;
 }
 
 bool RenderCampaignComplete(const FullEngineCoopClientRuntime& runtime) noexcept
@@ -2423,72 +2591,6 @@ bool RenderCampaignComplete(const FullEngineCoopClientRuntime& runtime) noexcept
 	mprintf(24, 200, L"Deidranna is dead. The campaign is won!");
 	SetFont(FONT12ARIAL); SetFontForeground(FONT_MCOLOR_WHITE);
 	mprintf(24, 222, L"The campaign clock has stopped. Thank you for playing.");
-	return true;
-}
-
-bool RenderBattleNotice(const FullEngineCoopClientRuntime& runtime) noexcept
-{
-	CoopSession::CoopCampaignStatus status; bool leader = false;
-	if (!runtime.campaignStatus(status, leader) || !status.battleNotice.id) return false;
-	FullEngineCoopClientBattleNoticeControls controls;
-	(void)CaptureFullEngineCoopClientBattleNoticeControls(controls);
-	ColorFillVideoSurfaceArea(FRAME_BUFFER, 12, 70, std::min(620, static_cast<int>(SCREEN_WIDTH) - 12), 178, 0);
-	SetFontBackground(FONT_MCOLOR_BLACK); SetFontShadow(FONT_MCOLOR_BLACK);
-	SetFont(FONT14ARIAL); SetFontForeground(FONT_MCOLOR_LTYELLOW);
-	using Kind = CoopSession::CoopCampaignBattleNoticeKind;
-	const auto& notice = status.battleNotice;
-	if (notice.kind == Kind::SectorLost)
-	{
-		mprintf(24, 82, L"Enemy forces have taken %lc%u.", static_cast<wint_t>(L'A' + notice.y - 1), unsigned(notice.x));
-		SetFont(FONT12ARIAL); SetFontForeground(FONT_MCOLOR_WHITE);
-		if (controls.pending) mprintf(24, 106, L"Waiting for the server...");
-		else if (controls.armed) mprintf(24, 106, L"Continue? Enter: confirm   Esc: cancel");
-		else mprintf(24, 106, L"C: continue");
-		mprintf(24, 130, L"Either player may continue. The campaign remains paused.");
-		return true;
-	}
-	if (CoopSession::IsCoopCampaignMilitiaBattleNotice(notice.kind))
-	{
-		mprintf(24, 82, L"Enemy forces attacked the militia at %lc%u.", static_cast<wint_t>(L'A' + notice.y - 1), unsigned(notice.x));
-		SetFont(FONT12ARIAL); SetFontForeground(FONT_MCOLOR_WHITE);
-		mprintf(24, 106, notice.kind == Kind::MilitiaHeld ? L"The militia held: %u militia lost, %u enemies killed."
-			: L"The militia were defeated: %u militia lost, %u enemies killed.", unsigned(notice.militiaLost), unsigned(notice.enemiesKilled));
-		if (controls.pending) mprintf(24, 130, L"Waiting for the server...");
-		else if (controls.armed) mprintf(24, 130, L"Continue? Enter: confirm   Esc: cancel");
-		else mprintf(24, 130, L"C: continue");
-		mprintf(24, 154, L"Either player may continue. The campaign remains paused.");
-		if (notice.sectorControlLost) mprintf(24, 178, L"Enemy forces have taken control of this sector.");
-		return true;
-	}
-	const wchar_t* outcome = notice.kind == Kind::Defeated ? L"Your squad was defeated" :
-		notice.kind == Kind::DefeatedByCreatures ? L"Your squad was defeated by creatures" :
-		notice.kind == Kind::Captured ? L"Your unconscious mercs were captured" : L"Your squad surrendered";
-	mprintf(24, 82, L"%ls at %lc%u (level %u).", outcome, static_cast<wint_t>(L'A' + notice.y - 1), unsigned(notice.x), unsigned(notice.z));
-	SetFont(FONT12ARIAL); SetFontForeground(FONT_MCOLOR_WHITE);
-	if (controls.pending) mprintf(24, 106, L"Waiting for the server to return to campaign...");
-	else if (controls.armed) mprintf(24, 106, L"Return to campaign? Enter: confirm   Esc: cancel");
-	else mprintf(24, 106, L"C: continue to campaign");
-	mprintf(24, 130, L"Either player may continue. The campaign remains paused.");
-	if (notice.sectorControlLost) mprintf(24, 154, L"Enemy forces have taken control of this sector.");
-	return true;
-}
-
-bool RenderSurrender(const FullEngineCoopClientRuntime& runtime) noexcept
-{
-	CoopSession::CoopCampaignStatus status; bool leader = false;
-	if (!runtime.campaignStatus(status, leader) || !status.surrenderOffer) return false;
-	FullEngineCoopClientSurrenderControls controls;
-	(void)CaptureFullEngineCoopClientSurrenderControls(controls);
-	ColorFillVideoSurfaceArea(FRAME_BUFFER, 12, 70, std::min(620, static_cast<int>(SCREEN_WIDTH) - 12), 178, 0);
-	SetFontBackground(FONT_MCOLOR_BLACK); SetFontShadow(FONT_MCOLOR_BLACK);
-	SetFont(FONT14ARIAL); SetFontForeground(FONT_MCOLOR_LTYELLOW);
-	mprintf(24, 82, L"The enemy offers to take your squad prisoner. Surrender?");
-	SetFont(FONT12ARIAL); SetFontForeground(FONT_MCOLOR_WHITE);
-	if (controls.pending) mprintf(24, 106, L"Waiting for the server to resolve the shared choice...");
-	else if (controls.armed == 7) mprintf(24, 106, L"Continue fighting? Enter: confirm   Esc: cancel");
-	else if (controls.armed == 8) mprintf(24, 106, L"Surrender the squad? Enter: confirm   Esc: cancel");
-	else mprintf(24, 106, L"N: continue fighting   Y: surrender");
-	mprintf(24, 130, L"Either player may answer. The battle waits for your choice.");
 	return true;
 }
 
@@ -4511,8 +4613,10 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	RenderMapNotice(haveCampaign ? &campaign : nullptr);
 	RenderMapTimeLead();
 	// Stock's "Game Paused" box over everything (S5c), except a box on the
-	// time controls (S5d), until it is answered.
-	RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapTimeLead.shown());
+	// time controls (S5d), until it is answered, and a campaign decision's box
+	// (11.25).
+	RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapTimeLead.shown() &&
+		!(haveCampaign && (campaign.meanwhile.id || campaign.battleNotice.id || campaign.surrenderOffer)));
 }
 
 void RenderPresentation(
@@ -4855,8 +4959,8 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 {
 	FullEngineCoopClientCursorInput input;
-	// Stock's plain arrow over a message box (11.24).
-	if (TacticalBoxShown()) return input;
+	// Stock's plain arrow over a message box (11.24, 11.25).
+	if (TacticalBoxShown() || CampaignBoxDrawn) return input;
 	// The tactical presentation is ready only while the tactical view is
 	// shown (the world unloads for the map).
 	input.ready = GetFullEngineCoopClientPresentationReadiness().ready();
@@ -5025,10 +5129,8 @@ void HandleFullEngineCoopClientScreen() noexcept
 	if (!presentationReady)
 	{
 		RenderWaiting(runtime);
-		(void)RenderSurrender(runtime);
-	(void)RenderBattleNotice(runtime);
-	(void)RenderCampaignComplete(runtime);
-	(void)RenderMeanwhile(runtime);
+		(void)RenderCampaignComplete(runtime);
+		RenderCampaignBox(false);
 		InvalidateScreen();
 		return;
 	}
@@ -5037,10 +5139,8 @@ void HandleFullEngineCoopClientScreen() noexcept
 	FullEngineCoopClientControllerView view = ControllerView(presentation);
 	Controller.synchronize(view);
 	RenderPresentation(presentation, view);
-	(void)RenderSurrender(runtime);
-	(void)RenderBattleNotice(runtime);
 	(void)RenderCampaignComplete(runtime);
-	(void)RenderMeanwhile(runtime);
+	RenderCampaignBox(true);
 	InvalidateScreen();
 }
 
@@ -5158,10 +5258,8 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 				unsigned(actor->medicalService.receivingCount));
 		}
 	}
-	(void)RenderSurrender(GetFullEngineCoopClientRuntime());
-	(void)RenderBattleNotice(GetFullEngineCoopClientRuntime());
 	(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());
-	(void)RenderMeanwhile(GetFullEngineCoopClientRuntime());
+	RenderCampaignBox(true);
 	RenderTacticalBox();
 }
 
@@ -5209,10 +5307,9 @@ void HandleFullEngineCoopClientInput() noexcept
 			CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups; bool leader = false;
 			const bool observed = runtime.campaignStatus(status, leader) && runtime.campaignGroups(groups);
 			(void)CaptureFullEngineCoopClientMeanwhileControls(sceneControls);
-			using Key = FullEngineCoopClientMeanwhileInput::Key;
-			const Key key = event.usParam == 's' || event.usParam == 'S' ? Key::Skip :
-				event.usParam == ENTER ? Key::Confirm : event.usParam == ESC ? Key::Cancel : Key::None;
-			const auto answer = MeanwhileInput.handle(key, event.usEvent == KEY_DOWN, event.usEvent == KEY_UP,
+			KeepCampaignBoxPress(CampaignBox::Meanwhile, sceneControls.notice);
+			const CampaignBoxEvent read = ReadCampaignBoxEvent(event, false);
+			const auto answer = FeedCampaignBox(MeanwhileInput, FullEngineCoopClientMeanwhileInput::Key::Skip, read,
 				observed ? &status : nullptr, observed ? &groups : nullptr, sceneControls.enabled, sceneControls.pending);
 			if (answer)
 			{
@@ -5236,10 +5333,9 @@ void HandleFullEngineCoopClientInput() noexcept
 			CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups; bool leader = false;
 			const bool observed = runtime.campaignStatus(status, leader) && runtime.campaignGroups(groups);
 			(void)CaptureFullEngineCoopClientBattleNoticeControls(notice);
-			using Key = FullEngineCoopClientBattleNoticeInput::Key;
-			const Key key = event.usParam == 'c' || event.usParam == 'C' ? Key::Continue :
-				event.usParam == ENTER ? Key::Confirm : event.usParam == ESC ? Key::Cancel : Key::None;
-			const auto answer = BattleNoticeInput.handle(key, event.usEvent == KEY_DOWN, event.usEvent == KEY_UP,
+			KeepCampaignBoxPress(CampaignBox::Notice, notice.notice);
+			const CampaignBoxEvent read = ReadCampaignBoxEvent(event, false);
+			const auto answer = FeedCampaignBox(BattleNoticeInput, FullEngineCoopClientBattleNoticeInput::Key::Continue, read,
 				observed ? &status : nullptr, observed ? &groups : nullptr, notice.enabled, notice.pending);
 			if (answer)
 			{
@@ -5263,11 +5359,10 @@ void HandleFullEngineCoopClientInput() noexcept
 			CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups; bool leader = false;
 			const bool observed = runtime.campaignStatus(status, leader) && runtime.campaignGroups(groups);
 			(void)CaptureFullEngineCoopClientSurrenderControls(surrender);
+			KeepCampaignBoxPress(CampaignBox::Surrender, surrender.offer);
+			const CampaignBoxEvent read = ReadCampaignBoxEvent(event, true);
 			using Key = FullEngineCoopClientSurrenderInput::Key;
-			const Key key = event.usParam == 'n' || event.usParam == 'N' ? Key::Fight :
-				event.usParam == 'y' || event.usParam == 'Y' ? Key::Surrender :
-				event.usParam == ENTER ? Key::Confirm : event.usParam == ESC ? Key::Cancel : Key::None;
-			const auto answer = SurrenderInput.handle(key, event.usEvent == KEY_DOWN, event.usEvent == KEY_UP,
+			const auto answer = FeedCampaignBox(SurrenderInput, read.yes ? Key::Surrender : Key::Fight, read,
 				observed ? &status : nullptr, observed ? &groups : nullptr, surrender.enabled, surrender.pending);
 			if (answer)
 			{
@@ -5525,7 +5620,7 @@ bool CaptureFullEngineCoopClientMeanwhileControls(FullEngineCoopClientMeanwhileC
 	output.sessionEpoch = status.sessionEpoch; output.controlRevision = status.timeControlRevision;
 	output.groupsRevision = groups.revision; output.notice = status.meanwhile.id;
 	output.scene = unsigned(status.meanwhile.scene);
-	output.armed = MeanwhileInput.armed(); output.enabled = MeanwhileInput.enabled();
+	output.enabled = MeanwhileInput.enabled();
 	return true;
 }
 
@@ -5546,7 +5641,7 @@ bool CaptureFullEngineCoopClientBattleNoticeControls(FullEngineCoopClientBattleN
 	output.sectorControlLost = status.battleNotice.sectorControlLost;
 	output.kind = unsigned(status.battleNotice.kind); output.x = status.battleNotice.x; output.y = status.battleNotice.y; output.z = status.battleNotice.z;
 	output.militiaLost = status.battleNotice.militiaLost; output.enemiesKilled = status.battleNotice.enemiesKilled;
-	output.armed = BattleNoticeInput.armed(); output.enabled = BattleNoticeInput.enabled();
+	output.enabled = BattleNoticeInput.enabled();
 	return true;
 }
 
@@ -5606,7 +5701,7 @@ bool CaptureFullEngineCoopClientSurrenderControls(FullEngineCoopClientSurrenderC
 	SurrenderInput.synchronize(&status, &groups, !runtime.selfRetirementPending() && !runtime.retired(), output.pending);
 	output.sessionEpoch = status.sessionEpoch; output.controlRevision = status.timeControlRevision;
 	output.groupsRevision = groups.revision; output.offer = status.surrenderOffer;
-	output.armed = SurrenderInput.armed(); output.enabled = SurrenderInput.enabled();
+	output.enabled = SurrenderInput.enabled();
 	return true;
 }
 

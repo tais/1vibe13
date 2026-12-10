@@ -2,14 +2,16 @@
 from copy import deepcopy
 import time
 
-from full_engine_coop_installed_campaign import integer, paired_query, query, validate_ui, validate_action_result
+from full_engine_coop_installed_campaign import (
+    integer, paired_query, query, validate_action_result, validate_box, validate_ui, wait_campaign_box,
+)
 from full_engine_coop_installed_campaign_status import validate as validate_campaign
 from full_engine_coop_installed_movement import MovementFailure
 
 
 def validate(value):
     base = {"request", "kind", "ready"}
-    fields = {"session", "control_revision", "groups_revision", "notice", "armed", "enabled", "pending", "scene"}
+    fields = {"session", "control_revision", "groups_revision", "notice", "enabled", "pending", "scene", "box"}
     if (not isinstance(value, dict) or value.get("kind") != "meanwhile_ui" or
             not integer(value.get("request"), 1) or type(value.get("ready")) is not bool or
             set(value) != base | (fields if value["ready"] else set())):
@@ -17,9 +19,9 @@ def validate(value):
     if not value["ready"]:
         return False
     if (any(not integer(value[key], 1) for key in ("session", "control_revision", "groups_revision", "notice")) or
-            not integer(value["scene"], 1, 17) or not integer(value["armed"]) or value["armed"] not in (0, 10) or
+            not integer(value["scene"], 1, 17) or not validate_box(value["box"]) or
             any(type(value[key]) is not bool for key in ("enabled", "pending")) or
-            (value["pending"] and (value["enabled"] or value["armed"]))):
+            (value["pending"] and value["enabled"])):
         raise MovementFailure("invalid Meanwhile state or lineage")
     return True
 
@@ -31,14 +33,25 @@ def scope(value):
 def require_first_battle(views):
     if (len(views) != 2 or not all(validate(value) for value in views) or
             any(value["scene"] != 1 for value in views) or scope(views[0]) != scope(views[1]) or
-            any(not value["enabled"] or value["pending"] or value["armed"] for value in views)):
+            any(not value["enabled"] or value["pending"] for value in views)):
         raise MovementFailure("explicit scene qualifier requires the same idle first-battle notice on both clients")
 
 
+# Stock's "Meanwhile....." box (11.25); its one button skips the scene.
+SCENE_TEXT = "Meanwhile..... The Queen learns of your first battle."
+SKIP_LABEL = "Skip"
+KEY_ENTER = 1
+
+
+def wait_box(probe, value, deadline, guard):
+    return wait_campaign_box(lambda: query(probe, "MEANWHILE_UI", "meanwhile_ui", deadline, guard), "meanwhile_ui",
+                             validate, scope, scope(value), deadline, SCENE_TEXT, (SKIP_LABEL,))
+
+
 def send_key(probe, value, key, deadline, guard, record):
-    attempt = {"scope": list(scope(value)), "armed": value["armed"], "key": key}
+    attempt = {"scope": list(scope(value)), "key": key}
     record["inputs"].append(attempt)  # Retain ambiguous attempts; never retry.
-    request = probe.send("MEANWHILE_INPUT", *scope(value), value["armed"], key)
+    request = probe.send("MEANWHILE_INPUT", *scope(value), key)
     reply = probe.receive(request, "meanwhile_input", deadline, guard)
     attempt["reply"] = deepcopy(reply)
     if (not isinstance(reply, dict) or set(reply) != {"request", "kind", "queued", "key", "queued_events", "input_count"} or
@@ -85,19 +98,8 @@ def skip_first_battle(probes, guard, deadline, evidence):
     record = {"sender": sender + 1, "nonleader": True, "choice": "skip-first-battle-scene", "views": deepcopy(views),
               "campaign": deepcopy(campaigns), "inputs": [], "applied": False}
     evidence.setdefault("meanwhile_skips", []).append(record)
-    send_key(probes[sender], views[sender], 1, deadline, guard, record)
-    while time.monotonic() < deadline:
-        armed = query(probes[sender], "MEANWHILE_UI", "meanwhile_ui", deadline, guard)
-        if not validate(armed) or scope(armed) != scope(views[sender]) or not armed["enabled"] or armed["pending"] or armed["scene"] != 1:
-            raise MovementFailure("scene changed while arming Skip; no replay")
-        if armed["armed"] == 10:
-            break
-        if armed["armed"]:
-            raise MovementFailure("Meanwhile input armed a different action")
-        time.sleep(0.01)
-    else:
-        raise MovementFailure("scene Skip was not armed; no replay")
-    send_key(probes[sender], armed, 2, deadline, guard, record)
+    record["box"] = deepcopy(wait_box(probes[sender], views[sender], deadline, guard)["box"])
+    send_key(probes[sender], views[sender], KEY_ENTER, deadline, guard, record)
     while time.monotonic() < deadline:
         ui = query(probes[sender], "CAMPAIGN_UI", "campaign_ui", deadline, guard)
         validate_ui(ui)

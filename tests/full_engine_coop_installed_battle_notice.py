@@ -2,15 +2,17 @@
 from copy import deepcopy
 import time
 
-from full_engine_coop_installed_campaign import integer, paired_query, query, validate_ui, validate_action_result
+from full_engine_coop_installed_campaign import (
+    integer, paired_query, query, validate_action_result, validate_box, validate_ui, wait_campaign_box,
+)
 from full_engine_coop_installed_campaign_status import validate as validate_campaign
 from full_engine_coop_installed_movement import MovementFailure
 
 
 def validate(value):
     base = {"request", "kind", "ready"}
-    fields = {"session", "control_revision", "groups_revision", "notice", "armed", "enabled", "pending", "outcome", "x", "y", "z",
-              "sector_control_lost", "militia_lost", "enemies_killed"}
+    fields = {"session", "control_revision", "groups_revision", "notice", "enabled", "pending", "outcome", "x", "y", "z",
+              "sector_control_lost", "militia_lost", "enemies_killed", "box"}
     if (not isinstance(value, dict) or value.get("kind") != "battle_notice_ui" or
             not integer(value.get("request"), 1) or type(value.get("ready")) is not bool or
             set(value) != base | (fields if value["ready"] else set())):
@@ -22,9 +24,9 @@ def validate(value):
             not integer(value["militia_lost"], 0, 255) or not integer(value["enemies_killed"], 0, 255) or
             (value["outcome"] not in (5, 6) and (value["militia_lost"] or value["enemies_killed"])) or
             (value["outcome"] == 7 and not value["sector_control_lost"]) or
-            not integer(value["y"], 1, 16) or not integer(value["z"], 0, 3) or not integer(value["armed"]) or value["armed"] not in (0, 9) or
+            not integer(value["y"], 1, 16) or not integer(value["z"], 0, 3) or not validate_box(value["box"]) or
             any(type(value[key]) is not bool for key in ("enabled", "pending", "sector_control_lost")) or
-            (value["pending"] and (value["enabled"] or value["armed"])) or
+            (value["pending"] and value["enabled"]) or
             (value["sector_control_lost"] and value["z"] != 0)):
         raise MovementFailure("invalid battle notice UI state or lineage")
     return True
@@ -34,11 +36,22 @@ def scope(value):
     return tuple(value[key] for key in ("session", "control_revision", "groups_revision", "notice"))
 
 
+# Stock's OK box (11.25): Enter, O, Esc and N each answer its one button.
+OK_LABEL = "OK"
+KEY_ENTER = 1
+LOSS_TEXT = {1: "Your squad was defeated at ", 3: "Your unconscious mercs were captured at "}
+
+
+def wait_box(probe, value, text, deadline, guard):
+    return wait_campaign_box(lambda: query(probe, "BATTLE_NOTICE_UI", "battle_notice_ui", deadline, guard), "battle_notice_ui",
+                             validate, scope, scope(value), deadline, text, (OK_LABEL,))
+
+
 def send_key(probe, value, key, deadline, guard, record):
     # Record the attempt before sending; ambiguity is never retried.
-    attempt = {"scope": list(scope(value)), "armed": value["armed"], "key": key, "replay_forbidden": True}
+    attempt = {"scope": list(scope(value)), "key": key, "replay_forbidden": True}
     record["inputs"].append(attempt)
-    request = probe.send("BATTLE_NOTICE_INPUT", *scope(value), value["armed"], key)
+    request = probe.send("BATTLE_NOTICE_INPUT", *scope(value), key)
     reply = probe.receive(request, "battle_notice_input", deadline, guard)
     attempt["reply"] = deepcopy(reply)
     if (not isinstance(reply, dict) or set(reply) != {"request", "kind", "queued", "key", "queued_events", "input_count"} or
@@ -82,27 +95,17 @@ def acknowledge_loss(probes, guard, deadline, evidence, *, outcome):
             sum(value["local_leader"] for value in campaigns) != 1):
         raise MovementFailure("battle notice lacks a shared paused tactical campaign")
     sender = next(index for index, value in enumerate(campaigns) if not value["local_leader"])
-    if any(not value["enabled"] or value["pending"] or value["armed"] for value in views):
-        raise MovementFailure("battle notice input is already busy or has an unexpected selection")
+    if any(not value["enabled"] or value["pending"] for value in views):
+        raise MovementFailure("battle notice input is already busy")
     before = query(probes[sender], "CAMPAIGN_UI", "campaign_ui", deadline, guard)
     validate_ui(before)
     previous = before["action_result"]["request_id"] if before["action_result"] else 0
     record = {"sender": sender + 1, "nonleader": True, "choice": "continue-to-campaign", "views": deepcopy(views),
               "campaign": deepcopy(campaigns), "inputs": [], "applied": False}
     evidence.setdefault("battle_notice_acknowledgements", []).append(record)
-    send_key(probes[sender], views[sender], 1, deadline, guard, record)
-    while time.monotonic() < deadline:
-        armed = query(probes[sender], "BATTLE_NOTICE_UI", "battle_notice_ui", deadline, guard)
-        if not validate(armed) or scope(armed) != scope(views[sender]) or not armed["enabled"] or armed["pending"]:
-            raise MovementFailure("battle notice changed while arming the answer; no replay")
-        if armed["armed"] == 9:
-            break
-        if armed["armed"]:
-            raise MovementFailure("battle notice input armed a different answer")
-        time.sleep(0.01)
-    else:
-        raise MovementFailure("battle notice choice was not armed before the deadline; no replay")
-    send_key(probes[sender], armed, 2, deadline, guard, record)
+    shown = wait_box(probes[sender], views[sender], LOSS_TEXT[views[sender]["outcome"]], deadline, guard)
+    record["box"] = deepcopy(shown["box"])
+    send_key(probes[sender], views[sender], KEY_ENTER, deadline, guard, record)
     while time.monotonic() < deadline:
         ui = query(probes[sender], "CAMPAIGN_UI", "campaign_ui", deadline, guard)
         validate_ui(ui)

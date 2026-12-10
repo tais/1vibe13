@@ -32,26 +32,21 @@ inline const wchar_t* FullEngineCoopClientMeanwhileTitle(CoopSession::CoopCampai
 	return L"Campaign scene";
 }
 
-// Presentation-only scene skipping requires Skip followed by
-// a separately pressed Enter; key repeat, stale state and reconnect cannot
-// acknowledge a scene. The request's authentication/revisions are filled by Client.
+// Presentation-only answer to a shared Meanwhile scene (11.25): stock's
+// message box answers on a fresh press of its key or a click on its button, so
+// key repeat, a key held from before, stale state and reconnect cannot skip a
+// scene. The request's authentication/revisions are filled by Client.
 class FullEngineCoopClientMeanwhileInput
 {
 public:
-	enum class Key : unsigned { None, Skip, Confirm, Cancel, Count };
+	enum class Key : unsigned { None, Skip, Count };
 	void reset() noexcept { *this = {}; }
 	void synchronize(const CoopSession::CoopCampaignStatus* status,
 		const CoopSession::CoopCampaignGroups* groups, bool enabled, bool pending) noexcept
 	{
 		const bool valid = status && groups && CoopSession::ValidCoopCampaignStatus(*status) &&
 			CoopSession::ValidCoopCampaignGroups(*groups) && groups->sessionEpoch == status->sessionEpoch && status->meanwhile.id;
-		const auto session = valid ? status->sessionEpoch : 0;
-		const auto control = valid ? status->timeControlRevision : 0;
-		const auto revision = valid ? groups->revision : 0;
-		const auto notice = valid ? status->meanwhile.id : 0;
-		if (!enabled || pending || session != session_ || control != control_ || revision != groups_ || notice != notice_)
-			armed_ = 0;
-		session_ = session; control_ = control; groups_ = revision; notice_ = notice;
+		notice_ = valid ? status->meanwhile.id : 0;
 		enabled_ = enabled && valid && !pending;
 	}
 	std::optional<CoopSession::CoopCampaignActionRequest> handle(Key key, bool down, bool up,
@@ -65,24 +60,15 @@ public:
 		if (!down) return {};
 		const bool wasHeld = held_[index]; held_[index] = true;
 		if (wasHeld || !enabled_) return {};
-		if (key == Key::Cancel) { armed_ = 0; return {}; }
-		if (key == Key::Skip)
-		{
-			armed_ = static_cast<unsigned>(CoopSession::CoopCampaignAction::SkipMeanwhile);
-			return {};
-		}
-		if (key != Key::Confirm || !armed_) return {};
 		CoopSession::CoopCampaignActionRequest request;
-		request.action = static_cast<CoopSession::CoopCampaignAction>(armed_);
-		request.decision = notice_; armed_ = 0;
+		request.action = CoopSession::CoopCampaignAction::SkipMeanwhile;
+		request.decision = notice_;
 		return request;
 	}
-	unsigned armed() const noexcept { return armed_; }
 	bool enabled() const noexcept { return enabled_; }
 private:
 	std::array<bool, static_cast<unsigned>(Key::Count)> held_{};
-	std::uint64_t session_ = 0, control_ = 0, groups_ = 0, notice_ = 0;
-	unsigned armed_ = 0;
+	std::uint64_t notice_ = 0;
 	bool enabled_ = false;
 };
 #endif

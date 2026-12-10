@@ -7423,15 +7423,17 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapAssignPanel.cpp" coop_map_a
 strip_cxx_comments(coop_map_assign_panel_raw coop_map_assign_panel_source)
 require_ordered_fragments(coop_map_assign_panel_source
   "The client's assignment boxes must be stock's popup boxes, centred but for the squad box (CreateSquadBox), placed as DetermineBoxPositions places them, the message DoMapMessageBox's OK (YES and NO for the militia fee's question)"
+  "message.buttons = {view->ok, view->no};"
+  "message.buttonCount = view->no != nullptr ? 2 : 1;"
+  "box.render(&message);"
   "(column > 0 && Drawn.boxes[column - 1].kind == Box::None))"
   "x = before.x + before.width;"
   "y = before.y + (column == 1 ? before.lineHeight * view->parentLine : 0);"
   "popup.centred = box->kind != FullEngineCoopClientMapAssign::Box::Squad;"
   "Boxes[column].render(&popup);"
   "for (std::size_t column = Boxes.size(); column-- > 0;)"
-  "message.buttons = {view->ok, view->no};"
-  "message.buttonCount = view->no != nullptr ? 2 : 1;"
-  "Message.render(&message);")
+  "RenderMessage(Message, Drawn, view);"
+  "RenderMessage(CampaignMessage, CampaignDrawn, view);")
 foreach(coop_map_assign_panel_forbidden IN ITEMS "guiSAVEBUFFER" "Text.h" "ghAssignmentBox" "ghTrainingBox"
     "ghAttributeBox" "ghRepairBox" "ghEpcBox" "fShowAssignmentMenu" "CreateAssignmentsBox" "PauseGame"
     "DoMapMessageBox(" "DoScreenIndependantMessageBox" "SetSoldierAssignment" "MapScreenHandle")
@@ -8184,7 +8186,7 @@ require_ordered_fragments(coop_map_battle_screen_source
   "if (event.usEvent == KEY_DOWN || event.usEvent == LEFT_BUTTON_UP)"
   "HandleMapTime(runtime, FullEngineCoopClientMapTime::Control::Pause, *campaign, localLeader);"
   "RenderMapNotice(haveCampaign ? &campaign : nullptr);"
-  "RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapTimeLead.shown());"
+  "RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapTimeLead.shown() &&"
   "if (HandleMapNoticeInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;"
   "if (HandleMapPausedInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;"
   "if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;")
@@ -8218,7 +8220,7 @@ require_ordered_fragments(coop_time_lead_screen_source
   "message.no = MapTimeLead.question() ? pMessageStrings[MSG_NO] : nullptr;"
   "MapTimeLead.synchronize(MapShown ? campaign : nullptr, localLeader, MapTimeLeadUsable(runtime));"
   "RenderMapTimeLead();"
-  "RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapTimeLead.shown());")
+  "RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapTimeLead.shown() &&")
 require_ordered_fragments(coop_time_lead_screen_source
   "The co-op Screen's boxes on the time controls must take every key and click and send only the answer (S5d)"
   "bool HandleMapTimeLeadInput(FullEngineCoopClientRuntime& runtime, const InputAtom& event,"
@@ -8710,8 +8712,9 @@ require_ordered_fragments(coop_auto_bandage_screen_source
   "if (HandleTacticalBoxInput(event))"
   "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);"
   "if (!TacticalBoxDrawn) RenderFullEngineCoopClientMapAssignMessage(nullptr);"
-  "if (TacticalBoxShown()) return input;"
-  "(void)RenderMeanwhile(GetFullEngineCoopClientRuntime());"
+  "if (TacticalBoxShown() || CampaignBoxDrawn) return input;"
+  "(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());"
+  "RenderCampaignBox(true);"
   "RenderTacticalBox();")
 foreach(coop_tactical_box_forbidden IN ITEMS
     "Return to map? Enter: confirm"
@@ -8726,13 +8729,90 @@ endforeach()
 file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_client.cpp" coop_tactical_box_driver_source)
 require_ordered_fragments(coop_tactical_box_driver_source
   "The test client must report the tactical box with the return and hand-over controls and send stock's Y and N (11.24)"
-  "void PrintTacticalBox() noexcept"
+  "void PrintBox(const FullEngineCoopClientMapAssignDrawn& drawn) noexcept"
   "PrintAsciiField(\"text\", drawn.message ? drawn.text.data() : L\"\");"
+  "void PrintTacticalBox() noexcept { PrintBox(GetFullEngineCoopClientMapAssignDrawn()); }"
   "void ReplyReturnMapUi(std::uint64_t request) noexcept"
   "PrintTacticalBox();"
   "void ReplyHandOverUi(std::uint64_t request) noexcept"
   "if (ready) PrintTacticalBox();"
   "std::string_view(\"RZSCPDWJBLYN\")")
+
+# 11.25: the campaign's shared decisions ask in stock's message box: the
+# Meanwhile scene in its "Meanwhile....." box (one Skip button: co-op cannot
+# play the scene), a battle's notice in an OK box, the enemy's surrender offer
+# in stock's "Surrender?" YES/NO box. The box answers on stock's keys or a
+# click, at once: no more choose-then-Enter text lines. It is its own box, so
+# the tactical frame's release of the shared one cannot take it down.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_campaign_box_raw)
+strip_cxx_comments(coop_campaign_box_raw coop_campaign_box_source)
+require_ordered_fragments(coop_campaign_box_source
+  "The campaign's decisions must ask in stock's message box, answered on stock's keys and buttons (11.25)"
+  "enum class CampaignBox : std::uint8_t { None, Meanwhile, Notice, Surrender };"
+  "if (box == CampaignBoxKind && decision == CampaignBoxDecision) return;"
+  "if (CaptureFullEngineCoopClientMeanwhileControls(scene))"
+  "if (CaptureFullEngineCoopClientBattleNoticeControls(notice))"
+  "if (CaptureFullEngineCoopClientSurrenderControls(surrender))"
+  "pMessageStrings[MSG_MEANWHILE], FullEngineCoopClientMeanwhileTitle(status.meanwhile.scene));"
+  "Message[STR_SURRENDER]);"
+  "if (box != CampaignBox::None && !pending && GetFullEngineCoopClientRuntime().campaignStatus(status, leader) &&"
+  "message.ok = pMessageStrings[box == CampaignBox::Meanwhile ? MSG_SKIP : box == CampaignBox::Surrender ? MSG_YES : MSG_OK];"
+  "message.no = box == CampaignBox::Surrender ? pMessageStrings[MSG_NO] : nullptr;"
+  "RenderFullEngineCoopClientCampaignMessage(&message);"
+  "RenderFullEngineCoopClientCampaignMessage(nullptr);"
+  "if (CampaignBoxWholeScreen) SetRenderFlags(RENDER_FLAG_FULL);"
+  "const bool yes = key == ENTER || (question ? key == 'y' : key == 'o');"
+  "if (!yes && key != ESC && key != 'n') return read;"
+  "if (button >= 0 && button == CampaignBoxPressed)"
+  "const auto answer = input.handle(key, read.down, read.up && !read.down, status, groups, enabled, pending);"
+  "if (read.down && read.up) (void)input.handle(key, false, true, status, groups, enabled, pending);"
+  "RenderCampaignBox(false);"
+  "RenderCampaignBox(true);"
+  "(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());"
+  "RenderCampaignBox(true);"
+  "KeepCampaignBoxPress(CampaignBox::Meanwhile, sceneControls.notice);"
+  "FeedCampaignBox(MeanwhileInput, FullEngineCoopClientMeanwhileInput::Key::Skip, read,"
+  "KeepCampaignBoxPress(CampaignBox::Notice, notice.notice);"
+  "FeedCampaignBox(BattleNoticeInput, FullEngineCoopClientBattleNoticeInput::Key::Continue, read,"
+  "KeepCampaignBoxPress(CampaignBox::Surrender, surrender.offer);"
+  "const CampaignBoxEvent read = ReadCampaignBoxEvent(event, true);"
+  "FeedCampaignBox(SurrenderInput, read.yes ? Key::Surrender : Key::Fight, read,")
+foreach(coop_campaign_box_forbidden IN ITEMS
+    "bool RenderMeanwhile(" "bool RenderBattleNotice(" "bool RenderSurrender("
+    "S: skip scene" "C: continue" "N: continue fighting" "Enter: confirm   Esc: cancel")
+  string(FIND "${coop_campaign_box_source}" "${coop_campaign_box_forbidden}" coop_campaign_box_forbidden_position)
+  if(NOT coop_campaign_box_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The campaign's decisions must ask in stock's message box (11.25), not '${coop_campaign_box_forbidden}'")
+  endif()
+endforeach()
+foreach(coop_campaign_box_input IN ITEMS Meanwhile BattleNotice Surrender)
+  file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClient${coop_campaign_box_input}Input.h" coop_campaign_box_input_raw)
+  strip_cxx_comments(coop_campaign_box_input_raw coop_campaign_box_input_source)
+  foreach(coop_campaign_box_input_forbidden IN ITEMS "armed_" "Confirm" "Cancel")
+    string(FIND "${coop_campaign_box_input_source}" "${coop_campaign_box_input_forbidden}" coop_campaign_box_input_position)
+    if(NOT coop_campaign_box_input_position EQUAL -1)
+      message(FATAL_ERROR "The ${coop_campaign_box_input} input answers on the box's press (11.25); it must not keep '${coop_campaign_box_input_forbidden}'")
+    endif()
+  endforeach()
+  require_ordered_fragments(coop_campaign_box_input_source
+    "The ${coop_campaign_box_input} input must answer on a fresh press of the box's key only (11.25)"
+    "if (up) { held_[index] = false; return {}; }"
+    "const bool wasHeld = held_[index]; held_[index] = true;"
+    "if (wasHeld || !enabled_) return {};"
+    "CoopSession::CoopCampaignActionRequest request;")
+endforeach()
+require_ordered_fragments(coop_tactical_box_driver_source
+  "The test client must report the campaign decisions' box and send only stock's box keys (11.25)"
+  "void PrintCampaignBox() noexcept { PrintBox(GetFullEngineCoopClientCampaignMessageDrawn()); }"
+  "void ReplyMeanwhileUi(std::uint64_t request) noexcept"
+  "if (ready) PrintCampaignBox();"
+  "constexpr std::array<UINT32, 4> keys{{ENTER, 'o', ESC, 'n'}};"
+  "void ReplyBattleNoticeUi(std::uint64_t request) noexcept"
+  "if (ready) PrintCampaignBox();"
+  "constexpr std::array<UINT32, 4> keys{{ENTER, 'o', ESC, 'n'}};"
+  "void ReplySurrenderUi(std::uint64_t request) noexcept"
+  "if (ready) PrintCampaignBox();"
+  "constexpr std::array<UINT32, 4> keys{{'n', 'y', ENTER, ESC}};")
 
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the
@@ -10922,9 +11002,9 @@ extract_brace_bounded_slice(dedicated_live_client_screen_code
 require_ordered_fragments(shared_campaign_input
   "Native decisions must own input before ordinary campaign or tactical controls"
   "runtime.presentationView(presentation)" "CaptureFullEngineCoopClientMeanwhileControls(sceneControls)"
-  "MeanwhileInput.handle(" "runtime.requestCampaignAction(*answer)"
-  "CaptureFullEngineCoopClientBattleNoticeControls(notice)" "BattleNoticeInput.handle("
-  "CaptureFullEngineCoopClientSurrenderControls(surrender)" "SurrenderInput.handle("
+  "FeedCampaignBox(MeanwhileInput," "runtime.requestCampaignAction(*answer)"
+  "CaptureFullEngineCoopClientBattleNoticeControls(notice)" "FeedCampaignBox(BattleNoticeInput,"
+  "CaptureFullEngineCoopClientSurrenderControls(surrender)" "FeedCampaignBox(SurrenderInput,"
   "if (!presentationReady)" "Controller.synchronize(FullEngineCoopClientControllerView{})"
   "CampaignHireInput.handle(" "runtime.requestCampaignHire("
   "CampaignActionInput.reset()" "CampaignHireInput.reset()"

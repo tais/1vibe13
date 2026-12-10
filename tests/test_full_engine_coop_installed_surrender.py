@@ -4,11 +4,16 @@ from unittest.mock import patch
 
 import full_engine_coop_installed_surrender as surrender
 from test_full_engine_coop_installed_hiring_restore import snapshot
+from test_full_engine_coop_installed_meanwhile import box
 
 
-def view():
-    return dict(request=1, kind="surrender_ui", ready=True, session=2, control_revision=4,
-                groups_revision=3, offer=8, armed=0, enabled=True, pending=False)
+def view(**changes):
+    return dict(dict(request=1, kind="surrender_ui", ready=True, session=2, control_revision=4,
+                     groups_revision=3, offer=8, enabled=True, pending=False, box=box()), **changes)
+
+
+def drawn(**changes):
+    return view(box=box(surrender.OFFER_TEXT, ("YES", "NO")), **changes)
 
 
 def feedback(result=None):
@@ -36,7 +41,7 @@ class Probe:
 
 
 class SurrenderTests(unittest.TestCase):
-    def scenario(self, choice="continue-fighting", armed=None, result=None):
+    def scenario(self, choice="continue-fighting", shown=None, result=None):
         values = [view(), view()]
         campaigns = snapshot()["campaign"]
         for index, value in enumerate(campaigns):
@@ -46,29 +51,29 @@ class SurrenderTests(unittest.TestCase):
         probes = [Probe(), Probe()]
         evidence = {}
         with patch.object(surrender, "paired_query", side_effect=[values, campaigns, [absent, absent]]), \
-                patch.object(surrender, "query", side_effect=[feedback(), armed or dict(view(), armed=7), feedback(result or receipt())]):
+                patch.object(surrender, "query", side_effect=[feedback(), shown or drawn(), feedback(result or receipt())]):
             surrender.answer_if_offered(probes, lambda: None, float("inf"), choice, evidence)
         return probes, evidence
 
-    def test_nonleader_uses_two_released_keys_and_exact_native_receipt(self):
+    def test_nonleader_answers_stocks_yes_no_box_with_n_and_exact_native_receipt(self):
         probes, evidence = self.scenario()
         self.assertEqual(probes[0].commands, [])
-        self.assertEqual(probes[1].commands, [("SURRENDER_INPUT", 2, 4, 3, 8, 0, 1),
-                                            ("SURRENDER_INPUT", 2, 4, 3, 8, 7, 3)])
+        self.assertEqual(probes[1].commands, [("SURRENDER_INPUT", 2, 4, 3, 8, 1)])
         result = evidence["surrender_answers"][0]
         self.assertTrue(result["applied"] and result["nonleader"])
         self.assertEqual(result["receipt"], receipt())
+        self.assertEqual(result["box"], drawn()["box"])
         self.assertTrue(all(value["replay_forbidden"] for value in result["inputs"]))
 
     def test_no_choice_never_implicitly_refuses_surrender(self):
         with self.assertRaisesRegex(surrender.MovementFailure, "explicit --surrender-choice"):
             self.scenario(choice=None)
 
-    def test_changed_offer_cannot_confirm_an_armed_answer(self):
-        for changed in (dict(view(), offer=9, armed=7), dict(view(), control_revision=5, armed=7),
-                        dict(view(), armed=8), dict(view(), enabled=False)):
+    def test_changed_or_foreign_box_gets_no_answer(self):
+        for changed in (drawn(offer=9), drawn(control_revision=5), drawn(enabled=False),
+                        view(box=box("Surrender?", ("YES", "NO"))), view(box=box(surrender.OFFER_TEXT, ("OK",)))):
             with self.subTest(changed=changed), self.assertRaises(surrender.MovementFailure):
-                self.scenario(armed=changed)
+                self.scenario(shown=changed)
 
     def test_cached_wrong_or_rejected_receipt_cannot_certify_an_answer(self):
         for changed in (dict(receipt(), action=8), dict(receipt(), decision=9), dict(receipt(), session=3),
@@ -77,8 +82,10 @@ class SurrenderTests(unittest.TestCase):
                 self.scenario(result=changed)
 
     def test_malformed_ui_cannot_enable_input(self):
-        for changed in (dict(view(), armed=True), dict(view(), offer=0), dict(view(), armed=9),
-                        dict(view(), pending=True), dict(view(), enabled=1), dict(view(), extra=3)):
+        missing = view(); del missing["box"]
+        for changed in (view(armed=0), view(offer=0), missing, view(box=dict(box(), extra=1)),
+                        view(box=dict(box(surrender.OFFER_TEXT, ("YES", "NO")), button_count=3)),
+                        view(pending=True), view(enabled=1), view(extra=3)):
             with self.subTest(changed=changed), self.assertRaises(surrender.MovementFailure):
                 surrender.validate(changed)
         value = view(); before = deepcopy(value)

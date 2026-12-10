@@ -947,33 +947,28 @@ void BattleNoticeConfirmation()
 	f.status.phase = CoopCampaignPhase::Tactical;
 	f.status.battleNotice = {11, CoopCampaignBattleNoticeKind::Defeated, 9, 1, 0};
 	auto key = [&](K k, bool down = true, bool up = false) { return input.handle(k, down, up, &f.status, &f.groups, f.enabled, f.pending); };
-	CHECK(!key(K::Confirm), "Enter alone cannot acknowledge an unselected native outcome");
-	CHECK(!key(K::Continue) && input.armed() == 9, "explicit Continue still requires confirmation");
-	CHECK(!key(K::Confirm), "held Enter cannot confirm a later Continue choice");
-	(void)key(K::Confirm, false, true);
-	const auto answer = key(K::Confirm);
+	CHECK(!key(K::None), "no key, no answer");
+	const auto answer = key(K::Continue);
 	CHECK(answer && answer->action == CoopCampaignAction::AcknowledgeBattleNotice && answer->decision == 11 &&
-		!answer->requestId && !answer->sessionEpoch && !answer->controlRevision && !input.armed(),
-		"new Enter submits only the displayed native notice; core supplies authenticated request lineage");
-	CHECK(!key(K::Confirm), "held key cannot replay the acknowledgement");
-	for (unsigned change = 0; change != 8; ++change)
+		!answer->requestId && !answer->sessionEpoch && !answer->controlRevision,
+		"stock's OK answers on the press with only the displayed notice; core supplies authenticated request lineage");
+	CHECK(!key(K::Continue), "a held key cannot replay the acknowledgement");
+	for (unsigned change = 0; change != 4; ++change)
 	{
-		Fixture changed; FullEngineCoopClientBattleNoticeInput confirm;
+		Fixture changed; FullEngineCoopClientBattleNoticeInput fresh;
 		changed.status.phase = CoopCampaignPhase::Tactical; changed.status.battleNotice = f.status.battleNotice;
-		(void)confirm.handle(K::Continue, true, false, &changed.status, &changed.groups, true, false);
-		if (change == 0) ++changed.status.timeControlRevision;
-		if (change == 1) ++changed.groups.revision;
-		if (change == 2) ++changed.status.battleNotice.id;
-		if (change == 3) ++changed.status.sessionEpoch;
-		if (change == 4) changed.status.battleNotice = {};
-		if (change == 5) changed.enabled = false;
-		if (change == 6) changed.pending = true;
-		if (change == 7) confirm.reset();
-		CHECK(!confirm.handle(K::Confirm, true, false, &changed.status, &changed.groups, changed.enabled, changed.pending) && !confirm.armed(),
-			"stale status, reconnect or blocked input cannot acknowledge the retained choice");
+		if (change == 0) changed.status.battleNotice = {};
+		if (change == 1) ++changed.groups.sessionEpoch;
+		if (change == 2) changed.enabled = false;
+		if (change == 3) changed.pending = true;
+		CHECK(!fresh.handle(K::Continue, true, false, &changed.status, &changed.groups, changed.enabled, changed.pending),
+			"no notice, another session's groups, a blocked input or a request in flight cannot acknowledge");
 	}
-	input.reset(); (void)key(K::Continue); (void)key(K::Cancel);
-	CHECK(!key(K::Confirm), "cancel removes the acknowledgement choice");
+	FullEngineCoopClientBattleNoticeInput held;
+	(void)held.handle(K::Continue, true, false, &f.status, &f.groups, true, true);
+	CHECK(!held.handle(K::Continue, true, false, &f.status, &f.groups, true, false), "a key held from before cannot acknowledge");
+	(void)held.handle(K::Continue, false, true, &f.status, &f.groups, true, false);
+	CHECK(held.handle(K::Continue, true, false, &f.status, &f.groups, true, false).has_value(), "its fresh press acknowledges");
 }
 
 void ReturnToMapConfirmation()
@@ -1124,31 +1119,25 @@ void SurrenderConfirmation()
 		Fixture f; FullEngineCoopClientSurrenderInput input;
 		f.status.phase = CoopCampaignPhase::Tactical; f.status.surrenderOffer = 11;
 		auto key = [&](K k, bool down = true, bool up = false) { return input.handle(k, down, up, &f.status, &f.groups, f.enabled, f.pending); };
-		CHECK(!key(K::Confirm), "unselected confirmation cannot answer surrender");
-		CHECK(!key(choice) && input.armed(), "both choices require explicit confirmation");
-		CHECK(!key(K::Confirm), "held Enter cannot confirm a later choice");
-		(void)key(K::Confirm, false, true);
-		const auto answer = key(K::Confirm);
+		CHECK(!key(K::None), "no key, no answer");
+		const auto answer = key(choice);
 		CHECK(answer && answer->decision == 11 && answer->action == (choice == K::Fight ?
 			CoopCampaignAction::DeclineSurrender : CoopCampaignAction::AcceptSurrender) &&
-			!answer->sessionEpoch && !answer->controlRevision && !answer->requestId && !input.armed(),
-			"released Enter emits only the exact displayed choice; Client owns request lineage");
-		CHECK(!key(K::Confirm), "held confirmation cannot replay the consumed choice");
+			!answer->sessionEpoch && !answer->controlRevision && !answer->requestId,
+			"stock's YES/NO answers on the press with only the displayed offer; Client owns request lineage");
+		CHECK(!key(choice), "a held key cannot replay the answer");
 	}
-	for (unsigned change = 0; change != 7; ++change)
+	for (unsigned change = 0; change != 4; ++change)
 	{
 		Fixture f; FullEngineCoopClientSurrenderInput input;
 		f.status.phase = CoopCampaignPhase::Tactical; f.status.surrenderOffer = 11;
-		(void)input.handle(K::Fight, true, false, &f.status, &f.groups, true, false);
-		if (change == 0) ++f.status.timeControlRevision;
-		if (change == 1) ++f.groups.revision;
-		if (change == 2) ++f.status.surrenderOffer;
-		if (change == 3) ++f.status.sessionEpoch;
-		if (change == 4) f.status.surrenderOffer = 0;
-		if (change == 5) f.enabled = false;
-		if (change == 6) f.pending = true;
-		CHECK(!input.handle(K::Confirm, true, false, &f.status, &f.groups, f.enabled, f.pending) && !input.armed(),
-			"changed authority, offer, readiness or outstanding request cancels armed answers");
+		if (change == 0) f.status.surrenderOffer = 0;
+		if (change == 1) ++f.groups.sessionEpoch;
+		if (change == 2) f.enabled = false;
+		if (change == 3) f.pending = true;
+		CHECK(!input.handle(K::Fight, true, false, &f.status, &f.groups, f.enabled, f.pending) &&
+			!input.handle(K::Surrender, true, false, &f.status, &f.groups, f.enabled, f.pending),
+			"no offer, another session's groups, a blocked input or a request in flight cannot answer");
 	}
 }
 

@@ -85,7 +85,7 @@ class BoundaryProbe:
         # The battle is entered on stock's pre-battle panel (S4a): the map's
         # drawn state, and one plain left click on its Go to Sector button.
         panel_input = (verb == "MAP" and len(args) == 2) or (verb == "CLICK" and len(args) == 3 and args[-1] == "LEFT")
-        notice_input = verb == "BATTLE_NOTICE_INPUT" and len(args) == 6 and args[-1] in (1, 2)
+        notice_input = verb == "BATTLE_NOTICE_INPUT" and len(args) == 5 and args[-1] == 1
         # A won sector stays loaded; only M (arm, stock's map key) and Enter (confirm) may leave it.
         return_input = verb == "RETURN_MAP_INPUT" and len(args) == 6 and args[-1] in (1, 2) and args[-2] in (0, 1)
         if not (observation or time_input or panel_input or notice_input or return_input):

@@ -106,25 +106,28 @@ void Input()
 	using Key = FullEngineCoopClientMeanwhileInput::Key;
 	auto s = Status(); auto g = Groups(); FullEngineCoopClientMeanwhileInput input;
 	auto key = [&](Key k, bool down = true, bool up = false) { return input.handle(k,down,up,&s,&g,true,false); };
-	CHECK(!key(Key::Confirm) && !key(Key::Skip) && input.armed() == 10 && !key(Key::Confirm),
-		"Skip requires a separately pressed Enter; held confirmation cannot approve a later selection");
-	(void)key(Key::Confirm,false,true); const auto answer = key(Key::Confirm);
+	CHECK(!key(Key::None), "no key, no answer");
+	const auto answer = key(Key::Skip);
 	CHECK(answer && answer->action == CoopCampaignAction::SkipMeanwhile && answer->decision == s.meanwhile.id &&
-		!answer->sessionEpoch && !answer->requestId && !key(Key::Confirm), "presentation submits only the explicit scene; core binds identity and lineage");
-	for (unsigned fault = 0; fault != 9; ++fault)
+		!answer->sessionEpoch && !answer->requestId, "stock's box answers on the press with only the shown scene; core binds identity and lineage");
+	CHECK(!key(Key::Skip), "a held key cannot answer again");
+	(void)key(Key::Skip,false,true);
+	CHECK(key(Key::Skip).has_value(), "a fresh press after its release answers (the authority refuses a consumed scene)");
+	for (unsigned fault = 0; fault != 4; ++fault)
 	{
-		auto changed = s; auto groups = g; FullEngineCoopClientMeanwhileInput held;
-		(void)held.handle(Key::Skip,true,false,&changed,&groups,true,false);
-		if (fault == 0) ++changed.timeControlRevision;
-		if (fault == 1) ++groups.revision;
-		if (fault == 2) ++changed.meanwhile.id;
-		if (fault == 3) ++changed.sessionEpoch;
-		if (fault == 4) changed.meanwhile = {};
-		if (fault == 5) held.reset();
-		if (fault == 6) (void)held.handle(Key::Cancel,true,false,&changed,&groups,true,false);
-		CHECK(!held.handle(Key::Confirm,true,false,&changed,&groups,fault != 7,fault == 8) && !held.armed(),
-			"stale scene/control/groups, reconnect, cancellation and outstanding requests discard armed skips");
+		auto changed = s; auto groups = g; FullEngineCoopClientMeanwhileInput fresh;
+		if (fault == 0) changed.meanwhile = {};
+		if (fault == 1) ++groups.sessionEpoch;
+		CHECK(!fresh.handle(Key::Skip,true,false,&changed,&groups,fault != 2,fault == 3),
+			"no scene, another session's groups, a blocked input or a request in flight cannot skip");
 	}
+	// A key pressed while blocked (this player's request in flight) stays
+	// held: only a fresh press after its release answers.
+	FullEngineCoopClientMeanwhileInput held;
+	(void)held.handle(Key::Skip,true,false,&s,&g,true,true);
+	CHECK(!held.handle(Key::Skip,true,false,&s,&g,true,false), "a key held from before cannot answer");
+	(void)held.handle(Key::Skip,false,true,&s,&g,true,false);
+	CHECK(held.handle(Key::Skip,true,false,&s,&g,true,false).has_value(), "its fresh press answers");
 	// Behind the scene the map's own controls stay off: stock's Tactical
 	// button and the boxes on the time controls (S5d), even with the leader
 	// offline.

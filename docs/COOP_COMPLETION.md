@@ -9029,3 +9029,76 @@ Evidence:
 - The exit grid, map edge, NPC dialogue, time-lead, map time, drop, inventory,
   cursor, camera, Drassen militia, reinforcements, wilderness notice,
   contracts and assignment menu probes pass.
+
+## 11.25: the campaign's shared decisions ask in stock's message boxes
+
+Three shared decisions stood in lines of text over the view, each answered
+with a letter and then Enter: a Meanwhile scene (`S`, then Enter), a battle's
+notice (`C`, then Enter) and the enemy's surrender offer (`N` or `Y`, then
+Enter). The client now asks them in stock's message box, which answers at
+once, on a key or a click:
+- A Meanwhile scene: stock's `BringupMeanwhileBox` asks "Meanwhile....." with
+  OK (play the scene) and SKIP. Co-op cannot play the scene, so the box keeps
+  only the one button, stock's Skip, and says which scene it is: "Meanwhile.....
+  The Queen learns of your first battle. Co-op skips the scene; its effects
+  still apply."
+- A battle's notice: an OK box with the outcome, for example "Your squad was
+  defeated at A9 (level 0)." or "Enemy forces attacked the militia at B9. The
+  militia held: 0 militia lost, 10 enemies killed."
+- The surrender offer: stock's "Surrender?" YES/NO box (`Message[STR_SURRENDER]`,
+  asked after the enemy's demand), as "The enemy offers to take your squad
+  prisoner. Surrender?" YES surrenders, NO fights on.
+
+Stock's message-box keys answer it: Enter or Y for YES, Esc or N for NO; on a
+box of one button Enter, Esc, N and O all answer it. A button answers when it
+is released where it was pressed. Either player answers; the box closes on
+the answer, as stock's does, and on the other screen once the authority
+applies it. A refused answer leaves the decision standing, and its box
+returns. While this player's answer is on its way the box is down, so it
+cannot be answered twice.
+
+The box stands over the map where DoMapMessageBox puts it, and over the
+tactical view where DoMessageBox does (centred on the whole screen). It is
+its own box: the map's menus and questions, and the tactical confirmations
+(11.24), share another one, which the tactical view releases every frame.
+While it stands the cursor is stock's arrow, the map's "Game Paused" box (S5c)
+waits behind it, and every key and click goes to it, as before.
+
+The three inputs no longer arm a choice. Each answers on a fresh press of its
+key: a key held from before, key repeat, a request in flight, a decision of
+another session or no decision at all cannot answer.
+
+The test client:
+- `MEANWHILE_UI`, `BATTLE_NOTICE_UI` and `SURRENDER_UI` report the box (shown,
+  rect, buttons, text, labels) and no longer an armed choice;
+- `MEANWHILE_INPUT`, `BATTLE_NOTICE_INPUT` and `SURRENDER_INPUT` take the
+  decision's scope and one of stock's box keys (Enter, O, Esc, N; for the
+  surrender N, Y, Enter, Esc).
+
+Tests:
+- Native: each input answers on the press with only the shown decision, and
+  refuses a held key, no decision, another session's groups, a blocked input
+  and a request in flight.
+- The probes' helpers wait for the box, check its words and buttons, and send
+  one key: the Meanwhile skip (Enter on Skip), the defeat and capture notices
+  and the militia notice (Enter on OK), the surrender (N on NO). Unit tests
+  cover a box for another decision, with other words or other buttons.
+- Ratchet: an 11.25 block pins the box choice, its words and buttons, its
+  drawing and release, the key and click reading, and the three inputs'
+  one-press answer. The old text prompts and render functions are forbidden.
+
+Evidence (headless, 1366x768):
+- The militia battle probe (held): both clients drew the Meanwhile box over
+  the map at (508, 264), 349 by 99, with the one button "Skip"; the
+  non-leader's Enter skipped the scene with its exact Applied receipt. Then
+  both drew the militia notice's OK box at (508, 271), 349 by 86: "Enemy
+  forces attacked the militia at B9. The militia held: 0 militia lost, 10
+  enemies killed." The non-leader's Enter acknowledged it, and the clock ran
+  again.
+- Also passing: contracts (a Meanwhile scene skipped through the box),
+  drassen_militia and assignment_done (notices observed), and the 11.24 and
+  S5d boxes, whose drawing now shares the code: auto_bandage, hand_over and
+  time_lead.
+- Not run live: the surrender offer and the tactical defeat and capture
+  notices. Their probes run inside longer battle chains (a seeded defeat, a
+  surrender offer); the helpers they use are covered by unit tests only.

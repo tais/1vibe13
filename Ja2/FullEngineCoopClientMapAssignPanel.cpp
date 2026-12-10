@@ -13,11 +13,60 @@ FullEngineCoopClientMapAssignDrawn Drawn;
 // The three columns of boxes and the OK box.
 std::array<FullEngineCoopClientMapPopup, FullEngineCoopClientMapAssignColumns> Boxes;
 FullEngineCoopClientMapMessage Message;
+// The campaign's shared decisions (11.25), over the map or the tactical view
+// and apart from the boxes the map's own menus and questions draw.
+FullEngineCoopClientMapAssignDrawn CampaignDrawn;
+FullEngineCoopClientMapMessage CampaignMessage;
 
 void Forget(std::size_t column) noexcept
 {
 	Boxes[column].render(nullptr);
 	Drawn.boxes[column] = {};
+}
+
+void RenderMessage(FullEngineCoopClientMapMessage& box, FullEngineCoopClientMapAssignDrawn& record,
+	const FullEngineCoopClientMapAssignMessageView* view) noexcept
+{
+	if (view == nullptr || view->text == nullptr)
+	{
+		box.render(nullptr);
+		record.message = false;
+		record.text.fill(L'\0');
+		record.labels = {};
+		return;
+	}
+	// DoScreenIndependantMessageBox with MSG_BOX_FLAG_OK, on the map:
+	// DoMapMessageBox; the fee's question with MSG_BOX_FLAG_YESNO.
+	FullEngineCoopClientMapMessageView message;
+	message.text = view->text;
+	message.buttons = {view->ok, view->no};
+	message.buttonCount = view->no != nullptr ? 2 : 1;
+	message.pressed = view->pressed;
+	message.wholeScreen = view->wholeScreen;
+	box.render(&message);
+	const FullEngineCoopClientMapMessageDrawn& drawn = box.drawn();
+	record.message = drawn.shown;
+	if (!drawn.shown) return;
+	record.messageX = drawn.x;
+	record.messageY = drawn.y;
+	record.messageWidth = drawn.width;
+	record.messageHeight = drawn.height;
+	record.buttonCount = drawn.buttonCount;
+	record.buttonX = drawn.buttonX;
+	record.buttonY = drawn.buttonY;
+	record.buttonWidth = drawn.buttonWidth;
+	record.buttonHeight = drawn.buttonHeight;
+	record.pressed = drawn.pressed;
+	record.text.fill(L'\0');
+	for (std::size_t at = 0; at + 1 < record.text.size() && view->text[at] != L'\0'; ++at) record.text[at] = view->text[at];
+	record.labels = {};
+	for (std::size_t button = 0; button < record.labels.size() && button < drawn.buttonCount; ++button)
+	{
+		const wchar_t* label = button == 0 ? view->ok : view->no;
+		for (std::size_t at = 0; label != nullptr && at + 1 < record.labels[button].size() && label[at] != L'\0'; ++at)
+			record.labels[button][at] = label[at];
+	}
+	++record.frames;
 }
 }
 
@@ -104,51 +153,27 @@ FullEngineCoopClientMapAssignHit FullEngineCoopClientMapAssignAt(std::int32_t x,
 
 void RenderFullEngineCoopClientMapAssignMessage(const FullEngineCoopClientMapAssignMessageView* view) noexcept
 {
-	if (view == nullptr || view->text == nullptr)
-	{
-		Message.render(nullptr);
-		Drawn.message = false;
-		Drawn.text.fill(L'\0');
-		Drawn.labels = {};
-		return;
-	}
-	// DoScreenIndependantMessageBox with MSG_BOX_FLAG_OK, on the map:
-	// DoMapMessageBox; the fee's question with MSG_BOX_FLAG_YESNO.
-	FullEngineCoopClientMapMessageView message;
-	message.text = view->text;
-	message.buttons = {view->ok, view->no};
-	message.buttonCount = view->no != nullptr ? 2 : 1;
-	message.pressed = view->pressed;
-	message.wholeScreen = view->wholeScreen;
-	Message.render(&message);
-	const FullEngineCoopClientMapMessageDrawn& drawn = Message.drawn();
-	Drawn.message = drawn.shown;
-	if (!drawn.shown) return;
-	Drawn.messageX = drawn.x;
-	Drawn.messageY = drawn.y;
-	Drawn.messageWidth = drawn.width;
-	Drawn.messageHeight = drawn.height;
-	Drawn.buttonCount = drawn.buttonCount;
-	Drawn.buttonX = drawn.buttonX;
-	Drawn.buttonY = drawn.buttonY;
-	Drawn.buttonWidth = drawn.buttonWidth;
-	Drawn.buttonHeight = drawn.buttonHeight;
-	Drawn.pressed = drawn.pressed;
-	Drawn.text.fill(L'\0');
-	for (std::size_t at = 0; at + 1 < Drawn.text.size() && view->text[at] != L'\0'; ++at) Drawn.text[at] = view->text[at];
-	Drawn.labels = {};
-	for (std::size_t button = 0; button < Drawn.labels.size() && button < drawn.buttonCount; ++button)
-	{
-		const wchar_t* label = button == 0 ? view->ok : view->no;
-		for (std::size_t at = 0; label != nullptr && at + 1 < Drawn.labels[button].size() && label[at] != L'\0'; ++at)
-			Drawn.labels[button][at] = label[at];
-	}
-	++Drawn.frames;
+	RenderMessage(Message, Drawn, view);
 }
 
 std::int32_t FullEngineCoopClientMapAssignMessageButtonAt(std::int32_t x, std::int32_t y) noexcept
 {
 	return Message.buttonAt(x, y);
+}
+
+void RenderFullEngineCoopClientCampaignMessage(const FullEngineCoopClientMapAssignMessageView* view) noexcept
+{
+	RenderMessage(CampaignMessage, CampaignDrawn, view);
+}
+
+std::int32_t FullEngineCoopClientCampaignMessageButtonAt(std::int32_t x, std::int32_t y) noexcept
+{
+	return CampaignMessage.buttonAt(x, y);
+}
+
+const FullEngineCoopClientMapAssignDrawn& GetFullEngineCoopClientCampaignMessageDrawn() noexcept
+{
+	return CampaignDrawn;
 }
 
 const FullEngineCoopClientMapAssignDrawn& GetFullEngineCoopClientMapAssignDrawn() noexcept

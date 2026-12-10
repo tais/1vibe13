@@ -168,6 +168,39 @@ def paired_query(probes, verb, kind, deadline, guard):
     return [probe.receive(request, kind, deadline, guard) for probe, request in zip(probes, requests)]
 
 
+BOX_KEYS = {"shown", "rect", "button_count", "button", "button_no", "pressed", "text", "label", "label_no"}
+
+
+def validate_box(box):
+    """Stock's message box as the client's last frame drew it (11.24, 11.25)."""
+    if (not isinstance(box, dict) or set(box) != BOX_KEYS or type(box["shown"]) is not bool or
+            any(not isinstance(box[key], list) or len(box[key]) != 4 or any(type(item) is not int for item in box[key])
+                for key in ("rect", "button", "button_no")) or
+            not integer(box["button_count"], 0, 2) or type(box["pressed"]) is not int or
+            any(not isinstance(box[key], str) for key in ("text", "label", "label_no")) or
+            (box["shown"] and not box["button_count"])):
+        raise MovementFailure("invalid message box observation")
+    return True
+
+
+def wait_campaign_box(ask, kind, check, scope, expected, deadline, text, labels):
+    """A campaign decision's box (11.25), drawn for the exact decision shown:
+    its words start with text, its buttons read labels. ask() observes the
+    client once."""
+    while time.monotonic() < deadline:
+        value = ask()
+        if not check(value) or scope(value) != expected or not value["enabled"] or value["pending"]:
+            raise MovementFailure(f"{kind} changed while waiting for its box; no input sent")
+        box = value["box"]
+        if box["shown"]:
+            if (not box["text"].startswith(text) or box["button_count"] != len(labels) or
+                    [box["label"], box["label_no"]][:len(labels)] != list(labels)):
+                raise MovementFailure(f"{kind} is not stock's box: {box}")
+            return value
+        time.sleep(0.01)
+    raise MovementFailure(f"{kind} never drew its box; no input sent")
+
+
 # Saving while connected: the time leader's pause on the map may save the
 # campaign, which reconnects both clients on purpose.
 PAUSE_AUTOSAVE_MARKER = "[dedicated] pause autosave committed"

@@ -19,8 +19,10 @@ import re
 import tempfile
 import time
 
-from full_engine_coop_installed_battle_notice import scope, send_key, validate as validate_notice
-from full_engine_coop_installed_campaign import paired_query, qualification_guard, query, validate_action_result, validate_ui
+from full_engine_coop_installed_battle_notice import KEY_ENTER, OK_LABEL, scope, send_key, validate as validate_notice
+from full_engine_coop_installed_campaign import (
+    paired_query, qualification_guard, query, validate_action_result, validate_ui, wait_campaign_box,
+)
 from full_engine_coop_installed_contracts import press_run, ready_campaigns
 from full_engine_coop_installed_exit_grid import seed_victory, wait_count
 from full_engine_coop_installed_meanwhile import skip_first_battle, validate as validate_scene
@@ -44,7 +46,6 @@ HELD_OUTCOMES = ("held", "promoted", "held-loaded")
 MAP_RETURN_MARKER = "[dedicated] a campaign decision needs the map; returning to the strategic map"
 MILITIA_HELD, MILITIA_DEFEATED, SECTOR_LOST = 5, 6, 7
 ACKNOWLEDGE_BATTLE_NOTICE = 9
-KEY_CONTINUE, KEY_CONFIRM = 1, 2
 TIME_APPLIED, TIME_NATIVE_BLOCKED = 1, 5
 
 
@@ -149,17 +150,15 @@ def acknowledge(probes, guard, views, sender, timeout, evidence):
     previous = before["action_result"]["request_id"] if before["action_result"] else 0
     record = {"sender": sender, "views": deepcopy(views), "inputs": []}
     evidence["acknowledgement"] = record
-    send_key(probes[sender], views[sender], KEY_CONTINUE, deadline, guard, record)
-    while time.monotonic() < deadline:
-        armed = query(probes[sender], "BATTLE_NOTICE_UI", "battle_notice_ui", deadline, guard)
-        if not validate_notice(armed) or scope(armed) != scope(views[sender]):
-            raise SmokeFailure("the militia notice changed while arming the acknowledgement")
-        if armed["armed"] == ACKNOWLEDGE_BATTLE_NOTICE and armed["enabled"]:
-            break
-        time.sleep(0.05)
-    else:
-        raise SmokeFailure("the militia notice acknowledgement was never armed")
-    send_key(probes[sender], armed, KEY_CONFIRM, deadline, guard, record)
+    # Stock's OK box (11.25) tells the outcome; Enter answers it.
+    view = views[sender]
+    held = "held" if view["outcome"] == MILITIA_HELD else "were defeated"
+    text = (f"Enemy forces attacked the militia at {chr(ord('A') + view['y'] - 1)}{view['x']}. The militia {held}: "
+            f"{view['militia_lost']} militia lost, {view['enemies_killed']} enemies killed.")
+    shown = wait_campaign_box(lambda: query(probes[sender], "BATTLE_NOTICE_UI", "battle_notice_ui", deadline, guard),
+                              "battle_notice_ui", validate_notice, scope, scope(view), deadline, text, (OK_LABEL,))
+    record["box"] = deepcopy(shown["box"])
+    send_key(probes[sender], view, KEY_ENTER, deadline, guard, record)
     while time.monotonic() < deadline:
         ui = query(probes[sender], "CAMPAIGN_UI", "campaign_ui", deadline, guard)
         validate_ui(ui)

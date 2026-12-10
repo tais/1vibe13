@@ -594,86 +594,14 @@ void ReplyCampaignUi(std::uint64_t request) noexcept
 	std::fputs("}", stdout); FlushReply();
 }
 
-// One bounded native keyboard pair through the shipping screen input owner.
-// The test cannot nominate a request ID/revision for the wire or invoke native
-// gameplay. Every parameter identifies the exact currently displayed choice.
-void ReplyMeanwhileUi(std::uint64_t request) noexcept
-{
-	FullEngineCoopClientMeanwhileControls c;
-	const bool ready = CaptureFullEngineCoopClientMeanwhileControls(c);
-	std::printf("%s{\"request\":%llu,\"kind\":\"meanwhile_ui\",\"ready\":%s", ReplyPrefix,
-		static_cast<unsigned long long>(request), ready ? "true" : "false");
-	if (ready) std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"notice\":%llu,\"armed\":%u,\"enabled\":%s,\"pending\":%s",
-		static_cast<unsigned long long>(c.sessionEpoch), static_cast<unsigned long long>(c.controlRevision),
-		static_cast<unsigned long long>(c.groupsRevision), static_cast<unsigned long long>(c.notice), c.armed,
-		c.enabled ? "true" : "false", c.pending ? "true" : "false");
-	if (ready) std::printf(",\"scene\":%u", c.scene);
-	std::fputs("}", stdout); FlushReply();
-}
-
-void ReplyMeanwhileInput(std::uint64_t request, const std::array<std::uint64_t, 6>& values, unsigned& count) noexcept
-{
-	FullEngineCoopClientMeanwhileControls c;
-	if (count >= MaximumCampaignUiInputs || (GetCurrentScreen() != INIT_SCREEN && GetCurrentScreen() != GAME_SCREEN) ||
-		!CaptureFullEngineCoopClientMeanwhileControls(c) || !c.enabled || c.pending || GetInputQueueStatistics().queued ||
-		c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
-		c.notice != values[3] || c.armed != values[4] || !values[5] || values[5] > 3)
-	{ ReplyError(request, "meanwhile input requires the exact visible battle notice/confirmation and an idle input queue"); return; }
-	constexpr std::array<UINT32, 3> keys{{'s', ENTER, ESC}};
-	++count;
-	const auto before = GetInputQueueStatistics();
-	QueueEvent(KEY_DOWN, keys[values[5] - 1], 0); QueueEvent(KEY_UP, keys[values[5] - 1], 0);
-	const auto after = GetInputQueueStatistics();
-	if (after.accepted - before.accepted != 2 || after.queued != 2 || after.dropped != before.dropped || after.evictedForRelease != before.evictedForRelease)
-	{ ReplyError(request, "meanwhile key pair was not queued completely; input budget consumed"); return; }
-	std::printf("%s{\"request\":%llu,\"kind\":\"meanwhile_input\",\"queued\":true,\"key\":%u,\"queued_events\":2,\"input_count\":%u}",
-		ReplyPrefix, static_cast<unsigned long long>(request), static_cast<unsigned>(values[5]), count);
-	FlushReply();
-}
-
-void ReplyBattleNoticeUi(std::uint64_t request) noexcept
-{
-	FullEngineCoopClientBattleNoticeControls c;
-	const bool ready = CaptureFullEngineCoopClientBattleNoticeControls(c);
-	std::printf("%s{\"request\":%llu,\"kind\":\"battle_notice_ui\",\"ready\":%s", ReplyPrefix,
-		static_cast<unsigned long long>(request), ready ? "true" : "false");
-	if (ready) std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"notice\":%llu,\"armed\":%u,\"enabled\":%s,\"pending\":%s",
-		static_cast<unsigned long long>(c.sessionEpoch), static_cast<unsigned long long>(c.controlRevision),
-		static_cast<unsigned long long>(c.groupsRevision), static_cast<unsigned long long>(c.notice), c.armed,
-		c.enabled ? "true" : "false", c.pending ? "true" : "false");
-	if (ready) std::printf(",\"outcome\":%u,\"x\":%u,\"y\":%u,\"z\":%u,\"sector_control_lost\":%s,\"militia_lost\":%u,\"enemies_killed\":%u",
-		c.kind, c.x, c.y, c.z, c.sectorControlLost ? "true" : "false", c.militiaLost, c.enemiesKilled);
-	std::fputs("}", stdout); FlushReply();
-}
-
-void ReplyBattleNoticeInput(std::uint64_t request, const std::array<std::uint64_t, 6>& values, unsigned& count) noexcept
-{
-	FullEngineCoopClientBattleNoticeControls c;
-	if (count >= MaximumCampaignUiInputs || (GetCurrentScreen() != INIT_SCREEN && GetCurrentScreen() != GAME_SCREEN) ||
-		!CaptureFullEngineCoopClientBattleNoticeControls(c) || !c.enabled || c.pending || GetInputQueueStatistics().queued ||
-		c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
-		c.notice != values[3] || c.armed != values[4] || !values[5] || values[5] > 3)
-	{ ReplyError(request, "battle_notice input requires the exact visible battle notice/confirmation and an idle input queue"); return; }
-	constexpr std::array<UINT32, 3> keys{{'c', ENTER, ESC}};
-	++count;
-	const auto before = GetInputQueueStatistics();
-	QueueEvent(KEY_DOWN, keys[values[5] - 1], 0); QueueEvent(KEY_UP, keys[values[5] - 1], 0);
-	const auto after = GetInputQueueStatistics();
-	if (after.accepted - before.accepted != 2 || after.queued != 2 || after.dropped != before.dropped || after.evictedForRelease != before.evictedForRelease)
-	{ ReplyError(request, "battle_notice key pair was not queued completely; input budget consumed"); return; }
-	std::printf("%s{\"request\":%llu,\"kind\":\"battle_notice_input\",\"queued\":true,\"key\":%u,\"queued_events\":2,\"input_count\":%u}",
-		ReplyPrefix, static_cast<unsigned long long>(request), static_cast<unsigned>(values[5]), count);
-	FlushReply();
-}
-
 void PrintAsciiField(const char* name, const wchar_t* text) noexcept;
 
-// Stock's message box over the tactical view as the last frame drew it
-// (11.24): the YES/NO box of the return, the hand-over and auto-bandage, or
-// the OK box of a refusal. "button" is OK or YES, "button_no" NO.
-void PrintTacticalBox() noexcept
+// Stock's message box as the last frame drew it: over the tactical view
+// (11.24) the YES/NO box of the return, the hand-over and auto-bandage, or the
+// OK box of a refusal; over the map or the tactical view a campaign decision's
+// (11.25). "button" is OK, YES or SKIP, "button_no" NO.
+void PrintBox(const FullEngineCoopClientMapAssignDrawn& drawn) noexcept
 {
-	const FullEngineCoopClientMapAssignDrawn& drawn = GetFullEngineCoopClientMapAssignDrawn();
 	std::printf(",\"box\":{\"shown\":%s,\"rect\":[%d,%d,%d,%d],\"button_count\":%u,\"button\":[%d,%d,%d,%d],"
 		"\"button_no\":[%d,%d,%d,%d],\"pressed\":%d",
 		drawn.message ? "true" : "false", static_cast<int>(drawn.messageX), static_cast<int>(drawn.messageY),
@@ -687,6 +615,87 @@ void PrintTacticalBox() noexcept
 	PrintAsciiField("label_no", drawn.message ? drawn.labels[1].data() : L"");
 	std::printf("}");
 }
+
+// The tactical confirmations' box (11.24) and the campaign decisions' (11.25).
+void PrintTacticalBox() noexcept { PrintBox(GetFullEngineCoopClientMapAssignDrawn()); }
+void PrintCampaignBox() noexcept { PrintBox(GetFullEngineCoopClientCampaignMessageDrawn()); }
+
+// One bounded native keyboard pair through the shipping screen input owner.
+// The test cannot nominate a request ID/revision for the wire or invoke native
+// gameplay. Every parameter identifies the exact currently displayed choice.
+void ReplyMeanwhileUi(std::uint64_t request) noexcept
+{
+	FullEngineCoopClientMeanwhileControls c;
+	const bool ready = CaptureFullEngineCoopClientMeanwhileControls(c);
+	std::printf("%s{\"request\":%llu,\"kind\":\"meanwhile_ui\",\"ready\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), ready ? "true" : "false");
+	if (ready) std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"notice\":%llu,\"enabled\":%s,\"pending\":%s",
+		static_cast<unsigned long long>(c.sessionEpoch), static_cast<unsigned long long>(c.controlRevision),
+		static_cast<unsigned long long>(c.groupsRevision), static_cast<unsigned long long>(c.notice),
+		c.enabled ? "true" : "false", c.pending ? "true" : "false");
+	if (ready) std::printf(",\"scene\":%u", c.scene);
+	if (ready) PrintCampaignBox();
+	std::fputs("}", stdout); FlushReply();
+}
+
+void ReplyMeanwhileInput(std::uint64_t request, const std::array<std::uint64_t, 5>& values, unsigned& count) noexcept
+{
+	FullEngineCoopClientMeanwhileControls c;
+	if (count >= MaximumCampaignUiInputs || (GetCurrentScreen() != INIT_SCREEN && GetCurrentScreen() != GAME_SCREEN) ||
+		!CaptureFullEngineCoopClientMeanwhileControls(c) || !c.enabled || c.pending || GetInputQueueStatistics().queued ||
+		c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
+		c.notice != values[3] || !values[4] || values[4] > 4)
+	{ ReplyError(request, "meanwhile input requires the exact visible scene and an idle input queue"); return; }
+	// Stock's message-box keys; on the scene's box of one button each answers it.
+	constexpr std::array<UINT32, 4> keys{{ENTER, 'o', ESC, 'n'}};
+	++count;
+	const auto before = GetInputQueueStatistics();
+	QueueEvent(KEY_DOWN, keys[values[4] - 1], 0); QueueEvent(KEY_UP, keys[values[4] - 1], 0);
+	const auto after = GetInputQueueStatistics();
+	if (after.accepted - before.accepted != 2 || after.queued != 2 || after.dropped != before.dropped || after.evictedForRelease != before.evictedForRelease)
+	{ ReplyError(request, "meanwhile key pair was not queued completely; input budget consumed"); return; }
+	std::printf("%s{\"request\":%llu,\"kind\":\"meanwhile_input\",\"queued\":true,\"key\":%u,\"queued_events\":2,\"input_count\":%u}",
+		ReplyPrefix, static_cast<unsigned long long>(request), static_cast<unsigned>(values[4]), count);
+	FlushReply();
+}
+
+void ReplyBattleNoticeUi(std::uint64_t request) noexcept
+{
+	FullEngineCoopClientBattleNoticeControls c;
+	const bool ready = CaptureFullEngineCoopClientBattleNoticeControls(c);
+	std::printf("%s{\"request\":%llu,\"kind\":\"battle_notice_ui\",\"ready\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), ready ? "true" : "false");
+	if (ready) std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"notice\":%llu,\"enabled\":%s,\"pending\":%s",
+		static_cast<unsigned long long>(c.sessionEpoch), static_cast<unsigned long long>(c.controlRevision),
+		static_cast<unsigned long long>(c.groupsRevision), static_cast<unsigned long long>(c.notice),
+		c.enabled ? "true" : "false", c.pending ? "true" : "false");
+	if (ready) std::printf(",\"outcome\":%u,\"x\":%u,\"y\":%u,\"z\":%u,\"sector_control_lost\":%s,\"militia_lost\":%u,\"enemies_killed\":%u",
+		c.kind, c.x, c.y, c.z, c.sectorControlLost ? "true" : "false", c.militiaLost, c.enemiesKilled);
+	if (ready) PrintCampaignBox();
+	std::fputs("}", stdout); FlushReply();
+}
+
+void ReplyBattleNoticeInput(std::uint64_t request, const std::array<std::uint64_t, 5>& values, unsigned& count) noexcept
+{
+	FullEngineCoopClientBattleNoticeControls c;
+	if (count >= MaximumCampaignUiInputs || (GetCurrentScreen() != INIT_SCREEN && GetCurrentScreen() != GAME_SCREEN) ||
+		!CaptureFullEngineCoopClientBattleNoticeControls(c) || !c.enabled || c.pending || GetInputQueueStatistics().queued ||
+		c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
+		c.notice != values[3] || !values[4] || values[4] > 4)
+	{ ReplyError(request, "battle_notice input requires the exact visible battle notice and an idle input queue"); return; }
+	// Stock's OK-box keys: Enter, O, Esc and N each answer OK.
+	constexpr std::array<UINT32, 4> keys{{ENTER, 'o', ESC, 'n'}};
+	++count;
+	const auto before = GetInputQueueStatistics();
+	QueueEvent(KEY_DOWN, keys[values[4] - 1], 0); QueueEvent(KEY_UP, keys[values[4] - 1], 0);
+	const auto after = GetInputQueueStatistics();
+	if (after.accepted - before.accepted != 2 || after.queued != 2 || after.dropped != before.dropped || after.evictedForRelease != before.evictedForRelease)
+	{ ReplyError(request, "battle_notice key pair was not queued completely; input budget consumed"); return; }
+	std::printf("%s{\"request\":%llu,\"kind\":\"battle_notice_input\",\"queued\":true,\"key\":%u,\"queued_events\":2,\"input_count\":%u}",
+		ReplyPrefix, static_cast<unsigned long long>(request), static_cast<unsigned>(values[4]), count);
+	FlushReply();
+}
+
 
 void ReplyReturnMapUi(std::uint64_t request) noexcept
 {
@@ -853,30 +862,32 @@ void ReplySurrenderUi(std::uint64_t request) noexcept
 	const bool ready = CaptureFullEngineCoopClientSurrenderControls(c);
 	std::printf("%s{\"request\":%llu,\"kind\":\"surrender_ui\",\"ready\":%s", ReplyPrefix,
 		static_cast<unsigned long long>(request), ready ? "true" : "false");
-	if (ready) std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"offer\":%llu,\"armed\":%u,\"enabled\":%s,\"pending\":%s",
+	if (ready) std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"offer\":%llu,\"enabled\":%s,\"pending\":%s",
 		static_cast<unsigned long long>(c.sessionEpoch), static_cast<unsigned long long>(c.controlRevision),
-		static_cast<unsigned long long>(c.groupsRevision), static_cast<unsigned long long>(c.offer), c.armed,
+		static_cast<unsigned long long>(c.groupsRevision), static_cast<unsigned long long>(c.offer),
 		c.enabled ? "true" : "false", c.pending ? "true" : "false");
+	if (ready) PrintCampaignBox();
 	std::fputs("}", stdout); FlushReply();
 }
 
-void ReplySurrenderInput(std::uint64_t request, const std::array<std::uint64_t, 6>& values, unsigned& count) noexcept
+void ReplySurrenderInput(std::uint64_t request, const std::array<std::uint64_t, 5>& values, unsigned& count) noexcept
 {
 	FullEngineCoopClientSurrenderControls c;
 	if (count >= MaximumCampaignUiInputs || (GetCurrentScreen() != INIT_SCREEN && GetCurrentScreen() != GAME_SCREEN) ||
 		!CaptureFullEngineCoopClientSurrenderControls(c) || !c.enabled || c.pending || GetInputQueueStatistics().queued ||
 		c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
-		c.offer != values[3] || c.armed != values[4] || !values[5] || values[5] > 4)
-	{ ReplyError(request, "surrender input requires the exact visible offer/confirmation and an idle input queue"); return; }
+		c.offer != values[3] || !values[4] || values[4] > 4)
+	{ ReplyError(request, "surrender input requires the exact visible offer and an idle input queue"); return; }
+	// Stock's YES/NO-box keys: N and Esc answer NO (fight on), Y and Enter YES.
 	constexpr std::array<UINT32, 4> keys{{'n', 'y', ENTER, ESC}};
 	++count;
 	const auto before = GetInputQueueStatistics();
-	QueueEvent(KEY_DOWN, keys[values[5] - 1], 0); QueueEvent(KEY_UP, keys[values[5] - 1], 0);
+	QueueEvent(KEY_DOWN, keys[values[4] - 1], 0); QueueEvent(KEY_UP, keys[values[4] - 1], 0);
 	const auto after = GetInputQueueStatistics();
 	if (after.accepted - before.accepted != 2 || after.queued != 2 || after.dropped != before.dropped || after.evictedForRelease != before.evictedForRelease)
 	{ ReplyError(request, "surrender key pair was not queued completely; input budget consumed"); return; }
 	std::printf("%s{\"request\":%llu,\"kind\":\"surrender_input\",\"queued\":true,\"key\":%u,\"queued_events\":2,\"input_count\":%u}",
-		ReplyPrefix, static_cast<unsigned long long>(request), static_cast<unsigned>(values[5]), count);
+		ReplyPrefix, static_cast<unsigned long long>(request), static_cast<unsigned>(values[4]), count);
 	FlushReply();
 }
 
@@ -3939,13 +3950,13 @@ private:
 		}
 		if (operation == "MEANWHILE_INPUT")
 		{
-			std::array<std::uint64_t, 6> values{}; bool parsed = true;
+			std::array<std::uint64_t, 5> values{}; bool parsed = true;
 			for (auto& value : values)
 			{
 				std::string_view token;
 				if (!cursor.next(token) || !ParseInteger(token, value)) { parsed = false; break; }
 			}
-			if (!parsed || !cursor.exhausted()) ReplyError(request, "MEANWHILE_INPUT needs session/control/groups/notice/armed/key");
+			if (!parsed || !cursor.exhausted()) ReplyError(request, "MEANWHILE_INPUT needs session/control/groups/notice/key");
 			else ReplyMeanwhileInput(request, values, campaignUiInputs_);
 			return;
 		}
@@ -3957,13 +3968,13 @@ private:
 		}
 		if (operation == "BATTLE_NOTICE_INPUT")
 		{
-			std::array<std::uint64_t, 6> values{}; bool parsed = true;
+			std::array<std::uint64_t, 5> values{}; bool parsed = true;
 			for (auto& value : values)
 			{
 				std::string_view token;
 				if (!cursor.next(token) || !ParseInteger(token, value)) { parsed = false; break; }
 			}
-			if (!parsed || !cursor.exhausted()) ReplyError(request, "BATTLE_NOTICE_INPUT needs session/control/groups/notice/armed/key");
+			if (!parsed || !cursor.exhausted()) ReplyError(request, "BATTLE_NOTICE_INPUT needs session/control/groups/notice/key");
 			else ReplyBattleNoticeInput(request, values, campaignUiInputs_);
 			return;
 		}
@@ -4287,13 +4298,13 @@ private:
 		}
 		if (operation == "SURRENDER_INPUT")
 		{
-			std::array<std::uint64_t, 6> values{}; bool parsed = true;
+			std::array<std::uint64_t, 5> values{}; bool parsed = true;
 			for (auto& value : values)
 			{
 				std::string_view token;
 				if (!cursor.next(token) || !ParseInteger(token, value)) { parsed = false; break; }
 			}
-			if (!parsed || !cursor.exhausted()) ReplyError(request, "SURRENDER_INPUT needs session/control/groups/offer/armed/key");
+			if (!parsed || !cursor.exhausted()) ReplyError(request, "SURRENDER_INPUT needs session/control/groups/offer/key");
 			else ReplySurrenderInput(request, values, campaignUiInputs_);
 			return;
 		}

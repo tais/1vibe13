@@ -749,9 +749,11 @@ widths, authentication and shared control-revision barrier. The native
 continuation retains world generation, turn serial and speaker incarnation,
 consumes the offer before mutation, and completes that exact speaker's action.
 Transport and observations continue while native gameplay and checkpoints hold.
-Both players receive the same modal choice: `N` continues fighting, `Y` accepts
-capture, and a later released `Enter` confirms. Changed context clears the
-armed choice. Installed qualification requires an explicit surrender choice;
+Both players see stock's "Surrender?" YES/NO message box (11.25): NO (`N`,
+Esc or its button) continues fighting, YES (`Y`, Enter or its button) accepts
+capture. A fresh press answers at once, as stock's box does; a key held from
+before, a request in flight or another offer cannot answer. Installed
+qualification requires an explicit surrender choice;
 it never supplies an automatic answer. The capture continuation is connected
 but captivity and its persistence are not yet qualified.
 
@@ -1868,8 +1870,9 @@ acknowledged holds until explicit completion. A notice exclusively holds a
 paused tactical campaign. The ledger and passive client reject changed outcome
 or location under one identity and resurrection of a retired identity. Action 9
 acknowledges that exact notice for either ready player through the shared
-control revision. The client requires Continue followed by a released Enter;
-reconnect, stale observations and an outstanding request cancel the choice.
+control revision. The client shows the notice in stock's OK message box
+(11.25); a fresh press of its keys or a click on OK acknowledges it, and a
+request in flight or a changed notice cannot.
 
 Native acknowledgement retains the world. At a subsequent committed boundary,
 the runtime waits for retained campaign receipts to be queued and tactical work

@@ -37,13 +37,13 @@ class ControlledBattleReturnTests(unittest.TestCase):
                            ("MAP_KEY", ()), ("MAP_KEY", ("SPACE",)), ("MAP_KEY", ("MINUS",)),
                            ("MAP", ()), ("CLICK", (10, 20, "RIGHT")),
                            ("CLICK", (10, 20, "LEFT", "ALT")),
-                           ("BATTLE_NOTICE_INPUT", (1,) * 5), ("BATTLE_NOTICE_INPUT", (1,) * 5 + (3,)),
+                           ("BATTLE_NOTICE_INPUT", (1,) * 6), ("BATTLE_NOTICE_INPUT", (1,) * 4 + (2,)),
                            ("RETURN_MAP_UI", (1,)), ("RETURN_MAP_INPUT", (1,) * 5 + (3,)), ("RETURN_MAP_INPUT", (1,) * 5)):
             with self.subTest(verb=verb, args=args), self.assertRaises(controlled.SmokeFailure):
                 probe.send(verb, *args)
         underlying.send.assert_not_called()
         for verb, args in (("STATE", ()), ("MAP_KEY", ("PLUS",)), ("MAP", (9, 1)),
-                           ("CLICK", (10, 20, "LEFT")), ("BATTLE_NOTICE_INPUT", (1,) * 5 + (2,)),
+                           ("CLICK", (10, 20, "LEFT")), ("BATTLE_NOTICE_INPUT", (1,) * 5),
                            ("RETURN_MAP_UI", ()), ("RETURN_MAP_INPUT", (1,) * 5 + (1,)), ("RETURN_MAP_INPUT", (1,) * 5 + (2,))):
             probe.send(verb, *args)
         self.assertEqual(underlying.send.call_count, 8)
