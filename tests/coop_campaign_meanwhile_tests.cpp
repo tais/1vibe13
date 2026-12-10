@@ -2,6 +2,7 @@
 #include "CoopCampaignTime.h"
 #include <Ja2/FullEngineCoopClientMeanwhileInput.h>
 #include <Ja2/FullEngineCoopClientCampaignActionInput.h>
+#include <Ja2/FullEngineCoopClientMapTimeLead.h>
 #include <cstdio>
 #include <cwchar>
 
@@ -124,9 +125,16 @@ void Input()
 		CHECK(!held.handle(Key::Confirm,true,false,&changed,&groups,fault != 7,fault == 8) && !held.armed(),
 			"stale scene/control/groups, reconnect, cancellation and outstanding requests discard armed skips");
 	}
+	// Behind the scene the map's own controls stay off: stock's Tactical
+	// button and the boxes on the time controls (S5d), even with the leader
+	// offline.
 	FullEngineCoopClientCampaignActionInput campaignInput;
-	(void)campaignInput.handle(FullEngineCoopClientCampaignActionKey::TimeLead,true,false,&s,&g,true,false);
-	CHECK(!campaignInput.timeLeadArmed() && !campaignInput.handle(FullEngineCoopClientCampaignActionKey::Confirm,true,false,&s,&g,true,false),
+	FullEngineCoopClientMapTimeLead lead;
+	CoopSession::CoopCampaignStatus led = s;
+	if (CoopSession::IsZero(led.timeLeader)) { led.timeLeader[0] = 9; led.leadershipRevision = 1; }
+	led.timeLeaderReady = false;
+	CHECK(CoopSession::ValidCoopCampaignStatus(led) && !campaignInput.tacticalAvailable(&s,&g,true,false) &&
+		!lead.clickControl(led,false,true) && !lead.clickClock(led,true,true),
 		"ordinary campaign input stays disabled behind the scene");
 }
 }

@@ -45,6 +45,7 @@ SLOWER_GRAYED, SLOWER_NORMAL = 9, 0
 # CoopCampaignTimeAction / CoopCampaignTimeOutcome.
 PAUSE, FIVE, THIRTY, SIXTY, PLAYER_PAUSE, PLAYER_UNPAUSE = 1, 2, 3, 4, 5, 6
 APPLIED = 1
+HELD_TEXT = "The other player holds the time controls."
 # Stock's compression levels (TIME_COMPRESS_*): 5, 30 and 60 minutes per second.
 LEVEL = {FIVE: 2, THIRTY: 3, SIXTY: 4}
 # Stock's exit buttons under the map (S3e), in its MAP_EXIT_TO_* order, and
@@ -247,16 +248,23 @@ def main(argv=None):
         faster, slower, speed = (middle(leader_panel[name]) for name in ("faster_rect", "slower_rect", "speed_rect"))
         evidence["controls"] = {"faster": faster, "slower": slower, "speed": speed}
 
-        # 1. The other player's click sends nothing.
+        # 1. The other player's click sends nothing: it shows stock's OK box
+        # saying who holds the time controls (S5d), and OK closes it.
         revision = snapshot["campaign"][0]["time_control_revision"]
         click(leg.probes[other], leg.guard, deadline, *faster, "LEFT")
+        held = wait_map(leg.probes[other], leg.guard, deadline, A9,
+                        lambda value: value["assign"]["message_shown"] and value["assign"]["button_count"] == 1 and
+                        value["assign"]["text"] == HELD_TEXT, "stock's box saying who holds the time controls")
+        click(leg.probes[other], leg.guard, deadline, *middle(held["assign"]["button"]), "LEFT")
+        wait_map(leg.probes[other], leg.guard, deadline, A9, lambda value: not value["assign"]["message_shown"],
+                 "the box gone after its OK")
         time.sleep(2)
         quiet = query(leg.probes[other], "CAMPAIGN_UI", "campaign_ui", deadline, leg.guard)
         status = query(leg.probes[leader], "CAMPAIGN", "campaign", deadline, leg.guard)
         if quiet["time_pending"] or quiet["time_result"] is not None or status["compression_active"] or \
                 status["time_control_revision"] != revision:
             raise SmokeFailure(f"the other player's click on '>' changed time: {quiet} {status}")
-        evidence["other_click_ignored"] = True
+        evidence["other_click_ignored"] = {"box": held["assign"]["text"]}
 
         # 2. '>' starts time at 5 minutes, a second '>' makes it 30.
         steps = evidence.setdefault("steps", [])

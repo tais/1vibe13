@@ -7010,7 +7010,6 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "!campaign.meanwhile.id && !campaign.battleNotice.id && !campaign.surrenderOffer && !campaign.campaignComplete &&"
   "!actionPending && !timePending && !hirePending && !CampaignHireInput.open() &&"
   "const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));"
-  "click.answer == FullEngineCoopClientMapPlot::Answer::Plotted) CampaignActionInput.cancel();"
   "if (click.answer != FullEngineCoopClientMapPlot::Answer::Send) return;"
   "request.action = CoopSession::CoopCampaignAction::Travel;"
   "LastSendResult = runtime.requestCampaignAction(request);"
@@ -7019,11 +7018,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "case Cursor::MapConfirm: return CURSOR_CHECKMARK;"
   "input.overPlotEnd = MapPlot.confirming() && overMap == MapPlot.destination();"
   "HandleMapClick(runtime, event, haveCampaign ? &campaign : nullptr, haveGroups ? &groups : nullptr);"
-  "if (event.usEvent == KEY_DOWN && event.usParam == ESC) MapPlot.cancel();"
-  "if (CampaignActionInput.armed())"
-  "MapPlot.cancel();"
-  "CloseMapContract();"
-  "CloseMapAssign();")
+  "if (event.usEvent == KEY_DOWN && event.usParam == ESC) MapPlot.cancel();")
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op status column must wrap at the map's left edge instead of running under it, and beside the team list keep to stock's character panel box with its prompts ahead of the leader line"
   "const std::size_t count = FullEngineCoopClientWrapCount(text.data() + start, length - start,"
@@ -7337,7 +7332,7 @@ require_ordered_fragments(coop_map_team_screen_source
   "if (hit.part == Part::Sleep || hit.part == Part::Departure)"
   "if (member == nullptr || !MapContractAllowed(runtime)) return true;"
   "if (hit.part == Part::Sleep) SendMapSleep(runtime, *member);"
-  "MapContract.openFor(*member, static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event))))")
+  "(void)MapContract.openFor(*member, static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event)));")
 require_ordered_fragments(coop_map_team_screen_source
   "The co-op Screen must draw stock's contract menu texts and its question, close them as stock's InitPreBattleInterface does, and give the menu the mouse before the map's other controls"
   "!campaign.meanwhile.id && !campaign.battleNotice.id && !campaign.surrenderOffer && !campaign.campaignComplete &&"
@@ -7444,7 +7439,7 @@ require_ordered_fragments(coop_map_team_screen_source
   "!FullEngineCoopClientMapTeamRegion(list) || !MapTeamRowY(member->actor, rowY))"
   "MapAssignX = list.x + 120;"
   "MapAssignY = rowY;"
-  "if (MapAssign.openFor(*member)) CampaignActionInput.cancel();")
+  "(void)MapAssign.openFor(*member);")
 require_ordered_fragments(coop_map_team_screen_source
   "The co-op Screen's contract and assignment menus must keep to their merc's row, closing once the list no longer shows the merc, and stop the wheel as stock's screen mask does"
   "bool MapTeamRowY(TacticalEntityId actor, std::int32_t& y) noexcept"
@@ -7453,7 +7448,7 @@ require_ordered_fragments(coop_map_team_screen_source
   "view.y = MapContract.y() + rowY - MapContractRowY;"
   "if (FullEngineCoopClientMapTeamRegion(list) && MapTeamRowY(MapAssign.merc(), MapAssignY)) MapAssignX = list.x + 120;"
   "if (kind == MOUSE_WHEEL_UP || kind == MOUSE_WHEEL_DOWN) return true;"
-  "else if (FullEngineCoopClientMapContractReady() && MapTeamRowY(member->actor, MapContractRowY) &&")
+  "else if (FullEngineCoopClientMapContractReady() && MapTeamRowY(member->actor, MapContractRowY))")
 require_ordered_fragments(coop_map_team_screen_source
   "The co-op Screen must draw stock's assignment texts and messages, close the menu as stock's InitPreBattleInterface does, and give it the mouse before the map's other controls"
   "MapTeam.glowCells(sleepRow, contractRow, assignRow);"
@@ -7873,7 +7868,7 @@ require_ordered_fragments(coop_map_battle_model_source
   "request.action = yes ? Action::AcceptReinforcements : Action::DeclineReinforcements;")
 require_ordered_fragments(coop_map_battle_screen_source
   "The co-op Screen must ask the reinforcement question in stock's YES/NO box, in stock's text, and send only the box's answer"
-  "if (!MapReinforcementShown && !MapNoticeShown) RenderFullEngineCoopClientMapAssignMessage(nullptr);"
+  "if (!MapReinforcementShown && !MapNoticeShown && !MapTimeLead.shown()) RenderFullEngineCoopClientMapAssignMessage(nullptr);"
   "GetSectorIDString(static_cast<INT16>(campaign->arrival.x), static_cast<INT16>(campaign->arrival.y), 0, sector, FALSE);"
   "swprintf(MapReinforcementText, gzCWStrings[0], sector);"
   "message.ok = pMessageStrings[MSG_YES];"
@@ -7947,8 +7942,8 @@ require_ordered_fragments(coop_map_pause_input_source
 # (GoToPrevCharacterInList, GoToNextCharacterInList), Up and Down scroll the
 # message list a line (MapScreenMsgScrollUp/Down(1)); PgUp and PgDn pick the
 # first or last merc (GoToFirstCharacterInList, GoToLastCharacterInList), but
-# not over the pre-battle panel, whose list they scroll in stock. Enter
-# confirms only T's hand-over.
+# not over the pre-battle panel, whose list they scroll in stock. No key
+# reaches the campaign input since S5d retired T with its Enter and Esc.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCampaignActionInput.h" coop_travel_keys_input_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.h" coop_travel_keys_screen_header_source)
 foreach(coop_travel_keys_pair IN ITEMS
@@ -7975,19 +7970,23 @@ foreach(coop_travel_keys_pair IN ITEMS
     message(FATAL_ERROR "Travel is the mouse's on stock's map and the arrows do stock's jobs (S5b); found '${coop_travel_keys_fragment}'")
   endif()
 endforeach()
-extract_brace_bounded_slice(coop_map_battle_screen_source
-  "FullEngineCoopClientCampaignActionKey CampaignActionKey(UINT32 key) noexcept"
-  coop_travel_keys_campaign_keys "Cannot bound the co-op Screen's campaign keys")
-foreach(coop_travel_keys_fragment IN ITEMS "TAB" "ARROW" "'['" "']'" "Key::Travel")
-  string(FIND "${coop_travel_keys_campaign_keys}" "${coop_travel_keys_fragment}" coop_travel_keys_position)
-  if(NOT coop_travel_keys_position EQUAL -1)
-    message(FATAL_ERROR "The campaign keys must not order travel or pick groups (S5b); found '${coop_travel_keys_fragment}'")
+# S5d: the campaign input takes no key at all (T, Enter and Esc are gone).
+foreach(coop_time_lead_pair IN ITEMS
+    "coop_map_battle_screen_source|CampaignActionKey("
+    "coop_map_battle_screen_source|CampaignActionInput.handle("
+    "coop_map_battle_screen_source|return Key::TimeLead"
+    "coop_travel_keys_input_source|FullEngineCoopClientCampaignActionKey"
+    "coop_travel_keys_input_source|timeLeadArmed"
+    "coop_travel_keys_input_source|held_")
+  string(FIND "${coop_time_lead_pair}" "|" coop_time_lead_bar)
+  string(SUBSTRING "${coop_time_lead_pair}" 0 ${coop_time_lead_bar} coop_time_lead_variable)
+  math(EXPR coop_time_lead_bar "${coop_time_lead_bar} + 1")
+  string(SUBSTRING "${coop_time_lead_pair}" ${coop_time_lead_bar} -1 coop_time_lead_fragment)
+  string(FIND "${${coop_time_lead_variable}}" "${coop_time_lead_fragment}" coop_time_lead_position)
+  if(NOT coop_time_lead_position EQUAL -1)
+    message(FATAL_ERROR "The time controls change hands in stock's boxes on them, not by keys (S5d); found '${coop_time_lead_fragment}'")
   endif()
 endforeach()
-require_ordered_fragments(coop_travel_keys_campaign_keys
-  "The campaign keys must keep only Enter and Esc for T's hand-over, and T"
-  "case ENTER: return Key::Confirm;" "case ESC: return Key::Cancel;"
-  "case 't': case 'T': return Key::TimeLead;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapTeam.h" coop_travel_keys_team_source)
 require_ordered_fragments(coop_travel_keys_team_source
   "The co-op team list must step as stock's merc keys do: wrapping, from nobody to an end, PgUp and PgDn to the ends"
@@ -8078,10 +8077,12 @@ require_ordered_fragments(coop_map_battle_model_source
   "if (!Noticing(status) || !usable || pending || (!go && status->arrival.finalDestination)) return {};"
   "request.decision = status->arrival.decision;"
   "request.action = go ? Action::AcknowledgeArrival : Action::StopArrival;")
-require_ordered_fragments(coop_travel_keys_input_source
-  "No campaign key may answer an arrival or arm anything beside one"
-  "None, Confirm, Cancel, TimeLead, Count"
-  "if (status->arrival.decision) return {};")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapTimeLead.h" coop_time_lead_model_source)
+require_ordered_fragments(coop_time_lead_model_source
+  "No box on the time controls may open beside an arrival's question (S5d)"
+  "static bool eligible(const CoopSession::CoopCampaignStatus& status, bool usable) noexcept"
+  "status.phase == CoopSession::CoopCampaignPhase::Strategic && !status.meanwhile.id &&"
+  "!status.arrival.decision;")
 require_ordered_fragments(coop_map_battle_screen_source
   "The co-op Screen must show stock's notice in stock's text and buttons, with stock's message-box keys, and send only its answer"
   "swprintf(MapNoticeText, pLandMarkInSectorString[1], gSquadNameVector[squad].c_str(), sector);"
@@ -8100,7 +8101,7 @@ require_ordered_fragments(coop_map_battle_screen_source
   "if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;")
 require_ordered_fragments(coop_map_battle_driver_source
   "The test client must keep A and S unbound and report the box's button words"
-  "ENTER, ESC, 0, 0, 0, 0, 0, 0, 0, 0, 'o', 0, 't', 'y', 'n', SPACE}};"
+  "ENTER, ESC, 0, 0, 0, 0, 0, 0, 0, 0, 'o', 0, 0, 'y', 'n', SPACE}};"
   "PrintAsciiField(\"label\", drawn.labels[0].data());"
   "PrintAsciiField(\"label_no\", drawn.labels[1].data());")
 
@@ -8170,7 +8171,7 @@ require_ordered_fragments(coop_map_battle_screen_source
   "if (event.usEvent == KEY_DOWN || event.usEvent == LEFT_BUTTON_UP)"
   "HandleMapTime(runtime, FullEngineCoopClientMapTime::Control::Pause, *campaign, localLeader);"
   "RenderMapNotice(haveCampaign ? &campaign : nullptr);"
-  "RenderFullEngineCoopClientMapPaused(MapPausedShown);"
+  "RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapTimeLead.shown());"
   "if (HandleMapNoticeInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;"
   "if (HandleMapPausedInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;"
   "if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;")
@@ -8178,6 +8179,53 @@ require_ordered_fragments(coop_map_battle_driver_source
   "The test client must report the player's pause and the drawn paused box"
   "std::printf(\",\\\"player_paused\\\":%s\", status.playerPaused ? \"true\" : \"false\");"
   "PrintAsciiField(\"text\", drawn.pausedText.data());")
+
+# S5d: the time controls change hands in stock's boxes on them. Stock's mask
+# over its time controls explains why time may not run
+# (CompressMaskClickCallback, TellPlayerWhyHeCantCompressTime's OK box). In
+# co-op another player's click on them shows who holds them (OK) or, with
+# that player offline, offers to take them over (YES/NO); the leader's right
+# click on stock's clock, a button stock leaves free, offers to hand them on
+# (YES/NO). YES sends the transfer the server decides on. T is stock's Teams
+# key on the map again; Enter and Esc no longer confirm anything there.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_time_lead_screen_source)
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_client.cpp" coop_time_lead_driver_source)
+require_ordered_fragments(coop_time_lead_model_source
+  "The boxes on the time controls must ask what the time leader's state calls for (S5d)"
+  "enum class Box : std::uint8_t { None, Held, TakeOver, HandOver };"
+  "if (localLeader || !eligible(status, usable)) return false;"
+  "if (!localLeader || !eligible(status, usable)) return false;"
+  "if (CoopSession::IsZero(status.timeLeader)) return Box::None;"
+  "if (localLeader) return status.timeLeaderReady && status.readyPeers >= 2 ? Box::HandOver : Box::None;"
+  "return status.timeLeaderReady ? Box::Held : Box::TakeOver;")
+require_ordered_fragments(coop_time_lead_screen_source
+  "The co-op Screen must draw stock's boxes on the time controls in stock's box with stock's buttons (S5d)"
+  "message.text = MapTimeLead.box() == Box::Held ? L\"The other player holds the time controls.\""
+  "message.ok = pMessageStrings[MapTimeLead.question() ? MSG_YES : MSG_OK];"
+  "message.no = MapTimeLead.question() ? pMessageStrings[MSG_NO] : nullptr;"
+  "MapTimeLead.synchronize(MapShown ? campaign : nullptr, localLeader, MapTimeLeadUsable(runtime));"
+  "RenderMapTimeLead();"
+  "RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapTimeLead.shown());")
+require_ordered_fragments(coop_time_lead_screen_source
+  "The co-op Screen's boxes on the time controls must take every key and click and send only the answer (S5d)"
+  "bool HandleMapTimeLeadInput(FullEngineCoopClientRuntime& runtime, const InputAtom& event,"
+  "if (kind == KEY_DOWN && (event.usParam == ENTER || (question && event.usParam == 'y'))) answer = 0;"
+  "if (answer < 0) return true;"
+  "const auto request = MapTimeLead.answer(answer == 0, campaign, localLeader, MapTimeLeadUsable(runtime));"
+  "LastSendResult = runtime.requestCampaignAction(*request);")
+require_ordered_fragments(coop_time_lead_screen_source
+  "Only the leader's right click on stock's clock and another player's click on the time controls may open them (S5d)"
+  "if (HandleMapTimeLeadInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;"
+  "if (HandleMapPausedInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;"
+  "FullEngineCoopClientMapPanelHit::Clock)"
+  "OpenedMapTimeLead(MapTimeLead.clickClock(campaign, localLeader, MapTimeLeadUsable(runtime)));"
+  "if (MapPanelShown && HandleMapMessageMouse(event)) continue;"
+  "if (event.usEvent == LEFT_BUTTON_DOWN && control && haveCampaign && localLeader)"
+  "else if (event.usEvent == LEFT_BUTTON_UP && control && pressed == Hit::None && haveCampaign && !localLeader)"
+  "OpenedMapTimeLead(MapTimeLead.clickControl(campaign, localLeader, MapTimeLeadUsable(runtime)));")
+require_ordered_fragments(coop_time_lead_driver_source
+  "The test client's campaign keys must not press T any more (S5d)"
+  "ENTER, ESC, 0, 0, 0, 0, 0, 0, 0, 0, 'o', 0, 0, 'y', 'n', SPACE}};")
 
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a
@@ -10789,7 +10837,6 @@ require_ordered_fragments(shared_campaign_input
   "CaptureFullEngineCoopClientSurrenderControls(surrender)" "SurrenderInput.handle("
   "if (!presentationReady)" "Controller.synchronize(FullEngineCoopClientControllerView{})"
   "CampaignHireInput.handle(" "runtime.requestCampaignHire("
-  "CampaignActionInput.handle(" "runtime.requestCampaignAction(*action)"
   "CampaignActionInput.reset()" "CampaignHireInput.reset()"
   "HandleInput(presentation, view, retirementEligible")
 foreach(shared_observation IN ITEMS Groups Economy AimQuotes)
@@ -20314,10 +20361,13 @@ require_ordered_fragments(campaign_action_client_result "Client action outcomes 
   "result.controlRevision > campaignStatus_.timeControlRevision" "result.groupsRevision > campaignGroups_.revision"
   "SameCoopCampaignActionRequest(result.request, pendingCampaignAction_)"
   "lastCampaignActionResult_ = result" "pendingCampaignAction_ = {}")
-require_ordered_fragments(campaign_action_input_code "Strategic input lost stale confirmation cancellation and held-key suppression"
-  "session != session_ || control != control_" "revision != groupsRevision_ || decision != decision_"
-  "cancel()" "const bool held = held_[index]" "held_[index] = true" "held || !enabled_"
-  "request.action = Action::TransferTimeLead;" "cancel(); return request;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapTimeLead.h" campaign_time_lead_source)
+strip_cxx_comments_and_literals(campaign_time_lead_source campaign_time_lead_code)
+require_ordered_fragments(campaign_time_lead_code "A box on the time controls must close once its observation changed and send only YES's transfer (S5d)"
+  "if (!status || !eligible(*status, usable) || status->sessionEpoch != session_ ||"
+  "status->leadershipRevision != leadership_ || expected(*status, localLeader) != box_)"
+  "synchronize(status, localLeader, usable);" "const bool question = this->question();" "close();"
+  "if (!yes || !question) return {};" "request.action = CoopSession::CoopCampaignAction::TransferTimeLead;")
 extract_brace_bounded_slice(campaign_action_installed_driver_code "void ReplyCampaignInput(std::uint64_t request, const CampaignInputArguments& values, unsigned& count) noexcept"
   campaign_action_installed_input "Cannot bound installed shipping campaign input fixture")
 require_ordered_fragments(campaign_action_installed_input "Installed campaign input gained an unscoped or direct action shortcut"

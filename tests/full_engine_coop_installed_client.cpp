@@ -881,12 +881,15 @@ void ReplyCampaignInput(std::uint64_t request, const CampaignInputArguments& val
 	// destination cursor that Enter confirmed: travel is the mouse's on
 	// stock's map (S1), and stock's arrows pick mercs and scroll the message
 	// list (S5b: MAP_KEY LEFT, RIGHT, UP, DOWN). The destination values stay
-	// 0 so the command keeps its shape. Key 7, Enter, still confirms T. Keys
-	// 9 and 10 were 'a' and 's', a squad's notice's acknowledgment and stop,
-	// which stock's OK or Continue/Stop box answers now (S4c; Enter and Esc,
-	// keys 7 and 8, are its keys too).
+	// 0 so the command keeps its shape. Keys 9 and 10 were 'a' and 's', a
+	// squad's notice's acknowledgment and stop, which stock's OK or
+	// Continue/Stop box answers now (S4c; Enter and Esc, keys 7 and 8, are
+	// its keys). Key 19 was 't', which armed the time-lead hand-over that
+	// Enter confirmed: stock's boxes on the time controls replaced it (S5d,
+	// a click on them or the leader's right click on the clock), and T is
+	// stock's Teams key on the map.
 	constexpr std::array<UINT32, 22> keys{{0, 0, 0, 0, 0, 0,
-		ENTER, ESC, 0, 0, 0, 0, 0, 0, 0, 0, 'o', 0, 't', 'y', 'n', SPACE}};
+		ENTER, ESC, 0, 0, 0, 0, 0, 0, 0, 0, 'o', 0, 0, 'y', 'n', SPACE}};
 	const auto key = static_cast<unsigned>(values[9]);
 	if (!key || key > keys.size() || !keys[key - 1]) { ReplyError(request, "unknown campaign screen key"); return; }
 	if (key == 22)

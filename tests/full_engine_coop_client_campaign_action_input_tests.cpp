@@ -5,6 +5,7 @@
 #include <Ja2/FullEngineCoopClientMapPlot.h>
 #include <Ja2/FullEngineCoopClientMapMessages.h>
 #include <Ja2/FullEngineCoopClientMapTime.h>
+#include <Ja2/FullEngineCoopClientMapTimeLead.h>
 #include <Ja2/FullEngineCoopClientMapTeam.h>
 #include <Ja2/FullEngineCoopClientMapContract.h>
 #include <Ja2/FullEngineCoopClientMapAssign.h>
@@ -18,7 +19,6 @@ namespace
 {
 int failures = 0;
 #define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
-using Key = FullEngineCoopClientCampaignActionKey;
 struct Fixture
 {
 	FullEngineCoopClientCampaignActionInput input;
@@ -36,10 +36,12 @@ struct Fixture
 		groups.groups[1].firstMember = groups.groups[1].memberCount = 1;
 		groups.members[0].actor = {1, 1}; groups.members[1].actor = {2, 1};
 	}
-	auto key(Key key, bool down = true, bool up = false)
-	{ return input.handle(key, down, up, &status, &groups, enabled, pending); }
-	auto press(Key key)
-	{ (void)this->key(key, false, true); return this->key(key); }
+	// Another player leads time and both are ready (S5d's boxes).
+	void led(bool ready = true)
+	{
+		status.timeLeader[0] = 9; status.leadershipRevision = 1;
+		status.timeLeaderReady = ready; status.readyPeers = ready ? 2 : 1;
+	}
 	void battle(bool placement = false)
 	{
 		status.arrival.decision = 3; status.arrival.kind = CoopCampaignArrivalKind::Battle;
@@ -49,38 +51,6 @@ struct Fixture
 		status.arrival.nativeRetreat = true; status.arrival.nativePlacement = placement;
 	}
 };
-
-// S5b: travel is ordered with the mouse on stock's map (S1; the MapPlot
-// tests). No key of the campaign input orders it or moves a destination
-// cursor, Enter included, and the squad is the team list's selection.
-void NoTravelKeys()
-{
-	Fixture f;
-	CHECK(!f.press(Key::Confirm) && !f.press(Key::Cancel) && !f.input.armed(), "Enter and Esc alone order nothing");
-	f.input.select(StrategicGroupId{2, 20});
-	CHECK(!f.press(Key::Confirm) && f.input.selected() == (StrategicGroupId{2, 20}),
-		"the list's selection holds and Enter sends no travel for it");
-	// Every key in order (T last, so nothing confirms its hand-over).
-	for (unsigned key = 0; key < static_cast<unsigned>(Key::Count); ++key)
-		CHECK(!f.press(static_cast<Key>(key)), "no key sends a travel order");
-}
-
-// S2f: assignments come from stock's assignment menu on the list (S2c-S2e);
-// no strategic key gives one any more (the O key's assignment mode is gone).
-void NoAssignmentKeys()
-{
-	Fixture f;
-	f.groups.groups[0].memberCount = 2; f.groups.groups[1].firstMember = 2;
-	f.groups.memberCount = 3; f.groups.members[1].actor = {3, 7}; f.groups.members[2].actor = {2, 1};
-	for (unsigned key = 1; key < static_cast<unsigned>(Key::Count); ++key)
-	{
-		const auto first = f.press(static_cast<Key>(key));
-		const auto then = f.press(Key::Confirm);
-		CHECK((!first || first->action != CoopCampaignAction::SetAssignment) &&
-			(!then || then->action != CoopCampaignAction::SetAssignment), "no strategic key orders an assignment");
-		f.input.cancel();
-	}
-}
 
 // Stock's contract menu from the list's contract column (S2b).
 void MapContract()
@@ -628,18 +598,87 @@ void MapAssign()
 	CHECK(list.assignGlow() == 6, "a new row starts over");
 }
 
-void TimeLeadConfirmation()
+// S5d: stock's boxes on the time controls replace T, Enter and Esc. Another
+// player's click on them shows who holds them (OK) or, with that player
+// offline, offers to take them (YES/NO); the leader's right click on the clock
+// offers to hand them on (YES/NO). YES sends the transfer with no fields.
+void MapTimeLeadBoxes()
 {
-	Fixture f;
-	CHECK(!f.press(Key::Confirm), "Enter alone moves no time controls");
-	CHECK(!f.press(Key::TimeLead) && f.input.timeLeadArmed(), "T arms a time-lead transfer");
-	auto request = f.press(Key::Confirm);
+	using Lead = FullEngineCoopClientMapTimeLead;
+	using Box = Lead::Box;
+	Fixture f; f.led();
+	CHECK(ValidCoopCampaignStatus(f.status), "the led fixture is a valid observation");
+	Lead lead;
+	CHECK(!lead.clickClock(f.status, false, true) && !lead.shown(), "only the leader's right click on the clock asks");
+	CHECK(lead.clickControl(f.status, false, true) && lead.box() == Box::Held && !lead.question(),
+		"another player's click shows who holds the time controls");
+	CHECK(!lead.answer(true, &f.status, false, true) && !lead.shown(), "OK closes that box and sends nothing");
+	f.led(false);
+	CHECK(lead.clickControl(f.status, false, true) && lead.box() == Box::TakeOver && lead.question(),
+		"with the leader offline the click offers to take them over");
+	auto request = lead.answer(true, &f.status, false, true);
 	CHECK(request && request->action == CoopCampaignAction::TransferTimeLead && !request->decision &&
-		!request->group.valid() && !f.input.timeLeadArmed(), "Enter confirms the armed transfer with no fields");
-	(void)f.press(Key::TimeLead); (void)f.press(Key::TimeLead);
-	CHECK(!f.input.timeLeadArmed() && !f.press(Key::Confirm), "a second T disarms it");
-	(void)f.press(Key::TimeLead); (void)f.press(Key::Cancel);
-	CHECK(!f.input.timeLeadArmed(), "Esc disarms it");
+		!request->group.valid() && !lead.shown(), "YES sends the transfer with no fields");
+	CHECK(lead.clickControl(f.status, false, true) && !lead.answer(false, &f.status, false, true) && !lead.shown(),
+		"NO sends nothing");
+	f.led();
+	CHECK(!lead.clickControl(f.status, true, true) && !lead.shown(), "the leader's own controls never ask");
+	CHECK(lead.clickClock(f.status, true, true) && lead.box() == Box::HandOver && lead.question(),
+		"the leader's right click on the clock offers to hand them on");
+	request = lead.answer(true, &f.status, true, true);
+	CHECK(request && request->action == CoopCampaignAction::TransferTimeLead && !lead.shown(), "YES hands them on");
+	f.status.readyPeers = 1;
+	CHECK(!lead.clickClock(f.status, true, true) && !lead.shown(), "alone, the leader has nobody to hand them to");
+	Fixture none;
+	CHECK(!lead.clickControl(none.status, false, true) && !lead.clickClock(none.status, true, true),
+		"without a time leader no box opens");
+	Fixture busy; busy.led();
+	CHECK(!lead.clickControl(busy.status, false, false) && !lead.clickClock(busy.status, true, false),
+		"no box opens with a request in flight or for a player who is leaving");
+	busy.status.phase = CoopCampaignPhase::Tactical;
+	CHECK(!lead.clickControl(busy.status, false, true), "no box opens off the map");
+}
+
+// A box on the time controls closes once what it asks about has changed;
+// an ordinary clock tick keeps it.
+void MapTimeLeadStale()
+{
+	using Lead = FullEngineCoopClientMapTimeLead;
+	for (unsigned change = 0; change < 7; ++change)
+	{
+		Fixture f; f.led(false);
+		Lead lead;
+		(void)lead.clickControl(f.status, false, true);
+		bool usable = true;
+		if (change == 0) ++f.status.sessionEpoch;
+		if (change == 1) ++f.status.leadershipRevision;
+		if (change == 2) { f.status.timeLeaderReady = true; f.status.readyPeers = 2; }
+		if (change == 3) f.status.phase = CoopCampaignPhase::Tactical;
+		if (change == 4) usable = false;
+		if (change == 5) { f.battle(); f.status.gamePaused = true; }
+		CHECK(ValidCoopCampaignStatus(f.status), "each changed observation is still valid");
+		lead.synchronize(change == 6 ? nullptr : &f.status, false, usable);
+		CHECK(!lead.shown() && !lead.answer(true, &f.status, false, true),
+			"a changed session, leader, phase, arrival or connection, or a request in flight, closes the box");
+	}
+	Fixture clock; clock.led(false);
+	Lead lead;
+	(void)lead.clickControl(clock.status, false, true);
+	++clock.status.worldSeconds; ++clock.status.revision; ++clock.status.timeControlRevision;
+	lead.synchronize(&clock.status, false, true);
+	CHECK(lead.answer(true, &clock.status, false, true).has_value(), "an ordinary clock tick keeps the question");
+	Fixture joined; joined.led();
+	Lead hand;
+	(void)hand.clickClock(joined.status, true, true);
+	joined.status.readyPeers = 1;
+	hand.synchronize(&joined.status, true, true);
+	CHECK(!hand.shown(), "the other player leaving closes the hand-over question");
+	Fixture plain; plain.led();
+	Lead held;
+	(void)held.clickControl(plain.status, false, true);
+	plain.status.timeLeaderReady = false; plain.status.readyPeers = 1;
+	held.synchronize(&plain.status, false, true);
+	CHECK(!held.shown(), "the leader going offline closes the OK box: a click asks again");
 }
 
 // Stock's Tactical button under the map (S3e) replaced E and Enter for
@@ -649,7 +688,6 @@ void TacticalButton()
 	Fixture f;
 	const auto tactical = [&f] { return f.input.tactical(&f.status, &f.groups, f.enabled, f.pending); };
 	const auto available = [&f] { return f.input.tacticalAvailable(&f.status, &f.groups, f.enabled, f.pending); };
-	CHECK(!f.press(Key::Confirm) && !f.input.armed(), "Enter no longer loads a sector");
 	CHECK(available(), "Tactical works for the selected squad in its sector");
 	auto request = tactical();
 	CHECK(request && request->action == CoopCampaignAction::EnterSector && request->group == (StrategicGroupId{1, 10}) &&
@@ -659,8 +697,6 @@ void TacticalButton()
 	request = tactical();
 	CHECK(request && request->group == (StrategicGroupId{2, 20}) && request->destinationX == 4 && request->destinationY == 8,
 		"Tactical follows the list's selection");
-	(void)f.press(Key::TimeLead);
-	CHECK(f.input.timeLeadArmed() && tactical() && !f.input.timeLeadArmed(), "Tactical ends an armed prompt");
 	f.input.reset(); f.groups.groups[0].z = 1;
 	CHECK(tactical() && f.groups.groups[0].z == 1, "an underground squad may enter its level");
 	f.input.reset(); f.groups.groups[0].z = 0;
@@ -688,79 +724,42 @@ void TacticalButton()
 		"with a pending battle, Tactical stays disabled and the pre-battle panel answers the arrival");
 }
 
-void StaleAndPending()
-{
-	// A changed context or an outstanding request cancels T's armed
-	// hand-over, the campaign input's one remaining prompt (S5b).
-	for (unsigned change = 0; change < 6; ++change)
-	{
-		Fixture f; (void)f.press(Key::TimeLead);
-		if (change == 0) ++f.groups.revision;
-		if (change == 1) ++f.status.timeControlRevision;
-		if (change == 2) ++f.status.sessionEpoch;
-		if (change == 3) f.pending = true;
-		if (change == 4) f.enabled = false;
-		if (change == 5) f.status.phase = CoopCampaignPhase::Tactical;
-		CHECK(!f.press(Key::Confirm) && !f.input.timeLeadArmed(), "changed context or outstanding request invalidates confirmation");
-	}
-	Fixture clock;
-	(void)clock.press(Key::TimeLead); ++clock.status.worldSeconds; ++clock.status.revision;
-	CHECK(clock.press(Key::Confirm).has_value(), "ordinary authoritative clock tick does not cancel the hand-over");
-	Fixture held;
-	held.pending = true; (void)held.key(Key::TimeLead);
-	held.pending = false; (void)held.key(Key::TimeLead);
-	CHECK(!held.input.timeLeadArmed(), "key held while request pending cannot arm after receipt");
-	(void)held.press(Key::TimeLead);
-	CHECK(held.input.timeLeadArmed(), "fresh released press can arm again");
-	held.input.synchronize(nullptr, nullptr, false, false);
-	(void)held.key(Key::TimeLead);
-	CHECK(!held.input.timeLeadArmed(), "disconnect clears it but retains held-key suppression");
-	(void)held.press(Key::TimeLead);
-	CHECK(held.press(Key::Confirm).has_value(), "fresh choice after reconnect binds current observation");
-	Fixture malformed;
-	malformed.groups.groupCount = 256;
-	(void)malformed.press(Key::TimeLead);
-	CHECK(!malformed.press(Key::Confirm), "invalid copied groups fail closed without indexing past capacity");
-}
-
+// An arrival is answered in stock's own boxes and panel (S4a-S4c), never by
+// a key; beside one, no box on the time controls opens (S5d).
 void Arrival()
 {
-	Fixture f;
+	FullEngineCoopClientMapTimeLead lead;
+	Fixture f; f.led(false);
+	f.status.gamePaused = true;
 	f.status.arrival.decision = 1; f.status.arrival.kind = CoopCampaignArrivalKind::WildernessNpc;
 	f.status.arrival.stage = CoopCampaignArrivalStage::Pending;
 	f.status.arrival.x = 10; f.status.arrival.y = 1; f.status.arrival.pendingCount = 1;
-	// A squad's notice is answered in stock's OK or Continue/Stop box (S4c):
-	// the A and S keys are gone, and no key here answers it or arms anything.
 	for (bool end : {false, true})
 	{
 		f.status.arrival.finalDestination = end;
-		for (unsigned key = 0; key < static_cast<unsigned>(Key::Count); ++key)
-			CHECK(!f.press(static_cast<Key>(key)), "no key answers a squad's notice");
-		CHECK(!f.input.armed() && !f.input.timeLeadArmed(), "nothing is left armed beside the notice");
+		CHECK(ValidCoopCampaignStatus(f.status) && !lead.clickControl(f.status, false, true) &&
+			!lead.clickClock(f.status, true, true), "no box on the time controls opens beside a squad's notice");
 	}
-	// A prepared battle is answered on stock's pre-battle panel (S4a): no
-	// key answers it, and nothing is left armed.
 	for (bool placement : {false, true})
 	{
-		Fixture battle; battle.battle(placement);
-		CHECK(!battle.press(Key::Confirm) && !battle.press(Key::Cancel) && !battle.press(Key::TimeLead) &&
-			!battle.input.armed(), "no key answers a prepared battle");
+		Fixture battle; battle.led(); battle.battle(placement); battle.status.gamePaused = true;
+		CHECK(!lead.clickControl(battle.status, false, true) && !lead.clickClock(battle.status, true, true) &&
+			FullEngineCoopClientMapBattle::Shown(&battle.status),
+			"stock's pre-battle panel answers a prepared battle, with no box on the time controls beside it");
 	}
 	Fixture unsupported; unsupported.battle();
 	unsupported.status.arrival.stage = CoopCampaignArrivalStage::Unsupported;
 	unsupported.status.arrival.involvedMercs = 0; unsupported.status.arrival.nativeEnterSector = false;
 	unsupported.status.arrival.nativeRetreat = false;
-	CHECK(!unsupported.press(Key::Confirm) && !unsupported.press(Key::TimeLead) &&
-		!FullEngineCoopClientMapBattle::Shown(&unsupported.status),
+	CHECK(!FullEngineCoopClientMapBattle::Shown(&unsupported.status),
 		"unsupported native arrival has no invented fallback decision");
-	// The reinforcement question is answered in stock's YES/NO box (S4b):
-	// no key of the campaign input answers it, and nothing is left armed.
+	// The reinforcement question is answered in stock's YES/NO box (S4b);
+	// the pre-battle panel waits for the answer.
 	Fixture asking; asking.battle();
 	asking.status.arrival.stage = CoopCampaignArrivalStage::ReinforcementsRequired;
 	asking.status.arrival.involvedMercs = 0; asking.status.arrival.nativeEnterSector = asking.status.arrival.nativeRetreat = false;
-	CHECK(!asking.press(Key::Confirm) && !asking.press(Key::Cancel) && !asking.press(Key::TimeLead) &&
-		!asking.input.armed() && !FullEngineCoopClientMapBattle::Shown(&asking.status),
-		"no key answers the reinforcement question, and the pre-battle panel waits for the answer");
+	CHECK(!FullEngineCoopClientMapBattle::Shown(&asking.status),
+		"the pre-battle panel waits for the reinforcement question's answer");
 }
 // Stock's reinforcement question (S4b): when its box asks, and what YES and
 // NO send.
@@ -1219,15 +1218,6 @@ void MapPlot()
 	CHECK(FullEngineCoopClientRouteIndices(a9, odd, 1, out, 8) == 0, "a diagonal direction is none");
 	CHECK(FullEngineCoopClientRouteIndices(a9, east, 3, out, 3) == 0, "a route that does not fit is none");
 	CHECK(FullEngineCoopClientRouteIndices({}, east, 3, out, 8) == 0, "no start, no route");
-
-	// The keyboard prompts the plot never runs beside (the Screen cancels
-	// the plot when one is armed, and every prompt when a plot starts).
-	Fixture keys;
-	CHECK(!keys.input.armed(), "nothing armed at first");
-	(void)keys.press(Key::TimeLead);
-	CHECK(keys.input.timeLeadArmed() && keys.input.armed(), "the time-lead prompt counts as armed");
-	keys.input.cancel();
-	CHECK(!keys.input.armed(), "cancel clears it");
 }
 
 // Stock's team list (S2a): order, selection, colours, Departure, glow, flashes.
@@ -1707,4 +1697,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); NoTravelKeys(); NoAssignmentKeys(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); TimeLeadConfirmation(); TacticalButton(); StaleAndPending(); Arrival(); MapReinforcement(); MapNotice(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapNotice(); MapBattle(); return failures ? 1 : 0; }

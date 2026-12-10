@@ -113,8 +113,9 @@ def validate_time_result(result):
 
 
 def armed_mask(ui):
-    """The exact displayed confirmation: bit 5 an armed time-lead hand-over
-    (bit 0 was the retired R key's armed retreat, which stock's pre-battle
+    """The exact displayed confirmation: bit 5 stock's YES/NO box asking
+    about the time controls (S5d; it was T's armed hand-over before stock's
+    boxes on the time controls retired T) (bit 0 was the retired R key's armed retreat, which stock's pre-battle
     panel replaced; bit 1 the retired E key's peaceful entry, which stock's
     Tactical button replaced; bit 2 the retired O key's assignment mode, bits
     3-4 the retired contract keys; bits 6-7 the retired Y and N keys' armed

@@ -768,8 +768,13 @@ decisions open stock's boxes: a prepared battle stock's pre-battle panel
 YES/NO box, and a squad that noticed someone in the wilderness stock's
 "Squad N has noticed someone in sector X" box, with OK where the route ends
 and Continue or Stop on the way. It shows native transit destination and
-arrival time rather than predicting movement. `Enter` and `Esc` remain only
-for the `T` time-lead hand-over. Held keys cannot repeat commands; changed
+arrival time rather than predicting movement. The time controls change hands
+in stock's boxes on them: another player's click on them shows stock's OK box
+saying who holds them or, with that player offline, a YES/NO box offering to
+take them over, and the leader's right click on the clock asks in a YES/NO box
+whether to hand them to the other player. The `T` key and its `Enter`/`Esc`
+confirmation are gone; `T` is stock's Teams key on the map. Held keys cannot
+repeat commands; changed
 control/group/decision context cancels armed choices. Outstanding time or
 action requests disable both families until their terminal result. Neither
 these controls nor their input helpers perform local campaign simulation.

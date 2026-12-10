@@ -17,6 +17,7 @@ struct FullEngineCoopClientCampaignControls
 	std::uint64_t sessionEpoch = 0, controlRevision = 0, groupsRevision = 0, decision = 0;
 	StrategicGroupId selected{};
 	bool enabled = false;
+	// Stock's YES/NO box asks about the time controls (S5d), awaiting an answer.
 	bool timeLeadArmed = false;
 };
 

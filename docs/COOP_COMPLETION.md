@@ -8876,3 +8876,78 @@ Evidence (installed probe, one run):
   at five minutes in one press, and the box went away on both clients.
 - The answer arrived before the reconnect in this run, so the lost-answer
   path is shown only by the unit test.
+
+## Strategic map S5d: the time controls change hands in stock's boxes
+
+T armed the time-lead hand-over, Enter confirmed it and Esc cancelled it.
+Stock's map binds T to the Teams filter, and stock has its own answer to a
+click on its time controls when time may not run: a mask over them calls
+`TellPlayerWhyHeCantCompressTime`, which says why in an OK box. The client
+now does the same:
+- Another player's click on the time controls (the arrows, the speed text,
+  the clock) shows stock's OK box "The other player holds the time
+  controls." With the leader offline it shows a YES/NO box instead: "The
+  player holding the time controls is offline. Take them over?"
+- The leader's right click on the clock, a button stock leaves free, asks
+  in a YES/NO box: "Hand the time controls to the other player?" The
+  status column tells the leader about it.
+- YES sends the existing time-lead transfer; the server still decides who
+  may (`transferTimeLead`). OK, NO and a stale box send nothing.
+- The boxes draw in the box the assignment menu's question uses (S2e), with
+  stock's buttons and message-box keys: Enter or Y for YES, Esc or N for NO;
+  on the OK box Enter, Esc, N and O all answer OK. While one stands it takes
+  every key and click, closes stock's contract and assignment menus, ends a
+  route plot, and hides the "Game Paused" box until it is answered.
+- A box closes once what it asks about changes: another session or
+  leadership revision, the leader back or gone, the other player gone (for
+  the hand-over), the map closed, an arrival's question, a Meanwhile scene,
+  or a request in flight. An ordinary clock tick keeps it.
+
+The model is `Ja2/FullEngineCoopClientMapTimeLead.h`. The campaign action
+input takes no key any more. Its T arming, held-key tracking and `cancel()`
+calls are gone; it keeps the squad selection and stock's Tactical button.
+The test client's key 19 ('t') is retired. Its `time_lead_armed` field now
+reports the YES/NO box.
+
+Tests:
+- `full_engine_coop_client_campaign_action_input_tests`:
+  - `MapTimeLeadBoxes`: each box opens only for its player and state, OK and
+    NO send nothing, YES sends the transfer with no fields;
+  - `MapTimeLeadStale`: the seven closing cases, plus a clock tick that keeps
+    the box;
+  - `Arrival`: no box opens beside a squad's notice or a prepared battle.
+  The tests of T's arming and of "no key orders travel or assignments" are
+  gone with the keys.
+- `coop_campaign_meanwhile_tests`: no box opens behind a Meanwhile scene,
+  even with the leader offline.
+- The time-lead probe now covers three cases:
+  1. the other player's click on '>' and the OK box;
+  2. the leader's right click on the clock and YES;
+  3. with the new leader's client quit, the remaining player's click on the
+     speed text and YES.
+- The map_time probe's other player now dismisses the OK box its click
+  opens.
+- Ratchet: an S5d block pins the box choice, the drawing and the dispatch
+  order. The old key fragments are forbidden in the Screen and the input
+  header. The older rules that pinned T's coupling to the plot, the menus,
+  the shared box and the decision order now pin the new code.
+
+Evidence:
+- 387 C++ tests pass (ctest), and the Python suite passes (838 tests). The
+  scratch ratchet reports 0 errors, and JA2, JA2UB and JA2MAPEDITOR build.
+- Time-lead probe:
+  - Client-a's click on '>' at (1090, 750) showed the OK box (1 button), and
+    OK sent nothing.
+  - Client-b's right click on the clock at (1142, 751) showed the hand-over
+    question, and YES (request 1, action 17) was applied. Both clients
+    agreed on client-a as the new leader, which ran the clock (run
+    outcomes 1, 1, 1).
+  - With client-a quit, client-b's click on the speed text at (1059, 749)
+    offered the take-over, and YES (request 2) made it the leader again.
+- The map_time probe passes with the other player's OK box dismissed.
+- The map team, contracts, assignment menu, map travel, message list, map
+  edge, reinforcements, wilderness notice, militia box, peaceful clock,
+  multi-leg travel, Drassen militia and pause-autosave probes pass.
+- Negative control: with the leader's right click opening nothing, the
+  time-lead probe fails with "the strategic map never showed stock's box
+  saying 'Hand the time controls to the other player?'".

@@ -4,25 +4,18 @@
 #include <Multiplayer/CoopCampaignAction.h>
 #include <Multiplayer/CoopCampaignGroups.h>
 #include <Multiplayer/CoopCampaignStatus.h>
-#include <array>
 #include <optional>
 
-// Travel is ordered with the mouse on stock's map (S1): a click on the
-// squad's sector, then two on the destination. The Tab, ] and [ group keys
-// and the arrows' destination cursor with Enter are gone (S5b); stock's
-// arrows pick the previous or next merc and scroll the message list. A
-// squad's notice is answered in stock's box (S4c): the A and S keys are gone.
-enum class FullEngineCoopClientCampaignActionKey : unsigned
-{
-	None, Confirm, Cancel, TimeLead, Count
-};
-
-// This is selection/confirmation state only. It never advances a clock, plans
-// a native route, loads a sector or decides whether native gameplay permits it.
+// The squad stock's map acts on, and stock's Tactical button under the map
+// (S3e). No key reaches this input any more: travel is ordered with the
+// mouse on stock's map (S1, S5b), every arrival is answered in stock's own
+// boxes (S4a-S4c), and the time controls change hands in stock's boxes on
+// them (S5d, FullEngineCoopClientMapTimeLead.h), which retired T with its
+// Enter and Esc. It never advances a clock, plans a native route, loads a
+// sector or decides whether native gameplay permits it.
 class FullEngineCoopClientCampaignActionInput
 {
 public:
-	using Key = FullEngineCoopClientCampaignActionKey;
 	void reset() noexcept { *this = {}; }
 	void synchronize(const CoopSession::CoopCampaignStatus* status,
 		const CoopSession::CoopCampaignGroups* groups, bool enabled, bool pending) noexcept
@@ -33,66 +26,19 @@ public:
 			groups->sessionEpoch == status->sessionEpoch;
 		const bool validGroups = observedGroups && groups->available;
 		const auto session = valid ? status->sessionEpoch : 0;
-		const auto control = valid ? status->timeControlRevision : 0;
-		const auto revision = observedGroups ? groups->revision : 0;
-		const auto decision = valid ? status->arrival.decision : 0;
-		if (!enabled || pending || session != session_ || control != control_ ||
-			revision != groupsRevision_ || decision != decision_)
-			cancel();
 		if (session != session_) selected_ = {};
-		session_ = session; control_ = control; groupsRevision_ = revision; decision_ = decision;
+		session_ = session;
+		groupsRevision_ = observedGroups ? groups->revision : 0;
 		enabled_ = enabled && valid && observedGroups && !pending;
 		if (!validGroups) selected_ = {};
-		else if (!selectedGroup(*groups))
-		{
-			cancel();
-			selected_ = groups->groupCount ? groups->groups[0].id : StrategicGroupId{};
-		}
-	}
-
-	std::optional<CoopSession::CoopCampaignActionRequest> handle(Key key, bool down, bool up,
-		const CoopSession::CoopCampaignStatus* status, const CoopSession::CoopCampaignGroups* groups,
-		bool enabled, bool pending) noexcept
-	{
-		synchronize(status, groups, enabled, pending);
-		const auto index = static_cast<unsigned>(key);
-		if (key == Key::None || index >= held_.size()) return {};
-		if (up) { held_[index] = false; return {}; }
-		if (!down) return {};
-		const bool held = held_[index];
-		held_[index] = true;
-		if (held || !enabled_) return {};
-		if (key == Key::Cancel) { cancel(); return {}; }
-		// Every arrival is answered in stock's own boxes: a squad's notice in
-		// the OK or Continue/Stop box (S4c), the reinforcement question in the
-		// YES/NO box (S4b), a prepared battle on the pre-battle panel (S4a).
-		// No key here answers one, nor arms anything beside one.
-		if (status->arrival.decision) return {};
-		CoopSession::CoopCampaignActionRequest request;
-		using Action = CoopSession::CoopCampaignAction;
-		// T arms handing over (or, while the leader is offline, taking) the time
-		// controls; Enter confirms. The server decides who may.
-		if (key == Key::TimeLead)
-		{
-			const bool wasArmed = timeLeadArmed_;
-			cancel();
-			timeLeadArmed_ = !wasArmed;
-			return {};
-		}
-		if (key == Key::Confirm && timeLeadArmed_)
-		{
-			request.action = Action::TransferTimeLead;
-			cancel(); return request;
-		}
-		// No key orders travel (S5b): stock's map takes it with the mouse.
-		return {};
+		else if (!selectedGroup(*groups)) selected_ = groups->groupCount ? groups->groups[0].id : StrategicGroupId{};
 	}
 
 	// Stock's Tactical button under the map (S3e), which replaced E and Enter:
 	// stock goes to tactical in the selected sector; here the server loads the
 	// selected squad's own sector (underground included) for peaceful play.
 	// Any ready player may; the server and the native rules decide whether the
-	// sector is free of hostiles. E only answers a battle's arrival now.
+	// sector is free of hostiles.
 	bool tacticalAvailable(const CoopSession::CoopCampaignStatus* status,
 		const CoopSession::CoopCampaignGroups* groups, bool enabled, bool pending) noexcept
 	{
@@ -111,7 +57,6 @@ public:
 		request.group = selected_;
 		request.destinationX = group->x;
 		request.destinationY = group->y;
-		cancel();
 		return request;
 	}
 
@@ -125,31 +70,13 @@ public:
 	StrategicGroupId selected() const noexcept { return selected_; }
 	// The team list's selection (S2a): the Tactical button's squad follows the
 	// merc chosen in the list (by a click or stock's Left and Right arrows).
-	// Assignments go through stock's assignment menu on the list (S2c-S2e);
-	// the O key's assignment mode is gone (S2f).
-	void select(StrategicGroupId group) noexcept
-	{
-		cancel();
-		selected_ = group;
-	}
-	bool timeLeadArmed() const noexcept { return timeLeadArmed_; }
-	// Anything a keyboard confirmation waits on (stock's open menus and
-	// prompts): the strategic map's route plot never runs beside one.
-	bool armed() const noexcept
-	{
-		return timeLeadArmed_;
-	}
-	void cancel() noexcept
-	{
-		timeLeadArmed_ = false;
-	}
+	// Assignments go through stock's assignment menu on the list (S2c-S2e).
+	void select(StrategicGroupId group) noexcept { selected_ = group; }
 
 private:
-	std::array<bool, static_cast<unsigned>(Key::Count)> held_{};
 	StrategicGroupId selected_{};
-	std::uint64_t session_ = 0, control_ = 0, groupsRevision_ = 0, decision_ = 0;
+	std::uint64_t session_ = 0, groupsRevision_ = 0;
 	bool enabled_ = false;
-	bool timeLeadArmed_ = false;
 };
 
 inline const wchar_t* FullEngineCoopClientCampaignActionOutcomeText(CoopSession::CoopCampaignActionOutcome outcome) noexcept
