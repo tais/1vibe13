@@ -8951,3 +8951,81 @@ Evidence:
 - Negative control: with the leader's right click opening nothing, the
   time-lead probe fails with "the strategic map never showed stock's box
   saying 'Hand the time controls to the other player?'".
+
+## 11.24: the tactical confirmations ask in stock's message boxes
+
+The tactical view asked its shared questions in a line of text, with Enter to
+confirm and Esc to cancel: stock's "Apply first aid automatically?" (Alt+A),
+the return to the map (M) and a merc's hand-over (Alt+J). Auto-bandage's
+refusals passed by as a line of text. Stock asks BeginAutoBandage's question
+in DoMessageBox's YES/NO box and answers a refusal in its OK box. The client
+now does the same, and asks the co-op's own two questions in the same YES/NO
+box:
+- "Apply first aid automatically?" (stock's text) after Alt+A; the refusals
+  in stock's OK box with stock's texts ("No one needs first aid." and the
+  others).
+- "Go back to the map? Every player leaves this sector." after stock's `m`.
+  Shift+M is stock's "move items" and is no longer caught.
+- "Give this merc to your teammate?" after Alt+J.
+
+The box is the one the map's questions draw (S2e). It is centred on the whole
+screen, as DoMessageBox places a box without a centring rect: on a 1366x768
+screen the question's box stands at (558, 347), 249 by 73. While it stands it
+takes every key and click, as MSG_BOX_SCREEN does:
+- Stock's message-box keys answer it: Enter or Y for YES (OK), Esc or N for
+  NO (OK), and O for OK.
+- Its buttons answer when released where they were pressed.
+- The cursor is stock's arrow, and the view doesn't scroll under it.
+- Key releases still reach the inputs, so the arming keys never read as held.
+
+The inputs keep deciding what YES sends. Each frame they close a stale box:
+another session, sector, group or control revision, a request in flight, a
+battle notice, a surrender offer, a Meanwhile scene, or an open conversation.
+A box that cannot be drawn is closed rather than left to take input unseen.
+The world under a closed box is redrawn. An exit grid and a map edge still
+confirm with a second click until stock's sector exit menu replaces them.
+
+The test client:
+- `RETURN_MAP_UI` and `HAND_OVER_UI` now report the box (shown, rect, buttons,
+  text, labels);
+- `TACTICAL_KEY` sends stock's Y and N.
+
+Tests:
+- The auto-bandage probe:
+  - sees the question's YES/NO box;
+  - sees the refusal's OK box, which it closes with a click on OK;
+  - answers NO with Esc and YES with Y.
+- The hand-over probe answers N first, and nothing is sent. Then it clicks
+  YES, and the merc changes hands.
+- Every probe that returns through the shared helper
+  (`return_from_secured_sector`) now needs the return's YES/NO box, with its
+  text, before it presses Enter. A unit test covers a return asked in another
+  box.
+- Ratchet: an 11.24 block pins the box choice, its drawing and closing, the
+  dispatch order (the box first) and the release of the arming keys. The old
+  prompts and the `'M'` catch are forbidden. The letter A stays one
+  predicate, used only by Alt+A's dispatch and its release.
+
+Found by the probe: `LeaveMapForTactical` runs every tactical frame and
+released the shared message box, so the box drawn at the end of a frame was
+gone when the next frame's input asked which button a click hit. The first
+run failed with "the secured-sector controls never showed the refusal box
+closed". The box was shown with `pressed` -1, and the click on OK never
+answered it. That release now leaves the tactical view's own box alone.
+
+Evidence:
+- 387 C++ tests pass (ctest), and the Python suite passes. The scratch ratchet
+  reports 0 errors, and JA2, JA2UB and JA2MAPEDITOR build.
+- Auto-bandage probe: the question's box said "Apply first aid
+  automatically?" (YES, NO). The refusal's OK box said "No one needs first
+  aid.", and a click on OK closed it. Esc sent nothing. Y ran stock
+  auto-bandage to completion (clock 111608 -> 111673, bleeding 15 -> 0).
+  Esc stopped a second run.
+- Hand-over probe: the box said "Give this merc to your teammate?". N sent
+  nothing (armed back to the invalid id). A click on YES gave merc 1:2 to the
+  teammate on both clients.
+- Peaceful-sector probe: `m` opened the return's box, Enter returned to the
+  map, and the shipping host resumed the checkpoint cold.
+- The exit grid, map edge, NPC dialogue, time-lead, map time, drop, inventory,
+  cursor, camera, Drassen militia, reinforcements, wilderness notice,
+  contracts and assignment menu probes pass.

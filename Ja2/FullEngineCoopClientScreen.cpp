@@ -507,10 +507,12 @@ void HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UI
 	LastSendWorldGeneration = 0;
 }
 
+// Stock's m goes to the map (Turn Based Input.cpp); its M (Shift) moves
+// items and stays unbound here.
 void HandleReturnToMapKey(UINT32 key, UINT32 eventKind) noexcept
 {
 	using Key = FullEngineCoopClientReturnToMapInput::Key;
-	HandleReturnToMapInput(key == 'm' || key == 'M' ? Key::Arm : key == ENTER ? Key::Confirm :
+	HandleReturnToMapInput(key == 'm' ? Key::Arm : key == ENTER ? Key::Confirm :
 		key == ESC ? Key::Cancel : Key::None, eventKind);
 }
 
@@ -534,17 +536,15 @@ bool CampaignRequestPending(FullEngineCoopClientRuntime& runtime) noexcept
 	return actionPending || timePending || hirePending;
 }
 
-// Alt+J arms and a separate Enter confirms giving the selected merc to a
-// teammate (plain J climbs or jumps, as in stock).
-void HandleHandOverKey(UINT32 key, UINT32 eventKind) noexcept
+// Alt+J arms giving the selected merc to a teammate (plain J climbs or
+// jumps, as in stock) and stock's YES/NO box asks (11.24).
+void HandleHandOverInput(FullEngineCoopClientHandOverInput::Key mapped, UINT32 eventKind) noexcept
 {
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	CoopSession::CoopCampaignStatus status; bool leader = false;
 	const bool observed = runtime.campaignStatus(status, leader);
 	TacticalEntityId selected{};
 	const bool controlled = SelectedActorControlled(selected);
-	using Key = FullEngineCoopClientHandOverInput::Key;
-	const Key mapped = key == 'j' || key == 'J' ? Key::Arm : key == ENTER ? Key::Confirm : key == ESC ? Key::Cancel : Key::None;
 	const auto request = HandOverInput.handle(mapped, eventKind == KEY_DOWN, eventKind == KEY_UP,
 		observed ? &status : nullptr, selected, controlled,
 		!runtime.selfRetirementPending() && !runtime.retired(), CampaignRequestPending(runtime));
@@ -552,6 +552,195 @@ void HandleHandOverKey(UINT32 key, UINT32 eventKind) noexcept
 	LastSendResult = runtime.requestCampaignAction(*request);
 	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
 	LastSendWorldGeneration = 0;
+}
+
+void HandleHandOverKey(UINT32 key, UINT32 eventKind) noexcept
+{
+	using Key = FullEngineCoopClientHandOverInput::Key;
+	HandleHandOverInput(key == 'j' || key == 'J' ? Key::Arm : key == ENTER ? Key::Confirm : key == ESC ? Key::Cancel :
+		Key::None, eventKind);
+}
+
+// Stock's message boxes over the tactical view (11.24). Stock asks
+// BeginAutoBandage's "Apply first aid automatically?" in DoMessageBox's
+// YES/NO box and answers a refusal in its OK box; the co-op's own shared
+// questions, the return to the map (stock's m) and a merc's hand-over
+// (Alt+J), take the same YES/NO box. DoMessageBox without a centring rect
+// centres it on the whole screen. While one stands it takes every key and
+// click, as MSG_BOX_SCREEN does: Enter or Y answers YES (OK), Esc or N NO
+// (OK), and O answers OK. The inputs keep deciding what a YES sends and close
+// their box once what it asks about changes.
+enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, HandOver };
+const wchar_t* TacticalNotice = nullptr;  // stock's refusal, in an OK box
+std::uint64_t TacticalNoticeSession = 0, TacticalNoticeSector = 0;
+std::int32_t TacticalBoxPressed = -1;
+bool TacticalBoxDrawn = false;
+
+TacticalBox CurrentTacticalBox() noexcept
+{
+	if (TacticalNotice != nullptr) return TacticalBox::Notice;
+	if (ReturnToMapInput.bandageArmed()) return TacticalBox::Bandage;
+	if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;
+	if (HandOverInput.armed()) return TacticalBox::HandOver;
+	return TacticalBox::None;
+}
+
+bool TacticalBoxShown() noexcept
+{
+	return CurrentTacticalBox() != TacticalBox::None;
+}
+
+void OpenTacticalNotice(const wchar_t* text, const CoopSession::CoopCampaignStatus& status) noexcept
+{
+	TacticalNotice = text;
+	TacticalNoticeSession = status.sessionEpoch;
+	TacticalNoticeSector = status.securedSector;
+	TacticalBoxPressed = -1;
+}
+
+// Closes a box whose question went stale: the inputs disarm themselves
+// (another session, sector, group or control revision, a request in flight,
+// a battle notice, a surrender offer, a Meanwhile scene), and an open
+// conversation closes them all.
+void SynchronizeTacticalBox() noexcept
+{
+	auto& runtime = GetFullEngineCoopClientRuntime();
+	CoopSession::CoopCampaignStatus status; bool leader = false;
+	const bool observed = runtime.campaignStatus(status, leader);
+	CoopSession::CoopConversation conversation;
+	const bool talking = runtime.conversation(conversation) && conversation.conversation;
+	FullEngineCoopClientReturnToMapControls returnControls;
+	FullEngineCoopClientHandOverControls handOverControls;
+	if (talking || !CaptureFullEngineCoopClientReturnToMapControls(returnControls))
+		ReturnToMapInput.synchronize(nullptr, nullptr, false, false);
+	if (talking || !CaptureFullEngineCoopClientHandOverControls(handOverControls))
+		HandOverInput.synchronize(nullptr, {}, false, false, false);
+	if (TacticalNotice != nullptr && (talking || !observed || status.phase != CoopSession::CoopCampaignPhase::Tactical ||
+		status.sessionEpoch != TacticalNoticeSession || status.securedSector != TacticalNoticeSector))
+		TacticalNotice = nullptr;
+}
+
+void RenderTacticalBox() noexcept
+{
+	SynchronizeTacticalBox();
+	const TacticalBox box = CurrentTacticalBox();
+	if (box != TacticalBox::None && FullEngineCoopClientMapAssignReady())
+	{
+		const bool question = box != TacticalBox::Notice;
+		FullEngineCoopClientMapAssignMessageView message;
+		message.text = box == TacticalBox::Notice ? TacticalNotice :
+			box == TacticalBox::Bandage ? TacticalStr[BEGIN_AUTOBANDAGE_PROMPT_STR] :
+			box == TacticalBox::ReturnToMap ? L"Go back to the map? Every player leaves this sector." :
+			L"Give this merc to your teammate?";
+		message.ok = pMessageStrings[question ? MSG_YES : MSG_OK];
+		message.no = question ? pMessageStrings[MSG_NO] : nullptr;
+		message.pressed = TacticalBoxPressed;
+		message.wholeScreen = true;
+		RenderFullEngineCoopClientMapAssignMessage(&message);
+		if (GetFullEngineCoopClientMapAssignDrawn().message)
+		{
+			TacticalBoxDrawn = true;
+			return;
+		}
+	}
+	// No box, or one that cannot be drawn (logged once by the pictures' loader):
+	// nothing may stand invisibly over the input.
+	if (box != TacticalBox::None)
+	{
+		ReturnToMapInput.synchronize(nullptr, nullptr, false, false);
+		HandOverInput.synchronize(nullptr, {}, false, false, false);
+		TacticalNotice = nullptr;
+	}
+	TacticalBoxPressed = -1;
+	if (!TacticalBoxDrawn) return;
+	// Release only the box this view drew, and redraw the world under it.
+	RenderFullEngineCoopClientMapAssignMessage(nullptr);
+	SetRenderFlags(RENDER_FLAG_FULL);
+	TacticalBoxDrawn = false;
+}
+
+// The letter of stock's Alt+A auto-bandage (5.6), its only use: stock binds
+// no attach key.
+bool BandageLetter(UINT32 key) noexcept
+{
+	return key == 'a' || key == 'A';
+}
+
+// Every release reaches the inputs, a box standing or not: a release never
+// submits, and a lost one would read as a held key the next time.
+void ReleaseTacticalBoxKey(UINT32 key) noexcept
+{
+	using ReturnKey = FullEngineCoopClientReturnToMapInput::Key;
+	if (key == 'm' || key == ENTER || key == ESC) HandleReturnToMapKey(key, KEY_UP);
+	if (BandageLetter(key)) HandleReturnToMapInput(ReturnKey::ArmBandage, KEY_UP);
+	if (key == ESC) HandleReturnToMapInput(ReturnKey::StopBandage, KEY_UP);
+	if (key == 'j' || key == 'J' || key == ENTER || key == ESC) HandleHandOverKey(key, KEY_UP);
+}
+
+// A button or letter answers as one press and release of the input's own key.
+void AnswerTacticalBox(TacticalBox box, bool yes) noexcept
+{
+	TacticalBoxPressed = -1;
+	if (box == TacticalBox::Notice)
+	{
+		TacticalNotice = nullptr;
+		return;
+	}
+	if (box == TacticalBox::HandOver)
+	{
+		using Key = FullEngineCoopClientHandOverInput::Key;
+		HandleHandOverInput(yes ? Key::Confirm : Key::Cancel, KEY_DOWN);
+		HandleHandOverInput(yes ? Key::Confirm : Key::Cancel, KEY_UP);
+		return;
+	}
+	using Key = FullEngineCoopClientReturnToMapInput::Key;
+	HandleReturnToMapInput(yes ? Key::Confirm : Key::Cancel, KEY_DOWN);
+	HandleReturnToMapInput(yes ? Key::Confirm : Key::Cancel, KEY_UP);
+}
+
+// The standing box takes the event (true), as MSG_BOX_SCREEN takes them all.
+bool HandleTacticalBoxInput(const InputAtom& event) noexcept
+{
+	SynchronizeTacticalBox();
+	const TacticalBox box = CurrentTacticalBox();
+	if (box == TacticalBox::None) return false;
+	const bool question = box != TacticalBox::Notice;
+	const UINT32 key = event.usParam;
+	if (event.usEvent == KEY_UP)
+	{
+		ReleaseTacticalBoxKey(key);
+		return true;
+	}
+	if (event.usEvent == KEY_DOWN)
+	{
+		// Enter and Esc go through the inputs' own keys, whose releases follow.
+		if (key == ENTER || key == ESC)
+		{
+			if (box == TacticalBox::Notice) TacticalNotice = nullptr;
+			else if (box == TacticalBox::HandOver) HandleHandOverKey(key, KEY_DOWN);
+			else HandleReturnToMapKey(key, KEY_DOWN);
+			TacticalBoxPressed = -1;
+		}
+		else if (question && key == 'y') AnswerTacticalBox(box, true);
+		else if (key == 'n' || (!question && key == 'o')) AnswerTacticalBox(box, !question);
+		return true;
+	}
+	// A button answers when released where it was pressed, as stock's do.
+	const std::int32_t button = FullEngineCoopClientMapAssignMessageButtonAt(
+		static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event)));
+	switch (event.usEvent)
+	{
+	case LEFT_BUTTON_DOWN:
+		TacticalBoxPressed = button;
+		break;
+	case LEFT_BUTTON_UP:
+		if (button >= 0 && button == TacticalBoxPressed) AnswerTacticalBox(box, button == 0);
+		TacticalBoxPressed = -1;
+		break;
+	default:
+		break;
+	}
+	return true;
 }
 
 // An NPC the merc can talk to (stock's IsValidTalkableNPC for the talk
@@ -961,9 +1150,9 @@ bool EdgeNoticeShown() noexcept
 	return EdgeNotice[0] != L'\0' && std::chrono::steady_clock::now() < EdgeNoticeUntil;
 }
 
-// Stock BeginAutoBandage's boxes when it cannot start, from the server's
+// Stock BeginAutoBandage's OK boxes when it cannot start, from the server's
 // refusal detail (Auto Bandage.h, AUTOBANDAGE_REFUSED_*), once per request.
-void NoteAutoBandageRefusal() noexcept
+void NoteAutoBandageRefusal(const CoopSession::CoopCampaignStatus& status) noexcept
 {
 	static std::uint64_t shown = 0;
 	CoopSession::CoopCampaignActionResult result;
@@ -977,7 +1166,7 @@ void NoteAutoBandageRefusal() noexcept
 		result.nativeDetail == AUTOBANDAGE_REFUSED_NOT_NEEDED ? TacticalStr[AUTOBANDAGE_NOT_NEEDED] :
 		result.nativeDetail == AUTOBANDAGE_REFUSED_NO_KIT ? gzLateLocalizedString[9] :
 		result.nativeDetail == AUTOBANDAGE_REFUSED_CANNOT ? TacticalStr[CANT_AUTOBANDAGE_PROMPT] : nullptr;
-	if (text != nullptr) SetEdgeNotice(text, nullptr);
+	if (text != nullptr) OpenTacticalNotice(text, status);
 }
 
 // A click on stock's exit arrow arms leaving across that edge with the squad
@@ -1554,7 +1743,7 @@ void RefreshMouseEdgeScroll(const FullEngineCoopClientPresentationView& presenta
 {
 	CoopSession::CoopConversation conversation;
 	const bool blocked = iDisableMouseScrolling != 0 || _KeyDown(ALT) || _KeyDown(CTRL) ||
-		!GetFullEngineCoopClientPresentationReadiness().ready() || Controller.selectingDoor() ||
+		!GetFullEngineCoopClientPresentationReadiness().ready() || Controller.selectingDoor() || TacticalBoxShown() ||
 		(GetFullEngineCoopClientRuntime().conversation(conversation) && conversation.conversation);
 	const unsigned edges = MouseEdgeScroll.update(FullEngineCoopClientMouseEdges(gusMouseXPos, gusMouseYPos,
 		static_cast<std::int32_t>(SCREEN_WIDTH), static_cast<std::int32_t>(SCREEN_HEIGHT)), blocked,
@@ -1580,6 +1769,11 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	// atom so an ignored mouse event can never pin keyboard commands behind it.
 	while (DequeueEvent(&event))
 	{
+		if (HandleTacticalBoxInput(event))
+		{
+			RetirementConfirmation.cancel();
+			continue;
+		}
 		const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);
 		medicalModal = medicalModal || Controller.selectingFirstAid();
 		if (medical.consumed)
@@ -1616,14 +1810,14 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			HandleHandOverKey(key, event.usEvent);
 			continue;
 		}
-		const bool returnKey = key == 'm' || key == 'M';
+		const bool returnKey = key == 'm';
 		if (returnKey) HandOverInput.reset();
 		// Stock's Alt+A (auto-bandage, 5.6) arms the shared order and Enter
 		// answers stock's "Apply first aid automatically?"; while it runs, Esc
 		// stops it (stock's Esc and Stop button). Every A and Esc release reaches
 		// the input (a release never submits).
 		using ReturnKey = FullEngineCoopClientReturnToMapInput::Key;
-		const bool bandageLetter = key == 'a' || key == 'A'; // only ever with Alt: stock binds no attach key
+		const bool bandageLetter = BandageLetter(key); // only ever with Alt: stock binds no attach key
 		if (event.usEvent == KEY_UP && bandageLetter) HandleReturnToMapInput(ReturnKey::ArmBandage, KEY_UP);
 		if (event.usEvent == KEY_UP && key == ESC) HandleReturnToMapInput(ReturnKey::StopBandage, KEY_UP);
 		const bool bandageKey = bandageLetter && (event.usKeyState & ALT_DOWN) != 0;
@@ -3526,7 +3720,9 @@ void LeaveMapForTactical(const TacticalWorldSnapshot* snapshot) noexcept
 	RenderFullEngineCoopClientMapContractQuestion(nullptr);
 	CloseMapAssign();
 	RenderFullEngineCoopClientMapAssign(nullptr);
-	RenderFullEngineCoopClientMapAssignMessage(nullptr);
+	// The tactical view's own box (11.24) is stock's same message box, which
+	// it releases itself; this runs every tactical frame.
+	if (!TacticalBoxDrawn) RenderFullEngineCoopClientMapAssignMessage(nullptr);
 	MapPausedShown = false;
 	RenderFullEngineCoopClientMapPaused(false);
 	MapTimeLead.close();
@@ -4659,6 +4855,8 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 {
 	FullEngineCoopClientCursorInput input;
+	// Stock's plain arrow over a message box (11.24).
+	if (TacticalBoxShown()) return input;
 	// The tactical presentation is ready only while the tactical view is
 	// shown (the world unloads for the map).
 	input.ready = GetFullEngineCoopClientPresentationReadiness().ready();
@@ -4902,11 +5100,9 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 		const std::uint8_t side = ReturnToMapInput.edge();
 		const wchar_t* const across = side == NORTH ? L"north" : side == EAST ? L"east" : side == SOUTH ? L"south" : L"west";
 		// Stock's answer when auto-bandage cannot start (BeginAutoBandage's boxes).
-		NoteAutoBandageRefusal();
+		NoteAutoBandageRefusal(status);
 		if (EdgeNoticeShown()) mprintf(300, 26, L"%ls", EdgeNotice.data());
 		else if (status.autoBandage) mprintf(300, 26, L"Applying first aid automatically...   Esc: stop");
-		else if (ReturnToMapInput.bandageArmed())
-			mprintf(300, 26, L"%ls   Enter: yes  Esc: no", TacticalStr[BEGIN_AUTOBANDAGE_PROMPT_STR]);
 		else if (ReturnToMapInput.edgeArmed())
 		{
 			const wchar_t row[] = {static_cast<wchar_t>(L'A' + ReturnToMapInput.edgeY() - 1), L'\0'};
@@ -4914,15 +5110,9 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 				row, unsigned(ReturnToMapInput.edgeX()));
 		}
 		else
-			mprintf(300, 26, L"%ls", ReturnToMapInput.armed() ? L"Return to map? Enter: confirm  Esc: cancel" :
-				ReturnToMapInput.exitArmed() ? L"Take the exit with this squad? Click again or Enter: confirm  Esc: cancel" :
+			mprintf(300, 26, L"%ls", ReturnToMapInput.exitArmed() ?
+				L"Take the exit with this squad? Click again or Enter: confirm  Esc: cancel" :
 				L"Sector secured. M: map   Alt+A: first aid   Leave: an exit or the map's edge");
-		SetFontForeground(FONT_MCOLOR_LTGRAY);
-	}
-	if (HandOverInput.armed())
-	{
-		SetFontForeground(FONT_MCOLOR_LTYELLOW);
-		mprintf(300, 38, L"Give this merc to your teammate? Enter: confirm  Esc: cancel");
 		SetFontForeground(FONT_MCOLOR_LTGRAY);
 	}
 
@@ -4972,6 +5162,7 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 	(void)RenderBattleNotice(GetFullEngineCoopClientRuntime());
 	(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());
 	(void)RenderMeanwhile(GetFullEngineCoopClientRuntime());
+	RenderTacticalBox();
 }
 
 void HandleFullEngineCoopClientInput() noexcept

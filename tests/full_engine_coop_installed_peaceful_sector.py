@@ -13,7 +13,9 @@ SECURED_MARKER = "[dedicated] co-op sector secured; peaceful tactical play ("
 RETURNING_MARKER = "[dedicated] secured sector returning to the strategic map"
 UI_KEYS = {"request", "kind", "ready", "session", "control_revision", "groups_revision",
            "sector", "armed", "exit_armed", "exit_group", "edge_armed", "edge", "bandage_armed", "enabled", "pending",
-           "notice"}
+           "notice", "box"}
+# Stock's YES/NO box asks before the shared return (11.24).
+RETURN_TEXT = "Go back to the map? Every player leaves this sector."
 
 
 def _secured_marker_sectors(server):
@@ -92,11 +94,13 @@ def return_from_secured_sector(probes, guard, server, timeout_seconds, hold_seco
     _input(actor, armed_from, 1, deadline, guard)
     while time.monotonic() < deadline:
         armed = _ui(actor, deadline, guard)
-        if armed["ready"] and armed["armed"]:
+        if armed["ready"] and armed["armed"] and armed["box"]["shown"]:
             break
         time.sleep(0.05)
     else:
-        raise SmokeFailure("W did not arm the return-to-map confirmation")
+        raise SmokeFailure("m did not open stock's YES/NO box for the return to the map")
+    if armed["box"]["text"] != RETURN_TEXT or armed["box"]["button_count"] != 2:
+        raise SmokeFailure(f"the return's box is not stock's YES/NO box asking {RETURN_TEXT!r}: {armed['box']}")
     if log_text(server).count(RETURNING_MARKER) != returns_before:
         raise SmokeFailure("arming alone must not return to the map")
     _input(actor, armed, 2, deadline, guard)

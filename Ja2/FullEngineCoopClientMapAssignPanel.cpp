@@ -119,6 +119,7 @@ void RenderFullEngineCoopClientMapAssignMessage(const FullEngineCoopClientMapAss
 	message.buttons = {view->ok, view->no};
 	message.buttonCount = view->no != nullptr ? 2 : 1;
 	message.pressed = view->pressed;
+	message.wholeScreen = view->wholeScreen;
 	Message.render(&message);
 	const FullEngineCoopClientMapMessageDrawn& drawn = Message.drawn();
 	Drawn.message = drawn.shown;

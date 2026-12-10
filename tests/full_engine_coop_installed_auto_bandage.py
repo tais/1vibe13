@@ -5,13 +5,14 @@ Two clients win the starter battle in A9 (seeded) and A9 stays loaded for
 peaceful play. Then, through the shipping Screen's keys:
 
 1. Nobody bleeds. Alt+A on client A raises stock's question ("Apply first aid
-   automatically?") and sends nothing; Enter asks the server, which answers
-   with stock BeginAutoBandage's own check: refused, "No one needs first aid."
-   on client A. Nothing starts.
+   automatically?") in stock's YES/NO box (11.24) and sends nothing; Enter
+   asks the server, which answers with stock BeginAutoBandage's own check:
+   refused, "No one needs first aid." in stock's OK box on client A, which a
+   click on OK closes. Nothing starts.
 2. The test host wounds one of client B's mercs through the stock damage path
    (gunfire, so it bleeds) and gives it a first-aid kit.
-3. Alt+A then Esc on client B: the question goes away and nothing is sent.
-4. Alt+A then Enter on client B: the server runs stock auto-bandage. While it
+3. Alt+A then Esc on client B: the box goes away and nothing is sent.
+4. Alt+A then stock's Y on client B: the server runs stock auto-bandage. While it
    runs both clients show it, the clock holds and every tactical command waits
    (stock masks all input): a move from client A is not sent. It ends at
    stock's completion: the merc no longer bleeds on either client, the clock
@@ -35,6 +36,8 @@ import time
 
 from full_engine_coop_installed_camera import press
 from full_engine_coop_installed_campaign import paired_query, qualification_guard
+from full_engine_coop_installed_cursor import click
+from full_engine_coop_installed_map_time import middle
 from full_engine_coop_installed_exit_grid import seed_victory
 from full_engine_coop_installed_movement import _Probe, _actor, _states
 from full_engine_coop_installed_peaceful_sector import _input, _secured_marker_sectors, _ui
@@ -53,6 +56,8 @@ NATIVE_REJECTED, REFUSED_NOT_NEEDED = 6, 2
 # RETURN_MAP_INPUT keys.
 ENTER, ESC = 2, 3
 NOT_NEEDED_TEXT = "No one needs first aid."
+# Stock's YES/NO box for BeginAutoBandage's question (11.24).
+QUESTION_TEXT = "Apply first aid automatically?"
 PROMPT_KEYS = ("armed", "exit_armed", "edge_armed")
 
 
@@ -110,9 +115,12 @@ def ask(probe, guard, deadline):
     """Stock's Alt+A: the question comes up on this client and nothing is sent."""
     before = campaign_ui(probe, guard, deadline).get("action_result")
     press(probe, guard, deadline, "ALT_A")
-    ui = wait_ui(probe, guard, deadline, lambda value: value["bandage_armed"], "stock's auto-bandage question")
+    ui = wait_ui(probe, guard, deadline, lambda value: value["bandage_armed"] and value["box"]["shown"],
+                 "stock's auto-bandage question")
     if any(ui[key] for key in PROMPT_KEYS) or ui["pending"]:
         raise SmokeFailure(f"Alt+A armed more than stock's question: {ui}")
+    if ui["box"]["text"] != QUESTION_TEXT or ui["box"]["button_count"] != 2:
+        raise SmokeFailure(f"Alt+A did not ask in stock's YES/NO box: {ui['box']}")
     if campaign_ui(probe, guard, deadline).get("action_result") != before:
         raise SmokeFailure("Alt+A sent a campaign action before the answer")
     return ui
@@ -271,10 +279,15 @@ def main(argv=None):
         evidence["refusal"] = result
         if result["outcome"] != NATIVE_REJECTED or result["native_detail"] != REFUSED_NOT_NEEDED:
             raise SmokeFailure(f"with nobody bleeding the server did not answer stock's 'not needed': {result}")
-        notice = wait_ui(probes[0], guard, deadline, lambda value: value["notice"], "stock's refusal text")["notice"]
-        evidence["refusal_notice"] = notice
-        if notice != NOT_NEEDED_TEXT:
-            raise SmokeFailure(f"client A did not show stock's refusal text: {notice!r}")
+        refusal = wait_ui(probes[0], guard, deadline,
+                          lambda value: value["box"]["shown"] and value["box"]["button_count"] == 1,
+                          "stock's refusal box")["box"]
+        evidence["refusal_notice"] = refusal["text"]
+        if refusal["text"] != NOT_NEEDED_TEXT:
+            raise SmokeFailure(f"client A's OK box did not say stock's refusal: {refusal}")
+        # A click on stock's OK button closes it.
+        click(probes[0], guard, deadline, *middle(refusal["button"]), "LEFT")
+        wait_ui(probes[0], guard, deadline, lambda value: not value["box"]["shown"], "the refusal box closed")
         if sessions(log_text(server))[0]:
             raise SmokeFailure("auto-bandage started with nobody bleeding")
 
@@ -294,9 +307,9 @@ def main(argv=None):
             raise SmokeFailure("Esc on stock's question still sent auto-bandage")
         evidence["esc_answers_no"] = True
 
-        # 4. Alt+A then Enter on client B: stock auto-bandage runs to completion.
+        # 4. Alt+A then stock's Y on client B: stock auto-bandage runs to completion.
         question = ask(probes[1], guard, deadline)
-        _input(probes[1], question, ENTER, deadline, guard)
+        press(probes[1], guard, deadline, "Y")
         sent = time.monotonic()
         started = wait_started(server, 1, guard, deadline)
         evidence["running"] = wait_running(probes, guard, deadline, started)
@@ -357,8 +370,9 @@ def main(argv=None):
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
         first, second_run = evidence["first_session"], evidence["second_session"]
-        print(f"PASS: with nobody bleeding Alt+A, Enter got stock's \"{evidence['refusal_notice']}\"; Alt+A, Esc sent "
-              f"nothing; Alt+A, Enter ran stock auto-bandage with the clock held at {first['started']} and a move "
+        print(f"PASS: with nobody bleeding Alt+A, Enter got stock's OK box \"{evidence['refusal_notice']}\", closed "
+              f"by a click on OK; stock's YES/NO box answered with Esc sent nothing; with Y it ran stock auto-bandage "
+              f"with the clock held at {first['started']} and a move "
               f"refused, to stock's completion (bleeding {evidence['bleeding_before']} -> 0, clock charged "
               f"{first['ended'][1] - first['started']} s, then running: {evidence['clock_after_first']}); a second "
               f"run stopped by Esc after {second_run['ended'][1] - second_run['started']} s charged, the merc still "

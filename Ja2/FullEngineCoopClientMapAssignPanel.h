@@ -46,6 +46,7 @@ struct FullEngineCoopClientMapAssignMessageView
 	const wchar_t* ok = nullptr;   // OK, or YES with a NO
 	const wchar_t* no = nullptr;   // null: an OK box
 	std::int32_t pressed = -1;     // the button held down (0 OK or YES, 1 NO)
+	bool wholeScreen = false;      // tactical's DoMessageBox: centred on the screen (11.24)
 };
 
 // The box and line under a screen point, as stock's line regions place them.

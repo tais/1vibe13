@@ -1294,7 +1294,10 @@ transfer with that immutable generation, and only then reopens admission in the
 same session epoch. Dedicated co-op also suppresses the interactive auto-bandage
 prompt at victory; in a secured sector players start stock auto-bandage
 themselves with Alt+A, which the server runs headless (COOP_COMPLETION.md,
-Phase 5.6). These fixed enter/return rules are the current automatic
+Phase 5.6). The client asks stock's "Apply first aid automatically?" in
+stock's YES/NO message box and shows a refusal in its OK box; the return to
+the map (stock's `m`) and a merc's hand-over (Alt+J) ask in the same YES/NO
+box (11.24). These fixed enter/return rules are the current automatic
 mission/session control; there is still no replicated strategic map, arbitrary
 mission selection, or client sector-transition intent.
 

@@ -10,19 +10,26 @@ class FakeServer:
         self.lines = ["[dedicated] co-op sector secured; peaceful tactical play (3)"]
 
 
-def ui(sector=3, armed=False, enabled=True, pending=False, ready=True):
+def box(text=None):
+    """Stock's message box as the test client reports it (11.24); none without text."""
+    return {"shown": text is not None, "rect": [0, 0, 0, 0], "button_count": 2 if text else 0,
+            "button": [0, 0, 0, 0], "button_no": [0, 0, 0, 0], "pressed": -1, "text": text or "",
+            "label": "Yes" if text else "", "label_no": "No" if text else ""}
+
+
+def ui(sector=3, armed=False, enabled=True, pending=False, ready=True, text=None):
     if not ready:
         return {"kind": "return_map_ui", "ready": False}
     return {"kind": "return_map_ui", "ready": True, "session": 7, "control_revision": 9,
             "groups_revision": 4, "sector": sector, "armed": armed, "exit_armed": False, "exit_group": [0, 0],
             "edge_armed": False, "edge": [0, 0], "bandage_armed": False, "enabled": enabled, "pending": pending,
-            "notice": ""}
+            "notice": "", "box": box(text)}
 
 
 class FakeProbe:
     """Answers RETURN_MAP_UI from a mutable view and records queued keys."""
-    def __init__(self, server, on_confirm=True):
-        self.server, self.on_confirm = server, on_confirm
+    def __init__(self, server, on_confirm=True, question=peaceful.RETURN_TEXT):
+        self.server, self.on_confirm, self.question = server, on_confirm, question
         self.view = ui()
         self.keys = []
         self.request = 0
@@ -34,7 +41,7 @@ class FakeProbe:
             key = args[-1]
             self.keys.append(key)
             if key == 1:
-                self.view = ui(armed=True)
+                self.view = ui(armed=True, text=self.question)
             if key == 2 and self.on_confirm:
                 self.server.lines.append(peaceful.RETURNING_MARKER)
         return self.request
@@ -63,6 +70,14 @@ class PeacefulSectorTests(unittest.TestCase):
         self.assertIs(evidence["physical_input_verified"], False)
         self.assertIs(evidence["paint_verified"], False)
 
+    def test_the_return_needs_stocks_yes_no_box(self):
+        # m armed the return but asked in another box (or none): no Enter is sent.
+        server = FakeServer()
+        probes = [FakeProbe(server), FakeProbe(server, question="Return to map? Enter: confirm")]
+        with self.assertRaises(peaceful.SmokeFailure):
+            self.run_return(probes, server)
+        self.assertEqual(probes[1].keys, [1])
+
     def test_unprompted_return_fails_the_hold(self):
         server = FakeServer()
         probes = [FakeProbe(server), FakeProbe(server)]
@@ -89,7 +104,7 @@ class PeacefulSectorTests(unittest.TestCase):
         def send(verb, *args):
             request = original(verb, *args)
             if verb == "RETURN_MAP_INPUT" and args[-1] == 1:
-                probes[1].view = ui(sector=4, armed=True)
+                probes[1].view = ui(sector=4, armed=True, text=peaceful.RETURN_TEXT)
             return request
         probes[1].send = send
         evidence = self.run_return(probes, server, previous=3)

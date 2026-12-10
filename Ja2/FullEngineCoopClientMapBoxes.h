@@ -76,6 +76,9 @@ struct FullEngineCoopClientMapMessageView
 	std::array<const wchar_t*, 2> buttons{};     // OK alone, or YES and NO
 	std::size_t buttonCount = 1;
 	std::int32_t pressed = -1;                   // the button held down
+	// DoMessageBox without a centring rect, as tactical asks (11.24): centred
+	// on the whole screen rather than over the map.
+	bool wholeScreen = false;
 };
 
 struct FullEngineCoopClientMapMessageDrawn

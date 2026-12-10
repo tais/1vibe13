@@ -6634,18 +6634,19 @@ require_ordered_fragments(coop_stock_door_feedback_source
 # 11.3 (first slice): stock's tactical keys (Turn Based Input.cpp): Space the
 # next merc, / centres, W turns toward the mouse, S/C/P and PgUp/PgDn change
 # stance, R runs and Alt+R reloads, Z toggles stealth, D ends the turn or
-# passes an interrupt, M arms the return to the map (Enter confirms), Alt+X
+# passes an interrupt, m asks about the return to the map in stock's YES/NO
+# box (11.24; Shift+M is stock's "move items" and stays unbound), Alt+X
 # leaves the session, Esc with nothing open stops the merc. The client's own
 # keys for these (Tab/[/], M grid, Q/E, 1/2/3, T, Home, L) are gone.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_keys_screen_source)
 require_ordered_fragments(coop_stock_keys_screen_source
   "The co-op tactical Screen must use stock's tactical keys"
-  "HandleReturnToMapInput(key == 'm' || key == 'M' ? Key::Arm : key == ENTER ? Key::Confirm :"
+  "HandleReturnToMapInput(key == 'm' ? Key::Arm : key == ENTER ? Key::Confirm :"
   "constexpr UINT32 StockCentreKey = '/';"
   "bool DirectionToward(const TacticalWorldSnapshot& snapshot, std::int32_t from, std::int32_t to,"
   "bool SteppedStance(TacticalStance current, bool up, CoopSession::TacticalIntentStance& stance) noexcept"
   "const bool leaveKey = (key == 'x' || key == 'X') &&"
-  "const bool returnKey = key == 'm' || key == 'M';"
+  "const bool returnKey = key == 'm';"
   "if (key == StockCentreKey)"
   "case SPACE:"
   "(void)Controller.selectNext(view);"
@@ -6796,13 +6797,21 @@ foreach(coop_stock_attach_forbidden IN ITEMS "key == 'a'" "key == 'A'")
 endforeach()
 require_ordered_fragments(coop_stock_talk_screen_source
   "The letter A must only be stock's Alt+A auto-bandage"
-  "const bool bandageLetter = key == 'a' || key == 'A'"
+  "bool BandageLetter(UINT32 key) noexcept"
+  "return key == 'a' || key == 'A';"
+  "if (BandageLetter(key)) HandleReturnToMapInput(ReturnKey::ArmBandage, KEY_UP);"
+  "const bool bandageLetter = BandageLetter(key)"
   "if (event.usEvent == KEY_UP && bandageLetter) HandleReturnToMapInput(ReturnKey::ArmBandage, KEY_UP)"
   "const bool bandageKey = bandageLetter && (event.usKeyState & ALT_DOWN) != 0")
 string(REGEX MATCHALL "bandageLetter" coop_stock_bandage_letter_uses "${coop_stock_talk_screen_source}")
 list(LENGTH coop_stock_bandage_letter_uses coop_stock_bandage_letter_count)
 if(NOT coop_stock_bandage_letter_count EQUAL 3)
   message(FATAL_ERROR "The letter A must feed only stock's Alt+A auto-bandage (found ${coop_stock_bandage_letter_count} uses)")
+endif()
+string(REGEX MATCHALL "BandageLetter\\(" coop_stock_bandage_predicate_uses "${coop_stock_talk_screen_source}")
+list(LENGTH coop_stock_bandage_predicate_uses coop_stock_bandage_predicate_count)
+if(NOT coop_stock_bandage_predicate_count EQUAL 3)
+  message(FATAL_ERROR "The letter A's predicate must be defined once and used by the Alt+A dispatch and its release only (found ${coop_stock_bandage_predicate_count})")
 endif()
 
 # 11.14: stock's Space with the merc panel up shows the next merc's panel;
@@ -7286,10 +7295,14 @@ require_ordered_fragments(coop_map_boxes_source
   "drawn_.lineTop = placed.iY + static_cast<std::int32_t>(GetTopMarginSize(box_));"
   "drawn_.lineHeight = static_cast<std::int32_t>(GetLineSpace(box_)) + GetFontHeight(GetBoxFont(box_));")
 require_ordered_fragments(coop_map_boxes_source
-  "The client's map messages must be stock's basic message box, centred as DoMapMessageBox centres it, with stock's buttons"
+  "The client's map messages must be stock's basic message box, centred as DoMapMessageBox centres it (in tactical as DoMessageBox without a rect, 11.24), with stock's buttons"
   "const INT32 box = PrepareMercPopupBox(-1, DIALOG_MERC_POPUP_BACKGROUND, DIALOG_MERC_POPUP_BORDER, message,"
   "MessageDefaultWidth, 40, 10, 30, &width, &height);"
-  "const std::int32_t bottom = INV_INTERFACE_START_Y > top ? INV_INTERFACE_START_Y : SCREEN_HEIGHT;"
+  "const std::int32_t left = view->wholeScreen ? 0 : xResOffset;"
+  "const std::int32_t right = view->wholeScreen ? SCREEN_WIDTH : SCREEN_WIDTH - xResOffset;"
+  "const std::int32_t top = view->wholeScreen ? 0 : yResOffset;"
+  "const std::int32_t bottom = view->wholeScreen ? SCREEN_HEIGHT :"
+  "INV_INTERFACE_START_Y > top ? INV_INTERFACE_START_Y : SCREEN_HEIGHT;"
   "if (!RenderMercPopUpBoxFromIndex(box_, static_cast<INT16>(x), static_cast<INT16>(y), FRAME_BUFFER))"
   "const std::int32_t row = count * ButtonWidth + (count - 1) * ButtonGap;"
   "const std::int32_t buttonY = height_ - ButtonHeight - 10;")
@@ -8633,16 +8646,93 @@ require_ordered_fragments(client_return_to_map_input_source
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_auto_bandage_screen_source)
 require_ordered_fragments(coop_auto_bandage_screen_source
   "The co-op tactical Screen must answer a refused auto-bandage with stock's own box texts"
-  "void NoteAutoBandageRefusal() noexcept"
+  "void NoteAutoBandageRefusal(const CoopSession::CoopCampaignStatus& status) noexcept"
   "result.request.action != CoopSession::CoopCampaignAction::AutoBandage ||"
   "result.nativeDetail == AUTOBANDAGE_REFUSED_NOT_CLEARED ? Message[STR_SECTOR_NOT_CLEARED] :"
   "result.nativeDetail == AUTOBANDAGE_REFUSED_NOT_NEEDED ? TacticalStr[AUTOBANDAGE_NOT_NEEDED] :"
   "result.nativeDetail == AUTOBANDAGE_REFUSED_NO_KIT ? gzLateLocalizedString[9] :"
   "result.nativeDetail == AUTOBANDAGE_REFUSED_CANNOT ? TacticalStr[CANT_AUTOBANDAGE_PROMPT] : nullptr;"
+  "if (text != nullptr) OpenTacticalNotice(text, status);"
   "if (!modal && event.usEvent == KEY_DOWN && (bandageKey || (key == ESC && AutoBandageRunning())))"
   "HandleReturnToMapInput(bandageKey ? ReturnKey::ArmBandage : ReturnKey::StopBandage, KEY_DOWN);"
-  "NoteAutoBandageRefusal();"
-  "TacticalStr[BEGIN_AUTOBANDAGE_PROMPT_STR]")
+  "NoteAutoBandageRefusal(status);")
+
+# 11.24: the tactical confirmations are stock's message boxes. Stock asks
+# BeginAutoBandage's question in DoMessageBox's YES/NO box and answers a
+# refusal in its OK box; the co-op's shared questions (the return to the map
+# on stock's m, a merc's hand-over on Alt+J) take the same YES/NO box. They
+# are centred on the whole screen (DoMessageBox without a rect), take every
+# key and click while they stand (MSG_BOX_SCREEN), answer to stock's
+# message-box keys and buttons, and close once their question goes stale.
+# The text prompts with Enter/Esc are gone; an exit grid and a map edge
+# still confirm with a second click until stock's exit menu replaces them.
+require_ordered_fragments(coop_auto_bandage_screen_source
+  "The tactical confirmations must be stock's message boxes centred on the screen, closing when stale (11.24)"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, HandOver };"
+  "if (TacticalNotice != nullptr) return TacticalBox::Notice;"
+  "if (ReturnToMapInput.bandageArmed()) return TacticalBox::Bandage;"
+  "if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;"
+  "if (HandOverInput.armed()) return TacticalBox::HandOver;"
+  "void SynchronizeTacticalBox() noexcept"
+  "const bool talking = runtime.conversation(conversation) && conversation.conversation;"
+  "if (talking || !CaptureFullEngineCoopClientReturnToMapControls(returnControls))"
+  "ReturnToMapInput.synchronize(nullptr, nullptr, false, false);"
+  "if (talking || !CaptureFullEngineCoopClientHandOverControls(handOverControls))"
+  "HandOverInput.synchronize(nullptr, {}, false, false, false);"
+  "status.sessionEpoch != TacticalNoticeSession || status.securedSector != TacticalNoticeSector))"
+  "void RenderTacticalBox() noexcept"
+  "SynchronizeTacticalBox();"
+  "box == TacticalBox::Bandage ? TacticalStr[BEGIN_AUTOBANDAGE_PROMPT_STR] :"
+  "message.ok = pMessageStrings[question ? MSG_YES : MSG_OK];"
+  "message.no = question ? pMessageStrings[MSG_NO] : nullptr;"
+  "message.wholeScreen = true;"
+  "RenderFullEngineCoopClientMapAssignMessage(&message);"
+  "ReturnToMapInput.synchronize(nullptr, nullptr, false, false);"
+  "RenderFullEngineCoopClientMapAssignMessage(nullptr);"
+  "SetRenderFlags(RENDER_FLAG_FULL);")
+require_ordered_fragments(coop_auto_bandage_screen_source
+  "A standing tactical box must take every key and click first and answer to stock's message-box keys and buttons (11.24)"
+  "void ReleaseTacticalBoxKey(UINT32 key) noexcept"
+  "if (key == 'm' || key == ENTER || key == ESC) HandleReturnToMapKey(key, KEY_UP);"
+  "if (key == 'j' || key == 'J' || key == ENTER || key == ESC) HandleHandOverKey(key, KEY_UP);"
+  "void AnswerTacticalBox(TacticalBox box, bool yes) noexcept"
+  "HandleHandOverInput(yes ? Key::Confirm : Key::Cancel, KEY_UP);"
+  "HandleReturnToMapInput(yes ? Key::Confirm : Key::Cancel, KEY_UP);"
+  "bool HandleTacticalBoxInput(const InputAtom& event) noexcept"
+  "SynchronizeTacticalBox();"
+  "ReleaseTacticalBoxKey(key);"
+  "if (key == ENTER || key == ESC)"
+  "else if (question && key == 'y') AnswerTacticalBox(box, true);"
+  "else if (key == 'n' || (!question && key == 'o')) AnswerTacticalBox(box, !question);"
+  "case LEFT_BUTTON_UP:"
+  "if (button >= 0 && button == TacticalBoxPressed) AnswerTacticalBox(box, button == 0);"
+  "Controller.selectingDoor() || TacticalBoxShown() ||"
+  "if (HandleTacticalBoxInput(event))"
+  "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);"
+  "if (!TacticalBoxDrawn) RenderFullEngineCoopClientMapAssignMessage(nullptr);"
+  "if (TacticalBoxShown()) return input;"
+  "(void)RenderMeanwhile(GetFullEngineCoopClientRuntime());"
+  "RenderTacticalBox();")
+foreach(coop_tactical_box_forbidden IN ITEMS
+    "Return to map? Enter: confirm"
+    "Give this merc to your teammate? Enter: confirm"
+    "Enter: yes  Esc: no"
+    "key == 'm' || key == 'M'")
+  string(FIND "${coop_auto_bandage_screen_source}" "${coop_tactical_box_forbidden}" coop_tactical_box_forbidden_position)
+  if(NOT coop_tactical_box_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The tactical confirmations must ask in stock's message box (11.24), not '${coop_tactical_box_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_client.cpp" coop_tactical_box_driver_source)
+require_ordered_fragments(coop_tactical_box_driver_source
+  "The test client must report the tactical box with the return and hand-over controls and send stock's Y and N (11.24)"
+  "void PrintTacticalBox() noexcept"
+  "PrintAsciiField(\"text\", drawn.message ? drawn.text.data() : L\"\");"
+  "void ReplyReturnMapUi(std::uint64_t request) noexcept"
+  "PrintTacticalBox();"
+  "void ReplyHandOverUi(std::uint64_t request) noexcept"
+  "if (ready) PrintTacticalBox();"
+  "std::string_view(\"RZSCPDWJBLYN\")")
 
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the

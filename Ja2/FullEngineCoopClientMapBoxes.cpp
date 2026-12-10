@@ -248,9 +248,13 @@ void FullEngineCoopClientMapMessage::render(const FullEngineCoopClientMapMessage
 			height_ = height;
 			text_ = view->text;
 		}
-		// DoMapMessageBox centres the box over the map, above the tactical panel's line.
-		const std::int32_t left = xResOffset, right = SCREEN_WIDTH - xResOffset, top = yResOffset;
-		const std::int32_t bottom = INV_INTERFACE_START_Y > top ? INV_INTERFACE_START_Y : SCREEN_HEIGHT;
+		// DoMapMessageBox centres the box over the map, above the tactical
+		// panel's line; DoMessageBox without a centring rect on the whole screen.
+		const std::int32_t left = view->wholeScreen ? 0 : xResOffset;
+		const std::int32_t right = view->wholeScreen ? SCREEN_WIDTH : SCREEN_WIDTH - xResOffset;
+		const std::int32_t top = view->wholeScreen ? 0 : yResOffset;
+		const std::int32_t bottom = view->wholeScreen ? SCREEN_HEIGHT :
+			INV_INTERFACE_START_Y > top ? INV_INTERFACE_START_Y : SCREEN_HEIGHT;
 		const std::int32_t x = ((right - left) - width_) / 2 + left;
 		const std::int32_t y = ((bottom - top) - height_) / 2 + top;
 		if (!RenderMercPopUpBoxFromIndex(box_, static_cast<INT16>(x), static_cast<INT16>(y), FRAME_BUFFER))

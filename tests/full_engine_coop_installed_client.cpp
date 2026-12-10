@@ -666,6 +666,28 @@ void ReplyBattleNoticeInput(std::uint64_t request, const std::array<std::uint64_
 	FlushReply();
 }
 
+void PrintAsciiField(const char* name, const wchar_t* text) noexcept;
+
+// Stock's message box over the tactical view as the last frame drew it
+// (11.24): the YES/NO box of the return, the hand-over and auto-bandage, or
+// the OK box of a refusal. "button" is OK or YES, "button_no" NO.
+void PrintTacticalBox() noexcept
+{
+	const FullEngineCoopClientMapAssignDrawn& drawn = GetFullEngineCoopClientMapAssignDrawn();
+	std::printf(",\"box\":{\"shown\":%s,\"rect\":[%d,%d,%d,%d],\"button_count\":%u,\"button\":[%d,%d,%d,%d],"
+		"\"button_no\":[%d,%d,%d,%d],\"pressed\":%d",
+		drawn.message ? "true" : "false", static_cast<int>(drawn.messageX), static_cast<int>(drawn.messageY),
+		static_cast<int>(drawn.messageWidth), static_cast<int>(drawn.messageHeight), unsigned(drawn.buttonCount),
+		static_cast<int>(drawn.buttonX[0]), static_cast<int>(drawn.buttonY[0]), static_cast<int>(drawn.buttonWidth),
+		static_cast<int>(drawn.buttonHeight), static_cast<int>(drawn.buttonX[1]), static_cast<int>(drawn.buttonY[1]),
+		static_cast<int>(drawn.buttonCount > 1 ? drawn.buttonWidth : 0),
+		static_cast<int>(drawn.buttonCount > 1 ? drawn.buttonHeight : 0), static_cast<int>(drawn.pressed));
+	PrintAsciiField("text", drawn.message ? drawn.text.data() : L"");
+	PrintAsciiField("label", drawn.message ? drawn.labels[0].data() : L"");
+	PrintAsciiField("label_no", drawn.message ? drawn.labels[1].data() : L"");
+	std::printf("}");
+}
+
 void ReplyReturnMapUi(std::uint64_t request) noexcept
 {
 	FullEngineCoopClientReturnToMapControls c;
@@ -688,15 +710,17 @@ void ReplyReturnMapUi(std::uint64_t request) noexcept
 			else if (character >= 32 && character < 127) std::printf("%c", character);
 		}
 		std::printf("\"");
+		PrintTacticalBox();
 	}
 	std::fputs("}", stdout); FlushReply();
 }
 
-// Queues one shipping Screen key pair: 1 = M (arm return, stock's map key),
-// 2 = Enter (confirm), 3 = Esc. An exit grid is armed and taken by clicking it
+// Queues one shipping Screen key pair: 1 = m (arm return, stock's map key),
+// 2 = Enter (YES), 3 = Esc (NO). An exit grid is armed and taken by clicking it
 // (stock's exit arrows, 11.5), a map edge by clicking its exit arrow (1.3).
-// `armed` is the displayed confirmation mask: 1 return, 2 exit grid, 4 map edge,
-// 8 auto-bandage (stock's Alt+A, sent with TACTICAL_KEY ALT_A).
+// `armed` is the confirmation mask: 1 return and 8 auto-bandage (stock's
+// Alt+A, sent with TACTICAL_KEY ALT_A), each asked in stock's YES/NO box
+// (11.24), 2 exit grid, 4 map edge.
 void ReplyReturnMapInput(std::uint64_t request, const std::array<std::uint64_t, 6>& values, unsigned& count) noexcept
 {
 	FullEngineCoopClientReturnToMapControls c;
@@ -728,6 +752,7 @@ void ReplyHandOverUi(std::uint64_t request) noexcept
 	if (ready) std::printf(",\"session\":%llu,\"selected\":[%u,%u],\"armed\":[%u,%u],\"enabled\":%s,\"pending\":%s",
 		static_cast<unsigned long long>(c.sessionEpoch), unsigned(c.selected.slot), unsigned(c.selected.incarnation),
 		unsigned(c.armed.slot), unsigned(c.armed.incarnation), c.enabled ? "true" : "false", c.pending ? "true" : "false");
+	if (ready) PrintTacticalBox();
 	std::fputs("}", stdout); FlushReply();
 }
 
@@ -1657,13 +1682,14 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 	else if (name == "PGUP") key = PGUP;
 	else if (name == "PGDN") key = PGDN;
 	else if (name == "ALT_A") key = 'a';
-	else if (name.size() == 1 && std::string_view("RZSCPDWJBL").find(name[0]) != std::string_view::npos)
+	// Y and N: stock's message-box letters (11.24).
+	else if (name.size() == 1 && std::string_view("RZSCPDWJBLYN").find(name[0]) != std::string_view::npos)
 		key = static_cast<UINT32>(name[0] - 'A' + 'a');
 	if (key == 0 || GetCurrentScreen() != GAME_SCREEN)
 	{
 		char message[200];
 		std::snprintf(message, sizeof(message),
-			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, SLASH, ESC, ENTER, SPACE, PGUP, PGDN, ALT_A, R, Z, S, C, P, D, W, J, B or L "
+			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, SLASH, ESC, ENTER, SPACE, PGUP, PGDN, ALT_A, R, Z, S, C, P, D, W, J, B, L, Y or N "
 			"on the tactical screen (key %u, screen %u)",
 			static_cast<unsigned>(key), static_cast<unsigned>(GetCurrentScreen()));
 		ReplyError(request, message);
