@@ -7913,15 +7913,17 @@ require_ordered_fragments(coop_map_battle_screen_source
   ": L\"Stock's time controls could not be shown; see the client log.\");"
   "if (MapPanelShown && haveCampaign && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&"
   "HandleMapTime(runtime, event.usParam == SPACE ? FullEngineCoopClientMapTime::Control::Toggle")
-# Stock's pause on the map (S5a), the stock replacement for the P key: the
-# Pause key and a click on the clock (HandlePlayerPauseUnPauseOfGame) pause
-# the game, a clock a native event stopped included, and resume a paused one.
+# Stock's pause on the map (S5a, S5c), the stock replacement for the P key:
+# the Pause key and a click on the clock (HandlePlayerPauseUnPauseOfGame) ask
+# for the player's pause, running or stopped; while it stands, every control
+# asks for the player's unpause.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapTime.h" coop_map_pause_model_source)
 require_ordered_fragments(coop_map_pause_model_source
-  "Stock's Pause key and clock must pause the co-op game, a native stop included"
+  "Stock's Pause key and clock must ask for the player's pause, and every control end it"
+  "if (!allowed) return {};"
+  "if (status.playerPaused) return Action::PlayerUnpause;"
   "case Control::Pause:"
-  "if (on || !status.gamePaused) return Action::Pause;"
-  "return Speed(resumeSpeed(status));")
+  "return Action::PlayerPause;")
 require_ordered_fragments(coop_map_battle_screen_source
   "The co-op Screen must route stock's clock and Pause key to the pause"
   ": hit == Hit::Clock ? FullEngineCoopClientMapTime::Control::Pause"
@@ -8102,6 +8104,81 @@ require_ordered_fragments(coop_map_battle_driver_source
   "PrintAsciiField(\"label\", drawn.labels[0].data());"
   "PrintAsciiField(\"label_no\", drawn.labels[1].data());")
 
+# S5c: stock's "Game Paused" box (HandlePlayerPauseUnPauseOfGame,
+# CreateDestroyScreenMaskForPauseGame, RenderPausedGameBox). The time
+# leader's Pause key or clock click asks for the player's pause (time action
+# 5); the server stops time as Pause does, remembers whether it ran, and
+# flags the pause in status byte 30's bit 32. Both clients draw stock's box
+# centred and stock's "Game Paused" on the clock; the leader's every key and
+# click only unpauses (action 6), and the server puts time back as it was,
+# as stock's pause keeps the compression under it. The other player keeps the
+# map. The server never sets stock's gfPauseDueToPlayerGamePause, whose
+# screen mask and popup belong to a player's screen.
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignTime.h" coop_player_pause_time_source)
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignStatus.h" coop_player_pause_status_source)
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_player_pause_runtime_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientStrategicMap.cpp" coop_player_pause_map_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapPanel.cpp" coop_player_pause_panel_source)
+require_ordered_fragments(coop_player_pause_time_source
+  "The player's pause and unpause must be time actions 5 and 6, the last ones"
+  "Pause = 1, FiveMinutes = 2, ThirtyMinutes = 3, SixtyMinutes = 4, PlayerPause = 5, PlayerUnpause = 6"
+  "return static_cast<unsigned>(action) >= 1 && static_cast<unsigned>(action) <= 6;")
+require_ordered_fragments(coop_player_pause_status_source
+  "The player's pause must travel in status byte 30's bit 32, only on the paused, stopped map"
+  "bool playerPaused = false;"
+  "(!value.playerPaused || (value.gamePaused && !value.compressionActive && value.phase == CoopCampaignPhase::Strategic)) &&"
+  "a.playerPaused == b.playerPaused"
+  "(value.playerPaused ? 32 : 0);"
+  "(bytes[30] & ~63u)"
+  "value.playerPaused = (bytes[30] & 32) != 0;")
+require_ordered_fragments(coop_player_pause_runtime_source
+  "The server's player pause must belong to the paused map"
+  "if (captured.phase != CoopSession::CoopCampaignPhase::Strategic || !captured.gamePaused || captured.compressionActive)"
+  "playerPaused = false;"
+  "captured.playerPaused = playerPaused;")
+require_ordered_fragments(coop_player_pause_runtime_source
+  "The player's unpause must put time back as it was before the player's pause"
+  "if (action == Action::PlayerUnpause)"
+  "if (!playerPaused) return false;"
+  "TrySetWorldlessStrategicTimeCompression(playerPauseResume) != FALSE;"
+  "if (!resumed && TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0) == FALSE) return false;"
+  "playerPaused = false;"
+  "const UINT32 resume = IsTimeBeingCompressed() ? static_cast<UINT32>(giTimeCompressMode) : TIME_COMPRESS_X0;"
+  "const UINT32 mode = action == Action::Pause || action == Action::PlayerPause ? TIME_COMPRESS_X0"
+  "if (applied && action == Action::PlayerPause && !playerPaused)"
+  "playerPauseResume = resume;"
+  "else if (applied && action != Action::PlayerPause) playerPaused = false;")
+string(FIND "${coop_player_pause_runtime_source}" "gfPauseDueToPlayerGamePause" coop_player_pause_stock_flag)
+if(NOT coop_player_pause_stock_flag EQUAL -1)
+  message(FATAL_ERROR "The co-op server keeps its own player pause (S5c); stock's gfPauseDueToPlayerGamePause would raise stock's screen mask on the server")
+endif()
+require_ordered_fragments(coop_player_pause_map_source
+  "The client must draw stock's Game Paused box as stock prepares and centres it"
+  "i18n::GetCompiledTextPack().text(i18n::TextTableKey::PausedGame, 0);"
+  "PausedBox = PrepareMercPopupBox(-1, BASIC_MERC_POPUP_BACKGROUND, BASIC_MERC_POPUP_BORDER, message, 300, 0, 0, 0,"
+  "const std::int32_t x = (SCREEN_WIDTH - static_cast<std::int32_t>(PausedWidth)) / 2;"
+  "const std::int32_t y = (SCREEN_HEIGHT - static_cast<std::int32_t>(PausedHeight)) / 2;")
+require_ordered_fragments(coop_player_pause_panel_source
+  "The client's clock must read stock's Game Paused while the player's pause stands"
+  "if (view.playerPaused)"
+  "i18n::GetCompiledTextPack().text(i18n::TextTableKey::PausedGame, 0);")
+require_ordered_fragments(coop_map_battle_screen_source
+  "The co-op Screen must show the paused box to both players and let only the leader's keys and clicks unpause"
+  "MapPausedShown = MapShown && campaign->playerPaused;"
+  "bool HandleMapPausedInput("
+  "if (!MapPausedShown || campaign == nullptr || !campaign->playerPaused || !localLeader || event.usEvent == KEY_UP)"
+  "if (event.usEvent == KEY_DOWN || event.usEvent == LEFT_BUTTON_UP)"
+  "HandleMapTime(runtime, FullEngineCoopClientMapTime::Control::Pause, *campaign, localLeader);"
+  "RenderMapNotice(haveCampaign ? &campaign : nullptr);"
+  "RenderFullEngineCoopClientMapPaused(MapPausedShown);"
+  "if (HandleMapNoticeInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;"
+  "if (HandleMapPausedInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;"
+  "if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;")
+require_ordered_fragments(coop_map_battle_driver_source
+  "The test client must report the player's pause and the drawn paused box"
+  "std::printf(\",\\\"player_paused\\\":%s\", status.playerPaused ? \"true\" : \"false\");"
+  "PrintAsciiField(\"text\", drawn.pausedText.data());")
+
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a
 # map return uses (every client reconnects), at most once per
@@ -8111,7 +8188,7 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_pause_autosave_runt
 require_ordered_fragments(coop_pause_autosave_runtime_source
   "Only the time leader's applied pause may ask for the co-op autosave"
   "const bool applied = TrySetWorldlessStrategicTimeCompression(mode) != FALSE;"
-  "if (applied && action == CoopSession::CoopCampaignTimeAction::Pause) pauseAutosaveRequested = true;")
+  "if (applied && (action == Action::Pause || action == Action::PlayerPause)) pauseAutosaveRequested = true;")
 require_ordered_fragments(coop_pause_autosave_runtime_source
   "Optional checkpoints must not disconnect players, except the autosave on the leader's pause"
   "bool checkpointNow(GameContext& context, bool required, bool battle = false, bool autosave = false) noexcept"

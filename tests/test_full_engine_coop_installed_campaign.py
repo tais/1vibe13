@@ -97,8 +97,27 @@ class InstalledCampaignTests(unittest.TestCase):
         self.assertTrue(campaign.validate_time_result(time))
         with self.assertRaises(campaign.SmokeFailure):
             campaign.validate_time_result(dict(time, result_control_revision=3))
+        # S5c: stock's Pause key's player pause (5) and unpause (6) are the last actions.
+        self.assertTrue(campaign.validate_time_result(dict(time, action=5)))
+        self.assertTrue(campaign.validate_time_result(dict(time, action=6)))
+        with self.assertRaises(campaign.SmokeFailure):
+            campaign.validate_time_result(dict(time, action=7))
         with self.assertRaises(campaign.SmokeFailure):
             campaign.validate_ui(dict(self.ui(), time_result=time, time_pending=True))
+
+    def test_time_keys_dismiss_stock_paused_box_first(self):
+        # S5c: stock's Pause key on a natively stopped clock asks for the
+        # player's pause; while its box stands the next key only unpauses.
+        stopped = {"compression_active": False, "compression_mode": 3, "paused": False}
+        self.assertEqual(campaign.next_time_key(stopped, campaign.TIME_PAUSE), ("PAUSE", campaign.TIME_PLAYER_PAUSE))
+        boxed = dict(stopped, paused=True, compression_mode=0, player_paused=True)
+        for target in (campaign.TIME_PAUSE, campaign.TIME_FIVE_MINUTES, campaign.TIME_SIXTY_MINUTES):
+            self.assertEqual(campaign.next_time_key(boxed, target), ("SPACE", campaign.TIME_PLAYER_UNPAUSE))
+        cleared = dict(boxed, player_paused=False)
+        self.assertIsNone(campaign.next_time_key(cleared, campaign.TIME_PAUSE))
+        self.assertEqual(campaign.next_time_key(cleared, campaign.TIME_FIVE_MINUTES), ("PLUS", campaign.TIME_FIVE_MINUTES))
+        running = {"compression_active": True, "compression_mode": 3, "paused": False, "player_paused": False}
+        self.assertEqual(campaign.next_time_key(running, campaign.TIME_PAUSE), ("SPACE", campaign.TIME_PAUSE))
 
     def test_receipt_validation_preserves_copied_evidence(self):
         value = self.receipt()

@@ -383,6 +383,14 @@ void RenderFullEngineCoopClientMapPanel(const FullEngineCoopClientMapPanelView& 
 	CHAR16 clock[64];
 	swprintf(clock, L"%s %u, %02u:%02u", day.c_str(), view.worldSeconds / NUM_SEC_IN_DAY,
 		(view.worldSeconds / NUM_SEC_IN_HOUR) % 24u, (view.worldSeconds / NUM_SEC_IN_MIN) % 60u);
+	// While the player's pause stands, stock's RenderClock writes "Game Paused" there (S5c).
+	if (view.playerPaused)
+	{
+		const auto paused = i18n::GetCompiledTextPack().text(i18n::TextTableKey::PausedGame, 0);
+		const std::size_t length = (std::min)(paused.size(), std::size_t(63));
+		std::copy(paused.data(), paused.data() + length, clock);
+		clock[length] = L'\0';
+	}
 	Centred(ClockBox(), clock, FONT_LTGREEN, FONT_MCOLOR_BLACK);
 
 	// The balance and its title. Income and expenses are not replicated, so

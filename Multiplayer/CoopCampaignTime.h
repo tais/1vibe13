@@ -10,7 +10,15 @@ inline constexpr const char* CoopCampaignTimeResultMessageName = "coop.campaign.
 inline constexpr std::size_t CoopCampaignTimeRequestWireSize = 32;
 inline constexpr std::size_t CoopCampaignTimeResultWireSize = 40;
 // Absolute settings only: no toggle, arbitrary rate, clock warp, or tactical pause.
-enum class CoopCampaignTimeAction : std::uint8_t { Pause = 1, FiveMinutes = 2, ThirtyMinutes = 3, SixtyMinutes = 4 };
+// PlayerPause and PlayerUnpause (S5c) are stock's Pause key
+// (HandlePlayerPauseUnPauseOfGame): PlayerPause stops time as Pause does and
+// marks the pause as the player's, which shows stock's "Game Paused" box;
+// PlayerUnpause ends that pause, with time running again only if it ran
+// before (stock's pause keeps the compression under it).
+enum class CoopCampaignTimeAction : std::uint8_t
+{
+	Pause = 1, FiveMinutes = 2, ThirtyMinutes = 3, SixtyMinutes = 4, PlayerPause = 5, PlayerUnpause = 6
+};
 enum class CoopCampaignTimeOutcome : std::uint8_t
 {
 	Applied = 1, NotLeader = 2, Unavailable = 3, Stale = 4, NativeBlocked = 5, NotReady = 6
@@ -30,7 +38,7 @@ using CoopCampaignTimeRequestBytes = std::array<std::uint8_t, CoopCampaignTimeRe
 using CoopCampaignTimeResultBytes = std::array<std::uint8_t, CoopCampaignTimeResultWireSize>;
 inline bool ValidCoopCampaignTimeAction(CoopCampaignTimeAction action) noexcept
 {
-	return static_cast<unsigned>(action) >= 1 && static_cast<unsigned>(action) <= 4;
+	return static_cast<unsigned>(action) >= 1 && static_cast<unsigned>(action) <= 6;
 }
 inline bool ValidCoopCampaignTimeRequest(const CoopCampaignTimeRequest& request) noexcept
 {

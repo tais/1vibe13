@@ -27,6 +27,7 @@ struct FullEngineCoopClientMapPanelMessage
 struct FullEngineCoopClientMapPanelView
 {
 	std::uint32_t worldSeconds = 0;
+	bool playerPaused = false;  // the player's pause (S5c): the clock reads stock's "Game Paused"
 	std::size_t speedText = 0;  // row of stock's TimeCompression text table
 	bool speedWhite = false;    // the flashing "Paused" text's current colour
 	bool fasterEnabled = false, slowerEnabled = false;

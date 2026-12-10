@@ -8714,3 +8714,118 @@ Evidence (2026-12-10, headless against the installed 1.13 data, 1366x768):
     never showed stock's Stop selecting B9" (the selection stayed on C9).
   - Without the settle wait, the helper test fails: `clock_caught_up`
     returns after one status read, before the interrupt clears.
+
+## Strategic map S5c: stock's "Game Paused" box (protocol + server + client + probe)
+
+Stock's Pause key, and a click on the clock under the map, pause the game
+(`HandlePlayerPauseUnPauseOfGame`). Stock then shows a "Game Paused" box in
+the middle of the screen, writes "Game Paused" where the clock was, and takes
+every key and click until one of them unpauses. Its pause keeps the
+compression under it, so the unpause puts time back as it was: running
+again at the same speed, or still stopped. Since S5a the co-op client
+treated the Pause key as a stop, with no box, and a second press resumed
+time even when it had been stopped before.
+
+Protocol (`CoopCampaignTime.h`, `CoopCampaignStatus.h`):
+- Two new time actions: PlayerPause (5) and PlayerUnpause (6). The request
+  and result records keep their sizes and version; any other action number
+  is still refused.
+- The campaign status carries the player's pause in byte 30's bit 32 (bits
+  64 and 128 stay reserved). It may stand only on the strategic map with
+  the game paused and time not compressing. It is part of the time-control
+  state, so setting or clearing it starts a new time-control revision.
+
+The server (`DedicatedCoopRuntime.cpp`):
+- PlayerPause stops time the way Pause does (X0 and `PauseGame`), so the
+  pause autosave still applies. It also remembers the compression time ran
+  at (X0 if time was stopped) and sets the player's pause.
+- PlayerUnpause applies only while that pause stands. It resumes the
+  remembered speed through the same native check as a resume
+  (`TrySetWorldlessStrategicTimeCompression`), or stays stopped if time was
+  stopped. If the native check refuses the resume, the pause still ends with
+  time stopped and the result is NativeBlocked. This matches stock's unpause
+  under a pause lock, which removes the box and leaves the game paused.
+- Any other applied time action ends the player's pause, as does leaving the
+  map or time running again.
+- The server keeps its own flag. It never sets stock's
+  `gfPauseDueToPlayerGamePause`, whose screen mask and popup belong on a
+  player's screen.
+
+The client:
+- Both clients draw stock's box while the pause stands: the PausedGame text
+  in a merc popup box at most 300 px wide, centred on the screen, prepared as
+  `CreateDestroyScreenMaskForPauseGame` does, over everything else on the
+  map. The clock under the map reads "Game Paused" instead of the time, as
+  stock's `RenderClock` does.
+- The Pause key and the clock ask for PlayerPause whether time runs or is
+  stopped. While the pause stands, the leader's key presses and clicks only
+  unpause (stock's `GetMapKeyboardInput` check and the pause's screen mask);
+  key releases go on as in stock. The arrival boxes still come first.
+- The other player sees the box but keeps the map: plotting, the team list
+  and the menus all still work, since only the leader runs time and a
+  stopped clock is free for planning. That is a co-op choice, easy to
+  change.
+
+The test client reports `player_paused` in the CAMPAIGN reply, and the box
+in the MAP reply (`paused`: shown, rect, and the text drawn).
+
+The map-time probe (`full_engine_coop_installed_map_time.py`) now checks:
+- With time running at 30, the leader's click on the clock pauses it. Both
+  clients draw the same box, and the clock reads the same text.
+- The other player's click on the box and '-' key send nothing, and the
+  pause stands.
+- The leader's '-' only unpauses: time runs again at 30, not 5.
+- After '<' stops time, the leader's Pause key shows the box again, and the
+  leader's click on the box unpauses with time still stopped and the clock
+  back.
+
+Tests:
+- The time protocol: actions 5 and 6 round-trip; 7 is refused when encoding
+  and decoding; neither new action can answer an arrival.
+- The status record: the player's pause round-trips in byte 30's bit 32. It
+  is refused off the strategic map, with the game unpaused, or with time
+  compressing. Bit 64 stays reserved. The pause is part of the time-control
+  state.
+- The client's time model (`MapTime`): the Pause key asks for the player's
+  pause whether time is running, was stopped by a native event, or was
+  stopped with Space. While the pause stands, every control asks for the
+  unpause.
+- The probes' helpers: actions 5 and 6 are valid receipts and 7 is not, and
+  `apply_time` dismisses the box before its next key.
+- Ratchet rule (S5c) requires the two actions, the status bit and its
+  validity, the server's capture and unpause, the box as stock prepares and
+  centres it, the clock text, the Screen's box for both players with the
+  leader's input, and the test client's reports. The server must not use
+  stock's `gfPauseDueToPlayerGamePause`. The S5a pause rule and the
+  autosave rule were updated for PlayerPause.
+
+Evidence (2026-12-10, headless against the installed 1.13 data, 1366x768):
+- All 387 tests pass, the architecture ratchet included; JA2, JA2UB and
+  the map editor build. The 837 Python tests pass.
+- The map-time probe's first run failed in the probe itself: its receipt
+  check still allowed only time actions 1 to 4. With 5 and 6 allowed it
+  passed twice. In the second passing run client-a led time:
+  - With time at 30, its click on the clock at (1142, 751) was applied as
+    the player's pause (request 5). Both clients drew "Game Paused" in the
+    box at (637, 367), 92 by 33, and on the clock.
+  - client-b's click on the box and its '-' sent nothing, and the pause
+    stood.
+  - client-a's '-' (request 6) was applied as the unpause, and time ran at
+    30 again.
+  - After '<' stopped time at Day 1, 07:37, client-a's Pause key (request 9)
+    showed the box again. Its click on the box (request 10) unpaused with
+    time still stopped and the clock reading Day 1, 07:37.
+- The wilderness-notice, multi-leg travel, reinforcements, militia box,
+  assignment menu, team list, contracts, Drassen militia, NPC dialogue,
+  time-lead, peaceful clock, map travel and exit-grid probes pass. The
+  pause-autosave probe failed once in that batch, on the receipt race S4c
+  describes: the save's reconnect drops the pause's receipt unread. It
+  passed when run again. That race is still not fixed; it has now shown up
+  in two slices, so it is next in line.
+- Negative controls:
+  - With a server that forgets the speed (every unpause stops time), the
+    leader's '-' is answered NativeBlocked instead of resuming at 30, and
+    the probe fails there.
+  - With a client that does not take the leader's input while the box
+    stands, the probe fails: "the leader's click on the box: no time
+    request reached the server".

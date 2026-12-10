@@ -20,7 +20,9 @@ class FullEngineCoopClientMapTime
 {
 public:
 	// Faster, Slower and Toggle are the arrows, the speed text, +, - and
-	// Space; Pause is stock's Pause key and a click on the clock (S5a).
+	// Space; Pause is stock's Pause key and a click on the clock (S5a), and
+	// any key or click of the time leader's while the player's pause stands
+	// (S5c).
 	enum class Control : std::uint8_t { Faster, Slower, Toggle, Pause };
 
 	// Stock's compression levels on the map (Game Clock.h TIME_COMPRESS_*):
@@ -71,6 +73,9 @@ public:
 	{
 		using Action = CoopSession::CoopCampaignTimeAction;
 		if (!allowed) return {};
+		// While the player's pause stands, stock takes every key and click to
+		// unpause (GetMapKeyboardInput, the pause's screen mask).
+		if (status.playerPaused) return Action::PlayerUnpause;
 		const bool on = running(status);
 		switch (control)
 		{
@@ -94,11 +99,9 @@ public:
 				return Speed(resumeSpeed(status));
 			case Control::Pause:
 				// HandlePlayerPauseUnPauseOfGame: pauses the game, running or
-				// stopped (a native stop such as a peaceful arrival leaves it
-				// unpaused); pressed again it unpauses. The co-op pause also
-				// stops the clock, so the unpause resumes at the kept speed.
-				if (on || !status.gamePaused) return Action::Pause;
-				return Speed(resumeSpeed(status));
+				// stopped, and shows stock's "Game Paused" box (S5c); the
+				// unpause above puts time back as it was.
+				return Action::PlayerPause;
 		}
 		return {};
 	}

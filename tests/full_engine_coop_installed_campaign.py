@@ -106,7 +106,7 @@ def validate_time_result(result):
         return False
     if (not isinstance(result, dict) or set(result) != TIME_FIELDS or
             any(not integer(result[key], 1) for key in ("request_id", "session", "control_revision", "result_control_revision")) or
-            not integer(result["action"], 1, 4) or not integer(result["outcome"], 1, 6) or
+            not integer(result["action"], 1, 6) or not integer(result["outcome"], 1, 6) or
             (result["outcome"] == 1 and result["result_control_revision"] <= result["control_revision"])):
         raise SmokeFailure("malformed authoritative campaign-time receipt")
     return True
@@ -491,6 +491,8 @@ def require_time_applied(receipt, before, action, previous_id=0):
 
 # The server's time actions, and the compression mode each runs the clock at.
 TIME_PAUSE, TIME_FIVE_MINUTES, TIME_THIRTY_MINUTES, TIME_SIXTY_MINUTES = 1, 2, 3, 4
+# Stock's Pause key (S5c): the player's pause under stock's "Game Paused" box, and its unpause.
+TIME_PLAYER_PAUSE, TIME_PLAYER_UNPAUSE = 5, 6
 TIME_MODES = {TIME_FIVE_MINUTES: 2, TIME_THIRTY_MINUTES: 3, TIME_SIXTY_MINUTES: 4}
 
 
@@ -515,12 +517,16 @@ def next_time_key(status, action):
     5 minutes and steps running time up; - steps it down. A pause is the
     server's paused game: a clock a native event stopped without pausing (a
     peaceful arrival) pauses with stock's Pause key, where Space would start
-    it (S5a)."""
+    it (S5a). That key's pause stands under stock's "Game Paused" box, which
+    takes the leader's keys and clicks (S5c), so the next key only unpauses
+    it: time is then as it was, stopped (and paused) after a native stop."""
+    if status.get("player_paused"):
+        return "SPACE", TIME_PLAYER_UNPAUSE
     running = clock_running(status)
     if action == TIME_PAUSE:
         if running:
             return "SPACE", TIME_PAUSE
-        return None if status["paused"] else ("PAUSE", TIME_PAUSE)
+        return None if status["paused"] else ("PAUSE", TIME_PLAYER_PAUSE)
     mode, target = status["compression_mode"], TIME_MODES[action]
     if running and mode == target:
         return None
@@ -562,6 +568,10 @@ def clock_caught_up(probe, deadline, guard, receipt, action):
         time.sleep(0.05)
     if action == TIME_PAUSE:
         return not clock_running(status)
+    if action == TIME_PLAYER_PAUSE:
+        return not clock_running(status) and bool(status.get("player_paused"))
+    if action == TIME_PLAYER_UNPAUSE:
+        return not status.get("player_paused")
     return clock_running(status) and status["compression_mode"] == TIME_MODES[action]
 
 
@@ -579,7 +589,7 @@ def apply_time(probe, action, deadline, guard, previous_id=0):
         step = next_time_key(clock_status(probe, deadline, guard), action)
         if step is None:
             return presses, after
-        if len(presses) >= 3:
+        if len(presses) >= 4:
             raise SmokeFailure(f"stock's time controls did not reach action {action}: {presses}")
         key, expected = step
         before = wait_ui(probe, deadline, guard,

@@ -925,6 +925,11 @@ struct DedicatedCoopRuntime::Impl
 			if (meanwhile.acknowledged()) captured.phase = CoopSession::CoopCampaignPhase::Transition;
 			else captured.meanwhile = {notice->id, static_cast<CoopSession::CoopCampaignMeanwhileScene>(notice->scene + 1)};
 		}
+		// The player's pause (S5c) belongs to the paused map: leaving the map
+		// or any resume ends it.
+		if (captured.phase != CoopSession::CoopCampaignPhase::Strategic || !captured.gamePaused || captured.compressionActive)
+			playerPaused = false;
+		captured.playerPaused = playerPaused;
 		if (!arrivalDecisions.captureObservation(captured.arrival) || !campaignStatusLedger.observe(captured, ready.data(), count))
 		{
 			fail(DedicatedCoopRuntimeError::CampaignSyncFailed,
@@ -1274,11 +1279,34 @@ struct DedicatedCoopRuntime::Impl
 				static_assert(static_cast<UINT32>(CoopSession::CoopCampaignTimeAction::FiveMinutes) == TIME_COMPRESS_5MINS &&
 					static_cast<UINT32>(CoopSession::CoopCampaignTimeAction::ThirtyMinutes) == TIME_COMPRESS_30MINS &&
 					static_cast<UINT32>(CoopSession::CoopCampaignTimeAction::SixtyMinutes) == TIME_COMPRESS_60MINS);
-				const UINT32 mode = action == CoopSession::CoopCampaignTimeAction::Pause ? TIME_COMPRESS_X0 : static_cast<UINT32>(action);
+				using Action = CoopSession::CoopCampaignTimeAction;
+				// Stock's Pause key (S5c): its pause keeps the compression under
+				// it, so its unpause puts time back as it was. Here the pause
+				// stops the clock as Pause does and remembers whether it ran.
+				if (action == Action::PlayerUnpause)
+				{
+					if (!playerPaused) return false;
+					const bool resumed = playerPauseResume != TIME_COMPRESS_X0 &&
+						TrySetWorldlessStrategicTimeCompression(playerPauseResume) != FALSE;
+					// A refused resume still ends the pause, stopped, as stock's
+					// UnPauseGame under a lock leaves the game paused without the box.
+					if (!resumed && TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0) == FALSE) return false;
+					playerPaused = false;
+					return resumed || playerPauseResume == TIME_COMPRESS_X0;
+				}
+				const UINT32 resume = IsTimeBeingCompressed() ? static_cast<UINT32>(giTimeCompressMode) : TIME_COMPRESS_X0;
+				const UINT32 mode = action == Action::Pause || action == Action::PlayerPause ? TIME_COMPRESS_X0
+					: static_cast<UINT32>(action);
 				const bool applied = TrySetWorldlessStrategicTimeCompression(mode) != FALSE;
+				if (applied && action == Action::PlayerPause && !playerPaused)
+				{
+					playerPaused = true;
+					playerPauseResume = resume;
+				}
+				else if (applied && action != Action::PlayerPause) playerPaused = false;
 				// Only the ready time leader's request is applied: that pause on
 				// the map asks for an autosave (autosaveOnPause).
-				if (applied && action == CoopSession::CoopCampaignTimeAction::Pause) pauseAutosaveRequested = true;
+				if (applied && (action == Action::Pause || action == Action::PlayerPause)) pauseAutosaveRequested = true;
 				return applied;
 			});
 	}
@@ -2280,6 +2308,10 @@ struct DedicatedCoopRuntime::Impl
 	// and only once the pause's result has reached the leader; a save that is
 	// not eligible at that moment waits for the leader's next pause.
 	bool pauseAutosaveRequested = false;
+	// Stock's pause by the player (S5c): set by the time leader's PlayerPause,
+	// with the compression mode time ran at (X0: it was stopped).
+	bool playerPaused = false;
+	UINT32 playerPauseResume = TIME_COMPRESS_X0;
 
 	void autosaveOnPause(GameContext& context, Clock::time_point now) noexcept
 	{

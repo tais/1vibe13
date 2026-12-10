@@ -9,6 +9,7 @@
 #include "Strategic Path Types.h"
 #include "Strategic Pathing.h"
 #include "StrategicPathQuery.h"
+#include "TextCatalog.h"
 #include "Utilities.h"
 #include "himage.h"
 #include "local.h"
@@ -161,6 +162,17 @@ std::int32_t PromptX = 0, PromptY = 0;
 FullEngineCoopClientMapPlot::Sector PromptFor;
 std::uint64_t PromptStarted = 0;
 
+// Stock's "Game Paused" box (S5c), prepared once while it shows.
+INT32 PausedBox = -1;
+UINT16 PausedWidth = 0, PausedHeight = 0;
+
+void RemovePaused() noexcept
+{
+	if (PausedBox != -1) RemoveMercPopupBoxFromIndex(static_cast<UINT32>(PausedBox));
+	PausedBox = -1;
+	Drawn.paused = false;
+}
+
 void RemovePrompt() noexcept
 {
 	if (PromptBox != -1) RemoveMercPopupBoxFromIndex(static_cast<UINT32>(PromptBox));
@@ -260,6 +272,48 @@ void RenderFullEngineCoopClientMapPrompt(const wchar_t* text, FullEngineCoopClie
 	Drawn.prompt = true;
 	Drawn.promptX = PromptX;
 	Drawn.promptY = PromptY;
+}
+
+void RenderFullEngineCoopClientMapPaused(bool shown) noexcept
+{
+	if (!shown || MapLoad != Load::Ready)
+	{
+		RemovePaused();
+		return;
+	}
+	if (PausedBox == -1)
+	{
+		// As CreateDestroyScreenMaskForPauseGame prepares it: no flags, 300 px wide.
+		const auto text = i18n::GetCompiledTextPack().text(i18n::TextTableKey::PausedGame, 0);
+		CHAR16 message[128];
+		const std::size_t length = (std::min)(text.size(), std::size_t(127));
+		std::copy(text.data(), text.data() + length, message);
+		message[length] = L'\0';
+		PausedBox = PrepareMercPopupBox(-1, BASIC_MERC_POPUP_BACKGROUND, BASIC_MERC_POPUP_BORDER, message, 300, 0, 0, 0,
+			&PausedWidth, &PausedHeight);
+		if (PausedBox == -1)
+		{
+			Drawn.paused = false;
+			return;
+		}
+		Drawn.pausedText = {};
+		std::copy(message, message + (std::min)(length, Drawn.pausedText.size() - 1), Drawn.pausedText.begin());
+	}
+	// RenderPausedGameBox: centred on the screen.
+	const std::int32_t x = (SCREEN_WIDTH - static_cast<std::int32_t>(PausedWidth)) / 2;
+	const std::int32_t y = (SCREEN_HEIGHT - static_cast<std::int32_t>(PausedHeight)) / 2;
+	if (!RenderMercPopUpBoxFromIndex(PausedBox, static_cast<INT16>(x), static_cast<INT16>(y), FRAME_BUFFER))
+	{
+		// The box is gone (another screen cleared the popup boxes): prepare it again next frame.
+		PausedBox = -1;
+		Drawn.paused = false;
+		return;
+	}
+	Drawn.paused = true;
+	Drawn.pausedX = x;
+	Drawn.pausedY = y;
+	Drawn.pausedWidth = PausedWidth;
+	Drawn.pausedHeight = PausedHeight;
 }
 
 const FullEngineCoopClientMapDrawn& GetFullEngineCoopClientMapDrawn() noexcept

@@ -1642,10 +1642,10 @@ void MapTime()
 		!time.request(Control::Pause, status, false),
 		"not allowed: grayed and silent");
 
-	// Stock's Pause key and the clock (HandlePlayerPauseUnPauseOfGame, S5a):
-	// running time pauses; a clock a native event stopped without pausing the
-	// game (a peaceful arrival) pauses too, where the toggle would start it;
-	// a paused game resumes at the kept speed.
+	// Stock's Pause key and the clock (HandlePlayerPauseUnPauseOfGame, S5a,
+	// S5c): running or stopped, they ask for the player's pause, where the
+	// toggle would start a stopped clock; while that pause stands, every
+	// control asks for the player's unpause (stock's any key and click).
 	{
 		CoopSession::CoopCampaignStatus pausing;
 		pausing.sessionEpoch = 9;
@@ -1656,16 +1656,23 @@ void MapTime()
 		pausing.compressionMode = Time::SixtyMinutes;
 		Time pauseTime;
 		pauseTime.observe(pausing);
-		CHECK(pauseTime.request(Control::Pause, pausing, true) == Action::Pause, "Pause: running time pauses");
+		CHECK(pauseTime.request(Control::Pause, pausing, true) == Action::PlayerPause, "Pause: running time pauses");
 		pausing.compressionActive = false;
-		CHECK(pauseTime.request(Control::Pause, pausing, true) == Action::Pause &&
+		CHECK(pauseTime.request(Control::Pause, pausing, true) == Action::PlayerPause &&
 			pauseTime.request(Control::Toggle, pausing, true) == Action::SixtyMinutes,
 			"Pause: a native stop pauses, where Space would resume");
 		pausing.gamePaused = true;
 		pausing.compressionMode = 0;
 		pauseTime.observe(pausing);
-		CHECK(pauseTime.request(Control::Pause, pausing, true) == Action::SixtyMinutes, "Pause: a paused game resumes at the kept speed");
+		CHECK(pauseTime.request(Control::Pause, pausing, true) == Action::PlayerPause,
+			"Pause: a stopped (Space) clock pauses too, as stock's Pause key on a stopped clock");
+		pausing.playerPaused = true;
+		pauseTime.observe(pausing);
+		for (const Control control : {Control::Pause, Control::Toggle, Control::Faster, Control::Slower})
+			CHECK(pauseTime.request(control, pausing, true) == Action::PlayerUnpause,
+				"the player's pause: every control unpauses, as stock's any key and the pause's mask");
 		CHECK(!pauseTime.request(Control::Pause, pausing, false), "Pause: not for a player who may not lead time");
+		CHECK(Time::speedText(pausing) == 0, "the player's pause shows stock's stopped speed text");
 	}
 
 	// Allowed only for the ready leader with nothing holding the clock.

@@ -10,7 +10,7 @@ FIELDS = ("session", "revision", "world_seconds", "phase", "compression_mode", "
           "leader_ready", "ready_peers", "leader", "time_control_revision", "arrival")
 # Ended contracts awaiting a decision; always sent by the driver, optional in
 # recorded fixtures that predate it.
-OPTIONAL_FIELDS = ("contracts_due", "campaign_complete", "auto_bandage")
+OPTIONAL_FIELDS = ("contracts_due", "campaign_complete", "auto_bandage", "player_paused")
 BOOLEANS = ("paused", "pause_locked", "compression_active", "time_interrupted", "leader_ready", "local_leader")
 ARRIVAL_FLAGS = ("final_destination", "native_auto", "native_enter", "native_retreat", "native_placement")
 EMPTY_ARRIVAL = {**dict.fromkeys(("decision", "kind", "stage", "x", "y", "z", "encounter", "pending", "involved", "uninvolved"), 0),
@@ -60,6 +60,10 @@ def validate(status):
         raise MovementFailure("invalid campaign auto-bandage flag")
     if "campaign_complete" in status and type(status["campaign_complete"]) is not bool:
         raise MovementFailure("invalid campaign-complete flag")
+    # The player's pause (S5c) stands only on the paused, stopped map.
+    if "player_paused" in status and (type(status["player_paused"]) is not bool or (status["player_paused"] and (
+            status.get("phase") != 2 or status.get("paused") is not True or status.get("compression_active") is not False))):
+        raise MovementFailure("invalid player-pause flag")
     if "contracts_due" in status and (type(status["contracts_due"]) is not int or not 0 <= status["contracts_due"] <= 255):
         raise MovementFailure("campaign status contract count is invalid")
     if any(type(status[key]) is not int or not low <= status[key] <= high for key, (low, high) in bounds.items()):

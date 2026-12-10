@@ -426,6 +426,8 @@ void ReplyCampaign(std::uint64_t request) noexcept
 			a.nativeRetreat ? "true" : "false", a.nativePlacement ? "true" : "false");
 		std::printf(",\"contracts_due\":%u,\"campaign_complete\":%s,\"auto_bandage\":%s", static_cast<unsigned>(status.contractsDue),
 			status.campaignComplete ? "true" : "false", status.autoBandage ? "true" : "false");
+		// The player's pause (S5c): stock's "Game Paused" box stands.
+		std::printf(",\"player_paused\":%s", status.playerPaused ? "true" : "false");
 	}
 	std::fputs("}", stdout);
 	FlushReply();
@@ -1992,6 +1994,12 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 			unsigned(drawn.plotRoute.indices[index] / 18));
 	std::printf("],\"prompt\":{\"shown\":%s,\"x\":%d,\"y\":%d}", drawn.prompt ? "true" : "false",
 		static_cast<int>(drawn.promptX), static_cast<int>(drawn.promptY));
+	// Stock's "Game Paused" box (S5c) as last drawn: its rectangle and stock's text.
+	std::printf(",\"paused\":{\"shown\":%s,\"rect\":[%d,%d,%d,%d]", drawn.paused ? "true" : "false",
+		static_cast<int>(drawn.pausedX), static_cast<int>(drawn.pausedY), static_cast<int>(drawn.pausedWidth),
+		static_cast<int>(drawn.pausedHeight));
+	PrintAsciiField("text", drawn.pausedText.data());
+	std::printf("}");
 	// The team list's selected sector as the map last drew it (S2a): stock's yellow box.
 	std::printf(",\"selected\":{\"shown\":%s,\"x\":%u,\"y\":%u,\"yellow\":%s}", drawn.selected ? "true" : "false",
 		unsigned(drawn.selectedX), unsigned(drawn.selectedY), drawn.selectedYellow ? "true" : "false");

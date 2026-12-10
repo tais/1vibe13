@@ -117,6 +117,8 @@ CHAR16 MapReinforcementText[256] = {};
 // Stock's notice that a squad has noticed someone (S4c) in the same box, the
 // button held down on it, and its text.
 bool MapNoticeShown = false;
+// Stock's "Game Paused" box (S5c): shown while the player's pause stands.
+bool MapPausedShown = false;
 std::int32_t MapNoticePressed = -1;
 CHAR16 MapNoticeText[256] = {};
 std::uint64_t MapTeamSession = 0;
@@ -2998,6 +3000,9 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 		CloseMapAssign();
 	}
 	else MapNoticePressed = -1;
+	// Stock's "Game Paused" box (S5c) shows to both players while the time
+	// leader's pause stands.
+	MapPausedShown = MapShown && campaign->playerPaused;
 	SynchronizeMapTeam(runtime, campaign);
 	if (!MapShown) return false;
 	FullEngineCoopClientMapPlot::Sector hovered;
@@ -3414,6 +3419,21 @@ void HandleMapTime(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 	LastSendWorldGeneration = 0;
 }
 
+// Stock's paused game (S5c): while the time leader's pause stands, that
+// player's every key unpauses (GetMapKeyboardInput's first check) and the
+// screen mask takes every click, a left button's release unpausing
+// (ScreenMaskForGamePauseBtnCallBack). Key releases go on, as in stock. The
+// other player sees the box but keeps the map: only the leader runs time.
+bool HandleMapPausedInput(FullEngineCoopClientRuntime& runtime, const InputAtom& event,
+	const CoopSession::CoopCampaignStatus* campaign, bool localLeader) noexcept
+{
+	if (!MapPausedShown || campaign == nullptr || !campaign->playerPaused || !localLeader || event.usEvent == KEY_UP)
+		return false;
+	if (event.usEvent == KEY_DOWN || event.usEvent == LEFT_BUTTON_UP)
+		HandleMapTime(runtime, FullEngineCoopClientMapTime::Control::Pause, *campaign, localLeader);
+	return true;
+}
+
 // The tactical view replaces the strategic map: a plot, a pressed time
 // control or the map's prompt never outlives it.
 void LeaveMapForTactical(const TacticalWorldSnapshot* snapshot) noexcept
@@ -3433,6 +3453,8 @@ void LeaveMapForTactical(const TacticalWorldSnapshot* snapshot) noexcept
 	CloseMapAssign();
 	RenderFullEngineCoopClientMapAssign(nullptr);
 	RenderFullEngineCoopClientMapAssignMessage(nullptr);
+	MapPausedShown = false;
+	RenderFullEngineCoopClientMapPaused(false);
 	if (snapshot == nullptr) return;
 	const TacticalSectorSnapshot& sector = snapshot->sector();
 	if (sector.loaded && sector.x >= 1 && sector.x <= 16 && sector.y >= 1 && sector.y <= 16 && sector.z >= 0)
@@ -3898,6 +3920,7 @@ FullEngineCoopClientMapPanelView MapPanelView(const FullEngineCoopClientRuntime&
 	FullEngineCoopClientMapPanelView view;
 	const bool allowed = MapTimeAllowed(runtime, campaign, localLeader);
 	view.worldSeconds = campaign.worldSeconds;
+	view.playerPaused = campaign.playerPaused;
 	view.speedText = FullEngineCoopClientMapTime::speedText(campaign);
 	view.speedWhite = FullEngineCoopClientMapTime::speedTextWhite(campaign, FullEngineCoopClientMessageClock());
 	view.fasterEnabled = FullEngineCoopClientMapTime::fasterEnabled(campaign, allowed);
@@ -4102,6 +4125,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			RenderCampaignHiring(runtime,campaign,haveEconomy ? &economy : nullptr,haveQuotes ? &quotes : nullptr,haveHireResult ? &hireResult : nullptr,hirePending);
 			RenderMapContract(runtime);
 			RenderMapAssign(runtime);
+			RenderFullEngineCoopClientMapPaused(false);
 			return;
 		}
 		if (campaign.arrival.decision && !compact)
@@ -4217,6 +4241,8 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	RenderMapAssign(runtime);
 	RenderMapReinforcement(haveCampaign ? &campaign : nullptr);
 	RenderMapNotice(haveCampaign ? &campaign : nullptr);
+	// Stock's "Game Paused" box over everything (S5c).
+	RenderFullEngineCoopClientMapPaused(MapPausedShown);
 }
 
 void RenderPresentation(
@@ -5015,6 +5041,8 @@ void HandleFullEngineCoopClientInput() noexcept
 			// pre-battle panel (S4a): while it stands it takes the map's clicks.
 			if (HandleMapReinforcementInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
 			if (HandleMapNoticeInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
+			// Stock's paused game (S5c): the time leader's keys and clicks only unpause.
+			if (HandleMapPausedInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;
 			if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
 			// Stock's contract menu and its question next (S2b): they sit over everything else.
 			if (HandleMapContractInput(runtime, event)) continue;

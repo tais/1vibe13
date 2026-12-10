@@ -42,6 +42,10 @@ struct FullEngineCoopClientMapDrawn
 	// The selected sector's box (S2a), when one was drawn, and its colour.
 	bool selected = false, selectedYellow = false;
 	std::uint8_t selectedX = 0, selectedY = 0;
+	// Stock's "Game Paused" box (S5c), when drawn: its top-left corner, size and text.
+	bool paused = false;
+	std::int32_t pausedX = 0, pausedY = 0, pausedWidth = 0, pausedHeight = 0;
+	std::array<wchar_t, 64> pausedText{};
 };
 const FullEngineCoopClientMapDrawn& GetFullEngineCoopClientMapDrawn() noexcept;
 // The surface sector under a screen point (stock's GetMapXY).
@@ -65,5 +69,10 @@ bool FullEngineCoopClientMapRouteBetween(FullEngineCoopClientMapPlot::Sector fro
 // clock; null text (or no map) removes the box.
 void RenderFullEngineCoopClientMapPrompt(const wchar_t* text, FullEngineCoopClientMapPlot::Sector destination,
 	std::uint64_t nowMs) noexcept;
+// Stock's "Game Paused" box while the player's pause stands (S5c;
+// CreateDestroyScreenMaskForPauseGame, RenderPausedGameBox): stock's
+// PausedGame text in a 300 px merc popup box centred on the screen. Call it
+// every frame; false (or no map) removes the box.
+void RenderFullEngineCoopClientMapPaused(bool shown) noexcept;
 
 #endif

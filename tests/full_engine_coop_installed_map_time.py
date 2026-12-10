@@ -11,6 +11,12 @@ The time leader works time the stock way:
 3. a click on the speed text stops time, and stock's Space resumes it at the
    kept 30 (the server's pause forgets the speed; the client keeps it, as stock);
 4. stock's '-' key steps back to 5, and '<' at 5 minutes stops time again.
+Stock's pause (S5a, S5c): a click on the clock pauses running time, and both
+clients show stock's "Game Paused" box with the clock reading the same; the
+other player's click and key leave it; the leader's next key ('-', which would
+otherwise step back) unpauses, back at 30. Stock's Pause key on the stopped
+clock shows the box again, and the leader's click on it unpauses with time
+still stopped: stock's unpause puts time back as it was.
 Each step is checked on the server's replicated status (both clients agree)
 and in what both panels drew: the speed text and the arrows' frames, and at the
 end the stopped clock. Queued Screen input, not physical OS input or pixels. --miss-arrow is the negative control: the leader clicks just beside
@@ -37,7 +43,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FASTER_GRAYED, FASTER_NORMAL = 10, 1
 SLOWER_GRAYED, SLOWER_NORMAL = 9, 0
 # CoopCampaignTimeAction / CoopCampaignTimeOutcome.
-PAUSE, FIVE, THIRTY, SIXTY = 1, 2, 3, 4
+PAUSE, FIVE, THIRTY, SIXTY, PLAYER_PAUSE, PLAYER_UNPAUSE = 1, 2, 3, 4, 5, 6
 APPLIED = 1
 # Stock's compression levels (TIME_COMPRESS_*): 5, 30 and 60 minutes per second.
 LEVEL = {FIVE: 2, THIRTY: 3, SIXTY: 4}
@@ -128,8 +134,25 @@ def map_key(probe, guard, deadline, name):
         raise SmokeFailure(f"the client refused MAP_KEY {name}: {reply}")
 
 
-def time_step(leg, leader, deadline, press, action, describe):
-    """One time control by the leader: the server applies `action` and both clients agree on the new clock."""
+def paused_boxes(leg, deadline, shown, what):
+    """Both clients drew stock's "Game Paused" box (S5c), or neither did: the same text in the box and on the
+    clock, in a box with an area. Returns both MAP reports' box."""
+    boxes = []
+    for index, probe in enumerate(leg.probes):
+        value = wait_map(probe, leg.guard, deadline, A9,
+                         lambda value: value["shown"] and value["paused"]["shown"] == shown and
+                         (not shown or (value["paused"]["text"] != "" and value["panel"]["clock"] == value["paused"]["text"]
+                                        and min(value["paused"]["rect"][2:]) > 0)),
+                         f"{what} on {['client-a', 'client-b'][index]}")
+        boxes.append(value["paused"])
+    if shown and boxes[0] != boxes[1]:
+        raise SmokeFailure(f"the clients drew different paused boxes: {boxes}")
+    return boxes
+
+
+def time_step(leg, leader, deadline, press, action, describe, agreed=None):
+    """One time control by the leader: the server applies `action` and both clients agree on the new clock
+    (`agreed`, a predicate over a shared snapshot, when the action alone does not say)."""
     probe = leg.probes[leader]
     before = query(probe, "CAMPAIGN_UI", "campaign_ui", deadline, leg.guard)
     earlier = (before["time_result"] or {}).get("request_id", 0)
@@ -143,15 +166,22 @@ def time_step(leg, leader, deadline, press, action, describe):
     result = done["time_result"]
     if result["action"] != action or result["outcome"] != APPLIED:
         raise SmokeFailure(f"{describe}: the server answered {result}, not action {action} applied")
-    if action == PAUSE:
-        agreed = lambda snapshot: all(not value["compression_active"] for value in snapshot["campaign"])
+    if agreed is not None:
+        pass
+    elif action == PAUSE:
+        agreed = lambda snapshot: all(not value["compression_active"] and not value.get("player_paused")
+                                      for value in snapshot["campaign"])
+    elif action == PLAYER_PAUSE:
+        agreed = lambda snapshot: all(not value["compression_active"] and value.get("player_paused")
+                                      for value in snapshot["campaign"])
     else:
         agreed = lambda snapshot: all(value["compression_active"] and value["compression_mode"] == LEVEL[action]
                                       for value in snapshot["campaign"])
     snapshot = wait_shared(leg.probes, leg.guard, 30, agreed)
     return {"action": action, "request_id": result["request_id"],
             "compression_mode": snapshot["campaign"][0]["compression_mode"],
-            "compression_active": snapshot["campaign"][0]["compression_active"]}
+            "compression_active": snapshot["campaign"][0]["compression_active"],
+            "player_paused": snapshot["campaign"][0].get("player_paused")}
 
 
 def main(argv=None):
@@ -255,19 +285,38 @@ def main(argv=None):
                                THIRTY, "stock's Space after a stop at 30 minutes"))
         panels_show(leg, leader, deadline, evidence["speed_30"], True, "Space's resume at the kept 30")
 
-        # 3b. Stock's pause (S5a): a click on the clock pauses running time;
-        # stock's Pause key unpauses, resuming at the kept 30.
+        # 3b. Stock's pause (S5a, S5c): a click on the clock pauses running
+        # time, and both clients show stock's "Game Paused" box, the clock
+        # reading the same. The other player's click on the box and key leave
+        # it; the leader's next key, '-' (which would step back to 5), only
+        # unpauses, and time runs again at 30, as it ran.
         clock = middle(leader_panel["clock_rect"])
         evidence["controls"]["clock"] = clock
         steps.append(time_step(leg, leader, deadline, lambda: click(leg.probes[leader], leg.guard, deadline, *clock, "LEFT"),
-                               PAUSE, "a click on the clock"))
+                               PLAYER_PAUSE, "a click on the clock"))
         panels_show(leg, leader, deadline, paused_text, False, "the clock's pause")
         paused = query(leg.probes[leader], "CAMPAIGN", "campaign", deadline, leg.guard)
         if not paused["paused"]:
             raise SmokeFailure(f"the click on the clock stopped time without pausing the game: {paused}")
-        steps.append(time_step(leg, leader, deadline, lambda: map_key(leg.probes[leader], leg.guard, deadline, "PAUSE"),
-                               THIRTY, "stock's Pause key on the paused game"))
-        panels_show(leg, leader, deadline, evidence["speed_30"], True, "the Pause key's resume at the kept 30")
+        boxes = paused_boxes(leg, deadline, True, "stock's Game Paused box after the click on the clock")
+        evidence["paused_box"] = boxes[0]
+        revision = paused["time_control_revision"]
+        click(leg.probes[other], leg.guard, deadline, *middle(boxes[other]["rect"]), "LEFT")
+        map_key(leg.probes[other], leg.guard, deadline, "MINUS")
+        time.sleep(2)
+        quiet = query(leg.probes[other], "CAMPAIGN_UI", "campaign_ui", deadline, leg.guard)
+        status = query(leg.probes[leader], "CAMPAIGN", "campaign", deadline, leg.guard)
+        if quiet["time_pending"] or quiet["time_result"] is not None or not status.get("player_paused") or \
+                status["time_control_revision"] != revision:
+            raise SmokeFailure(f"the other player's click or key changed the paused game: {quiet} {status}")
+        paused_boxes(leg, deadline, True, "the box still standing after the other player's click and key")
+        evidence["other_unpause_ignored"] = True
+        steps.append(time_step(leg, leader, deadline, lambda: map_key(leg.probes[leader], leg.guard, deadline, "MINUS"),
+                               PLAYER_UNPAUSE, "the leader's '-' on the paused game",
+                               lambda snapshot: all(value["compression_active"] and value["compression_mode"] == LEVEL[THIRTY]
+                                                    and not value.get("player_paused") for value in snapshot["campaign"])))
+        panels_show(leg, leader, deadline, evidence["speed_30"], True, "the unpause back at the kept 30")
+        paused_boxes(leg, deadline, False, "the box gone after the unpause")
 
         # 4. '-' steps back to 5; '<' at 5 minutes stops time.
         steps.append(time_step(leg, leader, deadline, lambda: map_key(leg.probes[leader], leg.guard, deadline, "MINUS"),
@@ -284,6 +333,22 @@ def main(argv=None):
         evidence["clock_after"] = [panel(probe, leg.guard, deadline, lambda value: value["clock"] == stopped,
                                          f"the stopped clock reading {stopped}")["clock"] for probe in leg.probes]
 
+        # 5. Stock's Pause key on the stopped clock (S5c) shows the box again;
+        # the leader's click on it unpauses with time still stopped, as stock's
+        # unpause leaves the compression as it was.
+        steps.append(time_step(leg, leader, deadline, lambda: map_key(leg.probes[leader], leg.guard, deadline, "PAUSE"),
+                               PLAYER_PAUSE, "stock's Pause key on the stopped clock"))
+        boxes = paused_boxes(leg, deadline, True, "stock's Game Paused box over the stopped clock")
+        steps.append(time_step(leg, leader, deadline,
+                               lambda: click(leg.probes[leader], leg.guard, deadline, *middle(boxes[leader]["rect"]), "LEFT"),
+                               PLAYER_UNPAUSE, "the leader's click on the box",
+                               lambda snapshot: all(not value["compression_active"] and value["paused"] and
+                                                    not value.get("player_paused") for value in snapshot["campaign"])))
+        paused_boxes(leg, deadline, False, "the box gone with time still stopped")
+        panels_show(leg, leader, deadline, paused_text, False, "time still stopped after the unpause")
+        evidence["clock_unpaused"] = [panel(probe, leg.guard, deadline, lambda value: value["clock"] == stopped,
+                                            f"the clock reading {stopped} again")["clock"] for probe in leg.probes]
+
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)
@@ -292,9 +357,11 @@ def main(argv=None):
         print(f"PASS: both clients drew stock's map panel (clock {evidence['clock'][0]}, balance "
               f"{evidence['balance'][0]}); the other player's click did nothing; the leader's '>' ran time at 5 "
               f"then 30 min/sec ({evidence['speed_5']!r}, {evidence['speed_30']!r}), the speed text stopped it, "
-              f"Space resumed at the kept 30, a click on the clock paused it and the Pause key resumed at 30, "
-              f"'-' stepped back to 5 and '<' stopped it, each on both panels; "
-              f"both clocks stopped at {evidence['clock_after'][0]}.",
+              f"Space resumed at the kept 30, a click on the clock paused it under stock's "
+              f"{evidence['paused_box']['text']!r} box (the other player's click and key left it, the leader's '-' "
+              f"resumed at 30), '-' stepped back to 5 and '<' stopped it, each on both panels; "
+              f"both clocks stopped at {evidence['clock_after'][0]}; the Pause key's box over the stopped clock went "
+              f"with the leader's click, time still stopped.",
               flush=True)
         return 0
     except Exception as error:

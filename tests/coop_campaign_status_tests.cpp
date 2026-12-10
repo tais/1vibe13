@@ -71,7 +71,7 @@ void TestCodec()
 			case 2: bad[28] = 0; break;
 			case 3: bad[28] = 5; break;
 			case 4: bad[29] = 7; break;
-			case 5: bad[30] |= 32; break;
+			case 5: bad[30] |= 64; break;
 			case 6: bad[31] = 5; break;
 			case 7: bad[31] = 0; break;
 			case 8: bad[32] = 0; break;
@@ -81,6 +81,40 @@ void TestCodec()
 		CHECK(!DecodeCoopCampaignStatus(bad.data(), bad.size(), out) && SameCoopCampaignStatus(s, out),
 			"semantic corruption rejected without replacing committed observation");
 	}
+}
+// S5c: the player's pause travels in byte 30's bit 32, only on the paused,
+// stopped strategic map, and is part of the time-control state.
+void TestPlayerPause()
+{
+	auto s = Sample();
+	s.phase = CoopCampaignPhase::Strategic; s.gamePaused = true; s.compressionMode = 3;
+	auto paused = s; paused.playerPaused = true;
+	CoopCampaignStatusBytes bytes{};
+	CoopCampaignStatus out;
+	CHECK(EncodeCoopCampaignStatus(paused, bytes) && bytes[30] == (1 | 16 | 32) &&
+		DecodeCoopCampaignStatus(bytes.data(), bytes.size(), out) && SameCoopCampaignStatus(paused, out) && out.playerPaused,
+		"the player's pause travels in byte 30's bit 32");
+	CHECK(!SameCoopCampaignTimeState(paused, s), "the player's pause is part of the time-control state");
+	for (unsigned kind = 0; kind != 5; ++kind)
+	{
+		auto bad = paused;
+		switch (kind)
+		{
+			case 0: bad.gamePaused = false; break;
+			case 1: bad.gamePaused = false; bad.compressionActive = true; break;
+			case 2: bad.phase = CoopCampaignPhase::Tactical; break;
+			case 3: bad.phase = CoopCampaignPhase::Transition; break;
+			case 4: bad.phase = CoopCampaignPhase::Starting; break;
+		}
+		auto encoded = bytes;
+		CHECK(!EncodeCoopCampaignStatus(bad, encoded) && encoded == bytes,
+			"the player's pause stands only on the paused, stopped strategic map");
+	}
+	auto reserved = bytes; reserved[30] |= 64; out = s;
+	CHECK(!DecodeCoopCampaignStatus(reserved.data(), reserved.size(), out) && SameCoopCampaignStatus(s, out),
+		"byte 30's high bits stay reserved");
+	auto tactical = bytes; tactical[28] = static_cast<std::uint8_t>(CoopCampaignPhase::Tactical);
+	CHECK(!DecodeCoopCampaignStatus(tactical.data(), tactical.size(), out), "a decoded player's pause off the map is rejected");
 }
 void TestSecuredSector()
 {
@@ -461,4 +495,4 @@ void TestSurrenderObservation()
 }
 
 }
-int main() { TestBattleNoticeObservation(); TestMilitiaBattleNotice();  TestCodec(); TestSecuredSector(); TestSurrenderObservation(); TestLedger(); TestText(); TestArrivalCodecAndText(); TestArrivalLedger(); return failures ? 1 : 0; }
+int main() { TestBattleNoticeObservation(); TestMilitiaBattleNotice();  TestCodec(); TestPlayerPause(); TestSecuredSector(); TestSurrenderObservation(); TestLedger(); TestText(); TestArrivalCodecAndText(); TestArrivalLedger(); return failures ? 1 : 0; }

@@ -79,6 +79,10 @@ struct CoopCampaignStatus
 	bool pauseLocked = false;
 	bool compressionActive = false;
 	bool timeInterrupted = false;
+	// The game is paused by the player (stock's gfPauseDueToPlayerGamePause,
+	// S5c): the time leader's Pause key or clock click, not Space's stop or a
+	// pause the server holds for a decision. Stock shows its "Game Paused" box.
+	bool playerPaused = false;
 	PeerIdentity timeLeader{};
 	std::uint64_t leadershipRevision = 0;
 	bool timeLeaderReady = false;
@@ -117,6 +121,7 @@ inline bool ValidCoopCampaignStatus(const CoopCampaignStatus& value) noexcept
 		(IsZero(value.timeLeader) == (value.leadershipRevision == 0)) &&
 		(!value.timeLeaderReady || (!IsZero(value.timeLeader) && value.readyPeers != 0)) &&
 		(!value.compressionActive || (!value.gamePaused && value.compressionMode != 0)) &&
+		(!value.playerPaused || (value.gamePaused && !value.compressionActive && value.phase == CoopCampaignPhase::Strategic)) &&
 		ValidCoopCampaignArrival(value.arrival) && (!value.arrival.decision ||
 			(value.gamePaused && !value.compressionActive &&
 			 (value.phase == CoopCampaignPhase::Starting || value.phase == CoopCampaignPhase::Strategic))) &&
@@ -139,7 +144,7 @@ inline bool SameCoopCampaignTimeState(const CoopCampaignStatus& a, const CoopCam
 	return a.phase == b.phase && a.compressionMode == b.compressionMode &&
 		a.gamePaused == b.gamePaused && a.pauseLocked == b.pauseLocked &&
 		a.compressionActive == b.compressionActive && a.timeInterrupted == b.timeInterrupted &&
-		a.timeLeader == b.timeLeader && a.leadershipRevision == b.leadershipRevision &&
+		a.playerPaused == b.playerPaused && a.timeLeader == b.timeLeader && a.leadershipRevision == b.leadershipRevision &&
 		a.timeLeaderReady == b.timeLeaderReady && SameCoopCampaignArrival(a.arrival, b.arrival) &&
 		a.surrenderOffer == b.surrenderOffer && SameCoopCampaignBattleNotice(a.battleNotice, b.battleNotice) &&
 		SameCoopCampaignMeanwhileNotice(a.meanwhile, b.meanwhile) && a.securedSector == b.securedSector &&
@@ -170,7 +175,8 @@ inline bool EncodeCoopCampaignStatus(const CoopCampaignStatus& value, CoopCampai
 	// Offset encoding avoids implementation-defined unsigned-to-signed casts.
 	bytes[29] = static_cast<std::uint8_t>(value.compressionMode + 1);
 	bytes[30] = (value.gamePaused ? 1 : 0) | (value.pauseLocked ? 2 : 0) |
-		(value.compressionActive ? 4 : 0) | (value.timeInterrupted ? 8 : 0) | (value.timeLeaderReady ? 16 : 0);
+		(value.compressionActive ? 4 : 0) | (value.timeInterrupted ? 8 : 0) | (value.timeLeaderReady ? 16 : 0) |
+		(value.playerPaused ? 32 : 0);
 	bytes[31] = value.readyPeers;
 	std::copy(value.timeLeader.begin(), value.timeLeader.end(), bytes.begin() + 32);
 	put(48, value.leadershipRevision, 8);
@@ -205,7 +211,7 @@ inline bool EncodeCoopCampaignStatus(const CoopCampaignStatus& value, CoopCampai
 inline bool DecodeCoopCampaignStatus(const std::uint8_t* bytes, std::size_t size, CoopCampaignStatus& output) noexcept
 {
 	if (!bytes || size != CoopCampaignStatusWireSize || bytes[0] != 'J' || bytes[1] != '2' ||
-		bytes[2] != 'C' || bytes[3] != 'T' || bytes[6] != 1 || bytes[7] || bytes[29] > 6 || (bytes[30] & ~31u) ||
+		bytes[2] != 'C' || bytes[3] != 'T' || bytes[6] != 1 || bytes[7] || bytes[29] > 6 || (bytes[30] & ~63u) ||
 		(bytes[74] & ~63u)) return false;
 	if (bytes[108] > 1) return false;
 	if (bytes[126] > 1 || bytes[127] > 1) return false;
@@ -222,7 +228,8 @@ inline bool DecodeCoopCampaignStatus(const std::uint8_t* bytes, std::size_t size
 	value.compressionMode = static_cast<std::int8_t>(static_cast<int>(bytes[29]) - 1);
 	value.gamePaused = (bytes[30] & 1) != 0; value.pauseLocked = (bytes[30] & 2) != 0;
 	value.compressionActive = (bytes[30] & 4) != 0; value.timeInterrupted = (bytes[30] & 8) != 0;
-	value.timeLeaderReady = (bytes[30] & 16) != 0; value.readyPeers = bytes[31];
+	value.timeLeaderReady = (bytes[30] & 16) != 0; value.playerPaused = (bytes[30] & 32) != 0;
+	value.readyPeers = bytes[31];
 	std::copy(bytes + 32, bytes + 48, value.timeLeader.begin());
 	value.leadershipRevision = get(48, 8);
 	value.timeControlRevision = get(56, 8);

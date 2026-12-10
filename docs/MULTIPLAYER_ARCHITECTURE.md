@@ -759,7 +759,10 @@ The ordinary worldless co-op Screen draws stock's strategic map and takes
 stock's map controls. Travel is plotted with the mouse: a click on the
 squad's sector, then on the destination twice. Left, Right, PgUp and PgDn
 pick mercs in the team list; the time leader runs the clock with the controls
-under the map (+, -, Space, the Pause key and a click on the clock). Arrival
+under the map (+, -, Space, the Pause key and a click on the clock). The Pause
+key and the clock pause the game under stock's "Game Paused" box, which both
+players see; the leader's next key or click unpauses, and time runs again only
+if it ran before. Arrival
 decisions open stock's boxes: a prepared battle stock's pre-battle panel
 (Autoresolve, Go to Sector, Retreat), the reinforcement question stock's
 YES/NO box, and a squad that noticed someone in the wilderness stock's

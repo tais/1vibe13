@@ -13,7 +13,7 @@ void Codec()
 	CoopCampaignTimeRequestBytes bytes{}, expected{{'J','2','T','Q',1,0,3,0,
 		8,7,6,5,4,3,2,1, 9,0,0,0,0,0,0,0, 10,0,0,0,0,0,0,0}};
 	CHECK(EncodeCoopCampaignTimeRequest(r, bytes) && bytes == expected, "exact 32-byte request vector, no claimed peer identity");
-	for (unsigned action = 1; action <= 4; ++action)
+	for (unsigned action = 1; action <= 6; ++action)
 	{
 		r.action = static_cast<CoopCampaignTimeAction>(action);
 		CoopCampaignTimeRequest out;
@@ -50,7 +50,12 @@ void Codec()
 		CHECK(!DecodeCoopCampaignTimeRequest(bad.data(), bad.size(), output), "zero session/revision/request rejected");
 	}
 	CHECK(!DecodeCoopCampaignTimeRequest(nullptr, 32, output), "null request rejected");
-	r.action = static_cast<CoopCampaignTimeAction>(5);
+	// S5c: stock's Pause key's PlayerPause (5) and PlayerUnpause (6) are the last actions.
+	r.action = CoopCampaignTimeAction::PlayerUnpause;
+	CHECK(EncodeCoopCampaignTimeRequest(r, bytes) && bytes[6] == 6, "the player's unpause is action 6");
+	bytes[6] = 7;
+	CHECK(!DecodeCoopCampaignTimeRequest(bytes.data(), bytes.size(), output), "an action past the player's unpause is rejected");
+	r.action = static_cast<CoopCampaignTimeAction>(7);
 	CHECK(!EncodeCoopCampaignTimeRequest(r, bytes), "super compression excluded");
 	r.action = CoopCampaignTimeAction::Pause;
 	CoopCampaignTimeResult bad{r, r.controlRevision, CoopCampaignTimeOutcome::Applied};
@@ -144,7 +149,7 @@ void ArrivalHold()
 	CHECK(authority.submit(delayed, peers[0], true, true, ledger, apply) && !executions &&
 		authority.deliveries()[0].result.outcome == CoopCampaignTimeOutcome::Stale, "pre-arrival resume cannot undo the native decision hold");
 	authority.delivered(0);
-	for (unsigned action = 1; action <= 4; ++action)
+	for (unsigned action = 1; action <= 6; ++action)
 	{
 		const CoopCampaignTimeRequest request{3, ledger.value().timeControlRevision, action + 1, static_cast<CoopCampaignTimeAction>(action)};
 		CHECK(authority.submit(request, peers[0], true, true, ledger, apply) && !executions &&
