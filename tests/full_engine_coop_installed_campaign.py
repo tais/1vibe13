@@ -34,9 +34,11 @@ ACTION_FIELDS = {"request_id", "action", "session", "control_revision", "groups_
 TIME_FIELDS = {"request_id", "action", "session", "control_revision", "result_control_revision", "outcome"}
 UI_BASE_FIELDS = {"request", "kind", "ready", "action_pending", "time_pending", "action_result", "time_result"}
 UI_READY_FIELDS = {"session", "control_revision", "groups_revision", "decision", "selected", "destination",
-                   "enabled", "time_lead_armed", "reinforcement_armed"}
+                   "enabled", "time_lead_armed"}
 # Stock's pre-battle panel buttons (S4a), in the order of the MAP reply's "battle" buttons.
 BATTLE_BUTTONS = ("autoresolve", "go_to_sector", "retreat")
+# Stock's reinforcement question (gzCWStrings[0], S4b) around the battle's sector.
+REINFORCEMENT_TEXT = ("Call reinforcements to ", " from adjacent sectors?")
 
 
 def integer(value, low=0, high=U64):
@@ -110,12 +112,13 @@ def validate_time_result(result):
 
 
 def armed_mask(ui):
-    """The exact displayed confirmation: bit 5 an armed time-lead hand-over,
-    bits 6-7 the reinforcement answer (bit 0 was the retired R key's armed
-    retreat, which stock's pre-battle panel replaced; bit 1 the retired E
-    key's peaceful entry, which stock's Tactical button replaced; bit 2 the
-    retired O key's assignment mode, bits 3-4 the retired contract keys)."""
-    return (32 if ui.get("time_lead_armed") else 0) | {1: 64, 2: 128}.get(ui.get("reinforcement_armed"), 0)
+    """The exact displayed confirmation: bit 5 an armed time-lead hand-over
+    (bit 0 was the retired R key's armed retreat, which stock's pre-battle
+    panel replaced; bit 1 the retired E key's peaceful entry, which stock's
+    Tactical button replaced; bit 2 the retired O key's assignment mode, bits
+    3-4 the retired contract keys; bits 6-7 the retired Y and N keys' armed
+    reinforcement answer, which stock's YES/NO box replaced)."""
+    return 32 if ui.get("time_lead_armed") else 0
 
 
 def validate_ui(value):
@@ -133,8 +136,7 @@ def validate_ui(value):
             any(not integer(value[key], 1) for key in ("session", "control_revision", "groups_revision")) or
             not integer(value["decision"]) or not pair(value["selected"], 255, 2**32 - 1) or
             not pair(value["destination"], 16, 16) or
-            any(type(value[key]) is not bool for key in ("enabled", "time_lead_armed")) or
-            not integer(value["reinforcement_armed"], 0, 2)):
+            any(type(value[key]) is not bool for key in ("enabled", "time_lead_armed"))):
         raise SmokeFailure("invalid campaign Screen-input selection or lineage")
     return value["ready"]
 
@@ -315,6 +317,48 @@ def press_battle(probe, ui, button, deadline, guard):
     if reply.get("kind") != "click" or not reply.get("queued"):
         raise SmokeFailure(f"the pre-battle panel's {button} click at {point} was not queued: {reply}")
     return {"button": button, "point": point, "panel": shown, "ui": fresh}
+
+
+def reinforcement_box(probe, guard, deadline, within=20):
+    """Stock's reinforcement question (S4b) as the client last drew it: the
+    YES/NO box the assignment menu's question uses (the MAP reply's "assign"
+    record), with stock's text and no menu message of its own."""
+    until = min(deadline, time.monotonic() + within)
+    seen = None
+    while time.monotonic() < until:
+        reply = probe.receive(probe.send("MAP", 9, 1), ("map", "error"), deadline, guard)
+        if reply.get("kind") != "map":
+            raise SmokeFailure(f"the client refused MAP: {reply}")
+        seen = reply.get("assign")
+        text = seen.get("text") if isinstance(seen, dict) else None
+        if (isinstance(text, str) and seen.get("message_shown") and not seen.get("message") and
+                seen.get("button_count") == 2 and text.startswith(REINFORCEMENT_TEXT[0]) and
+                text.endswith(REINFORCEMENT_TEXT[1]) and len(text) > sum(map(len, REINFORCEMENT_TEXT))):
+            return seen
+        time.sleep(0.1)
+    raise SmokeFailure(f"stock's reinforcement question never showed with YES and NO: {seen}")
+
+
+def answer_reinforcements(probe, ui, call, deadline, guard):
+    """A left click on stock's reinforcement question (S4b), the way a player
+    answers it: YES calls the neighbouring militia in, NO fights without them.
+    The click goes out only while the Screen still shows `ui`'s session and
+    decision with no request in flight; the client acts on the release over
+    the button. Returns the click's evidence; its "ui" is the Screen view the
+    click answered."""
+    if not validate_ui(ui) or not ui["enabled"] or ui["action_pending"] or ui["time_pending"] or not ui["decision"]:
+        raise SmokeFailure("the reinforcement question is unavailable or already awaiting a receipt")
+    shown = reinforcement_box(probe, guard, deadline)
+    fresh = query(probe, "CAMPAIGN_UI", "campaign_ui", deadline, guard)
+    if (not validate_ui(fresh) or not fresh["enabled"] or fresh["action_pending"] or fresh["time_pending"] or
+            any(fresh[field] != ui[field] for field in ("session", "decision"))):
+        raise SmokeFailure("the strategic Screen changed before the reinforcement question's click")
+    x, y, width, height = shown["button" if call else "button_no"]
+    point = [x + width // 2, y + height // 2]
+    reply = probe.receive(probe.send("CLICK", *point, "LEFT"), ("click", "error"), deadline, guard)
+    if reply.get("kind") != "click" or not reply.get("queued"):
+        raise SmokeFailure(f"the reinforcement question's {'YES' if call else 'NO'} click at {point} was not queued: {reply}")
+    return {"answer": "yes" if call else "no", "point": point, "box": shown, "ui": fresh}
 
 
 def require_applied(receipt, before, action, group=None, destination=None, decision=0):

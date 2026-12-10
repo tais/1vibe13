@@ -18,7 +18,8 @@ import tempfile
 import time
 
 from full_engine_coop_installed_campaign import (
-    apply_time, group_with_id, press_battle, qualification_guard, require_applied, scoped_input, wait_shared, wait_ui,
+    answer_reinforcements, apply_time, group_with_id, press_battle, qualification_guard, require_applied, scoped_input,
+    wait_shared, wait_ui,
 )
 from full_engine_coop_installed_exit_grid import seed_victory, tactical_counts, wait_count, wait_tactical
 from full_engine_coop_installed_movement import _Probe, _states
@@ -34,7 +35,7 @@ CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 SEEDED_MARKER = "[co-op entry test] reinforcement battle seeded"
 ANSWERED = re.compile(r"\[dedicated\] militia reinforcements (called|declined): id=(\d+); sector=(\d+),(\d+); "
                       r"militia_before=(\d+); militia_after=(\d+); prepared=(\d)")
-KEY_SOUTH, KEY_ENTER, KEY_YES, KEY_NO, KEY_RUN = 4, 7, 20, 21, 16
+KEY_SOUTH, KEY_ENTER, KEY_RUN = 4, 7, 16
 TIME_SIXTY_MINUTES = 4
 TRAVEL, ENTER_FORCED, ENTER_SPREAD, ACCEPT, DECLINE = 1, 4, 5, 18, 19
 STAGE_PREPARED, STAGE_REINFORCEMENTS = 2, 3
@@ -147,19 +148,18 @@ def main(argv=None):
         decision = arrival["decision"]
         print("Squad reached B9; both clients show the militia reinforcement question.", flush=True)
 
-        # 3. The non-leader answers: Y or N, then Enter.
+        # 3. The non-leader answers on stock's YES/NO box (S4b): YES or NO.
         deadline = time.monotonic() + timeout
         ui = wait_ui(probes[follower], deadline, guard,
                      lambda value: value["ready"] and value["enabled"] and value["decision"] == decision)
         before = (ui["action_result"] or {}).get("request_id", 0)
-        scoped_input(probes[follower], ui, KEY_YES if call else KEY_NO, deadline, guard)
-        armed = wait_ui(probes[follower], deadline, guard,
-                        lambda value: value["ready"] and value["reinforcement_armed"] == (1 if call else 2))
-        scoped_input(probes[follower], armed, KEY_ENTER, deadline, guard)
+        clicked = answer_reinforcements(probes[follower], ui, call, deadline, guard)
+        evidence["question"] = {"text": clicked["box"]["text"], "rect": clicked["box"]["message_rect"],
+                                "answer": clicked["answer"], "point": clicked["point"]}
         answered = wait_ui(probes[follower], deadline, guard,
                            lambda value: not value["action_pending"] and value["action_result"] is not None and
                            value["action_result"]["request_id"] > before)
-        require_applied(answered["action_result"], armed, ACCEPT if call else DECLINE, decision=decision)
+        require_applied(answered["action_result"], clicked["ui"], ACCEPT if call else DECLINE, decision=decision)
         evidence["answer_receipt"] = answered["action_result"]
         answer = parse_answer(log_text(server))
         evidence["server_answer"] = answer

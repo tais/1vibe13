@@ -19,7 +19,7 @@ class InstalledCampaignTests(unittest.TestCase):
         return {"request": 1, "kind": "campaign_ui", "ready": True, "action_pending": False, "time_pending": False,
                 "action_result": None, "time_result": None, "session": 2, "control_revision": 3, "groups_revision": 4,
                 "decision": 0, "selected": [7, 8], "destination": [10, 1], "enabled": True,
-                "time_lead_armed": False, "reinforcement_armed": 0}
+                "time_lead_armed": False}
 
     def receipt(self):
         return {"request_id": 1, "action": 1, "session": 2, "control_revision": 3, "groups_revision": 4,

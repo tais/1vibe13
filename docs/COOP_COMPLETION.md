@@ -8251,3 +8251,76 @@ Evidence (2026-12-10, headless against the installed 1.13 data, 1366x768):
     phase a millisecond short.
   - The ratchet fails with "R: choose retreat" planted in the Screen, or
     with the buttons working while two battles wait.
+
+## Strategic map S4b: stock's reinforcement question (client + probes)
+
+When a battle starts in a sector with militia in the neighbouring sectors,
+stock asks whether they should join, before it opens the pre-battle panel
+(`MilitiaHelpFromAdjacentSectors`, called just before
+`PrepareForPreBattleInterface`). The co-op client now asks in stock's own
+box, and the Y and N keys with Enter's confirmation are gone. As stock:
+- the text is stock's (`gzCWStrings[0]`, "Call reinforcements to %s from
+  adjacent sectors?") with the battle's sector name, built the way stock
+  builds it (`GetSectorIDString`, not detailed);
+- the box is `DoScreenIndependantMessageBox`'s YES/NO box on the map, the
+  same box the assignment menu's militia fee question uses (S2e): stock's
+  picture, centred over the map, with YES and NO;
+- YES calls the militia in and NO fights without them, at once, as stock's
+  `MSCallBack` takes the box's answer. A button acts on release over the
+  button it was pressed on; Y or Enter answers YES, N or Esc NO, as stock's
+  message box takes them;
+- while the box is up it takes every key and click: the map, the team list,
+  the bottom panel and the exit buttons do nothing. An open contract or
+  assignment menu closes when it appears.
+Either player may answer; the server takes the first answer, and both
+clients' boxes close when the battle moves on. The pre-battle panel (S4a)
+follows once the server has prepared the battle. The box does not show over
+the AIM hiring panel; closing that panel shows it.
+
+The server did not change: the answer is the same request the old keys
+sent (`AcceptReinforcements` or `DeclineReinforcements` for the waiting
+decision).
+
+Removed:
+- the Y and N keys of the campaign input (`Key::Yes`, `Key::No`), the armed
+  answer (`reinforcementArmed`) and Enter's confirmation of it, and their
+  hints in the status column;
+- the test client's `reinforcement_armed` field and bits 6-7 of the
+  `CAMPAIGN_INPUT` armed mask. Its keys 20 ('y') and 21 ('n') stay: they
+  answer stock's YES/NO boxes, as stock's message box takes them.
+
+The reinforcements probe answers with the shared `answer_reinforcements`
+helper (in the campaign probe). It reads the box from the `assign` record
+of the test client's MAP reply (shown, stock's text, two buttons and their
+areas), checks the screen still shows the same decision with no request in
+flight, then clicks the middle of YES or NO.
+
+Tests:
+- `MapReinforcement` in `full_engine_coop_client_campaign_action_input_tests`:
+  when the question asks (only for a battle waiting on it, on the map,
+  outside a Meanwhile scene, and never together with the pre-battle panel);
+  what YES and NO send for the exact decision; no answer from a player who
+  may not act or beside a request in flight. The `Arrival` test now checks
+  that no key of the campaign input answers the question.
+- Ratchet rule (S4b): no Y or N key, armed answer or their hints; the input
+  model sends no reinforcement answer. The model's rules, the Screen's
+  stock text and YES/NO box, the box's answer and the input order (the box
+  first, then the pre-battle panel) stay.
+
+Evidence (2026-12-10, headless against the installed 1.13 data, 1366x768):
+- All 386 tests pass, the architecture ratchet included; JA2, JA2UB and the
+  map editor build.
+- The reinforcements probe passes both ways. At the B9 battle the
+  non-leader's box showed stock's text "Call reinforcements to B9: Plains,
+  road from adjacent sectors?" in the box at (508, 271), 349 x 86:
+  - a click on YES at (644, 337) sent the call (the server's receipt for
+    `AcceptReinforcements`); B9's militia went from 0 to 6 and the squad
+    entered the battle through the pre-battle panel;
+  - a click on NO at (720, 337) sent the refusal (`DeclineReinforcements`);
+    B9 kept no militia and the squad entered the battle.
+- Negative controls:
+  - A client whose box sends nothing fails the reinforcements probe:
+    "client did not expose the expected campaign Screen state or receipt".
+  - `MapReinforcement` fails when an answer may go out beside a request in
+    flight.
+  - The ratchet fails with "Y: call them in" planted in the Screen.

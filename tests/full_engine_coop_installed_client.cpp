@@ -583,12 +583,12 @@ void ReplyCampaignUi(std::uint64_t request) noexcept
 	if (ready)
 		std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"decision\":%llu,"
 			"\"selected\":[%u,%u],\"destination\":[%u,%u],\"enabled\":%s,"
-			"\"time_lead_armed\":%s,\"reinforcement_armed\":%u",
+			"\"time_lead_armed\":%s",
 			static_cast<unsigned long long>(controls.sessionEpoch), static_cast<unsigned long long>(controls.controlRevision),
 			static_cast<unsigned long long>(controls.groupsRevision), static_cast<unsigned long long>(controls.decision),
 			unsigned(controls.selected.slot), unsigned(controls.selected.incarnation),
 			unsigned(controls.destinationX), unsigned(controls.destinationY), controls.enabled ? "true" : "false",
-			controls.timeLeadArmed ? "true" : "false", controls.reinforcementArmed);
+			controls.timeLeadArmed ? "true" : "false");
 	std::fputs("}", stdout); FlushReply();
 }
 
@@ -863,8 +863,7 @@ void ReplyCampaignInput(std::uint64_t request, const CampaignInputArguments& val
 		controls.sessionEpoch != values[0] || controls.controlRevision != values[1] || controls.groupsRevision != values[2] ||
 		controls.decision != values[3] || controls.selected.slot != values[4] || controls.selected.incarnation != values[5] ||
 		controls.destinationX != values[6] || controls.destinationY != values[7] ||
-		((controls.timeLeadArmed ? 32u : 0u) |
-		 (controls.reinforcementArmed == 1 ? 64u : controls.reinforcementArmed == 2 ? 128u : 0u)) != values[8])
+		(controls.timeLeadArmed ? 32u : 0u) != values[8])
 	{ ReplyError(request, "campaign input requires exact current strategic screen choices and an idle input queue"); return; }
 	// Key 17, 'o', no longer arms an assignment mode (S2f: stock's assignment
 	// menu on the list gives every order); stock's OK box still answers it.
@@ -872,6 +871,8 @@ void ReplyCampaignInput(std::uint64_t request, const CampaignInputArguments& val
 	// (S2b); the later keys keep their numbers. Key 22 is stock's Space on the
 	// map (S3's time toggle). Keys 11 and 12 were 'e' and 'r', a battle's
 	// entry and retreat, which stock's pre-battle panel answers now (S4a).
+	// Keys 20 and 21, 'y' and 'n', answer stock's YES/NO boxes, as stock's
+	// message box takes them (S4b's reinforcement question, S2e's fee).
 	constexpr std::array<UINT32, 22> keys{{TAB, '[', UPARROW, DNARROW, LEFTARROW, RIGHTARROW,
 		ENTER, ESC, 'a', 's', 0, 0, 'p', '1', '2', '3', 'o', 0, 't', 'y', 'n', SPACE}};
 	const auto key = static_cast<unsigned>(values[9]);

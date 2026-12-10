@@ -10,7 +10,7 @@
 enum class FullEngineCoopClientCampaignActionKey : unsigned
 {
 	None, NextGroup, PreviousGroup, North, South, West, East, Confirm, Cancel,
-	Acknowledge, Stop, TimeLead, Yes, No, Count
+	Acknowledge, Stop, TimeLead, Count
 };
 
 // This is selection/confirmation state only. It never advances a clock, plans
@@ -73,18 +73,9 @@ public:
 				else if (key == Key::Stop && !arrival.finalDestination) request.action = Action::StopArrival;
 				else return {};
 			}
-			// A prepared battle is answered on stock's pre-battle panel (S4a),
-			// not by a key.
-			else if (arrival.kind == Kind::Battle && arrival.stage == Stage::ReinforcementsRequired)
-			{
-				// Y calls the neighbouring militia in, N fights without them;
-				// Enter confirms the armed answer.
-				if (key == Key::Yes || key == Key::No)
-				{ reinforcementArmed_ = key == Key::Yes ? 1 : 2; return {}; }
-				if (key == Key::Confirm && reinforcementArmed_)
-					request.action = reinforcementArmed_ == 1 ? Action::AcceptReinforcements : Action::DeclineReinforcements;
-				else return {};
-			}
+			// A battle is answered with the mouse: the reinforcement question in
+			// stock's YES/NO box (S4b), a prepared battle on stock's pre-battle
+			// panel (S4a). No key answers either here.
 			else return {};
 			cancel();
 			return request;
@@ -178,18 +169,16 @@ public:
 	}
 	std::uint8_t destinationX() const noexcept { return destinationX_; }
 	std::uint8_t destinationY() const noexcept { return destinationY_; }
-	// 0 none, 1 call the militia in, 2 fight without them.
-	unsigned reinforcementArmed() const noexcept { return reinforcementArmed_; }
 	bool timeLeadArmed() const noexcept { return timeLeadArmed_; }
 	// Anything a keyboard confirmation waits on (stock's open menus and
 	// prompts): the strategic map's route plot never runs beside one.
 	bool armed() const noexcept
 	{
-		return destinationX_ || reinforcementArmed_ || timeLeadArmed_;
+		return destinationX_ || timeLeadArmed_;
 	}
 	void cancel() noexcept
 	{
-		destinationX_ = destinationY_ = 0; reinforcementArmed_ = 0;
+		destinationX_ = destinationY_ = 0;
 		timeLeadArmed_ = false;
 	}
 
@@ -199,7 +188,6 @@ private:
 	std::uint64_t session_ = 0, control_ = 0, groupsRevision_ = 0, decision_ = 0;
 	std::uint8_t destinationX_ = 0, destinationY_ = 0;
 	bool enabled_ = false;
-	unsigned reinforcementArmed_ = 0;
 	bool timeLeadArmed_ = false;
 };
 

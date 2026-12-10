@@ -773,7 +773,7 @@ void Arrival()
 	{
 		Fixture battle; battle.battle(placement);
 		CHECK(!battle.press(Key::Confirm) && !battle.press(Key::Acknowledge) && !battle.press(Key::Stop) &&
-			!battle.press(Key::Yes) && !battle.press(Key::No) && !battle.input.armed(), "no key answers a prepared battle");
+			!battle.input.armed(), "no key answers a prepared battle");
 	}
 	Fixture unsupported; unsupported.battle();
 	unsupported.status.arrival.stage = CoopCampaignArrivalStage::Unsupported;
@@ -782,23 +782,52 @@ void Arrival()
 	CHECK(!unsupported.press(Key::Acknowledge) && !unsupported.press(Key::Stop) &&
 		!FullEngineCoopClientMapBattle::Shown(&unsupported.status),
 		"unsupported native arrival has no invented fallback decision");
+	// The reinforcement question is answered in stock's YES/NO box (S4b):
+	// no key of the campaign input answers it, and nothing is left armed.
 	Fixture asking; asking.battle();
 	asking.status.arrival.stage = CoopCampaignArrivalStage::ReinforcementsRequired;
 	asking.status.arrival.involvedMercs = 0; asking.status.arrival.nativeEnterSector = asking.status.arrival.nativeRetreat = false;
-	CHECK(!asking.press(Key::Confirm) && !FullEngineCoopClientMapBattle::Shown(&asking.status),
-		"nothing is answered without Y or N, and the pre-battle panel waits for the answer");
-	CHECK(!asking.press(Key::Yes) && asking.input.reinforcementArmed() == 1, "Y arms calling the militia in");
-	request = asking.press(Key::Confirm);
-	CHECK(request && request->action == CoopCampaignAction::AcceptReinforcements && request->decision == 3 &&
-		!asking.input.reinforcementArmed(), "Enter confirms the call");
-	(void)asking.press(Key::No);
-	CHECK(asking.input.reinforcementArmed() == 2, "N arms fighting without them");
-	(void)asking.press(Key::Cancel);
-	CHECK(!asking.input.reinforcementArmed() && !asking.press(Key::Confirm), "Esc disarms the answer");
-	(void)asking.press(Key::No);
-	request = asking.press(Key::Confirm);
-	CHECK(request && request->action == CoopCampaignAction::DeclineReinforcements, "Enter confirms the refusal");
+	CHECK(!asking.press(Key::Confirm) && !asking.press(Key::Acknowledge) && !asking.press(Key::Stop) &&
+		!asking.input.armed() && !FullEngineCoopClientMapBattle::Shown(&asking.status),
+		"no key answers the reinforcement question, and the pre-battle panel waits for the answer");
 }
+// Stock's reinforcement question (S4b): when its box asks, and what YES and
+// NO send.
+void MapReinforcement()
+{
+	namespace Battle = FullEngineCoopClientMapBattle;
+	Fixture idle;
+	CHECK(!Battle::Asking(&idle.status) && !Battle::Asking(nullptr) && !Battle::Answer(true, &idle.status, true, false),
+		"no question without a battle asking it");
+	Fixture prepared; prepared.battle();
+	CHECK(!Battle::Asking(&prepared.status) && !Battle::Answer(true, &prepared.status, true, false),
+		"a prepared battle is the pre-battle panel's, not the question's");
+	Fixture f; f.battle();
+	f.status.arrival.stage = CoopCampaignArrivalStage::ReinforcementsRequired;
+	f.status.arrival.involvedMercs = 0; f.status.arrival.nativeEnterSector = f.status.arrival.nativeRetreat = false;
+	CHECK(Battle::Asking(&f.status) && !Battle::Shown(&f.status), "the question asks before the panel stands");
+	auto request = Battle::Answer(true, &f.status, true, false);
+	CHECK(request && request->action == CoopCampaignAction::AcceptReinforcements && request->decision == 3 &&
+		!request->group.valid(), "YES calls the militia in for the exact decision");
+	request = Battle::Answer(false, &f.status, true, false);
+	CHECK(request && request->action == CoopCampaignAction::DeclineReinforcements && request->decision == 3,
+		"NO fights without them");
+	CHECK(!Battle::Answer(true, &f.status, false, false) && !Battle::Answer(false, &f.status, true, true),
+		"no answer from a player who may not act, nor beside a request in flight");
+	f.status.arrival.pendingCount = 2;
+	CHECK(Battle::Answer(true, &f.status, true, false).has_value(), "another arrival waiting does not hold the answer");
+	f.status.meanwhile.id = 1;
+	CHECK(!Battle::Asking(&f.status), "no question under a Meanwhile scene");
+	Fixture tactical; tactical.battle();
+	tactical.status.arrival.stage = CoopCampaignArrivalStage::ReinforcementsRequired;
+	tactical.status.phase = CoopCampaignPhase::Tactical;
+	CHECK(!Battle::Asking(&tactical.status), "no question outside the strategic map");
+	Fixture npc; npc.battle();
+	npc.status.arrival.stage = CoopCampaignArrivalStage::ReinforcementsRequired;
+	npc.status.arrival.kind = CoopCampaignArrivalKind::WildernessNpc;
+	CHECK(!Battle::Asking(&npc.status), "only a battle asks it");
+}
+
 // Stock's pre-battle panel (S4a): when it stands, which of its buttons work
 // and what they send, its header and labels, and its two lists.
 void MapBattle()
@@ -1614,4 +1643,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); NoAssignmentKeys(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); TimeLeadConfirmation(); TacticalButton(); StaleAndPending(); Arrival(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); NoAssignmentKeys(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); TimeLeadConfirmation(); TacticalButton(); StaleAndPending(); Arrival(); MapReinforcement(); MapBattle(); return failures ? 1 : 0; }

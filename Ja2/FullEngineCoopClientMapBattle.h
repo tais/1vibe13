@@ -106,6 +106,28 @@ inline std::optional<CoopSession::CoopCampaignActionRequest> Press(Button button
 	return request;
 }
 
+// Stock's question whether the militia in the neighbouring sectors join the
+// battle (S4b): MilitiaHelpFromAdjacentSectors' YES/NO box, asked on the map
+// before the battle is prepared. YES calls them in and NO fights without
+// them, at once, as stock's MSCallBack takes the box's answer.
+inline bool Asking(const CoopSession::CoopCampaignStatus* status) noexcept
+{
+	using namespace CoopSession;
+	return status != nullptr && ValidCoopCampaignStatus(*status) && status->phase == CoopCampaignPhase::Strategic &&
+		!status->meanwhile.id && status->arrival.decision && status->arrival.kind == CoopCampaignArrivalKind::Battle &&
+		status->arrival.stage == CoopCampaignArrivalStage::ReinforcementsRequired;
+}
+inline std::optional<CoopSession::CoopCampaignActionRequest> Answer(bool yes,
+	const CoopSession::CoopCampaignStatus* status, bool usable, bool pending) noexcept
+{
+	if (!Asking(status) || !usable || pending) return {};
+	using Action = CoopSession::CoopCampaignAction;
+	CoopSession::CoopCampaignActionRequest request;
+	request.decision = status->arrival.decision;
+	request.action = yes ? Action::AcceptReinforcements : Action::DeclineReinforcements;
+	return request;
+}
+
 // The two lists: the living mercs (no vehicles), in slot order, those in the
 // battle in the top list (stock asks PlayerMercInvolvedInThisCombat). Only a
 // team that agrees with the battle's counts is listed, so a team from before

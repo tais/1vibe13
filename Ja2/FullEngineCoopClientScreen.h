@@ -19,7 +19,6 @@ struct FullEngineCoopClientCampaignControls
 	std::uint8_t destinationX = 0, destinationY = 0;
 	bool enabled = false;
 	bool timeLeadArmed = false;
-	unsigned reinforcementArmed = 0;
 };
 
 // Copied local choices bound to the current authoritative strategic state.

@@ -104,6 +104,11 @@ bool MapTeamOpen = false, MapTeamShown = false, MapTeamKnown = false;
 // Stock's pre-battle panel over the map (S4a), and the button held down on it.
 bool MapBattleShown = false;
 std::size_t MapBattlePressed = FullEngineCoopClientMapBattle::Buttons;
+// Stock's reinforcement question in its YES/NO box (S4b), the button held
+// down on it, and its text.
+bool MapReinforcementShown = false;
+std::int32_t MapReinforcementPressed = -1;
+CHAR16 MapReinforcementText[256] = {};
 std::uint64_t MapTeamSession = 0;
 std::int32_t MapTeamPressed = -1;
 CoopSession::CoopCampaignTeam MapTeamReplica;
@@ -158,8 +163,6 @@ FullEngineCoopClientCampaignActionKey CampaignActionKey(UINT32 key) noexcept
 		case 'a': case 'A': return Key::Acknowledge;
 		case 's': case 'S': return Key::Stop;
 		case 't': case 'T': return Key::TimeLead;
-		case 'y': case 'Y': return Key::Yes;
-		case 'n': case 'N': return Key::No;
 	}
 	return Key::None;
 }
@@ -2897,8 +2900,26 @@ void RenderMapAssign(const FullEngineCoopClientRuntime& runtime) noexcept
 	else
 	{
 		MapAssignPressed = -1;
-		RenderFullEngineCoopClientMapAssignMessage(nullptr);
+		// The reinforcement question (S4b) draws in the same box.
+		if (!MapReinforcementShown) RenderFullEngineCoopClientMapAssignMessage(nullptr);
 	}
+}
+
+// Stock's reinforcement question (S4b): MilitiaHelpFromAdjacentSectors'
+// text with the battle's sector, in DoScreenIndependantMessageBox's YES/NO
+// box on the map, the box the assignment menu's question uses (S2e).
+void RenderMapReinforcement(const CoopSession::CoopCampaignStatus* campaign) noexcept
+{
+	if (!MapReinforcementShown || campaign == nullptr) return;
+	CHAR16 sector[128] = {};
+	GetSectorIDString(static_cast<INT16>(campaign->arrival.x), static_cast<INT16>(campaign->arrival.y), 0, sector, FALSE);
+	swprintf(MapReinforcementText, gzCWStrings[0], sector);
+	FullEngineCoopClientMapAssignMessageView message;
+	message.text = MapReinforcementText;
+	message.ok = pMessageStrings[MSG_YES];
+	message.no = pMessageStrings[MSG_NO];
+	message.pressed = MapReinforcementPressed;
+	RenderFullEngineCoopClientMapAssignMessage(&message);
 }
 
 // The stock strategic map for the map phase (S1): drawn from the replicated
@@ -2918,6 +2939,16 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	// prepared battle waits for the players.
 	MapBattleShown = MapShown && FullEngineCoopClientMapBattle::Shown(campaign) && FullEngineCoopClientMapBattleReady();
 	if (!MapBattleShown) MapBattlePressed = FullEngineCoopClientMapBattle::Buttons;
+	// Stock's reinforcement question (S4b) asks in a box over the map before
+	// the battle is prepared. It is the only box while it stands: the
+	// contract and assignment menus close under it.
+	MapReinforcementShown = MapShown && FullEngineCoopClientMapBattle::Asking(campaign) && FullEngineCoopClientMapAssignReady();
+	if (MapReinforcementShown)
+	{
+		CloseMapContract();
+		CloseMapAssign();
+	}
+	else MapReinforcementPressed = -1;
 	SynchronizeMapTeam(runtime, campaign);
 	if (!MapShown) return false;
 	FullEngineCoopClientMapPlot::Sector hovered;
@@ -3238,6 +3269,40 @@ bool HandleMapBattleMouse(FullEngineCoopClientRuntime& runtime, const InputAtom&
 	}
 	if (FullEngineCoopClientMapBattleOver(x, y)) return true;
 	return FullEngineCoopClientMapPanelAt(x, y) == FullEngineCoopClientMapPanelHit::None;
+}
+
+// The reinforcement question's keys and mouse (S4b), as stock's message box
+// takes them: Y or Enter answers YES, N or Esc NO, and a button acts on
+// release over the button it pressed on. The box takes every other key and
+// click while it stands. Either player may answer; the server takes the
+// first answer.
+bool HandleMapReinforcementInput(FullEngineCoopClientRuntime& runtime, const InputAtom& event,
+	const CoopSession::CoopCampaignStatus* campaign) noexcept
+{
+	if (!MapReinforcementShown || !GetFullEngineCoopClientMapAssignDrawn().message) return false;
+	const std::uint16_t kind = event.usEvent;
+	const auto x = static_cast<std::int32_t>(_EvMouseX(&event)), y = static_cast<std::int32_t>(_EvMouseY(&event));
+	std::int32_t answer = -1;  // 0 YES, 1 NO
+	if (kind == KEY_DOWN && (event.usParam == ENTER || event.usParam == 'y')) answer = 0;
+	else if (kind == KEY_DOWN && (event.usParam == ESC || event.usParam == 'n')) answer = 1;
+	else if (kind == LEFT_BUTTON_DOWN) MapReinforcementPressed = FullEngineCoopClientMapAssignMessageButtonAt(x, y);
+	else if (kind == LEFT_BUTTON_UP)
+	{
+		const std::int32_t pressed = MapReinforcementPressed;
+		MapReinforcementPressed = -1;
+		if (pressed >= 0 && pressed == FullEngineCoopClientMapAssignMessageButtonAt(x, y)) answer = pressed;
+	}
+	if (answer < 0) return true;
+	const MapExitInputs inputs = CaptureMapExitInputs(runtime);
+	const auto request = FullEngineCoopClientMapBattle::Answer(answer == 0, campaign, inputs.usable, inputs.pending);
+	if (request)
+	{
+		CampaignActionInput.cancel();
+		LastSendResult = runtime.requestCampaignAction(*request);
+		HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
+		LastSendWorldGeneration = 0;
+	}
+	return true;
 }
 
 // One of stock's map time controls: the arrows, the speed text, Space, + and
@@ -3995,11 +4060,8 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 				}
 				else if (arrival.kind == Kind::Battle && arrival.stage == Stage::ReinforcementsRequired)
 				{
-					Column.print(282, L"Militia in neighbouring sectors can join this battle.");
-					const unsigned armed = CampaignActionInput.reinforcementArmed();
-					Column.print(300, armed == 1 ? L"Call the militia in? Enter: confirm   Esc: cancel"
-						: armed == 2 ? L"Fight without the militia? Enter: confirm   Esc: cancel"
-						: L"Y: call them in   N: fight without them");
+					// Stock's YES/NO box over the map asks it (S4b).
+					if (!MapReinforcementShown) Column.print(282, L"Stock's reinforcement question could not be shown; see the client log.");
 				}
 				else Column.print(282, L"No supported remote choice is available for this arrival.");
 			}
@@ -4066,6 +4128,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	RenderMapBattle(runtime, haveCampaign ? &campaign : nullptr);
 	RenderMapContract(runtime);
 	RenderMapAssign(runtime);
+	RenderMapReinforcement(haveCampaign ? &campaign : nullptr);
 }
 
 void RenderPresentation(
@@ -4860,7 +4923,10 @@ void HandleFullEngineCoopClientInput() noexcept
 			(void)runtime.campaignTimeFeedback(timeResult, pending);
 			(void)runtime.campaignHireFeedback(hireResult, hirePending);
 			const bool haveEconomy = runtime.campaignEconomy(economy), haveQuotes = runtime.campaignAimQuotes(quotes);
-			// Stock's pre-battle panel first (S4a): while it stands it takes the map's clicks.
+			// Stock's reinforcement question first (S4b): its box takes every
+			// key and click. Then stock's pre-battle panel (S4a): while it
+			// stands it takes the map's clicks.
+			if (HandleMapReinforcementInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
 			if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
 			// Stock's contract menu and its question next (S2b): they sit over everything else.
 			if (HandleMapContractInput(runtime, event)) continue;
@@ -5167,7 +5233,6 @@ bool CaptureFullEngineCoopClientCampaignControls(FullEngineCoopClientCampaignCon
 	output.selected = CampaignActionInput.selected();
 	output.destinationX = CampaignActionInput.destinationX(); output.destinationY = CampaignActionInput.destinationY();
 	output.timeLeadArmed = CampaignActionInput.timeLeadArmed();
-	output.reinforcementArmed = CampaignActionInput.reinforcementArmed();
 	output.enabled = eligible && !actionPending && !timePending && !hirePending;
 	return true;
 }

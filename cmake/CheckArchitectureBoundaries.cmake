@@ -7032,7 +7032,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "compact ? statusBox.x + statusBox.width - 8 : mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24, columnBottom);"
   "if (!compact) Column.print(164, L\"%ls\", text.leader.data());"
   "if (campaign.arrival.decision && !compact)"
-  "Column.print(282, L\"Militia in neighbouring sectors can join this battle.\");"
+  "if (!MapReinforcementShown) Column.print(282, L\"Stock's reinforcement question could not be shown; see the client log.\");"
   "Column.print(400, L\"%ls\", text.leader.data());")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_map_cursor_policy_source)
 require_ordered_fragments(coop_map_cursor_policy_source
@@ -7839,6 +7839,54 @@ require_ordered_fragments(coop_map_battle_native_source
   "if( !NativePreBattleEnemyCountKnown() )"
   "std::uint8_t NativeSoldierConditionIndex( TacticalActor& soldier )"
   "pConditionStrings[ NativeSoldierConditionIndex( *pSoldier ) ]")
+
+# S4b: stock's reinforcement question on the client's map. Before a battle is
+# prepared, MilitiaHelpFromAdjacentSectors' text with the battle's sector asks
+# in DoScreenIndependantMessageBox's YES/NO box (the box the assignment menu's
+# question uses); YES calls the neighbouring militia in and NO fights without
+# them, at once, as stock's MSCallBack takes the answer. The Y and N keys'
+# armed answer, Enter's confirmation and their hints are gone.
+foreach(coop_map_reinforcement_pair IN ITEMS
+    "coop_map_battle_keys_source|Key::Yes"
+    "coop_map_battle_keys_source|TimeLead, Yes"
+    "coop_map_battle_keys_source|reinforcementArmed"
+    "coop_map_battle_keys_source|Action::AcceptReinforcements"
+    "coop_map_battle_keys_source|Action::DeclineReinforcements"
+    "coop_map_battle_screen_source|return Key::Yes"
+    "coop_map_battle_screen_source|reinforcementArmed"
+    "coop_map_battle_screen_source|Y: call them in"
+    "coop_map_battle_screen_source|Call the militia in?"
+    "coop_map_battle_screen_source|Fight without the militia?"
+    "coop_map_battle_driver_source|reinforcementArmed")
+  string(FIND "${coop_map_reinforcement_pair}" "|" coop_map_reinforcement_bar)
+  string(SUBSTRING "${coop_map_reinforcement_pair}" 0 ${coop_map_reinforcement_bar} coop_map_reinforcement_variable)
+  math(EXPR coop_map_reinforcement_bar "${coop_map_reinforcement_bar} + 1")
+  string(SUBSTRING "${coop_map_reinforcement_pair}" ${coop_map_reinforcement_bar} -1 coop_map_reinforcement_fragment)
+  string(FIND "${${coop_map_reinforcement_variable}}" "${coop_map_reinforcement_fragment}" coop_map_reinforcement_position)
+  if(NOT coop_map_reinforcement_position EQUAL -1)
+    message(FATAL_ERROR "Stock's YES/NO box answers the reinforcement question (S4b); found '${coop_map_reinforcement_fragment}'")
+  endif()
+endforeach()
+require_ordered_fragments(coop_map_battle_model_source
+  "The reinforcement question must ask only for a battle waiting on it on the map, and send stock's two answers for that decision"
+  "status->arrival.stage == CoopCampaignArrivalStage::ReinforcementsRequired;"
+  "if (!Asking(status) || !usable || pending) return {};"
+  "request.decision = status->arrival.decision;"
+  "request.action = yes ? Action::AcceptReinforcements : Action::DeclineReinforcements;")
+require_ordered_fragments(coop_map_battle_screen_source
+  "The co-op Screen must ask the reinforcement question in stock's YES/NO box, in stock's text, and send only the box's answer"
+  "if (!MapReinforcementShown) RenderFullEngineCoopClientMapAssignMessage(nullptr);"
+  "GetSectorIDString(static_cast<INT16>(campaign->arrival.x), static_cast<INT16>(campaign->arrival.y), 0, sector, FALSE);"
+  "swprintf(MapReinforcementText, gzCWStrings[0], sector);"
+  "message.ok = pMessageStrings[MSG_YES];"
+  "message.no = pMessageStrings[MSG_NO];"
+  "MapReinforcementShown = MapShown && FullEngineCoopClientMapBattle::Asking(campaign) && FullEngineCoopClientMapAssignReady();"
+  "if (!MapReinforcementShown || !GetFullEngineCoopClientMapAssignDrawn().message) return false;"
+  "const auto request = FullEngineCoopClientMapBattle::Answer(answer == 0, campaign, inputs.usable, inputs.pending);"
+  "LastSendResult = runtime.requestCampaignAction(*request);"
+  "RenderMapReinforcement(haveCampaign ? &campaign : nullptr);"
+  "if (HandleMapReinforcementInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;"
+  "if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;")
 
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a
