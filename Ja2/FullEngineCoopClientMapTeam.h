@@ -125,6 +125,21 @@ public:
 		return -1;
 	}
 	TacticalEntityId selected() const noexcept { return selected_; }
+	// Stock's merc keys on the map (S5b): the row Left, Right, PgUp or PgDn
+	// selects. GoToPrevCharacterInList and GoToNextCharacterInList wrap
+	// around, with nobody selected the last or the first;
+	// GoToFirstCharacterInList and GoToLastCharacterInList take the ends.
+	// -1 for an empty list.
+	enum class Step : std::uint8_t { Previous, Next, First, Last };
+	std::int32_t stepped(Step step) const noexcept
+	{
+		if (count_ == 0) return -1;
+		const auto count = static_cast<std::int32_t>(count_);
+		const std::int32_t row = selectedRow();
+		if (step == Step::First || (step == Step::Next && row < 0)) return 0;
+		if (step == Step::Last || (step == Step::Previous && row < 0)) return count - 1;
+		return step == Step::Next ? (row + 1) % count : (row + count - 1) % count;
+	}
 	Sector selectedSector() const noexcept { return sector_; }
 	// The first row shown (stock's FIRSTmercTOdisplay).
 	std::size_t first() const noexcept { return first_; }

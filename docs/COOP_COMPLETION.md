@@ -8448,3 +8448,122 @@ Evidence (2026-12-10, headless against the installed 1.13 data, 1366x768):
   - A client whose clock click does nothing fails the map-time probe: "a
     click on the clock: no time request reached the server".
 
+
+## Strategic map S5b: the travel keys retired; stock's merc and line keys on the map (client + probes)
+
+Stock's map orders travel with the mouse: a click on the squad's sector
+starts the route plot, a click on the destination plots the route there,
+and a second click there sends the squad (S1 brought that plot to the
+co-op client). The co-op client also had keys for it: Tab, ] and [ cycled
+the squads, the arrows moved a destination cursor a sector at a time, and
+Enter sent the squad there. They are gone; travel is the mouse's.
+
+The arrows do stock's map jobs instead (stock's `GetMapKeyboardInput`),
+and stock's PgUp and PgDn, which the client lacked, are there too:
+- Left and Right select the previous or next merc in the team list
+  (`GoToPrevCharacterInList`, `GoToNextCharacterInList`), wrapping at the
+  ends; with nobody selected, Right picks the first merc and Left the
+  last. PgUp and PgDn select the first and last merc
+  (`GoToFirstCharacterInList`, `GoToLastCharacterInList`). Over the
+  pre-battle panel stock's PgUp and PgDn scroll its list instead; the co-op
+  panel does not scroll, so there they do nothing.
+- With each of these a route plot in progress ends, as stock's
+  `AbortMovementPlottingMode` does. The selected sector stays, as stock's
+  `ChangeSelectedInfoChar` leaves it. The Tactical button's squad follows
+  the merc, as after a click on the list (S2a). An open contract or
+  assignment menu does not stop the keys, as in stock (the menu keeps the
+  merc it opened for); their YES/NO and OK boxes take every key, as stock's
+  message box does. The AIM panel keeps the arrows for its own list.
+- Up and Down scroll the message list a line, beside S3d's Home, End and
+  Shift+PgUp/PgDn.
+
+Enter and Esc remain only for T's time-lead hand-over, which has no stock
+counterpart yet. The status column's travel hint now says to click the
+squad's sector, then the destination twice.
+
+The server did not change: the route plot sends the same Travel action.
+
+Removed:
+- the campaign input's group keys, destination cursor and travel request
+  (`FullEngineCoopClientCampaignActionInput`), and the destination in the
+  Screen's controls;
+- the test client's keys 1 to 6 (Tab, [ and the arrows). The later keys
+  keep their numbers, and the command's destination values must be 0.
+
+Added to the test client: `MAP_KEY LEFT`, `RIGHT`, `UP`, `DOWN`, `PGUP` and
+`PGDN`.
+
+The probes order travel the way a player does. A new shared helper,
+`order_travel` (campaign probe), clicks the squad's sector, waits for the
+plot from it with the selected squad, clicks the destination, waits for the
+route there to await its confirming click, clicks again, and then waits for
+the server's Applied receipt for exactly that squad and destination.
+- The campaign, exit-grid (and through it Omerta's story), multi-leg
+  travel, reinforcements and Drassen-leg probes use it. The multi-leg probe
+  plots its two sectors in one order; the Drassen leg sends one order per
+  stretch, from wherever a battle left the squad.
+- The team-list probe walks the list with the Right arrow a full turn and
+  the Left arrow a full turn back, from A10. Each press must select the
+  next or previous merc with A10 still selected and no order sent, and the
+  Tactical button's squad must follow. It then opens stock's assignment
+  menu for a merc and presses Right: the selection moves, the menu stays
+  open for its merc, and Esc closes it. PgDn, PgUp and PgDn then select the
+  last merc, the first and the last again.
+- The message-list probe presses Up and Down from the list's end.
+
+Tests:
+- `MapTeam` covers the stepping rule (`FullEngineCoopClientMapTeam::stepped`):
+  Left and Right one row each way, wrapping at both ends; PgUp and PgDn the
+  ends; with nobody selected Right the first merc and Left the last; an
+  empty list nobody.
+- The campaign input's `NoTravelKeys` test: no key sends travel, Enter
+  included, and the list's selection holds. The stale-context, held-key and
+  reconnect cases now use T's hand-over, the input's one remaining prompt.
+- The Drassen-leg helper's unit tests check `order_travel`'s clicks (the
+  squad's sector, then the destination twice), that a plot of another
+  squad sends nothing, and that a waiting decision blocks an order.
+- Ratchet rule (S5b): none of the following remain: the group keys, the
+  destination cursor or travel request in the input, an arrow, Tab or
+  bracket among the Screen's campaign keys, the destination in the
+  controls, the old hints, or Tab, [ and the arrows in the test client's
+  key table. The keys' routing stays (Left, Right, PgUp and PgDn through
+  `StepMapTeam`, PgUp and PgDn not over the pre-battle panel, Up and Down to
+  the message list), with the stepping rule.
+
+Evidence (2026-12-10, headless against the installed 1.13 data, 1366x768):
+- All 386 tests pass, the architecture ratchet included; JA2, JA2UB and
+  the map editor build.
+- The campaign probe passes. The non-leader's three clicks, A9 at
+  (848, 62) and then A10 at (891, 62) twice, plotted A9 to A10. The server
+  applied the Travel for squad 30:31 to A10, and the A10 battle was then
+  entered from the pre-battle panel.
+- The multi-leg probe plotted A9 to C9 in one order: clicks at (848, 62),
+  then (848, 132) twice, for the route A9, B9, C9. The native route carried
+  the squad there.
+- The Drassen-leg probe reached D13 with one order per stretch (visits A9,
+  B10, B11, B12, B13, C13, D13) and won four battles on the way.
+- The exit-grid, reinforcements (the militia called in), map-travel (S1)
+  and time-lead (T + Enter) probes pass. Omerta's story (NPC dialogue)
+  passes with its A10 to A9 leg now plotted with the mouse. The campaign
+  driver passes: Omerta's story, the Drassen leg and Drassen's militia in
+  one campaign.
+- The team-list probe: from row 2 with A10 selected, Right went to rows 3,
+  0, 1 and 2 and Left to 1, 0, 3 and 2. A10 stayed selected, no order went
+  out, and the Tactical button's squad followed (30:31). With the
+  assignment menu open for merc 1:2 (row 2), Right selected row 3 and the
+  menu stayed open for 1:2; Esc closed it. PgDn, PgUp and PgDn selected
+  rows 3, 0 and 3.
+- The message-list probe: from the list's end (top row 13 of 22, 9 shown),
+  Up showed row 12 and Down row 13 again.
+- That probe's held-arrow step now waits out stock's double-click window
+  first. It had failed once, under the load of two probe lanes: the hold
+  came within 300 ms of the probe's earlier click on the up arrow, stock's
+  input turned the release into a release and a double click, and the test
+  client reported the hold as not queued. That is a timing flake in the
+  S3d probe, not a client fault.
+- Negative controls:
+  - The ratchet fails with the old "Tab / ]" hint planted in the Screen.
+  - `MapTeam` fails when Right stops at the last row instead of wrapping.
+  - A client whose merc keys select nothing fails the team probe: "the
+    strategic map never showed the RIGHT arrow's merc at row 3 with A10
+    still selected".

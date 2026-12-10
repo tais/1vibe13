@@ -587,7 +587,7 @@ void ReplyCampaignUi(std::uint64_t request) noexcept
 			static_cast<unsigned long long>(controls.sessionEpoch), static_cast<unsigned long long>(controls.controlRevision),
 			static_cast<unsigned long long>(controls.groupsRevision), static_cast<unsigned long long>(controls.decision),
 			unsigned(controls.selected.slot), unsigned(controls.selected.incarnation),
-			unsigned(controls.destinationX), unsigned(controls.destinationY), controls.enabled ? "true" : "false",
+			0u, 0u, controls.enabled ? "true" : "false",
 			controls.timeLeadArmed ? "true" : "false");
 	std::fputs("}", stdout); FlushReply();
 }
@@ -862,7 +862,7 @@ void ReplyCampaignInput(std::uint64_t request, const CampaignInputArguments& val
 		!CaptureFullEngineCoopClientCampaignControls(controls) || !controls.enabled || GetInputQueueStatistics().queued ||
 		controls.sessionEpoch != values[0] || controls.controlRevision != values[1] || controls.groupsRevision != values[2] ||
 		controls.decision != values[3] || controls.selected.slot != values[4] || controls.selected.incarnation != values[5] ||
-		controls.destinationX != values[6] || controls.destinationY != values[7] ||
+		values[6] != 0 || values[7] != 0 ||
 		(controls.timeLeadArmed ? 32u : 0u) != values[8])
 	{ ReplyError(request, "campaign input requires exact current strategic screen choices and an idle input queue"); return; }
 	// Key 17, 'o', no longer arms an assignment mode (S2f: stock's assignment
@@ -875,7 +875,12 @@ void ReplyCampaignInput(std::uint64_t request, const CampaignInputArguments& val
 	// message box takes them (S4b's reinforcement question, S2e's fee).
 	// Keys 13 to 16 were 'p', '1', '2' and '3', the time keys stock's time
 	// controls under the map replaced (S5a: MAP_KEY SPACE, PLUS and MINUS).
-	constexpr std::array<UINT32, 22> keys{{TAB, '[', UPARROW, DNARROW, LEFTARROW, RIGHTARROW,
+	// Keys 1 to 6 were Tab, [ and the arrows, the group keys and the
+	// destination cursor that Enter confirmed: travel is the mouse's on
+	// stock's map (S1), and stock's arrows pick mercs and scroll the message
+	// list (S5b: MAP_KEY LEFT, RIGHT, UP, DOWN). The destination values stay
+	// 0 so the command keeps its shape. Key 7, Enter, still confirms T.
+	constexpr std::array<UINT32, 22> keys{{0, 0, 0, 0, 0, 0,
 		ENTER, ESC, 'a', 's', 0, 0, 0, 0, 0, 0, 'o', 0, 't', 'y', 'n', SPACE}};
 	const auto key = static_cast<unsigned>(values[9]);
 	if (!key || key > keys.size() || !keys[key - 1]) { ReplyError(request, "unknown campaign screen key"); return; }
@@ -2054,13 +2059,16 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 
 // MAP_KEY name: one of stock's strategic-map keys, queued as a key press
 // while the client shows the map: the time keys (S3) SPACE, PLUS, EQUALS,
-// MINUS, UNDERSCORE, stock's PAUSE (S5a) and the message list's (S3d) HOME,
-// END, SHIFT_PGUP, SHIFT_PGDN.
+// MINUS, UNDERSCORE, stock's PAUSE (S5a), the message list's (S3d) HOME,
+// END, SHIFT_PGUP, SHIFT_PGDN, and stock's merc and line keys (S5b): LEFT,
+// RIGHT (the previous and next merc), UP, DOWN (the message list by a line),
+// PGUP and PGDN (the first and last merc).
 void ReplyMapKey(std::uint64_t request, std::string_view name) noexcept
 {
 	const std::pair<std::string_view, UINT32> keys[] = {{"SPACE", SPACE}, {"PLUS", '+'}, {"EQUALS", '='},
 		{"MINUS", '-'}, {"UNDERSCORE", '_'}, {"PAUSE", PAUSE}, {"HOME", HOME}, {"END", END},
-		{"SHIFT_PGUP", SHIFT_PGUP}, {"SHIFT_PGDN", SHIFT_PGDN}};
+		{"SHIFT_PGUP", SHIFT_PGUP}, {"SHIFT_PGDN", SHIFT_PGDN}, {"LEFT", LEFTARROW}, {"RIGHT", RIGHTARROW},
+		{"UP", UPARROW}, {"DOWN", DNARROW}, {"PGUP", PGUP}, {"PGDN", PGDN}};
 	UINT32 key = 0;
 	for (const auto& entry : keys) if (entry.first == name) key = entry.second;
 	if (key == 0 || GetCurrentScreen() != INIT_SCREEN || GetFullEngineCoopClientMapPlot() == nullptr ||

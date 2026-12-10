@@ -50,49 +50,19 @@ struct Fixture
 	}
 };
 
-void Travel()
+// S5b: travel is ordered with the mouse on stock's map (S1; the MapPlot
+// tests). No key of the campaign input orders it or moves a destination
+// cursor, Enter included, and the squad is the team list's selection.
+void NoTravelKeys()
 {
 	Fixture f;
-	CHECK(!f.press(Key::Confirm), "confirmation without an explicit destination sends nothing");
-	CHECK(!f.press(Key::East) && f.input.destinationX() == 10 && f.input.destinationY() == 1,
-		"east selects only one adjacent sector from the observed group");
-	auto request = f.press(Key::Confirm);
-	CHECK(request && request->action == CoopCampaignAction::Travel && request->group == (StrategicGroupId{1, 10}) &&
-		request->destinationX == 10 && request->destinationY == 1 && !request->decision && !request->sessionEpoch &&
-		!request->requestId && !request->controlRevision && !request->groupsRevision && !f.input.destinationX(),
-		"travel carries exact selected identity/destination; core owns authority fields");
-	CHECK(!f.key(Key::Confirm) && !f.press(Key::Confirm), "held or fresh confirm cannot reuse consumed destination");
-	(void)f.press(Key::North);
-	CHECK(!f.input.destinationX(), "north map boundary cannot wrap to another sector");
-	(void)f.press(Key::South); (void)f.press(Key::Cancel);
-	CHECK(!f.press(Key::Confirm), "cancelled destination cannot be submitted");
-	(void)f.press(Key::South); (void)f.press(Key::South); (void)f.press(Key::East);
-	CHECK(f.input.destinationX() == 10 && f.input.destinationY() == 3,
-		"arrows walk the destination cursor for a multi-leg route");
-	(void)f.press(Key::West); (void)f.press(Key::North); (void)f.press(Key::North);
-	CHECK(f.input.destinationX() == 9 && f.input.destinationY() == 2,
-		"the cursor never lands on the group's own sector");
-	(void)f.press(Key::Cancel);
-	(void)f.press(Key::East); (void)f.press(Key::NextGroup);
-	CHECK(f.input.selected() == (StrategicGroupId{2, 20}) && !f.input.destinationX(), "cycling exact groups clears destination");
-	(void)f.press(Key::West); request = f.press(Key::Confirm);
-	CHECK(request && request->group == (StrategicGroupId{2, 20}) && request->destinationX == 3 && request->destinationY == 8,
-		"travel follows the newly selected group's source");
-	(void)f.press(Key::NextGroup);
-	CHECK(f.input.selected() == (StrategicGroupId{1, 10}), "forward selection wraps");
-	(void)f.press(Key::PreviousGroup);
-	CHECK(f.input.selected() == (StrategicGroupId{2, 20}), "backward selection wraps");
-	for (unsigned restriction = 0; restriction < 4; ++restriction)
-	{
-		Fixture blocked;
-		auto& group = blocked.groups.groups[0];
-		if (restriction == 0) { group.betweenSectors = true; group.nextX = 10; group.nextY = 1; }
-		if (restriction == 1) group.vehicle = true;
-		if (restriction == 2) group.z = 1;
-		if (restriction == 3) { group.destinationX = 10; group.destinationY = 1; }
-		(void)blocked.press(Key::East);
-		CHECK(!blocked.press(Key::Confirm), "transit, vehicle, underground and retained-route groups have no new travel action");
-	}
+	CHECK(!f.press(Key::Confirm) && !f.press(Key::Cancel) && !f.input.armed(), "Enter and Esc alone order nothing");
+	f.input.select(StrategicGroupId{2, 20});
+	CHECK(!f.press(Key::Confirm) && f.input.selected() == (StrategicGroupId{2, 20}),
+		"the list's selection holds and Enter sends no travel for it");
+	// Every key in order (T last, so nothing confirms its hand-over).
+	for (unsigned key = 0; key < static_cast<unsigned>(Key::Count); ++key)
+		CHECK(!f.press(static_cast<Key>(key)), "no key sends a travel order");
 }
 
 // S2f: assignments come from stock's assignment menu on the list (S2c-S2e);
@@ -689,8 +659,8 @@ void TacticalButton()
 	request = tactical();
 	CHECK(request && request->group == (StrategicGroupId{2, 20}) && request->destinationX == 4 && request->destinationY == 8,
 		"Tactical follows the list's selection");
-	(void)f.press(Key::East);
-	CHECK(f.input.destinationX() == 5 && tactical() && !f.input.destinationX(), "Tactical ends a keyboard plot");
+	(void)f.press(Key::TimeLead);
+	CHECK(f.input.timeLeadArmed() && tactical() && !f.input.timeLeadArmed(), "Tactical ends an armed prompt");
 	f.input.reset(); f.groups.groups[0].z = 1;
 	CHECK(tactical() && f.groups.groups[0].z == 1, "an underground squad may enter its level");
 	f.input.reset(); f.groups.groups[0].z = 0;
@@ -720,36 +690,36 @@ void TacticalButton()
 
 void StaleAndPending()
 {
-	for (unsigned change = 0; change < 8; ++change)
+	// A changed context or an outstanding request cancels T's armed
+	// hand-over, the campaign input's one remaining prompt (S5b).
+	for (unsigned change = 0; change < 6; ++change)
 	{
-		Fixture f; (void)f.press(Key::East);
+		Fixture f; (void)f.press(Key::TimeLead);
 		if (change == 0) ++f.groups.revision;
 		if (change == 1) ++f.status.timeControlRevision;
 		if (change == 2) ++f.status.sessionEpoch;
-		if (change == 3) { f.groups.available = false; f.groups.groupCount = f.groups.memberCount = 0; }
-		if (change == 4) f.groups.groups[0].id.incarnation = 11;
-		if (change == 5) f.pending = true;
-		if (change == 6) f.enabled = false;
-		if (change == 7) f.status.phase = CoopCampaignPhase::Tactical;
-		CHECK(!f.press(Key::Confirm) && !f.input.destinationX(), "changed context or outstanding request invalidates confirmation");
+		if (change == 3) f.pending = true;
+		if (change == 4) f.enabled = false;
+		if (change == 5) f.status.phase = CoopCampaignPhase::Tactical;
+		CHECK(!f.press(Key::Confirm) && !f.input.timeLeadArmed(), "changed context or outstanding request invalidates confirmation");
 	}
 	Fixture clock;
-	(void)clock.press(Key::East); ++clock.status.worldSeconds; ++clock.status.revision;
-	CHECK(clock.press(Key::Confirm).has_value(), "ordinary authoritative clock tick does not change travel selection");
+	(void)clock.press(Key::TimeLead); ++clock.status.worldSeconds; ++clock.status.revision;
+	CHECK(clock.press(Key::Confirm).has_value(), "ordinary authoritative clock tick does not cancel the hand-over");
 	Fixture held;
-	held.pending = true; (void)held.key(Key::East);
-	held.pending = false; (void)held.key(Key::East);
-	CHECK(!held.input.destinationX(), "key held while request pending cannot arm travel after receipt");
-	(void)held.press(Key::East);
-	CHECK(held.input.destinationX() == 10, "fresh released press can choose again");
+	held.pending = true; (void)held.key(Key::TimeLead);
+	held.pending = false; (void)held.key(Key::TimeLead);
+	CHECK(!held.input.timeLeadArmed(), "key held while request pending cannot arm after receipt");
+	(void)held.press(Key::TimeLead);
+	CHECK(held.input.timeLeadArmed(), "fresh released press can arm again");
 	held.input.synchronize(nullptr, nullptr, false, false);
-	(void)held.key(Key::East);
-	CHECK(!held.input.destinationX(), "disconnect clears selection but retains held-key suppression");
-	(void)held.press(Key::East);
+	(void)held.key(Key::TimeLead);
+	CHECK(!held.input.timeLeadArmed(), "disconnect clears it but retains held-key suppression");
+	(void)held.press(Key::TimeLead);
 	CHECK(held.press(Key::Confirm).has_value(), "fresh choice after reconnect binds current observation");
 	Fixture malformed;
 	malformed.groups.groupCount = 256;
-	(void)malformed.press(Key::East);
+	(void)malformed.press(Key::TimeLead);
 	CHECK(!malformed.press(Key::Confirm), "invalid copied groups fail closed without indexing past capacity");
 }
 
@@ -1217,8 +1187,6 @@ void MapPlot()
 	CHECK(keys.input.timeLeadArmed() && keys.input.armed(), "the time-lead prompt counts as armed");
 	keys.input.cancel();
 	CHECK(!keys.input.armed(), "cancel clears it");
-	(void)keys.press(Key::East);
-	CHECK(keys.input.destinationX() != 0 && keys.input.armed(), "a keyboard destination counts as armed");
 }
 
 // Stock's team list (S2a): order, selection, colours, Departure, glow, flashes.
@@ -1270,6 +1238,27 @@ void MapTeam()
 	list.sortBy(0, true, &team, names);
 	CHECK(list.method() == List::Sort::Id && !list.ascending() && slots(list) == 12345,
 		"Alt with the name button sorts by soldier id, in the order flag's direction");
+
+	// Stock's merc keys (S5b): Left and Right wrap around, PgUp and PgDn take
+	// the ends, and with nobody selected Right takes the first, Left the last.
+	using Step = List::Step;
+	const std::int32_t kept = list.selectedRow();
+	list.choose(0);
+	CHECK(list.stepped(Step::Next) == 1 && list.stepped(Step::Previous) == 4 && list.stepped(Step::First) == 0 &&
+		list.stepped(Step::Last) == 4, "from the first row: Right the next, Left wraps to the last, PgUp and PgDn the ends");
+	list.choose(2);
+	CHECK(list.stepped(Step::Next) == 3 && list.stepped(Step::Previous) == 1 && list.stepped(Step::First) == 0 &&
+		list.stepped(Step::Last) == 4, "from a middle row: one each way");
+	list.choose(4);
+	CHECK(list.stepped(Step::Next) == 0 && list.stepped(Step::Previous) == 3, "from the last row: Right wraps to the first");
+	list.choose(-1);
+	CHECK(list.selectedRow() == -1 && list.stepped(Step::Next) == 0 && list.stepped(Step::Previous) == 4 &&
+		list.stepped(Step::First) == 0 && list.stepped(Step::Last) == 4,
+		"with nobody selected Right takes the first merc and Left the last");
+	const List empty;
+	CHECK(empty.stepped(Step::Next) == -1 && empty.stepped(Step::Previous) == -1 && empty.stepped(Step::First) == -1 &&
+		empty.stepped(Step::Last) == -1, "an empty list steps to nobody");
+	list.choose(kept);
 
 	// The keyed sorts read the moving entry's key once: an insertion, stable.
 	std::uint16_t order[] = {0, 1, 2, 3, 4};
@@ -1670,4 +1659,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); NoAssignmentKeys(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); TimeLeadConfirmation(); TacticalButton(); StaleAndPending(); Arrival(); MapReinforcement(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); NoTravelKeys(); NoAssignmentKeys(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); TimeLeadConfirmation(); TacticalButton(); StaleAndPending(); Arrival(); MapReinforcement(); MapBattle(); return failures ? 1 : 0; }

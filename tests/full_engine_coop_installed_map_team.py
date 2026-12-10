@@ -9,11 +9,20 @@ works the list the stock ways, each step checked on the list's state and on what
 map drew:
 1. the mouse over a row lights the row white;
 2. a click on a map sector selects it (the map's yellow box there); a click on a merc's name then
-   selects him (his row's arrow) and his sector (the box back on A9, his sector's mercs in yellow);
+   selects the merc (the row's arrow) and the merc's sector (the box back on A9, that sector's mercs
+   in yellow);
 3. the name sort button twice: the list in name order, then reversed; with Alt: by soldier id,
    each order as stock's exchange sort leaves it (ported here), the selected merc kept;
-4. a click on a merc's destination starts his squad's route plot: the squad's rows getting the
-   route (light blue, arrows, the destination glow); a right click there ends the plot.
+4. a click on a merc's destination starts the merc's squad's route plot: the squad's rows getting
+   the route (light blue, arrows, the destination glow); a right click there ends the plot;
+5. with A10 selected, stock's Right arrow a full turn through the list and the Left arrow a full
+   turn back (S5b: GoToNextCharacterInList, GoToPrevCharacterInList; they ordered travel before):
+   each press selects the next or previous merc, wrapping at the ends, keeps A10 selected (stock's
+   ChangeSelectedInfoChar leaves the sector) and sends no order; the Tactical button's squad
+   follows the merc. With stock's assignment menu open the Right arrow still steps (stock's key
+   handler does not check the menus), and the menu stays open for the merc it opened for. Then
+   PgDn, PgUp and PgDn select the last merc, the first and the last again
+   (GoToLastCharacterInList, GoToFirstCharacterInList).
 The other player's list keeps its own order and selection: the list is each player's own view.
 Queued Screen input, not physical OS input or pixels. --miss-row is the negative control: the name
 click lands on the first empty row below the team, and the selection does not move.
@@ -24,10 +33,11 @@ from pathlib import Path
 import tempfile
 import time
 
-from full_engine_coop_installed_campaign import wait_shared
+from full_engine_coop_installed_assign_menu import NONE as NO_BOX, close_with_escape, open_menu
+from full_engine_coop_installed_campaign import query, wait_shared
 from full_engine_coop_installed_cursor import click
 from full_engine_coop_installed_drassen_leg import A9, STRATEGIC, Leg
-from full_engine_coop_installed_map_time import middle
+from full_engine_coop_installed_map_time import map_key, middle
 from full_engine_coop_installed_map_travel import mouse_at, screenshot, set_resolution, wait_map
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
@@ -256,7 +266,7 @@ def main(argv=None):
         order = sort(NAME, False, NAME, True, stock_sort(order, members, NAME, True), "the name button again")
         order = sort(NAME, True, ID, True, stock_sort(order, members, ID, True), "Alt and the name button")
 
-        # 4. A merc's destination starts his squad's plot; a right click there ends it.
+        # 4. A merc's destination starts the squad's plot; a right click there ends it.
         plot_row = order.index(chosen)
         squad, squad_members = squad_of(groups, chosen)
         if squad is None:
@@ -289,6 +299,54 @@ def main(argv=None):
         steps.append({"step": "a right click on the destination", "plotting": ended["plotting"],
                       "destination_line": away["team"]["destination_line"]})
 
+        # 5. Stock's Left and Right arrows (S5b): a full turn each way from A10.
+        if count < 2:
+            raise SmokeFailure(f"the arrows need two mercs to step between: {team}")
+        target = wait_map(actor, leg.guard, deadline, A10, lambda value: value["centre"][0] >= 0, "A10 on the screen")
+        click(actor, leg.guard, deadline, *target["centre"], "LEFT")
+        start = team_of(actor, lambda value: value["team"]["selected_sector"] == A10 + [0] and not value["plotting"],
+                        "A10 selected before the arrows")
+        ui_before = query(actor, "CAMPAIGN_UI", "campaign_ui", deadline, leg.guard)
+        row, walked = start["team"]["selected_row"], []
+        for name in ["RIGHT"] * count + ["LEFT"] * count:
+            if name == "RIGHT":
+                row = (row + 1) % count if row >= 0 else 0
+            else:
+                row = (row - 1) % count if row >= 0 else count - 1
+            map_key(actor, leg.guard, deadline, name)
+            stepped = team_of(actor, lambda value, row=row: value["team"]["selected_row"] == row and listed(value) and
+                              value["team"]["selected_sector"] == A10 + [0] and not value["plotting"],
+                              f"the {name} arrow's merc at row {row} with A10 still selected")
+            if any(line["arrow"] != (index == row) for index, line in enumerate(stepped["team"]["rows"])):
+                raise SmokeFailure(f"the {name} arrow left the rows' arrows off the selected merc: {stepped['team']['rows']}")
+            walked.append(row)
+        ui_after = query(actor, "CAMPAIGN_UI", "campaign_ui", deadline, leg.guard)
+        if (ui_after["action_pending"] or ui_after["action_result"] != ui_before["action_result"] or
+                ui_after["time_pending"]):
+            raise SmokeFailure(f"the arrows sent an order: {ui_before} -> {ui_after}")
+        squad, _ = squad_of(groups, stepped["team"]["order"][row])
+        if squad is None or ui_after["selected"] != squad:
+            raise SmokeFailure(f"the Tactical button's squad {ui_after['selected']} does not follow the merc at row {row}")
+        steps.append({"step": "the Right arrow a full turn, then the Left arrow", "start": start["team"]["selected_row"],
+                      "rows": walked, "squad": squad})
+        menu_merc = stepped["team"]["order"][row]
+        menu, _ = open_menu(actor, leg.guard, deadline, menu_merc)
+        menu_row = menu["team"]["selected_row"]
+        map_key(actor, leg.guard, deadline, "RIGHT")
+        under = team_of(actor, lambda value: value["team"]["selected_row"] == (menu_row + 1) % count and
+                        value["assign"]["first"] != NO_BOX and value["assign"]["merc"] == menu_merc,
+                        "the Right arrow's merc with the assignment menu still open for its merc")
+        close_with_escape(actor, leg.guard, deadline, "the assignment menu closed by Esc")
+        steps.append({"step": "the Right arrow with the assignment menu open", "menu_merc": menu_merc,
+                      "from_row": menu_row, "to_row": under["team"]["selected_row"]})
+        # PgDn, PgUp, PgDn: at least two of the three move, wherever Right left the selection.
+        for name, wanted in (("PGDN", count - 1), ("PGUP", 0), ("PGDN", count - 1)):
+            map_key(actor, leg.guard, deadline, name)
+            paged = team_of(actor, lambda value, wanted=wanted: value["team"]["selected_row"] == wanted and
+                            value["team"]["selected_sector"] == A10 + [0] and not value["plotting"],
+                            f"{name}'s merc at row {wanted} with A10 still selected")
+            steps.append({"step": name, "row": paged["team"]["selected_row"]})
+
         # The other player's list never moved.
         kept = team_of(other, lambda value: value["team"]["order"] == opened[1]["team"]["order"] and
                        value["team"]["selected_row"] == 0 and value["team"]["selected_sector"] == A9 + [0],
@@ -303,9 +361,11 @@ def main(argv=None):
         print(f"PASS: both clients listed the {count} mercs in stock's team list beside the map, in stock's rebuilt "
               f"order with stock's columns and colours; the mouse lit row {hover_row}; a click on A10 selected it and "
               f"a click on row {name_row}'s name selected the merc and A9; the name button sorted by name and reversed "
-              f"it, and Alt with it by soldier id, the selected merc kept; a click on his destination plotted his "
-              f"squad's route ({len(squad_members)} rows glowing) and a right click ended it; the other player's "
-              f"list kept its own order and selection.", flush=True)
+              f"it, and Alt with it by soldier id, the selected merc kept; a click on the merc's destination plotted "
+              f"the squad's route ({len(squad_members)} rows glowing) and a right click ended it; the Right and Left "
+              f"arrows stepped through rows {walked} with A10 kept and no order sent, and the Right arrow stepped "
+              f"with the assignment menu open, the menu kept for its merc; PgDn and PgUp selected the last and the "
+              f"first merc; the other player's list kept its own order and selection.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

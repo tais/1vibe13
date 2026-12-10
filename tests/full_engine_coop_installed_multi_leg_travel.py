@@ -3,9 +3,10 @@
 
 Two clients win the starter battle (seeded) and return to the map; the test
 host clears B9 and C9 of enemies. The non-leader orders the squad from A9 to C9
-in one order (South twice moves the destination cursor, Enter), the leader runs
-the clock, and the squad reaches C9 through B9 by the native route: the server
-commits the first leg and the native arrival processing continues the second.
+in one order (S5b: stock's mouse plot, a click on A9 and two on C9), the
+leader runs the clock, and the squad reaches C9 through B9 by the native route:
+the server commits the first leg and the native arrival processing continues
+the second.
 Seeded fixture; queued Screen input, not physical OS input or painted pixels.
 """
 import argparse
@@ -15,7 +16,7 @@ import tempfile
 import time
 
 from full_engine_coop_installed_campaign import (
-    apply_time, group_with_id, qualification_guard, require_applied, scoped_input, wait_shared, wait_ui,
+    apply_time, group_with_id, order_travel, qualification_guard, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_exit_grid import seed_victory, wait_count
 from full_engine_coop_installed_movement import _Probe, _states
@@ -29,9 +30,7 @@ from full_engine_coop_installed_process_smoke import (
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 SEEDED_MARKER = "[co-op entry test] route seeded"
-KEY_SOUTH, KEY_ENTER = 4, 7
 TIME_SIXTY_MINUTES = 4
-TRAVEL = 1
 DESTINATION = [9, 3]
 
 
@@ -107,17 +106,10 @@ def main(argv=None):
         selected = wait_ui(probes[follower], deadline, guard,
                            lambda value: value["ready"] and value["enabled"] and value["selected"] != [0, 0])
         identity = selected["selected"]
-        scoped_input(probes[follower], selected, KEY_SOUTH, deadline, guard)
-        one = wait_ui(probes[follower], deadline, guard, lambda value: value["ready"] and value["destination"] == [9, 2])
-        scoped_input(probes[follower], one, KEY_SOUTH, deadline, guard)
-        destination = wait_ui(probes[follower], deadline, guard,
-                              lambda value: value["ready"] and value["destination"] == DESTINATION)
-        earlier = (destination["action_result"] or {}).get("request_id", 0)
-        scoped_input(probes[follower], destination, KEY_ENTER, deadline, guard)
-        travelled = wait_ui(probes[follower], deadline, guard,
-                            lambda value: not value["action_pending"] and value["action_result"] is not None and
-                            value["action_result"]["request_id"] > earlier)
-        require_applied(travelled["action_result"], destination, TRAVEL, identity, DESTINATION)
+        # Stock's map plots the whole route to a click two sectors away (S5b:
+        # the mouse, not the arrow keys' cursor).
+        plot, _ = order_travel(probes[follower], selected, [9, 1], DESTINATION, deadline, guard)
+        evidence["plot"] = plot
         apply_time(probes[leader], TIME_SIXTY_MINUTES, time.monotonic() + timeout, guard)
         samples = []
 

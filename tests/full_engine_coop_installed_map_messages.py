@@ -13,7 +13,9 @@ slider's place, the rows):
 3. a press at the bar's top jumps to the first row, at its foot to the last, and in its middle to
    the row stock's formula picks;
 4. the wheel over the list scrolls a line each way;
-5. Home, Shift+PgDn, End and Shift+PgUp.
+5. Home, Shift+PgDn, End and Shift+PgUp;
+6. stock's Up and Down arrows a line each way (S5b: MapScreenMsgScrollUp/Down(1); they ordered
+   travel before).
 The other player's list stays at its end throughout: the list is each player's own view.
 Queued Screen input, not physical OS input or pixels. --miss-arrow is the negative control: the
 first click lands just beside the up arrow, on the panel, and the list does not move.
@@ -41,6 +43,8 @@ UP_GRAYED, UP_NORMAL = 11, 4
 DOWN_GRAYED, DOWN_NORMAL = 12, 5
 # The fixture trigger's lines (tests/full_engine_coop_installed_entry.cpp PollMessageSeed).
 LINES = 12
+# Stock's double-click window (DBL_CLK_TIME, 300 ms) with a margin.
+DOUBLE_CLICK_SECONDS = 0.4
 TRIGGER = "messages-trigger.txt"
 SEEDED = "[co-op entry test] messages seeded: {}"
 LONG_TEXT = ("Co-op test long line: the map's message list wraps a message wider than its column into rows, as "
@@ -245,8 +249,13 @@ def main(argv=None):
         if args.screenshot:
             screenshot(actor, leg.guard, deadline)
 
-        # 2. The down arrow held: a line at once, another on release.
+        # 2. The down arrow held: a line at once, another on release. Stock's
+        # input turns a left release within DBL_CLK_TIME (300 ms, sgp/input.h)
+        # of the last one into a release and a double click, which MAP_HOLD
+        # reports as not queued; the hold waits that window out after step 1's
+        # left click.
         before = paged["first"]
+        time.sleep(DOUBLE_CLICK_SECONDS)
         map_hold(actor, leg.guard, deadline, *down, "LEFT", 3)
         held = panel(actor, leg.guard, deadline,
                      lambda value: value["first"] != before and drawn_as(value, value["first"], shown),
@@ -283,6 +292,11 @@ def main(argv=None):
         step("End", lambda: map_key(actor, leg.guard, deadline, "END"), end)
         step("Shift+PgUp", lambda: map_key(actor, leg.guard, deadline, "SHIFT_PGUP"), max(0, end - shown))
 
+        # 6. Stock's Up and Down arrows (S5b): a line each way, from the end.
+        step("End again", lambda: map_key(actor, leg.guard, deadline, "END"), end)
+        step("the Up arrow", lambda: map_key(actor, leg.guard, deadline, "UP"), end - 1)
+        step("the Down arrow", lambda: map_key(actor, leg.guard, deadline, "DOWN"), end)
+
         # The other player's list never moved.
         stayed = panel(other, leg.guard, deadline, lambda value: at_end(value, shown), "the other player's list at its end")
         evidence["other_first"] = stayed["first"]
@@ -295,8 +309,8 @@ def main(argv=None):
         print(f"PASS: both clients listed the {LINES} seeded lines at the end of stock's map message list "
               f"({shown} rows shown of {rows}), the long line in {len(wrapped)} rows; the up arrow scrolled a line "
               f"and a page, the held down arrow {held['first'] - before} rows, the bar's top, foot and middle "
-              f"jumped to rows 0, {end} and {middle_first}, the wheel a line each way, and Home, Shift+PgDn, End "
-              f"and Shift+PgUp worked, each drawn with stock's arrows and slider; the other player's list stayed "
+              f"jumped to rows 0, {end} and {middle_first}, the wheel a line each way, Home, Shift+PgDn, End "
+              f"and Shift+PgUp worked and the Up and Down arrows a line each, each drawn with stock's arrows and slider; the other player's list stayed "
               f"at its end.", flush=True)
         return 0
     except Exception as error:

@@ -3,10 +3,11 @@
 
 Two clients win the starter battle (seeded) and return to the map. The test
 host puts six militia in A9 and an army garrison in B9 (reinforcements on).
-The non-leader orders the squad from A9 into B9 and the leader runs the clock;
-the arrival battle then asks the stock "militia in neighbouring sectors can
-help" question on both clients. The non-leader answers it (Y or N, then Enter;
---answer call|decline), the server finishes the native battle preparation
+The non-leader orders the squad from A9 into B9 (stock's mouse plot) and the
+leader runs the clock; the arrival battle then asks the stock "militia in
+neighbouring sectors can help" question on both clients. The non-leader
+answers it with a click on stock's YES/NO box (S4b; --answer call|decline),
+the server finishes the native battle preparation
 (calling the militia moves them into B9) and the squad enters the battle.
 Seeded fixture; queued Screen input, not physical OS input or painted pixels.
 """
@@ -18,8 +19,8 @@ import tempfile
 import time
 
 from full_engine_coop_installed_campaign import (
-    answer_reinforcements, apply_time, group_with_id, press_battle, qualification_guard, require_applied, scoped_input,
-    wait_shared, wait_ui,
+    answer_reinforcements, apply_time, group_with_id, order_travel, press_battle, qualification_guard,
+    require_applied, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_exit_grid import seed_victory, tactical_counts, wait_count, wait_tactical
 from full_engine_coop_installed_movement import _Probe, _states
@@ -35,9 +36,8 @@ CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 SEEDED_MARKER = "[co-op entry test] reinforcement battle seeded"
 ANSWERED = re.compile(r"\[dedicated\] militia reinforcements (called|declined): id=(\d+); sector=(\d+),(\d+); "
                       r"militia_before=(\d+); militia_after=(\d+); prepared=(\d)")
-KEY_SOUTH, KEY_ENTER = 4, 7
 TIME_SIXTY_MINUTES = 4
-TRAVEL, ENTER_FORCED, ENTER_SPREAD, ACCEPT, DECLINE = 1, 4, 5, 18, 19
+ENTER_FORCED, ENTER_SPREAD, ACCEPT, DECLINE = 4, 5, 18, 19
 STAGE_PREPARED, STAGE_REINFORCEMENTS = 2, 3
 BATTLE = 3
 
@@ -128,14 +128,7 @@ def main(argv=None):
         selected = wait_ui(probes[follower], deadline, guard,
                            lambda value: value["ready"] and value["enabled"] and value["selected"] != [0, 0])
         identity = selected["selected"]
-        scoped_input(probes[follower], selected, KEY_SOUTH, deadline, guard)
-        destination = wait_ui(probes[follower], deadline, guard, lambda value: value["ready"] and value["destination"] == [9, 2])
-        earlier = (destination["action_result"] or {}).get("request_id", 0)
-        scoped_input(probes[follower], destination, KEY_ENTER, deadline, guard)
-        travelled = wait_ui(probes[follower], deadline, guard,
-                            lambda value: not value["action_pending"] and value["action_result"] is not None and
-                            value["action_result"]["request_id"] > earlier)
-        require_applied(travelled["action_result"], destination, TRAVEL, identity, [9, 2])
+        order_travel(probes[follower], selected, [9, 1], [9, 2], deadline, guard)
         apply_time(probes[leader], TIME_SIXTY_MINUTES, time.monotonic() + timeout, guard)
 
         # 2. Both clients show the battle asking for the militia answer.

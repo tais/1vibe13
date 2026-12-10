@@ -17,10 +17,10 @@ import tempfile
 import time
 
 from full_engine_coop_installed_campaign import (
-    apply_time, group_with_id, paired_query, qualification_guard, require_applied, scoped_input, wait_shared, wait_ui,
+    apply_time, group_with_id, order_travel, paired_query, qualification_guard, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_assign_menu import TRAIN_MILITIA, order_by_menu
-from full_engine_coop_installed_assignments import press, shared_balance
+from full_engine_coop_installed_assignments import shared_balance
 from full_engine_coop_installed_exit_grid import (
     click_exit, exit_grids, seed_victory, tactical_counts, travel_and_enter_a10, wait_count, wait_tactical,
 )
@@ -865,23 +865,17 @@ def leave_basement(probes, guard, server, clients, timeout, evidence):
 
 
 def travel_to_a9(probes, guard, timeout, evidence):
-    """On the map, the non-leader orders the selected group A10 -> A9 (West +
-    Enter); the leader runs time until it arrives, then pauses."""
+    """On the map, the non-leader orders the selected group A10 -> A9 with
+    stock's mouse plot (S5b: a click on A10, then two on A9); the leader runs
+    time until it arrives, then pauses."""
     initial = wait_shared(probes, guard, timeout, lambda snapshot: snapshot["campaign"][0]["phase"] == 2)
     leader = next(index for index, value in enumerate(initial["campaign"]) if value["local_leader"])
     follower = 1 - leader
     deadline = time.monotonic() + timeout
-    selected = press(probes[follower], guard, deadline,
-                     lambda value: value["ready"] and value["enabled"] and value["selected"] != [0, 0] and
-                     value["destination"] == [0, 0], 5)
+    selected = wait_ui(probes[follower], deadline, guard, lambda value: value["ready"] and value["enabled"] and
+                       value["selected"] != [0, 0] and not value["action_pending"] and not value["decision"])
     identity = selected["selected"]
-    destination = press(probes[follower], guard, deadline, lambda value: value["ready"] and value["enabled"] and
-                        value["destination"] == [9, 1] and value["selected"] == identity, 7)
-    earlier = (destination["action_result"] or {}).get("request_id", 0)
-    travelled = wait_ui(probes[follower], deadline, guard,
-                        lambda value: not value["action_pending"] and value["action_result"] is not None and
-                        value["action_result"]["request_id"] > earlier)
-    require_applied(travelled["action_result"], destination, 1, identity, [9, 1])
+    evidence["a9_plot"], _ = order_travel(probes[follower], selected, [10, 1], [9, 1], deadline, guard)
     _, running = apply_time(probes[leader], 4, time.monotonic() + timeout, guard)
     arrived = wait_shared(probes, guard, timeout, lambda snapshot: (lambda group: group["x"] == 9 and not group["between"])(
         group_with_id(snapshot, identity)) and not snapshot["campaign"][0]["arrival"]["decision"])

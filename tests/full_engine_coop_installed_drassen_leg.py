@@ -3,8 +3,8 @@
 
 Two clients win the starter battle at A9 (seeded) and return to the map. Then,
 through stock Screen input only, one player orders the squad to Drassen's
-airport (D13: three sectors south and four east, with the map's arrow keys and
-Enter) and the time leader runs the clock. No fixture moves the squad or clears
+airport (D13, with stock's mouse plot: a click on the squad's sector, then two
+on D13) and the time leader runs the clock. No fixture moves the squad or clears
 its route. Every battle on the way, and the airport's own garrison, is entered
 from its arrival decision and won (a seeded victory, as the starter battle is);
 after each win the squad returns to the map, which saves the campaign, and the
@@ -21,7 +21,7 @@ import time
 
 from full_engine_coop_installed_battle_notice import scope as notice_scope, validate as validate_notice
 from full_engine_coop_installed_campaign import (
-    group_with_id, paired_query, press_battle, qualification_guard, require_applied, scoped_input, wait_shared, wait_ui,
+    group_with_id, order_travel, paired_query, press_battle, qualification_guard, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_contracts import press_run, skip_scene
 from full_engine_coop_installed_exit_grid import seed_victory, tactical_counts, wait_count, wait_tactical
@@ -37,7 +37,6 @@ from full_engine_coop_installed_process_smoke import (
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
-KEY_NORTH, KEY_SOUTH, KEY_WEST, KEY_EAST, KEY_ENTER = 3, 4, 5, 6, 7
 TRAVEL = 1
 BATTLE_DECISION = 3
 STRATEGIC, TACTICAL = 2, 3
@@ -68,41 +67,15 @@ def parse_arguments(argv=None):
     return args
 
 
-def next_key(destination, target, squad):
-    """The stock map key that moves the destination cursor one sector toward
-    `target` ([0, 0] is no cursor yet: it starts on the squad's sector)."""
-    if destination == [0, 0]:
-        destination = squad
-    if destination == target:
-        return None
-    x, y = destination
-    if y != target[1]:
-        return KEY_SOUTH if y < target[1] else KEY_NORTH
-    return KEY_EAST if x < target[0] else KEY_WEST
-
-
 def order_route(probe, guard, timeout, target, squad):
-    """One player's stock map order: the arrow keys move the destination to
-    `target`, Enter sends the squad. Returns (group identity, receipt)."""
+    """One player's stock map order with the mouse (S5b): a click on the
+    squad's sector `squad`, then two on `target`. Returns (group identity,
+    receipt)."""
     deadline = time.monotonic() + timeout
     ui = wait_ui(probe, deadline, guard, lambda value: value["ready"] and value["enabled"] and
                  value["selected"] != [0, 0] and not value["action_pending"] and value["decision"] == 0)
-    identity = ui["selected"]
-    for _ in range(32):
-        key = next_key(ui["destination"], target, squad)
-        if key is None:
-            break
-        before = ui["destination"]
-        scoped_input(probe, ui, key, deadline, guard)
-        ui = wait_ui(probe, deadline, guard, lambda value: value["ready"] and value["destination"] != before)
-    else:
-        raise SmokeFailure(f"the destination cursor never reached {target}: {ui['destination']}")
-    earlier = (ui["action_result"] or {}).get("request_id", 0)
-    scoped_input(probe, ui, KEY_ENTER, deadline, guard)
-    done = wait_ui(probe, deadline, guard, lambda value: not value["action_pending"] and
-                   value["action_result"] is not None and value["action_result"]["request_id"] > earlier)
-    require_applied(done["action_result"], ui, TRAVEL, identity, target)
-    return identity, done["action_result"]
+    _, done = order_travel(probe, ui, squad, target, deadline, guard)
+    return ui["selected"], done["action_result"]
 
 
 class Leg:

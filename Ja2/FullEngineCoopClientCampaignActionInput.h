@@ -7,10 +7,13 @@
 #include <array>
 #include <optional>
 
+// Travel is ordered with the mouse on stock's map (S1): a click on the
+// squad's sector, then two on the destination. The Tab, ] and [ group keys
+// and the arrows' destination cursor with Enter are gone (S5b); stock's
+// arrows pick the previous or next merc and scroll the message list.
 enum class FullEngineCoopClientCampaignActionKey : unsigned
 {
-	None, NextGroup, PreviousGroup, North, South, West, East, Confirm, Cancel,
-	Acknowledge, Stop, TimeLead, Count
+	None, Confirm, Cancel, Acknowledge, Stop, TimeLead, Count
 };
 
 // This is selection/confirmation state only. It never advances a clock, plans
@@ -38,7 +41,7 @@ public:
 		if (session != session_) selected_ = {};
 		session_ = session; control_ = control; groupsRevision_ = revision; decision_ = decision;
 		enabled_ = enabled && valid && observedGroups && !pending;
-		if (!validGroups) { selected_ = {}; destinationX_ = destinationY_ = 0; }
+		if (!validGroups) selected_ = {};
 		else if (!selectedGroup(*groups))
 		{
 			cancel();
@@ -94,33 +97,7 @@ public:
 			request.action = Action::TransferTimeLead;
 			cancel(); return request;
 		}
-		const auto* group = groups && groupsRevision_ ? selectedGroup(*groups) : nullptr;
-		if (!group) return {};
-		if (key == Key::NextGroup || key == Key::PreviousGroup)
-		{
-			const auto current = static_cast<std::size_t>(group - groups->groups.data());
-			const auto next = key == Key::NextGroup ? (current + 1) % groups->groupCount
-				: (current + groups->groupCount - 1) % groups->groupCount;
-			selected_ = groups->groups[next].id; cancel(); return {};
-		}
-		if (group->betweenSectors || group->vehicle || group->z || group->destinationX) return {};
-		if (key == Key::Confirm && destinationX_)
-		{
-			request.action = Action::Travel; request.group = selected_;
-			request.destinationX = destinationX_; request.destinationY = destinationY_;
-			cancel(); return request;
-		}
-		// Arrows move the destination cursor from the last one (multi-leg routes).
-		int x = destinationX_ ? destinationX_ : group->x, y = destinationX_ ? destinationY_ : group->y;
-		if (key == Key::North) --y;
-		else if (key == Key::South) ++y;
-		else if (key == Key::West) --x;
-		else if (key == Key::East) ++x;
-		else return {};
-		// Off the map or back onto the group's own sector: keep the cursor.
-		if (x < 1 || x > 16 || y < 1 || y > 16 || (x == group->x && y == group->y)) return {};
-		cancel();
-		destinationX_ = static_cast<std::uint8_t>(x); destinationY_ = static_cast<std::uint8_t>(y);
+		// No key orders travel (S5b): stock's map takes it with the mouse.
 		return {};
 	}
 
@@ -159,26 +136,24 @@ public:
 		return nullptr;
 	}
 	StrategicGroupId selected() const noexcept { return selected_; }
-	// The team list's selection (S2a): the keys' squad follows the merc
-	// chosen in the list. Assignments go through stock's assignment menu on
-	// the list (S2c-S2e); the O key's assignment mode is gone (S2f).
+	// The team list's selection (S2a): the Tactical button's squad follows the
+	// merc chosen in the list (by a click or stock's Left and Right arrows).
+	// Assignments go through stock's assignment menu on the list (S2c-S2e);
+	// the O key's assignment mode is gone (S2f).
 	void select(StrategicGroupId group) noexcept
 	{
 		cancel();
 		selected_ = group;
 	}
-	std::uint8_t destinationX() const noexcept { return destinationX_; }
-	std::uint8_t destinationY() const noexcept { return destinationY_; }
 	bool timeLeadArmed() const noexcept { return timeLeadArmed_; }
 	// Anything a keyboard confirmation waits on (stock's open menus and
 	// prompts): the strategic map's route plot never runs beside one.
 	bool armed() const noexcept
 	{
-		return destinationX_ || timeLeadArmed_;
+		return timeLeadArmed_;
 	}
 	void cancel() noexcept
 	{
-		destinationX_ = destinationY_ = 0;
 		timeLeadArmed_ = false;
 	}
 
@@ -186,7 +161,6 @@ private:
 	std::array<bool, static_cast<unsigned>(Key::Count)> held_{};
 	StrategicGroupId selected_{};
 	std::uint64_t session_ = 0, control_ = 0, groupsRevision_ = 0, decision_ = 0;
-	std::uint8_t destinationX_ = 0, destinationY_ = 0;
 	bool enabled_ = false;
 	bool timeLeadArmed_ = false;
 };

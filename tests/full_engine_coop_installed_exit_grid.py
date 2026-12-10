@@ -20,8 +20,7 @@ import tempfile
 import time
 
 from full_engine_coop_installed_campaign import (
-    apply_time, group_with_id, paired_query, press_battle, qualification_guard, require_applied, scoped_input, wait_shared,
-    wait_ui,
+    apply_time, group_with_id, order_travel, paired_query, press_battle, qualification_guard, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_movement import _Probe, _states
 from full_engine_coop_installed_peaceful_sector import (
@@ -152,15 +151,10 @@ def travel_and_enter_a10(probes, guard, server, clients, run, timeout, evidence)
     selected = wait_ui(probes[follower], deadline, guard,
                        lambda value: value["ready"] and value["enabled"] and value["selected"] != [0, 0])
     identity = selected["selected"]
-    scoped_input(probes[follower], selected, 6, deadline, guard)
-    destination = wait_ui(probes[follower], deadline, guard, lambda value: value["ready"] and value["destination"] == [10, 1])
-    earlier = (destination["action_result"] or {}).get("request_id", 0)
-    scoped_input(probes[follower], destination, 7, deadline, guard)
-    # The client keeps its last receipt (the earlier return) across re-admission.
-    travelled = wait_ui(probes[follower], deadline, guard,
-                        lambda value: not value["action_pending"] and value["action_result"] is not None and
-                        value["action_result"]["request_id"] > earlier)
-    require_applied(travelled["action_result"], destination, 1, identity, [10, 1])
+    # Stock's map order with the mouse (S5b); the client keeps its last
+    # receipt (the earlier return) across re-admission, so the helper waits
+    # for a newer one.
+    order_travel(probes[follower], selected, [9, 1], [10, 1], deadline, guard)
     return enter_a10_after_travel(probes, guard, server, clients, run, timeout, evidence, leader, follower, identity)
 
 

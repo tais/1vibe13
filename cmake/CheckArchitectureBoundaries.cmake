@@ -7938,6 +7938,89 @@ require_ordered_fragments(coop_map_pause_input_source
   "The SDL input must deliver stock's Pause key"
   "case SDL_SCANCODE_PAUSE:     return 19;   // PAUSE")
 
+# S5b: the keyboard's travel is gone. Tab, ] and [ cycled the groups and the
+# arrows moved a destination cursor that Enter confirmed; travel is the
+# mouse's on stock's map now (S1's route plot). The arrows do stock's map
+# jobs instead: Left and Right pick the previous or next merc in the team list
+# (GoToPrevCharacterInList, GoToNextCharacterInList), Up and Down scroll the
+# message list a line (MapScreenMsgScrollUp/Down(1)); PgUp and PgDn pick the
+# first or last merc (GoToFirstCharacterInList, GoToLastCharacterInList), but
+# not over the pre-battle panel, whose list they scroll in stock. Enter
+# confirms only T's hand-over.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCampaignActionInput.h" coop_travel_keys_input_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.h" coop_travel_keys_screen_header_source)
+foreach(coop_travel_keys_pair IN ITEMS
+    "coop_travel_keys_input_source|NextGroup"
+    "coop_travel_keys_input_source|PreviousGroup"
+    "coop_travel_keys_input_source|Key::North"
+    "coop_travel_keys_input_source|Key::East"
+    "coop_travel_keys_input_source|destinationX_"
+    "coop_travel_keys_input_source|Action::Travel"
+    "coop_map_battle_screen_source|Key::NextGroup"
+    "coop_map_battle_screen_source|return Key::North"
+    "coop_map_battle_screen_source|CampaignActionInput.destinationX()"
+    "coop_map_battle_screen_source|Arrow keys + Enter"
+    "coop_map_battle_screen_source|Tab / ]"
+    "coop_travel_keys_screen_header_source|destinationX"
+    "coop_map_battle_driver_source|{{TAB, '[', UPARROW"
+    "coop_map_battle_driver_source|controls.destinationX")
+  string(FIND "${coop_travel_keys_pair}" "|" coop_travel_keys_bar)
+  string(SUBSTRING "${coop_travel_keys_pair}" 0 ${coop_travel_keys_bar} coop_travel_keys_variable)
+  math(EXPR coop_travel_keys_bar "${coop_travel_keys_bar} + 1")
+  string(SUBSTRING "${coop_travel_keys_pair}" ${coop_travel_keys_bar} -1 coop_travel_keys_fragment)
+  string(FIND "${${coop_travel_keys_variable}}" "${coop_travel_keys_fragment}" coop_travel_keys_position)
+  if(NOT coop_travel_keys_position EQUAL -1)
+    message(FATAL_ERROR "Travel is the mouse's on stock's map and the arrows do stock's jobs (S5b); found '${coop_travel_keys_fragment}'")
+  endif()
+endforeach()
+extract_brace_bounded_slice(coop_map_battle_screen_source
+  "FullEngineCoopClientCampaignActionKey CampaignActionKey(UINT32 key) noexcept"
+  coop_travel_keys_campaign_keys "Cannot bound the co-op Screen's campaign keys")
+foreach(coop_travel_keys_fragment IN ITEMS "TAB" "ARROW" "'['" "']'" "Key::Travel")
+  string(FIND "${coop_travel_keys_campaign_keys}" "${coop_travel_keys_fragment}" coop_travel_keys_position)
+  if(NOT coop_travel_keys_position EQUAL -1)
+    message(FATAL_ERROR "The campaign keys must not order travel or pick groups (S5b); found '${coop_travel_keys_fragment}'")
+  endif()
+endforeach()
+require_ordered_fragments(coop_travel_keys_campaign_keys
+  "The campaign keys must keep only Enter and Esc for T's hand-over, and A, S and T"
+  "case ENTER: return Key::Confirm;" "case ESC: return Key::Cancel;"
+  "case 'a': case 'A': return Key::Acknowledge;" "case 's': case 'S': return Key::Stop;"
+  "case 't': case 'T': return Key::TimeLead;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapTeam.h" coop_travel_keys_team_source)
+require_ordered_fragments(coop_travel_keys_team_source
+  "The co-op team list must step as stock's merc keys do: wrapping, from nobody to an end, PgUp and PgDn to the ends"
+  "enum class Step : std::uint8_t { Previous, Next, First, Last };"
+  "std::int32_t stepped(Step step) const noexcept"
+  "if (count_ == 0) return -1;"
+  "if (step == Step::First || (step == Step::Next && row < 0)) return 0;"
+  "if (step == Step::Last || (step == Step::Previous && row < 0)) return count - 1;"
+  "return step == Step::Next ? (row + 1) % count : (row + count - 1) % count;")
+require_ordered_fragments(coop_map_battle_screen_source
+  "The co-op Screen's merc keys must step the team list as stock's do, ending a plot"
+  "void StepMapTeam(FullEngineCoopClientMapTeam::Step step, const CoopSession::CoopCampaignGroups* groups) noexcept"
+  "MapPlot.cancel();"
+  "const std::int32_t row = MapTeamKnown ? MapTeam.stepped(step) : -1;"
+  "MapTeam.choose(row);"
+  "SelectMapTeamSquad(groups);")
+require_ordered_fragments(coop_map_battle_screen_source
+  "The co-op Screen must give stock's arrows their map jobs: Up and Down the message list, Left and Right the mercs"
+  "L\"To travel, click the squad's sector, then the destination twice.\""
+  "event.usParam == SHIFT_PGDN || event.usParam == UPARROW || event.usParam == DNARROW))"
+  "else StepMapMessages(event.usParam == SHIFT_PGUP || event.usParam == UPARROW"
+  "if (MapTeamShown && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&"
+  "(event.usParam == LEFTARROW || event.usParam == RIGHTARROW || event.usParam == PGUP ||"
+  "event.usParam == PGDN))"
+  "if (!page || !MapBattleShown)"
+  "StepMapTeam(event.usParam == LEFTARROW ? Step::Previous : event.usParam == RIGHTARROW ? Step::Next"
+  ": event.usParam == PGUP ? Step::First : Step::Last, sameSession ? &groups : nullptr);")
+require_ordered_fragments(coop_map_battle_driver_source
+  "The test client must keep the retired travel keys unbound and press stock's arrows on the map"
+  "values[6] != 0 || values[7] != 0 ||"
+  "constexpr std::array<UINT32, 22> keys{{0, 0, 0, 0, 0, 0,"
+  "{\"LEFT\", LEFTARROW}, {\"RIGHT\", RIGHTARROW},"
+  "{\"UP\", UPARROW}, {\"DOWN\", DNARROW}, {\"PGUP\", PGUP}, {\"PGDN\", PGDN}};")
+
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a
 # map return uses (every client reconnects), at most once per
@@ -20075,7 +20158,7 @@ require_ordered_fragments(campaign_action_client_result "Client action outcomes 
 require_ordered_fragments(campaign_action_input_code "Strategic input lost stale confirmation cancellation and held-key suppression"
   "session != session_ || control != control_" "revision != groupsRevision_ || decision != decision_"
   "cancel()" "const bool held = held_[index]" "held_[index] = true" "held || !enabled_"
-  "request.group = selected_" "request.destinationX = destinationX_")
+  "request.action = Action::TransferTimeLead;" "cancel(); return request;")
 extract_brace_bounded_slice(campaign_action_installed_driver_code "void ReplyCampaignInput(std::uint64_t request, const CampaignInputArguments& values, unsigned& count) noexcept"
   campaign_action_installed_input "Cannot bound installed shipping campaign input fixture")
 require_ordered_fragments(campaign_action_installed_input "Installed campaign input gained an unscoped or direct action shortcut"

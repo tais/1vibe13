@@ -152,12 +152,7 @@ FullEngineCoopClientCampaignActionKey CampaignActionKey(UINT32 key) noexcept
 	using Key = FullEngineCoopClientCampaignActionKey;
 	switch (key)
 	{
-		case TAB: case ']': return Key::NextGroup;
-		case '[': return Key::PreviousGroup;
-		case UPARROW: return Key::North;
-		case DNARROW: return Key::South;
-		case LEFTARROW: return Key::West;
-		case RIGHTARROW: return Key::East;
+		// Enter confirms only T's hand-over; travel is the mouse's (S5b).
 		case ENTER: return Key::Confirm;
 		case ESC: return Key::Cancel;
 		case 'a': case 'A': return Key::Acknowledge;
@@ -2428,16 +2423,29 @@ bool MapTeamSquadOf(const CoopSession::CoopCampaignGroups* groups, TacticalEntit
 	return false;
 }
 
-// The keys' squad follows the list's selected merc.
+// The Tactical button's squad follows the list's selected merc.
 void SelectMapTeamSquad(const CoopSession::CoopCampaignGroups* groups) noexcept
 {
 	StrategicGroupId group{};
 	if (MapTeamSquadOf(groups, MapTeam.selected(), group)) CampaignActionInput.select(group);
 }
 
+// Stock's merc keys on the map (S5b): Left, Right, PgUp and PgDn select a
+// merc in the team list (FullEngineCoopClientMapTeam::stepped). A route plot
+// ends (AbortMovementPlottingMode); the selected sector stays, as
+// ChangeSelectedInfoChar leaves it.
+void StepMapTeam(FullEngineCoopClientMapTeam::Step step, const CoopSession::CoopCampaignGroups* groups) noexcept
+{
+	MapPlot.cancel();
+	const std::int32_t row = MapTeamKnown ? MapTeam.stepped(step) : -1;
+	if (row < 0) return;
+	MapTeam.choose(row);
+	SelectMapTeamSquad(groups);
+}
+
 // A route plot started on the map: as when stock's squad move box closes
 // (HandleSettingTheSelectedListOfMercs), the squad's first merc in the list
-// becomes the selected merc and his destination glows.
+// becomes the selected merc and that merc's destination glows.
 void MapTeamPlotStarted(const CoopSession::CoopCampaignGroups* groups) noexcept
 {
 	for (std::size_t row = 0; row < MapTeam.count(); ++row)
@@ -4076,7 +4084,6 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 						static_cast<unsigned>(group->id.slot), static_cast<unsigned>(group->id.incarnation),
 						static_cast<wint_t>(L'A' + group->y - 1), static_cast<unsigned>(group->x),
 						static_cast<unsigned>(group->z), static_cast<unsigned>(group->memberCount));
-					Column.print(254, L"Tab / ]: next group   [: previous group");
 				}
 				if (group->betweenSectors)
 					Column.print(282, L"Travelling to %lc%u | native arrival day %u %02u:%02u",
@@ -4085,12 +4092,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 				else if (group->vehicle || group->z || group->destinationX)
 					Column.print(282, group->vehicle || group->destinationX ? L"Travel controls currently require an idle, surface, on-foot group."
 						: L"The Tactical button under the map enters this sector.");
-				else if (CampaignActionInput.destinationX())
-					Column.print(282, L"Travel from %lc%u to %lc%u? Enter: order travel   Esc: cancel",
-						static_cast<wint_t>(L'A' + group->y - 1), static_cast<unsigned>(group->x),
-						static_cast<wint_t>(L'A' + CampaignActionInput.destinationY() - 1),
-						static_cast<unsigned>(CampaignActionInput.destinationX()));
-				else Column.print(282, L"Arrow keys + Enter: order travel   Tactical button: enter this sector");
+				else Column.print(282, L"To travel, click the squad's sector, then the destination twice.");
 				if (CampaignActionInput.timeLeadArmed())
 					Column.print(336, localLeader ? L"Hand the time controls to the other player? Enter: confirm   Esc: cancel"
 						: L"Take the time controls (the leader is offline)? Enter: confirm   Esc: cancel");
@@ -4984,16 +4986,39 @@ void HandleFullEngineCoopClientInput() noexcept
 				continue;
 			}
 			// Stock's message-list keys (S3d): Home and End jump to its ends,
-			// Shift+PgUp and Shift+PgDn step a page. Stock's Up and Down arrows
-			// still order travel here until the text keys retire.
+			// Shift+PgUp and Shift+PgDn step a page, and (S5b) the Up and Down
+			// arrows a line, as stock's map keys scroll its list by one.
 			if (MapPanelShown && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&
 				(event.usParam == HOME || event.usParam == END || event.usParam == SHIFT_PGUP ||
-				 event.usParam == SHIFT_PGDN))
+				 event.usParam == SHIFT_PGDN || event.usParam == UPARROW || event.usParam == DNARROW))
 			{
 				if (event.usParam == HOME) MapMessages.top();
 				else if (event.usParam == END) MapMessages.bottom();
-				else StepMapMessages(event.usParam == SHIFT_PGUP ? FullEngineCoopClientMapPanelHit::MessageUp
-					: FullEngineCoopClientMapPanelHit::MessageDown, true);
+				else StepMapMessages(event.usParam == SHIFT_PGUP || event.usParam == UPARROW
+					? FullEngineCoopClientMapPanelHit::MessageUp : FullEngineCoopClientMapPanelHit::MessageDown,
+					event.usParam == SHIFT_PGUP || event.usParam == SHIFT_PGDN);
+				continue;
+			}
+			// Stock's merc keys (S5b): Left and Right the previous or next merc
+			// in the team list, PgUp and PgDn the first or last. Over the
+			// pre-battle panel stock's PgUp and PgDn scroll its list instead;
+			// the co-op panel does not scroll, so they do nothing there. As in
+			// stock's key handler, an open contract or assignment menu does not
+			// stop them (the menu keeps the merc it opened for); their YES/NO
+			// and OK boxes took every key above, as stock's message box does.
+			if (MapTeamShown && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&
+				(event.usParam == LEFTARROW || event.usParam == RIGHTARROW || event.usParam == PGUP ||
+				 event.usParam == PGDN))
+			{
+				const bool page = event.usParam == PGUP || event.usParam == PGDN;
+				if (!page || !MapBattleShown)
+				{
+					const bool sameSession = haveCampaign && haveGroups && CoopSession::ValidCoopCampaignGroups(groups) &&
+						groups.sessionEpoch == campaign.sessionEpoch;
+					using Step = FullEngineCoopClientMapTeam::Step;
+					StepMapTeam(event.usParam == LEFTARROW ? Step::Previous : event.usParam == RIGHTARROW ? Step::Next
+						: event.usParam == PGUP ? Step::First : Step::Last, sameSession ? &groups : nullptr);
+				}
 				continue;
 			}
 			// The stock strategic map's route plot (S1): left clicks plot and
@@ -5227,7 +5252,6 @@ bool CaptureFullEngineCoopClientCampaignControls(FullEngineCoopClientCampaignCon
 	output.sessionEpoch = status.sessionEpoch; output.controlRevision = status.timeControlRevision;
 	output.groupsRevision = groups.revision; output.decision = status.arrival.decision;
 	output.selected = CampaignActionInput.selected();
-	output.destinationX = CampaignActionInput.destinationX(); output.destinationY = CampaignActionInput.destinationY();
 	output.timeLeadArmed = CampaignActionInput.timeLeadArmed();
 	output.enabled = eligible && !actionPending && !timePending && !hirePending;
 	return true;
