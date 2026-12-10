@@ -19,7 +19,8 @@ import time
 from full_engine_coop_installed_campaign import (
     apply_time, group_with_id, paired_query, qualification_guard, require_applied, scoped_input, wait_shared, wait_ui,
 )
-from full_engine_coop_installed_assignments import ASSIGNMENT_REFUSED, TRAIN_MILITIA, assign, press, shared_balance
+from full_engine_coop_installed_assign_menu import TRAIN_MILITIA, order_by_menu
+from full_engine_coop_installed_assignments import press, shared_balance
 from full_engine_coop_installed_exit_grid import (
     click_exit, exit_grids, seed_victory, tactical_counts, travel_and_enter_a10, wait_count, wait_tactical,
 )
@@ -883,9 +884,11 @@ def travel_to_a9(probes, guard, timeout, evidence):
 
 def militia_in_omerta(probes, guard, server, clients, timeout, evidence):
     """Back on the map the squad walks to A9. The installed 1.13 data places no
-    militia-training facility in Omerta (A9/A10; the first is Drassen), so every
-    merc's militia order must be a stock refusal that charges nothing. The paid
-    path needs a militia town and is left to the campaign's Drassen leg."""
+    militia-training facility in Omerta (A9/A10; the first is Drassen), so
+    stock's basic check fails: every merc's militia box shows Train grey, and
+    nothing is sent or charged (S2f: stock's assignment menu gives the orders;
+    the O key is gone). The paid path needs a militia town and is left to the
+    campaign's Drassen leg."""
     latest = max(_secured_marker_sectors(server))
     checkpoints = log_text(server).count(CHECKPOINT_MARKER)
     evidence["surface_return"] = return_from_secured_sector(probes, guard, server, timeout, previous=latest - 1)
@@ -897,14 +900,15 @@ def militia_in_omerta(probes, guard, server, clients, timeout, evidence):
     evidence["militia_attempts"] = []
     members = next(group for group in paired_query(probes, "GROUPS", "groups", time.monotonic() + timeout, guard)[0]["groups"]
                    if [group["slot"], group["inc"]] == evidence["a9_group"])["members"]
-    for step in range(len(members)):
-        actor, receipt = assign(probes[0], guard, timeout, TRAIN_MILITIA, member_steps=step)
-        evidence["militia_attempts"].append([actor, receipt["outcome"], receipt["native_detail"]])
-        if receipt["outcome"] != 6 or receipt["native_detail"] != ASSIGNMENT_REFUSED:
-            raise SmokeFailure(f"Omerta has no militia facility; the order must be a stock refusal: {receipt}")
+    for member in members:
+        actor = [member["slot"], member["inc"]]
+        receipt = order_by_menu(probes[0], guard, timeout, actor, TRAIN_MILITIA)
+        evidence["militia_attempts"].append([actor, "offered" if receipt else "not offered"])
+        if receipt is not None:
+            raise SmokeFailure(f"Omerta has no militia facility; stock's menu must not offer the training: {receipt}")
     after = shared_balance(probes, guard, timeout)
     if after != before:
-        raise SmokeFailure(f"refused militia orders changed the balance {before} -> {after}")
+        raise SmokeFailure(f"militia boxes without an order changed the balance {before} -> {after}")
     evidence["omerta_militia_refused_without_charge"] = True
     return probes, guard
 
@@ -972,7 +976,7 @@ def main(argv=None):
               "shared return, travel and peaceful entry she led it through A10 until her hideout action took the squad down "
               "into Miguel's basement through the checkpointed co-op traversal, where the basement conversations played "
               "through, Miguel read Enrico's letter, Ira joined the squad, Miguel sent the squad back up to A10, it walked "
-              "to A9 on the map, and every merc's militia order was a stock refusal there (no facility in Omerta).",
+              "to A9 on the map, and every merc's militia box showed Train grey there (no facility in Omerta).",
               flush=True)
         return 0
     except Exception as error:

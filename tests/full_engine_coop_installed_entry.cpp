@@ -762,17 +762,24 @@ void PollDrassenSeed()
 	// second merc gets no leadership, so stock's militia box shows that merc's
 	// Train yellow with stock's leadership box; and the leader's training
 	// order without the player's yes to the unpaid fee (parameter 0) must be
-	// refused before anything is charged.
+	// refused before anything is charged. Stock's menu never sends an order
+	// its gates refuse (S2f), so the fixture also sends the leaderless merc's
+	// training with the yes: the server's own stock gate must refuse it, again
+	// before anything is charged.
 	if (!std::getenv("JA2_COOP_ENTRY_MILITIA_BOX")) return;
 	TacticalActor* const second = group->pPlayerList->next ? ResolvePlayerGroupMember(group->pPlayerList->next) : nullptr;
 	if (!second) { Finish(false, "militia box fixture found no second merc in the squad"); return; }
 	second->statistics().leadership() = 0;
 	const TacticalEntityId leaderless = GetJa2TacticalEntityId(*second);
 	const INT32 before = LaptopSaveInfo.iCurrentBalance;
-	const auto unagreed = ApplyDedicatedCoopAssignment(id, static_cast<std::uint8_t>(DedicatedCoopAssignmentKind::TrainMilitia), 0);
-	std::printf("[co-op entry test] militia box seeded: leaderless=%u:%u; unagreed=%u; assignment=%d; charged=%d; fee=%d\n",
+	constexpr auto TrainMilitia = static_cast<std::uint8_t>(DedicatedCoopAssignmentKind::TrainMilitia);
+	const auto unagreed = ApplyDedicatedCoopAssignment(id, TrainMilitia, 0);
+	const auto refused = ApplyDedicatedCoopAssignment(leaderless, TrainMilitia, 1);
+	std::printf("[co-op entry test] militia box seeded: leaderless=%u:%u; unagreed=%u; assignment=%d; charged=%d; fee=%d; "
+		"refused=%u; refused_assignment=%d\n",
 		unsigned(leaderless.slot), unsigned(leaderless.incarnation), unsigned(unagreed), int(leader->assignment().current()),
-		int(before - LaptopSaveInfo.iCurrentBalance), int(DedicatedCoopMilitiaTrainingCost(leader)));
+		int(before - LaptopSaveInfo.iCurrentBalance), int(DedicatedCoopMilitiaTrainingCost(leader)), unsigned(refused),
+		int(second->assignment().current()));
 	std::fflush(stdout);
 }
 

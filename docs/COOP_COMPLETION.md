@@ -7942,3 +7942,80 @@ Negative controls:
 - With the fee's boxes not following their quote, `MapAssignMilitia` fails
   at every quote check ("the merc in another sector closes the question"
   first).
+
+## Strategic map S2f: the O key's assignment mode retired (client + probes)
+
+The co-op client's `O` key no longer opens its own assignment mode. That
+mode was a stand-in from Phase 3.1, before the client had stock's interface:
+`O`, Tab to a merc, the arrow keys to an assignment and a stat, Enter.
+Stock's interface now covers every assignment:
+- stock's assignment menu on the team list (S2c), with its squad box (S2d)
+  and militia box (S2e);
+- the list's sleep column (S2b) for rest and waking.
+
+On the co-op map `o` now only answers stock's OK box, as stock's message box
+does. The server is unchanged: any ready player may assign any merc, and the
+`SetAssignment` order and its checks stay as S2e left them.
+
+Removed:
+- the input model's assignment mode (`Key::Assign`, the merc, assignment and
+  stat it picked, its order);
+- the Screen's prompt and its "O: assign" hint;
+- the test client's `assigning`, `assignee`, `assignment_code` and
+  `assignment_stat` view fields;
+- bit 2 of the `CAMPAIGN_INPUT` armed mask (now unused).
+
+The list's selection still steers the travel keys' squad. `select` now takes
+only the squad, as the merc's place in it only served the `O` key.
+
+The probes that ordered assignments with the `O` key now use stock's menu.
+The assignment menu probe has a shared helper, `order_by_menu`. It opens the
+merc's menu and clicks Repair > Items, or Militia > Train with YES to stock's
+fee question when the sector is unpaid, and returns the order's receipt. It
+returns none, with the menu closed by Esc and nothing sent, when stock's menu
+does not offer the order: the line or Train is not green.
+- `full_engine_coop_installed_assignment_done.py`: Repair > Items. Its old
+  loop tried both clients, because the `O` key only offered the player's own
+  mercs; the menu offers every merc, as the server allows.
+- `full_engine_coop_installed_drassen_militia.py`: Militia > Train and YES.
+- `full_engine_coop_installed_campaign_driver.py`, militia in the real
+  Drassen: every squad member's Militia > Train. A member whose Train is not
+  green now gets nothing sent, recorded as not offered, where the `O` key
+  sent an order the server refused.
+- `full_engine_coop_installed_npc_dialogue.py`, militia in Omerta: every
+  merc's Train is grey (no facility), so nothing is sent and nothing charged.
+  Before, every order went out and came back a stock refusal.
+- `full_engine_coop_installed_assignments.py`, the `O` key's own probe, is
+  now only the shared helpers: a merc's assignment in a `GROUPS` reply, one
+  Screen key against a fresh view, the shared balance both replicas agree
+  on, and waiting until both replicas show an assignment. Its scenarios are
+  the assignment menu probe's steps.
+
+Stock's menu never sends an order its gates refuse, so no probe sends one
+any more. The `O` key's probe did, which checked the server's own refusal
+end to end. To keep that check, the militia box fixture (S2e) now also
+sends the leaderless merc's training, with the yes, straight to the server.
+Its stock gate refuses it (`Refused`), and nothing is charged.
+
+Tests:
+- `NoAssignmentKeys` in `full_engine_coop_client_campaign_action_input_tests`
+  replaces the `O` key's test: no strategic key, nor Enter after it, orders
+  an assignment. The armed-prompt check now arms the time-lead hand-over, and
+  the list's selection test checks the squad only.
+- The probes' helper tests: `order_by_menu` takes only green lines; the
+  model's militia messages, the militia code and stock's `TRAIN_TOWN`; the
+  shared assignments module keeps no key-driven helpers.
+- Ratchet rule: the input model never orders an assignment and keeps no
+  assignment mode, and the Screen has no `O` mapping, prompt or hint. Planting
+  `return Key::Assign;` in the Screen fails the ratchet with this rule.
+
+Evidence (2026-12-09, headless against the installed 1.13 data): ctest
+386/386, and the migrated probes all pass through stock's menu:
+- assignment menu, assignment finished (Repair > Items, then the finished
+  job reported and time run again);
+- seeded Drassen militia (the $750 fee paid, 10 militia trained);
+- militia box (the fixture's leaderless order refused with nothing charged);
+- Omerta's story (every merc's Train grey at A9, the balance unchanged);
+- the campaign driver: in the real Drassen, stock's menu offered Train to 1
+  of 5 mercs, who trained for the stock fee (19140 -> 18390); the other 4
+  were not offered, so nothing was sent for them.

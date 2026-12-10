@@ -3,7 +3,8 @@
 
 Two clients win the starter battle (seeded) and return to the strategic map.
 The test host gives one A9 merc a toolkit, enough mechanical skill and a
-slightly worn gun (a seeded state). Its owner orders Repair with Screen O; the
+slightly worn gun (a seeded state). A player orders Repair > Items through
+stock's assignment menu on the team list (S2f; the O key is gone); the
 server applies the stock assignment and both clients show REPAIR. The time
 leader runs the clock until the stock repair finishes: the stock code then
 raises its "assignment finished" update box, which in single player waits for
@@ -19,7 +20,8 @@ import re
 import tempfile
 import time
 
-from full_engine_coop_installed_assignments import order_for, wait_assignment
+from full_engine_coop_installed_assign_menu import order_by_menu
+from full_engine_coop_installed_assignments import wait_assignment
 from full_engine_coop_installed_battle_notice import scope as notice_scope, validate as validate_notice
 from full_engine_coop_installed_campaign import paired_query, qualification_guard
 from full_engine_coop_installed_contracts import press_run, ready_campaigns, skip_scene
@@ -142,20 +144,11 @@ def main(argv=None):
         if not seed or seed["toolkit"] < 0 or seed["status"] >= 100:
             raise SmokeFailure(f"the repair fixture did not report a usable seed: {seed}")
         time.sleep(2)
-        # Only the merc's owner is offered it on the Screen.
-        receipt, owner, refusals = None, None, []
-        for index in (0, 1):
-            try:
-                receipt = order_for(probes[index], guard, timeout, seed["actor"], REPAIR)
-                owner = index
-                break
-            except SmokeFailure as error:
-                if "never offered" not in str(error):
-                    raise
-                refusals.append(str(error))
-        evidence["owner"], evidence["receipt"], evidence["not_offered"] = owner, receipt, refusals
-        if not receipt or receipt["outcome"] != 1:
-            raise SmokeFailure(f"the repair order was not applied: {receipt}; {refusals}")
+        # Any player may reassign any merc on the map; stock's menu gives the order.
+        receipt = order_by_menu(probes[0], guard, timeout, seed["actor"], REPAIR)
+        evidence["receipt"] = receipt
+        if not receipt or receipt["outcome"] != 1 or receipt["destination"] != [REPAIR, 0]:
+            raise SmokeFailure(f"stock's menu did not order the repair, or it was not applied: {receipt}")
         group, native = wait_assignment(probes, guard, tuple(seed["actor"]), lambda value: value == NATIVE_REPAIR,
                                         timeout, "REPAIR")
         evidence["assignment"] = {"group": group, "native": native}

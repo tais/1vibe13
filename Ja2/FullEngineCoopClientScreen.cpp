@@ -155,7 +155,6 @@ FullEngineCoopClientCampaignActionKey CampaignActionKey(UINT32 key) noexcept
 		case 's': case 'S': return Key::Stop;
 		case 'e': case 'E': return Key::EnterBattle;
 		case 'r': case 'R': return Key::Retreat;
-		case 'o': case 'O': return Key::Assign;
 		case 't': case 'T': return Key::TimeLead;
 		case 'y': case 'Y': return Key::Yes;
 		case 'n': case 'N': return Key::No;
@@ -2405,9 +2404,8 @@ void SynchronizeMapTeam(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	MapTeam.show(MapTeamShown ? FullEngineCoopClientMapTeamShown() : 0);
 }
 
-// The squad a merc travels with and his place in it.
-bool MapTeamSquadOf(const CoopSession::CoopCampaignGroups* groups, TacticalEntityId actor, StrategicGroupId& group,
-	std::uint16_t& place) noexcept
+// The squad a merc travels with.
+bool MapTeamSquadOf(const CoopSession::CoopCampaignGroups* groups, TacticalEntityId actor, StrategicGroupId& group) noexcept
 {
 	if (groups == nullptr || !groups->available || actor == TacticalEntityId{}) return false;
 	for (std::size_t index = 0; index < groups->groupCount && index < groups->groups.size(); ++index)
@@ -2418,19 +2416,17 @@ bool MapTeamSquadOf(const CoopSession::CoopCampaignGroups* groups, TacticalEntit
 			if (groups->members[member].actor == actor)
 			{
 				group = squad.id;
-				place = static_cast<std::uint16_t>(member - squad.firstMember);
 				return true;
 			}
 	}
 	return false;
 }
 
-// The keys' squad and merc follow the list's selected merc.
+// The keys' squad follows the list's selected merc.
 void SelectMapTeamSquad(const CoopSession::CoopCampaignGroups* groups) noexcept
 {
 	StrategicGroupId group{};
-	std::uint16_t place = 0;
-	if (MapTeamSquadOf(groups, MapTeam.selected(), group, place)) CampaignActionInput.select(group, place);
+	if (MapTeamSquadOf(groups, MapTeam.selected(), group)) CampaignActionInput.select(group);
 }
 
 // A route plot started on the map: as when stock's squad move box closes
@@ -2441,11 +2437,10 @@ void MapTeamPlotStarted(const CoopSession::CoopCampaignGroups* groups) noexcept
 	for (std::size_t row = 0; row < MapTeam.count(); ++row)
 	{
 		StrategicGroupId group{};
-		std::uint16_t place = 0;
-		if (!MapTeamSquadOf(groups, MapTeam.actor(row), group, place) || group != MapPlot.group()) continue;
+		if (!MapTeamSquadOf(groups, MapTeam.actor(row), group) || group != MapPlot.group()) continue;
 		MapTeam.choose(static_cast<std::int32_t>(row));
 		MapTeam.plotStarted(static_cast<std::int32_t>(row));
-		CampaignActionInput.select(group, place);
+		CampaignActionInput.select(group);
 		return;
 	}
 }
@@ -3286,9 +3281,8 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		MapTeam.choose(at);
 		SelectMapTeamSquad(squads);
 		StrategicGroupId group{};
-		std::uint16_t place = 0;
 		const bool enabled = campaign != nullptr && MapPlotEnabled(runtime, *campaign);
-		if (MapTeamSquadOf(squads, MapTeam.actor(row), group, place) &&
+		if (MapTeamSquadOf(squads, MapTeam.actor(row), group) &&
 			MapPlot.start(squads, group, enabled) == FullEngineCoopClientMapPlot::Answer::Started)
 		{
 			CampaignActionInput.cancel();
@@ -3777,21 +3771,6 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 					Column.print(282, L"Travelling to %lc%u | native arrival day %u %02u:%02u",
 						static_cast<wint_t>(L'A' + group->nextY - 1), static_cast<unsigned>(group->nextX),
 						group->arrivalMinutes / 1440u, (group->arrivalMinutes / 60u) % 24u, group->arrivalMinutes % 60u);
-				else if (CampaignActionInput.assigning())
-				{
-					static const wchar_t* const Assignments[] = {L"", L"Squad", L"Doctor", L"Patient", L"Repair",
-						L"Train self", L"Train militia", L"Rest", L"Wake up"};
-					static const wchar_t* const Stats[] = {L"", L"health", L"agility", L"dexterity", L"strength",
-						L"leadership", L"marksmanship", L"mechanical", L"explosives", L"medical"};
-					const auto* member = CampaignActionInput.assignedMember(groups);
-					const auto code = CampaignActionInput.assignmentCode();
-					if (member)
-						Column.print(282, L"Assign merc %u (profile %u) to %ls%ls%ls? Enter: confirm   Esc: cancel",
-							static_cast<unsigned>(member->actor.slot), static_cast<unsigned>(member->profile),
-							code < 9 ? Assignments[code] : L"?", code == 5 ? L": " : L"",
-							code == 5 ? Stats[CampaignActionInput.assignmentStat() % 10] : L"");
-					Column.print(300, L"Tab/[ ]: merc   Up/Down: assignment   Left/Right: stat to train");
-				}
 				else if (CampaignActionInput.enterArmed())
 					Column.print(282, L"Enter %lc%u (level %u) for peaceful play? Enter: confirm   Esc: cancel",
 						static_cast<wint_t>(L'A' + group->y - 1), static_cast<unsigned>(group->x), static_cast<unsigned>(group->z));
@@ -3803,7 +3782,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 						static_cast<wint_t>(L'A' + group->y - 1), static_cast<unsigned>(group->x),
 						static_cast<wint_t>(L'A' + CampaignActionInput.destinationY() - 1),
 						static_cast<unsigned>(CampaignActionInput.destinationX()));
-				else Column.print(282, L"Arrow keys + Enter: order travel   E: enter this sector   O: assign");
+				else Column.print(282, L"Arrow keys + Enter: order travel   E: enter this sector");
 				if (CampaignActionInput.timeLeadArmed())
 					Column.print(336, localLeader ? L"Hand the time controls to the other player? Enter: confirm   Esc: cancel"
 						: L"Take the time controls (the leader is offline)? Enter: confirm   Esc: cancel");
@@ -4933,13 +4912,8 @@ bool CaptureFullEngineCoopClientCampaignControls(FullEngineCoopClientCampaignCon
 	output.destinationX = CampaignActionInput.destinationX(); output.destinationY = CampaignActionInput.destinationY();
 	output.retreatArmed = CampaignActionInput.retreatArmed();
 	output.enterArmed = CampaignActionInput.enterArmed();
-	output.assigning = CampaignActionInput.assigning();
 	output.timeLeadArmed = CampaignActionInput.timeLeadArmed();
 	output.reinforcementArmed = CampaignActionInput.reinforcementArmed();
-	output.assignmentCode = CampaignActionInput.assignmentCode();
-	output.assignmentStat = CampaignActionInput.assignmentStat();
-	if (const auto* member = CampaignActionInput.assigning() ? CampaignActionInput.assignedMember(groups) : nullptr)
-		output.assignee = member->actor;
 	output.enabled = eligible && !actionPending && !timePending && !hirePending;
 	return true;
 }

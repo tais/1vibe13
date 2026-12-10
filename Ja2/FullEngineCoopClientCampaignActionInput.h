@@ -10,7 +10,7 @@
 enum class FullEngineCoopClientCampaignActionKey : unsigned
 {
 	None, NextGroup, PreviousGroup, North, South, West, East, Confirm, Cancel,
-	Acknowledge, Stop, EnterBattle, Retreat, Assign, TimeLead, Yes, No, Count
+	Acknowledge, Stop, EnterBattle, Retreat, TimeLead, Yes, No, Count
 };
 
 // This is selection/confirmation state only. It never advances a clock, plans
@@ -113,43 +113,6 @@ public:
 		}
 		const auto* group = groups && groupsRevision_ ? selectedGroup(*groups) : nullptr;
 		if (!group) return {};
-		// A toggles assignment mode for one merc of the selected group: the group
-		// keys pick the merc, North/South the assignment, West/East the stat for
-		// self-training; Enter submits, Esc leaves.
-		if (key == Key::Assign)
-		{
-			const bool wasAssigning = assigning_;
-			cancel();
-			if (!wasAssigning && !group->betweenSectors && group->memberCount) assigning_ = true;
-			return {};
-		}
-		if (assigning_)
-		{
-			if (!group->memberCount || group->betweenSectors) { cancel(); return {}; }
-			if (key == Key::NextGroup) assignMember_ = static_cast<std::uint16_t>((assignMember_ + 1) % group->memberCount);
-			else if (key == Key::PreviousGroup)
-				assignMember_ = static_cast<std::uint16_t>((assignMember_ + group->memberCount - 1) % group->memberCount);
-			else if (key == Key::South) assignKind_ = static_cast<std::uint8_t>((assignKind_ + 1) % AssignmentChoiceCount);
-			else if (key == Key::North)
-				assignKind_ = static_cast<std::uint8_t>((assignKind_ + AssignmentChoiceCount - 1) % AssignmentChoiceCount);
-			else if (key == Key::East) assignStat_ = static_cast<std::uint8_t>(assignStat_ % AssignmentStatCount + 1);
-			else if (key == Key::West)
-				assignStat_ = static_cast<std::uint8_t>((assignStat_ + AssignmentStatCount - 2) % AssignmentStatCount + 1);
-			else if (key == Key::Confirm)
-			{
-				const auto* member = assignedMember(*groups);
-				if (!member) { cancel(); return {}; }
-				request.action = Action::SetAssignment;
-				request.decision = static_cast<std::uint64_t>(member->actor.slot) |
-					(static_cast<std::uint64_t>(member->actor.incarnation) << 16);
-				request.destinationX = AssignmentChoiceCodes[assignKind_];
-				// Train militia's 1: this order is the player's yes to the fee.
-				request.destinationY = request.destinationX == AssignmentTrainSelfCode ? assignStat_
-					: request.destinationX == AssignmentTrainMilitiaCode ? 1 : 0;
-				cancel(); return request;
-			}
-			return {};
-		}
 		if (key == Key::NextGroup || key == Key::PreviousGroup)
 		{
 			const auto current = static_cast<std::size_t>(group - groups->groups.data());
@@ -200,13 +163,13 @@ public:
 		return nullptr;
 	}
 	StrategicGroupId selected() const noexcept { return selected_; }
-	// The team list's selection (S2a): the keys' squad and merc follow the
-	// merc chosen in the list (his position in his squad).
-	void select(StrategicGroupId group, std::uint16_t member) noexcept
+	// The team list's selection (S2a): the keys' squad follows the merc
+	// chosen in the list. Assignments go through stock's assignment menu on
+	// the list (S2c-S2e); the O key's assignment mode is gone (S2f).
+	void select(StrategicGroupId group) noexcept
 	{
 		cancel();
 		selected_ = group;
-		assignMember_ = member;
 	}
 	std::uint8_t destinationX() const noexcept { return destinationX_; }
 	std::uint8_t destinationY() const noexcept { return destinationY_; }
@@ -214,40 +177,18 @@ public:
 	// 0 none, 1 call the militia in, 2 fight without them.
 	unsigned reinforcementArmed() const noexcept { return reinforcementArmed_; }
 	bool enterArmed() const noexcept { return enterArmed_; }
-	bool assigning() const noexcept { return assigning_; }
 	bool timeLeadArmed() const noexcept { return timeLeadArmed_; }
 	// Anything a keyboard confirmation waits on (stock's open menus and
 	// prompts): the strategic map's route plot never runs beside one.
 	bool armed() const noexcept
 	{
-		return destinationX_ || retreatArmed_ || reinforcementArmed_ || enterArmed_ || assigning_ || timeLeadArmed_;
-	}
-	std::uint8_t assignmentCode() const noexcept { return AssignmentChoiceCodes[assignKind_]; }
-	std::uint8_t assignmentStat() const noexcept { return assignStat_; }
-	// The merc assignment mode addresses, within the selected group.
-	const CoopSession::CoopCampaignGroupMember* assignedMember(const CoopSession::CoopCampaignGroups& groups) const noexcept
-	{
-		const auto* group = selectedGroup(groups);
-		if (!group || !group->memberCount || assignMember_ >= group->memberCount ||
-			std::size_t(group->firstMember) + assignMember_ >= groups.memberCount ||
-			std::size_t(group->firstMember) + assignMember_ >= groups.members.size()) return nullptr;
-		return &groups.members[group->firstMember + assignMember_];
+		return destinationX_ || retreatArmed_ || reinforcementArmed_ || enterArmed_ || timeLeadArmed_;
 	}
 	void cancel() noexcept
 	{
 		destinationX_ = destinationY_ = 0; retreatArmed_ = enterArmed_ = false; reinforcementArmed_ = 0;
-		assigning_ = false; assignMember_ = 0; assignKind_ = 0; assignStat_ = 1;
 		timeLeadArmed_ = false;
 	}
-
-	// The co-op assignment codes offered, in menu order: squad (any), doctor,
-	// patient, repair, train self, train militia (pays the stock session fee),
-	// rest, wake.
-	static constexpr std::uint8_t AssignmentChoiceCount = 8;
-	static constexpr std::uint8_t AssignmentTrainSelfCode = 5;
-	static constexpr std::uint8_t AssignmentTrainMilitiaCode = 6;
-	static constexpr std::uint8_t AssignmentStatCount = 9;
-	static constexpr std::uint8_t AssignmentChoiceCodes[AssignmentChoiceCount] = {1, 2, 3, 4, 5, 6, 7, 8};
 
 private:
 	std::array<bool, static_cast<unsigned>(Key::Count)> held_{};
@@ -256,9 +197,7 @@ private:
 	std::uint8_t destinationX_ = 0, destinationY_ = 0;
 	bool retreatArmed_ = false, enterArmed_ = false, enabled_ = false;
 	unsigned reinforcementArmed_ = 0;
-	bool assigning_ = false, timeLeadArmed_ = false;
-	std::uint16_t assignMember_ = 0;
-	std::uint8_t assignKind_ = 0, assignStat_ = 1;
+	bool timeLeadArmed_ = false;
 };
 
 inline const wchar_t* FullEngineCoopClientCampaignActionOutcomeText(CoopSession::CoopCampaignActionOutcome outcome) noexcept

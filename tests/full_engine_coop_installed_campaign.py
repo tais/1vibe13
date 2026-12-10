@@ -34,8 +34,7 @@ ACTION_FIELDS = {"request_id", "action", "session", "control_revision", "groups_
 TIME_FIELDS = {"request_id", "action", "session", "control_revision", "result_control_revision", "outcome"}
 UI_BASE_FIELDS = {"request", "kind", "ready", "action_pending", "time_pending", "action_result", "time_result"}
 UI_READY_FIELDS = {"session", "control_revision", "groups_revision", "decision", "selected", "destination", "retreat_armed",
-                   "enter_armed", "enabled", "assigning", "assignee", "assignment_code", "assignment_stat",
-                   "time_lead_armed", "reinforcement_armed"}
+                   "enter_armed", "enabled", "time_lead_armed", "reinforcement_armed"}
 
 
 def integer(value, low=0, high=U64):
@@ -110,9 +109,10 @@ def validate_time_result(result):
 
 def armed_mask(ui):
     """The exact displayed confirmation: bit 0 retreat, bit 1 peaceful sector
-    entry, bit 2 merc assignment mode, bit 5 an armed time-lead hand-over, bits 6-7
-    the reinforcement answer (bits 3-4 were the retired contract keys)."""
-    return (int(ui["retreat_armed"]) | (2 if ui["enter_armed"] else 0) | (4 if ui.get("assigning") else 0) |
+    entry, bit 5 an armed time-lead hand-over, bits 6-7 the reinforcement answer
+    (bit 2 was the retired O key's assignment mode, bits 3-4 the retired
+    contract keys)."""
+    return (int(ui["retreat_armed"]) | (2 if ui["enter_armed"] else 0) |
             (32 if ui.get("time_lead_armed") else 0) |
             {1: 64, 2: 128}.get(ui.get("reinforcement_armed"), 0))
 
@@ -132,13 +132,9 @@ def validate_ui(value):
             any(not integer(value[key], 1) for key in ("session", "control_revision", "groups_revision")) or
             not integer(value["decision"]) or not pair(value["selected"], 255, 2**32 - 1) or
             not pair(value["destination"], 16, 16) or
-            any(type(value[key]) is not bool for key in ("retreat_armed", "enter_armed", "enabled", "assigning",
+            any(type(value[key]) is not bool for key in ("retreat_armed", "enter_armed", "enabled",
                                                          "time_lead_armed")) or
-            not integer(value["reinforcement_armed"], 0, 2) or
-            not (isinstance(value["assignee"], list) and len(value["assignee"]) == 2 and
-                 integer(value["assignee"][0], 0, 2**16 - 1) and integer(value["assignee"][1], 0, 2**32 - 1)) or
-            not integer(value["assignment_code"], 0, 8) or
-            not integer(value["assignment_stat"], 0, 9)):
+            not integer(value["reinforcement_armed"], 0, 2)):
         raise SmokeFailure("invalid campaign Screen-input selection or lineage")
     return value["ready"]
 

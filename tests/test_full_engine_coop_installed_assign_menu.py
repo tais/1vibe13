@@ -79,6 +79,16 @@ class AssignMenuProbeTests(unittest.TestCase):
         self.assertEqual(m.militia_shading(m.ON_DUTY_BIT), (1 << m.MILITIA_TRAIN, 0))
         self.assertEqual(m.MILITIA_LINES, ["Train new militia", "Cancel"])
 
+    def test_order_by_menu_takes_only_green_lines(self):
+        m = menu
+        box = {"shaded": 1 << m.MILITIA_TRAIN, "secondary": 1 << m.ITEMS}
+        self.assertFalse(m.green(box, m.MILITIA_TRAIN))  # grey
+        self.assertFalse(m.green(box, 0))                # yellow (ITEMS is line 0 too)
+        self.assertTrue(m.green({"shaded": 0, "secondary": 0}, m.MILITIA_TRAIN))
+        # The model's militia messages follow the squad box's, the fee's question last but one.
+        self.assertEqual((m.MILITIA_ENEMIES, m.MILITIA_LEADERSHIP, m.MILITIA_FEE, m.MILITIA_CANT_AFFORD), (9, 12, 16, 17))
+        self.assertEqual((m.TRAIN_MILITIA, m.NATIVE[m.TRAIN_MILITIA]), (6, 48))
+
     def test_line_spot_is_the_line_middle(self):
         box = {"rect": [100, 50, 80, 200], "line_top": 54, "line_height": 12}
         self.assertEqual(menu.line_spot(box, 0), [140, 60])

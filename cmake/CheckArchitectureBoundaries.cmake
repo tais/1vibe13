@@ -7671,6 +7671,24 @@ require_ordered_fragments(coop_map_team_screen_source
   "else if (kind == KEY_DOWN && (event.usParam == ENTER || event.usParam == 'y')) answer(true);"
   "if (pressed >= 0 && pressed == FullEngineCoopClientMapAssignMessageButtonAt(x, y)) answer(pressed == 0);")
 
+# S2f: the O key's assignment mode is gone. Every assignment comes from
+# stock's assignment menu on the team list (S2c-S2e) or its sleep column
+# (S2b); no strategic key orders one.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCampaignActionInput.h" coop_retired_assign_keys_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_retired_assign_screen_source)
+foreach(coop_retired_assign_fragment IN ITEMS "Action::SetAssignment" "Key::Assign" "assigning_" "assignMember_")
+  string(FIND "${coop_retired_assign_keys_source}" "${coop_retired_assign_fragment}" coop_retired_assign_position)
+  if(NOT coop_retired_assign_position EQUAL -1)
+    message(FATAL_ERROR "The strategic keys must not order assignments (S2f): '${coop_retired_assign_fragment}'")
+  endif()
+endforeach()
+foreach(coop_retired_assign_fragment IN ITEMS "return Key::Assign;" "CampaignActionInput.assigning()" "O: assign")
+  string(FIND "${coop_retired_assign_screen_source}" "${coop_retired_assign_fragment}" coop_retired_assign_position)
+  if(NOT coop_retired_assign_position EQUAL -1)
+    message(FATAL_ERROR "The co-op Screen must leave assignments to stock's menu (S2f), not '${coop_retired_assign_fragment}'")
+  endif()
+endforeach()
+
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a
 # map return uses (every client reconnects), at most once per

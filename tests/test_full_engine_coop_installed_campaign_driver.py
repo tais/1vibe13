@@ -22,6 +22,12 @@ class CampaignDriverTests(unittest.TestCase):
         positions = [source.index(fragment) for fragment in order]
         self.assertEqual(positions, sorted(positions))
 
+    def test_the_militia_summary_counts_what_stocks_menu_offered(self):
+        # The run of 2026-12-09: stock's menu offered Train to one of five mercs, who trained.
+        result = {"members": 5, "applied": 1, "not_offered": 4}
+        self.assertEqual(driver.militia_step(result),
+                         "Drassen militia: 1 of 5 members trained, 4 not offered by stock's menu")
+
 
 if __name__ == "__main__":
     unittest.main()

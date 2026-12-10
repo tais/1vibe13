@@ -6,8 +6,9 @@ The test host then makes Drassen (B13-D13, a militia-training town in the 1.13
 data) player-held through the stock liberation call, with full loyalty and
 some volunteers, moves the squad to D13 and gives its first merc enough
 leadership (a seeded state: the real campaign leg would walk there and fight).
-A player selects that merc with Screen O, picks "Train militia" and confirms:
-the server runs the stock militia gate, charges the stock fee from the shared
+A player opens that merc's assignment menu on the team list, picks Militia >
+Train and answers stock's fee question YES (S2f; the O key is gone): the
+server runs the stock militia gate, charges the stock fee from the shared
 balance and sets the stock TRAIN_TOWN assignment; both clients show the
 assignment and the lower balance. Then the time leader runs the clock until
 the stock training completes and Drassen has militia (the session is seeded at
@@ -23,9 +24,8 @@ import re
 import tempfile
 import time
 
-from full_engine_coop_installed_assignments import (
-    TRAIN_MILITIA, order_for, shared_balance, wait_assignment,
-)
+from full_engine_coop_installed_assign_menu import TRAIN_MILITIA, order_by_menu
+from full_engine_coop_installed_assignments import shared_balance, wait_assignment
 from full_engine_coop_installed_campaign import qualification_guard, query, scoped_input, wait_ui
 from full_engine_coop_installed_contracts import KEY_PAUSE, press_run, ready_campaigns, skip_scene
 from full_engine_coop_installed_battle_notice import scope as notice_scope, validate as validate_notice
@@ -120,8 +120,11 @@ def pause_time(probes, guard, leader, timeout):
 
 
 def order_militia(probe, guard, timeout, leader):
-    """O, Tab to the leader, the militia choice, Enter; returns the receipt."""
-    return order_for(probe, guard, timeout, leader, TRAIN_MILITIA)
+    """Militia > Train in the leader's assignment menu, YES to the fee; returns the receipt."""
+    receipt = order_by_menu(probe, guard, timeout, leader, TRAIN_MILITIA)
+    if receipt is None:
+        raise SmokeFailure(f"stock's menu did not offer militia training to merc {leader}")
+    return receipt
 
 
 def main(argv=None):

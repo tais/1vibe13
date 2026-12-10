@@ -58,6 +58,8 @@ APPLIED, NATIVE_REJECTED = 1, 6
 NONE, MAIN, EPC, REMOVE, TRAINING, REPAIR_BOX, ATTRIBUTE, SQUAD, MILITIA = range(9)
 NO_MESSAGE, ON_THE_MOVE, NO_MED_KIT, NO_REPAIR_KIT = range(4)
 SQUAD_MOVING, SQUAD_VEHICLE, SQUAD_TOO_FAR, SQUAD_FULL, SQUAD_CANNOT = range(4, 9)
+MILITIA_ENEMIES, MILITIA_NO_VOLUNTEERS, MILITIA_NO_GUNS, MILITIA_LEADERSHIP, MILITIA_LOYALTY, MILITIA_FULL, \
+    MILITIA_TRAINERS, MILITIA_FEE, MILITIA_CANT_AFFORD = range(9, 18)
 # The team record's squad results (CoopCampaignSquadJoin: CanCharacterSquad + 7).
 NOT_LISTED, ALREADY_IN, JOIN_SQUAD_MOVING, JOIN_MOVING, JOIN_VEHICLE, JOIN_TOO_FAR, JOIN_FULL, JOIN_CANNOT, \
     JOIN_CAN = range(9)
@@ -81,8 +83,8 @@ REPAIR_BIT, REPAIR_NO_KIT_BIT, REPAIR_ITEMS_BIT, PRACTISE_BIT = 16, 32, 64, 128
 TRAIN_MILITIA_BIT, TRAIN_MILITIA_BASIC_BIT = 256, 512
 GREEN, YELLOW, GRAY = range(3)
 # The co-op assignment codes the menu sends, and the native assignments they set.
-SQUAD_KIND, DOCTOR, PATIENT, REPAIR, TRAIN_SELF = 1, 2, 3, 4, 5
-NATIVE = {DOCTOR: 41, PATIENT: 42, REPAIR: 45, TRAIN_SELF: 47}
+SQUAD_KIND, DOCTOR, PATIENT, REPAIR, TRAIN_SELF, TRAIN_MILITIA = 1, 2, 3, 4, 5, 6
+NATIVE = {DOCTOR: 41, PATIENT: 42, REPAIR: 45, TRAIN_SELF: 47, TRAIN_MILITIA: 48}
 NATIVE_ON_DUTY, NATIVE_VEHICLE = 40, 43
 STRENGTH = 3
 A9 = [9, 1]
@@ -218,6 +220,43 @@ def militia_gray(probes, guard, timeout):
     close_with_escape(probe, guard, deadline, "Esc closing the menu")
     no_request(probe, guard, deadline, earlier, "the gray Train and Cancel")
     return {"actor": actor, "box": second, "assign_menu": member_of(opened["team"], actor)["assign_menu"]}
+
+
+def green(box, line):
+    return not (box["shaded"] | box["secondary"]) & (1 << line)
+
+
+def order_by_menu(probe, guard, timeout, actor, kind):
+    """One order through stock's assignment menu, as a player gives it (the
+    other probes' way since S2f retired the O key): Repair > Items, or
+    Militia > Train, answering stock's fee question YES when the sector is
+    unpaid. Returns the order's receipt, or None when stock's menu does not
+    offer the order (its line or Train is not green): then Esc closes the
+    menu and nothing is sent."""
+    _, middle, _, wait_map = _map()
+    line, box, target = {REPAIR: (REPAIR_LINE, REPAIR_BOX, ITEMS),
+                         TRAIN_MILITIA: (MILITIA_LINE, MILITIA, MILITIA_TRAIN)}[kind]
+    deadline = time.monotonic() + timeout
+    earlier = last_request(probe, guard, deadline)
+    shown, _ = open_menu(probe, guard, deadline, actor)
+    if not green(shown["assign"]["boxes"][0], line):
+        close_with_escape(probe, guard, deadline, "Esc closing a menu that does not offer the order")
+        no_request(probe, guard, deadline, earlier, "a menu without the order")
+        return None
+    click(probe, guard, deadline, *lit(probe, guard, deadline, 0, line, f"merc {actor}'s line {line}"), "LEFT")
+    opened = wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["second"] == box and
+                      v["assign"]["boxes"][1]["kind"] == box, f"merc {actor}'s box {box}")
+    if not green(opened["assign"]["boxes"][1], target):
+        close_with_escape(probe, guard, deadline, "Esc closing a box that does not offer the order")
+        no_request(probe, guard, deadline, earlier, "a box without the order")
+        return None
+    fee = member_of(opened["team"], actor).get("militia", [0, 0, 0])[2] if kind == TRAIN_MILITIA else 0
+    click(probe, guard, deadline, *lit(probe, guard, deadline, 1, target, f"merc {actor}'s order line"), "LEFT")
+    if fee:
+        asked = wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["message"] == MILITIA_FEE and
+                         v["assign"]["message_shown"], f"stock's fee question for merc {actor}")
+        click(probe, guard, deadline, *middle(asked["assign"]["button"]), "LEFT")
+    return receipt_after(probe, guard, deadline, earlier)
 
 
 def squad_joins(member):

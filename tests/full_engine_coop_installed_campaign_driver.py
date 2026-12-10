@@ -6,12 +6,14 @@ left, through stock Screen input only:
 1. the starter battle at A9 (a seeded victory), held for peaceful play;
 2. Omerta's story (the steps of full_engine_coop_installed_npc_dialogue.py):
    Fatima, Enrico's letter, Miguel's basement, Ira joins, back on the map at
-   A9, where militia orders are a stock refusal (no facility in Omerta);
+   A9, where stock's militia box shows Train grey (no facility in Omerta);
 3. the trip to Drassen (full_engine_coop_installed_drassen_leg.py): A9 to the
    airport D13, every battle on the way entered and won (seeded victories);
-4. militia orders in the real Drassen: each member's order is recorded,
-   applied (the stock fee leaves the shared balance) or a stock refusal with
-   its reason (the seeded Drassen probe proves the paid training itself);
+4. militia training in the real Drassen through stock's assignment menu
+   (S2f; the O key is gone): each member's Militia > Train is recorded, an
+   order where stock offers it (YES to the fee; the stock fee leaves the
+   shared balance) or nothing sent where its Train line is not green (the
+   seeded Drassen probe proves the paid training itself);
 5. the server stops with a clean checkpoint.
 Seeded victories only; queued Screen input, not physical OS input or pixels.
 """
@@ -21,7 +23,8 @@ from pathlib import Path
 import tempfile
 import time
 
-from full_engine_coop_installed_assignments import TRAIN_MILITIA, assign, shared_balance
+from full_engine_coop_installed_assign_menu import TRAIN_MILITIA, order_by_menu
+from full_engine_coop_installed_assignments import shared_balance
 from full_engine_coop_installed_campaign import paired_query
 from full_engine_coop_installed_drassen_leg import Leg, drassen_leg
 from full_engine_coop_installed_exit_grid import seed_victory
@@ -86,24 +89,26 @@ def squad_members(leg, group, timeout):
 
 
 def drassen_militia_orders(leg, timeout, evidence):
-    """Every squad member's militia order at D13: applied or a stock refusal.
-    As in stock, an applied training assignment takes the merc off the squad,
-    so the squad is read again before each order."""
+    """Every squad member's Militia > Train at D13 through stock's assignment
+    menu: an order where stock offers it (applied, or a refusal by the
+    server's own gate), nothing sent where Train is not green (stock's
+    refusal box or a grey line). As in stock, an applied training assignment
+    takes the merc off the squad, so the squad is read again before each."""
     group = evidence["omerta"]["a9_group"]
     members = squad_members(leg, group, timeout)
     before = shared_balance(leg.probes, leg.guard, timeout)
     tried, attempts = [], []
     for _ in range(2 * len(members) + 2):
-        current = squad_members(leg, group, timeout)
-        pending = [index for index, member in enumerate(current) if member not in tried]
+        pending = [member for member in squad_members(leg, group, timeout) if member not in tried]
         if not pending:
             break
-        actor, receipt = assign(leg.probes[0], leg.guard, timeout, TRAIN_MILITIA, member_steps=pending[0])
-        if actor != current[pending[0]]:
-            raise SmokeFailure(f"the assignment keys reached {actor}, not {current[pending[0]]}")
+        actor = pending[0]
+        receipt = order_by_menu(leg.probes[0], leg.guard, timeout, actor, TRAIN_MILITIA)
         tried.append(actor)
-        attempt = {"actor": actor, "outcome": receipt["outcome"], "native_detail": receipt["native_detail"]}
-        if receipt["outcome"] == APPLIED:
+        attempt = {"actor": actor, "offered": receipt is not None,
+                   "outcome": receipt["outcome"] if receipt else None,
+                   "native_detail": receipt["native_detail"] if receipt else None}
+        if receipt and receipt["outcome"] == APPLIED:
             deadline = time.monotonic() + timeout
             while actor in squad_members(leg, group, timeout):
                 if time.monotonic() > deadline:
@@ -112,14 +117,21 @@ def drassen_militia_orders(leg, timeout, evidence):
             attempt["left_squad"] = True
         attempts.append(attempt)
     if sorted(tried) != sorted(members):
-        raise SmokeFailure(f"not every squad member got a militia order: {tried} of {members}")
+        raise SmokeFailure(f"not every squad member's militia box was tried: {tried} of {members}")
     after = shared_balance(leg.probes, leg.guard, timeout)
     applied = [attempt for attempt in attempts if attempt["outcome"] == APPLIED]
     if applied and after >= before:
         raise SmokeFailure(f"an applied militia order left the balance at {before} -> {after}")
     if not applied and after != before:
         raise SmokeFailure(f"refused militia orders changed the balance {before} -> {after}")
-    return {"members": len(members), "attempts": attempts, "balance": [before, after], "applied": len(applied)}
+    return {"members": len(members), "attempts": attempts, "balance": [before, after], "applied": len(applied),
+            "not_offered": sum(1 for attempt in attempts if not attempt["offered"])}
+
+
+def militia_step(result):
+    """The summary of drassen_militia_orders' result."""
+    return (f"Drassen militia: {result['applied']} of {result['members']} members trained, "
+            f"{result['not_offered']} not offered by stock's menu")
 
 
 def main(argv=None):
@@ -166,7 +178,8 @@ def main(argv=None):
 
         # 2. Omerta's story, back on the map at A9.
         probes = omerta(leg, timeout, evidence.setdefault("omerta", {}))
-        evidence["steps"].append("Omerta: letter given, Miguel read it, Ira joined, back at A9; militia refused")
+        evidence["steps"].append("Omerta: letter given, Miguel read it, Ira joined, back at A9; "
+                                 "militia Train grey (no facility)")
 
         # 3. The trip to Drassen from where Omerta left the squad.
         leg.adopt(probes, OMERTA_RECONNECTS)
@@ -176,8 +189,7 @@ def main(argv=None):
 
         # 4. Militia orders in the real Drassen.
         evidence["drassen_militia"] = drassen_militia_orders(leg, timeout, evidence)
-        evidence["steps"].append(f"Drassen militia: {evidence['drassen_militia']['applied']} of "
-                                 f"{evidence['drassen_militia']['members']} orders applied")
+        evidence["steps"].append(militia_step(evidence["drassen_militia"]))
 
         # 5. A clean stop.
         for client in clients:

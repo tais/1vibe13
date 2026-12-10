@@ -94,47 +94,21 @@ void Travel()
 	}
 }
 
-void AssignmentMode()
+// S2f: assignments come from stock's assignment menu on the list (S2c-S2e);
+// no strategic key gives one any more (the O key's assignment mode is gone).
+void NoAssignmentKeys()
 {
 	Fixture f;
 	f.groups.groups[0].memberCount = 2; f.groups.groups[1].firstMember = 2;
 	f.groups.memberCount = 3; f.groups.members[1].actor = {3, 7}; f.groups.members[2].actor = {2, 1};
-	CHECK(!f.press(Key::Assign) && f.input.assigning() && f.input.assignmentCode() == 1,
-		"O opens assignment mode on the selected group's first merc with Squad offered first");
-	const auto* member = f.input.assignedMember(f.groups);
-	CHECK(member && member->actor == (TacticalEntityId{1, 1}), "the first member of the selected group is addressed");
-	(void)f.press(Key::NextGroup);
-	member = f.input.assignedMember(f.groups);
-	CHECK(f.input.assigning() && member && member->actor == (TacticalEntityId{3, 7}) &&
-		f.input.selected() == (StrategicGroupId{1, 10}), "in assignment mode the group keys pick the merc, not the group");
-	(void)f.press(Key::South);
-	auto doctor = f.press(Key::Confirm);
-	CHECK(doctor && doctor->action == CoopCampaignAction::SetAssignment && doctor->destinationX == 2 && !doctor->destinationY &&
-		doctor->decision == (3u | (std::uint64_t(7) << 16)) && !doctor->group.valid() && !f.input.assigning(),
-		"Down then Enter submits Doctor for exactly the addressed merc and leaves the mode");
-	(void)f.press(Key::Assign);
-	for (int i = 0; i < 4; ++i) (void)f.press(Key::South);
-	CHECK(f.input.assignmentCode() == 5, "the fifth choice is self-training");
-	(void)f.press(Key::East); (void)f.press(Key::East);
-	auto train = f.press(Key::Confirm);
-	CHECK(train && train->destinationX == 5 && train->destinationY == 3, "Right picks the stat to train (1-based)");
-	(void)f.press(Key::Assign); (void)f.press(Key::North);
-	CHECK(f.input.assignmentCode() == 8, "Up wraps to the last choice (wake up)");
-	(void)f.press(Key::North); (void)f.press(Key::North);
-	CHECK(f.input.assignmentCode() == 6, "militia training sits between self-training and rest");
-	(void)f.press(Key::West);
-	CHECK(f.input.assignmentStat() == 9, "Left wraps the stat to the last trainable one");
-	auto militia = f.press(Key::Confirm);
-	CHECK(militia && militia->destinationX == 6 && militia->destinationY == 1,
-		"the militia order carries the player's yes to the sector's fee (S2e)");
-	(void)f.press(Key::Assign);
-	(void)f.press(Key::Cancel);
-	CHECK(!f.input.assigning() && !f.press(Key::Confirm), "Esc leaves the mode without a request");
-	(void)f.press(Key::Assign); f.groups.revision = 2;
-	CHECK(!f.press(Key::Confirm) && !f.input.assigning(), "a new group observation cancels a pending assignment");
-	f.groups.groups[0].betweenSectors = true; f.groups.groups[0].nextX = 10; f.groups.groups[0].nextY = 1;
-	(void)f.press(Key::Assign);
-	CHECK(!f.input.assigning(), "a travelling group cannot be reassigned");
+	for (unsigned key = 1; key < static_cast<unsigned>(Key::Count); ++key)
+	{
+		const auto first = f.press(static_cast<Key>(key));
+		const auto then = f.press(Key::Confirm);
+		CHECK((!first || first->action != CoopCampaignAction::SetAssignment) &&
+			(!then || then->action != CoopCampaignAction::SetAssignment), "no strategic key orders an assignment");
+		f.input.cancel();
+	}
 }
 
 // Stock's contract menu from the list's contract column (S2b).
@@ -1104,8 +1078,8 @@ void MapPlot()
 	// the plot when one is armed, and every prompt when a plot starts).
 	Fixture keys;
 	CHECK(!keys.input.armed(), "nothing armed at first");
-	(void)keys.press(Key::Assign);
-	CHECK(keys.input.assigning() && keys.input.armed(), "the assignment prompt counts as armed");
+	(void)keys.press(Key::TimeLead);
+	CHECK(keys.input.timeLeadArmed() && keys.input.armed(), "the time-lead prompt counts as armed");
 	keys.input.cancel();
 	CHECK(!keys.input.armed(), "cancel clears it");
 	(void)keys.press(Key::East);
@@ -1367,10 +1341,9 @@ void MapTeam()
 	CHECK(plot.start(&f.groups, {1, 10}, false) == FullEngineCoopClientMapPlot::Answer::None && !plot.plotting(),
 		"nothing while disabled, and the plot ends");
 	f.input.synchronize(&f.status, &f.groups, true, false);
-	f.input.select({2, 20}, 0);
+	f.input.select({2, 20});
 	f.input.synchronize(&f.status, &f.groups, true, false);
-	CHECK(f.input.selected() == (StrategicGroupId{2, 20}) && f.input.assignedMember(f.groups) &&
-		f.input.assignedMember(f.groups)->actor == (TacticalEntityId{2, 1}), "the keys follow the list's merc");
+	CHECK(f.input.selected() == (StrategicGroupId{2, 20}), "the keys follow the list's merc's squad");
 }
 
 // Stock's map time controls over the replicated clock (S3).
@@ -1535,4 +1508,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); AssignmentMode(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); NoAssignmentKeys(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); TimeLeadConfirmation(); EnterSectorConfirmation(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }

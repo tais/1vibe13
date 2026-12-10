@@ -7,7 +7,9 @@ full loyalty, volunteers, the squad moved to D13, its first merc a leader)
 and, for this probe, takes all leadership from the squad's second merc. It
 also sends the leader's training order once without the player's yes to the
 unpaid fee (parameter 0): the server refuses it (FeeNotAgreed) and charges
-nothing.
+nothing. Stock's menu never sends an order its gates refuse, so the host also
+sends the leaderless merc's training with the yes: the server's own stock
+gate refuses it (Refused), again before charging.
 
 On client A the second merc's Militia line opens stock's militia box beside
 the main box, level with the Militia line, with stock's Train and Cancel.
@@ -47,14 +49,16 @@ ROOT = Path(__file__).resolve().parents[1]
 SEEDED = re.compile(r"\[co-op entry test\] drassen seeded: group=(\d+); leader=(\d+):(\d+); loyalty=(\d+); "
                     r"volunteers=(-?\d+); balance=(-?\d+)")
 BOX_SEEDED = re.compile(r"\[co-op entry test\] militia box seeded: leaderless=(\d+):(\d+); unagreed=(\d+); "
-                        r"assignment=(-?\d+); charged=(-?\d+); fee=(-?\d+)")
-# The model's messages (FullEngineCoopClientMapAssign::Message), past the squad box's.
-MILITIA_LEADERSHIP, MILITIA_FEE = 12, 16
+                        r"assignment=(-?\d+); charged=(-?\d+); fee=(-?\d+); refused=(\d+); "
+                        r"refused_assignment=(-?\d+)")
+# The model's messages, the co-op militia code and stock's TRAIN_TOWN, as the
+# assignment menu probe has them.
+MILITIA_LEADERSHIP, MILITIA_FEE, TRAIN_MILITIA = menu.MILITIA_LEADERSHIP, menu.MILITIA_FEE, menu.TRAIN_MILITIA
+NATIVE_TRAIN_TOWN = menu.NATIVE[menu.TRAIN_MILITIA]
 # The team record's militia reasons (CoopCampaignMilitiaRefusal).
 REFUSED_LEADERSHIP = 4
-# DedicatedCoopAssignmentCode::FeeNotAgreed; the co-op assignment code for militia training.
-FEE_NOT_AGREED, TRAIN_MILITIA = 10, 6
-NATIVE_TRAIN_TOWN = 48
+# DedicatedCoopAssignmentCode::Refused and ::FeeNotAgreed.
+REFUSED, FEE_NOT_AGREED = 6, 10
 
 
 def parse_arguments(argv=None):
@@ -78,7 +82,8 @@ def parse_seed(text):
         return None
     return {"leader": [int(drassen.group(2)), int(drassen.group(3))], "balance": int(drassen.group(6)),
             "leaderless": [int(box.group(1)), int(box.group(2))], "unagreed": int(box.group(3)),
-            "assignment": int(box.group(4)), "charged": int(box.group(5)), "fee": int(box.group(6))}
+            "assignment": int(box.group(4)), "charged": int(box.group(5)), "fee": int(box.group(6)),
+            "refused": int(box.group(7)), "refused_assignment": int(box.group(8))}
 
 
 def leadership_text(name):
@@ -213,10 +218,13 @@ def main(argv=None):
         evidence["seed"] = seed
         if not seed:
             raise SmokeFailure("the militia box fixture did not report its seed")
-        # The server refused the leader's order without the player's yes to the fee, before charging.
+        # The server refused the leader's order without the player's yes to the fee, and the
+        # leaderless merc's order with it (its own stock gate), both before charging anything.
         if (seed["unagreed"] != FEE_NOT_AGREED or seed["charged"] != 0 or seed["fee"] <= 0 or
                 seed["assignment"] == NATIVE_TRAIN_TOWN):
             raise SmokeFailure(f"the server did not refuse the unagreed fee before charging it: {seed}")
+        if seed["refused"] != REFUSED or seed["refused_assignment"] == NATIVE_TRAIN_TOWN:
+            raise SmokeFailure(f"the server's stock gate did not refuse the leaderless merc's agreed order: {seed}")
         _, _, _, wait_map = menu._map()
         leader, leaderless = seed["leader"], seed["leaderless"]
         wait_map(probes[0], guard, time.monotonic() + timeout, menu.A9, lambda v: v["shown"] and v["team"]["shown"] and
@@ -231,7 +239,7 @@ def main(argv=None):
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
         print(f"PASS: in seeded Drassen the server refused the leader's training without a yes to the ${seed['fee']} "
-              f"fee and charged nothing; merc {leaderless}'s militia box showed Train yellow and stock's box "
+              f"fee and the leaderless merc's with it (stock's gate), charging nothing; merc {leaderless}'s militia box showed Train yellow and stock's box "
               f"{evidence['yellow']['text']!r}, OK and Cancel left without a request; merc {leader}'s green Train "
               f"closed the menu and asked {evidence['fee']['question']!r}: NO sent nothing, YES trained the merc "
               f"(TRAIN_TOWN on both lists) and the shared balance paid exactly the fee "
