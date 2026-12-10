@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -361,6 +362,54 @@ def answer_reinforcements(probe, ui, call, deadline, guard):
     return {"answer": "yes" if call else "no", "point": point, "box": shown, "ui": fresh}
 
 
+NOTICE_TEXT = re.compile(r"^Squad (\S.*) has noticed someone in sector ([A-P]\d{1,2}): ")
+
+
+def notice_box(probe, guard, deadline, sector, end, within=20):
+    """Stock's notice that a squad has noticed someone (S4c) as the client
+    last drew it, in the box the assignment menu's question uses: stock's
+    text with the squad and `sector` (a label like "B9"), OK alone where the
+    route ends and Continue and Stop on the way."""
+    labels = ["OK", ""] if end else ["Continue", "Stop"]
+    until = min(deadline, time.monotonic() + within)
+    seen = None
+    while time.monotonic() < until:
+        reply = probe.receive(probe.send("MAP", 9, 1), ("map", "error"), deadline, guard)
+        if reply.get("kind") != "map":
+            raise SmokeFailure(f"the client refused MAP: {reply}")
+        seen = reply.get("assign")
+        text = seen.get("text") if isinstance(seen, dict) else None
+        match = NOTICE_TEXT.match(text) if isinstance(text, str) else None
+        if (match and match.group(2) == sector and seen.get("message_shown") and not seen.get("message") and
+                seen.get("button_count") == len([label for label in labels if label]) and
+                [seen.get("label"), seen.get("label_no")] == labels):
+            return dict(seen, squad=match.group(1))
+        time.sleep(0.1)
+    raise SmokeFailure(f"stock's notice for {sector} never showed with {labels}: {seen}")
+
+
+def answer_notice(probe, ui, button, sector, end, deadline, guard):
+    """A left click on stock's notice (S4c), the way a player answers it:
+    "button" is OK (where the route ends) or Continue, "button_no" Stop. The
+    click goes out only while the Screen still shows `ui`'s session and
+    decision with no request in flight; the client acts on the release over
+    the button. Returns the click's evidence; its "ui" is the Screen view the
+    click answered."""
+    if not validate_ui(ui) or not ui["enabled"] or ui["action_pending"] or ui["time_pending"] or not ui["decision"]:
+        raise SmokeFailure("the notice is unavailable or already awaiting a receipt")
+    shown = notice_box(probe, guard, deadline, sector, end)
+    fresh = query(probe, "CAMPAIGN_UI", "campaign_ui", deadline, guard)
+    if (not validate_ui(fresh) or not fresh["enabled"] or fresh["action_pending"] or fresh["time_pending"] or
+            any(fresh[field] != ui[field] for field in ("session", "decision"))):
+        raise SmokeFailure("the strategic Screen changed before the notice's click")
+    x, y, width, height = shown[button]
+    point = [x + width // 2, y + height // 2]
+    reply = probe.receive(probe.send("CLICK", *point, "LEFT"), ("click", "error"), deadline, guard)
+    if reply.get("kind") != "click" or not reply.get("queued"):
+        raise SmokeFailure(f"the notice's {button} click at {point} was not queued: {reply}")
+    return {"button": button, "point": point, "box": shown, "ui": fresh}
+
+
 TRAVEL_ACTION = 1
 
 
@@ -497,11 +546,16 @@ def clock_caught_up(probe, deadline, guard, receipt, action):
     """The client's clock once it reflects an applied time answer (its control
     revision); true when it shows `action`'s setting, false when the server
     stopped the clock after it (an arrival, a native event), as a player's
-    clock stops."""
+    clock stops. A clock started after an arrival still carries stock's time
+    interrupt (gfTimeInterrupt) until its first step clears it
+    (ProcessPendingGameEvents); the clearing is a new time-control revision
+    too, so a running clock has caught up only once it is clear, or the next
+    press could race it and be refused as stale."""
     until = min(deadline, time.monotonic() + 20)
     while True:
         status = clock_status(probe, deadline, guard)
-        if status["time_control_revision"] >= receipt["result_control_revision"]:
+        settled = action == TIME_PAUSE or not clock_running(status) or not status["time_interrupted"]
+        if status["time_control_revision"] >= receipt["result_control_revision"] and settled:
             break
         if time.monotonic() > until:
             raise SmokeFailure(f"the client's clock never caught up with time action {action}")

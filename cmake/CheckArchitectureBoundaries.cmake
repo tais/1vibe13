@@ -7873,7 +7873,7 @@ require_ordered_fragments(coop_map_battle_model_source
   "request.action = yes ? Action::AcceptReinforcements : Action::DeclineReinforcements;")
 require_ordered_fragments(coop_map_battle_screen_source
   "The co-op Screen must ask the reinforcement question in stock's YES/NO box, in stock's text, and send only the box's answer"
-  "if (!MapReinforcementShown) RenderFullEngineCoopClientMapAssignMessage(nullptr);"
+  "if (!MapReinforcementShown && !MapNoticeShown) RenderFullEngineCoopClientMapAssignMessage(nullptr);"
   "GetSectorIDString(static_cast<INT16>(campaign->arrival.x), static_cast<INT16>(campaign->arrival.y), 0, sector, FALSE);"
   "swprintf(MapReinforcementText, gzCWStrings[0], sector);"
   "message.ok = pMessageStrings[MSG_YES];"
@@ -7983,9 +7983,8 @@ foreach(coop_travel_keys_fragment IN ITEMS "TAB" "ARROW" "'['" "']'" "Key::Trave
   endif()
 endforeach()
 require_ordered_fragments(coop_travel_keys_campaign_keys
-  "The campaign keys must keep only Enter and Esc for T's hand-over, and A, S and T"
+  "The campaign keys must keep only Enter and Esc for T's hand-over, and T"
   "case ENTER: return Key::Confirm;" "case ESC: return Key::Cancel;"
-  "case 'a': case 'A': return Key::Acknowledge;" "case 's': case 'S': return Key::Stop;"
   "case 't': case 'T': return Key::TimeLead;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapTeam.h" coop_travel_keys_team_source)
 require_ordered_fragments(coop_travel_keys_team_source
@@ -8020,6 +8019,88 @@ require_ordered_fragments(coop_map_battle_driver_source
   "constexpr std::array<UINT32, 22> keys{{0, 0, 0, 0, 0, 0,"
   "{\"LEFT\", LEFTARROW}, {\"RIGHT\", RIGHTARROW},"
   "{\"UP\", UPARROW}, {\"DOWN\", DNARROW}, {\"PGUP\", PGUP}, {\"PGDN\", PGDN}};")
+
+# S4c: stock's notice when a squad comes upon someone nobody has spoken to in
+# the wilderness (HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote). The
+# client shows its text with the squad and sector in DoScreenIndependantMessageBox's
+# box: OK where the route ends, Continue and Stop (pUpdatePanelButtons) on the
+# way, with stock's message-box keys; Stop also selects the squad's sector,
+# as stock's callback does. OK and Continue arrive safely as stock's
+# callback does, which walks a route on (Phase 6.1's own path); Stop clears
+# it; there is no Stop where the route ends. The A and S keys are gone. The
+# squad (the first merc's assignment) rides in status byte 111.
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignStatus.h" coop_notice_status_source)
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignArrival.h" coop_notice_arrival_source)
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignAction.h" coop_notice_policy_source)
+foreach(coop_notice_pair IN ITEMS
+    "coop_travel_keys_input_source|Key::Acknowledge"
+    "coop_travel_keys_input_source|Key::Stop"
+    "coop_travel_keys_input_source|Cancel, Acknowledge, Stop"
+    "coop_map_battle_screen_source|return Key::Acknowledge;"
+    "coop_map_battle_screen_source|return Key::Stop;"
+    "coop_map_battle_screen_source|A: acknowledge this destination notice"
+    "coop_map_battle_screen_source|S: stop the interrupted route"
+    "coop_map_battle_driver_source|ENTER, ESC, 'a', 's'"
+    "coop_notice_policy_source|request.action == CoopCampaignAction::StopArrival || arrival.finalDestination"
+    "coop_map_battle_arrival_source|reply == DedicatedCoopArrivalReply::Acknowledge && !pending.finalDestination"
+    "coop_map_battle_arrival_source|ValidNpcStopPaths")
+  string(FIND "${coop_notice_pair}" "|" coop_notice_bar)
+  string(SUBSTRING "${coop_notice_pair}" 0 ${coop_notice_bar} coop_notice_variable)
+  math(EXPR coop_notice_bar "${coop_notice_bar} + 1")
+  string(SUBSTRING "${coop_notice_pair}" ${coop_notice_bar} -1 coop_notice_fragment)
+  string(FIND "${${coop_notice_variable}}" "${coop_notice_fragment}" coop_notice_position)
+  if(NOT coop_notice_position EQUAL -1)
+    message(FATAL_ERROR "Stock's notice box answers a squad that noticed someone, with Continue on the way (S4c); found '${coop_notice_fragment}'")
+  endif()
+endforeach()
+require_ordered_fragments(coop_notice_status_source
+  "The status record must carry a wilderness notice's squad in byte 111, and only there"
+  "bytes[111] = arrival.squad;" "arrival.squad = bytes[111];")
+require_ordered_fragments(coop_notice_arrival_source
+  "Only a wilderness notice may name a squad, and a decision cannot change it"
+  "std::uint8_t squad = 0;" "a.squad == b.squad"
+  "((value.finalDestination || value.squad) && value.kind != CoopCampaignArrivalKind::WildernessNpc)"
+  "candidate.squad == previous.squad")
+require_ordered_fragments(coop_notice_policy_source
+  "The shared policy must take stock's OK and Continue anywhere and Stop only on the way"
+  "(request.action == CoopCampaignAction::AcknowledgeArrival || !arrival.finalDestination)")
+require_ordered_fragments(coop_map_battle_arrival_source
+  "The server must read the notice's squad from the group's first merc, as stock's text does, and publish it"
+  "if (captured.kind == CoopCampaignArrivalKind::WildernessNpc) captured.squad = decision->squad;"
+  "const TacticalActor* first = ResolvePlayerGroupMember(group->pPlayerList);"
+  "candidate.squad = static_cast<std::uint8_t>(first->assignment().current());")
+require_ordered_fragments(coop_map_battle_model_source
+  "The notice box must stand only for a pending wilderness notice on the map and send stock's answers for that decision"
+  "status->arrival.kind == CoopCampaignArrivalKind::WildernessNpc &&"
+  "status->arrival.stage == CoopCampaignArrivalStage::Pending;"
+  "if (!Noticing(status) || !usable || pending || (!go && status->arrival.finalDestination)) return {};"
+  "request.decision = status->arrival.decision;"
+  "request.action = go ? Action::AcknowledgeArrival : Action::StopArrival;")
+require_ordered_fragments(coop_travel_keys_input_source
+  "No campaign key may answer an arrival or arm anything beside one"
+  "None, Confirm, Cancel, TimeLead, Count"
+  "if (status->arrival.decision) return {};")
+require_ordered_fragments(coop_map_battle_screen_source
+  "The co-op Screen must show stock's notice in stock's text and buttons, with stock's message-box keys, and send only its answer"
+  "swprintf(MapNoticeText, pLandMarkInSectorString[1], gSquadNameVector[squad].c_str(), sector);"
+  "else swprintf(MapNoticeText, pLandMarkInSectorString[0], static_cast<int>(squad) + 1, sector);"
+  "message.ok = arrival.finalDestination ? pMessageStrings[MSG_OK] : pUpdatePanelButtons[0];"
+  "message.no = arrival.finalDestination ? nullptr : pUpdatePanelButtons[1];"
+  "MapNoticeShown = MapShown && FullEngineCoopClientMapBattle::Noticing(campaign) && FullEngineCoopClientMapAssignReady();"
+  "if (!MapNoticeShown || campaign == nullptr || !GetFullEngineCoopClientMapAssignDrawn().message) return false;"
+  "(end && (event.usParam == ESC || event.usParam == 'n' || event.usParam == 'o')))) answer = 0;"
+  "const auto request = FullEngineCoopClientMapBattle::Notice(answer == 0, campaign, inputs.usable, inputs.pending);"
+  "if (answer == 1 && !HaveSendResult && IsTheCursorAllowedToHighLightThisSector(arrival.x, arrival.y))"
+  "MapTeam.selectSector({arrival.x, arrival.y, arrival.z}, MapPlot.plotting());"
+  "RenderMapNotice(haveCampaign ? &campaign : nullptr);"
+  "if (HandleMapReinforcementInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;"
+  "if (HandleMapNoticeInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;"
+  "if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;")
+require_ordered_fragments(coop_map_battle_driver_source
+  "The test client must keep A and S unbound and report the box's button words"
+  "ENTER, ESC, 0, 0, 0, 0, 0, 0, 0, 0, 'o', 0, 't', 'y', 'n', SPACE}};"
+  "PrintAsciiField(\"label\", drawn.labels[0].data());"
+  "PrintAsciiField(\"label_no\", drawn.labels[1].data());")
 
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a
@@ -19695,13 +19776,14 @@ require_ordered_fragments(coop_arrival_defer "Arrival capture lost worldless/bin
 extract_brace_bounded_slice(coop_arrival_source
   "DedicatedCoopArrivalReplyResult ReplyToDedicatedCoopArrival(std::uint64_t decision,\n\tDedicatedCoopArrivalReply reply) noexcept"
   coop_arrival_reply "Cannot bound exact NPC reply entry")
-require_ordered_fragments(coop_arrival_reply "NPC reply lost exact request/context/type checks or native stop/acknowledge-only semantics"
+require_ordered_fragments(coop_arrival_reply "NPC reply lost exact request/context/type checks or stock's OK, Continue and Stop"
   "decision != pending.id" "gfProcessingGameEvents" "!IsDedicatedCoopStarterMissionMapReady()"
-  "pending.kind != DedicatedCoopArrivalKind::WildernessNpc" "!pending.finalDestination"
+  "pending.kind != DedicatedCoopArrivalKind::WildernessNpc" "(reply == DedicatedCoopArrivalReply::Stop && pending.finalDestination)"
   "CaptureDedicatedCoopCampaignGroups(groups)" "ResolveJa2StrategicGroup(pending.group)"
-  "group->ubSectorX != pending.x" "GroupAtFinalDestination(group)" "ValidNpcStopPaths(*group)" "ClearMercPathsAndWaypointsForAllInGroup(group)"
+  "group->ubSectorX != pending.x" "GroupAtFinalDestination(group)" "if (!pending.finalDestination && !ValidNpcRoutePaths(*group))"
+  "ClearMercPathsAndWaypointsForAllInGroup(group)"
   "PlayerGroupArrivedSafelyInSector(group, FALSE)" "bound->decisions_[--bound->count_] = {}" "PauseGame()")
-extract_brace_bounded_slice(coop_arrival_source "bool ValidNpcStopPaths(const GROUP& group) noexcept"
+extract_brace_bounded_slice(coop_arrival_source "bool ValidNpcRoutePaths(const GROUP& group) noexcept"
   coop_arrival_stop_paths "Cannot bound native NPC route cleanup preflight")
 require_ordered_fragments(coop_arrival_stop_paths "NPC stop must reject aliased/cyclic/incoherent actor paths before native destruction"
   "members == heads.size()" "std::find(heads.begin(), heads.begin() + members, head)"

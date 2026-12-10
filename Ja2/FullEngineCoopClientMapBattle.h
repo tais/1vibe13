@@ -128,6 +128,28 @@ inline std::optional<CoopSession::CoopCampaignActionRequest> Answer(bool yes,
 	return request;
 }
 
+// Stock's notice when a squad comes upon someone it has not spoken to in the
+// wilderness (S4c): HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote's
+// box, OK where the route ends and Continue or Stop on the way. OK and
+// Continue go on as stock's callback does; Stop ends the route there.
+inline bool Noticing(const CoopSession::CoopCampaignStatus* status) noexcept
+{
+	using namespace CoopSession;
+	return status != nullptr && ValidCoopCampaignStatus(*status) && status->phase == CoopCampaignPhase::Strategic &&
+		!status->meanwhile.id && status->arrival.decision && status->arrival.kind == CoopCampaignArrivalKind::WildernessNpc &&
+		status->arrival.stage == CoopCampaignArrivalStage::Pending;
+}
+inline std::optional<CoopSession::CoopCampaignActionRequest> Notice(bool go,
+	const CoopSession::CoopCampaignStatus* status, bool usable, bool pending) noexcept
+{
+	if (!Noticing(status) || !usable || pending || (!go && status->arrival.finalDestination)) return {};
+	using Action = CoopSession::CoopCampaignAction;
+	CoopSession::CoopCampaignActionRequest request;
+	request.decision = status->arrival.decision;
+	request.action = go ? Action::AcknowledgeArrival : Action::StopArrival;
+	return request;
+}
+
 // The two lists: the living mercs (no vehicles), in slot order, those in the
 // battle in the top list (stock asks PlayerMercInvolvedInThisCombat). Only a
 // team that agrees with the battle's counts is listed, so a team from before

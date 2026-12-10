@@ -330,9 +330,11 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 	const auto& arrival = status.arrival;
 	if (request.decision != arrival.decision) return Outcome::Stale;
 	if (arrival.stage == CoopCampaignArrivalStage::Failed) return Outcome::Failed;
+	// Stock's notice box (S4c): OK where the route ends, Continue or Stop on
+	// the way. Acknowledging is OK and Continue alike; only a route can stop.
 	if (request.action == CoopCampaignAction::AcknowledgeArrival || request.action == CoopCampaignAction::StopArrival)
 		return arrival.kind == CoopCampaignArrivalKind::WildernessNpc && arrival.stage == CoopCampaignArrivalStage::Pending &&
-			(request.action == CoopCampaignAction::StopArrival || arrival.finalDestination) ? Outcome::Applied : Outcome::Unsupported;
+			(request.action == CoopCampaignAction::AcknowledgeArrival || !arrival.finalDestination) ? Outcome::Applied : Outcome::Unsupported;
 	if (request.action == CoopCampaignAction::AcceptReinforcements || request.action == CoopCampaignAction::DeclineReinforcements)
 		return arrival.kind == CoopCampaignArrivalKind::Battle && arrival.stage == CoopCampaignArrivalStage::ReinforcementsRequired
 			? Outcome::Applied : Outcome::Unsupported;

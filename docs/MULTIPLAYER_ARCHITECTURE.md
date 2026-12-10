@@ -755,19 +755,24 @@ armed choice. Installed qualification requires an explicit surrender choice;
 it never supplies an automatic answer. The capture continuation is connected
 but captivity and its persistence are not yet qualified.
 
-The ordinary worldless co-op Screen provides group selection with `Tab`/`]`
-and `[`, arrow-key adjacent destination selection and `Enter`/`Esc` confirmation
-or cancellation. It shows native transit destination and arrival time rather
-than predicting movement. Supported NPC notices expose final-destination `A`
-acknowledgment or interrupted-route `S` stop. A sole prepared battle exposes `E`
-for the native forced insertion or explicit Spread choice, and permitted `R`
-retreat requires `Enter` confirmation. Held keys cannot repeat commands; changed
-control/group/decision context cancels armed choices. Outstanding time or action
-requests disable both families until their terminal result. Neither these
-controls nor their input helper perform local campaign simulation.
+The ordinary worldless co-op Screen draws stock's strategic map and takes
+stock's map controls. Travel is plotted with the mouse: a click on the
+squad's sector, then on the destination twice. Left, Right, PgUp and PgDn
+pick mercs in the team list; the time leader runs the clock with the controls
+under the map (+, -, Space, the Pause key and a click on the clock). Arrival
+decisions open stock's boxes: a prepared battle stock's pre-battle panel
+(Autoresolve, Go to Sector, Retreat), the reinforcement question stock's
+YES/NO box, and a squad that noticed someone in the wilderness stock's
+"Squad N has noticed someone in sector X" box, with OK where the route ends
+and Continue or Stop on the way. It shows native transit destination and
+arrival time rather than predicting movement. `Enter` and `Esc` remain only
+for the `T` time-lead hand-over. Held keys cannot repeat commands; changed
+control/group/decision context cancels armed choices. Outstanding time or
+action requests disable both families until their terminal result. Neither
+these controls nor their input helpers perform local campaign simulation.
 
-This is implemented source behavior, not a new installed two-client
-travel/encounter acceptance result. Multiple legs, crossing-group rescheduling,
+Installed two-client probes cover these controls; each slice's evidence is
+in [COOP_COMPLETION.md](COOP_COMPLETION.md). Crossing-group rescheduling,
 remaining preparation contexts, manual deployment, autoresolve and a complete
 strategic interface remain unfinished. Hiring/shared spending permission is
 also shared by user policy, but the authoritative transactions and client

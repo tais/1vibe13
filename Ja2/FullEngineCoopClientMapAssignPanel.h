@@ -75,6 +75,8 @@ struct FullEngineCoopClientMapAssignDrawn
 	std::array<std::int32_t, 2> buttonX{}, buttonY{};
 	std::int32_t buttonWidth = 0, buttonHeight = 0, pressed = -1;
 	std::array<wchar_t, 160> text{};
+	// The buttons' words, OK or YES first (S4c: Continue and Stop).
+	std::array<std::array<wchar_t, 24>, 2> labels{};
 };
 
 // Loads stock's pictures once (the shared map boxes); false (logged) leaves the menu off.

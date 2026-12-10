@@ -172,10 +172,13 @@ void PolicyAndState()
 	npc.stage = CoopCampaignArrivalStage::Pending; npc.x = 10; npc.y = 1; npc.pendingCount = 1;
 	f.observeArrival(npc);
 	CHECK(allowed(f.request()) == CoopCampaignActionOutcome::Unavailable, "travel cannot bypass an arrival decision");
-	CHECK(allowed(f.arrival(CoopCampaignAction::AcknowledgeArrival)) == CoopCampaignActionOutcome::Unsupported &&
-		allowed(f.arrival(CoopCampaignAction::StopArrival)) == CoopCampaignActionOutcome::Applied, "retained NPC route requires explicit stop");
+	CHECK(allowed(f.arrival(CoopCampaignAction::AcknowledgeArrival)) == CoopCampaignActionOutcome::Applied &&
+		allowed(f.arrival(CoopCampaignAction::StopArrival)) == CoopCampaignActionOutcome::Applied,
+		"on the way, stock's box offers Continue and Stop (S4c)");
 	npc.decision = 2; npc.finalDestination = true; f.observeArrival(npc);
-	CHECK(allowed(f.arrival(CoopCampaignAction::AcknowledgeArrival)) == CoopCampaignActionOutcome::Applied, "finished NPC trip supports acknowledgment");
+	CHECK(allowed(f.arrival(CoopCampaignAction::AcknowledgeArrival)) == CoopCampaignActionOutcome::Applied &&
+		allowed(f.arrival(CoopCampaignAction::StopArrival)) == CoopCampaignActionOutcome::Unsupported,
+		"where the route ends, stock's box offers only OK");
 	r = f.arrival(CoopCampaignAction::StopArrival); --r.decision;
 	CHECK(allowed(r) == CoopCampaignActionOutcome::Stale, "older decision cannot answer its replacement");
 	CoopCampaignArrival battle; battle.decision = 3; battle.kind = CoopCampaignArrivalKind::Battle;

@@ -217,7 +217,7 @@ void TestArrivalCodecAndText()
 		auto bad = bytes; bad[at] |= at == 74 ? 64 : 32; out = s;
 		CHECK(!DecodeCoopCampaignStatus(bad.data(), bad.size(), out) && SameCoopCampaignStatus(s, out), "reserved arrival bits/bytes rejected transactionally");
 	}
-	for (unsigned fault = 0; fault < 20; ++fault)
+	for (unsigned fault = 0; fault < 21; ++fault)
 	{
 		auto bad = s;
 		switch (fault)
@@ -245,6 +245,7 @@ void TestArrivalCodecAndText()
 				bad.arrival.stage = Stage::Pending; bad.arrival.involvedMercs = bad.arrival.uninvolvedMercs = 0;
 				bad.arrival.nativeEnterSector = bad.arrival.nativeRetreat = bad.arrival.nativePlacement = false;
 				bad.arrival.enemies = 0; bad.arrival.enemiesKnown = false; break;
+			case 20: bad.arrival.squad = 1; break;  // only a wilderness notice names a squad (S4c)
 		}
 		auto encoded = bytes;
 		CHECK(!EncodeCoopCampaignStatus(bad, encoded) && encoded == bytes, "invalid native decision/clock combination cannot replace the observation");
@@ -269,6 +270,16 @@ void TestArrivalCodecAndText()
 				text.arrivalDetail[0] && !text.arrival.back() && !text.arrivalDetail.back(), "maximum IDs/counts and native stages render within bounded text");
 			if (stage == 3) CHECK(std::wcsstr(text.arrivalDetail.data(), L"militia reinforcement"), "reinforcement choice is distinguished from a pending world load");
 		}
+	// A wilderness notice names its squad for stock's text (S4c), in byte 111.
+	{
+		auto notice = s; auto& a = notice.arrival;
+		a = {}; a.decision = 5; a.kind = Kind::WildernessNpc; a.stage = Stage::Pending; a.x = 9; a.y = 2; a.pendingCount = 1; a.squad = 19;
+		CHECK(EncodeCoopCampaignStatus(notice, bytes) && bytes[111] == 19 && DecodeCoopCampaignStatus(bytes.data(), bytes.size(), out) &&
+			SameCoopCampaignStatus(notice, out) && out.arrival.squad == 19, "a wilderness notice's squad roundtrips in byte 111");
+		auto other = a; other.squad = 3;
+		CHECK(!SameCoopCampaignArrival(a, other) && !ValidCoopCampaignArrivalReplacement(a, other, a.decision) &&
+			ValidCoopCampaignArrivalReplacement(a, a, a.decision), "a decision cannot change the squad it names");
+	}
 	s.arrival = {};
 	text = BuildFullEngineCoopClientCampaignStatusText(&s, true);
 	CHECK(!text.arrival[0] && !text.arrivalDetail[0], "resolved arrival erases old decision text");
@@ -317,7 +328,7 @@ void TestBattleNoticeObservation()
 	{
 		auto bad = bytes; bad[at] = 1; decoded = status;
 		CHECK(!DecodeCoopCampaignStatus(bad.data(), bad.size(), decoded) && SameCoopCampaignStatus(status, decoded),
-			"all reserved notice bytes reject corruption without replacing the committed observation");
+			"the arrival's enemies and squad beside the notice reject corruption with no arrival waiting");
 	}
 	status.battleNotice.sectorControlLost = true;
 	CHECK(EncodeCoopCampaignStatus(status, bytes) && bytes[108] == 1 &&
@@ -417,7 +428,7 @@ void TestMilitiaBattleNotice()
 			"a sector-lost notice always reports the loss, carries no counts and lives on the map"); }
 	(void)EncodeCoopCampaignStatus(status, bytes);
 	auto corrupt = bytes; corrupt[111] = 1;
-	CHECK(!DecodeCoopCampaignStatus(corrupt.data(), corrupt.size(), decoded), "the last notice byte stays reserved");
+	CHECK(!DecodeCoopCampaignStatus(corrupt.data(), corrupt.size(), decoded), "byte 111 is only a wilderness notice's squad (S4c)");
 }
 
 void TestSurrenderObservation()

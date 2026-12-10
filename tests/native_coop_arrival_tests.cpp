@@ -571,7 +571,7 @@ int main(int argc, char** argv)
 	else if (stale)
 	{
 		CHECK(ReleaseJa2StrategicGroup(group) && AdoptJa2StrategicGroup(group) && GetJa2StrategicGroupId(20) != identity, "same raw slot reincarnated");
-		CHECK(ReplyToDedicatedCoopArrival(pending.id, Reply::Stop) == Result::GroupChanged && state.size() == 1, "stale reply cannot operate on a replacement group");
+		CHECK(ReplyToDedicatedCoopArrival(pending.id, Reply::Acknowledge) == Result::GroupChanged && state.size() == 1, "stale reply cannot operate on a replacement group");
 	}
 	else if (invalid)
 	{
@@ -631,6 +631,8 @@ int main(int argc, char** argv)
 		group.next = &group;
 		CHECK(ReplyToDedicatedCoopArrival(pending.id, Reply::Acknowledge) == Result::GroupChanged, "cyclic native graph bounded before identity gateway");
 		group.next = nullptr;
+		CHECK(ReplyToDedicatedCoopArrival(pending.id, Reply::Stop) == Result::UnsupportedDecision && state.size() == 1 && !group.pWaypoints,
+			"stock's OK box where the route ends has no Stop (S4c)");
 		CHECK(ReplyToDedicatedCoopArrival(pending.id, Reply::Acknowledge) == Result::Applied && !DedicatedCoopArrivalDecisionPending() &&
 			GamePaused() && GetWorldTotalSeconds() == pending.worldSeconds && queue.head() == sentinel.event, "exact final acknowledgment consumes once and leaves time paused");
 		CHECK(ReplyToDedicatedCoopArrival(pending.id, Reply::Acknowledge) == Result::NotPending, "duplicate acknowledgment has no second effect");
@@ -638,31 +640,52 @@ int main(int argc, char** argv)
 			"native final acknowledgment publishes a canonical empty replacement, not stale choices");
 		if (nonfinal)
 		{
-			// A retained native route (e.g. from a save) stops at an NPC too. Do
-			// not exercise the unsupported legacy multi-leg continuation path.
-			auto* waypoint = static_cast<WAYPOINT*>(MemAlloc(sizeof(WAYPOINT)));
-			*waypoint = {}; waypoint->x = 11; waypoint->y = 1; group.pWaypoints = waypoint;
-			for (unsigned i = 0; i < 2; ++i)
-			{
-				auto* path = static_cast<PathSt*>(MemAlloc(sizeof(PathSt))); *path = {}; path->uiSectorId = 28;
-				auto* tail = static_cast<PathSt*>(MemAlloc(sizeof(PathSt))); *tail = {}; tail->uiSectorId = 29;
-				path->pNext = tail; tail->pPrev = path;
-				repository.resolve(i)->strategicPath().adopt(path);
-			}
-			CHECK(HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote(&group) && state.front() && !state.front()->finalDestination, "native wilderness rule defers retained route");
+			// A route that goes on (e.g. a multi-leg order) meets the NPC too:
+			// stock's Continue/Stop box (S4c). Stop first, then a second notice
+			// on the same route that continues.
+			const auto route = [&]() {
+				auto* waypoint = static_cast<WAYPOINT*>(MemAlloc(sizeof(WAYPOINT)));
+				*waypoint = {}; waypoint->x = 11; waypoint->y = 1; group.pWaypoints = waypoint;
+				for (unsigned i = 0; i < 2; ++i)
+				{
+					auto* path = static_cast<PathSt*>(MemAlloc(sizeof(PathSt))); *path = {}; path->uiSectorId = 28;
+					auto* tail = static_cast<PathSt*>(MemAlloc(sizeof(PathSt))); *tail = {}; tail->uiSectorId = 29;
+					path->pNext = tail; tail->pPrev = path;
+					repository.resolve(i)->strategicPath().adopt(path);
+				}
+			};
+			route();
+			// Stock's text names the first merc's squad, read when the notice comes.
+			for (unsigned i = 0; i < 2; ++i) repository.resolve(i)->assignment().current() = 2;
+			CHECK(HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote(&group) && state.front() && !state.front()->finalDestination &&
+				state.front()->squad == 2, "native wilderness rule defers the route with the first merc's squad");
 			if (!state.front()) return 1;
+			CHECK(state.captureObservation(observation) && observation.kind == CoopSession::CoopCampaignArrivalKind::WildernessNpc &&
+				observation.squad == 2 && !observation.finalDestination, "the notice publishes stock's squad for its text");
+			for (unsigned i = 0; i < 2; ++i) repository.resolve(i)->assignment().current() = 0;
 			const auto next = state.front()->id;
 			CHECK(next > pending.id && ReplyToDedicatedCoopArrival(pending.id, Reply::Stop) == Result::StaleDecision && group.pWaypoints,
 				"old acknowledgment cannot stop a later route");
-			CHECK(ReplyToDedicatedCoopArrival(next, Reply::Acknowledge) == Result::UnsupportedDecision && group.pWaypoints,
-				"continue is not silently implemented with unsafe route rebuilding");
 			auto* path = const_cast<PathSt*>(repository.resolve(1)->strategicPath().head());
 			auto* tail = path->pNext; path->pNext = path;
-			CHECK(ReplyToDedicatedCoopArrival(next, Reply::Stop) == Result::GroupChanged && group.pWaypoints && !repository.resolve(0)->strategicPath().empty(),
-				"cyclic actor path rejected before freeing any member's route");
+			CHECK(ReplyToDedicatedCoopArrival(next, Reply::Stop) == Result::GroupChanged &&
+				ReplyToDedicatedCoopArrival(next, Reply::Acknowledge) == Result::GroupChanged && group.pWaypoints &&
+				!repository.resolve(0)->strategicPath().empty(), "cyclic actor path rejected before freeing or walking any member's route");
 			path->pNext = tail;
 			CHECK(ReplyToDedicatedCoopArrival(next, Reply::Stop) == Result::Applied && !group.pWaypoints && GamePaused() &&
 				repository.resolve(0)->strategicPath().empty() && repository.resolve(1)->strategicPath().empty(), "stop clears every ordinary native route, never resumes time");
+			// Stock's Continue: the group walks on toward the route's next sector,
+			// as any arrival on the way does (Phase 6.1's multi-leg route).
+			route();
+			CHECK(HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote(&group) && state.front() && !state.front()->finalDestination,
+				"the same route meets the NPC again");
+			if (!state.front()) return 1;
+			const auto onward = state.front()->id;
+			CHECK(onward > next && ReplyToDedicatedCoopArrival(onward, Reply::Acknowledge) == Result::Applied && !state.size() &&
+				GamePaused() && group.fBetweenSectors && group.ubNextX == 11 && group.ubNextY == 1 && group.pWaypoints,
+				"Continue walks the route on to its next sector and leaves time paused");
+			CHECK(state.captureObservation(observation) && CoopSession::SameCoopCampaignArrival(observation, {}),
+				"Continue publishes a canonical empty replacement");
 		}
 	}
 	return finishFixture();

@@ -25,6 +25,9 @@ struct DedicatedCoopArrivalDecision
 	std::uint32_t worldSeconds = 0;
 	std::uint8_t x = 0, y = 0, z = 0, encounterCode = 0;
 	bool finalDestination = false;
+	// A wilderness notice's squad: the first merc's assignment when the notice
+	// came, the number stock's text names.
+	std::uint8_t squad = 0;
 	// Arrival cleanup clears group flags before the later headless preparation.
 	bool justRetreated = false, highPotentialForAmbush = false, autoAmbush = false, cantRetreat = false;
 	// The players' answer to the stock militia reinforcement question.

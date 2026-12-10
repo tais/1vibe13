@@ -191,6 +191,7 @@ inline bool EncodeCoopCampaignStatus(const CoopCampaignStatus& value, CoopCampai
 	bytes[105] = value.battleNotice.x; bytes[106] = value.battleNotice.y; bytes[107] = value.battleNotice.z;
 	bytes[108] = value.battleNotice.sectorControlLost ? 1 : 0;
 	bytes[109] = value.battleNotice.militiaLost; bytes[110] = value.battleNotice.enemiesKilled;
+	bytes[111] = arrival.squad;
 	put(112, value.meanwhile.id, 8);
 	bytes[120] = static_cast<std::uint8_t>(value.meanwhile.scene);
 	put(121, value.securedSector, 4);
@@ -207,7 +208,6 @@ inline bool DecodeCoopCampaignStatus(const std::uint8_t* bytes, std::size_t size
 		bytes[2] != 'C' || bytes[3] != 'T' || bytes[6] != 1 || bytes[7] || bytes[29] > 6 || (bytes[30] & ~31u) ||
 		(bytes[74] & ~63u)) return false;
 	if (bytes[108] > 1) return false;
-	if (bytes[111]) return false;
 	if (bytes[126] > 1 || bytes[127] > 1) return false;
 	for (std::size_t i = 128; i < CoopCampaignStatusWireSize; ++i) if (bytes[i]) return false;
 	const auto get = [&](std::size_t at, unsigned count) {
@@ -237,6 +237,7 @@ inline bool DecodeCoopCampaignStatus(const std::uint8_t* bytes, std::size_t size
 	arrival.militia = bytes[79]; arrival.enemies = static_cast<std::uint16_t>(get(94, 2));
 	arrival.pendingCount = static_cast<std::uint16_t>(get(80, 2));
 	arrival.involvedMercs = static_cast<std::uint16_t>(get(82, 2)); arrival.uninvolvedMercs = static_cast<std::uint16_t>(get(84, 2));
+	arrival.squad = bytes[111];
 	value.surrenderOffer = get(86, 8);
 	value.battleNotice = {get(96, 8), static_cast<CoopCampaignBattleNoticeKind>(bytes[104]), bytes[105], bytes[106], bytes[107], bytes[108] != 0,
 		bytes[109], bytes[110]};

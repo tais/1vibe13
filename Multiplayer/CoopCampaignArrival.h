@@ -32,6 +32,11 @@ struct CoopCampaignArrival
 	std::uint16_t enemies = 0;
 	std::uint8_t militia = 0;
 	bool enemiesKnown = false;
+	// A wilderness notice's squad, for stock's "Squad %d has noticed someone"
+	// text (S4c): the assignment of the group's first merc, as
+	// HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote reads it. 0 for
+	// every other kind.
+	std::uint8_t squad = 0;
 };
 
 inline bool SameCoopCampaignArrival(const CoopCampaignArrival& a, const CoopCampaignArrival& b) noexcept
@@ -41,7 +46,7 @@ inline bool SameCoopCampaignArrival(const CoopCampaignArrival& a, const CoopCamp
 		a.pendingCount == b.pendingCount && a.involvedMercs == b.involvedMercs && a.uninvolvedMercs == b.uninvolvedMercs &&
 		a.finalDestination == b.finalDestination && a.nativeAutoResolve == b.nativeAutoResolve &&
 		a.nativeEnterSector == b.nativeEnterSector && a.nativeRetreat == b.nativeRetreat && a.nativePlacement == b.nativePlacement &&
-		a.enemies == b.enemies && a.militia == b.militia && a.enemiesKnown == b.enemiesKnown;
+		a.enemies == b.enemies && a.militia == b.militia && a.enemiesKnown == b.enemiesKnown && a.squad == b.squad;
 }
 
 inline bool ValidCoopCampaignArrival(const CoopCampaignArrival& value) noexcept
@@ -51,7 +56,7 @@ inline bool ValidCoopCampaignArrival(const CoopCampaignArrival& value) noexcept
 		value.stage < CoopCampaignArrivalStage::Pending || value.stage > CoopCampaignArrivalStage::Failed ||
 		value.x < 1 || value.x > 16 || value.y < 1 || value.y > 16 || value.z > 3 ||
 		!value.pendingCount || value.pendingCount > 256 ||
-		(value.finalDestination && value.kind != CoopCampaignArrivalKind::WildernessNpc)) return false;
+		((value.finalDestination || value.squad) && value.kind != CoopCampaignArrivalKind::WildernessNpc)) return false;
 	if (value.kind != CoopCampaignArrivalKind::Battle && (value.encounterCode ||
 		value.stage == CoopCampaignArrivalStage::Prepared || value.stage == CoopCampaignArrivalStage::ReinforcementsRequired)) return false;
 	if (value.stage == CoopCampaignArrivalStage::Prepared)
@@ -72,7 +77,7 @@ inline bool ValidCoopCampaignArrivalReplacement(const CoopCampaignArrival& previ
 	if (!candidate.decision || candidate.decision > lastDecision) return true;
 	return candidate.decision == lastDecision && candidate.decision == previous.decision &&
 		candidate.kind == previous.kind && candidate.x == previous.x && candidate.y == previous.y &&
-		candidate.z == previous.z && candidate.finalDestination == previous.finalDestination;
+		candidate.z == previous.z && candidate.finalDestination == previous.finalDestination && candidate.squad == previous.squad;
 }
 }
 #endif

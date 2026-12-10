@@ -103,6 +103,8 @@ extern BOOLEAN fInMapMode, gfProcessingGameEvents;
 // NPC.cpp's quote table and loader (not exported by NPC.h); fixture-only reads.
 extern NPCQuoteInfo* gpNPCQuoteInfoArray[NUM_PROFILES];
 BOOLEAN EnsureQuoteFileLoaded(UINT8 ubNPC);
+// Strategic Movement.cpp's wilderness rule (not exported); fixture-only check.
+BOOLEAN WildernessSectorWithAllProfiledNPCsNotSpokenWith(INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ);
 
 namespace
 {
@@ -969,6 +971,36 @@ void PollClearRouteSeed()
 	}
 	std::printf("[co-op entry test] route seeded: B9 enemies=%u; C9 enemies=%u\n", unsigned(NumEnemiesInAnySector(9, 2, 0)),
 		unsigned(NumEnemiesInAnySector(9, 3, 0)));
+	std::fflush(stdout);
+}
+
+// Fixture-only (JA2_COOP_ENTRY_WILDERNESS_NPC=1, with JA2_COOP_ENTRY_CLEAR_ROUTE
+// in starter-victory mode): once the route is clear, Gabby stands in B9 and
+// Madame in C9, neither spoken to, so a squad arriving in either wilderness
+// sector meets stock's "has noticed someone" notice. The line reports stock's
+// own rule for both sectors (WildernessSectorWithAllProfiledNPCsNotSpokenWith,
+// a blank map name, no SAM site).
+void PollWildernessNpcSeed()
+{
+	static bool seeded = false;
+	if (seeded || !std::getenv("JA2_COOP_ENTRY_WILDERNESS_NPC") || !gfProgramIsRunning ||
+		!GetDedicatedCoopRuntime().campaignEntered() || !IsDedicatedCoopStarterMissionMapReady() || IsJa2TacticalWorldLoaded() ||
+		DedicatedCoopArrivalDecisionPending() || NumEnemiesInAnySector(9, 2, 0) || NumEnemiesInAnySector(9, 3, 0)) return;
+	seeded = true;
+	const UINT8 profiles[2] = {GABBY, MADAME};
+	unsigned noticed[2] = {};
+	for (UINT8 y = 2; y <= 3; ++y)
+	{
+		MERCPROFILESTRUCT& npc = gMercProfiles[profiles[y - 2]];
+		npc.sSectorX = 9; npc.sSectorY = y; npc.bSectorZ = 0;
+		npc.ubLastDateSpokenTo = 0;
+		npc.ubMiscFlags &= ~(PROFILE_MISC_FLAG_RECRUITED | PROFILE_MISC_FLAG_EPCACTIVE);
+	}
+	for (UINT8 y = 2; y <= 3; ++y)
+		noticed[y - 2] = WildernessSectorWithAllProfiledNPCsNotSpokenWith(9, y, 0) &&
+			StrategicMap[CALCULATE_STRATEGIC_INDEX(9, y)].bNameId == BLANK_SECTOR && !IsThisSectorASAMSector(9, y, 0) ? 1u : 0u;
+	std::printf("[co-op entry test] wilderness NPCs seeded: B9 noticed=%u; C9 noticed=%u; profiles=%u,%u\n",
+		noticed[0], noticed[1], unsigned(profiles[0]), unsigned(profiles[1]));
 	std::fflush(stdout);
 }
 
@@ -2170,6 +2202,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollBurstWeaponSeed();
 	PollThrowItemSeed();
 	PollClearRouteSeed();
+	PollWildernessNpcSeed();
 	PollQueenDeathSeed();
 	PollMessageSeed();
 	PollSectorMarker();

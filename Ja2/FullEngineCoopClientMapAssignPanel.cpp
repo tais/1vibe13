@@ -109,6 +109,7 @@ void RenderFullEngineCoopClientMapAssignMessage(const FullEngineCoopClientMapAss
 		Message.render(nullptr);
 		Drawn.message = false;
 		Drawn.text.fill(L'\0');
+		Drawn.labels = {};
 		return;
 	}
 	// DoScreenIndependantMessageBox with MSG_BOX_FLAG_OK, on the map:
@@ -134,6 +135,13 @@ void RenderFullEngineCoopClientMapAssignMessage(const FullEngineCoopClientMapAss
 	Drawn.pressed = drawn.pressed;
 	Drawn.text.fill(L'\0');
 	for (std::size_t at = 0; at + 1 < Drawn.text.size() && view->text[at] != L'\0'; ++at) Drawn.text[at] = view->text[at];
+	Drawn.labels = {};
+	for (std::size_t button = 0; button < Drawn.labels.size() && button < drawn.buttonCount; ++button)
+	{
+		const wchar_t* label = button == 0 ? view->ok : view->no;
+		for (std::size_t at = 0; label != nullptr && at + 1 < Drawn.labels[button].size() && label[at] != L'\0'; ++at)
+			Drawn.labels[button][at] = label[at];
+	}
 	++Drawn.frames;
 }
 

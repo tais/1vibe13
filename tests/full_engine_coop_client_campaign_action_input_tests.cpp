@@ -729,27 +729,28 @@ void Arrival()
 	f.status.arrival.decision = 1; f.status.arrival.kind = CoopCampaignArrivalKind::WildernessNpc;
 	f.status.arrival.stage = CoopCampaignArrivalStage::Pending;
 	f.status.arrival.x = 10; f.status.arrival.y = 1; f.status.arrival.pendingCount = 1;
-	CHECK(!f.press(Key::Acknowledge), "interrupted route requires stop, not destination acknowledgment");
-	auto request = f.press(Key::Stop);
-	CHECK(request && request->action == CoopCampaignAction::StopArrival && request->decision == 1 && !request->group.valid(),
-		"NPC stop is scoped to exact observed decision");
-	f.status.arrival.finalDestination = true;
-	CHECK(!f.press(Key::Stop), "destination notice does not offer route stop");
-	request = f.press(Key::Acknowledge);
-	CHECK(request && request->action == CoopCampaignAction::AcknowledgeArrival, "final NPC arrival can be acknowledged");
+	// A squad's notice is answered in stock's OK or Continue/Stop box (S4c):
+	// the A and S keys are gone, and no key here answers it or arms anything.
+	for (bool end : {false, true})
+	{
+		f.status.arrival.finalDestination = end;
+		for (unsigned key = 0; key < static_cast<unsigned>(Key::Count); ++key)
+			CHECK(!f.press(static_cast<Key>(key)), "no key answers a squad's notice");
+		CHECK(!f.input.armed() && !f.input.timeLeadArmed(), "nothing is left armed beside the notice");
+	}
 	// A prepared battle is answered on stock's pre-battle panel (S4a): no
 	// key answers it, and nothing is left armed.
 	for (bool placement : {false, true})
 	{
 		Fixture battle; battle.battle(placement);
-		CHECK(!battle.press(Key::Confirm) && !battle.press(Key::Acknowledge) && !battle.press(Key::Stop) &&
+		CHECK(!battle.press(Key::Confirm) && !battle.press(Key::Cancel) && !battle.press(Key::TimeLead) &&
 			!battle.input.armed(), "no key answers a prepared battle");
 	}
 	Fixture unsupported; unsupported.battle();
 	unsupported.status.arrival.stage = CoopCampaignArrivalStage::Unsupported;
 	unsupported.status.arrival.involvedMercs = 0; unsupported.status.arrival.nativeEnterSector = false;
 	unsupported.status.arrival.nativeRetreat = false;
-	CHECK(!unsupported.press(Key::Acknowledge) && !unsupported.press(Key::Stop) &&
+	CHECK(!unsupported.press(Key::Confirm) && !unsupported.press(Key::TimeLead) &&
 		!FullEngineCoopClientMapBattle::Shown(&unsupported.status),
 		"unsupported native arrival has no invented fallback decision");
 	// The reinforcement question is answered in stock's YES/NO box (S4b):
@@ -757,7 +758,7 @@ void Arrival()
 	Fixture asking; asking.battle();
 	asking.status.arrival.stage = CoopCampaignArrivalStage::ReinforcementsRequired;
 	asking.status.arrival.involvedMercs = 0; asking.status.arrival.nativeEnterSector = asking.status.arrival.nativeRetreat = false;
-	CHECK(!asking.press(Key::Confirm) && !asking.press(Key::Acknowledge) && !asking.press(Key::Stop) &&
+	CHECK(!asking.press(Key::Confirm) && !asking.press(Key::Cancel) && !asking.press(Key::TimeLead) &&
 		!asking.input.armed() && !FullEngineCoopClientMapBattle::Shown(&asking.status),
 		"no key answers the reinforcement question, and the pre-battle panel waits for the answer");
 }
@@ -796,6 +797,46 @@ void MapReinforcement()
 	npc.status.arrival.stage = CoopCampaignArrivalStage::ReinforcementsRequired;
 	npc.status.arrival.kind = CoopCampaignArrivalKind::WildernessNpc;
 	CHECK(!Battle::Asking(&npc.status), "only a battle asks it");
+}
+
+// Stock's notice that a squad has noticed someone (S4c): when its box stands,
+// and what OK, Continue and Stop send.
+void MapNotice()
+{
+	namespace Battle = FullEngineCoopClientMapBattle;
+	Fixture idle;
+	CHECK(!Battle::Noticing(&idle.status) && !Battle::Noticing(nullptr) && !Battle::Notice(true, &idle.status, true, false),
+		"no notice without a squad noticing someone");
+	Fixture f;
+	f.status.arrival.decision = 4; f.status.arrival.kind = CoopCampaignArrivalKind::WildernessNpc;
+	f.status.arrival.stage = CoopCampaignArrivalStage::Pending;
+	f.status.arrival.x = 9; f.status.arrival.y = 2; f.status.arrival.pendingCount = 1; f.status.arrival.squad = 1;
+	CHECK(Battle::Noticing(&f.status) && !Battle::Asking(&f.status) && !Battle::Shown(&f.status),
+		"the notice is neither the reinforcement question nor the pre-battle panel");
+	auto request = Battle::Notice(true, &f.status, true, false);
+	CHECK(request && request->action == CoopCampaignAction::AcknowledgeArrival && request->decision == 4 &&
+		!request->group.valid() && !request->sessionEpoch && !request->requestId && !request->controlRevision &&
+		!request->groupsRevision, "Continue goes on for the exact decision; the core owns the authority fields");
+	request = Battle::Notice(false, &f.status, true, false);
+	CHECK(request && request->action == CoopCampaignAction::StopArrival && request->decision == 4, "Stop ends the route there");
+	f.status.arrival.finalDestination = true;
+	request = Battle::Notice(true, &f.status, true, false);
+	CHECK(request && request->action == CoopCampaignAction::AcknowledgeArrival && request->decision == 4,
+		"OK acknowledges where the route ends");
+	CHECK(!Battle::Notice(false, &f.status, true, false), "the OK box has no Stop");
+	CHECK(!Battle::Notice(true, &f.status, false, false) && !Battle::Notice(true, &f.status, true, true),
+		"no answer from a player who may not act, nor beside a request in flight");
+	f.status.arrival.pendingCount = 2;
+	CHECK(Battle::Notice(true, &f.status, true, false).has_value(), "another arrival waiting does not hold the answer");
+	f.status.meanwhile.id = 1;
+	CHECK(!Battle::Noticing(&f.status), "no notice under a Meanwhile scene");
+	Fixture failed = f; failed.status.meanwhile.id = 0;
+	failed.status.arrival.stage = CoopCampaignArrivalStage::Failed;
+	CHECK(!Battle::Noticing(&failed.status) && !Battle::Notice(true, &failed.status, true, false), "a failed decision offers no box");
+	Fixture tactical = f; tactical.status.meanwhile.id = 0; tactical.status.phase = CoopCampaignPhase::Tactical;
+	CHECK(!Battle::Noticing(&tactical.status), "no notice outside the strategic map");
+	Fixture battle; battle.battle();
+	CHECK(!Battle::Noticing(&battle.status), "only a wilderness notice shows the box");
 }
 
 // Stock's pre-battle panel (S4a): when it stands, which of its buttons work
@@ -1659,4 +1700,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); NoTravelKeys(); NoAssignmentKeys(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); TimeLeadConfirmation(); TacticalButton(); StaleAndPending(); Arrival(); MapReinforcement(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); NoTravelKeys(); NoAssignmentKeys(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); TimeLeadConfirmation(); TacticalButton(); StaleAndPending(); Arrival(); MapReinforcement(); MapNotice(); MapBattle(); return failures ? 1 : 0; }

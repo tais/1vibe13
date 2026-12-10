@@ -33,11 +33,12 @@ bool SameContext(const DedicatedCoopArrivalDecision& a, const DedicatedCoopArriv
 		a.worldSeconds == b.worldSeconds && a.x == b.x && a.y == b.y && a.z == b.z &&
 		a.encounterCode == b.encounterCode && a.finalDestination == b.finalDestination;
 }
-bool ValidNpcStopPaths(const GROUP& group) noexcept
+bool ValidNpcRoutePaths(const GROUP& group) noexcept
 {
-	// Native path destruction follows links and owns each list separately. Check
-	// links and ownership before freeing anything: coherent doubly-linked lists
-	// can only share a tail if they also share the same head.
+	// Native path destruction (Stop) follows links and owns each list
+	// separately, and Continue rebuilds the waypoints from the first member's
+	// list. Check links and ownership before either: coherent doubly-linked
+	// lists can only share a tail if they also share the same head.
 	std::array<const PathSt*, 256> heads{};
 	std::size_t members = 0;
 	for (const auto* member = group.pPlayerList; member; member = member->next)
@@ -140,6 +141,7 @@ bool DedicatedCoopArrivalState::captureObservation(CoopSession::CoopCampaignArri
 		captured.x = decision->x; captured.y = decision->y; captured.z = decision->z;
 		captured.pendingCount = static_cast<std::uint16_t>(count_);
 		captured.finalDestination = decision->finalDestination;
+		if (captured.kind == CoopCampaignArrivalKind::WildernessNpc) captured.squad = decision->squad;
 		if (captured.kind == CoopCampaignArrivalKind::Battle)
 			captured.encounterCode = battlePrepared_ ? battlePreparation_.encounterCode : decision->encounterCode;
 		if (captured.stage == CoopCampaignArrivalStage::Prepared)
@@ -249,6 +251,16 @@ bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind kind, const GROUP* group
 	// above; never walk an enemy waypoint list just to display a battle notice.
 	candidate.finalDestination = kind == DedicatedCoopArrivalKind::WildernessNpc &&
 		GroupAtFinalDestination(const_cast<GROUP*>(group)) != FALSE;
+	// Stock's notice names the squad of the group's first merc
+	// (HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote), read here, where
+	// stock would format it.
+	if (kind == DedicatedCoopArrivalKind::WildernessNpc)
+	{
+		const TacticalActor* first = ResolvePlayerGroupMember(group->pPlayerList);
+		if (!first || first->assignment().current() < 0)
+		{ bound->failure_ = "invalid native arrival context"; return true; }
+		candidate.squad = static_cast<std::uint8_t>(first->assignment().current());
+	}
 	for (std::size_t i = 0; i < bound->count_; ++i)
 		if (SameContext(bound->decisions_[i], candidate)) return true;
 	if (bound->count_ == bound->decisions_.size() || !bound->nextId_)
@@ -267,18 +279,24 @@ DedicatedCoopArrivalReplyResult ReplyToDedicatedCoopArrival(std::uint64_t decisi
 	if (!decision || decision != pending.id) return Result::StaleDecision;
 	if (bound->failure_ || gfProcessingGameEvents || GetWorldTotalSeconds() != pending.worldSeconds || !IsDedicatedCoopStarterMissionMapReady() ||
 		GetPendingNewScreen() == MSG_BOX_SCREEN || gfPreBattleInterfaceActive || gfTacticalTraversal) return Result::NativeContextUnavailable;
+	// Stock's box offers OK where the route ends and Continue or Stop on the
+	// way (S4c): there is no Stop at the end.
 	if (pending.kind != DedicatedCoopArrivalKind::WildernessNpc ||
 		(reply != DedicatedCoopArrivalReply::Acknowledge && reply != DedicatedCoopArrivalReply::Stop) ||
-		(reply == DedicatedCoopArrivalReply::Acknowledge && !pending.finalDestination)) return Result::UnsupportedDecision;
+		(reply == DedicatedCoopArrivalReply::Stop && pending.finalDestination)) return Result::UnsupportedDecision;
 	CoopSession::CoopCampaignGroups groups;
 	if (CaptureDedicatedCoopCampaignGroups(groups)) return Result::GroupChanged;
 	GROUP* group = ResolveJa2StrategicGroup(pending.group);
 	if (!group || group->usGroupTeam != OUR_TEAM || !group->pPlayerList || group->fBetweenSectors ||
 		group->ubSectorX != pending.x || group->ubSectorY != pending.y || group->ubSectorZ != pending.z ||
 		(GroupAtFinalDestination(group) != FALSE) != pending.finalDestination) return Result::GroupChanged;
-	if (reply == DedicatedCoopArrivalReply::Stop && !ValidNpcStopPaths(*group)) return Result::GroupChanged;
-	// Both are the ordinary NPC callback operations, without GUI selection. An
-	// acknowledgment at a final destination cannot silently start another leg.
+	// Continue and Stop both walk the members' routes: check them first.
+	if (!pending.finalDestination && !ValidNpcRoutePaths(*group)) return Result::GroupChanged;
+	// Stock's callback (HandlePlayerGroupEnteringSectorToCheckForNPCsOfNoteCallback)
+	// without its GUI selection: OK and Continue arrive safely, which walks on
+	// to the next waypoint as any arrival on the way does (the multi-leg
+	// route's own path, Phase 6.1) and does nothing more at the route's end;
+	// Stop clears the route.
 	if (reply == DedicatedCoopArrivalReply::Stop) ClearMercPathsAndWaypointsForAllInGroup(group);
 	else PlayerGroupArrivedSafelyInSector(group, FALSE);
 	std::move(bound->decisions_.begin() + 1, bound->decisions_.begin() + bound->count_, bound->decisions_.begin());

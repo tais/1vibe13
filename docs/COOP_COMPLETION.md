@@ -8567,3 +8567,150 @@ Evidence (2026-12-10, headless against the installed 1.13 data, 1366x768):
   - A client whose merc keys select nothing fails the team probe: "the
     strategic map never showed the RIGHT arrow's merc at row 3 with A10
     still selected".
+
+## Strategic map S4c: stock's notice when a squad comes upon someone (protocol + server + client + probes)
+
+When a squad enters a wilderness sector where a profiled NPC stands whom
+nobody has spoken to, stock stops it there and asks
+(`HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote`): "Squad 1 has
+noticed someone in sector B9: Plains, road". Where the route ends the box
+has OK; on the way it has Continue and Stop. The co-op client answered that
+notice with its own keys (A acknowledged at the route's end, S stopped on
+the way). It now shows stock's box instead, and the keys are gone.
+
+The client draws the box in the frame the assignment menu's and the
+reinforcement question's boxes use (stock's `DoScreenIndependantMessageBox`):
+- stock's text (`pLandMarkInSectorString`), with the squad number, or the
+  squad's XML name when `fUseXMLSquadNames` is on, as stock picks it, and
+  stock's sector name (`GetSectorIDString`);
+- OK (`pMessageStrings[MSG_OK]`) where the route ends; Continue and Stop
+  (`pUpdatePanelButtons`) on the way;
+- stock's message-box keys: Enter answers OK or Continue; on the OK box
+  Esc, n and o answer OK too. Stock's Continue/Stop box takes no Esc, so
+  only a click stops. A button acts on release over the button it was
+  pressed on. The box takes every other key and click while it stands, and
+  the contract and assignment menus close under it.
+- Either player may answer. The server takes the first answer; the other
+  client's box closes when the decision does.
+- Stop also selects the sector the squad stopped in on that player's map,
+  as stock's callback does (`ChangeSelectedMapSector`, under its highlight
+  rule).
+
+The server (`ReplyToDedicatedCoopArrival`) answers as stock's callback
+(`HandlePlayerGroupEnteringSectorToCheckForNPCsOfNoteCallback`) does:
+- OK and Continue let the squad arrive safely (`PlayerGroupArrivedSafelyInSector`).
+  On the way, that walks it on to its next waypoint, the multi-leg route's
+  own path (Phase 6.1); at the route's end it does nothing more.
+- Stop clears the squad's route (`ClearMercPathsAndWaypointsForAllInGroup`);
+  the squad stays in the sector.
+- Before, the server refused OK on the way and Stop at the route's end.
+  Continue is now allowed on the way; Stop at the route's end stays refused,
+  as stock's OK box has no Stop. Both answers on the way first check that
+  every member's route is intact (`ValidNpcRoutePaths`, formerly
+  `ValidNpcStopPaths`), since Continue rebuilds the walk from the first
+  member's route.
+- The shared policy (`CoopCampaignAction.h`) follows the same rule.
+
+Protocol: the notice's squad rides in campaign status byte 111, which was
+reserved. It is the first merc's assignment, as stock's text reads it, set
+when the server holds the notice (`DeferDedicatedCoopArrival`), and only a
+wilderness notice may carry one. A decision cannot change its squad; the
+status record keeps its 128 bytes and its version.
+
+Removed: the campaign input's Acknowledge and Stop keys; its kinds are now
+Confirm, Cancel and TimeLead, and no campaign key answers an arrival. The
+status column's A and S hints are gone. When the box cannot be drawn, the
+column says so. The test client's keys 9 and 10 (a and s) are unbound.
+
+Added to the test client: the message box's button words (`label`,
+`label_no`) in the MAP reply's box record.
+
+The new probe `full_engine_coop_installed_wilderness_notice.py`:
+- The test host (`JA2_COOP_ENTRY_WILDERNESS_NPC`) puts Gabby in B9 and
+  Madame in C9, nobody having spoken to either, after the seeded A9 victory
+  (with `JA2_COOP_ENTRY_CLEAR_ROUTE` keeping B9 and C9 free of enemies). It
+  checks that stock's rule (`WildernessSectorWithAllProfiledNPCsNotSpokenWith`,
+  a blank sector, not a SAM site) stops a squad in both.
+- The non-leader plots A9 to C9 with the mouse; the leader runs the clock.
+  In B9 both clients show the same stock text with Continue and Stop. Esc
+  leaves the box standing (no request goes out). The non-leader clicks
+  Continue, and the squad walks on toward C9.
+- In C9, at the route's end, the box shows OK alone; the leader answers
+  with Enter.
+- The non-leader plots C9 to A9. In B9 the box asks again and the
+  non-leader clicks Stop: B9 becomes the selected sector on that player's
+  map, and the squad stays in B9 with no route while the clock runs on for
+  three hours.
+
+A shared probe helper changed too. After a time press, `clock_caught_up` now
+waits for the clock to settle. A clock started after an arrival still
+carries stock's time interrupt (`gfTimeInterrupt`) until its first step
+clears it (`ProcessPendingGameEvents`). That clearing is another
+time-control revision, and a quick second press raced it: the server
+refused that press as stale. The first probe run failed that way on the
+leader's second + press after Stop. A player who presses + twice that fast
+gets the same refusal: the client says the time state changed and to press
+again.
+
+Tests:
+- The arrival native tests: a notice on the way takes Continue (the squad
+  walks on toward its next waypoint) and Stop (the route ends). Members on
+  squad 2 publish squad 2. A broken member route refuses both answers. At
+  the route's end Stop is refused and OK accepted.
+- The shared policy: on the way OK and Stop apply; at the route's end OK
+  applies and Stop is unsupported.
+- The status record: a squad of 19 round-trips through byte 111; a battle
+  with a squad is invalid; a decision whose squad changed is not the same
+  decision.
+- The campaign input: no key answers a notice, a battle or an unsupported
+  arrival. `MapNotice` covers the box's model: when it stands, which
+  answers it sends for which decision, and no Stop at the route's end.
+- The probe's helpers: stock's text, squad and buttons; another sector, a
+  different button set or a different question refused; the two clients
+  must draw the same box; the clock settling after an arrival.
+- Ratchet rule (S4c): none of the following remain: the A and S keys
+  (input, Screen and test client), their hints, the old policy and server
+  restrictions, or `ValidNpcStopPaths`. The status byte, the squad's
+  validity, the policy's rule, the server's squad capture and reply, the
+  box's model, text, buttons, keys and Stop selection, and the box's place
+  first among the map's input handlers are required. The S4b, S5b and
+  native-reply rules were updated for the shared box and the new reply.
+
+Evidence (2026-12-10, headless against the installed 1.13 data, 1366x768):
+- All 387 tests pass, the architecture ratchet included; JA2, JA2UB and
+  the map editor build.
+- The wilderness-notice probe passes. The test host found stock's rule true
+  in both sectors ("B9 noticed=1; C9 noticed=1"; Gabby is profile 104,
+  Madame 107). The non-leader's clicks at (848, 62), then (848, 132) twice,
+  plotted A9, B9, C9.
+  - In B9 (decision 1, world time 116940) both clients drew "Squad 1 has
+    noticed someone in sector B9: Plains, road" with Continue and Stop, in
+    the box at (508, 271), 349 by 86. Esc sent nothing and left the box.
+    The non-leader's click on Continue at (644, 337) was applied, and the
+    squad walked on from B9 toward C9.
+  - In C9 (decision 2, 122280) both drew the C9 text with OK alone. The
+    leader's Enter was applied, and the squad stayed in C9.
+  - On the way back toward A9, in B9 (decision 3, 127620), the non-leader
+    clicked Stop at (720, 337). It was applied: that player's selected
+    sector went from C9 to B9, and the squad stayed in B9 with no route
+    from 127620 to 139140, over three game hours.
+- The first run failed on the leader's second + press after Stop, refused
+  as stale (the race described above). With the settle wait the probe
+  passed the next two runs, the second with the Stop selection added.
+- The multi-leg travel, reinforcements (stock's YES/NO box), militia box,
+  assignment menu, team list, contracts and exit-grid probes pass.
+- The pause-autosave probe passed when run alone. Its first run, beside
+  another probe, failed: the leader's pause receipt never reached the
+  client. The server sent it and then saved, and the save's reconnect
+  dropped it unread; the server waits only until the receipt is sent
+  (`delivery.pending`), not until it is read. That race predates S4c and
+  is not fixed here.
+- Negative controls:
+  - With the server's old rule restored (OK only where the route ends), the
+    non-leader's Continue is refused (Unsupported, from the native reply's
+    `UnsupportedDecision`) and the probe fails: "campaign action lacks an
+    exact authoritative Applied receipt".
+  - A client whose Stop selects nothing fails the probe: "the strategic map
+    never showed stock's Stop selecting B9" (the selection stayed on C9).
+  - Without the settle wait, the helper test fails: `clock_caught_up`
+    returns after one status read, before the interrupt clears.

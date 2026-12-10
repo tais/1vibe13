@@ -73,6 +73,11 @@
 #include <string>
 #include <vector>
 
+// Stock's Continue and Stop button words (S4c's notice box), declared where
+// they are used, as MessageBoxScreen.cpp and Map Screen Interface.cpp do:
+// Text.h's legacy externs are a closed cohort.
+extern STR16 pUpdatePanelButtons[];
+
 namespace
 {
 FullEngineCoopClientController Controller;
@@ -109,6 +114,11 @@ std::size_t MapBattlePressed = FullEngineCoopClientMapBattle::Buttons;
 bool MapReinforcementShown = false;
 std::int32_t MapReinforcementPressed = -1;
 CHAR16 MapReinforcementText[256] = {};
+// Stock's notice that a squad has noticed someone (S4c) in the same box, the
+// button held down on it, and its text.
+bool MapNoticeShown = false;
+std::int32_t MapNoticePressed = -1;
+CHAR16 MapNoticeText[256] = {};
 std::uint64_t MapTeamSession = 0;
 std::int32_t MapTeamPressed = -1;
 CoopSession::CoopCampaignTeam MapTeamReplica;
@@ -152,11 +162,10 @@ FullEngineCoopClientCampaignActionKey CampaignActionKey(UINT32 key) noexcept
 	using Key = FullEngineCoopClientCampaignActionKey;
 	switch (key)
 	{
-		// Enter confirms only T's hand-over; travel is the mouse's (S5b).
+		// Enter confirms only T's hand-over; travel is the mouse's (S5b), and
+		// a squad's notice is stock's box's (S4c: the A and S keys are gone).
 		case ENTER: return Key::Confirm;
 		case ESC: return Key::Cancel;
-		case 'a': case 'A': return Key::Acknowledge;
-		case 's': case 'S': return Key::Stop;
 		case 't': case 'T': return Key::TimeLead;
 	}
 	return Key::None;
@@ -2908,8 +2917,9 @@ void RenderMapAssign(const FullEngineCoopClientRuntime& runtime) noexcept
 	else
 	{
 		MapAssignPressed = -1;
-		// The reinforcement question (S4b) draws in the same box.
-		if (!MapReinforcementShown) RenderFullEngineCoopClientMapAssignMessage(nullptr);
+		// The reinforcement question (S4b) and a squad's notice (S4c) draw in
+		// the same box.
+		if (!MapReinforcementShown && !MapNoticeShown) RenderFullEngineCoopClientMapAssignMessage(nullptr);
 	}
 }
 
@@ -2927,6 +2937,29 @@ void RenderMapReinforcement(const CoopSession::CoopCampaignStatus* campaign) noe
 	message.ok = pMessageStrings[MSG_YES];
 	message.no = pMessageStrings[MSG_NO];
 	message.pressed = MapReinforcementPressed;
+	RenderFullEngineCoopClientMapAssignMessage(&message);
+}
+
+// Stock's notice that a squad has noticed someone (S4c):
+// HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote's text with the squad
+// and the sector, in DoScreenIndependantMessageBox's box on the map: OK where
+// the route ends (MSG_BOX_FLAG_OK), Continue and Stop on the way
+// (MSG_BOX_FLAG_CONTINUESTOP's buttons, where YES and NO stand).
+void RenderMapNotice(const CoopSession::CoopCampaignStatus* campaign) noexcept
+{
+	if (!MapNoticeShown || campaign == nullptr) return;
+	const CoopSession::CoopCampaignArrival& arrival = campaign->arrival;
+	CHAR16 sector[128] = {};
+	GetSectorIDString(static_cast<INT16>(arrival.x), static_cast<INT16>(arrival.y), 0, sector, FALSE);
+	const std::size_t squad = arrival.squad;
+	if (gGameExternalOptions.fUseXMLSquadNames && squad < (std::min)(static_cast<std::size_t>(ON_DUTY), gSquadNameVector.size()))
+		swprintf(MapNoticeText, pLandMarkInSectorString[1], gSquadNameVector[squad].c_str(), sector);
+	else swprintf(MapNoticeText, pLandMarkInSectorString[0], static_cast<int>(squad) + 1, sector);
+	FullEngineCoopClientMapAssignMessageView message;
+	message.text = MapNoticeText;
+	message.ok = arrival.finalDestination ? pMessageStrings[MSG_OK] : pUpdatePanelButtons[0];
+	message.no = arrival.finalDestination ? nullptr : pUpdatePanelButtons[1];
+	message.pressed = MapNoticePressed;
 	RenderFullEngineCoopClientMapAssignMessage(&message);
 }
 
@@ -2957,6 +2990,14 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 		CloseMapAssign();
 	}
 	else MapReinforcementPressed = -1;
+	// Stock's notice that a squad has noticed someone (S4c) stands the same way.
+	MapNoticeShown = MapShown && FullEngineCoopClientMapBattle::Noticing(campaign) && FullEngineCoopClientMapAssignReady();
+	if (MapNoticeShown)
+	{
+		CloseMapContract();
+		CloseMapAssign();
+	}
+	else MapNoticePressed = -1;
 	SynchronizeMapTeam(runtime, campaign);
 	if (!MapShown) return false;
 	FullEngineCoopClientMapPlot::Sector hovered;
@@ -3311,6 +3352,46 @@ bool HandleMapReinforcementInput(FullEngineCoopClientRuntime& runtime, const Inp
 		LastSendResult = runtime.requestCampaignAction(*request);
 		HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
 		LastSendWorldGeneration = 0;
+	}
+	return true;
+}
+
+// Stock's notice box (S4c) takes the keys stock's message box gives it: on
+// the OK box Enter, Esc, n and o answer OK; on the Continue/Stop box Enter
+// continues and only a click stops. A button acts on release over the button
+// it pressed on. The box takes every other key and click while it stands.
+// Either player may answer; the server takes the first answer.
+bool HandleMapNoticeInput(FullEngineCoopClientRuntime& runtime, const InputAtom& event,
+	const CoopSession::CoopCampaignStatus* campaign) noexcept
+{
+	if (!MapNoticeShown || campaign == nullptr || !GetFullEngineCoopClientMapAssignDrawn().message) return false;
+	const std::uint16_t kind = event.usEvent;
+	const auto x = static_cast<std::int32_t>(_EvMouseX(&event)), y = static_cast<std::int32_t>(_EvMouseY(&event));
+	const bool end = campaign->arrival.finalDestination;
+	std::int32_t answer = -1;  // 0 OK or Continue, 1 Stop
+	if (kind == KEY_DOWN && (event.usParam == ENTER ||
+		(end && (event.usParam == ESC || event.usParam == 'n' || event.usParam == 'o')))) answer = 0;
+	else if (kind == LEFT_BUTTON_DOWN) MapNoticePressed = FullEngineCoopClientMapAssignMessageButtonAt(x, y);
+	else if (kind == LEFT_BUTTON_UP)
+	{
+		const std::int32_t pressed = MapNoticePressed;
+		MapNoticePressed = -1;
+		if (pressed >= 0 && pressed == FullEngineCoopClientMapAssignMessageButtonAt(x, y)) answer = pressed;
+	}
+	if (answer < 0) return true;
+	const MapExitInputs inputs = CaptureMapExitInputs(runtime);
+	const auto request = FullEngineCoopClientMapBattle::Notice(answer == 0, campaign, inputs.usable, inputs.pending);
+	if (request)
+	{
+		CampaignActionInput.cancel();
+		LastSendResult = runtime.requestCampaignAction(*request);
+		HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
+		LastSendWorldGeneration = 0;
+		// Stock's Stop also selects the sector the squad stops in (the
+		// callback's ChangeSelectedMapSector, under its highlight rule).
+		const auto& arrival = campaign->arrival;
+		if (answer == 1 && !HaveSendResult && IsTheCursorAllowedToHighLightThisSector(arrival.x, arrival.y))
+			MapTeam.selectSector({arrival.x, arrival.y, arrival.z}, MapPlot.plotting());
 	}
 	return true;
 }
@@ -4061,8 +4142,10 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			if (arrival.decision)
 			{
 				if (arrival.kind == Kind::WildernessNpc && arrival.stage == Stage::Pending)
-					Column.print(282, arrival.finalDestination ? L"A: acknowledge this destination notice"
-						: L"S: stop the interrupted route at this sector");
+				{
+					// Stock's OK or Continue/Stop box over the map answers it (S4c).
+					if (!MapNoticeShown) Column.print(282, L"Stock's notice could not be shown; see the client log.");
+				}
 				else if (arrival.kind == Kind::Battle && arrival.stage == Stage::Prepared)
 				{
 					// Stock's pre-battle panel over the map answers it (S4a).
@@ -4077,7 +4160,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			}
 			else if (const auto* group = haveGroups ? CampaignActionInput.selectedGroup(groups) : nullptr)
 			{
-				// The list shows the selected merc; the keys' squad is his.
+				// The list shows the selected merc; the keys' squad is that merc's.
 				if (!compact)
 				{
 					Column.print(236, L"Selected group %u:%u at %lc%u (level %u) | %u mercs",
@@ -4133,6 +4216,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	RenderMapContract(runtime);
 	RenderMapAssign(runtime);
 	RenderMapReinforcement(haveCampaign ? &campaign : nullptr);
+	RenderMapNotice(haveCampaign ? &campaign : nullptr);
 }
 
 void RenderPresentation(
@@ -4926,10 +5010,11 @@ void HandleFullEngineCoopClientInput() noexcept
 			(void)runtime.campaignTimeFeedback(timeResult, pending);
 			(void)runtime.campaignHireFeedback(hireResult, hirePending);
 			const bool haveEconomy = runtime.campaignEconomy(economy), haveQuotes = runtime.campaignAimQuotes(quotes);
-			// Stock's reinforcement question first (S4b): its box takes every
-			// key and click. Then stock's pre-battle panel (S4a): while it
-			// stands it takes the map's clicks.
+			// Stock's reinforcement question first (S4b) and a squad's notice
+			// (S4c): their box takes every key and click. Then stock's
+			// pre-battle panel (S4a): while it stands it takes the map's clicks.
 			if (HandleMapReinforcementInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
+			if (HandleMapNoticeInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
 			if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
 			// Stock's contract menu and its question next (S2b): they sit over everything else.
 			if (HandleMapContractInput(runtime, event)) continue;

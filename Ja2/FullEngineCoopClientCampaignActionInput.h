@@ -10,10 +10,11 @@
 // Travel is ordered with the mouse on stock's map (S1): a click on the
 // squad's sector, then two on the destination. The Tab, ] and [ group keys
 // and the arrows' destination cursor with Enter are gone (S5b); stock's
-// arrows pick the previous or next merc and scroll the message list.
+// arrows pick the previous or next merc and scroll the message list. A
+// squad's notice is answered in stock's box (S4c): the A and S keys are gone.
 enum class FullEngineCoopClientCampaignActionKey : unsigned
 {
-	None, Confirm, Cancel, Acknowledge, Stop, TimeLead, Count
+	None, Confirm, Cancel, TimeLead, Count
 };
 
 // This is selection/confirmation state only. It never advances a clock, plans
@@ -62,27 +63,13 @@ public:
 		held_[index] = true;
 		if (held || !enabled_) return {};
 		if (key == Key::Cancel) { cancel(); return {}; }
+		// Every arrival is answered in stock's own boxes: a squad's notice in
+		// the OK or Continue/Stop box (S4c), the reinforcement question in the
+		// YES/NO box (S4b), a prepared battle on the pre-battle panel (S4a).
+		// No key here answers one, nor arms anything beside one.
+		if (status->arrival.decision) return {};
 		CoopSession::CoopCampaignActionRequest request;
 		using Action = CoopSession::CoopCampaignAction;
-		using Kind = CoopSession::CoopCampaignArrivalKind;
-		using Stage = CoopSession::CoopCampaignArrivalStage;
-		const auto& arrival = status->arrival;
-		if (arrival.decision)
-		{
-			request.decision = arrival.decision;
-			if (arrival.kind == Kind::WildernessNpc && arrival.stage == Stage::Pending)
-			{
-				if (key == Key::Acknowledge && arrival.finalDestination) request.action = Action::AcknowledgeArrival;
-				else if (key == Key::Stop && !arrival.finalDestination) request.action = Action::StopArrival;
-				else return {};
-			}
-			// A battle is answered with the mouse: the reinforcement question in
-			// stock's YES/NO box (S4b), a prepared battle on stock's pre-battle
-			// panel (S4a). No key answers either here.
-			else return {};
-			cancel();
-			return request;
-		}
 		// T arms handing over (or, while the leader is offline, taking) the time
 		// controls; Enter confirms. The server decides who may.
 		if (key == Key::TimeLead)
