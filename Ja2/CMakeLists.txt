@@ -76,6 +76,7 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMapContractPanel.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMapBoxes.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMapAssignPanel.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMapBattlePanel.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientTacticalPlotRenderer.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientTacticalPresentation.cpp"
 "${CMAKE_SOURCE_DIR}/lua/gameplay_lua_policy.cpp"

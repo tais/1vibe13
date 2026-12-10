@@ -21,7 +21,7 @@ import time
 
 from full_engine_coop_installed_battle_notice import scope as notice_scope, validate as validate_notice
 from full_engine_coop_installed_campaign import (
-    group_with_id, paired_query, qualification_guard, require_applied, scoped_input, wait_shared, wait_ui,
+    group_with_id, paired_query, press_battle, qualification_guard, require_applied, scoped_input, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_contracts import press_run, skip_scene
 from full_engine_coop_installed_exit_grid import seed_victory, tactical_counts, wait_count, wait_tactical
@@ -37,7 +37,7 @@ from full_engine_coop_installed_process_smoke import (
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
-KEY_NORTH, KEY_SOUTH, KEY_WEST, KEY_EAST, KEY_ENTER, KEY_ENTER_BATTLE = 3, 4, 5, 6, 7, 11
+KEY_NORTH, KEY_SOUTH, KEY_WEST, KEY_EAST, KEY_ENTER = 3, 4, 5, 6, 7
 TRAVEL = 1
 BATTLE_DECISION = 3
 STRATEGIC, TACTICAL = 2, 3
@@ -159,12 +159,12 @@ class Leg:
         return returned
 
     def enter_battle(self, arrival, follower):
-        """Any player enters the battle from its arrival decision (stock's Enter-sector button)."""
+        """Any player enters the battle from its arrival decision (stock's pre-battle panel's Go to Sector button)."""
         counts = tactical_counts(self.server, self.clients)
         deadline = time.monotonic() + self.timeout
         entry = wait_ui(self.probes[follower], deadline, self.guard, lambda value: value["ready"] and
                         value["enabled"] and value["decision"] == arrival["decision"])
-        scoped_input(self.probes[follower], entry, KEY_ENTER_BATTLE, deadline, self.guard)
+        press_battle(self.probes[follower], entry, "go_to_sector", deadline, self.guard)
         wait_tactical(self.server, self.clients, counts, self.timeout)
         self.probes = [_Probe(client) for client in self.clients]
 

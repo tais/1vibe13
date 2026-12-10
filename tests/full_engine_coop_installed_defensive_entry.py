@@ -9,7 +9,7 @@ import time
 
 from full_engine_coop_installed_arrival import wait_for_capture
 from full_engine_coop_installed_campaign import (
-    apply_time, checkpoint_record, integer, qualification_guard, require_applied, scoped_input, wait_ui,
+    apply_time, checkpoint_record, integer, press_battle, qualification_guard, require_applied, wait_ui,
 )
 from full_engine_coop_installed_campaign_restore import private_state_digest, require_checkpoint_match
 from full_engine_coop_installed_groups import verify_tactical_binding
@@ -584,11 +584,11 @@ def main():
         deadline = time.monotonic() + args.timeout_seconds
         ui = wait_ui(probes[follower], deadline, guard, lambda v: v["ready"] and v["enabled"] and v["decision"] == arrival["decision"])
         previous_id = ui["action_result"]["request_id"] if ui["action_result"] else 0
-        evidence["entry_input"] = scoped_input(probes[follower], ui, 11, deadline, guard)
+        evidence["entry_input"] = press_battle(probes[follower], ui, "go_to_sector", deadline, guard)
         entered = wait_ui(probes[follower], deadline, guard,
                           lambda v: not v["action_pending"] and v["action_result"] is not None and v["action_result"]["request_id"] > previous_id)
         evidence["entry_receipt"] = entered
-        require_applied(entered["action_result"], ui, 4, decision=arrival["decision"])
+        require_applied(entered["action_result"], evidence["entry_input"]["ui"], 4, decision=arrival["decision"])
         evidence["nonleader_forced_entry_verified"] = True
         tactical = wait_snapshot(probes, guard, args.timeout_seconds,
                                  lambda value: value["campaign"][0]["phase"] == 3 and not value["campaign"][0]["arrival"]["decision"], evidence, arrived)

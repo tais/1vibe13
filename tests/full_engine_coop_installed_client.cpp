@@ -15,6 +15,7 @@
 #include <Ja2/FullEngineCoopClientMapContractPanel.h>
 #include <Ja2/FullEngineCoopClientMapAssign.h>
 #include <Ja2/FullEngineCoopClientMapAssignPanel.h>
+#include <Ja2/FullEngineCoopClientMapBattlePanel.h>
 #include <Ja2/FullEngineCoopClientMapTeamPanel.h>
 #include <Ja2/FullEngineCoopClientStrategicMap.h>
 #include <Ja2/FullEngineCoopClientDoorMenuPolicy.h>
@@ -581,13 +582,12 @@ void ReplyCampaignUi(std::uint64_t request) noexcept
 	else std::fputs("null", stdout);
 	if (ready)
 		std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"decision\":%llu,"
-			"\"selected\":[%u,%u],\"destination\":[%u,%u],\"retreat_armed\":%s,\"enabled\":%s,"
+			"\"selected\":[%u,%u],\"destination\":[%u,%u],\"enabled\":%s,"
 			"\"time_lead_armed\":%s,\"reinforcement_armed\":%u",
 			static_cast<unsigned long long>(controls.sessionEpoch), static_cast<unsigned long long>(controls.controlRevision),
 			static_cast<unsigned long long>(controls.groupsRevision), static_cast<unsigned long long>(controls.decision),
 			unsigned(controls.selected.slot), unsigned(controls.selected.incarnation),
-			unsigned(controls.destinationX), unsigned(controls.destinationY), controls.retreatArmed ? "true" : "false",
-			controls.enabled ? "true" : "false",
+			unsigned(controls.destinationX), unsigned(controls.destinationY), controls.enabled ? "true" : "false",
 			controls.timeLeadArmed ? "true" : "false", controls.reinforcementArmed);
 	std::fputs("}", stdout); FlushReply();
 }
@@ -863,16 +863,17 @@ void ReplyCampaignInput(std::uint64_t request, const CampaignInputArguments& val
 		controls.sessionEpoch != values[0] || controls.controlRevision != values[1] || controls.groupsRevision != values[2] ||
 		controls.decision != values[3] || controls.selected.slot != values[4] || controls.selected.incarnation != values[5] ||
 		controls.destinationX != values[6] || controls.destinationY != values[7] ||
-		((controls.retreatArmed ? 1u : 0u) | (controls.timeLeadArmed ? 32u : 0u) |
+		((controls.timeLeadArmed ? 32u : 0u) |
 		 (controls.reinforcementArmed == 1 ? 64u : controls.reinforcementArmed == 2 ? 128u : 0u)) != values[8])
 	{ ReplyError(request, "campaign input requires exact current strategic screen choices and an idle input queue"); return; }
 	// Key 17, 'o', no longer arms an assignment mode (S2f: stock's assignment
 	// menu on the list gives every order); stock's OK box still answers it.
 	// Key 18 was 'c', the contract keys the list's contract column retired
 	// (S2b); the later keys keep their numbers. Key 22 is stock's Space on the
-	// map (S3's time toggle).
+	// map (S3's time toggle). Keys 11 and 12 were 'e' and 'r', a battle's
+	// entry and retreat, which stock's pre-battle panel answers now (S4a).
 	constexpr std::array<UINT32, 22> keys{{TAB, '[', UPARROW, DNARROW, LEFTARROW, RIGHTARROW,
-		ENTER, ESC, 'a', 's', 'e', 'r', 'p', '1', '2', '3', 'o', 0, 't', 'y', 'n', SPACE}};
+		ENTER, ESC, 'a', 's', 0, 0, 'p', '1', '2', '3', 'o', 0, 't', 'y', 'n', SPACE}};
 	const auto key = static_cast<unsigned>(values[9]);
 	if (!key || key > keys.size() || !keys[key - 1]) { ReplyError(request, "unknown campaign screen key"); return; }
 	if ((key >= 13 && key <= 16) || key == 22)
@@ -1806,6 +1807,65 @@ void PrintMapTeam() noexcept
 	std::printf("}");
 }
 
+void PrintMapBattleText(const char* name, const wchar_t* text) noexcept
+{
+	std::printf("%s\"", name);
+	for (const wchar_t* at = text; *at != L'\0'; ++at)
+		std::putchar(*at >= 32 && *at < 127 && *at != L'"' && *at != L'\\' ? static_cast<char>(*at) : '?');
+	std::printf("\"");
+}
+
+void PrintMapBattleRows(const char* name,
+	const std::array<std::array<std::array<wchar_t, 32>, 5>, FullEngineCoopClientMapBattleMostRows>& rows,
+	std::size_t count) noexcept
+{
+	std::printf(",\"%s\":[", name);
+	for (std::size_t row = 0; row < count && row < rows.size(); ++row)
+	{
+		std::printf("%s[", row ? "," : "");
+		for (std::size_t column = 0; column < rows[row].size(); ++column)
+			PrintMapBattleText(column ? "," : "", rows[row][column].data());
+		std::printf("]");
+	}
+	std::printf("]");
+}
+
+// The MAP reply's pre-battle panel (S4a): what the last frame drew (the
+// header and its colour, the sector, the three counts, the two lists' rows,
+// "None", each button's frame, shading and hilite) and where the panel's
+// blanket and buttons are.
+void PrintMapBattle() noexcept
+{
+	namespace Battle = FullEngineCoopClientMapBattle;
+	const FullEngineCoopClientMapBattleDrawn& drawn = GetFullEngineCoopClientMapBattleDrawn();
+	std::printf(",\"battle\":{\"shown\":%s,\"frames\":%llu,\"header_colour\":%u", drawn.shown ? "true" : "false",
+		static_cast<unsigned long long>(drawn.frames), unsigned(drawn.headerColour));
+	PrintMapBattleText(",\"header\":", drawn.header.data());
+	PrintMapBattleText(",\"sector\":", drawn.sector.data());
+	PrintMapBattleText(",\"enemies\":", drawn.enemies.data());
+	PrintMapBattleText(",\"mercs\":", drawn.mercs.data());
+	PrintMapBattleText(",\"militia\":", drawn.militia.data());
+	PrintMapBattleRows("involved", drawn.involved, drawn.involvedCount);
+	PrintMapBattleRows("uninvolved", drawn.uninvolved, drawn.uninvolvedCount);
+	std::printf(",\"none\":%s,\"buttons\":[", drawn.none ? "true" : "false");
+	for (std::size_t button = 0; button < Battle::Buttons; ++button)
+	{
+		FullEngineCoopClientMapBattleRect rect;
+		const bool placed = FullEngineCoopClientMapBattleButtonRect(static_cast<Battle::Button>(button), rect);
+		std::printf("%s{\"frame\":%u,\"shaded\":%s,\"hilited\":%s,\"rect\":", button ? "," : "",
+			unsigned(drawn.buttonFrames[button]), drawn.buttonShaded[button] ? "true" : "false",
+			drawn.buttonHilited[button] ? "true" : "false");
+		if (placed) std::printf("[%d,%d,%d,%d]}", static_cast<int>(rect.x), static_cast<int>(rect.y),
+			static_cast<int>(rect.width), static_cast<int>(rect.height));
+		else std::printf("null}");
+	}
+	FullEngineCoopClientMapBattleRect panel;
+	if (FullEngineCoopClientMapBattlePanelRect(panel))
+		std::printf("],\"rect\":[%d,%d,%d,%d]}", static_cast<int>(panel.x), static_cast<int>(panel.y),
+			static_cast<int>(panel.width), static_cast<int>(panel.height));
+	else std::printf("],\"rect\":null}");
+}
+
 // The MAP reply's contract menu (S2b): the model's state and merc, and what
 // the menu and its "Are you sure?" drew last (where their lines and buttons are).
 void PrintMapContract() noexcept
@@ -1983,6 +2043,7 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	PrintMapTeam();
 	PrintMapContract();
 	PrintMapAssign();
+	PrintMapBattle();
 	std::printf("}");
 	FlushReply();
 }

@@ -549,7 +549,16 @@ def follow_to_hideout(probes, guard, server, clients, timeout, evidence):
     evidence["a10_lines"] = []
     deadline = time.monotonic() + 3 * timeout
     last_lead, since = None, time.monotonic()
-    while HIDEOUT_ACCEPTED not in log_text(server):
+    # The worlds already playable, counted before each look for the
+    # acceptance: the counts in hand when it shows predate it, and so the
+    # basement's world, however long a walk or an answer below took (a slow
+    # walk once let the server reach the basement before the count).
+    counts = tactical_counts(server, clients)
+    while True:
+        latest = tactical_counts(server, clients)
+        if HIDEOUT_ACCEPTED in log_text(server):
+            break
+        counts = latest
         if time.monotonic() > deadline:
             raise SmokeFailure(f"the hideout traversal never started; Fatima={npc_lead(server, FATIMA)}")
         records = conversations(probes, guard, time.monotonic() + timeout)
@@ -587,7 +596,6 @@ def follow_to_hideout(probes, guard, server, clients, timeout, evidence):
             since = time.monotonic()
         time.sleep(0.3)
     evidence["hideout_accepted"] = True
-    counts = tactical_counts(server, clients)
     guard = qualification_guard(server, clients, planned_reconnects=2)
     wait_for_marker(server, "[dedicated] exit-grid group relocated to (10,1,1)", timeout)
     wait_for_marker(server, "[dedicated] peaceful sector entered (10,1,1)", timeout)

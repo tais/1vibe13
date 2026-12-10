@@ -7027,7 +7027,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op status column must wrap at the map's left edge instead of running under it, and beside the team list keep to stock's character panel box with its prompts ahead of the leader line"
   "const std::size_t count = FullEngineCoopClientWrapCount(text.data() + start, length - start,"
-  "const bool compact = mapShown && MapTeamShown && FullEngineCoopClientMapTeamStatusBox(statusBox);"
+  "const bool compact = mapShown && (MapTeamShown || MapBattleShown) && FullEngineCoopClientMapTeamStatusBox(statusBox);"
   "StatusColumn Column(compact ? statusBox.x + 8 : 24, compact ? statusBox.y + 8 : 24,"
   "compact ? statusBox.x + statusBox.width - 8 : mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24, columnBottom);"
   "if (!compact) Column.print(164, L\"%ls\", text.leader.data());"
@@ -7731,6 +7731,114 @@ foreach(coop_map_exit_pair IN ITEMS
     message(FATAL_ERROR "Stock's exit buttons under the map (S3e) must keep '${coop_map_exit_fragment}'")
   endif()
 endforeach()
+
+# S4a: stock's pre-battle panel on the client's map answers a prepared
+# battle. Go to Sector and Retreat are its buttons (Autoresolve stays
+# disabled: co-op has no autoresolve for a battle with mercs), so the E and R
+# keys and their hints are gone. The server sends what stock's panel shows
+# from stock's own functions (the enemies only when stock shows their number,
+# the militia, each merc's condition, breath and place in the battle); the
+# client draws stock's panel pictures and buttons from that and never reads a
+# native soldier or the native panel's state.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapBattle.h" coop_map_battle_model_raw)
+strip_cxx_comments(coop_map_battle_model_raw coop_map_battle_model_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapBattlePanel.cpp" coop_map_battle_panel_raw)
+strip_cxx_comments(coop_map_battle_panel_raw coop_map_battle_panel_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCampaignActionInput.h" coop_map_battle_keys_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_map_battle_screen_source)
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_client.cpp" coop_map_battle_driver_source)
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopCampaignTeam.cpp" coop_map_battle_team_source)
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopArrival.cpp" coop_map_battle_arrival_source)
+file(READ "${SOURCE_ROOT}/Strategic/PreBattle Interface.cpp" coop_map_battle_native_source)
+foreach(coop_map_battle_pair IN ITEMS
+    "coop_map_battle_keys_source|EnterBattle"
+    "coop_map_battle_keys_source|retreatArmed"
+    "coop_map_battle_keys_source|Action::EnterArrivalSpread"
+    "coop_map_battle_keys_source|Action::EnterArrivalForced"
+    "coop_map_battle_keys_source|Action::RetreatArrival"
+    "coop_map_battle_screen_source|return Key::EnterBattle"
+    "coop_map_battle_screen_source|return Key::Retreat"
+    "coop_map_battle_screen_source|retreatArmed"
+    "coop_map_battle_screen_source|E: enter battle"
+    "coop_map_battle_screen_source|R: choose retreat"
+    "coop_map_battle_screen_source|Retreat this encounter?"
+    "coop_map_battle_driver_source|'s', 'e', 'r'"
+    "coop_map_battle_driver_source|retreatArmed"
+    "coop_map_battle_model_source|#include \""
+    "coop_map_battle_model_source|Text.h"
+    "coop_map_battle_panel_source|Text.h"
+    "coop_map_battle_panel_source|gpStrategicString"
+    "coop_map_battle_panel_source|guiSAVEBUFFER"
+    "coop_map_battle_panel_source|gfPreBattleInterfaceActive"
+    "coop_map_battle_panel_source|RenderPreBattleInterface("
+    "coop_map_battle_panel_source|PlayerMercInvolvedInThisCombat"
+    "coop_map_battle_panel_source|GetJa2SoldierRepository"
+    "coop_map_battle_panel_source|MercPtrs")
+  string(FIND "${coop_map_battle_pair}" "|" coop_map_battle_bar)
+  string(SUBSTRING "${coop_map_battle_pair}" 0 ${coop_map_battle_bar} coop_map_battle_variable)
+  math(EXPR coop_map_battle_bar "${coop_map_battle_bar} + 1")
+  string(SUBSTRING "${coop_map_battle_pair}" ${coop_map_battle_bar} -1 coop_map_battle_fragment)
+  string(FIND "${${coop_map_battle_variable}}" "${coop_map_battle_fragment}" coop_map_battle_position)
+  if(NOT coop_map_battle_position EQUAL -1)
+    message(FATAL_ERROR "Stock's pre-battle panel answers a prepared battle (S4a); found '${coop_map_battle_fragment}'")
+  endif()
+endforeach()
+require_ordered_fragments(coop_map_battle_model_source
+  "The pre-battle panel's buttons must offer stock's own choices for the one waiting battle, and its lists only a team that agrees with the battle"
+  "status->arrival.stage == CoopCampaignArrivalStage::Prepared;"
+  "if (!Shown(status) || !usable || pending || status->arrival.pendingCount != 1) return {};"
+  "return {false, status->arrival.nativeEnterSector, status->arrival.nativeRetreat};"
+  "if (index >= Buttons || !Enabled(status, usable, pending)[index]) return {};"
+  "request.decision = status->arrival.decision;"
+  ": status->arrival.nativePlacement ? Action::EnterArrivalSpread : Action::EnterArrivalForced;"
+  "if (!member.life || member.vehicleActor) continue;"
+  "lists.known = lists.involvedCount == status->arrival.involvedMercs && lists.uninvolvedCount == status->arrival.uninvolvedMercs;"
+  "if (!lists.known) lists.involvedCount = lists.uninvolvedCount = 0;")
+require_ordered_fragments(coop_map_battle_panel_source
+  "The client's pre-battle panel must draw stock's panel pictures and buttons, laid out as stock lays them out"
+  "GetMLGFilename(picture, PanelLayout().picture)"
+  "PreBattleButton.sti"
+  "Blt16BPPBufferShadowRect(reinterpret_cast<PIXEL*>(buffer), pitch, &clip);"
+  "DisplayWrappedString("
+  "BltVideoObject(FRAME_BUFFER, panel, MainPanel, x0, y0, VO_BLT_SRCTRANSPARENCY, nullptr);"
+  "const UINT8 headerColour = view->blink ? (view->blinkWhite ? FONT_WHITE : FONT_LTRED) : FONT_BEIGE;"
+  "const std::int32_t start = Battle::UninvolvedStart(involved, uninvolved, allowed);"
+  "BltVideoObject(FRAME_BUFFER, panel, TopColumn, 186 + x0, y + y0, VO_BLT_CLIP | VO_BLT_SRCTRANSPARENCY, nullptr);"
+  "BltVideoObject(FRAME_BUFFER, panel, BottomColumn, 161 + x0, y + y0, VO_BLT_CLIP | VO_BLT_SRCTRANSPARENCY, nullptr);"
+  "for (std::size_t button = 0; button < Battle::Buttons; ++button) DrawButton(buttons, button, *view);")
+require_ordered_fragments(coop_map_battle_screen_source
+  "The co-op Screen must stand stock's pre-battle panel over the map for a prepared battle, in stock's texts, and send only what its buttons send"
+  "MapTeamShown = MapShown && !MapBattleShown && FullEngineCoopClientMapTeamReady();"
+  "MapBattleShown = MapShown && FullEngineCoopClientMapBattle::Shown(campaign) && FullEngineCoopClientMapBattleReady();"
+  "case Header::Invasion: return gpStrategicString[STR_PB_ENEMYINVASION_HEADER];"
+  "view.buttonText = {gpStrategicString[STR_PB_AUTORESOLVE_BTN], gpStrategicString[STR_PB_GOTOSECTOR_BTN],"
+  "pConditionStrings[member.condition]"
+  "view.enabled = Battle::Enabled(campaign, inputs.usable, inputs.pending);"
+  "const auto request = Battle::Press(static_cast<Battle::Button>(pressed), campaign, inputs.usable, inputs.pending);"
+  "LastSendResult = runtime.requestCampaignAction(*request);"
+  "RenderMapBattle(runtime, haveCampaign ? &campaign : nullptr);"
+  "if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;"
+  "if (HandleMapContractInput(runtime, event)) continue;")
+require_ordered_fragments(coop_map_battle_team_source
+  "The server's team must carry stock's pre-battle condition, breath and place in the battle for each merc"
+  "member.breath = static_cast<std::uint8_t>(std::clamp<INT8>(soldier->vitals().breath(), 0, 100));"
+  "member.condition = NativeSoldierConditionIndex(*soldier);"
+  "member.involved = IsHeadlessPreBattleActive() && PlayerMercInvolvedInThisCombat(soldier) != FALSE;")
+require_ordered_fragments(coop_map_battle_arrival_source
+  "The server's arrival must carry stock's prepared counts, the enemies only when stock shows their number"
+  "if (battlePreparation_.enemies > 0xFFFF || (!battlePreparation_.enemiesKnown && battlePreparation_.enemies)) return false;"
+  "captured.enemiesKnown = battlePreparation_.enemiesKnown;"
+  "captured.enemies = static_cast<std::uint16_t>(battlePreparation_.enemies);"
+  "captured.militia = static_cast<std::uint8_t>(std::min<std::uint32_t>(battlePreparation_.militia, 255));")
+require_ordered_fragments(coop_map_battle_native_source
+  "Stock's pre-battle panel and the headless preparation must share one rule for the enemies' number and one for a merc's condition"
+  "bool NativePreBattleEnemyCountKnown()"
+  "prepared.enemiesKnown = NativePreBattleEnemyCountKnown();"
+  "if (prepared.enemiesKnown) prepared.enemies = NumNonPlayerTeamMembersInSector(gubPBSectorX, gubPBSectorY, ENEMY_TEAM);"
+  "prepared.militia = NumNonPlayerTeamMembersInSector(gubPBSectorX, gubPBSectorY, MILITIA_TEAM);"
+  "if( !NativePreBattleEnemyCountKnown() )"
+  "std::uint8_t NativeSoldierConditionIndex( TacticalActor& soldier )"
+  "pConditionStrings[ NativeSoldierConditionIndex( *pSoldier ) ]")
 
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a
@@ -19870,7 +19978,7 @@ require_ordered_fragments(campaign_action_client_result "Client action outcomes 
 require_ordered_fragments(campaign_action_input_code "Strategic input lost stale confirmation cancellation and held-key suppression"
   "session != session_ || control != control_" "revision != groupsRevision_ || decision != decision_"
   "cancel()" "const bool held = held_[index]" "held_[index] = true" "held || !enabled_"
-  "arrival.pendingCount == 1" "request.group = selected_" "request.destinationX = destinationX_")
+  "request.group = selected_" "request.destinationX = destinationX_")
 extract_brace_bounded_slice(campaign_action_installed_driver_code "void ReplyCampaignInput(std::uint64_t request, const CampaignInputArguments& values, unsigned& count) noexcept"
   campaign_action_installed_input "Cannot bound installed shipping campaign input fixture")
 require_ordered_fragments(campaign_action_installed_input "Installed campaign input gained an unscoped or direct action shortcut"

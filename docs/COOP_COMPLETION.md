@@ -8107,3 +8107,147 @@ Evidence (2026-12-10, headless against the installed 1.13 data):
 - The probe's negative control: a client whose Tactical button sends nothing
   fails the secured-stop probe, because the server never logs "peaceful
   sector entered (9,1,0)".
+
+## Strategic map S4a: stock's pre-battle panel (protocol + server + client + probes)
+
+When a squad's arrival prepares a battle, stock opens its pre-battle panel
+over the left side of the map (`InitPreBattleInterface`,
+`RenderPreBattleInterface`). The co-op client now draws that panel while
+the waiting arrival decision is a prepared battle, and its buttons replace
+the E and R keys. It draws, as stock does:
+- stock's panel picture for the screen resolution (`MLG_PREBATTLEPANEL*`
+  through `GetMLGFilename`), where stock puts it;
+- the header (`RenderPBHeader`): the encounter's title in stock's text,
+  blinking white and light red for an ambush, a creature or bloodcat attack
+  and the raids;
+- the sector line: "Sector" and stock's detailed sector name
+  (`GetSectorIDString`);
+- three counts: the enemies, the mercs in the battle and the militia. The
+  enemies show "?" where stock shows "?": for creatures, bloodcats, zombies
+  and bandits, and while the player does not know how many there are;
+- two lists, in stock's fonts, columns and centring: the mercs in the battle
+  (name, assignment, condition, HP %, BP %) and the others (name,
+  assignment, location, destination, departure), or "None" when every merc
+  is in the battle. Stock's column pieces and the "uninvolved" header sit
+  between them;
+- three buttons from stock's `PreBattleButton.sti`: Autoresolve, Go to
+  Sector and Retreat, with stock's labels, the pressed frame while held, a
+  white label under the mouse, and stock's shade over a disabled button.
+
+What the buttons do:
+- **Go to Sector** enters the battle. It sends the request E sent: stock's
+  deployment when the battle has one, forced insertion otherwise.
+- **Retreat** retreats at once, as stock's button does. R then Enter asked
+  for a confirmation stock does not ask.
+- **Autoresolve** stays disabled (shaded): co-op has no autoresolve for a
+  battle with mercs.
+A button works only when stock allows that choice for this battle (the
+server's `nativeEnterSector` and `nativeRetreat`), for a player still in
+the campaign, with no campaign request in flight, and while this battle is
+the only decision waiting. It presses on button-down and acts on release
+over the same button.
+
+While the panel is up, as in stock (`fDisableMapInterfaceDueToBattle`,
+`AllowedToExitFromMapscreenTo`):
+- the team list is hidden under it, and the status column keeps to stock's
+  character panel box;
+- the map takes no clicks. The panel's blanket takes clicks over the panel,
+  and clicks elsewhere on the map do nothing. The exit buttons are disabled;
+  the message list under the map still scrolls;
+- the contract, assignment and hiring panels stay closed (they close for
+  any arrival decision).
+
+The server sends what the panel shows, worked out with stock's own
+functions, in the existing records:
+- the arrival in the status record gains the enemies (only when stock
+  shows their number), the militia, and whether the enemies are known
+  (bytes 79 and 94-95, and a flag in byte 74);
+- each member of the team record (74 bytes now) gains stock's breath, its
+  condition, and whether stock counts the merc in this battle
+  (`PlayerMercInvolvedInThisCombat`, while the server's pre-battle
+  preparation is active).
+Stock's panel and the server's preparation now share one function for
+whether the enemies' number shows (`NativePreBattleEnemyCountKnown`) and
+one for a merc's condition (`NativeSoldierConditionIndex`, the chain
+stock's `GetSoldierConditionInfo` uses), so the two cannot drift apart. The
+client lists the mercs only while the team agrees with the battle's counts.
+
+Not yet as in stock:
+- the panel appears and disappears without stock's zoom;
+- no retreat arrows on the map while the mouse is over Retreat, and no help
+  texts over the buttons;
+- the lists do not scroll: a team too long for the room is cut off at the
+  bottom (stock scrolls it);
+- the battle's sector does not blink on the map.
+
+Removed:
+- the E and R keys for a prepared battle, R's confirmation
+  (`retreatArmed`) and their hints in the status column;
+- the test client's `retreat_armed` field, bit 0 of the `CAMPAIGN_INPUT`
+  armed mask, and keys 11 ('e') and 12 ('r'). The later keys keep their
+  numbers.
+
+The probes press the panel's buttons with the shared `press_battle` helper
+(in the campaign probe). It reads the panel from the `battle` object the
+test client's MAP reply now carries: whether it is shown, frames, the
+header and its colour, the sector, the counts, the rows, "None", each
+button's frame, shade, hilite and area, and the panel's area. It waits until
+the button is drawn working, checks the screen still shows the same
+decision with no request in flight, then clicks the middle of the button.
+Moved to it:
+- battle entry in the campaign, controlled-battle-return,
+  defensive-entry, Drassen-leg, exit-grid (hostile A10) and reinforcements
+  probes;
+- the campaign probe's retreat.
+The controlled battle probe's command list now allows `MAP` and a plain
+left `CLICK` instead of key 11.
+
+Tests:
+- `MapBattle` in `full_engine_coop_client_campaign_action_input_tests`:
+  when the panel shows; which buttons work and what they send (the
+  decision shown when the click is made, spread or forced entry, retreat);
+  the header and its blinking for every encounter code; the enemies' label;
+  the two lists (vehicles and the dead left out; a team that disagrees with
+  the battle lists nobody); the HP percentage; stock's list layout. The
+  `Arrival` test now checks that no key answers a prepared battle.
+- The status and team codec tests cover the new bytes, the golden bytes,
+  the reserved bits, and the invalid values: breath over 100, condition
+  over 8, a vehicle or a merc with no sector counted in the battle, enemies
+  that are not known, and militia on an arrival that is not prepared.
+- Ratchet rule (S4a): no E or R battle key, armed retreat or their hints;
+  the input model sends no battle action; the panel model and the panel
+  draw only what they are given (no Text.h, no native soldiers, no native
+  panel state). The model's button rules, the panel's stock pictures and
+  layout, the Screen's wiring, and the server's use of stock's functions
+  stay. Planting "R: choose retreat" in the Screen, or letting the buttons
+  work with two battles waiting, fails the ratchet.
+
+Evidence (2026-12-10, headless against the installed 1.13 data, 1366x768):
+- All 386 tests pass, the architecture ratchet included; JA2, JA2UB and the
+  map editor build.
+- The campaign probe (battle entry) passes. At the prepared A10 battle the
+  non-leader's panel drew the header "ENEMY ENCOUNTER", "Sector A10:
+  Omerta", 7 enemies, 4 mercs and 0 militia; the four mercs in the battle
+  ("Squad 1", "Excellent", 100% HP, 79-83% BP); "None" under the others;
+  Autoresolve shaded. Its click on Go to Sector, at (302, 69) in the button's
+  66 x 31 area at (269, 54), entered the battle. The screenshots show the
+  panel where stock draws it and the three exit buttons hatched.
+- The campaign probe's retreat passes: the Retreat click sent the retreat
+  at once, and both clients saw the paused A10-to-A9 return leg.
+- The reinforcements probe passes: the non-leader called the militia in
+  (B9 militia 0 -> 6), and the squad entered the battle through the panel.
+- The campaign driver passes: Omerta's story, then the Drassen leg, where
+  the squad met four battles (B11, B13, C13 and D13) and entered each
+  through the panel's Go to Sector button. Its first run failed in Omerta's
+  basement, before any battle: a slow walk let the server reach the
+  basement before the probe counted the playable worlds, so the probe
+  waited for one world too many. The hideout helper
+  (`follow_to_hideout`) now counts before each look for the server's
+  acceptance.
+- Negative controls:
+  - A client whose panel buttons send nothing fails the campaign probe:
+    "client did not expose the expected campaign Screen state or receipt".
+  - `MapBattle` fails with Autoresolve enabled, or with the header's white
+    phase a millisecond short.
+  - The ratchet fails with "R: choose retreat" planted in the Screen, or
+    with the buttons working while two battles wait.

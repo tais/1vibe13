@@ -199,6 +199,7 @@ CoopCampaignArrival Battle()
 	a.stage = CoopCampaignArrivalStage::Prepared; a.x = 10; a.y = 1; a.pendingCount = 2;
 	a.involvedMercs = 4; a.uninvolvedMercs = 6; a.encounterCode = 2;
 	a.nativeEnterSector = a.nativeRetreat = a.nativePlacement = true;
+	a.enemiesKnown = true; a.enemies = 0x0203; a.militia = 9;
 	return a;
 }
 void TestArrivalCodecAndText()
@@ -207,16 +208,16 @@ void TestArrivalCodecAndText()
 	auto s = Sample(); s.phase = CoopCampaignPhase::Strategic; s.arrival = Battle();
 	CoopCampaignStatusBytes bytes;
 	CHECK(EncodeCoopCampaignStatus(s, bytes), "prepared native encounter encodes");
-	const std::array<std::uint8_t, 32> expected{{8,7,6,5,4,3,2,1, 3,2,28,10,1,0,2,0, 2,0,4,0,6,0}};
+	const std::array<std::uint8_t, 32> expected{{8,7,6,5,4,3,2,1, 3,2,60,10,1,0,2,9, 2,0,4,0,6,0,0,0, 0,0,0,0,0,0,3,2}};
 	CHECK(std::equal(expected.begin(), expected.end(), bytes.begin() + 64), "exact arrival tail excludes native pointers, opponents and command authority");
 	CoopCampaignStatus out;
 	CHECK(DecodeCoopCampaignStatus(bytes.data(), bytes.size(), out) && SameCoopCampaignStatus(s, out), "arrival metadata roundtrips with the coherent clock");
-	for (unsigned at : {74u,79u,86u,87u,88u,89u,90u,91u,92u,93u,94u,95u})
+	for (unsigned at : {74u,86u,87u,88u,89u,90u,91u,92u,93u})
 	{
-		auto bad = bytes; bad[at] |= 32; out = s;
+		auto bad = bytes; bad[at] |= at == 74 ? 64 : 32; out = s;
 		CHECK(!DecodeCoopCampaignStatus(bad.data(), bad.size(), out) && SameCoopCampaignStatus(s, out), "reserved arrival bits/bytes rejected transactionally");
 	}
-	for (unsigned fault = 0; fault < 18; ++fault)
+	for (unsigned fault = 0; fault < 20; ++fault)
 	{
 		auto bad = s;
 		switch (fault)
@@ -239,6 +240,11 @@ void TestArrivalCodecAndText()
 			case 15: bad.phase = CoopCampaignPhase::Tactical; break;
 			case 16: bad.phase = CoopCampaignPhase::Transition; break;
 			case 17: bad.gamePaused = false; break;
+			case 18: bad.arrival.enemiesKnown = false; break;  // stock shows "?", so no number is sent
+			case 19:  // the panel's counts belong to a prepared battle only
+				bad.arrival.stage = Stage::Pending; bad.arrival.involvedMercs = bad.arrival.uninvolvedMercs = 0;
+				bad.arrival.nativeEnterSector = bad.arrival.nativeRetreat = bad.arrival.nativePlacement = false;
+				bad.arrival.enemies = 0; bad.arrival.enemiesKnown = false; break;
 		}
 		auto encoded = bytes;
 		CHECK(!EncodeCoopCampaignStatus(bad, encoded) && encoded == bytes, "invalid native decision/clock combination cannot replace the observation");

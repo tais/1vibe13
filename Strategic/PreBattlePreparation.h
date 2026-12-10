@@ -3,6 +3,7 @@
 
 #include <cstdint>
 struct GROUP;
+class TacticalActor;
 
 // Native gameplay permissions, not buttons, network authority or a decision.
 struct NativePreBattleActions
@@ -14,6 +15,10 @@ struct NativePreBattlePreparation
 {
 	std::uint8_t encounterCode = 0;
 	std::uint32_t involvedMercs = 0, uninvolvedMercs = 0;
+	// The panel's Enemies and Militia counts (RenderPreBattleInterface): the
+	// enemies only while NativePreBattleEnemyCountKnown, else stock shows "?".
+	std::uint32_t enemies = 0, militia = 0;
+	bool enemiesKnown = false;
 	float ambushRadiusModifier = 0;
 	NativePreBattleActions actions{};
 };
@@ -38,6 +43,13 @@ enum class NativePreBattleRetreatResult : std::uint8_t
 };
 
 bool NativePreBattleUsesTacticalPlacement(const GROUP* battleGroup);
+// Whether the pre-battle panel shows the enemies' number rather than "?":
+// not for creature, bloodcat, zombie or bandit encounters, and only once the
+// player knows how many are in the battle sector.
+bool NativePreBattleEnemyCountKnown();
+// The panel's COND column for a merc: the index of stock's pConditionStrings
+// that GetSoldierConditionInfo prints (0 excellent .. 8 dead).
+std::uint8_t NativeSoldierConditionIndex(TacticalActor& soldier);
 void ApplyNativePreBattleMorale(const GROUP& dialogGroup);
 bool IsHeadlessPreBattleActive() noexcept;
 // Worldless surface arrival only, after the caller has bounded and validated

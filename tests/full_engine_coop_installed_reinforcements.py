@@ -18,7 +18,7 @@ import tempfile
 import time
 
 from full_engine_coop_installed_campaign import (
-    apply_time, group_with_id, qualification_guard, require_applied, scoped_input, wait_shared, wait_ui,
+    apply_time, group_with_id, press_battle, qualification_guard, require_applied, scoped_input, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_exit_grid import seed_victory, tactical_counts, wait_count, wait_tactical
 from full_engine_coop_installed_movement import _Probe, _states
@@ -34,7 +34,7 @@ CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 SEEDED_MARKER = "[co-op entry test] reinforcement battle seeded"
 ANSWERED = re.compile(r"\[dedicated\] militia reinforcements (called|declined): id=(\d+); sector=(\d+),(\d+); "
                       r"militia_before=(\d+); militia_after=(\d+); prepared=(\d)")
-KEY_SOUTH, KEY_ENTER, KEY_ENTER_BATTLE, KEY_YES, KEY_NO, KEY_RUN = 4, 7, 11, 20, 21, 16
+KEY_SOUTH, KEY_ENTER, KEY_YES, KEY_NO, KEY_RUN = 4, 7, 20, 21, 16
 TIME_SIXTY_MINUTES = 4
 TRAVEL, ENTER_FORCED, ENTER_SPREAD, ACCEPT, DECLINE = 1, 4, 5, 18, 19
 STAGE_PREPARED, STAGE_REINFORCEMENTS = 2, 3
@@ -177,7 +177,7 @@ def main(argv=None):
         entry = wait_ui(probes[follower], deadline, guard,
                         lambda value: value["ready"] and value["enabled"] and value["decision"] == decision)
         earlier = (entry["action_result"] or {}).get("request_id", 0)
-        scoped_input(probes[follower], entry, KEY_ENTER_BATTLE, deadline, guard)
+        press_battle(probes[follower], entry, "go_to_sector", deadline, guard)
         wait_tactical(server, clients, counts, timeout)
         evidence["battle_entered"] = True
         for client in clients:

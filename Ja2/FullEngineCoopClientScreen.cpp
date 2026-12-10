@@ -23,6 +23,7 @@
 #include "FullEngineCoopClientMapContractPanel.h"
 #include "FullEngineCoopClientMapAssign.h"
 #include "FullEngineCoopClientMapAssignPanel.h"
+#include "FullEngineCoopClientMapBattlePanel.h"
 #include "FullEngineCoopClientMapTeamPanel.h"
 #include "FullEngineCoopClientMapTime.h"
 #include "FullEngineCoopClientStrategicMap.h"
@@ -100,6 +101,9 @@ std::uint64_t MapMessageRepeatAt = 0;
 // names this frame; and the texts the rows draw.
 FullEngineCoopClientMapTeam MapTeam;
 bool MapTeamOpen = false, MapTeamShown = false, MapTeamKnown = false;
+// Stock's pre-battle panel over the map (S4a), and the button held down on it.
+bool MapBattleShown = false;
+std::size_t MapBattlePressed = FullEngineCoopClientMapBattle::Buttons;
 std::uint64_t MapTeamSession = 0;
 std::int32_t MapTeamPressed = -1;
 CoopSession::CoopCampaignTeam MapTeamReplica;
@@ -153,8 +157,6 @@ FullEngineCoopClientCampaignActionKey CampaignActionKey(UINT32 key) noexcept
 		case ESC: return Key::Cancel;
 		case 'a': case 'A': return Key::Acknowledge;
 		case 's': case 'S': return Key::Stop;
-		case 'e': case 'E': return Key::EnterBattle;
-		case 'r': case 'R': return Key::Retreat;
 		case 't': case 'T': return Key::TimeLead;
 		case 'y': case 'Y': return Key::Yes;
 		case 'n': case 'N': return Key::No;
@@ -2375,7 +2377,9 @@ void SynchronizeMapTeam(const FullEngineCoopClientRuntime& runtime, const CoopSe
 {
 	bool opened = MapShown && !MapTeamOpen;
 	MapTeamOpen = MapShown;
-	MapTeamShown = MapShown && FullEngineCoopClientMapTeamReady();
+	// Stock's pre-battle panel covers the list (and InitPreBattleInterface
+	// disables its panels) while a prepared battle waits.
+	MapTeamShown = MapShown && !MapBattleShown && FullEngineCoopClientMapTeamReady();
 	if (!MapTeamShown) MapTeamPressed = -1;
 	if (!MapShown || campaign == nullptr)
 	{
@@ -2910,6 +2914,10 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	const bool haveGroups = MapShown && runtime.campaignGroups(groups) && CoopSession::ValidCoopCampaignGroups(groups) &&
 		groups.sessionEpoch == campaign->sessionEpoch;
 	MapPlot.synchronize(haveGroups ? &groups : nullptr, MapShown && MapPlotEnabled(runtime, *campaign));
+	// Stock's pre-battle panel (S4a) stands over the map's left side while a
+	// prepared battle waits for the players.
+	MapBattleShown = MapShown && FullEngineCoopClientMapBattle::Shown(campaign) && FullEngineCoopClientMapBattleReady();
+	if (!MapBattleShown) MapBattlePressed = FullEngineCoopClientMapBattle::Buttons;
 	SynchronizeMapTeam(runtime, campaign);
 	if (!MapShown) return false;
 	FullEngineCoopClientMapPlot::Sector hovered;
@@ -3069,6 +3077,167 @@ void HandleMapExit(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 	LastSendResult = runtime.requestCampaignAction(*request);
 	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
 	LastSendWorldGeneration = 0;
+}
+
+// Stock's pre-battle panel (S4a): RenderPBHeader's header for the encounter,
+// the battle's sector and counts, the two merc lists in stock's texts
+// (GetSoldierConditionInfo's condition and percentages for the mercs in the
+// battle; the team list's columns for the others), and the three buttons.
+std::array<MapTeamRowText, FullEngineCoopClientMapBattleMostRows> MapBattleInvolvedTexts{}, MapBattleUninvolvedTexts{};
+
+const wchar_t* MapBattleHeaderText(FullEngineCoopClientMapBattle::Header header) noexcept
+{
+	using Header = FullEngineCoopClientMapBattle::Header;
+	switch (header)
+	{
+		case Header::Invasion: return gpStrategicString[STR_PB_ENEMYINVASION_HEADER];
+		case Header::Encounter: return gpStrategicString[STR_PB_ENEMYENCOUNTER_HEADER];
+		case Header::Ambush: return gpStrategicString[STR_PB_ENEMYAMBUSH_HEADER];
+		case Header::EnteringEnemySector: return gpStrategicString[STR_PB_ENTERINGENEMYSECTOR_HEADER];
+		case Header::CreatureAttack: return gpStrategicString[STR_PB_CREATUREATTACK_HEADER];
+		case Header::BloodcatAmbush: return gpStrategicString[STR_PB_BLOODCATAMBUSH_HEADER];
+		case Header::EnteringBloodcatLair: return gpStrategicString[STR_PB_ENTERINGBLOODCATLAIR_HEADER];
+		case Header::InvasionAirdrop: return gpStrategicString[STR_PB_ENEMYINVASION_AIRDROP_HEADER];
+		case Header::BloodcatRaid: return gpStrategicString[STR_PB_BLOODCATRAID_HEADER];
+		case Header::ZombieRaid: return gpStrategicString[STR_PB_ZOMBIERAID_HEADER];
+		case Header::BanditRaid: return gpStrategicString[STR_PB_BANDITRAID_HEADER];
+		case Header::None: break;
+	}
+	return L"";
+}
+
+const wchar_t* MapBattleFoesText(FullEngineCoopClientMapBattle::Foes foes) noexcept
+{
+	using Foes = FullEngineCoopClientMapBattle::Foes;
+	switch (foes)
+	{
+		case Foes::Creatures: return gpStrategicString[STR_PB_CREATURES];
+		case Foes::Bloodcats: return gpStrategicString[STR_PB_BLOODCATS];
+		case Foes::Zombies: return gpStrategicString[STR_PB_ZOMBIES];
+		case Foes::Bandits: return gpStrategicString[STR_PB_BANDITS];
+		case Foes::Enemies: break;
+	}
+	return gpStrategicString[STR_PB_ENEMIES];
+}
+
+void RenderMapBattle(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus* campaign) noexcept
+{
+	namespace Battle = FullEngineCoopClientMapBattle;
+	using List = FullEngineCoopClientMapTeam;
+	if (!MapBattleShown || !Battle::Shown(campaign))
+	{
+		RenderFullEngineCoopClientMapBattle(nullptr);
+		return;
+	}
+	const auto& arrival = campaign->arrival;
+	static FullEngineCoopClientMapBattleView view;
+	view = {};
+	const Battle::Header header = Battle::HeaderOf(arrival.encounterCode);
+	view.header = MapBattleHeaderText(header);
+	view.blink = Battle::Blinks(header);
+	view.blinkWhite = Battle::BlinkWhite(FullEngineCoopClientMessageClock());
+	view.location = gpStrategicString[STR_PB_LOCATION];
+	view.foes = MapBattleFoesText(Battle::FoesOf(arrival.encounterCode));
+	view.mercs = gpStrategicString[STR_PB_MERCS];
+	view.militia = gpStrategicString[STR_PB_MILITIA];
+	view.none = gpStrategicString[STR_PB_NONE];
+	view.buttonText = {gpStrategicString[STR_PB_AUTORESOLVE_BTN], gpStrategicString[STR_PB_GOTOSECTOR_BTN],
+		gpStrategicString[STR_PB_RETREATMERCS_BTN]};
+	// "Sector" and stock's detailed sector name. A prepared battle is on the
+	// surface; the client has stock's name tables but not the campaign's
+	// visited flags.
+	static wchar_t sector[160];
+	CHAR16 name[128] = {};
+	if (!arrival.z) GetSectorIDString(arrival.x, arrival.y, 0, name, 128, TRUE);
+	(std::swprintf)(sector, 160, L"%ls %ls", gpStrategicString[STR_PB_SECTOR], name);
+	view.sector = sector;
+	view.enemiesKnown = arrival.enemiesKnown;
+	view.enemies = arrival.enemies;
+	view.involvedMercs = arrival.involvedMercs;
+	view.militiaCount = arrival.militia;
+	const Battle::Lists lists = Battle::ListsOf(campaign, MapTeamKnown ? &MapTeamReplica : nullptr);
+	view.listsKnown = lists.known;
+	const std::uint32_t minutes = campaign->worldSeconds / 60;
+	view.involvedCount = (std::min)(lists.involvedCount, view.involved.size());
+	for (std::size_t row = 0; row < view.involvedCount; ++row)
+	{
+		const std::size_t index = lists.involved[row];
+		const auto& member = MapTeamReplica.members[index];
+		MapTeamRowText& text = MapBattleInvolvedTexts[row];
+		MapTeamCopy(text.name, MapTeamNames[index].data());
+		MapTeamAssignmentText(member, text.assignment);
+		auto& line = view.involved[row];
+		line.name = text.name.data();
+		line.assignment = text.assignment.data();
+		line.condition = member.condition <= CoopSession::CoopCampaignMostCondition ? pConditionStrings[member.condition] : L"";
+		line.health = Battle::HealthPercent(member);
+		line.breath = member.breath;
+	}
+	view.uninvolvedCount = (std::min)(lists.uninvolvedCount, view.uninvolved.size());
+	for (std::size_t row = 0; row < view.uninvolvedCount; ++row)
+	{
+		const std::size_t index = lists.uninvolved[row];
+		const auto& member = MapTeamReplica.members[index];
+		MapTeamRowText& text = MapBattleUninvolvedTexts[row];
+		MapTeamCopy(text.name, MapTeamNames[index].data());
+		MapTeamAssignmentText(member, text.assignment);
+		MapTeamLocationText(member, text.location);
+		MapTeamDestinationText(member, text.destination);
+		MapTeamDepartureText(List::DepartureOf(member, minutes, MapTeam.contractFlash()), text.departure);
+		auto& line = view.uninvolved[row];
+		line.name = text.name.data();
+		line.assignment = text.assignment.data();
+		line.location = text.location.data();
+		line.destination = text.destination.data();
+		line.departure = text.departure.data();
+	}
+	const MapExitInputs inputs = CaptureMapExitInputs(runtime);
+	view.enabled = Battle::Enabled(campaign, inputs.usable, inputs.pending);
+	for (std::size_t button = 0; button < Battle::Buttons; ++button) view.pressed[button] = MapBattlePressed == button;
+	RenderFullEngineCoopClientMapBattle(&view);
+}
+
+// The panel's mouse (S4a): a working button presses on button-down and acts
+// on release over it, as stock's buttons; the blanket takes every other
+// click over the panel, and the map takes none while it stands (stock's
+// fDisableMapInterfaceDueToBattle). The bottom panel's message list still
+// scrolls; its time controls and exits are disabled during the battle.
+bool HandleMapBattleMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& event,
+	const CoopSession::CoopCampaignStatus* campaign) noexcept
+{
+	namespace Battle = FullEngineCoopClientMapBattle;
+	const std::uint16_t kind = event.usEvent;
+	if (kind != LEFT_BUTTON_DOWN && kind != LEFT_BUTTON_UP && kind != LEFT_BUTTON_REPEAT && kind != RIGHT_BUTTON_DOWN &&
+		kind != RIGHT_BUTTON_UP && kind != RIGHT_BUTTON_REPEAT && kind != MOUSE_WHEEL_UP && kind != MOUSE_WHEEL_DOWN)
+		return false;
+	const auto x = static_cast<std::int32_t>(_EvMouseX(&event)), y = static_cast<std::int32_t>(_EvMouseY(&event));
+	const std::size_t button = FullEngineCoopClientMapBattleButtonAt(x, y);
+	const MapExitInputs inputs = CaptureMapExitInputs(runtime);
+	const auto enabled = Battle::Enabled(campaign, inputs.usable, inputs.pending);
+	if (kind == LEFT_BUTTON_DOWN && button < Battle::Buttons)
+	{
+		MapBattlePressed = enabled[button] ? button : Battle::Buttons;
+		return true;
+	}
+	if (kind == LEFT_BUTTON_UP && MapBattlePressed < Battle::Buttons)
+	{
+		const std::size_t pressed = MapBattlePressed;
+		MapBattlePressed = Battle::Buttons;
+		if (pressed == button)
+		{
+			const auto request = Battle::Press(static_cast<Battle::Button>(pressed), campaign, inputs.usable, inputs.pending);
+			if (request)
+			{
+				CampaignActionInput.cancel();
+				LastSendResult = runtime.requestCampaignAction(*request);
+				HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
+				LastSendWorldGeneration = 0;
+			}
+		}
+		return true;
+	}
+	if (FullEngineCoopClientMapBattleOver(x, y)) return true;
+	return FullEngineCoopClientMapPanelAt(x, y) == FullEngineCoopClientMapPanelHit::None;
 }
 
 // One of stock's map time controls: the arrows, the speed text, Space, + and
@@ -3701,7 +3870,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	// short form: the clock, the balance and the usual hints are on the map's
 	// panel and list.
 	FullEngineCoopClientMapTeamRect statusBox;
-	const bool compact = mapShown && MapTeamShown && FullEngineCoopClientMapTeamStatusBox(statusBox);
+	const bool compact = mapShown && (MapTeamShown || MapBattleShown) && FullEngineCoopClientMapTeamStatusBox(statusBox);
 	if (compact) columnBottom = (std::min)(columnBottom, statusBox.y + statusBox.height - 2);
 	if (compact) SetFontDestBuffer(FRAME_BUFFER, statusBox.x, statusBox.y, statusBox.x + statusBox.width, columnBottom, FALSE);
 	else if (mapShown) SetFontDestBuffer(FRAME_BUFFER, 0, 0, mapLeft - 2, columnBottom, FALSE);
@@ -3819,14 +3988,10 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 				if (arrival.kind == Kind::WildernessNpc && arrival.stage == Stage::Pending)
 					Column.print(282, arrival.finalDestination ? L"A: acknowledge this destination notice"
 						: L"S: stop the interrupted route at this sector");
-				else if (arrival.kind == Kind::Battle && arrival.stage == Stage::Prepared && arrival.pendingCount == 1)
+				else if (arrival.kind == Kind::Battle && arrival.stage == Stage::Prepared)
 				{
-					if (arrival.nativeEnterSector)
-						Column.print(282, arrival.nativePlacement ? L"E: enter battle with native spread deployment"
-							: L"E: enter battle with native forced insertion");
-					if (arrival.nativeRetreat)
-						Column.print(300, CampaignActionInput.retreatArmed() ? L"Retreat this encounter? Enter: confirm   Esc: cancel"
-							: L"R: choose retreat");
+					// Stock's pre-battle panel over the map answers it (S4a).
+					if (!MapBattleShown) Column.print(282, L"Stock's pre-battle panel could not be shown; see the client log.");
 				}
 				else if (arrival.kind == Kind::Battle && arrival.stage == Stage::ReinforcementsRequired)
 				{
@@ -3894,9 +4059,11 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			if (campaign.arrival.decision) Column.print(418, L"Time is held until a player resolves this arrival.");
 		}
 	}
-	// Stock's contract and assignment menus and their boxes over everything
-	// else (S2b, S2c).
+	// Stock's pre-battle panel over the status text (S4a), then stock's
+	// contract and assignment menus and their boxes over everything else
+	// (S2b, S2c).
 	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
+	RenderMapBattle(runtime, haveCampaign ? &campaign : nullptr);
 	RenderMapContract(runtime);
 	RenderMapAssign(runtime);
 }
@@ -4693,7 +4860,9 @@ void HandleFullEngineCoopClientInput() noexcept
 			(void)runtime.campaignTimeFeedback(timeResult, pending);
 			(void)runtime.campaignHireFeedback(hireResult, hirePending);
 			const bool haveEconomy = runtime.campaignEconomy(economy), haveQuotes = runtime.campaignAimQuotes(quotes);
-			// Stock's contract menu and its question first (S2b): they sit over everything.
+			// Stock's pre-battle panel first (S4a): while it stands it takes the map's clicks.
+			if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
+			// Stock's contract menu and its question next (S2b): they sit over everything else.
 			if (HandleMapContractInput(runtime, event)) continue;
 			if (HandleMapAssignInput(runtime, event)) continue;
 			// The panel's message list next (S3d): its arrows, slider bar and wheel.
@@ -4997,7 +5166,6 @@ bool CaptureFullEngineCoopClientCampaignControls(FullEngineCoopClientCampaignCon
 	output.groupsRevision = groups.revision; output.decision = status.arrival.decision;
 	output.selected = CampaignActionInput.selected();
 	output.destinationX = CampaignActionInput.destinationX(); output.destinationY = CampaignActionInput.destinationY();
-	output.retreatArmed = CampaignActionInput.retreatArmed();
 	output.timeLeadArmed = CampaignActionInput.timeLeadArmed();
 	output.reinforcementArmed = CampaignActionInput.reinforcementArmed();
 	output.enabled = eligible && !actionPending && !timePending && !hirePending;

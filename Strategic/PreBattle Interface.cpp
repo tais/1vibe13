@@ -912,6 +912,15 @@ bool ApplyNativePreBattleRetreatGameplay()
 }
 }
 
+bool NativePreBattleEnemyCountKnown()
+{
+	const auto code = GetEnemyEncounterCode();
+	// HEADROCK HAM 5 added the raids to the encounters whose number is unknown.
+	return code != CREATURE_ATTACK_CODE && code != BLOODCAT_AMBUSH_CODE && code != ENTERING_BLOODCAT_LAIR_CODE &&
+		code != BLOODCAT_ATTACK_CODE && code != ZOMBIE_ATTACK_CODE && code != BANDIT_ATTACK_CODE &&
+		WhatPlayerKnowsAboutEnemiesInSector( gubPBSectorX, gubPBSectorY ) >= KNOWS_THEYRE_THERE_AND_HOW_MANY;
+}
+
 bool NativePreBattleUsesTacticalPlacement(const GROUP* battleGroup)
 {
 	return gfPersistantPBI && battleGroup &&
@@ -1056,6 +1065,10 @@ NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 	prepared.actions = PrepareNativePreBattleActions(preparedGroup, plural, retreat).actions;
 	prepared.encounterCode = GetEnemyEncounterCode();
 	prepared.involvedMercs = guiNumInvolved; prepared.uninvolvedMercs = guiNumUninvolved;
+	// The panel's counts, as RenderPreBattleInterface reads them.
+	prepared.enemiesKnown = NativePreBattleEnemyCountKnown();
+	if (prepared.enemiesKnown) prepared.enemies = NumNonPlayerTeamMembersInSector(gubPBSectorX, gubPBSectorY, ENEMY_TEAM);
+	prepared.militia = NumNonPlayerTeamMembersInSector(gubPBSectorX, gubPBSectorY, MILITIA_TEAM);
 	prepared.ambushRadiusModifier = gAmbushRadiusModifier;
 	gHeadlessPreBattleActions = prepared.actions;
 	gubSpecialEncounterCodeForEnemyHeli = FALSE;
@@ -2074,13 +2087,7 @@ void RenderPreBattleInterface()
 
 		//enemy
 		SetFont( FONT14ARIAL );
-		if( GetEnemyEncounterCode() == CREATURE_ATTACK_CODE ||
-			GetEnemyEncounterCode() == BLOODCAT_AMBUSH_CODE ||
-			GetEnemyEncounterCode() == ENTERING_BLOODCAT_LAIR_CODE ||
-			GetEnemyEncounterCode() == BLOODCAT_ATTACK_CODE ||
-			GetEnemyEncounterCode() == ZOMBIE_ATTACK_CODE ||
-			GetEnemyEncounterCode() == BANDIT_ATTACK_CODE ||
-			WhatPlayerKnowsAboutEnemiesInSector( gubPBSectorX, gubPBSectorY ) < KNOWS_THEYRE_THERE_AND_HOW_MANY ) // HEADROCK HAM 5: New case above this one...
+		if( !NativePreBattleEnemyCountKnown() )
 		{
 			// don't know how many
 			swprintf( str, L"?" );
@@ -2380,48 +2387,54 @@ enum
 	COND_DEAD
 };
 
+std::uint8_t NativeSoldierConditionIndex( TacticalActor& soldier )
+{
+	TacticalActor *pSoldier = &soldier;
+	//Go from the worst condition to the best.
+	if( !pSoldier->vitals().health() )
+	{ //0 life
+		return COND_DEAD;
+	}
+	else if( pSoldier->vitals().health() < OKLIFE && pSoldier->vitals().bleeding() )
+	{ //life less than OKLIFE and bleeding
+		return COND_DYING;
+	}
+	else if( pSoldier->vitals().breath() < OKBREATH && pSoldier->collapseState().tactical() )
+	{ //breath less than OKBREATH
+		return COND_UNCONCIOUS;
+	}
+	else if( pSoldier->vitals().bleeding() > MIN_BLEEDING_THRESHOLD)
+	{ //bleeding
+		return COND_BLEEDING;
+	}
+	else if( pSoldier->vitals().health()*100 < pSoldier->vitals().maximumHealth()*50 )
+	{ //less than 50% life
+		return COND_WOUNDED;
+	}
+	else if( pSoldier->vitals().breath() < 50 )
+	{ //breath less than half
+		return COND_FATIGUED;
+	}
+	else if( pSoldier->vitals().health()*100 < pSoldier->vitals().maximumHealth()*67 )
+	{ //less than 67% life
+		return COND_FAIR;
+	}
+	else if( pSoldier->vitals().health()*100 < pSoldier->vitals().maximumHealth()*86 )
+	{ //less than 86% life
+		return COND_GOOD;
+	}
+	else
+	{ //86%+ life
+		return COND_EXCELLENT;
+	}
+}
+
 void GetSoldierConditionInfo( TacticalActor *pSoldier, CHAR16 *szCondition, UINT8 *pubHPPercent, UINT8 *pubBPPercent )
 {
 	Assert( pSoldier );
 	*pubHPPercent = (UINT8)(pSoldier->vitals().health() * 100 / pSoldier->vitals().maximumHealth());
 	*pubBPPercent = pSoldier->vitals().breath();
-	//Go from the worst condition to the best.
-	if( !pSoldier->vitals().health() )
-	{ //0 life
-		sgp_swprintf( szCondition, 64,pConditionStrings[ COND_DEAD ] );
-	}
-	else if( pSoldier->vitals().health() < OKLIFE && pSoldier->vitals().bleeding() )
-	{ //life less than OKLIFE and bleeding
-		sgp_swprintf( szCondition, 64,pConditionStrings[ COND_DYING ] );
-	}
-	else if( pSoldier->vitals().breath() < OKBREATH && pSoldier->collapseState().tactical() )
-	{ //breath less than OKBREATH
-		sgp_swprintf( szCondition, 64,pConditionStrings[ COND_UNCONCIOUS ] );
-	}
-	else if( pSoldier->vitals().bleeding() > MIN_BLEEDING_THRESHOLD)
-	{ //bleeding
-		sgp_swprintf( szCondition, 64,pConditionStrings[ COND_BLEEDING ] );
-	}
-	else if( pSoldier->vitals().health()*100 < pSoldier->vitals().maximumHealth()*50 )
-	{ //less than 50% life
-		sgp_swprintf( szCondition, 64,pConditionStrings[ COND_WOUNDED ] );
-	}
-	else if( pSoldier->vitals().breath() < 50 )
-	{ //breath less than half
-		sgp_swprintf( szCondition, 64,pConditionStrings[ COND_FATIGUED ] );
-	}
-	else if( pSoldier->vitals().health()*100 < pSoldier->vitals().maximumHealth()*67 )
-	{ //less than 67% life
-		sgp_swprintf( szCondition, 64,pConditionStrings[ COND_FAIR ] );
-	}
-	else if( pSoldier->vitals().health()*100 < pSoldier->vitals().maximumHealth()*86 )
-	{ //less than 86% life
-		sgp_swprintf( szCondition, 64,pConditionStrings[ COND_GOOD ] );
-	}
-	else
-	{ //86%+ life
-		sgp_swprintf( szCondition, 64,pConditionStrings[ COND_EXCELLENT ] );
-	}
+	sgp_swprintf( szCondition, 64,pConditionStrings[ NativeSoldierConditionIndex( *pSoldier ) ] );
 }
 
 /*

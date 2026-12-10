@@ -151,6 +151,11 @@ bool DedicatedCoopArrivalState::captureObservation(CoopSession::CoopCampaignArri
 			captured.nativeEnterSector = battlePreparation_.actions.enterSector;
 			captured.nativeRetreat = battlePreparation_.actions.retreat;
 			captured.nativePlacement = battlePreparation_.actions.tacticalPlacement;
+			if (battlePreparation_.enemies > 0xFFFF || (!battlePreparation_.enemiesKnown && battlePreparation_.enemies)) return false;
+			captured.enemiesKnown = battlePreparation_.enemiesKnown;
+			captured.enemies = static_cast<std::uint16_t>(battlePreparation_.enemies);
+			// CODE_MAXIMUM_NUMBER_OF_REBELS bounds a sector's militia far below this.
+			captured.militia = static_cast<std::uint8_t>(std::min<std::uint32_t>(battlePreparation_.militia, 255));
 		}
 	}
 	if (!ValidCoopCampaignArrival(captured)) return false;

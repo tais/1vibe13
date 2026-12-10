@@ -18,8 +18,8 @@ class InstalledCampaignTests(unittest.TestCase):
     def ui(self):
         return {"request": 1, "kind": "campaign_ui", "ready": True, "action_pending": False, "time_pending": False,
                 "action_result": None, "time_result": None, "session": 2, "control_revision": 3, "groups_revision": 4,
-                "decision": 0, "selected": [7, 8], "destination": [10, 1], "retreat_armed": False,
-                "enabled": True}
+                "decision": 0, "selected": [7, 8], "destination": [10, 1], "enabled": True,
+                "time_lead_armed": False, "reinforcement_armed": 0}
 
     def receipt(self):
         return {"request_id": 1, "action": 1, "session": 2, "control_revision": 3, "groups_revision": 4,
@@ -82,7 +82,10 @@ class InstalledCampaignTests(unittest.TestCase):
                              ("destination", [17, 1]), ("destination", [10, 0])):
             with self.subTest(field=field, value=value), self.assertRaises(campaign.SmokeFailure):
                 campaign.validate_action_result(dict(self.receipt(), **{field: value}))
-        for field, value in (("ready", 1), ("request", True), ("action_pending", 0), ("retreat_armed", 0),
+        self.assertTrue(campaign.validate_ui(self.ui()))
+        with self.assertRaises(campaign.SmokeFailure):
+            campaign.validate_ui(dict(self.ui(), retreat_armed=False))
+        for field, value in (("ready", 1), ("request", True), ("action_pending", 0), ("time_lead_armed", 0),
                              ("selected", [7, 0]), ("destination", [10, True]), ("decision", -1)):
             with self.subTest(field=field, value=value), self.assertRaises(campaign.SmokeFailure):
                 campaign.validate_ui(dict(self.ui(), **{field: value}))
@@ -157,15 +160,16 @@ class InstalledCampaignTests(unittest.TestCase):
 
     def test_autoresolve_availability_does_not_block_permitted_retreat_input(self):
         # Installed A10 advertises both choices. Autoresolve availability is
-        # not a requirement to select it; the exact native retreat flag owns R.
+        # not a requirement to select it; the exact native retreat flag owns
+        # the pre-battle panel's Retreat button.
         arrived = {"campaign": [{"arrival": {"native_auto": True, "native_retreat": True, "decision": 1}}]}
         probes = [object(), object()]
         stop_at_input = RuntimeError("observed shipping input boundary")
         with patch.object(campaign, "wait_ui", return_value=self.ui()), \
-                patch.object(campaign, "scoped_input", side_effect=stop_at_input) as send:
+                patch.object(campaign, "press_battle", side_effect=stop_at_input) as send:
             with self.assertRaisesRegex(RuntimeError, "shipping input boundary"):
                 campaign.certify_retreat(probes, lambda: None, [], 0, 1, [7, 8], arrived, 1, 1, 180, {})
-            self.assertEqual(send.call_args.args[2], 12)
+            self.assertEqual(send.call_args.args[2], "retreat")
             send.reset_mock()
             arrived["campaign"][0]["arrival"]["native_retreat"] = False
             with self.assertRaises(campaign.SmokeFailure):

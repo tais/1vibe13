@@ -10,7 +10,7 @@
 enum class FullEngineCoopClientCampaignActionKey : unsigned
 {
 	None, NextGroup, PreviousGroup, North, South, West, East, Confirm, Cancel,
-	Acknowledge, Stop, EnterBattle, Retreat, TimeLead, Yes, No, Count
+	Acknowledge, Stop, TimeLead, Yes, No, Count
 };
 
 // This is selection/confirmation state only. It never advances a clock, plans
@@ -73,16 +73,8 @@ public:
 				else if (key == Key::Stop && !arrival.finalDestination) request.action = Action::StopArrival;
 				else return {};
 			}
-			else if (arrival.kind == Kind::Battle && arrival.stage == Stage::Prepared && arrival.pendingCount == 1)
-			{
-				if (key == Key::EnterBattle && arrival.nativeEnterSector)
-					request.action = arrival.nativePlacement ? Action::EnterArrivalSpread : Action::EnterArrivalForced;
-				else if (key == Key::Retreat && arrival.nativeRetreat)
-				{ retreatArmed_ = true; return {}; }
-				else if (key == Key::Confirm && retreatArmed_ && arrival.nativeRetreat)
-					request.action = Action::RetreatArrival;
-				else return {};
-			}
+			// A prepared battle is answered on stock's pre-battle panel (S4a),
+			// not by a key.
 			else if (arrival.kind == Kind::Battle && arrival.stage == Stage::ReinforcementsRequired)
 			{
 				// Y calls the neighbouring militia in, N fights without them;
@@ -186,7 +178,6 @@ public:
 	}
 	std::uint8_t destinationX() const noexcept { return destinationX_; }
 	std::uint8_t destinationY() const noexcept { return destinationY_; }
-	bool retreatArmed() const noexcept { return retreatArmed_; }
 	// 0 none, 1 call the militia in, 2 fight without them.
 	unsigned reinforcementArmed() const noexcept { return reinforcementArmed_; }
 	bool timeLeadArmed() const noexcept { return timeLeadArmed_; }
@@ -194,11 +185,11 @@ public:
 	// prompts): the strategic map's route plot never runs beside one.
 	bool armed() const noexcept
 	{
-		return destinationX_ || retreatArmed_ || reinforcementArmed_ || timeLeadArmed_;
+		return destinationX_ || reinforcementArmed_ || timeLeadArmed_;
 	}
 	void cancel() noexcept
 	{
-		destinationX_ = destinationY_ = 0; retreatArmed_ = false; reinforcementArmed_ = 0;
+		destinationX_ = destinationY_ = 0; reinforcementArmed_ = 0;
 		timeLeadArmed_ = false;
 	}
 
@@ -207,7 +198,7 @@ private:
 	StrategicGroupId selected_{};
 	std::uint64_t session_ = 0, control_ = 0, groupsRevision_ = 0, decision_ = 0;
 	std::uint8_t destinationX_ = 0, destinationY_ = 0;
-	bool retreatArmed_ = false, enabled_ = false;
+	bool enabled_ = false;
 	unsigned reinforcementArmed_ = 0;
 	bool timeLeadArmed_ = false;
 };

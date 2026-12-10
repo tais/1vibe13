@@ -7,6 +7,8 @@
 #include "GameSettings.h"
 #include "Merc Hiring.h"
 #include "Overhead.h"
+#include "PreBattle Interface.h"
+#include "PreBattlePreparation.h"
 #include "Soldier Profile.h"
 #include "SoldierRepository.h"
 #include "Squads.h"
@@ -232,6 +234,12 @@ const char* CaptureDedicatedCoopCampaignTeam(CoopSession::CoopCampaignTeam& outp
 		Destination(*soldier, member.destinationX, member.destinationY, member.destinationFromPath);
 		member.life = static_cast<std::uint8_t>(std::max<INT8>(soldier->vitals().health(), 0));
 		member.lifeMax = static_cast<std::uint8_t>(std::max<INT8>(soldier->vitals().maximumHealth(), 0));
+		// The pre-battle panel's BP and COND columns (GetSoldierConditionInfo)
+		// and, while a battle waits for the players, its two lists' split
+		// (RenderPreBattleInterface asks PlayerMercInvolvedInThisCombat).
+		member.breath = static_cast<std::uint8_t>(std::clamp<INT8>(soldier->vitals().breath(), 0, 100));
+		member.condition = NativeSoldierConditionIndex(*soldier);
+		member.involved = IsHeadlessPreBattleActive() && PlayerMercInvolvedInThisCombat(soldier) != FALSE;
 		if (member.assignment == VEHICLE && deployment.vehicleId() >= 0 && deployment.vehicleId() < ubNumberOfVehicles &&
 			deployment.vehicleId() < 255 && pVehicleList != nullptr)
 		{

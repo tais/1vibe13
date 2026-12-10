@@ -17,6 +17,7 @@ CoopCampaignTeam Fixture()
 	a.aimMerc = true; a.salary = {1000, 0x12345, 0x7FFFFFFF};
 	a.epc = true; a.assignMenu = 0x02A5; a.trainable = 0x0155;
 	a.militiaRefusal = CoopCampaignMilitiaRefusal::Full; a.militiaValue = 1; a.militiaFee = 0x12345678;
+	a.breath = 77; a.condition = CoopCampaignMostCondition; a.involved = true;
 	value.squadSize = 6; value.squadLines = 3; value.squadCount[0] = 4; value.squadCount[2] = 2;
 	a.squadJoin[0] = CoopCampaignSquadJoin::AlreadyIn; a.squadJoin[1] = CoopCampaignSquadJoin::Can;
 	a.squadJoin[2] = CoopCampaignSquadJoin::Full;
@@ -32,24 +33,26 @@ CoopCampaignTeam Fixture()
 void Protocol()
 {
 	auto original = Fixture(); CoopCampaignTeamBytes bytes; std::size_t size = 0;
-	CHECK(EncodeCoopCampaignTeam(original, bytes, size) && size == 80 + 3 * 72, "bounded team fixture encodes");
+	CHECK(EncodeCoopCampaignTeam(original, bytes, size) && size == 80 + 3 * 74, "bounded team fixture encodes");
 	CHECK(bytes[0] == 'J' && bytes[2] == 'T' && bytes[3] == 'M' && bytes[4] == static_cast<std::uint8_t>(CurrentProtocolVersion) &&
 		bytes[5] == static_cast<std::uint8_t>(CurrentProtocolVersion >> 8) && bytes[6] == 1 && bytes[7] == 1 &&
 		bytes[8] == 8 && bytes[15] == 1 && bytes[24] == 3 && bytes[80] == 0 && bytes[82] == 0x44 && bytes[85] == 0x11 &&
-		bytes[86] == 255 && bytes[88] == 0 && bytes[89] == (1 | 2 | 16) && bytes[99] == (2 | 8 | 32) && bytes[100] == 0x60 &&
+		bytes[86] == 255 && bytes[88] == 0 && bytes[89] == (1 | 2 | 16) && bytes[99] == (2 | 8 | 32 | 64) && bytes[100] == 0x60 &&
 		bytes[101] == 0x27 && bytes[110] == 0xa5 && bytes[111] == 0x02 && bytes[112] == 0xe8 && bytes[113] == 0x03 && bytes[115] == 0 && bytes[116] == 0x45 &&
 		bytes[118] == 0x01 && bytes[120] == 0xff && bytes[123] == 0x7f && bytes[124] == 0x55 && bytes[125] == 1 && bytes[126] == 6 && bytes[127] == 1 &&
-		bytes[152] == 7 && bytes[153] == 1 && bytes[160] == 255 && bytes[161] == (4 | 8 | 32 | 64 | 128) && bytes[164] == 13 &&
-		bytes[171] == (1 | 4 | 16) && bytes[172] == 0xfb && bytes[175] == 0xff && bytes[176] == 0x10 && bytes[177] == 0x27 &&
-		bytes[178] == 0xff && bytes[180] == 1 && bytes[184] == 0 && bytes[224] == 0xfe && bytes[225] == 0xff && bytes[232] == 128,
+		bytes[152] == 77 && bytes[153] == 8 &&
+		bytes[154] == 7 && bytes[155] == 1 && bytes[162] == 255 && bytes[163] == (4 | 8 | 32 | 64 | 128) && bytes[166] == 13 &&
+		bytes[173] == (1 | 4 | 16) && bytes[174] == 0xfb && bytes[177] == 0xff && bytes[178] == 0x10 && bytes[179] == 0x27 &&
+		bytes[180] == 0xff && bytes[182] == 1 && bytes[186] == 0 && bytes[226] == 0 && bytes[227] == 0 &&
+		bytes[228] == 0xfe && bytes[229] == 0xff && bytes[236] == 128,
 		"explicit little-endian vector, flag bits and signed endpoints");
 	CHECK(bytes[26] == 6 && bytes[27] == 3 && bytes[32] == 4 && bytes[33] == 0 && bytes[34] == 2 && bytes[71] == 0 &&
 		bytes[80 + 48] == (CoopCampaignSquadJoin::AlreadyIn | (CoopCampaignSquadJoin::Can << 4)) &&
-		bytes[80 + 49] == CoopCampaignSquadJoin::Full && bytes[80 + 50] == 0 && bytes[152 + 48] == 0,
+		bytes[80 + 49] == CoopCampaignSquadJoin::Full && bytes[80 + 50] == 0 && bytes[154 + 48] == 0,
 		"the squad box: size, lines and headcounts in the header, two squads a byte per merc");
 	CHECK(bytes[80 + 46] == CoopCampaignMilitiaRefusal::Full && bytes[80 + 47] == 1 && bytes[80 + 68] == 0x78 &&
-		bytes[80 + 69] == 0x56 && bytes[80 + 70] == 0x34 && bytes[80 + 71] == 0x12 && bytes[152 + 46] == 0 &&
-		bytes[152 + 68] == 0, "the militia box: reason, number and the fee little-endian per merc (S2e)");
+		bytes[80 + 69] == 0x56 && bytes[80 + 70] == 0x34 && bytes[80 + 71] == 0x12 && bytes[154 + 46] == 0 &&
+		bytes[154 + 68] == 0, "the militia box: reason, number and the fee little-endian per merc (S2e)");
 	CoopCampaignTeam decoded;
 	CHECK(DecodeCoopCampaignTeam(bytes.data(), size, decoded) && SameCoopCampaignTeam(original, decoded), "round trip exact identities and all fields");
 	for (std::size_t length = 0; length < size; ++length)
@@ -57,13 +60,13 @@ void Protocol()
 	CHECK(!DecodeCoopCampaignTeam(nullptr, size, decoded) && !DecodeCoopCampaignTeam(bytes.data(), size + 1, decoded) &&
 		!DecodeCoopCampaignTeam(bytes.data(), bytes.size() + 1, decoded), "null, trailing data and oversized wire rejected");
 	for (const std::size_t offset : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 26u, 27u, 28u, 31u, 33u, 71u, 72u, 79u, 99u, 111u, 123u,
-		125u, 126u, 151u, 171u, 182u, 184u, 196u, 198u, 199u, 200u, 220u})
+		125u, 126u, 151u, 152u, 153u, 173u, 184u, 186u, 198u, 200u, 201u, 202u, 222u})
 	{
 		auto bad = bytes; bad[offset] ^= 0x80;
 		CHECK(!DecodeCoopCampaignTeam(bad.data(), size, decoded) && SameCoopCampaignTeam(original, decoded),
 			"wrong header/version or nonzero reserved bytes rejected transactionally");
 	}
-	for (unsigned fault = 0; fault < 37; ++fault)
+	for (unsigned fault = 0; fault < 41; ++fault)
 	{
 		auto bad = original;
 		switch (fault)
@@ -107,6 +110,10 @@ void Protocol()
 			CoopCampaignAssignMenu::TrainMilitia; bad.members[0].militiaRefusal = 0; bad.members[0].militiaValue = 0;
 			bad.members[0].militiaFee = 0; break;                                              // the full check includes the basic
 		case 36: bad.members[1].militiaFee = 1; break;                                        // a vehicle has no militia box
+		case 37: bad.members[0].breath = 101; break;                                           // stock's breath runs 0-100
+		case 38: bad.members[0].condition = CoopCampaignMostCondition + 1; break;
+		case 39: bad.members[1].involved = true; break;    // a vehicle is never in the battle (nor between sectors)
+		case 40: bad.members[2].involved = true; break;    // nor is a merc without a sector
 		}
 		auto untouched = bytes; std::size_t untouchedSize = 999;
 		CHECK(!EncodeCoopCampaignTeam(bad, untouched, untouchedSize) && untouched == bytes && untouchedSize == 999,
@@ -132,7 +139,7 @@ void Protocol()
 	CoopCampaignTeam maximum; maximum.sessionEpoch = 1; maximum.revision = 1; maximum.available = true;
 	maximum.memberCount = 260;
 	for (unsigned i = 0; i < maximum.members.size(); ++i) maximum.members[i].actor = {static_cast<std::uint16_t>(i), i + 1};
-	CHECK(EncodeCoopCampaignTeam(maximum, bytes, size) && size == MaximumCoopCampaignTeamWireSize && size == 18800 &&
+	CHECK(EncodeCoopCampaignTeam(maximum, bytes, size) && size == MaximumCoopCampaignTeamWireSize && size == 19320 &&
 		DecodeCoopCampaignTeam(bytes.data(), size, decoded) && SameCoopCampaignTeam(maximum, decoded),
 		"all 254 mercenaries and six vehicle actors fit below transport capacity");
 	const auto fullBytes = bytes; const auto fullSize = size;

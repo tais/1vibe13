@@ -179,9 +179,12 @@ inline bool EncodeCoopCampaignStatus(const CoopCampaignStatus& value, CoopCampai
 	put(64, arrival.decision, 8);
 	bytes[72] = static_cast<std::uint8_t>(arrival.kind); bytes[73] = static_cast<std::uint8_t>(arrival.stage);
 	bytes[74] = (arrival.finalDestination ? 1 : 0) | (arrival.nativeAutoResolve ? 2 : 0) |
-		(arrival.nativeEnterSector ? 4 : 0) | (arrival.nativeRetreat ? 8 : 0) | (arrival.nativePlacement ? 16 : 0);
+		(arrival.nativeEnterSector ? 4 : 0) | (arrival.nativeRetreat ? 8 : 0) | (arrival.nativePlacement ? 16 : 0) |
+		(arrival.enemiesKnown ? 32 : 0);
 	bytes[75] = arrival.x; bytes[76] = arrival.y; bytes[77] = arrival.z; bytes[78] = arrival.encounterCode;
+	bytes[79] = arrival.militia;
 	put(80, arrival.pendingCount, 2); put(82, arrival.involvedMercs, 2); put(84, arrival.uninvolvedMercs, 2);
+	put(94, arrival.enemies, 2);
 	put(86, value.surrenderOffer, 8);
 	put(96, value.battleNotice.id, 8);
 	bytes[104] = static_cast<std::uint8_t>(value.battleNotice.kind);
@@ -202,8 +205,7 @@ inline bool DecodeCoopCampaignStatus(const std::uint8_t* bytes, std::size_t size
 {
 	if (!bytes || size != CoopCampaignStatusWireSize || bytes[0] != 'J' || bytes[1] != '2' ||
 		bytes[2] != 'C' || bytes[3] != 'T' || bytes[6] != 1 || bytes[7] || bytes[29] > 6 || (bytes[30] & ~31u) ||
-		(bytes[74] & ~31u) || bytes[79]) return false;
-	if (bytes[94] || bytes[95]) return false;
+		(bytes[74] & ~63u)) return false;
 	if (bytes[108] > 1) return false;
 	if (bytes[111]) return false;
 	if (bytes[126] > 1 || bytes[127] > 1) return false;
@@ -230,8 +232,9 @@ inline bool DecodeCoopCampaignStatus(const std::uint8_t* bytes, std::size_t size
 	arrival.stage = static_cast<CoopCampaignArrivalStage>(bytes[73]);
 	arrival.finalDestination = (bytes[74] & 1) != 0; arrival.nativeAutoResolve = (bytes[74] & 2) != 0;
 	arrival.nativeEnterSector = (bytes[74] & 4) != 0; arrival.nativeRetreat = (bytes[74] & 8) != 0;
-	arrival.nativePlacement = (bytes[74] & 16) != 0;
+	arrival.nativePlacement = (bytes[74] & 16) != 0; arrival.enemiesKnown = (bytes[74] & 32) != 0;
 	arrival.x = bytes[75]; arrival.y = bytes[76]; arrival.z = bytes[77]; arrival.encounterCode = bytes[78];
+	arrival.militia = bytes[79]; arrival.enemies = static_cast<std::uint16_t>(get(94, 2));
 	arrival.pendingCount = static_cast<std::uint16_t>(get(80, 2));
 	arrival.involvedMercs = static_cast<std::uint16_t>(get(82, 2)); arrival.uninvolvedMercs = static_cast<std::uint16_t>(get(84, 2));
 	value.surrenderOffer = get(86, 8);

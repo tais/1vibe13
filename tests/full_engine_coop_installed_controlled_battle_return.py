@@ -16,7 +16,7 @@ import time
 
 from full_engine_coop_installed_battle_notice import acknowledge_capture, acknowledge_defeat, observe_loss
 from full_engine_coop_installed_campaign import (
-    apply_time, checkpoint_record, paired_query, qualification_guard, query, require_applied, scoped_input, wait_ui,
+    apply_time, checkpoint_record, paired_query, press_battle, qualification_guard, query, require_applied, wait_ui,
 )
 from full_engine_coop_installed_cohort_restore import preserve_checkpoint
 from full_engine_coop_installed_defensive_battle import (
@@ -79,11 +79,14 @@ class BoundaryProbe:
     def send(self, verb, *args):
         observation = verb in {"CAMPAIGN", "GROUPS", "ECONOMY", "AIM_QUOTES", "AIM_UI", "CAMPAIGN_UI", "STATE",
                                "BATTLE_NOTICE_UI", "RETURN_MAP_UI"} and not args
-        campaign_input = verb == "CAMPAIGN_INPUT" and len(args) == 10 and args[-1] in (11, 16)
+        campaign_input = verb == "CAMPAIGN_INPUT" and len(args) == 10 and args[-1] == 16
+        # The battle is entered on stock's pre-battle panel (S4a): the map's
+        # drawn state, and one plain left click on its Go to Sector button.
+        panel_input = (verb == "MAP" and len(args) == 2) or (verb == "CLICK" and len(args) == 3 and args[-1] == "LEFT")
         notice_input = verb == "BATTLE_NOTICE_INPUT" and len(args) == 6 and args[-1] in (1, 2)
         # A won sector stays loaded; only M (arm, stock's map key) and Enter (confirm) may leave it.
         return_input = verb == "RETURN_MAP_INPUT" and len(args) == 6 and args[-1] in (1, 2) and args[-2] in (0, 1)
-        if not (observation or campaign_input or notice_input or return_input):
+        if not (observation or campaign_input or panel_input or notice_input or return_input):
             raise SmokeFailure("controlled boundary runner forbids unrelated gameplay and unscoped input")
         self.sent.append({"verb": verb, "arguments": list(args)})
         return self.probe.send(verb, *args)
@@ -185,10 +188,10 @@ def enter_battle(probes, guard, clients, previous, timeout, evidence):
     decision = arrived["campaign"][0]["arrival"]["decision"]
     ui = wait_ui(probes[follower], deadline, guard, lambda value: value["ready"] and value["enabled"] and value["decision"] == decision)
     previous_id = ui["action_result"]["request_id"] if ui["action_result"] else 0
-    entry_input = scoped_input(probes[follower], ui, 11, deadline, guard)
+    entry_input = press_battle(probes[follower], ui, "go_to_sector", deadline, guard)
     entered = wait_ui(probes[follower], deadline, guard, lambda value: not value["action_pending"] and
                       value["action_result"] is not None and value["action_result"]["request_id"] > previous_id)
-    require_applied(entered["action_result"], ui, 4, decision=decision)
+    require_applied(entered["action_result"], entry_input["ui"], 4, decision=decision)
     tactical = wait_snapshot(probes, guard, timeout, lambda value: value["campaign"][0]["phase"] == 3, evidence, arrived)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

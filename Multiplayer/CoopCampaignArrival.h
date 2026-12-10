@@ -26,6 +26,12 @@ struct CoopCampaignArrival
 	std::uint16_t pendingCount = 0, involvedMercs = 0, uninvolvedMercs = 0;
 	bool finalDestination = false;
 	bool nativeAutoResolve = false, nativeEnterSector = false, nativeRetreat = false, nativePlacement = false;
+	// A prepared battle's pre-battle panel counts (RenderPreBattleInterface):
+	// the enemies only when the player knows them (stock shows "?" otherwise)
+	// and the militia in the battle sector.
+	std::uint16_t enemies = 0;
+	std::uint8_t militia = 0;
+	bool enemiesKnown = false;
 };
 
 inline bool SameCoopCampaignArrival(const CoopCampaignArrival& a, const CoopCampaignArrival& b) noexcept
@@ -34,7 +40,8 @@ inline bool SameCoopCampaignArrival(const CoopCampaignArrival& a, const CoopCamp
 		a.x == b.x && a.y == b.y && a.z == b.z && a.encounterCode == b.encounterCode &&
 		a.pendingCount == b.pendingCount && a.involvedMercs == b.involvedMercs && a.uninvolvedMercs == b.uninvolvedMercs &&
 		a.finalDestination == b.finalDestination && a.nativeAutoResolve == b.nativeAutoResolve &&
-		a.nativeEnterSector == b.nativeEnterSector && a.nativeRetreat == b.nativeRetreat && a.nativePlacement == b.nativePlacement;
+		a.nativeEnterSector == b.nativeEnterSector && a.nativeRetreat == b.nativeRetreat && a.nativePlacement == b.nativePlacement &&
+		a.enemies == b.enemies && a.militia == b.militia && a.enemiesKnown == b.enemiesKnown;
 }
 
 inline bool ValidCoopCampaignArrival(const CoopCampaignArrival& value) noexcept
@@ -49,9 +56,10 @@ inline bool ValidCoopCampaignArrival(const CoopCampaignArrival& value) noexcept
 		value.stage == CoopCampaignArrivalStage::Prepared || value.stage == CoopCampaignArrivalStage::ReinforcementsRequired)) return false;
 	if (value.stage == CoopCampaignArrivalStage::Prepared)
 		return value.involvedMercs && value.involvedMercs + value.uninvolvedMercs <= 256 &&
-			(!value.nativePlacement || value.nativeEnterSector);
+			(!value.nativePlacement || value.nativeEnterSector) && (value.enemiesKnown || !value.enemies);
 	return !value.involvedMercs && !value.uninvolvedMercs && !value.nativeAutoResolve &&
-		!value.nativeEnterSector && !value.nativeRetreat && !value.nativePlacement;
+		!value.nativeEnterSector && !value.nativeRetreat && !value.nativePlacement &&
+		!value.enemies && !value.militia && !value.enemiesKnown;
 }
 
 // IDs are monotonically assigned by the native queue. Once cleared, an old

@@ -125,7 +125,8 @@ void Input()
 			"stale scene/control/groups, reconnect, cancellation and outstanding requests discard armed skips");
 	}
 	FullEngineCoopClientCampaignActionInput travel;
-	CHECK(!travel.handle(FullEngineCoopClientCampaignActionKey::EnterBattle,true,false,&s,&g,true,false),
+	(void)travel.handle(FullEngineCoopClientCampaignActionKey::East,true,false,&s,&g,true,false);
+	CHECK(!travel.destinationX() && !travel.handle(FullEngineCoopClientCampaignActionKey::Confirm,true,false,&s,&g,true,false),
 		"ordinary campaign input stays disabled behind the scene");
 }
 }

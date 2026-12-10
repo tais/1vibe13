@@ -8,6 +8,7 @@
 #include <Ja2/FullEngineCoopClientMapTeam.h>
 #include <Ja2/FullEngineCoopClientMapContract.h>
 #include <Ja2/FullEngineCoopClientMapAssign.h>
+#include <Ja2/FullEngineCoopClientMapBattle.h>
 #include <Ja2/FullEngineCoopClientTextWrap.h>
 #include <cstring>
 #include <cstdio>
@@ -672,15 +673,13 @@ void TimeLeadConfirmation()
 }
 
 // Stock's Tactical button under the map (S3e) replaced E and Enter for
-// peaceful entry: one release loads the selected squad's own sector; E only
-// answers a battle's arrival now.
+// peaceful entry: one release loads the selected squad's own sector.
 void TacticalButton()
 {
 	Fixture f;
 	const auto tactical = [&f] { return f.input.tactical(&f.status, &f.groups, f.enabled, f.pending); };
 	const auto available = [&f] { return f.input.tacticalAvailable(&f.status, &f.groups, f.enabled, f.pending); };
-	CHECK(!f.press(Key::EnterBattle) && !f.press(Key::Confirm) && !f.input.armed(),
-		"E and Enter no longer load a sector");
+	CHECK(!f.press(Key::Confirm) && !f.input.armed(), "Enter no longer loads a sector");
 	CHECK(available(), "Tactical works for the selected squad in its sector");
 	auto request = tactical();
 	CHECK(request && request->action == CoopCampaignAction::EnterSector && request->group == (StrategicGroupId{1, 10}) &&
@@ -715,9 +714,8 @@ void TacticalButton()
 	CHECK(!none.input.tacticalAvailable(&none.status, &none.groups, true, false), "Tactical needs the replicated groups");
 	CHECK(!none.input.tacticalAvailable(nullptr, nullptr, true, false), "Tactical needs the campaign status");
 	Fixture battle; battle.battle();
-	(void)battle.press(Key::EnterBattle);
 	CHECK(!battle.input.tacticalAvailable(&battle.status, &battle.groups, true, false),
-		"with a pending battle, Tactical stays disabled and E answers the arrival");
+		"with a pending battle, Tactical stays disabled and the pre-battle panel answers the arrival");
 }
 
 void StaleAndPending()
@@ -769,43 +767,26 @@ void Arrival()
 	CHECK(!f.press(Key::Stop), "destination notice does not offer route stop");
 	request = f.press(Key::Acknowledge);
 	CHECK(request && request->action == CoopCampaignAction::AcknowledgeArrival, "final NPC arrival can be acknowledged");
+	// A prepared battle is answered on stock's pre-battle panel (S4a): no
+	// key answers it, and nothing is left armed.
 	for (bool placement : {false, true})
 	{
 		Fixture battle; battle.battle(placement);
-		request = battle.press(Key::EnterBattle);
-		CHECK(request && request->decision == 3 && request->action == (placement ? CoopCampaignAction::EnterArrivalSpread
-			: CoopCampaignAction::EnterArrivalForced), "battle entry chooses observed native insertion policy");
-		CHECK(!battle.key(Key::EnterBattle), "held entry key cannot resubmit after a result");
-		(void)battle.press(Key::Retreat);
-		CHECK(battle.input.retreatArmed(), "retreat requires an explicit confirm");
-		request = battle.press(Key::Confirm);
-		CHECK(request && request->action == CoopCampaignAction::RetreatArrival && !battle.input.retreatArmed(),
-			"retreat confirmation consumes its exact decision");
-		(void)battle.press(Key::Retreat); ++battle.status.arrival.decision;
-		CHECK(!battle.press(Key::Confirm), "retreat cannot apply to a replacement encounter");
-		battle.status.arrival.nativeRetreat = false;
-		(void)battle.press(Key::Retreat);
-		CHECK(!battle.press(Key::Confirm), "native retreat prohibition is respected");
-		battle.status.arrival.nativePlacement = false; battle.status.arrival.nativeEnterSector = false;
-		CHECK(!battle.press(Key::EnterBattle), "native entry prohibition is respected");
+		CHECK(!battle.press(Key::Confirm) && !battle.press(Key::Acknowledge) && !battle.press(Key::Stop) &&
+			!battle.press(Key::Yes) && !battle.press(Key::No) && !battle.input.armed(), "no key answers a prepared battle");
 	}
 	Fixture unsupported; unsupported.battle();
 	unsupported.status.arrival.stage = CoopCampaignArrivalStage::Unsupported;
 	unsupported.status.arrival.involvedMercs = 0; unsupported.status.arrival.nativeEnterSector = false;
 	unsupported.status.arrival.nativeRetreat = false;
-	CHECK(!unsupported.press(Key::EnterBattle) && !unsupported.press(Key::Acknowledge) && !unsupported.press(Key::Stop),
+	CHECK(!unsupported.press(Key::Acknowledge) && !unsupported.press(Key::Stop) &&
+		!FullEngineCoopClientMapBattle::Shown(&unsupported.status),
 		"unsupported native arrival has no invented fallback decision");
-	Fixture noGroups; noGroups.battle();
-	noGroups.groups = {};
-	CHECK(!noGroups.press(Key::EnterBattle), "arrival submission waits for a current groups revision to bind its wire request");
-	noGroups.groups.sessionEpoch = noGroups.status.sessionEpoch; noGroups.groups.revision = 1;
-	CHECK(noGroups.press(Key::EnterBattle).has_value(), "arrival needs a groups revision but does not require an available roster");
-	Fixture multiple; multiple.battle(); multiple.status.arrival.pendingCount = 2;
-	CHECK(!multiple.press(Key::EnterBattle), "native battle actions cannot bypass multiple pending encounters");
 	Fixture asking; asking.battle();
 	asking.status.arrival.stage = CoopCampaignArrivalStage::ReinforcementsRequired;
 	asking.status.arrival.involvedMercs = 0; asking.status.arrival.nativeEnterSector = asking.status.arrival.nativeRetreat = false;
-	CHECK(!asking.press(Key::Confirm) && !asking.press(Key::EnterBattle), "nothing is answered without Y or N");
+	CHECK(!asking.press(Key::Confirm) && !FullEngineCoopClientMapBattle::Shown(&asking.status),
+		"nothing is answered without Y or N, and the pre-battle panel waits for the answer");
 	CHECK(!asking.press(Key::Yes) && asking.input.reinforcementArmed() == 1, "Y arms calling the militia in");
 	request = asking.press(Key::Confirm);
 	CHECK(request && request->action == CoopCampaignAction::AcceptReinforcements && request->decision == 3 &&
@@ -818,6 +799,108 @@ void Arrival()
 	request = asking.press(Key::Confirm);
 	CHECK(request && request->action == CoopCampaignAction::DeclineReinforcements, "Enter confirms the refusal");
 }
+// Stock's pre-battle panel (S4a): when it stands, which of its buttons work
+// and what they send, its header and labels, and its two lists.
+void MapBattle()
+{
+	namespace Battle = FullEngineCoopClientMapBattle;
+	using Button = Battle::Button;
+	Fixture idle;
+	CHECK(!Battle::Shown(&idle.status) && !Battle::Shown(nullptr), "no panel without a prepared battle");
+	for (bool placement : {false, true})
+	{
+		Fixture f; f.battle(placement);
+		CHECK(Battle::Shown(&f.status), "a prepared battle on the map shows the panel");
+		const auto enabled = Battle::Enabled(&f.status, true, false);
+		CHECK(!enabled[0] && enabled[1] && enabled[2], "Go to Sector and Retreat work; co-op has no autoresolve");
+		CHECK(!Battle::Press(Button::AutoResolve, &f.status, true, false), "Autoresolve sends nothing");
+		auto request = Battle::Press(Button::GoToSector, &f.status, true, false);
+		CHECK(request && request->decision == 3 && request->action == (placement ? CoopCampaignAction::EnterArrivalSpread
+			: CoopCampaignAction::EnterArrivalForced) && !request->group.valid() && !request->sessionEpoch &&
+			!request->requestId && !request->controlRevision && !request->groupsRevision,
+			"Go to Sector enters the exact battle with stock's deployment; the core owns the authority fields");
+		request = Battle::Press(Button::Retreat, &f.status, true, false);
+		CHECK(request && request->decision == 3 && request->action == CoopCampaignAction::RetreatArrival,
+			"Retreat retreats from the exact battle, at once as in stock");
+		++f.status.arrival.decision;
+		request = Battle::Press(Button::Retreat, &f.status, true, false);
+		CHECK(request && request->decision == 4, "a click answers the battle the panel shows when it is made");
+		CHECK(!Battle::Press(Button::GoToSector, &f.status, false, false) &&
+			!Battle::Press(Button::GoToSector, &f.status, true, true) &&
+			Battle::Enabled(&f.status, false, false) == (std::array<bool, Battle::Buttons>{}) &&
+			Battle::Enabled(&f.status, true, true) == (std::array<bool, Battle::Buttons>{}),
+			"a retired player or a request in flight disables every button");
+		f.status.arrival.nativeRetreat = false;
+		CHECK(!Battle::Enabled(&f.status, true, false)[2] && !Battle::Press(Button::Retreat, &f.status, true, false),
+			"stock's retreat prohibition disables Retreat");
+		f.status.arrival.nativeEnterSector = false;
+		CHECK(!Battle::Enabled(&f.status, true, false)[1] && !Battle::Press(Button::GoToSector, &f.status, true, false),
+			"stock's entry prohibition disables Go to Sector");
+	}
+	for (int change = 0; change < 5; ++change)
+	{
+		Fixture f; f.battle();
+		if (change == 0) f.status.arrival.pendingCount = 2;
+		if (change == 1) f.status.phase = CoopCampaignPhase::Tactical;
+		if (change == 2) f.status.meanwhile.id = 5;
+		if (change == 3) f.status.arrival.stage = CoopCampaignArrivalStage::Pending;
+		if (change == 4) f.status.arrival.kind = CoopCampaignArrivalKind::WildernessNpc;
+		CHECK((change == 0) == Battle::Shown(&f.status) && !Battle::Press(Button::GoToSector, &f.status, true, false),
+			"two waiting encounters disable the buttons; other states show no panel");
+	}
+	using Header = Battle::Header;
+	using Foes = Battle::Foes;
+	namespace Code = Battle::Code;
+	CHECK(Battle::HeaderOf(Code::Invasion) == Header::Invasion && Battle::HeaderOf(Code::Encounter) == Header::Encounter &&
+		Battle::HeaderOf(Code::TransportIntercept) == Header::Encounter &&
+		Battle::HeaderOf(Code::ConcealInsertion) == Header::Encounter && Battle::HeaderOf(Code::Ambush) == Header::Ambush &&
+		Battle::HeaderOf(Code::AmbushDeployment) == Header::Ambush &&
+		Battle::HeaderOf(Code::EnteringEnemySector) == Header::EnteringEnemySector &&
+		Battle::HeaderOf(Code::CreatureAttack) == Header::CreatureAttack &&
+		Battle::HeaderOf(Code::BloodcatAmbush) == Header::BloodcatAmbush &&
+		Battle::HeaderOf(Code::EnteringBloodcatLair) == Header::EnteringBloodcatLair &&
+		Battle::HeaderOf(Code::InvasionAirdrop) == Header::InvasionAirdrop &&
+		Battle::HeaderOf(Code::BloodcatAttack) == Header::BloodcatRaid &&
+		Battle::HeaderOf(Code::ZombieAttack) == Header::ZombieRaid && Battle::HeaderOf(Code::BanditAttack) == Header::BanditRaid &&
+		Battle::HeaderOf(0) == Header::None && Battle::HeaderOf(8) == Header::None, "RenderPBHeader's header per encounter");
+	CHECK(Battle::Blinks(Header::Ambush) && Battle::Blinks(Header::CreatureAttack) && Battle::Blinks(Header::BloodcatAmbush) &&
+		Battle::Blinks(Header::BloodcatRaid) && Battle::Blinks(Header::ZombieRaid) && Battle::Blinks(Header::BanditRaid) &&
+		!Battle::Blinks(Header::Invasion) && !Battle::Blinks(Header::Encounter) &&
+		!Battle::Blinks(Header::EnteringEnemySector) && !Battle::Blinks(Header::EnteringBloodcatLair) &&
+		!Battle::Blinks(Header::InvasionAirdrop), "stock blinks the header for ambushes, attacks and raids");
+	CHECK(Battle::BlinkWhite(0) && Battle::BlinkWhite(666) && !Battle::BlinkWhite(667) && !Battle::BlinkWhite(999) &&
+		Battle::BlinkWhite(1000), "white for two thirds of each second");
+	CHECK(Battle::FoesOf(Code::Ambush) == Foes::Enemies && Battle::FoesOf(Code::CreatureAttack) == Foes::Creatures &&
+		Battle::FoesOf(Code::BloodcatAmbush) == Foes::Bloodcats && Battle::FoesOf(Code::EnteringBloodcatLair) == Foes::Bloodcats &&
+		Battle::FoesOf(Code::BloodcatAttack) == Foes::Bloodcats && Battle::FoesOf(Code::ZombieAttack) == Foes::Zombies &&
+		Battle::FoesOf(Code::BanditAttack) == Foes::Bandits, "the foes' label names the encounter's foes");
+	// The lists: two in the battle, one elsewhere, a vehicle and a dead merc left out.
+	Fixture f; f.battle();
+	f.status.arrival.involvedMercs = 2; f.status.arrival.uninvolvedMercs = 1;
+	CoopCampaignTeam team;
+	team.sessionEpoch = f.status.sessionEpoch; team.available = true; team.memberCount = 5;
+	for (std::size_t index = 0; index < 5; ++index) { team.members[index].life = 40; team.members[index].lifeMax = 80; }
+	team.members[0].involved = true;
+	team.members[1].vehicleActor = true;
+	team.members[2].life = 0;
+	team.members[4].involved = true;
+	auto lists = Battle::ListsOf(&f.status, &team);
+	CHECK(lists.known && lists.involvedCount == 2 && lists.involved[0] == 0 && lists.involved[1] == 4 &&
+		lists.uninvolvedCount == 1 && lists.uninvolved[0] == 3, "the living mercs split as the server placed them, in slot order");
+	f.status.arrival.uninvolvedMercs = 2;
+	lists = Battle::ListsOf(&f.status, &team);
+	CHECK(!lists.known && !lists.involvedCount && !lists.uninvolvedCount, "a team that disagrees with the battle lists nobody");
+	f.status.arrival.uninvolvedMercs = 1; team.sessionEpoch = 99;
+	CHECK(!Battle::ListsOf(&f.status, &team).known && !Battle::ListsOf(&f.status, nullptr).known,
+		"another session's team, or none, lists nobody");
+	CHECK(Battle::HealthPercent(team.members[0]) == 50 && Battle::HealthPercent(CoopCampaignTeamMember{}) == 0,
+		"GetSoldierConditionInfo's HP percentage");
+	// The uninvolved block sits at the bottom of the room unless the battle's rows need it.
+	CHECK(Battle::UninvolvedStart(2, 1, 526) == 488 && Battle::UninvolvedStart(2, 0, 526) == 488 &&
+		Battle::UninvolvedStart(2, 3, 526) == 468 && Battle::UninvolvedStart(50, 1, 526) == 500 &&
+		Battle::UninvolvedStart(48, 2, 528) == 480, "stock's list layout");
+}
+
 void BattleNoticeConfirmation()
 {
 	using K = FullEngineCoopClientBattleNoticeInput::Key;
@@ -1531,4 +1614,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); NoAssignmentKeys(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); TimeLeadConfirmation(); TacticalButton(); StaleAndPending(); Arrival(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); Travel(); NoAssignmentKeys(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); TimeLeadConfirmation(); TacticalButton(); StaleAndPending(); Arrival(); MapBattle(); return failures ? 1 : 0; }

@@ -18,11 +18,13 @@ inline constexpr const char* CoopCampaignTeamMessageName = "coop.campaign.team";
 // Native player slots: up to 254 mercenaries and six vehicle actors.
 inline constexpr std::size_t MaximumCoopCampaignTeamMembers = 260;
 inline constexpr std::size_t CoopCampaignTeamHeaderSize = 80;
-inline constexpr std::size_t CoopCampaignTeamMemberWireSize = 72;
+inline constexpr std::size_t CoopCampaignTeamMemberWireSize = 74;
 // Stock's squads (NUMBER_OF_SQUADS) and the most soldiers one holds
 // (NUMBER_OF_SOLDIERS_PER_SQUAD), for the squad box (S2d).
 inline constexpr std::size_t CoopCampaignSquads = 40;
 inline constexpr std::uint8_t CoopCampaignMostSquadSize = 10;
+// Stock's last merc condition (the pre-battle panel's COND_DEAD).
+inline constexpr std::uint8_t CoopCampaignMostCondition = 8;
 inline constexpr std::size_t MaximumCoopCampaignTeamWireSize =
 	CoopCampaignTeamHeaderSize + MaximumCoopCampaignTeamMembers * CoopCampaignTeamMemberWireSize;
 
@@ -81,6 +83,12 @@ struct CoopCampaignTeamMember
 	std::uint16_t contractDays = 0;        // stock iTotalContractLength
 	// The Assignment column's training bar (DrawAssignment): progress of max.
 	std::uint16_t progress = 0, progressMax = 0;
+	// The pre-battle panel (S4a): stock's bBreath (its BP column), the
+	// condition its COND column names (NativeSoldierConditionIndex, an index
+	// of stock's pConditionStrings) and, while a battle waits for the
+	// players, whether the merc is in it (PlayerMercInvolvedInThisCombat).
+	std::uint8_t breath = 0, condition = 0;
+	bool involved = false;
 };
 
 struct CoopCampaignTeam
@@ -195,6 +203,10 @@ inline bool ValidCoopCampaignTeam(const CoopCampaignTeam& value) noexcept
 		if (!basic && (member.militiaRefusal || member.militiaValue || member.militiaFee)) return false;
 		if (member.militiaValue && member.militiaRefusal != Refusal::Full && member.militiaRefusal != Refusal::Trainers)
 			return false;
+		// Stock's breath runs 0-100; its conditions run excellent (0) to dead
+		// (8). A merc in the battle stands in a sector, not between two.
+		if (member.breath > 100 || member.condition > CoopCampaignMostCondition ||
+			(member.involved && (!member.x || member.betweenSectors || member.vehicleActor))) return false;
 	}
 	return true;
 }
@@ -213,7 +225,7 @@ inline bool SameCoopCampaignTeamMember(const CoopCampaignTeamMember& a, const Co
 		a.squadJoin == b.squadJoin && a.militiaRefusal == b.militiaRefusal && a.militiaValue == b.militiaValue &&
 		a.militiaFee == b.militiaFee &&
 		a.contractEnd == b.contractEnd && a.contractDays == b.contractDays && a.progress == b.progress &&
-		a.progressMax == b.progressMax;
+		a.progressMax == b.progressMax && a.breath == b.breath && a.condition == b.condition && a.involved == b.involved;
 }
 
 inline bool SameCoopCampaignTeamContent(const CoopCampaignTeam& a, const CoopCampaignTeam& b) noexcept
@@ -260,7 +272,8 @@ inline bool EncodeCoopCampaignTeam(const CoopCampaignTeam& value, CoopCampaignTe
 		bytes[at + 15] = m.life; bytes[at + 16] = m.lifeMax;
 		bytes[at + 17] = m.vehicle; bytes[at + 18] = m.vehicleType;
 		bytes[at + 19] = static_cast<std::uint8_t>((m.vehicleActor ? 1 : 0) | (m.contractSortTimed ? 2 : 0) |
-			(m.tacticalVehicle ? 4 : 0) | (m.aimMerc ? 8 : 0) | (m.vehiclePassengers ? 16 : 0) | (m.epc ? 32 : 0));
+			(m.tacticalVehicle ? 4 : 0) | (m.aimMerc ? 8 : 0) | (m.vehiclePassengers ? 16 : 0) | (m.epc ? 32 : 0) |
+			(m.involved ? 64 : 0));
 		put(at + 20, static_cast<std::uint32_t>(m.contractEnd), 4); put(at + 24, m.contractDays, 2);
 		put(at + 26, m.progress, 2); put(at + 28, m.progressMax, 2); put(at + 30, m.assignMenu, 2);
 		put(at + 32, m.salary[0], 4); put(at + 36, m.salary[1], 4); put(at + 40, m.salary[2], 4);
@@ -271,6 +284,7 @@ inline bool EncodeCoopCampaignTeam(const CoopCampaignTeam& value, CoopCampaignTe
 			bytes[at + 48 + squad / 2] = static_cast<std::uint8_t>(bytes[at + 48 + squad / 2] |
 				(m.squadJoin[squad] << (squad % 2 ? 4 : 0)));
 		put(at + 48 + CoopCampaignSquads / 2, m.militiaFee, 4);
+		bytes[at + 72] = m.breath; bytes[at + 73] = m.condition;
 	}
 	output = bytes; size = at;
 	return true;
@@ -299,7 +313,7 @@ inline bool DecodeCoopCampaignTeam(const std::uint8_t* bytes, std::size_t size, 
 	std::size_t at = CoopCampaignTeamHeaderSize;
 	for (std::size_t i = 0; i < value.memberCount; ++i, at += CoopCampaignTeamMemberWireSize)
 	{
-		if (bytes[at + 19] & ~63u) return false;
+		if (bytes[at + 19] & ~127u) return false;
 		auto& m = value.members[i];
 		m.actor = {static_cast<std::uint16_t>(get(at, 2)), static_cast<std::uint32_t>(get(at + 2, 4))};
 		m.profile = static_cast<std::uint16_t>(get(at + 6, 2));
@@ -315,6 +329,7 @@ inline bool DecodeCoopCampaignTeam(const std::uint8_t* bytes, std::size_t size, 
 		m.vehicleActor = (bytes[at + 19] & 1) != 0; m.contractSortTimed = (bytes[at + 19] & 2) != 0;
 		m.tacticalVehicle = (bytes[at + 19] & 4) != 0; m.aimMerc = (bytes[at + 19] & 8) != 0;
 		m.vehiclePassengers = (bytes[at + 19] & 16) != 0; m.epc = (bytes[at + 19] & 32) != 0;
+		m.involved = (bytes[at + 19] & 64) != 0;
 		m.contractEnd = static_cast<std::int32_t>(static_cast<std::uint32_t>(get(at + 20, 4)));
 		m.contractDays = static_cast<std::uint16_t>(get(at + 24, 2));
 		m.progress = static_cast<std::uint16_t>(get(at + 26, 2)); m.progressMax = static_cast<std::uint16_t>(get(at + 28, 2));
@@ -325,6 +340,7 @@ inline bool DecodeCoopCampaignTeam(const std::uint8_t* bytes, std::size_t size, 
 			m.squadJoin[squad] = static_cast<std::uint8_t>((bytes[at + 48 + squad / 2] >> (squad % 2 ? 4 : 0)) & 15);
 		m.militiaRefusal = bytes[at + 46]; m.militiaValue = bytes[at + 47];
 		m.militiaFee = static_cast<std::uint32_t>(get(at + 48 + CoopCampaignSquads / 2, 4));
+		m.breath = bytes[at + 72]; m.condition = bytes[at + 73];
 	}
 	if (!ValidCoopCampaignTeam(value)) return false;
 	output = value;

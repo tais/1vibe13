@@ -33,8 +33,10 @@ ACTION_FIELDS = {"request_id", "action", "session", "control_revision", "groups_
                  "group", "destination", "outcome", "native_detail", "result_control_revision", "result_groups_revision"}
 TIME_FIELDS = {"request_id", "action", "session", "control_revision", "result_control_revision", "outcome"}
 UI_BASE_FIELDS = {"request", "kind", "ready", "action_pending", "time_pending", "action_result", "time_result"}
-UI_READY_FIELDS = {"session", "control_revision", "groups_revision", "decision", "selected", "destination", "retreat_armed",
+UI_READY_FIELDS = {"session", "control_revision", "groups_revision", "decision", "selected", "destination",
                    "enabled", "time_lead_armed", "reinforcement_armed"}
+# Stock's pre-battle panel buttons (S4a), in the order of the MAP reply's "battle" buttons.
+BATTLE_BUTTONS = ("autoresolve", "go_to_sector", "retreat")
 
 
 def integer(value, low=0, high=U64):
@@ -108,13 +110,12 @@ def validate_time_result(result):
 
 
 def armed_mask(ui):
-    """The exact displayed confirmation: bit 0 retreat, bit 5 an armed
-    time-lead hand-over, bits 6-7 the reinforcement answer (bit 1 was the
-    retired E key's peaceful entry, which stock's Tactical button replaced;
-    bit 2 the retired O key's assignment mode, bits 3-4 the retired contract
-    keys)."""
-    return (int(ui["retreat_armed"]) | (32 if ui.get("time_lead_armed") else 0) |
-            {1: 64, 2: 128}.get(ui.get("reinforcement_armed"), 0))
+    """The exact displayed confirmation: bit 5 an armed time-lead hand-over,
+    bits 6-7 the reinforcement answer (bit 0 was the retired R key's armed
+    retreat, which stock's pre-battle panel replaced; bit 1 the retired E
+    key's peaceful entry, which stock's Tactical button replaced; bit 2 the
+    retired O key's assignment mode, bits 3-4 the retired contract keys)."""
+    return (32 if ui.get("time_lead_armed") else 0) | {1: 64, 2: 128}.get(ui.get("reinforcement_armed"), 0)
 
 
 def validate_ui(value):
@@ -132,7 +133,7 @@ def validate_ui(value):
             any(not integer(value[key], 1) for key in ("session", "control_revision", "groups_revision")) or
             not integer(value["decision"]) or not pair(value["selected"], 255, 2**32 - 1) or
             not pair(value["destination"], 16, 16) or
-            any(type(value[key]) is not bool for key in ("retreat_armed", "enabled", "time_lead_armed")) or
+            any(type(value[key]) is not bool for key in ("enabled", "time_lead_armed")) or
             not integer(value["reinforcement_armed"], 0, 2)):
         raise SmokeFailure("invalid campaign Screen-input selection or lineage")
     return value["ready"]
@@ -271,6 +272,51 @@ def wait_ui(probe, deadline, guard, predicate):
     raise SmokeFailure("client did not expose the expected campaign Screen state or receipt")
 
 
+def battle_panel(probe, guard, deadline, predicate, what, within=20):
+    """Stock's pre-battle panel (S4a) as the client last drew it, once `predicate` holds for it."""
+    until = min(deadline, time.monotonic() + within)
+    seen = None
+    while time.monotonic() < until:
+        reply = probe.receive(probe.send("MAP", 9, 1), ("map", "error"), deadline, guard)
+        if reply.get("kind") != "map":
+            raise SmokeFailure(f"the client refused MAP: {reply}")
+        seen = reply.get("battle")
+        if isinstance(seen, dict) and seen.get("shown") and predicate(seen):
+            return seen
+        time.sleep(0.1)
+    raise SmokeFailure(f"the pre-battle panel never showed {what}: {seen}")
+
+
+def battle_button_works(index):
+    """A panel predicate: the button is drawn working (normal frame, not shaded) where it can be clicked."""
+    return lambda value: (value["frames"] > 0 and value["buttons"][index]["frame"] == 0 and
+                          not value["buttons"][index]["shaded"] and bool(value["buttons"][index]["rect"]))
+
+
+def press_battle(probe, ui, button, deadline, guard):
+    """A left click on one of stock's pre-battle panel buttons (S4a), the way a
+    player answers a prepared battle: 'go_to_sector' enters it and 'retreat'
+    retreats at once (stock asks no confirmation). The click waits for the
+    panel to draw the button working and goes out only while the Screen still
+    shows `ui`'s session and decision with no request in flight; the client
+    acts on the release over the button. Returns the click's evidence; its
+    "ui" is the Screen view the click answered."""
+    if not validate_ui(ui) or not ui["enabled"] or ui["action_pending"] or ui["time_pending"] or not ui["decision"]:
+        raise SmokeFailure("the pre-battle panel is unavailable or already awaiting a receipt")
+    index = BATTLE_BUTTONS.index(button)
+    shown = battle_panel(probe, guard, deadline, battle_button_works(index), f"its {button} button working")
+    fresh = query(probe, "CAMPAIGN_UI", "campaign_ui", deadline, guard)
+    if (not validate_ui(fresh) or not fresh["enabled"] or fresh["action_pending"] or fresh["time_pending"] or
+            any(fresh[field] != ui[field] for field in ("session", "decision"))):
+        raise SmokeFailure(f"the strategic Screen changed before the pre-battle panel's {button} click")
+    x, y, width, height = shown["buttons"][index]["rect"]
+    point = [x + width // 2, y + height // 2]
+    reply = probe.receive(probe.send("CLICK", *point, "LEFT"), ("click", "error"), deadline, guard)
+    if reply.get("kind") != "click" or not reply.get("queued"):
+        raise SmokeFailure(f"the pre-battle panel's {button} click at {point} was not queued: {reply}")
+    return {"button": button, "point": point, "panel": shown, "ui": fresh}
+
+
 def require_applied(receipt, before, action, group=None, destination=None, decision=0):
     if (not validate_action_result(receipt) or receipt["outcome"] != 1 or receipt["action"] != action or
             receipt["session"] != before["session"] or receipt["control_revision"] != before["control_revision"] or
@@ -336,23 +382,19 @@ def certify_retreat(probes, guard, clients, leader, follower, identity, arrived,
     deadline = time.monotonic() + timeout
     before = wait_ui(probes[follower], deadline, guard,
                      lambda value: value["ready"] and value["enabled"] and value["decision"] == arrival["decision"])
-    armed_input = scoped_input(probes[follower], before, 12, deadline, guard)
-    armed = wait_ui(probes[follower], deadline, guard, lambda value: value["ready"] and value["retreat_armed"])
-    if (any(armed[key] != before[key] for key in UI_READY_FIELDS - {"retreat_armed"}) or
-            armed["action_result"] != before["action_result"]):
-        raise SmokeFailure("retreat confirmation changed authority or applied gameplay before Enter")
-    confirmed_input = scoped_input(probes[follower], armed, 7, deadline, guard)
+    clicked = press_battle(probes[follower], before, "retreat", deadline, guard)
     retreated = wait_ui(probes[follower], deadline, guard,
                         lambda value: not value["action_pending"] and value["action_result"] is not None and
                         value["action_result"]["request_id"] > previous_action)
-    require_applied(retreated["action_result"], armed, 6, decision=arrival["decision"])
-    evidence.update(retreat_input=[armed_input, confirmed_input], retreat_armed=armed, retreat_receipt=retreated,
+    require_applied(retreated["action_result"], clicked["ui"], 6, decision=arrival["decision"])
+    evidence.update(retreat_input=clicked, retreat_receipt=retreated,
                     battle_controls_verified=True, native_retreat_verified=True)
     returning = wait_shared(probes, guard, timeout,
                             lambda snapshot: group_with_id(snapshot, identity)["between"] and not snapshot["campaign"][0]["arrival"]["decision"], arrived)
     require_retreat_transit(returning, arrived, identity, retreated["action_result"])
     evidence["returning"] = returning
-    print("Nonleader R + Enter committed native retreat; both clients see the same paused A10-to-A9 return leg.", flush=True)
+    print("Nonleader's Retreat click on stock's pre-battle panel committed native retreat; both clients see the same "
+          "paused A10-to-A9 return leg.", flush=True)
 
     queued, running = apply_time(probes[leader], 16, 4, time.monotonic() + timeout, guard, previous_time)
     evidence.update(return_time_input=queued, return_time_receipt=running)
@@ -578,11 +620,12 @@ def main():
             deadline = time.monotonic() + args.timeout_seconds
             entry_ui = wait_ui(probes[follower], deadline, guard,
                                lambda value: value["ready"] and value["enabled"] and value["decision"] == arrival["decision"])
-            entry_input = scoped_input(probes[follower], entry_ui, 11, deadline, guard)
+            entry_input = press_battle(probes[follower], entry_ui, "go_to_sector", deadline, guard)
             entered = wait_ui(probes[follower], deadline, guard,
                               lambda value: not value["action_pending"] and value["action_result"] is not None and
                               value["action_result"]["request_id"] != travelled["action_result"]["request_id"])
-            require_applied(entered["action_result"], entry_ui, 5 if arrival["native_placement"] else 4, decision=arrival["decision"])
+            require_applied(entered["action_result"], entry_input["ui"], 5 if arrival["native_placement"] else 4,
+                            decision=arrival["decision"])
             evidence.update(entry_input=entry_input, entry_receipt=entered, battle_controls_verified=True, native_battle_entry_verified=True)
             tactical = wait_shared(probes, guard, args.timeout_seconds,
                                    lambda snapshot: snapshot["campaign"][0]["phase"] == 3 and not snapshot["campaign"][0]["arrival"]["decision"], arrived)
@@ -644,7 +687,7 @@ def main():
         if not unchanged:
             raise SmokeFailure("installed inputs changed during campaign action qualification")
     if args.battle_choice == "retreat":
-        print("PASS: nonleader travel and confirmed retreat, leader time, shared peaceful A9 return and clean cold checkpoint.", flush=True)
+        print("PASS: nonleader travel and a retreat from stock's pre-battle panel, leader time, shared peaceful A9 return and clean cold checkpoint.", flush=True)
     else:
         print("PASS: two installed clients used shipping Screen input for nonleader travel, leader time and nonleader native battle entry, then both completed native movement.", flush=True)
     return 0
