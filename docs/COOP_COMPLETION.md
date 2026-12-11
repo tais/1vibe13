@@ -9250,10 +9250,11 @@ go Fatima's way: stock A10 has no surface exit grid):
   (10,1,0) grid 8048 with 4 mercs", the same 4 that went down. A10 was entered
   peacefully and secured again; the final return, its checkpoint and the
   shipping host's cold resume followed.
-- The same run shows A10 without its trapdoor after the climb (the fixture's
-  "world=4 sector=10,1,0 exits=0"; stock keeps it), and clients never see exit
-  grids added during play, so the basement is one-way in co-op for now. That
-  is the next slice.
+- The same run showed A10 without its trapdoor after the climb (the fixture's
+  "world=4 sector=10,1,0 exits=0"; stock keeps it). That was an engine
+  regression, fixed below ("A10 keeps its trapdoor"). Clients still never see
+  exit grids added during play, so the basement stays one-way in co-op until
+  they do.
 
 The probe's A10 travel steps also wait out stock's arrival-quote pause lock
 (`LockPauseState(15)`, about 2 s), during which the client rightly drops time
@@ -9280,3 +9281,46 @@ Stale comments went with them (Q / E turning, the talk key K, the H throw
 entry, F targeting), and the doc line that called Esc's stop co-op-only now
 says stock's Esc stops a merc who is not standing still. A ratchet rule
 forbids the old words in the three client files. No behaviour changed.
+
+## A10 keeps its trapdoor: the map save cache appends again
+
+Found by the 11.26b run: A10, loaded again after the basement, listed no exit
+grids, so the hideout trapdoor was gone. The cause is in shared engine code,
+so single player has it too.
+
+- Leaving a sector runs stock's `SaveCurrentSectorsInformationToTempItemFile`.
+  It writes the sector's blood, smell and openable records through the map
+  save cache, which opened the sector's map temp file (`Temp\m_A10.DAT`) with
+  `FILE_CREATE_ALWAYS` and then seeked to the end: it meant to append.
+- Before 784adef44 (first in v0.9.0-alpha7) `FileOpen` never truncated, as in
+  every 1.13 build. Since then it honours `CREATE_ALWAYS`, so the first cached
+  write emptied the file, and every lasting record in it went too: exit grids
+  added in play (the hideout trapdoor, the O3 statue route), moved, added or
+  removed structures (the hideout crate, blown walls, shattered windows) and
+  mine flags.
+- Fix: the cache opens with `FILE_OPEN_ALWAYS`, as the other temp-file writers
+  do (one token in `TileEngine/SaveLoadMap.cpp`). The load path still deletes
+  the file before it re-saves through the cache, so it starts clean.
+  `FileOpen` keeps honouring `CREATE_ALWAYS` for the whole-file writers.
+- Stock's trait comes back with it: each save while a sector is loaded
+  appends one more set of transient records. The next load applies them in
+  order (the latest wins) and re-saves only the lasting ones, so the file
+  shrinks again then.
+
+Tests:
+- A headless test (`ja2_headless_tests`) writes GOTO_HIDEOUT's trapdoor record
+  for A10, then a record through the cache as a sector save does, and
+  requires both in order. Negative control: with the old flag only the second
+  is left, and the test fails.
+- The exit-grid probe now requires A10, loaded again after the basement, to
+  list the trapdoor down to (10,1,1). Installed run: "world=4 sector=10,1,0
+  exits=1" with "exit-grid source=7887 destination=10,1,1 grid=12722" (before
+  the fix: "exits=0"); the rest of the probe (the exit walk, the final
+  return, the checkpoint and the shipping host's cold resume) passed as
+  before.
+
+Left:
+- Clients see only the map file's exit grids, so they cannot see or click the
+  trapdoor yet (next slice).
+- Saves made since v0.9.0-alpha7 that went through the hideout have already
+  lost it; this fix does not bring it back.

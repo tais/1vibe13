@@ -174,6 +174,26 @@ def exit_grids(server, destination):
     return found
 
 
+WORLD_MARKER = "[co-op entry test] world="
+
+
+def world_exit_blocks(server, sector):
+    """Each reported world of a sector, in order: its exits as (source, destination, grid)."""
+    blocks, current = [], None
+    for line in log_text(server).splitlines():
+        if line.startswith(WORLD_MARKER):
+            fields = dict(part.split("=", 1) for part in line[len("[co-op entry test] "):].split())
+            current = None
+            if tuple(int(value) for value in fields["sector"].split(",")) == tuple(sector):
+                current = []
+                blocks.append(current)
+        elif line.startswith(EXIT_MARKER) and current is not None:
+            fields = dict(part.split("=", 1) for part in line[len("[co-op entry test] "):].split()[1:])
+            current.append((int(fields["source"]), tuple(int(value) for value in fields["destination"].split(",")),
+                            int(fields["grid"])))
+    return blocks
+
+
 def wait_count(managed, marker, count, timeout):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -369,6 +389,7 @@ def main(argv=None):
         counts = tactical_counts(server, clients)
         checkpoints = log_text(server).count(CHECKPOINT_MARKER)
         basement_secured = max(_secured_marker_sectors(server))
+        a10_worlds = len(world_exit_blocks(server, (10, 1, 0)))
         accepted = "[dedicated] exit-grid traversal accepted to (10,1,0)"
         deadline = time.monotonic() + timeout
         evidence["exit_point"] = list(click_exit(
@@ -393,6 +414,22 @@ def main(argv=None):
                 raise SmokeFailure("A10 was not secured for peaceful play after the exit up")
             time.sleep(0.1)
         evidence["exit_grid_traversal_verified"] = True
+        # The hideout trapdoor (GOTO_HIDEOUT's exit grid, kept in A10's map
+        # temp file) survives the round trip: the sector saves on the way down
+        # and up append to that file, they must not empty it.
+        deadline = time.monotonic() + timeout
+        trapdoor = []
+        while not trapdoor:
+            blocks = world_exit_blocks(server, (10, 1, 0))
+            if len(blocks) > a10_worlds:
+                trapdoor = [exit for exit in blocks[-1] if exit[1] == (10, 1, 1)]
+            if not trapdoor and time.monotonic() >= deadline:
+                raise SmokeFailure("A10, loaded again after the basement, lost the hideout trapdoor down to (10,1,1)"
+                                   f" (its exits: {blocks[-1] if len(blocks) > a10_worlds else 'not reported'})")
+            if not trapdoor:
+                time.sleep(0.1)
+        evidence["trapdoor_after_round_trip"] = {"source": trapdoor[-1][0], "destination": [10, 1, 1],
+                                                 "destination_grid": trapdoor[-1][2]}
         guard = qualification_guard(server, clients, planned_reconnects=3)
         probes = [_Probe(client) for client in clients]
         groups = paired_query(probes, "GROUPS", "groups", time.monotonic() + timeout, guard)

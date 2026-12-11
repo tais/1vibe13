@@ -23,6 +23,20 @@ class ExitGridTests(unittest.TestCase):
             self.assertEqual(exit_grid.exit_grids(server, (10, 1, 1)), [(12010, 7311)])
             self.assertEqual(exit_grid.exit_grids(server, (9, 1, 1)), [])
 
+    def test_world_exit_blocks_keep_each_world_of_a_sector_apart(self):
+        server = Managed([
+            "[co-op entry test] world=2 sector=10,1,0 exits=0",
+            "[co-op entry test] world=3 sector=10,1,1 exits=1",
+            "[co-op entry test] exit-grid source=12010 destination=10,1,0 grid=7311",
+            "[co-op entry test] world=4 sector=10,1,0 exits=1",
+            "[co-op entry test] exit-grid source=7887 destination=10,1,1 grid=12722",
+            "[co-op entry test] edge=north tiles=0",
+        ])
+        with mock.patch.object(exit_grid, "log_text", lambda managed: "\n".join(managed.lines)):
+            self.assertEqual(exit_grid.world_exit_blocks(server, (10, 1, 0)), [[], [(7887, (10, 1, 1), 12722)]])
+            self.assertEqual(exit_grid.world_exit_blocks(server, (10, 1, 1)), [[(12010, (10, 1, 0), 7311)]])
+            self.assertEqual(exit_grid.world_exit_blocks(server, (9, 1, 0)), [])
+
     def test_check_walk_requires_a_walk_that_ends_on_the_exit_tile(self):
         self.assertIsNone(exit_grid.check_walk([13362, 13202, 12882, 12562], 12562))
         self.assertIn("not seen", exit_grid.check_walk([13362], 12562))

@@ -169,6 +169,7 @@
 #include "TacticalWorldItemHost.h"
 #include "TacticalWorldObserverHost.h"
 #include "Tactical Save.h"
+#include "SaveLoadMap.h"
 #include "interface Dialogue.h"
 #include "Assignments.h"
 #include "Merc Contract.h"
@@ -1743,6 +1744,72 @@ static void RunAtomicVfsPublicationTests(const std::string& fixtureToken)
 		delete lowerProfile;
 	}
 	std::filesystem::remove_all(fixtureRoot, filesystemError);
+}
+
+// The map save cache appends to a sector's lasting changes. FileOpen honours
+// FILE_CREATE_ALWAYS since 784adef44, and the cache's open used it, so the
+// first cached write of a sector save emptied the file: leaving A10 lost the
+// Omerta hideout trapdoor (A10 7887 -> (10,1,1) 12722, GOTO_HIDEOUT), blown
+// walls, shattered windows and mine flags, in single player and co-op alike.
+extern BOOLEAN EnableModifiedFileSetCache(BOOLEAN value);
+
+static void RunMapTempFileCacheAppendTests()
+{
+	constexpr INT16 sectorX = 10;
+	constexpr INT16 sectorY = 1;
+	constexpr INT8 sectorZ = 0;
+	CHAR8 tempName[128];
+	GetMapTempFileName(SF_MAP_MODIFICATIONS_TEMP_FILE_EXISTS, tempName,
+		sectorX, sectorY, sectorZ);
+	const UINT32 savedSectorFlags = SectorInfo[SECTOR(sectorX, sectorY)].uiFlags;
+	const UINT32 savedTacticalFlags = gTacticalStatus.uiFlags;
+	gTacticalStatus.uiFlags &= ~LOADING_SAVED_GAME;
+	(void)FileDelete(tempName);
+
+	// GOTO_HIDEOUT: the trapdoor goes into A10's lasting changes.
+	EXITGRID trapdoor;
+	trapdoor.usGridNo = 12722;
+	trapdoor.ubGotoSectorX = 10;
+	trapdoor.ubGotoSectorY = 1;
+	trapdoor.ubGotoSectorZ = 1;
+	ApplyMapChangesToMapTempFile(TRUE);
+	AddExitGridToMapTempFile(7887, &trapdoor, sectorX, sectorY,
+		static_cast<UINT8>(sectorZ));
+	ApplyMapChangesToMapTempFile(FALSE);
+
+	// Leaving A10: SaveCurrentSectorsInformationToTempItemFile writes the
+	// sector's transient records (blood, smell, openables) through the cache.
+	MODIFY_MAP bloodSmell{};
+	bloodSmell.usGridNo = 4321;
+	bloodSmell.ubType = SLM_BLOOD_SMELL;
+	const BOOLEAN previousCache = EnableModifiedFileSetCache(TRUE);
+	const BOOLEAN cachedWrite = SaveModifiedMapStructToMapTempFile(
+		&bloodSmell, sectorX, sectorY, sectorZ);
+	(void)EnableModifiedFileSetCache(previousCache);
+
+	std::vector<MODIFY_MAP> records;
+	if (const HWFILE file = FileOpen(tempName, FILE_ACCESS_READ, FALSE))
+	{
+		const UINT32 size = FileGetSize(file);
+		UINT32 read = 0;
+		if (size % sizeof(MODIFY_MAP) == 0 && size != 0)
+		{
+			records.resize(size / sizeof(MODIFY_MAP));
+			if (!FileRead(file, records.data(), size, &read) || read != size)
+				records.clear();
+		}
+		FileClose(file);
+	}
+	CHECK(cachedWrite && records.size() == 2 &&
+		records[0].usGridNo == 7887 && records[0].ubType == SLM_EXIT_GRIDS &&
+		records[0].usSubImageIndex == 12722 && records[0].ubExtra == 1 &&
+		records[0].usImageType == (10 | (1 << 8)) &&
+		records[1].usGridNo == 4321 && records[1].ubType == SLM_BLOOD_SMELL,
+		"the map save cache appends to a sector's lasting changes: the hideout trapdoor survives leaving A10");
+
+	(void)FileDelete(tempName);
+	SectorInfo[SECTOR(sectorX, sectorY)].uiFlags = savedSectorFlags;
+	gTacticalStatus.uiFlags = savedTacticalFlags;
 }
 
 static void RunImageUtilityBoundaryTests(const std::string& fixtureToken)
@@ -28758,6 +28825,7 @@ int main( int argc, char** argv )
 		RunItemXmlWriterTests(vfsPriorityToken);
 		RunAtomicVfsPublicationTests(vfsPriorityToken);
 		RunImageUtilityBoundaryTests(vfsPriorityToken);
+		RunMapTempFileCacheAppendTests();
 	}
 	catch (const std::exception& error)
 	{
