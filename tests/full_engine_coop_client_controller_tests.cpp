@@ -1058,6 +1058,40 @@ void TestAttackTargetingUsesCanonicalHostility()
 		"targeting skips neutral militia and trusts hostility over team number");
 }
 
+// Stock's throw click (UIHandleMercAttack): a soldier under the cursor is the
+// target on the soldier's own level, a tile is on the ground, and the thrower's own tile
+// is never one (FireWeapon refuses it on any level).
+void TestThrowCarriesTheTargetLevel()
+{
+	std::vector<TacticalActorSnapshot> actors{Actor(1, 1001), Actor(2, 1003), Actor(4, 1201)};
+	actors[0].loadout.primaryHand.item = 136;
+	actors[0].loadout.primaryHand.quantity = 1;
+	actors[2].level = 1;
+	TacticalWorldSnapshot snapshot;
+	CHECK(TacticalWorldSnapshot::create(12,
+		TacticalWorldDimensions{160, 160},
+		TacticalSectorSnapshot{9, 2, 0, true, TacticalMapAssetKey{{"A9.dat"}}},
+		Turn(0),
+		std::vector<TacticalActorSnapshot>(actors), snapshot) == TacticalSnapshotCreateError::None,
+		"throw fixture is valid");
+	const std::array<TacticalEntityId, 3> assigned{TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{}};
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	CHECK(controller.selectedActor() == (TacticalEntityId{1, 1}), "the thrower is selected");
+	FullEngineCoopClientIntentRequest thrown = controller.throwAt(view, 1201, 1);
+	const auto* onRoof = std::get_if<CoopSession::ThrowItemTacticalIntent>(&thrown.payload);
+	CHECK(thrown && onRoof != nullptr && onRoof->targetGrid == 1201 && onRoof->targetLevel == 1,
+		"a soldier on a roof is thrown at on the roof");
+	thrown = controller.throwAt(view, 1050, 0);
+	const auto* onGround = std::get_if<CoopSession::ThrowItemTacticalIntent>(&thrown.payload);
+	CHECK(thrown && onGround != nullptr && onGround->targetGrid == 1050 && onGround->targetLevel == 0,
+		"a tile is thrown at on the ground");
+	CHECK(!controller.throwAt(view, 1001, 0) && !controller.throwAt(view, 1001, 1),
+		"never at the thrower's own tile, on either level");
+	CHECK(!controller.throwAt(view, 1050, 2) && !controller.throwAt(view, 1050, -1), "only the two levels");
+}
+
 // Self-aid: the stock kit used on the merc's own tile.
 void TestFirstAidOffersSelfAid()
 {
@@ -2441,6 +2475,7 @@ void TestInventoryOrdinaryEquipmentRemainsAuthorityValidated()
 
 int main()
 {
+	TestThrowCarriesTheTargetLevel();
 	TestInventoryOrdinarySwapsArePureAndSlotBounded();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();

@@ -217,10 +217,14 @@ bool FullEngineCoopClientItemFitsOnto(std::uint16_t held, std::uint16_t target) 
 // same video object and frame the panel draws for that item.
 bool FullEngineCoopClientItemCursorGraphic(std::uint16_t item, std::uint32_t& videoObject,
 	std::uint16_t& frame) noexcept;
-// What stock's action cursor does with a hand item (UI Cursors.cpp): 1 fires a
-// gun, 2 stabs or punches, 3 throws or launches at a tile (grenades, thrown
-// items, throwing knives, launchers), 4 treats a merc (medical kits), 0 nothing.
-std::uint8_t FullEngineCoopClientHandItemActionKind(std::uint16_t item) noexcept;
+// Stock's IC_GUN test for a slot's item (the Shift+right-click unload).
+bool FullEngineCoopClientItemIsGun(std::uint16_t item) noexcept;
+// Stock's action cursor for the hand item in the weapon mode
+// (GetActionModeCursor: the mode, then Item[].ubCursor), as far as a co-op
+// action takes it: 1 the gun's target cursor, 2 a blade's or a fist's, 3 a
+// toss or a trajectory launcher, 4 first aid, 0 none (throwing knives, rocket
+// launchers, a bayonet, special items).
+std::uint8_t FullEngineCoopClientHandActionKind(std::uint16_t item, std::uint8_t weaponMode) noexcept;
 
 // Implemented by the passive screen, which owns/synchronizes the controller.
 bool CaptureFullEngineCoopClientPresentationInventoryControls(

@@ -50,7 +50,9 @@ enum class FullEngineCoopClientCursor : std::uint8_t
 	// The strategic map's plot (S1): stock's walking foot, and the
 	// checkmark over the plotted destination (mapscreen.cpp, HandleMapUI).
 	MapFoot,
-	MapConfirm
+	MapConfirm,
+	// Stock's red cross over a soldier while aiding (HandleAidCursor).
+	AidActive
 };
 
 // A map edge under the mouse, in screen terms (stock's gfUIShowExit*).
@@ -64,7 +66,7 @@ struct FullEngineCoopClientCursorInput
 	bool targetingAttack = false;
 	bool meleeTargeting = false;
 	bool emptyHand = false;      // the selected merc's hand is empty: a punch
-	bool throwEntry = false;
+	bool throwTargeting = false;  // stock's throw cursor (a grenade or launcher in hand)
 	bool selectingDoor = false;    // stock's door menu is open: the plain arrow
 	bool overUsableDoor = false;   // a door the selected merc stands at (11.2)
 	bool overTalkTarget = false;   // an NPC near enough to talk to (11.4)
@@ -81,6 +83,9 @@ struct FullEngineCoopClientCursorInput
 	bool edgeArmed = false;
 	bool turnBasedCombat = false;
 	bool selectingFirstAid = false;
+	// A soldier is drawn under the mouse and the medic stands on the ground
+	// (stock's red cross: any soldier, the medic's level being the view's).
+	bool aidOverActor = false;
 	bool enteringDestination = false;
 	bool hasSelection = false;
 	bool running = false;
@@ -98,7 +103,7 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	// Stock's exit arrows belong to the move mode and win there, also over the
 	// panel at the bottom edge (Handle UI.cpp, MOVE_MODE).
 	if (input.edge != FullEngineCoopClientEdge::None && !input.inventoryOpen && !input.targetingAttack &&
-		!input.throwEntry && !input.lookCursor && !input.selectingDoor && !input.selectingFirstAid &&
+		!input.throwTargeting && !input.lookCursor && !input.selectingDoor && !input.selectingFirstAid &&
 		!input.enteringDestination && input.hasSelection)
 	{
 		const int side = static_cast<int>(input.edge) - static_cast<int>(FullEngineCoopClientEdge::North);
@@ -109,10 +114,10 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	if (input.inventoryOpen || !input.overViewport) return Cursor::Normal;
 	if (input.targetingAttack)
 		return input.meleeTargeting ? (input.emptyHand ? Cursor::Punch : Cursor::Knife) : Cursor::Target;
-	if (input.throwEntry) return Cursor::Throw;
+	if (input.throwTargeting) return Cursor::Throw;
 	if (input.lookCursor) return Cursor::Look;
 	if (input.selectingDoor) return Cursor::Normal;
-	if (input.selectingFirstAid) return Cursor::Aid;
+	if (input.selectingFirstAid) return input.aidOverActor ? Cursor::AidActive : Cursor::Aid;
 	if (input.enteringDestination || !input.hasSelection) return Cursor::Normal;
 	// Stock looks for items before interactive tiles such as doors.
 	if (input.overItemsAtFeet) return input.turnBasedCombat ? Cursor::PickupCombat : Cursor::Pickup;

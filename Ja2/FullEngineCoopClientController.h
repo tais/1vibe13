@@ -78,14 +78,10 @@ public:
 	bool confirmMove(const FullEngineCoopClientControllerView& view) noexcept;
 	void disarmMove() noexcept { moveArmed_ = false; }
 	bool enteringDestination() const noexcept { return enteringDestination_; }
-	// The grid entry names a throw target instead of a move destination
-	// (no key opens it since 11.1: throws are an action-cursor click).
-	bool beginThrowEntry(const FullEngineCoopClientControllerView& view) noexcept;
-	bool throwEntry() const noexcept { return enteringDestination_ && throwEntry_; }
-	FullEngineCoopClientIntentRequest submitThrow(const FullEngineCoopClientControllerView& view) noexcept;
-	// A stock throw of the selected merc's hand grenade or thrown item at a grid.
+	// A stock throw of the selected merc's hand grenade, thrown item or
+	// launcher at a grid on a level (UIHandleMercAttack: a soldier's own level).
 	FullEngineCoopClientIntentRequest throwAt(const FullEngineCoopClientControllerView& view,
-		std::int32_t grid) const noexcept;
+		std::int32_t grid, std::int8_t level) const noexcept;
 	const char* destinationText() const noexcept { return destination_; }
 	bool reverse() const noexcept { return reverse_; }
 
@@ -374,7 +370,6 @@ private:
 	std::uint64_t destinationWorldEpoch_ = 0;
 	std::uint8_t destinationLength_ = 0;
 	bool enteringDestination_ = false;
-	bool throwEntry_ = false;
 	// Stock action cursor for a grenade or a medical kit (one left-click).
 	bool throwTargeting_ = false;
 	bool aidTargeting_ = false;

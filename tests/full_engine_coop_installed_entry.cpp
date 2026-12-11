@@ -58,6 +58,7 @@
 #include "Keys.h"
 #include "End Game.h"
 #include "Explosion Control.h"
+#include "physics.h"
 #include "TacticalActorDamageResolution.h"
 #include "World Items.h"
 #include "Items.h"
@@ -1180,16 +1181,28 @@ void PollCombatBurstSeed()
 // Fixture-only (JA2_COOP_ENTRY_COMBAT_GRENADE=1, starter-victory mode): in the
 // untouched starter battle, once the four player mercs are in A9 with enemies
 // present, put two fragmentation grenades from the game data in every player
-// merc's hand. Then report the first explosion of that grenade in the world.
+// merc's hand. Then report where the first one in flight was aimed (the
+// thrower's stock target grid and level) and its first explosion in the world.
 void PollCombatGrenadeSeed()
 {
-	static bool seeded = false, exploded = false;
+	static bool seeded = false, aimed = false, exploded = false;
 	static UINT16 grenade = 0;
 	static std::chrono::steady_clock::time_point since{};
 	if (!std::getenv("JA2_COOP_ENTRY_COMBAT_GRENADE") || !gfProgramIsRunning) return;
 	if (seeded)
 	{
 		if (exploded || !IsJa2TacticalWorldLoaded()) return;
+		for (UINT32 slot = 0; !aimed && slot < guiNumObjectSlots && slot < NUM_OBJECT_SLOTS; ++slot)
+		{
+			const REAL_OBJECT& flying = ObjectSlots[slot];
+			const TacticalActor* const thrower = flying.fAllocated && flying.Obj.usItem == grenade
+				? GetJa2SoldierRepository().resolve(flying.ubOwner) : nullptr;
+			if (thrower == nullptr) continue;
+			aimed = true;
+			std::printf("[co-op entry test] grenade aimed: thrower=%u; grid=%d; level=%d\n",
+				unsigned(UINT16(flying.ubOwner)), int(thrower->targeting().gridNo()), int(thrower->targeting().level()));
+			std::fflush(stdout);
+		}
 		for (const auto& explosion : gExplosionData)
 			if (explosion.fAllocated && explosion.Params.usItem == grenade)
 			{

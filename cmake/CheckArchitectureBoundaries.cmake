@@ -5341,7 +5341,7 @@ require_ordered_fragments(coop_melee_strike_source
   "UseHandToHand( pSoldier, sTargetGridNo, FALSE );")
 require_ordered_fragments(coop_traverse_screen_source
   "Stock's action cursor must follow the hand item and a left-click must submit the matching attack"
-  "switch (FullEngineCoopClientHandItemActionKind(actor->loadout.primaryHand.item))"
+  "switch (FullEngineCoopClientHandActionKind(actor->loadout.primaryHand.item, actor->weaponMode))"
   "case 2: return ActionCursor::Melee;"
   "(void)Submit(melee ? Controller.submitMeleeAttack(view)")
 
@@ -6538,7 +6538,7 @@ require_ordered_fragments(coop_stock_mouse_screen_source
   "Controller.cancelActionCursor();"
   "void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentation,"
   "if (locked || !turnBased) fire();"
-  "const FullEngineCoopClientIntentRequest thrown = Controller.throwAt(view, grid);"
+  "? Controller.throwAt(view, under->grid, under->level) : Controller.throwAt(view, grid, 0);"
   "if (event.usEvent == RIGHT_BUTTON_UP)"
   "HandleActionRightClick(presentation, view);"
   "HandleActionLeftClick(presentation, view, click.grid);")
@@ -8296,7 +8296,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op inventory must unload a gun with stock's Shift+right-click"
   "if (event.usEvent == RIGHT_BUTTON_UP && Controller.inventoryOpen() && (event.usKeyState & SHIFT_DOWN) != 0)"
   "Controller.inventorySourceSlot() == FullEngineCoopClientInventoryNoSlot &&"
-  "if (FullEngineCoopClientHandItemActionKind(item) == 1 /* a gun: stock's IC_GUN */)"
+  "if (FullEngineCoopClientItemIsGun(item))"
   "(void)Submit(Controller.unloadInventoryGun(view, gunClick.slot), view);")
 foreach(coop_stock_unload_forbidden IN ITEMS "key == 'e'" "key == 'E'"
     "unloadInventoryGun(view, Controller.inventorySourceSlot())")
@@ -9192,6 +9192,72 @@ require_ordered_fragments(coop_local_lines_driver_source
   "std::printf(\"],\\\"lines\\\":[\");"
   "static_cast<unsigned long long>(visible.sequences[index]), unsigned(line.color), unsigned(line.priority));")
 
+# 11.28: stock's action cursor comes from the hand item's own cursor in the
+# weapon mode (GetActionModeCursor: the mode, then Item[].ubCursor), as far as
+# a co-op action takes it; a throw at a soldier under the cursor aims at that
+# soldier's tile and level (UIHandleMercAttack), never at the thrower's own tile; the
+# aid cross is stock's red one over a soldier (HandleAidCursor). The typed
+# throw entry is gone.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInventoryNative.cpp" coop_action_cursor_native_source)
+require_ordered_fragments(coop_action_cursor_native_source
+  "The client's action cursor must follow stock's weapon mode, then the item's own cursor"
+  "bool FullEngineCoopClientItemIsGun(std::uint16_t item) noexcept"
+  "return item < MAXITEMS && (Item[item].usItemClass & IC_GUN) != 0;"
+  "std::uint8_t FullEngineCoopClientHandActionKind(std::uint16_t item, std::uint8_t weaponMode) noexcept"
+  "if (weaponMode == WM_ATTACHED_BAYONET) return 0;"
+  "if (weaponMode >= WM_ATTACHED_GL && weaponMode <= WM_ATTACHED_UB_AUTO) return (hand.usItemClass & IC_GUN) ? 1 : 0;"
+  "if (HasItemFlag(item, CAMERA) || HasItemFlag(item, EMPTY_BLOOD_BAG) || HasItemFlag(item, MEDICAL_SPLINT) ||"
+  "(hand.ubCursor != AIDCURS && ItemCanBeAppliedToOthers(item)))"
+  "switch (hand.ubCursor)"
+  "case TARGETCURS: return hand.usItemClass == IC_GUN ? 1 : 0;"
+  "case KNIFECURS: return hand.usItemClass == IC_BLADE || hand.usItemClass == IC_PUNCH ? 2 : 0;"
+  "case TOSSCURS: return hand.usItemClass == IC_GRENADE || hand.usItemClass == IC_THROWN ? 3 : 0;"
+  "case TRAJECTORYCURS: return hand.usItemClass == IC_LAUNCHER ? 3 : 0;"
+  "case AIDCURS: return 4;"
+  "default: return 0;")
+foreach(coop_action_cursor_path IN ITEMS
+    "Ja2/FullEngineCoopClientPresentationInventory.h" "Ja2/FullEngineCoopClientPresentationInventoryNative.cpp"
+    "Ja2/FullEngineCoopClientScreen.cpp" "tests/full_engine_coop_installed_client.cpp"
+    "tests/native_coop_inventory_capture_tests.cpp")
+  file(READ "${SOURCE_ROOT}/${coop_action_cursor_path}" coop_action_cursor_old_source)
+  string(FIND "${coop_action_cursor_old_source}" "FullEngineCoopClientHandItemActionKind" coop_action_cursor_old_position)
+  if(NOT coop_action_cursor_old_position EQUAL -1)
+    message(FATAL_ERROR "${coop_action_cursor_path} must use stock's cursor choice, not the item-class guess")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_throw_level_controller_source)
+require_ordered_fragments(coop_throw_level_controller_source
+  "A throw must carry its target's level and never land on the thrower's own tile"
+  "const FullEngineCoopClientControllerView& view, std::int32_t grid, std::int8_t level) const noexcept"
+  "level < 0 || level > 1)"
+  "actor->loadout.primaryHand.item == 0 || actor->grid == grid)"
+  "return request(view, CoopSession::ThrowItemTacticalIntent{grid, level});")
+foreach(coop_throw_level_path IN ITEMS "Ja2/FullEngineCoopClientController.h" "Ja2/FullEngineCoopClientController.cpp"
+    "Ja2/FullEngineCoopClientCursorPolicy.h" "Ja2/FullEngineCoopClientScreen.cpp")
+  file(READ "${SOURCE_ROOT}/${coop_throw_level_path}" coop_throw_level_old_source)
+  foreach(coop_throw_level_forbidden IN ITEMS "beginThrowEntry" "submitThrow" "throwEntry_" "input.throwEntry"
+      "ThrowItemTacticalIntent{grid, 0}")
+    string(FIND "${coop_throw_level_old_source}" "${coop_throw_level_forbidden}" coop_throw_level_position)
+    if(NOT coop_throw_level_position EQUAL -1)
+      message(FATAL_ERROR "${coop_throw_level_path}: the typed throw entry and the ground-only throw are gone ('${coop_throw_level_forbidden}')")
+    endif()
+  endforeach()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_throw_level_screen_source)
+require_ordered_fragments(coop_throw_level_screen_source
+  "A throw click must aim at the soldier under the cursor on that soldier's level, else at the tile on the ground"
+  "case ActionCursor::Throw:"
+  "const TacticalActorSnapshot* const under = HoveredActor(hovered) && hovered.valid()"
+  "? view.snapshot->find(hovered) : nullptr;"
+  "? Controller.throwAt(view, under->grid, under->level) : Controller.throwAt(view, grid, 0);"
+  "input.selectingFirstAid = Controller.selectingFirstAid() || Controller.aidTargeting();"
+  "if (input.selectingFirstAid && input.overViewport && ActorUnderMouse() &&"
+  "input.aidOverActor = medic != nullptr && medic->level == 0;")
+require_ordered_fragments(coop_throw_level_screen_source
+  "The red aid cross must draw stock's CURSOR_CROSS_ACTIVE"
+  "case Cursor::Aid: return CURSOR_CROSS_REG;"
+  "case Cursor::AidActive: return CURSOR_CROSS_ACTIVE;")
+
 # 11.26b: an exit tile is an obstacle to every route (TRAVELCOST_EXITGRID) but
 # stock's exit walk, which plans with gfPlotPathToExitGrid set (strategicmap.cpp,
 # JumpIntoAdjacentSector). The menu's OK walks the merc on that route: the
@@ -9339,9 +9405,9 @@ require_ordered_fragments(coop_cursor_policy_source
   "if (input.inventoryOpen || !input.overViewport) return Cursor::Normal;"
   "if (input.targetingAttack)"
   "return input.meleeTargeting ? (input.emptyHand ? Cursor::Punch : Cursor::Knife) : Cursor::Target;"
-  "if (input.throwEntry) return Cursor::Throw;"
+  "if (input.throwTargeting) return Cursor::Throw;"
   "if (input.selectingDoor) return Cursor::Normal;"
-  "if (input.selectingFirstAid) return Cursor::Aid;"
+  "if (input.selectingFirstAid) return input.aidOverActor ? Cursor::AidActive : Cursor::Aid;"
   "if (input.enteringDestination || !input.hasSelection) return Cursor::Normal;"
   "if (input.overUsableDoor) return Cursor::Door;"
   "if (input.overTalkTarget) return Cursor::Talk;"

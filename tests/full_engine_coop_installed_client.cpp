@@ -1650,7 +1650,7 @@ void ReplyThrow(std::uint64_t request, TacticalEntityId actor, std::int32_t grid
 	const auto view = ControllerView(presentation);
 	controller.synchronize(view);
 	if (!controller.selectActor(view, actor)) { ReplyControllerRejected(request, "throw"); return; }
-	const auto intent = controller.throwAt(view, grid);
+	const auto intent = controller.throwAt(view, grid, 0);
 	const auto* payload = std::get_if<CoopSession::ThrowItemTacticalIntent>(&intent.payload);
 	if (!intent || intent.actor != actor || !payload || payload->targetGrid != grid)
 	{ ReplyControllerRejected(request, "throw"); return; }
@@ -3738,7 +3738,7 @@ void ReplyUnloadInput(std::uint64_t request, const std::array<std::uint64_t, 4>&
 		!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
 			static_cast<std::uint16_t>(INTERFACE_WIDTH), model.newInventory, layout) ||
 		slot >= model.slotCount || !layout.slots[slot].valid() ||
-		FullEngineCoopClientHandItemActionKind(model.slots[slot].item) != 1)
+		!FullEngineCoopClientItemIsGun(model.slots[slot].item))
 	{
 		ReplyError(request, "unload input requires the open panel, nothing held and a rendered gun; no retry");
 		return;

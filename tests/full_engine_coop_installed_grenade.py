@@ -15,6 +15,12 @@ data with a launchable fragmentation grenade (stock AttachObject), and the
 owner fires it at the enemy's tile the same way (H: the stock trajectory
 launch at a tile). Required: the Applied receipt and the explosion of that
 grenade; the launcher stays in the hand on both clients.
+
+With --mouse the owner throws with stock's mouse instead (slice 5): the merc
+chosen on its TEAM face, a right-click for the throw cursor, and a left-click
+on the enemy's body. As stock's UIHandleMercAttack does, a soldier under the
+cursor is the target on the soldier's own level, so the host's report of the thrower's
+aim must name the enemy's own tile, not the tile under the body's centre.
 """
 import argparse
 import json
@@ -35,6 +41,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SEEDED = re.compile(r"\[co-op entry test\] combat grenade seeded: mercs=(\d+); item=(\d+); count=(\d+)")
 LAUNCHER_SEEDED = re.compile(r"\[co-op entry test\] combat launcher seeded: mercs=(\d+); launcher=(\d+); item=(\d+)")
 EXPLODED = re.compile(r"\[co-op entry test\] grenade exploded: item=(\d+); grid=(\d+)")
+AIMED = re.compile(r"\[co-op entry test\] grenade aimed: thrower=(\d+); grid=(-?\d+); level=(-?\d+)")
 MAXIMUM_ATTEMPTS = 24
 
 
@@ -45,6 +52,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
     parser.add_argument("--timeout-seconds", type=float, default=300)
     parser.add_argument("--launcher", action="store_true", help="fire a loaded grenade launcher instead")
+    parser.add_argument("--mouse", action="store_true", help="throw with stock's mouse at the enemy's body")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
@@ -65,6 +73,81 @@ def parse_seed(text, launcher=False):
         return None
     mercs, item, count = (int(value) for value in match.groups())
     return {"mercs": mercs, "hand": item, "item": item, "count": count}
+
+
+def parse_aim(text):
+    match = AIMED.search(text)
+    return {"thrower": int(match.group(1)), "grid": int(match.group(2)), "level": int(match.group(3))} if match else None
+
+
+def floor_point(probe, guard, deadline, state, layout):
+    """A point on the map view that no drawn soldier covers, away from the
+    edges (the exit arrows), for the right-click that opens the action cursor."""
+    from full_engine_coop_installed_hover import actor_screen
+    width, bottom = layout["screen"][0], layout["viewport_bottom"]
+    boxes = []
+    for actor in state["actors"]:
+        drawn = actor_screen(probe, guard, deadline, (actor["slot"], actor["inc"]))
+        if drawn:
+            boxes.append(drawn["box"])
+    for y in range(bottom // 4, bottom - 60, 40):
+        for x in range(80, width - 80, 40):
+            if all(not (box[0] - 30 <= x < box[2] + 30 and box[1] - 30 <= y < box[3] + 30) for box in boxes):
+                return x, y
+    raise SmokeFailure(f"no free floor on the map view: {boxes}")
+
+
+def throw_by_mouse(probe, guard, deadline, state, thrower, target, grid):
+    """Stock's mouse: the thrower's TEAM face, a right-click on free floor for
+    the throw cursor, and a left-click on the enemy's body. Returns the point
+    and the enemy's tile and level when the click went out, else None."""
+    from full_engine_coop_installed_cursor import THROW, click, cursor_reply, mouse_at, wait_cursor, wait_selected
+    from full_engine_coop_installed_hover import actor_screen, centre
+    portrait = probe.receive(probe.send("PORTRAIT_POINT", *thrower), ("portrait_point", "error"), deadline, guard)
+    if portrait.get("kind") != "portrait_point" or not portrait.get("found"):
+        raise SmokeFailure(f"the TEAM panel does not show merc {thrower}'s face: {portrait}")
+    click(probe, guard, deadline, *portrait["point"], "LEFT")
+    wait_selected(probe, guard, deadline, lambda selected: selected == tuple(thrower))
+    centred = probe.receive(probe.send("CENTER", grid), ("center", "error"), deadline, guard)
+    if centred.get("kind") != "center" or not centred.get("centred"):
+        raise SmokeFailure(f"the owner could not look at the enemy: {centred}")
+    drawn, until = None, min(deadline, time.monotonic() + 10)
+    while drawn is None and time.monotonic() < until:
+        drawn = actor_screen(probe, guard, deadline, target)
+        if drawn is None:
+            time.sleep(0.1)
+    if drawn is None:
+        return None  # not drawn on the owner's view: try again later
+    layout = cursor_reply(probe, guard, deadline)
+    floor = floor_point(probe, guard, deadline, state, layout)
+    mouse_at(probe, guard, deadline, *floor)
+    if cursor_reply(probe, guard, deadline)["cursor"] != THROW:
+        click(probe, guard, deadline, *floor, "RIGHT")
+    wait_cursor(probe, guard, deadline, THROW)
+    point = centre(drawn["box"])
+    mouse_at(probe, guard, deadline, *point)
+    wait_cursor(probe, guard, deadline, THROW)
+    enemy = _actor(_states([probe], deadline, guard)[0], target)
+    click(probe, guard, deadline, *point, "LEFT")
+    return {"point": list(point), "floor": list(floor), "grid": enemy["grid"], "level": enemy["level"]}
+
+
+def last_command(state):
+    return (state.get("receipt") or {}).get("command") or 0
+
+
+def clicked_command(probes, guard, owner, previous, deadline):
+    """The command a click sent: the owner's outstanding command, or a newer
+    receipt (a refusal can come and go between two looks)."""
+    while time.monotonic() < deadline:
+        states = _states(probes, deadline, guard)
+        command = states[owner].get("outstanding") or 0
+        if not command and last_command(states[owner]) > previous:
+            command = last_command(states[owner])
+        if command:
+            return command
+        time.sleep(0.1)
+    return 0
 
 
 def parse_explosion(text):
@@ -120,7 +203,7 @@ def main(argv=None):
         make_run_root(run / name, ja2_ini, configuration, roots)
         make_private_directory(run / f"{name}-state")
     evidence = {"qualification_scope": "seeded_launcher_at_native_enemy" if args.launcher
-                else "seeded_grenade_at_native_enemy", "seeded_native_fixture": True,
+                else "seeded_grenade_at_native_enemy", "mouse": args.mouse, "seeded_native_fixture": True,
                 "physical_input_verified": False, "paint_verified": False, "passed": False, "attempts": []}
     supervisor = ProcessSupervisor()
     environment = process_environment()
@@ -158,7 +241,16 @@ def main(argv=None):
                 continue
             _, owner, thrower, target, grid = options[0]
             life_before = _actor(states[owner], target)["life"]
-            reply = probes[owner].receive(probes[owner].send("THROW", *thrower, grid), ("throw", "error"), deadline, guard)
+            if args.mouse:
+                previous = last_command(states[owner])
+                clicked = throw_by_mouse(probes[owner], guard, deadline, states[owner], thrower, target, grid)
+                command = clicked and clicked_command(probes, guard, owner, previous, min(deadline, time.monotonic() + 10))
+                reply = {"kind": "throw", "submitted": bool(command), "command": command, "mouse": clicked}
+                if clicked:
+                    grid = clicked["grid"]
+            else:
+                reply = probes[owner].receive(probes[owner].send("THROW", *thrower, grid), ("throw", "error"), deadline,
+                                              guard)
             attempt = {"owner": owner, "thrower": list(thrower), "target": list(target), "grid": grid, "reply": reply}
             evidence["attempts"].append(attempt)
             if reply.get("kind") != "throw" or not reply.get("submitted"):
@@ -168,12 +260,19 @@ def main(argv=None):
             attempt["receipt"] = receipt
             if receipt["status"] == 3:
                 thrown = {"owner": owner, "thrower": thrower, "target": target, "grid": grid, "life_before": life_before}
+                if args.mouse:
+                    thrown["level"] = reply["mouse"]["level"]
                 break
             time.sleep(1.5)
         if not thrown:
             raise SmokeFailure(f"no throw at an enemy was applied in {len(evidence['attempts'])} attempts")
         wait_for_marker(server, "[co-op entry test] grenade exploded", timeout)
         evidence["explosion"] = parse_explosion(log_text(server))
+        evidence["aim"] = parse_aim(log_text(server))
+        if args.mouse and (not evidence["aim"] or evidence["aim"]["thrower"] != thrown["thrower"][0] or
+                           (evidence["aim"]["grid"], evidence["aim"]["level"]) != (thrown["grid"], thrown["level"])):
+            raise SmokeFailure(f"the click on the enemy's body did not aim at the enemy's tile "
+                               f"{thrown['grid']} (level {thrown['level']}): {evidence['aim']}")
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             states = _states(probes, deadline, guard)
@@ -194,7 +293,7 @@ def main(argv=None):
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
-        print(f"PASS: a grenade {'launched' if args.launcher else 'thrown'} at enemy {thrown['target'][0]}:{thrown['target'][1]} exploded at grid "
+        print(f"PASS: {'with the mouse, ' if args.mouse else ''}a grenade {'launched' if args.launcher else 'thrown'} at enemy {thrown['target'][0]}:{thrown['target'][1]} exploded at grid "
               f"{evidence['explosion']['grid']} (aimed {thrown['grid']}); both clients show "
               f"{'the launcher still in hand' if args.launcher else 'one gone'}; enemy life "
               f"{thrown['life_before']} -> {thrown['life_after']}.", flush=True)

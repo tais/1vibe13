@@ -9658,3 +9658,106 @@ Left:
   (`MSG_SKULL_UI_FEEDBACK`) has no client side yet.
 - With the inventory open, stock's item cursor click also only removes the
   box (`HandleItemPointerClick`); the client's inventory clicks do not.
+
+## 11.28: stock's action cursor per item, the throw at a soldier, the red aid cross (client)
+
+The action cursor (11.1) guessed from the hand item's class: any gun fired,
+any blade or fist struck, any grenade, thrown item, throwing knife or
+launcher threw at a tile, any medical kit treated. Stock decides in
+`GetActionModeCursor` (`Tactical/UI Cursors.cpp`): first the weapon mode,
+then the item's own cursor (`Item[].ubCursor`). The client now does the same,
+as far as a co-op action takes the result (`FullEngineCoopClientHandActionKind`
+in `Ja2/FullEngineCoopClientPresentationInventoryNative.cpp`):
+
+- An attached grenade launcher's modes (`WM_ATTACHED_GL`, `_BURST`, `_AUTO`)
+  and an underbarrel gun's modes keep the gun's target cursor. Stock shows
+  the trajectory cursor for the launcher, but co-op's aimed-fire command
+  takes those modes and the stock `FireWeapon` launches the attached grenade
+  at the target (it treats those modes as `IC_LAUNCHER`), so the gun's cursor
+  is the one that works.
+- A bayonet (`WM_ATTACHED_BAYONET`) gets no cursor. Stock shows the knife,
+  but co-op's melee command takes only a blade or a fist in the hand. See the
+  server gap below.
+- Otherwise the item's own cursor: the target cursor for a gun, the knife or
+  punch cursor for a blade or fist, the toss cursor for a grenade or thrown
+  item, the trajectory cursor for a launcher (a grenade launcher or mortar;
+  both are the throw command's two kinds), the aid cursor for a medical kit.
+- No cursor where stock's cursor leads to an action co-op does not have yet:
+  a throwing knife and a rocket launcher (stock's target cursor, but a throw
+  or a launch, not gunfire), a camera, a blood bag, a splint, an item stock
+  applies to others (drugs, canteens, gas masks, camouflage, clothes, bombs).
+- The Shift+right-click unload (11.18) asks its own question, stock's
+  `IC_GUN` (`FullEngineCoopClientItemIsGun`).
+
+A throw at a soldier: stock's `UIHandleMercAttack` aims a throw at the soldier
+under the cursor, on that soldier's level, and at the clicked tile otherwise.
+The client did only the latter, so a click on an enemy's body aimed at the
+tile drawn behind the body (in the installed run, 6450, the tile just above
+the enemy's 6611 on screen). Now
+the throw click aims at the hovered soldier's tile and level, else at the
+clicked tile on the ground (the client draws no roofs). The controller's
+`throwAt` takes the level and still refuses the thrower's own tile on either
+level. The typed throw entry (`beginThrowEntry`, `submitThrow`), unused since
+11.1, is gone.
+
+The red aid cross: stock's `HandleAidCursor` shows `CURSOR_CROSS_ACTIVE` over
+any soldier while the aid cursor is up. The client's cursor policy has a new
+last cursor, `AidActive`, chosen when a soldier is drawn under the mouse and
+the medic stands on the ground.
+
+The server is unchanged. Checked while reading it: the aimed-fire command
+admits an attached launcher's modes only with a grenade loaded (`EnoughAmmo`
+checks the attached launcher's ammunition in those modes). Found while
+reading it, not fixed here: in bayonet mode the same command would stab
+whoever stands on the target tile at any distance (`FireWeapon` treats the
+mode as `IC_BLADE` and `UseBlade` does not check range). The client never
+sends it now; the server should refuse the mode in that command.
+
+Unit tests:
+- `native_coop_inventory_capture` (it links the game's item table): a gun in
+  normal and auto mode, an attached launcher's and an underbarrel gun's modes,
+  a bayonet, a throwing knife, a rocket launcher, a grenade launcher, a
+  grenade, a thrown item, a blade, brass knuckles, a medical kit with and
+  without drug effects, a splint, a canteen, a bomb, a misc item with a toss
+  cursor, no item; and the unload's gun test.
+- `full_engine_coop_client_controller`: a soldier on a roof is thrown at on
+  the roof, a tile on the ground, never at the thrower's own tile on either
+  level, and no third level.
+- `full_engine_coop_client_cursor_policy`: the red cross over a soldier, the
+  plain cross without one, no red cross without the aid cursor, the plain
+  arrow over the panels; the throw cursor from the renamed input.
+
+Installed evidence:
+- `full_engine_coop_installed_grenade.py --mouse` (new option): the owner
+  chose the thrower on its TEAM face, right-clicked free floor for the throw
+  cursor and left-clicked enemy 263:10's body at (683, 32). The test host,
+  which now reports the thrower's stock target when the grenade is in the
+  air, logged grid 6611 on level 0: the enemy's tile. The grenade exploded at
+  5651 (stock scatter); both clients showed one grenade gone.
+- `full_engine_coop_installed_self_aid.py` (extended): with the kit in hand,
+  the owner chose the merc on its TEAM face and right-clicked free floor:
+  stock's cross; over the merc: the red cross; back on the floor: the cross;
+  Esc: the walk cursor. Then the self-aid ran as before.
+
+Negative controls:
+- Probe, with two broken clients: one that always aims at the clicked tile
+  failed with "the click on the enemy's body did not aim at the enemy's tile
+  6611 (level 0): grid 6450" (the tile under the body's centre); one without
+  the red cross failed with "the tactical view showed cursor 8, not 29".
+- Ratchet, on a copy of the tree: the Screen's throw at the clicked tile, the
+  policy without the red cross, the controller's ground-only throw, the old
+  item-class guess in the test client and a toss cursor for any item class;
+  the ratchet reported all five.
+- Unit: the old guess for throwing knives and any toss cursor failed two
+  native checks; the policy without the red cross and the controller's
+  ground-only throw each failed their test.
+
+Left:
+- Throwing knives and rocket launchers have no co-op action (an aimed throw,
+  a launch at a target).
+- Stock's red throw cursor (`CURSOR_BAD_THROW`: out of range or no path) and
+  the throw's arc need the server's throw preview (10.11).
+- Stock's other action cursors (bomb, wire cutters, handcuffs, camera,
+  blood bag, splint, applying an item to others) wait for their actions.
+- A throw at a tile on a roof needs roofs in the client's view.
+- The bayonet gap on the server, above.

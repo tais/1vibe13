@@ -14,6 +14,11 @@ not physical OS input or painted pixels.
 
 Damage numbers (10.6b): as stock floats "-N" beside a hurt soldier, both
 clients' tactical views float the life the wound took over that merc.
+
+Stock's aid cursor (slice 5): before the treatment, the owner picks the merc
+on its TEAM face and right-clicks free floor: the kit's cross; over a soldier
+(the merc itself) it is stock's red cross (HandleAidCursor), back on the floor
+the plain one, and Esc ends it.
 """
 import argparse
 import json
@@ -84,6 +89,46 @@ def wait_damage_numbers(probes, guard, deadline, actor, within=15):
     return seen
 
 
+def aid_cursor_by_mouse(probe, guard, deadline, merc):
+    """Stock's mouse with a kit in hand: the cross on the floor, the red cross
+    over a soldier, the cross again on the floor; Esc back to walking."""
+    from full_engine_coop_installed_camera import press
+    from full_engine_coop_installed_cursor import (
+        AID, AID_ACTIVE, WALK, click, cursor_reply, mouse_at, wait_cursor, wait_selected,
+    )
+    from full_engine_coop_installed_grenade import floor_point
+    from full_engine_coop_installed_hover import actor_screen, centre
+    portrait = probe.receive(probe.send("PORTRAIT_POINT", *merc), ("portrait_point", "error"), deadline, guard)
+    if portrait.get("kind") != "portrait_point" or not portrait.get("found"):
+        raise SmokeFailure(f"the TEAM panel does not show merc {merc}'s face: {portrait}")
+    click(probe, guard, deadline, *portrait["point"], "LEFT")
+    wait_selected(probe, guard, deadline, lambda selected: selected == tuple(merc))
+    state = _states([probe], deadline, guard)[0]
+    centred = probe.receive(probe.send("CENTER", _actor(state, merc)["grid"]), ("center", "error"), deadline, guard)
+    if centred.get("kind") != "center" or not centred.get("centred"):
+        raise SmokeFailure(f"the owner could not look at the merc: {centred}")
+    drawn, until = None, min(deadline, time.monotonic() + 10)
+    while drawn is None and time.monotonic() < until:
+        drawn = actor_screen(probe, guard, deadline, merc)
+        if drawn is None:
+            time.sleep(0.1)
+    if drawn is None:
+        raise SmokeFailure(f"the owner's view does not draw merc {merc}")
+    floor = floor_point(probe, guard, deadline, state, cursor_reply(probe, guard, deadline))
+    body = centre(drawn["box"])
+    steps = []
+    mouse_at(probe, guard, deadline, *floor)
+    click(probe, guard, deadline, *floor, "RIGHT")
+    steps.append(("right-click on the floor: the kit's cross", wait_cursor(probe, guard, deadline, AID)))
+    mouse_at(probe, guard, deadline, *body)
+    steps.append(("over the merc: stock's red cross", wait_cursor(probe, guard, deadline, AID_ACTIVE)))
+    mouse_at(probe, guard, deadline, *floor)
+    steps.append(("back on the floor: the cross", wait_cursor(probe, guard, deadline, AID)))
+    press(probe, guard, deadline, "ESC")
+    steps.append(("Esc: the walk cursor", wait_cursor(probe, guard, deadline, WALK)))
+    return {"floor": list(floor), "body": list(body), "steps": steps}
+
+
 def medical_view(states, identity):
     """(bleeding, kit points, treating itself) both clients show, or None while they differ."""
     views = set()
@@ -143,6 +188,7 @@ def main(argv=None):
         else:
             raise SmokeFailure(f"both clients never showed the bleeding merc holding a kit: {before}")
         evidence["before"] = list(before)
+        evidence["aid_cursor"] = aid_cursor_by_mouse(probes[owner], guard, deadline, merc)
         time.sleep(1.0)
         reply = probes[owner].receive(probes[owner].send("AID", *merc, *merc), ("aid", "error"), deadline, guard)
         evidence["reply"] = reply
@@ -200,7 +246,8 @@ def main(argv=None):
         evidence["passed"] = True
         print(f"PASS: both clients floated -{lost} over merc {merc[0]}:{merc[1]} when it was wounded; it bandaged "
               f"itself; bleeding {before[0]} -> {after[0]}, kit {before[1]} -> {after[1]} on both clients after "
-              f"the turn.", flush=True)
+              f"the turn; with the kit the mouse showed stock's cross on the floor and the red cross over the "
+              f"merc.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

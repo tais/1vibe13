@@ -5,6 +5,7 @@
 #include "Interface Items.h"
 #include "InterfaceItemImages.h"
 #include "Items.h"
+#include "Weapons.h"
 #include "Utilities.h"
 #include "himage.h"
 #include "local.h"
@@ -226,13 +227,39 @@ bool FullEngineCoopClientHandItemIsMelee(std::uint16_t item) noexcept
 	return item < MAXITEMS && (Item[item].usItemClass == IC_BLADE || Item[item].usItemClass == IC_PUNCH);
 }
 
-std::uint8_t FullEngineCoopClientHandItemActionKind(std::uint16_t item) noexcept
+bool FullEngineCoopClientItemIsGun(std::uint16_t item) noexcept
+{
+	return item < MAXITEMS && (Item[item].usItemClass & IC_GUN) != 0;
+}
+
+std::uint8_t FullEngineCoopClientHandActionKind(std::uint16_t item, std::uint8_t weaponMode) noexcept
 {
 	if (item >= MAXITEMS) return 0;
-	const UINT32 itemClass = Item[item].usItemClass;
-	if (itemClass & IC_GUN) return 1;
-	if (itemClass & (IC_BLADE | IC_PUNCH)) return 2;
-	if (itemClass & (IC_GRENADE | IC_THROWN | IC_THROWING_KNIFE | IC_LAUNCHER)) return 3;
-	if (itemClass & IC_MEDKIT) return 4;
-	return 0;
+	const INVTYPE& hand = Item[item];
+	// The weapon mode wins first (GetActionModeCursor, usedWeaponNumber). An
+	// attached launcher's modes are stock's trajectory cursor; co-op's aimed
+	// path takes them and launches the grenade at the target (FireWeapon
+	// treats those modes as IC_LAUNCHER): the gun's cursor. An underbarrel
+	// gun is stock's target cursor. A bayonet is stock's knife, but co-op's
+	// melee takes only a blade or a fist in the hand: no cursor.
+	if (weaponMode == WM_ATTACHED_BAYONET) return 0;
+	if (weaponMode >= WM_ATTACHED_GL && weaponMode <= WM_ATTACHED_UB_AUTO) return (hand.usItemClass & IC_GUN) ? 1 : 0;
+	// Stock's own cursors for special items, which no co-op action takes.
+	if (HasItemFlag(item, CAMERA) || HasItemFlag(item, EMPTY_BLOOD_BAG) || HasItemFlag(item, MEDICAL_SPLINT) ||
+		(hand.ubCursor != AIDCURS && ItemCanBeAppliedToOthers(item)))
+		return 0;
+	switch (hand.ubCursor)
+	{
+		// A gun; a throwing knife or a rocket launcher (an aimed throw or launch)
+		// has no co-op action yet.
+		case TARGETCURS: return hand.usItemClass == IC_GUN ? 1 : 0;
+		case PUNCHCURS:
+		case KNIFECURS: return hand.usItemClass == IC_BLADE || hand.usItemClass == IC_PUNCH ? 2 : 0;
+		// The throw command's two kinds: a tossed grenade or thrown item, and a
+		// trajectory launcher (grenade launcher, mortar).
+		case TOSSCURS: return hand.usItemClass == IC_GRENADE || hand.usItemClass == IC_THROWN ? 3 : 0;
+		case TRAJECTORYCURS: return hand.usItemClass == IC_LAUNCHER ? 3 : 0;
+		case AIDCURS: return 4;
+		default: return 0;
+	}
 }

@@ -1152,8 +1152,9 @@ FullEngineCoopClientPresentationShotPreview CurrentShotPreview() noexcept
 // shot's limit and then starts over, and a left-click fires; with nothing
 // locked the first left-click locks (a tile, or a blade's or fist's target)
 // and the second fires or strikes. Out of combat one left-click acts at the
-// first aim level. A grenade or launcher throws at the clicked tile and a
-// medical kit treats the clicked merc, each on one left-click.
+// first aim level. A grenade or launcher throws at the soldier under the
+// mouse, or else at the clicked tile, and a medical kit treats the clicked
+// merc, each on one left-click.
 using ActionCursor = FullEngineCoopClientController::ActionCursor;
 
 ActionCursor ActionCursorForSelected(const FullEngineCoopClientPresentationView& presentation) noexcept
@@ -1161,7 +1162,7 @@ ActionCursor ActionCursorForSelected(const FullEngineCoopClientPresentationView&
 	const TacticalActorSnapshot* const actor = presentation.snapshot != nullptr
 		? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
 	if (actor == nullptr) return ActionCursor::None;
-	switch (FullEngineCoopClientHandItemActionKind(actor->loadout.primaryHand.item))
+	switch (FullEngineCoopClientHandActionKind(actor->loadout.primaryHand.item, actor->weaponMode))
 	{
 		case 1: return ActionCursor::Fire;
 		case 2: return ActionCursor::Melee;
@@ -1671,7 +1672,14 @@ void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentat
 		}
 		case ActionCursor::Throw:
 		{
-			const FullEngineCoopClientIntentRequest thrown = Controller.throwAt(view, grid);
+			// Stock's UIHandleMercAttack: a soldier under the cursor is the target,
+			// on the soldier's own level; else the clicked tile on the ground
+			// (the view shows no roofs).
+			TacticalEntityId hovered;
+			const TacticalActorSnapshot* const under = HoveredActor(hovered) && hovered.valid()
+				? view.snapshot->find(hovered) : nullptr;
+			const FullEngineCoopClientIntentRequest thrown = under != nullptr
+				? Controller.throwAt(view, under->grid, under->level) : Controller.throwAt(view, grid, 0);
 			if (thrown)
 			{
 				Controller.cancelActionCursor();
@@ -2247,7 +2255,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				std::uint16_t item = 0;
 				for (const auto& summary : owner->slots)
 					if (summary.slot == gunClick.slot) item = summary.item;
-				if (FullEngineCoopClientHandItemActionKind(item) == 1 /* a gun: stock's IC_GUN */)
+				if (FullEngineCoopClientItemIsGun(item))
 					(void)Submit(Controller.unloadInventoryGun(view, gunClick.slot), view);
 			}
 			continue;
@@ -5313,6 +5321,7 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 		case Cursor::Throw: return CURSOR_GOOD_THROW;
 		case Cursor::Door: return CURSOR_HANDGRAB;
 		case Cursor::Aid: return CURSOR_CROSS_REG;
+		case Cursor::AidActive: return CURSOR_CROSS_ACTIVE;
 		case Cursor::Talk: return CURSOR_TALK;
 		case Cursor::ExitGrid: return CURSOR_EXIT_GRID;
 		case Cursor::Look: return CURSOR_LOOK;
@@ -5379,7 +5388,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	}
 	input.targetingAttack = Controller.targetingAttack();
 	input.meleeTargeting = Controller.meleeTargeting();
-	input.throwEntry = Controller.throwTargeting();
+	input.throwTargeting = Controller.throwTargeting();
 	input.selectingDoor = Controller.selectingDoor();
 	input.lookCursor = LookCursorUp();
 	FullEngineCoopClientPresentationView doorPresentation;
@@ -5395,6 +5404,13 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		input.turnBasedCombat = TurnBasedCombat(doorPresentation);
 	}
 	input.selectingFirstAid = Controller.selectingFirstAid() || Controller.aidTargeting();
+	FullEngineCoopClientPresentationView medicView;
+	if (input.selectingFirstAid && input.overViewport && ActorUnderMouse() &&
+		GetFullEngineCoopClientRuntime().presentationView(medicView) && medicView.snapshot != nullptr)
+	{
+		const TacticalActorSnapshot* const medic = medicView.snapshot->find(Controller.selectedActor());
+		input.aidOverActor = medic != nullptr && medic->level == 0;
+	}
 	input.enteringDestination = Controller.enteringDestination();
 	input.hasSelection = Controller.selectedActor().valid();
 	if (input.ready && !input.inventoryOpen && Controller.actionCursor() == ActionCursor::None)

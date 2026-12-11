@@ -1,5 +1,7 @@
 // Actual native carried inventory projection; no installed assets or client simulation.
 #include "CoopInventoryAuthority.h"
+#include "Ja2/FullEngineCoopClientPresentationInventory.h"
+#include "Weapons.h"
 #include "GameContext.h"
 #include "GameSettings.h"
 #include "Items.h"
@@ -64,8 +66,73 @@ void* operator new(std::size_t size)
 void operator delete(void* memory) noexcept { std::free(memory); }
 void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 
+// The co-op client's action cursor for a hand item: stock's GetActionModeCursor
+// (the weapon mode, then Item[].ubCursor) as far as a co-op action takes it.
+void CheckHandActionCursor()
+{
+	constexpr UINT16 first = MAXITEMS - 20;
+	INVTYPE saved[15];
+	for (UINT16 index = 0; index < 15; ++index) saved[index] = Item[first + index];
+	const auto make = [](UINT16 item, UINT32 itemClass, UINT8 cursor) {
+		Item[item] = INVTYPE{};
+		Item[item].usItemClass = itemClass;
+		Item[item].ubCursor = cursor;
+	};
+	const UINT16 rifle = first, throwingKnife = first + 1, rocket = first + 2, launcher = first + 3,
+		grenade = first + 4, thrown = first + 5, knife = first + 6, knuckles = first + 7, kit = first + 8,
+		splint = first + 9, drugKit = first + 10, canteen = first + 11, bomb = first + 12, oddToss = first + 13;
+	make(rifle, IC_GUN, TARGETCURS);
+	make(throwingKnife, IC_THROWING_KNIFE, TARGETCURS);
+	make(rocket, IC_LAUNCHER, TARGETCURS);
+	make(launcher, IC_LAUNCHER, TRAJECTORYCURS);
+	make(grenade, IC_GRENADE, TOSSCURS);
+	make(thrown, IC_THROWN, TOSSCURS);
+	make(knife, IC_BLADE, KNIFECURS);
+	make(knuckles, IC_PUNCH, PUNCHCURS);
+	make(kit, IC_MEDKIT, AIDCURS);
+	make(splint, IC_MEDKIT, AIDCURS);
+	Item[splint].usItemFlag = MEDICAL_SPLINT;
+	make(drugKit, IC_MEDKIT, AIDCURS);
+	Item[drugKit].drugtype = 1;
+	make(canteen, IC_MISC, TOSSCURS);
+	Item[canteen].drugtype = 1;
+	make(bomb, IC_BOMB, INVALIDCURS);
+	make(oddToss, IC_MISC, TOSSCURS);
+	CHECK(FullEngineCoopClientHandActionKind(rifle, WM_NORMAL) == 1 &&
+		FullEngineCoopClientHandActionKind(rifle, WM_AUTOFIRE) == 1, "a gun is stock's target cursor");
+	CHECK(FullEngineCoopClientHandActionKind(rifle, WM_ATTACHED_GL) == 1 &&
+		FullEngineCoopClientHandActionKind(rifle, WM_ATTACHED_GL_AUTO) == 1 &&
+		FullEngineCoopClientHandActionKind(rifle, WM_ATTACHED_UB_BURST) == 1,
+		"an attached launcher or underbarrel gun fires through the gun's cursor");
+	CHECK(FullEngineCoopClientHandActionKind(rifle, WM_ATTACHED_BAYONET) == 0,
+		"a bayonet has no co-op cursor (stock's knife, but co-op stabs only with a blade in hand)");
+	CHECK(FullEngineCoopClientHandActionKind(throwingKnife, WM_NORMAL) == 0 &&
+		FullEngineCoopClientHandActionKind(rocket, WM_NORMAL) == 0,
+		"a throwing knife and a rocket launcher (stock's target cursor) have no co-op action yet");
+	CHECK(FullEngineCoopClientHandActionKind(launcher, WM_NORMAL) == 3 &&
+		FullEngineCoopClientHandActionKind(grenade, WM_NORMAL) == 3 &&
+		FullEngineCoopClientHandActionKind(thrown, WM_NORMAL) == 3,
+		"a trajectory launcher, a grenade and a thrown item are stock's throw cursors");
+	CHECK(FullEngineCoopClientHandActionKind(knife, WM_NORMAL) == 2 &&
+		FullEngineCoopClientHandActionKind(knuckles, WM_NORMAL) == 2, "a blade and a fist strike");
+	CHECK(FullEngineCoopClientHandActionKind(kit, WM_NORMAL) == 4 &&
+		FullEngineCoopClientHandActionKind(drugKit, WM_NORMAL) == 4,
+		"a medical kit is stock's aid cursor, drug effects or not");
+	CHECK(FullEngineCoopClientHandActionKind(splint, WM_NORMAL) == 0, "a splint is stock's own cursor: none here");
+	CHECK(FullEngineCoopClientHandActionKind(canteen, WM_NORMAL) == 0 &&
+		FullEngineCoopClientHandActionKind(bomb, WM_NORMAL) == 0,
+		"an item applied to others and a bomb have no co-op cursor");
+	CHECK(FullEngineCoopClientHandActionKind(oddToss, WM_NORMAL) == 0,
+		"a toss cursor on an item the throw command refuses (not a grenade or thrown item) is none");
+	CHECK(FullEngineCoopClientHandActionKind(MAXITEMS, WM_NORMAL) == 0, "no item, no cursor");
+	CHECK(FullEngineCoopClientItemIsGun(rifle) && !FullEngineCoopClientItemIsGun(rocket) &&
+		!FullEngineCoopClientItemIsGun(MAXITEMS), "the unload's gun test is stock's IC_GUN");
+	for (UINT16 index = 0; index < 15; ++index) Item[first + index] = saved[index];
+}
+
 int main()
 {
+	CheckHandActionCursor();
 	using Status = CoopSession::CoopInventoryStatusKind;
 	using Support = CoopSession::CoopInventorySlotSupport;
 	GameContext& game = GetGameContext();

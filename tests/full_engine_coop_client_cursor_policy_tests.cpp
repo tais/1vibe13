@@ -58,9 +58,8 @@ int main()
 	input.emptyHand = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Punch, "an empty hand shows the punch cursor");
 	input = OverTheMap();
-	input.enteringDestination = true;
-	input.throwEntry = true;
-	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Throw, "throwing shows the throw cursor");
+	input.throwTargeting = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Throw, "a grenade's action cursor is stock's throw cursor");
 	input = OverTheMap();
 	input.selectingDoor = true;
 	input.overUsableDoor = true;
@@ -125,6 +124,14 @@ int main()
 	input = OverTheMap();
 	input.selectingFirstAid = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Aid, "picking a patient shows the first-aid cross");
+	input.aidOverActor = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::AidActive,
+		"over a soldier the cross is stock's red one (HandleAidCursor)");
+	input.selectingFirstAid = false;
+	Check(ChooseFullEngineCoopClientCursor(input) != Cursor::AidActive, "no red cross without the aid cursor");
+	input.selectingFirstAid = true;
+	input.overViewport = false;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "over the panels it is the plain arrow");
 	input = OverTheMap();
 	input.enteringDestination = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "typing a grid shows the plain arrow");
