@@ -4880,15 +4880,32 @@ require_ordered_fragments(coop_hideout_dialogue_source
   "gfTacticalTraversal = TRUE;"
   "gFadeOutDoneCallback = DoneFadeOutActionLeaveBasement;")
 require_ordered_fragments(coop_conversation_runtime_source
-  "Hideout traversal must plan with stock grids, re-plan before leaving and edit the surface after relocation"
+  "Hideout traversal must plan with stock grids, re-plan before leaving, edit the unloaded surface before the checkpoint and welcome after relocation"
   "TakeDedicatedCoopHideoutRequest()"
   "PlanDedicatedCoopScriptedTraversal(DedicatedCoopGroupNearestToProfile(FATIMA),"
   "gModSettings.iBasementEntry"
   "impl_->hideoutTraversal = true;"
   "ReplanDedicatedCoopTraversal(impl_->exitGrid, fresh)"
+  ": UnloadCurrentWorldForDedicatedCoopPostCombatReturn()))"
+  "if (impl_->exitGridPending && impl_->hideoutTraversal)"
+  "ApplyDedicatedCoopHideoutSurfaceChanges();"
+  "impl_->holdAdmissionAfterWorldDrain = true;"
+  "if (!impl_->checkpointNow(context, true)) return;"
   "ApplyDedicatedCoopExitGridRelocation(impl_->exitGrid, moved)"
   "if (relocated == DedicatedCoopExitGridCode::Planned && hideout)"
-  "ApplyDedicatedCoopHideoutSurfaceChanges();")
+  "impl_->hideoutWelcomePending = true;")
+# G2: the hideout's surface edits run once, at the A10 unload; a second call
+# (e.g. the old one after relocation, past the checkpoint) would append them
+# twice and leave a resume from the descent's checkpoint without them.
+strip_cxx_comments(coop_conversation_runtime_source coop_hideout_runtime_code)
+string(REGEX MATCHALL "ApplyDedicatedCoopHideoutSurfaceChanges[ \t\r\n]*\\(" coop_hideout_surface_calls
+  "${coop_hideout_runtime_code}")
+list(LENGTH coop_hideout_surface_calls coop_hideout_surface_call_count)
+if(NOT coop_hideout_surface_call_count EQUAL 1)
+  message(FATAL_ERROR
+    "The co-op runtime must edit the hideout surface exactly once, at the A10 unload before the checkpoint "
+    "(found ${coop_hideout_surface_call_count} calls)")
+endif()
 require_ordered_fragments(coop_conversation_runtime_source
   "Leave-hideout traversal must plan with the stock basement exit grids"
   "TakeDedicatedCoopLeaveHideoutRequest()"

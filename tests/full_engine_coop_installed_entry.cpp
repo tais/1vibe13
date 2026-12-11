@@ -257,6 +257,33 @@ void ReportLoadedWorldExitGrids()
 	std::fflush(stdout);
 }
 
+// Read-only, any mode (also after a plain resume): once per newly loaded world
+// of the hideout's surface sector (A10), whether stock's crate still stands on
+// the trapdoor tile or has moved to its final tile, and whether the trapdoor
+// shows: DoneFadeOutActionBasement's edits, replayed from A10's map temp file.
+void ReportHideoutSurface()
+{
+	if (!gfProgramIsRunning) return;
+	static std::uint64_t reportedWorld = 0;
+	const auto world = CaptureJa2TacticalWorld();
+	if (!world.loaded || world.worldGeneration == reportedWorld) return;
+	reportedWorld = world.worldGeneration;
+	if (world.sector.x != gModSettings.ubHideoutSurfaceX || world.sector.y != gModSettings.ubHideoutSurfaceY ||
+		world.sector.z != gModSettings.ubHideoutSurfaceZ) return;
+	const auto inStructLayer = [](INT32 grid, UINT16 index) {
+		if (grid < 0 || grid >= WORLD_MAX) return false;
+		for (const LEVELNODE* node = gpWorldLevelData[grid].pStructHead; node != nullptr; node = node->pNext)
+			if (node->usIndex == index) return true;
+		return false;
+	};
+	std::printf("[co-op entry test] hideout surface world=%llu entry=%d crate-at-entry=%d crate-at-final=%d trapdoor=%d\n",
+		static_cast<unsigned long long>(world.worldGeneration), int(gModSettings.iHideoutEntryGrid),
+		inStructLayer(gModSettings.iHideoutEntryGrid, gModSettings.usCrateTileDef) ? 1 : 0,
+		inStructLayer(gModSettings.iFinalCrateGrid, gModSettings.usCrateTileDef) ? 1 : 0,
+		inStructLayer(gModSettings.iHideoutEntryGrid, gModSettings.usTrapdoorTileDef) ? 1 : 0);
+	std::fflush(stdout);
+}
+
 // Fixture-only observation (starter-victory mode): log where every profiled
 // non-player NPC stands whenever that changes, so a probe can walk toward one
 // the player team has not seen yet, and log the native talk-panel state on
@@ -2194,6 +2221,7 @@ void FullEngineCoopInstalledTestGameLoop()
 {
 	GameLoop();
 	ReportLoadedWorldExitGrids();
+	ReportHideoutSurface();
 	PollConversationExperiment();
 	PollControlledBattleTrigger();
 	PollMilitiaAttackSeed();

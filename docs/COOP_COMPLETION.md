@@ -9387,3 +9387,64 @@ Tests:
 
 Left: clients still draw the map file's structures, so the moved crate, the
 trapdoor graphic, blown walls and the like do not show on them.
+
+## A crash in the basement keeps the hideout's crate and trapdoor (G2)
+
+Stock edits A10 for the hideout in the fade-out down to the basement
+(`DoneFadeOutActionBasement`). With A10 unloaded, it moves the crate off the
+trapdoor tile (7887) to its final tile and shows the trapdoor. The co-op server
+made those edits only after it had moved the squad to the basement, which is
+after the checkpoint it takes on the way down. Until the next checkpoint, a
+crash or a kill in the basement resumed from one whose A10 still had the crate
+on the trapdoor. The trapdoor's exit grid is added before that checkpoint, so
+it survived: clients showed the exit and its click opened stock's menu, but
+the merc's walk ended one tile short and the squad could not go down again.
+
+- The server now makes stock's edits right after it unloads A10 for the
+  descent, before the world drain and the checkpoint that follow. The unload
+  runs once per return, so the edits do too. The relocation to the basement
+  now only marks Carlos's welcome as due.
+- No new state is saved: the edits go to A10's map temp file, as before, and
+  the checkpoint carries that file.
+
+Tests:
+- Ratchet: the hideout rule now pins the edits between the return's unload and
+  the drain and checkpoint, and the welcome after the relocation. A new count
+  rule allows exactly one call of `ApplyDedicatedCoopHideoutSurfaceChanges` in
+  the runtime. Negative controls on copies of the tree: the old order (the
+  edits after the relocation) fails the hideout rule, with all 6 errors
+  from it; a second call after the relocation fails only the count rule
+  ("found 2 calls").
+- The test host (`full_engine_coop_installed_entry`) reports A10's surface
+  once for each world it loads there: "hideout surface world=N entry=7887
+  crate-at-entry=… crate-at-final=… trapdoor=…". It reads the world's structure
+  lists for the mod settings' crate and trapdoor tiles.
+- A new probe, `full_engine_coop_installed_hideout_resume.py`, plays the
+  opening up to Fatima leading the squad down to the basement. It requires
+  the crate on 7887 before the descent and the descent's checkpoint. Then it
+  kills the server in the basement, halts the clients and requires that no
+  newer checkpoint was taken. It resumes the server (the test host in
+  `plain-resume`, so nothing is seeded), reconnects both clients and enters
+  A10 again from the map. A10 must have the crate on its final tile and the
+  trapdoor shown, and the trapdoor must take the squad down again, as in the
+  exit-grid probe. Then the server is stopped gracefully in the basement.
+  Installed run: "checkpoint 3 taken on the way"; after the resume the server
+  reported "hideout surface world=1 entry=7887 crate-at-entry=0
+  crate-at-final=1 trapdoor=1". Both clients listed exit 7887 to (10,1,1)
+  grid 12722, the merc walked onto 7887 and "exit-grid traversal accepted to
+  (10,1,1) grid 12722 with 4 mercs" followed.
+- Negative control: with the edits moved back after the relocation, the same
+  probe failed. The resumed A10 reported "crate-at-entry=1 crate-at-final=0
+  trapdoor=0". Both clients still listed the exit at 7887, but the merc's
+  walk ended at 7888 and the server never accepted the exit.
+- The exit-grid probe (no crash) passed again after the trapdoor steps moved
+  into a helper both probes share: A10, loaded after the basement, reported
+  "crate-at-entry=0 crate-at-final=1 trapdoor=1", and the merc walked 7729,
+  7888, 7887 down again.
+
+Left:
+- After a crash in the basement, Carlos's welcome is not repeated.
+- A hideout descent the server abandons (a contested sector, or a replan that
+  no longer matches) keeps the exit grid but makes no surface edits.
+- Clients still draw the map file's structures, so the moved crate and the
+  trapdoor graphic do not show on them.

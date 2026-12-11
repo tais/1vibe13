@@ -4190,6 +4190,12 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 				"mission.return-unload", "tactical world unload failed");
 			return;
 		}
+		// Stock's fade-out down to the hideout (DoneFadeOutActionBasement) edits
+		// A10 once it is unloaded: the crate moves off the trapdoor tile and the
+		// trapdoor shows. Here, before the checkpoint, so a resume from it (a
+		// crash in the basement) keeps them; the unload happens once.
+		if (impl_->exitGridPending && impl_->hideoutTraversal)
+			ApplyDedicatedCoopHideoutSurfaceChanges();
 		impl_->holdAdmissionAfterWorldDrain = true;
 		if (!impl_->beginWorldDrain()) return;
 		return;
@@ -4262,11 +4268,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			StrategicGroupId moved{};
 			const auto relocated = ApplyDedicatedCoopExitGridRelocation(impl_->exitGrid, moved);
 			if (relocated == DedicatedCoopExitGridCode::Planned && hideout)
-			{
-				// The stock fade-out's surface edits, now that the surface is unloaded.
-				ApplyDedicatedCoopHideoutSurfaceChanges();
 				impl_->hideoutWelcomePending = true;
-			}
 			if (relocated != DedicatedCoopExitGridCode::Planned)
 			{
 				std::printf("[dedicated] exit-grid relocation refused (%u); the group stays on the map\n",

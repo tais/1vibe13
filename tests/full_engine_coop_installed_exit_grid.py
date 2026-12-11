@@ -243,6 +243,69 @@ def clear_view_of(probes, guard, timeout, target):
     raise SmokeFailure(f"the squad still hides the tile {target} after {moves}")
 
 
+def take_trapdoor(probes, guard, server, clients, trapdoor, squad, timeout, evidence):
+    """The trapdoor at `trapdoor`, seen by the clients: both clients' views of
+    the server's live exit-grid table list it down to (10,1,1). The squad
+    steps aside from in front of it (clear_view_of), a click opens stock's
+    exit menu and its OK walks the selected merc onto it and takes the squad
+    of `squad` mercs down to the basement, entered and secured for peaceful
+    play. Returns the merc's walk."""
+    from full_engine_coop_installed_npc_dialogue import LEAVE_ACCEPTED, conversations
+    deadline = time.monotonic() + timeout
+    while True:
+        views = paired_query(probes, "EXIT_GRIDS", "exit_grids", deadline, guard)
+        if all(view["bound"] and [trapdoor, 10, 1, 1] in [[exit[0], *exit[2:]] for exit in view["exits"]]
+               for view in views):
+            break
+        if time.monotonic() >= deadline:
+            raise SmokeFailure(f"the clients' exit grids do not show the trapdoor at {trapdoor}: {views}")
+        time.sleep(0.1)
+    evidence["client_exit_grids"] = [{key: view[key] for key in ("revision", "world", "sector", "exits")}
+                                     for view in views]
+    # Mercs may stand in front of the trapdoor on the screen (after the
+    # climb up the stairs land on the next tile); as a player would, they
+    # step aside first, or a click selects a merc instead.
+    evidence["trapdoor_cleared"] = clear_view_of(probes, guard, timeout, trapdoor)
+    record = conversations(probes[:1], guard, time.monotonic() + timeout)[0]
+    selected = record["selected"]
+    state = _states(probes[:1], time.monotonic() + timeout, guard)[0]
+    walker = actor_of(state, selected)
+    if walker is None or walker["grid"] == trapdoor:
+        raise SmokeFailure("the selected merc already stood on the trapdoor; the menu's walk is not exercised")
+    counts = tactical_counts(server, clients)
+    checkpoints = log_text(server).count(CHECKPOINT_MARKER)
+    a10_secured = max(_secured_marker_sectors(server), default=0)
+    down = "[dedicated] exit-grid traversal accepted to (10,1,1)"
+    relocated = "[dedicated] exit-grid group relocated to (10,1,1)"
+    entered = "[dedicated] peaceful sector entered (10,1,1)"
+    if down in log_text(server):
+        raise SmokeFailure("an exit down to (10,1,1) was taken before the trapdoor click")
+    before = {marker: log_text(server).count(marker) for marker in (relocated, entered)}
+    deadline = time.monotonic() + timeout
+    evidence["trapdoor_point"] = list(click_exit(
+        probes[0], guard, deadline, trapdoor,
+        lambda: down in log_text(server) or LEAVE_ACCEPTED in log_text(server), walk=True))
+    trace = trace_walk(probes[0], guard, server, selected, walker["grid"], down, LEAVE_ACCEPTED, timeout)
+    evidence["trapdoor_walk"] = trace
+    failure = check_walk(trace, trapdoor)
+    if failure:
+        raise SmokeFailure(failure)
+    if mercs_in(server, down) != squad:
+        raise SmokeFailure(f"the trapdoor took {mercs_in(server, down)} mercs down, not the squad's {squad}")
+    evidence["trapdoor_accepted"] = next(line for line in log_text(server).splitlines() if line.startswith(down))
+    wait_count(server, CHECKPOINT_MARKER, checkpoints + 1, timeout)
+    wait_count(server, relocated, before[relocated] + 1, timeout)
+    wait_count(server, entered, before[entered] + 1, timeout)
+    wait_tactical(server, clients, counts, timeout)
+    deadline = time.monotonic() + timeout
+    while max(_secured_marker_sectors(server), default=0) <= a10_secured:
+        if time.monotonic() >= deadline:
+            raise SmokeFailure("the basement was not secured for peaceful play after the trapdoor")
+        time.sleep(0.1)
+    evidence["trapdoor_traversal_verified"] = True
+    return trace
+
+
 def wait_count(managed, marker, count, timeout):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -494,58 +557,7 @@ def main(argv=None):
         # map file lacks. Its click opens stock's exit menu, whose OK walks the
         # merc onto it and takes the squad down again.
         trapdoor = evidence["trapdoor_after_round_trip"]["source"]
-        deadline = time.monotonic() + timeout
-        while True:
-            views = paired_query(probes, "EXIT_GRIDS", "exit_grids", deadline, guard)
-            if all(view["bound"] and [trapdoor, 10, 1, 1] in [[exit[0], *exit[2:]] for exit in view["exits"]]
-                   for view in views):
-                break
-            if time.monotonic() >= deadline:
-                raise SmokeFailure(f"the clients' exit grids do not show the trapdoor at {trapdoor}: {views}")
-            time.sleep(0.1)
-        evidence["client_exit_grids"] = [{key: view[key] for key in ("revision", "world", "sector", "exits")}
-                                         for view in views]
-        # The squad climbed up beside the trapdoor (the stairs land on the next
-        # tile) and stands in front of it on the screen; as a player would,
-        # step aside first, or a click selects a merc instead.
-        evidence["trapdoor_cleared"] = clear_view_of(probes, guard, timeout, trapdoor)
-        record = conversations(probes[:1], guard, time.monotonic() + timeout)[0]
-        selected = record["selected"]
-        state = _states(probes[:1], time.monotonic() + timeout, guard)[0]
-        walker = actor_of(state, selected)
-        if walker is None or walker["grid"] == trapdoor:
-            raise SmokeFailure("the selected merc already stood on the trapdoor; the menu's walk is not exercised")
-        counts = tactical_counts(server, clients)
-        checkpoints = log_text(server).count(CHECKPOINT_MARKER)
-        a10_secured = max(_secured_marker_sectors(server))
-        down = "[dedicated] exit-grid traversal accepted to (10,1,1)"
-        relocated = "[dedicated] exit-grid group relocated to (10,1,1)"
-        entered = "[dedicated] peaceful sector entered (10,1,1)"
-        if down in log_text(server):
-            raise SmokeFailure("an exit down to (10,1,1) was taken before the trapdoor click")
-        before = {marker: log_text(server).count(marker) for marker in (relocated, entered)}
-        deadline = time.monotonic() + timeout
-        evidence["trapdoor_point"] = list(click_exit(
-            probes[0], guard, deadline, trapdoor,
-            lambda: down in log_text(server) or LEAVE_ACCEPTED in log_text(server), walk=True))
-        trace = trace_walk(probes[0], guard, server, selected, walker["grid"], down, LEAVE_ACCEPTED, timeout)
-        evidence["trapdoor_walk"] = trace
-        failure = check_walk(trace, trapdoor)
-        if failure:
-            raise SmokeFailure(failure)
-        if mercs_in(server, down) != squad:
-            raise SmokeFailure(f"the trapdoor took {mercs_in(server, down)} mercs down, not the squad's {squad}")
-        evidence["trapdoor_accepted"] = next(line for line in log_text(server).splitlines() if line.startswith(down))
-        wait_count(server, CHECKPOINT_MARKER, checkpoints + 1, timeout)
-        wait_count(server, relocated, before[relocated] + 1, timeout)
-        wait_count(server, entered, before[entered] + 1, timeout)
-        wait_tactical(server, clients, counts, timeout)
-        deadline = time.monotonic() + timeout
-        while max(_secured_marker_sectors(server)) <= a10_secured:
-            if time.monotonic() >= deadline:
-                raise SmokeFailure("the basement was not secured for peaceful play after the trapdoor")
-            time.sleep(0.1)
-        evidence["trapdoor_traversal_verified"] = True
+        trace = take_trapdoor(probes, guard, server, clients, trapdoor, squad, timeout, evidence)
         guard = qualification_guard(server, clients, planned_reconnects=4)
         probes = [_Probe(client) for client in clients]
         checkpoints = log_text(server).count(CHECKPOINT_MARKER)
