@@ -113,6 +113,7 @@ TranslateFullEngineCoopClientUiCommand(
 				view.snapshot->find(selectedActor);
 			const TacticalTurnSnapshot& turn = view.snapshot->turn();
 			if (value.authority != TacticalCommandAuthorityPolicy::Legacy ||
+				value.exitGridPath ||
 				value.origin != TacticalMoveOrigin::PlayerUi ||
 				value.pendingAction != TacticalPendingActionPolicy::Clear ||
 				!view.snapshot->dimensions().contains(value.destinationGrid) ||

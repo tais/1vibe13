@@ -243,7 +243,7 @@ bool IsStructurallyValidTacticalIntent(const TacticalIntent& intent) noexcept
 	return std::visit([&intent](const auto& payload) noexcept {
 		using Payload = typename std::decay<decltype(payload)>::type;
 		if constexpr (std::is_same<Payload, MoveTacticalIntent>::value)
-			return payload.destinationGrid >= 0;
+			return payload.destinationGrid >= 0 && !(payload.reverse && payload.exitGrid);
 		if constexpr (std::is_same<Payload, FaceTacticalIntent>::value)
 			return payload.direction < 8;
 		if constexpr (std::is_same<Payload, StanceTacticalIntent>::value)
@@ -342,7 +342,8 @@ TacticalIntentCodecResult EncodeTacticalIntent(
 			{
 				WriteI32(encoded, payload.destinationGrid);
 				WriteU16(encoded, payload.movementMode);
-				encoded.push_back(payload.reverse ? 1u : 0u);
+				encoded.push_back(static_cast<std::uint8_t>(
+					(payload.reverse ? 1u : 0u) | (payload.exitGrid ? 2u : 0u)));
 			}
 			else if constexpr (std::is_same<Payload, FaceTacticalIntent>::value)
 				encoded.push_back(payload.direction);
@@ -503,13 +504,15 @@ TacticalIntentCodecResult DecodeTacticalIntent(
 		case TacticalIntentKind::Move:
 		{
 			MoveTacticalIntent payload;
-			std::uint8_t reverse = 0;
+			std::uint8_t flags = 0;
 			if (!ReadI32(input, end, payload.destinationGrid) ||
 				!ReadU16(input, end, payload.movementMode) || input == end)
 				return TacticalIntentCodecResult::Invalid;
-			reverse = *input++;
-			if (reverse > 1) return TacticalIntentCodecResult::Invalid;
-			payload.reverse = reverse != 0;
+			// 0 forward, 1 reverse, 2 an exit walk (never backwards: 3 is invalid).
+			flags = *input++;
+			if (flags > 2) return TacticalIntentCodecResult::Invalid;
+			payload.reverse = (flags & 1u) != 0;
+			payload.exitGrid = (flags & 2u) != 0;
 			decoded.payload = payload;
 			break;
 		}

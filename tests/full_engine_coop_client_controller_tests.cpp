@@ -258,6 +258,19 @@ void TestDirectGridMoveIsBoundedPureAndAuthorityGated()
 	CHECK(!readOnlyController.moveToGrid(view, -1, 0) &&
 		!readOnlyController.moveToGrid(view, 25600, 0),
 		"direct movement rejects both sides of the authority dimension bounds");
+	// The exit menu's OK on an exit tile (11.26b): stock's exit walk.
+	const FullEngineCoopClientIntentRequest exitWalk =
+		readOnlyController.walkToExitGrid(view, 12562, 5);
+	const auto* const exitMove =
+		std::get_if<CoopSession::MoveTacticalIntent>(&exitWalk.payload);
+	CHECK(exitWalk && exitWalk.actor == (TacticalEntityId{1, 1}) &&
+		exitMove != nullptr && exitMove->destinationGrid == 12562 &&
+		exitMove->movementMode == 5 && exitMove->exitGrid && !exitMove->reverse &&
+		forwardMove != nullptr && !forwardMove->exitGrid,
+		"the exit walk is a forward move on stock's exit-walk route; an ordinary move is not");
+	CHECK(!readOnlyController.walkToExitGrid(view, -1, 5) &&
+		!readOnlyController.walkToExitGrid(view, 25600, 5),
+		"the exit walk keeps the authority dimension bounds");
 	CHECK(snapshot.find(TacticalEntityId{1, 1})->grid == 1001 &&
 		snapshot.find(TacticalEntityId{1, 1})->actionPoints == 20,
 		"direct movement does not mutate the controller's committed replica");
@@ -278,6 +291,11 @@ void TestDirectGridMoveIsBoundedPureAndAuthorityGated()
 		!readOnlyController.moveToGrid(observing, 1002, 0) &&
 		!readOnlyController.moveToGrid(blocked, 1002, 0),
 		"direct movement obeys outstanding, resync, turn, and replicated command gates");
+	CHECK(!readOnlyController.walkToExitGrid(outstanding, 1002, 0) &&
+		!readOnlyController.walkToExitGrid(resynchronizing, 1002, 0) &&
+		!readOnlyController.walkToExitGrid(observing, 1002, 0) &&
+		!readOnlyController.walkToExitGrid(blocked, 1002, 0),
+		"the exit walk obeys the same gates as any move");
 
 	TacticalActorSnapshot actor = Actor(1, 12);
 	actor.actionPoints = 0;

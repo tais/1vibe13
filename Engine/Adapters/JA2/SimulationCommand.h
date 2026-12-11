@@ -370,6 +370,10 @@ struct MoveToGridCommand
 		TacticalPendingActionPolicy::Clear;
 	TacticalCommandAuthorityPolicy authority =
 		TacticalCommandAuthorityPolicy::Legacy;
+	// Stock's exit walk (strategicmap.cpp, JumpIntoAdjacentSector): the route
+	// is planned with gfPlotPathToExitGrid, so it can end on an exit tile.
+	// Dedicated co-op admission accepts it only to an exit tile (11.26b).
+	bool exitGridPath = false;
 };
 
 struct SetFacingCommand

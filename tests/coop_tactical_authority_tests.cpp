@@ -158,7 +158,8 @@ bool SameIntent(const TacticalIntent& left, const TacticalIntent& right)
 		const auto& other = std::get<MoveTacticalIntent>(right.payload);
 		return move->destinationGrid == other.destinationGrid &&
 			move->movementMode == other.movementMode &&
-			move->reverse == other.reverse;
+			move->reverse == other.reverse &&
+			move->exitGrid == other.exitGrid;
 	}
 	if (const auto* face = std::get_if<FaceTacticalIntent>(&left.payload))
 		return face->direction == std::get<FaceTacticalIntent>(right.payload).direction;
@@ -372,10 +373,36 @@ void TestIntentCodec()
 	malformed[70] = 6;
 	CHECK(DecodeTacticalIntent(malformed, decoded) == TacticalIntentCodecResult::Invalid,
 		"wrong payload length is rejected");
-	malformed = bytes;
-	malformed[78] = 2;
-	CHECK(DecodeTacticalIntent(malformed, decoded) == TacticalIntentCodecResult::Invalid,
-		"noncanonical move boolean is rejected");
+	// The move's flag byte: 0 forward, 1 reverse, 2 stock's exit walk (11.26b).
+	for (const std::uint8_t flags : {std::uint8_t{3}, std::uint8_t{4}, std::uint8_t{0x80}})
+	{
+		malformed = bytes;
+		malformed[78] = flags;
+		CHECK(DecodeTacticalIntent(malformed, decoded) == TacticalIntentCodecResult::Invalid,
+			"a backwards exit walk or an unknown move flag is rejected");
+	}
+	{
+		TacticalIntent exitWalk = intent;
+		exitWalk.payload = MoveTacticalIntent{INT32_C(0x04030201), UINT16_C(0x0605), false, true};
+		std::vector<std::uint8_t> exitBytes;
+		CHECK(EncodeTacticalIntent(exitWalk, exitBytes) == TacticalIntentCodecResult::Success &&
+			exitBytes.size() == 79 && exitBytes[78] == 2,
+			"stock's exit walk is bit 1 of the move's flag byte, in the same 79 bytes");
+		TacticalIntent exitDecoded;
+		CHECK(DecodeTacticalIntent(exitBytes, exitDecoded) == TacticalIntentCodecResult::Success &&
+			SameIntent(exitWalk, exitDecoded) &&
+			std::get<MoveTacticalIntent>(exitDecoded.payload).exitGrid &&
+			!std::get<MoveTacticalIntent>(exitDecoded.payload).reverse,
+			"an exit walk round trips");
+		TacticalIntent ordinary;
+		CHECK(DecodeTacticalIntent(bytes, ordinary) == TacticalIntentCodecResult::Success &&
+			!std::get<MoveTacticalIntent>(ordinary.payload).exitGrid,
+			"an ordinary move is no exit walk");
+		exitWalk.payload = MoveTacticalIntent{INT32_C(0x04030201), UINT16_C(0x0605), true, true};
+		exitBytes.clear();
+		CHECK(EncodeTacticalIntent(exitWalk, exitBytes) != TacticalIntentCodecResult::Success,
+			"a backwards exit walk does not encode");
+	}
 
 	struct PayloadCase
 	{

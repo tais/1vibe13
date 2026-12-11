@@ -3653,7 +3653,7 @@ int main()
 			fire.targetCubeLevel == 4 &&
 			fire.source == SimulationCommandSource::LocalPlayer &&
 			move.soldier == reusedSlot && move.destinationGrid == 2345 &&
-			move.movementMode == 6 && move.reverse && !move.forceRestart &&
+			move.movementMode == 6 && move.reverse && !move.forceRestart && !move.exitGridPath &&
 			move.source == SimulationCommandSource::Replay &&
 			move.origin == TacticalMoveOrigin::TeamAwareUi &&
 			move.pendingAction == TacticalPendingActionPolicy::Preserve &&
@@ -3943,6 +3943,23 @@ int main()
 	check(!EncodeSimulationCommandJournal(invalidMove, 0, preservedEncoding) &&
 		preservedEncoding == std::vector<std::uint8_t>{0xa5, 0x5a},
 		"command encoding rejects unknown pending-action policy transactionally");
+	{
+		// Stock's exit-walk route (11.26b) survives the journal.
+		std::vector<RecordedSimulationCommand> exitWalk{recorded[3]};
+		auto& walk = std::get<MoveToGridCommand>(exitWalk[0].command);
+		walk.reverse = false;
+		walk.exitGridPath = true;
+		std::vector<std::uint8_t> exitEncoded;
+		std::vector<RecordedSimulationCommand> exitDecoded;
+		std::uint64_t exitDropped = 0;
+		check(EncodeSimulationCommandJournal(exitWalk, 0, exitEncoded) &&
+			DecodeSimulationCommandJournal(exitEncoded, exitDecoded, exitDropped) ==
+				SimulationCommandJournalDecodeResult::Success &&
+			exitDecoded.size() == 1 &&
+			std::get<MoveToGridCommand>(exitDecoded[0].command).exitGridPath &&
+			!std::get<MoveToGridCommand>(exitDecoded[0].command).reverse,
+			"the journal keeps stock's exit-walk route");
+	}
 	std::vector<RecordedSimulationCommand> invalidFacing = recorded;
 	std::get<SetFacingCommand>(invalidFacing[5].command).direction =
 		TacticalDirectionCount;

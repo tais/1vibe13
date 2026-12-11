@@ -85,7 +85,8 @@ public:
 		TacticalEntityId actor,
 		std::int32_t destinationGrid,
 		std::uint16_t movementMode,
-		bool reverse) const noexcept = 0;
+		bool reverse,
+		bool exitGridPath) const noexcept = 0;
 	virtual bool prepareAimedFirearmAttack(
 		TacticalEntityId actor,
 		TacticalEntityId target,
@@ -216,7 +217,8 @@ public:
 		TacticalEntityId actor,
 		std::int32_t destinationGrid,
 		std::uint16_t movementMode,
-		bool reverse) const noexcept override;
+		bool reverse,
+		bool exitGridPath) const noexcept override;
 	bool prepareAimedFirearmAttack(
 		TacticalEntityId actor,
 		TacticalEntityId target,

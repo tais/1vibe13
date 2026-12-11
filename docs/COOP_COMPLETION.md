@@ -9135,7 +9135,8 @@ Leaving a secured sector across a map edge (1.3) or through an exit tile
   selection, a refused walk or any box ends the wait (the hand's walk-up wait
   of 11.23, reused).
 - Where no menu can open (not a secured sector, a request in flight), a click
-  on an exit tile is an ordinary move onto it, as before.
+  on an exit tile asks for an ordinary move onto it, which the server refuses:
+  an exit tile is an obstacle to every route but stock's exit walk (11.26b).
 
 What co-op does not offer from the menu:
 - "Selected Merc": a single merc cannot leave alone yet; the server moves
@@ -9167,8 +9168,8 @@ Tests:
   moment Ira is recruited, so that click never runs (11.5 thought the merc's
   nearing the exit set it off; the server log shows it follows "Ira has been
   recruited").
-- The exit-grid probe's A10 branch clicks from afar the same way, but stock
-  A10 has no surface exit grid, so that branch still does not run.
+- The exit-grid probe goes down into the basement with Fatima and climbs out
+  through the menu's OK, walk included (11.26b).
 - Ratchet: an 11.26 block pins the menu's stock places, pictures, words and
   states, the click that opens it, its keys and buttons, the walk on OK and the
   confirm arrows; the "Click again" prompts are forbidden.
@@ -9189,10 +9190,71 @@ Installed evidence:
   13362, opened the same menu at the same place with "Go to Sector"; Cancel
   closed it, nothing was sent and the merc did not move. The squad then left
   by Miguel's own action, as in every run.
-- Not run live yet: the menu's OK on an exit tile, with or without the walk.
-  No installed run takes an exit tile by itself: stock A10 has no surface exit
-  grid and Miguel's action always comes first in the basement. The walk is the
-  hand's tested wait (11.23), the exit the same input and server action the
-  U and Enter keys proved before 11.5. A live proof is the next probe step:
-  the exit-grid probe going down into the basement with Fatima and climbing
-  back out through the menu, without recruiting anyone.
+- The menu's OK on an exit tile, with the walk: its first live run found the
+  walk refused, fixed and proven in 11.26b.
+
+## 11.26b: the exit menu's OK walks the merc on stock's exit-walk route
+
+The first live run of 11.26's OK on an exit tile (the exit-grid probe, in
+Miguel's basement) showed the walk never started: the client sent an ordinary
+move to the exit tile and the server refused it. In stock pathing an exit tile
+is an obstacle to every route (`TRAVELCOST_EXITGRID` is 255, above
+`TRAVELCOST_BLOCKED`), except the one stock plans for its own exit walk:
+`JumpIntoAdjacentSector` sets `gfPlotPathToExitGrid` for the route of each merc
+to the exit grid, and with it the path search (`PATHAI.cpp`) and the step's AP
+cost (`Points.cpp`) take the tile's terrain cost instead.
+
+Now:
+- The menu's OK on an exit tile the merc does not stand on sends a move with a
+  new flag, stock's exit walk (bit 1 of the move's flag byte; bit 0 is
+  reverse; 3 is invalid). Same 79 bytes, no version change.
+- The server admits it only to an exit tile, from the ground, forwards (stock:
+  `SoldierOKForSectorExit` needs level 0, the walk is forward), and plans the
+  path probe, the first step's AP cost and the executed route with
+  `gfPlotPathToExitGrid` set for that request only, as stock does. Any other
+  move still finds an exit tile blocked.
+- The journal keeps the flag (MoveToGrid only; ApproachWorldObject's flags are
+  unchanged).
+
+A side effect worth knowing: where no menu can open (not a secured sector),
+a click on an exit tile asks for an ordinary move, which the server refuses
+because the tile is an obstacle, as stock's pathing would.
+
+Tests:
+- Native (`native_coop_move_preflight_tests`): with an exit tile on the route's
+  end, an ordinary walk is refused (no path) and the exit walk is admitted,
+  leaving the poisoned path-policy globals, the route and the campaign random
+  stream unchanged; a backwards exit walk, one from a roof and one to a tile
+  that is no exit tile are refused (`exit-walk-not-to-exit-tile`).
+- Host: the intent's flag reaches the admission and the command. Codec: the
+  flag byte's goldens (2 valid, 3 and 4 invalid, reverse+exit does not
+  encode). Journal: the flag round-trips. Controller: `walkToExitGrid` sends a
+  forward exit walk under the same gates as any move.
+- Ratchet: an 11.26b block pins the flag through intent, host, admission, path
+  probe, executor, journal and controller.
+
+Installed evidence (`full_engine_coop_installed_exit_grid.py`, rewritten to
+go Fatima's way: stock A10 has no surface exit grid):
+- Before 11.26b the menu's OK left the merc where they stood and the server
+  never took the exit (the run waited 300 s for "exit-grid traversal
+  accepted").
+- Now: after the seeded A9 victory the squad followed Fatima through A10 into
+  Miguel's basement (the hideout traversal, 4 mercs), and Miguel read the
+  letter; nobody was recruited. A click on the exit tile up to A10 (12562), the
+  merc standing on 13362, opened the menu at (553,259), 260x110, with "Go to
+  Sector"; Cancel closed it with nothing sent. The same click and OK then
+  walked the merc 13362, 13202, 13042, 12882, 12722, 12562 onto the tile, and
+  the server took the exit for the squad: "exit-grid traversal accepted to
+  (10,1,0) grid 8048 with 4 mercs", the same 4 that went down. A10 was entered
+  peacefully and secured again; the final return, its checkpoint and the
+  shipping host's cold resume followed.
+- The same run shows A10 without its trapdoor after the climb (the fixture's
+  "world=4 sector=10,1,0 exits=0"; stock keeps it), and clients never see exit
+  grids added during play, so the basement is one-way in co-op for now. That
+  is the next slice.
+
+The probe's A10 travel steps also wait out stock's arrival-quote pause lock
+(`LockPauseState(15)`, about 2 s), during which the client rightly drops time
+keys, and stop pressing once the server has stopped the clock: the first
+exit-grid run had pressed into that lock and waited 300 s for an answer that
+never came (a probe race since S5a, not a server stall).

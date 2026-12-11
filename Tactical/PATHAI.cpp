@@ -4161,7 +4161,8 @@ INT32 FindMeleeActionGrid(TacticalActor& merc, INT32 targetGrid, bool blade, UIN
 }
 
 bool FindBestPathForMoveAdmission(TacticalActor& actor, INT32 destination,
-	INT8 level, INT16 movementMode, UINT8& firstDirection, TacticalMoveFailure* failure) noexcept
+	INT8 level, INT16 movementMode, UINT8& firstDirection, TacticalMoveFailure* failure,
+	bool exitGridPath) noexcept
 {
 	if (failure) *failure = TacticalMoveFailure::None;
 	const auto reject = [&](TacticalMoveFailure reason) noexcept {
@@ -4176,6 +4177,8 @@ bool FindBestPathForMoveAdmission(TacticalActor& actor, INT32 destination,
 		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH);
 		SimulationRandom probeRandom(0);
 		const PathProbeScope scope(actor, scratch.data(), probeRandom);
+		// The scope cleared the policy flags and restores them on exit.
+		if (exitGridPath) gfPlotPathToExitGrid = TRUE;
 		const INT32 length = FindBestPath(&actor, destination, level, movementMode, NO_COPYROUTE, 0);
 		if (length <= 0) return reject(TacticalMoveFailure::NoPath);
 		if (scratch[0] >= NUM_WORLD_DIRECTIONS) return reject(TacticalMoveFailure::ProbeDirection);

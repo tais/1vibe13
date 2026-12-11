@@ -163,7 +163,8 @@ bool DedicatedCoopTacticalJa2LiveState::canBeginMoveToGrid(
 	TacticalEntityId actorId,
 	std::int32_t destinationGrid,
 	std::uint16_t movementMode,
-	bool reverse) const noexcept
+	bool reverse,
+	bool exitGridPath) const noexcept
 {
 	TacticalMoveDiagnostic diagnostic;
 	diagnostic.actorSlot = actorId.slot; diagnostic.incarnation = actorId.incarnation;
@@ -182,7 +183,7 @@ bool DedicatedCoopTacticalJa2LiveState::canBeginMoveToGrid(
 		return false;
 	}
 	const bool accepted = TacticalActorRouteExecution::canBeginMoveToGrid(
-		*actor, destinationGrid, movementMode, reverse, &diagnostic);
+		*actor, destinationGrid, movementMode, reverse, &diagnostic, exitGridPath);
 	if (!accepted) TraceDedicatedCoopMoveRejection("admission", diagnostic);
 	return accepted;
 }

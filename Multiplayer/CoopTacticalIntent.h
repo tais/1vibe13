@@ -62,6 +62,12 @@ struct MoveTacticalIntent
 	std::int32_t destinationGrid = -1;
 	std::uint16_t movementMode = 0;
 	bool reverse = false;
+	// Stock's exit walk (11.26b; strategicmap.cpp, JumpIntoAdjacentSector):
+	// the route is planned with gfPlotPathToExitGrid set, so the exit tile at
+	// its end, an obstacle to every other route, can be reached. Only to an
+	// exit tile, never backwards. Wire: bit 1 of the move's flag byte, whose
+	// bit 0 is reverse.
+	bool exitGrid = false;
 };
 
 struct FaceTacticalIntent

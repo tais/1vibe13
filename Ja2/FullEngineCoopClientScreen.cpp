@@ -1866,8 +1866,9 @@ void RefreshExitWalk(const FullEngineCoopClientPresentationView& presentation) n
 }
 
 // The menu's OK (Enter) or Cancel (Esc). OK on an exit tile the selected merc
-// does not stand on walks the merc there first; any other answer goes to the
-// input as its own key.
+// does not stand on walks the merc there first, on stock's exit-walk route
+// (11.26b: any other route stops before an exit tile); any other answer goes
+// to the input as its own key.
 void AnswerExitMenu(bool ok, const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view) noexcept
 {
@@ -1884,7 +1885,7 @@ void AnswerExitMenu(bool ok, const FullEngineCoopClientPresentationView& present
 	if (!walk) return;
 	bool validMode = false;
 	const std::uint16_t movementMode = MovementModeFor(*merc, validMode);
-	if (validMode && Submit(Controller.moveToGrid(view, tile, movementMode), view))
+	if (validMode && Submit(Controller.walkToExitGrid(view, tile, movementMode), view))
 		ExitWalk.arm(presentation.state.worldGeneration, walker, tile, view.outstandingCommandId);
 }
 

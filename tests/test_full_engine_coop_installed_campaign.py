@@ -155,6 +155,65 @@ class InstalledCampaignTests(unittest.TestCase):
         self.assertTrue(after["ready"])
         self.assertIsNone(next(views, None))
 
+    def scripted_ui(self, views):
+        """A wait_ui stand-in replaying `views`; "TIMEOUT" ends a wait unmet."""
+        def wait_ui(probe, deadline, guard, predicate):
+            for view in views:
+                if view == "TIMEOUT":
+                    raise campaign.UiTimeout("scripted timeout")
+                if predicate(view):
+                    return view
+            self.fail("apply_time waited past the scripted client views")
+        return wait_ui
+
+    def test_time_keys_wait_out_a_pause_lock_and_end_after_a_native_stop(self):
+        # The 2026-12-11 exit-grid run: + (5 min) and + (30 min) were applied,
+        # then the squad arrived and a merc's quote locked the pause for about
+        # 2 s (LockPauseState(15)). A + pressed then is dropped, as stock drops
+        # it; the presses wait for the lock and then end at the native stop.
+        stopped = {"compression_active": False, "compression_mode": 0, "paused": True, "player_paused": False,
+                   "pause_locked": False}
+        five = dict(stopped, compression_active=True, compression_mode=2, paused=False)
+        arrived = dict(stopped, compression_mode=3, pause_locked=True)
+        released = dict(arrived, pause_locked=False)
+        ready = dict(ready=True, enabled=True, time_pending=False, decision=0)
+        views = iter([dict(ready, time_result=None),
+                      dict(ready, time_result=None), dict(ready, time_result={"request_id": 1, "outcome": 1}),
+                      dict(ready, time_result={"request_id": 1, "outcome": 1}),
+                      dict(ready, time_result={"request_id": 2, "outcome": 1})])
+        with patch.object(campaign, "wait_ui", self.scripted_ui(views)), \
+                patch.object(campaign, "clock_status", side_effect=[stopped, five, arrived, arrived, released, released]), \
+                patch.object(campaign, "require_time_applied"), \
+                patch.object(campaign, "clock_caught_up", return_value=True), \
+                patch.object(campaign.time, "sleep"), \
+                patch.object(campaign, "map_key") as key:
+            presses, _ = campaign.apply_time(object(), campaign.TIME_SIXTY_MINUTES, float("inf"), None)
+        self.assertEqual([call.args[3] for call in key.call_args_list], ["PLUS", "PLUS"])
+        self.assertEqual([press["request_id"] for press in presses], [1, 2])
+        self.assertIsNone(next(views, None))
+
+    def test_a_dropped_time_key_reads_the_clock_again(self):
+        # The lock can come between the clock's read and the key: nothing is
+        # sent, so no request is pending and no answer comes; the clock is
+        # read again and the key pressed anew.
+        stopped = {"compression_active": False, "compression_mode": 0, "paused": True, "player_paused": False,
+                   "pause_locked": False}
+        five = dict(stopped, compression_active=True, compression_mode=2, paused=False)
+        ready = dict(ready=True, enabled=True, time_pending=False, decision=0)
+        views = iter([dict(ready, time_result=None),
+                      dict(ready, time_result=None), "TIMEOUT",
+                      dict(ready, time_result=None), dict(ready, time_result={"request_id": 1, "outcome": 1})])
+        with patch.object(campaign, "wait_ui", self.scripted_ui(views)), \
+                patch.object(campaign, "clock_status", side_effect=[stopped, stopped, five]), \
+                patch.object(campaign, "require_time_applied"), \
+                patch.object(campaign, "clock_caught_up", return_value=True), \
+                patch.object(campaign, "map_key") as key:
+            presses, _ = campaign.apply_time(object(), campaign.TIME_FIVE_MINUTES, float("inf"), None)
+        self.assertEqual(key.call_count, 2)
+        self.assertEqual(presses, [{"key": "PLUS", "action": campaign.TIME_FIVE_MINUTES, "request_id": None,
+                                    "answer": "dropped"},
+                                   {"key": "PLUS", "action": campaign.TIME_FIVE_MINUTES, "request_id": 1}])
+
     def test_receipt_validation_preserves_copied_evidence(self):
         value = self.receipt()
         before = deepcopy(value)

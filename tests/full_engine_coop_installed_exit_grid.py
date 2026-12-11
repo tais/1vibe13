@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Installed exit-grid (stairs) traversal: Omerta A10 to Miguel's basement.
+"""Installed exit-grid (stairs) traversal with stock's "Exiting Sector" menu.
 
-Two clients win the starter battle (seeded), return to the map, travel to A10
-through Screen input, enter its native battle, win it (seeded), walk one merc
-onto A10's basement exit grid and take it as stock does: with the mouse on the
-exit tile the cursor is the exit cursor, one click arms the exit and a second
-takes it. The server must
-leave A10 through the shared return, relocate the squad to (10,1,1), enter the
-basement peacefully, and later return and resume cold on the shipping host.
+Two clients win the starter battle in A9 (seeded) and play stock's way into
+Miguel's basement under A10 (stock A10 has no surface exit grid): Enrico's
+letter to Fatima, who leads the squad across A9 and A10 to her hideout, where
+Miguel reads the letter. Nobody is recruited: Ira's recruitment would send the
+squad up by her own NPC record (NPC_ACTION_LEAVE_HIDEOUT). Then the basement's
+exit up to A10 is taken as stock does: with the mouse on the exit tile the
+cursor is the exit cursor, the click opens the menu (Cancel first closes it
+with nothing sent), and the menu's OK, the merc standing elsewhere, walks the
+merc onto the tile and takes the exit for the squad on arrival (11.26). The
+server must relocate the squad to (10,1,0), enter it peacefully, and later
+return and resume cold on the shipping host.
 
 Seeded victories only (enemy incapacitation); queued Screen input, not physical
 OS input or painted pixels.
@@ -87,6 +91,47 @@ def click_exit(probe, guard, deadline, grid, taken_already, walk=False):
         else:
             raise SmokeFailure("the menu's OK did not walk the merc to the exit tile")
     return point
+
+
+def check_walk(trace, source):
+    """The merc's tiles from before the menu's OK to the server's acceptance
+    of the exit: the walk starts elsewhere and its last tile before the
+    acceptance is the exit tile. Returns a failure text, or None."""
+    if len(trace) < 2:
+        return f"the merc's walk onto the exit tile was not seen: {trace}"
+    if trace[0] == source:
+        return f"the merc already stood on the exit tile {source}"
+    if trace[-1] != source:
+        return f"the exit was taken with the merc on {trace[-1]}, not on the exit tile {source}"
+    return None
+
+
+def trace_walk(probe, guard, server, identity, start, accepted, refused, timeout):
+    """The merc's tiles, from `start`, until the server accepts the exit
+    (`accepted` in its log); `refused` in the log fails at once. A sample
+    read once the acceptance is logged is dropped: it may already be the
+    squad's next world."""
+    trace, deadline = [start], time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if accepted in log_text(server):
+            return trace
+        if refused in log_text(server):
+            raise SmokeFailure(f"'{refused}' came first; the menu's exit was not the one taken")
+        actor = actor_of(_states([probe], deadline, guard)[0], identity)
+        if accepted in log_text(server):
+            return trace
+        if actor is not None and trace[-1] != actor["grid"]:
+            trace.append(actor["grid"])
+        time.sleep(0.1)
+    raise SmokeFailure(f"the server never accepted the exit after the merc's walk: {trace}")
+
+
+def mercs_in(server, marker):
+    """The merc count of the first `marker` line ("... with N mercs")."""
+    line = next((line for line in log_text(server).splitlines() if line.startswith(marker)), None)
+    if line is None or not line.endswith(" mercs"):
+        raise SmokeFailure(f"the server never logged '{marker}'")
+    return int(line.rsplit(" ", 2)[-2])
 
 
 def parse_arguments(argv=None):
@@ -242,7 +287,7 @@ def main(argv=None):
         make_run_root(run / name, ja2_ini, configuration, roots)
     for name in ("server-state", "client-a-state", "client-b-state"):
         make_private_directory(run / name)
-    evidence = {"qualification_scope": "seeded_native_victory_travel_entry_exit_grid", "seeded_native_fixture": True,
+    evidence = {"qualification_scope": "seeded_native_victory_hideout_exit_grid_menu", "seeded_native_fixture": True,
                 "exit_grid_available": False, "a10_entered_peacefully": False,
                 "physical_input_verified": False, "paint_verified": False, "unseeded_combat_verified": False,
                 "a10_battle_entered": False, "exit_grid_traversal_verified": False, "basement_entered": False,
@@ -264,70 +309,107 @@ def main(argv=None):
         guard = qualification_guard(server, clients)
         probes = [_Probe(client) for client in clients]
 
-        # 1. Starter battle in A9: seeded victory, then the shared return.
+        # 1. Starter battle in A9: seeded victory; the sector stays loaded.
         evidence["starter_trigger"] = seed_victory(run / "server", _states(probes, time.monotonic() + timeout, guard), 1)
-        evidence["starter_return"] = return_from_secured_sector(probes, guard, server, timeout)
-        wait_count(server, CHECKPOINT_MARKER, 1, timeout)
-        guard = qualification_guard(server, clients, planned_reconnects=1)
-        probes = [_Probe(client) for client in clients]
+        deadline = time.monotonic() + timeout
+        while not _secured_marker_sectors(server):
+            if time.monotonic() > deadline:
+                raise SmokeFailure("the seeded A9 victory never secured the sector")
+            time.sleep(0.2)
 
-        probes = travel_and_enter_a10(probes, guard, server, clients, run, timeout, evidence)
-        exits = exit_grids(server, (10, 1, 1))
+        # 2. Stock's way down into Miguel's basement (A10 has no surface exit
+        # grid): Enrico's letter to Fatima, who leads the squad across A9 and
+        # A10 to her hideout. These are the NPC dialogue probe's steps; imported
+        # here, because that module imports this one.
+        from full_engine_coop_installed_npc_dialogue import (
+            FATIMA, LEAVE_ACCEPTED, basement_exit_menu, conversations, follow_into_a10, follow_npc_once,
+            follow_to_hideout, give_letter, letter_holder, miguel_reads_letter, settle_basement, talk_to_npc,
+        )
+        states = _states(probes, time.monotonic() + timeout, guard)
+        if letter_holder(states[1]) and not letter_holder(states[0]):
+            probes.reverse()
+            evidence["acting_client"] = "client-b"
+        else:
+            evidence["acting_client"] = "client-a"
+        talk_to_npc(probes, guard, server, FATIMA, timeout, evidence, from_afar=True)
+        give_letter(probes, guard, timeout, evidence)
+        follow_npc_once(probes, guard, server, FATIMA, timeout, evidence)
+        clients = [probe.managed for probe in probes]
+        probes, guard = follow_into_a10(probes, guard, server, clients, run / "server", timeout, evidence)
+        probes, guard = follow_to_hideout(probes, guard, server, clients, timeout, evidence)
+        evidence["basement_entered"] = True
+        miguel_reads_letter(probes, guard, server, timeout, evidence)
+        evidence["miguel_observed"] = True
+        settle_basement(probes, guard, timeout, evidence)
+
+        # 3. The basement's exit up to A10 with stock's exit menu, before anyone
+        # is recruited: Cancel first closes the menu with nothing sent and the
+        # merc unmoved; then the click on the exit tile, from where the merc
+        # stands, and the menu's OK walks the merc onto the tile and takes the
+        # exit for the squad on arrival (11.26).
+        basement_exit_menu(probes, guard, server, timeout, evidence)
+        exits = exit_grids(server, (10, 1, 0))
         evidence["exit_grid_available"] = bool(exits)
         if not exits:
-            # Stock enters Miguel's basement through Fatima's NPC action (a fade),
-            # not an A10 exit grid. Without a surface exit the traversal stays
-            # unqualified here; travel, peaceful entry and return are still proven.
-            print("A10 has no surface exit grid to (10,1,1); exit-grid traversal not exercised in this run.", flush=True)
-            checkpoints = log_text(server).count(CHECKPOINT_MARKER)
-        else:
-            if not exits:
-                raise SmokeFailure("secured A10 lists no exit grid to its basement level")
-            source, landing = exits[0]
-            evidence["exit_grid"] = {"source": source, "destination_grid": landing, "destination": [10, 1, 1]}
-            print(f"A10 secured; basement exit grid at {source} lands on {landing} in (10,1,1).", flush=True)
+            raise SmokeFailure("the basement lists no exit grid up to A10")
+        source, landing = exits[-1]
+        evidence["exit_grid"] = {"source": source, "destination_grid": landing, "destination": [10, 1, 0]}
+        if "has been recruited" in log_text(server):
+            raise SmokeFailure("someone was recruited in the basement; Ira's record would send the squad up")
+        record = conversations(probes[:1], guard, time.monotonic() + timeout)[0]
+        if record["conversation"]:
+            raise SmokeFailure("a conversation stood open in the basement before the exit")
+        selected = record["selected"]
+        state = _states(probes[:1], time.monotonic() + timeout, guard)[0]
+        walker = actor_of(state, selected)
+        if walker is None or walker["grid"] == source:
+            raise SmokeFailure("the selected merc already stood on the exit tile; the menu's walk is not exercised")
+        if any(actor["grid"] == source for actor in state["actors"]):
+            raise SmokeFailure(f"someone stood on the exit tile {source}")
+        counts = tactical_counts(server, clients)
+        checkpoints = log_text(server).count(CHECKPOINT_MARKER)
+        basement_secured = max(_secured_marker_sectors(server))
+        accepted = "[dedicated] exit-grid traversal accepted to (10,1,0)"
+        deadline = time.monotonic() + timeout
+        evidence["exit_point"] = list(click_exit(
+            probes[0], guard, deadline, source,
+            lambda: accepted in log_text(server) or LEAVE_ACCEPTED in log_text(server), walk=True))
+        trace = trace_walk(probes[0], guard, server, selected, walker["grid"], accepted, LEAVE_ACCEPTED, timeout)
+        evidence["walk"] = trace
+        failure = check_walk(trace, source)
+        if failure:
+            raise SmokeFailure(failure)
+        evidence["exit_accepted"] = next(line for line in log_text(server).splitlines() if line.startswith(accepted))
+        squad = mercs_in(server, "[dedicated] hideout traversal accepted to (10,1,1)")
+        if mercs_in(server, accepted) != squad:
+            raise SmokeFailure(f"the exit took {mercs_in(server, accepted)} mercs up, not the squad's {squad}")
+        wait_count(server, CHECKPOINT_MARKER, checkpoints + 1, timeout)
+        wait_for_marker(server, "[dedicated] exit-grid group relocated to (10,1,0)", timeout)
+        wait_for_marker(server, "[dedicated] peaceful sector entered (10,1,0)", timeout)
+        wait_tactical(server, clients, counts, timeout)
+        deadline = time.monotonic() + timeout
+        while max(_secured_marker_sectors(server)) <= basement_secured:
+            if time.monotonic() >= deadline:
+                raise SmokeFailure("A10 was not secured for peaceful play after the exit up")
+            time.sleep(0.1)
+        evidence["exit_grid_traversal_verified"] = True
+        guard = qualification_guard(server, clients, planned_reconnects=3)
+        probes = [_Probe(client) for client in clients]
+        groups = paired_query(probes, "GROUPS", "groups", time.monotonic() + timeout, guard)
+        if not [group for group in groups[0]["groups"] if (group["x"], group["y"], group["z"]) == (10, 1, 0)]:
+            raise SmokeFailure("no player group stands in A10 after the exit up")
+        evidence["surface_groups"] = groups
+        checkpoints = log_text(server).count(CHECKPOINT_MARKER)
+        print(f"Exit grid taken: the merc walked {trace} onto {source} and the squad of {squad} climbed up to A10.",
+              flush=True)
 
-            # 4-5. Stock's exit arrows on the exit tile, the squad standing away
-            # from it: the click opens stock's exit menu, whose OK walks the
-            # selected merc onto the tile and then takes the exit for the squad.
-            state = _states(probes, time.monotonic() + timeout, guard)[0]
-            if any(actor_of(state, merc) and actor_of(state, merc)["grid"] == source for merc in state["assigned"]):
-                raise SmokeFailure("a merc already stood on the exit tile; the menu's walk is not exercised")
-            counts = tactical_counts(server, clients)
-            checkpoints = log_text(server).count(CHECKPOINT_MARKER)
-            deadline = time.monotonic() + timeout
-            ready = _ui(probes[0], deadline, guard)
-            if not ready["ready"] or not ready["enabled"]:
-                raise SmokeFailure("secured A10 controls are unavailable for the exit grid")
-            evidence["exit_point"] = list(click_exit(probes[0], guard, deadline, source,
-                                                     lambda: "[dedicated] exit-grid traversal accepted" in log_text(server),
-                                                     walk=True))
-            wait_for_marker(server, "[dedicated] exit-grid traversal accepted to (10,1,1)", timeout)
-            wait_count(server, CHECKPOINT_MARKER, checkpoints + 1, timeout)
-            wait_for_marker(server, "[dedicated] exit-grid group relocated to (10,1,1)", timeout)
-            wait_for_marker(server, "[dedicated] peaceful sector entered (10,1,1)", timeout)
-            wait_tactical(server, clients, counts, timeout)
-            evidence["exit_grid_traversal_verified"] = True
-            guard = qualification_guard(server, clients, planned_reconnects=2)
-            probes = [_Probe(client) for client in clients]
-            groups = paired_query(probes, "GROUPS", "groups", time.monotonic() + timeout, guard)
-            moved = [group for group in groups[0]["groups"] if (group["x"], group["y"], group["z"]) == (10, 1, 1)]
-            if not moved:
-                raise SmokeFailure("no player group is in Miguel's basement after the traversal")
-            evidence["basement_groups"] = groups
-            evidence["basement_entered"] = True
-            basement = _states(probes, time.monotonic() + timeout, guard)
-            evidence["miguel_observed"] = any(actor.get("profile") == MIGUEL for actor in basement[0]["actors"])
-            print("Exit grid taken: the squad entered (10,1,1) peacefully"
-                  + (" and Miguel is present." if evidence["miguel_observed"] else "."), flush=True)
-
-        # 6. Return to the map and resume cold on the shipping host.
+        # 4. Return to the map and resume cold on the shipping host.
         latest = max(_secured_marker_sectors(server))
         returns = log_text(server).count(RETURNING_MARKER)
         evidence["final_return"] = return_from_secured_sector(probes, guard, server, timeout, previous=latest - 1)
         if log_text(server).count(RETURNING_MARKER) <= returns:
             raise SmokeFailure("the final return did not reach the server")
-        wait_count(server, CHECKPOINT_MARKER, checkpoints + (2 if exits else 1), timeout)
+        wait_count(server, CHECKPOINT_MARKER, checkpoints + 1, timeout)
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)
         resume_port = free_loopback_port()
         resumed = supervisor.start("server-resume", server_command(shipping, run / "server-state", resume_port, "resume"),
@@ -338,10 +420,9 @@ def main(argv=None):
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
-        print("PASS: seeded A9 victory, return, in-process travel to A10 and its entry, "
-              + ("stock's exit menu walked the merc onto the basement exit and took it into (10,1,1), " if exits
-                 else "no A10 exit grid to take, ")
-              + "final return, checkpoint and shipping cold resume.", flush=True)
+        print("PASS: seeded A9 victory; Fatima led the squad through A10 into Miguel's basement; a click on the "
+              "basement's exit tile opened stock's exit menu, whose OK walked the merc onto the tile and took the exit "
+              "up to A10 for the squad on arrival; final return, checkpoint and shipping cold resume.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

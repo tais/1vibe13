@@ -321,18 +321,19 @@ bool DedicatedCoopTacticalHost::translate(
 			}
 			if (!liveState_->canBeginMoveToGrid(
 					intent.actor, payload.destinationGrid, payload.movementMode,
-					payload.reverse))
+					payload.reverse, payload.exitGrid))
 			{
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
 				return;
 			}
+			// An exit walk plans its route as stock's does (11.26b).
 			command = MoveToGridCommand{
 				intent.actor, payload.destinationGrid, payload.movementMode,
 				payload.reverse, false, SimulationCommandSource::NetworkPeer,
 				TacticalMoveOrigin::TeamAwareUi,
 				TacticalPendingActionPolicy::Clear,
-				TacticalCommandAuthorityPolicy::DedicatedCoop};
+				TacticalCommandAuthorityPolicy::DedicatedCoop, payload.exitGrid};
 		}
 		else if constexpr (std::is_same<Payload,
 			CoopSession::FaceTacticalIntent>::value)
@@ -677,7 +678,7 @@ bool DedicatedCoopTacticalHost::translate(
 				if (liveState_->prepareDoorApproach(intent.actor, door, payload.desiredOpen, approach) &&
 					approach.soldier == intent.actor &&
 					liveState_->canBeginMoveToGrid(intent.actor, approach.destinationGrid,
-						approach.movementMode, false))
+						approach.movementMode, false, false))
 				{
 					command = approach;
 					return;

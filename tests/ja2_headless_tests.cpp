@@ -14948,28 +14948,28 @@ int main( int argc, char** argv )
 		const bool idleMoveAdmission = traversalWorldReady &&
 			moveAdmissionPathAiReady &&
 			moveAdmissionState.canBeginMoveToGrid(
-				commandHostActorId, moveAdmissionDestination, WALKING, false);
+				commandHostActorId, moveAdmissionDestination, WALKING, false, false);
 		commandHostActor.pathing().finalDestinationGrid() =
 			moveAdmissionDestination;
 		commandHostActor.pathing().pathIndex() = 0;
 		commandHostActor.pathing().pathSize() = 1;
 		const bool activeRouteRejected =
 			!moveAdmissionState.canBeginMoveToGrid(
-				commandHostActorId, moveAdmissionDestination, WALKING, false);
+				commandHostActorId, moveAdmissionDestination, WALKING, false, false);
 		commandHostActor.pathing().finalDestinationGrid() = moveAdmissionGrid;
 		commandHostActor.pathing().pathIndex() = 1;
 		commandHostActor.pathing().pathSize() = 1;
 		commandHostActor.animationPlayback().state() = WALKING;
 		const bool completedRetainedAnimationAccepted =
 			moveAdmissionState.canBeginMoveToGrid(
-				commandHostActorId, moveAdmissionDestination, WALKING, false);
+				commandHostActorId, moveAdmissionDestination, WALKING, false, false);
 		commandHostActor.pathing().pathIndex() = 0;
 		commandHostActor.pathing().pathSize() = 0;
 		commandHostActor.animationPlayback().state() = STANDING;
 		commandHostActor.actionPoints().current() = 0;
 		const bool exhaustedMoveRejected =
 			!moveAdmissionState.canBeginMoveToGrid(
-				commandHostActorId, moveAdmissionDestination, WALKING, false);
+				commandHostActorId, moveAdmissionDestination, WALKING, false, false);
 		const bool moveAdmissionActorRestored =
 			soldierRepository.replace(0, moveAdmissionActorBefore) ==
 				&commandHostActor;

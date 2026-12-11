@@ -8871,7 +8871,7 @@ require_ordered_fragments(coop_exit_menu_screen_source
   "if (ExitWalk.update(seen, now)) ExitWalk.sent(TakeExitForSquad(), now);"
   "const bool walk = ok && ReturnToMapInput.exitArmed() && ExitMenuTile >= 0 && merc != nullptr &&"
   "HandleReturnToMapInput(ok && !walk ? ExitKey::Confirm : ExitKey::Cancel, KEY_DOWN);"
-  "if (validMode && Submit(Controller.moveToGrid(view, tile, movementMode), view))"
+  "if (validMode && Submit(Controller.walkToExitGrid(view, tile, movementMode), view))"
   "ExitWalk.arm(presentation.state.worldGeneration, walker, tile, view.outstandingCommandId);"
   "HandleReturnToMapInput(ExitKey::ArmExit, KEY_DOWN);"
   "ExitMenuTile = click.grid;"
@@ -8890,6 +8890,67 @@ require_ordered_fragments(coop_tactical_box_driver_source
   "void ReplyReturnMapUi(std::uint64_t request) noexcept"
   "PrintTacticalBox();"
   "PrintExitMenu(c);")
+
+# 11.26b: an exit tile is an obstacle to every route (TRAVELCOST_EXITGRID) but
+# stock's exit walk, which plans with gfPlotPathToExitGrid set (strategicmap.cpp,
+# JumpIntoAdjacentSector). The menu's OK walks the merc on that route: the
+# move's flag byte carries it (bit 1), the server admits it only to an exit
+# tile on the ground and forwards, and the path probe, the first step's cost
+# and the executed route all plan it as stock does, for that request only.
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopTacticalIntent.cpp" coop_exit_walk_intent_raw)
+strip_cxx_comments(coop_exit_walk_intent_raw coop_exit_walk_intent_source)
+require_ordered_fragments(coop_exit_walk_intent_source
+  "The move intent must carry stock's exit walk in its flag byte, never backwards (11.26b)"
+  "return payload.destinationGrid >= 0 && !(payload.reverse && payload.exitGrid);"
+  "(payload.reverse ? 1u : 0u) | (payload.exitGrid ? 2u : 0u)));"
+  "if (flags > 2) return TacticalIntentCodecResult::Invalid;"
+  "payload.exitGrid = (flags & 2u) != 0;")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTacticalHost.cpp" coop_exit_walk_host_raw)
+strip_cxx_comments(coop_exit_walk_host_raw coop_exit_walk_host_source)
+require_ordered_fragments(coop_exit_walk_host_source
+  "The server must admit and execute an exit walk on stock's exit-walk route (11.26b)"
+  "payload.reverse, payload.exitGrid))"
+  "TacticalCommandAuthorityPolicy::DedicatedCoop, payload.exitGrid};")
+file(READ "${SOURCE_ROOT}/Tactical/TacticalActorRouteExecution.cpp" coop_exit_walk_route_raw)
+strip_cxx_comments(coop_exit_walk_route_raw coop_exit_walk_route_source)
+require_ordered_fragments(coop_exit_walk_route_source
+  "The exit walk's admission must follow stock's exit-walk rules and route (11.26b)"
+  "gfPlotPathToExitGrid = active ? TRUE : FALSE;"
+  "gfPlotPathToExitGrid = saved_;"
+  "if (exitGridPath && (reverse || actor.position().level() != 0 ||"
+  "!GetExitGrid(static_cast<UINT32>(destinationGrid), &exit))) return reject(TacticalMoveFailure::ExitGridDestination);"
+  "actor.position().level(), movementMode, direction, &probeFailure, exitGridPath)) return reject(probeFailure);"
+  "const ExitGridPathScope exitPath(exitGridPath);"
+  "const INT16 firstStepActionPoints = ActionPointCost(")
+file(READ "${SOURCE_ROOT}/Tactical/PATHAI.cpp" coop_exit_walk_path_raw)
+strip_cxx_comments(coop_exit_walk_path_raw coop_exit_walk_path_source)
+require_ordered_fragments(coop_exit_walk_path_source
+  "The admission's path probe must plan an exit walk with stock's exit-walk flag (11.26b)"
+  "const PathProbeScope scope(actor, scratch.data(), probeRandom);"
+  "if (exitGridPath) gfPlotPathToExitGrid = TRUE;"
+  "const INT32 length = FindBestPath(&actor, destination, level, movementMode, NO_COPYROUTE, 0);")
+file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_exit_walk_command_raw)
+strip_cxx_comments(coop_exit_walk_command_raw coop_exit_walk_command_source)
+require_ordered_fragments(coop_exit_walk_command_source
+  "The move command must recheck and plan an exit walk's route as stock does (11.26b)"
+  "value.destinationGrid, value.movementMode, value.reverse, &diagnostic,"
+  "value.exitGridPath))"
+  "const TacticalActorRouteExecution::ExitGridPathScope exitPath(value.exitGridPath);"
+  "const bool pathStarted = TacticalActorRouteExecution::requestPath(*soldier,")
+file(READ "${SOURCE_ROOT}/Engine/Adapters/JA2/SimulationCommandCodec.cpp" coop_exit_walk_codec_raw)
+strip_cxx_comments(coop_exit_walk_codec_raw coop_exit_walk_codec_source)
+require_ordered_fragments(coop_exit_walk_codec_source
+  "The journal must keep an exit walk's route, on the move only (11.26b)"
+  "constexpr std::uint8_t MoveToGridKnownFlags ="
+  "(value.exitGridPath ? MoveExitGridPathFlag : 0u));"
+  "!reader.readU8(flags) || (flags & ~MoveToGridKnownFlags) != 0 ||"
+  "value.exitGridPath = (flags & MoveExitGridPathFlag) != 0;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_exit_walk_controller_raw)
+strip_cxx_comments(coop_exit_walk_controller_raw coop_exit_walk_controller_source)
+require_ordered_fragments(coop_exit_walk_controller_source
+  "The client's exit walk must be a forward move on stock's exit-walk route (11.26b)"
+  "FullEngineCoopClientController::walkToExitGrid("
+  "grid, movementMode, false, true});")
 
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the

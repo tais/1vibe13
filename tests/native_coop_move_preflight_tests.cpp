@@ -36,6 +36,7 @@
 #include "random.h"
 #include "sgp.h"
 #include "worlddef.h"
+#include "Exit Grids.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <array>
 #include <algorithm>
@@ -58,6 +59,8 @@ int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
 BOOLEAN gfDedicatedServerProcessFailed = FALSE, gfDontUseDDBlits = FALSE;
 bool g_bUseXML_Structures = false;
+extern EXITGRID* ExitGridTable;
+extern UINT16 gusNumExitGrids;
 CHAR8 gzCommandLine[100] = {};
 void ShutdownWithErrorBox(const CHAR8* message)
 { std::fprintf(stderr, "unexpected shutdown: %s\n", message ? message : ""); std::exit(1); }
@@ -251,7 +254,7 @@ int main()
 			state() == previewBefore, "a move without a path has no price and changes nothing");
 		std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
 	}
-	CHECK(!live.canBeginMoveToGrid(id, origin, WALKING, false) && state() == before,
+	CHECK(!live.canBeginMoveToGrid(id, origin, WALKING, false, false) && state() == before,
 		"same-tile request does not cancel the old route");
 	std::memset(gubWorldMovementCosts, TRAVELCOST_BLOCKED, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
 	rejected(TacticalMoveFailure::NoPath, "unreachable replacement preserves the old delayed route and path scratch");
@@ -261,7 +264,7 @@ int main()
 		gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = alternate;
 		actor = stopped;
 		const auto preserved = state();
-		const bool ready = live.canBeginMoveToGrid(id, newDestination, WALKING, false);
+		const bool ready = live.canBeginMoveToGrid(id, newDestination, WALKING, false, false);
 		CHECK(ready && state() == preserved,
 			"both native pathfinders isolate poisoned policy, output scratch and campaign RNG including monotonic work");
 		actor.actionPoints().current() = 0;
@@ -272,6 +275,44 @@ int main()
 		std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
 	}
 	gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
+	// Stock's exit walk (11.26b): an exit tile is an obstacle to every route
+	// (TRAVELCOST_EXITGRID) but the one stock plans with gfPlotPathToExitGrid
+	// (strategicmap.cpp, JumpIntoAdjacentSector). The fixture's poisoned TRUE
+	// flag must neither open an ordinary route nor be left changed.
+	{
+		const INT32 exitTile = newDestination;
+		for (int direction = 0; direction < MAXDIR; ++direction)
+			gubWorldMovementCosts[exitTile][direction][0] = TRAVELCOST_EXITGRID;
+		EXITGRID* const savedTable = ExitGridTable;
+		const UINT16 savedCount = gusNumExitGrids;
+		EXITGRID basement;
+		basement.iMapIndex = exitTile; basement.usGridNo = 8048;
+		basement.ubGotoSectorX = 10; basement.ubGotoSectorY = 1; basement.ubGotoSectorZ = 0;
+		ExitGridTable = &basement; gusNumExitGrids = 1;
+		auto exitWalk = [&](bool reverse, bool exitGridPath, INT8 level, TacticalMoveFailure expected,
+			const char* message) {
+			actor = stopped; actor.position().level() = level;
+			const auto before = state();
+			TacticalMoveDiagnostic diagnostic;
+			const bool admitted = TacticalActorRouteExecution::canBeginMoveToGrid(
+				actor, exitTile, WALKING, reverse, &diagnostic, exitGridPath);
+			CHECK(admitted == (expected == TacticalMoveFailure::None) && diagnostic.reason == expected &&
+				state() == before, message);
+		};
+		exitWalk(false, false, FIRST_LEVEL, TacticalMoveFailure::NoPath, "an ordinary walk cannot end on an exit tile");
+		exitWalk(false, true, FIRST_LEVEL, TacticalMoveFailure::None,
+			"stock's exit walk reaches the exit tile and leaves the path policy as it found it");
+		exitWalk(true, true, FIRST_LEVEL, TacticalMoveFailure::ExitGridDestination, "an exit walk is never backwards");
+		exitWalk(false, true, SECOND_LEVEL, TacticalMoveFailure::ExitGridDestination, "an exit walk starts on the ground");
+		actor = stopped;
+		CHECK(live.canBeginMoveToGrid(id, exitTile, WALKING, false, true) &&
+			!live.canBeginMoveToGrid(id, exitTile, WALKING, false, false),
+			"the live state passes stock's exit walk on");
+		gusNumExitGrids = 0;
+		exitWalk(false, true, FIRST_LEVEL, TacticalMoveFailure::ExitGridDestination, "an exit walk goes only to an exit tile");
+		ExitGridTable = savedTable; gusNumExitGrids = savedCount;
+		std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+	}
 	actor = stopped;
 	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
 	for (UINT16 animation : {UINT16(AIM_RIFLE_STAND), UINT16(AIM_RIFLE_CROUCH), UINT16(AIM_RIFLE_PRONE),
@@ -280,28 +321,28 @@ int main()
 	{
 		actor = stopped; actor.animationPlayback().state() = animation;
 		const auto readyBefore = state();
-		CHECK(live.canBeginMoveToGrid(id, newDestination, WALKING, false) && state() == readyBefore,
+		CHECK(live.canBeginMoveToGrid(id, newDestination, WALKING, false, false) && state() == readyBefore,
 			"quiescent native weapon-ready poses preserve fresh-move eligibility");
 	}
 	actor = stopped;
 	actor.movement().clearDelay(); actor.pathing().finalDestinationGrid() = origin;
 	actor.animationPlayback().state() = WALKING;
 	const auto completedBefore = state();
-	CHECK(live.canBeginMoveToGrid(id, newDestination, WALKING, false) && state() == completedBefore,
+	CHECK(live.canBeginMoveToGrid(id, newDestination, WALKING, false, false) && state() == completedBefore,
 		"completed native locomotion presentation remains eligible for a fresh move");
 	// A route that ended on stock's do-not-move frame (code 402) leaves the
 	// pause set; stock ignores it and the next walk lifts it.
 	actor.movement().pauseMovement();
 	const auto stalePausedBefore = state();
-	CHECK(live.canBeginMoveToGrid(id, newDestination, WALKING, false) && state() == stalePausedBefore,
+	CHECK(live.canBeginMoveToGrid(id, newDestination, WALKING, false, false) && state() == stalePausedBefore,
 		"a stale pause on completed locomotion does not hold the merc");
 	actor.animationPlayback().state() = STANDING;
 	const auto stalePausedStanding = state();
-	CHECK(live.canBeginMoveToGrid(id, newDestination, WALKING, false) && state() == stalePausedStanding,
+	CHECK(live.canBeginMoveToGrid(id, newDestination, WALKING, false, false) && state() == stalePausedStanding,
 		"a stale pause on a merc standing at his finished route does not hold him");
 	actor = stopped;
 	const auto noncombatBefore = state();
-	const bool admitted = live.canBeginMoveToGrid(id, newDestination, WALKING, false);
+	const bool admitted = live.canBeginMoveToGrid(id, newDestination, WALKING, false, false);
 	CHECK(admitted && state() == noncombatBefore, "installed noncombat tile wait admits a fresh route without side effects");
 	gubGlobalPathFlags = 0; gubNPCAPBudget = 0; gubNPCDistLimit = 0;
 	gfEstimatePath = FALSE; gfPathAroundObstacles = TRUE; gfPlotPathToExitGrid = FALSE; gfNPCCircularDistLimit = FALSE;
@@ -312,7 +353,7 @@ int main()
 		const auto beforeTrace = state();
 		MoveDiagnosticCapture trace(enabled);
 		CHECK(trace.valid(), "trace capture opens");
-		const bool accepted = live.canBeginMoveToGrid(id, newDestination, WALKING, false);
+		const bool accepted = live.canBeginMoveToGrid(id, newDestination, WALKING, false, false);
 		const auto output = trace.finish();
 		CHECK(!accepted && state() == beforeTrace, "opt-in admission trace preserves native rejection, route, actor and RNG");
 		CHECK(enabled ? output.find("stage=admission reason=pending-direction") != std::string::npos : output.empty(),
@@ -437,7 +478,7 @@ int main()
 		{
 			gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = alternate;
 			const auto preserved = state();
-			CHECK(live.canBeginMoveToGrid(id, newDestination, retainedAnimation, false) && state() == preserved,
+			CHECK(live.canBeginMoveToGrid(id, newDestination, retainedAnimation, false, false) && state() == preserved,
 				"both native pathfinders admit actual retained zero-route arrival without mutation");
 		}
 		gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
@@ -667,7 +708,7 @@ int main()
 			const auto halted = state();
 			for (unsigned tick = 0; tick < 8; ++tick) raisedTick();
 			CHECK(state() == halted, "native overhead preserves the deliberate sighting halt");
-			CHECK(!live.canBeginMoveToGrid(id, 15455, WALKING, false) && state() == halted,
+			CHECK(!live.canBeginMoveToGrid(id, 15455, WALKING, false, false) && state() == halted,
 				"fresh movement cannot replace an unconsumed sighting-paused route");
 			const INT16 stoppedAP = actor.actionPoints().current();
 			BeginSimulationCommandFrameBudget(++frame, 1);

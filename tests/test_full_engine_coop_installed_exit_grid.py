@@ -23,6 +23,24 @@ class ExitGridTests(unittest.TestCase):
             self.assertEqual(exit_grid.exit_grids(server, (10, 1, 1)), [(12010, 7311)])
             self.assertEqual(exit_grid.exit_grids(server, (9, 1, 1)), [])
 
+    def test_check_walk_requires_a_walk_that_ends_on_the_exit_tile(self):
+        self.assertIsNone(exit_grid.check_walk([13362, 13202, 12882, 12562], 12562))
+        self.assertIn("not seen", exit_grid.check_walk([13362], 12562))
+        self.assertIn("already stood", exit_grid.check_walk([12562, 12562], 12562))
+        self.assertIn("on 12722", exit_grid.check_walk([13362, 12722], 12562))
+
+    def test_mercs_in_reads_the_first_marker_line(self):
+        server = Managed([
+            "[dedicated] hideout traversal accepted to (10,1,1) with 5 mercs",
+            "[dedicated] exit-grid traversal accepted to (10,1,0) grid 8048 with 4 mercs",
+            "[dedicated] exit-grid traversal accepted to (10,1,0) grid 8048 with 2 mercs",
+        ])
+        with mock.patch.object(exit_grid, "log_text", lambda managed: "\n".join(managed.lines)):
+            self.assertEqual(exit_grid.mercs_in(server, "[dedicated] hideout traversal accepted to (10,1,1)"), 5)
+            self.assertEqual(exit_grid.mercs_in(server, "[dedicated] exit-grid traversal accepted to (10,1,0)"), 4)
+            with self.assertRaises(exit_grid.SmokeFailure):
+                exit_grid.mercs_in(server, "[dedicated] leave-hideout traversal accepted to (10,1,0)")
+
     def test_seed_victory_publishes_exactly_one_world_bound_trigger(self):
         states = [{"ready": True, "world": 3, "turn_serial": 9}, {"ready": True, "world": 3, "turn_serial": 9}]
         with tempfile.TemporaryDirectory() as directory:

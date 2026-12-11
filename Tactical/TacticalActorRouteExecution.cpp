@@ -40,6 +40,7 @@
 #include "connect.h"
 #include "opplist.h"
 #include "worlddef.h"
+#include "Exit Grids.h"
 #include "worldman.h"
 #include "soldier tile.h"
 #include "faces.h"
@@ -685,9 +686,21 @@ bool TacticalActorRouteExecution::setOutOfActionPoints(
 	return true;
 }
 
+TacticalActorRouteExecution::ExitGridPathScope::ExitGridPathScope(bool active) noexcept
+	: saved_(gfPlotPathToExitGrid)
+{
+	gfPlotPathToExitGrid = active ? TRUE : FALSE;
+}
+
+TacticalActorRouteExecution::ExitGridPathScope::~ExitGridPathScope()
+{
+	gfPlotPathToExitGrid = saved_;
+}
+
 bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	TacticalActor& actor, std::int32_t destinationGrid,
-	std::uint16_t movementMode, bool reverse, TacticalMoveDiagnostic* diagnostic) noexcept
+	std::uint16_t movementMode, bool reverse, TacticalMoveDiagnostic* diagnostic,
+	bool exitGridPath) noexcept
 {
 	if (diagnostic)
 	{
@@ -720,6 +733,11 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	if (gfGetNewPathThroughPeople) return reject(TacticalMoveFailure::ThroughPeoplePolicy);
 	if (TileIsOutOfBounds(destinationGrid)) return reject(TacticalMoveFailure::DestinationBounds);
 	if (destinationGrid == actor.position().gridNo()) return reject(TacticalMoveFailure::SameDestination);
+	// Stock's exit walk goes only to an exit tile, on the ground, forwards
+	// (SoldierOKForSectorExit: level 0; JumpIntoAdjacentSector: WALKING).
+	EXITGRID exit;
+	if (exitGridPath && (reverse || actor.position().level() != 0 ||
+		!GetExitGrid(static_cast<UINT32>(destinationGrid), &exit))) return reject(TacticalMoveFailure::ExitGridDestination);
 	if (!TacticalActorMobility::isValidMovementMode(actor, movementMode)) return reject(TacticalMoveFailure::MovementMode);
 	if ((gAnimControl[movementMode].uiFlags & ANIM_MOVING) == 0) return reject(TacticalMoveFailure::MovementAnimation);
 
@@ -821,7 +839,7 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	UINT8 direction = 0;
 	TacticalMoveFailure probeFailure = TacticalMoveFailure::None;
 	if (!FindBestPathForMoveAdmission(actor, destinationGrid,
-		actor.position().level(), movementMode, direction, &probeFailure)) return reject(probeFailure);
+		actor.position().level(), movementMode, direction, &probeFailure, exitGridPath)) return reject(probeFailure);
 
 	const INT32 nextGrid = NewGridNo(
 		actor.position().gridNo(), DirectionInc(direction));
@@ -836,6 +854,8 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 		effectiveMovementMode = DEEP_WATER_SWIM;
 	else if (TacticalActorMobility::inWater(actor))
 		effectiveMovementMode = WALKING;
+	// The exit tile's cost is its terrain's on stock's exit walk (Points.cpp).
+	const ExitGridPathScope exitPath(exitGridPath);
 	const INT16 firstStepActionPoints = ActionPointCost(
 		&actor, nextGrid, static_cast<INT8>(direction),
 		effectiveMovementMode);

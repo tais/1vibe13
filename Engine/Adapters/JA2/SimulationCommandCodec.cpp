@@ -72,6 +72,10 @@ constexpr std::uint8_t MoveReverseFlag = 0x01u;
 constexpr std::uint8_t MoveForceRestartFlag = 0x02u;
 constexpr std::uint8_t MoveKnownFlags =
 	MoveReverseFlag | MoveForceRestartFlag;
+// MoveToGrid only: stock's exit-walk route (11.26b).
+constexpr std::uint8_t MoveExitGridPathFlag = 0x04u;
+constexpr std::uint8_t MoveToGridKnownFlags =
+	MoveKnownFlags | MoveExitGridPathFlag;
 constexpr std::uint8_t WeaponReadyFlag = 0x01u;
 constexpr std::uint8_t WeaponAlternativeHoldFlag = 0x02u;
 constexpr std::uint8_t WeaponReadyKnownFlags =
@@ -602,7 +606,8 @@ void WriteCommand(BinaryWriter& writer, const SimulationCommand& command)
 			writer.writeU16(value.movementMode);
 			writer.writeU8(
 				(value.reverse ? MoveReverseFlag : 0u) |
-				(value.forceRestart ? MoveForceRestartFlag : 0u));
+				(value.forceRestart ? MoveForceRestartFlag : 0u) |
+				(value.exitGridPath ? MoveExitGridPathFlag : 0u));
 			writer.writeU8(static_cast<std::uint8_t>(value.source));
 			writer.writeU8(static_cast<std::uint8_t>(value.origin));
 			writer.writeU8(static_cast<std::uint8_t>(value.pendingAction));
@@ -1457,7 +1462,7 @@ bool ReadCommand(BinaryReader& reader, SimulationCommand& command)
 				!value.soldier.valid() ||
 				!reader.readI32(value.destinationGrid) ||
 				!reader.readU16(value.movementMode) ||
-				!reader.readU8(flags) || (flags & ~MoveKnownFlags) != 0 ||
+				!reader.readU8(flags) || (flags & ~MoveToGridKnownFlags) != 0 ||
 				!ReadSource(reader, value.source) ||
 				!reader.readU8(origin) || !IsValidMoveOrigin(origin) ||
 				!reader.readU8(pendingAction) ||
@@ -1465,6 +1470,7 @@ bool ReadCommand(BinaryReader& reader, SimulationCommand& command)
 				!ReadAuthorityPolicy(reader, value.authority)) return false;
 			value.reverse = (flags & MoveReverseFlag) != 0;
 			value.forceRestart = (flags & MoveForceRestartFlag) != 0;
+			value.exitGridPath = (flags & MoveExitGridPathFlag) != 0;
 			value.origin = static_cast<TacticalMoveOrigin>(origin);
 			value.pendingAction =
 				static_cast<TacticalPendingActionPolicy>(pendingAction);

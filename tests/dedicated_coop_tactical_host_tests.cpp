@@ -91,13 +91,15 @@ public:
 		TacticalEntityId actor,
 		std::int32_t destinationGrid,
 		std::uint16_t movementMode,
-		bool reverse) const noexcept override
+		bool reverse,
+		bool exitGridPath) const noexcept override
 	{
 		++movePreparationCalls;
 		lastMoveActor = actor;
 		lastMoveDestination = destinationGrid;
 		lastMoveMode = movementMode;
 		lastMoveReverse = reverse;
+		lastMoveExitGrid = exitGridPath;
 		if (moveRouteActive || moveSpecialAnimationActive ||
 			!moveFirstStepAffordable ||
 			!movePreparationSucceeds)
@@ -477,6 +479,7 @@ public:
 	mutable std::int32_t lastMoveDestination = -1;
 	mutable std::uint16_t lastMoveMode = 0;
 	mutable bool lastMoveReverse = false;
+	mutable bool lastMoveExitGrid = false;
 	mutable std::size_t attackPreparationCalls = 0;
 	mutable TacticalEntityId lastAttackActor{};
 	mutable TacticalEntityId lastAttackTarget{};
@@ -732,7 +735,7 @@ void TestTranslatesSupportedIntentVocabulary()
 		live.movePreparationCalls == 1 &&
 		live.lastMoveActor == ActorOne &&
 		live.lastMoveDestination == 1234 && live.lastMoveMode == 17 &&
-		live.lastMoveReverse,
+		live.lastMoveReverse && !move->exitGridPath && !live.lastMoveExitGrid,
 		"move uses server actor identity and non-restarting team-aware policy");
 	const SetFacingCommand* face = std::get_if<SetFacingCommand>(
 		&commands.submissions[1].command);
@@ -929,6 +932,26 @@ void TestMoveLifecycleRejectsRouteReplacementAndUnaffordableStart()
 		"an unaffordable first step cannot later be reported as applied");
 }
 
+// Stock's exit walk (11.26b): the intent's flag reaches the admission and the
+// command, so the server plans the route the way stock's own exit walk does.
+void TestExitWalkPlansStockExitRoute()
+{
+	FakeLiveState live;
+	FakeCommandService commands;
+	RecordingReceiptSink receipts;
+	DedicatedCoopTacticalHost host(
+		live, commands, receipts, CampaignPackageId, 4);
+	CHECK(host.execute(Intent(1,
+		MoveTacticalIntent{12562, 17, false, true})) ==
+		TacticalIntentExecutionDisposition::Retained,
+		"an exit walk enters the retained command inbox");
+	const MoveToGridCommand* move = commands.submissionCount == 1 ?
+		std::get_if<MoveToGridCommand>(&commands.submissions[0].command) : nullptr;
+	CHECK(move && move->destinationGrid == 12562 && move->exitGridPath && !move->reverse &&
+		move->authority == TacticalCommandAuthorityPolicy::DedicatedCoop &&
+		live.movePreparationCalls == 1 && live.lastMoveExitGrid && live.lastMoveDestination == 12562,
+		"the exit walk is admitted and executed on stock's exit-walk route");
+}
 
 void TestMoveContextDiagnosticsAreOptInAndDoNotRepeatPreparation()
 {
@@ -1921,6 +1944,7 @@ int main()
 {
 	TestTranslatesSupportedIntentVocabulary();
 	TestMoveLifecycleRejectsRouteReplacementAndUnaffordableStart();
+	TestExitWalkPlansStockExitRoute();
 	TestMoveContextDiagnosticsAreOptInAndDoNotRepeatPreparation();
 	TestLiveActorAndTurnPolicyRejectsBeforeSubmission();
 	TestInterruptAuthorityAndPassTranslation();

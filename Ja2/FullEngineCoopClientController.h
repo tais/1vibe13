@@ -276,6 +276,13 @@ public:
 		std::int32_t grid,
 		std::uint16_t movementMode,
 		bool reverse = false) const noexcept;
+	// The exit menu's OK on an exit tile the merc does not stand on: stock's
+	// exit walk there (JumpIntoAdjacentSector), a move whose route may end on
+	// the exit tile (11.26b). The server checks that the tile is one.
+	FullEngineCoopClientIntentRequest walkToExitGrid(
+		const FullEngineCoopClientControllerView& view,
+		std::int32_t grid,
+		std::uint16_t movementMode) const noexcept;
 	FullEngineCoopClientIntentRequest submitRelativeMove(
 		const FullEngineCoopClientControllerView& view,
 		int deltaRow, int deltaColumn,

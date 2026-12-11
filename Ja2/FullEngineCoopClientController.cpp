@@ -741,6 +741,21 @@ FullEngineCoopClientController::moveToGrid(
 		grid, movementMode, reverse});
 }
 
+FullEngineCoopClientIntentRequest
+FullEngineCoopClientController::walkToExitGrid(
+	const FullEngineCoopClientControllerView& view,
+	std::int32_t grid,
+	std::uint16_t movementMode) const noexcept
+{
+	if (!actionsEnabled(view) ||
+		!HasMovementActionPoints(view, selectedActor_) ||
+		view.snapshot == nullptr ||
+		!view.snapshot->dimensions().contains(grid))
+		return {};
+	return request(view, CoopSession::MoveTacticalIntent{
+		grid, movementMode, false, true});
+}
+
 bool FullEngineCoopClientController::moveArmed(
 	const FullEngineCoopClientControllerView& view) const noexcept
 {

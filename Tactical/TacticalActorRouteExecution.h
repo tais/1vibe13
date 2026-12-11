@@ -35,11 +35,29 @@ namespace TacticalActorRouteExecution
 	// (an unconsumed path or an unreached final tile) holds the merc.
 	[[nodiscard]] bool movementPausedEnRoute(const TacticalActor& actor) noexcept;
 	// Dedicated co-op admission and immediate execution revalidation. This
-	// checks a fresh ordinary route without changing actor, path policy or RNG.
+	// checks a fresh ordinary route without changing actor, path policy or RNG;
+	// with exitGridPath, stock's exit-walk route, accepted only to an exit tile
+	// on the ground (11.26b).
 	[[nodiscard]] bool canBeginMoveToGrid(
 		TacticalActor& actor, std::int32_t destinationGrid,
 		std::uint16_t movementMode, bool reverse,
-		TacticalMoveDiagnostic* diagnostic = nullptr) noexcept;
+		TacticalMoveDiagnostic* diagnostic = nullptr,
+		bool exitGridPath = false) noexcept;
+	// Stock's exit walk (strategicmap.cpp, JumpIntoAdjacentSector) plans its
+	// route with gfPlotPathToExitGrid set, so the exit tile at its end, an
+	// obstacle to every other route, can be reached. For one scope the flag
+	// is exactly `active`: an ordinary route never inherits a stale TRUE.
+	class ExitGridPathScope
+	{
+	public:
+		explicit ExitGridPathScope(bool active) noexcept;
+		~ExitGridPathScope();
+		ExitGridPathScope(const ExitGridPathScope&) = delete;
+		ExitGridPathScope& operator=(const ExitGridPathScope&) = delete;
+
+	private:
+		std::uint8_t saved_;
+	};
 	[[nodiscard]] bool requestPath(
 		TacticalActor& actor,
 		std::int32_t destinationGrid,

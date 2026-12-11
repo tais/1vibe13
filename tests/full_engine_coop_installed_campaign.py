@@ -299,6 +299,10 @@ def scoped_input(probe, ui, key, deadline, guard):
     return answer
 
 
+class UiTimeout(SmokeFailure):
+    """wait_ui's deadline passed without the Screen state it waited for."""
+
+
 def wait_ui(probe, deadline, guard, predicate):
     while time.monotonic() < deadline:
         value = query(probe, "CAMPAIGN_UI", "campaign_ui", deadline, guard)
@@ -306,7 +310,15 @@ def wait_ui(probe, deadline, guard, predicate):
         if predicate(value):
             return value
         time.sleep(0.05)
-    raise SmokeFailure("client did not expose the expected campaign Screen state or receipt")
+    raise UiTimeout("client did not expose the expected campaign Screen state or receipt")
+
+
+def wait_ui_within(probe, deadline, guard, predicate, within):
+    """wait_ui for at most `within` seconds: the Screen view, or None."""
+    try:
+        return wait_ui(probe, min(deadline, time.monotonic() + within), guard, predicate)
+    except UiTimeout:
+        return None
 
 
 def battle_panel(probe, guard, deadline, predicate, what, within=20):
@@ -612,6 +624,28 @@ def clock_caught_up(probe, deadline, guard, receipt, action):
     return clock_running(status) and status["compression_mode"] == TIME_MODES[action]
 
 
+def wait_unlocked(probe, deadline, guard, within=20):
+    """Stock grays the time controls while a native pause lock holds the
+    clock (a merc's quote on the map takes LockPauseState(15), as a squad
+    arrives); a player waits for them to work again. Returns the clock once
+    it is unlocked."""
+    until = min(deadline, time.monotonic() + within)
+    while True:
+        status = clock_status(probe, deadline, guard)
+        if not status.get("pause_locked"):
+            return status
+        if time.monotonic() > until:
+            raise SmokeFailure(f"a native pause lock held the clock for {within} s: {status}")
+        time.sleep(0.05)
+
+
+def stopped_after_running_answer(presses, status):
+    """The server stopped the clock after this player's last applied running
+    speed (an arrival, a native event): the presses end there."""
+    applied = [press for press in presses if press.get("request_id") is not None]
+    return bool(applied) and applied[-1]["action"] in TIME_MODES and not clock_running(status)
+
+
 def apply_time(probe, action, deadline, guard, previous_id=0):
     """The time leader sets the clock to `action` with stock's time controls
     under the map (S3), the way a player does: each press of Space, + or -
@@ -623,10 +657,18 @@ def apply_time(probe, action, deadline, guard, previous_id=0):
     presses = []
     after = wait_ui(probe, deadline, guard, lambda value: value["ready"])
     while True:
-        step = next_time_key(clock_status(probe, deadline, guard), action)
+        status = clock_status(probe, deadline, guard)
+        step = next_time_key(status, action)
         if step is None:
             return presses, after
-        if len(presses) >= 4:
+        if status.get("pause_locked"):
+            # The arrows are grayed: wait, then read the clock anew (a quote
+            # while travelling lets time run on; an arrival leaves it stopped).
+            wait_unlocked(probe, deadline, guard)
+            continue
+        if stopped_after_running_answer(presses, status):
+            return presses, after
+        if len(presses) >= 6:
             raise SmokeFailure(f"stock's time controls did not reach action {action}: {presses}")
         key, expected = step
         before = wait_ui(probe, deadline, guard,
@@ -635,15 +677,24 @@ def apply_time(probe, action, deadline, guard, previous_id=0):
             return presses, before
         earlier = max(previous_id, (before["time_result"] or {}).get("request_id", 0))
         map_key(probe, guard, deadline, key)
+
         # The answer, or an arrival's hold that came first: the client takes no
         # time control while an arrival waits (stock's map holds it too). Or a
         # lost connection: the server's autosave on the leader's pause
         # reconnects every client, and a client forgets a request it holds no
         # answer to (its outcome is unknown) and numbers requests from 1 again.
-        after = wait_ui(probe, deadline, guard,
-                        lambda value: not value["time_pending"] and (
-                            (value["time_result"] is not None and value["time_result"]["request_id"] > earlier) or
-                            not value["ready"] or value["decision"] != 0))
+        def answered(value):
+            return not value["time_pending"] and (
+                (value["time_result"] is not None and value["time_result"]["request_id"] > earlier) or
+                not value["ready"] or value["decision"] != 0)
+        # A key stock's control drops sends nothing (a pause lock taken again
+        # since the clock was read): no request is pending and no answer
+        # comes, so the clock is read again after a moment.
+        seen = wait_ui_within(probe, deadline, guard, lambda value: value["time_pending"] or answered(value), 3)
+        if seen is None:
+            presses.append({"key": key, "action": expected, "request_id": None, "answer": "dropped"})
+            continue
+        after = seen if answered(seen) else wait_ui(probe, deadline, guard, answered)
         if not after["ready"]:
             # The clock the client reads once it is back says where time is.
             presses.append({"key": key, "action": expected, "request_id": None, "answer": "lost to a reconnect"})

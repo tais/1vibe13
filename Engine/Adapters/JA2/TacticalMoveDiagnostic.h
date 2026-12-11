@@ -75,6 +75,7 @@ enum class TacticalMoveFailure : std::uint8_t
 	InterruptEligibility,
 	InterruptPhase,
 	LegacyNetworking,
+	ExitGridDestination,
 };
 
 inline const char* TacticalMoveFailureName(TacticalMoveFailure value) noexcept
@@ -151,6 +152,7 @@ inline const char* TacticalMoveFailureName(TacticalMoveFailure value) noexcept
 	case TacticalMoveFailure::InterruptEligibility: return "interrupt-not-eligible";
 	case TacticalMoveFailure::InterruptPhase: return "invalid-interrupt-phase";
 	case TacticalMoveFailure::LegacyNetworking: return "legacy-networking-active";
+	case TacticalMoveFailure::ExitGridDestination: return "exit-walk-not-to-exit-tile";
 	}
 	return "unknown";
 }

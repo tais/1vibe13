@@ -3433,7 +3433,8 @@ namespace
 				// occupancy may have changed since the intent entered the inbox.
 				if (value.authority == TacticalCommandAuthorityPolicy::DedicatedCoop &&
 					!TacticalActorRouteExecution::canBeginMoveToGrid(*soldier,
-						value.destinationGrid, value.movementMode, value.reverse, &diagnostic))
+						value.destinationGrid, value.movementMode, value.reverse, &diagnostic,
+						value.exitGridPath))
 				{
 					TraceDedicatedCoopMoveRejection("execution-readiness", diagnostic);
 					return CommandDisposition::Discard;
@@ -3460,6 +3461,9 @@ namespace
 				soldier->movement().setReverse(value.reverse);
 				if (value.pendingAction == TacticalPendingActionPolicy::Clear)
 					soldier->pendingAction().clearAction();
+				// Stock's exit walk plans with gfPlotPathToExitGrid only for this
+				// request (JumpIntoAdjacentSector); the steps need no flag.
+				const TacticalActorRouteExecution::ExitGridPathScope exitPath(value.exitGridPath);
 				const bool pathStarted = TacticalActorRouteExecution::requestPath(*soldier,
 					value.destinationGrid, value.movementMode,
 					static_cast<TacticalActorRouteExecution::PathOrigin>(
