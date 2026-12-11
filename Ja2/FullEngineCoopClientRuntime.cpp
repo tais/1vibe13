@@ -1285,6 +1285,18 @@ bool FullEngineCoopClientRuntime::conversationAnswerable(const CoopSession::Coop
 	return false;
 }
 
+bool FullEngineCoopClientRuntime::conversationNpcNickname(const CoopSession::CoopConversation& conversation,
+	std::array<wchar_t, 32>& output) const noexcept
+{
+	output = {};
+	if (!conversation.conversation || !campaignReady() || failed()) return false;
+	const auto* open = impl_->composition->client.conversation();
+	if (!open || open->conversation != conversation.conversation || open->npcProfile != conversation.npcProfile)
+		return false;
+	const auto* view = impl_->scratch.activeView();
+	return view && PassiveCampaignNickname(*view, conversation.npcProfile, output);
+}
+
 bool FullEngineCoopClientRuntime::campaignProfileNickname(std::uint16_t profile, std::array<wchar_t,32>& output) const noexcept
 {
 	output = {};

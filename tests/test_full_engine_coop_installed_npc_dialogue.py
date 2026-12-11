@@ -84,6 +84,29 @@ class NpcDialogueTests(unittest.TestCase):
     def test_quote_text_decodes_utf16_units(self):
         self.assertEqual(dialogue.quote_text({"quote": [34, 87, 104, 121, 34]}), '"Why"')
 
+    def test_approaches_click_stock_rows_and_done(self):
+        rows = [{"word": word, "box": [102, 14 + 16 * index, 197, 26 + 16 * index], "enabled": True}
+                for index, word in enumerate(dialogue.STOCK_WORDS)]
+        panel = {"rows": rows, "done": {"word": "Done", "box": [112, 114, 192, 134], "enabled": True}}
+        self.assertEqual(dialogue.panel_control(panel, 1)["word"], "Friendly")
+        self.assertEqual(dialogue.panel_control(panel, 5)["word"], "Come Again?")
+        self.assertEqual(dialogue.panel_control(panel, 4)["word"], "Recruit", "Recruit is row 5; row 4 is Give")
+        self.assertEqual(dialogue.panel_control(panel, 0)["word"], "Done")
+        self.assertNotIn(28, dialogue.APPROACH_ROWS, "no approach clicks Give")
+        self.assertEqual(dialogue.panel_point(panel, 1), (149, 36))
+        self.assertEqual(dialogue.panel_point(panel, 0), (152, 124))
+
+    def test_panel_point_stays_inside_an_inclusive_region(self):
+        for box in ([0, 0, 0, 0], [5, 7, 6, 8], [102, 14, 197, 26]):
+            x, y = dialogue.centre(box)
+            self.assertTrue(box[0] <= x <= box[2] and box[1] <= y <= box[3])
+
+    def test_panel_seen_summarizes_only_a_drawn_panel(self):
+        self.assertIsNone(dialogue.panel_seen({"panel": {"shown": False}}))
+        self.assertIsNone(dialogue.panel_seen({}))
+        self.assertEqual(dialogue.panel_seen({"panel": {"shown": True, "name": "Fatima", "face": "FACES\\b101.sti",
+                                                        "shaded": False}}), ["Fatima", "FACES\\b101.sti", False])
+
 
 if __name__ == "__main__":
     unittest.main()

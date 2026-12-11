@@ -829,6 +829,56 @@ void ReplyHandOverInput(std::uint64_t request, const std::array<std::uint64_t, 6
 	FlushReply();
 }
 
+// One [left, top, right, bottom] box as JSON.
+void PrintCornerBox(const std::array<std::int32_t, 4>& box) noexcept
+{
+	std::printf("[%d,%d,%d,%d]", int(box[0]), int(box[1]), int(box[2]), int(box[3]));
+}
+
+// Stock's talk panel as the last frame drew it (11.27a): "panel" with its box,
+// the NPC's name, the big face's file, the busy shade, the six rows (word,
+// box, enabled, lit), Done and the subtitle box. Boxes include both corners,
+// as stock's mouse regions do.
+void PrintTalkPanel() noexcept
+{
+	FullEngineCoopClientTalkPanelControls panel;
+	if (!CaptureFullEngineCoopClientTalkPanel(panel)) return;
+	std::printf(",\"panel\":{\"shown\":%s", panel.shown ? "true" : "false");
+	if (panel.shown)
+	{
+		std::fputs(",\"box\":", stdout); PrintCornerBox(panel.panel);
+		std::fputs(",\"name\":", stdout);
+		std::array<char, 24> word{};
+		for (std::size_t i = 0; i + 1 < word.size() && panel.name[i] != '\0'; ++i) word[i] = panel.name[i];
+		PrintMenuWord(word);
+		std::printf(",\"face\":\"");
+		for (const char character : panel.face)
+		{
+			if (character == '\0') break;
+			if (character == '\\') std::fputs("\\\\", stdout);
+			else if (character >= 32 && character < 127 && character != '"') std::printf("%c", character);
+		}
+		std::printf("\",\"shaded\":%s,\"rows\":[", panel.shaded ? "true" : "false");
+		for (std::size_t row = 0; row < panel.rows.size(); ++row)
+		{
+			std::printf("%s{\"word\":", row ? "," : "");
+			PrintMenuWord(panel.words[row]);
+			std::fputs(",\"box\":", stdout); PrintCornerBox(panel.rows[row]);
+			std::printf(",\"enabled\":%s,\"lit\":%s}", panel.rowEnabled[row] ? "true" : "false",
+				panel.rowLit[row] ? "true" : "false");
+		}
+		std::fputs("],\"done\":{\"word\":", stdout);
+		PrintMenuWord(panel.doneWord);
+		std::fputs(",\"box\":", stdout); PrintCornerBox(panel.done);
+		std::printf(",\"enabled\":%s,\"lit\":%s,\"pressed\":%s},\"subtitle\":{\"shown\":%s",
+			panel.doneEnabled ? "true" : "false", panel.doneLit ? "true" : "false",
+			panel.donePressed ? "true" : "false", panel.subtitleShown ? "true" : "false");
+		if (panel.subtitleShown) { std::fputs(",\"box\":", stdout); PrintCornerBox(panel.subtitle); }
+		std::fputs("}", stdout);
+	}
+	std::fputs("}", stdout);
+}
+
 void ReplyConversation(std::uint64_t request) noexcept
 {
 	CoopSession::CoopConversation c;
@@ -860,6 +910,7 @@ void ReplyConversation(std::uint64_t request) noexcept
 					unsigned(view.lastReceipt.status), unsigned(view.lastReceipt.reason));
 			else std::fputs("null", stdout);
 		}
+		PrintTalkPanel();
 	}
 	std::fputs("}", stdout); FlushReply();
 }
@@ -887,33 +938,6 @@ void ReplyExitGrids(std::uint64_t request) noexcept
 		std::fputs("]", stdout);
 	}
 	std::fputs("}", stdout); FlushReply();
-}
-
-// Queues one shipping Screen key pair: K (talk to the nearest NPC) when no
-// conversation is open, or an answer (1..5, 0 = Esc leave) to the exact open one.
-void ReplyConversationInput(std::uint64_t request, std::uint64_t conversation, std::uint64_t approach,
-	unsigned& count) noexcept
-{
-	CoopSession::CoopConversation c;
-	const bool open = GetFullEngineCoopClientRuntime().conversation(c) && c.conversation;
-	// Stock opens a conversation with a click on the NPC under its talk cursor
-	// (11.4): MOUSE_AT and CLICK do that; this verb only answers one.
-	if (conversation == 0)
-	{ ReplyError(request, "a conversation opens with a click on the NPC (stock's talk cursor): MOUSE_AT and CLICK"); return; }
-	if (count >= MaximumCampaignUiInputs || GetCurrentScreen() != GAME_SCREEN || GetInputQueueStatistics().queued ||
-		!open || c.conversation != conversation || c.speaking || approach > 5 ||
-		(c.npcSource && approach != 0) || !GetFullEngineCoopClientRuntime().conversationAnswerable(c))
-	{ ReplyError(request, "conversation input requires the exact visible conversation state and an idle input queue"); return; }
-	const UINT32 key = approach == 0 ? UINT32(ESC) : UINT32('0' + approach);
-	++count;
-	const auto before = GetInputQueueStatistics();
-	QueueEvent(KEY_DOWN, key, 0); QueueEvent(KEY_UP, key, 0);
-	const auto after = GetInputQueueStatistics();
-	if (after.accepted - before.accepted != 2 || after.queued != 2 || after.dropped != before.dropped)
-	{ ReplyError(request, "conversation key pair was not queued completely; input budget consumed"); return; }
-	std::printf("%s{\"request\":%llu,\"kind\":\"conversation_input\",\"queued\":true,\"key\":%u,\"queued_events\":2,\"input_count\":%u}",
-		ReplyPrefix, static_cast<unsigned long long>(request), static_cast<unsigned>(key), count);
-	FlushReply();
 }
 
 void ReplySurrenderUi(std::uint64_t request) noexcept
@@ -4330,18 +4354,6 @@ private:
 				values[2] > UINT16_MAX || values[3] > UINT16_MAX || values[4] == 0)
 				ReplyError(request, "ATTACH_INPUT needs actor slot, incarnation, source, target and inventory revision");
 			else ReplyAttachInput(request, values, inventoryUiInputs_);
-			return;
-		}
-		if (operation == "CONVERSATION_INPUT")
-		{
-			std::array<std::uint64_t, 2> values{}; bool parsed = true;
-			for (auto& value : values)
-			{
-				std::string_view token;
-				if (!cursor.next(token) || !ParseInteger(token, value)) { parsed = false; break; }
-			}
-			if (!parsed || !cursor.exhausted()) ReplyError(request, "CONVERSATION_INPUT needs conversation (0 = talk) and approach");
-			else ReplyConversationInput(request, values[0], values[1], campaignUiInputs_);
 			return;
 		}
 		if (operation == "CONVERSATION")

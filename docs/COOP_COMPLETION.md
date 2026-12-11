@@ -3475,8 +3475,9 @@ one open conversation, or an empty record: its identity, the NPC and merc
 still being spoken, and the current subtitle (up to 240 UTF-16 units). The
 server observes the panel with `CaptureDedicatedCoopConversation`, which never
 opens, advances or closes it, and publishes a new revision to every ready peer
-whenever the content changes. Clients draw the NPC's name and the wrapped
-subtitle at the top of the tactical view, in place of the medical lane.
+whenever the content changes. Clients first drew the NPC's name and the
+wrapped subtitle at the top of the tactical view; since 11.27a they draw
+stock's talk panel.
 
 ### Starting and answering
 
@@ -3495,7 +3496,9 @@ Two tactical intents drive it:
 - `Converse` (kind 16: conversation identity plus approach; 1 friendly,
   2 direct, 3 threaten, 4 recruit, 5 repeat, 0 leave). While a conversation is
   open the client is modal, as the stock panel is: only the answering player's
-  `1`-`5` and `Esc` do anything, shown as a hint once the line has been spoken.
+  answers do anything. They were the keys `1`-`5` and `Esc`, shown as a hint
+  once the line had been spoken; since 11.27a they are clicks on the panel's
+  rows and Done, and Esc.
   The server binds the answer to the published conversation, its merc and its
   initiator, and retains `AuthoritativeConverseCommand` (journal tag 40). At
   execution it re-checks that exact panel is open and idle, then runs only the
@@ -5553,7 +5556,8 @@ The door and weapon-mode probes both met it.
   conversation through the existing talk intent. The client's K for this is
   gone. An NPC qualifies when he is a named, friendly, conscious actor of
   another team on the merc's level within four tiles, the rules K used.
-- Answering stays as before: 1 to 5 choose an approach, Esc leaves.
+- Answering stayed as before (1 to 5 choose an approach, Esc leaves) until
+  11.27a moved it onto stock's talk panel.
 - Not yet: stock walks the merc over to a far NPC first; here the merc must
   be within four tiles (11.8 adds the walk-up). Giving an item still uses the inventory's K;
   stock's drag onto the NPC comes with the inventory slice.
@@ -5565,7 +5569,7 @@ Installed evidence (`full_engine_coop_installed_npc_dialogue.py`): client A
 walks its merc next to Fatima, puts the mouse on her (talk cursor) and clicks.
 The talk panel opens on both clients and the conversation runs as before. The
 driver's `CONVERSATION_INPUT` no longer opens a conversation; it only answers
-one.
+one (11.27a removed it: the probes click the panel).
 
 Negative control (the click on the NPC not talking, the talk cursor still
 shown): the probe fails with "the command neither completed nor was refused".
@@ -9448,3 +9452,138 @@ Left:
   no longer matches) keeps the exit grid but makes no surface edits.
 - Clients still draw the map file's structures, so the moved crate and the
   trapdoor graphic do not show on them.
+
+## 11.27a: conversations in stock's talk panel
+
+Before, an open conversation showed as one HUD line at the top of the
+tactical view (the NPC's name and the subtitle, wrapped over two lines), and
+the player who could answer chose with the keys 1 to 5 and Esc, which a hint
+line named. Stock shows its talk panel (`Tactical/Interface Dialogue.cpp`)
+and answers with the mouse. Now both clients draw stock's panel while the
+server's conversation is open:
+
+- **Where.** As `InitTalkingMenu`: centred on the top corner of the NPC's
+  tile on this player's screen when the conversation opens, and kept there
+  while the camera moves. The panel stays on the screen (the right edge is
+  checked first, then the left), below the view's top and above the bottom
+  panel (that check runs last and wins). The NPC's tile comes from the
+  client's snapshot; when this player does not see the NPC, the merc's tile
+  is used, else the view's centre. Stock's own `ConvertGridNoToXY` and
+  `CellXYToScreenXY` place it.
+- **What.** Stock's pictures and layout: `talkbox1.sti` for the panel, the
+  NPC's big face (frame 0 of `FACES\b<index>.sti`, `IMPFACES\` for an IMP,
+  `FACES\placeholder.sti` when the file is missing), the nickname in
+  `MILITARYFONT1` colour 33, the six words (Come Again?, Friendly, Direct,
+  Threaten, Give, Recruit) black with the military shadow, or white with the
+  default shadow under the mouse, and Done (`talkbox2.sti` frame 3, frame 4
+  while held), drawn as the button system draws it. The words are stock's
+  own (`zTalkMenuStrings`, `zDialogActions[0]`); the panel's files do not
+  include `Text.h`.
+- **While a line is spoken.** Stock's busy look: the shade over the menu,
+  the rows unlit and Done disabled (its picture, word and shade). The
+  subtitle stands in a basic merc popup box 200 wide beside the panel:
+  below it, else left, else above, else right, worked out for each line.
+- **Who may use it.** The player who may answer (the initiator, or the
+  merc's owner when native gameplay opened the conversation) gets the rows
+  and Done once the line is spoken. The other player sees stock's busy look
+  the whole time, so nothing looks clickable, and no new words were added.
+  In an NPC-to-NPC scene the rows stay shaded (the server accepts only
+  leaving there) and Done works for every player with mercs.
+- **Input.** While a conversation is open the panel takes every key and
+  click, as stock's screen region does. A row answers when the left button
+  is released over it, wherever it was pressed (the mouse system sends the
+  release to the region under the mouse). Done answers when released where
+  it was pressed, as stock's buttons do, and Esc when released, as
+  `HandleTalkingMenuKeys` does. Come Again?, Friendly, Direct, Threaten and
+  Recruit send stock's approaches through the existing `Converse` intent.
+  Give (for an NPC who deals in nothing) leaves the conversation and then
+  opens the talking merc's inventory panel, as stock's does.
+- **Around it.** When a panel opens, the door menu, any action cursor (fire,
+  melee, throw, aid), the first-aid selection and destination entry close,
+  as stock's `EraseInterfaceMenus` closes its menus. The cursor is stock's
+  arrow everywhere. No hover picks a cursor, locks a target, labels an actor
+  or asks for a preview. The message lines hide
+  (`HideMessagesDuringNPCDialogue`).
+
+The server does not change: the record, the intents and their checks are
+those of Phase 2.1.
+
+Tests:
+- The panel's rules are a pure header
+  (`Ja2/FullEngineCoopClientTalkPanelPolicy.h`) with stock's numbers, each
+  next to its `#define` name, tested in
+  `full_engine_coop_client_cursor_policy_tests`: the placement and which
+  check wins, the mouse regions (both corners inside; the three rows of
+  pixels between rows answer nothing), all eight answerable, speaking and
+  NPC-to-NPC cases, and the subtitle box's side and place for each side.
+- Ratchet: the policy's numbers, clamp order, subtitle order and row table;
+  the renderer's pictures, face files, drawing order, colours, shade, popup
+  box and disabled Done; the Screen's input order (the panel right after the
+  message boxes), its row, Done and Esc rules, stock's words and the arrow;
+  the hidden message lines; the test client's report. Forbidden: the old
+  hint words, the 1-5 keys, the HUD lane, and the test client's key verb.
+- The test client's `CONVERSATION` reply now carries the drawn panel: its
+  box, name, face file, busy look, the six rows (word, box, enabled, lit),
+  Done and the subtitle box. Its `CONVERSATION_INPUT` key verb is gone: the
+  probes click the panel with `MOUSE_AT` and `CLICK` and press Esc with
+  `TACTICAL_KEY`.
+- The NPC dialogue probe answers every conversation on the panel, and now
+  gives Enrico's letter the stock way: it talks to Fatima, clicks Give, and
+  in the inventory that opens takes the letter and clicks her with it.
+  Before it leaves the basement it lets Ira's last panel close (see below).
+  The exit-grid probe and the campaign driver share these steps.
+
+Installed evidence (`full_engine_coop_installed_npc_dialogue.py`, 1366x768;
+kept in `coop-artifacts/runs/1127a-talk-panel`):
+- Client B talked to Fatima from 46 tiles away (stock's walk-up) and left
+  with Esc on the panel.
+- Client A's click on Fatima opened the panel on both clients at
+  (578,248)-(789,380), with "Fatima" and her face `FACES\b101.sti`. Once
+  "Why are you here?" had been said, A's panel offered its rows and Done; B's
+  kept stock's busy look, and B's click on Friendly sent nothing. The
+  engine's screenshots of both panels match stock's panel.
+- A's click on Friendly brought her reply. While it was said, both panels
+  showed the busy look with the subtitle box below the panel, at
+  (583,380)-(783,439). A's Done closed the panel on both clients.
+- Give: A talked to her again and clicked Give (row 4, (680,326)-(775,338)).
+  The panel closed on both clients, the talking merc's inventory opened on A
+  only, and A gave her the letter with the item cursor: "Hmmm... A letter
+  from Enrico Chivaldori. He has not forgotten us...".
+- In the basement, Miguel's NPC-to-NPC scene showed shaded rows and an
+  enabled Done (`FACES\b57.sti`), and a player's Done closed it.
+- After Ira joined, her last line ("I'm afraid my marksmanship is a little
+  weak for a soldier. ... I'll lead the way.") kept the panel up until stock's
+  leave-hideout action closed it and took the squad up to A10; the run went
+  on to A9 as before.
+- The first run of this step failed in the basement: it looked for the exit
+  cursor right after Ira joined, and under her open panel the client showed
+  stock's arrow for the whole ten seconds it waited. The old client showed
+  the exit cursor over an open panel; stock does not. So the leave-hideout
+  action does not follow the recruitment at once, as 11.26 read the log: it
+  comes when her last line has been said, which took over ten seconds here.
+  The probe now waits for that panel to close first.
+- The exit-grid probe, which shares the steps up to the basement, passed
+  with the same Give: row 4 at the same place, the inventory opened on the
+  acting client only, the letter taken.
+
+Negative controls:
+- Ratchet, on a copy of the tree: with the clamp's x checks swapped, Done
+  answering without its press, and the old key verb named in the test
+  client, the ratchet reported all three.
+- Probe: with a client whose approach rows answer nothing (Esc and Done
+  unchanged), the NPC dialogue probe failed at A's Friendly: "client-a: the
+  command neither completed nor was refused". B's Esc from afar, both panel
+  checks and B's refused click had passed before it.
+
+Left (11.27b and later):
+- A dealer's Give (buy and sell), and stock's ten-second wait of the NPC
+  after Give.
+- A click on the name (stock's "who are you"), a click on the panel or the
+  subtitle to cut a line short, and Backspace. Stock's Esc also closes the
+  panel while the last line is still being said (its queue is empty); here
+  Esc and Done wait until the line has been spoken.
+- The face does not blink or talk, Elliot's moods are not shown, and a
+  player who does not see the NPC gets the placeholder face: the record does
+  not carry the face yet.
+- The item pointer is not dropped when a panel opens (stock's
+  `CancelItemPointer`).

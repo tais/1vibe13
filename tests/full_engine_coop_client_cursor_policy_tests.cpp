@@ -1,6 +1,7 @@
 #include "Ja2/FullEngineCoopClientCursorPolicy.h"
 #include "Ja2/FullEngineCoopClientEdgeScroll.h"
 #include "Ja2/FullEngineCoopClientItemWalk.h"
+#include "Ja2/FullEngineCoopClientTalkPanelPolicy.h"
 
 #include <cstdio>
 
@@ -337,6 +338,66 @@ int main()
 		walk.arm(7, TacticalEntityId{}, 6451, 50);
 		Check(!walk.armed(), "no merc, no walk");
 	}
+	{
+		// Stock's talk panel (11.27a), InternalInitTalkingMenu's placement:
+		// centred on the anchor, x kept on the screen (right edge, then left),
+		// y below the view's top, then above the bottom panel's line.
+		constexpr std::int32_t W = 200, H = 150, Screen = 640, Top = 20, Line = 360;
+		const auto at = [](TalkPanelPoint point, std::int32_t x, std::int32_t y) { return point.x == x && point.y == y; };
+		Check(at(TalkPanelPlace(320, 200, W, H, Screen, Top, Line), 220, 125), "the panel is centred on the anchor");
+		Check(at(TalkPanelPlace(600, 200, W, H, Screen, Top, Line), 440, 125), "the right edge stays on the screen");
+		Check(at(TalkPanelPlace(50, 200, W, H, Screen, Top, Line), 0, 125), "the left edge stays on the screen");
+		Check(at(TalkPanelPlace(320, 30, W, H, Screen, Top, Line), 220, 20), "the panel stays below the view's top");
+		Check(at(TalkPanelPlace(320, 340, W, H, Screen, Top, Line), 220, 210), "the panel stays above the bottom panel");
+		Check(at(TalkPanelPlace(320, 0, W, 400, Screen, Top, Line), 220, -40), "the bottom check runs last and wins");
+		Check(at(TalkPanelPlace(320, 200, 700, H, Screen, Top, Line), 0, 125), "the left check runs last and wins");
+
+		// The mouse regions: both corners inside, rows 12 high every 16, so
+		// the three rows of pixels between rows answer nothing.
+		const TalkPanelPoint panel{100, 50};
+		const TalkPanelRegion first = TalkPanelRowRegion(panel, 0);
+		Check(first.left == 202 && first.top == 64 && first.right == 297 && first.bottom == 76, "row 0's region");
+		Check(first.contains(202, 64) && first.contains(297, 76), "a region holds both of its corners");
+		Check(!first.contains(298, 70) && !first.contains(201, 70), "a region ends at its corners");
+		Check(TalkPanelRowAt(panel, 250, 76) == 0 && TalkPanelRowAt(panel, 250, 80) == 1, "rows 0 and 1");
+		Check(TalkPanelRowAt(panel, 250, 77) == -1 && TalkPanelRowAt(panel, 250, 79) == -1, "the gap between rows");
+		Check(TalkPanelRowAt(panel, 250, 156) == 5 && TalkPanelRowAt(panel, 250, 157) == -1, "row 5 is the last");
+		Check(TalkPanelRowAt(panel, 200, 70) == -1, "left of the rows is the face");
+		const TalkPanelRegion done = TalkPanelDoneRegion(panel, 80, 20);
+		Check(done.left == 212 && done.top == 164 && done.right == 292 && done.bottom == 184, "Done's region");
+		const TalkPanelRegion name = TalkPanelNameRegion(panel);
+		Check(name.left == 105 && name.top == 164 && name.right == 197 && name.bottom == 179, "the name's region");
+		Check(TalkPanelRowApproaches[0] == 5 && TalkPanelRowApproaches[1] == 1 && TalkPanelRowApproaches[2] == 2 &&
+			TalkPanelRowApproaches[3] == 3 && TalkPanelRowApproaches[4] == 28 && TalkPanelRowApproaches[5] == 4 &&
+			TalkPanelGiveRow == 4, "the rows' approaches in stock's order");
+
+		// Who may use it: stock's busy look while the line is spoken, for a
+		// player who may not answer, and over the rows of an NPC-to-NPC scene.
+		for (int answerable = 0; answerable < 2; ++answerable)
+			for (int speaking = 0; speaking < 2; ++speaking)
+				for (int npcSource = 0; npcSource < 2; ++npcSource)
+				{
+					const TalkPanelState state = TalkPanelStateFor(answerable != 0, speaking != 0, npcSource != 0);
+					Check(state.rowsEnabled == (answerable && !speaking && !npcSource), "rows answer only when free");
+					Check(state.doneEnabled == (answerable && !speaking), "Done answers when the line is spoken");
+					Check(state.shaded == !state.rowsEnabled, "the menu is shaded when its rows answer nothing");
+				}
+
+		// The subtitle box: below, else left, else above, else right.
+		using Side = TalkPanelSubtitleSide;
+		Check(TalkPanelSubtitleSideFor({100, 50}, H, 200, 60, Top, Line) == Side::Bottom, "below when it fits");
+		Check(TalkPanelSubtitleSideFor({100, 150}, H, 50, 60, Top, Line) == Side::Left, "left when below does not fit");
+		Check(TalkPanelSubtitleSideFor({100, 150}, H, 100, 60, Top, Line) == Side::Top,
+			"above when neither below nor left fits (left needs x - width > 0)");
+		Check(TalkPanelSubtitleSideFor({100, 70}, H, 150, 160, Top, Line) == Side::Right, "right otherwise");
+		const auto placed = [&](Side side, std::int32_t x, std::int32_t y)
+		{ return at(TalkPanelSubtitlePosition(side, {100, 150}, W, H, 60, 40), x, y); };
+		Check(placed(Side::Bottom, 170, 300), "below: centred under the panel");
+		Check(placed(Side::Left, 40, 205), "left: against the panel, centred on its height");
+		Check(placed(Side::Top, 170, 110), "above: centred over the panel");
+		Check(placed(Side::Right, 301, 205), "right: one pixel past the panel");
+	}
+
 	if (failures == 0) std::puts("co-op client cursor policy: all checks passed");
 	return failures == 0 ? 0 : 1;
 }

@@ -38,6 +38,7 @@
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientTacticalPlotRenderer.h"
 #include "FullEngineCoopClientTacticalPresentation.h"
+#include "FullEngineCoopClientTalkPanel.h"
 
 #include "Cursor Control.h"
 #include "Cursors.h"
@@ -881,25 +882,133 @@ TacticalEntityId NearestTalkTarget(const FullEngineCoopClientControllerView& vie
 	return best;
 }
 
-// While a conversation is open it is modal, as the stock talk panel is: its
-// answering player chooses 1-5 (friendly, direct, threaten, recruit, repeat)
-// or Esc to leave; nothing else reaches tactical commands for either player.
-bool HandleConversationKey(UINT32 key, UINT32 eventKind, FullEngineCoopClientControllerView& view) noexcept
+// Stock's talk panel (11.27a). While the authority's conversation is open it
+// stands for every player, centred where the NPC stood on this player's
+// screen when it opened (InitTalkingMenu) and kept there while the camera
+// moves; conversationAnswerable decides who may use it (TalkPanelStateFor).
+// It takes every key and click, as stock's ScreenRegion and
+// HandleTalkingMenuKeys do.
+FullEngineCoopClientTalkPanel TalkPanel;
+std::uint32_t TalkPanelConversation = 0;  // the conversation the anchor was fixed for
+TalkPanelPoint TalkPanelAnchor{};
+bool TalkPanelDonePressed = false;        // the left button went down on Done
+// Stock's Give row (not a dealer): the panel closes, then the merc's
+// inventory panel opens (gfSwitchPanel to SM_PANEL).
+std::uint32_t TalkPanelGiveConversation = 0;
+TacticalEntityId TalkPanelGiveMerc{};
+bool TalkPanelGiveDue = false;
+bool TalkPanelDrawn = false;
+FullEngineCoopClientTalkPanelView TalkPanelShown;
+std::array<wchar_t, 32> TalkPanelName{};
+std::array<wchar_t, CoopSession::CoopConversationQuoteUnits + 1> TalkPanelQuote{};
+
+bool OpenConversation(CoopSession::CoopConversation& conversation) noexcept
 {
-	auto& runtime = GetFullEngineCoopClientRuntime();
+	return GetFullEngineCoopClientRuntime().conversation(conversation) && conversation.conversation != 0;
+}
+
+// Follows the authority's conversation; true while one is open. A new one
+// fixes the panel's anchor once the tactical view is up: the NPC's tile, its
+// merc's when this player does not see the NPC, else the view's centre. As
+// InternalInitTalkingMenu's EraseInterfaceMenus, it also closes the door menu
+// and any half-made order. When a panel closes after stock's Give row, the
+// merc's inventory panel is due.
+bool SynchronizeTalkPanel(const FullEngineCoopClientPresentationView* presentation) noexcept
+{
 	CoopSession::CoopConversation conversation;
-	if (!runtime.conversation(conversation) || !conversation.conversation) return false;
-	if (eventKind != KEY_DOWN || !runtime.conversationAnswerable(conversation) || conversation.speaking) return true;
-	std::uint8_t approach = 0xFF;
-	if (key >= '1' && key <= '5' && !conversation.npcSource) approach = static_cast<std::uint8_t>(key - '0');
-	else if (key == ESC) approach = CoopSession::TacticalConverseLeave;
-	if (approach == 0xFF) return true;
+	const bool open = OpenConversation(conversation);
+	if (TalkPanelConversation != 0 && (!open || conversation.conversation != TalkPanelConversation))
+	{
+		TalkPanelGiveDue = !open && TalkPanelGiveConversation == TalkPanelConversation;
+		TalkPanelConversation = 0;
+		TalkPanelDonePressed = false;
+	}
+	if (!open)
+	{
+		TalkPanelGiveConversation = 0;
+		return false;
+	}
+	TalkPanelGiveDue = false;
+	if (TalkPanelConversation == conversation.conversation) return true;
+	if (presentation == nullptr || !GetFullEngineCoopClientPresentationReadiness().ready()) return true;
+	TalkPanelPoint anchor{(gsVIEWPORT_START_X + gsVIEWPORT_END_X) / 2,
+		(gsVIEWPORT_WINDOW_START_Y + gsVIEWPORT_WINDOW_END_Y) / 2};
+	const TacticalActorSnapshot* at = nullptr;
+	if (presentation->snapshot != nullptr)
+	{
+		at = presentation->snapshot->find(conversation.npc);
+		if (at == nullptr) at = presentation->snapshot->find(conversation.merc);
+	}
+	if (at != nullptr) (void)FullEngineCoopClientTalkPanel::anchorAt(at->grid, anchor);
+	TalkPanelConversation = conversation.conversation;
+	TalkPanelAnchor = anchor;
+	TalkPanelDonePressed = false;
+	if (Controller.selectingDoor()) Controller.cancelDoorSelection();
+	if (Controller.targetingAttack() ||
+		Controller.actionCursor() != FullEngineCoopClientController::ActionCursor::None)
+		Controller.cancelActionCursor();
+	if (Controller.selectingFirstAid()) Controller.cancelFirstAidSelection();
+	if (Controller.enteringDestination()) Controller.cancelDestinationEntry();
+	return true;
+}
+
+// One answer to the open conversation, as the panel's row or Done sends it.
+// Any answer but Give drops a Give that did not close the panel.
+void AnswerTalkPanel(const CoopSession::CoopConversation& conversation, std::uint8_t approach,
+	FullEngineCoopClientControllerView& view, bool give = false) noexcept
+{
+	TalkPanelGiveConversation = give ? conversation.conversation : 0;
+	TalkPanelGiveMerc = give ? conversation.merc : TacticalEntityId{};
 	FullEngineCoopClientIntentRequest request;
 	// An NPC-to-NPC scene is closed with one of this player's own mercs.
 	request.actor = conversation.npcSource ? Controller.selectedActor() : conversation.merc;
 	request.payload = CoopSession::ConverseTacticalIntent{conversation.conversation, approach};
 	request.valid = view.outstandingCommandId == 0;
 	(void)Submit(request, view);
+}
+
+// While a conversation is open the panel takes every event. Esc leaves when
+// released, as HandleTalkingMenuEscape (stock acts on KEY_UP). A row answers
+// when the left button is released over it: MSYS sends LBUTTON_UP to the
+// region under the mouse, wherever the press was. Done leaves when released
+// where it was pressed, as stock's buttons do. Row 4 is stock's Give for an
+// NPC who deals in nothing: the panel closes and the merc's inventory panel
+// opens (dealers' buy and sell come with 11.27b).
+bool HandleTalkPanelInput(const InputAtom& event, FullEngineCoopClientControllerView& view) noexcept
+{
+	CoopSession::CoopConversation conversation;
+	if (!OpenConversation(conversation)) return false;
+	const TalkPanelState state = TalkPanelStateFor(
+		GetFullEngineCoopClientRuntime().conversationAnswerable(conversation), conversation.speaking,
+		conversation.npcSource);
+	const std::int32_t x = static_cast<std::int32_t>(_EvMouseX(&event));
+	const std::int32_t y = static_cast<std::int32_t>(_EvMouseY(&event));
+	switch (event.usEvent)
+	{
+	case KEY_UP:
+		if (event.usParam == ESC && state.doneEnabled)
+			AnswerTalkPanel(conversation, CoopSession::TacticalConverseLeave, view);
+		break;
+	case LEFT_BUTTON_DOWN:
+		TalkPanelDonePressed = state.doneEnabled && TalkPanel.doneAt(x, y);
+		break;
+	case LEFT_BUTTON_UP:
+	{
+		const std::int32_t row = TalkPanel.rowAt(x, y);
+		if (state.rowsEnabled && row >= 0)
+		{
+			if (static_cast<std::size_t>(row) == TalkPanelGiveRow)
+				AnswerTalkPanel(conversation, CoopSession::TacticalConverseLeave, view, true);
+			else AnswerTalkPanel(conversation, TalkPanelRowApproaches[static_cast<std::size_t>(row)], view);
+		}
+		else if (TalkPanelDonePressed && state.doneEnabled && TalkPanel.doneAt(x, y))
+			AnswerTalkPanel(conversation, CoopSession::TacticalConverseLeave, view);
+		TalkPanelDonePressed = false;
+		break;
+	}
+	default:
+		break;
+	}
 	return true;
 }
 
@@ -1958,6 +2067,11 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			RetirementConfirmation.cancel();
 			continue;
 		}
+		if (HandleTalkPanelInput(event, view))
+		{
+			RetirementConfirmation.cancel();
+			continue;
+		}
 		const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);
 		medicalModal = medicalModal || Controller.selectingFirstAid();
 		if (medical.consumed)
@@ -1967,11 +2081,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			continue;
 		}
 		const UINT32 key = event.usParam;
-		if ((event.usEvent == KEY_DOWN || event.usEvent == KEY_UP) && HandleConversationKey(key, event.usEvent, view))
-		{
-			RetirementConfirmation.cancel();
-			continue;
-		}
 		// Stock Alt+X leaves the game; here it leaves the co-op session.
 		const bool leaveKey = (key == 'x' || key == 'X') &&
 			(event.usEvent == KEY_UP || (event.usKeyState & ALT_DOWN) != 0);
@@ -5148,6 +5257,9 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	FullEngineCoopClientCursorInput input;
 	// Stock's plain arrow over a message box (11.24, 11.25).
 	if (TacticalBoxShown() || CampaignBoxDrawn) return input;
+	// And everywhere while the talk panel is up (11.27a).
+	CoopSession::CoopConversation conversation;
+	if (OpenConversation(conversation)) return input;
 	// The tactical presentation is ready only while the tactical view is
 	// shown (the world unloads for the map).
 	input.ready = GetFullEngineCoopClientPresentationReadiness().ready();
@@ -5335,36 +5447,52 @@ void HandleFullEngineCoopClientScreen() noexcept
 	InvalidateScreen();
 }
 
-// An open native conversation on the authority owns the HUD lane: the speaker
-// and the current subtitle, wrapped over two lines.
-bool RenderConversationLane() noexcept
+// Stock's talk panel over the tactical view while a conversation is open
+// (RenderTalkingMenu). The Screen chooses the words (stock's own, from
+// Text.h), the NPC's nickname and face, and who may use the panel; the
+// renderer draws it. True while a conversation is open.
+bool RenderTalkPanel() noexcept
 {
+	auto& runtime = GetFullEngineCoopClientRuntime();
+	FullEngineCoopClientPresentationView presentation;
+	const bool havePresentation = runtime.presentationView(presentation);
 	CoopSession::CoopConversation conversation;
-	if (!GetFullEngineCoopClientRuntime().conversation(conversation) || !conversation.conversation) return false;
-	std::array<wchar_t, CoopSession::CoopConversationQuoteUnits + 1> quote{};
-	for (std::size_t i = 0; i < conversation.quoteLength; ++i) quote[i] = static_cast<wchar_t>(conversation.quote[i]);
-	std::array<wchar_t, TacticalActorDisplayNameCodeUnits + 1> name{};
-	FullEngineCoopClientPresentationView view;
-	if (GetFullEngineCoopClientRuntime().presentationView(view) && view.snapshot)
-		if (const auto* npc = view.snapshot->find(conversation.npc))
-			for (std::size_t i = 0; i < TacticalActorDisplayNameCodeUnits; ++i)
-				name[i] = static_cast<wchar_t>(npc->presentation.displayNameUtf16[i]);
-	SetFontForeground(FONT_MCOLOR_LTYELLOW);
-	constexpr std::size_t lineUnits = 96;
-	std::array<wchar_t, lineUnits + 1> first{};
-	const std::size_t length = std::wcslen(quote.data());
-	std::size_t split = length <= lineUnits ? length : lineUnits;
-	if (length > lineUnits)
-		for (std::size_t i = lineUnits; i > lineUnits / 2; --i)
-			if (quote[i] == L' ') { split = i; break; }
-	std::wmemcpy(first.data(), quote.data(), split);
-	mprintf(12, 46, L"%ls%ls %ls", name[0] ? name.data() : L"NPC", conversation.speaking ? L" (speaking)" : L":",
-		first.data());
-	if (split < length) mprintf(12, 62, L"%ls", quote.data() + split + (quote[split] == L' ' ? 1 : 0));
-	else if (!conversation.speaking && GetFullEngineCoopClientRuntime().conversationAnswerable(conversation))
-		mprintf(12, 62, conversation.npcSource ? L"Esc: leave"
-			: L"1 friendly  2 direct  3 threaten  4 recruit  5 repeat   Esc: leave");
-	SetFontForeground(FONT_MCOLOR_LTGRAY);
+	const bool open = SynchronizeTalkPanel(havePresentation ? &presentation : nullptr) &&
+		OpenConversation(conversation) && conversation.conversation == TalkPanelConversation;
+	if (!open)
+	{
+		if (TalkPanelDrawn) TalkPanel.render(nullptr);
+		TalkPanelDrawn = false;
+		return OpenConversation(conversation);
+	}
+	TalkPanelShown = {};
+	TalkPanelShown.anchor = TalkPanelAnchor;
+	TalkPanelName = {};
+	if (!runtime.conversationNpcNickname(conversation, TalkPanelName) && havePresentation &&
+		presentation.snapshot != nullptr)
+		if (const auto* npc = presentation.snapshot->find(conversation.npc))
+			for (std::size_t i = 0; i < TacticalActorDisplayNameCodeUnits && i + 1 < TalkPanelName.size(); ++i)
+				TalkPanelName[i] = static_cast<wchar_t>(npc->presentation.displayNameUtf16[i]);
+	TalkPanelShown.name = TalkPanelName.data();
+	for (std::size_t row = 0; row < TalkPanelRows; ++row) TalkPanelShown.words[row] = zTalkMenuStrings[row];
+	TalkPanelShown.done = zDialogActions[0];
+	TalkPanelQuote = {};
+	for (std::size_t i = 0; i < conversation.quoteLength && i < CoopSession::CoopConversationQuoteUnits; ++i)
+		TalkPanelQuote[i] = static_cast<wchar_t>(conversation.quote[i]);
+	TalkPanelShown.quote = TalkPanelQuote.data();
+	TalkPanelShown.speaking = conversation.speaking;
+	TalkPanelShown.state = TalkPanelStateFor(runtime.conversationAnswerable(conversation), conversation.speaking,
+		conversation.npcSource);
+	// The mouse lights the row or Done under it (TalkPanelMoveCallback).
+	const std::int32_t mouseX = gusMouseXPos, mouseY = gusMouseYPos;
+	TalkPanelShown.litRow = TalkPanel.rowAt(mouseX, mouseY);
+	TalkPanelShown.doneLit = TalkPanel.doneAt(mouseX, mouseY);
+	TalkPanelShown.donePressed = TalkPanelDonePressed && TalkPanelShown.doneLit;
+	if (havePresentation && presentation.snapshot != nullptr)
+		if (const auto* npc = presentation.snapshot->find(conversation.npc))
+			TalkPanelShown.face = npc->presentation.portrait;
+	TalkPanel.render(&TalkPanelShown);
+	TalkPanelDrawn = TalkPanel.drawn().shown;
 	return true;
 }
 
@@ -5398,7 +5526,7 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 
 	// Clear the fixed HUD lane even when another modal suppresses its text.
 	ColorFillVideoSurfaceArea(FRAME_BUFFER, 8, 44, std::min(638, static_cast<int>(SCREEN_WIDTH) - 8), 78, 0);
-	const bool conversationShown = RenderConversationLane();
+	const bool conversationShown = RenderTalkPanel();
 
 	// GAME_SCREEN uses this overlay, while RenderPresentation owns INIT fallback.
 	// Observe only: queued input retains responsibility for modal revocation.
@@ -5737,14 +5865,24 @@ void HandleFullEngineCoopClientInput() noexcept
 	CampaignHireInput.reset();
 	FullEngineCoopClientControllerView view = ControllerView(presentation);
 	Controller.synchronize(view);
+	// Stock's talk panel holds the mouse while it is up (11.27a): no hover
+	// picks a cursor, a lock, an item label or a preview under it. Once a
+	// panel closed after its Give row, the merc's inventory panel opens.
+	const bool talking = SynchronizeTalkPanel(&presentation);
+	if (!talking && TalkPanelGiveDue)
+	{
+		TalkPanelGiveDue = false;
+		if (Controller.selectActor(view, TalkPanelGiveMerc)) (void)Controller.openInventory(view);
+		TalkPanelGiveMerc = {};
+	}
 	// The mouse over an enemy picks the action cursor and locks the gun before
 	// this frame's clicks, and the locked shot's preview is asked for (11.1, 10.8).
-	RefreshActionCursor(presentation, view);
+	if (!talking) RefreshActionCursor(presentation, view);
 	RefreshDoorMenu(presentation, view);
 	RefreshItemWalk(presentation, view);
 	RefreshExitWalk(presentation);
-	RefreshItemHover(presentation, view);
-	RefreshShotPreview(presentation);
+	if (!talking) RefreshItemHover(presentation, view);
+	if (!talking) RefreshShotPreview(presentation);
 	RefreshMouseEdgeScroll(presentation);
 	HandleInput(presentation, view, retirementEligible, medicalAtFrameStart);
 }
@@ -5871,6 +6009,48 @@ bool CaptureFullEngineCoopClientReturnToMapControls(FullEngineCoopClientReturnTo
 	}
 	output.exitTile = output.exitArmed ? ExitMenuTile : -1;
 	output.exitWalking = ExitWalk.armed();
+	return true;
+}
+
+bool CaptureFullEngineCoopClientTalkPanel(FullEngineCoopClientTalkPanelControls& output) noexcept
+{
+	output = {};
+	CoopSession::CoopConversation conversation;
+	if (!OpenConversation(conversation)) return false;
+	output.conversation = conversation.conversation;
+	const FullEngineCoopClientTalkPanelDrawn& drawn = TalkPanel.drawn();
+	output.shown = TalkPanelDrawn && drawn.shown && TalkPanelConversation == conversation.conversation;
+	if (!output.shown) return true;
+	const auto box = [](const TalkPanelRegion& region) noexcept
+	{
+		return std::array<std::int32_t, 4>{region.left, region.top, region.right, region.bottom};
+	};
+	const auto ascii = [](const wchar_t* text, auto& out) noexcept
+	{
+		for (std::size_t i = 0; text != nullptr && text[i] != L'\0' && i + 1 < out.size(); ++i)
+			out[i] = text[i] < 128 ? static_cast<char>(text[i]) : '?';
+	};
+	output.panel = box(TalkPanelBackRegion(drawn.panel, drawn.width, drawn.height));
+	ascii(TalkPanelShown.name, output.name);
+	for (std::size_t i = 0; i < drawn.face.size() && drawn.face[i] != '\0' && i + 1 < output.face.size(); ++i)
+		output.face[i] = drawn.face[i];
+	output.shaded = drawn.state.shaded;
+	for (std::size_t row = 0; row < TalkPanelRows; ++row)
+	{
+		output.rows[row] = box(TalkPanelRowRegion(drawn.panel, row));
+		ascii(TalkPanelShown.words[row], output.words[row]);
+		output.rowEnabled[row] = drawn.state.rowsEnabled;
+		output.rowLit[row] = drawn.litRow == static_cast<std::int32_t>(row);
+	}
+	output.done = box(TalkPanelDoneRegion(drawn.panel, drawn.doneWidth, drawn.doneHeight));
+	ascii(TalkPanelShown.done, output.doneWord);
+	output.doneEnabled = drawn.state.doneEnabled;
+	output.doneLit = drawn.doneLit;
+	output.donePressed = drawn.donePressed;
+	output.subtitleShown = drawn.subtitleShown;
+	if (drawn.subtitleShown)
+		output.subtitle = {drawn.subtitle.x, drawn.subtitle.y, drawn.subtitle.x + drawn.subtitleWidth,
+			drawn.subtitle.y + drawn.subtitleHeight};
 	return true;
 }
 

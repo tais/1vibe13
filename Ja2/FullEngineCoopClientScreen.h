@@ -229,6 +229,29 @@ struct FullEngineCoopClientReturnToMapControls
 	bool exitWalking = false;
 };
 bool CaptureFullEngineCoopClientReturnToMapControls(FullEngineCoopClientReturnToMapControls& output) noexcept;
+
+// Stock's talk panel as the last frame drew it (11.27a). Every box is
+// [left, top, right, bottom] with both corners inside, as stock's mouse
+// regions are; words are ASCII. "shaded" is stock's busy look (the menu
+// shade, the rows answering nothing); the face is the big face's file.
+struct FullEngineCoopClientTalkPanelControls
+{
+	bool shown = false;
+	std::uint32_t conversation = 0;
+	std::array<std::int32_t, 4> panel{};
+	std::array<char, 32> name{};
+	std::array<char, 32> face{};
+	bool shaded = true;
+	std::array<std::array<std::int32_t, 4>, 6> rows{};
+	std::array<std::array<char, 24>, 6> words{};
+	std::array<bool, 6> rowEnabled{}, rowLit{};
+	std::array<std::int32_t, 4> done{};
+	std::array<char, 24> doneWord{};
+	bool doneEnabled = false, doneLit = false, donePressed = false;
+	bool subtitleShown = false;
+	std::array<std::int32_t, 4> subtitle{};
+};
+bool CaptureFullEngineCoopClientTalkPanel(FullEngineCoopClientTalkPanelControls& output) noexcept;
 struct FullEngineCoopClientHandOverControls
 {
 	std::uint64_t sessionEpoch = 0;

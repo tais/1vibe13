@@ -466,6 +466,11 @@ public:
 	// initiator, or the owner of its merc when native gameplay opened it, or
 	// any player (leave only) for a scripted NPC-to-NPC scene.
 	bool conversationAnswerable(const CoopSession::CoopConversation& conversation) const noexcept;
+	// The open conversation's NPC's nickname (stock's talk panel shows
+	// gMercProfiles[npc].zNickname), from the synchronized passive checkpoint;
+	// false for any other conversation or when the checkpoint has none.
+	bool conversationNpcNickname(const CoopSession::CoopConversation& conversation,
+		std::array<wchar_t, 32>& output) const noexcept;
 	// The server's stock message lines this client received (10.6), oldest
 	// first, each stamped on arrival with FullEngineCoopClientMessageClock().
 	// Kept across reconnects within one server session; null before opening.

@@ -573,14 +573,20 @@ public:
 			return false;
 		}
 		// The server's stock message lines age on this client's clock (10.6).
+		// Stock hides them while its talk panel is up
+		// (HideMessagesDuringNPCDialogue), and the panel holds the mouse, so
+		// no actor under it is labelled either (11.27a).
+		CoopSession::CoopConversation conversation;
+		const bool talking = GetFullEngineCoopClientRuntime().conversation(conversation) &&
+			conversation.conversation != 0;
 		const CoopSession::CoopMessageHistory* history =
 			GetFullEngineCoopClientRuntime().messageHistory();
-		passiveUi_.updateMessages(history
+		passiveUi_.updateMessages(history && !talking
 			? SelectFullEngineCoopClientMessageView(*history, FullEngineCoopClientMessageClock())
 			: FullEngineCoopClientMessageView{});
 		// The drawn actor under the mouse (10.5b), every frame.
 		FullEngineCoopClientHoverLabel hover;
-		(void)chooseHover(view, hover);
+		if (!talking) (void)chooseHover(view, hover);
 		passiveUi_.updateHover(hover);
 		// Stock's door menu while it is open (11.2).
 		FullEngineCoopClientDoorMenuView doorMenu;

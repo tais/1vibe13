@@ -8980,6 +8980,156 @@ foreach(coop_stale_key_file IN ITEMS
   endforeach()
 endforeach()
 
+# 11.27a: conversations in stock's talk panel (Interface Dialogue.cpp's
+# InternalInitTalkingMenu and RenderTalkingMenu), drawn by the client for
+# every player and used by the one who may answer: stock's pictures, layout,
+# fonts and colours, the busy shade and the subtitle box beside the panel;
+# rows answer on the left button's release, Done when released where it was
+# pressed, Esc on its release. The 1-5 keys and the HUD lane are gone.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientTalkPanelPolicy.h" coop_talk_panel_policy_raw)
+strip_cxx_comments(coop_talk_panel_policy_raw coop_talk_panel_policy_source)
+require_ordered_fragments(coop_talk_panel_policy_source
+  "The talk panel's layout, clamp, subtitle order and use must be stock's (11.27a)"
+  "inline constexpr std::int32_t TalkPanelFaceX = 6;"
+  "inline constexpr std::int32_t TalkPanelFaceY = 9;"
+  "inline constexpr std::int32_t TalkPanelNameX = 5;"
+  "inline constexpr std::int32_t TalkPanelNameY = 114;"
+  "inline constexpr std::int32_t TalkPanelNameWidth = 92;"
+  "inline constexpr std::int32_t TalkPanelNameHeight = 15;"
+  "inline constexpr std::int32_t TalkPanelRegionX = 102;"
+  "inline constexpr std::int32_t TalkPanelRegionY = 14;"
+  "inline constexpr std::int32_t TalkPanelRegionSpaceY = 16;"
+  "inline constexpr std::int32_t TalkPanelRegionHeight = 12;"
+  "inline constexpr std::int32_t TalkPanelRegionWidth = 95;"
+  "inline constexpr std::int32_t TalkPanelMenuTextX = 102;"
+  "inline constexpr std::int32_t TalkPanelMenuTextY = 16;"
+  "inline constexpr std::int32_t TalkPanelMenuTextSpaceY = 16;"
+  "inline constexpr std::int32_t TalkPanelMenuTextHeight = 13;"
+  "inline constexpr std::int32_t TalkPanelMenuTextWidth = 95;"
+  "inline constexpr std::int32_t TalkPanelButtonX = 112;"
+  "inline constexpr std::int32_t TalkPanelButtonY = 114;"
+  "inline constexpr std::int32_t TalkPanelShadowX = 97;"
+  "inline constexpr std::int32_t TalkPanelShadowY = 9;"
+  "inline constexpr std::int32_t TalkPanelShadowWidth = 107;"
+  "inline constexpr std::int32_t TalkPanelShadowHeight = 102;"
+  "inline constexpr std::int32_t TalkPanelSubtitleWidth = 200;"
+  "inline constexpr std::int32_t TalkPanelNameColor = 33;"
+  "inline constexpr std::array<std::uint8_t, TalkPanelRows> TalkPanelRowApproaches{5, 1, 2, 3, 28, 4};"
+  "return x >= left && x <= right && y >= top && y <= bottom;"
+  "if (at.x + width > screenWidth) at.x = screenWidth - width;"
+  "if (at.x < 0) at.x = 0;"
+  "if (at.y < viewTop) at.y = viewTop;"
+  "if (at.y + height > panelLine) at.y = panelLine - height;"
+  "state.rowsEnabled = answerable && !speaking && !npcSource;"
+  "state.doneEnabled = answerable && !speaking;"
+  "state.shaded = !state.rowsEnabled;"
+  "if (panel.y + boxHeight + panelHeight < panelLine) return TalkPanelSubtitleSide::Bottom;"
+  "if (panel.x - boxWidth > 0) return TalkPanelSubtitleSide::Left;"
+  "if (panel.y - boxHeight > viewTop) return TalkPanelSubtitleSide::Top;"
+  "return TalkPanelSubtitleSide::Right;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientTalkPanel.cpp" coop_talk_panel_raw)
+strip_cxx_comments(coop_talk_panel_raw coop_talk_panel_source)
+require_ordered_fragments(coop_talk_panel_source
+  "The client's talk panel must draw stock's pictures, face, words, shade, subtitle box and Done in stock's order (11.27a)"
+  "constexpr UINT16 DoneFrame = 3, DoneHeldFrame = 4;"
+  "FilenameForBPP(const_cast<STR>(\"INTERFACE\\\\talkbox1.sti\"), panel.ImageFile);"
+  "FilenameForBPP(const_cast<STR>(\"INTERFACE\\\\talkbox2.sti\"), buttons.ImageFile);"
+  "PanelWidth = object->pETRLEObject[0].usWidth;"
+  "BltVideoObjectFromIndex(FRAME_BUFFER, Buttons, held ? DoneHeldFrame : DoneFrame, x, y, VO_BLT_SRCTRANSPARENCY,"
+  "SetFontForeground(static_cast<UINT8>(enabled && lit ? FONT_MCOLOR_WHITE : TalkPanelNameColor));"
+  "std::int32_t textX = ((DoneWidth - 6) - StringPixLength(label, MILITARYFONT1)) / 2 + x + 3;"
+  "std::int32_t textY = (DoneHeight - GetFontHeight(MILITARYFONT1)) / 2 + y + 2 - 1;"
+  "if (enabled) return;"
+  "Blt16BPPBufferShadowRect(reinterpret_cast<PIXEL*>(buffer), pitch, &area);"
+  "ConvertGridNoToXY(grid, &mapX, &mapY);"
+  "CellXYToScreenXY(static_cast<INT16>(mapX * CELL_X_SIZE), static_cast<INT16>(mapY * CELL_Y_SIZE), &screenX, &screenY);"
+  "std::snprintf(named.data(), named.size(), \"%s\\\\b%02u.sti\","
+  "const char* file = attempt == 0 ? named.data() : \"FACES\\\\placeholder.sti\";"
+  "const TalkPanelPoint panel = TalkPanelPlace(view->anchor.x, view->anchor.y, PanelWidth, PanelHeight,"
+  "BltVideoObjectFromIndex(FRAME_BUFFER, Panel, 0, panel.x, panel.y, VO_BLT_SRCTRANSPARENCY, nullptr);"
+  "SetFontForeground(static_cast<UINT8>(TalkPanelNameColor));"
+  "Centred(panel.x + TalkPanelNameX, panel.y + TalkPanelNameY, TalkPanelNameWidth, TalkPanelNameHeight, view->name);"
+  "BltVideoObjectFromIndex(FRAME_BUFFER, faceObject_, 0, panel.x + TalkPanelFaceX, panel.y + TalkPanelFaceY,"
+  "if (view->state.shaded)"
+  "ShadowVideoSurfaceRect(FRAME_BUFFER, panel.x + TalkPanelShadowX, panel.y + TalkPanelShadowY,"
+  "const INT32 box = PrepareMercPopupBox(-1, BASIC_MERC_POPUP_BACKGROUND, BASIC_MERC_POPUP_BORDER, text,"
+  "static_cast<UINT16>(TalkPanelSubtitleWidth), 0, 0, 0, &width, &height);"
+  "const TalkPanelSubtitleSide side = TalkPanelSubtitleSideFor(panel, PanelHeight, subtitleWidth_,"
+  "SetFontForeground(static_cast<UINT8>(lit ? FONT_WHITE : FONT_BLACK));"
+  "SetFontShadow(static_cast<UINT8>(lit ? DEFAULT_SHADOW : MILITARY_SHADOW));"
+  "DrawDone(panel.x + TalkPanelButtonX, panel.y + TalkPanelButtonY, view->done, view->state.doneEnabled,")
+foreach(coop_talk_panel_file IN ITEMS
+    "Ja2/FullEngineCoopClientTalkPanel.cpp" "Ja2/FullEngineCoopClientTalkPanel.h"
+    "Ja2/FullEngineCoopClientTalkPanelPolicy.h")
+  file(READ "${SOURCE_ROOT}/${coop_talk_panel_file}" coop_talk_panel_file_raw)
+  strip_cxx_comments(coop_talk_panel_file_raw coop_talk_panel_file_code)
+  foreach(coop_talk_panel_file_forbidden IN ITEMS "Text.h" "zTalkMenuStrings" "Converse(" "InitTalkingMenu(")
+    string(FIND "${coop_talk_panel_file_code}" "${coop_talk_panel_file_forbidden}" coop_talk_panel_file_position)
+    if(NOT coop_talk_panel_file_position EQUAL -1)
+      message(FATAL_ERROR "${coop_talk_panel_file} only draws stock's talk panel: it names '${coop_talk_panel_file_forbidden}' (11.27a)")
+    endif()
+  endforeach()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_talk_panel_screen_raw)
+strip_cxx_comments(coop_talk_panel_screen_raw coop_talk_panel_screen_source)
+require_ordered_fragments(coop_talk_panel_screen_source
+  "The client must answer conversations on stock's talk panel: anchored at the NPC, rows on release, Done where pressed, Esc on release, stock's words, the arrow cursor (11.27a)"
+  "FullEngineCoopClientTalkPanel TalkPanel;"
+  "bool SynchronizeTalkPanel(const FullEngineCoopClientPresentationView* presentation) noexcept"
+  "at = presentation->snapshot->find(conversation.npc);"
+  "if (at != nullptr) (void)FullEngineCoopClientTalkPanel::anchorAt(at->grid, anchor);"
+  "if (Controller.selectingDoor()) Controller.cancelDoorSelection();"
+  "request.actor = conversation.npcSource ? Controller.selectedActor() : conversation.merc;"
+  "request.payload = CoopSession::ConverseTacticalIntent{conversation.conversation, approach};"
+  "bool HandleTalkPanelInput(const InputAtom& event, FullEngineCoopClientControllerView& view) noexcept"
+  "case KEY_UP:\n\t\tif (event.usParam == ESC && state.doneEnabled)"
+  "case LEFT_BUTTON_DOWN:\n\t\tTalkPanelDonePressed = state.doneEnabled && TalkPanel.doneAt(x, y);"
+  "case LEFT_BUTTON_UP:"
+  "if (state.rowsEnabled && row >= 0)"
+  "if (static_cast<std::size_t>(row) == TalkPanelGiveRow)"
+  "else AnswerTalkPanel(conversation, TalkPanelRowApproaches[static_cast<std::size_t>(row)], view);"
+  "else if (TalkPanelDonePressed && state.doneEnabled && TalkPanel.doneAt(x, y))"
+  "if (HandleTacticalBoxInput(event, presentation, view))"
+  "if (HandleTalkPanelInput(event, view))"
+  "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);"
+  "if (TacticalBoxShown() || CampaignBoxDrawn) return input;"
+  "if (OpenConversation(conversation)) return input;"
+  "if (TalkPanelDrawn) TalkPanel.render(nullptr);"
+  "for (std::size_t row = 0; row < TalkPanelRows; ++row) TalkPanelShown.words[row] = zTalkMenuStrings[row];"
+  "TalkPanelShown.done = zDialogActions[0];"
+  "TalkPanel.render(&TalkPanelShown);"
+  "const bool conversationShown = RenderTalkPanel();"
+  "const bool talking = SynchronizeTalkPanel(&presentation);"
+  "if (Controller.selectActor(view, TalkPanelGiveMerc)) (void)Controller.openInventory(view);"
+  "if (!talking) RefreshActionCursor(presentation, view);"
+  "bool CaptureFullEngineCoopClientTalkPanel(FullEngineCoopClientTalkPanelControls& output) noexcept")
+foreach(coop_talk_panel_forbidden IN ITEMS
+    "1 friendly  2 direct" "Esc: leave" " (speaking)" "key >= '1' && key <= '5'" "RenderConversationLane"
+    "HandleConversationKey")
+  string(FIND "${coop_talk_panel_screen_raw}" "${coop_talk_panel_forbidden}" coop_talk_panel_forbidden_position)
+  if(NOT coop_talk_panel_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "Conversations are answered on stock's talk panel (11.27a), not '${coop_talk_panel_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_talk_panel_presentation_source)
+require_ordered_fragments(coop_talk_panel_presentation_source
+  "While the talk panel is up the message lines hide and no actor is labelled (11.27a)"
+  "passiveUi_.updateMessages(history && !talking"
+  "if (!talking) (void)chooseHover(view, hover);")
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_client.cpp" coop_talk_panel_driver_source)
+require_ordered_fragments(coop_talk_panel_driver_source
+  "The test client must report stock's talk panel as drawn (11.27a)"
+  "void PrintTalkPanel() noexcept"
+  "if (!CaptureFullEngineCoopClientTalkPanel(panel)) return;"
+  "void ReplyConversation(std::uint64_t request) noexcept"
+  "PrintTalkPanel();")
+foreach(coop_talk_panel_driver_forbidden IN ITEMS "'0' + approach" "CONVERSATION_INPUT" "ReplyConversationInput")
+  string(FIND "${coop_talk_panel_driver_source}" "${coop_talk_panel_driver_forbidden}" coop_talk_panel_driver_position)
+  if(NOT coop_talk_panel_driver_position EQUAL -1)
+    message(FATAL_ERROR "The test client answers conversations by clicking stock's talk panel (11.27a), not '${coop_talk_panel_driver_forbidden}'")
+  endif()
+endforeach()
+
 # 11.26b: an exit tile is an obstacle to every route (TRAVELCOST_EXITGRID) but
 # stock's exit walk, which plans with gfPlotPathToExitGrid set (strategicmap.cpp,
 # JumpIntoAdjacentSector). The menu's OK walks the merc on that route: the
