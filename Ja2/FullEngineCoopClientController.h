@@ -78,7 +78,8 @@ public:
 	bool confirmMove(const FullEngineCoopClientControllerView& view) noexcept;
 	void disarmMove() noexcept { moveArmed_ = false; }
 	bool enteringDestination() const noexcept { return enteringDestination_; }
-	// H: the grid entry names a throw target instead of a move destination.
+	// The grid entry names a throw target instead of a move destination
+	// (no key opens it since 11.1: throws are an action-cursor click).
 	bool beginThrowEntry(const FullEngineCoopClientControllerView& view) noexcept;
 	bool throwEntry() const noexcept { return enteringDestination_ && throwEntry_; }
 	FullEngineCoopClientIntentRequest submitThrow(const FullEngineCoopClientControllerView& view) noexcept;
@@ -105,7 +106,7 @@ public:
 	bool targetingAttack() const noexcept { return targetingAttack_; }
 	TacticalEntityId attackTarget() const noexcept { return attackTarget_; }
 	// Fire targeting at a tile instead of an actor (suppression, an enemy heard
-	// but not seen): a world tile with no hostile chosen in F targeting.
+	// but not seen): a world tile with no hostile under the action cursor.
 	bool selectAttackTile(const FullEngineCoopClientControllerView& view, std::int32_t grid) noexcept;
 	bool attackTileSelected() const noexcept { return targetingAttack_ && attackTileGrid_ >= 0; }
 	std::int32_t attackTileGrid() const noexcept { return attackTileGrid_; }

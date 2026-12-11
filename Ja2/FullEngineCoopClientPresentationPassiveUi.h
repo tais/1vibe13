@@ -124,9 +124,9 @@ struct FullEngineCoopClientPassiveRosterEntry
 enum class FullEngineCoopClientPassiveTurnState : std::uint8_t
 {
 	None,           // real time, or not in combat: no banner
-	PlayerTurn,     // the players' team acts; the turn can be ended (T)
+	PlayerTurn,     // the players' team acts; the turn can be ended (D)
 	OtherTeamTurn,  // enemies, creatures, militia or civilians act
-	InterruptMine,  // an interrupt one of this player's mercs may use or pass (T)
+	InterruptMine,  // an interrupt one of this player's mercs may use or pass (D)
 	InterruptOther, // an interrupt another player's merc acts in
 	Resolving       // the server is resolving an action or an interrupt
 };

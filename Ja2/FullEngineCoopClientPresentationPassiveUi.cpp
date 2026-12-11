@@ -293,7 +293,6 @@ struct PreparedStatusFeedbackText
 {
 	PreparedRosterTextRun<
 		FullEngineCoopClientPresentationControlFeedbackTextCapacity> run;
-	PreparedRosterTextRun<16> inventoryHint;
 	FullEngineCoopClientPassiveUiRect background;
 	FullEngineCoopClientPresentationCommandFeedbackState state =
 		FullEngineCoopClientPresentationCommandFeedbackState::None;
@@ -412,20 +411,13 @@ bool PrepareStatusFeedbackText(
 	const FullEngineCoopClientPassiveUiRect strip{
 		panel.left, panel.top - fontHeight - 3, panel.right, panel.top};
 	const FullEngineCoopClientPassiveUiRect alignment{
-		strip.left + 2, strip.top + 1, strip.right - 86, strip.bottom - 1};
+		strip.left + 2, strip.top + 1, strip.right - 2, strip.bottom - 1};
 	const FullEngineCoopClientPassiveUiRect feedbackClip{
-		strip.left, strip.top, strip.right - 86, strip.bottom};
+		strip.left, strip.top, strip.right, strip.bottom};
 	if (!strip.valid() || !alignment.valid()) return false;
 
+	// No key hint at the strip's end: I was retired (11.10); ` opens the panel.
 	PreparedStatusFeedbackText candidate;
-	// Keep "I: inventory" discoverable in the normal native tactical view.
-	// Reserve its own clipped region, so receipts cannot draw over the hint.
-	constexpr std::array<std::uint16_t, 16> inventoryHint{
-		'I', ':', ' ', 'i', 'n', 'v', 'e', 'n', 't', 'o', 'r', 'y', 0};
-	const FullEngineCoopClientPassiveUiRect hintAlignment{
-		strip.right - 82, strip.top + 1, strip.right - 2, strip.bottom - 1};
-	if (!PrepareRosterTextRun(font, inventoryHint, 12, hintAlignment, hintAlignment,
-		fontHeight, true, candidate.inventoryHint)) return false;
 	const auto commandState = model.commandFeedback.feedback.state;
 	if (model.controlFeedback.feedback.mode !=
 		FullEngineCoopClientPresentationControlMode::None ||
@@ -547,9 +539,7 @@ bool RenderStatusFeedbackText(
 		DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.run,
 			prepared.controlActive
 				? Get16BPPColor(FROMRGB(90, 220, 255))
-				: CommandFeedbackPixel(prepared.state), shadow) &&
-		DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.inventoryHint,
-			Get16BPPColor(FROMRGB(185, 190, 175)), shadow);
+				: CommandFeedbackPixel(prepared.state), shadow);
 }
 
 constexpr std::size_t TurnBannerTextCapacity = 48;
@@ -651,7 +641,7 @@ bool PrepareTurnBanner(const FullEngineCoopClientPassiveUiModel& model,
 	{
 		std::array<std::uint16_t, 16> buttonText{};
 		const bool interrupt = model.turn.state == FullEngineCoopClientPassiveTurnState::InterruptMine;
-		const std::size_t buttonCount = Utf16FromAscii(interrupt ? "Pass (T)" : "End turn (T)", buttonText);
+		const std::size_t buttonCount = Utf16FromAscii(interrupt ? "Pass (D)" : "End turn (D)", buttonText);
 		const FullEngineCoopClientPassiveUiRect buttonArea{button.left + 2, button.top + 2,
 			button.right - 2, button.bottom - 1};
 		if (!PrepareRosterTextRun(font, buttonText, buttonCount, buttonArea, buttonArea, fontHeight, true,

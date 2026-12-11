@@ -50,8 +50,8 @@ struct FullEngineCoopClientMedicalControls
 bool CaptureFullEngineCoopClientMedicalControls(FullEngineCoopClientMedicalControls& output) noexcept;
 
 // Small allocation-free UI ledger for irreversible voluntary retirement.
-// A first L down cannot confirm itself: the key must be released before a
-// later L down can commit. Repeats and multiple queued downs therefore remain
+// A first Alt+X down cannot confirm itself: X must be released before a
+// later Alt+X down can commit. Repeats and multiple queued downs therefore remain
 // harmless. The screen cancels this ledger on any mode/connection-state change.
 class FullEngineCoopClientRetirementConfirmation final
 {
@@ -149,7 +149,7 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept;
 // Authority identity currently selected by the isolated co-op controller.
 // Presentation adapters may use it for camera/panel focus only.
 TacticalEntityId GetFullEngineCoopClientSelectedActor() noexcept;
-// The NPC the talk key (K) would address right now for the selected merc.
+// The NPC a talk click would address right now for the selected merc (11.4).
 TacticalEntityId GetFullEngineCoopClientTalkTarget() noexcept;
 
 bool CaptureFullEngineCoopClientPresentationInventoryControls(

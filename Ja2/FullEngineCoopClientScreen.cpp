@@ -2513,7 +2513,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			case 'j':
 			case 'J':
 				// Stock J climbs a roof, jumps a fence or climbs a wall; Shift+J
-				// jumps through a window. Face the obstacle first (Q / E).
+				// jumps through a window. Face the obstacle first (W turns).
 				(void)Submit(Controller.traverse(view,
 					key == 'J' || (event.usKeyState & SHIFT_DOWN) != 0), view);
 				break;
@@ -4616,8 +4616,8 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	SetFontForeground(FONT_MCOLOR_LTYELLOW);
 	if (RetirementConfirmation.pending())
 		Column.print(58, RetirementConfirmation.armed()
-			? L"Press L again to permanently leave this server, or Esc to cancel."
-			: L"Release L, then press L again to confirm leaving this server.");
+			? L"Press Alt+X again to permanently leave this server, or Esc to cancel."
+			: L"Release X, then press Alt+X again to confirm leaving this server.");
 	else if (runtime.retired())
 		Column.print(58, L"This client state directory permanently left. A different client state directory may take the seat.");
 	else if (runtime.selfRetirementPending())
@@ -4958,8 +4958,8 @@ void RenderPresentation(
 	{
 		SetFontForeground(FONT_MCOLOR_LTYELLOW);
 		mprintf(20, statusY, RetirementConfirmation.armed()
-			? L"Press L again to permanently leave; Esc or any other command cancels"
-			: L"Release L, then press it again to arm voluntary leave");
+			? L"Press Alt+X again to permanently leave; Esc or any other command cancels"
+			: L"Release X, then press Alt+X again to arm voluntary leave");
 	}
 	else if (view.resynchronizing)
 	{
@@ -4990,7 +4990,7 @@ void RenderPresentation(
 	{
 		SetFontForeground(FONT_MCOLOR_LTYELLOW);
 		mprintf(20, statusY, Controller.actionsEnabled(controllerView)
-			? L"Interrupt active; selected merc may act. T passes selected merc."
+			? L"Interrupt active; selected merc may act. D passes the interrupt."
 			: L"Interrupt active; selected merc is not eligible to act or pass.");
 	}
 	else if (HaveSendResult &&

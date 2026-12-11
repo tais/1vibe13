@@ -171,8 +171,9 @@ void TestBoundsHoverAndCappedList()
 	CHECK(model.hovered == 1 && Caption(model).find("Medical kit") == 0 && Caption(model).find("walk") != std::string::npos,
 		"medical marker hover clearly describes movement, not immediate pickup");
 	UpdateFullEngineCoopClientPresentationLootHover(model,320,180);
-	CHECK(Caption(model).find("here") != std::string::npos && Caption(model).find("choose a pickup") != std::string::npos,
-		"current-tile hint describes opening item selection");
+	CHECK(Caption(model).find("here") != std::string::npos && Caption(model).find("pick up") != std::string::npos &&
+		Caption(model).find("I, P") == std::string::npos,
+		"current-tile hint describes stock's hand pickup at the feet, no retired keys");
 	CHECK(!HitTestFullEngineCoopClientPresentationLoot(model,model.captionRect.left,model.captionRect.top,hit),
 		"caption cannot become a marker click");
 	UpdateFullEngineCoopClientPresentationLootHover(model,0,0);

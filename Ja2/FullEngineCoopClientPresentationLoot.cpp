@@ -39,12 +39,14 @@ void Caption(FullEngineCoopClientPresentationLootModel& model) noexcept
 	if (!model.count) return;
 	const auto* hovered = model.hovered >= 0 && std::size_t(model.hovered) < model.count
 		? &model.markers[model.hovered] : nullptr;
+	// The click at the feet picks the top item up (stock's hand, 11.17
+	// follow-up); a marker elsewhere walks the merc there. I and P are gone.
 	const char* text = hovered
 		? (hovered->grid == model.context.originGrid
-			? (hovered->hasMedicalKit ? "Medical kit here: click to choose a pickup" : "Items here: click to choose a pickup")
-			: (hovered->hasMedicalKit ? "Medical kit: click to walk here; then I, P" : "Items: click to walk here; then I, P"))
-		: (model.truncated ? "Items nearby (128+ tiles): click marker; then I, P"
-			: "Items nearby: click marker to walk; then I, P");
+			? (hovered->hasMedicalKit ? "Medical kit here: click to pick up" : "Items here: click to pick up")
+			: (hovered->hasMedicalKit ? "Medical kit: click to walk here" : "Items: click to walk here"))
+		: (model.truncated ? "Items nearby (128+ tiles): click a marker to walk there"
+			: "Items nearby: click a marker to walk there");
 	for (std::size_t i = 0; i + 1 < model.caption.size() && text[i]; ++i)
 		model.caption[i] = static_cast<unsigned char>(text[i]);
 }

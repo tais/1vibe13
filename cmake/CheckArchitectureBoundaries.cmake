@@ -8891,6 +8891,23 @@ require_ordered_fragments(coop_tactical_box_driver_source
   "PrintTacticalBox();"
   "PrintExitMenu(c);")
 
+# G1: no client words name a retired key. I (inventory, 11.10) and P (pickup,
+# 11.17) are gone, D ends the turn and passes an interrupt, Alt+X leaves.
+foreach(coop_stale_key_file IN ITEMS
+    "Ja2/FullEngineCoopClientPresentationPassiveUi.cpp"
+    "Ja2/FullEngineCoopClientPresentationLoot.cpp"
+    "Ja2/FullEngineCoopClientScreen.cpp")
+  file(READ "${SOURCE_ROOT}/${coop_stale_key_file}" coop_stale_key_raw)
+  foreach(coop_stale_key_word IN ITEMS
+      "'I', ':', ' ', 'i', 'n', 'v'" "End turn (T)" "Pass (T)" "then I, P" "choose a pickup"
+      "Press L again" "Release L," "T passes selected merc")
+    string(FIND "${coop_stale_key_raw}" "${coop_stale_key_word}" coop_stale_key_position)
+    if(NOT coop_stale_key_position EQUAL -1)
+      message(FATAL_ERROR "${coop_stale_key_file} names a retired key: '${coop_stale_key_word}' (G1)")
+    endif()
+  endforeach()
+endforeach()
+
 # 11.26b: an exit tile is an obstacle to every route (TRAVELCOST_EXITGRID) but
 # stock's exit walk, which plans with gfPlotPathToExitGrid set (strategicmap.cpp,
 # JumpIntoAdjacentSector). The menu's OK walks the merc on that route: the
@@ -16695,7 +16712,7 @@ require_ordered_fragments(dedicated_live_client_screen_source
   "snapshot.turn().commandsBlocked"
   "Server is resolving an action"
   "TacticalInterruptPhase::Active"
-  "Interrupt active; selected merc may act. T passes selected merc."
+  "Interrupt active; selected merc may act. D passes the interrupt."
   "Controller.actionsEnabled(controllerView)")
 
 # Passive map parsing admits bytes into immutable spans without importing the

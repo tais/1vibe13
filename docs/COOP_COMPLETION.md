@@ -5492,7 +5492,9 @@ The client's own tactical keys give way to stock 1.13's
 
 - Stock's Esc closes what is open: the action cursor, the door menu and the
   inventory as before. With nothing open it stops the merc's move or
-  treatment, the client's stop, which has no stock key.
+  treatment, as stock's Esc stops a merc who is not standing still (Turn
+  Based Input.cpp, "If soldier is not stationary, stop"); stopping treatment
+  that way is co-op's.
 - B for stock's weapon mode followed in 11.3b. Not yet: L for stock's look
   cursor, talking through stock's talk cursor (K now), the exit grid by click
   (U now), and stock's mouse wheel for the next and previous merc.
@@ -9258,3 +9260,23 @@ The probe's A10 travel steps also wait out stock's arrival-quote pause lock
 keys, and stop pressing once the server has stopped the clock: the first
 exit-grid run had pressed into that lock and waited 300 s for an answer that
 never came (a probe race since S5a, not a server stall).
+
+## G1: no words on screen name a retired key
+
+The client still showed keys that are gone:
+- the command strip ended in "I: inventory" (I was retired in 11.10; ` opens
+  the panel): removed, and the strip's line takes the full width;
+- the turn banner's button said "End turn (T)" or "Pass (T)": the key is D,
+  stock's end-turn key, which also passes an interrupt; it now says (D), as
+  does the fallback screen's interrupt line;
+- the loot caption said "then I, P" and "click to choose a pickup": I and P
+  are gone (11.10, 11.17) and the marker at the merc's feet picks the top item
+  up, so it now says "click to pick up", "click to walk here" and "click a
+  marker to walk there";
+- the leave prompts said "Press L again": the key is Alt+X (only the words;
+  what Alt+X should do is still open).
+
+Stale comments went with them (Q / E turning, the talk key K, the H throw
+entry, F targeting), and the doc line that called Esc's stop co-op-only now
+says stock's Esc stops a merc who is not standing still. A ratchet rule
+forbids the old words in the three client files. No behaviour changed.
