@@ -18,7 +18,7 @@ enum class FullEngineCoopClientPresentationClickKind : std::uint8_t
 	RadarGrid,
 	WorldGrid,
 	// The turn banner's end-turn button: ends the players' turn or passes
-	// this player's interrupt, as T does.
+	// this player's interrupt, as D does.
 	EndTurn
 };
 

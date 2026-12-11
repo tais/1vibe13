@@ -1491,6 +1491,14 @@ bool FullEngineCoopClientRuntime::presentationView(
 		replica->snapshot(), output.resynchronizing);
 	output.exactMapAssetIdentityVerified =
 		output.mapPlan != nullptr;
+	const CoopSession::CoopExitGrids* const exitGrids = client.exitGrids();
+	const TacticalWorldSnapshot& committed = replica->snapshot();
+	if (output.mapPlan != nullptr && !output.resynchronizing && exitGrids != nullptr &&
+		committed.epoch() == client.acceptedState().worldGeneration &&
+		CoopSession::CoopExitGridsBoundTo(*exitGrids, client.sessionEpoch(),
+			client.acceptedState().worldGeneration, committed.sector().x, committed.sector().y,
+			committed.sector().z, committed.dimensions().columns, committed.dimensions().rows))
+		output.exitGrids = exitGrids;
 	output.hasLastReceipt = client.hasLastIntentReceipt();
 	if (output.hasLastReceipt)
 		output.lastReceipt = client.lastIntentReceipt();

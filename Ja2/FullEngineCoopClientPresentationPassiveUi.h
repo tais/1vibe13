@@ -137,7 +137,7 @@ struct FullEngineCoopClientPassiveTurnBanner
 		FullEngineCoopClientPassiveTurnState::None;
 	std::uint8_t activeTeam = 0;
 	// The end-turn button: ends the players' turn, or passes this player's
-	// interrupt, exactly as T does.
+	// interrupt, exactly as D does.
 	bool endTurnAvailable = false;
 
 	bool operator==(const FullEngineCoopClientPassiveTurnBanner& other) const noexcept

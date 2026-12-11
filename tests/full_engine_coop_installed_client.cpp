@@ -864,6 +864,31 @@ void ReplyConversation(std::uint64_t request) noexcept
 	std::fputs("}", stdout); FlushReply();
 }
 
+// The client's view of the server's live exit-grid table: bound only while it
+// speaks for the committed world, when the Screen's exit lookup reads it.
+void ReplyExitGrids(std::uint64_t request) noexcept
+{
+	FullEngineCoopClientPresentationView view;
+	const bool ready = GetFullEngineCoopClientRuntime().presentationView(view);
+	const CoopSession::CoopExitGrids* const exits = ready ? view.exitGrids : nullptr;
+	std::printf("%s{\"request\":%llu,\"kind\":\"exit_grids\",\"ready\":%s,\"bound\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), ready ? "true" : "false", exits ? "true" : "false");
+	if (exits)
+	{
+		std::printf(",\"revision\":%llu,\"world\":%llu,\"sector\":[%d,%d,%d],\"exits\":[",
+			static_cast<unsigned long long>(exits->revision), static_cast<unsigned long long>(exits->worldGeneration),
+			int(exits->sectorX), int(exits->sectorY), int(exits->sectorZ));
+		for (std::size_t i = 0; i < exits->count; ++i)
+		{
+			const CoopSession::CoopExitGrid& exit = exits->entries[i];
+			std::printf("%s[%d,%d,%u,%u,%u]", i ? "," : "", int(exit.grid), int(exit.destinationGrid),
+				unsigned(exit.sectorX), unsigned(exit.sectorY), unsigned(exit.sectorZ));
+		}
+		std::fputs("]", stdout);
+	}
+	std::fputs("}", stdout); FlushReply();
+}
+
 // Queues one shipping Screen key pair: K (talk to the nearest NPC) when no
 // conversation is open, or an answer (1..5, 0 = Esc leave) to the exact open one.
 void ReplyConversationInput(std::uint64_t request, std::uint64_t conversation, std::uint64_t approach,
@@ -4388,6 +4413,12 @@ private:
 				!values[9] || values[9] > 22)
 				ReplyError(request, "CAMPAIGN_INPUT requires exact session/control/groups/decision/group/destination/retreat state and key 1..22");
 			else ReplyCampaignInput(request, values, campaignUiInputs_);
+			return;
+		}
+		if (operation == "EXIT_GRIDS")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "EXIT_GRIDS takes only a request id");
+			else ReplyExitGrids(request);
 			return;
 		}
 		if (operation == "GROUPS")

@@ -434,6 +434,12 @@ void FullEngineCoopClientTransport::HandleMessageLog(
 	QueueFromCallback(message, context, InboundKind::MessageLog);
 }
 
+void FullEngineCoopClientTransport::HandleExitGrids(
+	ja2::mp::net::SdlNetMessage* message, void* context)
+{
+	QueueFromCallback(message, context, InboundKind::ExitGrids);
+}
+
 void FullEngineCoopClientTransport::HandleTacticalPreviewResult(
 	ja2::mp::net::SdlNetMessage* message, void* context)
 {
@@ -666,6 +672,8 @@ FullEngineCoopClientResult FullEngineCoopClientTransport::deliver(
 			return client_->receiveConversation(message.bytes.data(), message.size);
 		case InboundKind::MessageLog:
 			return client_->receiveMessageLog(message.bytes.data(), message.size);
+		case InboundKind::ExitGrids:
+			return client_->receiveExitGrids(message.bytes.data(), message.size);
 		case InboundKind::TacticalPreviewResult:
 			return client_->receiveTacticalPreviewResult(message.bytes.data(), message.size);
 		case InboundKind::CampaignHireResult:
@@ -811,6 +819,8 @@ bool FullEngineCoopClientTransport::registerMessages() noexcept
 				&FullEngineCoopClientTransport::HandleConversation, this) &&
 			transport_->RegisterMessage(CoopMessageLogMessageName,
 				&FullEngineCoopClientTransport::HandleMessageLog, this) &&
+			transport_->RegisterMessage(CoopExitGridsMessageName,
+				&FullEngineCoopClientTransport::HandleExitGrids, this) &&
 			transport_->RegisterMessage(CoopTacticalPreviewResultMessageName,
 				&FullEngineCoopClientTransport::HandleTacticalPreviewResult, this) &&
 			transport_->RegisterMessage(CoopCampaignHireResultMessageName,
@@ -871,6 +881,9 @@ bool FullEngineCoopClientTransport::validInbound(
 			return size == CoopConversationWireSize;
 		case InboundKind::MessageLog:
 			return size == CoopMessageLogWireSize;
+		case InboundKind::ExitGrids:
+			return size >= CoopExitGridsHeaderWireSize && size <= MaximumCoopExitGridsWireSize &&
+				(size - CoopExitGridsHeaderWireSize) % CoopExitGridsEntryWireSize == 0;
 		case InboundKind::TacticalPreviewResult:
 			return size == CoopTacticalPreviewResultWireSize;
 		case InboundKind::CampaignHireResult:

@@ -2,6 +2,7 @@
 // native exit-grid table, then worldless group relocation with the stock
 // exit-grid insertion values. No client command, walk-off animation or dialog.
 #include "DedicatedCoopExitGrid.h"
+#include "DedicatedCoopExitGrids.h"
 #include "GameContext.h"
 #include "Strategic Movement.h"
 #include "StrategicGroupHost.h"
@@ -36,6 +37,7 @@ CHAR8 gzCommandLine[100] = {};
 void ShutdownWithErrorBox(const CHAR8* message)
 { std::fprintf(stderr, "ShutdownWithErrorBox: %s\n", message ? message : ""); std::exit(1); }
 extern BOOLEAN gfTacticalTraversal;
+extern EXITGRID* ExitGridTable;
 namespace { int failures = 0; }
 #define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
 
@@ -251,6 +253,42 @@ int main()
 	CHECK(ApplyDedicatedCoopExitGridRelocation(hostile, moved) == Code::HostileDestination && group.ubSectorX == 11,
 		"a destination that turned hostile is not entered");
 	SectorInfo[SECTOR(12, 1)].ubNumTroops = 0;
+
+	// Runtime exit grids: the capture reads the live table, by ascending grid,
+	// skipping RemoveExitGridFromWorld's NOWHERE holes. About 48 KB: static.
+	static CoopSession::CoopExitGrids captured;
+	captured.count = 7;
+	CHECK(CaptureDedicatedCoopExitGrids(captured) == nullptr && !captured.loaded && !captured.worldGeneration &&
+		!captured.count, "no world loaded: the capture names no world");
+	NotifyJa2TacticalWorldLoaded(2);
+	SetJa2TacticalWorldSector(10, 1, 0);
+	TrashExitGridTable();
+	AddExitGridToWorld(stairs, &basement);
+	AddExitGridToWorld(stairs + 200, &tunnel);
+	CHECK(CaptureDedicatedCoopExitGrids(captured) == nullptr && captured.loaded && !captured.unavailable &&
+		captured.worldGeneration != 0 && captured.worldGeneration == CaptureJa2TacticalWorld().worldGeneration &&
+		captured.sectorX == 10 && captured.sectorY == 1 && captured.sectorZ == 0 &&
+		captured.columns == guiWorldCols && captured.rows == guiWorldRows && captured.count == 2 &&
+		captured.entries[0].grid == stairs && captured.entries[0].destinationGrid == landing &&
+		captured.entries[0].sectorX == 10 && captured.entries[0].sectorY == 1 && captured.entries[0].sectorZ == 1 &&
+		captured.entries[1].grid == stairs + 200 && captured.entries[1].sectorZ == 2,
+		"the capture lists the live exits with their destinations");
+	RemoveExitGridFromWorld(stairs);
+	CHECK(CaptureDedicatedCoopExitGrids(captured) == nullptr && captured.count == 1 &&
+		captured.entries[0].grid == stairs + 200 && captured.entries[1].grid == 0,
+		"a removed exit leaves a hole the capture skips");
+	AddExitGridToWorld(stairs + 400, &basement);
+	CHECK(ExitGridTable[0].iMapIndex == stairs + 400 && CaptureDedicatedCoopExitGrids(captured) == nullptr &&
+		captured.count == 2 && captured.entries[0].grid == stairs + 200 && captured.entries[1].grid == stairs + 400,
+		"an exit added in play fills the hole out of grid order; the capture still lists by grid");
+	const INT32 kept = ExitGridTable[0].iMapIndex;
+	ExitGridTable[0].iMapIndex = guiWorldCols * guiWorldRows;
+	CHECK(CaptureDedicatedCoopExitGrids(captured) != nullptr && captured.loaded && captured.unavailable &&
+		captured.count == 0 && captured.entries[0].grid == 0 && CoopSession::ValidCoopExitGrids([&]() -> const auto& {
+			captured.sessionEpoch = captured.revision = 1; return captured; }()),
+		"an exit outside the world marks the table unavailable, still a valid record");
+	ExitGridTable[0].iMapIndex = kept;
+	NotifyJa2TacticalWorldUnloaded();
 
 	TrashExitGridTable();
 	gpGroupList = nullptr; ResetJa2StrategicGroupDirectory();

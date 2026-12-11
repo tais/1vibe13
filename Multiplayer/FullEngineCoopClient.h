@@ -9,6 +9,7 @@
 #include "CoopCampaignHire.h"
 #include "CoopConversation.h"
 #include "CoopMessageLog.h"
+#include "CoopExitGrids.h"
 #include "CoopCampaignTeam.h"
 #include "CoopTacticalPreview.h"
 #include "CoopInventoryProtocol.h"
@@ -18,6 +19,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 namespace CoopSession
 {
@@ -169,6 +171,7 @@ public:
 	FullEngineCoopClientResult receiveCampaignAimQuotes(const std::uint8_t* bytes, std::size_t size) noexcept;
 	FullEngineCoopClientResult receiveConversation(const std::uint8_t* bytes, std::size_t size) noexcept;
 	FullEngineCoopClientResult receiveMessageLog(const std::uint8_t* bytes, std::size_t size) noexcept;
+	FullEngineCoopClientResult receiveExitGrids(const std::uint8_t* bytes, std::size_t size) noexcept;
 	FullEngineCoopClientResult receiveTacticalPreviewResult(const std::uint8_t* bytes, std::size_t size) noexcept;
 	// A shot preview (10.8): asks the authority for the numbers stock's
 	// targeting cursor shows. The caller sets world generation, shooter,
@@ -185,6 +188,10 @@ public:
 	const CoopConversation* conversation() const noexcept;
 	// The newest window of the server's stock message history, or null.
 	const CoopMessageLog* messageLog() const noexcept;
+	// The server's live exit-grid table of its loaded world (exits added or
+	// removed in play included), or null before the first observation. Bind it
+	// with CoopExitGridsBoundTo before trusting it for a world.
+	const CoopExitGrids* exitGrids() const noexcept;
 	FullEngineCoopClientResult requestCampaignHire(std::uint16_t profile, std::uint8_t days, bool buyGear) noexcept;
 	FullEngineCoopClientResult receiveCampaignHireResult(const std::uint8_t* bytes, std::size_t size) noexcept;
 	bool campaignHirePending() const noexcept { return pendingCampaignHire_.requestId != 0; }
@@ -342,6 +349,10 @@ private:
 	CoopCampaignAimQuotes campaignAimQuotes_;
 	CoopConversation conversation_;
 	CoopMessageLog messageLog_;
+	// About 48 KB each, so on the heap: the newest record and a decode scratch,
+	// swapped on acceptance.
+	std::unique_ptr<CoopExitGrids> exitGrids_;
+	std::unique_ptr<CoopExitGrids> exitGridsScratch_;
 	CoopTacticalPreviewRequest pendingTacticalPreview_{};
 	CoopTacticalPreviewResult tacticalPreview_{};
 	std::uint64_t nextTacticalPreviewRequestId_ = 1;

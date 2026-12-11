@@ -10,8 +10,12 @@ exit up to A10 is taken as stock does: with the mouse on the exit tile the
 cursor is the exit cursor, the click opens the menu (Cancel first closes it
 with nothing sent), and the menu's OK, the merc standing elsewhere, walks the
 merc onto the tile and takes the exit for the squad on arrival (11.26). The
-server must relocate the squad to (10,1,0), enter it peacefully, and later
-return and resume cold on the shipping host.
+server must relocate the squad to (10,1,0) and enter it peacefully. A10, loaded
+again, must still hold the hideout trapdoor GOTO_HIDEOUT added (its map temp
+file survives the sector saves), and both clients must see it through the
+server's live exit-grid table, which their map file lacks: the trapdoor's
+click and OK take the squad down again. Then the squad returns and the
+shipping host resumes cold.
 
 Seeded victories only (enemy incapacitation); queued Screen input, not physical
 OS input or painted pixels.
@@ -192,6 +196,51 @@ def world_exit_blocks(server, sector):
             current.append((int(fields["source"]), tuple(int(value) for value in fields["destination"].split(",")),
                             int(fields["grid"])))
     return blocks
+
+
+def may_hide(tile, target, columns):
+    """True when a merc standing on `tile` may hide `target` in stock's
+    isometric view: a body is drawn up to about 50 px above its feet, over
+    the tiles behind it (screen x = (column - row) * 20, y = (column + row) *
+    10). Generous, so a tile it clears truly shows."""
+    columns_ahead = tile % columns - target % columns
+    rows_ahead = tile // columns - target // columns
+    return abs(columns_ahead - rows_ahead) <= 2 and -2 <= columns_ahead + rows_ahead <= 6
+
+
+def clear_view_of(probes, guard, timeout, target):
+    """As a player does before clicking a tile the squad stands in front of:
+    every merc that may hide `target` walks (its owner's MOVE) to the nearest
+    free tile that does not. Returns the moves as [slot, from, to]."""
+    from full_engine_coop_installed_npc_dialogue import walk_onto
+    moves = []
+    for _ in range(8):
+        states = _states(probes, time.monotonic() + timeout, guard)
+        columns, rows = states[0]["columns"], states[0]["rows"]
+        hiding = [actor for actor in states[0]["actors"]
+                  if actor["team"] == 0 and may_hide(actor["grid"], target, columns)]
+        if not hiding:
+            return moves
+        merc = hiding[0]
+        identity = [merc["slot"], merc["inc"]]
+        sender = next((index for index, state in enumerate(states)
+                       if identity in [list(actor) for actor in state["assigned"]]), None)
+        if sender is None:
+            raise SmokeFailure(f"no client owns the merc {identity} that hides the tile {target}")
+        taken = {actor["grid"] for actor in states[0]["actors"]}
+        here = (merc["grid"] % columns, merc["grid"] // columns)
+        tiles = []
+        for row in range(target // columns - 6, target // columns + 7):
+            for column in range(target % columns - 6, target % columns + 7):
+                tile = row * columns + column
+                if (0 <= row < rows and 0 <= column < columns and tile != target and tile not in taken and
+                        not may_hide(tile, target, columns)):
+                    tiles.append(tile)
+        tiles.sort(key=lambda tile: ((tile % columns - here[0]) ** 2 + (tile // columns - here[1]) ** 2, tile))
+        landed = walk_onto(probes, guard, sender, merc, tiles, timeout,
+                           f"no tile near the merc {identity} cleared the view of {target}")
+        moves.append([merc["slot"], merc["grid"], landed])
+    raise SmokeFailure(f"the squad still hides the tile {target} after {moves}")
 
 
 def wait_count(managed, marker, count, timeout):
@@ -440,6 +489,69 @@ def main(argv=None):
         print(f"Exit grid taken: the merc walked {trace} onto {source} and the squad of {squad} climbed up to A10.",
               flush=True)
 
+        # 3b. The trapdoor, seen by the clients: the server replicates its live
+        # exit-grid table, so the clients' exit lookup finds the trapdoor their
+        # map file lacks. Its click opens stock's exit menu, whose OK walks the
+        # merc onto it and takes the squad down again.
+        trapdoor = evidence["trapdoor_after_round_trip"]["source"]
+        deadline = time.monotonic() + timeout
+        while True:
+            views = paired_query(probes, "EXIT_GRIDS", "exit_grids", deadline, guard)
+            if all(view["bound"] and [trapdoor, 10, 1, 1] in [[exit[0], *exit[2:]] for exit in view["exits"]]
+                   for view in views):
+                break
+            if time.monotonic() >= deadline:
+                raise SmokeFailure(f"the clients' exit grids do not show the trapdoor at {trapdoor}: {views}")
+            time.sleep(0.1)
+        evidence["client_exit_grids"] = [{key: view[key] for key in ("revision", "world", "sector", "exits")}
+                                         for view in views]
+        # The squad climbed up beside the trapdoor (the stairs land on the next
+        # tile) and stands in front of it on the screen; as a player would,
+        # step aside first, or a click selects a merc instead.
+        evidence["trapdoor_cleared"] = clear_view_of(probes, guard, timeout, trapdoor)
+        record = conversations(probes[:1], guard, time.monotonic() + timeout)[0]
+        selected = record["selected"]
+        state = _states(probes[:1], time.monotonic() + timeout, guard)[0]
+        walker = actor_of(state, selected)
+        if walker is None or walker["grid"] == trapdoor:
+            raise SmokeFailure("the selected merc already stood on the trapdoor; the menu's walk is not exercised")
+        counts = tactical_counts(server, clients)
+        checkpoints = log_text(server).count(CHECKPOINT_MARKER)
+        a10_secured = max(_secured_marker_sectors(server))
+        down = "[dedicated] exit-grid traversal accepted to (10,1,1)"
+        relocated = "[dedicated] exit-grid group relocated to (10,1,1)"
+        entered = "[dedicated] peaceful sector entered (10,1,1)"
+        if down in log_text(server):
+            raise SmokeFailure("an exit down to (10,1,1) was taken before the trapdoor click")
+        before = {marker: log_text(server).count(marker) for marker in (relocated, entered)}
+        deadline = time.monotonic() + timeout
+        evidence["trapdoor_point"] = list(click_exit(
+            probes[0], guard, deadline, trapdoor,
+            lambda: down in log_text(server) or LEAVE_ACCEPTED in log_text(server), walk=True))
+        trace = trace_walk(probes[0], guard, server, selected, walker["grid"], down, LEAVE_ACCEPTED, timeout)
+        evidence["trapdoor_walk"] = trace
+        failure = check_walk(trace, trapdoor)
+        if failure:
+            raise SmokeFailure(failure)
+        if mercs_in(server, down) != squad:
+            raise SmokeFailure(f"the trapdoor took {mercs_in(server, down)} mercs down, not the squad's {squad}")
+        evidence["trapdoor_accepted"] = next(line for line in log_text(server).splitlines() if line.startswith(down))
+        wait_count(server, CHECKPOINT_MARKER, checkpoints + 1, timeout)
+        wait_count(server, relocated, before[relocated] + 1, timeout)
+        wait_count(server, entered, before[entered] + 1, timeout)
+        wait_tactical(server, clients, counts, timeout)
+        deadline = time.monotonic() + timeout
+        while max(_secured_marker_sectors(server)) <= a10_secured:
+            if time.monotonic() >= deadline:
+                raise SmokeFailure("the basement was not secured for peaceful play after the trapdoor")
+            time.sleep(0.1)
+        evidence["trapdoor_traversal_verified"] = True
+        guard = qualification_guard(server, clients, planned_reconnects=4)
+        probes = [_Probe(client) for client in clients]
+        checkpoints = log_text(server).count(CHECKPOINT_MARKER)
+        print(f"Trapdoor taken: both clients saw it at {trapdoor}; the merc walked {trace} onto it and the squad of "
+              f"{squad} went down to the basement again.", flush=True)
+
         # 4. Return to the map and resume cold on the shipping host.
         latest = max(_secured_marker_sectors(server))
         returns = log_text(server).count(RETURNING_MARKER)
@@ -459,7 +571,9 @@ def main(argv=None):
         evidence["passed"] = True
         print("PASS: seeded A9 victory; Fatima led the squad through A10 into Miguel's basement; a click on the "
               "basement's exit tile opened stock's exit menu, whose OK walked the merc onto the tile and took the exit "
-              "up to A10 for the squad on arrival; final return, checkpoint and shipping cold resume.", flush=True)
+              "up to A10 for the squad on arrival; A10 kept the hideout trapdoor, both clients saw it through the "
+              "server's live exit-grid table and its click took the squad down again; final return, checkpoint and "
+              "shipping cold resume.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

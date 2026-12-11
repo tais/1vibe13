@@ -37,6 +37,17 @@ class ExitGridTests(unittest.TestCase):
             self.assertEqual(exit_grid.world_exit_blocks(server, (10, 1, 1)), [[(12010, (10, 1, 0), 7311)]])
             self.assertEqual(exit_grid.world_exit_blocks(server, (9, 1, 0)), [])
 
+    def test_may_hide_marks_the_tiles_drawn_in_front(self):
+        columns = 160
+        trapdoor = 49 * columns + 47
+        # The squad's tiles after the climb up: south-east, east, south and
+        # two east of south all stand in front of the trapdoor on the screen.
+        for tile in (8048, 7888, 8047, 8049):
+            self.assertTrue(exit_grid.may_hide(tile, trapdoor, columns), tile)
+        # Behind it, or far enough to a side, a body cannot cover it.
+        for tile in (trapdoor - 3 * columns - 3, trapdoor + 3, trapdoor + 3 * columns, trapdoor + 7 * columns + 7):
+            self.assertFalse(exit_grid.may_hide(tile, trapdoor, columns), tile)
+
     def test_check_walk_requires_a_walk_that_ends_on_the_exit_tile(self):
         self.assertIsNone(exit_grid.check_walk([13362, 13202, 12882, 12562], 12562))
         self.assertIn("not seen", exit_grid.check_walk([13362], 12562))

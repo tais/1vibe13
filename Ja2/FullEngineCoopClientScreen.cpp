@@ -1132,12 +1132,16 @@ bool TileBesideSelected(const FullEngineCoopClientPresentationView& presentation
 }
 
 // Stock's exit grid (Handle UI.cpp, gfUIShowExitExitGrid): an exit tile of
-// the loaded map, for a selected merc on the ground floor.
+// the loaded world, for a selected merc on the ground floor. The server's live
+// table answers when it is bound to this world, so exits added or removed in
+// play count (the hideout trapdoor); else the map file's own table.
 bool ExitGridAt(const FullEngineCoopClientPresentationView& presentation, std::int32_t grid) noexcept
 {
 	if (presentation.mapPlan == nullptr || presentation.snapshot == nullptr || grid < 0) return false;
 	const TacticalActorSnapshot* const merc = presentation.snapshot->find(Controller.selectedActor());
-	return merc != nullptr && merc->level == 0 && presentation.mapPlan->exitGridAt(grid);
+	return merc != nullptr && merc->level == 0 && (presentation.exitGrids != nullptr
+		? CoopSession::CoopExitGridAt(*presentation.exitGrids, grid)
+		: presentation.mapPlan->exitGridAt(grid));
 }
 
 // Stock's exit arrows at a map edge (1.3). renderworld's ApplyScrolling raises

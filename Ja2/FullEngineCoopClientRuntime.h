@@ -152,6 +152,11 @@ struct FullEngineCoopClientPresentationView
 {
 	const TacticalWorldSnapshot* snapshot = nullptr;
 	const FullEngineCoopClientPresentationMapPlan* mapPlan = nullptr;
+	// The server's live exit-grid table, set only alongside mapPlan and only
+	// when it speaks for exactly this committed world (session, generation,
+	// sector, size). Exits added or removed in play are in it; when it is
+	// null, exits come from the map file.
+	const CoopSession::CoopExitGrids* exitGrids = nullptr;
 	std::array<TacticalEntityId,
 		CoopSession::MaximumCoopTacticalAssignedActors> assignedActors{};
 	std::size_t assignedActorCount = 0;

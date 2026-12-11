@@ -29,6 +29,7 @@
 #include "DedicatedCoopAssignment.h"
 #include "DedicatedCoopContract.h"
 #include "DedicatedCoopConversation.h"
+#include "DedicatedCoopExitGrids.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopCampaignTeam.h"
 #include "DedicatedCoopTacticalPreview.h"
@@ -1192,6 +1193,41 @@ struct DedicatedCoopRuntime::Impl
 			campaignTeamSize, team.revision, campaignTeamDeliveries);
 	}
 
+	// The loaded world's live exit-grid table, replicated to every
+	// campaign-ready peer as a full replacement. Clients read exits from their
+	// untouched map file, which never holds the ones added or removed in play
+	// (the hideout trapdoor). Display only: the server checks every exit it
+	// plans or routes to.
+	bool publishExitGrids() noexcept
+	{
+		const char* diagnostic = CaptureDedicatedCoopExitGrids(exitGridsCapture);
+		if (diagnostic && (!lastExitGridsDiagnostic || std::strcmp(lastExitGridsDiagnostic, diagnostic) != 0))
+			std::fprintf(stderr, "[dedicated] exit grids unavailable: %s\n", diagnostic);
+		lastExitGridsDiagnostic = diagnostic;
+		if (!exitGridsLedger.observe(exitGridsCapture))
+		{
+			fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "exit-grids", "invalid exit-grid observation");
+			return false;
+		}
+		const auto& exits = exitGridsLedger.value();
+		if (exitGridsEncodedRevision != exits.revision)
+		{
+			if (!CoopSession::EncodeCoopExitGrids(exits, exitGridsBytes, exitGridsSize))
+			{
+				fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "exit-grids", "exit-grid encoding failed");
+				return false;
+			}
+			exitGridsEncodedRevision = exits.revision;
+			std::printf("[dedicated] exit grids r%llu world=%llu sector=%d,%d,%d exits=%u%s\n",
+				static_cast<unsigned long long>(exits.revision), static_cast<unsigned long long>(exits.worldGeneration),
+				exits.sectorX, exits.sectorY, exits.sectorZ, static_cast<unsigned>(exits.count),
+				exits.unavailable ? " unavailable" : "");
+			std::fflush(stdout);
+		}
+		return queueCampaignEconomicObservation(CoopSession::CoopExitGridsMessageName, exitGridsBytes.data(),
+			exitGridsSize, exits.revision, exitGridsDeliveries);
+	}
+
 	// The stock message history (10.6), replicated to every campaign-ready peer
 	// as its newest lines. The bound observer fills the ledger as stock prints;
 	// the window is encoded once per revision.
@@ -2148,11 +2184,14 @@ struct DedicatedCoopRuntime::Impl
 			campaignEconomyLedger.clear(); campaignQuotesLedger.clear(); conversationLedger.clear();
 			campaignEconomyDeliveries = {}; campaignQuotesDeliveries = {}; conversationDeliveries = {};
 			messageLogLedger.clear(); messageLogDeliveries = {}; messageLogEncodedRevision = 0;
+			exitGridsLedger.clear(); exitGridsDeliveries = {}; exitGridsEncodedRevision = 0; exitGridsSize = 0;
+			lastExitGridsDiagnostic = nullptr;
 			lastCampaignEconomyDiagnostic = lastCampaignQuotesDiagnostic = nullptr;
 			if (!campaignStatusLedger.beginSession(epoch)) return false;
 			if (!campaignGroupsLedger.beginSession(epoch) || !campaignTeamLedger.beginSession(epoch)) return false;
 			if (!campaignEconomyLedger.beginSession(epoch) || !campaignQuotesLedger.beginSession(epoch) ||
 				!conversationLedger.beginSession(epoch) || !messageLogLedger.beginSession(epoch)) return false;
+			if (!exitGridsLedger.beginSession(epoch)) return false;
 			BindDedicatedCoopMessageLog(messageLogLedger);
 			admissionConfigured = true;
 		}
@@ -2832,6 +2871,7 @@ struct DedicatedCoopRuntime::Impl
 		if (!reconcileCampaignPeersAndGateTactical()) return false;
 		pauseStrategicTimeWithoutLeader();
 		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishCampaignEconomyAndQuotes() || !publishConversation() ||
+			!publishExitGrids() ||
 			!publishMessageLog() || !reconcileCampaignTimePeers() ||
 			!reconcileCampaignActionPeers() || !reconcileCampaignHirePeers() || !pumpCampaignInboundAndOutbound(runtime))
 			return false;
@@ -2839,6 +2879,7 @@ struct DedicatedCoopRuntime::Impl
 		// reconnect or overwrite a native event pause on a later frame.
 		pauseStrategicTimeWithoutLeader();
 		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishCampaignEconomyAndQuotes() || !publishConversation() ||
+			!publishExitGrids() ||
 			!publishMessageLog() || !flushCampaignTimeResults() || !flushCampaignActionResults() || !flushCampaignHireResults())
 			return false;
 		const CoopSession::FullEngineCoopTacticalServerResult reconciled =
@@ -3020,6 +3061,14 @@ struct DedicatedCoopRuntime::Impl
 	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> messageLogDeliveries{};
 	CoopSession::CoopMessageLogBytes messageLogBytes{};
 	std::uint64_t messageLogEncodedRevision = 0;
+	// The live exit-grid table (about 48 KB each: members, never stack locals).
+	CoopSession::CoopExitGridsLedger exitGridsLedger;
+	CoopSession::CoopExitGrids exitGridsCapture;
+	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> exitGridsDeliveries{};
+	CoopSession::CoopExitGridsBytes exitGridsBytes{};
+	std::size_t exitGridsSize = 0;
+	std::uint64_t exitGridsEncodedRevision = 0;
+	const char* lastExitGridsDiagnostic = nullptr;
 	std::uint32_t conversation = 0, lastConversation = 0;
 	CoopSession::PeerIdentity conversationInitiator{};
 	bool talkPanelWasOpen = false;

@@ -134,6 +134,13 @@ target_include_directories(coop_message_log_tests PRIVATE
 target_compile_features(coop_message_log_tests PRIVATE cxx_std_17)
 add_test(NAME coop_message_log COMMAND coop_message_log_tests)
 
+add_executable(coop_exit_grids_tests coop_exit_grids_tests.cpp)
+target_include_directories(coop_exit_grids_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_exit_grids_tests PRIVATE cxx_std_17)
+add_test(NAME coop_exit_grids COMMAND coop_exit_grids_tests)
+
 add_executable(coop_tactical_preview_tests coop_tactical_preview_tests.cpp)
 target_include_directories(coop_tactical_preview_tests PRIVATE
   ${CMAKE_SOURCE_DIR}

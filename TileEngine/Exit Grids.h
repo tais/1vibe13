@@ -37,6 +37,10 @@ BOOLEAN	GetExitGrid( UINT32 usMapIndex, EXITGRID *pExitGrid );
 void AddExitGridToWorld( INT32 iMapIndex, EXITGRID *pExitGrid );
 void RemoveExitGridFromWorld( INT32 iMapIndex );
 void TrashExitGridTable(void);//dnl ch86 170214
+// Read-only view of the live table (co-op replicates it to clients). An
+// entry whose iMapIndex is NOWHERE is a hole RemoveExitGridFromWorld left.
+UINT16 GetExitGridTableSize() noexcept;
+const EXITGRID* GetExitGridTableEntry(UINT16 index) noexcept;
 //dnl ch42 250909
 void SaveExitGrids(HWFILE hFile, UINT16 usNumExitGrids, FLOAT dMajorMapVersion, UINT8 ubMinorMapVersion);
 void LoadExitGrids(INT8** hBuffer, FLOAT dMajorMapVersion);

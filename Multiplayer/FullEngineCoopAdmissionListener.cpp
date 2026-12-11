@@ -4,6 +4,7 @@
 #include "CoopCampaignGroups.h"
 #include "CoopConversation.h"
 #include "CoopMessageLog.h"
+#include "CoopExitGrids.h"
 #include "CoopCampaignTeam.h"
 
 #include <SDL3/SDL.h>
@@ -96,6 +97,9 @@ bool ValidOutboundMessage(
 		return size == CoopConversationWireSize;
 	if (std::strcmp(name, CoopMessageLogMessageName) == 0)
 		return size == CoopMessageLogWireSize;
+	if (std::strcmp(name, CoopExitGridsMessageName) == 0)
+		return size >= CoopExitGridsHeaderWireSize && size <= MaximumCoopExitGridsWireSize &&
+			(size - CoopExitGridsHeaderWireSize) % CoopExitGridsEntryWireSize == 0;
 	if (std::strcmp(name, CoopTacticalPreviewResultMessageName) == 0)
 		return size == CoopTacticalPreviewResultWireSize;
 	if (std::strcmp(name, CoopCampaignSyncMetadataMessageName) == 0)

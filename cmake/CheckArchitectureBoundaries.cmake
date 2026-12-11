@@ -8891,6 +8891,61 @@ require_ordered_fragments(coop_tactical_box_driver_source
   "PrintTacticalBox();"
   "PrintExitMenu(c);")
 
+# Runtime exit grids: the server replicates its loaded world's live exit-grid
+# table (the map's exits plus those added or removed in play, such as the
+# hideout trapdoor GOTO_HIDEOUT adds), and the client's exit lookup reads it
+# when it is bound to the committed world. The capture only reads the table.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopExitGrids.cpp" coop_exit_grids_capture_source)
+require_ordered_fragments(coop_exit_grids_capture_source
+  "The exit-grid capture must read the live table and skip NOWHERE holes"
+  "const char* CaptureDedicatedCoopExitGrids(CoopSession::CoopExitGrids& output) noexcept"
+  "const UINT16 size = GetExitGridTableSize();"
+  "const EXITGRID* entry = GetExitGridTableEntry(index);"
+  "if (entry == nullptr || entry->iMapIndex == NOWHERE) continue;")
+strip_cxx_comments(coop_exit_grids_capture_source coop_exit_grids_capture_code)
+foreach(coop_exit_grids_mutator IN ITEMS
+    "AddExitGridToWorld" "RemoveExitGridFromWorld" "TrashExitGridTable" "ExitGridTable[" "#include \"Text.h\"")
+  string(FIND "${coop_exit_grids_capture_code}" "${coop_exit_grids_mutator}" coop_exit_grids_mutator_position)
+  if(NOT coop_exit_grids_mutator_position EQUAL -1)
+    message(FATAL_ERROR "Ja2/DedicatedCoopExitGrids.cpp must only read the exit-grid table: it names '${coop_exit_grids_mutator}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_exit_grids_runtime_source)
+require_ordered_fragments(coop_exit_grids_runtime_source
+  "The runtime must publish the live exit-grid table on both campaign publish lines"
+  "bool publishExitGrids() noexcept"
+  "const char* diagnostic = CaptureDedicatedCoopExitGrids(exitGridsCapture);"
+  "if (!exitGridsLedger.observe(exitGridsCapture))"
+  "return queueCampaignEconomicObservation(CoopSession::CoopExitGridsMessageName, exitGridsBytes.data(),"
+  "if (!exitGridsLedger.beginSession(epoch)) return false;"
+  "!publishConversation() ||\n\t\t\t!publishExitGrids() ||\n\t\t\t!publishMessageLog() || !reconcileCampaignTimePeers() ||"
+  "!publishConversation() ||\n\t\t\t!publishExitGrids() ||\n\t\t\t!publishMessageLog() || !flushCampaignTimeResults() ||")
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopAdmissionListener.cpp" coop_exit_grids_listener_source)
+require_ordered_fragments(coop_exit_grids_listener_source
+  "The listener must send only well-formed exit-grid tables"
+  "if (std::strcmp(name, CoopExitGridsMessageName) == 0)"
+  "return size >= CoopExitGridsHeaderWireSize && size <= MaximumCoopExitGridsWireSize &&")
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopClientTransport.cpp" coop_exit_grids_transport_source)
+require_ordered_fragments(coop_exit_grids_transport_source
+  "The client transport must deliver the exit-grid table"
+  "QueueFromCallback(message, context, InboundKind::ExitGrids);"
+  "return client_->receiveExitGrids(message.bytes.data(), message.size);"
+  "transport_->RegisterMessage(CoopExitGridsMessageName,"
+  "case InboundKind::ExitGrids:")
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopClient.cpp" coop_exit_grids_client_source)
+require_ordered_fragments(coop_exit_grids_client_source
+  "The client must accept exit-grid tables only forward and swap them in without a copy"
+  "FullEngineCoopClientResult FullEngineCoopClient::receiveExitGrids(const std::uint8_t* bytes, std::size_t size) noexcept"
+  "if (!DecodeCoopExitGrids(bytes, size, candidate) || candidate.sessionEpoch != sessionEpoch_ ||"
+  "exitGrids_.swap(exitGridsScratch_);")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientRuntime.cpp" coop_exit_grids_view_source)
+require_ordered_fragments(coop_exit_grids_view_source
+  "The presentation view must bind the exit-grid table to the committed world"
+  "output.mapPlan = impl_->presentationMap.borrow("
+  "if (output.mapPlan != nullptr && !output.resynchronizing && exitGrids != nullptr &&"
+  "CoopSession::CoopExitGridsBoundTo(*exitGrids, client.sessionEpoch(),"
+  "output.exitGrids = exitGrids;")
+
 # G1: no client words name a retired key. I (inventory, 11.10) and P (pickup,
 # 11.17) are gone, D ends the turn and passes an interrupt, Alt+X leaves.
 foreach(coop_stale_key_file IN ITEMS
@@ -8995,7 +9050,9 @@ require_ordered_fragments(coop_stock_exit_screen_source
   "The co-op tactical Screen must take exit grids with stock's exit arrows"
   "bool HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UINT32 eventKind,"
   "bool ExitGridAt(const FullEngineCoopClientPresentationView& presentation, std::int32_t grid) noexcept"
-  "return merc != nullptr && merc->level == 0 && presentation.mapPlan->exitGridAt(grid);"
+  "return merc != nullptr && merc->level == 0 && (presentation.exitGrids != nullptr"
+  "? CoopSession::CoopExitGridAt(*presentation.exitGrids, grid)"
+  ": presentation.mapPlan->exitGridAt(grid));"
   "HandleReturnToMapInput(ExitKey::ArmExit, KEY_DOWN);"
   "if (ReturnToMapInput.exitArmed())"
   "ExitMenuTile = click.grid;"
@@ -20014,6 +20071,7 @@ foreach(dedicated_live_client_inbound_name IN ITEMS
     "CoopCampaignAimQuotesMessageName"
     "CoopConversationMessageName"
     "CoopMessageLogMessageName"
+    "CoopExitGridsMessageName"
     "CoopTacticalPreviewResultMessageName"
     "CoopCampaignHireResultMessageName"
     "CoopAdmissionSelfRetirementResultMessageName"
@@ -20037,9 +20095,9 @@ string(REGEX MATCHALL "RegisterMessage\\("
   "${dedicated_live_client_transport_register_slice}")
 list(LENGTH dedicated_live_client_inbound_handlers
   dedicated_live_client_inbound_handler_count)
-if(NOT dedicated_live_client_inbound_handler_count EQUAL 22)
+if(NOT dedicated_live_client_inbound_handler_count EQUAL 23)
   message(FATAL_ERROR
-    "Co-op client transport must register exactly twenty-two inbound handlers")
+    "Co-op client transport must register exactly twenty-three inbound handlers")
 endif()
 
 # Friendly strategic groups are an independent read-only observation. Neither

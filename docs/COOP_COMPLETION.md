@@ -9320,7 +9320,70 @@ Tests:
   before.
 
 Left:
-- Clients see only the map file's exit grids, so they cannot see or click the
-  trapdoor yet (next slice).
+- Clients saw only the map file's exit grids, so they could not see or click
+  the trapdoor (fixed in the next section).
 - Saves made since v0.9.0-alpha7 that went through the hideout have already
   lost it; this fix does not bring it back.
+
+## Clients see exit grids added in play
+
+The fix above keeps the hideout trapdoor on the server, but clients read exits
+only from their own untouched map file, so they could neither see nor click
+it: the basement was one-way for players.
+
+- The server now replicates its loaded world's live exit-grid table in a new
+  revisioned record, `coop.exitgrids` (`Multiplayer/CoopExitGrids.h`): the
+  map's exits, the ones replayed from the sector's map temp file, and every one
+  added or removed in play. It is a full replacement (a 48-byte header and 12
+  bytes per exit, at most 4096 exits or 49200 bytes), sent to each
+  campaign-ready peer once per revision, as the conversation record is. So
+  reconnects and late joiners get it with no extra code.
+- The capture (`Ja2/DedicatedCoopExitGrids.cpp`) only reads the table,
+  through two new read-only accessors in `TileEngine/Exit Grids`. It skips the
+  holes `RemoveExitGridFromWorld` leaves and lists the exits by grid. A table
+  it cannot carry (too many exits, an exit outside the world) is published as
+  unavailable, and clients keep their map file.
+- The client binds the record to its committed world: the same session, world
+  generation, sector and map size, only while its map plan is bound and no
+  resync is pending. Then its one exit lookup, `ExitGridAt`, reads the
+  server's table instead of the map file's. That lookup serves the exit
+  cursor, the click that opens stock's "Exiting Sector" menu, the menu's OK
+  walk and the exit-walk refresh. The record replaces the map file's table
+  instead of joining it, so exits removed in play go away too.
+- The server still decides: it checks the exit tile again when it plans the
+  exit and when it routes the exit walk. A stale client view can at most show
+  a cursor for a frame.
+- The record is about 48 KB, so it never sits on a stack: the runtime keeps it
+  in members, and the client heap-allocates its record and decode scratch and
+  swaps them on acceptance.
+
+Tests:
+- `coop_exit_grids_tests` (new, in the ASan lists): the wire layout byte by
+  byte, the largest table at 49200 bytes, every malformed record refused, each
+  field of the binding, the lookup, and the ledger's revisions.
+- `native_coop_exit_grid_tests`: the capture on a live table. It checks the
+  destinations, that a removed exit's hole is skipped, that an exit added out
+  of grid order is still listed by grid, that an exit outside the world marks
+  the table unavailable, and that no world is named when none is loaded.
+  Negative control: without the sort and the hole skip, two checks fail.
+- Ratchet: the capture must not name the table's mutators or include Text.h.
+  It also pins the publish on both campaign publish lines, the listener's and
+  the transport's size checks, the client's forward-only swap, the view's
+  binding and `ExitGridAt`'s use of the table.
+- The exit-grid probe, after the climb up: both clients' `EXIT_GRIDS` views
+  are bound and list the trapdoor. A click on it opens stock's exit menu, and
+  the OK walks the merc onto it and takes the squad down to the basement
+  again. The final return, the checkpoint and the shipping host's cold resume
+  follow. The squad climbs up onto the tiles in front of the trapdoor on the
+  screen, so first each merc that could cover it steps aside (its owner's
+  MOVE), as a player would; otherwise the click selects a merc.
+  Installed run: the server published "exit grids r9 world=4 sector=10,1,0
+  exits=1", and both clients' views showed revision 9 with exit 7887 to
+  (10,1,1) grid 12722. The merc walked 7729, 7888, 7887 and "exit-grid
+  traversal accepted to (10,1,1) grid 12722 with 4 mercs" followed. The rest
+  of the probe passed as before. A10's map file has no exit grid (the
+  server's first A10 record, r4, lists "exits=0"), so before this slice a
+  client read no exit at 7887 and the click had nothing to open.
+
+Left: clients still draw the map file's structures, so the moved crate, the
+trapdoor graphic, blown walls and the like do not show on them.
