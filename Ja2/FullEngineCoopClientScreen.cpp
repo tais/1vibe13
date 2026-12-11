@@ -23,6 +23,7 @@
 #include "FullEngineCoopClientMapContractPanel.h"
 #include "FullEngineCoopClientMapAssign.h"
 #include "FullEngineCoopClientMapAssignPanel.h"
+#include "FullEngineCoopClientMapBoxes.h"
 #include "FullEngineCoopClientMapBattlePanel.h"
 #include "FullEngineCoopClientMapTeamPanel.h"
 #include "FullEngineCoopClientMapTime.h"
@@ -480,11 +481,12 @@ const CoopSession::CoopCampaignGroup* SelectedMercGroup(const CoopSession::CoopC
 	return nullptr;
 }
 
-// M (stock's map key) arms and a separate Enter confirms the shared return
-// from a secured sector; a click on an exit grid arms that exit and a second
-// click takes it (stock's exit arrows, 11.5), as does a click on stock's exit
-// arrow at a map edge (1.3: ArmEdge names the sector across that edge).
-void HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UINT32 eventKind,
+// M (stock's map key) asks and a separate Enter confirms the shared return
+// from a secured sector; a click on an exit grid (stock's exit arrows, 11.5)
+// or on stock's exit arrow at a map edge (1.3: ArmEdge names the sector
+// across that edge) opens stock's exit menu, whose OK takes it (11.26). True
+// when a request went to the server.
+bool HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UINT32 eventKind,
 	std::uint8_t edgeX = 0, std::uint8_t edgeY = 0, std::uint8_t edge = 0) noexcept
 {
 	auto& runtime = GetFullEngineCoopClientRuntime();
@@ -501,10 +503,11 @@ void HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UI
 		observed ? &status : nullptr, observed ? &groups : nullptr,
 		!runtime.selfRetirementPending() && !runtime.retired(), actionPending || timePending || hirePending, selectedGroup,
 		edgeX, edgeY, edge);
-	if (!request) return;
+	if (!request) return false;
 	LastSendResult = runtime.requestCampaignAction(*request);
 	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
 	LastSendWorldGeneration = 0;
+	return !HaveSendResult;
 }
 
 // Stock's m goes to the map (Turn Based Input.cpp); its M (Shift) moves
@@ -569,18 +572,34 @@ void HandleHandOverKey(UINT32 key, UINT32 eventKind) noexcept
 // centres it on the whole screen. While one stands it takes every key and
 // click, as MSG_BOX_SCREEN does: Enter or Y answers YES (OK), Esc or N NO
 // (OK), and O answers OK. The inputs keep deciding what a YES sends and close
-// their box once what it asks about changes.
-enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, HandOver };
+// their box once what it asks about changes. A click on stock's exit arrow at
+// a map edge or on an exit tile opens stock's "Exiting Sector" menu instead
+// (11.26), which takes only Enter (OK) and Esc (Cancel), as RenderSectorExitMenu does.
+enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver };
 const wchar_t* TacticalNotice = nullptr;  // stock's refusal, in an OK box
 std::uint64_t TacticalNoticeSession = 0, TacticalNoticeSector = 0;
 std::int32_t TacticalBoxPressed = -1;
 bool TacticalBoxDrawn = false;
+
+// Stock's "Exiting Sector" menu (11.26): the exit tile it opened for (-1 for
+// a map edge), whether the squad goes to the sector across (stock's
+// fGotoSectorText: an exit grid, or a town crossing of five minutes) rather
+// than to the map, and stock's confirm arrows (gfUIConfirmExitArrows) after
+// an edge's click until the mouse moves.
+FullEngineCoopClientSectorExitMenu ExitMenu;
+std::int32_t ExitMenuTile = -1;
+bool ExitMenuLoads = true;
+bool ExitMenuDrawn = false;
+bool ExitConfirmArrows = false;
+std::int32_t ExitConfirmX = 0, ExitConfirmY = 0;
+FullEngineCoopClientSectorExitMenuView ExitMenuShown;
 
 TacticalBox CurrentTacticalBox() noexcept
 {
 	if (TacticalNotice != nullptr) return TacticalBox::Notice;
 	if (ReturnToMapInput.bandageArmed()) return TacticalBox::Bandage;
 	if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;
+	if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;
 	if (HandOverInput.armed()) return TacticalBox::HandOver;
 	return TacticalBox::None;
 }
@@ -620,11 +639,58 @@ void SynchronizeTacticalBox() noexcept
 		TacticalNotice = nullptr;
 }
 
+// Stock's "Exiting Sector" menu as co-op offers it: the squad leaves whole,
+// so the squad's radio button is on and the selected merc's off and
+// disabled, and the check box stands locked to where the squad goes, as
+// stock's AllMoveAction locks it for an all-squad move.
+bool RenderExitMenu() noexcept
+{
+	if (!FullEngineCoopClientMapAssignReady()) return false;
+	FullEngineCoopClientSectorExitMenuView& menu = ExitMenuShown;
+	menu = {};
+	menu.title = TacticalStr[EXIT_GUI_TITLE_STR];
+	menu.options = {TacticalStr[EXIT_GUI_SELECTED_MERC_STR], TacticalStr[EXIT_GUI_ALL_MERCS_IN_SQUAD_STR],
+		TacticalStr[ExitMenuLoads ? EXIT_GUI_GOTO_SECTOR_STR : EXIT_GUI_GOTO_MAP_STR]};
+	menu.on = {false, true, true};
+	menu.enabled = {false, true, false};
+	// AllRegionMoveCallback: the squad's words light while the mouse is in its region.
+	const std::int32_t under = ExitMenu.optionAt(static_cast<std::int32_t>(gusMouseXPos),
+		static_cast<std::int32_t>(gusMouseYPos));
+	menu.highlight = under >= 0 && menu.enabled[static_cast<std::size_t>(under)] ? under : -1;
+	menu.buttons = {TacticalStr[OK_BUTTON_TEXT_STR], TacticalStr[CANCEL_BUTTON_TEXT_STR]};
+	menu.pressed = TacticalBoxPressed;
+	ExitMenu.render(&menu);
+	const bool wasDrawn = ExitMenuDrawn;
+	ExitMenuDrawn = ExitMenu.drawn().shown;
+	if (wasDrawn && !ExitMenuDrawn) SetRenderFlags(RENDER_FLAG_FULL);
+	return ExitMenuDrawn;
+}
+
+// Release only the menu this view drew, and redraw the world under it.
+void ReleaseExitMenu() noexcept
+{
+	if (!ExitMenuDrawn) return;
+	ExitMenu.render(nullptr);
+	SetRenderFlags(RENDER_FLAG_FULL);
+	ExitMenuDrawn = false;
+}
+
 void RenderTacticalBox() noexcept
 {
 	SynchronizeTacticalBox();
 	const TacticalBox box = CurrentTacticalBox();
-	if (box != TacticalBox::None && FullEngineCoopClientMapAssignReady())
+	if (box != TacticalBox::ExitMenu) ReleaseExitMenu();
+	if (box == TacticalBox::ExitMenu && RenderExitMenu())
+	{
+		if (TacticalBoxDrawn)
+		{
+			RenderFullEngineCoopClientMapAssignMessage(nullptr);
+			SetRenderFlags(RENDER_FLAG_FULL);
+			TacticalBoxDrawn = false;
+		}
+		return;
+	}
+	if (box != TacticalBox::None && box != TacticalBox::ExitMenu && FullEngineCoopClientMapAssignReady())
 	{
 		const bool question = box != TacticalBox::Notice;
 		FullEngineCoopClientMapAssignMessageView message;
@@ -698,8 +764,12 @@ void AnswerTacticalBox(TacticalBox box, bool yes) noexcept
 	HandleReturnToMapInput(yes ? Key::Confirm : Key::Cancel, KEY_UP);
 }
 
+void AnswerExitMenu(bool ok, const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view) noexcept;
+
 // The standing box takes the event (true), as MSG_BOX_SCREEN takes them all.
-bool HandleTacticalBoxInput(const InputAtom& event) noexcept
+bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view) noexcept
 {
 	SynchronizeTacticalBox();
 	const TacticalBox box = CurrentTacticalBox();
@@ -709,6 +779,31 @@ bool HandleTacticalBoxInput(const InputAtom& event) noexcept
 	if (event.usEvent == KEY_UP)
 	{
 		ReleaseTacticalBoxKey(key);
+		return true;
+	}
+	if (box == TacticalBox::ExitMenu)
+	{
+		// RenderSectorExitMenu takes every key and answers Enter and Esc alone;
+		// OK and Cancel answer when released where they were pressed.
+		if (event.usEvent == KEY_DOWN)
+		{
+			if (key == ENTER || key == ESC) AnswerExitMenu(key == ENTER, presentation, view);
+			return true;
+		}
+		const std::int32_t button = ExitMenu.buttonAt(static_cast<std::int32_t>(_EvMouseX(&event)),
+			static_cast<std::int32_t>(_EvMouseY(&event)));
+		switch (event.usEvent)
+		{
+		case LEFT_BUTTON_DOWN:
+			TacticalBoxPressed = button;
+			break;
+		case LEFT_BUTTON_UP:
+			if (button >= 0 && button == TacticalBoxPressed) AnswerExitMenu(button == 0, presentation, view);
+			TacticalBoxPressed = -1;
+			break;
+		default:
+			break;
+		}
 		return true;
 	}
 	if (event.usEvent == KEY_DOWN)
@@ -1059,6 +1154,9 @@ struct EdgeExit
 	FullEngineCoopClientEdge edge = FullEngineCoopClientEdge::None;
 	std::uint8_t direction = 0;    // stock's NORTH, EAST, SOUTH or WEST
 	bool allowed = false, impassable = false, selectedNear = false;
+	// A town crossing: stock's five minutes (GetSectorMvtTimeForGroup), which
+	// enters the sector across at once; any other goes to the map.
+	bool town = false;
 	StrategicGroupId group{};
 	std::uint8_t x = 0, y = 0;     // the sector across that edge
 };
@@ -1103,6 +1201,7 @@ EdgeExit EdgeExitAt(std::int32_t mouseX, std::int32_t mouseY) noexcept
 		x >= 1 && x <= 16 && y >= 1 && y <= 16;
 	const UINT8 terrain = onMap ? SectorInfo[SECTOR(group->x, group->y)].ubTraversability[move] : EDGEOFWORLD;
 	result.impassable = !onMap || terrain == EDGEOFWORLD || terrain == GROUNDBARRIER;
+	result.town = onMap && terrain == TOWN;
 	result.x = onMap ? static_cast<std::uint8_t>(x) : 0;
 	result.y = onMap ? static_cast<std::uint8_t>(y) : 0;
 	bool everyone = group->memberCount != 0;
@@ -1169,10 +1268,11 @@ void NoteAutoBandageRefusal(const CoopSession::CoopCampaignStatus& status) noexc
 	if (text != nullptr) OpenTacticalNotice(text, status);
 }
 
-// A click on stock's exit arrow arms leaving across that edge with the squad
-// and a second click there confirms; a click on the no-exit arrow sends
-// nothing and says why, as stock's HandleCheckForExitArrowsInput does.
-void HandleEdgeExitClick(const EdgeExit& edge) noexcept
+// A click on stock's exit arrow opens stock's "Exiting Sector" menu for
+// leaving across that edge with the squad (InitSectorExitMenu; 11.26); a
+// click on the no-exit arrow sends nothing and says why, as stock's
+// HandleCheckForExitArrowsInput does.
+void HandleEdgeExitClick(const EdgeExit& edge, std::int32_t mouseX, std::int32_t mouseY) noexcept
 {
 	using ExitKey = FullEngineCoopClientReturnToMapInput::Key;
 	if (!edge.allowed)
@@ -1198,14 +1298,14 @@ void HandleEdgeExitClick(const EdgeExit& edge) noexcept
 		return;
 	}
 	EdgeNotice[0] = L'\0';
-	if (ReturnToMapInput.edgeArmed() && ReturnToMapInput.edgeX() == edge.x && ReturnToMapInput.edgeY() == edge.y)
-	{
-		HandleReturnToMapInput(ExitKey::Confirm, KEY_DOWN);
-		HandleReturnToMapInput(ExitKey::Confirm, KEY_UP);
-		return;
-	}
 	HandleReturnToMapInput(ExitKey::ArmEdge, KEY_DOWN, edge.x, edge.y, edge.direction);
 	HandleReturnToMapInput(ExitKey::ArmEdge, KEY_UP, edge.x, edge.y, edge.direction);
+	if (!ReturnToMapInput.edgeArmed()) return;
+	ExitMenuTile = -1;
+	ExitMenuLoads = edge.town;
+	ExitConfirmArrows = true;
+	ExitConfirmX = mouseX;
+	ExitConfirmY = mouseY;
 }
 
 // The world tile under the mouse, or -1 off the map view.
@@ -1703,10 +1803,89 @@ void RefreshItemWalk(const FullEngineCoopClientPresentationView& presentation,
 		presentation.snapshot != nullptr ? presentation.snapshot->find(seen.selected) : nullptr;
 	seen.mercPresent = merc != nullptr && merc->active && merc->inSector && merc->life > 0;
 	seen.mercGrid = merc != nullptr ? merc->grid : -1;
-	seen.itemsAtFeet = seen.mercPresent && Controller.itemsAtFeet(view, ItemWalk.grid());
+	seen.goalAtFeet = seen.mercPresent && Controller.itemsAtFeet(view, ItemWalk.grid());
 	const std::uint64_t now = FullEngineCoopClientMessageClock();
 	if (ItemWalk.update(seen, now))
 		ItemWalk.sent(Submit(Controller.pickUpAtFeet(view, ItemWalk.grid()), view), now);
+}
+
+// Stock's OK on the exit menu for an exit tile the merc does not stand on
+// walks the squad there first (JumpIntoAdjacentSector, then
+// AllMercsWalkedToExitGrid; 11.26). Here the selected merc walks onto the
+// tile the menu opened for, and once the merc has stood still on an exit
+// tile the exit is taken for the merc's squad, once; the same wait as the hand's walk
+// (FullEngineCoopClientItemWalk). Any box, the menu again included, ends it.
+FullEngineCoopClientItemWalk ExitWalk;
+
+// The exit for the selected merc's squad without the menu: the menu's OK
+// already answered.
+bool TakeExitForSquad() noexcept
+{
+	using ExitKey = FullEngineCoopClientReturnToMapInput::Key;
+	HandleReturnToMapInput(ExitKey::ArmExit, KEY_DOWN);
+	HandleReturnToMapInput(ExitKey::ArmExit, KEY_UP);
+	if (!ReturnToMapInput.exitArmed()) return false;
+	const bool sent = HandleReturnToMapInput(ExitKey::Confirm, KEY_DOWN);
+	HandleReturnToMapInput(ExitKey::Confirm, KEY_UP);
+	if (ReturnToMapInput.exitArmed())
+	{
+		HandleReturnToMapInput(ExitKey::Cancel, KEY_DOWN);
+		HandleReturnToMapInput(ExitKey::Cancel, KEY_UP);
+	}
+	return sent;
+}
+
+void RefreshExitWalk(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	if (!ExitWalk.armed()) return;
+	if (TacticalBoxShown())
+	{
+		ExitWalk.disarm();
+		return;
+	}
+	using Answer = FullEngineCoopClientItemWalk::Answer;
+	using Status = CoopSession::CoopTacticalIntentReceiptStatus;
+	FullEngineCoopClientItemWalk::Seen seen;
+	seen.world = presentation.state.worldGeneration;
+	seen.selected = Controller.selectedActor();
+	seen.outstanding = presentation.outstandingCommandId;
+	if (!ExitWalk.walking() && presentation.hasLastReceipt &&
+		presentation.lastReceipt.commandId == ExitWalk.command())
+	{
+		const Status status = presentation.lastReceipt.status;
+		seen.move = status == Status::Queued ? Answer::Queued
+			: status == Status::Applied ? Answer::Applied : Answer::Refused;
+	}
+	const TacticalActorSnapshot* const merc =
+		presentation.snapshot != nullptr ? presentation.snapshot->find(seen.selected) : nullptr;
+	seen.mercPresent = merc != nullptr && merc->active && merc->inSector && merc->life > 0;
+	seen.mercGrid = merc != nullptr ? merc->grid : -1;
+	seen.goalAtFeet = seen.mercPresent && ExitGridAt(presentation, seen.mercGrid);
+	const std::uint64_t now = FullEngineCoopClientMessageClock();
+	if (ExitWalk.update(seen, now)) ExitWalk.sent(TakeExitForSquad(), now);
+}
+
+// The menu's OK (Enter) or Cancel (Esc). OK on an exit tile the selected merc
+// does not stand on walks the merc there first; any other answer goes to the
+// input as its own key.
+void AnswerExitMenu(bool ok, const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view) noexcept
+{
+	using ExitKey = FullEngineCoopClientReturnToMapInput::Key;
+	TacticalBoxPressed = -1;
+	const TacticalEntityId walker = Controller.selectedActor();
+	const TacticalActorSnapshot* const merc =
+		presentation.snapshot != nullptr ? presentation.snapshot->find(walker) : nullptr;
+	const bool walk = ok && ReturnToMapInput.exitArmed() && ExitMenuTile >= 0 && merc != nullptr &&
+		!ExitGridAt(presentation, merc->grid);
+	const std::int32_t tile = ExitMenuTile;
+	HandleReturnToMapInput(ok && !walk ? ExitKey::Confirm : ExitKey::Cancel, KEY_DOWN);
+	HandleReturnToMapInput(ok && !walk ? ExitKey::Confirm : ExitKey::Cancel, KEY_UP);
+	if (!walk) return;
+	bool validMode = false;
+	const std::uint16_t movementMode = MovementModeFor(*merc, validMode);
+	if (validMode && Submit(Controller.moveToGrid(view, tile, movementMode), view))
+		ExitWalk.arm(presentation.state.worldGeneration, walker, tile, view.outstandingCommandId);
 }
 
 // A left-click while the door menu is open: a row acts (Cancel closes it),
@@ -1769,7 +1948,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	// atom so an ignored mouse event can never pin keyboard commands behind it.
 	while (DequeueEvent(&event))
 	{
-		if (HandleTacticalBoxInput(event))
+		if (HandleTacticalBoxInput(event, presentation, view))
 		{
 			RetirementConfirmation.cancel();
 			continue;
@@ -1979,7 +2158,8 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					static_cast<std::int32_t>(_EvMouseY(&event)));
 				if (edge.edge != FullEngineCoopClientEdge::None)
 				{
-					HandleEdgeExitClick(edge);
+					HandleEdgeExitClick(edge, static_cast<std::int32_t>(_EvMouseX(&event)),
+						static_cast<std::int32_t>(_EvMouseY(&event)));
 					continue;
 				}
 			}
@@ -2051,23 +2231,25 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					continue;
 				}
 			}
-			// Stock's exit arrows: the first click on an exit tile arms that exit
-			// (the merc walks onto it when he does not stand on one), the second
-			// takes it for his squad.
+			// Stock's exit arrows on an exit tile (HandleCheckForExitArrowsInput):
+			// the click opens stock's "Exiting Sector" menu for the squad (11.26).
+			// Where no menu opens (no secured sector, a request in flight) it is
+			// an ordinary move onto the tile.
 			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid && !ActorUnderMouse() &&
 				ExitGridAt(presentation, click.grid))
 			{
 				using ExitKey = FullEngineCoopClientReturnToMapInput::Key;
-				if (ReturnToMapInput.exitArmed())
-				{
-					HandleReturnToMapInput(ExitKey::Confirm, KEY_DOWN);
-					HandleReturnToMapInput(ExitKey::Confirm, KEY_UP);
-					continue;
-				}
 				HandleReturnToMapInput(ExitKey::ArmExit, KEY_DOWN);
 				HandleReturnToMapInput(ExitKey::ArmExit, KEY_UP);
+				if (ReturnToMapInput.exitArmed())
+				{
+					ExitMenuTile = click.grid;
+					ExitMenuLoads = true;
+					ExitConfirmArrows = false;
+					continue;
+				}
 				const TacticalActorSnapshot* const merc = presentation.snapshot->find(Controller.selectedActor());
-				if (merc == nullptr || ExitGridAt(presentation, merc->grid)) continue;
+				if (merc == nullptr || merc->grid == click.grid) continue;
 			}
 			// Stock's hand over the items at the merc's feet (11.16): the click
 			// picks the top one up, the authority placing it as stock's
@@ -5017,8 +5199,12 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		const EdgeExit edge = EdgeExitAt(static_cast<std::int32_t>(gusMouseXPos), static_cast<std::int32_t>(gusMouseYPos));
 		input.edge = edge.edge;
 		input.edgeAllowed = edge.allowed;
-		input.edgeArmed = edge.allowed && ReturnToMapInput.edgeArmed() && ReturnToMapInput.edgeX() == edge.x &&
-			ReturnToMapInput.edgeY() == edge.y;
+		// Stock's gfUIConfirmExitArrows: set by the click that opened the menu,
+		// cleared once the mouse moves (UIHandleMOnTerrain).
+		if (ExitConfirmArrows && (static_cast<std::int32_t>(gusMouseXPos) != ExitConfirmX ||
+				static_cast<std::int32_t>(gusMouseYPos) != ExitConfirmY))
+			ExitConfirmArrows = false;
+		input.edgeArmed = edge.allowed && ExitConfirmArrows;
 	}
 	input.running = Controller.running();
 	FullEngineCoopClientPresentationView presentation;
@@ -5197,22 +5383,11 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 		!status.surrenderOffer && !status.battleNotice.id && !status.meanwhile.id)
 	{
 		SetFontForeground(FONT_MCOLOR_LTYELLOW);
-		const std::uint8_t side = ReturnToMapInput.edge();
-		const wchar_t* const across = side == NORTH ? L"north" : side == EAST ? L"east" : side == SOUTH ? L"south" : L"west";
 		// Stock's answer when auto-bandage cannot start (BeginAutoBandage's boxes).
 		NoteAutoBandageRefusal(status);
 		if (EdgeNoticeShown()) mprintf(300, 26, L"%ls", EdgeNotice.data());
 		else if (status.autoBandage) mprintf(300, 26, L"Applying first aid automatically...   Esc: stop");
-		else if (ReturnToMapInput.edgeArmed())
-		{
-			const wchar_t row[] = {static_cast<wchar_t>(L'A' + ReturnToMapInput.edgeY() - 1), L'\0'};
-			mprintf(300, 26, L"Leave %ls to %ls%u with this squad? Click again or Enter: confirm  Esc: cancel", across,
-				row, unsigned(ReturnToMapInput.edgeX()));
-		}
-		else
-			mprintf(300, 26, L"%ls", ReturnToMapInput.exitArmed() ?
-				L"Take the exit with this squad? Click again or Enter: confirm  Esc: cancel" :
-				L"Sector secured. M: map   Alt+A: first aid   Leave: an exit or the map's edge");
+		else mprintf(300, 26, L"%ls", L"Sector secured. M: map   Alt+A: first aid   Leave: an exit or the map's edge");
 		SetFontForeground(FONT_MCOLOR_LTGRAY);
 	}
 
@@ -5562,6 +5737,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	RefreshActionCursor(presentation, view);
 	RefreshDoorMenu(presentation, view);
 	RefreshItemWalk(presentation, view);
+	RefreshExitWalk(presentation);
 	RefreshItemHover(presentation, view);
 	RefreshShotPreview(presentation);
 	RefreshMouseEdgeScroll(presentation);
@@ -5667,6 +5843,29 @@ bool CaptureFullEngineCoopClientReturnToMapControls(FullEngineCoopClientReturnTo
 	output.bandageArmed = ReturnToMapInput.bandageArmed();
 	for (std::size_t i = 0; EdgeNoticeShown() && EdgeNotice[i] != L'\0' && i + 1 < output.notice.size(); ++i)
 		output.notice[i] = EdgeNotice[i] < 128 ? static_cast<char>(EdgeNotice[i]) : '?';
+	const FullEngineCoopClientSectorExitMenuDrawn& menu = ExitMenu.drawn();
+	output.menuShown = ExitMenuDrawn && menu.shown;
+	if (output.menuShown)
+	{
+		output.menuBox = {menu.x, menu.y, menu.width, menu.height};
+		for (std::size_t button = 0; button < output.menuButtons.size(); ++button)
+			output.menuButtons[button] = {menu.buttonX[button], menu.buttonY[button], menu.buttonWidth, menu.buttonHeight};
+		const auto ascii = [](const wchar_t* text, std::array<char, 24>& out) noexcept
+		{
+			for (std::size_t i = 0; text != nullptr && text[i] != L'\0' && i + 1 < out.size(); ++i)
+				out[i] = text[i] < 128 ? static_cast<char>(text[i]) : '?';
+		};
+		for (std::size_t button = 0; button < output.menuLabels.size(); ++button)
+			ascii(ExitMenuShown.buttons[button], output.menuLabels[button]);
+		for (std::size_t option = 0; option < output.menuOptions.size(); ++option)
+		{
+			ascii(ExitMenuShown.options[option], output.menuOptions[option]);
+			output.menuOn[option] = ExitMenuShown.on[option];
+			output.menuEnabled[option] = ExitMenuShown.enabled[option];
+		}
+	}
+	output.exitTile = output.exitArmed ? ExitMenuTile : -1;
+	output.exitWalking = ExitWalk.armed();
 	return true;
 }
 

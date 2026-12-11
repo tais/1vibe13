@@ -282,7 +282,7 @@ int main()
 		seen = seenAt(6451);
 		Check(!walk.update(seen, 700) && !walk.update(seen, 1300), "on the pool he stands still for a moment first");
 		Check(!walk.update(seen, 1300) && walk.armed(), "no items listed at his feet yet: wait");
-		seen.itemsAtFeet = true;
+		seen.goalAtFeet = true;
 		Check(!walk.update(seen, 1199) && walk.update(seen, 1200), "then the pickup at his feet goes, once");
 		walk.sent(false, 1200);
 		Check(walk.armed() && !walk.update(seen, 1699) && walk.update(seen, 1700), "a send the core refused is retried");
@@ -328,7 +328,7 @@ int main()
 		Check(!walk.update(seen, 5100) && !walk.armed(), "a merc gone or down ends it");
 		walk = walking(49);
 		seen = seenAt(6292);
-		seen.itemsAtFeet = true;
+		seen.goalAtFeet = true;
 		Check(!walk.update(seen, 5100) && !walk.update(seen, 15099) && walk.armed(),
 			"a merc stopped short of the pool waits");
 		Check(!walk.update(seen, 15100) && !walk.armed(), "and gives up after ten seconds");

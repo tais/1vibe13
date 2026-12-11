@@ -214,6 +214,19 @@ struct FullEngineCoopClientReturnToMapControls
 	// The stock line the hint shows for a few seconds (a no-exit click, a
 	// refused auto-bandage), as ASCII; empty when none is shown.
 	std::array<char, 192> notice{};
+	// Stock's "Exiting Sector" menu as the last frame drew it (11.26): its box,
+	// OK and Cancel (x, y, width, height), the words of its buttons and
+	// options (the selected merc, the squad, the load) as ASCII and the
+	// options' states; the exit tile it opened for (-1: a map edge), and
+	// whether a taken exit waits for the merc walking onto that tile.
+	bool menuShown = false;
+	std::array<std::int32_t, 4> menuBox{};
+	std::array<std::array<std::int32_t, 4>, 2> menuButtons{};
+	std::array<std::array<char, 24>, 2> menuLabels{};
+	std::array<std::array<char, 24>, 3> menuOptions{};
+	std::array<bool, 3> menuOn{}, menuEnabled{};
+	std::int32_t exitTile = -1;
+	bool exitWalking = false;
 };
 bool CaptureFullEngineCoopClientReturnToMapControls(FullEngineCoopClientReturnToMapControls& output) noexcept;
 struct FullEngineCoopClientHandOverControls

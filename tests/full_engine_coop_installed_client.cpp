@@ -697,6 +697,40 @@ void ReplyBattleNoticeInput(std::uint64_t request, const std::array<std::uint64_
 }
 
 
+// One ASCII word of the exit menu as a JSON string.
+void PrintMenuWord(const std::array<char, 24>& word) noexcept
+{
+	std::printf("\"");
+	for (const char character : word)
+	{
+		if (character == '\0') break;
+		if (character == '"' || character == '\\') std::printf("\\%c", character);
+		else if (character >= 32 && character < 127) std::printf("%c", character);
+	}
+	std::printf("\"");
+}
+
+// Stock's "Exiting Sector" menu as the last frame drew it (11.26): "ok" and
+// "cancel" are its buttons, "options" the selected merc's, the squad's and the
+// load's words with their states; "exit_tile" the exit tile it opened for (-1
+// for a map edge) and "exit_walking" an OK waiting for the merc's walk there.
+void PrintExitMenu(const FullEngineCoopClientReturnToMapControls& c) noexcept
+{
+	std::printf(",\"menu\":{\"shown\":%s,\"rect\":[%d,%d,%d,%d],\"ok\":[%d,%d,%d,%d],\"cancel\":[%d,%d,%d,%d],\"labels\":[",
+		c.menuShown ? "true" : "false", int(c.menuBox[0]), int(c.menuBox[1]), int(c.menuBox[2]), int(c.menuBox[3]),
+		int(c.menuButtons[0][0]), int(c.menuButtons[0][1]), int(c.menuButtons[0][2]), int(c.menuButtons[0][3]),
+		int(c.menuButtons[1][0]), int(c.menuButtons[1][1]), int(c.menuButtons[1][2]), int(c.menuButtons[1][3]));
+	PrintMenuWord(c.menuLabels[0]); std::printf(","); PrintMenuWord(c.menuLabels[1]);
+	std::printf("],\"options\":[");
+	for (std::size_t option = 0; option < c.menuOptions.size(); ++option)
+	{
+		std::printf(option ? ",[" : "[");
+		PrintMenuWord(c.menuOptions[option]);
+		std::printf(",%s,%s]", c.menuOn[option] ? "true" : "false", c.menuEnabled[option] ? "true" : "false");
+	}
+	std::printf("]},\"exit_tile\":%d,\"exit_walking\":%s", int(c.exitTile), c.exitWalking ? "true" : "false");
+}
+
 void ReplyReturnMapUi(std::uint64_t request) noexcept
 {
 	FullEngineCoopClientReturnToMapControls c;
@@ -720,6 +754,7 @@ void ReplyReturnMapUi(std::uint64_t request) noexcept
 		}
 		std::printf("\"");
 		PrintTacticalBox();
+		PrintExitMenu(c);
 	}
 	std::fputs("}", stdout); FlushReply();
 }

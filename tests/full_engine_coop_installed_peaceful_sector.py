@@ -13,9 +13,58 @@ SECURED_MARKER = "[dedicated] co-op sector secured; peaceful tactical play ("
 RETURNING_MARKER = "[dedicated] secured sector returning to the strategic map"
 UI_KEYS = {"request", "kind", "ready", "session", "control_revision", "groups_revision",
            "sector", "armed", "exit_armed", "exit_group", "edge_armed", "edge", "bandage_armed", "enabled", "pending",
-           "notice", "box"}
+           "notice", "box", "menu", "exit_tile", "exit_walking"}
 # Stock's YES/NO box asks before the shared return (11.24).
 RETURN_TEXT = "Go back to the map? Every player leaves this sector."
+# Stock's "Exiting Sector" menu (11.26): its buttons, and its options as co-op
+# offers them (word, on, enabled): the squad leaves whole, and the check box
+# stands locked to where it goes (stock's "Go to Sector" for an exit grid or a
+# town crossing, "Go to Map" for any other crossing).
+EXIT_MENU_LABELS = ["OK", "Cancel"]
+GO_TO_SECTOR, GO_TO_MAP = "Go to Sector", "Go to Map"
+
+
+def exit_menu_options(load_word):
+    return [["Selected Merc", False, False], ["All Mercs in Squad", True, True], [load_word, True, False]]
+
+
+def wait_exit_menu(probe, guard, deadline, opened, load_word, taken_already):
+    """Polls until stock's exit menu stands for the exit `opened(ui)` names,
+    with stock's words and co-op's states and nothing sent. Returns the ui."""
+    ui = {}
+    until = min(deadline, time.monotonic() + 15)
+    while time.monotonic() < until:
+        if taken_already():
+            raise SmokeFailure("the click took the exit; stock's exit menu asks first")
+        ui = _ui(probe, deadline, guard)
+        if ui.get("ready") is True and opened(ui) and ui["menu"]["shown"]:
+            break
+        time.sleep(0.1)
+    else:
+        raise SmokeFailure(f"the click did not open stock's exit menu: {ui}")
+    menu = ui["menu"]
+    if menu["labels"] != EXIT_MENU_LABELS or menu["options"] != exit_menu_options(load_word):
+        raise SmokeFailure(f"stock's exit menu showed {menu['labels']} {menu['options']}, "
+                           f"not {EXIT_MENU_LABELS} {exit_menu_options(load_word)}")
+    for name in ("rect", "ok", "cancel"):
+        if len(menu[name]) != 4 or menu[name][2] <= 0 or menu[name][3] <= 0:
+            raise SmokeFailure(f"stock's exit menu reported no {name} area: {menu}")
+    if ui["box"]["shown"]:
+        raise SmokeFailure("a message box stood with stock's exit menu")
+    return ui
+
+
+def press_exit_button(probe, guard, deadline, ui, button):
+    """Clicks the menu's "ok" or "cancel" button as the last frame drew it."""
+    # Imported here: the cursor probe's module imports this one's neighbours.
+    from full_engine_coop_installed_cursor import click
+    x, y, width, height = ui["menu"][button]
+    click(probe, guard, deadline, x + width // 2, y + height // 2, "LEFT")
+
+
+def press_exit_ok(probe, guard, deadline, ui):
+    """Clicks the menu's OK as the last frame drew it."""
+    press_exit_button(probe, guard, deadline, ui, "ok")
 
 
 def _secured_marker_sectors(server):

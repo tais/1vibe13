@@ -9102,3 +9102,97 @@ Evidence (headless, 1366x768):
 - Not run live: the surrender offer and the tactical defeat and capture
   notices. Their probes run inside longer battle chains (a seeded defeat, a
   surrender offer); the helpers they use are covered by unit tests only.
+
+## 11.26: leaving a sector asks in stock's "Exiting Sector" menu
+
+Leaving a secured sector across a map edge (1.3) or through an exit tile
+(11.5) took two clicks: the first armed the exit and a line of text asked
+"Click again or Enter: confirm  Esc: cancel". The client now opens stock's
+"Exiting Sector" menu on the first click, as stock's
+`HandleCheckForExitArrowsInput` opens `InitSectorExitMenu`:
+- The box is stock's: a dialog merc popup box titled "Exiting Sector" (100
+  wide, margins 85, 2 and 75), centred in the tactical view above the panel's
+  line, with the "Selected Merc" and "All Mercs in Squad" radio buttons
+  (`popupradiobuttons.sti`), the "Go to Sector" or "Go to Map" check box
+  (`popupcheck.sti`) and OK and Cancel (`popupbuttons.sti`), each at stock's
+  place, in stock's font and colours.
+- Co-op moves whole squads, so the squad's radio button is on and the
+  selected merc's is off and disabled (dark grey, its button hatched, as stock
+  shows a disabled option). The check box is locked to where the squad goes,
+  as stock locks it for an all-squad move: "Go to Sector" for an exit tile or a
+  town crossing (stock's five minutes), "Go to Map" for any other crossing.
+  The squad's words light up while the mouse is over them.
+- OK (or Enter) takes the exit; Cancel (or Esc) closes the menu. A button
+  answers when it is released where it was pressed. The menu takes every key
+  and click while it stands, as stock's does, and the cursor is the plain
+  arrow.
+- After a click on an edge's exit arrow, stock's confirm arrow shows until the
+  mouse moves, as stock's `gfUIConfirmExitArrows` does.
+- OK on an exit tile the selected merc does not stand on walks the merc
+  there first, as stock's `JumpIntoAdjacentSector` walks the squad to the exit
+  grid. Once the merc has stood still on an exit tile for half a second the
+  exit is taken for the merc's squad, once. Another command, another
+  selection, a refused walk or any box ends the wait (the hand's walk-up wait
+  of 11.23, reused).
+- Where no menu can open (not a secured sector, a request in flight), a click
+  on an exit tile is an ordinary move onto it, as before.
+
+What co-op does not offer from the menu:
+- "Selected Merc": a single merc cannot leave alone yet; the server moves
+  whole squads.
+- Unchecking "Go to Sector" to send the squad over the map instead: the server
+  decides by the crossing, as before. A town crossing into a sector with
+  enemies still goes over the map and the pre-battle panel, though the check
+  box says "Go to Sector", as stock's would, without revealing the enemies.
+- Stock's help texts over the options (fast help) and pausing the game while
+  the menu stands: time is shared, so one player's menu does not stop it.
+
+The test client:
+- `RETURN_MAP_UI` reports the menu: shown, rect, OK and Cancel, their labels,
+  and the three options with their words and states; `exit_tile` (the tile
+  the menu opened for, -1 for an edge) and `exit_walking` (an OK waiting for
+  the merc's walk).
+
+Tests:
+- The probes' helpers wait for the menu after the click, check its words,
+  options and states and that nothing was sent, then click its OK. Unit tests
+  cover the menu with other words, a selectable single merc, the wrong load
+  word and an exit taken before the OK.
+- The NPC dialogue probe, in Miguel's basement before Ira is recruited,
+  clicks the exit tile up to A10 from where the merc stands: the menu must
+  open for that tile with "Go to Sector", and its Cancel must close it with
+  nothing sent and the merc unmoved. Its later exit (`leave_basement`) also
+  clicks from where the merc stands and would walk there on OK, but Miguel
+  sends the squad up first: stock's `NPC_ACTION_LEAVE_HIDEOUT` fires the
+  moment Ira is recruited, so that click never runs (11.5 thought the merc's
+  nearing the exit set it off; the server log shows it follows "Ira has been
+  recruited").
+- The exit-grid probe's A10 branch clicks from afar the same way, but stock
+  A10 has no surface exit grid, so that branch still does not run.
+- Ratchet: an 11.26 block pins the menu's stock places, pictures, words and
+  states, the click that opens it, its keys and buttons, the walk on OK and the
+  confirm arrows; the "Click again" prompts are forbidden.
+
+Installed evidence:
+- Map edge (`full_engine_coop_installed_map_edge.py`, 1366x768): the click on
+  A9's east exit arrow opened the menu at (553,259), 260x110, centred above
+  the panel, with OK at (618,337) and Cancel at (688,337), 61x20 each, as
+  stock places them. It showed "Selected Merc" off and disabled, "All Mercs in
+  Squad" on, and "Go to Sector" on and locked, and nothing was sent while it
+  stood. Its OK crossed into A10 (5 minutes, 4 mercs, entered at once). At
+  A10's south edge the menu said "Go to Map", and its OK sent the squad to B10
+  over the map (104 minutes). The engine's screenshot of the menu matches
+  stock's box: the hatched radio button and check box, the dark grey words,
+  and the popup buttons.
+- Exit tile (`full_engine_coop_installed_npc_dialogue.py`): in Miguel's
+  basement the click on the exit tile up to A10 (12562), the merc standing on
+  13362, opened the same menu at the same place with "Go to Sector"; Cancel
+  closed it, nothing was sent and the merc did not move. The squad then left
+  by Miguel's own action, as in every run.
+- Not run live yet: the menu's OK on an exit tile, with or without the walk.
+  No installed run takes an exit tile by itself: stock A10 has no surface exit
+  grid and Miguel's action always comes first in the basement. The walk is the
+  hand's tested wait (11.23), the exit the same input and server action the
+  U and Enter keys proved before 11.5. A live proof is the next probe step:
+  the exit-grid probe going down into the basement with Fatima and climbing
+  back out through the menu, without recruiting anyone.

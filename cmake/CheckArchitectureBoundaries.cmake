@@ -6943,7 +6943,7 @@ require_ordered_fragments(coop_item_walk_source
   "if (seen.move == Answer::None || seen.move == Answer::Queued) return false;"
   "if (seen.move != Answer::Applied)"
   "if (now - stillSince_ < StillMs) return false;"
-  "if (seen.mercGrid != grid_ || !seen.itemsAtFeet)"
+  "if (seen.mercGrid != grid_ || !seen.goalAtFeet)"
   "if (now - stillSince_ >= GiveUpMs) disarm();")
 require_ordered_fragments(coop_stock_drop_controller_source
   "The co-op hand over a pool farther away must be a pool the merc's view marks on his level, not his own tile"
@@ -6960,7 +6960,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "ItemWalk.sent(Submit(Controller.pickUpAtFeet(view, ItemWalk.grid()), view), now);"
   "if (pool >= 0 && ItemHover.handOver(presentation.state.worldGeneration, pool))"
   "WalkToItems(presentation, view, pool);"
-  "// Stock's exit arrows: the first click on an exit tile arms that exit"
+  "// Stock's exit arrows on an exit tile (HandleCheckForExitArrowsInput):"
   "(void)Submit(Controller.pickUpAtFeet(view, click.grid), view);"
   "// Stock's door click: a door the merc stands at opens or closes; a"
   "input.handOverItems = ItemHover.handOver(doorPresentation.state.worldGeneration, PoolUnderMouse(doorView));"
@@ -8514,12 +8514,11 @@ require_ordered_fragments(coop_map_edge_screen_source
   "FullEngineCoopClientPresentationCameraAtEdge("
   "result.impassable = !onMap || terrain == EDGEOFWORLD || terrain == GROUNDBARRIER;"
   "GridNoNearSectorExitEdge(member->grid, static_cast<INT8>(move));"
-  "void HandleEdgeExitClick(const EdgeExit& edge) noexcept"
+  "void HandleEdgeExitClick(const EdgeExit& edge, std::int32_t mouseX, std::int32_t mouseY) noexcept"
   "SetEdgeNotice(TacticalStr[CANNOT_LEAVE_SECTOR_FROM_SIDE_STR], nullptr);"
-  "HandleReturnToMapInput(ExitKey::Confirm, KEY_DOWN);"
   "HandleReturnToMapInput(ExitKey::ArmEdge, KEY_DOWN, edge.x, edge.y, edge.direction);"
   "const EdgeExit edge = EdgeExitAt(static_cast<std::int32_t>(_EvMouseX(&event)),"
-  "HandleEdgeExitClick(edge);"
+  "HandleEdgeExitClick(edge, static_cast<std::int32_t>(_EvMouseX(&event)),"
   "case Cursor::ExitNorth: return CURSOR_EXIT_NORTH;"
   "input.edge = edge.edge;")
 
@@ -8670,7 +8669,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
 # still confirm with a second click until stock's exit menu replaces them.
 require_ordered_fragments(coop_auto_bandage_screen_source
   "The tactical confirmations must be stock's message boxes centred on the screen, closing when stale (11.24)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, HandOver };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver };"
   "if (TacticalNotice != nullptr) return TacticalBox::Notice;"
   "if (ReturnToMapInput.bandageArmed()) return TacticalBox::Bandage;"
   "if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;"
@@ -8700,7 +8699,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
   "void AnswerTacticalBox(TacticalBox box, bool yes) noexcept"
   "HandleHandOverInput(yes ? Key::Confirm : Key::Cancel, KEY_UP);"
   "HandleReturnToMapInput(yes ? Key::Confirm : Key::Cancel, KEY_UP);"
-  "bool HandleTacticalBoxInput(const InputAtom& event) noexcept"
+  "bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPresentationView& presentation,"
   "SynchronizeTacticalBox();"
   "ReleaseTacticalBoxKey(key);"
   "if (key == ENTER || key == ESC)"
@@ -8709,7 +8708,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
   "case LEFT_BUTTON_UP:"
   "if (button >= 0 && button == TacticalBoxPressed) AnswerTacticalBox(box, button == 0);"
   "Controller.selectingDoor() || TacticalBoxShown() ||"
-  "if (HandleTacticalBoxInput(event))"
+  "if (HandleTacticalBoxInput(event, presentation, view))"
   "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);"
   "if (!TacticalBoxDrawn) RenderFullEngineCoopClientMapAssignMessage(nullptr);"
   "if (TacticalBoxShown() || CampaignBoxDrawn) return input;"
@@ -8814,6 +8813,84 @@ require_ordered_fragments(coop_tactical_box_driver_source
   "if (ready) PrintCampaignBox();"
   "constexpr std::array<UINT32, 4> keys{{'n', 'y', ENTER, ESC}};")
 
+# 11.26: leaving a sector asks in stock's "Exiting Sector" menu (Strategic Exit
+# GUI.cpp): the click on an edge's exit arrow or on an exit tile opens it, OK
+# (Enter) takes the exit and Cancel (Esc) closes it. Co-op's squad leaves
+# whole, so the single merc's option is disabled and the load is locked to
+# where the squad goes. OK on an exit tile the merc does not stand on walks
+# him there first and takes the exit on arrival. No more "click again" lines.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapBoxes.cpp" coop_exit_menu_boxes_raw)
+strip_cxx_comments(coop_exit_menu_boxes_raw coop_exit_menu_boxes_source)
+require_ordered_fragments(coop_exit_menu_boxes_source
+  "The client's exit menu must be stock's Exiting Sector menu at stock's places, with stock's pictures, font and colours (11.26)"
+  "FilenameForBPP(const_cast<STR>(\"INTERFACE\\\\popupradiobuttons.sti\"), radio.ImageFile);"
+  "FilenameForBPP(const_cast<STR>(\"INTERFACE\\\\popupcheck.sti\"), check.ImageFile);"
+  "const UINT16 frame = enabled ? (on ? 2 : 0) : (on ? 3 : 1);"
+  "Blt16BPPBufferHatchRect(reinterpret_cast<PIXEL*>(buffer), pitch, &clip);"
+  "{20, 37, 45 + 120, 37 + 12}, {20, 57, 45 + 120, 57 + 12}, {155, 45, 180 + 85, 45 + 15}};"
+  "constexpr std::int32_t ExitWordsX[FullEngineCoopClientSectorExitOptions] = {45, 45, 180};"
+  "constexpr std::int32_t ExitWordsY[FullEngineCoopClientSectorExitOptions] = {37, 57, 45};"
+  "constexpr std::int32_t ExitBoxX[FullEngineCoopClientSectorExitOptions] = {20, 20, 155};"
+  "constexpr std::int32_t ExitBoxY[FullEngineCoopClientSectorExitOptions] = {35, 55, 43};"
+  "constexpr std::int32_t ExitButtonX[2] = {65, 135};"
+  "constexpr std::int32_t ExitButtonY = 78;"
+  "const INT32 box = PrepareMercPopupBox(-1, DIALOG_MERC_POPUP_BACKGROUND, DIALOG_MERC_POPUP_BORDER, title,"
+  "100, 85, 2, 75, &width, &height);"
+  "const std::int32_t bottom = INV_INTERFACE_START_Y > 0 ? INV_INTERFACE_START_Y : SCREEN_HEIGHT;"
+  "SetFontForeground(!view->enabled[option] ? FONT_MCOLOR_DKGRAY :"
+  "view->highlight == static_cast<std::int32_t>(option) ? FONT_MCOLOR_LTYELLOW : FONT_MCOLOR_WHITE);"
+  "DrawCheckBox(Check, x + ExitBoxX[2], y + ExitBoxY[2], view->on[2], view->enabled[2]);"
+  "DrawCheckBox(Radio, x + ExitBoxX[0], y + ExitBoxY[0], view->on[0], view->enabled[0]);"
+  "DrawCheckBox(Radio, x + ExitBoxX[1], y + ExitBoxY[1], view->on[1], view->enabled[1]);"
+  "DrawButton(drawn_.buttonX[button], drawn_.buttonY[button], view->buttons[button],")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_exit_menu_screen_raw)
+strip_cxx_comments(coop_exit_menu_screen_raw coop_exit_menu_screen_source)
+require_ordered_fragments(coop_exit_menu_screen_source
+  "The client must ask the sector exit in stock's Exiting Sector menu, opened by the exit's click, answered by OK, Cancel, Enter and Esc, with the walk on an exit tile's OK (11.26)"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver };"
+  "if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;"
+  "menu.title = TacticalStr[EXIT_GUI_TITLE_STR];"
+  "menu.options = {TacticalStr[EXIT_GUI_SELECTED_MERC_STR], TacticalStr[EXIT_GUI_ALL_MERCS_IN_SQUAD_STR],"
+  "TacticalStr[ExitMenuLoads ? EXIT_GUI_GOTO_SECTOR_STR : EXIT_GUI_GOTO_MAP_STR]};"
+  "menu.on = {false, true, true};"
+  "menu.enabled = {false, true, false};"
+  "menu.buttons = {TacticalStr[OK_BUTTON_TEXT_STR], TacticalStr[CANCEL_BUTTON_TEXT_STR]};"
+  "ExitMenu.render(&menu);"
+  "ExitMenu.render(nullptr);"
+  "if (box != TacticalBox::ExitMenu) ReleaseExitMenu();"
+  "if (box == TacticalBox::ExitMenu && RenderExitMenu())"
+  "if (key == ENTER || key == ESC) AnswerExitMenu(key == ENTER, presentation, view);"
+  "if (button >= 0 && button == TacticalBoxPressed) AnswerExitMenu(button == 0, presentation, view);"
+  "result.town = onMap && terrain == TOWN;"
+  "HandleReturnToMapInput(ExitKey::ArmEdge, KEY_DOWN, edge.x, edge.y, edge.direction);"
+  "if (!ReturnToMapInput.edgeArmed()) return;"
+  "ExitMenuLoads = edge.town;"
+  "ExitConfirmArrows = true;"
+  "bool TakeExitForSquad() noexcept"
+  "seen.goalAtFeet = seen.mercPresent && ExitGridAt(presentation, seen.mercGrid);"
+  "if (ExitWalk.update(seen, now)) ExitWalk.sent(TakeExitForSquad(), now);"
+  "const bool walk = ok && ReturnToMapInput.exitArmed() && ExitMenuTile >= 0 && merc != nullptr &&"
+  "HandleReturnToMapInput(ok && !walk ? ExitKey::Confirm : ExitKey::Cancel, KEY_DOWN);"
+  "if (validMode && Submit(Controller.moveToGrid(view, tile, movementMode), view))"
+  "ExitWalk.arm(presentation.state.worldGeneration, walker, tile, view.outstandingCommandId);"
+  "HandleReturnToMapInput(ExitKey::ArmExit, KEY_DOWN);"
+  "ExitMenuTile = click.grid;"
+  "input.edgeArmed = edge.allowed && ExitConfirmArrows;"
+  "RefreshExitWalk(presentation);")
+foreach(coop_exit_menu_forbidden IN ITEMS
+    "Click again or Enter: confirm" "Take the exit with this squad?" "with this squad? Click again")
+  string(FIND "${coop_exit_menu_screen_raw}" "${coop_exit_menu_forbidden}" coop_exit_menu_forbidden_position)
+  if(NOT coop_exit_menu_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "Leaving a sector asks in stock's exit menu (11.26), not '${coop_exit_menu_forbidden}'")
+  endif()
+endforeach()
+require_ordered_fragments(coop_tactical_box_driver_source
+  "The test client must report stock's exit menu, its buttons, words and states and the walk on its OK (11.26)"
+  "void PrintExitMenu(const FullEngineCoopClientReturnToMapControls& c) noexcept"
+  "void ReplyReturnMapUi(std::uint64_t request) noexcept"
+  "PrintTacticalBox();"
+  "PrintExitMenu(c);")
+
 # The client core sends a command again, unchanged and at most
 # MaximumBaselineRetries times, when the authority refused it only because the
 # client's view was behind (NotBaselineReady); any other refusal stands.
@@ -8831,20 +8908,20 @@ require_ordered_fragments(coop_retry_client_source
 
 # 11.5: stock's exit arrows (Handle UI.cpp, gfUIShowExitExitGrid). The client
 # reads the loaded map's exit-grid table (FullEngineCoopClientPresentationMapPlan
-# ::exitGridAt); over an exit tile the cursor is stock's exit cursor, the first
-# click arms the exit for the selected merc's squad (he walks onto the tile
-# when he does not stand on one) and the second click takes it. U is stock's
-# action-cursor key again.
+# ::exitGridAt); over an exit tile the cursor is stock's exit cursor, and the
+# click opens stock's exit menu for the selected merc's squad (11.26; an
+# ordinary move onto the tile where no menu opens). U is stock's action-cursor
+# key again.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_exit_screen_source)
 require_ordered_fragments(coop_stock_exit_screen_source
   "The co-op tactical Screen must take exit grids with stock's exit arrows"
-  "void HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UINT32 eventKind,"
+  "bool HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UINT32 eventKind,"
   "bool ExitGridAt(const FullEngineCoopClientPresentationView& presentation, std::int32_t grid) noexcept"
   "return merc != nullptr && merc->level == 0 && presentation.mapPlan->exitGridAt(grid);"
-  "if (ReturnToMapInput.exitArmed())"
-  "HandleReturnToMapInput(ExitKey::Confirm, KEY_DOWN);"
   "HandleReturnToMapInput(ExitKey::ArmExit, KEY_DOWN);"
-  "if (merc == nullptr || ExitGridAt(presentation, merc->grid)) continue;"
+  "if (ReturnToMapInput.exitArmed())"
+  "ExitMenuTile = click.grid;"
+  "if (merc == nullptr || merc->grid == click.grid) continue;"
   "(void)Controller.beginActionCursor(view, ActionCursorForSelected(presentation));"
   "input.overExitGrid = !ActorUnderMouse() && ExitGridAt(doorPresentation, GridUnderMouse());")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationMapPlan.cpp" coop_stock_exit_plan_source)

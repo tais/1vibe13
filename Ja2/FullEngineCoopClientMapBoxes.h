@@ -108,4 +108,48 @@ private:
 	FullEngineCoopClientMapMessageDrawn drawn_;
 };
 
+// Stock's "Exiting Sector" menu (Strategic Exit GUI.cpp: InternalInitSectorExitMenu,
+// UpdateSectorExitMenu, RenderSectorExitMenu; 11.26): a dialog merc popup box
+// with the title (100 wide, margins 85, 2 and 75) centred over the tactical
+// view above the panel's line, popupradiobuttons.sti's radio buttons for the
+// selected merc and the whole squad, popupcheck.sti's check box for loading
+// the sector across (or going to the map), each option's words in FONT12ARIAL
+// (dark grey when disabled, light yellow while the mouse is in an enabled
+// one's region, else white), and popupbuttons.sti's OK and Cancel. A disabled
+// button shows its hilite frame under stock's hatch.
+inline constexpr std::size_t FullEngineCoopClientSectorExitOptions = 3;  // single, squad, load
+struct FullEngineCoopClientSectorExitMenuView
+{
+	const wchar_t* title = nullptr;
+	std::array<const wchar_t*, FullEngineCoopClientSectorExitOptions> options{};
+	std::array<bool, FullEngineCoopClientSectorExitOptions> on{}, enabled{};
+	std::int32_t highlight = -1;                  // the option the mouse is in
+	std::array<const wchar_t*, 2> buttons{};      // OK and Cancel
+	std::int32_t pressed = -1;                    // the button held down
+};
+struct FullEngineCoopClientSectorExitMenuDrawn
+{
+	bool shown = false;
+	std::int32_t x = 0, y = 0, width = 0, height = 0;
+	std::array<std::int32_t, 2> buttonX{}, buttonY{};
+	std::int32_t buttonWidth = 0, buttonHeight = 0, pressed = -1;
+};
+class FullEngineCoopClientSectorExitMenu
+{
+public:
+	// Draws the menu (null: none, and its box is released).
+	void render(const FullEngineCoopClientSectorExitMenuView* view) noexcept;
+	// The button under a screen point: 0 OK, 1 Cancel, -1 none.
+	std::int32_t buttonAt(std::int32_t x, std::int32_t y) const noexcept;
+	// The option whose stock region holds the point (-1: none).
+	std::int32_t optionAt(std::int32_t x, std::int32_t y) const noexcept;
+	const FullEngineCoopClientSectorExitMenuDrawn& drawn() const noexcept { return drawn_; }
+private:
+	void release() noexcept;
+	std::int32_t box_ = -1;
+	std::wstring title_;
+	std::uint16_t width_ = 0, height_ = 0;
+	FullEngineCoopClientSectorExitMenuDrawn drawn_;
+};
+
 #endif

@@ -22,13 +22,14 @@ from full_engine_coop_installed_campaign import (
 from full_engine_coop_installed_assign_menu import TRAIN_MILITIA, order_by_menu
 from full_engine_coop_installed_assignments import shared_balance
 from full_engine_coop_installed_exit_grid import (
-    click_exit, exit_grids, seed_victory, tactical_counts, travel_and_enter_a10, wait_count, wait_tactical,
+    click_exit, exit_grids, open_exit_menu, seed_victory, tactical_counts, travel_and_enter_a10, wait_count,
+    wait_tactical,
 )
 from full_engine_coop_installed_movement import _Probe, _states
 from full_engine_coop_installed_cursor import TALK, click, cursor_of, mouse_at
 from full_engine_coop_installed_hover import actor_screen, centre
 from full_engine_coop_installed_peaceful_sector import (
-    _input, _secured_marker_sectors, _ui, return_from_secured_sector,
+    _input, _secured_marker_sectors, _ui, press_exit_button, return_from_secured_sector,
 )
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
@@ -805,11 +806,54 @@ def exit_cursor(probe, guard, deadline, grid):
     raise SmokeFailure(f"the exit tile {grid} never showed on the map view")
 
 
+def basement_exit_menu(probes, guard, server, timeout, evidence):
+    """Before Ira is recruited (her recruitment makes Miguel send the squad up
+    at once, stock's NPC_ACTION_LEAVE_HIDEOUT): a click on the basement's exit
+    tile up to A10, from where the merc stands, opens stock's "Exiting Sector"
+    menu for that tile with "Go to Sector", and its Cancel closes it with
+    nothing sent and no walk (11.26)."""
+    exits = exit_grids(server, (10, 1, 0))
+    if not exits:
+        raise SmokeFailure("the basement lists no exit grid up to A10")
+    source = exits[-1][0]
+    selected = conversations(probes[:1], guard, time.monotonic() + timeout)[0]["selected"]
+
+    def merc_grid():
+        state = _states(probes[:1], time.monotonic() + timeout, guard)[0]
+        actor = find_actor(state, lambda a: [a["slot"], a["inc"]] == list(selected))
+        return actor["grid"] if actor else None
+    before = merc_grid()
+    taken = ("[dedicated] exit-grid traversal accepted to (10,1,0)", LEAVE_ACCEPTED)
+    deadline = time.monotonic() + timeout
+    point, menu = open_exit_menu(probes[0], guard, deadline, source,
+                                 lambda: any(marker in log_text(server) for marker in taken))
+    press_exit_button(probes[0], guard, deadline, menu, "cancel")
+    until = min(deadline, time.monotonic() + 15)
+    while time.monotonic() < until:
+        ui = _ui(probes[0], deadline, guard)
+        if (ui.get("ready") is True and not ui["menu"]["shown"] and not ui["exit_armed"] and
+                not ui["exit_walking"]):
+            break
+        time.sleep(0.1)
+    else:
+        raise SmokeFailure("the exit menu's Cancel did not close it")
+    time.sleep(1.5)
+    if any(marker in log_text(server) for marker in taken):
+        raise SmokeFailure("the exit menu's Cancel took the squad up")
+    if merc_grid() != before:
+        raise SmokeFailure("the exit menu's Cancel moved the merc")
+    evidence["basement_exit_menu"] = {"tile": source, "point": list(point), "merc_grid": before,
+                                      "rect": menu["menu"]["rect"], "ok": menu["menu"]["ok"],
+                                      "cancel": menu["menu"]["cancel"], "options": menu["menu"]["options"]}
+
+
 def leave_basement(probes, guard, server, clients, timeout, evidence):
-    """Walk the acting merc onto the basement's exit grid up to A10 and take it
-    with stock's exit arrows: the checkpointed exit-grid traversal back to the
-    surface. First the mouse on the exit tile must show stock's exit cursor
-    (the client reads the basement map's exit table)."""
+    """Take the basement's exit grid up to A10 with stock's exit arrows: the
+    checkpointed exit-grid traversal back to the surface. The mouse on the
+    exit tile must show stock's exit cursor (the client reads the basement
+    map's exit table); the click there, from where the merc stands, opens
+    stock's "Exiting Sector" menu, and its OK walks the merc onto the tile and
+    takes the exit for the squad on arrival (11.26)."""
     exits = exit_grids(server, (10, 1, 0))
     if not exits:
         raise SmokeFailure("the basement lists no exit grid up to A10")
@@ -819,31 +863,20 @@ def leave_basement(probes, guard, server, clients, timeout, evidence):
     counts = tactical_counts(server, clients)
     checkpoints = log_text(server).count(CHECKPOINT_MARKER)
     evidence["basement_exit_cursor"] = exit_cursor(probes[0], guard, time.monotonic() + timeout, source)
-    request = probes[0].send("MOVE", selected[0], selected[1], source)
-    reply = probes[0].receive(request, "move", time.monotonic() + timeout, guard)
-    if not reply.get("submitted"):
-        raise SmokeFailure(f"the move onto the basement exit grid was not submitted: {reply}")
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if LEAVE_ACCEPTED in log_text(server):
-            break  # Miguel sent the squad up while it walked to the exit.
-        states = _states(probes, deadline, guard)
-        actors = [find_actor(state, lambda a: [a["slot"], a["inc"]] == list(selected)) for state in states]
-        if all(actor and actor["grid"] == source for actor in actors) and not states[0]["outstanding"]:
-            break
-        time.sleep(0.2)
-    else:
-        raise SmokeFailure("the merc did not settle on the basement exit grid")
-    # The players take the exit grid with stock's exit arrows (two clicks) as
-    # soon as the merc stands on it. Coming near the exit can also make Miguel
-    # send the squad up himself (stock NPC_ACTION_LEAVE_HIDEOUT, deferred to
-    # the co-op traversal); whichever comes first takes the squad up.
+    state = _states(probes[:1], time.monotonic() + timeout, guard)[0]
+    walker = find_actor(state, lambda a: [a["slot"], a["inc"]] == list(selected))
+    walk = walker is None or walker["grid"] != source
+    evidence["basement_exit_walk"] = walk
+    # Coming near the exit can also make Miguel send the squad up himself
+    # (stock NPC_ACTION_LEAVE_HIDEOUT, deferred to the co-op traversal), so
+    # the menu's walk may end in his traversal; whichever comes first takes
+    # the squad up.
     exit_accepted = "[dedicated] exit-grid traversal accepted to (10,1,0)"
     if LEAVE_ACCEPTED not in log_text(server):
         deadline = time.monotonic() + timeout
         try:
             evidence["basement_exit_point"] = list(click_exit(probes[0], guard, deadline, source,
-                                                              lambda: exit_accepted in log_text(server)))
+                                                              lambda: exit_accepted in log_text(server), walk=walk))
         except SmokeFailure:
             if LEAVE_ACCEPTED not in log_text(server):
                 raise
@@ -967,6 +1000,7 @@ def main(argv=None):
         probes, guard = follow_to_hideout(probes, guard, server, ordered, timeout, evidence)
         miguel_reads_letter(probes, guard, server, timeout, evidence)
         settle_basement(probes, guard, timeout, evidence)
+        basement_exit_menu(probes, guard, server, timeout, evidence)
         recruit_npc(probes, guard, server, IRA, timeout, evidence)
         probes, guard = leave_basement(probes, guard, server, ordered, timeout, evidence)
         probes, guard = militia_in_omerta(probes, guard, server, ordered, timeout, evidence)

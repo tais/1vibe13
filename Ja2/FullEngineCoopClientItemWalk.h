@@ -74,7 +74,7 @@ public:
 		Answer move = Answer::None;
 		bool mercPresent = false;       // the merc who walked, active in the sector
 		std::int32_t mercGrid = -1;
-		bool itemsAtFeet = false;       // his private view lists items at his feet
+		bool goalAtFeet = false;        // the goal at the merc's feet: items in the private view (an exit tile: 11.26)
 	};
 
 	void arm(std::uint64_t world, TacticalEntityId merc, std::int32_t grid, std::uint64_t command) noexcept
@@ -124,7 +124,7 @@ public:
 			return false;
 		}
 		if (now - stillSince_ < StillMs) return false;
-		if (seen.mercGrid != grid_ || !seen.itemsAtFeet)
+		if (seen.mercGrid != grid_ || !seen.goalAtFeet)
 		{
 			// He stopped short of the pool (no points left, a halt), or the
 			// items went: the wait ends after a while.

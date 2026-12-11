@@ -17,13 +17,64 @@ def box(text=None):
             "label": "Yes" if text else "", "label_no": "No" if text else ""}
 
 
+def menu():
+    """Stock's exit menu as the test client reports it when none stands (11.26)."""
+    return {"shown": False, "rect": [0, 0, 0, 0], "ok": [0, 0, 0, 0], "cancel": [0, 0, 0, 0], "labels": ["", ""],
+            "options": [["", False, False], ["", False, False], ["", False, False]]}
+
+
 def ui(sector=3, armed=False, enabled=True, pending=False, ready=True, text=None):
     if not ready:
         return {"kind": "return_map_ui", "ready": False}
     return {"kind": "return_map_ui", "ready": True, "session": 7, "control_revision": 9,
             "groups_revision": 4, "sector": sector, "armed": armed, "exit_armed": False, "exit_group": [0, 0],
             "edge_armed": False, "edge": [0, 0], "bandage_armed": False, "enabled": enabled, "pending": pending,
-            "notice": "", "box": box(text)}
+            "notice": "", "box": box(text), "menu": menu(), "exit_tile": -1, "exit_walking": False}
+
+
+class ExitMenuTests(unittest.TestCase):
+    """Stock's "Exiting Sector" menu (11.26) as the probes read it."""
+
+    def shown(self, load_word="Go to Sector", **changes):
+        view = ui()
+        view.update(exit_armed=True)
+        view["exit_tile"] = 1234
+        view["menu"] = {"shown": True, "rect": [270, 120, 260, 110], "ok": [335, 198, 61, 20],
+                        "cancel": [405, 198, 61, 20], "labels": ["OK", "Cancel"],
+                        "options": peaceful.exit_menu_options(load_word)}
+        view["menu"].update(changes)
+        return view
+
+    def wait(self, view, load_word="Go to Sector", taken=lambda: False):
+        with mock.patch.object(peaceful, "_ui", return_value=view):
+            return peaceful.wait_exit_menu(None, lambda: None, float("inf"),
+                                           lambda seen: seen["exit_armed"] and seen["exit_tile"] == 1234,
+                                           load_word, taken)
+
+    def test_the_menu_with_stocks_words_is_read(self):
+        self.assertEqual(self.wait(self.shown())["menu"]["labels"], ["OK", "Cancel"])
+
+    def test_the_load_word_follows_the_crossing(self):
+        with self.assertRaises(peaceful.SmokeFailure):
+            self.wait(self.shown("Go to Map"))
+        self.assertTrue(self.wait(self.shown("Go to Map"), "Go to Map")["menu"]["shown"])
+
+    def test_a_selectable_single_merc_is_not_co_ops_menu(self):
+        options = peaceful.exit_menu_options("Go to Sector")
+        options[0] = ["Selected Merc", False, True]
+        with self.assertRaises(peaceful.SmokeFailure):
+            self.wait(self.shown(options=options))
+
+    def test_a_taken_exit_before_the_ok_fails(self):
+        with self.assertRaises(peaceful.SmokeFailure):
+            self.wait(self.shown(), taken=lambda: True)
+
+    def test_the_ok_click_lands_in_the_ok_button(self):
+        clicks = []
+        import full_engine_coop_installed_cursor as cursor
+        with mock.patch.object(cursor, "click", lambda *args: clicks.append(args[3:])):
+            peaceful.press_exit_ok(None, None, None, self.shown())
+        self.assertEqual(clicks, [(365, 208, "LEFT")])
 
 
 class FakeProbe:

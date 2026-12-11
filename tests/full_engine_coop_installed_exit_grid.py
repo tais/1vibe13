@@ -24,7 +24,8 @@ from full_engine_coop_installed_campaign import (
 )
 from full_engine_coop_installed_movement import _Probe, _states
 from full_engine_coop_installed_peaceful_sector import (
-    RETURNING_MARKER, _input, _secured_marker_sectors, _ui, return_from_secured_sector,
+    GO_TO_SECTOR, RETURNING_MARKER, _input, _secured_marker_sectors, _ui, press_exit_ok, return_from_secured_sector,
+    wait_exit_menu,
 )
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
@@ -38,11 +39,11 @@ CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 MIGUEL = 57
 
 
-def click_exit(probe, guard, deadline, grid, taken_already):
+def open_exit_menu(probe, guard, deadline, grid, taken_already):
     """Stock's exit arrows: the camera on the exit tile and the mouse on it
-    (beside the merc standing there) show the exit cursor; one click arms the
-    exit, a second click takes it. `taken_already()` proves arming alone does
-    not take it. Returns the clicked point."""
+    show the exit cursor; one click opens stock's "Exiting Sector" menu for
+    that tile (`taken_already()` proves it alone takes nothing). Returns the
+    clicked point and the Screen view with the menu."""
     # Imported here: the cursor probe's module imports this one's neighbours.
     from full_engine_coop_installed_cursor import EXIT_GRID, click, mouse_at, wait_cursor
     reply = probe.receive(probe.send("CENTER", grid), ("center", "error"), deadline, guard)
@@ -59,16 +60,32 @@ def click_exit(probe, guard, deadline, grid, taken_already):
     mouse_at(probe, guard, deadline, *point)
     wait_cursor(probe, guard, deadline, EXIT_GRID)
     click(probe, guard, deadline, *point, "LEFT")
-    while time.monotonic() < deadline:
-        armed = _ui(probe, deadline, guard)
-        if armed["ready"] and armed["exit_armed"]:
-            break
-        time.sleep(0.05)
-    else:
-        raise SmokeFailure("the first click on the exit tile did not arm the exit for the selected squad")
+    menu = wait_exit_menu(probe, guard, deadline, lambda ui: ui["exit_armed"] and ui["exit_tile"] == grid,
+                          GO_TO_SECTOR, taken_already)
     if taken_already():
-        raise SmokeFailure("arming the exit grid alone must not take it")
-    click(probe, guard, deadline, *point, "LEFT")
+        raise SmokeFailure("opening the exit menu alone must not take the exit grid")
+    return point, menu
+
+
+def click_exit(probe, guard, deadline, grid, taken_already, walk=False):
+    """Opens stock's exit menu on the exit tile (open_exit_menu) and clicks
+    its OK, which takes the exit for the squad. With `walk` the selected merc
+    stands elsewhere, so the OK walks the merc onto the tile first and the
+    exit waits for the merc. Returns the clicked point."""
+    point, menu = open_exit_menu(probe, guard, deadline, grid, taken_already)
+    press_exit_ok(probe, guard, deadline, menu)
+    if walk:
+        # The OK closes the menu and the merc walks; the exit waits for the merc.
+        until = min(deadline, time.monotonic() + 15)
+        while time.monotonic() < until:
+            ui = _ui(probe, deadline, guard)
+            if ui.get("ready") is True and ui["exit_walking"] and not ui["menu"]["shown"]:
+                break
+            if taken_already():
+                raise SmokeFailure("the exit was taken before the merc walked onto the tile")
+            time.sleep(0.05)
+        else:
+            raise SmokeFailure("the menu's OK did not walk the merc to the exit tile")
     return point
 
 
@@ -270,22 +287,12 @@ def main(argv=None):
             evidence["exit_grid"] = {"source": source, "destination_grid": landing, "destination": [10, 1, 1]}
             print(f"A10 secured; basement exit grid at {source} lands on {landing} in (10,1,1).", flush=True)
 
-            # 4. Walk one owned merc onto the exit grid.
+            # 4-5. Stock's exit arrows on the exit tile, the squad standing away
+            # from it: the click opens stock's exit menu, whose OK walks the
+            # selected merc onto the tile and then takes the exit for the squad.
             state = _states(probes, time.monotonic() + timeout, guard)[0]
-            mover = state["assigned"][0]
-            request = probes[0].send("MOVE", mover[0], mover[1], source)
-            evidence["move_reply"] = probes[0].receive(request, "move", time.monotonic() + timeout, guard)
-            deadline = time.monotonic() + timeout
-            while time.monotonic() < deadline:
-                states = _states(probes, deadline, guard)
-                actors = [actor_of(value, mover) for value in states]
-                if all(actor and actor["grid"] == source for actor in actors) and not states[0]["outstanding"]:
-                    break
-                time.sleep(0.2)
-            else:
-                raise SmokeFailure("the merc did not settle on the exit grid on both replicas")
-
-            # 5. Stock's exit arrows take the exit for the whole squad.
+            if any(actor_of(state, merc) and actor_of(state, merc)["grid"] == source for merc in state["assigned"]):
+                raise SmokeFailure("a merc already stood on the exit tile; the menu's walk is not exercised")
             counts = tactical_counts(server, clients)
             checkpoints = log_text(server).count(CHECKPOINT_MARKER)
             deadline = time.monotonic() + timeout
@@ -293,7 +300,8 @@ def main(argv=None):
             if not ready["ready"] or not ready["enabled"]:
                 raise SmokeFailure("secured A10 controls are unavailable for the exit grid")
             evidence["exit_point"] = list(click_exit(probes[0], guard, deadline, source,
-                                                     lambda: "[dedicated] exit-grid traversal accepted" in log_text(server)))
+                                                     lambda: "[dedicated] exit-grid traversal accepted" in log_text(server),
+                                                     walk=True))
             wait_for_marker(server, "[dedicated] exit-grid traversal accepted to (10,1,1)", timeout)
             wait_count(server, CHECKPOINT_MARKER, checkpoints + 1, timeout)
             wait_for_marker(server, "[dedicated] exit-grid group relocated to (10,1,1)", timeout)
@@ -331,7 +339,8 @@ def main(argv=None):
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
         print("PASS: seeded A9 victory, return, in-process travel to A10 and its entry, "
-              + ("Screen U + Enter took the basement exit into (10,1,1), " if exits else "no A10 exit grid to take, ")
+              + ("stock's exit menu walked the merc onto the basement exit and took it into (10,1,1), " if exits
+                 else "no A10 exit grid to take, ")
               + "final return, checkpoint and shipping cold resume.", flush=True)
         return 0
     except Exception as error:

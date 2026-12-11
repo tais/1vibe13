@@ -37,7 +37,9 @@ from full_engine_coop_installed_exit_grid import (
     CHECKPOINT_MARKER, enter_a10_after_travel, seed_victory, tactical_counts, wait_count, wait_tactical,
 )
 from full_engine_coop_installed_movement import MovementFailure, _Probe, _actor, _states, _wait_move
-from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors, _ui
+from full_engine_coop_installed_peaceful_sector import (
+    GO_TO_MAP, GO_TO_SECTOR, _secured_marker_sectors, _ui, press_exit_ok, wait_exit_menu,
+)
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
     client_command, free_loopback_port, installed_content_roots, log_text, make_private_directory, make_run_root,
@@ -192,40 +194,38 @@ def world_seconds(probes, guard, deadline):
     return values.pop()
 
 
-def leave_across(probes, guard, server, point, cursors, destination, deadline, evidence, key):
-    """On client A: stock's exit arrow at `point`, one click arms (the confirm
-    arrow, nothing sent), a second leaves. Returns the accepted marker line."""
-    exit_cursor, confirm_cursor = cursors
+def leave_across(probes, guard, server, point, cursors, destination, deadline, evidence, key, load_word):
+    """On client A: stock's exit arrow at `point`; one click opens stock's
+    "Exiting Sector" menu (nothing sent), whose OK leaves. Returns the accepted
+    marker line."""
+    exit_cursor, _ = cursors
     mouse_at(probes[0], guard, deadline, *point)
     wait_cursor(probes[0], guard, deadline, exit_cursor, within=20)
     accepted_before = log_text(server).count(ACCEPTED_MARKER)
+    taken = lambda: log_text(server).count(ACCEPTED_MARKER) != accepted_before
     click(probes[0], guard, deadline, *point, "LEFT")
-    until = min(deadline, time.monotonic() + 15)
-    armed = {}
-    while time.monotonic() < until:
-        if log_text(server).count(ACCEPTED_MARKER) != accepted_before:
-            raise SmokeFailure("the first click left the sector; stock's arrow opens the exit first")
-        armed = _ui(probes[0], deadline, guard)
-        if armed.get("ready") is True and armed["edge_armed"]:
-            break
-        time.sleep(0.1)
-    if armed.get("ready") is not True or not armed["edge_armed"] or armed["edge"] != list(destination):
-        raise SmokeFailure(f"the first click did not arm leaving for {destination}: {armed}")
-    wait_cursor(probes[0], guard, deadline, confirm_cursor)
+    menu = wait_exit_menu(probes[0], guard, deadline,
+                          lambda ui: ui["edge_armed"] and ui["edge"] == list(destination) and ui["exit_tile"] == -1,
+                          load_word, taken)
     quiet = min(deadline, time.monotonic() + 1.5)
     while time.monotonic() < quiet:
-        if log_text(server).count(ACCEPTED_MARKER) != accepted_before:
-            raise SmokeFailure("the first click left the sector; stock's arrow opens the exit first")
+        if taken():
+            raise SmokeFailure("the menu left the sector before its OK")
         time.sleep(0.1)
-    evidence[key] = {"point": list(point), "armed": armed}
-    click(probes[0], guard, deadline, *point, "LEFT")
+    evidence[key] = {"point": list(point), "menu": menu["menu"]}
+    # The engine's own screenshot of the menu (Screenshots/ in client A's run root).
+    shot = probes[0].receive(probes[0].send("SCREENSHOT"), ("screenshot", "error"), deadline, guard)
+    if shot.get("kind") != "screenshot":
+        raise SmokeFailure(f"the client refused SCREENSHOT: {shot}")
+    time.sleep(1)
+    press_exit_ok(probes[0], guard, deadline, menu)
     while time.monotonic() < deadline:
         lines = [line for line in log_text(server).splitlines() if line.startswith(ACCEPTED_MARKER)]
         if len(lines) > accepted_before:
             return lines[-1]
         guard()
         time.sleep(0.1)
-    raise SmokeFailure(f"the second click did not leave for {destination}")
+    raise SmokeFailure(f"the menu's OK did not leave for {destination}")
 
 
 # Each crossing: the edge's name in the host's report, the arrow key that
@@ -239,10 +239,10 @@ EDGES = {
 }
 
 
-def cross(probes, guard, server, clients, timeout, evidence, origin, edge, destination):
+def cross(probes, guard, server, clients, timeout, evidence, origin, edge, destination, load_word):
     """Walks the squad to `edge` of `origin`, brings the view to that limit and
-    leaves with two clicks. Returns (accepted line, clock before, tactical
-    counts, checkpoints before)."""
+    leaves through stock's exit menu (its check box shows `load_word`).
+    Returns (accepted line, clock before, tactical counts, checkpoints before)."""
     key, point_of, cursors, direction = EDGES[edge]
     tiles = wait_band(server, edge, origin, timeout)
     evidence[f"{edge}_band"] = len(tiles)
@@ -256,7 +256,7 @@ def cross(probes, guard, server, clients, timeout, evidence, origin, edge, desti
     counts = tactical_counts(server, clients)
     checkpoints = log_text(server).count(CHECKPOINT_MARKER)
     accepted = leave_across(probes, guard, server, point_of(width, height), cursors, destination, deadline,
-                            evidence, f"{edge}_exit")
+                            evidence, f"{edge}_exit", load_word)
     evidence[f"{edge}_accepted"] = accepted
     prefix = f"{ACCEPTED_MARKER}({destination[0]},{destination[1]}) across edge {direction}, "
     if not accepted.startswith(prefix) or not accepted.endswith((", enter", ", travel")):
@@ -385,14 +385,14 @@ def main(argv=None):
 
         # 4. The squad walks to A9's east edge and leaves for A10.
         accepted, before, counts, checkpoints = cross(probes, guard, server, clients, timeout, evidence, (9, 1, 0),
-                                                      "east", (10, 1))
+                                                      "east", (10, 1), GO_TO_SECTOR)
         if accepted.endswith(", enter"):
             probes, guard, identity, _ = finish_entry(probes, guard, server, clients, timeout, evidence, (10, 1),
                                                       before, counts, checkpoints, 1, None)
             # 5a. From A10's south edge (the screen's bottom, over the panel)
             # to the plains of B10: travel on the map.
             _, _, counts, checkpoints = cross(probes, guard, server, clients, timeout, evidence, (10, 1, 0), "south",
-                                              (10, 2))
+                                              (10, 2), GO_TO_MAP)
             if not evidence["south_accepted"].endswith(", travel"):
                 raise SmokeFailure(f"the plains south of A10 were not a crossing by travel: {evidence['south_accepted']}")
             finish_travel(probes, guard, server, clients, timeout, evidence, (10, 2), checkpoints, 2)
@@ -405,7 +405,7 @@ def main(argv=None):
             guard = qualification_guard(server, clients, planned_reconnects=1)
             # 5b. From A10's west edge back to the peaceful A9 at once.
             accepted, before, counts, checkpoints = cross(probes, guard, server, clients, timeout, evidence,
-                                                          (10, 1, 0), "west", (9, 1))
+                                                          (10, 1, 0), "west", (9, 1), GO_TO_SECTOR)
             if not accepted.endswith(", enter"):
                 raise SmokeFailure(f"the town crossing back to A9 was not entered at once: {accepted}")
             finish_entry(probes, guard, server, clients, timeout, evidence, (9, 1), before, counts, checkpoints, 2,
@@ -418,7 +418,7 @@ def main(argv=None):
         clock = next(value for key, value in evidence.items() if key.startswith("clock_to_"))
         print(f"PASS: A9's north edge (the world's edge) showed stock's no-exit arrow and a click sent nothing; at "
               f"A9's east edge the no-exit arrow while the squad stood away, the exit arrow once every merc stood "
-              f"near it; one click armed, the second left. {evidence['east_accepted'][len(ACCEPTED_MARKER):]}; "
+              f"near it; the click opened stock's exit menu and its OK left. {evidence['east_accepted'][len(ACCEPTED_MARKER):]}; "
               + ("then A10's south edge to B10 by travel" if "south_accepted" in evidence
                  else "then A10's west edge back to A9 at once")
               + f". The town crossing moved the clock {clock['before']} -> {clock['after']} seconds (stock's "
