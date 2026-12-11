@@ -6252,7 +6252,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_
 require_ordered_fragments(coop_message_log_presentation_source
   "The tactical view must refresh the shown lines on every render"
   "passiveUi_.updateMessages(history"
-  "SelectFullEngineCoopClientMessageView(*history, FullEngineCoopClientMessageClock())"
+  "SelectFullEngineCoopClientMessageView(*history, *local, FullEngineCoopClientMessageClock())"
   "const auto result = passiveUi_.render(CapturePassiveUiProjection());")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_message_log_passive_ui_source)
 require_ordered_fragments(coop_message_log_passive_ui_source
@@ -8532,7 +8532,7 @@ require_ordered_fragments(coop_map_edge_screen_source
   "result.impassable = !onMap || terrain == EDGEOFWORLD || terrain == GROUNDBARRIER;"
   "GridNoNearSectorExitEdge(member->grid, static_cast<INT8>(move));"
   "void HandleEdgeExitClick(const EdgeExit& edge, std::int32_t mouseX, std::int32_t mouseY) noexcept"
-  "SetEdgeNotice(TacticalStr[CANNOT_LEAVE_SECTOR_FROM_SIDE_STR], nullptr);"
+  "ScreenFeedback(TacticalStr[CANNOT_LEAVE_SECTOR_FROM_SIDE_STR], nullptr);"
   "HandleReturnToMapInput(ExitKey::ArmEdge, KEY_DOWN, edge.x, edge.y, edge.direction);"
   "const EdgeExit edge = EdgeExitAt(static_cast<std::int32_t>(_EvMouseX(&event)),"
   "HandleEdgeExitClick(edge, static_cast<std::int32_t>(_EvMouseX(&event)),"
@@ -9114,7 +9114,7 @@ endforeach()
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_talk_panel_presentation_source)
 require_ordered_fragments(coop_talk_panel_presentation_source
   "While the talk panel is up the message lines hide and no actor is labelled (11.27a)"
-  "passiveUi_.updateMessages(history && !talking"
+  "passiveUi_.updateMessages(history && local && !talking"
   "if (!talking) (void)chooseHover(view, hover);")
 file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_client.cpp" coop_talk_panel_driver_source)
 require_ordered_fragments(coop_talk_panel_driver_source
@@ -9129,6 +9129,68 @@ foreach(coop_talk_panel_driver_forbidden IN ITEMS "'0' + approach" "CONVERSATION
     message(FATAL_ERROR "The test client answers conversations by clicking stock's talk panel (11.27a), not '${coop_talk_panel_driver_forbidden}'")
   endif()
 endforeach()
+
+# 10.6c: the client's own stock lines. A click the client answers by itself
+# (a no-exit arrow) does what stock's ScreenMsg(FONT_MCOLOR_LTYELLOW,
+# MSG_UI_FEEDBACK) does in tactical: a line in the 10.6 lane, merged with the
+# server's lines in arrival order under the same age and limit, and the UI
+# message box (BeginUIMessage) that a click on the world only removes. The
+# hint's notice is gone.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMessageLogPolicy.h" coop_local_lines_policy_source)
+require_ordered_fragments(coop_local_lines_policy_source
+  "The client's own lines must carry no sequence, skip empty text and join the server's in arrival order (10.6c)"
+  "inline constexpr std::uint64_t FullEngineCoopClientLocalMessageSequence = 0;"
+  "if (line.length == 0 || line.length > CoopSession::CoopMessageLogLineUnits) return false;"
+  "line.text[line.length++] = static_cast<std::uint16_t>(unit == L'\\n' ? u' ' : unit < 0x10000 ? unit : u'?');"
+  "if (mineFresh && (!serverFresh || local.at(mine - 1) >= history.at(server - 1).receivedAt))"
+  "view.sequences[view.count] = isLocal ? FullEngineCoopClientLocalMessageSequence : history.at(at).sequence;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientRuntime.cpp" coop_local_lines_runtime_source)
+require_ordered_fragments(coop_local_lines_runtime_source
+  "The runtime must stamp the client's own lines on the lane's clock (10.6c)"
+  "bool FullEngineCoopClientRuntime::addLocalMessage(const CoopSession::CoopMessageLine& line) noexcept"
+  "return impl_ && impl_->localMessages.add(line, FullEngineCoopClientMessageClock());")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_local_lines_screen_raw)
+strip_cxx_comments(coop_local_lines_screen_raw coop_local_lines_screen_source)
+require_ordered_fragments(coop_local_lines_screen_source
+  "A no-exit click must write stock's feedback line into the message lane and show stock's UI message (10.6c)"
+  "void EndUiMessage() noexcept"
+  "if (UiMessage.box != -1) RemoveMercPopupBoxFromIndex(static_cast<UINT32>(UiMessage.box));"
+  "return 1000 + 50 * static_cast<std::uint64_t>(std::wcslen(UiMessage.text.data()));"
+  "return UiMessage.shown && FullEngineCoopClientMessageClock() - UiMessage.started <= UiMessageDuration();"
+  "void RenderUiMessage() noexcept"
+  "if (!UiMessageUp())"
+  "SetPrepareMercPopupFlags(MERC_POPUP_PREPARE_FLAGS_MARGINS | MERC_POPUP_PREPARE_FLAGS_STOPICON);"
+  "UiMessage.box = PrepareMercPopupBox(-1, BASIC_MERC_POPUP_BACKGROUND, BASIC_MERC_POPUP_BORDER,"
+  "UiMessage.text.data(), 200, 10, 0, 0, &UiMessage.width, &UiMessage.height);"
+  "UiMessage.x = (static_cast<std::int32_t>(SCREEN_WIDTH) - UiMessage.width) / 2;"
+  "UiMessage.y = 150;"
+  "ShadowVideoSurfaceRect(FRAME_BUFFER, UiMessage.x, UiMessage.y, UiMessage.x + UiMessage.width - 2,"
+  "if (!RenderMercPopUpBoxFromIndex(UiMessage.box,"
+  "void ScreenFeedback(const wchar_t* format, const wchar_t* name) noexcept"
+  "FullEngineCoopClientLocalLine(text.data(), FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK));"
+  "BeginUiMessage(text.data());"
+  "void HandleEdgeExitClick(const EdgeExit& edge, std::int32_t mouseX, std::int32_t mouseY) noexcept"
+  "ScreenFeedback(TacticalStr[CANNOT_LEAVE_SECTOR_FROM_SIDE_STR], nullptr);"
+  "ScreenFeedback(TacticalStr[MERC_IS_TOO_FAR_AWAY_STR], name.data());"
+  "ScreenFeedback(pExitingSectorHelpText[EXIT_GUI_ALL_MERCS_MUST_BE_TOGETHER_TO_ALLOW_HELPTEXT], nullptr);"
+  "if (UiMessageUp() && _EvMouseX(&event) >= gsVIEWPORT_START_X && _EvMouseX(&event) < gsVIEWPORT_END_X &&"
+  "EndUiMessage();\n\t\t\t\tcontinue;"
+  "const EdgeExit edge = EdgeExitAt(static_cast<std::int32_t>(_EvMouseX(&event)),"
+  "RenderUiMessage();\n\t(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());"
+  "output.uiMessageShown = UiMessage.shown && UiMessage.drawn;")
+foreach(coop_local_lines_forbidden IN ITEMS "EdgeNotice" "SetEdgeNotice")
+  string(FIND "${coop_local_lines_screen_source}" "${coop_local_lines_forbidden}" coop_local_lines_position)
+  if(NOT coop_local_lines_position EQUAL -1)
+    message(FATAL_ERROR "Stock's no-exit lines belong in the message lane (10.6c), not '${coop_local_lines_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_client.cpp" coop_local_lines_driver_source)
+require_ordered_fragments(coop_local_lines_driver_source
+  "The test client must report the drawn UI message and lines, the client's own included (10.6c)"
+  "c.uiMessageShown ? \"true\" : \"false\", int(c.uiMessageBox[0]), int(c.uiMessageBox[1]), int(c.uiMessageBox[2]),"
+  "void ReplyMessages(std::uint64_t request) noexcept"
+  "std::printf(\"],\\\"lines\\\":[\");"
+  "static_cast<unsigned long long>(visible.sequences[index]), unsigned(line.color), unsigned(line.priority));")
 
 # 11.26b: an exit tile is an obstacle to every route (TRAVELCOST_EXITGRID) but
 # stock's exit walk, which plans with gfPlotPathToExitGrid set (strategicmap.cpp,

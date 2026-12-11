@@ -54,6 +54,14 @@ RELOCATED_MARKER = "[dedicated] map-edge group relocated to "
 ENTERED_MARKER = "[dedicated] peaceful sector entered "
 # Stock's tactical directions (NORTH = 0, clockwise).
 NORTH, EAST, SOUTH, WEST = 0, 2, 4, 6
+# Stock's no-exit refusals (HandleCheckForExitArrowsInput): ScreenMsg lines in
+# FONT_MCOLOR_LTYELLOW with MSG_UI_FEEDBACK, the installed English text.
+FEEDBACK_COLOR, FEEDBACK_PRIORITY = 144, 4
+CANNOT_LEAVE_FROM_SIDE = "You can't leave the sector from this side."
+TOO_FAR_AWAY = " is too far away."
+# Stock's tactical UI message for the same line (BeginUIMessage): a box
+# centred across the screen at this height, for 1000 ms + 50 per character.
+UI_MESSAGE_TOP = 150
 
 
 def parse_arguments(argv=None):
@@ -176,6 +184,55 @@ def wait_arrow(probe, guard, deadline, arrows, within=20):
             return seen
         time.sleep(0.1)
     raise SmokeFailure(f"the screen edge showed cursor {seen}, not one of {arrows}")
+
+
+def own_lines(probe, guard, deadline):
+    """The client's own lines its message lane draws (no server sequence):
+    (text, colour, priority) each, oldest first."""
+    reply = probe.receive(probe.send("MESSAGES"), ("messages", "error"), deadline, guard)
+    if reply.get("kind") != "messages":
+        raise SmokeFailure(f"the client did not report its message lane: {reply}")
+    return [("".join(chr(unit) for unit in line["text"]), line["color"], line["priority"])
+            for line in reply.get("lines", []) if line["seq"] == 0]
+
+
+def feedback_line(probe, guard, deadline, accept):
+    """The client's own stock line in the message lane (stock's feedback colour
+    and priority) once `accept(text)` holds."""
+    until = min(deadline, time.monotonic() + 10)
+    seen = []
+    while time.monotonic() < until:
+        seen = own_lines(probe, guard, deadline)
+        for text, color, priority in seen:
+            if color == FEEDBACK_COLOR and priority == FEEDBACK_PRIORITY and accept(text):
+                return text
+        time.sleep(0.2)
+    raise SmokeFailure(f"the message lane never showed stock's refusal; the client's own lines were {seen}")
+
+
+def ui_message(probe, guard, deadline, text, screen_width):
+    """Stock's UI message box showing `text`, centred at UI_MESSAGE_TOP."""
+    until = min(deadline, time.monotonic() + 5)
+    shown = None
+    while time.monotonic() < until:
+        shown = edge_ui(probe, guard, deadline)["ui_message"]
+        if shown["shown"] and shown["text"] == text:
+            x, y, width, height = shown["box"]
+            if width <= 0 or height <= 0 or x != (screen_width - width) // 2 or y != UI_MESSAGE_TOP:
+                raise SmokeFailure(f"stock's UI message box is not where stock puts it: {shown}")
+            return shown["box"]
+        time.sleep(0.1)
+    raise SmokeFailure(f"stock's UI message never showed {text!r}: {shown}")
+
+
+def ui_message_gone(probe, guard, deadline, within):
+    """Seconds until the UI message box is gone, at most `within`."""
+    started = time.monotonic()
+    while time.monotonic() - started < within:
+        if not edge_ui(probe, guard, deadline)["ui_message"]["shown"]:
+            return round(time.monotonic() - started, 2)
+        time.sleep(0.1)
+    raise SmokeFailure(f"stock's UI message was still up after {within} seconds")
 
 
 def edge_ui(probe, guard, deadline):
@@ -364,6 +421,16 @@ def main(argv=None):
         mouse_at(probes[0], guard, deadline, *north)
         wait_cursor(probes[0], guard, deadline, NO_EXIT_NORTH, within=20)
         click(probes[0], guard, deadline, *north, "LEFT")
+        evidence["edge_of_world_line"] = feedback_line(probes[0], guard, deadline,
+                                                       lambda text: text == CANNOT_LEAVE_FROM_SIDE)
+        evidence["edge_of_world_box"] = ui_message(probes[0], guard, deadline, CANNOT_LEAVE_FROM_SIDE, width)
+        # While stock's UI message shows, a click on the world only removes it:
+        # no second refusal, nothing sent.
+        click(probes[0], guard, deadline, *north, "LEFT")
+        evidence["click_removed_box_after"] = ui_message_gone(probes[0], guard, deadline, 2)
+        time.sleep(0.5)
+        if len(own_lines(probes[0], guard, deadline)) != 1:
+            raise SmokeFailure("a click while stock's UI message showed was taken as another edge click")
         time.sleep(1.5)
         if edge_ui(probes[0], guard, deadline)["edge_armed"] or ACCEPTED_MARKER in log_text(server):
             raise SmokeFailure("a click on the world's edge armed or sent an exit")
@@ -378,6 +445,18 @@ def main(argv=None):
         evidence["east_first_arrow"] = arrow
         if arrow == NO_EXIT_EAST:
             click(probes[0], guard, deadline, *east, "LEFT")
+            # Stock names the selected merc when it stands too far away.
+            evidence["no_exit_line"] = feedback_line(
+                probes[0], guard, deadline,
+                lambda text: text.endswith(TOO_FAR_AWAY) and len(text) > len(TOO_FAR_AWAY))
+            evidence["no_exit_box"] = ui_message(probes[0], guard, deadline, evidence["no_exit_line"], width)
+            # Left alone, it goes after stock's 1000 ms + 50 per character
+            # (counted here from the first sight of it, a little after the click).
+            lasts = (1000 + 50 * len(evidence["no_exit_line"])) / 1000
+            gone = ui_message_gone(probes[0], guard, deadline, lasts + 1.5)
+            if gone < lasts - 1.0:
+                raise SmokeFailure(f"stock's UI message went after {gone} s, before stock's {lasts} s")
+            evidence["no_exit_box_gone_after"] = gone
             time.sleep(1.5)
             if edge_ui(probes[0], guard, deadline)["edge_armed"] or ACCEPTED_MARKER in log_text(server):
                 raise SmokeFailure("a click on stock's no-exit arrow armed or sent the exit")
@@ -416,8 +495,13 @@ def main(argv=None):
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
         clock = next(value for key, value in evidence.items() if key.startswith("clock_to_"))
-        print(f"PASS: A9's north edge (the world's edge) showed stock's no-exit arrow and a click sent nothing; at "
-              f"A9's east edge the no-exit arrow while the squad stood away, the exit arrow once every merc stood "
+        print(f"PASS: A9's north edge (the world's edge) showed stock's no-exit arrow and a click sent nothing but "
+              f"stock's line \"{evidence['edge_of_world_line']}\" and its UI message box at "
+              f"{evidence['edge_of_world_box']}, which the next click only removed; at A9's east edge the no-exit "
+              f"arrow while the squad stood away"
+              + (f" (a click: \"{evidence['no_exit_line']}\", its box gone by itself after "
+                 f"{evidence['no_exit_box_gone_after']} s)" if "no_exit_line" in evidence else "")
+              + f", the exit arrow once every merc stood "
               f"near it; the click opened stock's exit menu and its OK left. {evidence['east_accepted'][len(ACCEPTED_MARKER):]}; "
               + ("then A10's south edge to B10 by travel" if "south_accepted" in evidence
                  else "then A10's west edge back to A9 at once")

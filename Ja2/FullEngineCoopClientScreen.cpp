@@ -7,6 +7,7 @@
 #include "FullEngineCoopClientItemWalk.h"
 #include "FullEngineCoopClientHoverPolicy.h"
 #include "FullEngineCoopClientMedicalInput.h"
+#include "FullEngineCoopClientMessageLogPolicy.h"
 #include "FullEngineCoopClientCampaignActionInput.h"
 #include "FullEngineCoopClientSurrenderInput.h"
 #include "FullEngineCoopClientBattleNoticeInput.h"
@@ -43,6 +44,8 @@
 #include "Cursor Control.h"
 #include "Cursors.h"
 #include "Font Control.h"
+#include "MercTextBox.h"
+#include "message.h"
 #include "GameSettings.h"
 #include "Interface.h"
 #include "Text.h"
@@ -1333,33 +1336,109 @@ EdgeExit EdgeExitAt(std::int32_t mouseX, std::int32_t mouseY) noexcept
 	return result;
 }
 
-// Stock's ScreenMsg for a click on a no-exit arrow (HandleCheckForExitArrowsInput),
-// shown in the secured-sector hint for a few seconds: the client draws no
-// message log of its own.
-std::array<wchar_t, 192> EdgeNotice{};
-std::chrono::steady_clock::time_point EdgeNoticeUntil{};
-
-void SetEdgeNotice(const wchar_t* format, const wchar_t* name) noexcept
+// Stock's tactical UI message (BeginUIMessage, RenderUIMessage; ended by
+// RenderTopmostTacticalInterface after CalcUIMessageDuration): the text in a
+// merc popup box with the stop icon on a shaded backing, centred across the
+// screen 150 px from its top. A new message replaces the one shown.
+struct UiMessageState
 {
-	// Stock's own text; its %s (and line breaks) become the merc's name (and spaces).
+	std::array<wchar_t, CoopSession::CoopMessageLogLineUnits + 1> text{};
+	INT32 box = -1;
+	UINT16 width = 0, height = 0;
+	std::int32_t x = 0, y = 0;
+	std::uint64_t started = 0;
+	bool shown = false, drawn = false;
+};
+UiMessageState UiMessage;
+
+void EndUiMessage() noexcept
+{
+	if (UiMessage.box != -1) RemoveMercPopupBoxFromIndex(static_cast<UINT32>(UiMessage.box));
+	UiMessage.box = -1;
+	UiMessage.shown = UiMessage.drawn = false;
+}
+
+void BeginUiMessage(const wchar_t* text) noexcept
+{
+	EndUiMessage();
+	UiMessage.text = {};
+	for (std::size_t i = 0; text != nullptr && text[i] != L'\0' && i + 1 < UiMessage.text.size(); ++i)
+		UiMessage.text[i] = text[i];
+	UiMessage.started = FullEngineCoopClientMessageClock();
+	UiMessage.shown = UiMessage.text[0] != L'\0';
+}
+
+// CalcUIMessageDuration: 1000 ms and 50 more per character.
+std::uint64_t UiMessageDuration() noexcept
+{
+	return 1000 + 50 * static_cast<std::uint64_t>(std::wcslen(UiMessage.text.data()));
+}
+
+// Shown until stock's time runs out, even when no tactical frame drew it since.
+bool UiMessageUp() noexcept
+{
+	return UiMessage.shown && FullEngineCoopClientMessageClock() - UiMessage.started <= UiMessageDuration();
+}
+
+void RenderUiMessage() noexcept
+{
+	UiMessage.drawn = false;
+	if (!UiMessage.shown) return;
+	if (!UiMessageUp())
+	{
+		EndUiMessage();
+		return;
+	}
+	if (UiMessage.box == -1)
+	{
+		// As InternalBeginUIMessage prepares it without the skull icon.
+		SetPrepareMercPopupFlags(MERC_POPUP_PREPARE_FLAGS_MARGINS | MERC_POPUP_PREPARE_FLAGS_STOPICON);
+		UiMessage.box = PrepareMercPopupBox(-1, BASIC_MERC_POPUP_BACKGROUND, BASIC_MERC_POPUP_BORDER,
+			UiMessage.text.data(), 200, 10, 0, 0, &UiMessage.width, &UiMessage.height);
+		if (UiMessage.box == -1)
+		{
+			UiMessage.shown = false;
+			return;
+		}
+		UiMessage.x = (static_cast<std::int32_t>(SCREEN_WIDTH) - UiMessage.width) / 2;
+		UiMessage.y = 150;
+	}
+	// RenderUIMessage: shade the area first, then the box.
+	ShadowVideoSurfaceRect(FRAME_BUFFER, UiMessage.x, UiMessage.y, UiMessage.x + UiMessage.width - 2,
+		UiMessage.y + UiMessage.height - 2);
+	if (!RenderMercPopUpBoxFromIndex(UiMessage.box, static_cast<INT16>(UiMessage.x), static_cast<INT16>(UiMessage.y),
+		FRAME_BUFFER))
+	{
+		// Another screen cleared the popup boxes: prepare it again next frame.
+		UiMessage.box = -1;
+		return;
+	}
+	UiMessage.drawn = true;
+}
+
+// Stock's ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, ...) for a click the
+// client answers by itself, such as a no-exit arrow's
+// (HandleCheckForExitArrowsInput). In tactical, stock's TacticalScreenMsg adds
+// it to the message lines and MapScreenMessage shows it as the UI message:
+// here a line in the lane with the server's lines and the same box. Stock's
+// own text; its %s becomes the merc's name.
+void ScreenFeedback(const wchar_t* format, const wchar_t* name) noexcept
+{
+	std::array<wchar_t, CoopSession::CoopMessageLogLineUnits + 1> text{};
 	std::size_t out = 0;
-	for (const wchar_t* at = format; at != nullptr && *at != L'\0' && out + 1 < EdgeNotice.size(); ++at)
+	for (const wchar_t* at = format; at != nullptr && *at != L'\0' && out + 1 < text.size(); ++at)
 	{
 		if (at[0] == L'%' && at[1] == L's' && name != nullptr)
 		{
-			for (const wchar_t* n = name; *n != L'\0' && out + 1 < EdgeNotice.size(); ++n) EdgeNotice[out++] = *n;
+			for (const wchar_t* n = name; *n != L'\0' && out + 1 < text.size(); ++n) text[out++] = *n;
 			++at;
 			continue;
 		}
-		EdgeNotice[out++] = *at == L'\n' ? L' ' : *at;
+		text[out++] = *at;
 	}
-	EdgeNotice[out] = L'\0';
-	EdgeNoticeUntil = std::chrono::steady_clock::now() + std::chrono::seconds(4);
-}
-
-bool EdgeNoticeShown() noexcept
-{
-	return EdgeNotice[0] != L'\0' && std::chrono::steady_clock::now() < EdgeNoticeUntil;
+	(void)GetFullEngineCoopClientRuntime().addLocalMessage(
+		FullEngineCoopClientLocalLine(text.data(), FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK));
+	BeginUiMessage(text.data());
 }
 
 // Stock BeginAutoBandage's OK boxes when it cannot start, from the server's
@@ -1392,7 +1471,7 @@ void HandleEdgeExitClick(const EdgeExit& edge, std::int32_t mouseX, std::int32_t
 	{
 		if (edge.impassable)
 		{
-			SetEdgeNotice(TacticalStr[CANNOT_LEAVE_SECTOR_FROM_SIDE_STR], nullptr);
+			ScreenFeedback(TacticalStr[CANNOT_LEAVE_SECTOR_FROM_SIDE_STR], nullptr);
 			return;
 		}
 		if (!edge.selectedNear)
@@ -1404,13 +1483,12 @@ void HandleEdgeExitClick(const EdgeExit& edge, std::int32_t mouseX, std::int32_t
 			if (merc != nullptr)
 				for (std::size_t index = 0; index < TacticalActorDisplayNameCodeUnits; ++index)
 					name[index] = static_cast<wchar_t>(merc->presentation.displayNameUtf16[index]);
-			SetEdgeNotice(TacticalStr[MERC_IS_TOO_FAR_AWAY_STR], name.data());
+			ScreenFeedback(TacticalStr[MERC_IS_TOO_FAR_AWAY_STR], name.data());
 			return;
 		}
-		SetEdgeNotice(pExitingSectorHelpText[EXIT_GUI_ALL_MERCS_MUST_BE_TOGETHER_TO_ALLOW_HELPTEXT], nullptr);
+		ScreenFeedback(pExitingSectorHelpText[EXIT_GUI_ALL_MERCS_MUST_BE_TOGETHER_TO_ALLOW_HELPTEXT], nullptr);
 		return;
 	}
-	EdgeNotice[0] = L'\0';
 	HandleReturnToMapInput(ExitKey::ArmEdge, KEY_DOWN, edge.x, edge.y, edge.direction);
 	HandleReturnToMapInput(ExitKey::ArmEdge, KEY_UP, edge.x, edge.y, edge.direction);
 	if (!ReturnToMapInput.edgeArmed()) return;
@@ -2261,6 +2339,14 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			{
 				HandleDoorMenuClick(view, static_cast<std::int32_t>(_EvMouseX(&event)),
 					static_cast<std::int32_t>(_EvMouseY(&event)));
+				continue;
+			}
+			// Stock's real-time click on the world while a UI message shows only
+			// removes the message (Real Time Input.cpp, before the exit arrows).
+			if (UiMessageUp() && _EvMouseX(&event) >= gsVIEWPORT_START_X && _EvMouseX(&event) < gsVIEWPORT_END_X &&
+				_EvMouseY(&event) >= gsVIEWPORT_WINDOW_START_Y && _EvMouseY(&event) < gsVIEWPORT_WINDOW_END_Y)
+			{
+				EndUiMessage();
 				continue;
 			}
 			// Stock's exit arrows at a map edge (HandleCheckForExitArrowsInput,
@@ -5518,8 +5604,7 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 		SetFontForeground(FONT_MCOLOR_LTYELLOW);
 		// Stock's answer when auto-bandage cannot start (BeginAutoBandage's boxes).
 		NoteAutoBandageRefusal(status);
-		if (EdgeNoticeShown()) mprintf(300, 26, L"%ls", EdgeNotice.data());
-		else if (status.autoBandage) mprintf(300, 26, L"Applying first aid automatically...   Esc: stop");
+		if (status.autoBandage) mprintf(300, 26, L"Applying first aid automatically...   Esc: stop");
 		else mprintf(300, 26, L"%ls", L"Sector secured. M: map   Alt+A: first aid   Leave: an exit or the map's edge");
 		SetFontForeground(FONT_MCOLOR_LTGRAY);
 	}
@@ -5566,6 +5651,7 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 				unsigned(actor->medicalService.receivingCount));
 		}
 	}
+	RenderUiMessage();
 	(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());
 	RenderCampaignBox(true);
 	RenderTacticalBox();
@@ -5984,8 +6070,13 @@ bool CaptureFullEngineCoopClientReturnToMapControls(FullEngineCoopClientReturnTo
 	output.edgeArmed = ReturnToMapInput.edgeArmed();
 	output.edgeX = ReturnToMapInput.edgeX(); output.edgeY = ReturnToMapInput.edgeY();
 	output.bandageArmed = ReturnToMapInput.bandageArmed();
-	for (std::size_t i = 0; EdgeNoticeShown() && EdgeNotice[i] != L'\0' && i + 1 < output.notice.size(); ++i)
-		output.notice[i] = EdgeNotice[i] < 128 ? static_cast<char>(EdgeNotice[i]) : '?';
+	output.uiMessageShown = UiMessage.shown && UiMessage.drawn;
+	if (output.uiMessageShown)
+	{
+		output.uiMessageBox = {UiMessage.x, UiMessage.y, UiMessage.width, UiMessage.height};
+		for (std::size_t i = 0; UiMessage.text[i] != L'\0' && i + 1 < output.uiMessage.size(); ++i)
+			output.uiMessage[i] = UiMessage.text[i] < 128 ? static_cast<char>(UiMessage.text[i]) : '?';
+	}
 	const FullEngineCoopClientSectorExitMenuDrawn& menu = ExitMenu.drawn();
 	output.menuShown = ExitMenuDrawn && menu.shown;
 	if (output.menuShown)

@@ -21,6 +21,7 @@
 
 class GameContext;
 class TacticalWorldSnapshot;
+class FullEngineCoopClientLocalMessages;
 
 namespace CoopSession
 {
@@ -475,6 +476,11 @@ public:
 	// first, each stamped on arrival with FullEngineCoopClientMessageClock().
 	// Kept across reconnects within one server session; null before opening.
 	const CoopSession::CoopMessageHistory* messageHistory() const noexcept;
+	// The client's own stock lines for the same lane (a refused click it
+	// answers by itself), stamped with FullEngineCoopClientMessageClock();
+	// false (nothing kept) before opening or for an empty line.
+	bool addLocalMessage(const CoopSession::CoopMessageLine& line) noexcept;
+	const FullEngineCoopClientLocalMessages* localMessages() const noexcept;
 	// Display label from the synchronized passive checkpoint; never offer,
 	// price or hiring authority. Empty/invalid labels use a caller fallback.
 	bool campaignProfileNickname(std::uint16_t profile, std::array<wchar_t,32>& output) const noexcept;

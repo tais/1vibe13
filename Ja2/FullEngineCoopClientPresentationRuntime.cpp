@@ -579,10 +579,14 @@ public:
 		CoopSession::CoopConversation conversation;
 		const bool talking = GetFullEngineCoopClientRuntime().conversation(conversation) &&
 			conversation.conversation != 0;
+		// The client's own stock lines (a refused click it answers by itself)
+		// join them in arrival order.
 		const CoopSession::CoopMessageHistory* history =
 			GetFullEngineCoopClientRuntime().messageHistory();
-		passiveUi_.updateMessages(history && !talking
-			? SelectFullEngineCoopClientMessageView(*history, FullEngineCoopClientMessageClock())
+		const FullEngineCoopClientLocalMessages* local =
+			GetFullEngineCoopClientRuntime().localMessages();
+		passiveUi_.updateMessages(history && local && !talking
+			? SelectFullEngineCoopClientMessageView(*history, *local, FullEngineCoopClientMessageClock())
 			: FullEngineCoopClientMessageView{});
 		// The drawn actor under the mouse (10.5b), every frame.
 		FullEngineCoopClientHoverLabel hover;

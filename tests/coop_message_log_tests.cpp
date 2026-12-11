@@ -1,6 +1,7 @@
 #include "CoopMessageLog.h"
 #include "Ja2/FullEngineCoopClientMessageLogPolicy.h"
 #include <cstdio>
+#include <string>
 
 using namespace CoopSession;
 namespace
@@ -130,12 +131,56 @@ void View()
 	CHECK(SelectFullEngineCoopClientMessageView(CoopMessageHistory{}, 5).count == 0, "no history, no lines");
 }
 
+// The client's own stock lines join the server's in arrival order.
+void LocalLines()
+{
+	const CoopMessageLine refusal = FullEngineCoopClientLocalLine(L"Ana is\ntoo far away.", 144, 4);
+	CHECK(refusal.color == 144 && refusal.priority == 4 && refusal.length == 20 && refusal.text[0] == u'A' &&
+		refusal.text[6] == u' ', "a stock line keeps its colour and priority; a line break becomes a space");
+	const std::wstring wide(CoopMessageLogLineUnits + 9, L'x');
+	CHECK(FullEngineCoopClientLocalLine(wide.c_str(), 144, 4).length == CoopMessageLogLineUnits,
+		"a longer text is cut at the line's width");
+	CHECK(FullEngineCoopClientLocalLine(nullptr, 144, 4).length == 0, "no text, an empty line");
+
+	FullEngineCoopClientLocalMessages local;
+	CHECK(!local.add(CoopMessageLine{}, 10) && local.size() == 0, "an empty line is not kept");
+	CoopMessageLogLedger ledger;
+	ledger.beginSession(4);
+	CoopMessageHistory history;
+	ledger.append(Line(u"server 1"));
+	history.merge(ledger.value(), 1000);
+	CHECK(local.add(refusal, 2000), "the client keeps its own line");
+	ledger.append(Line(u"server 2"));
+	history.merge(ledger.value(), 3000);
+	auto view = SelectFullEngineCoopClientMessageView(history, local, 4000);
+	CHECK(view.count == 3 && view.sequences[0] == 1 && view.sequences[1] == FullEngineCoopClientLocalMessageSequence &&
+		view.sequences[2] == 2 && view.lines[1].color == 144 && view.lines[1].text[0] == u'A',
+		"the client's line stands between the server's lines it came between, with no sequence");
+	CHECK(SelectFullEngineCoopClientMessageView(history, local, 11500).count == 2,
+		"the client's line fades after ten seconds like the server's");
+	CHECK(local.add(refusal, 3000), "a second line at the same moment as a server line");
+	view = SelectFullEngineCoopClientMessageView(history, local, 4000);
+	CHECK(view.count == 4 && view.sequences[2] == 2 && view.sequences[3] == FullEngineCoopClientLocalMessageSequence,
+		"on a tie the client's own line is the newer");
+	for (int i = 0; i < 6; ++i) local.add(refusal, 5000 + i);
+	CHECK(local.size() == FullEngineCoopClientMessageViewLines && local.at(0) == 5000,
+		"the client keeps only its newest lines");
+	view = SelectFullEngineCoopClientMessageView(history, local, 6000);
+	CHECK(view.count == FullEngineCoopClientMessageViewLines && view.sequences[0] == 0 && view.sequences[5] == 0,
+		"six lines in all, the newest of both lists");
+	const auto alone = SelectFullEngineCoopClientMessageView(CoopMessageHistory{}, local, 6000);
+	CHECK(alone.count == FullEngineCoopClientMessageViewLines, "the client's lines show without any server line");
+	CHECK(SelectFullEngineCoopClientMessageView(history, FullEngineCoopClientLocalMessages{}, 4000).count ==
+		SelectFullEngineCoopClientMessageView(history, 4000).count, "no lines of its own, the server's view");
+}
+
 int main()
 {
 	Codec();
 	Ledger();
 	History();
 	View();
+	LocalLines();
 	if (failures) return 1;
 	std::printf("coop message log tests passed\n");
 	return 0;

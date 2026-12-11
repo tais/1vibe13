@@ -6329,10 +6329,11 @@ The check runs on the first menu, which the client's own click on arrival
     cancel". A second click (or Enter) sends the new campaign action
     `ExitSector` (kind 21: the secured sector, the squad's group and the
     sector across the edge); Esc cancels. A click on the no-exit arrow sends
-    nothing and shows stock's message in the hint for four seconds: "You
-    can't leave the sector from this side.", "%s is too far away." or "All of
-    your mercs must be in the vicinity in order to allow the squad to
-    traverse."
+    nothing and answers as stock does (since 10.6c: a line in the message
+    lane and stock's UI message box): "You can't leave the sector from this
+    side.", "%s is too far away." or, for co-op's whole squad, the exit
+    menu's "All of your mercs must be in the vicinity in order to allow the
+    squad to traverse."
 - Server (`PlanDedicatedCoopEdgeTraversal`): the whole squad must pass stock's
   `SoldierOKForSectorExit`, and the crossing comes from
   `GetSectorMvtTimeForGroup` (the edge of the world or a barrier is refused).
@@ -9587,3 +9588,73 @@ Left (11.27b and later):
   not carry the face yet.
 - The item pointer is not dropped when a panel opens (stock's
   `CancelItemPointer`).
+
+## 10.6c: the client's own stock lines and UI message
+
+A click the client answers by itself, without asking the server, now gets
+stock's whole answer. So far that is a click on the no-exit arrow at a map
+edge (1.3). Stock answers it in `HandleCheckForExitArrowsInput` with
+`ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, ...)`, which in tactical
+does two things: `TacticalScreenMsg` adds the line to the message lines, and
+`MapScreenMessage` shows it as the UI message (`BeginUIMessage`). The client
+used to show the text in the secured-sector hint for four seconds instead.
+
+- The line: the client keeps its own lines (`FullEngineCoopClientLocalMessages`
+  in `Ja2/FullEngineCoopClientMessageLogPolicy.h`, the newest six, stamped on
+  the lane's clock) and the 10.6 lane draws them with the server's lines in
+  the order they arrived, under the same rules: ten seconds each, six lines
+  at most, newest lowest. Stock's yellow (colour 144) and priority 4
+  (`MSG_UI_FEEDBACK`). A line from the client has no server sequence (0);
+  on a tie with a server line it counts as the newer.
+- The box: stock's UI message, prepared as `InternalBeginUIMessage` does
+  (a merc popup box 200 wide with margins and the stop icon), centred
+  across the screen 150 px from the top over a shaded backing, gone after
+  stock's `CalcUIMessageDuration` (1000 ms and 50 more per character). A new
+  message replaces the one shown. As in stock's real-time input, a left
+  click on the world while it shows only removes it.
+- The three edge refusals use it: "You can't leave the sector from this
+  side.", "%s is too far away." with the selected merc's name, and for
+  co-op's rule that the whole squad leaves together, the stock text of the
+  exit menu's help ("All of your mercs must be in the vicinity in order to
+  allow the squad to traverse."; a line break became a space in the lane).
+  The hint's notice and the observation's `notice` field are gone.
+- The server is unchanged.
+
+Unit tests: `coop_message_log` (the client's line keeps its colour and
+priority, line breaks become spaces, long text is cut, empty lines are not
+kept; the merged view orders by arrival, breaks a tie toward the client's
+line, ages and caps both lists together, and shows the client's lines with
+no server line).
+
+Installed evidence (`full_engine_coop_installed_map_edge.py`, extended):
+- A9's north edge, the edge of the world: a click on the no-exit arrow put
+  "You can't leave the sector from this side." in the lane with colour 144
+  and priority 4, and stock's box with the same text at (555, 150), 255 by
+  46 (the stop icon and margins widen stock's 200), centred on the
+  1365-pixel screen. The next click only removed the box: no second line,
+  nothing armed or sent.
+- A9's east edge with the squad away: a click put "Vinny is too far away."
+  in the lane and the box; left alone, the box went 2.2 s after the probe
+  first saw it (stock's time for that line: 2.1 s).
+- The run then crossed to A10 and B10 as before.
+
+Negative controls:
+- Ratchet, on a copy of the tree: with the old `EdgeNotice` back, a tie
+  going to the server's line, the box at y 100 and the click rule removed,
+  the ratchet reported all four.
+- Probe, with two broken clients: one whose refusal adds no line failed at
+  the north edge ("the message lane never showed stock's refusal; the
+  client's own lines were []"); one without the click rule failed with
+  "stock's UI message was still up after 2 seconds" (the second click was
+  taken as another refusal and started the box again).
+
+Left:
+- Stock's other refusals for that click (a robot without its controller,
+  escorted characters, turn-based mode) need state the client does not
+  have; co-op refuses them on the server.
+- Lines the server's stock prints as `MSG_UI_FEEDBACK` still never reach a
+  client (10.6 observes `MapScreenMessage`, which turns them into the
+  server's own UI message), and stock's skull message
+  (`MSG_SKULL_UI_FEEDBACK`) has no client side yet.
+- With the inventory open, stock's item cursor click also only removes the
+  box (`HandleItemPointerClick`); the client's inventory clicks do not.

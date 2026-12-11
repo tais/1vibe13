@@ -2,6 +2,7 @@
 
 #include "DedicatedContentManifest.h"
 #include "FullEngineCoopClientCampaignScratch.h"
+#include "FullEngineCoopClientMessageLogPolicy.h"
 #include "FullEngineCoopClientOptions.h"
 #include "FullEngineCoopClientPresentationMapPlan.h"
 #include "GameContext.h"
@@ -582,6 +583,7 @@ struct FullEngineCoopClientRuntime::Impl
 			CoopSession::FullEngineCoopClientTransportConnectResult::Success;
 	MonotonicClock::time_point reconnectAt{};
 	CoopSession::CoopMessageHistory messageHistory;
+	FullEngineCoopClientLocalMessages localMessages;
 	FullEngineCoopClientTacticalReadyMarker tacticalReadyMarker;
 	FullEngineCoopClientPresentationMapPlanBinding presentationMap;
 	unsigned reconnectAttempts = 0;
@@ -1265,6 +1267,16 @@ bool FullEngineCoopClientRuntime::conversation(CoopSession::CoopConversation& ou
 const CoopSession::CoopMessageHistory* FullEngineCoopClientRuntime::messageHistory() const noexcept
 {
 	return impl_ ? &impl_->messageHistory : nullptr;
+}
+
+bool FullEngineCoopClientRuntime::addLocalMessage(const CoopSession::CoopMessageLine& line) noexcept
+{
+	return impl_ && impl_->localMessages.add(line, FullEngineCoopClientMessageClock());
+}
+
+const FullEngineCoopClientLocalMessages* FullEngineCoopClientRuntime::localMessages() const noexcept
+{
+	return impl_ ? &impl_->localMessages : nullptr;
 }
 
 std::uint64_t FullEngineCoopClientMessageClock() noexcept

@@ -29,7 +29,7 @@ def ui(sector=3, armed=False, enabled=True, pending=False, ready=True, text=None
     return {"kind": "return_map_ui", "ready": True, "session": 7, "control_revision": 9,
             "groups_revision": 4, "sector": sector, "armed": armed, "exit_armed": False, "exit_group": [0, 0],
             "edge_armed": False, "edge": [0, 0], "bandage_armed": False, "enabled": enabled, "pending": pending,
-            "notice": "", "box": box(text), "menu": menu(), "exit_tile": -1, "exit_walking": False}
+            "ui_message": {"shown": False, "box": [0, 0, 0, 0], "text": ""}, "box": box(text), "menu": menu(), "exit_tile": -1, "exit_walking": False}
 
 
 class ExitMenuTests(unittest.TestCase):

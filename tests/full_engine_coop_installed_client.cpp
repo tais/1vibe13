@@ -745,14 +745,16 @@ void ReplyReturnMapUi(std::uint64_t request) noexcept
 		c.enabled ? "true" : "false", c.pending ? "true" : "false");
 	if (ready)
 	{
-		std::printf(",\"notice\":\"");
-		for (const char character : c.notice)
+		std::printf(",\"ui_message\":{\"shown\":%s,\"box\":[%d,%d,%d,%d],\"text\":\"",
+			c.uiMessageShown ? "true" : "false", int(c.uiMessageBox[0]), int(c.uiMessageBox[1]), int(c.uiMessageBox[2]),
+			int(c.uiMessageBox[3]));
+		for (const char character : c.uiMessage)
 		{
 			if (character == '\0') break;
 			if (character == '"' || character == '\\') std::printf("\\%c", character);
 			else if (character >= 32 && character < 127) std::printf("%c", character);
 		}
-		std::printf("\"");
+		std::printf("\"}");
 		PrintTacticalBox();
 		PrintExitMenu(c);
 	}
@@ -2401,6 +2403,17 @@ void ReplyMessages(std::uint64_t request) noexcept
 	std::printf("],\"shown\":%s,\"visible\":[", shown ? "true" : "false");
 	for (std::size_t index = 0; shown && index < visible.count; ++index)
 		std::printf("%s%llu", index ? "," : "", static_cast<unsigned long long>(visible.sequences[index]));
+	// The drawn lines themselves, the client's own (sequence 0) included.
+	std::printf("],\"lines\":[");
+	for (std::size_t index = 0; shown && index < visible.count; ++index)
+	{
+		const CoopSession::CoopMessageLine& line = visible.lines[index];
+		std::printf("%s{\"seq\":%llu,\"color\":%u,\"priority\":%u,\"text\":[", index ? "," : "",
+			static_cast<unsigned long long>(visible.sequences[index]), unsigned(line.color), unsigned(line.priority));
+		for (std::size_t unit = 0; unit < line.length; ++unit)
+			std::printf("%s%u", unit ? "," : "", unsigned(line.text[unit]));
+		std::printf("]}");
+	}
 	std::printf("]}");
 	FlushReply();
 }

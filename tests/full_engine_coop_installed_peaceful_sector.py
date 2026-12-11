@@ -13,7 +13,7 @@ SECURED_MARKER = "[dedicated] co-op sector secured; peaceful tactical play ("
 RETURNING_MARKER = "[dedicated] secured sector returning to the strategic map"
 UI_KEYS = {"request", "kind", "ready", "session", "control_revision", "groups_revision",
            "sector", "armed", "exit_armed", "exit_group", "edge_armed", "edge", "bandage_armed", "enabled", "pending",
-           "notice", "box", "menu", "exit_tile", "exit_walking"}
+           "ui_message", "box", "menu", "exit_tile", "exit_walking"}
 # Stock's YES/NO box asks before the shared return (11.24).
 RETURN_TEXT = "Go back to the map? Every player leaves this sector."
 # Stock's "Exiting Sector" menu (11.26): its buttons, and its options as co-op

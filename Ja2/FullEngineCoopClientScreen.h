@@ -211,9 +211,11 @@ struct FullEngineCoopClientReturnToMapControls
 	std::uint8_t edgeX = 0, edgeY = 0;
 	// Stock's Alt+A auto-bandage question is up (5.6).
 	bool bandageArmed = false;
-	// The stock line the hint shows for a few seconds (a no-exit click, a
-	// refused auto-bandage), as ASCII; empty when none is shown.
-	std::array<char, 192> notice{};
+	// Stock's tactical UI message as the last frame drew it (10.6c): its box
+	// (x, y, width, height) and text as ASCII; shown false once it is gone.
+	bool uiMessageShown = false;
+	std::array<std::int32_t, 4> uiMessageBox{};
+	std::array<char, 192> uiMessage{};
 	// Stock's "Exiting Sector" menu as the last frame drew it (11.26): its box,
 	// OK and Cancel (x, y, width, height), the words of its buttons and
 	// options (the selected merc, the squad, the load) as ASCII and the
