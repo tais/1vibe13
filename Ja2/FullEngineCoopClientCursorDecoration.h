@@ -1,0 +1,142 @@
+#ifndef JA2_FULL_ENGINE_COOP_CLIENT_CURSOR_DECORATION_H
+#define JA2_FULL_ENGINE_COOP_CLIENT_CURSOR_DECORATION_H
+
+#include <cstdint>
+
+#include "FullEngineCoopClientCursorPolicy.h"
+
+// Which of stock's cursor decorations the co-op client shows (slice 8): the AP
+// number of stock's DrawMouseText and the chance bar of DrawChanceToHitBars,
+// composed from the server's move and shot previews instead of stock's
+// tactical globals. Pure: the Screen turns the answer into pixels through sgp.
+
+// Stock's colours and timings: FONT_MCOLOR_WHITE and FONT_NEARBLACK (Font
+// Control.h; the Screen checks both), CURSORFLASH and INVALID_AP_HOLD (Timer
+// Control.cpp), and the point DrawUICursor gives both move numbers.
+inline constexpr std::uint8_t FullEngineCoopClientCursorNumberWhite = 208;
+inline constexpr std::uint8_t FullEngineCoopClientCursorNumberDark = 141;
+inline constexpr std::uint64_t FullEngineCoopClientCursorFlashWhiteMs = 150;
+inline constexpr std::uint64_t FullEngineCoopClientCursorFlashDarkMs = 500;
+inline constexpr std::int16_t FullEngineCoopClientMoveNumberX = 16;
+inline constexpr std::int16_t FullEngineCoopClientMoveNumberY = 14;
+
+struct FullEngineCoopClientCursorDecorationInput
+{
+	FullEngineCoopClientCursor cursor = FullEngineCoopClientCursor::Normal;
+	bool turnBasedCombat = false;
+	// The move preview, only when it prices exactly the hovered tile.
+	bool movePriced = false;
+	std::int16_t moveCost = 0;
+	std::int16_t movePoints = 0;
+	// The shot preview, only when it prices exactly the locked shot.
+	bool shotPriced = false;
+	std::int16_t shotCost = 0;
+	std::int16_t shotPoints = 0;
+	std::uint8_t shotChance = 0;
+	bool singleShot = true;          // the weapon mode is WM_NORMAL
+	bool chanceCursorOption = true;  // the player's TOPTION_CTH_CURSOR
+};
+
+struct FullEngineCoopClientCursorDecoration
+{
+	bool number = false;
+	std::int16_t value = 0;
+	bool invalid = false;            // the merc cannot afford it
+	std::uint64_t flashMs = 0;       // since the number turned invalid
+	std::uint8_t color = FullEngineCoopClientCursorNumberWhite;
+	bool centred = false;            // in the box, else on (x, y)
+	std::int16_t x = 0;
+	std::int16_t y = 0;
+	bool bar = false;
+	std::uint8_t chance = 0;         // the server's
+	std::uint8_t shown = 0;          // stock's smoothed value the bar draws
+};
+
+class FullEngineCoopClientCursorDecorator
+{
+public:
+	FullEngineCoopClientCursorDecoration compose(
+		const FullEngineCoopClientCursorDecorationInput& input,
+		std::uint64_t nowMs) noexcept
+	{
+		using Cursor = FullEngineCoopClientCursor;
+		FullEngineCoopClientCursorDecoration decoration;
+		const bool move = input.cursor == Cursor::Walk || input.cursor == Cursor::Run;
+		const bool target = input.cursor == Cursor::Target;
+		// Stock shows a cursor number only in turn-based combat (Handle
+		// UI.cpp's move block, UI Cursors.cpp's activated target cursor).
+		if (input.turnBasedCombat)
+		{
+			if (move && input.movePriced)
+			{
+				// DrawUICursor puts the walk and the run number on (16,14).
+				decoration.number = true;
+				decoration.value = input.moveCost;
+				decoration.invalid = input.moveCost > input.movePoints;
+				decoration.x = FullEngineCoopClientMoveNumberX;
+				decoration.y = FullEngineCoopClientMoveNumberY;
+			}
+			else if (target && input.shotPriced)
+			{
+				// HandleActivatedTargetCursor centres the shot's cost. Stock
+				// flashes it only at aim 0 because its aim never passes what the
+				// merc can afford; the client's can, so it flashes at any aim.
+				decoration.number = true;
+				decoration.value = input.shotCost;
+				decoration.invalid = input.shotCost > input.shotPoints;
+				decoration.centred = true;
+			}
+		}
+		if (decoration.number)
+		{
+			if (!decoration.invalid)
+				flashing_ = false;
+			else
+			{
+				// Stock's fShow and fHoldInvalid: white for CURSORFLASH, then
+				// near-black for INVALID_AP_HOLD, round again. Only a number
+				// shown affordable restarts the cycle.
+				if (!flashing_)
+				{
+					flashing_ = true;
+					flashSince_ = nowMs;
+				}
+				decoration.flashMs = nowMs >= flashSince_ ? nowMs - flashSince_ : 0;
+				const std::uint64_t phase = decoration.flashMs %
+					(FullEngineCoopClientCursorFlashWhiteMs +
+						FullEngineCoopClientCursorFlashDarkMs);
+				decoration.color = phase < FullEngineCoopClientCursorFlashWhiteMs ?
+					FullEngineCoopClientCursorNumberWhite :
+					FullEngineCoopClientCursorNumberDark;
+			}
+		}
+		// One bar for a single shot with TOPTION_CTH_CURSOR, in both modes
+		// (stock draws it outside the turn-based block). Burst and autofire
+		// need a chance per bullet, which the preview does not give.
+		if (target && input.shotPriced && input.chanceCursorOption && input.singleShot)
+		{
+			// Stock's gbCtH[0] = (gbCtH[0] + chance) / 2, every frame; kept
+			// while the bar is hidden.
+			shown_ = static_cast<std::uint8_t>((shown_ + input.shotChance) / 2);
+			decoration.bar = true;
+			decoration.chance = input.shotChance;
+			decoration.shown = shown_;
+		}
+		return decoration;
+	}
+
+	// A new session or world.
+	void reset() noexcept
+	{
+		flashing_ = false;
+		flashSince_ = 0;
+		shown_ = 0;
+	}
+
+private:
+	bool flashing_ = false;
+	std::uint64_t flashSince_ = 0;
+	std::uint8_t shown_ = 0;
+};
+
+#endif

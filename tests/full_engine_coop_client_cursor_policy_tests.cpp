@@ -1,9 +1,14 @@
+#include "Ja2/FullEngineCoopClientCursorDecoration.h"
 #include "Ja2/FullEngineCoopClientCursorPolicy.h"
 #include "Ja2/FullEngineCoopClientEdgeScroll.h"
 #include "Ja2/FullEngineCoopClientItemWalk.h"
 #include "Ja2/FullEngineCoopClientTalkPanelPolicy.h"
 
+#include "Utils/CursorStateModel.h"
+
+#include <cstdint>
 #include <cstdio>
+#include <utility>
 
 namespace
 {
@@ -403,6 +408,153 @@ int main()
 		Check(placed(Side::Left, 40, 205), "left: against the panel, centred on its height");
 		Check(placed(Side::Top, 170, 110), "above: centred over the panel");
 		Check(placed(Side::Right, 301, 205), "right: one pixel past the panel");
+	}
+
+	{
+		// Stock's cursor decorations (slice 8): the AP number and the chance
+		// bar, from the authority's previews.
+		using Decorator = FullEngineCoopClientCursorDecorator;
+		using Input = FullEngineCoopClientCursorDecorationInput;
+		constexpr std::uint8_t White = FullEngineCoopClientCursorNumberWhite;
+		constexpr std::uint8_t Dark = FullEngineCoopClientCursorNumberDark;
+		Check(White == 208 && Dark == 141, "the number's colours are stock's FONT_MCOLOR_WHITE and FONT_NEARBLACK");
+		const auto move = [](Cursor cursor, std::int16_t cost, std::int16_t points)
+		{
+			Input input;
+			input.cursor = cursor;
+			input.turnBasedCombat = true;
+			input.movePriced = true;
+			input.moveCost = cost;
+			input.movePoints = points;
+			return input;
+		};
+		const auto shot = [](std::int16_t cost, std::int16_t points, std::uint8_t chance)
+		{
+			Input input;
+			input.cursor = Cursor::Target;
+			input.turnBasedCombat = true;
+			input.shotPriced = true;
+			input.shotCost = cost;
+			input.shotPoints = points;
+			input.shotChance = chance;
+			return input;
+		};
+
+		Decorator walk;
+		const auto walked = walk.compose(move(Cursor::Walk, 16, 40), 1000);
+		Check(walked.number && walked.value == 16 && !walked.centred && walked.x == 16 && walked.y == 14 &&
+				!walked.invalid && walked.color == White && !walked.bar,
+			"the walk cursor shows the move's cost in white on stock's point (16,14)");
+		Decorator run;
+		const auto ran = run.compose(move(Cursor::Run, 9, 40), 1000);
+		Check(ran.number && ran.value == 9 && !ran.centred && ran.x == 16 && ran.y == 14,
+			"the run cursor shows its cost on the same point");
+
+		Decorator realTime;
+		Input realWalk = move(Cursor::Walk, 16, 40);
+		realWalk.turnBasedCombat = false;
+		Input realShot = shot(20, 40, 63);
+		realShot.turnBasedCombat = false;
+		const auto realShown = realTime.compose(realShot, 1000);
+		Check(!realTime.compose(realWalk, 1000).number && !realShown.number && realShown.bar,
+			"in real time no cursor shows a number, but the locked target keeps its bar");
+
+		Decorator unpriced;
+		Input noMove = move(Cursor::Walk, 16, 40);
+		noMove.movePriced = false;
+		Input noShot = shot(20, 40, 63);
+		noShot.shotPriced = false;
+		const auto noShotShown = unpriced.compose(noShot, 1000);
+		Check(!unpriced.compose(noMove, 1000).number && !noShotShown.number && !noShotShown.bar,
+			"without a preview for exactly this tile or shot, nothing is shown");
+
+		// Stock's flash: white for CURSORFLASH (150 ms), then near-black for
+		// INVALID_AP_HOLD (500 ms), round again.
+		Decorator flash;
+		bool flashes = true;
+		const std::pair<std::uint64_t, std::uint8_t> flashSteps[] = {
+			{0, White}, {149, White}, {150, Dark}, {649, Dark}, {650, White}, {799, White}, {800, Dark}};
+		for (const auto& [elapsed, color] : flashSteps)
+		{
+			const auto shown = flash.compose(move(Cursor::Walk, 50, 40), 5000 + elapsed);
+			flashes = flashes && shown.number && shown.invalid && shown.flashMs == elapsed && shown.color == color;
+		}
+		Check(flashes, "a move the merc cannot afford flashes white 150 ms, near-black 500 ms");
+
+		Decorator phase;
+		(void)phase.compose(move(Cursor::Walk, 50, 40), 1000);
+		for (std::uint64_t frame = 0; frame < 10; ++frame)
+			(void)phase.compose(move(Cursor::Normal, 50, 40), 1020 + frame * 20);
+		const auto resumed = phase.compose(move(Cursor::Walk, 50, 40), 1400);
+		(void)phase.compose(move(Cursor::Walk, 10, 40), 1450);
+		const auto restarted = phase.compose(move(Cursor::Walk, 50, 40), 1500);
+		Check(resumed.flashMs == 400 && resumed.color == Dark && restarted.flashMs == 0 && restarted.color == White,
+			"frames without a number keep the flash's phase; an affordable number restarts it");
+
+		Decorator target;
+		const auto aimed = target.compose(shot(20, 40, 63), 1000);
+		const auto dear = target.compose(shot(50, 40, 63), 1020);
+		Check(aimed.number && aimed.centred && aimed.value == 20 && !aimed.invalid && aimed.color == White &&
+				dear.number && dear.invalid && dear.color == White && dear.flashMs == 0,
+			"the locked target shows the shot's cost centred, flashing when the merc cannot afford it");
+
+		// Stock's gbCtH[0] = (gbCtH[0] + chance) / 2, every frame.
+		Decorator rising;
+		bool rose = true;
+		for (const std::uint8_t expected : {31, 47, 55, 59, 61, 62, 62})
+		{
+			const auto shown = rising.compose(shot(20, 40, 63), 1000);
+			rose = rose && shown.bar && shown.chance == 63 && shown.shown == expected;
+		}
+		Decorator falling;
+		for (int frame = 0; frame < 12; ++frame) (void)falling.compose(shot(20, 40, 100), 1000);
+		bool fell = falling.compose(shot(20, 40, 100), 1000).shown == 99;
+		for (const std::uint8_t expected : {81, 72, 67, 65, 64, 63})
+			fell = fell && falling.compose(shot(20, 40, 63), 1000).shown == expected;
+		Check(rose && fell, "the bar slides toward the chance as stock's smoothing does");
+
+		Decorator hidden;
+		(void)hidden.compose(shot(20, 40, 63), 1000);
+		Input optionOff = shot(20, 40, 63);
+		optionOff.chanceCursorOption = false;
+		Input burst = shot(20, 40, 63);
+		burst.singleShot = false;
+		const auto offShown = hidden.compose(optionOff, 1000);
+		const auto burstShown = hidden.compose(burst, 1000);
+		const auto back = hidden.compose(shot(20, 40, 63), 1000);
+		Check(!offShown.bar && offShown.number && !burstShown.bar && burstShown.number && back.shown == 47,
+			"no bar with the option off or in burst and autofire; the smoothed value waits meanwhile");
+
+		bool othersBare = true;
+		for (std::uint8_t value = 0; value <= static_cast<std::uint8_t>(Cursor::AidActive); ++value)
+		{
+			const auto cursor = static_cast<Cursor>(value);
+			if (cursor == Cursor::Walk || cursor == Cursor::Run || cursor == Cursor::Target) continue;
+			Decorator other;
+			Input both = shot(20, 40, 63);
+			both.cursor = cursor;
+			both.movePriced = true;
+			both.moveCost = 16;
+			both.movePoints = 40;
+			const auto shown = other.compose(both, 1000);
+			othersBare = othersBare && !shown.number && !shown.bar;
+		}
+		Check(othersBare, "every other cursor shows no number and no bar, even with previews ready");
+
+		Decorator reset;
+		(void)reset.compose(shot(20, 40, 63), 1000);
+		(void)reset.compose(move(Cursor::Walk, 50, 40), 1000);
+		reset.reset();
+		const auto freshMove = reset.compose(move(Cursor::Walk, 50, 40), 3500);
+		const auto fresh = reset.compose(shot(20, 40, 63), 3600);
+		Check(fresh.shown == 31 && freshMove.flashMs == 0, "a reset forgets the smoothed chance and the flash");
+
+		// Stock's bar on the 35 x 35 target cursor (hotspot 17,17).
+		const auto geometry = CursorStateModel::ComputeChanceBarGeometry(17, 17, 35, 35, false, 0);
+		Check(geometry.left == 0 && geometry.right == 34 && geometry.top == 0 && geometry.interiorPixels == 33 &&
+				CursorStateModel::ChanceBarFillPixels(33, 62) == 20 &&
+				CursorStateModel::ChanceBarFillPixels(33, 63) == 21,
+			"the target cursor's bar spans 33 pixels from the box's corner, one per 3 percent");
 	}
 
 	if (failures == 0) std::puts("co-op client cursor policy: all checks passed");

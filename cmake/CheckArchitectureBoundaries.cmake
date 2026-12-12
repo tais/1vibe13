@@ -8411,6 +8411,41 @@ require_ordered_fragments(coop_cursor_colours_stock_slice
   "FROMRGB(155, 155 - 155 * firstChance / 99, 0)"
   "FROMRGB(180, 140 - 140 * firstChance / 99, 0)"
   "FROMRGB(110, 100 - 100 * firstChance / 99, 0)")
+# Slice 8, part 2: which decoration the client's cursor shows is a pure policy:
+# a number only in turn-based combat, the walk and run number on stock's point
+# (16,14), the shot's cost centred, stock's 150/500 ms flash, and one bar for a
+# single shot with stock's smoothing.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorDecoration.h"
+  coop_cursor_decoration_policy_source)
+require_ordered_fragments(coop_cursor_decoration_policy_source
+  "The co-op cursor decoration must follow stock's rules"
+  "FullEngineCoopClientCursorNumberWhite = 208;"
+  "FullEngineCoopClientCursorNumberDark = 141;"
+  "FullEngineCoopClientCursorFlashWhiteMs = 150;"
+  "FullEngineCoopClientCursorFlashDarkMs = 500;"
+  "FullEngineCoopClientMoveNumberX = 16;"
+  "FullEngineCoopClientMoveNumberY = 14;"
+  "if (input.turnBasedCombat)"
+  "if (move && input.movePriced)"
+  "decoration.x = FullEngineCoopClientMoveNumberX;"
+  "decoration.y = FullEngineCoopClientMoveNumberY;"
+  "else if (target && input.shotPriced)"
+  "decoration.centred = true;"
+  "(FullEngineCoopClientCursorFlashWhiteMs +"
+  "FullEngineCoopClientCursorFlashDarkMs);"
+  "phase < FullEngineCoopClientCursorFlashWhiteMs ?"
+  "if (target && input.shotPriced && input.chanceCursorOption && input.singleShot)"
+  "shown_ = static_cast<std::uint8_t>((shown_ + input.shotChance) / 2);")
+string(REPLACE "#include \"FullEngineCoopClientCursorPolicy.h\"" ""
+  coop_cursor_decoration_policy_rest "${coop_cursor_decoration_policy_source}")
+foreach(coop_cursor_decoration_policy_forbidden IN ITEMS
+    "#include \"" "Text.h" "SetFont" "mprintf" "gGameSettings")
+  string(FIND "${coop_cursor_decoration_policy_rest}"
+    "${coop_cursor_decoration_policy_forbidden}" coop_cursor_decoration_policy_position)
+  if(NOT coop_cursor_decoration_policy_position EQUAL -1)
+    message(FATAL_ERROR "The co-op cursor decoration policy must stay pure: '${coop_cursor_decoration_policy_forbidden}'")
+  endif()
+endforeach()
 
 # 11.17 follow-up: the loot marker at the merc's own feet is stock's hand too
 # (the top item with stock's auto placement), never the old ground list.

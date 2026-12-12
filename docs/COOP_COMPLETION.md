@@ -10040,3 +10040,45 @@ Negative controls:
 - Ratchet, on a copy of the tree: the hook called in the decoration, a held
   item keeping the flag, and stock's colour formula changed. The ratchet
   reported all three.
+
+## Slice 8, part 2: which decoration the cursor shows (pure policy)
+
+`Ja2/FullEngineCoopClientCursorDecoration.h` decides what the client's
+cursor carries, from the server's move and shot previews instead of stock's
+tactical globals. It follows stock's `DrawMouseText`, `DrawUICursor` and
+`HandleActivatedTargetCursor`, with the design's recommended choices:
+- A number only in turn-based combat.
+- The walk and the run cursor show the move's cost on stock's point (16,14).
+  The move is priced only for exactly the hovered tile.
+- The locked target shows the shot's cost centred, priced for exactly the
+  locked shot.
+- A cost above the merc's points flashes as stock's does: white for 150 ms
+  (`CURSORFLASH`), near-black (palette 141) for 500 ms (`INVALID_AP_HOLD`),
+  round again. A number shown as affordable restarts the cycle; frames
+  without a number do not. Stock flashes the shot's cost only at aim 0,
+  because its aim never passes what the merc can afford; the client's aim
+  can, so it flashes at any aim (D3).
+- One chance bar for a single shot with the player's `TOPTION_CTH_CURSOR`,
+  in both modes (D6), smoothed as stock's `gbCtH[0] = (gbCtH[0] + chance) / 2`.
+  No bar in burst or autofire, which would need a chance per bullet (D4).
+  The smoothed value waits while the bar is hidden, as stock's does.
+- Every other cursor shows nothing, even when a preview is ready.
+- The colours (208, 141), the timings and the point are stock's; the Screen
+  will check the colours against `Font Control.h`.
+
+The header includes only `<cstdint>` and the cursor policy header.
+
+Unit tests (`full_engine_coop_client_cursor_policy`): the walk and run
+point, real time (no number, the target's bar stays), unpriced, the flash at
+0, 149, 150, 649, 650, 799 and 800 ms, the phase kept over ten bare frames
+and restarted by an affordable number, the target centred and flashing, the
+bar's smoothing rising (31, 47, 55, 59, 61, 62, 62) and falling (81, 72, 67,
+65, 64, 63), no bar with the option off or in burst, every other cursor
+bare, a reset, and stock's bar geometry on the 35 x 35 target cursor.
+
+Negative controls:
+- Unit, five mutations, each failing the expected checks: no smoothing, the
+  walk number centred, the flash always white, numbers in real time, a bar
+  in burst.
+- Ratchet, on a copy of the tree: the turn-based gate removed and `Text.h`
+  included. The ratchet reported both.
