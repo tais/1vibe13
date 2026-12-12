@@ -2143,6 +2143,28 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	// Stock's three box colours (F2): on duty, assigned, vehicles.
 	std::printf(",\"drawn_box_kinds\":[%u,%u,%u]", unsigned(drawn.boxKinds[0]), unsigned(drawn.boxKinds[1]),
 		unsigned(drawn.boxKinds[2]));
+	// Stock's ETA box (map E1): as last drawn while plotting (the minutes it
+	// read, its picture's frame and rectangle), whose route the map drew, and
+	// the model behind it: the server's answer for the route's end.
+	const FullEngineCoopClientMapEta* const eta = GetFullEngineCoopClientMapEta();
+	const bool etaShown = plot != nullptr && plot->plotting() && drawn.etaShown;
+	std::printf(",\"drawn_source\":\"%s\",\"eta\":{\"shown\":%s,\"minutes\":%u,\"frame\":%u,"
+		"\"rect\":[%d,%d,%d,%d],\"plotting\":%s,\"pending\":%s,\"answered\":%s,\"outcome\":%u,"
+		"\"model_minutes\":%u,\"end\":[%u,%u],\"route\":[",
+		drawn.plotRouteFromServer ? "server" : "estimate", etaShown ? "true" : "false",
+		etaShown ? unsigned(drawn.etaMinutes) : 0u, unsigned(drawn.etaFrame), static_cast<int>(drawn.etaX),
+		static_cast<int>(drawn.etaY), static_cast<int>(drawn.etaWidth), static_cast<int>(drawn.etaHeight),
+		eta != nullptr && eta->plotting() ? "true" : "false", eta != nullptr && eta->pending() ? "true" : "false",
+		eta != nullptr && eta->answered() ? "true" : "false", eta != nullptr ? unsigned(eta->outcome()) : 0u,
+		eta != nullptr ? unsigned(eta->minutes()) : 0u, eta != nullptr ? unsigned(eta->end().x) : 0u,
+		eta != nullptr ? unsigned(eta->end().y) : 0u);
+	const std::size_t etaCount = eta != nullptr ? eta->routeCount() : 0;
+	for (std::size_t index = 0; index < etaCount; ++index)
+		std::printf("%s[%u,%u]", index ? "," : "", unsigned(eta->route()[index].x), unsigned(eta->route()[index].y));
+	std::printf("],\"legs\":[");
+	for (std::size_t index = 1; index < etaCount; ++index)
+		std::printf("%s%u", index > 1 ? "," : "", unsigned(eta->legMinutes()[index]));
+	std::printf("]}");
 	// Stock's bottom panel (S3): what the renderer last drew, and where its controls are.
 	const FullEngineCoopClientMapPanelDrawn& panel = GetFullEngineCoopClientMapPanelDrawn();
 	std::printf(",\"panel\":{\"frames\":%llu", static_cast<unsigned long long>(panel.frames));

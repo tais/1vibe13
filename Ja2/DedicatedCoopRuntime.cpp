@@ -33,6 +33,7 @@
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopCampaignTeam.h"
 #include "DedicatedCoopTacticalPreview.h"
+#include "DedicatedCoopTravelPreview.h"
 #include "DedicatedCoopPostCombatCheckpointPolicy.h"
 #include "DedicatedCoopTacticalHost.h"
 #include "DedicatedCoopInventoryPublication.h"
@@ -1838,6 +1839,31 @@ struct DedicatedCoopRuntime::Impl
 				CoopSession::CoopTacticalPreviewResultMessageName, bytes.data(), bytes.size());
 	}
 
+	// A travel preview (map E1): the minutes and route stock's ETA box shows
+	// while a squad is plotted, answered the same way as a shot preview, from
+	// the live campaign and against the groups record the players were last
+	// sent, changing nothing.
+	void answerTravelPreview(const CoopSession::FullEngineCoopCampaignInboundMessage& message,
+		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers>& answered,
+		std::size_t& answeredCount) noexcept
+	{
+		CoopSession::CoopCampaignTravelPreviewRequest request;
+		if (!CoopSession::DecodeCoopCampaignTravelPreviewRequest(message.bytes.data(), message.size, request) ||
+			request.sessionEpoch != sessionEpoch ||
+			std::find(answered.begin(), answered.begin() + answeredCount, message.peerIdentity) !=
+				answered.begin() + answeredCount ||
+			answeredCount == answered.size())
+			return;
+		answered[answeredCount++] = message.peerIdentity;
+		const CoopSession::CoopCampaignGroups& groups = campaignGroupsLedger.value();
+		const CoopSession::CoopCampaignTravelPreviewResult result = AnswerDedicatedCoopTravelPreview(request,
+			groups.sessionEpoch == sessionEpoch && groups.available ? groups.revision : 0);
+		CoopSession::CoopCampaignTravelPreviewResultBytes bytes;
+		if (CoopSession::EncodeCoopCampaignTravelPreviewResult(result, bytes))
+			(void)tactical->listener.sendToPeer(message.peerIdentity,
+				CoopSession::CoopCampaignTravelPreviewResultMessageName, bytes.data(), bytes.size());
+	}
+
 	bool pumpCampaignInboundAndOutbound(DedicatedCoopRuntime& runtime) noexcept
 	{
 		if (tactical == nullptr || tactical->campaignSync == nullptr)
@@ -1846,14 +1872,19 @@ struct DedicatedCoopRuntime::Impl
 				"campaign-sync.pump", "campaign synchronizer is unavailable");
 			return false;
 		}
-		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> previewed{};
-		std::size_t previewedCount = 0;
+		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> previewed{}, travelPreviewed{};
+		std::size_t previewedCount = 0, travelPreviewedCount = 0;
 		CoopSession::FullEngineCoopCampaignInboundMessage message;
 		while (tactical->listener.popCampaignInbound(message))
 		{
 			if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::PreviewRequest)
 			{
 				answerTacticalPreview(message, previewed, previewedCount);
+				continue;
+			}
+			if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::TravelPreviewRequest)
+			{
+				answerTravelPreview(message, travelPreviewed, travelPreviewedCount);
 				continue;
 			}
 			if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::HireRequest)

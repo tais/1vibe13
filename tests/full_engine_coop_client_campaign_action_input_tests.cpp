@@ -3,6 +3,7 @@
 #include <Ja2/FullEngineCoopClientBattleNoticeInput.h>
 #include <Ja2/FullEngineCoopClientReturnToMapInput.h>
 #include <Ja2/FullEngineCoopClientMapPlot.h>
+#include <Ja2/FullEngineCoopClientMapEta.h>
 #include <Ja2/FullEngineCoopClientMapFilters.h>
 #include <Ja2/FullEngineCoopClientMapSquadBoxes.h>
 #include <Ja2/FullEngineCoopClientMapMessages.h>
@@ -1858,4 +1859,170 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapFilters(); SquadBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapNotice(); MapBattle(); return failures ? 1 : 0; }
+// Map E1: stock's ETA box while a route is plotted. The minutes come from the
+// server's travel preview; the client waits stock's 200 ms on a new sector,
+// asks once, and shows only the answer for the route it asked about.
+CoopCampaignTravelPreviewResult EtaAnswer(std::uint64_t requestId, FullEngineCoopClientMapPlot::Sector end,
+	std::uint32_t perLeg = 90)
+{
+	CoopCampaignTravelPreviewResult answer;
+	answer.request.sessionEpoch = 7; answer.request.groupsRevision = 3; answer.request.requestId = requestId;
+	answer.request.group = {1, 10}; answer.request.destinationX = end.x; answer.request.destinationY = end.y;
+	answer.outcome = CoopCampaignTravelPreviewOutcome::Planned;
+	answer.groupsRevision = 3;
+	// A9 east along row A, then south to the end.
+	std::uint8_t x = 9, y = 1;
+	answer.sectors[answer.sectorCount++] = {x, y, 0};
+	while (x != end.x || y != end.y)
+	{
+		if (x != end.x) x = static_cast<std::uint8_t>(x < end.x ? x + 1 : x - 1);
+		else y = static_cast<std::uint8_t>(y < end.y ? y + 1 : y - 1);
+		answer.sectors[answer.sectorCount++] = {x, y, perLeg};
+		answer.totalMinutes += perLeg;
+	}
+	return answer;
+}
+
+void MapEta()
+{
+	using Eta = FullEngineCoopClientMapEta;
+	using Sector = FullEngineCoopClientMapPlot::Sector;
+	using Outcome = CoopCampaignTravelPreviewOutcome;
+	const Sector b10{10, 2}, d13{13, 4}, c12{12, 3};
+	Eta eta;
+	CoopCampaignTravelPreviewRequest ask;
+	const CoopCampaignTravelPreviewResult none{};
+	Eta::Frame frame;
+	frame.sessionEpoch = 7; frame.groupsRevision = 3; frame.teamRevision = 4; frame.group = {1, 10};
+	frame.nowMs = 1000;
+	CHECK(!eta.update(frame, none, ask) && !eta.plotting() && eta.minutes() == 0, "no box without a plot");
+	frame.plotting = true; frame.end = d13;
+	CHECK(!eta.update(frame, none, ask) && eta.plotting() && eta.end() == d13 && eta.minutes() == 0 && !eta.pending(),
+		"a new sector under the mouse reads 0 and asks nothing yet");
+	frame.nowMs = 1200;
+	CHECK(!eta.update(frame, none, ask) && eta.minutes() == 0, "still 0 at stock's 200 ms");
+	frame.nowMs = 1201;
+	CHECK(eta.update(frame, none, ask) && ask.group == frame.group && ask.destinationX == 13 && ask.destinationY == 4,
+		"past stock's wait it asks the server about the route to the mouse");
+	eta.asked(5, 3, 4, 1201);
+	CHECK(eta.pending() && !eta.answered() && eta.minutes() == 0 && !eta.update(frame, none, ask),
+		"one request in flight, the box still at 0");
+	auto other = EtaAnswer(5, d13); other.request.destinationY = 5;
+	other.sectors[other.sectorCount++] = {13, 5, 90}; other.totalMinutes += 90;
+	auto late = EtaAnswer(4, d13);
+	auto elsewhere = EtaAnswer(5, d13); elsewhere.request.sessionEpoch = 8;
+	auto stranger = EtaAnswer(5, d13); stranger.request.group = {2, 20};
+	for (const auto* wrong : {&other, &late, &elsewhere, &stranger})
+	{
+		frame.nowMs += 10;
+		CHECK(!eta.update(frame, *wrong, ask) && eta.pending() && eta.minutes() == 0,
+			"only the answer to the request in flight, for this route, counts");
+	}
+	const auto answer = EtaAnswer(5, d13);
+	frame.nowMs = 1300;
+	CHECK(!eta.update(frame, answer, ask) && !eta.pending() && eta.answered() && eta.minutes() == 7 * 90 &&
+		eta.routeKnown() && eta.routeCount() == 8 && eta.route()[0] == (Sector{9, 1}) && eta.route()[7] == d13 &&
+		eta.legMinutes()[1] == 90 && eta.outcome() == static_cast<std::uint8_t>(Outcome::Planned),
+		"the answer gives the box its minutes and the map the server's route");
+	frame.nowMs = 5000;
+	CHECK(!eta.update(frame, answer, ask) && eta.minutes() == 630, "the same records ask nothing more");
+	frame.teamRevision = 5;
+	frame.nowMs = 5000;
+	CHECK(eta.update(frame, answer, ask) && ask.destinationX == 13, "a new team record asks again");
+	eta.asked(6, 3, 5, 5000);
+	frame.nowMs = 5100;
+	CHECK(!eta.update(frame, answer, ask) && eta.minutes() == 630 && eta.pending(),
+		"the last answer stays shown while the next is in flight");
+	const auto slower = EtaAnswer(6, d13, 120);
+	CHECK(!eta.update(frame, slower, ask) && eta.minutes() == 7 * 120, "and the new answer replaces it");
+	frame.groupsRevision = 4;
+	frame.nowMs = 5150;
+	CHECK(!eta.update(frame, slower, ask), "a new groups record waits 200 ms after the last request");
+	frame.nowMs = 5200;
+	CHECK(eta.update(frame, slower, ask), "then asks again");
+	eta.asked(7, 4, 5, 5300);
+	auto stale = EtaAnswer(7, d13);
+	stale.request.groupsRevision = 4; stale.outcome = Outcome::Stale; stale.groupsRevision = 5;
+	stale.sectorCount = 0; stale.totalMinutes = 0; stale.sectors = {};
+	frame.nowMs = 5400;
+	CHECK(!eta.update(frame, stale, ask) && !eta.pending() && eta.minutes() == 840,
+		"a stale answer keeps the last minutes");
+	frame.nowMs = 9000;
+	CHECK(!eta.update(frame, stale, ask), "and asks nothing until the client has the newer groups");
+	frame.groupsRevision = 5;
+	CHECK(eta.update(frame, stale, ask), "which then asks again");
+	eta.asked(8, 5, 5, 9000);
+	frame.nowMs = 9999;
+	CHECK(!eta.update(frame, none, ask), "an unanswered request is given a second");
+	frame.nowMs = 10000;
+	CHECK(eta.update(frame, none, ask) && ask.destinationX == 13, "then asked again");
+	eta.asked(9, 5, 5, 10000);
+	auto refused = EtaAnswer(9, d13);
+	refused.request.groupsRevision = 5; refused.groupsRevision = 5; refused.outcome = Outcome::Refused;
+	refused.planCode = 8; refused.sectorCount = 0; refused.totalMinutes = 0; refused.sectors = {};
+	frame.nowMs = 10050;
+	CHECK(!eta.update(frame, refused, ask) && eta.minutes() == 0 && !eta.routeKnown() && eta.routeCount() == 0 &&
+		eta.outcome() == static_cast<std::uint8_t>(Outcome::Refused), "a refused route reads 0 and has no route");
+
+	// A new sector starts over: 0, stock's wait, one new request; a late
+	// answer for the old sector is ignored.
+	frame.end = c12;
+	frame.nowMs = 20000;
+	CHECK(!eta.update(frame, none, ask) && eta.end() == c12 && eta.minutes() == 0 && !eta.answered() &&
+		!eta.pending(), "a new sector under the mouse reads 0 again");
+	frame.nowMs = 20201;
+	CHECK(eta.update(frame, EtaAnswer(9, d13), ask) && ask.destinationX == 12 && ask.destinationY == 3 &&
+		eta.minutes() == 0, "and asks after the wait, ignoring the old sector's answer");
+	eta.asked(10, 5, 5, 20201);
+	auto c12Answer = EtaAnswer(10, c12); c12Answer.request.groupsRevision = 5; c12Answer.groupsRevision = 5;
+	CHECK(!eta.update(frame, c12Answer, ask) && eta.minutes() == 5 * 90, "its own answer shows");
+
+	// Off the map the last route and time stay, and nothing is asked.
+	frame.end = {}; frame.offMap = true;
+	frame.nowMs = 30000;
+	CHECK(!eta.update(frame, c12Answer, ask) && eta.end() == c12 && eta.minutes() == 450 && eta.routeKnown(),
+		"with the mouse off the map the route and time stay");
+	// Over the squad's own sector there is no route.
+	frame.offMap = false;
+	CHECK(!eta.update(frame, c12Answer, ask) && !eta.end().valid() && eta.minutes() == 0 && !eta.routeKnown(),
+		"over the squad's own sector the box reads 0");
+	frame.nowMs = 40000;
+	CHECK(!eta.update(frame, none, ask), "and never asks");
+
+	// A short visit to a sector before leaving the map: stock's wait does not
+	// run off the map, and finishes at once on the way back.
+	frame.end = b10;
+	frame.nowMs = 50000;
+	(void)eta.update(frame, none, ask);
+	frame.end = {}; frame.offMap = true;
+	frame.nowMs = 50100;
+	CHECK(!eta.update(frame, none, ask) && eta.end() == b10, "off the map within the wait the end stays");
+	frame.nowMs = 50900;
+	CHECK(!eta.update(frame, none, ask) && eta.minutes() == 0, "but nothing is asked from off the map");
+	frame.end = b10; frame.offMap = false;
+	frame.nowMs = 51000;
+	CHECK(eta.update(frame, none, ask) && ask.destinationX == 10 && ask.destinationY == 2,
+		"back on the same sector it asks at once");
+	eta.asked(11, 5, 5, 51000);
+
+	// While confirming the end is the destination wherever the mouse is.
+	frame.end = d13; frame.offMap = true;
+	frame.nowMs = 60000;
+	CHECK(!eta.update(frame, none, ask) && eta.end() == d13 && !eta.pending(), "a confirmed destination is a new route");
+	frame.nowMs = 60201;
+	CHECK(eta.update(frame, none, ask) && ask.destinationX == 13, "asked after the wait even with the mouse away");
+	eta.asked(12, 5, 5, 60201);
+	auto confirmed = EtaAnswer(12, d13); confirmed.request.groupsRevision = 5; confirmed.groupsRevision = 5;
+	CHECK(!eta.update(frame, confirmed, ask) && eta.minutes() == 630, "and answered the same way");
+
+	CHECK(!eta.update(frame, none, ask) && eta.minutes() == 630, "the answer stays once the client drops it");
+	eta.asked(0, 5, 5, 60300);
+	CHECK(!eta.pending(), "a request without an id is no request");
+	frame.sessionEpoch = 8;
+	CHECK(!eta.update(frame, confirmed, ask) && eta.minutes() == 0 && !eta.answered(), "a new session starts over");
+	frame.plotting = false;
+	CHECK(!eta.update(frame, confirmed, ask) && !eta.plotting() && eta.minutes() == 0 && !eta.end().valid(),
+		"the plot's end clears the box");
+}
+
+int main() { MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapNotice(); MapBattle(); return failures ? 1 : 0; }

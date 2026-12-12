@@ -492,6 +492,13 @@ public:
 	// absent); false while the campaign is not ready.
 	bool tacticalPreview(CoopSession::CoopTacticalPreviewResult& answered,
 		CoopSession::CoopTacticalPreviewRequest& pending) const noexcept;
+	// A travel preview (map E1): see FullEngineCoopClient::requestTravelPreview.
+	CoopSession::FullEngineCoopClientResult requestTravelPreview(
+		const CoopSession::CoopCampaignTravelPreviewRequest& request) noexcept;
+	// The latest answered travel preview and the request in flight (zeroed
+	// when absent); false while the campaign is not ready.
+	bool travelPreview(CoopSession::CoopCampaignTravelPreviewResult& answered,
+		CoopSession::CoopCampaignTravelPreviewRequest& pending) const noexcept;
 	bool campaignHireFeedback(CoopSession::CoopCampaignHireResult& output, bool& pending) const noexcept;
 	// Copied server observation, independent of tactical geometry/baseline.
 	// Never exposes the paused local checkpoint's clock as live campaign time.

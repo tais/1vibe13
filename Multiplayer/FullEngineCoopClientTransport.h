@@ -49,6 +49,8 @@ static_assert(MaximumCoopExitGridsWireSize <= MaximumFullEngineCoopClientInbound
 	"the client callback FIFO must retain the largest exit-grid table");
 static_assert(CoopTacticalPreviewResultWireSize <= MaximumFullEngineCoopClientInboundWireSize,
 	"the client callback FIFO must retain a shot preview answer");
+static_assert(CoopCampaignTravelPreviewResultWireSize <= MaximumFullEngineCoopClientInboundWireSize,
+	"the client callback FIFO must retain a travel preview answer");
 static_assert(MaximumFullEngineCoopClientInboundWireSize < 64u * 1024u,
 	"the client callback slot must remain below the public payload ceiling");
 inline constexpr std::size_t MaximumFullEngineCoopClientPendingWriteBytes =
@@ -183,6 +185,7 @@ private:
 		MessageLog,
 		ExitGrids,
 		TacticalPreviewResult,
+		TravelPreviewResult,
 		CampaignHireResult,
 		SelfRetirementResult,
 		CampaignMetadata,
@@ -231,6 +234,8 @@ private:
 	static void HandleExitGrids(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleTacticalPreviewResult(
+		ja2::mp::net::SdlNetMessage* message, void* context);
+	static void HandleTravelPreviewResult(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleCampaignAimQuotes(
 		ja2::mp::net::SdlNetMessage* message, void* context);

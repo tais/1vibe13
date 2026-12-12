@@ -521,8 +521,11 @@ contains session/revision, availability and counts, followed by 32-byte group
 records and 16-byte member records (maximum 255/256 respectively: 12 KiB total).
 Records carry exact native group/actor incarnations, live profile/assignment,
 sector, transit/vehicle/transport flags, next-sector native arrival/traverse
-minutes and the final waypoint. No enemy union, private inventory, complete path
-or whole-route ETA is exposed. Idle next-sector/timing fields are canonical zero.
+minutes and the final waypoint. The record holds no enemy union, private
+inventory, complete path or whole-route ETA. A player who plots a route asks for
+that route's ETA and sectors separately (`coop.campaign.travel.preview`, below),
+and only that player gets the answer. Idle next-sector/timing fields are
+canonical zero.
 Groups and each group's member slice are sorted by slot; duplicates, invalid
 coordinates, nonadjacent next legs and inconsistent slices are rejected.
 
@@ -588,6 +591,27 @@ legacy tactical path limit. The planner validates every leg, destination and
 native timestamp range, and publishes only a complete pointer-free candidate.
 Any failure leaves the previous output unchanged. Preview creates no events,
 paths or waypoints and changes no actor, clock or GUI state.
+
+Players reach this planner through `coop.campaign.travel.preview` (map E1,
+`Multiplayer/CoopCampaignTravelPreview.h`), for stock's ETA box. While a player
+plots a route on the client's map, the client asks about the squad and the
+route's end, once the mouse has rested on the sector for stock's 200 ms.
+- The request is 40 bytes (magic `J2EQ`): session, the groups revision the
+  player sees, request id, group and destination.
+- The server runs the planner for the real squad and answers only the asking
+  player, at most once per player per frame, changing nothing. The answer is
+  440 bytes (magic `J2ER`): the request, an outcome, the planner's code and
+  native error, the server's groups revision, the total minutes and up to 64
+  sectors, origin first, with each leg's minutes.
+- Outcomes: Planned; Refused (the planner's refusal, or a route longer than
+  the 64 sectors one travel order may name); Stale (the player plotted on
+  another groups record; the client asks again with the next one);
+  Unavailable (no groups record or no campaign map).
+- A decoded route is whole: adjacent legs that each take time, no sector
+  twice, ending at the destination, the total equal to the legs' sum, and
+  every unused sector slot zero.
+- The client shows the total in stock's ETA box and draws the server's route
+  instead of its own estimate. A new groups or team record asks again.
 
 That preflight is separate from `StartDedicatedCoopTravel`, the initial native
 single-leg commit. Start replans from current state and accepts only one adjacent

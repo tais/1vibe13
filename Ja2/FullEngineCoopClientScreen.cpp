@@ -101,6 +101,8 @@ FullEngineCoopClientCampaignActionInput CampaignActionInput;
 // The stock strategic map's route plot (S1), and whether this frame drew the map.
 FullEngineCoopClientMapPlot MapPlot;
 bool MapShown = false;
+// Stock's ETA box while a route is plotted (map E1), from the server's travel preview.
+FullEngineCoopClientMapEta MapEta;
 // Stock's map filters (S6a): this player's own view, kept for the session.
 FullEngineCoopClientMapFilters MapFilters;
 // Stock's map bottom panel (S3): shown with the map; its time controls; the
@@ -3701,6 +3703,33 @@ bool MapTimeLeadUsable(const FullEngineCoopClientRuntime& runtime) noexcept
 		!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending();
 }
 
+// Stock's ETA box (map E1): the plot's route end, stock's 200 ms wait on the
+// client's clock, and the server's travel preview for the plotted squad (any
+// squad: travel orders are shared too). The model decides when to ask.
+void RefreshMapEta(const CoopSession::CoopCampaignStatus& campaign, const CoopSession::CoopCampaignGroups* groups,
+	FullEngineCoopClientMapPlot::Sector hovered) noexcept
+{
+	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
+	CoopSession::CoopCampaignTravelPreviewResult answered;
+	CoopSession::CoopCampaignTravelPreviewRequest pending;
+	const bool ready = runtime.travelPreview(answered, pending);
+	FullEngineCoopClientMapEta::Frame frame;
+	frame.nowMs = FullEngineCoopClientMessageClock();
+	frame.sessionEpoch = campaign.sessionEpoch;
+	frame.groupsRevision = groups != nullptr ? groups->revision : 0;
+	frame.teamRevision = MapTeamKnown ? MapTeamReplica.revision : 0;
+	frame.plotting = MapPlot.plotting() && groups != nullptr;
+	frame.group = MapPlot.group();
+	frame.end = MapPlot.routeEnd(hovered);
+	frame.offMap = !hovered.valid();
+	CoopSession::CoopCampaignTravelPreviewRequest ask;
+	if (!MapEta.update(frame, answered, ask) || !ready ||
+		runtime.requestTravelPreview(ask) != CoopSession::FullEngineCoopClientResult::Success ||
+		!runtime.travelPreview(answered, pending) || pending.requestId == 0)
+		return;
+	MapEta.asked(pending.requestId, pending.groupsRevision, frame.teamRevision, frame.nowMs);
+}
+
 // The stock strategic map for the map phase (S1): drawn from the replicated
 // groups, with the plot's route under the mouse.
 bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus* campaign,
@@ -3754,7 +3783,11 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	// leader's pause stands.
 	MapPausedShown = MapShown && campaign->playerPaused;
 	SynchronizeMapTeam(runtime, campaign);
-	if (!MapShown) return false;
+	if (!MapShown)
+	{
+		MapEta = FullEngineCoopClientMapEta{};
+		return false;
+	}
 	FullEngineCoopClientMapPlot::Sector hovered;
 	(void)FullEngineCoopClientMapSectorAt(gusMouseXPos, gusMouseYPos, hovered);
 	// The list's selected sector, flashing under the mouse (S2a).
@@ -3772,7 +3805,9 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	layers.townNameCount = townNames.size();
 	// The squad boxes come from the team (F2), once it is known for the session.
 	layers.team = MapTeamKnown ? &MapTeamReplica : nullptr;
-	RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered, selected, yellow, layers);
+	RefreshMapEta(*campaign, haveGroups ? &groups : nullptr, hovered);
+	RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered, selected, yellow, layers,
+		&MapEta);
 	return true;
 }
 
@@ -5638,6 +5673,11 @@ void GetFullEngineCoopClientCursorDecoration(FullEngineCoopClientCursorDecoratio
 const FullEngineCoopClientMapPlot* GetFullEngineCoopClientMapPlot() noexcept
 {
 	return MapShown ? &MapPlot : nullptr;
+}
+
+const FullEngineCoopClientMapEta* GetFullEngineCoopClientMapEta() noexcept
+{
+	return MapShown ? &MapEta : nullptr;
 }
 
 const FullEngineCoopClientMapFilters* GetFullEngineCoopClientMapFilters() noexcept

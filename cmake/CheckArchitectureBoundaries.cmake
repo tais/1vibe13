@@ -8617,6 +8617,148 @@ require_ordered_fragments(coop_receipt_lane_probe_source
   "shown = observe() if observe else None"
   "require_untouched(probes, guard, sender, shooter, target, states, deadline)")
 
+# Slice 9 (map E1): stock's ETA box while a route is plotted. The client cannot
+# compute the minutes (they depend on the squad's load, traits and
+# backgrounds), so it asks the server, which plans the real squad's route with
+# the travel order's own read-only planner against the groups record the
+# players were sent, and changes nothing. One request per player per frame,
+# answered to that player only, at exact widths. The client waits stock's
+# 200 ms on a sector, shows only the answer for the route it asked about, and
+# draws with stock's picture and text helpers (never SetHourAlternate, whose
+# gprintfdirty registers a dirty rect the client's frame never restores).
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignTravelPreview.h" coop_travel_preview_protocol_source)
+require_ordered_fragments(coop_travel_preview_protocol_source
+  "The travel preview protocol must name its messages, fix its widths and validate a whole route"
+  "inline constexpr const char* CoopCampaignTravelPreviewRequestMessageName = \"coop.campaign.travel.preview.request\";"
+  "inline constexpr const char* CoopCampaignTravelPreviewResultMessageName = \"coop.campaign.travel.preview.result\";"
+  "inline constexpr std::size_t CoopCampaignTravelPreviewRequestWireSize = 40;"
+  "inline constexpr std::size_t MaximumCoopCampaignTravelPreviewSectors = 64;"
+  "inline constexpr std::size_t CoopCampaignTravelPreviewResultHeaderWireSize = 56;"
+  "return value.sessionEpoch && value.groupsRevision && value.requestId && value.group.valid() &&"
+  "if (seen) return false;"
+  "if (i && (!TravelPreviewWire::Adjacent(value.sectors[i - 1], sector) || !sector.minutesFromPrevious))"
+  "return total == value.totalMinutes && end.x == value.request.destinationX &&"
+  "// Every sector slot is read, so a stray byte past the route fails validation.")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTravelPreview.cpp" coop_travel_preview_answer_raw)
+strip_cxx_comments(coop_travel_preview_answer_raw coop_travel_preview_answer_source)
+require_ordered_fragments(coop_travel_preview_answer_source
+  "The travel preview must answer against the groups record the players were sent, with the order's own planner"
+  "if (!groupsRevision) return result;"
+  "if (request.groupsRevision != groupsRevision)"
+  "PlanDedicatedCoopTravel(request.group, request.destinationX, request.destinationY, plan);"
+  "plan.sectorCount > CoopSession::MaximumCoopCampaignTravelPreviewSectors)"
+  "result.outcome = Outcome::Planned;")
+foreach(coop_travel_preview_forbidden IN ITEMS "StartDedicatedCoopTravel" "AddWaypointToPGroup" "SetGroupSectorValue"
+    "RebuildWayPointsForGroupPath" "ClearMercPathsAndWaypointsForAllInGroup" "BuildAStrategicPath" "AddStrategicEvent")
+  string(FIND "${coop_travel_preview_answer_source}" "${coop_travel_preview_forbidden}" coop_travel_preview_position)
+  if(NOT coop_travel_preview_position EQUAL -1)
+    message(FATAL_ERROR "The travel preview must change nothing: found '${coop_travel_preview_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_travel_preview_runtime_source)
+require_ordered_fragments(coop_travel_preview_runtime_source
+  "The runtime must answer each travel preview to the asking peer only, once per frame per peer"
+  "void answerTravelPreview("
+  "request.sessionEpoch != sessionEpoch ||"
+  "answered[answeredCount++] = message.peerIdentity;"
+  "AnswerDedicatedCoopTravelPreview(request,"
+  "groups.sessionEpoch == sessionEpoch && groups.available ? groups.revision : 0);"
+  "(void)tactical->listener.sendToPeer(message.peerIdentity,"
+  "CoopSession::CoopCampaignTravelPreviewResultMessageName"
+  "if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::TravelPreviewRequest)"
+  "answerTravelPreview(message, travelPreviewed, travelPreviewedCount);")
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopAdmissionListener.cpp" coop_travel_preview_listener_source)
+require_ordered_fragments(coop_travel_preview_listener_source
+  "The listener must take travel preview requests and send answers only at their exact widths"
+  "if (std::strcmp(name, CoopCampaignTravelPreviewResultMessageName) == 0)"
+  "return size == CoopCampaignTravelPreviewResultWireSize;"
+  "!transport_->RegisterMessage(CoopCampaignTravelPreviewRequestMessageName,"
+  "listener.handleCampaignMessage(*message, FullEngineCoopCampaignInboundKind::TravelPreviewRequest);"
+  "case FullEngineCoopCampaignInboundKind::TravelPreviewRequest:"
+  "return size == CoopCampaignTravelPreviewRequestWireSize;")
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopClient.cpp" coop_travel_preview_client_source)
+require_ordered_fragments(coop_travel_preview_client_source
+  "The client must ask on the groups record it has and keep only the answer to its request in flight"
+  "FullEngineCoopClientResult FullEngineCoopClient::requestTravelPreview(CoopCampaignTravelPreviewRequest request) noexcept"
+  "request.groupsRevision = campaignGroups_.revision;"
+  "pendingTravelPreview_ = request;"
+  "!SameCoopCampaignTravelPreviewRequest(candidate.request, pendingTravelPreview_))"
+  "travelPreview_ = candidate;")
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopClientTransport.cpp" coop_travel_preview_transport_source)
+require_ordered_fragments(coop_travel_preview_transport_source
+  "The client transport must carry travel preview requests and answers at their exact widths"
+  "return client_->receiveTravelPreviewResult(message.bytes.data(), message.size);"
+  "case InboundKind::TravelPreviewResult:\n\t\t\treturn size == CoopCampaignTravelPreviewResultWireSize;"
+  "if (SameName(messageName, CoopCampaignTravelPreviewRequestMessageName))")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapEta.h" coop_map_eta_source)
+require_ordered_fragments(coop_map_eta_source
+  "The ETA model must wait stock's 200 ms, keep one request in flight and show only the answer for the route asked about"
+  "static constexpr std::uint64_t WaitMs = 200;"
+  "static constexpr std::uint64_t OverdueMs = 1000;"
+  "const bool frozen = frame.offMap && !frame.end.valid() && plotting_ && session_ == frame.sessionEpoch &&"
+  "if (frozen || frame.nowMs - started_ <= WaitMs) return false;"
+  "if (frame.nowMs - askedAt_ < OverdueMs) return false;"
+  "(askedGroups_ == frame.groupsRevision && askedTeam_ == frame.teamRevision)))"
+  "if (!askedId_ || request.requestId != askedId_ || request.sessionEpoch != session_ || request.group != group_ ||"
+  "if (answer.outcome == Outcome::Stale) return;")
+require_ordered_fragments(coop_strategic_map_source
+  "The client map must load stock's ETA picture last and draw stock's box and text with the server's minutes"
+  "LoadObject(\"INTERFACE\\\\eta_pop_up.sti\", guiMapBorderEtaPopUp);"
+  "if (fShowMapInventoryPool || fPlotForHelicopter) return;"
+  "RenderMapBorderEtaPopUp();"
+  "i18n::TextTableKey::Eta"
+  "SetClockMin(number, static_cast<int>(minutes % 60));"
+  "SetClockHour(number, static_cast<int>(minutes / 60));"
+  "SetDayAlternate(number, static_cast<int>(minutes / (60 * 24)));"
+  "if (etaPlotting && eta->routeKnown() && eta->routeCount() <= preview.indices.size())"
+  "if (etaPlotting) DrawEta(eta->minutes());")
+foreach(coop_map_eta_forbidden IN ITEMS "DisplayGroundEta" "GetGroundTravelTimeOfCharacter"
+    "GetPathTravelTimeDuringPlotting" "SetHourAlternate(" "gprintfdirty")
+  string(FIND "${coop_strategic_map_source}" "${coop_map_eta_forbidden}" coop_map_eta_position)
+  if(NOT coop_map_eta_position EQUAL -1)
+    message(FATAL_ERROR "The client's ETA box must not use ${coop_map_eta_forbidden}: it reads the native plot, or registers a dirty rect the client never restores")
+  endif()
+endforeach()
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The Screen must refresh the ETA model before the map draws, and reset it with the map"
+  "void RefreshMapEta(const CoopSession::CoopCampaignStatus& campaign, const CoopSession::CoopCampaignGroups* groups,"
+  "frame.end = MapPlot.routeEnd(hovered);"
+  "frame.offMap = !hovered.valid();"
+  "MapEta.asked(pending.requestId, pending.groupsRevision, frame.teamRevision, frame.nowMs);"
+  "MapEta = FullEngineCoopClientMapEta{};"
+  "RefreshMapEta(*campaign, haveGroups ? &groups : nullptr, hovered);"
+  "&MapEta);")
+file(READ "${SOURCE_ROOT}/tests/coop_campaign_travel_preview_tests.cpp" coop_travel_preview_tests_source)
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_client_campaign_action_input_tests.cpp" coop_map_eta_tests_source)
+foreach(coop_map_eta_test_contract IN ITEMS
+    "coop_travel_preview_tests_source|\"never twice through a sector\""
+    "coop_travel_preview_tests_source|\"a byte past the route fails the answer\""
+    "coop_travel_preview_tests_source|\"a 64-sector route is valid\""
+    "coop_travel_preview_tests_source|\"a route too long for one order is refused as Planned\""
+    "coop_map_eta_tests_source|\"still 0 at stock's 200 ms\""
+    "coop_map_eta_tests_source|\"only the answer to the request in flight, for this route, counts\""
+    "coop_map_eta_tests_source|\"a stale answer keeps the last minutes\""
+    "coop_map_eta_tests_source|\"with the mouse off the map the route and time stay\""
+    "coop_map_eta_tests_source|\"back on the same sector it asks at once\"")
+  string(FIND "${coop_map_eta_test_contract}" "|" coop_map_eta_test_bar)
+  string(SUBSTRING "${coop_map_eta_test_contract}" 0 ${coop_map_eta_test_bar} coop_map_eta_test_file)
+  math(EXPR coop_map_eta_test_start "${coop_map_eta_test_bar} + 1")
+  string(SUBSTRING "${coop_map_eta_test_contract}" ${coop_map_eta_test_start} -1 coop_map_eta_test_text)
+  string(FIND "${${coop_map_eta_test_file}}" "${coop_map_eta_test_text}" coop_map_eta_test_position)
+  if(coop_map_eta_test_position EQUAL -1)
+    message(FATAL_ERROR "The ETA tests lost ${coop_map_eta_test_text}")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_map_travel.py" coop_map_eta_probe_source)
+require_ordered_fragments(coop_map_eta_probe_source
+  "The map travel probe must see the server's minutes and route in stock's ETA box, and the order take them"
+  "ETA_BOX = {8: ([774, 575], 2), 0: ([427, 286], 0), 4: ([859, 575], 1)}"
+  "def wait_eta("
+  "raise SmokeFailure(f\"the ETA box still reads"
+  "timed = wait_eta(probe, guard, deadline, DETOUR, squad, rest=hover_hold, restless_to=[DETOUR[0] + 1, DETOUR[1]])"
+  "timed = wait_eta(probe, guard, deadline, target, squad)"
+  "if moved[\"traverse_minutes\"] != eta[\"legs\"][0]:")
+
 # 11.17 follow-up: the loot marker at the merc's own feet is stock's hand too
 # (the top item with stock's auto placement), never the old ground list.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInteraction.cpp" coop_loot_marker_source)
@@ -9723,7 +9865,7 @@ require_ordered_fragments(coop_squad_boxes_screen_source
   "The co-op Screen must give the map the team it knows for the session"
   "SynchronizeMapTeam(runtime, campaign);"
   "layers.team = MapTeamKnown ? &MapTeamReplica : nullptr;"
-  "RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered, selected, yellow, layers);")
+  "RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered, selected, yellow, layers,\n\t\t&MapEta);")
 
 # Bayonet gap (found in 11.28): co-op's aimed fire and its fire at a tile take
 # a gun in the hand. In the bayonet mode stock's FireWeapon turns the shot into
@@ -15322,7 +15464,8 @@ foreach(dedicated_live_listener_registration IN ITEMS
     "CoopCampaignTimeRequestMessageName"
     "CoopCampaignActionRequestMessageName"
     "CoopCampaignHireRequestMessageName"
-    "CoopTacticalPreviewRequestMessageName")
+    "CoopTacticalPreviewRequestMessageName"
+    "CoopCampaignTravelPreviewRequestMessageName")
   string(REGEX MATCHALL
     "RegisterMessage\\([ \t\r\n]*${dedicated_live_listener_registration}"
     dedicated_live_listener_registration_matches
@@ -15338,9 +15481,9 @@ string(REGEX MATCHALL "RegisterMessage\\(" dedicated_live_listener_handlers
   "${dedicated_live_listener_start_slice}")
 list(LENGTH dedicated_live_listener_handlers
   dedicated_live_listener_handler_count)
-if(NOT dedicated_live_listener_handler_count EQUAL 15)
+if(NOT dedicated_live_listener_handler_count EQUAL 16)
   message(FATAL_ERROR
-    "Full-engine co-op listener must register exactly fifteen isolated handlers")
+    "Full-engine co-op listener must register exactly sixteen isolated handlers")
 endif()
 
 set(dedicated_live_listener_admission_marker
@@ -20824,6 +20967,7 @@ foreach(dedicated_live_client_inbound_name IN ITEMS
     "CoopMessageLogMessageName"
     "CoopExitGridsMessageName"
     "CoopTacticalPreviewResultMessageName"
+    "CoopCampaignTravelPreviewResultMessageName"
     "CoopCampaignHireResultMessageName"
     "CoopAdmissionSelfRetirementResultMessageName"
     "CoopCampaignSyncMetadataMessageName"
@@ -20846,9 +20990,9 @@ string(REGEX MATCHALL "RegisterMessage\\("
   "${dedicated_live_client_transport_register_slice}")
 list(LENGTH dedicated_live_client_inbound_handlers
   dedicated_live_client_inbound_handler_count)
-if(NOT dedicated_live_client_inbound_handler_count EQUAL 23)
+if(NOT dedicated_live_client_inbound_handler_count EQUAL 24)
   message(FATAL_ERROR
-    "Co-op client transport must register exactly twenty-three inbound handlers")
+    "Co-op client transport must register exactly twenty-four inbound handlers")
 endif()
 
 # Friendly strategic groups are an independent read-only observation. Neither
@@ -21561,14 +21705,16 @@ require_ordered_fragments(dedicated_live_client_transport_outbound_slice
   "CoopCampaignHireRequestWireSize"
   "CoopTacticalPreviewRequestMessageName"
   "CoopTacticalPreviewRequestWireSize"
+  "CoopCampaignTravelPreviewRequestMessageName"
+  "CoopCampaignTravelPreviewRequestWireSize"
   "return false")
 string(REGEX MATCHALL "SameName\\(" dedicated_live_client_outbound_names
   "${dedicated_live_client_transport_outbound_slice}")
 list(LENGTH dedicated_live_client_outbound_names
   dedicated_live_client_outbound_name_count)
-if(NOT dedicated_live_client_outbound_name_count EQUAL 15)
+if(NOT dedicated_live_client_outbound_name_count EQUAL 16)
   message(FATAL_ERROR
-    "Co-op client transport must admit exactly fifteen outbound namespaces")
+    "Co-op client transport must admit exactly sixteen outbound namespaces")
 endif()
 
 set(dedicated_live_client_transport_callback_marker

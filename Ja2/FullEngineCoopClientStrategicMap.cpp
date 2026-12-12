@@ -38,9 +38,17 @@
 extern UILayout_Map UI_MAP;
 extern UINT32 guiMapBorder;
 extern BOOLEAN InitStrategicMovementCosts();
+extern BOOLEAN fShowMapInventoryPool;
+extern BOOLEAN fPlotForHelicopter;
 // Stock map screen helpers (mapscreen.cpp), not in its header.
 BOOLEAN GetMapXY(INT16 sX, INT16 sY, INT16* psMapWorldX, INT16* psMapWorldY);
 void RenderMapHighlight(INT16 sMapX, INT16 sMapY, PIXEL usLineColor, BOOLEAN fStationary);
+// Stock's ETA text helpers (mapscreen.cpp). Not SetHourAlternate: it also
+// registers a one-frame dirty rect (gprintfdirty) that the client's frame
+// never restores, so stock's background-rect table would fill up.
+void SetClockMin(STR16 pStringA, ...);
+void SetClockHour(STR16 pStringA, ...);
+void SetDayAlternate(STR16 pStringA, ...);
 
 namespace
 {
@@ -78,7 +86,9 @@ bool LoadMap()
 			: "INTERFACE\\boxes.sti", guiCHARICONS) &&
 		LoadObject(LargeMap() ? "INTERFACE\\merc_between_sector_icons_1024.sti"
 			: MediumMap() ? "INTERFACE\\merc_between_sector_icons_800.sti"
-			: "INTERFACE\\merc_between_sector_icons_640.sti", guiCHARBETWEENSECTORICONS);
+			: "INTERFACE\\merc_between_sector_icons_640.sti", guiCHARBETWEENSECTORICONS) &&
+		// Stock's ETA box (map E1), which only MapScreenHandle loads.
+		LoadObject("INTERFACE\\eta_pop_up.sti", guiMapBorderEtaPopUp);
 }
 
 // DrawMap's map rectangle (Map Screen Interface Map.cpp), which stock's map
@@ -263,6 +273,62 @@ void RemovePrompt() noexcept
 	PromptShown = false;
 	PromptFor = {};
 	Drawn.prompt = false;
+}
+
+// Stock's ETA box while a route is plotted (map E1; MapScreenHandle calls
+// RenderMapBorderEtaPopUp, then DisplayGroundEta): stock's picture, then
+// DisplayGroundEta's text in its font and colours with the server's minutes:
+// "ETA:", then hours and minutes under a day, else days and hours, with
+// stock's helpers. The day form's hours are SetHourAlternate's text drawn at
+// its place here (see the declarations above).
+void DrawEta(std::uint32_t minutes) noexcept
+{
+	Drawn.etaShown = false;
+	// Stock draws no box over the sector inventory, and the helicopter's
+	// distances instead; the client opens neither.
+	if (fShowMapInventoryPool || fPlotForHelicopter) return;
+	RenderMapBorderEtaPopUp();
+	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
+	SetFont(ETA_FONT);
+	SetFontForeground(FONT_LTGREEN);
+	SetFontBackground(FONT_BLACK);
+	const auto label = i18n::GetCompiledTextPack().text(i18n::TextTableKey::Eta, 0);
+	CHAR16 text[32];
+	const std::size_t length = (std::min)(label.size(), std::size_t(31));
+	std::copy(label.data(), label.data() + length, text);
+	text[length] = L'\0';
+	mprintf(UI_MAP.ETA.Clock_X, UI_MAP.ETA.Start_Y, L"%s", text);
+	CHAR16 number[] = L"%d";
+	if (minutes / (60 * 24) < 1)
+	{
+		SetClockMin(number, static_cast<int>(minutes % 60));
+		SetClockHour(number, static_cast<int>(minutes / 60));
+	}
+	else
+	{
+		// SetHourAlternate: a one-digit number after a space, then the hour letter.
+		const unsigned hours = (minutes / 60) % 24;
+		CHAR16 hour[5] = {L' ', static_cast<CHAR16>(L'0' + hours % 10), L' ', L' ', L'\0'};
+		if (hours >= 10) hour[0] = static_cast<CHAR16>(L'0' + hours / 10);
+		hour[2] = i18n::GetCompiledTextPack().text(i18n::TextTableKey::TimeUnits, 0)[0];
+		mprintf(UI_MAP.ETA.Min_X - 5, UI_MAP.ETA.Start_Y, L"%s", hour);
+		SetDayAlternate(number, static_cast<int>(minutes / (60 * 24)));
+	}
+	// The frame and place RenderMapBorderEtaPopUp blits.
+	const UINT16 frame = iResolution >= _640x480 && iResolution < _800x600 ? 0 : iResolution < _1024x768 ? 1 : 2;
+	Drawn.etaShown = true;
+	Drawn.etaMinutes = minutes;
+	Drawn.etaFrame = frame;
+	Drawn.etaX = UI_MAP.ETA.Clock_X - 10;
+	Drawn.etaY = UI_MAP.ETA.Start_Y - 7;
+	Drawn.etaWidth = Drawn.etaHeight = 0;
+	HVOBJECT picture = nullptr;
+	if (GetVideoObject(&picture, guiMapBorderEtaPopUp) && picture != nullptr && picture->pETRLEObject != nullptr &&
+		frame < picture->usNumberOfObjects)
+	{
+		Drawn.etaWidth = picture->pETRLEObject[frame].usWidth;
+		Drawn.etaHeight = picture->pETRLEObject[frame].usHeight;
+	}
 }
 }
 
@@ -461,7 +527,7 @@ bool FullEngineCoopClientMapRouteBetween(Sector from, Sector to, FullEngineCoopC
 
 void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroups* groups,
 	const FullEngineCoopClientMapPlot& plot, Sector hovered, Sector selected, bool selectedYellow,
-	const FullEngineCoopClientMapLayers& layers) noexcept
+	const FullEngineCoopClientMapLayers& layers, const FullEngineCoopClientMapEta* eta) noexcept
 {
 	if (!FullEngineCoopClientStrategicMapReady()) return;
 	SetMapScreenRect();
@@ -547,12 +613,28 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 			DrawRoute(route.indices.data(), route.count);
 			++Drawn.routes;
 		}
-	const Sector end = plot.routeEnd(hovered);
+	// The plot's route (map E1): the server's for the real squad once it has
+	// answered, else the client's estimate, to where the ETA box's route ends
+	// (it stays while the mouse is off the map).
+	const bool etaPlotting = eta != nullptr && eta->plotting() && plot.plotting();
+	const Sector end = etaPlotting ? eta->end() : plot.routeEnd(hovered);
 	FullEngineCoopClientMapRoute preview;
-	if (end.valid() && FullEngineCoopClientMapRouteBetween(plot.from(), end, preview))
+	Drawn.plotRouteFromServer = false;
+	if (etaPlotting && eta->routeKnown() && eta->routeCount() <= preview.indices.size())
+	{
+		for (std::size_t index = 0; index < eta->routeCount(); ++index)
+			preview.indices[index] = eta->route()[index].x + 18u * eta->route()[index].y;
+		preview.count = eta->routeCount();
+		DrawRoute(preview.indices.data(), preview.count);
+		Drawn.plotRouteFromServer = true;
+	}
+	else if (end.valid() && FullEngineCoopClientMapRouteBetween(plot.from(), end, preview))
 		DrawRoute(preview.indices.data(), preview.count);
 	else preview.count = 0;
 	RestoreClipRegionToFullScreen();
+	// Stock's ETA box after the paths, as MapScreenHandle draws them.
+	if (etaPlotting) DrawEta(eta->minutes());
+	else Drawn.etaShown = false;
 	++Drawn.frames;
 	Drawn.plotRoute = preview;
 }

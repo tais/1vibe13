@@ -12,6 +12,7 @@
 #include "CoopExitGrids.h"
 #include "CoopCampaignTeam.h"
 #include "CoopTacticalPreview.h"
+#include "CoopCampaignTravelPreview.h"
 #include "CoopInventoryProtocol.h"
 #include "CoopTacticalIntent.h"
 #include "CoopTacticalProtocol.h"
@@ -180,6 +181,15 @@ public:
 	FullEngineCoopClientResult requestTacticalPreview(CoopTacticalPreviewRequest request) noexcept;
 	const CoopTacticalPreviewRequest* pendingTacticalPreview() const noexcept;
 	const CoopTacticalPreviewResult* tacticalPreview() const noexcept;
+	FullEngineCoopClientResult receiveTravelPreviewResult(const std::uint8_t* bytes, std::size_t size) noexcept;
+	// A travel preview (map E1): asks the authority for the route and minutes
+	// stock's ETA box shows for a plotted squad. The caller sets the group and
+	// the destination; the session, the groups revision the player sees and
+	// the request id are filled here. As with the shot preview, the newest
+	// request replaces an unanswered one, and only its answer is kept.
+	FullEngineCoopClientResult requestTravelPreview(CoopCampaignTravelPreviewRequest request) noexcept;
+	const CoopCampaignTravelPreviewRequest* pendingTravelPreview() const noexcept;
+	const CoopCampaignTravelPreviewResult* travelPreview() const noexcept;
 	const CoopCampaignEconomy* campaignEconomy() const noexcept;
 	// Old offers are hidden while the newer economy replacement is waiting for
 	// its matching quotes in the ordered inbound stream.
@@ -356,6 +366,9 @@ private:
 	CoopTacticalPreviewRequest pendingTacticalPreview_{};
 	CoopTacticalPreviewResult tacticalPreview_{};
 	std::uint64_t nextTacticalPreviewRequestId_ = 1;
+	CoopCampaignTravelPreviewRequest pendingTravelPreview_{};
+	CoopCampaignTravelPreviewResult travelPreview_{};
+	std::uint64_t nextTravelPreviewRequestId_ = 1;
 	CoopCampaignHireRequest pendingCampaignHire_;
 	CoopCampaignHireResult lastCampaignHireResult_;
 	std::int32_t pendingCampaignHireQuotedTotal_ = 0;

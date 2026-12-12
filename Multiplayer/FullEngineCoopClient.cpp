@@ -940,6 +940,7 @@ FullEngineCoopClientResult FullEngineCoopClient::fail(
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
+	pendingTravelPreview_ = {}; travelPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0; nextCampaignHireRequestId_ = 1;
 	pendingCampaignAction_ = {}; lastCampaignActionResult_ = {}; nextCampaignActionRequestId_ = 1;
 	pendingCampaignTime_ = {}; lastCampaignTimeResult_ = {};
@@ -1060,6 +1061,7 @@ void FullEngineCoopClient::clearCredentials() noexcept
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
+	pendingTravelPreview_ = {}; travelPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0; nextCampaignHireRequestId_ = 1;
 	pendingCampaignAction_ = {}; lastCampaignActionResult_ = {}; nextCampaignActionRequestId_ = 1;
 	pendingCampaignTime_ = {}; lastCampaignTimeResult_ = {}; nextCampaignTimeRequestId_ = 1;
@@ -1137,6 +1139,7 @@ void FullEngineCoopClient::clearConnectionState() noexcept
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
+	pendingTravelPreview_ = {}; travelPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0; nextCampaignHireRequestId_ = 1;
 	// A lost campaign, hire or time request has an unknown outcome. Observe fresh server state on
 	// reconnect; never replay a resume (unlike deliberate permanent retirement).
@@ -1392,6 +1395,56 @@ const CoopTacticalPreviewResult* FullEngineCoopClient::tacticalPreview() const n
 {
 	return tacticalPreview_.request.requestId && tacticalPreview_.request.sessionEpoch == sessionEpoch_
 		? &tacticalPreview_ : nullptr;
+}
+
+FullEngineCoopClientResult FullEngineCoopClient::requestTravelPreview(CoopCampaignTravelPreviewRequest request) noexcept
+{
+	// The map plots on the replicated groups, so a preview names their revision.
+	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_ || !campaignStatus() || !campaignGroups())
+		return FullEngineCoopClientResult::InvalidState;
+	if (!nextTravelPreviewRequestId_) return FullEngineCoopClientResult::SequenceExhausted;
+	request.sessionEpoch = sessionEpoch_;
+	request.groupsRevision = campaignGroups_.revision;
+	request.requestId = nextTravelPreviewRequestId_;
+	CoopCampaignTravelPreviewRequestBytes bytes;
+	if (!EncodeCoopCampaignTravelPreviewRequest(request, bytes)) return FullEngineCoopClientResult::InvalidIntent;
+	if (!sendFrame(CoopCampaignTravelPreviewRequestMessageName, bytes.data(), bytes.size()))
+		return fail(FullEngineCoopClientResult::WireFailure);
+	pendingTravelPreview_ = request;
+	nextTravelPreviewRequestId_ = request.requestId == UINT64_MAX ? 0 : request.requestId + 1;
+	return FullEngineCoopClientResult::Success;
+}
+
+FullEngineCoopClientResult FullEngineCoopClient::receiveTravelPreviewResult(
+	const std::uint8_t* bytes, std::size_t size) noexcept
+{
+	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_ ||
+		(state_ != FullEngineCoopClientState::AwaitingBaseline && state_ != FullEngineCoopClientState::Active &&
+		 state_ != FullEngineCoopClientState::ResyncRequired && state_ != FullEngineCoopClientState::Retiring))
+		return FullEngineCoopClientResult::InvalidState;
+	CoopCampaignTravelPreviewResult candidate;
+	if (!DecodeCoopCampaignTravelPreviewResult(bytes, size, candidate))
+		return fail(FullEngineCoopClientResult::InvalidMessage);
+	// Only the answer to the request in flight is kept; an older one is late
+	// and a preview is advisory, so it is simply dropped.
+	if (candidate.request.sessionEpoch != sessionEpoch_ || !pendingTravelPreview_.requestId ||
+		!SameCoopCampaignTravelPreviewRequest(candidate.request, pendingTravelPreview_))
+		return FullEngineCoopClientResult::Success;
+	travelPreview_ = candidate;
+	pendingTravelPreview_ = {};
+	return FullEngineCoopClientResult::Success;
+}
+
+const CoopCampaignTravelPreviewRequest* FullEngineCoopClient::pendingTravelPreview() const noexcept
+{
+	return pendingTravelPreview_.requestId && pendingTravelPreview_.sessionEpoch == sessionEpoch_
+		? &pendingTravelPreview_ : nullptr;
+}
+
+const CoopCampaignTravelPreviewResult* FullEngineCoopClient::travelPreview() const noexcept
+{
+	return travelPreview_.request.requestId && travelPreview_.request.sessionEpoch == sessionEpoch_
+		? &travelPreview_ : nullptr;
 }
 
 FullEngineCoopClientResult FullEngineCoopClient::requestCampaignHire(std::uint16_t profile, std::uint8_t days, bool buyGear) noexcept

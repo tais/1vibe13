@@ -148,6 +148,13 @@ target_include_directories(coop_tactical_preview_tests PRIVATE
 target_compile_features(coop_tactical_preview_tests PRIVATE cxx_std_17)
 add_test(NAME coop_tactical_preview COMMAND coop_tactical_preview_tests)
 
+add_executable(coop_campaign_travel_preview_tests coop_campaign_travel_preview_tests.cpp)
+target_include_directories(coop_campaign_travel_preview_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_travel_preview_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_travel_preview COMMAND coop_campaign_travel_preview_tests)
+
 add_executable(coop_campaign_groups_tests coop_campaign_groups_tests.cpp)
 target_include_directories(coop_campaign_groups_tests PRIVATE
   ${CMAKE_SOURCE_DIR}

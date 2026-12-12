@@ -10351,3 +10351,163 @@ Negatives:
   (`ja2-coop-bayonet-l2r8kce7`). With the mark not kept, it fails: "the
   refusal showed 6 new lines in the lane", one line every frame up to the
   lane's six (`ja2-coop-bayonet-u3mri3u3`).
+
+## Slice 9 (map E1): stock's ETA box, with the server's minutes
+
+While a route is plotted, stock shows an ETA box beside the map
+(`MapScreenHandle` calls `RenderMapBorderEtaPopUp`, then `DisplayGroundEta`,
+`Strategic/mapscreen.cpp`).
+- It reads "ETA:" and the time to the route's end: hours and minutes under a
+  day, else days and hours.
+- For 200 ms after the mouse reaches a new sector it reads 0h 0m. Stock
+  draws the temporary route only after `MIN_WAIT_TIME_FOR_TEMP_PATH`.
+- The time comes from `GetGroundTravelTimeOfCharacter`, which depends on the
+  squad's load, traits and backgrounds. The client has none of that, so it
+  asks the server.
+
+Protocol (new `Multiplayer/CoopCampaignTravelPreview.h`):
+- `coop.campaign.travel.preview.request`, 40 bytes, magic `J2EQ`: the
+  session, the groups revision the player sees, a request id, the group and
+  the destination.
+- `coop.campaign.travel.preview.result`, 440 bytes, magic `J2ER`, holds:
+  - the request;
+  - an outcome;
+  - the planner's code and native error;
+  - the server's groups revision and the total minutes;
+  - up to 64 sectors, origin first, each with its leg's minutes.
+- Outcomes:
+  - Planned.
+  - Refused: the planner refused, or the route is longer than the 64
+    sectors one travel order may name. That second case is sent with the
+    code Planned.
+  - Stale: the player plotted on another groups record.
+  - Unavailable: no groups record, or no campaign map.
+- A decoded answer is whole:
+  - each leg crosses one edge and takes time, and the origin takes none;
+  - no sector appears twice;
+  - the route ends at the asked destination;
+  - the total is the legs' sum;
+  - every unused sector slot is zero.
+- A refusal carries no route and no minutes. A Stale answer planned nothing.
+
+Server:
+- The new `AnswerDedicatedCoopTravelPreview`
+  (`Ja2/DedicatedCoopTravelPreview.cpp`) runs the travel order's own
+  read-only planner, `PlanDedicatedCoopTravel`, for the real squad. It
+  plans against the groups record the players were last sent, and changes
+  nothing: no path, waypoint, event, group or clock change.
+- The runtime's `answerTravelPreview` sends the answer to the asking player
+  only (`sendToPeer`), at most once per player per server frame. A second
+  request in the same frame gets no answer; the client asks again later.
+- The listener takes the request at its exact width, as its own inbound
+  kind (`TravelPreviewRequest`), and sends answers only at theirs.
+
+Client:
+- The client, transport and runtime carry the request. As with the shot
+  preview, they keep only the answer to the request in flight.
+- The new pure `FullEngineCoopClientMapEta`
+  (`Ja2/FullEngineCoopClientMapEta.h`) decides when to ask and what the box
+  shows:
+  - A new route end reads 0. The route end is the sector under the mouse,
+    or the destination while confirming. Once the mouse has rested on it
+    for more than stock's 200 ms, the model asks the server.
+  - Only one request is in flight. One with no answer is asked again after
+    a second.
+  - Only the answer to the request in flight counts: same session, group
+    and destination. It gives the box its minutes and the map the server's
+    route, drawn instead of the client's estimate.
+  - A new groups or team record for the same route asks again, at most
+    every 200 ms; stock recomputes every frame. The last answer stays shown
+    meanwhile.
+  - A Stale answer keeps the last minutes and waits for the newer groups
+    record.
+  - A refused route reads 0 and keeps the client's estimate.
+  - Over the squad's own sector the box reads 0 and nothing is asked.
+  - With the mouse off the map the last route and time stay (stock's
+    `PlotTemporaryPaths` does nothing there). If the mouse leaves the map
+    during the wait, nothing is asked until it is back on that sector; then
+    the request goes at once.
+- Every map frame, before the map is drawn, the Screen's `RefreshMapEta`
+  feeds the model and sends what it asks for.
+- `FullEngineCoopClientStrategicMap.cpp` loads stock's
+  `INTERFACE\eta_pop_up.sti`. While a route is plotted it draws stock's box
+  with `RenderMapBorderEtaPopUp`, then `DisplayGroundEta`'s text with the
+  server's minutes:
+  - stock's label, font and colours;
+  - stock's `SetClockMin`, `SetClockHour` and `SetDayAlternate`.
+- For a route of a day or more, the client draws `SetHourAlternate`'s hours
+  text itself, at stock's place. `SetHourAlternate` registers a background
+  rectangle (`gprintfdirty`) on every call, which the client's frame never
+  restores.
+- The test client's `MAP` reply reports the drawn route's source and the
+  ETA: shown, minutes, frame, box rectangle, request state, outcome, route
+  and legs.
+
+Decisions taken (D5 and D6 of the design; open to change):
+- D6: any player may see the ETA for any squad. The data belongs to the
+  shared team.
+- D5: the client still draws its estimate of the route at once, then the
+  server's route once it answers. Stock draws the route only after its
+  200 ms wait.
+
+Tests:
+- New `coop_campaign_travel_preview_tests`, also in the ASan build's target
+  list, covers:
+  - the request and answer layouts and exact widths;
+  - the request's bounds: session, groups record, id, group, and a
+    destination on the map;
+  - every route rule above: corner and skipped legs, a sector twice, legs
+    without time, an origin with time, the wrong total, the wrong end, and a
+    byte past the route, even in the last slot;
+  - a 64-sector route;
+  - the refused, stale and unavailable answers.
+- `MapEta` in `full_engine_coop_client_campaign_action_input_tests` has 35
+  checks: the wait, one request in flight, wrong answers ignored, asking
+  again on new records with the spacing, stale, overdue and refused
+  answers, a new sector, off the map, the squad's own sector, a short visit,
+  confirming, a request without an id, a new session and the plot's end.
+- Five new probe unit tests (nine in all) cover the route source, the ETA
+  check, the box placement per resolution, the resolution read from the
+  client's ini, and the negative control against scripted replies.
+
+Evidence (installed, two clients, the A9 squad):
+- 1366x768 (`ja2-coop-map-travel-hhy36e5x`):
+  - Resting on the detour B10: stock's box (frame 2 at [774, 575],
+    89 x 23) read the server's 109 minutes (5 + 104) for the route A9,
+    A10, B10.
+  - Confirming D13: 386 minutes over eight sectors (legs 5, 104, 89, 89,
+    89, 5, 5), and the map drew that route.
+  - After the order, the squad's first edge took 5 minutes, the answer's
+    first leg, and the box was gone.
+- 640x480 (`ja2-coop-map-travel-g52z_w7i`): frame 0 at [427, 286], 89 x 21;
+  the same minutes.
+- 1280x720 (`ja2-coop-map-travel-rhzab2hw`): frame 1 at [859, 575],
+  89 x 21; the same minutes.
+- The boxes sit where stock's formula puts them. That settles the design's
+  unknown 1, the picture sizes: 89 x 21 for frames 0 and 1, 89 x 23 for
+  frame 2.
+- `ninja -k 0` clean; ctest 392/392 (the new protocol test included); the
+  scratch ratchet clean.
+
+Negatives:
+- Probe: `--no-hover-hold` moves the mouse between B10 and B11 every 50 ms.
+  The probe fails with "the ETA box still reads 0, never the server's
+  minutes for the route to [10, 2]", and nothing was asked
+  (`ja2-coop-map-travel-00w63ove`).
+- Unit tests: nine mutations each failed their own check:
+  - dropping the revisit check;
+  - dropping the unused-slot check;
+  - letting a leg cross a corner (`dx + dy >= 1`);
+  - waiting `<` instead of `<=` 200 ms;
+  - taking any answer;
+  - dropping the Stale branch;
+  - dropping the off-map freeze;
+  - asking from off the map;
+  - dropping the 200 ms spacing.
+- Ratchet: five planted changes were all reported:
+  - `SetHourAlternate(` in the client's map;
+  - `StartDedicatedCoopTravel` in the preview answer;
+  - the runtime's dispatch removed;
+  - the answer's registration removed from the client transport, reported
+    twice (the name and the count);
+  - `WaitMs = 100`.

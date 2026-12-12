@@ -446,6 +446,12 @@ void FullEngineCoopClientTransport::HandleTacticalPreviewResult(
 	QueueFromCallback(message, context, InboundKind::TacticalPreviewResult);
 }
 
+void FullEngineCoopClientTransport::HandleTravelPreviewResult(
+	ja2::mp::net::SdlNetMessage* message, void* context)
+{
+	QueueFromCallback(message, context, InboundKind::TravelPreviewResult);
+}
+
 void FullEngineCoopClientTransport::HandleCampaignHireResult(
 	ja2::mp::net::SdlNetMessage* message, void* context)
 {
@@ -676,6 +682,8 @@ FullEngineCoopClientResult FullEngineCoopClientTransport::deliver(
 			return client_->receiveExitGrids(message.bytes.data(), message.size);
 		case InboundKind::TacticalPreviewResult:
 			return client_->receiveTacticalPreviewResult(message.bytes.data(), message.size);
+		case InboundKind::TravelPreviewResult:
+			return client_->receiveTravelPreviewResult(message.bytes.data(), message.size);
 		case InboundKind::CampaignHireResult:
 			return client_->receiveCampaignHireResult(message.bytes.data(), message.size);
 		case InboundKind::SelfRetirementResult:
@@ -823,6 +831,8 @@ bool FullEngineCoopClientTransport::registerMessages() noexcept
 				&FullEngineCoopClientTransport::HandleExitGrids, this) &&
 			transport_->RegisterMessage(CoopTacticalPreviewResultMessageName,
 				&FullEngineCoopClientTransport::HandleTacticalPreviewResult, this) &&
+			transport_->RegisterMessage(CoopCampaignTravelPreviewResultMessageName,
+				&FullEngineCoopClientTransport::HandleTravelPreviewResult, this) &&
 			transport_->RegisterMessage(CoopCampaignHireResultMessageName,
 				&FullEngineCoopClientTransport::HandleCampaignHireResult, this) &&
 			transport_->RegisterMessage(
@@ -886,6 +896,8 @@ bool FullEngineCoopClientTransport::validInbound(
 				(size - CoopExitGridsHeaderWireSize) % CoopExitGridsEntryWireSize == 0;
 		case InboundKind::TacticalPreviewResult:
 			return size == CoopTacticalPreviewResultWireSize;
+		case InboundKind::TravelPreviewResult:
+			return size == CoopCampaignTravelPreviewResultWireSize;
 		case InboundKind::CampaignHireResult:
 			return size == CoopCampaignHireResultWireSize;
 		case InboundKind::CampaignMetadata:
@@ -956,6 +968,8 @@ bool FullEngineCoopClientTransport::validOutbound(
 		return size == CoopCampaignHireRequestWireSize;
 	if (SameName(messageName, CoopTacticalPreviewRequestMessageName))
 		return size == CoopTacticalPreviewRequestWireSize;
+	if (SameName(messageName, CoopCampaignTravelPreviewRequestMessageName))
+		return size == CoopCampaignTravelPreviewRequestWireSize;
 	return false;
 }
 }

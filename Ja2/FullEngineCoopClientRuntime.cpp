@@ -1347,6 +1347,26 @@ bool FullEngineCoopClientRuntime::tacticalPreview(CoopSession::CoopTacticalPrevi
 	return true;
 }
 
+CoopSession::FullEngineCoopClientResult FullEngineCoopClientRuntime::requestTravelPreview(
+	const CoopSession::CoopCampaignTravelPreviewRequest& request) noexcept
+{
+	if (!campaignReady() || failed() || selfRetirementPending() || retired())
+		return CoopSession::FullEngineCoopClientResult::InvalidState;
+	return impl_->composition->client.requestTravelPreview(request);
+}
+
+bool FullEngineCoopClientRuntime::travelPreview(CoopSession::CoopCampaignTravelPreviewResult& answered,
+	CoopSession::CoopCampaignTravelPreviewRequest& pending) const noexcept
+{
+	answered = {};
+	pending = {};
+	if (!campaignReady() || failed()) return false;
+	const auto& client = impl_->composition->client;
+	if (const auto* value = client.travelPreview()) answered = *value;
+	if (const auto* value = client.pendingTravelPreview()) pending = *value;
+	return true;
+}
+
 bool FullEngineCoopClientRuntime::campaignHireFeedback(CoopSession::CoopCampaignHireResult& output, bool& pending) const noexcept
 {
 	output = {}; pending = false;

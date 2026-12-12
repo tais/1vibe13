@@ -102,6 +102,8 @@ bool ValidOutboundMessage(
 			(size - CoopExitGridsHeaderWireSize) % CoopExitGridsEntryWireSize == 0;
 	if (std::strcmp(name, CoopTacticalPreviewResultMessageName) == 0)
 		return size == CoopTacticalPreviewResultWireSize;
+	if (std::strcmp(name, CoopCampaignTravelPreviewResultMessageName) == 0)
+		return size == CoopCampaignTravelPreviewResultWireSize;
 	if (std::strcmp(name, CoopCampaignSyncMetadataMessageName) == 0)
 		return size == CoopCampaignSyncMetadataWireSize;
 	if (std::strcmp(name, CoopCampaignSyncChunkMessageName) == 0)
@@ -256,7 +258,9 @@ FullEngineCoopAdmissionListener::start(
 		!transport_->RegisterMessage(CoopCampaignHireRequestMessageName,
 			&FullEngineCoopAdmissionListener::HandleCampaignHireRequestMessage, this) ||
 		!transport_->RegisterMessage(CoopTacticalPreviewRequestMessageName,
-			&FullEngineCoopAdmissionListener::HandleTacticalPreviewRequestMessage, this))
+			&FullEngineCoopAdmissionListener::HandleTacticalPreviewRequestMessage, this) ||
+		!transport_->RegisterMessage(CoopCampaignTravelPreviewRequestMessageName,
+			&FullEngineCoopAdmissionListener::HandleTravelPreviewRequestMessage, this))
 	{
 		ja2::mp::net::DestroySdlNetPeer(transport_);
 		transport_ = nullptr;
@@ -970,6 +974,16 @@ void FullEngineCoopAdmissionListener::HandleTacticalPreviewRequestMessage(
 	listener.finishHandler();
 }
 
+void FullEngineCoopAdmissionListener::HandleTravelPreviewRequestMessage(
+	ja2::mp::net::SdlNetMessage* message, void* context)
+{
+	if (!message || !context) return;
+	auto& listener = *static_cast<FullEngineCoopAdmissionListener*>(context);
+	++listener.handlerDepth_;
+	listener.handleCampaignMessage(*message, FullEngineCoopCampaignInboundKind::TravelPreviewRequest);
+	listener.finishHandler();
+}
+
 void FullEngineCoopAdmissionListener::handleCampaignMessage(
 	ja2::mp::net::SdlNetMessage& message,
 	FullEngineCoopCampaignInboundKind kind) noexcept
@@ -1175,6 +1189,8 @@ bool FullEngineCoopAdmissionListener::validCampaignInboundSize(
 			return size == CoopCampaignHireRequestWireSize;
 		case FullEngineCoopCampaignInboundKind::PreviewRequest:
 			return size == CoopTacticalPreviewRequestWireSize;
+		case FullEngineCoopCampaignInboundKind::TravelPreviewRequest:
+			return size == CoopCampaignTravelPreviewRequestWireSize;
 	}
 	return false;
 }

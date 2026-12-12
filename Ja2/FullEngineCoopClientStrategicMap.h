@@ -1,6 +1,7 @@
 #ifndef JA2_FULL_ENGINE_COOP_CLIENT_STRATEGIC_MAP_H
 #define JA2_FULL_ENGINE_COOP_CLIENT_STRATEGIC_MAP_H
 
+#include "FullEngineCoopClientMapEta.h"
 #include "FullEngineCoopClientMapPlot.h"
 
 #include <Multiplayer/CoopCampaignTeam.h>
@@ -38,10 +39,13 @@ struct FullEngineCoopClientMapLayers
 };
 // `selected` is the team list's selected sector (S2a), drawn as stock's yellow
 // box with its labels lit, none while a route is plotted; `selectedYellow`
-// false draws it white (it flashes under the mouse).
+// false draws it white (it flashes under the mouse). `eta` (map E1), while a
+// route is plotted: stock's ETA box with its minutes, and the server's route
+// once it has answered (the client's estimate until then, to the ETA's end).
 void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroups* groups,
 	const FullEngineCoopClientMapPlot& plot, FullEngineCoopClientMapPlot::Sector hovered,
-	FullEngineCoopClientMapPlot::Sector selected, bool selectedYellow, const FullEngineCoopClientMapLayers& layers) noexcept;
+	FullEngineCoopClientMapPlot::Sector selected, bool selectedYellow, const FullEngineCoopClientMapLayers& layers,
+	const FullEngineCoopClientMapEta* eta) noexcept;
 // The map frame's left and right edges and its bottom on the screen (stock's UI_MAP.BorderRegion).
 bool FullEngineCoopClientMapFrame(std::int32_t& left, std::int32_t& right, std::int32_t& bottom) noexcept;
 // What the last frame drew: whether the map was drawn, and the plot's route
@@ -50,6 +54,14 @@ struct FullEngineCoopClientMapDrawn
 {
 	std::uint64_t frames = 0;   // frames the map was drawn
 	FullEngineCoopClientMapRoute plotRoute;
+	// The plot's route came from the server's travel preview (map E1), not the client's estimate.
+	bool plotRouteFromServer = false;
+	// Stock's ETA box (map E1), when drawn: the minutes it read, its picture's
+	// frame and the rectangle stock blits it to.
+	bool etaShown = false;
+	std::uint32_t etaMinutes = 0;
+	std::uint16_t etaFrame = 0;
+	std::int32_t etaX = 0, etaY = 0, etaWidth = 0, etaHeight = 0;
 	// The last prompt box drawn (RenderFullEngineCoopClientMapPrompt): its
 	// top-left corner, or shown = false.
 	bool prompt = false;
