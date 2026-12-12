@@ -9330,7 +9330,8 @@ require_ordered_fragments(coop_strategic_map_source
   "SetFontForeground(FONT_MCOLOR_LTGREEN);"
   "mprintf(static_cast<INT16>(x - StringPixLength(name, font) / 2), static_cast<INT16>(y), L\"%s\", name);"
   "Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount) : 0;"
-  "if (layers.teams && groups != nullptr && groups->available && GetVideoObject(&icons, guiCHARICONS) &&"
+  "if (layers.teams && layers.team != nullptr && layers.team->available && GetVideoObject(&icons, guiCHARICONS) &&"
+  "if (layers.teams && groups != nullptr && groups->available && GetVideoObject(&moving, guiCHARBETWEENSECTORICONS))"
   "if (layers.teams && groups != nullptr && groups->available)")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_map_filters_screen_raw)
 strip_cxx_comments(coop_map_filters_screen_raw coop_map_filters_screen_source)
@@ -9371,6 +9372,69 @@ foreach(coop_map_filters_path IN ITEMS "Ja2/FullEngineCoopClientMapFilters.h" "J
     endif()
   endforeach()
 endforeach()
+
+# F2: the squad boxes are stock's ShowTeamAndVehicles from the replicated
+# team: per sector the yellow on-duty boxes (squads, and riders of a vehicle
+# that is not the helicopter), then the dull yellow assigned ones (no
+# vehicle, transit, prisoner, mini event or rebel command; spies 10 levels
+# down), then the white vehicles; a 10x box per ten, then a box per one; no
+# place from 30 on. The frames and the place limit are stock's defines.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapSquadBoxes.h" coop_squad_boxes_raw)
+strip_cxx_comments(coop_squad_boxes_raw coop_squad_boxes_source)
+require_ordered_fragments(coop_squad_boxes_source
+  "The client's squad boxes must follow stock's ShowOnDutyTeam, ShowAssignedTeam and ShowVehicles"
+  "static constexpr std::size_t Places = 30;"
+  "static constexpr std::uint8_t HelicopterType = 163;"
+  "return kind == Kind::OnDuty ? (ten ? 12 : 0) : kind == Kind::Assigned ? (ten ? 13 : 2) : (ten ? 14 : 4);"
+  "return !member.vehicleActor && member.z == level &&"
+  "(member.assignment < Team::OnDuty ||"
+  "(member.assignment == Team::Vehicle && member.vehicleType != HelicopterType)) &&"
+  "member.life > 0 && !member.betweenSectors;"
+  "const bool spy = member.assignment == Team::Concealed || member.assignment == Team::GatherIntel;"
+  "(member.z == level || (spy && member.z == static_cast<std::uint8_t>(level + 10))) &&"
+  "member.assignment >= Team::OnDuty && member.assignment != Team::Vehicle &&"
+  "member.assignment != Team::InTransit && member.assignment != Team::Pow &&"
+  "member.assignment != Team::MiniEvent && member.assignment != Team::RebelCommand &&"
+  "member.life > 0 && !member.betweenSectors;"
+  "return member.vehicleActor && member.z == level && !member.betweenSectors;"
+  "if (onDuty(member, level)) ++kinds[static_cast<std::size_t>(Kind::OnDuty)];"
+  "else if (assigned(member, level)) ++kinds[static_cast<std::size_t>(Kind::Assigned)];"
+  "else if (vehicle(member, level)) ++kinds[static_cast<std::size_t>(Kind::Vehicle)];"
+  "for (unsigned ten = 0; ten < count / 10 && used < Places; ++ten) out[used++] = frame(kind, true);"
+  "for (unsigned one = 0; one < count % 10 && used < Places; ++one) out[used++] = frame(kind, false);")
+file(READ "${SOURCE_ROOT}/Strategic/Map Screen Interface Map.cpp" coop_squad_boxes_stock_source)
+foreach(coop_squad_boxes_define IN ITEMS "SMALL_YELLOW_BOX[ \t]+0" "SMALL_DULL_YELLOW_BOX[ \t]+2"
+    "SMALL_WHITE_BOX[ \t]+4" "SMALL_YELLOW_10X_BOX[ \t]+12" "SMALL_DULL_YELLOW_10X_BOX[ \t]+13"
+    "SMALL_WHITE_10X_BOX[ \t]+14" "MERC_ICONS_PER_LINE[ \t]+6" "ROWS_PER_SECTOR[ \t]+5")
+  string(REGEX MATCH "#define[ \t]+${coop_squad_boxes_define}[\r\n]" coop_squad_boxes_match "${coop_squad_boxes_stock_source}")
+  if(coop_squad_boxes_match STREQUAL "")
+    message(FATAL_ERROR "Stock's map icon define '${coop_squad_boxes_define}' changed: the client's squad boxes copy it")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientStrategicMap.cpp" coop_squad_boxes_map_raw)
+strip_cxx_comments(coop_squad_boxes_map_raw coop_squad_boxes_map_source)
+require_ordered_fragments(coop_squad_boxes_map_source
+  "The client's map must draw stock's squad boxes from the team, per sector, in the counter's frames"
+  "static_assert(FullEngineCoopClientMapSquadBoxes::HelicopterType == HELICOPTER,"
+  "constexpr unsigned perLine = 6, rows = 5;"
+  "if (position >= perLine * rows) return;"
+  "BltVideoObject(FRAME_BUFFER, icons, frame, x, y, VO_BLT_SRCTRANSPARENCY, nullptr);"
+  "Boxes::count(*layers.team, 0, SquadBoxes);"
+  "const std::size_t count = Boxes::frames(SquadBoxes[x + Boxes::Stride * y], frames);"
+  "DrawSquadBox(icons, frames[place], {x, y}, static_cast<unsigned>(place));")
+foreach(coop_squad_boxes_forbidden IN ITEMS "group.memberCount" "ShowTeamAndVehicles(" "ShowOnDutyTeam("
+    "ShowAssignedTeam(" "ShowVehicles(" "DrawMapBoxIcon(")
+  string(FIND "${coop_squad_boxes_map_source}" "${coop_squad_boxes_forbidden}" coop_squad_boxes_position)
+  if(NOT coop_squad_boxes_position EQUAL -1)
+    message(FATAL_ERROR "The client's map must not use ${coop_squad_boxes_forbidden}: its squad boxes come from the replicated team, drawn into the frame buffer")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_squad_boxes_screen_source)
+require_ordered_fragments(coop_squad_boxes_screen_source
+  "The co-op Screen must give the map the team it knows for the session"
+  "SynchronizeMapTeam(runtime, campaign);"
+  "layers.team = MapTeamKnown ? &MapTeamReplica : nullptr;"
+  "RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered, selected, yellow, layers);")
 
 # 11.26b: an exit tile is an obstacle to every route (TRAVELCOST_EXITGRID) but
 # stock's exit walk, which plans with gfPlotPathToExitGrid set (strategicmap.cpp,

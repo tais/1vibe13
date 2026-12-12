@@ -1,5 +1,7 @@
 #include "FullEngineCoopClientStrategicMap.h"
 
+#include "FullEngineCoopClientMapSquadBoxes.h"
+
 #include "Campaign Types.h"
 #include "Font Control.h"
 #include "Font.h"
@@ -20,6 +22,7 @@
 #include "strategic.h"
 #include "strategicmap.h"
 #include "Strategic Town Loyalty.h"
+#include "Vehicles.h"
 #include "vobject.h"
 #include "vobject_blitters.h"
 #include "vsurface.h"
@@ -103,17 +106,23 @@ void DrawMapPicture() noexcept
 	UnLockVideoSurface(FRAME_BUFFER);
 }
 
+static_assert(FullEngineCoopClientMapSquadBoxes::HelicopterType == HELICOPTER,
+	"the squad boxes leave out stock's helicopter by its vehicle type");
+
 // Stock's DrawMapBoxIcon (Map Screen Interface Map.cpp) into the frame buffer:
 // the client never touches the save buffer its tactical view restores from.
-void DrawSquadBox(HVOBJECT icons, Sector sector, unsigned position) noexcept
+void DrawSquadBox(HVOBJECT icons, UINT16 frame, Sector sector, unsigned position) noexcept
 {
-	constexpr unsigned perLine = 6, rows = 5, smallYellowBox = 0;   // MERC_ICONS_PER_LINE, ROWS_PER_SECTOR
+	constexpr unsigned perLine = 6, rows = 5;   // MERC_ICONS_PER_LINE, ROWS_PER_SECTOR
 	if (position >= perLine * rows) return;
 	const int size = LargeMap() ? 6 : MediumMap() ? 4 : 3;
 	const int x = UI_MAP.ViewRegion.x + sector.x * UI_MAP.GridSize.iX + 2 + size * static_cast<int>(position % perLine);
 	const int y = UI_MAP.ViewRegion.y + sector.y * UI_MAP.GridSize.iY + 1 + size * static_cast<int>(position / perLine);
-	BltVideoObject(FRAME_BUFFER, icons, smallYellowBox, x, y, VO_BLT_SRCTRANSPARENCY, nullptr);
+	BltVideoObject(FRAME_BUFFER, icons, frame, x, y, VO_BLT_SRCTRANSPARENCY, nullptr);
 }
+
+// Each sector's box counts, kept out of the stack.
+FullEngineCoopClientMapSquadBoxes::Map SquadBoxes{};
 
 // Stock's people-in-motion icon (ShowPeopleInMotion): the arrow for the
 // direction of travel, on the edge the squad is crossing.
@@ -472,28 +481,36 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 	// The filters' layers (S6a), in DrawMap's order: towns before teams.
 	Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount) : 0;
 	Drawn.boxes = Drawn.arrows = Drawn.routes = 0;
-	if (layers.teams && groups != nullptr && groups->available && GetVideoObject(&icons, guiCHARICONS) &&
-		icons != nullptr && GetVideoObject(&moving, guiCHARBETWEENSECTORICONS))
+	Drawn.boxKinds = {};
+	// Stock's ShowTeamAndVehicles (F2): per sector the team's on-duty,
+	// assigned and vehicle boxes in stock's colours, from the replicated team.
+	using Boxes = FullEngineCoopClientMapSquadBoxes;
+	if (layers.teams && layers.team != nullptr && layers.team->available && GetVideoObject(&icons, guiCHARICONS) &&
+		icons != nullptr)
 	{
-		std::array<std::uint8_t, 18 * 18> used{};
+		Boxes::count(*layers.team, 0, SquadBoxes);
+		for (std::uint8_t x = 1; x <= 16; ++x)
+			for (std::uint8_t y = 1; y <= 16; ++y)
+			{
+				Boxes::Frames frames{};
+				const std::size_t count = Boxes::frames(SquadBoxes[x + Boxes::Stride * y], frames);
+				for (std::size_t place = 0; place < count; ++place)
+				{
+					DrawSquadBox(icons, frames[place], {x, y}, static_cast<unsigned>(place));
+					++Drawn.boxes;
+					++Drawn.boxKinds[static_cast<std::size_t>(Boxes::kindOf(frames[place]))];
+				}
+			}
+	}
+	// Stock's ShowPeopleInMotion: the arrows of squads between sectors.
+	if (layers.teams && groups != nullptr && groups->available && GetVideoObject(&moving, guiCHARBETWEENSECTORICONS))
 		for (std::size_t index = 0; index < groups->groupCount && index < groups->groups.size(); ++index)
 		{
 			const auto& group = groups->groups[index];
-			if (group.z != 0 || !Sector{group.x, group.y}.valid()) continue;
-			if (group.betweenSectors)
-			{
-				DrawMovingSquad(moving, group);
-				++Drawn.arrows;
-				continue;
-			}
-			auto& slot = used[group.x + 18 * group.y];
-			for (std::size_t member = 0; member < group.memberCount; ++member)
-			{
-				DrawSquadBox(icons, {group.x, group.y}, slot);
-				if (slot++ < 30) ++Drawn.boxes;
-			}
+			if (group.z != 0 || !Sector{group.x, group.y}.valid() || !group.betweenSectors) continue;
+			DrawMovingSquad(moving, group);
+			++Drawn.arrows;
 		}
-	}
 	if (hovered.valid()) RenderMapHighlight(hovered.x, hovered.y, Get16BPPColor(FROMRGB(255, 255, 255)), FALSE);
 	// The selected sector's box over the hovered one's, as stock draws them.
 	if (drawSelected)

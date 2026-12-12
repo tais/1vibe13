@@ -2139,6 +2139,9 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 		filterOn(Filter::Towns), filterOn(Filter::Mines), filterOn(Filter::Teams), filterOn(Filter::Militia),
 		filterOn(Filter::Items), filters != nullptr ? static_cast<unsigned>(filters->colour()) : 0u,
 		unsigned(drawn.boxes), unsigned(drawn.arrows), unsigned(drawn.routes), unsigned(drawn.townLabels));
+	// Stock's three box colours (F2): on duty, assigned, vehicles.
+	std::printf(",\"drawn_box_kinds\":[%u,%u,%u]", unsigned(drawn.boxKinds[0]), unsigned(drawn.boxKinds[1]),
+		unsigned(drawn.boxKinds[2]));
 	// Stock's bottom panel (S3): what the renderer last drew, and where its controls are.
 	const FullEngineCoopClientMapPanelDrawn& panel = GetFullEngineCoopClientMapPanelDrawn();
 	std::printf(",\"panel\":{\"frames\":%llu", static_cast<unsigned long long>(panel.frames));

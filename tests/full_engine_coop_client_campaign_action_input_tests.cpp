@@ -4,6 +4,7 @@
 #include <Ja2/FullEngineCoopClientReturnToMapInput.h>
 #include <Ja2/FullEngineCoopClientMapPlot.h>
 #include <Ja2/FullEngineCoopClientMapFilters.h>
+#include <Ja2/FullEngineCoopClientMapSquadBoxes.h>
 #include <Ja2/FullEngineCoopClientMapMessages.h>
 #include <Ja2/FullEngineCoopClientMapTime.h>
 #include <Ja2/FullEngineCoopClientMapTimeLead.h>
@@ -1647,6 +1648,69 @@ void MapFilters()
 		"a new session starts at stock's defaults");
 }
 
+void SquadBoxes()
+{
+	using Boxes = FullEngineCoopClientMapSquadBoxes;
+	using Kind = Boxes::Kind;
+	using Team = FullEngineCoopClientMapTeam;
+	CoopCampaignTeam team;
+	team.available = true;
+	const auto add = [&team](std::uint8_t x, std::uint8_t y, std::int8_t assignment) -> CoopCampaignTeamMember& {
+		CoopCampaignTeamMember& member = team.members[team.memberCount++];
+		member = {};
+		member.x = x; member.y = y; member.assignment = assignment; member.life = 50;
+		return member;
+	};
+	Boxes::Map map;
+	const auto kinds = [&map](std::uint8_t x, std::uint8_t y, unsigned onDuty, unsigned assigned, unsigned vehicles) {
+		const auto& counts = map[x + Boxes::Stride * y].kinds;
+		return counts[0] == onDuty && counts[1] == assigned && counts[2] == vehicles;
+	};
+	add(9, 1, 0); add(9, 1, 1); add(9, 1, Team::OnDuty - 1);
+	add(9, 1, Team::OnDuty);                                   // ON_DUTY is already an assignment
+	add(9, 1, Team::Vehicle).vehicleType = 1;                  // riding a car: on duty
+	add(9, 1, Team::Vehicle).vehicleType = Boxes::HelicopterType;   // in the helicopter: neither
+	add(9, 1, 0).vehicleActor = true;                          // the car itself: a vehicle
+	add(9, 1, 0).life = 0;                                     // dead: nothing
+	add(9, 1, 0).betweenSectors = true;                        // in motion: nothing
+	add(9, 1, Team::InTransit); add(9, 1, Team::Pow); add(9, 1, Team::MiniEvent); add(9, 1, Team::RebelCommand);
+	add(9, 1, 0).z = 1;                                        // underground: not on the surface
+	add(9, 1, Team::Concealed).z = 10;                         // a spy: shown on the surface
+	add(9, 1, Team::GatherIntel).z = 10;
+	add(9, 1, Team::OnDuty + 1).z = 10;                        // no spy: not 10 levels down
+	add(0, 0, 0); add(17, 1, 0);                               // no sector
+	Boxes::count(team, 0, map);
+	CHECK(kinds(9, 1, 4, 3, 1), "A9: four on duty (squads and the car's riders), three assigned (one plus two spies), one car");
+	CHECK(kinds(9, 1, 4, 3, 1) && map[0].kinds[0] == 0, "no sector, no box");
+	Boxes::count(team, 1, map);
+	CHECK(kinds(9, 1, 1, 0, 0), "underground level 1: only the merc there");
+	team.available = false;
+	Boxes::count(team, 0, map);
+	CHECK(kinds(9, 1, 0, 0, 0), "an unavailable team draws no box");
+
+	Boxes::Counts counts;
+	Boxes::Frames frames{};
+	counts.kinds = {3, 1, 0};
+	CHECK(Boxes::frames(counts, frames) == 4 && frames[0] == 0 && frames[2] == 0 && frames[3] == 2,
+		"three yellow boxes, then a dull yellow one");
+	counts.kinds = {12, 10, 11};
+	CHECK(Boxes::frames(counts, frames) == 6 && frames[0] == 12 && frames[1] == 0 && frames[2] == 0 &&
+		frames[3] == 13 && frames[4] == 14 && frames[5] == 4, "a 10x box per ten, then a box per one, kind by kind");
+	counts.kinds = {29, 0, 3};
+	CHECK(Boxes::frames(counts, frames) == 14 && frames[1] == 12 && frames[10] == 0 && frames[11] == 4 &&
+		frames[13] == 4, "places run on across the kinds");
+	counts.kinds = {9, 9, 9};
+	CHECK(Boxes::frames(counts, frames) == 27, "nine of each kind fit");
+	counts.kinds = {9, 9, 19};
+	CHECK(Boxes::frames(counts, frames) == 28 && frames[18] == 14, "a 10x vehicle box first");
+	counts.kinds = {9, 9, 99};
+	CHECK(Boxes::frames(counts, frames) == Boxes::Places && frames[26] == 14 && frames[27] == 4 && frames[29] == 4,
+		"stock draws nothing from place 30 on");
+	CHECK(Boxes::kindOf(0) == Kind::OnDuty && Boxes::kindOf(12) == Kind::OnDuty && Boxes::kindOf(2) == Kind::Assigned &&
+		Boxes::kindOf(13) == Kind::Assigned && Boxes::kindOf(4) == Kind::Vehicle && Boxes::kindOf(14) == Kind::Vehicle,
+		"each frame's kind");
+}
+
 void MapTime()
 {
 	using Time = FullEngineCoopClientMapTime;
@@ -1794,4 +1858,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapFilters(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapNotice(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapFilters(); SquadBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapNotice(); MapBattle(); return failures ? 1 : 0; }

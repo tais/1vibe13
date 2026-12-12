@@ -3,6 +3,8 @@
 
 #include "FullEngineCoopClientMapPlot.h"
 
+#include <Multiplayer/CoopCampaignTeam.h>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -24,12 +26,15 @@ bool FullEngineCoopClientStrategicMapReady() noexcept;
 // The layers stock's map filters show (S6a). Teams: the squads' boxes, the
 // arrows of squads between sectors and the routes of travelling squads.
 // Towns: the town names and the grey lines around each shown town; the
-// Screen gives stock's town names by town id (stock's pTownNames).
+// Screen gives stock's town names by town id (stock's pTownNames). The boxes
+// come from the replicated team (F2), null while it is not known for the
+// session.
 struct FullEngineCoopClientMapLayers
 {
 	bool teams = true, towns = true;
 	const wchar_t* const* townNames = nullptr;
 	std::size_t townNameCount = 0;
+	const CoopSession::CoopCampaignTeam* team = nullptr;
 };
 // `selected` is the team list's selected sector (S2a), drawn as stock's yellow
 // box with its labels lit, none while a route is plotted; `selectedYellow`
@@ -59,6 +64,9 @@ struct FullEngineCoopClientMapDrawn
 	// The filters' layers as last drawn (S6a): squad boxes, arrows between
 	// sectors, travelling squads' routes and town names.
 	std::uint32_t boxes = 0, arrows = 0, routes = 0, townLabels = 0;
+	// The boxes drawn by kind (F2): stock's yellow on-duty boxes, dull yellow
+	// assigned ones and white vehicles, a 10x box counting as one.
+	std::array<std::uint32_t, 3> boxKinds{};
 };
 const FullEngineCoopClientMapDrawn& GetFullEngineCoopClientMapDrawn() noexcept;
 // The surface sector under a screen point (stock's GetMapXY).

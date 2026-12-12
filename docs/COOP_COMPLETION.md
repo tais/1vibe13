@@ -9869,3 +9869,67 @@ Left:
   so their names stay hidden there.
 - Stock keeps the filters in its save. The client keeps them only while it
   runs, so a restarted client starts at the defaults again.
+
+## Strategic map F2: stock's three squad-box colours
+
+Stock's map draws a box per merc in each sector (`ShowTeamAndVehicles`, `Map
+Screen Interface Map.cpp`) in three colours: yellow for mercs on duty in a
+squad (`ShowOnDutyTeam`), dull yellow for mercs on an assignment
+(`ShowAssignedTeam`) and white for vehicles (`ShowVehicles`). The client drew
+a yellow box per member of each squad group. A merc on an assignment is in
+no squad group, so that merc had no box at all.
+
+The client now draws the boxes from the replicated team, with stock's rules
+(`Ja2/FullEngineCoopClientMapSquadBoxes.h`):
+- Yellow: a merc in a squad (an assignment below `ON_DUTY`) or riding a
+  vehicle that is not the helicopter.
+- Dull yellow: a merc on an assignment from `ON_DUTY` on, except riding a
+  vehicle, in transit, a prisoner, on a mini event or in rebel command. A
+  spy (concealed or gathering intel) shows on the surface, where stock keeps
+  a spy 10 levels down.
+- White: one of the team's vehicles.
+- No box for the dead or for anyone between sectors (their squad's arrow
+  shows instead).
+- Per sector stock's order: yellow, then dull yellow, then white. Each kind
+  draws a 10x box per ten and then a box per one, and stock draws nothing
+  from the 30th place on.
+
+The frames and the place limit are stock's defines (`SMALL_YELLOW_BOX`
+and the rest, `MERC_ICONS_PER_LINE`, `ROWS_PER_SECTOR`), which the ratchet
+checks in stock's file. The helicopter is left out by its vehicle type
+(`HELICOPTER`, checked at compile time). Stock compares the vehicle's id,
+which is the same vehicle in stock's data. The arrows of squads between
+sectors still come from the groups.
+
+The test client's `MAP` reports the boxes drawn per colour
+(`drawn_box_kinds`).
+
+Unit tests (`full_engine_coop_client_campaign_action_input`): each rule's
+edges (`ON_DUTY` itself, a car's rider, the helicopter's rider, the car, the
+dead, in motion, transit, prisoner, mini event, rebel command, underground,
+the two spies, a non-spy 10 levels down, no sector), another level, an
+unavailable team, the 10x boxes, the places running on across the kinds,
+and the 30-place limit.
+
+Installed evidence: `full_engine_coop_installed_assign_menu.py` (extended).
+After the starter victory at A9 the map drew `[4, 0, 0]` (four yellow boxes).
+After stock's Train > Practice order, both clients drew `[3, 1, 0]`: three
+yellow and the practising merc's dull yellow box. The map-filters probe
+still drew four boxes at A9 with Teams on and none with Teams off.
+
+Negative controls:
+- Probe with a broken client whose counter skips assignments: after the
+  order the map drew `[3, 0, 0]` (the practising merc vanished, as with the
+  old group boxes), and the probe failed.
+- Ratchet, on a copy of the tree: a prisoner counted as assigned, stock's
+  dull yellow define changed, the old group count in the map, and the Screen
+  without the team. The ratchet reported all four.
+- Unit: a prisoner counted as assigned failed two checks.
+
+Left:
+- Enemies in a sector (stock's `HandleShowingOfEnemyForcesInSector`, after
+  the team's boxes) need replicated enemy knowledge.
+- Stock hides the battle sector's boxes while the player hovers a retreat
+  in the pre-battle panel (`gfDisplayPotentialRetreatPaths`). Co-op's panel
+  has no retreat yet.
+- Mercs in the helicopter show in its icon in stock; co-op has no helicopter.

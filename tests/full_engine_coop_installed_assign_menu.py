@@ -8,7 +8,10 @@ under it), with stock's lines and the server's shading: a gray line neither
 lights nor acts. Train opens stock's training box beside it, level with the
 Train line, which stays lit; Practice opens the attribute box; a trainable
 stat sends the self-training order, and both clients' lists show the merc
-training. A right click on the main box closes its submenus and Esc closes
+training. The map's squad boxes follow, as stock's ShowTeamAndVehicles draws
+them (F2): before the order only stock's yellow on-duty boxes, after it one
+yellow box fewer and stock's dull yellow box for the practising merc, on both
+clients. A right click on the main box closes its submenus and Esc closes
 the menu, a click off the boxes closes it too, all without a request. A line
 stock shows yellow (a doctor or repairer without a kit) brings stock's OK box
 with the merc's name; OK, or stock's o key, leaves the menu. Doctor, Patient
@@ -792,8 +795,20 @@ def main(argv=None):
                     member_of(listed, actor)["assign_menu"] & PRACTISE_BIT and member_of(listed, actor)["trainable"]]
         if not trainers:
             raise SmokeFailure(f"no merc on the list may practise a stat: {evidence['team']}")
+        # Stock's squad boxes (F2): every merc is in a squad, so the map draws
+        # only stock's yellow on-duty boxes.
+        yellow = wait_map(probes[0], guard, time.monotonic() + timeout, A9,
+                          lambda v: v["drawn_box_kinds"][0] > 0 and v["drawn_box_kinds"][1:] == [0, 0],
+                          "only stock's yellow squad boxes")["drawn_box_kinds"][0]
         # 1. Train > Practice > a stat (a gray line and a gray stat on the way do nothing).
         evidence["train"] = train_by_menu(probes, guard, timeout, trainers[0], args.miss_line)
+        # F2: the practising merc leaves the squad's yellow boxes for stock's
+        # dull yellow assigned box (ShowAssignedTeam), on both clients.
+        evidence["boxes"] = {"before": [yellow, 0, 0], "after": [
+            wait_map(probe, guard, time.monotonic() + timeout, A9,
+                     lambda v: v["drawn_box_kinds"] == [yellow - 1, 1, 0],
+                     f"{yellow - 1} yellow boxes and stock's dull yellow box for the practising merc")["drawn_box_kinds"]
+            for probe in probes]}
         # 2. The ways the menu closes without a request.
         evidence["close"] = close_paths(probes[0], guard, timeout, trainers[0])
         # 3. Stock's kit message for a yellow line.

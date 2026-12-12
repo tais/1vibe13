@@ -3747,6 +3747,8 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	layers.towns = MapFilters.on(FullEngineCoopClientMapFilter::Towns);
 	layers.townNames = townNames.data();
 	layers.townNameCount = townNames.size();
+	// The squad boxes come from the team (F2), once it is known for the session.
+	layers.team = MapTeamKnown ? &MapTeamReplica : nullptr;
 	RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered, selected, yellow, layers);
 	return true;
 }
