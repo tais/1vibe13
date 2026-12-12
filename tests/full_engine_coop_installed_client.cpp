@@ -1,4 +1,5 @@
 #include <Ja2/FullEngineCoopClientController.h>
+#include <Ja2/FullEngineCoopClientCursorDecoration.h>
 #include <Ja2/FullEngineCoopClientCursorPolicy.h>
 #include <Ja2/FullEngineCoopClientOptions.h>
 #include <Ja2/FullEngineCoopClientPresentationInput.h>
@@ -2273,13 +2274,34 @@ void ReplyCursor(std::uint64_t request) noexcept
 	if (held == 0 || !FullEngineCoopClientItemCursorGraphic(held, picture, frame)) picture = frame = 0;
 	std::printf("%s{\"request\":%llu,\"kind\":\"cursor\",\"cursor\":%u,\"mouse\":[%d,%d],"
 		"\"screen\":[%d,%d],\"viewport_bottom\":%d,\"selected\":[%u,%u],\"held_item\":%u,"
-		"\"held_picture\":[%u,%u],\"extern_picture\":[%u,%u]}",
+		"\"held_picture\":[%u,%u],\"extern_picture\":[%u,%u]",
 		ReplyPrefix, static_cast<unsigned long long>(request),
 		static_cast<unsigned>(GetFullEngineCoopClientCursorChoice()),
 		static_cast<int>(gusMouseXPos), static_cast<int>(gusMouseYPos),
 		static_cast<int>(SCREEN_WIDTH), static_cast<int>(SCREEN_HEIGHT), static_cast<int>(gsVIEWPORT_WINDOW_END_Y),
 		static_cast<unsigned>(selected.slot), static_cast<unsigned>(selected.incarnation), unsigned(held),
 		unsigned(picture), unsigned(frame), unsigned(guiExternVo), unsigned(gusExternVoSubIndex));
+	// Stock's AP number and chance bar on the cursor (slice 8): what the
+	// policy composed and what sgp reported drawing.
+	FullEngineCoopClientCursorDecorationRecord decoration;
+	GetFullEngineCoopClientCursorDecoration(decoration);
+	const FullEngineCoopClientCursorDecoration& composed = decoration.composed;
+	std::printf(",\"decoration\":{\"box\":");
+	if (decoration.boxKnown)
+		std::printf("[%d,%d,%u,%u]", int(decoration.hotX), int(decoration.hotY), unsigned(decoration.width),
+			unsigned(decoration.height));
+	else std::printf("null");
+	std::printf(",\"number\":{\"shown\":%s,\"value\":%d,\"invalid\":%s,\"flash_ms\":%llu,\"color\":%u,"
+		"\"centred\":%s,\"point\":[%d,%d],\"drawn\":%s,\"at\":[%d,%d]}",
+		composed.number ? "true" : "false", int(composed.value), composed.invalid ? "true" : "false",
+		static_cast<unsigned long long>(composed.flashMs), unsigned(composed.color),
+		composed.centred ? "true" : "false", int(composed.x), int(composed.y),
+		decoration.numberDrawn ? "true" : "false", int(decoration.numberX), int(decoration.numberY));
+	std::printf(",\"bar\":{\"shown\":%s,\"option\":%s,\"chance\":%u,\"value\":%u,\"drawn\":%s,"
+		"\"left\":%d,\"top\":%d,\"interior\":%u,\"fill\":%u}}}",
+		composed.bar ? "true" : "false", decoration.option ? "true" : "false", unsigned(composed.chance),
+		unsigned(composed.shown), decoration.barDrawn ? "true" : "false", int(decoration.barLeft),
+		int(decoration.barTop), unsigned(decoration.barInterior), unsigned(decoration.barFill));
 	FlushReply();
 }
 
@@ -2540,10 +2562,11 @@ void ReplyMovePreview(std::uint64_t request) noexcept
 	if (moving)
 	{
 		const FullEngineCoopClientPresentationMovePreview& preview = feedback.movePreview;
-		std::printf(",\"mover\":[%u,%u],\"preview\":{\"possible\":%s,\"grid\":%d,\"ap\":%d,\"available\":%d}",
+		std::printf(",\"mover\":[%u,%u],\"preview\":{\"possible\":%s,\"grid\":%d,\"ap\":%d,\"available\":%d,"
+			"\"armed\":%s}",
 			unsigned(feedback.selectedActor.slot), unsigned(feedback.selectedActor.incarnation),
 			preview.possible ? "true" : "false", int(preview.grid), int(preview.actionPoints),
-			int(preview.availablePoints));
+			int(preview.availablePoints), preview.armed ? "true" : "false");
 	}
 	std::printf(",\"text\":\"");
 	for (std::size_t index = 0; text && index < drawn.textLength && index < drawn.ascii.size(); ++index)

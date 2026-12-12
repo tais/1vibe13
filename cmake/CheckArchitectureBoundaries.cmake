@@ -8447,6 +8447,67 @@ foreach(coop_cursor_decoration_policy_forbidden IN ITEMS
   endif()
 endforeach()
 
+# Slice 8, part 3: the Screen draws the policy's decoration on the cursor it
+# just selected: the input from the server's previews, the turn, the merc's
+# fire mode and TOPTION_CTH_CURSOR; stock's TINYFONT1 number; the bar's
+# geometry, fill and colours from CursorStateModel; drawn only through sgp's
+# DecoratePresentationCursor. A decoration never fails the cursor, and a new
+# session or world starts the flash and the smoothing afresh.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp"
+  coop_cursor_decoration_screen_source)
+require_ordered_fragments(coop_cursor_decoration_screen_source
+  "The co-op cursor number's colours must be stock's"
+  "static_assert(FullEngineCoopClientCursorNumberWhite == FONT_MCOLOR_WHITE,"
+  "static_assert(FullEngineCoopClientCursorNumberDark == FONT_NEARBLACK,"
+  "void DecorateCursor(FullEngineCoopClientCursor choice) noexcept")
+extract_brace_bounded_slice(coop_cursor_decoration_screen_source
+  "void DecorateCursor(FullEngineCoopClientCursor choice) noexcept"
+  coop_cursor_decoration_screen_slice
+  "Cannot bound the co-op cursor decoration")
+require_ordered_fragments(coop_cursor_decoration_screen_slice
+  "The co-op Screen must compose the decoration from the server's previews and draw it only through sgp"
+  "if (presentation.state.sessionEpoch != CursorDecorationSession ||"
+  "presentation.state.worldGeneration != CursorDecorationWorld)"
+  "CursorDecorator.reset();"
+  "input.turnBasedCombat = TurnBasedCombat(presentation);"
+  "const FullEngineCoopClientPresentationMovePreview move = CurrentMovePreview();"
+  "const FullEngineCoopClientPresentationShotPreview shot = CurrentShotPreview();"
+  "input.singleShot = shooter != nullptr && shooter->weaponMode == WM_NORMAL;"
+  "input.chanceCursorOption = gGameSettings.fOptions[TOPTION_CTH_CURSOR] != FALSE;"
+  "record.composed = CursorDecorator.compose(input, FullEngineCoopClientMessageClock());"
+  "!GetPresentationCursorBox(box)"
+  "decoration.text.font = TINYFONT1;"
+  "decoration.text.background = FONT_MCOLOR_BLACK;"
+  "decoration.text.shadow = DEFAULT_SHADOW;"
+  "CursorStateModel::ComputeChanceBarGeometry("
+  "box.hotX, box.hotY, box.width, box.height, false, 0);"
+  "CursorStateModel::ChanceBarColors(record.composed.shown);"
+  "CursorStateModel::ChanceBarFillPixels("
+  "(void)DecoratePresentationCursor(decoration, &drawn);"
+  "LastCursorDecoration = record;")
+foreach(coop_cursor_decoration_screen_forbidden IN ITEMS
+    "gsCurrentActionPoints" "gbCtH" "gMouseBltOverride" "gsGlobalCursorYOffset" "SetFont("
+    "mprintf(" "LockMouseBuffer(" "DrawMouseText(" "DrawUICursor(" "SetCurrentCursorFromDatabase(")
+  string(FIND "${coop_cursor_decoration_screen_slice}"
+    "${coop_cursor_decoration_screen_forbidden}" coop_cursor_decoration_screen_position)
+  if(NOT coop_cursor_decoration_screen_position EQUAL -1)
+    message(FATAL_ERROR "The co-op cursor decoration must come from the previews and sgp's call: '${coop_cursor_decoration_screen_forbidden}'")
+  endif()
+endforeach()
+extract_brace_bounded_slice(coop_cursor_decoration_screen_source
+  "bool RefreshFullEngineCoopClientCursor() noexcept"
+  coop_cursor_decoration_refresh_slice
+  "Cannot bound the co-op cursor refresh")
+require_ordered_fragments(coop_cursor_decoration_refresh_slice
+  "Only a database cursor is decorated; the held item and the fallback arrow carry nothing"
+  "SetPresentationItemCursor(picture, frame)"
+  "LastCursorDecoration = {};"
+  "else if (SetPresentationCursorFromDatabase(CursorIndexFor(choice)))"
+  "DecorateCursor(choice);"
+  "return true;"
+  "if (SetPresentationCursorFromDatabase(CURSOR_NORMAL))"
+  "LastCursorDecoration = {};")
+
 # 11.17 follow-up: the loot marker at the merc's own feet is stock's hand too
 # (the top item with stock's auto placement), never the old ground list.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInteraction.cpp" coop_loot_marker_source)
@@ -9734,6 +9795,7 @@ require_ordered_fragments(coop_cursor_screen_source
   "const FullEngineCoopClientCursorInput input = CurrentCursorInput();"
   "const FullEngineCoopClientCursor choice = ChooseFullEngineCoopClientCursor(input);"
   "if (SetPresentationCursorFromDatabase(CursorIndexFor(choice)))"
+  "DecorateCursor(choice);"
   "if (SetPresentationCursorFromDatabase(CURSOR_NORMAL))")
 
 # 10.4: stock arrow-key scrolling on the client (moving stays a click): the

@@ -2,8 +2,10 @@
 from pathlib import Path
 import re
 import unittest
+from unittest import mock
 
 import full_engine_coop_installed_cursor as cursor
+from full_engine_coop_installed_process_smoke import SmokeFailure
 
 HEADER = Path(__file__).resolve().parents[1] / "Ja2" / "FullEngineCoopClientCursorPolicy.h"
 
@@ -26,6 +28,18 @@ class CursorProbeTests(unittest.TestCase):
                     "ConfirmExitWest": cursor.CONFIRM_EXIT_WEST, "MapFoot": cursor.MAP_FOOT,
                     "MapConfirm": cursor.MAP_CONFIRM, "AidActive": cursor.AID_ACTIVE}
         self.assertEqual({name: index for index, name in enumerate(names)}, expected)
+
+    def test_a_real_time_cursor_is_bare(self):
+        bare = {"kind": "cursor", "cursor": cursor.WALK, "decoration": {
+            "box": [17, 20, 35, 35], "number": {"shown": False}, "bar": {"shown": False}}}
+        with mock.patch.object(cursor, "cursor_reply", return_value=bare):
+            self.assertIs(cursor.bare_cursor(None, None, 0), bare)
+        for part in ("number", "bar"):
+            decorated = {"kind": "cursor", "cursor": cursor.WALK, "decoration": {
+                "box": [17, 20, 35, 35], "number": {"shown": part == "number"}, "bar": {"shown": part == "bar"}}}
+            with mock.patch.object(cursor, "cursor_reply", return_value=decorated):
+                with self.assertRaises(SmokeFailure):
+                    cursor.bare_cursor(None, None, 0)
 
 
 if __name__ == "__main__":

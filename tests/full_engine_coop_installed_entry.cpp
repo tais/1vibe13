@@ -612,6 +612,91 @@ void PollMeleeTrigger()
 	std::fflush(stdout);
 }
 
+// Fixture-only: "shot-trigger.txt" ("<slot> <incarnation>"), in the player's
+// turn of a battle: that merc, holding a gun in single-shot mode, is put on a
+// free tile three to five tiles from an enemy it then sees, facing it, where
+// an aimed shot is affordable, so the server's preview gives a real chance
+// for the cursor's chance bar (slice 8). Aiming and the shot are the player's
+// through the shipping client.
+void PollShotTrigger()
+{
+	static bool done = false;
+	const std::filesystem::path trigger("shot-trigger.txt");
+	if (done || !gfProgramIsRunning || !IsJa2TacticalWorldLoaded() || !std::filesystem::exists(trigger)) return;
+	done = true;
+	unsigned slot = 0, incarnation = 0;
+	bool parsed = false; // slot 0 is a real merc slot
+	if (FILE* file = std::fopen("shot-trigger.txt", "r"))
+	{
+		parsed = std::fscanf(file, "%u %u", &slot, &incarnation) == 2;
+		std::fclose(file);
+	}
+	std::error_code ignored;
+	std::filesystem::rename(trigger, "shot-trigger.consumed", ignored);
+	TacticalActor* merc = parsed ? ResolveJa2TacticalEntity(TacticalEntityId{static_cast<std::uint16_t>(slot), static_cast<std::uint32_t>(incarnation)}) : nullptr;
+	const auto refuse = [&](const char* why) {
+		std::printf("[co-op entry test] shot placement refused: actor=%u:%u; %s\n", slot, incarnation, why);
+		std::fflush(stdout);
+	};
+	if (!merc) { refuse("bad trigger"); return; }
+	if (!IsJa2TacticalCombatActive() || GetJa2TacticalCurrentTeam() != OUR_TEAM) { refuse("not the player's turn"); return; }
+	const OBJECTTYPE& hand = merc->inventory()[HANDPOS];
+	if (!hand.exists() || hand.usItem >= MAXITEMS || Item[hand.usItem].usItemClass != IC_GUN ||
+		merc->attackSelection().weaponMode() != WM_NORMAL)
+	{ refuse("no gun in single-shot mode in the hand"); return; }
+	const INT32 origin = merc->position().gridNo();
+	// The free tiles three to five tiles from the enemies, those the team sees
+	// now first, then nearest the merc's own tile.
+	std::vector<std::pair<INT32, std::pair<INT32, TacticalActor*>>> sites;
+	for (SoldierID id = gTacticalStatus.Team[ENEMY_TEAM].bFirstID; id <= gTacticalStatus.Team[ENEMY_TEAM].bLastID; ++id)
+	{
+		auto* candidate = GetJa2SoldierRepository().resolve(id);
+		if (!candidate || OK_ENEMY_MERC(candidate) == FALSE || candidate->position().level() != 0) continue;
+		INT16 x = 0, y = 0;
+		ConvertGridNoToXY(candidate->position().gridNo(), &x, &y);
+		for (INT16 dy = -5; dy <= 5; ++dy)
+			for (INT16 dx = -5; dx <= 5; ++dx)
+			{
+				if (x + dx < 0 || y + dy < 0 || x + dx >= WORLD_COLS || y + dy >= WORLD_ROWS) continue;
+				const INT32 grid = MAPROWCOLTOPOS(y + dy, x + dx);
+				const INT32 steps = PythSpacesAway(grid, candidate->position().gridNo());
+				if (steps < 3 || steps > 5 || (grid != origin && !NewOKDestination(merc, grid, TRUE, 0))) continue;
+				const bool seenNow = gbPublicOpplist[OUR_TEAM][candidate->identity().id()] == SEEN_CURRENTLY;
+				sites.push_back({(seenNow ? 0 : 1000) + PythSpacesAway(origin, grid), {grid, candidate}});
+			}
+	}
+	std::stable_sort(sites.begin(), sites.end(),
+		[](const auto& left, const auto& right) { return left.first < right.first; });
+	const auto look = [&](TacticalActor& foe) {
+		// Facing it at rest, as the melee placement does.
+		const UINT8 facing = GetDirectionFromGridNo(foe.position().gridNo(), merc);
+		(void)TacticalActorOrientation::setDirection(*merc, facing);
+		(void)TacticalActorOrientation::setDesiredDirection(*merc, facing);
+		HandleSight(merc, SIGHT_LOOK);
+		return merc->awareness().opponentKnowledge()[foe.identity().id()] == SEEN_CURRENTLY;
+	};
+	TacticalActor* enemy = nullptr;
+	std::size_t tried = 0;
+	INT16 cost = 0;
+	for (; tried < sites.size() && tried < 400 && !enemy; ++tried)
+	{
+		TacticalActor& foe = *sites[tried].second.second;
+		const INT32 grid = sites[tried].second.first;
+		if (grid != merc->position().gridNo() && !TeleportSoldier(merc, grid, TRUE)) continue;
+		if (!look(foe)) continue;
+		cost = CalcTotalAPsToAttack(merc, foe.position().gridNo(), TRUE, 0);
+		if (cost > 0 && cost <= merc->actionPoints().current()) enemy = &foe;
+	}
+	if (!enemy) { refuse("no tile three to five tiles from an enemy it sees"); return; }
+	const TacticalEntityId target = GetJa2TacticalEntityId(*enemy);
+	std::printf("[co-op entry test] shot placed: actor=%u:%u; target=%u:%u; grid=%d; target-grid=%d; distance=%d; "
+		"cost=%d; ap=%d; tried=%zu\n", slot, incarnation, unsigned(target.slot), unsigned(target.incarnation),
+		int(merc->position().gridNo()), int(enemy->position().gridNo()),
+		int(PythSpacesAway(merc->position().gridNo(), enemy->position().gridNo())), int(cost),
+		int(merc->actionPoints().current()), tried);
+	std::fflush(stdout);
+}
+
 // Fixture-only: "wound-trigger.txt" ("<slot> <incarnation>") wounds that merc
 // through the stock damage path (gunfire, so it bleeds), sets its hand item
 // aside and gives it a first-aid kit from the game data. Treating the wound is
@@ -2339,6 +2424,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollKnockOutTrigger();
 	PollClimbTrigger();
 	PollMeleeTrigger();
+	PollShotTrigger();
 	PollWoundTrigger();
 	PollDrinkTrigger();
 	PollContractTrigger();

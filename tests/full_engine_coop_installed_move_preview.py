@@ -11,8 +11,14 @@ left-click moves there (stock moves on one click in turn-based combat) and,
 for a merc walking with his weapon lowered, both clients show him arrive
 having spent exactly the previewed points. (Stock's cursor prices a walk
 with the weapon raised as a plain walk; that walk costs more, in stock as
-here.) A set mouse position, queued mouse input and the drawn feedback line,
-not painted pixels.
+here.)
+
+The walk cursor carries stock's number (slice 8): the server's price, on
+stock's point (16,14) of the cursor, in white; on a tile the merc can't
+afford it flashes white and near-black as stock's does, and it stays while
+the move is armed. A set mouse position, queued mouse input, the drawn
+feedback line and what the client reports drawing on its cursor, not
+painted pixels.
 """
 import argparse
 import json
@@ -21,7 +27,9 @@ import re
 import time
 
 from full_engine_coop_installed_battle_resume import prepare_run, start_new_battle, wait_for_player_turn
-from full_engine_coop_installed_cursor import STEPS, WALK, click, cursor_reply, mouse_at, wait_cursor
+from full_engine_coop_installed_cursor import (
+    RUN, STEPS, WALK, click, cursor_reply, mouse_at, wait_cursor, wait_selected,
+)
 from full_engine_coop_installed_movement import _actor, _states
 from full_engine_coop_installed_process_smoke import ProcessSupervisor, SmokeFailure, process_environment
 
@@ -30,6 +38,15 @@ APPLIED, TERMINAL_REFUSALS = 3, (2, 4, 5)
 # Stock's plain standing animation (AnimationStates): the weapon is lowered.
 STANDING = 1
 SHOWN = re.compile(r"^Move to grid (\d+) \| AP (-?\d+) of (-?\d+)( \| too few points)?")
+# Stock's cursor number (slice 8; DrawMouseText in Interface Cursors.cpp):
+# FONT_MCOLOR_WHITE, and FONT_NEARBLACK in the dark half of the flash a cost
+# above the merc's points gets (CURSORFLASH 150 ms white, INVALID_AP_HOLD
+# 500 ms dark).
+WHITE, DARK = 208, 141
+FLASH_WHITE_MS, FLASH_CYCLE_MS = 150, 650
+# The walk and the run cursor's number sits on stock's point (16,14) of the
+# cursor, whose box is 35 x 35 with its hotspot at (17,20) in this install.
+MOVE_NUMBER_POINT, MOVE_BOX = [16, 14], [17, 20, 35, 35]
 
 
 def parse_arguments(argv=None):
@@ -52,6 +69,37 @@ def shown_price(text):
     return int(match.group(1)), int(match.group(2)), int(match.group(3)), match.group(4) is None
 
 
+def shown_number(reply):
+    """The cursor's number from a CURSOR reply when the client composed it and
+    drew it on the cursor, else None."""
+    number = ((reply or {}).get("decoration") or {}).get("number") or {}
+    return number if number.get("shown") and number.get("drawn") else None
+
+
+def flash_color(flash_ms):
+    """The colour stock's flash gives the number `flash_ms` into its cycle."""
+    return WHITE if flash_ms % FLASH_CYCLE_MS < FLASH_WHITE_MS else DARK
+
+
+def check_move_number(cursor, preview):
+    """The walk or run cursor shows the server's price as stock's does: on its
+    point, not centred, flagged and coloured for what the merc can pay."""
+    number = shown_number(cursor)
+    box = (cursor.get("decoration") or {}).get("box")
+    if cursor.get("cursor") not in (WALK, RUN) or number is None:
+        raise SmokeFailure(f"the move cursor carries no number: {cursor}")
+    if number["value"] != preview["ap"] or number["invalid"] != (preview["ap"] > preview["available"]):
+        raise SmokeFailure(f"the cursor's number is not the server's price {preview}: {number}")
+    if number["point"] != MOVE_NUMBER_POINT or number["centred"] or box != MOVE_BOX:
+        raise SmokeFailure(f"the move number is not on stock's point {MOVE_NUMBER_POINT} of the box {MOVE_BOX}: "
+                           f"box {box}, number {number}")
+    if number["color"] != flash_color(number["flash_ms"]) or (not number["invalid"] and number["color"] != WHITE):
+        raise SmokeFailure(f"the cursor's number has colour {number['color']} at {number['flash_ms']} ms: {number}")
+    if (cursor.get("decoration") or {}).get("bar", {}).get("shown"):
+        raise SmokeFailure(f"the move cursor shows a chance bar: {cursor}")
+    return number
+
+
 def move_preview(probe, guard, deadline):
     reply = probe.receive(probe.send("MOVE_PREVIEW"), ("move_preview", "error"), deadline, guard)
     if reply.get("kind") != "move_preview":
@@ -60,34 +108,92 @@ def move_preview(probe, guard, deadline):
 
 
 def wait_priced(probe, guard, deadline, grid, within=20):
-    """Polls until the feedback holds the server's price for a move to `grid`
-    and the drawn line shows it; returns the last reply."""
+    """Polls until the feedback holds the server's price for a move to `grid`,
+    the drawn line shows it and the cursor carries it; returns the last move
+    reply, with the cursor reply under "cursor"."""
     until = min(deadline, time.monotonic() + within)
-    reply = {}
+    reply, cursor = {}, {}
     while time.monotonic() < until:
         reply = move_preview(probe, guard, deadline)
         shown = shown_price(reply.get("text"))
         if reply.get("moving") and reply["preview"]["grid"] == grid and shown and shown[0] == grid:
-            return reply
+            cursor = cursor_reply(probe, guard, deadline)
+            number = shown_number(cursor)
+            if cursor.get("cursor") in (WALK, RUN) and number and number["value"] == reply["preview"]["ap"]:
+                return dict(reply, cursor=cursor)
         time.sleep(0.1)
-    raise SmokeFailure(f"the move cursor never showed the server's price for grid {grid}: {reply}")
+    raise SmokeFailure(f"the move cursor never showed the server's price for grid {grid}: {reply}, cursor {cursor}")
+
+
+def affordable_reads(probe, guard, deadline, preview, reads=5):
+    """Five reads of the cursor over an affordable tile: the number in white."""
+    seen = []
+    for _ in range(reads):
+        number = check_move_number(cursor_reply(probe, guard, deadline), preview)
+        if number["invalid"] or number["color"] != WHITE:
+            raise SmokeFailure(f"an affordable move's number is not plain white: {number}")
+        seen.append(number["color"])
+        time.sleep(0.1)
+    return seen
+
+
+def flash_reads(probe, guard, deadline, preview, seconds=2.0, every=0.04):
+    """Reads the cursor over a tile the merc can't afford for `seconds`: every
+    read flags the number and colours it for its place in stock's flash, and
+    both colours show."""
+    until, reads = time.monotonic() + seconds, []
+    while time.monotonic() < until:
+        number = check_move_number(cursor_reply(probe, guard, deadline), preview)
+        if not number["invalid"]:
+            raise SmokeFailure(f"an unaffordable move's number is not flagged: {number}")
+        reads.append((number["flash_ms"], number["color"]))
+        time.sleep(every)
+    colours = {colour for _, colour in reads}
+    if colours != {WHITE, DARK}:
+        raise SmokeFailure(f"the unaffordable number never flashed both colours: {sorted(colours)} in {reads}")
+    return reads
 
 
 ARMED = " | click again to move"
 
 
 def wait_armed(probe, guard, deadline, grid, within=20):
-    """Stock's turn-based confirm mode (11.20): after the first click the drawn
-    line still prices `grid` and tells the next click moves."""
+    """Stock's turn-based confirm mode (11.20): after the first click the move
+    is armed, the drawn line still prices `grid` and tells the next click
+    moves, and the cursor keeps its number (slice 8, D1)."""
     until = min(deadline, time.monotonic() + within)
-    reply = {}
+    reply, cursor = {}, {}
     while time.monotonic() < until:
         reply = move_preview(probe, guard, deadline)
         shown = shown_price(reply.get("text"))
-        if shown and shown[0] == grid and ARMED in (reply.get("text") or ""):
-            return reply
+        if (reply.get("moving") and reply["preview"].get("armed") and shown and shown[0] == grid and
+                ARMED in (reply.get("text") or "")):
+            cursor = cursor_reply(probe, guard, deadline)
+            number = shown_number(cursor)
+            if number and number["value"] == reply["preview"]["ap"]:
+                check_move_number(cursor, reply["preview"])
+                return dict(reply, cursor=cursor)
         time.sleep(0.1)
-    raise SmokeFailure(f"the first click never armed the move to grid {grid}: {reply}")
+    raise SmokeFailure(f"the first click never armed the move to grid {grid}: {reply}, cursor {cursor}")
+
+
+def select_lowered(probe, probes, guard, deadline, tries=4):
+    """Tab (stock's next merc) until the Screen selects one of the player's
+    mercs standing with his weapon lowered; returns (merc, actor). Which merc
+    a client starts with varies between runs, and stock's cursor prices a
+    raised walk as a plain walk, which costs less."""
+    seen = []
+    for _ in range(tries):
+        merc = tuple(cursor_reply(probe, guard, deadline)["selected"])
+        actor = _actor(_states(probes, deadline, guard)[0], merc)
+        if actor["animation"] == STANDING:
+            return merc, actor
+        seen.append((list(merc), actor["animation"]))
+        reply = probe.receive(probe.send("SELECT_NEXT_INPUT"), ("select_next_input", "error"), deadline, guard)
+        if not reply.get("queued"):
+            raise SmokeFailure(f"Tab was not queued: {reply}")
+        wait_selected(probe, guard, deadline, lambda selected, merc=merc: selected != merc)
+    raise SmokeFailure(f"none of the player's mercs stands with his weapon lowered: {seen}")
 
 
 def candidate_tiles(state, merc, distance=3):
@@ -106,6 +212,39 @@ def candidate_tiles(state, merc, distance=3):
             nearest = min((max(abs(r - er), abs(c - ec)) for er, ec in enemies), default=0)
             tiles.append((-nearest, r * columns + c))
     return [grid for _, grid in sorted(tiles)]
+
+
+def centre_on(probe, guard, deadline, grid):
+    reply = probe.receive(probe.send("CENTER", grid), ("center", "error"), deadline, guard)
+    if reply.get("kind") != "center" or not reply.get("centred"):
+        raise SmokeFailure(f"the camera could not be put on grid {grid}: {reply}")
+
+
+def unaffordable_move(probe, guard, deadline, state, actor, step_cost, tries=8):
+    """A free tile far enough that the server prices the walk above the merc's
+    points: (grid, point, reply), or None. The camera is put on each tile
+    tried (a player scrolls there)."""
+    distance = max(4, actor["ap"] // max(step_cost, 1) + 2)
+    tried = []
+    for far in (distance, distance + 3, distance + 6):
+        for grid in candidate_tiles(state, actor, far)[:3]:
+            if len(tried) >= tries:
+                return None
+            tried.append(grid)
+            centre_on(probe, guard, deadline, grid)
+            point = screen_point(probe, guard, deadline, grid)
+            if point is None:
+                continue
+            mouse_at(probe, guard, deadline, *point)
+            try:
+                wait_cursor(probe, guard, deadline, WALK, within=4)
+                answered = wait_priced(probe, guard, deadline, grid, within=8)
+            except SmokeFailure:
+                continue
+            if not answered["preview"]["possible"]:
+                return grid, point, answered
+            break  # affordable: farther out
+    return None
 
 
 def screen_point(probe, guard, deadline, grid, within=5):
@@ -156,14 +295,10 @@ def main(argv=None):
         probes, guard, states = wait_for_player_turn(clients, server, timeout)
         deadline = time.monotonic() + timeout
         owner = probes[0]
-        merc = tuple(cursor_reply(owner, guard, deadline)["selected"])
+        merc, actor = select_lowered(owner, probes, guard, deadline)
         state = _states(probes, deadline, guard)[0]
-        actor = _actor(state, merc)
         evidence["merc"] = {"id": list(merc), "grid": actor["grid"], "ap": actor["ap"],
                             "animation": actor["animation"]}
-        if actor["animation"] != STANDING:
-            raise SmokeFailure(f"merc {merc} stands in animation {actor['animation']}, not with his weapon "
-                               "lowered; stock's cursor prices a raised walk lower than it costs")
         reply = owner.receive(owner.send("CENTER", actor["grid"]), ("center", "error"), deadline, guard)
         if reply.get("kind") != "center" or not reply.get("centred"):
             raise SmokeFailure(f"the camera could not be put on the merc: {reply}")
@@ -187,10 +322,24 @@ def main(argv=None):
         evidence["priced"] = [{"grid": grid, "point": list(point), "reply": reply} for grid, point, reply in priced]
         if len(priced) < 2:
             raise SmokeFailure(f"fewer than two free tiles three steps from merc {merc} were priced")
+        for _, _, reply in priced:
+            check_move_number(reply["cursor"], reply["preview"])
+        # A tile the merc can't afford: stock's flash on the number.
+        step_cost = min(reply["preview"]["ap"] for _, _, reply in priced) // 3
+        far = unaffordable_move(owner, guard, deadline, state, actor, step_cost)
+        if far is None:
+            raise SmokeFailure(f"no free tile the server prices above merc {merc}'s {actor['ap']} points")
+        evidence["unaffordable"] = {"grid": far[0], "point": list(far[1]), "reply": far[2],
+                                    "reads": flash_reads(owner, guard, deadline, far[2]["preview"])}
         # Back to the first tile, the walk away from the enemies.
-        grid, point, _ = priced[0]
+        grid = priced[0][0]
+        centre_on(owner, guard, deadline, actor["grid"])
+        point = screen_point(owner, guard, deadline, grid)
+        if point is None:
+            raise SmokeFailure(f"grid {grid} left the map view after the camera came back to merc {merc}")
         mouse_at(owner, guard, deadline, *point)
         answered = wait_priced(owner, guard, deadline, grid)
+        evidence["affordable_colours"] = affordable_reads(owner, guard, deadline, answered["preview"])
         preview = answered["preview"]
         shown_grid, cost, available, affordable = shown_price(answered["text"])
         if (shown_grid, cost, available, affordable) != (grid, preview["ap"], preview["available"],
@@ -237,9 +386,11 @@ def main(argv=None):
         evidence["passed"] = True
         other = priced[1]
         print(f"PASS: client A's move cursor showed the server's price for merc {merc[0]}:{merc[1]} (grid "
-              f"{grid}: {cost} AP of {available}; grid {other[0]}: {other[2]['preview']['ap']} AP); the first "
-              f"left-click armed the move (stock's confirm mode, nothing sent), the second walked there and both "
-              f"clients show {before} -> {after} points.", flush=True)
+              f"{grid}: {cost} AP of {available}; grid {other[0]}: {other[2]['preview']['ap']} AP), in white on "
+              f"stock's point {MOVE_NUMBER_POINT} of the cursor, and flashed white and near-black for grid "
+              f"{far[0]} ({far[2]['preview']['ap']} AP); the first left-click armed the move (stock's confirm mode, "
+              f"nothing sent, the number stayed), the second walked there and both clients show {before} -> "
+              f"{after} points.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

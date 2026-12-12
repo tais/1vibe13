@@ -10082,3 +10082,94 @@ Negative controls:
   in burst.
 - Ratchet, on a copy of the tree: the turn-based gate removed and `Text.h`
   included. The ratchet reported both.
+
+## Slice 8, part 3: the Screen draws stock's number and bar on the cursor
+
+The client's cursor now carries stock's AP number and chance-to-hit bar.
+When the per-frame cursor refresh has selected a cursor from the database,
+the Screen composes the decoration with part 2's policy. The inputs are:
+- the server's move and shot previews, for exactly the hovered tile or the
+  locked shot;
+- whether the battle is turn-based;
+- the selected merc's fire mode (a bar only for a single shot);
+- the player's `TOPTION_CTH_CURSOR`;
+- the steady millisecond clock.
+
+When there is something to draw, the Screen asks sgp for the cursor's box
+and draws through `DecoratePresentationCursor` (part 1):
+- The number is printed in `TINYFONT1`, over no background, with the
+  default shadow. Its colours are stock's white (208) and near-black (141),
+  checked against `Font Control.h` by `static_assert`.
+- The bar's geometry, fill and colours come from `CursorStateModel`.
+
+Rules around the drawing:
+- A decoration that fails to draw leaves the plain cursor.
+- The held item's picture and the fallback arrow carry nothing.
+- A new session or world restarts the flash and the smoothing.
+
+The test client's `CURSOR` reply now has a `"decoration"` record: the box,
+the composed number and bar, and what sgp reported drawing. `MOVE_PREVIEW`
+reports `armed`. The command strip's text lines are still there; parts 4
+(E3) and 5 (E5) remove them.
+
+Installed evidence:
+- **Move preview** (untouched starter battle). Merc 0:1's walk cursor showed
+  the server's price, in white, on stock's point (16,14):
+  - grid 5353: 33 AP of 100;
+  - grid 4390: 30 AP.
+
+  The walk cursor is 35 x 35 with its hotspot at (17,20), which answers the
+  design's open question N2. Over grid 2962, priced at 237 AP of 100, the
+  number was flagged invalid. Reads every 40 ms for 2 s each matched their
+  place in the 650 ms cycle, and both colours were seen. The first click
+  armed the move and the number stayed (D1). The second click walked
+  there: 100 -> 67 points.
+- **Fire preview** (untouched). The target cursor is 35 x 35 with its
+  hotspot at (17,17). The shot's cost was centred: 29, then 33 at aim 1.
+  The bar was shown and drawn at left 0, top 0, with 33 pixels inside. The
+  chance was 0%, because the starter battle's enemies stand beyond the
+  gun's range (as recorded for 10.8), so the bar was empty. Off the enemy
+  the walk cursor came back with no bar; its number, a priced move, sat on
+  the walk point.
+- **Close shot** (seeded with the new `--close-shot` mode). The test host
+  put the selected merc 0:1 5 tiles from enemy 263:10, which it then saw
+  (`shot-trigger.txt`, on the melee placement's pattern):
+  - the chance was 50% at aim 0 and at aim 1;
+  - the shot's cost was 28, then 32, centred;
+  - the bar settled at 49, one below the chance, as stock's
+    `(gbCtH + chance) / 2` does after a rise, with 16 of 33 pixels filled;
+  - the shot at aim 1 cost exactly the previewed 32 points (100 -> 68) on
+    both clients.
+- **Cursor probe** (peaceful A9, real time). Neither the walk cursor nor the
+  target cursor carried a number or a bar.
+- Text placement in this install (N6): the centred two-digit cost prints at
+  (12,13); a three-digit walk number at (8,10).
+
+Negative controls (each a mutated client build, run once and then
+restored):
+- A, the Screen's `DecoratePresentationCursor` call removed: both probes
+  fail. The move probe saw the server price six tiles and the policy
+  compose each number, but sgp reported nothing drawn, so no tile counted.
+  The fire probe failed with "the aim feedback never showed the server's
+  numbers for the shot", its cursor record again showing nothing drawn.
+- B, the flash's elapsed time pinned to 0, so every read is
+  self-consistent but white: the move probe fails with "the unaffordable
+  number never flashed both colours: [208]" after 26 reads.
+- C, the walk number centred and the shot's cost moved to the walk point:
+  the move probe fails with "the move number is not on stock's point
+  [16, 14]", and the fire probe with "the target cursor's number is not the
+  shot's cost ..., centred".
+- Ratchet, on a copy of the tree: the refresh's `DecorateCursor(choice)`
+  removed, `gsCurrentActionPoints` read in `DecorateCursor`, and the
+  near-black `static_assert` dropped. The ratchet reported all four: the
+  call missing from both the refresh slice and the 10.5 block, the
+  forbidden global, and the missing assert.
+
+The first run of B never reached the flash. Client A had started with a
+merc standing with its weapon raised, and the move probe refused that
+merc before any cursor check. Which merc a client starts with varies
+between runs (0:1 and 1:2 both appeared today), so any run could abort
+there. The probe now presses Tab (`SELECT_NEXT_INPUT`, the player's own
+next-merc key) until a merc stands with its weapon lowered. Its unit test
+covers the Tab path; the final run started on a lowered merc and pressed
+none.

@@ -1,6 +1,7 @@
 #include "FullEngineCoopClientScreen.h"
 
 #include "FullEngineCoopClientController.h"
+#include "FullEngineCoopClientCursorDecoration.h"
 #include "FullEngineCoopClientCursorPolicy.h"
 #include "FullEngineCoopClientDoorMenuPolicy.h"
 #include "FullEngineCoopClientEdgeScroll.h"
@@ -43,6 +44,7 @@
 
 #include "Cursor Control.h"
 #include "Cursors.h"
+#include "CursorStateModel.h"
 #include "Font Control.h"
 #include "MercTextBox.h"
 #include "message.h"
@@ -76,6 +78,8 @@
 #include <array>
 #include <cstdarg>
 #include <cwchar>
+#include <iterator>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -5356,6 +5360,123 @@ namespace
 {
 FullEngineCoopClientCursor LastCursorChoice = FullEngineCoopClientCursor::Normal;
 
+// Stock's AP number and chance bar on the cursor (slice 8).
+FullEngineCoopClientCursorDecorator CursorDecorator;
+FullEngineCoopClientCursorDecorationRecord LastCursorDecoration;
+std::uint64_t CursorDecorationSession = 0;
+std::uint64_t CursorDecorationWorld = 0;
+static_assert(FullEngineCoopClientCursorNumberWhite == FONT_MCOLOR_WHITE,
+	"the cursor number's colour must be stock's FONT_MCOLOR_WHITE");
+static_assert(FullEngineCoopClientCursorNumberDark == FONT_NEARBLACK,
+	"the cursor number's flash colour must be stock's FONT_NEARBLACK");
+
+bool FitsInt16(int value) noexcept
+{
+	return value >= (std::numeric_limits<INT16>::min)() && value <= (std::numeric_limits<INT16>::max)();
+}
+
+// The policy chooses from the authority's previews; sgp draws into the
+// cursor's box as stock's DrawMouseText and DrawChanceToHitBars do. A failed
+// decoration never fails the cursor: its plain picture is already drawn.
+void DecorateCursor(FullEngineCoopClientCursor choice) noexcept
+{
+	FullEngineCoopClientCursorDecorationRecord record;
+	FullEngineCoopClientPresentationView presentation;
+	if (!GetFullEngineCoopClientRuntime().presentationView(presentation) || presentation.snapshot == nullptr)
+	{
+		LastCursorDecoration = record;
+		return;
+	}
+	// Another session or world starts stock's smoothing and flash afresh.
+	if (presentation.state.sessionEpoch != CursorDecorationSession ||
+		presentation.state.worldGeneration != CursorDecorationWorld)
+	{
+		CursorDecorator.reset();
+		CursorDecorationSession = presentation.state.sessionEpoch;
+		CursorDecorationWorld = presentation.state.worldGeneration;
+	}
+	FullEngineCoopClientCursorDecorationInput input;
+	input.cursor = choice;
+	input.turnBasedCombat = TurnBasedCombat(presentation);
+	const FullEngineCoopClientPresentationMovePreview move = CurrentMovePreview();
+	input.movePriced = move.ready;
+	input.moveCost = move.actionPoints;
+	input.movePoints = move.availablePoints;
+	const FullEngineCoopClientPresentationShotPreview shot = CurrentShotPreview();
+	input.shotPriced = shot.ready;
+	input.shotCost = shot.actionPoints;
+	input.shotPoints = shot.availablePoints;
+	input.shotChance = shot.chance;
+	const TacticalActorSnapshot* const shooter = presentation.snapshot->find(Controller.selectedActor());
+	input.singleShot = shooter != nullptr && shooter->weaponMode == WM_NORMAL;
+	input.chanceCursorOption = gGameSettings.fOptions[TOPTION_CTH_CURSOR] != FALSE;
+	record.option = input.chanceCursorOption;
+	record.composed = CursorDecorator.compose(input, FullEngineCoopClientMessageClock());
+	PresentationCursorBox box;
+	if ((!record.composed.number && !record.composed.bar) || !GetPresentationCursorBox(box))
+	{
+		LastCursorDecoration = record;
+		return;
+	}
+	record.boxKnown = true;
+	record.hotX = box.hotX;
+	record.hotY = box.hotY;
+	record.width = box.width;
+	record.height = box.height;
+	PresentationCursorDecoration decoration;
+	if (record.composed.number)
+	{
+		// Stock's %d in TINYFONT1 over no background, with the default shadow.
+		decoration.text.font = TINYFONT1;
+		swprintf(decoration.text.text, L"%d", static_cast<int>(record.composed.value));
+		decoration.text.foreground = record.composed.color;
+		decoration.text.background = FONT_MCOLOR_BLACK;
+		decoration.text.shadow = DEFAULT_SHADOW;
+		decoration.text.centred = record.composed.centred ? TRUE : FALSE;
+		decoration.text.x = record.composed.x;
+		decoration.text.y = record.composed.y;
+	}
+	if (record.composed.bar)
+	{
+		// Stock's one bar for a single shot: its geometry, fill and colours.
+		const CursorStateModel::ChanceBarGeometry geometry = CursorStateModel::ComputeChanceBarGeometry(
+			box.hotX, box.hotY, box.width, box.height, false, 0);
+		if (geometry.drawable() && FitsInt16(geometry.left) && FitsInt16(geometry.right) &&
+			FitsInt16(geometry.top) && FitsInt16(geometry.top + 3))
+		{
+			const CursorStateModel::ChanceBarPalette colours =
+				CursorStateModel::ChanceBarColors(record.composed.shown);
+			const auto rgb = [](CursorStateModel::ChanceBarRgb colour)
+			{ return FROMRGB(colour.red, colour.green, colour.blue); };
+			PresentationCursorBar& bar = decoration.bars[0];
+			bar.left = static_cast<INT16>(geometry.left);
+			bar.right = static_cast<INT16>(geometry.right);
+			bar.top = static_cast<INT16>(geometry.top);
+			bar.interior = static_cast<UINT16>(geometry.interiorPixels);
+			bar.fill = static_cast<UINT16>(CursorStateModel::ChanceBarFillPixels(
+				static_cast<std::size_t>(geometry.interiorPixels), record.composed.shown));
+			bar.borderTop = rgb(colours.borderTop);
+			bar.borderBottom = rgb(colours.borderBottom);
+			bar.bar = rgb(colours.bar);
+			bar.background = rgb(colours.background);
+			bar.lowerBar = rgb(colours.lowerBar);
+			bar.lowerBackground = rgb(colours.lowerBackground);
+			decoration.barCount = 1;
+			record.barLeft = bar.left;
+			record.barTop = bar.top;
+			record.barInterior = bar.interior;
+			record.barFill = bar.fill;
+		}
+	}
+	PresentationCursorDecorated drawn;
+	(void)DecoratePresentationCursor(decoration, &drawn);
+	record.numberDrawn = drawn.text != FALSE;
+	record.numberX = drawn.textX;
+	record.numberY = drawn.textY;
+	record.barDrawn = drawn.bars != 0;
+	LastCursorDecoration = record;
+}
+
 UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 {
 	using Cursor = FullEngineCoopClientCursor;
@@ -5490,6 +5611,11 @@ FullEngineCoopClientCursor GetFullEngineCoopClientCursorChoice() noexcept
 	return LastCursorChoice;
 }
 
+void GetFullEngineCoopClientCursorDecoration(FullEngineCoopClientCursorDecorationRecord& record) noexcept
+{
+	record = LastCursorDecoration;
+}
+
 const FullEngineCoopClientMapPlot* GetFullEngineCoopClientMapPlot() noexcept
 {
 	return MapShown ? &MapPlot : nullptr;
@@ -5551,17 +5677,21 @@ bool RefreshFullEngineCoopClientCursor() noexcept
 				SetPresentationItemCursor(picture, frame))
 			{
 				LastCursorChoice = choice;
+				LastCursorDecoration = {};
 				return true;
 			}
 		}
 		else if (SetPresentationCursorFromDatabase(CursorIndexFor(choice)))
 		{
 			LastCursorChoice = choice;
+			// Stock's AP number and chance bar on this cursor (slice 8).
+			DecorateCursor(choice);
 			return true;
 		}
 		if (SetPresentationCursorFromDatabase(CURSOR_NORMAL))
 		{
 			LastCursorChoice = FullEngineCoopClientCursor::Normal;
+			LastCursorDecoration = {};
 			return true;
 		}
 	}

@@ -115,6 +115,11 @@ bool RefreshFullEngineCoopClientCursor() noexcept;
 // for read-only diagnostics.
 enum class FullEngineCoopClientCursor : std::uint8_t;
 FullEngineCoopClientCursor GetFullEngineCoopClientCursorChoice() noexcept;
+// What the last refresh drew on the cursor, stock's AP number and chance bar
+// (slice 8; FullEngineCoopClientCursorDecoration.h), for read-only
+// diagnostics.
+struct FullEngineCoopClientCursorDecorationRecord;
+void GetFullEngineCoopClientCursorDecoration(FullEngineCoopClientCursorDecorationRecord& record) noexcept;
 class FullEngineCoopClientMapPlot;
 // The strategic map's route plot (S1), for the test driver; null while the
 // map is not shown.

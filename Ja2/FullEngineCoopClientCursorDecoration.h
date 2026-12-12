@@ -139,4 +139,25 @@ private:
 	std::uint8_t shown_ = 0;
 };
 
+// What the Screen last put on the cursor, for the test driver: the policy's
+// answer and what sgp reported drawing.
+struct FullEngineCoopClientCursorDecorationRecord
+{
+	FullEngineCoopClientCursorDecoration composed;
+	bool option = false;             // TOPTION_CTH_CURSOR as read
+	bool boxKnown = false;           // the cursor's box, from sgp
+	std::int16_t hotX = 0;
+	std::int16_t hotY = 0;
+	std::uint16_t width = 0;
+	std::uint16_t height = 0;
+	bool numberDrawn = false;
+	std::int16_t numberX = 0;        // where the text was printed
+	std::int16_t numberY = 0;
+	bool barDrawn = false;
+	std::int16_t barLeft = 0;
+	std::int16_t barTop = 0;
+	std::uint16_t barInterior = 0;
+	std::uint16_t barFill = 0;
+};
+
 #endif

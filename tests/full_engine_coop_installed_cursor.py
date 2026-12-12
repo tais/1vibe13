@@ -5,9 +5,10 @@ Two clients win the starter battle (seeded) and A9 stays loaded for peaceful
 play. On client A, with the mouse over the map, the tactical view shows the
 walk cursor; R (stock's run) switches it to the run cursor and back; a right-click
 (stock's action cursor, with the merc's gun) shows the target cursor and Esc
-ends it; over the TEAM panel it is the plain arrow. Queued key and mouse
-input, a set mouse position and the cursor the Screen chose, not painted
-pixels.
+ends it; over the TEAM panel it is the plain arrow. In real time out of
+combat neither the walk nor the target cursor carries stock's AP number or
+chance bar (slice 8). Queued key and mouse input, a set mouse position and
+the cursor the Screen chose, not painted pixels.
 """
 import argparse
 import json
@@ -138,6 +139,16 @@ def look_turn(probes, guard, deadline):
     raise SmokeFailure(f"the look click did not turn merc {selected} to {want} on both clients: {directions}")
 
 
+def bare_cursor(probe, guard, deadline):
+    """The cursor reply when it carries no number and no bar (real time, out of
+    combat, nothing locked); fails otherwise."""
+    reply = cursor_reply(probe, guard, deadline)
+    decoration = reply.get("decoration") or {}
+    if (decoration.get("number") or {}).get("shown") or (decoration.get("bar") or {}).get("shown"):
+        raise SmokeFailure(f"the real-time cursor {reply.get('cursor')} carries a decoration: {decoration}")
+    return reply
+
+
 def mouse_at(probe, guard, deadline, x, y):
     reply = probe.receive(probe.send("MOUSE_AT", x, y), ("mouse_at", "error"), deadline, guard)
     if reply.get("kind") != "mouse_at":
@@ -191,6 +202,7 @@ def main(argv=None):
         map_point = (width // 2, layout["viewport_bottom"] // 2)
         mouse_at(probe, guard, deadline, *map_point)
         steps.append(("mouse over the map", wait_cursor(probe, guard, deadline, WALK)))
+        steps.append(("real time: the walk cursor bare", bare_cursor(probe, guard, deadline)["decoration"]))
         # Stock's wheel in the move cursor: down selects the next merc, up the
         # previous one.
         first = tuple(cursor_reply(probe, guard, deadline)["selected"])
@@ -208,6 +220,7 @@ def main(argv=None):
         steps.append(("R again: walk", wait_cursor(probe, guard, deadline, WALK)))
         click(probe, guard, deadline, *map_point, "RIGHT")
         steps.append(("right-click: the gun's action cursor", wait_cursor(probe, guard, deadline, TARGET)))
+        steps.append(("real time: the target cursor bare", bare_cursor(probe, guard, deadline)["decoration"]))
         press(probe, guard, deadline, "ESC")
         steps.append(("Esc: done aiming", wait_cursor(probe, guard, deadline, WALK)))
         mouse_at(probe, guard, deadline, 100, (layout["viewport_bottom"] + height) // 2)
@@ -225,7 +238,7 @@ def main(argv=None):
         print("PASS: client A's tactical cursor followed the action: walk over the map (the wheel selected the next "
               "merc and back; L and a click turned him), run with R, target "
               "after a right-click (stock's action cursor), walk again after Esc, the plain arrow over the TEAM "
-              "panel.", flush=True)
+              "panel; in real time neither the walk nor the target cursor carried a number or a bar.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)
