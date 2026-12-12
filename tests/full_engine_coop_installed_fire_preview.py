@@ -6,18 +6,15 @@ On client A the camera is put on a seen enemy. With the mouse on its body the
 move cursor turns into the selected merc's gun cursor by itself and locks
 onto the enemy at the first aim level, as stock's does in turn-based combat;
 off the enemy the walk cursor comes back. The server answers a preview for
-exactly the locked shot and the aim feedback line shows its chance to hit and
-its action-point cost, the numbers stock's targeting cursor shows. A
-right-click adds an aim level (stock) and the numbers follow. A left-click
-fires at that aim: the shot is applied and the merc spends exactly the
-previewed points on both clients.
-
-The target cursor carries stock's decoration (slice 8): the shot's cost
-centred on it and one chance bar for the server's chance, smoothed as
-stock's (it settles on the chance, or one below after a rise), with stock's
-geometry and fill on the 35 x 35 cursor. Off the enemy no bar shows. A set
-mouse position, queued mouse input, the drawn feedback line and what the
-client reports drawing on its cursor, not painted pixels.
+exactly the locked shot and the target cursor carries stock's decoration
+(slice 8): the shot's cost centred on it and one chance bar for the
+server's chance, smoothed as stock's (it settles on the chance, or one
+below after a rise), with stock's geometry and fill on the 35 x 35 cursor.
+Off the enemy no bar shows. A right-click adds an aim level (stock) and the
+numbers follow. A left-click fires at that aim: the shot is applied and the
+merc spends exactly the previewed points on both clients. A set mouse
+position, queued mouse input and what the client reports drawing on its
+cursor, not painted pixels.
 
 The starter battle's enemies stand beyond the guns' range, so the untouched
 run's chance is 0. With --close-shot the test host first puts the selected
@@ -41,7 +38,6 @@ from full_engine_coop_installed_process_smoke import (
 
 ROOT = Path(__file__).resolve().parents[1]
 APPLIED, TERMINAL_REFUSALS = 3, (2, 4, 5)
-SHOWN = re.compile(r"\| hit (\d+)% \| AP (-?\d+) of (-?\d+) \| click to fire")
 # Stock's target cursor in this install: 35 x 35, hotspot (17,17); its one
 # bar (DrawChanceToHitBars) runs from column 0 to 34 on row 0 with 33 pixels
 # inside.
@@ -69,12 +65,6 @@ def aim_preview(probe, guard, deadline):
     if reply.get("kind") != "aim_preview":
         raise SmokeFailure(f"the client did not report its aim: {reply}")
     return reply
-
-
-def shown_numbers(text):
-    """(chance, cost, available) from the drawn feedback line, or None."""
-    match = SHOWN.search(text or "")
-    return tuple(int(value) for value in match.groups()) if match else None
 
 
 def shown_bar(reply):
@@ -115,16 +105,15 @@ def check_target_decoration(cursor, preview):
 
 
 def wait_answered(probe, guard, deadline, aim=None, within=20, settle=1.0):
-    """Polls until the Screen aims at an actor (at `aim`, when given), shows the
-    server's answer for exactly that shot and its cursor carries it; then
+    """Polls until the Screen aims at an actor (at `aim`, when given), holds
+    the server's answer for exactly that shot and its cursor carries it; then
     waits up to `settle` seconds for the bar to settle. Returns the last aim
     reply, with the cursor reply under "cursor"."""
     until = min(deadline, time.monotonic() + within)
     reply, cursor = {}, {}
     while time.monotonic() < until:
         reply = aim_preview(probe, guard, deadline)
-        if (reply.get("aiming") and (aim is None or reply["aim"] == aim) and reply["preview"]["ready"] and
-                shown_numbers(reply.get("text"))):
+        if reply.get("aiming") and (aim is None or reply["aim"] == aim) and reply["preview"]["ready"]:
             cursor = cursor_reply(probe, guard, deadline)
             number, bar = shown_number(cursor), shown_bar(cursor)
             if (cursor.get("cursor") == TARGET and number and bar and number["value"] == reply["preview"]["ap"] and
@@ -132,7 +121,7 @@ def wait_answered(probe, guard, deadline, aim=None, within=20, settle=1.0):
                 break
         time.sleep(0.1)
     else:
-        raise SmokeFailure(f"the aim feedback never showed the server's numbers for the shot: {reply}, "
+        raise SmokeFailure(f"the target cursor never showed the server's numbers for the shot: {reply}, "
                            f"cursor {cursor}")
     settled = min(deadline, time.monotonic() + settle)
     while True:
@@ -321,9 +310,7 @@ def main(argv=None):
             answered = wait_answered(owner, guard, deadline, aim=1)
         shooter, target = tuple(answered["shooter"]), tuple(answered["target"])
         preview = answered["preview"]
-        chance, cost, available = shown_numbers(answered["text"])
-        if (chance, cost, available) != (preview["chance"], preview["ap"], preview["available"]):
-            raise SmokeFailure(f"the drawn line does not show the server's numbers: {answered}")
+        chance, cost, available = preview["chance"], preview["ap"], preview["available"]
         check_target_decoration(answered["cursor"], preview)
         if not preview["possible"] or cost <= 0 or not 0 <= chance <= 100:
             raise SmokeFailure(f"the server did not offer a shot to fire: {preview}")
@@ -356,8 +343,8 @@ def main(argv=None):
         if "second" in evidence:
             aims += f"; aim {answered['aim']}: hit {chance}%, {cost} AP"
         bar = shown_bar(answered["cursor"])
-        print(f"PASS: client A aimed merc {shooter[0]}:{shooter[1]} at {target[0]}:{target[1]} and its feedback "
-              f"showed the server's preview ({aims}, of {available}); the target cursor carried the cost {cost} "
+        print(f"PASS: client A aimed merc {shooter[0]}:{shooter[1]} at {target[0]}:{target[1]} and held the "
+              f"server's preview ({aims}, of {available}); the target cursor carried the cost {cost} "
               f"centred and a chance bar settled at {bar['value']} for {bar['chance']}% ({bar['fill']} of "
               f"{bar['interior']} pixels), none off the enemy; a left-click fired at aim {answered['aim']} and "
               f"both clients show {before} -> {after} points.", flush=True)

@@ -498,13 +498,6 @@ public:
 		return false;
 	}
 
-	bool captureControlFeedbackText(FullEngineCoopClientPresentationControlFeedbackTextPlan& output) const noexcept
-	{
-		if (!interfaceReady_ || !passiveUi_.ready()) return false;
-		output = passiveUi_.model().controlFeedback;
-		return true;
-	}
-
 	bool captureDamage(FullEngineCoopClientPassiveDamageNumbers& output) const noexcept
 	{
 		if (!interfaceReady_ || !passiveUi_.ready()) return false;
@@ -1097,12 +1090,6 @@ bool CaptureFullEngineCoopClientPresentationPortraitPoint(TacticalEntityId actor
 bool ResolveFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept
 {
 	return Composition().adapter.resolveHover(output);
-}
-
-bool CaptureFullEngineCoopClientPresentationControlFeedbackText(
-	FullEngineCoopClientPresentationControlFeedbackTextPlan& output) noexcept
-{
-	return Composition().adapter.captureControlFeedbackText(output);
 }
 
 bool CaptureFullEngineCoopClientPresentationDamage(FullEngineCoopClientPassiveDamageNumbers& output) noexcept

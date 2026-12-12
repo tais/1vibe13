@@ -205,11 +205,6 @@ bool CaptureFullEngineCoopClientPresentationPortraitPoint(TacticalEntityId actor
 // The actor under the mouse now, for input (11.1): false when the view cannot
 // tell (not ready or resynchronizing); an empty label when there is none.
 bool ResolveFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept;
-// The control feedback line the tactical view drew last (its text plan), for
-// read-only diagnostics.
-struct FullEngineCoopClientPresentationControlFeedbackTextPlan;
-bool CaptureFullEngineCoopClientPresentationControlFeedbackText(
-	FullEngineCoopClientPresentationControlFeedbackTextPlan& output) noexcept;
 // The damage numbers the tactical view floated last (10.6b), for diagnostics.
 struct FullEngineCoopClientPassiveDamageNumbers;
 bool CaptureFullEngineCoopClientPresentationDamage(FullEngineCoopClientPassiveDamageNumbers& output) noexcept;

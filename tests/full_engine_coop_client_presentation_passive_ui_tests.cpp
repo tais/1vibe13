@@ -764,16 +764,19 @@ void TestControlFeedbackAndExactTargetMarkerRefresh()
 	attack.attackTarget = {7, 9};
 	attack.attackAimTime = 4;
 	CHECK(ui.updateControlFeedback(snapshot, attack) &&
+		ui.model().controlFeedback.feedback.mode == Mode::Attack &&
 		ui.model().controlFeedback.feedback.attackTarget ==
 			(TacticalEntityId{7, 9}) &&
-		std::strcmp(ui.model().controlFeedback.ascii.data(),
-			"Fire target 7:9 grid 42 level 1 | aim 4 | click to fire, right-click aim") == 0 &&
+		ui.model().controlFeedback.feedback.attackTargetGrid == 42 &&
+		ui.model().controlFeedback.feedback.attackTargetLevel == 1 &&
+		ui.model().controlFeedback.feedback.attackAimTime == 4 &&
+		ui.model().controlFeedback.feedback.turnBased &&
 		std::count_if(ui.model().markers.begin(), ui.model().markers.end(),
 			[](const auto& marker) { return marker.targeted; }) == 1 &&
 		ui.model().markers[1].targeted &&
 		FullEngineCoopClientPassiveMarkerColor(ui.model().markers[1]) ==
 			FullEngineCoopClientPassiveUiColor::TargetRoof,
-		"attack mode publishes exact native text and one distinct target marker");
+		"attack mode publishes the exact authority target and one distinct target marker");
 
 	// A gun aimed with no actor (nothing picked yet, or a tile) keeps the view:
 	// it used to fail the refresh, which dropped the whole tactical view.
@@ -781,15 +784,18 @@ void TestControlFeedbackAndExactTargetMarkerRefresh()
 	untargeted.attackTarget = {};
 	untargeted.attackAimTime = 1;
 	CHECK(ui.updateControlFeedback(snapshot, untargeted) &&
-		std::strcmp(ui.model().controlFeedback.ascii.data(),
-			"Fire: point at an enemy or click a tile | right-click cancels") == 0 &&
+		ui.model().controlFeedback.feedback.mode == Mode::Attack &&
+		!ui.model().controlFeedback.feedback.attackTarget.valid() &&
+		ui.model().controlFeedback.feedback.attackTargetGrid == -1 &&
+		ui.model().controlFeedback.feedback.attackAimTime == 1 &&
 		std::none_of(ui.model().markers.begin(), ui.model().markers.end(),
 			[](const auto& marker) { return marker.targeted; }),
 		"aiming with nothing picked keeps the view and marks no actor");
 	untargeted.attackTileGrid = 44;
 	CHECK(ui.updateControlFeedback(snapshot, untargeted) &&
-		std::strcmp(ui.model().controlFeedback.ascii.data(),
-			"Fire at grid 44 | aim 1 | click to fire, right-click aim") == 0 &&
+		!ui.model().controlFeedback.feedback.attackTarget.valid() &&
+		ui.model().controlFeedback.feedback.attackTargetGrid == 44 &&
+		ui.model().controlFeedback.feedback.attackAimTime == 1 &&
 		std::none_of(ui.model().markers.begin(), ui.model().markers.end(),
 			[](const auto& marker) { return marker.targeted; }),
 		"aiming at a tile keeps the view and marks no actor");
@@ -807,7 +813,9 @@ void TestControlFeedbackAndExactTargetMarkerRefresh()
 	ui.updateSelected(assigned[0]);
 	CHECK(ui.model().controlFeedback.feedback.mode == Mode::None &&
 		ui.model().controlFeedback.feedback.selectedActor == assigned[0] &&
-		ui.model().controlFeedback.textLength == 0 &&
+		!ui.model().controlFeedback.feedback.attackTarget.valid() &&
+		ui.model().controlFeedback.feedback.attackTargetGrid == -1 &&
+		ui.model().controlFeedback.feedback.attackAimTime == 0 &&
 		std::none_of(ui.model().markers.begin(), ui.model().markers.end(),
 			[](const auto& marker) { return marker.targeted; }),
 		"a selection refresh immediately invalidates stale local mode and target styling");
@@ -823,7 +831,9 @@ void TestControlFeedbackAndExactTargetMarkerRefresh()
 	CHECK(ui.updateAssignments(assigned, 1, assigned[0]) &&
 		ui.model().controlFeedback.feedback.mode == Mode::None &&
 		ui.model().controlFeedback.feedback.selectedActor == assigned[0] &&
-		ui.model().controlFeedback.textLength == 0 &&
+		!ui.model().controlFeedback.feedback.attackTarget.valid() &&
+		ui.model().controlFeedback.feedback.attackTargetGrid == -1 &&
+		ui.model().controlFeedback.feedback.attackAimTime == 0 &&
 		std::none_of(ui.model().markers.begin(), ui.model().markers.end(),
 			[](const auto& marker) { return marker.targeted; }),
 		"a successful assignment refresh immediately clears stale local mode state");
@@ -846,10 +856,12 @@ void TestControlFeedbackAndExactTargetMarkerRefresh()
 	door.doorBaseGrid = 22;
 	door.doorStructureId = 41;
 	CHECK(ui.updateControlFeedback(snapshot, door) &&
-		std::strcmp(ui.model().controlFeedback.ascii.data(),
-			"Locked door grid 22 structure 41 | click an action, right-click or Esc closes") == 0 &&
+		ui.model().controlFeedback.feedback.mode == Mode::Door &&
+		ui.model().controlFeedback.feedback.doorBaseGrid == 22 &&
+		ui.model().controlFeedback.feedback.doorStructureId == 41 &&
+		!ui.model().controlFeedback.feedback.doorOpen &&
 		ui.model().doors.size() == 1 && ui.model().doors[0].selected,
-		"exact adjacent door mode selects the matching authority marker and native status");
+		"exact adjacent door mode selects the matching authority marker and the door state");
 	const auto retainedDoorPlan = ui.model().controlFeedback;
 	const auto retainedDoors = ui.model().doors;
 	auto staleDoorState = door;
@@ -917,8 +929,7 @@ void TestTransactionalResourcesRenderingAndTeardown()
 		FullEngineCoopClientPassiveUiResult::Success && fake.calls.empty() &&
 		ui.model().controlFeedback.feedback.bleeding == 12 &&
 		ui.model().controlFeedback.feedback.handMedicalKitPoints == 80 &&
-		ui.model().controlFeedback.feedback.turnBasedFirstAid &&
-		std::strstr(ui.model().controlFeedback.ascii.data(), "end turn advances aid") != nullptr,
+		ui.model().controlFeedback.feedback.turnBasedFirstAid,
 		"medical snapshot refresh reaches the shipping HUD model without asset reloads");
 	refreshedFirst.medicalService = {true, refreshedSecond.id, 0};
 	refreshedSecond.bleeding = 27;
@@ -927,16 +938,16 @@ void TestTransactionalResourcesRenderingAndTeardown()
 	CHECK(ui.synchronize(providingRefresh, assigned, 1, {1, 4}, layout) ==
 		FullEngineCoopClientPassiveUiResult::Success && fake.calls.empty() &&
 		ui.model().controlFeedback.feedback.medicalService.providing &&
+		ui.model().controlFeedback.feedback.medicalService.patient == refreshedSecond.id &&
 		ui.model().controlFeedback.feedback.medicalPatientPresent &&
-		ui.model().controlFeedback.feedback.medicalPatientBleeding == 27 &&
-		std::strstr(ui.model().controlFeedback.ascii.data(), "Treating 2:5") != nullptr,
+		ui.model().controlFeedback.feedback.medicalPatientBleeding == 27,
 		"active medical service and current patient vitals reach the shipping HUD without local services");
 	const auto patientDeparted = Snapshot(7, "A9.dat", {refreshedFirst});
 	CHECK(ui.synchronize(patientDeparted, assigned, 1, {1, 4}, layout) ==
 		FullEngineCoopClientPassiveUiResult::Success && fake.calls.empty() &&
+		ui.model().controlFeedback.feedback.medicalService.providing &&
 		!ui.model().controlFeedback.feedback.medicalPatientPresent &&
-		ui.model().controlFeedback.feedback.medicalPatientBleeding == 0 &&
-		std::strstr(ui.model().controlFeedback.ascii.data(), "Patient unavailable") != nullptr,
+		ui.model().controlFeedback.feedback.medicalPatientBleeding == 0,
 		"departed patients clear exact-target medical feedback immediately");
 	refreshedFirst.medicalService = {};
 	refreshedSecond.medicalService = {};
@@ -945,9 +956,12 @@ void TestTransactionalResourcesRenderingAndTeardown()
 	const auto medicalComplete = Snapshot(7, "A9.dat", {refreshedFirst, refreshedSecond});
 	CHECK(ui.synchronize(medicalComplete, assigned, 1, {1, 4}, layout) ==
 		FullEngineCoopClientPassiveUiResult::Success && fake.calls.empty() &&
-		ui.model().controlFeedback.textLength == 0 &&
+		ui.model().controlFeedback.feedback.bleeding == 0 &&
+		ui.model().controlFeedback.feedback.handMedicalKitPoints == 0 &&
+		ui.model().controlFeedback.feedback.medicalService == TacticalMedicalServiceSnapshot{} &&
+		!ui.model().controlFeedback.feedback.medicalPatientPresent &&
 		!ui.model().controlFeedback.feedback.turnBasedFirstAid,
-		"cleared bleeding and kit depletion remove stale medical guidance in the HUD");
+		"cleared bleeding and kit depletion remove stale medical state from the HUD model");
 	const TacticalEntityId reassigned[]{{2, 5}};
 	CHECK(ui.updateAssignments(reassigned, 1, {2, 5}) &&
 		ui.model().markers[0].kind ==

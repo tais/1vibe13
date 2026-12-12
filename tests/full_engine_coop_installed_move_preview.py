@@ -5,25 +5,21 @@ Two clients join the untouched starter battle and wait for the players' turn.
 On client A the camera is put on the selected merc and the mouse rests, with
 the move cursor up, on a free tile three steps away. In turn-based combat
 stock's move cursor shows what that move would cost (PlotPath's points); the
-client asks the server for exactly that move and its feedback line shows the
-server's price. Moving the mouse to another tile prices that one. A
-left-click moves there (stock moves on one click in turn-based combat) and,
-for a merc walking with his weapon lowered, both clients show him arrive
-having spent exactly the previewed points. (Stock's cursor prices a walk
-with the weapon raised as a plain walk; that walk costs more, in stock as
-here.)
-
-The walk cursor carries stock's number (slice 8): the server's price, on
-stock's point (16,14) of the cursor, in white; on a tile the merc can't
-afford it flashes white and near-black as stock's does, and it stays while
-the move is armed. A set mouse position, queued mouse input, the drawn
-feedback line and what the client reports drawing on its cursor, not
+client asks the server for exactly that move and its walk cursor carries
+stock's number (slice 8): the server's price, on stock's point (16,14) of
+the cursor, in white. Moving the mouse to another tile prices that one; on
+a tile the merc can't afford the number flashes white and near-black as
+stock's does. The first left-click arms the move (stock's confirm mode) and
+the number stays; the second moves there and, for a merc walking with his
+weapon lowered, both clients show him arrive having spent exactly the
+previewed points. (Stock's cursor prices a walk with the weapon raised as a
+plain walk; that walk costs more, in stock as here.) A set mouse position,
+queued mouse input and what the client reports drawing on its cursor, not
 painted pixels.
 """
 import argparse
 import json
 from pathlib import Path
-import re
 import time
 
 from full_engine_coop_installed_battle_resume import prepare_run, start_new_battle, wait_for_player_turn
@@ -37,7 +33,6 @@ ROOT = Path(__file__).resolve().parents[1]
 APPLIED, TERMINAL_REFUSALS = 3, (2, 4, 5)
 # Stock's plain standing animation (AnimationStates): the weapon is lowered.
 STANDING = 1
-SHOWN = re.compile(r"^Move to grid (\d+) \| AP (-?\d+) of (-?\d+)( \| too few points)?")
 # Stock's cursor number (slice 8; DrawMouseText in Interface Cursors.cpp):
 # FONT_MCOLOR_WHITE, and FONT_NEARBLACK in the dark half of the flash a cost
 # above the merc's points gets (CURSORFLASH 150 ms white, INVALID_AP_HOLD
@@ -59,14 +54,6 @@ def parse_arguments(argv=None):
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
     return args
-
-
-def shown_price(text):
-    """(grid, cost, available, affordable) from the drawn feedback line, or None."""
-    match = SHOWN.match(text or "")
-    if not match:
-        return None
-    return int(match.group(1)), int(match.group(2)), int(match.group(3)), match.group(4) is None
 
 
 def shown_number(reply):
@@ -108,15 +95,14 @@ def move_preview(probe, guard, deadline):
 
 
 def wait_priced(probe, guard, deadline, grid, within=20):
-    """Polls until the feedback holds the server's price for a move to `grid`,
-    the drawn line shows it and the cursor carries it; returns the last move
-    reply, with the cursor reply under "cursor"."""
+    """Polls until the feedback holds the server's price for a move to `grid`
+    and the cursor carries it; returns the last move reply, with the cursor
+    reply under "cursor"."""
     until = min(deadline, time.monotonic() + within)
     reply, cursor = {}, {}
     while time.monotonic() < until:
         reply = move_preview(probe, guard, deadline)
-        shown = shown_price(reply.get("text"))
-        if reply.get("moving") and reply["preview"]["grid"] == grid and shown and shown[0] == grid:
+        if reply.get("moving") and reply["preview"]["grid"] == grid:
             cursor = cursor_reply(probe, guard, deadline)
             number = shown_number(cursor)
             if cursor.get("cursor") in (WALK, RUN) and number and number["value"] == reply["preview"]["ap"]:
@@ -154,20 +140,14 @@ def flash_reads(probe, guard, deadline, preview, seconds=2.0, every=0.04):
     return reads
 
 
-ARMED = " | click again to move"
-
-
 def wait_armed(probe, guard, deadline, grid, within=20):
     """Stock's turn-based confirm mode (11.20): after the first click the move
-    is armed, the drawn line still prices `grid` and tells the next click
-    moves, and the cursor keeps its number (slice 8, D1)."""
+    to `grid` is armed and the cursor keeps its number (slice 8, D1)."""
     until = min(deadline, time.monotonic() + within)
     reply, cursor = {}, {}
     while time.monotonic() < until:
         reply = move_preview(probe, guard, deadline)
-        shown = shown_price(reply.get("text"))
-        if (reply.get("moving") and reply["preview"].get("armed") and shown and shown[0] == grid and
-                ARMED in (reply.get("text") or "")):
+        if reply.get("moving") and reply["preview"].get("armed") and reply["preview"]["grid"] == grid:
             cursor = cursor_reply(probe, guard, deadline)
             number = shown_number(cursor)
             if number and number["value"] == reply["preview"]["ap"]:
@@ -341,10 +321,8 @@ def main(argv=None):
         answered = wait_priced(owner, guard, deadline, grid)
         evidence["affordable_colours"] = affordable_reads(owner, guard, deadline, answered["preview"])
         preview = answered["preview"]
-        shown_grid, cost, available, affordable = shown_price(answered["text"])
-        if (shown_grid, cost, available, affordable) != (grid, preview["ap"], preview["available"],
-                                                         preview["possible"]):
-            raise SmokeFailure(f"the drawn line does not show the server's price: {answered}")
+        cost, available = preview["ap"], preview["available"]
+        check_move_number(answered["cursor"], preview)
         if tuple(answered["mover"]) != merc or not preview["possible"] or cost <= 0:
             raise SmokeFailure(f"the server did not price an affordable move for merc {merc}: {answered}")
         state = _states(probes, deadline, guard)

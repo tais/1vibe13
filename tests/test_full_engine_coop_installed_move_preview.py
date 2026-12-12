@@ -70,18 +70,6 @@ class MovePreviewProbeTests(unittest.TestCase):
             with self.assertRaises(SmokeFailure, msg=str(broken)):
                 move_preview.check_move_number(broken, preview)
 
-    def test_the_drawn_line_is_read_back(self):
-        self.assertEqual(move_preview.shown_price("Move to grid 45 | AP 16 of 22"), (45, 16, 22, True))
-        self.assertEqual(move_preview.shown_price("Move to grid 45 | AP 30 of 22 | too few points | Bleeding 12"),
-                         (45, 30, 22, False))
-        self.assertEqual(move_preview.shown_price("Move to grid 45 | AP 16 of 22 | Bleeding 12"), (45, 16, 22, True))
-
-    def test_other_lines_have_no_price(self):
-        self.assertIsNone(move_preview.shown_price("Bleeding 12 | Kit points 80"))
-        self.assertIsNone(move_preview.shown_price("Fire target 40:9 grid 1234 level 0 | aim 0 | AP 8 of 22"))
-        self.assertIsNone(move_preview.shown_price(""))
-        self.assertIsNone(move_preview.shown_price(None))
-
     def test_tab_selects_a_merc_with_his_weapon_lowered(self):
         class Probe:
             def __init__(self):

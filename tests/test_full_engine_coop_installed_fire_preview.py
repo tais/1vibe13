@@ -50,16 +50,6 @@ class FirePreviewProbeTests(unittest.TestCase):
             with self.assertRaises(SmokeFailure, msg=str(broken)):
                 fire_preview.check_target_decoration(broken, preview)
 
-    def test_the_drawn_line_is_read_back(self):
-        text = "Fire target 40:9 grid 1234 level 0 | aim 0 of 4 | hit 63% | AP 8 of 22 | click to fire, right-click aim"
-        self.assertEqual(fire_preview.shown_numbers(text), (63, 8, 22))
-
-    def test_a_refused_or_unanswered_line_has_no_numbers(self):
-        self.assertIsNone(fire_preview.shown_numbers(
-            "Fire target 40:9 grid 1234 level 0 | aim 0 of 4 | hit 63% | AP 30 of 22 | can't fire now, right-click cancels"))
-        self.assertIsNone(fire_preview.shown_numbers("Fire target 40:9 grid 1234 level 0 | aim 0 | click to fire, right-click aim"))
-        self.assertIsNone(fire_preview.shown_numbers(None))
-
     def test_the_hosts_shot_placement_is_read_for_the_merc(self):
         log = ("[co-op entry test] shot placed: actor=3:4; target=40:9; grid=5000; target-grid=5163; distance=4; "
                "cost=29; ap=96; tried=12\n"

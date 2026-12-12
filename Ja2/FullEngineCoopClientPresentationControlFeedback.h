@@ -169,32 +169,23 @@ struct FullEngineCoopClientPresentationControlFeedback
 	}
 };
 
-// Includes the trailing NUL in both fixed-capacity representations. The render
-// text preserves canonical authority UTF-16 names exactly. The ASCII diagnostic
-// mirror substitutes '?' per non-ASCII code unit (including each surrogate),
-// so both arrays share one code-unit length without lossy rendering.
-inline constexpr std::size_t
-	FullEngineCoopClientPresentationControlFeedbackTextCapacity = 128;
-
-struct FullEngineCoopClientPresentationControlFeedbackTextPlan
+// The validated control state of one frame: which stock mode the controller
+// is in and the exact authority facts behind it (the targeted marker, the
+// selected door, the previews the cursor shows). Slice 8 retired its text
+// line: the cursor carries stock's number and bar instead.
+struct FullEngineCoopClientPresentationControlFeedbackPlan
 {
 	FullEngineCoopClientPresentationControlFeedback feedback{};
-	std::array<char,
-		FullEngineCoopClientPresentationControlFeedbackTextCapacity> ascii{};
-	std::array<std::uint16_t,
-		FullEngineCoopClientPresentationControlFeedbackTextCapacity> utf16{};
-	std::size_t textLength = 0;
 
 	bool operator==(
-		const FullEngineCoopClientPresentationControlFeedbackTextPlan& other)
+		const FullEngineCoopClientPresentationControlFeedbackPlan& other)
 		const noexcept
 	{
-		return feedback == other.feedback && ascii == other.ascii &&
-			utf16 == other.utf16 && textLength == other.textLength;
+		return feedback == other.feedback;
 	}
 
 	bool operator!=(
-		const FullEngineCoopClientPresentationControlFeedbackTextPlan& other)
+		const FullEngineCoopClientPresentationControlFeedbackPlan& other)
 		const noexcept
 	{
 		return !(*this == other);
@@ -202,12 +193,10 @@ struct FullEngineCoopClientPresentationControlFeedbackTextPlan
 };
 
 // Validates the local capture against the exact immutable authority snapshot,
-// then builds a complete owned plan. None shows current medical state when
-// relevant, otherwise leaving an empty line for command-feedback fallback.
-// Failure leaves output untouched.
-bool BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(
+// then publishes the complete plan. Failure leaves output untouched.
+bool BuildFullEngineCoopClientPresentationControlFeedbackPlan(
 	const TacticalWorldSnapshot& snapshot,
 	const FullEngineCoopClientPresentationControlFeedbackInput& input,
-	FullEngineCoopClientPresentationControlFeedbackTextPlan& output) noexcept;
+	FullEngineCoopClientPresentationControlFeedbackPlan& output) noexcept;
 
 #endif

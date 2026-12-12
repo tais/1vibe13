@@ -292,11 +292,10 @@ struct PreparedRosterText
 struct PreparedStatusFeedbackText
 {
 	PreparedRosterTextRun<
-		FullEngineCoopClientPresentationControlFeedbackTextCapacity> run;
+		FullEngineCoopClientPresentationCommandFeedbackTextCapacity> run;
 	FullEngineCoopClientPassiveUiRect background;
 	FullEngineCoopClientPresentationCommandFeedbackState state =
 		FullEngineCoopClientPresentationCommandFeedbackState::None;
-	bool controlActive = false;
 };
 
 bool ResolveRosterGlyph(HVOBJECT font, CHAR16 character,
@@ -417,21 +416,10 @@ bool PrepareStatusFeedbackText(
 	if (!strip.valid() || !alignment.valid()) return false;
 
 	// No key hint at the strip's end: I was retired (11.10); ` opens the panel.
+	// The control line went with slice 8 (the cursor carries stock's number
+	// and bar); the strip shows only the last command's receipt.
 	PreparedStatusFeedbackText candidate;
-	const auto commandState = model.commandFeedback.feedback.state;
-	if (model.controlFeedback.feedback.mode !=
-		FullEngineCoopClientPresentationControlMode::None ||
-		(model.controlFeedback.textLength != 0 &&
-		 (commandState == FullEngineCoopClientPresentationCommandFeedbackState::None ||
-		  commandState == FullEngineCoopClientPresentationCommandFeedbackState::Applied)))
-	{
-		if (!PrepareRosterTextRun(font, model.controlFeedback.utf16,
-				model.controlFeedback.textLength, alignment, feedbackClip,
-				fontHeight, true, candidate.run))
-			return false;
-		candidate.controlActive = true;
-	}
-	else if (!PrepareRosterTextRun(font, model.commandFeedback.utf16,
+	if (!PrepareRosterTextRun(font, model.commandFeedback.utf16,
 			model.commandFeedback.textLength, alignment, feedbackClip,
 			fontHeight, true, candidate.run))
 		return false;
@@ -537,9 +525,7 @@ bool RenderStatusFeedbackText(
 	return FillPixelRectangle(pixels, pitchBytes, surfaceWidth, surfaceHeight,
 			prepared.background, background) &&
 		DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.run,
-			prepared.controlActive
-				? Get16BPPColor(FROMRGB(90, 220, 255))
-				: CommandFeedbackPixel(prepared.state), shadow);
+			CommandFeedbackPixel(prepared.state), shadow);
 }
 
 constexpr std::size_t TurnBannerTextCapacity = 48;
@@ -1125,8 +1111,8 @@ bool TruncateFinite(double value, std::int32_t& output) noexcept
 void ResetControlFeedback(
 	FullEngineCoopClientPassiveUiModel& model) noexcept
 {
-	// This is the canonical None plan produced by the pure planner: an empty,
-	// terminated status line retaining only the resulting local selection.
+	// An idle plan (mode None) that keeps only the resulting local selection;
+	// the next update classifies it again against the authority snapshot.
 	model.controlFeedback = {};
 	model.controlFeedback.feedback.selectedActor = model.selectedActor;
 	for (auto& marker : model.markers) marker.targeted = false;
@@ -1313,7 +1299,7 @@ BuildFullEngineCoopClientPassiveUiModel(
 			controlInput.assignedActors[index] = assignedActors[index];
 		controlInput.assignedActorCount = assignedActorCount;
 		controlInput.selectedActor = selectedActor;
-		if (!BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(
+		if (!BuildFullEngineCoopClientPresentationControlFeedbackPlan(
 				snapshot, controlInput, candidate.controlFeedback))
 			return Result::InvalidSnapshot;
 		output = std::move(candidate);
@@ -1766,8 +1752,8 @@ bool FullEngineCoopClientPresentationPassiveUi::updateControlFeedback(
 		input.currentWorldGeneration != model_.worldGeneration ||
 		input.selectedActor != model_.selectedActor)
 		return false;
-	FullEngineCoopClientPresentationControlFeedbackTextPlan candidate;
-	if (!BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(
+	FullEngineCoopClientPresentationControlFeedbackPlan candidate;
+	if (!BuildFullEngineCoopClientPresentationControlFeedbackPlan(
 			snapshot, input, candidate))
 		return false;
 

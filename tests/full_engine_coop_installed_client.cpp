@@ -2489,21 +2489,19 @@ void ReplyHover(std::uint64_t request) noexcept
 	FlushReply();
 }
 
-// AIM_PREVIEW: the Screen's aim (shooter, target, aim), the authority's
-// numbers its feedback holds for exactly that shot (10.8), and the feedback
-// line the tactical view drew last.
+// AIM_PREVIEW: the Screen's aim (shooter, target, aim) and the authority's
+// numbers its feedback holds for exactly that shot (10.8). The cursor shows
+// them (CURSOR's "decoration", slice 8).
 void ReplyAimPreview(std::uint64_t request) noexcept
 {
 	FullEngineCoopClientPresentationView presentation;
 	FullEngineCoopClientPresentationControlFeedbackInput feedback;
-	FullEngineCoopClientPresentationControlFeedbackTextPlan drawn;
 	const bool ready = GetCurrentScreen() == GAME_SCREEN &&
 		GetFullEngineCoopClientRuntime().presentationView(presentation) &&
 		CaptureFullEngineCoopClientPresentationControlFeedback(presentation.state.worldGeneration,
 			presentation.assignedActors.data(), presentation.assignedActorCount, feedback);
 	const bool aiming = ready && feedback.mode == FullEngineCoopClientPresentationControlMode::Attack &&
 		feedback.attackTarget.valid();
-	const bool text = ready && CaptureFullEngineCoopClientPresentationControlFeedbackText(drawn);
 	std::printf("%s{\"request\":%llu,\"kind\":\"aim_preview\",\"aiming\":%s", ReplyPrefix,
 		static_cast<unsigned long long>(request), aiming ? "true" : "false");
 	if (aiming)
@@ -2517,14 +2515,7 @@ void ReplyAimPreview(std::uint64_t request) noexcept
 			unsigned(preview.chance), unsigned(preview.maximumAim), int(preview.actionPoints),
 			int(preview.availablePoints));
 	}
-	std::printf(",\"text\":\"");
-	for (std::size_t index = 0; text && index < drawn.textLength && index < drawn.ascii.size(); ++index)
-	{
-		const char character = drawn.ascii[index];
-		if (character == '"' || character == '\\') std::printf("\\%c", character);
-		else if (character >= 32 && character < 127) std::printf("%c", character);
-	}
-	std::printf("\"}");
+	std::printf("}");
 	FlushReply();
 }
 
@@ -2544,19 +2535,18 @@ void ReplyPortraitPoint(std::uint64_t request, TacticalEntityId actor) noexcept
 
 // MOVE_PREVIEW: the move cursor's preview (10.10): the authority's price its
 // feedback holds for a move of the selected merc to the tile under the mouse,
-// and the feedback line the tactical view drew last.
+// and whether the move is armed (11.20). The cursor shows the price (CURSOR's
+// "decoration", slice 8).
 void ReplyMovePreview(std::uint64_t request) noexcept
 {
 	FullEngineCoopClientPresentationView presentation;
 	FullEngineCoopClientPresentationControlFeedbackInput feedback;
-	FullEngineCoopClientPresentationControlFeedbackTextPlan drawn;
 	const bool ready = GetCurrentScreen() == GAME_SCREEN &&
 		GetFullEngineCoopClientRuntime().presentationView(presentation) &&
 		CaptureFullEngineCoopClientPresentationControlFeedback(presentation.state.worldGeneration,
 			presentation.assignedActors.data(), presentation.assignedActorCount, feedback);
 	const bool moving = ready && feedback.mode == FullEngineCoopClientPresentationControlMode::None &&
 		feedback.movePreview.ready;
-	const bool text = ready && CaptureFullEngineCoopClientPresentationControlFeedbackText(drawn);
 	std::printf("%s{\"request\":%llu,\"kind\":\"move_preview\",\"moving\":%s", ReplyPrefix,
 		static_cast<unsigned long long>(request), moving ? "true" : "false");
 	if (moving)
@@ -2568,14 +2558,7 @@ void ReplyMovePreview(std::uint64_t request) noexcept
 			preview.possible ? "true" : "false", int(preview.grid), int(preview.actionPoints),
 			int(preview.availablePoints), preview.armed ? "true" : "false");
 	}
-	std::printf(",\"text\":\"");
-	for (std::size_t index = 0; text && index < drawn.textLength && index < drawn.ascii.size(); ++index)
-	{
-		const char character = drawn.ascii[index];
-		if (character == '"' || character == '\\') std::printf("\\%c", character);
-		else if (character >= 32 && character < 127) std::printf("%c", character);
-	}
-	std::printf("\"}");
+	std::printf("}");
 	FlushReply();
 }
 

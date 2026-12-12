@@ -6500,13 +6500,11 @@ require_ordered_fragments(coop_move_preview_screen_source
   "candidate.movePreview = CurrentMovePreview();")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp" coop_move_preview_feedback_source)
 require_ordered_fragments(coop_move_preview_feedback_source
-  "The move cursor line must hold only a move preview for a tile on the map"
+  "The move cursor's preview must hold only a move preview for a tile on the map"
   "if (input.mode != Mode::None && !(input.movePreview == FullEngineCoopClientPresentationMovePreview{}))"
   "case Mode::None:"
   "if (input.movePreview.ready && (!snapshot.dimensions().contains(input.movePreview.grid) ||"
-  "candidate.movePreview = input.movePreview;"
-  "if (plan.feedback.movePreview.ready)"
-  "!writer.append(\"Move to grid \")")
+  "candidate.movePreview = input.movePreview;")
 
 # 11.1: stock's tactical mouse. The right button turns the move cursor into
 # the action cursor for the hand item and back; a hovered enemy locks the gun
@@ -8507,6 +8505,40 @@ require_ordered_fragments(coop_cursor_decoration_refresh_slice
   "return true;"
   "if (SetPresentationCursorFromDatabase(CURSOR_NORMAL))"
   "LastCursorDecoration = {};")
+
+# Slice 8, part 4 (E3): the control feedback's text line is retired; the
+# cursor carries stock's number and bar. The model keeps classifying (the
+# target marker, the door selection and the previews the probes read), but
+# writes no line, and the fire and move probes read only the decoration.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp"
+  coop_retired_control_line_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationControlFeedback.h"
+  coop_retired_control_line_header)
+foreach(coop_retired_control_line_forbidden IN ITEMS
+    "Move to grid " "Click again to move" "click to fire" "Fire target " "Fire at grid "
+    "Fire: point at" "Throw: click" "First aid: click" "Locked door grid " "Move grid "
+    "TextWriter" "BuildText(" "ControlFeedbackTextCapacity")
+  foreach(coop_retired_control_line_text IN ITEMS
+      coop_retired_control_line_source coop_retired_control_line_header)
+    string(FIND "${${coop_retired_control_line_text}}"
+      "${coop_retired_control_line_forbidden}" coop_retired_control_line_position)
+    if(NOT coop_retired_control_line_position EQUAL -1)
+      message(FATAL_ERROR "The retired control line came back: '${coop_retired_control_line_forbidden}'")
+    endif()
+  endforeach()
+endforeach()
+foreach(coop_retired_control_line_probe IN ITEMS
+    "full_engine_coop_installed_fire_preview.py" "full_engine_coop_installed_move_preview.py")
+  file(READ "${SOURCE_ROOT}/tests/${coop_retired_control_line_probe}" coop_retired_control_line_probe_source)
+  foreach(coop_retired_control_line_probe_forbidden IN ITEMS
+      "| hit " "Move to grid " "ARMED = " "get(\"text\")" "[\"text\"]")
+    string(FIND "${coop_retired_control_line_probe_source}"
+      "${coop_retired_control_line_probe_forbidden}" coop_retired_control_line_probe_position)
+    if(NOT coop_retired_control_line_probe_position EQUAL -1)
+      message(FATAL_ERROR "${coop_retired_control_line_probe} must read the cursor, not the retired line: '${coop_retired_control_line_probe_forbidden}'")
+    endif()
+  endforeach()
+endforeach()
 
 # 11.17 follow-up: the loot marker at the merc's own feet is stock's hand too
 # (the top item with stock's auto placement), never the old ground list.
@@ -13465,8 +13497,8 @@ require_ordered_fragments(dedicated_live_client_destination_submit_slice
 foreach(dedicated_live_client_control_feedback_header_contract IN ITEMS
     "enum class FullEngineCoopClientPresentationControlMode"
     "struct FullEngineCoopClientPresentationControlFeedbackInput"
-    "struct FullEngineCoopClientPresentationControlFeedbackTextPlan"
-    "BuildFullEngineCoopClientPresentationControlFeedbackTextPlan(")
+    "struct FullEngineCoopClientPresentationControlFeedbackPlan"
+    "BuildFullEngineCoopClientPresentationControlFeedbackPlan(")
   string(FIND "${dedicated_live_client_control_feedback_header_source}"
     "${dedicated_live_client_control_feedback_header_contract}"
     dedicated_live_client_control_feedback_header_position)
@@ -13476,15 +13508,13 @@ foreach(dedicated_live_client_control_feedback_header_contract IN ITEMS
   endif()
 endforeach()
 extract_brace_bounded_slice(dedicated_live_client_control_feedback_source
-  "FullEngineCoopClientPresentationControlFeedbackTextPlan& output) noexcept"
+  "FullEngineCoopClientPresentationControlFeedbackPlan& output) noexcept"
   dedicated_live_client_control_feedback_builder_slice
   "Cannot bound passive control-feedback builder")
 require_ordered_fragments(dedicated_live_client_control_feedback_builder_slice
   "Passive control feedback lost snapshot validation and transactional publication"
-  "FullEngineCoopClientPresentationControlFeedbackTextPlan candidate"
+  "FullEngineCoopClientPresentationControlFeedbackPlan candidate"
   "Classify(snapshot, input, candidate.feedback)"
-  "BuildText(candidate)"
-  "BuildText(candidate, false)"
   "output = candidate"
   "return true")
 foreach(dedicated_live_client_control_feedback_contract IN ITEMS
@@ -13543,7 +13573,7 @@ foreach(dedicated_live_client_control_feedback_test_contract IN ITEMS
     "TestMalformedInputsPreserveOutput()"
     "destination feedback preserves typed digits and reverse mode exactly"
     "attack feedback derives exact grid and level from the current authority actor"
-    "door feedback retains the exact adjacent authority token and inverse action"
+    "door feedback retains the exact adjacent authority token and state"
     "inactive attack fields cannot leak into destination mode")
   string(FIND "${dedicated_live_client_control_feedback_test_source}"
     "${dedicated_live_client_control_feedback_test_contract}"
@@ -13559,36 +13589,18 @@ require_ordered_fragments(dedicated_live_client_control_feedback_source
   "IsCanonicalTacticalDisplayName(patient->presentation.displayNameUtf16)"
   "candidate.medicalPatientNameUtf16 = patient->presentation.displayNameUtf16")
 require_ordered_fragments(dedicated_live_client_control_feedback_header_source
-  "Medical name changes must invalidate the owned text plan"
+  "Medical name changes must invalidate the owned plan"
   "medicalPatientNameUtf16{}"
   "medicalPatientNameUtf16 == other.medicalPatientNameUtf16")
-extract_brace_bounded_slice(dedicated_live_client_control_feedback_source
-  "bool appendCodeUnit(std::uint16_t codeUnit) noexcept"
-  dedicated_live_medical_name_code_unit_slice "Cannot bound dual medical name output")
-require_ordered_fragments(dedicated_live_medical_name_code_unit_slice
-  "UTF-16 name rendering lost bounds, diagnostic substitution or shared canonical termination"
-  "length + 1 >= text.size()"
-  "text[length] = codeUnit <= 0x7fu ? static_cast<char>(codeUnit) : '?'"
-  "utf16[length++] = codeUnit" "text[length] = '\\0'" "utf16[length] = 0")
-extract_brace_bounded_slice(dedicated_live_client_control_feedback_source
-  "bool BuildText(TextPlan& plan, bool useMedicalPatientName = true) noexcept"
-  dedicated_live_medical_name_build_slice "Cannot bound medical name fallback rendering")
-require_ordered_fragments(dedicated_live_medical_name_build_slice
-  "Medical names lost complete-buffer reset or exact-ID fallback"
-  "plan.ascii = {}" "plan.utf16 = {}" "plan.textLength = 0"
-  "TextWriter writer{plan.ascii, plan.utf16}"
-  "useMedicalPatientName && plan.feedback.medicalPatientNameUtf16[0] != 0"
-  "writer.appendName(plan.feedback.medicalPatientNameUtf16)"
-  "writer.appendUnsigned(service.patient.slot)" "writer.appendUnsigned(service.patient.incarnation)")
 foreach(dedicated_live_medical_name_test_contract IN ITEMS
     "TestMedicalPatientNamesPreserveAuthorityUtf16()"
     "TestMedicalPatientNamesClearAndStayBounded()"
     "a patient name-only snapshot change invalidates the complete medical feedback plan"
-    "UTF-16 patient rendering preserves non-Latin, combining and surrogate-pair units while diagnostics use question marks"
-    "distinct names sharing the ASCII diagnostic mirror still invalidate UTF-16 render equality"
-    "maximum canonical UTF-16 name and simultaneous critical service retain complete controls inside the 128-unit plan"
-    "worst-case exact-identity fallback remains bounded without losing critical medic or turn hints"
-    "service cancellation clears the complete name, rendered line and diagnostic buffers canonically")
+    "the captured patient name preserves non-Latin, combining and surrogate-pair UTF-16 units exactly"
+    "distinct non-ASCII names one UTF-16 unit apart still invalidate plan equality"
+    "maximum canonical UTF-16 name and simultaneous critical service are captured whole in the plan"
+    "an empty name after the longest one keeps the worst-case exact identity without losing critical medic or turn facts"
+    "service cancellation clears the complete captured name canonically")
   string(FIND "${dedicated_live_client_control_feedback_test_source}"
     "${dedicated_live_medical_name_test_contract}" dedicated_live_medical_name_test_position)
   if(dedicated_live_medical_name_test_position EQUAL -1)
@@ -13811,7 +13823,7 @@ endforeach()
 
 foreach(dedicated_live_client_control_feedback_ui_header_contract IN ITEMS
     "bool targeted = false"
-    "FullEngineCoopClientPresentationControlFeedbackTextPlan controlFeedback"
+    "FullEngineCoopClientPresentationControlFeedbackPlan controlFeedback"
     "Target,\n\tTargetRoof"
     "bool updateControlFeedback(")
   string(FIND "${dedicated_live_client_passive_ui_header_source}"
@@ -13879,8 +13891,8 @@ require_ordered_fragments(dedicated_live_client_control_feedback_update_slice
   "!ready_ || snapshot.epoch() != model_.worldGeneration"
   "input.currentWorldGeneration != model_.worldGeneration"
   "input.selectedActor != model_.selectedActor"
-  "FullEngineCoopClientPresentationControlFeedbackTextPlan candidate"
-  "BuildFullEngineCoopClientPresentationControlFeedbackTextPlan("
+  "FullEngineCoopClientPresentationControlFeedbackPlan candidate"
+  "BuildFullEngineCoopClientPresentationControlFeedbackPlan("
   "candidate.feedback.mode =="
   "FullEngineCoopClientPresentationControlMode::Attack"
   "marker.actor != candidate.feedback.attackTarget"
@@ -14024,7 +14036,7 @@ foreach(dedicated_live_client_passive_door_ui_test_contract IN ITEMS
     "TestOwnedDoorMarkerRefreshAndRemoval()"
     "the passive model owns every exact authority door identity and state"
     "same-world refresh replaces a swapped door token/state and removes absent doors without reloading assets"
-    "exact adjacent door mode selects the matching authority marker and native status"
+    "exact adjacent door mode selects the matching authority marker and the door state"
     "a stale open-state identity cannot move or clear the selected door marker"
     "authority door projection reserves its complete three-pixel marker extent"
     "an invalid door token fails projection without partially changing output"
@@ -14044,13 +14056,13 @@ endforeach()
 foreach(dedicated_live_client_control_feedback_ui_test_contract IN ITEMS
     "TestControlFeedbackAndExactTargetMarkerRefresh()"
     "TestTargetOutlineClipsAtRadarBottomRightEdge()"
-    "attack mode publishes exact native text and one distinct target marker"
+    "attack mode publishes the exact authority target and one distinct target marker"
     "a stale target incarnation preserves both feedback and radar state transactionally"
     "a selection refresh immediately invalidates stale local mode and target styling"
     "a rejected assignment refresh preserves control feedback and target styling transactionally"
     "a successful assignment refresh immediately clears stale local mode state"
     "cancelling target mode clears only presentation-owned target styling"
-    "exact adjacent door mode selects the matching authority marker and native status"
+    "exact adjacent door mode selects the matching authority marker and the door state"
     "target raster draws a clipped distinctive outline and center pin"
     "edge-clipped target rendering preserves exterior pixels and padding")
   string(FIND "${dedicated_live_client_passive_ui_test_source}"
@@ -14129,17 +14141,23 @@ require_ordered_fragments(dedicated_live_client_passive_ui_source
   "services_.blit(panelHandle_"
   "services_.blit(radarHandle_"
   "services_.renderOverlay(model_")
+# Slice 8, part 4 (E3): the control line went (the cursor carries stock's
+# number and bar); the strip shows only the last command's receipt.
 require_ordered_fragments(dedicated_live_client_passive_ui_source
-  "Passive native status strip lost active-control precedence over command history"
+  "Passive native status strip must show only the command receipt"
   "PrepareStatusFeedbackText("
-  "model.controlFeedback.feedback.mode !="
-  "FullEngineCoopClientPresentationControlMode::None"
-  "model.controlFeedback.utf16"
-  "model.controlFeedback.textLength"
-  "candidate.controlActive = true"
   "model.commandFeedback.utf16"
   "model.commandFeedback.textLength"
   "RenderStatusFeedbackText(preparedFeedback")
+foreach(dedicated_live_client_status_strip_control_forbidden IN ITEMS
+    "controlActive" "model.controlFeedback.utf16" "model.controlFeedback.textLength"
+    "model.controlFeedback.ascii" "FROMRGB(90, 220, 255)")
+  string(FIND "${dedicated_live_client_passive_ui_source}"
+    "${dedicated_live_client_status_strip_control_forbidden}" dedicated_live_client_status_strip_control_position)
+  if(NOT dedicated_live_client_status_strip_control_position EQUAL -1)
+    message(FATAL_ERROR "The status strip must not draw the retired control line: '${dedicated_live_client_status_strip_control_forbidden}'")
+  endif()
+endforeach()
 extract_brace_bounded_slice(dedicated_live_client_passive_ui_source
   "PIXEL CommandFeedbackPixel(\n\tFullEngineCoopClientPresentationCommandFeedbackState state) noexcept"
   dedicated_live_client_command_feedback_pixel_slice
@@ -16584,13 +16602,14 @@ require_ordered_fragments(dedicated_live_client_control_feedback_source
   "patient->active && patient->inSector && patient->medicalStateValid()"
   "candidate.medicalPatientPresent = true"
   "candidate.medicalPatientBleeding = patient->bleeding")
+# Slice 8, part 4 (E3, D5): the medical text lines went with the control line.
 foreach(dedicated_live_medical_service_feedback_literal IN ITEMS
     "Providing aid | Patient unavailable" "Bandaging self" "Patient bleed "
-    "Receiving aid x" "Esc stops aid" "end turn advances aid")
+    "Receiving aid x" "Esc stops aid" "end turn advances aid" "Treating " "Kit points ")
   string(FIND "${dedicated_live_client_control_feedback_source}"
     "${dedicated_live_medical_service_feedback_literal}" dedicated_live_medical_service_position)
-  if(dedicated_live_medical_service_position EQUAL -1)
-    message(FATAL_ERROR "Current medical service feedback lost '${dedicated_live_medical_service_feedback_literal}'")
+  if(NOT dedicated_live_medical_service_position EQUAL -1)
+    message(FATAL_ERROR "The retired medical text line came back: '${dedicated_live_medical_service_feedback_literal}'")
   endif()
 endforeach()
 foreach(dedicated_live_medical_service_snapshot_test IN ITEMS

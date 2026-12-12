@@ -10173,3 +10173,87 @@ there. The probe now presses Tab (`SELECT_NEXT_INPUT`, the player's own
 next-merc key) until a merc stands with its weapon lowered. Its unit test
 covers the Tab path; the final run started on a lowered merc and pressed
 none.
+
+## Slice 8, part 4 (E3): the control feedback's text line retired
+
+The control line above the panel is gone. It showed:
+- "Move to grid N | AP x of y";
+- "Fire target ... | hit c% | AP x of y | click to fire";
+- the throw, aid and door lines, and the typed destination;
+- the medical lines.
+
+The cursor now carries stock's number and bar (part 3), and stock shows
+none of these lines.
+- `BuildText` and the plan's text fields are gone. The plan is renamed
+  `FullEngineCoopClientPresentationControlFeedbackPlan` and holds only the
+  classified state. `Classify` stays: it drives the target marker, the door
+  selection and the previews the cursor and the probes read.
+- The strip's medical lines are gone too (D5): stock has no such text; the
+  life bar's bleeding part and the animation show it. The model still
+  captures the patient, its bleeding and its name. The top-left status lines
+  (keys item 7, later E4) still show bleeding, kit points and the aid state.
+- The strip above the panel now shows only the last command's receipt.
+  Part 5 replaces it with stock's UI message.
+- The test client's `AIM_PREVIEW` and `MOVE_PREVIEW` no longer carry
+  `"text"`, and the runtime's text capture is gone.
+- The fire and move probes read only the cursor's decoration and the
+  previews.
+
+Tests:
+- The control feedback tests check the plan's fields where they compared
+  the line:
+  - the move preview: grid, cost, available points, possible, armed;
+  - the locked target: actor, grid, level, aim, the shot preview;
+  - the door (grid, structure, open) and the typed destination;
+  - the medical facts: service, patient, bleeding, kit points, the
+    first-aid flag.
+- The patient's UTF-16 name is still captured whole, unit by unit. A
+  name-only change still makes the plan unequal, and cancelling clears it.
+  The rendering checks (the ASCII copy, the 128-unit bound, the identity
+  fallback) went with the line.
+- Two fixtures were tightened so their checks bite: the medic without a kit
+  now stands in combat (so the missing first-aid flag is really tested), and
+  the replacement actor in a reused slot bleeds (so its bleeding can't leak).
+- The passive UI tests check the target and door fields instead of the line;
+  the medical refresh checks the patient and the service. Their fake overlay
+  never drew the strip, so no strip expectation changed.
+- Spot check: dropping the copy of the move preview, or of the patient's
+  name, from `Classify` fails four checks each.
+- Six test messages that described the line were reworded, with their
+  ratchet pins. Two door messages now say "the door state".
+- The fire and move probes' unit tests lost their line parsers; the
+  decoration helpers' tests stay.
+
+Ratchet:
+- The old lines are forbidden in the control feedback's source and header,
+  and so are the medical literals (the old rule required them).
+- The strip may not draw a control line.
+- The two probes may not read `"text"` or parse the old lines.
+- The rules on the text writer and on name rendering are retired. The rules
+  on the patient capture stay.
+
+Evidence (installed, two clients, the untouched starter battle unless
+noted):
+- Move (`ja2-coop-move-preview-knl1ht2p`): merc 0:1; grid 5353 at 33 AP of
+  100 and grid 4390 at 30 AP, in white on (16,14); grid 2962 (237 AP)
+  flashed both colours; the first click armed the move and the number
+  stayed; the second walked there: 100 -> 67.
+- Fire (`ja2-coop-fire-preview-zwd4p1as`): merc 0:1 at 263:10; 0% (out of
+  range); 31 and 35 AP; the cost centred, the bar at 0; nothing off the
+  enemy; 100 -> 65.
+- Close shot (`ja2-coop-fire-preview-w8b9iuuz`, `--close-shot`): merc 1:2
+  at 263:10; 33%; 25 and 29 AP of 96; the bar settled at 32 after the rise,
+  10 of 33 pixels; 96 -> 67.
+- None of the client's 125 move replies or 8 aim replies carries `"text"`.
+- `ninja -k 0` clean; ctest 391/391; the scratch ratchet clean.
+
+Negatives:
+- Ratchet: putting back a line literal (`"Move to grid "`), a medical
+  literal (`"Treating "`), the fire probe's `get("text")` and the strip's
+  `controlActive` gave exactly those four reports.
+- Probes: with the Screen's decoration call replaced by an empty record,
+  both fail. Fire: "the target cursor never showed the server's numbers"
+  (the number composed, 31, but not drawn). Move: every priced tile timed
+  out the same way (`drawn: False` on all six), so "fewer than two free
+  tiles ... were priced" (`ja2-coop-move-preview-l2j9q3xw`). The text gate
+  is gone, so the decoration alone decides.

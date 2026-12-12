@@ -187,7 +187,7 @@ struct FullEngineCoopClientPassiveUiModel
 	std::vector<FullEngineCoopClientPassiveRosterEntry> roster;
 	std::size_t rosterFirstVisible = 0;
 	FullEngineCoopClientPresentationCommandFeedbackTextPlan commandFeedback;
-	FullEngineCoopClientPresentationControlFeedbackTextPlan controlFeedback;
+	FullEngineCoopClientPresentationControlFeedbackPlan controlFeedback;
 	FullEngineCoopClientPassiveTurnBanner turn;
 	// The server's stock message lines shown now (10.6), oldest first.
 	FullEngineCoopClientMessageView messages;
