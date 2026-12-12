@@ -152,6 +152,37 @@ namespace CursorStateModel
 			(interiorPixels % 99) * boundedChance / 99;
 	}
 
+	struct ChanceBarRgb
+	{
+		std::uint8_t red = 0;
+		std::uint8_t green = 0;
+		std::uint8_t blue = 0;
+	};
+
+	struct ChanceBarPalette
+	{
+		ChanceBarRgb borderTop;
+		ChanceBarRgb borderBottom;
+		ChanceBarRgb bar;
+		ChanceBarRgb background;
+		ChanceBarRgb lowerBar;
+		ChanceBarRgb lowerBackground;
+	};
+
+	// The six FROMRGB colours of stock's DrawChanceToHitBars for the first
+	// bar's chance (capped at 99): yellow at no chance, red at 99.
+	constexpr ChanceBarPalette ChanceBarColors(std::uint32_t chance) noexcept
+	{
+		const std::uint32_t firstChance = chance < 99 ? chance : 99;
+		return {
+			{155, 155, 155},
+			{120, 120, 120},
+			{255, static_cast<std::uint8_t>(255 - 255 * firstChance / 99), 0},
+			{155, static_cast<std::uint8_t>(155 - 155 * firstChance / 99), 0},
+			{180, static_cast<std::uint8_t>(140 - 140 * firstChance / 99), 0},
+			{110, static_cast<std::uint8_t>(100 - 100 * firstChance / 99), 0}};
+	}
+
 	constexpr std::optional<std::size_t> PixelOffset(
 		int x,
 		int y,

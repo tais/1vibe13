@@ -1,9 +1,12 @@
 #include "Cursor Control.h"
 
+#include <algorithm>
 #include <array>
+#include <iterator>
 #include <limits>
 #include <memory>
 
+#include "Font.h"
 #include "video.h"
 #include "vobject_blitters.h"
 
@@ -34,6 +37,15 @@ UINT32				guiDelayTimer = 0;
 
 
 MOUSEBLT_HOOK				gMouseBltOverride = NULL;
+
+namespace
+{
+// Set only while the mouse buffer holds a database cursor that
+// SetPresentationCursorFromDatabase drew; DecoratePresentationCursor draws
+// over nothing else. Every selection clears it first.
+bool gfPresentationCursorDrawn = false;
+PresentationCursorBox gPresentationCursorBox{};
+}
 
 namespace
 {
@@ -186,6 +198,7 @@ void InitCursorDatabase(
 	gsCurMouseOffsetY = 0;
 	gsCurMouseHeight = 0;
 	gsCurMouseWidth = 0;
+	gfPresentationCursorDrawn = false;
 	gfCursorDatabaseInit =
 		pCursorFileData != nullptr && pCursorData != nullptr &&
 		dataFileCount != 0 && cursorCount != 0;
@@ -426,6 +439,7 @@ void UnloadCursorData(UINT32 uiCursorIndex)
 
 void	CursorDatabaseClear(void)
 {
+	gfPresentationCursorDrawn = false;
 	if (!gfCursorDatabaseInit || gpCursorFileDatabase == nullptr) return;
 
 	for (std::size_t uiIndex = 0; uiIndex < gusNumDataFiles; uiIndex++)
@@ -455,6 +469,8 @@ void	CursorDatabaseClear(void)
 static BOOLEAN SelectCursorFromDatabase(
 	UINT32 uiCursorIndex, bool useLegacyDecorations)
 {
+	// Every selection replaces the picture a decoration would draw over.
+	gfPresentationCursorDrawn = false;
 
 	BOOLEAN				ReturnValue = TRUE;
 	UINT16				usSubIndex;
@@ -732,6 +748,14 @@ static BOOLEAN SelectCursorFromDatabase(
 						pCurData->usWidth))
 					return FALSE;
 				DirtyCursor( );
+				// The whole picture is in the buffer: a presentation cursor may
+				// now carry stock's decorations.
+				if (!useLegacyDecorations)
+				{
+					gPresentationCursorBox = {sCenterValX, sCenterValY,
+						pCurData->usWidth, pCurData->usHeight};
+					gfPresentationCursorDrawn = true;
+				}
 			}
 		}
 	}
@@ -789,6 +813,7 @@ struct CursorClipScope
 
 BOOLEAN SetPresentationCursorFromDatabase(UINT32 uiCursorIndex) noexcept
 {
+	gfPresentationCursorDrawn = false;
 	if (!gfCursorDatabaseInit || !IsCursorIndex(uiCursorIndex) ||
 		uiCursorIndex == VIDEO_NO_CURSOR || uiCursorIndex == EXTERN_CURSOR ||
 		uiCursorIndex == EXTERN2_CURSOR)
@@ -807,6 +832,8 @@ BOOLEAN SetPresentationCursorFromDatabase(UINT32 uiCursorIndex) noexcept
 
 BOOLEAN SetPresentationItemCursor(UINT32 uiVideoObject, UINT16 usSubIndex) noexcept
 {
+	// A held item's picture is never decorated.
+	gfPresentationCursorDrawn = false;
 	if (!gfCursorDatabaseInit) return FALSE;
 	const UINT32 previousObject = guiExternVo;
 	const UINT16 previousSubIndex = gusExternVoSubIndex;
@@ -821,6 +848,131 @@ BOOLEAN SetPresentationItemCursor(UINT32 uiVideoObject, UINT16 usSubIndex) noexc
 	guiExternVo = previousObject;
 	gusExternVoSubIndex = previousSubIndex;
 	return FALSE;
+}
+
+BOOLEAN GetPresentationCursorBox(PresentationCursorBox& box) noexcept
+{
+	if (!gfCursorDatabaseInit || !gfPresentationCursorDrawn) return FALSE;
+	box = gPresentationCursorBox;
+	return TRUE;
+}
+
+BOOLEAN DecoratePresentationCursor(
+	const PresentationCursorDecoration& decoration,
+	PresentationCursorDecorated* drawn) noexcept
+{
+	PresentationCursorDecorated result{};
+	if (drawn != nullptr) *drawn = result;
+	// Only over the database cursor SetPresentationCursorFromDatabase just
+	// drew: never a held item's picture, never a legacy cursor.
+	if (!gfCursorDatabaseInit || !gfPresentationCursorDrawn) return FALSE;
+	const PresentationCursorBox box = gPresentationCursorBox;
+	if (box.width == 0 || box.height == 0 || box.width > MAX_CURSOR_WIDTH ||
+		box.height > MAX_CURSOR_HEIGHT ||
+		decoration.barCount > std::size(decoration.bars))
+		return FALSE;
+	const PresentationCursorText& text = decoration.text;
+	const CHAR16* const textEnd =
+		std::find(std::begin(text.text), std::end(text.text), CHAR16{0});
+	if (textEnd == std::end(text.text)) return FALSE;
+	const bool printText = textEnd != std::begin(text.text) &&
+		text.font >= 0 && text.font < MAX_FONTS && IsFontLoaded(text.font);
+
+	bool fontSaved = false;
+	bool bufferLocked = false;
+	bool complete = true;
+	try
+	{
+		if (printText)
+		{
+			// Stock's DrawMouseText, into the cursor's box only. The font
+			// settings are one global slot: save them, then put them back.
+			SaveFontSettings();
+			fontSaved = true;
+			SetFontDestBuffer(MOUSE_BUFFER, 0, 0, box.width, box.height, FALSE);
+			// The colours are looked up in the current font's palette.
+			SetFont(text.font);
+			SetFontBackground(text.background);
+			SetFontForeground(text.foreground);
+			SetFontShadow(text.shadow);
+			INT16 x = 0;
+			INT16 y = 0;
+			if (text.centred)
+				FindFontCenterCoordinates(0, 0, static_cast<INT16>(box.width),
+					static_cast<INT16>(box.height), text.text, text.font, &x, &y);
+			else
+				FindFontCenterCoordinates(
+					text.x, text.y, 1, 1, text.text, text.font, &x, &y);
+			mprintf(x, y, L"%ls", text.text);
+			RestoreFontSettings();
+			fontSaved = false;
+			result.text = TRUE;
+			result.textX = x;
+			result.textY = y;
+		}
+		if (decoration.barCount != 0)
+		{
+			UINT32 pitchBytes = 0;
+			PIXEL* const pixels = static_cast<PIXEL*>(LockMouseBuffer(&pitchBytes));
+			bufferLocked = pixels != nullptr;
+			const std::size_t pitch = pitchBytes / sizeof(PIXEL);
+			if (pixels == nullptr || pitchBytes % sizeof(PIXEL) != 0 ||
+				pitch < MAX_CURSOR_WIDTH)
+				complete = false;
+			else
+			{
+				const auto write = [&](int x, int y, PIXEL colour)
+				{
+					if (x < 0 || y < 0 || x >= box.width || y >= box.height) return;
+					pixels[static_cast<std::size_t>(y) * pitch +
+						static_cast<std::size_t>(x)] = colour;
+				};
+				for (std::size_t index = 0; index < decoration.barCount; ++index)
+				{
+					const PresentationCursorBar& bar = decoration.bars[index];
+					if (bar.interior == 0) continue;
+					const PIXEL borderTop = PixFromColor16(Get16BPPColor(bar.borderTop));
+					const PIXEL borderBottom =
+						PixFromColor16(Get16BPPColor(bar.borderBottom));
+					const PIXEL filledTop = PixFromColor16(Get16BPPColor(bar.bar));
+					const PIXEL emptyTop = PixFromColor16(Get16BPPColor(bar.background));
+					const PIXEL filledBottom = PixFromColor16(Get16BPPColor(bar.lowerBar));
+					const PIXEL emptyBottom =
+						PixFromColor16(Get16BPPColor(bar.lowerBackground));
+					// Stock's DrawChanceToHitBars pattern; the corners stay as
+					// the cursor drew them.
+					for (int x = bar.left + 1; x < bar.right; ++x)
+					{
+						write(x, bar.top, borderTop);
+						write(x, bar.top + 3, borderBottom);
+					}
+					write(bar.left, bar.top + 1, borderTop);
+					write(bar.left, bar.top + 2, borderTop);
+					write(bar.right, bar.top + 1, borderBottom);
+					write(bar.right, bar.top + 2, borderBottom);
+					for (int pixel = 0; pixel < bar.interior; ++pixel)
+					{
+						const bool filled = pixel < bar.fill;
+						const int x = bar.left + 1 + pixel;
+						write(x, bar.top + 1, filled ? filledTop : emptyTop);
+						write(x, bar.top + 2, filled ? filledBottom : emptyBottom);
+					}
+					++result.bars;
+				}
+			}
+			if (pixels != nullptr) UnlockMouseBuffer();
+			bufferLocked = false;
+		}
+	}
+	catch (...)
+	{
+		if (fontSaved) RestoreFontSettings();
+		if (bufferLocked) UnlockMouseBuffer();
+		complete = false;
+	}
+	DirtyCursor();
+	if (drawn != nullptr) *drawn = result;
+	return complete ? TRUE : FALSE;
 }
 
 void SetMouseBltHook( MOUSEBLT_HOOK pMouseBltOverride )

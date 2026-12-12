@@ -82,6 +82,26 @@ int main()
 			std::numeric_limits<std::size_t>::max(),
 		"chance-bar arithmetic saturates coordinates and avoids size overflow");
 
+	const auto rgb = [](ChanceBarRgb colour, int red, int green, int blue)
+	{
+		return colour.red == red && colour.green == green && colour.blue == blue;
+	};
+	const auto palette = [&](std::uint32_t chance, int bar, int background,
+		int lowerBar, int lowerBackground)
+	{
+		const ChanceBarPalette colours = ChanceBarColors(chance);
+		return rgb(colours.borderTop, 155, 155, 155) &&
+			rgb(colours.borderBottom, 120, 120, 120) &&
+			rgb(colours.bar, 255, bar, 0) &&
+			rgb(colours.background, 155, background, 0) &&
+			rgb(colours.lowerBar, 180, lowerBar, 0) &&
+			rgb(colours.lowerBackground, 110, lowerBackground, 0);
+	};
+	Require(palette(0, 255, 155, 140, 100) && palette(50, 127, 77, 70, 50) &&
+		palette(99, 0, 0, 0, 0) && palette(150, 0, 0, 0, 0) &&
+		palette((std::numeric_limits<std::uint32_t>::max)(), 0, 0, 0, 0),
+		"chance-bar colours follow stock's six FROMRGB formulas, capped at 99");
+
 	Require(BoundedCount(255, 10) == 10 && BoundedCount(2, 10) == 2,
 		"chance-bar shot counts clamp to the CTH sample capacity");
 

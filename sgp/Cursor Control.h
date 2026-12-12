@@ -122,5 +122,71 @@ void RemoveExternVOData( UINT32 uiCursorIndex );
 }
 #endif
 
+// Stock's cursor decorations (the AP number, the chance-to-hit bar) for a
+// presentation cursor: SetPresentationCursorFromDatabase draws the picture,
+// then these write into the same 64 x 64 mouse buffer, inside the cursor's
+// box, as stock's DrawMouseText and DrawChanceToHitBars do. They never call
+// the legacy blit hook or read a tactical global.
+struct PresentationCursorBox
+{
+	INT16 hotX = 0;     // the hotspot in the box (the cursor's sOffsetX/Y)
+	INT16 hotY = 0;
+	UINT16 width = 0;   // the largest composite, hidden ones included
+	UINT16 height = 0;
+};
+// The box of the database cursor the last SetPresentationCursorFromDatabase
+// drew. FALSE after any other selection: a held item, no cursor, the legacy
+// selector, or the wait cursor's blank delay.
+BOOLEAN GetPresentationCursorBox(PresentationCursorBox& box) noexcept;
+
+struct PresentationCursorText
+{
+	INT32 font = -1;            // a loaded font; anything else draws no text
+	CHAR16 text[8] = {};        // NUL-terminated
+	UINT8 foreground = 0;       // palette indices of the font, as SetFont*
+	UINT8 background = 0;
+	UINT8 shadow = 0;
+	BOOLEAN centred = FALSE;    // centred in the box, else centred on (x, y)
+	INT16 x = 0;
+	INT16 y = 0;
+};
+// One of stock's chance-to-hit bars, already laid out (the cursor model's
+// ComputeChanceBarGeometry and ChanceBarFillPixels); colours are FROMRGB.
+struct PresentationCursorBar
+{
+	INT16 left = 0;
+	INT16 right = 0;
+	INT16 top = 0;
+	UINT16 interior = 0;        // 0 draws no bar
+	UINT16 fill = 0;
+	UINT32 borderTop = 0;
+	UINT32 borderBottom = 0;
+	UINT32 bar = 0;
+	UINT32 background = 0;
+	UINT32 lowerBar = 0;
+	UINT32 lowerBackground = 0;
+};
+struct PresentationCursorDecoration
+{
+	PresentationCursorText text;
+	UINT8 barCount = 0;
+	PresentationCursorBar bars[2];
+};
+struct PresentationCursorDecorated
+{
+	BOOLEAN text = FALSE;       // the text was printed...
+	INT16 textX = 0;            // ...at the point FindFontCenterCoordinates gave
+	INT16 textY = 0;
+	UINT8 bars = 0;
+};
+// Draws the decoration over the presentation cursor and dirties the cursor.
+// FALSE with nothing drawn when no presentation cursor is selected or the
+// decoration is malformed, FALSE when drawing failed part-way; text in an
+// unloaded font is skipped, not an error. Every pixel is clipped to the
+// cursor's box, and the font settings are restored.
+BOOLEAN DecoratePresentationCursor(
+	const PresentationCursorDecoration& decoration,
+	PresentationCursorDecorated* drawn) noexcept;
+
 #endif
 

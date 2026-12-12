@@ -94,6 +94,10 @@ extern BACKGROUND_SAVE gBackSaves[];
 extern VIDEO_OVERLAY gVideoOverlays[];
 extern BOOLEAN RandomSector[256];
 extern MOUSEBLT_HOOK gMouseBltOverride;
+extern HVOBJECT FontObjs[MAX_FONTS];
+extern PIXEL FontForeground16;
+extern PIXEL FontBackground16;
+extern PIXEL FontShadow16;
 
 namespace RenderDirtyTestHooks
 {
@@ -301,6 +305,345 @@ void TestNativePassivePortraitBlits()
 	Check(image.pPixData8 == compressed.data() && image.pETRLEObject == &frame &&
 		compressed[0] == 2 && frame.sOffsetX == 7 && frame.sOffsetY == -9,
 		"native portrait testing releases its own object without mutating borrowed fixture storage");
+}
+
+// Stock's cursor decorations over a presentation cursor (slice 8): a 35 x 35
+// database cursor, a one-glyph font in the real font manager, and the mouse
+// buffer compared pixel by pixel.
+void TestPresentationCursorDecoration()
+{
+	constexpr int side = 35;
+	const auto indexedObject = [](image_type& image, ETRLEObject& frame,
+		std::vector<UINT8>& rows, std::array<SGPPaletteEntry, 256>& palette,
+		int width, int height, const char* name)
+	{
+		frame.usWidth = static_cast<UINT16>(width);
+		frame.usHeight = static_cast<UINT16>(height);
+		frame.uiDataLength = static_cast<UINT32>(rows.size());
+		image.usWidth = static_cast<UINT16>(width);
+		image.usHeight = static_cast<UINT16>(height);
+		image.ubBitDepth = 8;
+		image.fFlags = IMAGE_TRLECOMPRESSED | IMAGE_ALLIMAGEDATA;
+		image.pPalette = palette.data();
+		image.pPixData8 = rows.data();
+		image.uiSizePixData = static_cast<UINT32>(rows.size());
+		image.pETRLEObject = &frame;
+		image.usNumberOfObjects = 1;
+		std::strcpy(image.ImageFile, name);
+		VOBJECT_DESC description{};
+		description.fCreateFlags = VOBJECT_CREATE_FROMHIMAGE;
+		description.hImage = &image;
+		return description;
+	};
+
+	// The cursor: row 0 transparent, the rest opaque, so the bar's corners
+	// must keep both kinds of pixel.
+	std::array<SGPPaletteEntry, 256> cursorPalette{};
+	cursorPalette[1] = {40, 90, 160, 0};
+	std::vector<UINT8> cursorRows;
+	for (int row = 0; row < side; ++row)
+	{
+		if (row == 0)
+			cursorRows.push_back(static_cast<UINT8>(0x80 | side));
+		else
+		{
+			cursorRows.push_back(static_cast<UINT8>(side));
+			cursorRows.insert(cursorRows.end(), side, UINT8{1});
+		}
+		cursorRows.push_back(0);
+	}
+	image_type cursorImage{};
+	ETRLEObject cursorFrame{};
+	VOBJECT_DESC cursorDescription = indexedObject(cursorImage, cursorFrame,
+		cursorRows, cursorPalette, side, side, "presentation-decoration-cursor");
+
+	// The font: glyph 0 ('A' in the English table) is 3 x 2 foreground pixels.
+	std::array<SGPPaletteEntry, 256> fontPalette{};
+	fontPalette[3] = {11, 120, 33, 0};
+	fontPalette[4] = {130, 12, 140, 0};
+	fontPalette[5] = {70, 70, 9, 0};
+	fontPalette[7] = {220, 30, 60, 0};
+	std::vector<UINT8> glyphRows{3, 2, 2, 2, 0, 3, 2, 2, 2, 0};
+	image_type fontImage{};
+	ETRLEObject glyph{};
+	VOBJECT_DESC fontDescription = indexedObject(fontImage, glyph, glyphRows,
+		fontPalette, 3, 2, "presentation-decoration-font");
+
+	constexpr INT32 fontSlot = MAX_FONTS - 1;
+	constexpr INT32 unloadedFont = MAX_FONTS - 2;
+	FontTranslationTable* table = CreateEnglishTransTable();
+	const bool fontManager = table && InitializeFontManager(8, table);
+	if (fontManager) MemFree(table);
+	UINT32 cursorHandle = 0;
+	UINT32 fontHandle = 0;
+	HVOBJECT cursorObject = nullptr;
+	HVOBJECT fontObject = nullptr;
+	const bool cursorCreated = AddStandardVideoObject(&cursorDescription, &cursorHandle) &&
+		GetVideoObject(&cursorObject, cursorHandle) && cursorObject;
+	const bool fontCreated = AddStandardVideoObject(&fontDescription, &fontHandle) &&
+		GetVideoObject(&fontObject, fontHandle) && fontObject;
+	const bool fixtures = fontManager && cursorCreated && fontCreated &&
+		!IsFontLoaded(fontSlot) && !IsFontLoaded(unloadedFont);
+	Check(fixtures, "cursor decoration fixtures: a 35 x 35 cursor and a one-glyph font");
+	if (!fixtures)
+	{
+		if (fontManager) ShutdownFontManager();
+		if (cursorCreated) DeleteVideoObjectFromIndex(cursorHandle);
+		if (fontCreated) DeleteVideoObjectFromIndex(fontHandle);
+		return;
+	}
+	FontObjs[fontSlot] = fontObject;
+
+	CursorFileData files[1]{};
+	files[0].fLoaded = TRUE;
+	files[0].ubFlags = USE_EXTERN_VO_CURSOR;
+	files[0].hVObject = cursorObject;
+	CursorData cursors[1]{};
+	cursors[0].usNumComposites = 1;
+	cursors[0].sOffsetX = CENTER_CURSOR;
+	cursors[0].sOffsetY = CENTER_CURSOR;
+	InitCursorDatabase(files, cursors, 1, 1);
+
+	const MOUSEBLT_HOOK priorHook = gMouseBltOverride;
+	const INT16 priorOffset = gsGlobalCursorYOffset;
+	const SGPRect priorClip = ClippingRect;
+	SetMouseBltHook(CountPresentationCursorOverlay);
+	presentationCursorOverlayCalls = 0;
+	gsGlobalCursorYOffset = 40;
+	SGPRect callerClip{8, 8, 10, 10};
+	SetClippingRect(&callerClip);
+	const auto callerStateKept = [&]()
+	{
+		return ClippingRect.iLeft == callerClip.iLeft &&
+			ClippingRect.iTop == callerClip.iTop &&
+			ClippingRect.iRight == callerClip.iRight &&
+			ClippingRect.iBottom == callerClip.iBottom &&
+			gsGlobalCursorYOffset == 40 &&
+			gMouseBltOverride == CountPresentationCursorOverlay;
+	};
+	const auto readCursor = [](std::vector<PIXEL>& out)
+	{
+		UINT32 pitch = 0;
+		const auto* pixels = static_cast<const PIXEL*>(LockMouseBuffer(&pitch));
+		const bool valid = pixels && pitch == MAX_CURSOR_WIDTH * sizeof(PIXEL);
+		if (valid) out.assign(pixels, pixels + MAX_CURSOR_WIDTH * MAX_CURSOR_HEIGHT);
+		if (pixels) UnlockMouseBuffer();
+		return valid;
+	};
+	const auto at = [](int x, int y)
+	{
+		return static_cast<std::size_t>(y) * MAX_CURSOR_WIDTH + static_cast<std::size_t>(x);
+	};
+
+	// Nothing to decorate before a presentation selection.
+	PresentationCursorBox box{};
+	PresentationCursorDecorated drawn{};
+	drawn.bars = 9;
+	const PresentationCursorDecoration nothing{};
+	const bool refusedBeforeSelection = !GetPresentationCursorBox(box) &&
+		!DecoratePresentationCursor(nothing, &drawn) && drawn.bars == 0 && !drawn.text;
+
+	// The box is the cursor's own: no roof offset in the hotspot.
+	std::vector<PIXEL> plain;
+	std::vector<PIXEL> after;
+	const bool selected = SetPresentationCursorFromDatabase(0) &&
+		GetPresentationCursorBox(box) && box.hotX == 17 && box.hotY == 17 &&
+		box.width == side && box.height == side && readCursor(plain);
+	const PIXEL transparent = selected ? plain[at(40, 40)] : 0;
+	const PIXEL cursorColour = selected ? plain[at(0, 1)] : 0;
+	const bool plainAsDrawn = selected && plain[at(0, 0)] == transparent &&
+		plain[at(34, 34)] == cursorColour && cursorColour != transparent;
+
+	// A malformed decoration draws nothing.
+	PresentationCursorDecoration tooManyBars{};
+	tooManyBars.barCount = 3;
+	PresentationCursorDecoration unterminated{};
+	unterminated.text.font = fontSlot;
+	std::fill(std::begin(unterminated.text.text), std::end(unterminated.text.text), L'A');
+	const bool malformedRefused = selected &&
+		!DecoratePresentationCursor(tooManyBars, &drawn) &&
+		!DecoratePresentationCursor(unterminated, &drawn) &&
+		readCursor(after) && after == plain;
+
+	// Text in a font that is not loaded is skipped, not an error.
+	bool unloadedSkipped = selected;
+	for (const INT32 font : {-1, unloadedFont, MAX_FONTS, (std::numeric_limits<INT32>::max)()})
+	{
+		PresentationCursorDecoration decoration{};
+		decoration.text.font = font;
+		decoration.text.text[0] = L'A';
+		decoration.text.centred = TRUE;
+		drawn = {};
+		drawn.text = TRUE;
+		unloadedSkipped = DecoratePresentationCursor(decoration, &drawn) &&
+			!drawn.text && drawn.bars == 0 && readCursor(after) && after == plain &&
+			unloadedSkipped;
+	}
+
+	// Real text: stock's centring, the given colour, the caller's font
+	// settings back afterwards.
+	SetFont(fontSlot);
+	SetFontForeground(3);
+	SetFontBackground(4);
+	SetFontShadow(5);
+	SetFontDestBuffer(FRAME_BUFFER, 3, 4, 50, 60, TRUE);
+	const INT32 fontBefore = FontDefault;
+	const UINT32 destinationBefore = FontDestBuffer;
+	const SGPRect regionBefore = FontDestRegion;
+	const BOOLEAN wrapBefore = FontDestWrap;
+	const PIXEL foregroundBefore = FontForeground16;
+	const PIXEL backgroundBefore = FontBackground16;
+	const PIXEL shadowBefore = FontShadow16;
+	const auto fontStateKept = [&]()
+	{
+		return FontDefault == fontBefore && FontDestBuffer == destinationBefore &&
+			FontDestRegion.iLeft == regionBefore.iLeft &&
+			FontDestRegion.iTop == regionBefore.iTop &&
+			FontDestRegion.iRight == regionBefore.iRight &&
+			FontDestRegion.iBottom == regionBefore.iBottom &&
+			FontDestWrap == wrapBefore && FontForeground16 == foregroundBefore &&
+			FontBackground16 == backgroundBefore && FontShadow16 == shadowBefore;
+	};
+	const PIXEL glyphColour = PixFromColor16(Get16BPPColor(FROMRGB(220, 30, 60)));
+	PresentationCursorDecoration centredText{};
+	centredText.text.font = fontSlot;
+	centredText.text.text[0] = L'A';
+	centredText.text.foreground = 7;
+	centredText.text.centred = TRUE;
+	std::vector<PIXEL> expected = plain;
+	for (int y = 16; y < 18; ++y)
+		for (int x = 16; x < 19; ++x)
+			expected[at(x, y)] = glyphColour;
+	drawn = {};
+	const bool centredPrinted = selected && SetPresentationCursorFromDatabase(0) &&
+		DecoratePresentationCursor(centredText, &drawn) && drawn.text &&
+		drawn.textX == 16 && drawn.textY == 16 && drawn.bars == 0 &&
+		readCursor(after) && after == expected && fontStateKept() &&
+		callerStateKept() && glyphColour != cursorColour;
+
+	// Centred on a point, as the walk number: (34, 34) leaves one pixel of the
+	// glyph inside the box; the rest of the buffer stays as the cursor drew it.
+	PresentationCursorDecoration cornerText = centredText;
+	cornerText.text.centred = FALSE;
+	cornerText.text.x = 34;
+	cornerText.text.y = 34;
+	expected = plain;
+	expected[at(34, 34)] = glyphColour;
+	drawn = {};
+	const bool cornerClipped = selected && SetPresentationCursorFromDatabase(0) &&
+		DecoratePresentationCursor(cornerText, &drawn) && drawn.text &&
+		drawn.textX == 34 && drawn.textY == 34 && readCursor(after) &&
+		after == expected && fontStateKept();
+
+	// Two bars in stock's pattern; the second is cut by the box at x 35, y 35.
+	const UINT32 borderTop = FROMRGB(155, 155, 155);
+	const UINT32 borderBottom = FROMRGB(120, 120, 120);
+	const UINT32 filledTop = FROMRGB(255, 127, 0);
+	const UINT32 emptyTop = FROMRGB(155, 77, 0);
+	const UINT32 filledBottom = FROMRGB(180, 70, 0);
+	const UINT32 emptyBottom = FROMRGB(110, 50, 0);
+	PresentationCursorDecoration bars{};
+	bars.barCount = 2;
+	for (PresentationCursorBar& bar : bars.bars)
+	{
+		bar.interior = 33;
+		bar.borderTop = borderTop;
+		bar.borderBottom = borderBottom;
+		bar.bar = filledTop;
+		bar.background = emptyTop;
+		bar.lowerBar = filledBottom;
+		bar.lowerBackground = emptyBottom;
+	}
+	bars.bars[0].left = 0;
+	bars.bars[0].right = 34;
+	bars.bars[0].top = 0;
+	bars.bars[0].fill = 20;
+	bars.bars[1].left = 20;
+	bars.bars[1].right = 54;
+	bars.bars[1].top = 33;
+	bars.bars[1].fill = 5;
+	const auto pixel = [](UINT32 colour) { return PixFromColor16(Get16BPPColor(colour)); };
+	expected = plain;
+	const auto put = [&](int x, int y, UINT32 colour)
+	{
+		if (x < side && y < side) expected[at(x, y)] = pixel(colour);
+	};
+	for (int x = 1; x <= 33; ++x)
+	{
+		put(x, 0, borderTop);
+		put(x, 1, x <= 20 ? filledTop : emptyTop);
+		put(x, 2, x <= 20 ? filledBottom : emptyBottom);
+		put(x, 3, borderBottom);
+	}
+	put(0, 1, borderTop);
+	put(0, 2, borderTop);
+	put(34, 1, borderBottom);
+	put(34, 2, borderBottom);
+	for (int x = 21; x <= 53; ++x)
+	{
+		put(x, 33, borderTop);
+		put(x, 34, x <= 25 ? filledTop : emptyTop);
+	}
+	put(20, 34, borderTop);
+	drawn = {};
+	const bool barsDrawn = selected && SetPresentationCursorFromDatabase(0) &&
+		DecoratePresentationCursor(bars, &drawn) && !drawn.text && drawn.bars == 2 &&
+		readCursor(after) && after == expected &&
+		after[at(0, 0)] == transparent && after[at(34, 0)] == transparent &&
+		after[at(0, 3)] == cursorColour && after[at(34, 3)] == cursorColour &&
+		after[at(20, 33)] == cursorColour && after[at(35, 33)] == transparent &&
+		after[at(34, 34)] == pixel(emptyTop) && after[at(25, 34)] == pixel(filledTop) &&
+		callerStateKept();
+	PresentationCursorDecoration emptyBar{};
+	emptyBar.barCount = 1;
+	drawn = {};
+	const bool emptyBarSkipped = selected && SetPresentationCursorFromDatabase(0) &&
+		DecoratePresentationCursor(emptyBar, &drawn) && drawn.bars == 0 &&
+		readCursor(after) && after == plain;
+
+	// Every other selection ends the decoration: a held item, a failed or a
+	// blank selection, the legacy selector.
+	const auto refused = [&]()
+	{
+		PresentationCursorBox unused{};
+		std::vector<PIXEL> before;
+		const bool read = readCursor(before);
+		drawn = {};
+		return !GetPresentationCursorBox(unused) &&
+			!DecoratePresentationCursor(bars, &drawn) && drawn.bars == 0 &&
+			read && readCursor(after) && after == before;
+	};
+	const bool itemNotDecorated = SetPresentationItemCursor(cursorHandle, 0) && refused();
+	const bool failedSelectionClears = SetPresentationCursorFromDatabase(0) &&
+		!SetPresentationCursorFromDatabase(1) && refused();
+	const bool blankClears = SetPresentationCursorFromDatabase(0) &&
+		SetCurrentCursorFromDatabase(VIDEO_NO_CURSOR) && refused();
+	const bool overlayUnused = presentationCursorOverlayCalls == 0 && callerStateKept();
+	const bool legacyClears = SetPresentationCursorFromDatabase(0) &&
+		SetCurrentCursorFromDatabase(0) && presentationCursorOverlayCalls == 1 && refused();
+
+	SetMouseBltHook(priorHook);
+	gsGlobalCursorYOffset = priorOffset;
+	ClippingRect = priorClip;
+	InitCursorDatabase(nullptr, nullptr, 0, 0);
+	EraseMouseCursor();
+	HideMouseCursor();
+	FontObjs[fontSlot] = nullptr;
+	ShutdownFontManager();
+	DeleteVideoObjectFromIndex(fontHandle);
+	DeleteVideoObjectFromIndex(cursorHandle);
+
+	Check(refusedBeforeSelection && selected && plainAsDrawn,
+		"a presentation cursor reports its own box and nothing is decorated before one is drawn");
+	Check(malformedRefused && unloadedSkipped,
+		"a malformed decoration draws nothing and text in an unloaded font is skipped");
+	Check(centredPrinted && cornerClipped,
+		"cursor text lands where stock's centring puts it, clipped to the box, with the font settings restored");
+	Check(barsDrawn && emptyBarSkipped,
+		"chance bars follow stock's pattern, keep the corners, and stay inside the cursor's box");
+	Check(itemNotDecorated && failedSelectionClears && blankClears && overlayUnused &&
+			legacyClears,
+		"only the presentation database cursor is decorated, and never through the legacy overlay hook");
 }
 
 bool Write(HWFILE file, const std::string& value)
@@ -4897,6 +5240,7 @@ int main()
 		Check(presentationPositionExact && presentationFrameRestored && presentationDirectoryRestored,
 			"passive cursor is visibly presented at the mouse without inherited roof displacement or framebuffer trails");
 
+		TestPresentationCursorDecoration();
 		TestNativePassivePortraitBlits();
 
 		std::vector<PIXEL> originalNativePalette(256);

@@ -8329,6 +8329,89 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (FullEngineCoopClientItemCursorGraphic(input.heldItem, picture, frame) &&"
   "SetPresentationItemCursor(picture, frame))")
 
+# Slice 8, commit 1: stock's cursor decorations (the AP number, the chance bar)
+# drawn by sgp into the presentation cursor's box, as DrawMouseText and
+# DrawChanceToHitBars do, over nothing but a database cursor that
+# SetPresentationCursorFromDatabase drew, and never through the legacy hook.
+extract_brace_bounded_slice(coop_item_cursor_sgp_source
+  "BOOLEAN DecoratePresentationCursor(\n\tconst PresentationCursorDecoration& decoration,\n\tPresentationCursorDecorated* drawn) noexcept"
+  coop_cursor_decoration_slice "Cannot bound the presentation cursor decoration")
+require_ordered_fragments(coop_cursor_decoration_slice
+  "The cursor decoration must draw stock's text and bars into the presentation cursor's box only"
+  "if (!gfCursorDatabaseInit || !gfPresentationCursorDrawn) return FALSE;"
+  "SaveFontSettings();"
+  "SetFontDestBuffer(MOUSE_BUFFER, 0, 0, box.width, box.height, FALSE);"
+  "FindFontCenterCoordinates("
+  "mprintf(x, y, L\"%ls\", text.text);"
+  "RestoreFontSettings();"
+  "LockMouseBuffer(&pitchBytes)"
+  "x >= box.width || y >= box.height) return;"
+  "UnlockMouseBuffer();"
+  "catch (...)"
+  "if (fontSaved) RestoreFontSettings();"
+  "DirtyCursor();")
+foreach(coop_cursor_decoration_forbidden IN ITEMS
+    "gMouseBltOverride" "gsGlobalCursorYOffset" "SelectCursorFromDatabase("
+    "FRAME_BUFFER" "guiSAVEBUFFER" "gfUI" "gsCurrentActionPoints" "gbCtH")
+  string(FIND "${coop_cursor_decoration_slice}" "${coop_cursor_decoration_forbidden}"
+    coop_cursor_decoration_forbidden_position)
+  if(NOT coop_cursor_decoration_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The presentation cursor decoration must not use '${coop_cursor_decoration_forbidden}'")
+  endif()
+endforeach()
+extract_brace_bounded_slice(coop_item_cursor_sgp_source
+  "static BOOLEAN SelectCursorFromDatabase(\n\tUINT32 uiCursorIndex, bool useLegacyDecorations)"
+  coop_cursor_selection_slice "Cannot bound the cursor selector")
+require_ordered_fragments(coop_cursor_selection_slice
+  "Every cursor selection must end the decoration; only a whole presentation database cursor may start it"
+  "gfPresentationCursorDrawn = false;"
+  "(useLegacyDecorations ? gsGlobalCursorYOffset : 0)"
+  "DirtyCursor( );"
+  "if (!useLegacyDecorations)"
+  "gfPresentationCursorDrawn = true;")
+string(FIND "${coop_item_cursor_sgp_source}" "gfPresentationCursorDrawn = true;"
+  coop_cursor_decoration_first_set)
+string(FIND "${coop_item_cursor_sgp_source}" "gfPresentationCursorDrawn = true;"
+  coop_cursor_decoration_last_set REVERSE)
+if(NOT coop_cursor_decoration_first_set EQUAL coop_cursor_decoration_last_set)
+  message(FATAL_ERROR "Only the selector may start a cursor decoration")
+endif()
+extract_brace_bounded_slice(coop_item_cursor_sgp_source
+  "BOOLEAN SetPresentationItemCursor(UINT32 uiVideoObject, UINT16 usSubIndex) noexcept"
+  coop_item_cursor_decoration_slice "Cannot bound the presentation item cursor")
+require_ordered_fragments(coop_item_cursor_decoration_slice
+  "A held item's picture must never carry a cursor decoration"
+  "gfPresentationCursorDrawn = false;"
+  "SelectCursorFromDatabase(EXTERN_CURSOR, false)")
+# The bar colours: CursorStateModel::ChanceBarColors must keep stock's six
+# FROMRGB formulas of DrawChanceToHitBars, so the two cannot drift apart.
+file(READ "${SOURCE_ROOT}/Utils/CursorStateModel.h" coop_cursor_colours_model_source)
+extract_brace_bounded_slice(coop_cursor_colours_model_source
+  "constexpr ChanceBarPalette ChanceBarColors(std::uint32_t chance) noexcept"
+  coop_cursor_colours_model_slice "Cannot bound the chance bar colours")
+require_ordered_fragments(coop_cursor_colours_model_slice
+  "The chance bar colours must be stock's six formulas"
+  "firstChance = chance < 99 ? chance : 99;"
+  "{155, 155, 155},"
+  "{120, 120, 120},"
+  "{255, static_cast<std::uint8_t>(255 - 255 * firstChance / 99), 0},"
+  "{155, static_cast<std::uint8_t>(155 - 155 * firstChance / 99), 0},"
+  "{180, static_cast<std::uint8_t>(140 - 140 * firstChance / 99), 0},"
+  "{110, static_cast<std::uint8_t>(100 - 100 * firstChance / 99), 0}};")
+file(READ "${SOURCE_ROOT}/Utils/Cursors.cpp" coop_cursor_colours_stock_source)
+extract_brace_bounded_slice(coop_cursor_colours_stock_source
+  "void DrawChanceToHitBars()"
+  coop_cursor_colours_stock_slice "Cannot bound stock's chance bars")
+require_ordered_fragments(coop_cursor_colours_stock_slice
+  "Stock's chance bar colours changed: update CursorStateModel::ChanceBarColors with them"
+  "firstChance = gbCtH[0] < 99 ? gbCtH[0] : 99;"
+  "FROMRGB(155, 155, 155)"
+  "FROMRGB(120, 120, 120)"
+  "FROMRGB(255, 255 - 255 * firstChance / 99, 0)"
+  "FROMRGB(155, 155 - 155 * firstChance / 99, 0)"
+  "FROMRGB(180, 140 - 140 * firstChance / 99, 0)"
+  "FROMRGB(110, 100 - 100 * firstChance / 99, 0)")
+
 # 11.17 follow-up: the loot marker at the merc's own feet is stock's hand too
 # (the top item with stock's auto placement), never the old ground list.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInteraction.cpp" coop_loot_marker_source)

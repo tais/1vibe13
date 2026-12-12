@@ -9989,3 +9989,54 @@ Left:
 - A bayonet attack has no co-op action. Stock attacks with the bayonet
   through the knife cursor; co-op's melee takes only a blade or a fist in
   the hand.
+
+## Slice 8, part 1: sgp draws stock's cursor decorations (no client change yet)
+
+Stock's tactical cursor carries numbers: in turn-based combat the AP cost of
+the move or the shot, and while aiming the chance-to-hit bar. Stock's
+`DrawMouseText` and `DrawChanceToHitBars` (`Utils/Cursors.cpp`) write them
+into the cursor's 64 x 64 mouse buffer from the legacy blit hook, reading
+the tactical globals. The co-op client selects its cursor through
+`SetPresentationCursorFromDatabase`, which never calls that hook, so its
+cursor shows no numbers. Slice 8 draws them from the server's previews
+(design: `coop-artifacts/designs/hud-part1.md`). This first part adds the
+drawing, with no client change yet:
+- `GetPresentationCursorBox` gives the box and hotspot of the database
+  cursor that `SetPresentationCursorFromDatabase` last drew.
+- `DecoratePresentationCursor` prints a text with stock's font calls and
+  centring (`FindFontCenterCoordinates` in the box, or on a point, as the
+  walk number) and writes stock's bar pattern. Every pixel is clipped to the
+  cursor's box. It saves and restores the font settings and dirties the
+  cursor.
+- Both work only over that database cursor. Every selection clears a flag
+  first: a held item, no cursor, the legacy selector, the wait cursor's
+  blank delay. Only the presentation path sets it, once the whole picture is
+  in the buffer. They never call the blit hook or read a tactical global.
+- `CursorStateModel::ChanceBarColors` gives stock's six bar colours for a
+  chance. The ratchet ties them to the six `FROMRGB` lines of
+  `DrawChanceToHitBars`, so the two cannot drift apart.
+
+Tests (`platform_legacy`): a 35 x 35 indexed cursor and a one-glyph font in
+the real font manager; the mouse buffer is compared pixel by pixel:
+- the box is the cursor's own (17, 17, 35, 35), without the roof offset;
+- text centred in the box and text centred on (34, 34) land where stock's
+  centring puts them, in the given colour, and only one pixel of the corner
+  glyph stays inside the box;
+- the caller's font settings, clip rectangle and roof offset come back;
+- two bars draw stock's pattern; the corners keep the cursor's pixels (one
+  transparent, one opaque); the second bar is cut by the box;
+- nothing is drawn before a selection, for a malformed decoration, or over
+  a held item, after a failed or blank selection, or after the legacy
+  selector; text in an unloaded font is skipped; the overlay hook is never
+  called.
+
+`utils_cursor_state_model` checks the colours at chance 0, 50, 99 and above.
+
+Negative controls:
+- Platform test, four mutations, each failing the expected check: clipping
+  at 64 x 64 instead of the box (text and bars), no font restore (text), a
+  held item keeping the flag (selection), a call to the blit hook
+  (selection).
+- Ratchet, on a copy of the tree: the hook called in the decoration, a held
+  item keeping the flag, and stock's colour formula changed. The ratchet
+  reported all three.
