@@ -96,6 +96,8 @@ FullEngineCoopClientCampaignActionInput CampaignActionInput;
 // The stock strategic map's route plot (S1), and whether this frame drew the map.
 FullEngineCoopClientMapPlot MapPlot;
 bool MapShown = false;
+// Stock's map filters (S6a): this player's own view, kept for the session.
+FullEngineCoopClientMapFilters MapFilters;
 // Stock's map bottom panel (S3): shown with the map; its time controls; the
 // control a button press latched (released over it, it acts) and whether the
 // right button pressed it; the message list (S3d) and its next held step.
@@ -3690,9 +3692,12 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	const bool haveGroups = MapShown && runtime.campaignGroups(groups) && CoopSession::ValidCoopCampaignGroups(groups) &&
 		groups.sessionEpoch == campaign->sessionEpoch;
 	MapPlot.synchronize(haveGroups ? &groups : nullptr, MapShown && MapPlotEnabled(runtime, *campaign));
+	if (campaign != nullptr) MapFilters.synchronize(campaign->sessionEpoch);
 	// Stock's pre-battle panel (S4a) stands over the map's left side while a
-	// prepared battle waits for the players.
+	// prepared battle waits for the players; it turns Teams on as it opens.
+	const bool battleWasShown = MapBattleShown;
 	MapBattleShown = MapShown && FullEngineCoopClientMapBattle::Shown(campaign) && FullEngineCoopClientMapBattleReady();
+	if (MapBattleShown && !battleWasShown) MapFilters.battleShown();
 	if (!MapBattleShown) MapBattlePressed = FullEngineCoopClientMapBattle::Buttons;
 	// Stock's reinforcement question (S4b) asks in a box over the map before
 	// the battle is prepared. It is the only box while it stands: the
@@ -3734,8 +3739,32 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	const FullEngineCoopClientMapPlot::Sector selected{chosen.x, chosen.y};
 	const bool yellow = MapPlot.plotting() ||
 		MapTeam.sectorYellow(FullEngineCoopClientMessageClock(), hovered.valid() && hovered == selected);
-	RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered, selected, yellow);
+	// The filters' layers (S6a), with stock's town names.
+	std::array<const wchar_t*, MAX_TOWNS> townNames{};
+	for (std::size_t town = 0; town < townNames.size(); ++town) townNames[town] = pTownNames[town];
+	FullEngineCoopClientMapLayers layers;
+	layers.teams = MapFilters.on(FullEngineCoopClientMapFilter::Teams);
+	layers.towns = MapFilters.on(FullEngineCoopClientMapFilter::Towns);
+	layers.townNames = townNames.data();
+	layers.townNameCount = townNames.size();
+	RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered, selected, yellow, layers);
 	return true;
+}
+
+// The filter buttons that work (S6a): Towns and Teams. Mines, Militia,
+// Airspace and Items show what the client does not have yet (mines, militia,
+// airspace and sector items are not replicated): hatched, their keys do nothing.
+bool MapFilterEnabled(FullEngineCoopClientMapFilter filter) noexcept
+{
+	return filter == FullEngineCoopClientMapFilter::Towns || filter == FullEngineCoopClientMapFilter::Teams;
+}
+
+// A press on a filter's button or key, with stock's rules; a filter stock
+// ends a plot with (airspace on, Items on) ends the one being plotted.
+void PressMapFilter(FullEngineCoopClientMapFilter filter) noexcept
+{
+	if (!MapFilterEnabled(filter)) return;
+	if (MapFilters.press(filter) && MapPlot.plotting()) MapPlot.cancel();
 }
 
 // Stock's map clicks (S1): a left click plots and confirms, a right click
@@ -3757,8 +3786,16 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 	// Stock's click on a sector selects it (its yellow box), unless a route is being plotted (S2a).
 	if (!MapPlot.plotting() && IsTheCursorAllowedToHighLightThisSector(sector.x, sector.y))
 		MapTeam.selectSector({sector.x, sector.y, 0}, false);
+	// With Items or Militia on, or in airspace, stock's click on the map does
+	// something else than start a merc's route (S6a).
+	if (!MapPlot.plotting() && !MapFilters.mapClickMayPlot()) return;
 	const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));
-	if (click.answer == FullEngineCoopClientMapPlot::Answer::Started) MapTeamPlotStarted(sameSession ? groups : nullptr);
+	if (click.answer == FullEngineCoopClientMapPlot::Answer::Started)
+	{
+		// Stock's map click turns Teams on as the plot starts.
+		MapFilters.plotStartedOnMap();
+		MapTeamPlotStarted(sameSession ? groups : nullptr);
+	}
 	if (click.answer != FullEngineCoopClientMapPlot::Answer::Send) return;
 	CoopSession::CoopCampaignActionRequest request;
 	request.action = CoopSession::CoopCampaignAction::Travel;
@@ -4473,6 +4510,8 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		if (MapTeamSquadOf(squads, MapTeam.actor(row), group) &&
 			MapPlot.start(squads, group, enabled) == FullEngineCoopClientMapPlot::Answer::Started)
 		{
+			// Stock's MakeMapModesSuitableForDestPlotting: Teams on, airspace off.
+			MapFilters.plotStartedFromList();
 			MapTeam.plotStarted(at);
 		}
 		return true;
@@ -4715,6 +4754,13 @@ FullEngineCoopClientMapPanelView MapPanelView(const FullEngineCoopClientRuntime&
 	view.exitEnabled = MapExitsEnabled(runtime, campaign);
 	for (std::size_t exit = 0; exit < FullEngineCoopClientMapExitCount; ++exit)
 		view.exitPressed[exit] = view.exitEnabled[exit] && MapExitIndex(MapPanelPressed) == exit;
+	// Stock's filter buttons (S6a): each filter's state, the unusable ones hatched.
+	for (std::size_t index = 0; index < FullEngineCoopClientMapFilterCount; ++index)
+	{
+		const auto filter = static_cast<FullEngineCoopClientMapFilter>(index);
+		view.filterOn[index] = MapFilters.on(filter);
+		view.filterEnabled[index] = MapFilterEnabled(filter);
+	}
 	return view;
 }
 
@@ -5447,6 +5493,11 @@ const FullEngineCoopClientMapPlot* GetFullEngineCoopClientMapPlot() noexcept
 	return MapShown ? &MapPlot : nullptr;
 }
 
+const FullEngineCoopClientMapFilters* GetFullEngineCoopClientMapFilters() noexcept
+{
+	return MapShown ? &MapFilters : nullptr;
+}
+
 const FullEngineCoopClientMapMessages* GetFullEngineCoopClientMapMessages() noexcept
 {
 	return MapPanelShown ? &MapMessages : nullptr;
@@ -5833,6 +5884,15 @@ void HandleFullEngineCoopClientInput() noexcept
 			}
 			// The panel's message list next (S3d): its arrows, slider bar and wheel.
 			if (MapPanelShown && HandleMapMessageMouse(event)) continue;
+			// A right click on a filter button does nothing there (S6a): stock's
+			// button takes it, and it reaches no map click.
+			if (MapPanelShown && (event.usEvent == RIGHT_BUTTON_DOWN || event.usEvent == RIGHT_BUTTON_UP))
+			{
+				FullEngineCoopClientMapFilter filter = FullEngineCoopClientMapFilter::Count;
+				if (FullEngineCoopClientMapPanelFilterOf(FullEngineCoopClientMapPanelAt(static_cast<std::int32_t>(_EvMouseX(&event)),
+					static_cast<std::int32_t>(_EvMouseY(&event))), filter))
+					continue;
+			}
 			// Stock's map bottom panel (S3): an arrow, the speed text or the
 			// clock presses on button-down and acts on release over the same
 			// control; the panel takes its own clicks. Space, +, - and stock's
@@ -5844,6 +5904,13 @@ void HandleFullEngineCoopClientInput() noexcept
 					static_cast<std::int32_t>(_EvMouseY(&event)));
 				const Hit pressed = MapPanelPressed;
 				MapPanelPressed = Hit::None;
+				// Stock's filter buttons (S6a) act on the press; the release does nothing.
+				FullEngineCoopClientMapFilter filter = FullEngineCoopClientMapFilter::Count;
+				if (FullEngineCoopClientMapPanelFilterOf(hit, filter))
+				{
+					if (event.usEvent == LEFT_BUTTON_DOWN) PressMapFilter(filter);
+					continue;
+				}
 				const bool control = hit == Hit::Faster || hit == Hit::Slower || hit == Hit::Speed || hit == Hit::Clock;
 				// Stock's exit buttons (S3e) press and act the same way.
 				const std::size_t exit = MapExitIndex(hit);
@@ -5922,6 +5989,16 @@ void HandleFullEngineCoopClientInput() noexcept
 					StepMapTeam(event.usParam == LEFTARROW ? Step::Previous : event.usParam == RIGHTARROW ? Step::Next
 						: event.usParam == PGUP ? Step::First : Step::Last, sameSession ? &groups : nullptr);
 				}
+				continue;
+			}
+			// Stock's filter keys (S6a): lower-case t, w, m, z, a and i on the
+			// press, with stock's modifier rules; a hatched filter's key does nothing.
+			FullEngineCoopClientMapFilter filterKey = FullEngineCoopClientMapFilter::Count;
+			if (MapPanelShown && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&
+				FullEngineCoopClientMapFilters::key(event.usParam, (event.usKeyState & ALT_DOWN) != 0,
+					(event.usKeyState & CTRL_DOWN) != 0, MapBattleShown, filterKey))
+			{
+				PressMapFilter(filterKey);
 				continue;
 			}
 			// The stock strategic map's route plot (S1): left clicks plot and

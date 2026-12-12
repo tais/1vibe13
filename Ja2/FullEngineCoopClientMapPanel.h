@@ -1,14 +1,18 @@
 #ifndef JA2_FULL_ENGINE_COOP_CLIENT_MAP_PANEL_H
 #define JA2_FULL_ENGINE_COOP_CLIENT_MAP_PANEL_H
 
+#include "FullEngineCoopClientMapFilters.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
 
 // Stock's strategic-map bottom panel on the co-op client (S3): the panel art,
 // the clock, the time-compression arrows with the speed text between them,
-// the balance, the message list with its arrows and slider (S3d), and the
-// Laptop, Tactical and Options exit buttons (S3e). Drawn into the frame
+// the balance, the message list with its arrows and slider (S3d), the
+// Laptop, Tactical and Options exit buttons (S3e), and the map's six filter
+// buttons (S6a; on the map's frame, or in the panel in the 1280x720 layout,
+// drawn after the panel so it never covers them). Drawn into the frame
 // buffer from replicated state only; the client never runs the native map
 // screen, its clock or its message list.
 inline constexpr std::size_t FullEngineCoopClientMapPanelMessageRows = 16;
@@ -45,6 +49,10 @@ struct FullEngineCoopClientMapPanelView
 	// The exit buttons (S3e), by FullEngineCoopClientMapExit: whether each
 	// works now (a disabled one is hatched, as stock's) and whether it is held.
 	std::array<bool, FullEngineCoopClientMapExitCount> exitEnabled{}, exitPressed{};
+	// The filter buttons (S6a), by FullEngineCoopClientMapFilter: whether each
+	// filter is on (its frame) and whether the button works (a disabled one is
+	// hatched, as stock's).
+	std::array<bool, FullEngineCoopClientMapFilterCount> filterOn{}, filterEnabled{};
 };
 
 // What a point is over. MessageList is stock's message region (the wheel
@@ -52,8 +60,25 @@ struct FullEngineCoopClientMapPanelView
 // region around the clock (CreateMouseRegionForPauseOfClock).
 enum class FullEngineCoopClientMapPanelHit : std::uint8_t
 {
-	None, Panel, Faster, Slower, Speed, MessageUp, MessageDown, MessageBar, MessageList, Laptop, Tactical, Options, Clock
+	None, Panel, Faster, Slower, Speed, MessageUp, MessageDown, MessageBar, MessageList, Laptop, Tactical, Options, Clock,
+	// The filter buttons (S6a), in FullEngineCoopClientMapFilter's order.
+	Towns, Mines, Teams, Militia, Airspace, Items
 };
+// A filter button's hit, and the filter a hit is (false for any other part).
+inline FullEngineCoopClientMapPanelHit FullEngineCoopClientMapPanelFilterHit(FullEngineCoopClientMapFilter filter) noexcept
+{
+	return static_cast<FullEngineCoopClientMapPanelHit>(
+		static_cast<std::uint8_t>(FullEngineCoopClientMapPanelHit::Towns) + static_cast<std::uint8_t>(filter));
+}
+inline bool FullEngineCoopClientMapPanelFilterOf(FullEngineCoopClientMapPanelHit hit,
+	FullEngineCoopClientMapFilter& filter) noexcept
+{
+	const auto first = static_cast<std::uint8_t>(FullEngineCoopClientMapPanelHit::Towns);
+	const auto value = static_cast<std::uint8_t>(hit);
+	if (value < first || value - first >= FullEngineCoopClientMapFilterCount) return false;
+	filter = static_cast<FullEngineCoopClientMapFilter>(value - first);
+	return true;
+}
 
 struct FullEngineCoopClientMapPanelRect
 {
@@ -72,6 +97,9 @@ struct FullEngineCoopClientMapPanelDrawn
 	// The exit buttons' frames (normal or pressed) and whether each was hatched.
 	std::array<std::uint16_t, FullEngineCoopClientMapExitCount> exitFrames{};
 	std::array<bool, FullEngineCoopClientMapExitCount> exitHatched{};
+	// The filter buttons' frames and whether each was hatched (S6a).
+	std::array<std::uint16_t, FullEngineCoopClientMapFilterCount> filterFrames{};
+	std::array<bool, FullEngineCoopClientMapFilterCount> filterHatched{};
 	// The rows drawn, cut at 191 characters (wider than any row at stock's widths).
 	std::array<std::array<wchar_t, 192>, FullEngineCoopClientMapPanelMessageRows> messages{};
 };

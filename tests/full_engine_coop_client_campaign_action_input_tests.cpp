@@ -3,6 +3,7 @@
 #include <Ja2/FullEngineCoopClientBattleNoticeInput.h>
 #include <Ja2/FullEngineCoopClientReturnToMapInput.h>
 #include <Ja2/FullEngineCoopClientMapPlot.h>
+#include <Ja2/FullEngineCoopClientMapFilters.h>
 #include <Ja2/FullEngineCoopClientMapMessages.h>
 #include <Ja2/FullEngineCoopClientMapTime.h>
 #include <Ja2/FullEngineCoopClientMapTimeLead.h>
@@ -1539,6 +1540,113 @@ void MapMessages()
 	CHECK(list.first() == 0 && list.count() == 3 && !list.scrolls(), "a new session");
 }
 
+// Stock's map filters (S6a): InitMapScreenFlags' defaults, each toggle's
+// exclusions, the airspace cycle, the plot answers and the map click's rule.
+void MapFilters()
+{
+	using Filters = FullEngineCoopClientMapFilters;
+	using Filter = FullEngineCoopClientMapFilter;
+	using Colour = Filters::Colour;
+	const auto shows = [](const Filters& filters, bool towns, bool mines, bool teams, bool militia, bool items) {
+		return filters.on(Filter::Towns) == towns && filters.on(Filter::Mines) == mines &&
+			filters.on(Filter::Teams) == teams && filters.on(Filter::Militia) == militia &&
+			filters.on(Filter::Items) == items;
+	};
+	Filters filters;
+	CHECK(shows(filters, true, false, true, false, false) && filters.colour() == Colour::Normal &&
+		!filters.on(Filter::Airspace), "stock's defaults: Towns and Teams on");
+	CHECK(!filters.press(Filter::Towns) && shows(filters, false, false, true, false, false), "Towns off");
+	CHECK(!filters.press(Filter::Mines) && shows(filters, false, true, true, false, false), "Mines on");
+	CHECK(!filters.press(Filter::Towns) && shows(filters, true, false, true, false, false), "Towns on turns Mines off");
+	CHECK(!filters.press(Filter::Mines) && shows(filters, false, true, true, false, false), "Mines on turns Towns off");
+	CHECK(!filters.press(Filter::Militia) && shows(filters, false, true, false, true, false),
+		"Militia on turns Teams off");
+	CHECK(!filters.press(Filter::Teams) && shows(filters, false, true, true, false, false),
+		"Teams on turns Militia off");
+	CHECK(!filters.press(Filter::Teams) && shows(filters, false, true, false, false, false),
+		"Teams off turns nothing on");
+	CHECK(filters.press(Filter::Items) && shows(filters, false, false, false, false, true),
+		"Items on turns every other filter off and ends a plot");
+	CHECK(!filters.press(Filter::Towns) && shows(filters, true, false, false, false, false), "Towns on turns Items off");
+	(void)filters.press(Filter::Items);
+	CHECK(!filters.press(Filter::Teams) && shows(filters, false, false, true, false, false), "Teams on turns Items off");
+	(void)filters.press(Filter::Items);
+	CHECK(!filters.press(Filter::Militia) && shows(filters, false, false, false, true, false),
+		"Militia on turns Items off");
+	(void)filters.press(Filter::Items);
+	CHECK(!filters.press(Filter::Mines) && shows(filters, false, true, false, false, false), "Mines on turns Items off");
+	CHECK(filters.press(Filter::Items) && filters.on(Filter::Items), "Items on again");
+	CHECK(!filters.press(Filter::Items) && shows(filters, false, false, false, false, false),
+		"Items off turns nothing on");
+
+	// Airspace: three presses go airspace, coloured SAM sites, normal; the
+	// first two end a plot; Towns, Mines and Items go off, Teams and Militia stay.
+	filters.reset();
+	(void)filters.press(Filter::Mines);
+	(void)filters.press(Filter::Militia);
+	CHECK(shows(filters, false, true, false, true, false), "airspace fixture");
+	CHECK(filters.press(Filter::Airspace) && filters.colour() == Colour::Airspace && filters.on(Filter::Airspace) &&
+		shows(filters, false, false, false, true, false), "the first press: airspace; Mines off, Militia stays");
+	(void)filters.press(Filter::Teams);
+	(void)filters.press(Filter::Towns);
+	CHECK(filters.press(Filter::Airspace) && filters.colour() == Colour::AirspaceSams &&
+		shows(filters, false, false, true, false, false), "the second press: coloured SAM sites; Towns off, Teams stays");
+	CHECK(!filters.press(Filter::Airspace) && filters.colour() == Colour::Normal && !filters.on(Filter::Airspace) &&
+		shows(filters, false, false, true, false, false), "the third press: normal again, nothing else changes");
+
+	// Plot starts, the battle panel and the map click.
+	filters.reset();
+	(void)filters.press(Filter::Militia);
+	CHECK(!filters.mapClickMayPlot(), "with Militia on a map click gives militia orders, not a route");
+	filters.plotStartedOnMap();
+	CHECK(shows(filters, true, false, true, false, false) && filters.mapClickMayPlot(),
+		"a plot from the map turns Teams on and Militia off");
+	(void)filters.press(Filter::Airspace);
+	CHECK(!filters.mapClickMayPlot(), "in airspace a map click is the helicopter's");
+	filters.plotStartedOnMap();
+	CHECK(filters.colour() == Colour::Airspace, "a plot from the map leaves the colours");
+	filters.plotStartedFromList();
+	CHECK(filters.colour() == Colour::Normal && filters.on(Filter::Teams) && filters.mapClickMayPlot(),
+		"a plot from the team list turns airspace off");
+	(void)filters.press(Filter::Items);
+	CHECK(!filters.mapClickMayPlot(), "with Items on a map click opens the sector's items");
+	filters.battleShown();
+	CHECK(shows(filters, false, false, true, false, false), "the pre-battle panel turns Teams on and Items off");
+
+	// Frames (CreateButtonsForMapBorder: off, on).
+	CHECK(Filters::frame(Filter::Towns, false) == 5 && Filters::frame(Filter::Towns, true) == 14 &&
+		Filters::frame(Filter::Mines, false) == 4 && Filters::frame(Filter::Mines, true) == 13 &&
+		Filters::frame(Filter::Teams, false) == 3 && Filters::frame(Filter::Teams, true) == 12 &&
+		Filters::frame(Filter::Militia, false) == 8 && Filters::frame(Filter::Militia, true) == 17 &&
+		Filters::frame(Filter::Airspace, false) == 2 && Filters::frame(Filter::Airspace, true) == 11 &&
+		Filters::frame(Filter::Items, false) == 1 && Filters::frame(Filter::Items, true) == 10,
+		"stock's button frames");
+
+	// Stock's keys: lower case only, with its modifier rules.
+	Filter key = Filter::Count;
+	CHECK(Filters::key('t', true, true, false, key) && key == Filter::Teams, "t with any modifier");
+	CHECK(Filters::key('m', true, false, false, key) && key == Filter::Mines, "m with any modifier");
+	CHECK(Filters::key('i', false, true, false, key) && key == Filter::Items, "i with any modifier");
+	CHECK(Filters::key('z', true, false, false, key) && key == Filter::Militia && !Filters::key('z', false, true, false, key),
+		"z with Alt, not with Ctrl");
+	CHECK(Filters::key('w', false, false, false, key) && key == Filter::Towns && !Filters::key('w', true, false, false, key) &&
+		!Filters::key('w', false, true, false, key), "w only without Alt and Ctrl");
+	CHECK(Filters::key('a', false, false, false, key) && key == Filter::Airspace &&
+		!Filters::key('a', true, false, false, key) && !Filters::key('a', false, true, false, key) &&
+		!Filters::key('a', false, false, true, key), "a only without Alt and Ctrl, and not over the pre-battle panel");
+	CHECK(!Filters::key('T', false, false, false, key) && !Filters::key('W', false, false, false, key) &&
+		!Filters::key('x', false, false, false, key), "upper case and other letters are no filter keys");
+
+	// Sessions: the same session keeps the filters, a new one starts at the defaults.
+	filters.synchronize(7);
+	(void)filters.press(Filter::Teams);
+	filters.synchronize(7);
+	CHECK(!filters.on(Filter::Teams), "the same session keeps the filters");
+	filters.synchronize(8);
+	CHECK(shows(filters, true, false, true, false, false) && filters.colour() == Colour::Normal,
+		"a new session starts at stock's defaults");
+}
+
 void MapTime()
 {
 	using Time = FullEngineCoopClientMapTime;
@@ -1686,4 +1794,4 @@ void TextWrap()
 	CHECK(FullEngineCoopClientWrapCount(nullptr, 3, 42, measure) == 0, "no text takes nothing");
 }
 
-int main() { MapPlot(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapNotice(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapFilters(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapNotice(); MapBattle(); return failures ? 1 : 0; }

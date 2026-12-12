@@ -21,12 +21,22 @@ struct FullEngineCoopClientMapRoute
 
 // Loads the stock images once; false if they cannot be loaded (the map is not drawn).
 bool FullEngineCoopClientStrategicMapReady() noexcept;
+// The layers stock's map filters show (S6a). Teams: the squads' boxes, the
+// arrows of squads between sectors and the routes of travelling squads.
+// Towns: the town names and the grey lines around each shown town; the
+// Screen gives stock's town names by town id (stock's pTownNames).
+struct FullEngineCoopClientMapLayers
+{
+	bool teams = true, towns = true;
+	const wchar_t* const* townNames = nullptr;
+	std::size_t townNameCount = 0;
+};
 // `selected` is the team list's selected sector (S2a), drawn as stock's yellow
 // box with its labels lit, none while a route is plotted; `selectedYellow`
 // false draws it white (it flashes under the mouse).
 void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroups* groups,
 	const FullEngineCoopClientMapPlot& plot, FullEngineCoopClientMapPlot::Sector hovered,
-	FullEngineCoopClientMapPlot::Sector selected, bool selectedYellow) noexcept;
+	FullEngineCoopClientMapPlot::Sector selected, bool selectedYellow, const FullEngineCoopClientMapLayers& layers) noexcept;
 // The map frame's left and right edges and its bottom on the screen (stock's UI_MAP.BorderRegion).
 bool FullEngineCoopClientMapFrame(std::int32_t& left, std::int32_t& right, std::int32_t& bottom) noexcept;
 // What the last frame drew: whether the map was drawn, and the plot's route
@@ -46,6 +56,9 @@ struct FullEngineCoopClientMapDrawn
 	bool paused = false;
 	std::int32_t pausedX = 0, pausedY = 0, pausedWidth = 0, pausedHeight = 0;
 	std::array<wchar_t, 64> pausedText{};
+	// The filters' layers as last drawn (S6a): squad boxes, arrows between
+	// sectors, travelling squads' routes and town names.
+	std::uint32_t boxes = 0, arrows = 0, routes = 0, townLabels = 0;
 };
 const FullEngineCoopClientMapDrawn& GetFullEngineCoopClientMapDrawn() noexcept;
 // The surface sector under a screen point (stock's GetMapXY).

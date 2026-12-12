@@ -7240,7 +7240,8 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "MapTeam.enterMap(MapTeamTacticalSector,"
   "{gGameExternalOptions.ubDefaultArrivalSectorX, gGameExternalOptions.ubDefaultArrivalSectorY, 0},"
   "MapTeam.selectSector({sector.x, sector.y, 0}, false);"
-  "if (click.answer == FullEngineCoopClientMapPlot::Answer::Started) MapTeamPlotStarted(sameSession ? groups : nullptr);"
+  "if (click.answer == FullEngineCoopClientMapPlot::Answer::Started)"
+  "MapTeamPlotStarted(sameSession ? groups : nullptr);"
   "MapTeamOpen = MapTeamShown = false;"
   "MapTeam.sortBy(hit.button, (event.usKeyState & ALT_DOWN) != 0, MapTeamKnown ? &MapTeamReplica : nullptr,"
   "MapPlot.start(squads, group, enabled) == FullEngineCoopClientMapPlot::Answer::Started)"
@@ -8051,7 +8052,8 @@ require_ordered_fragments(coop_map_battle_driver_source
   "values[6] != 0 || values[7] != 0 ||"
   "constexpr std::array<UINT32, 22> keys{{0, 0, 0, 0, 0, 0,"
   "{\"LEFT\", LEFTARROW}, {\"RIGHT\", RIGHTARROW},"
-  "{\"UP\", UPARROW}, {\"DOWN\", DNARROW}, {\"PGUP\", PGUP}, {\"PGDN\", PGDN}};")
+  "{\"UP\", UPARROW}, {\"DOWN\", DNARROW}, {\"PGUP\", PGUP}, {\"PGDN\", PGDN}, {\"T\", 't'}, {\"W\", 'w'},"
+  "{\"M\", 'm'}, {\"Z\", 'z'}, {\"A\", 'a'}, {\"I\", 'i'}};")
 
 # S4c: stock's notice when a squad comes upon someone nobody has spoken to in
 # the wilderness (HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote). The
@@ -9257,6 +9259,118 @@ require_ordered_fragments(coop_throw_level_screen_source
   "The red aid cross must draw stock's CURSOR_CROSS_ACTIVE"
   "case Cursor::Aid: return CURSOR_CROSS_REG;"
   "case Cursor::AidActive: return CURSOR_CROSS_ACTIVE;")
+
+# S6a: stock's six map filter buttons (Map Screen Interface Border.cpp) are
+# each player's own view, with stock's toggles: Towns and Mines exclude each
+# other, Militia and Teams too, Items turns the rest off, airspace cycles
+# through its two colourings; a map click starts a merc's route only with
+# none of Items, Militia or airspace on, and turns Teams on (stock's
+# TurnOnShowTeamsMode), as the team list's plot and the pre-battle panel do.
+# The client never touches stock's global filter flags or its border buttons:
+# it draws its own state into the frame buffer.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapFilters.h" coop_map_filters_raw)
+strip_cxx_comments(coop_map_filters_raw coop_map_filters_source)
+require_ordered_fragments(coop_map_filters_source
+  "The client's map filters must follow stock's toggles, defaults, keys and button pictures"
+  "enum class FullEngineCoopClientMapFilter : std::uint8_t { Towns, Mines, Teams, Militia, Airspace, Items, Count };"
+  "if (haveEpoch_ && sessionEpoch == epoch_) return;"
+  "set(Filter::Towns, true);"
+  "set(Filter::Teams, true);"
+  "colour_ = Colour::Normal;"
+  "if (flip(Filter::Towns)) { set(Filter::Mines, false); set(Filter::Items, false); }"
+  "if (flip(Filter::Mines)) { set(Filter::Towns, false); set(Filter::Items, false); }"
+  "if (on(Filter::Teams)) set(Filter::Teams, false);"
+  "else turnOnTeams();"
+  "if (flip(Filter::Militia)) { set(Filter::Teams, false); set(Filter::Items, false); }"
+  "colour_ = colour_ == Colour::Airspace ? Colour::AirspaceSams : Colour::Airspace;"
+  "set(Filter::Towns, false);"
+  "set(Filter::Mines, false);"
+  "set(Filter::Items, false);"
+  "return true;"
+  "set(Filter::Items, true);"
+  "set(Filter::Teams, false);"
+  "set(Filter::Militia, false);"
+  "return true;"
+  "void plotStartedOnMap() noexcept { turnOnTeams(); }"
+  "void battleShown() noexcept { turnOnTeams(); }"
+  "return colour_ == Colour::Normal && !on(Filter::Militia) && !on(Filter::Items);"
+  "case 't': filter = Filter::Teams; return true;"
+  "case 'm': filter = Filter::Mines; return true;"
+  "case 'i': filter = Filter::Items; return true;"
+  "case 'z': filter = Filter::Militia; return !ctrl;"
+  "case 'w': filter = Filter::Towns; return !alt && !ctrl;"
+  "case 'a': filter = Filter::Airspace; return !alt && !ctrl && !battlePanel;"
+  "case Filter::Towns: return on ? 14 : 5;"
+  "case Filter::Mines: return on ? 13 : 4;"
+  "case Filter::Teams: return on ? 12 : 3;"
+  "case Filter::Militia: return on ? 17 : 8;"
+  "case Filter::Airspace: return on ? 11 : 2;"
+  "case Filter::Items: return on ? 10 : 1;"
+  "if (on(Filter::Teams)) return;"
+  "set(Filter::Teams, true);"
+  "set(Filter::Militia, false);"
+  "set(Filter::Items, false);")
+require_ordered_fragments(coop_map_panel_source
+  "The client's filter buttons must sit at stock's places and draw the filter's own picture, hatched while unusable"
+  "InitMapScreenInterfaceBottomCoords();"
+  "InitMapBorderButtonCoordinates();"
+  "case FullEngineCoopClientMapFilter::Towns: return UI_MAP.Button.Town;"
+  "case FullEngineCoopClientMapFilter::Mines: return UI_MAP.Button.Mine;"
+  "case FullEngineCoopClientMapFilter::Teams: return UI_MAP.Button.Teams;"
+  "case FullEngineCoopClientMapFilter::Militia: return UI_MAP.Button.Militia;"
+  "case FullEngineCoopClientMapFilter::Airspace: return UI_MAP.Button.Airspace;"
+  "default: return UI_MAP.Button.Inventory;"
+  "filterFrames[index] = FullEngineCoopClientMapFilters::frame(filter, view.filterOn[index]);"
+  "if (!view.filterEnabled[index] && FilterRegion(filter, region))")
+require_ordered_fragments(coop_strategic_map_source
+  "The client's map must draw the towns' names and lines only with Towns on, and the squads only with Teams on"
+  "const PIXEL grey = Get16BPPColor(FROMRGB(100, 100, 100));"
+  "if (town <= 0 || town >= MAX_TOWNS || gfHiddenTown[town] != TRUE ||"
+  "const INT32 font = iResolution <= _800x600 ? MAP_FONT : FONT14ARIAL;"
+  "SetFontForeground(FONT_MCOLOR_LTGREEN);"
+  "mprintf(static_cast<INT16>(x - StringPixLength(name, font) / 2), static_cast<INT16>(y), L\"%s\", name);"
+  "Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount) : 0;"
+  "if (layers.teams && groups != nullptr && groups->available && GetVideoObject(&icons, guiCHARICONS) &&"
+  "if (layers.teams && groups != nullptr && groups->available)")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_map_filters_screen_raw)
+strip_cxx_comments(coop_map_filters_screen_raw coop_map_filters_screen_source)
+require_ordered_fragments(coop_map_filters_screen_source
+  "The co-op Screen must keep the filters per session, press them by button and key, and plot only where stock's map click does"
+  "FullEngineCoopClientMapFilters MapFilters;"
+  "if (campaign != nullptr) MapFilters.synchronize(campaign->sessionEpoch);"
+  "if (MapBattleShown && !battleWasShown) MapFilters.battleShown();"
+  "for (std::size_t town = 0; town < townNames.size(); ++town) townNames[town] = pTownNames[town];"
+  "layers.teams = MapFilters.on(FullEngineCoopClientMapFilter::Teams);"
+  "layers.towns = MapFilters.on(FullEngineCoopClientMapFilter::Towns);"
+  "return filter == FullEngineCoopClientMapFilter::Towns || filter == FullEngineCoopClientMapFilter::Teams;"
+  "if (!MapFilterEnabled(filter)) return;"
+  "if (MapFilters.press(filter) && MapPlot.plotting()) MapPlot.cancel();"
+  "if (!MapPlot.plotting() && !MapFilters.mapClickMayPlot()) return;"
+  "const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));"
+  "MapFilters.plotStartedOnMap();"
+  "MapFilters.plotStartedFromList();"
+  "MapTeam.plotStarted(at);"
+  "view.filterOn[index] = MapFilters.on(filter);"
+  "view.filterEnabled[index] = MapFilterEnabled(filter);"
+  "if (FullEngineCoopClientMapPanelFilterOf(hit, filter))"
+  "if (event.usEvent == LEFT_BUTTON_DOWN) PressMapFilter(filter);"
+  "FullEngineCoopClientMapFilters::key(event.usParam, (event.usKeyState & ALT_DOWN) != 0,"
+  "(event.usKeyState & CTRL_DOWN) != 0, MapBattleShown, filterKey))"
+  "PressMapFilter(filterKey);")
+foreach(coop_map_filters_path IN ITEMS "Ja2/FullEngineCoopClientMapFilters.h" "Ja2/FullEngineCoopClientMapPanel.cpp"
+    "Ja2/FullEngineCoopClientStrategicMap.cpp" "Ja2/FullEngineCoopClientScreen.cpp")
+  file(READ "${SOURCE_ROOT}/${coop_map_filters_path}" coop_map_filters_check_raw)
+  strip_cxx_comments(coop_map_filters_check_raw coop_map_filters_check_source)
+  foreach(coop_map_filters_forbidden IN ITEMS "fShowTownFlag" "fShowTeamFlag" "fShowMineFlag" "fShowMilitia"
+      "fShowItemsFlag" "fShowAircraftFlag" "gusMapDisplayColourMode" "ToggleShow" "MapBorderButtonOn"
+      "MapBorderButtonOff" "ShowTownText(" "DrawTownLabels(" "BlitTownGridMarkers(" "TurnOnShowTeamsMode"
+      "TurnOnAirSpaceMode" "ToggleAirspaceMode" "ToggleItemsFilter" "CreateButtonsForMapBorder" "giMapBorderButtons")
+    string(FIND "${coop_map_filters_check_source}" "${coop_map_filters_forbidden}" coop_map_filters_position)
+    if(NOT coop_map_filters_position EQUAL -1)
+      message(FATAL_ERROR "${coop_map_filters_path} must not use stock's ${coop_map_filters_forbidden}: the client's filters are its own state, drawn into the frame buffer")
+    endif()
+  endforeach()
+endforeach()
 
 # 11.26b: an exit tile is an obstacle to every route (TRAVELCOST_EXITGRID) but
 # stock's exit walk, which plans with gfPlotPathToExitGrid set (strategicmap.cpp,

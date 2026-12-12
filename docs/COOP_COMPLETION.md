@@ -9761,3 +9761,111 @@ Left:
   blood bag, splint, applying an item to others) wait for their actions.
 - A throw at a tile on a roof needs roofs in the client's view.
 - The bayonet gap on the server, above.
+
+## Strategic map S6a: stock's filter buttons (Towns and Teams)
+
+Stock's strategic map has six filter buttons (`Strategic/Map Screen Interface
+Border.cpp`): Towns, Mines, Teams, Militia, Airspace and Items, with the keys
+W, M, T, Z, A and I. The co-op client drew none of them. Its map always showed
+the squads and never the towns' names.
+
+The client now draws all six buttons at stock's places
+(`InitMapBorderButtonCoordinates`): on the map's frame, or inside the bottom
+panel in the 1280x720 layout. Each button shows its filter's off or on picture
+from `map_border_buttons.sti`. The filters are each player's own view, as in
+stock, so nothing goes to the server
+(`Ja2/FullEngineCoopClientMapFilters.h`). A session starts at stock's new-game
+defaults (`InitMapScreenFlags`): Towns and Teams on, the rest off. The
+filters stay as set across map visits in the same session and reset when a
+new session starts.
+
+The rules are stock's toggles:
+- Towns on turns Mines and Items off; Mines on turns Towns and Items off.
+- Teams on turns Militia and Items off (`TurnOnShowTeamsMode`); Militia on
+  turns Teams and Items off.
+- Items on turns every other filter but airspace off.
+- Airspace cycles from normal to airspace, then to coloured SAM sites, then
+  back. Its first two presses turn Towns, Mines and Items off.
+- Turning a filter off turns nothing else on.
+- Items on and the airspace presses end a route being plotted, as stock's
+  `AbortMovementPlottingMode` does.
+- A click on the map starts a merc's route only with none of Items, Militia
+  or airspace on (stock's click opens the items, gives militia orders or
+  plots the helicopter then), and it turns Teams on. A plot from the team
+  list's destination column also turns Teams on and airspace off
+  (`MakeMapModesSuitableForDestPlotting`), and the pre-battle panel turns
+  Teams on as it opens.
+
+The keys are stock's lower-case letters with stock's modifier rules
+(`GetMapKeyboardInput`): t, m and i with any modifier, z without Ctrl, and w
+and a without Alt or Ctrl. Over the pre-battle panel stock's a is
+Autoresolve, which co-op does not offer there, so it does nothing. Stock's
+buttons act on the press, so the client's do too.
+
+Two filters work in this slice:
+- Towns on draws stock's town names (`ShowTownText`, `DrawTownLabels`): each
+  name centred on the town's point, in `MAP_FONT` up to 800x600 and
+  `FONT14ARIAL` above, in stock's light green. It also draws the grey lines
+  around each shown town (`BlitTownGridMarkers`). The Screen passes stock's
+  `pTownNames`, so the map code stays free of `Text.h`.
+- Teams off hides the squads' boxes and the arrows of squads between sectors
+  (stock's `ShowTeamAndVehicles`, the only thing stock's Teams flag gates). It
+  also hides the routes the client draws for every travelling squad. The
+  route being plotted stays, as stock's plot does.
+
+Mines, Militia, Airspace and Items show data the client does not have yet
+(mines, militia, airspace and sector items are not replicated). Their
+buttons are hatched, as stock draws a disabled button, and their buttons and
+keys do nothing.
+
+Test client: `MAP` reports the filters' state (airspace as 0, 1 or 2), each
+button's region, the frame drawn and whether it was hatched, and the layers
+last drawn (squad boxes, arrows, routes, town names). `MAP_KEY` takes T, W,
+M, Z, A and I.
+
+Unit tests (`full_engine_coop_client_campaign_action_input`): the defaults,
+every toggle and what it turns off, Items, the airspace cycle, the plot
+starts, which clicks may plot, the pre-battle panel, the button pictures, the
+keys with their modifiers, and a new session. The probe's helpers
+(`test_full_engine_coop_installed_map_filters.py`) check the probe's filter
+order, pictures and hatching against the client's sources.
+
+Installed evidence: `full_engine_coop_installed_map_filters.py` at 1366x768,
+640x480 (`--client-resolution 0`) and 1280x720 (`--client-resolution 4`).
+After the starter victory at A9:
+- Both clients drew the defaults: frames 14, 4, 12, 8, 2, 1 (Towns and Teams
+  on), the four other buttons hatched, four squad boxes at A9 and 10 town
+  names. Tixa and Orta stay hidden, as in a new stock campaign.
+- Client A's press on the Teams button (761, 628 at 1366x768; 397, 341 at
+  640x480; 933, 621 at 1280x720) drew frame 3 and no boxes, arrows or
+  routes. Client B's map kept its four boxes.
+- A second press brought the boxes back. W hid the town names and showed
+  them again. M and a press on the hatched Items button changed nothing.
+- With Teams off (T), a click on A9 started the squad's route and turned
+  Teams on (four boxes). A right click cancelled the plot.
+- Screenshots at all three resolutions show the buttons in stock's places
+  (the 1280x720 ones in the bottom panel's two rows), the hatching, Teams'
+  raised off picture, and the green names inside grey town lines.
+
+Negative controls:
+- Probe `--miss-button`: the press lands one pixel left of the Teams button,
+  and the probe fails ("the Teams button did not turn the filter off").
+- Probe with a broken client whose map ignores Teams: the probe fails with
+  Teams off, frame 3 drawn, and still 4 boxes.
+- Ratchet, on a copy of the tree: a Militia toggle that leaves Items on, the
+  Screen's map click without turning Teams on, the travelling routes drawn
+  with Teams off, and stock's `fShowTownFlag` in the panel. The ratchet
+  reported all four.
+- Unit: a Militia toggle that leaves Teams on failed nine checks (the
+  toggles, the airspace cycle that follows them, and both plot starts).
+
+Left:
+- Mines, Militia, Airspace and Items need their data replicated first (mine
+  names and production, militia counts, airspace and SAM control, sector
+  items).
+- A town's loyalty line under its name, and stock's red name when loyalty is
+  too low to train militia, need replicated loyalty.
+- Tixa and Orta: their discovery on the server does not reach the client yet,
+  so their names stay hidden there.
+- Stock keeps the filters in its save. The client keeps them only while it
+  runs, so a restarted client starts at the defaults again.

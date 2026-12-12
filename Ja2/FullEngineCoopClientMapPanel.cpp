@@ -4,6 +4,7 @@
 #include "Game Clock.h"
 #include "Interface.h"
 #include "Map Screen Interface Bottom.h"
+#include "Map Screen Interface Border.h"
 #include "TextCatalog.h"
 #include "Utilities.h"
 #include "line.h"
@@ -20,6 +21,8 @@
 #include <cwchar>
 #include <string>
 
+// The map's layout (mapscreen.cpp); the filter buttons' places live in it.
+extern UILayout_Map UI_MAP;
 
 namespace
 {
@@ -82,8 +85,12 @@ const char* PanelFile() noexcept
 
 bool LoadPanel()
 {
-	// Pure coordinate set-up, as InitializeJA2 runs it.
+	// Pure coordinate set-up, as InitializeJA2 runs it. The filter buttons'
+	// places (S6a) come from the map's frame (UI_MAP.BorderRegion, set when the
+	// map loads, which the panel waits for) and, in the 1280x720 layout, from
+	// the panel's.
 	InitMapScreenInterfaceBottomCoords();
+	InitMapBorderButtonCoordinates();
 	return LoadObject(PanelFile(), Panel) && LoadObject("INTERFACE\\map_screen_bottom_arrows.sti", Arrows) &&
 		LoadObject("INTERFACE\\map_border_buttons.sti", Borders);
 }
@@ -123,6 +130,44 @@ bool ExitRegion(std::size_t exit, FullEngineCoopClientMapPanelRect& rect) noexce
 	}
 	rect.x = ExitOrigin(exit).iX;
 	rect.y = ExitOrigin(exit).iY;
+	rect.width = width + 1;
+	rect.height = height + 1;
+	return width > 0 && height > 0;
+}
+
+// A filter button's place (InitMapBorderButtonCoordinates).
+const SGPPoint& FilterOrigin(FullEngineCoopClientMapFilter filter) noexcept
+{
+	switch (filter)
+	{
+		case FullEngineCoopClientMapFilter::Towns: return UI_MAP.Button.Town;
+		case FullEngineCoopClientMapFilter::Mines: return UI_MAP.Button.Mine;
+		case FullEngineCoopClientMapFilter::Teams: return UI_MAP.Button.Teams;
+		case FullEngineCoopClientMapFilter::Militia: return UI_MAP.Button.Militia;
+		case FullEngineCoopClientMapFilter::Airspace: return UI_MAP.Button.Airspace;
+		default: return UI_MAP.Button.Inventory;
+	}
+}
+
+// A filter button's region, as stock's QuickCreateButton defines it (see
+// ExitRegion): from its place to the place plus the larger of its off and on
+// frames.
+bool FilterRegion(FullEngineCoopClientMapFilter filter, FullEngineCoopClientMapPanelRect& rect) noexcept
+{
+	HVOBJECT object = nullptr;
+	if (filter >= FullEngineCoopClientMapFilter::Count || !GetVideoObject(&object, Borders) || object == nullptr ||
+		object->pETRLEObject == nullptr) return false;
+	std::int32_t width = 0, height = 0;
+	for (const bool on : {false, true})
+	{
+		const UINT16 frame = FullEngineCoopClientMapFilters::frame(filter, on);
+		if (frame >= object->usNumberOfObjects) return false;
+		const ETRLEObject& picture = object->pETRLEObject[frame];
+		width = (std::max)(width, static_cast<std::int32_t>(picture.usWidth + picture.sOffsetX));
+		height = (std::max)(height, static_cast<std::int32_t>(picture.usHeight + picture.sOffsetY));
+	}
+	rect.x = FilterOrigin(filter).iX;
+	rect.y = FilterOrigin(filter).iY;
 	rect.width = width + 1;
 	rect.height = height + 1;
 	return width > 0 && height > 0;
@@ -278,6 +323,16 @@ bool FullEngineCoopClientMapPanelRegion(FullEngineCoopClientMapPanelHit part, Fu
 			return ExitRegion(1, rect);
 		case FullEngineCoopClientMapPanelHit::Options:
 			return ExitRegion(2, rect);
+		case FullEngineCoopClientMapPanelHit::Towns:
+		case FullEngineCoopClientMapPanelHit::Mines:
+		case FullEngineCoopClientMapPanelHit::Teams:
+		case FullEngineCoopClientMapPanelHit::Militia:
+		case FullEngineCoopClientMapPanelHit::Airspace:
+		case FullEngineCoopClientMapPanelHit::Items:
+		{
+			FullEngineCoopClientMapFilter filter = FullEngineCoopClientMapFilter::Count;
+			return FullEngineCoopClientMapPanelFilterOf(part, filter) && FilterRegion(filter, rect);
+		}
 		case FullEngineCoopClientMapPanelHit::None:
 			break;
 	}
@@ -320,6 +375,13 @@ bool FullEngineCoopClientMapPanelMessageBar(std::int32_t& top, std::int32_t& hei
 FullEngineCoopClientMapPanelHit FullEngineCoopClientMapPanelAt(std::int32_t x, std::int32_t y) noexcept
 {
 	FullEngineCoopClientMapPanelRect rect;
+	// The filter buttons first: on the map's frame they lie outside the panel,
+	// in the 1280x720 layout inside it.
+	for (std::size_t index = 0; index < FullEngineCoopClientMapFilterCount; ++index)
+	{
+		const auto part = FullEngineCoopClientMapPanelFilterHit(static_cast<FullEngineCoopClientMapFilter>(index));
+		if (FullEngineCoopClientMapPanelRegion(part, rect) && Inside(rect, x, y)) return part;
+	}
 	for (const auto part : {FullEngineCoopClientMapPanelHit::Faster, FullEngineCoopClientMapPanelHit::Slower,
 			FullEngineCoopClientMapPanelHit::Speed, FullEngineCoopClientMapPanelHit::Clock, FullEngineCoopClientMapPanelHit::Laptop,
 			FullEngineCoopClientMapPanelHit::Tactical, FullEngineCoopClientMapPanelHit::Options,
@@ -402,6 +464,25 @@ void RenderFullEngineCoopClientMapPanel(const FullEngineCoopClientMapPanelView& 
 
 	// The message list (DisplayStringsInMapScreenMessageList), its arrows as
 	// stock's buttons draw them, and the slider (DisplayScrollBarSlider).
+	// The filter buttons (S6a), as stock's buttons draw them: the filter's off
+	// or on picture (BUTTON_NO_TOGGLE buttons show no pressed state), a
+	// disabled one hatched.
+	std::array<UINT16, FullEngineCoopClientMapFilterCount> filterFrames{};
+	std::array<bool, FullEngineCoopClientMapFilterCount> filterHatched{};
+	for (std::size_t index = 0; index < FullEngineCoopClientMapFilterCount; ++index)
+	{
+		const auto filter = static_cast<FullEngineCoopClientMapFilter>(index);
+		filterFrames[index] = FullEngineCoopClientMapFilters::frame(filter, view.filterOn[index]);
+		BltVideoObject(FRAME_BUFFER, borders, filterFrames[index], FilterOrigin(filter).iX, FilterOrigin(filter).iY,
+			VO_BLT_SRCTRANSPARENCY, nullptr);
+		FullEngineCoopClientMapPanelRect region;
+		if (!view.filterEnabled[index] && FilterRegion(filter, region))
+		{
+			Hatch(region);
+			filterHatched[index] = true;
+		}
+	}
+
 	std::int32_t messageStart = 0, messageEnd = 0;
 	const bool columns = MessageColumns(messageStart, messageEnd);
 	std::size_t drawn = 0;
@@ -451,6 +532,11 @@ void RenderFullEngineCoopClientMapPanel(const FullEngineCoopClientMapPanelView& 
 	{
 		Drawn.exitFrames[exit] = exitFrames[exit];
 		Drawn.exitHatched[exit] = exitHatched[exit];
+	}
+	for (std::size_t index = 0; index < FullEngineCoopClientMapFilterCount; ++index)
+	{
+		Drawn.filterFrames[index] = filterFrames[index];
+		Drawn.filterHatched[index] = filterHatched[index];
 	}
 	Drawn.messageCount = drawn;
 	for (std::size_t index = 0; index < Drawn.messages.size(); ++index)

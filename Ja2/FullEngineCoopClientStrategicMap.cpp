@@ -1,6 +1,8 @@
 #include "FullEngineCoopClientStrategicMap.h"
 
 #include "Campaign Types.h"
+#include "Font Control.h"
+#include "Font.h"
 #include "Map Screen Interface Border.h"
 #include "Map Screen Interface Map.h"
 #include "MercTextBox.h"
@@ -14,6 +16,10 @@
 #include "himage.h"
 #include "local.h"
 #include "mapscreen.h"
+#include "line.h"
+#include "strategic.h"
+#include "strategicmap.h"
+#include "Strategic Town Loyalty.h"
 #include "vobject.h"
 #include "vobject_blitters.h"
 #include "vsurface.h"
@@ -139,6 +145,73 @@ void DrawRoute(const std::uint32_t* indices, std::size_t count) noexcept
 		nodes[index].pNext = index + 1 < count ? &nodes[index + 1] : nullptr;
 	}
 	TracePathRoute(FALSE, TRUE, nodes.data());
+}
+
+// Stock's town layer under the Towns filter, into the frame buffer:
+// BlitTownGridMarkers' grey lines on a shown town's edges toward a sector of
+// another name, then ShowTownText's names (DrawTownLabels: centred on the
+// town's point, in stock's map font for the resolution). The loyalty line
+// below a name needs replicated loyalty; every name is drawn in stock's light
+// green, its colour while loyalty is not too low to train. Returns the names drawn.
+std::uint32_t DrawTowns(const wchar_t* const* names, std::size_t count) noexcept
+{
+	UINT32 pitch = 0;
+	UINT8* const buffer = LockVideoSurface(FRAME_BUFFER, &pitch);
+	if (buffer != nullptr)
+	{
+		const PIXEL grey = Get16BPPColor(FROMRGB(100, 100, 100));
+		ClipBlitsToMapViewRegionForRectangleAndABit(pitch);
+		for (INT32 index = 0; pTownNamesList[index] != 0; ++index)
+		{
+			const INT32 town = pTownNamesList[index], location = pTownLocationsList[index];
+			if (town <= 0 || town >= MAX_TOWNS || gfHiddenTown[town] != TRUE || location <= MAP_WORLD_X ||
+				location + MAP_WORLD_X >= MAP_WORLD_X * MAP_WORLD_Y)
+				continue;
+			INT16 x = 0, y = 0;
+			GetScreenXYFromMapXY(static_cast<INT16>(location % MAP_WORLD_X), static_cast<INT16>(location / MAP_WORLD_X), &x, &y);
+			const int width = UI_MAP.GridSize.iX - 1, height = UI_MAP.GridSize.iY;
+			x += 2;
+			const auto other = [location](INT32 neighbour) {
+				return StrategicMap[neighbour].bNameId != StrategicMap[location].bNameId;
+			};
+			if (other(location - MAP_WORLD_X)) LineDraw(TRUE, x - 1, y - 1, x + width - 1, y - 1, grey, buffer);
+			if (other(location + MAP_WORLD_X))
+				LineDraw(TRUE, x - 1, y + height - 1, x + width - 1, y + height - 1, grey, buffer);
+			if (other(location - 1)) LineDraw(TRUE, x - 2, y - 1, x - 2, y + height - 1, grey, buffer);
+			if (other(location + 1)) LineDraw(TRUE, x + width - 1, y - 1, x + width - 1, y + height - 1, grey, buffer);
+		}
+		RestoreClipRegionToFullScreenForRectangle(pitch);
+		UnLockVideoSurface(FRAME_BUFFER);
+	}
+	if (names == nullptr) return 0;
+	const INT32 font = iResolution <= _800x600 ? MAP_FONT : FONT14ARIAL;
+	std::uint32_t drawn = 0;
+	SetFontDestBuffer(FRAME_BUFFER, MapScreenRect.iLeft + 2, MapScreenRect.iTop, MapScreenRect.iRight,
+		MapScreenRect.iBottom, FALSE);
+	ClipBlitsToMapViewRegion();
+	SetFont(font);
+	SetFontBackground(FONT_MCOLOR_BLACK);
+	SetFontForeground(FONT_MCOLOR_LTGREEN);
+	for (INT8 town = FIRST_TOWN; town < NUM_TOWNS; ++town)
+	{
+		if (gfHiddenTown[town] != TRUE || static_cast<std::size_t>(town) >= count || names[town] == nullptr ||
+			names[town][0] == L'\0')
+			continue;
+		const int x = UI_MAP.ViewRegion.x + UI_MAP.GridSize.iX + (pTownPoints[town].x * UI_MAP.GridSize.iX) / 10;
+		const int y = UI_MAP.ViewRegion.y + UI_MAP.GridSize.iY + (pTownPoints[town].y * UI_MAP.GridSize.iY) / 10 + 1;
+		if (x > UI_MAP.ViewRegion.x + UI_MAP.ViewRegion.width || x < UI_MAP.ViewRegion.x || y < UI_MAP.ViewRegion.y ||
+			y > UI_MAP.ViewRegion.y + UI_MAP.ViewRegion.height)
+			continue;
+		CHAR16 name[64];
+		std::wcsncpy(name, names[town], 63);
+		name[63] = L'\0';
+		// The name as an argument, not as the format.
+		mprintf(static_cast<INT16>(x - StringPixLength(name, font) / 2), static_cast<INT16>(y), L"%s", name);
+		++drawn;
+	}
+	RestoreClipRegionToFullScreen();
+	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
+	return drawn;
 }
 
 // Routes cost a stock path search each: keep the last few.
@@ -378,7 +451,8 @@ bool FullEngineCoopClientMapRouteBetween(Sector from, Sector to, FullEngineCoopC
 }
 
 void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroups* groups,
-	const FullEngineCoopClientMapPlot& plot, Sector hovered, Sector selected, bool selectedYellow) noexcept
+	const FullEngineCoopClientMapPlot& plot, Sector hovered, Sector selected, bool selectedYellow,
+	const FullEngineCoopClientMapLayers& layers) noexcept
 {
 	if (!FullEngineCoopClientStrategicMapReady()) return;
 	SetMapScreenRect();
@@ -395,8 +469,11 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 	sSelMapX = drawSelected ? selected.x : 0;
 	sSelMapY = drawSelected ? selected.y : 0;
 	DrawMapIndexBigMap(selectedYellow ? TRUE : FALSE);
-	if (groups != nullptr && groups->available && GetVideoObject(&icons, guiCHARICONS) && icons != nullptr &&
-		GetVideoObject(&moving, guiCHARBETWEENSECTORICONS))
+	// The filters' layers (S6a), in DrawMap's order: towns before teams.
+	Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount) : 0;
+	Drawn.boxes = Drawn.arrows = Drawn.routes = 0;
+	if (layers.teams && groups != nullptr && groups->available && GetVideoObject(&icons, guiCHARICONS) &&
+		icons != nullptr && GetVideoObject(&moving, guiCHARBETWEENSECTORICONS))
 	{
 		std::array<std::uint8_t, 18 * 18> used{};
 		for (std::size_t index = 0; index < groups->groupCount && index < groups->groups.size(); ++index)
@@ -406,11 +483,15 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 			if (group.betweenSectors)
 			{
 				DrawMovingSquad(moving, group);
+				++Drawn.arrows;
 				continue;
 			}
 			auto& slot = used[group.x + 18 * group.y];
 			for (std::size_t member = 0; member < group.memberCount; ++member)
-				DrawSquadBox(icons, {group.x, group.y}, slot++);
+			{
+				DrawSquadBox(icons, {group.x, group.y}, slot);
+				if (slot++ < 30) ++Drawn.boxes;
+			}
 		}
 	}
 	if (hovered.valid()) RenderMapHighlight(hovered.x, hovered.y, Get16BPPColor(FROMRGB(255, 255, 255)), FALSE);
@@ -422,9 +503,10 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 	Drawn.selectedYellow = drawSelected && selectedYellow;
 	Drawn.selectedX = drawSelected ? selected.x : 0;
 	Drawn.selectedY = drawSelected ? selected.y : 0;
-	// Stock's arrows: the travelling squads' routes, then the plot.
+	// Stock's arrows: the travelling squads' routes (with Teams on, as their
+	// boxes), then the plot.
 	ClipBlitsToMapViewRegion();
-	if (groups != nullptr && groups->available)
+	if (layers.teams && groups != nullptr && groups->available)
 		for (std::size_t index = 0; index < groups->groupCount && index < groups->groups.size(); ++index)
 		{
 			const auto& group = groups->groups[index];
@@ -446,6 +528,7 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 					route.indices[route.count++] = rest.indices[step];
 			}
 			DrawRoute(route.indices.data(), route.count);
+			++Drawn.routes;
 		}
 	const Sector end = plot.routeEnd(hovered);
 	FullEngineCoopClientMapRoute preview;

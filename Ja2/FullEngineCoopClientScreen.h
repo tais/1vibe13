@@ -119,6 +119,9 @@ class FullEngineCoopClientMapPlot;
 // The strategic map's route plot (S1), for the test driver; null while the
 // map is not shown.
 const FullEngineCoopClientMapPlot* GetFullEngineCoopClientMapPlot() noexcept;
+class FullEngineCoopClientMapFilters;
+// The map's filters (S6a), for the test driver; null while the map is not shown.
+const FullEngineCoopClientMapFilters* GetFullEngineCoopClientMapFilters() noexcept;
 class FullEngineCoopClientMapMessages;
 // The map panel's message list (S3d), for the test driver; null while the
 // panel is not shown.

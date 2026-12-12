@@ -2129,6 +2129,16 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	// The team list's selected sector as the map last drew it (S2a): stock's yellow box.
 	std::printf(",\"selected\":{\"shown\":%s,\"x\":%u,\"y\":%u,\"yellow\":%s}", drawn.selected ? "true" : "false",
 		unsigned(drawn.selectedX), unsigned(drawn.selectedY), drawn.selectedYellow ? "true" : "false");
+	// Stock's map filters (S6a): each filter's state (airspace: 0 normal, 1
+	// airspace, 2 coloured SAM sites) and the layers the map last drew.
+	const FullEngineCoopClientMapFilters* const filters = GetFullEngineCoopClientMapFilters();
+	using Filter = FullEngineCoopClientMapFilter;
+	const auto filterOn = [filters](Filter filter) { return filters != nullptr && filters->on(filter) ? "true" : "false"; };
+	std::printf(",\"filters\":{\"towns\":%s,\"mines\":%s,\"teams\":%s,\"militia\":%s,\"items\":%s,"
+		"\"airspace\":%u},\"drawn_boxes\":%u,\"drawn_arrows\":%u,\"drawn_routes\":%u,\"town_labels\":%u",
+		filterOn(Filter::Towns), filterOn(Filter::Mines), filterOn(Filter::Teams), filterOn(Filter::Militia),
+		filterOn(Filter::Items), filters != nullptr ? static_cast<unsigned>(filters->colour()) : 0u,
+		unsigned(drawn.boxes), unsigned(drawn.arrows), unsigned(drawn.routes), unsigned(drawn.townLabels));
 	// Stock's bottom panel (S3): what the renderer last drew, and where its controls are.
 	const FullEngineCoopClientMapPanelDrawn& panel = GetFullEngineCoopClientMapPanelDrawn();
 	std::printf(",\"panel\":{\"frames\":%llu", static_cast<unsigned long long>(panel.frames));
@@ -2143,6 +2153,15 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	std::printf(",\"exit_frames\":[%u,%u,%u],\"exit_hatched\":[%s,%s,%s]", unsigned(panel.exitFrames[0]),
 		unsigned(panel.exitFrames[1]), unsigned(panel.exitFrames[2]), panel.exitHatched[0] ? "true" : "false",
 		panel.exitHatched[1] ? "true" : "false", panel.exitHatched[2] ? "true" : "false");
+	// The filter buttons (S6a), Towns, Mines, Teams, Militia, Airspace, Items:
+	// the frames drawn and whether each was hatched.
+	std::printf(",\"filter_frames\":[");
+	for (std::size_t index = 0; index < FullEngineCoopClientMapFilterCount; ++index)
+		std::printf("%s%u", index ? "," : "", unsigned(panel.filterFrames[index]));
+	std::printf("],\"filter_hatched\":[");
+	for (std::size_t index = 0; index < FullEngineCoopClientMapFilterCount; ++index)
+		std::printf("%s%s", index ? "," : "", panel.filterHatched[index] ? "true" : "false");
+	std::printf("]");
 	// The message list (S3d): the history's lines, the list's wrapped rows,
 	// its top row, and the rows drawn.
 	const FullEngineCoopClientMapMessages* list = GetFullEngineCoopClientMapMessages();
@@ -2180,7 +2199,9 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 		{"slower_rect", Hit::Slower}, {"speed_rect", Hit::Speed}, {"up_rect", Hit::MessageUp},
 		{"down_rect", Hit::MessageDown}, {"bar_rect", Hit::MessageBar}, {"list_rect", Hit::MessageList},
 		{"laptop_rect", Hit::Laptop}, {"tactical_rect", Hit::Tactical}, {"options_rect", Hit::Options},
-		{"clock_rect", Hit::Clock}};
+		{"clock_rect", Hit::Clock}, {"towns_rect", Hit::Towns}, {"mines_rect", Hit::Mines},
+		{"teams_rect", Hit::Teams}, {"militia_rect", Hit::Militia}, {"airspace_rect", Hit::Airspace},
+		{"items_rect", Hit::Items}};
 	for (const auto& part : parts)
 	{
 		FullEngineCoopClientMapPanelRect rect;
@@ -2202,13 +2223,15 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 // MINUS, UNDERSCORE, stock's PAUSE (S5a), the message list's (S3d) HOME,
 // END, SHIFT_PGUP, SHIFT_PGDN, and stock's merc and line keys (S5b): LEFT,
 // RIGHT (the previous and next merc), UP, DOWN (the message list by a line),
-// PGUP and PGDN (the first and last merc).
+// PGUP and PGDN (the first and last merc), and the filter keys (S6a) T, W,
+// M, Z, A and I (queued lower case, as stock binds them).
 void ReplyMapKey(std::uint64_t request, std::string_view name) noexcept
 {
 	const std::pair<std::string_view, UINT32> keys[] = {{"SPACE", SPACE}, {"PLUS", '+'}, {"EQUALS", '='},
 		{"MINUS", '-'}, {"UNDERSCORE", '_'}, {"PAUSE", PAUSE}, {"HOME", HOME}, {"END", END},
 		{"SHIFT_PGUP", SHIFT_PGUP}, {"SHIFT_PGDN", SHIFT_PGDN}, {"LEFT", LEFTARROW}, {"RIGHT", RIGHTARROW},
-		{"UP", UPARROW}, {"DOWN", DNARROW}, {"PGUP", PGUP}, {"PGDN", PGDN}};
+		{"UP", UPARROW}, {"DOWN", DNARROW}, {"PGUP", PGUP}, {"PGDN", PGDN}, {"T", 't'}, {"W", 'w'},
+		{"M", 'm'}, {"Z", 'z'}, {"A", 'a'}, {"I", 'i'}};
 	UINT32 key = 0;
 	for (const auto& entry : keys) if (entry.first == name) key = entry.second;
 	if (key == 0 || GetCurrentScreen() != INIT_SCREEN || GetFullEngineCoopClientMapPlot() == nullptr ||
