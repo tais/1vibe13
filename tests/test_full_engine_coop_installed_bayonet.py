@@ -9,7 +9,62 @@ def _actor(slot, inc, item, mode, grid=0):
     return {"slot": slot, "inc": inc, "weapon_mode": mode, "primary": {"item": item}, "grid": grid}
 
 
+def _lane_line(text, seq=0, color=None, priority=None):
+    return {"seq": seq, "color": bayonet.FEEDBACK_COLOR if color is None else color,
+            "priority": bayonet.FEEDBACK_PRIORITY if priority is None else priority,
+            "text": [ord(character) for character in text]}
+
+
+_CENTRED = {"shown": True, "text": bayonet.REFUSAL_LINE, "box": [483, bayonet.UI_MESSAGE_TOP, 400, 30]}
+
+
+def _refusal_shown(sender_replies, other_reply, within=1.0):
+    """refusal_shown against scripted MESSAGES replies; the last one repeats."""
+    replies = {"a": iter(sender_replies), "b": iter([other_reply])}
+    last = {}
+
+    def fake(probe, guard, deadline):
+        last[probe] = next(replies[probe], last.get(probe))
+        return last[probe]
+
+    with mock.patch.object(bayonet, "messages", side_effect=fake), \
+            mock.patch.object(bayonet, "LANE_WATCH_SECONDS", 0.05), mock.patch.object(bayonet.time, "sleep"):
+        return bayonet.refusal_shown(["a", "b"], None, 0, 0, float("inf"), 1366, within=within)
+
+
 class BayonetProbeTests(unittest.TestCase):
+    def test_refusal_lines_count_only_the_clients_own_feedback_lines(self):
+        line = bayonet.REFUSAL_LINE
+        reply = {"lines": [_lane_line(line), _lane_line(line, seq=7), _lane_line(line, color=1),
+                           _lane_line(line, priority=1), _lane_line("Command rejected: turn mismatch"),
+                           _lane_line(line)]}
+        self.assertEqual(bayonet.refusal_lines(reply), 2)
+        self.assertEqual(bayonet.refusal_lines({}), 0)
+
+    def test_the_ui_message_must_show_the_line_centred_where_stock_puts_it(self):
+        line = bayonet.REFUSAL_LINE
+        self.assertTrue(bayonet.ui_message_centred(_CENTRED, line, 1366))
+        self.assertFalse(bayonet.ui_message_centred(dict(_CENTRED, shown=False), line, 1366))
+        self.assertFalse(bayonet.ui_message_centred(dict(_CENTRED, text="x"), line, 1366))
+        self.assertFalse(bayonet.ui_message_centred(dict(_CENTRED, box=[480, 150, 400, 30]), line, 1366))
+        self.assertFalse(bayonet.ui_message_centred(dict(_CENTRED, box=[483, 151, 400, 30]), line, 1366))
+        self.assertFalse(bayonet.ui_message_centred(None, line, 1366))
+
+    def test_a_refusal_shows_once_on_the_senders_lane_and_ui_message_only(self):
+        line = _lane_line(bayonet.REFUSAL_LINE)
+        shown = _refusal_shown([{"lines": []}, {"lines": [line], "ui_message": _CENTRED}], {"lines": []})
+        self.assertEqual(shown["lane_lines"], 1)
+        self.assertEqual(shown["ui_message"], _CENTRED)
+        with self.assertRaisesRegex(bayonet.SmokeFailure, "showed again"):
+            _refusal_shown([{"lines": [line], "ui_message": _CENTRED},
+                            {"lines": [line, line], "ui_message": _CENTRED}], {"lines": []})
+        with self.assertRaisesRegex(bayonet.SmokeFailure, "other client"):
+            _refusal_shown([{"lines": [line], "ui_message": _CENTRED}], {"lines": [line]})
+        with self.assertRaisesRegex(bayonet.SmokeFailure, "UI message never"):
+            _refusal_shown([{"lines": [line], "ui_message": {"shown": False}}], {"lines": []}, within=0.05)
+        with self.assertRaisesRegex(bayonet.SmokeFailure, "lane never"):
+            _refusal_shown([{"lines": [], "ui_message": _CENTRED}], {"lines": []}, within=0.05)
+
     def test_seed_and_placement_lines(self):
         text = ("[co-op entry test] combat bayonet seeded: mercs=4; gun=12; bayonet=37; mode=9; magazine=30\n"
                 "[co-op entry test] combat bayonet placed: actor=2:3; grid=6291; enemy=263:10; enemy-grid=6611\n")

@@ -137,4 +137,53 @@ bool BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan(
 	const FullEngineCoopClientPresentationCommandFeedbackInput& input,
 	FullEngineCoopClientPresentationCommandFeedbackTextPlan& output) noexcept;
 
+// The receipt a refusal line was shown for (slice 8, part 5): a refusal shows
+// once, keyed by its session, world and command.
+struct FullEngineCoopClientReceiptLaneMark
+{
+	std::uint64_t sessionEpoch = 0;
+	std::uint64_t worldGeneration = 0;
+	std::uint64_t commandId = 0;
+
+	bool operator==(const FullEngineCoopClientReceiptLaneMark& other)
+		const noexcept
+	{
+		return sessionEpoch == other.sessionEpoch &&
+			worldGeneration == other.worldGeneration &&
+			commandId == other.commandId;
+	}
+
+	bool operator!=(const FullEngineCoopClientReceiptLaneMark& other)
+		const noexcept
+	{
+		return !(*this == other);
+	}
+};
+
+struct FullEngineCoopClientReceiptLaneLine
+{
+	FullEngineCoopClientReceiptLaneMark mark{};
+	std::array<char,
+		FullEngineCoopClientPresentationCommandFeedbackTextCapacity> text{};
+	std::size_t length = 0;
+};
+
+// Slice 8, part 5 (D2 c): with the strip gone, a refusal the player can act
+// on goes to stock's centred UI message and the message lane, where stock
+// puts its own refusals (ScreenMsg with MSG_UI_FEEDBACK). True, with the line
+// and its mark, for a receipt from the view's own session and world that is
+//   - Rejected for GameplayRejected, TurnMismatch, WrongTeam, ActorNotOwned
+//     or ActorUnavailable, or
+//   - Cancelled for NativeAttackInterrupted,
+// unless `shown` already marks it. False, with output untouched, for all
+// else: no receipt, an invalid or other-world receipt, Queued, Applied and
+// Discarded receipts, sync and server-internal reasons, DoorLocked (stock's
+// door menu answers it), an ended session, and a refusal already shown. The
+// words are the strip's (ReasonText); plainer ones come with the i18n tables.
+bool BuildFullEngineCoopClientReceiptLaneLine(
+	const CoopSession::CoopTacticalStateIdentity& current, bool hasReceipt,
+	const CoopSession::CoopTacticalIntentReceipt& receipt,
+	const FullEngineCoopClientReceiptLaneMark& shown,
+	FullEngineCoopClientReceiptLaneLine& output) noexcept;
+
 #endif

@@ -2427,8 +2427,8 @@ void ReplyTurnUi(std::uint64_t request) noexcept
 }
 
 // MESSAGES: the server's stock message lines this client received (oldest
-// first: sequence, stock colour, priority and UTF-16 text units) and the
-// sequences its tactical view shows now.
+// first: sequence, stock colour, priority and UTF-16 text units), the
+// sequences its tactical view shows now, and stock's UI message.
 void ReplyMessages(std::uint64_t request) noexcept
 {
 	const CoopSession::CoopMessageHistory* history = GetFullEngineCoopClientRuntime().messageHistory();
@@ -2462,7 +2462,20 @@ void ReplyMessages(std::uint64_t request) noexcept
 			std::printf("%s%u", unit ? "," : "", unsigned(line.text[unit]));
 		std::printf("]}");
 	}
-	std::printf("]}");
+	// Stock's centred UI message as the last frame drew it: map-edge refusals
+	// and, since slice 8 part 5, the refusals a player can act on.
+	FullEngineCoopClientUiMessageView message;
+	CaptureFullEngineCoopClientUiMessage(message);
+	std::printf("],\"ui_message\":{\"shown\":%s,\"box\":[%d,%d,%d,%d],\"text\":\"",
+		message.shown ? "true" : "false", int(message.box[0]), int(message.box[1]), int(message.box[2]),
+		int(message.box[3]));
+	for (const char character : message.text)
+	{
+		if (character == '\0') break;
+		if (character == '"' || character == '\\') std::printf("\\%c", character);
+		else if (character >= 32 && character < 127) std::printf("%c", character);
+	}
+	std::printf("\"}}");
 	FlushReply();
 }
 

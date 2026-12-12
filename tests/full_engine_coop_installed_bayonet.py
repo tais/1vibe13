@@ -23,6 +23,12 @@ mode change (single), and the same aimed shot at the same enemy must be
 applied and spend ammunition on both clients: the refusal was the bayonet's,
 not the enemy's or the turn's.
 
+Each refusal also reaches the player once (slice 8, part 5): the sender's
+message lane gains one line in stock's feedback colour and priority, "Command
+rejected: gameplay rejected", stock's UI message shows it centred, no second
+line follows for the same command, and the other client shows none. The
+applied control shot adds no such line.
+
 Seeded weapons and placement; controller input, not physical OS input or
 painted pixels.
 """
@@ -34,9 +40,11 @@ import tempfile
 import time
 
 from full_engine_coop_installed_campaign import qualification_guard
+from full_engine_coop_installed_cursor import cursor_reply
 from full_engine_coop_installed_fire import (
     _candidate_pairs, _primary, _require_no_fire_side_effects, _wait_fire,
 )
+from full_engine_coop_installed_map_edge import FEEDBACK_COLOR, FEEDBACK_PRIORITY, UI_MESSAGE_TOP
 from full_engine_coop_installed_movement import _Probe, _states
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
@@ -59,6 +67,10 @@ STALE_REASONS = (5, 9)  # RevisionMismatch, NotBaselineReady: the view was behin
 WORLD_COLS = 160
 UNTOUCHED_SECONDS = 1.5
 MAX_STALE_RETRIES = 5
+# Slice 8, part 5 (D2 c): the line a refusal by the game shows, in the
+# strip's old words (ReasonText), and how long no second line may follow.
+REFUSAL_LINE = "Command rejected: gameplay rejected"
+LANE_WATCH_SECONDS = 1.5
 
 
 def parse_arguments(argv=None):
@@ -157,8 +169,69 @@ def require_untouched(probes, guard, sender, shooter, target, before_states, dea
         time.sleep(0.1)
 
 
-def send_refused(probes, guard, sender, shooter, target, operation, arguments, kind, deadline):
-    """Send one bayonet attack; it must be refused by the game with no effect."""
+def refusal_lines(reply, text=REFUSAL_LINE):
+    """How many of the client's own lane lines (no server sequence) read `text`
+    in stock's feedback colour and priority (ScreenFeedback)."""
+    return sum(1 for line in reply.get("lines", [])
+               if line["seq"] == 0 and line["color"] == FEEDBACK_COLOR and line["priority"] == FEEDBACK_PRIORITY
+               and "".join(chr(unit) for unit in line["text"]) == text)
+
+
+def ui_message_centred(message, text, screen_width):
+    """Stock's UI message shows `text`, centred across the screen at UI_MESSAGE_TOP."""
+    if not message or not message.get("shown") or message.get("text") != text:
+        return False
+    x, y, width, height = message["box"]
+    return width > 0 and height > 0 and y == UI_MESSAGE_TOP and x == (screen_width - width) // 2
+
+
+def messages(probe, guard, deadline):
+    reply = probe.receive(probe.send("MESSAGES"), ("messages", "error"), deadline, guard)
+    if reply.get("kind") != "messages":
+        raise SmokeFailure(f"the client did not report its message lane: {reply}")
+    return reply
+
+
+def refusal_shown(probes, guard, sender, before, deadline, screen_width, within=5):
+    """A refusal by the game reaches the player once: the sender's lane gains
+    one refusal line over `before` and stock's UI message shows it centred; no
+    second line follows within LANE_WATCH_SECONDS; the other client shows
+    none (receipts are each player's own)."""
+    until = min(deadline, time.monotonic() + within)
+    reply, lane, centred = {}, False, False
+    while time.monotonic() < until and not (lane and centred):
+        reply = messages(probes[sender], guard, deadline)
+        count = refusal_lines(reply)
+        if not lane:
+            before = min(before, count)   # an older line may age out (ten seconds)
+        if count > before + 1:
+            raise SmokeFailure(f"the refusal showed {count - before} new lines in the lane: {reply.get('lines')}")
+        lane = lane or count == before + 1
+        centred = centred or ui_message_centred(reply.get("ui_message"), REFUSAL_LINE, screen_width)
+        if not (lane and centred):
+            time.sleep(0.1)
+    if not lane:
+        raise SmokeFailure(f"the message lane never showed {REFUSAL_LINE!r} for the refusal: {reply.get('lines')}")
+    if not centred:
+        raise SmokeFailure(f"stock's UI message never showed {REFUSAL_LINE!r} centred: {reply.get('ui_message')}")
+    shown = reply.get("ui_message")
+    watched, reads = time.monotonic() + LANE_WATCH_SECONDS, 0
+    while time.monotonic() < watched:
+        count = refusal_lines(messages(probes[sender], guard, deadline))
+        reads += 1
+        if count > before + 1:
+            raise SmokeFailure(f"the same refusal showed again: {count - before} lines")
+        time.sleep(0.1)
+    elsewhere = refusal_lines(messages(probes[1 - sender], guard, deadline))
+    if elsewhere:
+        raise SmokeFailure(f"the other client showed the sender's refusal ({elsewhere} lines)")
+    return {"lane_lines": before + 1, "ui_message": shown, "watched_reads": reads}
+
+
+def send_refused(probes, guard, sender, shooter, target, operation, arguments, kind, deadline, observe=None):
+    """Send one bayonet attack; it must be refused by the game with no effect.
+    `observe` runs as soon as the refusal is in, before the untouched check
+    (stock's UI message lasts 1 s + 50 ms a character)."""
     for _ in range(MAX_STALE_RETRIES):
         states = _states(probes, deadline, guard)
         request = probes[sender].send(operation, *arguments)
@@ -177,8 +250,9 @@ def send_refused(probes, guard, sender, shooter, target, operation, arguments, k
                                f"before {snapshot(states, shooter, target)}; 3 s later {effect}")
         if receipt["status"] != REJECTED or receipt["reason"] != GAMEPLAY_REJECTED:
             raise SmokeFailure(f"{operation} in bayonet mode ended with {receipt}, not a refusal by the game")
+        shown = observe() if observe else None
         require_untouched(probes, guard, sender, shooter, target, states, deadline)
-        return receipt
+        return receipt if shown is None else dict(receipt, shown=shown)
     raise SmokeFailure(f"{operation} in bayonet mode stayed stale after {MAX_STALE_RETRIES} tries")
 
 
@@ -269,19 +343,31 @@ def main(argv=None):
         sender, shooter, target = pair
         evidence["sender"] = sender + 1
         evidence["before"] = snapshot(states, shooter, target)
-        evidence["aimed_fire"] = send_refused(probes, guard, sender, shooter, target, "FIRE",
-                                              (*shooter, *target), "fire", deadline)
-        evidence["fire_at_tile"] = send_refused(probes, guard, sender, shooter, target, "FIRE_TILE",
-                                                (*shooter, placement["enemy_grid"], 0), "fire_tile", deadline)
+        width = cursor_reply(probes[sender], guard, deadline)["screen"][0]
+        before = refusal_lines(messages(probes[sender], guard, deadline))
+        evidence["aimed_fire"] = send_refused(
+            probes, guard, sender, shooter, target, "FIRE", (*shooter, *target), "fire", deadline,
+            observe=lambda before=before: refusal_shown(probes, guard, sender, before, deadline, width))
+        before = refusal_lines(messages(probes[sender], guard, deadline))
+        evidence["fire_at_tile"] = send_refused(
+            probes, guard, sender, shooter, target, "FIRE_TILE", (*shooter, placement["enemy_grid"], 0),
+            "fire_tile", deadline,
+            observe=lambda before=before: refusal_shown(probes, guard, sender, before, deadline, width))
         evidence["to_single"] = cycle_to(probes, guard, sender, shooter, SINGLE, deadline)
         shot = control_shot(probes, guard, sender, shooter, target, deadline)
         evidence["control"] = shot
+        after = refusal_lines(messages(probes[sender], guard, deadline))
+        if after > evidence["fire_at_tile"]["shown"]["lane_lines"]:
+            raise SmokeFailure(f"the applied control shot added a refusal line: {after}")
+        evidence["control_lane_lines"] = after
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
         print(f"PASS: two tiles from enemy {target[0]}:{target[1]}, merc {shooter[0]}:{shooter[1]}'s bayonet was "
-              f"refused for the aimed fire and the fire at the enemy's tile, nothing spent; in single mode the "
-              f"same shot spent {shot['ammo_spent']} round(s) on both clients.", flush=True)
+              f"refused for the aimed fire and the fire at the enemy's tile, nothing spent; each refusal showed "
+              f"once, {REFUSAL_LINE!r} in the sender's lane and stock's centred UI message, none on the other "
+              f"client; in single mode the same shot spent {shot['ammo_spent']} round(s) on both clients and "
+              f"added no refusal line.", flush=True)
         return 0
     except Exception as error:
         evidence["passed"] = False

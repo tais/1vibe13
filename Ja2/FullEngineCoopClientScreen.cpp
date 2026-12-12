@@ -32,6 +32,7 @@
 #include "FullEngineCoopClientMapTimeLead.h"
 #include "FullEngineCoopClientStrategicMap.h"
 #include "FullEngineCoopClientTextWrap.h"
+#include "FullEngineCoopClientPresentationCommandFeedback.h"
 #include "FullEngineCoopClientPresentationInput.h"
 #include "FullEngineCoopClientPresentationInteraction.h"
 #include "FullEngineCoopClientPresentationInventory.h"
@@ -1446,6 +1447,24 @@ void ScreenFeedback(const wchar_t* format, const wchar_t* name) noexcept
 	(void)GetFullEngineCoopClientRuntime().addLocalMessage(
 		FullEngineCoopClientLocalLine(text.data(), FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK));
 	BeginUiMessage(text.data());
+}
+
+// Slice 8, part 5 (D2 c): with the strip gone, a refusal the player can act
+// on shows once through ScreenFeedback, where stock shows its own refusals.
+// The pure line decides which receipts and words; the mark keeps it once.
+FullEngineCoopClientReceiptLaneMark ReceiptLaneShown;
+
+void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	FullEngineCoopClientReceiptLaneLine line;
+	if (!BuildFullEngineCoopClientReceiptLaneLine(presentation.state, presentation.hasLastReceipt,
+			presentation.lastReceipt, ReceiptLaneShown, line))
+		return;
+	ReceiptLaneShown = line.mark;
+	std::array<wchar_t, FullEngineCoopClientPresentationCommandFeedbackTextCapacity> text{};
+	for (std::size_t index = 0; index < line.length && index + 1 < text.size(); ++index)
+		text[index] = static_cast<wchar_t>(static_cast<unsigned char>(line.text[index]));
+	ScreenFeedback(text.data(), nullptr);
 }
 
 // Stock BeginAutoBandage's OK boxes when it cannot start, from the server's
@@ -6190,6 +6209,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	// this frame's clicks, and the locked shot's preview is asked for (11.1, 10.8).
 	if (!talking) RefreshActionCursor(presentation, view);
 	RefreshDoorMenu(presentation, view);
+	RefreshReceiptRefusal(presentation);
 	RefreshItemWalk(presentation, view);
 	RefreshExitWalk(presentation);
 	if (!talking) RefreshItemHover(presentation, view);
@@ -6275,6 +6295,16 @@ bool CaptureFullEngineCoopClientBattleNoticeControls(FullEngineCoopClientBattleN
 	return true;
 }
 
+void CaptureFullEngineCoopClientUiMessage(FullEngineCoopClientUiMessageView& output) noexcept
+{
+	output = {};
+	output.shown = UiMessage.shown && UiMessage.drawn;
+	if (!output.shown) return;
+	output.box = {UiMessage.x, UiMessage.y, UiMessage.width, UiMessage.height};
+	for (std::size_t i = 0; UiMessage.text[i] != L'\0' && i + 1 < output.text.size(); ++i)
+		output.text[i] = UiMessage.text[i] < 128 ? static_cast<char>(UiMessage.text[i]) : '?';
+}
+
 bool CaptureFullEngineCoopClientReturnToMapControls(FullEngineCoopClientReturnToMapControls& output) noexcept
 {
 	output = {};
@@ -6295,13 +6325,11 @@ bool CaptureFullEngineCoopClientReturnToMapControls(FullEngineCoopClientReturnTo
 	output.edgeArmed = ReturnToMapInput.edgeArmed();
 	output.edgeX = ReturnToMapInput.edgeX(); output.edgeY = ReturnToMapInput.edgeY();
 	output.bandageArmed = ReturnToMapInput.bandageArmed();
-	output.uiMessageShown = UiMessage.shown && UiMessage.drawn;
-	if (output.uiMessageShown)
-	{
-		output.uiMessageBox = {UiMessage.x, UiMessage.y, UiMessage.width, UiMessage.height};
-		for (std::size_t i = 0; UiMessage.text[i] != L'\0' && i + 1 < output.uiMessage.size(); ++i)
-			output.uiMessage[i] = UiMessage.text[i] < 128 ? static_cast<char>(UiMessage.text[i]) : '?';
-	}
+	FullEngineCoopClientUiMessageView message;
+	CaptureFullEngineCoopClientUiMessage(message);
+	output.uiMessageShown = message.shown;
+	output.uiMessageBox = message.box;
+	output.uiMessage = message.text;
 	const FullEngineCoopClientSectorExitMenuDrawn& menu = ExitMenu.drawn();
 	output.menuShown = ExitMenuDrawn && menu.shown;
 	if (output.menuShown)

@@ -8540,6 +8540,83 @@ foreach(coop_retired_control_line_probe IN ITEMS
   endforeach()
 endforeach()
 
+# Slice 8, part 5 (E5, D2 c): with the strip gone, a refusal the player can
+# act on reaches stock's UI message and the message lane, once per command,
+# through ScreenFeedback. A pure line decides which receipts and the words:
+# the six actionable refusals only (every reason listed, no default), from
+# the view's own session and world, not one already shown.
+extract_brace_bounded_slice(dedicated_live_client_command_feedback_source
+  "bool ActionableRefusal(\n\tconst CoopSession::CoopTacticalIntentReceipt& receipt) noexcept"
+  coop_receipt_lane_refusal_slice "Cannot bound the actionable refusal list")
+require_ordered_fragments(coop_receipt_lane_refusal_slice
+  "Only the refusals a player can act on may reach the lane"
+  "case ReceiptReason::GameplayRejected:" "case ReceiptReason::TurnMismatch:"
+  "case ReceiptReason::WrongTeam:" "case ReceiptReason::ActorNotOwned:"
+  "case ReceiptReason::ActorUnavailable:" "return receipt.status == ReceiptStatus::Rejected;"
+  "case ReceiptReason::NativeAttackInterrupted:" "return receipt.status == ReceiptStatus::Cancelled;"
+  "case ReceiptReason::DoorLocked:" "case ReceiptReason::RevisionMismatch:"
+  "case ReceiptReason::NotBaselineReady:" "case ReceiptReason::SessionEnded:" "return false;")
+string(FIND "${coop_receipt_lane_refusal_slice}" "default:" coop_receipt_lane_default_position)
+if(NOT coop_receipt_lane_default_position EQUAL -1)
+  message(FATAL_ERROR "The actionable refusal list must name every reason, without a default")
+endif()
+extract_brace_bounded_slice(dedicated_live_client_command_feedback_source
+  "FullEngineCoopClientReceiptLaneLine& output) noexcept"
+  coop_receipt_lane_line_slice "Cannot bound the receipt lane line")
+require_ordered_fragments(coop_receipt_lane_line_slice
+  "The receipt lane line must take only a valid current-world actionable refusal, once"
+  "!hasReceipt || !ValidReceipt(receipt) || current.sessionEpoch == 0"
+  "receipt.state.sessionEpoch != current.sessionEpoch"
+  "receipt.state.worldGeneration != current.worldGeneration"
+  "!ActionableRefusal(receipt)"
+  "if (candidate.mark == shown) return false;"
+  "ReasonText(receipt.reason)"
+  "output = candidate;")
+extract_brace_bounded_slice(dedicated_live_client_screen_source
+  "void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentation) noexcept"
+  coop_receipt_refusal_screen_slice "Cannot bound the Screen's receipt refusal")
+require_ordered_fragments(coop_receipt_refusal_screen_slice
+  "The Screen must show a refusal only through the pure line, once, by ScreenFeedback"
+  "BuildFullEngineCoopClientReceiptLaneLine(presentation.state, presentation.hasLastReceipt,"
+  "presentation.lastReceipt, ReceiptLaneShown, line)"
+  "ReceiptLaneShown = line.mark;"
+  "ScreenFeedback(text.data(), nullptr);")
+foreach(coop_receipt_refusal_screen_forbidden IN ITEMS
+    "ReceiptReasonName(" "lastReceipt.reason" "lastReceipt.status" "BeginUiMessage(" "addLocalMessage(")
+  string(FIND "${coop_receipt_refusal_screen_slice}" "${coop_receipt_refusal_screen_forbidden}"
+    coop_receipt_refusal_screen_position)
+  if(NOT coop_receipt_refusal_screen_position EQUAL -1)
+    message(FATAL_ERROR "The Screen's receipt refusal must go through the pure line and ScreenFeedback: '${coop_receipt_refusal_screen_forbidden}'")
+  endif()
+endforeach()
+require_ordered_fragments(dedicated_live_client_screen_source
+  "The Screen must look for a refusal every tactical frame, after the door menu takes its locked door"
+  "RefreshDoorMenu(presentation, view);"
+  "RefreshReceiptRefusal(presentation);"
+  "RefreshItemWalk(presentation, view);")
+foreach(coop_receipt_lane_test_contract IN ITEMS
+    "TestReceiptLaneShowsOnlyActionableRefusals()" "TestReceiptLaneShowsARefusalOnce()"
+    "TestReceiptLaneIgnoresOtherWorldsAndBadInput()"
+    "exactly the six actionable refusals give a line, in the strip's words, marked by session, world and command"
+    "every other status and reason gives no line and leaves the output untouched"
+    "the same refusal again gives no second line")
+  string(FIND "${dedicated_live_client_command_feedback_test_source}" "${coop_receipt_lane_test_contract}"
+    coop_receipt_lane_test_position)
+  if(coop_receipt_lane_test_position EQUAL -1)
+    message(FATAL_ERROR "The receipt lane tests lost '${coop_receipt_lane_test_contract}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_bayonet.py" coop_receipt_lane_probe_source)
+require_ordered_fragments(coop_receipt_lane_probe_source
+  "The bayonet probe must see each refusal once in the sender's lane and UI message, and none elsewhere"
+  "REFUSAL_LINE = \"Command rejected: gameplay rejected\""
+  "def refusal_shown("
+  "if count > before + 1:"
+  "ui_message_centred(reply.get(\"ui_message\"), REFUSAL_LINE, screen_width)"
+  "refusal_lines(messages(probes[1 - sender], guard, deadline))"
+  "shown = observe() if observe else None"
+  "require_untouched(probes, guard, sender, shooter, target, states, deadline)")
+
 # 11.17 follow-up: the loot marker at the merc's own feet is stock's hand too
 # (the top item with stock's auto placement), never the old ground list.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInteraction.cpp" coop_loot_marker_source)
@@ -9390,7 +9467,8 @@ require_ordered_fragments(coop_local_lines_screen_source
   "EndUiMessage();\n\t\t\t\tcontinue;"
   "const EdgeExit edge = EdgeExitAt(static_cast<std::int32_t>(_EvMouseX(&event)),"
   "RenderUiMessage();\n\t(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());"
-  "output.uiMessageShown = UiMessage.shown && UiMessage.drawn;")
+  "output.shown = UiMessage.shown && UiMessage.drawn;"
+  "CaptureFullEngineCoopClientUiMessage(message);\n\toutput.uiMessageShown = message.shown;")
 foreach(coop_local_lines_forbidden IN ITEMS "EdgeNotice" "SetEdgeNotice")
   string(FIND "${coop_local_lines_screen_source}" "${coop_local_lines_forbidden}" coop_local_lines_position)
   if(NOT coop_local_lines_position EQUAL -1)
@@ -14141,36 +14219,20 @@ require_ordered_fragments(dedicated_live_client_passive_ui_source
   "services_.blit(panelHandle_"
   "services_.blit(radarHandle_"
   "services_.renderOverlay(model_")
-# Slice 8, part 4 (E3): the control line went (the cursor carries stock's
-# number and bar); the strip shows only the last command's receipt.
-require_ordered_fragments(dedicated_live_client_passive_ui_source
-  "Passive native status strip must show only the command receipt"
-  "PrepareStatusFeedbackText("
-  "model.commandFeedback.utf16"
-  "model.commandFeedback.textLength"
-  "RenderStatusFeedbackText(preparedFeedback")
-foreach(dedicated_live_client_status_strip_control_forbidden IN ITEMS
-    "controlActive" "model.controlFeedback.utf16" "model.controlFeedback.textLength"
-    "model.controlFeedback.ascii" "FROMRGB(90, 220, 255)")
+# Slice 8, parts 4 and 5 (E3, E5): the control line and then the whole
+# status strip above the panel are gone. Stock has no such strip: the cursor
+# carries the number and bar, and a refusal the player can act on goes to
+# stock's UI message and the message lane (the Screen's receipt refusal).
+foreach(dedicated_live_client_status_strip_forbidden IN ITEMS
+    "PreparedStatusFeedbackText" "PrepareStatusFeedbackText(" "RenderStatusFeedbackText("
+    "CommandFeedbackPixel(" "controlActive" "model.controlFeedback.utf16"
+    "model.controlFeedback.textLength" "model.controlFeedback.ascii" "FROMRGB(90, 220, 255)")
   string(FIND "${dedicated_live_client_passive_ui_source}"
-    "${dedicated_live_client_status_strip_control_forbidden}" dedicated_live_client_status_strip_control_position)
-  if(NOT dedicated_live_client_status_strip_control_position EQUAL -1)
-    message(FATAL_ERROR "The status strip must not draw the retired control line: '${dedicated_live_client_status_strip_control_forbidden}'")
+    "${dedicated_live_client_status_strip_forbidden}" dedicated_live_client_status_strip_position)
+  if(NOT dedicated_live_client_status_strip_position EQUAL -1)
+    message(FATAL_ERROR "The retired status strip came back: '${dedicated_live_client_status_strip_forbidden}'")
   endif()
 endforeach()
-extract_brace_bounded_slice(dedicated_live_client_passive_ui_source
-  "PIXEL CommandFeedbackPixel(\n\tFullEngineCoopClientPresentationCommandFeedbackState state) noexcept"
-  dedicated_live_client_command_feedback_pixel_slice
-  "Cannot bound passive command-feedback status color")
-require_ordered_fragments(dedicated_live_client_command_feedback_pixel_slice
-  "Passive native command status lost distinct local-failure coloring"
-  "case State::None"
-  "case State::LocalFailure"
-  "FROMRGB(255, 70, 55)"
-  "case State::Submitted"
-  "case State::Accepted"
-  "case State::Applied"
-  "case State::Rejected")
 foreach(dedicated_live_client_passive_ui_roster_contract IN ITEMS
     "entry.displayNameUtf16 = actor.presentation.displayNameUtf16"
     "entry.actionPoints = actor.actionPoints"

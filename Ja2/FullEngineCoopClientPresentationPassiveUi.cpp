@@ -289,15 +289,6 @@ struct PreparedRosterText
 	std::size_t visibleSlotCount = 0;
 };
 
-struct PreparedStatusFeedbackText
-{
-	PreparedRosterTextRun<
-		FullEngineCoopClientPresentationCommandFeedbackTextCapacity> run;
-	FullEngineCoopClientPassiveUiRect background;
-	FullEngineCoopClientPresentationCommandFeedbackState state =
-		FullEngineCoopClientPresentationCommandFeedbackState::None;
-};
-
 bool ResolveRosterGlyph(HVOBJECT font, CHAR16 character,
 	INT16& glyph) noexcept
 {
@@ -393,42 +384,6 @@ bool PrepareRosterText(const FullEngineCoopClientPassiveUiModel& model,
 	return true;
 }
 
-bool PrepareStatusFeedbackText(
-	const FullEngineCoopClientPassiveUiModel& model,
-	const FullEngineCoopClientPassiveUiRect& panel,
-	PreparedStatusFeedbackText& output) noexcept
-{
-	if (!gfFontsInit || TINYFONT1 < 0 || TINYFONT1 >= MAX_FONTS ||
-		!IsFontLoaded(TINYFONT1))
-		return false;
-	HVOBJECT const font = GetFontObject(TINYFONT1);
-	if (font == nullptr || font->pETRLEObject == nullptr) return false;
-	const std::int32_t fontHeight =
-		static_cast<std::int32_t>(font->pETRLEObject[0].usHeight) +
-		font->pETRLEObject[0].sOffsetY;
-	if (fontHeight <= 0 || panel.top < fontHeight + 3) return false;
-	const FullEngineCoopClientPassiveUiRect strip{
-		panel.left, panel.top - fontHeight - 3, panel.right, panel.top};
-	const FullEngineCoopClientPassiveUiRect alignment{
-		strip.left + 2, strip.top + 1, strip.right - 2, strip.bottom - 1};
-	const FullEngineCoopClientPassiveUiRect feedbackClip{
-		strip.left, strip.top, strip.right, strip.bottom};
-	if (!strip.valid() || !alignment.valid()) return false;
-
-	// No key hint at the strip's end: I was retired (11.10); ` opens the panel.
-	// The control line went with slice 8 (the cursor carries stock's number
-	// and bar); the strip shows only the last command's receipt.
-	PreparedStatusFeedbackText candidate;
-	if (!PrepareRosterTextRun(font, model.commandFeedback.utf16,
-			model.commandFeedback.textLength, alignment, feedbackClip,
-			fontHeight, true, candidate.run))
-		return false;
-	candidate.background = strip;
-	candidate.state = model.commandFeedback.feedback.state;
-	output = candidate;
-	return true;
-}
-
 template <std::size_t Capacity>
 bool DrawPreparedRosterTextRun(PIXEL* pixels, std::uint32_t pitchBytes,
 	const PreparedRosterTextRun<Capacity>& run,
@@ -489,43 +444,6 @@ bool FillPixelRectangle(PIXEL* pixels, std::uint32_t pitchBytes,
 		std::fill(row + rectangle.left, row + rectangle.right, color);
 	}
 	return true;
-}
-
-PIXEL CommandFeedbackPixel(
-	FullEngineCoopClientPresentationCommandFeedbackState state) noexcept
-{
-	using State = FullEngineCoopClientPresentationCommandFeedbackState;
-	switch (state)
-	{
-		case State::None:
-			return Get16BPPColor(FROMRGB(150, 150, 145));
-		case State::LocalFailure:
-			return Get16BPPColor(FROMRGB(255, 70, 55));
-		case State::Submitted:
-		case State::Accepted:
-			return Get16BPPColor(FROMRGB(255, 225, 40));
-		case State::Applied:
-			return Get16BPPColor(FROMRGB(40, 235, 70));
-		case State::Rejected:
-			return Get16BPPColor(FROMRGB(255, 70, 55));
-		case State::Discarded:
-		case State::Cancelled:
-			return Get16BPPColor(FROMRGB(255, 155, 45));
-	}
-	return Get16BPPColor(FROMRGB(255, 255, 255));
-}
-
-bool RenderStatusFeedbackText(
-	const PreparedStatusFeedbackText& prepared,
-	PIXEL* pixels, std::uint32_t pitchBytes,
-	std::int32_t surfaceWidth, std::int32_t surfaceHeight) noexcept
-{
-	const PIXEL background = Get16BPPColor(FROMRGB(5, 7, 8));
-	const PIXEL shadow = Get16BPPColor(FROMRGB(0, 0, 0));
-	return FillPixelRectangle(pixels, pitchBytes, surfaceWidth, surfaceHeight,
-			prepared.background, background) &&
-		DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.run,
-			CommandFeedbackPixel(prepared.state), shadow);
 }
 
 constexpr std::size_t TurnBannerTextCapacity = 48;
@@ -1023,14 +941,12 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 	if (!layout.valid() || !projection.valid() || !model.dimensions.valid())
 		return false;
 	PreparedRosterText preparedText;
-	PreparedStatusFeedbackText preparedFeedback;
 	PreparedTurnBanner preparedBanner;
 	PreparedMessageLog preparedMessages;
 	PreparedHoverLabel preparedHover;
 	PreparedDamageNumbers preparedDamage;
 	PreparedDoorMenu preparedDoorMenu;
 	if (!PrepareRosterText(model, layout.panel, preparedText) ||
-		!PrepareStatusFeedbackText(model, layout.panel, preparedFeedback) ||
 		!PrepareTurnBanner(model, layout, preparedBanner) ||
 		!PrepareMessageLog(model, layout, preparedMessages) ||
 		!PrepareHoverLabel(model, layout, preparedHover) ||
@@ -1058,9 +974,6 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 				pixels, pitch, SCREEN_WIDTH, SCREEN_HEIGHT, rosterColors) &&
 			RenderRosterText(preparedText,
 				reinterpret_cast<PIXEL*>(pixels), pitch) &&
-			RenderStatusFeedbackText(preparedFeedback,
-				reinterpret_cast<PIXEL*>(pixels), pitch,
-				SCREEN_WIDTH, SCREEN_HEIGHT) &&
 			RenderTurnBanner(preparedBanner,
 				reinterpret_cast<PIXEL*>(pixels), pitch,
 				SCREEN_WIDTH, SCREEN_HEIGHT) &&

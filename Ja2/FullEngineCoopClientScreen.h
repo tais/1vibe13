@@ -207,6 +207,18 @@ struct FullEngineCoopClientBattleNoticeControls
 bool CaptureFullEngineCoopClientBattleNoticeControls(FullEngineCoopClientBattleNoticeControls& output) noexcept;
 
 // Observation of the shared return from a secured, still-loaded sector.
+// Stock's tactical UI message as the last frame drew it (10.6c), for
+// read-only diagnostics: its box (x, y, width, height) and text as ASCII
+// ('?' beyond); shown false once it is gone. Map-edge refusals and, since
+// slice 8 part 5, the refusals a player can act on open it.
+struct FullEngineCoopClientUiMessageView
+{
+	bool shown = false;
+	std::array<std::int32_t, 4> box{};
+	std::array<char, 192> text{};
+};
+void CaptureFullEngineCoopClientUiMessage(FullEngineCoopClientUiMessageView& output) noexcept;
+
 struct FullEngineCoopClientReturnToMapControls
 {
 	std::uint64_t sessionEpoch = 0, controlRevision = 0, groupsRevision = 0;

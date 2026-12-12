@@ -333,6 +333,71 @@ bool BuildText(
 	length = writer.length;
 	return true;
 }
+
+// D2 (c): the refusals the player can act on. Every reason is listed, so a
+// new one has to be placed on purpose.
+bool ActionableRefusal(
+	const CoopSession::CoopTacticalIntentReceipt& receipt) noexcept
+{
+	switch (receipt.reason)
+	{
+		case ReceiptReason::GameplayRejected:
+		case ReceiptReason::TurnMismatch:
+		case ReceiptReason::WrongTeam:
+		case ReceiptReason::ActorNotOwned:
+		case ReceiptReason::ActorUnavailable:
+			return receipt.status == ReceiptStatus::Rejected;
+		case ReceiptReason::NativeAttackInterrupted:
+			return receipt.status == ReceiptStatus::Cancelled;
+		// Stock's locked-door menu answers this one (11.2).
+		case ReceiptReason::DoorLocked:
+		// Sync, admission and server-internal reasons: nothing to act on.
+		case ReceiptReason::None:
+		case ReceiptReason::MalformedIntent:
+		case ReceiptReason::NotAdmitted:
+		case ReceiptReason::SessionMismatch:
+		case ReceiptReason::WorldMismatch:
+		case ReceiptReason::RevisionMismatch:
+		case ReceiptReason::InvalidCommandSequence:
+		case ReceiptReason::NotBaselineReady:
+		case ReceiptReason::InboxCapacityReached:
+		case ReceiptReason::InboxSequenceExhausted:
+		case ReceiptReason::AllocationFailure:
+		case ReceiptReason::QueueUnavailable:
+		case ReceiptReason::UnavailableContext:
+		case ReceiptReason::AuthoritativeDiscard:
+		case ReceiptReason::SessionEnded:
+		case ReceiptReason::AuthoritySequenceExhausted:
+			return false;
+	}
+	return false;
+}
+}
+
+bool BuildFullEngineCoopClientReceiptLaneLine(
+	const CoopSession::CoopTacticalStateIdentity& current, bool hasReceipt,
+	const CoopSession::CoopTacticalIntentReceipt& receipt,
+	const FullEngineCoopClientReceiptLaneMark& shown,
+	FullEngineCoopClientReceiptLaneLine& output) noexcept
+{
+	if (!hasReceipt || !ValidReceipt(receipt) || current.sessionEpoch == 0 ||
+		receipt.state.sessionEpoch != current.sessionEpoch ||
+		receipt.state.worldGeneration != current.worldGeneration ||
+		!ActionableRefusal(receipt))
+		return false;
+	FullEngineCoopClientReceiptLaneLine candidate;
+	candidate.mark = FullEngineCoopClientReceiptLaneMark{
+		receipt.state.sessionEpoch, receipt.state.worldGeneration,
+		receipt.commandId};
+	if (candidate.mark == shown) return false;
+	TextWriter writer{candidate.text};
+	if (!writer.append("Command") ||
+		!writer.append(StateText(StateForTerminal(receipt.status))) ||
+		!writer.append(": ") || !writer.append(ReasonText(receipt.reason)))
+		return false;
+	candidate.length = writer.length;
+	output = candidate;
+	return true;
 }
 
 bool ClassifyFullEngineCoopClientPresentationCommandFeedback(

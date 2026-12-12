@@ -10257,3 +10257,97 @@ Negatives:
   out the same way (`drawn: False` on all six), so "fewer than two free
   tiles ... were priced" (`ja2-coop-move-preview-l2j9q3xw`). The text gate
   is gone, so the decoration alone decides.
+
+## Slice 8, part 5 (E5): the strip goes; refusals go where stock puts its own
+
+The strip above the panel is gone. Since part 4 it showed only the last
+command's receipt ("Command 12 applied", "Command 13 rejected (turn
+mismatch)"), in a colour per state. Stock has no such strip. Its refusals
+appear in the centred UI message (`ScreenMsg` with `MSG_UI_FEEDBACK` goes to
+`BeginUIMessage`, `Utils/message.cpp`), and in tactical as a message line.
+- `PassiveUi.cpp` loses `PreparedStatusFeedbackText`,
+  `PrepareStatusFeedbackText`, `CommandFeedbackPixel`,
+  `RenderStatusFeedbackText` and their calls in `RenderOverlay`. The world
+  view now shows through the rows the strip covered. The message area never
+  depended on the strip.
+- The command-feedback text plan stays: the old inventory overlay's
+  instruction line still uses it (keys item 11, E7).
+
+D2 (c): a refusal the player can act on still reaches the player.
+- The new pure `BuildFullEngineCoopClientReceiptLaneLine`
+  (`FullEngineCoopClientPresentationCommandFeedback.h`) decides when.
+  - It gives a line only for a receipt from the view's own session and
+    world that is Rejected for `GameplayRejected`, `TurnMismatch`,
+    `WrongTeam`, `ActorNotOwned` or `ActorUnavailable`, or Cancelled for
+    `NativeAttackInterrupted`.
+  - It gives nothing for sync and server-internal reasons, for `DoorLocked`
+    (stock's door menu answers it), for an ended session, or for Applied,
+    Queued or Discarded receipts.
+  - Every reason is listed, with no default, so a new one must be placed on
+    purpose.
+  - A mark (session, world, command) keeps each refusal to one showing; a
+    reused command number in a new session is a new refusal.
+  - The words are the strip's old ones (`ReasonText`), such as "Command
+    rejected: turn mismatch". Plainer words come with the i18n tables.
+- Each tactical frame, after the door menu takes its locked door, the
+  Screen's `RefreshReceiptRefusal` passes that line to `ScreenFeedback`.
+  That is the map-edge refusals' path: stock's centred UI message, plus a
+  line in the message lane in `FONT_MCOLOR_LTYELLOW` at `MSG_UI_FEEDBACK`.
+- For the probes, the Screen's new `CaptureFullEngineCoopClientUiMessage`
+  reports the UI message. The test client's `MESSAGES` reply now carries it,
+  so it can be read in combat (`RETURN_MAP_UI` is ready only when a return
+  to the map is offered). The return-to-map capture reuses it.
+
+Tests:
+- Three new command-feedback tests:
+  - `TestReceiptLaneShowsOnlyActionableRefusals` runs every status against
+    every reason (5 x 23). Exactly the six refusals give a line, in the
+    strip's words, marked by session, world and command. Every other pair
+    gives none and leaves the output untouched. No line holds a `%`, which
+    `ScreenFeedback` would read as a format.
+  - `TestReceiptLaneShowsARefusalOnce`: the same refusal gives no second
+    line. The next command gives its own line, even in the same words, and
+    so does a reused number in a new session.
+  - `TestReceiptLaneIgnoresOtherWorldsAndBadInput`: no receipt, an older
+    world, another session, a view without a session, an invalid receipt
+    and a receipt without a command all give nothing.
+- The bayonet probe's unit tests cover the lane-line count (own lines, in
+  stock's feedback colour and priority, the exact words) and the centring
+  rule. The once-only rule is checked against scripted replies: a second
+  line, a line on the other client, a never-centred message and a missing
+  lane line all fail it.
+- The passive UI tests needed no change. Their fake overlay never drew the
+  strip.
+
+Evidence (installed, two clients, the seeded bayonet battle):
+- Bayonet (`ja2-coop-bayonet-3kdhzahx`): commands 1 (aimed fire) and 2
+  (fire at the enemy's tile) were refused by the game. Each added exactly
+  one line, "Command rejected: gameplay rejected", to the sender's lane (1,
+  then 2 lines) in stock's feedback colour and priority. Each time stock's
+  UI message showed it centred at [555, 150, 255, 46]. In 11 and 12 reads
+  over the next 1.5 s no second line came, and the other client showed
+  none. After the applied control shot one line was left (the first had
+  aged out after ten seconds) and none was added.
+- Map edge (`ja2-coop-map-edge-zpouytv9`), the regression for the shared UI
+  message capture: stock's no-exit line and its box at [555, 150, 255, 46],
+  gone by itself after 2.09 s; the exit menu and the crossings as before.
+- Fire (`ja2-coop-fire-preview-n3wy_xdk`): the overlay without the strip;
+  cost 33 centred, the bar at 0 for 0%, 96 -> 63.
+- `ninja -k 0` clean; ctest 391/391; the scratch ratchet clean.
+
+Negatives:
+- Ratchet: the strip's `RenderStatusFeedbackText(` put back, a `default:`
+  in the refusal list, `BeginUiMessage(` called straight from the Screen's
+  refresh, and the per-frame call removed were all reported. The removed
+  call is reported twice: the scratch copy keeps going past the first
+  missing fragment.
+- Unit tests: letting `DoorLocked` through fails "every other status and
+  reason gives no line" and "a locked door gives no line". Dropping the
+  shown check fails "the same refusal again gives no second line". (The
+  first mutation also showed that the ended-session check reused the line
+  the door check had overwritten; it now starts from its own sentinel.)
+- Probe: with the Screen's per-frame call removed, the bayonet probe fails:
+  "the message lane never showed 'Command rejected: gameplay rejected'"
+  (`ja2-coop-bayonet-l2r8kce7`). With the mark not kept, it fails: "the
+  refusal showed 6 new lines in the lane", one line every frame up to the
+  lane's six (`ja2-coop-bayonet-u3mri3u3`).
