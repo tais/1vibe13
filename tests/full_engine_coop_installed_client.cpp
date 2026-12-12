@@ -2143,6 +2143,40 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	// Stock's three box colours (F2): on duty, assigned, vehicles.
 	std::printf(",\"drawn_box_kinds\":[%u,%u,%u]", unsigned(drawn.boxKinds[0]), unsigned(drawn.boxKinds[1]),
 		unsigned(drawn.boxKinds[2]));
+	// Stock's militia on the map (M1b): the server's map record (known: one
+	// exists and is available; its revision; stock's two flags; sector (x, y)'s
+	// green, regular and elite counts; the totals per rank and the sectors
+	// holding any), the militia boxes the map last drew (all, by rank, and in
+	// sector (x, y)), and Militia's note as last drawn and how it last ended.
+	// Counts only, not the record's tables.
+	static CoopSession::CoopCampaignMap militia;
+	const bool haveMilitia = GetFullEngineCoopClientRuntime().campaignMap(militia);
+	const bool inMap = x >= 1 && x <= 16 && y >= 1 && y <= 16;
+	const std::size_t querySector = inMap
+		? CoopSession::CoopCampaignMapSector(static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y)) : 0;
+	unsigned long long militiaTotals[CoopSession::CoopCampaignMilitiaRanks] = {};
+	unsigned militiaHeld = 0;
+	for (const auto& ranks : militia.militia)
+	{
+		for (std::size_t rank = 0; rank < ranks.size(); ++rank) militiaTotals[rank] += ranks[rank];
+		if (ranks[0] || ranks[1] || ranks[2]) ++militiaHeld;
+	}
+	const auto& here = militia.militia[querySector];
+	using NoteEnd = FullEngineCoopClientMapNoteEnd;
+	std::printf(",\"militia\":{\"known\":%s,\"revision\":%llu,\"any\":%s,\"training\":%s,\"sector\":[%u,%u,%u],"
+		"\"totals\":[%llu,%llu,%llu],\"held\":%u,\"drawn\":%u,\"drawn_kinds\":[%u,%u,%u],\"drawn_sector\":%u,"
+		"\"note\":{\"shown\":%s,\"x\":%d,\"y\":%d,\"ended\":\"%s\"",
+		haveMilitia && militia.available ? "true" : "false",
+		static_cast<unsigned long long>(haveMilitia ? militia.revision : 0), militia.anyMilitia ? "true" : "false",
+		militia.militiaTraining ? "true" : "false", inMap ? unsigned(here[0]) : 0u, inMap ? unsigned(here[1]) : 0u,
+		inMap ? unsigned(here[2]) : 0u, militiaTotals[0], militiaTotals[1], militiaTotals[2], militiaHeld,
+		unsigned(drawn.militiaBoxes), unsigned(drawn.militiaKinds[0]), unsigned(drawn.militiaKinds[1]),
+		unsigned(drawn.militiaKinds[2]), inMap ? unsigned(drawn.militiaPlaces[querySector]) : 0u,
+		drawn.note ? "true" : "false", static_cast<int>(drawn.noteX), static_cast<int>(drawn.noteY),
+		drawn.noteEnd == NoteEnd::Input ? "input" : drawn.noteEnd == NoteEnd::Timeout ? "timeout"
+		: drawn.noteEnd == NoteEnd::Hidden ? "hidden" : "none");
+	PrintAsciiField("text", drawn.note ? drawn.noteText.data() : L"");
+	std::printf("}}");
 	// Stock's ETA box (map E1): as last drawn while plotting (the minutes it
 	// read, its picture's frame and rectangle), whose route the map drew, and
 	// the model behind it: the server's answer for the route's end.
@@ -2247,14 +2281,15 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 // MAP_KEY name: one of stock's strategic-map keys, queued as a key press
 // while the client shows the map: the time keys (S3) SPACE, PLUS, EQUALS,
 // MINUS, UNDERSCORE, stock's PAUSE (S5a), the message list's (S3d) HOME,
-// END, SHIFT_PGUP, SHIFT_PGDN, and stock's merc and line keys (S5b): LEFT,
-// RIGHT (the previous and next merc), UP, DOWN (the message list by a line),
-// PGUP and PGDN (the first and last merc), and the filter keys (S6a) T, W,
-// M, Z, A and I (queued lower case, as stock binds them).
+// END, SHIFT_PGUP, SHIFT_PGDN, ESC (M1b: it ends stock's map note, or a
+// route plot), and stock's merc and line keys (S5b): LEFT, RIGHT (the
+// previous and next merc), UP, DOWN (the message list by a line), PGUP and
+// PGDN (the first and last merc), and the filter keys (S6a) T, W, M, Z, A
+// and I (queued lower case, as stock binds them).
 void ReplyMapKey(std::uint64_t request, std::string_view name) noexcept
 {
 	const std::pair<std::string_view, UINT32> keys[] = {{"SPACE", SPACE}, {"PLUS", '+'}, {"EQUALS", '='},
-		{"MINUS", '-'}, {"UNDERSCORE", '_'}, {"PAUSE", PAUSE}, {"HOME", HOME}, {"END", END},
+		{"MINUS", '-'}, {"UNDERSCORE", '_'}, {"PAUSE", PAUSE}, {"HOME", HOME}, {"END", END}, {"ESC", ESC},
 		{"SHIFT_PGUP", SHIFT_PGUP}, {"SHIFT_PGDN", SHIFT_PGDN}, {"LEFT", LEFTARROW}, {"RIGHT", RIGHTARROW},
 		{"UP", UPARROW}, {"DOWN", DNARROW}, {"PGUP", PGUP}, {"PGDN", PGDN}, {"T", 't'}, {"W", 'w'},
 		{"M", 'm'}, {"Z", 'z'}, {"A", 'a'}, {"I", 'i'}};

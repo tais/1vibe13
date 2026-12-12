@@ -457,6 +457,10 @@ public:
 	// Copied player team for the strategic map's team list (S2); like groups,
 	// true means a current message exists (inspect output.available).
 	bool campaignTeam(CoopSession::CoopCampaignTeam& output) const noexcept;
+	// Copied map record (M1b: stock's militia boxes and the answers behind
+	// Militia's note); like groups, true means a current message exists
+	// (inspect output.available).
+	bool campaignMap(CoopSession::CoopCampaignMap& output) const noexcept;
 	// A current team member's display name, from the synchronized passive
 	// checkpoint (stock's nickname for the profile); false for other profiles.
 	bool campaignTeamNickname(std::uint16_t profile, std::array<wchar_t,32>& output) const noexcept;

@@ -1351,6 +1351,34 @@ void TestCampaignGroupsWireDelivery()
 		PumpUntil(server, transport, [&] { return !transport.running(); }) && !client.campaignGroups(), "count/width mismatch fails closed and clears groups");
 	StopServer(server);
 }
+void TestCampaignMapWireDelivery()
+{
+	LoopbackServer server; CHECK(StartServer(server), "map socket server starts");
+	FullEngineCoopClientTransport transport; RecordingReplica replica; FullEngineCoopClient client(transport, replica);
+	CHECK(ConnectClient(server, transport, client, TransportConfiguration(server.port)), "map client connects");
+	const auto hello = HelloBytes(ClientConfiguration(), 911); const auto admission = ResponseBytes(911, Identity(10), Token(30));
+	CoopCampaignMap map; map.sessionEpoch = 911; map.revision = 1; map.available = true; map.anyMilitia = true;
+	map.militia[CoopCampaignMapSector(13, 4)] = {7, 3, 1};
+	CoopCampaignMapBytes bytes; std::size_t size = 0;
+	CHECK(EncodeCoopCampaignMap(map, bytes, size) && size == MaximumCoopCampaignMapWireSize &&
+		Send(server, CoopServerHelloMessageName, hello.data(), hello.size()) &&
+		Send(server, CoopAdmissionResponseMessageName, admission.data(), admission.size()) &&
+		Send(server, CoopCampaignMapMessageName, bytes.data(), size) &&
+		PumpUntil(server, transport, [&] { return client.campaignMap() != nullptr; }) &&
+		SameCoopCampaignMap(*client.campaignMap(), map) && replica.baselineCalls == 0,
+		"the map record crosses the copy-only socket FIFO after admission without local simulation");
+	map = {}; map.sessionEpoch = 911; map.revision = 2;
+	CHECK(EncodeCoopCampaignMap(map, bytes, size) && size == CoopCampaignMapHeaderSize &&
+		Send(server, CoopCampaignMapMessageName, bytes.data(), size) &&
+		PumpUntil(server, transport, [&] { return client.campaignMap() && client.campaignMap()->revision == 2; }) &&
+		!client.campaignMap()->available && !client.campaignMap()->militia[CoopCampaignMapSector(13, 4)][0],
+		"the smaller unavailable replacement clears the counts over the actual transport");
+	// One byte past the 32-byte record: the decoder, not the slot bound, refuses it.
+	CHECK(Send(server, CoopCampaignMapMessageName, bytes.data(), size + 1) &&
+		PumpUntil(server, transport, [&] { return !transport.running(); }) && !client.campaignMap(),
+		"count/width mismatch fails closed and clears the map record");
+	StopServer(server);
+}
 void TestCampaignStatusWireDelivery()
 {
 	LoopbackServer server; CHECK(StartServer(server), "campaign status socket server starts");
@@ -1495,6 +1523,7 @@ int main()
 {
 	CHECK(SDL_Init(0), "SDL initializes for production loopback transport");
 	TestCampaignGroupsWireDelivery();
+	TestCampaignMapWireDelivery();
 	TestCampaignActionWireDelivery();
 	TestCampaignActionWireDelivery(true);
 	TestCampaignHireWireDelivery();

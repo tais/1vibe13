@@ -169,6 +169,13 @@ target_include_directories(coop_campaign_team_tests PRIVATE
 target_compile_features(coop_campaign_team_tests PRIVATE cxx_std_17)
 add_test(NAME coop_campaign_team COMMAND coop_campaign_team_tests)
 
+add_executable(coop_campaign_map_tests coop_campaign_map_tests.cpp)
+target_include_directories(coop_campaign_map_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_map_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_map COMMAND coop_campaign_map_tests)
+
 add_executable(coop_offline_interrupt_guard_tests
   coop_offline_interrupt_guard_tests.cpp)
 target_include_directories(coop_offline_interrupt_guard_tests PRIVATE

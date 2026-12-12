@@ -16,6 +16,14 @@ the stock training completes and Drassen has militia (the session is seeded at
 stock "no" answer to continuing: the trainer stands down on both clients, and
 the server still stops with a clean checkpoint. Queued Screen input and
 replicated state, not physical OS input or painted pixels.
+
+Stock's militia on the strategic map (M1b), from the server's map record:
+while the merc trains and nobody has militia yet, client A's Z key turns
+Militia on and puts up stock's training note, which a right click over the
+map ends; once the training is done client A (Militia still on) draws D13's
+ranks in stock's boxes, the counts the host's own stock count reports, and
+client B (Militia off) draws none; the server's per-revision line for the
+revision client A shows carries the same totals and stock's two flags.
 """
 import argparse
 import json
@@ -30,6 +38,11 @@ from full_engine_coop_installed_campaign import TIME_PAUSE, apply_time, qualific
 from full_engine_coop_installed_contracts import press_run, ready_campaigns, skip_scene
 from full_engine_coop_installed_battle_notice import scope as notice_scope, validate as validate_notice
 from full_engine_coop_installed_campaign import paired_query
+from full_engine_coop_installed_cursor import click
+from full_engine_coop_installed_drassen_leg import D13
+from full_engine_coop_installed_map_filters import TRAINING_LINE, militia_boxes, militia_note
+from full_engine_coop_installed_map_time import map_key
+from full_engine_coop_installed_map_travel import centre, wait_map
 from full_engine_coop_installed_militia_battle import acknowledge
 from full_engine_coop_installed_exit_grid import seed_victory, wait_count
 from full_engine_coop_installed_movement import _Probe, _states
@@ -45,6 +58,9 @@ CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 SEEDED = re.compile(r"\[co-op entry test\] drassen seeded: group=(\d+); leader=(\d+):(\d+); loyalty=(\d+); "
                     r"volunteers=(-?\d+); balance=(-?\d+)")
 NATIVE_TRAIN_TOWN = 48
+# The server's line per map record revision (M1b, DedicatedCoopRuntime.cpp's publishCampaignMap).
+MAP_LINE = re.compile(r"\[dedicated\] campaign map r(\d+) militia=(\d+),(\d+),(\d+) sectors=(\d+) any=([01]) "
+                      r"training=([01])( unavailable)?$", re.M)
 
 
 def parse_arguments(argv=None):
@@ -71,6 +87,29 @@ def militia_count(text):
     """The last Drassen militia count the test host logged, or None."""
     counts = re.findall(r"\[co-op entry test\] drassen militia: (\d+)", text)
     return int(counts[-1]) if counts else None
+
+
+def map_lines(text):
+    """The server's map record lines by revision: the totals per rank (green, regular, elite), the sectors
+    holding militia, stock's two flags and whether the record was available."""
+    lines = {}
+    for match in MAP_LINE.finditer(text):
+        lines[int(match.group(1))] = {"totals": [int(match.group(index)) for index in (2, 3, 4)],
+                                      "sectors": int(match.group(5)), "any": match.group(6) == "1",
+                                      "training": match.group(7) == "1", "available": match.group(8) is None}
+    return lines
+
+
+def militia_drawn(value, total):
+    """Client A's map after the training: the record with militia and nobody training, D13 holding `total`
+    (the host's stock count), Militia on, D13's boxes in stock's numbers, no note. The totals drawn equal D13's
+    boxes only while D13 is the one sector holding militia."""
+    militia = value["militia"]
+    boxes = militia_boxes(militia["sector"])
+    return (militia["known"] and militia["any"] and not militia["training"] and total is not None and
+            sum(militia["sector"]) == total and value["filters"]["militia"] and
+            militia["drawn_sector"] == sum(boxes) and militia_note(value, None) and
+            (militia["held"] != 1 or (militia["drawn_kinds"] == boxes and militia["drawn"] == militia["drawn_sector"])))
 
 
 def time_runs_again(probes, guard, leader, timeout, evidence):
@@ -178,6 +217,26 @@ def main(argv=None):
         group, native = wait_assignment(probes, guard, tuple(seed["leader"]),
                                         lambda value: value == NATIVE_TRAIN_TOWN, timeout, "TRAIN_TOWN")
         evidence["assignment"] = {"group": group, "native": native}
+        # (M1b) Stock's training note: Militia on while the merc trains and
+        # nobody has militia yet; a right click over the map ends it. No
+        # pauses: the note lasts 3,900 ms.
+        deadline = time.monotonic() + timeout
+        d13 = centre(probes[0], guard, deadline, D13)
+        wait_map(probes[0], guard, deadline, D13,
+                 lambda value: value["militia"]["known"] and value["militia"]["training"] and
+                 not value["militia"]["any"], "the map record with the merc training and no militia yet", within=30)
+        map_key(probes[0], guard, deadline, "Z")
+        noted = wait_map(probes[0], guard, deadline, D13,
+                         lambda value: value["filters"]["militia"] and not value["filters"]["teams"] and
+                         value["militia"]["drawn"] == 0 and militia_note(value, TRAINING_LINE),
+                         "Z: Militia on with stock's training note", within=3)
+        click(probes[0], guard, deadline, *d13, "RIGHT")
+        ended = wait_map(probes[0], guard, deadline, D13,
+                         lambda value: militia_note(value, None) and value["militia"]["note"]["ended"] == "input" and
+                         value["filters"]["militia"] and not value["plotting"],
+                         "a right click over the map ending the note, Militia still on", within=3)
+        evidence["training_note"] = {"revision": noted["militia"]["revision"], "note": noted["militia"]["note"],
+                                     "ended": ended["militia"]["note"]["ended"]}
         # The time leader runs the clock until the stock training adds militia.
         campaigns = ready_campaigns(probes, guard, time.monotonic() + timeout)
         leader = next(index for index, value in enumerate(campaigns) if value["local_leader"])
@@ -211,6 +270,48 @@ def main(argv=None):
         stood = wait_assignment(probes, guard, tuple(seed["leader"]), lambda value: value != NATIVE_TRAIN_TOWN,
                                 timeout, "the trainer standing down")
         evidence["after_session"] = {"group": stood[0], "native": stood[1]}
+        # (M1b) Stock's militia boxes: client A (Militia on from the note)
+        # draws D13's ranks; client B's filters are its own (Militia off).
+        deadline = time.monotonic() + timeout
+        shown = wait_map(probes[0], guard, deadline, D13,
+                         lambda value: militia_drawn(value, militia_count(log_text(server))),
+                         "D13's militia in stock's boxes, as many as the host's stock count", within=20)
+        militia = shown["militia"]
+        until = min(deadline, time.monotonic() + 20)
+        other = None
+        while time.monotonic() < until:
+            other = wait_map(probes[1], guard, deadline, D13, lambda value: value["militia"]["known"],
+                             "the map record on client B")
+            if other["militia"]["revision"] == militia["revision"]:
+                break
+            if other["militia"]["revision"] > militia["revision"]:
+                shown = wait_map(probes[0], guard, deadline, D13,
+                                 lambda value: militia_drawn(value, militia_count(log_text(server))),
+                                 "D13's militia on client A again", within=20)
+                militia = shown["militia"]
+            time.sleep(0.2)
+        if other is None or other["militia"]["revision"] != militia["revision"] or \
+                other["militia"]["sector"] != militia["sector"] or other["militia"]["drawn"] != 0 or \
+                other["filters"]["militia"]:
+            raise SmokeFailure(f"client B's map record or filters differ: {other and other['militia']}, "
+                               f"filters {other and other['filters']}; client A {militia}")
+        # The server's line for the revision client A shows.
+        until = min(deadline, time.monotonic() + 20)
+        line = None
+        while time.monotonic() < until and line is None:
+            line = map_lines(log_text(server)).get(militia["revision"])
+            if line is None:
+                time.sleep(0.2)
+        if line is None or line["totals"] != militia["totals"] or not line["any"] or line["training"] or \
+                not line["available"]:
+            raise SmokeFailure(f"the server's map line for r{militia['revision']} is {line}, client A shows "
+                               f"{militia['totals']}")
+        evidence["militia_map"] = {
+            "revision": militia["revision"], "sector": militia["sector"], "totals": militia["totals"],
+            "held": militia["held"], "drawn": militia["drawn"], "drawn_kinds": militia["drawn_kinds"],
+            "drawn_sector": militia["drawn_sector"], "expected_boxes": militia_boxes(militia["sector"]),
+            "drawn_totals_checked": militia["held"] == 1, "client_b_drawn": other["militia"]["drawn"],
+            "server_line": line}
         evidence.pop("run_outcomes", None)
         evidence.pop("run_refusals", None)
         evidence["time_after_session"] = time_runs_again(probes, guard, leader, 120, evidence)
@@ -227,7 +328,11 @@ def main(argv=None):
               f"${balance_before - balance_after} left the shared balance ({balance_before} -> {balance_after}) and "
               f"both clients show the merc on TRAIN_TOWN; the stock training then put {evidence['militia']} militia in "
               f"D13; the trainer stood down, time ran again ({evidence['time_after_session'][0]} -> "
-              f"{evidence['time_after_session'][1]}) and the server stopped with a clean checkpoint.", flush=True)
+              f"{evidence['time_after_session'][1]}) and the server stopped with a clean checkpoint. On the map "
+              f"(M1b) Militia put up stock's training note while the merc trained (a right click ended it), then "
+              f"client A drew D13's {evidence['militia_map']['sector']} (green, regular, elite) in "
+              f"{evidence['militia_map']['drawn_sector']} of stock's boxes and client B none; the server's line "
+              f"for r{evidence['militia_map']['revision']} agreed.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

@@ -33,6 +33,7 @@
 #include "FullEngineCoopClientMapTime.h"
 #include "FullEngineCoopClientMapTimeLead.h"
 #include "FullEngineCoopClientStrategicMap.h"
+#include "FullEngineCoopClientMapMilitiaBoxes.h"
 #include "FullEngineCoopClientTextWrap.h"
 #include "FullEngineCoopClientPresentationCommandFeedback.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -146,6 +147,10 @@ std::uint64_t MapTeamSession = 0;
 std::int32_t MapTeamPressed = -1;
 CoopSession::CoopCampaignTeam MapTeamReplica;
 FullEngineCoopClientMapTeam::Names MapTeamNames{};
+// The server's map record this frame (M1b: stock's militia boxes and the
+// answers behind Militia's note), and whether it is known for the session.
+bool MapMilitiaKnown = false;
+CoopSession::CoopCampaignMap MapMilitiaReplica;
 // The sector the tactical view last showed: stock's map screen opens on the
 // loaded sector, and the server unloads it before the client's map opens.
 FullEngineCoopClientMapTeam::Sector MapTeamTacticalSector{};
@@ -3331,13 +3336,35 @@ void SelectMapTeamSquad(const CoopSession::CoopCampaignGroups* groups) noexcept
 	if (MapTeamSquadOf(groups, MapTeam.selected(), group)) CampaignActionInput.select(group);
 }
 
+// Stock's AbortMovementPlottingMode: the route being plotted ends, and with
+// it the map's note (M1b; EndConfirmMapMoveMode runs CancelMapUIMessage).
+// Without a plot the note stays: leaving the map ends it when the map goes
+// (EndMapScreen; UpdateFullEngineCoopClientMapNote's Hidden).
+void CancelMapPlot() noexcept
+{
+	const bool plotting = MapPlot.plotting();
+	MapPlot.cancel();
+	if (plotting) EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input);
+}
+
+// The plot ends when the map may not be used or its squad can no longer be
+// sent (FullEngineCoopClientMapPlot::synchronize). That end is stock's abort
+// too, so it ends the map's note, unless the map itself is gone, which ends
+// the note as hidden.
+void SynchronizeMapPlot(const CoopSession::CoopCampaignGroups* groups, bool enabled) noexcept
+{
+	const bool plotting = MapPlot.plotting();
+	MapPlot.synchronize(groups, enabled);
+	if (plotting && !MapPlot.plotting() && MapShown) EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input);
+}
+
 // Stock's merc keys on the map (S5b): Left, Right, PgUp and PgDn select a
 // merc in the team list (FullEngineCoopClientMapTeam::stepped). A route plot
 // ends (AbortMovementPlottingMode); the selected sector stays, as
 // ChangeSelectedInfoChar leaves it.
 void StepMapTeam(FullEngineCoopClientMapTeam::Step step, const CoopSession::CoopCampaignGroups* groups) noexcept
 {
-	MapPlot.cancel();
+	CancelMapPlot();
 	const std::int32_t row = MapTeamKnown ? MapTeam.stepped(step) : -1;
 	if (row < 0) return;
 	MapTeam.choose(row);
@@ -3930,7 +3957,7 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	CoopSession::CoopCampaignGroups groups;
 	const bool haveGroups = MapShown && runtime.campaignGroups(groups) && CoopSession::ValidCoopCampaignGroups(groups) &&
 		groups.sessionEpoch == campaign->sessionEpoch;
-	MapPlot.synchronize(haveGroups ? &groups : nullptr, MapShown && MapPlotEnabled(runtime, *campaign));
+	SynchronizeMapPlot(haveGroups ? &groups : nullptr, MapShown && MapPlotEnabled(runtime, *campaign));
 	if (campaign != nullptr) MapFilters.synchronize(campaign->sessionEpoch);
 	// Stock's pre-battle panel (S4a) stands over the map's left side while a
 	// prepared battle waits for the players; it turns Teams on as it opens.
@@ -3970,6 +3997,9 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	// leader's pause stands.
 	MapPausedShown = MapShown && campaign->playerPaused;
 	SynchronizeMapTeam(runtime, campaign);
+	// Stock's militia come from the server's map record (M1b), once it is known for the session.
+	MapMilitiaKnown = MapShown && runtime.campaignMap(MapMilitiaReplica) && MapMilitiaReplica.available &&
+		MapMilitiaReplica.sessionEpoch == campaign->sessionEpoch;
 	if (!MapShown)
 	{
 		MapEta = FullEngineCoopClientMapEta{};
@@ -3992,26 +4022,55 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	layers.townNameCount = townNames.size();
 	// The squad boxes come from the team (F2), once it is known for the session.
 	layers.team = MapTeamKnown ? &MapTeamReplica : nullptr;
+	// Stock's militia boxes with Militia on (M1b), from the session's map record.
+	layers.militia = MapFilters.on(FullEngineCoopClientMapFilter::Militia);
+	layers.campaignMap = MapMilitiaKnown ? &MapMilitiaReplica : nullptr;
 	RefreshMapEta(*campaign, haveGroups ? &groups : nullptr, hovered);
 	RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered, selected, yellow, layers,
 		&MapEta);
 	return true;
 }
 
-// The filter buttons that work (S6a): Towns and Teams. Mines, Militia,
-// Airspace and Items show what the client does not have yet (mines, militia,
-// airspace and sector items are not replicated): hatched, their keys do nothing.
+// The filter buttons that work (S6a): Towns and Teams, and Militia once the
+// server's map record is known for the session (M1b). Mines, Airspace and
+// Items show what the client does not have yet (mines, airspace and sector
+// items are not replicated): hatched, their keys do nothing. A lost record
+// hatches Militia again and keeps the filter as the player left it.
 bool MapFilterEnabled(FullEngineCoopClientMapFilter filter) noexcept
 {
-	return filter == FullEngineCoopClientMapFilter::Towns || filter == FullEngineCoopClientMapFilter::Teams;
+	return filter == FullEngineCoopClientMapFilter::Towns || filter == FullEngineCoopClientMapFilter::Teams ||
+		(filter == FullEngineCoopClientMapFilter::Militia && MapMilitiaKnown);
 }
 
 // A press on a filter's button or key, with stock's rules; a filter stock
-// ends a plot with (airspace on, Items on) ends the one being plotted.
+// ends a plot with (airspace on, Items on, Militia on) ends the one being
+// plotted. Militia on puts up stock's note (ToggleShowMilitiaMode) without
+// militia: the training line while someone trains town militia, else the
+// no-militia line. Not after ending a plot: stock's abort ends the note in
+// the same frame (CheckIfPlottingForCharacterWhileAirCraft), so neither the
+// route nor the note shows.
 void PressMapFilter(FullEngineCoopClientMapFilter filter) noexcept
 {
 	if (!MapFilterEnabled(filter)) return;
-	if (MapFilters.press(filter) && MapPlot.plotting()) MapPlot.cancel();
+	const bool endedPlot = MapFilters.press(filter) && MapPlot.plotting();
+	if (endedPlot) CancelMapPlot();
+	if (endedPlot || filter != FullEngineCoopClientMapFilter::Militia || !MapFilters.on(filter)) return;
+	using Note = FullEngineCoopClientMapMilitiaBoxes::Note;
+	const Note note = FullEngineCoopClientMapMilitiaBoxes::note(MapMilitiaKnown ? &MapMilitiaReplica : nullptr);
+	if (note != Note::None)
+		BeginFullEngineCoopClientMapNote(note == Note::Training ? pMapErrorString[28] : zMarksMapScreenText[1],
+			FullEngineCoopClientMessageClock());
+}
+
+// Stock ends its map message on a filter button's press, Esc or a release
+// over the map, but not while a route waits for its confirming click
+// (CommonBtnCallbackBtnDownChecks, the map screen's Esc,
+// PollLeftButtonInMapView, PollRightButtonInMapView). True when it ended one.
+bool EndMapNote() noexcept
+{
+	if (MapPlot.confirming() || !FullEngineCoopClientMapNoteShown(FullEngineCoopClientMessageClock())) return false;
+	EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input);
+	return true;
 }
 
 // Stock's map clicks (S1): a left click plots and confirms, a right click
@@ -4020,9 +4079,14 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 	const CoopSession::CoopCampaignStatus* campaign, const CoopSession::CoopCampaignGroups* groups) noexcept
 {
 	if (!MapShown || campaign == nullptr) return;
+	// A release over the map ends stock's map message and does nothing else (M1b).
+	FullEngineCoopClientMapPlot::Sector clicked;
+	if (FullEngineCoopClientMapSectorAt(static_cast<std::int32_t>(_EvMouseX(&event)),
+		static_cast<std::int32_t>(_EvMouseY(&event)), clicked) && EndMapNote()) return;
+	// The right click's cancel is stock's abort, which ends the note too (M1b).
 	if (event.usEvent == RIGHT_BUTTON_UP)
 	{
-		(void)MapPlot.rightClick();
+		CancelMapPlot();
 		return;
 	}
 	FullEngineCoopClientMapPlot::Sector sector;
@@ -4036,6 +4100,8 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 	// With Items or Militia on, or in airspace, stock's click on the map does
 	// something else than start a merc's route (S6a).
 	if (!MapPlot.plotting() && !MapFilters.mapClickMayPlot()) return;
+	// A plot that can no longer go ends through the Screen's helper, not inside the click.
+	SynchronizeMapPlot(sameSession ? groups : nullptr, MapPlotEnabled(runtime, *campaign));
 	const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));
 	if (click.answer == FullEngineCoopClientMapPlot::Answer::Started)
 	{
@@ -4143,7 +4209,10 @@ std::size_t MapExitIndex(FullEngineCoopClientMapPanelHit hit) noexcept
 
 // An exit button released over the button it was pressed on (S3e), as
 // stock's BtnLaptopCallback and BtnTacticalCallback act on the release.
-// Leaving the map ends a route being plotted, as in stock.
+// Leaving the map ends a route being plotted, as in stock. Without a plot
+// the map's note stays until the map goes (M1b): stock's exit buttons leave
+// the message to EndMapScreen, so a Tactical request the server refuses
+// keeps it.
 void HandleMapExit(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMapPanelHit exit,
 	const CoopSession::CoopCampaignStatus& campaign) noexcept
 {
@@ -4152,7 +4221,7 @@ void HandleMapExit(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 	{
 		if (!CampaignHireInput.laptop(&campaign, inputs.haveEconomy ? &inputs.economy : nullptr,
 			inputs.haveQuotes ? &inputs.quotes : nullptr, inputs.usable, inputs.pending)) return;
-		MapPlot.cancel();
+		CancelMapPlot();
 		CloseMapContract();
 		CloseMapAssign();
 		return;
@@ -4161,7 +4230,7 @@ void HandleMapExit(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 	const auto request = CampaignActionInput.tactical(&campaign, inputs.haveGroups ? &inputs.groups : nullptr,
 		inputs.usable && !CampaignHireInput.open(), inputs.pending);
 	if (!request) return;
-	MapPlot.cancel();
+	CancelMapPlot();
 	LastSendResult = runtime.requestCampaignAction(*request);
 	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
 	LastSendWorldGeneration = 0;
@@ -4407,7 +4476,7 @@ void HandleMapTime(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 {
 	if (MapPlot.plotting())
 	{
-		MapPlot.cancel();
+		CancelMapPlot();
 		return;
 	}
 	const auto request = MapTime.request(control, campaign, MapTimeAllowed(runtime, campaign, localLeader));
@@ -4438,7 +4507,7 @@ void OpenedMapTimeLead(bool opened) noexcept
 {
 	if (!opened) return;
 	MapTimeLeadPressed = -1;
-	MapPlot.cancel();
+	CancelMapPlot();
 	CloseMapContract();
 	CloseMapAssign();
 }
@@ -4487,6 +4556,7 @@ void LeaveMapForTactical(const TacticalWorldSnapshot* snapshot) noexcept
 	MapPanelShown = false;
 	MapPanelPressed = FullEngineCoopClientMapPanelHit::None;
 	RenderFullEngineCoopClientMapPrompt(nullptr, {}, 0);
+	EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Hidden);
 	// The team list rebuilds when the map opens again, as stock's map screen entry does.
 	MapTeamOpen = MapTeamShown = false;
 	MapTeamPressed = -1;
@@ -4730,7 +4800,7 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		if (leftPress) MapTeamPressed = hit.button;
 		else if (leftRelease && pressed == hit.button)
 		{
-			MapPlot.cancel();
+			CancelMapPlot();
 			MapTeam.sortBy(hit.button, (event.usKeyState & ALT_DOWN) != 0, MapTeamKnown ? &MapTeamReplica : nullptr,
 				MapTeamNames);
 		}
@@ -4744,7 +4814,7 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 	const std::size_t row = MapTeam.first() + hit.row;
 	if (!MapTeamKnown || row >= MapTeam.count())
 	{
-		MapPlot.cancel();
+		CancelMapPlot();
 		return true;
 	}
 	const auto at = static_cast<std::int32_t>(row);
@@ -4754,6 +4824,8 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		SelectMapTeamSquad(squads);
 		StrategicGroupId group{};
 		const bool enabled = campaign != nullptr && MapPlotEnabled(runtime, *campaign);
+		// A plot that can no longer go ends through the Screen's helper, not inside the start.
+		SynchronizeMapPlot(squads, enabled);
 		if (MapTeamSquadOf(squads, MapTeam.actor(row), group) &&
 			MapPlot.start(squads, group, enabled) == FullEngineCoopClientMapPlot::Answer::Started)
 		{
@@ -4763,7 +4835,7 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		}
 		return true;
 	}
-	MapPlot.cancel();
+	CancelMapPlot();
 	// The sleep and contract columns (S2b): a right click only resets the
 	// list's modes (ResetAllSelectedCharacterModes); a left click selects the
 	// merc, then acts (TeamListSleepRegionBtnCallBack, TeamListContractRegionBtnCallBack).
@@ -5080,6 +5152,9 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	RenderFullEngineCoopClientMapPrompt(mapShown && MapPlot.confirming()
 		? L"Click the destination again to confirm the route, or another sector to change it. Right-click cancels."
 		: nullptr, MapPlot.destination(), FullEngineCoopClientMessageClock());
+	// Stock's map note (M1b): it ends with the map and after its time, which
+	// stands still while the player's pause stands.
+	UpdateFullEngineCoopClientMapNote(mapShown, MapPausedShown, FullEngineCoopClientMessageClock());
 	// Stock's bottom panel under the map (S3): clock, time controls, balance.
 	MapPanelShown = mapShown && FullEngineCoopClientMapPanelReady();
 	if (!MapPanelShown) MapPanelPressed = FullEngineCoopClientMapPanelHit::None;
@@ -5292,6 +5367,8 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	RenderMapBattle(runtime, haveCampaign ? &campaign : nullptr);
 	RenderMapContract(runtime);
 	RenderMapAssign(runtime);
+	// Stock's map note over the panel and menus, as its overlay draws (M1b).
+	RenderFullEngineCoopClientMapNote();
 	RenderMapReinforcement(haveCampaign ? &campaign : nullptr);
 	RenderMapNotice(haveCampaign ? &campaign : nullptr);
 	RenderMapTimeLead();
@@ -6141,7 +6218,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
 	{
-		BattleNoticeInput.reset(); SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); MapPlot.cancel(); CloseMapContract(); CloseMapAssign();
+		BattleNoticeInput.reset(); SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
 		InputAtom event;
@@ -6167,7 +6244,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientBattleNoticeControls notice;
 	if (CaptureFullEngineCoopClientBattleNoticeControls(notice))
 	{
-		SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); MapPlot.cancel(); CloseMapContract(); CloseMapAssign();
+		SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
 		InputAtom event;
@@ -6193,7 +6270,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientSurrenderControls surrender;
 	if (CaptureFullEngineCoopClientSurrenderControls(surrender))
 	{
-		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); MapPlot.cancel(); CloseMapContract(); CloseMapAssign();
+		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
 		InputAtom event;
@@ -6249,6 +6326,18 @@ void HandleFullEngineCoopClientInput() noexcept
 			// Stock's paused game (S5c): the time leader's keys and clicks only unpause.
 			if (HandleMapPausedInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;
 			if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
+			// Esc ends stock's map message first and does nothing else, unless a
+			// route waits for its confirming click (M1b). Stock's Esc chain takes
+			// the message before it closes the assignment or contract menu; their
+			// YES/NO and OK boxes take the key before it, as stock's message box
+			// screen does. As any other key, it also cancels a pending
+			// leave-server confirmation.
+			if (event.usEvent == KEY_DOWN && event.usParam == ESC && !MapContract.confirming() &&
+				MapAssign.message() == FullEngineCoopClientMapAssign::Message::None && EndMapNote())
+			{
+				RetirementConfirmation.cancel();
+				continue;
+			}
 			// Stock's contract menu and its question next (S2b): they sit over everything else.
 			if (HandleMapContractInput(runtime, event)) continue;
 			if (HandleMapAssignInput(runtime, event)) continue;
@@ -6273,7 +6362,11 @@ void HandleFullEngineCoopClientInput() noexcept
 				FullEngineCoopClientMapFilter filter = FullEngineCoopClientMapFilter::Count;
 				if (FullEngineCoopClientMapPanelFilterOf(FullEngineCoopClientMapPanelAt(static_cast<std::int32_t>(_EvMouseX(&event)),
 					static_cast<std::int32_t>(_EvMouseY(&event))), filter))
+				{
+					// Stock's button checks end the map's message on the press (M1b).
+					if (event.usEvent == RIGHT_BUTTON_DOWN) (void)EndMapNote();
 					continue;
+				}
 			}
 			// Stock's map bottom panel (S3): an arrow, the speed text or the
 			// clock presses on button-down and acts on release over the same
@@ -6290,6 +6383,10 @@ void HandleFullEngineCoopClientInput() noexcept
 				FullEngineCoopClientMapFilter filter = FullEngineCoopClientMapFilter::Count;
 				if (FullEngineCoopClientMapPanelFilterOf(hit, filter))
 				{
+					// Stock's button checks end the map's message first (M1b,
+					// CommonBtnCallbackBtnDownChecks), hatched buttons too; then
+					// the toggle, so Militia on again starts a fresh note.
+					if (event.usEvent == LEFT_BUTTON_DOWN) (void)EndMapNote();
 					if (event.usEvent == LEFT_BUTTON_DOWN) PressMapFilter(filter);
 					continue;
 				}
@@ -6301,7 +6398,7 @@ void HandleFullEngineCoopClientInput() noexcept
 					// While plotting, a press on a compression control only cancels
 					// the plot (stock's CommonTimeCompressionChecks); the clock's
 					// region does not check.
-					if (MapPlot.plotting() && hit != Hit::Clock) MapPlot.cancel();
+					if (MapPlot.plotting() && hit != Hit::Clock) CancelMapPlot();
 					else if (MapTimeControlEnabled(hit, campaign, MapTimeAllowed(runtime, campaign, localLeader)))
 						MapPanelPressed = hit;
 				}
@@ -6390,7 +6487,7 @@ void HandleFullEngineCoopClientInput() noexcept
 				HandleMapClick(runtime, event, haveCampaign ? &campaign : nullptr, haveGroups ? &groups : nullptr);
 				continue;
 			}
-			if (event.usEvent == KEY_DOWN && event.usParam == ESC) MapPlot.cancel();
+			if (event.usEvent == KEY_DOWN && event.usParam == ESC) CancelMapPlot();
 			const bool hireWasOpen = CampaignHireInput.open();
 			const auto hire = CampaignHireInput.handle(CampaignHireKey(event.usParam),event.usEvent == KEY_DOWN,event.usEvent == KEY_UP,
 				haveCampaign ? &campaign : nullptr,haveEconomy ? &economy : nullptr,haveQuotes ? &quotes : nullptr,

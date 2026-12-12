@@ -7042,7 +7042,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "case Cursor::MapConfirm: return CURSOR_CHECKMARK;"
   "input.overPlotEnd = MapPlot.confirming() && overMap == MapPlot.destination();"
   "HandleMapClick(runtime, event, haveCampaign ? &campaign : nullptr, haveGroups ? &groups : nullptr);"
-  "if (event.usEvent == KEY_DOWN && event.usParam == ESC) MapPlot.cancel();")
+  "if (event.usEvent == KEY_DOWN && event.usParam == ESC) CancelMapPlot();")
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op status column must wrap at the map's left edge instead of running under it, and beside the team list keep to stock's character panel box with its prompts ahead of the leader line"
   "const std::size_t count = FullEngineCoopClientWrapCount(text.data() + start, length - start,"
@@ -7112,7 +7112,7 @@ endforeach()
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen must work the map's time controls through the existing time request, a plot taking the press first"
   "void HandleMapTime(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMapTime::Control control,"
-  "MapPlot.cancel();"
+  "CancelMapPlot();"
   "const auto request = MapTime.request(control, campaign, MapTimeAllowed(runtime, campaign, localLeader));"
   "LastSendResult = runtime.requestCampaignTime(*request);"
   "RenderFullEngineCoopClientMapPanel(MapPanelView(runtime, campaign, localLeader));"
@@ -7372,9 +7372,9 @@ require_ordered_fragments(coop_map_team_screen_source
   "question.text = gzLateLocalizedString[48];"
   "if (!GetFullEngineCoopClientMapContractDrawn().question) CloseMapContract();"
   "MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !MapAssign.active() &&"
-  "ReturnToMapInput.reset(); MapPlot.cancel(); CloseMapContract();"
-  "ReturnToMapInput.reset(); MapPlot.cancel(); CloseMapContract();"
-  "ReturnToMapInput.reset(); MapPlot.cancel(); CloseMapContract();"
+  "ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract();"
+  "ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract();"
+  "ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract();"
   "if (HandleMapContractInput(runtime, event)) continue;"
   "if (MapPanelShown && HandleMapMessageMouse(event)) continue;")
 foreach(coop_map_contract_screen_forbidden IN ITEMS "ghContractBox" "giContractHighLine" "giSleepHighLine"
@@ -8030,7 +8030,7 @@ require_ordered_fragments(coop_travel_keys_team_source
 require_ordered_fragments(coop_map_battle_screen_source
   "The co-op Screen's merc keys must step the team list as stock's do, ending a plot"
   "void StepMapTeam(FullEngineCoopClientMapTeam::Step step, const CoopSession::CoopCampaignGroups* groups) noexcept"
-  "MapPlot.cancel();"
+  "CancelMapPlot();"
   "const std::int32_t row = MapTeamKnown ? MapTeam.stepped(step) : -1;"
   "MapTeam.choose(row);"
   "SelectMapTeamSquad(groups);")
@@ -9965,12 +9965,15 @@ require_ordered_fragments(coop_throw_level_screen_source
 # through its two colourings; a map click starts a merc's route only with
 # none of Items, Militia or airspace on, and turns Teams on (stock's
 # TurnOnShowTeamsMode), as the team list's plot and the pre-battle panel do.
+# Turning airspace, Items or (M1b) Militia on ends a route being plotted
+# (AbortMovementPlottingMode; for Militia stock's
+# CheckIfPlottingForCharacterWhileAirCraft, in the same frame).
 # The client never touches stock's global filter flags or its border buttons:
 # it draws its own state into the frame buffer.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapFilters.h" coop_map_filters_raw)
 strip_cxx_comments(coop_map_filters_raw coop_map_filters_source)
 require_ordered_fragments(coop_map_filters_source
-  "The client's map filters must follow stock's toggles, defaults, keys and button pictures"
+  "The client's map filters must follow stock's toggles, defaults, keys and button pictures, and end a plot where stock does"
   "enum class FullEngineCoopClientMapFilter : std::uint8_t { Towns, Mines, Teams, Militia, Airspace, Items, Count };"
   "if (haveEpoch_ && sessionEpoch == epoch_) return;"
   "set(Filter::Towns, true);"
@@ -9980,7 +9983,7 @@ require_ordered_fragments(coop_map_filters_source
   "if (flip(Filter::Mines)) { set(Filter::Towns, false); set(Filter::Items, false); }"
   "if (on(Filter::Teams)) set(Filter::Teams, false);"
   "else turnOnTeams();"
-  "if (flip(Filter::Militia)) { set(Filter::Teams, false); set(Filter::Items, false); }"
+  "if (flip(Filter::Militia)) { set(Filter::Teams, false); set(Filter::Items, false); return true; }"
   "colour_ = colour_ == Colour::Airspace ? Colour::AirspaceSams : Colour::Airspace;"
   "set(Filter::Towns, false);"
   "set(Filter::Mines, false);"
@@ -10042,9 +10045,11 @@ require_ordered_fragments(coop_map_filters_screen_source
   "for (std::size_t town = 0; town < townNames.size(); ++town) townNames[town] = pTownNames[town];"
   "layers.teams = MapFilters.on(FullEngineCoopClientMapFilter::Teams);"
   "layers.towns = MapFilters.on(FullEngineCoopClientMapFilter::Towns);"
-  "return filter == FullEngineCoopClientMapFilter::Towns || filter == FullEngineCoopClientMapFilter::Teams;"
+  "return filter == FullEngineCoopClientMapFilter::Towns || filter == FullEngineCoopClientMapFilter::Teams ||"
+  "(filter == FullEngineCoopClientMapFilter::Militia && MapMilitiaKnown)"
   "if (!MapFilterEnabled(filter)) return;"
-  "if (MapFilters.press(filter) && MapPlot.plotting()) MapPlot.cancel();"
+  "const bool endedPlot = MapFilters.press(filter) && MapPlot.plotting()"
+  "if (endedPlot) CancelMapPlot()"
   "if (!MapPlot.plotting() && !MapFilters.mapClickMayPlot()) return;"
   "const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));"
   "MapFilters.plotStartedOnMap();"
@@ -10134,6 +10139,293 @@ require_ordered_fragments(coop_squad_boxes_screen_source
   "SynchronizeMapTeam(runtime, campaign);"
   "layers.team = MapTeamKnown ? &MapTeamReplica : nullptr;"
   "RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered, selected, yellow, layers,\n\t\t&MapEta);")
+
+# M1b: stock's militia on the client's strategic map. The server captures
+# stock's own answers after guarding the walks stock does unguarded
+# (MilitiaInSectorOfRank per surface sector and rank, its stationary part
+# where no militia group stands; DoesPlayerHaveAnyMilitia;
+# IsAnyOneOnPlayersTeamOnThisAssignment(TRAIN_TOWN)) and replicates them in
+# the coop.campaign.map record on every campaign publish line, outside every
+# receipt's prerequisites. The client draws them in stock's militia boxes
+# with stock's sheet into the frame buffer, and puts up stock's note with
+# stock's words when Militia turns on without militia.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopCampaignMap.cpp" coop_campaign_map_capture_raw)
+strip_cxx_comments(coop_campaign_map_capture_raw coop_campaign_map_capture_source)
+require_ordered_fragments(coop_campaign_map_capture_source
+  "The map capture must guard stock's unguarded walks, then read stock's own answers, and publish transactionally"
+  "const char* CaptureDedicatedCoopCampaignMap(CoopSession::CoopCampaignMap& output) noexcept"
+  "if (SectorInfo.size() < CoopCampaignMapSectors) return \"sector table too small\""
+  "if (!group->ubGroupID || ids[group->ubGroupID]) return \"invalid group list\""
+  "if (!group->pEnemyGroup) return \"militia group without forces\""
+  "if (first > last || last >= repository.capacity()) return \"invalid player team bounds\""
+  "if (!soldier || !repository.contains(slot, *soldier)) return \"invalid player team slot\""
+  "captured.militia[sector][rank] = grouped[sector] ? MilitiaInSectorOfRank(x, y, rank) :"
+  "MilitiaInSectorOfRankStationary(x, y, rank)"
+  "captured.anyMilitia = DoesPlayerHaveAnyMilitia() != FALSE"
+  "captured.militiaTraining = IsAnyOneOnPlayersTeamOnThisAssignment(TRAIN_TOWN) != FALSE"
+  "if (!ValidCoopCampaignMap(captured)) return \"invalid map projection\""
+  "output = captured")
+foreach(coop_campaign_map_capture_forbidden IN ITEMS "fShowMilitia" "ENEMY_TEAM" "CREATURE_TEAM" "ubNumAdmins"
+    "ubNumTroops" "ubNumElites" "ubNumberOfCivsAtLevel" "NumNonPlayerTeamMembersInSector(" "StrategicAddMilitiaToSector"
+    "StrategicPromoteMilitiaInSector" "StrategicRemoveMilitiaFromSector" "StrategicRemoveAllStaticMilitiaFromSector"
+    "MapScreenMessage(" "ToggleShowMilitiaMode" "#include \"Text.h\"")
+  string(FIND "${coop_campaign_map_capture_source}" "${coop_campaign_map_capture_forbidden}" coop_campaign_map_capture_position)
+  if(NOT coop_campaign_map_capture_position EQUAL -1)
+    message(FATAL_ERROR "Ja2/DedicatedCoopCampaignMap.cpp must only read stock's answers: it names '${coop_campaign_map_capture_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_campaign_map_runtime_source)
+require_ordered_fragments(coop_campaign_map_runtime_source
+  "The runtime must publish the map record on every campaign publish line, encoded and logged once per revision"
+  "bool publishCampaignMap() noexcept"
+  "diagnostic = CaptureDedicatedCoopCampaignMap(captured)"
+  "if (!campaignMapLedger.observe(captured))"
+  "if (campaignMapEncodedRevision != map.revision)"
+  "[dedicated] campaign map r%llu militia=%llu,%llu,%llu sectors=%u any=%u training=%u%s"
+  "static_cast<unsigned long long>(map.revision)"
+  "return queueCampaignEconomicObservation(CoopSession::CoopCampaignMapMessageName, campaignMapBytes.data(),"
+  "publishCampaignEconomyAndQuotes() && publishCampaignMap() && publishConversation()"
+  "publishCampaignEconomyAndQuotes() && publishCampaignMap() && publishConversation()"
+  "!publishCampaignEconomyAndQuotes() || !publishCampaignMap() || !publishConversation())"
+  "campaignMapLedger.clear()"
+  "if (!campaignMapLedger.beginSession(epoch)) return false"
+  "!publishCampaignEconomyAndQuotes() || !publishCampaignMap() || !publishConversation() ||"
+  "!publishCampaignEconomyAndQuotes() || !publishCampaignMap() || !publishConversation() ||")
+# Display only: no receipt or request may wait for the map's deliveries, so
+# only the reset, the publish and the member name them.
+string(REGEX MATCHALL "campaignMapDeliveries" coop_campaign_map_delivery_uses "${coop_campaign_map_runtime_source}")
+list(LENGTH coop_campaign_map_delivery_uses coop_campaign_map_delivery_use_count)
+if(NOT coop_campaign_map_delivery_use_count EQUAL 3)
+  message(FATAL_ERROR "The map record must stay out of every receipt's prerequisites: campaignMapDeliveries is named ${coop_campaign_map_delivery_use_count} times, not 3 (reset, publish, member)")
+endif()
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopAdmissionListener.cpp" coop_campaign_map_listener_source)
+require_ordered_fragments(coop_campaign_map_listener_source
+  "The listener must send only map records within the record's bounds"
+  "if (std::strcmp(name, CoopCampaignMapMessageName) == 0)"
+  "return size >= CoopCampaignMapHeaderSize && size <= MaximumCoopCampaignMapWireSize")
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopClientTransport.cpp" coop_campaign_map_transport_source)
+require_ordered_fragments(coop_campaign_map_transport_source
+  "The client transport must deliver the map record within its bounds"
+  "QueueFromCallback(message, context, InboundKind::CampaignMap)"
+  "return client_->receiveCampaignMap(message.bytes.data(), message.size)"
+  "transport_->RegisterMessage(CoopCampaignMapMessageName,"
+  "case InboundKind::CampaignMap:"
+  "return size >= CoopCampaignMapHeaderSize && size <= MaximumCoopCampaignMapWireSize")
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopClient.cpp" coop_campaign_map_client_source)
+require_ordered_fragments(coop_campaign_map_client_source
+  "The client must accept map records only forward, an equal revision carrying an equal map"
+  "FullEngineCoopClientResult FullEngineCoopClient::receiveCampaignMap(const std::uint8_t* bytes, std::size_t size) noexcept"
+  "if (!DecodeCoopCampaignMap(bytes, size, candidate) || candidate.sessionEpoch != sessionEpoch_ ||"
+  "!SameCoopCampaignMapContent(candidate, campaignMap_)"
+  "return fail(FullEngineCoopClientResult::InvalidMessage)"
+  "campaignMap_ = candidate")
+# The client's map: stock's militia sheet loads outside the map's own
+# pictures (stock's map works without it), and the boxes draw after the towns
+# and before the squads, in stock's places, into the frame buffer.
+require_ordered_fragments(coop_strategic_map_source
+  "The client map must load stock's militia sheet outside LoadMap and draw the record's militia in stock's boxes into the frame buffer, after the towns and before the squads"
+  "extern UINT32 guiMilitia"
+  "bool LoadMilitiaSheet() noexcept"
+  "return LoadObject(LargeMap() ? \"INTERFACE\\\\Militia_1024x768.sti\" : MediumMap() ? \"INTERFACE\\\\Militia_800x600.sti\""
+  ": \"INTERFACE\\\\Militia.sti\", guiMilitia)"
+  "bool LoadMap()"
+  "LoadObject(\"INTERFACE\\\\eta_pop_up.sti\", guiMapBorderEtaPopUp)"
+  "FullEngineCoopClientMapDrawn Drawn"
+  "void DrawMilitia(const CoopSession::CoopCampaignMap& map) noexcept"
+  "if (!MilitiaSheet || !GetVideoObject(&boxes, guiMilitia) || boxes == nullptr) return"
+  "ClipBlitsToMapViewRegion()"
+  "const std::size_t count = Militia::frames(map.militia[sector], frames)"
+  "DrawSquadBox(boxes, frames[place], {x, y}, static_cast<unsigned>(place))"
+  "RestoreClipRegionToFullScreen()"
+  "else if (!LoadMilitiaSheet())"
+  "else MilitiaSheet = true"
+  "Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount) : 0"
+  "if (layers.militia && layers.campaignMap != nullptr && layers.campaignMap->available) DrawMilitia(*layers.campaignMap)"
+  "if (layers.teams && layers.team != nullptr && layers.team->available && GetVideoObject(&icons, guiCHARICONS) &&")
+extract_bounded_slice(coop_strategic_map_source "bool LoadMap()" "void SetMapScreenRect() noexcept"
+  coop_campaign_map_load_slice "Cannot bound the client map's picture loads")
+foreach(coop_campaign_map_load_forbidden IN ITEMS "guiMilitia" "LoadMilitiaSheet")
+  string(FIND "${coop_campaign_map_load_slice}" "${coop_campaign_map_load_forbidden}" coop_campaign_map_load_position)
+  if(NOT coop_campaign_map_load_position EQUAL -1)
+    message(FATAL_ERROR "The client map must load stock's militia sheet outside LoadMap's chain: stock's map works without it, so a missing sheet must not take the map away ('${coop_campaign_map_load_forbidden}' in LoadMap)")
+  endif()
+endforeach()
+require_ordered_fragments(coop_strategic_map_source
+  "The client's map note must be stock's middle UI message: its time, standing still while paused, its place kept while it shows, drawn on a shaded backing"
+  "return 1000 + 50 * static_cast<std::uint64_t>(NoteText.size())"
+  "return NoteElapsed + (NotePaused || nowMs < NoteClock ? 0 : nowMs - NoteClock)"
+  "void BeginFullEngineCoopClientMapNote(const wchar_t* text, std::uint64_t nowMs) noexcept"
+  "if (!NoteShown) NotePlaced = false"
+  "NoteElapsed = 0"
+  "NoteClock = nowMs"
+  "if (NoteShown) Drawn.noteEnd = why"
+  "return NoteShown && NoteTime(nowMs) <= NoteDuration()"
+  "EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Hidden)"
+  "NotePaused = paused"
+  "if (NoteShown && NoteElapsed > NoteDuration()) EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Timeout)"
+  "SetPrepareMercPopupFlags(MERC_POPUP_PREPARE_FLAGS_TRANS_BACK | MERC_POPUP_PREPARE_FLAGS_MARGINS)"
+  "NoteBox = PrepareMercPopupBox(-1, BASIC_MERC_POPUP_BACKGROUND, BASIC_MERC_POPUP_BORDER, message, 200, 10, 0, 0,"
+  "if (!NotePlaced)"
+  "NoteX = 20 + UI_MAP.ViewRegion.x + (UI_MAP.ViewRegion.width - NoteWidth) / 2"
+  "NoteY = UI_MAP.ViewRegion.y + (UI_MAP.ViewRegion.height - NoteHeight) / 2"
+  "ShadowVideoSurfaceRect(FRAME_BUFFER, NoteX, NoteY, NoteX + NoteWidth - 2, NoteY + NoteHeight - 2)"
+  "RenderMercPopUpBoxFromIndex(NoteBox, static_cast<INT16>(NoteX), static_cast<INT16>(NoteY), FRAME_BUFFER)")
+foreach(coop_campaign_map_client_forbidden IN ITEMS "SectorInfo" "gpGroupList" "MilitiaInSectorOfRank"
+    "DoesPlayerHaveAnyMilitia" "IsAnyOneOnPlayersTeamOnThisAssignment" "DrawTownMilitiaForcesOnMap("
+    "LoadMilitiaPopUpBox(" "HandleShowingOfEnemiesWithMilitiaOn" "ShowMilitiaInMotion" "MapScreenMessage("
+    "BeginMapUIMessage(" "CancelMapUIMessage(" "giUIMessageOverlay")
+  string(FIND "${coop_strategic_map_source}" "${coop_campaign_map_client_forbidden}" coop_campaign_map_client_position)
+  if(NOT coop_campaign_map_client_position EQUAL -1)
+    message(FATAL_ERROR "The client's map must not use ${coop_campaign_map_client_forbidden}: its militia and note come from the server's map record, drawn into the frame buffer")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapMilitiaBoxes.h" coop_militia_boxes_raw)
+strip_cxx_comments(coop_militia_boxes_raw coop_militia_boxes_source)
+require_ordered_fragments(coop_militia_boxes_source
+  "The client's militia boxes must follow stock's DrawTownMilitiaForcesOnMap, and its note ToggleShowMilitiaMode"
+  "static constexpr std::size_t Places = 30"
+  "return rank == Rank::Elite ? (ten ? 16 : 7) : rank == Rank::Regular ? (ten ? 15 : 6) : (ten ? 14 : 5)"
+  "return frame == 7 || frame == 16 ? Rank::Elite : frame == 6 || frame == 15 ? Rank::Regular : Rank::Green"
+  "constexpr Rank order[] = {Rank::Elite, Rank::Regular, Rank::Green}"
+  "for (unsigned ten = 0"
+  "ten < count / 10 && used < Places"
+  "++ten) out[used++] = frame(rank, true)"
+  "for (unsigned one = 0"
+  "one < count % 10 && used < Places"
+  "++one) out[used++] = frame(rank, false)"
+  "if (map == nullptr || !map->available || map->anyMilitia) return Note::None"
+  "return map->militiaTraining ? Note::Training : Note::NoMilitia")
+foreach(coop_militia_boxes_define IN ITEMS "SMALL_GREEN_BOX[ \t]+5" "SMALL_CYAN_BOX[ \t]+6" "SMALL_BLUE_BOX[ \t]+7"
+    "SMALL_GREEN_10X_BOX[ \t]+14" "SMALL_CYAN_10X_BOX[ \t]+15" "SMALL_BLUE_10X_BOX[ \t]+16")
+  string(REGEX MATCH "#define[ \t]+${coop_militia_boxes_define}[\r\n]" coop_militia_boxes_match "${coop_squad_boxes_stock_source}")
+  if(coop_militia_boxes_match STREQUAL "")
+    message(FATAL_ERROR "Stock's militia box define '${coop_militia_boxes_define}' changed: the client's militia boxes copy it")
+  endif()
+endforeach()
+# The Screen: Militia works only with the session's record; Militia on ends
+# a route plot and then puts up no note (stock's
+# CheckIfPlottingForCharacterWhileAirCraft); the note's words come from
+# stock's tables; every end of a plot ends it (AbortMovementPlottingMode):
+# the cancels, the right click's included, and a plot that can no longer go;
+# Esc (before stock's menus take it), a release over the map and a filter
+# button's press end it too, unless a route waits for its confirming click;
+# without a plot, leaving the map ends it only as the map goes.
+require_ordered_fragments(coop_map_filters_screen_source
+  "The Screen must enable Militia only with the session's record, take the note's words from stock's tables, and end it as stock does"
+  "bool MapMilitiaKnown = false"
+  "void CancelMapPlot() noexcept"
+  "const bool plotting = MapPlot.plotting()"
+  "MapPlot.cancel()"
+  "if (plotting) EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input)"
+  "void SynchronizeMapPlot(const CoopSession::CoopCampaignGroups* groups, bool enabled) noexcept"
+  "const bool plotting = MapPlot.plotting()"
+  "MapPlot.synchronize(groups, enabled)"
+  "if (plotting && !MapPlot.plotting() && MapShown) EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input)"
+  "SynchronizeMapPlot(haveGroups ? &groups : nullptr, MapShown && MapPlotEnabled(runtime, *campaign))"
+  "MapMilitiaKnown = MapShown && runtime.campaignMap(MapMilitiaReplica) && MapMilitiaReplica.available &&"
+  "layers.militia = MapFilters.on(FullEngineCoopClientMapFilter::Militia)"
+  "layers.campaignMap = MapMilitiaKnown ? &MapMilitiaReplica : nullptr"
+  "(filter == FullEngineCoopClientMapFilter::Militia && MapMilitiaKnown)"
+  "const bool endedPlot = MapFilters.press(filter) && MapPlot.plotting()"
+  "if (endedPlot) CancelMapPlot()"
+  "if (endedPlot || filter != FullEngineCoopClientMapFilter::Militia || !MapFilters.on(filter)) return"
+  "note == Note::Training ? pMapErrorString[28] : zMarksMapScreenText[1]"
+  "if (MapPlot.confirming() || !FullEngineCoopClientMapNoteShown(FullEngineCoopClientMessageClock())) return false"
+  "EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input)"
+  "clicked) && EndMapNote()) return"
+  "if (event.usEvent == RIGHT_BUTTON_UP)"
+  "CancelMapPlot()"
+  "SynchronizeMapPlot(sameSession ? groups : nullptr, MapPlotEnabled(runtime, *campaign))"
+  "const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign))"
+  "EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Hidden)"
+  "SynchronizeMapPlot(squads, enabled)"
+  "MapPlot.start(squads, group, enabled)"
+  "UpdateFullEngineCoopClientMapNote(mapShown, MapPausedShown, FullEngineCoopClientMessageClock())"
+  "RenderMapBattle(runtime, haveCampaign ? &campaign : nullptr)"
+  "RenderMapAssign(runtime)"
+  "RenderFullEngineCoopClientMapNote()"
+  "RenderMapReinforcement(haveCampaign ? &campaign : nullptr)"
+  "if (event.usEvent == KEY_DOWN && event.usParam == ESC && !MapContract.confirming() &&"
+  "MapAssign.message() == FullEngineCoopClientMapAssign::Message::None && EndMapNote())"
+  "RetirementConfirmation.cancel()"
+  "if (HandleMapContractInput(runtime, event)) continue"
+  "if (HandleMapAssignInput(runtime, event)) continue"
+  "if (event.usEvent == RIGHT_BUTTON_DOWN) (void)EndMapNote()"
+  "if (event.usEvent == LEFT_BUTTON_DOWN) (void)EndMapNote()"
+  "if (event.usEvent == LEFT_BUTTON_DOWN) PressMapFilter(filter)"
+  "if (MapPlot.plotting() && hit != Hit::Clock) CancelMapPlot()"
+  "if (event.usEvent == KEY_DOWN && event.usParam == ESC) CancelMapPlot()")
+# Two helpers end a plot: outside them only the tactical view's hand-over
+# cancels the plot directly (it hides the note itself). The plot model's
+# right click and synchronize end a plot without the note, so the Screen
+# never calls the one and calls the other only in SynchronizeMapPlot.
+string(REGEX MATCHALL "MapPlot\\.cancel\\(\\)" coop_campaign_map_plot_cancels "${coop_map_filters_screen_source}")
+list(LENGTH coop_campaign_map_plot_cancels coop_campaign_map_plot_cancel_count)
+if(NOT coop_campaign_map_plot_cancel_count EQUAL 2)
+  message(FATAL_ERROR "Every plot cancel must go through CancelMapPlot, which ends the map note as stock's AbortMovementPlottingMode does: MapPlot.cancel() appears ${coop_campaign_map_plot_cancel_count} times, not 2 (the helper and LeaveMapForTactical)")
+endif()
+string(REGEX MATCHALL "MapPlot\\.synchronize\\(" coop_campaign_map_plot_synchronizes "${coop_map_filters_screen_source}")
+list(LENGTH coop_campaign_map_plot_synchronizes coop_campaign_map_plot_synchronize_count)
+if(NOT coop_campaign_map_plot_synchronize_count EQUAL 1)
+  message(FATAL_ERROR "A plot that can no longer go must end through SynchronizeMapPlot, which ends the map note as stock's abort does: MapPlot.synchronize( appears ${coop_campaign_map_plot_synchronize_count} times, not 1 (the helper)")
+endif()
+string(FIND "${coop_map_filters_screen_source}" "MapPlot.rightClick(" coop_campaign_map_plot_right_click)
+if(NOT coop_campaign_map_plot_right_click EQUAL -1)
+  message(FATAL_ERROR "The map's right click must cancel through CancelMapPlot, which ends the map note as stock's abort does: the Screen calls MapPlot.rightClick(")
+endif()
+# Stock's exit buttons leave the message to EndMapScreen: the Screen's exits
+# end only a plot, and the note goes when the map does (Hidden).
+extract_bounded_slice(coop_map_filters_screen_source
+  "void HandleMapExit(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMapPanelHit exit,"
+  "MapBattleInvolvedTexts" coop_campaign_map_exit_slice "Cannot bound the map's exit buttons")
+foreach(coop_campaign_map_exit_forbidden IN ITEMS "EndFullEngineCoopClientMapNote(" "EndMapNote(")
+  string(FIND "${coop_campaign_map_exit_slice}" "${coop_campaign_map_exit_forbidden}" coop_campaign_map_exit_position)
+  if(NOT coop_campaign_map_exit_position EQUAL -1)
+    message(FATAL_ERROR "The map's exit buttons must leave the note to the map's going, as stock's leave the message to EndMapScreen: HandleMapExit names '${coop_campaign_map_exit_forbidden}'")
+  endif()
+endforeach()
+foreach(coop_campaign_map_screen_forbidden IN ITEMS "MilitiaInSectorOfRank" "DoesPlayerHaveAnyMilitia"
+    "IsAnyOneOnPlayersTeamOnThisAssignment" "MapScreenMessage(" "BeginMapUIMessage(" "CancelMapUIMessage("
+    "DrawTownMilitiaForcesOnMap(")
+  string(FIND "${coop_map_filters_screen_source}" "${coop_campaign_map_screen_forbidden}" coop_campaign_map_screen_position)
+  if(NOT coop_campaign_map_screen_position EQUAL -1)
+    message(FATAL_ERROR "The co-op Screen must not use ${coop_campaign_map_screen_forbidden}: the militia and the note's answers come from the server's map record")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/tests/coop_campaign_map_tests.cpp" coop_campaign_map_codec_tests_source)
+file(READ "${SOURCE_ROOT}/tests/native_campaign_map_tests.cpp" coop_campaign_map_native_tests_source)
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_client_campaign_action_input_tests.cpp" coop_campaign_map_policy_tests_source)
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_client.cpp" coop_campaign_map_test_client_source)
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_map_filters.py" coop_campaign_map_filters_probe_source)
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_drassen_militia.py" coop_campaign_map_drassen_probe_source)
+foreach(coop_campaign_map_test_contract IN ITEMS
+    "coop_campaign_map_codec_tests_source|\"the militia section: stock's two flags, then green, regular and elite per sector little-endian\""
+    "coop_campaign_map_codec_tests_source|\"no cross-check between stock's flag and the counts\""
+    "coop_campaign_map_native_tests_source|\"a militia vehicle group counts in stock's ranks but not in DoesPlayerHaveAnyMilitia\""
+    "coop_campaign_map_policy_tests_source|\"elites first, then regulars, then greens, a 10x box per ten, then a box per one\""
+    "coop_campaign_map_policy_tests_source|\"no place from 30 on\""
+    "coop_campaign_map_policy_tests_source|\"Militia on ends a plot, Militia off does not\""
+    "coop_campaign_map_test_client_source|\\\"militia\\\":{\\\"known\\\":"
+    "coop_campaign_map_test_client_source|\\\"drawn_sector\\\":"
+    "coop_campaign_map_test_client_source|\\\"ended\\\":"
+    "coop_campaign_map_test_client_source|{\"ESC\", ESC}"
+    "coop_campaign_map_filters_probe_source|def militia_boxes("
+    "coop_campaign_map_filters_probe_source|if args.miss_militia"
+    "coop_campaign_map_filters_probe_source|raise SmokeFailure(f\"the Militia button did not turn the filter on: {error}\")"
+    "coop_campaign_map_filters_probe_source|def plot_and_note_ended("
+    "coop_campaign_map_filters_probe_source|\"Esc ending the note first, the assignment menu still open\""
+    "coop_campaign_map_filters_probe_source|def note_left_to_the_map("
+    "coop_campaign_map_drassen_probe_source|line = map_lines(log_text(server)).get(militia[\"revision\"])"
+    "coop_campaign_map_drassen_probe_source|militia_note(value, TRAINING_LINE)")
+  string(FIND "${coop_campaign_map_test_contract}" "|" coop_campaign_map_test_bar)
+  string(SUBSTRING "${coop_campaign_map_test_contract}" 0 ${coop_campaign_map_test_bar} coop_campaign_map_test_file)
+  math(EXPR coop_campaign_map_test_start "${coop_campaign_map_test_bar} + 1")
+  string(SUBSTRING "${coop_campaign_map_test_contract}" ${coop_campaign_map_test_start} -1 coop_campaign_map_test_text)
+  string(FIND "${${coop_campaign_map_test_file}}" "${coop_campaign_map_test_text}" coop_campaign_map_test_position)
+  if(coop_campaign_map_test_position EQUAL -1)
+    message(FATAL_ERROR "The M1b tests lost ${coop_campaign_map_test_text}")
+  endif()
+endforeach()
 
 # Bayonet gap (found in 11.28): co-op's aimed fire and its fire at a tile take
 # a gun in the hand. In the bayonet mode stock's FireWeapon turns the shot into
@@ -19683,7 +19975,7 @@ require_ordered_fragments(dedicated_live_first_aid_standing_start_test_slice
 require_ordered_fragments(dedicated_runtime_root_build
   "Native first-aid failure regressions lost isolated mandatory CTest registration or headless CI build closure"
   [=[foreach(native_dispatch_test IN ITEMS
-      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap
+      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap
       authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop)]=]
   [=[add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)]=]
   [=[target_link_libraries(${native_dispatch_test}_tests PRIVATE ${Ja2_Libraries} JA2_ENGLISH_i18n)]=]
@@ -19692,7 +19984,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "COMMAND authoritative_first_aid_failure_tests --missing-animation"
   "add_test(NAME authoritative_first_aid_standing_start"
   "COMMAND authoritative_first_aid_failure_tests --standing-start"
-  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_time_controls_tests equipment_change_dispatch_tests"
+  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_time_controls_tests equipment_change_dispatch_tests"
   "authoritative_first_aid_failure_tests authoritative_inventory_swap_tests"
   "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests)")
 
@@ -21225,6 +21517,7 @@ foreach(dedicated_live_client_inbound_name IN ITEMS
     "CoopCampaignStatusMessageName"
     "CoopCampaignGroupsMessageName"
     "CoopCampaignTeamMessageName"
+    "CoopCampaignMapMessageName"
     "CoopCampaignTimeResultMessageName"
     "CoopCampaignActionResultMessageName"
     "CoopCampaignEconomyMessageName"
@@ -21265,9 +21558,9 @@ string(REGEX MATCHALL "RegisterMessage\\("
   "${dedicated_live_client_transport_register_slice}")
 list(LENGTH dedicated_live_client_inbound_handlers
   dedicated_live_client_inbound_handler_count)
-if(NOT dedicated_live_client_inbound_handler_count EQUAL 24)
+if(NOT dedicated_live_client_inbound_handler_count EQUAL 25)
   message(FATAL_ERROR
-    "Co-op client transport must register exactly twenty-four inbound handlers")
+    "Co-op client transport must register exactly twenty-five inbound handlers")
 endif()
 
 # Friendly strategic groups are an independent read-only observation. Neither
@@ -51216,7 +51509,9 @@ foreach(campaign_receipt_domain IN ITEMS Time Action Hire)
     "EncodeCoopCampaign${campaign_receipt_domain}Result(" "listener.sendToPeer("
     "campaign${campaign_receipt_domain}Authority.delivered(i)")
 endforeach()
-foreach(campaign_read_only IN ITEMS dedicated_live_campaign_status_publish campaign_runtime_economy)
+extract_brace_bounded_slice(dedicated_live_runtime_code "bool publishCampaignMap() noexcept"
+  campaign_runtime_map "Cannot bound native campaign map observation")
+foreach(campaign_read_only IN ITEMS dedicated_live_campaign_status_publish campaign_runtime_economy campaign_runtime_map)
   foreach(campaign_mutation IN ITEMS "WarpGameTime(" "PauseGame(" "UnPauseGame(" "TrySetWorldlessStrategicTimeCompression(" "HireDedicatedCoopAimMerc(" "StartDedicatedCoopTravel(")
     string(FIND "${${campaign_read_only}}" "${campaign_mutation}" campaign_mutation_at)
     if(NOT campaign_mutation_at EQUAL -1)

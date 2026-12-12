@@ -10926,3 +10926,337 @@ Negative controls, each seen to fail for its reason (2026-12-12):
     showed stock's refusal";
   - a server that adds 1 AP to the price: "the cursor's first-aid number
     39 is not stock's: the walk 8, the begin 26 and a turn of 0 or 4".
+
+## S7b (M1b): stock's militia on the strategic map
+
+Stock's Militia filter (`ToggleShowMilitiaMode`, `Map Screen Interface
+Border.cpp`) shows each sector's militia in small boxes
+(`DrawTownMilitiaForcesOnMap`, `Map Screen Interface Map.cpp`). The client's
+Militia button was hatched (S6a): militia were not replicated.
+
+What the player sees now:
+- The Militia button and its key z work once the server's map record has
+  arrived for the session. Until then the button stays hatched.
+- Militia on turns Teams and Items off, as before (stock's toggles). Each
+  surface sector shows its militia in stock's boxes: blue for elites, cyan
+  for regulars, green for greens.
+  - Elites first, then regulars, then greens. Each rank draws a 10x box per
+    ten, then a box per one, and stock draws nothing from the 30th place on.
+  - The boxes use stock's sheet for the resolution (`Militia.sti`,
+    `Militia_800x600.sti`, `Militia_1024x768.sti`), in stock's places,
+    clipped to the map view.
+- Militia on without any militia puts up stock's note in the middle of the
+  map (stock's `MapScreenMessage` at `MSG_MAP_UI_POSITION_MIDDLE`):
+  - while a merc trains town militia: "Militia will not appear until they
+    have finished training." (`pMapErrorString[28]`);
+  - otherwise: "You have no militia.  You need to train town residents in
+    order to have a town militia." (`zMarksMapScreenText[1]`).
+- The note stays for stock's time: 1000 ms plus 50 ms per character (3.9 s
+  and 5.35 s). Its time stands still while the "Game Paused" box shows, as
+  stock's clock does under `PauseTime`.
+- Esc, a click over the map or a press on a filter button ends the note
+  and does nothing else, as stock's do. While a route waits for its
+  confirming click, none of them ends it. With the assignment or contract
+  menu open, Esc ends the note first and leaves the menu, as stock's Esc
+  chain does. Their YES/NO and OK boxes take the key before the note, as
+  stock's message boxes do.
+- Militia on while plotting a merc's route ends the plot, plotting or
+  confirming, and no note shows. Stock's
+  `CheckIfPlottingForCharacterWhileAirCraft` aborts the plot in the same
+  frame, and the abort cancels the message.
+- Every other end of a plot ends the note too, as stock's
+  `AbortMovementPlottingMode` does: a time control, a right click off the
+  map, the merc keys, a click on the team list's other columns, and a plot
+  whose squad can no longer go (another player sent it, or the map may not
+  be used). Esc and a click over the map end the note first and leave the
+  plot, as above. A plot started from the team list's destination column
+  leaves the note, as stock's `TeamListDestinationRegionBtnCallBack` does.
+- The Laptop and Tactical buttons end only a plot. Without one, the note
+  goes when the map does, as stock leaves its message to `EndMapScreen`. A
+  Tactical request the server refuses keeps the note.
+- Each player's filters are their own. The other client keeps its view and
+  shows no note.
+
+Protocol (`Multiplayer/CoopCampaignMap.h`): a new record,
+`coop.campaign.map`. No protocol bump.
+- The header is its siblings' 32 bytes: magic `J2MP`, version, layout 1,
+  available, epoch, revision, then reserved bytes that must be zero.
+- An available record adds 1540 bytes, 1572 in all:
+  - a flags byte: bit 0 is stock's `DoesPlayerHaveAnyMilitia`, bit 1 a merc
+    on `TRAIN_TOWN`;
+  - three reserved bytes;
+  - per surface sector (`(y - 1) * 16 + (x - 1)`), the green, regular and
+    elite counts as little-endian 16-bit numbers.
+- An unavailable record is the 32-byte header alone.
+- Decode refuses a wrong magic, version, layout or size, a nonzero reserved
+  byte and an unknown flag bit. A refused record leaves the output alone.
+- The flag is stock's own and is not checked against the counts: stock's
+  `DoesPlayerHaveAnyMilitia` skips militia vehicle groups, which its ranks
+  count.
+
+Server:
+- `CaptureDedicatedCoopCampaignMap` (`Ja2/DedicatedCoopCampaignMap.cpp`)
+  reads stock's answers and changes nothing:
+  - per surface sector and rank, `MilitiaInSectorOfRank`, or its stationary
+    part where no militia group stands;
+  - `DoesPlayerHaveAnyMilitia()`;
+  - `IsAnyOneOnPlayersTeamOnThisAssignment(TRAIN_TOWN)`.
+- Stock walks the group list and the player team unguarded, so the capture
+  checks them first:
+  - the sector table holds 256 sectors;
+  - the group ids are unique and nonzero, which also bounds the list;
+  - each militia group has its forces;
+  - the player team's ids are in range, and each slot resolves.
+  A failed check publishes the record unavailable and names the fault.
+- `publishCampaignMap()` runs on all five campaign publish lines, just
+  before the conversation's. It encodes once per revision and prints one
+  line per revision, for example
+  `[dedicated] campaign map r6 militia=10,0,0 sectors=1 any=1 training=0`.
+  An unavailable record's line ends in ` unavailable`.
+- No receipt waits for the map record. Action receipts wait on status,
+  groups, economy and quotes. Hire receipts wait on economy, quotes, status
+  and groups. Time results wait on status, economy and quotes.
+- One edge: the map is sent like the team record. If the listener refuses
+  the map's send (backpressure) and then accepts a later receipt, a
+  `TRAIN_TOWN` receipt can arrive before the map revision. The note can then
+  briefly use the old training flag. The team record behaves the same.
+
+Client:
+- The core, the transport and the admission listener take the record as
+  they take the team's. The transport now registers 25 handlers. A lower
+  revision, the wrong epoch, or the same revision with other content fails
+  the session.
+- The new pure `Ja2/FullEngineCoopClientMapMilitiaBoxes.h` gives each
+  sector's box frames and the note stock would show. It does not copy
+  stock's `UINT8` place counter, which can wrap.
+- The map draws the boxes after the towns and before the squads, into the
+  frame buffer, with the squad boxes' drawer and stock's militia sheet.
+- The sheet loads once, apart from the map's own pictures, because stock's
+  map works without it. If it fails to load, the client logs once and draws
+  no boxes. The button still follows the record.
+- The note has its own popup box and state:
+  - it appears at stock's middle position:
+    `20 + view x + (view width - width) / 2`,
+    `view y + (view height - height) / 2`;
+  - it keeps its place while it shows;
+  - it is drawn after the assignment menu and before the reinforcement box;
+  - the map's going ends it (`hidden`).
+- Two Screen helpers end a plot, and both end the note when they do:
+  `CancelMapPlot` (stock's `AbortMovementPlottingMode`) and
+  `SynchronizeMapPlot` (a plot that can no longer go). The Screen calls the
+  plot model's `synchronize` only in the second, and never its
+  `rightClick`, which would end a plot without the note.
+- Only the Screen reads stock's two lines.
+
+Defaults taken (open to change):
+- The training flag travels in the record, from stock's function. It is
+  not derived from the replicated team.
+- The note is its own box, not stock's shared overlay. The two differ only
+  when two map messages overlap, and nothing in M1b produces that. A later
+  map message must reuse this one slot with stock's rules: replace the text,
+  restart the time, keep the place.
+- Militia works only while the session's record is known and available.
+  The filter keeps its state if the record goes away.
+- The record is published on all five lines and stays out of every
+  receipt's prerequisites, like the team record.
+- The note records how it ended (an input, the timeout, or hidden), so the
+  probes can tell an input from the clock without racing it.
+
+Known differences from stock, for later slices:
+- Enemies with Militia on (`HandleShowingOfEnemiesWithMilitiaOn`), enemies
+  with Teams on (`HandleShowingOfEnemyForcesInSector`) and stock's two
+  moving-militia drawers need replicated enemy and militia-group knowledge
+  (M1d). Until then the Teams view also lacks stock's moving-militia arrows.
+  Of what stock draws there, only towns and militia are surface-only.
+- Stock's militia group box (`DisplayMilitiaGroupBox`: the volunteer pool,
+  resources and intel lines) is not drawn. Its options are off by default,
+  though new-game feature toggles can enable them. A later record section
+  can carry it.
+- When a training session finishes, stock can turn Militia on. In
+  dedicated co-op `HandleContinueOfTownTraining` returns from its co-op
+  branch first, so nothing turns the client's filter on. The filters stay
+  the player's own.
+- With Militia on, a left click on a sector holding militia shows stock's
+  "We cannot relay orders to this sector, militia command not possible."
+  (default options). M1b makes that click reachable, and the client shows
+  nothing. It goes with the militia-orders slice.
+
+Test client: `MAP` reports `militia`:
+- the record: known, revision, the two flags, the asked sector's counts,
+  the totals per rank, and how many sectors hold any (`held`);
+- the boxes last drawn: all, per rank, and in the asked sector;
+- the note as last drawn: its place, its text, and how it last ended
+  (`ended`).
+`MAP_KEY` also takes `ESC`.
+
+Tests:
+- `coop_campaign_map` (new, 27 checks):
+  - stock's sector numbering, the 1,572-byte layout and a round trip;
+  - every truncation, a null buffer and trailing data are refused;
+  - a wrong header, version, reserved byte or flag bit is refused and
+    leaves the output alone. Every accepted single-bit change has one
+    encoding, and every refused one leaves the output alone;
+  - an unavailable record is the header alone, clears every old count and
+    decodes from exactly its 32 bytes. With the militia section, trailing
+    data or a reserved byte set it is refused, as is an available record
+    without the section;
+  - an invalid value does not change the encoded output;
+  - no cross-check between stock's flag and the counts;
+  - the ledger: an explicit session lifecycle and its own stamps; an
+    unchanged capture coalesces; a changed count or flag is a new revision;
+    an invalid capture cannot replace good data; unavailable is a new
+    revision, and recovery never reuses one; the last revision cannot wrap,
+    and the same content still coalesces there; a new session starts
+    afresh.
+- `native_campaign_map` (new, 20 checks against stock's real functions):
+  - the record's sectors are stock's `SECTOR` numbers, and an empty
+    campaign is available with no militia;
+  - stationary militia, then a militia group's ranks joining its sector's;
+  - enemies in the sector change no count;
+  - each capture leaves the sector, the clock, the groups, the enemies and
+    the team alone;
+  - a militia vehicle group counts in stock's ranks but not in stock's
+    flag; a group on foot counts in both;
+  - the training flag: a merc on `TRAIN_TOWN`, another assignment, an
+    inactive slot;
+  - seven faults, each named, with the output untouched, and the capture
+    recovers after them.
+  Fault 5, a team id past the slots, also takes the trainer off training.
+  Stock's walk stops at the first trainer, so with the trainer at slot 0 it
+  never reaches the bad slot. The first version of the fault kept the
+  trainer, and a capture that ran stock's walk before its checks passed
+  (found by the controls below).
+- `full_engine_coop_client`: the map's lifecycle, 12 checks, including a
+  regression, the wrong epoch, and the same revision with other content.
+- `full_engine_coop_client_transport`: delivery and the size bounds, 5
+  checks.
+- `full_engine_coop_admission_listener`: both widths and the bounds, 2
+  checks.
+- `full_engine_coop_client_campaign_action_input`:
+  - the militia boxes and the note, 11 checks;
+  - the filters, 3 checks: Militia on now ends a plot (two checks changed),
+    and Militia off turns nothing on and leaves a plot.
+- Probe unit tests: map filters 12 (7 new, two of them for step 9's
+  checks), Drassen militia 4 (2 new).
+- `native_campaign_map` indexes D13 at each use: fault 6 reallocates the
+  sector table, so no reference into it outlives that fault.
+
+Installed evidence (2026-12-12):
+- Map-filters probe, a fresh campaign at A9 with no militia, at four
+  resolutions. Every run passed:
+
+  | Resolution | Militia button | Note at | Note went after |
+  | --- | --- | --- | --- |
+  | default, 1366x768 | (804, 628) | (694, 274) | 5.46 s |
+  | 0, 640x480 | (440, 341) | (347, 129) | 5.38 s |
+  | 2, 800x600 | (520, 460) | (419, 189) | 5.44 s |
+  | 4, 1280x720 | (976, 621) | (779, 274) | 5.46 s |
+
+  - In each run the record was at revision 4 with no militia and nobody
+    training, and no box was drawn.
+  - Esc ended the note (`input`) and Militia stayed on.
+  - Client B kept Teams on, Militia off and no note.
+  - Stock's time is 5.35 s, and the probe allows 5.05 to 6.85 s.
+  - Militia on ended a plot, both plotting and confirming, with no note and
+    no travel order.
+- Map-filters probe step 9 (every end of a plot ends the note), added after
+  the review. It passed at the default resolution and at 4 (1280x720),
+  with every earlier step (step 7's note went after 5.47 s and 5.39 s):
+  - with the note up, a merc's destination in the team list started the
+    squad's plot and left the note;
+  - Space ended that plot and the note (`input`). In a second plot, a right
+    click off the map (the status box beside the team list) did the same;
+  - with the assignment menu open, Esc ended the note (`input`) and left the
+    menu, and a second Esc closed it;
+  - the Tactical button left the note up until the map went (`hidden`).
+- Drassen militia probe (seeded Drassen, `TRAIN_TOWN` in D13):
+  - While the merc trained, the record was revision 5 with `training=1`.
+    Militia put up the training note at (694, 280), and a right click on
+    D13 ended it (`input`).
+  - After the session: revision 6, D13 `[10, 0, 0]`, totals `[10, 0, 0]`,
+    one sector held.
+  - Client A drew one box, a green 10x box (`drawn_kinds` `[1, 0, 0]`).
+    Client B drew none, with Militia off.
+  - The server's line for r6 agreed: `militia=10,0,0 sectors=1 any=1
+    training=0`.
+  - Stock's fee took $750 (19140 -> 18390), and the server stopped with a
+    clean checkpoint.
+- Only the default resolution drew boxes, in the Drassen probe. At 0, 2
+  and 4 the sheet loaded (no failure line in either client's log), but
+  there were no militia to draw.
+- After the review's fixes the Drassen probe passed again with the same
+  numbers: the training note at r5 ended by the right click (`input`), r6
+  D13 `[10, 0, 0]`, one box drawn on client A and none on client B, and the
+  server's r6 line agreeing.
+
+Negative controls, each seen to fail for its reason (2026-12-12):
+- Map-filters probe:
+  - `--miss-militia` presses one pixel left of the button: "the Militia
+    button did not turn the filter on: the strategic map never showed
+    Militia on with no militia box and stock's no-militia note".
+  - A client whose Esc no longer ends the note: "the strategic map never
+    showed Esc ending the note, Militia still on". The note still showed,
+    with `ended` `none`.
+- Map-filters probe step 9, one change at a time (after the review):
+  - `CancelMapPlot` no longer ending the note: "the strategic map never
+    showed Space ending the plot and the note". The plot was gone and the
+    note still showed, with `ended` `none`.
+  - The map's right click through the plot model's `rightClick()` again:
+    "... a right click off the map ending the plot and the note", the same
+    state. Space had passed.
+  - Esc's note check back after the menus: "... Esc ending the note first,
+    the assignment menu still open". The menu had closed and the note still
+    showed.
+  - The Tactical button ending the note at the press: "... the Tactical
+    button leaving the note to the map's going". The map had gone, with
+    `ended` `input`.
+- Codec: decode without the three reserved-byte checks failed "wrong
+  header, version, reserved bytes or flag bits rejected transactionally"
+  and "every accepted single-bit mutation has one canonical
+  representation".
+- Native capture:
+  - the flag taken from the counts: "a militia vehicle group counts in
+    stock's ranks but not in DoesPlayerHaveAnyMilitia";
+  - the militia-forces check removed: the test crashed (SEGFAULT);
+  - stock's team walk before the team checks: SEGFAULT at fault 5 (with
+    the trainer kept at fault 5, this control passed, so fault 5 now takes
+    the trainer off training);
+  - stock's militia walk before the group checks: a timeout at 30 s, as
+    the walk circles the looped list of fault 2.
+- Client core: a same-revision record with other content accepted:
+  "regression, the wrong epoch and a same-revision map with other content
+  fail the session".
+- Policy:
+  - greens drawn first: "elites first, then regulars, then greens, a 10x
+    box per ten, then a box per one" and "no place from 30 on";
+  - Militia on not ending a plot: "Militia on turns Teams off and ends a
+    plot", "Militia on turns Items off and ends a plot" and "Militia on
+    ends a plot, Militia off does not".
+- Ratchet, on a scratch copy, all in one pass:
+  - the sheet's load back in the map's own chain: "The client map must load
+    stock's militia sheet outside LoadMap's chain ... ('LoadMilitiaSheet' in
+    LoadMap)";
+  - `DrawMapBoxIcon(` in the client's map: "The client's map must not use
+    DrawMapBoxIcon(";
+  - `SectorInfo` in the client's map: "The client's map must not use
+    SectorInfo";
+  - a raw `MapPlot.cancel()` in `StepMapTeam`: "Every plot cancel must go
+    through CancelMapPlot ... appears 3 times, not 2", and the merc keys'
+    rule;
+  - a receipt that waits on the map: "The map record must stay out of
+    every receipt's prerequisites: campaignMapDeliveries is named 4 times,
+    not 3".
+  - The clean tree passes the whole ratchet.
+- Ratchet, a second pass after the review, four plants in one copy:
+  - `MapPlot.rightClick()` in `HandleMapClick`: "The map's right click must
+    cancel through CancelMapPlot ... the Screen calls MapPlot.rightClick(";
+  - `MapPlot.synchronize(` in `RenderStrategicMap`: "A plot that can no
+    longer go must end through SynchronizeMapPlot ... appears 2 times, not
+    1";
+  - a note end in `HandleMapExit`: "The map's exit buttons must leave the
+    note to the map's going ... HandleMapExit names
+    'EndFullEngineCoopClientMapNote('";
+  - Esc's note check after the menus: the Screen's note rule, "missing or
+    out-of-order 'if (event.usEvent == KEY_DOWN && event.usParam == ESC &&
+    !MapContract.confirming() &&'".
+  - The clean tree passes the whole ratchet again.

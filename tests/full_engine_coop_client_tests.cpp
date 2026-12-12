@@ -1841,6 +1841,18 @@ FullEngineCoopClientResult DeliverGroups(Harness& harness, const CoopCampaignGro
 	CHECK(EncodeCoopCampaignGroups(value, bytes, size), "client group fixture encodes");
 	return harness.client.receiveCampaignGroups(bytes.data(), size);
 }
+CoopCampaignMap CampaignMap(std::uint64_t epoch)
+{
+	CoopCampaignMap value; value.sessionEpoch = epoch; value.revision = 10; value.available = true;
+	value.anyMilitia = true; value.militia[CoopCampaignMapSector(13, 4)] = {7, 3, 1};
+	return value;
+}
+FullEngineCoopClientResult DeliverMap(Harness& harness, const CoopCampaignMap& value)
+{
+	CoopCampaignMapBytes bytes; std::size_t size = 0;
+	CHECK(EncodeCoopCampaignMap(value, bytes, size), "client map fixture encodes");
+	return harness.client.receiveCampaignMap(bytes.data(), size);
+}
 CoopCampaignEconomy CampaignEconomy(std::uint64_t epoch)
 {
 	CoopCampaignEconomy value; value.sessionEpoch = epoch; value.revision = 10; value.available = true;
@@ -2223,6 +2235,49 @@ void TestCampaignGroupsLifecycle()
 		if (fault == 3) { first.available = false; first.groupCount = first.memberCount = 0; }
 		CHECK(DeliverGroups(rejected, first) == FullEngineCoopClientResult::InvalidMessage && !rejected.client.campaignGroups(),
 			"regression, wrong epoch and contradictory same-revision observations fail closed");
+	}
+}
+void TestCampaignMapLifecycle()
+{
+	Harness harness; auto map = CampaignMap(902);
+	CHECK(DeliverMap(harness, map) == FullEngineCoopClientResult::InvalidState && !harness.client.campaignMap(),
+		"no map record before admission");
+	ReachBaseline(harness, Configuration(), 902, Identity(10), Token(30));
+	CHECK(DeliverMap(harness, map) == FullEngineCoopClientResult::Success && harness.client.campaignMap() &&
+		SameCoopCampaignMap(*harness.client.campaignMap(), map) && harness.replica.baselineCalls == 0,
+		"the map record needs no local tactical world or baseline");
+	Activate(harness, 902);
+	CHECK(harness.client.campaignMap() && DeliverMap(harness, map) == FullEngineCoopClientResult::Success,
+		"baseline keeps the map record and an exact replay is idempotent");
+	auto badDelta = DeltaBytes(902, 11, 9, 10, 3, 1);
+	CHECK(harness.client.receiveDelta(badDelta.data(), badDelta.size()) == FullEngineCoopClientResult::ResyncRequired &&
+		harness.client.campaignMap(), "tactical resync keeps the map record");
+	map = {}; map.sessionEpoch = 902; map.revision = 11;
+	CHECK(DeliverMap(harness, map) == FullEngineCoopClientResult::Success && !harness.client.campaignMap()->available &&
+		!harness.client.campaignMap()->anyMilitia && !harness.client.campaignMap()->militia[CoopCampaignMapSector(13, 4)][0],
+		"the unavailable replacement clears stock's flag and counts");
+	harness.client.transportDisconnected();
+	CHECK(!harness.client.campaignMap(), "transport loss clears the map record");
+	ReachBaseline(harness, Configuration(), 902, Identity(10), Token(30), false);
+	CHECK(!harness.client.campaignMap(), "reconnect cannot borrow the old map record");
+	map = CampaignMap(902);
+	CHECK(DeliverMap(harness, map) == FullEngineCoopClientResult::Success, "a fresh transport accepts its first map record");
+	CHECK(harness.client.requestSelfRetirement() == FullEngineCoopClientResult::Success && !harness.client.campaignMap(),
+		"retirement hides the map record");
+	CHECK(DeliverMap(harness, map) == FullEngineCoopClientResult::Success && !harness.client.campaignMap(),
+		"an already queued map record does not disrupt leave");
+	for (unsigned fault = 0; fault < 4; ++fault)
+	{
+		Harness rejected; ReachBaseline(rejected, Configuration(), 902, Identity(10), Token(30));
+		auto first = CampaignMap(902);
+		CHECK(DeliverMap(rejected, first) == FullEngineCoopClientResult::Success, "rejection fixture populated");
+		if (fault == 0) --first.revision;
+		if (fault == 1) ++first.militia[CoopCampaignMapSector(13, 4)][2];
+		if (fault == 2) ++first.sessionEpoch;
+		if (fault == 3) first.militiaTraining = true;
+		CHECK(DeliverMap(rejected, first) == FullEngineCoopClientResult::InvalidMessage && !rejected.client.campaignMap() &&
+			rejected.client.state() == FullEngineCoopClientState::Failed,
+			"regression, the wrong epoch and a same-revision map with other content fail the session");
 	}
 }
 void TestCampaignStatusLifecycle()
@@ -2695,6 +2750,7 @@ int main()
 	TestCampaignMeanwhileLifecycle();
 	TestCampaignBattleNoticeLifecycle();
 	TestCampaignGroupsLifecycle();
+	TestCampaignMapLifecycle();
 	TestCampaignEconomyLifecycle();
 	TestCampaignHireControls();
 	TestCampaignHireReceiptRejections();

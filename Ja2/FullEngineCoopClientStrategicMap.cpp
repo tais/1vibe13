@@ -1,6 +1,7 @@
 #include "FullEngineCoopClientStrategicMap.h"
 
 #include "FullEngineCoopClientMapSquadBoxes.h"
+#include "FullEngineCoopClientMapMilitiaBoxes.h"
 
 #include "Campaign Types.h"
 #include "Font Control.h"
@@ -37,6 +38,8 @@
 
 extern UILayout_Map UI_MAP;
 extern UINT32 guiMapBorder;
+// Stock's militia sheet (Map Screen Interface Map.cpp), not in a header.
+extern UINT32 guiMilitia;
 extern BOOLEAN InitStrategicMovementCosts();
 extern BOOLEAN fShowMapInventoryPool;
 extern BOOLEAN fPlotForHelicopter;
@@ -67,6 +70,17 @@ bool LoadObject(const char* file, UINT32& handle) noexcept
 	desc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
 	FilenameForBPP(const_cast<STR>(file), desc.ImageFile);
 	return AddVideoObject(&desc, &handle) != FALSE;
+}
+
+// Stock's militia boxes (M1b): the sheet LoadMilitiaPopUpBox loads, by tier,
+// without its three popup pictures, which the client never draws. Not part
+// of the map's own pictures: stock's map works without it (MapScreenHandle
+// ignores LoadMilitiaPopUpBox's result), so a missing sheet only leaves the
+// militia boxes out.
+bool LoadMilitiaSheet() noexcept
+{
+	return LoadObject(LargeMap() ? "INTERFACE\\Militia_1024x768.sti" : MediumMap() ? "INTERFACE\\Militia_800x600.sti"
+		: "INTERFACE\\Militia.sti", guiMilitia);
 }
 
 bool LoadMap()
@@ -243,6 +257,33 @@ struct CachedRoute
 std::array<CachedRoute, 8> RouteCache{};
 std::size_t RouteCacheNext = 0;
 FullEngineCoopClientMapDrawn Drawn;
+bool MilitiaSheet = false;
+
+// Stock's DrawTownMilitiaForcesOnMap (M1b) into the frame buffer: per surface
+// sector the server's counts in stock's militia boxes, clipped as stock clips
+// them. Without the sheet nothing is drawn.
+void DrawMilitia(const CoopSession::CoopCampaignMap& map) noexcept
+{
+	HVOBJECT boxes = nullptr;
+	if (!MilitiaSheet || !GetVideoObject(&boxes, guiMilitia) || boxes == nullptr) return;
+	using Militia = FullEngineCoopClientMapMilitiaBoxes;
+	ClipBlitsToMapViewRegion();
+	for (std::uint8_t x = 1; x <= 16; ++x)
+		for (std::uint8_t y = 1; y <= 16; ++y)
+		{
+			const std::size_t sector = CoopSession::CoopCampaignMapSector(x, y);
+			Militia::Frames frames{};
+			const std::size_t count = Militia::frames(map.militia[sector], frames);
+			for (std::size_t place = 0; place < count; ++place)
+			{
+				DrawSquadBox(boxes, frames[place], {x, y}, static_cast<unsigned>(place));
+				++Drawn.militiaBoxes;
+				++Drawn.militiaKinds[static_cast<std::size_t>(Militia::rankOf(frames[place]))];
+			}
+			Drawn.militiaPlaces[sector] = static_cast<std::uint8_t>(count);
+		}
+	RestoreClipRegionToFullScreen();
+}
 // The prompt's prepared popup box and its text, and stock's overlay state:
 // whether it shows, where it appeared, and the destination and time it was
 // last started for.
@@ -254,6 +295,17 @@ std::int32_t PromptX = 0, PromptY = 0;
 FullEngineCoopClientMapPlot::Sector PromptFor;
 std::uint64_t PromptStarted = 0;
 
+// The map note's prepared popup box and text (M1b), and stock's overlay
+// state: whether it shows, whether it has its place and where, and its time:
+// the milliseconds counted so far, the clock at the last count and whether
+// the player's pause stood then.
+INT32 NoteBox = -1;
+std::wstring NoteText;
+UINT16 NoteWidth = 0, NoteHeight = 0;
+bool NoteShown = false, NotePlaced = false, NotePaused = false;
+std::int32_t NoteX = 0, NoteY = 0;
+std::uint64_t NoteElapsed = 0, NoteClock = 0;
+
 // Stock's "Game Paused" box (S5c), prepared once while it shows.
 INT32 PausedBox = -1;
 UINT16 PausedWidth = 0, PausedHeight = 0;
@@ -263,6 +315,27 @@ void RemovePaused() noexcept
 	if (PausedBox != -1) RemoveMercPopupBoxFromIndex(static_cast<UINT32>(PausedBox));
 	PausedBox = -1;
 	Drawn.paused = false;
+}
+
+void RemoveNote() noexcept
+{
+	if (NoteBox != -1) RemoveMercPopupBoxFromIndex(static_cast<UINT32>(NoteBox));
+	NoteBox = -1;
+	NoteText.clear();
+	NoteShown = NotePlaced = false;
+	Drawn.note = false;
+}
+
+// CalcUIMessageDuration: 1000 ms and 50 ms per character.
+std::uint64_t NoteDuration() noexcept
+{
+	return 1000 + 50 * static_cast<std::uint64_t>(NoteText.size());
+}
+
+// The note's time counted up to `nowMs`: it stands still while the player's pause stands.
+std::uint64_t NoteTime(std::uint64_t nowMs) noexcept
+{
+	return NoteElapsed + (NotePaused || nowMs < NoteClock ? 0 : nowMs - NoteClock);
 }
 
 void RemovePrompt() noexcept
@@ -347,6 +420,13 @@ bool FullEngineCoopClientStrategicMapReady() noexcept
 			std::fputs("[co-op client] the stock strategic map could not be loaded; the map phase stays text-only\n", stderr);
 			std::fflush(stderr);
 		}
+		// The militia sheet loads once, after the map's own pictures (M1b).
+		else if (!LoadMilitiaSheet())
+		{
+			std::fputs("[co-op client] stock's militia sheet could not be loaded; the map draws no militia boxes\n", stderr);
+			std::fflush(stderr);
+		}
+		else MilitiaSheet = true;
 	}
 	return MapLoad == Load::Ready;
 }
@@ -420,6 +500,100 @@ void RenderFullEngineCoopClientMapPrompt(const wchar_t* text, FullEngineCoopClie
 	Drawn.prompt = true;
 	Drawn.promptX = PromptX;
 	Drawn.promptY = PromptY;
+}
+
+void BeginFullEngineCoopClientMapNote(const wchar_t* text, std::uint64_t nowMs) noexcept
+{
+	if (text == nullptr || *text == L'\0' || MapLoad != Load::Ready) return;
+	const std::wstring next(text, (std::min)(std::wcslen(text), std::size_t(511)));
+	// BeginMapUIMessage prepares the box again with the new text; the overlay
+	// keeps its place while one shows.
+	if (NoteBox != -1 && next != NoteText)
+	{
+		RemoveMercPopupBoxFromIndex(static_cast<UINT32>(NoteBox));
+		NoteBox = -1;
+	}
+	if (!NoteShown) NotePlaced = false;
+	NoteText = next;
+	// Stock restarts the time (guiUIMessageTime, guiUIMessageTimeDelay).
+	NoteElapsed = 0;
+	NoteClock = nowMs;
+	NoteShown = true;
+	Drawn.noteEnd = FullEngineCoopClientMapNoteEnd::None;
+}
+
+void EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd why) noexcept
+{
+	if (NoteShown) Drawn.noteEnd = why;
+	RemoveNote();
+}
+
+bool FullEngineCoopClientMapNoteShown(std::uint64_t nowMs) noexcept
+{
+	return NoteShown && NoteTime(nowMs) <= NoteDuration();
+}
+
+void UpdateFullEngineCoopClientMapNote(bool mapShown, bool paused, std::uint64_t nowMs) noexcept
+{
+	if (!mapShown || MapLoad != Load::Ready)
+	{
+		EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Hidden);
+		return;
+	}
+	NoteElapsed = NoteShown ? NoteTime(nowMs) : 0;
+	NoteClock = nowMs;
+	NotePaused = paused;
+	// MonitorMapUIMessage: gone after CalcUIMessageDuration.
+	if (NoteShown && NoteElapsed > NoteDuration()) EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Timeout);
+}
+
+void RenderFullEngineCoopClientMapNote() noexcept
+{
+	if (!NoteShown || MapLoad != Load::Ready)
+	{
+		Drawn.note = false;
+		return;
+	}
+	if (NoteBox == -1)
+	{
+		CHAR16 message[512];
+		const std::size_t length = (std::min)(NoteText.size(), std::size_t(511));
+		std::copy(NoteText.begin(), NoteText.begin() + static_cast<std::ptrdiff_t>(length), message);
+		message[length] = L'\0';
+		// As BeginMapUIMessage prepares it.
+		SetPrepareMercPopupFlags(MERC_POPUP_PREPARE_FLAGS_TRANS_BACK | MERC_POPUP_PREPARE_FLAGS_MARGINS);
+		NoteBox = PrepareMercPopupBox(-1, BASIC_MERC_POPUP_BACKGROUND, BASIC_MERC_POPUP_BORDER, message, 200, 10, 0, 0,
+			&NoteWidth, &NoteHeight);
+		if (NoteBox == -1)
+		{
+			// No popup box free: the note waits for one, as the prompt does.
+			Drawn.note = false;
+			return;
+		}
+		// MSG_MAP_UI_POSITION_MIDDLE, set as the overlay is registered: a note
+		// begun while another shows keeps its place.
+		if (!NotePlaced)
+		{
+			NoteX = 20 + UI_MAP.ViewRegion.x + (UI_MAP.ViewRegion.width - NoteWidth) / 2;
+			NoteY = UI_MAP.ViewRegion.y + (UI_MAP.ViewRegion.height - NoteHeight) / 2;
+			NotePlaced = true;
+		}
+	}
+	// RenderUIMessage: shade the area first, then the see-through box.
+	ShadowVideoSurfaceRect(FRAME_BUFFER, NoteX, NoteY, NoteX + NoteWidth - 2, NoteY + NoteHeight - 2);
+	if (!RenderMercPopUpBoxFromIndex(NoteBox, static_cast<INT16>(NoteX), static_cast<INT16>(NoteY), FRAME_BUFFER))
+	{
+		// The box is gone (another screen cleared the popup boxes): prepare it again next frame.
+		NoteBox = -1;
+		Drawn.note = false;
+		return;
+	}
+	Drawn.note = true;
+	Drawn.noteX = NoteX;
+	Drawn.noteY = NoteY;
+	Drawn.noteText = {};
+	std::copy(NoteText.begin(), NoteText.begin() +
+		static_cast<std::ptrdiff_t>((std::min)(NoteText.size(), Drawn.noteText.size() - 1)), Drawn.noteText.begin());
 }
 
 void RenderFullEngineCoopClientMapPaused(bool shown) noexcept
@@ -546,6 +720,11 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 	DrawMapIndexBigMap(selectedYellow ? TRUE : FALSE);
 	// The filters' layers (S6a), in DrawMap's order: towns before teams.
 	Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount) : 0;
+	Drawn.militiaBoxes = 0;
+	Drawn.militiaKinds = {};
+	Drawn.militiaPlaces = {};
+	// Stock's militia boxes with Militia on (M1b), after the towns as DrawMap draws them.
+	if (layers.militia && layers.campaignMap != nullptr && layers.campaignMap->available) DrawMilitia(*layers.campaignMap);
 	Drawn.boxes = Drawn.arrows = Drawn.routes = 0;
 	Drawn.boxKinds = {};
 	// Stock's ShowTeamAndVehicles (F2): per sector the team's on-duty,

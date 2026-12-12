@@ -1224,6 +1224,16 @@ bool FullEngineCoopClientRuntime::campaignTeam(CoopSession::CoopCampaignTeam& ou
 	return true;
 }
 
+bool FullEngineCoopClientRuntime::campaignMap(CoopSession::CoopCampaignMap& output) const noexcept
+{
+	output = {};
+	if (!campaignReady() || failed()) return false;
+	const auto* map = impl_->composition->client.campaignMap();
+	if (!map) return false;
+	output = *map;
+	return true;
+}
+
 bool FullEngineCoopClientRuntime::campaignTeamNickname(std::uint16_t profile, std::array<wchar_t,32>& output) const noexcept
 {
 	output = {};

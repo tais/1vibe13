@@ -48,8 +48,10 @@ public:
 	// ToggleShowMilitiaMode, ToggleAirspaceMode, ToggleItemsFilter). Turning a
 	// filter on turns the ones it excludes off; turning one off turns nothing
 	// on. True when stock ends a route being plotted with it
-	// (AbortMovementPlottingMode): each press that turns airspace on, and
-	// Items on.
+	// (AbortMovementPlottingMode): each press that turns airspace on, Items
+	// on, and Militia on (stock's CheckIfPlottingForCharacterWhileAirCraft
+	// aborts a merc's route, plotting or confirming, in the same frame while
+	// Militia is on).
 	bool press(Filter filter) noexcept
 	{
 		switch (filter)
@@ -65,7 +67,7 @@ public:
 				else turnOnTeams();
 				return false;
 			case Filter::Militia:
-				if (flip(Filter::Militia)) { set(Filter::Teams, false); set(Filter::Items, false); }
+				if (flip(Filter::Militia)) { set(Filter::Teams, false); set(Filter::Items, false); return true; }
 				return false;
 			case Filter::Airspace:
 				// From the coloured SAM sites back to normal; stock ends only a

@@ -1,6 +1,7 @@
 #include "FullEngineCoopAdmissionListener.h"
 #include "CoopCampaignStatus.h"
 #include "CoopCampaignGroups.h"
+#include "CoopCampaignMap.h"
 
 #include <SDL3/SDL.h>
 
@@ -277,6 +278,7 @@ struct LiveClient
 	Capture campaignReject;
 	Capture campaignStatus;
 	Capture campaignGroups;
+	Capture campaignMap;
 	Capture campaignTimeResult;
 	Capture campaignActionResult;
 	Capture campaignEconomy;
@@ -318,6 +320,7 @@ bool StartClient(LiveClient& client, std::uint16_t port)
 		!client.peer->RegisterMessage(
 			CoopCampaignStatusMessageName, CaptureMessage, &client.campaignStatus) ||
 		!client.peer->RegisterMessage(CoopCampaignGroupsMessageName, CaptureMessage, &client.campaignGroups) ||
+		!client.peer->RegisterMessage(CoopCampaignMapMessageName, CaptureMessage, &client.campaignMap) ||
 		!client.peer->RegisterMessage(CoopCampaignTimeResultMessageName, CaptureMessage, &client.campaignTimeResult) ||
 		!client.peer->RegisterMessage(CoopCampaignActionResultMessageName, CaptureMessage, &client.campaignActionResult) ||
 		!client.peer->RegisterMessage(CoopCampaignEconomyMessageName, CaptureMessage, &client.campaignEconomy) ||
@@ -1095,6 +1098,16 @@ void TestAuthenticatedCampaignQueueAndTargetedDelivery()
 	CHECK(!listener.sendToPeer(admitted.peerIdentity, CoopCampaignGroupsMessageName, groups.data(), CoopCampaignGroupsHeaderSize - 1) &&
 		!listener.sendToPeer(admitted.peerIdentity, CoopCampaignGroupsMessageName, groups.data(), groups.size() + 1) &&
 		!listener.sendToPeer(PeerIdentity{}, CoopCampaignGroupsMessageName, groups.data(), groups.size()), "group unicast rejects unauthenticated recipient and out-of-bound widths");
+	CoopCampaignMapBytes map{}; map.fill(0x4du);
+	CHECK(listener.sendToPeer(admitted.peerIdentity, CoopCampaignMapMessageName, map.data(), map.size()) &&
+		listener.sendToPeer(admitted.peerIdentity, CoopCampaignMapMessageName, map.data(), CoopCampaignMapHeaderSize) &&
+		PumpManyUntil(listener, {&client}, [&] { return client.campaignMap.count == 2; }) &&
+		client.campaignMap.bytes == std::vector<std::uint8_t>(map.begin(), map.begin() + CoopCampaignMapHeaderSize),
+		"the map record unicasts intact to the authenticated peer at both its widths (M1b)");
+	CHECK(!listener.sendToPeer(admitted.peerIdentity, CoopCampaignMapMessageName, map.data(), CoopCampaignMapHeaderSize - 1) &&
+		!listener.sendToPeer(admitted.peerIdentity, CoopCampaignMapMessageName, map.data(), map.size() + 1) &&
+		!listener.sendToPeer(PeerIdentity{}, CoopCampaignMapMessageName, map.data(), map.size()),
+		"the map record rejects an unauthenticated recipient and out-of-bound widths");
 	status.fill(0x59u);
 	CHECK(listener.sendToPeer(admitted.peerIdentity, CoopCampaignStatusMessageName, status.data(), status.size()) &&
 		PumpManyUntil(listener, {&client}, [&] { return client.campaignStatus.count == 1; }) &&

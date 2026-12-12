@@ -24,6 +24,7 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopMissionBootstrap.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopCampaignGroups.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopCampaignTeam.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopCampaignMap.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopArrival.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopConversation.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopMessageLog.cpp"

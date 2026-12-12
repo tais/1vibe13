@@ -5,6 +5,7 @@
 #include "FullEngineCoopClientMapPlot.h"
 
 #include <Multiplayer/CoopCampaignTeam.h>
+#include <Multiplayer/CoopCampaignMap.h>
 
 #include <array>
 #include <cstddef>
@@ -29,13 +30,16 @@ bool FullEngineCoopClientStrategicMapReady() noexcept;
 // Towns: the town names and the grey lines around each shown town; the
 // Screen gives stock's town names by town id (stock's pTownNames). The boxes
 // come from the replicated team (F2), null while it is not known for the
-// session.
+// session. Militia (M1b): stock's militia boxes from the server's map record,
+// null while it is not known for the session.
 struct FullEngineCoopClientMapLayers
 {
 	bool teams = true, towns = true;
 	const wchar_t* const* townNames = nullptr;
 	std::size_t townNameCount = 0;
 	const CoopSession::CoopCampaignTeam* team = nullptr;
+	bool militia = false;
+	const CoopSession::CoopCampaignMap* campaignMap = nullptr;
 };
 // `selected` is the team list's selected sector (S2a), drawn as stock's yellow
 // box with its labels lit, none while a route is plotted; `selectedYellow`
@@ -48,6 +52,9 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 	const FullEngineCoopClientMapEta* eta) noexcept;
 // The map frame's left and right edges and its bottom on the screen (stock's UI_MAP.BorderRegion).
 bool FullEngineCoopClientMapFrame(std::int32_t& left, std::int32_t& right, std::int32_t& bottom) noexcept;
+// How the last map note ended (M1b): an input (stock's CancelMapUIMessage),
+// its time, or the map hiding.
+enum class FullEngineCoopClientMapNoteEnd : std::uint8_t { None, Input, Timeout, Hidden };
 // What the last frame drew: whether the map was drawn, and the plot's route
 // (stock strategic indices) when one was drawn.
 struct FullEngineCoopClientMapDrawn
@@ -79,6 +86,18 @@ struct FullEngineCoopClientMapDrawn
 	// The boxes drawn by kind (F2): stock's yellow on-duty boxes, dull yellow
 	// assigned ones and white vehicles, a 10x box counting as one.
 	std::array<std::uint32_t, 3> boxKinds{};
+	// Stock's militia boxes as last drawn (M1b): all of them, by rank in the
+	// record's order (green, regular, elite; a 10x box counting as one), and
+	// the places drawn per sector in CoopCampaignMapSector order.
+	std::uint32_t militiaBoxes = 0;
+	std::array<std::uint32_t, CoopSession::CoopCampaignMilitiaRanks> militiaKinds{};
+	std::array<std::uint8_t, CoopSession::CoopCampaignMapSectors> militiaPlaces{};
+	// The map note (M1b), when drawn: its top-left corner and text, and how
+	// the last one ended.
+	bool note = false;
+	std::int32_t noteX = 0, noteY = 0;
+	std::array<wchar_t, 128> noteText{};
+	FullEngineCoopClientMapNoteEnd noteEnd = FullEngineCoopClientMapNoteEnd::None;
 };
 const FullEngineCoopClientMapDrawn& GetFullEngineCoopClientMapDrawn() noexcept;
 // The surface sector under a screen point (stock's GetMapXY).
@@ -102,6 +121,30 @@ bool FullEngineCoopClientMapRouteBetween(FullEngineCoopClientMapPlot::Sector fro
 // clock; null text (or no map) removes the box.
 void RenderFullEngineCoopClientMapPrompt(const wchar_t* text, FullEngineCoopClientMapPlot::Sector destination,
 	std::uint64_t nowMs) noexcept;
+// Stock's map message in the middle position (M1b; the note
+// ToggleShowMilitiaMode puts up through MapScreenMessage, BeginMapUIMessage
+// with MSG_MAP_UI_POSITION_MIDDLE, RenderUIMessage, MonitorMapUIMessage and
+// CancelMapUIMessage): `text` in a merc popup box on a shaded backing,
+// centred in the map. A new note restarts the time and keeps the place of
+// one still showing. It hides after stock's 1000 + 50 ms per character,
+// counted while the player's pause does not stand (stock's GetJA2Clock
+// stands still under PauseTime). Its own box, not the prompt's: stock's
+// single shared overlay and this box differ only when two map messages
+// overlap, which M1b cannot produce; a later map message must reuse this
+// one slot with stock's rules (replace the text, restart the time, keep the
+// place) instead of adding boxes.
+void BeginFullEngineCoopClientMapNote(const wchar_t* text, std::uint64_t nowMs) noexcept;
+// Ends the note now (stock's CancelMapUIMessage) and records why, if it showed.
+void EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd why) noexcept;
+// Whether the note shows: begun, not ended and its time not over.
+bool FullEngineCoopClientMapNoteShown(std::uint64_t nowMs) noexcept;
+// The note's bookkeeping, every frame where the prompt's call is: it ends
+// Hidden while the map is not drawn and Timeout when its time is over;
+// `paused` (the player's pause) stops its time.
+void UpdateFullEngineCoopClientMapNote(bool mapShown, bool paused, std::uint64_t nowMs) noexcept;
+// Draws the note where stock's overlay comes in the frame: over the map's
+// panels and menus, under the message boxes.
+void RenderFullEngineCoopClientMapNote() noexcept;
 // Stock's "Game Paused" box while the player's pause stands (S5c;
 // CreateDestroyScreenMaskForPauseGame, RenderPausedGameBox): stock's
 // PausedGame text in a 300 px merc popup box centred on the screen. Call it

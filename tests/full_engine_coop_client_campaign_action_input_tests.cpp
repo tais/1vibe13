@@ -6,6 +6,7 @@
 #include <Ja2/FullEngineCoopClientMapEta.h>
 #include <Ja2/FullEngineCoopClientMapFilters.h>
 #include <Ja2/FullEngineCoopClientMapSquadBoxes.h>
+#include <Ja2/FullEngineCoopClientMapMilitiaBoxes.h>
 #include <Ja2/FullEngineCoopClientMapMessages.h>
 #include <Ja2/FullEngineCoopClientMapTime.h>
 #include <Ja2/FullEngineCoopClientMapTimeLead.h>
@@ -1561,8 +1562,8 @@ void MapFilters()
 	CHECK(!filters.press(Filter::Mines) && shows(filters, false, true, true, false, false), "Mines on");
 	CHECK(!filters.press(Filter::Towns) && shows(filters, true, false, true, false, false), "Towns on turns Mines off");
 	CHECK(!filters.press(Filter::Mines) && shows(filters, false, true, true, false, false), "Mines on turns Towns off");
-	CHECK(!filters.press(Filter::Militia) && shows(filters, false, true, false, true, false),
-		"Militia on turns Teams off");
+	CHECK(filters.press(Filter::Militia) && shows(filters, false, true, false, true, false),
+		"Militia on turns Teams off and ends a plot");
 	CHECK(!filters.press(Filter::Teams) && shows(filters, false, true, true, false, false),
 		"Teams on turns Militia off");
 	CHECK(!filters.press(Filter::Teams) && shows(filters, false, true, false, false, false),
@@ -1573,8 +1574,11 @@ void MapFilters()
 	(void)filters.press(Filter::Items);
 	CHECK(!filters.press(Filter::Teams) && shows(filters, false, false, true, false, false), "Teams on turns Items off");
 	(void)filters.press(Filter::Items);
-	CHECK(!filters.press(Filter::Militia) && shows(filters, false, false, false, true, false),
-		"Militia on turns Items off");
+	CHECK(filters.press(Filter::Militia) && shows(filters, false, false, false, true, false),
+		"Militia on turns Items off and ends a plot");
+	CHECK(!filters.press(Filter::Militia) && shows(filters, false, false, false, false, false),
+		"Militia off turns nothing on and leaves a plot");
+	(void)filters.press(Filter::Militia);
 	(void)filters.press(Filter::Items);
 	CHECK(!filters.press(Filter::Mines) && shows(filters, false, true, false, false, false), "Mines on turns Items off");
 	CHECK(filters.press(Filter::Items) && filters.on(Filter::Items), "Items on again");
@@ -1710,6 +1714,55 @@ void SquadBoxes()
 	CHECK(Boxes::kindOf(0) == Kind::OnDuty && Boxes::kindOf(12) == Kind::OnDuty && Boxes::kindOf(2) == Kind::Assigned &&
 		Boxes::kindOf(13) == Kind::Assigned && Boxes::kindOf(4) == Kind::Vehicle && Boxes::kindOf(14) == Kind::Vehicle,
 		"each frame's kind");
+}
+
+// Stock's militia boxes on the map (M1b, DrawTownMilitiaForcesOnMap) and the
+// note ToggleShowMilitiaMode puts up when Militia turns on.
+void MapMilitiaBoxes()
+{
+	using Militia = FullEngineCoopClientMapMilitiaBoxes;
+	using Rank = Militia::Rank;
+	Militia::Counts counts{};
+	Militia::Frames frames{};
+	CHECK(Militia::frames(counts, frames) == 0, "no militia, no box");
+	counts = {10, 0, 0};
+	CHECK(Militia::frames(counts, frames) == 1 && frames[0] == 14, "ten greens: one green 10x box");
+	counts = {3, 12, 25};
+	const std::uint16_t mixed[] = {16, 16, 7, 7, 7, 7, 7, 15, 6, 6, 5, 5, 5};
+	bool same = Militia::frames(counts, frames) == 13;
+	for (std::size_t place = 0; same && place < 13; ++place) same = frames[place] == mixed[place];
+	CHECK(same, "elites first, then regulars, then greens, a 10x box per ten, then a box per one");
+	counts = {0, 0, 299};
+	same = Militia::frames(counts, frames) == Militia::Places && frames[29] == 7;
+	for (std::size_t place = 0; same && place < 29; ++place) same = frames[place] == 16;
+	CHECK(same, "29 elite 10x boxes, then one elite box at the last place");
+	counts = {0, 0, 65535};
+	same = Militia::frames(counts, frames) == Militia::Places;
+	for (std::size_t place = 0; same && place < Militia::Places; ++place) same = frames[place] == 16;
+	counts = {29, 19, 19};
+	CHECK(same && Militia::frames(counts, frames) == Militia::Places && frames[0] == 16 && frames[10] == 15 &&
+		frames[20] == 14 && frames[22] == 5 && frames[29] == 5, "no place from 30 on");
+	CHECK(Militia::rankOf(5) == Rank::Green && Militia::rankOf(14) == Rank::Green &&
+		Militia::rankOf(6) == Rank::Regular && Militia::rankOf(15) == Rank::Regular &&
+		Militia::rankOf(7) == Rank::Elite && Militia::rankOf(16) == Rank::Elite &&
+		Militia::frame(Rank::Green, false) == 5 && Militia::frame(Rank::Elite, true) == 16, "each frame's rank");
+
+	using Note = Militia::Note;
+	CoopCampaignMap map;
+	CHECK(Militia::note(nullptr) == Note::None && Militia::note(&map) == Note::None,
+		"no note without the session's record or with an unavailable one");
+	map.available = true;
+	CHECK(Militia::note(&map) == Note::NoMilitia, "no militia and nobody training: stock's no-militia line");
+	map.militiaTraining = true;
+	CHECK(Militia::note(&map) == Note::Training, "nobody trained yet but someone training: stock's training line");
+	map.anyMilitia = true;
+	CHECK(Militia::note(&map) == Note::None, "with militia stock puts up no note");
+
+	// S1: Militia on during a merc's plot ends the plot; the Screen then
+	// begins no note (stock's abort ends it in the same frame).
+	FullEngineCoopClientMapFilters filters;
+	CHECK(filters.press(FullEngineCoopClientMapFilter::Militia) && !filters.press(FullEngineCoopClientMapFilter::Militia),
+		"Militia on ends a plot, Militia off does not");
 }
 
 void MapTime()
@@ -2025,4 +2078,4 @@ void MapEta()
 		"the plot's end clears the box");
 }
 
-int main() { MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapNotice(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapNotice(); MapBattle(); return failures ? 1 : 0; }
