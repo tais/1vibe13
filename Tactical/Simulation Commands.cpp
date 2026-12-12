@@ -286,7 +286,11 @@ namespace
 				SEEN_CURRENTLY)
 			return false;
 
+		// A bayonet is no shot: FireWeapon turns the mode into a blade attack
+		// and UseBlade strikes whoever stands on the tile, at any distance.
 		if (resolvedSoldier->attackSelection().hand() != HANDPOS ||
+			resolvedSoldier->attackSelection().weaponMode() ==
+				WM_ATTACHED_BAYONET ||
 			!FireSequenceIdle(*resolvedSoldier) ||
 			resolvedSoldier->fireControl().reloading())
 			return false;
@@ -2344,8 +2348,10 @@ namespace
 			(CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active &&
 			 !IsJa2TacticalInterruptActorEligible(command.soldier)) ||
 			soldier->position().gridNo() == command.targetGrid ||
-			soldier->attackSelection().hand() != HANDPOS || !FireSequenceIdle(*soldier) ||
-			soldier->fireControl().reloading())
+			soldier->attackSelection().hand() != HANDPOS ||
+			// A bayonet's blade attack at a distant tile, as in the aimed fire.
+			soldier->attackSelection().weaponMode() == WM_ATTACHED_BAYONET ||
+			!FireSequenceIdle(*soldier) || soldier->fireControl().reloading())
 			return nullptr;
 		const OBJECTTYPE& hand = soldier->inventory()[HANDPOS];
 		if (!hand.exists() || hand.usItem != command.expectedHandItem || command.expectedHandItem >= MAXITEMS ||

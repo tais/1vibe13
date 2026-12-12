@@ -1178,6 +1178,95 @@ void PollCombatBurstSeed()
 	std::fflush(stdout);
 }
 
+// Fixture-only (JA2_COOP_ENTRY_COMBAT_BAYONET=1, starter-victory mode): in the
+// untouched starter battle, once the four player mercs are in A9 with enemies
+// present and the player's turn has come, put a loaded gun from the game data
+// with a blade from the game data fitted as its bayonet (stock ValidAttachment
+// and AttachObject) in every player merc's hand, set to the bayonet mode
+// through the stock mode change. Then put the first merc two tiles from the
+// nearest enemy, with the tile between them free: the blade's walk-up there
+// is affordable, so only the mode can stop a stab from two tiles away.
+void PollCombatBayonetSeed()
+{
+	static bool seeded = false;
+	static std::chrono::steady_clock::time_point since{};
+	if (seeded || !std::getenv("JA2_COOP_ENTRY_COMBAT_BAYONET") || !gfProgramIsRunning) return;
+	if (!IsJa2TacticalWorldLoaded() || gWorldSectorX != 9 || gWorldSectorY != 1 || gbWorldSectorZ ||
+		!NumEnemiesInAnySector(9, 1, 0) || !IsJa2TacticalCombatActive() || GetJa2TacticalCurrentTeam() != OUR_TEAM)
+	{ since = {}; return; }
+	std::vector<TacticalActor*> mercs;
+	for (SoldierID slot = gTacticalStatus.Team[OUR_TEAM].bFirstID; slot <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++slot)
+	{
+		auto* actor = GetJa2SoldierRepository().resolve(slot);
+		if (actor && actor->roster().active() && actor->roster().inSector() && actor->vitals().health() >= OKLIFE)
+			mercs.push_back(actor);
+	}
+	if (mercs.size() < 4) { since = {}; return; }
+	const auto now = std::chrono::steady_clock::now();
+	if (since == std::chrono::steady_clock::time_point{}) { since = now; return; }
+	if (now - since < std::chrono::seconds(2)) return;
+	seeded = true;
+	UINT16 gun = 0, bayonet = 0;
+	for (UINT16 item = 1; item < MAXITEMS && !bayonet; ++item)
+	{
+		if (Item[item].usItemClass != IC_GUN || Weapon[Item[item].ubClassIndex].NoSemiAuto || EXPLOSIVE_GUN(item) ||
+			!DefaultMagazine(item)) continue;
+		for (UINT16 blade = 1; blade < MAXITEMS && !bayonet; ++blade)
+			if (Item[blade].usItemClass == IC_BLADE && ValidAttachment(blade, item)) { gun = item; bayonet = blade; }
+	}
+	if (!bayonet) { Finish(false, "combat bayonet fixture found no gun that takes a blade"); return; }
+	for (auto* merc : mercs)
+	{
+		OBJECTTYPE object, blade;
+		if (!CreateItem(gun, 100, &object) || !CreateItem(bayonet, 100, &blade))
+		{ Finish(false, "combat bayonet fixture could not create the gun and blade"); return; }
+		if (!object.AttachObject(nullptr, &blade, FALSE) || !IsWeaponAttached(&object, IC_BLADE))
+		{ Finish(false, "combat bayonet fixture: the stock attach refused the blade"); return; }
+		merc->inventory()[HANDPOS] = object;
+		merc->attackSelection().weaponMode() = WM_NORMAL;
+		for (int step = 0; step < NUM_WEAPON_MODES && merc->attackSelection().weaponMode() != WM_ATTACHED_BAYONET; ++step)
+			ChangeWeaponMode(merc);
+		if (merc->attackSelection().weaponMode() != WM_ATTACHED_BAYONET)
+		{ Finish(false, "combat bayonet fixture: the stock mode change never reached the bayonet"); return; }
+	}
+	TacticalActor* const merc = mercs[0];
+	const INT32 origin = merc->position().gridNo();
+	TacticalActor* enemy = nullptr;
+	INT32 site = NOWHERE;
+	INT32 nearest = INT32_MAX;
+	for (SoldierID id = gTacticalStatus.Team[ENEMY_TEAM].bFirstID; id <= gTacticalStatus.Team[ENEMY_TEAM].bLastID; ++id)
+	{
+		auto* candidate = GetJa2SoldierRepository().resolve(id);
+		if (!candidate || OK_ENEMY_MERC(candidate) == FALSE || candidate->position().level() != 0) continue;
+		const INT32 distance = PythSpacesAway(origin, candidate->position().gridNo());
+		if (distance >= nearest) continue;
+		for (UINT8 direction = 0; direction < NUM_WORLD_DIRECTIONS; ++direction)
+		{
+			const INT32 between = NewGridNo(candidate->position().gridNo(), DirectionInc(direction));
+			const INT32 grid = NewGridNo(between, DirectionInc(direction));
+			if (between == candidate->position().gridNo() || grid == between || TileIsOutOfBounds(between) ||
+				TileIsOutOfBounds(grid) || !NewOKDestination(merc, between, TRUE, 0) ||
+				(grid != origin && !NewOKDestination(merc, grid, TRUE, 0)))
+				continue;
+			nearest = distance;
+			enemy = candidate;
+			site = grid;
+			break;
+		}
+	}
+	if (!enemy || (site != origin && !TeleportSoldier(merc, site, TRUE)))
+	{ Finish(false, "combat bayonet fixture found no free tile two tiles from an enemy"); return; }
+	std::printf("[co-op entry test] combat bayonet seeded: mercs=%zu; gun=%u; bayonet=%u; mode=%d; magazine=%u\n",
+		mercs.size(), unsigned(gun), unsigned(bayonet), int(merc->attackSelection().weaponMode()),
+		unsigned(merc->inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft));
+	const auto mercId = GetJa2TacticalEntityId(*merc);
+	const auto enemyId = GetJa2TacticalEntityId(*enemy);
+	std::printf("[co-op entry test] combat bayonet placed: actor=%u:%u; grid=%d; enemy=%u:%u; enemy-grid=%d\n",
+		unsigned(mercId.slot), unsigned(mercId.incarnation), merc->position().gridNo(), unsigned(enemyId.slot),
+		unsigned(enemyId.incarnation), enemy->position().gridNo());
+	std::fflush(stdout);
+}
+
 // Fixture-only (JA2_COOP_ENTRY_COMBAT_GRENADE=1, starter-victory mode): in the
 // untouched starter battle, once the four player mercs are in A9 with enemies
 // present, put two fragmentation grenades from the game data in every player
@@ -2256,6 +2345,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollDrassenSeed();
 	PollRepairSeed();
 	PollCombatBurstSeed();
+	PollCombatBayonetSeed();
 	PollCombatGrenadeSeed();
 	PollComplexItemsSeed();
 	PollAttachSeed();

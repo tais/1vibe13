@@ -9436,6 +9436,23 @@ require_ordered_fragments(coop_squad_boxes_screen_source
   "layers.team = MapTeamKnown ? &MapTeamReplica : nullptr;"
   "RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered, selected, yellow, layers);")
 
+# Bayonet gap (found in 11.28): co-op's aimed fire and its fire at a tile take
+# a gun in the hand. In the bayonet mode stock's FireWeapon turns the shot into
+# a blade attack and UseBlade strikes whoever stands on the tile at any
+# distance, so both resolvers (admission and execution) refuse the mode.
+foreach(coop_bayonet_resolver IN ITEMS
+    "bool ResolveAimedFirearmAttack(\n\t\tconst AimedFirearmAttackCommand& command,\n\t\tTacticalActor*& soldier,\n\t\tTacticalActor*& target) noexcept"
+    "TacticalActor* ResolveAuthoritativeFireAtTile(const AuthoritativeFireAtTileCommand& command) noexcept")
+  extract_brace_bounded_slice(coop_traverse_command_source "${coop_bayonet_resolver}"
+    coop_bayonet_resolver_slice "Cannot bound a co-op fire resolver for the bayonet refusal")
+  require_ordered_fragments(coop_bayonet_resolver_slice
+    "Co-op gunfire must refuse a gun in the bayonet mode (UseBlade strikes at any distance)"
+    "attackSelection().hand() != HANDPOS ||"
+    "attackSelection().weaponMode() =="
+    "WM_ATTACHED_BAYONET ||"
+    "FireSequenceIdle(*")
+endforeach()
+
 # 11.26b: an exit tile is an obstacle to every route (TRAVELCOST_EXITGRID) but
 # stock's exit walk, which plans with gfPlotPathToExitGrid set (strategicmap.cpp,
 # JumpIntoAdjacentSector). The menu's OK walks the merc on that route: the

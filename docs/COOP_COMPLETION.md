@@ -9933,3 +9933,59 @@ Left:
   in the pre-battle panel (`gfDisplayPotentialRetreatPaths`). Co-op's panel
   has no retreat yet.
 - Mercs in the helicopter show in its icon in stock; co-op has no helicopter.
+
+## Server: a gun in the bayonet mode is no gunfire (the gap found in 11.28)
+
+With a bayonet fitted, stock's mode cycle offers `WM_ATTACHED_BAYONET`. In
+that mode stock's `FireWeapon` turns a shot into a blade attack
+(`usItemClass = IC_BLADE`), and `UseBlade` strikes whoever stands on the
+target tile without checking the distance. The attack's price is the
+blade's: `usedWeaponNumber` returns the bayonet in that mode, so
+`CalcTotalAPsToAttack` prices the walk to a tile next to the target and the
+stab. Co-op's aimed fire and its fire at a tile take the gun in the hand, so
+they accepted the mode wherever that walk was affordable: within a few tiles
+in turn-based combat, and at any distance in real time, where `EnoughPoints`
+counts no AP. The merc then stabbed from where it stood, and the server's
+attack tracker, which expects a shot from the hand gun, failed the session
+("native attack struck with a different weapon or actor"). A modified client
+could end everyone's game that way; the shipping client never sends it,
+because since 11.28 it offers no cursor in the bayonet mode.
+
+Now both resolvers refuse the mode: `ResolveAimedFirearmAttack` and
+`ResolveAuthoritativeFireAtTile`, each used at admission and again at
+execution. The shot preview's "possible" uses the same check, so it says no
+in the bayonet mode. The client is unchanged.
+
+Installed evidence: `full_engine_coop_installed_bayonet.py` (new). In the
+untouched starter battle, on the player's turn, the test host gave every merc
+a loaded gun from the game data (item 12) with a blade from the game data
+(item 37) fitted through the stock attach, set to the bayonet mode (9)
+through the stock mode change. It put merc 0:1 two tiles from enemy 263:10
+(grids 6291 and 6611), with the tile between them free. The owner, through
+the shipping controller:
+- the aimed fire at the enemy: `Rejected`, `GameplayRejected`;
+- the fire at the enemy's tile: the same;
+- for 1.5 s after each, on both clients: 100 AP, 30 rounds, the enemy's life
+  50;
+- one stock mode change: applied, single (0);
+- the same aimed shot: applied, one round spent on both clients (AP 100 to
+  68).
+
+Negative controls:
+- Probe with a host built without the two refusals: the server accepted the
+  aimed fire and exited with code 2, "co-op runtime failed: invalid state;
+  stage=tactical.attack; reason=native attack struck with a different weapon
+  or actor"; the probe failed. An earlier version of the probe chose the
+  nearest enemy, 11 rows away. The unfixed host refused that too, because
+  the blade's walk there was more than the merc's points, so that run proved
+  nothing. Hence the placement two tiles away.
+- Ratchet, on a copy of the tree without both refusals: the ratchet reported
+  both resolvers.
+- The probe's helpers have unit tests (`test_full_engine_coop_installed_bayonet.py`):
+  the seed and placement lines, the arming check on both clients, the tile
+  distance and the choice of exactly the placed pair.
+
+Left:
+- A bayonet attack has no co-op action. Stock attacks with the bayonet
+  through the knife cursor; co-op's melee takes only a blade or a fist in
+  the hand.
