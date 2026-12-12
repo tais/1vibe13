@@ -8649,6 +8649,74 @@ static int RunAuthoritativeFirstAidTests()
 		"existing authoritative Stop cancels the native medical association");
 	inspectService(medic, {}, "authoritative Stop clears projected providing and patient identity");
 	inspectService(patient, {}, "authoritative Stop clears the patient's projected recipient activity");
+	{
+		// Slice 10: a medic standing in stock's turn-based last stride kept at a
+		// route's end (NO_STANDING_ANIM_ADJUSTMENT_IN_COMBAT), or in a raised-
+		// weapon aim pose, begins as a standing medic does: the native start
+		// kneels first (KNEEL_DOWN, START_AID pending), and the startup proof
+		// reads that by the pose's height, never poisoning the world.
+		const BOOLEAN keptOption = gGameExternalOptions.fNoStandingAnimAdjustInCombat;
+		const auto keptFlags = medic.status().flags();
+		gGameExternalOptions.fNoStandingAnimAdjustInCombat = TRUE;
+		medic.status().flags() |= SOLDIER_PC;
+		for (UINT16 animation : {UINT16(WALKING), UINT16(KNEEL_DOWN), UINT16(AIM_RIFLE_STAND)})
+			gubAnimSurfaceIndex[REGMALE][animation] = 0;
+		INT16 centreX = 0, centreY = 0;
+		ConvertGridNoToCenterCellXY(medicGrid, &centreX, &centreY);
+		const auto standAt = [&](UINT16 animation, FLOAT offset, bool outOfPoints) {
+			medic.animationPlayback().state() = animation;
+			medic.animationIntent().clearPendingAnimations();
+			medic.animationIntent().clearDesiredHeight();
+			medic.pendingAction().clearAction();
+			medic.pathing().pathSize() = medic.pathing().pathIndex() = 0;
+			medic.pathing().finalDestinationGrid() = medic.pathing().destinationGrid() = medicGrid;
+			medic.position().worldX() = centreX + offset;
+			medic.position().worldY() = centreY;
+			medic.pathing().destinationX() = centreX;
+			medic.pathing().destinationY() = centreY;
+			medic.actionPoints().current() = 20;
+			patient.vitals().bleeding() = 50;
+			return TacticalActorRouteExecution::setOutOfActionPoints(medic, outOfPoints, false);
+		};
+		const auto stopAid = [&] {
+			BeginSimulationCommandFrameBudget(++frame, 32);
+			return TryDispatchSimulationCommandNow(SimulationCommand{StopMovementCommand{medicId,
+				SimulationCommandSource::NetworkPeer, TacticalCommandAuthorityPolicy::DedicatedCoop}}).status ==
+				SimulationCommandDispatchStatus::Applied && !medic.service().hasPartner() &&
+				!patient.service().hasProviders();
+		};
+		BeginFirstAidCommand fromStride;
+		CHECK(standAt(WALKING, 1.0f, true) && !TacticalActorRouteExecution::retainedLocomotionAtDestination(medic) &&
+			!PrepareBeginFirstAidCommand(medicId, patientId, fromStride) && !medic.service().hasPartner(),
+			"a stride short of its tile's centre is still walking: first aid waits for it");
+		CHECK(standAt(WALKING, 0.0f, true) && TacticalActorRouteExecution::retainedLocomotionAtDestination(medic) &&
+			PrepareBeginFirstAidCommand(medicId, patientId, fromStride) && fromStride.expectedAnimationState == WALKING,
+			"stock's kept last stride at the tile's centre is the idle boundary first aid prepares from");
+		const auto strideApplied = execute(fromStride);
+		CHECK(strideApplied.status == SimulationCommandDispatchStatus::Applied &&
+			medic.animationPlayback().state() == KNEEL_DOWN &&
+			medic.animationIntent().pendingAnimation() == START_AID &&
+			medic.service().partner() == patient.identity().id() && IsJa2TacticalWorldIntegrityValid(),
+			"first aid from the kept stride kneels into START_AID, as stock's pending first aid does on arrival");
+		CHECK(stopAid(), "the kept-stride aid stops like any other");
+		gGameExternalOptions.fNoStandingAnimAdjustInCombat = FALSE;
+		CHECK(standAt(WALKING, 0.0f, true) && !TacticalActorRouteExecution::retainedLocomotionAtDestination(medic) &&
+			!PrepareBeginFirstAidCommand(medicId, patientId, fromStride),
+			"without stock's retain option the same stride is no idle boundary");
+		gGameExternalOptions.fNoStandingAnimAdjustInCombat = TRUE;
+		BeginFirstAidCommand fromAim;
+		CHECK(standAt(AIM_RIFLE_STAND, 0.0f, false) && PrepareBeginFirstAidCommand(medicId, patientId, fromAim),
+			"first aid prepares from a raised weapon's aim pose");
+		const auto aimApplied = execute(fromAim);
+		CHECK(aimApplied.status == SimulationCommandDispatchStatus::Applied &&
+			medic.animationPlayback().state() == KNEEL_DOWN &&
+			medic.animationIntent().pendingAnimation() == START_AID && IsJa2TacticalWorldIntegrityValid(),
+			"first aid from a standing aim pose kneels into START_AID without poisoning the world");
+		CHECK(stopAid(), "the aim-pose aid stops like any other");
+		(void)standAt(CROUCHING, 0.0f, false);
+		medic.status().flags() = keptFlags;
+		gGameExternalOptions.fNoStandingAnimAdjustInCombat = keptOption;
+	}
 	// Re-establish only the canonical native relationship to isolate recipient
 	// cancellation. This is not another treatment-start or completion proof.
 	medic.service().beginProvidingTo(patient.identity().id());
@@ -10037,6 +10105,37 @@ int main( int argc, char** argv )
 		CHECK( !shouldRetain( FALSE, RUNNING ) && !shouldRetain( FALSE, SWATTING ) &&
 		       !shouldRetain( TRUE, STANDING ),
 		       "disabled or ineligible destination animation retention settles normally" );
+		// Slice 10: the co-op client knows the kept last strides by number
+		// (TacticalRetained*Animation). They must be exactly the retained
+		// moving animations, less the weapon-ready walks Overhead turns into
+		// an aim pose on arrival, each at the height the client pairs it with.
+		const UINT16 aimOnArrival[] = {
+			SIDE_STEP_WEAPON_RDY, SIDE_STEP_DUAL_RDY, WALKING_WEAPON_RDY,
+			WALKING_DUAL_RDY, WALKING_ALTERNATIVE_RDY, SIDE_STEP_ALTERNATIVE_RDY
+		};
+		const auto keptStride = []( UINT16 animation, UINT8 height )
+		{
+			return ( animation == TacticalRetainedWalkingAnimation ||
+			         animation == TacticalRetainedRunningAnimation ||
+			         animation == TacticalRetainedPistolRunningAnimation ) ? height == ANIM_STAND :
+			       animation == TacticalRetainedCrawlingAnimation && height == ANIM_PRONE;
+		};
+		bool keptStridesExact = true;
+		for ( UINT16 animation = 0; animation < NUMANIMATIONSTATES; ++animation )
+		{
+			const bool retainedMoving = ( gAnimControl[ animation ].uiFlags & ANIM_MOVING ) != 0 &&
+				shouldRetain( TRUE, animation );
+			const bool aims = std::find( std::begin( aimOnArrival ), std::end( aimOnArrival ), animation ) !=
+				std::end( aimOnArrival );
+			const bool known = keptStride( animation, gAnimControl[ animation ].ubHeight ) &&
+				gAnimControl[ animation ].ubHeight == gAnimControl[ animation ].ubEndHeight;
+			if ( ( retainedMoving && !aims ) != known )
+			{
+				keptStridesExact = false;
+			}
+		}
+		CHECK( keptStridesExact,
+		       "the co-op client's kept last strides are exactly stock's retained moving animations without an aim" );
 	}
 
 	{

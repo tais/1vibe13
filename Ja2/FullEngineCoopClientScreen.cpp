@@ -6,6 +6,7 @@
 #include "FullEngineCoopClientDoorMenuPolicy.h"
 #include "FullEngineCoopClientEdgeScroll.h"
 #include "FullEngineCoopClientItemWalk.h"
+#include "FullEngineCoopClientAidWalk.h"
 #include "FullEngineCoopClientHoverPolicy.h"
 #include "FullEngineCoopClientMedicalInput.h"
 #include "FullEngineCoopClientMessageLogPolicy.h"
@@ -1662,6 +1663,12 @@ void HandleActionRightClick(const FullEngineCoopClientPresentationView& presenta
 	Controller.cancelActionCursor();
 }
 
+// Stock's first-aid click on a patient the medic does not stand beside
+// (slice 10): the authority walks the medic to its action tile; once the
+// medic has stood still beside the patient for a moment, the click goes again,
+// now as the aid itself, once (FullEngineCoopClientAidWalk, RefreshAidWalk).
+FullEngineCoopClientAidWalk AidWalk;
+
 void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view, std::int32_t grid) noexcept
 {
@@ -1734,7 +1741,13 @@ void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentat
 			if (aid)
 			{
 				Controller.cancelActionCursor();
-				(void)Submit(aid, view);
+				// A patient the medic does not stand beside: the authority walks
+				// the medic there first, and the aid goes again on arrival
+				// (slice 10, RefreshAidWalk).
+				const auto* target = std::get_if<CoopSession::BeginFirstAidTacticalIntent>(&aid.payload);
+				const bool beside = target != nullptr && Controller.firstAidAdjacent(view, target->target);
+				if (Submit(aid, view) && target != nullptr && !beside)
+					AidWalk.arm(presentation.state.worldGeneration, aid.actor, target->target, view.outstandingCommandId);
 			}
 			return;
 		}
@@ -2033,6 +2046,41 @@ void RefreshItemWalk(const FullEngineCoopClientPresentationView& presentation,
 	const std::uint64_t now = FullEngineCoopClientMessageClock();
 	if (ItemWalk.update(seen, now))
 		ItemWalk.sent(Submit(Controller.pickUpAtFeet(view, ItemWalk.grid()), view), now);
+}
+
+// Once the medic who walked has stood still beside the patient for a moment,
+// its walk finished and both settled, the aid click goes again, now as the aid
+// itself, once.
+void RefreshAidWalk(const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view) noexcept
+{
+	if (!AidWalk.armed()) return;
+	using Answer = FullEngineCoopClientAidWalk::Answer;
+	using Status = CoopSession::CoopTacticalIntentReceiptStatus;
+	FullEngineCoopClientAidWalk::Seen seen;
+	seen.world = presentation.state.worldGeneration;
+	seen.selected = Controller.selectedActor();
+	seen.outstanding = view.outstandingCommandId;
+	if (!AidWalk.walking() && presentation.hasLastReceipt &&
+		presentation.lastReceipt.commandId == AidWalk.command())
+	{
+		const Status status = presentation.lastReceipt.status;
+		seen.walk = status == Status::Queued ? Answer::Queued
+			: status == Status::Applied ? Answer::Applied : Answer::Refused;
+	}
+	const TacticalActorSnapshot* const medic =
+		presentation.snapshot != nullptr ? presentation.snapshot->find(seen.selected) : nullptr;
+	const TacticalActorSnapshot* const patient =
+		presentation.snapshot != nullptr ? presentation.snapshot->find(AidWalk.patient()) : nullptr;
+	seen.medicPresent = medic != nullptr && medic->active && medic->inSector && medic->life > 0;
+	seen.medicGrid = medic != nullptr ? medic->grid : -1;
+	seen.patientInNeed = medic != nullptr && patient != nullptr && patient->active && patient->inSector &&
+		patient->life > 0 && patient->level == medic->level && (patient->bleeding > 0 || patient->life < 15);
+	seen.besidePatient = seen.medicPresent && Controller.firstAidAdjacent(view, AidWalk.patient());
+	seen.settled = seen.medicPresent && Controller.firstAidPosesSettled(view, AidWalk.patient());
+	const std::uint64_t now = FullEngineCoopClientMessageClock();
+	if (AidWalk.update(seen, now))
+		AidWalk.sent(Submit(Controller.beginFirstAid(view, AidWalk.patient()), view), now);
 }
 
 // Stock's OK on the exit menu for an exit tile the merc does not stand on
@@ -6251,6 +6299,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	RefreshDoorMenu(presentation, view);
 	RefreshReceiptRefusal(presentation);
 	RefreshItemWalk(presentation, view);
+	RefreshAidWalk(presentation, view);
 	RefreshExitWalk(presentation);
 	if (!talking) RefreshItemHover(presentation, view);
 	if (!talking) RefreshShotPreview(presentation);

@@ -1745,8 +1745,12 @@ namespace
 		const UINT16 animation = actor.animationPlayback().state();
 		// Some active traversals (including HOPFENCE) are ANIM_STATIONARY.
 		// Only settled idle or stationary aim poses may start or receive this
-		// medical service; native START_AID replaces the medic's pose.
-		if (!IsSettledIdleOrAimPose(animation))
+		// medical service; native START_AID replaces the medic's pose. Stock's
+		// turn-based last stride kept at a route's end is that idle boundary
+		// too: stock's pending first aid (MERC_GIVEAID, Overhead.cpp) begins
+		// from it on arrival, as the walk-up's aid does after it (slice 10).
+		if (!IsSettledIdleOrAimPose(animation) &&
+			!TacticalActorRouteExecution::retainedLocomotionAtDestination(actor))
 			return false;
 		const auto& intent = actor.animationIntent();
 		const auto& activity = actor.animationActivity();
@@ -1780,6 +1784,28 @@ namespace
 			FireSequenceIdle(actor) &&
 			!actor.service().hasPartner() && !actor.service().hasProviders() &&
 			!actor.vitals().isUndergoingSurgery();
+	}
+
+	// Who may treat whom, wherever the medic stands; shared by the begin and
+	// the walk-up to it. The medic: a merc body (the native first-aid
+	// animation surfaces exist only for merc body types; MedicalSession
+	// associates the service even when surface loading fails, so unsupported
+	// bodies must never enter that mutating path) with a hand slot, on the
+	// player team. The patient: an active, living teammate who bleeds or is
+	// below OKLIFE, not on duty elsewhere and not in a vehicle. And no
+	// surgery, which co-op does not offer.
+	bool FirstAidPairAdmissible(TacticalActor& medic, const TacticalActor& patient) noexcept
+	{
+		return medic.identity().bodyType() <= REGFEMALE &&
+			medic.inventory().size() > HANDPOS &&
+			medic.roster().team() == gbPlayerNum &&
+			patient.roster().team() == gbPlayerNum &&
+			patient.roster().active() &&
+			patient.vitals().health() > 0 &&
+			(patient.vitals().bleeding() > 0 || patient.vitals().health() < OKLIFE) &&
+			patient.assignment().current() < ON_DUTY &&
+			(patient.status().flags() & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) == 0 &&
+			!TacticalActorMedicalSession::wouldPerformSurgery(medic, patient);
 	}
 
 	bool ResolveFirstAidActionTile(TacticalActor& medic, const TacticalActor& patient,
@@ -1833,23 +1859,10 @@ namespace
 			command.soldier, command.source, command.authority);
 		TacticalActor* const resolvedPatient = ResolveLiveCommandActor(command.target);
 		if (!resolvedMedic || !resolvedPatient ||
-			// Native first-aid animation surfaces exist only for merc body types.
-			// MedicalSession associates the service even when surface loading
-			// fails, so unsupported bodies must never enter that mutating path.
-			resolvedMedic->identity().bodyType() > REGFEMALE ||
-			resolvedMedic->inventory().size() <= HANDPOS ||
+			!FirstAidPairAdmissible(*resolvedMedic, *resolvedPatient) ||
 			TileIsOutOfBounds(command.expectedActorGrid) ||
 			TileIsOutOfBounds(command.expectedTargetGrid) ||
 			!gubWorldMovementCosts ||
-			resolvedMedic->roster().team() != gbPlayerNum ||
-			resolvedPatient->roster().team() != gbPlayerNum ||
-			!resolvedPatient->roster().active() ||
-			resolvedPatient->vitals().health() <= 0 ||
-			(resolvedPatient->vitals().bleeding() <= 0 &&
-			 resolvedPatient->vitals().health() >= OKLIFE) ||
-			resolvedPatient->assignment().current() >= ON_DUTY ||
-			(resolvedPatient->status().flags() &
-				(SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) != 0 ||
 			!FirstAidStartPoseReady(*resolvedMedic) || !FirstAidStartPoseReady(*resolvedPatient) ||
 			resolvedMedic->position().gridNo() != command.expectedActorGrid ||
 			resolvedPatient->position().gridNo() != command.expectedTargetGrid ||
@@ -1859,7 +1872,6 @@ namespace
 			resolvedPatient->animationPlayback().state() != command.expectedTargetAnimationState ||
 			resolvedMedic->inventory()[HANDPOS].usItem != command.expectedHandItem ||
 			CaptureFirstAidKitStateFingerprint(*resolvedMedic) != command.expectedKitStateFingerprint ||
-			TacticalActorMedicalSession::wouldPerformSurgery(*resolvedMedic, *resolvedPatient) ||
 			WhoIsThere2(command.expectedTargetGrid, command.expectedLevel) !=
 				resolvedPatient->identity().id())
 			return false;
@@ -3363,13 +3375,24 @@ namespace
 						return surface < NUMANIMATIONSURFACETYPES &&
 							gAnimSurfaceDatabase[surface].hVideoObject != nullptr;
 					};
-					const UINT16 requestedAid = value.expectedAnimationState == PRONE &&
-						value.expectedTargetAnimationState == PRONE ? START_AID_PRN : START_AID;
+					// Stock picks the aid's way in by height (beginAidAnimation,
+					// then the stance change the animation start makes): the
+					// prone aid when both lie prone, else START_AID, entered at
+					// once from a crouch, after KNEEL_DOWN from any standing
+					// height (idle, aim or a kept last stride) and after PRONE_UP
+					// from a prone one.
+					if (value.expectedAnimationState >= NUMANIMATIONSTATES ||
+						value.expectedTargetAnimationState >= NUMANIMATIONSTATES)
+						throw std::runtime_error("authoritative first aid startup failed");
+					const UINT8 medicHeight = gAnimControl[value.expectedAnimationState].ubEndHeight;
+					const UINT8 patientHeight = gAnimControl[value.expectedTargetAnimationState].ubEndHeight;
+					const UINT16 requestedAid = medicHeight == ANIM_PRONE &&
+						patientHeight == ANIM_PRONE ? START_AID_PRN : START_AID;
 					const UINT16 startedAnimation = medic->animationPlayback().state();
 					const bool pendingAidStance = requestedAid == START_AID &&
 						medic->animationIntent().pendingAnimation() == requestedAid &&
-						((value.expectedAnimationState == STANDING && startedAnimation == KNEEL_DOWN) ||
-						 (value.expectedAnimationState == PRONE && startedAnimation == PRONE_UP));
+						((medicHeight == ANIM_STAND && startedAnimation == KNEEL_DOWN) ||
+						 (medicHeight == ANIM_PRONE && startedAnimation == PRONE_UP));
 					// An invalid aid mapping can leave the old idle surface loaded
 					// while legacy startup still associates a service. Prove actual
 					// aid entry or its exact native stance continuation before Applied.
@@ -5227,6 +5250,37 @@ bool PrepareDedicatedCoopDoorApproach(
 	if (TileIsOutOfBounds(actionGrid) || actionGrid == liveActor->position().gridNo())
 		return false;
 	output = MoveToGridCommand{actor, actionGrid, static_cast<std::uint16_t>(liveActor->movement().mode()), false, false,
+		SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
+		TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
+	return true;
+}
+
+bool PrepareDedicatedCoopFirstAidApproach(
+	TacticalEntityId actor,
+	TacticalEntityId target,
+	MoveToGridCommand& output) noexcept
+{
+	if (!actor.valid() || !target.valid() || actor == target) return false;
+	TacticalActor* const medic = ResolveLiveCommandActor(actor);
+	TacticalActor* const patient = ResolveLiveCommandActor(target);
+	if (!medic || !patient || medic == patient || !gubWorldMovementCosts ||
+		TileIsOutOfBounds(medic->position().gridNo()) || TileIsOutOfBounds(patient->position().gridNo()) ||
+		medic->position().level() < FIRST_LEVEL || medic->position().level() > SECOND_LEVEL ||
+		patient->position().level() != medic->position().level() ||
+		!FirstAidPairAdmissible(*medic, *patient) || CaptureFirstAidKitStateFingerprint(*medic) == 0)
+		return false;
+	UINT8 direction = 0;
+	INT32 treated = NOWHERE;
+	INT16 walk = 0;
+	const INT32 actionGrid = FindFirstAidActionGrid(*medic, patient->position().gridNo(), direction, treated, walk);
+	if (TileIsOutOfBounds(actionGrid) || actionGrid == medic->position().gridNo() ||
+		treated != patient->position().gridNo())
+		return false;
+	// Stock's check before the walk: the begin and the walk together
+	// (EnoughPoints is always true outside turn-based combat).
+	const INT32 cost = TacticalActorMedicalSession::beginActionPointCost(*medic) + walk;
+	if (cost < 0 || cost > INT16_MAX || !EnoughPoints(medic, static_cast<INT16>(cost), 0, FALSE)) return false;
+	output = MoveToGridCommand{actor, actionGrid, static_cast<std::uint16_t>(medic->movement().mode()), false, false,
 		SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
 		TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
 	return true;

@@ -110,14 +110,25 @@ The door payload is the exact public base grid, current ephemeral structure ID,
 and desired open state; it carries no lock, trap, key, database, or perceived-
 state fingerprint. The first-aid kind 10 payload is only the exact six-byte
 patient identity. A selected medic with an already equipped usable medical kit
-may request native first aid for a distinct cardinally adjacent wounded teammate, including
-one controlled by the other peer. The authority repeats native identity,
-team/level/adjacency/obstruction, animation, service, kit, and AP checks; it
-captures private prepared state before queueing `BeginFirstAidCommand`.
+may request native first aid for a wounded teammate, including one controlled
+by the other peer. For a distinct cardinally adjacent patient the authority
+repeats native identity, team/level/adjacency/obstruction, animation, service,
+kit, and AP checks; it captures private prepared state before queueing
+`BeginFirstAidCommand`. A patient the medic does not stand beside is answered
+as stock's `HandleItem` medkit branch answers it (slice 10): the same pair rule
+admits it, and the authority queues an ordinary `MoveToGridCommand` through the
+move admission to stock's action tile (`FindAdjacentGridEx` forced to the
+person, inside the shared path probe scope), only when the begin and the walk
+are affordable together. The client sends the aid again once the medic stands
+settled beside the patient. Settled includes stock's turn-based last stride
+kept at a route's end (`TacticalActorRouteExecution::retainedLocomotionAtDestination`,
+the move admission's own boundary), from which stock's pending first aid begins.
 An Applied receipt proves treatment initiation, not completed bandaging.
 Native startup is a fail-closed boundary: exceptions after AP/service mutation,
-or a successful return with missing animation surfaces or broken service
-association, invalidate the world before propagating. The retained command
+or a successful return with missing animation surfaces, broken service
+association, or neither START_AID nor stock's stance continuation into it (read
+by the prior pose's height: KNEEL_DOWN from a standing one, PRONE_UP from a
+prone one), invalidate the world before propagating. The retained command
 cannot start treatment again in that world, and observer failure stops the
 session before a terminal receipt can use stale state. This is containment of a
 partial failure, not a claim that AP or medical state was rolled back.

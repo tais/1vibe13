@@ -102,6 +102,11 @@ public:
 	virtual bool prepareBeginFirstAid(
 		TacticalEntityId actor, TacticalEntityId target,
 		BeginFirstAidCommand& command) const noexcept = 0;
+	// Stock's first-aid click from afar: the walk to the medic's action tile
+	// beside the patient (slice 10).
+	virtual bool prepareFirstAidApproach(
+		TacticalEntityId actor, TacticalEntityId target,
+		MoveToGridCommand& command) const noexcept = 0;
 	// Talk preflight: a talk now, or stock's walk-up with the talk pending.
 	// On success remembers `peer` as the requester of exactly this merc/NPC
 	// pair so the panel that opens takes it as initiator.
@@ -234,6 +239,9 @@ public:
 	bool prepareBeginFirstAid(
 		TacticalEntityId actor, TacticalEntityId target,
 		BeginFirstAidCommand& command) const noexcept override;
+	bool prepareFirstAidApproach(
+		TacticalEntityId actor, TacticalEntityId target,
+		MoveToGridCommand& command) const noexcept override;
 	bool prepareTalk(const CoopSession::PeerIdentity& peer,
 		TacticalEntityId actor, TacticalEntityId target,
 		SimulationCommand& command) noexcept override;

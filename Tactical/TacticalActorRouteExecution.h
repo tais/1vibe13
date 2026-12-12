@@ -34,6 +34,13 @@ namespace TacticalActorRouteExecution
 	// walk lifts it before its first step. Only a pause with route left to walk
 	// (an unconsumed path or an unreached final tile) holds the merc.
 	[[nodiscard]] bool movementPausedEnRoute(const TacticalActor& actor) noexcept;
+	// Stock's turn-based NO_STANDING_ANIM_ADJUSTMENT_IN_COMBAT keeps a player
+	// merc's last stride at the end of a route instead of settling it
+	// (Overhead.cpp): the route is cleared, the merc stands at its tile's
+	// centre and the out-of-AP marker pauses the pose. A stable idle boundary:
+	// the next route starts from it without the run restart surcharge, and
+	// stock's pending first aid (MERC_GIVEAID) begins from it.
+	[[nodiscard]] bool retainedLocomotionAtDestination(const TacticalActor& actor) noexcept;
 	// Dedicated co-op admission and immediate execution revalidation. This
 	// checks a fresh ordinary route without changing actor, path policy or RNG;
 	// with exitGridPath, stock's exit-walk route, accepted only to an exit tile

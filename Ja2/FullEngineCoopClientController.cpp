@@ -43,6 +43,27 @@ bool FirstAidIdlePose(const TacticalActorSnapshot& actor) noexcept
 	}
 }
 
+// Stock's turn-based last stride kept at a route's end (the authority's
+// retained locomotion boundary): the merc stands exactly at its tile's centre
+// (ConvertGridNoToCenterCellXY), where only the arrival puts a walking merc,
+// in one of the kept strides of its stance. The begin accepts it like an idle
+// pose; the client cannot see the out-of-AP marker, so the centre stands in.
+bool FirstAidKeptStride(const TacticalActorSnapshot& actor, std::int32_t columns) noexcept
+{
+	if ((actor.presentation.flags & TacticalActorRenderPosePresent) == 0 || columns <= 0 || actor.grid < 0)
+		return false;
+	const bool stride = actor.stance == TacticalStance::Standing ?
+		actor.animation == TacticalRetainedWalkingAnimation || actor.animation == TacticalRetainedRunningAnimation ||
+			actor.animation == TacticalRetainedPistolRunningAnimation :
+		actor.stance == TacticalStance::Prone && actor.animation == TacticalRetainedCrawlingAnimation;
+	const std::int64_t half = TacticalWorldCellSize / 2;
+	const std::int64_t centreX =
+		(std::int64_t(actor.grid % columns) * TacticalWorldCellSize + half) * TacticalWorldCoordinateScale;
+	const std::int64_t centreY =
+		(std::int64_t(actor.grid / columns) * TacticalWorldCellSize + half) * TacticalWorldCoordinateScale;
+	return stride && actor.presentation.worldXQ8 == centreX && actor.presentation.worldYQ8 == centreY;
+}
+
 bool ValidView(const FullEngineCoopClientControllerView& view) noexcept
 {
 	return view.snapshot != nullptr &&
@@ -886,17 +907,40 @@ FullEngineCoopClientController::beginFirstAid(
 		patient->level != medic->level || (patient->bleeding == 0 && patient->life >= 15) ||
 		!view.snapshot->dimensions().contains(medic->grid) ||
 		!view.snapshot->dimensions().contains(patient->grid)) return {};
+	// This is only a public presentation filter. Authority repeats native
+	// adjacency/obstruction, skill, service, kit and exact-identity validation,
+	// and walks a medic that does not stand beside the patient there first.
+	return request(view, CoopSession::BeginFirstAidTacticalIntent{target});
+}
+
+bool FullEngineCoopClientController::firstAidAdjacent(
+	const FullEngineCoopClientControllerView& view, TacticalEntityId target) const noexcept
+{
+	if (view.snapshot == nullptr || !view.snapshot->dimensions().valid()) return false;
+	const TacticalActorSnapshot* const medic = view.snapshot->find(selectedActor_);
+	const TacticalActorSnapshot* const patient = view.snapshot->find(target);
+	if (medic == nullptr || patient == nullptr || patient->level != medic->level ||
+		!view.snapshot->dimensions().contains(medic->grid) ||
+		!view.snapshot->dimensions().contains(patient->grid)) return false;
 	const std::int32_t columns = view.snapshot->dimensions().columns;
 	const std::int32_t row = medic->grid / columns - patient->grid / columns;
 	const std::int32_t column = medic->grid % columns - patient->grid % columns;
 	// Native FindAdjacentGridEx uses cardinal action tiles for first aid, or
 	// the medic's own tile when it treats itself.
-	if (!(target == selectedActor_ ? row == 0 && column == 0 :
-		(row == 0 && (column == -1 || column == 1)) || (column == 0 && (row == -1 || row == 1))))
-		return {};
-	// This is only a public presentation filter. Authority repeats native
-	// adjacency/obstruction, skill, service, kit and exact-identity validation.
-	return request(view, CoopSession::BeginFirstAidTacticalIntent{target});
+	return target == selectedActor_ ? row == 0 && column == 0 :
+		(row == 0 && (column == -1 || column == 1)) || (column == 0 && (row == -1 || row == 1));
+}
+
+bool FullEngineCoopClientController::firstAidPosesSettled(
+	const FullEngineCoopClientControllerView& view, TacticalEntityId target) const noexcept
+{
+	if (view.snapshot == nullptr || !view.snapshot->dimensions().valid()) return false;
+	const std::int32_t columns = view.snapshot->dimensions().columns;
+	const TacticalActorSnapshot* const medic = view.snapshot->find(selectedActor_);
+	const TacticalActorSnapshot* const patient = view.snapshot->find(target);
+	return medic != nullptr && patient != nullptr &&
+		(FirstAidIdlePose(*medic) || FirstAidKeptStride(*medic, columns)) &&
+		(FirstAidIdlePose(*patient) || FirstAidKeptStride(*patient, columns));
 }
 
 FullEngineCoopClientIntentRequest
@@ -1106,7 +1150,7 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::request(
 bool FullEngineCoopClientController::firstAidCandidate(
 	const FullEngineCoopClientControllerView& view, TacticalEntityId patientId) const noexcept
 {
-	if (!beginFirstAid(view, patientId)) return false;
+	if (!beginFirstAid(view, patientId) || !firstAidAdjacent(view, patientId)) return false;
 	const auto* medic = view.snapshot->find(selectedActor_);
 	const auto* patient = view.snapshot->find(patientId);
 	const auto* inventory = view.inventoryFor(selectedActor_);

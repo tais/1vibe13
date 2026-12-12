@@ -2,6 +2,7 @@
 #include "Ja2/FullEngineCoopClientCursorPolicy.h"
 #include "Ja2/FullEngineCoopClientEdgeScroll.h"
 #include "Ja2/FullEngineCoopClientItemWalk.h"
+#include "Ja2/FullEngineCoopClientAidWalk.h"
 #include "Ja2/FullEngineCoopClientTalkPanelPolicy.h"
 
 #include "Utils/CursorStateModel.h"
@@ -349,6 +350,117 @@ int main()
 		Check(!walk.armed(), "no command, no walk");
 		walk.arm(7, TacticalEntityId{}, 6451, 50);
 		Check(!walk.armed(), "no merc, no walk");
+	}
+	// Slice 10: the walk to a patient the medic does not stand beside, then the
+	// aid itself once the medic stands still beside the patient, settled.
+	{
+		using Walk = FullEngineCoopClientAidWalk;
+		const TacticalEntityId medic{3, 9}, patient{5, 2};
+		const auto seenAt = [&](std::int32_t grid, bool beside) {
+			Walk::Seen seen;
+			seen.world = 7;
+			seen.selected = medic;
+			seen.medicPresent = true;
+			seen.medicGrid = grid;
+			seen.patientInNeed = true;
+			seen.besidePatient = beside;
+			seen.settled = beside;
+			return seen;
+		};
+		Walk walk;
+		walk.arm(7, medic, patient, 41);
+		Check(walk.armed() && !walk.walking() && walk.command() == 41 && walk.medic() == medic &&
+			walk.patient() == patient, "a click on a far patient arms the walk");
+		auto seen = seenAt(6133, false);
+		seen.outstanding = 41;
+		seen.walk = Walk::Answer::Queued;
+		Check(!walk.update(seen, 0) && walk.armed() && !walk.walking(), "Queued is not the walk's answer yet");
+		seen.walk = Walk::Answer::Applied;
+		Check(!walk.update(seen, 10) && walk.walking(), "the applied walk starts the wait for the medic's arrival");
+		seen.walk = Walk::Answer::None;
+		Check(!walk.update(seen, 20) && walk.armed(), "the walk's own command still outstanding is no other order");
+		seen = seenAt(6292, false);
+		Check(!walk.update(seen, 100) && !walk.update(seen, 599), "a medic on the way waits");
+		seen = seenAt(6451, true);
+		Check(!walk.update(seen, 700) && !walk.update(seen, 1199), "beside the patient the medic stands still first");
+		Check(walk.update(seen, 1200), "then the aid goes");
+		walk.sent(false, 1200);
+		Check(walk.armed() && !walk.update(seen, 1699) && walk.update(seen, 1700), "a send the core refused is retried");
+		walk.sent(false, 1700);
+		Check(walk.update(seen, 2200), "a second time");
+		walk.sent(false, 2200);
+		Check(!walk.armed(), "and the third refusal ends it");
+		walk.arm(7, medic, patient, 42);
+		seen.walk = Walk::Answer::Applied;
+		(void)walk.update(seen, 3000);
+		seen.walk = Walk::Answer::None;
+		(void)walk.update(seen, 3010);
+		Check(walk.update(seen, 3510), "a medic already beside the patient begins after the moment");
+		walk.sent(true, 3510);
+		Check(!walk.armed(), "an aid the core took ends the walk");
+		walk.arm(7, medic, patient, 43);
+		seen = seenAt(6133, false);
+		seen.walk = Walk::Answer::Refused;
+		Check(!walk.update(seen, 4000) && !walk.armed(), "a refused walk ends it");
+		const auto walking = [&](std::uint64_t command) {
+			Walk armed;
+			armed.arm(7, medic, patient, command);
+			auto applied = seenAt(6133, false);
+			applied.walk = Walk::Answer::Applied;
+			(void)armed.update(applied, 5000);
+			return armed;
+		};
+		walk = walking(44);
+		seen = seenAt(6133, false);
+		seen.outstanding = 45;
+		Check(!walk.update(seen, 5100) && !walk.armed(), "another command the owner sends ends it");
+		walk = walking(46);
+		seen = seenAt(6133, false);
+		seen.selected = TacticalEntityId{4, 1};
+		Check(!walk.update(seen, 5100) && !walk.armed(), "another selection ends it");
+		walk = walking(47);
+		seen = seenAt(6133, false);
+		seen.world = 8;
+		Check(!walk.update(seen, 5100) && !walk.armed(), "another world ends it");
+		walk = walking(48);
+		seen = seenAt(6133, false);
+		seen.medicPresent = false;
+		Check(!walk.update(seen, 5100) && !walk.armed(), "a medic gone or down ends it");
+		walk = walking(49);
+		seen = seenAt(6133, false);
+		seen.patientInNeed = false;
+		Check(!walk.update(seen, 5100) && !walk.armed(), "a patient gone or no longer in need ends it");
+		walk = walking(50);
+		seen = seenAt(6292, false);
+		Check(!walk.update(seen, 5100) && !walk.update(seen, 15099) && walk.armed(),
+			"a medic stopped short of the patient waits");
+		Check(!walk.update(seen, 15100) && !walk.armed(), "and gives up after ten seconds");
+		walk = walking(55);
+		seen = seenAt(6292, false);
+		seen.settled = true;
+		Check(!walk.update(seen, 5100) && !walk.update(seen, 15099) && walk.armed(),
+			"a medic standing settled short of the patient waits too");
+		Check(!walk.update(seen, 15100) && !walk.armed(), "and gives up after ten seconds as well");
+		// A merc's tile changes halfway into its last step: beside the patient,
+		// the walk still under way is not yet the moment.
+		walk = walking(53);
+		seen = seenAt(6451, true);
+		seen.settled = false;
+		Check(!walk.update(seen, 5100) && !walk.update(seen, 5600) && !walk.update(seen, 6000) && walk.armed(),
+			"beside the patient, a walk not yet ended waits");
+		seen.settled = true;
+		Check(walk.update(seen, 6010), "then the aid goes once both stand settled");
+		walk = walking(54);
+		seen = seenAt(6451, true);
+		seen.settled = false;
+		Check(!walk.update(seen, 5100) && !walk.update(seen, 15099) && walk.armed(), "a pose that never settles waits");
+		Check(!walk.update(seen, 15100) && !walk.armed(), "and gives up after ten seconds too");
+		walk.arm(7, medic, patient, 0);
+		Check(!walk.armed(), "no command, no walk");
+		walk.arm(7, TacticalEntityId{}, patient, 51);
+		Check(!walk.armed(), "no medic, no walk");
+		walk.arm(7, medic, medic, 52);
+		Check(!walk.armed(), "self-aid never walks");
 	}
 	{
 		// Stock's talk panel (11.27a), InternalInitTalkingMenu's placement:

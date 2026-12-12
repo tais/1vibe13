@@ -740,6 +740,59 @@ void PollWoundTrigger()
 	std::fflush(stdout);
 }
 
+// Fixture-only: "aid-trigger.txt" ("<medic slot> <inc> <patient slot> <inc>")
+// wounds the patient through the stock damage path (gunfire, so it bleeds),
+// sets the medic's hand item aside and gives the medic a first-aid kit from
+// the game data (slice 10: the walk-up to a patient). Walking over and
+// treating are the player's. It reports how far apart the two stand. Each
+// trigger file seeds once (it is consumed).
+void PollAidTrigger()
+{
+	const std::filesystem::path trigger("aid-trigger.txt");
+	if (!gfProgramIsRunning || !IsJa2TacticalWorldLoaded() || !std::filesystem::exists(trigger)) return;
+	unsigned medicSlot = 0, medicIncarnation = 0, patientSlot = 0, patientIncarnation = 0;
+	bool parsed = false; // slot 0 is a real merc slot
+	if (FILE* file = std::fopen("aid-trigger.txt", "r"))
+	{
+		parsed = std::fscanf(file, "%u %u %u %u", &medicSlot, &medicIncarnation, &patientSlot,
+			&patientIncarnation) == 4;
+		std::fclose(file);
+	}
+	std::error_code ignored;
+	std::filesystem::rename(trigger, "aid-trigger.consumed", ignored);
+	TacticalActor* medic = parsed ? ResolveJa2TacticalEntity(TacticalEntityId{static_cast<std::uint16_t>(medicSlot),
+		static_cast<std::uint32_t>(medicIncarnation)}) : nullptr;
+	TacticalActor* patient = parsed ? ResolveJa2TacticalEntity(TacticalEntityId{
+		static_cast<std::uint16_t>(patientSlot), static_cast<std::uint32_t>(patientIncarnation)}) : nullptr;
+	UINT16 kit = NOTHING;
+	for (UINT16 item = 1; item < MAXITEMS && kit == NOTHING; ++item)
+		if (Item[item].usItemClass == IC_MEDKIT && ItemIsFirstAidKit(item)) kit = item;
+	OBJECTTYPE object;
+	if (!medic || !patient || medic == patient || patient->vitals().health() < 40 || kit == NOTHING ||
+		!CreateItem(kit, 100, &object))
+	{
+		std::printf("[co-op entry test] aid refused: medic=%u:%u; patient=%u:%u\n", medicSlot, medicIncarnation,
+			patientSlot, patientIncarnation);
+		std::fflush(stdout);
+		return;
+	}
+	(void)TacticalActorDamageResolution::takeDamage(*patient, 0, 15, 0, TAKE_DAMAGE_GUNFIRE, NOBODY,
+		patient->position().gridNo(), 0, false);
+	OBJECTTYPE& hand = medic->inventory()[HANDPOS];
+	if (hand.exists())
+	{
+		AddItemToPool(medic->position().gridNo(), &hand, VISIBLE, medic->position().level(), 0, -1);
+		DeleteObj(&hand);
+	}
+	hand = object;
+	std::printf("[co-op entry test] aid seeded: medic=%u:%u; patient=%u:%u; medic-grid=%d; patient-grid=%d; "
+		"distance=%d; health=%d; bleeding=%d; kit=%u\n", medicSlot, medicIncarnation, patientSlot,
+		patientIncarnation, int(medic->position().gridNo()), int(patient->position().gridNo()),
+		int(PythSpacesAway(medic->position().gridNo(), patient->position().gridNo())),
+		int(patient->vitals().health()), int(patient->vitals().bleeding()), unsigned(kit));
+	std::fflush(stdout);
+}
+
 // Fixture-only: "drink-trigger.txt" ("<slot> <incarnation>") tires that merc
 // through the stock breath cost (DeductPoints), sets its hand item aside and
 // gives it a full canteen from the game data. Drinking is the player's (U in
@@ -2426,6 +2479,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollMeleeTrigger();
 	PollShotTrigger();
 	PollWoundTrigger();
+	PollAidTrigger();
 	PollDrinkTrigger();
 	PollContractTrigger();
 	PollDrassenSeed();

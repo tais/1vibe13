@@ -407,6 +407,19 @@ bool DedicatedCoopTacticalHost::translate(
 			BeginFirstAidCommand prepared{};
 			if (!liveState_->prepareBeginFirstAid(intent.actor, payload.target, prepared))
 			{
+				// Stock's first-aid click from afar (HandleItem's medkit
+				// branch): the medic walks to its action tile beside the
+				// patient first, as an ordinary move; the client asks for the
+				// aid again once it stands there (slice 10, as doors in 11.9).
+				MoveToGridCommand approach{};
+				if (liveState_->prepareFirstAidApproach(intent.actor, payload.target, approach) &&
+					approach.soldier == intent.actor &&
+					liveState_->canBeginMoveToGrid(intent.actor, approach.destinationGrid,
+						approach.movementMode, false, false))
+				{
+					command = approach;
+					return;
+				}
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
 				return;

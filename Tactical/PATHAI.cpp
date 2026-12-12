@@ -4160,6 +4160,39 @@ INT32 FindMeleeActionGrid(TacticalActor& merc, INT32 targetGrid, bool blade, UIN
 	catch (...) { return NOWHERE; }
 }
 
+// Stock's first-aid walk-up tile (HandleItem's medkit branch: FindAdjacentGridEx
+// forced to the person, then PlotPath to it, whose cost stock adds to the
+// begin cost), inside a probe scope: no campaign random, and every borrowed
+// path global comes back. NOWHERE when there is no tile or no path to it.
+INT32 FindFirstAidActionGrid(TacticalActor& medic, INT32 patientGrid, UINT8& direction, INT32& treatedGrid,
+	INT16& walkCost) noexcept
+{
+	treatedGrid = NOWHERE;
+	walkCost = 0;
+	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||
+		!guiPathingData || !pathQ || !trailTree)
+		return NOWHERE;
+	try
+	{
+		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH);
+		SimulationRandom probeRandom(0);
+		INT32 grid = NOWHERE;
+		{
+			const PathProbeScope scope(medic, scratch.data(), probeRandom);
+			grid = FindAdjacentGridEx(&medic, patientGrid, &direction, &treatedGrid, TRUE, FALSE);
+			if (grid != NOWHERE && grid != medic.position().gridNo())
+			{
+				const INT32 walk = PlotPath(&medic, grid, NO_COPYROUTE, NO_PLOT, TEMPORARY, medic.movement().mode(),
+					NOT_STEALTH, FORWARD, medic.actionPoints().current());
+				if (walk <= 0 || walk > INT16_MAX) grid = NOWHERE;
+				else walkCost = static_cast<INT16>(walk);
+			}
+		}
+		return probeRandom.healthy() ? grid : NOWHERE;
+	}
+	catch (...) { return NOWHERE; }
+}
+
 bool FindBestPathForMoveAdmission(TacticalActor& actor, INT32 destination,
 	INT8 level, INT16 movementMode, UINT8& firstDirection, TacticalMoveFailure* failure,
 	bool exitGridPath) noexcept

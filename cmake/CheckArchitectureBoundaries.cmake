@@ -8759,6 +8759,147 @@ require_ordered_fragments(coop_map_eta_probe_source
   "timed = wait_eta(probe, guard, deadline, target, squad)"
   "if moved[\"traverse_minutes\"] != eta[\"legs\"][0]:")
 
+# Slice 10 (aid C, the walk-up): stock's first-aid click on a patient the
+# medic does not stand beside. The server answers it with a walk to stock's
+# action tile (HandleItem's medkit branch: FindAdjacentGridEx forced to the
+# person, found inside the shared path probe scope), for a pair the begin
+# itself would admit (one shared rule), only when the begin and the walk are
+# affordable together, and only as an ordinary move through the move
+# admission. The client sends the click wherever the medic stands and, once
+# the medic stands still beside the patient, sends the aid itself, once.
+file(READ "${SOURCE_ROOT}/Tactical/PATHAI.cpp" coop_aid_walk_path_source)
+require_ordered_fragments(coop_aid_walk_path_source
+  "The first-aid action tile must be stock's, found inside the shared path probe scope"
+  "INT32 FindFirstAidActionGrid(TacticalActor& medic, INT32 patientGrid, UINT8& direction, INT32& treatedGrid,"
+  "const PathProbeScope scope(medic, scratch.data(), probeRandom);"
+  "grid = FindAdjacentGridEx(&medic, patientGrid, &direction, &treatedGrid, TRUE, FALSE);"
+  "const INT32 walk = PlotPath(&medic, grid, NO_COPYROUTE, NO_PLOT, TEMPORARY, medic.movement().mode(),"
+  "return probeRandom.healthy() ? grid : NOWHERE;"
+  "bool FindBestPathForMoveAdmission(")
+extract_bounded_slice(coop_aid_walk_path_source
+  "INT32 FindFirstAidActionGrid("
+  "bool FindBestPathForMoveAdmission("
+  coop_aid_walk_path_slice
+  "The first-aid action tile must sit before the move admission probe")
+foreach(coop_aid_walk_forbidden IN ITEMS " COPYROUTE" " PLOT," "ErasePath" "DeductPoints" "beginFirstAid")
+  string(FIND "${coop_aid_walk_path_slice}" "${coop_aid_walk_forbidden}" coop_aid_walk_position)
+  if(NOT coop_aid_walk_position EQUAL -1)
+    message(FATAL_ERROR "The first-aid walk-up search must never keep a route, plot, spend or treat: found '${coop_aid_walk_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_aid_walk_command_source)
+require_ordered_fragments(coop_aid_walk_command_source
+  "The begin and the walk-up must share who may treat whom, and the walk-up must go to stock's tile only when affordable"
+  "bool FirstAidPairAdmissible(TacticalActor& medic, const TacticalActor& patient) noexcept"
+  "(patient.vitals().bleeding() > 0 || patient.vitals().health() < OKLIFE) &&"
+  "!TacticalActorMedicalSession::wouldPerformSurgery(medic, patient);"
+  "bool ResolveBeginFirstAid(const BeginFirstAidCommand& command,"
+  "!FirstAidPairAdmissible(*resolvedMedic, *resolvedPatient) ||"
+  "bool PrepareDedicatedCoopFirstAidApproach("
+  "!FirstAidPairAdmissible(*medic, *patient) || CaptureFirstAidKitStateFingerprint(*medic) == 0)"
+  "const INT32 actionGrid = FindFirstAidActionGrid(*medic, patient->position().gridNo(), direction, treated, walk);"
+  "treated != patient->position().gridNo())"
+  "const INT32 cost = TacticalActorMedicalSession::beginActionPointCost(*medic) + walk;"
+  "!EnoughPoints(medic, static_cast<INT16>(cost), 0, FALSE)) return false;"
+  "output = MoveToGridCommand{actor, actionGrid,")
+extract_bounded_slice(coop_aid_walk_command_source
+  "bool PrepareDedicatedCoopFirstAidApproach("
+  "SimulationCommandDomainError ValidateSimulationCommandDomain("
+  coop_aid_walk_command_slice
+  "The first-aid walk-up must sit before the command domain validation")
+foreach(coop_aid_walk_forbidden IN ITEMS "beginFirstAid(" "DeductPoints" "TryDispatch" "SendGetNewSoldierPathEvent"
+    "pendingAction().begin")
+  string(FIND "${coop_aid_walk_command_slice}" "${coop_aid_walk_forbidden}" coop_aid_walk_position)
+  if(NOT coop_aid_walk_position EQUAL -1)
+    message(FATAL_ERROR "The first-aid walk-up must only prepare a walk: found '${coop_aid_walk_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTacticalHost.cpp" coop_aid_walk_host_source)
+require_ordered_fragments(coop_aid_walk_host_source
+  "The host must try stock's walk-up only after the begin is refused, through the move admission"
+  "if (!liveState_->prepareBeginFirstAid(intent.actor, payload.target, prepared))"
+  "if (liveState_->prepareFirstAidApproach(intent.actor, payload.target, approach) &&"
+  "approach.soldier == intent.actor &&"
+  "liveState_->canBeginMoveToGrid(intent.actor, approach.destinationGrid,"
+  "command = approach;")
+extract_brace_bounded_slice(dedicated_live_client_controller_code
+  "FullEngineCoopClientController::beginFirstAid(\n\tconst FullEngineCoopClientControllerView& view, TacticalEntityId target) const noexcept"
+  coop_aid_walk_controller_slice "Cannot bound the controller's first-aid click")
+foreach(coop_aid_walk_forbidden IN ITEMS "CardinalSpacesAway" "column == -1" "row == -1")
+  string(FIND "${coop_aid_walk_controller_slice}" "${coop_aid_walk_forbidden}" coop_aid_walk_position)
+  if(NOT coop_aid_walk_position EQUAL -1)
+    message(FATAL_ERROR "Stock's aid click is sent wherever the medic stands; adjacency belongs to firstAidAdjacent: found '${coop_aid_walk_forbidden}'")
+  endif()
+endforeach()
+extract_brace_bounded_slice(dedicated_live_client_controller_code
+  "bool FullEngineCoopClientController::firstAidPosesSettled(\n\tconst FullEngineCoopClientControllerView& view, TacticalEntityId target) const noexcept"
+  coop_aid_walk_settled_slice "Cannot bound the controller's settled check for the aid walk")
+require_ordered_fragments(coop_aid_walk_settled_slice
+  "The aid walk's settled check must be the begin's idle poses or its kept stride, for the medic and the patient"
+  "(FirstAidIdlePose(*medic) || FirstAidKeptStride(*medic, columns)) &&"
+  "(FirstAidIdlePose(*patient) || FirstAidKeptStride(*patient, columns));")
+extract_brace_bounded_slice(dedicated_live_client_controller_code
+  "bool FirstAidKeptStride(const TacticalActorSnapshot& actor, std::int32_t columns) noexcept"
+  coop_aid_walk_kept_stride_slice "Cannot bound the client's kept-stride check")
+require_ordered_fragments(coop_aid_walk_kept_stride_slice
+  "The client's kept stride must be a known stride of its stance, exactly at its tile's centre"
+  "actor.stance == TacticalStance::Standing ?"
+  "actor.animation == TacticalRetainedWalkingAnimation"
+  "actor.stance == TacticalStance::Prone && actor.animation == TacticalRetainedCrawlingAnimation;"
+  "return stride && actor.presentation.worldXQ8 == centreX && actor.presentation.worldYQ8 == centreY;")
+# The kept last stride the begin accepts is the move admission's own
+# boundary, one predicate: stock's turn-based retain policy, the cleared
+# route, the out-of-AP marker and the tile's centre.
+file(READ "${SOURCE_ROOT}/Tactical/TacticalActorRouteExecution.cpp" coop_aid_walk_route_source)
+require_ordered_fragments(coop_aid_walk_route_source
+  "The move admission's kept-stride boundary must be one shared predicate"
+  "bool TacticalActorRouteExecution::retainedLocomotionAtDestination(const TacticalActor& actor) noexcept"
+  "return actor.pathing().pathSize() == 0 && actor.pathing().pathIndex() == 0 &&"
+  "movement.outOfActionPoints() &&"
+  "actor.position().worldX() == centerX && actor.position().worldY() == centerY &&"
+  "(gAnimControl[animationState].uiFlags & ANIM_MOVING) != 0 &&"
+  "ShouldRetainMovementAnimationAtDestination("
+  "gGameExternalOptions.fNoStandingAnimAdjustInCombat &&"
+  "bool TacticalActorRouteExecution::movementPausedEnRoute(const TacticalActor& actor) noexcept"
+  "const bool retainedLocomotion = retainedLocomotionAtDestination(actor);"
+  "if (!idleStance && !completedLocomotion && !retainedLocomotion)")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientAidWalk.h" coop_aid_walk_model_source)
+require_ordered_fragments(coop_aid_walk_model_source
+  "The aid walk must wait for the applied walk and a still, settled medic beside the patient, then send once"
+  "static constexpr std::uint64_t StillMs = 500;"
+  "static constexpr std::uint64_t GiveUpMs = 10000;"
+  "static constexpr unsigned SendAttempts = 3;"
+  "if (command == 0 || !medic.valid() || !patient.valid() || medic == patient) return;"
+  "if (seen.world != world_ || seen.selected != medic_ || !seen.medicPresent || !seen.patientInNeed ||"
+  "if (seen.walk == Answer::None || seen.walk == Answer::Queued) return false;"
+  "if (now - stillSince_ < StillMs) return false;"
+  "if (!seen.besidePatient || !seen.settled)")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "The Screen must send a far aid click, then the aid itself once the medic arrives"
+  "FullEngineCoopClientAidWalk AidWalk;"
+  "const bool beside = target != nullptr && Controller.firstAidAdjacent(view, target->target);"
+  "if (Submit(aid, view) && target != nullptr && !beside)"
+  "AidWalk.arm(presentation.state.worldGeneration, aid.actor, target->target, view.outstandingCommandId);"
+  "void RefreshAidWalk(const FullEngineCoopClientPresentationView& presentation,"
+  "seen.besidePatient = seen.medicPresent && Controller.firstAidAdjacent(view, AidWalk.patient());"
+  "seen.settled = seen.medicPresent && Controller.firstAidPosesSettled(view, AidWalk.patient());"
+  "AidWalk.sent(Submit(Controller.beginFirstAid(view, AidWalk.patient()), view), now);"
+  "RefreshAidWalk(presentation, view);")
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_aid_walk.py" coop_aid_walk_probe_source)
+require_ordered_fragments(coop_aid_walk_probe_source
+  "The aid walk-up probe must click the patient with stock's mouse and see the walk, then the aid"
+  "def choose_pair(state):"
+  "beside(medic[\"grid\"], patient[\"grid\"], columns)"
+  "def frontmost_point(drawn, others):"
+  "not inside(point, other[\"box\"]) or other[\"foot\"][1] < foot for other in others"
+  "body = frontmost_point(drawn, others)"
+  "steps.append((\"over the patient: stock's red cross\", wait_cursor(probe, guard, deadline, AID_ACTIVE)))"
+  "click(probe, guard, deadline, *body, \"LEFT\")"
+  "trigger = run / \"server\" / \"aid-trigger.request\""
+  "raise SmokeFailure(f\"the medic walked beside the patient but never began aid"
+  "if not beside(treating[0], treating[1], columns):"
+  "if len(commands) < 2:")
+
 # 11.17 follow-up: the loot marker at the merc's own feet is stock's hand too
 # (the top item with stock's auto placement), never the old ground list.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInteraction.cpp" coop_loot_marker_source)
@@ -19245,7 +19386,13 @@ require_ordered_fragments(dedicated_live_first_aid_native_try_slice
   "const UINT16 surface = actor.animationPlayback().surface()"
   "surface < NUMANIMATIONSURFACETYPES"
   "gAnimSurfaceDatabase[surface].hVideoObject != nullptr"
+  "const UINT8 medicHeight = gAnimControl[value.expectedAnimationState].ubEndHeight;"
+  "const UINT8 patientHeight = gAnimControl[value.expectedTargetAnimationState].ubEndHeight;"
+  "const UINT16 requestedAid = medicHeight == ANIM_PRONE &&"
+  "patientHeight == ANIM_PRONE ? START_AID_PRN : START_AID;"
   "const UINT16 startedAnimation = medic->animationPlayback().state()"
+  "((medicHeight == ANIM_STAND && startedAnimation == KNEEL_DOWN) ||"
+  "(medicHeight == ANIM_PRONE && startedAnimation == PRONE_UP));"
   "medic->service().partner() != patient->identity().id()"
   "!patient->service().hasProviders()"
   "medic->targeting().gridNo() != value.expectedTargetGrid"
@@ -19280,7 +19427,8 @@ extract_brace_bounded_slice(dedicated_live_simulation_command_code
   native_first_aid_pose_slice "Cannot bound native medical pose preflight")
 require_ordered_fragments(native_first_aid_pose_slice
   "Native medical startup must exclude active traversal and pending native work"
-  "if (!IsSettledIdleOrAimPose(animation))"
+  "if (!IsSettledIdleOrAimPose(animation) &&"
+  "!TacticalActorRouteExecution::retainedLocomotionAtDestination(actor))"
   "return false" "!intent.hasPendingAnimation()" "!intent.hasPendingStance()"
   "!activity.turningToShoot()" "!actor.pendingAction().active()"
   "!actor.schedule().assigned()" "!movement.continuedPathValid()"

@@ -10511,3 +10511,199 @@ Negatives:
   - the answer's registration removed from the client transport, reported
     twice (the name and the count);
   - `WaitMs = 100`.
+
+## Slice 10, part A: stock's first-aid walk-up (server + client + probe)
+
+Stock lets the first-aid cursor click any wounded teammate (`HandleItem`'s
+medkit branch, `Tactical/Handle Items.cpp`):
+- Beside the patient, the aid begins at once.
+- Otherwise `FindAdjacentGridEx`, forced to the person, picks the action
+  tile beside the patient, and `PlotPath` prices the walk. Stock checks
+  `EnoughPoints` for the begin and the walk together (always true outside
+  turn-based combat), walks the medic there with a pending `MERC_GIVEAID`,
+  and the aid begins on arrival.
+
+Before this slice the client refused a patient who did not stand on a
+straight neighbour of the medic.
+
+Server:
+- `FirstAidPairAdmissible` (`Tactical/Simulation Commands.cpp`) is the
+  pair rule the begin and the walk-up share:
+  - the medic has a merc body and a hand slot;
+  - both are on the player team;
+  - the patient is active and alive, bleeds or is below OKLIFE, is not on
+    duty elsewhere and not in a vehicle;
+  - no surgery.
+- The new `FindFirstAidActionGrid` (`Tactical/PATHAI.cpp`) runs stock's
+  search inside the move admission's path probe scope:
+  `FindAdjacentGridEx` forced to the person, then `PlotPath` to the tile
+  for its cost. No route is kept or plotted, nothing is spent, no campaign
+  random is drawn, and every borrowed path global comes back.
+- The new `PrepareDedicatedCoopFirstAidApproach` prepares an ordinary
+  `MoveToGridCommand` to that tile, in the medic's movement mode, when:
+  - the pair is admissible and the kit is exact;
+  - the tile treats this patient and is not the medic's own;
+  - stock's `EnoughPoints` holds for the begin and the walk together.
+- The host (`DedicatedCoopTacticalHost::translate`) tries the aid first.
+  If it cannot begin, the host queues that walk after the ordinary move
+  admission (`canBeginMoveToGrid`). A walk the admission refuses is
+  refused plainly (GameplayRejected), as before.
+- The kept last stride:
+  - In turn-based combat, 1.13's `NO_STANDING_ANIM_ADJUSTMENT_IN_COMBAT`
+    (on by default) leaves a player merc in its last moving animation at
+    a route's end: the path cleared, the out-of-points marker set, at the
+    tile's centre.
+  - The begin refused that pose, so the aid sent on arrival was always
+    refused.
+  - The move admission's own test for this pose is now one shared
+    predicate, `TacticalActorRouteExecution::retainedLocomotionAtDestination`,
+    and `FirstAidStartPoseReady` accepts it. Stock's pending first aid
+    begins from it too.
+- The startup proof:
+  - After the native start, the command checks that the medic entered
+    START_AID, or stock's stance continuation into it.
+  - The proof compared the medic's prior animation with STANDING and PRONE
+    exactly. Any other standing animation makes the native start kneel
+    first (KNEEL_DOWN, START_AID pending). That covers the kept stride and
+    the aim poses accepted since 4e8cad583.
+  - The proof rejected that kneel after the native start had run. The
+    authority then invalidated the world and the session stopped ("tactical
+    world integrity invalid").
+  - The proof now reads the prior animation's end height, as the native
+    start does.
+
+Client:
+- `beginFirstAid` no longer requires a straight neighbour. It is only the
+  public filter: a merc body with kit points, and a teammate on the same
+  level who bleeds or is below OKLIFE. `firstAidAdjacent` tells whether the
+  aid begins at once. The older selection mode (`firstAidCandidate`) stays
+  beside-only.
+- A click with the aid cursor (`ActionCursor::Aid` in the Screen) submits
+  the aid. For a patient not beside the medic, the click also arms the new
+  pure `FullEngineCoopClientAidWalk` (`Ja2/FullEngineCoopClientAidWalk.h`)
+  with the command:
+  - It waits for the walk's Applied receipt; Queued is not an answer.
+  - Once the medic's tile has stayed the same for 500 ms, beside the
+    patient, with both standing settled, it sends the aid once. A send the
+    client core refuses is tried again, at most three times.
+  - Any of these ends the wait: another command, selection or world; a
+    refused walk; the medic gone; the patient gone or no longer in need.
+  - A medic that stops short, or never settles, gives up after ten seconds.
+- `firstAidPosesSettled` (controller) holds when both stand in an idle or
+  aim pose, or in the kept stride at the tile's centre. `FirstAidKeptStride`
+  is standing in WALKING, RUNNING or RUNNING_W_PISTOL, or prone in
+  CRAWLING, at exactly the tile's centre. A merc's tile changes halfway into
+  its last step, so standing beside is not yet the moment.
+- The Screen's `RefreshAidWalk` feeds the model every frame.
+
+Test host: `full_engine_coop_installed_entry` gains an aid trigger. The
+probe names a medic and a patient; the host puts a full first-aid kit in
+the medic's hand and makes the patient bleed.
+
+Tests:
+- `ja2_headless_authoritative_first_aid`, seven new checks through the
+  real native start:
+  - a stride one unit short of the tile's centre is still walking, so the
+    begin waits;
+  - the kept stride at the centre is the boundary the begin prepares from;
+  - the begin from it kneels into START_AID with the world valid, and it
+    stops like any other;
+  - without the retain option the same stride is no boundary;
+  - a begin from AIM_RIFLE_STAND prepares, kneels into START_AID with the
+    world valid, and stops.
+- `ja2_headless`: the client's kept strides are exactly stock's retained
+  moving animations that queue no aim and keep their height, read from the
+  real animation table. `native_coop_medical_input_tests` pins the four
+  numbers the snapshot header names.
+- Host tests, four checks: a patient not beside enters the inbox as stock's
+  walk, to the authority's action tile in its mode after the move
+  admission; a walk the admission refuses is refused plainly; a medic
+  beside begins at once.
+- Controller tests, three checks: a bleeding teammate two tiles away is a
+  patient the medic walks to (and its fixture); self-aid's own tile counts
+  as beside.
+- Cursor policy tests, 29 checks for the walk model: the answers, the
+  still time, beside and settled, the send attempts, every way the wait
+  ends, and both ten-second give-ups.
+- Presentation interaction tests, 15 checks: a distant or diagonal patient
+  is clicked too, and the settled poses (walking, aim, a standing animation
+  under another stance, the kept strides, a crawl under a standing or
+  crouched stance, a stride one Q8 unit off the centre either way,
+  crouched locomotion, the patient's own stride).
+- Probe unit tests, seven: the pair choice, the seed, the two clients'
+  agreement, and the click point.
+
+Evidence (installed, two clients, the A9 battle in turn-based combat):
+- `ja2-coop-aid-walk-51sjsvv1`: the medic 1:2 on 4710, the patient 2:3
+  on 4869, a diagonal neighbour.
+  - The probe right-clicked the floor for the kit's cross (cursor 8) and
+    saw stock's red cross over the patient (cursor 29).
+  - The click's walk (command 1) was applied, and the medic walked to
+    4709, a straight neighbour.
+  - The medic stood in the kept stride (WALKING), and the aid sent on
+    arrival (command 2) was applied.
+  - Both clients showed the medic kneeling and treating the patient
+    (bleeding 15, kit 100).
+- `ja2-coop-aid-walk-gny4p8mz`: the roles reversed, the medic 2:3 on 4869
+  and the patient 1:2 on 4710.
+  - A healthy merc a tile in front covers the patient's middle, so the
+    probe clicked [703, 95], above that merc's box.
+  - The medic walked 4869 -> 4709 and began from the kept stride; both
+    commands were applied.
+- `ja2-coop-aid-walk-bny7o995` and `ja2-coop-aid-walk-n00o9h05`: the
+  final probe, with its own wait and the receipt wait. Each passed with
+  poses standing, walking, the kept stride on 4709, then KNEEL_DOWN.
+- `ninja -k 0` clean; ctest 393/393; the scratch ratchet clean.
+
+Negatives:
+- Client: the aid sent on arrival disabled in the Screen. The probe fails
+  with "the medic walked beside the patient but never began aid: path
+  [4869, 4709]", and the walk was the only command
+  (`ja2-coop-aid-walk-t_w514ob`).
+- Server: the old exact-pose proof restored. The kept-stride begin fails
+  its check, and so does every check after it, because the world is
+  invalid. With the stride begin also discarded, the aim-pose begin alone
+  still prepares, then fails "kneels into START_AID without poisoning the
+  world". That is the old aim-pose stop, shown on its own.
+- Unit tests: 12 mutations each failed their own check.
+  - The walk model (3): sending once beside without settled; settled
+    without beside; no ten-second give-up. The second was missed at first,
+    so the test gained "a medic standing settled short of the patient
+    waits too".
+  - The controller (6):
+    - the medic's kept stride dropped;
+    - the patient's kept stride dropped;
+    - the centre test dropped entirely;
+    - only its Y half dropped;
+    - the prone check dropped;
+    - the pistol run dropped.
+    The Y half and the prone check were missed at first, so the test
+    gained "a step off the centre the other way too" and "nor under a
+    crouched one".
+  - The server (3): the predicate's centre test dropped; the retain
+    option dropped; the begin's kept-stride acceptance dropped.
+- Ratchet: six planted changes were all reported, in nine errors:
+  - the walk model's settled condition removed;
+  - `COPYROUTE` in the action tile search;
+  - the begin's kept-stride acceptance removed;
+  - the controller's kept stride removed;
+  - the probe back to the box's centre;
+  - the move admission's predicate call replaced with `false`.
+
+Found while testing:
+- The kept stride and the startup proof, above.
+- The probe's click point: stock's `FindSoldier`, like the client, gives
+  the hover to the frontmost body box (its feet lowest on the screen). In
+  one geometry a healthy merc a tile in front covered the patient's middle,
+  so the click went to that merc, and the client rightly sent nothing. The
+  probe now clicks the nearest point on the patient's body where the
+  patient is frontmost.
+- The probe's wait now ends 90 s after the click, well before the run's
+  deadline, so a failure names what the clients showed. It also waits for
+  the aid's Applied receipt, which can arrive after the world update that
+  shows the treatment.
+
+Still to do (part B): stock's refusal lines in stock's order, the cursor's
+AP number for the walk and the begin, G5 (stock's refusal line for a
+patient who does not bleed, `gzLateLocalizedString[19]`), and the server's
+refusal of a medic without medical skill.

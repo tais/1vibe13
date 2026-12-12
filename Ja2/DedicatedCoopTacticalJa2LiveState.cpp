@@ -212,6 +212,13 @@ bool DedicatedCoopTacticalJa2LiveState::prepareBeginFirstAid(
 	return onMainThread() && PrepareBeginFirstAidCommand(actor, target, command);
 }
 
+bool DedicatedCoopTacticalJa2LiveState::prepareFirstAidApproach(
+	TacticalEntityId actor, TacticalEntityId target,
+	MoveToGridCommand& command) const noexcept
+{
+	return onMainThread() && PrepareDedicatedCoopFirstAidApproach(actor, target, command);
+}
+
 bool DedicatedCoopTacticalJa2LiveState::prepareTalk(const CoopSession::PeerIdentity& peer,
 	TacticalEntityId actor, TacticalEntityId target,
 	SimulationCommand& command) noexcept

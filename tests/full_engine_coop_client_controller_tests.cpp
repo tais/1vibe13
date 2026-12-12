@@ -1116,8 +1116,25 @@ void TestFirstAidOffersSelfAid()
 	const auto* aid = std::get_if<CoopSession::BeginFirstAidTacticalIntent>(&self.payload);
 	CHECK(self && self.actor == (TacticalEntityId{1, 1}) && aid && aid->target == (TacticalEntityId{1, 1}),
 		"a bleeding medic holding a kit may treat itself");
+	CHECK(controller.firstAidAdjacent(view, TacticalEntityId{1, 1}), "self-aid begins on the medic's own tile");
 	CHECK(!controller.beginFirstAid(view, TacticalEntityId{2, 1}),
-		"a teammate two tiles away is still not a patient");
+		"a healthy teammate two tiles away is not a patient");
+	{
+		std::vector<TacticalActorSnapshot> wounded(actors);
+		wounded[1].bleeding = 4;
+		TacticalWorldSnapshot distant;
+		CHECK(TacticalWorldSnapshot::create(11, TacticalWorldDimensions{160, 160},
+			TacticalSectorSnapshot{9, 2, 0, true, TacticalMapAssetKey{{"A9.dat"}}}, Turn(0),
+			std::move(wounded), distant) == TacticalSnapshotCreateError::None, "far patient fixture is valid");
+		const FullEngineCoopClientControllerView farView = View(distant, assigned);
+		controller.synchronize(farView);
+		const FullEngineCoopClientIntentRequest walk = controller.beginFirstAid(farView, TacticalEntityId{2, 1});
+		const auto* walkAid = std::get_if<CoopSession::BeginFirstAidTacticalIntent>(&walk.payload);
+		CHECK(walk && walkAid && walkAid->target == (TacticalEntityId{2, 1}) &&
+			!controller.firstAidAdjacent(farView, TacticalEntityId{2, 1}),
+			"a bleeding teammate two tiles away is a patient the medic walks to (slice 10)");
+		controller.synchronize(view);
+	}
 	actors[0].bleeding = 0;
 	TacticalWorldSnapshot healthy;
 	CHECK(TacticalWorldSnapshot::create(11, TacticalWorldDimensions{160, 160},

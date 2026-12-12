@@ -474,13 +474,81 @@ void TestEquippedMedicalKitUsesExactAdjacentPatient()
 	rejects(medic, changed, "first aid does not cross team ownership");
 	changed = patient; changed.hostileToPlayerTeam = true;
 	rejects(medic, changed, "a hostile actor cannot be a teammate patient");
+	// Slice 10: stock's click on a patient the medic does not stand beside is
+	// sent too; the authority walks the medic to its action tile first.
+	auto walksUp = [&](TacticalActorSnapshot source, TacticalActorSnapshot target,
+		const char* message) {
+		for (auto* actor : {&source, &target})
+		{
+			actor->presentation.worldXQ8 = (actor->grid % 20) *
+				TacticalWorldCellSize * TacticalWorldCoordinateScale;
+			actor->presentation.worldYQ8 = (actor->grid / 20) *
+				TacticalWorldCellSize * TacticalWorldCoordinateScale;
+		}
+		const auto walkSnapshot = Snapshot({source, target});
+		const auto walkView = View(walkSnapshot, assigned.data(), 1);
+		FullEngineCoopClientController walkController;
+		walkController.synchronize(walkView);
+		CHECK(walkController.beginFirstAid(walkView, patientId) &&
+			!walkController.firstAidAdjacent(walkView, patientId), message);
+	};
 	changed = patient; changed.grid = 25;
-	rejects(medic, changed, "distant patients do not create an implicit approach route");
+	walksUp(medic, changed, "a distant patient is clicked too: the authority walks the medic there");
 	changed = patient; changed.grid = 42;
-	rejects(medic, changed, "diagonal neighbors are not native first-aid action tiles");
+	walksUp(medic, changed, "a diagonal neighbour is no first-aid action tile: the medic walks to one");
 	changed = medic; changed.grid = 19;
 	auto wrapped = patient; wrapped.grid = 20;
-	rejects(changed, wrapped, "linear grid neighbors across row edges are not adjacent");
+	walksUp(changed, wrapped, "linear grid neighbours across row edges are not adjacent: a walk-up");
+	CHECK(controller.firstAidAdjacent(view, patientId), "the fixture's patient is a straight neighbour");
+	// The walk-up's arrival waits for both to stand settled, as the
+	// authority's begin requires: a merc's tile changes before its walk ends.
+	CHECK(controller.firstAidPosesSettled(view, patientId), "the fixture's medic and patient stand settled");
+	auto settledIn = [&](TacticalActorSnapshot source, TacticalActorSnapshot target) {
+		const auto settledSnapshot = Snapshot({source, target});
+		const auto settledView = View(settledSnapshot, assigned.data(), 1);
+		FullEngineCoopClientController settledController;
+		settledController.synchronize(settledView);
+		return settledController.firstAidPosesSettled(settledView, patientId);
+	};
+	changed = medic; changed.animation = 0;
+	CHECK(!settledIn(changed, patient), "a medic whose walk has not ended is not settled");
+	changed = patient; changed.animation = 0;
+	CHECK(!settledIn(medic, changed), "nor is a patient still walking");
+	changed = medic; changed.animation = TacticalMedicalAimRifleStandingAnimation;
+	CHECK(settledIn(changed, patient), "a raised weapon after combat movement is a settled pose too");
+	changed = medic; changed.stance = TacticalStance::Crouched;
+	CHECK(!settledIn(changed, patient), "a standing animation under another stance is not settled");
+	// Stock's turn-based last stride kept at a route's end: the medic stands at
+	// its tile's centre (column 1, row 1 of the 20-wide fixture) in the stride.
+	const auto atCentre = [](TacticalActorSnapshot actor) {
+		actor.presentation.worldXQ8 = ((actor.grid % 20) * TacticalWorldCellSize + 5) * TacticalWorldCoordinateScale;
+		actor.presentation.worldYQ8 = ((actor.grid / 20) * TacticalWorldCellSize + 5) * TacticalWorldCoordinateScale;
+		return actor;
+	};
+	for (const std::uint16_t stride : {TacticalRetainedWalkingAnimation, TacticalRetainedRunningAnimation,
+			TacticalRetainedPistolRunningAnimation})
+	{
+		changed = atCentre(medic); changed.animation = stride;
+		CHECK(settledIn(changed, patient), "a kept last stride at the tile's centre is settled");
+	}
+	changed = atCentre(medic); changed.animation = TacticalRetainedCrawlingAnimation;
+	changed.stance = TacticalStance::Prone;
+	CHECK(settledIn(changed, patient), "a crawl kept at the tile's centre is settled");
+	changed.stance = TacticalStance::Standing;
+	CHECK(!settledIn(changed, patient), "a crawl under a standing stance is not");
+	changed.stance = TacticalStance::Crouched;
+	CHECK(!settledIn(changed, patient), "nor under a crouched one");
+	changed = atCentre(medic); changed.animation = TacticalRetainedWalkingAnimation;
+	changed.presentation.worldXQ8 += 1;
+	CHECK(!settledIn(changed, patient), "a stride a step off the tile's centre is still walking");
+	changed = atCentre(medic); changed.animation = TacticalRetainedWalkingAnimation;
+	changed.presentation.worldYQ8 -= 1;
+	CHECK(!settledIn(changed, patient), "a step off the centre the other way too");
+	changed = atCentre(medic); changed.animation = 5;  // native SWATTING: crouched moves settle into a crouch
+	changed.stance = TacticalStance::Crouched;
+	CHECK(!settledIn(changed, patient), "crouched locomotion is never kept, so it is not settled");
+	changed = atCentre(patient); changed.animation = TacticalRetainedRunningAnimation;
+	CHECK(settledIn(medic, changed), "the patient's kept stride counts the same");
 	changed = medic; changed.handMedicalKitPoints = 0;
 	rejects(changed, patient, "an exhausted or absent held kit cannot start aid");
 	changed = medic; changed.life = 10;

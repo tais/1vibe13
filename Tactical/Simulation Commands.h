@@ -260,6 +260,16 @@ bool PrepareDedicatedCoopDoorApproach(
 	bool desiredOpen,
 	MoveToGridCommand& output) noexcept;
 
+// Stock's first-aid click from afar (HandleItem's medkit branch, slice 10): a
+// walk in the medic's movement mode to stock's action tile beside the
+// patient, for a pair the begin would admit and a medic with a kit in hand,
+// when the begin and the walk are affordable together. Only the walk; the
+// begin is asked for again on arrival, through the first-aid seam above.
+bool PrepareDedicatedCoopFirstAidApproach(
+	TacticalEntityId actor,
+	TacticalEntityId target,
+	MoveToGridCommand& output) noexcept;
+
 enum class SimulationCommandDispatchStatus
 {
 	Applied,

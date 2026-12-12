@@ -305,8 +305,23 @@ public:
 	FullEngineCoopClientIntentRequest toggleStealth(const FullEngineCoopClientControllerView& view) const noexcept;
 	FullEngineCoopClientIntentRequest cycleWeaponMode(
 		const FullEngineCoopClientControllerView& view) const noexcept;
+	// Stock's first-aid click (Handle UI.cpp; HandleItem's medkit branch): the
+	// selected medic and a patient it may treat on its level, wherever the
+	// medic stands. The authority walks a medic that does not stand beside the
+	// patient there first (slice 10).
 	FullEngineCoopClientIntentRequest beginFirstAid(
 		const FullEngineCoopClientControllerView& view,
+		TacticalEntityId target) const noexcept;
+	// The selected medic stands where stock's first aid begins at once: its own
+	// tile for itself, else a straight neighbour of the patient.
+	bool firstAidAdjacent(const FullEngineCoopClientControllerView& view,
+		TacticalEntityId target) const noexcept;
+	// The selected medic and the patient both stand settled, as the
+	// authority's begin requires of both: an idle or aim pose, or stock's
+	// turn-based last stride kept at its tile's centre after a route. No walk,
+	// turn or other animation is still under way (a merc's tile changes
+	// halfway into its last step).
+	bool firstAidPosesSettled(const FullEngineCoopClientControllerView& view,
 		TacticalEntityId target) const noexcept;
 	FullEngineCoopClientIntentRequest submitAimedFirearmAttack(
 		const FullEngineCoopClientControllerView& view) noexcept;

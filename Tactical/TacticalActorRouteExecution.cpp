@@ -662,6 +662,29 @@ bool TacticalActorRouteExecution::haltedMidStride(const TacticalActor& actor) no
 		actor.movement().outOfActionPoints() && actor.pathing().pathIndex() >= actor.pathing().pathSize();
 }
 
+bool TacticalActorRouteExecution::retainedLocomotionAtDestination(const TacticalActor& actor) noexcept
+{
+	const UINT16 animationState = actor.animationPlayback().state();
+	const INT32 grid = actor.position().gridNo();
+	if (animationState >= NUMANIMATIONSTATES || TileIsOutOfBounds(grid)) return false;
+	const auto& movement = actor.movement();
+	INT16 centerX = 0, centerY = 0;
+	ConvertGridNoToCenterCellXY(grid, &centerX, &centerY);
+	return actor.pathing().pathSize() == 0 && actor.pathing().pathIndex() == 0 &&
+		movement.outOfActionPoints() &&
+		actor.pathing().finalDestinationGrid() == grid && actor.pathing().destinationGrid() == grid &&
+		actor.position().worldX() == centerX && actor.position().worldY() == centerY &&
+		actor.pathing().destinationX() == centerX && actor.pathing().destinationY() == centerY &&
+		!movement.delayedByNetwork() &&
+		(actor.status().flags() & SOLDIER_PAUSEANIMOVE) == 0 &&
+		(gAnimControl[animationState].uiFlags & ANIM_MOVING) != 0 &&
+		ShouldRetainMovementAnimationAtDestination(
+			IsJa2TacticalTurnBasedCombat() && (actor.status().flags() & SOLDIER_PC) &&
+			gGameExternalOptions.fNoStandingAnimAdjustInCombat &&
+			!actor.collapseState().tactical() && !actor.collapseState().breathTriggered(),
+			animationState, gAnimControl[animationState]);
+}
+
 bool TacticalActorRouteExecution::movementPausedEnRoute(const TacticalActor& actor) noexcept
 {
 	const auto& path = actor.pathing();
@@ -802,21 +825,7 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	// Its out-of-AP marker pauses that pose even when usable AP remain. Admit
 	// that exact policy boundary without settling the actor or charging the
 	// native run restart surcharge on the next route.
-	INT16 centerX = 0, centerY = 0;
-	ConvertGridNoToCenterCellXY(actor.position().gridNo(), &centerX, &centerY);
-	const bool retainedLocomotion = pathSize == 0 && movement.outOfActionPoints() &&
-		actor.pathing().finalDestinationGrid() == actor.position().gridNo() &&
-		actor.pathing().destinationGrid() == actor.position().gridNo() &&
-		actor.position().worldX() == centerX && actor.position().worldY() == centerY &&
-		actor.pathing().destinationX() == centerX && actor.pathing().destinationY() == centerY &&
-		!movement.delayedByNetwork() &&
-		(actor.status().flags() & SOLDIER_PAUSEANIMOVE) == 0 &&
-		(gAnimControl[animationState].uiFlags & ANIM_MOVING) != 0 &&
-		ShouldRetainMovementAnimationAtDestination(
-			IsJa2TacticalTurnBasedCombat() && (actor.status().flags() & SOLDIER_PC) &&
-			gGameExternalOptions.fNoStandingAnimAdjustInCombat &&
-			!actor.collapseState().tactical() && !actor.collapseState().breathTriggered(),
-			animationState, gAnimControl[animationState]);
+	const bool retainedLocomotion = retainedLocomotionAtDestination(actor);
 	if (!idleStance && !completedLocomotion && !retainedLocomotion)
 		return reject(TacticalMoveFailure::NonIdlePose);
 	// A stopped, exhausted tile-wait route can retain a destination it never

@@ -159,6 +159,17 @@ public:
 			0, 2, 1, 1, 99, 17, 10};
 		return true;
 	}
+	bool prepareFirstAidApproach(TacticalEntityId actor, TacticalEntityId target,
+		MoveToGridCommand& command) const noexcept override
+	{
+		++firstAidApproachCalls;
+		lastFirstAidApproachTarget = target;
+		if (!firstAidApproachSucceeds) return false;
+		command = MoveToGridCommand{actor, 1452, 2, false, false, SimulationCommandSource::NetworkPeer,
+			TacticalMoveOrigin::TeamAwareUi, TacticalPendingActionPolicy::Clear,
+			TacticalCommandAuthorityPolicy::DedicatedCoop};
+		return true;
+	}
 	bool prepareTalk(const CoopSession::PeerIdentity& peer, TacticalEntityId actor,
 		TacticalEntityId target, SimulationCommand& command) noexcept override
 	{
@@ -486,6 +497,9 @@ public:
 	mutable std::uint8_t lastAttackAimTime = 0;
 	mutable std::size_t reloadPreparationCalls = 0;
 	bool firstAidPreparationSucceeds = true;
+	bool firstAidApproachSucceeds = false;
+	mutable std::size_t firstAidApproachCalls = 0;
+	mutable TacticalEntityId lastFirstAidApproachTarget;
 	bool talkPreparationSucceeds = true;
 	bool talkPreparationApproaches = false;
 	bool talkPreparationOther = false;
@@ -1117,6 +1131,50 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	CHECK(legacyNetwork.firstAidPreparationCalls == 0 &&
 		invalidFirstAid.firstAidPreparationCalls == 1,
 		"legacy role rejection precedes any native first-aid preparation");
+	CHECK(invalidFirstAid.firstAidApproachCalls == 1 && legacyNetwork.firstAidApproachCalls == 0,
+		"an aid that cannot begin here is tried as a walk-up, never under a legacy role");
+	// Slice 10: stock's first-aid click from afar walks the medic to its action
+	// tile beside the patient as an ordinary move; the aid is asked for again
+	// on arrival.
+	{
+		FakeLiveState walking;
+		walking.firstAidPreparationSucceeds = false;
+		walking.firstAidApproachSucceeds = true;
+		FakeCommandService commands;
+		RecordingReceiptSink receipts;
+		DedicatedCoopTacticalHost host(walking, commands, receipts, CampaignPackageId, 4);
+		CHECK(host.execute(Intent(1, BeginFirstAidTacticalIntent{ActorTwo})) ==
+			TacticalIntentExecutionDisposition::Retained && commands.submissionCount == 1,
+			"a patient the medic does not stand beside enters the inbox as stock's walk to it");
+		const auto* move = commands.submissionCount == 1
+			? std::get_if<MoveToGridCommand>(&commands.submissions[0].command) : nullptr;
+		CHECK(move && move->soldier == ActorOne && move->destinationGrid == 1452 && move->movementMode == 2 &&
+			!move->reverse && move->source == SimulationCommandSource::NetworkPeer &&
+			move->authority == TacticalCommandAuthorityPolicy::DedicatedCoop &&
+			walking.firstAidPreparationCalls == 1 && walking.firstAidApproachCalls == 1 &&
+			walking.lastFirstAidApproachTarget == ActorTwo && walking.movePreparationCalls == 1 &&
+			walking.lastMoveDestination == 1452 && walking.lastMoveMode == 2,
+			"the walk goes to the authority's action tile in its mode, after the ordinary move admission");
+	}
+	FakeLiveState blockedAidWalk;
+	blockedAidWalk.firstAidPreparationSucceeds = false;
+	blockedAidWalk.firstAidApproachSucceeds = true;
+	blockedAidWalk.movePreparationSucceeds = false;
+	rejects(blockedAidWalk, Intent(1, BeginFirstAidTacticalIntent{ActorTwo}),
+		CoopTacticalIntentReceiptReason::GameplayRejected,
+		"a walk to the patient that the move admission refuses is refused plainly");
+	FakeLiveState besidePatient;
+	besidePatient.firstAidApproachSucceeds = true;
+	{
+		FakeCommandService commands;
+		RecordingReceiptSink receipts;
+		DedicatedCoopTacticalHost host(besidePatient, commands, receipts, CampaignPackageId, 4);
+		CHECK(host.execute(Intent(1, BeginFirstAidTacticalIntent{ActorTwo})) ==
+			TacticalIntentExecutionDisposition::Retained && commands.submissionCount == 1 &&
+			std::get_if<BeginFirstAidCommand>(&commands.submissions[0].command) != nullptr &&
+			besidePatient.firstAidApproachCalls == 0,
+			"a medic beside the patient begins at once; no walk is prepared");
+	}
 	FakeLiveState invalidGive;
 	invalidGive.givePreparationSucceeds = false;
 	rejects(invalidGive, Intent(1, GiveItemTacticalIntent{ActorTwo, 6, 31}),

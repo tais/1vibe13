@@ -297,6 +297,14 @@ inline constexpr std::uint16_t TacticalMedicalAimRifleCrouchedAnimation = 27;
 inline constexpr std::uint16_t TacticalMedicalAimDualStandingAnimation = 99;
 inline constexpr std::uint16_t TacticalMedicalAimDualCrouchedAnimation = 196;
 inline constexpr std::uint16_t TacticalMedicalAimDualProneAnimation = 281;
+// The last stride stock's turn-based NO_STANDING_ANIM_ADJUSTMENT_IN_COMBAT
+// keeps at a route's end (native WALKING, RUNNING, RUNNING_W_PISTOL standing,
+// CRAWLING prone; the weapon-ready walks settle into an aim pose instead):
+// the merc stands at its tile's centre in it. Native first aid begins from it.
+inline constexpr std::uint16_t TacticalRetainedWalkingAnimation = 0;
+inline constexpr std::uint16_t TacticalRetainedRunningAnimation = 6;
+inline constexpr std::uint16_t TacticalRetainedCrawlingAnimation = 8;
+inline constexpr std::uint16_t TacticalRetainedPistolRunningAnimation = 325;
 inline constexpr std::uint16_t TacticalAnimationSurfaceCount = 496;
 inline constexpr std::uint16_t TacticalAnimationSurfaceAbsent = 32000;
 inline constexpr std::size_t TacticalActorDisplayNameCodeUnits = 10;

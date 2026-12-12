@@ -25,6 +25,10 @@ static_assert(TacticalMedicalAimRifleProneAnimation == AIM_RIFLE_PRONE);
 static_assert(TacticalMedicalAimDualStandingAnimation == AIM_DUAL_STAND);
 static_assert(TacticalMedicalAimDualCrouchedAnimation == AIM_DUAL_CROUCH);
 static_assert(TacticalMedicalAimDualProneAnimation == AIM_DUAL_PRONE);
+static_assert(TacticalRetainedWalkingAnimation == WALKING);
+static_assert(TacticalRetainedRunningAnimation == RUNNING);
+static_assert(TacticalRetainedCrawlingAnimation == CRAWLING);
+static_assert(TacticalRetainedPistolRunningAnimation == RUNNING_W_PISTOL);
 
 int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE;
