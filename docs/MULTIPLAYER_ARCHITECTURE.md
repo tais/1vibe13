@@ -123,6 +123,36 @@ are affordable together. The client sends the aid again once the medic stands
 settled beside the patient. Settled includes stock's turn-based last stride
 kept at a route's end (`TacticalActorRouteExecution::retainedLocomotionAtDestination`,
 the move admission's own boundary), from which stock's pending first aid begins.
+The begin and the walk-up both apply stock's click rule, in stock's order
+(slice 10 part B, G5; `UIMouseOnValidAttackLocation`'s medkit branch): a
+vehicle or the robot cannot be treated, a medic without medical skill cannot
+treat, and a patient who no longer bleeds is sent to rest below full life, even
+below OKLIFE, and needs no aid at full life. Stock asks before a surgery. Co-op
+never asks that question, so for such a pair the authority keeps its earlier
+rule: plain first aid for a patient who bleeds or is below OKLIFE. Under the
+red cross the client asks the read-only first-aid preview
+(`coop.tactical.preview` kind 5, `FirstAid`; kind 4 stays free for the throw
+preview). The request names the medic and the patient, the medic itself for
+self-aid, with no tile and no aim. Inside the private random stream and the
+shared path probe scope, the authority prices stock's cursor: the begin, the
+walk to stock's action tile, and `CalculateActionTurningCost` to the patient.
+The turn is taken inside the scope because the scope restores the plotted end
+direction it reads. The answer carries stock's refusal in `chance`
+(`CannotTreat`, `NoMedicalSkill`, `NeedsRest`, `NoNeed`, `NoWay`,
+`TooFewPoints`). `TooFewPoints` checks the begin and the walk only, as
+`HandleItem` does. A Ready answer carries the number whenever stock's tile
+exists, whether the click would be refused or not; a Refused answer has no tile
+and no number. Some refusals only the authority makes: the medic's body, the
+kit, a patient on duty or riding, a surgery pair. These leave the preview
+uncomputed, so the client sends the click and the authority answers it. In
+turn-based combat only, the client centres the number on the cursor, flagged
+past the medic's points. A refused click shows stock's own line in the message
+lane and as the UI message, and sends nothing; the Screen alone reads stock's
+strings. With no tile the click says nothing and does nothing. Until the answer
+for exactly this medic, patient and state arrives, the client falls back to the
+snapshot rule (body, bleeding, life). The snapshot has no medical skill, so a
+medic without that skill can briefly get the patient's line instead of stock's
+skill line.
 An Applied receipt proves treatment initiation, not completed bandaging.
 Native startup is a fail-closed boundary: exceptions after AP/service mutation,
 or a successful return with missing animation surfaces, broken service

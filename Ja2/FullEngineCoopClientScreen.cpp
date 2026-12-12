@@ -7,6 +7,7 @@
 #include "FullEngineCoopClientEdgeScroll.h"
 #include "FullEngineCoopClientItemWalk.h"
 #include "FullEngineCoopClientAidWalk.h"
+#include "FullEngineCoopClientFirstAidPolicy.h"
 #include "FullEngineCoopClientHoverPolicy.h"
 #include "FullEngineCoopClientMedicalInput.h"
 #include "FullEngineCoopClientMessageLogPolicy.h"
@@ -63,6 +64,7 @@
 #include "Strategic Movement.h"
 #include "Campaign Types.h"
 #include "Overhead Types.h"
+#include "Animation Data.h"
 #include "Auto Bandage.h"
 #include "Assignments.h"
 #include "Map Screen Interface.h"
@@ -1041,6 +1043,9 @@ struct ShotPreviewKey
 	std::int16_t shooterPoints = 0;
 	std::int32_t targetGrid = -1;
 	CoopSession::CoopTacticalPreviewKind kind = CoopSession::CoopTacticalPreviewKind::AimedFire;
+	// First aid (slice 10): the patient's life and bleeding, so a changed
+	// patient is asked about again.
+	std::int32_t targetState = 0;
 
 	bool valid() const noexcept
 	{
@@ -1052,10 +1057,11 @@ struct ShotPreviewKey
 	{
 		return worldGeneration == other.worldGeneration && shooter == other.shooter && target == other.target &&
 			aim == other.aim && shooterPoints == other.shooterPoints && targetGrid == other.targetGrid &&
-			kind == other.kind;
+			kind == other.kind && targetState == other.targetState;
 	}
 };
 ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept;
+ShotPreviewKey CurrentFirstAidPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept;
 
 // Stock's door menu (11.22): while it is open, which rows the selected merc can
 // use, asked of the authority for exactly that merc, door and points.
@@ -1099,6 +1105,7 @@ void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation
 {
 	ShotPreviewKey wanted = CurrentShotPreviewKey(presentation);
 	if (!wanted.valid()) wanted = CurrentDoorMenuPreviewKey(presentation);
+	if (!wanted.valid()) wanted = CurrentFirstAidPreviewKey(presentation);
 	if (!wanted.valid()) wanted = CurrentMovePreviewKey(presentation);
 	if (!wanted.valid()) return;
 	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
@@ -1586,6 +1593,124 @@ FullEngineCoopClientPresentationMovePreview CurrentMovePreview() noexcept
 	return preview;
 }
 
+// Stock's first-aid cursor (slice 10): with the medical kit's cursor up and a
+// merc of the medic's team under the mouse on its level (the medic itself for
+// self-aid), the number stock's cursor shows there and the refusal stock's
+// click meets first, asked of the authority for exactly that medic, patient
+// and their state. Asked in both modes; the number shows only in turn-based
+// combat.
+ShotPreviewKey CurrentFirstAidPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	ShotPreviewKey key;
+	TacticalEntityId hovered;
+	if (presentation.snapshot == nullptr || Controller.actionCursor() != ActionCursor::Aid ||
+		Controller.inventoryOpen() || !HoveredActor(hovered) || !hovered.valid())
+		return key;
+	const TacticalActorSnapshot* const medic = presentation.snapshot->find(Controller.selectedActor());
+	const TacticalActorSnapshot* const patient = presentation.snapshot->find(hovered);
+	if (medic == nullptr || patient == nullptr || !patient->active || !patient->inSector || patient->life <= 0 ||
+		patient->hostileToPlayerTeam || patient->team != medic->team || patient->level != medic->level)
+		return key;
+	key.worldGeneration = presentation.state.worldGeneration;
+	key.shooter = medic->id;
+	key.target = patient->id;
+	key.shooterPoints = medic->actionPoints;
+	key.targetGrid = patient->grid;
+	key.targetState = static_cast<std::int32_t>((static_cast<std::uint32_t>(static_cast<std::uint16_t>(patient->life)) << 16) |
+		static_cast<std::uint16_t>(patient->bleeding));
+	key.kind = CoopSession::CoopTacticalPreviewKind::FirstAid;
+	return key;
+}
+
+// The answered first-aid preview for exactly the medic, patient and state
+// under the mouse now.
+struct FirstAidPreviewAnswer
+{
+	bool ready = false;
+	bool priced = false;             // stock's tile beside the patient exists
+	TacticalEntityId patient;
+	std::uint8_t refusal = 0;        // CoopTacticalFirstAidRefusal
+	std::int16_t actionPoints = 0;
+	std::int16_t availablePoints = 0;
+};
+
+FirstAidPreviewAnswer CurrentFirstAidPreview() noexcept
+{
+	FirstAidPreviewAnswer preview;
+	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
+	FullEngineCoopClientPresentationView presentation;
+	CoopSession::CoopTacticalPreviewResult answered;
+	CoopSession::CoopTacticalPreviewRequest pending;
+	if (ShotPreviewAskedId == 0 || ShotPreviewAsked.kind != CoopSession::CoopTacticalPreviewKind::FirstAid ||
+		!runtime.presentationView(presentation) || !(CurrentFirstAidPreviewKey(presentation) == ShotPreviewAsked) ||
+		!runtime.tacticalPreview(answered, pending) || answered.request.requestId != ShotPreviewAskedId ||
+		!answered.computed)
+		return preview;
+	preview.ready = true;
+	preview.priced = answered.outcome == CoopSession::CoopTacticalPreviewOutcome::Ready;
+	preview.patient = ShotPreviewAsked.target;
+	preview.refusal = answered.chance;
+	preview.actionPoints = answered.actionPoints;
+	preview.availablePoints = answered.availablePoints;
+	return preview;
+}
+
+// The client's refusals are the wire's, and its OKLIFE stock's.
+static_assert(static_cast<int>(FullEngineCoopClientFirstAidRefusal::CannotTreat) ==
+		static_cast<int>(CoopSession::CoopTacticalFirstAidRefusal::CannotTreat) &&
+	static_cast<int>(FullEngineCoopClientFirstAidRefusal::NoMedicalSkill) ==
+		static_cast<int>(CoopSession::CoopTacticalFirstAidRefusal::NoMedicalSkill) &&
+	static_cast<int>(FullEngineCoopClientFirstAidRefusal::NeedsRest) ==
+		static_cast<int>(CoopSession::CoopTacticalFirstAidRefusal::NeedsRest) &&
+	static_cast<int>(FullEngineCoopClientFirstAidRefusal::NoNeed) ==
+		static_cast<int>(CoopSession::CoopTacticalFirstAidRefusal::NoNeed) &&
+	static_cast<int>(FullEngineCoopClientFirstAidRefusal::NoWay) ==
+		static_cast<int>(CoopSession::CoopTacticalFirstAidRefusal::NoWay) &&
+	static_cast<int>(FullEngineCoopClientFirstAidRefusal::TooFewPoints) ==
+		static_cast<int>(CoopSession::CoopTacticalFirstAidRefusal::TooFewPoints) &&
+	FullEngineCoopClientFirstAidOkLife == OKLIFE, "the client's first-aid refusals and OKLIFE are stock's");
+
+// Stock's first-aid click (slice 10; UIMouseOnValidAttackLocation's medkit
+// branch, then HandleItem): the refusal it meets first shows stock's own line
+// where stock shows it (ScreenFeedback), and nothing is sent. The authority's
+// preview for exactly this medic and patient decides; before it answers,
+// what the snapshot shows. True when the click is refused.
+bool RefuseFirstAidClick(const FullEngineCoopClientControllerView& view, TacticalEntityId patientId) noexcept
+{
+	const TacticalActorSnapshot* const medic = view.snapshot->find(Controller.selectedActor());
+	const TacticalActorSnapshot* const patient = patientId.valid() ? view.snapshot->find(patientId) : nullptr;
+	if (medic == nullptr || patient == nullptr || !patient->active || !patient->inSector || patient->life <= 0 ||
+		patient->level != medic->level)
+		return false;
+	FullEngineCoopClientFirstAidClick click;
+	const FirstAidPreviewAnswer answer = CurrentFirstAidPreview();
+	click.answered = answer.ready && answer.patient == patientId;
+	click.answeredRefusal = answer.refusal;
+	click.vehicleOrRobot = patient->presentation.bodyType >= ROBOTNOWEAPON &&
+		patient->presentation.bodyType < TOTALBODYTYPES;
+	click.life = patient->life;
+	click.maximumLife = patient->maximumLife;
+	click.bleeding = patient->bleeding;
+	using Refusal = FullEngineCoopClientFirstAidRefusal;
+	const Refusal refusal = ChooseFullEngineCoopClientFirstAidRefusal(click);
+	if (refusal == Refusal::None) return false;
+	std::array<wchar_t, TacticalActorDisplayNameCodeUnits + 1> name{};
+	const TacticalActorSnapshot* const named =
+		FullEngineCoopClientFirstAidRefusalName(refusal) == FullEngineCoopClientFirstAidLineName::Medic ? medic : patient;
+	for (std::size_t index = 0; index < TacticalActorDisplayNameCodeUnits; ++index)
+		name[index] = static_cast<wchar_t>(named->presentation.displayNameUtf16[index]);
+	switch (refusal)
+	{
+		case Refusal::CannotTreat: ScreenFeedback(TacticalStr[CANNOT_DO_FIRST_AID_STR], name.data()); break;
+		case Refusal::NoMedicalSkill: ScreenFeedback(pMessageStrings[MSG_MERC_HAS_NO_MEDSKILL], name.data()); break;
+		case Refusal::NeedsRest: ScreenFeedback(gzLateLocalizedString[19], name.data()); break;
+		case Refusal::NoNeed: ScreenFeedback(TacticalStr[CANNOT_NO_NEED_FIRST_AID_STR], name.data()); break;
+		case Refusal::TooFewPoints: ScreenFeedback(TacticalStr[NOT_ENOUGH_APS_STR], nullptr); break;
+		default: break; // No tile beside the patient: stock says nothing and does nothing.
+	}
+	return true;
+}
+
 // The hostile the mouse means, as stock's FindSoldierFromMouse: the hovered
 // body when it is hostile, else a hostile standing on the tile.
 TacticalEntityId HostileUnderMouse(const FullEngineCoopClientControllerView& view, TacticalEntityId hovered,
@@ -1727,6 +1852,19 @@ void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentat
 			// shared tile picks nobody).
 			TacticalEntityId patient;
 			(void)HoveredActor(patient);
+			// Slice 10: stock's click refuses first, in stock's order, with
+			// stock's own line, and then nothing leaves.
+			TacticalEntityId clicked = patient;
+			std::size_t onTile = 0;
+			if (!clicked.valid())
+				for (const TacticalActorSnapshot& candidate : view.snapshot->actors())
+					if (candidate.grid == grid && candidate.active && candidate.inSector && candidate.life > 0)
+					{
+						clicked = candidate.id;
+						++onTile;
+					}
+			if (onTile > 1) clicked = {};
+			if (RefuseFirstAidClick(view, clicked)) return;
 			FullEngineCoopClientIntentRequest aid = patient.valid()
 				? Controller.beginFirstAid(view, patient) : FullEngineCoopClientIntentRequest{};
 			if (!aid)
@@ -2075,7 +2213,8 @@ void RefreshAidWalk(const FullEngineCoopClientPresentationView& presentation,
 	seen.medicPresent = medic != nullptr && medic->active && medic->inSector && medic->life > 0;
 	seen.medicGrid = medic != nullptr ? medic->grid : -1;
 	seen.patientInNeed = medic != nullptr && patient != nullptr && patient->active && patient->inSector &&
-		patient->life > 0 && patient->level == medic->level && (patient->bleeding > 0 || patient->life < 15);
+		patient->life > 0 && patient->level == medic->level &&
+		FullEngineCoopClientFirstAidPatientInNeed(patient->life, patient->maximumLife, patient->bleeding);
 	seen.besidePatient = seen.medicPresent && Controller.firstAidAdjacent(view, AidWalk.patient());
 	seen.settled = seen.medicPresent && Controller.firstAidPosesSettled(view, AidWalk.patient());
 	const std::uint64_t now = FullEngineCoopClientMessageClock();
@@ -5509,6 +5648,10 @@ void DecorateCursor(FullEngineCoopClientCursor choice) noexcept
 	input.shotCost = shot.actionPoints;
 	input.shotPoints = shot.availablePoints;
 	input.shotChance = shot.chance;
+	const FirstAidPreviewAnswer aid = CurrentFirstAidPreview();
+	input.aidPriced = aid.ready && aid.priced;
+	input.aidCost = aid.actionPoints;
+	input.aidPoints = aid.availablePoints;
 	const TacticalActorSnapshot* const shooter = presentation.snapshot->find(Controller.selectedActor());
 	input.singleShot = shooter != nullptr && shooter->weaponMode == WM_NORMAL;
 	input.chanceCursorOption = gGameSettings.fOptions[TOPTION_CTH_CURSOR] != FALSE;

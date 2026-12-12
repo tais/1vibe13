@@ -33,9 +33,40 @@ enum class CoopTacticalPreviewKind : std::uint8_t
 	// and no aim; the door tile in `destination`. The result's `chance` holds
 	// one bit per HANDLE_DOOR_* code, bit (code - HANDLE_DOOR_EXAMINE) for the
 	// codes EXAMINE (2) to CROWBAR (9), and `availablePoints` the merc's points.
-	DoorMenu = 3
+	DoorMenu = 3,
+	// Stock's first-aid cursor (slice 10): the target is the patient, the medic
+	// itself for self-aid; no tile and no aim. Ready: stock's action tile
+	// beside the patient exists, and `actionPoints` is the cursor's number,
+	// the begin, the walk there and the turn to the patient
+	// (DrawUIMovementPath's MOVEUI_TARGET_MERCSFORAID). Refused: no such tile,
+	// so no price. Either way `chance` holds the click's refusal in stock's
+	// order, a CoopTacticalFirstAidRefusal, and `availablePoints` the medic's
+	// points. Kind 4 stays free for the throw preview.
+	FirstAid = 5
 };
 inline constexpr std::uint8_t CoopTacticalDoorMenuFirstCode = 2; // HANDLE_DOOR_EXAMINE
+
+// Stock's first-aid click refusals, in stock's order: first the UI's
+// (UIMouseOnValidAttackLocation's medkit branch), then HandleItem's. Each
+// names the line stock shows, from the client's own string tables.
+enum class CoopTacticalFirstAidRefusal : std::uint8_t
+{
+	None = 0,
+	// A vehicle or the robot: TacticalStr[CANNOT_DO_FIRST_AID_STR], the patient's name.
+	CannotTreat = 1,
+	// pMessageStrings[MSG_MERC_HAS_NO_MEDSKILL], the medic's name.
+	NoMedicalSkill = 2,
+	// Not bleeding, below full life: gzLateLocalizedString[19], the patient's name.
+	NeedsRest = 3,
+	// Not bleeding, at full life: TacticalStr[CANNOT_NO_NEED_FIRST_AID_STR], the patient's name.
+	NoNeed = 4,
+	// No action tile beside the patient: stock says nothing and does nothing.
+	NoWay = 5,
+	// Turn-based, the begin and the walk cost more than the medic has:
+	// TacticalStr[NOT_ENOUGH_APS_STR], no name.
+	TooFewPoints = 6
+};
+inline constexpr std::uint8_t MaximumCoopTacticalFirstAidRefusal = 6;
 
 enum class CoopTacticalPreviewOutcome : std::uint8_t
 {
@@ -117,6 +148,9 @@ inline bool ValidCoopTacticalPreviewRequest(const CoopTacticalPreviewRequest& va
 			return value.target == TacticalEntityId{} && value.destination >= 0;
 		case CoopTacticalPreviewKind::DoorMenu:
 			return value.target == TacticalEntityId{} && value.destination >= 0 && value.aim == 0;
+		case CoopTacticalPreviewKind::FirstAid:
+			// The patient, the medic itself for self-aid; no tile and no aim.
+			return value.target.valid() && value.destination == -1 && value.aim == 0;
 	}
 	return false;
 }
@@ -192,6 +226,18 @@ inline bool ValidCoopTacticalPreviewResult(const CoopTacticalPreviewResult& valu
 	// A door menu's `chance` is its availability bits, any byte.
 	if (value.request.kind == CoopTacticalPreviewKind::DoorMenu)
 		return !value.maximumAim && !value.actionPoints && value.availablePoints >= 0;
+	// A first-aid answer's `chance` is its refusal. Ready is priced at stock's
+	// tile, so never NoWay; Refused has no tile, so no price, a refusal that
+	// stands, and never TooFewPoints, which needs a price.
+	if (value.request.kind == CoopTacticalPreviewKind::FirstAid)
+	{
+		using Refusal = CoopTacticalFirstAidRefusal;
+		if (value.maximumAim || value.availablePoints < 0 || value.chance > MaximumCoopTacticalFirstAidRefusal)
+			return false;
+		const Refusal refusal = static_cast<Refusal>(value.chance);
+		return value.outcome == Outcome::Ready ? value.actionPoints >= 0 && refusal != Refusal::NoWay :
+			!value.actionPoints && refusal != Refusal::None && refusal != Refusal::TooFewPoints;
+	}
 	return value.chance <= 100 && value.maximumAim <= MaximumCoopTacticalPreviewAim &&
 		value.actionPoints >= 0 && value.availablePoints >= 0;
 }

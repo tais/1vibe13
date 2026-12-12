@@ -33,6 +33,11 @@ struct FullEngineCoopClientCursorDecorationInput
 	std::int16_t shotCost = 0;
 	std::int16_t shotPoints = 0;
 	std::uint8_t shotChance = 0;
+	// The first-aid preview (slice 10), only when stock's tile beside exactly
+	// the patient under the red cross exists.
+	bool aidPriced = false;
+	std::int16_t aidCost = 0;
+	std::int16_t aidPoints = 0;
 	bool singleShot = true;          // the weapon mode is WM_NORMAL
 	bool chanceCursorOption = true;  // the player's TOPTION_CTH_CURSOR
 };
@@ -84,6 +89,16 @@ public:
 				decoration.number = true;
 				decoration.value = input.shotCost;
 				decoration.invalid = input.shotCost > input.shotPoints;
+				decoration.centred = true;
+			}
+			else if (input.cursor == Cursor::AidActive && input.aidPriced)
+			{
+				// HandleUIMovementCursor centres the first-aid number
+				// (MOVEUI_TARGET_MERCSFORAID) and flags it as it flags a move's:
+				// EnoughPoints on the whole number, the turn included.
+				decoration.number = true;
+				decoration.value = input.aidCost;
+				decoration.invalid = input.aidCost > input.aidPoints;
 				decoration.centred = true;
 			}
 		}

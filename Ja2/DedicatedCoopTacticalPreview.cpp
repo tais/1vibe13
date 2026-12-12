@@ -2,6 +2,24 @@
 #include "Simulation Commands.h"
 #include "TacticalWorldAdapter.h"
 
+// The wire's first-aid refusals are the native ones, number for number.
+static_assert(static_cast<int>(CoopSession::CoopTacticalFirstAidRefusal::None) ==
+		static_cast<int>(TacticalFirstAidRefusal::None) &&
+	static_cast<int>(CoopSession::CoopTacticalFirstAidRefusal::CannotTreat) ==
+		static_cast<int>(TacticalFirstAidRefusal::CannotTreat) &&
+	static_cast<int>(CoopSession::CoopTacticalFirstAidRefusal::NoMedicalSkill) ==
+		static_cast<int>(TacticalFirstAidRefusal::NoMedicalSkill) &&
+	static_cast<int>(CoopSession::CoopTacticalFirstAidRefusal::NeedsRest) ==
+		static_cast<int>(TacticalFirstAidRefusal::NeedsRest) &&
+	static_cast<int>(CoopSession::CoopTacticalFirstAidRefusal::NoNeed) ==
+		static_cast<int>(TacticalFirstAidRefusal::NoNeed) &&
+	static_cast<int>(CoopSession::CoopTacticalFirstAidRefusal::NoWay) ==
+		static_cast<int>(TacticalFirstAidRefusal::NoWay) &&
+	static_cast<int>(CoopSession::CoopTacticalFirstAidRefusal::TooFewPoints) ==
+		static_cast<int>(TacticalFirstAidRefusal::TooFewPoints) &&
+	CoopSession::MaximumCoopTacticalFirstAidRefusal == static_cast<int>(TacticalFirstAidRefusal::TooFewPoints),
+	"first-aid refusal numbers differ between the wire and the native preview");
+
 CoopSession::CoopTacticalPreviewResult AnswerDedicatedCoopTacticalPreview(
 	const CoopSession::CoopTacticalPreviewRequest& request, bool shooterOwned) noexcept
 {
@@ -42,6 +60,20 @@ CoopSession::CoopTacticalPreviewResult AnswerDedicatedCoopTacticalPreview(
 		result.computed = true;
 		result.actionPoints = move.actionPointCost;
 		result.availablePoints = move.actionPointsAvailable;
+		return result;
+	}
+	if (request.kind == CoopSession::CoopTacticalPreviewKind::FirstAid)
+	{
+		// Stock's first-aid cursor and click (slice 10): the number where
+		// stock's action tile exists, and the refusal the click meets first.
+		TacticalFirstAidPreview aid;
+		if (!PreviewTacticalFirstAid(request.shooter, request.target, aid) || !aid.computed)
+			return result;
+		result.outcome = aid.priced ? Outcome::Ready : Outcome::Refused;
+		result.computed = true;
+		result.chance = static_cast<std::uint8_t>(aid.refusal);
+		result.actionPoints = aid.priced ? aid.actionPointCost : 0;
+		result.availablePoints = aid.actionPointsAvailable;
 		return result;
 	}
 	AimedFirearmAttackPreview preview;

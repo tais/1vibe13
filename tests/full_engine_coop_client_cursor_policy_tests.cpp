@@ -3,6 +3,7 @@
 #include "Ja2/FullEngineCoopClientEdgeScroll.h"
 #include "Ja2/FullEngineCoopClientItemWalk.h"
 #include "Ja2/FullEngineCoopClientAidWalk.h"
+#include "Ja2/FullEngineCoopClientFirstAidPolicy.h"
 #include "Ja2/FullEngineCoopClientTalkPanelPolicy.h"
 
 #include "Utils/CursorStateModel.h"
@@ -641,17 +642,89 @@ int main()
 		for (std::uint8_t value = 0; value <= static_cast<std::uint8_t>(Cursor::AidActive); ++value)
 		{
 			const auto cursor = static_cast<Cursor>(value);
-			if (cursor == Cursor::Walk || cursor == Cursor::Run || cursor == Cursor::Target) continue;
+			if (cursor == Cursor::Walk || cursor == Cursor::Run || cursor == Cursor::Target ||
+				cursor == Cursor::AidActive) continue;
 			Decorator other;
 			Input both = shot(20, 40, 63);
 			both.cursor = cursor;
 			both.movePriced = true;
 			both.moveCost = 16;
 			both.movePoints = 40;
+			both.aidPriced = true;
+			both.aidCost = 12;
+			both.aidPoints = 40;
 			const auto shown = other.compose(both, 1000);
 			othersBare = othersBare && !shown.number && !shown.bar;
 		}
 		Check(othersBare, "every other cursor shows no number and no bar, even with previews ready");
+
+		// Slice 10: stock's red cross over a merc centres the first-aid number
+		// (HandleUIMovementCursor, MOVEUI_TARGET_MERCSFORAID), in turn-based
+		// combat only, flashing when the whole number is more than the medic has.
+		const auto aid = [](Cursor cursor, std::int16_t cost, std::int16_t points)
+		{
+			Input value;
+			value.cursor = cursor;
+			value.turnBasedCombat = true;
+			value.aidPriced = true;
+			value.aidCost = cost;
+			value.aidPoints = points;
+			return value;
+		};
+		Decorator aidShown;
+		const auto treat = aidShown.compose(aid(Cursor::AidActive, 12, 40), 1000);
+		const auto aidExact = aidShown.compose(aid(Cursor::AidActive, 40, 40), 1000);
+		const auto aidDear = aidShown.compose(aid(Cursor::AidActive, 41, 40), 1000);
+		Check(treat.number && treat.value == 12 && treat.centred && !treat.invalid && !treat.bar &&
+				aidExact.number && !aidExact.invalid && aidDear.number && aidDear.invalid && aidDear.value == 41,
+			"the red cross over a merc centres stock's first-aid number and flags it past the medic's points");
+		Decorator aidHidden;
+		Input aidRealTime = aid(Cursor::AidActive, 12, 40);
+		aidRealTime.turnBasedCombat = false;
+		Input aidUnpriced = aid(Cursor::AidActive, 12, 40);
+		aidUnpriced.aidPriced = false;
+		Check(!aidHidden.compose(aid(Cursor::Aid, 12, 40), 1000).number &&
+				!aidHidden.compose(aidRealTime, 1000).number && !aidHidden.compose(aidUnpriced, 1000).number,
+			"no number for the cross over nobody, in real time, or without stock's tile beside exactly this patient");
+
+		// Stock's click refusals in stock's order: the authority's answer for
+		// exactly this medic and patient, else what the snapshot shows.
+		using Refusal = FullEngineCoopClientFirstAidRefusal;
+		const auto click = [](bool answered, std::uint8_t code, bool robot, std::int16_t life, std::int16_t maximum,
+			std::int16_t bleeding)
+		{
+			FullEngineCoopClientFirstAidClick value;
+			value.answered = answered;
+			value.answeredRefusal = code;
+			value.vehicleOrRobot = robot;
+			value.life = life;
+			value.maximumLife = maximum;
+			value.bleeding = bleeding;
+			return ChooseFullEngineCoopClientFirstAidRefusal(value);
+		};
+		Check(click(false, 0, true, 40, 80, 0) == Refusal::CannotTreat &&
+				click(false, 0, false, 40, 80, 0) == Refusal::NeedsRest &&
+				click(false, 0, false, 10, 80, 0) == Refusal::NeedsRest &&
+				click(false, 0, false, 80, 80, 0) == Refusal::NoNeed &&
+				click(false, 0, false, 10, 10, 0) == Refusal::None &&
+				click(false, 0, false, 40, 80, 3) == Refusal::None,
+			"before an answer: the vehicle or robot first, then no bleeding below full life, then at full life");
+		Check(click(true, 2, false, 40, 80, 3) == Refusal::NoMedicalSkill &&
+				click(true, 6, false, 40, 80, 3) == Refusal::TooFewPoints &&
+				click(true, 5, false, 40, 80, 3) == Refusal::NoWay &&
+				click(true, 0, true, 40, 80, 0) == Refusal::None &&
+				click(true, 7, false, 80, 80, 0) == Refusal::NoNeed,
+			"the authority's answer decides, an unknown one falls back to the snapshot");
+		Check(FullEngineCoopClientFirstAidRefusalName(Refusal::CannotTreat) == FullEngineCoopClientFirstAidLineName::Patient &&
+				FullEngineCoopClientFirstAidRefusalName(Refusal::NoMedicalSkill) == FullEngineCoopClientFirstAidLineName::Medic &&
+				FullEngineCoopClientFirstAidRefusalName(Refusal::NeedsRest) == FullEngineCoopClientFirstAidLineName::Patient &&
+				FullEngineCoopClientFirstAidRefusalName(Refusal::NoNeed) == FullEngineCoopClientFirstAidLineName::Patient &&
+				FullEngineCoopClientFirstAidRefusalName(Refusal::TooFewPoints) == FullEngineCoopClientFirstAidLineName::None &&
+				FullEngineCoopClientFirstAidRefusalName(Refusal::NoWay) == FullEngineCoopClientFirstAidLineName::None,
+			"stock's lines name the patient, the medic for its skill, and nobody for points");
+		Check(FullEngineCoopClientFirstAidPatientInNeed(40, 80, 3) && FullEngineCoopClientFirstAidPatientInNeed(10, 10, 0) &&
+				!FullEngineCoopClientFirstAidPatientInNeed(10, 80, 0) && !FullEngineCoopClientFirstAidPatientInNeed(80, 80, 0),
+			"first aid is for who bleeds, or a frail merc at full life, as stock's click lets through");
 
 		Decorator reset;
 		(void)reset.compose(shot(20, 40, 63), 1000);

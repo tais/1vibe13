@@ -233,9 +233,10 @@ INT32 FindMeleeActionGrid(TacticalActor& merc, INT32 targetGrid, bool blade, UIN
 // treats from (FindAdjacentGridEx forced to the person: the four straight
 // neighbours), the direction it then faces and the tile it treats, and the
 // walk's cost (stock adds it to the begin cost), found inside a probe scope.
-// NOWHERE when there is no such tile or no path to it.
+// NOWHERE when there is no such tile or no path to it. With `turnCost`, also
+// the turn stock's first-aid cursor adds there (CalculateActionTurningCost).
 INT32 FindFirstAidActionGrid(TacticalActor& medic, INT32 patientGrid, UINT8& direction, INT32& treatedGrid,
-	INT16& walkCost) noexcept;
+	INT16& walkCost, INT16* turnCost = nullptr) noexcept;
 INT32 UIPlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
 INT32 EstimatePlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
 

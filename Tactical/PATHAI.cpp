@@ -4164,11 +4164,14 @@ INT32 FindMeleeActionGrid(TacticalActor& merc, INT32 targetGrid, bool blade, UIN
 // forced to the person, then PlotPath to it, whose cost stock adds to the
 // begin cost), inside a probe scope: no campaign random, and every borrowed
 // path global comes back. NOWHERE when there is no tile or no path to it.
+// The cursor's turn (slice 10) needs the plotted end direction, which the
+// scope restores, so it is taken inside the scope.
 INT32 FindFirstAidActionGrid(TacticalActor& medic, INT32 patientGrid, UINT8& direction, INT32& treatedGrid,
-	INT16& walkCost) noexcept
+	INT16& walkCost, INT16* turnCost) noexcept
 {
 	treatedGrid = NOWHERE;
 	walkCost = 0;
+	if (turnCost) *turnCost = 0;
 	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||
 		!guiPathingData || !pathQ || !trailTree)
 		return NOWHERE;
@@ -4187,6 +4190,11 @@ INT32 FindFirstAidActionGrid(TacticalActor& medic, INT32 patientGrid, UINT8& dir
 				if (walk <= 0 || walk > INT16_MAX) grid = NOWHERE;
 				else walkCost = static_cast<INT16>(walk);
 			}
+			// Stock's cursor turn (DrawUIMovementPath): from the walk's last
+			// step, or from the medic's own facing on its own tile.
+			if (grid != NOWHERE && turnCost)
+				*turnCost = static_cast<INT16>(CalculateActionTurningCost(&medic, grid, treatedGrid,
+					gfPlotPathEndDirection));
 		}
 		return probeRandom.healthy() ? grid : NOWHERE;
 	}

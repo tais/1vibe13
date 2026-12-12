@@ -127,6 +127,40 @@ struct TacticalDoorMenuPreview
 bool PreviewTacticalDoorMenu(TacticalEntityId actor, std::int32_t doorGrid,
 	TacticalDoorMenuPreview& output) noexcept;
 
+// Stock's first-aid click refusals, in stock's order (slice 10): first
+// UIMouseOnValidAttackLocation's medkit branch, then HandleItem's. The
+// numbers are the co-op wire's (CoopTacticalFirstAidRefusal).
+enum class TacticalFirstAidRefusal : std::uint8_t
+{
+	None = 0,
+	CannotTreat = 1,    // the patient is a vehicle or the robot
+	NoMedicalSkill = 2, // the medic has no medical skill
+	NeedsRest = 3,      // not bleeding, below full life
+	NoNeed = 4,         // not bleeding, at full life
+	NoWay = 5,          // no action tile beside the patient
+	TooFewPoints = 6    // turn-based: the begin and the walk cost more than the medic has
+};
+
+// Stock's first-aid cursor and click (slice 10): whether stock's action tile
+// beside the patient exists (`priced`), the cursor's number there (the begin,
+// the walk and the turn to the patient, as DrawUIMovementPath adds them for
+// MOVEUI_TARGET_MERCSFORAID), and the refusal the click meets first. The
+// patient may be the medic itself. Nothing changes. computed is false without
+// a live pair on the player team on one level, and for what only the
+// authority refuses (a medic body or kit first aid can't use, a patient on
+// duty or riding, a surgery stock would ask about, which co-op doesn't offer):
+// the client then sends the click and the authority says no.
+struct TacticalFirstAidPreview
+{
+	bool computed = false;
+	bool priced = false;
+	TacticalFirstAidRefusal refusal = TacticalFirstAidRefusal::None;
+	std::int16_t actionPointCost = 0;
+	std::int16_t actionPointsAvailable = 0;
+};
+bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,
+	TacticalFirstAidPreview& output) noexcept;
+
 struct AimedFirearmAttackPreview
 {
 	bool computed = false;

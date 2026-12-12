@@ -76,6 +76,7 @@
 #include "DedicatedCoopExitGrid.h"
 #include "TacticalActorEmploymentTypes.h"
 #include "Points.h"
+#include "TacticalActorMedicalSession.h"
 #include "Soldier macros.h"
 #include "opplist.h"
 #include "TacticalActorOrientation.h"
@@ -785,11 +786,14 @@ void PollAidTrigger()
 		DeleteObj(&hand);
 	}
 	hand = object;
+	// Part B: stock's first-aid cursor number is the begin, the walk and a
+	// turn of one look or none; the probe checks it against these.
 	std::printf("[co-op entry test] aid seeded: medic=%u:%u; patient=%u:%u; medic-grid=%d; patient-grid=%d; "
-		"distance=%d; health=%d; bleeding=%d; kit=%u\n", medicSlot, medicIncarnation, patientSlot,
-		patientIncarnation, int(medic->position().gridNo()), int(patient->position().gridNo()),
+		"distance=%d; health=%d; bleeding=%d; kit=%u; begin=%d; look=%d\n", medicSlot, medicIncarnation,
+		patientSlot, patientIncarnation, int(medic->position().gridNo()), int(patient->position().gridNo()),
 		int(PythSpacesAway(medic->position().gridNo(), patient->position().gridNo())),
-		int(patient->vitals().health()), int(patient->vitals().bleeding()), unsigned(kit));
+		int(patient->vitals().health()), int(patient->vitals().bleeding()), unsigned(kit),
+		int(TacticalActorMedicalSession::beginActionPointCost(*medic)), int(GetAPsToLook(medic)));
 	std::fflush(stdout);
 }
 

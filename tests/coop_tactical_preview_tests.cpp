@@ -161,12 +161,79 @@ void DoorMenuCodec()
 		"a door-menu answer carries no price or aim");
 }
 
+// Slice 10: stock's first-aid cursor: the patient as the target (the medic
+// itself for self-aid), no tile and no aim; the answer's `chance` is the
+// click's refusal in stock's order, and Ready carries the cursor's number.
+void FirstAidCodec()
+{
+	using Refusal = CoopTacticalFirstAidRefusal;
+	CoopTacticalPreviewRequest request;
+	request.sessionEpoch = 7; request.worldGeneration = 3; request.requestId = 44;
+	request.shooter = {1, 2}; request.target = {40, 9}; request.kind = CoopTacticalPreviewKind::FirstAid;
+	CoopTacticalPreviewRequestBytes bytes{};
+	CoopTacticalPreviewRequest decoded;
+	CHECK(EncodeCoopTacticalPreviewRequest(request, bytes) && bytes[6] == 5 && bytes[7] == 0 && bytes[38] == 40 &&
+		bytes[44] == 0 && bytes[47] == 0 && DecodeCoopTacticalPreviewRequest(bytes.data(), bytes.size(), decoded) &&
+		SameCoopTacticalPreviewRequest(decoded, request), "a first-aid request names its patient and roundtrips");
+	auto self = request; self.target = self.shooter;
+	CHECK(EncodeCoopTacticalPreviewRequest(self, bytes) &&
+		DecodeCoopTacticalPreviewRequest(bytes.data(), bytes.size(), decoded) && decoded.target == decoded.shooter,
+		"self-aid names the medic as its own patient");
+	auto aimed = request; aimed.aim = 1;
+	auto tiled = request; tiled.destination = 12;
+	auto nobody = request; nobody.target = {};
+	CHECK(!EncodeCoopTacticalPreviewRequest(aimed, bytes) && !EncodeCoopTacticalPreviewRequest(tiled, bytes) &&
+		!EncodeCoopTacticalPreviewRequest(nobody, bytes), "first aid has no aim and no tile, and needs a patient");
+	EncodeCoopTacticalPreviewRequest(request, bytes);
+	auto tileBytes = bytes; tileBytes[44] = 1;
+	auto throwKind = bytes; throwKind[6] = 4;
+	CHECK(!DecodeCoopTacticalPreviewRequest(tileBytes.data(), tileBytes.size(), decoded) &&
+		!DecodeCoopTacticalPreviewRequest(throwKind.data(), throwKind.size(), decoded),
+		"a first-aid request's tile bytes stay zero, and the free kind 4 never decodes");
+	CoopTacticalPreviewResult result;
+	result.request = request;
+	result.outcome = CoopTacticalPreviewOutcome::Ready;
+	result.computed = true;
+	result.actionPoints = 9;
+	result.availablePoints = 22;
+	CoopTacticalPreviewResultBytes answer{};
+	CoopTacticalPreviewResult back;
+	CHECK(EncodeCoopTacticalPreviewResult(result, answer) && answer[50] == 0 && answer[52] == 9 &&
+		DecodeCoopTacticalPreviewResult(answer.data(), answer.size(), back) && back.actionPoints == 9 &&
+		back.availablePoints == 22 && back.chance == 0, "a first aid stock begins carries the cursor's number");
+	for (Refusal refusal : {Refusal::CannotTreat, Refusal::NoMedicalSkill, Refusal::NeedsRest, Refusal::NoNeed,
+			Refusal::TooFewPoints})
+	{
+		auto refused = result; refused.chance = static_cast<std::uint8_t>(refusal);
+		CHECK(EncodeCoopTacticalPreviewResult(refused, answer) &&
+			DecodeCoopTacticalPreviewResult(answer.data(), answer.size(), back) && back.chance == refused.chance &&
+			back.actionPoints == 9, "stock's cursor shows its number even where the click is refused");
+	}
+	auto pricedNoWay = result; pricedNoWay.chance = static_cast<std::uint8_t>(Refusal::NoWay);
+	CHECK(!ValidCoopTacticalPreviewResult(pricedNoWay), "a priced answer has its tile");
+	auto noWay = result; noWay.outcome = CoopTacticalPreviewOutcome::Refused; noWay.actionPoints = 0;
+	noWay.chance = static_cast<std::uint8_t>(Refusal::NoWay);
+	auto robotNoWay = noWay; robotNoWay.chance = static_cast<std::uint8_t>(Refusal::CannotTreat);
+	CHECK(EncodeCoopTacticalPreviewResult(noWay, answer) && EncodeCoopTacticalPreviewResult(robotNoWay, answer),
+		"no tile is no price, under the refusal that stands first");
+	auto pricedNoTile = noWay; pricedNoTile.actionPoints = 3;
+	auto unrefused = noWay; unrefused.chance = 0;
+	auto poorNoTile = noWay; poorNoTile.chance = static_cast<std::uint8_t>(Refusal::TooFewPoints);
+	CHECK(!ValidCoopTacticalPreviewResult(pricedNoTile) && !ValidCoopTacticalPreviewResult(unrefused) &&
+		!ValidCoopTacticalPreviewResult(poorNoTile), "without a tile there is no price, and a refusal always stands");
+	auto unknown = result; unknown.chance = MaximumCoopTacticalFirstAidRefusal + 1;
+	auto aimedAnswer = result; aimedAnswer.maximumAim = 1;
+	CHECK(!ValidCoopTacticalPreviewResult(unknown) && !ValidCoopTacticalPreviewResult(aimedAnswer),
+		"only stock's refusals, and no aim, in a first-aid answer");
+}
+
 int main()
 {
 	RequestCodec();
 	MoveRequestCodec();
 	ResultCodec();
 	DoorMenuCodec();
+	FirstAidCodec();
 	if (failures) return 1;
 	std::printf("coop tactical preview tests passed\n");
 	return 0;

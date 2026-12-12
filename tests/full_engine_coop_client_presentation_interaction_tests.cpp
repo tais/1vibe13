@@ -461,11 +461,14 @@ void TestEquippedMedicalKitUsesExactAdjacentPatient()
 	changed.bleeding = 0;
 	rejects(medic, changed, "a stable non-bleeding patient does not need first aid");
 	changed.life = 10;
+	rejects(medic, changed, "stock's click sends a teammate who no longer bleeds below full life to rest, "
+		"even below OKLIFE (G5)");
+	changed.maximumLife = 10;
 	const auto critical = Snapshot({medic, changed});
 	const auto criticalView = View(critical, assigned.data(), 1);
 	controller.synchronize(criticalView);
 	CHECK(controller.beginFirstAid(criticalView, patientId),
-		"a living critically wounded teammate may need stabilizing without bleeding");
+		"stock's click still treats a teammate below OKLIFE at its full life without bleeding");
 	changed = patient; changed.life = 0;
 	rejects(medic, changed, "first aid does not resurrect a dead patient");
 	changed = patient; changed.level = 1;

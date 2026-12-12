@@ -8774,7 +8774,8 @@ require_ordered_fragments(coop_aid_walk_path_source
   "const PathProbeScope scope(medic, scratch.data(), probeRandom);"
   "grid = FindAdjacentGridEx(&medic, patientGrid, &direction, &treatedGrid, TRUE, FALSE);"
   "const INT32 walk = PlotPath(&medic, grid, NO_COPYROUTE, NO_PLOT, TEMPORARY, medic.movement().mode(),"
-  "return probeRandom.healthy() ? grid : NOWHERE;"
+  "*turnCost = static_cast<INT16>(CalculateActionTurningCost(&medic, grid, treatedGrid,"
+  "gfPlotPathEndDirection));\n\t\t}\n\t\treturn probeRandom.healthy() ? grid : NOWHERE;"
   "bool FindBestPathForMoveAdmission(")
 extract_bounded_slice(coop_aid_walk_path_source
   "INT32 FindFirstAidActionGrid("
@@ -8791,8 +8792,8 @@ file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_aid_walk_comman
 require_ordered_fragments(coop_aid_walk_command_source
   "The begin and the walk-up must share who may treat whom, and the walk-up must go to stock's tile only when affordable"
   "bool FirstAidPairAdmissible(TacticalActor& medic, const TacticalActor& patient) noexcept"
-  "(patient.vitals().bleeding() > 0 || patient.vitals().health() < OKLIFE) &&"
-  "!TacticalActorMedicalSession::wouldPerformSurgery(medic, patient);"
+  "TacticalActorMedicalSession::wouldPerformSurgery(medic, patient))"
+  "return !surgery || patient.vitals().bleeding() > 0 || patient.vitals().health() < OKLIFE;"
   "bool ResolveBeginFirstAid(const BeginFirstAidCommand& command,"
   "!FirstAidPairAdmissible(*resolvedMedic, *resolvedPatient) ||"
   "bool PrepareDedicatedCoopFirstAidApproach("
@@ -8899,6 +8900,132 @@ require_ordered_fragments(coop_aid_walk_probe_source
   "raise SmokeFailure(f\"the medic walked beside the patient but never began aid"
   "if not beside(treating[0], treating[1], columns):"
   "if len(commands) < 2:")
+require_ordered_fragments(coop_aid_walk_probe_source
+  "The aid walk-up probe must see stock's line for a healthy teammate and stock's first-aid number"
+  "def refusal_line(name, life, maximum):"
+  "return (NO_NEED_LINE if life == maximum else REST_LINE).replace(\"%s\", name, 1)"
+  "def aid_number_is_stock(number, walk, begin, look):"
+  "return number - walk - begin in {0, look}"
+  "def refuse_bystander("
+  "raise SmokeFailure(f\"a click on the healthy teammate {bystander} sent command {after}\")"
+  "refused = refuse_bystander(probe, guard, deadline, state, medic, patient, drawn_all)"
+  "number = wait_aid_number(probe, guard, deadline)"
+  "if not aid_number_is_stock(number, walk, seed[\"begin\"], seed[\"look\"]):")
+
+# Slice 10, part B: stock's first-aid cursor and click. The preview kind names
+# the patient (the medic itself for self-aid) and carries stock's refusal in
+# `chance`; the authority prices stock's cursor (the begin, the walk to stock's
+# tile, the turn to the patient, the turn taken inside the probe scope that
+# restores the plotted direction) inside the private random stream, and names
+# the refusal stock's click meets first: the body, the medic's skill, bleeding
+# and life (UIMouseOnValidAttackLocation), then the tile and the points
+# (HandleItem, without the turn). The begin and the walk-up share that click
+# rule (G5). The client asks under the red cross, centres the number in
+# turn-based combat only, and shows stock's own line for a refused click
+# without sending anything.
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopTacticalPreview.h" coop_aid_preview_protocol_source)
+require_ordered_fragments(coop_aid_preview_protocol_source
+  "The first-aid preview must name the patient and no tile or aim, and carry stock's refusal"
+  "FirstAid = 5"
+  "TooFewPoints = 6"
+  "case CoopTacticalPreviewKind::FirstAid:"
+  "return value.target.valid() && value.destination == -1 && value.aim == 0;"
+  "if (value.request.kind == CoopTacticalPreviewKind::FirstAid)"
+  "value.chance > MaximumCoopTacticalFirstAidRefusal"
+  "return value.outcome == Outcome::Ready ? value.actionPoints >= 0 && refusal != Refusal::NoWay :"
+  "!value.actionPoints && refusal != Refusal::None && refusal != Refusal::TooFewPoints;")
+file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_aid_preview_command_source)
+require_ordered_fragments(coop_aid_preview_command_source
+  "First aid must follow stock's click order, shared by the begin, the walk-up and the private preview"
+  "TacticalFirstAidRefusal StockFirstAidClickRefusal(TacticalActor& medic, const TacticalActor& patient,"
+  "if ((patient.status().flags() & (SOLDIER_VEHICLE | SOLDIER_ROBOT)) != 0)"
+  "if (medic.statistics().medical() == 0) return TacticalFirstAidRefusal::NoMedicalSkill;"
+  "if (StockFirstAidAsksSurgery(medic, patient))"
+  "if (patient.vitals().bleeding() == 0 && patient.vitals().health() != patient.vitals().maximumHealth())"
+  "if (patient.vitals().bleeding() == 0 && patient.vitals().health() >= OKLIFE)"
+  "bool FirstAidPairAdmissible(TacticalActor& medic, const TacticalActor& patient) noexcept"
+  "if (StockFirstAidClickRefusal(medic, patient, surgery) != TacticalFirstAidRefusal::None) return false;"
+  "bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,"
+  "ScopedReconstructionRandom privateRandom;"
+  "if (!privateRandom.active()) return false;"
+  "const TacticalFirstAidRefusal refusal = StockFirstAidClickRefusal(*liveMedic, *livePatient, surgery);"
+  "FindFirstAidActionGrid(*liveMedic, livePatient->position().gridNo(), direction, treated, walk, &turn);"
+  "const INT32 cost = begin + walk + turn;"
+  "!EnoughPoints(liveMedic, static_cast<INT16>(begin + walk), 0, FALSE))"
+  "bool PreviewAimedFirearmAttack(")
+extract_bounded_slice(coop_aid_preview_command_source
+  "bool PreviewTacticalFirstAid("
+  "bool PreviewAimedFirearmAttack("
+  coop_aid_preview_command_slice
+  "The first-aid preview must sit before the shot preview")
+foreach(coop_aid_preview_forbidden IN ITEMS "beginFirstAid" "DeductPoints" "TryDispatch" "MoveToGrid"
+    "pendingAction().begin" "SendGetNewSoldierPathEvent" "HandleItem(")
+  string(FIND "${coop_aid_preview_command_slice}" "${coop_aid_preview_forbidden}" coop_aid_preview_position)
+  if(NOT coop_aid_preview_position EQUAL -1)
+    message(FATAL_ERROR "The first-aid preview must never treat, walk or spend: found '${coop_aid_preview_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTacticalPreview.cpp" coop_aid_preview_answer_source)
+require_ordered_fragments(coop_aid_preview_answer_source
+  "The authority must refuse another world or player's merc before pricing first aid, and send stock's refusal"
+  "if (identity.worldGeneration != request.worldGeneration)"
+  "if (!shooterOwned)"
+  "if (request.kind == CoopSession::CoopTacticalPreviewKind::FirstAid)"
+  "PreviewTacticalFirstAid(request.shooter, request.target, aid)"
+  "result.outcome = aid.priced ? Outcome::Ready : Outcome::Refused;"
+  "result.chance = static_cast<std::uint8_t>(aid.refusal);")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientFirstAidPolicy.h" coop_aid_click_policy_source)
+require_ordered_fragments(coop_aid_click_policy_source
+  "The client's first-aid refusals must follow stock's order: the answer, then the body, then bleeding and life"
+  "if (click.answered && click.answeredRefusal <= static_cast<std::uint8_t>(Refusal::TooFewPoints))"
+  "if (click.vehicleOrRobot) return Refusal::CannotTreat;"
+  "if (click.bleeding == 0 && click.life != click.maximumLife) return Refusal::NeedsRest;"
+  "if (click.bleeding == 0 && click.life >= FullEngineCoopClientFirstAidOkLife) return Refusal::NoNeed;"
+  "return bleeding > 0 || (life == maximumLife && life < FullEngineCoopClientFirstAidOkLife);")
+foreach(coop_aid_click_policy_forbidden IN ITEMS "#include \"" "Text.h")
+  string(FIND "${coop_aid_click_policy_source}" "${coop_aid_click_policy_forbidden}" coop_aid_click_policy_position)
+  if(NOT coop_aid_click_policy_position EQUAL -1)
+    message(FATAL_ERROR "The first-aid click policy must stay pure: found '${coop_aid_click_policy_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorDecoration.h" coop_aid_decoration_source)
+require_ordered_fragments(coop_aid_decoration_source
+  "Stock's first-aid number must be centred, turn-based only, over a merc, and flagged on the whole number"
+  "if (input.turnBasedCombat)"
+  "else if (input.cursor == Cursor::AidActive && input.aidPriced)"
+  "decoration.value = input.aidCost;"
+  "decoration.invalid = input.aidCost > input.aidPoints;"
+  "decoration.centred = true;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_aid_filter_source)
+require_ordered_fragments(coop_aid_filter_source
+  "The client's first-aid filter must use stock's click rule"
+  "FullEngineCoopClientController::beginFirstAid("
+  "!FullEngineCoopClientFirstAidPatientInNeed(patient->life, patient->maximumLife, patient->bleeding) ||"
+  "return request(view, CoopSession::BeginFirstAidTacticalIntent{target});")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_aid_preview_screen_source)
+require_ordered_fragments(coop_aid_preview_screen_source
+  "The client must ask for first aid's number and refusal under the red cross, and refuse a click as stock does before sending"
+  "ShotPreviewKey CurrentFirstAidPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept;"
+  "if (!wanted.valid()) wanted = CurrentFirstAidPreviewKey(presentation);"
+  "if (!wanted.valid()) wanted = CurrentMovePreviewKey(presentation);"
+  "ShotPreviewKey CurrentFirstAidPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept\n{"
+  "if (presentation.snapshot == nullptr || Controller.actionCursor() != ActionCursor::Aid ||"
+  "key.kind = CoopSession::CoopTacticalPreviewKind::FirstAid;"
+  "FirstAidPreviewAnswer CurrentFirstAidPreview() noexcept"
+  "!runtime.presentationView(presentation) || !(CurrentFirstAidPreviewKey(presentation) == ShotPreviewAsked) ||"
+  "bool RefuseFirstAidClick(const FullEngineCoopClientControllerView& view, TacticalEntityId patientId) noexcept"
+  "click.answered = answer.ready && answer.patient == patientId;"
+  "const Refusal refusal = ChooseFullEngineCoopClientFirstAidRefusal(click);"
+  "case Refusal::CannotTreat: ScreenFeedback(TacticalStr[CANNOT_DO_FIRST_AID_STR], name.data()); break;"
+  "case Refusal::NoMedicalSkill: ScreenFeedback(pMessageStrings[MSG_MERC_HAS_NO_MEDSKILL], name.data()); break;"
+  "case Refusal::NeedsRest: ScreenFeedback(gzLateLocalizedString[19], name.data()); break;"
+  "case Refusal::NoNeed: ScreenFeedback(TacticalStr[CANNOT_NO_NEED_FIRST_AID_STR], name.data()); break;"
+  "case Refusal::TooFewPoints: ScreenFeedback(TacticalStr[NOT_ENOUGH_APS_STR], nullptr); break;"
+  "if (RefuseFirstAidClick(view, clicked)) return;"
+  "FullEngineCoopClientIntentRequest aid = patient.valid()"
+  "FullEngineCoopClientFirstAidPatientInNeed(patient->life, patient->maximumLife, patient->bleeding);"
+  "const FirstAidPreviewAnswer aid = CurrentFirstAidPreview();"
+  "input.aidPriced = aid.ready && aid.priced;")
 
 # 11.17 follow-up: the loot marker at the merc's own feet is stock's hand too
 # (the top item with stock's auto placement), never the old ground list.

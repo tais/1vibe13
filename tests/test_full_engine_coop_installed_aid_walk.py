@@ -38,11 +38,33 @@ class AidWalkProbeTests(unittest.TestCase):
 
     def test_the_seed_is_read_for_the_right_pair(self):
         text = ("[co-op entry test] aid seeded: medic=1:1; patient=4:1; medic-grid=1001; patient-grid=1162; "
-                "distance=1; health=45; bleeding=15; kit=201\n")
+                "distance=1; health=45; bleeding=15; kit=201; begin=26; look=4\n")
         self.assertEqual(aid_walk.seeded(text, (1, 1), (4, 1)),
                          {"medic_grid": 1001, "patient_grid": 1162, "distance": 1, "health": 45, "bleeding": 15,
-                          "kit": 201})
+                          "kit": 201, "begin": 26, "look": 4})
         self.assertIsNone(aid_walk.seeded(text, (4, 1), (1, 1)))
+
+    def test_bystanders_are_healthy_teammates_on_the_medic_level(self):
+        def merc(slot, life=60, bleeding=0, **rest):
+            value = actor(slot, 1000 + slot, life=life, **rest)
+            value["bleeding"] = bleeding
+            return value
+        state = {"actors": [merc(1), merc(4, bleeding=5), merc(2), merc(3, life=10), merc(5, level=1),
+                            merc(6, team=1), merc(7, hostile=True), merc(8, in_sector=False), merc(9, life=80)]}
+        self.assertEqual(aid_walk.choose_bystander(state, (1, 1), (4, 1)), [(2, 1), (9, 1)])
+
+    def test_the_refusal_line_is_stock_s_for_life(self):
+        self.assertEqual(aid_walk.refusal_line("Ivan", 80, 80), "Ivan doesn't need first aid.")
+        self.assertEqual(aid_walk.refusal_line("Ivan", 60, 80),
+                         "Ivan does not need immediate first aid or bandaging but rather more serious medical "
+                         "attention and/or rest.")
+
+    def test_the_aid_number_is_the_begin_the_walk_and_one_turn_or_none(self):
+        self.assertTrue(aid_walk.aid_number_is_stock(50, 24, 26, 4))
+        self.assertTrue(aid_walk.aid_number_is_stock(54, 24, 26, 4))
+        self.assertFalse(aid_walk.aid_number_is_stock(52, 24, 26, 4), "half a turn is no turn")
+        self.assertFalse(aid_walk.aid_number_is_stock(26, 24, 26, 4), "the walk is part of the number")
+        self.assertFalse(aid_walk.aid_number_is_stock(24, 24, 26, 4), "so is the begin")
 
     def test_the_click_lands_where_the_patient_is_frontmost(self):
         patient = {"box": [691, 76, 715, 128], "foot": [703, 124]}

@@ -1786,26 +1786,69 @@ namespace
 			!actor.vitals().isUndergoingSurgery();
 	}
 
+	// Stock's click asks before a surgery instead of refusing
+	// (UIMouseOnValidAttackLocation's medkit branch): a doctor holding a
+	// medical bag, under the new trait system, over a patient below full life
+	// with a healable injury. The medic's hand slot must exist.
+	bool StockFirstAidAsksSurgery(TacticalActor& medic, const TacticalActor& patient) noexcept
+	{
+		return NUM_SKILL_TRAITS(&medic, DOCTOR_NT) >= gSkillTraitValues.ubDONumberTraitsNeededForSurgery &&
+			ItemIsMedicalKit(medic.inventory()[HANDPOS].usItem) && gGameOptions.fNewTraitSystem &&
+			patient.vitals().health() != patient.vitals().maximumHealth() &&
+			patient.vitals().healableInjury() >= 100;
+	}
+
+	// Stock's first-aid click refusals before any walk, in stock's order
+	// (UIMouseOnValidAttackLocation's medkit branch, Handle UI.cpp): a vehicle
+	// or the robot can't be treated, a medic without medical skill can't
+	// treat, a surgery stock would ask about passes (`surgery`), and a patient
+	// who doesn't bleed needs rest below full life and no aid at full life.
+	// The medic's hand slot must exist.
+	TacticalFirstAidRefusal StockFirstAidClickRefusal(TacticalActor& medic, const TacticalActor& patient,
+		bool& surgery) noexcept
+	{
+		surgery = false;
+		if ((patient.status().flags() & (SOLDIER_VEHICLE | SOLDIER_ROBOT)) != 0)
+			return TacticalFirstAidRefusal::CannotTreat;
+		if (medic.statistics().medical() == 0) return TacticalFirstAidRefusal::NoMedicalSkill;
+		if (StockFirstAidAsksSurgery(medic, patient))
+		{
+			surgery = true;
+			return TacticalFirstAidRefusal::None;
+		}
+		if (patient.vitals().bleeding() == 0 && patient.vitals().health() != patient.vitals().maximumHealth())
+			return TacticalFirstAidRefusal::NeedsRest;
+		if (patient.vitals().bleeding() == 0 && patient.vitals().health() >= OKLIFE)
+			return TacticalFirstAidRefusal::NoNeed;
+		return TacticalFirstAidRefusal::None;
+	}
+
 	// Who may treat whom, wherever the medic stands; shared by the begin and
 	// the walk-up to it. The medic: a merc body (the native first-aid
 	// animation surfaces exist only for merc body types; MedicalSession
 	// associates the service even when surface loading fails, so unsupported
 	// bodies must never enter that mutating path) with a hand slot, on the
-	// player team. The patient: an active, living teammate who bleeds or is
-	// below OKLIFE, not on duty elsewhere and not in a vehicle. And no
-	// surgery, which co-op does not offer.
+	// player team. The patient: an active, living teammate, not on duty
+	// elsewhere and not riding a vehicle. And no surgery, which co-op does not
+	// offer. Then stock's click rule (slice 10, G5): stock's refusals refuse.
+	// Stock asks before a surgery; co-op never asks, so for such a pair the
+	// authority keeps its earlier rule: plain first aid for a patient who
+	// bleeds or is below OKLIFE.
 	bool FirstAidPairAdmissible(TacticalActor& medic, const TacticalActor& patient) noexcept
 	{
-		return medic.identity().bodyType() <= REGFEMALE &&
-			medic.inventory().size() > HANDPOS &&
-			medic.roster().team() == gbPlayerNum &&
-			patient.roster().team() == gbPlayerNum &&
-			patient.roster().active() &&
-			patient.vitals().health() > 0 &&
-			(patient.vitals().bleeding() > 0 || patient.vitals().health() < OKLIFE) &&
-			patient.assignment().current() < ON_DUTY &&
-			(patient.status().flags() & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) == 0 &&
-			!TacticalActorMedicalSession::wouldPerformSurgery(medic, patient);
+		if (medic.identity().bodyType() > REGFEMALE ||
+			medic.inventory().size() <= HANDPOS ||
+			medic.roster().team() != gbPlayerNum ||
+			patient.roster().team() != gbPlayerNum ||
+			!patient.roster().active() ||
+			patient.vitals().health() <= 0 ||
+			patient.assignment().current() >= ON_DUTY ||
+			(patient.status().flags() & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) != 0 ||
+			TacticalActorMedicalSession::wouldPerformSurgery(medic, patient))
+			return false;
+		bool surgery = false;
+		if (StockFirstAidClickRefusal(medic, patient, surgery) != TacticalFirstAidRefusal::None) return false;
+		return !surgery || patient.vitals().bleeding() > 0 || patient.vitals().health() < OKLIFE;
 	}
 
 	bool ResolveFirstAidActionTile(TacticalActor& medic, const TacticalActor& patient,
@@ -4598,6 +4641,66 @@ bool PreviewTacticalDoorMenu(TacticalEntityId actor, std::int32_t doorGrid,
 		output.actionPointsAvailable = merc->actionPoints().current();
 	}
 	catch (...) { output = {}; }
+	return true;
+}
+
+bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,
+	TacticalFirstAidPreview& output) noexcept
+{
+	output = {};
+	if (!medic.valid() || !patient.valid() || !IsJa2TacticalWorldLoaded()) return false;
+	// A preview never moves the campaign's random numbers.
+	ScopedReconstructionRandom privateRandom;
+	if (!privateRandom.active()) return false;
+	TacticalActor* const liveMedic = ResolveLiveCommandActor(medic);
+	TacticalActor* const livePatient = ResolveLiveCommandActor(patient);
+	if (!liveMedic || !livePatient || !gubWorldMovementCosts ||
+		!liveMedic->roster().active() || !liveMedic->roster().inSector() ||
+		!livePatient->roster().active() || !livePatient->roster().inSector() ||
+		livePatient->vitals().health() <= 0 ||
+		liveMedic->roster().team() != gbPlayerNum || livePatient->roster().team() != gbPlayerNum ||
+		liveMedic->inventory().size() <= HANDPOS ||
+		TileIsOutOfBounds(liveMedic->position().gridNo()) || TileIsOutOfBounds(livePatient->position().gridNo()) ||
+		liveMedic->position().level() < FIRST_LEVEL || liveMedic->position().level() > SECOND_LEVEL ||
+		livePatient->position().level() != liveMedic->position().level())
+		return true;
+	// Stock's click refuses first in UIMouseOnValidAttackLocation; what only
+	// the authority refuses is left to it (computed stays false).
+	bool surgery = false;
+	const TacticalFirstAidRefusal refusal = StockFirstAidClickRefusal(*liveMedic, *livePatient, surgery);
+	if (refusal == TacticalFirstAidRefusal::None &&
+		(surgery || !FirstAidPairAdmissible(*liveMedic, *livePatient) ||
+			CaptureFirstAidKitStateFingerprint(*liveMedic) == 0))
+		return true;
+	// Stock's cursor (DrawUIMovementPath, MOVEUI_TARGET_MERCSFORAID): its
+	// action tile, the begin, the walk there and the turn to the patient.
+	UINT8 direction = 0;
+	INT32 treated = NOWHERE;
+	INT16 walk = 0, turn = 0;
+	const INT32 actionGrid =
+		FindFirstAidActionGrid(*liveMedic, livePatient->position().gridNo(), direction, treated, walk, &turn);
+	output.computed = true;
+	output.refusal = refusal;
+	output.actionPointsAvailable = liveMedic->actionPoints().current();
+	if (TileIsOutOfBounds(actionGrid) || treated != livePatient->position().gridNo())
+	{
+		// HandleItem: no tile, no first aid, and nothing said.
+		if (refusal == TacticalFirstAidRefusal::None) output.refusal = TacticalFirstAidRefusal::NoWay;
+		return true;
+	}
+	const INT32 begin = TacticalActorMedicalSession::beginActionPointCost(*liveMedic);
+	const INT32 cost = begin + walk + turn;
+	if (begin < 0 || turn < 0 || cost > INT16_MAX)
+	{
+		output = {};
+		return true;
+	}
+	output.priced = true;
+	output.actionPointCost = static_cast<INT16>(cost);
+	// HandleItem's check before the walk: the begin and the walk, no turn.
+	if (refusal == TacticalFirstAidRefusal::None &&
+		!EnoughPoints(liveMedic, static_cast<INT16>(begin + walk), 0, FALSE))
+		output.refusal = TacticalFirstAidRefusal::TooFewPoints;
 	return true;
 }
 

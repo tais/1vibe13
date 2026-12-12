@@ -23,6 +23,8 @@
 #include "Handle Doors.h"
 #include "Interface.h"
 #include "TacticalActor.h"
+#include "TacticalActorMedicalSession.h"
+#include "TacticalActorSkills.h"
 #include "TacticalActorMovementState.h"
 #include "TacticalActorWorldPlacement.h"
 #include "TacticalActorStateFlags.h"
@@ -773,6 +775,250 @@ int main()
 		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "plain-walk fixture releases native world placement");
 	}
 	gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
+
+	// Slice 10: stock's first-aid cursor and click. The preview is stock's
+	// cursor number where stock's action tile exists (DrawUIMovementPath for
+	// MOVEUI_TARGET_MERCSFORAID: the begin, the walk, the turn to the patient),
+	// the refusal the click meets first in stock's order
+	// (UIMouseOnValidAttackLocation's medkit branch, then HandleItem), and it
+	// changes nothing. The begin and the walk-up share stock's click rule (G5).
+	{
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		const INT32 medicGrid = 16255;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = medicGrid;
+		INT16 medicX = 0, medicY = 0;
+		ConvertGridNoToCenterCellXY(medicGrid, &medicX, &medicY);
+		actor.position().setWorldCoordinates(medicX, medicY);
+		actor.pathing().destinationX() = medicX; actor.pathing().destinationY() = medicY;
+		actor.animationPlayback().state() = STANDING;
+		actor.statistics().medical() = 40;
+		gMAXITEMS_READ = 8;
+		Item[7].usItemClass = IC_MEDKIT;
+		CHECK(CreateItem(7, 100, &actor.inventory()[HANDPOS]), "the medic holds a native first-aid kit");
+		APBPConstants[AP_CROUCH] = 2; APBPConstants[AP_START_FIRST_AID] = 5;
+		APBPConstants[AP_LOOK_STANDING] = 1; APBPConstants[AP_LOOK_CROUCHED] = 2;
+		auto& patient = *repository.resolve(5);
+		patient.identity().id() = SoldierID{5}; patient.identity().incarnation() = 3;
+		patient.identity().profile() = NO_PROFILE; patient.identity().bodyType() = REGMALE;
+		patient.roster().active() = patient.roster().inSector() = TRUE;
+		patient.roster().team() = OUR_TEAM; patient.status().flags() = SOLDIER_PC;
+		patient.assignment().current() = 0;
+		patient.position().level() = FIRST_LEVEL;
+		patient.animationPlayback().state() = STANDING;
+		patient.vitals().maximumHealth() = 80;
+		gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{5};
+		patient.awareness().visibility() = TRUE;
+		CHECK(AdoptJa2TacticalEntity(patient), "the patient is a native actor");
+		const auto patientId = GetJa2TacticalEntityId(patient);
+		// Stock's search finds the person on the tile through the active roster.
+		CHECK(AddJa2ActiveTacticalActor(patientId) >= 0, "the patient is on the overhead roster");
+		STRUCTURE body{}; body.usStructureID = 5; body.fFlags = STRUCTURE_PERSON;
+		auto place = [&](INT32 grid, INT8 life, INT8 bleeding) {
+			GetMapElement(patient.position().gridNo()).pStructureHead =
+				GetMapElement(patient.position().gridNo()).pStructureTail = nullptr;
+			patient.position().gridNo() = grid;
+			GetMapElement(grid).pStructureHead = GetMapElement(grid).pStructureTail = &body;
+			patient.vitals().health() = life; patient.vitals().bleeding() = bleeding;
+		};
+		// Stock's formula run directly, under the path policy the probe scope
+		// gives every search (no NPC limits, no estimate, around obstacles).
+		auto stockCursor = [&](INT32 patientGrid, INT16& turn, INT32& tile) {
+			const auto flags = gubGlobalPathFlags; const auto budget = gubNPCAPBudget;
+			const auto distance = gubNPCDistLimit; const auto estimate = gfEstimatePath;
+			const auto around = gfPathAroundObstacles; const auto exitGrid = gfPlotPathToExitGrid;
+			const auto circular = gfNPCCircularDistLimit;
+			gubGlobalPathFlags = 0; gubNPCAPBudget = 0; gubNPCDistLimit = 0; gfEstimatePath = FALSE;
+			gfPathAroundObstacles = TRUE; gfPlotPathToExitGrid = FALSE; gfNPCCircularDistLimit = FALSE;
+			UINT8 direction = 0;
+			INT32 adjusted = NOWHERE, cost = -1;
+			turn = 0;
+			tile = FindAdjacentGridEx(&actor, patientGrid, &direction, &adjusted, TRUE, FALSE);
+			if (tile != NOWHERE)
+			{
+				cost = TacticalActorMedicalSession::beginActionPointCost(actor) +
+					PlotPath(&actor, tile, NO_COPYROUTE, NO_PLOT, TEMPORARY, actor.movement().mode(), NOT_STEALTH,
+						FORWARD, actor.actionPoints().current());
+				turn = static_cast<INT16>(CalculateActionTurningCost(&actor, tile, adjusted, gfPlotPathEndDirection));
+				cost += turn;
+			}
+			gubGlobalPathFlags = flags; gubNPCAPBudget = budget; gubNPCDistLimit = distance;
+			gfEstimatePath = estimate; gfPathAroundObstacles = around; gfPlotPathToExitGrid = exitGrid;
+			gfNPCCircularDistLimit = circular;
+			return cost;
+		};
+		auto preview = [&](TacticalEntityId who) {
+			TacticalFirstAidPreview value;
+			const auto patientState = [&] {
+				return std::make_tuple(patient.vitals().health(), patient.vitals().bleeding(), patient.position().gridNo(),
+					patient.position().direction(), patient.animationPlayback().state(), patient.service().hasProviders(),
+					patient.pendingAction().action());
+			};
+			const auto before = state();
+			const auto patientBefore = patientState();
+			const bool answered = PreviewTacticalFirstAid(id, who, value);
+			CHECK(answered && state() == before && patientState() == patientBefore,
+				"a first-aid preview walks, turns, treats and spends nothing");
+			return value;
+		};
+		using Refusal = TacticalFirstAidRefusal;
+		const INT16 begin = TacticalActorMedicalSession::beginActionPointCost(actor);
+		CHECK(begin == 7, "the begin is the crouch and the kit, as stock prices it");
+		// Two tiles diagonally: every straight neighbour of the patient is
+		// reached facing away from it, so stock's number includes a turn.
+		const INT32 farGrid = medicGrid + 2 + 2 * WORLD_COLS;
+		place(farGrid, 40, 12);
+		INT16 farTurn = 0;
+		INT32 farTile = NOWHERE;
+		const INT32 farCost = stockCursor(farGrid, farTurn, farTile);
+		const auto distant = preview(patientId);
+		CHECK(distant.computed && distant.priced && distant.refusal == Refusal::None && farTile != NOWHERE &&
+			distant.actionPointCost == farCost && farTurn > 0 && farCost > begin + farTurn &&
+			distant.actionPointsAvailable == actor.actionPoints().current(),
+			"the preview is stock's cursor number: the begin, the walk to stock's tile and the turn to the patient");
+		MoveToGridCommand walk{};
+		CHECK(PrepareDedicatedCoopFirstAidApproach(id, patientId, walk) && walk.destinationGrid == farTile,
+			"the walk-up goes to the tile the number was priced at");
+		// Beside the patient, facing away: no walk, the begin and the turn.
+		place(medicGrid + 1, 40, 12);
+		actor.position().direction() = actor.pathing().desiredDirection() = WEST;
+		INT16 nearTurn = 0;
+		INT32 nearTile = NOWHERE;
+		const INT32 nearCost = stockCursor(medicGrid + 1, nearTurn, nearTile);
+		const auto near_ = preview(patientId);
+		CHECK(nearTile == medicGrid && near_.priced && near_.refusal == Refusal::None &&
+			near_.actionPointCost == nearCost && nearCost == begin + nearTurn && nearTurn > 0,
+			"beside the patient stock's number is the begin and the turn to it");
+		// Self-aid: the medic's own tile and facing.
+		actor.vitals().health() = 60; actor.vitals().bleeding() = 5;
+		INT16 selfTurn = 0;
+		INT32 selfTile = NOWHERE;
+		const INT32 selfCost = stockCursor(medicGrid, selfTurn, selfTile);
+		const auto self = preview(id);
+		CHECK(selfTile == medicGrid && self.computed && self.priced && self.refusal == Refusal::None &&
+			self.actionPointCost == selfCost, "self-aid is priced on the medic's own tile, as stock's cursor does");
+		actor.vitals().health() = 80; actor.vitals().bleeding() = 0;
+		const auto selfHealthy = preview(id);
+		CHECK(selfHealthy.priced && selfHealthy.refusal == Refusal::NoNeed, "a healthy medic needs no first aid either");
+		// Stock's order: the body, the medic's skill, then bleeding and life.
+		patient.status().flags() |= SOLDIER_ROBOT;
+		actor.statistics().medical() = 0;
+		const auto robot = preview(patientId);
+		CHECK(robot.priced && robot.actionPointCost == nearCost && robot.refusal == Refusal::CannotTreat,
+			"the robot can't be treated, before anything about the medic, and stock's cursor still shows its number");
+		patient.status().flags() &= ~SOLDIER_ROBOT;
+		const auto unskilled = preview(patientId);
+		place(medicGrid + 1, 40, 0);
+		const auto unskilledResting = preview(patientId);
+		CHECK(unskilled.refusal == Refusal::NoMedicalSkill && unskilledResting.refusal == Refusal::NoMedicalSkill,
+			"a medic without medical skill can't treat, before anything about the patient");
+		actor.statistics().medical() = 40;
+		const auto resting = preview(patientId);
+		place(medicGrid + 1, 80, 0);
+		const auto healthy = preview(patientId);
+		patient.vitals().maximumHealth() = 10;
+		place(medicGrid + 1, 10, 0);
+		const auto frail = preview(patientId);
+		patient.vitals().maximumHealth() = 80;
+		CHECK(resting.refusal == Refusal::NeedsRest && healthy.refusal == Refusal::NoNeed &&
+			frail.priced && frail.refusal == Refusal::None,
+			"no bleeding below full life needs rest, at full life no aid, and stock lets a frail full-life merc through");
+		// G5: the walk-up and the begin refuse what stock's click refuses.
+		place(farGrid, 40, 0);
+		CHECK(!PrepareDedicatedCoopFirstAidApproach(id, patientId, walk), "no walk-up to a patient who needs rest");
+		place(farGrid, 10, 0);
+		CHECK(!PrepareDedicatedCoopFirstAidApproach(id, patientId, walk),
+			"no walk-up to a patient below OKLIFE who doesn't bleed: stock says rest");
+		place(farGrid, 80, 0);
+		CHECK(!PrepareDedicatedCoopFirstAidApproach(id, patientId, walk), "no walk-up to a healthy patient");
+		place(farGrid, 40, 12);
+		patient.status().flags() |= SOLDIER_ROBOT;
+		CHECK(!PrepareDedicatedCoopFirstAidApproach(id, patientId, walk), "no walk-up to the robot");
+		patient.status().flags() &= ~SOLDIER_ROBOT;
+		actor.statistics().medical() = 0;
+		CHECK(!PrepareDedicatedCoopFirstAidApproach(id, patientId, walk), "no walk-up for a medic without skill");
+		actor.statistics().medical() = 40;
+		// HandleItem's points: the begin and the walk, without the turn.
+		const INT16 initialPoints = actor.actionPoints().current();
+		actor.actionPoints().current() = static_cast<INT16>(farCost - farTurn);
+		const auto exact = preview(patientId);
+		actor.actionPoints().current() = static_cast<INT16>(farCost - farTurn - 1);
+		const auto short_ = preview(patientId);
+		CHECK(exact.priced && exact.refusal == Refusal::None && exact.actionPointCost > exact.actionPointsAvailable &&
+			short_.priced && short_.refusal == Refusal::TooFewPoints && short_.actionPointCost == farCost,
+			"turn-based, the click needs the begin and the walk; the number also counts the turn");
+		actor.actionPoints().current() = 0;
+		SetJa2TacticalCombatMode(false); SetJa2TacticalTurnBasedMode(false);
+		const auto realTime = preview(patientId);
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+		actor.actionPoints().current() = initialPoints;
+		CHECK(realTime.priced && realTime.refusal == Refusal::None, "in real time points never refuse first aid");
+		// No straight neighbour to treat from: no number, and stock's silence
+		// unless a refusal stands first.
+		const UINT8 straight[] = {NORTH, EAST, SOUTH, WEST};
+		for (const UINT8 direction : straight)
+			gubWorldMovementCosts[NewGridNo(farGrid, DirectionInc(direction))][direction][FIRST_LEVEL] = TRAVELCOST_OBSTACLE;
+		const auto walled = preview(patientId);
+		place(farGrid, 80, 0);
+		const auto walledHealthy = preview(patientId);
+		for (const UINT8 direction : straight)
+			gubWorldMovementCosts[NewGridNo(farGrid, DirectionInc(direction))][direction][FIRST_LEVEL] = TRAVELCOST_FLAT;
+		CHECK(walled.computed && !walled.priced && walled.refusal == Refusal::NoWay && walled.actionPointCost == 0 &&
+			walledHealthy.computed && !walledHealthy.priced && walledHealthy.refusal == Refusal::NoNeed,
+			"no tile beside the patient is no number and stock's silence, unless a refusal stands first");
+		// What only the authority refuses is left to it, unless stock's line
+		// stands first.
+		place(farGrid, 40, 12);
+		patient.assignment().current() = ON_DUTY;
+		const auto onDuty = preview(patientId);
+		place(farGrid, 80, 0);
+		const auto onDutyHealthy = preview(patientId);
+		patient.assignment().current() = 0;
+		place(farGrid, 40, 12);
+		patient.roster().team() = ENEMY_TEAM;
+		const auto enemy = preview(patientId);
+		patient.roster().team() = OUR_TEAM;
+		patient.position().level() = SECOND_LEVEL;
+		const auto upstairs = preview(patientId);
+		patient.position().level() = FIRST_LEVEL;
+		CHECK(!onDuty.computed && onDutyHealthy.computed && onDutyHealthy.refusal == Refusal::NoNeed &&
+			!enemy.computed && !upstairs.computed,
+			"a patient on duty, an enemy or one on another level is the authority's to refuse");
+		// Stock asks before a surgery; co-op asks nothing, so the preview
+		// leaves it to the authority, which keeps its earlier rule.
+		const BOOLEAN traits = gGameOptions.fNewTraitSystem;
+		const UINT8 surgeryTraits = gSkillTraitValues.ubDONumberTraitsNeededForSurgery;
+		const auto itemFlags = Item[7].usItemFlag2;
+		gGameOptions.fNewTraitSystem = TRUE;
+		gSkillTraitValues.ubDONumberTraitsNeededForSurgery = 0;
+		Item[7].usItemFlag2 |= ITEM_medicalkit;
+		patient.vitals().healableInjury() = 4000;
+		place(farGrid, 40, 0);
+		const auto surgery = preview(patientId);
+		const bool surgeryRefused = !PrepareDedicatedCoopFirstAidApproach(id, patientId, walk);
+		place(farGrid, 10, 0);
+		const bool surgeryPlainAid = PrepareDedicatedCoopFirstAidApproach(id, patientId, walk);
+		patient.vitals().healableInjury() = 0;
+		Item[7].usItemFlag2 = itemFlags;
+		gSkillTraitValues.ubDONumberTraitsNeededForSurgery = surgeryTraits;
+		gGameOptions.fNewTraitSystem = traits;
+		CHECK(!surgery.computed && surgeryRefused && surgeryPlainAid,
+			"a surgery stock would ask about is the authority's: plain aid below OKLIFE, nothing above it");
+		place(farGrid, 40, 12);
+		DeleteObj(&actor.inventory()[HANDPOS]);
+		const auto noKit = preview(patientId);
+		TacticalFirstAidPreview nobody;
+		CHECK(!noKit.computed && !PreviewTacticalFirstAid(TacticalEntityId{}, patientId, nobody) &&
+			!PreviewTacticalFirstAid(id, TacticalEntityId{}, nobody) && !nobody.computed,
+			"no kit is the authority's to refuse, and no medic or patient is no preview");
+		GetMapElement(patient.position().gridNo()).pStructureHead =
+			GetMapElement(patient.position().gridNo()).pStructureTail = nullptr;
+		CHECK(RemoveJa2ActiveTacticalActor(patientId) && ReleaseJa2TacticalEntity(patient),
+			"the patient leaves the overhead roster");
+		gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{4};
+	}
 
 	CHECK(RemoveJa2ActiveTacticalActor(id), "arrival actor leaves overhead roster");
 	MemFree(gubGridNoMarkers); gubGridNoMarkers = nullptr;

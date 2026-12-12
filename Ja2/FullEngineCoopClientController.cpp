@@ -1,4 +1,5 @@
 #include "FullEngineCoopClientController.h"
+#include "FullEngineCoopClientFirstAidPolicy.h"
 #include "FullEngineCoopClientPresentationLoot.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
@@ -904,7 +905,9 @@ FullEngineCoopClientController::beginFirstAid(
 		medic->handMedicalKitPoints == 0 ||
 		medic->life < 15 || !patient->active || !patient->inSector || patient->life <= 0 ||
 		patient->hostileToPlayerTeam || patient->team != medic->team ||
-		patient->level != medic->level || (patient->bleeding == 0 && patient->life >= 15) ||
+		patient->level != medic->level ||
+		// Stock's click rule (slice 10, G5); its refusals are the Screen's lines.
+		!FullEngineCoopClientFirstAidPatientInNeed(patient->life, patient->maximumLife, patient->bleeding) ||
 		!view.snapshot->dimensions().contains(medic->grid) ||
 		!view.snapshot->dimensions().contains(patient->grid)) return {};
 	// This is only a public presentation filter. Authority repeats native

@@ -10703,7 +10703,226 @@ Found while testing:
   the aid's Applied receipt, which can arrive after the world update that
   shows the treatment.
 
-Still to do (part B): stock's refusal lines in stock's order, the cursor's
-AP number for the walk and the begin, G5 (stock's refusal line for a
-patient who does not bleed, `gzLateLocalizedString[19]`), and the server's
-refusal of a medic without medical skill.
+Part B, below, adds stock's refusal lines in stock's order, the cursor's
+AP number, G5 (stock's line for a patient who does not bleed,
+`gzLateLocalizedString[19]`) and the server's refusal of a medic without
+medical skill.
+
+## Slice 10, part B: stock's first-aid number and refusal lines
+
+Stock's red first-aid cross over a teammate shows what the aid costs, and
+some clicks get a line of stock's own instead of the aid:
+- In turn-based combat the cross carries a centred AP number
+  (`DrawUIMovementPath`, `MOVEUI_TARGET_MERCSFORAID`, `Tactical/Handle UI.cpp`).
+  It adds the begin, the walk to the action tile beside the patient, and the
+  turn to face the patient (`CalculateActionTurningCost`). The number flashes
+  when the medic cannot pay it.
+- Stock refuses a click in this order (`UIMouseOnValidAttackLocation`'s
+  medkit branch):
+  1. a vehicle or the robot: "%s can't have first aid done here." (the
+     patient);
+  2. a medic without medical skill: "%s has no medical skill" (the medic);
+  3. a doctor who could operate is asked about surgery (co-op never asks);
+  4. a patient who no longer bleeds, below full life: "%s does not need
+     immediate first aid or bandaging but rather more serious medical
+     attention and/or rest." (`gzLateLocalizedString[19]`, the patient);
+  5. a patient who no longer bleeds, at OKLIFE or more: "%s doesn't need
+     first aid." (the patient).
+- Then `HandleItem` decides. With no tile beside the patient, nothing
+  happens and nothing is said. In turn-based combat, a medic who cannot pay
+  the begin and the walk together gets stock's points line
+  (`TacticalStr[NOT_ENOUGH_APS_STR]`, no name). The turn is not part of that
+  check.
+
+Before this part the cross carried no number. The client and the server
+used a looser rule than stock (bleeds or below OKLIFE) and showed none of
+stock's lines. The server did not refuse a medic without medical skill.
+
+Protocol (`Multiplayer/CoopTacticalPreview.h`):
+- New preview kind 5, `FirstAid`. Kind 4 stays free for the throw preview.
+- The request names the medic and the patient (the medic itself for
+  self-aid). It has no tile (-1) and no aim.
+- The answer carries stock's refusal in `chance`: None 0, CannotTreat 1,
+  NoMedicalSkill 2, NeedsRest 3, NoNeed 4, NoWay 5, TooFewPoints 6.
+  - Ready means stock's tile exists. It carries the number, the medic's
+    points and the refusal the click would meet, or None. It is never
+    NoWay.
+  - Refused means there is no tile. It carries no number. Its refusal is
+    NoWay or the one stock's click meets first, never None or TooFewPoints.
+  - The tile bytes stay zero, and there is no maximum aim.
+
+Server:
+- `StockFirstAidClickRefusal` (`Tactical/Simulation Commands.cpp`) is
+  stock's click order above.
+- `FirstAidPairAdmissible`, the pair rule the begin and the walk-up share,
+  now refuses whatever that order refuses (G5, below).
+  - Stock asks before a surgery, and co-op never asks. For such a pair the
+    authority keeps its earlier rule: plain first aid for a patient who
+    bleeds or is below OKLIFE.
+- The new `PreviewTacticalFirstAid` prices stock's cursor without changing
+  anything. It runs inside the private random stream
+  (`ScopedReconstructionRandom`):
+  - stock's click refusals come first;
+  - some refusals only the authority makes: the medic's body, the kit, a
+    patient on duty elsewhere or riding, a surgery pair. These leave the
+    answer uncomputed, so the client sends the click and the authority
+    answers it as before;
+  - `FindFirstAidActionGrid` (`Tactical/PATHAI.cpp`) now also gives the
+    turn, `CalculateActionTurningCost` from the action tile to the patient.
+    It is taken inside the path probe scope, because the scope restores the
+    plotted end direction the turn reads;
+  - the number is the begin, plus the walk, plus the turn;
+  - TooFewPoints follows `HandleItem`: `EnoughPoints` for the begin and the
+    walk, without the turn. As in stock, a number one turn above the
+    medic's points flashes while the click still goes ahead.
+- The preview answer (`Ja2/DedicatedCoopTacticalPreview.cpp`) sends Ready
+  when the aid is priced, else Refused, with stock's refusal in `chance`.
+
+Client:
+- The new pure `FullEngineCoopClientFirstAidPolicy`
+  (`Ja2/FullEngineCoopClientFirstAidPolicy.h`) decides:
+  - which refusal a click meets: the answer's when it is for this patient,
+    else the snapshot's (body, bleeding, life);
+  - whom the line names;
+  - who is in need by stock's click rule: a merc who bleeds, or a merc at
+    full life below OKLIFE.
+- When the Screen asks:
+  - only under the red cross (`ActionCursor::Aid`, inventory closed), over
+    a living teammate on the medic's level, self-aid included;
+  - it asks again when the medic, the patient, the points, the tile, or the
+    patient's life or bleeding change;
+  - only the answer to exactly that question counts.
+- The cursor (`FullEngineCoopClientCursorDecoration`) shows a priced answer
+  as a number centred on the red cross, in turn-based combat only. The
+  number is flagged invalid past the medic's points.
+- A refused click shows stock's own line, in the message lane and as the
+  UI message, and sends nothing. The Screen alone reads stock's strings
+  (`ScreenFeedback`). TooFewPoints names nobody. With no tile, the click
+  says nothing and does nothing.
+- `beginFirstAid` and the walk-up's wait use the same in-need rule.
+
+Decision taken (G5, open to change):
+- The begin and the walk-up now apply stock's click rule on the server too.
+- A teammate who no longer bleeds, below full life, is refused, even below
+  OKLIFE, where the server used to treat.
+- The user was told and may ask to keep the server's looser rule.
+
+Known gap: until the answer for exactly this medic, patient and state
+arrives, the client falls back to the snapshot rule. The snapshot has no
+medical skill. So, while the answer is in flight, a medic without medical
+skill can get the patient's line ("doesn't need first aid", or the rest
+line) instead of stock's skill line. A click the fallback lets through
+goes to the authority, which refuses it in stock's order.
+
+Test host: the aid seed line also reports the medic's begin and one look
+(`GetAPsToLook`).
+
+Tests:
+- `coop_tactical_preview`, 10 new checks:
+  - the request's layout and round trip, and self-aid;
+  - a tile, an aim or no patient is refused;
+  - the tile bytes stay zero, and kind 4 never decodes;
+  - Ready carries the number;
+  - refusals 1-4 and 6 come with a price; a priced NoWay is invalid;
+  - Refused NoWay and CannotTreat come without a price;
+  - these are invalid: a priced Refused answer, a Refused None or
+    TooFewPoints, code 7, an aim.
+- `native_coop_move_preflight`, 25 new checks against the real native
+  rules. Its oracle runs stock's own cursor formula under the probe scope's
+  path settings.
+  - A patient two tiles away: the preview equals the oracle, the turn is
+    not zero, and the walk-up goes to the oracle's tile.
+  - Beside, facing away: the begin plus the turn.
+  - Self-aid equals the oracle. A healthy medic needs no aid.
+  - The robot treated by a medic without skill: CannotTreat, with a price.
+    NoMedicalSkill comes before NeedsRest.
+  - NeedsRest and NoNeed; a frail merc at full life (10 of 10) is treated.
+  - G5 on the walk-up: refused at life 40 and at life 10 without bleeding,
+    for a healthy patient, for the robot, and for a medic without skill.
+  - Points:
+    - exactly the begin and the walk: None, though the number is higher;
+    - one point less: TooFewPoints;
+    - real time with no points: None.
+  - A patient walled in on all four sides: NoWay without a price, or
+    NoNeed for a healthy one.
+  - Uncomputed: on duty, an enemy, upstairs, a surgery pair, no kit. The
+    surgery pair's walk-up is refused at life 40 and allowed at life 10.
+    Invalid ids give false.
+  - No preview changes the medic's or the patient's state.
+- `full_engine_coop_client_cursor_policy`, 6 new checks:
+  - the number centred and flagged;
+  - none over nobody, in real time, or without a tile for exactly this
+    patient;
+  - the refusals before an answer, in stock's order;
+  - the answer decides, and an unknown code falls back;
+  - whom each line names;
+  - the in-need rule.
+- `full_engine_coop_client_presentation_interaction`, updated for G5: a
+  critically wounded teammate who no longer bleeds is refused. A teammate
+  below OKLIFE at full life is still treated.
+- Probe unit tests, three new (ten in all): the bystander choice, stock's
+  line at full and below full life, and the number rule.
+
+Installed probe (`full_engine_coop_installed_aid_walk.py`, in turn-based
+combat):
+- First the probe points the red cross at a healthy teammate and clicks.
+  - Stock's line ("%s doesn't need first aid.", or the rest line below
+    full life) appears once in the message lane. It has stock's feedback
+    colour and priority.
+  - The same line shows as stock's UI message, centred.
+  - No command leaves.
+  - The probe then waits until the UI message is gone. A click while it
+    shows only ends it, in turn-based combat as in real time (stock's
+    left click, `EndUIMessage`), and the client does the same. The first
+    run that clicked the patient at once found exactly that: the click
+    only removed the message.
+- Then the red cross over the patient carries stock's centred number. It
+  is white and within the medic's points.
+- After the walk the probe checks the number: the begin, plus the points
+  the medic spent walking, plus a turn of 0 or one look. The host reports
+  the begin and the look.
+
+Evidence, installed probe (2026-12-12, the A9 starter battle in turn-based
+combat): the owner's medic 2:3 on 4869 and the patient 1:2 on 4710, a
+diagonal step apart (health 58, bleeding 15 after the seeded gunfire hit).
+- The red cross over Kaboom (0:1, 71 of 71) and a click: "Kaboom doesn't
+  need first aid." once in the lane, in stock's feedback colour (144) and
+  priority (4), and as stock's UI message, centred at (566, 150), 234 x 45.
+  No command left. The message was gone 1.42 s after the probe's checks.
+- Over the patient the cursor showed 38, centred and white, against the
+  medic's 91 points.
+- The click walked the medic 4869 -> 4709, the client sent the aid on
+  arrival (commands 1 and 2 applied), and both clients show the treatment
+  (bleeding 15, kit 100).
+- The medic spent 8 points walking, and the host reports a begin of 26 and
+  a look of 4. So 38 = 26 + 8 + a turn of 4: the medic arrives facing
+  north, and the patient lies east.
+
+Two runs on the way failed in the probe, not the game. The first read the
+UI message from the secured-sector reply, which answers only in a peaceful
+sector; in battle the MESSAGES reply carries it. The second clicked the
+patient while the refusal's message still showed, and the click only ended
+the message, as stock's does. A temporary print in the client's aid click
+showed this; it is removed.
+
+Negative controls, each seen to fail for its reason (2026-12-12):
+- Native preview test:
+  - the price without the turn: 5 failures (the oracle's number, beside
+    the patient, self-aid, the robot's price, the points rule);
+  - the points check with the turn: the points rule fails;
+  - the skill checked after bleeding: the skill-first check fails;
+  - the old pair rule on the walk-up: the life-10, robot and no-skill
+    walk-up checks fail.
+- Cursor policy test: the number not centred, the number in real time and
+  the client's fallback order swapped each fail their check.
+- Ratchet, on a scratch copy with every failure listed:
+  - `MoveToGrid` planted in the first-aid preview: "The first-aid preview
+    must never treat, walk or spend" (and the enclosing move-preview rule);
+  - a quoted `Text.h` include in the policy header: "must stay pure" twice,
+    and 244 direct `Text.h` consumers instead of 243;
+  - the clean tree passes the whole ratchet.
+- Installed probe:
+  - a client that sends the refused click: "the message lane never
+    showed stock's refusal";
+  - a server that adds 1 AP to the price: "the cursor's first-aid number
+    39 is not stock's: the walk 8, the begin 26 and a turn of 0 or 4".

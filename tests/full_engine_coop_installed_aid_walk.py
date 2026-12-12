@@ -14,6 +14,14 @@ and begins the aid there. In co-op the authority answers the click with that
 walk; once the medic stands still beside the patient, the client sends the
 click again and the aid begins. Both clients show the medic leave its tile,
 stand on a straight neighbour of the patient and treat the patient.
+
+Part B, stock's cursor and refusals: first the red cross over a healthy
+teammate, whose click shows stock's own line ("%s doesn't need first aid.",
+or the rest line for a merc below full life) in the message lane and as the
+UI message, and sends nothing. Then, in the battle's turn-based combat, the
+red cross over the patient carries stock's centred AP number, which is the
+begin, the walk the medic then pays and a turn of one look or none (the
+host reports the begin and the look).
 Controller and mouse input through the test client, not physical OS input or
 painted pixels.
 """
@@ -32,9 +40,15 @@ from full_engine_coop_installed_process_smoke import (
 ROOT = Path(__file__).resolve().parents[1]
 SEEDED = re.compile(r"\[co-op entry test\] aid seeded: medic=(\d+):(\d+); patient=(\d+):(\d+); "
                     r"medic-grid=(-?\d+); patient-grid=(-?\d+); distance=(-?\d+); health=(-?\d+); "
-                    r"bleeding=(-?\d+); kit=(\d+)")
+                    r"bleeding=(-?\d+); kit=(\d+); begin=(-?\d+); look=(-?\d+)")
 APPLIED, TERMINAL_REFUSALS = 3, (2, 4, 5)
 PLAYER_TEAM = 0
+# Stock's TacticalStr[CANNOT_NO_NEED_FIRST_AID_STR] and gzLateLocalizedString[19]
+# (i18n/_EnglishText.cpp), each with the patient's name for %s.
+NO_NEED_LINE = "%s doesn't need first aid."
+REST_LINE = ("%s does not need immediate first aid or bandaging but rather more serious medical attention "
+             "and/or rest.")
+WHITE = 208
 
 
 def parse_arguments(argv=None):
@@ -97,8 +111,32 @@ def seeded(text, medic, patient):
         values = [int(value) for value in match.groups()]
         if tuple(values[:2]) == tuple(medic) and tuple(values[2:4]) == tuple(patient):
             return {"medic_grid": values[4], "patient_grid": values[5], "distance": values[6],
-                    "health": values[7], "bleeding": values[8], "kit": values[9]}
+                    "health": values[7], "bleeding": values[8], "kit": values[9], "begin": values[10],
+                    "look": values[11]}
     return None
+
+
+def choose_bystander(state, medic, patient):
+    """Teammates a click with the kit refuses with stock's line: not the medic
+    or the patient, on the medic's level, alive in the sector, not bleeding and
+    at OKLIFE or more."""
+    medic_actor = next(actor for actor in state["actors"] if (actor["slot"], actor["inc"]) == tuple(medic))
+    return [(actor["slot"], actor["inc"]) for actor in state["actors"]
+            if (actor["slot"], actor["inc"]) not in (tuple(medic), tuple(patient)) and actor["team"] == PLAYER_TEAM
+            and actor["active"] and actor["in_sector"] and not actor["hostile"]
+            and actor["level"] == medic_actor["level"] and actor["bleeding"] == 0 and actor["life"] >= 15]
+
+
+def refusal_line(name, life, maximum):
+    """Stock's line for a click on a teammate who doesn't bleed: no need at
+    full life, rest below it (UIMouseOnValidAttackLocation's order)."""
+    return (NO_NEED_LINE if life == maximum else REST_LINE).replace("%s", name, 1)
+
+
+def aid_number_is_stock(number, walk, begin, look):
+    """Stock's first-aid cursor number (DrawUIMovementPath): the begin, the
+    walk and the turn to the patient, which is one look or none."""
+    return number - walk - begin in {0, look}
 
 
 def providing_to(actor, patient):
@@ -138,9 +176,96 @@ def frontmost_point(drawn, others):
     return None
 
 
+def centred_ui_message(probe, guard, deadline, expected, width, within=5):
+    """The box of stock's UI message showing `expected`, centred where stock
+    puts it (in battle the MESSAGES reply carries it)."""
+    from full_engine_coop_installed_bayonet import messages, ui_message_centred
+    until = min(deadline, time.monotonic() + within)
+    shown = None
+    while time.monotonic() < until:
+        shown = messages(probe, guard, deadline).get("ui_message")
+        if ui_message_centred(shown, expected, width):
+            return shown["box"]
+        time.sleep(0.1)
+    raise SmokeFailure(f"stock's UI message never showed {expected!r} centred: {shown}")
+
+
+def ui_message_gone(probe, guard, deadline, within=10):
+    """Seconds until stock's UI message is gone. A click while it shows only
+    ends it, in turn-based combat as in real time (Turn Based Input.cpp's
+    left click, EndUIMessage), so the probe waits as a player would."""
+    from full_engine_coop_installed_bayonet import messages
+    started = time.monotonic()
+    until = min(deadline, started + within)
+    while time.monotonic() < until:
+        if not (messages(probe, guard, deadline).get("ui_message") or {}).get("shown"):
+            return round(time.monotonic() - started, 2)
+        time.sleep(0.1)
+    raise SmokeFailure(f"stock's UI message was still up after {within} seconds")
+
+
+def refuse_bystander(probe, guard, deadline, state, medic, patient, others):
+    """Stock's red cross over a healthy teammate and a click: stock's own line
+    in the message lane and as the UI message, and no command leaves."""
+    from full_engine_coop_installed_cursor import AID_ACTIVE, click, cursor_reply, mouse_at, wait_cursor
+    from full_engine_coop_installed_hover import actor_screen, hover, text
+    from full_engine_coop_installed_map_edge import feedback_line, own_lines
+    candidates = choose_bystander(state, medic, patient)
+    for bystander in candidates:
+        drawn = actor_screen(probe, guard, deadline, bystander)
+        if drawn is None:
+            continue
+        point = frontmost_point(drawn, [other for key, other in others.items() if key != bystander])
+        if point is None:
+            continue
+        mouse_at(probe, guard, deadline, *point)
+        wait_cursor(probe, guard, deadline, AID_ACTIVE)
+        label = hover(probe, guard, deadline)
+        if tuple(label.get("actor") or ()) != bystander:
+            continue
+        expected = refusal_line(text(label["name"]), label["life"], label["max"])
+        width = cursor_reply(probe, guard, deadline)["screen"][0]
+
+        def count():
+            return [seen for seen, _, _ in own_lines(probe, guard, deadline)].count(expected)
+        lines_before = count()
+        receipt = (_states([probe], deadline, guard)[0].get("receipt") or {}).get("command")
+        click(probe, guard, deadline, *point, "LEFT")
+        line = feedback_line(probe, guard, deadline, lambda seen: seen == expected)
+        box = centred_ui_message(probe, guard, deadline, expected, width)
+        time.sleep(1.0)
+        after = (_states([probe], deadline, guard)[0].get("receipt") or {}).get("command")
+        if after != receipt:
+            raise SmokeFailure(f"a click on the healthy teammate {bystander} sent command {after}")
+        shown = count() - lines_before
+        if shown != 1:
+            raise SmokeFailure(f"stock's refusal showed {shown} lines, not one: {own_lines(probe, guard, deadline)}")
+        gone = ui_message_gone(probe, guard, deadline)
+        return {"bystander": list(bystander), "point": list(point), "line": line, "ui_box": box,
+                "ui_gone_after_s": gone}
+    raise SmokeFailure(f"no healthy teammate of {candidates} could be pointed at alone")
+
+
+def wait_aid_number(probe, guard, deadline, within=20):
+    """The cursor's centred first-aid number once the client composed and drew it."""
+    from full_engine_coop_installed_cursor import AID_ACTIVE, cursor_reply
+    until = min(deadline, time.monotonic() + within)
+    reply = {}
+    while time.monotonic() < until:
+        reply = cursor_reply(probe, guard, deadline)
+        number = (reply.get("decoration") or {}).get("number") or {}
+        if reply.get("cursor") == AID_ACTIVE and number.get("shown") and number.get("drawn"):
+            if not number.get("centred") or (reply.get("decoration") or {}).get("bar", {}).get("shown"):
+                raise SmokeFailure(f"stock's first-aid number is centred and has no bar: {reply}")
+            return number
+        time.sleep(0.1)
+    raise SmokeFailure(f"the red cross over the patient never carried stock's AP number: {reply}")
+
+
 def click_patient(probe, guard, deadline, state, medic, patient):
     """Stock's mouse: the medic's face, a right-click on the floor for the
-    kit's cross, the red cross over the patient, a click."""
+    kit's cross, the red cross over a healthy teammate and a refused click,
+    the red cross over the patient with its number, a click."""
     from full_engine_coop_installed_cursor import (
         AID, AID_ACTIVE, click, cursor_reply, mouse_at, wait_cursor, wait_selected,
     )
@@ -163,9 +288,10 @@ def click_patient(probe, guard, deadline, state, medic, patient):
     if drawn is None:
         raise SmokeFailure(f"the owner's view does not draw the patient {patient}")
     floor = floor_point(probe, guard, deadline, state, cursor_reply(probe, guard, deadline))
-    others = [other for other in (actor_screen(probe, guard, deadline, (actor["slot"], actor["inc"]))
-                                  for actor in state["actors"] if (actor["slot"], actor["inc"]) != tuple(patient))
-              if other]
+    drawn_all = {(actor["slot"], actor["inc"]): actor_screen(probe, guard, deadline, (actor["slot"], actor["inc"]))
+                 for actor in state["actors"]}
+    drawn_all = {key: value for key, value in drawn_all.items() if value}
+    others = [other for key, other in drawn_all.items() if key != tuple(patient)]
     body = frontmost_point(drawn, others)
     if body is None:
         raise SmokeFailure(f"mercs in front cover all of the patient {patient}: {drawn['box']}, "
@@ -174,10 +300,16 @@ def click_patient(probe, guard, deadline, state, medic, patient):
     mouse_at(probe, guard, deadline, *floor)
     click(probe, guard, deadline, *floor, "RIGHT")
     steps.append(("right-click on the floor: the kit's cross", wait_cursor(probe, guard, deadline, AID)))
+    refused = refuse_bystander(probe, guard, deadline, state, medic, patient, drawn_all)
     mouse_at(probe, guard, deadline, *body)
     steps.append(("over the patient: stock's red cross", wait_cursor(probe, guard, deadline, AID_ACTIVE)))
+    number = wait_aid_number(probe, guard, deadline)
+    points = _actor(_states([probe], deadline, guard)[0], medic)["ap"]
+    if number["invalid"] or number["color"] != WHITE or number["value"] > points:
+        raise SmokeFailure(f"the medic with {points} points sees the number {number}")
     click(probe, guard, deadline, *body, "LEFT")
-    return {"floor": list(floor), "body": list(body), "steps": steps}
+    return {"floor": list(floor), "body": list(body), "steps": steps, "refused": refused,
+            "number": number, "points_at_click": points}
 
 
 def main(argv=None):
@@ -229,6 +361,9 @@ def main(argv=None):
                                                                                    guard)[0], medic, patient)
         path, receipts, treating = [before[0]], [], None
         poses = []  # (grid, animation) as the owner saw the medic change
+        # The medic's points the owner last saw before the aid began: the
+        # walk is paid, the begin's kneel and kit come with its animations.
+        untreated_points = evidence["mouse"]["points_at_click"]
         # The walk is a few tiles and the aid begins about a second after the
         # medic arrives. The wait ends well before the run's deadline, so a
         # failure names what both clients showed, not a request's timeout.
@@ -246,6 +381,8 @@ def main(argv=None):
             view = aid_view(states, medic, patient)
             if view and view[0] != path[-1]:
                 path.append(view[0])
+            if view and not view[4] and treating is None:
+                untreated_points = seen_medic["ap"]
             if view and view[4] and treating is None:
                 treating = list(view)
             # The aid's Applied receipt and the world update showing the
@@ -270,10 +407,22 @@ def main(argv=None):
             raise SmokeFailure(f"the walk and the aid were not two applied commands: {receipts}")
         evidence["treating"] = treating
         evidence["applied_commands"] = commands
+        number = evidence["mouse"]["number"]["value"]
+        walk = evidence["mouse"]["points_at_click"] - untreated_points
+        evidence["aid_number"] = {"number": number, "walk": walk, "begin": seed["begin"], "look": seed["look"],
+                                  "turn": number - walk - seed["begin"]}
+        if not aid_number_is_stock(number, walk, seed["begin"], seed["look"]):
+            raise SmokeFailure(f"the cursor's first-aid number {number} is not stock's: the walk {walk}, the "
+                               f"begin {seed['begin']} and a turn of 0 or {seed['look']}")
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
-        print(f"PASS: with the kit's red cross over the patient {patient[0]}:{patient[1]} on {before[1]}, "
+        refused = evidence["mouse"]["refused"]
+        print(f"PASS: a click on the healthy teammate {refused['bystander'][0]}:{refused['bystander'][1]} showed "
+              f"stock's line {refused['line']!r} and sent nothing; the red cross over the patient carried stock's "
+              f"number {number} (the walk {walk}, the begin {seed['begin']}, a turn of "
+              f"{number - walk - seed['begin']}); "
+              f"with the kit's red cross over the patient {patient[0]}:{patient[1]} on {before[1]}, "
               f"no straight neighbour of the medic {medic[0]}:{medic[1]} on {before[0]}, a click walked the "
               f"medic {' -> '.join(str(grid) for grid in path)} beside it (poses {poses}), the client sent the "
               f"aid on arrival (commands {commands[0]} and {commands[-1]} applied), and both clients show the "

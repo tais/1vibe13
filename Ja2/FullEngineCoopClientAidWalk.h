@@ -33,7 +33,7 @@ public:
 		Answer walk = Answer::None;
 		bool medicPresent = false;      // the medic who walked, active and alive in the sector
 		std::int32_t medicGrid = -1;
-		bool patientInNeed = false;     // the patient, alive in the sector on the medic's level, bleeding or below 15
+		bool patientInNeed = false;     // the patient, alive in the sector on the medic's level, in need by stock's click rule
 		bool besidePatient = false;     // the medic stands where the aid begins at once
 		// The medic and the patient stand settled (an idle or aim pose, or
 		// stock's turn-based last stride kept at the tile's centre), as the
