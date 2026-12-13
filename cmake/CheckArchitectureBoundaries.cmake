@@ -6169,7 +6169,12 @@ require_ordered_fragments(coop_dialogue_stall_runtime_source
 # 10.7: during peaceful play in a loaded sector (the clock runs there) a
 # battle arriving elsewhere is postponed a game minute, as stock postpones one
 # during a battle, and the runtime brings both players back to the map first;
-# the arrival then happens there and is deferred as usual.
+# the arrival then happens there and is deferred as usual. Wall 4's AIM landing
+# into the loaded sector sets the same flag and takes the same hold and return
+# (its own rules follow the checked AIM arrival's). The runtime settles the
+# flag every frame, whatever its state, before any state's own code: the return
+# passes states that never ask, and a flag left set sent the players back from
+# the next sector they entered.
 file(READ "${SOURCE_ROOT}/Strategic/Strategic Movement.cpp" coop_postponed_arrival_movement)
 require_ordered_fragments(coop_postponed_arrival_movement
   "A battle arriving elsewhere during co-op peaceful play must be postponed before the stock arrival"
@@ -6197,6 +6202,18 @@ require_ordered_fragments(coop_postponed_arrival_runtime
   "[dedicated] a campaign decision needs the map; returning to the strategic map"
   "const bool holdClock = impl_->returnToMapRequested || DedicatedCoopArrivalDecisionPending() ||"
   "DedicatedCoopArrivalWaitsForMap() ||")
+extract_bounded_slice(coop_postponed_arrival_runtime "if (!impl_->campaignEntered) return;"
+  "DialogueQueueSummary dialogue{};" coop_map_wait_settle_slice
+  "Cannot bound the runtime's per-frame start after campaign entry")
+strip_cxx_comments(coop_map_wait_settle_slice coop_map_wait_settle_code)
+string(FIND "${coop_map_wait_settle_code}" "SettleDedicatedCoopArrivalMapWait();" coop_map_wait_settle_at)
+if(coop_map_wait_settle_at EQUAL -1)
+  message(FATAL_ERROR "The runtime must settle the map wait every frame right after campaign entry, before any state's own code")
+endif()
+require_ordered_fragments(coop_postponed_arrival_source "The map wait's settle must clear the flag only once the map is up"
+  "bool DedicatedCoopArrivalWaitsForMap() noexcept"
+  "if (arrivalWaitsForMap && IsDedicatedCoopStarterMissionMapReady()) arrivalWaitsForMap = false;"
+  "void SettleDedicatedCoopArrivalMapWait() noexcept" "(void)DedicatedCoopArrivalWaitsForMap();")
 
 # 10.6 (first slice): the stock message history reaches both players. The
 # observer sits in MapScreenMessage after stock's own filters (the immediate
@@ -51306,8 +51323,13 @@ extract_bounded_slice(checked_aim_dispatch_source "case EVENT_DELAYED_HIRING_OF_
 require_ordered_fragments(checked_aim_dispatch_slice "Checked AIM dispatch lost full event/actor binding or terminal failure without fallback"
   "UsesCheckedDedicatedCoopAimArrivals()" "request.event = pEvent->id;"
   "pEvent->uiParam < repository.capacity()" "repository.resolve(pEvent->uiParam)"
-  "GetJa2TacticalEntityId(*actor)" "ArriveAimMercChecked(request)" "if (!arrived)"
-  "throw std::runtime_error" "else MercArrivesCallback((UINT16)pEvent->uiParam);")
+  "GetJa2TacticalEntityId(*actor)" "const auto wait = PostponeDedicatedCoopAimLanding(request);"
+  "if (wait == DedicatedCoopAimLandingWait::Waited) break;"
+  "if (wait == DedicatedCoopAimLandingWait::Refused)"
+  "throw std::runtime_error(\"checked native AIM landing could not wait\");"
+  "ArriveAimMercChecked(request)" "if (!arrived)"
+  "throw std::runtime_error" "ReportDedicatedCoopAimLanding(arrived);"
+  "else MercArrivesCallback((UINT16)pEvent->uiParam);")
 require_ordered_fragments(checked_aim_dispatch_owner "Checked AIM dispatch must follow explicit runtime lifecycle ownership"
   "establishedAimArrivals_ = false;" "bool UsesCheckedDedicatedCoopAimArrivals() noexcept"
   "return bound && bound->establishedAimArrivals();")
@@ -51354,6 +51376,204 @@ require_ordered_fragments(checked_aim_arrival_build "Checked native AIM dispatch
   "add_executable(native_campaign_aim_arrival_tests"
   "add_dependencies(ja2_headless_tests native_campaign_aim_arrival_tests)"
   "add_test(NAME native_campaign_aim_arrival_dispatch")
+
+# Wall 4: a checked AIM landing that comes due while a world is loaded. One
+# pure decision picks the path; the arrival takes only the worldless and the
+# beside-a-held-world landings, exactly due; the checked postponement only the
+# two waits and an overdue landing, whatever its path (a warp that skips
+# events leaves one behind the clock, and the arrival needs the exact time).
+# A wait books the same event for the next game minute before any mutation,
+# moves the pending contract end as stock's formula moves, touches no money,
+# history or dialogue, and leaves exactly one event for the dispatcher to
+# retire. Into the loaded sector it waits for the map through the runtime's
+# existing hold and shared return (10.7).
+file(READ "${SOURCE_ROOT}/Ja2/CampaignAimArrival.h" wall4_landing_header)
+strip_cxx_comments(wall4_landing_header wall4_landing_header_code)
+require_ordered_fragments(wall4_landing_header_code "Wall 4 landing decision lost a path or its order"
+  "enum class CampaignAimLandingPath : std::uint8_t"
+  "Arrive," "ArriveBesideLoadedWorld," "WaitForMap," "WaitForBattle"
+  "struct CampaignAimLandingState"
+  "bool worldLoaded = false;" "bool battle = false;" "bool landingIsLoadedSector = false;"
+  "bool landingNeedsReroute = false;" "bool loadedSectorHeld = false;"
+  "constexpr CampaignAimLandingPath ClassifyCampaignAimLanding("
+  "return !state.worldLoaded ? CampaignAimLandingPath::Arrive :"
+  "state.battle ? CampaignAimLandingPath::WaitForBattle :"
+  "state.landingIsLoadedSector || state.landingNeedsReroute || !state.loadedSectorHeld ?"
+  "CampaignAimLandingPath::WaitForMap : CampaignAimLandingPath::ArriveBesideLoadedWorld;"
+  "constexpr std::uint64_t ShiftedPendingAimContractEnd("
+  "return toMinute < fromMinute ? pendingEnd :"
+  "pendingEnd + (toMinute - toMinute % 60) - (fromMinute - fromMinute % 60);"
+  "CampaignAimLandingState CaptureCampaignAimLandingState() noexcept;"
+  "bool CampaignAimArrivalOverdue(const CampaignAimArrivalRequest& request) noexcept;"
+  "struct CampaignAimArrivalPostponement"
+  "bool mutationMayHaveStarted = false;" "bool overdue = false;"
+  "CampaignAimArrivalPostponement PostponeAimMercArrivalChecked(")
+file(READ "${SOURCE_ROOT}/Tactical/Merc Hiring.cpp" wall4_landing_source)
+string(REPLACE "\r" "" wall4_landing_source "${wall4_landing_source}")
+strip_cxx_comments(wall4_landing_source wall4_landing_code)
+extract_brace_bounded_slice(wall4_landing_code "CampaignAimLandingState CaptureCampaignAimLandingState() noexcept"
+  wall4_landing_capture "Cannot bound the wall 4 landing facts")
+require_ordered_fragments(wall4_landing_capture "Wall 4 landing facts must read the loaded world, the battle, stock's current-sector test, the reroute and stock's world-unload test"
+  "state.worldLoaded = IsJa2TacticalWorldLoaded();" "if (!state.worldLoaded) return state;"
+  "state.battle = IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector;"
+  "state.landingIsLoadedSector = !validLanding || (gbWorldSectorZ == 0 &&"
+  "gWorldSectorX == gsMercArriveSectorX && gWorldSectorY == gsMercArriveSectorY);"
+  "state.landingNeedsReroute = validLanding &&"
+  "StrategicMap[CALCULATE_STRATEGIC_INDEX(gsMercArriveSectorX, gsMercArriveSectorY)].fEnemyControlled;"
+  "soldier->roster().active() && soldier->vitals().health() &&"
+  "!soldier->deployment().isBetweenSectors() && soldier->roster().inSector() &&"
+  "!(soldier->status().flags() & SOLDIER_VEHICLE) && !AM_A_ROBOT(soldier) && !AM_AN_EPC(soldier) &&"
+  "state.loadedSectorHeld = true;")
+extract_brace_bounded_slice(wall4_landing_code "bool CampaignAimArrivalOverdue(const CampaignAimArrivalRequest& request) noexcept"
+  wall4_landing_overdue "Cannot bound the overdue AIM landing fact")
+require_ordered_fragments(wall4_landing_overdue "An overdue AIM landing is the request's own delayed-hire event behind the clock"
+  "if (!request.event) return false;" "if (event->id == request.event)"
+  "return event->ubCallbackID == EVENT_DELAYED_HIRING_OF_MERC &&"
+  "event->uiTimeStamp < GetWorldTotalSeconds();")
+extract_brace_bounded_slice(wall4_landing_code "bool ExactPendingAimArrivalEvent(const CampaignAimArrivalRequest& request,\n\tconst TacticalActor& actor, bool overdueAllowed = false) noexcept"
+  wall4_landing_event "Cannot bound the exact pending AIM arrival event")
+require_ordered_fragments(wall4_landing_event "Only the postponement may take an overdue landing event; the arrival keeps the exact time"
+  "event->uiTimeStamp == actor.deployment().arrivalTime() * NUM_SEC_IN_MIN &&"
+  "(overdueAllowed ? event->uiTimeStamp <= GetWorldTotalSeconds() :"
+  "event->uiTimeStamp == GetWorldTotalSeconds())) ++matches;"
+  "return targets == 1 && matches == 1;")
+extract_brace_bounded_slice(wall4_landing_code "CampaignAimArrivalError PrepareCheckedAimArrival(\n\tconst CampaignAimArrivalRequest& request, std::uint32_t& contractEnd,\n\tCheckedAimLanding use = CheckedAimLanding::Arrival) noexcept"
+  wall4_landing_prepare "Cannot bound the checked AIM arrival preparation")
+require_ordered_fragments(wall4_landing_prepare "Checked AIM preparation must take the landing path from the one decision before any other proof"
+  "const auto landing = ClassifyCampaignAimLanding(CaptureCampaignAimLandingState());"
+  "const bool waits = landing == CampaignAimLandingPath::WaitForMap ||"
+  "landing == CampaignAimLandingPath::WaitForBattle;"
+  "const bool overdue = CampaignAimArrivalOverdue(request);"
+  "DidGameJustStart() || (use == CheckedAimLanding::Postponement ? !waits && !overdue : waits) ||"
+  "return Error::UnsupportedCampaignState;"
+  "const auto* actor = ResolveJa2TacticalEntity(request.actor);"
+  "if (!ExactPendingAimArrivalEvent(request, *actor, use == CheckedAimLanding::Postponement))"
+  "const std::uint64_t booked = use == CheckedAimLanding::Postponement ?"
+  "static_cast<std::uint64_t>(actor->deployment().arrivalTime()) : now;"
+  "const std::uint64_t end = booked - booked % 1440 + static_cast<std::uint64_t>(days) * 1440 +"
+  "(static_cast<std::uint64_t>(priorEnd) != end &&"
+  "static_cast<std::uint64_t>(priorEnd) != end + 1440) ||"
+  "if (!PendingAimArrivalHasNoNativeMembership(*actor)) return Error::InvalidPendingState;")
+string(FIND "${wall4_landing_prepare}" "IsJa2TacticalWorldLoaded()" wall4_prepare_world_read)
+if(NOT wall4_prepare_world_read EQUAL -1)
+  message(FATAL_ERROR "Checked AIM preparation must read the loaded world only through ClassifyCampaignAimLanding")
+endif()
+extract_brace_bounded_slice(wall4_landing_code "bool ValidateCheckedAimArrival(const CampaignAimArrivalRequest& request,\n\tstd::uint32_t expectedEnd, CampaignAimArrivalResult& result) noexcept"
+  wall4_landing_validate "Cannot bound the checked AIM arrival postconditions")
+require_ordered_fragments(wall4_landing_validate "Checked AIM postconditions must still refuse a merc standing in a loaded world"
+  "(IsJa2TacticalWorldLoaded() && !gbWorldSectorZ && gWorldSectorX == actor->deployment().sectorX() &&"
+  "gWorldSectorY == actor->deployment().sectorY()) || !actor->roster().active() ||"
+  "actor->roster().inSector()" "strategicInsertionCode() != INSERTION_CODE_CENTER"
+  "!ExactPendingAimArrivalEvent(request, *actor)")
+extract_brace_bounded_slice(wall4_landing_code "CampaignAimArrivalPostponement PostponeAimMercArrivalChecked(\n\tconst CampaignAimArrivalRequest& request) noexcept"
+  wall4_landing_postpone "Cannot bound the checked AIM landing postponement")
+require_ordered_fragments(wall4_landing_postpone "Checked AIM postponement must prove, book first, then move the landing and its contract, then verify one remaining event"
+  "result.overdue = CampaignAimArrivalOverdue(request);"
+  "PrepareCheckedAimArrival(request, end, CheckedAimLanding::Postponement);"
+  "if (result.error != CampaignAimArrivalError::None) return result;"
+  "const std::uint64_t toMinute = GetWorldTotalSeconds() / NUM_SEC_IN_MIN + 1;"
+  "ShiftedPendingAimContractEnd("
+  "const auto booked = AddStrategicEventChecked(EVENT_DELAYED_HIRING_OF_MERC,"
+  "result.error = CampaignAimArrivalError::EventSchedulingFailed;"
+  "result.mutationMayHaveStarted = true;"
+  "actor->deployment().arrivalTime() = static_cast<std::uint32_t>(toMinute);"
+  "actor->employment().endTime() = static_cast<std::int32_t>(shiftedEnd);"
+  "if (actor->employment().totalLength() == 14)"
+  "actor->employment().timeCanSignElsewhere() = static_cast<std::int32_t>(shiftedEnd);"
+  "if (!ValidatePostponedAimArrival(request, booked.event->id,"
+  "result.error = CampaignAimArrivalError::PostconditionFailed;"
+  "result.error = CampaignAimArrivalError::None;"
+  "catch (...)" "result.error = CampaignAimArrivalError::NativeFailure;")
+foreach(wall4_forbidden IN ITEMS "MercArrivesCallbackImpl" "DeleteStrategicEvent" "AddTransactionToPlayersBook"
+    "AddHistoryToPlayersLog" "iCurrentBalance" "TacticalCharacterDialogue" "AddStrategicEvent(")
+  string(FIND "${wall4_landing_postpone}" "${wall4_forbidden}" wall4_forbidden_at)
+  if(NOT wall4_forbidden_at EQUAL -1)
+    message(FATAL_ERROR "Checked AIM postponement must not use '${wall4_forbidden}': it books once, moves no money, history or dialogue, and leaves the executing event to the dispatcher")
+  endif()
+endforeach()
+extract_brace_bounded_slice(wall4_landing_code "bool ValidatePostponedAimArrival(const CampaignAimArrivalRequest& request, CampaignEventId booked,\n\tstd::uint32_t fromMinute, std::uint32_t toMinute, std::int32_t contractEnd) noexcept"
+  wall4_landing_postponed "Cannot bound the postponed AIM landing postconditions")
+require_ordered_fragments(wall4_landing_postponed "A postponed AIM landing must leave its merc pending with the executing event and exactly one booked event"
+  "actor->assignment().current() != IN_TRANSIT" "actor->deployment().arrivalTime() != toMinute"
+  "actor->employment().endTime() != contractEnd" "MERC_HIRED_BUT_NOT_ARRIVED_YET"
+  "!PendingAimArrivalHasNoNativeMembership(*actor)"
+  "return executing == 1 && next == 1 && others == 0;")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopArrival.cpp" wall4_landing_owner)
+strip_cxx_comments(wall4_landing_owner wall4_landing_owner_code)
+extract_brace_bounded_slice(wall4_landing_owner_code "DedicatedCoopAimLandingWait PostponeDedicatedCoopAimLanding(const CampaignAimArrivalRequest& request) noexcept"
+  wall4_landing_owner_slice "Cannot bound the co-op AIM landing postponement")
+require_ordered_fragments(wall4_landing_owner_slice "Co-op AIM landing must wait only through the checked postponement (the two waits or an overdue landing), name its path, stop on a refusal and want the map only for the loaded sector"
+  "if (!bound) return Wait::Arrive;"
+  "const auto path = ClassifyCampaignAimLanding(CaptureCampaignAimLandingState());"
+  "if (path != CampaignAimLandingPath::WaitForMap && path != CampaignAimLandingPath::WaitForBattle &&"
+  "!CampaignAimArrivalOverdue(request)) return Wait::Arrive;"
+  "const auto postponed = PostponeAimMercArrivalChecked(request);"
+  "[dedicated] AIM landing could not wait: code=%u; mutation=%u" "return Wait::Refused;"
+  "if (postponed.path == CampaignAimLandingPath::WaitForMap) arrivalWaitsForMap = true;"
+  "[dedicated] AIM landing waits for the %s:" "return Wait::Waited;")
+foreach(wall4_owner_forbidden IN ITEMS "InterruptTime" "PauseGame" "ArriveAimMercChecked" "MercArrivesCallback")
+  string(FIND "${wall4_landing_owner_slice}" "${wall4_owner_forbidden}" wall4_owner_forbidden_at)
+  if(NOT wall4_owner_forbidden_at EQUAL -1)
+    message(FATAL_ERROR "Co-op AIM landing postponement must leave the clock to the runtime and the arrival to the dispatcher; found '${wall4_owner_forbidden}'")
+  endif()
+endforeach()
+require_ordered_fragments(wall4_landing_owner_code "Every checked AIM landing must report its path"
+  "void ReportDedicatedCoopAimLanding(const CampaignAimArrivalResult& result) noexcept"
+  "[dedicated] AIM merc landed: path=%s;" "beside ? \"beside-loaded-world\" : \"map\"")
+file(READ "${SOURCE_ROOT}/tests/native_campaign_aim_arrival_tests.cpp" wall4_landing_tests)
+require_ordered_fragments(wall4_landing_tests "Wall 4 native tests lost the decision, the waits, the single landing or the real dispatcher"
+  "TacticalActor& AddLoadedSectorResident(std::int16_t x, std::int16_t y)"
+  "void TestLandingPolicy()" "for (unsigned bits = 0; bits < 32; ++bits)"
+  "ShiftedPendingAimContractEnd(stock(from) + 1440, from, to) == stock(to) + 1440"
+  "void TestPostponedLanding(const CampaignAimHireResult& hire, std::uint32_t days)"
+  "the arrival refuses the loaded landing sector before any effect"
+  "rule 2 books the same landing for the next minute; within the hour the contract end stays"
+  "no second booking while the dispatcher still owns the first event"
+  "an unheld loaded world never lands a merc beside it"
+  "the real enemy-held landing zone is captured as a reroute and never lands beside the loaded world"
+  "an invalid landing zone waits as the loaded sector and the postponement refuses it before any effect"
+  "rule 3 keeps the landing pending, one event at a time"
+  "an overdue landing is booked for the next minute and its contract end moves with the hour"
+  "an overdue landing that could arrive keeps failing the arrival's exact-time proof before any effect"
+  "an overdue landing beside a loaded world or with none is booked for the next minute, one event"
+  "the postponed landing arrives with stock's contract for its actual minute and no charge"
+  "the landing cannot happen twice; the dispatcher retires its event"
+  "void TestNativeDispatchLoadedWorld(const CampaignAimHireResult& hire, std::uint32_t days)"
+  "each loaded-world dispatch run starts with no map wait"
+  "the real dispatcher books a landing into the loaded sector for the next minute, retires its event and waits for the map"
+  "the runtime's settle keeps the map wait while the world is loaded"
+  "a battle in the loaded world keeps the landing pending through the real dispatcher, one event at a time"
+  "an overdue landing beside the loaded world is booked again by the real dispatcher, one event at a time"
+  "OverrideCurrentScreen(GAME_SCREEN);"
+  "after the battle the real dispatcher lands the merc beside the loaded world at its booked minute, on the strategic map"
+  "later ticks cannot land the merc again"
+  "once the map is up the runtime's settle clears the map wait"
+  "a landing that can arrive beside the loaded world never waits"
+  "TestLandingPolicy();" "TestNativeArrival(dispatch);")
+file(READ "${SOURCE_ROOT}/tests/CMakeLists.txt" wall4_landing_probe_build)
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_entry.cpp" wall4_landing_fixture)
+require_ordered_fragments(wall4_landing_probe_build "The wall 4 installed probe's helper tests must stay registered"
+  "NAME full_engine_coop_installed_aim_landing_probe"
+  "-p test_full_engine_coop_installed_aim_landing.py)")
+require_ordered_fragments(wall4_landing_fixture "The wall 4 seeding hook must stay opt-in and must recompute the moved landing's contract with stock's formula"
+  "void PollAimLandingSeed()" "std::getenv(\"JA2_COOP_ENTRY_AIM_LANDING\")"
+  "DeleteStrategicEvent(EVENT_DELAYED_HIRING_OF_MERC, slot);"
+  "actor->employment().endTime() = GetMidnightOfFutureDayInMinutes(1 + actor->employment().totalLength()) +"
+  "AddStrategicEvent(EVENT_DELAYED_HIRING_OF_MERC, when, slot);"
+  "PollBattleSaveDiagnostic();" "PollAimLandingSeed();")
+extract_brace_bounded_slice(wall4_landing_fixture "void PollAimLandingSeed()" wall4_landing_fixture_slice
+  "Cannot bound the wall 4 seeding hook")
+foreach(wall4_fixture_forbidden IN ITEMS "DedicatedCoopArrivalWaitsForMap" "SettleDedicatedCoopArrivalMapWait")
+  string(FIND "${wall4_landing_fixture_slice}" "${wall4_fixture_forbidden}" wall4_fixture_forbidden_at)
+  if(NOT wall4_fixture_forbidden_at EQUAL -1)
+    message(FATAL_ERROR "The wall 4 seeding hook must not call '${wall4_fixture_forbidden}': it settles the map wait and would hide a runtime that never does")
+  endif()
+endforeach()
+foreach(wall4_probe_file IN ITEMS "full_engine_coop_installed_aim_landing.py" "test_full_engine_coop_installed_aim_landing.py")
+  if(NOT EXISTS "${SOURCE_ROOT}/tests/${wall4_probe_file}")
+    message(FATAL_ERROR "The wall 4 installed probe lost tests/${wall4_probe_file}")
+  endif()
+endforeach()
 
 
 # Campaign execution belongs to the committed native runtime, after transport

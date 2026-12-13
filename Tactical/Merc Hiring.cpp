@@ -56,6 +56,7 @@
 #include "CampaignMercenaryPolicy.h"
 #include "connect.h"
 #include "Map Information.h"
+#include "Soldier macros.h"
 
 	#include "TacticalActor.h"
 	#include "TacticalActorEmploymentTypes.h"
@@ -917,10 +918,53 @@ void MercArrivesCallback(SoldierID soldier)
 	MercArrivesCallbackImpl(soldier);
 }
 
+CampaignAimLandingState CaptureCampaignAimLandingState() noexcept
+{
+	CampaignAimLandingState state;
+	state.worldLoaded = IsJa2TacticalWorldLoaded();
+	if (!state.worldLoaded) return state;
+	state.battle = IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector;
+	const bool validLanding = gsMercArriveSectorX >= 1 && gsMercArriveSectorX <= 16 &&
+		gsMercArriveSectorY >= 1 && gsMercArriveSectorY <= 16;
+	// Stock's current-sector test in MercArrivesCallback: same x, y and z.
+	state.landingIsLoadedSector = !validLanding || (gbWorldSectorZ == 0 &&
+		gWorldSectorX == gsMercArriveSectorX && gWorldSectorY == gsMercArriveSectorY);
+	state.landingNeedsReroute = validLanding &&
+		StrategicMap[CALCULATE_STRATEGIC_INDEX(gsMercArriveSectorX, gsMercArriveSectorY)].fEnemyControlled;
+	// Stock's own test in CheckAndHandleUnloadingOfCurrentWorld, which the
+	// squad placement runs: a live merc of ours in the loaded sector keeps it.
+	for (SoldierID i = gTacticalStatus.Team[OUR_TEAM].bFirstID; i <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++i)
+	{
+		const TacticalActor* soldier = GetJa2SoldierRepository().resolve(i);
+		if (soldier && soldier->roster().active() && soldier->vitals().health() &&
+			!soldier->deployment().isBetweenSectors() && soldier->roster().inSector() &&
+			!(soldier->status().flags() & SOLDIER_VEHICLE) && !AM_A_ROBOT(soldier) && !AM_AN_EPC(soldier) &&
+			soldier->deployment().sectorX() == gWorldSectorX && soldier->deployment().sectorY() == gWorldSectorY &&
+			soldier->deployment().sectorZ() == gbWorldSectorZ)
+		{
+			state.loadedSectorHeld = true;
+			break;
+		}
+	}
+	return state;
+}
+
+bool CampaignAimArrivalOverdue(const CampaignAimArrivalRequest& request) noexcept
+{
+	if (!request.event) return false;
+	for (const STRATEGICEVENT* event = GetStrategicEventListHead(); event; event = event->next)
+		if (event->id == request.event)
+			return event->ubCallbackID == EVENT_DELAYED_HIRING_OF_MERC &&
+				event->uiTimeStamp < GetWorldTotalSeconds();
+	return false;
+}
+
 namespace
 {
+// The arrival needs the exact time. A postponement also takes an overdue
+// event: a warp that skips events can leave a landing behind the clock.
 bool ExactPendingAimArrivalEvent(const CampaignAimArrivalRequest& request,
-	const TacticalActor& actor) noexcept
+	const TacticalActor& actor, bool overdueAllowed = false) noexcept
 {
 	if (!request.event || !GetJa2CampaignEventQueue().validate()) return false;
 	std::size_t targets = 0, matches = 0;
@@ -933,7 +977,8 @@ bool ExactPendingAimArrivalEvent(const CampaignAimArrivalRequest& request,
 			event->ubEventType == ONETIME_EVENT && event->uiTimeOffset == 0 && event->ubFlags == 0 &&
 			actor.deployment().arrivalTime() <= std::numeric_limits<std::uint32_t>::max() / NUM_SEC_IN_MIN &&
 			event->uiTimeStamp == actor.deployment().arrivalTime() * NUM_SEC_IN_MIN &&
-			event->uiTimeStamp == GetWorldTotalSeconds()) ++matches;
+			(overdueAllowed ? event->uiTimeStamp <= GetWorldTotalSeconds() :
+			 event->uiTimeStamp == GetWorldTotalSeconds())) ++matches;
 	}
 	return targets == 1 && matches == 1;
 }
@@ -966,14 +1011,26 @@ bool PendingAimArrivalHasNoNativeMembership(const TacticalActor& actor) noexcept
 	return true;
 }
 
+enum class CheckedAimLanding : std::uint8_t { Arrival, Postponement };
+
 CampaignAimArrivalError PrepareCheckedAimArrival(
-	const CampaignAimArrivalRequest& request, std::uint32_t& contractEnd) noexcept
+	const CampaignAimArrivalRequest& request, std::uint32_t& contractEnd,
+	CheckedAimLanding use = CheckedAimLanding::Arrival) noexcept
 {
 	using Error = CampaignAimArrivalError;
 	const auto& game = GetGameContext();
+	// A loaded world in another sector, with no battle, is stock's strategic
+	// placement. The landing sector loaded, or a battle, waits (wall 4): only
+	// the postponement takes those. It also takes an overdue landing whatever
+	// its path, and nothing else; the arrival needs the exact time.
+	const auto landing = ClassifyCampaignAimLanding(CaptureCampaignAimLandingState());
+	const bool waits = landing == CampaignAimLandingPath::WaitForMap ||
+		landing == CampaignAimLandingPath::WaitForBattle;
+	const bool overdue = CampaignAimArrivalOverdue(request);
 	if (game.lifecycle() != GameLifecycle::Running || game.capabilities().isEditor() ||
 		CampaignMercenaryPolicy(game.capabilities()).usesUnfinishedBusinessRules() ||
-		DidGameJustStart() || IsJa2TacticalWorldLoaded() || is_networked || is_client || is_server ||
+		DidGameJustStart() || (use == CheckedAimLanding::Postponement ? !waits && !overdue : waits) ||
+		is_networked || is_client || is_server ||
 		(gTacticalStatus.uiFlags & LOADING_SAVED_GAME) || GetCurrentScreen() == AUTORESOLVE_SCREEN)
 		return Error::UnsupportedCampaignState;
 	const auto* actor = ResolveJa2TacticalEntity(request.actor);
@@ -1024,13 +1081,17 @@ CampaignAimArrivalError PrepareCheckedAimArrival(
 		actor->deployment().sectorX() != gsMercArriveSectorX ||
 		actor->deployment().sectorY() != gsMercArriveSectorY || actor->deployment().sectorZ() != 0)
 		return Error::InvalidLandingZone;
-	if (!ExactPendingAimArrivalEvent(request, *actor)) return Error::InvalidEvent;
+	if (!ExactPendingAimArrivalEvent(request, *actor, use == CheckedAimLanding::Postponement))
+		return Error::InvalidEvent;
 	const auto clock = CaptureJa2CampaignClock();
 	const std::uint64_t now = clock.totalSeconds / NUM_SEC_IN_MIN;
 	if (clock.day != clock.totalSeconds / NUM_SEC_IN_DAY ||
 		clock.hour != (now % 1440) / 60 || clock.minute != now % 60)
 		return Error::TimeOutOfRange;
-	const std::uint64_t end = now - now % 1440 + static_cast<std::uint64_t>(days) * 1440 +
+	// The booked minute's day; it is now's when the event is exactly due.
+	const std::uint64_t booked = use == CheckedAimLanding::Postponement ?
+		static_cast<std::uint64_t>(actor->deployment().arrivalTime()) : now;
+	const std::uint64_t end = booked - booked % 1440 + static_cast<std::uint64_t>(days) * 1440 +
 		((actor->deployment().arrivalTime() % 1440) / 60) * 60;
 	const auto priorEnd = actor->employment().endTime();
 	if (end > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) ||
@@ -1052,7 +1113,8 @@ bool ValidateCheckedAimArrival(const CampaignAimArrivalRequest& request,
 	if (!actor || actor->identity().profile() >= NUM_PROFILES || actor->identity().profile() == NO_PROFILE ||
 		gsMercArriveSectorX < 1 || gsMercArriveSectorX > 16 ||
 		gsMercArriveSectorY < 1 || gsMercArriveSectorY > 16 ||
-		IsJa2TacticalWorldLoaded() || !actor->roster().active() ||
+		(IsJa2TacticalWorldLoaded() && !gbWorldSectorZ && gWorldSectorX == actor->deployment().sectorX() &&
+		 gWorldSectorY == actor->deployment().sectorY()) || !actor->roster().active() ||
 		actor->roster().team() != OUR_TEAM || actor->roster().inSector() ||
 		actor->deployment().isBetweenSectors() ||
 		actor->assignment().current() < 0 || actor->assignment().current() >= NUMBER_OF_SQUADS ||
@@ -1136,6 +1198,93 @@ CampaignAimArrivalResult ArriveAimMercChecked(const CampaignAimArrivalRequest& r
 		if (result.error == CampaignAimArrivalError::None &&
 			!ValidateCheckedAimArrival(request, end, result))
 			result.error = CampaignAimArrivalError::PostconditionFailed;
+	}
+	catch (...)
+	{
+		result.error = CampaignAimArrivalError::NativeFailure;
+	}
+	return result;
+}
+
+namespace
+{
+// Before the dispatcher retires the executing event: that event and exactly
+// one new one at the booked minute, and a still pending merc.
+bool ValidatePostponedAimArrival(const CampaignAimArrivalRequest& request, CampaignEventId booked,
+	std::uint32_t fromMinute, std::uint32_t toMinute, std::int32_t contractEnd) noexcept
+{
+	const auto* actor = ResolveJa2TacticalEntity(request.actor);
+	if (!actor || GetJa2TacticalEntityId(*actor) != request.actor || !actor->roster().active() ||
+		actor->roster().inSector() || actor->assignment().current() != IN_TRANSIT ||
+		actor->deployment().groupId() != 0 || actor->deployment().arrivalTime() != toMinute ||
+		actor->employment().endTime() != contractEnd ||
+		(actor->employment().totalLength() == 14 && actor->employment().timeCanSignElsewhere() != contractEnd) ||
+		actor->identity().profile() >= NUM_PROFILES ||
+		gMercProfiles[actor->identity().profile()].bMercStatus != MERC_HIRED_BUT_NOT_ARRIVED_YET ||
+		!PendingAimArrivalHasNoNativeMembership(*actor) || !GetJa2CampaignEventQueue().validate())
+		return false;
+	std::size_t executing = 0, next = 0, others = 0;
+	for (const STRATEGICEVENT* event = GetStrategicEventListHead(); event; event = event->next)
+	{
+		if (event->ubCallbackID != EVENT_DELAYED_HIRING_OF_MERC ||
+			static_cast<std::uint16_t>(event->uiParam) != actor->identity().id().i) continue;
+		if (event->id == request.event && event->uiTimeStamp == fromMinute * NUM_SEC_IN_MIN) ++executing;
+		else if (event->id == booked && event->uiParam == actor->identity().id().i &&
+			event->ubEventType == ONETIME_EVENT && event->uiTimeOffset == 0 && event->ubFlags == 0 &&
+			event->uiTimeStamp == toMinute * NUM_SEC_IN_MIN) ++next;
+		else ++others;
+	}
+	return executing == 1 && next == 1 && others == 0;
+}
+}
+
+CampaignAimArrivalPostponement PostponeAimMercArrivalChecked(
+	const CampaignAimArrivalRequest& request) noexcept
+{
+	CampaignAimArrivalPostponement result;
+	try
+	{
+		result.path = ClassifyCampaignAimLanding(CaptureCampaignAimLandingState());
+		result.overdue = CampaignAimArrivalOverdue(request);
+		std::uint32_t end = 0;
+		result.error = PrepareCheckedAimArrival(request, end, CheckedAimLanding::Postponement);
+		if (result.error != CampaignAimArrivalError::None) return result;
+		auto* actor = ResolveJa2TacticalEntity(request.actor);
+		const std::uint64_t fromMinute = actor->deployment().arrivalTime();
+		const std::uint64_t toMinute = GetWorldTotalSeconds() / NUM_SEC_IN_MIN + 1;
+		const std::uint64_t shiftedEnd = ShiftedPendingAimContractEnd(
+			static_cast<std::uint64_t>(actor->employment().endTime()), fromMinute, toMinute);
+		if (toMinute > std::numeric_limits<std::uint32_t>::max() / NUM_SEC_IN_MIN ||
+			shiftedEnd > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()))
+		{
+			result.error = CampaignAimArrivalError::TimeOutOfRange;
+			return result;
+		}
+		// Book first: a refused booking changes nothing.
+		const auto booked = AddStrategicEventChecked(EVENT_DELAYED_HIRING_OF_MERC,
+			static_cast<std::uint32_t>(toMinute), actor->identity().id().i);
+		if (!booked)
+		{
+			result.error = CampaignAimArrivalError::EventSchedulingFailed;
+			return result;
+		}
+		result.mutationMayHaveStarted = true;
+		actor->deployment().arrivalTime() = static_cast<std::uint32_t>(toMinute);
+		actor->employment().endTime() = static_cast<std::int32_t>(shiftedEnd);
+		if (actor->employment().totalLength() == 14)
+			actor->employment().timeCanSignElsewhere() = static_cast<std::int32_t>(shiftedEnd);
+		if (!ValidatePostponedAimArrival(request, booked.event->id, static_cast<std::uint32_t>(fromMinute),
+			static_cast<std::uint32_t>(toMinute), static_cast<std::int32_t>(shiftedEnd)))
+		{
+			result.error = CampaignAimArrivalError::PostconditionFailed;
+			return result;
+		}
+		result.error = CampaignAimArrivalError::None;
+		result.actor = request.actor;
+		result.event = booked.event->id;
+		result.fromMinute = static_cast<std::uint32_t>(fromMinute);
+		result.toMinute = static_cast<std::uint32_t>(toMinute);
+		result.contractEndMinute = static_cast<std::int32_t>(shiftedEnd);
 	}
 	catch (...)
 	{

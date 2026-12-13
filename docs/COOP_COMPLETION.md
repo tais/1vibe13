@@ -11260,3 +11260,371 @@ Negative controls, each seen to fail for its reason (2026-12-12):
     out-of-order 'if (event.usEvent == KEY_DOWN && event.usParam == ESC &&
     !MapContract.confirming() &&'".
   - The clean tree passes the whole ratchet again.
+
+## Wall 4: a hired merc lands while players are in a sector
+
+The wall (`coop-artifacts/designs/walls/REPRODUCTION.md`, wall 4): a hired
+AIM merc whose landing came due while a tactical world was loaded stopped the
+server. `PrepareCheckedAimArrival` (`Tactical/Merc Hiring.cpp`) refused any
+loaded world, and the arrival event then threw on purpose (`Strategic/Game
+Event Hook.cpp`): "fatal game-loop exception", exit 2. A won sector runs the
+campaign clock, so a merc hired on the map could end the session as soon as
+the players went back into a sector.
+
+What stock does:
+- `EVENT_DELAYED_HIRING_OF_MERC` runs `MercArrivesCallback` on whatever screen
+  is up. Stock never holds a landing back.
+- Landing zone not loaded: the merc joins a squad on the strategic map
+  (`INSERTION_CODE_CENTER`). The loaded world stays as it is.
+- Landing zone loaded: `UpdateMercInSector` puts the merc into that world, by
+  helicopter.
+- An enemy-held landing zone first moves to the nearest friendly sector
+  (`CheckForValidArrivalSector`).
+- For a battle, stock delays only meanwhiles and mini events
+  (`DelayEventIfBattleInProgress`, 180-300 s later).
+
+What the players see now:
+- Landing zone in another sector, players in a sector they hold, no battle:
+  the merc lands at once on the strategic map, as stock does. The players
+  stay where they are (rule 1).
+- Landing zone in the sector the players are in, no battle: the server holds
+  the clock and takes both players back to the map, through the shared return
+  an ended contract or a battle arriving elsewhere uses (10.7). On the map the
+  clock stands still. When the time leader runs it, the merc lands there, as
+  stock does on the map (rule 2).
+- In a battle the landing waits. While the battle runs in real time it is
+  booked again each game minute; turn-based combat stops the clock anyway.
+  After the battle, rule 1 or rule 2 applies (rule 3).
+- A landing the clock has already passed is booked for the next game minute,
+  then lands by the rules above. A warp that skips events leaves one behind:
+  stock's auto-bandage and autoresolve, and the map-edge crossing's five
+  minutes. Stock lands it at once.
+- The landing charges nothing and writes no finance or history line. The
+  contract is stock's for the minute the merc actually lands. The merc lands
+  once.
+
+Server:
+- `ClassifyCampaignAimLanding` (pure, `Ja2/CampaignAimArrival.h`) takes five
+  facts and gives the path:
+
+  | State | Path |
+  | --- | --- |
+  | no world loaded | `Arrive`, as before |
+  | combat or enemies in the loaded world | `WaitForBattle` |
+  | landing zone is the loaded sector | `WaitForMap` |
+  | landing zone enemy-held (stock would move it) | `WaitForMap` |
+  | nobody of ours alive in the loaded sector | `WaitForMap` |
+  | otherwise | `ArriveBesideLoadedWorld` |
+
+  `CaptureCampaignAimLandingState` (`Merc Hiring.cpp`) reads the facts. The
+  last row is stock's own test from `CheckAndHandleUnloadingOfCurrentWorld`.
+  The squad placement runs that function, and with nobody of ours in the
+  loaded sector it unloads the world from inside the arrival. The first native
+  run crashed exactly there.
+- The checked arrival takes only `Arrive` and `ArriveBesideLoadedWorld`,
+  exactly due. The refusal of any loaded world is gone; the postconditions
+  still refuse a merc standing in the loaded sector. Every other proof stays.
+- The new `PostponeAimMercArrivalChecked` takes the two waits, and an overdue
+  landing whatever its path (`CampaignAimArrivalOverdue`: the request's own
+  delayed-hire event behind the clock). Nothing else:
+  - It makes the arrival's proofs, with two differences. The event may be
+    overdue (a warp that skips events can leave it behind the clock), and the
+    contract proof uses the booked minute's day.
+  - It books the same event for the next game minute first, with checked
+    scheduling. A refusal changes nothing.
+  - It then moves the merc's arrival minute and the pending contract end, as
+    stock's arrival formula moves it (by whole hours). A 14-day contract's
+    `timeCanSignElsewhere` moves with it. The resume classifier's contract
+    rule (`DedicatedCoopPendingAimHireEligible`) holds by construction; the
+    probe's resume variant resumes a checkpoint that holds such a landing.
+  - It checks that exactly two delayed-hire events are left, the executing one
+    and the new one, and that the merc is still pending, in no squad or group.
+  - No money, history or dialogue. The hook returns, and the dispatcher
+    retires the executing event like any finished one.
+- The hook asks `PostponeDedicatedCoopAimLanding`
+  (`Ja2/DedicatedCoopArrival.cpp`) first. It answers:
+  - `Waited`: the event ends there;
+  - `Arrive`: the checked arrival runs as before, and its refusal still
+    throws, so a malformed event or state stays terminal;
+  - `Refused`, a refused booking: the hook throws at once ("checked native
+    AIM landing could not wait"), without trying the arrival, which would
+    only refuse too.
+- A landing into the loaded sector sets `arrivalWaitsForMap`, the flag 10.7's
+  postponed battles set. The runtime's peaceful-tactical clock hold and its
+  map-return trigger already cover it. A battle, or an overdue landing
+  elsewhere, sets nothing.
+- The runtime now settles that flag every frame, right after campaign entry
+  and whatever its state (`SettleDedicatedCoopArrivalMapWait`). Before, the
+  flag was cleared only when asked with the map up, and only the
+  peaceful-tactical state asked, always with a world loaded. Once set (by
+  10.7 or by a landing) it stayed set after the return, and the next sector
+  the players entered sent them straight back to the map; looting, first aid
+  and the hideout traversal there were cut off. The installed probe's test
+  host asked every frame on the map, which hid it.
+- Log lines, one per path:
+  - `[dedicated] AIM landing waits for the map: actor=4:11; landing=9,1;
+    world=9,1,0; minute=1861->1862; contract-end=13380; overdue=0`,
+    `... waits for the battle: ...`, and for an overdue landing elsewhere
+    `... waits for the next minute: ...; overdue=1`;
+  - `[dedicated] AIM merc landed: path=map; ...` or `path=beside-loaded-world`;
+  - a refused postponement: `[dedicated] AIM landing could not wait:
+    code=...; mutation=...`, then the server stops (exit 2).
+
+Defaults taken (open to change):
+- The next game minute, not stock's 180-300 s: the event and the arrival are
+  whole minutes (the arrival proof needs the event at `arrivalTime * 60`), and
+  no random draw is needed. The final contract is stock's formula at the
+  actual landing minute.
+- Not taken: holding the event in place (once the clock passes it, the
+  exact-time proof never passes again); holding the clock before the event
+  comes due (the runtime would have to predict events inside the fixed-step
+  clock, and it cannot apply in a battle); stock's helicopter drop (it needs
+  the helicopter state, the drop and its presentation on the client, so it is
+  clearly bigger).
+
+Tests:
+- `native_campaign_aim_arrival` and `native_campaign_aim_arrival_dispatch`:
+  46 new check sites. The postponement runs for 1-, 7- and 14-day contracts,
+  the dispatcher for 7 and 14 days:
+  - the decision for all 32 combinations of the five facts, against a
+    written-out table, and the contract shift against stock's formula;
+  - rule 2 on real native state: the arrival refuses before any effect; the
+    postponement books the next minute, keeps the end within the hour and
+    books nothing while the dispatcher still owns the first event;
+  - an unheld loaded world never lands a merc beside it;
+  - the real enemy-held landing zone is captured as a reroute and waits; an
+    invalid landing zone waits as the loaded sector, and the postponement's
+    own landing-zone proof refuses it untouched;
+  - rule 3 keeps the landing pending, one event at a time; an overdue landing
+    is booked for the next minute and its end moves with the hour;
+  - an overdue landing beside a held world, and one with no world, still
+    fails the arrival's exact-time proof before any effect, and is booked for
+    the next minute, one event;
+  - the postponed landing then arrives at its booked minute with stock's
+    contract for that minute and no charge, and cannot land twice;
+  - the real dispatcher books a landing into the loaded sector for the next
+    minute, retires its event and waits for the map; a battle keeps the
+    landing pending, one event at a time; an overdue landing beside the
+    loaded world is booked again; then the merc lands beside the loaded
+    world at its booked minute, on the strategic map, with the tactical
+    screen up as on the server; later ticks land nobody;
+  - each dispatcher run starts with no map wait; the runtime's settle keeps
+    the wait while the world is loaded and clears it once the map is up.
+  Dispatch context 1 now loads the landing sector.
+- The test's fixture folder now names the mode and adds a random part. ctest
+  starts both modes together, their clocks can read the same tick, and the
+  dispatch run's cleanup then deleted the direct run's files: the longer
+  direct run failed its later hires (4 or 5 in 40 paired runs, and once in a
+  full ctest). After the change: none in 60 paired runs.
+- Probe unit tests (`full_engine_coop_installed_aim_landing_probe`, 12).
+
+Installed probe (`tests/full_engine_coop_installed_aim_landing.py`): two
+clients win the starter battle (seeded). The fixture hook `PollAimLandingSeed`
+(`JA2_COOP_ENTRY_AIM_LANDING`) hires the merc and times the landing; the
+hiring probe proves the players' own hire through the laptop.
+- `--path map`, the reproduced wall: hired on the map to land in A9. A
+  follower presses stock's Tactical button and everyone goes back into the
+  peaceful A9. After 5 s the host moves the landing to the next game minute
+  (stock's contract formula recomputed).
+- `--path beside`: the same, with the landing zone in a quiet sector next to
+  A9, made friendly (all sectors start enemy-held).
+- After a landing that waited for the map (map and battle paths), a follower
+  presses stock's Tactical button again and everyone goes back into A9. For
+  10 s nobody may be sent back to the map, and the clock must run; then the
+  players leave A9 the stock way. This is what the stale map wait broke.
+- `--path battle`: stock's `HireMerc` during the starter battle, due at the
+  next clock second. The battle runs the campaign clock only in real time,
+  until a sighting turns it turn-based (`AdvanceClockFromFixedStep`). The
+  first run booked the landing a game minute later, and it never came due:
+  the sighting came first, and the clock stood still for the rest of the
+  battle.
+- `--path map --resume-before-landing`: once the landing waits on the map,
+  both clients and the server stop. A plain resume (`plain-resume`, no AIM
+  variable) must take the waiting landing; the merc lands once at the booked
+  minute after the time leader runs the clock, and the resumed log is the
+  evidence (the resumed host seeds and reports nothing).
+
+The test host also reports each wait as it sees it ("aim landing rebooked",
+with the money and both ledgers right after it). It no longer asks the
+map-wait query, which settles the flag and so hid the stale wait.
+
+Each run checks:
+- no failure line, and exit 0 at the stop;
+- one hire, one landing and one settled report, by the expected path, at the
+  hire's landing zone;
+- stock's contract end for the landing minute;
+- both clients' rosters show the merc out of transit, in a squad and a group
+  at the landing sector, with that contract end;
+- the balance and both ledgers unchanged by the landing. The fixture reads
+  them just before the landing can come due: at the hire, when the landing is
+  moved, and when it waits for the map. On the battle path the victory's own
+  history line comes before that;
+- no delayed-hire event left, and each wait booked the one landing for a
+  later minute;
+- the test host saw every wait, and before the victory the money and both
+  ledgers right after each wait are the hire's: no wait moves any of them;
+- map and battle paths: back in A9 after the landing, no further return to
+  the map and the clock runs;
+- the stop's checkpoint is newer, holds the landing minute and the same
+  mercenary count, with no world loaded.
+
+Installed evidence (2026-12-13), with the final binaries (after the review
+fixes below):
+
+| Path | Hire (minute 1860) | Waits | Landed | Back in A9 | Stop checkpoint |
+| --- | --- | --- | --- | --- | --- |
+| map | on the map, for A9; moved to minute 1861 in the peaceful A9 | map, 1861->1862 | on the map at 1862: squad 0, group 30, A9 | clock 111720 -> 111730, no return | generation 5, minute 1862 |
+| beside | on the map, for A8; moved to minute 1861 in the peaceful A9 | none | at 1861 with A9 loaded: squad 1, group 31, A8 | (never left) | generation 4, minute 1861 |
+| battle | in the starter battle, for A9, due at once | battle, 1860->1861; then map, 1861->1862 | on the map at 1862: squad 0, group 30, A9 | clock 111720 -> 111730, no return | generation 4, minute 1862 |
+
+- Every path: the contract end 11940 (stock's for the landing minute, from
+  the pending 13380); balance 19140, finance 6 and history 7 just before and
+  after the landing; no delayed-hire event left; both clients' rosters show
+  the merc in that squad, group and sector with that end, and 5 mercenaries;
+  the stop's checkpoint has no world and 5 mercenaries; exit 0.
+- Map path: the server printed the wait, "a campaign decision needs the map;
+  returning to the strategic map", the checkpoint, and the landing after the
+  time leader ran the clock. The test host saw the wait with 19140/6/7, the
+  hire's values. Back in A9 the server printed no second return in 10 s.
+- Beside path: nobody was taken back to the map. The probe then left A9 the
+  stock way, and the server stopped with a clean checkpoint.
+- Battle path: the battle's clock line at the hire read
+  `second=111600; paused=0; turn-based=0; combat=0; enemies=1`. The landing
+  waited for the battle (the test host saw 19140/6/6, the hire's values), the
+  seeded victory followed, the won A9's clock ran, and the landing waited for
+  the map (19140/6/7: the victory's history line came before the wait).
+- `--path map --resume-before-landing`: both clients and the server stopped
+  (exit 0) with the landing waiting on the map; the checkpoint (generation 4,
+  minute 1861) held no world, 5 mercenaries and the landing booked for 1862.
+  A plain resume took it: both clients showed the merc still pending for
+  minute 1862 with contract end 13380. The resumed server waited no more,
+  landed the merc once on the map at 1862 (contract end 11940, squad 0,
+  group 30, A9) after the time leader ran the clock, the re-entered A9's
+  clock ran (111720 -> 111728) with no return, and the stop checkpoint was
+  generation 6, minute 1862. The first try failed in the probe, not the
+  game: the resumed fixture needs `JA2_COOP_ENTRY_TEST_MODE=plain-resume`
+  (`/var/folders/9y/v1xx2nbd5jg8pt7ntqtndr0w0000gn/T/ja2-coop-aim-landing-map-resume-9p9zryiq`).
+- The first battle run booked the landing a minute later and failed: "the
+  server never reported the landing waiting for the battle"
+  (`/var/folders/9y/v1xx2nbd5jg8pt7ntqtndr0w0000gn/T/ja2-coop-aim-landing-battle-7t8iifzv`).
+- Evidence: `/var/folders/9y/v1xx2nbd5jg8pt7ntqtndr0w0000gn/T/ja2-coop-aim-landing-map-ewpih6zn`,
+  `/var/folders/9y/v1xx2nbd5jg8pt7ntqtndr0w0000gn/T/ja2-coop-aim-landing-beside-7srfarqm`,
+  `/var/folders/9y/v1xx2nbd5jg8pt7ntqtndr0w0000gn/T/ja2-coop-aim-landing-battle-wpdlkvfr` and
+  `/var/folders/9y/v1xx2nbd5jg8pt7ntqtndr0w0000gn/T/ja2-coop-aim-landing-map-resume-bl02ktrk`
+  (`aim-landing-evidence.json` in each). The first evidence, before the
+  review fixes: `/var/folders/9y/v1xx2nbd5jg8pt7ntqtndr0w0000gn/T/ja2-coop-aim-landing-map-kcapo2kx`,
+  `/var/folders/9y/v1xx2nbd5jg8pt7ntqtndr0w0000gn/T/ja2-coop-aim-landing-beside-tuhns5x0` and
+  `/var/folders/9y/v1xx2nbd5jg8pt7ntqtndr0w0000gn/T/ja2-coop-aim-landing-battle-6rol06qh`.
+
+Negative controls, each seen to fail for its reason with the final probe:
+- The old refusal restored (no postponement in the hook, and
+  `IsJa2TacticalWorldLoaded()` back in `PrepareCheckedAimArrival`'s refusal).
+  The map path failed for the wall's reason
+  (`/var/folders/9y/v1xx2nbd5jg8pt7ntqtndr0w0000gn/T/ja2-coop-aim-landing-map-y8_gq1p2`): "Installed AIM landing (map)
+  failed: server exited during movement certification: 2 (server exited with
+  code 2)", with the server's `[dedicated] checked AIM arrival failed:
+  code=1; mutation=0` and `[dedicated] fatal game-loop exception: native
+  campaign standard exception`, right after the host moved the landing into
+  the peaceful A9. The first run of this control, before the review fixes:
+  `/var/folders/9y/v1xx2nbd5jg8pt7ntqtndr0w0000gn/T/ja2-coop-aim-landing-map-ehpqvxx7`, the same lines.
+- The runtime's per-frame settle removed (the stale map wait). The map path
+  landed as before, then failed back in A9
+  (`/var/folders/9y/v1xx2nbd5jg8pt7ntqtndr0w0000gn/T/ja2-coop-aim-landing-map-jp0s0eu5`): "the server took the players
+  back to the map again (1 -> 2 returns): the landing's map wait was never
+  settled; the re-entered sector's clock did not run: 111720 -> 111720". The
+  server printed "a campaign decision needs the map" right after "peaceful
+  sector entered (9,1,0)", with nothing pending.
+
+Ratchet: new rules pin the decision and its order, the five facts, the
+preparation's single read of the decision (no other `IsJa2TacticalWorldLoaded`
+there), the overdue event for the postponement only, the postconditions, the
+postponement's order (prove, book, then move) and what it must not touch, the
+co-op owner, the hook's order, the native tests, the probe registration and
+the fixture hook. Nine plants in one scratch copy, each caught:
+- the hook without the postponement: "Checked AIM dispatch lost full
+  event/actor binding ...";
+- `IsJa2TacticalWorldLoaded()` back in the preparation: "Checked AIM
+  preparation must read the loaded world only through
+  ClassifyCampaignAimLanding";
+- a history line in the postponement: "Checked AIM postponement must not use
+  'AddHistoryToPlayersLog' ...";
+- `result.mutationMayHaveStarted = true;` removed: "Checked AIM postponement
+  must prove, book first, then move ...";
+- the decision without stock's world-unload test: "Wall 4 landing decision
+  lost a path or its order ...";
+- `PauseGame()` in the co-op owner: "Co-op AIM landing postponement must
+  leave the clock to the runtime ...";
+- enemies no longer a battle: "Wall 4 landing facts must read ...";
+- the fixture hook not called, and the double-landing test renamed: their
+  rules.
+The clean tree passes the whole ratchet.
+
+Review fixes (2026-12-13), after two reviews of the diff:
+- The map wait never cleared (blocker): see the per-frame settle above. It
+  was latent since 10.7; wall 4 made it the normal outcome of a landing.
+- An overdue landing that could arrive still stopped the server (blocker):
+  the postponement now takes an overdue landing whatever its path, and the
+  co-op owner asks it whenever `CampaignAimArrivalOverdue` holds. This also
+  removed the earlier "overdue with no world is still refused" limit.
+- A refused wait now stops at once, with no misleading arrival line.
+- Tests: the reroute and invalid-landing facts on real state, overdue landings
+  beside a held world and with none (direct and through the dispatcher), the
+  settle, a written-out decision table, the beside landing with the tactical
+  screen up, a per-run reset check of the map wait, the waits' ledgers in the
+  probe (a battle wait that wrote a ledger line passed before), the re-entry
+  after a map landing, and a resume of the checkpoint that holds a waiting
+  landing.
+- Ratchet: the runtime must settle the map wait right after campaign entry,
+  before any state's code; the settle clears only with the map up; the
+  overdue fact; the preparation's overdue rule; the owner asks it, stops on a
+  refusal (`Refused`) and the hook throws on that; the seeding hook must not
+  ask the settling query. Five plants in one scratch copy, each caught:
+  - the runtime's settle commented out: "The runtime must settle the map wait
+    every frame right after campaign entry, before any state's own code";
+  - the owner without the overdue test: "Co-op AIM landing must wait only
+    through the checked postponement (the two waits or an overdue landing)
+    ...";
+  - the seeding hook asking `DedicatedCoopArrivalWaitsForMap()` again: "The
+    wall 4 seeding hook must not call 'DedicatedCoopArrivalWaitsForMap' ...";
+  - the hook trying the arrival after a refused wait: "Checked AIM dispatch
+    lost full event/actor binding ...; missing or out-of-order 'if (wait ==
+    DedicatedCoopAimLandingWait::Refused)'";
+  - the preparation taking an overdue landing only while waiting: "Checked
+    AIM preparation must take the landing path from the one decision ...".
+  The clean tree passes the whole ratchet again.
+
+Known differences from stock, for later slices:
+- No helicopter drop into a loaded sector. A landing into the players' sector
+  waits for the shared return and lands on the map. A player who goes back
+  into that sector (stock's Tactical button) before the time leader runs the
+  map clock is sent back again a game minute later, until the merc has
+  landed.
+- An enemy-held landing zone while players are in another sector waits for
+  the map. Stock moves the landing zone at once, with its message box.
+- A loaded world with nobody of ours alive in it waits for the map. Stock
+  would unload it from inside the arrival.
+- Stock never delays a landing for a battle: a landing elsewhere goes onto
+  the strategic map at once, and one into the battle sector drops in by
+  helicopter. Co-op waits until the battle is over, a game minute at a time.
+- An overdue landing lands a game minute after the clock passed it; stock
+  lands it at once.
+- A 14-day contract's `timeCanSignElsewhere` moves with each wait, and stays
+  moved after the landing. Stock never touches it at arrival; it keeps the
+  value from the hire. The arrival's 14-day proof needs the two equal.
+
+Open, not fixed here (each predates wall 4):
+- A battle stop with a merc still pending waits for a quiet turn that never
+  comes. The first battle run's failed stop logged "busy actors=2 (first
+  slot 4, hazards 0x40024)", slot 4 being the pending merc. A native check
+  (`CaptureJa2TacticalCheckpointReadiness` right after a checked hire) shows
+  why: a pending merc, never placed in a world, carries the
+  `RouteContinuation` hazard (0x20), its reserved movement grid being 0
+  rather than `NOWHERE`. So any pending hire blocks a battle stop's save
+  until the deadline, which then stops with the last checkpoint. Wall 4 only
+  makes such a merc stay pending through more battles. The fix belongs to
+  the battle checkpoint's actor scan (away actors), not to the landing.
+- A checkpoint that holds an overdue landing (a stop requested during
+  auto-bandage, whose warp skipped the event) cannot be resumed:
+  `DedicatedCoopPendingAimHireEligible` refuses an overdue pending hire, and
+  its unit test pins that. The landing itself would now be booked again on
+  the resumed map.

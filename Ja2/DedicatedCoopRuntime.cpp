@@ -3690,6 +3690,11 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	}
 
 	if (!impl_->campaignEntered) return;
+	// A postponed arrival or AIM landing (10.7, wall 4) wants the map only until
+	// the map is up. Settle it here every frame, whatever the state: the return
+	// passes states that never ask, and a flag left set would send the players
+	// back to the map from the next sector they enter.
+	SettleDedicatedCoopArrivalMapWait();
 	{
 		DialogueQueueSummary dialogue{};
 		const bool stuck = SummarizeDialogueQueue(&dialogue) != FALSE && DialogueActive() == FALSE;

@@ -54,9 +54,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <new>
+#include <random>
+#include <string>
 
 extern BOOLEAN gfProcessingGameEvents;
 extern BOOLEAN gfPreventDeletionOfAnyEvent;
+extern BOOLEAN fInMapMode;
 extern UINT8 gubEnvLightValue;
 extern UINT32 guiTimeStampOfCurrentlyExecutingEvent;
 int iWindowedMode = 1;
@@ -168,7 +171,7 @@ void TestNativeDispatch(const CampaignAimHireResult& hire, std::uint32_t days, b
 	for (unsigned context = 0; context < 2; ++context)
 	{
 		if (context == 0) gTacticalStatus.fDidGameJustStart = TRUE;
-		else NotifyJa2TacticalWorldLoaded(1);
+		else { SetJa2TacticalWorldSector(9, 1, 0); NotifyJa2TacticalWorldLoaded(1); }
 		CHECK(UsesCheckedDedicatedCoopAimArrivals(),
 			"promoted ownership stays checked when transient starter/world flags contradict it");
 		const auto rejected = ArriveAimMercChecked(request);
@@ -252,11 +255,392 @@ void TestNativeDispatch(const CampaignAimHireResult& hire, std::uint32_t days, b
 	if (malformed) { gfProcessingGameEvents = FALSE; gfPreventDeletionOfAnyEvent = FALSE; }
 }
 
+// A live merc of ours standing in the loaded sector, as the players' mercs
+// do. Without one, stock's squad placement unloads the world (wall 4).
+TacticalActor& AddLoadedSectorResident(std::int16_t x, std::int16_t y)
+{
+	auto& resident = *GetJa2SoldierRepository().resolve(50);
+	resident.identity().id() = SoldierID{50};
+	resident.identity().incarnation() = IssueJa2TacticalEntityIncarnation();
+	resident.identity().profile() = NO_PROFILE; resident.identity().bodyType() = REGMALE;
+	resident.roster().active() = TRUE; resident.roster().team() = OUR_TEAM; resident.roster().inSector() = TRUE;
+	resident.assignment().current() = ON_DUTY;
+	resident.vitals().health() = resident.vitals().maximumHealth() = 80;
+	resident.deployment().sectorX() = x; resident.deployment().sectorY() = y; resident.deployment().sectorZ() = 0;
+	CHECK(AdoptJa2TacticalEntity(resident), "adopt a live merc of ours standing in the loaded sector");
+	return resident;
+}
+
+void RemoveLoadedSectorResident(TacticalActor& resident)
+{
+	ReleaseJa2TacticalEntity(resident);
+	resident.roster().active() = FALSE; resident.roster().inSector() = FALSE;
+}
+
+// Wall 4: which path a due landing takes, and how far the pending contract
+// end moves when the landing is booked later.
+void TestLandingPolicy()
+{
+	using Path = CampaignAimLandingPath;
+	// The expected path of each fact combination, written out (bit 0 world
+	// loaded, 1 battle, 2 landing is the loaded sector, 3 reroute, 4 held):
+	// Arrive, Battle, Map, beSide. Only a held quiet world elsewhere lands beside.
+	constexpr char expected[] = "AMABAMABAMABAMAB" "ASABAMABAMABAMAB";
+	for (unsigned bits = 0; bits < 32; ++bits)
+	{
+		CampaignAimLandingState state;
+		state.worldLoaded = bits & 1; state.battle = bits & 2;
+		state.landingIsLoadedSector = bits & 4; state.landingNeedsReroute = bits & 8; state.loadedSectorHeld = bits & 16;
+		const auto path = ClassifyCampaignAimLanding(state);
+		const char letter = path == Path::Arrive ? 'A' : path == Path::WaitForBattle ? 'B' :
+			path == Path::WaitForMap ? 'M' : 'S';
+		CHECK(letter == expected[bits],
+			"no world arrives; a battle waits; the loaded, a rerouted or an unheld landing waits for the map; else lands beside");
+	}
+	static_assert(ClassifyCampaignAimLanding({true, false, false, false, true}) == Path::ArriveBesideLoadedWorld, "rule 1");
+	static_assert(ClassifyCampaignAimLanding({true, false, true, false, true}) == Path::WaitForMap, "rule 2");
+	static_assert(ClassifyCampaignAimLanding({true, false, false, false, false}) == Path::WaitForMap, "unheld world");
+	static_assert(ClassifyCampaignAimLanding({true, true, false, false, true}) == Path::WaitForBattle, "rule 3");
+	static_assert(ClassifyCampaignAimLanding({false, true, true, true, false}) == Path::Arrive, "worldless");
+	const std::uint64_t end = 13740; // a 7-day hire at 07:00 on day 1 landing at 13:30
+	CHECK(ShiftedPendingAimContractEnd(end, 2250, 2251) == end && ShiftedPendingAimContractEnd(end, 2250, 2279) == end,
+		"a landing booked later within its hour keeps the pending contract end");
+	CHECK(ShiftedPendingAimContractEnd(end, 2279, 2280) == end + 60 && ShiftedPendingAimContractEnd(end, 2250, 2316) == end + 60,
+		"each hour the landing moves moves the contract end with stock's formula");
+	CHECK(ShiftedPendingAimContractEnd(end, 2879, 2880) == end + 60 && ShiftedPendingAimContractEnd(end, 2610, 3301) == end + 720,
+		"midnight is one more hour; 19:30 to 07:01 next day is twelve hours");
+	CHECK(ShiftedPendingAimContractEnd(end, 2251, 2250) == end, "a landing never moves earlier");
+	// Against stock's own formula, from a day 1 landing at every minute to a later one.
+	for (std::uint64_t from = 1440; from < 2880; from += 7)
+		for (std::uint64_t to = from + 1; to < from + 1500; to += 61)
+		{
+			const auto stock = [](std::uint64_t m) { return m - m % 1440 + 7 * 1440 + ((m % 1440) / 60) * 60; };
+			CHECK(ShiftedPendingAimContractEnd(stock(from) + 1440, from, to) == stock(to) + 1440,
+				"the shifted pending end is stock's pending end for the later landing");
+		}
+}
+
+// Wall 4, direct: a landing due with a world loaded is refused by the arrival
+// and booked again for the next minute by the postponement, exactly once per
+// executing event (rules 2 and 3), then arrives.
+void TestPostponedLanding(const CampaignAimHireResult& hire, std::uint32_t days)
+{
+	auto& queue = GetJa2CampaignEventQueue();
+	auto* actor = ResolveJa2TacticalEntity(hire.actor);
+	CHECK(actor && queue.head() && queue.head()->ubCallbackID == EVENT_DELAYED_HIRING_OF_MERC,
+		"postponement fixture owns the real pending hire and its event");
+	if (!actor || !queue.head()) return;
+	const auto slot = actor->identity().id().i;
+	const auto balance = LaptopSaveInfo.iCurrentBalance;
+	const auto status = gMercProfiles[0].bMercStatus;
+	auto pendingEnd = actor->employment().endTime();
+	const auto delayed = [&]() {
+		std::size_t count = 0;
+		for (const auto* event = queue.head(); event; event = event->next)
+			if (event->ubCallbackID == EVENT_DELAYED_HIRING_OF_MERC && static_cast<std::uint16_t>(event->uiParam) == slot) ++count;
+		return count;
+	};
+	const auto pending = [&](std::uint32_t minute) {
+		return actor->assignment().current() == IN_TRANSIT && !actor->roster().inSector() &&
+			!actor->deployment().groupId() && actor->deployment().arrivalTime() == minute &&
+			gMercProfiles[0].bMercStatus == status && LaptopSaveInfo.iCurrentBalance == balance;
+	};
+	// The native dispatcher retires the executing event after its callback.
+	const auto retire = [&](CampaignEventId id) {
+		for (auto* event = queue.head(); event; event = event->next)
+			if (event->id == id) return queue.erase(event) == CampaignEventQueueError::None;
+		return false;
+	};
+	const auto refused = [&](bool arrival, const CampaignAimArrivalRequest& request, Error error) {
+		std::vector<CampaignEventSnapshot> before, after;
+		const bool captured = queue.capture(before);
+		const auto end = actor->employment().endTime();
+		bool ok = false;
+		if (arrival)
+		{
+			const auto result = ArriveAimMercChecked(request);
+			ok = !result && result.error == error && !result.mutationMayHaveStarted;
+		}
+		else
+		{
+			const auto result = PostponeAimMercArrivalChecked(request);
+			ok = !result && result.error == error && !result.mutationMayHaveStarted;
+		}
+		return ok && captured && queue.capture(after) && before == after && actor->employment().endTime() == end;
+	};
+	CampaignAimArrivalRequest request{queue.head()->id, hire.actor};
+	std::uint32_t minute = hire.arrivalMinute;
+	InitializeJa2CampaignClock(minute * NUM_SEC_IN_MIN);
+	CHECK(refused(false, request, Error::UnsupportedCampaignState) && pending(minute),
+		"a worldless landing never waits");
+	// Rule 2: the landing sector is loaded and quiet.
+	SetJa2TacticalWorldSector(9, 1, 0); NotifyJa2TacticalWorldLoaded(1);
+	CHECK(ClassifyCampaignAimLanding(CaptureCampaignAimLandingState()) == CampaignAimLandingPath::WaitForMap,
+		"the loaded landing sector waits for the map");
+	CHECK(refused(true, request, Error::UnsupportedCampaignState) && pending(minute),
+		"the arrival refuses the loaded landing sector before any effect");
+	auto postponed = PostponeAimMercArrivalChecked(request);
+	CHECK(postponed && postponed.path == CampaignAimLandingPath::WaitForMap && postponed.mutationMayHaveStarted &&
+		postponed.actor == hire.actor && postponed.fromMinute == minute && postponed.toMinute == minute + 1 &&
+		postponed.event != request.event && postponed.contractEndMinute == pendingEnd &&
+		actor->employment().endTime() == pendingEnd && delayed() == 2 && pending(minute + 1) && queue.validate(),
+		"rule 2 books the same landing for the next minute; within the hour the contract end stays");
+	CHECK(refused(false, request, Error::InvalidEvent) && pending(minute + 1),
+		"no second booking while the dispatcher still owns the first event");
+	CHECK(retire(request.event) && delayed() == 1, "the dispatcher retires the executing event; one landing is left");
+	request.event = postponed.event; ++minute;
+	CHECK(refused(true, request, Error::UnsupportedCampaignState) && pending(minute),
+		"the rebooked landing is not due yet and still cannot arrive into the loaded sector");
+	// A quiet world elsewhere that no merc of ours holds: the squad placement
+	// would unload it from inside the arrival, so the landing waits as well.
+	InitializeJa2CampaignClock(minute * NUM_SEC_IN_MIN);
+	SetJa2TacticalWorldSector(10, 1, 0);
+	CHECK(ClassifyCampaignAimLanding(CaptureCampaignAimLandingState()) == CampaignAimLandingPath::WaitForMap &&
+		refused(true, request, Error::UnsupportedCampaignState) && pending(minute),
+		"an unheld loaded world never lands a merc beside it");
+	postponed = PostponeAimMercArrivalChecked(request);
+	CHECK(postponed && postponed.path == CampaignAimLandingPath::WaitForMap && postponed.toMinute == minute + 1 &&
+		pending(minute + 1) && retire(request.event) && delayed() == 1,
+		"an unheld loaded world books the landing for the next minute");
+	request.event = postponed.event; ++minute;
+	// Held now, and the landing zone enemy-held: stock would move it, maybe
+	// into the loaded sector, so the captured reroute fact makes it wait.
+	auto& resident = AddLoadedSectorResident(10, 1);
+	InitializeJa2CampaignClock(minute * NUM_SEC_IN_MIN);
+	auto& landingZone = StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)];
+	landingZone.fEnemyControlled = TRUE;
+	auto facts = CaptureCampaignAimLandingState();
+	CHECK(facts.worldLoaded && !facts.battle && !facts.landingIsLoadedSector && facts.landingNeedsReroute &&
+		facts.loadedSectorHeld && ClassifyCampaignAimLanding(facts) == CampaignAimLandingPath::WaitForMap &&
+		refused(true, request, Error::UnsupportedCampaignState) && pending(minute),
+		"the real enemy-held landing zone is captured as a reroute and never lands beside the loaded world");
+	postponed = PostponeAimMercArrivalChecked(request);
+	CHECK(postponed && postponed.path == CampaignAimLandingPath::WaitForMap && !postponed.overdue &&
+		postponed.toMinute == minute + 1 && pending(minute + 1) && retire(request.event) && delayed() == 1,
+		"a rerouted landing books the landing for the next minute");
+	request.event = postponed.event; ++minute;
+	landingZone.fEnemyControlled = FALSE;
+	// An invalid landing zone counts as the loaded sector: it never arrives,
+	// and the postponement's own landing-zone proof refuses it untouched.
+	InitializeJa2CampaignClock(minute * NUM_SEC_IN_MIN);
+	gsMercArriveSectorX = 0;
+	facts = CaptureCampaignAimLandingState();
+	CHECK(facts.landingIsLoadedSector && !facts.landingNeedsReroute &&
+		ClassifyCampaignAimLanding(facts) == CampaignAimLandingPath::WaitForMap &&
+		refused(true, request, Error::UnsupportedCampaignState) &&
+		refused(false, request, Error::InvalidLandingZone) && pending(minute),
+		"an invalid landing zone waits as the loaded sector and the postponement refuses it before any effect");
+	gsMercArriveSectorX = 9;
+	// Rule 3: a battle in a loaded world elsewhere, first enemies in sector,
+	// then turn-based combat.
+	InitializeJa2CampaignClock(minute * NUM_SEC_IN_MIN);
+	for (const bool enemies : {true, false})
+	{
+		gTacticalStatus.fEnemyInSector = enemies;
+		SetJa2TacticalCombatMode(!enemies);
+		CHECK(ClassifyCampaignAimLanding(CaptureCampaignAimLandingState()) == CampaignAimLandingPath::WaitForBattle,
+			"enemies or combat in the loaded world make the landing wait for the battle");
+		CHECK(refused(true, request, Error::UnsupportedCampaignState) && pending(minute),
+			"no landing during a battle");
+		postponed = PostponeAimMercArrivalChecked(request);
+		CHECK(postponed && postponed.path == CampaignAimLandingPath::WaitForBattle && postponed.toMinute == minute + 1 &&
+			actor->employment().endTime() == pendingEnd && pending(minute + 1) && retire(request.event) && delayed() == 1,
+			"rule 3 keeps the landing pending, one event at a time");
+		request.event = postponed.event; ++minute;
+		InitializeJa2CampaignClock(minute * NUM_SEC_IN_MIN);
+	}
+	SetJa2TacticalCombatMode(false);
+	// Overdue past the hour, as after a warp that skips events (auto-bandage).
+	gTacticalStatus.fEnemyInSector = TRUE;
+	const std::uint32_t late = minute * NUM_SEC_IN_MIN + 31 * NUM_SEC_IN_MIN + 17;
+	InitializeJa2CampaignClock(late);
+	CHECK(CampaignAimArrivalOverdue(request) && refused(true, request, Error::UnsupportedCampaignState),
+		"an overdue landing during a battle still cannot arrive");
+	postponed = PostponeAimMercArrivalChecked(request);
+	std::uint32_t booked = late / NUM_SEC_IN_MIN + 1;
+	auto shifted = static_cast<std::int32_t>(ShiftedPendingAimContractEnd(
+		static_cast<std::uint64_t>(pendingEnd), minute, booked));
+	CHECK(postponed && postponed.path == CampaignAimLandingPath::WaitForBattle && postponed.overdue &&
+		postponed.fromMinute == minute && postponed.toMinute == booked && shifted == pendingEnd + 60 &&
+		postponed.contractEndMinute == shifted && actor->employment().endTime() == shifted &&
+		(days != 14 || actor->employment().timeCanSignElsewhere() == shifted) &&
+		pending(booked) && retire(request.event) && delayed() == 1,
+		"an overdue landing is booked for the next minute and its contract end moves with the hour");
+	request.event = postponed.event; minute = booked; pendingEnd = shifted;
+	gTacticalStatus.fEnemyInSector = FALSE;
+	// Overdue with no battle (wall 4, B2): beside a held world elsewhere and
+	// with no world at all, the arrival keeps its exact-time proof, so the
+	// postponement books an overdue landing again whatever its path.
+	for (const bool worldless : {false, true})
+	{
+		if (worldless) { NotifyJa2TacticalWorldUnloaded(); ClearJa2TacticalWorldSector(); }
+		const std::uint32_t overdueAt = minute * NUM_SEC_IN_MIN + (worldless ? 75u : 3u) * NUM_SEC_IN_MIN + 9;
+		InitializeJa2CampaignClock(overdueAt);
+		const auto path = ClassifyCampaignAimLanding(CaptureCampaignAimLandingState());
+		CHECK(path == (worldless ? CampaignAimLandingPath::Arrive : CampaignAimLandingPath::ArriveBesideLoadedWorld) &&
+			CampaignAimArrivalOverdue(request) && refused(true, request, Error::InvalidEvent) && pending(minute),
+			"an overdue landing that could arrive keeps failing the arrival's exact-time proof before any effect");
+		postponed = PostponeAimMercArrivalChecked(request);
+		booked = overdueAt / NUM_SEC_IN_MIN + 1;
+		shifted = static_cast<std::int32_t>(ShiftedPendingAimContractEnd(static_cast<std::uint64_t>(pendingEnd), minute, booked));
+		CHECK(postponed && postponed.path == path && postponed.overdue && postponed.fromMinute == minute &&
+			postponed.toMinute == booked && postponed.contractEndMinute == shifted && actor->employment().endTime() == shifted &&
+			(days != 14 || actor->employment().timeCanSignElsewhere() == shifted) &&
+			pending(booked) && retire(request.event) && delayed() == 1,
+			"an overdue landing beside a loaded world or with none is booked for the next minute, one event");
+		request.event = postponed.event; minute = booked; pendingEnd = shifted;
+		CHECK(!CampaignAimArrivalOverdue(request) && refused(false, request, Error::UnsupportedCampaignState),
+			"the booked landing is no longer overdue and never waits again by itself");
+	}
+	RemoveLoadedSectorResident(resident);
+	// The players are on the map at the booked minute: it lands, once.
+	InitializeJa2CampaignClock(minute * NUM_SEC_IN_MIN);
+	const auto arrived = ArriveAimMercChecked(request);
+	const auto stockEnd = (minute / 1440 + days) * 1440 + ((minute % 1440) / 60) * 60;
+	CHECK(arrived && arrived.landingX == 9 && arrived.landingY == 1 && arrived.contractEndMinute == stockEnd &&
+		static_cast<std::int32_t>(stockEnd) == pendingEnd - 1440 && actor->employment().endTime() == static_cast<std::int32_t>(stockEnd) &&
+		actor->employment().lastContractUpdateTime() == minute && actor->assignment().current() < ON_DUTY &&
+		actor->deployment().strategicInsertionCode() == INSERTION_CODE_CENTER && gMercProfiles[0].bMercStatus == days &&
+		LaptopSaveInfo.iCurrentBalance == balance,
+		"the postponed landing arrives with stock's contract for its actual minute and no charge");
+	CHECK(refused(true, request, Error::InvalidPendingState) && retire(request.event) && delayed() == 0,
+		"the landing cannot happen twice; the dispatcher retires its event");
+}
+
+// Wall 4 through the real dispatcher: the hook books the landing again while
+// the landing sector is loaded (rule 2), during a battle elsewhere (rule 3)
+// and once it is overdue, retiring each executing event, then lands beside the
+// loaded world on the tactical screen, as the server does.
+void TestNativeDispatchLoadedWorld(const CampaignAimHireResult& hire, std::uint32_t days)
+{
+	[[maybe_unused]] auto screen = OverrideCurrentScreen(MAP_SCREEN);
+	CHECK(!DedicatedCoopArrivalWaitsForMap(), "each loaded-world dispatch run starts with no map wait");
+	auto& queue = GetJa2CampaignEventQueue();
+	auto* actor = ResolveJa2TacticalEntity(hire.actor);
+	const auto* first = queue.head();
+	CHECK(actor && first && first->ubCallbackID == EVENT_DELAYED_HIRING_OF_MERC,
+		"loaded-world dispatch owns the real pending hire and its event");
+	if (!actor || !first) return;
+	const auto slot = actor->identity().id().i;
+	const auto balance = LaptopSaveInfo.iCurrentBalance;
+	auto pendingEnd = actor->employment().endTime();
+	const auto later = AddStrategicEventUsingSecondsChecked(EVENT_CHANGELIGHTVAL,
+		(hire.arrivalMinute + 10) * NUM_SEC_IN_MIN + 1u, 9);
+	CHECK(later, "a real later native event stays behind the landing");
+	if (!later) return;
+	const auto laterSnapshot = later.event->snapshot();
+	auto& game = GetGameContext();
+	auto& host = game.campaignSimulation();
+	gubEnvLightValue = 2;
+	// One real clock second ending at `seconds`; an event before it runs overdue.
+	const auto dispatchTo = [&](std::uint32_t seconds) {
+		InitializeJa2CampaignClock(seconds - 1u);
+		game.runtime().campaignClockScheduler().reset();
+		UnLockPauseState(); UnPauseGame(); SetGameSecondsPerSecond(1);
+		bool threw = false;
+		try { host.simulate({host.diagnostics().ticks + 1, 1000000, 1000000}); }
+		catch (...) { threw = true; }
+		return !threw && !host.failed() && GetWorldTotalSeconds() == seconds;
+	};
+	const auto dispatchAt = [&](std::uint32_t minute) { return dispatchTo(minute * NUM_SEC_IN_MIN); };
+	const auto landing = [&](CampaignEventId* id) {
+		std::size_t count = 0;
+		for (const auto* event = queue.head(); event; event = event->next)
+			if (event->ubCallbackID == EVENT_DELAYED_HIRING_OF_MERC && static_cast<std::uint16_t>(event->uiParam) == slot)
+			{
+				++count;
+				if (id) *id = event->id;
+			}
+		return count;
+	};
+	const auto pendingAt = [&](std::uint32_t minute, CampaignEventId retired) {
+		CampaignEventId id{};
+		const STRATEGICEVENT* booked = nullptr;
+		if (landing(&id) != 1) return false;
+		for (const auto* event = queue.head(); event; event = event->next) if (event->id == id) booked = event;
+		return booked && id != retired && booked->uiTimeStamp == minute * NUM_SEC_IN_MIN &&
+			booked->ubEventType == ONETIME_EVENT && booked->uiParam == slot && booked->ubFlags == 0 &&
+			actor->deployment().arrivalTime() == minute && actor->assignment().current() == IN_TRANSIT &&
+			!actor->deployment().groupId() && !actor->roster().inSector() &&
+			actor->employment().endTime() == pendingEnd && gMercProfiles[0].bMercStatus == MERC_HIRED_BUT_NOT_ARRIVED_YET &&
+			LaptopSaveInfo.iCurrentBalance == balance && queue.validate();
+	};
+	std::uint32_t minute = hire.arrivalMinute;
+	CampaignEventId executing = first->id;
+	SetJa2TacticalWorldSector(9, 1, 0); NotifyJa2TacticalWorldLoaded(1);
+	CHECK(dispatchAt(minute) && pendingAt(minute + 1, executing) && DedicatedCoopArrivalWaitsForMap(),
+		"the real dispatcher books a landing into the loaded sector for the next minute, retires its event and waits for the map");
+	SettleDedicatedCoopArrivalMapWait();
+	CHECK(DedicatedCoopArrivalWaitsForMap(), "the runtime's settle keeps the map wait while the world is loaded");
+	++minute;
+	landing(&executing);
+	SetJa2TacticalWorldSector(10, 1, 0);
+	auto& resident = AddLoadedSectorResident(10, 1);
+	gTacticalStatus.fEnemyInSector = TRUE;
+	CHECK(dispatchAt(minute) && pendingAt(minute + 1, executing),
+		"a battle in the loaded world keeps the landing pending through the real dispatcher, one event at a time");
+	++minute;
+	gTacticalStatus.fEnemyInSector = FALSE;
+	// Overdue beside the held world (B2): a warp that skips events left it
+	// behind the clock; the hook books it again instead of failing the arrival.
+	landing(&executing);
+	const std::uint32_t overdueAt = minute * NUM_SEC_IN_MIN + 2 * NUM_SEC_IN_MIN + 7;
+	const std::uint32_t booked = (overdueAt - 1) / NUM_SEC_IN_MIN + 1;
+	pendingEnd = static_cast<std::int32_t>(ShiftedPendingAimContractEnd(static_cast<std::uint64_t>(pendingEnd), minute, booked));
+	CHECK(dispatchTo(overdueAt) && pendingAt(booked, executing),
+		"an overdue landing beside the loaded world is booked again by the real dispatcher, one event at a time");
+	minute = booked;
+	bool landed = false;
+	{
+		[[maybe_unused]] auto tactical = OverrideCurrentScreen(GAME_SCREEN);
+		landed = dispatchAt(minute);
+	}
+	const auto groupId = GetJa2StrategicGroupId(actor->deployment().groupId());
+	const auto* group = ResolveJa2StrategicGroup(groupId);
+	const auto stockEnd = (minute / 1440 + days) * 1440 + ((minute % 1440) / 60) * 60;
+	CHECK(landed && landing(nullptr) == 0 && IsJa2TacticalWorldLoaded() && gWorldSectorX == 10 &&
+		resident.roster().inSector() && actor->assignment().current() < ON_DUTY &&
+		!actor->roster().inSector() && actor->deployment().strategicInsertionCode() == INSERTION_CODE_CENTER &&
+		group && group->ubSectorX == 9 && group->ubSectorY == 1 && group->ubGroupSize == 1 &&
+		actor->employment().endTime() == static_cast<std::int32_t>(stockEnd) &&
+		actor->employment().lastContractUpdateTime() == minute && gMercProfiles[0].bMercStatus == days,
+		"after the battle the real dispatcher lands the merc beside the loaded world at its booked minute, on the strategic map");
+	PauseGame();
+	const auto committedClock = CaptureJa2CampaignClock();
+	const auto committedGroup = actor->deployment().groupId();
+	std::vector<CampaignEventSnapshot> retained;
+	CHECK(queue.capture(retained), "capture the native events after the landing");
+	for (unsigned repeat = 0; repeat < 8; ++repeat)
+	{
+		std::vector<CampaignEventSnapshot> current;
+		host.simulate({host.diagnostics().ticks + 1, 1000000, 1000000});
+		CHECK(queue.capture(current) && current == retained && CaptureJa2CampaignClock() == committedClock &&
+			actor->deployment().groupId() == committedGroup && LaptopSaveInfo.iCurrentBalance == balance,
+			"later ticks cannot land the merc again");
+	}
+	CHECK(queue.validate() && later.event->snapshot() == laterSnapshot && gubEnvLightValue == 2 &&
+		LaptopSaveInfo.iCurrentBalance == balance,
+		"the postponed landings keep the later native event and the funds");
+	RemoveLoadedSectorResident(resident);
+	// Back on the map: the runtime's per-frame settle clears the wait, so the
+	// next sector entered is not sent back to the map (B1).
+	NotifyJa2TacticalWorldUnloaded(); ClearJa2TacticalWorldSector();
+	CHECK(DedicatedCoopArrivalWaitsForMap(), "the map wait is still marked until something settles it");
+	fInMapMode = TRUE;
+	SettleDedicatedCoopArrivalMapWait();
+	fInMapMode = FALSE;
+	CHECK(!DedicatedCoopArrivalWaitsForMap(), "once the map is up the runtime's settle clears the map wait");
+}
+
 void TestNativeArrival(bool dispatch)
 {
+	// ctest starts both modes together, and their clocks can read the same
+	// tick: the root names the mode and draws a random part, so one process's
+	// cleanup can never delete the other's files.
 	const auto root = std::filesystem::temp_directory_path() /
-		("ja2-native-aim-arrival-" + std::to_string(
-			std::chrono::steady_clock::now().time_since_epoch().count()));
+		("ja2-native-aim-arrival-" + std::string(dispatch ? "dispatch-" : "direct-") + std::to_string(
+			std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
+		 std::to_string(std::random_device{}()));
 	WriteFixtureImage(root / "FACES/01.sti", 1);
 	WriteFixtureImage(root / "ANIMS/S_MERC/S_WALK.STI", 8);
 	CHECK(InitializeMemoryManager(), "initialize native memory");
@@ -311,13 +695,18 @@ void TestNativeArrival(bool dispatch)
 		CHECK(actor && event, "native pending actor and event exist");
 		if (!actor || !event) return;
 		const CampaignAimArrivalRequest request{event->id, hire.actor};
-		if (dispatch)
+		TacticalActor* resident = nullptr;
+		if (dispatch || mode == 8)
 		{
-			TestNativeDispatch(hire, days, mode != 0);
+			if (mode == 8) TestPostponedLanding(hire, days);
+			else if (mode == 2) TestNativeDispatchLoadedWorld(hire, days);
+			else TestNativeDispatch(hire, days, mode != 0);
 			if (actor->assignment().current() < ON_DUTY)
 				CHECK(RemoveCharacterFromSquads(actor), "remove dispatched actor from its real squad during teardown");
 			CHECK(TacticalActorLifecycle::destroy(*actor), "destroy actual dispatched native actor");
-			EmptyDialogueQueue(); GetJa2CampaignEventQueue().clear(); ClearJa2TacticalWorldSector();
+			EmptyDialogueQueue(); GetJa2CampaignEventQueue().clear();
+			NotifyJa2TacticalWorldUnloaded(); ClearJa2TacticalWorldSector();
+			gTacticalStatus.fEnemyInSector = FALSE; SetJa2TacticalCombatMode(false);
 			return;
 		}
 		const auto reject = [&](CampaignAimArrivalRequest rejected, Error error) {
@@ -429,6 +818,21 @@ void TestNativeArrival(bool dispatch)
 			// The legacy callback's coordinate-only test would enter tactical insertion.
 			SetJa2TacticalWorldSector(9, 1, 0);
 		}
+		if (mode == 7)
+		{
+			// Wall 4, rule 1: players in a loaded world elsewhere, no battle.
+			SetJa2TacticalWorldSector(10, 1, 0); NotifyJa2TacticalWorldLoaded(1);
+			resident = &AddLoadedSectorResident(10, 1);
+			CHECK(ClassifyCampaignAimLanding(CaptureCampaignAimLandingState()) ==
+				CampaignAimLandingPath::ArriveBesideLoadedWorld, "a quiet world elsewhere lands beside it");
+			std::vector<CampaignEventSnapshot> before, after;
+			CHECK(GetJa2CampaignEventQueue().capture(before), "capture before the refused postponement");
+			const auto waited = PostponeAimMercArrivalChecked(request);
+			CHECK(!waited && waited.error == Error::UnsupportedCampaignState && !waited.mutationMayHaveStarted &&
+				GetJa2CampaignEventQueue().capture(after) && before == after &&
+				actor->deployment().arrivalTime() == hire.arrivalMinute,
+				"a landing that can arrive beside the loaded world never waits");
+		}
 		const auto originalEnd = actor->employment().endTime();
 		RejectNativeAllocations = mode == 5;
 		StaleSquadActor = actor; InjectStaleSquad = mode == 6; StaleSquadInjected = false;
@@ -447,7 +851,8 @@ void TestNativeArrival(bool dispatch)
 			CHECK(result && result.mutationMayHaveStarted && result.actor == hire.actor &&
 				result.landingX == (mode == 4 ? 8 : 9) && result.landingY == 1 && result.group.valid(),
 				"actual offscreen arrival assigns exactly the hired native actor to a real squad/group");
-			CHECK(!IsJa2TacticalWorldLoaded() && actor->roster().inSector() == FALSE &&
+			CHECK(IsJa2TacticalWorldLoaded() == (mode == 7) && (!resident || (resident->roster().inSector() &&
+				gWorldSectorX == 10 && gWorldSectorY == 1 && !gbWorldSectorZ)) && actor->roster().inSector() == FALSE &&
 				actor->assignment().current() < ON_DUTY && actor->deployment().groupId() == result.group.slot &&
 				actor->deployment().strategicInsertionCode() == INSERTION_CODE_CENTER,
 				"worldless arrival does not load or tactically insert even with stale matching coordinates");
@@ -473,6 +878,7 @@ void TestNativeArrival(bool dispatch)
 		if (actor->assignment().current() < ON_DUTY)
 			CHECK(RemoveCharacterFromSquads(actor), "remove native squad membership during fixture teardown");
 		CHECK(TacticalActorLifecycle::destroy(*actor), "destroy actual native arrived actor");
+		if (resident) RemoveLoadedSectorResident(*resident);
 		if (mode == 2)
 		{
 			for (std::size_t squad = 0; squad < NUMBER_OF_SQUADS; ++squad)
@@ -486,11 +892,19 @@ void TestNativeArrival(bool dispatch)
 		EmptyDialogueQueue();
 		for (auto& sector : StrategicMap) { sector.fEnemyControlled = FALSE; sector.usAirType = 0; }
 		GetJa2CampaignEventQueue().clear();
-		ClearJa2TacticalWorldSector();
+		NotifyJa2TacticalWorldUnloaded(); ClearJa2TacticalWorldSector();
 	};
 	for (auto days : {1u, 7u, 14u}) run(days, 0);
-	if (dispatch) run(7, 1); // Terminal malformed dispatch is deliberately last.
-	else for (int mode : {1, 2, 3, 4, 5, 6}) run(7, mode);
+	if (dispatch)
+	{
+		for (auto days : {7u, 14u}) run(days, 2); // Wall 4 through the real dispatcher.
+		run(7, 1); // Terminal malformed dispatch is deliberately last.
+	}
+	else
+	{
+		for (int mode : {1, 2, 3, 4, 5, 6, 7}) run(7, mode);
+		for (auto days : {1u, 7u, 14u}) run(days, 8); // Wall 4: booked again, then lands once.
+	}
 	if (dispatch)
 	{
 		UnbindDedicatedCoopArrivalState(owner);
@@ -528,6 +942,7 @@ int main(int argc, char** argv)
 	auto& profile = gMercProfiles[0];
 	profile.Type = PROFILETYPE_AIM; profile.bMercStatus = 0;
 	profile.ubBodyType = REGMALE; profile.bLife = profile.bLifeMax = 80;
+	TestLandingPolicy();
 	TestNativeArrival(dispatch);
 	std::printf("native AIM arrival: %d failures\n", failures);
 	return failures ? 1 : 0;

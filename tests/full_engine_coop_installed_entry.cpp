@@ -87,6 +87,10 @@
 #include "gameloop.h"
 #include "random.h"
 #include "FileMan.h"
+#include "CampaignAimHire.h"
+#include "CampaignLedger.h"
+#include "Merc Contract.h"
+#include "Merc Hiring.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <array>
 #include <chrono>
@@ -996,6 +1000,222 @@ void PollRepairSeed()
 	std::printf("[co-op entry test] repair seeded: actor=%u:%u; gun=%u; status=%d; toolkit=%d\n",
 		unsigned(id.slot), unsigned(id.incarnation), unsigned(merc->inventory()[HANDPOS].usItem),
 		int(merc->inventory()[HANDPOS][0]->data.objectStatus), int(FindToolkit(merc)));
+	std::fflush(stdout);
+}
+
+// Fixture-only (JA2_COOP_ENTRY_AIM_LANDING=map|beside|battle, starter-victory
+// mode): a hired AIM merc's landing comes due while players are in a sector
+// (wall 4). The hire is seeded; the hiring probe proves the players' hire.
+//   map:    hired on the worldless map after the starter victory, landing in
+//           A9. Once A9 is loaded again and quiet for five seconds, the landing
+//           moves to the next game minute, and the pending contract end with it
+//           as stock's HireMerc computes it (a day to arrive, then the days,
+//           ending at the landing's hour).
+//   beside: the same, with the landing zone in a quiet sector next to A9 that
+//           is first made friendly, so the merc lands beside the loaded A9.
+//   battle: hired during the starter battle with stock's HireMerc (no laptop
+//           in a battle), landing in A9, due at the next clock second: the
+//           battle runs the campaign clock only in real time, until a sighting
+//           turns it turn-based.
+// The balance and both ledgers are reported at the hire, each time the server
+// books the landing again (a wait), and once the merc has landed together with
+// their values just before the landing could come due: neither a wait nor the
+// landing itself may change any of them.
+void PollAimLandingSeed()
+{
+	static int stage = 0;
+	static TacticalEntityId hired{};
+	static std::chrono::steady_clock::time_point calmSince{};
+	const char* const mode = std::getenv("JA2_COOP_ENTRY_AIM_LANDING");
+	if (!mode || stage < 0 || stage > 2 || !gfProgramIsRunning || !GetDedicatedCoopRuntime().campaignEntered()) return;
+	const bool battle = std::strcmp(mode, "battle") == 0, beside = std::strcmp(mode, "beside") == 0;
+	if (!battle && !beside && std::strcmp(mode, "map") != 0)
+	{ stage = -1; Finish(false, "unknown aim landing mode"); return; }
+	const auto ledgers = [](std::uint32_t& finance, std::uint32_t& history) {
+		CampaignLedgerSnapshot financeLedger, historyLedger;
+		const bool read = InspectFinanceLedger(financeLedger) == CampaignLedgerError::None &&
+			InspectHistoryLedger(historyLedger) == CampaignLedgerError::None;
+		finance = financeLedger.recordCount; history = historyLedger.recordCount;
+		return read;
+	};
+	const auto delayedHires = [](UINT32 slot) {
+		unsigned count = 0;
+		for (const STRATEGICEVENT* event = GetStrategicEventListHead(); event; event = event->next)
+			count += event->ubCallbackID == EVENT_DELAYED_HIRING_OF_MERC && event->uiParam == slot;
+		return count;
+	};
+	std::uint32_t finance = 0, history = 0;
+	// The ledgers just before the landing can come due: at the hire, again when
+	// the host moves the landing, and again each time the server books it again
+	// (after a battle, whose own history line comes before the map wait).
+	static std::int32_t beforeBalance = 0;
+	static std::uint32_t beforeFinance = 0, beforeHistory = 0;
+	static bool beforeRead = false;
+	static UINT32 bookedMinute = 0;
+	const auto takeBefore = [&]() {
+		beforeRead = ledgers(beforeFinance, beforeHistory);
+		beforeBalance = LaptopSaveInfo.iCurrentBalance;
+	};
+	if (stage == 0)
+	{
+		const bool ready = battle ?
+			IsJa2TacticalWorldLoaded() && gWorldSectorX == 9 && gWorldSectorY == 1 && !gbWorldSectorZ &&
+				gTacticalStatus.fEnemyInSector && !IsJa2TacticalCombatActive() && !DidGameJustStart() &&
+				UsesCheckedDedicatedCoopAimArrivals() && GetCurrentScreen() == GAME_SCREEN :
+			IsDedicatedCoopStarterMissionMapReady() && !IsJa2TacticalWorldLoaded() &&
+				!DedicatedCoopArrivalDecisionPending() && UsesCheckedDedicatedCoopAimArrivals() &&
+				!StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled && !NumEnemiesInAnySector(9, 1, 0);
+		if (!ready) return;
+		stage = 1;
+		if (beside)
+		{
+			// A quiet land sector next to A9, made friendly so stock keeps it as
+			// the landing zone (all sectors start enemy-held).
+			static const INT16 neighbours[][2] = {{9, 2}, {8, 1}, {10, 2}, {8, 2}};
+			bool found = false;
+			for (const auto& sector : neighbours)
+				if (!NumEnemiesInAnySector(sector[0], sector[1], 0) && !SectorIsImpassable(SECTOR(sector[0], sector[1])))
+				{
+					StrategicMap[CALCULATE_STRATEGIC_INDEX(sector[0], sector[1])].fEnemyControlled = FALSE;
+					gsMercArriveSectorX = sector[0]; gsMercArriveSectorY = sector[1];
+					found = true;
+					break;
+				}
+			if (!found) { stage = -1; Finish(false, "aim landing fixture found no quiet sector next to A9"); return; }
+		}
+		TacticalActor* actor = nullptr;
+		UINT32 profile = 0;
+		if (battle)
+		{
+			for (; profile < NUM_PROFILES; ++profile)
+			{
+				const auto& candidate = gMercProfiles[profile];
+				bool held = false;
+				for (SoldierID slot = gTacticalStatus.Team[OUR_TEAM].bFirstID; slot <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++slot)
+				{
+					const auto* other = GetJa2SoldierRepository().resolve(slot);
+					held = held || (other && other->roster().active() && other->identity().profile() == profile);
+				}
+				if (candidate.Type == PROFILETYPE_AIM && profile != JOHN_MERC && candidate.bMercStatus == MERC_OK &&
+					candidate.ubBodyType <= REGFEMALE && IsMercHireable(static_cast<UINT8>(profile)) && !held)
+					break;
+			}
+			MERC_HIRE_STRUCT hire{};
+			hire.ubProfileID = static_cast<UINT8>(profile);
+			hire.iTotalContractLength = 7;
+			hire.sSectorX = gsMercArriveSectorX; hire.sSectorY = gsMercArriveSectorY;
+			hire.fUseLandingZoneForArrival = TRUE;
+			hire.ubInsertionCode = INSERTION_CODE_ARRIVING_GAME;
+			// Due at the next clock second: the battle runs the campaign clock
+			// only in real time, until a sighting turns it turn-based.
+			hire.uiTimeTillMercArrives = GetWorldTotalMin();
+			if (profile >= NUM_PROFILES || HireMerc(&hire) != MERC_HIRE_OK)
+			{ stage = -1; Finish(false, "aim landing fixture could not hire during the battle"); return; }
+			for (SoldierID slot = gTacticalStatus.Team[OUR_TEAM].bFirstID; slot <= gTacticalStatus.Team[OUR_TEAM].bLastID && !actor; ++slot)
+			{
+				auto* candidate = GetJa2SoldierRepository().resolve(slot);
+				if (candidate && candidate->roster().active() && candidate->identity().profile() == profile) actor = candidate;
+			}
+		}
+		else
+		{
+			CampaignAimHirePlan plan;
+			for (; profile < 40; ++profile)
+				if (PrepareCampaignAimHire({profile, 7, false}, plan) == CampaignAimHireError::None) break;
+			const auto result = profile < 40 ? HireAimMercChecked({profile, 7, false}) : CampaignAimHireResult{};
+			actor = result ? ResolveJa2TacticalEntity(result.actor) : nullptr;
+		}
+		if (!actor) { stage = -1; Finish(false, "aim landing fixture hire failed"); return; }
+		hired = GetJa2TacticalEntityId(*actor);
+		bookedMinute = actor->deployment().arrivalTime();
+		takeBefore();
+		const bool read = ledgers(finance, history);
+		std::printf("[co-op entry test] aim landing hired: path=%s; actor=%u:%u; profile=%u; arrival=%u; landing=%d,%d; "
+			"contract-end=%d; minute=%u; world=%d,%d,%d; enemies=%u; balance=%d; finance=%u; history=%u; ledgers=%u\n", mode,
+			unsigned(hired.slot), unsigned(hired.incarnation), unsigned(profile), unsigned(actor->deployment().arrivalTime()),
+			int(gsMercArriveSectorX), int(gsMercArriveSectorY), int(actor->employment().endTime()), unsigned(GetWorldTotalMin()),
+			int(gWorldSectorX), int(gWorldSectorY), int(gbWorldSectorZ), unsigned(gTacticalStatus.fEnemyInSector != FALSE),
+			int(LaptopSaveInfo.iCurrentBalance), unsigned(finance), unsigned(history), unsigned(read));
+		std::fflush(stdout);
+		if (battle) stage = 2;
+		return;
+	}
+	TacticalActor* const actor = ResolveJa2TacticalEntity(hired);
+	if (!actor) { stage = -1; Finish(false, "aim landing fixture lost the hired merc"); return; }
+	if (battle && IsJa2TacticalWorldLoaded() && (IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector))
+	{
+		// Evidence only: whether the battle runs the campaign clock.
+		static unsigned clockLines = 0;
+		static std::chrono::steady_clock::time_point lastClockLine{};
+		const auto now = std::chrono::steady_clock::now();
+		if (clockLines < 12 && now - lastClockLine >= std::chrono::seconds(5))
+		{
+			lastClockLine = now;
+			++clockLines;
+			std::printf("[co-op entry test] aim landing battle clock: second=%u; paused=%u; turn-based=%u; combat=%u; "
+				"enemies=%u\n", unsigned(GetWorldTotalSeconds()), unsigned(GamePaused() != FALSE),
+				unsigned(IsJa2TacticalTurnBasedCombat()), unsigned(IsJa2TacticalCombatActive()),
+				unsigned(gTacticalStatus.fEnemyInSector != FALSE));
+			std::fflush(stdout);
+		}
+	}
+	if (stage == 1)
+	{
+		// Back in the peaceful A9 for a few seconds, as a player would be.
+		if (!IsJa2TacticalWorldLoaded() || gWorldSectorX != 9 || gWorldSectorY != 1 || gbWorldSectorZ ||
+			IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector || GetCurrentScreen() != GAME_SCREEN)
+		{ calmSince = {}; return; }
+		const auto now = std::chrono::steady_clock::now();
+		if (calmSince == std::chrono::steady_clock::time_point{}) calmSince = now;
+		if (now - calmSince < std::chrono::seconds(5)) return;
+		stage = 2;
+		const UINT32 slot = actor->identity().id().i;
+		const UINT32 before = actor->deployment().arrivalTime();
+		const UINT32 when = GetWorldTotalMin() + 1;
+		DeleteStrategicEvent(EVENT_DELAYED_HIRING_OF_MERC, slot);
+		actor->deployment().arrivalTime() = when;
+		actor->employment().endTime() = GetMidnightOfFutureDayInMinutes(1 + actor->employment().totalLength()) +
+			GetHourWhenContractDone(actor) * 60;
+		const BOOLEAN added = AddStrategicEvent(EVENT_DELAYED_HIRING_OF_MERC, when, slot);
+		bookedMinute = when;
+		takeBefore();
+		std::printf("[co-op entry test] aim landing moved: path=%s; actor=%u:%u; arrival=%u->%u; contract-end=%d; added=%u; "
+			"events=%u; world=%d,%d,%d\n", mode, unsigned(hired.slot), unsigned(hired.incarnation), unsigned(before),
+			unsigned(when), int(actor->employment().endTime()), unsigned(added), delayedHires(slot), int(gWorldSectorX),
+			int(gWorldSectorY), int(gbWorldSectorZ));
+		std::fflush(stdout);
+		return;
+	}
+	// The server booked the landing again (it waits). Read without the map
+	// wait's own query, which settles its flag: the runtime must do that.
+	if (gMercProfiles[actor->identity().profile()].bMercStatus == MERC_HIRED_BUT_NOT_ARRIVED_YET &&
+		actor->deployment().arrivalTime() != bookedMinute)
+	{
+		bookedMinute = actor->deployment().arrivalTime();
+		takeBefore();
+		const bool loaded = IsJa2TacticalWorldLoaded();
+		std::printf("[co-op entry test] aim landing rebooked: path=%s; actor=%u:%u; arrival=%u; minute=%u; "
+			"balance=%d; finance=%u; history=%u; ledgers=%u; world=%d,%d,%d; battle=%u\n", mode,
+			unsigned(hired.slot), unsigned(hired.incarnation), unsigned(bookedMinute), unsigned(GetWorldTotalMin()),
+			int(beforeBalance), unsigned(beforeFinance), unsigned(beforeHistory), unsigned(beforeRead),
+			loaded ? int(gWorldSectorX) : 0, loaded ? int(gWorldSectorY) : 0, loaded ? int(gbWorldSectorZ) : -1,
+			unsigned(loaded && (IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector)));
+		std::fflush(stdout);
+	}
+	// Landed: out of transit, in a squad and a group, with stock's contract.
+	if (actor->assignment().current() >= ON_DUTY || !actor->deployment().groupId() ||
+		gMercProfiles[actor->identity().profile()].bMercStatus == MERC_HIRED_BUT_NOT_ARRIVED_YET) return;
+	stage = 3;
+	const bool read = ledgers(finance, history);
+	std::printf("[co-op entry test] aim landing settled: path=%s; actor=%u:%u; squad=%d; group=%u; sector=%d,%d,%d; "
+		"in-sector=%u; contract-end=%d; arrived-minute=%u; minute=%u; balance=%d; finance=%u; history=%u; ledgers=%u; "
+		"delayed-hire-events=%u; world=%d,%d,%d; before=%d,%u,%u,%u\n", mode, unsigned(hired.slot), unsigned(hired.incarnation),
+		int(actor->assignment().current()), unsigned(actor->deployment().groupId()), int(actor->deployment().sectorX()),
+		int(actor->deployment().sectorY()), int(actor->deployment().sectorZ()), unsigned(actor->roster().inSector() != FALSE),
+		int(actor->employment().endTime()), unsigned(actor->employment().lastContractUpdateTime()), unsigned(GetWorldTotalMin()),
+		int(LaptopSaveInfo.iCurrentBalance), unsigned(finance), unsigned(history), unsigned(read),
+		delayedHires(actor->identity().id().i), int(gWorldSectorX), int(gWorldSectorY), int(gbWorldSectorZ),
+		int(beforeBalance), unsigned(beforeFinance), unsigned(beforeHistory), unsigned(beforeRead));
 	std::fflush(stdout);
 }
 
@@ -2494,6 +2714,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollComplexItemsSeed();
 	PollAttachSeed();
 	PollBattleSaveDiagnostic();
+	PollAimLandingSeed();
 	if (cohortSeeded && gfProgramIsRunning)
 	{
 		if (!DialogueActive() && DialogueQueueIsEmpty())

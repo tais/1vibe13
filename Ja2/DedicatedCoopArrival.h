@@ -5,6 +5,7 @@
 #include "PreBattlePreparation.h"
 #include "CoopCampaignGroups.h"
 #include "CoopCampaignArrival.h"
+#include "CampaignAimArrival.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -134,6 +135,24 @@ bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind kind, const GROUP* group
 bool PostponeDedicatedCoopArrivalForMap(GROUP* group) noexcept;
 // True from a postponement until the strategic map is up again.
 bool DedicatedCoopArrivalWaitsForMap() noexcept;
+// Clears the flag once the strategic map is up. The runtime calls this every
+// frame, whatever its state: a flag left set would hold the clock and send the
+// players back to the map from the next sector they enter.
+void SettleDedicatedCoopArrivalMapWait() noexcept;
+// Wall 4: a checked AIM landing that comes due while a world is loaded.
+// Into the loaded sector it waits for the map (it marks the same flag, so the
+// runtime holds the clock and takes both players back); during a battle it
+// waits for the battle's end; an overdue landing (behind the clock after a
+// warp that skips events) waits for the next minute, whatever its path. Each
+// time the landing is booked again for the next game minute
+// (PostponeAimMercArrivalChecked) and Waited is returned: the dispatcher then
+// retires the executing event. Arrive leaves the landing to the checked
+// arrival: no world or a loaded world elsewhere, exactly due. Refused is a
+// refused booking; the hook stops on it, as on a refused arrival.
+enum class DedicatedCoopAimLandingWait : std::uint8_t { Arrive, Waited, Refused };
+DedicatedCoopAimLandingWait PostponeDedicatedCoopAimLanding(const CampaignAimArrivalRequest& request) noexcept;
+// One line for each completed checked landing, naming its path.
+void ReportDedicatedCoopAimLanding(const CampaignAimArrivalResult& result) noexcept;
 // Internal native entry, not exposed to peers. Only final NPC acknowledgment or
 // stopping an NPC-interrupted route is supported. Battles and coordination stay
 // pending: preparation is separate and does not make the player's choice.

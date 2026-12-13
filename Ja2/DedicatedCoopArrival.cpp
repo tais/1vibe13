@@ -18,6 +18,7 @@
 #include "random.h"
 #include "strategicmap.h"
 #include "Game Events.h"
+#include "Merc Hiring.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <algorithm>
 #include <cstdio>
@@ -206,6 +207,57 @@ bool DedicatedCoopArrivalWaitsForMap() noexcept
 {
 	if (arrivalWaitsForMap && IsDedicatedCoopStarterMissionMapReady()) arrivalWaitsForMap = false;
 	return arrivalWaitsForMap;
+}
+
+void SettleDedicatedCoopArrivalMapWait() noexcept
+{
+	(void)DedicatedCoopArrivalWaitsForMap();
+}
+
+DedicatedCoopAimLandingWait PostponeDedicatedCoopAimLanding(const CampaignAimArrivalRequest& request) noexcept
+{
+	using Wait = DedicatedCoopAimLandingWait;
+	if (!bound) return Wait::Arrive;
+	const auto path = ClassifyCampaignAimLanding(CaptureCampaignAimLandingState());
+	if (path != CampaignAimLandingPath::WaitForMap && path != CampaignAimLandingPath::WaitForBattle &&
+		!CampaignAimArrivalOverdue(request)) return Wait::Arrive;
+	const auto postponed = PostponeAimMercArrivalChecked(request);
+	if (!postponed)
+	{
+		std::fprintf(stderr, "[dedicated] AIM landing could not wait: code=%u; mutation=%u\n",
+			static_cast<unsigned>(postponed.error), postponed.mutationMayHaveStarted ? 1u : 0u);
+		return Wait::Refused;
+	}
+	// Into the loaded sector: the runtime's hold and shared return to the map
+	// follow this flag, and the landing then happens worldless, as stock's
+	// strategic placement. A battle needs nothing: the landing comes due again.
+	// Nor does an overdue landing elsewhere: it lands at the booked minute.
+	if (postponed.path == CampaignAimLandingPath::WaitForMap) arrivalWaitsForMap = true;
+	std::printf("[dedicated] AIM landing waits for the %s: actor=%u:%u; landing=%d,%d; world=%d,%d,%d; "
+		"minute=%u->%u; contract-end=%d; overdue=%u\n",
+		postponed.path == CampaignAimLandingPath::WaitForMap ? "map" :
+		postponed.path == CampaignAimLandingPath::WaitForBattle ? "battle" : "next minute",
+		static_cast<unsigned>(postponed.actor.slot), static_cast<unsigned>(postponed.actor.incarnation),
+		static_cast<int>(gsMercArriveSectorX), static_cast<int>(gsMercArriveSectorY),
+		static_cast<int>(gWorldSectorX), static_cast<int>(gWorldSectorY), static_cast<int>(gbWorldSectorZ),
+		static_cast<unsigned>(postponed.fromMinute), static_cast<unsigned>(postponed.toMinute),
+		static_cast<int>(postponed.contractEndMinute), postponed.overdue ? 1u : 0u);
+	std::fflush(stdout);
+	return Wait::Waited;
+}
+
+void ReportDedicatedCoopAimLanding(const CampaignAimArrivalResult& result) noexcept
+{
+	const bool beside = IsJa2TacticalWorldLoaded();
+	std::printf("[dedicated] AIM merc landed: path=%s; actor=%u:%u; landing=%u,%u; group=%u:%u; minute=%u; "
+		"contract-end=%u; world=%d,%d,%d\n", beside ? "beside-loaded-world" : "map",
+		static_cast<unsigned>(result.actor.slot), static_cast<unsigned>(result.actor.incarnation),
+		static_cast<unsigned>(result.landingX), static_cast<unsigned>(result.landingY),
+		static_cast<unsigned>(result.group.slot), static_cast<unsigned>(result.group.incarnation),
+		static_cast<unsigned>(GetWorldTotalMin()), static_cast<unsigned>(result.contractEndMinute),
+		beside ? static_cast<int>(gWorldSectorX) : 0, beside ? static_cast<int>(gWorldSectorY) : 0,
+		beside ? static_cast<int>(gbWorldSectorZ) : -1);
+	std::fflush(stdout);
 }
 bool DedicatedCoopArrivalDecisionPending() noexcept
 { return bound && (bound->size() || bound->failure()); }

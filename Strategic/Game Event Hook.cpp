@@ -243,6 +243,15 @@ BOOLEAN ExecuteStrategicEvent( STRATEGICEVENT *pEvent )
 				if (pEvent->uiParam < repository.capacity())
 					if (const auto* actor = repository.resolve(pEvent->uiParam))
 						request.actor = GetJa2TacticalEntityId(*actor);
+				// With a world loaded the landing may have to wait for the map or
+				// for a battle's end, and an overdue one for the next minute (wall
+				// 4). It is then booked for the next game minute, and this event is
+				// retired like any finished one. A refused wait is terminal, like a
+				// refused arrival, without trying the arrival.
+				const auto wait = PostponeDedicatedCoopAimLanding(request);
+				if (wait == DedicatedCoopAimLandingWait::Waited) break;
+				if (wait == DedicatedCoopAimLandingWait::Refused)
+					throw std::runtime_error("checked native AIM landing could not wait");
 				const auto arrived = ArriveAimMercChecked(request);
 				if (!arrived)
 				{
@@ -252,6 +261,7 @@ BOOLEAN ExecuteStrategicEvent( STRATEGICEVENT *pEvent )
 					// this event or retry through the legacy callback after failure.
 					throw std::runtime_error("checked native AIM arrival failed");
 				}
+				ReportDedicatedCoopAimLanding(arrived);
 			}
 			else MercArrivesCallback((UINT16)pEvent->uiParam);
 			break;
