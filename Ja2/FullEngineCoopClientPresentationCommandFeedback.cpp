@@ -346,6 +346,8 @@ bool ActionableRefusal(
 		case ReceiptReason::WrongTeam:
 		case ReceiptReason::ActorNotOwned:
 		case ReceiptReason::ActorUnavailable:
+		// The client core has sent this one again by itself before it shows.
+		case ReceiptReason::NotBaselineReady:
 			return receipt.status == ReceiptStatus::Rejected;
 		case ReceiptReason::NativeAttackInterrupted:
 			return receipt.status == ReceiptStatus::Cancelled;
@@ -359,7 +361,6 @@ bool ActionableRefusal(
 		case ReceiptReason::WorldMismatch:
 		case ReceiptReason::RevisionMismatch:
 		case ReceiptReason::InvalidCommandSequence:
-		case ReceiptReason::NotBaselineReady:
 		case ReceiptReason::InboxCapacityReached:
 		case ReceiptReason::InboxSequenceExhausted:
 		case ReceiptReason::AllocationFailure:

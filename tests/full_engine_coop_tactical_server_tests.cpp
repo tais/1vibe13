@@ -228,11 +228,46 @@ TacticalWorldSnapshot RenderedSnapshot(
 	return result;
 }
 
+// Actor 2, the other player's, walks one tile a step. Step 2 is under way
+// while an action of theirs blocks input.
+TacticalWorldSnapshot WalkingSnapshot(std::uint16_t step,
+	TacticalInterruptPhase phase = TacticalInterruptPhase::None,
+	std::uint64_t turnSerial = TurnSerial)
+{
+	const TacticalWorldSnapshot seed = RenderedSnapshot(step, 20, 2);
+	std::vector<TacticalActorSnapshot> actors(
+		seed.actors().begin(), seed.actors().end());
+	TacticalActorSnapshot& walker = actors[1];
+	walker.grid += step;
+	walker.actionPoints = static_cast<std::int16_t>(20 - 2 * step);
+	walker.presentation.worldXQ8 = (walker.grid % 160 * 10 + 5) * 256;
+	TacticalTurnSnapshot turn = seed.turn();
+	turn.serial = turnSerial;
+	turn.commandsBlocked = step == 2 || phase == TacticalInterruptPhase::Resolving;
+	turn.interruptPhase = phase;
+	TacticalWorldSnapshot result;
+	CHECK(TacticalWorldSnapshot::create(seed.epoch(), seed.dimensions(),
+		seed.sector(), turn, std::move(actors), result) ==
+			TacticalSnapshotCreateError::None,
+		"walking snapshot is valid");
+	return result;
+}
+
 TacticalWorldDelta EmptyDelta()
 {
 	TacticalWorldDelta delta;
 	delta.previousEpoch = WorldGeneration;
 	delta.currentEpoch = WorldGeneration;
+	return delta;
+}
+
+TacticalWorldDelta InterruptDelta()
+{
+	TacticalWorldDelta delta;
+	CHECK(DiffTacticalWorldSnapshots(WalkingSnapshot(0),
+			WalkingSnapshot(0, TacticalInterruptPhase::Resolving), 4, delta) ==
+				TacticalWorldDiffResult::Success && delta.events.size() == 1,
+		"an interrupt alone changes only the turn");
 	return delta;
 }
 
@@ -455,7 +490,8 @@ bool Admit(FullEngineCoopAdmissionListener& listener,
 
 bool SendIntent(Client& client, const PeerIdentity& claimedPeer,
 	std::uint64_t commandId, std::uint64_t revision,
-	TacticalEntityId actor = ActorId)
+	TacticalEntityId actor = ActorId,
+	const TacticalIntentPayload& payload = StopTacticalIntent{})
 {
 	TacticalIntent intent;
 	intent.sessionEpoch = SessionEpoch;
@@ -465,7 +501,7 @@ bool SendIntent(Client& client, const PeerIdentity& claimedPeer,
 	intent.baseRevision = revision;
 	intent.turnSerial = TurnSerial;
 	intent.actor = actor;
-	intent.payload = StopTacticalIntent{};
+	intent.payload = payload;
 	std::vector<std::uint8_t> bytes;
 	if (EncodeTacticalIntent(intent, bytes) !=
 		TacticalIntentCodecResult::Success) return false;
@@ -2067,14 +2103,14 @@ void TestDeltaLagConsumesCommandBeforeFreshRevisionRecovery()
 		"exact baseline ACK initially enables command authority");
 
 	constexpr std::uint64_t LatestRevision = InitialRevision + 1;
-	CHECK(server.publishDelta(EmptyDelta(), LatestRevision, TurnSerial) ==
+	CHECK(server.publishDelta(InterruptDelta(), LatestRevision, TurnSerial) ==
 			FullEngineCoopTacticalServerResult::Success &&
 		ingress.actorBindingCount() == 0 &&
 		server.flushOutbound().result ==
 			FullEngineCoopTacticalServerResult::Success &&
 		WaitUntil(listener, {&client}, [&] {
 			return client.delta.messages.size() == 1;
-		}), "unacknowledged delta closes the actor authority gate");
+		}), "unacknowledged interrupt closes the actor authority gate");
 	CoopTacticalDelta delta;
 	CHECK(DecodeCoopTacticalDelta(client.delta.messages.back(), delta) ==
 			CoopTacticalCodecResult::Success &&
@@ -2162,10 +2198,11 @@ void TestDeltaLagConsumesCommandBeforeFreshRevisionRecovery()
 	listener.stop(20);
 }
 
-void TestFrameOnlyCommandRevisionWindow()
+void TestFrameOnlyTurnEndRevisionWindow()
 {
 	// The same authenticated socket fixture exercises acceptance and the
 	// adversarial boundaries, without relaxing the ordinary ingress authority.
+	// End Turn is the order whose native checks miss a merc still walking.
 	for (unsigned scenario = 0; scenario < 8; ++scenario)
 	{
 		SequentialTokenSource tokens;
@@ -2217,9 +2254,8 @@ void TestFrameOnlyCommandRevisionWindow()
 		if (scenario == 5)
 			CHECK(server.publishDelta(EmptyDelta(), ++revision, TurnSerial) ==
 				FullEngineCoopTacticalServerResult::Success, "unclassified publication closes window");
-		const bool windowOpen = scenario != 1 && scenario != 5 && scenario != 6;
-		CHECK(ingress.actorBindingCount() == (windowOpen ? 1U : 0U),
-			"only consecutive frame-only publications preserve command bindings");
+		CHECK(ingress.actorBindingCount() == (scenario == 6 ? 0U : 1U),
+			"only a revision gap takes the command bindings away");
 		CHECK(server.flushOutbound().result == FullEngineCoopTacticalServerResult::Success &&
 			WaitUntil(listener, {&client}, [&] { return client.delta.messages.size() == (scenario == 5 ? 3U : 2U); }),
 			"frame-window deltas remain independently unacknowledged");
@@ -2248,7 +2284,7 @@ void TestFrameOnlyCommandRevisionWindow()
 			scenario == 3 ? revision + 1 :
 			scenario == 7 ? InitialRevision + 1 : InitialRevision;
 		CHECK(SendIntent(client, admitted.peerIdentity, 1, originalRevision,
-			scenario == 4 ? TacticalEntityId{2, 1} : ActorId) && QueueArrived(listener, client),
+			scenario == 4 ? TacticalEntityId{2, 1} : ActorId, EndTurnTacticalIntent{}) && QueueArrived(listener, client),
 			"frame-window command reaches ordinary server ingress");
 		CHECK(server.pumpInbound(601).intentsConsumed == 1 &&
 			WaitUntil(listener, {&client}, [&] { return client.receipt.messages.size() == 1; }),
@@ -2259,8 +2295,8 @@ void TestFrameOnlyCommandRevisionWindow()
 		{
 			CHECK(execution.calls == 1 && execution.lastIntent.context.revision == revision &&
 				execution.lastIntent.commandId == 1 && receipt.status == CoopTacticalIntentReceiptStatus::Applied &&
-				receipt.state.revision == revision && ingress.actorBindingCount() == 0,
-				"ACKed frame-equivalent command executes once at current revision then closes window");
+				receipt.state.revision == revision && ingress.actorBindingCount() == 1,
+				"ACKed frame-equivalent End Turn executes once at current revision");
 		}
 		else
 		{
@@ -2297,7 +2333,7 @@ void TestFrameOnlyCommandRevisionWindow()
 	}
 }
 
-void TestPendingCommandClosesFrameRevisionWindowForOtherPeer()
+void TestPendingCommandClosesTurnEndWindowForOtherPeer()
 {
 	SequentialTokenSource tokens;
 	PublishingExecutionSink execution;
@@ -2382,16 +2418,16 @@ void TestPendingCommandClosesFrameRevisionWindowForOtherPeer()
 			"pending-frame-window cosmetic delta publishes");
 		snapshot = next;
 	}
-	CHECK(ingress.actorBindingCount() == 0 &&
+	CHECK(ingress.actorBindingCount() == 2 &&
 		server.flushOutbound().result ==
 			FullEngineCoopTacticalServerResult::Success &&
 		WaitUntil(listener, {&clients[0], &clients[1]}, [&] {
 			return clients[0].delta.messages.size() == 2 &&
 				clients[1].delta.messages.size() == 2;
-		}), "retained command prevents a cosmetic revision window from opening");
+		}), "frames published during a retained command arrive unacknowledged");
 
 	CHECK(SendIntent(clients[1], admitted[1].peerIdentity, 1,
-			InitialRevision, TacticalEntityId{2, 1}) &&
+			InitialRevision, TacticalEntityId{2, 1}, EndTurnTacticalIntent{}) &&
 		QueueArrived(listener, clients[1]) &&
 		server.pumpInbound(612).intentsConsumed == 1 &&
 		WaitUntil(listener, {&clients[1]}, [&] {
@@ -2406,14 +2442,14 @@ void TestPendingCommandClosesFrameRevisionWindowForOtherPeer()
 		peerBReceipt.nextExpectedCommandId == 2 &&
 		server.peerCommandState(admitted[0].peerIdentity, peerAState) &&
 		peerAState.pendingCommands == 1,
-		"peer B cannot normalize across frames published during peer A's command");
+		"peer B cannot end the turn across frames published during peer A's command");
 
 	listener.stop(20);
 	DestroyClient(clients[0]);
 	DestroyClient(clients[1]);
 }
 
-void TestExecutionBackpressureClosesFrameRevisionWindowImmediately()
+void TestExecutionBackpressureClosesTurnEndWindowImmediately()
 {
 	SequentialTokenSource tokens;
 	PublishingExecutionSink execution;
@@ -2504,14 +2540,14 @@ void TestExecutionBackpressureClosesFrameRevisionWindowImmediately()
 			FullEngineCoopTacticalServerResult::ExecutionBackpressured &&
 		first.backpressured && first.intentsConsumed == 1 &&
 		execution.calls == 1 && clients[0].receipt.messages.empty() &&
-		ingress.actorBindingCount() == 0 &&
+		ingress.actorBindingCount() == 2 &&
 		server.peerCommandState(admitted[0].peerIdentity, peerAState) &&
 		peerAState.nextExpectedCommandId == 2 &&
 		peerAState.pendingCommands == 1,
-		"native execution closes the window before missing-receipt backpressure returns");
+		"peer A's order runs but its receipt is missing");
 
 	CHECK(SendIntent(clients[1], admitted[1].peerIdentity, 1,
-			InitialRevision, TacticalEntityId{2, 1}) &&
+			InitialRevision, TacticalEntityId{2, 1}, EndTurnTacticalIntent{}) &&
 		QueueArrived(listener, clients[1]) &&
 		server.pumpInbound(622).intentsConsumed == 1 &&
 		WaitUntil(listener, {&clients[1]}, [&] {
@@ -2526,7 +2562,115 @@ void TestExecutionBackpressureClosesFrameRevisionWindowImmediately()
 		peerBReceipt.nextExpectedCommandId == 2 &&
 		server.peerCommandState(admitted[0].peerIdentity, peerAState) &&
 		peerAState.pendingCommands == 1,
-		"peer B cannot execute across peer A's unobserved native mutation");
+		"peer B cannot end the turn across peer A's unobserved native mutation");
+
+	listener.stop(20);
+	DestroyClient(clients[0]);
+	DestroyClient(clients[1]);
+}
+
+void TestOrderStandsWhileTheOtherPlayersMercWalks()
+{
+	SequentialTokenSource tokens;
+	PublishingExecutionSink execution;
+	FullEngineCoopIngress ingress(tokens, execution);
+	const AuthorityConfiguration authority = Authority(2);
+	CHECK(ingress.beginAdmissionSession(authority) == FullEngineCoopStartResult::Success,
+		"walking admission starts");
+	FullEngineCoopAdmissionListener listener(ingress);
+	FullEngineCoopAdmissionListenerConfiguration listenerConfiguration;
+	listenerConfiguration.campaignBootstrap = Bootstrap(authority);
+	CHECK(StartListener(listener, listenerConfiguration), "walking listener starts");
+	Client clients[2];
+	AdmissionResponse admitted[2];
+	for (unsigned index = 0; index < 2; ++index)
+		CHECK(StartClient(clients[index], listenerConfiguration.endpoint.port) &&
+			Admit(listener, clients[index], authority, admitted[index]), "walking peer authenticates");
+	FullEngineCoopTacticalServer server(ingress, listener);
+	execution.server = &server;
+	execution.mode = PublishingExecutionSink::Mode::AppliedTerminal;
+	std::array<PeerIdentity, 2> ready{admitted[0].peerIdentity, admitted[1].peerIdentity};
+	std::sort(ready.begin(), ready.end());
+	const CoopTacticalActorAssignment assignments[2]{
+		{TacticalEntityId{1, 1}, admitted[0].peerIdentity},
+		{TacticalEntityId{2, 1}, admitted[1].peerIdentity}};
+	TacticalWorldSnapshot snapshot = WalkingSnapshot(0);
+	CHECK(server.beginEpoch(SessionEpoch) == FullEngineCoopTacticalServerResult::Success &&
+		server.beginWorld(WorldGeneration, InitialRevision, TurnSerial) ==
+			FullEngineCoopTacticalServerResult::Success &&
+		server.setCampaignReadyPeers(ready.data(), ready.size()) ==
+			FullEngineCoopTacticalServerResult::Success &&
+		server.reconcilePeers() == FullEngineCoopTacticalServerResult::Success &&
+		server.replaceAssignments(assignments, 2) == FullEngineCoopTacticalServerResult::Success &&
+		server.stageBaselines(snapshot) == FullEngineCoopTacticalServerResult::Success &&
+		server.flushOutbound().result == FullEngineCoopTacticalServerResult::Success &&
+		WaitUntil(listener, {&clients[0], &clients[1]}, [&] {
+			return clients[0].baseline.messages.size() == 1 && clients[1].baseline.messages.size() == 1;
+		}), "walking baselines publish");
+	CHECK(SendBaselineAck(clients[0], DecodeLastBaseline(clients[0]), admitted[0].peerIdentity) &&
+		SendBaselineAck(clients[1], DecodeLastBaseline(clients[1]), admitted[1].peerIdentity) &&
+		WaitUntil(listener, {&clients[0], &clients[1]}, [&] {
+			return listener.pendingInboundCount() == 2;
+		}) && server.pumpInbound(630).acknowledgementsAccepted == 2,
+		"both players see the world the walk starts in");
+
+	std::uint64_t revision = InitialRevision;
+	const auto publish = [&](const TacticalWorldSnapshot& next, std::uint64_t turnSerial) {
+		TacticalWorldDelta delta;
+		const bool published =
+			DiffTacticalWorldSnapshots(snapshot, next, 8, delta) == TacticalWorldDiffResult::Success &&
+			server.publishDeltaWithBaselineFallback(delta, next, ++revision, turnSerial) ==
+				FullEngineCoopTacticalServerResult::Success &&
+			server.flushOutbound().result == FullEngineCoopTacticalServerResult::Success;
+		snapshot = next;
+		return published;
+	};
+	const auto order = [&](unsigned player, std::uint64_t command, std::uint64_t base,
+		const TacticalIntentPayload& payload) {
+		CoopTacticalIntentReceipt receipt;
+		const std::size_t before = clients[player].receipt.messages.size();
+		const bool answered = SendIntent(clients[player], admitted[player].peerIdentity, command, base,
+				assignments[player].actor, payload) &&
+			QueueArrived(listener, clients[player]) && server.pumpInbound(631).intentsConsumed == 1 &&
+			WaitUntil(listener, {&clients[player]}, [&] {
+				return clients[player].receipt.messages.size() == before + 1;
+			});
+		CHECK(answered, "the order is answered");
+		if (answered) receipt = DecodeLastReceipt(clients[player]);
+		return receipt;
+	};
+	const auto refused = [](const CoopTacticalIntentReceipt& receipt, CoopTacticalIntentReceiptReason reason) {
+		return receipt.status == CoopTacticalIntentReceiptStatus::Rejected && receipt.reason == reason;
+	};
+	for (std::uint16_t step = 1; step <= 3; ++step)
+		CHECK(publish(WalkingSnapshot(step), TurnSerial), "a step of the walk publishes");
+	CHECK(ingress.actorBindingCount() == 2 &&
+		order(0, 1, InitialRevision, StopTacticalIntent{}).status == CoopTacticalIntentReceiptStatus::Applied &&
+		execution.calls == 1 && execution.lastIntent.context.revision == revision &&
+		execution.lastIntent.commandId == 1,
+		"an order given while the other player's merc walks runs, at today's revision");
+	CHECK(refused(order(0, 2, InitialRevision, EndTurnTacticalIntent{}),
+			CoopTacticalIntentReceiptReason::NotBaselineReady) &&
+		refused(order(0, 3, InitialRevision, PassInterruptTacticalIntent{1}),
+			CoopTacticalIntentReceiptReason::NotBaselineReady) && execution.calls == 1,
+		"nobody ends the turn or passes under a walk they have not seen");
+	CHECK(refused(order(0, 4, revision, StopTacticalIntent{}),
+			CoopTacticalIntentReceiptReason::NotBaselineReady) && execution.calls == 1,
+		"an order from a view that was never acknowledged stays refused");
+	CHECK(order(1, 1, InitialRevision, StopTacticalIntent{}).status == CoopTacticalIntentReceiptStatus::Applied &&
+		order(0, 5, InitialRevision, StopTacticalIntent{}).status == CoopTacticalIntentReceiptStatus::Applied &&
+		execution.calls == 3,
+		"the other player's own order does not cost this one's");
+
+	CHECK(publish(WalkingSnapshot(3, TacticalInterruptPhase::Resolving), TurnSerial) &&
+		ingress.actorBindingCount() == 0 &&
+		refused(order(0, 6, InitialRevision, StopTacticalIntent{}),
+			CoopTacticalIntentReceiptReason::NotBaselineReady) && execution.calls == 3,
+		"an order from before an interrupt does not reach into it");
+	CHECK(publish(WalkingSnapshot(3, TacticalInterruptPhase::None, TurnSerial + 1), TurnSerial + 1) &&
+		refused(order(0, 7, InitialRevision, StopTacticalIntent{}),
+			CoopTacticalIntentReceiptReason::TurnMismatch) && execution.calls == 3,
+		"an order from another turn is told apart, so the client does not send it again");
 
 	listener.stop(20);
 	DestroyClient(clients[0]);
@@ -3465,9 +3609,10 @@ int main()
 	TestOwnerInventoryTransportAndCommandGate(true);
 	TestPrivateBudgetHoldsTransientReceiptsAndWorldEnd();
 	TestDeltaLagConsumesCommandBeforeFreshRevisionRecovery();
-	TestFrameOnlyCommandRevisionWindow();
-	TestPendingCommandClosesFrameRevisionWindowForOtherPeer();
-	TestExecutionBackpressureClosesFrameRevisionWindowImmediately();
+	TestFrameOnlyTurnEndRevisionWindow();
+	TestPendingCommandClosesTurnEndWindowForOtherPeer();
+	TestExecutionBackpressureClosesTurnEndWindowImmediately();
+	TestOrderStandsWhileTheOtherPlayersMercWalks();
 	TestAuthoritySequenceExhaustionFlushesTerminalReceipt();
 	TestMissingTerminalReceiptFailsWithinMainThreadFrameBound();
 	TestDeadlineOnlyPumpDoesNotPublishOrConsume();

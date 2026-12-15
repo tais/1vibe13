@@ -5577,10 +5577,11 @@ shown): the probe fails with "the command neither completed nor was refused".
 ## The client sends a command again when it was only behind (client)
 
 In real time the server publishes a delta almost every frame. After each
-command or gameplay delta it raises a command floor
-(`FullEngineCoopTacticalServer.cpp`, `invalidateCommandWindow`), and it
-refuses a command with `NotBaselineReady` until the client has acknowledged
-that floor. So a command that crossed a delta still in flight was refused with
+command or gameplay delta it raised a command floor
+(`FullEngineCoopTacticalServer.cpp`, `invalidateCommandWindow`; now only for a
+new turn, interrupt or world, see "Orders got lost while another merc walked"),
+and it refuses a command with `NotBaselineReady` until the client has
+acknowledged that floor. So a command that crossed a delta still in flight was refused with
 "state catching up; retry", although nothing was wrong. The door and
 weapon-mode probes met it about once a run, and a player would have to click
 again.
@@ -12174,3 +12175,24 @@ one is, also when the try could not be sent because the merc was handed over.
 
 Test: `full_engine_coop_client_tests`. A probe that takes a later number for this
 order's answer too still works; the number just no longer changes.
+
+### Orders got lost while another merc walked
+
+While any merc walks, the server publishes a new state many times a second. It
+refused every order that was given on a state before the latest change, the client
+tried three more times within a fraction of a second, and then the order was gone
+without a word. So one player could hardly do anything while the other's merc
+walked.
+
+An order now stands when the player had seen a state from the same turn, interrupt
+and world; the checks of the order itself look at the live state anyway. A
+last refusal is now shown like the others ("Command rejected: state catching up;
+retry").
+
+End Turn and the pass of an interrupt keep the old rule, since nothing else
+keeps them from ending the turn in the middle of a walk. Stock ignores D then too.
+An order that arrives after its turn has ended is refused as "turn mismatch" and
+not sent again, so it cannot end the next turn.
+
+Tests: `full_engine_coop_tactical_server_tests` and
+`full_engine_coop_client_presentation_command_feedback_tests`.

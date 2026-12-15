@@ -8568,8 +8568,9 @@ endforeach()
 # Slice 8, part 5 (E5, D2 c): with the strip gone, a refusal the player can
 # act on reaches stock's UI message and the message lane, once per command,
 # through ScreenFeedback. A pure line decides which receipts and the words:
-# the six actionable refusals only (every reason listed, no default), from
-# the view's own session and world, not one already shown.
+# the seven actionable refusals only (every reason listed, no default), from
+# the view's own session and world, not one already shown. NotBaselineReady is
+# one of them: it only arrives here once the client core stopped retrying.
 extract_brace_bounded_slice(dedicated_live_client_command_feedback_source
   "bool ActionableRefusal(\n\tconst CoopSession::CoopTacticalIntentReceipt& receipt) noexcept"
   coop_receipt_lane_refusal_slice "Cannot bound the actionable refusal list")
@@ -8577,10 +8578,11 @@ require_ordered_fragments(coop_receipt_lane_refusal_slice
   "Only the refusals a player can act on may reach the lane"
   "case ReceiptReason::GameplayRejected:" "case ReceiptReason::TurnMismatch:"
   "case ReceiptReason::WrongTeam:" "case ReceiptReason::ActorNotOwned:"
-  "case ReceiptReason::ActorUnavailable:" "return receipt.status == ReceiptStatus::Rejected;"
+  "case ReceiptReason::ActorUnavailable:" "case ReceiptReason::NotBaselineReady:"
+  "return receipt.status == ReceiptStatus::Rejected;"
   "case ReceiptReason::NativeAttackInterrupted:" "return receipt.status == ReceiptStatus::Cancelled;"
   "case ReceiptReason::DoorLocked:" "case ReceiptReason::RevisionMismatch:"
-  "case ReceiptReason::NotBaselineReady:" "case ReceiptReason::SessionEnded:" "return false;")
+  "case ReceiptReason::SessionEnded:" "return false;")
 string(FIND "${coop_receipt_lane_refusal_slice}" "default:" coop_receipt_lane_default_position)
 if(NOT coop_receipt_lane_default_position EQUAL -1)
   message(FATAL_ERROR "The actionable refusal list must name every reason, without a default")
@@ -8622,7 +8624,7 @@ require_ordered_fragments(dedicated_live_client_screen_source
 foreach(coop_receipt_lane_test_contract IN ITEMS
     "TestReceiptLaneShowsOnlyActionableRefusals()" "TestReceiptLaneShowsARefusalOnce()"
     "TestReceiptLaneIgnoresOtherWorldsAndBadInput()"
-    "exactly the six actionable refusals give a line, in the strip's words, marked by session, world and command"
+    "exactly the seven actionable refusals give a line, in the strip's words, marked by session, world and command"
     "every other status and reason gives no line and leaves the output untouched"
     "the same refusal again gives no second line")
   string(FIND "${dedicated_live_client_command_feedback_test_source}" "${coop_receipt_lane_test_contract}"
@@ -19219,7 +19221,7 @@ require_ordered_fragments(dedicated_live_server_process_intent_slice
   "CoopTacticalIntentReceiptReason::InvalidCommandSequence"
   "CoopTacticalPeerReplicationState replicationState"
   "replication_.peerState(peer->identity, replicationState)"
-  "const bool caughtUp = peerCommandReady(peer->identity)"
+  "const bool caughtUp = peerCommandReady(peer->identity, revisionFloor)"
   "addPending(*peer, intent.commandId"
   "ingress_.handleTacticalIntent")
 # The passive medical mode names an exact current patient, retains no native
@@ -19348,23 +19350,50 @@ require_ordered_fragments(dedicated_live_server_process_intent_slice
   "++diagnostics.inputsRejected")
 
 require_ordered_fragments(dedicated_live_server_process_intent_slice
-  "Frame-equivalent normalization escaped acknowledged context or exact ingress"
+  "Order normalization escaped acknowledged context or exact ingress"
+  "const std::uint64_t revisionFloor = EndsTurn(intent.payload)"
+  "? turnEndRevisionFloor_ : commandRevisionFloor_;"
   "const bool unacknowledgedEquivalentRevision"
   "intent.baseRevision > replicationState.lastAcknowledgedRevision"
   "const bool policyReject"
   "TacticalIntent executionIntent = intent"
   "intent.worldGeneration == replication_.worldGeneration()"
   "intent.turnSerial == replication_.turnSerial()"
-  "intent.baseRevision >= commandRevisionFloor_"
+  "intent.baseRevision >= revisionFloor"
   "intent.baseRevision < replication_.revision()"
   "intent.baseRevision <= replicationState.lastAcknowledgedRevision"
   "executionIntent.baseRevision = replication_.revision()"
   "ingress_.handleTacticalIntent(peer->transport, executionIntent)"
   "if (ingressResult.executionAttempted)"
-  "invalidateCommandWindow()"
-  "rebuildActorBindings()"
+  "closeTurnEndWindow()"
   "if (ingressResult.decodeResult != TacticalIntentCodecResult::Success)"
-  "if (!ingressResult.authorization.commandConsumed")
+  "if (!ingressResult.authorization.commandConsumed"
+  "intent.turnSerial != replication_.turnSerial()"
+  "CoopTacticalIntentReceiptReason::TurnMismatch"
+  "CoopTacticalIntentReceiptReason::NotBaselineReady")
+# An order stands while other mercs walk and act: the window closes for a new
+# turn, interrupt or sector, or a gap, and not with every publication. Only End
+# Turn and the interrupt pass need frames alone since, because their native
+# checks do not see that someone still walks.
+extract_brace_bounded_slice(dedicated_live_tactical_server_code
+  "bool ChangesCommandContext(const TacticalWorldDelta& delta,\n\tstd::uint64_t previousRevision, std::uint64_t resultingRevision) noexcept"
+  dedicated_live_command_context_slice "Cannot bound the order window's context change")
+require_ordered_fragments(dedicated_live_command_context_slice
+  "A new turn, interrupt or sector must close the order window"
+  "if (resultingRevision != previousRevision + 1) return true;"
+  "std::holds_alternative<TacticalSectorChangedEvent>(event)"
+  "turn->previous.serial != turn->current.serial"
+  "turn->previous.activeTeam != turn->current.activeTeam"
+  "turn->previous.interruptPhase != turn->current.interruptPhase"
+  "turn->previous.interruptSerial != turn->current.interruptSerial")
+require_ordered_fragments(dedicated_live_tactical_server_code
+  "Another merc's walk must not cost a player their order, only End Turn"
+  "bool EndsTurn(const TacticalIntentPayload& payload) noexcept"
+  "std::holds_alternative<EndTurnTacticalIntent>(payload) ||"
+  "std::holds_alternative<PassInterruptTacticalIntent>(payload);"
+  "FullEngineCoopTacticalServer::publishDeltaWithBaselineFallback("
+  "if (newContext) invalidateCommandWindow();"
+  "else if (!frameOnly) closeTurnEndWindow();")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopTacticalPresentationChange.h"
   dedicated_live_presentation_change_source)
 require_ordered_fragments(dedicated_live_presentation_change_source
@@ -20837,7 +20866,7 @@ require_ordered_fragments(dedicated_live_server_bindings_slice
   "ingress_.clearActorBindings()"
   "replication_.worldActive()"
   "replication_.assignment(index)"
-  "!peerCommandReady(assignment->peerIdentity)"
+  "!peerCommandReady(assignment->peerIdentity, commandRevisionFloor_)"
   "peer->connected"
   "ingress_.bindActorForTransport(peer->transport, assignment->actor)")
 

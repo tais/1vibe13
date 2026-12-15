@@ -59,6 +59,37 @@ CoopTacticalIntentReceiptReason ReceiptReasonFor(
 	return CoopTacticalIntentReceiptReason::UnavailableContext;
 }
 
+// The turn or the interrupt changed: an order given before that may mean
+// something else now. A gap may hide such a change. Whether an action is under
+// way (commandsBlocked) is not part of it; the live checks see that.
+bool ChangesCommandContext(const TacticalWorldDelta& delta,
+	std::uint64_t previousRevision, std::uint64_t resultingRevision) noexcept
+{
+	if (resultingRevision != previousRevision + 1) return true;
+	for (const TacticalWorldEvent& event : delta.events)
+	{
+		if (std::holds_alternative<TacticalSectorChangedEvent>(event)) return true;
+		const auto* turn = std::get_if<TacticalTurnChangedEvent>(&event);
+		if (turn != nullptr &&
+			(turn->previous.serial != turn->current.serial ||
+				turn->previous.activeTeam != turn->current.activeTeam ||
+				turn->previous.turnBased != turn->current.turnBased ||
+				turn->previous.inCombat != turn->current.inCombat ||
+				turn->previous.interruptPhase != turn->current.interruptPhase ||
+				turn->previous.interruptSerial != turn->current.interruptSerial))
+			return true;
+	}
+	return false;
+}
+
+// The live checks of these two do not know that someone is still walking, and
+// stock ignores D until the walk is over (gfUserTurnRegionActive).
+bool EndsTurn(const TacticalIntentPayload& payload) noexcept
+{
+	return std::holds_alternative<EndTurnTacticalIntent>(payload) ||
+		std::holds_alternative<PassInterruptTacticalIntent>(payload);
+}
+
 FullEngineCoopTacticalServerResult ResultForReplication(
 	FullEngineCoopServerSessionResult result) noexcept
 {
@@ -145,6 +176,7 @@ void FullEngineCoopTacticalServer::clearState() noexcept
 	commandSnapshot_ = TacticalWorldSnapshot{};
 	commandSnapshotRevision_ = 0;
 	commandRevisionFloor_ = 0;
+	turnEndRevisionFloor_ = 0;
 	nextAuthoritativeSequence_ = 1;
 	worldFrameSequence_ = 0;
 	deferredInbound_ = FullEngineCoopTacticalInboundMessage{};
@@ -266,6 +298,7 @@ FullEngineCoopTacticalServerResult FullEngineCoopTacticalServer::endWorld()
 	baselineSnapshotAvailable_ = false;
 	commandSnapshotRevision_ = 0;
 	commandRevisionFloor_ = 0;
+	turnEndRevisionFloor_ = 0;
 	worldFrameSequence_ = 0;
 	transientReceipts_ = {};
 	transientReceiptCount_ = 0;
@@ -449,21 +482,27 @@ bool FullEngineCoopTacticalServer::peerCaughtUp(
 }
 
 bool FullEngineCoopTacticalServer::peerCommandReady(
-	const PeerIdentity& peer) const noexcept
+	const PeerIdentity& peer, std::uint64_t revisionFloor) const noexcept
 {
 	if (peerCaughtUp(peer)) return true;
 	CoopTacticalPeerReplicationState state;
-	return commandRevisionFloor_ != 0 &&
-		commandRevisionFloor_ < replication_.revision() &&
+	return revisionFloor != 0 &&
+		revisionFloor < replication_.revision() &&
 		replication_.peerState(peer, state) && state.connected &&
 		state.phase == CoopTacticalPeerPhase::Active &&
-		state.lastAcknowledgedRevision >= commandRevisionFloor_ &&
+		state.lastAcknowledgedRevision >= revisionFloor &&
 		state.lastAcknowledgedRevision <= replication_.revision();
 }
 
 void FullEngineCoopTacticalServer::invalidateCommandWindow() noexcept
 {
 	commandRevisionFloor_ = replication_.revision();
+	closeTurnEndWindow();
+}
+
+void FullEngineCoopTacticalServer::closeTurnEndWindow() noexcept
+{
+	turnEndRevisionFloor_ = replication_.revision();
 	commandSnapshotRevision_ = 0;
 }
 
@@ -475,7 +514,7 @@ void FullEngineCoopTacticalServer::rememberCommandSnapshot(
 	if (snapshot.copyTo(commandSnapshot_))
 		commandSnapshotRevision_ = replication_.revision();
 	else
-		invalidateCommandWindow();
+		closeTurnEndWindow();
 }
 
 bool FullEngineCoopTacticalServer::frameOnlyPublication(
@@ -503,7 +542,8 @@ FullEngineCoopTacticalServer::rebuildActorBindings() noexcept
 	{
 		const CoopTacticalActorAssignment* assignment =
 			replication_.assignment(index);
-		if (assignment == nullptr || !peerCommandReady(assignment->peerIdentity))
+		if (assignment == nullptr ||
+			!peerCommandReady(assignment->peerIdentity, commandRevisionFloor_))
 			continue;
 		const PeerRecord* peer = findPeer(assignment->peerIdentity);
 		if (peer == nullptr || !peer->connected ||
@@ -701,6 +741,8 @@ FullEngineCoopTacticalServerResult FullEngineCoopTacticalServer::publishDelta(
 {
 	if (pumping_ || flushing_) return FullEngineCoopTacticalServerResult::Busy;
 	if (!active_ || failed_) return FullEngineCoopTacticalServerResult::NotActive;
+	const bool newContext = ChangesCommandContext(
+		delta, replication_.revision(), resultingRevision);
 	const FullEngineCoopServerSessionResult published =
 		replication_.publishDelta(
 			delta, resultingRevision, resultingTurnSerial);
@@ -714,7 +756,8 @@ FullEngineCoopTacticalServerResult FullEngineCoopTacticalServer::publishDelta(
 		return FullEngineCoopTacticalServerResult::InternalFailure;
 	}
 	baselineSnapshotAvailable_ = false;
-	invalidateCommandWindow();
+	if (newContext) invalidateCommandWindow();
+	else closeTurnEndWindow();
 	return rebuildActorBindings();
 }
 
@@ -732,6 +775,8 @@ FullEngineCoopTacticalServer::publishDeltaWithBaselineFallback(
 	if (!active_ || failed_) return FullEngineCoopTacticalServerResult::NotActive;
 	const bool frameOnly = frameOnlyPublication(delta, resultingSnapshot,
 		resultingRevision, resultingTurnSerial);
+	const bool newContext = ChangesCommandContext(
+		delta, replication_.revision(), resultingRevision);
 	const FullEngineCoopServerSessionResult published =
 		replication_.publishDelta(
 			delta, resultingRevision, resultingTurnSerial);
@@ -745,7 +790,8 @@ FullEngineCoopTacticalServer::publishDeltaWithBaselineFallback(
 			return FullEngineCoopTacticalServerResult::InternalFailure;
 		}
 		baselineSnapshotAvailable_ = false;
-		if (!frameOnly) invalidateCommandWindow();
+		if (newContext) invalidateCommandWindow();
+		else if (!frameOnly) closeTurnEndWindow();
 		rememberCommandSnapshot(resultingSnapshot);
 		return rebuildActorBindings();
 	}
@@ -1044,10 +1090,12 @@ FullEngineCoopTacticalServer::processIntent(
 	CoopTacticalPeerReplicationState replicationState;
 	if (!replication_.peerState(peer->identity, replicationState))
 		return FullEngineCoopTacticalServerResult::PeerReconciliationFailed;
-	const bool caughtUp = peerCommandReady(peer->identity);
+	const std::uint64_t revisionFloor = EndsTurn(intent.payload)
+		? turnEndRevisionFloor_ : commandRevisionFloor_;
+	const bool caughtUp = peerCommandReady(peer->identity, revisionFloor);
 	const bool unacknowledgedEquivalentRevision =
-		commandRevisionFloor_ != 0 &&
-		intent.baseRevision >= commandRevisionFloor_ &&
+		revisionFloor != 0 &&
+		intent.baseRevision >= revisionFloor &&
 		intent.baseRevision <= replication_.revision() &&
 		intent.baseRevision > replicationState.lastAcknowledgedRevision;
 	const auto* inventorySwap = std::get_if<SwapInventorySlotsTacticalIntent>(&intent.payload);
@@ -1081,13 +1129,14 @@ FullEngineCoopTacticalServer::processIntent(
 	TacticalIntent executionIntent = intent;
 	if (!policyReject && intent.worldGeneration == replication_.worldGeneration() &&
 		intent.turnSerial == replication_.turnSerial() &&
-		commandRevisionFloor_ != 0 && intent.baseRevision >= commandRevisionFloor_ &&
+		revisionFloor != 0 && intent.baseRevision >= revisionFloor &&
 		intent.baseRevision < replication_.revision() &&
 		intent.baseRevision <= replicationState.lastAcknowledgedRevision)
 	{
-		// The original revision was ACKed and every intervening publication was
-		// frame-only. Re-run the ordinary exact authority checks at today's
-		// revision; identity, actor, command ID and requested action stay intact.
+		// The original revision was ACKed, and since then only things moved
+		// that the native checks look at again (another merc's walk, say).
+		// Re-run the ordinary exact authority checks at today's revision;
+		// identity, actor, command ID and requested action stay intact.
 		executionIntent.baseRevision = replication_.revision();
 	}
 	const std::uint64_t expectedAfter = intent.commandId ==
@@ -1112,11 +1161,9 @@ FullEngineCoopTacticalServer::processIntent(
 	if (ingressResult.executionAttempted)
 	{
 		// Native execution may touch state before a receipt is available. Close
-		// the old window even on the early backpressure/error paths below, so
-		// another peer cannot normalize across this execution boundary.
-		invalidateCommandWindow();
-		const FullEngineCoopTacticalServerResult rebound = rebuildActorBindings();
-		if (rebound != FullEngineCoopTacticalServerResult::Success) return rebound;
+		// the turn-end window even on the early backpressure/error paths below,
+		// so another peer cannot end the turn across this execution boundary.
+		closeTurnEndWindow();
 	}
 	diagnostics.authorizationReason = ingressResult.authorization.reason;
 	if (ingressResult.decodeResult != TacticalIntentCodecResult::Success)
@@ -1152,7 +1199,11 @@ FullEngineCoopTacticalServer::processIntent(
 			nextAuthoritativeSequence_ == 0
 				? CoopTacticalIntentReceiptReason::AuthoritySequenceExhausted
 				: (privateInventoryRejected ? CoopTacticalIntentReceiptReason::RevisionMismatch
-					: CoopTacticalIntentReceiptReason::NotBaselineReady),
+					// The client sends a NotBaselineReady order again by itself,
+					// which must not carry it into another turn.
+					: (intent.turnSerial != replication_.turnSerial()
+						? CoopTacticalIntentReceiptReason::TurnMismatch
+						: CoopTacticalIntentReceiptReason::NotBaselineReady)),
 			0, simulationTick);
 		++diagnostics.inputsRejected;
 	}

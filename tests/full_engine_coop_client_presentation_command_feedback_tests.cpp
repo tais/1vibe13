@@ -368,7 +368,8 @@ bool SameLane(const LaneLine& first, const LaneLine& second)
 		first.length == second.length;
 }
 
-// The six refusals D2 (c) shows, with the strip's words.
+// The refusals D2 (c) shows, with the strip's words. NotBaselineReady only
+// arrives here once the client core has used up its own retries.
 const char* ExpectedLane(ReceiptStatus status, ReceiptReason reason)
 {
 	if (status == ReceiptStatus::Rejected)
@@ -383,6 +384,8 @@ const char* ExpectedLane(ReceiptStatus status, ReceiptReason reason)
 				return "Command rejected: actor not owned";
 			case ReceiptReason::ActorUnavailable:
 				return "Command rejected: actor unavailable";
+			case ReceiptReason::NotBaselineReady:
+				return "Command rejected: state catching up; retry";
 			default: return nullptr;
 		}
 	if (status == ReceiptStatus::Cancelled &&
@@ -425,8 +428,8 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 				exact = false;
 			if (std::strchr(line.text.data(), '%') != nullptr) noFormat = false;
 		}
-	CHECK(checked == 5 * 23 && shown == 6 && exact,
-		"exactly the six actionable refusals give a line, in the strip's words, marked by session, world and command");
+	CHECK(checked == 5 * 23 && shown == 7 && exact,
+		"exactly the seven actionable refusals give a line, in the strip's words, marked by session, world and command");
 	CHECK(untouched,
 		"every other status and reason gives no line and leaves the output untouched");
 	CHECK(noFormat, "no refusal line holds a format character for ScreenFeedback");

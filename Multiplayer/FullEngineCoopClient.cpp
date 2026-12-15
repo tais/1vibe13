@@ -798,7 +798,9 @@ FullEngineCoopClientResult FullEngineCoopClient::sendRetryIfCaughtUp() noexcept
 	if (!retryPending_) return FullEngineCoopClientResult::Success;
 	if (!hasAcceptedState_ || state_ != FullEngineCoopClientState::Active ||
 		acceptedState_.sessionEpoch != retryRefusal_.state.sessionEpoch ||
-		acceptedState_.worldGeneration != retryRefusal_.state.worldGeneration)
+		acceptedState_.worldGeneration != retryRefusal_.state.worldGeneration ||
+		// The turn went on meanwhile: the order was not meant for the next one.
+		acceptedState_.turnSerial != retryRefusal_.state.turnSerial)
 	{
 		endRetry();
 		return FullEngineCoopClientResult::Success;

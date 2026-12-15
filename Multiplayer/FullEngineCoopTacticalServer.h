@@ -351,8 +351,10 @@ private:
 		PeerRecord*& peer) noexcept;
 	FullEngineCoopTacticalServerResult rebuildActorBindings() noexcept;
 	bool peerCaughtUp(const PeerIdentity& peer) const noexcept;
-	bool peerCommandReady(const PeerIdentity& peer) const noexcept;
+	bool peerCommandReady(const PeerIdentity& peer,
+		std::uint64_t revisionFloor) const noexcept;
 	void invalidateCommandWindow() noexcept;
+	void closeTurnEndWindow() noexcept;
 	void rememberCommandSnapshot(const TacticalWorldSnapshot& snapshot) noexcept;
 	bool frameOnlyPublication(const TacticalWorldDelta& delta,
 		const TacticalWorldSnapshot& snapshot, std::uint64_t revision,
@@ -407,11 +409,14 @@ private:
 	std::size_t transientReceiptCount_ = 0;
 	TacticalWorldSnapshot baselineSnapshot_;
 	bool baselineSnapshotAvailable_ = false;
-	// Replication remains exact. Only a proven consecutive animation-frame-only
-	// lineage may normalize an already-ACKed command to the current revision.
+	// Replication remains exact. An already-ACKed command is normalized to the
+	// current revision when it was given after the last change of world,
+	// assignment, turn or interrupt (commandRevisionFloor_). One that ends the
+	// turn needs more: only animation frames changed since (turnEndRevisionFloor_).
 	TacticalWorldSnapshot commandSnapshot_;
 	std::uint64_t commandSnapshotRevision_ = 0;
 	std::uint64_t commandRevisionFloor_ = 0;
+	std::uint64_t turnEndRevisionFloor_ = 0;
 	std::uint64_t nextAuthoritativeSequence_ = 1;
 	std::uint64_t worldFrameSequence_ = 0;
 	FullEngineCoopTacticalInboundMessage deferredInbound_;

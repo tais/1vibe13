@@ -169,7 +169,7 @@ std::vector<std::uint8_t> BaselineBytes(std::uint64_t sessionEpoch,
 std::vector<std::uint8_t> DeltaBytes(std::uint64_t sessionEpoch,
 	std::uint64_t generation, std::uint64_t baseRevision,
 	std::uint64_t revision, std::uint64_t turn,
-	std::uint64_t deltaId)
+	std::uint64_t deltaId, std::uint64_t previousTurn = 0)
 {
 	CoopTacticalDelta envelope;
 	envelope.state.sessionEpoch = sessionEpoch;
@@ -183,6 +183,10 @@ std::vector<std::uint8_t> DeltaBytes(std::uint64_t sessionEpoch,
 	TacticalActorSnapshot actor = Actor(1);
 	actor.grid = static_cast<std::int32_t>(1001 + revision);
 	actor.direction = 3;
+	if (previousTurn != 0)
+		envelope.delta.events.push_back(TacticalTurnChangedEvent{
+			TacticalTurnSnapshot{true, true, 0, previousTurn},
+			TacticalTurnSnapshot{true, true, 1, turn}});
 	envelope.delta.events.push_back(TacticalActorUpdatedEvent{actor});
 	std::vector<std::uint8_t> bytes;
 	CHECK(EncodeCoopTacticalDelta(envelope, bytes) ==
@@ -894,6 +898,29 @@ void TestNotBaselineReadyRetriesTheSameCommand()
 		harness.wire.messages.size() == beforeHandOver &&
 		answers(17, CoopTacticalIntentReceiptReason::NotBaselineReady),
 		"a retry that cannot be sent leaves its refusal standing");
+}
+
+void TestNoRetryCarriesAnOrderIntoAnotherTurn()
+{
+	Harness harness;
+	const FullEngineCoopClientConfiguration configuration = Configuration();
+	const PeerIdentity peer = Identity(0x31);
+	ReachBaseline(harness, configuration, 300, peer, Token(0x61));
+	Activate(harness, 300, 10, 21, 4, 5);
+	CHECK(harness.client.sendIntent(TacticalEntityId{1, 1}, EndTurnTacticalIntent{}) ==
+		FullEngineCoopClientResult::Success, "a player ends the turn");
+	const CoopTacticalIntentReceiptBytes refused = ReceiptBytes(harness.client.acceptedState(), peer, 10, 11,
+		CoopTacticalIntentReceiptStatus::Rejected, CoopTacticalIntentReceiptReason::NotBaselineReady);
+	// The other player was first: the next turn arrives before the refusal.
+	const std::vector<std::uint8_t> nextTurn = DeltaBytes(300, 21, 4, 5, 6, 40, 5);
+	CHECK(harness.client.receiveDelta(nextTurn.data(), nextTurn.size()) == FullEngineCoopClientResult::Success &&
+		harness.client.acceptedState().turnSerial == 6, "the turn goes on");
+	const std::size_t sent = harness.wire.messages.size();
+	CHECK(harness.client.receiveIntentReceipt(refused.data(), refused.size()) == FullEngineCoopClientResult::Success &&
+		harness.wire.messages.size() == sent && !harness.client.retryPending() &&
+		harness.client.outstandingCommandId() == 0 && harness.client.hasLastIntentReceipt() &&
+		harness.client.lastIntentReceipt().reason == CoopTacticalIntentReceiptReason::NotBaselineReady,
+		"the late end of turn is not sent into the next one; its refusal is shown");
 }
 
 void TestDeltaChainAndOlderReceipt()
@@ -2795,6 +2822,7 @@ void TestPrivateInventoryMalformedPayloadsAndReassignment()
 int main()
 {
 	TestNotBaselineReadyRetriesTheSameCommand();
+	TestNoRetryCarriesAnOrderIntoAnotherTurn();
 	TestCampaignReceiptsDuringRetirement();
 	TestCampaignMeanwhileLifecycle();
 	TestCampaignBattleNoticeLifecycle();

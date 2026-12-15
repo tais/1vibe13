@@ -422,23 +422,31 @@ simulation command queue.
 
 The reusable authority gate remains exact. Before calling it, the dedicated
 coordinator may normalize an already acknowledged revision to the current
-revision only across a proven consecutive animation-frame-only lineage.
-`IsFrameOnlyTacticalWorldChange` compares the complete predecessor/result
-snapshots and their exact delta, allowing only
+revision. A monotonic command-revision floor (`commandRevisionFloor_`) says how
+far back: it rises with a new world, baseline, assignment, sector, turn or
+interrupt and with a revision gap, not when other mercs walk or act. The native
+preparation checks the order against the live state again.
+
+End Turn and the interrupt pass have a stricter floor (`turnEndRevisionFloor_`),
+because their native checks do not see that a merc still walks, and stock ignores
+D until the walk is over. They are normalized only across a proven consecutive
+animation-frame-only lineage. `IsFrameOnlyTacticalWorldChange` compares the
+complete predecessor/result snapshots and their exact delta, allowing only
 `presentation.animationFrame` to differ. Surface, palettes, precise position,
 lighting, turn/interrupt state, actor membership, equipment, and all other
-fields remain significant. A monotonic command-revision floor prevents a
-gameplay change followed by a reversal from reopening an older state.
+fields remain significant, and a gameplay change followed by a reversal does not
+reopen an older state.
 
-Normalization requires the original revision to be at or above that floor
+Normalization requires the original revision to be at or above the order's floor
 and no newer than that peer's acknowledged revision, with the same world and
-turn. Identity, actor, command cursor and action are never rewritten. The
+turn. An order from another turn is refused with `TurnMismatch`, which the client
+does not send again. Identity, actor, command cursor and action are never rewritten. The
 typed ingress revalidates structure and runs the unchanged exact authority and
-native execution checks. Revision gaps, unclassified delta-only publication,
-fallback/staged baselines, assignment or world changes, pending native work,
-and execution close the window. The execution barrier runs before receipt
-handling, including early backpressure when a native result is still pending;
-optional cache-allocation failure falls back to strict admission. The cache uses the trusted observer's canonical paired
+native execution checks. Unclassified delta-only publication, pending native
+work and execution close the stricter window too. The execution barrier runs
+before receipt handling, including early backpressure when a native result is
+still pending; optional cache-allocation failure falls back to strict admission
+for those two. The cache uses the trusted observer's canonical paired
 snapshot, not a client-supplied reconstruction. Replication ACKs, resync and
 checkpoint/drain readiness remain exact, and no wire format changes.
 
@@ -2095,8 +2103,8 @@ gameplay rejection or a revision/acknowledgement race. A consumed
 when the client has a valid presentation baseline; it is retried with a fresh
 command ID, never by replaying an Applied command. Eight fresh-view attempts
 per candidate bound this liveness check. Snapshot animation frames still share
-the replication revision, but the server now recognizes a consecutive
-frame-only command-equivalence window. Genuine gameplay-state races still
+the replication revision, but the server accepts an acknowledged revision from
+the same turn and interrupt. Genuine races still
 report "state catching up; retry"; the harness does not hide persistent
 rejection by retrying without a bound.
 It waits past the terminal Applied
