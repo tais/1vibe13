@@ -128,6 +128,28 @@ inline std::optional<CoopSession::CoopCampaignActionRequest> Answer(bool yes,
 	return request;
 }
 
+// Stock's question whether squads attack together (wall 2):
+// PossibleToCoordinateSimultaneousGroupArrivals' YES/NO box, asked when a
+// squad reaches hostiles while others are on their way there. YES waits for
+// them and NO attacks at once, as PlanSimultaneousGroupArrivalCallback does.
+inline bool Coordinating(const CoopSession::CoopCampaignStatus* status) noexcept
+{
+	using namespace CoopSession;
+	return status != nullptr && ValidCoopCampaignStatus(*status) && status->phase == CoopCampaignPhase::Strategic &&
+		!status->meanwhile.id && status->arrival.decision && status->arrival.kind == CoopCampaignArrivalKind::CoordinateAttack &&
+		status->arrival.stage == CoopCampaignArrivalStage::Pending;
+}
+inline std::optional<CoopSession::CoopCampaignActionRequest> Coordinate(bool yes,
+	const CoopSession::CoopCampaignStatus* status, bool usable, bool pending) noexcept
+{
+	if (!Coordinating(status) || !usable || pending) return {};
+	using Action = CoopSession::CoopCampaignAction;
+	CoopSession::CoopCampaignActionRequest request;
+	request.decision = status->arrival.decision;
+	request.action = yes ? Action::AcceptCoordination : Action::DeclineCoordination;
+	return request;
+}
+
 // Stock's notice when a squad comes upon someone it has not spoken to in the
 // wilderness (S4c): HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote's
 // box, OK where the route ends and Continue or Stop on the way. OK and

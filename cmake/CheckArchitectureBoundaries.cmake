@@ -7916,7 +7916,7 @@ require_ordered_fragments(coop_map_battle_model_source
   "request.action = yes ? Action::AcceptReinforcements : Action::DeclineReinforcements;")
 require_ordered_fragments(coop_map_battle_screen_source
   "The co-op Screen must ask the reinforcement question in stock's YES/NO box, in stock's text, and send only the box's answer"
-  "if (!MapReinforcementShown && !MapNoticeShown && !MapTimeLead.shown()) RenderFullEngineCoopClientMapAssignMessage(nullptr);"
+  "if (!MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown && !MapTimeLead.shown()) RenderFullEngineCoopClientMapAssignMessage(nullptr);"
   "GetSectorIDString(static_cast<INT16>(campaign->arrival.x), static_cast<INT16>(campaign->arrival.y), 0, sector, FALSE);"
   "swprintf(MapReinforcementText, gzCWStrings[0], sector);"
   "message.ok = pMessageStrings[MSG_YES];"
@@ -9182,7 +9182,7 @@ file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignAction.h" coop_map_edge_action
 require_ordered_fragments(coop_map_edge_action_source
   "ExitSector must name the exact group and the sector across one edge"
   "ExitSector = 21"
-  "action <= CoopCampaignAction::StopAutoBandage"
+  "action <= CoopCampaignAction::DeclineCoordination"
   "if (request.action == CoopCampaignAction::ExitSector)"
   "return request.decision && request.group.valid() && ValidCoopCampaignSector(request.destinationX, request.destinationY);"
   "if (request.action == CoopCampaignAction::ExitSector)"
@@ -21742,7 +21742,7 @@ extract_brace_bounded_slice(coop_arrival_movement_source "BOOLEAN PossibleToCoor
   coop_arrival_coordination "Cannot bound native arrival coordination")
 require_ordered_fragments(coop_arrival_coordination "Coordination must preserve native nearby-group detection before headless deferral"
   "pGroup->uiFlags |= GROUPFLAG_SIMULTANEOUSARRIVAL_CHECKED" "if( ubNumNearbyGroups )"
-  "DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::CoordinateAttack, pFirstGroup)" "gfWaitingForInput = TRUE"
+  "DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::CoordinateAttack, pFirstGroup, NULL, ubNumNearbyGroups)" "gfWaitingForInput = TRUE"
   "gPendingSimultaneousGroup.capture(pFirstGroup)" "DoMapMessageBox(")
 extract_brace_bounded_slice(coop_arrival_movement_source "BOOLEAN HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote( GROUP *pGroup )\n"
   coop_arrival_npc "Cannot bound native arrival NPC predicate")
@@ -21752,7 +21752,7 @@ require_ordered_fragments(coop_arrival_npc "NPC interception must follow native 
   "DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::WildernessNpc, pGroup)" "GetSectorIDString("
   "gGroupPrompting.capture(pGroup)" "DoScreenIndependantMessageBox(")
 extract_brace_bounded_slice(coop_arrival_source
-  "bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind kind, const GROUP* group,\n\tconst GROUP* dialogGroup) noexcept"
+  "bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind kind, const GROUP* group,\n\tconst GROUP* dialogGroup, unsigned otherSquads) noexcept"
   coop_arrival_defer "Cannot bound headless native arrival capture")
 require_ordered_fragments(coop_arrival_defer "Arrival capture lost worldless/binding gate, exact identity, FIFO or failure-closed capacity"
   "!bound || !IsDedicatedCoopStarterMissionMapReady()" "InterruptTime(); StopTimeCompression(); PauseGame()"
@@ -51572,6 +51572,148 @@ endforeach()
 foreach(wall4_probe_file IN ITEMS "full_engine_coop_installed_aim_landing.py" "test_full_engine_coop_installed_aim_landing.py")
   if(NOT EXISTS "${SOURCE_ROOT}/tests/${wall4_probe_file}")
     message(FATAL_ERROR "The wall 4 installed probe lost tests/${wall4_probe_file}")
+  endif()
+endforeach()
+
+# Wall 2: stock's "coordinate a simultaneous arrival?" when a squad reaches
+# hostiles while others are on their way there. The players answer it in
+# stock's box. YES runs stock's own planning (the squads arrive together at the
+# last one's minute), puts the first squad's mercs back on the road with their
+# group and proves one arrival event for every squad; NO queues that squad's
+# own battle and, as stock's NO, asks nothing about militia next door. The
+# server took no pause lock for the question, so neither answer releases one or
+# runs time.
+string(REPLACE "\r" "" wall2_movement "${coop_arrival_movement_source}")
+strip_cxx_comments(wall2_movement wall2_movement_code)
+extract_brace_bounded_slice(wall2_movement_code "BOOLEAN PlanHeadlessSimultaneousArrival( GROUP *pFirstGroup )"
+  wall2_plan "Cannot bound the headless simultaneous arrival")
+require_ordered_fragments(wall2_plan "The headless simultaneous arrival must be stock's own planning for exactly the asking squad"
+  "gPendingSimultaneousGroup.capture( pFirstGroup )" "PrepareGroupsForSimultaneousArrival();"
+  "gPendingSimultaneousGroup.reset();" "return pFirstGroup->fBetweenSectors;")
+foreach(wall2_forbidden IN ITEMS "PauseGame" "PauseState" "PrepareForPreBattleInterface" "MessageBox")
+  string(FIND "${wall2_plan}" "${wall2_forbidden}" wall2_forbidden_at)
+  if(NOT wall2_forbidden_at EQUAL -1)
+    message(FATAL_ERROR "The headless simultaneous arrival must leave the clock, the boxes and the battle to the co-op owner; found '${wall2_forbidden}'")
+  endif()
+endforeach()
+strip_cxx_comments(coop_arrival_source wall2_owner_code)
+require_ordered_fragments(wall2_owner_code "The coordination question must tell bloodcats by stock's code and one squad from several"
+  "static_assert(CoopSession::CoopCampaignBloodcatLairCode == ENTERING_BLOODCAT_LAIR_CODE,"
+  "bool ArrivesOnceAt(const GROUP& group, std::uint32_t minute) noexcept"
+  "return group.fBetweenSectors && group.uiArrivalTime == minute && arrivals == 1 && exact == 1;"
+  "captured.severalSquads = decision->severalSquads;"
+  "candidate.severalSquads = kind == DedicatedCoopArrivalKind::CoordinateAttack && otherSquads > 1;")
+extract_brace_bounded_slice(wall2_owner_code
+  "DedicatedCoopArrivalCoordinationResult AnswerDedicatedCoopArrivalCoordination(std::uint64_t decision, bool together) noexcept"
+  wall2_answer "Cannot bound the coordination answer")
+require_ordered_fragments(wall2_answer "The coordination answer lost its exact request/context proof, stock's NO without the militia question, stock's YES with its mercs on the road, or the one-arrival proof"
+  "decision != pending.id" "pending.kind != DedicatedCoopArrivalKind::CoordinateAttack"
+  "gfProcessingGameEvents || GetWorldTotalSeconds() != pending.worldSeconds" "ResolveJa2StrategicGroup(pending.group)"
+  "group->usGroupTeam != OUR_TEAM || !group->pPlayerList || group->fVehicle"
+  "if (!together)" "consume();" "DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::Battle, group, group);"
+  "battle.reinforcement = NativePreBattleReinforcement::Declined;" "return Result::Applied;"
+  "if (!count || minute <= GetWorldTotalMin()" "PlanHeadlessSimultaneousArrival(group)"
+  "actor->deployment().beginStrategicTransit();" "if (planned && GetGroupMercPathPtr(group))"
+  "AddSectorToFrontOfMercPathForAllSoldiersInGroup(group, group->ubSectorX, group->ubSectorY);"
+  "planned = planned && ArrivesOnceAt(*group, minute);"
+  "ArrivesOnceAt(*others[i], minute);" "if (!planned)"
+  "bound->failure_ = \"coordinated arrival could not be scheduled\";" "consume();" "PauseGame();" "return Result::Applied;")
+foreach(wall2_forbidden IN ITEMS "UnPauseGame" "UnLockPauseState" "StartTimeCompression" "SetGameTimeCompressionLevel")
+  string(FIND "${wall2_answer}" "${wall2_forbidden}" wall2_forbidden_at)
+  if(NOT wall2_forbidden_at EQUAL -1)
+    message(FATAL_ERROR "The coordination answer must leave time to the time leader; found '${wall2_forbidden}'")
+  endif()
+endforeach()
+require_ordered_fragments(dedicated_live_runtime_code "The runtime must give both coordination answers to the arrival owner"
+  "case Action::AcceptCoordination:" "case Action::DeclineCoordination:"
+  "AnswerDedicatedCoopArrivalCoordination(request.decision," "request.action == Action::AcceptCoordination);"
+  "result == Code::Failed ? Outcome::Failed")
+foreach(wall2_wire IN ITEMS
+    "Multiplayer/CoopCampaignAction.h|AcceptCoordination = 24, DeclineCoordination = 25"
+    "Multiplayer/CoopCampaignAction.h|action <= CoopCampaignAction::DeclineCoordination;"
+    "Multiplayer/CoopCampaignAction.h|return arrival.kind == CoopCampaignArrivalKind::CoordinateAttack && arrival.stage == CoopCampaignArrivalStage::Pending"
+    "Multiplayer/CoopCampaignArrival.h|inline constexpr std::uint8_t CoopCampaignBloodcatLairCode = 7;"
+    "Multiplayer/CoopCampaignArrival.h|(value.severalSquads && value.kind != CoopCampaignArrivalKind::CoordinateAttack)"
+    "Multiplayer/CoopCampaignArrival.h|(candidate.kind != CoopCampaignArrivalKind::CoordinateAttack || candidate.encounterCode == previous.encounterCode);"
+    "Multiplayer/CoopCampaignStatus.h|(arrival.severalSquads ? 64 : 0);"
+    "Multiplayer/CoopCampaignStatus.h|(bytes[74] & ~127u)"
+    "Multiplayer/CoopCampaignStatus.h|arrival.severalSquads = (bytes[74] & 64) != 0;")
+  string(FIND "${wall2_wire}" "|" wall2_bar)
+  string(SUBSTRING "${wall2_wire}" 0 ${wall2_bar} wall2_wire_file)
+  math(EXPR wall2_bar "${wall2_bar} + 1")
+  string(SUBSTRING "${wall2_wire}" ${wall2_bar} -1 wall2_wire_fragment)
+  file(READ "${SOURCE_ROOT}/${wall2_wire_file}" wall2_wire_source)
+  string(FIND "${wall2_wire_source}" "${wall2_wire_fragment}" wall2_wire_at)
+  if(wall2_wire_at EQUAL -1)
+    message(FATAL_ERROR "The coordination question's wire lost '${wall2_wire_fragment}' in ${wall2_wire_file}")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapBattle.h" wall2_box)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" wall2_screen)
+strip_cxx_comments(wall2_box wall2_box_code)
+strip_cxx_comments(wall2_screen wall2_screen_code)
+require_ordered_fragments(wall2_box_code "The coordination question must ask only for its own decision on the map, and send stock's two answers for it"
+  "inline bool Coordinating(const CoopSession::CoopCampaignStatus* status) noexcept"
+  "status->arrival.kind == CoopCampaignArrivalKind::CoordinateAttack &&"
+  "status->arrival.stage == CoopCampaignArrivalStage::Pending;"
+  "if (!Coordinating(status) || !usable || pending) return {};"
+  "request.decision = status->arrival.decision;"
+  "request.action = yes ? Action::AcceptCoordination : Action::DeclineCoordination;")
+require_ordered_fragments(wall2_screen_code "The Screen must ask the coordination question in stock's YES/NO box and text, and send only the box's answer"
+  "gpStrategicString[arrival.severalSquads ? STR_DETECTED_PLURAL : STR_DETECTED_SINGULAR]"
+  "CoopCampaignBloodcatLairCode ? STR_PB_BLOODCATS : STR_PB_ENEMIES"
+  "gpStrategicString[STR_COORDINATE]" "message.ok = pMessageStrings[MSG_YES];" "message.no = pMessageStrings[MSG_NO];"
+  "MapCoordinationShown = MapShown && FullEngineCoopClientMapBattle::Coordinating(campaign) && FullEngineCoopClientMapAssignReady();"
+  "std::int32_t MapYesNoAnswer(const InputAtom& event, std::int32_t& held) noexcept"
+  "const std::int32_t answer = MapYesNoAnswer(event, MapReinforcementPressed);"
+  "if (!MapCoordinationShown || !GetFullEngineCoopClientMapAssignDrawn().message) return false;"
+  "const std::int32_t answer = MapYesNoAnswer(event, MapCoordinationPressed);"
+  "FullEngineCoopClientMapBattle::Coordinate(answer == 0, campaign, inputs.usable, inputs.pending);"
+  "RenderMapCoordination(haveCampaign ? &campaign : nullptr);"
+  "if (HandleMapCoordinationInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;"
+  "if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMissionPolicy.h" wall2_resume)
+strip_cxx_comments(wall2_resume wall2_resume_code)
+string(FIND "${wall2_resume_code}" "evidence.traverseMinutes == 0" wall2_resume_at)
+if(NOT wall2_resume_at EQUAL -1)
+  message(FATAL_ERROR "A resume must take a squad that waits on the road: stock leaves its travel time at 0")
+endif()
+file(READ "${SOURCE_ROOT}/tests/native_coop_arrival_tests.cpp" wall2_tests)
+file(READ "${SOURCE_ROOT}/CMakeLists.txt" wall2_root_build)
+file(READ "${SOURCE_ROOT}/tests/CMakeLists.txt" wall2_probe_build)
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_entry.cpp" wall2_fixture)
+require_ordered_fragments(wall2_tests "Wall 2 native tests lost an answer, its refusals, the shared arrival or the missing militia question"
+  "option(\"--coordinate-together\")" "option(\"--coordinate-alone\")"
+  "stock asks when the first squad arrives" "a changed context refuses both answers and changes nothing"
+  "time stays paused and the second squad keeps coming" "the first squad waits on the road for the second's minute"
+  "its merc travels with it" "both arrive at once, with no second question" "waiting trains nobody"
+  "NO starts the first squad's own battle" "gGameExternalOptions.gfAllowReinforcements = TRUE;"
+  "the battle has both squads after YES and only the first after NO"
+  "several squads and bloodcats reach the clients" "YES needs somebody to wait for"
+  "its route starts again from the sector it waits in" "with the enemies gone the squad goes on to the end of its route"
+  "and the squad takes its next order" "the squad that came in the same minute stays in the sector"
+  "all three squads fight in it" "each squad goes back the way it came")
+foreach(wall2_case IN ITEMS "coordinate-together" "coordinate-alone" "coordinate-onward" "coordinate-three")
+  string(FIND "${wall2_root_build}" "${wall2_case}" wall2_case_at)
+  if(wall2_case_at EQUAL -1)
+    message(FATAL_ERROR "The wall 2 native case '${wall2_case}' must stay registered")
+  endif()
+endforeach()
+require_ordered_fragments(wall2_probe_build "The wall 2 installed probe's helper tests must stay registered"
+  "NAME full_engine_coop_installed_coordination_probe"
+  "-p test_full_engine_coop_installed_coordination.py)")
+extract_brace_bounded_slice(wall2_fixture "void PollCoordinationSeed()" wall2_fixture_slice "Cannot bound the wall 2 seeding hook")
+require_ordered_fragments(wall2_fixture_slice "The wall 2 seeding hook must stay opt-in and only split the squad and garrison the sector"
+  "std::getenv(\"JA2_COOP_ENTRY_COORDINATION\")" "ApplyDedicatedCoopAssignment(members[i]," "battle.ubNumTroops = 3;")
+foreach(wall2_fixture_forbidden IN ITEMS "AnswerDedicatedCoopArrivalCoordination" "StartDedicatedCoopTravel" "PlanHeadlessSimultaneousArrival")
+  string(FIND "${wall2_fixture_slice}" "${wall2_fixture_forbidden}" wall2_fixture_forbidden_at)
+  if(NOT wall2_fixture_forbidden_at EQUAL -1)
+    message(FATAL_ERROR "The players send the squads and answer the question in the wall 2 probe; the hook must not call '${wall2_fixture_forbidden}'")
+  endif()
+endforeach()
+foreach(wall2_probe_file IN ITEMS "full_engine_coop_installed_coordination.py" "test_full_engine_coop_installed_coordination.py")
+  if(NOT EXISTS "${SOURCE_ROOT}/tests/${wall2_probe_file}")
+    message(FATAL_ERROR "The wall 2 installed probe lost tests/${wall2_probe_file}")
   endif()
 endforeach()
 

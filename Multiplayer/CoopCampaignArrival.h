@@ -14,6 +14,10 @@ enum class CoopCampaignArrivalStage : std::uint8_t
 	None, Pending, Prepared, ReinforcementsRequired, Unsupported, Failed
 };
 
+// Stock's ENTERING_BLOODCAT_LAIR_CODE: the coordination question then names
+// bloodcats instead of enemies.
+inline constexpr std::uint8_t CoopCampaignBloodcatLairCode = 7;
+
 // The front of the server's native decision queue, not a command, an enemy
 // roster or an authorization grant. Native choices describe the preparation
 // result; each eventual action still needs policy and fresh native validation.
@@ -37,6 +41,10 @@ struct CoopCampaignArrival
 	// HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote reads it. 0 for
 	// every other kind.
 	std::uint8_t squad = 0;
+	// A coordination question (wall 2): more than one other squad is on its way
+	// to the sector, for stock's singular or plural text. Its encounterCode is
+	// 0, or CoopCampaignBloodcatLairCode for bloodcats.
+	bool severalSquads = false;
 };
 
 inline bool SameCoopCampaignArrival(const CoopCampaignArrival& a, const CoopCampaignArrival& b) noexcept
@@ -46,7 +54,8 @@ inline bool SameCoopCampaignArrival(const CoopCampaignArrival& a, const CoopCamp
 		a.pendingCount == b.pendingCount && a.involvedMercs == b.involvedMercs && a.uninvolvedMercs == b.uninvolvedMercs &&
 		a.finalDestination == b.finalDestination && a.nativeAutoResolve == b.nativeAutoResolve &&
 		a.nativeEnterSector == b.nativeEnterSector && a.nativeRetreat == b.nativeRetreat && a.nativePlacement == b.nativePlacement &&
-		a.enemies == b.enemies && a.militia == b.militia && a.enemiesKnown == b.enemiesKnown && a.squad == b.squad;
+		a.enemies == b.enemies && a.militia == b.militia && a.enemiesKnown == b.enemiesKnown && a.squad == b.squad &&
+		a.severalSquads == b.severalSquads;
 }
 
 inline bool ValidCoopCampaignArrival(const CoopCampaignArrival& value) noexcept
@@ -56,8 +65,10 @@ inline bool ValidCoopCampaignArrival(const CoopCampaignArrival& value) noexcept
 		value.stage < CoopCampaignArrivalStage::Pending || value.stage > CoopCampaignArrivalStage::Failed ||
 		value.x < 1 || value.x > 16 || value.y < 1 || value.y > 16 || value.z > 3 ||
 		!value.pendingCount || value.pendingCount > 256 ||
-		((value.finalDestination || value.squad) && value.kind != CoopCampaignArrivalKind::WildernessNpc)) return false;
-	if (value.kind != CoopCampaignArrivalKind::Battle && (value.encounterCode ||
+		((value.finalDestination || value.squad) && value.kind != CoopCampaignArrivalKind::WildernessNpc) ||
+		(value.severalSquads && value.kind != CoopCampaignArrivalKind::CoordinateAttack)) return false;
+	if (value.kind != CoopCampaignArrivalKind::Battle && ((value.encounterCode &&
+		(value.kind != CoopCampaignArrivalKind::CoordinateAttack || value.encounterCode != CoopCampaignBloodcatLairCode)) ||
 		value.stage == CoopCampaignArrivalStage::Prepared || value.stage == CoopCampaignArrivalStage::ReinforcementsRequired)) return false;
 	if (value.stage == CoopCampaignArrivalStage::Prepared)
 		return value.involvedMercs && value.involvedMercs + value.uninvolvedMercs <= 256 &&
@@ -77,7 +88,9 @@ inline bool ValidCoopCampaignArrivalReplacement(const CoopCampaignArrival& previ
 	if (!candidate.decision || candidate.decision > lastDecision) return true;
 	return candidate.decision == lastDecision && candidate.decision == previous.decision &&
 		candidate.kind == previous.kind && candidate.x == previous.x && candidate.y == previous.y &&
-		candidate.z == previous.z && candidate.finalDestination == previous.finalDestination && candidate.squad == previous.squad;
+		candidate.z == previous.z && candidate.finalDestination == previous.finalDestination && candidate.squad == previous.squad &&
+		candidate.severalSquads == previous.severalSquads &&
+		(candidate.kind != CoopCampaignArrivalKind::CoordinateAttack || candidate.encounterCode == previous.encounterCode);
 }
 }
 #endif

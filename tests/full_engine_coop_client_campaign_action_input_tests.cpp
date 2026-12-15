@@ -802,6 +802,36 @@ void MapReinforcement()
 	CHECK(!Battle::Asking(&npc.status), "only a battle asks it");
 }
 
+// Stock's question whether squads attack together (wall 2): when its box asks,
+// and what YES and NO send.
+void MapCoordination()
+{
+	namespace Battle = FullEngineCoopClientMapBattle;
+	Fixture idle;
+	CHECK(!Battle::Coordinating(&idle.status) && !Battle::Coordinating(nullptr) && !Battle::Coordinate(true, &idle.status, true, false),
+		"no question without a squad waiting on it");
+	Fixture f;
+	f.status.arrival.decision = 5; f.status.arrival.kind = CoopCampaignArrivalKind::CoordinateAttack;
+	f.status.arrival.stage = CoopCampaignArrivalStage::Pending;
+	f.status.arrival.x = 9; f.status.arrival.y = 2; f.status.arrival.pendingCount = 1; f.status.arrival.severalSquads = true;
+	CHECK(Battle::Coordinating(&f.status) && !Battle::Asking(&f.status) && !Battle::Noticing(&f.status) && !Battle::Shown(&f.status),
+		"it is none of the other boxes");
+	auto request = Battle::Coordinate(true, &f.status, true, false);
+	CHECK(request && request->action == CoopCampaignAction::AcceptCoordination && request->decision == 5 && !request->group.valid() &&
+		!request->sessionEpoch && !request->requestId, "YES waits for the others; the core owns the authority fields");
+	request = Battle::Coordinate(false, &f.status, true, false);
+	CHECK(request && request->action == CoopCampaignAction::DeclineCoordination && request->decision == 5, "NO attacks at once");
+	CHECK(!Battle::Coordinate(true, &f.status, false, false) && !Battle::Coordinate(false, &f.status, true, true),
+		"no answer from a player who may not act, nor beside a request in flight");
+	CHECK(!Battle::Answer(true, &f.status, true, false) && !Battle::Notice(true, &f.status, true, false), "the other boxes cannot answer it");
+	Fixture failed = f; failed.status.arrival.stage = CoopCampaignArrivalStage::Failed;
+	Fixture scene = f; scene.status.meanwhile.id = 1;
+	Fixture tactical = f; tactical.status.phase = CoopCampaignPhase::Tactical;
+	Fixture battle; battle.battle();
+	for (const auto* other : {&failed, &scene, &tactical, &battle})
+		CHECK(!Battle::Coordinating(&other->status), "no box for a failed decision, under a scene, off the map or for a battle");
+}
+
 // Stock's notice that a squad has noticed someone (S4c): when its box stands,
 // and what OK, Continue and Stop send.
 void MapNotice()
@@ -2078,4 +2108,4 @@ void MapEta()
 		"the plot's end clears the box");
 }
 
-int main() { MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapNotice(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); return failures ? 1 : 0; }

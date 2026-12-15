@@ -290,6 +290,9 @@ void CheckMembersOfMvtGroupAndComplainAboutBleeding( TacticalActor *pSoldier );
 void HandleArrivalOfReinforcements( GROUP *pGroup );
 
 void PlanSimultaneousGroupArrivalCallback( UINT8 bMessageValue );
+// Dedicated co-op: the players' YES to that question for the exact squad the
+// server holds it for. Stock's plan, without the pause stock's box took.
+BOOLEAN PlanHeadlessSimultaneousArrival( GROUP *pFirstGroup );
 
 //When groups meet up, then it is possible that they may join up.	This only happens if
 //the groups were separated because of singular tactical/exitgrid traversal, and the timing

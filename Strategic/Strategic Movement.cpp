@@ -2775,7 +2775,7 @@ BOOLEAN PossibleToCoordinateSimultaneousGroupArrivals( GROUP *pFirstGroup )
 
 	if( ubNumNearbyGroups )
 	{
-		if (DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::CoordinateAttack, pFirstGroup))
+		if (DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::CoordinateAttack, pFirstGroup, NULL, ubNumNearbyGroups))
 		{
 			gfWaitingForInput = TRUE;
 			return TRUE;
@@ -2846,6 +2846,18 @@ void PlanSimultaneousGroupArrivalCallback( UINT8 bMessageValue )
 
 	UnLockPauseState();
 	UnPauseGame();
+}
+
+// Dedicated co-op: PlanSimultaneousGroupArrivalCallback's YES without its box.
+// The server took no pause lock for the question, so none is released here, and
+// only the time leader runs time again.
+BOOLEAN PlanHeadlessSimultaneousArrival( GROUP *pFirstGroup )
+{
+	if( !pFirstGroup || !gPendingSimultaneousGroup.capture( pFirstGroup ) )
+		return FALSE;
+	PrepareGroupsForSimultaneousArrival();
+	gPendingSimultaneousGroup.reset();
+	return pFirstGroup->fBetweenSectors;
 }
 
 void DelayEnemyGroupsIfPathsCross( GROUP *pPlayerGroup )

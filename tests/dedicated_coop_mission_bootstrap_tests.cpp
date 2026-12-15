@@ -733,8 +733,11 @@ void TestEstablishedGroupTravelConsistency()
 		"an arrival due exactly at the paused boundary remains pending without being executed");
 	group = valid;
 	group.traverseMinutes = 0;
+	Check(DedicatedCoopEstablishedGroupConsistent(group),
+		"a squad waiting to arrive with others has no travel time of its own, as in stock");
+	group.arrivalEvents = group.matchingArrivalEvents = 0;
 	Check(!DedicatedCoopEstablishedGroupConsistent(group),
-		"travel requires a nonzero native traversal duration");
+		"but it still needs its one arrival event");
 	group = valid;
 	group.traverseMinutes = std::numeric_limits<std::uint32_t>::max();
 	Check(!DedicatedCoopEstablishedGroupConsistent(group),

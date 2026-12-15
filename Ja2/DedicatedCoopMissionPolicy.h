@@ -348,9 +348,10 @@ inline constexpr bool DedicatedCoopEstablishedGroupConsistent(
 		return false;
 	if (!evidence.betweenSectors)
 		return evidence.arrivalEvents == 0 && evidence.matchingArrivalEvents == 0;
+	// No travel time is stock's too: a squad that waits to arrive with others
+	// (wall 2) stands between sectors with only its arrival to come.
 	if (evidence.z != 0 || evidence.nextX < 1 || evidence.nextX > 16 ||
 		evidence.nextY < 1 || evidence.nextY > 16 ||
-		evidence.traverseMinutes == 0 ||
 		evidence.traverseMinutes == std::numeric_limits<std::uint32_t>::max() ||
 		evidence.arrivalMinutes == 0 ||
 		evidence.arrivalMinutes > std::numeric_limits<std::uint32_t>::max() / 60u ||

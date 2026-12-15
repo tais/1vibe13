@@ -29,6 +29,9 @@ struct DedicatedCoopArrivalDecision
 	// A wilderness notice's squad: the first merc's assignment when the notice
 	// came, the number stock's text names.
 	std::uint8_t squad = 0;
+	// A coordination question: more than one other squad is on its way, for
+	// stock's singular or plural text.
+	bool severalSquads = false;
 	// Arrival cleanup clears group flags before the later headless preparation.
 	bool justRetreated = false, highPotentialForAmbush = false, autoAmbush = false, cantRetreat = false;
 	// The players' answer to the stock militia reinforcement question.
@@ -50,6 +53,11 @@ enum class DedicatedCoopArrivalReplyResult : std::uint8_t
 {
 	Applied, NotPending, StaleDecision, NativeContextUnavailable,
 	GroupChanged, UnsupportedDecision
+};
+enum class DedicatedCoopArrivalCoordinationResult : std::uint8_t
+{
+	Applied, NotPending, StaleDecision, NativeContextUnavailable,
+	GroupChanged, UnsupportedDecision, Failed
 };
 enum class DedicatedCoopArrivalPrepareResult : std::uint8_t
 {
@@ -98,7 +106,7 @@ public:
 	// Campaign shutdown only. Never reuse request IDs in the same runtime.
 	void reset() noexcept;
 private:
-	friend bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind, const GROUP*, const GROUP*) noexcept;
+	friend bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind, const GROUP*, const GROUP*, unsigned) noexcept;
 	friend void UnbindDedicatedCoopArrivalState(DedicatedCoopArrivalState&) noexcept;
 	friend DedicatedCoopArrivalReplyResult ReplyToDedicatedCoopArrival(std::uint64_t, DedicatedCoopArrivalReply) noexcept;
 	friend DedicatedCoopArrivalPrepareResult PrepareDedicatedCoopArrivalBattle(std::uint64_t, NativePreBattlePreparation&) noexcept;
@@ -106,6 +114,7 @@ private:
 	friend DedicatedCoopArrivalRetreatResult RetreatFromDedicatedCoopArrivalBattle(std::uint64_t) noexcept;
 	friend DedicatedCoopMilitiaBattleResult ResolveDedicatedCoopMilitiaBattle(std::uint64_t, DedicatedCoopMilitiaBattleOutcome&) noexcept;
 	friend DedicatedCoopArrivalPrepareResult AnswerDedicatedCoopArrivalReinforcements(std::uint64_t, bool, NativePreBattlePreparation&) noexcept;
+	friend DedicatedCoopArrivalCoordinationResult AnswerDedicatedCoopArrivalCoordination(std::uint64_t, bool) noexcept;
 	std::array<DedicatedCoopArrivalDecision, Capacity> decisions_{};
 	std::size_t count_ = 0;
 	std::uint64_t nextId_ = 1;
@@ -124,8 +133,9 @@ bool UsesCheckedDedicatedCoopAimArrivals() noexcept;
 // Called only after native NPC/battle/coordination rules detect an interaction.
 // True means the headless host handled it (including fail-closed capture errors);
 // false leaves the normal GUI path in charge. Always pauses a handled arrival.
+// otherSquads is stock's count of the squads a coordination question is about.
 bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind kind, const GROUP* group,
-	const GROUP* dialogGroup = nullptr) noexcept;
+	const GROUP* dialogGroup = nullptr, unsigned otherSquads = 0) noexcept;
 // Peaceful play in a loaded sector runs the clock, and no stock box can be
 // answered there. A battle arriving elsewhere is postponed one game minute,
 // as stock postpones one during a battle, and marks that it wants the map:
@@ -155,7 +165,7 @@ DedicatedCoopAimLandingWait PostponeDedicatedCoopAimLanding(const CampaignAimArr
 void ReportDedicatedCoopAimLanding(const CampaignAimArrivalResult& result) noexcept;
 // Internal native entry, not exposed to peers. Only final NPC acknowledgment or
 // stopping an NPC-interrupted route is supported. Battles and coordination stay
-// pending: preparation is separate and does not make the player's choice.
+// pending here: each has its own entry below.
 // Replies never resume time, choose a battle result or rebuild a multi-leg path.
 DedicatedCoopArrivalReplyResult ReplyToDedicatedCoopArrival(std::uint64_t decision,
 	DedicatedCoopArrivalReply reply) noexcept;
@@ -178,6 +188,13 @@ DedicatedCoopArrivalRetreatResult RetreatFromDedicatedCoopArrivalBattle(std::uin
 // accepting moves the neighbouring militia in as the stock Yes button does.
 DedicatedCoopArrivalPrepareResult AnswerDedicatedCoopArrivalReinforcements(std::uint64_t decision, bool accept,
 	NativePreBattlePreparation& output) noexcept;
+// The players' answer to stock's "coordinate a simultaneous arrival?" (wall
+// 2). Together: the squad goes back on the road and arrives with the last of
+// the others, at stock's own minute. Alone: the question becomes the battle
+// stock's NO starts, as a later decision, without the militia question. Time
+// stays paused either way.
+DedicatedCoopArrivalCoordinationResult AnswerDedicatedCoopArrivalCoordination(std::uint64_t decision,
+	bool together) noexcept;
 // Runs the stock autoresolve of the front militia battle headless and applies
 // it (casualties, promotions, loyalty, enemy losses, battle time), consuming
 // the decision. Context refusals have no side effects; anything else that does

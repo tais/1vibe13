@@ -248,10 +248,10 @@ void TestArrivalCodecAndText()
 	CHECK(DecodeCoopCampaignStatus(bytes.data(), bytes.size(), out) && SameCoopCampaignStatus(s, out), "arrival metadata roundtrips with the coherent clock");
 	for (unsigned at : {74u,86u,87u,88u,89u,90u,91u,92u,93u})
 	{
-		auto bad = bytes; bad[at] |= at == 74 ? 64 : 32; out = s;
+		auto bad = bytes; bad[at] |= at == 74 ? 128 : 32; out = s;
 		CHECK(!DecodeCoopCampaignStatus(bad.data(), bad.size(), out) && SameCoopCampaignStatus(s, out), "reserved arrival bits/bytes rejected transactionally");
 	}
-	for (unsigned fault = 0; fault < 21; ++fault)
+	for (unsigned fault = 0; fault < 22; ++fault)
 	{
 		auto bad = s;
 		switch (fault)
@@ -280,6 +280,7 @@ void TestArrivalCodecAndText()
 				bad.arrival.nativeEnterSector = bad.arrival.nativeRetreat = bad.arrival.nativePlacement = false;
 				bad.arrival.enemies = 0; bad.arrival.enemiesKnown = false; break;
 			case 20: bad.arrival.squad = 1; break;  // only a wilderness notice names a squad (S4c)
+			case 21: bad.arrival.severalSquads = true; break;  // only a coordination question counts them (wall 2)
 		}
 		auto encoded = bytes;
 		CHECK(!EncodeCoopCampaignStatus(bad, encoded) && encoded == bytes, "invalid native decision/clock combination cannot replace the observation");
@@ -313,6 +314,34 @@ void TestArrivalCodecAndText()
 		auto other = a; other.squad = 3;
 		CHECK(!SameCoopCampaignArrival(a, other) && !ValidCoopCampaignArrivalReplacement(a, other, a.decision) &&
 			ValidCoopCampaignArrivalReplacement(a, a, a.decision), "a decision cannot change the squad it names");
+	}
+	// The coordination question (wall 2) carries stock's wording: one or several
+	// other squads in byte 74's bit 64, and bloodcats as their encounter code.
+	{
+		auto question = s; auto& a = question.arrival;
+		a = {}; a.decision = 6; a.kind = Kind::CoordinateAttack; a.stage = Stage::Pending; a.x = 9; a.y = 2; a.pendingCount = 1;
+		CHECK(EncodeCoopCampaignStatus(question, bytes) && bytes[74] == 0 && bytes[78] == 0, "one other squad and enemies need no flag");
+		const auto one = a;
+		a.severalSquads = true; a.encounterCode = CoopCampaignBloodcatLairCode;
+		CHECK(EncodeCoopCampaignStatus(question, bytes) && bytes[74] == 64 && bytes[78] == 7 &&
+			DecodeCoopCampaignStatus(bytes.data(), bytes.size(), out) && SameCoopCampaignStatus(question, out) &&
+			out.arrival.severalSquads, "several squads and bloodcats roundtrip");
+		CHECK(!SameCoopCampaignArrival(a, one) && !ValidCoopCampaignArrivalReplacement(one, a, one.decision) &&
+			ValidCoopCampaignArrivalReplacement(a, a, a.decision), "a decision cannot change the question it asks");
+		for (const bool squads : {true, false})
+		{
+			auto changed = a;
+			if (squads) changed.severalSquads = false; else changed.encounterCode = 0;
+			CHECK(ValidCoopCampaignArrival(changed) && !ValidCoopCampaignArrivalReplacement(a, changed, a.decision),
+				"neither the number of squads nor the enemy changes under one decision");
+		}
+		for (std::uint8_t code : {std::uint8_t(1), std::uint8_t(6), std::uint8_t(8)})
+		{
+			auto bad = a; bad.encounterCode = code;
+			CHECK(!ValidCoopCampaignArrival(bad), "the question names no other encounter");
+		}
+		auto notice = a; notice.kind = Kind::WildernessNpc; notice.severalSquads = false;
+		CHECK(!ValidCoopCampaignArrival(notice), "a wilderness notice has no encounter");
 	}
 	s.arrival = {};
 	text = BuildFullEngineCoopClientCampaignStatusText(&s, true);

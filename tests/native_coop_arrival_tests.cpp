@@ -91,7 +91,9 @@ int main(int argc, char** argv)
 	const bool retreatWarningFailure = option("--retreat-warning-failure");
 	const bool retreatFailure = option("--retreat-failure") || retreatWarningFailure;
 	const bool battle = option("--battle") || ambush || deployment || scout || retreated || concealed || reinforcements || randomFailure || retreatAction || retreatFailure;
-	const bool coordinate = argc == 2 && std::strcmp(argv[1], "--coordinate") == 0;
+	const bool together = option("--coordinate-together"), alone = option("--coordinate-alone");
+	const bool onward = option("--coordinate-onward"), three = option("--coordinate-three");
+	const bool coordinate = option("--coordinate") || together || alone || onward || three;
 	const bool nonfinal = argc == 2 && std::strcmp(argv[1], "--nonfinal") == 0;
 	const bool stale = argc == 2 && std::strcmp(argv[1], "--stale") == 0;
 	const bool capacity = argc == 2 && std::strcmp(argv[1], "--capacity") == 0;
@@ -191,7 +193,7 @@ int main(int argc, char** argv)
 		StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].bNameId = BLANK_SECTOR;
 	}
 	npc.sSectorX = 10;
-	const auto start = StartDedicatedCoopTravel(identity, 10, 1);
+	const auto start = StartDedicatedCoopTravel(identity, onward ? 11 : 10, 1);
 	CHECK(start.code == DedicatedCoopTravelStartCode::Started, "native adjacent leg starts");
 	if (coordinate)
 	{
@@ -230,6 +232,179 @@ int main(int argc, char** argv)
 		gGarrisonGroup = nullptr; giGarrisonArraySize = 0;
 		return failures ? 1 : 0;
 	};
+	if (together || alone)
+	{
+		// Two squads of mercs on the way to the same enemy sector, ten minutes
+		// apart: stock's "coordinate a simultaneous arrival?" (wall 2).
+		using Answer = DedicatedCoopArrivalCoordinationResult;
+		using ArrivalKind = CoopSession::CoopCampaignArrivalKind;
+		// After YES the wait is longer than stock's 30-minute warning.
+		const UINT32 first = start.arrivalMinutes, last = first + (together ? 45 : 10);
+		auto& merc = *repository.resolve(0); auto& other = *repository.resolve(1);
+		group.ubGroupSize = 1; members[0].next = nullptr;
+		later.usGroupTeam = OUR_TEAM; later.ubTransportationMask = FOOT; later.pPlayerList = &members[1];
+		other.deployment().groupId() = 21; other.deployment().setSector(11, 1, 0); other.deployment().beginStrategicTransit();
+		other.assignment().current() = 1; other.strategicPath().reset();
+		later.uiArrivalTime = last;
+		CHECK(queue.schedule({last * 60, 21, 0, ONETIME_EVENT, EVENT_GROUP_ARRIVAL, 0}).event, "the second squad's arrival is due");
+		const auto arrivals = [&](std::uint32_t slot, UINT32 minute) {
+			unsigned all = 0, exact = 0;
+			for (const auto* event = queue.head(); event; event = event->next)
+				if (event->callbackId == EVENT_GROUP_ARRIVAL && event->parameter == slot) { ++all; exact += event->scheduledSeconds == minute * 60; }
+			return all == 1 && exact == 1;
+		};
+		auto& clock = game.runtime().campaignClockScheduler();
+		const auto runUntilAsked = [&]() {
+			CHECK(TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_60MINS), "the time leader can run time");
+			for (unsigned frame = 0; frame < 600 && !state.size() && !state.failure(); ++frame) (void)AdvanceClockFromFixedStep(clock, 10000);
+			CHECK(!state.failure() && state.size() == 1, "exactly one decision waits");
+		};
+		runUntilAsked();
+		if (failures || !state.front()) return 1;
+		const auto question = *state.front();
+		CHECK(question.kind == Kind::CoordinateAttack && question.group == identity && GetWorldTotalMin() == first && GamePaused() &&
+			!group.fBetweenSectors && group.ubSectorX == 10 && later.fBetweenSectors, "stock asks when the first squad arrives");
+		CHECK(state.captureObservation(observation) && observation.kind == ArrivalKind::CoordinateAttack &&
+			observation.stage == ObservationStage::Pending && !observation.severalSquads && !observation.encounterCode, "one other squad, and enemies");
+		const auto rng = GetGameSimulationRandomSource()->checkpoint();
+		for (unsigned fault = 0; fault < 6; ++fault)
+		{
+			if (fault == 0) gfProcessingGameEvents = TRUE;
+			if (fault == 1) SetPendingNewScreen(MSG_BOX_SCREEN);
+			if (fault == 2) RestoreJa2CampaignClock(question.worldSeconds + 1, question.worldSeconds + 1);
+			if (fault == 3) SetEnemyEncounterCode(ENTERING_BLOODCAT_LAIR_CODE);
+			if (fault == 4) group.ubSectorX = 11;
+			if (fault == 5) later.next = &group;
+			for (const bool answer : {true, false})
+				CHECK(AnswerDedicatedCoopArrivalCoordination(question.id, answer) != Answer::Applied && state.size() == 1 && !state.failure() &&
+					!group.fBetweenSectors && arrivals(21, last) && GetGameSimulationRandomSource()->checkpoint() == rng,
+					"a changed context refuses both answers and changes nothing");
+			gfProcessingGameEvents = FALSE; SetPendingNewScreen(NO_PENDING_SCREEN);
+			RestoreJa2CampaignClock(question.worldSeconds, question.worldSeconds);
+			SetEnemyEncounterCode(NO_ENCOUNTER_CODE); group.ubSectorX = 10; later.next = nullptr;
+		}
+		CHECK(AnswerDedicatedCoopArrivalCoordination(question.id + 1, together) == Answer::StaleDecision && state.size() == 1, "another decision's answer is stale");
+		CHECK(AnswerDedicatedCoopArrivalCoordination(question.id, together) == Answer::Applied, "the players' answer is taken");
+		CHECK(AnswerDedicatedCoopArrivalCoordination(question.id, together) == (together ? Answer::NotPending : Answer::StaleDecision), "and only once");
+		CHECK(GamePaused() && GetWorldTotalMin() == first && !gfWaitingForInput && !PauseStateLocked() && !gfPreBattleInterfaceActive &&
+			arrivals(21, last) && later.fBetweenSectors && later.uiArrivalTime == last, "time stays paused and the second squad keeps coming");
+		if (together)
+		{
+			CHECK(!state.size() && state.captureObservation(observation) && !observation.decision, "the question is gone");
+			CHECK(group.fBetweenSectors && group.ubSectorX == 9 && group.ubSectorY == 1 && group.ubNextX == 10 && group.ubNextY == 1 &&
+				group.uiArrivalTime == last && !group.uiTraverseTime && arrivals(20, last), "the first squad waits on the road for the second's minute");
+			CHECK(merc.deployment().isBetweenSectors() && merc.deployment().sectorX() == 9 && merc.deployment().sectorY() == 1,
+				"its merc travels with it");
+			const auto strength = merc.statistics().strength();
+			runUntilAsked();
+			if (failures || !state.front()) return 1;
+			CHECK(state.front()->kind == Kind::Battle && GetWorldTotalMin() == last && state.front()->id > question.id, "both arrive at once, with no second question");
+			CHECK(!group.fBetweenSectors && !later.fBetweenSectors && group.ubSectorX == 10 && later.ubSectorX == 10 &&
+				!merc.deployment().isBetweenSectors() && !other.deployment().isBetweenSectors() && merc.deployment().sectorX() == 10 &&
+				other.deployment().sectorX() == 10 && !queue.head(), "both squads and their mercs stand in the sector");
+			CHECK(merc.statistics().strength() == strength, "waiting trains nobody");
+		}
+		else
+		{
+			CHECK(state.size() == 1 && state.front()->id > question.id && state.front()->kind == Kind::Battle && state.front()->group == identity &&
+				state.front()->dialogGroup == identity && !group.fBetweenSectors && group.ubSectorX == 10, "NO starts the first squad's own battle");
+			// Militia next door: stock's NO does not ask about them.
+			gGameExternalOptions.gfAllowReinforcements = TRUE;
+			SectorInfo[SECTOR(9, 1)].ubNumberOfCivsAtLevel[0] = 3;
+		}
+		NativePreBattlePreparation report;
+		CHECK(PrepareDedicatedCoopArrivalBattle(state.front()->id, report) == DedicatedCoopArrivalPrepareResult::Prepared &&
+			report.involvedMercs == (together ? 2u : 1u) && report.uninvolvedMercs == (together ? 0u : 1u) && report.actions.enterSector,
+			"the battle has both squads after YES and only the first after NO");
+		CHECK(AnswerDedicatedCoopArrivalCoordination(state.front()->id, true) == Answer::UnsupportedDecision, "a battle takes no such answer");
+		// Stock's plural text and its bloodcats.
+		CHECK(DeferDedicatedCoopArrival(Kind::CoordinateAttack, &group, nullptr, 2) && state.size() == 2, "a later question queues behind the battle");
+		state.reset();
+		SetEnemyEncounterCode(ENTERING_BLOODCAT_LAIR_CODE);
+		CHECK(DeferDedicatedCoopArrival(Kind::CoordinateAttack, &group, nullptr, 2) && state.captureObservation(observation) &&
+			observation.severalSquads && observation.encounterCode == CoopSession::CoopCampaignBloodcatLairCode, "several squads and bloodcats reach the clients");
+		// Nobody is on the way any more: waiting for them is refused, fighting is not.
+		if (together)
+			CHECK(AnswerDedicatedCoopArrivalCoordination(state.front()->id, true) == Answer::GroupChanged && state.size() == 1 && !state.failure() &&
+				AnswerDedicatedCoopArrivalCoordination(state.front()->id, false) == Answer::Applied && state.front()->kind == Kind::Battle,
+				"YES needs somebody to wait for");
+		return finishFixture();
+	}
+	if (onward || three)
+	{
+		// onward: the first squad's route goes on past the enemy sector, and the
+		// enemies are gone before the shared minute. three: the second squad
+		// reaches the sector in the first one's minute, a third one later.
+		using Answer = DedicatedCoopArrivalCoordinationResult;
+		const UINT32 first = start.arrivalMinutes, last = first + 10;
+		auto& merc = *repository.resolve(0); auto& other = *repository.resolve(1);
+		GROUP third{}; PLAYERGROUP thirdMember{};
+		group.ubGroupSize = 1; members[0].next = nullptr;
+		other.strategicPath().reset(); other.assignment().current() = 1;
+		const auto road = [&](GROUP& squad, PLAYERGROUP& member, TacticalActor& actor, UINT32 minute) {
+			squad.usGroupTeam = OUR_TEAM; squad.ubTransportationMask = FOOT; squad.ubGroupSize = 1; squad.pPlayerList = &member;
+			squad.ubSectorX = 11; squad.ubSectorY = 1; squad.ubNextX = 10; squad.ubNextY = 1;
+			squad.fBetweenSectors = TRUE; squad.uiTraverseTime = 89; squad.uiArrivalTime = minute;
+			actor.deployment().groupId() = squad.ubGroupID; actor.deployment().setSector(11, 1, 0); actor.deployment().beginStrategicTransit();
+			CHECK(queue.schedule({minute * 60, squad.ubGroupID, 0, ONETIME_EVENT, EVENT_GROUP_ARRIVAL, 0}).event, "a squad's arrival is due");
+		};
+		road(later, members[1], other, three ? first : last);
+		if (three)
+		{
+			auto& late = *repository.resolve(2);
+			late.identity().id() = SoldierID{2}; late.identity().incarnation() = 103; late.identity().profile() = 23;
+			late.roster().active() = TRUE; late.roster().team() = OUR_TEAM; late.assignment().current() = 2;
+			late.vitals().health() = late.vitals().maximumHealth() = 100; late.vitals().breath() = late.vitals().maximumBreath() = 100;
+			late.statistics().strength() = 100; late.statistics().experienceLevel() = 6;
+			CHECK(AdoptJa2TacticalEntity(late), "the third squad's merc adopted");
+			gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{2};
+			third.ubGroupID = 22; thirdMember.actor = GetJa2TacticalEntityId(late); later.next = &third;
+			CHECK(AdoptJa2StrategicGroup(third), "the third squad adopted");
+			road(third, thirdMember, late, last);
+		}
+		auto& clock = game.runtime().campaignClockScheduler();
+		const auto run = [&](auto&& done) {
+			// An arrival stops fast time, as in stock: the time leader runs it again.
+			for (unsigned frame = 0; frame < 600 && !state.size() && !state.failure() && !done(); ++frame)
+			{
+				if (!IsTimeBeingCompressed()) CHECK(TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_60MINS), "the time leader can run time");
+				(void)AdvanceClockFromFixedStep(clock, 10000);
+			}
+			CHECK(!state.failure(), "no arrival failed");
+		};
+		run([] { return false; });
+		if (failures || !state.front()) return 1;
+		CHECK(state.size() == 1 && state.front()->kind == Kind::CoordinateAttack && GetWorldTotalMin() == first, "stock asks one question");
+		CHECK(AnswerDedicatedCoopArrivalCoordination(state.front()->id, true) == Answer::Applied && !state.size() &&
+			group.fBetweenSectors && group.ubSectorX == 9 && group.uiArrivalTime == last, "the asking squad waits on the road");
+		if (onward)
+		{
+			CHECK(merc.strategicPath().head() && merc.strategicPath().head()->uiSectorId == UINT32(CALCULATE_STRATEGIC_INDEX(9, 1)),
+				"its route starts again from the sector it waits in");
+			SectorInfo[SECTOR(10, 1)].ubNumTroops = 0; npc.bLife = 0;
+			run([&] { return group.ubSectorX == 11 && !group.fBetweenSectors; });
+			CHECK(!state.size() && group.ubSectorX == 11 && !group.fBetweenSectors && merc.deployment().sectorX() == 11, "with the enemies gone the squad goes on to the end of its route");
+			CHECK(merc.strategicPath().empty() && !group.pWaypoints && later.ubSectorX == 10 && !later.fBetweenSectors, "no route is left behind");
+			PauseGame();
+			CHECK(StartDedicatedCoopTravel(identity, 10, 1).code == DedicatedCoopTravelStartCode::Started, "and the squad takes its next order");
+		}
+		else
+		{
+			// Stock moves only the asking squad back: one that came in with it stays.
+			CHECK(!later.fBetweenSectors && later.ubSectorX == 10 && third.uiArrivalTime == last, "the squad that came in the same minute stays in the sector");
+			run([] { return false; });
+			if (failures || !state.front()) return 1;
+			NativePreBattlePreparation report;
+			CHECK(state.size() == 1 && state.front()->kind == Kind::Battle && GetWorldTotalMin() == last && !group.fBetweenSectors && !third.fBetweenSectors,
+				"one battle starts at the shared minute");
+			CHECK(PrepareDedicatedCoopArrivalBattle(state.front()->id, report) == DedicatedCoopArrivalPrepareResult::Prepared &&
+				report.involvedMercs == 3 && !report.uninvolvedMercs, "all three squads fight in it");
+			CHECK(report.actions.retreat && RetreatFromDedicatedCoopArrivalBattle(state.front()->id) == Retreat::Retreated && !state.size(), "they can retreat together");
+			CHECK(group.fBetweenSectors && group.ubNextX == 9 && later.fBetweenSectors && later.ubNextX == 11 && third.fBetweenSectors && third.ubNextX == 11,
+				"each squad goes back the way it came");
+		}
+		return finishFixture();
+	}
 	const auto sentinel = queue.schedule({start.arrivalMinutes * 60 + 1, 27, 0, ONETIME_EVENT, EVENT_GROUP_ABOUT_TO_ARRIVE, 0});
 	const auto volunteers = LaptopSaveInfo.dMilitiaVolunteerPool;
 	CHECK(TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_60MINS), "native strategic time starts");
@@ -279,6 +454,10 @@ int main(int argc, char** argv)
 			"entry cannot implicitly prepare/reroll or answer another native interaction");
 		CHECK(RetreatFromDedicatedCoopArrivalBattle(pending.id) == (coordinate ? Retreat::UnsupportedDecision : Retreat::NotPrepared),
 			"retreat cannot prepare or answer another native interaction");
+		if (!coordinate)
+			CHECK(AnswerDedicatedCoopArrivalCoordination(pending.id, true) == DedicatedCoopArrivalCoordinationResult::UnsupportedDecision &&
+				AnswerDedicatedCoopArrivalCoordination(pending.id, false) == DedicatedCoopArrivalCoordinationResult::UnsupportedDecision && state.size() == 1,
+				"a battle is not the coordination question");
 		CHECK(ReplyToDedicatedCoopArrival(pending.id, Reply::Acknowledge) == Result::UnsupportedDecision &&
 			ReplyToDedicatedCoopArrival(pending.id, Reply::Stop) == Result::UnsupportedDecision && state.size() == 1,
 			"battle/coordination stays pending, never treated as an NPC acknowledgment or automatic result");

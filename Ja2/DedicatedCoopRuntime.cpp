@@ -1623,6 +1623,16 @@ struct DedicatedCoopRuntime::Impl
 					result == Code::UnsupportedDecision ? Outcome::Unsupported : Outcome::NativeRejected,
 					static_cast<std::uint16_t>(result)};
 			}
+			case Action::AcceptCoordination:
+			case Action::DeclineCoordination:
+			{
+				const auto result = AnswerDedicatedCoopArrivalCoordination(request.decision,
+					request.action == Action::AcceptCoordination);
+				using Code = DedicatedCoopArrivalCoordinationResult;
+				return {result == Code::Applied ? Outcome::Applied : result == Code::Failed ? Outcome::Failed :
+					result == Code::UnsupportedDecision ? Outcome::Unsupported : Outcome::NativeRejected,
+					static_cast<std::uint16_t>(result)};
+			}
 			case Action::RetreatArrival:
 			{
 				const auto result = runtime.retreatArrivalBattle(request.decision);

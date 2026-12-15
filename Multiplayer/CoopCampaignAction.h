@@ -41,7 +41,11 @@ enum class CoopCampaignAction : std::uint8_t
 	// the server runs stock's own pairing and bandaging for the whole team with
 	// the clock held, and ends it when stock reports it complete. Any player may
 	// stop it early (stock's Esc).
-	AutoBandage = 22, StopAutoBandage = 23
+	AutoBandage = 22, StopAutoBandage = 23,
+	// Stock's "coordinate a simultaneous arrival?" question of a squad that
+	// reached hostiles while others are on their way there: wait and arrive
+	// together, or attack alone now. Decision = arrival.
+	AcceptCoordination = 24, DeclineCoordination = 25
 };
 enum class CoopCampaignActionOutcome : std::uint8_t
 {
@@ -74,7 +78,7 @@ using CoopCampaignActionResultBytes = std::array<std::uint8_t, CoopCampaignActio
 
 inline bool ValidCoopCampaignAction(CoopCampaignAction action) noexcept
 {
-	return action >= CoopCampaignAction::Travel && action <= CoopCampaignAction::StopAutoBandage;
+	return action >= CoopCampaignAction::Travel && action <= CoopCampaignAction::DeclineCoordination;
 }
 inline bool ValidCoopCampaignActionRequest(const CoopCampaignActionRequest& request) noexcept
 {
@@ -337,6 +341,9 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 			(request.action == CoopCampaignAction::AcknowledgeArrival || !arrival.finalDestination) ? Outcome::Applied : Outcome::Unsupported;
 	if (request.action == CoopCampaignAction::AcceptReinforcements || request.action == CoopCampaignAction::DeclineReinforcements)
 		return arrival.kind == CoopCampaignArrivalKind::Battle && arrival.stage == CoopCampaignArrivalStage::ReinforcementsRequired
+			? Outcome::Applied : Outcome::Unsupported;
+	if (request.action == CoopCampaignAction::AcceptCoordination || request.action == CoopCampaignAction::DeclineCoordination)
+		return arrival.kind == CoopCampaignArrivalKind::CoordinateAttack && arrival.stage == CoopCampaignArrivalStage::Pending
 			? Outcome::Applied : Outcome::Unsupported;
 	if (arrival.kind != CoopCampaignArrivalKind::Battle || arrival.stage != CoopCampaignArrivalStage::Prepared) return Outcome::Unsupported;
 	if (arrival.pendingCount != 1) return Outcome::Unavailable;

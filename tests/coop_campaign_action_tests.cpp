@@ -218,6 +218,45 @@ void PolicyAndState()
 	auto noDecision = accept; noDecision.decision = 0;
 	CHECK(allowed(stale) == CoopCampaignActionOutcome::Stale && !ValidCoopCampaignActionRequest(grouped) &&
 		!ValidCoopCampaignActionRequest(noDecision), "an answer names exactly the asking battle and nothing else");
+	CHECK(allowed(f.arrival(CoopCampaignAction::AcceptCoordination)) == CoopCampaignActionOutcome::Unsupported &&
+		allowed(f.arrival(CoopCampaignAction::DeclineCoordination)) == CoopCampaignActionOutcome::Unsupported,
+		"a battle asks no coordination question");
+}
+// Stock's "coordinate a simultaneous arrival?" (wall 2): its two answers, only
+// for the exact pending question.
+void CoordinationQuestion()
+{
+	Fixture f;
+	const auto allowed = [&](const CoopCampaignActionRequest& r) {
+		return ValidateCoopCampaignActionRequest(r, f.status.value(), f.groups, f.identities[1], true, true, true);
+	};
+	CHECK(allowed(f.arrival(CoopCampaignAction::AcceptCoordination)) != CoopCampaignActionOutcome::Applied, "nothing to coordinate yet");
+	CoopCampaignArrival question; question.decision = 5; question.kind = CoopCampaignArrivalKind::CoordinateAttack;
+	question.stage = CoopCampaignArrivalStage::Pending; question.x = 10; question.y = 1; question.pendingCount = 1;
+	f.observeArrival(question);
+	auto together = f.arrival(CoopCampaignAction::AcceptCoordination), alone = f.arrival(CoopCampaignAction::DeclineCoordination);
+	CoopCampaignActionRequestBytes bytes{}; CoopCampaignActionRequest decoded;
+	CHECK(EncodeCoopCampaignActionRequest(together, bytes) && bytes[6] == 24 &&
+		DecodeCoopCampaignActionRequest(bytes.data(), bytes.size(), decoded) && SameCoopCampaignActionRequest(decoded, together) &&
+		EncodeCoopCampaignActionRequest(alone, bytes) && bytes[6] == 25, "the two answers are kinds 24 and 25");
+	bytes[6] = 26;
+	CHECK(!DecodeCoopCampaignActionRequest(bytes.data(), bytes.size(), decoded), "there is no kind after them");
+	CHECK(allowed(together) == CoopCampaignActionOutcome::Applied && allowed(alone) == CoopCampaignActionOutcome::Applied,
+		"any ready player may give either answer");
+	for (const auto action : {CoopCampaignAction::AcknowledgeArrival, CoopCampaignAction::StopArrival, CoopCampaignAction::EnterArrivalForced,
+		CoopCampaignAction::RetreatArrival, CoopCampaignAction::AcceptReinforcements, CoopCampaignAction::DeclineReinforcements})
+		CHECK(allowed(f.arrival(action)) == CoopCampaignActionOutcome::Unsupported, "no other choice answers it");
+	CHECK(allowed(f.request()) == CoopCampaignActionOutcome::Unavailable, "no new travel while it waits");
+	auto old = together; --old.decision;
+	auto grouped = together; grouped.group = f.groups.groups[0].id;
+	auto placed = alone; placed.destinationX = 1;
+	auto unnamed = alone; unnamed.decision = 0;
+	CHECK(allowed(old) == CoopCampaignActionOutcome::Stale && !ValidCoopCampaignActionRequest(grouped) &&
+		!ValidCoopCampaignActionRequest(placed) && !ValidCoopCampaignActionRequest(unnamed), "an answer names exactly the question");
+	question.pendingCount = 2; f.observeArrival(question);
+	CHECK(allowed(f.arrival(CoopCampaignAction::AcceptCoordination)) == CoopCampaignActionOutcome::Applied, "another arrival waiting does not hold the answer");
+	question.stage = CoopCampaignArrivalStage::Failed; question.decision = 6; f.observeArrival(question);
+	CHECK(allowed(f.arrival(CoopCampaignAction::AcceptCoordination)) == CoopCampaignActionOutcome::Failed, "a failed decision takes no answer");
 }
 void HandOverInALoadedSector()
 {
@@ -734,4 +773,4 @@ void SurrenderSerialization()
 }
 
 }
-int main() { BattleNoticeSerialization(); MilitiaBattleNoticeOnTheMap();  Codec(); SurrenderSerialization(); PolicyAndState(); HandOverInALoadedSector(); ReturnToMapFromSecuredSector(); EnterSectorForPeacefulPlay(); TakeExitGridFromSecuredSector(); ExitSectorFromSecuredSector(); AutoBandageInSecuredSector(); SetAssignmentOnTheMap(); ContractDecisions(); TimeLeadTransfer(); ReceiptsAndSerialization(); TransportAndFailure(); return failures ? 1 : 0; }
+int main() { BattleNoticeSerialization(); MilitiaBattleNoticeOnTheMap();  Codec(); SurrenderSerialization(); PolicyAndState(); CoordinationQuestion(); HandOverInALoadedSector(); ReturnToMapFromSecuredSector(); EnterSectorForPeacefulPlay(); TakeExitGridFromSecuredSector(); ExitSectorFromSecuredSector(); AutoBandageInSecuredSector(); SetAssignmentOnTheMap(); ContractDecisions(); TimeLeadTransfer(); ReceiptsAndSerialization(); TransportAndFailure(); return failures ? 1 : 0; }

@@ -4,6 +4,7 @@
 #include "StrategicGroupHost.h"
 #include "Strategic Movement.h"
 #include "Strategic Pathing.h"
+#include "Map Screen Helicopter.h"
 #include "PreBattle Interface.h"
 #include "Auto Resolve.h"
 #include "Queen Command.h"
@@ -24,6 +25,8 @@
 #include <cstdio>
 
 extern BOOLEAN gfProcessingGameEvents;
+static_assert(CoopSession::CoopCampaignBloodcatLairCode == ENTERING_BLOODCAT_LAIR_CODE,
+	"the coordination question names bloodcats by stock's own encounter code");
 namespace
 {
 DedicatedCoopArrivalState* bound = nullptr;
@@ -58,6 +61,20 @@ bool ValidNpcRoutePaths(const GROUP& group) noexcept
 		}
 	}
 	return true;
+}
+
+// Exactly one ordinary arrival event stands for the group, at the minute the
+// group itself expects: what the checkpoint's own group check asks for.
+bool ArrivesOnceAt(const GROUP& group, std::uint32_t minute) noexcept
+{
+	unsigned arrivals = 0, exact = 0;
+	for (const STRATEGICEVENT* event = GetStrategicEventListHead(); event; event = event->next)
+		if (event->ubCallbackID == EVENT_GROUP_ARRIVAL && static_cast<UINT8>(event->uiParam) == group.ubGroupID)
+		{
+			++arrivals;
+			exact += event->uiTimeStamp == minute * 60 && event->ubEventType == ONETIME_EVENT && !event->ubFlags;
+		}
+	return group.fBetweenSectors && group.uiArrivalTime == minute && arrivals == 1 && exact == 1;
 }
 
 // No player group (alive, unconscious or empty vehicle) stands in the sector.
@@ -143,6 +160,11 @@ bool DedicatedCoopArrivalState::captureObservation(CoopSession::CoopCampaignArri
 		captured.pendingCount = static_cast<std::uint16_t>(count_);
 		captured.finalDestination = decision->finalDestination;
 		if (captured.kind == CoopCampaignArrivalKind::WildernessNpc) captured.squad = decision->squad;
+		if (captured.kind == CoopCampaignArrivalKind::CoordinateAttack)
+		{
+			captured.severalSquads = decision->severalSquads;
+			captured.encounterCode = decision->encounterCode == CoopCampaignBloodcatLairCode ? CoopCampaignBloodcatLairCode : 0;
+		}
 		if (captured.kind == CoopCampaignArrivalKind::Battle)
 			captured.encounterCode = battlePrepared_ ? battlePreparation_.encounterCode : decision->encounterCode;
 		if (captured.stage == CoopCampaignArrivalStage::Prepared)
@@ -265,7 +287,7 @@ bool UsesCheckedDedicatedCoopAimArrivals() noexcept
 { return bound && bound->establishedAimArrivals(); }
 
 bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind kind, const GROUP* group,
-	const GROUP* dialogGroup) noexcept
+	const GROUP* dialogGroup, unsigned otherSquads) noexcept
 {
 	if (!bound || !IsDedicatedCoopStarterMissionMapReady()) return false;
 	// Interrupt the current event batch as well as subsequent clock frames. Do
@@ -298,6 +320,7 @@ bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind kind, const GROUP* group
 	candidate.encounterCode = GetEnemyEncounterCode();
 	candidate.justRetreated = dialogGroup && (dialogGroup->uiFlags & GROUPFLAG_JUST_RETREATED_FROM_BATTLE);
 	candidate.highPotentialForAmbush = gfHighPotentialForAmbush != FALSE;
+	candidate.severalSquads = kind == DedicatedCoopArrivalKind::CoordinateAttack && otherSquads > 1;
 	candidate.autoAmbush = gfAutoAmbush != FALSE; candidate.cantRetreat = gfCantRetreatInPBI != FALSE;
 	// Only the NPC choice needs a route query. Friendly routes were bounded
 	// above; never walk an enemy waypoint list just to display a battle notice.
@@ -607,4 +630,98 @@ DedicatedCoopArrivalPrepareResult AnswerDedicatedCoopArrivalReinforcements(std::
 		before, unsigned(NumNonPlayerTeamMembersInSector(pending.x, pending.y, MILITIA_TEAM)), unsigned(result == Result::Prepared));
 	std::fflush(stdout);
 	return result;
+}
+
+DedicatedCoopArrivalCoordinationResult AnswerDedicatedCoopArrivalCoordination(std::uint64_t decision, bool together) noexcept
+{
+	using Result = DedicatedCoopArrivalCoordinationResult;
+	if (!bound || !bound->front()) return Result::NotPending;
+	const auto pending = *bound->front();
+	if (!decision || decision != pending.id) return Result::StaleDecision;
+	if (bound->failure_) return Result::Failed;
+	if (pending.kind != DedicatedCoopArrivalKind::CoordinateAttack) return Result::UnsupportedDecision;
+	if (gfProcessingGameEvents || GetWorldTotalSeconds() != pending.worldSeconds || !IsDedicatedCoopStarterMissionMapReady() ||
+		GetPendingNewScreen() == MSG_BOX_SCREEN || gfPreBattleInterfaceActive || gfTacticalTraversal ||
+		GetEnemyEncounterCode() != pending.encounterCode || (gfHighPotentialForAmbush != FALSE) != pending.highPotentialForAmbush ||
+		(gfAutoAmbush != FALSE) != pending.autoAmbush || (gfCantRetreatInPBI != FALSE) != pending.cantRetreat)
+		return Result::NativeContextUnavailable;
+	CoopSession::CoopCampaignGroups groups;
+	if (CaptureDedicatedCoopCampaignGroups(groups)) return Result::GroupChanged;
+	GROUP* group = ResolveJa2StrategicGroup(pending.group);
+	if (!group || group->fBetweenSectors || group->ubSectorX != pending.x || group->ubSectorY != pending.y ||
+		group->ubSectorZ != pending.z) return Result::GroupChanged;
+	// Co-op orders no militia or vehicles to another sector: only a squad of
+	// mercs on foot can be the first to arrive.
+	if (group->usGroupTeam != OUR_TEAM || !group->pPlayerList || group->fVehicle) return Result::UnsupportedDecision;
+	const auto consume = [&]() {
+		std::move(bound->decisions_.begin() + 1, bound->decisions_.begin() + bound->count_, bound->decisions_.begin());
+		bound->decisions_[--bound->count_] = {};
+	};
+	if (!together)
+	{
+		// Stock's NO (PlanSimultaneousGroupArrivalCallback) starts the battle
+		// with this squad, and does not ask about the militia next door.
+		consume();
+		(void)DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::Battle, group, group);
+		if (bound->failure_) return Result::Failed;
+		auto& battle = bound->decisions_[bound->count_ ? bound->count_ - 1 : 0];
+		if (battle.id <= decision || battle.group != pending.group || battle.kind != DedicatedCoopArrivalKind::Battle)
+		{ bound->failure_ = "declined coordination left no battle"; return Result::Failed; }
+		battle.reinforcement = NativePreBattleReinforcement::Declined;
+		std::printf("[dedicated] coordinated arrival declined: id=%llu; sector=%u,%u; group=%u:%u; battle=%llu\n",
+			static_cast<unsigned long long>(decision), unsigned(pending.x), unsigned(pending.y), unsigned(pending.group.slot),
+			unsigned(pending.group.incarnation), static_cast<unsigned long long>(battle.id));
+		std::fflush(stdout);
+		return Result::Applied;
+	}
+	// Stock's YES waits for the last of the squads on their way here
+	// (PrepareGroupsForSimultaneousArrival's own rule).
+	std::array<const GROUP*, CoopSession::MaximumCoopCampaignGroups> others{};
+	std::size_t count = 0;
+	std::uint32_t minute = 0;
+	for (const GROUP* other = gpGroupList; other; other = other->next)
+		if (other != group && (other->usGroupTeam == OUR_TEAM || other->usGroupTeam == MILITIA_TEAM) && other->fBetweenSectors &&
+			other->ubNextX == pending.x && other->ubNextY == pending.y && !IsGroupTheHelicopterGroup(const_cast<GROUP*>(other)))
+		{
+			others[count++] = other;
+			minute = (std::max)(minute, static_cast<std::uint32_t>(other->uiArrivalTime));
+		}
+	// The squad goes back on the road from the sector it came from.
+	const int dx = static_cast<int>(group->ubPrevX) - pending.x, dy = static_cast<int>(group->ubPrevY) - pending.y;
+	if (!count || minute <= GetWorldTotalMin() || pending.z || !CoopSession::ValidCoopCampaignSector(group->ubPrevX, group->ubPrevY) ||
+		dx * dx + dy * dy != 1) return Result::GroupChanged;
+	auto* random = GetGameSimulationRandomSource();
+	if (!random || !random->healthy()) return Result::NativeContextUnavailable;
+	bool planned = PlanHeadlessSimultaneousArrival(group) != FALSE && random->healthy();
+	// Stock leaves mercs on foot marked as arrived. They travel with their
+	// squad here: the roster and the checkpoint take merc and group together.
+	unsigned mercs = 0;
+	for (const PLAYERGROUP* member = group->pPlayerList; member; member = member->next)
+		if (TacticalActor* actor = ResolvePlayerGroupMember(member))
+		{
+			actor->deployment().sectorX() = group->ubSectorX; actor->deployment().sectorY() = group->ubSectorY;
+			actor->deployment().beginStrategicTransit();
+			++mercs;
+		}
+	// The first arrival took this step off a route that goes on. Put it back,
+	// as stock does when a squad turns round (AddWaypointToPGroup), or the
+	// second arrival takes the battle sector off as well and strands them.
+	if (planned && GetGroupMercPathPtr(group))
+		AddSectorToFrontOfMercPathForAllSoldiersInGroup(group, group->ubSectorX, group->ubSectorY);
+	planned = planned && ArrivesOnceAt(*group, minute);
+	for (std::size_t i = 0; i < count; ++i) planned = planned && ArrivesOnceAt(*others[i], minute);
+	if (!planned)
+	{
+		bound->failure_ = "coordinated arrival could not be scheduled";
+		InterruptTime(); StopTimeCompression(); PauseGame();
+		return Result::Failed;
+	}
+	consume();
+	PauseGame();
+	std::printf("[dedicated] coordinated arrival planned: id=%llu; sector=%u,%u; group=%u:%u; mercs=%u; from=%u,%u; others=%zu; minute=%u; now=%u\n",
+		static_cast<unsigned long long>(decision), unsigned(pending.x), unsigned(pending.y), unsigned(pending.group.slot),
+		unsigned(pending.group.incarnation), mercs, unsigned(group->ubSectorX), unsigned(group->ubSectorY), count, minute,
+		unsigned(GetWorldTotalMin()));
+	std::fflush(stdout);
+	return Result::Applied;
 }

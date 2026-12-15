@@ -2163,6 +2163,53 @@ void PollReinforcementBattleSeed()
 	std::fflush(stdout);
 }
 
+// Fixture-only (JA2_COOP_ENTRY_COORDINATION=together|alone, starter-victory
+// mode): once the players are back on the worldless map, an army garrison
+// holds B9 and half of the A9 squad is put in squad 2 (co-op's own
+// assignment), so the players can send two squads there one after the other
+// and stock asks whether they attack together (wall 2). "alone" also puts
+// militia in A9: stock does not ask about them after NO.
+void PollCoordinationSeed()
+{
+	static bool seeded = false;
+	const char* mode = std::getenv("JA2_COOP_ENTRY_COORDINATION");
+	if (seeded || !mode || !gfProgramIsRunning ||
+		!GetDedicatedCoopRuntime().campaignEntered() || !IsDedicatedCoopStarterMissionMapReady() || IsJa2TacticalWorldLoaded() ||
+		DedicatedCoopArrivalDecisionPending() || StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled ||
+		NumEnemiesInAnySector(9, 1, 0)) return;
+	seeded = true;
+	GROUP* squad = nullptr;
+	for (GROUP* group = gpGroupList; group && !squad; group = group->next)
+		if (group->usGroupTeam == OUR_TEAM && !group->fVehicle && group->pPlayerList && !group->fBetweenSectors &&
+			group->ubSectorX == 9 && group->ubSectorY == 1 && !group->ubSectorZ) squad = group;
+	std::vector<TacticalEntityId> members;
+	for (PLAYERGROUP* member = squad ? squad->pPlayerList : nullptr; member; member = member->next)
+		if (TacticalActor* actor = ResolvePlayerGroupMember(member)) members.push_back(GetJa2TacticalEntityId(*actor));
+	GROUP* other = nullptr;
+	for (std::size_t i = members.size() / 2; i < members.size(); ++i)
+		if (ApplyDedicatedCoopAssignment(members[i], static_cast<std::uint8_t>(DedicatedCoopAssignmentKind::Squad), 2) ==
+			DedicatedCoopAssignmentCode::Applied)
+			if (TacticalActor* actor = ResolveJa2TacticalEntity(members[i])) other = GetGroup(actor->deployment().groupId());
+	if (members.size() < 2 || !other || other == squad) { Finish(false, "coordination fixture could not make two squads"); return; }
+	const bool militia = std::strcmp(mode, "alone") == 0;
+	if (militia)
+	{
+		gGameExternalOptions.gfAllowReinforcements = TRUE;
+		StrategicAddMilitiaToSector(9, 1, REGULAR_MILITIA, 6);
+	}
+	auto& battle = SectorInfo[SECTOR(9, 2)];
+	battle.ubGarrisonID = NO_GARRISON;
+	battle.ubNumAdmins = battle.ubNumElites = battle.ubNumTanks = battle.ubNumJeeps = battle.ubNumRobots = 0;
+	battle.ubNumTroops = 3;
+	StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 2)].fEnemyControlled = TRUE;
+	const auto one = GetJa2StrategicGroupId(squad->ubGroupID), two = GetJa2StrategicGroupId(other->ubGroupID);
+	std::printf("[co-op entry test] coordination seeded: mode=%s; first=%u:%u (%u mercs); second=%u:%u (%u mercs); "
+		"militia_a9=%u; enemies_b9=%u; minute=%u\n", mode, unsigned(one.slot), unsigned(one.incarnation), unsigned(squad->ubGroupSize),
+		unsigned(two.slot), unsigned(two.incarnation), unsigned(other->ubGroupSize),
+		unsigned(NumNonPlayerTeamMembersInSector(9, 1, MILITIA_TEAM)), unsigned(NumEnemiesInAnySector(9, 2, 0)), GetWorldTotalMin());
+	std::fflush(stdout);
+}
+
 std::chrono::steady_clock::time_point takenAt{};
 bool takenApplied = false;
 
@@ -2690,6 +2737,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollControlledBattleTrigger();
 	PollMilitiaAttackSeed();
 	PollReinforcementBattleSeed();
+	PollCoordinationSeed();
 	PollLockedDoorSeed();
 	PollBurstWeaponSeed();
 	PollThrowItemSeed();

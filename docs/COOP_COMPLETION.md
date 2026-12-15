@@ -11628,3 +11628,120 @@ Open, not fixed here (each predates wall 4):
   `DedicatedCoopPendingAimHireEligible` refuses an overdue pending hire, and
   its unit test pins that. The landing itself would now be booked again on
   the resumed map.
+
+## Wall 2: two squads to one enemy sector (the coordinated attack)
+
+The wall (`coop-artifacts/designs/walls/REPRODUCTION.md`, wall 2): a squad
+reaches an enemy sector while another squad is on its way there. Stock asks
+"Enemies have been detected in sector B9 and another squad is about to
+arrive.  Do you want to coordinate a simultaneous arrival?". The server held
+that as a `CoordinateAttack` decision nobody could answer, so the campaign
+clock never ran again. Two players with a squad each meet this in their first
+joint attack.
+
+What the players see now: stock's question in stock's YES/NO box on the map,
+on both clients, with stock's text ("Bloodcats" in a lair, and stock's plural
+when several squads are on their way). Y or Enter is YES, N or Esc is NO, or a
+click. Either player answers; the first answer counts.
+- YES: the first squad goes back on the road and waits. All squads on their
+  way arrive at the last one's minute and fight together. No second question.
+  If the enemies have left by then, every squad goes on with its route.
+- NO: the first squad's battle starts at once. As in stock, nothing is asked
+  about militia next door on this path. The other squad keeps coming; after
+  the battle it walks into the won sector. Its arrival while that sector is
+  still loaded was not tested (arrivals into a loaded sector are wall 3).
+- Time stays paused after either answer until the time leader runs it.
+
+Server:
+- `AnswerDedicatedCoopArrivalCoordination` (`Ja2/DedicatedCoopArrival.cpp`)
+  proves the exact decision, minute, encounter and squad first. A change
+  refuses both answers and changes nothing.
+- YES runs stock's own `PrepareGroupsForSimultaneousArrival` through the thin
+  `PlanHeadlessSimultaneousArrival` (`Strategic/Strategic Movement.cpp`). Stock
+  leaves the first squad's mercs marked as arrived while their group travels;
+  co-op puts them back on the road, since the roster and the save check merc
+  and group together. Then every squad must have exactly one arrival event at
+  the shared minute, or the run stops by name ("coordinated arrival could not
+  be scheduled").
+- The first arrival took a step off each merc's route. YES puts it back at the
+  front, as stock does when a squad turns round. Stock's YES does not: there a
+  squad with a route past the battle sector stops early and keeps a leftover
+  route, which co-op's travel order would refuse for good ("busy").
+- NO queues the squad's own `Battle` decision (a higher ID) from the unchanged
+  state, with its militia answer already Declined.
+- A waiting squad has travel time 0, as in stock (a value would award travel
+  experience for waiting). The resume check
+  (`DedicatedCoopEstablishedGroupConsistent`) now accepts that; the one
+  matching arrival event is still required.
+- Wire: campaign actions 24 (YES) and 25 (NO); the arrival record's
+  `severalSquads` (status byte 74, bit 64) and encounter code 7 for bloodcats.
+
+Tests:
+- `native_coop_arrival_tests --coordinate-together` and `--coordinate-alone`
+  run the real clock, arrival and planning code: the question, six changed
+  contexts that refuse both answers without drawing a random number, the
+  shared arrival with both mercs, no training from waiting, the lone battle
+  with militia next door, the plural and bloodcat facts, and YES refused when
+  nobody is on the way any more. The shared wait is 45 minutes, past stock's
+  30-minute arrival warning.
+- `--coordinate-onward`: the route goes on past the battle sector and the
+  enemies leave before the shared minute; the squad walks on to the end and
+  takes a new order. Without the restored step it fails there.
+- `--coordinate-three`: two squads arrive in the same minute, a third later.
+  All three fight at the shared minute, and a retreat sends each back the way
+  it came.
+- Unit tests for the record, the action policy, the box model and the resume
+  check.
+- `full_engine_coop_installed_coordination.py` (new, seeded: the test host
+  splits the A9 squad and garrisons B9; the players send both squads and
+  answer). Runs of 2026-12-15, evidence under `coop-artifacts/probe-evidence/`:
+  - YES (`ja2-coop-coordination-together-v22fc8mn`): squads due at minutes
+    1949 and 1960. Both clients showed the question at 1949. After YES the
+    first squad waited on the road; both stood in B9 at 1960, all 4 mercs
+    entered, the seeded victory returned to the map, clean stop checkpoint.
+  - YES, then both clients and the server stopped while the squad waited, and
+    a plain resume (`ja2-coop-coordination-together-resume-x2l2xlla`): the squad
+    still waited for minute 1960 and all 4 mercs entered B9. This run ends
+    there: the resumed host seeds no victory.
+  - NO (`ja2-coop-coordination-alone-0_uprl7w`), with militia in A9: 2 mercs
+    entered B9 at 1949 with no militia question. Later the second squad walked
+    into the won sector with no question, clean stop checkpoint.
+  - The same three passed again after the review fix, with the committed code
+    (`ja2-coop-coordination-together-qcjay9gu`, `-alone-_a4ak5fg` and
+    `-together-resume-5ppcrl_t`).
+
+Negative controls, each failing for its reason:
+- the server refuses the answer (`ja2-coop-coordination-together-xdnd1xxs`):
+  "campaign action lacks an exact authoritative Applied receipt", and the
+  decision stayed pending;
+- NO without the Declined militia answer
+  (`ja2-coop-coordination-alone-b8rparqb`): "the B9 battle is not prepared for
+  2 mercs", the server logging "militia reinforcement decision required".
+
+Ratchet: new rules pin the stock planning entry, the answer's order and what
+it must not touch, the runtime dispatch, the wire, the box and its input
+order, the resume check, the native cases and the probe. Six plants in one
+scratch copy, each caught: the Declined answer removed, `UnPauseGame()` in the
+answer, the zero travel time refused again, the status mask widened, the box's
+input call removed, and the seeding hook answering by itself. The clean tree
+passes the whole ratchet.
+
+Not supported:
+- A militia squad or a vehicle as the first to arrive: co-op orders neither to
+  another sector. Both answers are refused by name.
+
+As in stock: only the squad that asked goes back on the road. One that arrived
+in the same minute stays in the enemy sector, without a battle, until the
+others come.
+
+Review (2026-12-15, one independent reader of the diff) found the lost route
+step above; it was fixed before the commit. It also asked for the onward,
+three-squad, long-wait and retreat tests, and for the record rule that one
+decision never changes its enemy.
+
+Open, not fixed here (older than wall 2):
+- Stopping the server while a merc says a line fails the final save
+  ("checkpoint not eligible; reason=dialogue active", exit 2) and leaves the
+  last save standing. Seen when the probe stopped right after the second
+  squad's arrival line (`ja2-coop-coordination-alone-ge3fi6hb`). The probe now
+  waits for the line to end. The fix is a bounded wait at shutdown.

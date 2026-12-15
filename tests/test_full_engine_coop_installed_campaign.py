@@ -66,6 +66,16 @@ class InstalledCampaignTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(campaign.SmokeFailure):
                 campaign.validate_action_result(dict(arrival, **change))
 
+    def test_coordination_receipt_names_only_its_arrival_decision(self):
+        for action in (24, 25):
+            answer = dict(self.receipt(), action=action, decision=9, group=[0, 0], destination=[0, 0])
+            campaign.require_applied(answer, self.ui(), action, decision=9)
+            for change in ({"decision": 0}, {"group": [7, 8]}, {"destination": [10, 1]}):
+                with self.subTest(action=action, change=change), self.assertRaises(campaign.SmokeFailure):
+                    campaign.validate_action_result(dict(answer, **change))
+        with self.assertRaises(campaign.SmokeFailure):
+            campaign.validate_action_result(dict(self.receipt(), action=26, decision=9, group=[0, 0], destination=[0, 0]))
+
     def test_receipt_is_available_after_screen_leaves_strategic_phase(self):
         value = {key: item for key, item in self.ui().items() if key in campaign.UI_BASE_FIELDS}
         value.update(ready=False, action_result=self.receipt())
