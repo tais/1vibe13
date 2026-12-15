@@ -18,7 +18,9 @@ no time and no save. Stock counts the trainer as a defender.
                     open side (north, C13). The army goes after them, as stock
                     makes it do, and leaves D13.
 
-The stop's checkpoint must be clean.
+The stop's checkpoint must be clean. With --stop-while-talking (retreat only) the
+server is stopped while the trainer says their arrival line: it waits for the
+line to end and then saves, instead of failing that save.
 
 Seeded fixture; queued Screen input, not physical OS input or painted pixels.
 """
@@ -35,7 +37,7 @@ from full_engine_coop_installed_campaign import (
     apply_time, checkpoint_record, group_with_id, press_battle, qualification_guard, require_applied, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_contracts import skip_scene
-from full_engine_coop_installed_coordination import clock_stopped, leader_of, records, wait_quiet
+from full_engine_coop_installed_coordination import clock_stopped, leader_of, records, talking, wait_quiet
 from full_engine_coop_installed_exit_grid import seed_victory, tactical_counts, wait_count, wait_players_turn, wait_tactical
 from full_engine_coop_installed_loaded_attack import run_until_battle
 from full_engine_coop_installed_movement import _Probe, _states
@@ -45,6 +47,7 @@ from full_engine_coop_installed_process_smoke import (
     client_command, free_loopback_port, installed_content_roots, log_text, make_private_directory, make_run_root,
     process_environment, selected_configuration, server_command, wait_for_marker, wait_for_markers,
 )
+from full_engine_coop_installed_secured_stop import halt
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
@@ -53,6 +56,8 @@ RETREAT = 6
 BATTLE, STAGE_PREPARED = 3, 2
 ON_DUTY, TRAIN_TOWN = 40, 48
 D13, C13 = (13, 4), (13, 3)
+LINE_STOP = ("[dedicated] stop requested while a merc talks; waiting for the line to end",
+             "[dedicated] stop: nobody talks any more; stopping")
 SEEDED = re.compile(
     r"\[co-op entry test\] trainer attack seeded: mode=(?P<mode>\w+); trainer=(?P<slot>\d+):(?P<inc>\d+); "
     r"group=(?P<group>\d+):(?P<group_inc>\d+) \((?P<mercs>\d+) mercs\); minute=(?P<minute>\d+)")
@@ -70,6 +75,8 @@ FAILURE_MARKERS = ("native pre-battle remains pending", "native dialog requires 
 def parse_arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--answer", choices=("enter", "retreat"), default="enter")
+    parser.add_argument("--stop-while-talking", action="store_true",
+                        help="retreat only: stop the server while the trainer says a line")
     parser.add_argument("--fixture-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_entry")
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
@@ -77,7 +84,17 @@ def parse_arguments(argv=None):
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
+    if args.stop_while_talking and args.answer != "retreat":
+        parser.error("--stop-while-talking needs --answer retreat: the trainer talks on arriving in C13")
     return args
+
+
+def line_stop_problems(text):
+    """What is wrong with a stop during a merc's line: it waits once, then goes on (empty when it holds)."""
+    found = [text.count(marker) for marker in LINE_STOP]
+    if found != [1, 1]:
+        return [f"the stop did not wait for the line and then go on: {found}"]
+    return [] if text.index(LINE_STOP[0]) < text.index(LINE_STOP[1]) else ["the stop went on before it waited"]
 
 
 def on_squad(assignment):
@@ -296,17 +313,32 @@ def main(argv=None):
             # 4b. They arrive.
             arrived = walk_to_c13(probes, identity, guard, timeout, evidence)
             evidence["arrived"] = group_with_id(arrived, identity)
+            arrived_minute = arrived["campaign"][0]["world_seconds"] // 60
             if (evidence["arrived"]["x"], evidence["arrived"]["y"]) != C13:
                 raise SmokeFailure(f"the trainer did not arrive in C13: {evidence['arrived']}")
             told = "retreated, and the trainer reached C13"
-        apply_time(probes[leader_of(probes, guard, timeout)], TIME_PAUSE, time.monotonic() + timeout, guard)
-        wait_quiet(server, guard, timeout)
-        for client in clients:
-            supervisor.stop(client, expected_exit=0, timeout_seconds=30)
-        supervisor.stop(server, expected_exit=0, timeout_seconds=120)
+        if args.stop_while_talking:
+            deadline = time.monotonic() + 10
+            while not talking(log_text(server)):
+                if time.monotonic() > deadline:
+                    raise SmokeFailure("the trainer said nothing on arriving in C13")
+                time.sleep(0.02)
+            supervisor.stop(server, expected_exit=0, timeout_seconds=120)
+            for client in clients:
+                halt(client)
+            problems = line_stop_problems(log_text(server))
+            if problems:
+                raise SmokeFailure("; ".join(problems))
+            told += "; the server, stopped during their line, waited for it and saved"
+        else:
+            apply_time(probes[leader_of(probes, guard, timeout)], TIME_PAUSE, time.monotonic() + timeout, guard)
+            wait_quiet(server, guard, timeout)
+            for client in clients:
+                supervisor.stop(client, expected_exit=0, timeout_seconds=30)
+            supervisor.stop(server, expected_exit=0, timeout_seconds=120)
         final = checkpoint_record(run / "server-state")
         evidence["final_checkpoint"] = final
-        if final["save_header"]["world_loaded"] or final["world_minutes"] < out["arrival"]:
+        if final["save_header"]["world_loaded"] or final["world_minutes"] < (out["arrival"] if enter else arrived_minute):
             raise SmokeFailure(f"the stop's checkpoint does not hold the finished campaign: {final}")
         problems = log_problems(args.answer, log_text(server))
         evidence["problems"] = problems

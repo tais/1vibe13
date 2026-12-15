@@ -40,7 +40,8 @@ def group(**change):
 class TrainingAttackProbeTests(unittest.TestCase):
     def test_arguments(self):
         self.assertEqual(attack.parse_arguments([]).answer, "enter")
-        for argv in (["--answer", "autoresolve"], ["--timeout-seconds", "0"]):
+        self.assertTrue(attack.parse_arguments(["--answer", "retreat", "--stop-while-talking"]).stop_while_talking)
+        for argv in (["--answer", "autoresolve"], ["--timeout-seconds", "0"], ["--stop-while-talking"]):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 attack.parse_arguments(argv)
 
@@ -67,6 +68,13 @@ class TrainingAttackProbeTests(unittest.TestCase):
                        {"members": [{"slot": 2, "inc": 3, "assignment": 48}]}, {"members": [{"slot": 0, "inc": 1, "assignment": 1}]}):
             with self.subTest(change=change):
                 self.assertTrue(attack.retreat_problems(group(**change), [2, 3], 1982 * 60))
+
+    def test_a_stop_during_a_line_waits_once_and_goes_on(self):
+        waits, goes = attack.LINE_STOP
+        self.assertEqual(attack.line_stop_problems(f"{waits}\n{goes}\n"), [])
+        for text in ("", waits, goes, f"{goes}\n{waits}\n", f"{waits}\n{waits}\n{goes}\n"):
+            with self.subTest(text=text):
+                self.assertTrue(attack.line_stop_problems(text))
 
     def test_the_group_of_a_merc(self):
         snapshot = {"groups": [{"groups": [dict(group(), slot=33, inc=41)]}]}

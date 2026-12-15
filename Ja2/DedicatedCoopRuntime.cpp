@@ -138,6 +138,8 @@ void RunDedicatedCoopTacticalClock() noexcept
 constexpr auto StarterActorArrivalTimeout = std::chrono::minutes(2);
 constexpr auto PostCombatCheckpointTimeout = std::chrono::minutes(2);
 constexpr auto SecuredSectorStopReturnTimeout = std::chrono::seconds(90);
+// How long a stop on the map waits for what a merc is saying.
+constexpr auto StopLineTimeout = std::chrono::seconds(60);
 constexpr auto BattleStopTimeout = std::chrono::seconds(120);
 
 static_assert(CoopSession::MaximumAuthorityPeers ==
@@ -3210,6 +3212,8 @@ struct DedicatedCoopRuntime::Impl
 	// A stop signal in a secured sector: the server returns to the map first.
 	Clock::time_point stopReturnDeadline{};
 	bool stopReturnActive = false;
+	Clock::time_point stopLineDeadline{};
+	bool stopLineActive = false;
 	// A stop signal in a battle: wait for a quiet player turn, then save it.
 	Clock::time_point battleStopDeadline{};
 	bool battleStopActive = false;
@@ -4686,6 +4690,10 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 		mission == StarterMissionState::WaitingForStrategicCheckpoint;
 	input.strategicIdle = mission == StarterMissionState::StrategicIdle && !impl_->worldDraining;
 	input.deadlinePassed = impl_->stopReturnActive && Clock::now() >= impl_->stopReturnDeadline;
+	input.talking = (DialogueActive() || !DialogueQueueIsEmpty() || gfWaitingForTriggerTimer) &&
+		!DedicatedCoopArrivalDecisionPending() && !DedicatedCoopSurrenderPending() && !DedicatedCoopBattleNoticePending() &&
+		!DedicatedCoopMeanwhilePending();
+	input.lineDeadlinePassed = impl_->stopLineActive && Clock::now() >= impl_->stopLineDeadline;
 	switch (CoopSession::EvaluateCoopSecuredSectorStop(input))
 	{
 	case CoopSession::CoopSecuredSectorStopStep::BeginReturn:
@@ -4701,8 +4709,26 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 		return true;
 	case CoopSession::CoopSecuredSectorStopStep::KeepReturning:
 		return true;
+	case CoopSession::CoopSecuredSectorStopStep::WaitForLine:
+		if (!impl_->stopLineActive)
+		{
+			impl_->stopLineActive = true;
+			impl_->stopLineDeadline = Clock::now() + StopLineTimeout;
+			std::printf("[dedicated] stop requested while a merc talks; waiting for the line to end\n");
+			std::fflush(stdout);
+		}
+		// No time passes meanwhile, so nothing new happens that could bring another line.
+		StopTimeCompression();
+		return true;
 	case CoopSession::CoopSecuredSectorStopStep::StopNow:
 		break;
+	}
+	if (impl_->stopLineActive)
+	{
+		std::printf(input.talking ? "[dedicated] stop: the line did not end in time; stopping\n"
+			: "[dedicated] stop: nobody talks any more; stopping\n");
+		std::fflush(stdout);
+		impl_->stopLineActive = false;
 	}
 	if (impl_->stopReturnActive)
 	{

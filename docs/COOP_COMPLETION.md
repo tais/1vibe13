@@ -11746,7 +11746,8 @@ Open, not fixed here (older than wall 2):
   ("checkpoint not eligible; reason=dialogue active", exit 2) and leaves the
   last save standing. Seen when the probe stopped right after the second
   squad's arrival line (`ja2-coop-coordination-alone-ge3fi6hb`). The probe now
-  waits for the line to end. The fix is a bounded wait at shutdown.
+  waits for the line to end. Fixed since: see "Stopping the server while a merc
+  talks".
 
 ## Walls 3 and 3n: an army group comes for the sector the players are in
 
@@ -11972,3 +11973,30 @@ Ratchet: the rules pin stock's list of mercs who stay out, the two refusals co-o
 adds, no `ON_DUTY` gate in the three steps, the regrouping before the departures,
 stock's first open side, the `return`, the native cases and what the seeding hook
 may not do. Seven plants in a scratch copy, each caught.
+
+## Stopping the server while a merc talks
+
+A save cannot hold a line of dialogue. Stopping the server (Ctrl-C) while a merc
+said one, for example right after a squad arrived, failed the final save
+("checkpoint not eligible; reason=dialogue active", exit 2). The next start went
+back to the last save.
+
+Now a stop on the map waits for the line to end, usually a few seconds, and then
+saves. No time passes meanwhile. The wait ends after 60 seconds at most, and a
+second Ctrl-C stops at once, both with the last save as before. A stop in a won
+sector, which first returns to the map, waits there in the same way.
+
+Not changed: a decision the players still owe (a battle, a surrender offer, a
+notice, a scene) does not end by itself, so such a stop does not wait, and its
+final save is still refused (plan item 6.5).
+
+Tests:
+- `coop_secured_sector_stop_tests`: the wait, its deadline, the second signal, a
+  failed server, and no wait anywhere else than on the map.
+- `full_engine_coop_installed_training_attack.py --answer retreat
+  --stop-while-talking` (new option): the server is stopped during the trainer's
+  arrival line in C13.
+  - `ja2-coop-training-attack-retreat-l6okdnvf`: it waited for the line, saved
+    minute 1927 and exited cleanly.
+  - Negative control, the server from before this change
+    (`ja2-coop-training-attack-retreat-ot8a56pg`): "reason=dialogue active", exit 2.

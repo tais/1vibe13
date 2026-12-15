@@ -12,7 +12,12 @@ namespace CoopSession
 // sector files hold its items and changes). A second signal, a lost encounter
 // (hostiles back), a failure or the deadline stops at once with the last
 // checkpoint, as before.
-enum class CoopSecuredSectorStopStep : std::uint8_t { StopNow, BeginReturn, KeepReturning };
+//
+// On the map a merc may be saying a line, which no checkpoint may hold either.
+// The line ends by itself in a few seconds, so the stop waits for it, up to a
+// deadline of its own. A decision the players owe does not end by itself: that
+// stop is immediate.
+enum class CoopSecuredSectorStopStep : std::uint8_t { StopNow, BeginReturn, KeepReturning, WaitForLine };
 struct CoopSecuredSectorStopInput
 {
 	bool forced = false;           // a second stop signal
@@ -23,13 +28,16 @@ struct CoopSecuredSectorStopInput
 	bool returning = false;        // unloading / draining / awaiting the map checkpoint
 	bool strategicIdle = false;    // back on the map with its checkpoint committed
 	bool deadlinePassed = false;
+	bool talking = false;          // native dialogue is running or queued, and no decision is pending
+	bool lineDeadlinePassed = false;
 };
 inline CoopSecuredSectorStopStep EvaluateCoopSecuredSectorStop(const CoopSecuredSectorStopInput& in) noexcept
 {
 	using Step = CoopSecuredSectorStopStep;
 	if (in.forced || !in.campaignEntered || in.failed) return Step::StopNow;
+	if (in.strategicIdle) return in.talking && !in.lineDeadlinePassed ? Step::WaitForLine : Step::StopNow;
 	if (!in.returnActive) return in.securedSector || in.returning ? Step::BeginReturn : Step::StopNow;
-	if (in.deadlinePassed || in.strategicIdle) return Step::StopNow;
+	if (in.deadlinePassed) return Step::StopNow;
 	return in.securedSector || in.returning ? Step::KeepReturning : Step::StopNow;
 }
 }

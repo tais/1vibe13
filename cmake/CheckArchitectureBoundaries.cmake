@@ -5525,14 +5525,21 @@ require_ordered_fragments(coop_conversation_runtime_source
   "bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept"
   "input.securedSector = mission == StarterMissionState::PeacefulTactical && impl_->securedSector != 0;"
   "input.strategicIdle = mission == StarterMissionState::StrategicIdle && !impl_->worldDraining;"
+  "input.talking = (DialogueActive() || !DialogueQueueIsEmpty() || gfWaitingForTriggerTimer) &&"
+  "!DedicatedCoopArrivalDecisionPending()"
+  "input.lineDeadlinePassed = impl_->stopLineActive && Clock::now() >= impl_->stopLineDeadline"
   "CoopSession::EvaluateCoopSecuredSectorStop(input)"
   "impl_->stopReturnDeadline = Clock::now() + SecuredSectorStopReturnTimeout;"
-  "impl_->returnToMapRequested = true;")
+  "impl_->returnToMapRequested = true;"
+  "case CoopSession::CoopSecuredSectorStopStep::WaitForLine:"
+  "impl_->stopLineDeadline = Clock::now() + StopLineTimeout;"
+  "StopTimeCompression();")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopSecuredSectorStop.h" coop_stop_policy_source)
 require_ordered_fragments(coop_stop_policy_source
-  "The secured-sector stop must never defer a forced, failed or pre-campaign stop, and must end at the map"
+  "The secured-sector stop must never defer a forced, failed or pre-campaign stop, and must end at the map; only a merc's line, up to its deadline, holds it there"
   "if (in.forced || !in.campaignEntered || in.failed) return Step::StopNow;"
-  "if (in.deadlinePassed || in.strategicIdle) return Step::StopNow;")
+  "if (in.strategicIdle) return in.talking && !in.lineDeadlinePassed ? Step::WaitForLine : Step::StopNow;"
+  "if (in.deadlinePassed) return Step::StopNow;")
 foreach(stop_shortcut IN ITEMS "checkpointNow(" "UnloadCurrentWorld" "SaveGame(" "gfProgramIsRunning")
   string(FIND "${coop_stop_policy_source}" "${stop_shortcut}" stop_shortcut_at)
   if(NOT stop_shortcut_at EQUAL -1)
