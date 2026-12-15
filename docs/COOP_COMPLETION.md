@@ -12281,3 +12281,16 @@ items are still refused for a merc in that pose.
 
 Test: `native_coop_move_preflight` walks a merc up to a door, a locked door and a
 fence and gives each order. Without the change all three are refused.
+
+### A sneaking merc could not open a door
+
+The door orders refused a merc in stealth mode, because stock rolls dice for a
+quiet door and the order was written to use none. Sneaking up to a door and
+opening it quietly is what stealth mode is for. The roll is stock's own now, made
+only once the order has passed every check, and a door opened quietly is no noise
+at all: nobody hears it and nobody interrupts for it. The door menu's actions go
+through stock's own noise already.
+
+Test: `native_coop_move_preflight` opens the same door plainly and sneaking; an
+enemy who cannot see it hears only the first. With the old refusal the sneaking
+merc opens nothing.

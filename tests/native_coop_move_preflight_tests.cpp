@@ -85,6 +85,9 @@ int main()
 		std::ofstream script(fixtureRoot / "scripts/Overhead.lua");
 		script << "function HandleAtNewGridNo() end\n";
 		CHECK(script.good(), "native arrival Lua callback fixture written");
+		std::ofstream plans(fixtureRoot / "AI.ini");
+		plans << "[Modularized Tactical AI]\nNumFactories = 1\nFactory_0 = NullPlanFactory\n";
+		CHECK(plans.good(), "an AI plan that does nothing is written for an enemy who hears something");
 	}
 	CHECK(InitializeMemoryManager(), "native memory manager initialized");
 	vfs_init::VfsConfig vfsConfig;
@@ -1026,7 +1029,10 @@ int main()
 
 	// A merc who walked up to a door or a fence in combat still holds the last
 	// stride. Stock opens, kicks and jumps from there; so does the co-op order.
+	// A sneaking merc may use a door too. Stock rolls for a quiet one: this merc's
+	// skill always passes, so the enemy who hears the plain door hears nothing.
 	enum class AtWalksEnd { OpenDoor, KickDoor, JumpFence };
+	for (const bool sneaks : {false, true})
 	for (const AtWalksEnd order : {AtWalksEnd::OpenDoor, AtWalksEnd::KickDoor, AtWalksEnd::JumpFence})
 	{
 		const INT32 walkEnd = 15455, object = NewGridNo(walkEnd, DirectionInc(NORTH));
@@ -1069,6 +1075,11 @@ int main()
 		actor.renderBindings().faceIndex() = -1;
 		actor.animationPlayback().state() = STANDING;
 		CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "the merc carries a real native rifle");
+		actor.movement().setStealth(sneaks);
+		actor.statistics().experienceLevel() = 10; actor.statistics().agility() = 100;
+		enemy.perception().noiseVolume() = 0; enemy.perception().setBlindness(1); // hears, but does not see who it was
+		enemy.awareness().opponentKnowledge()[actor.identity().id()] = NOT_HEARD_OR_SEEN;
+		const auto enemyTeam = std::make_pair(gTacticalStatus.Team[ENEMY_TEAM].bFirstID, gTacticalStatus.Team[ENEMY_TEAM].bLastID);
 		CHECK(dispatchTo(walkEnd, WALKING).status == SimulationCommandDispatchStatus::Applied, "the walk to it starts");
 		for (unsigned tick = 0; tick < 512 && !actor.movement().outOfActionPoints(); ++tick) raisedTick();
 		CHECK(actor.position().gridNo() == walkEnd && actor.animationPlayback().state() == WALKING &&
@@ -1091,8 +1102,11 @@ int main()
 		if (order == AtWalksEnd::OpenDoor)
 		{
 			AuthoritativeDoorOpenCloseCommand command;
+			gTacticalStatus.Team[ENEMY_TEAM].bFirstID = gTacticalStatus.Team[ENEMY_TEAM].bLastID = enemy.identity().id();
+			CHECK(SetTacticalTeamPopulation(ENEMY_TEAM, 1, TRUE), "the enemy is there to hear it");
 			CHECK(PrepareAuthoritativeDoorOpenCloseCommand(id, door, true, command) && applied(command),
-				"a merc at the end of a walk opens the door");
+				"a merc at the end of a walk opens the door, sneaking or not");
+			CHECK((enemy.perception().noiseVolume() != 0) == !sneaks, "a sneaking merc opens it without a noise");
 			CHECK((node.pStructureData->fFlags & STRUCTURE_OPEN) != 0 && actor.actionPoints().current() == beforeAP - 3 &&
 				actor.animationPlayback().state() == STANDING && !actor.movement().outOfActionPoints(),
 				"the door stands open, at its price, and the merc at rest");
@@ -1115,6 +1129,9 @@ int main()
 				!actor.movement().outOfActionPoints(), "the jump follows the ended stride");
 		}
 		ResetJa2TacticalCombatActions(); // the kick counts as an attack until its animation ends
+		enemy.perception().setBlindness(0);
+		(void)SetTacticalTeamPopulation(ENEMY_TEAM, 0, FALSE);
+		std::tie(gTacticalStatus.Team[ENEMY_TEAM].bFirstID, gTacticalStatus.Team[ENEMY_TEAM].bLastID) = enemyTeam;
 		if (STRUCTURE* const left = node.pStructureData) CHECK(DeleteStructureFromWorld(left), "the door or fence goes");
 		GetMapElement(object).pStructHead = nullptr;
 		TrashDoorTable(); TrashDoorStatusArray();

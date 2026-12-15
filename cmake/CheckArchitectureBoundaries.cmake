@@ -20454,7 +20454,6 @@ require_ordered_fragments(dedicated_live_door_actor_eligible_slice
   "SOLDIER_PASSENGER"
   "gTacticalStatus.fAutoBandageMode"
   "soldier.position().level() != FIRST_LEVEL"
-  "soldier.movement().stealthMode()"
   "soldier.movement().waitingForAction()"
   "soldier.pendingAction().action() != NO_PENDING_ACTION"
   "soldier.runtime().worldObject.active()"
@@ -20462,6 +20461,11 @@ require_ordered_fragments(dedicated_live_door_actor_eligible_slice
   "CanBeginWorldObjectInteraction(soldier)"
   "ANIM_MOVING | ANIM_SPECIALMOVE | ANIM_FIRE"
   "TacticalActorRouteExecution::retainedLocomotionAtDestination(soldier)")
+# A sneaking merc uses doors as in stock, which rolls for a quiet one.
+string(FIND "${dedicated_live_door_actor_eligible_slice}" "stealthMode" door_refuses_a_sneaking_merc)
+if(NOT door_refuses_a_sneaking_merc EQUAL -1)
+  message(FATAL_ERROR "Co-op door orders refuse a sneaking merc; stock lets them open a door quietly")
+endif()
 
 extract_brace_bounded_slice(dedicated_live_simulation_command_code
   "bool ResolveAuthoritativeDoorOpenClose(\n\t\tconst AuthoritativeDoorOpenCloseCommand& command,\n\t\tTacticalActor*& soldier,\n\t\tSTRUCTURE*& structure,\n\t\tINT16& actionPointCost,\n\t\tINT16& breathPointCost) noexcept"
@@ -20539,6 +20543,7 @@ require_ordered_fragments(dedicated_live_simulation_execute_slice
   "changed != ImmediateDoorOpenCloseResult::Applied"
   "return CommandDisposition::Discard"
   "DeductPoints("
+  "if (doorNoise != 0)"
   "OurNoise("
   "HandleSight("
   "InitOpplistForDoorOpening()"

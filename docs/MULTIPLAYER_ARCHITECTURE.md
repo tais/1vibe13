@@ -1691,13 +1691,17 @@ Authority capture includes only visible ordinary base-door structures and never
 replicates lock/trap internals. Hostility is the authority's exact JA2 predicate,
 not a client inference from numeric team. For door execution the server
 revalidates visibility, cardinal adjacency, exact actor/object identity and
-fingerprints, world/turn, AP/BP, and idle controllable on-foot state; stealth,
-lock/trap, busy/tin-can, animation, pending-action, and legacy-network cases are
-rejected. The explicit-grid noise value is computed before mutation without RNG.
+fingerprints, world/turn, AP/BP, and idle controllable on-foot state (stock's last
+stride kept at the end of a walk counts as idle and is ended first); lock/trap,
+busy/tin-can, animation, pending-action, and legacy-network cases are rejected.
+The explicit-grid noise value is computed before mutation; for a sneaking merc
+stock rolls the campaign RNG there, after the order has passed its checks, and a
+quiet door makes no noise.
 After graphic/status preflight, the native synchronous helper swaps the partner,
 verifies logical state, commits door status and the `LEVELNODE` graphic,
 recompiles movement, performs POW checks and flashlight refresh, then returns.
-Only success deducts AP/BP, emits exactly one `OurNoise`, and runs sight,
+Only success deducts AP/BP, emits exactly one `OurNoise` (none for a door opened
+quietly), and runs sight,
 opponent-list, interrupt, and AI updates. A post-swap integrity failure latches
 the world; it emits no AP spend or noise, and `DoorCapacityReached` or retained
 integrity failure stops the dedicated replication path.

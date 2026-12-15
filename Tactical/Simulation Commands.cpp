@@ -2192,7 +2192,6 @@ namespace
 			gTacticalStatus.fAutoBandageMode ||
 			soldier.position().level() != FIRST_LEVEL ||
 			soldier.collapseState().tactical() ||
-			soldier.movement().stealthMode() ||
 			soldier.movement().waitingForAction() ||
 			soldier.fireControl().reloading() ||
 			!FireSequenceIdle(soldier) ||
@@ -4057,10 +4056,11 @@ namespace
 				STRUCTURE* resultingBase = nullptr;
 				const bool desiredOpen = value.operation ==
 					TacticalWorldObjectOperation::Open;
-				// Stealth actors are rejected above, so the explicit-grid noise
-				// calculation consumes no RNG. Compute it before the partner swap,
-				// but defer every observable noise side effect until the mutation
-				// and its point cost have both committed.
+				// The noise belongs to the door as it was, so it is computed before
+				// the partner swap. A sneaking merc rolls for a quiet door here,
+				// after every check on the order has passed. Every observable noise
+				// side effect waits until the mutation and its point cost have both
+				// committed.
 				const UINT8 doorNoise =
 					DoorOpeningNoise(soldier, value.object.grid);
 				const ImmediateDoorOpenCloseResult changed =
@@ -4074,11 +4074,13 @@ namespace
 
 				DeductPoints(
 					soldier, actionPointCost, breathPointCost);
-				OurNoise(
-					soldier->identity().id(), value.object.grid,
-					soldier->position().level(),
-					GetMapElement(soldier->position().gridNo()).ubTerrainID,
-					doorNoise, NOISE_CREAKING);
+				// A quiet door is no noise at all, as in stock; nobody interrupts it.
+				if (doorNoise != 0)
+					OurNoise(
+						soldier->identity().id(), value.object.grid,
+						soldier->position().level(),
+						GetMapElement(soldier->position().gridNo()).ubTerrainID,
+						doorNoise, NOISE_CREAKING);
 				HandleSight(
 					soldier,
 					SIGHT_LOOK | SIGHT_RADIO | SIGHT_INTERRUPT);
