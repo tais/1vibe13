@@ -62,7 +62,7 @@ struct LoopbackServer
 		for (unsigned attempt = 0; attempt < 128 && !started; ++attempt)
 		{
 			port = static_cast<std::uint16_t>(
-				40000 + sequence++ % 20000);
+				40000 + (sequence += 157) % 20000);
 			started = peer->Start(
 				2, SdlNetEndpoint(port, "127.0.0.1"));
 		}

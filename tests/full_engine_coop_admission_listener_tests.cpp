@@ -366,8 +366,10 @@ bool StartListenerOnLoopback(FullEngineCoopAdmissionListener& listener,
 		std::chrono::steady_clock::now().time_since_epoch().count());
 	for (unsigned attempt = 0; attempt < 128; ++attempt)
 	{
+		// Windows reserves whole blocks of neighbouring ports: spread the
+		// attempts over the range (157 shares no factor with its size).
 		const std::uint16_t port = static_cast<std::uint16_t>(
-			40000 + (sequence++ % 20000));
+			40000 + ((sequence += 157) % 20000));
 		configuration.endpoint = SdlNetEndpoint(port, "127.0.0.1");
 		if (listener.start(configuration) ==
 			FullEngineCoopAdmissionListenerStartResult::Success)

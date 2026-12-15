@@ -418,7 +418,7 @@ bool StartListener(FullEngineCoopAdmissionListener& listener,
 	for (unsigned attempt = 0; attempt < 128; ++attempt)
 	{
 		configuration.endpoint = SdlNetEndpoint(static_cast<std::uint16_t>(
-			40000 + sequence++ % 20000), "127.0.0.1");
+			40000 + (sequence += 157) % 20000), "127.0.0.1");
 		if (listener.start(configuration) ==
 			FullEngineCoopAdmissionListenerStartResult::Success)
 			return true;

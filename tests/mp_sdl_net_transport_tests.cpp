@@ -1225,7 +1225,7 @@ int main( int, char** )
 		bool batchStarted = false;
 		for ( unsigned int attempt = 0; attempt < 128 && !batchStarted; ++attempt )
 		{
-			g_port = (unsigned short)( 40000 + ( seed + 384 + attempt ) % 20000 );
+			g_port = (unsigned short)( 40000 + ( seed + 384 + attempt * 157 ) % 20000 );
 			batchStarted = batchServer->Start(
 				1, SdlNetEndpoint(g_port, "127.0.0.1"));
 		}

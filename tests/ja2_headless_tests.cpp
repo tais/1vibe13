@@ -4873,7 +4873,7 @@ static int RunLegacyEmbeddedHostLoopbackTests()
 	for ( unsigned int attempt = 0; attempt < 128 && !started; ++attempt )
 	{
 		port = static_cast<unsigned short>(
-			40000 + ( seed + attempt ) % 20000 );
+			40000 + ( seed + attempt * 157 ) % 20000 );
 		started = server->Start( 4, SdlNetEndpoint( port, "127.0.0.1" ) );
 	}
 	if ( !started )
