@@ -676,6 +676,19 @@ void TestGroundPickupModelAndNativeGeometry()
 	}
 }
 
+void TestGroundPickupShowsAPlainMiscItem()
+{
+	auto owner = GroundOwner(false);
+	owner.groundItems[0].summary = {0,45,1,100,CoopInventorySlotSupport::OrdinarySwappable,
+		CoopInventoryStatusKind::Unknown,0};
+	const auto controls = GroundControls();
+	Model model;
+	CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model) && model.pickupOpen &&
+		model.groundItemCount == 2 && model.groundItemSummary.item == 45 &&
+		model.groundItemSummary.statusKind == StatusKind::Unknown,
+		"a can, a letter or another plain misc item on the merc's tile can be looked at and picked up");
+}
+
 void TestGroundPickupEmptyTruncatedAndInvalidViews()
 {
 	auto owner = GroundOwner(false);
@@ -740,6 +753,7 @@ int main()
 	TestTransferRecipientModelAndRendering();
 	TestGroundPickupModelAndNativeGeometry();
 	TestHeldItemInstructionsFollowStocksItemCursor();
+	TestGroundPickupShowsAPlainMiscItem();
 	TestGroundPickupEmptyTruncatedAndInvalidViews();
 	std::printf("passive inventory presentation: %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
 	return failures ? 1 : 0;

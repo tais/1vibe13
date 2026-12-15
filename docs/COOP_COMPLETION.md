@@ -12000,3 +12000,27 @@ Tests:
     minute 1927 and exited cleanly.
   - Negative control, the server from before this change
     (`ja2-coop-training-attack-retreat-ot8a56pg`): "reason=dialogue active", exit 2.
+
+## A fought battle: what it found
+
+Every battle probe so far ended its fight with a seeded victory. A new one,
+`full_engine_coop_installed_fought_battle.py`, plays the starter battle in Omerta
+for real, with the shipping server: two clients walk, look, shoot, reload and end
+turns for their own mercs, on what they are shown. It found these faults, which a
+playtest would have met too.
+
+### The server stopped when a merc stood on a plain item
+
+The list of items on a merc's own tile refused an item without a status kind: a
+can, a letter, camouflage, or a fallen merc's belongings. The refusal failed the
+merc's whole private inventory, and the server exited with "native inventory
+capture failed". Such items are valid in a pocket and now also on the ground, in
+the server and in the client's pickup panel. They have been admitted since
+2026-11-24, so every build since then has this fault.
+
+If a capture ever fails again, the log names the step, the merc and the tile.
+
+Tests: `authoritative_ground_pickup` puts an item of each class under a merc;
+`coop_inventory_protocol` and the client's inventory panel take a plain item.
+With the old rule both native tests fail. Evidence: `ja2-coop-fought-battle-sjw533di`
+(a merc stepped on a dead one's tile in turn 130).

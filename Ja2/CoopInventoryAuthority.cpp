@@ -276,14 +276,22 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 	CoopSession::CoopOwnerInventorySnapshot& output) noexcept
 {
 	using namespace CoopSession;
+	std::int32_t grid = -1;
+	const auto refuse = [&](const char* step) noexcept {
+		refusedActor_ = actor;
+		refusedStep_ = step;
+		refusedGrid_ = grid;
+		return false;
+	};
 	const auto world = GetJa2TacticalWorldAdapter().liveTurnIdentity();
 	if (!actor.valid() || actor.slot >= entries_.size() || !world ||
 		worldGeneration == 0 || world.worldGeneration != worldGeneration ||
-		!IsJa2TacticalWorldIntegrityValid()) return false;
+		!IsJa2TacticalWorldIntegrityValid()) return refuse("world");
 	const TacticalActor* const native = ResolveJa2TacticalEntity(actor);
+	if (native) grid = native->position().gridNo();
 	if (!native || !native->roster().active() || !native->roster().inSector() ||
 		native->roster().team() != gbPlayerNum || native->inventory().size() == 0 ||
-		native->inventory().size() > MaximumCoopInventorySlots) return false;
+		native->inventory().size() > MaximumCoopInventorySlots) return refuse("merc");
 	try
 	{
 		CoopOwnerInventorySnapshot candidate;
@@ -304,7 +312,7 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 			{
 				if (object.usItem == NOTHING || object.usItem >= MAXITEMS ||
 					object.usItem >= gMAXITEMS_READ || object.ubNumberOfObjects == 0 ||
-					object.objectStack.size() != object.ubNumberOfObjects) return false;
+					object.objectStack.size() != object.ubNumberOfObjects) return refuse("pocket object");
 				slot.item = object.usItem;
 				slot.count = object.ubNumberOfObjects;
 				slot.firstCondition = object.objectStack.front().data.objectStatus;
@@ -312,9 +320,9 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 					? CoopInventorySlotSupport::OrdinarySwappable
 					: CoopInventorySlotSupport::UnsupportedComplex;
 				if (objectState != 0 && !CaptureOrdinarySlotMetrics(object, slot))
-					return false;
+					return refuse("pocket status");
 			}
-			else if (objectState == 0) return false; // Never advertise malformed native storage as an empty slot.
+			else if (objectState == 0) return refuse("empty pocket"); // Never advertise malformed native storage as an empty slot.
 			Mix(fingerprint, index);
 			Mix(fingerprint, slot.item);
 			Mix(fingerprint, slot.count);
@@ -325,10 +333,10 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 			Mix(fingerprint, objectState);
 			candidate.slots.push_back(slot);
 		}
-		if (!IsValidCoopInventorySlots(candidate.slots) ||
-			!CaptureGroundItems(actor, *native, candidate, fingerprint) ||
-			!CaptureNearbyLoot(actor, candidate, fingerprint) ||
-			!IsValidCoopGroundItems(candidate)) return false;
+		if (!IsValidCoopInventorySlots(candidate.slots)) return refuse("pockets");
+		if (!CaptureGroundItems(actor, *native, candidate, fingerprint)) return refuse("items on the tile");
+		if (!CaptureNearbyLoot(actor, candidate, fingerprint)) return refuse("items nearby");
+		if (!IsValidCoopGroundItems(candidate)) return refuse("ground list");
 		if (worldGeneration_ != worldGeneration)
 		{
 			for (auto& entry : entries_) entry = Entry{};
@@ -343,7 +351,7 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 			entry.groundItems == candidate.groundItems && entry.nearbyLoot == candidate.nearbyLoot &&
 			entry.nearbyLootTruncated == candidate.nearbyLootTruncated;
 		if (!unchanged && sameIdentity && entry.revision ==
-			(std::numeric_limits<std::uint64_t>::max)()) return false;
+			(std::numeric_limits<std::uint64_t>::max)()) return refuse("revision");
 		candidate.inventoryRevision = !sameIdentity ? 1 :
 			(unchanged ? entry.revision : entry.revision + 1);
 		// Allocate the return value before committing a revision. Neither partial
@@ -363,5 +371,5 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 		output = std::move(copied);
 		return true;
 	}
-	catch (...) { return false; }
+	catch (...) { return refuse("memory"); }
 }

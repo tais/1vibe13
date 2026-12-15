@@ -359,6 +359,35 @@ int main(int argc, char** argv)
 	worldObject()[0]->data.sObjectFlag ^= 1;
 	CHECK(authority.capture(actorId, command.expectedWorldGeneration, ledger), "ledger observes restored metadata");
 	const auto singleGround = ledger.groundItems;
+	// Every class the ordinary-object proof admits can lie under a merc's feet
+	// (a fallen merc's belongings, a can, a letter). A capture that refuses one
+	// stops the whole server, so each is listed and none fails the merc.
+	{
+		const UINT32 retainedClass = Item[COMBAT_KNIFE].usItemClass;
+		for (const UINT32 itemClass : {UINT32(IC_GUN), UINT32(IC_AMMO), UINT32(IC_BLADE), UINT32(IC_THROWING_KNIFE),
+			UINT32(IC_ARMOUR), UINT32(IC_MEDKIT), UINT32(IC_KIT), UINT32(IC_FACE), UINT32(IC_MISC), UINT32(IC_LAUNCHER),
+			UINT32(IC_THROWN), UINT32(IC_GRENADE), UINT32(IC_BOMB), UINT32(IC_APPLIABLE), UINT32(IC_KEY),
+			UINT32(IC_MONEY), UINT32(IC_LBEGEAR)})
+		{
+			const auto dropped = insert(COMBAT_KNIFE, 1, 70);
+			if (!dropped.valid()) { cleanup(); return 1; }
+			Item[COMBAT_KNIFE].usItemClass = itemClass;
+			const bool listed = itemClass != IC_MONEY && itemClass != IC_LBEGEAR;
+			CoopSession::CoopOwnerInventorySnapshot standing;
+			CHECK(authority.capture(actorId, command.expectedWorldGeneration, standing) &&
+				standing.groundItems.size() == (listed ? 2u : 1u),
+				"standing on an item of any class never fails the merc's inventory");
+			if (itemClass == IC_MISC || itemClass == IC_APPLIABLE)
+				CHECK(std::any_of(standing.groundItems.begin(), standing.groundItems.end(), [&](const auto& item) {
+						return item.id == dropped && item.summary.firstCondition == 70 && item.summary.resourceTotal == 0 &&
+							item.summary.statusKind == CoopSession::CoopInventoryStatusKind::Unknown; }),
+					"a plain misc item is listed with its raw status and no invented meaning");
+			Item[COMBAT_KNIFE].usItemClass = retainedClass;
+			CHECK(RemoveItemFromPool(origin, static_cast<INT32>(dropped.slot), FIRST_LEVEL), "class fixture cleanup");
+		}
+		CHECK(authority.capture(actorId, command.expectedWorldGeneration, ledger) && ledger.groundItems == singleGround,
+			"the original stack is listed alone again");
+	}
 	std::vector<TacticalWorldItemId> extraItems;
 	extraItems.reserve(65);
 	for (unsigned index = 0; index < 65; ++index)
@@ -530,6 +559,8 @@ int main(int argc, char** argv)
 		preservedCandidate.level == 1 && preservedCandidate.objectStateFingerprint == 42,
 		"nearby candidate also rejects mirror divergence without repairing identity or replacing output");
 	CHECK(!authority.capture(actorId, command.expectedWorldGeneration, next) && next == preservedLedger &&
+		authority.refusedActor() == actorId && authority.refusedGrid() == origin &&
+		std::strcmp(authority.refusedStep(), "items on the tile") == 0 &&
 		gWorldItems[itemId.slot].uiUniqueWorldItemIdValue == 0 &&
 		GetJa2TacticalWorldItemDirectory().identity(itemId.slot) == itemId &&
 		GetJa2TacticalWorldItemDirectory().nextIncarnation() == noRepairSequence &&

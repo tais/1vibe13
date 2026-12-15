@@ -330,6 +330,7 @@ public:
 		std::size_t& count) const noexcept override;
 
 	// Read native carried contents only on the committed-frame coordinator thread.
+	const Ja2CoopInventoryAuthority& inventoryAuthority() const noexcept { return inventoryAuthority_; }
 	bool captureInventory(TacticalEntityId actor, std::uint64_t worldGeneration,
 		CoopSession::CoopOwnerInventorySnapshot& inventory) const noexcept;
 

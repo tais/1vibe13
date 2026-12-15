@@ -166,6 +166,19 @@ void TestGroundItems()
 		decoded == original, "ground tile/floor/count and exact typed worlditem roundtrip in bounded private frame");
 	for (std::size_t index = 0; index < 8; ++index)
 		CHECK(bytes[128 + index] == index + 5, "ground item slot and incarnation encoded little endian");
+	{
+		// A plain misc item lies on the ground with no status kind and no total.
+		auto misc = original;
+		misc.groundItems[0].summary.statusKind = CoopInventoryStatusKind::Unknown;
+		misc.groundItems[0].summary.resourceTotal = 0;
+		std::vector<std::uint8_t> miscBytes;
+		CoopOwnerInventorySnapshot miscDecoded;
+		CHECK(IsValidCoopGroundItems(misc) &&
+			EncodeCoopOwnerInventorySnapshot(misc, miscBytes) == CoopInventoryCodecResult::Success &&
+			DecodeCoopOwnerInventorySnapshot(miscBytes.data(), miscBytes.size(), miscDecoded) ==
+				CoopInventoryCodecResult::Success && miscDecoded == misc,
+			"a plain misc item on the ground is valid and roundtrips, as it is in a pocket");
+	}
 	for (std::size_t size = 0; size < bytes.size(); ++size)
 	{
 		decoded = original;
@@ -187,8 +200,7 @@ void TestGroundItems()
 			case 7: bad.groundItems[0].summary.slot = 1; break;
 			case 8: bad.groundItems[0].summary = {}; break;
 			case 9: bad.groundItems[0].summary.support = CoopInventorySlotSupport::UnsupportedComplex; break;
-			case 10: bad.groundItems[0].summary.statusKind = CoopInventoryStatusKind::Unknown;
-				bad.groundItems[0].summary.resourceTotal = 0; break;
+			case 10: bad.groundItems[0].summary.statusKind = CoopInventoryStatusKind::Unknown; break;
 			case 11: bad.groundItems[0].summary.resourceTotal = 999; break;
 			case 12: bad.groundItems.push_back(bad.groundItems[0]); bad.groundItems[1].summary.slot = 1; break;
 			case 13: bad.groundItems.push_back(bad.groundItems[0]); bad.groundItems[1].summary.slot = 1;

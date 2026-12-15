@@ -155,8 +155,7 @@ bool ValidModel(const FullEngineCoopClientPresentationInventoryModel& model) noe
 		if (model.groundItemCount != 0)
 		{
 			if (!model.groundItem.valid() || model.groundItemIndex >= model.groundItemCount ||
-				model.groundItemSummary.kind != Kind::Ordinary ||
-				model.groundItemSummary.statusKind == StatusKind::Unknown || !model.groundItemSummary.item ||
+				model.groundItemSummary.kind != Kind::Ordinary || !model.groundItemSummary.item ||
 				!model.groundItemSummary.count) return false;
 		}
 	}

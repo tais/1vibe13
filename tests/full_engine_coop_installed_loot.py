@@ -62,7 +62,6 @@ def _ground(inventory, columns, rows):
                 not _integer(item["id"][0], 0, 4294967294) or
                 not _integer(item["id"][1], 1, 4294967295) or
                 not _valid_slot(item["summary"], index) or item["summary"]["support"] != 1 or
-                item["summary"]["status_kind"] == 0 or
                 (previous_id is not None and tuple(item["id"]) <= previous_id)):
             raise LootFailure("malformed exact ground-item identities or typed summaries")
         previous_id = tuple(item["id"])

@@ -17,7 +17,16 @@ public:
 	bool capture(TacticalEntityId actor, std::uint64_t worldGeneration,
 		CoopSession::CoopOwnerInventorySnapshot& output) noexcept;
 
+	// Which merc the last refused capture was for, and the step that refused it.
+	// A refusal stops the server, so its log has to name the cause.
+	TacticalEntityId refusedActor() const noexcept { return refusedActor_; }
+	const char* refusedStep() const noexcept { return refusedStep_; }
+	std::int32_t refusedGrid() const noexcept { return refusedGrid_; }
+
 private:
+	TacticalEntityId refusedActor_{};
+	const char* refusedStep_ = "none";
+	std::int32_t refusedGrid_ = -1;
 	struct Entry
 	{
 		TacticalEntityId actor;

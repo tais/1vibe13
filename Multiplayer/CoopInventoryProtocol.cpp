@@ -142,8 +142,9 @@ bool IsValidCoopGroundItems(const CoopOwnerInventorySnapshot& snapshot) noexcept
 		const auto& item = snapshot.groundItems[index];
 		if (!item.id.valid() || (index != 0 && snapshot.groundItems[index - 1].id.slot >= item.id.slot) ||
 			!IsValidSlot(item.summary, index) ||
-			item.summary.support != CoopInventorySlotSupport::OrdinarySwappable ||
-			item.summary.statusKind == CoopInventoryStatusKind::Unknown) return false;
+			// A plain misc item (a can, a letter, camouflage) has no status kind,
+			// on the ground as in a pocket. IsValidSlot keeps its total at zero.
+			item.summary.support != CoopInventorySlotSupport::OrdinarySwappable) return false;
 	}
 	return true;
 }

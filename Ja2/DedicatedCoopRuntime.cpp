@@ -2901,7 +2901,16 @@ struct DedicatedCoopRuntime::Impl
 			case DedicatedCoopOwnerInventoryStageFailure::Assignment:
 				detail = "owner inventory assignment missing"; break;
 			case DedicatedCoopOwnerInventoryStageFailure::Capture:
-				detail = "native inventory capture failed"; break;
+			{
+				detail = "native inventory capture failed";
+				const auto& inventory = tactical->live.inventoryAuthority();
+				std::printf("[dedicated] inventory capture refused: step=%s; actor=%u:%u; grid=%d\n",
+					inventory.refusedStep(), static_cast<unsigned>(inventory.refusedActor().slot),
+					static_cast<unsigned>(inventory.refusedActor().incarnation),
+					static_cast<int>(inventory.refusedGrid()));
+				std::fflush(stdout);
+				break;
+			}
 			case DedicatedCoopOwnerInventoryStageFailure::Stage:
 				detail = TacticalServerResultName(stageResult); break;
 			case DedicatedCoopOwnerInventoryStageFailure::None: break;

@@ -50541,7 +50541,7 @@ require_ordered_fragments(inventory_authority_code
   "CaptureInventorySwapObjectState"
   "object.objectStack.size() != object.ubNumberOfObjects"
   "objectState != 0 && !CaptureOrdinarySlotMetrics(object, slot)"
-  "else if (objectState == 0) return false"
+  "else if (objectState == 0) return refuse("
   "Mix(fingerprint, static_cast<std::uint8_t>(slot.statusKind))"
   "Mix(fingerprint, slot.resourceTotal)"
   "Mix(fingerprint, objectState)"
@@ -52079,6 +52079,22 @@ require_ordered_fragments(campaign_runtime_frame
   "Shared decisions must hold native frame work while completed-frame networking remains available"
   "campaignSimulation().throwIfFailed()" "DedicatedCoopSurrenderPending()"
   "DedicatedCoopBattleNoticePending()" "DedicatedCoopMeanwhilePending()" "return FramePlan{};" "GetCurrentScreen()")
+
+# A merc may stand on any item. The ground list of a merc's own tile follows the
+# pocket rules: a plain misc item has no status kind. Refusing one stopped the
+# server as soon as a merc stepped on a can, a letter or a fallen merc's kit.
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopInventoryProtocol.cpp" ground_item_rule_source)
+extract_brace_bounded_slice(ground_item_rule_source
+  "bool IsValidCoopGroundItems(const CoopOwnerInventorySnapshot& snapshot) noexcept"
+  ground_item_rule "Cannot bound the ground-item rule")
+string(FIND "${ground_item_rule}" "CoopInventoryStatusKind::Unknown" ground_item_rule_unknown)
+if(NOT ground_item_rule_unknown EQUAL -1)
+  message(FATAL_ERROR "The ground list must not refuse a plain misc item: it stops the server")
+endif()
+require_ordered_fragments(inventory_authority_source
+  "A refused inventory capture stops the server, so it must name its step"
+  "return refuse(\"pocket object\");" "return refuse(\"items on the tile\");"
+  "return refuse(\"items nearby\");" "return refuse(\"ground list\");")
 
 # A headless campaign has no player to dismiss first-visit help. Keep this
 # before all modal/help-preference handling without changing save-owned bits.
