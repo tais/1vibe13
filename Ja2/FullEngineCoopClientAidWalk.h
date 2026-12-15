@@ -34,6 +34,7 @@ public:
 		bool medicPresent = false;      // the medic who walked, active and alive in the sector
 		std::int32_t medicGrid = -1;
 		bool patientInNeed = false;     // the patient, alive in the sector on the medic's level, in need by stock's click rule
+		bool treating = false;          // the medic treats someone: the aid began
 		bool besidePatient = false;     // the medic stands where the aid begins at once
 		// The medic and the patient stand settled (an idle or aim pose, or
 		// stock's turn-based last stride kept at the tile's centre), as the
@@ -64,9 +65,9 @@ public:
 	{
 		if (!armed()) return false;
 		// Another world, selection or command the owner sends ends the wait,
-		// and so does a patient gone or no longer in need.
+		// and so does a patient gone, no longer in need or already treated.
 		if (seen.world != world_ || seen.selected != medic_ || !seen.medicPresent || !seen.patientInNeed ||
-			(seen.outstanding != 0 && seen.outstanding != walk_))
+			seen.treating || (seen.outstanding != 0 && seen.outstanding != walk_))
 		{
 			disarm();
 			return false;

@@ -1061,6 +1061,8 @@ int main()
 		// Stock's search finds the person on the tile through the active roster.
 		CHECK(AddJa2ActiveTacticalActor(patientId) >= 0, "the patient is on the overhead roster");
 		STRUCTURE body{}; body.usStructureID = 5; body.fFlags = STRUCTURE_PERSON;
+		STRUCTURE medicBody{}; medicBody.usStructureID = 4; medicBody.fFlags = STRUCTURE_PERSON;
+		GetMapElement(medicGrid).pStructureHead = GetMapElement(medicGrid).pStructureTail = &medicBody;
 		auto place = [&](INT32 grid, INT8 life, INT8 bleeding) {
 			GetMapElement(patient.position().gridNo()).pStructureHead =
 				GetMapElement(patient.position().gridNo()).pStructureTail = nullptr;
@@ -1260,6 +1262,7 @@ int main()
 			"no kit is the authority's to refuse, and no medic or patient is no preview");
 		GetMapElement(patient.position().gridNo()).pStructureHead =
 			GetMapElement(patient.position().gridNo()).pStructureTail = nullptr;
+		GetMapElement(medicGrid).pStructureHead = GetMapElement(medicGrid).pStructureTail = nullptr;
 		CHECK(RemoveJa2ActiveTacticalActor(patientId) && ReleaseJa2TacticalEntity(patient),
 			"the patient leaves the overhead roster");
 		gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{4};

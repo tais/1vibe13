@@ -360,6 +360,105 @@ int main(int argc, char** argv)
 		refused([&] { patient.service().addProvider(); }, "nor one whom another medic treats already");
 		refused([&] { medic.animationPlayback().state() = STAND_FALLFORWARD_STOP; medic.collapseState().tactical() = TRUE; },
 			"a fallen medic treats nobody");
+		// Someone lying down covers more than their own tile, and stock treats them from
+		// beside the second one too. Around every body the begin must agree with stock's
+		// own search: the same tiles, and the medic faces the tile they treat.
+		std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+		medic.animationCache().reset(); patient.animationCache().reset();
+		medic = readyMedic; patient = readyPatient;
+		medic.awareness().visibility() = patient.awareness().visibility() = 1;
+		CHECK(AddJa2ActiveTacticalActor(medicId) >= 0 && AddJa2ActiveTacticalActor(patientId) >= 0,
+			"stock's search sees both mercs");
+		const TacticalActor searchingMedic = medic, searchedPatient = patient;
+		// The tiles STAND_FALLFORWARD_STOP covers besides its own, by facing (none to the southwest).
+		const int reach[NUM_WORLD_DIRECTIONS] = {2, 1, 1, 1, 2, 0, 1, 1};
+		unsigned besideSecond = 0;
+		for (UINT8 facing = NORTH; facing < NUM_WORLD_DIRECTIONS; ++facing)
+		{
+			STRUCTURE body[2]{};
+			for (int tile = 0; tile < reach[facing]; ++tile)
+			{
+				body[tile] = patientStructure;
+				body[tile].sGridNo = patientGrid + (tile + 1) * DirectionInc(facing);
+				body[tile].pNext = nullptr;
+				gpWorldLevelData[body[tile].sGridNo].pStructureHead = &body[tile];
+			}
+			const INT32 second = patientGrid + DirectionInc(facing);
+			const auto stand = [&](INT32 grid) {
+				medic.animationCache().reset(); patient.animationCache().reset();
+				medic = searchingMedic; patient = searchedPatient;
+				patient.animationPlayback().state() = STAND_FALLFORWARD_STOP;
+				patient.collapseState().tactical() = TRUE;
+				patient.position().direction() = patient.pathing().desiredDirection() = facing;
+				medic.position().gridNo() = grid;
+				medic.position().direction() = medic.pathing().desiredDirection() = NORTH;
+			};
+			const auto agree = [&](INT32 grid) {
+				UINT8 stockDirection = 0; INT32 treated = NOWHERE; INT16 walk = 0;
+				const bool beside = FindFirstAidActionGrid(medic, patientGrid, stockDirection, treated, walk) == grid;
+				BeginFirstAidCommand aid;
+				const bool ready = PrepareBeginFirstAidCommand(medicId, patientId, aid);
+				CHECK(ready == beside && (!ready || (aid.direction == stockDirection && aid.expectedTargetGrid == patientGrid)),
+					"the aid begins exactly where stock begins it, facing the tile it treats");
+				return ready;
+			};
+			for (int row = -4; row <= 4; ++row)
+				for (int column = -4; column <= 4; ++column)
+				{
+					const INT32 grid = patientGrid + row * WORLD_COLS + column;
+					if (WhoIsThere2(grid, 0) != NOBODY) continue;
+					stand(grid);
+					const bool ready = agree(grid);
+					if (ready && CardinalSpacesAway(grid, patientGrid) > 1) ++besideSecond;
+					// The number under the cursor and the walk there take the second tile as well.
+					TacticalFirstAidPreview price;
+					CHECK(PreviewTacticalFirstAid(medicId, patientId, price) && price.computed &&
+						price.refusal != TacticalFirstAidRefusal::NoWay, "stock's cursor has a price from everywhere");
+					MoveToGridCommand walk{};
+					medic.actionPoints().current() = 100;
+					CHECK(ready || PrepareDedicatedCoopFirstAidApproach(medicId, patientId, walk),
+						"a medic who does not stand there yet is walked there");
+					if (ready) continue;
+					stand(walk.destinationGrid);
+					CHECK(agree(walk.destinationGrid), "and begins where the walk ends");
+				}
+			// A wall between the medic and the patient's own tile does not stop the aid
+			// from a tile that is also beside the second one.
+			if (facing % 2 == 1 && reach[facing] != 0)
+			{
+				const UINT8 side = gOneCDirection[facing];
+				const INT32 corner = patientGrid + DirectionInc(side);
+				stand(corner);
+				gubWorldMovementCosts[corner][side][0] = TRAVELCOST_WALL;
+				CHECK(agree(corner) && GetDirectionFromGridNo(second, &medic) == gTwoCCDirection[side],
+					"a blocked side of the own tile leaves the second tile");
+				gubWorldMovementCosts[corner][side][0] = TRAVELCOST_FLAT;
+			}
+			for (int tile = 0; tile < reach[facing]; ++tile) gpWorldLevelData[body[tile].sGridNo].pStructureHead = nullptr;
+		}
+		CHECK(besideSecond != 0, "some medics stood beside the second tile only");
+		// The aid itself, from beside the second tile.
+		STRUCTURE legs = patientStructure;
+		legs.sGridNo = patientGrid + WORLD_COLS; legs.pNext = nullptr;
+		gpWorldLevelData[legs.sGridNo].pStructureHead = &legs;
+		medic.animationCache().reset(); patient.animationCache().reset();
+		medic = searchingMedic; patient = searchedPatient;
+		patient.animationPlayback().state() = STAND_FALLFORWARD_STOP;
+		patient.collapseState().tactical() = TRUE;
+		medic.position().gridNo() = legs.sGridNo - 1;
+		medic.position().direction() = medic.pathing().desiredDirection() = EAST;
+		BeginFirstAidCommand aid;
+		CHECK(PrepareBeginFirstAidCommand(medicId, patientId, aid), "a medic beside the legs may treat them");
+		BeginSimulationCommandFrameBudget(++frame, 32);
+		CHECK(TryDispatchSimulationCommandNow(SimulationCommand{aid}).status == SimulationCommandDispatchStatus::Applied &&
+			IsJa2TacticalWorldIntegrityValid(), "and the aid begins");
+		medic.animationActivity().clearInterruptibility();
+		CHECK(TacticalActorMedicalSession::resumeProvidingAnimation(medic), "the medic bandages");
+		const auto bleeding = patient.vitals().bleeding();
+		HandleTeamServices(OUR_TEAM);
+		CHECK(patient.vitals().bleeding() < bleeding && medic.service().partner() == patient.identity().id(),
+			"stock's treatment reaches the patient from there");
+		gpWorldLevelData[legs.sGridNo].pStructureHead = nullptr;
 		gusAnimInst[PRONE_DOWN][0] = proneDownFrame; gusAnimInst[PRONE_DOWN][1] = proneDownEnd;
 		cleanup();
 		std::printf("authoritative first-aid lying patient: %s\n", failures == 0 ? "PASS" : "FAIL");

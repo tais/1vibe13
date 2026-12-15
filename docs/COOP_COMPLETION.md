@@ -12248,3 +12248,20 @@ Tests: `native_integrated_first_aid --lying-patient` treats a dying merc in each
 pose, from each medic pose; `native_coop_medical_input` and the client's
 presentation test do the same for the client's own checks. With the old check
 all three fail.
+
+### First aid only worked from beside a lying merc's own tile
+
+Stock treats someone who lies down from beside either their own tile or the next
+one their body covers, and walks the medic to whichever is closer. The begin, the
+price under the cursor and the walk-up knew only the body's own tile: there was no
+number, the medic did not move, or stood beside the legs and could not begin. All
+three now use stock's tiles, in stock's order.
+
+The client does not have the body's structure, so beside someone lying down it
+cannot tell whether a click begins the aid or a walk. It waits for the medic to
+arrive after every aid click now, and stops waiting when the aid begins.
+
+Tests: `native_integrated_first_aid --lying-patient` compares the begin with
+stock's own search on every tile around a fallen merc, in all eight directions,
+and treats one from beside the legs. Without the change it fails on each of these
+tiles. The client's presentation and cursor tests cover the client's side.

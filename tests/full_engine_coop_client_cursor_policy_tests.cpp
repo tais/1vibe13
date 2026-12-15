@@ -411,6 +411,11 @@ int main()
 			(void)armed.update(applied, 5000);
 			return armed;
 		};
+		// Beside someone lying down the click may begin the aid at once.
+		walk = walking(51);
+		seen = seenAt(6133, true);
+		seen.treating = true;
+		Check(!walk.update(seen, 5100) && !walk.armed(), "an aid that began ends the wait");
 		walk = walking(44);
 		seen = seenAt(6133, false);
 		seen.outstanding = 45;

@@ -1911,20 +1911,28 @@ namespace
 			direction = medic.position().direction();
 			return direction < NUM_WORLD_DIRECTIONS;
 		}
-		if (CardinalSpacesAway(actorGrid, targetGrid) != 1) return false;
 		// FindAdjacentGridEx returns the medic's current cardinal action tile
 		// after this same native travel-cost check. Calling its general search
 		// can PlotPath through earlier candidates, mutating path scratch/RNG.
 		// Adjacent-only aid needs neither an approach route nor those searches.
-		for (const UINT8 fromPatient : {NORTH, EAST, SOUTH, WEST})
-		{
-			if (NewGridNo(targetGrid, DirectionInc(fromPatient)) != actorGrid) continue;
-			if (DoorTravelCost(&medic, actorGrid,
-				gubWorldMovementCosts[actorGrid][fromPatient][level], FALSE, nullptr) >= TRAVELCOST_BLOCKED)
-				return false;
-			direction = GetDirectionFromGridNo(targetGrid, &medic);
-			return direction < NUM_WORLD_DIRECTIONS;
-		}
+		// Someone lying down covers more than their own tile. Stock also tries the
+		// sides of the first tile around it where it finds them.
+		INT32 lyingGrid = NOWHERE;
+		if (gAnimControl[patient.animationPlayback().state()].ubEndHeight == ANIM_PRONE)
+			for (UINT8 side = 0; side < NUM_WORLD_DIRECTIONS && lyingGrid == NOWHERE; ++side)
+				if (WhoIsThere2(targetGrid + DirectionInc(side), level) == patient.identity().id())
+					lyingGrid = targetGrid + DirectionInc(side);
+		for (const INT32 treatedGrid : {targetGrid, lyingGrid})
+			for (const UINT8 fromPatient : {NORTH, EAST, SOUTH, WEST})
+			{
+				if (treatedGrid == NOWHERE ||
+					NewGridNo(treatedGrid, DirectionInc(fromPatient)) != actorGrid) continue;
+				if (DoorTravelCost(&medic, actorGrid,
+					gubWorldMovementCosts[actorGrid][fromPatient][level], FALSE, nullptr) >= TRAVELCOST_BLOCKED)
+					continue;
+				direction = GetDirectionFromGridNo(treatedGrid, &medic);
+				return direction < NUM_WORLD_DIRECTIONS;
+			}
 		return false;
 	}
 
@@ -4754,7 +4762,8 @@ bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,
 	output.computed = true;
 	output.refusal = refusal;
 	output.actionPointsAvailable = liveMedic->actionPoints().current();
-	if (TileIsOutOfBounds(actionGrid) || treated != livePatient->position().gridNo())
+	if (TileIsOutOfBounds(actionGrid) ||
+		WhoIsThere2(treated, livePatient->position().level()) != livePatient->identity().id())
 	{
 		// HandleItem: no tile, no first aid, and nothing said.
 		if (refusal == TacticalFirstAidRefusal::None) output.refusal = TacticalFirstAidRefusal::NoWay;
@@ -5449,7 +5458,7 @@ bool PrepareDedicatedCoopFirstAidApproach(
 	INT16 walk = 0;
 	const INT32 actionGrid = FindFirstAidActionGrid(*medic, patient->position().gridNo(), direction, treated, walk);
 	if (TileIsOutOfBounds(actionGrid) || actionGrid == medic->position().gridNo() ||
-		treated != patient->position().gridNo())
+		WhoIsThere2(treated, patient->position().level()) != patient->identity().id())
 		return false;
 	// Stock's check before the walk: the begin and the walk together
 	// (EnoughPoints is always true outside turn-based combat).

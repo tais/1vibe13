@@ -5421,7 +5421,7 @@ require_ordered_fragments(coop_traverse_command_source
   "bool ResolveFirstAidActionTile(TacticalActor& medic, const TacticalActor& patient,"
   "if (&medic == &patient)"
   "direction = medic.position().direction();"
-  "if (CardinalSpacesAway(actorGrid, targetGrid) != 1) return false;")
+  "for (const INT32 treatedGrid : {targetGrid, lyingGrid})")
 
 # 5.2: an attach is the stock item-box attach of two ordinary objects of an
 # idle co-op merc, with its stock AP; a refusal that changed nothing discards.
@@ -8826,7 +8826,7 @@ require_ordered_fragments(coop_aid_walk_command_source
   "bool PrepareDedicatedCoopFirstAidApproach("
   "!FirstAidPairAdmissible(*medic, *patient) || CaptureFirstAidKitStateFingerprint(*medic) == 0)"
   "const INT32 actionGrid = FindFirstAidActionGrid(*medic, patient->position().gridNo(), direction, treated, walk);"
-  "treated != patient->position().gridNo())"
+  "WhoIsThere2(treated, patient->position().level()) != patient->identity().id())"
   "const INT32 cost = TacticalActorMedicalSession::beginActionPointCost(*medic) + walk;"
   "!EnoughPoints(medic, static_cast<INT16>(cost), 0, FALSE)) return false;"
   "output = MoveToGridCommand{actor, actionGrid,")
@@ -8908,16 +8908,17 @@ require_ordered_fragments(coop_aid_walk_model_source
   "static constexpr unsigned SendAttempts = 3;"
   "if (command == 0 || !medic.valid() || !patient.valid() || medic == patient) return;"
   "if (seen.world != world_ || seen.selected != medic_ || !seen.medicPresent || !seen.patientInNeed ||"
+  "seen.treating ||"
   "if (seen.walk == Answer::None || seen.walk == Answer::Queued) return false;"
   "if (now - stillSince_ < StillMs) return false;"
   "if (!seen.besidePatient || !seen.settled)")
 require_ordered_fragments(coop_stock_talk_screen_source
-  "The Screen must send a far aid click, then the aid itself once the medic arrives"
+  "The Screen must send every aid click, wait for a walk the authority may make of it, and send the aid itself once the medic arrives"
   "FullEngineCoopClientAidWalk AidWalk;"
-  "const bool beside = target != nullptr && Controller.firstAidAdjacent(view, target->target);"
-  "if (Submit(aid, view) && target != nullptr && !beside)"
+  "if (Submit(aid, view) && target != nullptr)"
   "AidWalk.arm(presentation.state.worldGeneration, aid.actor, target->target, view.outstandingCommandId);"
   "void RefreshAidWalk(const FullEngineCoopClientPresentationView& presentation,"
+  "seen.treating = medic != nullptr && medic->medicalService.providing;"
   "seen.besidePatient = seen.medicPresent && Controller.firstAidAdjacent(view, AidWalk.patient());"
   "seen.settled = seen.medicPresent && Controller.firstAidPosesSettled(view, AidWalk.patient());"
   "AidWalk.sent(Submit(Controller.beginFirstAid(view, AidWalk.patient()), view), now);"
@@ -20060,10 +20061,12 @@ extract_brace_bounded_slice(dedicated_live_simulation_command_code
 require_ordered_fragments(native_first_aid_tile_slice
   "Adjacent medical admission lost exact native cardinal/door-cost checks"
   "TileIsOutOfBounds(actorGrid)" "TileIsOutOfBounds(targetGrid)"
-  "patient.position().level() != level" "CardinalSpacesAway(actorGrid, targetGrid) != 1"
-  "NORTH, EAST, SOUTH, WEST" "NewGridNo(targetGrid, DirectionInc(fromPatient)) != actorGrid"
+  "patient.position().level() != level"
+  "WhoIsThere2(targetGrid + DirectionInc(side), level) == patient.identity().id()"
+  "for (const INT32 treatedGrid : {targetGrid, lyingGrid})"
+  "NORTH, EAST, SOUTH, WEST" "NewGridNo(treatedGrid, DirectionInc(fromPatient)) != actorGrid"
   "DoorTravelCost(&medic, actorGrid," "gubWorldMovementCosts[actorGrid][fromPatient][level]"
-  "TRAVELCOST_BLOCKED" "GetDirectionFromGridNo(targetGrid, &medic)")
+  "TRAVELCOST_BLOCKED" "GetDirectionFromGridNo(treatedGrid, &medic)")
 foreach(forbidden_first_aid_search IN ITEMS "FindAdjacentGridEx(" "PlotPath(" "FindBestPath(")
   string(FIND "${native_first_aid_tile_slice}" "${forbidden_first_aid_search}" native_first_aid_search_position)
   if(NOT native_first_aid_search_position EQUAL -1)

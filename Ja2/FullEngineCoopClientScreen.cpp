@@ -1891,10 +1891,10 @@ void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentat
 				Controller.cancelActionCursor();
 				// A patient the medic does not stand beside: the authority walks
 				// the medic there first, and the aid goes again on arrival
-				// (slice 10, RefreshAidWalk).
+				// (slice 10, RefreshAidWalk). Beside someone lying down only the
+				// authority knows which it was; an aid that begins ends the wait.
 				const auto* target = std::get_if<CoopSession::BeginFirstAidTacticalIntent>(&aid.payload);
-				const bool beside = target != nullptr && Controller.firstAidAdjacent(view, target->target);
-				if (Submit(aid, view) && target != nullptr && !beside)
+				if (Submit(aid, view) && target != nullptr)
 					AidWalk.arm(presentation.state.worldGeneration, aid.actor, target->target, view.outstandingCommandId);
 			}
 			return;
@@ -2225,6 +2225,7 @@ void RefreshAidWalk(const FullEngineCoopClientPresentationView& presentation,
 	seen.patientInNeed = medic != nullptr && patient != nullptr && patient->active && patient->inSector &&
 		patient->life > 0 && patient->level == medic->level &&
 		FullEngineCoopClientFirstAidPatientInNeed(patient->life, patient->maximumLife, patient->bleeding);
+	seen.treating = medic != nullptr && medic->medicalService.providing;
 	seen.besidePatient = seen.medicPresent && Controller.firstAidAdjacent(view, AidWalk.patient());
 	seen.settled = seen.medicPresent && Controller.firstAidPosesSettled(view, AidWalk.patient());
 	const std::uint64_t now = FullEngineCoopClientMessageClock();

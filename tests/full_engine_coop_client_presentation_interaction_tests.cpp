@@ -503,6 +503,32 @@ void TestEquippedMedicalKitUsesExactAdjacentPatient()
 	auto wrapped = patient; wrapped.grid = 20;
 	walksUp(changed, wrapped, "linear grid neighbours across row edges are not adjacent: a walk-up");
 	CHECK(controller.firstAidAdjacent(view, patientId), "the fixture's patient is a straight neighbour");
+	// Someone lying down also covers the tile they fell towards; stock treats them
+	// from beside that one too.
+	{
+		auto walker = medic; walker.grid = 105;
+		auto lying = patient; lying.grid = 86; // a row up, a column right: no straight neighbour
+		const auto besideLying = [&](std::uint8_t direction, TacticalStance stance) {
+			lying.direction = direction; lying.stance = stance;
+			for (auto* actor : {&walker, &lying})
+			{
+				actor->presentation.worldXQ8 = (actor->grid % 20) *
+					TacticalWorldCellSize * TacticalWorldCoordinateScale;
+				actor->presentation.worldYQ8 = (actor->grid / 20) *
+					TacticalWorldCellSize * TacticalWorldCoordinateScale;
+			}
+			const auto lyingSnapshot = Snapshot({walker, lying});
+			const auto lyingView = View(lyingSnapshot, assigned.data(), 1);
+			FullEngineCoopClientController lyingController;
+			lyingController.synchronize(lyingView);
+			return lyingController.firstAidAdjacent(lyingView, patientId);
+		};
+		CHECK(besideLying(4, TacticalStance::Prone), "the medic stands beside the legs of someone who lies to the south");
+		CHECK(!besideLying(1, TacticalStance::Prone), "not when they lie the other way");
+		CHECK(!besideLying(4, TacticalStance::Standing), "nor when they stand");
+		walker.grid = 125;
+		CHECK(!besideLying(4, TacticalStance::Prone), "nor one tile farther on");
+	}
 	// The walk-up's arrival waits for both to stand settled, as the
 	// authority's begin requires: a merc's tile changes before its walk ends.
 	CHECK(controller.firstAidPosesSettled(view, patientId), "the fixture's medic and patient stand settled");

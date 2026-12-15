@@ -1009,8 +1009,20 @@ bool FullEngineCoopClientController::firstAidAdjacent(
 	const std::int32_t column = medic->grid % columns - patient->grid % columns;
 	// Native FindAdjacentGridEx uses cardinal action tiles for first aid, or
 	// the medic's own tile when it treats itself.
-	return target == selectedActor_ ? row == 0 && column == 0 :
-		(row == 0 && (column == -1 || column == 1)) || (column == 0 && (row == -1 || row == 1));
+	if (target == selectedActor_) return row == 0 && column == 0;
+	const auto beside = [&](std::int32_t lyingRow, std::int32_t lyingColumn) {
+		const std::int32_t rows = row - lyingRow, across = column - lyingColumn;
+		return (rows == 0 && (across == -1 || across == 1)) || (across == 0 && (rows == -1 || rows == 1));
+	};
+	if (beside(0, 0)) return true;
+	// Someone lying down also covers the tile before or behind them, and stock
+	// treats them there too. Which one is in the body's structure, which the
+	// client does not have: the authority decides, and walks the medic if needed.
+	static constexpr std::int32_t rowStep[] = {-1, -1, 0, 1, 1, 1, 0, -1};
+	static constexpr std::int32_t columnStep[] = {0, 1, 1, 1, 0, -1, -1, -1};
+	if (patient->stance != TacticalStance::Prone || patient->direction >= 8) return false;
+	const std::int32_t lyingRow = rowStep[patient->direction], lyingColumn = columnStep[patient->direction];
+	return beside(lyingRow, lyingColumn) || beside(-lyingRow, -lyingColumn);
 }
 
 bool FullEngineCoopClientController::firstAidPosesSettled(
