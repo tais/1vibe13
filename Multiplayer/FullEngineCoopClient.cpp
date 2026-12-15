@@ -525,7 +525,7 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveBaseline(
 		outstandingCommandId_ = 0;
 		outstandingNextExpectedCommandId_ = 0;
 	}
-	retryPending_ = false;
+	endRetry();
 	lastDeltaId_ = 0;
 	acceptedBaselineId_ = baseline.baselineId;
 	acceptedDimensions_ = baseline.snapshot.dimensions();
@@ -729,8 +729,12 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveIntentReceipt(
 		return requestResync(CoopTacticalResyncReason::StateMismatch);
 	if (!acceptReceiptHistory(receipt, receiptBytes))
 		return fail(FullEngineCoopClientResult::InvalidMessage);
-	lastIntentReceipt_ = receipt;
-	hasLastIntentReceipt_ = true;
+	// "State catching up; retry": the same command again, so this is not the
+	// order's answer yet.
+	const bool sendAgain = matchesOutstanding && retryBudget_ != 0 &&
+		receipt.status == CoopTacticalIntentReceiptStatus::Rejected &&
+		receipt.reason == CoopTacticalIntentReceiptReason::NotBaselineReady;
+	if (!sendAgain) showReceipt(receipt, matchesOutstanding);
 	if (receipt.reason ==
 		CoopTacticalIntentReceiptReason::AuthoritySequenceExhausted)
 	{
@@ -756,35 +760,61 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveIntentReceipt(
 	outstandingCommandId_ = 0;
 	outstandingNextExpectedCommandId_ = 0;
 	lastResult_ = FullEngineCoopClientResult::Success;
-	// "State catching up; retry": the same command again once this view has
-	// reached the refusal, at the latest right after the next delta's ack.
-	if (receipt.status == CoopTacticalIntentReceiptStatus::Rejected &&
-		receipt.reason == CoopTacticalIntentReceiptReason::NotBaselineReady && retryBudget_ != 0)
+	// Once this view has reached the refusal, at the latest right after the
+	// next delta's ack.
+	if (sendAgain)
 	{
 		--retryBudget_;
 		retryPending_ = true;
-		retryState_ = receipt.state;
+		retryRefusal_ = receipt;
 		return sendRetryIfCaughtUp();
 	}
 	return lastResult_;
+}
+
+void FullEngineCoopClient::showReceipt(
+	const CoopTacticalIntentReceipt& receipt, bool answersOrder) noexcept
+{
+	// A repeat of one of the order's own receipts: its answer is shown, or
+	// still to come.
+	if (!answersOrder && orderCommandId_ != 0 && receipt.commandId >= orderCommandId_) return;
+	lastIntentReceipt_ = receipt;
+	hasLastIntentReceipt_ = true;
+	if (!answersOrder || receipt.commandId == orderCommandId_) return;
+	lastIntentReceipt_.commandId = orderCommandId_;
+	if (receipt.nextExpectedCommandId == CommandAfter(receipt.commandId))
+		lastIntentReceipt_.nextExpectedCommandId = CommandAfter(orderCommandId_);
+}
+
+void FullEngineCoopClient::endRetry() noexcept
+{
+	if (!retryPending_) return;
+	retryPending_ = false;
+	showReceipt(retryRefusal_, true);
 }
 
 FullEngineCoopClientResult FullEngineCoopClient::sendRetryIfCaughtUp() noexcept
 {
 	if (!retryPending_) return FullEngineCoopClientResult::Success;
 	if (!hasAcceptedState_ || state_ != FullEngineCoopClientState::Active ||
-		acceptedState_.sessionEpoch != retryState_.sessionEpoch ||
-		acceptedState_.worldGeneration != retryState_.worldGeneration)
+		acceptedState_.sessionEpoch != retryRefusal_.state.sessionEpoch ||
+		acceptedState_.worldGeneration != retryRefusal_.state.worldGeneration)
 	{
-		retryPending_ = false;
+		endRetry();
 		return FullEngineCoopClientResult::Success;
 	}
-	if (acceptedState_.revision < retryState_.revision) return FullEngineCoopClientResult::Success;
-	retryPending_ = false;
+	if (acceptedState_.revision < retryRefusal_.state.revision) return FullEngineCoopClientResult::Success;
 	const FullEngineCoopClientResult sent = sendIntentNow(lastIntentActor_, lastIntentPayload_);
-	// Only a broken wire or memory fails the client; any other refusal here
-	// (the actor no longer assigned, say) quietly ends the retry.
-	return state_ == FullEngineCoopClientState::Failed ? sent : FullEngineCoopClientResult::Success;
+	if (sent == FullEngineCoopClientResult::Success)
+	{
+		retryPending_ = false;
+		return sent;
+	}
+	// Only a broken wire or memory fails the client; after any other refusal
+	// here (the actor no longer assigned, say) the authority's stands.
+	if (state_ == FullEngineCoopClientState::Failed) return sent;
+	endRetry();
+	return FullEngineCoopClientResult::Success;
 }
 
 FullEngineCoopClientResult FullEngineCoopClient::sendIntent(
@@ -793,7 +823,11 @@ FullEngineCoopClientResult FullEngineCoopClient::sendIntent(
 {
 	if (retryPending_) return FullEngineCoopClientResult::IntentOutstanding;
 	const FullEngineCoopClientResult sent = sendIntentNow(actor, payload);
-	if (sent == FullEngineCoopClientResult::Success) retryBudget_ = MaximumBaselineRetries;
+	if (sent == FullEngineCoopClientResult::Success)
+	{
+		orderCommandId_ = outstandingCommandId_;
+		retryBudget_ = MaximumBaselineRetries;
+	}
 	return sent;
 }
 
@@ -1124,6 +1158,7 @@ void FullEngineCoopClient::clearReplicaState() noexcept
 	assignedActorCount_ = 0;
 	outstandingCommandId_ = 0;
 	outstandingNextExpectedCommandId_ = 0;
+	orderCommandId_ = 0;
 	retryPending_ = false;
 	lastDeltaId_ = 0;
 	acceptedBaselineId_ = 0;

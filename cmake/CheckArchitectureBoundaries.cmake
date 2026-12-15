@@ -10597,14 +10597,33 @@ require_ordered_fragments(coop_exit_walk_controller_source
 file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopClient.cpp" coop_retry_client_source)
 require_ordered_fragments(coop_retry_client_source
   "The client must send a command again when its view was only behind, a bounded number of times"
-  "receipt.reason == CoopTacticalIntentReceiptReason::NotBaselineReady && retryBudget_ != 0"
+  "const bool sendAgain = matchesOutstanding && retryBudget_ != 0 &&"
+  "receipt.reason == CoopTacticalIntentReceiptReason::NotBaselineReady;"
+  "if (!sendAgain) showReceipt(receipt, matchesOutstanding);"
+  "if (sendAgain)"
   "--retryBudget_;"
   "return sendRetryIfCaughtUp();"
   "FullEngineCoopClientResult FullEngineCoopClient::sendRetryIfCaughtUp() noexcept"
-  "if (acceptedState_.revision < retryState_.revision) return FullEngineCoopClientResult::Success;"
+  "if (acceptedState_.revision < retryRefusal_.state.revision) return FullEngineCoopClientResult::Success;"
   "const FullEngineCoopClientResult sent = sendIntentNow(lastIntentActor_, lastIntentPayload_);"
   "if (retryPending_) return FullEngineCoopClientResult::IntentOutstanding;"
-  "if (sent == FullEngineCoopClientResult::Success) retryBudget_ = MaximumBaselineRetries;")
+  "orderCommandId_ = outstandingCommandId_;"
+  "retryBudget_ = MaximumBaselineRetries;")
+# However often it is sent, the order keeps its first number, outstanding and
+# in its answer: the door menu and the walks to a patient, an item or an exit
+# wait for that number.
+require_ordered_fragments(coop_retry_client_source
+  "The answer to a re-sent order must carry the number the order was first sent as"
+  "void FullEngineCoopClient::showReceipt("
+  "if (!answersOrder && orderCommandId_ != 0 && receipt.commandId >= orderCommandId_) return;"
+  "lastIntentReceipt_.commandId = orderCommandId_;"
+  "void FullEngineCoopClient::endRetry() noexcept"
+  "showReceipt(retryRefusal_, true);")
+file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopClient.h" coop_retry_client_header)
+require_ordered_fragments(coop_retry_client_header
+  "A re-sent order must stay outstanding under the number it was first sent as"
+  "std::uint64_t outstandingCommandId() const noexcept"
+  "return outstandingCommandId_ != 0 || retryPending_ ? orderCommandId_ : 0;")
 
 # 11.5: stock's exit arrows (Handle UI.cpp, gfUIShowExitExitGrid). The client
 # reads the loaded map's exit-grid table (FullEngineCoopClientPresentationMapPlan
@@ -19546,8 +19565,7 @@ require_ordered_fragments(dedicated_live_client_receive_receipt_slice
   "const bool matchesOutstanding"
   "CursorAlreadyConsumed("
   "acceptReceiptHistory(receipt, receiptBytes)"
-  "lastIntentReceipt_ = receipt"
-  "hasLastIntentReceipt_ = true"
+  "showReceipt(receipt, matchesOutstanding)"
   "CoopTacticalIntentReceiptReason::AuthoritySequenceExhausted"
   "nextExpectedCommandId_ = receipt.nextExpectedCommandId"
   "fail(FullEngineCoopClientResult::SequenceExhausted)")

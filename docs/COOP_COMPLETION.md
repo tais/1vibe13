@@ -5592,8 +5592,8 @@ is right away, since a receipt never runs ahead of the deltas before it,
 and the acks for those deltas are already sent. It retries at most three
 times per command and keeps the one-command lock meanwhile. The server
 re-checks everything, so a retry can only be refused, never applied to the
-wrong thing. Any other refusal stands. A world change or resync drops a
-pending retry.
+wrong thing. Any other refusal stands. A world change or resync ends a
+pending retry, and the refusal stands.
 
 Unit test (client): three retries go out as consecutive commands with the
 same actor and payload, the fourth refusal stands and unlocks, and a plain
@@ -12159,3 +12159,18 @@ from beside their legs never began, and stood still for the 30 seconds in every
 turn (see "Someone who lies down covers more than one tile").
 
 Test: `native_ai_deadlock`. Evidence: `ja2-coop-fought-battle-_eqb7iz7`.
+
+### An order sent again lost what came after it
+
+When the client sends an order again by itself ("The client sends a command again
+when it was only behind"), the new try gets a new number. The client showed that
+number as a new order. A locked door's menu, and the walk to a patient, an item or
+an exit, wait for the answer to the number they know, so the menu never came and
+the merc walked up and did nothing.
+
+The order now keeps the number it was first sent as, while it is outstanding and
+in its answer. A refusal that is followed by another try is not shown. The last
+one is, also when the try could not be sent because the merc was handed over.
+
+Test: `full_engine_coop_client_tests`. A probe that takes a later number for this
+order's answer too still works; the number just no longer changes.

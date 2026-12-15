@@ -827,9 +827,10 @@ void TestNotBaselineReadyRetriesTheSameCommand()
 			CoopTacticalIntentReceiptStatus::Rejected, CoopTacticalIntentReceiptReason::NotBaselineReady);
 		CHECK(harness.client.receiveIntentReceipt(refused.data(), refused.size()) ==
 				FullEngineCoopClientResult::Success &&
-			!harness.client.retryPending() && harness.client.outstandingCommandId() == command + 1 &&
-			lastIntent(command + 1),
+			!harness.client.retryPending() && lastIntent(command + 1),
 			"a refusal that only says the view was behind sends the same command again, as the next command");
+		CHECK(harness.client.outstandingCommandId() == 10 && !harness.client.hasLastIntentReceipt(),
+			"the player still waits for the same order, and is not told of a refusal in between");
 	}
 	const std::size_t sent = harness.wire.messages.size();
 	const CoopTacticalIntentReceiptBytes last = ReceiptBytes(state, peer, 13, 14,
@@ -837,6 +838,14 @@ void TestNotBaselineReadyRetriesTheSameCommand()
 	CHECK(harness.client.receiveIntentReceipt(last.data(), last.size()) == FullEngineCoopClientResult::Success &&
 		harness.client.outstandingCommandId() == 0 && harness.wire.messages.size() == sent,
 		"after three retries the refusal stands and the lock opens");
+	const auto answers = [&](std::uint64_t order, CoopTacticalIntentReceiptReason reason) {
+		return harness.client.hasLastIntentReceipt() &&
+			harness.client.lastIntentReceipt().commandId == order &&
+			harness.client.lastIntentReceipt().nextExpectedCommandId == order + 1 &&
+			harness.client.lastIntentReceipt().reason == reason;
+	};
+	CHECK(answers(10, CoopTacticalIntentReceiptReason::NotBaselineReady),
+		"that refusal is shown, under the order's own number");
 	CHECK(harness.client.sendIntent(actor, ReloadTacticalIntent{}) == FullEngineCoopClientResult::Success &&
 		harness.client.outstandingCommandId() == 14, "a new command gets its own retries");
 	const CoopTacticalIntentReceiptBytes plain = ReceiptBytes(state, peer, 14, 15,
@@ -845,6 +854,46 @@ void TestNotBaselineReadyRetriesTheSameCommand()
 	CHECK(harness.client.receiveIntentReceipt(plain.data(), plain.size()) == FullEngineCoopClientResult::Success &&
 		harness.client.outstandingCommandId() == 0 && !harness.client.retryPending() &&
 		harness.wire.messages.size() == beforePlain, "any other refusal is final");
+
+	// A locked door after one retry: the menu waits for the order's number.
+	const auto answer = [&](std::uint64_t command, CoopTacticalIntentReceiptStatus status,
+		CoopTacticalIntentReceiptReason reason) {
+		const CoopTacticalIntentReceiptBytes bytes = ReceiptBytes(harness.client.acceptedState(),
+			peer, command, command + 1, status, reason);
+		return harness.client.receiveIntentReceipt(bytes.data(), bytes.size()) ==
+			FullEngineCoopClientResult::Success;
+	};
+	CHECK(harness.client.sendIntent(actor, ReloadTacticalIntent{}) == FullEngineCoopClientResult::Success &&
+		harness.client.outstandingCommandId() == 15 &&
+		answer(15, CoopTacticalIntentReceiptStatus::Rejected, CoopTacticalIntentReceiptReason::NotBaselineReady) &&
+		answers(14, CoopTacticalIntentReceiptReason::GameplayRejected) &&
+		answer(16, CoopTacticalIntentReceiptStatus::Queued, CoopTacticalIntentReceiptReason::None) &&
+		harness.client.outstandingCommandId() == 15 &&
+		answers(15, CoopTacticalIntentReceiptReason::None) &&
+		answer(15, CoopTacticalIntentReceiptStatus::Rejected, CoopTacticalIntentReceiptReason::NotBaselineReady) &&
+		answers(15, CoopTacticalIntentReceiptReason::None),
+		"a repeated refusal of the first try does not replace the answer to the order");
+	CHECK(answer(16, CoopTacticalIntentReceiptStatus::Rejected, CoopTacticalIntentReceiptReason::DoorLocked) &&
+		harness.client.outstandingCommandId() == 0 && harness.client.nextExpectedCommandId() == 17 &&
+		answers(15, CoopTacticalIntentReceiptReason::DoorLocked),
+		"the answer to a re-sent order carries the number it was first sent as");
+
+	// A fresh baseline took the merc away meanwhile: nothing goes out again,
+	// and the refusal is the answer.
+	const std::vector<std::uint8_t> gap = DeltaBytes(300, 21, 5, 6, 5, 42);
+	const std::vector<std::uint8_t> without = BaselineBytes(300, 21, 6, 5, 2, 18, 1);
+	CHECK(harness.client.sendIntent(TacticalEntityId{2, 1}, ReloadTacticalIntent{}) ==
+			FullEngineCoopClientResult::Success &&
+		harness.client.receiveDelta(gap.data(), gap.size()) == FullEngineCoopClientResult::ResyncRequired &&
+		harness.client.receiveBaseline(without.data(), without.size()) == FullEngineCoopClientResult::Success &&
+		harness.client.assignedActorCount() == 1 && harness.client.outstandingCommandId() == 17,
+		"a merc is handed over while their order is under way");
+	const std::size_t beforeHandOver = harness.wire.messages.size();
+	CHECK(answer(17, CoopTacticalIntentReceiptStatus::Rejected, CoopTacticalIntentReceiptReason::NotBaselineReady) &&
+		!harness.client.retryPending() && harness.client.outstandingCommandId() == 0 &&
+		harness.wire.messages.size() == beforeHandOver &&
+		answers(17, CoopTacticalIntentReceiptReason::NotBaselineReady),
+		"a retry that cannot be sent leaves its refusal standing");
 }
 
 void TestDeltaChainAndOlderReceipt()

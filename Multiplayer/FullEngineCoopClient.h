@@ -288,11 +288,10 @@ public:
 	}
 	// Busy while a command is outstanding, or about to be sent again after a
 	// refusal that only said this view was behind the authority's (see
-	// retryPending_): then the command it will be sent as.
+	// retryPending_). The number stays the one the order was first sent as.
 	std::uint64_t outstandingCommandId() const noexcept
 	{
-		return outstandingCommandId_ != 0 ? outstandingCommandId_
-			: (retryPending_ ? nextExpectedCommandId_ : 0);
+		return outstandingCommandId_ != 0 || retryPending_ ? orderCommandId_ : 0;
 	}
 	bool retryPending() const noexcept { return retryPending_; }
 	std::size_t assignedActorCount() const noexcept
@@ -309,6 +308,7 @@ public:
 	// outside an active, exact-owner baseline. Contains bounded inventory and
 	// nearby ground-item summaries only; it never drives local simulation.
 	const CoopOwnerInventorySnapshot* ownerInventory(TacticalEntityId actor) const noexcept;
+	// The last order's answer, under the number outstandingCommandId() gave.
 	bool hasLastIntentReceipt() const noexcept
 	{
 		return hasLastIntentReceipt_;
@@ -337,6 +337,10 @@ private:
 		TacticalEntityId actor,
 		const TacticalIntentPayload& payload) noexcept;
 	FullEngineCoopClientResult sendRetryIfCaughtUp() noexcept;
+	// Ends a pending retry without sending it: its refusal is the answer.
+	void endRetry() noexcept;
+	void showReceipt(const CoopTacticalIntentReceipt& receipt,
+		bool answersOrder) noexcept;
 	bool sendFrame(const char* messageName,
 		const std::uint8_t* bytes, std::size_t size) noexcept;
 	void closeWire() noexcept;
@@ -413,9 +417,13 @@ private:
 	// refusal's revision: what the command line asks a player to do, at most
 	// MaximumBaselineRetries times per command. The authority re-checks it.
 	static constexpr std::uint8_t MaximumBaselineRetries = 3;
+	// The player sees one order with one number, orderCommandId_, and the
+	// refusal only when no retry follows: what waits for the order's answer (a
+	// locked door's menu, the aid after a walk) knows it by that number.
 	bool retryPending_ = false;
 	std::uint8_t retryBudget_ = 0;
-	CoopTacticalStateIdentity retryState_{};
+	std::uint64_t orderCommandId_ = 0;
+	CoopTacticalIntentReceipt retryRefusal_{};
 	TacticalEntityId lastIntentActor_{};
 	TacticalIntentPayload lastIntentPayload_{};
 	std::uint64_t lastDeltaId_ = 0;
