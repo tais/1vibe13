@@ -19965,6 +19965,8 @@ require_ordered_fragments(dedicated_live_first_aid_native_try_slice
   "const UINT16 startedAnimation = medic->animationPlayback().state()"
   "((medicHeight == ANIM_STAND && startedAnimation == KNEEL_DOWN) ||"
   "(medicHeight == ANIM_PRONE && startedAnimation == PRONE_UP));"
+  "const bool pendingProneAid = requestedAid == START_AID_PRN &&"
+  "startedAnimation == PRONE_DOWN;"
   "medic->service().partner() != patient->identity().id()"
   "!patient->service().hasProviders()"
   "medic->targeting().gridNo() != value.expectedTargetGrid"

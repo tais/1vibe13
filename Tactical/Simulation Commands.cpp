@@ -3458,13 +3458,18 @@ namespace
 						medic->animationIntent().pendingAnimation() == requestedAid &&
 						((medicHeight == ANIM_STAND && startedAnimation == KNEEL_DOWN) ||
 						 (medicHeight == ANIM_PRONE && startedAnimation == PRONE_UP));
+					// A prone medic who still has to turn to a lying patient rises
+					// for it, and lies down again before the prone aid.
+					const bool pendingProneAid = requestedAid == START_AID_PRN &&
+						medic->animationIntent().pendingAnimation() == requestedAid &&
+						startedAnimation == PRONE_DOWN;
 					// An invalid aid mapping can leave the old idle surface loaded
 					// while legacy startup still associates a service. Prove actual
 					// aid entry or its exact native stance continuation before Applied.
 					if (medic->service().partner() != patient->identity().id() ||
 						!patient->service().hasProviders() ||
 						medic->targeting().gridNo() != value.expectedTargetGrid ||
-						(startedAnimation != requestedAid && !pendingAidStance) ||
+						(startedAnimation != requestedAid && !pendingAidStance && !pendingProneAid) ||
 						!IsAnimationValidForBodyType(medic, requestedAid) ||
 						!hasLoadedSurface(*medic) || !hasLoadedSurface(*patient))
 						throw std::runtime_error("authoritative first aid startup failed");

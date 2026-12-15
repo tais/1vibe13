@@ -12222,3 +12222,15 @@ any tile of the body now, and a punch that cannot start is refused at once.
 Test: `native_coop_remote_attack_completion --melee-approach` punches a fallen
 enemy from beside their second tile. With the old test on the body's own tile the
 order is refused.
+
+### A prone medic who had to turn to a lying patient stopped the server
+
+A prone medic who does not face the patient rises for the turn and lies down
+again before the prone aid begins. The check after the start of first aid knew
+only the way up, took the way down for a fault and stopped the server. It knows
+both now. Two prone mercs were enough for this, and a fallen merc is always
+prone.
+
+Test: `native_integrated_first_aid --lying-patient`, every medic pose, facing the
+patient or not. Without the change the prone medic who turns fails the world's
+integrity.

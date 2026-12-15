@@ -20,6 +20,7 @@
 #include "Simulation Commands.h"
 #include "Soldier Profile Constants.h"
 #include "SoldierRepository.h"
+#include "Soldier Ani.h"
 #include "Squads.h"
 #include "TacticalActor.h"
 #include "Auto Bandage.h"
@@ -116,6 +117,7 @@ int main(int argc, char** argv)
 	const bool missingAnimation = argc == 2 && std::strcmp(argv[1], "--missing-animation") == 0;
 	const bool standingStart = argc == 2 && std::strcmp(argv[1], "--standing-start") == 0;
 	const bool autoBandageCase = argc == 2 && std::strcmp(argv[1], "--auto-bandage") == 0;
+	const bool lyingPatient = argc == 2 && std::strcmp(argv[1], "--lying-patient") == 0;
 	CHECK(InstallGameSimulationRandom(20260928) == GameSimulationRandomInstallError::None,
 		"first-aid fixture installs the authoritative random stream");
 	GameContext& game = GetGameContext();
@@ -238,7 +240,7 @@ int main(int argc, char** argv)
 			IsAnimationValidForBodyType(&medic, START_AID),
 			"START_AID passes body validation before its native surface acquisition fails");
 	}
-	else if (!standingStart && !proneStart && !normalAid)
+	else if (!standingStart && !proneStart && !normalAid && !lyingPatient)
 	{
 		// Both profiles are NO_PROFILE, so dialogue allocates nothing. The first
 		// one-element DRUG_EFFECT copy occurs only after AP and services changed.
@@ -290,6 +292,47 @@ int main(int argc, char** argv)
 			!GamePaused(), "the headless end leaves stock's mode through AutoBandage(FALSE) and unpauses");
 		cleanup();
 		std::printf("authoritative first-aid auto-bandage: %s\n", failures == 0 ? "PASS" : "FAIL");
+		return failures == 0 ? 0 : 1;
+	}
+	if (lyingPatient)
+	{
+		// Every medic beside someone who lies there, also one who still has to turn
+		// to them. A prone medic rises for that turn and lies down again: the aid
+		// started, but the server took the pose in between for a fault and stopped.
+		for (const UINT16 animation : {PRONE_DOWN})
+		{
+			gubAnimSurfaceIndex[REGMALE][animation] = 0;
+			gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION;
+		}
+		const TacticalActor readyMedic = medic, readyPatient = patient;
+		const auto proneDownFrame = gusAnimInst[PRONE_DOWN][0], proneDownEnd = gusAnimInst[PRONE_DOWN][1];
+		gusAnimInst[PRONE_DOWN][0] = 1; gusAnimInst[PRONE_DOWN][1] = 499; // stock's script: frames, then its end
+		std::uint64_t frame = 0;
+		for (const UINT16 pose : {UINT16(CROUCHING), UINT16(PRONE)})
+			for (const UINT16 medicPose : {UINT16(STANDING), UINT16(CROUCHING), UINT16(PRONE)})
+				for (const UINT8 facing : {UINT8(SOUTH), UINT8(WEST)})
+				{
+					medic.animationCache().reset(); patient.animationCache().reset();
+					medic = readyMedic; patient = readyPatient;
+					patient.animationPlayback().state() = pose;
+					medic.animationPlayback().state() = medicPose;
+					medic.position().direction() = medic.pathing().desiredDirection() = facing;
+					BeginFirstAidCommand aid;
+					CHECK(PrepareBeginFirstAidCommand(medicId, patientId, aid), "a medic beside the patient may treat them");
+					BeginSimulationCommandFrameBudget(++frame, 32);
+					const auto begun = TryDispatchSimulationCommandNow(SimulationCommand{aid});
+					CHECK(begun.status == SimulationCommandDispatchStatus::Applied && IsJa2TacticalWorldIntegrityValid() &&
+						medic.service().partner() == patient.identity().id() && patient.service().providerCount() == 1 &&
+						medic.position().direction() == SOUTH && patient.animationPlayback().state() == pose,
+						"the aid begins, whichever way the medic lay");
+					if (!IsJa2TacticalWorldIntegrityValid()) { cleanup(); return 1; }
+					if (medicPose == PRONE && pose == PRONE && facing != SOUTH)
+						CHECK(medic.animationPlayback().state() == PRONE_DOWN && AdjustToNextAnimationFrame(&medic) && medic.animationPlayback().state() == START_AID_PRN,
+							"lying down again ends in the prone aid");
+				}
+		gusAnimInst[PRONE_DOWN][0] = proneDownFrame; gusAnimInst[PRONE_DOWN][1] = proneDownEnd;
+		cleanup();
+		std::printf("authoritative first-aid lying patient: %s\n", failures == 0 ? "PASS" : "FAIL");
 		return failures == 0 ? 0 : 1;
 	}
 	if (normalAid)
