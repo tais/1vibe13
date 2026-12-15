@@ -162,7 +162,7 @@ def run_until_battle(probes, guard, timeout, evidence):
         if skip_scene(probes, guard, timeout, evidence) or not campaign["compression_active"]:
             apply_time(probes[leader_of(probes, guard, timeout)], TIME_FIVE_MINUTES, deadline, guard)
         time.sleep(0.3)
-    raise SmokeFailure("the attack on A9 never became a battle on the map")
+    raise SmokeFailure("the attack never became a battle on the map")
 
 
 def main(argv=None):

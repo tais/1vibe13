@@ -769,7 +769,10 @@ def certify_retreat(probes, guard, clients, leader, follower, identity, arrived,
     print("Nonleader's Retreat click on stock's pre-battle panel committed native retreat; both clients see the same "
           "paused A10-to-A9 return leg.", flush=True)
 
-    queued, running = apply_time(probes[leader], 4, time.monotonic() + timeout, guard, previous_time)
+    # Five minutes a second: the walk back is five minutes long and stock stops the clock
+    # on arrival. At the 60-minute speed it is over before the run is seen, and a second
+    # press runs into the army that stock sends after the squad, five minutes behind.
+    queued, running = apply_time(probes[leader], 2, time.monotonic() + timeout, guard, previous_time)
     evidence.update(return_time_input=queued, return_time_receipt=running)
     returned = wait_shared(probes, guard, timeout,
                            lambda snapshot: not group_with_id(snapshot, identity)["between"] and not snapshot["campaign"][0]["arrival"]["decision"], returning)

@@ -4877,37 +4877,29 @@ BOOLEAN LoadWayPointList(HWFILE hFile, GROUP *pGroup )
 	return( TRUE );
 }
 
+bool FirstOpenRetreatSector( const GROUP& group, UINT8& x, UINT8& y )
+{
+	const UINT8* const traversability = SectorInfo[ SECTOR( group.ubSectorX, group.ubSectorY ) ].ubTraversability;
+	const auto open = [traversability]( UINT8 direction )
+		{ return traversability[ direction ] != GROUNDBARRIER && traversability[ direction ] != EDGEOFWORLD; };
+	x = group.ubSectorX;
+	y = group.ubSectorY;
+	if( open( NORTH_STRATEGIC_MOVE ) ) --y;
+	else if( open( EAST_STRATEGIC_MOVE ) ) ++x;
+	else if( open( WEST_STRATEGIC_MOVE ) ) --x;
+	else if( open( SOUTH_STRATEGIC_MOVE ) ) ++y;
+	else return false;
+	return true;
+}
+
 void CalculateGroupRetreatSector( GROUP *pGroup )
 {
-	SECTORINFO *pSector;
-	UINT32 uiSectorID;
+	UINT8 x, y;
 
-	uiSectorID = SECTOR( pGroup->ubSectorX, pGroup->ubSectorY );
-	pSector = &SectorInfo[ uiSectorID ];
-
-	if( pSector->ubTraversability[ NORTH_STRATEGIC_MOVE ] != GROUNDBARRIER &&
-			pSector->ubTraversability[ NORTH_STRATEGIC_MOVE ] != EDGEOFWORLD )
+	if( FirstOpenRetreatSector( *pGroup, x, y ) )
 	{
-		pGroup->ubPrevX = pGroup->ubSectorX;
-		pGroup->ubPrevY = pGroup->ubSectorY - 1;
-	}
-	else if( pSector->ubTraversability[ EAST_STRATEGIC_MOVE ] != GROUNDBARRIER &&
-			pSector->ubTraversability[ EAST_STRATEGIC_MOVE ] != EDGEOFWORLD )
-	{
-		pGroup->ubPrevX = pGroup->ubSectorX + 1;
-		pGroup->ubPrevY = pGroup->ubSectorY;
-	}
-	else if( pSector->ubTraversability[ WEST_STRATEGIC_MOVE ] != GROUNDBARRIER &&
-			pSector->ubTraversability[ WEST_STRATEGIC_MOVE ] != EDGEOFWORLD )
-	{
-		pGroup->ubPrevX = pGroup->ubSectorX - 1;
-		pGroup->ubPrevY = pGroup->ubSectorY;
-	}
-	else if( pSector->ubTraversability[ SOUTH_STRATEGIC_MOVE ] != GROUNDBARRIER &&
-			pSector->ubTraversability[ SOUTH_STRATEGIC_MOVE ] != EDGEOFWORLD )
-	{
-		pGroup->ubPrevX = pGroup->ubSectorX;
-		pGroup->ubPrevY = pGroup->ubSectorY + 1;
+		pGroup->ubPrevX = x;
+		pGroup->ubPrevY = y;
 	}
 	else
 	{
@@ -4967,6 +4959,8 @@ void RetreatGroupToPreviousSector( GROUP *pGroup )
 	{ //Group doesn't have a previous sector. Create one, then recurse
 		CalculateGroupRetreatSector( pGroup );
 		RetreatGroupToPreviousSector( pGroup );
+		// The inner call moved the group. Going on here with no direction aborted.
+		return;
 	}
 
 	//Calc time to get to next waypoint...

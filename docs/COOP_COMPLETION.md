@@ -11888,3 +11888,87 @@ Ratchet: new rules pin the held controller on all three decisions, what it
 closes, the retaken lock and its order, and the test cases. Two plants in a
 scratch copy, each caught: the old empty view in the surrender branch, and the
 lock taken over from another owner.
+
+## Wall 1: the army attacks a sector where a merc is on assignment
+
+The wall (`coop-artifacts/designs/walls/REPRODUCTION.md`, wall 1): a merc
+trains militia in a town (or doctors, heals, repairs) and the army attacks that
+sector. The battle decision said "not supported yet" for good. No
+time could run and nothing could be saved, so the campaign was over.
+
+What the players see now is stock's own flow. The merc counts as a defender and
+the pre-battle panel opens with Go To Sector and Retreat.
+- Go To Sector: the assignment ends and the merc joins a squad in that sector,
+  or gets a new one. They fight like everybody else.
+- Retreat: the same, and then they leave. A merc who landed in the sector has
+  no way back; stock sends them through the first open side (north, east, west,
+  south). The army goes after them, five minutes behind.
+- A half-finished militia session keeps its progress and its paid fee. Ordering
+  the training again costs nothing.
+
+Server ("Strategic/PreBattle Interface.cpp"):
+- Preparing, entering and retreating refused every merc on an assignment. They
+  now leave out exactly the mercs stock leaves out of a battle: in transit,
+  captured, dead, on a mini event, on a rebel command mission. A dead merc who
+  still lies in the sector used to block both answers too.
+- The retreat checks every group's way out before anything changes. Then it
+  regroups, as stock's retreat does first, and only then lists who leaves:
+  a merc's own group ends when they join a squad.
+
+A crash in stock's code, fixed on the way ("Strategic/Strategic Movement.cpp"):
+`RetreatGroupToPreviousSector` picks a side for a group without a previous
+sector and calls itself. After that inner call had moved the group, the outer
+one went on with no direction and aborted the game ("attempting illegal move").
+Single player has the same fault, from reading the code: the panel picks a side
+only for the first such group, so a second one crashes the retreat.
+
+Still refused, by name, before anything changes:
+- A vehicle or a spy as the group that answers for the sector. Co-op has no
+  vehicles and cannot send spies.
+- A sector with every side closed: no retreat.
+
+Not supported, the same endless hold as before:
+- Only unconscious mercs in the sector. Stock goes to autoresolve there, which
+  co-op does not have for mercs.
+
+Tests:
+- `native_coop_on_assignment_battle_tests` (new, real squads and groups): a
+  trainer who landed there, a sleeping patient, a trainer with a squad, a squad
+  with a dead merc beside it, two squads of which one landed there; and a
+  captive, a spy, a vehicle and a closed sector, refused with nothing changed.
+  Go To Sector passes every merc check and stops at the fixture's missing map;
+  the retreat is checked for group, squad, side, minute and arrival event.
+- `full_engine_coop_installed_training_attack.py` (new, seeded: the test host
+  makes Drassen player-held, puts the mercs in D13 and sends three soldiers once
+  the training has made progress; the players order the training, pay, run the
+  clock and answer). Runs of 2026-12-15, evidence under
+  `coop-artifacts/probe-evidence/`:
+  - Go To Sector (`ja2-coop-training-attack-enter-j7j5ot0j`): $750 was paid, the
+    army came at minute 1922 with the session at 3%. The trainer and a squad mate
+    fought on one squad, won (seeded victory) and went back to the map. The
+    training was ordered again for nothing, still at 3%. Clean stop checkpoint.
+  - Retreat (`ja2-coop-training-attack-retreat-voty4ugk`): a trainer alone who
+    had landed there left on a squad and reached C13, with the army on its way
+    from D13 to C13. Clean stop checkpoint.
+- Rerun on the same binaries, all passed: paid militia in Drassen, the
+  coordinated attack answered NO, and the retreat from A10.
+
+Negative controls, with the old refusals back:
+- alone (`ja2-coop-training-attack-retreat-ys8c5ioh`): "native pre-battle
+  remains pending", no decision the players can answer, the final save refused;
+- with a squad mate (`ja2-coop-training-attack-enter-iih202pi`): the panel
+  opens, but Go To Sector does nothing;
+- natively the trainer, the patient, the trainer with a squad and the two squads
+  fail; with the dead no longer left out, the case with a dead merc fails;
+- without the `return` in stock's retreat, the two-squad case aborts.
+
+A probe fixed on the way: `full_engine_coop_installed_campaign.py
+--battle-choice retreat` had failed since 2026-12-13, also without this change.
+It ran the five-minute walk home at 60 minutes a second, missed that the clock
+had run, and pressed again, into the pursuing army. It now uses the five-minute
+speed (three runs, three passes).
+
+Ratchet: the rules pin stock's list of mercs who stay out, the two refusals co-op
+adds, no `ON_DUTY` gate in the three steps, the regrouping before the departures,
+stock's first open side, the `return`, the native cases and what the seeding hook
+may not do. Seven plants in a scratch copy, each caught.

@@ -20046,7 +20046,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "Native first-aid failure regressions lost isolated mandatory CTest registration or headless CI build closure"
   [=[foreach(native_dispatch_test IN ITEMS
       native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap
-      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop)]=]
+      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle)]=]
   [=[add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)]=]
   [=[target_link_libraries(${native_dispatch_test}_tests PRIVATE ${Ja2_Libraries} JA2_ENGLISH_i18n)]=]
   [=[add_test(NAME ${native_dispatch_test} COMMAND ${native_dispatch_test}_tests)]=]
@@ -20056,7 +20056,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "COMMAND authoritative_first_aid_failure_tests --standing-start"
   "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_time_controls_tests equipment_change_dispatch_tests"
   "authoritative_first_aid_failure_tests authoritative_inventory_swap_tests"
-  "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests)")
+  "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests)")
 
 extract_brace_bounded_slice(dedicated_live_tactical_command_host_code
   "void commandProcessed(\n\t\tconst SimulationCommand& command,\n\t\tstd::uint64_t tick,\n\t\tstd::uint64_t sequence,\n\t\tCommandDisposition disposition) noexcept override"
@@ -21972,13 +21972,13 @@ require_ordered_fragments(coop_battle_entry_native "Native entry must reject uns
   "gHeadlessPreBattleActions.enterSector" "gfTacticalPlacementGUIActive" "IsJa2TacticalWorldLoaded()"
   "GetPendingNewScreen() == MSG_BOX_SCREEN"
   "NativePreBattleDeployment::Spread" "Result::DeploymentRequired"
-  "actor->assignment().current() == IN_TRANSIT" "SOLDIER_AIRDROP"
+  "AssignmentStaysOutOfBattle(*actor)" "AssignmentUnsupportedInBattle(*actor)" "SOLDIER_AIRDROP"
   "actor->deployment().strategicInsertionData() >= INSERTION_CODE_NORTH"
   "GetMapFileName(" "gfUseAlternateMap = alternateMap" "MapExists(" "Result::MapUnavailable"
   "gHeadlessPreBattleEntering = true" "PutNonSquadMercsInBattleSectorOnSquads(TRUE)"
   "ClearMovementForAllInvolvedPlayerGroups()" "SetCurrentWorldSector(x, y, z)" "gHeadlessPreBattleDeploymentApplied"
   "GetPendingNewScreen() == MSG_BOX_SCREEN"
-  "actor->assignment().current() == IN_TRANSIT"
+  "AssignmentStaysOutOfBattle(*actor)"
   "actor->roster().inSector()" "gfPersistantPBI = FALSE" "Result::Entered")
 file(READ "${SOURCE_ROOT}/Strategic/strategicmap.cpp" coop_battle_entry_loader_source)
 extract_brace_bounded_slice(coop_battle_entry_loader_source
@@ -22034,8 +22034,10 @@ extract_brace_bounded_slice(coop_prebattle_source "NativePreBattleRetreatResult 
   coop_battle_retreat_native "Cannot bound headless native retreat")
 require_ordered_fragments(coop_battle_retreat_native "Native retreat lost preflight, shared gameplay, native event validation or paused completion"
   "GetPendingNewScreen() == MSG_BOX_SCREEN" "!gHeadlessPreBattleActions.retreat" "Result::NotPermitted"
-  "Result::AutoResolveRequired" "actor->assignment().current() == IN_TRANSIT" "SOLDIER_AIRDROP" "GetJa2CampaignEventQueue()" "queue.validate()"
-  "group->ubPrevX" "GetSectorMvtTimeForGroupWithoutUiCache(" "EVENT_GROUP_ARRIVAL" "Result::InvalidContext"
+  "Result::AutoResolveRequired" "AssignmentStaysOutOfBattle(*actor)" "AssignmentUnsupportedInBattle(*actor)"
+  "SOLDIER_AIRDROP" "GetJa2CampaignEventQueue()" "queue.validate()"
+  "FindRetreatWay(*group, way)" "Result::UnsupportedContext" "EVENT_GROUP_ARRIVAL" "Result::InvalidContext"
+  "PauseGame()" "PutNonSquadMercsInBattleSectorOnSquads(FALSE)" "FindRetreatWay(*group, departures[count].way)" "Result::Failed"
   "ApplyNativePreBattleRetreatGameplay()" "Result::Failed" "group->fBetweenSectors" "group->uiArrivalTime"
   "arrivals != 1" "actor->deployment().isBetweenSectors()" "ResetHeadlessPreBattle()" "PauseGame()" "Result::Retreated")
 extract_brace_bounded_slice(coop_prebattle_source "void RetreatMercsCallback( GUI_BUTTON *btn, INT32 reason )\n"
@@ -51759,7 +51761,7 @@ extract_brace_bounded_slice(wall2_fixture "void PollCoordinationSeed()" wall2_fi
 require_ordered_fragments(wall2_fixture_slice "The wall 2 seeding hook must stay opt-in and only split the squad and garrison the sector"
   "std::getenv(\"JA2_COOP_ENTRY_COORDINATION\")" "SplitA9Squad(squad, other)" "battle.ubNumTroops = 3;"
   "if (std::getenv(\"JA2_COOP_ENTRY_AMBUSH\")) gfAutoAmbush = TRUE;")
-extract_brace_bounded_slice(wall2_fixture "bool SplitA9Squad(GROUP*& squad, GROUP*& other)" wall2_split_slice "Cannot bound the squad split")
+extract_brace_bounded_slice(wall2_fixture "bool SplitA9Squad(GROUP*& squad, GROUP*& other, std::size_t count = 0)" wall2_split_slice "Cannot bound the squad split")
 require_ordered_fragments(wall2_split_slice "The seeding hooks must split the squad through co-op's own assignment"
   "ApplyDedicatedCoopAssignment(members[i],")
 foreach(wall2_fixture_forbidden IN ITEMS "AnswerDedicatedCoopArrivalCoordination" "StartDedicatedCoopTravel" "PlanHeadlessSimultaneousArrival")
@@ -51821,6 +51823,64 @@ foreach(wall3_probe_file IN ITEMS "full_engine_coop_installed_loaded_attack.py" 
     "test_full_engine_coop_installed_loaded_attack.py")
   if(NOT EXISTS "${SOURCE_ROOT}/tests/${wall3_probe_file}")
     message(FATAL_ERROR "The walls 3/3n installed probes lost tests/${wall3_probe_file}")
+  endif()
+endforeach()
+
+# Wall 1: the army attacks a sector where a merc is on assignment. Stock counts
+# such a merc as a defender and puts them on a squad when the battle is entered
+# or retreated from; a co-op gate on ">= ON_DUTY" left that decision
+# unanswerable for good. The two lists below are the only exclusions.
+extract_brace_bounded_slice(coop_prebattle_source "bool AssignmentStaysOutOfBattle(const TacticalActor& actor) noexcept"
+  wall1_outside "Cannot bound the assignments stock leaves out of a battle")
+require_ordered_fragments(wall1_outside "The assignments left out of a battle must be those of PlayerMercInvolvedInThisCombat"
+  "IN_TRANSIT" "ASSIGNMENT_POW" "ASSIGNMENT_DEAD" "ASSIGNMENT_MINIEVENT" "ASSIGNMENT_REBELCOMMAND")
+extract_brace_bounded_slice(coop_prebattle_source "bool AssignmentUnsupportedInBattle(const TacticalActor& actor) noexcept"
+  wall1_unsupported "Cannot bound the assignments co-op cannot take into a battle")
+string(REGEX REPLACE "[ \t\r\n]+" " " wall1_unsupported_text "${wall1_unsupported}")
+string(FIND "${wall1_unsupported_text}"
+  "return actor.assignment().current() == VEHICLE || SPY_LOCATION(actor.assignment().current());" wall1_unsupported_at)
+if(wall1_unsupported_at EQUAL -1)
+  message(FATAL_ERROR "Only vehicles and spies may be refused a battle: a merc on any other assignment defends their sector")
+endif()
+foreach(wall1_gate IN ITEMS coop_prebattle_prepare coop_battle_entry_native coop_battle_retreat_native)
+  string(FIND "${${wall1_gate}}" "ON_DUTY" wall1_gate_at)
+  if(NOT wall1_gate_at EQUAL -1)
+    message(FATAL_ERROR "${wall1_gate} refuses mercs on assignment again: that battle decision can then never be answered")
+  endif()
+endforeach()
+extract_brace_bounded_slice(coop_prebattle_source "bool FindRetreatWay(GROUP& group, RetreatWay& way)"
+  wall1_way "Cannot bound the retreat's way out")
+require_ordered_fragments(wall1_way "A merc who landed in the sector must retreat by stock's first open side"
+  "group.ubPrevX" "way.x == 16 && way.y == 16 && !FirstOpenRetreatSector(group, way.x, way.y)"
+  "GetSectorMvtTimeForGroupWithoutUiCache(")
+file(READ "${SOURCE_ROOT}/Strategic/Strategic Movement.cpp" wall1_movement)
+string(REPLACE "\r" "" wall1_movement "${wall1_movement}")
+extract_brace_bounded_slice(wall1_movement "void CalculateGroupRetreatSector( GROUP *pGroup )" wall1_choice "Cannot bound stock's retreat side")
+require_ordered_fragments(wall1_choice "Stock's retreat side and its preview must be one choice" "FirstOpenRetreatSector(")
+extract_brace_bounded_slice(wall1_movement "void RetreatGroupToPreviousSector( GROUP *pGroup )" wall1_retreat "Cannot bound stock's group retreat")
+require_ordered_fragments(wall1_retreat "A group from nowhere moves in the inner call; going on after it aborts the game"
+  "CalculateGroupRetreatSector( pGroup );" "RetreatGroupToPreviousSector( pGroup );" "return;" "//Calc time to get to next waypoint")
+file(READ "${SOURCE_ROOT}/CMakeLists.txt" wall1_root_build)
+require_ordered_fragments(wall1_root_build "The wall 1 native cases must stay registered"
+  "foreach(assignment_case IN ITEMS patient with-squad dead landed captive spy vehicle closed)"
+  "native_coop_on_assignment_battle_tests --\${assignment_case}")
+file(READ "${SOURCE_ROOT}/tests/CMakeLists.txt" wall1_probe_build)
+require_ordered_fragments(wall1_probe_build "The wall 1 installed probe's helper tests must stay registered"
+  "NAME full_engine_coop_installed_training_attack_probe"
+  "-p test_full_engine_coop_installed_training_attack.py)")
+extract_brace_bounded_slice(wall3_fixture "void PollTrainerAttackSeed()" wall1_fixture_slice "Cannot bound the wall 1 seeding hook")
+require_ordered_fragments(wall1_fixture_slice "The wall 1 seeding hook must stay opt-in and leave the training and the battle to the players"
+  "std::getenv(\"JA2_COOP_ENTRY_TRAINER_ATTACK\")" "AddStrategicEvent(EVENT_GROUP_ARRIVAL,")
+foreach(wall1_forbidden IN ITEMS "ApplyDedicatedCoopAssignment" "SetSoldierAssignment" "GroupArrivedAtSector" "PrepareHeadlessPreBattle"
+    "PutNonSquadMercsInBattleSectorOnSquads")
+  string(FIND "${wall1_fixture_slice}" "${wall1_forbidden}" wall1_forbidden_at)
+  if(NOT wall1_forbidden_at EQUAL -1)
+    message(FATAL_ERROR "The players order the training and answer the battle in the wall 1 probe; the hook must not call '${wall1_forbidden}'")
+  endif()
+endforeach()
+foreach(wall1_probe_file IN ITEMS "full_engine_coop_installed_training_attack.py" "test_full_engine_coop_installed_training_attack.py")
+  if(NOT EXISTS "${SOURCE_ROOT}/tests/${wall1_probe_file}")
+    message(FATAL_ERROR "The wall 1 installed probe lost tests/${wall1_probe_file}")
   endif()
 endforeach()
 

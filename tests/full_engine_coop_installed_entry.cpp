@@ -875,6 +875,22 @@ void PollContractTrigger()
 	std::fflush(stdout);
 }
 
+// Drassen (B13-D13, a militia-training town in the 1.13 data) becomes
+// player-held through the stock liberation call, loyal and with volunteers.
+void LiberateDrassen()
+{
+	for (UINT8 row = 2; row <= 4; ++row)
+	{
+		auto& info = SectorInfo[SECTOR(13, row)];
+		info.ubGarrisonID = NO_GARRISON;
+		info.ubNumAdmins = info.ubNumTroops = info.ubNumElites = info.ubNumTanks = info.ubNumJeeps = info.ubNumRobots = 0;
+		StrategicMap[CALCULATE_STRATEGIC_INDEX(13, row)].fEnemyControlled = FALSE;
+		SetThisSectorAsPlayerControlled(13, row, 0, TRUE);
+	}
+	SetTownLoyalty(DRASSEN, 100);
+	if (GetVolunteerPool() < 20) AddVolunteers(20.0f);
+}
+
 // Fixture-only (JA2_COOP_ENTRY_DRASSEN=1, starter-victory mode): once the
 // players are back on the worldless map, Drassen (B13-D13, a militia-training
 // town in the 1.13 data) becomes player-held through the stock liberation call
@@ -903,16 +919,7 @@ void PollDrassenSeed()
 		IsJa2TacticalWorldLoaded() || DedicatedCoopArrivalDecisionPending() ||
 		StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled || NumEnemiesInAnySector(9, 1, 0)) return;
 	seeded = true;
-	for (UINT8 row = 2; row <= 4; ++row)
-	{
-		auto& info = SectorInfo[SECTOR(13, row)];
-		info.ubGarrisonID = NO_GARRISON;
-		info.ubNumAdmins = info.ubNumTroops = info.ubNumElites = info.ubNumTanks = info.ubNumJeeps = info.ubNumRobots = 0;
-		StrategicMap[CALCULATE_STRATEGIC_INDEX(13, row)].fEnemyControlled = FALSE;
-		SetThisSectorAsPlayerControlled(13, row, 0, TRUE);
-	}
-	SetTownLoyalty(DRASSEN, 100);
-	if (GetVolunteerPool() < 20) AddVolunteers(20.0f);
+	LiberateDrassen();
 	// A session nearly done, so the first training hour completes it (the
 	// stock completion runs then; patrols get no time to arrive).
 	SectorInfo[SECTOR(13, 4)].ubMilitiaTrainingPercentDone = 95;
@@ -2163,8 +2170,9 @@ void PollReinforcementBattleSeed()
 	std::fflush(stdout);
 }
 
-// Puts half of the A9 squad in squad 2, through co-op's own assignment.
-bool SplitA9Squad(GROUP*& squad, GROUP*& other)
+// Puts half of the A9 squad (or its last `count` mercs) in squad 2, through
+// co-op's own assignment.
+bool SplitA9Squad(GROUP*& squad, GROUP*& other, std::size_t count = 0)
 {
 	squad = other = nullptr;
 	for (GROUP* group = gpGroupList; group && !squad; group = group->next)
@@ -2173,7 +2181,7 @@ bool SplitA9Squad(GROUP*& squad, GROUP*& other)
 	std::vector<TacticalEntityId> members;
 	for (PLAYERGROUP* member = squad ? squad->pPlayerList : nullptr; member; member = member->next)
 		if (TacticalActor* actor = ResolvePlayerGroupMember(member)) members.push_back(GetJa2TacticalEntityId(*actor));
-	for (std::size_t i = members.size() / 2; i < members.size(); ++i)
+	for (std::size_t i = count && count < members.size() ? members.size() - count : members.size() / 2; i < members.size(); ++i)
 		if (ApplyDedicatedCoopAssignment(members[i], static_cast<std::uint8_t>(DedicatedCoopAssignmentKind::Squad), 2) ==
 			DedicatedCoopAssignmentCode::Applied)
 			if (TacticalActor* actor = ResolveJa2TacticalEntity(members[i])) other = GetGroup(actor->deployment().groupId());
@@ -2330,6 +2338,87 @@ void PollLoadedAttackSeed()
 		"arrival=%u; minute=%u\n", mode, unsigned(attacker->ubGroupID), unsigned(attacker->ubGroupSize),
 		unsigned(NumNonPlayerTeamMembersInSector(9, 2, MILITIA_TEAM)), unsigned(NumEnemiesInAnySector(9, 2, 0)),
 		unsigned(attacker->uiArrivalTime), unsigned(GetWorldTotalMin()));
+	std::fflush(stdout);
+}
+
+// Fixture-only (JA2_COOP_ENTRY_TRAINER_ATTACK=squad|alone, starter-victory
+// mode): the army comes for a town where a merc trains militia (wall 1). On the
+// worldless map Drassen is player-held, and half of the A9 squad ("squad") or
+// one merc ("alone", who landed there: no way back of their own) stands in D13.
+// The players order the training and run the clock; once the stock training
+// has made progress, three soldiers set out from D14, two game minutes away.
+void PollTrainerAttackSeed()
+{
+	static int stage = 0;
+	static TacticalEntityId trainer{};
+	static StrategicGroupId army{};
+	static std::string last;
+	const char* const mode = std::getenv("JA2_COOP_ENTRY_TRAINER_ATTACK");
+	if (!mode || !gfProgramIsRunning || !GetDedicatedCoopRuntime().campaignEntered()) return;
+	const auto& sector = SectorInfo[SECTOR(13, 4)];
+	if (stage == 0)
+	{
+		if (!IsDedicatedCoopStarterMissionMapReady() || IsJa2TacticalWorldLoaded() || DedicatedCoopArrivalDecisionPending() ||
+			StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled || NumEnemiesInAnySector(9, 1, 0)) return;
+		stage = 1;
+		const bool alone = std::strcmp(mode, "alone") == 0;
+		if (!alone && std::strcmp(mode, "squad") != 0) { stage = 3; Finish(false, "unknown trainer attack mode"); return; }
+		LiberateDrassen();
+		ClearArmyFrom(14, 4);
+		GROUP *squad = nullptr, *town = nullptr;
+		if (!SplitA9Squad(squad, town, alone ? 1 : 0)) { stage = 3; Finish(false, "trainer attack fixture could not make two squads"); return; }
+		SetGroupSectorValue(13, 4, 0, town->ubGroupID);
+		TacticalActor* const leader = ResolvePlayerGroupMember(town->pPlayerList);
+		for (PLAYERGROUP* member = town->pPlayerList; member; member = member->next)
+			if (TacticalActor* actor = ResolvePlayerGroupMember(member))
+				actor->deployment().previousSectorId() = alone ? 255 : SECTOR(13, 3);
+		town->ubPrevX = alone ? 16 : 13; town->ubPrevY = alone ? 16 : 3;
+		if (!leader) { stage = 3; Finish(false, "trainer attack fixture has no trainer"); return; }
+		// Good enough for stock's militia gate, slow enough to be at it for days.
+		if (leader->statistics().leadership() < 70) leader->statistics().leadership() = 70;
+		if (leader->statistics().wisdom() > 20) leader->statistics().wisdom() = 20;
+		trainer = GetJa2TacticalEntityId(*leader);
+		const auto group = GetJa2StrategicGroupId(town->ubGroupID);
+		std::printf("[co-op entry test] trainer attack seeded: mode=%s; trainer=%u:%u; group=%u:%u (%u mercs); minute=%u\n", mode,
+			unsigned(trainer.slot), unsigned(trainer.incarnation), unsigned(group.slot), unsigned(group.incarnation),
+			unsigned(town->ubGroupSize), GetWorldTotalMin());
+		std::fflush(stdout);
+	}
+	if (stage > 2) return;
+	// Observation only: the trainer, the stock training session and where the army stands and goes.
+	const TacticalActor* const merc = ResolveJa2TacticalEntity(trainer);
+	if (!merc) return;
+	const GROUP* const soldiers = army.valid() ? ResolveJa2StrategicGroup(army) : nullptr;
+	char text[240];
+	std::snprintf(text, sizeof text, "assignment=%d; group=%u; sector=%d,%d; between=%u; percent=%u; paid=%u; enemy-held=%u; army=%u,%u>%u,%u",
+		int(merc->assignment().current()), unsigned(merc->deployment().groupId()), int(merc->deployment().sectorX()),
+		int(merc->deployment().sectorY()), unsigned(merc->deployment().isBetweenSectors()), unsigned(sector.ubMilitiaTrainingPercentDone),
+		unsigned(sector.fMilitiaTrainingPaid), unsigned(StrategicMap[CALCULATE_STRATEGIC_INDEX(13, 4)].fEnemyControlled),
+		soldiers ? unsigned(soldiers->ubSectorX) : 0u, soldiers ? unsigned(soldiers->ubSectorY) : 0u,
+		soldiers && soldiers->fBetweenSectors ? unsigned(soldiers->ubNextX) : 0u,
+		soldiers && soldiers->fBetweenSectors ? unsigned(soldiers->ubNextY) : 0u);
+	if (last != text)
+	{
+		last = text;
+		std::printf("[co-op entry test] trainer: %s; minute=%u\n", text, GetWorldTotalMin());
+		std::fflush(stdout);
+	}
+	if (stage != 1 || IsJa2TacticalWorldLoaded() || DedicatedCoopArrivalDecisionPending() ||
+		merc->assignment().current() != TRAIN_TOWN || !sector.ubMilitiaTrainingPercentDone) return;
+	stage = 2;
+	GROUP* attacker = CreateNewEnemyGroupDepartingFromSector(SECTOR(14, 4), 0, 3, 0, 0, 0, 0);
+	if (!attacker) { stage = 3; Finish(false, "trainer attack fixture could not create the attackers"); return; }
+	MoveSAIGroupToSector(&attacker, SECTOR(13, 4), DIRECT, ASSAULT);
+	if (!attacker || attacker->ubNextX != 13 || attacker->ubNextY != 4)
+	{ stage = 3; Finish(false, "trainer attack fixture's attackers did not set out for D13"); return; }
+	// The stock way to move an arrival (DelayEnemyGroupsIfPathsCross).
+	DeleteStrategicEvent(EVENT_GROUP_ARRIVAL, attacker->ubGroupID);
+	SetGroupArrivalTime(attacker, GetWorldTotalMin() + 2);
+	if (!AddStrategicEvent(EVENT_GROUP_ARRIVAL, attacker->uiArrivalTime, attacker->ubGroupID))
+	{ stage = 3; Finish(false, "trainer attack fixture could not reschedule the attackers"); return; }
+	army = GetJa2StrategicGroupId(attacker->ubGroupID);
+	std::printf("[co-op entry test] trainer attackers set out: group=%u; attackers=%u; arrival=%u; minute=%u\n",
+		unsigned(attacker->ubGroupID), unsigned(attacker->ubGroupSize), unsigned(attacker->uiArrivalTime), unsigned(GetWorldTotalMin()));
 	std::fflush(stdout);
 }
 
@@ -2866,6 +2955,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollCoordinationSeed();
 	PollLoadedAttackSeed();
 	PollJoiningSquadSeed();
+	PollTrainerAttackSeed();
 	PollLockedDoorSeed();
 	PollBurstWeaponSeed();
 	PollThrowItemSeed();

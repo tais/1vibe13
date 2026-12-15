@@ -299,6 +299,9 @@ INT32 giHilitedInvolved = 0;
 INT32 giHilitedUninvolved = 0;
 
 extern void CalculateGroupRetreatSector( GROUP *pGroup );
+// Where CalculateGroupRetreatSector would send the group: north, east, west,
+// then south. False when every side is closed.
+extern bool FirstOpenRetreatSector( const GROUP& group, UINT8& x, UINT8& y );
 
 extern void GetMapscreenMercAssignmentString( TacticalActor *pSoldier, CHAR16 sString[] );
 extern void GetMapscreenMercLocationString( TacticalActor *pSoldier, CHAR16 sString[] );
@@ -910,6 +913,40 @@ bool ApplyNativePreBattleRetreatGameplay()
 	ResetMovementForNonPlayerGroupsInLocation(gubPBSectorX, gubPBSectorY);
 	return false;
 }
+
+// The assignments PlayerMercInvolvedInThisCombat leaves out of a battle, for
+// the preparation, which asks before the battle's sector is set. Every other
+// merc on assignment fights: stock puts them on a squad when the battle is
+// entered or retreated from.
+bool AssignmentStaysOutOfBattle(const TacticalActor& actor) noexcept
+{
+	const auto assignment = actor.assignment().current();
+	return assignment == IN_TRANSIT || assignment == ASSIGNMENT_POW || assignment == ASSIGNMENT_DEAD ||
+		assignment == ASSIGNMENT_MINIEVENT || assignment == ASSIGNMENT_REBELCOMMAND;
+}
+
+// Vehicles have no co-op path, and stock itself cannot place a spy's group.
+bool AssignmentUnsupportedInBattle(const TacticalActor& actor) noexcept
+{ return actor.assignment().current() == VEHICLE || SPY_LOCATION(actor.assignment().current()); }
+
+// Where a native retreat sends the group and how long it walks there. (16,16)
+// is stock's "came from nowhere" (a merc who landed here): it then takes the
+// first open side.
+struct RetreatWay { UINT32 minutes = 0; UINT8 x = 0, y = 0; };
+bool FindRetreatWay(GROUP& group, RetreatWay& way)
+{
+	way.x = group.ubPrevX; way.y = group.ubPrevY;
+	if (way.x == 16 && way.y == 16 && !FirstOpenRetreatSector(group, way.x, way.y)) return false;
+	const int dx = static_cast<int>(way.x) - group.ubSectorX, dy = static_cast<int>(way.y) - group.ubSectorY;
+	const unsigned direction = dx == 0 && dy == -1 ? NORTH_STRATEGIC_MOVE :
+		dx == 1 && dy == 0 ? EAST_STRATEGIC_MOVE : dx == 0 && dy == 1 ? SOUTH_STRATEGIC_MOVE :
+		dx == -1 && dy == 0 ? WEST_STRATEGIC_MOVE : 4;
+	if (way.x < 1 || way.x > 16 || way.y < 1 || way.y > 16 || direction == 4) return false;
+	const auto cost = GetSectorMvtTimeForGroupWithoutUiCache(SECTOR(group.ubSectorX, group.ubSectorY), direction, &group);
+	if (cost < 0) return false;
+	way.minutes = cost ? static_cast<UINT32>(cost) : 5u;
+	return way.minutes <= std::numeric_limits<UINT32>::max() / 60u - GetWorldTotalMin();
+}
 }
 
 bool NativePreBattleEnemyCountKnown()
@@ -988,7 +1025,7 @@ NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 		const auto* actor = ResolvePlayerGroupMember(member);
 		if (!actor || actor->deployment().isBetweenSectors() || actor->deployment().sectorX() != battleGroup.ubSectorX ||
 			actor->deployment().sectorY() != battleGroup.ubSectorY || actor->deployment().sectorZ() ||
-			actor->assignment().current() >= ON_DUTY) return Result::UnsupportedContext;
+			AssignmentStaysOutOfBattle(*actor) || AssignmentUnsupportedInBattle(*actor)) return Result::UnsupportedContext;
 		if (actor->vitals().health() >= OKLIFE && !(actor->status().flags() & SOLDIER_VEHICLE) &&
 			!AM_A_ROBOT(actor) && !AM_AN_EPC(actor)) ++speakers;
 	}
@@ -1105,9 +1142,9 @@ NativePreBattleEnterResult EnterHeadlessPreBattle(NativePreBattleDeployment depl
 		return Result::DeploymentRequired;
 	if (!gHeadlessPreBattleActions.tacticalPlacement && deployment != NativePreBattleDeployment::Forced)
 		return Result::UnsupportedContext;
-	// The first entry boundary deliberately supports actors already assigned to
-	// on-foot squads. Vehicles, POW releases and assignment changes need their
-	// own native decisions; never silently exercise those UI-dependent branches.
+	// Mercs on foot, on a squad or on assignment (stock puts those on squads
+	// below). Vehicles and POW releases need their own native decisions; never
+	// silently exercise those UI-dependent branches.
 	unsigned involved = 0;
 	if (gTacticalStatus.Team[OUR_TEAM].bFirstID > gTacticalStatus.Team[OUR_TEAM].bLastID ||
 		static_cast<UINT16>(gTacticalStatus.Team[OUR_TEAM].bLastID) >= GetJa2SoldierRepository().capacity()) return Result::InvalidContext;
@@ -1115,11 +1152,11 @@ NativePreBattleEnterResult EnterHeadlessPreBattle(NativePreBattleDeployment depl
 	{
 		const auto* actor = GetJa2SoldierRepository().resolve(i);
 		if (!actor) return Result::InvalidContext;
-		// Pending hires already carry their landing coordinates, but native
-		// PlayerMercInvolvedInThisCombat excludes them until the flight arrives.
-		if (!actor->roster().active() || actor->deployment().isBetweenSectors() || actor->assignment().current() == IN_TRANSIT ||
+		// Pending hires already carry their landing coordinates and the dead keep
+		// theirs, but native PlayerMercInvolvedInThisCombat excludes both.
+		if (!actor->roster().active() || actor->deployment().isBetweenSectors() || AssignmentStaysOutOfBattle(*actor) ||
 			!CurrentBattleSectorIs(actor->deployment().sectorX(), actor->deployment().sectorY(), actor->deployment().sectorZ())) continue;
-		if (!actor->vitals().health() || actor->assignment().current() >= ON_DUTY ||
+		if (!actor->vitals().health() || AssignmentUnsupportedInBattle(*actor) ||
 			(actor->status().flags() & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) ||
 			(actor->featureFlags().primaryFlags() & SOLDIER_AIRDROP) || AM_A_ROBOT(actor) || AM_AN_EPC(actor))
 			return Result::UnsupportedContext;
@@ -1159,7 +1196,7 @@ NativePreBattleEnterResult EnterHeadlessPreBattle(NativePreBattleDeployment depl
 	for (SoldierID i = gTacticalStatus.Team[OUR_TEAM].bFirstID; i <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++i)
 	{
 		const auto* actor = GetJa2SoldierRepository().resolve(i);
-		if (!actor || !actor->roster().active() || actor->deployment().isBetweenSectors() || actor->assignment().current() == IN_TRANSIT ||
+		if (!actor || !actor->roster().active() || actor->deployment().isBetweenSectors() || AssignmentStaysOutOfBattle(*actor) ||
 			actor->deployment().sectorX() != x || actor->deployment().sectorY() != y || actor->deployment().sectorZ() != z) continue;
 		if (!actor->roster().inSector() || TileIsOutOfBounds(actor->position().gridNo())) return Result::Failed;
 	}
@@ -1197,9 +1234,9 @@ NativePreBattleRetreatResult RetreatHeadlessPreBattle()
 	{
 		const auto* actor = GetJa2SoldierRepository().resolve(i);
 		if (!actor) return Result::InvalidContext;
-		if (!actor->roster().active() || actor->deployment().isBetweenSectors() || actor->assignment().current() == IN_TRANSIT ||
+		if (!actor->roster().active() || actor->deployment().isBetweenSectors() || AssignmentStaysOutOfBattle(*actor) ||
 			!CurrentBattleSectorIs(actor->deployment().sectorX(), actor->deployment().sectorY(), actor->deployment().sectorZ())) continue;
-		if (!actor->vitals().health() || actor->roster().inSector() || actor->assignment().current() >= ON_DUTY ||
+		if (!actor->vitals().health() || actor->roster().inSector() || AssignmentUnsupportedInBattle(*actor) ||
 			(actor->status().flags() & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) ||
 			(actor->featureFlags().primaryFlags() & SOLDIER_AIRDROP) || AM_A_ROBOT(actor) || AM_AN_EPC(actor))
 			return Result::UnsupportedContext;
@@ -1208,45 +1245,44 @@ NativePreBattleRetreatResult RetreatHeadlessPreBattle()
 		++involved;
 	}
 	if (!involved || involved != guiNumInvolved) return Result::InvalidContext;
-	struct Departure { GROUP* group = nullptr; UINT32 minutes = 0; UINT8 x = 0, y = 0; };
+	struct Departure { GROUP* group = nullptr; RetreatWay way; };
 	std::array<Departure, 256> departures{};
 	std::size_t count = 0;
 	const UINT32 seconds = GetWorldTotalSeconds(), now = GetWorldTotalMin();
 	auto& queue = GetJa2CampaignEventQueue();
 	if (!queue.validate()) return Result::InvalidContext;
 	// The outer owner has bounded the complete native graph and checked route
-	// ownership. Validate every retreat destination before any paths are freed.
+	// ownership. Validate every retreat destination before any paths are freed
+	// or any merc leaves an assignment.
 	for (GROUP* group = gpGroupList; group; group = group->next)
 	{
 		if (!PlayerGroupInvolvedInThisCombat(group)) continue;
-		if (count == departures.size() || group->fVehicle || group->ubTransportationMask != FOOT || !group->pPlayerList)
-			return Result::UnsupportedContext;
-		// Native retreat treats (16,16) as its "no previous sector" sentinel;
-		// never reach that recursive route-selection branch from an exact action.
-		if (group->ubPrevX < 1 || group->ubPrevX > 16 || group->ubPrevY < 1 || group->ubPrevY > 16 ||
-			(group->ubPrevX == 16 && group->ubPrevY == 16))
-			return Result::UnsupportedContext;
-		const int dx = static_cast<int>(group->ubPrevX) - group->ubSectorX;
-		const int dy = static_cast<int>(group->ubPrevY) - group->ubSectorY;
-		const unsigned direction = dx == 0 && dy == -1 ? NORTH_STRATEGIC_MOVE :
-			dx == 1 && dy == 0 ? EAST_STRATEGIC_MOVE : dx == 0 && dy == 1 ? SOUTH_STRATEGIC_MOVE :
-			dx == -1 && dy == 0 ? WEST_STRATEGIC_MOVE : 4;
-		if (direction == 4) return Result::UnsupportedContext;
-		const auto cost = GetSectorMvtTimeForGroupWithoutUiCache(SECTOR(group->ubSectorX, group->ubSectorY), direction, group);
-		if (cost < 0) return Result::UnsupportedContext;
-		const auto minutes = cost ? static_cast<UINT32>(cost) : 5u;
-		if (minutes > std::numeric_limits<UINT32>::max() / 60u - now) return Result::UnsupportedContext;
+		RetreatWay way;
+		if (count == departures.size() || group->fVehicle || group->ubTransportationMask != FOOT || !group->pPlayerList ||
+			!FindRetreatWay(*group, way)) return Result::UnsupportedContext;
 		for (const auto* event = queue.head(); event; event = event->next)
 			if (event->parameter == group->ubGroupID &&
 				(event->callbackId == EVENT_GROUP_ARRIVAL || event->callbackId == EVENT_GROUP_ABOUT_TO_ARRIVE))
 				return Result::InvalidContext;
-		departures[count++] = {group, minutes, group->ubPrevX, group->ubPrevY};
+		++count;
 	}
 	if (!count) return Result::InvalidContext;
 
 	// Native event allocation or enemy response can fail after movement starts.
 	// Do not clear the prepared decision until all native postconditions hold.
 	InterruptTime(); StopTimeCompression(); PauseGame();
+	// Stock's retreat regroups first (RetreatAllInvolvedPlayerGroups) and then
+	// finds nothing left to regroup. A merc's own group ends on joining a
+	// squad, so the departures are listed after it.
+	PutNonSquadMercsInBattleSectorOnSquads(FALSE);
+	count = 0;
+	for (GROUP* group = gpGroupList; group; group = group->next)
+	{
+		if (!PlayerGroupInvolvedInThisCombat(group)) continue;
+		if (count == departures.size() || !FindRetreatWay(*group, departures[count].way)) return Result::Failed;
+		departures[count++].group = group;
+	}
+	if (!count) return Result::Failed;
 	if (ApplyNativePreBattleRetreatGameplay() || !queue.validate() || GetWorldTotalSeconds() != seconds ||
 		IsJa2TacticalWorldLoaded() || GetPendingNewScreen() == MSG_BOX_SCREEN ||
 		!gHeadlessPreBattleActive || GetCurrentScreen() != MAP_SCREEN) return Result::Failed;
@@ -1255,8 +1291,8 @@ NativePreBattleRetreatResult RetreatHeadlessPreBattle()
 		const auto& departure = departures[i];
 		const auto* group = departure.group;
 		if (!group->fBetweenSectors || !(group->uiFlags & GROUPFLAG_JUST_RETREATED_FROM_BATTLE) || group->pWaypoints ||
-			group->ubNextX != departure.x || group->ubNextY != departure.y || group->uiTraverseTime != departure.minutes ||
-			group->uiArrivalTime != now + departure.minutes) return Result::Failed;
+			group->ubNextX != departure.way.x || group->ubNextY != departure.way.y || group->uiTraverseTime != departure.way.minutes ||
+			group->uiArrivalTime != now + departure.way.minutes) return Result::Failed;
 		unsigned arrivals = 0, warnings = 0;
 		for (const auto* event = queue.head(); event; event = event->next)
 		{
@@ -1272,7 +1308,7 @@ NativePreBattleRetreatResult RetreatHeadlessPreBattle()
 				++warnings;
 			}
 		}
-		if (arrivals != 1 || warnings != (departure.minutes > 30u ? 1u : 0u)) return Result::Failed;
+		if (arrivals != 1 || warnings != (departure.way.minutes > 30u ? 1u : 0u)) return Result::Failed;
 		for (const auto* member = group->pPlayerList; member; member = member->next)
 		{
 			const auto* actor = ResolvePlayerGroupMember(member);
