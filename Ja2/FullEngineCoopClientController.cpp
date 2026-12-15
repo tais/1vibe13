@@ -84,6 +84,23 @@ bool HasMovementActionPoints(
 	const TacticalActorSnapshot* const actor = view.snapshot->find(actorId);
 	return actor != nullptr && actor->actionPoints > 0;
 }
+
+bool MayActInInterrupt(
+	const FullEngineCoopClientControllerView& view,
+	TacticalEntityId actorId) noexcept
+{
+	const TacticalActorSnapshot* const actor = view.snapshot->find(actorId);
+	return actor != nullptr && actor->interruptActionEligible && actor->life > 0;
+}
+
+TacticalEntityId FirstInterruptActor(
+	const FullEngineCoopClientControllerView& view) noexcept
+{
+	for (std::size_t index = 0; index < view.assignedActorCount; ++index)
+		if (MayActInInterrupt(view, view.assignedActors[index]))
+			return view.assignedActors[index];
+	return TacticalEntityId{};
+}
 }
 
 const CoopSession::CoopOwnerInventorySnapshot*
@@ -107,6 +124,9 @@ void FullEngineCoopClientController::synchronize(
 	if (!ValidView(view))
 	{
 		selectedActor_ = TacticalEntityId{};
+		// Back after a lost connection, an interrupt that still runs selects anew.
+		interruptSerial_ = 0;
+		interruptActor_ = TacticalEntityId{};
 		cancelDestinationEntry();
 		cancelActionCursor();
 		cancelDoorSelection();
@@ -115,6 +135,7 @@ void FullEngineCoopClientController::synchronize(
 		return;
 	}
 
+	selectForInterrupt(view);
 	if (selectingFirstAid_ && !exactFirstAidSelectionCurrent(view))
 		cancelFirstAidSelection();
 
@@ -196,6 +217,33 @@ void FullEngineCoopClientController::synchronize(
 	cancelActionCursor();
 	cancelDoorSelection();
 	cancelFirstAidSelection();
+}
+
+void FullEngineCoopClientController::selectForInterrupt(
+	const FullEngineCoopClientControllerView& view) noexcept
+{
+	const TacticalTurnSnapshot& turn = view.snapshot->turn();
+	if (turn.interruptPhase != TacticalInterruptPhase::Active)
+	{
+		interruptFocusDue_ = false;
+		return;
+	}
+	const bool begun = interruptSerial_ != turn.interruptSerial ||
+		interruptWorldEpoch_ != view.snapshot->epoch();
+	const bool finished = interruptActor_.valid() && interruptActor_ == selectedActor_ &&
+		!MayActInInterrupt(view, selectedActor_);
+	if (begun || finished)
+	{
+		// None while the interrupt is another player's.
+		const TacticalEntityId actor = FirstInterruptActor(view);
+		if (actor.valid() && selectActor(view, actor))
+		{
+			interruptWorldEpoch_ = view.snapshot->epoch();
+			interruptSerial_ = turn.interruptSerial;
+			interruptFocusDue_ = true;
+		}
+	}
+	interruptActor_ = MayActInInterrupt(view, selectedActor_) ? selectedActor_ : TacticalEntityId{};
 }
 
 void FullEngineCoopClientController::hold(
@@ -859,8 +907,18 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::endTurn(
 	if (turn.interruptPhase == TacticalInterruptPhase::Active)
 	{
 		if (turn.interruptSerial == 0) return {};
-		return request(view, CoopSession::PassInterruptTacticalIntent{
-			turn.interruptSerial});
+		const CoopSession::PassInterruptTacticalIntent pass{turn.interruptSerial};
+		if (!ready(view) || MayActInInterrupt(view, selectedActor_)) return request(view, pass);
+		// Stock's D ends the interrupt whoever is selected, so it passes for
+		// a merc who may act when the player looks at another.
+		if (view.resynchronizing || view.outstandingCommandId != 0 ||
+			turn.commandsBlocked || inventoryOpen_)
+			return {};
+		FullEngineCoopClientIntentRequest output;
+		output.actor = FirstInterruptActor(view);
+		output.payload = pass;
+		output.valid = output.actor.valid();
+		return output;
 	}
 	return request(view, CoopSession::EndTurnTacticalIntent{});
 }

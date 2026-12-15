@@ -5632,7 +5632,9 @@ void RenderPresentation(
 		SetFontForeground(FONT_MCOLOR_LTYELLOW);
 		mprintf(20, statusY, Controller.actionsEnabled(controllerView)
 			? L"Interrupt active; selected merc may act. D passes the interrupt."
-			: L"Interrupt active; selected merc is not eligible to act or pass.");
+			: Controller.endTurn(controllerView)
+				? L"Interrupt active; another of your mercs may act. D passes the interrupt."
+				: L"Interrupt active; selected merc is not eligible to act or pass.");
 	}
 	else if (HaveSendResult &&
 		LastSendWorldGeneration == view.state.worldGeneration)
@@ -6592,6 +6594,10 @@ void HandleFullEngineCoopClientInput() noexcept
 	CampaignHireInput.reset();
 	FullEngineCoopClientControllerView view = ControllerView(presentation);
 	Controller.synchronize(view);
+	if (Controller.interruptFocusDue() &&
+		RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(
+			presentation.state.worldGeneration))
+		Controller.interruptFocusDone();
 	// Stock's talk panel holds the mouse while it is up (11.27a): no hover
 	// picks a cursor, a lock, an item label or a preview under it. Once a
 	// panel closed after its Give row, the merc's inventory panel opens.

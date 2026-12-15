@@ -18306,6 +18306,26 @@ require_ordered_fragments(dedicated_live_client_actions_enabled_slice
   "case TacticalInterruptPhase::Resolving"
   "case TacticalInterruptPhase::Active"
   "actor->interruptActionEligible")
+# Stock's StartInterrupt selects the merc who may act and goes there with the
+# camera, and its D ends the interrupt whoever is selected. A merc the player
+# picks afterwards stays selected.
+require_ordered_fragments(dedicated_live_client_controller_code
+  "An interrupt must select the merc who may act, and D must pass for them"
+  "selectForInterrupt(view);"
+  "void FullEngineCoopClientController::selectForInterrupt("
+  "interruptSerial_ != turn.interruptSerial"
+  "interruptActor_ == selectedActor_"
+  "if (begun || finished)"
+  "FirstInterruptActor(view)"
+  "interruptFocusDue_ = true"
+  "FullEngineCoopClientController::endTurn("
+  "MayActInInterrupt(view, selectedActor_)) return request(view, pass)"
+  "output.actor = FirstInterruptActor(view)")
+require_ordered_fragments(dedicated_live_client_screen_source
+  "The camera must go to the merc an interrupt selected"
+  "if (Controller.interruptFocusDue() &&"
+  "RecenterFullEngineCoopClientPresentationCameraOnSelectedActor("
+  "Controller.interruptFocusDone();")
 foreach(dedicated_live_client_busy_test_contract IN ITEMS
     "TestReplicatedCommandGateLocksAndRecovers()"
     "replicated command-busy gate closes movement mode and blocks actions"

@@ -49,6 +49,11 @@ public:
 	// nobody selected while this player owns a merc.
 	void hold(const FullEngineCoopClientControllerView& view) noexcept;
 
+	// Stock's StartInterrupt selects the first merc who may act and goes there
+	// with the camera. True until the Screen has done the camera's part.
+	bool interruptFocusDue() const noexcept { return interruptFocusDue_; }
+	void interruptFocusDone() noexcept { interruptFocusDue_ = false; }
+
 	bool ready(const FullEngineCoopClientControllerView& view) const noexcept;
 	bool actionsEnabled(
 		const FullEngineCoopClientControllerView& view) const noexcept;
@@ -386,7 +391,15 @@ private:
 	bool inventoryPickupContextCurrent(const FullEngineCoopClientControllerView& view) const noexcept;
 	bool inventoryDropCandidate(const FullEngineCoopClientControllerView& view) const noexcept;
 
+	void selectForInterrupt(const FullEngineCoopClientControllerView& view) noexcept;
+
 	TacticalEntityId selectedActor_{};
+	// The interrupt a merc was last selected for, and the selected merc while
+	// they could act in it: a merc the player picks afterwards stays.
+	std::uint64_t interruptWorldEpoch_ = 0;
+	std::uint64_t interruptSerial_ = 0;
+	TacticalEntityId interruptActor_{};
+	bool interruptFocusDue_ = false;
 	char destination_[11]{};
 	std::uint64_t destinationWorldEpoch_ = 0;
 	std::uint8_t destinationLength_ = 0;

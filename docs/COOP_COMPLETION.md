@@ -12196,3 +12196,18 @@ not sent again, so it cannot end the next turn.
 
 Tests: `full_engine_coop_tactical_server_tests` and
 `full_engine_coop_client_presentation_command_feedback_tests`.
+
+### An interrupt for a merc who is not selected looked dead
+
+The banner said "Interrupt: your merc may act", but the client kept the selected
+merc. If another one had the interrupt, every click and D did nothing, and the
+enemy's turn waited. The same happened after the first of two mercs had passed.
+
+As in stock's `StartInterrupt`, a new interrupt now selects the player's first
+merc who may act, with the camera on them. When the selected one has passed, it
+goes on to the next. A merc the player then picks stays selected, and D passes for
+one who may act. Somebody else's interrupt changes nothing.
+
+Each merc still passes on their own; in stock one D ends it for the whole team.
+
+Test: `full_engine_coop_client_controller_tests`.

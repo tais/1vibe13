@@ -865,12 +865,24 @@ void TestAuthoritativeInterruptGatesActionsAndPassesSelectedMerc()
 		View(activeSnapshot, assigned);
 	FullEngineCoopClientController controller;
 	controller.synchronize(active);
-	CHECK(controller.ready(active) &&
-		controller.selectedActor() == (TacticalEntityId{1, 1}) &&
-		!controller.actionsEnabled(active) && !controller.stop(active) &&
-		!controller.endTurn(active),
-		"an ineligible selected merc cannot act or pass an active interrupt");
-
+	CHECK(controller.ready(active) && controller.interruptFocusDue() &&
+		controller.selectedActor() == (TacticalEntityId{2, 1}) &&
+		controller.actionsEnabled(active) && controller.stop(active),
+		"an interrupt selects the merc who may act, and the camera goes there");
+	controller.interruptFocusDone();
+	CHECK(controller.selectPrevious(active) &&
+		controller.selectedActor() == (TacticalEntityId{1, 1}), "the player looks at another merc");
+	controller.synchronize(active);
+	controller.synchronize(active);
+	CHECK(controller.selectedActor() == (TacticalEntityId{1, 1}) && !controller.interruptFocusDue() &&
+		!controller.actionsEnabled(active) && !controller.stop(active),
+		"who stays selected, and may not act");
+	const FullEngineCoopClientIntentRequest passForOther = controller.endTurn(active);
+	CHECK(passForOther && passForOther.actor == (TacticalEntityId{2, 1}) &&
+		std::holds_alternative<CoopSession::PassInterruptTacticalIntent>(passForOther.payload) &&
+		!controller.endTurn(View(activeSnapshot, assigned, 9)) &&
+		!controller.endTurn(View(activeSnapshot, assigned, 0, true)),
+		"D still passes for the merc who may act, one order at a time");
 	CHECK(controller.selectNext(active) &&
 		controller.selectedActor() == (TacticalEntityId{2, 1}) &&
 		controller.actionsEnabled(active) && controller.stop(active),
@@ -912,6 +924,59 @@ void TestAuthoritativeInterruptGatesActionsAndPassesSelectedMerc()
 	CHECK(end && end.actor == (TacticalEntityId{2, 1}) &&
 		std::holds_alternative<CoopSession::EndTurnTacticalIntent>(end.payload),
 		"T remains the ordinary end-turn intent outside an active interrupt");
+}
+
+void TestInterruptSelectsTheMercsOfThisPlayerInTurn()
+{
+	const std::array<TacticalEntityId, 3> assigned{
+		TacticalEntityId{1, 1}, TacticalEntityId{2, 1},
+		TacticalEntityId{5, 1}};
+	const auto interrupt = [](std::uint64_t serial, bool first, bool second) {
+		return Snapshot(true, 0, {}, 11, false, TacticalInterruptPhase::Active, serial, first, second);
+	};
+	const TacticalWorldSnapshot normal = Snapshot();
+	const TacticalWorldSnapshot both = interrupt(44, true, true);
+	const TacticalWorldSnapshot secondLeft = interrupt(44, false, true);
+	const TacticalWorldSnapshot others = interrupt(44, false, false);
+	const TacticalWorldSnapshot next = interrupt(45, true, false);
+	FullEngineCoopClientController controller;
+	controller.synchronize(View(normal, assigned));
+	CHECK(controller.selectNext(View(normal, assigned)) && !controller.interruptFocusDue() &&
+		controller.selectedActor() == (TacticalEntityId{2, 1}), "the second merc is selected");
+	controller.synchronize(View(both, assigned));
+	CHECK(controller.selectedActor() == (TacticalEntityId{1, 1}) && controller.interruptFocusDue() &&
+		controller.endTurn(View(both, assigned)).actor == (TacticalEntityId{1, 1}),
+		"a collective interrupt starts with the first merc who may act");
+	controller.interruptFocusDone();
+	controller.synchronize(View(secondLeft, assigned));
+	CHECK(controller.selectedActor() == (TacticalEntityId{2, 1}) && controller.interruptFocusDue() &&
+		controller.endTurn(View(secondLeft, assigned)).actor == (TacticalEntityId{2, 1}),
+		"once the first has passed, the next one is selected and D passes for them");
+	controller.synchronize(View(others, assigned));
+	CHECK(controller.selectedActor() == (TacticalEntityId{2, 1}) && !controller.endTurn(View(others, assigned)),
+		"the last one stays selected while another player's mercs decide");
+	controller.synchronize(View(normal, assigned));
+	CHECK(!controller.interruptFocusDue() && controller.selectedActor() == (TacticalEntityId{2, 1}),
+		"after the interrupt the camera is left alone");
+	controller.synchronize(View(next, assigned));
+	CHECK(controller.selectedActor() == (TacticalEntityId{1, 1}) && controller.interruptFocusDue(),
+		"the next interrupt selects again");
+
+	controller.synchronize(View(secondLeft, assigned));
+	controller.interruptFocusDone();
+	controller.synchronize(FullEngineCoopClientControllerView{});
+	CHECK(!controller.selectedActor().valid(), "a lost connection leaves nobody selected");
+	controller.synchronize(View(secondLeft, assigned));
+	CHECK(controller.selectedActor() == (TacticalEntityId{2, 1}) && controller.interruptFocusDue() &&
+		controller.actionsEnabled(View(secondLeft, assigned)),
+		"back in the same interrupt, the merc who may act is selected again");
+
+	FullEngineCoopClientController bystander;
+	bystander.synchronize(View(normal, assigned));
+	CHECK(bystander.selectNext(View(normal, assigned)), "another player watches");
+	bystander.synchronize(View(others, assigned));
+	CHECK(bystander.selectedActor() == (TacticalEntityId{2, 1}) && !bystander.interruptFocusDue(),
+		"somebody else's interrupt moves neither selection nor camera");
 }
 
 void TestRemainingTypedActions()
@@ -2179,6 +2244,8 @@ void TestInventoryTransferAndDropFollowInterruptEligibility()
 			"interrupt inventory fixture snapshot is valid");
 		auto view = fixture.view();
 		FullEngineCoopClientController controller; controller.synchronize(view);
+		// The interrupt selected a merc who may act; the player picks the source.
+		CHECK(controller.selectActor(view,{1,1}), "the source is selected");
 		const bool opened = controller.openInventory(view) && controller.selectInventorySource(view,14);
 		const bool transfer = opened && controller.beginInventoryTransfer(view) &&
 			controller.inventoryRecipient() == (TacticalEntityId{2,1});
@@ -2559,6 +2626,7 @@ int main()
 	TestDestinationAndAttackModesAreWorldEpochBound();
 	TestReplicatedCommandGateLocksAndRecovers();
 	TestAuthoritativeInterruptGatesActionsAndPassesSelectedMerc();
+	TestInterruptSelectsTheMercsOfThisPlayerInTurn();
 	TestRemainingTypedActions();
 	TestExactAttackTargetSelectionFailsClosed();
 	TestStockActionCursorLocksAimsAndCancels();
