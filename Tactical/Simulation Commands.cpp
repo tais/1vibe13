@@ -2203,9 +2203,12 @@ namespace
 			!CanBeginWorldObjectInteraction(soldier))
 			return false;
 		const UINT16 animation = soldier.animationPlayback().state();
+		// Stock's turn-based last stride kept at the end of a walk is at rest
+		// too; the executors end it before the merc touches the door.
 		return animation < NUMANIMATIONSTATES &&
-			(gAnimControl[animation].uiFlags &
-				(ANIM_MOVING | ANIM_SPECIALMOVE | ANIM_FIRE)) == 0;
+			((gAnimControl[animation].uiFlags &
+				(ANIM_MOVING | ANIM_SPECIALMOVE | ANIM_FIRE)) == 0 ||
+			 TacticalActorRouteExecution::retainedLocomotionAtDestination(soldier));
 	}
 
 	bool ResolveAuthoritativeDoorOpenClose(
@@ -2611,7 +2614,9 @@ namespace
 			soldier->position().gridNo() != command.expectedGrid ||
 			soldier->position().level() != command.expectedLevel ||
 			soldier->position().direction() != command.expectedDirection ||
-			!InventorySwapPoseReady(*soldier))
+			// First aid's pose check also takes stock's last stride kept at the
+			// end of a walk; the executor ends it before the climb or jump.
+			(!InventorySwapPoseReady(*soldier) && !FirstAidStartPoseReady(*soldier)))
 			return nullptr;
 		choice = TacticalActorTraversal::choosePlayerTraversal(*soldier, command.window);
 		return choice.count != 0 ? soldier : nullptr;
@@ -3965,6 +3970,7 @@ namespace
 				TacticalActorTraversal::PlayerTraversalChoice choice;
 				TacticalActor* const soldier = ResolveAuthoritativeTraverse(value, choice);
 				if (!soldier) return CommandDisposition::Discard;
+				(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
 				// The stock key dispatches its options in order until one starts.
 				for (std::uint8_t option = 0; option < choice.count; ++option)
 					if (BeginTraversal(*soldier, choice.kinds[option])) return CommandDisposition::Applied;
@@ -4013,8 +4019,11 @@ namespace
 			{
 				TacticalActor* soldier = nullptr;
 				STRUCTURE* structure = nullptr;
-				if (!ResolveAuthoritativeDoorAction(value, soldier, structure) ||
-					!StartInteractiveObject(value.object.grid, value.object.structureId, soldier, value.direction))
+				if (!ResolveAuthoritativeDoorAction(value, soldier, structure))
+					return CommandDisposition::Discard;
+				// Ending the walk clears the pending action, so it comes first.
+				(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
+				if (!StartInteractiveObject(value.object.grid, value.object.structureId, soldier, value.direction))
 					return CommandDisposition::Discard;
 				// Peer work is not reflected again (the co-op world snapshot carries it).
 				soldier->runtime().worldObject.begin(false, soldier->identity().incarnation(),
@@ -4044,6 +4053,7 @@ namespace
 						breathPointCost))
 					return CommandDisposition::Discard;
 				(void)structure;
+				(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
 				STRUCTURE* resultingBase = nullptr;
 				const bool desiredOpen = value.operation ==
 					TacticalWorldObjectOperation::Open;

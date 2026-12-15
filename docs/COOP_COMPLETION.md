@@ -12265,3 +12265,19 @@ Tests: `native_integrated_first_aid --lying-patient` compares the begin with
 stock's own search on every tile around a fallen merc, in all eight directions,
 and treats one from beside the legs. Without the change it fails on each of these
 tiles. The client's presentation and cursor tests cover the client's side.
+
+### A merc who had just walked up to a door or a fence could not use it
+
+In combat a merc keeps the last stride at the end of a walk (stock's
+NO_STANDING_ANIM_ADJUSTMENT_IN_COMBAT). That pose counted as walking, so opening
+a door, the door menu's actions and the climb or jump were refused until the merc
+was told to turn or change stance, which is exactly what nobody does after walking
+up to one. The end of such a walk counts as standing still now, and the stride is
+ended, at no cost, before the merc opens, kicks or jumps. A merc who is still
+walking is refused as before.
+
+Not changed: moving, dropping, picking up, handing over, attaching and unloading
+items are still refused for a merc in that pose.
+
+Test: `native_coop_move_preflight` walks a merc up to a door, a locked door and a
+fence and gives each order. Without the change all three are refused.

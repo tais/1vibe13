@@ -5242,9 +5242,10 @@ require_ordered_fragments(coop_traverse_command_source
   "TacticalActor* ResolveAuthoritativeTraverse(const AuthoritativeTraverseCommand& command,"
   "soldier->position().gridNo() != command.expectedGrid ||"
   "soldier->position().direction() != command.expectedDirection ||"
-  "!InventorySwapPoseReady(*soldier))"
+  "(!InventorySwapPoseReady(*soldier) && !FirstAidStartPoseReady(*soldier)))"
   "choice = TacticalActorTraversal::choosePlayerTraversal(*soldier, command.window);"
   "TacticalActor* const soldier = ResolveAuthoritativeTraverse(value, choice);"
+  "(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);"
   "if (BeginTraversal(*soldier, choice.kinds[option])) return CommandDisposition::Applied;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_traverse_screen_source)
 require_ordered_fragments(coop_traverse_screen_source
@@ -5794,6 +5795,7 @@ require_ordered_fragments(coop_door_action_command_source
   "if (!door || !door->fLocked || !IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid) ||"
   "!DoorMenuActionAvailable(resolvedSoldier, command.handleCode, FALSE))"
   "std::is_same<Command, AuthoritativeDoorActionCommand>::value)"
+  "(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);"
   "!StartInteractiveObject(value.object.grid, value.object.structureId, soldier, value.direction))"
   "switch (BeginDedicatedCoopDoorAction(*soldier, *structure, value.direction, value.handleCode))")
 
@@ -20458,7 +20460,8 @@ require_ordered_fragments(dedicated_live_door_actor_eligible_slice
   "soldier.runtime().worldObject.active()"
   "soldier.animationIntent().hasPendingAnimation()"
   "CanBeginWorldObjectInteraction(soldier)"
-  "ANIM_MOVING | ANIM_SPECIALMOVE | ANIM_FIRE")
+  "ANIM_MOVING | ANIM_SPECIALMOVE | ANIM_FIRE"
+  "TacticalActorRouteExecution::retainedLocomotionAtDestination(soldier)")
 
 extract_brace_bounded_slice(dedicated_live_simulation_command_code
   "bool ResolveAuthoritativeDoorOpenClose(\n\t\tconst AuthoritativeDoorOpenCloseCommand& command,\n\t\tTacticalActor*& soldier,\n\t\tSTRUCTURE*& structure,\n\t\tINT16& actionPointCost,\n\t\tINT16& breathPointCost) noexcept"
@@ -20530,6 +20533,7 @@ require_ordered_fragments(dedicated_live_simulation_execute_slice
   "Door execution lost mutation-before-points/noise/perception ordering"
   "AuthoritativeDoorOpenCloseCommand>::value"
   "ResolveAuthoritativeDoorOpenClose("
+  "TacticalActorRouteExecution::endHaltedRoute(*soldier)"
   "DoorOpeningNoise(soldier, value.object.grid)"
   "TryHandleDoorOpenCloseImmediately("
   "changed != ImmediateDoorOpenCloseResult::Applied"

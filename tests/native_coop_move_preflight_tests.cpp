@@ -22,6 +22,8 @@
 #include "SoldierRepository.h"
 #include "Simulation Commands.h"
 #include "Handle Doors.h"
+#include "Keys.h"
+#include "TacticalActorVisibility.h"
 #include "Interface.h"
 #include "TacticalActor.h"
 #include "TacticalActorAnimationState.h"
@@ -29,6 +31,7 @@
 #include "TacticalActorMedicalSession.h"
 #include "TacticalActorSkills.h"
 #include "TacticalActorMovementState.h"
+#include "TacticalActorPendingActionTypes.h"
 #include "TacticalActorWorldPlacement.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
@@ -1020,6 +1023,103 @@ int main()
 		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "cowering fixture releases native world placement");
 	}
 	gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
+
+	// A merc who walked up to a door or a fence in combat still holds the last
+	// stride. Stock opens, kicks and jumps from there; so does the co-op order.
+	enum class AtWalksEnd { OpenDoor, KickDoor, JumpFence };
+	for (const AtWalksEnd order : {AtWalksEnd::OpenDoor, AtWalksEnd::KickDoor, AtWalksEnd::JumpFence})
+	{
+		const INT32 walkEnd = 15455, object = NewGridNo(walkEnd, DirectionInc(NORTH));
+		const bool isDoor = order != AtWalksEnd::JumpFence;
+		DB_STRUCTURE definitions[2]{}; DB_STRUCTURE_REF references[2]{}; DB_STRUCTURE_TILE tile{};
+		DB_STRUCTURE_TILE* tiles[] = {&tile}; LEVELNODE node{};
+		for (int open = 0; open < 2; ++open)
+		{
+			definitions[open].ubHitPoints = 100; definitions[open].ubNumberOfTiles = 1;
+			definitions[open].fFlags = isDoor ? STRUCTURE_OPENABLE | STRUCTURE_DOOR : STRUCTURE_FENCE;
+			definitions[open].bPartnerDelta = open ? -1 : 1;
+			references[open].pDBStructure = &definitions[open]; references[open].ppTile = tiles;
+		}
+		definitions[1].fFlags |= STRUCTURE_OPEN;
+		node.usIndex = static_cast<UINT16>(gOpenDoorList[0]);
+		GetMapElement(object).pStructHead = &node;
+		CHECK(AddStructureToWorld(object, 0, &references[0], &node) && node.pStructureData,
+			"a native door or fence stands at the end of the walk");
+		const TacticalWorldObjectId door{object, node.pStructureData->usStructureID};
+		if (order == AtWalksEnd::KickDoor)
+		{
+			DOOR lock{}; lock.sGridNo = object; lock.fLocked = TRUE;
+			AddDoorInfoToTable(&lock);
+		}
+		APBPConstants[AP_OPEN_DOOR] = 3; APBPConstants[AP_BOOT_DOOR] = 8; APBPConstants[AP_JUMPFENCE] = 6;
+		gGameExternalOptions.ubStraightSightRange = 13;
+		std::fill(std::begin(gGameExternalOptions.ubBrightnessVisionMod), std::end(gGameExternalOptions.ubBrightnessVisionMod), 100);
+		TacticalActorVisibility::initializeRanges();
+		for (const UINT16 animation : {UINT16(STANDING), UINT16(KICK_DOOR), UINT16(HOPFENCE)})
+		{ gubAnimSurfaceIndex[REGMALE][animation] = 0; gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION; gusAnimInst[animation][0] = 1; }
+
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = 16255;
+		INT16 walkX = 0, walkY = 0;
+		ConvertGridNoToCenterCellXY(actor.position().gridNo(), &walkX, &walkY);
+		actor.position().setWorldCoordinates(walkX, walkY);
+		actor.pathing().destinationX() = walkX; actor.pathing().destinationY() = walkY;
+		actor.renderBindings().faceIndex() = -1;
+		actor.animationPlayback().state() = STANDING;
+		CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "the merc carries a real native rifle");
+		CHECK(dispatchTo(walkEnd, WALKING).status == SimulationCommandDispatchStatus::Applied, "the walk to it starts");
+		for (unsigned tick = 0; tick < 512 && !actor.movement().outOfActionPoints(); ++tick) raisedTick();
+		CHECK(actor.position().gridNo() == walkEnd && actor.animationPlayback().state() == WALKING &&
+			actor.position().direction() == NORTH && TacticalActorRouteExecution::retainedLocomotionAtDestination(actor),
+			"the merc keeps the last stride in front of it");
+		{
+			// Without the marker the merc is still walking, and that is not an idle pose.
+			AuthoritativeDoorOpenCloseCommand open; AuthoritativeDoorActionCommand kick; AuthoritativeTraverseCommand jump;
+			actor.movement().setOutOfActionPoints(false);
+			CHECK(!PrepareAuthoritativeDoorOpenCloseCommand(id, door, true, open) &&
+				!PrepareAuthoritativeDoorActionCommand(id, door, HANDLE_DOOR_FORCE, kick) &&
+				!PrepareAuthoritativeTraverseCommand(id, false, jump), "a merc who is still walking takes none of these orders");
+			actor.movement().setOutOfActionPoints(true);
+		}
+		const INT16 beforeAP = actor.actionPoints().current();
+		auto applied = [&](const auto& command) {
+			BeginSimulationCommandFrameBudget(++frame, 1);
+			return TryDispatchSimulationCommandNow(SimulationCommand{command}).status == SimulationCommandDispatchStatus::Applied;
+		};
+		if (order == AtWalksEnd::OpenDoor)
+		{
+			AuthoritativeDoorOpenCloseCommand command;
+			CHECK(PrepareAuthoritativeDoorOpenCloseCommand(id, door, true, command) && applied(command),
+				"a merc at the end of a walk opens the door");
+			CHECK((node.pStructureData->fFlags & STRUCTURE_OPEN) != 0 && actor.actionPoints().current() == beforeAP - 3 &&
+				actor.animationPlayback().state() == STANDING && !actor.movement().outOfActionPoints(),
+				"the door stands open, at its price, and the merc at rest");
+		}
+		else if (order == AtWalksEnd::KickDoor)
+		{
+			AuthoritativeDoorActionCommand command;
+			CHECK(PrepareAuthoritativeDoorActionCommand(id, door, HANDLE_DOOR_FORCE, command) && applied(command),
+				"a merc at the end of a walk kicks a locked door");
+			CHECK(actor.pendingAction().action() == MERC_OPENDOOR && actor.pendingAction().secondaryData() == object &&
+				actor.runtime().worldObject.active() && actor.animationPlayback().state() == KICK_DOOR,
+				"the kick is under way, with its door");
+		}
+		else
+		{
+			AuthoritativeTraverseCommand command;
+			CHECK(PrepareAuthoritativeTraverseCommand(id, false, command) && applied(command),
+				"a merc at the end of a walk jumps the fence");
+			CHECK(actor.animationIntent().pendingAnimation() == HOPFENCE && actor.animationPlayback().state() == STANDING &&
+				!actor.movement().outOfActionPoints(), "the jump follows the ended stride");
+		}
+		ResetJa2TacticalCombatActions(); // the kick counts as an attack until its animation ends
+		if (STRUCTURE* const left = node.pStructureData) CHECK(DeleteStructureFromWorld(left), "the door or fence goes");
+		GetMapElement(object).pStructHead = nullptr;
+		TrashDoorTable(); TrashDoorStatusArray();
+		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "walk's-end fixture releases native world placement");
+	}
 
 	// Slice 10: stock's first-aid cursor and click. The preview is stock's
 	// cursor number where stock's action tile exists (DrawUIMovementPath for
