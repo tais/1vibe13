@@ -29,6 +29,12 @@ static_assert(TacticalRetainedWalkingAnimation == WALKING);
 static_assert(TacticalRetainedRunningAnimation == RUNNING);
 static_assert(TacticalRetainedCrawlingAnimation == CRAWLING);
 static_assert(TacticalRetainedPistolRunningAnimation == RUNNING_W_PISTOL);
+static_assert(TacticalFallenAnimations[0] == FLYBACKHIT_STOP);
+static_assert(TacticalFallenAnimations[1] == FALLBACKHIT_STOP);
+static_assert(TacticalFallenAnimations[2] == FALLOFF_STOP);
+static_assert(TacticalFallenAnimations[3] == FALLOFF_FORWARD_STOP);
+static_assert(TacticalFallenAnimations[4] == STAND_FALLFORWARD_STOP);
+static_assert(TacticalFallenAnimations[5] == PRONE_LAYFROMHIT_STOP);
 
 int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE;
@@ -356,6 +362,18 @@ void TestStationaryAimPosesSelectMedicalService()
     "stationary aim poses select medical service for medic and patient; transitions and mismatched stances do not");
    if (h->controller.selectingFirstAid()) Key(*h, ESC);
    CHECK(IntentCount(*h) == 0, "pose eligibility check sends no intent");
+  }
+ // Someone who fell lies in a pose of their own: a patient in it, never a medic.
+ for (const std::uint16_t fallen : TacticalFallenAnimations)
+  for (const bool medicPose : {true, false})
+  {
+   auto actors = Actors();
+   auto& changed = actors[medicPose ? 0 : 1];
+   changed.animation = fallen; changed.stance = TacticalStance::Prone;
+   auto h = std::make_unique<Client>(); Activate(*h, MedicA, actors);
+   OpenPicker(*h);
+   CHECK((h->controller.selectingFirstAid() && h->controller.firstAidPatient() == MedicB) == !medicPose,
+    "a fallen merc can be picked as the patient, and never treats anyone");
   }
 }
 int main()

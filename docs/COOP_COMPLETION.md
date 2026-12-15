@@ -12234,3 +12234,17 @@ prone.
 Test: `native_integrated_first_aid --lying-patient`, every medic pose, facing the
 patient or not. Without the change the prone medic who turns fails the world's
 integrity.
+
+### An unconscious or dying merc could not be bandaged
+
+First aid asked the patient, like the medic, for an idle pose. Someone who
+collapsed lies in the pose they fell in, so the merc who needed aid most was
+always refused: the medic walked up and nothing happened. A collapsed patient is
+now treated in any of the six poses a fall ends in. They still hold the walk or
+the turn they were on when they fell, and that no longer counts either. A merc
+who is still falling or being hit has to lie still first.
+
+Tests: `native_integrated_first_aid --lying-patient` treats a dying merc in each
+pose, from each medic pose; `native_coop_medical_input` and the client's
+presentation test do the same for the client's own checks. With the old check
+all three fail.

@@ -299,7 +299,8 @@ int main(int argc, char** argv)
 		// Every medic beside someone who lies there, also one who still has to turn
 		// to them. A prone medic rises for that turn and lies down again: the aid
 		// started, but the server took the pose in between for a fault and stopped.
-		for (const UINT16 animation : {PRONE_DOWN})
+		for (const UINT16 animation : {PRONE_DOWN, FLYBACKHIT_STOP, FALLBACKHIT_STOP, FALLOFF_STOP,
+			FALLOFF_FORWARD_STOP, STAND_FALLFORWARD_STOP, PRONE_LAYFROMHIT_STOP})
 		{
 			gubAnimSurfaceIndex[REGMALE][animation] = 0;
 			gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION;
@@ -308,13 +309,22 @@ int main(int argc, char** argv)
 		const auto proneDownFrame = gusAnimInst[PRONE_DOWN][0], proneDownEnd = gusAnimInst[PRONE_DOWN][1];
 		gusAnimInst[PRONE_DOWN][0] = 1; gusAnimInst[PRONE_DOWN][1] = 499; // stock's script: frames, then its end
 		std::uint64_t frame = 0;
-		for (const UINT16 pose : {UINT16(CROUCHING), UINT16(PRONE)})
+		for (const UINT16 pose : {UINT16(CROUCHING), UINT16(PRONE), UINT16(FLYBACKHIT_STOP), UINT16(FALLBACKHIT_STOP),
+			UINT16(FALLOFF_STOP), UINT16(FALLOFF_FORWARD_STOP), UINT16(STAND_FALLFORWARD_STOP), UINT16(PRONE_LAYFROMHIT_STOP)})
 			for (const UINT16 medicPose : {UINT16(STANDING), UINT16(CROUCHING), UINT16(PRONE)})
 				for (const UINT8 facing : {UINT8(SOUTH), UINT8(WEST)})
 				{
 					medic.animationCache().reset(); patient.animationCache().reset();
 					medic = readyMedic; patient = readyPatient;
 					patient.animationPlayback().state() = pose;
+					const bool fallen = pose != CROUCHING && pose != PRONE;
+					if (fallen)
+					{
+						// Dying, with the walk and the turn they were on left behind.
+						patient.vitals().health() = OKLIFE - 1;
+						patient.pathing().pathIndex() = 2; patient.pathing().pathSize() = 4;
+						patient.pathing().desiredDirection() = EAST;
+					}
 					medic.animationPlayback().state() = medicPose;
 					medic.position().direction() = medic.pathing().desiredDirection() = facing;
 					BeginFirstAidCommand aid;
@@ -326,10 +336,30 @@ int main(int argc, char** argv)
 						medic.position().direction() == SOUTH && patient.animationPlayback().state() == pose,
 						"the aid begins, whichever way the medic lay");
 					if (!IsJa2TacticalWorldIntegrityValid()) { cleanup(); return 1; }
-					if (medicPose == PRONE && pose == PRONE && facing != SOUTH)
+					CHECK(!fallen || (patient.pathing().pathIndex() == 2 && patient.pathing().pathSize() == 4),
+						"the aid leaves a fallen merc as they lie");
+					if (medicPose == PRONE && pose != CROUCHING && facing != SOUTH)
 						CHECK(medic.animationPlayback().state() == PRONE_DOWN && AdjustToNextAnimationFrame(&medic) && medic.animationPlayback().state() == START_AID_PRN,
 							"lying down again ends in the prone aid");
 				}
+		// Who got up again is no fallen patient, and one who is still falling or being
+		// hit waits for the end of it. The medic is never one who lies there.
+		const auto refused = [&](auto change, const char* why) {
+			medic.animationCache().reset(); patient.animationCache().reset();
+			medic = readyMedic; patient = readyPatient;
+			patient.animationPlayback().state() = STAND_FALLFORWARD_STOP;
+			BeginFirstAidCommand aid;
+			CHECK(PrepareBeginFirstAidCommand(medicId, patientId, aid), "the fallen merc can be treated");
+			change();
+			CHECK(!PrepareBeginFirstAidCommand(medicId, patientId, aid), why);
+		};
+		refused([&] { patient.collapseState().tactical() = FALSE; }, "a merc who is about to get up is not treated lying there");
+		refused([&] { patient.animationPlayback().state() = FALLFORWARD_FROMHIT_STAND; }, "nor one who is still falling");
+		refused([&] { patient.animationActivity().beginHit(); }, "nor one who is being hit");
+		refused([&] { patient.animationIntent().pendingAnimation() = STANDING; }, "nor one with another pose to come");
+		refused([&] { patient.service().addProvider(); }, "nor one whom another medic treats already");
+		refused([&] { medic.animationPlayback().state() = STAND_FALLFORWARD_STOP; medic.collapseState().tactical() = TRUE; },
+			"a fallen medic treats nobody");
 		gusAnimInst[PRONE_DOWN][0] = proneDownFrame; gusAnimInst[PRONE_DOWN][1] = proneDownEnd;
 		cleanup();
 		std::printf("authoritative first-aid lying patient: %s\n", failures == 0 ? "PASS" : "FAIL");

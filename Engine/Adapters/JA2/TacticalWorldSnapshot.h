@@ -305,6 +305,10 @@ inline constexpr std::uint16_t TacticalRetainedWalkingAnimation = 0;
 inline constexpr std::uint16_t TacticalRetainedRunningAnimation = 6;
 inline constexpr std::uint16_t TacticalRetainedCrawlingAnimation = 8;
 inline constexpr std::uint16_t TacticalRetainedPistolRunningAnimation = 325;
+// Where a fall or a collapse leaves someone lying until they get up (native
+// FLYBACKHIT_STOP, FALLBACKHIT_STOP, FALLOFF_STOP, FALLOFF_FORWARD_STOP,
+// STAND_FALLFORWARD_STOP, PRONE_LAYFROMHIT_STOP). Native first aid treats them so.
+inline constexpr std::uint16_t TacticalFallenAnimations[] = {61, 62, 63, 64, 65, 66};
 inline constexpr std::uint16_t TacticalAnimationSurfaceCount = 496;
 inline constexpr std::uint16_t TacticalAnimationSurfaceAbsent = 32000;
 inline constexpr std::size_t TacticalActorDisplayNameCodeUnits = 10;

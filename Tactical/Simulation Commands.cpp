@@ -1802,6 +1802,35 @@ namespace
 			!actor.vitals().isUndergoingSurgery();
 	}
 
+	// Where a fall or a collapse leaves someone who does not get up again: the
+	// rest poses HandleCheckForDeathCommonCode (Soldier Ani.cpp) ends in.
+	bool IsFallenRestPose(UINT16 animation) noexcept
+	{
+		switch (animation)
+		{
+			case FLYBACKHIT_STOP: case FALLBACKHIT_STOP: case FALLOFF_STOP: case FALLOFF_FORWARD_STOP:
+			case STAND_FALLFORWARD_STOP: case PRONE_LAYFROMHIT_STOP:
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	// The patient of a first aid. Someone who collapsed lies in the pose they
+	// fell in and still holds the walk or the turn they were on; stock treats
+	// them all the same. Only what still happens to them has to end first.
+	bool FirstAidPatientReady(const TacticalActor& patient) noexcept
+	{
+		if (!patient.collapseState().tactical() || !IsFallenRestPose(patient.animationPlayback().state()))
+			return FirstAidStartPoseReady(patient);
+		const auto& activity = patient.animationActivity();
+		return !patient.animationIntent().hasPendingAnimation() &&
+			!activity.nonInterruptible() && !activity.gettingHit() && !activity.holdAttackerUntilDone() &&
+			!patient.runtime().pendingAction.delayedDamage &&
+			!patient.service().hasPartner() && !patient.service().hasProviders() &&
+			!patient.vitals().isUndergoingSurgery();
+	}
+
 	// Stock's click asks before a surgery instead of refusing
 	// (UIMouseOnValidAttackLocation's medkit branch): a doctor holding a
 	// medical bag, under the new trait system, over a patient below full life
@@ -1922,7 +1951,7 @@ namespace
 			TileIsOutOfBounds(command.expectedActorGrid) ||
 			TileIsOutOfBounds(command.expectedTargetGrid) ||
 			!gubWorldMovementCosts ||
-			!FirstAidStartPoseReady(*resolvedMedic) || !FirstAidStartPoseReady(*resolvedPatient) ||
+			!FirstAidStartPoseReady(*resolvedMedic) || !FirstAidPatientReady(*resolvedPatient) ||
 			resolvedMedic->position().gridNo() != command.expectedActorGrid ||
 			resolvedPatient->position().gridNo() != command.expectedTargetGrid ||
 			resolvedMedic->position().level() != command.expectedLevel ||
@@ -4837,7 +4866,7 @@ bool PrepareBeginFirstAidCommand(TacticalEntityId actor,
 		medic->position().level() < FIRST_LEVEL ||
 		medic->position().level() > SECOND_LEVEL ||
 		patient->position().level() != medic->position().level() ||
-		!FirstAidStartPoseReady(*medic) || !FirstAidStartPoseReady(*patient)) return false;
+		!FirstAidStartPoseReady(*medic) || !FirstAidPatientReady(*patient)) return false;
 	BeginFirstAidCommand prepared;
 	prepared.soldier = actor;
 	prepared.target = target;

@@ -65,6 +65,16 @@ bool FirstAidKeptStride(const TacticalActorSnapshot& actor, std::int32_t columns
 	return stride && actor.presentation.worldXQ8 == centreX && actor.presentation.worldYQ8 == centreY;
 }
 
+// A patient only: someone who fell lies in the pose they fell in.
+bool FirstAidFallenPose(const TacticalActorSnapshot& actor) noexcept
+{
+	if ((actor.presentation.flags & TacticalActorRenderPosePresent) == 0 ||
+		actor.stance != TacticalStance::Prone) return false;
+	for (const std::uint16_t fallen : TacticalFallenAnimations)
+		if (actor.animation == fallen) return true;
+	return false;
+}
+
 bool ValidView(const FullEngineCoopClientControllerView& view) noexcept
 {
 	return view.snapshot != nullptr &&
@@ -1012,7 +1022,7 @@ bool FullEngineCoopClientController::firstAidPosesSettled(
 	const TacticalActorSnapshot* const patient = view.snapshot->find(target);
 	return medic != nullptr && patient != nullptr &&
 		(FirstAidIdlePose(*medic) || FirstAidKeptStride(*medic, columns)) &&
-		(FirstAidIdlePose(*patient) || FirstAidKeptStride(*patient, columns));
+		(FirstAidIdlePose(*patient) || FirstAidKeptStride(*patient, columns) || FirstAidFallenPose(*patient));
 }
 
 FullEngineCoopClientIntentRequest
@@ -1226,7 +1236,8 @@ bool FullEngineCoopClientController::firstAidCandidate(
 	const auto* medic = view.snapshot->find(selectedActor_);
 	const auto* patient = view.snapshot->find(patientId);
 	const auto* inventory = view.inventoryFor(selectedActor_);
-	if (!medic || !patient || !FirstAidIdlePose(*medic) || !FirstAidIdlePose(*patient) ||
+	if (!medic || !patient || !FirstAidIdlePose(*medic) ||
+		!(FirstAidIdlePose(*patient) || FirstAidFallenPose(*patient)) ||
 		!inventory || inventory->slots.size() <= 5) return false;
 	const auto& kit = inventory->slots[5];
 	return kit.support == CoopSession::CoopInventorySlotSupport::OrdinarySwappable &&

@@ -8863,9 +8863,9 @@ extract_brace_bounded_slice(dedicated_live_client_controller_code
   "bool FullEngineCoopClientController::firstAidPosesSettled(\n\tconst FullEngineCoopClientControllerView& view, TacticalEntityId target) const noexcept"
   coop_aid_walk_settled_slice "Cannot bound the controller's settled check for the aid walk")
 require_ordered_fragments(coop_aid_walk_settled_slice
-  "The aid walk's settled check must be the begin's idle poses or its kept stride, for the medic and the patient"
+  "The aid walk's settled check must be the begin's idle poses or its kept stride, and for the patient also where a fall left them"
   "(FirstAidIdlePose(*medic) || FirstAidKeptStride(*medic, columns)) &&"
-  "(FirstAidIdlePose(*patient) || FirstAidKeptStride(*patient, columns));")
+  "(FirstAidIdlePose(*patient) || FirstAidKeptStride(*patient, columns) || FirstAidFallenPose(*patient));")
 extract_brace_bounded_slice(dedicated_live_client_controller_code
   "bool FirstAidKeptStride(const TacticalActorSnapshot& actor, std::int32_t columns) noexcept"
   coop_aid_walk_kept_stride_slice "Cannot bound the client's kept-stride check")
@@ -20008,6 +20008,19 @@ require_ordered_fragments(native_first_aid_pose_slice
   "!actor.schedule().assigned()" "!movement.continuedPathValid()"
   "path.desiredDirection() == actor.position().direction()"
   "path.pathIndex() == path.pathSize()" "!actor.service().hasPartner()")
+# The merc who needs aid most lies in the pose they fell in, which is no idle pose.
+extract_brace_bounded_slice(dedicated_live_simulation_command_code
+  "bool FirstAidPatientReady(const TacticalActor& patient) noexcept"
+  native_first_aid_patient_slice "Cannot bound the first-aid patient check")
+require_ordered_fragments(native_first_aid_patient_slice
+  "A collapsed patient must be treated in the pose they fell in, once nothing more happens to them"
+  "if (!patient.collapseState().tactical() || !IsFallenRestPose(patient.animationPlayback().state()))"
+  "return FirstAidStartPoseReady(patient);"
+  "!activity.gettingHit()" "delayedDamage" "!patient.service().hasProviders()")
+require_ordered_fragments(dedicated_live_simulation_command_code
+  "The begin of first aid and its preparation must both use the patient check"
+  "!FirstAidStartPoseReady(*resolvedMedic) || !FirstAidPatientReady(*resolvedPatient) ||"
+  "!FirstAidStartPoseReady(*medic) || !FirstAidPatientReady(*patient)) return false;")
 # Settled poses: plain idle or the six stationary AIM_* poses armed mercs keep
 # after combat movement. Raise/fire/end transitions and ALTERNATIVE AIM stay out.
 extract_brace_bounded_slice(dedicated_live_simulation_command_code

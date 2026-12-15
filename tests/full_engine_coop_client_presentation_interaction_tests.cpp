@@ -552,6 +552,13 @@ void TestEquippedMedicalKitUsesExactAdjacentPatient()
 	CHECK(!settledIn(changed, patient), "crouched locomotion is never kept, so it is not settled");
 	changed = atCentre(patient); changed.animation = TacticalRetainedRunningAnimation;
 	CHECK(settledIn(medic, changed), "the patient's kept stride counts the same");
+	for (const std::uint16_t fallen : TacticalFallenAnimations)
+	{
+		changed = patient; changed.animation = fallen; changed.stance = TacticalStance::Prone;
+		CHECK(settledIn(medic, changed), "a fallen patient lies still in the pose they fell in");
+		changed = medic; changed.animation = fallen; changed.stance = TacticalStance::Prone;
+		CHECK(!settledIn(changed, patient), "a fallen medic treats nobody");
+	}
 	changed = medic; changed.handMedicalKitPoints = 0;
 	rejects(changed, patient, "an exhausted or absent held kit cannot start aid");
 	changed = medic; changed.life = 10;
