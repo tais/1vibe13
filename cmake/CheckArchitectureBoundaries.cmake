@@ -20024,18 +20024,27 @@ require_ordered_fragments(dedicated_live_simulation_command_code
   "The begin of first aid and its preparation must both use the patient check"
   "!FirstAidStartPoseReady(*resolvedMedic) || !FirstAidPatientReady(*resolvedPatient) ||"
   "!FirstAidStartPoseReady(*medic) || !FirstAidPatientReady(*patient)) return false;")
-# Settled poses: plain idle or the six stationary AIM_* poses armed mercs keep
-# after combat movement. Raise/fire/end transitions and ALTERNATIVE AIM stay out.
+# Settled poses: plain idle, the stationary AIM_* poses armed mercs keep after
+# combat movement and what a merc keeps up after a punch, a kick or a stab (the
+# hand refresh lowers them all). Raise/fire/end transitions stay out.
 extract_brace_bounded_slice(dedicated_live_simulation_command_code
   "bool IsStationaryAimPose(UINT16 animation) noexcept"
   native_stationary_aim_pose_slice "Cannot bound native stationary aim pose set")
 string(REGEX REPLACE "[ \t\r\n]" "" native_stationary_aim_pose_compact
   "${native_stationary_aim_pose_slice}")
 if(NOT native_stationary_aim_pose_compact STREQUAL
-    "boolIsStationaryAimPose(UINT16animation)noexcept{switch(animation){caseAIM_RIFLE_STAND:caseAIM_RIFLE_CROUCH:caseAIM_RIFLE_PRONE:caseAIM_DUAL_STAND:caseAIM_DUAL_CROUCH:caseAIM_DUAL_PRONE:returntrue;default:returnfalse;}}")
+    "boolIsStationaryAimPose(UINT16animation)noexcept{switch(animation){caseAIM_RIFLE_STAND:caseAIM_RIFLE_CROUCH:caseAIM_RIFLE_PRONE:caseAIM_DUAL_STAND:caseAIM_DUAL_CROUCH:caseAIM_DUAL_PRONE:caseAIM_ALTERNATIVE_STAND:casePUNCH_BREATH:caseNINJA_BREATH:caseKNIFE_BREATH:returntrue;default:returnfalse;}}")
   message(FATAL_ERROR
-    "Only the six settled AIM_* poses may join the idle poses for native inventory and medical admission")
+    "Only the settled AIM_* and *_BREATH poses may join the idle poses for native inventory and medical admission")
 endif()
+file(READ "${SOURCE_ROOT}/Tactical/TacticalActorRangedActions.cpp" native_hand_refresh_source)
+require_ordered_fragments(native_hand_refresh_source
+  "A change of the hand's item must lower whatever the merc holds up; item orders rely on it"
+  "bool TacticalActorRangedActions::refreshAfterHandItemChange("
+  "ANIM_FIREREADY)"
+  "(void)TacticalActorRouteExecution::settleIntoStationaryStance(actor);"
+  "LOWER_RIFLE,"
+  "RAISE_RIFLE,")
 extract_brace_bounded_slice(dedicated_live_simulation_command_code
   "bool IsUnsettledFireReadyPose(UINT16 animation) noexcept"
   native_unsettled_fire_ready_slice "Cannot bound native unsettled fire-ready pose gate")

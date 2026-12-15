@@ -215,7 +215,8 @@ int main(int argc, char** argv)
 	for (TacticalActor* aiming : {&sender, &receiver})
 	{
 		for (const UINT16 aim : {UINT16(AIM_RIFLE_STAND), UINT16(AIM_RIFLE_CROUCH), UINT16(AIM_RIFLE_PRONE),
-				UINT16(AIM_DUAL_STAND), UINT16(AIM_DUAL_CROUCH), UINT16(AIM_DUAL_PRONE)})
+				UINT16(AIM_DUAL_STAND), UINT16(AIM_DUAL_CROUCH), UINT16(AIM_DUAL_PRONE), UINT16(AIM_ALTERNATIVE_STAND),
+				UINT16(PUNCH_BREATH), UINT16(NINJA_BREATH), UINT16(KNIFE_BREATH)})
 		{
 			aiming->animationPlayback().state() = aim;
 			TransferInventoryItemCommand aimed;
@@ -225,7 +226,7 @@ int main(int argc, char** argv)
 				sender.actionPoints().current() == 20 && receiver.actionPoints().current() == 20,
 				"settled aim pose prepares a pocket transfer for either role at the stock cost without effects");
 		}
-		for (const UINT16 busy : {UINT16(PUNCH_BREATH), UINT16(KNIFE_BREATH), UINT16(SHOOT_RIFLE_STAND)})
+		for (const UINT16 busy : {UINT16(KNIFE_GOTOBREATH), UINT16(KNIFE_ENDBREATH), UINT16(SHOOT_RIFLE_STAND)})
 		{
 			aiming->animationPlayback().state() = busy;
 			rejects("unsettled fire-ready and firing poses cannot transfer");

@@ -300,7 +300,8 @@ int main(int argc, char** argv)
 		// to them. A prone medic rises for that turn and lies down again: the aid
 		// started, but the server took the pose in between for a fault and stopped.
 		for (const UINT16 animation : {PRONE_DOWN, FLYBACKHIT_STOP, FALLBACKHIT_STOP, FALLOFF_STOP,
-			FALLOFF_FORWARD_STOP, STAND_FALLFORWARD_STOP, PRONE_LAYFROMHIT_STOP})
+			FALLOFF_FORWARD_STOP, STAND_FALLFORWARD_STOP, PRONE_LAYFROMHIT_STOP,
+			AIM_ALTERNATIVE_STAND, PUNCH_BREATH, NINJA_BREATH, KNIFE_BREATH})
 		{
 			gubAnimSurfaceIndex[REGMALE][animation] = 0;
 			gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION;
@@ -311,7 +312,8 @@ int main(int argc, char** argv)
 		std::uint64_t frame = 0;
 		for (const UINT16 pose : {UINT16(CROUCHING), UINT16(PRONE), UINT16(FLYBACKHIT_STOP), UINT16(FALLBACKHIT_STOP),
 			UINT16(FALLOFF_STOP), UINT16(FALLOFF_FORWARD_STOP), UINT16(STAND_FALLFORWARD_STOP), UINT16(PRONE_LAYFROMHIT_STOP)})
-			for (const UINT16 medicPose : {UINT16(STANDING), UINT16(CROUCHING), UINT16(PRONE)})
+			for (const UINT16 medicPose : {UINT16(STANDING), UINT16(CROUCHING), UINT16(PRONE), UINT16(AIM_ALTERNATIVE_STAND),
+				UINT16(PUNCH_BREATH), UINT16(NINJA_BREATH), UINT16(KNIFE_BREATH)})
 				for (const UINT8 facing : {UINT8(SOUTH), UINT8(WEST)})
 				{
 					medic.animationCache().reset(); patient.animationCache().reset();
@@ -528,7 +530,8 @@ int main(int argc, char** argv)
 		const UINT16 retainedPatientPose = patient.animationPlayback().state();
 		const struct { UINT16 aim; UINT16 idle; } aimPoses[] = {
 			{AIM_RIFLE_STAND, STANDING}, {AIM_RIFLE_CROUCH, CROUCHING}, {AIM_RIFLE_PRONE, PRONE},
-			{AIM_DUAL_STAND, STANDING}, {AIM_DUAL_CROUCH, CROUCHING}, {AIM_DUAL_PRONE, PRONE}};
+			{AIM_DUAL_STAND, STANDING}, {AIM_DUAL_CROUCH, CROUCHING}, {AIM_DUAL_PRONE, PRONE},
+			{AIM_ALTERNATIVE_STAND, STANDING}, {PUNCH_BREATH, STANDING}, {NINJA_BREATH, STANDING}, {KNIFE_BREATH, STANDING}};
 		for (const auto& pose : aimPoses)
 		{
 			gubAnimSurfaceIndex[REGMALE][pose.aim] = 0;

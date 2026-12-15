@@ -25,6 +25,10 @@ static_assert(TacticalMedicalAimRifleProneAnimation == AIM_RIFLE_PRONE);
 static_assert(TacticalMedicalAimDualStandingAnimation == AIM_DUAL_STAND);
 static_assert(TacticalMedicalAimDualCrouchedAnimation == AIM_DUAL_CROUCH);
 static_assert(TacticalMedicalAimDualProneAnimation == AIM_DUAL_PRONE);
+static_assert(TacticalMedicalAimHipAnimation == AIM_ALTERNATIVE_STAND);
+static_assert(TacticalMedicalAfterPunchAnimation == PUNCH_BREATH);
+static_assert(TacticalMedicalAfterKickAnimation == NINJA_BREATH);
+static_assert(TacticalMedicalAfterStabAnimation == KNIFE_BREATH);
 static_assert(TacticalRetainedWalkingAnimation == WALKING);
 static_assert(TacticalRetainedRunningAnimation == RUNNING);
 static_assert(TacticalRetainedCrawlingAnimation == CRAWLING);
@@ -345,6 +349,10 @@ void TestStationaryAimPosesSelectMedicalService()
   {TacticalMedicalAimDualStandingAnimation, TacticalStance::Standing, true},
   {TacticalMedicalAimDualCrouchedAnimation, TacticalStance::Crouched, true},
   {TacticalMedicalAimDualProneAnimation, TacticalStance::Prone, true},
+  {TacticalMedicalAimHipAnimation, TacticalStance::Standing, true},
+  {TacticalMedicalAfterPunchAnimation, TacticalStance::Standing, true},
+  {TacticalMedicalAfterKickAnimation, TacticalStance::Standing, true},
+  {TacticalMedicalAfterStabAnimation, TacticalStance::Standing, true},
   {TacticalMedicalAimRifleCrouchedAnimation, TacticalStance::Standing, false},
   {READY_RIFLE_STAND, TacticalStance::Standing, false},
   {SHOOT_RIFLE_STAND, TacticalStance::Standing, false},

@@ -209,7 +209,8 @@ int main(int argc, char** argv)
 	{
 		const auto settled = CaptureInventorySwapObjectState(actorId, BIGPOCK2POS);
 		for (const UINT16 aim : {UINT16(AIM_RIFLE_STAND), UINT16(AIM_RIFLE_CROUCH), UINT16(AIM_RIFLE_PRONE),
-				UINT16(AIM_DUAL_STAND), UINT16(AIM_DUAL_CROUCH), UINT16(AIM_DUAL_PRONE)})
+				UINT16(AIM_DUAL_STAND), UINT16(AIM_DUAL_CROUCH), UINT16(AIM_DUAL_PRONE), UINT16(AIM_ALTERNATIVE_STAND),
+				UINT16(PUNCH_BREATH), UINT16(NINJA_BREATH), UINT16(KNIFE_BREATH)})
 		{
 			actor.animationPlayback().state() = aim;
 			AuthoritativeDropInventoryItemCommand aimed;
@@ -220,7 +221,7 @@ int main(int argc, char** argv)
 				actor.actionPoints().current() == 20 && GetJa2TacticalWorldItemDirectory().activeCount() == 0,
 				"settled aim pose prepares a pocket drop at the stock cost without effects");
 		}
-		for (const UINT16 busy : {UINT16(PUNCH_BREATH), UINT16(KNIFE_BREATH), UINT16(SHOOT_RIFLE_STAND)})
+		for (const UINT16 busy : {UINT16(KNIFE_GOTOBREATH), UINT16(KNIFE_ENDBREATH), UINT16(SHOOT_RIFLE_STAND)})
 		{
 			actor.animationPlayback().state() = busy;
 			reject("unsettled fire-ready and firing poses cannot drop");

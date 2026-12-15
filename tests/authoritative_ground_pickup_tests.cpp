@@ -599,7 +599,8 @@ int main(int argc, char** argv)
 	{
 		const struct { UINT16 aim; UINT16 idle; } aimPoses[] = {
 			{AIM_RIFLE_STAND, STANDING}, {AIM_RIFLE_CROUCH, CROUCHING}, {AIM_RIFLE_PRONE, PRONE},
-			{AIM_DUAL_STAND, STANDING}, {AIM_DUAL_CROUCH, CROUCHING}, {AIM_DUAL_PRONE, PRONE}};
+			{AIM_DUAL_STAND, STANDING}, {AIM_DUAL_CROUCH, CROUCHING}, {AIM_DUAL_PRONE, PRONE},
+			{AIM_ALTERNATIVE_STAND, STANDING}, {PUNCH_BREATH, STANDING}, {NINJA_BREATH, STANDING}, {KNIFE_BREATH, STANDING}};
 		for (const auto& pose : aimPoses)
 		{
 			AuthoritativePickupWorldItemCommand idleCommand, aimCommand;
@@ -613,7 +614,7 @@ int main(int argc, char** argv)
 				actor.actionPoints().current() == 20 && gpItemPointer == nullptr,
 				"settled aim pose prepares a ground pickup at the same-height idle cost without effects");
 		}
-		for (const UINT16 busy : {UINT16(PUNCH_BREATH), UINT16(KNIFE_BREATH), UINT16(SHOOT_RIFLE_STAND)})
+		for (const UINT16 busy : {UINT16(KNIFE_GOTOBREATH), UINT16(KNIFE_ENDBREATH), UINT16(SHOOT_RIFLE_STAND)})
 		{
 			actor.animationPlayback().state() = busy;
 			rejected("unsettled fire-ready and firing poses cannot pick up");

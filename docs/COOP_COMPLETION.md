@@ -3342,8 +3342,9 @@ The native gates now also accept the six settled aim poses `AIM_RIFLE_STAND`,
 `AIM_RIFLE_CROUCH`, `AIM_RIFLE_PRONE`, `AIM_DUAL_STAND`, `AIM_DUAL_CROUCH` and
 `AIM_DUAL_PRONE` (`IsStationaryAimPose` in `Tactical/Simulation Commands.cpp`).
 The stock hand refresh then settles the pose; replacing a raised rifle while
-standing plays `LOWER_RIFLE`. READY/SHOOT/END/RAISE/LOWER transitions and
-`ALTERNATIVE AIM` remain rejected, as do all pending-work checks. The client's
+standing plays `LOWER_RIFLE`. READY/SHOOT/END/RAISE/LOWER transitions remain
+rejected, as do all pending-work checks (`ALTERNATIVE AIM` was refused too until
+2026-12-15, see "A fought battle: what it found"). The client's
 medical selection accepts the same poses with a matching stance. Native fixtures
 cover crouched-aim kit equip/unequip, the standing rifle-for-kit swap, rejected
 transitions, and first-aid preflight from every aim pose for medic and patient
@@ -3360,7 +3361,8 @@ the six settled aim poses, and out-of-range states fail closed. Pickup and drop
 have no animation; a transfer that touches a hand reuses the stock hand
 refresh. Fixtures cover every aim pose for both transfer roles, pickup at the
 same-height idle cost, drop at the stock cost, and rejection of unsettled
-fire-ready (`PUNCH_BREATH`, `KNIFE_BREATH`) and firing states.
+fire-ready and firing states. `PUNCH_BREATH`, `NINJA_BREATH` and `KNIFE_BREATH`
+count as settled since 2026-12-15.
 
 ## Secured sectors stay loaded after victory (2026-11-25)
 
@@ -12294,3 +12296,20 @@ through stock's own noise already.
 Test: `native_coop_move_preflight` opens the same door plainly and sneaking; an
 enemy who cannot see it hears only the first. With the old refusal the sneaking
 merc opens nothing.
+
+### After a punch, a kick or a stab a merc could not touch their items
+
+A merc keeps the fists or the knife up after a strike, and a weapon fired from the
+hip stays there. Those poses were taken for an attack still going on, so moving,
+dropping, picking up, handing over, attaching, unloading and using items, first
+aid and climbing were all refused until the merc changed stance. They are poses of
+rest: the walk and the save took them for that already. When the item in the hand
+changes, stock's own refresh of the hand lowers the pose, as it does for a raised
+rifle.
+
+Tests: `authoritative_inventory_swap` takes an item out of the hand and into it
+from each of the four poses and sees the merc stand at ease after it; the drop,
+pickup and transfer tests, which expected the refusal after a punch and a stab,
+accept them now and refuse the knife's way up and down instead;
+`native_integrated_first_aid` and `native_coop_medical_input` treat a patient from
+each pose. Without the change all of them fail.

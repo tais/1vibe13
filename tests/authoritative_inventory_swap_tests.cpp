@@ -46,6 +46,7 @@
 
 extern UINT16 gubAnimSurfaceIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
 extern UINT16 gubAnimSurfaceItemSubIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
+extern UINT16 gusNothingBreath[];
 int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE;
 BOOLEAN gfDedicatedServer = FALSE;
@@ -646,6 +647,31 @@ int main(int argc, char** argv)
 			CaptureInventorySwapObjectState(id, BIGPOCK1POS) == rifle &&
 			actor.animationPlayback().state() == LOWER_RIFLE && IsJa2TacticalWorldIntegrityValid(),
 			"rifle-for-kit swap from standing aim lowers the rifle through the native hand refresh");
+
+		// After a punch, a kick or a stab, or with a weapon at the hip: the hand
+		// refresh lowers that pose too when the hand's item changes.
+		const UINT16 heldUp[] = {PUNCH_BREATH, NINJA_BREATH, KNIFE_BREATH, AIM_ALTERNATIVE_STAND};
+		for (UINT16 pose : heldUp)
+		{
+			gubAnimSurfaceIndex[REGMALE][pose] = 0;
+			gubAnimSurfaceItemSubIndex[REGMALE][pose] = INVALID_ANIMATION;
+		}
+		const UINT16 retainedEmptyHandStand = gusNothingBreath[REGMALE];
+		gusNothingBreath[REGMALE] = 0; // what stands at ease without a gun in the hand
+		for (UINT16 pose : heldUp)
+			for (const auto [from, into] : {std::pair{HANDPOS, BIGPOCK2POS}, std::pair{BIGPOCK2POS, HANDPOS}})
+			{
+				actor.animationPlayback().state() = pose;
+				actor.animationIntent() = idleIntent; actor.animationActivity() = idleActivity;
+				actor.actionPoints().current() = 20;
+				CHECK(PrepareSwapInventorySlotsCommand(id, from, into, aimed) && aimed.expectedAnimationState == pose &&
+					dispatch(aimed).status == SimulationCommandDispatchStatus::Applied &&
+					CaptureInventorySwapObjectState(id, into) == original && IsJa2TacticalWorldIntegrityValid(),
+					"a merc who just struck takes an item out of the hand and into it");
+				CHECK(actor.animationPlayback().state() == STANDING && !actor.animationIntent().hasPendingAnimation(),
+					"and stands at ease with the other item in the hand");
+			}
+		gusNothingBreath[REGMALE] = retainedEmptyHandStand;
 
 		// Unsettled fire-ready and weapon transitions are still not idle.
 		SwapInventorySlotsCommand transitional; transitional.expectedWorldGeneration = 999;

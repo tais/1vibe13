@@ -297,6 +297,12 @@ inline constexpr std::uint16_t TacticalMedicalAimRifleCrouchedAnimation = 27;
 inline constexpr std::uint16_t TacticalMedicalAimDualStandingAnimation = 99;
 inline constexpr std::uint16_t TacticalMedicalAimDualCrouchedAnimation = 196;
 inline constexpr std::uint16_t TacticalMedicalAimDualProneAnimation = 281;
+// So are a weapon at the hip and what a standing merc holds after a punch, a
+// kick or a stab (native AIM_ALTERNATIVE_STAND, PUNCH/NINJA/KNIFE_BREATH).
+inline constexpr std::uint16_t TacticalMedicalAimHipAnimation = 345;
+inline constexpr std::uint16_t TacticalMedicalAfterPunchAnimation = 71;
+inline constexpr std::uint16_t TacticalMedicalAfterKickAnimation = 154;
+inline constexpr std::uint16_t TacticalMedicalAfterStabAnimation = 211;
 // The last stride stock's turn-based NO_STANDING_ANIM_ADJUSTMENT_IN_COMBAT
 // keeps at a route's end (native WALKING, RUNNING, RUNNING_W_PISTOL standing,
 // CRAWLING prone; the weapon-ready walks settle into an aim pose instead):

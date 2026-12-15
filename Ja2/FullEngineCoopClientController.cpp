@@ -30,7 +30,11 @@ bool FirstAidIdlePose(const TacticalActorSnapshot& actor) noexcept
 		case TacticalStance::Standing:
 			return actor.animation == TacticalMedicalIdleStandingAnimation ||
 				actor.animation == TacticalMedicalAimRifleStandingAnimation ||
-				actor.animation == TacticalMedicalAimDualStandingAnimation;
+				actor.animation == TacticalMedicalAimDualStandingAnimation ||
+				actor.animation == TacticalMedicalAimHipAnimation ||
+				actor.animation == TacticalMedicalAfterPunchAnimation ||
+				actor.animation == TacticalMedicalAfterKickAnimation ||
+				actor.animation == TacticalMedicalAfterStabAnimation;
 		case TacticalStance::Crouched:
 			return actor.animation == TacticalMedicalIdleCrouchedAnimation ||
 				actor.animation == TacticalMedicalAimRifleCrouchedAnimation ||

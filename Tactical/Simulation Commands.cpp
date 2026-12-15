@@ -750,14 +750,17 @@ namespace
 	// Armed mercs end combat movement and Stop in these stationary aim poses
 	// (settleIntoStationaryStance keeps a raised weapon raised). The stock
 	// inventory panel and first aid accept them: the native hand-item refresh
-	// settles or lowers the weapon. READY/SHOOT/END transitions and
-	// ALTERNATIVE AIM are not settled poses and stay excluded.
+	// settles or lowers the weapon. The same goes for a weapon held at the hip
+	// and for the fists or knife a merc keeps up after a punch, a kick or a
+	// stab. READY/SHOOT/END transitions are not settled poses and stay excluded.
 	bool IsStationaryAimPose(UINT16 animation) noexcept
 	{
 		switch (animation)
 		{
 			case AIM_RIFLE_STAND: case AIM_RIFLE_CROUCH: case AIM_RIFLE_PRONE:
 			case AIM_DUAL_STAND: case AIM_DUAL_CROUCH: case AIM_DUAL_PRONE:
+			case AIM_ALTERNATIVE_STAND:
+			case PUNCH_BREATH: case NINJA_BREATH: case KNIFE_BREATH:
 				return true;
 			default:
 				return false;
