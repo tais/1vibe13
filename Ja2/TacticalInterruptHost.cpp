@@ -8,6 +8,8 @@
 #include "Overhead.h"
 #include "Soldier macros.h"
 #include "TacticalActor.h"
+#include "TacticalActorInterrupts.h"
+#include "TacticalActorRouteExecution.h"
 #include "TacticalActorStateFlags.h"
 #include "TeamTurns.h"
 #include "opplist.h"
@@ -23,6 +25,12 @@ struct InterruptCoordinator
 	bool active = false;
 	bool serialExhausted = false;
 	std::array<TacticalEntityId, TOTAL_SOLDIERS> passed{};
+	TacticalEntityId raisedBy{};
+	// What that merc looked like when last observed.
+	TacticalEntityId observedActor{};
+	FLOAT observedX = 0, observedY = 0;
+	UINT16 observedAnimation = 0;
+	UINT8 observedDirection = 0;
 };
 
 InterruptCoordinator Coordinator;
@@ -157,6 +165,54 @@ bool PollJa2TacticalInterruptRelease() noexcept
 		return false;
 	EndInterrupt(FALSE, FALSE);
 	return true;
+}
+
+void NotifyJa2PendingInterruptRaised(TacticalEntityId actor) noexcept
+{
+	Coordinator.raisedBy = actor;
+}
+
+TacticalEntityId GetJa2PendingInterruptActor() noexcept
+{
+	return Coordinator.raisedBy;
+}
+
+TacticalActor* ResolveJa2PendingInterruptPlayerActor() noexcept
+{
+	if (!Coordinator.raisedBy.valid()) return nullptr;
+	TacticalActor* const actor = ResolveJa2TacticalEntity(Coordinator.raisedBy);
+	return actor && actor->roster().team() == gbPlayerNum ? actor : nullptr;
+}
+
+bool ObserveJa2PendingInterruptActorBusy() noexcept
+{
+	const TacticalActor* const actor = ResolveJa2PendingInterruptPlayerActor();
+	if (!actor) return false;
+	const FLOAT x = actor->position().worldX(), y = actor->position().worldY();
+	const UINT16 animation = actor->animationPlayback().state();
+	const UINT8 direction = static_cast<UINT8>(actor->position().direction());
+	const bool busy = Coordinator.observedActor != Coordinator.raisedBy || Coordinator.observedX != x ||
+		Coordinator.observedY != y || Coordinator.observedAnimation != animation ||
+		Coordinator.observedDirection != direction;
+	Coordinator.observedActor = Coordinator.raisedBy;
+	Coordinator.observedX = x;
+	Coordinator.observedY = y;
+	Coordinator.observedAnimation = animation;
+	Coordinator.observedDirection = direction;
+	return busy;
+}
+
+void SettleJa2AbandonedInterrupt()
+{
+	if (CaptureJa2TacticalInterruptProjection().phase != Ja2TacticalInterruptPhase::Resolving) return;
+	TacticalActor* const actor = ResolveJa2PendingInterruptPlayerActor();
+	if (actor && ResolvePendingInterrupt(actor, INSTANT_INTERRUPT))
+	{
+		(void)TacticalActorRouteExecution::setOutOfActionPoints(*actor, true);
+		actor->animationIntent().clearFacingAnimation();
+		return;
+	}
+	SetJa2PendingInterrupt(DISABLED_INTERRUPT);
 }
 
 void NotifyJa2TacticalInterruptStarted() noexcept

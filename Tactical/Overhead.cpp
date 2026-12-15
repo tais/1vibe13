@@ -164,6 +164,7 @@
 #include "TacticalActorDamageFeedback.h"
 #include "TacticalActorEmploymentTypes.h"
 #include "TacticalActorInterrupts.h"
+#include "TacticalInterruptHost.h"
 #include "TacticalActorPendingActionTypes.h"
 #include "TacticalActorPredicates.h"
 #include "TacticalActorQuoteFlags.h"
@@ -1858,7 +1859,10 @@ BOOLEAN ExecuteOverhead( )
 
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
     // SANDRO - hack! - resolve possible pending interrupt
-    if ( GetSoldier(&pSoldier, gusSelectedSoldier) && UsingImprovedInterruptSystem() )
+    // A dedicated server has no selected merc: the one who paid stands for it.
+    extern BOOLEAN gfDedicatedServer;
+    if ( ( gfDedicatedServer ? ( pSoldier = ResolveJa2PendingInterruptPlayerActor() ) != NULL :
+        GetSoldier(&pSoldier, gusSelectedSoldier) ) && UsingImprovedInterruptSystem() )
     {
         if ( pSoldier->roster().active() )
         {

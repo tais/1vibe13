@@ -10,6 +10,8 @@
 #include "Animation Data.h"
 #include "GameContext.h"
 #include "GameSettings.h"
+#include "Handle UI.h"
+#include "Game Clock.h"
 #include "Items.h"
 #include "MemMan.h"
 #include "Overhead.h"
@@ -575,6 +577,111 @@ int main(int argc, char** argv)
             GetJa2PendingInterrupt() == AFTERSHOT_INTERRUPT,
             "legacy network mode keeps IIS disabled without changing its AP cost");
         is_networked = false;
+    }
+
+    // A turn, a stance change or a reload raises an interrupt without a resolve
+    // point of its own. Stock resolves it each frame for the selected merc; a
+    // dedicated server has no selection and resolves it for the merc who paid.
+    {
+        const BOOLEAN dedicated = gfDedicatedServer;
+        const SoldierID retainedSelection = gusSelectedSoldier;
+        RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+        target.actionPoints().current() = -30;
+        for (const SoldierID selection : {SoldierID{0}, SoldierID{NOBODY}})
+        {
+            gfDedicatedServer = TRUE; gusSelectedSoldier = selection;
+            shooter.actionPoints().current() = 100;
+            SetJa2PendingInterrupt(DISABLED_INTERRUPT);
+            DeductPoints(&shooter, 10, 0);
+            CHECK(GetJa2PendingInterrupt() == UNDEFINED_INTERRUPT &&
+                GetJa2PendingInterruptActor() == GetJa2TacticalEntityId(shooter) &&
+                ResolveJa2PendingInterruptPlayerActor() == &shooter &&
+                CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Resolving,
+                "a merc's own turn or stance change raises an interrupt in their name");
+            giTimerCounters[TOVERHEAD] = 0;
+            CHECK(ExecuteOverhead() && GetJa2PendingInterrupt() == DISABLED_INTERRUPT &&
+                CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::None,
+                "the server's next frame resolves it, whoever is selected");
+        }
+        // Stock's own rule stays: nobody selected, nothing resolved.
+        gfDedicatedServer = FALSE; gusSelectedSoldier = NOBODY;
+        DeductPoints(&shooter, 10, 0);
+        giTimerCounters[TOVERHEAD] = 0;
+        (void)ExecuteOverhead();
+        CHECK(GetJa2PendingInterrupt() == UNDEFINED_INTERRUPT, "without a selection stock leaves it pending");
+        gfDedicatedServer = TRUE;
+        // An enemy's is not the server's to resolve here, as in stock.
+        RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, ENEMY_TEAM, 0);
+        target.actionPoints().current() = 100;
+        SetJa2PendingInterrupt(DISABLED_INTERRUPT);
+        DeductPoints(&target, 10, 0);
+        CHECK(GetJa2PendingInterrupt() == UNDEFINED_INTERRUPT && ResolveJa2PendingInterruptPlayerActor() == nullptr,
+            "an enemy's own turn is never resolved for a player's merc");
+        // The safety net: any kind left behind on the players' turn is settled.
+        RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+        target.actionPoints().current() = -30;
+        for (const UINT8 kind : {UINT8(MOVEMENT_INTERRUPT), UINT8(AFTERACTION_INTERRUPT)})
+        {
+            SetJa2PendingInterrupt(DISABLED_INTERRUPT);
+            DeductPoints(&shooter, 5, 0, kind);
+            giTimerCounters[TOVERHEAD] = 0;
+            (void)ExecuteOverhead();
+            CHECK(GetJa2PendingInterrupt() == kind, "an interrupt whose action never ended stays pending");
+            (void)ObserveJa2PendingInterruptActorBusy();
+            CHECK(!ObserveJa2PendingInterruptActorBusy(),
+                "a merc who stands still is not about the action any more");
+            shooter.position().direction() = shooter.position().direction() == NORTH ? EAST : NORTH;
+            CHECK(ObserveJa2PendingInterruptActorBusy() && !ObserveJa2PendingInterruptActorBusy(),
+                "a merc who turns is still about it");
+            SettleJa2AbandonedInterrupt();
+            CHECK(GetJa2PendingInterrupt() == DISABLED_INTERRUPT &&
+                CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::None,
+                "settling an abandoned interrupt frees the players");
+        }
+        // The players' turn begins. Stock's StartPlayerTeamTurn counts the turns
+        // without contact and drops back to real time after two; the server does
+        // that part, and clears an interrupt raised by the turn start itself.
+        gTacticalStatus.Team[OUR_TEAM].bSide = 0; gTacticalStatus.Team[ENEMY_TEAM].bSide = 1;
+        for (TacticalActor* actor : {&selected, &shooter, &target})
+            CHECK(AddJa2ActiveTacticalActor(GetJa2TacticalEntityId(*actor)) >= 0, "actor enters the real active roster");
+        const auto knows = [&](INT8 knowledge) {
+            for (TacticalActor* actor : {&selected, &shooter, &target})
+                for (TacticalActor* other : {&selected, &shooter, &target})
+                    actor->awareness().opponentKnowledge()[other->identity().id()] = knowledge;
+        };
+        target.aiBehavior().alertStatus() = STATUS_RED;
+        knows(SEEN_CURRENTLY);
+        SetJa2PendingInterrupt(UNDEFINED_INTERRUPT);
+        gTacticalStatus.bConsNumTurnsNotSeen = 1;
+        // Stock locks the player's interface for an enemy's turn or interrupt and
+        // the campaign clock with it. The server has no such interface in a battle.
+        UnPauseGame();
+        (void)UIHandleLUIBeginLock(nullptr);
+        CHECK(!PauseStateLocked() && !GamePaused(), "the server takes no interface lock in turn-based combat");
+        // A lock from before the battle (a conversation) is stock's.
+        gfDedicatedServer = FALSE;
+        (void)UIHandleLUIBeginLock(nullptr);
+        gfDedicatedServer = TRUE;
+        CHECK(PauseStateLocked() && GamePaused(), "stock's interface lock holds the clock");
+        // EndTurn queues the lock once more on the way to the players' turn.
+        guiPendingOverrideEvent = LU_BEGINUILOCK;
+        BeginTeamTurn(OUR_TEAM);
+        CHECK(!PauseStateLocked() && !GamePaused(), "the players' turn releases stock's interface lock and the clock");
+        CHECK(guiPendingOverrideEvent != LU_BEGINUILOCK, "the lock queued at the turn change does not come back a frame later");
+        CHECK(GetJa2PendingInterrupt() == DISABLED_INTERRUPT && IsJa2TacticalCombatActive() &&
+            gTacticalStatus.bConsNumTurnsNotSeen == 0,
+            "a new players' turn starts without a pending interrupt, and contact keeps the battle turn-based");
+        knows(NOT_HEARD_OR_SEEN);
+        target.aiBehavior().alertStatus() = STATUS_RED;
+        BeginTeamTurn(OUR_TEAM);
+        CHECK(IsJa2TacticalCombatActive() && gTacticalStatus.bConsNumTurnsNotSeen == 1,
+            "one quiet turn with an alerted enemy about is counted, and the battle goes on");
+        BeginTeamTurn(OUR_TEAM);
+        CHECK(!IsJa2TacticalCombatActive() && gTacticalStatus.bConsNumTurnsNotSeen == 0,
+            "after two quiet turns the battle drops back to real time, as in stock");
+        RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+        gfDedicatedServer = dedicated; gusSelectedSoldier = retainedSelection;
+        SetJa2PendingInterrupt(DISABLED_INTERRUPT);
     }
 
     for (TacticalActor* actor : {&selected, &shooter, &target}) actor->animationCache().reset();

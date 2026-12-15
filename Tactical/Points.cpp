@@ -7,6 +7,7 @@
 #include "TacticalActorEquipment.h"
 #include "TacticalActorInteractions.h"
 #include "TacticalActorRangedActions.h"
+#include "TacticalInterruptHost.h"
 	#include "sgp.h"
 #include "TacticalActorModifiers.h"
 #include "TacticalWorldAdapter.h"
@@ -1158,6 +1159,7 @@ void DeductPoints( TacticalActor *pSoldier, INT16 sAPCost, INT32 iBPCost, UINT8 
 			}
 			// OK, something happened, set the interrupt pending flag
 			SetJa2PendingInterrupt(ubInterruptType);
+			NotifyJa2PendingInterruptRaised(GetJa2TacticalEntityId(*pSoldier));
 		}
 	}
 	//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

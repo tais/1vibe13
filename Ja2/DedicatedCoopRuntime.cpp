@@ -123,6 +123,9 @@ constexpr auto OfflineInterruptGrace = std::chrono::seconds(30);
 constexpr auto OfflineLendGrace = std::chrono::seconds(45);
 constexpr auto DialogueStallLimit = std::chrono::seconds(60);
 constexpr auto PauseLockStallLimit = std::chrono::seconds(60);
+// Interrupts resolve within the action that raised them; a merc who has been
+// still this long is not going to get there any more.
+constexpr auto InterruptStallLimit = std::chrono::seconds(3);
 // Stock auto-bandage finishes once no medic can treat anyone (its "complete");
 // a session that never gets there is ended rather than holding the clock.
 constexpr auto AutoBandageStallLimit = std::chrono::seconds(120);
@@ -3244,6 +3247,9 @@ struct DedicatedCoopRuntime::Impl
 	// Names a native pause lock (a panel or box the server cannot click) that
 	// holds time and every checkpoint.
 	CoopSession::CoopStallWatch pauseLockStall;
+	// Names and settles an interrupt left pending on the players' turn, which
+	// refuses every order they give.
+	CoopSession::CoopStallWatch interruptStall;
 	std::size_t reportedLeftOut = 0;
 	std::size_t minimumControllableActors = 0;
 	bool prepared = false;
@@ -3740,6 +3746,21 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 				static_cast<unsigned>(fShowUpdateBox != FALSE), static_cast<unsigned>(gfInMsgBox != FALSE),
 				static_cast<unsigned>(GetCurrentScreen()));
 			std::fflush(stdout);
+		}
+	}
+	{
+		const bool pending = IsJa2TacticalWorldLoaded() && GetJa2TacticalCurrentTeam() == gbPlayerNum &&
+			GetJa2PendingTacticalCombatActions() == 0 &&
+			CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Resolving;
+		const bool busy = pending && ObserveJa2PendingInterruptActorBusy();
+		if (impl_->interruptStall.observe(pending && !busy, Clock::now(), InterruptStallLimit))
+		{
+			const TacticalEntityId actor = GetJa2PendingInterruptActor();
+			std::printf("[dedicated] interrupt left pending for 3 s on the players' turn; settled: kind=%u actor=%u:%u\n",
+				static_cast<unsigned>(GetJa2PendingInterrupt()), static_cast<unsigned>(actor.slot),
+				static_cast<unsigned>(actor.incarnation));
+			std::fflush(stdout);
+			SettleJa2AbandonedInterrupt();
 		}
 	}
 	if (const char* failure = impl_->meanwhile.failure())

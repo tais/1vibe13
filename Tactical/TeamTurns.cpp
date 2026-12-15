@@ -314,6 +314,25 @@ void StartPlayerTeamTurn( BOOLEAN fDoBattleSnd, BOOLEAN fEnteringCombatMode )
 	HandleTacticalUI( );
 }
 
+// The co-op server's part of StartPlayerTeamTurn: what stock does there to the
+// battle itself. Selection, sounds and panels belong to the clients.
+static void BeginDedicatedCoopPlayerTurn( void )
+{
+	// Counts the turns without contact; stock drops back to real time after two.
+	if ( IsJa2TacticalTurnBased() )
+		CheckForEndOfCombatMode( TRUE );
+	// The enemy's turn locks the player's interface and, with it, the clock
+	// (LU_BEGINUILOCK); stock releases both here (LU_ENDUILOCK). That also takes
+	// the place of the lock EndTurn has just queued for the next frame.
+	if ( guiPendingOverrideEvent == LU_BEGINUILOCK )
+		guiPendingOverrideEvent = I_DO_NOTHING;
+	CheckForDisabledRegionRemove();
+	gTacticalStatus.fKilledEnemyOnAttack = FALSE;
+	// Stock drops an interrupt raised by the work at the turn start, after the
+	// clear in EndTurn; nothing would resolve it.
+	SetJa2PendingInterrupt(DISABLED_INTERRUPT);
+}
+
 void FreezeInterfaceForEnemyTurn( void )
 {
 	DebugMsg (TOPIC_JA2INTERRUPT,DBG_LEVEL_3,"FreezeInterfaceForEnemyTurn");
@@ -697,6 +716,8 @@ void BeginTeamTurn( UINT8 ubTeam )
 				// its own player turn; just advance the round to the real players.
 				if ( !gfDedicatedServer )
 					StartPlayerTeamTurn( TRUE, FALSE );
+				else if ( !is_networked )
+					BeginDedicatedCoopPlayerTurn();
 				if(is_server) 
 				{
 					numreadyteams =0;//beginning round 

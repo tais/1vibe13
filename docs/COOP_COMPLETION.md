@@ -12055,3 +12055,36 @@ points. Evidence: `ja2-coop-fought-battle-xuxmxxwx` (walks refused) and
 `-23dcfhlo` (a prone merc told to shoot crawled three tiles instead), and
 `-77jfj0sr` (two mercs refused 4944 walks after the battle went quiet), and
 `-o8o6nthu` and `-ye1mhoix` (a shot at the end of a crawl).
+
+### An interrupt that nobody resolved froze the battle
+
+In stock the merc the player has selected resolves an interrupt raised by
+turning, kneeling, reloading and the like. The server has no selection, so such
+an interrupt could stay pending, and every order was refused. Now the merc who
+paid for the action resolves it.
+
+An interrupt can also miss the point where stock resolves it: a merc collapsed
+out of breath in the middle of a step. When the merc who raised it has not moved,
+turned or changed pose for 3 seconds, the server settles it and logs "interrupt
+left pending".
+
+Evidence: `ja2-coop-fought-battle-mjfktvyk` (frozen in turn 49) and `-77jfj0sr`
+(the collapse).
+
+### The start of the players' turn skipped stock's own work
+
+The server does not run stock's `StartPlayerTeamTurn`, which is mostly interface.
+Three things in it are not, and now run on the server too:
+
+- the count of quiet turns: after two turns without contact, stock returns to
+  real time. In co-op a battle never did, so players had to end turn after turn;
+- the release of the enemy turn's interface lock, which also locks the clock
+  ("native pause lock held", reason 16);
+- dropping an interrupt left over from the start of the turn.
+
+That lock also came from other places in a battle (an enemy's interrupt, a shot)
+and was not always released, which held every save until the next turn. The
+server has no player's interface, and the clock stands still in turn-based combat
+anyway, so it no longer takes the lock there. Outside a battle it stays stock's.
+
+Tests for both: `native_coop_remote_attack_completion`.

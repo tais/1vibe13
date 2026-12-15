@@ -5910,6 +5910,13 @@ UINT32 UIHandleLUIBeginLock( UI_EVENT *pUIEvent )
 	// ( They are mutually exclusive )!
 	UIHandleLAEndLockOurTurn( NULL );
 
+	// The co-op server has no player's interface to lock, and the clock already
+	// stands still in turn-based combat. Not every lock is released there (a
+	// hidden interrupt leaves it), and a lock left behind holds every save.
+	extern BOOLEAN gfDedicatedServer;
+	if ( gfDedicatedServer && !is_networked && IsJa2TacticalTurnBasedCombat() )
+		return( GAME_SCREEN );
+
 	if ( !gfDisableRegionActive )
 	{
 		gfDisableRegionActive = TRUE;

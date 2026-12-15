@@ -52134,6 +52134,38 @@ require_ordered_fragments(coop_halted_order_source
   "(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);"
   "const UINT8 previousAction = soldier->pendingAction().action();")
 
+# The co-op server has no local player turn. What StartPlayerTeamTurn does to the
+# battle itself still has to run, after the per-merc work of the turn start.
+file(READ "${SOURCE_ROOT}/Tactical/TeamTurns.cpp" coop_turn_start_source)
+extract_brace_bounded_slice(coop_turn_start_source "static void BeginDedicatedCoopPlayerTurn( void )"
+  coop_turn_start "Cannot bound the co-op server's player turn start")
+require_ordered_fragments(coop_turn_start
+  "The co-op turn start must count quiet turns, release the enemy turn's clock lock and drop a stale interrupt"
+  "CheckForEndOfCombatMode( TRUE );" "if ( guiPendingOverrideEvent == LU_BEGINUILOCK )"
+  "guiPendingOverrideEvent = I_DO_NOTHING;" "CheckForDisabledRegionRemove();"
+  "gTacticalStatus.fKilledEnemyOnAttack = FALSE;" "SetJa2PendingInterrupt(DISABLED_INTERRUPT);")
+require_ordered_fragments(coop_turn_start_source
+  "Every player turn of the co-op server must start through it"
+  "TacticalActorTurnLifecycle::beginTurn(*pSoldier" "StartPlayerTeamTurn( TRUE, FALSE );"
+  "else if ( !is_networked )" "BeginDedicatedCoopPlayerTurn();")
+file(READ "${SOURCE_ROOT}/Tactical/Handle UI.cpp" coop_interface_lock_source)
+require_ordered_fragments(coop_interface_lock_source
+  "The co-op server must not take the player's interface lock in a battle: it holds every save"
+  "UINT32 UIHandleLUIBeginLock( UI_EVENT *pUIEvent )"
+  "if ( gfDedicatedServer && !is_networked && IsJa2TacticalTurnBasedCombat() )"
+  "return( GAME_SCREEN );" "gfDisableRegionActive = TRUE;" "LockPauseState( 16 );"
+  "UINT32 UIHandleLUIEndLock( UI_EVENT *pUIEvent )")
+file(READ "${SOURCE_ROOT}/Tactical/Overhead.cpp" coop_undefined_interrupt_source)
+require_ordered_fragments(coop_undefined_interrupt_source
+  "An interrupt without its own resolve point must resolve for the merc who paid, not for a selection the server lacks"
+  "gfDedicatedServer ? ( pSoldier = ResolveJa2PendingInterruptPlayerActor() ) != NULL"
+  "ResolvePendingInterrupt( pSoldier, UNDEFINED_INTERRUPT )")
+file(READ "${SOURCE_ROOT}/Tactical/Points.cpp" coop_interrupt_raise_source)
+require_ordered_fragments(coop_interrupt_raise_source
+  "Whoever pays for an action must be recorded with the interrupt it raises"
+  "SetJa2PendingInterrupt(ubInterruptType);"
+  "NotifyJa2PendingInterruptRaised(GetJa2TacticalEntityId(*pSoldier));")
+
 # A headless campaign has no player to dismiss first-visit help. Keep this
 # before all modal/help-preference handling without changing save-owned bits.
 file(READ "${SOURCE_ROOT}/Ja2/HelpScreen.cpp" campaign_runtime_help_code)
