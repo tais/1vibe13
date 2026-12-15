@@ -3,6 +3,12 @@
 #include "TacticalActorAnimationTransitions.h"
 #include "TacticalActorLifecycle.h"
 #include "TacticalActorRouteExecution.h"
+#include "TacticalActorAnimationState.h"
+#include "TacticalActorStateFlags.h"
+#include "TacticalCheckpointReadiness.h"
+#include "TacticalWorldAdapter.h"
+#include "Dialogue Control.h"
+#include "Strategic Status.h"
 #include "Soldier Create.h"
 #include "TacticalEntityHost.h"
 #include "SaveLoadGame.h"
@@ -26,6 +32,7 @@
 #include <Engine/Core/SimulationRandom.h>
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
 
 extern UINT16 gubAnimSurfaceIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
 extern UINT16 gubAnimSurfaceItemSubIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
@@ -304,6 +311,72 @@ int main()
 		else
 			CHECK(actor.animationPlayback().code() == 2, "an unhalted walk keeps the transition path");
 		CHECK(static_cast<bool>(guard.rollback()), "walking reconstruction guard cleans up");
+		gTacticalStatus.uiFlags &= ~LOADING_SAVED_GAME;
+	}
+	// A battle may be saved while mercs cower or lie where they fell. The battle
+	// is loaded by the same rule, so the merc must come back in the same pose, on
+	// the same frame, and still count as at rest. The fixture's actor is no
+	// adopted entity; everything else about them is observed.
+	const auto busyWith = []
+	{
+		return CaptureJa2TacticalCheckpointReadiness().actors.hazards & Ja2TacticalCheckpointBlockingActorHazards &
+			~static_cast<std::uint32_t>(Ja2TacticalCheckpointActorHazard::InvalidBinding);
+	};
+	for (const bool lies : {false, true})
+	for (UINT16 pose : lies ? std::vector<UINT16>{STAND_FALLFORWARD_STOP, PRONE_LAYFROMHIT_STOP, FALLBACKHIT_STOP}
+		: std::vector<UINT16>{COWERING, COWERING_PRONE})
+	{
+		std::printf("lasting pose %u\n", pose);
+		seedPose(pose);
+		actor.roster().active() = actor.roster().inSector() = TRUE;
+		actor.pathing().desiredDirection() = actor.position().direction();
+		if (lies) { actor.collapseState().collapse(); actor.vitals().health() = 12; actor.vitals().breath() = 0; }
+		else actor.status().flags() |= SOLDIER_COWERING;
+		actor.animationActivity().postHitStance() = GO_TO_AIM_AFTER_HIT; // an earlier hit's choice
+		const auto frame = actor.animationPlayback().frame();
+		CHECK(busyWith() == 0, "a merc who cowers or lies still does not hold the save up");
+		CHECK(diskRoundtrip(), "the pose round-trips through the native disk format");
+		const auto rng = random->checkpoint();
+		const auto rngEpoch = random->consumptionEpoch();
+		auto guard = BeginRuntimeLoadExecution(game, RuntimeSavePolicy::DedicatedDeterministic);
+		gTacticalStatus.uiFlags |= LOADING_SAVED_GAME;
+		CHECK(TacticalActorLifecycle::create(actor, REGMALE, SoldierID{0}, pose, true),
+			"actual saved actor lifecycle binds a cowering or lying merc");
+		CHECK(actor.animationPlayback().state() == pose && actor.animationPlayback().code() == 1 &&
+			actor.animationPlayback().frame() == frame && actor.animationPlayback().delay() == 200 &&
+			actor.timing().counter(SoldierTimingComponent::Timer::AnimationUpdate) == 7,
+			"the pose keeps its saved cursor, frame and clock");
+		CHECK(actor.collapseState().collapsed() == lies && actor.vitals().health() == (lies ? 12 : 80) &&
+			((actor.status().flags() & SOLDIER_COWERING) != 0) != lies &&
+			actor.animationActivity().postHitStance() == GO_TO_AIM_AFTER_HIT,
+			"what makes the merc cower or lie there is loaded with it");
+		CHECK(busyWith() == 0, "the loaded merc is at rest by the same rule");
+		CHECK(random->checkpoint() == rng && random->consumptionEpoch() == rngEpoch && guard.rollback(),
+			"reconstructing the pose draws no random numbers");
+		gTacticalStatus.uiFlags &= ~LOADING_SAVED_GAME;
+	}
+	// A dead merc keeps the slot for the rest of the battle. The saved cursor
+	// still points at the instruction that made the corpse; it must do nothing again.
+	{
+		seedPose(GENERIC_HIT_DEATH);
+		gusAnimInst[GENERIC_HIT_DEATH][1] = 440;
+		actor.roster().active() = actor.roster().inSector() = TRUE;
+		actor.pathing().desiredDirection() = actor.position().direction();
+		actor.vitals().health() = 0;
+		actor.status().flags() |= SOLDIER_DEAD;
+		actor.animationActivity().setInterruptibility(TRUE, FALSE);
+		const auto deaths = gStrategicStatus.ubMercDeaths;
+		CHECK(busyWith() == 0 && diskRoundtrip(), "a dead merc does not hold the save up and round-trips");
+		auto guard = BeginRuntimeLoadExecution(game, RuntimeSavePolicy::DedicatedDeterministic);
+		gTacticalStatus.uiFlags |= LOADING_SAVED_GAME;
+		CHECK(TacticalActorLifecycle::create(actor, REGMALE, SoldierID{0}, GENERIC_HIT_DEATH, true),
+			"actual saved actor lifecycle binds a dead merc");
+		CHECK(actor.roster().active() && actor.vitals().health() == 0 && (actor.status().flags() & SOLDIER_DEAD) != 0 &&
+			actor.position().gridNo() == NOWHERE && GetJa2PendingTacticalCombatActions() == 0 &&
+			gStrategicStatus.ubMercDeaths == deaths && DialogueQueueIsEmpty(),
+			"the loaded merc is dead, off the map, and does not die a second time");
+		CHECK(busyWith() == 0, "the loaded dead merc holds nothing up either");
+		CHECK(static_cast<bool>(guard.rollback()), "dead merc reconstruction guard cleans up");
 		gTacticalStatus.uiFlags &= ~LOADING_SAVED_GAME;
 	}
 	// Opt-in applies only to actual saved idle records. Fresh creation during

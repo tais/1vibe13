@@ -4047,7 +4047,9 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	{
 		if (impl_->campaignReadyPeerCount() == 0) return;
 		impl_->starterMission = StarterMissionState::WaitingForControllableActor;
-		impl_->minimumControllableActors = 1;
+		// Everyone is there already. With every merc down (the militia fights on)
+		// there is nobody to control yet, and nobody to wait for either.
+		impl_->minimumControllableActors = CountDedicatedCoopControllableActors() != 0 ? 1 : 0;
 		impl_->postCombatReturnArmed = true;
 		impl_->starterActorArrivalDeadline = now + StarterActorArrivalTimeout;
 		std::printf("[dedicated] restored battle adopted; waiting for its controllable actors\n");
@@ -4096,8 +4098,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		StarterMissionState::WaitingForControllableActor)
 	{
 		const std::size_t actors = CountDedicatedCoopControllableActors();
-		if (impl_->minimumControllableActors != 0 &&
-			actors >= impl_->minimumControllableActors)
+		if (actors >= impl_->minimumControllableActors)
 		{
 			impl_->starterMission = StarterMissionState::Playable;
 			impl_->arrivalDecisions.enableEstablishedAimArrivals();
@@ -4716,6 +4717,12 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 		// the checkpoint itself stops admission and drains it.
 		const auto readiness = CaptureJa2TacticalCheckpointReadiness();
 		const auto policy = EvaluateJa2TacticalBattleCheckpoint(readiness);
+		// The players' turn with nothing pending, and someone is still busy. Whoever
+		// stopped with steps left stays there until their next turn or order: end
+		// their way, as an order does, and look again after the next frame.
+		if (policy == Ja2TacticalBattleCheckpointReason::ActorBusy && now < impl_->battleStopDeadline &&
+			EndJa2HaltedRoutes() != 0)
+			return true;
 		const auto eligibility = impl_->BattleCheckpointEligibility(CollectCheckpointEligibility(GetGameContext(), true,
 			impl_->tacticalCommandsDrained(), true));
 		// Name what the save waits for, once per change, so a stop that never
@@ -4742,7 +4749,9 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 			return false;
 		}
 		if (now < impl_->battleStopDeadline) return true;
-		std::printf("[dedicated] battle stop: no quiet player turn in time; stopping with the last checkpoint\n");
+		std::printf("[dedicated] battle stop: no quiet player turn in time; stopping with the last checkpoint "
+			"(battle=%s; busy actors=%u, first slot %u, hazards 0x%x)\n", Ja2TacticalBattleCheckpointReasonName(policy),
+			unsigned(readiness.actors.busyActors), unsigned(readiness.actors.firstBusySlot), unsigned(readiness.actors.hazards));
 		std::fflush(stdout);
 		return false;
 	}

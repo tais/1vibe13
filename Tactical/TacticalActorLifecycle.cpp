@@ -246,6 +246,7 @@ bool TacticalActorLifecycle::create(TacticalActor& subject, UINT8 ubBodyType, So
 			// CLIMBDOWNROOF, FALLFORWARD_ROOF,FALLOFF, CLIMBUPROOF
 			if (preserveSavedIdle &&
 				(usState == STANDING || usState == CROUCHING || usState == PRONE ||
+				 TacticalActorConditions::cowersOrLiesStill(subject) ||
 				 TacticalActorRouteExecution::haltedMidStride(subject)))
 			{
 				if (!TacticalActorAnimationTransitions::restoreSavedIdlePresentation(subject))

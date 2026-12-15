@@ -18,6 +18,7 @@
 #include "Event Pump.h"
 #include "Explosion Control.h"
 #include "Handle UI.h"
+#include "Isometric Utils.h"
 #include "LightEffects.h"
 #include "Meanwhile.h"
 #include "Overhead.h"
@@ -25,6 +26,7 @@
 #include "PreBattle Interface.h"
 #include "SmokeEffects.h"
 #include "TacticalActor.h"
+#include "TacticalActorConditions.h"
 #include "TacticalActorStateFlags.h"
 #include "TeamTurns.h"
 #include "Tile Animation.h"
@@ -69,14 +71,17 @@ std::uint32_t ActorHazards(const TacticalActor& actor, std::uint8_t actingTeam) 
 {
 	std::uint32_t hazards = 0;
 	const auto add = [&](Hazard value) { hazards |= static_cast<std::uint32_t>(value); };
+	// A dead merc keeps their slot, and the last frame of the fall, for the rest
+	// of the battle. The body is a corpse on the map; nothing of theirs runs again.
+	if ((actor.status().flags() & SOLDIER_DEAD) != 0 && TileIsOutOfBounds(actor.position().gridNo()))
+		return hazards;
 	const auto state = actor.animationPlayback().state();
+	// Both poses last for turns, and the save carries them exactly.
+	const bool still = TacticalActorConditions::cowersOrLiesStill(actor);
 	if (state >= NUMANIMATIONSTATES) add(Hazard::InvalidAnimation);
-	else if (state == COWERING || state == COWERING_PRONE ||
-		(actor.status().flags() & SOLDIER_COWERING) != 0)
-		add(Hazard::CoweringOrCollapsed);
-	else if (!SteadyAnimation(state) && !TacticalActorRouteExecution::haltedMidStride(actor))
+	else if (!still && !SteadyAnimation(state) && !TacticalActorRouteExecution::haltedMidStride(actor))
 		add(Hazard::NonIdleAnimation); // a merc halted mid-stride waits for orders
-	if (actor.collapseState().collapsed() || actor.collapseState().breathCollapsed())
+	if ((actor.collapseState().collapsed() && !still) || actor.collapseState().breathCollapsed())
 		add(Hazard::CoweringOrCollapsed);
 
 	const auto& route = actor.pathing();
@@ -92,8 +97,11 @@ std::uint32_t ActorHazards(const TacticalActor& actor, std::uint8_t actingTeam) 
 
 	const auto& activity = actor.animationActivity();
 	const auto& intent = actor.animationIntent();
+	// Only vehicles turn by the fine direction. Stock drops an enemy's turn (NPCDoesAct)
+	// without it, so for people a difference is left over, not a turn.
 	if (route.desiredDirection() != actor.position().direction() ||
-		movement.highResolutionDirection() != movement.highResolutionDesiredDirection() ||
+		((actor.status().flags() & SOLDIER_VEHICLE) != 0 &&
+			movement.highResolutionDirection() != movement.highResolutionDesiredDirection()) ||
 		activity.turningToShoot() || activity.turningToFall() || activity.turningUntilDone() ||
 		activity.turningFromProneMode() != 0 || intent.turningFromUi())
 		add(Hazard::Turning);
@@ -110,8 +118,11 @@ std::uint32_t ActorHazards(const TacticalActor& actor, std::uint8_t actingTeam) 
 	const auto& service = actor.service();
 	if (service.active() || service.hasProviders() || service.hasPartner() ||
 		service.hasAutoBandagingMedic()) add(Hazard::MedicalService);
+	// postHitStance is no work of its own: it is chosen at the hit and read at the
+	// end of the hit animation. A merc who cowers or falls instead keeps the old
+	// choice. The way to fall (tryingToFall) is settled once they lie there.
 	if (activity.gettingHit() || activity.holdAttackerUntilDone() ||
-		activity.postHitStance() != 0 || activity.tryingToFall() ||
+		(activity.tryingToFall() && !still) ||
 		activity.suppressionStanceChange() || activity.reactingFromShot() ||
 		activity.externalDeath() || (actor.status().flags() & SOLDIER_TURNINGFROMHIT) != 0)
 		add(Hazard::DamageRecovery);
@@ -266,4 +277,34 @@ Ja2TacticalCheckpointReadiness CaptureJa2TacticalCheckpointReadiness() noexcept
 	pending.enemySighting = gTacticalStatus.fEnemySightingOnTheirTurn != FALSE;
 	result.observed = true;
 	return result;
+}
+
+std::size_t EndJa2HaltedRoutes()
+{
+	// What someone meant to do at the end of the way goes with it, as it does
+	// when the merc takes a new order.
+	constexpr auto halted = static_cast<std::uint32_t>(Hazard::RouteContinuation) |
+		static_cast<std::uint32_t>(Hazard::PendingAction);
+	std::size_t ended = 0;
+	auto& repository = GetJa2SoldierRepository();
+	const auto actingTeam = CaptureJa2TacticalTurn().currentTeam;
+	const auto count = (std::min)(repository.capacity(), std::size_t(TOTAL_SOLDIERS));
+	for (std::size_t slot = 0; slot < count; ++slot)
+	{
+		auto& actor = repository.record(slot);
+		if (!actor.roster().active() || !actor.roster().inSector()) continue;
+		// Someone who also turns, changes stance or recovers settles that first. A
+		// halted merc may still hold the moving pose.
+		auto busy = ActorHazards(actor, actingTeam) & Ja2TacticalCheckpointBlockingActorHazards;
+		if (TacticalActorRouteExecution::haltedEnRoute(actor) &&
+			(gAnimControl[actor.animationPlayback().state()].uiFlags & ANIM_MOVING) != 0)
+			busy &= ~static_cast<std::uint32_t>(Hazard::NonIdleAnimation);
+		if (busy == 0 || (busy & ~halted) != 0 || !TacticalActorRouteExecution::endHaltedRoute(actor))
+			continue;
+		// As stock does for everyone it halts at the start of a battle: an enemy
+		// whose way is gone would wait in their next turn for a move that never ends.
+		CancelAIAction(&actor, TRUE);
+		++ended;
+	}
+	return ended;
 }

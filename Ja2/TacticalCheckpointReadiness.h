@@ -1,16 +1,20 @@
 #ifndef JA2_TACTICAL_CHECKPOINT_READINESS_H
 #define JA2_TACTICAL_CHECKPOINT_READINESS_H
 
+#include <cstddef>
 #include <cstdint>
 
 // Diagnostic evidence only. This does not authorize a checkpoint or certify
 // native save/load fidelity. Capture on the simulation thread at a stopped
 // boundary; it never ticks, drains, cancels, or reconciles native state.
+// Only EndJa2HaltedRoutes, at the end, changes anything.
 enum class Ja2TacticalCheckpointActorHazard : std::uint32_t
 {
 	InvalidBinding = 1u << 0,
 	InvalidAnimation = 1u << 1,
 	NonIdleAnimation = 1u << 2,
+	// About to collapse, or down but not lying still yet. A merc who cowers or
+	// lies where they fell is at rest: the save restores the pose exactly.
 	CoweringOrCollapsed = 1u << 3,
 	InvalidRoute = 1u << 4,
 	RouteContinuation = 1u << 5,
@@ -133,5 +137,11 @@ struct Ja2TacticalCheckpointReadiness
 // observed custom/trigger timers and actor delayed-damage callbacks; and a real
 // full save/load roundtrip. None of the evidence enables tactical saving.
 Ja2TacticalCheckpointReadiness CaptureJa2TacticalCheckpointReadiness() noexcept;
+
+// On the players' turn of a battle with nothing pending: ends the way of
+// everyone in the sector who stopped with steps left (out of action points, or
+// at a sighting) and is otherwise at rest. They would not go on before their
+// next turn or order, but count as moving until then. Returns how many.
+std::size_t EndJa2HaltedRoutes();
 
 #endif

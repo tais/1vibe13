@@ -5086,7 +5086,7 @@ require_ordered_fragments(coop_halted_route_source
 file(READ "${SOURCE_ROOT}/Ja2/TacticalCheckpointReadiness.cpp" coop_halted_readiness_source)
 require_ordered_fragments(coop_halted_readiness_source
   "Only a halted merc may leave a moving animation idle for the battle policy"
-  "else if (!SteadyAnimation(state) && !TacticalActorRouteExecution::haltedMidStride(actor))"
+  "else if (!still && !SteadyAnimation(state) && !TacticalActorRouteExecution::haltedMidStride(actor))"
   "add(Hazard::NonIdleAnimation);")
 file(READ "${SOURCE_ROOT}/Tactical/TacticalActorLifecycle.cpp" coop_halted_lifecycle_source)
 require_ordered_fragments(coop_halted_lifecycle_source
@@ -5100,6 +5100,36 @@ require_ordered_fragments(coop_halted_transition_source
   "bool TacticalActorAnimationTransitions::restoreSavedIdlePresentation(TacticalActor& subject)"
   "(state != STANDING && state != CROUCHING && state != PRONE &&"
   "!TacticalActorRouteExecution::haltedMidStride(subject)) ||")
+
+# A fought battle leaves mercs who cower, lie unconscious or are dead for the
+# rest of it, and people who stopped with steps left. None of them may keep a
+# stop from saving the battle: the first are at rest by one shared predicate and
+# loaded by the exact restore above, the last have their way ended first, with
+# the AI action that walked it (an enemy would wait for that move all turn).
+file(READ "${SOURCE_ROOT}/Tactical/TacticalActorConditions.cpp" coop_lasting_pose_source)
+require_ordered_fragments(coop_lasting_pose_source
+  "Only cowering, or a collapsed merc in a stock end-of-fall pose, is a lasting pose"
+  "bool cowersOrLiesStill(const TacticalActor& actor) noexcept"
+  "if (isCowering(actor)) return true;"
+  "return actor.collapseState().tactical() && (flags & ANIM_HITSTOP) != 0 &&"
+  "(flags & ANIM_NONINTERRUPT) == 0;")
+require_ordered_fragments(coop_halted_readiness_source
+  "The dead off the map and the lasting poses are at rest, only a vehicle turns by its fine direction, and halted routes end with their AI action"
+  "if ((actor.status().flags() & SOLDIER_DEAD) != 0 && TileIsOutOfBounds(actor.position().gridNo()))"
+  "const bool still = TacticalActorConditions::cowersOrLiesStill(actor);"
+  "if ((actor.collapseState().collapsed() && !still) || actor.collapseState().breathCollapsed())"
+  "((actor.status().flags() & SOLDIER_VEHICLE) != 0 &&"
+  "std::size_t EndJa2HaltedRoutes()"
+  "!TacticalActorRouteExecution::endHaltedRoute(actor))"
+  "CancelAIAction(&actor, TRUE);")
+require_ordered_fragments(coop_halted_lifecycle_source
+  "A loaded merc in a lasting pose must take the exact saved-presentation restore"
+  "TacticalActorConditions::cowersOrLiesStill(subject) ||"
+  "TacticalActorAnimationTransitions::restoreSavedIdlePresentation(subject)")
+require_ordered_fragments(coop_halted_transition_source
+  "The exact saved-presentation restore must accept the lasting poses"
+  "bool TacticalActorAnimationTransitions::restoreSavedIdlePresentation(TacticalActor& subject)"
+  "!TacticalActorConditions::cowersOrLiesStill(subject) &&")
 
 # 8.5/8.6: a stop in a battle waits for the checkpoint's whole preflight at a
 # quiet player turn, ends replication (never the native battle) and saves the
@@ -5119,6 +5149,8 @@ require_ordered_fragments(coop_battle_runtime_source
   "A battle stop must wait for the whole preflight at a quiet player turn"
   "IsJa2TacticalWorldLoaded() && IsJa2TacticalCombatActive())"
   "impl_->battleStopDeadline = now + BattleStopTimeout;"
+  "if (policy == Ja2TacticalBattleCheckpointReason::ActorBusy && now < impl_->battleStopDeadline &&"
+  "EndJa2HaltedRoutes() != 0)"
   "const auto eligibility = impl_->BattleCheckpointEligibility(CollectCheckpointEligibility(GetGameContext(), true,"
   "[dedicated] battle stop waiting: battle=%s; checkpoint=%s"
   "if (eligibility == DedicatedCheckpointEligibilityReason::None)"
@@ -5139,7 +5171,8 @@ require_ordered_fragments(coop_battle_runtime_source
   "if (!rosterCheckpointRequired && !restoredBattle)"
   "impl_->starterMission = restoredBattle ? StarterMissionState::WaitingForRestoredBattlePeer"
   "if (impl_->starterMission == StarterMissionState::WaitingForRestoredBattlePeer)"
-  "impl_->starterMission = StarterMissionState::WaitingForControllableActor;")
+  "impl_->starterMission = StarterMissionState::WaitingForControllableActor;"
+  "impl_->minimumControllableActors = CountDedicatedCoopControllableActors() != 0 ? 1 : 0;")
 
 # 8.3: a battle checkpoint only at a quiet player turn of turn-based combat;
 # only AI planning the save carries exactly (on an actor that is not

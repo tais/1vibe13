@@ -16,6 +16,9 @@ namespace TacticalActorConditions
 	[[nodiscard]] bool canDonateBlood(TacticalActor& actor);
 
 	[[nodiscard]] bool isCowering(const TacticalActor& actor) noexcept;
+	// Cowering, or lying where they fell: a pose that goes on by itself until
+	// a turn, an order or a hit ends it. Falling and getting up are not.
+	[[nodiscard]] bool cowersOrLiesStill(const TacticalActor& actor) noexcept;
 	[[nodiscard]] bool isUnconscious(const TacticalActor& actor) noexcept;
 	[[nodiscard]] bool isGivingAid(const TacticalActor& actor) noexcept;
 	[[nodiscard]] bool hasTakenLargeHit(const TacticalActor& actor) noexcept;

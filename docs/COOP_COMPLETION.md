@@ -12313,3 +12313,38 @@ pickup and transfer tests, which expected the refusal after a punch and a stab,
 accept them now and refuse the knife's way up and down instead;
 `native_integrated_first_aid` and `native_coop_medical_input` treat a patient from
 each pose. Without the change all of them fail.
+
+### A battle could not be saved once someone was down
+
+The server saves a battle at a quiet moment of the players' turn, when nobody is
+busy. In a real fight somebody nearly always was, for turns on end, so a stop
+waited its two minutes and then saved nothing:
+
+- whoever stopped with steps left, merc or enemy, counted as moving. They would
+  not go on before their next turn or order. The stop now ends their way where
+  they stand, as a new order does, and an enemy's move with it: they decide anew
+  in their next turn, as stock has it when a battle starts;
+- a merc who cowers, or lies unconscious or out of breath, counted as in motion.
+  Those poses last, and the save carries them. Going down and getting up still
+  hold the save up, for a moment;
+- the pose a merc should take up after a hit stays noted when they cower or fall
+  instead. It counted as a hit still going on;
+- an enemy's turn that stock dropped to let them act left half of itself behind,
+  which counted as turning until they next turned;
+- a dead merc keeps their place in the team until the battle ends, on the last
+  frame of the fall. They now hold nothing up.
+
+A loaded merc who cowers or lies there comes back on the same frame, like one who
+stands. A battle saved with every merc unconscious, while the militia fights on,
+resumes as well; it used to wait for a merc to control and then fail. If a stop
+still runs out of time, its last log line now names who was busy and why.
+
+Not changed: first aid that goes on from turn to turn, and smoke or a timed bomb,
+still hold the save up.
+
+Tests: `native_coop_move_preflight` (a real halted walk, and an enemy with a move
+in progress), `native_tactical_checkpoint_readiness` (each pose and flag),
+`native_load_idle_animation` (save and load of cowering, lying and dead mercs).
+Evidence: `ja2-coop-fought-battle-_eqb7iz7`, turn 49: five busy, hazards 0x4080c.
+Two of them were mercs who cowered and one an unconscious enemy; the other two
+stood in an aim pose, most likely with a pose noted at a hit.

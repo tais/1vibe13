@@ -34,6 +34,8 @@
 #include "TacticalActorPendingActionTypes.h"
 #include "TacticalActorWorldPlacement.h"
 #include "TacticalActorStateFlags.h"
+#include "TacticalCheckpointReadiness.h"
+#include "ai.h"
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
@@ -696,8 +698,8 @@ int main()
 	};
 	for (bool alternate : {false, true})
 	// 1 and 2 stop the halted merc first; 3 gives the new order at once. 4 to 6
-	// give another order than a walk: turn, crouch, shoot.
-	for (unsigned scenario : {0u, 1u, 2u, 3u, 4u, 5u, 6u})
+	// give another order than a walk: turn, crouch, shoot. 7 stops the server.
+	for (unsigned scenario : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u})
 	{
 		const bool sighting = scenario != 0, traceEnabled = scenario == 2, atOnce = scenario == 3;
 		gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = alternate;
@@ -802,6 +804,61 @@ int main()
 			CHECK(live.canBeginMoveToGrid(id, 15455, WALKING, false, false) && state() == halted,
 				"a sighting-halted route gives way to a new order, and asking changes nothing");
 			const INT16 stoppedAP = actor.actionPoints().current();
+			if (scenario == 7)
+			{
+				// The battle can be saved only when nobody is on the way. The merc
+				// halted at the sighting, and an enemy who ran out of points on the
+				// way to them, would stay so until their next turn.
+				using Hazard = Ja2TacticalCheckpointActorHazard;
+				const TacticalActor enemyBefore = enemy;
+				const BOOLEAN blockerBefore = blocker.roster().active(); // an earlier fixture, never a whole actor
+				blocker.roster().active() = FALSE;
+				LEVELNODE enemyLand{}; // standing somewhere takes the light of the ground there
+				LEVELNODE* const landBefore = GetMapElement(enemy.position().gridNo()).pLandHead;
+				GetMapElement(enemy.position().gridNo()).pLandHead = &enemyLand;
+				enemy.position().setWorldCoordinates(enemy.position().gridNo() % WORLD_COLS * CELL_X_SIZE + CELL_X_SIZE / 2,
+					enemy.position().gridNo() / WORLD_COLS * CELL_Y_SIZE + CELL_Y_SIZE / 2);
+				enemy.pathing().desiredDirection() = enemy.position().direction();
+				enemy.movement().reservedGrid() = NOWHERE;
+				enemy.pathing().pathSize() = 4; enemy.pathing().pathIndex() = 1;
+				enemy.pathing().finalDestinationGrid() = actor.position().gridNo();
+				enemy.movement().setOutOfActionPoints(true);
+				enemy.aiPlanning().action() = AI_ACTION_SEEK_OPPONENT;
+				enemy.aiPlanning().actionData() = actor.position().gridNo();
+				enemy.aiPlanning().actionInProgress() = TRUE;
+				const auto onTheWay = CaptureJa2TacticalCheckpointReadiness().actors;
+				CHECK(onTheWay.busyActors == 2 && (onTheWay.hazards & Ja2TacticalCheckpointBlockingActorHazards) ==
+					(static_cast<std::uint32_t>(Hazard::RouteContinuation) | static_cast<std::uint32_t>(Hazard::NonIdleAnimation)),
+					"a merc and an enemy who stopped with steps left both count as moving");
+				// Whoever still walks goes on, and somebody who still changes stance
+				// settles that first.
+				enemy.animationIntent().queueStance(ANIM_CROUCH);
+				actor.movement().setOutOfActionPoints(false);
+				CHECK(EndJa2HaltedRoutes() == 0 && actor.pathing().pathIndex() < actor.pathing().pathSize(),
+					"the stop leaves a merc who is still walking alone");
+				actor.movement().setOutOfActionPoints(true);
+				CHECK(EndJa2HaltedRoutes() == 1 && enemy.pathing().pathIndex() == 1 && enemy.aiPlanning().actionInProgress(),
+					"the stop ends the merc's way and leaves the busy enemy alone");
+				enemy.animationIntent().clearPendingStance();
+				CHECK(EndJa2HaltedRoutes() == 1 && EndJa2HaltedRoutes() == 0, "then the enemy's, and nothing is left to end");
+				CHECK(actor.position().gridNo() == observedGrid && actor.position().worldX() == sightX && actor.position().worldY() == sightY &&
+					actor.pathing().finalDestinationGrid() == observedGrid && actor.pathing().pathSize() == 0 &&
+					actor.animationPlayback().state() == AIM_RIFLE_STAND && actor.actionPoints().current() == stoppedAP,
+					"the merc stays where they halted, for no action points");
+				// An enemy left with a move in progress and no way would wait for it all their next turn.
+				CHECK(enemy.position().gridNo() == enemyBefore.position().gridNo() && enemy.pathing().pathSize() == 0 &&
+					enemy.aiPlanning().action() == AI_ACTION_NONE && !enemy.aiPlanning().actionInProgress(),
+					"the enemy stays too and decides anew in their next turn");
+				const auto atRest = CaptureJa2TacticalCheckpointReadiness().actors;
+				CHECK(atRest.busyActors == 0 && (atRest.hazards & Ja2TacticalCheckpointBlockingActorHazards) == 0,
+					"then nobody holds the save up");
+				CHECK(TacticalActorWorldPlacement::removeFromGrid(enemy) && TacticalActorWorldPlacement::removeFromGrid(actor),
+					"server-stop fixture releases native world placement");
+				enemy = enemyBefore;
+				GetMapElement(enemy.position().gridNo()).pLandHead = landBefore;
+				blocker.roster().active() = blockerBefore;
+				continue;
+			}
 			if (scenario >= 4)
 			{
 				// Turning a merc who still holds a moving pose used to walk the

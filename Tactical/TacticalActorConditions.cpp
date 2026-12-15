@@ -121,6 +121,17 @@ bool isCowering(const TacticalActor& actor) noexcept
 	return animation == COWERING || animation == COWERING_PRONE;
 }
 
+bool cowersOrLiesStill(const TacticalActor& actor) noexcept
+{
+	const auto animation = actor.animationPlayback().state();
+	if (animation >= NUMANIMATIONSTATES) return false;
+	if (isCowering(actor)) return true;
+	// Stock marks the poses at the end of a fall with ANIM_HITSTOP.
+	const auto flags = gAnimControl[animation].uiFlags;
+	return actor.collapseState().tactical() && (flags & ANIM_HITSTOP) != 0 &&
+		(flags & ANIM_NONINTERRUPT) == 0;
+}
+
 bool isUnconscious(const TacticalActor& actor) noexcept
 {
 	return actor.collapseState().tactical() &&

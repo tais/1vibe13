@@ -16,6 +16,7 @@
 #include "SoldierRepository.h"
 #include "TacticalActor.h"
 #include "TacticalActorAnimationState.h"
+#include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
@@ -228,12 +229,72 @@ int main()
 		actor.animationPlayback().state() = state;
 		ExpectHazard(Hazard::NonIdleAnimation, "active native animation is not a steady ready pose");
 	}
-	actor.animationPlayback().state() = COWERING;
-	ExpectHazard(Hazard::CoweringOrCollapsed, "cowering remains unqualified");
+	// Cowering lasts for turns and the save carries it: at rest. Going down and
+	// coming up again are animations that run.
+	actor.status().flags() |= SOLDIER_COWERING;
+	for (UINT16 state : {UINT16(COWERING), UINT16(COWERING_PRONE)})
+	{
+		actor.animationPlayback().state() = state;
+		CHECK(CaptureJa2TacticalCheckpointReadiness().actors.hazards == 0, "a merc who cowers is at rest");
+	}
+	for (UINT16 state : {UINT16(START_COWER), UINT16(START_COWER_PRONE), UINT16(END_COWER), UINT16(END_COWER_PRONE)})
+	{
+		actor.animationPlayback().state() = state;
+		ExpectHazard(Hazard::NonIdleAnimation, "starting or ending to cower is not rest");
+	}
+	actor.status().flags() &= ~SOLDIER_COWERING;
+	// The same for a merc who lies where they fell, unconscious or out of breath.
+	// The way they fell and the pose chosen at an earlier hit are history then.
+	actor.collapseState().collapse();
+	actor.animationActivity().tryingToFall() = TRUE;
+	actor.animationActivity().postHitStance() = GO_TO_AIM_AFTER_HIT;
+	for (UINT16 state : {UINT16(STAND_FALLFORWARD_STOP), UINT16(PRONE_LAYFROMHIT_STOP), UINT16(FALLBACKHIT_STOP),
+		UINT16(FLYBACKHIT_STOP), UINT16(FALLOFF_STOP), UINT16(FALLOFF_FORWARD_STOP)})
+	{
+		actor.animationPlayback().state() = state;
+		CHECK(CaptureJa2TacticalCheckpointReadiness().actors.hazards == 0, "a merc who lies where they fell is at rest");
+		actor.collapseState().markBreathCollapse();
+		ExpectHazard(Hazard::CoweringOrCollapsed, "a collapse still to come is not rest");
+		actor.collapseState().clearBreathCollapse();
+	}
+	for (UINT16 state : {UINT16(FALLFORWARD_FROMHIT_STAND), UINT16(PRONE_LAY_FROMHIT), UINT16(DEEP_WATER_DIE_STOPPING), UINT16(ROLLOVER)})
+	{
+		actor.animationPlayback().state() = state;
+		ExpectHazard(Hazard::NonIdleAnimation, "falling or getting up is not rest");
+		ExpectHazard(Hazard::CoweringOrCollapsed, "a merc who is down but does not lie still is not at rest");
+		ExpectHazard(Hazard::DamageRecovery, "a merc who is falling still looks for the way to fall");
+	}
+	actor.animationActivity().tryingToFall() = FALSE;
+	actor.collapseState().clearTactical();
+	actor.animationPlayback().state() = STAND_FALLFORWARD_STOP;
+	ExpectHazard(Hazard::NonIdleAnimation, "the last pose of a fall without a collapsed merc is unexpected");
+	actor.animationPlayback().state() = COWERING_PRONE;
+	CHECK(CaptureJa2TacticalCheckpointReadiness().actors.hazards == 0, "the pose chosen at a hit waits for no one");
+	actor.animationActivity().beginHit();
+	ExpectHazard(Hazard::DamageRecovery, "the hit itself is still recovery");
+	actor.animationActivity().clearHit();
+	actor.animationActivity().postHitStance() = NO_SPEC_STANCE_AFTER_HIT;
+	// A dead merc keeps the slot and the last frame of the fall until the battle
+	// ends; off the map nothing of theirs runs. One still on the map is dying.
+	{
+		const TacticalActor alive = actor;
+		actor.vitals().health() = 0;
+		actor.status().flags() |= SOLDIER_DEAD;
+		actor.animationPlayback().state() = GENERIC_HIT_DEATH;
+		actor.animationActivity().setInterruptibility(TRUE, FALSE);
+		actor.animationActivity().externalDeath() = TRUE;
+		actor.pathing().pathIndex() = MAX_PATH_LIST_SIZE - 1;
+		ExpectHazard(Hazard::NonIdleAnimation, "a merc who is dying on the map is not at rest");
+		actor.position().gridNo() = NOWHERE;
+		const auto dead = CaptureJa2TacticalCheckpointReadiness();
+		CHECK(dead.actors.hazards == 0 && dead.actors.busyActors == 0 && dead.actors.activeActors == 4,
+			"a dead merc off the map holds nothing up");
+		actor = alive;
+	}
 	actor.animationPlayback().state() = NUMANIMATIONSTATES;
 	ExpectHazard(Hazard::InvalidAnimation, "invalid animation rejected without indexing animation table");
 	actor.animationPlayback().state() = AIM_RIFLE_STAND;
-	actor.collapseState().collapse(); ExpectHazard(Hazard::CoweringOrCollapsed, "collapse remains unqualified"); actor.collapseState().clearTactical();
+	actor.collapseState().collapse(); ExpectHazard(Hazard::CoweringOrCollapsed, "a collapse that does not lie yet is observed"); actor.collapseState().clearTactical();
 	actor.pathing().pathIndex() = MAX_PATH_LIST_SIZE - 1; ExpectHazard(Hazard::RouteContinuation, "unconsumed route observed");
 	actor.pathing().pathIndex() = MAX_PATH_LIST_SIZE + 1; ExpectHazard(Hazard::InvalidRoute, "invalid cursor observed without route read");
 	actor.pathing().pathIndex() = MAX_PATH_LIST_SIZE;
@@ -259,6 +320,11 @@ int main()
 	actor.movement().waitForGrid(12345, 1); ExpectHazard(Hazard::RouteContinuation, "movement contention observed"); actor.movement().clearDelay();
 	actor.movement().setContinuedPath(12345); ExpectHazard(Hazard::RouteContinuation, "continued route observed"); actor.movement().clearContinuedPath();
 	actor.pathing().desiredDirection() = NORTH; ExpectHazard(Hazard::Turning, "turning direction observed"); actor.pathing().desiredDirection() = EAST;
+	actor.movement().setHighResolutionFacing(0, 8);
+	CHECK(CaptureJa2TacticalCheckpointReadiness().actors.hazards == 0, "a turn that stock dropped is no turn");
+	actor.status().flags() |= SOLDIER_VEHICLE;
+	ExpectHazard(Hazard::Turning, "a vehicle turns by its fine direction");
+	actor.status().flags() &= ~SOLDIER_VEHICLE; actor.movement().setHighResolutionFacing(0, 0);
 	actor.animationActivity().turningToShoot() = TRUE; ExpectHazard(Hazard::Turning, "turn to shoot observed in steady aim"); actor.animationActivity().turningToShoot() = FALSE;
 	actor.animationIntent().queueAnimation(HOPFENCE); ExpectHazard(Hazard::AnimationContinuation, "queued animation observed"); actor.animationIntent().clearPendingAnimation();
 	actor.animationIntent().queueStance(ANIM_CROUCH); ExpectHazard(Hazard::AnimationContinuation, "queued stance observed"); actor.animationIntent().clearPendingStance();
