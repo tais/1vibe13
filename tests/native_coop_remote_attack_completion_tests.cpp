@@ -425,6 +425,61 @@ int main(int argc, char** argv)
         CHECK(state.failure() != nullptr, "a strike before the walk-up arrives fails closed");
         state.reset();
         DeleteObj(&shooter.inventory()[HANDPOS]);
+
+        // Someone lying down covers more than their own tile. Stock strikes at the one
+        // beside the attacker, so a punch from there is real and has to start.
+        CHECK(BindJa2SimulationCommandExecutor(game) && InitPathAI(), "the native executor and path search start");
+        std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+        const AnimationSurfaceType retainedSurface = gAnimSurfaceDatabase[0];
+        const AnimationSurfaceType retainedUnarmed = gAnimSurfaceDatabase[RGMNOTHING_STD];
+        ETRLEObject frames[8]{}; SGPVObject video{};
+        video.usNumberOfObjects = 8; video.pETRLEObject = frames;
+        gAnimSurfaceDatabase[0].hVideoObject = &video;
+        gAnimSurfaceDatabase[0].uiNumDirections = 8; gAnimSurfaceDatabase[0].uiNumFramesPerDir = 1;
+        gAnimSurfaceDatabase[0].bStructDataType = NO_STRUCT; gAnimSurfaceDatabase[0].bProfile = -1;
+        gAnimSurfaceDatabase[RGMNOTHING_STD] = gAnimSurfaceDatabase[0];
+        for (UINT16 animation : {UINT16(STANDING), UINT16(CROUCHING), UINT16(KNEEL_DOWN), UINT16(PUNCH_LOW),
+            UINT16(STAND_FALLFORWARD_STOP)})
+        {
+            gubAnimSurfaceIndex[REGMALE][animation] = 0;
+            gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION;
+        }
+        target.animationPlayback().state() = STAND_FALLFORWARD_STOP;
+        target.collapseState().collapse(); target.vitals().breath() = 4;
+        target.awareness().visibility() = 1;
+        CHECK(AddJa2ActiveTacticalActor(GetJa2TacticalEntityId(target)) >= 0, "the fallen enemy is in the active roster");
+        // The fallen pose, facing south: the base tile and two to the south.
+        STRUCTURE body[3]{};
+        for (INT32 tile = 0; tile < 3; ++tile)
+        {
+            body[tile].fFlags = STRUCTURE_PERSON; body[tile].usStructureID = target.identity().id().i;
+            body[tile].sGridNo = strike + tile * WORLD_COLS;
+            gpWorldLevelData[body[tile].sGridNo].pStructureHead = &body[tile];
+        }
+        shooter.status().flags() |= SOLDIER_PC;
+        shooter.position().gridNo() = shooter.pathing().finalDestinationGrid() = strike + WORLD_COLS - 1;
+        shooter.position().direction() = shooter.pathing().desiredDirection() = EAST;
+        shooter.pathing().pathIndex() = shooter.pathing().pathSize() = 0;
+        shooter.animationPlayback().state() = CROUCHING;
+        shooter.animationIntent().clearPendingAnimations(); shooter.animationActivity().clearInterruptibility();
+        shooter.pendingAction().clearAction(); shooter.attackSelection().hand() = HANDPOS;
+        shooter.actionPoints().current() = 100; target.roster().active() = TRUE;
+        APBPConstants[AP_PUNCH] = 8; APBPConstants[AP_CROUCH] = 6;
+        AuthoritativeMeleeAttackCommand punch;
+        CHECK(PrepareAuthoritativeMeleeAttackCommand(id, GetJa2TacticalEntityId(target), punch) &&
+            punch.expectedTargetGrid == strike, "a lying enemy can be struck from beside their second tile");
+        BeginSimulationCommandFrameBudget(1, 1);
+        const auto struck = TryDispatchSimulationCommandNow(SimulationCommand{punch});
+        CHECK(struck.status == SimulationCommandDispatchStatus::Applied &&
+            shooter.animationPlayback().state() == PUNCH_LOW &&
+            shooter.targeting().gridNo() == strike + WORLD_COLS &&
+            shooter.targeting().targetId() == target.identity().id() && DedicatedCoopAttackPending(),
+            "the punch starts at the tile beside the attacker and is aimed at whoever lies there");
+        state.reset();
+        for (const STRUCTURE& part : body) gpWorldLevelData[part.sGridNo].pStructureHead = nullptr;
+        for (TacticalActor* actor : {&selected, &shooter, &target}) actor->animationCache().reset();
+        gAnimSurfaceDatabase[0] = retainedSurface; gAnimSurfaceDatabase[RGMNOTHING_STD] = retainedUnarmed;
+        ShutDownPathAI();
         MemFree(gubWorldMovementCosts); gubWorldMovementCosts = nullptr; ReleaseWorldTileMap();
         std::printf("Native melee walk-up: %s\n", failures ? "FAIL" : "PASS");
         return failures ? 1 : 0;

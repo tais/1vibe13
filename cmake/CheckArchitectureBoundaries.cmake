@@ -52201,6 +52201,17 @@ require_ordered_fragments(coop_halted_order_source
   "(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);"
   "const UINT8 previousAction = soldier->pendingAction().action();")
 
+# Someone lying down covers more than their own tile, and stock strikes at the
+# one beside the attacker. A strike refused there left the battle waiting for it.
+file(READ "${SOURCE_ROOT}/Tactical/TacticalActorCombatActions.cpp" coop_lying_target_source)
+extract_brace_bounded_slice(coop_lying_target_source
+  "TacticalActor* resolveTarget(\n\tconst TacticalActor& actor,\n\tstd::int32_t targetGrid)"
+  coop_lying_target "Cannot bound the close-combat target lookup")
+string(FIND "${coop_lying_target}" "gridNo() != targetGrid" coop_lying_target_tile)
+if(NOT coop_lying_target_tile EQUAL -1)
+  message(FATAL_ERROR "A strike must reach any tile a lying body covers, not only its own")
+endif()
+
 # The co-op server has no local player turn. What StartPlayerTeamTurn does to the
 # battle itself still has to run, after the per-merc work of the turn start.
 file(READ "${SOURCE_ROOT}/Tactical/TeamTurns.cpp" coop_turn_start_source)

@@ -12211,3 +12211,14 @@ one who may act. Somebody else's interrupt changes nothing.
 Each merc still passes on their own; in stock one D ends it for the whole team.
 
 Test: `full_engine_coop_client_controller_tests`.
+
+### Someone who lies down covers more than one tile
+
+Stock punches, stabs and treats a lying body at the tile beside the merc, which
+is often not the body's own. The native strike and the native first aid refused
+every other tile, so a punch from there was accepted and never came. They take
+any tile of the body now, and a punch that cannot start is refused at once.
+
+Test: `native_coop_remote_attack_completion --melee-approach` punches a fallen
+enemy from beside their second tile. With the old test on the body's own tile the
+order is refused.
