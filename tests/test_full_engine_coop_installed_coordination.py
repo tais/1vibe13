@@ -68,6 +68,13 @@ class CoordinationProbeTests(unittest.TestCase):
             with self.subTest(wrong=wrong[-160:]):
                 self.assertNotEqual(coordination.answer_problems("alone", wrong), [])
 
+    def test_the_leader_restarts_a_clock_that_only_stock_stopped(self):
+        campaign = {"compression_active": False, "paused": False, "pause_locked": False, "arrival": {"decision": 0}}
+        self.assertTrue(coordination.clock_stopped(campaign))
+        for change in ({"compression_active": True}, {"paused": True}, {"pause_locked": True}, {"arrival": {"decision": 3}}):
+            with self.subTest(change=change):
+                self.assertFalse(coordination.clock_stopped({**campaign, **change}))
+
     def test_the_stop_waits_for_the_last_line_said(self):
         line = "[co-op talk test] panel=0 dialogue={} queue-empty={} engaged=0 paused=1 char=0 quote=\n"
         self.assertFalse(coordination.talking(""))

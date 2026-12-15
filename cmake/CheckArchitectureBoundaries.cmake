@@ -9510,6 +9510,58 @@ require_ordered_fragments(coop_campaign_box_source
   "KeepCampaignBoxPress(CampaignBox::Surrender, surrender.offer);"
   "const CampaignBoxEvent read = ReadCampaignBoxEvent(event, true);"
   "FeedCampaignBox(SurrenderInput, read.yes ? Key::Surrender : Key::Fight, read,")
+# While a decision stands the tactical panel is still drawn under its box, and
+# it refuses a frame with nobody selected while the player owns a merc. An
+# emptied controller made every frame fail: the view was rebuilt without end,
+# the box never came and nobody could answer a surrender offer.
+extract_brace_bounded_slice(coop_campaign_box_source "void HandleFullEngineCoopClientInput() noexcept"
+  coop_campaign_box_handler "Cannot bound the co-op client's input")
+set(coop_campaign_box_hold "Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});")
+require_ordered_fragments(coop_campaign_box_handler
+  "A standing decision must hold the controller and keep the selected merc for the panel under its box"
+  "if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))" "${coop_campaign_box_hold}" "while (DequeueEvent(&event))"
+  "if (CaptureFullEngineCoopClientBattleNoticeControls(notice))" "${coop_campaign_box_hold}" "while (DequeueEvent(&event))"
+  "if (CaptureFullEngineCoopClientSurrenderControls(surrender))" "${coop_campaign_box_hold}" "while (DequeueEvent(&event))"
+  "if (!presentationReady)" "Controller.synchronize(FullEngineCoopClientControllerView{})")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_campaign_box_controller)
+extract_brace_bounded_slice(coop_campaign_box_controller "void FullEngineCoopClientController::hold(\n\tconst FullEngineCoopClientControllerView& view) noexcept"
+  coop_campaign_box_hold_slice "Cannot bound the controller's hold")
+require_ordered_fragments(coop_campaign_box_hold_slice
+  "A held controller must follow the view and close every mode"
+  "synchronize(view);" "cancelDestinationEntry();" "cancelActionCursor();" "cancelDoorSelection();"
+  "cancelFirstAidSelection();" "closeInventory();")
+# The Meanwhile scene waits for a merc's line to end, and that end releases the
+# scene's pause lock. The held scene takes a free lock again; without that the
+# server stopped itself. It never takes another owner's lock.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMeanwhile.cpp" coop_meanwhile_lock_raw)
+strip_cxx_comments(coop_meanwhile_lock_raw coop_meanwhile_lock_source)
+extract_brace_bounded_slice(coop_meanwhile_lock_source "bool DeferDedicatedCoopMeanwhile() noexcept"
+  coop_meanwhile_lock "Cannot bound the held Meanwhile scene")
+require_ordered_fragments(coop_meanwhile_lock
+  "A held Meanwhile scene must take its free pause lock again before its context is judged"
+  "if (bound->failure_) return true;"
+  "if (gfMeanwhileTryingToStart && !gfInMeanwhile && !PauseStateLocked()) LockPauseState(6);"
+  "if (!NativeContext())" "bound->notice_ = {")
+string(FIND "${coop_meanwhile_lock}" "UnLockPauseState(" coop_meanwhile_unlock_position)
+if(NOT coop_meanwhile_unlock_position EQUAL -1)
+  message(FATAL_ERROR "A held Meanwhile scene must never release a pause lock")
+endif()
+file(READ "${SOURCE_ROOT}/tests/native_coop_meanwhile_tests.cpp" coop_meanwhile_lock_tests)
+require_ordered_fragments(coop_meanwhile_lock_tests
+  "The Meanwhile fixture must cover a merc's line ending before the scene and another owner's lock"
+  "if (afterLine)" "UnLockPauseState(); UnPauseGame();" "if (foreignLock)" "LockPauseState(8);" "CheckForMeanwhileOKStart();"
+  "!state.pending() && state.failure() && guiLockPauseStateLastReasonId == 8")
+file(READ "${SOURCE_ROOT}/CMakeLists.txt" coop_meanwhile_lock_cmake)
+require_ordered_fragments(coop_meanwhile_lock_cmake
+  "The Meanwhile lock cases must stay registered"
+  "native_coop_meanwhile_tests --after-a-line" "native_coop_meanwhile_tests --foreign-lock")
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_client_controller_tests.cpp" coop_campaign_box_controller_tests)
+require_ordered_fragments(coop_campaign_box_controller_tests
+  "The held controller's test must check the real panel rule"
+  "BuildFullEngineCoopClientPresentationControlFeedbackPlan(snapshot, input, plan)"
+  "void TestStandingDecisionClosesModesAndKeepsTheMerc()" "controller.hold(view);"
+  "PanelAccepts(snapshot, controller)" "!PanelAccepts(snapshot, controller)"
+  "\tTestStandingDecisionClosesModesAndKeepsTheMerc();")
 foreach(coop_campaign_box_forbidden IN ITEMS
     "bool RenderMeanwhile(" "bool RenderBattleNotice(" "bool RenderSurrender("
     "S: skip scene" "C: continue" "N: continue fighting" "Enter: confirm   Esc: cancel")
@@ -51704,7 +51756,8 @@ require_ordered_fragments(wall2_probe_build "The wall 2 installed probe's helper
   "-p test_full_engine_coop_installed_coordination.py)")
 extract_brace_bounded_slice(wall2_fixture "void PollCoordinationSeed()" wall2_fixture_slice "Cannot bound the wall 2 seeding hook")
 require_ordered_fragments(wall2_fixture_slice "The wall 2 seeding hook must stay opt-in and only split the squad and garrison the sector"
-  "std::getenv(\"JA2_COOP_ENTRY_COORDINATION\")" "ApplyDedicatedCoopAssignment(members[i]," "battle.ubNumTroops = 3;")
+  "std::getenv(\"JA2_COOP_ENTRY_COORDINATION\")" "ApplyDedicatedCoopAssignment(members[i]," "battle.ubNumTroops = 3;"
+  "if (std::getenv(\"JA2_COOP_ENTRY_AMBUSH\")) gfAutoAmbush = TRUE;")
 foreach(wall2_fixture_forbidden IN ITEMS "AnswerDedicatedCoopArrivalCoordination" "StartDedicatedCoopTravel" "PlanHeadlessSimultaneousArrival")
   string(FIND "${wall2_fixture_slice}" "${wall2_fixture_forbidden}" wall2_fixture_forbidden_at)
   if(NOT wall2_fixture_forbidden_at EQUAL -1)

@@ -42,6 +42,12 @@ class FullEngineCoopClientController final
 public:
 	void synchronize(
 		const FullEngineCoopClientControllerView& view) noexcept;
+	// A standing decision (a Meanwhile scene, a battle's notice, a surrender
+	// offer) takes every key and click: targeting, the door menu, first aid
+	// and the inventory close. The selected merc stays, because the tactical
+	// panel is still drawn under the decision's box and refuses a frame with
+	// nobody selected while this player owns a merc.
+	void hold(const FullEngineCoopClientControllerView& view) noexcept;
 
 	bool ready(const FullEngineCoopClientControllerView& view) const noexcept;
 	bool actionsEnabled(

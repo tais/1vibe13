@@ -2208,6 +2208,9 @@ void PollCoordinationSeed()
 		unsigned(two.slot), unsigned(two.incarnation), unsigned(other->ubGroupSize),
 		unsigned(NumNonPlayerTeamMembersInSector(9, 1, MILITIA_TEAM)), unsigned(NumEnemiesInAnySector(9, 2, 0)), GetWorldTotalMin());
 	std::fflush(stdout);
+	// JA2_COOP_ENTRY_AMBUSH=1: stock's auto-ambush switch instead of its chance roll.
+	// It needs an army on the move that outnumbers the squads, not a garrison.
+	if (std::getenv("JA2_COOP_ENTRY_AMBUSH")) gfAutoAmbush = TRUE;
 }
 
 std::chrono::steady_clock::time_point takenAt{};
@@ -2332,13 +2335,16 @@ void PollControlledBattleTrigger()
 			!requestedWorld || !requestedTurn)
 		{ Finish(false, "invalid starter victory trigger"); return; }
 		input.close();
-		// One seeded victory per loaded battle world; each trigger is consumed
-		// under its own name and can never be replayed for the same world.
-		static std::uint64_t lastSeededWorld = 0;
+		// One seeded victory per turn of a loaded battle world; each trigger is
+		// consumed under its own name and can never be replayed. A later turn of
+		// the same world is stock's second wave: when the last enemy falls and
+		// the army knows of the mercs, troops from next door come at once.
+		static std::uint64_t lastSeededWorld = 0, lastSeededTurn = 0;
 		static unsigned consumed = 0;
 		std::filesystem::rename(trigger, "controlled-battle-trigger.consumed." + std::to_string(++consumed));
-		if (requestedWorld <= lastSeededWorld) { Finish(false, "repeated starter victory trigger for one world"); return; }
-		lastSeededWorld = requestedWorld;
+		if (requestedWorld < lastSeededWorld || (requestedWorld == lastSeededWorld && requestedTurn <= lastSeededTurn))
+		{ Finish(false, "repeated starter victory trigger for one turn"); return; }
+		lastSeededWorld = requestedWorld; lastSeededTurn = requestedTurn;
 		const auto world = CaptureJa2TacticalWorld();
 		const char* const notIdle =
 			!world.loaded ? "no world loaded" :

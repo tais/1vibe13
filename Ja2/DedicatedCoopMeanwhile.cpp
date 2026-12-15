@@ -53,7 +53,19 @@ bool DeferDedicatedCoopMeanwhile() noexcept
 	if (!bound || !IsDedicatedCoopProcess() || is_networked || is_client || is_server) return false;
 	InterruptTime(); StopTimeCompression(); PauseGame();
 	if (bound->failure_) return true;
-	if (!NativeContext()) { bound->failure_ = "invalid native meanwhile context"; return true; }
+	// BeginMeanwhile locked the pause (reason 6). A merc's line that was being
+	// said then released that lock when it ended (HandleDialogue), and stock
+	// only asks once nobody talks. Stock's message box would lock the pause
+	// again; the held scene does the same. Another owner's lock is left alone.
+	if (gfMeanwhileTryingToStart && !gfInMeanwhile && !PauseStateLocked()) LockPauseState(6);
+	if (!NativeContext())
+	{
+		std::printf("[dedicated] native meanwhile refused: scene=%u; trying=%d; running=%d; combat=%d; paused=%d; locked=%d; lock-reason=%u\n",
+			unsigned(gCurrentMeanwhileDef.ubMeanwhileID), int(gfMeanwhileTryingToStart), int(gfInMeanwhile),
+			int(IsJa2TacticalCombatActive()), int(GamePaused()), int(PauseStateLocked()), unsigned(guiLockPauseStateLastReasonId));
+		std::fflush(stdout);
+		bound->failure_ = "invalid native meanwhile context"; return true;
+	}
 	if (bound->notice_.id)
 	{
 		if (!SameContext(bound->notice_)) bound->failure_ = "overlapping native meanwhile scenes";

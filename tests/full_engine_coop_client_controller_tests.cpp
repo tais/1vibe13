@@ -1,5 +1,6 @@
 #include <Ja2/FullEngineCoopClientController.h>
 #include <Ja2/FullEngineCoopClientCommandTranslator.h>
+#include <Ja2/FullEngineCoopClientPresentationControlFeedback.h>
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
@@ -133,6 +134,50 @@ void TestSelectionUsesOnlyAssignedPresentActors()
 	CHECK(controller.selectPrevious(view) &&
 		controller.selectedActor() == (TacticalEntityId{2, 1}),
 		"previous selection wraps over absent assignments");
+}
+
+// What the tactical panel is drawn from while `controller` is held: the
+// player's mercs and the selected one, with no targeting mode.
+bool PanelAccepts(const TacticalWorldSnapshot& snapshot, const FullEngineCoopClientController& controller)
+{
+	FullEngineCoopClientPresentationControlFeedbackInput input;
+	input.currentWorldGeneration = snapshot.epoch();
+	input.assignedActors[0] = TacticalEntityId{1, 1};
+	input.assignedActors[1] = TacticalEntityId{2, 1};
+	input.assignedActorCount = 2;
+	input.selectedActor = controller.selectedActor();
+	FullEngineCoopClientPresentationControlFeedbackPlan plan;
+	return BuildFullEngineCoopClientPresentationControlFeedbackPlan(snapshot, input, plan);
+}
+
+void TestStandingDecisionClosesModesAndKeepsTheMerc()
+{
+	const TacticalWorldSnapshot snapshot = Snapshot();
+	const std::array<TacticalEntityId, 3> assigned{
+		TacticalEntityId{1, 1}, TacticalEntityId{2, 1},
+		TacticalEntityId{5, 1}};
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	CHECK(controller.selectNext(view) && controller.beginDestinationEntry(view) && controller.enteringDestination(),
+		"a destination is being typed for the second merc");
+	controller.hold(view);
+	CHECK(controller.selectedActor() == (TacticalEntityId{2, 1}) && !controller.enteringDestination() &&
+		!controller.targetingAttack() && !controller.selectingDoor() && !controller.selectingFirstAid() &&
+		!controller.inventoryOpen(), "a standing decision ends the typing and keeps the second merc");
+	CHECK(PanelAccepts(snapshot, controller), "the panel under the decision's box can be drawn");
+	controller.hold(view);
+	CHECK(controller.selectedActor() == (TacticalEntityId{2, 1}), "every later frame of the decision keeps the merc");
+	// An empty view is for a screen with no tactical view. With one, it left
+	// the panel undrawable: the view was rebuilt without end and the surrender
+	// box never came.
+	controller.synchronize(FullEngineCoopClientControllerView{});
+	CHECK(!PanelAccepts(snapshot, controller), "the panel refuses a frame with nobody selected");
+	controller.hold(FullEngineCoopClientControllerView{});
+	CHECK(!controller.selectedActor().valid(), "without a tactical view a decision selects nobody");
+	controller.hold(view);
+	CHECK(controller.selectedActor() == (TacticalEntityId{1, 1}) && PanelAccepts(snapshot, controller),
+		"a decision that meets a new view selects the player's first merc");
 }
 
 void TestExactActorSelectionValidatesIdentityAndModalState()
@@ -2500,6 +2545,7 @@ int main()
 	TestInventoryReadinessLossRevokesSourceWithoutExternalSynchronization();
 	TestInventoryOrdinaryEquipmentRemainsAuthorityValidated();
 	TestSelectionUsesOnlyAssignedPresentActors();
+	TestStandingDecisionClosesModesAndKeepsTheMerc();
 	TestExactActorSelectionValidatesIdentityAndModalState();
 	TestNumericMoveEntryProducesOneTypedRequest();
 	TestDirectGridMoveIsBoundedPureAndAuthorityGated();

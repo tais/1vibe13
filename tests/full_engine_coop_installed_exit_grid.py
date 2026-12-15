@@ -35,6 +35,7 @@ from full_engine_coop_installed_peaceful_sector import (
     GO_TO_SECTOR, RETURNING_MARKER, _input, _secured_marker_sectors, _ui, press_exit_ok, return_from_secured_sector,
     wait_exit_menu,
 )
+from full_engine_coop_installed_turns import _candidate as turn_candidate
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
     client_command, free_loopback_port, installed_content_roots, log_text, make_private_directory, make_run_root,
@@ -163,6 +164,68 @@ def seed_victory(server_root, states, sequence):
         os.fsync(output.fileno())
     os.link(temporary, server_root / "controlled-battle-trigger.txt")
     return {"world": states[0]["world"], "turn_serial": states[0]["turn_serial"], "sequence": sequence}
+
+
+def players_may_act(states):
+    """Both clients show the same battle world with the players to move: not a fight on the enemy's turn,
+    as after an ambush, nor an interrupt."""
+    return (len(states) == 2 and all(state.get("ready") and not state["commands_blocked"] and not state["interrupt_phase"] and
+                                     not (state["turn_based"] and state["in_combat"] and state["team"] != 0) for state in states) and
+            (states[0]["world"], states[0]["turn_serial"]) == (states[1]["world"], states[1]["turn_serial"]))
+
+
+def second_wave(states, won_turn):
+    """Both clients are in combat again in a later turn than the seeded win's: stock's second wave."""
+    return len(states) == 2 and all(state.get("ready") and state["in_combat"] and state["turn_serial"] > won_turn
+                                    for state in states)
+
+
+def interrupt_to_pass(states, passed):
+    """The client and merc whose vote a granted player interrupt still waits for, or None. `passed` holds
+    the (grant, merc) votes already given: the server holds the enemy's turn until every such merc passed."""
+    if len(states) != 2 or any(not state.get("ready") or state["interrupt_phase"] != 2 for state in states):
+        return None
+    serial = states[0]["interrupt_serial"]
+    if states[1]["interrupt_serial"] != serial:
+        return None
+    return turn_candidate(states, 0, interrupt=True, completed={merc for grant, merc in passed if grant == serial})
+
+
+def wait_players_turn(probes, guard, timeout, evidence=None):
+    """The states of both clients once the players may act: the seeded victory needs an idle battle. A fight
+    that opens on the enemy's turn can hold for the players: they pass each interrupt they are granted
+    (evidence "passes") and fight on when the army offers surrender (evidence "surrender_answers")."""
+    from full_engine_coop_installed_surrender import answer_if_offered
+    evidence = {} if evidence is None else evidence
+    deadline = time.monotonic() + timeout
+    states, passed = None, set()
+    while time.monotonic() < deadline:
+        states = _states(probes, deadline, guard)
+        if players_may_act(states):
+            return states
+        waiting = interrupt_to_pass(states, passed)
+        if waiting:
+            sender, merc = waiting
+            serial = states[0]["interrupt_serial"]
+            reply = probes[sender].receive(probes[sender].send("PASS_INTERRUPT", *merc, serial),
+                                           ("pass_interrupt", "error"), deadline, guard)
+            if reply.get("kind") == "pass_interrupt" and reply.get("submitted"):
+                passed.add((serial, merc))
+            evidence.setdefault("passes", []).append({"serial": serial, "client": sender, "merc": list(merc), "reply": reply})
+        elif all(state.get("ready") and state["in_combat"] and state["team"] != 0 for state in states):
+            answer_if_offered(probes, guard, deadline, "continue-fighting", evidence)
+        time.sleep(0.3)
+    turn = [{key: state.get(key) for key in ("world", "turn_serial", "team", "in_combat", "commands_blocked", "interrupt_phase")}
+            for state in states or []]
+    raise SmokeFailure(f"the players never got to act in the battle: {turn}")
+
+
+def battle_view(state):
+    """What a client shows of the fight: whose turn, the interrupt, and every merc's and visible enemy's life."""
+    view = {key: state.get(key) for key in ("ready", "world", "turn_serial", "team", "turn_based", "in_combat",
+                                            "commands_blocked", "interrupt_phase", "interrupt_serial")}
+    view["life"] = {f"{actor['slot']}{'!' if actor['hostile'] else ''}": actor["life"] for actor in state.get("actors", [])}
+    return view
 
 
 def exit_grids(server, destination):

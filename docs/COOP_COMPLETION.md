@@ -9106,9 +9106,11 @@ Evidence (headless, 1366x768):
   drassen_militia and assignment_done (notices observed), and the 11.24 and
   S5d boxes, whose drawing now shares the code: auto_bandage, hand_over and
   time_lead.
-- Not run live: the surrender offer and the tactical defeat and capture
-  notices. Their probes run inside longer battle chains (a seeded defeat, a
-  surrender offer); the helpers they use are covered by unit tests only.
+- Not run live at the time: the surrender offer and the tactical defeat and
+  capture notices. The surrender box then turned out never to appear in a
+  battle; see "Decisions over the tactical view" near the end of this file. The
+  defeat and capture notices over the tactical view are still covered by unit
+  tests only.
 
 ## 11.26: leaving a sector asks in stock's "Exiting Sector" menu
 
@@ -11745,3 +11747,68 @@ Open, not fixed here (older than wall 2):
   last save standing. Seen when the probe stopped right after the second
   squad's arrival line (`ja2-coop-coordination-alone-ge3fi6hb`). The probe now
   waits for the line to end. The fix is a bounded wait at shutdown.
+
+## Decisions over the tactical view, and a Meanwhile scene during a merc's line
+
+Two faults in code that was already pushed, both found by forcing wall 2's
+battle to open as an ambush.
+
+### The surrender box never appeared
+
+When the army offered surrender during a battle, nobody could answer. The
+client emptied its controller while a decision stood, so no merc was selected.
+The tactical panel is still drawn under the box and refuses a frame with nobody
+selected while the player owns a merc. Every frame failed ("passive
+control-feedback refresh failed", about 5000 times in four minutes), the view
+was rebuilt without end, the box was never drawn, and the server waited for an
+answer that could not come. A battle's notice, and a Meanwhile scene over a
+loaded sector, take the same path.
+
+Now `FullEngineCoopClientController::hold` closes the targeting modes, the door
+menu, first aid and the inventory, and keeps the selected merc. All three
+decisions use it.
+
+### A Meanwhile scene that starts while a merc talks stopped the server
+
+`BeginMeanwhile` locks the pause (reason 6). Stock asks only once nobody talks,
+and the end of a merc's line releases the pause lock (`HandleDialogue`). Stock's
+message box then locks it again. Co-op's held scene did not: it found no lock
+and stopped the server ("invalid native meanwhile context", exit 2). It now
+takes the lock again when it is free. Another owner's lock is left alone and
+still stops the run; the log line now names what it found.
+
+Tests:
+- `TestStandingDecisionClosesModesAndKeepsTheMerc` checks the held controller
+  against the panel's real rule, with the old empty view as the failing case.
+- `native_coop_meanwhile_tests --after-a-line` ends a line before the scene is
+  asked; without the fix it fails with no pending scene. `--foreign-lock`:
+  another owner's lock is not taken.
+- `full_engine_coop_installed_coordination.py --ambush` (new option): the test
+  host turns on stock's `gfAutoAmbush`, so the battle starts on the army's
+  turn. The probe passes granted interrupts, answers a surrender offer with NO
+  through the box, and wins again when stock sends troops from next door.
+  Runs of 2026-12-15, evidence under `coop-artifacts/probe-evidence/`:
+  - YES, both squads: `ja2-coop-coordination-together-ambush-641j838_`
+    (surrender answered, 5 interrupt passes, a second wave), `-20wgwf_r` (a
+    second wave) and `-ixctv4ip`.
+  - NO, the first squad alone: `ja2-coop-coordination-alone-ambush-tajxbcp4`
+    and `-a8oq5r7i`, both with the surrender answered and, on the way back, the
+    Meanwhile scene skipped.
+- Before the fixes: two runs looped on the missing box, and
+  `ja2-coop-coordination-alone-ambush-68_ux_nt` stopped on the Meanwhile scene
+  while a merc's line ended.
+
+The ambush is a real fight with real dice. In one run of six the army killed
+both mercs of the lone squad before the host could seed the win, and the probe
+reports that as a failure ("native starter victory failed to resolve").
+
+Stock behaviour worth knowing: when the last enemy falls and the army knows of
+the mercs, waiting troops from next door enter at once
+(`AddPossiblePendingEnemiesToBattle`). Combat mode ends first, so for some
+seconds the fight looks won while wounded mercs go on bleeding; then it starts
+again. The sector counts as secured only after the last wave.
+
+Ratchet: new rules pin the held controller on all three decisions, what it
+closes, the retaken lock and its order, and the test cases. Two plants in a
+scratch copy, each caught: the old empty view in the surrender branch, and the
+lock taken over from another owner.

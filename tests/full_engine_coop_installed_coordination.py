@@ -20,6 +20,10 @@ nobody could answer it and the campaign never moved again.
                      NO). The second squad walks into the won sector later, with
                      no question left.
 
+  --ambush           The army lies in wait in B9 (stock's own auto-ambush
+                     switch): the battle opens on the enemy's turn. The players
+                     pass the interrupts they are granted until it is theirs.
+
 The battle is entered and won (seeded victory), everyone returns to the map and
 the stop's checkpoint must be clean.
 
@@ -37,7 +41,9 @@ from full_engine_coop_installed_campaign import (
     require_applied, validate_ui, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_contracts import skip_scene
-from full_engine_coop_installed_exit_grid import seed_victory, tactical_counts, wait_count, wait_tactical
+from full_engine_coop_installed_exit_grid import (
+    battle_view, second_wave, seed_victory, tactical_counts, wait_count, wait_players_turn, wait_tactical,
+)
 from full_engine_coop_installed_map_team import NAME_CELL, cell
 from full_engine_coop_installed_movement import _Probe, _states
 from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors, return_from_secured_sector
@@ -52,6 +58,7 @@ CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 TIME_PAUSE, TIME_FIVE_MINUTES, TIME_SIXTY_MINUTES = 1, 2, 4
 TOGETHER, ALONE = 24, 25
 COORDINATE, BATTLE = 2, 3
+AMBUSHES = (3, 11)  # ENEMY_AMBUSH_CODE, and the one a good squad leader may deploy in
 STAGE_PENDING, STAGE_PREPARED, STAGE_REINFORCEMENTS = 1, 2, 3
 MINUTES_APART = 10
 QUESTION = ("Enemies have been detected in sector B9 and another squad is about to arrive."
@@ -77,6 +84,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--answer", choices=("together", "alone"), default="together")
     parser.add_argument("--resume-while-waiting", action="store_true",
                         help="together only: stop everything while the first squad waits, then resume")
+    parser.add_argument("--ambush", action="store_true", help="the B9 battle opens as an ambush")
     parser.add_argument("--fixture-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_entry")
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
@@ -232,10 +240,17 @@ def wait_quiet(server, guard, timeout):
         time.sleep(0.2)
 
 
+def clock_stopped(campaign):
+    """Stock stopped the clock and nothing holds it: no pause, no lock, no decision."""
+    return not (campaign["compression_active"] or campaign["paused"] or campaign["pause_locked"] or
+                campaign["arrival"]["decision"])
+
+
 def walk_in(probes, identity, guard, timeout, evidence):
     """Runs the clock until squad `identity` stands in the won sector; returns the time leader. The battle
-    was the campaign's first, so stock's Meanwhile scene comes on the way: a player skips it. A question
-    about this arrival fails the run."""
+    was the campaign's first, so stock's Meanwhile scene comes on the way: a player skips it. A wounded
+    merc's death on the way stops the clock, as in stock: the leader starts it again. A question about
+    this arrival fails the run."""
     deadline = time.monotonic() + timeout
     leader = leader_of(probes, guard, timeout)
     apply_time(probes[leader], TIME_FIVE_MINUTES, deadline, guard)
@@ -248,6 +263,9 @@ def walk_in(probes, identity, guard, timeout, evidence):
             raise SmokeFailure(f"the second squad's arrival asked again: {arrival}")
         if not on_the_road(identity)(snapshot):
             return leader
+        if clock_stopped(snapshot["campaign"][0]):
+            apply_time(probes[leader], TIME_FIVE_MINUTES, deadline, guard)
+            evidence["clock_restarts"] = evidence.get("clock_restarts", 0) + 1
         time.sleep(0.2)
     raise SmokeFailure("the second squad never reached the won sector")
 
@@ -261,7 +279,7 @@ def main(argv=None):
     ja2_ini, configuration = selected_configuration(installed)
     roots = installed_content_roots(installed)
     yes = args.answer == "together"
-    variant = args.answer + ("-resume" if args.resume_while_waiting else "")
+    variant = args.answer + ("-resume" if args.resume_while_waiting else "") + ("-ambush" if args.ambush else "")
     run = Path(tempfile.mkdtemp(prefix=f"ja2-coop-coordination-{variant}-"))
     print(f"Installed coordination ({variant}) logs: {run}", flush=True)
     for name in ("server", "client-a", "client-b"):
@@ -272,14 +290,14 @@ def main(argv=None):
     supervisor = ProcessSupervisor()
     environment = process_environment()
     environment.pop("JA2_COOP_ENTRY_TEST_MODE", None)
+    seeds = {"JA2_COOP_ENTRY_COORDINATION": args.answer, **({"JA2_COOP_ENTRY_AMBUSH": "1"} if args.ambush else {})}
     timeout = args.timeout_seconds
     server = None
     earlier = ""
     try:
         port = free_loopback_port()
         server = supervisor.start("server", server_command(fixture, run / "server-state", port, "new"), run / "server",
-                                  dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory",
-                                       JA2_COOP_ENTRY_COORDINATION=args.answer))
+                                  dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory", **seeds))
         wait_for_marker(server, f"[dedicated] co-op campaign created; admission listening on 127.0.0.1:{port}", timeout)
         clients = [supervisor.start(name, client_command(client_exe, run / f"{name}-state", port), run / name,
                                     environment, driven=True) for name in ("client-a", "client-b")]
@@ -289,13 +307,22 @@ def main(argv=None):
         guard = qualification_guard(server, clients, planned_reconnects=2)
         probes = [_Probe(client) for client in clients]
 
-        def secure(sequence, previous):
-            seed_victory(run / "server", _states(probes, time.monotonic() + timeout, guard), sequence)
-            deadline = time.monotonic() + timeout
-            while not [value for value in _secured_marker_sectors(server) if value > previous]:
-                guard()
+        def secure(name, previous):
+            # Stock sends troops from next door at once when the last enemy falls and the army knows of
+            # the mercs: that second wave is a new fight in the same world, and is won the same way.
+            deadline, trail, waves = time.monotonic() + timeout, [], []
+            evidence.setdefault("after_victory", []).append({"waves": waves, "trail": trail})
+            secured = lambda: [value for value in _secured_marker_sectors(server) if value > previous]
+            while not secured():
+                states = _states(probes, deadline, guard)
+                view = battle_view(states[0])
+                if not trail or {**trail[-1], "at": 0} != {**view, "at": 0}:
+                    trail.append(dict(view, at=round(timeout - (deadline - time.monotonic()), 1)))
+                if not waves or (second_wave(states, waves[-1]["turn_serial"]) and not secured()):
+                    states = wait_players_turn(probes, guard, timeout, evidence)
+                    waves.append(seed_victory(run / "server", states, f"{name}.{len(waves) + 1}"))
                 if time.monotonic() > deadline:
-                    raise SmokeFailure("the seeded victory never secured the sector")
+                    raise SmokeFailure(f"the seeded victory never secured the sector ({len(waves)} waves)")
                 time.sleep(0.2)
 
         secure(1, 0)
@@ -397,6 +424,8 @@ def main(argv=None):
                                snapshot["campaign"][0]["arrival"]["stage"] >= STAGE_PREPARED)
         arrival = prepared["campaign"][0]["arrival"]
         evidence["battle"] = arrival
+        if args.ambush and arrival["encounter"] not in AMBUSHES:
+            raise SmokeFailure(f"the army did not ambush the squads: {arrival}")
         mercs = seeded["first_mercs"] + (seeded["second_mercs"] if yes else 0)
         if (arrival["stage"], arrival["x"], arrival["y"], arrival["involved"]) != (STAGE_PREPARED, 9, 2, mercs) or not arrival["native_enter"]:
             raise SmokeFailure(f"the B9 battle is not prepared for {mercs} mercs: {arrival}")

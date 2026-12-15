@@ -6283,8 +6283,9 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
 	{
 		BattleNoticeInput.reset(); SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
-		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
-		Controller.synchronize(FullEngineCoopClientControllerView{});
+		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
+		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
+		if (medicalFrame) return;
 		InputAtom event;
 		while (DequeueEvent(&event))
 		{
@@ -6309,8 +6310,9 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (CaptureFullEngineCoopClientBattleNoticeControls(notice))
 	{
 		SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
-		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
-		Controller.synchronize(FullEngineCoopClientControllerView{});
+		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
+		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
+		if (medicalFrame) return;
 		InputAtom event;
 		while (DequeueEvent(&event))
 		{
@@ -6335,8 +6337,9 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (CaptureFullEngineCoopClientSurrenderControls(surrender))
 	{
 		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
-		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
-		Controller.synchronize(FullEngineCoopClientControllerView{});
+		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
+		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
+		if (medicalFrame) return;
 		InputAtom event;
 		while (DequeueEvent(&event))
 		{

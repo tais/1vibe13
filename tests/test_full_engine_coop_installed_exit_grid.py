@@ -12,6 +12,66 @@ class Managed:
         self.lines = lines
 
 
+class PlayersTurnTests(unittest.TestCase):
+    """A seeded victory needs the players' turn: an ambush starts on the enemy's."""
+
+    def state(self, **change):
+        return dict({"ready": True, "world": 2, "turn_serial": 5, "team": 0, "turn_based": True, "in_combat": True,
+                     "commands_blocked": False, "interrupt_phase": 0}, **change)
+
+    def test_the_players_may_act_on_their_own_turn_or_in_real_time(self):
+        self.assertTrue(exit_grid.players_may_act([self.state(), self.state()]))
+        calm = self.state(team=1, in_combat=False, turn_based=False)
+        self.assertTrue(exit_grid.players_may_act([calm, calm]))
+        for change in ({"team": 1}, {"ready": False}, {"commands_blocked": True}, {"interrupt_phase": 2}, {"turn_serial": 6}, {"world": 3}):
+            with self.subTest(change=change):
+                self.assertFalse(exit_grid.players_may_act([self.state(), self.state(**change)]))
+        self.assertFalse(exit_grid.players_may_act([]))
+
+    def test_a_fight_in_a_later_turn_than_the_won_one_is_a_second_wave(self):
+        self.assertTrue(exit_grid.second_wave([self.state(), self.state()], 3))
+        for states, turn in (([self.state(), self.state()], 5), ([self.state(), self.state(in_combat=False)], 3),
+                             ([self.state(ready=False), self.state()], 3), ([self.state()], 3), ([], 3)):
+            with self.subTest(states=states, turn=turn):
+                self.assertFalse(exit_grid.second_wave(states, turn))
+
+    def test_the_wait_takes_the_first_playable_turn_and_names_a_fight_that_never_gets_there(self):
+        enemy, ours = self.state(team=1), self.state(turn_serial=6)
+        offered = mock.patch("full_engine_coop_installed_surrender.answer_if_offered", return_value=False)
+        with mock.patch.object(exit_grid, "_states", side_effect=[[enemy, enemy], [ours, ours]]), \
+                mock.patch.object(exit_grid.time, "sleep"), offered as answer:
+            self.assertEqual(exit_grid.wait_players_turn([], lambda: None, 5), [ours, ours])
+            self.assertEqual([call.args[3] for call in answer.call_args_list], ["continue-fighting"])
+        with mock.patch.object(exit_grid, "_states", return_value=[enemy, enemy]), mock.patch.object(exit_grid.time, "sleep"), offered:
+            with self.assertRaisesRegex(exit_grid.SmokeFailure, "never got to act"):
+                exit_grid.wait_players_turn([], lambda: None, 0.05)
+
+    def interrupted(self, *eligible, serial=4):
+        mercs = [{"slot": slot, "inc": 1, "life": 80, "active": True, "in_sector": True, "team": 0, "hostile": False,
+                  "interrupt_eligible": slot in eligible} for slot in (0, 1)]
+        return [self.state(interrupt_phase=2, interrupt_serial=serial, actors=mercs, assigned=[[owner, 1]]) for owner in (0, 1)]
+
+    def test_each_merc_with_an_interrupt_passes_once_per_grant(self):
+        both = self.interrupted(0, 1)
+        self.assertEqual(exit_grid.interrupt_to_pass(both, set()), (0, (0, 1)))
+        self.assertEqual(exit_grid.interrupt_to_pass(both, {(4, (0, 1))}), (1, (1, 1)))
+        self.assertIsNone(exit_grid.interrupt_to_pass(both, {(4, (0, 1)), (4, (1, 1))}))
+        self.assertEqual(exit_grid.interrupt_to_pass(both, {(3, (0, 1))}), (0, (0, 1)))
+        self.assertIsNone(exit_grid.interrupt_to_pass([self.state(), self.state()], set()))
+        self.assertIsNone(exit_grid.interrupt_to_pass([self.interrupted(0)[0], self.interrupted(0, serial=5)[1]], set()))
+
+    def test_the_wait_passes_an_interrupt_and_goes_on_to_the_players_turn(self):
+        ours = self.state(turn_serial=6)
+        probe = mock.Mock()
+        probe.receive.return_value = {"kind": "pass_interrupt", "submitted": True}
+        evidence = {}
+        with mock.patch.object(exit_grid, "_states", side_effect=[self.interrupted(1), self.interrupted(1), [ours, ours]]), \
+                mock.patch.object(exit_grid.time, "sleep"):
+            self.assertEqual(exit_grid.wait_players_turn([None, probe], lambda: None, 5, evidence), [ours, ours])
+        probe.send.assert_called_once_with("PASS_INTERRUPT", 1, 1, 4)
+        self.assertEqual([(one["client"], one["merc"], one["serial"]) for one in evidence["passes"]], [(1, [1, 1], 4)])
+
+
 class ExitGridTests(unittest.TestCase):
     def test_exit_grids_filter_by_destination(self):
         server = Managed([

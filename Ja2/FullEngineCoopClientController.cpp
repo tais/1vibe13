@@ -198,6 +198,17 @@ void FullEngineCoopClientController::synchronize(
 	cancelFirstAidSelection();
 }
 
+void FullEngineCoopClientController::hold(
+	const FullEngineCoopClientControllerView& view) noexcept
+{
+	synchronize(view);
+	cancelDestinationEntry();
+	cancelActionCursor();
+	cancelDoorSelection();
+	cancelFirstAidSelection();
+	closeInventory();
+}
+
 bool FullEngineCoopClientController::ready(
 	const FullEngineCoopClientControllerView& view) const noexcept
 {

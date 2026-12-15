@@ -56,7 +56,9 @@ int main(int argc, char** argv)
 	const bool stale = argc == 2 && std::strcmp(argv[1], "--stale") == 0;
 	const bool staleAfter = argc == 2 && std::strcmp(argv[1], "--stale-after-ack") == 0;
 	const bool nativeFailure = argc == 2 && std::strcmp(argv[1], "--native-failure") == 0;
-	if (argc > 2 || (argc == 2 && !stale && !staleAfter && !nativeFailure)) return 2;
+	const bool afterLine = argc == 2 && std::strcmp(argv[1], "--after-a-line") == 0;
+	const bool foreignLock = argc == 2 && std::strcmp(argv[1], "--foreign-lock") == 0;
+	if (argc > 2 || (argc == 2 && !stale && !staleAfter && !nativeFailure && !afterLine && !foreignLock)) return 2;
 	int failures = 0;
 #define CHECK(c, m) do { if (!(c)) { ++failures; std::fprintf(stderr, "FAIL %d: %s\n", __LINE__, m); } } while (0)
 	std::setbuf(stdout, nullptr);
@@ -124,7 +126,28 @@ int main(int argc, char** argv)
 	is_networked = false;
 	const auto randomBefore = GetGameSimulationRandomSource()->checkpoint();
 	CHECK(gpGroupList == nullptr && GetJa2CampaignEventQueue().empty(), "native fixture starts without movement groups or events");
+	if (afterLine)
+	{
+		// The scene began while a merc was saying a line. When the line ends,
+		// stock's HandleDialogue releases the pause lock and the clock.
+		UnLockPauseState(); UnPauseGame();
+		CHECK(gfMeanwhileTryingToStart && !GamePaused() && !PauseStateLocked(), "a finished line released the scene's lock");
+	}
+	if (foreignLock)
+	{
+		LockPauseState(8);
+		CheckForMeanwhileOKStart();
+		CHECK(!state.pending() && state.failure() && guiLockPauseStateLastReasonId == 8,
+			"another owner's pause lock is not taken over by the scene");
+		UnbindDedicatedCoopMeanwhileState(state);
+		ShutdownFileManager(); vfs::CVirtualFileSystem::shutdownVFS();
+		std::error_code removed; std::filesystem::remove_all(root, removed);
+		std::printf("native co-op meanwhile: %d failures\n", failures);
+		return failures ? 1 : 0;
+	}
 	CheckForMeanwhileOKStart();
+	CHECK(GamePaused() && PauseStateLocked() && guiLockPauseStateLastReasonId == 6,
+		"a held scene owns the pause lock, also after a merc's line");
 	CHECK(state.pending() && !state.failure() && DedicatedCoopMeanwhilePending() && gfMeanwhileTryingToStart && !gfInMeanwhile,
 		"actual native pre-cinematic hook holds the scene without opening a local dialog");
 	if (!state.pending()) return 1;
