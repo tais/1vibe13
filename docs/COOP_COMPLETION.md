@@ -12024,3 +12024,34 @@ Tests: `authoritative_ground_pickup` puts an item of each class under a merc;
 `coop_inventory_protocol` and the client's inventory panel take a plain item.
 With the old rule both native tests fail. Evidence: `ja2-coop-fought-battle-sjw533di`
 (a merc stepped on a dead one's tile in turn 130).
+
+### A merc who stopped on the way took no new order
+
+A merc who stops with route left (an enemy comes in sight, an interrupt, no
+points) keeps the route and a frozen walking pose. Stock takes a new order then.
+Co-op did not:
+
+- a new walk was refused ("unconsumed path"), and so was one for a cowering merc;
+- an order that turns the merc (shoot, throw, strike, turn, change stance) made
+  them walk the old route on. The shot never came, and the battle waited for it
+  for good;
+- a merc who had finished a crawl and was told to shoot or turn another way did so
+  lying in the crawling pose, without getting up. That shot never came either, so
+  crawling and then shooting froze a battle every time.
+
+Now a new walk replaces the old route, and the other orders end it first with
+stock's own stop, which costs no points, also when only the crawling pose is
+left. The same goes for what a battle leaves
+behind: it can end while a merc still has steps of an old route, and that merc
+then refused every walk in real time.
+
+Not changed: first aid, a pickup and moving items are still refused for such a
+merc until they get a walk, stance or turn order. A merc walking in real time
+still refuses another destination until they arrive.
+
+Tests: `native_coop_move_preflight` halts a real walk and then gives each order.
+Without the change the turn order alone walks the merc two tiles on, for 10
+points. Evidence: `ja2-coop-fought-battle-xuxmxxwx` (walks refused) and
+`-23dcfhlo` (a prone merc told to shoot crawled three tiles instead), and
+`-77jfj0sr` (two mercs refused 4944 walks after the battle went quiet), and
+`-o8o6nthu` and `-ye1mhoix` (a shot at the end of a crawl).

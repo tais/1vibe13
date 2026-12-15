@@ -15119,6 +15119,12 @@ int main( int argc, char** argv )
 			moveAdmissionDestination;
 		commandHostActor.pathing().pathIndex() = 0;
 		commandHostActor.pathing().pathSize() = 1;
+		// Route left and standing still is a halted walk, which gives way to a
+		// new order as in stock; a merc who is walking it keeps it.
+		const bool haltedRouteAccepted =
+			moveAdmissionState.canBeginMoveToGrid(
+				commandHostActorId, moveAdmissionDestination, WALKING, false, false);
+		commandHostActor.animationPlayback().state() = WALKING;
 		const bool activeRouteRejected =
 			!moveAdmissionState.canBeginMoveToGrid(
 				commandHostActorId, moveAdmissionDestination, WALKING, false, false);
@@ -15175,10 +15181,10 @@ int main( int argc, char** argv )
 				moveAdmissionCostsBefore.data(), moveAdmissionCostBytes);
 		if (!moveAdmissionPathAiExisted && moveAdmissionPathAiReady)
 			ShutDownPathAI();
-		CHECK(idleMoveAdmission && activeRouteRejected &&
+		CHECK(idleMoveAdmission && haltedRouteAccepted && activeRouteRejected &&
 		       completedRetainedAnimationAccepted && exhaustedMoveRejected &&
 		       moveAdmissionActorRestored,
-		       "production co-op movement admits idle/completed routes and rejects live or unaffordable routes");
+		       "production co-op movement admits idle/completed/halted routes and rejects live or unaffordable routes");
 
 		const bool liveAiTraversalContinuationOwned =
 			liveAiWindowTraversal.status ==

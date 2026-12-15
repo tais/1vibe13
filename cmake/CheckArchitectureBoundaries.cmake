@@ -8886,9 +8886,18 @@ require_ordered_fragments(coop_aid_walk_route_source
   "(gAnimControl[animationState].uiFlags & ANIM_MOVING) != 0 &&"
   "ShouldRetainMovementAnimationAtDestination("
   "gGameExternalOptions.fNoStandingAnimAdjustInCombat &&"
+  "bool TacticalActorRouteExecution::haltedEnRoute(const TacticalActor& actor) noexcept"
+  "const bool halted = IsJa2TacticalTurnBasedCombat() ? !moving || movement.outOfActionPoints()"
+  ": !moving && path.finalDestinationGrid() == actor.position().gridNo()"
+  "!movement.delayed() && !movement.delayedByNetwork() && !movement.continuedPathValid() &&"
   "bool TacticalActorRouteExecution::movementPausedEnRoute(const TacticalActor& actor) noexcept"
+  "const bool halted = haltedEnRoute(actor);"
+  "if (!halted && movementPausedEnRoute(actor)) return reject(TacticalMoveFailure::MovementPaused);"
+  "if (pathIndex < pathSize && !halted) return reject(TacticalMoveFailure::PathUnconsumed);"
   "const bool retainedLocomotion = retainedLocomotionAtDestination(actor);"
-  "if (!idleStance && !completedLocomotion && !retainedLocomotion)")
+  "const bool cowering = TacticalActorConditions::isCowering(actor) &&"
+  "actor.identity().bodyType() <= REGFEMALE && actor.roster().team() == gbPlayerNum;"
+  "if (!idleStance && !completedLocomotion && !retainedLocomotion && !haltedStride && !cowering)")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientAidWalk.h" coop_aid_walk_model_source)
 require_ordered_fragments(coop_aid_walk_model_source
   "The aid walk must wait for the applied walk and a still, settled medic beside the patient, then send once"
@@ -9226,7 +9235,7 @@ require_ordered_fragments(coop_stale_pause_route_source
   "bool TacticalActorRouteExecution::movementPausedEnRoute(const TacticalActor& actor) noexcept"
   "(path.pathIndex() < path.pathSize() ||"
   "(path.pathSize() != 0 && path.finalDestinationGrid() != actor.position().gridNo()));"
-  "if (movementPausedEnRoute(actor)) return reject(TacticalMoveFailure::MovementPaused);")
+  "if (!halted && movementPausedEnRoute(actor)) return reject(TacticalMoveFailure::MovementPaused);")
 # 10.4 (mouse): stock's mouse scrolling (ScrollWorld). The mouse resting on a
 # screen edge scrolls the view after stock's start wait, step by step, until
 # the map's limit (where the exit arrows take over); never under the door menu
@@ -52095,6 +52104,35 @@ require_ordered_fragments(inventory_authority_source
   "A refused inventory capture stops the server, so it must name its step"
   "return refuse(\"pocket object\");" "return refuse(\"items on the tile\");"
   "return refuse(\"items nearby\");" "return refuse(\"ground list\");")
+
+# A halted merc keeps its old route and its moving pose. An order that turns the
+# merc would walk that route on: the shot never came and the battle waited for it.
+require_ordered_fragments(coop_aid_walk_route_source
+  "Another order must end a halted walk and a finished one that still holds its moving pose"
+  "bool TacticalActorRouteExecution::endHaltedRoute(TacticalActor& actor)"
+  "if (!haltedEnRoute(actor) && !haltedMidStride(actor)) return false;"
+  "return stopAt(actor, actor.position().gridNo(), actor.position().direction());")
+file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_halted_order_source)
+require_ordered_fragments(coop_halted_order_source
+  "Every co-op order that turns or poses a merc must first end what is left of a halted walk"
+  "std::is_same<Command, ChangeStanceCommand>::value"
+  "(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);"
+  "(void)TacticalActorOrientation::changeStance(*soldier, value.stance);"
+  "std::is_same<Command, AimedFirearmAttackCommand>::value"
+  "if (gfDedicatedServer && !is_networked)"
+  "(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);"
+  "HandleItemFromWeaponConfigurationCommand("
+  "std::is_same<Command, SetFacingCommand>::value"
+  "if (value.authority == TacticalCommandAuthorityPolicy::DedicatedCoop)"
+  "(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);"
+  "(void)TacticalActorOrientation::setDesiredDirection(*soldier, value.direction);"
+  "TacticalActor* const soldier = ResolveAuthoritativeThrow(value);"
+  "(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);"
+  "TacticalActor* const soldier = ResolveAuthoritativeFireAtTile(value);"
+  "(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);"
+  "if (!ResolveAuthoritativeMeleeAttack(value, soldier, target, plan))"
+  "(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);"
+  "const UINT8 previousAction = soldier->pendingAction().action();")
 
 # A headless campaign has no player to dismiss first-visit help. Keep this
 # before all modal/help-preference handling without changing save-owned bits.

@@ -86,6 +86,7 @@
 #include "ai.h"
 
 extern BOOLEAN gfAutofireInitBulletNum;
+extern BOOLEAN gfDedicatedServer;
 
 namespace
 {
@@ -3121,6 +3122,7 @@ namespace
 							const INT16 cost = GetAPsToChangeStance(soldier, value.stance);
 							if (cost < 0 || !EnoughPoints(soldier, cost, 0, FALSE))
 								return CommandDisposition::Discard;
+							(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
 							// An explicit player posture is not a continuation of a
 							// movement turn's already-paid prone transition.
 							soldier->animationActivity().turningFromProneMode() = TURNING_FROM_PRONE_OFF;
@@ -3196,6 +3198,8 @@ namespace
 				(void)target;
 				if (!BeginDedicatedCoopAttack(sequence, *soldier))
 					return CommandDisposition::Discard;
+				if (gfDedicatedServer && !is_networked)
+					(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
 				const INT8 previousAimTime = soldier->aiPlanning().aimTime();
 				const INT8 previousShownAimTime =
 					soldier->aiPlanning().shownAimTime();
@@ -3514,9 +3518,12 @@ namespace
 				// Revalidation accepts zero-route locomotion only at the native
 				// retained arrival boundary. Seed the new first tile while preserving
 				// the old movement pose for native run-start AP accounting.
+				// A merc halted with route left starts a new stride too, as
+				// stock's move click asks for (forceRestart is fNoAPToFinishMove).
 				const bool restartRetainedLocomotion =
 					value.authority == TacticalCommandAuthorityPolicy::DedicatedCoop &&
-					soldier->pathing().pathSize() == 0 &&
+					(soldier->pathing().pathSize() == 0 ||
+						TacticalActorRouteExecution::haltedEnRoute(*soldier)) &&
 					(gAnimControl[soldier->animationPlayback().state()].uiFlags & ANIM_MOVING) != 0;
 				// The legacy route entry rejects an index at its fixed capacity.
 				// Only after dedicated revalidation may a fully consumed buffer be
@@ -3554,6 +3561,8 @@ namespace
 					ResolveCoopAuthorizedLegacyCommandActor(
 						value.soldier, value.source, value.authority))
 				{
+					if (value.authority == TacticalCommandAuthorityPolicy::DedicatedCoop)
+						(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
 					if (value.eventPolicy == TacticalEventPolicy::LocalOnly)
 						(void)TacticalActorOrientation::setDesiredDirection(*soldier, value.direction);
 					else
@@ -3762,6 +3771,7 @@ namespace
 			{
 				TacticalActor* const soldier = ResolveAuthoritativeThrow(value);
 				if (!soldier) return CommandDisposition::Discard;
+				(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
 				const INT8 previousAimTime = soldier->aiPlanning().aimTime();
 				soldier->aiPlanning().aimTime() = 0;
 				const INT32 result = HandleItemFromWeaponConfigurationCommand(
@@ -3795,6 +3805,7 @@ namespace
 				TacticalActor* const soldier = ResolveAuthoritativeFireAtTile(value);
 				if (!soldier || !BeginDedicatedCoopAttack(sequence, *soldier))
 					return CommandDisposition::Discard;
+				(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
 				const INT8 previousAimTime = soldier->aiPlanning().aimTime();
 				const INT8 previousShownAimTime = soldier->aiPlanning().shownAimTime();
 				soldier->aiPlanning().aimTime() = static_cast<INT8>(value.aimTime);
@@ -3838,6 +3849,7 @@ namespace
 				if (walkUp ? !BeginDedicatedCoopMeleeApproach(sequence, *soldier, plan.strikeGrid, plan.direction)
 					: !BeginDedicatedCoopAttack(sequence, *soldier))
 					return CommandDisposition::Discard;
+				(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
 				const INT8 previousAimTime = soldier->aiPlanning().aimTime();
 				const INT8 previousShownAimTime = soldier->aiPlanning().shownAimTime();
 				const UINT8 previousAction = soldier->pendingAction().action();

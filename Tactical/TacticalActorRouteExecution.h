@@ -41,6 +41,20 @@ namespace TacticalActorRouteExecution
 	// the next route starts from it without the run restart surcharge, and
 	// stock's pending first aid (MERC_GIVEAID) begins from it.
 	[[nodiscard]] bool retainedLocomotionAtDestination(const TacticalActor& actor) noexcept;
+	// In turn-based combat a merc stops with route left: out of points, at the
+	// sight of an enemy, for an interrupt, or pressed to the ground by fire. They
+	// stand still (the out-of-AP marker holds a moving pose; any other pose is an
+	// idle one) and keep the rest of the old route. Stock's next move click
+	// simply plans a new route from their tile (Turn Based Input.cpp,
+	// C_MOVE_MERC). A wait for a tile or other pending movement is not a halt.
+	// A battle that ends leaves the same rest behind in real time.
+	[[nodiscard]] bool haltedEnRoute(const TacticalActor& actor) noexcept;
+	// Drops what is left of a halted walk before another order of the player's:
+	// turning a merc who still holds a moving pose would walk the old route on.
+	// Also ends the moving pose itself when the route is finished: out of a crawl
+	// a merc turns on the ground and never reaches the pose the order waits for.
+	// Stock's own stop, without cost. False when the merc was not halted.
+	bool endHaltedRoute(TacticalActor& actor);
 	// Dedicated co-op admission and immediate execution revalidation. This
 	// checks a fresh ordinary route without changing actor, path policy or RNG;
 	// with exitGridPath, stock's exit-walk route, accepted only to an exit tile
