@@ -2163,6 +2163,23 @@ void PollReinforcementBattleSeed()
 	std::fflush(stdout);
 }
 
+// Puts half of the A9 squad in squad 2, through co-op's own assignment.
+bool SplitA9Squad(GROUP*& squad, GROUP*& other)
+{
+	squad = other = nullptr;
+	for (GROUP* group = gpGroupList; group && !squad; group = group->next)
+		if (group->usGroupTeam == OUR_TEAM && !group->fVehicle && group->pPlayerList && !group->fBetweenSectors &&
+			group->ubSectorX == 9 && group->ubSectorY == 1 && !group->ubSectorZ) squad = group;
+	std::vector<TacticalEntityId> members;
+	for (PLAYERGROUP* member = squad ? squad->pPlayerList : nullptr; member; member = member->next)
+		if (TacticalActor* actor = ResolvePlayerGroupMember(member)) members.push_back(GetJa2TacticalEntityId(*actor));
+	for (std::size_t i = members.size() / 2; i < members.size(); ++i)
+		if (ApplyDedicatedCoopAssignment(members[i], static_cast<std::uint8_t>(DedicatedCoopAssignmentKind::Squad), 2) ==
+			DedicatedCoopAssignmentCode::Applied)
+			if (TacticalActor* actor = ResolveJa2TacticalEntity(members[i])) other = GetGroup(actor->deployment().groupId());
+	return members.size() >= 2 && other && other != squad;
+}
+
 // Fixture-only (JA2_COOP_ENTRY_COORDINATION=together|alone, starter-victory
 // mode): once the players are back on the worldless map, an army garrison
 // holds B9 and half of the A9 squad is put in squad 2 (co-op's own
@@ -2178,19 +2195,8 @@ void PollCoordinationSeed()
 		DedicatedCoopArrivalDecisionPending() || StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled ||
 		NumEnemiesInAnySector(9, 1, 0)) return;
 	seeded = true;
-	GROUP* squad = nullptr;
-	for (GROUP* group = gpGroupList; group && !squad; group = group->next)
-		if (group->usGroupTeam == OUR_TEAM && !group->fVehicle && group->pPlayerList && !group->fBetweenSectors &&
-			group->ubSectorX == 9 && group->ubSectorY == 1 && !group->ubSectorZ) squad = group;
-	std::vector<TacticalEntityId> members;
-	for (PLAYERGROUP* member = squad ? squad->pPlayerList : nullptr; member; member = member->next)
-		if (TacticalActor* actor = ResolvePlayerGroupMember(member)) members.push_back(GetJa2TacticalEntityId(*actor));
-	GROUP* other = nullptr;
-	for (std::size_t i = members.size() / 2; i < members.size(); ++i)
-		if (ApplyDedicatedCoopAssignment(members[i], static_cast<std::uint8_t>(DedicatedCoopAssignmentKind::Squad), 2) ==
-			DedicatedCoopAssignmentCode::Applied)
-			if (TacticalActor* actor = ResolveJa2TacticalEntity(members[i])) other = GetGroup(actor->deployment().groupId());
-	if (members.size() < 2 || !other || other == squad) { Finish(false, "coordination fixture could not make two squads"); return; }
+	GROUP *squad = nullptr, *other = nullptr;
+	if (!SplitA9Squad(squad, other)) { Finish(false, "coordination fixture could not make two squads"); return; }
 	const bool militia = std::strcmp(mode, "alone") == 0;
 	if (militia)
 	{
@@ -2202,15 +2208,129 @@ void PollCoordinationSeed()
 	battle.ubNumAdmins = battle.ubNumElites = battle.ubNumTanks = battle.ubNumJeeps = battle.ubNumRobots = 0;
 	battle.ubNumTroops = 3;
 	StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 2)].fEnemyControlled = TRUE;
+	// JA2_COOP_ENTRY_AMBUSH=1: stock's auto-ambush switch instead of its chance roll.
+	// It needs an army on the move that outnumbers the squads, not a garrison.
+	if (std::getenv("JA2_COOP_ENTRY_AMBUSH")) gfAutoAmbush = TRUE;
 	const auto one = GetJa2StrategicGroupId(squad->ubGroupID), two = GetJa2StrategicGroupId(other->ubGroupID);
 	std::printf("[co-op entry test] coordination seeded: mode=%s; first=%u:%u (%u mercs); second=%u:%u (%u mercs); "
 		"militia_a9=%u; enemies_b9=%u; minute=%u\n", mode, unsigned(one.slot), unsigned(one.incarnation), unsigned(squad->ubGroupSize),
 		unsigned(two.slot), unsigned(two.incarnation), unsigned(other->ubGroupSize),
 		unsigned(NumNonPlayerTeamMembersInSector(9, 1, MILITIA_TEAM)), unsigned(NumEnemiesInAnySector(9, 2, 0)), GetWorldTotalMin());
 	std::fflush(stdout);
-	// JA2_COOP_ENTRY_AMBUSH=1: stock's auto-ambush switch instead of its chance roll.
-	// It needs an army on the move that outnumbers the squads, not a garrison.
-	if (std::getenv("JA2_COOP_ENTRY_AMBUSH")) gfAutoAmbush = TRUE;
+}
+
+// Empties a sector of the army: its garrison and the groups that stand there.
+void ClearArmyFrom(UINT8 x, UINT8 y)
+{
+	auto& info = SectorInfo[SECTOR(x, y)];
+	info.ubGarrisonID = NO_GARRISON;
+	info.ubNumAdmins = info.ubNumTroops = info.ubNumElites = info.ubNumTanks = info.ubNumJeeps = info.ubNumRobots = 0;
+	for (GROUP* group = gpGroupList; group;)
+	{
+		GROUP* const following = group->next;
+		if (group->usGroupTeam == ENEMY_TEAM && !group->ubSectorZ && group->ubSectorX == x && group->ubSectorY == y)
+		{
+			RemoveGroupFromStrategicAILists(group->ubGroupID);
+			RemovePGroup(group);
+		}
+		group = following;
+	}
+}
+
+// Fixture-only (JA2_COOP_ENTRY_JOINING_SQUAD=1, starter-victory mode): a squad
+// of ours walks into the sector the others play in. On the worldless map half
+// of the A9 squad is put in squad 2 and B9 is emptied; the players send squad 1
+// to B9 and back. Once the others have been in a quiet A9 for five seconds, its
+// walk home is cut to two game minutes (the sector runs the clock at 1x).
+void PollJoiningSquadSeed()
+{
+	static int stage = 0;
+	static StrategicGroupId walking{};
+	static std::chrono::steady_clock::time_point calmSince{};
+	if (stage > 1 || !std::getenv("JA2_COOP_ENTRY_JOINING_SQUAD") || !gfProgramIsRunning ||
+		!GetDedicatedCoopRuntime().campaignEntered() || DedicatedCoopArrivalDecisionPending() ||
+		StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled || NumEnemiesInAnySector(9, 1, 0)) return;
+	if (stage == 0)
+	{
+		if (!IsDedicatedCoopStarterMissionMapReady() || IsJa2TacticalWorldLoaded()) return;
+		stage = 1;
+		GROUP *squad = nullptr, *other = nullptr;
+		if (!SplitA9Squad(squad, other)) { stage = 2; Finish(false, "joining squad fixture could not make two squads"); return; }
+		ClearArmyFrom(9, 2);
+		StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 2)].fEnemyControlled = FALSE;
+		// The first squad walks: a click on their shared sector plots for it.
+		walking = GetJa2StrategicGroupId(squad->ubGroupID);
+		const auto staying = GetJa2StrategicGroupId(other->ubGroupID);
+		std::printf("[co-op entry test] joining squad seeded: staying=%u:%u (%u mercs); walking=%u:%u (%u mercs); minute=%u\n",
+			unsigned(staying.slot), unsigned(staying.incarnation), unsigned(other->ubGroupSize), unsigned(walking.slot),
+			unsigned(walking.incarnation), unsigned(squad->ubGroupSize), GetWorldTotalMin());
+		std::fflush(stdout);
+		return;
+	}
+	GROUP* const group = GetJa2StrategicGroupId(walking.slot) == walking ? GetGroup(walking.slot) : nullptr;
+	if (!group || !group->fBetweenSectors || group->ubNextX != 9 || group->ubNextY != 1 || !IsJa2TacticalWorldLoaded() ||
+		gWorldSectorX != 9 || gWorldSectorY != 1 || gbWorldSectorZ != 0 || gTacticalStatus.fEnemyInSector)
+	{ calmSince = {}; return; }
+	const auto now = std::chrono::steady_clock::now();
+	if (calmSince == std::chrono::steady_clock::time_point{}) { calmSince = now; return; }
+	if (now - calmSince < std::chrono::seconds(5)) return;
+	stage = 2;
+	DeleteStrategicEvent(EVENT_GROUP_ABOUT_TO_ARRIVE, group->ubGroupID);
+	DeleteStrategicEvent(EVENT_GROUP_ARRIVAL, group->ubGroupID);
+	SetGroupArrivalTime(group, GetWorldTotalMin() + 2);
+	if (!AddStrategicEvent(EVENT_GROUP_ARRIVAL, group->uiArrivalTime, group->ubGroupID))
+	{ Finish(false, "joining squad fixture could not reschedule the walk"); return; }
+	std::printf("[co-op entry test] joining squad nears A9: group=%u:%u; arrival=%u; minute=%u\n", unsigned(walking.slot),
+		unsigned(walking.incarnation), unsigned(group->uiArrivalTime), GetWorldTotalMin());
+	std::fflush(stdout);
+}
+
+// Fixture-only (JA2_COOP_ENTRY_LOADED_ATTACK=militia|alone, starter-victory
+// mode): an army group comes for the very sector the players stand in (walls
+// 3/3n). Once the won A9 has been quiet for five seconds, three soldiers set
+// out from A8 and arrive two game minutes later. "militia" puts six militia in
+// B9, so stock has a reinforcement question; "alone" leaves nobody next door.
+void PollLoadedAttackSeed()
+{
+	static bool seeded = false;
+	static std::chrono::steady_clock::time_point calmSince{};
+	const char* const mode = std::getenv("JA2_COOP_ENTRY_LOADED_ATTACK");
+	if (seeded || !mode || !gfProgramIsRunning || !GetDedicatedCoopRuntime().campaignEntered() ||
+		DedicatedCoopArrivalDecisionPending() ||
+		StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled || NumEnemiesInAnySector(9, 1, 0)) return;
+	if (!IsJa2TacticalWorldLoaded() || gWorldSectorX != 9 || gWorldSectorY != 1 || gbWorldSectorZ != 0 ||
+		IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector)
+	{ calmSince = {}; return; }
+	const auto now = std::chrono::steady_clock::now();
+	if (calmSince == std::chrono::steady_clock::time_point{}) { calmSince = now; return; }
+	if (now - calmSince < std::chrono::seconds(5)) return;
+	seeded = true;
+	const bool militia = std::strcmp(mode, "militia") == 0;
+	if (!militia && std::strcmp(mode, "alone") != 0) { Finish(false, "unknown loaded attack mode"); return; }
+	gGameExternalOptions.gfAllowReinforcements = TRUE;
+	// Nobody else next door: neither a garrison nor one of the army's groups.
+	ClearArmyFrom(8, 1);
+	ClearArmyFrom(9, 2);
+	if (militia)
+	{
+		StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 2)].fEnemyControlled = FALSE;
+		StrategicAddMilitiaToSector(9, 2, REGULAR_MILITIA, 6);
+	}
+	GROUP* attacker = CreateNewEnemyGroupDepartingFromSector(SECTOR(8, 1), 0, 3, 0, 0, 0, 0);
+	if (!attacker) { Finish(false, "loaded attack fixture could not create the attackers"); return; }
+	MoveSAIGroupToSector(&attacker, SECTOR(9, 1), DIRECT, ASSAULT);
+	if (!attacker || attacker->ubNextX != 9 || attacker->ubNextY != 1)
+	{ Finish(false, "loaded attack fixture's attackers did not set out for A9"); return; }
+	// The stock way to move an arrival (DelayEnemyGroupsIfPathsCross).
+	DeleteStrategicEvent(EVENT_GROUP_ARRIVAL, attacker->ubGroupID);
+	SetGroupArrivalTime(attacker, GetWorldTotalMin() + 2);
+	if (!AddStrategicEvent(EVENT_GROUP_ARRIVAL, attacker->uiArrivalTime, attacker->ubGroupID))
+	{ Finish(false, "loaded attack fixture could not reschedule the attackers"); return; }
+	std::printf("[co-op entry test] loaded-sector attack seeded: mode=%s; group=%u; attackers=%u; militia_b9=%u; enemies_b9=%u; "
+		"arrival=%u; minute=%u\n", mode, unsigned(attacker->ubGroupID), unsigned(attacker->ubGroupSize),
+		unsigned(NumNonPlayerTeamMembersInSector(9, 2, MILITIA_TEAM)), unsigned(NumEnemiesInAnySector(9, 2, 0)),
+		unsigned(attacker->uiArrivalTime), unsigned(GetWorldTotalMin()));
+	std::fflush(stdout);
 }
 
 std::chrono::steady_clock::time_point takenAt{};
@@ -2744,6 +2864,8 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollMilitiaAttackSeed();
 	PollReinforcementBattleSeed();
 	PollCoordinationSeed();
+	PollLoadedAttackSeed();
+	PollJoiningSquadSeed();
 	PollLockedDoorSeed();
 	PollBurstWeaponSeed();
 	PollThrowItemSeed();

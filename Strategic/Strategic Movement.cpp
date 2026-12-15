@@ -2012,9 +2012,10 @@ void GroupArrivedAtSector( UINT8 ubGroupID, BOOLEAN fCheckForBattle, BOOLEAN fNe
 		}
 	}
 
-	// Dedicated co-op: a battle arriving elsewhere during peaceful play in a
-	// loaded sector waits a game minute while the players are brought back to
-	// the map (no stock prompt can be answered there); it then arrives as usual.
+	// Dedicated co-op: a battle arriving during peaceful play in a loaded
+	// sector, there or elsewhere, waits a game minute while the players are
+	// brought back to the map (no stock prompt can be answered in the sector);
+	// it then arrives as usual.
 	// Only an arrival that checks for battle: the groups stock adds without a
 	// check (simultaneous arrivals, placed groups) never prompt.
 	if (fCheckForBattle &&

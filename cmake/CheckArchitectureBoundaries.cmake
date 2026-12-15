@@ -6166,9 +6166,10 @@ require_ordered_fragments(coop_dialogue_stall_runtime_source
   "const bool stuck = SummarizeDialogueQueue(&dialogue) != FALSE && DialogueActive() == FALSE;"
   "if (impl_->dialogueStall.observe(stuck, Clock::now(), DialogueStallLimit))"
   "[dedicated] native dialogue queued with nobody talking for 60 s (blocks checkpoints): ")
-# 10.7: during peaceful play in a loaded sector (the clock runs there) a
-# battle arriving elsewhere is postponed a game minute, as stock postpones one
-# during a battle, and the runtime brings both players back to the map first;
+# 10.7 and walls 3/3n: during peaceful play in a loaded sector (the clock runs
+# there) a battle arriving in any sector, that one included, is postponed a game
+# minute, as stock postpones one during a battle, and the runtime brings both
+# players back to the map first;
 # the arrival then happens there and is deferred as usual. Wall 4's AIM landing
 # into the loaded sector sets the same flag and takes the same hold and return
 # (its own rules follow the checked AIM arrival's). The runtime settles the
@@ -6177,7 +6178,7 @@ require_ordered_fragments(coop_dialogue_stall_runtime_source
 # the next sector they entered.
 file(READ "${SOURCE_ROOT}/Strategic/Strategic Movement.cpp" coop_postponed_arrival_movement)
 require_ordered_fragments(coop_postponed_arrival_movement
-  "A battle arriving elsewhere during co-op peaceful play must be postponed before the stock arrival"
+  "A battle arriving during co-op peaceful play must be postponed before the stock arrival"
   "if (fCheckForBattle &&"
   "NumNonPlayerTeamMembersInSector(pGroup->ubNextX, pGroup->ubNextY, MILITIA_TEAM) > 0))) &&"
   "PostponeDedicatedCoopArrivalForMap(pGroup))"
@@ -6185,10 +6186,10 @@ require_ordered_fragments(coop_postponed_arrival_movement
   "pGroup->ubSectorX = pGroup->ubNextX;")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopArrival.cpp" coop_postponed_arrival_source)
 require_ordered_fragments(coop_postponed_arrival_source
-  "The postponement must apply only to peaceful play elsewhere and must want the map"
+  "The postponement must apply only to peaceful play, in every sector, and must want the map"
   "bool PostponeDedicatedCoopArrivalForMap(GROUP* group) noexcept"
-  "IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector ||"
-  "(group->ubNextX == gWorldSectorX && group->ubNextY == gWorldSectorY && group->ubSectorZ == gbWorldSectorZ))"
+  "IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector)"
+  "return false;"
   "group->uiArrivalTime += 1;"
   "AddStrategicEvent(EVENT_GROUP_ARRIVAL, group->uiArrivalTime, group->ubGroupID)"
   "arrivalWaitsForMap = true;"
@@ -51756,8 +51757,11 @@ require_ordered_fragments(wall2_probe_build "The wall 2 installed probe's helper
   "-p test_full_engine_coop_installed_coordination.py)")
 extract_brace_bounded_slice(wall2_fixture "void PollCoordinationSeed()" wall2_fixture_slice "Cannot bound the wall 2 seeding hook")
 require_ordered_fragments(wall2_fixture_slice "The wall 2 seeding hook must stay opt-in and only split the squad and garrison the sector"
-  "std::getenv(\"JA2_COOP_ENTRY_COORDINATION\")" "ApplyDedicatedCoopAssignment(members[i]," "battle.ubNumTroops = 3;"
+  "std::getenv(\"JA2_COOP_ENTRY_COORDINATION\")" "SplitA9Squad(squad, other)" "battle.ubNumTroops = 3;"
   "if (std::getenv(\"JA2_COOP_ENTRY_AMBUSH\")) gfAutoAmbush = TRUE;")
+extract_brace_bounded_slice(wall2_fixture "bool SplitA9Squad(GROUP*& squad, GROUP*& other)" wall2_split_slice "Cannot bound the squad split")
+require_ordered_fragments(wall2_split_slice "The seeding hooks must split the squad through co-op's own assignment"
+  "ApplyDedicatedCoopAssignment(members[i],")
 foreach(wall2_fixture_forbidden IN ITEMS "AnswerDedicatedCoopArrivalCoordination" "StartDedicatedCoopTravel" "PlanHeadlessSimultaneousArrival")
   string(FIND "${wall2_fixture_slice}" "${wall2_fixture_forbidden}" wall2_fixture_forbidden_at)
   if(NOT wall2_fixture_forbidden_at EQUAL -1)
@@ -51767,6 +51771,56 @@ endforeach()
 foreach(wall2_probe_file IN ITEMS "full_engine_coop_installed_coordination.py" "test_full_engine_coop_installed_coordination.py")
   if(NOT EXISTS "${SOURCE_ROOT}/tests/${wall2_probe_file}")
     message(FATAL_ERROR "The wall 2 installed probe lost tests/${wall2_probe_file}")
+  endif()
+endforeach()
+
+# Walls 3/3n: an army group comes for the very sector the players stand in. The
+# postponement above must not look at where the loaded sector is: skipping it
+# left stock's reinforcement box (the server stopped) or its pre-battle panel
+# (the server froze) to nobody. The probes: the attack with and without militia
+# next door, and a squad of ours walking in, which stock adds to the sector.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopArrival.cpp" wall3_source)
+extract_brace_bounded_slice(wall3_source "bool PostponeDedicatedCoopArrivalForMap(GROUP* group) noexcept" wall3_postpone
+  "Cannot bound the postponed arrival")
+string(FIND "${wall3_postpone}" "== gWorldSectorX" wall3_exclusion)
+if(NOT wall3_exclusion EQUAL -1)
+  message(FATAL_ERROR "A battle arriving in the loaded sector must be postponed like any other: stock's boxes there have nobody to answer them")
+endif()
+file(READ "${SOURCE_ROOT}/tests/native_coop_defensive_arrival_tests.cpp" wall3_tests)
+require_ordered_fragments(wall3_tests "The walls 3/3n native case lost the reinforcements, the wait, the map or the battle"
+  "a known enemy in the sector leaves the arrival to stock's reinforcements"
+  "a battle in the sector leaves the arrival to stock's reinforcements"
+  "the arrival is booked again exactly one game minute later"
+  "waits for the map before it moves, without a draw, box, quote or lock"
+  "back on the map nothing waits any more" "the same arrival on the map is the ordinary battle decision")
+file(READ "${SOURCE_ROOT}/CMakeLists.txt" wall3_root_build)
+string(FIND "${wall3_root_build}" "native_coop_defensive_arrival_tests --loaded-sector" wall3_case_at)
+if(wall3_case_at EQUAL -1)
+  message(FATAL_ERROR "The walls 3/3n native case must stay registered")
+endif()
+file(READ "${SOURCE_ROOT}/tests/CMakeLists.txt" wall3_probe_build)
+require_ordered_fragments(wall3_probe_build "The walls 3/3n installed probes' helper tests must stay registered"
+  "NAME full_engine_coop_installed_loaded_attack_probe"
+  "-p test_full_engine_coop_installed_loaded_attack.py)")
+file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_entry.cpp" wall3_fixture)
+foreach(wall3_seed IN ITEMS "PollLoadedAttackSeed|JA2_COOP_ENTRY_LOADED_ATTACK" "PollJoiningSquadSeed|JA2_COOP_ENTRY_JOINING_SQUAD")
+  string(REPLACE "|" ";" wall3_seed_parts "${wall3_seed}")
+  list(GET wall3_seed_parts 0 wall3_seed_name)
+  list(GET wall3_seed_parts 1 wall3_seed_switch)
+  extract_brace_bounded_slice(wall3_fixture "void ${wall3_seed_name}()" wall3_fixture_slice "Cannot bound the hook ${wall3_seed_name}")
+  require_ordered_fragments(wall3_fixture_slice "The hook ${wall3_seed_name} must stay opt-in and leave the arrival to the game"
+    "std::getenv(\"${wall3_seed_switch}\")" "AddStrategicEvent(EVENT_GROUP_ARRIVAL,")
+  foreach(wall3_forbidden IN ITEMS "GroupArrivedAtSector" "PostponeDedicatedCoopArrivalForMap" "UpdateMercInSector" "StartDedicatedCoopTravel")
+    string(FIND "${wall3_fixture_slice}" "${wall3_forbidden}" wall3_forbidden_at)
+    if(NOT wall3_forbidden_at EQUAL -1)
+      message(FATAL_ERROR "The game brings the group in and the players send the squad; the hook ${wall3_seed_name} must not call '${wall3_forbidden}'")
+    endif()
+  endforeach()
+endforeach()
+foreach(wall3_probe_file IN ITEMS "full_engine_coop_installed_loaded_attack.py" "full_engine_coop_installed_squad_joins.py"
+    "test_full_engine_coop_installed_loaded_attack.py")
+  if(NOT EXISTS "${SOURCE_ROOT}/tests/${wall3_probe_file}")
+    message(FATAL_ERROR "The walls 3/3n installed probes lost tests/${wall3_probe_file}")
   endif()
 endforeach()
 

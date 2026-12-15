@@ -921,6 +921,8 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     COMMAND native_coop_defensive_arrival_tests --invasion)
   add_test(NAME native_coop_defensive_arrival_retreat
     COMMAND native_coop_defensive_arrival_tests --retreat)
+  add_test(NAME native_coop_defensive_arrival_loaded_sector
+    COMMAND native_coop_defensive_arrival_tests --loaded-sector)
   foreach(arrival_case IN ITEMS battle coordinate coordinate-together coordinate-alone coordinate-onward coordinate-three bloodcats nonfinal stale capacity multiple invalid ambush deployment scout retreat concealed reinforcements prepare-failure retreat-action retreat-failure retreat-warning-failure)
     add_test(NAME native_coop_arrival_${arrival_case} COMMAND native_coop_arrival_tests --${arrival_case})
     set_tests_properties(native_coop_arrival_${arrival_case} PROPERTIES TIMEOUT 30)

@@ -214,14 +214,19 @@ void UnbindDedicatedCoopArrivalState(DedicatedCoopArrivalState& state) noexcept
 bool PostponeDedicatedCoopArrivalForMap(GROUP* group) noexcept
 {
 	if (!bound || !group || IsDedicatedCoopStarterMissionMapReady() || GetCurrentScreen() != GAME_SCREEN ||
-		!IsJa2TacticalWorldLoaded() || IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector ||
-		(group->ubNextX == gWorldSectorX && group->ubNextY == gWorldSectorY && group->ubSectorZ == gbWorldSectorZ))
+		!IsJa2TacticalWorldLoaded() || IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector)
 		return false;
 	// One game minute: the clock holds while the players return, so the
 	// arrival happens on the map once time runs again. No random draw.
 	group->uiArrivalTime += 1;
 	if (!AddStrategicEvent(EVENT_GROUP_ARRIVAL, group->uiArrivalTime, group->ubGroupID)) return false;
 	arrivalWaitsForMap = true;
+	std::printf("[dedicated] battle arrival waits for the map: group=%u; team=%u; sector=%u,%u,%u; world=%d,%d,%d; minute=%u\n",
+		static_cast<unsigned>(group->ubGroupID), static_cast<unsigned>(group->usGroupTeam),
+		static_cast<unsigned>(group->ubNextX), static_cast<unsigned>(group->ubNextY), static_cast<unsigned>(group->ubSectorZ),
+		static_cast<int>(gWorldSectorX), static_cast<int>(gWorldSectorY), static_cast<int>(gbWorldSectorZ),
+		static_cast<unsigned>(group->uiArrivalTime));
+	std::fflush(stdout);
 	return true;
 }
 

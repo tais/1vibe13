@@ -2,6 +2,7 @@
 // the enemy movement callback reaches DeferDedicatedCoopArrival; this isolated
 // fixture checks that continuation without an installed map or local UI.
 #include "DedicatedCoopArrival.h"
+#include "DedicatedCoopMissionBootstrap.h"
 #include "GameContext.h"
 #include "CampaignClockAdapter.h"
 #include "CampaignEventAdapter.h"
@@ -72,7 +73,8 @@ int main(int argc, char** argv)
 	const bool invasion = argc == 2 && std::strcmp(argv[1], "--invasion") == 0;
 	const bool retreat = argc == 2 && std::strcmp(argv[1], "--retreat") == 0;
 	const bool pendingHire = invasion || retreat || (argc == 2 && std::strcmp(argv[1], "--pending-hire") == 0);
-	if (argc > 2 || (argc == 2 && !pendingHire)) return 2;
+	const bool loadedSector = argc == 2 && std::strcmp(argv[1], "--loaded-sector") == 0;
+	if (argc > 2 || (argc == 2 && !pendingHire && !loadedSector)) return 2;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	CHECK(InstallGameSimulationRandom(20260922) == GameSimulationRandomInstallError::None, "native RNG installed");
 	auto& game = GetGameContext();
@@ -173,6 +175,69 @@ int main(int argc, char** argv)
 			GetPendingNewScreen() != MSG_BOX_SCREEN && LaptopSaveInfo.iCurrentBalance == balance && pendingUnchanged();
 	};
 	DedicatedCoopArrivalState state;
+	if (loadedSector)
+	{
+		// Walls 3/3n: the players stand in the quiet, loaded sector the army
+		// group reaches. Stock would ask for reinforcements or open its
+		// pre-battle panel there, and nobody could answer; instead the arrival
+		// waits a minute for the map, where it is the ordinary decision.
+		CHECK(BindDedicatedCoopArrivalState(state), "arrival state bound");
+		attacker.ubSectorX = 10; attacker.ubPrevX = 11; attacker.ubNextX = 9; attacker.ubNextY = 1;
+		attacker.fBetweenSectors = TRUE; attacker.uiArrivalTime = 1875; attacker.uiTraverseTime = 60;
+		const auto marching = attacker;
+		const auto random = GetGameSimulationRandomSource()->checkpoint();
+		const auto stillMarching = [&](UINT32 arrival) {
+			return attacker.ubSectorX == 10 && attacker.ubNextX == 9 && attacker.fBetweenSectors &&
+				attacker.uiArrivalTime == arrival && enemies.ubNumTroops == 7 && !state.size() && !state.failure() &&
+				GetGameSimulationRandomSource()->checkpoint() == random && !gfPreBattleInterfaceActive &&
+				!fDisableMapInterfaceDueToBattle && !gfEnteringMapScreen && !PauseStateLocked() && DialogueQueueIsEmpty() &&
+				!DialogueActive() && GetPendingNewScreen() == NO_PENDING_SCREEN;
+		};
+		const auto setInSector = [&](BOOLEAN inSector) {
+			for (unsigned index = 0; index < 2; ++index) repository.resolve(index)->roster().inSector() = inSector;
+		};
+		{
+			[[maybe_unused]] auto tactical = OverrideCurrentScreen(GAME_SCREEN);
+			fInMapMode = FALSE; setInSector(TRUE);
+			SetJa2TacticalWorldSector(9, 1, 0); NotifyJa2TacticalWorldLoaded(1);
+			std::vector<CampaignEventSnapshot> current;
+			gTacticalStatus.fEnemyInSector = TRUE;
+			CHECK(!PostponeDedicatedCoopArrivalForMap(&attacker) && queue.capture(current) && current == initialEvents &&
+				stillMarching(1875) && !DedicatedCoopArrivalWaitsForMap(), "a known enemy in the sector leaves the arrival to stock's reinforcements");
+			gTacticalStatus.fEnemyInSector = FALSE;
+			RestoreJa2TacticalTurnState(TURNBASED | INCOMBAT, OUR_TEAM, 0);
+			CHECK(!PostponeDedicatedCoopArrivalForMap(&attacker) && queue.capture(current) && current == initialEvents &&
+				stillMarching(1875) && !DedicatedCoopArrivalWaitsForMap(), "a battle in the sector leaves the arrival to stock's reinforcements");
+			RestoreJa2TacticalTurnState(0, OUR_TEAM, 0);
+			GroupArrivedAtSector(80, TRUE, FALSE);
+			unsigned arrivals = 0;
+			for (const auto* event = queue.head(); event; event = event->next)
+				if (event->callbackId == EVENT_GROUP_ARRIVAL && event->parameter == 80)
+				{
+					++arrivals;
+					CHECK(event->snapshot() == (CampaignEventSnapshot{1876u * 60u, 80, 0, ONETIME_EVENT, EVENT_GROUP_ARRIVAL, 0}),
+						"the arrival is booked again exactly one game minute later");
+				}
+			CHECK(arrivals == 1 && queue.validate() && stillMarching(1876) && DedicatedCoopArrivalWaitsForMap(),
+				"an army group reaching the loaded sector waits for the map before it moves, without a draw, box, quote or lock");
+			NotifyJa2TacticalWorldUnloaded(); SetJa2TacticalWorldSector(0, 0, -1);
+			fInMapMode = TRUE; setInSector(FALSE);
+		}
+		SettleDedicatedCoopArrivalMapWait();
+		CHECK(IsDedicatedCoopStarterMissionMapReady() && !DedicatedCoopArrivalWaitsForMap() &&
+			!PostponeDedicatedCoopArrivalForMap(&attacker) && stillMarching(1876), "back on the map nothing waits any more");
+		GroupArrivedAtSector(80, TRUE, FALSE);
+		const auto* decision = state.front();
+		CHECK(decision && state.size() == 1 && !state.failure() && decision->kind == DedicatedCoopArrivalKind::Battle &&
+			decision->group == GetJa2StrategicGroupId(80) && decision->dialogGroup == GetJa2StrategicGroupId(20) &&
+			decision->x == 9 && decision->y == 1 && attacker.ubSectorX == 9 && !attacker.fBetweenSectors &&
+			attacker.ubGroupSize == marching.ubGroupSize, "the same arrival on the map is the ordinary battle decision");
+		UnbindDedicatedCoopArrivalState(state);
+		RemovePGroupWaypoints(&attacker); RemovePGroupWaypoints(&defenders);
+		gpGroupList = nullptr; ResetJa2StrategicGroupDirectory(); queue.clear();
+		if (!failures) std::puts("all native loaded-sector arrival tests passed");
+		return failures ? 1 : 0;
+	}
 	CHECK(BindDedicatedCoopArrivalState(state) &&
 		DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::Battle, &attacker, &defenders) && state.front() && !state.failure(),
 		"native enemy arrival retains the attacker and distinct friendly dialog group");

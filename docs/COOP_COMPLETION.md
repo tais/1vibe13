@@ -5077,10 +5077,10 @@ fails. Not yet: name and health when hovering an actor (10.5b).
   would-fight test, and only an arrival that checks for battle: the groups
   stock adds alongside a battle without a check are never postponed), and
   only during peaceful play: a world loaded on the tactical screen, no
-  combat, no enemy in the loaded sector, and the arrival in another sector. An arrival in the
-  loaded sector itself stays stock (it contests that sector). Players cannot
-  stall an attack by staying in a sector, because the postponement forces
-  the return.
+  combat and no enemy in the loaded sector. Until 2026-12-15 an arrival in the
+  loaded sector itself was left to stock; that was wall 3/3n (its own section
+  below), and it is now postponed too. Players cannot stall an attack by
+  staying in a sector, because the postponement forces the return.
 - First approach, dropped: deferring the decision while the world is loaded.
   The return's required save refuses while an arrival decision is pending
   (such decisions are not saved yet, see 6.5), and clients reload the
@@ -11651,7 +11651,7 @@ click. Either player answers; the first answer counts.
 - NO: the first squad's battle starts at once. As in stock, nothing is asked
   about militia next door on this path. The other squad keeps coming; after
   the battle it walks into the won sector. Its arrival while that sector is
-  still loaded was not tested (arrivals into a loaded sector are wall 3).
+  still loaded is covered in the walls 3/3n section.
 - Time stays paused after either answer until the time leader runs it.
 
 Server:
@@ -11747,6 +11747,82 @@ Open, not fixed here (older than wall 2):
   last save standing. Seen when the probe stopped right after the second
   squad's arrival line (`ja2-coop-coordination-alone-ge3fi6hb`). The probe now
   waits for the line to end. The fix is a bounded wait at shutdown.
+
+## Walls 3 and 3n: an army group comes for the sector the players are in
+
+The walls (`coop-artifacts/designs/walls/REPRODUCTION.md`, walls 3 and 3n):
+the players are still in a won sector, its world loaded and the clock running,
+and an army group arrives in that same sector: a counterattack while the
+players are still looting.
+- With militia next door the server stopped: stock's "Call reinforcements to
+  A9 from adjacent sectors?" box had no co-op answer.
+- Without them it froze with no message. Stock had opened its pre-battle panel
+  on the server, where nobody can click.
+
+What the players see now: what they already saw for an attack elsewhere
+(slice 10.7). The clock holds, everyone goes back to the map, and the campaign
+is saved there. When the time leader runs time, the attack is an ordinary
+battle on the map: the militia question first if militia stand next door, then
+the pre-battle panel. After Go To Sector the mercs stand on the tiles they
+stood on before (checked in both runs below).
+
+Server: `PostponeDedicatedCoopArrivalForMap` (`Ja2/DedicatedCoopArrival.cpp`)
+no longer skips the loaded sector. The arrival is booked one game minute later
+before the group moves, so no soldier steps into the sector the players are
+in, and no random number is drawn. It logs "battle arrival waits for the map".
+
+Differences from stock:
+- The attack comes one game minute later, and only once the leader runs time
+  on the map. The players can send squads away first.
+- Stock plays the battle in the world that is already loaded. Co-op loads the
+  sector again.
+
+Unchanged:
+- A battle already going on in the sector, or an enemy known there: stock adds
+  an arriving group to it as reinforcements and asks nothing. Stock marks the
+  enemy as known whenever combat starts, also against civilians or bloodcats.
+- A squad of ours that walks into the loaded sector: stock adds its mercs to
+  the sector. This had never been tried with clients connected. It works, and
+  now has its own probe.
+
+Tests:
+- `native_coop_defensive_arrival_tests --loaded-sector`: combat and a known
+  enemy leave the arrival alone; peace books it again exactly one minute
+  later, with nothing moved, drawn, boxed or locked; back on the map the same
+  arrival is the ordinary `Battle` decision.
+- `full_engine_coop_installed_loaded_attack.py` (new, seeded: the test host
+  sends three soldiers from A8 and wins the battles). Runs of 2026-12-15,
+  evidence under `coop-artifacts/probe-evidence/`:
+  - militia in B9 (`ja2-coop-loaded-attack-militia-woydfw21`): the attack was
+    due at minute 1862. Everyone returned to the map, the question came on both
+    clients at 1863, the non-leader called the militia (0 to 6 in A9), all four
+    mercs entered, the seeded victory returned to the map, clean stop
+    checkpoint.
+  - nobody next door (`ja2-coop-loaded-attack-none-uxfvu99l`): the same,
+    without the question.
+  - In both, a player first walked a merc three tiles away; after Go To Sector
+    all four mercs stood where they had stood.
+- `full_engine_coop_installed_squad_joins.py` (new, seeded: the test host
+  splits the squad, empties B9 and shortens the last walk; the players send the
+  squad and enter A9). `ja2-coop-squad-joins-dfi6gvty`: two mercs walked into
+  the loaded A9, both clients showed them at the same tiles, nobody was sent to
+  the map, and their owner walked one of them.
+
+Negative controls, with the loaded sector skipped again:
+- militia (`ja2-coop-loaded-attack-militia-uvdfsr_o`): the server exits 2 with
+  "native prompt ... has no co-op answer: Call reinforcements to A9";
+- nobody (`ja2-coop-loaded-attack-none-leykiqp2`): "secured sector contested",
+  then nothing for 200 seconds;
+- the native case fails on the missing wait.
+
+Not tested:
+- A group arriving in the loaded sector during a battle there, with clients
+  connected.
+
+Seen on the way, not fixed here: with two squads in one sector, a click on
+that sector plots a route for the first one. Stock opens its move box to
+choose. The team list's Destination column is the way to send the other squad
+until the move box exists (item U15).
 
 ## Decisions over the tactical view, and a Meanwhile scene during a merc's line
 

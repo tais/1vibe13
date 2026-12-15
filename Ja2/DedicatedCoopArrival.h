@@ -137,8 +137,9 @@ bool UsesCheckedDedicatedCoopAimArrivals() noexcept;
 bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind kind, const GROUP* group,
 	const GROUP* dialogGroup = nullptr, unsigned otherSquads = 0) noexcept;
 // Peaceful play in a loaded sector runs the clock, and no stock box can be
-// answered there. A battle arriving elsewhere is postponed one game minute,
-// as stock postpones one during a battle, and marks that it wants the map:
+// answered there. A battle arriving in any sector, the loaded one included
+// (walls 3/3n), is postponed one game minute, as stock postpones one during a
+// battle, and marks that it wants the map:
 // the runtime brings both players back, where the arrival then happens and is
 // deferred as usual. Called from the native arrival before the group moves;
 // true means the arrival was postponed.
