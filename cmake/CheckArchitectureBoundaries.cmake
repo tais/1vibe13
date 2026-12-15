@@ -5147,14 +5147,27 @@ require_ordered_fragments(coop_battle_runtime_source
   "return battle ? BattleCheckpointEligibility(snapshot) : EvaluateDedicatedCheckpointEligibility(snapshot);")
 require_ordered_fragments(coop_battle_runtime_source
   "A battle stop must wait for the whole preflight at a quiet player turn"
-  "IsJa2TacticalWorldLoaded() && IsJa2TacticalCombatActive())"
+  "battle.unsecuredSector = impl_->starterMission == StarterMissionState::Playable && IsJa2TacticalWorldLoaded();"
   "impl_->battleStopDeadline = now + BattleStopTimeout;"
   "if (policy == Ja2TacticalBattleCheckpointReason::ActorBusy && now < impl_->battleStopDeadline &&"
   "EndJa2HaltedRoutes() != 0)"
   "const auto eligibility = impl_->BattleCheckpointEligibility(CollectCheckpointEligibility(GetGameContext(), true,"
   "[dedicated] battle stop waiting: battle=%s; checkpoint=%s"
-  "if (eligibility == DedicatedCheckpointEligibilityReason::None)"
+  "battle.savable = eligibility == DedicatedCheckpointEligibilityReason::None;"
+  "if (battleStep == CoopSession::CoopBattleStopStep::Save)"
   "impl_->battleStopReady = true;")
+# Stock drops a battle to real time after two turns without contact. Only a
+# players' turn can be saved, so the stop starts stock's combat first; never with
+# no enemy left (stock refuses it) or with an attack, a line or smoke about.
+require_ordered_fragments(coop_battle_runtime_source
+  "A stop in a battle that plays in real time must start stock's combat once all but walking is quiet"
+  "bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept"
+  "battle.forced = forced;"
+  "battle.enemiesLeft = NumCapableEnemyInSector() != 0;"
+  "battle.quiet = Ja2TacticalCombatMayStartForSave(readiness);"
+  "battle.deadlinePassed = now >= impl_->battleStopDeadline;"
+  "if (battleStep == CoopSession::CoopBattleStopStep::EnterCombat)"
+  "EnterCombatMode(gbPlayerNum);")
 require_ordered_fragments(coop_battle_runtime_source
   "A battle shutdown must end replication only and then save the still loaded battle"
   "const bool battle = impl_->battleStopReady && IsJa2TacticalWorldLoaded();"
@@ -5188,7 +5201,9 @@ require_ordered_fragments(coop_battle_policy_source
   "if (!actors.complete) return Reason::ActorScanIncomplete;"
   "(actors.hazards & Ja2TacticalCheckpointBlockingActorHazards) != 0"
   "if (!effects.complete) return Reason::EffectScanIncomplete;"
-  "return Reason::None;")
+  "return Reason::None;"
+  "inline bool Ja2TacticalCombatMayStartForSave(Ja2TacticalCheckpointReadiness readiness) noexcept"
+  "return EvaluateJa2TacticalBattleCheckpoint(readiness) == Ja2TacticalBattleCheckpointReason::None;")
 file(READ "${SOURCE_ROOT}/Ja2/TacticalCheckpointReadiness.cpp" coop_battle_readiness_source)
 require_ordered_fragments(coop_battle_readiness_source
   "Only AI planning on an actor that is not executing may be dormant evidence"
@@ -5573,7 +5588,11 @@ require_ordered_fragments(coop_stop_policy_source
   "The secured-sector stop must never defer a forced, failed or pre-campaign stop, and must end at the map; only a merc's line, up to its deadline, holds it there"
   "if (in.forced || !in.campaignEntered || in.failed) return Step::StopNow;"
   "if (in.strategicIdle) return in.talking && !in.lineDeadlinePassed ? Step::WaitForLine : Step::StopNow;"
-  "if (in.deadlinePassed) return Step::StopNow;")
+  "if (in.deadlinePassed) return Step::StopNow;"
+  "inline CoopBattleStopStep EvaluateCoopBattleStop(const CoopBattleStopInput& in) noexcept"
+  "if (in.forced || !in.campaignEntered || in.failed || !in.unsecuredSector) return Step::NotABattle;"
+  "if (in.deadlinePassed) return Step::GiveUp;"
+  "return !in.turnBased && in.enemiesLeft && in.quiet ? Step::EnterCombat : Step::Wait;")
 foreach(stop_shortcut IN ITEMS "checkpointNow(" "UnloadCurrentWorld" "SaveGame(" "gfProgramIsRunning")
   string(FIND "${coop_stop_policy_source}" "${stop_shortcut}" stop_shortcut_at)
   if(NOT stop_shortcut_at EQUAL -1)

@@ -1,5 +1,6 @@
 #include "CoopSecuredSectorStop.h"
 #include <cstdio>
+#include <initializer_list>
 
 using namespace CoopSession;
 using Step = CoopSecuredSectorStopStep;
@@ -46,6 +47,45 @@ int main()
 	CHECK(EvaluateCoopSecuredSectorStop(changed) == Step::StopNow, "once the line ends the stop goes on");
 	changed = map; changed.strategicIdle = false;
 	CHECK(EvaluateCoopSecuredSectorStop(changed) == Step::StopNow, "a line elsewhere than on the map changes nothing");
+
+	// A loaded sector with enemies about.
+	using Battle = CoopBattleStopStep;
+	CoopBattleStopInput battle;
+	battle.campaignEntered = battle.unsecuredSector = true;
+	CHECK(EvaluateCoopBattleStop(battle) == Battle::Begin, "a stop in real time with enemies about is put off, as in a battle");
+	battle.active = battle.enemiesLeft = battle.quiet = true;
+	CHECK(EvaluateCoopBattleStop(battle) == Battle::EnterCombat, "a battle in real time starts its turns again to be saved");
+	auto variant = battle; variant.quiet = false;
+	CHECK(EvaluateCoopBattleStop(variant) == Battle::Wait, "a shot, a blast or a line ends first");
+	variant = battle; variant.enemiesLeft = false;
+	CHECK(EvaluateCoopBattleStop(variant) == Battle::Wait, "with no enemy left the sector is about to be secured");
+	variant.unsecuredSector = false;
+	CHECK(EvaluateCoopBattleStop(variant) == Battle::NotABattle, "a secured sector keeps its own way out");
+	battle.turnBased = true;
+	CHECK(EvaluateCoopBattleStop(battle) == Battle::Wait, "a battle under way only waits for a quiet players' turn");
+	battle.savable = true;
+	CHECK(EvaluateCoopBattleStop(battle) == Battle::Save, "a quiet players' turn is saved");
+	variant = battle; variant.deadlinePassed = true;
+	CHECK(EvaluateCoopBattleStop(variant) == Battle::Save, "also when it comes at the last moment");
+	for (const bool turnBased : {false, true})
+	{
+		battle.turnBased = turnBased; battle.savable = false;
+		variant = battle; variant.deadlinePassed = true;
+		CHECK(EvaluateCoopBattleStop(variant) == Battle::GiveUp, "the deadline ends the wait, in turns and in real time");
+		for (const bool savable : {false, true})
+		{
+			variant = battle; variant.savable = savable; variant.forced = true;
+			CHECK(EvaluateCoopBattleStop(variant) == Battle::NotABattle, "a second signal puts nothing off");
+			variant.forced = false; variant.failed = true;
+			CHECK(EvaluateCoopBattleStop(variant) == Battle::NotABattle, "a failed runtime saves no battle");
+			variant.failed = false; variant.campaignEntered = false;
+			CHECK(EvaluateCoopBattleStop(variant) == Battle::NotABattle, "before the campaign there is no battle to save");
+		}
+	}
+	// ...and the other decision then stops the process at once.
+	CoopSecuredSectorStopInput unsecured;
+	unsecured.campaignEntered = unsecured.forced = true;
+	CHECK(EvaluateCoopSecuredSectorStop(unsecured) == Step::StopNow, "a second signal in a battle stops at once");
 	if (failures) return 1;
 	std::printf("coop secured-sector stop tests passed\n");
 	return 0;

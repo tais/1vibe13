@@ -80,6 +80,26 @@ inline Ja2TacticalBattleCheckpointReason EvaluateJa2TacticalBattleCheckpoint(
 	return Reason::None;
 }
 
+// May turn-based combat start now in a sector that plays in real time, so that
+// the turn it begins can be saved? People who walk or change pose do not count:
+// stock halts everyone at that moment, and patrols would never stop by themselves.
+// A turn on the spot ends a moment later. All else must be as quiet as for the
+// save, first aid and throws included; what burns down by the clock does so
+// sooner in real time than turn by turn.
+inline bool Ja2TacticalCombatMayStartForSave(Ja2TacticalCheckpointReadiness readiness) noexcept
+{
+	using Hazard = Ja2TacticalCheckpointActorHazard;
+	constexpr auto halted = static_cast<std::uint32_t>(Hazard::NonIdleAnimation) |
+		static_cast<std::uint32_t>(Hazard::RouteContinuation) | static_cast<std::uint32_t>(Hazard::Turning) |
+		static_cast<std::uint32_t>(Hazard::AnimationContinuation) | static_cast<std::uint32_t>(Hazard::PendingAction) |
+		static_cast<std::uint32_t>(Hazard::AiContinuation) | static_cast<std::uint32_t>(Hazard::ScheduleContinuation);
+	readiness.turn.turnBased = readiness.turn.inCombat = true;
+	readiness.turn.currentTeam = readiness.turn.playerTeam;
+	readiness.actors.hazards &= ~halted;
+	if ((readiness.actors.hazards & Ja2TacticalCheckpointBlockingActorHazards) == 0) readiness.actors.busyActors = 0;
+	return EvaluateJa2TacticalBattleCheckpoint(readiness) == Ja2TacticalBattleCheckpointReason::None;
+}
+
 inline const char* Ja2TacticalBattleCheckpointReasonName(Ja2TacticalBattleCheckpointReason reason) noexcept
 {
 	using Reason = Ja2TacticalBattleCheckpointReason;

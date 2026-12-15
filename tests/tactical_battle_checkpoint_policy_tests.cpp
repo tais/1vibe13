@@ -1,5 +1,6 @@
 #include <Ja2/TacticalBattleCheckpointPolicy.h>
 #include <cstdio>
+#include <initializer_list>
 #include <string_view>
 
 namespace { int failures = 0; }
@@ -54,6 +55,32 @@ int main()
 	Expect(Reason::DecisionPending, [](auto& r) { r.continuations.surrenderDecision = true; }, "a pending surrender waits");
 	Expect(Reason::TransitionPending, [](auto& r) { r.continuations.traversal = true; }, "a traversal waits");
 	Expect(Reason::SightPending, [](auto& r) { r.continuations.enemySighting = true; }, "an enemy sighting waits");
+	// Real time: may the turns start now, to save the players' turn they begin?
+	{
+		using Hazard = Ja2TacticalCheckpointActorHazard;
+		const auto realTime = [](Hazard hazard) {
+			auto r = Quiet();
+			r.turn.turnBased = true; r.turn.inCombat = false; r.turn.currentTeam = 1;
+			r.actors.hazards = static_cast<std::uint32_t>(hazard); r.actors.busyActors = 1;
+			return r;
+		};
+		for (Hazard hazard : {Hazard::NonIdleAnimation, Hazard::RouteContinuation, Hazard::Turning, Hazard::AnimationContinuation,
+			Hazard::PendingAction, Hazard::AiContinuation, Hazard::ScheduleContinuation, Hazard::DormantAiState})
+			CHECK(Ja2TacticalCombatMayStartForSave(realTime(hazard)), "whoever walks, turns or changes pose does not hold the turns up");
+		for (Hazard hazard : {Hazard::InvalidBinding, Hazard::CoweringOrCollapsed, Hazard::PendingItem, Hazard::MedicalService,
+			Hazard::DamageRecovery, Hazard::DeferredCallback, Hazard::FireContinuation, Hazard::WorldObjectContinuation})
+			CHECK(!Ja2TacticalCombatMayStartForSave(realTime(hazard)), "a throw, first aid, a hit or a shot ends first");
+		auto r = realTime(Hazard::RouteContinuation); r.turn.pendingCombatActions = 1;
+		CHECK(!Ja2TacticalCombatMayStartForSave(r), "an attack under way ends first");
+		r = realTime(Hazard::RouteContinuation); r.effects.smokeEffects = 1;
+		CHECK(!Ja2TacticalCombatMayStartForSave(r), "smoke clears by the clock, which turns would stop");
+		r = realTime(Hazard::RouteContinuation); r.continuations.dialogueActive = true;
+		CHECK(!Ja2TacticalCombatMayStartForSave(r), "a line is spoken to its end");
+		r = realTime(Hazard::RouteContinuation); r.continuations.arrivalDecision = true;
+		CHECK(!Ja2TacticalCombatMayStartForSave(r), "a decision the players owe comes first");
+		CHECK(EvaluateJa2TacticalBattleCheckpoint(realTime(Hazard::DormantAiState)) == Reason::NotTurnBasedCombat,
+			"and real time itself is still never saved");
+	}
 	for (unsigned value = 0; value <= static_cast<unsigned>(Reason::SightPending); ++value)
 		CHECK(std::string_view(Ja2TacticalBattleCheckpointReasonName(static_cast<Reason>(value))) != "unknown",
 			"every reason has a name");

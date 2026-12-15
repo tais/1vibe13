@@ -30,11 +30,14 @@
 #include "TacticalActorOrientation.h"
 #include "TacticalActorPendingActionTypes.h"
 #include "TacticalActorStateFlags.h"
+#include "TacticalActorWorldPlacement.h"
+#include "TacticalBattleCheckpointPolicy.h"
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
 #include "TeamTurns.h"
 #include "Weapons.h"
+#include "ai.h"
 #include "World Tile Map.h"
 #include "connect.h"
 #include "opplist.h"
@@ -909,6 +912,58 @@ int main(int argc, char** argv)
         BeginTeamTurn(OUR_TEAM);
         CHECK(!IsJa2TacticalCombatActive() && gTacticalStatus.bConsNumTurnsNotSeen == 0,
             "after two quiet turns the battle drops back to real time, as in stock");
+        // A server stopped now would lose the battle: only a players' turn can be
+        // saved. The stop starts stock's combat once no attack is under way. Nobody
+        // has to be seen for it, and patrols need not stop first.
+        const TacticalActor before[] = {selected, shooter, target};
+        LEVELNODE land[3]{}; // whoever is placed on a tile takes its light
+        LEVELNODE* landBefore[3]{};
+        {
+            std::size_t index = 0;
+            for (TacticalActor* actor : {&selected, &shooter, &target})
+            {
+                auto& head = GetMapElement(actor->position().gridNo()).pLandHead;
+                landBefore[index] = head; head = &land[index++];
+                actor->animationPlayback().state() = STANDING;
+                actor->animationActivity().reset();
+                actor->animationIntent().clearPendingAnimations();
+                actor->pathing().desiredDirection() = actor->position().direction();
+                actor->movement().reservedGrid() = NOWHERE;
+            }
+        }
+        SetJa2TacticalWorldSector(9, 1, 0);
+        CHECK(CaptureJa2TacticalCheckpointReadiness().actors.busyActors == 0, "nobody is busy before the patrol");
+        target.pathing().pathSize() = 4; target.pathing().pathIndex() = 1;
+        target.aiPlanning().action() = AI_ACTION_SEEK_OPPONENT; target.aiPlanning().actionInProgress() = TRUE;
+        const auto realTime = CaptureJa2TacticalCheckpointReadiness();
+        CHECK(EvaluateJa2TacticalBattleCheckpoint(realTime) == Ja2TacticalBattleCheckpointReason::NotTurnBasedCombat &&
+            realTime.actors.busyActors != 0, "a battle in real time is not savable, with an enemy on patrol");
+        CHECK(Ja2TacticalCombatMayStartForSave(realTime), "the enemy's patrol does not hold the players' turn up");
+        CHECK(BeginJa2TacticalCombatAction(), "an attack is under way");
+        CHECK(!Ja2TacticalCombatMayStartForSave(CaptureJa2TacticalCheckpointReadiness()), "an attack ends first");
+        CompleteJa2TacticalCombatAction();
+        const INT8 health = target.vitals().health();
+        target.vitals().health() = 10;
+        EnterCombatMode(gbPlayerNum);
+        CHECK(NumCapableEnemyInSector() == 0 && !IsJa2TacticalCombatActive(), "without an enemy who can fight stock starts no combat");
+        target.vitals().health() = health;
+        EnterCombatMode(gbPlayerNum);
+        CHECK(IsJa2TacticalCombatActive() && IsJa2TacticalTurnBased() && GetJa2TacticalCurrentTeam() == OUR_TEAM &&
+            GetJa2PendingInterrupt() == DISABLED_INTERRUPT && !PauseStateLocked() && guiPendingOverrideEvent == I_DO_NOTHING,
+            "stock's start of combat gives the players the turn, with no lock or interrupt left");
+        CHECK(target.pathing().pathSize() == 0 && target.aiPlanning().action() == AI_ACTION_NONE &&
+            !target.aiPlanning().actionInProgress(), "and halts the patrol, with the enemy's move");
+        CHECK(EvaluateJa2TacticalBattleCheckpoint(CaptureJa2TacticalCheckpointReadiness()) == Ja2TacticalBattleCheckpointReason::None,
+            "the players' turn that begins can be saved at once");
+        {
+            std::size_t index = 0;
+            for (TacticalActor* actor : {&selected, &shooter, &target})
+            {
+                (void)TacticalActorWorldPlacement::removeFromGrid(*actor);
+                *actor = before[index];
+                GetMapElement(actor->position().gridNo()).pLandHead = landBefore[index++];
+            }
+        }
         RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
         gfDedicatedServer = dedicated; gusSelectedSoldier = retainedSelection;
         SetJa2PendingInterrupt(DISABLED_INTERRUPT);

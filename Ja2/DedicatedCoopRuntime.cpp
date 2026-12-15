@@ -4698,13 +4698,20 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 	if (!impl_) return false;
 	// A battle (Phase 8.5): keep playing until the native policy reports a quiet
 	// player turn and every retained command has its receipt, then stop; the
-	// shutdown saves the loaded battle. A second signal, a failure or the
-	// deadline stops at once with the last checkpoint, as before.
-	if (!forced && impl_->campaignEntered && !impl_->fatal && impl_->starterMission == StarterMissionState::Playable &&
-		IsJa2TacticalWorldLoaded() && IsJa2TacticalCombatActive())
+	// shutdown saves the loaded battle. One that stock dropped back to real time,
+	// or that has not begun, first starts its turns. A second signal, a failure or
+	// the deadline stops at once with the last checkpoint, as before.
+	CoopSession::CoopBattleStopInput battle;
+	battle.forced = forced;
+	battle.campaignEntered = impl_->campaignEntered;
+	battle.failed = impl_->fatal;
+	battle.unsecuredSector = impl_->starterMission == StarterMissionState::Playable && IsJa2TacticalWorldLoaded();
+	battle.active = impl_->battleStopActive;
+	auto battleStep = CoopSession::EvaluateCoopBattleStop(battle);
+	if (battleStep != CoopSession::CoopBattleStopStep::NotABattle)
 	{
 		const auto now = Clock::now();
-		if (!impl_->battleStopActive)
+		if (battleStep == CoopSession::CoopBattleStopStep::Begin)
 		{
 			impl_->battleStopActive = true;
 			impl_->battleStopDeadline = now + BattleStopTimeout;
@@ -4741,14 +4748,27 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 				std::fflush(stdout);
 			}
 		}
-		if (eligibility == DedicatedCheckpointEligibilityReason::None)
+		battle.turnBased = IsJa2TacticalCombatActive();
+		battle.enemiesLeft = NumCapableEnemyInSector() != 0;
+		battle.quiet = Ja2TacticalCombatMayStartForSave(readiness);
+		battle.savable = eligibility == DedicatedCheckpointEligibilityReason::None;
+		battle.deadlinePassed = now >= impl_->battleStopDeadline;
+		battleStep = CoopSession::EvaluateCoopBattleStop(battle);
+		if (battleStep == CoopSession::CoopBattleStopStep::Save)
 		{
 			impl_->battleStopReady = true;
 			std::printf("[dedicated] battle stop: quiet player turn reached; saving the battle\n");
 			std::fflush(stdout);
 			return false;
 		}
-		if (now < impl_->battleStopDeadline) return true;
+		if (battleStep == CoopSession::CoopBattleStopStep::EnterCombat)
+		{
+			std::printf("[dedicated] battle stop: the battle is in real time; starting the players' turn to save it\n");
+			std::fflush(stdout);
+			EnterCombatMode(gbPlayerNum);
+			return true;
+		}
+		if (battleStep != CoopSession::CoopBattleStopStep::GiveUp) return true;
 		std::printf("[dedicated] battle stop: no quiet player turn in time; stopping with the last checkpoint "
 			"(battle=%s; busy actors=%u, first slot %u, hazards 0x%x)\n", Ja2TacticalBattleCheckpointReasonName(policy),
 			unsigned(readiness.actors.busyActors), unsigned(readiness.actors.firstBusySlot), unsigned(readiness.actors.hazards));

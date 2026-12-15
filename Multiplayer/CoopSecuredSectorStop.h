@@ -40,5 +40,37 @@ inline CoopSecuredSectorStopStep EvaluateCoopSecuredSectorStop(const CoopSecured
 	if (in.deadlinePassed) return Step::StopNow;
 	return in.securedSector || in.returning ? Step::KeepReturning : Step::StopNow;
 }
+
+// A stop in a loaded sector that is not secured (Phase 8.5). A battle can be
+// saved only at a quiet moment of the players' turn, so the server plays on until
+// then. In real time there are no turns: stock drops a battle there after two
+// turns without contact, and a fight may not have begun yet. With an enemy left
+// the server then starts turn-based combat, as stock's own key for it does, once
+// no attack, line or decision is under way. With none left the sector becomes
+// secured a moment later, and the stop above takes over. A second signal, a
+// failure or the deadline stops at once with the last checkpoint.
+enum class CoopBattleStopStep : std::uint8_t { NotABattle, Begin, Wait, EnterCombat, Save, GiveUp };
+struct CoopBattleStopInput
+{
+	bool forced = false;           // a second stop signal
+	bool campaignEntered = false;
+	bool failed = false;
+	bool unsecuredSector = false;  // tactical play in a loaded sector, not (yet) secured
+	bool active = false;           // this stop already waits
+	bool turnBased = false;        // turn-based combat is on
+	bool enemiesLeft = false;      // stock starts no combat without an enemy who can fight
+	bool quiet = false;            // nothing but people on the move would hold a save up
+	bool savable = false;          // the checkpoint's whole preflight passes
+	bool deadlinePassed = false;
+};
+inline CoopBattleStopStep EvaluateCoopBattleStop(const CoopBattleStopInput& in) noexcept
+{
+	using Step = CoopBattleStopStep;
+	if (in.forced || !in.campaignEntered || in.failed || !in.unsecuredSector) return Step::NotABattle;
+	if (!in.active) return Step::Begin;
+	if (in.savable) return Step::Save;
+	if (in.deadlinePassed) return Step::GiveUp;
+	return !in.turnBased && in.enemiesLeft && in.quiet ? Step::EnterCombat : Step::Wait;
+}
 }
 #endif

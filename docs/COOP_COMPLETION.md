@@ -12348,3 +12348,26 @@ in progress), `native_tactical_checkpoint_readiness` (each pose and flag),
 Evidence: `ja2-coop-fought-battle-_eqb7iz7`, turn 49: five busy, hazards 0x4080c.
 Two of them were mercs who cowered and one an unconscious enemy; the other two
 stood in an aim pose, most likely with a pose noted at a hit.
+
+### A battle that fell back to real time could not be saved
+
+After two turns in which nobody saw an enemy, stock drops the battle back to real
+time. Only a players' turn can be saved, and the stop waited for one only while
+turns were on. So a server stopped in between ended at once and kept the last
+checkpoint: the whole battle was lost. The same held for a sector with enemies in
+which no fight had begun.
+
+The stop now waits in real time as well. Once no attack, first aid, line or
+decision is under way and nothing burns, it starts stock's turn-based combat with
+the players' turn, as stock's own key for it does, and then saves the battle in
+the ordinary way. Whoever walks is halted by stock; a patrol does not hold it up.
+If the last enemy falls first, the sector becomes secured and the stop returns to
+the map as before. A second signal still stops at once, and two minutes is still
+the longest wait. After the resume it is the players' turn; with no contact the
+battle drops back to real time after two turns, as always.
+
+Tests: `coop_secured_sector_stop` (each step of the decision),
+`tactical_battle_checkpoint_policy` (what may be under way),
+`native_coop_remote_attack_completion` (two quiet turns, then stock's combat
+start, then a turn that can be saved). Found by reading the code after
+`ja2-coop-fought-battle-_eqb7iz7`; not yet seen on an installed server.
