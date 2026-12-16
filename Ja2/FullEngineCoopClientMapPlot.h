@@ -2,6 +2,7 @@
 #define JA2_FULL_ENGINE_COOP_CLIENT_MAP_PLOT_H
 
 #include <Multiplayer/CoopCampaignGroups.h>
+#include <Multiplayer/CoopCampaignTeam.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -11,7 +12,9 @@
 // CheckIfClickOnLastSectorInPath, CancelOrShortenPlottedPath):
 // - a left click on a squad's sector starts plotting for that squad (stock
 //   also gets there through the team list's destination column or the
-//   sector's move box, which this map does not draw yet);
+//   sector's move box, which this map does not draw yet: with more than one
+//   there it takes the selected merc's squad, else the first real squad, and
+//   somebody who only lies there as a patient last);
 // - while plotting, the route to the sector under the mouse is shown;
 // - a left click on another sector plots the route there and asks for a
 //   second click ("click again to confirm"; a click elsewhere moves it);
@@ -54,24 +57,26 @@ public:
 		if (squad == nullptr || !Routable(*squad) || Sector{squad->x, squad->y} != from_) cancel();
 	}
 
-	Click leftClick(const CoopSession::CoopCampaignGroups* groups, Sector sector, bool enabled) noexcept
+	Click leftClick(const CoopSession::CoopCampaignGroups* groups, Sector sector, bool enabled,
+		StrategicGroupId selected = {}) noexcept
 	{
 		synchronize(groups, enabled);
 		if (!enabled || groups == nullptr || !groups->available || !sector.valid()) return {};
 		if (!plotting())
 		{
+			const CoopSession::CoopCampaignGroup* chosen = nullptr;
 			for (std::size_t index = 0; index < groups->groupCount && index < groups->groups.size(); ++index)
 			{
 				const auto& squad = groups->groups[index];
-				if (Routable(squad) && Sector{squad.x, squad.y} == sector)
-				{
-					group_ = squad.id;
-					from_ = sector;
-					destination_ = {};
-					return {Answer::Started};
-				}
+				if (!Routable(squad) || Sector{squad.x, squad.y} != sector) continue;
+				if (chosen == nullptr || squad.id == selected ||
+					(chosen->id != selected && onDuty(*groups, squad) && !onDuty(*groups, *chosen))) chosen = &squad;
 			}
-			return {};
+			if (chosen == nullptr) return {};
+			group_ = chosen->id;
+			from_ = sector;
+			destination_ = {};
+			return {Answer::Started};
 		}
 		if (sector == from_) return {};
 		if (sector == destination_)
@@ -123,6 +128,14 @@ public:
 	}
 
 private:
+	// Whether somebody in the group is in one of stock's squads, not only on an assignment.
+	static bool onDuty(const CoopSession::CoopCampaignGroups& groups, const CoopSession::CoopCampaignGroup& group) noexcept
+	{
+		for (std::size_t member = group.firstMember; member < std::size_t(group.firstMember) + group.memberCount &&
+			member < groups.memberCount && member < groups.members.size(); ++member)
+			if (groups.members[member].assignment >= 0 && groups.members[member].assignment < int(CoopSession::CoopCampaignSquads)) return true;
+		return false;
+	}
 	static const CoopSession::CoopCampaignGroup* find(const CoopSession::CoopCampaignGroups& groups,
 		StrategicGroupId id) noexcept
 	{

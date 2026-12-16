@@ -1272,6 +1272,22 @@ void MapPlot()
 	f.groups.groups[0].vehicle = false; f.groups.groups[0].z = 1;
 	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None, "nor a squad underground");
 	f.groups.groups[0].z = 0;
+	// Two in one sector: a patient left behind, and the squad.
+	{
+		auto both = f.groups;
+		const StrategicGroupId patient = both.groups[0].id, walkers = both.groups[1].id;
+		both.groups[1].x = 9; both.groups[1].y = 1;
+		both.members[0].assignment = std::int8_t(CoopCampaignSquads + 3); both.members[1].assignment = 0;
+		const auto taken = [&](StrategicGroupId selected) {
+			Plot own;
+			return own.leftClick(&both, a9, true, selected).answer == Answer::Started ? own.group() : StrategicGroupId{};
+		};
+		CHECK(taken({}) == walkers && taken(walkers) == walkers, "a click on the sector takes the squad, not the patient");
+		CHECK(taken(patient) == patient, "unless the patient is the selected merc");
+		both.members[0].assignment = 1;
+		CHECK(taken({}) == patient && taken(walkers) == walkers && taken({9, 99}) == patient,
+			"of two squads it takes the selected one, else the first");
+	}
 	(void)plot.leftClick(&f.groups, a9, true);
 	f.groups.groups[0].x = 10;
 	plot.synchronize(&f.groups, true);

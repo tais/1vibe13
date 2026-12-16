@@ -4197,7 +4197,8 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 	if (!MapPlot.plotting() && !MapFilters.mapClickMayPlot()) return;
 	// A plot that can no longer go ends through the Screen's helper, not inside the click.
 	SynchronizeMapPlot(sameSession ? groups : nullptr, MapPlotEnabled(runtime, *campaign));
-	const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));
+	const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign),
+		CampaignActionInput.selected());
 	if (click.answer == FullEngineCoopClientMapPlot::Answer::Started)
 	{
 		// Stock's map click turns Teams on as the plot starts.

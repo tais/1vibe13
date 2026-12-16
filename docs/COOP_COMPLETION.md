@@ -12772,6 +12772,16 @@ the sector and a merc on the stairs. With `--resume-below` the server is stopped
 battle below and started again, and the battle goes on (`-hvgixegn`). Negative control: the
 server from before never accepts the stairs in Tixa (`-ja68gzts`).
 
+### A click on the map plotted the patient's route
+
+With a squad and a patient in one sector, a click on that sector could start the route for
+the patient. Stock asks in a box who moves; the co-op map has no such box yet. It now takes
+the selected merc's squad, else the first real squad, and a patient last
+(`FullEngineCoopClientMapPlot`).
+
+Tests: `full_engine_coop_client_campaign_action_input`. The tour had stopped on it in G11
+(`ja2-coop-tour-rk5cr0mi`).
+
 ### Every sector, one after the other
 
 A tour finds faults only along its road. `full_engine_coop_installed_sectors.py` lets the
