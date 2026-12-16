@@ -977,8 +977,8 @@ FullEngineCoopClientResult FullEngineCoopClient::fail(
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
-	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0; nextCampaignHireRequestId_ = 1;
-	pendingCampaignAction_ = {}; lastCampaignActionResult_ = {}; nextCampaignActionRequestId_ = 1;
+	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
+	pendingCampaignAction_ = {}; lastCampaignActionResult_ = {};
 	pendingCampaignTime_ = {}; lastCampaignTimeResult_ = {};
 	clearReplicaState();
 	state_ = FullEngineCoopClientState::Failed;
@@ -1098,9 +1098,9 @@ void FullEngineCoopClient::clearCredentials() noexcept
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
-	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0; nextCampaignHireRequestId_ = 1;
-	pendingCampaignAction_ = {}; lastCampaignActionResult_ = {}; nextCampaignActionRequestId_ = 1;
-	pendingCampaignTime_ = {}; lastCampaignTimeResult_ = {}; nextCampaignTimeRequestId_ = 1;
+	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
+	pendingCampaignAction_ = {}; lastCampaignActionResult_ = {};
+	pendingCampaignTime_ = {}; lastCampaignTimeResult_ = {};
 	peerIdentity_.fill(0);
 	reconnectToken_.fill(0);
 	nextExpectedCommandId_ = 1;
@@ -1177,11 +1177,13 @@ void FullEngineCoopClient::clearConnectionState() noexcept
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
-	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0; nextCampaignHireRequestId_ = 1;
+	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
 	// A lost campaign, hire or time request has an unknown outcome. Observe fresh server state on
 	// reconnect; never replay a resume (unlike deliberate permanent retirement).
-	pendingCampaignAction_ = {}; lastCampaignActionResult_ = {}; nextCampaignActionRequestId_ = 1;
-	pendingCampaignTime_ = {}; lastCampaignTimeResult_ = {}; nextCampaignTimeRequestId_ = 1;
+	// The next request's number goes on counting: a new refusal after a save is
+	// not one the player has already been told about.
+	pendingCampaignAction_ = {}; lastCampaignActionResult_ = {};
+	pendingCampaignTime_ = {}; lastCampaignTimeResult_ = {};
 	clearReplicaState();
 	nextResyncRequestId_ = 1;
 	credentialAbandonPending_ = false;

@@ -12748,3 +12748,13 @@ follows stock's rule now. When a person cannot be described, the server's log sa
 why ("[tactical] the person in slot ... cannot be shown").
 
 Tests: `ja2_headless`. The sector probe stopped at D5 before (`ja2-coop-sectors-x01pw4yw`).
+
+### A second refusal after a save did nothing
+
+Asked to bandage without a medical kit, the server refuses and the client opens stock's
+box. Every refusal is told once, by its number. After each save the clients connect again,
+and their numbers started over, so the next refusal had the number of the last one and no box
+came. The same could happen to "too tired to travel". The numbers go on counting now.
+
+Tests: `full_engine_coop_client`. The sector probe found it at E11
+(`ja2-coop-sectors-lao4xu17`).

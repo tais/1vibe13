@@ -2525,6 +2525,16 @@ void TestCampaignActionControls()
 	CHECK(DeliverStatus(harness, status) == FullEngineCoopClientResult::Success &&
 		DeliverGroups(harness, groups) == FullEngineCoopClientResult::Success && harness.wire.messages.size() == sent,
 		"replacement connection never replays an action whose outcome was lost");
+	CoopCampaignActionRequest afterReconnect;
+	CHECK(harness.client.requestCampaignAction(selection) == FullEngineCoopClientResult::Success &&
+		DecodeCoopCampaignActionRequest(harness.wire.messages.back().bytes.data(), harness.wire.messages.back().bytes.size(),
+			afterReconnect) && afterReconnect.requestId == 9,
+		"request numbers go on counting over a reconnect, so a new refusal is never taken for an old one");
+	CoopCampaignActionResultBytes refusedAfterReconnect;
+	CHECK(EncodeCoopCampaignActionResult({afterReconnect, status.timeControlRevision, groups.revision,
+			CoopCampaignActionOutcome::Unavailable, 0}, refusedAfterReconnect) &&
+		harness.client.receiveCampaignActionResult(refusedAfterReconnect.data(), refusedAfterReconnect.size()) ==
+			FullEngineCoopClientResult::Success, "the new refusal arrives");
 	harness.wire.failNextSend = true;
 	CHECK(harness.client.requestCampaignAction(selection) == FullEngineCoopClientResult::WireFailure &&
 		!harness.client.campaignActionPending() && !harness.client.campaignStatus(), "send failure clears campaign authority");
