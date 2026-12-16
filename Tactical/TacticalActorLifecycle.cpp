@@ -303,7 +303,8 @@ bool TacticalActorLifecycle::destroy(TacticalActor& subject)
 	TacticalEntityId actor;
 
 	{
-		actor = GetJa2TacticalEntityId(subject);
+		// TacticalRemoveSoldierPointer has marked the record inactive by now.
+		actor = GetJa2TacticalRecordId(subject);
 		// Invalidate the exact incarnation before dismantling its legacy
 		// resources. A late delete for a reused slot cannot remove its successor.
 		(void)ReleaseJa2TacticalEntity(subject);

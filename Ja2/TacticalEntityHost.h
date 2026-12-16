@@ -35,6 +35,11 @@ bool SwapJa2TacticalEntitySlots(
 TacticalEntityId GetJa2TacticalEntityId(std::uint16_t slot) noexcept;
 TacticalEntityId GetJa2TacticalEntityId(
 	const TacticalActor& soldier) noexcept;
+// The identity of this exact repository record, also after its owner marked it
+// inactive. Deleting an actor needs it: nothing resolves by then, and every
+// roster must still find whom to take out.
+TacticalEntityId GetJa2TacticalRecordId(
+	const TacticalActor& soldier) noexcept;
 TacticalActor* ResolveJa2TacticalEntity(TacticalEntityId entity) noexcept;
 
 // Ordered scheduler membership is runtime-only and deliberately separate

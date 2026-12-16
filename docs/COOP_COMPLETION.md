@@ -12032,6 +12032,34 @@ Tests:
     (`ja2-coop-militia-battle-zgu09w2j`): "reason=dialogue queue not drained", exit 2.
   - Not yet seen on an installed server: a stop with a scene open.
 
+## The server froze after about a dozen sectors
+
+On the tour of the towns the server stopped answering at the end of the battle in
+Alma's I13, the twelfth sector: it counted for ever. Two faults together:
+
+- **Slots stayed behind.** Everybody in the sector takes a slot in one list. Stock's
+  removal (`TacticalRemoveSoldierPointer`) marks a person inactive and then deletes them;
+  the delete looked up their identity, and that lookup only finds active people. So
+  nobody's slot was ever given back, and every sector added its people to the list: 108
+  slots for 36 people in the fifth sector. The delete now takes the identity from the
+  record itself (`GetJa2TacticalRecordId`). The same lookup kept the delete from taking
+  the person out of squads, vehicles and strategic groups, where other code usually had
+  done it already.
+- **An 8-bit counter.** When somebody dies, everybody forgets them as a target
+  (`RemoveManAsTarget`). Stock counts the slots there in 8 bits. From 256 slots on that
+  count starts again at 0 and never ends. It now counts far enough, since a big battle
+  alone can come close to that number.
+
+The first fault is not stock's: it came with the retired actor arrays
+(2026-07-29) and is in the single-player game and the alphas from then on as well. Other code that walks the
+list only got slower. clang-tidy's `bugprone-too-small-loop-variable` found no other
+loop over people with a counter that is too small.
+
+Tests: `native_campaign_aim_arrival` removes a landed merc as stock does (no slot stays;
+with the old lookup one does) and lets three hundred people forget a dead one (with the 8-bit
+counter the test never ends). The tour checks in every sector that it uses no more
+slots than the fullest one so far had people.
+
 ## A fought battle: what it found
 
 Every battle probe so far ended its fight with a seeded victory. A new one,

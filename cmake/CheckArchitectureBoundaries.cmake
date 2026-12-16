@@ -49061,7 +49061,7 @@ foreach(required_overhead_repository_fragment IN ITEMS
 endforeach()
 
 foreach(required_exact_roster_deletion_fragment IN ITEMS
-    "actor = GetJa2TacticalEntityId(subject)"
+    "actor = GetJa2TacticalRecordId(subject)"
     "(void)ReleaseJa2TacticalEntity(subject)"
     "RemoveJa2ActiveTacticalActor(actor)"
     "RemoveJa2AwayTacticalActor(actor)")
@@ -52467,6 +52467,21 @@ require_ordered_fragments(coop_attack_end_source
   "bool DedicatedCoopAttackAwaitsStance(const TacticalActor& actor) noexcept"
   "ANIM_FIREREADY" "hasPendingAnimation() && !weaponUp;")
 file(READ "${SOURCE_ROOT}/Tactical/Soldier Ani.cpp" coop_animation_script_source)
+# Everybody who leaves gives their slot back, and no count of slots may wrap.
+file(READ "${SOURCE_ROOT}/Ja2/TacticalEntityHost.cpp" coop_record_identity_source)
+extract_brace_bounded_slice(coop_record_identity_source
+  "TacticalEntityId GetJa2TacticalRecordId(\n\tconst TacticalActor& soldier) noexcept"
+  coop_record_identity_slice "Cannot bound the identity of a record")
+string(FIND "${coop_record_identity_slice}" "active()" coop_record_identity_active_at)
+if(NOT coop_record_identity_active_at EQUAL -1)
+  message(FATAL_ERROR "A delete must find the identity of a record that is already marked inactive")
+endif()
+file(READ "${SOURCE_ROOT}/Tactical/opplist.cpp" coop_forget_target_source)
+extract_brace_bounded_slice(coop_forget_target_source "void RemoveManAsTarget(TacticalActor *pSoldier)"
+  coop_forget_target_slice "Cannot bound the removal of a target")
+require_ordered_fragments(coop_forget_target_slice "More than 255 slots can be in use when somebody dies"
+  "for (UINT32 uiSlot = 0; uiSlot < Ja2ActiveTacticalActorSlotCount(); uiSlot++)")
+
 require_ordered_fragments(coop_animation_script_source
   "An interrupt while the weapon is raised drops the shot, and a fence jump gives the merc back at its end"
   "ResolvePendingInterrupt( pSoldier, BEFORESHOT_INTERRUPT )" "DropDedicatedCoopAttack( *pSoldier );"

@@ -865,7 +865,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   set_tests_properties(native_integrated_first_aid_allocation_failure PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_integrated_first_aid_tests)
 
-  set_tests_properties(native_campaign_aim_arrival_dispatch PROPERTIES TIMEOUT 30)
+  set_tests_properties(native_campaign_aim_arrival native_campaign_aim_arrival_dispatch PROPERTIES TIMEOUT 30)
 
   # SimulationRandom installation is process-lifetime state. Run the strict
   # checkpoint coordinator in a fresh process before any legacy RNG accessor

@@ -9,6 +9,8 @@
 #include "StrategicGroupHost.h"
 #include "StrategicSquadHost.h"
 #include "Squads.h"
+#include "Soldier Create.h"
+#include "opplist.h"
 #include "strategicmap.h"
 #include "jascreens.h"
 #include "screenids.h"
@@ -875,9 +877,25 @@ void TestNativeArrival(bool dispatch)
 		}
 		CHECK(GetJa2CampaignEventQueue().size() == 1 && GetStrategicEventListHead() == event,
 			"the executing delayed event remains owned by its dispatcher until callback success");
-		if (actor->assignment().current() < ON_DUTY)
-			CHECK(RemoveCharacterFromSquads(actor), "remove native squad membership during fixture teardown");
-		CHECK(TacticalActorLifecycle::destroy(*actor), "destroy actual native arrived actor");
+		if (mode == 0)
+		{
+			// Stock's removal marks the record inactive before it deletes it. The
+			// people of every sector leave this way: a slot that stays behind is
+			// never used again, and the list of slots grows with every sector.
+			const std::size_t slots = Ja2ActiveTacticalActorSlotCount();
+			CHECK(AddJa2ActiveTacticalActor(hire.actor) >= 0 && Ja2ActiveTacticalActorSlotCount() == slots + 1,
+				"the landed merc takes a slot in the sector");
+			CHECK(TacticalRemoveSoldier(actor->identity().id()) && !actor->roster().active(), "stock removes the landed merc");
+			CHECK(Ja2ActiveTacticalActorSlotCount() == slots && !RemoveJa2ActiveTacticalActor(hire.actor) &&
+				!RemoveJa2AwayTacticalActor(hire.actor) && GetJa2TacticalRecordId(*actor) == hire.actor,
+				"a removed merc leaves no slot behind");
+		}
+		else
+		{
+			if (actor->assignment().current() < ON_DUTY)
+				CHECK(RemoveCharacterFromSquads(actor), "remove native squad membership during fixture teardown");
+			CHECK(TacticalActorLifecycle::destroy(*actor), "destroy actual native arrived actor");
+		}
 		if (resident) RemoveLoadedSectorResident(*resident);
 		if (mode == 2)
 		{
@@ -918,6 +936,40 @@ void TestNativeArrival(bool dispatch)
 }
 }
 
+// A big battle can have more than 255 people. Forgetting one of them as a
+// target once counted the slots in 8 bits and never came to an end.
+void TestTargetRemovalWithManySlots()
+{
+	constexpr std::size_t people = 300;
+	auto& repository = GetJa2SoldierRepository();
+	CHECK(repository.capacity() > people && Ja2ActiveTacticalActorSlotCount() == 0, "the fixture starts with an empty sector");
+	for (std::size_t slot = 0; slot < people; ++slot)
+	{
+		auto& actor = *repository.resolve(slot);
+		actor.identity().id() = SoldierID{static_cast<UINT16>(slot)};
+		actor.identity().incarnation() = IssueJa2TacticalEntityIncarnation();
+		actor.roster().active() = TRUE; actor.roster().inSector() = TRUE;
+		actor.roster().team() = slot % 2 ? CIV_TEAM : OUR_TEAM; actor.aiBehavior().neutral() = TRUE;
+		if (!AdoptJa2TacticalEntity(actor) || AddJa2ActiveTacticalActor(GetJa2TacticalEntityId(actor)) != static_cast<int>(slot))
+			{ CHECK(false, "every person gets the next slot"); return; }
+		gbSeenOpponents[slot][1] = TRUE;
+		actor.awareness().opponentKnowledge()[1] = HEARD_THIS_TURN;
+	}
+	RemoveManAsTarget(repository.resolve(1));
+	bool forgotten = true;
+	for (std::size_t slot = 0; slot < people; ++slot)
+		forgotten = forgotten && !gbSeenOpponents[slot][1] &&
+			repository.resolve(slot)->awareness().opponentKnowledge()[1] == NOT_HEARD_OR_SEEN;
+	CHECK(Ja2ActiveTacticalActorSlotCount() == people && forgotten, "all three hundred forget the dead one");
+	for (std::size_t slot = 0; slot < people; ++slot)
+	{
+		auto& actor = *repository.resolve(slot);
+		RemoveJa2ActiveTacticalActor(GetJa2TacticalRecordId(actor));
+		ReleaseJa2TacticalEntity(actor); actor.roster().active() = FALSE; actor.roster().inSector() = FALSE;
+	}
+	CHECK(Ja2ActiveTacticalActorSlotCount() == 0, "and leave no slot behind");
+}
+
 int main(int argc, char** argv)
 {
 	std::setbuf(stdout, nullptr);
@@ -944,6 +996,7 @@ int main(int argc, char** argv)
 	profile.ubBodyType = REGMALE; profile.bLife = profile.bLifeMax = 80;
 	TestLandingPolicy();
 	TestNativeArrival(dispatch);
+	if (!dispatch) TestTargetRemovalWithManySlots();
 	std::printf("native AIM arrival: %d failures\n", failures);
 	return failures ? 1 : 0;
 }
