@@ -45,6 +45,7 @@
 #include "CampaignMercenaryPolicy.h"
 #include "CampaignStrategicAiScenarioPolicy.h"
 #include "RuntimeSaveState.h"
+#include "DedicatedCoopArrival.h"
 #include "SoldierRepository.h"
 #include "TacticalEntityHost.h"
 #include "Tactical Save.h"
@@ -2780,6 +2781,9 @@ static BOOLEAN SaveGameToPathImpl(int ubSaveGameID, CHAR16* pGameDesc,
 	{
 		preparedRuntimeSave.passiveView.emplace();
 		if (!CapturePassiveCampaignView(*preparedRuntimeSave.passiveView))
+			goto FAILED_TO_SAVE;
+		// A battle or a question the players have not answered yet (6.5).
+		if (!CaptureDedicatedCoopArrivals(preparedRuntimeSave.arrivalState))
 			goto FAILED_TO_SAVE;
 	}
 
@@ -6155,6 +6159,10 @@ static BOOLEAN LoadSavedGameFromPathImpl(int ubSavedGameID,
 	// saves without the native extension retain the legacy randomized guesses.
 	RestoreTacticalReinforcementStateAfterLoad(preparedRuntimeLoad.reinforcementState
 		? &*preparedRuntimeLoad.reinforcementState : nullptr);
+	// The decisions the players owed when this campaign was saved wait for the
+	// co-op runtime, which takes them over when it binds its own.
+	if (dedicatedCampaign)
+		StageDedicatedCoopArrivals(std::move(preparedRuntimeLoad.arrivalState));
 
 	//now change the savegame format so that temp files are saved and loaded correctly
 	guiCurrentSaveGameVersion = SAVE_GAME_VERSION;

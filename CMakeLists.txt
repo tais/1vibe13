@@ -933,6 +933,12 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     add_test(NAME native_coop_arrival_${arrival_case} COMMAND native_coop_arrival_tests --${arrival_case})
     set_tests_properties(native_coop_arrival_${arrival_case} PROPERTIES TIMEOUT 30)
   endforeach()
+  # The same scenarios with the server stopped and resumed on the pending
+  # decision (6.5), before and, for a battle, after its preparation.
+  foreach(arrival_case IN ITEMS wilderness nonfinal multiple coordinate coordinate-together coordinate-alone battle bloodcats ambush deployment scout retreat concealed reinforcements retreat-action)
+    add_test(NAME native_coop_arrival_saved_${arrival_case} COMMAND native_coop_arrival_tests --${arrival_case} --saved)
+    set_tests_properties(native_coop_arrival_saved_${arrival_case} PROPERTIES TIMEOUT 30)
+  endforeach()
   # A self-linked group must fail the map capture, not hang it.
   set_tests_properties(native_campaign_map PROPERTIES TIMEOUT 30)
   add_test(NAME authoritative_inventory_swap_copy_failure COMMAND authoritative_inventory_swap_tests --copy-failure)

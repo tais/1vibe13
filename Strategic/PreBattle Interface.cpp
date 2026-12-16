@@ -1114,6 +1114,33 @@ NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 	return Result::Prepared;
 }
 
+bool RestoreHeadlessPreBattle(GROUP& battleGroup, const NativePreBattlePreparation& saved)
+{
+	if (gHeadlessPreBattleActive || gfPreBattleInterfaceActive || IsAutoResolveActive() || IsJa2TacticalWorldLoaded() ||
+		battleGroup.fBetweenSectors || battleGroup.ubSectorZ || GetEnemyEncounterCode() != saved.encounterCode) return false;
+	if (!gfPersistantPBI || gubPBSectorX != battleGroup.ubSectorX || gubPBSectorY != battleGroup.ubSectorY || gubPBSectorZ ||
+		!SetPreBattleGroup(&battleGroup)) return false;
+	// Stock names a battle's sector, and so its mercs, only while it is active.
+	gHeadlessPreBattleActive = true;
+	UINT32 involved = 0, uninvolved = 0;
+	for (SoldierID i = gTacticalStatus.Team[OUR_TEAM].bFirstID; i <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++i)
+	{
+		auto* actor = GetJa2SoldierRepository().resolve(i);
+		if (!actor || !actor->roster().active() || !actor->vitals().health() || (actor->status().flags() & SOLDIER_VEHICLE)) continue;
+		++(PlayerMercInvolvedInThisCombat(actor) ? involved : uninvolved);
+	}
+	if (involved != saved.involvedMercs || uninvolved != saved.uninvolvedMercs)
+	{
+		ResetPreBattleGroup();
+		return false;
+	}
+	gHeadlessPreBattleActions = saved.actions;
+	gfBlitBattleSectorLocator = TRUE;
+	gAmbushRadiusModifier = saved.ambushRadiusModifier;
+	guiNumInvolved = involved; guiNumUninvolved = uninvolved;
+	return true;
+}
+
 bool ApplyHeadlessPreBattleDeployment()
 {
 	if (!gHeadlessPreBattleEntering || !gHeadlessPreBattleActive || gHeadlessPreBattleDeploymentApplied)

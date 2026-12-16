@@ -24,6 +24,9 @@ nobody could answer it and the campaign never moved again.
                      switch): the battle opens on the enemy's turn. The players
                      pass the interrupts they are granted until it is theirs.
 
+  --resume-while-asked  Both clients and the server stop while the question is
+                     open; the resumed server asks the same one again (6.5).
+
 The battle is entered and won (seeded victory), everyone returns to the map and
 the stop's checkpoint must be clean.
 
@@ -73,6 +76,7 @@ PLANNED = re.compile(
 DECLINED = re.compile(
     r"\[dedicated\] coordinated arrival declined: id=(?P<id>\d+); sector=(?P<x>\d+),(?P<y>\d+); group=(?P<slot>\d+):(?P<inc>\d+); "
     r"battle=(?P<battle>\d+)")
+ASKED_AGAIN = "[dedicated] resumed with 1 arrival decision(s) the players still owe: kind=1;"
 ASKED = re.compile(r"\[dedicated\] campaign arrival decision pending: id=(?P<id>\d+); kind=(?P<kind>[\w-]+);")
 FAILURE_MARKERS = ("coordinated arrival could not be scheduled", "declined coordination left no battle",
                    "[dedicated] final co-op checkpoint failed", "[dedicated] fatal game-loop exception",
@@ -84,6 +88,8 @@ def parse_arguments(argv=None):
     parser.add_argument("--answer", choices=("together", "alone"), default="together")
     parser.add_argument("--resume-while-waiting", action="store_true",
                         help="together only: stop everything while the first squad waits, then resume")
+    parser.add_argument("--resume-while-asked", action="store_true",
+                        help="stop everything while the question is open, then resume and answer it")
     parser.add_argument("--ambush", action="store_true", help="the B9 battle opens as an ambush")
     parser.add_argument("--fixture-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_entry")
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
@@ -94,6 +100,8 @@ def parse_arguments(argv=None):
         parser.error("timeout must be 1..900 seconds")
     if args.resume_while_waiting and args.answer != "together":
         parser.error("--resume-while-waiting needs --answer together: only YES makes a squad wait")
+    if args.resume_while_waiting and args.resume_while_asked:
+        parser.error("one stop per run: while waiting or while asked")
     return args
 
 
@@ -121,16 +129,17 @@ def waiting_problems(group, arrival_minute):
     return problems
 
 
-def answer_problems(answer, text, earlier=""):
+def answer_problems(answer, text, earlier="", asked_again=None):
     """What the server log says is wrong with one answer (empty when it holds). `earlier` is the log of
-    the server that took the answer, when another one resumed after it."""
+    the server from before a resume. `asked_again` is the first squad's new [slot, incarnation] when the
+    resumed server had to ask the question a second time."""
     whole = earlier + text
     problems = [f"server log has {marker!r}" for marker in FAILURE_MARKERS if marker in whole]
     seeded, planned, declined, asked = (records(pattern, whole) for pattern in (SEEDED, PLANNED, DECLINED, ASKED))
     if len(seeded) != 1:
         return problems + [f"expected one seeded campaign, found {len(seeded)}"]
     kinds = [row["kind"] for row in asked]
-    if kinds.count("coordinate-attack") != 1:
+    if kinds.count("coordinate-attack") != (2 if asked_again else 1):
         problems.append(f"the question was asked {kinds.count('coordinate-attack')} times")
     if kinds.count("battle") != 1:
         problems.append(f"expected one battle, found {kinds.count('battle')}")
@@ -138,7 +147,8 @@ def answer_problems(answer, text, earlier=""):
         if len(planned) != 1 or declined:
             return problems + [f"expected one planned arrival: {planned} {declined}"]
         plan = planned[0]
-        if (plan["slot"], plan["inc"], plan["mercs"]) != (seeded[0]["first"], seeded[0]["first_inc"], seeded[0]["first_mercs"]):
+        squad = asked_again or (seeded[0]["first"], seeded[0]["first_inc"])
+        if (plan["slot"], plan["inc"], plan["mercs"]) != (*squad, seeded[0]["first_mercs"]):
             problems.append(f"the plan is not for the first squad: {plan}")
         if plan["others"] != 1 or plan["minute"] <= plan["now"]:
             problems.append(f"the plan waits for nobody: {plan}")
@@ -270,6 +280,31 @@ def walk_in(probes, identity, guard, timeout, evidence):
     raise SmokeFailure("the second squad never reached the won sector")
 
 
+def stop_and_resume(supervisor, server, clients, run, fixture, client_exe, environment, timeout, first, second):
+    """Clients and server are stopped and started again from the stop's save of the map: the save's record, the new
+    server, clients, guard, probes and leader, and both squads' new identities (their slots stay)."""
+    for client in clients:
+        supervisor.stop(client, expected_exit=0, timeout_seconds=30)
+    supervisor.stop(server, expected_exit=0, timeout_seconds=120)
+    held = checkpoint_record(run / "server-state")
+    if held["save_header"]["world_loaded"]:
+        raise SmokeFailure(f"the stop saved a loaded sector: {held}")
+    port = free_loopback_port()
+    server = supervisor.start("server-resumed", server_command(fixture, run / "server-state", port, "resume"),
+                              run / "server", dict(environment, JA2_COOP_ENTRY_TEST_MODE="resumed-victory"))
+    wait_for_marker(server, f"[dedicated] co-op campaign resumed; admission listening on 127.0.0.1:{port}", timeout)
+    clients = [supervisor.start(f"{name}-resumed", client_command(client_exe, run / f"{name}-state", port),
+                                run / name, environment, driven=True) for name in ("client-a", "client-b")]
+    wait_for_markers([(clients[0], READY_MARKER), (clients[1], READY_MARKER)], timeout)
+    guard = qualification_guard(server, clients, planned_reconnects=1)
+    probes = [_Probe(client) for client in clients]
+    leader = leader_of(probes, guard, timeout)
+    resumed = wait_shared(probes, guard, timeout, lambda snapshot: len(snapshot["groups"][0]["groups"]) >= 2)
+    first, second = ([[group["slot"], group["inc"]] for group in resumed["groups"][0]["groups"]
+                      if group["slot"] == identity[0]][0] for identity in (first, second))
+    return held, server, clients, guard, probes, leader, first, second
+
+
 def main(argv=None):
     args = parse_arguments(argv)
     fixture, client_exe = (path.resolve(strict=True) for path in (args.fixture_executable, args.client_executable))
@@ -279,7 +314,7 @@ def main(argv=None):
     ja2_ini, configuration = selected_configuration(installed)
     roots = installed_content_roots(installed)
     yes = args.answer == "together"
-    variant = args.answer + ("-resume" if args.resume_while_waiting else "") + ("-ambush" if args.ambush else "")
+    variant = args.answer + ("-resume" if args.resume_while_waiting else "-asked-again" if args.resume_while_asked else "") + ("-ambush" if args.ambush else "")
     run = Path(tempfile.mkdtemp(prefix=f"ja2-coop-coordination-{variant}-"))
     print(f"Installed coordination ({variant}) logs: {run}", flush=True)
     for name in ("server", "client-a", "client-b"):
@@ -367,6 +402,25 @@ def main(argv=None):
             coordination_box(probe, guard, deadline)
         print("The first squad reached B9; both clients show stock's question.", flush=True)
 
+        if args.resume_while_asked:
+            # The question waits for the next evening (6.5).
+            boxes = [coordination_box(probe, guard, deadline)["text"] for probe in probes]
+            earlier = log_text(server)
+            held, server, clients, guard, probes, leader, first, second = stop_and_resume(
+                supervisor, server, clients, run, fixture, client_exe, environment, timeout, first, second)
+            follower = 1 - leader
+            evidence["checkpoint_while_asked"] = held
+            wait_for_marker(server, ASKED_AGAIN, timeout)
+            again = wait_shared(probes, guard, timeout, lambda snapshot: snapshot["campaign"][0]["arrival"]["decision"])
+            deadline = time.monotonic() + timeout
+            asked = {key: value for key, value in arrival.items() if key != "decision"}
+            arrival = again["campaign"][0]["arrival"]
+            if ({key: value for key, value in arrival.items() if key != "decision"} != asked or
+                    again["campaign"][0]["world_seconds"] != minutes[0] * 60 or not on_the_road(second)(again) or
+                    [coordination_box(probe, guard, deadline)["text"] for probe in probes] != boxes):
+                raise SmokeFailure(f"the resumed server asks something else: {asked} {again['campaign'][0]}")
+            print("Resumed: both clients show the same question again.", flush=True)
+
         # 3. The non-leader answers it.
         decision = arrival["decision"]
         ui = wait_ui(probes[follower], deadline, guard,
@@ -390,29 +444,14 @@ def main(argv=None):
             evidence["waiting"] = [group_with_id(waiting, identity) for identity in (first, second)]
             print(f"YES: the first squad waits on the road until minute {minutes[1]}.", flush=True)
             if args.resume_while_waiting:
-                for client in clients:
-                    supervisor.stop(client, expected_exit=0, timeout_seconds=30)
-                supervisor.stop(server, expected_exit=0, timeout_seconds=120)
                 earlier = log_text(server)
-                held = checkpoint_record(run / "server-state")
-                evidence["checkpoint_while_waiting"] = held
-                if held["save_header"]["world_loaded"] or not minutes[0] <= held["world_minutes"] < minutes[1]:
-                    raise SmokeFailure(f"the stop's checkpoint does not hold the waiting squad: {held}")
-                port = free_loopback_port()
-                server = supervisor.start("server-resumed", server_command(fixture, run / "server-state", port, "resume"),
-                                          run / "server", dict(environment, JA2_COOP_ENTRY_TEST_MODE="plain-resume"))
-                wait_for_marker(server, f"[dedicated] co-op campaign resumed; admission listening on 127.0.0.1:{port}", timeout)
-                clients = [supervisor.start(f"{name}-resumed", client_command(client_exe, run / f"{name}-state", port),
-                                            run / name, environment, driven=True) for name in ("client-a", "client-b")]
-                wait_for_markers([(clients[0], READY_MARKER), (clients[1], READY_MARKER)], timeout)
-                guard = qualification_guard(server, clients, planned_reconnects=1)
-                probes = [_Probe(client) for client in clients]
-                leader = leader_of(probes, guard, timeout)
+                held, server, clients, guard, probes, leader, first, second = stop_and_resume(
+                    supervisor, server, clients, run, fixture, client_exe, environment, timeout, first, second)
                 follower = 1 - leader
-                # A resume gives the squads new incarnations; their slots stay.
+                evidence["checkpoint_while_waiting"] = held
+                if not minutes[0] <= held["world_minutes"] < minutes[1]:
+                    raise SmokeFailure(f"the stop's checkpoint does not hold the waiting squad: {held}")
                 resumed = wait_shared(probes, guard, timeout, lambda snapshot: len(snapshot["groups"][0]["groups"]) >= 2)
-                first, second = ([[group["slot"], group["inc"]] for group in resumed["groups"][0]["groups"]
-                                  if group["slot"] == identity[0]][0] for identity in (first, second))
                 problems = waiting_problems(group_with_id(resumed, first), minutes[1])
                 if problems:
                     raise SmokeFailure("after the resume: " + "; ".join(problems))
@@ -445,33 +484,29 @@ def main(argv=None):
                         lambda value: value["ready"] and value["enabled"] and value["decision"] == arrival["decision"])
         press_battle(probes[follower], entry, "go_to_sector", deadline, guard)
         wait_tactical(server, clients, counts, timeout)
-        if args.resume_while_waiting:
-            # The resumed host seeds no victory: the entered battle is this run's end.
-            evidence["battle_entered"] = True
-        else:
-            probes = [_Probe(client) for client in clients]
-            checkpoints = log_text(server).count(CHECKPOINT_MARKER)
-            secure(2, previous)
-            evidence["second_return"] = return_from_secured_sector(probes, guard, server, timeout, previous=previous)
-            wait_count(server, CHECKPOINT_MARKER, checkpoints + 1, timeout)
-            probes = [_Probe(client) for client in clients]
-            if not yes:
-                # 6. The second squad walks into the won sector: no question is left.
-                leader = walk_in(probes, second, guard, timeout, evidence)
-                apply_time(probes[leader], TIME_PAUSE, time.monotonic() + timeout, guard)
-            settled = wait_shared(probes, guard, timeout, lambda snapshot: all(
-                (group["x"], group["y"], group["between"]) == (9, 2, False)
-                for group in (group_with_id(snapshot, identity) for identity in (first, second))))
-            evidence["settled"] = settled["groups"][0]
-            wait_quiet(server, guard, timeout)
-            for client in clients:
-                supervisor.stop(client, expected_exit=0, timeout_seconds=30)
-            supervisor.stop(server, expected_exit=0, timeout_seconds=120)
-            final = checkpoint_record(run / "server-state")
-            evidence["final_checkpoint"] = final
-            if final["save_header"]["world_loaded"] or final["world_minutes"] < minutes[1 if not yes else 0]:
-                raise SmokeFailure(f"the stop's checkpoint does not hold the finished campaign: {final}")
-        problems = answer_problems(args.answer, log_text(server), earlier)
+        probes = [_Probe(client) for client in clients]
+        checkpoints = log_text(server).count(CHECKPOINT_MARKER)
+        secure(2, previous)
+        evidence["second_return"] = return_from_secured_sector(probes, guard, server, timeout, previous=previous)
+        wait_count(server, CHECKPOINT_MARKER, checkpoints + 1, timeout)
+        probes = [_Probe(client) for client in clients]
+        if not yes:
+            # 6. The second squad walks into the won sector: no question is left.
+            leader = walk_in(probes, second, guard, timeout, evidence)
+            apply_time(probes[leader], TIME_PAUSE, time.monotonic() + timeout, guard)
+        settled = wait_shared(probes, guard, timeout, lambda snapshot: all(
+            (group["x"], group["y"], group["between"]) == (9, 2, False)
+            for group in (group_with_id(snapshot, identity) for identity in (first, second))))
+        evidence["settled"] = settled["groups"][0]
+        wait_quiet(server, guard, timeout)
+        for client in clients:
+            supervisor.stop(client, expected_exit=0, timeout_seconds=30)
+        supervisor.stop(server, expected_exit=0, timeout_seconds=120)
+        final = checkpoint_record(run / "server-state")
+        evidence["final_checkpoint"] = final
+        if final["save_header"]["world_loaded"] or final["world_minutes"] < minutes[1 if not yes else 0]:
+            raise SmokeFailure(f"the stop's checkpoint does not hold the finished campaign: {final}")
+        problems = answer_problems(args.answer, log_text(server), earlier, first if args.resume_while_asked else None)
         evidence["problems"] = problems
         if problems:
             raise SmokeFailure("; ".join(problems))

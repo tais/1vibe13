@@ -61,6 +61,11 @@ bool IsHeadlessPreBattleActive() noexcept;
 NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 	GROUP& dialogGroup, bool justRetreated, NativePreBattleReinforcement reinforcement,
 	NativePreBattlePreparation& output);
+// A resumed campaign's prepared battle: the same native state as after the
+// preparation that was saved, without any of its effects (dice, morale,
+// wake-ups, militia moves), which the campaign already holds. False, and no
+// change, when the campaign's mercs are not the ones it was prepared with.
+bool RestoreHeadlessPreBattle(GROUP& battleGroup, const NativePreBattlePreparation& saved);
 // Separate committed-frame action after exact preparation/context validation.
 // Uses the normal sector loader, insertion, quests and AI initialization. The
 // caller must latch Failed/exception: world entry cannot be rolled back/retried.

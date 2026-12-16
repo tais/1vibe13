@@ -45,6 +45,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
+#include <vector>
 
 int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
@@ -83,7 +85,10 @@ int main(int argc, char** argv)
 	using Enter = DedicatedCoopArrivalEnterResult;
 	using Retreat = DedicatedCoopArrivalRetreatResult;
 	using Deploy = NativePreBattleDeployment;
-	const auto option = [=](const char* arg) { return argc == 2 && std::strcmp(argv[1], arg) == 0; };
+	// "--saved" after a scenario: the server stops with the decision pending, and
+	// the scenario's checks run on the decision a resumed server took over.
+	const bool saved = argc == 3 && std::strcmp(argv[2], "--saved") == 0;
+	const auto option = [=](const char* arg) { return (argc == 2 || saved) && std::strcmp(argv[1], arg) == 0; };
 	const bool ambush = option("--ambush"), deployment = option("--deployment"), scout = option("--scout");
 	const bool retreated = option("--retreat"), concealed = option("--concealed"), reinforcements = option("--reinforcements");
 	const bool randomFailure = option("--prepare-failure");
@@ -94,12 +99,12 @@ int main(int argc, char** argv)
 	const bool together = option("--coordinate-together"), alone = option("--coordinate-alone");
 	const bool onward = option("--coordinate-onward"), three = option("--coordinate-three");
 	const bool coordinate = option("--coordinate") || together || alone || onward || three;
-	const bool nonfinal = argc == 2 && std::strcmp(argv[1], "--nonfinal") == 0;
-	const bool stale = argc == 2 && std::strcmp(argv[1], "--stale") == 0;
-	const bool capacity = argc == 2 && std::strcmp(argv[1], "--capacity") == 0;
-	const bool multiple = argc == 2 && std::strcmp(argv[1], "--multiple") == 0;
-	const bool invalid = argc == 2 && std::strcmp(argv[1], "--invalid") == 0;
-	const bool bloodcats = argc == 2 && std::strcmp(argv[1], "--bloodcats") == 0;
+	const bool nonfinal = option("--nonfinal");
+	const bool stale = option("--stale");
+	const bool capacity = option("--capacity");
+	const bool multiple = option("--multiple");
+	const bool invalid = option("--invalid");
+	const bool bloodcats = option("--bloodcats");
 	const bool hostile = battle || coordinate || bloodcats;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	CHECK(InstallGameSimulationRandom(20260907) == GameSimulationRandomInstallError::None, "native RNG installed");
@@ -232,6 +237,90 @@ int main(int argc, char** argv)
 		gGarrisonGroup = nullptr; giGarrisonArraySize = 0;
 		return failures ? 1 : 0;
 	};
+	const auto stopAndResume = [&]() {
+		const auto rng = GetGameSimulationRandomSource()->checkpoint();
+		CoopSession::CoopCampaignArrival before, after;
+		const bool prepared = state.preparedBattle() != nullptr;
+		const auto report = prepared ? *state.preparedBattle() : NativePreBattlePreparation{};
+		const auto old = state.front()->id;
+		CHECK(state.captureObservation(before) && DedicatedCoopArrivalsSavable(), "a pending decision can be saved");
+		std::optional<DedicatedCoopArrivalSaveState> captured;
+		std::vector<std::uint8_t> bytes, again;
+		DedicatedCoopArrivalSaveState loaded;
+		CHECK(CaptureDedicatedCoopArrivals(captured) && captured && captured->prepared == prepared &&
+			captured->decisions.size() == state.size() && EncodeDedicatedCoopArrivalSaveState(*captured, bytes) &&
+			DecodeDedicatedCoopArrivalSaveState(bytes, loaded) && EncodeDedicatedCoopArrivalSaveState(loaded, again) && again == bytes,
+			"the decisions survive their own bytes");
+		if (failures) return;
+		// A save that could not be matched on resume is refused instead.
+		const auto seconds = GetWorldTotalSeconds();
+		RestoreJa2CampaignClock(seconds + 1, seconds + 1);
+		CHECK(!CaptureDedicatedCoopArrivals(captured) && !captured, "no save of a decision from another moment");
+		RestoreJa2CampaignClock(seconds, seconds);
+		group.fBetweenSectors = TRUE;
+		CHECK(!CaptureDedicatedCoopArrivals(captured) && !captured, "no save of a decision whose squad is on the road");
+		group.fBetweenSectors = FALSE;
+		// Damaged or unknown bytes never become a decision.
+		for (unsigned fault = 0; fault < 8; ++fault)
+		{
+			auto damaged = bytes;
+			if (fault == 0) damaged.pop_back();
+			if (fault == 1) damaged.resize(bytes.size() + 4);
+			if (fault == 2) damaged[0] = 2;                    // version
+			if (fault == 3) damaged[4] = damaged[5] = 0;       // no decision
+			if (fault == 4) damaged[48] = 4;                   // kind
+			if (fault == 5) damaged[49] = 0;                   // no group
+			if (fault == 6) damaged[52] = 17;                  // column
+			if (fault == 7) damaged[12] ^= 8;                  // prepared or not
+			DedicatedCoopArrivalSaveState untouched; untouched.encounterCode = 77;
+			CHECK(!DecodeDedicatedCoopArrivalSaveState(damaged, untouched) && untouched.encounterCode == 77 && untouched.decisions.empty(),
+				"damaged decisions are refused whole");
+		}
+		const auto stop = [&]() {
+			// The process ends. Stock's save keeps these and nothing else here.
+			const auto persistent = gfPersistantPBI, locator = gfBlitBattleSectorLocator, cantRetreat = gfCantRetreatInPBI;
+			const auto x = gubPBSectorX, y = gubPBSectorY, z = gubPBSectorZ, code = GetEnemyEncounterCode();
+			UnbindDedicatedCoopArrivalState(state); state.reset();
+			gfPersistantPBI = persistent; gfBlitBattleSectorLocator = locator; gfCantRetreatInPBI = cantRetreat;
+			gubPBSectorX = x; gubPBSectorY = y; gubPBSectorZ = z; SetEnemyEncounterCode(code);
+			gfHighPotentialForAmbush = !gfHighPotentialForAmbush; gfAutoAmbush = !gfAutoAmbush;
+			gAmbushRadiusModifier = 1.0f;
+			CHECK(!DedicatedCoopArrivalDecisionPending() && !IsHeadlessPreBattleActive() && !ResolvePreBattleGroup(), "nothing of the old process is left");
+		};
+		const auto high = gfHighPotentialForAmbush, automatic = gfAutoAmbush;
+		stop();
+		// A campaign that is not the one that was saved fails by name.
+		StageDedicatedCoopArrivals(loaded);
+		group.ubSectorX = 11;
+		CHECK(BindDedicatedCoopArrivalState(state) && state.failure() && !state.preparedBattle() && !IsHeadlessPreBattleActive(),
+			"decisions that do not fit the campaign are refused, not guessed");
+		group.ubSectorX = 10;
+		UnbindDedicatedCoopArrivalState(state); state.reset();
+		if (prepared)
+		{
+			StageDedicatedCoopArrivals(loaded);
+			repository.resolve(1)->roster().active() = FALSE;
+			CHECK(BindDedicatedCoopArrivalState(state) && state.failure() && !state.preparedBattle() && !IsHeadlessPreBattleActive(),
+				"a prepared battle with other mercs is refused");
+			repository.resolve(1)->roster().active() = TRUE;
+			UnbindDedicatedCoopArrivalState(state); state.reset();
+		}
+		// And the campaign that was: exactly the decisions as they stood, once.
+		UnPauseGame();
+		StageDedicatedCoopArrivals(std::move(loaded));
+		CHECK(BindDedicatedCoopArrivalState(state) && !state.failure() && state.front() && state.front()->id > old &&
+			state.captureObservation(after), "the resumed server takes the decisions over");
+		if (!state.front()) return;
+		before.decision = after.decision;
+		CHECK(CoopSession::SameCoopCampaignArrival(before, after) && GamePaused() && !AllowedToTimeCompress(),
+			"the players see the same decision, and time still waits for it");
+		CHECK((state.preparedBattle() != nullptr) == prepared && IsHeadlessPreBattleActive() == prepared &&
+			(!prepared || (SamePreparation(*state.preparedBattle(), report) && ResolvePreBattleGroup() == &group &&
+				gAmbushRadiusModifier == report.ambushRadiusModifier)), "a prepared battle stays prepared");
+		CHECK(gfHighPotentialForAmbush == high && gfAutoAmbush == automatic && GetGameSimulationRandomSource()->checkpoint() == rng,
+			"the encounter's context is back, without a single die rolled");
+		CHECK(BindDedicatedCoopArrivalState(state) && state.size() == before.pendingCount, "the saved decisions are taken over once");
+	};
 	if (together || alone)
 	{
 		// Two squads of mercs on the way to the same enemy sector, ten minutes
@@ -261,6 +350,8 @@ int main(int argc, char** argv)
 		};
 		runUntilAsked();
 		if (failures || !state.front()) return 1;
+		if (saved) stopAndResume();
+		if (!state.front()) return 1;
 		const auto question = *state.front();
 		CHECK(question.kind == Kind::CoordinateAttack && question.group == identity && GetWorldTotalMin() == first && GamePaused() &&
 			!group.fBetweenSectors && group.ubSectorX == 10 && later.fBetweenSectors, "stock asks when the first squad arrives");
@@ -415,7 +506,9 @@ int main(int argc, char** argv)
 		!repository.resolve(0)->deployment().isBetweenSectors() && !repository.resolve(1)->deployment().isBetweenSectors(), "native callback completed the arrival before asking");
 	CHECK(!state.failure() && state.size() == 1 && state.front(), "native rule records one pending decision, not a local dialog");
 	if (!state.front()) return 1;
-	const auto pending = *state.front();
+	if (saved) stopAndResume();
+	if (!state.front()) return 1;
+	auto pending = *state.front();
 	CHECK(state.captureObservation(observation) && observation.decision == pending.id && observation.pendingCount == 1 &&
 		observation.x == 10 && observation.y == 1 && observation.stage == ObservationStage::Pending && !observation.nativeEnterSector &&
 		!observation.involvedMercs && observation.finalDestination == pending.finalDestination,
@@ -492,6 +585,7 @@ int main(int argc, char** argv)
 					"invalid preparation is side-effect-free before native wake/RNG/publication");
 				CHECK(state.captureObservation(observation) && observation.stage == ObservationStage::Unsupported &&
 					!observation.nativeEnterSector, "a refused preparation is not presented as a battle still loading");
+				CHECK(!DedicatedCoopArrivalsSavable(), "a battle co-op cannot offer is not saved: the save before it is the way out");
 				gfProcessingGameEvents = FALSE; group.next = (ambush || deployment || scout) ? &later : nullptr;
 				SectorInfo[SECTOR(10, 1)].ubTroopsInBattle = 0; gfPreBattleInterfaceActive = FALSE;
 				RestoreJa2CampaignClock(pending.worldSeconds, pending.worldSeconds); group.ubSectorX = 10;
@@ -508,6 +602,7 @@ int main(int argc, char** argv)
 					"native adjacent militia question remains unanswered, without clearing flags or preparing battle");
 				CHECK(state.captureObservation(observation) && observation.stage == ObservationStage::ReinforcementsRequired &&
 					!observation.involvedMercs && !observation.nativeEnterSector, "clients can distinguish the unsatisfied native reinforcement question");
+				CHECK(DedicatedCoopArrivalsSavable(), "the reinforcement question can wait for the next evening");
 				// Remove the fixture reinforcements, not a player answer. The same
 				// native preflight can now progress because no question is required.
 				SectorInfo[SECTOR(9, 1)].ubNumberOfCivsAtLevel[0] = 0;
@@ -536,6 +631,12 @@ int main(int argc, char** argv)
 				CHECK(PrepareDedicatedCoopArrivalBattle(pending.id, report) == Prepared::Prepared && state.preparedBattle() &&
 					IsHeadlessPreBattleActive() && !actor.assignment().isAsleep(), "one native preparation wakes mercs without screen widgets");
 				if (!state.preparedBattle()) return 1;
+				if (saved)
+				{
+					stopAndResume();
+					if (!state.preparedBattle()) return 1;
+					pending = *state.front();
+				}
 				CHECK(state.captureObservation(observation) && observation.stage == ObservationStage::Prepared &&
 					observation.encounterCode == report.encounterCode && observation.involvedMercs == report.involvedMercs &&
 					observation.uninvolvedMercs == report.uninvolvedMercs && observation.nativeAutoResolve == report.actions.autoResolve &&
@@ -792,6 +893,7 @@ int main(int argc, char** argv)
 			RestoreJa2CampaignClock(pending.worldSeconds + static_cast<UINT32>(i), pending.worldSeconds + static_cast<UINT32>(i));
 			CHECK(DeferDedicatedCoopArrival(Kind::WildernessNpc, &group), "bounded capture handles every notice");
 		}
+		CHECK(!DedicatedCoopArrivalsSavable(), "a failed decision host is not saved");
 		CHECK(state.size() == DedicatedCoopArrivalState::Capacity && state.failure() && state.front()->id == pending.id &&
 			DedicatedCoopArrivalDecisionPending() && !TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_60MINS), "overflow fails closed without dropping or answering an older decision");
 	}

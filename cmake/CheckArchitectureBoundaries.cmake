@@ -52482,6 +52482,55 @@ extract_brace_bounded_slice(coop_forget_target_source "void RemoveManAsTarget(Ta
 require_ordered_fragments(coop_forget_target_slice "More than 255 slots can be in use when somebody dies"
   "for (UINT32 uiSlot = 0; uiSlot < Ja2ActiveTacticalActorSlotCount(); uiSlot++)")
 
+# 6.5: what the players still have to decide goes into the last save.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopArrival.h" coop_saved_arrival_header)
+require_ordered_fragments(coop_saved_arrival_header
+  "Only a decision a player can still answer may be saved: not a failed, half prepared or unsupported one"
+  "bool savable() const noexcept" "return count_ && !failure_ && battlePreparationStarted_ == battlePrepared_ &&"
+  "battleStage_ == Stage::Prepared || battleStage_ == Stage::ReinforcementsRequired);")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopArrival.cpp" coop_saved_arrival_source)
+require_ordered_fragments(coop_saved_arrival_source
+  "A save and its resume must ask the same of a pending decision, and the resume must repeat no preparation"
+  "bool FitsCampaign(" "worldSeconds == GetWorldTotalSeconds();"
+  "bool CaptureDedicatedCoopArrivals(" "if (!bound->savable()) return false;" "if (!FitsCampaign(group,"
+  "void AdoptStagedDedicatedCoopArrivals(" "staged.reset();" "if (!FitsCampaign(ResolveJa2StrategicGroup(pending.group),"
+  "if (!RestoreHeadlessPreBattle(" "state.battlePreparationStarted_ = state.battlePrepared_ = true;"
+  "bool BindDedicatedCoopArrivalState(" "AdoptStagedDedicatedCoopArrivals(state);")
+file(READ "${SOURCE_ROOT}/Strategic/PreBattle Interface.cpp" coop_saved_battle_source)
+extract_brace_bounded_slice(coop_saved_battle_source
+  "bool RestoreHeadlessPreBattle(GROUP& battleGroup, const NativePreBattlePreparation& saved)"
+  coop_saved_battle_slice "Cannot bound the restored battle preparation")
+foreach(coop_saved_battle_effect IN ITEMS "Random(" "PreChance(" "ApplyNativePreBattleMorale" "PrepareNativePreBattleParticipants"
+    "PrepareNativePreBattleActions" "DoMilitiaHelpFromAdjacentSectors" "WakeUpAllMercsInSectorUnderAttack" "SetFactTrue")
+  string(FIND "${coop_saved_battle_slice}" "${coop_saved_battle_effect}" coop_saved_battle_effect_at)
+  if(NOT coop_saved_battle_effect_at EQUAL -1)
+    message(FATAL_ERROR "A resumed battle must not repeat its preparation's effects ('${coop_saved_battle_effect}')")
+  endif()
+endforeach()
+require_ordered_fragments(coop_saved_battle_slice "A resumed battle must have the mercs it was prepared with"
+  "gHeadlessPreBattleActive = true;" "if (involved != saved.involvedMercs || uninvolved != saved.uninvolvedMercs)"
+  "ResetPreBattleGroup();" "gHeadlessPreBattleActions = saved.actions;")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_saved_arrival_runtime)
+require_ordered_fragments(coop_saved_arrival_runtime
+  "Only the last save of a stopping server takes pending decisions along, and a resume waits for them on the map"
+  "!(savesArrivals && DedicatedCoopArrivalsSavable());" "const bool savesArrivals = required && !battle;"
+  "BindDedicatedCoopArrivalState(impl_->arrivalDecisions)" "if (const auto* restored = impl_->arrivalDecisions.front())"
+  "impl_->starterMission = StarterMissionState::StrategicIdle;" "if (!impl_->startAdmission()) return;")
+file(READ "${SOURCE_ROOT}/Ja2/SaveLoadGame.cpp" coop_saved_arrival_saver)
+require_ordered_fragments(coop_saved_arrival_saver "The dedicated save must carry and restore the pending decisions"
+  "if (!CaptureDedicatedCoopArrivals(preparedRuntimeSave.arrivalState))"
+  "StageDedicatedCoopArrivals(std::move(preparedRuntimeLoad.arrivalState));")
+file(READ "${SOURCE_ROOT}/Ja2/RuntimeSaveState.cpp" coop_saved_arrival_container)
+require_ordered_fragments(coop_saved_arrival_container "The pending decisions must be one optional, strictly decoded section"
+  "EncodeDedicatedCoopArrivalSaveState(*prepared.arrivalState, bytes)" "container.find(DedicatedCoopArrivalSaveSection)"
+  "DecodeDedicatedCoopArrivalSaveState(arrivals->payload, state)" "(arrivals ? 1u : 0u))")
+require_ordered_fragments(wall2_root_build "Every kind of pending decision must stay tested through a stop and a resume"
+  "wilderness nonfinal multiple coordinate coordinate-together coordinate-alone battle bloodcats ambush deployment scout retreat concealed reinforcements retreat-action"
+  "native_coop_arrival_saved_")
+if(NOT EXISTS "${SOURCE_ROOT}/tests/full_engine_coop_installed_decision_resume.py")
+  message(FATAL_ERROR "The installed stop on an open decision lost its probe")
+endif()
+
 require_ordered_fragments(coop_animation_script_source
   "An interrupt while the weapon is raised drops the shot, and a fence jump gives the merc back at its end"
   "ResolvePendingInterrupt( pSoldier, BEFORESHOT_INTERRUPT )" "DropDedicatedCoopAttack( *pSoldier );"

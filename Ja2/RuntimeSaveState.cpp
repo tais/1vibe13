@@ -831,7 +831,8 @@ RuntimeSaveCommitResult CommitRuntimeSave(GameContext& context,
 
 		std::vector<RuntimeSaveSection> sections;
 		sections.reserve((strict ? 3 : 2) + (prepared.reinforcementState ? 1 : 0) +
-			(prepared.scheduleState ? 1 : 0) + (prepared.passiveView ? 1 : 0));
+			(prepared.scheduleState ? 1 : 0) + (prepared.passiveView ? 1 : 0) +
+			(prepared.arrivalState ? 1 : 0));
 		sections.push_back(
 			RuntimeSaveSection{RuntimeCheckpointSection, std::move(checkpointBytes)});
 		sections.push_back(
@@ -864,6 +865,16 @@ RuntimeSaveCommitResult CommitRuntimeSave(GameContext& context,
 				return rollbackResult();
 			}
 			sections.push_back(RuntimeSaveSection{PassiveCampaignViewSection, std::move(bytes)});
+		}
+		if (prepared.arrivalState)
+		{
+			std::vector<std::uint8_t> bytes;
+			if (!EncodeDedicatedCoopArrivalSaveState(*prepared.arrivalState, bytes))
+			{
+				result.containerError = RuntimeSaveContainerSaveError::InvalidRequest;
+				return rollbackResult();
+			}
+			sections.push_back(RuntimeSaveSection{DedicatedCoopArrivalSaveSection, std::move(bytes)});
 		}
 		result.containerError =
 			context.runtimeSaveContainers().seal(savePath, sections);
@@ -976,8 +987,20 @@ PreparedRuntimeLoad PrepareRuntimeLoad(const GameContext& context,
 			}
 			prepared.passiveView = std::move(view);
 		}
+		const RuntimeSaveSection* arrivals = container.find(DedicatedCoopArrivalSaveSection);
+		if (arrivals)
+		{
+			DedicatedCoopArrivalSaveState state;
+			if (!DecodeDedicatedCoopArrivalSaveState(arrivals->payload, state))
+			{
+				prepared.containerError = RuntimeSaveContainerLoadError::MalformedContainer;
+				return rollbackPrepared();
+			}
+			prepared.arrivalState = std::move(state);
+		}
 		if (policy == RuntimeSavePolicy::DedicatedDeterministic &&
-			container.sections.size() != 3u + (reinforcement ? 1u : 0u) + (schedules ? 1u : 0u) + (passive ? 1u : 0u))
+			container.sections.size() != 3u + (reinforcement ? 1u : 0u) + (schedules ? 1u : 0u) + (passive ? 1u : 0u) +
+				(arrivals ? 1u : 0u))
 		{
 			prepared.containerError =
 				RuntimeSaveContainerLoadError::MalformedContainer;

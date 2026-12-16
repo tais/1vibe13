@@ -504,9 +504,11 @@ DedicatedCheckpointEligibilitySnapshot CollectCheckpointEligibility(
 	GameContext& context,
 	bool networkDrained,
 	bool tacticalCommandsDrained,
-	bool tacticalNetworkDrained) noexcept
+	bool tacticalNetworkDrained,
+	bool savesArrivals = false) noexcept
 {
 	DedicatedCheckpointEligibilitySnapshot snapshot;
+	const bool arrivalHolds = DedicatedCoopArrivalDecisionPending() && !(savesArrivals && DedicatedCoopArrivalsSavable());
 	snapshot.resumeMode = DedicatedCheckpointResumeMode::Cold;
 	const TacticalCommandInboxSummary commandSummary =
 		GetJa2TacticalCommandService().summary();
@@ -526,7 +528,7 @@ DedicatedCheckpointEligibilitySnapshot CollectCheckpointEligibility(
 		? DedicatedCheckpointDrainState::Drained
 		: DedicatedCheckpointDrainState::Pending;
 	snapshot.dialogueQueue =
-		DialogueQueueIsEmpty() && !gfWaitingForTriggerTimer && !DedicatedCoopArrivalDecisionPending() && !DedicatedCoopSurrenderPending() && !DedicatedCoopBattleNoticePending() && !DedicatedCoopMeanwhilePending() && !DedicatedCoopAttackPending()
+		DialogueQueueIsEmpty() && !gfWaitingForTriggerTimer && !arrivalHolds && !DedicatedCoopSurrenderPending() && !DedicatedCoopBattleNoticePending() && !DedicatedCoopMeanwhilePending() && !DedicatedCoopAttackPending()
 		? DedicatedCheckpointDrainState::Drained
 		: DedicatedCheckpointDrainState::Pending;
 
@@ -2441,9 +2443,12 @@ struct DedicatedCoopRuntime::Impl
 		const auto evaluate = [&](const DedicatedCheckpointEligibilitySnapshot& snapshot) noexcept {
 			return battle ? BattleCheckpointEligibility(snapshot) : EvaluateDedicatedCheckpointEligibility(snapshot);
 		};
+		// The last save of a stopping server takes along what the players still
+		// have to decide on the map (6.5). Any other save waits for their answer.
+		const bool savesArrivals = required && !battle;
 		const DedicatedCheckpointEligibilityReason preflight =
 			evaluate(CollectCheckpointEligibility(context, true,
-				tacticalCommandsDrained(), true));
+				tacticalCommandsDrained(), true, savesArrivals));
 		if (preflight != DedicatedCheckpointEligibilityReason::None)
 		{
 			lastEligibility = preflight;
@@ -2457,7 +2462,7 @@ struct DedicatedCoopRuntime::Impl
 		if (restartListener && !stopAdmissionAndReconcile(100)) return false;
 		const DedicatedCheckpointEligibilityReason eligibility =
 			evaluate(CollectCheckpointEligibility(context, true,
-				tacticalCommandsDrained(), tacticalNetworkDrained()));
+				tacticalCommandsDrained(), tacticalNetworkDrained(), savesArrivals));
 		if (eligibility != DedicatedCheckpointEligibilityReason::None)
 		{
 			lastEligibility = eligibility;
@@ -3752,6 +3757,18 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 				"campaign.arrival.bind", "another arrival decision host is bound");
 			return;
 		}
+		if (const auto* restored = impl_->arrivalDecisions.front())
+		{
+			// What the players still had to decide when the server stopped (6.5).
+			// The campaign waits for them on the map: no sector is entered by itself.
+			StopTimeCompression();
+			PauseGame();
+			impl_->starterMission = StarterMissionState::StrategicIdle;
+			std::printf("[dedicated] resumed with %zu arrival decision(s) the players still owe: kind=%u; sector=%u,%u,%u; prepared=%u\n",
+				impl_->arrivalDecisions.size(), static_cast<unsigned>(restored->kind), unsigned(restored->x),
+				unsigned(restored->y), unsigned(restored->z), impl_->arrivalDecisions.preparedBattle() ? 1u : 0u);
+			std::fflush(stdout);
+		}
 		impl_->campaignEntered = true;
 		impl_->entryRequested = false;
 		impl_->lastCheckpoint = Clock::now();
@@ -4824,8 +4841,8 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 	input.strategicIdle = mission == StarterMissionState::StrategicIdle && !impl_->worldDraining;
 	input.deadlinePassed = impl_->stopReturnActive && Clock::now() >= impl_->stopReturnDeadline;
 	input.talking = (DialogueActive() || !DialogueQueueIsEmpty() || gfWaitingForTriggerTimer) &&
-		!DedicatedCoopArrivalDecisionPending() && !DedicatedCoopSurrenderPending() && !DedicatedCoopBattleNoticePending() &&
-		!DedicatedCoopMeanwhilePending();
+		(!DedicatedCoopArrivalDecisionPending() || DedicatedCoopArrivalsSavable()) && !DedicatedCoopSurrenderPending() &&
+		!DedicatedCoopBattleNoticePending() && !DedicatedCoopMeanwhilePending();
 	input.answering = answering;
 	input.lineDeadlinePassed = impl_->stopLineActive && Clock::now() >= impl_->stopLineDeadline;
 	switch (CoopSession::EvaluateCoopSecuredSectorStop(input))

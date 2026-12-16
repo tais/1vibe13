@@ -5084,9 +5084,10 @@ fails. Not yet: name and health when hovering an actor (10.5b).
   below), and it is now postponed too. Players cannot stall an attack by
   staying in a sector, because the postponement forces the return.
 - First approach, dropped: deferring the decision while the world is loaded.
-  The return's required save refuses while an arrival decision is pending
-  (such decisions are not saved yet, see 6.5), and clients reload the
-  campaign from that save, so the return deadlocked.
+  The return's required save refused while an arrival decision was pending
+  (such decisions are only saved since 2026-12-16, see "Stopping the server
+  while a decision is open"), and clients reload the campaign from that save,
+  so the return deadlocked.
 
 Installed evidence (`full_engine_coop_installed_militia_battle.py --outcome
 held-loaded`, a new fixture mode): the players stay in the won A9; the test
@@ -12010,9 +12011,10 @@ button itself, as a player would, waits until the consequences are in (a skipped
 scene can send an army), and then saves. The same 60 seconds and the same second
 Ctrl-C end that wait.
 
-Not changed: a decision the players still owe (to fight or retreat, a surrender
-offer) does not end by itself, so such a stop does not wait, and its final save
-is still refused (plan item 6.5).
+A decision the players still owe on the map (to fight or retreat, for example)
+does not end by itself, so a stop does not wait for it. Since 2026-12-16 it goes
+into the save, see the next section. Not changed: an open surrender offer is not
+saved, and the final save is still refused then.
 
 Tests:
 - `coop_secured_sector_stop_tests`: the wait, its deadline, the second signal, a
@@ -12031,6 +12033,57 @@ Tests:
   - Negative control, the server from before this change
     (`ja2-coop-militia-battle-zgu09w2j`): "reason=dialogue queue not drained", exit 2.
   - Not yet seen on an installed server: a stop with a scene open.
+
+## Stopping the server while a decision is open (6.5)
+
+An evening often ends at the pre-battle panel: the squad ran into the army, and
+the players want to fight that tomorrow. Stopping the server there failed the
+final save ("checkpoint not eligible; reason=dialogue queue not drained", exit
+2), and the next start went back to the last save, up to ten minutes earlier
+and before the trip.
+
+Now the stop saves the open decision with the campaign, and the next start asks
+it again: the same question or panel, in the same sector, at the same second,
+with the clock standing still. This holds for everything that can wait for an
+answer on the map: stock's "noticed someone" box, the simultaneous arrival, the
+reinforcements from next door, and the pre-battle panel (a battle, an ambush, an
+attack on the militia, also several in one minute).
+
+- A prepared battle comes back as it was prepared. Stock rolled its dice then
+  (ambush or not, who retreats, who deploys), changed morale and woke the mercs.
+  The save holds the outcome, so the resume repeats none of it, and stopping and
+  starting again cannot turn an ambush into something better.
+- The decisions are one optional section of the save (`ARRV`,
+  `Ja2/DedicatedCoopArrivalSaveState.h`). A save without open decisions is the same
+  as before. A server from before this change refuses a save that has the section.
+- At the start each decision must still fit the loaded campaign: the group stands
+  in that sector at that second, and a prepared battle counts the same mercs.
+  Otherwise the server stops with "the saved arrival decisions do not fit the
+  loaded campaign".
+- Only the last save of a stopping server does this. The saves during play (every
+  ten minutes, on a pause, after a battle) still wait until the players answered.
+- Not saved: an open surrender offer, and a battle that failed to prepare.
+
+Tests:
+- `native_coop_arrival_saved_*`: fifteen of the arrival tests again, each stopped and
+  resumed before the answer, where it applies also before the preparation. The
+  saved bytes make a round trip, damaged bytes and a campaign that does not fit are
+  refused, and the resume draws no random number.
+- `full_engine_coop_installed_decision_resume.py` (new): two players win A9 and travel
+  towards Drassen. At the first battle (B11) the server is stopped and started again,
+  twice. Both players see the same panel each time: sector, enemies, mercs, buttons
+  and time.
+  - `--answer enter`, `ja2-coop-decision-resume-s1wgr542`: then they enter B11, win it
+    (seeded) and return to the map.
+  - `--answer retreat`, `ja2-coop-decision-resume-tjnpqzsu`: then the squad retreats.
+  - Negative control, the server from before this change
+    (`ja2-coop-decision-resume-8lbzoe6q`): the final save is refused, exit 2.
+- `full_engine_coop_installed_coordination.py --resume-while-asked` (new option): the
+  server is stopped while both players see stock's question about the simultaneous
+  arrival. The resumed server asks it again, and YES plans the arrival for the squad
+  (`ja2-coop-coordination-together-asked-again-vgzca9_r`), NO starts its battle
+  (`ja2-coop-coordination-alone-asked-again-doh23brw`). Both battles are entered and won.
+- Only tested natively: the "noticed someone" box and the reinforcement question.
 
 ## The server froze after about a dozen sectors
 

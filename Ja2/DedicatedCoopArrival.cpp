@@ -31,6 +31,17 @@ namespace
 {
 DedicatedCoopArrivalState* bound = nullptr;
 bool arrivalWaitsForMap = false;
+std::optional<DedicatedCoopArrivalSaveState> staged;
+static_assert(static_cast<unsigned>(DedicatedCoopArrivalKind::Battle) == 2 &&
+	static_cast<unsigned>(DedicatedCoopArrivalKind::MilitiaBattle) == 3 &&
+	DedicatedCoopArrivalState::Capacity == DedicatedCoopArrivalSaveMaximumDecisions, "saved arrivals name these kinds");
+// What a save and its resume both ask of a decision: its group stands in the
+// sector of the decision at this very second, as every answer requires.
+bool FitsCampaign(const GROUP* group, std::uint8_t x, std::uint8_t y, std::uint8_t z, std::uint32_t worldSeconds) noexcept
+{
+	return group && !group->fBetweenSectors && group->ubSectorX == x && group->ubSectorY == y && group->ubSectorZ == z &&
+		worldSeconds == GetWorldTotalSeconds();
+}
 bool SameContext(const DedicatedCoopArrivalDecision& a, const DedicatedCoopArrivalDecision& b) noexcept
 {
 	return a.kind == b.kind && a.group == b.group && a.dialogGroup == b.dialogGroup &&
@@ -197,10 +208,99 @@ void DedicatedCoopArrivalState::reset() noexcept
 	preparedGroups_ = {};
 	battleStage_ = CoopSession::CoopCampaignArrivalStage::Pending;
 }
+bool DedicatedCoopArrivalsSavable() noexcept { return bound && bound->savable(); }
+
+bool CaptureDedicatedCoopArrivals(std::optional<DedicatedCoopArrivalSaveState>& output) noexcept
+{
+	output.reset();
+	if (!DedicatedCoopArrivalDecisionPending()) return true;
+	if (!bound->savable()) return false;
+	try
+	{
+		DedicatedCoopArrivalSaveState saved;
+		saved.encounterCode = GetEnemyEncounterCode();
+		saved.highPotentialForAmbush = gfHighPotentialForAmbush != FALSE;
+		saved.autoAmbush = gfAutoAmbush != FALSE; saved.cantRetreat = gfCantRetreatInPBI != FALSE;
+		saved.prepared = bound->battlePrepared_;
+		if (saved.prepared) saved.preparation = bound->battlePreparation_;
+		for (std::size_t i = 0; i < bound->count_; ++i)
+		{
+			const auto& pending = bound->decisions_[i];
+			const GROUP* group = ResolveJa2StrategicGroup(pending.group);
+			const GROUP* dialog = pending.dialogGroup.valid() ? ResolveJa2StrategicGroup(pending.dialogGroup) : nullptr;
+			if (!FitsCampaign(group, pending.x, pending.y, pending.z, pending.worldSeconds) ||
+				(pending.dialogGroup.valid() && !FitsCampaign(dialog, pending.x, pending.y, pending.z, pending.worldSeconds)))
+				return false;
+			DedicatedCoopArrivalSavedDecision decision;
+			decision.kind = static_cast<std::uint8_t>(pending.kind);
+			decision.group = group->ubGroupID; decision.dialogGroup = dialog ? dialog->ubGroupID : 0;
+			decision.reinforcement = static_cast<std::uint8_t>(pending.reinforcement);
+			decision.x = pending.x; decision.y = pending.y; decision.z = pending.z;
+			decision.encounterCode = pending.encounterCode; decision.squad = pending.squad;
+			decision.finalDestination = pending.finalDestination; decision.severalSquads = pending.severalSquads;
+			decision.justRetreated = pending.justRetreated;
+			decision.highPotentialForAmbush = pending.highPotentialForAmbush;
+			decision.autoAmbush = pending.autoAmbush; decision.cantRetreat = pending.cantRetreat;
+			decision.worldSeconds = pending.worldSeconds;
+			saved.decisions.push_back(decision);
+		}
+		if (!ValidDedicatedCoopArrivalSaveState(saved)) return false;
+		output = std::move(saved);
+		return true;
+	}
+	catch (...) { return false; }
+}
+
+void StageDedicatedCoopArrivals(std::optional<DedicatedCoopArrivalSaveState>&& saved) noexcept { staged = std::move(saved); }
+
+void AdoptStagedDedicatedCoopArrivals(DedicatedCoopArrivalState& state) noexcept
+{
+	if (!staged) return;
+	const auto saved = std::move(*staged);
+	staged.reset();
+	const auto refuse = [&]() { state.failure_ = "the saved arrival decisions do not fit the loaded campaign"; };
+	CoopSession::CoopCampaignGroups groups;
+	if (state.count_ || state.failure_ || !ValidDedicatedCoopArrivalSaveState(saved) ||
+		CaptureDedicatedCoopCampaignGroups(groups)) return refuse();
+	SetEnemyEncounterCode(saved.encounterCode);
+	gfHighPotentialForAmbush = saved.highPotentialForAmbush; gfAutoAmbush = saved.autoAmbush;
+	gfCantRetreatInPBI = saved.cantRetreat;
+	for (const auto& decision : saved.decisions)
+	{
+		DedicatedCoopArrivalDecision pending;
+		pending.kind = static_cast<DedicatedCoopArrivalKind>(decision.kind);
+		pending.group = GetJa2StrategicGroupId(decision.group);
+		if (decision.dialogGroup) pending.dialogGroup = GetJa2StrategicGroupId(decision.dialogGroup);
+		if (!FitsCampaign(ResolveJa2StrategicGroup(pending.group), decision.x, decision.y, decision.z, decision.worldSeconds) ||
+			(decision.dialogGroup && !FitsCampaign(ResolveJa2StrategicGroup(pending.dialogGroup), decision.x, decision.y,
+				decision.z, decision.worldSeconds))) return refuse();
+		pending.worldSeconds = decision.worldSeconds;
+		pending.x = decision.x; pending.y = decision.y; pending.z = decision.z;
+		pending.encounterCode = decision.encounterCode; pending.squad = decision.squad;
+		pending.finalDestination = decision.finalDestination; pending.severalSquads = decision.severalSquads;
+		pending.justRetreated = decision.justRetreated;
+		pending.highPotentialForAmbush = decision.highPotentialForAmbush;
+		pending.autoAmbush = decision.autoAmbush; pending.cantRetreat = decision.cantRetreat;
+		pending.reinforcement = static_cast<NativePreBattleReinforcement>(decision.reinforcement);
+		pending.id = state.nextId_++;
+		state.decisions_[state.count_++] = pending;
+	}
+	if (saved.prepared)
+	{
+		if (!RestoreHeadlessPreBattle(*ResolveJa2StrategicGroup(state.decisions_[0].group), saved.preparation)) return refuse();
+		state.battlePreparation_ = saved.preparation;
+		state.preparedGroups_ = groups;
+		state.battlePreparationStarted_ = state.battlePrepared_ = true;
+		state.battleStage_ = CoopSession::CoopCampaignArrivalStage::Prepared;
+	}
+	InterruptTime(); StopTimeCompression(); PauseGame();
+}
+
 bool BindDedicatedCoopArrivalState(DedicatedCoopArrivalState& state) noexcept
 {
 	if (bound && bound != &state) return false;
 	bound = &state;
+	AdoptStagedDedicatedCoopArrivals(state);
 	return true;
 }
 void UnbindDedicatedCoopArrivalState(DedicatedCoopArrivalState& state) noexcept

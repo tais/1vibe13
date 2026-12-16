@@ -31,7 +31,9 @@ class CoordinationProbeTests(unittest.TestCase):
     def test_resume_needs_the_answer_that_makes_a_squad_wait(self):
         self.assertEqual(coordination.parse_arguments([]).answer, "together")
         self.assertTrue(coordination.parse_arguments(["--resume-while-waiting"]).resume_while_waiting)
-        for argv in (["--answer", "alone", "--resume-while-waiting"], ["--timeout-seconds", "0"], ["--answer", "maybe"]):
+        self.assertTrue(coordination.parse_arguments(["--answer", "alone", "--resume-while-asked"]).resume_while_asked)
+        for argv in (["--answer", "alone", "--resume-while-waiting"], ["--resume-while-waiting", "--resume-while-asked"],
+                     ["--timeout-seconds", "0"], ["--answer", "maybe"]):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 coordination.parse_arguments(argv)
 
@@ -50,6 +52,13 @@ class CoordinationProbeTests(unittest.TestCase):
         for change in ({"between": False}, {"x": 9, "y": 2}, {"next_y": 1}, {"arrival_minutes": 1949}, {"traverse_minutes": 11}):
             with self.subTest(change=change):
                 self.assertEqual(len(coordination.waiting_problems(dict(group, **change), 1960)), 1)
+
+    def test_a_question_asked_again_after_a_resume_is_answered_once_for_the_squads_new_identity(self):
+        before = SEEDED.format(mode="together", militia=6) + "\n" + ASKED.format(id=1, kind="coordinate-attack", time=116940) + "\n"
+        after = together(group="30:40").split("\n", 1)[1]
+        self.assertEqual(coordination.answer_problems("together", after, before, [30, 40]), [])
+        self.assertTrue(coordination.answer_problems("together", after, before))
+        self.assertTrue(coordination.answer_problems("together", after, before, [30, 31]))
 
     def test_together_needs_one_plan_for_the_first_squad_and_one_battle(self):
         self.assertEqual(coordination.answer_problems("together", together()), [])

@@ -6,9 +6,11 @@
 #include "CoopCampaignGroups.h"
 #include "CoopCampaignArrival.h"
 #include "CampaignAimArrival.h"
+#include "DedicatedCoopArrivalSaveState.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 struct GROUP;
 enum class DedicatedCoopArrivalKind : std::uint8_t
@@ -79,8 +81,8 @@ enum class DedicatedCoopArrivalRetreatResult : std::uint8_t
 
 // Main-thread, runtime-owned pending native decisions. Not a second encounter
 // engine and not a peer authority. No default binding: single player and legacy
-// multiplayer retain their existing dialogs. Decisions are deliberately not
-// serialized yet; a pending decision must prevent a cold checkpoint.
+// multiplayer retain their existing dialogs. The save made when the server stops
+// carries the pending decisions (6.5); every other checkpoint waits for them.
 class DedicatedCoopArrivalState
 {
 public:
@@ -93,6 +95,15 @@ public:
 	{ return count_ ? &decisions_[0] : nullptr; }
 	std::size_t size() const noexcept { return count_; }
 	const char* failure() const noexcept { return failure_; }
+	// Not while a battle is half prepared, nor one co-op cannot offer: the save
+	// before it is the players' way out of that one.
+	bool savable() const noexcept
+	{
+		using Stage = CoopSession::CoopCampaignArrivalStage;
+		return count_ && !failure_ && battlePreparationStarted_ == battlePrepared_ &&
+			(decisions_[0].kind != DedicatedCoopArrivalKind::Battle || battleStage_ == Stage::Pending ||
+			 battleStage_ == Stage::Prepared || battleStage_ == Stage::ReinforcementsRequired);
+	}
 	// Runtime lifecycle ownership, independent of transient native startup or
 	// world-loaded flags. Once promoted, malformed arrivals cannot fall back to
 	// legacy execution. Only campaign teardown resets this mode.
@@ -108,6 +119,8 @@ public:
 private:
 	friend bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind, const GROUP*, const GROUP*, unsigned) noexcept;
 	friend void UnbindDedicatedCoopArrivalState(DedicatedCoopArrivalState&) noexcept;
+	friend bool CaptureDedicatedCoopArrivals(std::optional<DedicatedCoopArrivalSaveState>&) noexcept;
+	friend void AdoptStagedDedicatedCoopArrivals(DedicatedCoopArrivalState&) noexcept;
 	friend DedicatedCoopArrivalReplyResult ReplyToDedicatedCoopArrival(std::uint64_t, DedicatedCoopArrivalReply) noexcept;
 	friend DedicatedCoopArrivalPrepareResult PrepareDedicatedCoopArrivalBattle(std::uint64_t, NativePreBattlePreparation&) noexcept;
 	friend DedicatedCoopArrivalEnterResult EnterDedicatedCoopArrivalBattle(std::uint64_t, NativePreBattleDeployment) noexcept;
@@ -129,6 +142,15 @@ private:
 bool BindDedicatedCoopArrivalState(DedicatedCoopArrivalState& state) noexcept;
 void UnbindDedicatedCoopArrivalState(DedicatedCoopArrivalState& state) noexcept;
 bool DedicatedCoopArrivalDecisionPending() noexcept;
+// The pending decisions as the last save of a stopping server may hold them.
+// Nothing pending captures nothing. False: they cannot be saved now, or a
+// resume could not match them with the campaign, so there must be no save.
+bool DedicatedCoopArrivalsSavable() noexcept;
+bool CaptureDedicatedCoopArrivals(std::optional<DedicatedCoopArrivalSaveState>& output) noexcept;
+// What a loaded campaign carried, or nothing. The next state bound takes it
+// over, with a prepared battle's native state, and without a single effect of
+// that preparation; decisions that do not fit the campaign fail by name.
+void StageDedicatedCoopArrivals(std::optional<DedicatedCoopArrivalSaveState>&& saved) noexcept;
 bool UsesCheckedDedicatedCoopAimArrivals() noexcept;
 // Called only after native NPC/battle/coordination rules detect an interaction.
 // True means the headless host handled it (including fail-closed capture errors);

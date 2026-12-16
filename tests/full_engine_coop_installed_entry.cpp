@@ -3052,10 +3052,13 @@ void FullEngineCoopInstalledTestGameLoop()
 		std::fflush(stdout);
 		return;
 	}
-	if (mode && std::strcmp(mode, "starter-victory") == 0 &&
-		GetDedicatedServerOptions().campaignAction == DedicatedCampaignAction::Create)
+	if (mode && ((std::strcmp(mode, "starter-victory") == 0 &&
+			GetDedicatedServerOptions().campaignAction == DedicatedCampaignAction::Create) ||
+		(std::strcmp(mode, "resumed-victory") == 0 &&
+			GetDedicatedServerOptions().campaignAction == DedicatedCampaignAction::Resume)))
 	{
-		// Leave the shipping starter mission untouched until the trigger arrives.
+		// Leave the shipping starter mission, or the resumed campaign, untouched
+		// until the trigger arrives.
 		controlledBattle = ControlledBattle::StarterVictory;
 		std::printf("[co-op controlled battle] armed; starter battle victory trigger required\n");
 		std::fflush(stdout);
