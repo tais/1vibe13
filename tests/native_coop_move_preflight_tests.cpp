@@ -11,6 +11,7 @@
 #include "Isometric Utils.h"
 #include "Items.h"
 #include "Weapons.h"
+#include "Game Clock.h"
 #include "Timer Control.h"
 #include "MemMan.h"
 #include "FileMan.h"
@@ -1176,6 +1177,18 @@ int main()
 			CHECK(actor.pendingAction().action() == MERC_OPENDOOR && actor.pendingAction().secondaryData() == object &&
 				actor.runtime().worldObject.active() && actor.animationPlayback().state() == KICK_DOOR,
 				"the kick is under way, with its door");
+			// Whoever walks up to it otherwise gets stock's door menu. A server has nobody
+			// to click it, and it stops the clock: the merc just stands there.
+			actor.animationPlayback().state() = STANDING;
+			actor.animationIntent().clearPendingAnimations();
+			const bool paused = GamePaused();
+			if (paused) UnPauseGame();
+			InteractWithOpenableStruct(&actor, node.pStructureData, NORTH, TRUE);
+			CHECK(!GamePaused() && !PauseStateLocked() && !IsJA2ClockPaused() &&
+				actor.pendingAction().action() == NO_PENDING_ACTION && !actor.runtime().worldObject.active() &&
+				(node.pStructureData->fFlags & STRUCTURE_OPEN) == 0,
+				"a merc who reaches a locked door opens no menu on the server, and is free for the next order");
+			if (paused) PauseGame();
 		}
 		else
 		{
