@@ -12677,3 +12677,20 @@ clock running again, and the campaign saved and resumed.
 - `mercs-held` (`-9kv5apk6`): twelve militia beat ten attackers; the merc lies where they lay.
 - Negative control, the same battle with the old rule (`-0wo24lra`): no notice ever comes
   and the server repeats that the decision waits for a player.
+
+### What the mercs say did not reach the players
+
+Stock writes an NPC's words into the message list, but shows a merc's own words only in a
+box on the player's screen. The server has no screen, so nobody ever read that somebody
+needed sleep, was hit badly or saw trouble coming, on the map or in a sector.
+
+The server now writes a merc's words into the message history as it does an NPC's
+(`HandleTacticalTextUI`), and both players read them in the message lane and in the list
+under the map: `Vinny: "I's think there's trouble around heres'!"`. Single player is
+unchanged.
+
+Not done: the box with the merc's face, and the voice.
+
+Tests: `full_engine_coop_installed_use_item.py` requires the same spoken lines on both
+clients after the first battle (`ja2-coop-use-item-nvpktvef`). Negative control: with the
+server from before (`-722l9k70`) both lists hold none.

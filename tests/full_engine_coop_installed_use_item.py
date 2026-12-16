@@ -36,8 +36,10 @@ from full_engine_coop_installed_process_smoke import (
 
 ROOT = Path(__file__).resolve().parents[1]
 THIRSTY = re.compile(r"\[co-op entry test\] thirsty: actor=(\d+):(\d+); breath=(-?\d+); canteen=(\d+)")
+SPOKEN = re.compile(r'[^:"]+: ".+"$')
 DRANK = re.compile(r"\S drank \S")
 HAND = 5  # native HANDPOS
+MSG_DIALOG = 1
 APPLIED, TERMINAL_REFUSALS = 3, (2, 4, 5)
 
 
@@ -74,6 +76,12 @@ def lines(reply):
     """[(sequence, text, colour)] from a MESSAGES reply, oldest first."""
     return [(entry["seq"], "".join(chr(unit) for unit in entry["text"]), entry["color"])
             for entry in reply.get("history", [])]
+
+
+def spoken(reply):
+    """What somebody said, of a MESSAGES reply: stock's `Name: "words"` at MSG_DIALOG (an enemy's taunt is no such line)."""
+    said = {entry["seq"] for entry in reply.get("history", []) if entry["priority"] == MSG_DIALOG}
+    return [text for sequence, text, _ in lines(reply) if sequence in said and SPOKEN.match(text)]
 
 
 def wait_shown_line(probes, guard, deadline, pattern, within=30):
@@ -224,6 +232,10 @@ def main(argv=None):
         evidence["after"] = after
         shown = wait_shown_line(probes, guard, deadline, DRANK)
         evidence["message_log"] = shown
+        # What the mercs say reaches both players in the same list, as an NPC's words do.
+        evidence["spoken"] = [spoken(message_log(probe, guard, deadline)) for probe in probes]
+        if not evidence["spoken"][0] or evidence["spoken"][0] != evidence["spoken"][1]:
+            raise SmokeFailure(f"the players do not both read what the mercs say: {evidence['spoken']}")
         if not any(DRANK.search(line) for line in log_text(server).splitlines()):
             raise SmokeFailure("the server never printed the stock line itself")
         for client in clients:

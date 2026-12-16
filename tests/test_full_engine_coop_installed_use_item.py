@@ -26,6 +26,12 @@ class UseItemProbeTests(unittest.TestCase):
         self.assertTrue(use_item.DRANK.search("Vinny drank some Beer"))
         self.assertFalse(use_item.DRANK.search("Vinny is all bandaged."))
 
+    def test_what_somebody_says_is_told_from_the_other_lines(self):
+        line = lambda seq, priority, text: {"seq": seq, "color": 1, "priority": priority, "text": [ord(c) for c in text]}
+        reply = {"history": [line(1, 1, 'Bull: "We fried \'em all."'), line(2, 0, 'SOLDIER: "Over here!"'), line(3, 1, "Vinny drank Canteen")]}
+        self.assertEqual(use_item.spoken(reply), ['Bull: "We fried \'em all."'])
+        self.assertEqual(use_item.spoken({}), [])
+
 
 if __name__ == "__main__":
     unittest.main()

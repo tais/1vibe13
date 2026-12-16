@@ -2894,6 +2894,17 @@ void HandleTacticalTextUI( INT32 iFaceIndex, TacticalActor *pSoldier, STR16 zQuo
 	//swprintf( zText, L"\xb4\xa2 %s: \xb5 \"%s\"", gMercProfiles[ ubCharacterNum ].zNickname, zQuoteStr );
 	swprintf( zText, L"\"%s\"", zQuoteStr );
 
+	// Stock has the merc say this in a box on the player's own screen. A dedicated
+	// server has no such screen: the words go into the message history, as an
+	// NPC's do, and reach the players with it.
+	extern BOOLEAN gfDedicatedServer;
+	if ( gfDedicatedServer && pSoldier )
+	{
+		CHAR16 zLine[ QUOTE_MESSAGE_SIZE ];
+		swprintf( zLine, L"%s: \"%s\"", pSoldier->identity().name(), zQuoteStr );
+		MapScreenMessage( FONT_MCOLOR_WHITE, MSG_DIALOG, L"%s", zLine );
+	}
+
 	// TODO.RW: Wenn wir in tactical sind, dann normal. In strategy den offset dazurechnen!
 	if ( GetCurrentScreen() == GAME_SCREEN )
 	{

@@ -6353,6 +6353,17 @@ require_ordered_fragments(coop_message_log_stock_source
   "usColor = DIALOGUE_COLOR;"
   "gScreenMessageObserver( usColor, ubPriority, DestString );"
   "pStringWrapperHead=LineWrap(uiFont, MAP_LINE_WIDTH")
+# Stock shows a merc's own words only in a box on the screen; on the server they
+# go into the same history as an NPC's.
+file(READ "${SOURCE_ROOT}/Tactical/Dialogue Control.cpp" coop_message_log_speech_source)
+extract_brace_bounded_slice(coop_message_log_speech_source
+  "void HandleTacticalTextUI( INT32 iFaceIndex, TacticalActor *pSoldier, STR16 zQuoteStr )\n"
+  coop_message_log_speech "Cannot bound what a merc says")
+require_ordered_fragments(coop_message_log_speech
+  "The dedicated server must write what a merc says into the message history"
+  "if ( gfDedicatedServer && pSoldier )"
+  "MapScreenMessage( FONT_MCOLOR_WHITE, MSG_DIALOG,"
+  "ExecuteTacticalTextBox(")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMessageLog.cpp" coop_message_log_binding_source)
 require_ordered_fragments(coop_message_log_binding_source
   "The dedicated server must feed stock's history into the replicated ledger"
