@@ -61,7 +61,7 @@ def send_key(probe, value, key, deadline, guard, record):
         raise MovementFailure("battle notice input acknowledgement is ambiguous; no replay")
 
 
-def observe_loss(probes, guard, deadline, evidence, *, outcome=None):
+def observe_loss(probes, guard, deadline, evidence, *, outcome=None, sector=(9, 1, 0)):
     if outcome not in (None, 1, 3):
         raise MovementFailure("explicit loss qualifier requires defeat or capture")
     while time.monotonic() < deadline:
@@ -69,9 +69,9 @@ def observe_loss(probes, guard, deadline, evidence, *, outcome=None):
         ready = [validate(value) for value in views]
         evidence["battle_notice_last_ui"] = deepcopy(views)
         if any(is_ready and (view["outcome"] not in ((1, 3) if outcome is None else (outcome,)) or
-                              (view["x"], view["y"], view["z"]) != (9, 1, 0))
+                              (view["x"], view["y"], view["z"]) != tuple(sector))
                for is_ready, view in zip(ready, views)):
-            raise MovementFailure("defeat return requires both clients to observe the exact selected native A9 outcome notice")
+            raise MovementFailure("defeat return requires both clients to observe the exact selected native outcome notice")
         if all(ready) and scope(views[0]) == scope(views[1]):
             if (views[0]["outcome"] != views[1]["outcome"] or
                     views[0]["sector_control_lost"] != views[1]["sector_control_lost"] or

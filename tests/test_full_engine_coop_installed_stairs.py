@@ -14,7 +14,8 @@ class Stairs(unittest.TestCase):
     def test_the_palace_comes_last(self):
         self.assertEqual(stairs.parse_arguments([]).sectors, [[9, 10], [4, 11], stairs.PALACE])
         self.assertEqual(stairs.parse_arguments(["--sectors", "K4 J9"]).sectors, [[4, 11], [9, 10]])
-        for wrong in (["--sectors", "P3 J9"], ["--sectors", "A9"], ["--sectors", " "], ["--timeout-seconds", "0"]):
+        for wrong in (["--sectors", "P3 J9"], ["--sectors", "A9"], ["--sectors", " "], ["--timeout-seconds", "0"],
+                      ["--resume-below", "--lose-below"]):
             with self.subTest(wrong=wrong), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 stairs.parse_arguments(wrong)
 

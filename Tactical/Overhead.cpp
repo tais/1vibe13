@@ -7594,6 +7594,9 @@ BOOLEAN CheckForEndOfBattle( BOOLEAN fAnEnemyRetreated )
 		// Set enemy presence to false
 		// This is safe 'cause we're about to unload the friggen sector anyway....
 		gTacticalStatus.fEnemyInSector = FALSE;
+		// Only entering combat mode clears this. Mercs who all die before that (a mine, gas,
+		// blood loss) left the last battle's victory standing.
+		gTacticalStatus.fLastBattleWon = FALSE;
 		// SANDRO - reset number of enemies here
 		memset(&(gTacticalStatus.bNumFoughtInBattle), 0, MAXTEAMS);
 

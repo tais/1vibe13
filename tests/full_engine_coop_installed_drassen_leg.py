@@ -34,7 +34,9 @@ from full_engine_coop_installed_campaign import (
 )
 from full_engine_coop_installed_contracts import press_run, skip_scene
 from full_engine_coop_installed_cursor import click
-from full_engine_coop_installed_exit_grid import seed_victory, tactical_counts, wait_count, wait_players_turn, wait_tactical
+from full_engine_coop_installed_exit_grid import (
+    second_wave, seed_victory, tactical_counts, wait_count, wait_players_turn, wait_tactical,
+)
 from full_engine_coop_installed_fought_battle import Fight
 from full_engine_coop_installed_militia_battle import acknowledge
 from full_engine_coop_installed_movement import _Probe, _states
@@ -138,10 +140,8 @@ class Leg:
             self.to_fight -= 1
             self.fight_here()
         else:
-            self.sequence += 1
-            seed_victory(self.run / "server", self.settled(), self.sequence)
+            self.win_every_wave(previous)
             # Whoever was hit before that bleeds to death on the road, as in stock.
-            self.wait_secured(previous)
             ended = self.bandage()
             if ended != "nobody bleeds":
                 self.evidence.setdefault("bandaged", []).append(ended)
@@ -152,14 +152,22 @@ class Leg:
         self.readmit()
         return returned
 
-    def wait_secured(self, previous):
-        """Until the won sector is the players', after the last secured sector `previous`."""
+    def win_every_wave(self, previous):
+        """Seeded wins until the sector is the players', after the last secured one, `previous`. When the
+        last enemy falls and the army knows of the mercs, more may come from next door: won the same way."""
+        won = None
+        secured = lambda: max(_secured_marker_sectors(self.server), default=0) > previous
         deadline = time.monotonic() + self.timeout
-        while max(_secured_marker_sectors(self.server), default=0) <= previous:
+        while not secured():
             self.guard()
-            if time.monotonic() > deadline:
+            if won is None or second_wave(_states(self.probes, deadline, self.guard), won["turn_serial"]) and not secured():
+                self.sequence += 1
+                won = seed_victory(self.run / "server", self.settled(), self.sequence)
+                self.evidence["seeded_wins"] = self.evidence.get("seeded_wins", 0) + 1
+                deadline = time.monotonic() + self.timeout
+            elif time.monotonic() > deadline:
                 raise SmokeFailure("the won battle never left the players in a secured sector")
-            time.sleep(0.1)
+            time.sleep(0.2)
 
     def fight_here(self):
         """The two players win the loaded battle by fighting, and bandage whoever bleeds."""

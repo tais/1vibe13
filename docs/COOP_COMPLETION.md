@@ -12772,6 +12772,19 @@ the sector and a merc on the stairs. With `--resume-below` the server is stopped
 battle below and started again, and the battle goes on (`-hvgixegn`). Negative control: the
 server from before never accepts the stairs in Tixa (`-ja68gzts`).
 
+### A squad that died before the fight began stopped the server
+
+Stock clears "last battle won" only when combat mode starts. Mercs who all die before that
+(a mine, gas, blood loss) in a sector with enemies left the last battle's victory standing,
+and the server refused the defeat as invalid and stopped. A lost battle clears it now
+(`CheckForEndOfBattle`), in single player too, where only Elliot's report to the queen
+reads it.
+
+Tests: `native_battle_resolution`. `full_engine_coop_installed_stairs.py --lose-below`: the
+squad takes the stairs into Tixa's dungeon and dies there, a player answers the defeat box,
+the other one hires a merc, and that merc lands in Omerta (`ja2-coop-stairs-8ael9xq5`). The
+server from before stopped at the defeat (`-4tleolhs`).
+
 ### A click on the map plotted the patient's route
 
 With a squad and a patient in one sector, a click on that sector could start the route for

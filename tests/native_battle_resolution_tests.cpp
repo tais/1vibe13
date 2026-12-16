@@ -195,6 +195,13 @@ int main()
 	const std::string later{std::istreambuf_iterator<char>(laterFile), std::istreambuf_iterator<char>()};
 	CHECK(later.size() == 2 * CampaignLedgerRecord::HistoryRecordBytes && later.substr(0, bytes.size()) == bytes,
 		"later encounter appends exactly one result without rewriting the first");
+	// The whole squad dies before anybody entered combat mode, after a won battle.
+	gTacticalStatus.fEnemyInSector = TRUE;
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
+	CHECK(gTacticalStatus.fLastBattleWon, "the last battle was won");
+	repository.resolve(0)->vitals().health() = 0;
+	CHECK(CheckForEndOfBattle(FALSE) && !gTacticalStatus.fEnemyInSector && !gTacticalStatus.fLastBattleWon,
+		"a defeat in real time does not keep the last battle's victory");
 	ShutdownFileManager(); vfs::CVirtualFileSystem::shutdownVFS(); ReleaseWorldTileMap();
 	std::error_code ignored; std::filesystem::remove_all(root, ignored);
 	std::printf("native battle resolution: %d failures\n", failures);

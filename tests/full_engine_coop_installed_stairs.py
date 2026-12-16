@@ -19,7 +19,9 @@ the next stairs.
 
 --sectors for a shorter list. With --resume-below the server is stopped in the battle
 below the first one instead and started again: both players are back in that battle,
-see everybody where they were, and one of their moves is applied. Nothing is painted.
+see everybody where they were, and one of their moves is applied. With --lose-below the
+whole squad dies in that battle: a player answers the defeat box on the map, the other
+one hires a merc, who lands. Nothing is painted.
 """
 import argparse
 import json
@@ -27,14 +29,18 @@ from pathlib import Path
 import re
 import time
 
+from full_engine_coop_installed_after_defeat import answer_defeat, close_laptop, hire_squad, landed
 from full_engine_coop_installed_battle_resume import (
     apply_one_move, battle_view, prepare_run, resume_battle, stop_and_save_battle,
 )
 from full_engine_coop_installed_campaign_complete import wait_complete
-from full_engine_coop_installed_drassen_leg import BATTLE_DECISION, CHECKPOINT_MARKER
+from full_engine_coop_installed_contracts import press_run, skip_scene
+from full_engine_coop_installed_defensive_entry import ASSIGNMENT_DEAD
+from full_engine_coop_installed_drassen_leg import BATTLE_DECISION, CHECKPOINT_MARKER, STRATEGIC
 from full_engine_coop_installed_exit_grid import (
     actor_of, click_exit, seed_victory, tactical_counts, wait_count, wait_tactical, world_exit_blocks,
 )
+from full_engine_coop_installed_hiring import wait_snapshot
 from full_engine_coop_installed_movement import _Probe, _states
 from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors, return_from_secured_sector
 from full_engine_coop_installed_process_smoke import (
@@ -58,7 +64,9 @@ def parse_arguments(argv=None):
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
     parser.add_argument("--timeout-seconds", type=float, default=120, help="for one step")
     parser.add_argument("--sectors", default=SECTORS, help="which of J9, K4 and P3, in order; P3 ends the campaign")
-    parser.add_argument("--resume-below", action="store_true", help="stop and resume the server in the first battle below")
+    below = parser.add_mutually_exclusive_group()
+    below.add_argument("--resume-below", action="store_true", help="stop and resume the server in the first battle below")
+    below.add_argument("--lose-below", action="store_true", help="the squad dies in the first battle below")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
@@ -95,11 +103,8 @@ class StairsLeg(TourLeg):
     def win_and_stay(self):
         """Wins the loaded battle (seeded); the sector stays loaded for peaceful play."""
         previous = max(_secured_marker_sectors(self.server), default=0)
-        self.sequence += 1
-        states = self.settled()
-        enemies = sum(actor["team"] != 0 for actor in states[0]["actors"])
-        seed_victory(self.run / "server", states, self.sequence)
-        self.wait_secured(previous)
+        enemies = sum(actor["team"] != 0 for actor in self.settled()[0]["actors"])
+        self.win_every_wave(previous)
         self.settled()
         return enemies
 
@@ -157,8 +162,40 @@ def stop_and_resume_below(leg, below, supervisor, fixture, client_exe, environme
     return record
 
 
-def visit(leg, where, stop_below=None):
-    """One sector and the level below it. Returns what happened there. `stop_below` takes over in the battle below."""
+def lose_below(leg, below):
+    """The squad dies in the battle below, and the campaign goes on with a new merc. Returns the evidence."""
+    leg.sequence += 1
+    record = {"defeat": seed_victory(leg.run / "server", leg.settled(), leg.sequence, "starter-defeat")}
+    answer_defeat(leg, below)
+    leg.world_changed()
+    ready = lambda shown: shown["campaign"][0]["phase"] == STRATEGIC and shown["economy"][0]["available"]
+    roster = wait_snapshot(leg.probes, leg.guard, leg.timeout, ready, leg.evidence)["economy"][0]["roster"]
+    if any(row["assignment"] != ASSIGNMENT_DEAD for row in roster):
+        raise SmokeFailure(f"somebody survived the defeat in {below}: {roster}")
+    player, steps = 1, record.setdefault("laptop", [])
+    hired = [receipt["actor"] for receipt in hire_squad(leg, player, 1, steps)]
+    close_laptop(leg, player, steps)
+    deadline, last_time = time.monotonic() + leg.timeout, 0
+    while time.monotonic() < deadline:
+        if skip_scene(leg.probes, leg.guard, leg.timeout, leg.evidence):
+            last_time = 0
+            continue
+        shown = wait_snapshot(leg.probes, leg.guard, leg.timeout, ready, leg.evidence)
+        campaign = shown["campaign"][0]
+        record["landed"] = landed(shown["economy"][0], hired)
+        if record["landed"]:
+            return record
+        if campaign["arrival"]["decision"]:
+            raise SmokeFailure(f"a decision came before the new merc landed: {campaign['arrival']}")
+        if not campaign["compression_active"]:
+            leader = next(index for index, value in enumerate(shown["campaign"]) if value["local_leader"])
+            last_time = press_run(leg.probes[leader], leg.guard, last_time, leg.evidence)
+        time.sleep(0.5)
+    raise SmokeFailure("the new merc never landed")
+
+
+def visit(leg, where, take_over_below=None):
+    """One sector and the level below it. Returns what happened there. `take_over_below` takes over in the battle below."""
     leg.scenarios += 1
     seen = arrive(leg, where, leg.scenarios, GARRISON)
     surface, below = where + [0], where + [1]
@@ -177,8 +214,8 @@ def visit(leg, where, stop_below=None):
     else:
         raise SmokeFailure(f"{name_of(where)} has no garrison to beat first: {seen}")
     seen["stairs"] = leg.take_stairs(surface, below, "hostile")
-    if stop_below:
-        seen["resumed"] = stop_below(below)
+    if take_over_below:
+        seen["below"] = take_over_below(below)
         return seen
     seen["won_below"] = leg.win_and_stay()
     if where == PALACE:
@@ -230,8 +267,12 @@ def main(argv=None):
                 supervisor.stop(client, expected_exit=0, timeout_seconds=30)
             evidence["passed"] = True
             print(f"PASS: the battle below {name_of(where)} was saved and resumed as it was, and a move was applied: "
-                  f"{json.dumps(seen['resumed']['moved'])}.", flush=True)
+                  f"{json.dumps(seen['below']['moved'])}.", flush=True)
             return 0
+        if args.lose_below:
+            args.sectors, where = [], args.sectors[0]
+            evidence["under_way_to"] = name_of(where)
+            evidence["sectors"][name_of(where)] = visit(leg, where, lambda below: lose_below(leg, below))
         for where in args.sectors:
             evidence["under_way_to"] = name_of(where)
             seen = evidence["sectors"][name_of(where)] = visit(leg, where)
@@ -240,6 +281,10 @@ def main(argv=None):
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)
         evidence["passed"] = True
+        if args.lose_below:
+            print(f"PASS: the squad died below {name_of(where)}, the players were told, a new merc landed, and the server "
+                  f"stopped with a clean checkpoint.", flush=True)
+            return 0
         print(f"PASS: the squad took the stairs into the enemies below {', '.join(evidence['sectors'])}"
               f"{', killed the queen in her bunker and won the campaign' if PALACE in args.sectors else ''}, "
               f"and the server stopped with a clean checkpoint.", flush=True)

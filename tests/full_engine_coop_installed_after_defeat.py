@@ -139,12 +139,13 @@ def run_to_the_landing(leg, actors):
     raise SmokeFailure("no decision came within the time: the new squad never met the army")
 
 
-def answer_defeat(leg):
+def answer_defeat(leg, sector=(9, 1, 0)):
     """Both clients show stock's defeat box; one player answers OK. The map return that follows reconnects both clients
     at once, so the server's next checkpoint is the answer."""
     deadline, notice = time.monotonic() + leg.timeout, leg.evidence.setdefault("notice", {"inputs": []})
     while True:
-        views = notice["views"] = observe_loss(leg.probes, leg.guard, deadline, leg.evidence, outcome=DEFEATED)
+        views = notice["views"] = observe_loss(leg.probes, leg.guard, deadline, leg.evidence, outcome=DEFEATED,
+                                                   sector=sector)
         try:
             notice["box"] = wait_box(leg.probes[1], views[1], LOSS_TEXT[DEFEATED], deadline, leg.guard)["box"]
             break
