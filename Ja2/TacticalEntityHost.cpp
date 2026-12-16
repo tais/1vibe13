@@ -1,5 +1,6 @@
 #include "TacticalEntityHost.h"
 
+#include <cstdio>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -278,13 +279,9 @@ bool LegacyPresentationState(const TacticalActor& soldier,
 std::optional<TacticalHandItemSnapshot> LegacyEquipmentSlotState(
 	const OBJECTTYPE& object) noexcept
 {
-	const bool emptyItem = object.usItem == NOTHING;
-	const bool emptyStack = object.ubNumberOfObjects == 0;
-	if (emptyItem || emptyStack)
-	{
-		if (emptyItem && emptyStack) return TacticalHandItemSnapshot{};
-		return std::nullopt;
-	}
+	// As OBJECTTYPE::exists: San Mona's map gives townspeople one piece of nothing.
+	if (object.usItem == NOTHING || object.ubNumberOfObjects == 0)
+		return TacticalHandItemSnapshot{};
 	if (object.usItem >= MAXITEMS || object.objectStack.empty())
 		return std::nullopt;
 
@@ -397,6 +394,36 @@ std::optional<TacticalActorSnapshot> LegacyState(
 	return state;
 }
 
+// Why a person cannot be described to the players: for the server's log, once
+// it has stopped over them.
+const char* LegacyStateProblem(const TacticalActor& soldier) noexcept
+{
+	for (const int slot : {HELMETPOS, VESTPOS, LEGPOS, HANDPOS, SECONDHANDPOS})
+		if (!LegacyEquipmentSlotState(soldier.inventory()[slot])) return "an item worn or held";
+	if (soldier.identity().bodyType() >= TOTALBODYTYPES) return "the body type";
+	if (soldier.animationPlayback().state() >= NUMANIMATIONSTATES) return "the animation";
+	if (!ValidPaletteReplacementTable()) return "the palette table";
+	std::uint8_t flags = 0, index = 0;
+	for (const PaletteRepID* const palette : {&soldier.renderState().headPalette(), &soldier.renderState().pantsPalette(),
+			&soldier.renderState().vestPalette(), &soldier.renderState().skinPalette()})
+		if (!EncodePaletteIndex(*palette, TacticalActorHeadPalettePresent, flags, index)) return "a colour of hair, skin or clothes";
+	if (soldier.position().level() < 0 || soldier.position().level() > 1) return "the level";
+	if (soldier.position().direction() >= 8 || soldier.movement().animationDirection() < 0 ||
+		soldier.movement().animationDirection() >= NUM_WORLD_DIRECTIONS) return "the direction";
+	if (soldier.animationPlayback().surface() >= NUMANIMATIONSURFACETYPES) return "the animation surface";
+	if (!BoundDirectory()->contains(LegacyIdentity(soldier))) return "not registered at their creation";
+	return "the position or the medical kit";
+}
+
+void ReportUnshowableActor(const TacticalActor& soldier) noexcept
+{
+	std::printf("[tactical] the person in slot %u cannot be shown: %s (team %u, profile %u, body %u, grid %d, animation %u, surface %u)\n",
+		unsigned(soldier.identity().id().i), LegacyStateProblem(soldier), unsigned(soldier.roster().team()),
+		unsigned(soldier.identity().profile()), unsigned(soldier.identity().bodyType()), int(soldier.position().gridNo()),
+		unsigned(soldier.animationPlayback().state()), unsigned(soldier.animationPlayback().surface()));
+	std::fflush(stdout);
+}
+
 void RebindRosterAfterRecordSwap(
 	TacticalEntityRoster& roster) noexcept
 {
@@ -478,7 +505,11 @@ bool AdoptJa2TacticalEntity(TacticalActor& soldier) noexcept
 		!soldier.roster().active())
 		return false;
 	const std::optional<TacticalActorSnapshot> state = LegacyState(soldier);
-	if (!state) return false;
+	if (!state)
+	{
+		ReportUnshowableActor(soldier);
+		return false;
+	}
 	if (!BoundDirectory()->activate(entity)) return false;
 	if (BoundDirectory()->publishState(*state)) return true;
 	(void)BoundDirectory()->release(entity);
@@ -519,7 +550,11 @@ bool SynchronizeJa2TacticalEntityStates() noexcept
 			if (BoundDirectory()->identity(slot).valid()) return false;
 			continue;
 		}
-		if (!SynchronizeJa2TacticalEntityState(*soldier)) return false;
+		if (!SynchronizeJa2TacticalEntityState(*soldier))
+		{
+			ReportUnshowableActor(*soldier);
+			return false;
+		}
 		++synchronized;
 	}
 	return synchronized == BoundDirectory()->activeCount() &&

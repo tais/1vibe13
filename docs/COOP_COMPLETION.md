@@ -12738,3 +12738,13 @@ Tests: `full_engine_coop_installed_maps.py` reads and builds every map file a se
 have, the way a battle does: all 261 of the installed 1.13 maps (`ja2-coop-maps-pf6hve2s`).
 Negative control: the client from before refuses exactly those 14 (`-6nn9slnp`). Nothing is
 painted in this test.
+
+### Two townspeople in San Mona stopped the server
+
+Entering D5 stopped the server. Its map gives two townspeople "one piece of nothing" in a
+hand: item 0, count 1. Stock takes that for an empty hand (`OBJECTTYPE::exists`); the server
+took it for damaged data, would not describe the person to the players, and stopped. It
+follows stock's rule now. When a person cannot be described, the server's log says who and
+why ("[tactical] the person in slot ... cannot be shown").
+
+Tests: `ja2_headless`. The sector probe stopped at D5 before (`ja2-coop-sectors-x01pw4yw`).

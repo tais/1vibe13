@@ -9230,6 +9230,11 @@ static int RunAuthoritativeRenderCaptureTests()
 	};
 	CHECK(captureActor().presentation.flags == 0,
 		"empty palette IDs and an offscreen actor produce canonical absence");
+	actor.inventory()[HANDPOS].ubNumberOfObjects = 1;
+	actor.inventory()[HANDPOS][0]->data.objectStatus = 93;
+	CHECK(captureActor().loadout.primaryHand == TacticalHandItemSnapshot{},
+		"one piece of nothing in a hand, as on the map of San Mona, is an empty hand");
+	actor.inventory()[HANDPOS].initialize();
 	std::strcpy(actor.renderState().headPalette(), "P000");
 	std::strcpy(actor.renderState().pantsPalette(), "P001");
 	std::strcpy(actor.renderState().vestPalette(), "P002");
@@ -16726,8 +16731,10 @@ int main( int argc, char** argv )
 			afterMissingFirstObject->loadout == lastValidLoadout;
 		primaryHand.initialize();
 		primaryHand.usItem = 1;
-		const bool noncanonicalEmptyRejected =
-			!SynchronizeJa2TacticalEntityState(worldActor);
+		const bool noPiecesIsEmptyHand =
+			SynchronizeJa2TacticalEntityState(worldActor) &&
+			compiledContext.runtime().tacticalEntityDirectory().state(
+				worldActorIdentity)->loadout.primaryHand == TacticalHandItemSnapshot{};
 
 		helmet.initialize();
 		vest.initialize();
@@ -16765,7 +16772,7 @@ int main( int argc, char** argv )
 		       malformedArmourRejected && malformedArmourPreservedState &&
 		       missingFirstObjectRejected &&
 		       missingFirstObjectPreservedState &&
-		       noncanonicalEmptyRejected && directoryHandsResynchronized &&
+		       noPiecesIsEmptyHand && directoryHandsResynchronized &&
 		       restoredEmptyEquipmentCaptured,
 		       "live tactical actor combat-equipment capture publishes canonical armour, hand, gun, launcher, jam, and chamber states while malformed slot storage fails closed" );
 		Ja2TacticalEntityReference liveCallbackActor;

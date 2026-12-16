@@ -18001,7 +18001,7 @@ foreach(dedicated_live_snapshot_loadout_capture_test_contract IN ITEMS
     "malformedAmmunitionPreservedState"
     "malformedArmourPreservedState"
     "missingFirstObjectPreservedState"
-    "noncanonicalEmptyRejected"
+    "noPiecesIsEmptyHand"
     "live tactical actor combat-equipment capture publishes canonical armour, hand, gun, launcher, jam, and chamber states while malformed slot storage fails closed")
   string(FIND "${dedicated_live_headless_test_source}"
     "${dedicated_live_snapshot_loadout_capture_test_contract}"
