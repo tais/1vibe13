@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <new>
+#include <vector>
 
 int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
@@ -147,11 +148,6 @@ int main()
 			route.sectorCount == 3 && route.sectors[1].x == 10 && route.sectors[2].x == 11 && unchanged(),
 			"a multi-leg route is planned in full without touching the group");
 	}
-	GROUP crossing{}; crossing.ubGroupID = 21; crossing.usGroupTeam = ENEMY_TEAM; crossing.ubSectorX = 10; crossing.ubSectorY = 1;
-	crossing.ubNextX = 9; crossing.ubNextY = 1; crossing.uiArrivalTime = GetWorldTotalMin() + 5;
-	group.next = &crossing;
-	CHECK(StartDedicatedCoopTravel(identity, 10, 1).code == Code::NativeInteractionRequired && unchanged(), "crossing cannot change enemy events or consume RNG through the simple commit");
-	group.next = nullptr;
 	const auto conflict = queue.schedule({160000, 20, 0, ONETIME_EVENT, EVENT_GROUP_ABOUT_TO_ARRIVE, 0});
 	CHECK(StartDedicatedCoopTravel(identity, 10, 1).code == Code::EventConflict && queue.size() == 2 && !group.pWaypoints,
 		"stale arrival/warning is not erased or duplicated by a new departure");
@@ -212,6 +208,14 @@ int main()
 	SectorInfo[SECTOR(10, 1)].ubTraversability[1] = TOWN;
 	SectorInfo[SECTOR(11, 1)].ubTraversability[3] = TOWN;
 	const auto shortStartSeconds = GetWorldTotalSeconds();
+	// An enemy group is on the way from K1 to the squad's sector, and another to K2.
+	GROUP crossing{}; crossing.ubGroupID = 21; crossing.usGroupTeam = ENEMY_TEAM; crossing.ubSectorX = 11; crossing.ubSectorY = 1;
+	crossing.ubNextX = 10; crossing.ubNextY = 1; crossing.fBetweenSectors = TRUE; crossing.uiArrivalTime = GetWorldTotalMin() + 2;
+	GROUP elsewhere = crossing; elsewhere.ubGroupID = 22; elsewhere.ubNextX = 11; elsewhere.ubNextY = 2;
+	const auto elsewhereArrival = elsewhere.uiArrivalTime;
+	for (const GROUP* other : {&crossing, &elsewhere})
+		CHECK(queue.schedule({other->uiArrivalTime * 60, other->ubGroupID, 0, ONETIME_EVENT, EVENT_GROUP_ARRIVAL, 0}), "enemy arrival event");
+	group.next = &crossing; crossing.next = &elsewhere;
 	const auto eventsBeforeShortTrip = queue.size();
 	const auto shortTrip = StartDedicatedCoopTravel(identity, 11, 1);
 	CHECK(shortTrip.code == Code::Started && shortTrip.arrivalMinutes == shortStartSeconds / 60 + 5 && group.uiTraverseTime == 5 &&
@@ -219,6 +223,18 @@ int main()
 		LaptopSaveInfo.dMilitiaVolunteerPool == volunteers + 7, "short trip posts one arrival without a warning or immediate scripted effects");
 	for (const auto* event = queue.head(); event; event = event->next)
 		CHECK(event->parameter != identity.slot || event->callbackId != EVENT_GROUP_ABOUT_TO_ARRIVE, "no underflowed/past warning for a five-minute leg");
+	const auto arrivalsOf = [&queue](const GROUP& who) {
+		std::vector<UINT32> minutes;
+		for (const auto* event = queue.head(); event; event = event->next)
+			if (event->parameter == who.ubGroupID && event->callbackId == EVENT_GROUP_ARRIVAL) minutes.push_back(event->scheduledSeconds / 60);
+		return minutes;
+	};
+	CHECK(crossing.uiArrivalTime > group.uiArrivalTime && crossing.uiArrivalTime <= group.uiArrivalTime + 10 &&
+		arrivalsOf(crossing) == std::vector<UINT32>{crossing.uiArrivalTime},
+		"an enemy group coming the other way arrives just after the squad, as in stock, so the two meet");
+	CHECK(elsewhere.uiArrivalTime == elsewhereArrival && arrivalsOf(elsewhere) == std::vector<UINT32>{elsewhereArrival},
+		"an enemy group on another road keeps its time");
+	group.next = nullptr;
 	RemovePGroupWaypoints(&group); first.strategicPath().reset(); second.strategicPath().reset();
 	gpGroupList = nullptr; ResetJa2StrategicGroupDirectory(); queue.clear();
 	return failures ? 1 : 0;

@@ -18,6 +18,7 @@
 extern BOOLEAN gfProcessingGameEvents;
 extern BOOLEAN gfRandomizingPatrolGroup;
 extern void RemoveSoldierFromTacticalSector(TacticalActor*, BOOLEAN);
+void DelayEnemyGroupsIfPathsCross(GROUP* pPlayerGroup); // Strategic Movement.cpp, not exported
 
 namespace
 {
@@ -92,13 +93,6 @@ DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId identit
 	}
 	const auto minutes = plan.sectors[1].minutesFromPrevious;
 	const auto arrival = plan.observedWorldSeconds / 60 + minutes;
-	// Preserve the native crossing rule. That path deletes/reposts other groups'
-	// events and consumes RNG; do not partly apply it through this simple commit.
-	for (const GROUP* other = gpGroupList; other; other = other->next)
-		if (other->usGroupTeam != OUR_TEAM && other->uiArrivalTime < arrival &&
-			other->ubNextX == group->ubSectorX && other->ubNextY == group->ubSectorY &&
-			other->ubSectorX == plan.sectors[1].x && other->ubSectorY == plan.sectors[1].y)
-			return {Code::NativeInteractionRequired, preflight};
 	auto& queue = GetJa2CampaignEventQueue();
 	if (!queue.validate()) return {Code::EventQueueFailure, preflight};
 	for (const auto* event = queue.head(); event; event = event->next)
@@ -129,6 +123,9 @@ DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId identit
 		RemoveSoldierFromTacticalSector(members[i], FALSE);
 		members[i]->deployment().strategicInsertionCode() = 0;
 	}
+	// As stock ends a departure: an enemy group coming the other way arrives just
+	// after the squad, so the two meet on the road.
+	DelayEnemyGroupsIfPathsCross(group);
 	gfReEvaluateEveryonesNothingToDo = TRUE;
 	return {Code::Started, preflight, arrival};
 }

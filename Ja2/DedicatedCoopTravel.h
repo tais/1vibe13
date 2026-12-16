@@ -59,8 +59,9 @@ struct DedicatedCoopTravelStartResult
 };
 // Native main-thread commit, not a peer authority grant. Replans from current
 // state; commits the first leg of the native route and its waypoints (the
-// native arrival processing continues each later leg). Crossing-group delays and
-// tactical/pre-battle contexts require a separate native interaction boundary.
+// native arrival processing continues each later leg), and stock's delay of an
+// enemy group that comes the other way. Tactical/pre-battle contexts require a
+// separate native interaction boundary.
 // All resources/events are prepared before mutation. A rejection starts no
 // movement and preserves existing events/identities, actor paths and clocks.
 // Success schedules the normal native arrival callback, without advancing time.

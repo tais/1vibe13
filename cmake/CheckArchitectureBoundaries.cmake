@@ -22045,14 +22045,13 @@ require_ordered_fragments(coop_travel_commit_slice
   "plan.sectorCount < 2 || plan.sectorCount > MaximumDedicatedCoopTravelSectors"
   "gfProcessingGameEvents || gfPreBattleInterfaceActive || gfTacticalTraversal || gfRandomizingPatrolGroup"
   "ResolveJa2StrategicGroup(identity)" "ResolveJa2TacticalEntity(plan.members[i])" "members[i]->roster().inSector()"
-  "other->usGroupTeam != OUR_TEAM" "Code::NativeInteractionRequired"
   "queue.validate()" "Code::EventConflict" "prepared.allocate(plan)"
   "EVENT_GROUP_ARRIVAL" "EVENT_GROUP_ABOUT_TO_ARRIVE" "queue.scheduleBatch("
   "group->pWaypoints = prepared.waypoint" "group->ubNextX = plan.sectors[1].x; group->ubNextY = plan.sectors[1].y;"
   "SetGroupArrivalTime(group, arrival)"
   "group->fBetweenSectors = TRUE" "strategicPath().adopt(prepared.paths[i])"
   "deployment().beginStrategicTransit()" "RemoveSoldierFromTacticalSector(members[i], FALSE)"
-  "gfReEvaluateEveryonesNothingToDo = TRUE" "Code::Started")
+  "DelayEnemyGroupsIfPathsCross(group)" "gfReEvaluateEveryonesNothingToDo = TRUE" "Code::Started")
 foreach(travel_shortcut IN ITEMS "AddWaypointToPGroup(" "RebuildWayPointsForGroupPath(" "DeleteStrategicEvent("
     "GroupArrivedAtSector(" "ExecuteStrategicEvent(" "queue.erase(" "queue.replace(" "WarpGameTime("
     "RestoreJa2CampaignClock(" "AdvanceClockFromFixedStep(" "Random(" "SetSelectedDestChar(" "_KeyDown(")
@@ -22074,12 +22073,13 @@ require_ordered_fragments(coop_event_batch_slice
 file(READ "${SOURCE_ROOT}/tests/native_coop_travel_commit_tests.cpp" coop_travel_commit_test_source)
 require_ordered_fragments(coop_travel_commit_test_source
   "Native travel regression lost rollback faults / live observation / real scheduled arrival / Lua hook qualification"
-  "initVirtualFileSystem(config, false)" "route.sectorCount == 3" "Code::NativeInteractionRequired"
+  "initVirtualFileSystem(config, false)" "route.sectorCount == 3"
   "Code::EventConflict" "CampaignEventQueue tiny(1)" "failAfter = allocation"
   "start.code == Code::Started" "CaptureDedicatedCoopCampaignGroups(observed)"
   "StartDedicatedCoopTravel(identity, 10, 1).code == Code::PreflightRejected"
   "TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_60MINS)" "AdvanceClockFromFixedStep(scheduler, 10000)"
-  "!group.fBetweenSectors && group.ubSectorX == 10" "LaptopSaveInfo.dMilitiaVolunteerPool == volunteers + 7")
+  "!group.fBetweenSectors && group.ubSectorX == 10" "LaptopSaveInfo.dMilitiaVolunteerPool == volunteers + 7"
+  "crossing.uiArrivalTime > group.uiArrivalTime" "elsewhere.uiArrivalTime == elsewhereArrival")
 
 # Headless arrival capture is a pending native interaction, not a decision to
 # continue, fight, retreat or autoresolve. Keep detection before interception,

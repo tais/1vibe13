@@ -12758,3 +12758,14 @@ came. The same could happen to "too tired to travel". The numbers go on counting
 
 Tests: `full_engine_coop_client`. The sector probe found it at E11
 (`ja2-coop-sectors-lao4xu17`).
+
+### A squad could not leave while an enemy group came the other way
+
+With an enemy group under way from the next sector to the squad's, the server refused the
+order to go there. Stock lets the squad go and has the enemy group arrive a few minutes after
+it, so that the two meet. Later legs of a route already did that. The first one does too now
+(`DelayEnemyGroupsIfPathsCross`).
+
+Tests: `native_coop_travel_commit` (the group from the other side arrives just after the
+squad, one on another road keeps its time; negative control: without the call the first
+fails). The tour found it at G12 (`ja2-coop-tour-8tylp2z9`).
