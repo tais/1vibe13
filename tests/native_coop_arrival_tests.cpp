@@ -411,6 +411,28 @@ int main(int argc, char** argv)
 		// Stock's plural text and its bloodcats.
 		CHECK(DeferDedicatedCoopArrival(Kind::CoordinateAttack, &group, nullptr, 2) && state.size() == 2, "a later question queues behind the battle");
 		state.reset();
+		// New mercs who landed among the enemy: the last of the flight asks for the battle.
+		{
+			CampaignAimArrivalResult landed;
+			landed.error = CampaignAimArrivalError::None; landed.group = identity; landed.landingX = 10; landed.landingY = 1;
+			const auto flight = [&](std::uint32_t merc) { return queue.schedule({GetWorldTotalSeconds(), merc, 0, ONETIME_EVENT, EVENT_DELAYED_HIRING_OF_MERC, 0}).event; };
+			auto* const executing = flight(5);
+			auto* const next = flight(6);
+			CHECK(executing && next, "two mercs land in the same minute");
+			DeferDedicatedCoopLandingBattle({executing->id, {}}, landed);
+			CHECK(!state.size(), "the battle waits for the rest of the flight");
+			CHECK(queue.erase(next) == CampaignEventQueueError::None, "the second merc has landed too");
+			landed.landingX = 11;
+			DeferDedicatedCoopLandingBattle({executing->id, {}}, landed);
+			CHECK(!state.size(), "a landing without enemies starts no battle");
+			landed.landingX = 10;
+			DeferDedicatedCoopLandingBattle({executing->id, {}}, landed);
+			CHECK(state.size() == 1 && state.front()->kind == Kind::Battle && state.front()->group == identity &&
+				state.front()->dialogGroup == identity,
+				"the last landing among the enemy asks the players for the battle");
+			CHECK(queue.erase(executing) == CampaignEventQueueError::None, "the dispatcher retires the landing");
+			state.reset();
+		}
 		SetEnemyEncounterCode(ENTERING_BLOODCAT_LAIR_CODE);
 		CHECK(DeferDedicatedCoopArrival(Kind::CoordinateAttack, &group, nullptr, 2) && state.captureObservation(observation) &&
 			observation.severalSquads && observation.encounterCode == CoopSession::CoopCampaignBloodcatLairCode, "several squads and bloodcats reach the clients");

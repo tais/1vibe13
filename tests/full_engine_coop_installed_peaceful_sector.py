@@ -118,14 +118,15 @@ def return_from_secured_sector(probes, guard, server, timeout_seconds, hold_seco
     views = None
     while time.monotonic() < deadline:
         views = [_ui(probe, deadline, guard) for probe in probes]
+        # The two are asked one after the other: a revision that moves in between
+        # is no disagreement, so they are asked again.
         if all(view["ready"] and view["sector"] == sector and view["enabled"] and not view["pending"]
-               and not view["armed"] for view in views):
+               and not view["armed"] for view in views) and \
+                len({(view["session"], view["control_revision"]) for view in views}) == 1:
             break
         time.sleep(0.05)
     else:
-        raise SmokeFailure("both clients did not expose the same secured sector")
-    if len({(view["session"], view["control_revision"]) for view in views}) != 1:
-        raise SmokeFailure("clients disagree on the secured sector's control lineage")
+        raise SmokeFailure(f"both clients did not expose the same secured sector: {views}")
     # The sector must stay loaded without any input: the old behavior unloaded
     # it immediately after victory.
     held_until = time.monotonic() + hold_seconds

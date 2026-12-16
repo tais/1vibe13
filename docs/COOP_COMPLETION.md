@@ -12694,3 +12694,31 @@ Not done: the box with the merc's face, and the voice.
 Tests: `full_engine_coop_installed_use_item.py` requires the same spoken lines on both
 clients after the first battle (`ja2-coop-use-item-nvpktvef`). Negative control: with the
 server from before (`-722l9k70`) both lists hold none.
+
+### After losing the whole squad, the next mercs' landing stopped the server
+
+The players lose the first battle, hire new mercs with the money that is left, and run the
+clock to their flight. The army holds Omerta and every sector around it, so there is no
+free sector to land in. Stock then lands the mercs in the landing sector all the same,
+among the enemy. The checked co-op landing called that a failure, and a failed landing
+stops the server; the saved campaign would have stopped the same way at the same minute.
+
+- No free sector around is no failure any more (`CheckForValidArrivalSectorImpl`): the
+  mercs land where they were going, as in stock. Only a landing sector off the map is.
+- Stock drops them by helicopter into the loaded sector, and the battle begins. On the
+  co-op server nobody has a sector loaded then, so the landing brings the pre-battle panel,
+  as a squad arriving on foot does (`DeferDedicatedCoopLandingBattle`). It comes with the
+  last merc of the flight: asking stops the clock, and whoever was still in the air would
+  have stayed there.
+- Entering that battle was refused: the entry knew only mercs who come from an edge of the
+  map. Mercs who flew in start in the middle, where stock's own sector entry puts them.
+
+Tests: `native_coop_arrival` (the battle waits for the rest of the flight, a landing without
+enemies brings none; negative control: without the wait four fixtures fail),
+`native_campaign_aim_arrival` mode 3 (the enemy holds everything around).
+`full_engine_coop_installed_after_defeat.py` loses the starter battle (seeded), answers the
+box, hires through the laptop and runs to the landing: three mercs win A9 back
+(`ja2-coop-after-defeat-24bi570h`), five do (`-g1rlqrfg`), three retreat instead
+(`-s3lk5zuc`). Negative control: the server from before stops at the landing with exit code
+2 (`-bnhc3z0y`). The ordinary landings still pass `full_engine_coop_installed_aim_landing.py`
+on every path.

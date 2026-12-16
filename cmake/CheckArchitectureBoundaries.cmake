@@ -22299,7 +22299,8 @@ extract_brace_bounded_slice(coop_battle_entry_placement_source "bool SpreadHeadl
   coop_battle_entry_spread "Cannot bound native headless Spread action")
 require_ordered_fragments(coop_battle_entry_spread "Headless deployment must reuse native participant, insertion, RNG and placement helpers without preview widgets"
   "IsHeadlessPreBattleEntryInProgress()" "is_networked" "NativeTacticalPlacement"
-  "IsNativePlacementMerc(actor)" "InitializeNativePlacement(placements[count], actor, false)"
+  "IsNativePlacementMerc(actor)" "strategicInsertionCode() == INSERTION_CODE_CENTER" "++landed;"
+  "InitializeNativePlacement(placements[count], actor, false)" "(!count && !landed)"
   "ChooseNativeRandomEdgepoint(placements[i], lastValidICode)" "PutDownNativeMercPiece(placements[i])"
   "PickUpNativeMercPiece(placements[i])")
 foreach(entry_gui_shortcut IN ITEMS "GoToSectorCallback(" "InitTacticalPlacementGUI(" "KillTacticalPlacementGUI("
@@ -22323,6 +22324,15 @@ require_ordered_fragments(coop_arrival_test_source "Native entry regression lost
   "entry/deployment cannot run without an explicit prepared battle" "Enter::NotPrepared"
   "Enter::DeploymentRequired" "Enter::MapUnavailable" "gfUseAlternateMap" "path->pNext = path"
   "strategicPath().rebind(path)" "entry cannot follow a replaced actor" "Enter::OtherDecisionsPending")
+
+file(READ "${SOURCE_ROOT}/Strategic/PreBattle Interface.cpp" coop_battle_entry_air_source)
+extract_brace_bounded_slice(coop_battle_entry_air_source
+  "NativePreBattleEnterResult EnterHeadlessPreBattle(NativePreBattleDeployment deployment)\n"
+  coop_battle_entry_air_slice "Cannot bound the native battle entry")
+string(FIND "${coop_battle_entry_air_slice}" "code > INSERTION_CODE_WEST && code != INSERTION_CODE_CENTER &&" coop_battle_entry_air_at)
+if(coop_battle_entry_air_at EQUAL -1)
+  message(FATAL_ERROR "Mercs who landed in a sector could no longer enter its battle: they start in the middle, not at an edge")
+endif()
 
 # Retreat is a distinct explicit native action, not a battle result or a time
 # leader privilege. Share the local gameplay path without using its widgets.
@@ -51603,7 +51613,7 @@ foreach(contract IN ITEMS
     "Error::SquadAssignmentFailed"
     "InjectNativeStaleSquad()"
     "Error::PostconditionFailed"
-    "Error::NoSafeLandingZone"
+    "Mode 3: the enemy holds every sector around, as after a defeat that left"
     "Error::UnsupportedProfile"
     "hiddenMember.next = &hiddenMember"
     "hidden.next = &hidden"
@@ -51688,7 +51698,25 @@ require_ordered_fragments(checked_aim_dispatch_slice "Checked AIM dispatch lost 
   "throw std::runtime_error(\"checked native AIM landing could not wait\");"
   "ArriveAimMercChecked(request)" "if (!arrived)"
   "throw std::runtime_error" "ReportDedicatedCoopAimLanding(arrived);"
+  "DeferDedicatedCoopLandingBattle(request, arrived);"
   "else MercArrivesCallback((UINT16)pEvent->uiParam);")
+# After a defeat that leaves nobody alive the enemy holds every sector around,
+# and stock lands the next mercs among them: no free sector is no failure, and
+# the last of the flight brings the battle.
+extract_brace_bounded_slice(checked_aim_dispatch_owner
+  "void DeferDedicatedCoopLandingBattle(const CampaignAimArrivalRequest& request, const CampaignAimArrivalResult& result) noexcept"
+  coop_landing_battle_slice "Cannot bound the battle of a landing among the enemy")
+require_ordered_fragments(coop_landing_battle_slice "A landing among the enemy lost its battle, or asks for it before the whole flight is there"
+  "IsJa2TacticalWorldLoaded()" "NumNonPlayerTeamMembersInSector(result.landingX, result.landingY, ENEMY_TEAM)"
+  "event->ubCallbackID == EVENT_DELAYED_HIRING_OF_MERC" "event->id != request.event"
+  "event->uiTimeStamp <= GetWorldTotalSeconds()"
+  "DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::Battle, group, group)")
+extract_brace_bounded_slice(checked_aim_arrival_source "static bool CheckForValidArrivalSectorImpl(bool presentNotice)\n"
+  coop_landing_zone_slice "Cannot bound the landing zone's check")
+string(FIND "${coop_landing_zone_slice}" "return fFound" coop_landing_zone_refusal_at)
+if(NOT coop_landing_zone_refusal_at EQUAL -1)
+  message(FATAL_ERROR "A landing with no free sector around must land among the enemy, as in stock, not stop the server")
+endif()
 require_ordered_fragments(checked_aim_dispatch_owner "Checked AIM dispatch must follow explicit runtime lifecycle ownership"
   "establishedAimArrivals_ = false;" "bool UsesCheckedDedicatedCoopAimArrivals() noexcept"
   "return bound && bound->establishedAimArrivals();")

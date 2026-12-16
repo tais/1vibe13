@@ -2404,15 +2404,23 @@ bool SpreadHeadlessPreBattleMercs()
 	if (!IsHeadlessPreBattleEntryInProgress() || !IsHeadlessPreBattleActive() || !IsJa2TacticalWorldLoaded() ||
 		is_networked || gfTacticalPlacementGUIActive || gfEnterTacticalPlacementGUI || gMercPlacement) return false;
 	std::array<NativeTacticalPlacement, MAX_NUM_SOLDIERS> placements{};
-	std::size_t count = 0;
+	std::size_t count = 0, landed = 0;
 	for (SoldierID i = gTacticalStatus.Team[OUR_TEAM].bFirstID; i <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++i)
 	{
 		auto* actor = GetJa2SoldierRepository().resolve(i);
 		if (!IsNativePlacementMerc(actor)) continue;
+		// Who flew in gets no place at an edge: the sector's own entry puts them
+		// in the middle of the map, as stock's helicopter does.
+		if (actor->deployment().strategicInsertionCode() == INSERTION_CODE_CENTER &&
+			GetEnemyEncounterCode() != ENEMY_AMBUSH_DEPLOYMENT_CODE)
+		{
+			++landed;
+			continue;
+		}
 		if (count == placements.size() || !InitializeNativePlacement(placements[count], actor, false)) return false;
 		++count;
 	}
-	if (!count || (GetEnemyEncounterCode() == ENEMY_AMBUSH_DEPLOYMENT_CODE && TileIsOutOfBounds(gMapInformation.sCenterGridNo))) return false;
+	if ((!count && !landed) || (GetEnemyEncounterCode() == ENEMY_AMBUSH_DEPLOYMENT_CODE && TileIsOutOfBounds(gMapInformation.sCenterGridNo))) return false;
 	UINT8 lastValidICode = INSERTION_CODE_GRIDNO;
 	bool success = true;
 	for (std::size_t i = 0; i < count; ++i)

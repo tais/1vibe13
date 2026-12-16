@@ -1208,8 +1208,9 @@ NativePreBattleEnterResult EnterHeadlessPreBattle(NativePreBattleDeployment depl
 		if (gHeadlessPreBattleActions.tacticalPlacement && GetEnemyEncounterCode() != ENEMY_AMBUSH_DEPLOYMENT_CODE &&
 			!(actor->featureFlags().secondaryFlags() & SOLDIER_CONCEALINSERTION))
 		{
+			// From an edge, or from the air: a merc who landed here starts in the middle.
 			const auto code = actor->deployment().strategicInsertionCode();
-			if (code > INSERTION_CODE_WEST &&
+			if (code > INSERTION_CODE_WEST && code != INSERTION_CODE_CENTER &&
 				!((code == INSERTION_CODE_PRIMARY_EDGEINDEX || code == INSERTION_CODE_SECONDARY_EDGEINDEX) &&
 				 actor->deployment().strategicInsertionData() >= INSERTION_CODE_NORTH &&
 				 actor->deployment().strategicInsertionData() <= INSERTION_CODE_WEST)) return Result::UnsupportedContext;

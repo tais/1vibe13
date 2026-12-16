@@ -2614,7 +2614,8 @@ void PollControlledBattleTrigger()
 		std::ifstream input(trigger);
 		if (std::filesystem::is_symlink(trigger) || !std::filesystem::is_regular_file(trigger) ||
 			!(input >> magic >> requestedOutcome >> requestedWorld >> requestedTurn) || (input >> extra) ||
-			magic != "JA2_COOP_CONTROLLED_BATTLE_V1" || requestedOutcome != "starter-victory" ||
+			magic != "JA2_COOP_CONTROLLED_BATTLE_V1" ||
+			(requestedOutcome != "starter-victory" && requestedOutcome != "starter-defeat") ||
 			!requestedWorld || !requestedTurn)
 		{ Finish(false, "invalid starter victory trigger"); return; }
 		input.close();
@@ -2652,6 +2653,35 @@ void PollControlledBattleTrigger()
 		{
 			std::printf("[co-op entry test] starter victory refused: %s\n", notIdle);
 			Finish(false, "starter victory lacks an idle native starter battle with enemies");
+			return;
+		}
+		if (requestedOutcome == "starter-defeat")
+		{
+			// The squad is wiped out: all but one die at once, the last one goes
+			// down, and stock's end of the battle does the rest (the losers' fate,
+			// history, the lost sector and the notice).
+			std::vector<TacticalActor*> squad;
+			for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
+			{
+				auto* merc = GetJa2SoldierRepository().resolve(id);
+				if (merc && merc->roster().active() && merc->roster().inSector() && merc->vitals().health() > 0 &&
+					!(merc->status().flags() & SOLDIER_DEAD)) squad.push_back(merc);
+			}
+			if (squad.empty()) { Finish(false, "starter defeat has no mercs"); return; }
+			for (auto* merc : squad)
+			{
+				merc->vitals().health() = merc == squad.back() ? 1 : 0;
+				merc->vitals().bleeding() = 0;
+				BOOLEAN madeCorpse = FALSE;
+				if (merc != squad.back()) HandleSoldierDeath(merc, &madeCorpse);
+			}
+			if (!CheckForEndOfBattle(FALSE) || IsJa2TacticalCombatActive() || gTacticalStatus.fLastBattleWon ||
+				!DedicatedCoopBattleNoticePending())
+			{ Finish(false, "native starter defeat did not produce its battle notice"); return; }
+			FinishAnySkullPanelAnimations();
+			std::printf("[co-op controlled battle] seeded outcome=starter-defeat world=%llu turn=%llu mercs=%zu; awaiting native return\n",
+				static_cast<unsigned long long>(world.worldGeneration), static_cast<unsigned long long>(world.turnSerial), squad.size());
+			std::fflush(stdout);
 			return;
 		}
 		std::vector<TacticalActor*> enemies;

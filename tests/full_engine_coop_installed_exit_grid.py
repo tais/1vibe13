@@ -152,11 +152,11 @@ def parse_arguments(argv=None):
     return args
 
 
-def seed_victory(server_root, states, sequence):
-    """Publish one exact starter-victory trigger for the current battle world."""
+def seed_victory(server_root, states, sequence, outcome="starter-victory"):
+    """Publish one exact starter-victory (or starter-defeat) trigger for the current battle world."""
     if len(states) != 2 or states[0]["world"] != states[1]["world"] or not states[0]["ready"]:
         raise SmokeFailure("seeded victory requires two ready clients on the same world")
-    text = f"JA2_COOP_CONTROLLED_BATTLE_V1 starter-victory {states[0]['world']} {states[0]['turn_serial']}\n"
+    text = f"JA2_COOP_CONTROLLED_BATTLE_V1 {outcome} {states[0]['world']} {states[0]['turn_serial']}\n"
     temporary = server_root / f"controlled-battle-trigger.request.{sequence}"
     with temporary.open("x", encoding="ascii") as output:
         output.write(text)

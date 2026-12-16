@@ -847,7 +847,9 @@ void TestNativeArrival(bool dispatch)
 				"native callback-time mutation leaves a stale same-slot squad entry while original actor remains exact");
 			CHECK(RemoveJa2StrategicSquadActor(39, StaleSquadIdentity), "remove injected stale native squad during fixture teardown");
 		}
-		const bool expectedSuccess = mode != 2 && mode != 3 && mode != 5 && mode != 6;
+		// Mode 3: the enemy holds every sector around, as after a defeat that left
+		// nobody alive. Stock lands the merc in the landing sector all the same.
+		const bool expectedSuccess = mode != 2 && mode != 5 && mode != 6;
 		if (expectedSuccess)
 		{
 			CHECK(result && result.mutationMayHaveStarted && result.actor == hire.actor &&
@@ -867,9 +869,9 @@ void TestNativeArrival(bool dispatch)
 		else
 		{
 			const auto expected = mode == 2 ? Error::SquadAssignmentFailed :
-				mode == 3 ? Error::NoSafeLandingZone : mode == 6 ? Error::PostconditionFailed : Error::NativeFailure;
+				mode == 6 ? Error::PostconditionFailed : Error::NativeFailure;
 			CHECK(!result && result.error == expected && result.mutationMayHaveStarted && result.actor == hire.actor,
-				"actual native capacity, LZ or allocation failure requires fail-stop without claiming rollback");
+				"actual native capacity or allocation failure requires fail-stop without claiming rollback");
 			if (mode == 5 || mode == 6)
 				CHECK(actor->assignment().current() < ON_DUTY && actor->deployment().groupId() != 0 &&
 					actor->employment().endTime() == originalEnd - 1440,

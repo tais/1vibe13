@@ -189,6 +189,11 @@ enum class DedicatedCoopAimLandingWait : std::uint8_t { Arrive, Waited, Refused 
 DedicatedCoopAimLandingWait PostponeDedicatedCoopAimLanding(const CampaignAimArrivalRequest& request) noexcept;
 // One line for each completed checked landing, naming its path.
 void ReportDedicatedCoopAimLanding(const CampaignAimArrivalResult& result) noexcept;
+// With no free sector to land in, stock drops the mercs among the enemy. The
+// last merc of a flight to land there brings the battle's decision, as a squad
+// arriving on foot does; a landing without enemies brings none.
+void DeferDedicatedCoopLandingBattle(const CampaignAimArrivalRequest& request,
+	const CampaignAimArrivalResult& result) noexcept;
 // Internal native entry, not exposed to peers. Only final NPC acknowledgment or
 // stopping an NPC-interrupted route is supported. Battles and coordination stay
 // pending here: each has its own entry below.

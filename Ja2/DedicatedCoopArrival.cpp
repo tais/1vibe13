@@ -386,6 +386,23 @@ void ReportDedicatedCoopAimLanding(const CampaignAimArrivalResult& result) noexc
 		beside ? static_cast<int>(gbWorldSectorZ) : -1);
 	std::fflush(stdout);
 }
+
+void DeferDedicatedCoopLandingBattle(const CampaignAimArrivalRequest& request, const CampaignAimArrivalResult& result) noexcept
+{
+	if (!bound || IsJa2TacticalWorldLoaded() ||
+		!NumNonPlayerTeamMembersInSector(result.landingX, result.landingY, ENEMY_TEAM)) return;
+	for (const STRATEGICEVENT* event = GetStrategicEventListHead(); event; event = event->next)
+		if (event->ubCallbackID == EVENT_DELAYED_HIRING_OF_MERC && event->id != request.event &&
+			event->uiTimeStamp <= GetWorldTotalSeconds()) return;
+	const GROUP* group = ResolveJa2StrategicGroup(result.group);
+	if (!DidGameJustStart()) SetEnemyEncounterCode(NO_ENCOUNTER_CODE);
+	const bool deferred = DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::Battle, group, group);
+	std::printf("[dedicated] AIM mercs landed among the enemy: landing=%u,%u; group=%u:%u; battle=%u\n",
+		static_cast<unsigned>(result.landingX), static_cast<unsigned>(result.landingY),
+		static_cast<unsigned>(result.group.slot), static_cast<unsigned>(result.group.incarnation), deferred ? 1u : 0u);
+	std::fflush(stdout);
+}
+
 bool DedicatedCoopArrivalDecisionPending() noexcept
 { return bound && (bound->size() || bound->failure()); }
 bool UsesCheckedDedicatedCoopAimArrivals() noexcept

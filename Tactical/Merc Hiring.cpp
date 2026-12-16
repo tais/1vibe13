@@ -1518,6 +1518,9 @@ INT16 StrategicPythSpacesAway(INT16 sOrigin, INT16 sDest)
 // is valid
 // if there are enemies present, it's invalid
 // if so, search around for nearest non-occupied sector.
+// With none free the landing sector stays, enemies and all: after a defeat that
+// left nobody alive, the new mercs land among them. False only for a landing
+// sector off the map.
 static bool CheckForValidArrivalSectorImpl(bool presentNotice)
 {
 	INT16	sTop, sBottom;
@@ -1595,7 +1598,7 @@ static bool CheckForValidArrivalSectorImpl(bool presentNotice)
 			fprintf(stderr, "[campaign] AIM arrival rerouted to %d,%d\n", gsMercArriveSectorX, gsMercArriveSectorY);
 
 	}
-	return fFound != FALSE;
+	return true;
 }
 
 void CheckForValidArrivalSector()

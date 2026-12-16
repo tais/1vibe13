@@ -262,6 +262,7 @@ BOOLEAN ExecuteStrategicEvent( STRATEGICEVENT *pEvent )
 					throw std::runtime_error("checked native AIM arrival failed");
 				}
 				ReportDedicatedCoopAimLanding(arrived);
+				DeferDedicatedCoopLandingBattle(request, arrived);
 			}
 			else MercArrivesCallback((UINT16)pEvent->uiParam);
 			break;
