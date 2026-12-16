@@ -240,6 +240,14 @@ void ReportLoadedWorldExitGrids()
 	}
 	std::printf("[co-op entry test] world=%llu sector=%d,%d,%d exits=%zu\n", static_cast<unsigned long long>(world.worldGeneration),
 		world.sector.x, world.sector.y, world.sector.z, exits.size());
+	// Every slot up to the last one in use, and those of them that name a living record.
+	std::array<std::size_t, MAXTEAMS> teams{};
+	std::size_t named = 0;
+	for (std::size_t slot = 0; slot < Ja2ActiveTacticalActorSlotCount(); ++slot)
+		if (const TacticalActor* actor = ResolveJa2ActiveTacticalActorSlot(slot))
+			{ ++named; if (actor->roster().team() < MAXTEAMS) ++teams[actor->roster().team()]; }
+	std::printf("[co-op entry test] people slots=%zu named=%zu ours=%zu enemies=%zu creatures=%zu militia=%zu civilians=%zu\n",
+		Ja2ActiveTacticalActorSlotCount(), named, teams[OUR_TEAM], teams[ENEMY_TEAM], teams[CREATURE_TEAM], teams[MILITIA_TEAM], teams[CIV_TEAM]);
 	for (const auto& exit : exits)
 		std::printf("[co-op entry test] exit-grid source=%d destination=%d,%d,%d grid=%d\n",
 			exit[0], exit[1], exit[2], exit[3], exit[4]);
@@ -2580,6 +2588,16 @@ void PollControlledBattleTrigger()
 		// the army knows of the mercs, troops from next door come at once.
 		static std::uint64_t lastSeededWorld = 0, lastSeededTurn = 0;
 		static unsigned consumed = 0;
+		// A shot, a fall or a line of fire still under way ends by itself: look
+		// again then. One that never ends is refused by name below.
+		static auto busySince = std::chrono::steady_clock::time_point{};
+		if (const auto busy = CaptureJa2TacticalWorld(); busy.loaded && busy.worldGeneration == requestedWorld &&
+			busy.turnSerial == requestedTurn && busy.turn.pendingCombatActions)
+		{
+			if (busySince == std::chrono::steady_clock::time_point{}) busySince = now;
+			if (now - busySince < std::chrono::seconds(30)) return;
+		}
+		busySince = {};
 		std::filesystem::rename(trigger, "controlled-battle-trigger.consumed." + std::to_string(++consumed));
 		if (requestedWorld < lastSeededWorld || (requestedWorld == lastSeededWorld && requestedTurn <= lastSeededTurn))
 		{ Finish(false, "repeated starter victory trigger for one turn"); return; }
@@ -2593,8 +2611,7 @@ void PollControlledBattleTrigger()
 			(world.turn.inCombat && world.turn.currentTeam != OUR_TEAM) ? "not the players' turn" :
 			DedicatedCoopArrivalDecisionPending() ? "arrival decision pending" :
 			DedicatedCoopSurrenderPending() ? "surrender pending" :
-			DedicatedCoopBattleNoticePending() ? "battle notice pending" :
-			GetTacticalTeamMenInSector(ENEMY_TEAM) <= 0 ? "no enemies" : nullptr;
+			DedicatedCoopBattleNoticePending() ? "battle notice pending" : nullptr;
 		if (notIdle != nullptr)
 		{
 			std::printf("[co-op entry test] starter victory refused: %s\n", notIdle);
@@ -2607,7 +2624,15 @@ void PollControlledBattleTrigger()
 		{
 			auto* enemy = repository.resolve(slot);
 			if (!enemy || !enemy->roster().active() || !enemy->roster().inSector() ||
-				enemy->roster().team() != ENEMY_TEAM || (enemy->status().flags() & SOLDIER_DEAD)) continue;
+				enemy->roster().team() == OUR_TEAM || (enemy->status().flags() & SOLDIER_DEAD)) continue;
+			// Stock's battle also goes on while other hostiles stand: bloodcats
+			// beside the soldiers, say.
+			if (enemy->roster().team() != ENEMY_TEAM)
+			{
+				if (enemy->vitals().health() > 0 && !enemy->aiBehavior().neutral() && enemy->roster().side() != OUR_TEAM)
+					enemies.push_back(enemy);
+				continue;
+			}
 			if (enemy->vitals().health() <= 0 || enemy->aiBehavior().neutral() || enemy->roster().side() == OUR_TEAM)
 			{ Finish(false, "starter victory contains an unsupported enemy death or allegiance"); return; }
 			enemies.push_back(enemy);

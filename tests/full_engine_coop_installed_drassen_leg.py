@@ -34,7 +34,7 @@ from full_engine_coop_installed_campaign import (
 )
 from full_engine_coop_installed_contracts import press_run, skip_scene
 from full_engine_coop_installed_cursor import click
-from full_engine_coop_installed_exit_grid import seed_victory, tactical_counts, wait_count, wait_tactical
+from full_engine_coop_installed_exit_grid import seed_victory, tactical_counts, wait_count, wait_players_turn, wait_tactical
 from full_engine_coop_installed_fought_battle import Fight
 from full_engine_coop_installed_militia_battle import acknowledge
 from full_engine_coop_installed_movement import _Probe, _states
@@ -115,11 +115,12 @@ class Leg:
         """Both clients at the same idle player boundary of the loaded battle on
         two reads a second apart: no interrupt, the players' turn if in combat,
         nothing outstanding. The fixture refuses (and stops) a victory seeded
-        at any other moment, as on entering a town where the enemy moves first."""
+        at any other moment, as on entering a town where the enemy moves first.
+        Interrupts the players get in that turn are passed."""
         deadline = time.monotonic() + self.timeout
         last = None
         while time.monotonic() < deadline:
-            states = _states(self.probes, deadline, self.guard)
+            states = wait_players_turn(self.probes, self.guard, self.timeout, self.evidence)
             idle = (states[0]["world"] == states[1]["world"] and _coherent(states) and _unlocked(states) and
                     all(value["ready"] and not value["resynchronizing"] and value["interrupt_phase"] == 0 and
                         (not value["in_combat"] or value["team"] == 0) for value in states))
@@ -185,6 +186,10 @@ class Leg:
                 return refusal["text"]
             time.sleep(0.1)
         raise SmokeFailure("auto-bandage neither ran nor was refused")
+
+    def decide_contracts(self):
+        """The trip to Drassen is over before the first contract ends; a longer one overrides this."""
+        raise SmokeFailure("a contract ended on the way")
 
     def enter_battle(self, arrival, follower):
         """Any player enters the battle from its arrival decision (stock's pre-battle panel's Go to Sector button)."""
@@ -279,6 +284,17 @@ def acknowledge_notice(leg):
     return True
 
 
+def sleepers(leg, group):
+    """The names of the squad's mercs who are asleep, as the team list shows them."""
+    from full_engine_coop_installed_travel_refusal import map_assign  # it imports the map probes
+    deadline = time.monotonic() + leg.timeout
+    squad = [[member["slot"], member["inc"]] for member in group["members"]]
+    seen = map_assign(leg.probes[0], leg.guard, deadline, lambda value: value["shown"] and value["team"]["shown"] and
+                      all(any(member["actor"] == actor for member in value["team"]["members"]) for actor in squad),
+                      "the team list with the squad")
+    return [member["name"] for member in seen["team"]["members"] if member["actor"] in squad and member["asleep"]]
+
+
 def travel_leg(leg, budget, start, goal, trust_route=False, capture=False, must_fight=True):
     """The squad in `start` travels to `goal`, winning every battle on the way, and the one there."""
     evidence = leg.evidence
@@ -286,7 +302,7 @@ def travel_leg(leg, budget, start, goal, trust_route=False, capture=False, must_
     battles, visits = [], []
     evidence.setdefault("visits", []).append(visits)
     orders = evidence.setdefault("route_orders", [])
-    identity, ordered, last_time, idle = None, False, 0, None
+    identity, ordered, last_time, idle, rest = None, False, 0, None, None
     deadline = time.monotonic() + budget
     while time.monotonic() < deadline:
         snapshot = wait_shared(leg.probes, leg.guard, leg.timeout,
@@ -296,6 +312,7 @@ def travel_leg(leg, budget, start, goal, trust_route=False, capture=False, must_
         follower = 1 - leader
         arrival = campaign["arrival"]
         if arrival["decision"]:
+            rest = None
             sector = [arrival["x"], arrival["y"], arrival["z"]]
             if arrival["kind"] != BATTLE_DECISION:
                 raise SmokeFailure(f"the route met an arrival decision the leg does not take: {arrival}")
@@ -326,11 +343,22 @@ def travel_leg(leg, budget, start, goal, trust_route=False, capture=False, must_
             # time: that would be a route lost without a battle.
             if group["between"] or idle is None or idle[0] != here:
                 idle = (here, campaign["world_seconds"])
-            elif ordered and campaign["world_seconds"] - idle[1] > IDLE_SECONDS:
-                raise SmokeFailure(f"the squad sat in {here} for an hour of running time: its route to {goal} was lost")
+            elif ordered and rest is None and campaign["world_seconds"] - idle[1] > IDLE_SECONDS:
+                tired = sleepers(leg, group)
+                if not tired:
+                    raise SmokeFailure(f"the squad sat in {here} for an hour of running time: its route to {goal} was lost")
+                # Stock ends the trip of a squad in which somebody falls asleep.
+                rest = {"sector": here, "asleep": tired, "from": idle[1]}
+                evidence.setdefault("rests", []).append(rest)
+                print(f"{', '.join(tired)} fell asleep in {here}; the squad rests.", flush=True)
+            elif rest is not None and not sleepers(leg, group):
+                rest["until"] = campaign["world_seconds"]
+                rest, idle, ordered = None, None, False
         if skip_scene(leg.probes, leg.guard, 60, evidence):
             continue
         if acknowledge_notice(leg):
+            continue
+        if campaign.get("contracts_due") and leg.decide_contracts():
             continue
         if not ordered:
             squad = visits[-1] if visits else start

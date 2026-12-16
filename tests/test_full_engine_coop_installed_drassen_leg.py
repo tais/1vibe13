@@ -169,5 +169,52 @@ class CounterattackTests(unittest.TestCase):
                 self.hold(attacks)
 
 
+class TiredSquad(FakeCampaign):
+    """A squad that walks a sector an hour from D15 to D12 and stops in D14, with or without somebody asleep."""
+
+    def __init__(self, asleep_hours):
+        super().__init__([], 1800)
+        self.asleep_hours, self.orders, self.x, self.left = asleep_hours, [], 15, 0
+
+    def shared(self, *_):
+        value = super().shared()
+        if self.orders and (self.x > 14 or len(self.orders) > 1) and self.x > 12 and self.now - self.left >= 3600:
+            self.x, self.left = self.x - 1, self.now
+            self.halted = self.now
+        value["groups"] = [{"groups": [{"slot": 3, "inc": 4, "x": self.x, "y": 4, "z": 0, "between": False,
+                                        "members": [{"slot": 0, "inc": 1}]}]}] * 2
+        return value
+
+    def order(self, *_):
+        self.orders.append(self.now)
+        self.left = self.now
+        return [3, 4], {"request_id": len(self.orders)}
+
+    def sleepers(self, *_):
+        return ["Bull"] if self.now - self.halted < self.asleep_hours * 3600 else []
+
+
+class TiredTests(unittest.TestCase):
+    def travel(self, asleep_hours):
+        squad = TiredSquad(asleep_hours)
+        with patch.object(leg, "wait_shared", squad.shared), patch.object(leg, "skip_scene", return_value=False), \
+                patch.object(leg, "acknowledge_notice", return_value=False), patch.object(leg.time, "sleep"), \
+                patch.object(leg, "sleepers", squad.sleepers), \
+                patch.object(travel_refusal, "travel_without_the_wounded", squad.order):
+            leg.travel_leg(squad, 60, [15, 4], [12, 4], must_fight=False)
+        return squad
+
+    def test_a_squad_that_falls_asleep_rests_and_goes_on(self):
+        squad = self.travel(7)
+        self.assertEqual(len(squad.orders), 2)
+        [rest] = squad.evidence["rests"]
+        self.assertEqual((rest["sector"], rest["asleep"]), ([14, 4], ["Bull"]))
+        self.assertGreaterEqual(rest["until"] - rest["from"], 7 * 3600)
+
+    def test_a_squad_that_stops_awake_lost_its_route(self):
+        with self.assertRaises(leg.SmokeFailure):
+            self.travel(0)
+
+
 if __name__ == "__main__":
     unittest.main()

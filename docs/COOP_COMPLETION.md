@@ -6848,7 +6848,14 @@ are acknowledged as they come.
 scenes, was attacked at D13 at world second 294120 (about 44 hours after it took
 the airport), won, and held the town for the next 24 hours while the army took C13.
 The server then stopped with a clean checkpoint. `--fight-battles N` fights the
-first N battles for real instead; no run of that has passed yet.
+first N battles for real instead. `ja2-coop-drassen-leg-16od7jg0` passed that way
+with one battle won by fighting.
+
+A squad that stops on the way for an hour without a battle has either lost its route
+(the probe fails) or somebody fell asleep: stock halts the whole group, clears its
+route and stops the clock when one merc is too tired to go on
+(`AnyMercInGroupCantContinueMoving`). The probe then looks in the team list, lets the
+squad rest until everybody is awake, and orders it on.
 
 ## Phase 0.3: the campaign driver, Omerta to Drassen in one campaign (installed qualification)
 
@@ -6872,9 +6879,18 @@ The legs are shared code: the driver calls the dialogue probe's steps and the
 leg probe's `Leg`/`drassen_leg`. `Leg.adopt` takes over the counts another leg
 left: the map-return saves, the planned reconnects and the seeded victories.
 
-Not qualified here: the battles themselves (seeded victories), the militia
-session finishing (proven by `full_engine_coop_installed_drassen_militia.py`),
-and resuming the campaign from its save.
+`--counterattack` goes on after that: the queen's army comes for Drassen, is beaten,
+and a day passes without another attack (see the Drassen leg above). If training took
+the squad's mercs away, the campaign waits for the attack from D13 as it is.
+`--fight-battles N` has the two players win the first N battles after Omerta by
+fighting. The starter battle stays seeded: the squad has no medical kit then, and in
+`ja2-coop-campaign-driver-wnyta611` (won by fighting in 49 turns, nobody down) the
+merc who carried Enrico's letter bled until they lost consciousness on the way to
+Fatima, where the story stops.
+
+Not qualified here: the militia session finishing (proven by
+`full_engine_coop_installed_drassen_militia.py`), and resuming the campaign from its
+save.
 
 Tests: the driver's helper tests (the legs run in campaign order, and the
 Drassen leg takes over Omerta's planned reconnects). Test-only, no ratchet
@@ -6892,6 +6908,37 @@ Installed evidence:
   order wrapped back to the first merc, and Ira never got one. The probe now
   reads the squad before each order and requires every member to be ordered
   once.
+
+- `--counterattack` with seeded victories: passed (`ja2-coop-campaign-driver-fun0m5fr`).
+
+## Phase 9.2: a tour of the towns (installed, finds faults)
+
+`full_engine_coop_installed_tour.py` takes one two-player campaign beyond Drassen:
+by default the SAM sites, Alma, Cambria, Estoni, San Mona, Chitzena, Grumm, Orta,
+Balime and the first streets of Meduna (`--route` for another list, `--from-omerta`
+to start at A9). Each stretch is one order on stock's map. Battles are entered from
+their decision and won with a seeded victory, or by fighting with `--fight-battles
+N`; scenes are skipped, notices acknowledged, and contracts that end are renewed. A
+stop that asks for anything else fails by name.
+
+The test host also reports how many people each loaded sector has and how many slots
+they take. The probe fails when a sector uses more slots than the fullest one so far
+had people.
+
+What it found so far:
+- The server counted for ever in the twelfth crowded sector
+  (`ja2-coop-tour-2_bersld`, I13): people who were removed kept their slot. Fixed,
+  see "The server froze after about a dozen sectors".
+- A squad that stopped for good at H13 was too tired to go on, as in stock; see the
+  resting squad under the Drassen leg. `ja2-coop-tour-7p76v1u3` names the sleepers,
+  rests and goes on.
+- The same run ended at G12: the battle opened on the enemy's turn and a merc got an
+  interrupt, which the probe waited out instead of passing. It passes interrupts now.
+- At E13 three bloodcats stood beside the soldiers (`ja2-coop-tour-xk7xsgv5`). The
+  test host's seeded victory only knocked out soldiers, so the battle went on, as in
+  stock. It takes every hostile now.
+
+The tour has not reached its end yet.
 
 ## Strategic map S1: stock's map and route plotting on the client (client)
 

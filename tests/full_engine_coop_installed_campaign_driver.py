@@ -14,8 +14,12 @@ left, through stock Screen input only:
    order where stock offers it (YES to the fee; the stock fee leaves the
    shared balance) or nothing sent where its Train line is not green (the
    seeded Drassen probe proves the paid training itself);
-5. the server stops with a clean checkpoint.
-Seeded victories only; queued Screen input, not physical OS input or pixels.
+5. with --counterattack: the rest of Drassen is taken, whoever trains militia
+   stays at it, the queen sends her army, and the attack on the airport is
+   beaten (counterattack_leg of the Drassen leg);
+6. the server stops with a clean checkpoint.
+Victories are seeded, except the first N after Omerta with --fight-battles N,
+which the two players win by fighting. Queued Screen input, not physical OS input or pixels.
 """
 import argparse
 import json
@@ -26,7 +30,7 @@ import time
 from full_engine_coop_installed_assign_menu import TRAIN_MILITIA, order_by_menu
 from full_engine_coop_installed_assignments import shared_balance
 from full_engine_coop_installed_campaign import paired_query
-from full_engine_coop_installed_drassen_leg import Leg, drassen_leg
+from full_engine_coop_installed_drassen_leg import D13, Leg, counterattack_leg, drassen_leg, hold_leg
 from full_engine_coop_installed_exit_grid import seed_victory
 from full_engine_coop_installed_movement import _states
 from full_engine_coop_installed_npc_dialogue import (
@@ -53,11 +57,18 @@ def parse_arguments(argv=None):
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
     parser.add_argument("--timeout-seconds", type=float, default=300)
     parser.add_argument("--leg-seconds", type=float, default=1800)
+    parser.add_argument("--counterattack", action="store_true",
+                        help="go on: take the rest of Drassen and beat the queen's attack on it")
+    parser.add_argument("--fight-battles", type=int, default=0,
+                        help="the first so many battles after Omerta are won by fighting instead of seeded")
+    parser.add_argument("--battle-seconds", type=float, default=3600, help="the budget of one such fight")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
     if not 60 <= args.leg_seconds <= 7200:
         parser.error("the Drassen leg's budget must be 60..7200 seconds")
+    if not 0 <= args.fight_battles <= 20 or not 60 <= args.battle_seconds <= 14400:
+        parser.error("0..20 battles of 60..14400 seconds can be fought")
     return args
 
 
@@ -167,6 +178,8 @@ def main(argv=None):
         leg = Leg(server, clients, run, timeout, evidence.setdefault("drassen", {}))
 
         # 1. The starter battle, held for peaceful play: Omerta's story starts in A9.
+        # Seeded: the squad has no medical kit, and a merc who bleeds out on the
+        # way to Fatima ends the story. The Drassen leg fights this battle.
         leg.sequence += 1
         seed_victory(run / "server", leg.settled(), leg.sequence)
         deadline = time.monotonic() + timeout
@@ -183,6 +196,7 @@ def main(argv=None):
 
         # 3. The trip to Drassen from where Omerta left the squad.
         leg.adopt(probes, OMERTA_RECONNECTS)
+        leg.to_fight, leg.battle_seconds = args.fight_battles, args.battle_seconds
         drassen_leg(leg, args.leg_seconds)
         battles = [battle["sector"] for battle in evidence["drassen"]["battles"]]
         evidence["steps"].append(f"Drassen: travelled A9 -> D13, won {battles}")
@@ -191,12 +205,22 @@ def main(argv=None):
         evidence["drassen_militia"] = drassen_militia_orders(leg, timeout, evidence)
         evidence["steps"].append(militia_step(evidence["drassen_militia"]))
 
-        # 5. A clean stop.
+        # 5. The queen wants Drassen back.
+        if args.counterattack:
+            if squad_members(leg, evidence["omerta"]["a9_group"], timeout):
+                counterattack_leg(leg, args.leg_seconds)
+            else:
+                hold_leg(leg, args.leg_seconds, D13)
+            evidence["steps"].append(f"{len(evidence['drassen']['attacks'])} attack(s) on Drassen beaten")
+
+        # 6. A clean stop.
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)
         evidence["clean_stop"] = True
         evidence["passed"] = True
+        fought = len(evidence["drassen"].get("fights", []))
+        evidence["steps"].append(f"{fought} of all battles won by fighting")
         print("PASS: one campaign, " + "; ".join(evidence["steps"]) + "; the server stopped with a clean checkpoint.",
               flush=True)
         return 0

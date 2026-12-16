@@ -429,7 +429,9 @@ def talk_to_npc(probes, guard, server, npc_profile, timeout, evidence=None, from
     idle = wait_conversations(probes, guard, lambda r: r[0]["conversation"] == 0, timeout, "no open conversation")
     selected = tuple(idle[0]["selected"])
     npc = None
-    for _ in range(4):
+    # Somebody else may stand nearer at first (the kid next to Fatima), so up to
+    # six walks, and a look at the talk target after the last one too.
+    for walk in range(7):
         states = _states(probes, time.monotonic() + timeout, guard)
         if list(selected) not in states[0]["assigned"]:
             raise SmokeFailure("client A's selected merc is not one of its assigned actors")
@@ -438,12 +440,14 @@ def talk_to_npc(probes, guard, server, npc_profile, timeout, evidence=None, from
         talk = conversations(probes, guard, time.monotonic() + timeout)[0]
         if npc and tuple(talk["talk_target"]) == (npc["slot"], npc["inc"]):
             break
+        if walk == 6:
+            raise SmokeFailure(f"profile {npc_profile} never became client A's talk target")
         # The team has not seen the NPC (stock fog), or it stands too far:
         # walk toward where it is, replicated if seen, else per the fixture log.
         where = npc or fixture_npc_position(server, npc_profile)
         if not merc or not where:
             raise SmokeFailure(f"profile {npc_profile} is not in the loaded sector")
-        evidence["walks"].append(walk_into_talk_range(probes, guard, 0, merc, where, timeout))
+        evidence["walks"].append(walk_into_talk_range(probes, guard, 0, merc, where, timeout, list(evidence["walks"])))
         # Line of sight (and so the public projection) updates after arrival.
         settle = time.monotonic() + 10
         while time.monotonic() < settle:
@@ -451,8 +455,6 @@ def talk_to_npc(probes, guard, server, npc_profile, timeout, evidence=None, from
             if tuple(talk["talk_target"]) != (65535, 0) and talk["talk_target"][1]:
                 break
             time.sleep(0.2)
-    else:
-        raise SmokeFailure(f"profile {npc_profile} never became client A's talk target")
     evidence["npc"] = [npc["slot"], npc["inc"]]
     wait_conversations(probes, guard, lambda r: tuple(r[0]["talk_target"]) == (npc["slot"], npc["inc"]),
                        timeout, "the NPC as client A's talk target")
