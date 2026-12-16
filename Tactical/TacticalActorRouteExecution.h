@@ -47,7 +47,9 @@ namespace TacticalActorRouteExecution
 	// idle one) and keep the rest of the old route. Stock's next move click
 	// simply plans a new route from their tile (Turn Based Input.cpp,
 	// C_MOVE_MERC). A wait for a tile or other pending movement is not a halt.
-	// A battle that ends leaves the same rest behind in real time.
+	// A battle that ends leaves the same rest behind in real time, and so does a
+	// merc who fell out of breath on the way and got up again, or whose route
+	// found no further way after its thirty stored steps.
 	[[nodiscard]] bool haltedEnRoute(const TacticalActor& actor) noexcept;
 	// Drops what is left of a halted walk before another order of the player's:
 	// turning a merc who still holds a moving pose would walk the old route on.

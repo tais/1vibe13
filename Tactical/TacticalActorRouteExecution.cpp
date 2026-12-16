@@ -694,19 +694,45 @@ bool TacticalActorRouteExecution::retainedLocomotionAtDestination(const Tactical
 			animationState, gAnimControl[animationState]);
 }
 
+namespace
+{
+// Native movement can start from steady weapon-ready poses. FIREREADY
+// alone also marks active catch/knife work, so enumerate the idle poses.
+bool IdleStance(UINT16 animation) noexcept
+{
+	switch (animation)
+	{
+		case STANDING: case CROUCHING: case PRONE:
+		case AIM_RIFLE_STAND: case AIM_RIFLE_CROUCH: case AIM_RIFLE_PRONE:
+		case AIM_DUAL_STAND: case AIM_DUAL_CROUCH: case AIM_DUAL_PRONE:
+		case AIM_ALTERNATIVE_STAND: case PUNCH_BREATH: case NINJA_BREATH: case KNIFE_BREATH:
+			return true;
+		default:
+			return false;
+	}
+}
+}
+
 bool TacticalActorRouteExecution::haltedEnRoute(const TacticalActor& actor) noexcept
 {
 	const UINT16 animationState = actor.animationPlayback().state();
 	const auto& path = actor.pathing();
 	const auto& movement = actor.movement();
+	const bool arrived = path.finalDestinationGrid() == actor.position().gridNo();
+	// A route holds thirty steps. One that goes on beyond them can end there, with
+	// every step taken, when no further way is found.
 	if (animationState >= NUMANIMATIONSTATES || path.pathSize() > MAX_PATH_LIST_SIZE ||
-		path.pathIndex() >= path.pathSize())
+		path.pathIndex() > path.pathSize() || (path.pathIndex() == path.pathSize() && (path.pathSize() == 0 || arrived)))
 		return false;
 	const bool moving = (gAnimControl[animationState].uiFlags & ANIM_MOVING) != 0;
 	// The end of a battle (ExitCombatMode) puts the destination on the merc's own
-	// tile and leaves the old steps; someone walking in real time is bound elsewhere.
+	// tile and leaves the old steps. Elsewhere in real time a merc rests on the way
+	// once they idle with nothing under way: out of breath, they fell and got up
+	// again, or the route found no further way.
+	const bool rests = IdleStance(animationState) && !movement.movementPaused() &&
+		!actor.animationIntent().hasPendingAnimation() && !actor.animationIntent().continuesAfterStance();
 	const bool halted = IsJa2TacticalTurnBasedCombat() ? !moving || movement.outOfActionPoints()
-		: !moving && path.finalDestinationGrid() == actor.position().gridNo();
+		: !moving && (arrived || rests);
 	return halted &&
 		!movement.delayed() && !movement.delayedByNetwork() && !movement.continuedPathValid() &&
 		!movement.waitingForAction() && !movement.turnActive();
@@ -852,15 +878,7 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	if (pathIndex > MAX_PATH_LIST_SIZE) return reject(TacticalMoveFailure::PathIndex);
 	if (pathIndex > pathSize) return reject(TacticalMoveFailure::PathIndexAfterEnd);
 	if (pathIndex < pathSize && !halted) return reject(TacticalMoveFailure::PathUnconsumed);
-	// Native movement can start from steady weapon-ready poses. FIREREADY
-	// alone also marks active catch/knife work, so enumerate the idle poses.
-	const bool steadyReady = animationState == AIM_RIFLE_STAND || animationState == AIM_RIFLE_CROUCH ||
-		animationState == AIM_RIFLE_PRONE || animationState == AIM_DUAL_STAND ||
-		animationState == AIM_DUAL_CROUCH || animationState == AIM_DUAL_PRONE ||
-		animationState == AIM_ALTERNATIVE_STAND || animationState == PUNCH_BREATH ||
-		animationState == NINJA_BREATH || animationState == KNIFE_BREATH;
-	const bool idleStance = animationState == STANDING || animationState == CROUCHING ||
-		animationState == PRONE || steadyReady;
+	const bool idleStance = IdleStance(animationState);
 	// Turn-based JA2 can retain locomotion presentation after reaching the
 	// final tile. Other action/transition animations are not an idle boundary.
 	const bool completedLocomotion = pathSize != 0 &&

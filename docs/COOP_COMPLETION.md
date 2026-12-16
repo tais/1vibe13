@@ -12048,6 +12048,12 @@ left. The same goes for what a battle leaves
 behind: it can end while a merc still has steps of an old route, and that merc
 then refused every walk in real time.
 
+In real time two more mercs stop for good: one who walks until out of breath,
+falls and gets up again, and one whose route is longer than the thirty steps it
+stores and finds no further way there. After a quiet battle the whole squad can
+end like that, and then nobody could be told to walk any more. They take a new
+order now, as in stock.
+
 Not changed: first aid, a pickup and moving items are still refused for such a
 merc until they get a walk, stance or turn order. A merc walking in real time
 still refuses another destination until they arrive.
@@ -12056,8 +12062,9 @@ Tests: `native_coop_move_preflight` halts a real walk and then gives each order.
 Without the change the turn order alone walks the merc two tiles on, for 10
 points. Evidence: `ja2-coop-fought-battle-xuxmxxwx` (walks refused) and
 `-23dcfhlo` (a prone merc told to shoot crawled three tiles instead), and
-`-77jfj0sr` (two mercs refused 4944 walks after the battle went quiet), and
-`-o8o6nthu` and `-ye1mhoix` (a shot at the end of a crawl).
+`-77jfj0sr` (two mercs refused 4944 walks after the battle went quiet),
+`-o8o6nthu` and `-ye1mhoix` (a shot at the end of a crawl), and `-dpvuaadc`
+(three mercs stuck in real time).
 
 ### An interrupt that nobody resolved froze the battle
 

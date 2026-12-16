@@ -194,8 +194,6 @@ int main()
 	rejected(TacticalMoveFailure::NonIdlePose, "live locomotion cannot be replaced using a delayed flag");
 	actor = stopped; actor.pathing().pathIndex() = 29;
 	rejected(TacticalMoveFailure::PathUnconsumed, "unconsumed route cannot be replaced even in standing animation");
-	actor = stopped; actor.movement().clearDelay();
-	rejected(TacticalMoveFailure::RetainedRoute, "unreached final destination without an ordinary tile wait stays rejected");
 	actor = stopped; actor.animationPlayback().state() = HOPFENCE;
 	rejected(TacticalMoveFailure::AnimationActivity, "active HOPFENCE remains excluded despite ANIM_STATIONARY");
 	actor = stopped; actor.movement().clearDelay(); actor.pathing().finalDestinationGrid() = origin;
@@ -205,6 +203,10 @@ int main()
 		CHECK(TacticalActorRouteExecution::canBeginMoveToGrid(actor, destination, WALKING, false, &diagnostic) &&
 			diagnostic.reason == TacticalMoveFailure::None && state() == before, message);
 	};
+	// All thirty stored steps taken and no further way found: they stand there.
+	actor.pathing().finalDestinationGrid() = oldDestination;
+	accepted(newDestination, "a merc whose long route ended short of its destination takes a new one");
+	actor.pathing().finalDestinationGrid() = origin;
 	// Pressed to the ground by fire: the player's order ends it, as in stock
 	// (requestPath, StopCowering). Civilians' and enemies' cowering is not the player's.
 	for (UINT16 animation : {UINT16(COWERING), UINT16(COWERING_PRONE)})
@@ -545,8 +547,29 @@ int main()
 		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
 		actor = haltedHere;
 		rejected(TacticalMoveFailure::PathUnconsumed, "outside combat a route left is not a halt");
-		actor.movement().setOutOfActionPoints(false); actor.animationPlayback().state() = STANDING;
-		rejected(TacticalMoveFailure::PathUnconsumed, "in real time a merc bound for another tile is still under way");
+		// At rest on the way in real time: out of breath, they fell and got up again,
+		// or the route found no further way after its last stored step.
+		actor.movement().setOutOfActionPoints(false);
+		for (const UINT16 taken : {UINT16(1), UINT16(2)})
+		{
+			actor.pathing().pathIndex() = taken;
+			for (UINT16 animation : {UINT16(STANDING), UINT16(CROUCHING), UINT16(PRONE)})
+			{
+				actor.animationPlayback().state() = animation;
+				accepted(newDestination, "a merc at rest on the way takes a new route in real time");
+			}
+			const TacticalActor rested = actor;
+			actor.movement().waitForGrid(origin + 1, 1); actor.movement().pauseMovement();
+			rejected(TacticalMoveFailure::MovementPaused, "not while they wait for a tile or a pause to end");
+			actor = rested; actor.animationPlayback().state() = KNEEL_UP;
+			CHECK(!TacticalActorRouteExecution::haltedEnRoute(actor), "nor while they get up for it");
+			actor = rested; actor.animationIntent().queueAnimation(WALKING);
+			CHECK(!TacticalActorRouteExecution::haltedEnRoute(actor), "nor with the next step already queued");
+			actor = rested;
+		}
+		CHECK(TacticalActorRouteExecution::endHaltedRoute(actor) && actor.pathing().pathSize() == 0 &&
+			actor.pathing().finalDestinationGrid() == origin, "another order ends what is left of it");
+		actor = haltedHere; actor.movement().setOutOfActionPoints(false); actor.animationPlayback().state() = STANDING;
 		// What ExitCombatMode leaves of a halted walk: the steps, with the merc's own tile as destination.
 		actor.pathing().finalDestinationGrid() = origin;
 		for (UINT16 animation : {UINT16(STANDING), UINT16(CROUCHING), UINT16(PRONE), UINT16(COWERING_PRONE)})
