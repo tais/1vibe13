@@ -6834,6 +6834,21 @@ Negative control (`--trust-route`: the squad is not ordered on after a
 battle): the probe fails with "the squad sat in [11, 2] for an hour of running
 time: its route to D13 was lost".
 
+### The queen's counterattack (`--counterattack`)
+
+With this option the trip goes on. The queen's scene for Drassen's liberation
+starts, a player skips it, and stock sends her army: four groups. The squad waits
+at the airport on the running clock. An attack on it must come within five game
+days, is entered from its arrival decision and won (seeded, as above), and a full
+day without another attack must follow. Boxes for sectors the army takes elsewhere
+are acknowledged as they come.
+
+`ja2-coop-drassen-leg-op74va16`: the squad won B11, B13, C13 and D13, skipped two
+scenes, was attacked at D13 at world second 294120 (about 44 hours after it took
+the airport), won, and held the town for the next 24 hours while the army took C13.
+The server then stopped with a clean checkpoint. `--fight-battles N` fights the
+first N battles for real instead; no run of that has passed yet.
+
 ## Phase 0.3: the campaign driver, Omerta to Drassen in one campaign (installed qualification)
 
 `full_engine_coop_installed_campaign_driver.py` chains the qualified legs in

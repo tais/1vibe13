@@ -84,5 +84,58 @@ class DrassenLegProbeTests(unittest.TestCase):
         self.assertFalse(any(name.startswith("KEY_") for name in vars(leg)))
 
 
+class FakeCampaign:
+    """One squad in D13 on a running clock, and attacks there at the given hours."""
+
+    def __init__(self, attacks, hour=3600):
+        self.now, self.step, self.attacks, self.won = 0, hour, list(attacks), []
+        self.timeout, self.guard, self.probes, self.evidence = 5, None, [None, None], {}
+
+    def shared(self, *_):
+        self.now += self.step
+        due = bool(self.attacks) and self.now >= self.attacks[0][0] * 3600
+        x, y = self.attacks[0][1] if due else (0, 0)
+        status = {"phase": leg.STRATEGIC, "world_seconds": self.now, "compression_active": True,
+                  "arrival": {"decision": 1 if due else 0, "kind": leg.BATTLE_DECISION, "x": x, "y": y, "z": 0}}
+        return {"campaign": [{**status, "local_leader": True}, {**status, "local_leader": False}]}
+
+    def enter_battle(self, arrival, follower):
+        assert follower == 1
+
+    def win_here(self):
+        self.won.append(self.attacks.pop(0))
+
+
+class CounterattackTests(unittest.TestCase):
+    def hold(self, attacks):
+        campaign = FakeCampaign(attacks)
+        with patch.object(leg, "wait_shared", campaign.shared), patch.object(leg, "skip_scene", return_value=False), \
+                patch.object(leg, "acknowledge_notice", return_value=False), patch.object(leg.time, "sleep"):
+            leg.hold_leg(campaign, 60, leg.D13)
+        return campaign
+
+    def test_the_airport_is_held_once_a_day_passes_after_the_last_attack(self):
+        campaign = self.hold([(10, leg.D13), (20, leg.D13)])
+        self.assertEqual(len(campaign.won), 2)
+        self.assertGreater(campaign.evidence["held_world_seconds"], 44 * 3600)
+
+    def test_only_the_sectors_not_taken_on_the_way_are_travelled_to(self):
+        def trips(taken):
+            campaign = FakeCampaign([])
+            campaign.evidence["battles"] = [{"sector": sector + [0]} for sector in taken]
+            with patch.object(leg, "travel_leg") as travel, patch.object(leg, "hold_leg") as hold:
+                leg.counterattack_leg(campaign, 60)
+            hold.assert_called_once_with(campaign, 60, leg.D13)
+            return [call.args[2:4] for call in travel.call_args_list]
+        self.assertEqual(trips([leg.D13]), [(leg.D13, leg.C13), (leg.C13, leg.B13), (leg.B13, leg.D13)])
+        self.assertEqual(trips([leg.B13, leg.C13, leg.D13]), [])
+        self.assertEqual(trips([leg.C13, leg.D13]), [(leg.D13, leg.B13), (leg.B13, leg.D13)])
+
+    def test_no_attack_or_one_elsewhere_is_a_failure(self):
+        for attacks in ([], [(130, leg.D13)], [(10, leg.C13)]):
+            with self.subTest(attacks=attacks), self.assertRaises(leg.SmokeFailure):
+                self.hold(attacks)
+
+
 if __name__ == "__main__":
     unittest.main()

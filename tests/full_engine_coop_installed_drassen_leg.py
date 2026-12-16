@@ -10,8 +10,16 @@ from its arrival decision and won (a seeded victory, as the starter battle is);
 after each win the squad returns to the map, which saves the campaign, and the
 route is ordered again. Meanwhile scenes are skipped and campaign notices
 acknowledged as players would. The leg ends with the airport taken, the squad
-on the map at D13, and the server stopping with a clean checkpoint. Seeded
-victories only; queued Screen input, not physical OS input or painted pixels.
+on the map at D13, and the server stopping with a clean checkpoint. Queued
+Screen input, not physical OS input or painted pixels.
+
+With --fight-battles N the players fight the first N battles themselves (see
+full_engine_coop_installed_fought_battle.py) and bandage their mercs afterwards
+with stock's Alt+A; the later ones are seeded.
+
+With --counterattack the squad then takes Drassen's other two sectors. Stock
+answers with the queen's scene, which a player skips, and an attack on the
+airport by four groups; the squad goes back there and beats it.
 """
 import argparse
 import json
@@ -24,10 +32,12 @@ from full_engine_coop_installed_campaign import (
     group_with_id, order_travel, paired_query, press_battle, qualification_guard, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_contracts import press_run, skip_scene
+from full_engine_coop_installed_cursor import click
 from full_engine_coop_installed_exit_grid import seed_victory, tactical_counts, wait_count, wait_tactical
+from full_engine_coop_installed_fought_battle import Fight
 from full_engine_coop_installed_militia_battle import acknowledge
 from full_engine_coop_installed_movement import _Probe, _states
-from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors, return_from_secured_sector
+from full_engine_coop_installed_peaceful_sector import _input, _secured_marker_sectors, return_from_secured_sector
 from full_engine_coop_installed_turns import _coherent, _unlocked
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
@@ -40,8 +50,10 @@ CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 TRAVEL = 1
 BATTLE_DECISION = 3
 STRATEGIC, TACTICAL = 2, 3
-A9, D13 = [9, 1], [13, 4]
+A9, B13, C13, D13 = [9, 1], [13, 2], [13, 3], [13, 4]
 IDLE_SECONDS = 3600  # game seconds a travelling squad may sit in one sector
+ATTACK_WITHIN_SECONDS = 5 * 24 * 3600   # game seconds after Drassen's fall for the queen's attack to come
+QUIET_SECONDS = 24 * 3600               # game seconds without another attack that count as having held
 
 
 def parse_arguments(argv=None):
@@ -53,6 +65,11 @@ def parse_arguments(argv=None):
     parser.add_argument("--leg-seconds", type=float, default=1800)
     parser.add_argument("--trust-route", action="store_true",
                         help="negative control: do not order the squad again after a battle")
+    parser.add_argument("--fight-battles", type=int, default=0,
+                        help="how many battles, from the first on, the players fight themselves")
+    parser.add_argument("--counterattack", action="store_true",
+                        help="also take C13 and B13, and hold the airport against the queen's answer")
+    parser.add_argument("--battle-seconds", type=float, default=3600, help="the budget of one fought battle")
     parser.add_argument("--client-resolution", type=int,
                         help="evidence only: the clients' SCREEN_RESOLUTION (Ja2/local.h ids, e.g. 0 640x480)")
     parser.add_argument("--decision-screenshot", action="store_true",
@@ -64,6 +81,8 @@ def parse_arguments(argv=None):
         parser.error("timeout must be 1..900 seconds")
     if not 60 <= args.leg_seconds <= 7200:
         parser.error("the leg's budget must be 60..7200 seconds")
+    if not 0 <= args.fight_battles <= 20 or not 60 <= args.battle_seconds <= 14400:
+        parser.error("0..20 battles of 60..14400 seconds can be fought")
     return args
 
 
@@ -86,6 +105,8 @@ class Leg:
         self.checkpoints = 0  # committed map-return saves (CHECKPOINT_MARKER lines)
         self.planned = 0      # reconnects each client has had on purpose
         self.sequence = 0     # seeded victory triggers
+        self.to_fight = 0     # battles the players still fight themselves
+        self.battle_seconds = 3600
         self.probes = [_Probe(client) for client in clients]
         self.guard = qualification_guard(server, clients)
 
@@ -120,16 +141,60 @@ class Leg:
         raise SmokeFailure("the battle never settled at an idle player boundary")
 
     def win_here(self):
-        """Seed the victory in the loaded battle, then return to the map once the sector is secured."""
+        """Win the loaded battle, by fighting or seeded, then return to the map once the sector is secured."""
         previous = max(_secured_marker_sectors(self.server), default=0)
-        self.sequence += 1
-        seed_victory(self.run / "server", self.settled(), self.sequence)
+        if self.to_fight > 0:
+            self.to_fight -= 1
+            self.fight_here()
+        else:
+            self.sequence += 1
+            seed_victory(self.run / "server", self.settled(), self.sequence)
         returned = return_from_secured_sector(self.probes, self.guard, self.server, self.timeout, previous=previous)
         self.checkpoints += 1
         self.planned += 1
         wait_count(self.server, CHECKPOINT_MARKER, self.checkpoints, self.timeout)
         self.readmit()
         return returned
+
+    def fight_here(self):
+        """The two players win the loaded battle by fighting, and bandage whoever bleeds."""
+        record = {}
+        self.evidence.setdefault("fights", []).append(record)
+        started = time.monotonic()
+        Fight(self.probes, self.guard, self.server, self.battle_seconds, record).run()
+        record["seconds"] = round(time.monotonic() - started)
+        self.probes = [_Probe(client) for client in self.clients]
+        if record["outcome"] != "won":
+            raise SmokeFailure(f"the players {record['outcome']} a battle: {json.dumps(record)}")
+        print(f"Won by fighting: {record['enemies_down']} enemies down in {record['turns']} turns, "
+              f"{len(record['mercs_down'])} merc(s) down.", flush=True)
+        record["bandaged"] = self.bandage()
+
+    def bandage(self):
+        """Stock's Alt+A in the won sector: how it ended, or why the server refused it."""
+        from full_engine_coop_installed_auto_bandage import (  # it imports this module through the map probes
+            AUTO_BANDAGE, ENTER, ask, campaign_ui, sessions, wait_ui as wait_sector_ui,
+        )
+        from full_engine_coop_installed_map_time import middle
+        deadline = time.monotonic() + self.timeout
+        states = _states(self.probes, deadline, self.guard)
+        mercs = {tuple(merc) for state in states for merc in state["assigned"]}
+        if not any(actor["bleeding"] for actor in states[0]["actors"] if (actor["slot"], actor["inc"]) in mercs):
+            return "nobody bleeds"
+        before = len(sessions(log_text(self.server))[1])
+        _input(self.probes[0], ask(self.probes[0], self.guard, deadline), ENTER, deadline, self.guard)
+        while time.monotonic() < deadline:
+            ends = sessions(log_text(self.server))[1]
+            if len(ends) > before:
+                return ends[before][0]
+            result = campaign_ui(self.probes[0], self.guard, deadline).get("action_result")
+            if result and result["action"] == AUTO_BANDAGE and result["native_detail"]:
+                refusal = wait_sector_ui(self.probes[0], self.guard, deadline, lambda value: value["box"]["shown"],
+                                         "stock's refusal box")["box"]
+                click(self.probes[0], self.guard, deadline, *middle(refusal["button"]), "LEFT")
+                return refusal["text"]
+            time.sleep(0.1)
+        raise SmokeFailure("auto-bandage neither ran nor was refused")
 
     def enter_battle(self, arrival, follower):
         """Any player enters the battle from its arrival decision (stock's pre-battle panel's Go to Sector button)."""
@@ -157,9 +222,79 @@ def capture_decision(leg, arrival):
 
 def drassen_leg(leg, budget, trust_route=False, capture=False):
     """From the map after the A9 victory to Drassen's airport, taken and saved."""
+    travel_leg(leg, budget, A9, D13, trust_route=trust_route, capture=capture)
+
+
+def counterattack_leg(leg, budget):
+    """From the taken airport: the rest of Drassen, the queen's scene, and her attack on the airport beaten."""
+    here = D13
+    for sector in (C13, B13):
+        # The road from Omerta may have led through them already.
+        if not any(battle["sector"] == sector + [0] for battle in leg.evidence["battles"]):
+            travel_leg(leg, budget, here, sector)
+            here = sector
+    if here != D13:
+        travel_leg(leg, budget, here, D13, must_fight=False)
+    hold_leg(leg, budget, D13)
+
+
+def hold_leg(leg, budget, sector):
+    """The squad waits in `sector`, running the clock, until it has beaten an attack there and a day has passed
+    without another one."""
+    evidence, deadline = leg.evidence, time.monotonic() + budget
+    attacks = evidence.setdefault("attacks", [])
+    began = quiet_since = None
+    last_time = 0
+    while time.monotonic() < deadline:
+        snapshot = wait_shared(leg.probes, leg.guard, leg.timeout,
+                               lambda value: value["campaign"][0]["phase"] == STRATEGIC)
+        campaign = snapshot["campaign"][0]
+        now = campaign["world_seconds"]
+        began = now if began is None else began
+        quiet_since = now if quiet_since is None else quiet_since
+        leader = next(index for index, value in enumerate(snapshot["campaign"]) if value["local_leader"])
+        arrival = campaign["arrival"]
+        if arrival["decision"]:
+            where = [arrival["x"], arrival["y"], arrival["z"]]
+            if arrival["kind"] != BATTLE_DECISION or where != sector + [0]:
+                raise SmokeFailure(f"unexpected decision while holding {sector}: {arrival}")
+            print(f"Attack on {where} at {now // 3600} h; defending it.", flush=True)
+            leg.enter_battle(arrival, 1 - leader)
+            leg.win_here()
+            attacks.append({"sector": where, "world_seconds": now})
+            quiet_since = None
+            continue
+        if skip_scene(leg.probes, leg.guard, 60, evidence):
+            continue
+        if acknowledge_notice(leg):
+            continue
+        if attacks and now - quiet_since > QUIET_SECONDS:
+            evidence["held_world_seconds"] = now
+            return
+        if now - began > ATTACK_WITHIN_SECONDS and not attacks:
+            raise SmokeFailure(f"no attack on {sector} within {ATTACK_WITHIN_SECONDS // 3600} hours")
+        if not campaign["compression_active"]:
+            last_time = press_run(leg.probes[leader], leg.guard, last_time, evidence)
+        time.sleep(1.0)
+    raise SmokeFailure(f"{sector} was not held within {budget:.0f} s: attacks {attacks}")
+
+
+def acknowledge_notice(leg):
+    """Both clients show the same battle notice: a player clicks it away. True when there was one."""
+    views = paired_query(leg.probes, "BATTLE_NOTICE_UI", "battle_notice_ui", time.monotonic() + 60, leg.guard)
+    if not all(validate_notice(view) for view in views) or notice_scope(views[0]) != notice_scope(views[1]):
+        return False
+    acknowledge(leg.probes, leg.guard, views, 0, 60, leg.evidence)
+    leg.evidence.setdefault("notices_acknowledged", []).append(views[0].get("notice"))
+    return True
+
+
+def travel_leg(leg, budget, start, goal, trust_route=False, capture=False, must_fight=True):
+    """The squad in `start` travels to `goal`, winning every battle on the way, and the one there."""
     evidence = leg.evidence
-    battles = evidence.setdefault("battles", [])
-    visits = evidence.setdefault("visits", [])
+    all_battles = evidence.setdefault("battles", [])
+    battles, visits = [], []
+    evidence.setdefault("visits", []).append(visits)
     orders = evidence.setdefault("route_orders", [])
     identity, ordered, last_time, idle = None, False, 0, None
     deadline = time.monotonic() + budget
@@ -174,13 +309,14 @@ def drassen_leg(leg, budget, trust_route=False, capture=False):
             sector = [arrival["x"], arrival["y"], arrival["z"]]
             if arrival["kind"] != BATTLE_DECISION:
                 raise SmokeFailure(f"the route met an arrival decision the leg does not take: {arrival}")
-            print(f"Battle at {sector} on the way to Drassen; entering it.", flush=True)
+            print(f"Battle at {sector} on the way to {goal}; entering it.", flush=True)
             if capture and "decision_screenshots" not in evidence:
                 capture_decision(leg, arrival)
             leg.enter_battle(arrival, follower)
             returned = leg.win_here()
             battles.append({"sector": sector, "secured": returned.get("secured_sector")
                             if isinstance(returned, dict) else None, "world_seconds": campaign["world_seconds"]})
+            all_battles.append(battles[-1])
             # Stock clears the route of every group that enters the battle
             # (PreBattle Interface.cpp, ClearMovementForAllInvolvedPlayerGroups):
             # after a win the player orders the squad on again.
@@ -191,9 +327,9 @@ def drassen_leg(leg, budget, trust_route=False, capture=False):
             here = [group["x"], group["y"]]
             if not visits or visits[-1] != here:
                 visits.append(here)
-            if here == D13 and not group["between"]:
-                if not any(battle["sector"] == D13 + [0] for battle in battles):
-                    raise SmokeFailure("the squad reached D13 without the airport's battle")
+            if here == goal and not group["between"]:
+                if must_fight and not any(battle["sector"] == goal + [0] for battle in battles):
+                    raise SmokeFailure(f"the squad reached {goal} without the battle for it")
                 evidence["arrived_world_seconds"] = campaign["world_seconds"]
                 return
             # A squad on its way never sits in a sector for an hour of running
@@ -201,24 +337,21 @@ def drassen_leg(leg, budget, trust_route=False, capture=False):
             if group["between"] or idle is None or idle[0] != here:
                 idle = (here, campaign["world_seconds"])
             elif ordered and campaign["world_seconds"] - idle[1] > IDLE_SECONDS:
-                raise SmokeFailure(f"the squad sat in {here} for an hour of running time: its route to D13 was lost")
+                raise SmokeFailure(f"the squad sat in {here} for an hour of running time: its route to {goal} was lost")
         if skip_scene(leg.probes, leg.guard, 60, evidence):
             continue
-        views = paired_query(leg.probes, "BATTLE_NOTICE_UI", "battle_notice_ui", time.monotonic() + 60, leg.guard)
-        if all(validate_notice(view) for view in views) and notice_scope(views[0]) == notice_scope(views[1]):
-            acknowledge(leg.probes, leg.guard, views, 0, 60, evidence)
-            evidence.setdefault("notices_acknowledged", []).append(views[0].get("notice"))
+        if acknowledge_notice(leg):
             continue
         if not ordered:
-            squad = visits[-1] if visits else A9
-            identity, receipt = order_route(leg.probes[follower], leg.guard, leg.timeout, D13, squad)
+            squad = visits[-1] if visits else start
+            identity, receipt = order_route(leg.probes[follower], leg.guard, leg.timeout, goal, squad)
             orders.append({"from": squad, "receipt": receipt})
             ordered = True
             continue
         if not campaign["compression_active"]:
             last_time = press_run(leg.probes[leader], leg.guard, last_time, evidence)
         time.sleep(1.0)
-    raise SmokeFailure(f"the squad did not take Drassen's airport within {budget:.0f} s "
+    raise SmokeFailure(f"the squad did not take {goal} within {budget:.0f} s "
                        f"(visits {visits}, battles {[battle['sector'] for battle in battles]})")
 
 
@@ -255,8 +388,11 @@ def main(argv=None):
                           (clients[0], TACTICAL_PRESENTATION_READY_MARKER),
                           (clients[1], TACTICAL_PRESENTATION_READY_MARKER)], args.timeout_seconds)
         leg = Leg(server, clients, run, args.timeout_seconds, evidence)
+        leg.to_fight, leg.battle_seconds = args.fight_battles, args.battle_seconds
         evidence["starter"] = leg.win_here()
         drassen_leg(leg, args.leg_seconds, args.trust_route, args.decision_screenshot)
+        if args.counterattack:
+            counterattack_leg(leg, args.leg_seconds)
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)
@@ -264,7 +400,9 @@ def main(argv=None):
         evidence["passed"] = True
         print(f"PASS: the squad travelled A9 -> D13 on one stock map order per stretch "
               f"(visits {evidence['visits']}); it won {len(evidence['battles'])} battle(s) on the way "
-              f"({[battle['sector'] for battle in evidence['battles']]}), took Drassen's airport, and the server "
+              f"({[battle['sector'] for battle in evidence['battles']]}), took Drassen's airport, "
+              f"{len(evidence.get('fights', []))} of all battles won by fighting, "
+              f"{len(evidence['attacks']) if args.counterattack else 'no'} attack(s) on it beaten, and the server "
               f"stopped with a clean checkpoint.", flush=True)
         return 0
     except Exception as error:
