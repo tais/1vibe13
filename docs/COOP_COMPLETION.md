@@ -12025,6 +12025,18 @@ for real, with the shipping server: two clients walk, look, shoot, reload and en
 turns for their own mercs, on what they are shown. It found these faults, which a
 playtest would have met too.
 
+Three of these battles were won so far, in 45 to 79 turns and 7 to 10 minutes,
+with one or two of the four mercs down: `ja2-coop-fought-battle-ob3iadt3`,
+`-mov8mqp9` and `-q8dhrf0o`. The test players are poor shots and have no plan, so
+they also lose (`-3x37h04r`, `-jqygvwa3`); a lost battle is reported as lost. One
+battle of one sector says nothing yet about larger ones.
+
+`--stop-at-turn N`, `--stop-after-a-death` and `--stop-in-real-time` stop the
+server once during the fight. It saves the battle, a new server resumes it, both
+players come back and fight on. `-dlbnc110` was stopped in turn 14, with a body on
+the ground, resumed, and won in turn 54. `-j82jgpgp` was stopped in turn 7,
+resumed, and fought to its end in turn 62, which the players lost.
+
 ### The server stopped when a merc stood on a plain item
 
 The list of items on a merc's own tile refused an item without a status kind: a
@@ -12371,7 +12383,10 @@ in progress), `native_tactical_checkpoint_readiness` (each pose and flag),
 `native_load_idle_animation` (save and load of cowering, lying and dead mercs).
 Evidence: `ja2-coop-fought-battle-_eqb7iz7`, turn 49: five busy, hazards 0x4080c.
 Two of them were mercs who cowered and one an unconscious enemy; the other two
-stood in an aim pose, most likely with a pose noted at a hit.
+stood in an aim pose, most likely with a pose noted at a hit. For the dead:
+`-dlbnc110` (`--stop-after-a-death`), stopped in turn 14 with a body on the
+ground, saved and resumed. Negative control, the server from before that change:
+`-y_66rvt6` gave up after two minutes with nobody busy ("animation tile active").
 
 ### A battle that fell back to real time could not be saved
 
@@ -12394,4 +12409,7 @@ Tests: `coop_secured_sector_stop` (each step of the decision),
 `tactical_battle_checkpoint_policy` (what may be under way),
 `native_coop_remote_attack_completion` (two quiet turns, then stock's combat
 start, then a turn that can be saved). Found by reading the code after
-`ja2-coop-fought-battle-_eqb7iz7`; not yet seen on an installed server.
+`ja2-coop-fought-battle-_eqb7iz7`. Seen on an installed server in
+`-lkc3a08d` (`--stop-in-real-time`): stopped after turn 15 in real time, the
+server started the players' turn, saved the battle and resumed it. Two runs
+before it failed on a body on the ground (the section above).

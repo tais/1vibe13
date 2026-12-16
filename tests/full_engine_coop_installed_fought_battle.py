@@ -1,0 +1,587 @@
+#!/usr/bin/env python3
+"""Installed fought battle: two players win the starter battle by fighting it.
+
+Every other battle probe ends its fight with a seeded victory. This one runs the
+shipping server program, which has no test hooks, and changes nothing in it: the
+mercs walk, look, shoot, reload and end their turns until stock reports the
+sector won. Each client acts only for its own mercs and only on what it is shown,
+the enemies it can see and the answers to its own orders. A lost battle is
+reported as lost, not as a pass.
+
+Then the server is stopped in the won sector: it returns to the map and saves.
+With --stop-at-turn, --stop-after-a-death or --stop-in-real-time it is also
+stopped once during the fight, which it saves; a new server resumes that battle, both clients come back,
+and the players fight on from there.
+Orders go through the client's normal controller; this is not physical OS input
+or pixels.
+"""
+import argparse
+import json
+from pathlib import Path
+import tempfile
+import time
+
+from full_engine_coop_installed_battle_resume import (
+    RUN_ROOT_SOURCES, battle_view, resume_battle, stop_and_save_battle,
+)
+from full_engine_coop_installed_campaign import checkpoint_record, qualification_guard
+from full_engine_coop_installed_movement import _Probe, _states
+from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors
+from full_engine_coop_installed_process_smoke import (
+    READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
+    client_command, free_loopback_port, installed_content_roots, log_text, make_private_directory, make_run_root,
+    process_environment, selected_configuration, server_command, wait_for_marker, wait_for_markers,
+)
+from full_engine_coop_installed_secured_stop import halt, start_clients, stop_sequence_ok
+from full_engine_coop_installed_surrender import answer_if_offered
+
+ROOT = Path(__file__).resolve().parents[1]
+PLAYER_TEAM = 0
+CONSCIOUS = 15          # stock's OKLIFE
+STANDING = 1            # a merc's stance as the client shows it
+MOST_AIM = 8            # stock's highest aim level; the gun's own maximum is usually lower
+WORTH_IT = 25           # percent; below this a merc saves the ammunition and walks closer
+POINT_BLANK = 3         # tiles; this close a merc shoots anyway. Farther away a shown "0" is not worth the
+                        # ammunition: 1 hit in 151 shots over the first eleven fights
+READY = 1               # the server's answer: this shot can be fired now
+APPLIED, REFUSED, CANCELLED = 3, 2, 5
+STALE = (5, 9)          # the view was behind the server: order again from a fresh one
+CELL = 12               # tiles; the search looks at the sector in squares of this size
+SEEN_WITHIN = 12        # tiles; a square this close to a merc counts as looked at
+CLOSE = 2               # tiles; nearer than this, a merc without a shot stays put
+STANDOFF = 60           # player turns without a shot or a walk by anyone: the battle hangs
+STRIDE = 5              # tiles walked towards an enemy before looking again
+STEP = 8                # points: what a step costs at most on open ground, standing
+RESERVE = 40            # points kept when walking, so the merc can still react in the enemy's turn
+PATIENCE = 2            # turns without a shot before anyone walks closer: the enemy usually comes
+PROBE_REQUESTS = 9000   # a client's question numbers start again before they run out (10000)
+
+
+def parse_arguments(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--server-executable", type=Path,
+                        default=ROOT / "build/JA2_ENGLISH.app/Contents/MacOS/JA2_ENGLISH",
+                        help="the shipping server program, not the test host")
+    parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
+    parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
+    parser.add_argument("--timeout-seconds", type=float, default=300)
+    parser.add_argument("--battle-seconds", type=float, default=1800)
+    pause = parser.add_mutually_exclusive_group()
+    pause.add_argument("--stop-at-turn", type=int, default=0,
+                       help="stop the server in the players' turn with this number, resume, and fight on")
+    pause.add_argument("--stop-after-a-death", action="store_true",
+                       help="the same in the players' first turn with a body on the ground")
+    pause.add_argument("--stop-in-real-time", action="store_true",
+                       help="the same the first time the battle drops back to real time")
+    args = parser.parse_args(argv)
+    if not 1 <= args.timeout_seconds <= 900:
+        parser.error("timeout must be 1..900 seconds")
+    if not 60 <= args.battle_seconds <= 7200:
+        parser.error("the battle's budget must be 60..7200 seconds")
+    if not 0 <= args.stop_at_turn <= 200:
+        parser.error("the turn to stop in must be 1..200")
+    return args
+
+
+def key(actor):
+    return actor["slot"], actor["inc"]
+
+
+def distance(columns, first, second):
+    """Tiles between two grids, diagonal steps counting as one."""
+    (row, column), (other_row, other_column) = divmod(first, columns), divmod(second, columns)
+    return max(abs(row - other_row), abs(column - other_column))
+
+
+def own_mercs(state):
+    """This client's mercs who can act: alive, conscious and in the sector."""
+    assigned = {tuple(identity) for identity in state["assigned"]}
+    return [actor for actor in state["actors"] if key(actor) in assigned and actor["active"] and actor["in_sector"] and
+            actor["life"] >= CONSCIOUS]
+
+
+def visible_enemies(state):
+    return [actor for actor in state["actors"] if actor["hostile"] and actor["active"] and actor["in_sector"] and
+            actor["life"] > 0 and actor["pose"]]
+
+
+def targets_for(state, merc):
+    """The enemies this client sees, the nearest first; those already down last."""
+    return sorted(visible_enemies(state), key=lambda enemy: (enemy["life"] < CONSCIOUS,
+                                                             distance(state["columns"], merc["grid"], enemy["grid"]),
+                                                             key(enemy)))
+
+
+def towards(columns, start, goal, stride):
+    """The tile `stride` steps from start on the straight line to goal (goal itself when nearer)."""
+    steps = distance(columns, start, goal)
+    if steps <= stride:
+        return goal
+    (row, column), (goal_row, goal_column) = divmod(start, columns), divmod(goal, columns)
+    return (row + round((goal_row - row) * stride / steps)) * columns + column + round((goal_column - column) * stride / steps)
+
+
+def stride_for(points):
+    """How far a merc walks with these points and still keeps the reserve."""
+    return max(0, min(STRIDE, (points - RESERVE) // STEP))
+
+
+def best_shot(answers, point_blank=()):
+    """From [(enemy, aim, answer)]: the shot with the most expected hits for the points left, or None.
+    A shot under WORTH_IT percent counts only at the enemies in `point_blank`, aimed as well as the points allow."""
+    ready = [(enemy, aim, value) for enemy, aim, value in answers if value["outcome"] == READY and value["computed"] and
+             0 < value["ap"] <= value["available"]]
+    usable = [shot for shot in ready if shot[2]["chance"] >= WORTH_IT]
+    if usable:
+        return max(usable, key=lambda shot: (shot[2]["chance"] * (shot[2]["available"] // shot[2]["ap"]), shot[2]["chance"]))
+    return max((shot for shot in ready if key(shot[0]) in point_blank), key=lambda shot: (shot[2]["chance"], shot[1]),
+               default=None)
+
+
+def cells(columns, rows):
+    """The search squares: {square: its middle grid}."""
+    return {(row, column): min(row * CELL + CELL // 2, rows - 1) * columns + min(column * CELL + CELL // 2, columns - 1)
+            for row in range(-(-rows // CELL)) for column in range(-(-columns // CELL))}
+
+
+def next_cell(columns, middles, done, grid):
+    """The nearest square nobody has looked at yet, or None."""
+    left = [cell for cell in middles if cell not in done]
+    return min(left, key=lambda cell: (distance(columns, grid, middles[cell]), cell)) if left else None
+
+
+def answer(state, command):
+    """The server's final answer to this client's order, as (status, reason), or None while it is still out.
+    The client sends an order again under a new number when its view was a moment old, so a later number is
+    this order's answer too: a client never has two orders out."""
+    receipt = state["receipt"]
+    if not receipt or receipt["command"] < command or receipt["status"] not in (APPLIED, REFUSED, CANCELLED) or state["outstanding"]:
+        return None
+    return receipt["status"], receipt["reason"]
+
+
+class Fight:
+    """Two clients play one battle to its end. `record` collects what happened."""
+
+    def __init__(self, probes, guard, server, seconds, record):
+        self.probes, self.guard, self.server = probes, guard, server
+        self.deadline = time.monotonic() + seconds
+        self.record = record
+        record.update(shots=[0, 0], hits=[0, 0], reloads=[0, 0], walks=[0, 0], chances=[], refusals={}, turns=0, passes=0,
+                      enemies_seen=0, enemies_down=0, dead=0, mercs_down=[], outcome=None)
+        self.secured_before = len(_secured_marker_sectors(server))
+        self.enemies, self.down, self.lost, self.dead = {}, set(), set(), set()
+        self.owned = set()          # every merc the two players had
+        self.busy_turn = 0          # the last player turn somebody shot or walked in
+        self.shot_turn = 0          # the last one somebody shot in, or the one the fight began in
+        self.in_combat = False
+        self.out = set()            # mercs with an empty gun and no ammunition for it
+        self.spent = set()          # (turn, merc): nothing useful left to do this turn
+        self.passed = set()         # (interrupt, merc)
+        self.looked = set()
+        self.last_seen = None       # (grid, turn) of the last enemy anyone saw
+        self.turn = None
+        self.columns = 1
+        self.stop_when = None       # a check on the state: run() returns there once, with no outcome yet
+
+    def resume(self, probes, guard, server):
+        """Fight on against a server that resumed this battle."""
+        self.probes, self.guard, self.server = probes, guard, server
+        self.secured_before = len(_secured_marker_sectors(server))
+        self.spent.clear()
+        self.passed.clear()
+        self.turn = None
+
+    def won(self):
+        return len(_secured_marker_sectors(self.server)) > self.secured_before
+
+    def read(self):
+        self.probes[:] = [_Probe(probe.managed) if probe.request > PROBE_REQUESTS else probe for probe in self.probes]
+        states = _states(self.probes, self.deadline, self.guard)
+        if not all(state.get("ready") and not state["resynchronizing"] for state in states):
+            return None
+        if states[0]["world"] != states[1]["world"]:
+            return None
+        self.observe(states)
+        return states
+
+    def observe(self, states):
+        self.columns = states[0]["columns"]
+        for state in states:
+            # The dead are no longer marked hostile: whoever was an enemy once stays one here.
+            for enemy in (actor for actor in state["actors"] if actor["hostile"] or key(actor) in self.enemies):
+                self.enemies[key(enemy)] = enemy["life"]
+                if enemy["life"] <= 0:
+                    self.down.add(key(enemy))
+            for enemy in visible_enemies(state):
+                self.last_seen = enemy["grid"], state["turn_serial"]
+            # A dead merc is no longer assigned to their player.
+            self.owned |= {tuple(identity) for identity in state["assigned"]}
+            for merc in state["actors"]:
+                if key(merc) in self.owned and merc["life"] < CONSCIOUS and key(merc) not in self.lost:
+                    self.lost.add(key(merc))
+                    self.record["mercs_down"].append({"merc": list(key(merc)), "life": merc["life"],
+                                                      "turn": state["turn_serial"]})
+            self.dead |= {key(actor) for actor in state["actors"]
+                          if actor["life"] <= 0 and (key(actor) in self.owned or key(actor) in self.enemies)}
+        self.record["enemies_seen"], self.record["enemies_down"] = len(self.enemies), len(self.down)
+        self.record["dead"] = len(self.dead)
+        if states[0]["in_combat"] and states[0]["turn_serial"] != self.turn:
+            self.turn = states[0]["turn_serial"]
+            self.record["turns"] += 1
+        if states[0]["in_combat"] and not self.in_combat:
+            self.shot_turn = self.busy_turn = self.record["turns"]
+        self.in_combat = states[0]["in_combat"]
+
+    def order(self, sender, verb, *arguments):
+        """Give one order and wait for the server's answer: "applied", "stale" or "refused"; "not sent" when the
+        client itself sees that it cannot be (too few points)."""
+        kind = {"FIRE": "fire", "MOVE": "move", "RELOAD": "reload", "CROUCH": "crouch", "ENDTURN": "endturn",
+                "PASS_INTERRUPT": "pass_interrupt"}[verb]
+        probe = self.probes[sender]
+        reply = probe.receive(probe.send(verb, *arguments), (kind, "error"), self.deadline, self.guard)
+        if not reply.get("submitted"):
+            self.refused(verb, "client")
+            return "not sent"
+        command = reply["command"]
+        until = min(self.deadline, time.monotonic() + 60)
+        while time.monotonic() < until:
+            states = self.read()
+            if self.won():
+                return "applied"
+            if states is None:
+                time.sleep(0.05)
+                continue
+            final = answer(states[sender], command)
+            if final:
+                if final[0] == APPLIED:
+                    return "applied"
+                if final[0] == CANCELLED:   # an interrupt came before the shot
+                    self.record["interrupted"] = self.record.get("interrupted", 0) + 1
+                    return "interrupted"
+                if final[1] in STALE:
+                    return "stale"
+                self.refused(verb, final[1])
+                return "refused"
+            time.sleep(0.05)
+        raise SmokeFailure(f"{verb} {command} from client {sender + 1} never got its answer")
+
+    def refused(self, verb, reason):
+        name = f"{verb}:{reason}"
+        self.record["refusals"][name] = self.record["refusals"].get(name, 0) + 1
+
+    def shoot(self, sender, merc, enemies):
+        """Fire the best shot at one of these enemies. False: none is worth it."""
+        shot = best_shot([answer for enemy in enemies for answer in self.chances(sender, merc, enemy)],
+                         {key(enemy) for enemy in enemies
+                          if distance(self.columns, merc["grid"], enemy["grid"]) <= POINT_BLANK})
+        if shot is None:
+            return False
+        enemy, aim, value = shot
+        before = self.enemies.get(key(enemy), enemy["life"])
+        result = self.order(sender, "FIRE", *key(merc), *key(enemy), aim)
+        if result == "applied":
+            self.record["shots"][sender] += 1
+            self.busy_turn = self.shot_turn = self.record["turns"]
+            self.settle()
+            hit = self.enemies.get(key(enemy), before) < before
+            self.record["hits"][sender] += hit
+            self.record["chances"].append([value["chance"], int(hit)])
+        return result in ("applied", "stale")
+
+    def chances(self, sender, merc, enemy):
+        """The server's chance and cost for this merc at this enemy, per aim level, as the aim cursor shows them."""
+        probe, found, maximum = self.probes[sender], [], None
+        for aim in range(MOST_AIM + 1):
+            if maximum is not None and aim > maximum:
+                break
+            probe.receive(probe.send("CHANCE", *key(merc), *key(enemy), aim), "chance", self.deadline, self.guard)
+            until = time.monotonic() + 2
+            while time.monotonic() < until:
+                value = probe.receive(probe.send("CHANCE_ANSWER"), "chance_answer", self.deadline, self.guard)
+                if value["ready"]:
+                    found.append((enemy, aim, value))
+                    maximum = value["max_aim"]
+                    break
+                time.sleep(0.02)
+        return found
+
+    def settle(self, seconds=20):
+        """Wait until the last order is done and both clients may order again, or the turn is over."""
+        until = min(self.deadline, time.monotonic() + seconds)
+        while time.monotonic() < until and not self.won():
+            states = self.read()
+            if states and not any(state["outstanding"] or state["commands_blocked"] for state in states):
+                return states
+            time.sleep(0.05)
+        return None
+
+    def walk(self, sender, merc, grid, columns):
+        """Walk towards a grid. When that tile cannot be reached, try the ones around it."""
+        for step in (0, 1, -1, columns, -columns, 2, -2, 2 * columns, -2 * columns):
+            result = self.order(sender, "MOVE", *key(merc), grid + step)
+            if result == "not sent":
+                # In a fight stock's first click shows the path; the second one on the same tile walks.
+                result = self.order(sender, "MOVE", *key(merc), grid + step)
+            if result == "not sent":
+                return False
+            if result != "refused":
+                self.record["walks"][sender] += result == "applied"
+                self.busy_turn = self.record["turns"]
+                return True
+        return False
+
+    def stand_still(self, sender, merc):
+        """Wait until a walking merc stops; their state then, or None when the turn or the battle is over."""
+        since, place = time.monotonic(), None
+        until = min(self.deadline, time.monotonic() + 30)
+        while time.monotonic() < until and not self.won():
+            states = self.read()
+            if states:
+                now = next((actor for actor in own_mercs(states[sender]) if key(actor) == key(merc)), None)
+                if now is None or states[sender]["interrupt_phase"] or states[sender]["team"] != PLAYER_TEAM:
+                    return None
+                if (now["world_x"], now["world_y"]) != place:
+                    since, place = time.monotonic(), (now["world_x"], now["world_y"])
+                elif time.monotonic() - since > 0.6:
+                    return now
+            time.sleep(0.05)
+        return None
+
+    def act(self, sender, state, merc, interrupt=False):
+        """One order for one merc. False: nothing useful left for them this turn."""
+        hand = merc["primary"]
+        if hand["ammo_state"] and not hand["ammo_count"]:
+            done = self.order(sender, "RELOAD", *key(merc))
+            self.record["reloads"][sender] += done == "applied"
+            if done in ("applied", "stale"):
+                return True
+            self.out.add(key(merc))     # nothing left to load it with: stay low and out of the way
+        else:
+            self.out.discard(key(merc))
+        targets = targets_for(state, merc)
+        if key(merc) not in self.out and self.shoot(sender, merc, targets[:3]):
+            return True
+        if interrupt or not state["in_combat"]:
+            return False
+        columns, stride = state["columns"], stride_for(merc["ap"])
+        goal = targets[0]["grid"] if targets else self.last_seen[0] if self.last_seen else None
+        # Nobody has had a shot for a while: a few tiles closer, then look again.
+        if goal is not None and stride and key(merc) not in self.out and self.record["turns"] - self.shot_turn >= PATIENCE and \
+                distance(columns, merc["grid"], goal) > CLOSE and \
+                self.walk(sender, merc, towards(columns, merc["grid"], goal, stride), columns):
+            now = self.stand_still(sender, merc)
+            if now is None or now["grid"] != merc["grid"]:
+                return now is not None
+        # Otherwise wait for the enemy, low and with points left to react.
+        if merc["stance"] == STANDING:
+            self.order(sender, "CROUCH", *key(merc))
+            self.settle()
+        return False
+
+    def search(self, states):
+        """Nobody is fighting: everyone walks on to the nearest part of the sector nobody has looked at."""
+        columns, middles = states[0]["columns"], cells(states[0]["columns"], states[0]["rows"])
+        mercs = [(sender, merc) for sender, state in enumerate(states) for merc in own_mercs(state)]
+        for _, merc in mercs:
+            self.looked |= {cell for cell, middle in middles.items()
+                            if distance(columns, merc["grid"], middle) <= SEEN_WITHIN}
+        cell = next_cell(columns, middles, self.looked, mercs[0][1]["grid"])
+        if cell is None:
+            self.looked.clear()
+            return
+        went = [self.walk(sender, merc, middles[cell] + offset, columns)
+                for offset, (sender, merc) in enumerate(mercs)]
+        if not any(went):
+            self.looked.add(cell)
+            return
+        # Until they stop, or somebody sees an enemy.
+        still, places = time.monotonic(), None
+        until = min(self.deadline, time.monotonic() + 90)
+        while time.monotonic() < until and not self.won():
+            states = self.read()
+            if not states:
+                time.sleep(0.1)
+                continue
+            if states[0]["in_combat"] or any(visible_enemies(state) for state in states):
+                return
+            current = [actor["grid"] for state in states for actor in own_mercs(state)]
+            if current != places:
+                still, places = time.monotonic(), current
+            elif time.monotonic() - still > 3:
+                break
+            time.sleep(0.1)
+        self.looked.add(cell)
+
+    def interrupt(self, states):
+        serial = states[0]["interrupt_serial"]
+        for sender, state in enumerate(states):
+            for merc in own_mercs(state):
+                if not merc["interrupt_eligible"] or (serial, key(merc)) in self.passed:
+                    continue
+                if merc["ap"] > 0 and self.act(sender, state, merc, interrupt=True):
+                    return
+                if self.order(sender, "PASS_INTERRUPT", *key(merc), serial) != "stale":
+                    self.passed.add((serial, key(merc)))
+                    self.record["passes"] += 1
+                return
+
+    def play_turn(self, states):
+        turn = states[0]["turn_serial"]
+        # The players take turns: whoever has fired least goes first.
+        for sender in sorted((0, 1), key=lambda index: self.record["shots"][index]):
+            for merc in own_mercs(states[sender]):
+                if (turn, key(merc)) in self.spent:
+                    continue
+                if not self.act(sender, states[sender], merc):
+                    self.spent.add((turn, key(merc)))
+                return
+        for sender, state in enumerate(states):
+            for merc in own_mercs(state):
+                self.order(sender, "ENDTURN", *key(merc))
+                return
+
+    def run(self):
+        while time.monotonic() < self.deadline:
+            if self.won():
+                self.record["outcome"] = "won"
+                return self.record
+            states = self.read()
+            if states is None or any(state["outstanding"] for state in states):
+                time.sleep(0.05)
+                continue
+            if not any(own_mercs(state) for state in states):
+                self.record["outcome"] = "lost"
+                return self.record
+            first = states[0]
+            fighting = first["turn_based"] and first["in_combat"]
+            if self.stop_when is not None and not any(state["commands_blocked"] for state in states) and \
+                    self.stop_when(first, self.record):
+                self.stop_when, self.states = None, states
+                return self.record
+            if first["turn_serial"] != states[1]["turn_serial"] or first["interrupt_serial"] != states[1]["interrupt_serial"]:
+                time.sleep(0.05)
+            elif fighting and first["interrupt_phase"] == 2:
+                self.interrupt(states)
+            elif fighting and first["team"] != PLAYER_TEAM:
+                answer_if_offered(self.probes, self.guard, self.deadline, "continue-fighting", self.record)
+                time.sleep(0.1)
+            elif first["interrupt_phase"] or any(state["commands_blocked"] for state in states):
+                time.sleep(0.05)
+            elif fighting:
+                if self.record["turns"] - self.busy_turn > STANDOFF:
+                    raise SmokeFailure(f"a standoff: nobody shot or walked for {STANDOFF} turns: {json.dumps(self.record)}")
+                self.play_turn(states)
+            elif any(visible_enemies(state) for state in states):
+                if not any(self.act(sender, state, merc) for sender, state in enumerate(states) for merc in own_mercs(state)[:1]):
+                    self.search(states)
+            else:
+                self.search(states)
+        raise SmokeFailure(f"the battle did not end in time: {json.dumps(self.record)}")
+
+
+def stop_in_turn(turn):
+    """The players' turn `turn` or a later one, outside an interrupt."""
+    return lambda state, record: record["turns"] >= turn and state["in_combat"] and state["turn_based"] and \
+        state["team"] == PLAYER_TEAM and not state["interrupt_phase"]
+
+
+def stop_after_a_death(state, record):
+    """The players' turn, and somebody lies dead: a body stays on the map for days."""
+    return record["dead"] > 0 and stop_in_turn(1)(state, record)
+
+
+def stop_in_real_time(state, record):
+    """The battle had turns and has none now, though the sector is not won."""
+    return record["turns"] > 0 and not state["in_combat"]
+
+
+def main(argv=None):
+    args = parse_arguments(argv)
+    server_exe, client_exe = (path.resolve(strict=True) for path in (args.server_executable, args.client_executable))
+    if server_exe.name.startswith("full_engine_coop"):
+        raise SmokeFailure("the fought battle needs the shipping server, not a test program")
+    installed = args.installed_data_root.resolve(strict=True)
+    ja2_ini, configuration = selected_configuration(installed)
+    roots = installed_content_roots(installed)
+    run = Path(tempfile.mkdtemp(prefix="ja2-coop-fought-battle-"))
+    print(f"Installed fought battle logs: {run}", flush=True)
+    for name in ("server", "client-a", "client-b"):
+        make_run_root(run / name, ja2_ini, configuration, roots)
+        make_private_directory(run / f"{name}-state")
+    evidence = {"qualification_scope": "unseeded_starter_battle", "seeded_native_fixture": False,
+                "physical_input_verified": False, "paint_verified": False, "passed": False}
+    supervisor = ProcessSupervisor()
+    environment = process_environment()
+    for name in [name for name in environment if name.startswith("JA2_COOP_")]:
+        environment.pop(name)
+    # Read-only: the server also logs why it refuses a walk.
+    environment["JA2_COOP_MOVE_DIAGNOSTIC"] = "1"
+    timeout = args.timeout_seconds
+    try:
+        port = free_loopback_port()
+        server = supervisor.start("server", server_command(server_exe, run / "server-state", port, "new"), run / "server",
+                                  environment)
+        wait_for_marker(server, f"[dedicated] co-op campaign created; admission listening on 127.0.0.1:{port}", timeout)
+        clients = start_clients(supervisor, client_exe, run, port, environment)
+        wait_for_markers([(clients[0], READY_MARKER), (clients[1], READY_MARKER), (server, TACTICAL_SERVER_MARKER),
+                          (clients[0], TACTICAL_PRESENTATION_READY_MARKER),
+                          (clients[1], TACTICAL_PRESENTATION_READY_MARKER)], timeout)
+        guard = qualification_guard(server, clients)
+        before = checkpoint_record(run / "server-state")
+        battle = evidence["battle"] = {}
+        started = time.monotonic()
+        fight = Fight([_Probe(client) for client in clients], guard, server, args.battle_seconds, battle)
+        if args.stop_at_turn or args.stop_after_a_death or args.stop_in_real_time:
+            fight.stop_when = stop_in_turn(args.stop_at_turn) if args.stop_at_turn else \
+                stop_after_a_death if args.stop_after_a_death else stop_in_real_time
+            fight.run()
+            if battle["outcome"]:
+                raise SmokeFailure(f"the battle was over before the stop: {json.dumps(battle)}")
+            # Enemies walk on in real time until the stop starts a turn; mercs stay.
+            saved = {slot: value for slot, value in battle_view(fight.states[0]).items()
+                     if not args.stop_in_real_time or any(slot == merc for merc, _ in fight.owned)}
+            evidence["stop"] = {"turn": battle["turns"], "in_combat": fight.states[0]["in_combat"],
+                                "mercs_down": len(battle["mercs_down"]), "enemies_down": battle["enemies_down"],
+                                "dead": battle["dead"],
+                                "checkpoint": stop_and_save_battle(supervisor, server, clients, run)}
+            RUN_ROOT_SOURCES[str(run)] = (ja2_ini, configuration, roots)
+            server, clients, probes, guard, _, _ = resume_battle(
+                supervisor, server_exe, client_exe, run, environment, timeout, "server-resumed", saved)
+            print(f"Resumed in turn {battle['turns']}.", flush=True)
+            fight.resume(probes, guard, server)
+        fight.run()
+        battle["seconds"] = round(time.monotonic() - started)
+        if battle["outcome"] != "won":
+            raise SmokeFailure(f"the players {battle['outcome']} the battle: {json.dumps(battle)}")
+        if not all(battle["shots"]):
+            raise SmokeFailure(f"only one player fought: {json.dumps(battle)}")
+        supervisor.stop(server, expected_exit=0, timeout_seconds=150)
+        if not stop_sequence_ok(log_text(server)):
+            raise SmokeFailure("the stop in the won sector did not return to the map and save")
+        for client in clients:
+            halt(client)
+        final = evidence["final_checkpoint"] = checkpoint_record(run / "server-state")
+        if final["generation"] <= before["generation"] or final["save_header"]["world_loaded"]:
+            raise SmokeFailure("no newer map save after the won battle")
+        evidence["passed"] = True
+        resumed = "" if "stop" not in evidence else \
+            f" after a stop in {'turn' if evidence['stop']['in_combat'] else 'real time after turn'} {evidence['stop']['turn']}"
+        print(f"PASS: the players won the starter battle by fighting{resumed}: {battle['enemies_down']} enemies down in "
+              f"{battle['turns']} turns; shots {battle['shots']}, hits {battle['hits']}, reloads {battle['reloads']}; "
+              f"mercs down {len(battle['mercs_down'])}; saved as checkpoint {final['generation']}.", flush=True)
+        return 0
+    except Exception as error:
+        evidence["failure"] = str(error)
+        print(f"Installed fought battle failed: {error}", flush=True)
+        return 1
+    finally:
+        supervisor.cleanup()
+        with (run / "fought-battle-evidence.json").open("w", encoding="utf-8") as output:
+            json.dump(evidence, output, indent=2, default=str)
+            output.write("\n")
+        print(f"evidence: {run / 'fought-battle-evidence.json'}", flush=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

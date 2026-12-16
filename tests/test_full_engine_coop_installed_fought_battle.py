@@ -1,0 +1,113 @@
+"""Fought-battle probe helpers."""
+import unittest
+from unittest import mock
+
+import full_engine_coop_installed_fought_battle as fought
+
+
+def _actor(slot, grid, life=80, hostile=False, **fields):
+    return {"slot": slot, "inc": 1, "grid": grid, "life": life, "hostile": hostile, "active": True, "in_sector": True,
+            "pose": True, **fields}
+
+
+def _state(actors, assigned=(), columns=160):
+    return {"columns": columns, "rows": 160, "assigned": [list(identity) for identity in assigned], "actors": actors}
+
+
+class FoughtBattleProbeTests(unittest.TestCase):
+    def test_arguments(self):
+        self.assertEqual(fought.parse_arguments([]).battle_seconds, 1800)
+        for argv in (["--timeout-seconds", "0"], ["--battle-seconds", "10"], ["--stop-at-turn", "201"],
+                     ["--stop-at-turn", "3", "--stop-in-real-time"], ["--stop-after-a-death", "--stop-in-real-time"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                fought.parse_arguments(argv)
+
+    def test_distance_counts_diagonal_steps_once(self):
+        self.assertEqual(fought.distance(160, 0, 3 * 160 + 2), 3)
+        self.assertEqual(fought.distance(160, 5, 5), 0)
+
+    def test_only_this_clients_conscious_mercs_act(self):
+        state = _state([_actor(0, 1), _actor(1, 2), _actor(2, 3, life=10), _actor(3, 4, in_sector=False)],
+                       [(0, 1), (2, 1), (3, 1)])
+        self.assertEqual([merc["slot"] for merc in fought.own_mercs(state)], [0])
+
+    def test_targets_are_the_seen_living_enemies_the_nearest_standing_first(self):
+        merc = _actor(0, 0)
+        state = _state([merc, _actor(20, 9, hostile=True), _actor(21, 4, hostile=True), _actor(22, 2, 10, True),
+                        _actor(23, 1, 0, True), _actor(24, 3, hostile=True, pose=False)], [(0, 1)])
+        self.assertEqual([enemy["slot"] for enemy in fought.targets_for(state, merc)], [21, 20, 22])
+
+    def test_the_walk_goes_straight_towards_the_enemy(self):
+        self.assertEqual(fought.towards(160, 0, 20 * 160 + 10, 6), 6 * 160 + 3)
+        self.assertEqual(fought.towards(160, 20 * 160 + 10, 0, 6), 14 * 160 + 7)
+        self.assertEqual(fought.towards(160, 0, 3 * 160, 6), 3 * 160)
+
+    def test_a_walk_keeps_points_to_react_with(self):
+        self.assertEqual([fought.stride_for(points) for points in (-20, 40, 47, 48, 64, 100)], [0, 0, 0, 1, 3, 5])
+
+    def test_the_best_shot_is_worth_its_points(self):
+        def shot(aim, chance, ap, outcome=1, available=100, computed=True):
+            return {"slot": 20, "inc": 1}, aim, {"outcome": outcome, "computed": computed, "chance": chance, "ap": ap, "available": available}
+        self.assertEqual(fought.best_shot([shot(0, 30, 30), shot(2, 50, 45)])[1], 2)
+        self.assertEqual(fought.best_shot([shot(0, 30, 20), shot(2, 35, 60)])[1], 0)
+        for answers in ([], [shot(0, 24, 10)], [shot(0, 90, 10, outcome=2)], [shot(0, 90, 60, available=50)],
+                        [shot(0, 90, 10, computed=False)]):
+            with self.subTest(answers=answers):
+                self.assertIsNone(fought.best_shot(answers))
+        # Up close a coarse "0" is no reason to hold fire: aimed as well as the points allow.
+        near = {(20, 1)}
+        self.assertEqual(fought.best_shot([shot(0, 0, 20), shot(1, 0, 40), shot(2, 0, 120)], near)[1], 1)
+        self.assertEqual(fought.best_shot([shot(0, 30, 20), shot(1, 0, 40)], near)[1], 0)
+        self.assertIsNone(fought.best_shot([shot(0, 0, 20)], {(21, 1)}))
+        self.assertIsNone(fought.best_shot([shot(0, 90, 10, outcome=2)], near))
+
+    def test_a_killed_enemy_is_counted_though_no_longer_hostile(self):
+        with mock.patch.object(fought, "_secured_marker_sectors", return_value=[]):
+            record = {}
+            fight = fought.Fight([], None, None, 60, record)
+        for life, hostile in ((50, True), (31, True), (0, False)):
+            # A bystander was never an enemy.
+            state = _state([_actor(20, 900, life, hostile), _actor(90, 901, 0)])
+            state.update(turn_serial=3, in_combat=True)
+            fight.observe([state, state])
+        self.assertEqual((record["enemies_seen"], record["enemies_down"], fight.enemies), (1, 1, {(20, 1): 0}))
+
+    def test_an_order_sent_again_under_a_new_number_is_answered_by_that_number(self):
+        def state(command, status, reason, outstanding=0):
+            return {"receipt": {"command": command, "status": status, "reason": reason}, "outstanding": outstanding}
+        self.assertEqual(fought.answer(state(10, 3, 0), 10), (3, 0))
+        self.assertEqual(fought.answer(state(11, 2, 12), 10), (2, 12))
+        self.assertEqual(fought.answer(state(10, 5, 21), 10), (5, 21))   # an interrupt came before the shot
+        for value in ({"receipt": None, "outstanding": 10}, state(9, 2, 12), state(10, 1, 0, 10), state(10, 2, 9, 11)):
+            with self.subTest(value=value):
+                self.assertIsNone(fought.answer(value, 10))
+
+    def test_the_stop_waits_for_its_moment(self):
+        turn = {"in_combat": True, "turn_based": True, "team": 0, "interrupt_phase": 0}
+        at = fought.stop_in_turn(3)
+        self.assertTrue(at(turn, {"turns": 3}) and at(turn, {"turns": 5}))
+        for state, turns in ((turn, 2), ({**turn, "team": 1}, 3), ({**turn, "interrupt_phase": 2}, 3),
+                             ({**turn, "in_combat": False}, 3)):
+            with self.subTest(state=state, turns=turns):
+                self.assertFalse(at(state, {"turns": turns}))
+        self.assertTrue(fought.stop_after_a_death(turn, {"turns": 3, "dead": 1}))
+        self.assertFalse(fought.stop_after_a_death(turn, {"turns": 3, "dead": 0}))
+        self.assertFalse(fought.stop_after_a_death({**turn, "team": 1}, {"turns": 3, "dead": 1}))
+        self.assertTrue(fought.stop_in_real_time({"in_combat": False}, {"turns": 4}))
+        self.assertFalse(fought.stop_in_real_time({"in_combat": False}, {"turns": 0}))   # it has not begun
+        self.assertFalse(fought.stop_in_real_time(turn, {"turns": 4}))
+
+    def test_the_search_visits_every_square_the_nearest_first(self):
+        middles = fought.cells(160, 160)
+        self.assertEqual(len(middles), 14 * 14)
+        self.assertTrue(all(0 <= grid < 160 * 160 for grid in middles.values()))
+        done, grid = set(), 0
+        self.assertEqual(fought.next_cell(160, middles, done, grid), (0, 0))
+        while (cell := fought.next_cell(160, middles, done, grid)) is not None:
+            done.add(cell)
+            grid = middles[cell]
+        self.assertEqual(done, set(middles))
+
+
+if __name__ == "__main__":
+    unittest.main()

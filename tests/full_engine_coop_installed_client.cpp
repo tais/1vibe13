@@ -1144,7 +1144,7 @@ void ReplyMove(std::uint64_t request, TacticalEntityId actor,
 }
 
 void ReplyFire(std::uint64_t request, TacticalEntityId shooter,
-	TacticalEntityId target, FullEngineCoopClientController& controller)
+	TacticalEntityId target, std::uint8_t aim, FullEngineCoopClientController& controller)
 	noexcept
 {
 	// The test driver requests a fresh targeting interaction each time. Clear
@@ -1165,8 +1165,8 @@ void ReplyFire(std::uint64_t request, TacticalEntityId shooter,
 	if (!controller.selectActor(view, shooter) ||
 		!controller.beginAttackTargeting(view) ||
 		!controller.selectAttackTarget(view, target) ||
-		(controller.attackAimTime() != 0 &&
-		 !controller.adjustAttackAim(-static_cast<int>(controller.attackAimTime()))))
+		(controller.attackAimTime() != aim &&
+		 !controller.adjustAttackAim(static_cast<int>(aim) - static_cast<int>(controller.attackAimTime()))))
 	{
 		controller.cancelAttackTargeting();
 		ReplyControllerRejected(request, "fire");
@@ -2586,6 +2586,48 @@ void ReplyAimPreview(std::uint64_t request) noexcept
 			int(preview.availablePoints));
 	}
 	std::printf("}");
+	FlushReply();
+}
+
+// CHANCE shooter target aim: ask the server for that shot's chance and cost, as
+// the aim cursor does when a player points at the target. CHANCE_ANSWER returns
+// the answer to the latest question once it has come.
+std::uint64_t chanceAsked = 0;
+
+void ReplyChance(std::uint64_t request, TacticalEntityId shooter, TacticalEntityId target, std::uint8_t aim) noexcept
+{
+	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
+	FullEngineCoopClientPresentationView presentation;
+	CoopSession::CoopTacticalPreviewRequest question, pending;
+	CoopSession::CoopTacticalPreviewResult answered;
+	chanceAsked = 0;
+	if (runtime.presentationView(presentation))
+	{
+		question.worldGeneration = presentation.state.worldGeneration;
+		question.shooter = shooter;
+		question.target = target;
+		question.aim = aim;
+		if (runtime.requestTacticalPreview(question) == CoopSession::FullEngineCoopClientResult::Success &&
+			runtime.tacticalPreview(answered, pending))
+			chanceAsked = pending.requestId;
+	}
+	std::printf("%s{\"request\":%llu,\"kind\":\"chance\",\"asked\":%s}", ReplyPrefix,
+		static_cast<unsigned long long>(request), chanceAsked ? "true" : "false");
+	FlushReply();
+}
+
+void ReplyChanceAnswer(std::uint64_t request) noexcept
+{
+	CoopSession::CoopTacticalPreviewRequest pending;
+	CoopSession::CoopTacticalPreviewResult answered;
+	const bool ready = chanceAsked && GetFullEngineCoopClientRuntime().tacticalPreview(answered, pending) &&
+		answered.request.requestId == chanceAsked;
+	std::printf("%s{\"request\":%llu,\"kind\":\"chance_answer\",\"ready\":%s,\"outcome\":%u,\"computed\":%s,"
+		"\"chance\":%u,\"max_aim\":%u,\"ap\":%d,\"available\":%d}", ReplyPrefix,
+		static_cast<unsigned long long>(request), ready ? "true" : "false", ready ? unsigned(answered.outcome) : 0,
+		ready && answered.computed ? "true" : "false", ready ? unsigned(answered.chance) : 0,
+		ready ? unsigned(answered.maximumAim) : 0, ready ? int(answered.actionPoints) : 0,
+		ready ? int(answered.availablePoints) : 0);
 	FlushReply();
 }
 
@@ -4692,6 +4734,30 @@ private:
 			else ReplyAimPreview(request);
 			return;
 		}
+		if (operation == "CHANCE")
+		{
+			std::array<std::uint64_t, 5> values{};
+			bool valid = true;
+			for (std::uint64_t& value : values)
+			{
+				std::string_view token;
+				valid = valid && cursor.next(token) && ParseInteger(token, value);
+			}
+			if (!valid || !cursor.exhausted() || values[0] >= UINT16_MAX || values[2] >= UINT16_MAX || !values[1] || !values[3] ||
+				values[1] > UINT32_MAX || values[3] > UINT32_MAX || values[4] > CoopSession::MaximumTacticalFirearmAimTime)
+				ReplyError(request, "CHANCE takes a shooter, a target and an aim level");
+			else
+				ReplyChance(request, TacticalEntityId{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])},
+					TacticalEntityId{static_cast<std::uint16_t>(values[2]), static_cast<std::uint32_t>(values[3])},
+					static_cast<std::uint8_t>(values[4]));
+			return;
+		}
+		if (operation == "CHANCE_ANSWER")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "CHANCE_ANSWER takes only a request id");
+			else ReplyChanceAnswer(request);
+			return;
+		}
 		if (operation == "PORTRAIT_POINT")
 		{
 			std::string_view token;
@@ -5076,10 +5142,15 @@ private:
 			std::uint64_t shooterIncarnation = 0;
 			std::uint64_t targetSlot = 0;
 			std::uint64_t targetIncarnation = 0;
+			// An optional fifth value is the aim level; without it the shot is unaimed.
+			std::string_view aimToken;
+			std::uint64_t aim = 0;
 			if (!cursor.next(shooterSlotToken) ||
 				!cursor.next(shooterIncarnationToken) ||
 				!cursor.next(targetSlotToken) ||
-				!cursor.next(targetIncarnationToken) || !cursor.exhausted() ||
+				!cursor.next(targetIncarnationToken) ||
+				(cursor.next(aimToken) && (!ParseInteger(aimToken, aim) ||
+					aim > CoopSession::MaximumTacticalFirearmAimTime)) || !cursor.exhausted() ||
 				!ParseInteger(shooterSlotToken, shooterSlot) ||
 				!ParseInteger(shooterIncarnationToken, shooterIncarnation) ||
 				!ParseInteger(targetSlotToken, targetSlot) ||
@@ -5097,7 +5168,8 @@ private:
 				TacticalEntityId{static_cast<std::uint16_t>(shooterSlot),
 					static_cast<std::uint32_t>(shooterIncarnation)},
 				TacticalEntityId{static_cast<std::uint16_t>(targetSlot),
-					static_cast<std::uint32_t>(targetIncarnation)}, controller_);
+					static_cast<std::uint32_t>(targetIncarnation)},
+				static_cast<std::uint8_t>(aim), controller_);
 			return;
 		}
 		if (operation == "STAND")
