@@ -77,6 +77,7 @@
 #include "TacticalActorEmploymentTypes.h"
 #include "Points.h"
 #include "TacticalActorMedicalSession.h"
+#include "TacticalActorDamageResolution.h"
 #include "Soldier macros.h"
 #include "opplist.h"
 #include "TacticalActorOrientation.h"
@@ -109,6 +110,7 @@ extern BOOLEAN fInMapMode, gfProcessingGameEvents;
 // NPC.cpp's quote table and loader (not exported by NPC.h); fixture-only reads.
 extern NPCQuoteInfo* gpNPCQuoteInfoArray[NUM_PROFILES];
 BOOLEAN EnsureQuoteFileLoaded(UINT8 ubNPC);
+void ClearPreviousAIGroupAssignment(GROUP* pGroup); // Strategic AI.cpp, not exported
 // Strategic Movement.cpp's wilderness rule (not exported); fixture-only check.
 BOOLEAN WildernessSectorWithAllProfiledNPCsNotSpokenWith(INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ);
 
@@ -2595,6 +2597,113 @@ void PollMilitiaAttackSeed()
 	std::fflush(stdout);
 }
 
+// What a probe arranges so it need not walk for an hour, asked by a file:
+//   visit X Y [N]  the single player's teleport (Ctrl+T on the map): the first
+//                squad arrives at once, and stock's own arrival decides what waits
+//                there; with N, at most N soldiers on the surface and on each level
+//                below it, none of the queen's mobile reserves (ninety wait in the
+//                palace) and no help from next door; a further 1 makes bloodcats
+//                attack there and from then on, if they ever do in that sector
+//                (gfAutoAmbush, stock's own cheat);
+//   stand GRID SLOT  that merc stands on that tile of the secured sector;
+//   queen-flees  the queen leaves the palace by the stairs, as when her turn's
+//                action is AI_ACTION_TRAVERSE_DOWN;
+//   kill PROFILE a merc's hit kills that person, as stock's attack code does.
+// Looked at again while the campaign is busy.
+void PollScenarioTrigger()
+{
+	const std::filesystem::path trigger("scenario-trigger.txt");
+	if (controlledBattle != ControlledBattle::StarterVictory || !std::filesystem::exists(trigger)) return;
+	std::string magic, what;
+	int first = 0, second = 0, garrison = 0, ambush = 0;
+	std::ifstream input(trigger);
+	if (!(input >> magic >> what) || magic != "JA2_COOP_SCENARIO_V1") { Finish(false, "invalid scenario trigger"); return; }
+	input >> first >> second >> garrison >> ambush;
+	input.close();
+	const bool visit = what == "visit";
+	if (DedicatedCoopArrivalDecisionPending() || DedicatedCoopBattleNoticePending()) return;
+	if (visit ? IsJa2TacticalWorldLoaded() || GetCurrentScreen() != MAP_SCREEN || IsHeadlessPreBattleActive()
+			: !IsJa2TacticalWorldLoaded() || GetCurrentScreen() != GAME_SCREEN || GetJa2PendingTacticalCombatActions() != 0) return;
+	TacticalActor* merc = nullptr;
+	for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID && !merc; ++id)
+	{
+		auto* const actor = GetJa2SoldierRepository().resolve(id);
+		if (actor && actor->roster().active() && actor->vitals().health() >= OKLIFE && actor->assignment().current() < ON_DUTY &&
+			!actor->deployment().isBetweenSectors() && actor->deployment().groupId() && (visit || actor->roster().inSector()))
+			merc = actor;
+	}
+	static unsigned consumed = 0;
+	std::filesystem::rename(trigger, "scenario-trigger.consumed." + std::to_string(++consumed));
+	if (!merc) { Finish(false, "no merc for the scenario"); return; }
+	if (visit)
+	{
+		if (first < 1 || first > 16 || second < 1 || second > 16) { Finish(false, "invalid sector to visit"); return; }
+		const INT16 x = static_cast<INT16>(first), y = static_cast<INT16>(second);
+		char map[50]{};
+		GetMapFileName(x, y, 0, map, FALSE, TRUE);
+		const bool exists = MapExists(reinterpret_cast<UINT8*>(map)) != FALSE;
+		const auto thin = [garrison](auto& sector) {
+			int left = garrison;
+			for (auto* const count : {&sector.ubNumElites, &sector.ubNumTroops, &sector.ubNumAdmins})
+			{
+				if (*count > left) *count = static_cast<std::remove_reference_t<decltype(*count)>>(left);
+				left -= *count;
+			}
+			sector.ubNumTanks = 0; sector.ubNumJeeps = 0; sector.ubNumRobots = 0;
+		};
+		if (garrison > 0)
+		{
+			thin(SectorInfo[SECTOR(x, y)]);
+			for (UINT8 z = 1; z <= 3; ++z)
+				if (auto* const below = FindUnderGroundSector(x, y, z)) thin(*below);
+			for (GROUP* group = gpGroupList; group;)
+			{
+				GROUP* const next = group->next;
+				if (group->usGroupTeam == ENEMY_TEAM && group->ubSectorX == x && group->ubSectorY == y)
+				{
+					ClearPreviousAIGroupAssignment(group);
+					RemovePGroup(group);
+				}
+				group = next;
+			}
+			gGameExternalOptions.gfAllowReinforcements = FALSE;
+		}
+		// It stays on: the waiting decision remembers it.
+		if (ambush) gfAutoAmbush = TRUE;
+		if (exists) PlaceGroupInSector(merc->deployment().groupId(), static_cast<INT16>(x > 1 ? x - 1 : x + 1), y, x, y, 0, TRUE);
+		std::printf("[co-op entry test] visit %u: sector=%d,%d map=%s exists=%u enemies=%u decision=%u\n", consumed, x, y, map,
+			exists ? 1u : 0u, static_cast<unsigned>(NumNonPlayerTeamMembersInSector(x, y, ENEMY_TEAM)),
+			DedicatedCoopArrivalDecisionPending() ? 1u : 0u);
+	}
+	else if (what == "stand")
+	{
+		auto* const walker = second >= 0 && second < TOTAL_SOLDIERS ? GetJa2SoldierRepository().resolve(SoldierID(static_cast<UINT16>(second))) : nullptr;
+		const bool stands = walker && walker->roster().active() && walker->roster().inSector() && walker->roster().team() == OUR_TEAM &&
+			(walker->position().gridNo() == first || TeleportSoldier(walker, first, TRUE) != FALSE);
+		std::printf("[co-op entry test] scenario %u: stand grid=%d merc=%d done=%u\n", consumed, first, second, stands ? 1u : 0u);
+	}
+	else if (what == "queen-flees" || what == "kill")
+	{
+		const UINT8 profile = what == "kill" ? static_cast<UINT8>(first) : static_cast<UINT8>(QUEEN);
+		TacticalActor* const person = FindSoldierByProfileID(profile, FALSE);
+		const bool here = person && person->roster().active() && person->roster().inSector() && person->vitals().health() > 0;
+		if (here && what == "kill")
+			TacticalActorDamageResolution::applyHit(*person, 0, 10000, 0, person->position().direction(), 320,
+				merc->identity().id(), FIRE_WEAPON_NO_SPECIAL, person->attackSelection().shotLocation(), 0, NOWHERE);
+		else if (here)
+		{
+			gMercProfiles[profile].bSectorZ++;
+			gMercProfiles[profile].fUseProfileInsertionInfo = FALSE;
+			TacticalRemoveSoldier(person->identity().id());
+			CheckForEndOfBattle(TRUE);
+		}
+		std::printf("[co-op entry test] scenario %u: %s profile=%u here=%u level=%d\n", consumed, what.c_str(), unsigned(profile),
+			here ? 1u : 0u, int(gMercProfiles[profile].bSectorZ));
+	}
+	else { Finish(false, "unknown scenario"); return; }
+	std::fflush(stdout);
+}
+
 void PollControlledBattleTrigger()
 {
 	if (controlledBattle == ControlledBattle::None || controlledBattleSeeded || !gfProgramIsRunning) return;
@@ -2602,6 +2711,7 @@ void PollControlledBattleTrigger()
 	const auto now = std::chrono::steady_clock::now();
 	if (now < nextPoll) return;
 	nextPoll = now + std::chrono::milliseconds(25);
+	PollScenarioTrigger();
 	const std::filesystem::path trigger("controlled-battle-trigger.txt");
 	if (!std::filesystem::exists(trigger)) return;
 	if (controlledBattle == ControlledBattle::StarterVictory)
@@ -2635,6 +2745,31 @@ void PollControlledBattleTrigger()
 			if (now - busySince < std::chrono::seconds(30)) return;
 		}
 		busySince = {};
+		// Nobody bleeds out in a tank: a shell hits each one first, and the rest
+		// follows once the wrecks have burnt out.
+		static unsigned shells = 0;
+		if (requestedOutcome == "starter-victory" && shells < 200)
+		{
+			auto& people = GetJa2SoldierRepository();
+			TacticalActor* gunner = nullptr;
+			std::vector<TacticalActor*> tanks;
+			for (std::size_t slot = 0; slot < people.capacity(); ++slot)
+			{
+				auto* const actor = people.resolve(slot);
+				if (!actor || !actor->roster().active() || !actor->roster().inSector() || actor->vitals().health() <= 0) continue;
+				if (actor->roster().team() == OUR_TEAM) gunner = gunner ? gunner : actor;
+				else if (actor->roster().team() == ENEMY_TEAM && ARMED_VEHICLE(actor)) tanks.push_back(actor);
+			}
+			if (gunner && !tanks.empty())
+			{
+				for (auto* const tank : tanks)
+					DamageSoldierFromBlast(tank->identity().id(), gunner->identity().id(), tank->position().gridNo(), 1000, 1000, 0, TANK_SHELL, 0);
+				shells += static_cast<unsigned>(tanks.size());
+				std::printf("[co-op entry test] a shell hits %zu tank(s)\n", tanks.size());
+				std::fflush(stdout);
+				return;
+			}
+		}
 		std::filesystem::rename(trigger, "controlled-battle-trigger.consumed." + std::to_string(++consumed));
 		if (requestedWorld < lastSeededWorld || (requestedWorld == lastSeededWorld && requestedTurn <= lastSeededTurn))
 		{ Finish(false, "repeated starter victory trigger for one turn"); return; }
@@ -2684,6 +2819,12 @@ void PollControlledBattleTrigger()
 			std::fflush(stdout);
 			return;
 		}
+		// Bloodcats nobody has seen yet: the battle begins as if one had seen a merc.
+		if (NumEnemyInSector() == 0 && HostileBloodcatsPresent())
+		{
+			MakeBloodcatsHostile();
+			if (!IsJa2TacticalCombatActive()) EnterCombatMode(OUR_TEAM);
+		}
 		std::vector<TacticalActor*> enemies;
 		auto& repository = GetJa2SoldierRepository();
 		for (std::size_t slot = 0; slot < repository.capacity(); ++slot)
@@ -2705,9 +2846,15 @@ void PollControlledBattleTrigger()
 		}
 		if (enemies.empty()) { Finish(false, "starter victory has no native enemies"); return; }
 		for (auto* enemy : enemies) { enemy->vitals().health() = 1; enemy->vitals().bleeding() = 0; }
-		if (!CheckForEndOfBattle(FALSE) || IsJa2TacticalCombatActive() || !gTacticalStatus.fLastBattleWon ||
+		const bool ended = CheckForEndOfBattle(FALSE) != FALSE;
+		if (!ended || IsJa2TacticalCombatActive() || !gTacticalStatus.fLastBattleWon ||
 			DedicatedCoopBattleNoticePending())
-		{ Finish(false, "native starter victory failed to resolve"); return; }
+		{
+			std::printf("[co-op entry test] the battle goes on: ended=%d pending-actions=%d combat=%d won=%d notice=%d killed=%zu capable=%d waiting=%d\n",
+				int(ended), int(GetJa2PendingTacticalCombatActions()), int(IsJa2TacticalCombatActive()), int(gTacticalStatus.fLastBattleWon),
+				int(DedicatedCoopBattleNoticePending()), enemies.size(), int(NumCapableEnemyInSector()), int(gfPendingNonPlayerTeam[ENEMY_TEAM]));
+			Finish(false, "native starter victory failed to resolve"); return;
+		}
 		std::printf("[co-op controlled battle] seeded outcome=starter-victory world=%llu turn=%llu enemies=%zu; awaiting native return\n",
 			static_cast<unsigned long long>(world.worldGeneration), static_cast<unsigned long long>(world.turnSerial), enemies.size());
 		std::fflush(stdout);

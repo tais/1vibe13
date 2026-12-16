@@ -40,9 +40,17 @@ HURT_MARKER = re.compile(r"\[co-op entry test\] hurt merc seeded: actor=(\d+):(\
 TRAVEL, NATIVE_REJECTED = 1, 6
 # Multiplayer/CoopCampaignTravelRefusal.h: the detail's top bit, the squad
 # member it is about, and stock's sentence (pMapErrorString).
-REFUSAL_BIT, TOO_INJURED = 0x8000, 33
+REFUSAL_BIT, TOO_INJURED, TOO_TIRED = 0x8000, 33, 43
 INJURED_TEXT = "{} is too injured to travel!"
 A9, A10 = [9, 1], [10, 1]
+
+
+class SquadTooTired(SmokeFailure):
+    """Stock refuses the order because a merc is too tired to travel: the squad must sleep first."""
+
+    def __init__(self, text, group):
+        super().__init__(text)
+        self.group = group
 
 
 def parse_arguments(argv=None):
@@ -111,7 +119,7 @@ def make_patient(probes, guard, timeout, index, actor):
 def travel_without_the_wounded(probes, guard, timeout, index, squad, target, left_behind):
     """Player `index` orders the squad in sector `squad` to `target`. A merc stock finds too injured to travel stays
     behind as a patient, and the squad is ordered again. Returns (group identity, the applied receipt); each merc
-    left behind goes into `left_behind` with the box's text."""
+    left behind goes into `left_behind` with the box's text. Raises SquadTooTired when somebody must sleep first."""
     while True:
         deadline = time.monotonic() + timeout
         ui = wait_ui(probes[index], deadline, guard, lambda value: value["ready"] and value["enabled"] and
@@ -119,6 +127,8 @@ def travel_without_the_wounded(probes, guard, timeout, index, squad, target, lef
         _, before, done = send_travel(probes[index], ui, squad, target, deadline, guard)
         receipt = done["action_result"]
         refusal = refusal_of(receipt)
+        if refusal is not None and refusal[0] == TOO_TIRED:
+            raise SquadTooTired(answer_refusal(probes[index], guard, deadline), ui["selected"])
         if refusal is None or refusal[0] != TOO_INJURED or len(left_behind) >= 18:
             require_applied(receipt, before, TRAVEL, ui["selected"], list(target))
             return ui["selected"], receipt

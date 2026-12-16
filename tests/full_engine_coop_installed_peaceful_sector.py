@@ -87,12 +87,25 @@ def _ui(probe, deadline, guard):
     return answer
 
 
-def _input(probe, ui, key, deadline, guard):
-    mask = (int(ui["armed"]) | (2 if ui["exit_armed"] else 0) | (4 if ui["edge_armed"] else 0) |
+def _asked(ui):
+    return (int(ui["armed"]) | (2 if ui["exit_armed"] else 0) | (4 if ui["edge_armed"] else 0) |
             (8 if ui["bandage_armed"] else 0))
-    request = probe.send("RETURN_MAP_INPUT", ui["session"], ui["control_revision"], ui["groups_revision"],
-                         ui["sector"], mask, key)
-    answer = probe.receive(request, "return_map_input", deadline, guard)
+
+
+def _input(probe, ui, key, deadline, guard):
+    mask, sector = _asked(ui), ui["sector"]
+    for _ in range(20):
+        request = probe.send("RETURN_MAP_INPUT", ui["session"], ui["control_revision"], ui["groups_revision"],
+                             sector, mask, key)
+        answer = probe.receive(request, ("return_map_input", "error"), deadline, guard)
+        if answer.get("kind") == "return_map_input":
+            break
+        # Nothing was queued: a revision moved on since the look, or the last key
+        # was still in the queue. Look again, as long as the question is the same.
+        time.sleep(0.05)
+        ui = _ui(probe, deadline, guard)
+        if not ui["ready"] or ui["sector"] != sector or _asked(ui) != mask:
+            raise SmokeFailure(f"the secured-sector controls changed before key {key}: {ui}")
     if (answer.get("queued") is not True or answer.get("key") != key or
             answer.get("queued_events") != 2):
         raise SmokeFailure("Screen driver did not queue one exact return-to-map key pair")

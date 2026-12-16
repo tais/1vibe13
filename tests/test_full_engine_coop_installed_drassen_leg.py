@@ -86,12 +86,24 @@ class DrassenLegProbeTests(unittest.TestCase):
         refused = screen(action_result={"request_id": 1})
         with patch.object(travel_refusal, "wait_ui", return_value=screen()), \
                 patch.object(travel_refusal, "send_travel", return_value=({}, screen(), refused)), \
-                patch.object(travel_refusal, "refusal_of", return_value=(43, 0)), \
+                patch.object(travel_refusal, "refusal_of", return_value=(42, 0)), \
                 patch.object(travel_refusal, "require_applied", side_effect=campaign.SmokeFailure("refused")), \
                 patch.object(travel_refusal, "make_patient") as patient:
             with self.assertRaises(campaign.SmokeFailure):
                 travel_refusal.travel_without_the_wounded([None, None], None, 5, 1, [9, 1], leg.D13, [])
         patient.assert_not_called()
+
+    def test_a_merc_too_tired_is_told_from_the_other_refusals(self):
+        refused = screen(action_result={"request_id": 1})
+        with patch.object(travel_refusal, "wait_ui", return_value=screen()), \
+                patch.object(travel_refusal, "send_travel", return_value=({}, screen(), refused)), \
+                patch.object(travel_refusal, "refusal_of", return_value=(travel_refusal.TOO_TIRED, 1)), \
+                patch.object(travel_refusal, "answer_refusal", return_value="Vinny is too tired to travel."), \
+                patch.object(travel_refusal, "make_patient") as patient:
+            with self.assertRaises(travel_refusal.SquadTooTired) as tired:
+                travel_refusal.travel_without_the_wounded([None, None], None, 5, 1, [9, 1], leg.D13, [])
+        patient.assert_not_called()
+        self.assertEqual((str(tired.exception), tired.exception.group), ("Vinny is too tired to travel.", [3, 4]))
 
     def test_a_plot_that_takes_another_squad_sends_nothing(self):
         probe = MapProbe([9, 1], leg.D13, [5, 6])
@@ -194,7 +206,33 @@ class TiredSquad(FakeCampaign):
         return ["Bull"] if self.now - self.halted < self.asleep_hours * 3600 else []
 
 
+class RefusedSquad(TiredSquad):
+    """Stock refuses this squad's first order: somebody must sleep first."""
+
+    def order(self, *_):
+        if not self.slept:
+            raise travel_refusal.SquadTooTired("Vinny is too tired to travel.", [3, 4])
+        return super().order()
+
+    def put_to_sleep(self, *_):
+        self.slept, self.halted = True, self.now
+        return ["Vinny"]
+
+
 class TiredTests(unittest.TestCase):
+    def test_a_squad_too_tired_to_leave_sleeps_first(self):
+        squad = RefusedSquad(5)
+        squad.slept = False
+        with patch.object(leg, "wait_shared", squad.shared), patch.object(leg, "skip_scene", return_value=False), \
+                patch.object(leg, "acknowledge_notice", return_value=False), patch.object(leg.time, "sleep"), \
+                patch.object(leg, "sleepers", squad.sleepers), patch.object(leg, "put_to_sleep", squad.put_to_sleep), \
+                patch.object(travel_refusal, "travel_without_the_wounded", squad.order):
+            leg.travel_leg(squad, 60, [15, 4], [14, 4], must_fight=False)
+        [rest] = squad.evidence["rests"]
+        self.assertEqual((rest["refused"], rest["asleep"]), ("Vinny is too tired to travel.", ["Vinny"]))
+        self.assertGreaterEqual(rest["until"] - rest["from"], 5 * 3600)
+        self.assertEqual(len(squad.orders), 1)
+
     def travel(self, asleep_hours):
         squad = TiredSquad(asleep_hours)
         with patch.object(leg, "wait_shared", squad.shared), patch.object(leg, "skip_scene", return_value=False), \

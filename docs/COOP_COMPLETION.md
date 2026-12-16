@@ -6923,8 +6923,8 @@ N`; scenes are skipped, notices acknowledged, and contracts that end are renewed
 stop that asks for anything else fails by name.
 
 The test host also reports how many people each loaded sector has and how many slots
-they take. The probe fails when a sector uses more slots than the fullest one so far
-had people.
+they take. The probe fails when a sector uses a dozen slots more than the fullest one so
+far had people. A few more is normal: loading C5 takes up to four of its people away again.
 
 What it found so far:
 - The server counted for ever in the twelfth crowded sector
@@ -6938,6 +6938,17 @@ What it found so far:
 - At E13 three bloodcats stood beside the soldiers (`ja2-coop-tour-xk7xsgv5`). The
   test host's seeded victory only knocked out soldiers, so the battle went on, as in
   stock. It takes every hostile now.
+- `ja2-coop-tour-_1xsgbmb` ended at I13 because stock refuses to send a squad that is too
+  tired. The probe puts the tired mercs to sleep first, as a player would.
+- `ja2-coop-tour-r1axwkwo` won 21 battles and reached H13, I13, I8, G9, G8, F8, F9 and I6,
+  so Alma and Cambria too. It ended at G5, whose map no client could show. Fixed, see "14
+  sectors could not be shown".
+- `ja2-coop-tour-99q8x90d` won in C7 and C8 and passed E6, which could not be shown before.
+- In `ja2-coop-tour-stgp71pz` three mercs bled to death on the road after a battle that was
+  won with a seeded victory. Stock does that too. The probe bandages after every win now.
+- `ja2-coop-tour-8tylp2z9` went through C7, C8, E6, G5, J4, K5, I12, H13 and G12. There an
+  enemy group came the other way and the next order was refused. Fixed, see "A squad could
+  not leave while an enemy group came the other way".
 
 The tour has not reached its end yet.
 
@@ -12738,6 +12749,23 @@ Tests: `full_engine_coop_installed_maps.py` reads and builds every map file a se
 have, the way a battle does: all 261 of the installed 1.13 maps (`ja2-coop-maps-pf6hve2s`).
 Negative control: the client from before refuses exactly those 14 (`-6nn9slnp`). Nothing is
 painted in this test.
+
+### Every sector, one after the other
+
+A tour finds faults only along its road. `full_engine_coop_installed_sectors.py` lets the
+test host put the squad in one sector after the other with the single player's own teleport
+(Ctrl+T on the map), and both players enter it: a battle from the pre-battle panel, a quiet
+sector with the Tactical button. Every sector of Arulco with a map must be shown to both,
+left again and saved. At most twenty soldiers wait in one and none come from next door. The
+palace is left to the stairs probe.
+
+The round is complete (2026-12-16): of the 255 sectors beside the palace 54 have no map, and
+both players entered the other 201, 71 of them with a battle, among them the bloodcats'
+lair in I16 and the two tanks of M3. The battles are won with seeded victories; the tanks are
+blown up by a shell first. It took seven runs, because each fault it found was fixed before it
+went on: the townspeople, the refusal box and the ambushes of the next sections.
+(`ja2-coop-sectors-wu_0ibc4`, `-f8e7sbnj`, `-lao4xu17`, `-sd26_2pb`, `-czxauygq`, `-r_qr83qg`,
+`-wdq2y_ka`.) Sectors passed early on were not entered again with the last build.
 
 ### Two townspeople in San Mona stopped the server
 

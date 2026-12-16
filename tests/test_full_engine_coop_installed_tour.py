@@ -34,7 +34,8 @@ class Contracts(unittest.TestCase):
 class Slots(unittest.TestCase):
     def test_a_sector_uses_no_more_slots_than_the_fullest_one_had_people(self):
         self.assertEqual(tour.slot_problem(people((6, 6), (11, 11), (29, 29), (29, 12))), "")
-        self.assertIn("17 slots", tour.slot_problem(people((6, 6), (17, 11))))
+        self.assertEqual(tour.slot_problem(people((14, 14), (34, 30))), "")     # C5 takes some of its people away again
+        self.assertIn("34 slots", tour.slot_problem(people((6, 6), (17, 11), (34, 17))))
         self.assertTrue(tour.slot_problem("nothing"))
 
 

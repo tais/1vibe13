@@ -30,7 +30,7 @@ import time
 
 from full_engine_coop_installed_battle_notice import scope as notice_scope, validate as validate_notice
 from full_engine_coop_installed_campaign import (
-    group_with_id, paired_query, press_battle, qualification_guard, wait_shared, wait_ui,
+    answer_notice, group_with_id, paired_query, press_battle, qualification_guard, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_contracts import press_run, skip_scene
 from full_engine_coop_installed_cursor import click
@@ -49,7 +49,7 @@ from full_engine_coop_installed_process_smoke import (
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 TRAVEL = 1
-BATTLE_DECISION = 3
+NOTICE_DECISION, BATTLE_DECISION = 1, 3
 STRATEGIC, TACTICAL = 2, 3
 A9, B13, C13, D13 = [9, 1], [13, 2], [13, 3], [13, 4]
 IDLE_SECONDS = 3600  # game seconds a travelling squad may sit in one sector
@@ -140,12 +140,26 @@ class Leg:
         else:
             self.sequence += 1
             seed_victory(self.run / "server", self.settled(), self.sequence)
+            # Whoever was hit before that bleeds to death on the road, as in stock.
+            self.wait_secured(previous)
+            ended = self.bandage()
+            if ended != "nobody bleeds":
+                self.evidence.setdefault("bandaged", []).append(ended)
         returned = return_from_secured_sector(self.probes, self.guard, self.server, self.timeout, previous=previous)
         self.checkpoints += 1
         self.planned += 1
         wait_count(self.server, CHECKPOINT_MARKER, self.checkpoints, self.timeout)
         self.readmit()
         return returned
+
+    def wait_secured(self, previous):
+        """Until the won sector is the players', after the last secured sector `previous`."""
+        deadline = time.monotonic() + self.timeout
+        while max(_secured_marker_sectors(self.server), default=0) <= previous:
+            self.guard()
+            if time.monotonic() > deadline:
+                raise SmokeFailure("the won battle never left the players in a secured sector")
+            time.sleep(0.1)
 
     def fight_here(self):
         """The two players win the loaded battle by fighting, and bandage whoever bleeds."""
@@ -200,6 +214,18 @@ class Leg:
         press_battle(self.probes[follower], entry, "go_to_sector", deadline, self.guard)
         wait_tactical(self.server, self.clients, counts, self.timeout)
         self.probes = [_Probe(client) for client in self.clients]
+
+
+def pass_notice(leg, arrival, follower):
+    """Stock's "Squad 1 has noticed someone in sector ..." box: Continue on the way, OK where the route ends."""
+    label = f"{'ABCDEFGHIJKLMNOP'[arrival['y'] - 1]}{arrival['x']}"
+    deadline = time.monotonic() + leg.timeout
+    ui = wait_ui(leg.probes[follower], deadline, leg.guard, lambda value: value["ready"] and value["enabled"] and
+                 value["decision"] == arrival["decision"] and not value["action_pending"])
+    answer_notice(leg.probes[follower], ui, "button", label, arrival["final_destination"], deadline, leg.guard)
+    wait_shared(leg.probes, leg.guard, leg.timeout,
+                lambda value: value["campaign"][0]["arrival"]["decision"] != arrival["decision"])
+    leg.evidence.setdefault("notices", []).append(label)
 
 
 def capture_decision(leg, arrival):
@@ -295,6 +321,25 @@ def sleepers(leg, group):
     return [member["name"] for member in seen["team"]["members"] if member["actor"] in squad and member["asleep"]]
 
 
+def put_to_sleep(leg, identity):
+    """Everybody in the squad who can sleep goes to sleep, by a click in stock's sleep column. Returns their names."""
+    from full_engine_coop_installed_contracts import APPLIED, member_of, sleep_click  # it imports the map probes
+    from full_engine_coop_installed_travel_refusal import map_assign
+    group = group_with_id(wait_shared(leg.probes, leg.guard, leg.timeout, lambda value: True), identity)
+    squad = [[member["slot"], member["inc"]] for member in group["members"]]
+    deadline, names = time.monotonic() + leg.timeout, []
+    for actor in squad:
+        seen = map_assign(leg.probes[0], leg.guard, deadline, lambda value: value["shown"] and value["team"]["shown"] and
+                          any(member["actor"] == actor for member in value["team"]["members"]), f"merc {actor} in the list")
+        merc = member_of(seen["team"], actor)
+        if merc["asleep"] or merc["sleep_changeable"] and \
+                sleep_click(leg.probes, leg.guard, leg.timeout, actor)["receipt"]["outcome"] == APPLIED:
+            names.append(merc["name"])
+    if not names:
+        raise SmokeFailure("a merc is too tired to travel, and nobody in the squad can sleep")
+    return names
+
+
 def travel_leg(leg, budget, start, goal, trust_route=False, capture=False, must_fight=True):
     """The squad in `start` travels to `goal`, winning every battle on the way, and the one there."""
     evidence = leg.evidence
@@ -314,6 +359,9 @@ def travel_leg(leg, budget, start, goal, trust_route=False, capture=False, must_
         if arrival["decision"]:
             rest = None
             sector = [arrival["x"], arrival["y"], arrival["z"]]
+            if arrival["kind"] == NOTICE_DECISION:
+                pass_notice(leg, arrival, follower)
+                continue
             if arrival["kind"] != BATTLE_DECISION:
                 raise SmokeFailure(f"the route met an arrival decision the leg does not take: {arrival}")
             print(f"Battle at {sector} on the way to {goal}; entering it.", flush=True)
@@ -362,11 +410,18 @@ def travel_leg(leg, budget, start, goal, trust_route=False, capture=False, must_
             continue
         if not ordered:
             squad = visits[-1] if visits else start
-            from full_engine_coop_installed_travel_refusal import travel_without_the_wounded  # it imports the map probes
-            identity, receipt = travel_without_the_wounded(leg.probes, leg.guard, leg.timeout, follower, squad, goal,
-                                                           evidence.setdefault("left_behind", []))
-            orders.append({"from": squad, "receipt": receipt})
+            from full_engine_coop_installed_travel_refusal import SquadTooTired, travel_without_the_wounded
             ordered = True
+            try:
+                identity, receipt = travel_without_the_wounded(leg.probes, leg.guard, leg.timeout, follower, squad, goal,
+                                                               evidence.setdefault("left_behind", []))
+                orders.append({"from": squad, "receipt": receipt})
+            except SquadTooTired as tired:
+                identity = tired.group
+                rest = {"sector": squad, "refused": str(tired), "asleep": put_to_sleep(leg, identity),
+                        "from": campaign["world_seconds"]}
+                evidence.setdefault("rests", []).append(rest)
+                print(f"Stock: {tired} {', '.join(rest['asleep'])} sleep in {squad} first.", flush=True)
             continue
         if not campaign["compression_active"]:
             last_time = press_run(leg.probes[leader], leg.guard, last_time, evidence)

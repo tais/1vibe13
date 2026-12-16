@@ -391,18 +391,19 @@ def menu_holds_time(probe, guard, timeout):
     return {"actor": actor, "time_receipt": before}
 
 
-def sleep_click(probes, guard, timeout):
-    """A click in a merc's sleep column asks the server for stock's SetMercAsleep
+def sleep_click(probes, guard, timeout, actor=None):
+    """A click in a merc's sleep column (`actor`, or the first one whose sleep can change) asks the server for stock's SetMercAsleep
     (SetMercAwake for a sleeper) for that merc; an applied answer turns the merc's
     sleep on both lists, a stock refusal leaves it."""
     team, middle, mouse_at, wait_map = _map()
     probe = probes[0]
     deadline = time.monotonic() + timeout
     value = wait_map(probe, guard, deadline, A9, lambda v: v["shown"] and v["team"]["shown"] and
-                     v["contract"]["state"] == CLOSED and any(m["sleep_changeable"] for m in v["team"]["members"]),
+                     v["contract"]["state"] == CLOSED and
+                     any(m["sleep_changeable"] and actor in (None, m["actor"]) for m in v["team"]["members"]),
                      "a merc whose sleep can change")
     listed = value["team"]
-    actor = next(actor for actor in listed["order"] if member_of(listed, actor)["sleep_changeable"])
+    actor = actor or next(actor for actor in listed["order"] if member_of(listed, actor)["sleep_changeable"])
     value, row = listed_row(probe, guard, deadline, actor, f"merc {actor} in the list")
     before = member_of(value["team"], actor)["asleep"]
     spot = middle(team.cell(value["team"], team.SLEEP_CELL, row))
