@@ -166,25 +166,34 @@ class FakeCampaign:
 
 
 class SeededWinTests(unittest.TestCase):
-    def wins(self, waves):
-        """The seeded wins it takes when the enemy comes in so many waves, each in a later turn."""
+    def wins(self, waves, late=0):
+        """The triggers it takes when the enemy comes in so many waves, each in a later turn, and the
+        first `late` triggers come just after the turn changed."""
         class Battle(leg.Leg):
             def __init__(self):
                 self.run, self.sequence, self.timeout, self.evidence = leg.Path("run"), 0, 5, {}
                 self.probes, self.guard, self.server = [None, None], lambda: None, None
         battle, seeds = Battle(), []
-        turn = lambda: {"ready": True, "in_combat": len(seeds) < waves, "turn_serial": 3 * len(seeds) + 1, "world": 2}
+        waves += late
+        turn = lambda: {"ready": True, "in_combat": len(seeds) < waves, "turn_serial": 1 if len(seeds) <= late else 3 * len(seeds),
+                        "world": 2}
         battle.settled = lambda: [turn(), turn()]
         with patch.object(leg, "_states", lambda *_: [turn(), turn()]), patch.object(leg.time, "sleep"), \
+                patch.object(leg, "log_text", lambda _: leg.TOO_LATE * min(late, len(seeds))), \
                 patch.object(leg, "_secured_marker_sectors", lambda _: [4] + [5] * (len(seeds) == waves)), \
                 patch.object(leg, "seed_victory", lambda _, states, number: seeds.append(number) or
                              {"turn_serial": states[0]["turn_serial"]}):
             battle.win_every_wave(4)
+        self.assertEqual(battle.evidence["seeded_wins"], len(seeds) - late)
         return seeds
 
     def test_the_wave_from_next_door_is_won_too(self):
         self.assertEqual(self.wins(1), [1])
         self.assertEqual(self.wins(3), [1, 2, 3])
+
+    def test_a_win_that_came_too_late_is_asked_for_again(self):
+        self.assertEqual(self.wins(1, late=1), [1, 2])
+        self.assertEqual(self.wins(2, late=2), [1, 2, 3, 4])
 
 
 class CounterattackTests(unittest.TestCase):

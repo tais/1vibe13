@@ -50,6 +50,7 @@ from full_engine_coop_installed_process_smoke import (
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
+TOO_LATE = "[co-op entry test] seeded win came too late"
 TRAVEL = 1
 NOTICE_DECISION, BATTLE_DECISION = 1, 3
 STRATEGIC, TACTICAL = 2, 3
@@ -155,14 +156,19 @@ class Leg:
     def win_every_wave(self, previous):
         """Seeded wins until the sector is the players', after the last secured one, `previous`. When the
         last enemy falls and the army knows of the mercs, more may come from next door: won the same way."""
-        won = None
+        won, late = None, 0
         secured = lambda: max(_secured_marker_sectors(self.server), default=0) > previous
         deadline = time.monotonic() + self.timeout
         while not secured():
             self.guard()
+            if won is not None and log_text(self.server).count(TOO_LATE) > late:
+                won = None  # the turn changed under the trigger, as by an interrupt: ask again
+                self.evidence["seeded_wins"] -= 1
             if won is None or second_wave(_states(self.probes, deadline, self.guard), won["turn_serial"]) and not secured():
                 self.sequence += 1
-                won = seed_victory(self.run / "server", self.settled(), self.sequence)
+                states = self.settled()
+                late = log_text(self.server).count(TOO_LATE)
+                won = seed_victory(self.run / "server", states, self.sequence)
                 self.evidence["seeded_wins"] = self.evidence.get("seeded_wins", 0) + 1
                 deadline = time.monotonic() + self.timeout
             elif time.monotonic() > deadline:

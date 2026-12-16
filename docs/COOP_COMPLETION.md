@@ -6957,6 +6957,15 @@ What it found so far:
   route".
 - `ja2-coop-tour-7d9lwzaz` reached Balime and could not leave. Fixed, see "A squad that
   entered Balime could never travel on".
+- `ja2-coop-tour-17ay3ces` ended in B9: a merc got an interrupt at the moment the test host
+  was told to win the battle, and the host stopped. It now says that the win came too late,
+  and the probe asks again in the next quiet moment.
+- `ja2-coop-tour-f31dq0_o` reached C5, C6 and D5 in San Mona, won in D4 and ended at D2. NOT
+  FIXED: one merc bled to death on the road, and the last one most likely arrived
+  unconscious (the logs do not show that merc's health). The server cannot prepare a battle
+  for a squad in which nobody can stand, so no player can answer it, the clock stays still,
+  and stopping the server cannot save. Stock goes to autoresolve there. Co-op does that only
+  when the army is the one that arrives, see "The army came where every merc was unconscious".
 
 Shorter routes from Omerta have passed, each with a clean checkpoint at the end: Grumm and Orta
 (G1 H3 K4, `ja2-coop-tour-33f_j4tb`), Balime and Meduna (L12 N5 N4 N3, `-l9679on7`), and Balime

@@ -2773,8 +2773,18 @@ void PollControlledBattleTrigger()
 		std::filesystem::rename(trigger, "controlled-battle-trigger.consumed." + std::to_string(++consumed));
 		if (requestedWorld < lastSeededWorld || (requestedWorld == lastSeededWorld && requestedTurn <= lastSeededTurn))
 		{ Finish(false, "repeated starter victory trigger for one turn"); return; }
-		lastSeededWorld = requestedWorld; lastSeededTurn = requestedTurn;
 		const auto world = CaptureJa2TacticalWorld();
+		// The turn changed while the trigger was under way, as when a merc gets
+		// an interrupt just then. Nothing is seeded; the probe asks again.
+		if (world.loaded && world.worldGeneration == requestedWorld && (world.turnSerial > requestedTurn ||
+			(world.turn.inCombat && world.turn.currentTeam != OUR_TEAM)))
+		{
+			std::printf("[co-op entry test] seeded win came too late: turn %llu, now %llu\n",
+				static_cast<unsigned long long>(requestedTurn), static_cast<unsigned long long>(world.turnSerial));
+			std::fflush(stdout);
+			return;
+		}
+		lastSeededWorld = requestedWorld; lastSeededTurn = requestedTurn;
 		const char* const notIdle =
 			!world.loaded ? "no world loaded" :
 			world.worldGeneration != requestedWorld ? "another world" :
