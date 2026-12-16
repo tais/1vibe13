@@ -12339,7 +12339,11 @@ waited its two minutes and then saved nothing:
 - an enemy's turn that stock dropped to let them act left half of itself behind,
   which counted as turning until they next turned;
 - a dead merc keeps their place in the team until the battle ends, on the last
-  frame of the fall. They now hold nothing up.
+  frame of the fall. They now hold nothing up;
+- a body on the ground is drawn as an animation that stands still, and counted as
+  one still running. So no battle could be saved any more after the first death,
+  a merc's or an enemy's. The save has a table of its own for the dead, and they
+  hold nothing up now either.
 
 A loaded merc who cowers or lies there comes back on the same frame, like one who
 stands. A battle saved with every merc unconscious, while the militia fights on,

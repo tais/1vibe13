@@ -5205,6 +5205,13 @@ require_ordered_fragments(coop_battle_policy_source
   "inline bool Ja2TacticalCombatMayStartForSave(Ja2TacticalCheckpointReadiness readiness) noexcept"
   "return EvaluateJa2TacticalBattleCheckpoint(readiness) == Ja2TacticalBattleCheckpointReason::None;")
 file(READ "${SOURCE_ROOT}/Ja2/TacticalCheckpointReadiness.cpp" coop_battle_readiness_source)
+# A corpse is an animation tile for as long as the map is loaded. Counting it
+# refused every battle save from the first death on.
+require_ordered_fragments(coop_battle_readiness_source
+  "Corpses must not count as an animation under way, and every other animation tile must"
+  "for (const ANITILE* tile = pAniTileHead; tile != nullptr && !result.animationTilesPresent; tile = tile->pNext)"
+  "result.animationTilesPresent = tile->pLevelNode == nullptr ||"
+  "(tile->pLevelNode->uiFlags & LEVELNODE_ROTTINGCORPSE) == 0;")
 require_ordered_fragments(coop_battle_readiness_source
   "Only AI planning on an actor that is not executing may be dormant evidence"
   "if (planning.hasActionInProgress() &&"

@@ -199,7 +199,11 @@ Ja2TacticalCheckpointEffectEvidence CaptureEffects() noexcept
 	result.queuedExplosions = gubElementsOnExplosionQueue;
 	result.explosionQueueActive = gfExplosionQueueActive != FALSE;
 	result.explosionSightUpdatePending = gfExplosionQueueMayHaveChangedSight != FALSE;
-	result.animationTilesPresent = pAniTileHead != nullptr;
+	// A corpse is drawn as an animation tile too, for as long as the map is loaded.
+	// It is no work under way: the save carries the corpses in a table of their own.
+	for (const ANITILE* tile = pAniTileHead; tile != nullptr && !result.animationTilesPresent; tile = tile->pNext)
+		result.animationTilesPresent = tile->pLevelNode == nullptr ||
+			(tile->pLevelNode->uiFlags & LEVELNODE_ROTTINGCORPSE) == 0;
 
 	// Bound the legacy bomb table and validate references before dereferencing
 	// its item objects. This is observation, not the native detonation helper.

@@ -393,6 +393,18 @@ int main()
 	CHECK(effects.bullets == 1 && effects.physicsObjects == 1 && effects.explosions == 1 && effects.smokeEffects == 1 &&
 		effects.lightEffects == 1 && effects.animationTilesPresent && effects.queuedExplosions == 1,
 		"all native live effect pools and queued transient effects observed");
+	{
+		// Corpses stay drawn as paused animation tiles for as long as the map is loaded.
+		LEVELNODE corpseNode{}, secondNode{}, flashNode{};
+		corpseNode.uiFlags = secondNode.uiFlags = LEVELNODE_ROTTINGCORPSE;
+		ANITILE corpse{}, second{}, flash{};
+		corpse.pLevelNode = &corpseNode; second.pLevelNode = &secondNode; flash.pLevelNode = &flashNode;
+		corpse.pNext = &second; pAniTileHead = &corpse;
+		CHECK(!CaptureJa2TacticalCheckpointReadiness().effects.animationTilesPresent, "the dead on the ground hold no save up");
+		second.pNext = &flash;
+		CHECK(CaptureJa2TacticalCheckpointReadiness().effects.animationTilesPresent, "another animation behind them still does");
+		pAniTileHead = &animation;
+	}
 	GetBulletPtr(NUM_BULLET_SLOTS - 1)->fAllocated = FALSE; ObjectSlots[NUM_OBJECT_SLOTS - 1].fAllocated = FALSE;
 	gExplosionData[NUM_EXPLOSION_SLOTS - 1].fAllocated = FALSE; gSmokeEffectData[NUM_SMOKE_EFFECT_SLOTS - 1].fAllocated = FALSE;
 	gLightEffectData[0].fAllocated = FALSE; pAniTileHead = nullptr; gubElementsOnExplosionQueue = 0;
