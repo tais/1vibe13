@@ -4684,6 +4684,13 @@ require_ordered_fragments(dedicated_live_peaceful_entry_slice
   "impl_->starterMission = StarterMissionState::WaitingForControllableActor"
   "impl_->postCombatReturnArmed = true"
   "impl_->sectorSecuredByEntry = true")
+# Unseen bloodcats are neutral, so the enemies' count misses them while stock's
+# "won" is still the last battle's: an ambush must not be over before it began.
+require_ordered_fragments(dedicated_live_runtime_code
+  "A bloodcat ambush must last while a cat is alive, seen or not"
+  "bool OnlyBloodcatsToBeat() noexcept" "HostileBloodcatsPresent() != FALSE" "BLOODCAT_PLACEMENT_STATIC"
+  "if (bloodcatBattle && HostileBloodcatsPresent() != FALSE) evidence.enemiesRemaining = true"
+  "impl_->bloodcatBattle = !impl_->sectorSecuredByEntry && OnlyBloodcatsToBeat()")
 # Exit grids: the request only plans and records; the plan is rechecked before
 # leaving; relocation runs worldless (SetGroupSectorValue's native unload check
 # can never tear down a live co-op world) and only after the cold checkpoint.

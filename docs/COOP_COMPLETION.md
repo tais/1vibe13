@@ -12767,6 +12767,22 @@ went on: the townspeople, the refusal box and the ambushes of the next sections.
 (`ja2-coop-sectors-wu_0ibc4`, `-f8e7sbnj`, `-lao4xu17`, `-sd26_2pb`, `-czxauygq`, `-r_qr83qg`,
 `-wdq2y_ka`.) Sectors passed early on were not entered again with the last build.
 
+### A bloodcat ambush was won before it began
+
+Bloodcats count as neutral until one of them sees somebody. The server asked stock's count
+of enemies, which leaves them out, and stock's "last battle won", which is still the last
+battle's. So after an ambush on the road the sector was secured at once: both players stood
+in a quiet sector with three cats about to attack.
+
+A battle against nothing but bloodcats now lasts while one is alive
+(`DedicatedCoopRuntime`, `bloodcatBattle`). Cats that belong to a civilian faction, such as
+Kingpin's in San Mona, never attack by themselves and don't count.
+
+Tests: `full_engine_coop_installed_sectors.py --ambushes --sectors "D4 F3 B4 A15"` makes the
+cats attack in each (stock's own `gfAutoAmbush`), and each is a battle that has to be won
+(`ja2-coop-sectors-x_rdbuby`). Negative control: without the rule D4 is secured at once
+(`-73wumq7y`). The tour had stopped on this in D4 and F3.
+
 ### Two townspeople in San Mona stopped the server
 
 Entering D5 stopped the server. Its map gives two townspeople "one piece of nothing" in a

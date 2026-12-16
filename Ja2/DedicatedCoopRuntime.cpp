@@ -56,6 +56,7 @@
 #include "Auto Bandage.h"
 #include "Handle UI.h"
 #include "Meanwhile.h"
+#include "Campaign Types.h"
 #include "Overhead.h"
 #include "PreBattle Interface.h"
 #include "Queen Command.h"
@@ -498,6 +499,15 @@ DedicatedCoopPostCombatReturnEvidence CapturePostCombatReturnEvidence(
 	evidence.customTimerPending = gpCustomizableTimerCallback != nullptr;
 	evidence.temporarySchedulePending = HasTemporarySchedules();
 	return evidence;
+}
+
+// A battle against nothing but bloodcats, such as an ambush on the road. They count
+// as neutral until one of them sees somebody (MakeBloodcatsHostile), so the
+// enemies' count misses them. The tame ones of a civilian faction never attack.
+bool OnlyBloodcatsToBeat() noexcept
+{
+	return NumEnemyInSector() == 0 && HostileBloodcatsPresent() != FALSE && (gbWorldSectorZ > 0 ||
+		gBloodcatPlacements[SECTOR(gWorldSectorX, gWorldSectorY)][0].PlacementType != BLOODCAT_PLACEMENT_STATIC);
 }
 
 DedicatedCheckpointEligibilitySnapshot CollectCheckpointEligibility(
@@ -3338,6 +3348,8 @@ struct DedicatedCoopRuntime::Impl
 	bool returnWaitLogged = false;
 	// The loaded sector was entered peacefully (no battle was won in it).
 	bool sectorSecuredByEntry = false;
+	// The loaded battle is against bloodcats only: it lasts while one is alive, seen or not.
+	bool bloodcatBattle = false;
 	// An accepted exit-grid traversal: leave through the ordinary return, then
 	// relocate the group worldless and enter its destination peacefully.
 	bool exitGridPending = false;
@@ -3359,6 +3371,8 @@ struct DedicatedCoopRuntime::Impl
 		// A peacefully entered sector has no won battle: its hostile-free state,
 		// checked by the same evidence, is the proof instead.
 		if (sectorSecuredByEntry) evidence.lastBattleWon = true;
+		// Stock's "won" is still the last battle's until this one begins.
+		if (bloodcatBattle && HostileBloodcatsPresent() != FALSE) evidence.enemiesRemaining = true;
 		return evidence;
 	}
 };
@@ -4153,6 +4167,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		if (actors >= impl_->minimumControllableActors)
 		{
 			impl_->starterMission = StarterMissionState::Playable;
+			impl_->bloodcatBattle = !impl_->sectorSecuredByEntry && OnlyBloodcatsToBeat();
 			impl_->arrivalDecisions.enableEstablishedAimArrivals();
 			std::printf(
 				"[dedicated] co-op tactical encounter playable with %zu actors\n",
