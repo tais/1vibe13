@@ -7,6 +7,17 @@
 #include <cstddef>
 #include <cstdint>
 
+// Whether somebody in the group is in one of stock's squads, not only on an
+// assignment (a patient left behind, say) or dead.
+inline bool FullEngineCoopClientSquadOnDuty(const CoopSession::CoopCampaignGroups& groups,
+	const CoopSession::CoopCampaignGroup& group) noexcept
+{
+	for (std::size_t member = group.firstMember; member < std::size_t(group.firstMember) + group.memberCount &&
+		member < groups.memberCount && member < groups.members.size(); ++member)
+		if (groups.members[member].assignment >= 0 && groups.members[member].assignment < int(CoopSession::CoopCampaignSquads)) return true;
+	return false;
+}
+
 // Stock's travel plotting on the strategic map, for the co-op client's map
 // (mapscreen.cpp: PollLeftButtonInMapView, HandleMapUI, StartConfirmMapMoveMode,
 // CheckIfClickOnLastSectorInPath, CancelOrShortenPlottedPath):
@@ -70,7 +81,8 @@ public:
 				const auto& squad = groups->groups[index];
 				if (!Routable(squad) || Sector{squad.x, squad.y} != sector) continue;
 				if (chosen == nullptr || squad.id == selected ||
-					(chosen->id != selected && onDuty(*groups, squad) && !onDuty(*groups, *chosen))) chosen = &squad;
+					(chosen->id != selected && FullEngineCoopClientSquadOnDuty(*groups, squad) &&
+						!FullEngineCoopClientSquadOnDuty(*groups, *chosen))) chosen = &squad;
 			}
 			if (chosen == nullptr) return {};
 			group_ = chosen->id;
@@ -128,14 +140,6 @@ public:
 	}
 
 private:
-	// Whether somebody in the group is in one of stock's squads, not only on an assignment.
-	static bool onDuty(const CoopSession::CoopCampaignGroups& groups, const CoopSession::CoopCampaignGroup& group) noexcept
-	{
-		for (std::size_t member = group.firstMember; member < std::size_t(group.firstMember) + group.memberCount &&
-			member < groups.memberCount && member < groups.members.size(); ++member)
-			if (groups.members[member].assignment >= 0 && groups.members[member].assignment < int(CoopSession::CoopCampaignSquads)) return true;
-		return false;
-	}
 	static const CoopSession::CoopCampaignGroup* find(const CoopSession::CoopCampaignGroups& groups,
 		StrategicGroupId id) noexcept
 	{

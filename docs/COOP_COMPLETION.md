@@ -12792,8 +12792,12 @@ the patient. Stock asks in a box who moves; the co-op map has no such box yet. I
 the selected merc's squad, else the first real squad, and a patient last
 (`FullEngineCoopClientMapPlot`).
 
-Tests: `full_engine_coop_client_campaign_action_input`. The tour had stopped on it in G11
-(`ja2-coop-tour-rk5cr0mi`).
+A client that connects again has no merc selected. It starts with the first real squad too,
+where it took the first group before, a patient or a dead merc left behind
+(`ja2-coop-tour-2wgcpm2t`).
+
+Tests: `full_engine_coop_client_campaign_action_input`. The tour had stopped on the click in
+G11 (`ja2-coop-tour-rk5cr0mi`).
 
 ### Every sector, one after the other
 

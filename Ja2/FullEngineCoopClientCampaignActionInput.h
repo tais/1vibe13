@@ -1,6 +1,8 @@
 #ifndef JA2_FULL_ENGINE_COOP_CLIENT_CAMPAIGN_ACTION_INPUT_H
 #define JA2_FULL_ENGINE_COOP_CLIENT_CAMPAIGN_ACTION_INPUT_H
 
+#include "FullEngineCoopClientMapPlot.h"
+
 #include <Multiplayer/CoopCampaignAction.h>
 #include <Multiplayer/CoopCampaignGroups.h>
 #include <Multiplayer/CoopCampaignStatus.h>
@@ -31,7 +33,7 @@ public:
 		groupsRevision_ = observedGroups ? groups->revision : 0;
 		enabled_ = enabled && valid && observedGroups && !pending;
 		if (!validGroups) selected_ = {};
-		else if (!selectedGroup(*groups)) selected_ = groups->groupCount ? groups->groups[0].id : StrategicGroupId{};
+		else if (!selectedGroup(*groups)) selected_ = firstSquad(*groups);
 	}
 
 	// Stock's Tactical button under the map (S3e), which replaced E and Enter:
@@ -60,6 +62,13 @@ public:
 		return request;
 	}
 
+	// Without a choice, as after connecting again: the first real squad, before patients and the dead.
+	static StrategicGroupId firstSquad(const CoopSession::CoopCampaignGroups& groups) noexcept
+	{
+		for (std::size_t index = 0; index < groups.groupCount && index < groups.groups.size(); ++index)
+			if (FullEngineCoopClientSquadOnDuty(groups, groups.groups[index])) return groups.groups[index].id;
+		return groups.groupCount ? groups.groups[0].id : StrategicGroupId{};
+	}
 	const CoopSession::CoopCampaignGroup* selectedGroup(const CoopSession::CoopCampaignGroups& groups) const noexcept
 	{
 		if (!selected_.valid() || groups.groupCount > groups.groups.size()) return nullptr;

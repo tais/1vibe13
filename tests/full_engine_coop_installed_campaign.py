@@ -487,12 +487,12 @@ def order_travel(probe, ui, squad, target, deadline, guard):
     return plot, done
 
 
-def send_travel(probe, ui, squad, target, deadline, guard):
+def send_travel(probe, ui, squad, target, deadline, guard, identity=None):
     """Stock's map order with the mouse (S1), the way a player sends a squad
     since the travel keys retired (S5b): a left click on the squad's sector
     starts the plot, one on `target` plots the route there and a second one
     sends the order. `ui` is the Screen view the order goes out from; its
-    selected squad is the one the plot must take. Returns (the plot's
+    selected squad is the one the plot must take, or `identity`. Returns (the plot's
     evidence, the Screen view the order left from, the one with the server's
     answer)."""
     if (not validate_ui(ui) or not ui["enabled"] or ui["action_pending"] or ui["time_pending"] or ui["decision"] or
@@ -513,8 +513,9 @@ def send_travel(probe, ui, squad, target, deadline, guard):
     left_click(start)
     plotting = map_view(probe, guard, deadline, target, lambda value: value["plotting"] and value["from"] == squad,
                         "a route plot from the squad's sector")
-    if plotting["group"] != ui["selected"]:
-        raise SmokeFailure(f"the plot took squad {plotting['group']}, not the selected {ui['selected']}")
+    identity = identity or ui["selected"]
+    if plotting["group"] != identity:
+        raise SmokeFailure(f"the plot took squad {plotting['group']}, not {identity}")
     left_click(goal)
     plotted = map_view(probe, guard, deadline, target,
                        lambda value: (value["plotting"] and value["confirming"] and value["destination"] == target and
@@ -523,7 +524,7 @@ def send_travel(probe, ui, squad, target, deadline, guard):
                        "the route to the destination waiting for its confirming click")
     before = query(probe, "CAMPAIGN_UI", "campaign_ui", deadline, guard)
     if (not validate_ui(before) or not before["enabled"] or before["action_pending"] or before["decision"] or
-            before["session"] != ui["session"] or before["selected"] != ui["selected"]):
+            before["session"] != ui["session"] or before["selected"] != identity):
         raise SmokeFailure("the strategic Screen changed while the route was plotted")
     earlier = (before["action_result"] or {}).get("request_id", 0)
     left_click(goal)

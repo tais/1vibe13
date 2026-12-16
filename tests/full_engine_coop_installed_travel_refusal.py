@@ -41,6 +41,7 @@ TRAVEL, NATIVE_REJECTED = 1, 6
 # Multiplayer/CoopCampaignTravelRefusal.h: the detail's top bit, the squad
 # member it is about, and stock's sentence (pMapErrorString).
 REFUSAL_BIT, TOO_INJURED, TOO_TIRED = 0x8000, 33, 43
+SQUADS = 40                             # assignments below this are stock's squads
 INJURED_TEXT = "{} is too injured to travel!"
 A9, A10 = [9, 1], [10, 1]
 
@@ -116,6 +117,15 @@ def make_patient(probes, guard, timeout, index, actor):
     return receipt
 
 
+def squad_in(groups, sector):
+    """The squad standing in `sector`, not the patients or the dead who were left there."""
+    for group in groups["groups"]:
+        if [group["x"], group["y"]] == list(sector) and group["z"] == 0 and not group["between"] and \
+                any(0 <= member["assignment"] < SQUADS for member in group["members"]):
+            return [group["slot"], group["inc"]]
+    raise SmokeFailure(f"nobody is left who can go on from {sector}: {groups['groups']}")
+
+
 def travel_without_the_wounded(probes, guard, timeout, index, squad, target, left_behind):
     """Player `index` orders the squad in sector `squad` to `target`. A merc stock finds too injured to travel stays
     behind as a patient, and the squad is ordered again. Returns (group identity, the applied receipt); each merc
@@ -124,15 +134,16 @@ def travel_without_the_wounded(probes, guard, timeout, index, squad, target, lef
         deadline = time.monotonic() + timeout
         ui = wait_ui(probes[index], deadline, guard, lambda value: value["ready"] and value["enabled"] and
                      value["selected"] != [0, 0] and not value["action_pending"] and value["decision"] == 0)
-        _, before, done = send_travel(probes[index], ui, squad, target, deadline, guard)
+        identity = squad_in(paired_query(probes, "GROUPS", "groups", deadline, guard)[index], squad)
+        _, before, done = send_travel(probes[index], ui, squad, target, deadline, guard, identity)
         receipt = done["action_result"]
         refusal = refusal_of(receipt)
         if refusal is not None and refusal[0] == TOO_TIRED:
-            raise SquadTooTired(answer_refusal(probes[index], guard, deadline), ui["selected"])
+            raise SquadTooTired(answer_refusal(probes[index], guard, deadline), identity)
         if refusal is None or refusal[0] != TOO_INJURED or len(left_behind) >= 18:
-            require_applied(receipt, before, TRAVEL, ui["selected"], list(target))
-            return ui["selected"], receipt
-        actor = refused_merc(probes, guard, deadline, ui["selected"], refusal[1])
+            require_applied(receipt, before, TRAVEL, identity, list(target))
+            return identity, receipt
+        actor = refused_merc(probes, guard, deadline, identity, refusal[1])
         text = answer_refusal(probes[index], guard, deadline)
         print(f"Stock: {text} The merc stays behind as a patient.", flush=True)
         make_patient(probes, guard, timeout, index, actor)

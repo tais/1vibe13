@@ -48,6 +48,21 @@ def screen(**changes):
 
 
 class DrassenLegProbeTests(unittest.TestCase):
+    def setUp(self):
+        """A dead merc's group, then the squad [3, 4], in each sector these orders start from."""
+        def group(slot, x, y, assignment):
+            return {"slot": slot, "inc": slot + 1, "x": x, "y": y, "z": 0, "between": False, "members": [{"assignment": assignment}]}
+        shown = {"groups": [group(7, 9, 1, 57), group(7, 11, 4, 43), group(3, 9, 1, 0), group(3, 11, 4, 0)]}
+        patcher = patch.object(travel_refusal, "paired_query", return_value=[shown, shown])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.shown = shown
+
+    def test_only_a_squad_is_sent_not_those_left_behind(self):
+        self.assertEqual(travel_refusal.squad_in(self.shown, [9, 1]), [3, 4])
+        with self.assertRaises(campaign.SmokeFailure):
+            travel_refusal.squad_in({"groups": self.shown["groups"][:2]}, [9, 1])
+
     def test_a_reorder_plots_from_where_the_battle_left_the_squad(self):
         probe = MapProbe([11, 4], leg.D13, [3, 4])
         done = screen(action_result={"request_id": 1})

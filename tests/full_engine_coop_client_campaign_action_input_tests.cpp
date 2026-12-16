@@ -1287,6 +1287,13 @@ void MapPlot()
 		both.members[0].assignment = 1;
 		CHECK(taken({}) == patient && taken(walkers) == walkers && taken({9, 99}) == patient,
 			"of two squads it takes the selected one, else the first");
+		both.members[0].assignment = std::int8_t(CoopCampaignSquads + 3);
+		FullEngineCoopClientCampaignActionInput fresh;
+		fresh.synchronize(&f.status, &both, true, false);
+		CHECK(fresh.selected() == walkers, "a client that connects again starts with the squad, not the patient");
+		both.members[1].assignment = std::int8_t(CoopCampaignSquads + 3);
+		fresh.reset(); fresh.synchronize(&f.status, &both, true, false);
+		CHECK(fresh.selected() == patient, "and with the first group when there is no squad");
 	}
 	(void)plot.leftClick(&f.groups, a9, true);
 	f.groups.groups[0].x = 10;
