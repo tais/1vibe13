@@ -98,6 +98,18 @@ namespace
 			CODE_MAXIMUM_NUMBER_OF_PLAYER_MERCS +
 			CODE_MAXIMUM_NUMBER_OF_PLAYER_VEHICLES,
 		"public bulk-reload roster bound must match legacy player storage");
+
+	// Stock's stance change for a merc on the move in real time: they go on along
+	// their route in the new stance's way of walking.
+	void ContinueWalkInStance(TacticalActor& soldier, UINT8 stance)
+	{
+		soldier.movement().mode() =
+			TacticalActorMobility::movementStateForStance(soldier, stance);
+		soldier.animationIntent().clearDesiredHeight();
+		soldier.movement().requestGridUpdateSuppression();
+		TacticalActorAnimationTransitions::changeState(soldier,
+			soldier.movement().mode(), 0, FALSE);
+	}
 	static_assert(
 		TacticalWeaponModeCount == NUM_WEAPON_MODES,
 		"public weapon-configuration mode bound must match JA2");
@@ -788,7 +800,9 @@ namespace
 		const UINT16 animation = actor.animationPlayback().state();
 		return animation < NUMANIMATIONSTATES &&
 			(gAnimControl[animation].uiFlags &
-				(ANIM_MOVING | ANIM_SPECIALMOVE | ANIM_FIRE)) == 0 &&
+				(ANIM_SPECIALMOVE | ANIM_FIRE)) == 0 &&
+			((gAnimControl[animation].uiFlags & ANIM_MOVING) == 0 ||
+			 TacticalActorRouteExecution::restsInStride(actor)) &&
 			!actor.animationIntent().hasPendingAnimation() &&
 			!actor.animationIntent().hasSecondaryPendingAnimation() &&
 			!actor.animationActivity().nonInterruptible() &&
@@ -920,10 +934,13 @@ namespace
 	{
 		const UINT16 animation = actor.animationPlayback().state();
 		// Some active traversals (including HOPFENCE) are ANIM_STATIONARY.
-		// Only settled idle or stationary aim poses may enter an equipment
-		// continuation; the native hand refresh handles a raised weapon.
-		if (!IsSettledIdleOrAimPose(animation))
+		// Only settled idle or stationary aim poses, or a stride the merc rests
+		// in, may enter an equipment continuation; the native hand refresh
+		// handles a raised weapon.
+		if (!IsSettledIdleOrAimPose(animation) && !TacticalActorRouteExecution::restsInStride(actor))
 			return false;
+		// What is left of a halted walk stays the merc's, as in stock.
+		const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);
 		const auto& intent = actor.animationIntent();
 		const auto& activity = actor.animationActivity();
 		const auto& movement = actor.movement();
@@ -946,11 +963,11 @@ namespace
 			// to finish a move after a sighting or interrupt); stock treats it
 			// as idle and clears the flag when the next animation starts. A
 			// pause left from a finished route is stale the same way.
-			!movement.delayed() && !TacticalActorRouteExecution::movementPausedEnRoute(actor) &&
+			!movement.delayed() && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&
 			!movement.waitingForAction() && !movement.turnActive() &&
 			!movement.continuedPathValid() && !movement.delayedByNetwork() &&
-			path.pathSize() <= MAX_PATH_LIST_SIZE && path.pathIndex() == path.pathSize() &&
-			(path.pathSize() == 0 || path.finalDestinationGrid() == actor.position().gridNo()) &&
+			path.pathSize() <= MAX_PATH_LIST_SIZE && (halted || (path.pathIndex() == path.pathSize() &&
+			(path.pathSize() == 0 || path.finalDestinationGrid() == actor.position().gridNo()))) &&
 			!actor.fireControl().reloading() && actor.fireControl().bulletsLeft() == 0 &&
 			FireSequenceIdle(actor) &&
 			!actor.service().hasPartner() && !actor.service().hasProviders() &&
@@ -1768,9 +1785,10 @@ namespace
 		// turn-based last stride kept at a route's end is that idle boundary
 		// too: stock's pending first aid (MERC_GIVEAID, Overhead.cpp) begins
 		// from it on arrival, as the walk-up's aid does after it (slice 10).
-		if (!IsSettledIdleOrAimPose(animation) &&
-			!TacticalActorRouteExecution::retainedLocomotionAtDestination(actor))
+		// So is the stride a merc was halted in; the begin ends that walk first.
+		if (!IsSettledIdleOrAimPose(animation) && !TacticalActorRouteExecution::restsInStride(actor))
 			return false;
+		const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);
 		const auto& intent = actor.animationIntent();
 		const auto& activity = actor.animationActivity();
 		const auto& movement = actor.movement();
@@ -1793,12 +1811,12 @@ namespace
 			// to finish a move after a sighting or interrupt); stock treats it
 			// as idle and clears the flag when the next animation starts. A
 			// pause left from a finished route is stale the same way.
-			!movement.delayed() && !TacticalActorRouteExecution::movementPausedEnRoute(actor) &&
+			!movement.delayed() && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&
 			!movement.waitingForAction() && !movement.turnActive() &&
 			!movement.continuedPathValid() && !movement.delayedByNetwork() &&
 			path.desiredDirection() == actor.position().direction() &&
-			path.pathSize() <= MAX_PATH_LIST_SIZE && path.pathIndex() == path.pathSize() &&
-			(path.pathSize() == 0 || path.finalDestinationGrid() == actor.position().gridNo()) &&
+			path.pathSize() <= MAX_PATH_LIST_SIZE && (halted || (path.pathIndex() == path.pathSize() &&
+			(path.pathSize() == 0 || path.finalDestinationGrid() == actor.position().gridNo()))) &&
 			!actor.fireControl().reloading() && actor.fireControl().bulletsLeft() == 0 &&
 			FireSequenceIdle(actor) &&
 			!actor.service().hasPartner() && !actor.service().hasProviders() &&
@@ -2206,11 +2224,12 @@ namespace
 			return false;
 		const UINT16 animation = soldier.animationPlayback().state();
 		// Stock's turn-based last stride kept at the end of a walk is at rest
-		// too; the executors end it before the merc touches the door.
+		// too, and so is a stride the merc was halted in; the executors end it
+		// before the merc touches the door.
 		return animation < NUMANIMATIONSTATES &&
 			((gAnimControl[animation].uiFlags &
 				(ANIM_MOVING | ANIM_SPECIALMOVE | ANIM_FIRE)) == 0 ||
-			 TacticalActorRouteExecution::retainedLocomotionAtDestination(soldier));
+			 TacticalActorRouteExecution::restsInStride(soldier));
 	}
 
 	bool ResolveAuthoritativeDoorOpenClose(
@@ -3184,6 +3203,13 @@ namespace
 							const INT16 cost = GetAPsToChangeStance(soldier, value.stance);
 							if (cost < 0 || !EnoughPoints(soldier, cost, 0, FALSE))
 								return CommandDisposition::Discard;
+							// Stock's stance keys in real time change how a walking
+							// merc goes on; they do not stop the walk.
+							if (TacticalActorRouteExecution::redirectable(*soldier))
+							{
+								ContinueWalkInStance(*soldier, value.stance);
+								return CommandDisposition::Applied;
+							}
 							(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
 							// An explicit player posture is not a continuation of a
 							// movement turn's already-paid prone transition.
@@ -3202,12 +3228,7 @@ namespace
 						(gAnimControl[soldier->animationPlayback().state()].uiFlags &
 							ANIM_STATIONARY) == 0)
 					{
-						soldier->movement().mode() =
-							TacticalActorMobility::movementStateForStance(*soldier, value.stance);
-						soldier->animationIntent().clearDesiredHeight();
-						soldier->movement().requestGridUpdateSuppression();
-						TacticalActorAnimationTransitions::changeState(*soldier,
-							soldier->movement().mode(), 0, FALSE);
+						ContinueWalkInStance(*soldier, value.stance);
 					}
 					else
 					{
@@ -3473,6 +3494,9 @@ namespace
 					return CommandDisposition::Discard;
 				try
 				{
+					// The aid begins at the middle of the medic's tile, and what was
+					// left of a halted walk does not go on after it.
+					(void)TacticalActorRouteExecution::endHaltedRoute(*medic);
 					if (!TacticalActorMedicalSession::beginFirstAid(
 							*medic, patient->position().gridNo(), value.direction))
 						return CommandDisposition::Discard;

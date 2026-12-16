@@ -204,6 +204,18 @@ int main(int argc, char** argv)
 	source[0]->attachments.front().initialize();
 	actor.actionPoints().current() = 3; reject("insufficient combat AP never moves the stack"); actor.actionPoints().current() = 20;
 	actor.animationPlayback().state() = WALKING; reject("moving merc cannot drop a retained stack");
+	{
+		const auto movement = actor.movement(); const auto pathing = actor.pathing();
+		actor.pathing().pathSize() = 4; actor.pathing().pathIndex() = 1;
+		actor.pathing().finalDestinationGrid() = actor.position().gridNo() + 3;
+		reject("a merc who still walks cannot drop a stack");
+		actor.movement().setOutOfActionPoints(true);
+		AuthoritativeDropInventoryItemCommand halfway;
+		CHECK(PrepareAuthoritativeDropInventoryItemCommand(actorId, BIGPOCK2POS, halfway) &&
+			halfway.expectedAnimationState == WALKING && halfway.expectedActionPointCost == command.expectedActionPointCost,
+			"a merc halted on the way prepares a pocket drop at the stock cost");
+		actor.movement() = movement; actor.pathing() = pathing;
+	}
 	// Armed mercs settle into stationary aim poses after combat movement; the
 	// animation-free drop accepts them. Unsettled fire-ready and firing states do not.
 	{

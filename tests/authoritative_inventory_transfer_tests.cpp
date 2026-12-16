@@ -231,6 +231,16 @@ int main(int argc, char** argv)
 			aiming->animationPlayback().state() = busy;
 			rejects("unsettled fire-ready and firing poses cannot transfer");
 		}
+		const auto movement = aiming->movement(); const auto pathing = aiming->pathing();
+		aiming->animationPlayback().state() = WALKING;
+		aiming->pathing().pathSize() = 4; aiming->pathing().pathIndex() = 1;
+		aiming->pathing().finalDestinationGrid() = aiming->position().gridNo() + 3;
+		rejects("a merc who still walks neither gives nor takes");
+		aiming->movement().setOutOfActionPoints(true);
+		TransferInventoryItemCommand halfway;
+		CHECK(PrepareTransferInventoryItemCommand(from, to, BIGPOCK1POS, BIGPOCK2POS, halfway) && unchanged(),
+			"either of the two may be halted on the way");
+		aiming->movement() = movement; aiming->pathing() = pathing;
 		aiming->animationPlayback().state() = CROUCHING;
 	}
 	receiver.roster().team() = ENEMY_TEAM;

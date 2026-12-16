@@ -8699,6 +8699,28 @@ static int RunAuthoritativeFirstAidTests()
 			medic.service().partner() == patient.identity().id() && IsJa2TacticalWorldIntegrityValid(),
 			"first aid from the kept stride kneels into START_AID, as stock's pending first aid does on arrival");
 		CHECK(stopAid(), "the kept-stride aid stops like any other");
+		// Halted on the way beside the patient: the aid begins at the middle of
+		// the tile and the rest of the walk does not go on after it.
+		const auto haltAt = [&](UINT16 animation, bool halted) {
+			const bool ready = standAt(animation, 2.0f, halted);
+			medic.pathing().pathSize() = 4; medic.pathing().pathIndex() = 1;
+			medic.pathing().finalDestinationGrid() = medicGrid + 3 * WORLD_COLS;
+			return ready;
+		};
+		CHECK(haltAt(WALKING, false) && !PrepareBeginFirstAidCommand(medicId, patientId, fromStride),
+			"a medic still on the way treats nobody");
+		CHECK(haltAt(WALKING, true) && PrepareBeginFirstAidCommand(medicId, patientId, fromStride) &&
+			fromStride.expectedAnimationState == WALKING && medic.pathing().pathSize() == 4,
+			"a medic halted on the way may treat the patient beside them");
+		const auto haltedApplied = execute(fromStride);
+		CHECK(haltedApplied.status == SimulationCommandDispatchStatus::Applied &&
+			medic.animationPlayback().state() == KNEEL_DOWN &&
+			medic.animationIntent().pendingAnimation() == START_AID &&
+			medic.service().partner() == patient.identity().id() && medic.pathing().pathSize() == 0 &&
+			medic.pathing().finalDestinationGrid() == medicGrid && medic.position().worldX() == centreX &&
+			medic.position().worldY() == centreY && IsJa2TacticalWorldIntegrityValid(),
+			"the halted walk ends and the medic kneels into START_AID");
+		CHECK(stopAid(), "the halted medic's aid stops like any other");
 		gGameExternalOptions.fNoStandingAnimAdjustInCombat = FALSE;
 		CHECK(standAt(WALKING, 0.0f, true) && !TacticalActorRouteExecution::retainedLocomotionAtDestination(medic) &&
 			!PrepareBeginFirstAidCommand(medicId, patientId, fromStride),

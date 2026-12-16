@@ -1478,6 +1478,151 @@ int main()
 		gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{4};
 	}
 
+	// In real time a player sends a walking merc elsewhere with a new click, as in
+	// stock: the new route goes on from the tile the merc is stepping onto, on
+	// either half of the stride, and the merc never goes on to the first goal.
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
+	for (const bool secondHalf : {false, true})
+	for (const bool running : {false, true})
+	{
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		const INT32 start = 16255, firstGoal = 15455, secondGoal = 15780;   // five tiles north; three tiles north and five east
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = start;
+		INT16 x = 0, y = 0;
+		ConvertGridNoToCenterCellXY(start, &x, &y);
+		actor.position().setWorldCoordinates(x, y);
+		actor.pathing().destinationX() = x; actor.pathing().destinationY() = y;
+		actor.renderBindings().faceIndex() = -1;
+		actor.animationPlayback().state() = STANDING;
+		const UINT16 mode = running ? RUNNING : WALKING;
+		CHECK(!TacticalActorRouteExecution::redirectable(actor), "a merc who stands is not on the way");
+		CHECK(dispatchTo(firstGoal, mode).status == SimulationCommandDispatchStatus::Applied &&
+			actor.animationPlayback().state() == mode && actor.pathing().pathSize() == 5, "the walk to the first goal starts");
+		const auto offCentre = [&] {
+			INT16 cx = 0, cy = 0;
+			ConvertGridNoToCenterCellXY(actor.position().gridNo(), &cx, &cy);
+			return actor.position().worldX() != cx || actor.position().worldY() != cy;
+		};
+		for (unsigned tick = 0; tick < 256; ++tick)
+		{
+			raisedTick();
+			if (actor.pathing().pathIndex() >= 1 && offCentre() &&
+				(actor.position().gridNo() == actor.pathing().destinationGrid()) == secondHalf) break;
+		}
+		const INT32 steppingOnto = actor.pathing().destinationGrid();
+		CHECK(TacticalActorRouteExecution::redirectable(actor) && offCentre() &&
+			(actor.position().gridNo() == steppingOnto) == secondHalf, "the merc is on the way, between two tiles");
+		const auto walking = state();
+		CHECK(!live.canBeginMoveToGrid(id, steppingOnto, mode, false, false) && state() == walking,
+			"the tile the merc steps onto is no new goal");
+		CHECK(live.canBeginMoveToGrid(id, secondGoal, mode, false, false) && state() == walking,
+			"a merc on the way takes a new goal, and asking changes nothing");
+		actor.movement().pauseMovement();
+		CHECK(live.canBeginMoveToGrid(id, secondGoal, mode, false, false), "nor does a frame of the stride that does not move matter");
+		actor.movement().resumeMovement();
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+		CHECK(!live.canBeginMoveToGrid(id, secondGoal, mode, false, false), "in a battle's turn the walk is finished first, as in stock");
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
+		const FLOAT beforeX = actor.position().worldX(), beforeY = actor.position().worldY();
+		CHECK(dispatchTo(secondGoal, mode).status == SimulationCommandDispatchStatus::Applied &&
+			actor.pathing().finalDestinationGrid() == secondGoal && actor.pathing().destinationGrid() == steppingOnto &&
+			actor.animationPlayback().state() == mode && actor.position().worldX() == beforeX &&
+			actor.position().worldY() == beforeY, "the new goal is taken in the middle of the stride, without a jump or a halt");
+		bool sawFirstGoal = false, stepsTouch = true;
+		INT32 last = actor.position().gridNo();
+		for (unsigned tick = 0; tick < 1024 && actor.position().gridNo() != secondGoal; ++tick)
+		{
+			raisedTick();
+			const INT32 now = actor.position().gridNo();
+			stepsTouch = stepsTouch && PythSpacesAway(last, now) <= 1;
+			sawFirstGoal = sawFirstGoal || now == firstGoal;
+			last = now;
+		}
+		for (unsigned tick = 0; tick < 64 && actor.animationPlayback().state() != STANDING; ++tick) raisedTick();
+		CHECK(actor.position().gridNo() == secondGoal && !offCentre() && !sawFirstGoal && stepsTouch &&
+			!TacticalActorRouteExecution::redirectable(actor), "the merc walks tile by tile to the new goal and stops there");
+		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "the redirected walk releases its tile");
+	}
+	// Stock's stance keys in real time change how a merc on the way goes on.
+	{
+		for (UINT16 animation : {UINT16(SWATTING), UINT16(CROUCHING)})
+		{
+			gubAnimSurfaceIndex[REGMALE][animation] = 0;
+			gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION;
+			gusAnimInst[animation][0] = 1;
+		}
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		const INT32 start = 16255, goal = 15455;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = start;
+		INT16 x = 0, y = 0;
+		ConvertGridNoToCenterCellXY(start, &x, &y);
+		actor.position().setWorldCoordinates(x, y);
+		actor.pathing().destinationX() = x; actor.pathing().destinationY() = y;
+		actor.renderBindings().faceIndex() = -1;
+		actor.animationPlayback().state() = STANDING;
+		CHECK(dispatchTo(goal, WALKING).status == SimulationCommandDispatchStatus::Applied, "the walk starts upright");
+		for (unsigned tick = 0; tick < 256 && actor.pathing().pathIndex() < 2; ++tick) raisedTick();
+		const INT32 steppingOnto = actor.pathing().destinationGrid();
+		const UINT16 steps = actor.pathing().pathSize(), taken = actor.pathing().pathIndex();
+		CHECK(TacticalActorRouteExecution::redirectable(actor), "the merc is on the way");
+		BeginSimulationCommandFrameBudget(++frame, 1);
+		CHECK(TryDispatchSimulationCommandNow(SimulationCommand{ChangeStanceCommand{id, ANIM_CROUCH,
+				SimulationCommandSource::NetworkPeer, TacticalEventPolicy::LocalOnly,
+				TacticalCommandAuthorityPolicy::DedicatedCoop}}).status == SimulationCommandDispatchStatus::Applied &&
+			actor.animationPlayback().state() == START_SWAT && actor.movement().mode() == SWATTING &&
+			actor.pathing().finalDestinationGrid() == goal && actor.pathing().destinationGrid() == steppingOnto &&
+			actor.pathing().pathSize() == steps && actor.pathing().pathIndex() == taken,
+			"crouching on the way keeps the route and goes on crouched");
+		for (unsigned tick = 0; tick < 1024 && actor.animationPlayback().state() != CROUCHING; ++tick) raisedTick();
+		CHECK(actor.position().gridNo() == goal && actor.animationPlayback().state() == CROUCHING &&
+			!TacticalActorRouteExecution::redirectable(actor), "the merc arrives crouched at the same goal");
+		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "the crouched walk releases its tile");
+		// The same while the merc turns around on the spot for a new goal behind
+		// them, and on a frame of the stride that does not move.
+		for (const bool turning : {true, false})
+		{
+			actor.animationCache().reset(); actor = stopped;
+			actor.movement().clearDelay();
+			actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+			actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = start;
+			actor.position().setWorldCoordinates(x, y);
+			actor.pathing().destinationX() = x; actor.pathing().destinationY() = y;
+			actor.renderBindings().faceIndex() = -1;
+			actor.animationPlayback().state() = STANDING;
+			CHECK(dispatchTo(goal, WALKING).status == SimulationCommandDispatchStatus::Applied, "the walk starts upright again");
+			for (unsigned tick = 0; tick < 256 && actor.pathing().pathIndex() < 3; ++tick) raisedTick();
+			if (turning)
+			{
+				CHECK(dispatchTo(start, WALKING).status == SimulationCommandDispatchStatus::Applied &&
+					actor.pathing().finalDestinationGrid() == start, "the merc is sent back");
+				bool turns = false;
+				for (unsigned tick = 0; tick < 64 && !turns; ++tick)
+				{
+					raisedTick();
+					turns = actor.pathing().desiredDirection() != actor.position().direction() || actor.position().direction() == SOUTH;
+				}
+				CHECK(turns && actor.position().gridNo() != start, "and turns around at the end of the step");
+			}
+			else
+				actor.movement().pauseMovement();
+			const INT32 wayTo = actor.pathing().finalDestinationGrid();
+			BeginSimulationCommandFrameBudget(++frame, 1);
+			CHECK(TryDispatchSimulationCommandNow(SimulationCommand{ChangeStanceCommand{id, ANIM_CROUCH,
+					SimulationCommandSource::NetworkPeer, TacticalEventPolicy::LocalOnly,
+					TacticalCommandAuthorityPolicy::DedicatedCoop}}).status == SimulationCommandDispatchStatus::Applied &&
+				actor.pathing().finalDestinationGrid() == wayTo && actor.movement().mode() == SWATTING,
+				"crouching in a turn or between two steps keeps the way too");
+			for (unsigned tick = 0; tick < 1024 && actor.animationPlayback().state() != CROUCHING; ++tick) raisedTick();
+			CHECK(actor.position().gridNo() == wayTo && actor.animationPlayback().state() == CROUCHING, "and the merc gets there crouched");
+			CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "this walk releases its tile too");
+		}
+	}
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+
 	CHECK(RemoveJa2ActiveTacticalActor(id), "arrival actor leaves overhead roster");
 	MemFree(gubGridNoMarkers); gubGridNoMarkers = nullptr;
 	actor.animationCache().reset(); gAnimSurfaceDatabase[0] = savedSurface;

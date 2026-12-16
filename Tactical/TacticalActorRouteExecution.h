@@ -41,6 +41,9 @@ namespace TacticalActorRouteExecution
 	// the next route starts from it without the run restart surcharge, and
 	// stock's pending first aid (MERC_GIVEAID) begins from it.
 	[[nodiscard]] bool retainedLocomotionAtDestination(const TacticalActor& actor) noexcept;
+	// Whether a merc walks a route in real time, so a new order may send them
+	// elsewhere on the way, as stock's click does.
+	[[nodiscard]] bool redirectable(const TacticalActor& actor) noexcept;
 	// In turn-based combat a merc stops with route left: out of points, at the
 	// sight of an enemy, for an interrupt, or pressed to the ground by fire. They
 	// stand still (the out-of-AP marker holds a moving pose; any other pose is an
@@ -51,6 +54,10 @@ namespace TacticalActorRouteExecution
 	// merc who fell out of breath on the way and got up again, or whose route
 	// found no further way after its thirty stored steps.
 	[[nodiscard]] bool haltedEnRoute(const TacticalActor& actor) noexcept;
+	// A merc at rest who still holds a moving pose: halted on the way, or in the
+	// last stride kept at a route's end. To stock both stand there, and may
+	// handle their items, pick something up or help someone.
+	[[nodiscard]] bool restsInStride(const TacticalActor& actor) noexcept;
 	// Drops what is left of a halted walk before another order of the player's:
 	// turning a merc who still holds a moving pose would walk the old route on.
 	// Also ends the moving pose itself when the route is finished: out of a crawl

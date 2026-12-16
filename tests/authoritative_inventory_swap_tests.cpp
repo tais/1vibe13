@@ -505,12 +505,13 @@ int main(int argc, char** argv)
 		!rejectsBusyState([&] { actor.animationActivity().paused() = TRUE; }, "paused native animation is preserved") ||
 		!rejectsBusyState([&] { actor.schedule().id() = 1; }, "assigned native schedule is preserved") ||
 		!rejectsBusyState([&] { actor.schedule().beginDoorContinuation(actor.position().gridNo()+1); }, "scheduled door continuation is preserved") ||
-		!rejectsBusyState([&] { actor.pathing().pathSize() = 1; actor.pathing().pathIndex() = 0; }, "unconsumed native route is preserved") ||
-		!rejectsBusyState([&] { actor.pathing().pathSize() = actor.pathing().pathIndex() = 1;
-			actor.pathing().finalDestinationGrid() = actor.position().gridNo()+1; }, "incomplete stopped route is preserved") ||
+		!rejectsBusyState([&] { actor.animationPlayback().state() = WALKING; actor.pathing().pathSize() = 1; actor.pathing().pathIndex() = 0; },
+			"the route of a merc who walks is preserved") ||
+		!rejectsBusyState([&] { actor.animationPlayback().state() = WALKING; actor.pathing().pathSize() = actor.pathing().pathIndex() = 1;
+			actor.pathing().finalDestinationGrid() = actor.position().gridNo()+1; }, "a walk between two parts of its route is preserved") ||
 		!rejectsBusyState([&] { actor.movement().waitForGrid(actor.position().gridNo()+1, 1); }, "delayed tile wait is preserved") ||
 		!rejectsBusyState([&] { actor.movement().setContinuedPath(actor.position().gridNo()+1); }, "continued route is preserved") ||
-		!rejectsBusyState([&] { actor.movement().paused() = TRUE; actor.pathing().pathSize() = 1; actor.pathing().pathIndex() = 0; },
+		!rejectsBusyState([&] { actor.animationPlayback().state() = WALKING; actor.movement().paused() = TRUE; actor.pathing().pathSize() = 1; actor.pathing().pathIndex() = 0; },
 			"paused movement with route left is preserved") ||
 		!rejectsBusyState([&] { actor.pendingAction().begin(1); }, "pending native action is preserved") ||
 		!rejectsBusyState([&] { actor.status().flags() |= SOLDIER_LOCKPENDINGACTIONCOUNTER; }, "pending-action lock is preserved") ||
@@ -671,6 +672,41 @@ int main(int argc, char** argv)
 				CHECK(actor.animationPlayback().state() == STANDING && !actor.animationIntent().hasPendingAnimation(),
 					"and stands at ease with the other item in the hand");
 			}
+
+		// A merc halted on the way in a battle (an enemy came into sight, the
+		// points ran out) may change what they hold, in the moving pose or an
+		// idle one. What is left of the walk stays as it was.
+		gubAnimSurfaceIndex[REGMALE][WALKING] = 0;
+		gubAnimSurfaceItemSubIndex[REGMALE][WALKING] = INVALID_ANIMATION;
+		const UINT32 retainedTacticalFlags = gTacticalStatus.uiFlags;
+		gTacticalStatus.uiFlags |= TURNBASED | INCOMBAT;
+		for (const UINT16 pose : {UINT16(WALKING), UINT16(STANDING)})
+			for (const auto [from, into] : {std::pair{HANDPOS, BIGPOCK2POS}, std::pair{BIGPOCK2POS, HANDPOS}})
+			{
+				const auto onTheWay = [&](bool halted) {
+					actor.animationPlayback().state() = pose;
+					actor.animationIntent() = idleIntent; actor.animationActivity() = idleActivity;
+					actor.actionPoints().current() = 20;
+					actor.movement() = idleMovement; actor.pathing() = idlePath;
+					actor.pathing().pathSize() = 4; actor.pathing().pathIndex() = 1;
+					actor.pathing().finalDestinationGrid() = actor.position().gridNo() + 3;
+					actor.movement().setOutOfActionPoints(halted);
+				};
+				SwapInventorySlotsCommand halfway;
+				onTheWay(false);
+				CHECK(pose == STANDING || !PrepareSwapInventorySlotsCommand(id, from, into, halfway),
+					"a merc who still walks finishes the walk first");
+				onTheWay(true);
+				CHECK(PrepareSwapInventorySlotsCommand(id, from, into, halfway) && halfway.expectedAnimationState == pose &&
+					dispatch(halfway).status == SimulationCommandDispatchStatus::Applied &&
+					CaptureInventorySwapObjectState(id, into) == original && IsJa2TacticalWorldIntegrityValid(),
+					"a merc halted on the way takes an item out of the hand and into it");
+				CHECK(actor.pathing().pathIndex() == 1 && actor.pathing().pathSize() == 4 &&
+					actor.pathing().finalDestinationGrid() == actor.position().gridNo() + 3,
+					"and what is left of the walk is as it was");
+			}
+		gTacticalStatus.uiFlags = retainedTacticalFlags;
+		actor.movement() = idleMovement; actor.pathing() = idlePath;
 		gusNothingBreath[REGMALE] = retainedEmptyHandStand;
 
 		// Unsettled fire-ready and weapon transitions are still not idle.

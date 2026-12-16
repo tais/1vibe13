@@ -8,6 +8,12 @@ away through the real world-click path. The server validates the running
 movement mode against the live merc (stock isValidMovementMode); both clients
 then show the merc in the stock RUNNING animation during the move, and it
 arrives. Controller input, not physical OS input or painted pixels.
+
+With --turn-back the merc walks instead, and on the way the player sends them
+back to where they came from. Stock takes such a click in real time at once: the
+merc turns around from the tile they are stepping onto, both clients see them
+come back, and they never reach the first tile. On the way home the player
+presses the crouch key: the merc goes on crouched, without a new order to walk.
 """
 import argparse
 import json
@@ -27,7 +33,9 @@ from full_engine_coop_installed_process_smoke import (
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNING = 6
-STANDING_STANCE = 1
+STANDING_STANCE, CROUCHED_STANCE = 1, 2
+WALKING = (0, 331)      # upright, and with the weapon raised; not the jump over a fence
+TURN_AFTER = 3          # tiles from home when the merc is sent back, so there is a way left to crouch on
 OFFSETS = [(dr, dc) for distance in (6, 5, 7) for dr, dc in
            ((0, distance), (distance, 0), (0, -distance), (-distance, 0), (distance, distance), (-distance, -distance))]
 
@@ -38,6 +46,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
     parser.add_argument("--timeout-seconds", type=float, default=300)
+    parser.add_argument("--turn-back", action="store_true", help="send a walking merc back while they are on the way")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
@@ -65,6 +74,93 @@ def standing_merc(state, owner_index):
         if identity in assigned and actor["life"] > 0 and actor["stance"] == STANDING_STANCE and actor["pose"]:
             return identity
     return None
+
+
+def tiles_between(columns, first, second):
+    return max(abs(first // columns - second // columns), abs(first % columns - second % columns))
+
+
+def send_move(probe, guard, deadline, merc, target):
+    reply = probe.receive(probe.send("MOVE", *merc, target), ("move", "error"), deadline, guard)
+    return reply.get("command") if reply.get("kind") == "move" and reply.get("submitted") else None
+
+
+def applied(state, command):
+    """True once the server applied the order, False when it refused it, None while it is out."""
+    receipt = state.get("receipt") or {}
+    if receipt.get("command") != command or receipt.get("status") not in (2, 3, 4, 5):
+        return None
+    return receipt["status"] == 3
+
+
+def turn_back(probes, guard, owner, timeout):
+    """Walk a merc off, send them back on the way, and follow them home on both clients."""
+    deadline = time.monotonic() + timeout
+    attempts = []
+    while time.monotonic() < deadline and len(attempts) < 12:
+        states = _states(probes, deadline, guard)
+        if any(state["outstanding"] for state in states):
+            time.sleep(0.2)
+            continue
+        merc = standing_merc(states[owner], owner)
+        if not merc:
+            raise SmokeFailure("the player has no standing merc to walk with")
+        home = _actor(states[owner], merc)["grid"]
+        options = [target for target in destinations(states[owner], merc) if target not in
+                   {attempt["target"] for attempt in attempts}]
+        if not options:
+            break
+        attempt = {"merc": list(merc), "home": home, "target": options[0]}
+        attempts.append(attempt)
+        command = send_move(probes[owner], guard, deadline, merc, options[0])
+        until = min(deadline, time.monotonic() + 20)
+        while command is not None and time.monotonic() < until:
+            state = _states(probes, deadline, guard)[owner]
+            if applied(state, command) is False:
+                break
+            now = _actor(state, merc)
+            if applied(state, command) and now["animation"] in WALKING and \
+                    tiles_between(state["columns"], now["grid"], home) >= TURN_AFTER:
+                return follow_home(probes, guard, owner, deadline, merc, attempt, attempts)
+            time.sleep(0.02)
+    raise SmokeFailure(f"no merc set out in {len(attempts)} attempts: {attempts}")
+
+
+def follow_home(probes, guard, owner, deadline, merc, attempt, attempts):
+    attempt["turned_at"] = _actor(_states(probes, deadline, guard)[owner], merc)["grid"]
+    command = send_move(probes[owner], guard, deadline, merc, attempt["home"])
+    if command is None:
+        raise SmokeFailure(f"the client did not send the order back: {attempt}")
+    seen, taken, crouch, crouched = [], None, None, None
+    while time.monotonic() < deadline:
+        states = _states(probes, deadline, guard)
+        grids = [_actor(state, merc)["grid"] for state in states]
+        now = _actor(states[owner], merc)
+        if not seen or seen[-1] != [now["grid"], now["animation"], now["stance"]]:
+            seen.append([now["grid"], now["animation"], now["stance"]])
+        attempt["path"] = seen
+        taken = applied(states[owner], command) if taken is None else taken
+        if taken is False:
+            raise SmokeFailure(f"the server refused the order back while the merc walked: {states[owner]['receipt']} {attempt}")
+        if attempt["target"] in grids:
+            raise SmokeFailure(f"the merc went on to the first tile: {attempt}")
+        if taken and crouch is None and grids[owner] != attempt["home"] and not states[owner]["outstanding"]:
+            reply = probes[owner].receive(probes[owner].send("CROUCH", *merc), ("crouch", "error"), deadline, guard)
+            if not reply.get("submitted"):
+                raise SmokeFailure(f"the client did not send the crouch key: {reply} {attempt}")
+            crouch, attempt["crouched_at"] = reply["command"], grids[owner]
+        if crouch is not None and crouched is None:
+            crouched = applied(states[owner], crouch)
+            if crouched is False:
+                raise SmokeFailure(f"the server refused to crouch on the way: {states[owner]['receipt']} {attempt}")
+            stopped = time.monotonic() + 10
+        if crouched and all(grid == attempt["home"] for grid in grids) and \
+                all(_actor(state, merc)["stance"] == CROUCHED_STANCE for state in states):
+            return {"turned_back": attempt, "attempts": len(attempts)}
+        if crouched and time.monotonic() > stopped:
+            raise SmokeFailure(f"the merc did not go home crouched within ten seconds: at {grids[owner]}, {attempt}")
+        time.sleep(0.02)
+    raise SmokeFailure(f"the merc never came back: {attempt}")
 
 
 def main(argv=None):
@@ -106,6 +202,14 @@ def main(argv=None):
             time.sleep(0.2)
         time.sleep(3)
         owner = 0
+        if args.turn_back:
+            evidence.update(turn_back(probes, guard, owner, timeout))
+            for client in clients:
+                supervisor.stop(client, expected_exit=0, timeout_seconds=30)
+            evidence["passed"] = True
+            print(f"PASS: a merc on the way to another tile was sent back in mid-walk and came home crouched on both clients "
+                  f"({evidence['turned_back']}).", flush=True)
+            return 0
         toggle = probes[owner].receive(probes[owner].send("RUN_TOGGLE"), "run_toggle", deadline, guard)
         if toggle.get("running") is not True:
             raise SmokeFailure(f"the run toggle did not turn on: {toggle}")

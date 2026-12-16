@@ -12094,9 +12094,9 @@ stores and finds no further way there. After a quiet battle the whole squad can
 end like that, and then nobody could be told to walk any more. They take a new
 order now, as in stock.
 
-Not changed: first aid, a pickup and moving items are still refused for such a
-merc until they get a walk, stance or turn order. A merc walking in real time
-still refuses another destination until they arrive.
+First aid, a pickup and moving items were still refused for such a merc, and so was
+another destination for a merc walking in real time. Both are gone: see "A merc on the
+way took no other order".
 
 Tests: `native_coop_move_preflight` halts a real walk and then gives each order.
 Without the change the turn order alone walks the merc two tiles on, for 10
@@ -12468,3 +12468,40 @@ the squad leaves. Negative controls: the client from before (`-uep9k3ym`) never 
 box; the server from before the second change (`-us46n9kz`) refuses the patient. Found
 by `ja2-coop-drassen-leg-t3a1blgr`, the first trip to Drassen after a starter battle
 that was really fought.
+
+### A merc on the way took no other order
+
+Two kinds of orders were still refused where stock takes them.
+
+**Walking in real time.** A merc on the way to one tile refused a click on another until
+they arrived, and a stance key stopped them where they were. In stock the new click wins:
+the merc finishes the step they are taking and goes on from there, and a stance key
+changes how they walk on. The server does the same now
+(`TacticalActorRouteExecution::redirectable`). It plans the new way from the tile the merc
+is stepping onto, as stock's own path request does for someone who moves. A merc in the
+middle of a jump over a fence still finishes the jump first. In a battle's turn nothing
+changes: there the walk ends first, as in stock.
+
+**Halted on the way in a battle.** When an enemy comes in sight or the points run out, the
+merc stands in the stride they stopped in, often until the next turn. Stock lets them
+change what they hold, drop, pick up, hand over, unload, attach, use an item, climb, use
+a door and give first aid from there; the server refused all of it until the merc got a
+walk, stance or turn order. They may now (`restsInStride`, the four pose checks in
+`Simulation Commands.cpp`). The rest of the old walk stays theirs, as in stock, except
+that first aid, a door and a climb end it first: those begin at the middle of the tile.
+The same goes for the last stride a merc keeps at the end of a walk in a battle.
+
+Tests: `native_coop_move_preflight` (a new goal on both halves of a stride, walking and
+running; crouching on the way, in a turn, and on a frame of the stride that does not
+move), `authoritative_inventory_swap`, `_transfer`, `_ground_drop`, `_ground_pickup` and
+`ja2_headless_authoritative_first_aid` (halted: yes, walking: no). With the old rules each
+of them fails. Installed:
+
+- `full_engine_coop_installed_running.py --turn-back`: a walking merc is sent back, crouches
+  on the way and comes home crouched on both clients (four runs, `ja2-coop-running-8hjqit5v`). The
+  server from before refuses the order back (`-ejne069d`); without the stance part the
+  merc stops (`-bbien6_0`).
+- `full_engine_coop_installed_fought_battle.py --items-on-the-way`: in a real battle a merc
+  sent farther than their points reach changes what they hold on the next turn and changes
+  it back, without walking on (`ja2-coop-fought-battle-89oqzs3o`). The server from before
+  refuses (`-hzgmojo3`).

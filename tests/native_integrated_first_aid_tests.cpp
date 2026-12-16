@@ -757,8 +757,9 @@ int main(int argc, char** argv)
 			"turning to shoot cannot be overwritten by medical startup");
 		rejectsPending([&]{medic.pathing().desiredDirection()=NORTH;},[&]{medic.pathing().desiredDirection()=SOUTH;},
 			"unfinished native orientation cannot be replaced by medical rotation");
-		rejectsPending([&]{patient.pathing().pathSize()=1;},[&]{patient.pathing().pathSize()=0;},
-			"patient unconsumed route rejects without cancelling movement or associating services");
+		rejectsPending([&]{patient.animationPlayback().state()=WALKING;patient.pathing().pathSize()=1;},
+			[&]{patient.animationPlayback().state()=patientPose;patient.pathing().pathSize()=0;},
+			"a patient who walks rejects without cancelling movement or associating services");
 		const auto idlePatientIntent = patient.animationIntent();
 		rejectsPending([&]{patient.animationIntent().queueStance(ANIM_PRONE);},[&]{patient.animationIntent()=idlePatientIntent;},
 			"pending recipient stance is preserved without service association");

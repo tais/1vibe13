@@ -12,6 +12,8 @@ Then the server is stopped in the won sector: it returns to the map and saves.
 With --stop-at-turn, --stop-after-a-death or --stop-in-real-time it is also
 stopped once during the fight, which it saves; a new server resumes that battle, both clients come back,
 and the players fight on from there.
+With --items-on-the-way it ends early instead: a merc sent farther than their
+points reach changes what they hold on the next turn, still on the way.
 Orders go through the client's normal controller; this is not physical OS input
 or pixels.
 """
@@ -25,6 +27,7 @@ from full_engine_coop_installed_battle_resume import (
     RUN_ROOT_SOURCES, battle_view, resume_battle, stop_and_save_battle,
 )
 from full_engine_coop_installed_campaign import checkpoint_record, qualification_guard
+from full_engine_coop_installed_inventory import HAND, _candidate, _inventories
 from full_engine_coop_installed_movement import _Probe, _states
 from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors
 from full_engine_coop_installed_process_smoke import (
@@ -54,6 +57,7 @@ STRIDE = 5              # tiles walked towards an enemy before looking again
 STEP = 8                # points: what a step costs at most on open ground, standing
 RESERVE = 40            # points kept when walking, so the merc can still react in the enemy's turn
 PATIENCE = 2            # turns without a shot before anyone walks closer: the enemy usually comes
+FAR_WALK = 25           # tiles; more than a turn's points
 PROBE_REQUESTS = 9000   # a client's question numbers start again before they run out (10000)
 
 
@@ -73,6 +77,8 @@ def parse_arguments(argv=None):
                        help="the same in the players' first turn with a body on the ground")
     pause.add_argument("--stop-in-real-time", action="store_true",
                        help="the same the first time the battle drops back to real time")
+    pause.add_argument("--items-on-the-way", action="store_true",
+                       help="only check that a merc halted on the way may change what they hold")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
@@ -237,7 +243,7 @@ class Fight:
         """Give one order and wait for the server's answer: "applied", "stale" or "refused"; "not sent" when the
         client itself sees that it cannot be (too few points)."""
         kind = {"FIRE": "fire", "MOVE": "move", "RELOAD": "reload", "CROUCH": "crouch", "ENDTURN": "endturn",
-                "PASS_INTERRUPT": "pass_interrupt"}[verb]
+                "SWAP": "swap", "PASS_INTERRUPT": "pass_interrupt"}[verb]
         probe = self.probes[sender]
         reply = probe.receive(probe.send(verb, *arguments), (kind, "error"), self.deadline, self.guard)
         if not reply.get("submitted"):
@@ -480,6 +486,65 @@ class Fight:
         raise SmokeFailure(f"the battle did not end in time: {json.dumps(self.record)}")
 
 
+def items_on_the_way(fight):
+    """In the players' turn a merc sets out farther than their points reach. On the next one they change what they
+    hold and change it back, and stay where they were halted. Returns what was seen."""
+    def players_turn(after=0):
+        fight.stop_when = stop_in_turn(after + 1)
+        fight.run()
+        if fight.record["outcome"]:
+            raise SmokeFailure(f"the battle was over before the merc was halted: {json.dumps(fight.record)}")
+        return fight.states
+
+    states = players_turn()
+    until = min(fight.deadline, time.monotonic() + 20)
+    while (choice := _candidate(states)) is None:
+        if time.monotonic() > until:
+            raise SmokeFailure("no merc holds one thing and carries another to swap it with")
+        states = fight.settle() or states
+    sender, identity, pocket, _, _ = choice
+    merc = next(actor for actor in own_mercs(states[sender]) if key(actor) == identity)
+    columns, rows = states[0]["columns"], states[0]["rows"]
+    goal = towards(columns, merc["grid"], rows // 2 * columns + columns // 2, FAR_WALK)
+    if not fight.walk(sender, merc, goal, columns):
+        raise SmokeFailure("the merc could not set out")
+    fight.stand_still(sender, merc)
+    for player, state in enumerate(fight.settle() or states):
+        for other in own_mercs(state)[:1]:
+            fight.order(player, "ENDTURN", *key(other))
+    states = players_turn(fight.record["turns"])
+    halted = next((actor for actor in own_mercs(states[sender]) if key(actor) == identity), None)
+    if halted is None or halted["grid"] == merc["grid"] or distance(columns, halted["grid"], goal) <= 2:
+        raise SmokeFailure(f"the merc was not halted on the way: from {merc['grid']} to {goal}, now {halted}")
+    seen = {"merc": list(identity), "from": merc["grid"], "to": goal, "halted_at": halted["grid"],
+            "animation": halted["animation"], "swaps": []}
+    for _ in range(2):      # out of the hand, and back
+        before = _inventories(states)[sender][identity]
+        result = fight.order(sender, "SWAP", *identity, HAND, pocket, before["revision"])
+        if result == "stale":
+            before = _inventories(fight.settle())[sender][identity]
+            result = fight.order(sender, "SWAP", *identity, HAND, pocket, before["revision"])
+        if result != "applied":
+            raise SmokeFailure(f"a merc halted on the way may not change what they hold: {result} {fight.record['refusals']}")
+        held, kept = before["slots"][HAND]["item"], before["slots"][pocket]["item"]
+        until = time.monotonic() + 10
+        while time.monotonic() < until:
+            states = fight.settle() or states
+            slots = _inventories(states)[sender][identity]["slots"]
+            if (slots[HAND]["item"], slots[pocket]["item"]) == (kept, held):
+                break
+            time.sleep(0.1)
+        else:
+            raise SmokeFailure("the swap was accepted but the player's view did not change")
+        time.sleep(2)
+        states = fight.settle() or states
+        now = next(actor for actor in own_mercs(states[sender]) if key(actor) == identity)
+        if now["grid"] != halted["grid"]:
+            raise SmokeFailure(f"the merc walked on after the swap: {halted['grid']} to {now['grid']}")
+        seen["swaps"].append({"held": held, "now_held": kept, "ap": now["ap"], "animation": now["animation"]})
+    return seen
+
+
 def stop_in_turn(turn):
     """The players' turn `turn` or a later one, outside an interrupt."""
     return lambda state, record: record["turns"] >= turn and state["in_combat"] and state["turn_based"] and \
@@ -532,6 +597,12 @@ def main(argv=None):
         battle = evidence["battle"] = {}
         started = time.monotonic()
         fight = Fight([_Probe(client) for client in clients], guard, server, args.battle_seconds, battle)
+        if args.items_on_the_way:
+            seen = evidence["items_on_the_way"] = items_on_the_way(fight)
+            evidence["passed"] = True
+            print(f"PASS: a merc sent from {seen['from']} to {seen['to']} and halted at {seen['halted_at']} changed what "
+                  f"they hold and changed it back on the next turn.", flush=True)
+            return 0
         if args.stop_at_turn or args.stop_after_a_death or args.stop_in_real_time:
             fight.stop_when = stop_in_turn(args.stop_at_turn) if args.stop_at_turn else \
                 stop_after_a_death if args.stop_after_a_death else stop_in_real_time

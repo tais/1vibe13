@@ -5464,8 +5464,9 @@ require_ordered_fragments(coop_use_item_server_source
 # 5.5 self-aid: the medic may be its own patient on its own tile (the stock
 # action-grid search returns that tile and the current facing). Both settled-
 # pose gates accept the stock halted flag on a settled merc (stock clears it
-# when the next animation starts); the pose and empty-route checks still
-# refuse a merc halted mid-stride.
+# when the next animation starts). A merc halted on the way may handle items
+# and give first aid too, also while they hold the stride they stopped in; a
+# merc who still walks may not.
 file(READ "${SOURCE_ROOT}/Engine/Adapters/JA2/SimulationCommand.h" coop_self_aid_command_header)
 require_ordered_fragments(coop_self_aid_command_header
   "A first aid must be self-aid on the medic's own tile or aid on another tile"
@@ -5474,11 +5475,13 @@ require_ordered_fragments(coop_self_aid_command_header
 require_ordered_fragments(coop_traverse_command_source
   "Settled-pose gates must accept the stock halted flag and self-aid must keep the medic's facing"
   "bool InventorySwapPoseReady(const TacticalActor& actor) noexcept"
+  "if (!IsSettledIdleOrAimPose(animation) && !TacticalActorRouteExecution::restsInStride(actor))"
+  "const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);"
   "// as idle and clears the flag when the next animation starts."
-  "!movement.delayed() && !TacticalActorRouteExecution::movementPausedEnRoute(actor) &&"
+  "!movement.delayed() && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&"
   "bool FirstAidStartPoseReady(const TacticalActor& actor) noexcept"
   "// as idle and clears the flag when the next animation starts."
-  "!movement.delayed() && !TacticalActorRouteExecution::movementPausedEnRoute(actor) &&"
+  "!movement.delayed() && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&"
   "bool ResolveFirstAidActionTile(TacticalActor& medic, const TacticalActor& patient,"
   "if (&medic == &patient)"
   "direction = medic.position().direction();"
@@ -9024,14 +9027,25 @@ require_ordered_fragments(coop_aid_walk_route_source
   "const bool halted = IsJa2TacticalTurnBasedCombat() ? !moving || movement.outOfActionPoints()"
   ": !moving && (arrived || rests)"
   "!movement.delayed() && !movement.delayedByNetwork() && !movement.continuedPathValid() &&"
+  "bool TacticalActorRouteExecution::restsInStride(const TacticalActor& actor) noexcept"
+  "(gAnimControl[animationState].uiFlags & ANIM_MOVING) != 0 &&"
+  "(haltedEnRoute(actor) || retainedLocomotionAtDestination(actor));"
+  "bool TacticalActorRouteExecution::redirectable(const TacticalActor& actor) noexcept"
+  "return !IsJa2TacticalCombatActive() && animationState < NUMANIMATIONSTATES &&"
+  "(gAnimControl[animationState].uiFlags & ANIM_MOVING) != 0 &&"
+  "path.pathIndex() < path.pathSize() &&"
   "bool TacticalActorRouteExecution::movementPausedEnRoute(const TacticalActor& actor) noexcept"
+  "const bool redirected = redirectable(actor);"
+  "if (destinationGrid == (redirected ? actor.pathing().destinationGrid() : actor.position().gridNo()))"
   "const bool halted = haltedEnRoute(actor);"
-  "if (!halted && movementPausedEnRoute(actor)) return reject(TacticalMoveFailure::MovementPaused);"
-  "if (pathIndex < pathSize && !halted) return reject(TacticalMoveFailure::PathUnconsumed);"
+  "if (!halted && !redirected && movementPausedEnRoute(actor)) return reject(TacticalMoveFailure::MovementPaused);"
+  "if (pathIndex < pathSize && !halted && !redirected) return reject(TacticalMoveFailure::PathUnconsumed);"
   "const bool retainedLocomotion = retainedLocomotionAtDestination(actor);"
   "const bool cowering = TacticalActorConditions::isCowering(actor) &&"
   "actor.identity().bodyType() <= REGFEMALE && actor.roster().team() == gbPlayerNum;"
-  "if (!idleStance && !completedLocomotion && !retainedLocomotion && !haltedStride && !cowering)")
+  "if (!idleStance && !completedLocomotion && !retainedLocomotion && !haltedStride && !cowering && !redirected)"
+  "const StepTargetScope from(actor, redirected);"
+  "if (!FindBestPathForMoveAdmission(actor, destinationGrid,")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientAidWalk.h" coop_aid_walk_model_source)
 require_ordered_fragments(coop_aid_walk_model_source
   "The aid walk must wait for the applied walk and a still, settled medic beside the patient, then send once"
@@ -9370,7 +9384,7 @@ require_ordered_fragments(coop_stale_pause_route_source
   "bool TacticalActorRouteExecution::movementPausedEnRoute(const TacticalActor& actor) noexcept"
   "(path.pathIndex() < path.pathSize() ||"
   "(path.pathSize() != 0 && path.finalDestinationGrid() != actor.position().gridNo()));"
-  "if (!halted && movementPausedEnRoute(actor)) return reject(TacticalMoveFailure::MovementPaused);")
+  "if (!halted && !redirected && movementPausedEnRoute(actor)) return reject(TacticalMoveFailure::MovementPaused);")
 # 10.4 (mouse): stock's mouse scrolling (ScrollWorld). The mouse resting on a
 # screen edge scrolls the view after stock's start wait, step by step, until
 # the map's limit (where the exit arrows take over); never under the door menu
@@ -20134,13 +20148,12 @@ extract_brace_bounded_slice(dedicated_live_simulation_command_code
   native_first_aid_pose_slice "Cannot bound native medical pose preflight")
 require_ordered_fragments(native_first_aid_pose_slice
   "Native medical startup must exclude active traversal and pending native work"
-  "if (!IsSettledIdleOrAimPose(animation) &&"
-  "!TacticalActorRouteExecution::retainedLocomotionAtDestination(actor))"
-  "return false" "!intent.hasPendingAnimation()" "!intent.hasPendingStance()"
+  "if (!IsSettledIdleOrAimPose(animation) && !TacticalActorRouteExecution::restsInStride(actor))"
+  "return false" "const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);" "!intent.hasPendingAnimation()" "!intent.hasPendingStance()"
   "!activity.turningToShoot()" "!actor.pendingAction().active()"
   "!actor.schedule().assigned()" "!movement.continuedPathValid()"
   "path.desiredDirection() == actor.position().direction()"
-  "path.pathIndex() == path.pathSize()" "!actor.service().hasPartner()")
+  "(halted || (path.pathIndex() == path.pathSize() &&" "!actor.service().hasPartner()")
 # The merc who needs aid most lies in the pose they fell in, which is no idle pose.
 extract_brace_bounded_slice(dedicated_live_simulation_command_code
   "bool FirstAidPatientReady(const TacticalActor& patient) noexcept"
@@ -20599,7 +20612,7 @@ require_ordered_fragments(dedicated_live_door_actor_eligible_slice
   "soldier.animationIntent().hasPendingAnimation()"
   "CanBeginWorldObjectInteraction(soldier)"
   "ANIM_MOVING | ANIM_SPECIALMOVE | ANIM_FIRE"
-  "TacticalActorRouteExecution::retainedLocomotionAtDestination(soldier)")
+  "TacticalActorRouteExecution::restsInStride(soldier)")
 # A sneaking merc uses doors as in stock, which rolls for a quiet one.
 string(FIND "${dedicated_live_door_actor_eligible_slice}" "stealthMode" door_refuses_a_sneaking_merc)
 if(NOT door_refuses_a_sneaking_merc EQUAL -1)
@@ -52349,6 +52362,8 @@ file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_halted_order_so
 require_ordered_fragments(coop_halted_order_source
   "Every co-op order that turns or poses a merc must first end what is left of a halted walk"
   "std::is_same<Command, ChangeStanceCommand>::value"
+  "if (TacticalActorRouteExecution::redirectable(*soldier))"
+  "ContinueWalkInStance(*soldier, value.stance);"
   "(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);"
   "(void)TacticalActorOrientation::changeStance(*soldier, value.stance);"
   "std::is_same<Command, AimedFirearmAttackCommand>::value"
@@ -52366,6 +52381,22 @@ require_ordered_fragments(coop_halted_order_source
   "if (!ResolveAuthoritativeMeleeAttack(value, soldier, target, plan))"
   "(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);"
   "const UINT8 previousAction = soldier->pendingAction().action();")
+
+require_ordered_fragments(coop_halted_order_source
+  "First aid must end what is left of the medic's halted walk before it begins"
+  "if (!ResolveBeginFirstAid(value, medic, patient))"
+  "(void)TacticalActorRouteExecution::endHaltedRoute(*medic);"
+  "if (!TacticalActorMedicalSession::beginFirstAid(")
+# The pose check of drops, pickups and hand-overs takes a merc who rests in a
+# stride, never one who walks.
+extract_brace_bounded_slice(coop_halted_order_source
+  "bool FirstAidPoseReady(const TacticalActor& actor) noexcept"
+  coop_item_pose_slice "Cannot bound the item orders' pose check")
+require_ordered_fragments(coop_item_pose_slice
+  "A drop, a pickup and a hand-over must take a merc halted on the way but not a walking one"
+  "(ANIM_SPECIALMOVE | ANIM_FIRE)) == 0 &&"
+  "((gAnimControl[animation].uiFlags & ANIM_MOVING) == 0 ||"
+  "TacticalActorRouteExecution::restsInStride(actor)) &&")
 
 # Someone lying down covers more than their own tile, and stock strikes at the
 # one beside the attacker. A strike refused there left the battle waiting for it.

@@ -619,6 +619,17 @@ int main(int argc, char** argv)
 			actor.animationPlayback().state() = busy;
 			rejected("unsettled fire-ready and firing poses cannot pick up");
 		}
+		const auto movement = actor.movement(); const auto pathing = actor.pathing();
+		actor.animationPlayback().state() = WALKING;
+		actor.pathing().pathSize() = 4; actor.pathing().pathIndex() = 1;
+		actor.pathing().finalDestinationGrid() = actor.position().gridNo() + 3;
+		rejected("a merc who still walks cannot pick up");
+		actor.movement().setOutOfActionPoints(true);
+		AuthoritativePickupWorldItemCommand halfway;
+		CHECK(PrepareAuthoritativePickupWorldItemCommand(actorId, itemId, BIGPOCK2POS, halfway) &&
+			halfway.expectedAnimationState == WALKING && !destination.exists(),
+			"a merc halted on the way prepares a pickup from their own tile");
+		actor.movement() = movement; actor.pathing() = pathing;
 		actor.animationPlayback().state() = CROUCHING;
 	}
 	actor.position().gridNo() = origin + 1;

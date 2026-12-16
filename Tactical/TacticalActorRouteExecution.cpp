@@ -696,6 +696,25 @@ bool TacticalActorRouteExecution::retainedLocomotionAtDestination(const Tactical
 
 namespace
 {
+// The tile a merc on the move is stepping onto, for as long as a probe looks
+// for the way from there (requestPath plans a redirected route the same way).
+class StepTargetScope
+{
+public:
+	StepTargetScope(TacticalActor& actor, bool active) noexcept
+		: actor_(actor), saved_(actor.position().gridNo())
+	{
+		if (active) actor_.position().gridNo() = actor_.pathing().destinationGrid();
+	}
+	~StepTargetScope() { actor_.position().gridNo() = saved_; }
+	StepTargetScope(const StepTargetScope&) = delete;
+	StepTargetScope& operator=(const StepTargetScope&) = delete;
+
+private:
+	TacticalActor& actor_;
+	const INT32 saved_;
+};
+
 // Native movement can start from steady weapon-ready poses. FIREREADY
 // alone also marks active catch/knife work, so enumerate the idle poses.
 bool IdleStance(UINT16 animation) noexcept
@@ -735,6 +754,29 @@ bool TacticalActorRouteExecution::haltedEnRoute(const TacticalActor& actor) noex
 		: !moving && (arrived || rests);
 	return halted &&
 		!movement.delayed() && !movement.delayedByNetwork() && !movement.continuedPathValid() &&
+		!movement.waitingForAction() && !movement.turnActive();
+}
+
+bool TacticalActorRouteExecution::restsInStride(const TacticalActor& actor) noexcept
+{
+	const UINT16 animationState = actor.animationPlayback().state();
+	return animationState < NUMANIMATIONSTATES &&
+		(gAnimControl[animationState].uiFlags & ANIM_MOVING) != 0 &&
+		(haltedEnRoute(actor) || retainedLocomotionAtDestination(actor));
+}
+
+bool TacticalActorRouteExecution::redirectable(const TacticalActor& actor) noexcept
+{
+	const UINT16 animationState = actor.animationPlayback().state();
+	const auto& path = actor.pathing();
+	const auto& movement = actor.movement();
+	return !IsJa2TacticalCombatActive() && animationState < NUMANIMATIONSTATES &&
+		(gAnimControl[animationState].uiFlags & ANIM_MOVING) != 0 &&
+		path.pathSize() <= MAX_PATH_LIST_SIZE && path.pathIndex() < path.pathSize() &&
+		path.finalDestinationGrid() != actor.position().gridNo() && !TileIsOutOfBounds(path.destinationGrid()) &&
+		// Every stride has frames that do not move (movementPaused); the walk goes on.
+		!movement.outOfActionPoints() && !movement.delayed() &&
+		!movement.delayedByNetwork() && !movement.continuedPathValid() &&
 		!movement.waitingForAction() && !movement.turnActive();
 }
 
@@ -825,7 +867,11 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	if (actor.collapseState().tactical()) return reject(TacticalMoveFailure::Collapsed);
 	if (gfGetNewPathThroughPeople) return reject(TacticalMoveFailure::ThroughPeoplePolicy);
 	if (TileIsOutOfBounds(destinationGrid)) return reject(TacticalMoveFailure::DestinationBounds);
-	if (destinationGrid == actor.position().gridNo()) return reject(TacticalMoveFailure::SameDestination);
+	// Stock's click in real time sends a merc who is on the move elsewhere: the
+	// new route goes on from the tile they are stepping onto.
+	const bool redirected = redirectable(actor);
+	if (destinationGrid == (redirected ? actor.pathing().destinationGrid() : actor.position().gridNo()))
+		return reject(TacticalMoveFailure::SameDestination);
 	// Stock's exit walk goes only to an exit tile, on the ground, forwards
 	// (SoldierOKForSectorExit: level 0; JumpIntoAdjacentSector: WALKING).
 	EXITGRID exit;
@@ -864,10 +910,11 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	if (actor.runtime().pendingAction.delayedDamage) return reject(TacticalMoveFailure::DelayedDamage);
 	if (actor.movement().waitingForAction()) return reject(TacticalMoveFailure::WaitingAction);
 	if (actor.movement().turnActive()) return reject(TacticalMoveFailure::MovementTurn);
-	if (actor.pathing().desiredDirection() != actor.position().direction()) return reject(TacticalMoveFailure::DirectionMismatch);
+	if (actor.pathing().desiredDirection() != actor.position().direction() && !redirected)
+		return reject(TacticalMoveFailure::DirectionMismatch);
 	// A halted merc's old route and its pause end with the new order, as in stock.
 	const bool halted = haltedEnRoute(actor);
-	if (!halted && movementPausedEnRoute(actor)) return reject(TacticalMoveFailure::MovementPaused);
+	if (!halted && !redirected && movementPausedEnRoute(actor)) return reject(TacticalMoveFailure::MovementPaused);
 	if (actor.movement().continuedPathValid()) return reject(TacticalMoveFailure::ContinuedPath);
 	if (actor.schedule().assigned()) return reject(TacticalMoveFailure::ScheduleAssigned);
 	if (actor.schedule().doorContinuationPending()) return reject(TacticalMoveFailure::ScheduleDoor);
@@ -877,7 +924,7 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	if (pathSize > MAX_PATH_LIST_SIZE) return reject(TacticalMoveFailure::PathSize);
 	if (pathIndex > MAX_PATH_LIST_SIZE) return reject(TacticalMoveFailure::PathIndex);
 	if (pathIndex > pathSize) return reject(TacticalMoveFailure::PathIndexAfterEnd);
-	if (pathIndex < pathSize && !halted) return reject(TacticalMoveFailure::PathUnconsumed);
+	if (pathIndex < pathSize && !halted && !redirected) return reject(TacticalMoveFailure::PathUnconsumed);
 	const bool idleStance = IdleStance(animationState);
 	// Turn-based JA2 can retain locomotion presentation after reaching the
 	// final tile. Other action/transition animations are not an idle boundary.
@@ -895,7 +942,7 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	const bool haltedStride = halted && (gAnimControl[animationState].uiFlags & ANIM_MOVING) != 0;
 	const bool cowering = TacticalActorConditions::isCowering(actor) &&
 		actor.identity().bodyType() <= REGFEMALE && actor.roster().team() == gbPlayerNum;
-	if (!idleStance && !completedLocomotion && !retainedLocomotion && !haltedStride && !cowering)
+	if (!idleStance && !completedLocomotion && !retainedLocomotion && !haltedStride && !cowering && !redirected)
 		return reject(TacticalMoveFailure::NonIdlePose);
 	// A stopped, exhausted tile-wait route can retain a destination it never
 	// reached. Permit a new explicit route only from an ordinary idle stance;
@@ -909,12 +956,13 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 		!TileIsOutOfBounds(movement.delayedCauseGrid());
 	if ((movement.delayed() ||
 		(pathSize != 0 && actor.pathing().finalDestinationGrid() != actor.position().gridNo())) &&
-		!stoppedTileWait && !halted)
+		!stoppedTileWait && !halted && !redirected)
 		return reject(TacticalMoveFailure::RetainedRoute);
 	// requestPath() only reports that a route/animation was accepted. The first
 	// native HandleGoto step (and its AP check) happens later, so capture the
 	// same first step here before allowing the command into the inbox.
 	UINT8 direction = 0;
+	const StepTargetScope from(actor, redirected);
 	TacticalMoveFailure probeFailure = TacticalMoveFailure::None;
 	if (!FindBestPathForMoveAdmission(actor, destinationGrid,
 		actor.position().level(), movementMode, direction, &probeFailure, exitGridPath)) return reject(probeFailure);
