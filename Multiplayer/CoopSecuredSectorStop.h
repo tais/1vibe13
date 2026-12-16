@@ -15,8 +15,10 @@ namespace CoopSession
 //
 // On the map a merc may be saying a line, which no checkpoint may hold either.
 // The line ends by itself in a few seconds, so the stop waits for it, up to a
-// deadline of its own. A decision the players owe does not end by itself: that
-// stop is immediate.
+// deadline of its own. The same goes for a box with a single button (the outcome
+// of a battle, a lost sector, a scene to skip): it leaves nothing to decide, so
+// the server presses it and waits until its consequences are in. A decision the
+// players owe does not end by itself: that stop is immediate.
 enum class CoopSecuredSectorStopStep : std::uint8_t { StopNow, BeginReturn, KeepReturning, WaitForLine };
 struct CoopSecuredSectorStopInput
 {
@@ -29,12 +31,14 @@ struct CoopSecuredSectorStopInput
 	bool strategicIdle = false;    // back on the map with its checkpoint committed
 	bool deadlinePassed = false;
 	bool talking = false;          // native dialogue is running or queued, and no decision is pending
+	bool answering = false;        // a box with a single button is open, and the server has pressed it
 	bool lineDeadlinePassed = false;
 };
 inline CoopSecuredSectorStopStep EvaluateCoopSecuredSectorStop(const CoopSecuredSectorStopInput& in) noexcept
 {
 	using Step = CoopSecuredSectorStopStep;
 	if (in.forced || !in.campaignEntered || in.failed) return Step::StopNow;
+	if (in.answering) return in.lineDeadlinePassed ? Step::StopNow : Step::WaitForLine;
 	if (in.strategicIdle) return in.talking && !in.lineDeadlinePassed ? Step::WaitForLine : Step::StopNow;
 	if (!in.returnActive) return in.securedSector || in.returning ? Step::BeginReturn : Step::StopNow;
 	if (in.deadlinePassed) return Step::StopNow;

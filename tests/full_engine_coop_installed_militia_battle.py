@@ -21,7 +21,7 @@ import time
 
 from full_engine_coop_installed_battle_notice import KEY_ENTER, OK_LABEL, scope, send_key, validate as validate_notice
 from full_engine_coop_installed_campaign import (
-    paired_query, qualification_guard, query, validate_action_result, validate_ui, wait_campaign_box,
+    checkpoint_record, paired_query, qualification_guard, query, validate_action_result, validate_ui, wait_campaign_box,
 )
 from full_engine_coop_installed_contracts import press_run, ready_campaigns
 from full_engine_coop_installed_exit_grid import seed_victory, wait_count
@@ -33,6 +33,7 @@ from full_engine_coop_installed_process_smoke import (
     client_command, free_loopback_port, installed_content_roots, log_text, make_private_directory, make_run_root,
     process_environment, selected_configuration, server_command, wait_for_marker, wait_for_markers,
 )
+from full_engine_coop_installed_secured_stop import halt
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
@@ -40,6 +41,10 @@ SEEDED_MARKER = "[co-op entry test] militia attack seeded"
 RESOLVED = re.compile(r"\[dedicated\] militia battle autoresolved: sector=(\d+),(\d+); outcome=(held|defeated); militia=(\d+); "
                       r"militia_lost=(\d+); enemies=(\d+); enemies_killed=(\d+); battle_seconds=(\d+); sector_lost=(\d)")
 CONTROL = re.compile(r"\[co-op entry test\] militia target enemy-controlled=(\d); message-box=(\d)")
+STOP_MARKERS = ("[dedicated] stop: the server closes the open battle notice",
+                "[dedicated] stop requested with a box open; waiting until it is closed",
+                "[dedicated] stop: nobody talks any more; stopping")
+STOP_FAILED = "[dedicated] final co-op checkpoint failed:"
 ACKNOWLEDGED_MARKER = "[dedicated] militia battle notice acknowledged"
 PROMOTION_ANSWERED = re.compile(r"\[dedicated\] native prompt answered OK \(map notice\): (.*)")
 HELD_OUTCOMES = ("held", "promoted", "held-loaded")
@@ -57,6 +62,8 @@ def parse_arguments(argv=None):
     parser.add_argument("--outcome", choices=("held", "promoted", "held-loaded", "defeated", "town-defeated",
                                               "town-taken"),
                         default="held")
+    parser.add_argument("--stop-at-notice", action="store_true",
+                        help="stop the server while the notice is open: it closes the box itself and saves")
     parser.add_argument("--timeout-seconds", type=float, default=300)
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
@@ -143,6 +150,17 @@ def run_until_notice(probes, guard, server, timeout, evidence):
     raise SmokeFailure(f"no militia battle notice reached both clients: {log_text(server)[-400:]}")
 
 
+def notice_text(view):
+    """What stock's OK box says: a battle the militia fought, or a sector the army took while nobody was there."""
+    sector = f"{chr(ord('A') + view['y'] - 1)}{view['x']}"
+    if view["outcome"] == SECTOR_LOST:
+        return f"Enemy forces have taken {sector}."
+    held = "held" if view["outcome"] == MILITIA_HELD else "were defeated"
+    return (f"Enemy forces attacked the militia at {sector}. The militia {held}: "
+            f"{view['militia_lost']} militia lost, {view['enemies_killed']} enemies killed."
+            f"{' Enemy forces have taken control of this sector.' if view['sector_control_lost'] else ''}")
+
+
 def acknowledge(probes, guard, views, sender, timeout, evidence):
     deadline = time.monotonic() + timeout
     before = query(probes[sender], "CAMPAIGN_UI", "campaign_ui", deadline, guard)
@@ -152,9 +170,7 @@ def acknowledge(probes, guard, views, sender, timeout, evidence):
     evidence["acknowledgement"] = record
     # Stock's OK box (11.25) tells the outcome; Enter answers it.
     view = views[sender]
-    held = "held" if view["outcome"] == MILITIA_HELD else "were defeated"
-    text = (f"Enemy forces attacked the militia at {chr(ord('A') + view['y'] - 1)}{view['x']}. The militia {held}: "
-            f"{view['militia_lost']} militia lost, {view['enemies_killed']} enemies killed.")
+    text = notice_text(view)
     shown = wait_campaign_box(lambda: query(probes[sender], "BATTLE_NOTICE_UI", "battle_notice_ui", deadline, guard),
                               "battle_notice_ui", validate_notice, scope, scope(view), deadline, text, (OK_LABEL,))
     record["box"] = deepcopy(shown["box"])
@@ -178,6 +194,30 @@ def acknowledge(probes, guard, views, sender, timeout, evidence):
             return
         time.sleep(0.1)
     raise SmokeFailure("the militia notice stayed visible after its acknowledgement")
+
+
+def stop_sequence_ok(text):
+    """The stop closed the open box, waited for it, and nothing failed."""
+    position = 0
+    for marker in STOP_MARKERS:
+        position = text.find(marker, position)
+        if position < 0:
+            return False
+    return STOP_FAILED not in text
+
+
+def stop_at_notice(supervisor, server, clients, run):
+    """SIGTERM while both players still see the box: the server closes it and saves the campaign on the map."""
+    before = checkpoint_record(run / "server-state")
+    supervisor.stop(server, expected_exit=0, timeout_seconds=120)
+    if not stop_sequence_ok(log_text(server)):
+        raise SmokeFailure("the stop did not close the open notice and save")
+    for client in clients:
+        halt(client)
+    final = checkpoint_record(run / "server-state")
+    if final["generation"] <= before["generation"] or final["save_header"]["world_loaded"]:
+        raise SmokeFailure(f"no newer map save: {before['generation']} -> {final['generation']}")
+    return {"before": before["generation"], "after": final["generation"]}
 
 
 def main(argv=None):
@@ -264,6 +304,12 @@ def main(argv=None):
             raise SmokeFailure("the clock moved while the militia notice awaited acknowledgement")
         evidence["held_world_seconds"] = held[0]["world_seconds"]
 
+        if args.stop_at_notice:
+            evidence["stop"] = stop_at_notice(supervisor, server, clients, run)
+            evidence["passed"] = True
+            print(f"PASS: stopped with the notice of {args.outcome} open, the server closed the box itself and saved "
+                  f"checkpoint {evidence['stop']['after']}.", flush=True)
+            return 0
         acknowledge(probes, guard, views, 1 - leader, timeout, evidence)
         wait_for_marker(server, ACKNOWLEDGED_MARKER, timeout)
         start = still[0]["world_seconds"]

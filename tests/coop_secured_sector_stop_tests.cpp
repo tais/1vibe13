@@ -48,6 +48,23 @@ int main()
 	changed = map; changed.strategicIdle = false;
 	CHECK(EvaluateCoopSecuredSectorStop(changed) == Step::StopNow, "a line elsewhere than on the map changes nothing");
 
+	// A box with a single button is open; the server has pressed it.
+	for (const bool onTheMap : {true, false})
+	{
+		CoopSecuredSectorStopInput box;
+		box.campaignEntered = box.answering = true; box.strategicIdle = onTheMap;
+		CHECK(EvaluateCoopSecuredSectorStop(box) == Step::WaitForLine, "the stop waits until the box is gone, also after a lost battle");
+		changed = box; changed.lineDeadlinePassed = true;
+		CHECK(EvaluateCoopSecuredSectorStop(changed) == Step::StopNow, "a box that does not go does not hold the stop");
+		changed = box; changed.forced = true;
+		CHECK(EvaluateCoopSecuredSectorStop(changed) == Step::StopNow, "a second signal does not wait for a box");
+		changed = box; changed.failed = true;
+		CHECK(EvaluateCoopSecuredSectorStop(changed) == Step::StopNow, "nor does a failed runtime");
+		changed = box; changed.answering = false; changed.returning = !onTheMap;
+		CHECK(EvaluateCoopSecuredSectorStop(changed) == (onTheMap ? Step::StopNow : Step::BeginReturn),
+			"then the stop goes on, from a lost battle over the way back to the map");
+	}
+
 	// A loaded sector with enemies about.
 	using Battle = CoopBattleStopStep;
 	CoopBattleStopInput battle;

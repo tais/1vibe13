@@ -11989,9 +11989,15 @@ saves. No time passes meanwhile. The wait ends after 60 seconds at most, and a
 second Ctrl-C stops at once, both with the last save as before. A stop in a won
 sector, which first returns to the map, waits there in the same way.
 
-Not changed: a decision the players still owe (a battle, a surrender offer, a
-notice, a scene) does not end by itself, so such a stop does not wait, and its
-final save is still refused (plan item 6.5).
+A box with a single button (a battle's outcome, a lost sector, a scene to skip)
+holds a save in the same way, and leaves nothing to decide. A stop presses that
+button itself, as a player would, waits until the consequences are in (a skipped
+scene can send an army), and then saves. The same 60 seconds and the same second
+Ctrl-C end that wait.
+
+Not changed: a decision the players still owe (to fight or retreat, a surrender
+offer) does not end by itself, so such a stop does not wait, and its final save
+is still refused (plan item 6.5).
 
 Tests:
 - `coop_secured_sector_stop_tests`: the wait, its deadline, the second signal, a
@@ -12003,6 +12009,13 @@ Tests:
     minute 1927 and exited cleanly.
   - Negative control, the server from before this change
     (`ja2-coop-training-attack-retreat-ot8a56pg`): "reason=dialogue active", exit 2.
+- `full_engine_coop_installed_militia_battle.py --stop-at-notice` (new option): the
+  server is stopped while both players see the outcome of a militia battle.
+  - `ja2-coop-militia-battle-xv4d8hyf`: it closed the box, waited, saved checkpoint
+    3 on the map and exited cleanly.
+  - Negative control, the server from before this change
+    (`ja2-coop-militia-battle-zgu09w2j`): "reason=dialogue queue not drained", exit 2.
+  - Not yet seen on an installed server: a stop with a scene open.
 
 ## A fought battle: what it found
 

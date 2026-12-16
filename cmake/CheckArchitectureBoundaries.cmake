@@ -5147,12 +5147,15 @@ require_ordered_fragments(coop_battle_runtime_source
   "return battle ? BattleCheckpointEligibility(snapshot) : EvaluateDedicatedCheckpointEligibility(snapshot);")
 require_ordered_fragments(coop_battle_runtime_source
   "A battle stop must wait for the whole preflight at a quiet player turn"
-  "battle.unsecuredSector = impl_->starterMission == StarterMissionState::Playable && IsJa2TacticalWorldLoaded();"
+  "battle.unsecuredSector = impl_->starterMission == StarterMissionState::Playable && IsJa2TacticalWorldLoaded() &&"
+  "!answering;"
   "impl_->battleStopDeadline = now + BattleStopTimeout;"
-  "if (policy == Ja2TacticalBattleCheckpointReason::ActorBusy && now < impl_->battleStopDeadline &&"
+  "const auto policy = IsJa2TacticalCombatActive() ? EvaluateJa2TacticalBattleCheckpoint(readiness)"
+  ": EvaluateJa2TacticalCombatStartForSave(readiness);"
+  "if (IsJa2TacticalCombatActive() && policy == Ja2TacticalBattleCheckpointReason::ActorBusy && now < impl_->battleStopDeadline &&"
   "EndJa2HaltedRoutes() != 0)"
   "const auto eligibility = impl_->BattleCheckpointEligibility(CollectCheckpointEligibility(GetGameContext(), true,"
-  "[dedicated] battle stop waiting: battle=%s; checkpoint=%s"
+  "[dedicated] battle stop waiting: %s; battle=%s; checkpoint=%s"
   "battle.savable = eligibility == DedicatedCheckpointEligibilityReason::None;"
   "if (battleStep == CoopSession::CoopBattleStopStep::Save)"
   "impl_->battleStopReady = true;")
@@ -5164,7 +5167,7 @@ require_ordered_fragments(coop_battle_runtime_source
   "bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept"
   "battle.forced = forced;"
   "battle.enemiesLeft = NumCapableEnemyInSector() != 0;"
-  "battle.quiet = Ja2TacticalCombatMayStartForSave(readiness);"
+  "battle.quiet = !battle.turnBased && policy == Ja2TacticalBattleCheckpointReason::None;"
   "battle.deadlinePassed = now >= impl_->battleStopDeadline;"
   "if (battleStep == CoopSession::CoopBattleStopStep::EnterCombat)"
   "EnterCombatMode(gbPlayerNum);")
@@ -5202,8 +5205,10 @@ require_ordered_fragments(coop_battle_policy_source
   "(actors.hazards & Ja2TacticalCheckpointBlockingActorHazards) != 0"
   "if (!effects.complete) return Reason::EffectScanIncomplete;"
   "return Reason::None;"
-  "inline bool Ja2TacticalCombatMayStartForSave(Ja2TacticalCheckpointReadiness readiness) noexcept"
-  "return EvaluateJa2TacticalBattleCheckpoint(readiness) == Ja2TacticalBattleCheckpointReason::None;")
+  "inline Ja2TacticalBattleCheckpointReason EvaluateJa2TacticalCombatStartForSave("
+  "return EvaluateJa2TacticalBattleCheckpoint(readiness);"
+  "inline bool Ja2TacticalCombatMayStartForSave(const Ja2TacticalCheckpointReadiness& readiness) noexcept"
+  "return EvaluateJa2TacticalCombatStartForSave(readiness) == Ja2TacticalBattleCheckpointReason::None;")
 file(READ "${SOURCE_ROOT}/Ja2/TacticalCheckpointReadiness.cpp" coop_battle_readiness_source)
 # A corpse is an animation tile for as long as the map is loaded. Counting it
 # refused every battle save from the first death on.
@@ -5576,6 +5581,18 @@ require_ordered_fragments(coop_stop_sgp_source
   "GetDedicatedCoopRuntime().deferStopForSecuredSectorReturn(s_TerminationRequested > 1)"
   "while (gfProgramIsRunning && !TerminationEndsFrameLoop())"
   "runtime.shutdownAtCommittedBoundary(GetGameContext())")
+# A box with a single button (a battle's outcome, a lost sector, a scene to skip)
+# leaves nothing to decide, yet holds every save: the stop presses it itself.
+require_ordered_fragments(coop_conversation_runtime_source
+  "A stop must press the button of an open notice or scene, through the players' own path, and never when forced"
+  "bool answerSingleButtonBoxes() noexcept"
+  "if (notice && !battleNotice.acknowledged() &&"
+  "AcknowledgeDedicatedCoopBattleNotice(notice->id) == DedicatedCoopBattleNoticeResult::Applied)"
+  "if (scene && !meanwhile.acknowledged() &&"
+  "AcknowledgeDedicatedCoopMeanwhile(scene->id) == DedicatedCoopMeanwhileResult::Applied)"
+  "return notice != nullptr || scene != nullptr;"
+  "bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept"
+  "const bool answering = !forced && impl_->campaignEntered && !impl_->fatal && impl_->answerSingleButtonBoxes();")
 require_ordered_fragments(coop_conversation_runtime_source
   "A secured-sector stop must reuse the shared return and stop once back on the map"
   "bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept"
@@ -5583,6 +5600,7 @@ require_ordered_fragments(coop_conversation_runtime_source
   "input.strategicIdle = mission == StarterMissionState::StrategicIdle && !impl_->worldDraining;"
   "input.talking = (DialogueActive() || !DialogueQueueIsEmpty() || gfWaitingForTriggerTimer) &&"
   "!DedicatedCoopArrivalDecisionPending()"
+  "input.answering = answering"
   "input.lineDeadlinePassed = impl_->stopLineActive && Clock::now() >= impl_->stopLineDeadline"
   "CoopSession::EvaluateCoopSecuredSectorStop(input)"
   "impl_->stopReturnDeadline = Clock::now() + SecuredSectorStopReturnTimeout;"
@@ -5594,6 +5612,7 @@ file(READ "${SOURCE_ROOT}/Multiplayer/CoopSecuredSectorStop.h" coop_stop_policy_
 require_ordered_fragments(coop_stop_policy_source
   "The secured-sector stop must never defer a forced, failed or pre-campaign stop, and must end at the map; only a merc's line, up to its deadline, holds it there"
   "if (in.forced || !in.campaignEntered || in.failed) return Step::StopNow;"
+  "if (in.answering) return in.lineDeadlinePassed ? Step::StopNow : Step::WaitForLine;"
   "if (in.strategicIdle) return in.talking && !in.lineDeadlinePassed ? Step::WaitForLine : Step::StopNow;"
   "if (in.deadlinePassed) return Step::StopNow;"
   "inline CoopBattleStopStep EvaluateCoopBattleStop(const CoopBattleStopInput& in) noexcept"

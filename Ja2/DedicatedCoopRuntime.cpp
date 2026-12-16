@@ -1690,6 +1690,31 @@ struct DedicatedCoopRuntime::Impl
 		std::fflush(stdout);
 	}
 
+	// A stop while a box with a single button is open: a battle's outcome, a lost
+	// sector, or a scene to skip. Such a box holds every save and leaves nothing to
+	// decide, so the server presses its button as a player would. True until the
+	// box and its consequences are gone.
+	bool answerSingleButtonBoxes() noexcept
+	{
+		const auto* notice = battleNotice.pending();
+		const auto* scene = meanwhile.pending();
+		if (notice && !battleNotice.acknowledged() &&
+			AcknowledgeDedicatedCoopBattleNotice(notice->id) == DedicatedCoopBattleNoticeResult::Applied)
+		{
+			std::printf("[dedicated] stop: the server closes the open battle notice %llu\n",
+				static_cast<unsigned long long>(notice->id));
+			std::fflush(stdout);
+		}
+		if (scene && !meanwhile.acknowledged() &&
+			AcknowledgeDedicatedCoopMeanwhile(scene->id) == DedicatedCoopMeanwhileResult::Applied)
+		{
+			std::printf("[dedicated] stop: the server skips the open scene %llu\n",
+				static_cast<unsigned long long>(scene->id));
+			std::fflush(stdout);
+		}
+		return notice != nullptr || scene != nullptr;
+	}
+
 	// Every merc of both players is down while militia fight on: nobody can give
 	// an order, so the server ends the players' turns until the fight is over.
 	void endTurnWhenNobodyCanAct() noexcept
@@ -4696,6 +4721,7 @@ bool DedicatedCoopRuntime::campaignEntered() const noexcept
 bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 {
 	if (!impl_) return false;
+	const bool answering = !forced && impl_->campaignEntered && !impl_->fatal && impl_->answerSingleButtonBoxes();
 	// A battle (Phase 8.5): keep playing until the native policy reports a quiet
 	// player turn and every retained command has its receipt, then stop; the
 	// shutdown saves the loaded battle. One that stock dropped back to real time,
@@ -4705,7 +4731,8 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 	battle.forced = forced;
 	battle.campaignEntered = impl_->campaignEntered;
 	battle.failed = impl_->fatal;
-	battle.unsecuredSector = impl_->starterMission == StarterMissionState::Playable && IsJa2TacticalWorldLoaded();
+	battle.unsecuredSector = impl_->starterMission == StarterMissionState::Playable && IsJa2TacticalWorldLoaded() &&
+		!answering; // a battle whose outcome is told is over: the players go back to the map
 	battle.active = impl_->battleStopActive;
 	auto battleStep = CoopSession::EvaluateCoopBattleStop(battle);
 	if (battleStep != CoopSession::CoopBattleStopStep::NotABattle)
@@ -4723,11 +4750,13 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 		// dialogue, frame boundary...), with the network projected as drained:
 		// the checkpoint itself stops admission and drains it.
 		const auto readiness = CaptureJa2TacticalCheckpointReadiness();
-		const auto policy = EvaluateJa2TacticalBattleCheckpoint(readiness);
+		// In real time: what still holds up the start of the turns.
+		const auto policy = IsJa2TacticalCombatActive() ? EvaluateJa2TacticalBattleCheckpoint(readiness)
+			: EvaluateJa2TacticalCombatStartForSave(readiness);
 		// The players' turn with nothing pending, and someone is still busy. Whoever
 		// stopped with steps left stays there until their next turn or order: end
 		// their way, as an order does, and look again after the next frame.
-		if (policy == Ja2TacticalBattleCheckpointReason::ActorBusy && now < impl_->battleStopDeadline &&
+		if (IsJa2TacticalCombatActive() && policy == Ja2TacticalBattleCheckpointReason::ActorBusy && now < impl_->battleStopDeadline &&
 			EndJa2HaltedRoutes() != 0)
 			return true;
 		const auto eligibility = impl_->BattleCheckpointEligibility(CollectCheckpointEligibility(GetGameContext(), true,
@@ -4740,8 +4769,8 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 			impl_->battleStopEligibility = eligibility;
 			if (eligibility != DedicatedCheckpointEligibilityReason::None)
 			{
-				std::printf("[dedicated] battle stop waiting: battle=%s; checkpoint=%s; busy actors=%u (first slot %u, hazards 0x%x)\n",
-					Ja2TacticalBattleCheckpointReasonName(policy), DedicatedCheckpointEligibilityReasonName(eligibility),
+				std::printf("[dedicated] battle stop waiting: %s; battle=%s; checkpoint=%s; busy actors=%u (first slot %u, hazards 0x%x)\n",
+					IsJa2TacticalCombatActive() ? "turns" : "real time", Ja2TacticalBattleCheckpointReasonName(policy), DedicatedCheckpointEligibilityReasonName(eligibility),
 					unsigned(readiness.actors.busyActors), unsigned(readiness.actors.firstBusySlot),
 					unsigned(readiness.actors.hazards));
 
@@ -4750,7 +4779,7 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 		}
 		battle.turnBased = IsJa2TacticalCombatActive();
 		battle.enemiesLeft = NumCapableEnemyInSector() != 0;
-		battle.quiet = Ja2TacticalCombatMayStartForSave(readiness);
+		battle.quiet = !battle.turnBased && policy == Ja2TacticalBattleCheckpointReason::None;
 		battle.savable = eligibility == DedicatedCheckpointEligibilityReason::None;
 		battle.deadlinePassed = now >= impl_->battleStopDeadline;
 		battleStep = CoopSession::EvaluateCoopBattleStop(battle);
@@ -4770,7 +4799,8 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 		}
 		if (battleStep != CoopSession::CoopBattleStopStep::GiveUp) return true;
 		std::printf("[dedicated] battle stop: no quiet player turn in time; stopping with the last checkpoint "
-			"(battle=%s; busy actors=%u, first slot %u, hazards 0x%x)\n", Ja2TacticalBattleCheckpointReasonName(policy),
+			"(%s; battle=%s; busy actors=%u, first slot %u, hazards 0x%x)\n",
+			battle.turnBased ? "turns" : "real time", Ja2TacticalBattleCheckpointReasonName(policy),
 			unsigned(readiness.actors.busyActors), unsigned(readiness.actors.firstBusySlot), unsigned(readiness.actors.hazards));
 		std::fflush(stdout);
 		return false;
@@ -4789,6 +4819,7 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 	input.talking = (DialogueActive() || !DialogueQueueIsEmpty() || gfWaitingForTriggerTimer) &&
 		!DedicatedCoopArrivalDecisionPending() && !DedicatedCoopSurrenderPending() && !DedicatedCoopBattleNoticePending() &&
 		!DedicatedCoopMeanwhilePending();
+	input.answering = answering;
 	input.lineDeadlinePassed = impl_->stopLineActive && Clock::now() >= impl_->stopLineDeadline;
 	switch (CoopSession::EvaluateCoopSecuredSectorStop(input))
 	{
@@ -4810,7 +4841,8 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 		{
 			impl_->stopLineActive = true;
 			impl_->stopLineDeadline = Clock::now() + StopLineTimeout;
-			std::printf("[dedicated] stop requested while a merc talks; waiting for the line to end\n");
+			std::printf(answering ? "[dedicated] stop requested with a box open; waiting until it is closed\n"
+				: "[dedicated] stop requested while a merc talks; waiting for the line to end\n");
 			std::fflush(stdout);
 		}
 		// No time passes meanwhile, so nothing new happens that could bring another line.
@@ -4821,7 +4853,7 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 	}
 	if (impl_->stopLineActive)
 	{
-		std::printf(input.talking ? "[dedicated] stop: the line did not end in time; stopping\n"
+		std::printf(input.talking || input.answering ? "[dedicated] stop: a line or a box did not end in time; stopping\n"
 			: "[dedicated] stop: nobody talks any more; stopping\n");
 		std::fflush(stdout);
 		impl_->stopLineActive = false;

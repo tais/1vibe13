@@ -34,6 +34,23 @@ class MilitiaBattleProbeTests(unittest.TestCase):
         with self.assertRaises(militia.SmokeFailure):
             militia.leader_index([{"local_leader": True}, {"local_leader": True}])
 
+    def test_a_stop_with_the_box_open_closes_it_and_saves(self):
+        log = "\n".join(militia.STOP_MARKERS)
+        self.assertTrue(militia.stop_sequence_ok(log))
+        self.assertFalse(militia.stop_sequence_ok(log + militia.STOP_FAILED))
+        self.assertFalse(militia.stop_sequence_ok("\n".join(militia.STOP_MARKERS[:2])))
+        self.assertTrue(militia.parse_arguments(["--stop-at-notice"]).stop_at_notice)
+
+    def test_the_box_tells_a_militia_battle_or_a_lost_sector(self):
+        view = {"x": 9, "y": 1, "outcome": militia.SECTOR_LOST, "militia_lost": 0, "enemies_killed": 0,
+                "sector_control_lost": True}
+        self.assertEqual(militia.notice_text(view), "Enemy forces have taken A9.")
+        fought = {**view, "y": 2, "militia_lost": 3, "enemies_killed": 4}
+        self.assertEqual(militia.notice_text({**fought, "outcome": militia.MILITIA_HELD, "sector_control_lost": False}),
+                         "Enemy forces attacked the militia at B9. The militia held: 3 militia lost, 4 enemies killed.")
+        self.assertTrue(militia.notice_text({**fought, "outcome": militia.MILITIA_DEFEATED}).endswith(
+            "were defeated: 3 militia lost, 4 enemies killed. Enemy forces have taken control of this sector."))
+
 
 if __name__ == "__main__":
     unittest.main()
