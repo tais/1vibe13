@@ -6,8 +6,11 @@
 #include <Ja2/FullEngineCoopClientPresentationInteraction.h>
 #include <Ja2/FullEngineCoopClientPresentationInventory.h>
 #include <Ja2/FullEngineCoopClientPresentationLoot.h>
+#include <Ja2/FullEngineCoopClientPresentationMap.h>
+#include <Ja2/FullEngineCoopClientPresentationMapPlan.h>
 #include <Ja2/FullEngineCoopClientPresentationPassiveUi.h>
 #include <Ja2/FullEngineCoopClientPresentationRuntime.h>
+#include <Ja2/FullEngineCoopClientPresentationStaticGeometry.h>
 #include <Ja2/FullEngineCoopClientRuntime.h>
 #include <Ja2/FullEngineCoopClientScreen.h>
 #include <Ja2/FullEngineCoopClientMapPanel.h>
@@ -25,6 +28,7 @@
 
 #include <Tactical/Interface.h>
 #include <Tactical/Animation Control.h>
+#include <sgp/FileMan.h>
 #include <sgp/english.h>
 #include <sgp/input.h>
 #include <sgp/video.h>
@@ -2538,6 +2542,64 @@ void ReplyMessages(std::uint64_t request) noexcept
 
 // HOVER: the label the tactical view drew over the actor under the mouse
 // (actor, UTF-16 name units, life and its maximum, hostile, body box).
+// Whether this client can show a map at all: the installed file, parsed and
+// built the way a battle builds it, without a server loading it first. Only
+// while no sector is on the screen.
+void ReplyMapCheck(std::uint64_t request, std::string_view key) noexcept
+{
+	if (GetCurrentScreen() == GAME_SCREEN)
+	{
+		ReplyError(request, "MAPCHECK needs a client with no sector on its screen");
+		return;
+	}
+	std::array<char, 80> name{}, path{};
+	TacticalSectorSnapshot sector{1, 1, 0, true, {}};
+	if (key.size() >= name.size())
+	{
+		ReplyError(request, "MAPCHECK was given no map file's name");
+		return;
+	}
+	std::memcpy(name.data(), key.data(), key.size());
+	if (!AssignTacticalMapAssetKey(sector.mapAssetKey, name.data(), name.size()))
+	{
+		ReplyError(request, "MAPCHECK was given no map file's name");
+		return;
+	}
+	std::snprintf(path.data(), path.size(), "MAPS\\%s", name.data());
+	std::array<std::uint8_t, FullEngineCoopClientSizedMapHeaderBytes> bytes{};
+	UINT32 received = 0;
+	bool read = false;
+	if (const HWFILE file = FileOpen(path.data(), FILE_ACCESS_READ))
+	{
+		read = FileRead(file, bytes.data(), bytes.size(), &received) && received == bytes.size();
+		FileClose(file);
+	}
+	if (!read)
+	{
+		std::printf("%s{\"request\":%llu,\"kind\":\"map_check\",\"exists\":false}", ReplyPrefix,
+			static_cast<unsigned long long>(request));
+		FlushReply();
+		return;
+	}
+	FullEngineCoopClientPresentationMapHeader header;
+	(void)InspectFullEngineCoopClientPresentationMapHeader(bytes.data(), bytes.size(), header);
+	FullEngineCoopClientPresentationMapPlan plan;
+	const auto parsed = ReadFullEngineCoopClientPresentationMapAsset(sector, header.dimensions, plan);
+	const char* built = "not tried";
+	std::uint32_t leftOut = 0;
+	if (parsed == FullEngineCoopClientPresentationMapPlanResult::Success)
+	{
+		FullEngineCoopClientPresentationStaticGeometry geometry;
+		built = FullEngineCoopClientPresentationStaticGeometryResultName(geometry.load(plan, {}));
+		leftOut = geometry.structuresLeftOut();
+	}
+	std::printf("%s{\"request\":%llu,\"kind\":\"map_check\",\"exists\":true,\"rows\":%u,\"columns\":%u,"
+		"\"tileset\":%d,\"parsed\":\"%s\",\"built\":\"%s\",\"left_out\":%u}", ReplyPrefix, static_cast<unsigned long long>(request),
+		unsigned(header.dimensions.rows), unsigned(header.dimensions.columns), int(plan.tilesetId()),
+		FullEngineCoopClientPresentationMapPlanResultName(parsed), built, unsigned(leftOut));
+	FlushReply();
+}
+
 void ReplyHover(std::uint64_t request) noexcept
 {
 	FullEngineCoopClientHoverLabel hover;
@@ -4850,6 +4912,13 @@ private:
 			valid = valid && (!alt || modifier == "ALT") && cursor.exhausted();
 			if (!valid) ReplyError(request, "CLICK takes x, y, LEFT or RIGHT and optionally ALT");
 			else ReplyClick(request, values[0], values[1], button == "RIGHT", alt);
+			return;
+		}
+		if (operation == "MAPCHECK")
+		{
+			std::string_view key;
+			if (!cursor.next(key) || !cursor.exhausted()) ReplyError(request, "MAPCHECK takes a map file's name");
+			else ReplyMapCheck(request, key);
 			return;
 		}
 		if (operation == "HOVER")

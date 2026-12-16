@@ -314,7 +314,7 @@ bool ResolveTile(std::uint8_t type, std::uint16_t subIndex,
 
 Result AddLayerEntry(std::size_t layer, std::uint32_t cell,
 	std::uint8_t type, std::uint16_t subIndex,
-	std::uint8_t mapMinorVersion) noexcept
+	std::uint8_t mapMinorVersion, std::uint32_t& leftOut) noexcept
 {
 	// Pointer tiles are editor/UI markers, not static map imagery. Preserve the
 	// established map-loader omission while still consuming their exact bytes.
@@ -340,11 +340,19 @@ Result AddLayerEntry(std::size_t layer, std::uint32_t cell,
 		case 4: added = AddRoofToTail(cell, tile) != nullptr; break;
 		case 5: added = AddOnRoofToTail(cell, tile) != nullptr; break;
 	}
-	return added ? Result::Success : Result::LayerInsertionFailure;
+	if (added) return Result::Success;
+	// A few of the game's own maps put an object where another one stands. The
+	// native loader leaves it out and goes on, so the server's world has none
+	// either; only objects with a structure can be refused.
+	const bool refusable = (layer == 2 || layer == 4 || layer == 5) &&
+		gTileDatabase[tile].pDBStructureRef != nullptr;
+	if (!refusable) return Result::LayerInsertionFailure;
+	++leftOut;
+	return Result::Success;
 }
 
-Result ReplayGeometry(const FullEngineCoopClientPresentationMapPlan& plan)
-	noexcept
+Result ReplayGeometry(const FullEngineCoopClientPresentationMapPlan& plan,
+	std::uint32_t& leftOut) noexcept
 {
 	const auto& bytes = plan.bytes();
 	const std::size_t cells = plan.worldCellCount();
@@ -382,7 +390,7 @@ Result ReplayGeometry(const FullEngineCoopClientPresentationMapPlan& plan)
 				}
 				const Result result = AddLayerEntry(layer,
 					static_cast<std::uint32_t>(cell), type, subIndex,
-					plan.header().minorVersion);
+					plan.header().minorVersion, leftOut);
 				if (result != Result::Success) return result;
 			}
 		}
@@ -484,6 +492,7 @@ void FullEngineCoopClientPresentationStaticGeometry::rollback() noexcept
 	environmentMutated_ = false;
 	loaded_ = false;
 	omittedMapLightSprites_ = false;
+	structuresLeftOut_ = 0;
 }
 
 void FullEngineCoopClientPresentationStaticGeometry::teardown() noexcept
@@ -564,7 +573,7 @@ FullEngineCoopClientPresentationStaticGeometry::load(
 
 	// Structure insertion consults GridNoIndoors for shadow-buddy behavior, so
 	// the validated static underground identity must be visible before replay.
-	const Result replay = ReplayGeometry(plan);
+	const Result replay = ReplayGeometry(plan, structuresLeftOut_);
 	if (replay != Result::Success)
 	{
 		rollback();

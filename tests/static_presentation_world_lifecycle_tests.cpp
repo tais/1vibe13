@@ -492,13 +492,16 @@ void TestProductionStaticGeometryReplay()
 	invalidReference.ppTile = invalidTilePointers;
 	gTileDatabase[0].pDBStructureRef = &invalidReference;
 	Check(geometry.load(plan, TacticalWorldLightingSnapshot{10}) ==
-		FullEngineCoopClientPresentationStaticGeometryResult::
-			LayerInsertionFailure &&
-		!geometry.loaded() && !IsWorldPreparedForStaticPresentation() &&
-		GetMapElement(0).pLandHead == nullptr &&
-		GetMapElement(0).pObjectHead == nullptr &&
+		FullEngineCoopClientPresentationStaticGeometryResult::Success &&
+		geometry.loaded() && geometry.structuresLeftOut() > 0 &&
+		GetMapElement(0).pLandHead != nullptr &&
+		GetMapElement(0).pObjectHead != nullptr &&
+		GetMapElement(0).pStructHead == nullptr &&
 		GetMapElement(0).pStructureHead == nullptr,
-		"a TileEngine structure insertion failure rolls back prior replayed layers");
+		"an object that cannot stand there is left out, as the native loader does, and the map is shown");
+	geometry.teardown();
+	Check(geometry.structuresLeftOut() == 0 && !geometry.loaded(),
+		"teardown forgets the objects left out");
 	gTileDatabase[0].pDBStructureRef = nullptr;
 
 	LightSprites[0] = savedFirstLight;

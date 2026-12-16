@@ -49940,6 +49940,10 @@ foreach(required_passive_static_geometry_fragment IN ITEMS
     "AddShadowToTail(cell, tile)"
     "AddRoofToTail(cell, tile)"
     "AddOnRoofToTail(cell, tile)"
+    # 14 of the game's maps have an object where another one stands: the native
+    # loader leaves it out, and a client that refused the map showed nothing.
+    "gTileDatabase[tile].pDBStructureRef != nullptr;"
+    "++leftOut;"
     "LightSetBaseLevelForStaticPresentation("
     "InitializeWorldForStaticPresentationRendering()"
     "TrashStaticPresentationWorld()")
@@ -49988,7 +49992,7 @@ require_ordered_fragments(passive_static_geometry_load_slice
   "std::memcpy(&mapLightColor"
   "LightSetColorsForStaticPresentation(&mapLightColor, 1)"
   "lightColorsMutated_ = true"
-  "ReplayGeometry(plan)")
+  "ReplayGeometry(plan, structuresLeftOut_)")
 require_ordered_fragments(passive_static_geometry_load_slice
   "Passive static-geometry load failures no longer roll back every published stage"
   "if (!PrepareWorldForStaticPresentation"
@@ -50002,7 +50006,7 @@ require_ordered_fragments(passive_static_geometry_load_slice
   "rollback()"
   "Result::RendererInitializationFailure"
   "lightColorsMutated_ = true"
-  "const Result replay = ReplayGeometry(plan)"
+  "const Result replay = ReplayGeometry(plan, structuresLeftOut_)"
   "replay != Result::Success"
   "rollback()"
   "return replay"
@@ -50224,7 +50228,7 @@ foreach(required_passive_static_test_fragment IN ITEMS
 	"renderer bounds and center refresh from the published presentation dimensions"
     "replay leaves navigation, simulation generation, and local light sprites untouched"
     "an unavailable type/subindex rolls back the whole presentation transaction"
-    "a TileEngine structure insertion failure rolls back prior replayed layers"
+    "an object that cannot stand there is left out, as the native loader does, and the map is shown"
     "production static-geometry teardown is idempotent"
     "two-colour static lighting validates all 48 renderer shade slots"
     "failed static colour replacement preserves installed metadata and palettes"

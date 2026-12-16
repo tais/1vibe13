@@ -12722,3 +12722,19 @@ box, hires through the laptop and runs to the landing: three mercs win A9 back
 (`-s3lk5zuc`). Negative control: the server from before stops at the landing with exit code
 2 (`-bnhc3z0y`). The ordinary landings still pass `full_engine_coop_installed_aim_landing.py`
 on every path.
+
+### 14 sectors could not be shown
+
+Four of the game's maps have dozens of objects where another one already stands, ten more
+have a few. The native loader leaves such an object out and goes on. The co-op client
+refused the whole map instead, so both players sat in front of an empty screen with a battle
+waiting on the server, in C7, C8, E6, G5, G16, H15, I12, I15, I16, J4, K5, K10, K13 and M14.
+The tour found it at G5 (`ja2-coop-tour-r1axwkwo`).
+
+The client now leaves the object out too
+(`FullEngineCoopClientPresentationStaticGeometry`), so its sector is the server's.
+
+Tests: `full_engine_coop_installed_maps.py` reads and builds every map file a sector can
+have, the way a battle does: all 261 of the installed 1.13 maps (`ja2-coop-maps-pf6hve2s`).
+Negative control: the client from before refuses exactly those 14 (`-6nn9slnp`). Nothing is
+painted in this test.

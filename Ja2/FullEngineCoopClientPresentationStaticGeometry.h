@@ -66,6 +66,10 @@ public:
 		return loaded_ && omittedMapLightSprites_;
 	}
 
+	// The map's objects that stand where another one does: left out, as the
+	// native loader leaves them out of the server's world.
+	std::uint32_t structuresLeftOut() const noexcept { return structuresLeftOut_; }
+
 private:
 	void rollback() noexcept;
 
@@ -81,6 +85,7 @@ private:
 	bool environmentMutated_ = false;
 	bool loaded_ = false;
 	bool omittedMapLightSprites_ = false;
+	std::uint32_t structuresLeftOut_ = 0;
 };
 
 #endif
