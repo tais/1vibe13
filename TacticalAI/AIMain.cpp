@@ -433,6 +433,39 @@ BOOLEAN AimingGun(TacticalActor *pSoldier)
 	return(FALSE);
 }
 
+// The watchdog is for someone whom nothing moves any more. A dedicated server can
+// be slow and nobody is there to press ESC: whoever still walks, turns, pays or
+// fires is not stuck, and cutting them off halfway leaves their last bullets to
+// land in the players' turn. Four times the limit ends their turn all the same.
+static void NoteDedicatedAiProgress( const TacticalActor& actor )
+{
+	struct Look
+	{
+		TacticalEntityId actor;
+		FLOAT x = 0, y = 0;
+		INT32 direction = 0, points = 0, rounds = 0;
+	};
+	static Look seen;
+	static time_t began = 0, noted = 0;
+	const OBJECTTYPE& hand = actor.inventory()[HANDPOS];
+	Look look;
+	look.actor = GetJa2TacticalEntityId( actor );
+	look.x = actor.position().worldX();
+	look.y = actor.position().worldY();
+	look.direction = actor.position().direction();
+	look.points = actor.actionPoints().current();
+	look.rounds = hand.exists() && hand.usItem < MAXITEMS && Item[hand.usItem].usItemClass == IC_GUN ?
+		hand[0]->data.gun.ubGunShotsLeft : 0;
+	const bool sameTurn = look.actor == seen.actor && gtTimeSinceMercAIStart == noted;
+	const bool moved = look.x != seen.x || look.y != seen.y || look.direction != seen.direction ||
+		look.points != seen.points || look.rounds != seen.rounds;
+	seen = look;
+	if ( !sameTurn )
+		began = noted = gtTimeSinceMercAIStart;
+	else if ( moved && time(0) - began < 4 * (time_t)gGameExternalOptions.gubDeadLockDelay )
+		gtTimeSinceMercAIStart = noted = time(0);
+}
+
 void HandleSoldierAI( TacticalActor *pSoldier ) // FIXME - this function is named inappropriately
 {
 	// ATE
@@ -714,6 +747,8 @@ void HandleSoldierAI( TacticalActor *pSoldier ) // FIXME - this function is name
 
 	if (gfTurnBasedAI)
 	{
+		if ( gfDedicatedServer )
+			NoteDedicatedAiProgress( *pSoldier );
 		time_t tCurrentTime = time(0);
 		UINT32 uiShortDelay = 10;
 		UINT32 uiDelay = (UINT32)gGameExternalOptions.gubDeadLockDelay;

@@ -52234,6 +52234,15 @@ require_ordered_fragments(coop_door_menu_source
   "void InteractWithOpenableStruct(" "if ( gfDedicatedServer )"
   "pSoldier->pendingAction().clearAction();" "fCompletionPending = InitDoorOpenMenu(")
 
+# Stock's 30 second limit for one enemy is wall-clock time. Cut off in a burst,
+# the last bullets land in the players' turn.
+file(READ "${SOURCE_ROOT}/TacticalAI/AIMain.cpp" coop_ai_watchdog_source)
+require_ordered_fragments(coop_ai_watchdog_source
+  "The server's AI watchdog must spare an enemy who still acts, up to four times the limit"
+  "static void NoteDedicatedAiProgress( const TacticalActor& actor )"
+  "4 * (time_t)gGameExternalOptions.gubDeadLockDelay" "if ( gfDedicatedServer )"
+  "NoteDedicatedAiProgress( *pSoldier );")
+
 # A headless campaign has no player to dismiss first-visit help. Keep this
 # before all modal/help-preference handling without changing save-owned bits.
 file(READ "${SOURCE_ROOT}/Ja2/HelpScreen.cpp" campaign_runtime_help_code)

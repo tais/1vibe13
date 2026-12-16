@@ -12145,3 +12145,17 @@ Tests: `native_coop_remote_attack_completion`, `native_fence_path_start`,
 
 Tests: `native_battle_resolution`, `dedicated_coop_tactical_host`,
 `native_coop_move_preflight`. Not yet seen on an installed server.
+
+### Enemies were cut off in the middle of a burst
+
+Stock ends an enemy's turn after 30 seconds, by the clock on the wall, for the
+case that they got stuck; a player can also press Esc. A busy server needs longer
+for a long turn. It then cut a burst short, and its last bullets landed in the
+players' turn. On the server the 30 seconds now start again whenever the enemy
+moves, turns, pays points or fires, up to two minutes in all.
+
+Many of these limits were real, though: an enemy who wanted to punch a fallen merc
+from beside their legs never began, and stood still for the 30 seconds in every
+turn (see "Someone who lies down covers more than one tile").
+
+Test: `native_ai_deadlock`. Evidence: `ja2-coop-fought-battle-_eqb7iz7`.

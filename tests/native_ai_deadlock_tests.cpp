@@ -103,8 +103,26 @@ int main(int argc, char** argv)
     check(!gfUIInDeadlock && !stuck.turnState().moved() &&
         (stuck.status().flags() & SOLDIER_UNDERAICONTROL) && GetJa2PendingTacticalCombatActions() == 1,
         "unexpired watchdog preserves the active turn and pending work");
+    if (!interactive)
+    {
+        // Someone who still turns or pays is not stuck, up to four times the limit.
+        const auto start = std::time(nullptr) - 20;
+        gtTimeSinceMercAIStart = start;
+        HandleSoldierAI(&stuck);
+        check(gtTimeSinceMercAIStart == start, "the watchdog starts with the turn");
+        HandleSoldierAI(&stuck);
+        check(gtTimeSinceMercAIStart == start, "someone whom nothing moves gets no more time");
+        stuck.actionPoints().current() -= 4;
+        HandleSoldierAI(&stuck);
+        check(gtTimeSinceMercAIStart > start && !stuck.turnState().moved(), "paying for an action starts the watchdog again");
+    }
     const auto recoveryStartedAt = std::time(nullptr);
-    gtTimeSinceMercAIStart = recoveryStartedAt - 120;
+    gtTimeSinceMercAIStart = recoveryStartedAt - 29;
+    HandleSoldierAI(&stuck);
+    check(!stuck.turnState().moved(), "the limit has not been reached yet");
+    // A turn of more than four times the limit ends, whatever they still do.
+    stuck.actionPoints().current() -= 4;
+    gGameExternalOptions.gubDeadLockDelay = 7;
     HandleSoldierAI(&stuck);
     bool expectUiHold = false;
 #ifdef JA2TESTVERSION
