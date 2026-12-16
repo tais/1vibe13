@@ -944,6 +944,7 @@ int main()
 		const bool canAct = canShoot || shooter == Shooter::Below;
 		CHECK(PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, tile) == canAct, "nor at a tile");
 		Item[5].usItemClass = IC_GRENADE; Item[5].ubCursor = TOSSCURS;
+		gItemSettings.fShotsPer10TurnsModifierThrowGrenade = 1.0f;	// divides the cost of a throw
 		CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "the fallen merc holds something to throw");
 		AuthoritativeThrowCommand toss;
 		CHECK(PrepareAuthoritativeThrowCommand(id, 16415, 0, toss) == canAct, "nor a throw");

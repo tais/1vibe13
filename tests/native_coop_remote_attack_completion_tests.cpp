@@ -100,6 +100,12 @@ int main(int argc, char** argv)
     gGameExternalOptions.fBackGround = FALSE;
     gGameExternalOptions.fDisease = FALSE;
     gGameExternalOptions.ubAllowAlternativeWeaponHolding = 0;
+    // A turn's morale asks for the campaign's progress, which divides by these;
+    // x86 traps on a missing divisor where ARM gives zero.
+    gGameOptions.ubDifficultyLevel = DIF_LEVEL_EASY;
+    zDiffSetting[DIF_LEVEL_EASY].iNumKillsPerProgressPoint = 10;
+    NUMBER_OF_SAMS = 1; gpSamSectorX[0] = 2; gpSamSectorY[0] = 4;
+    SectorInfo[SECTOR(2, 4)].ubTraversability[THROUGH_STRATEGIC_MOVE] = ROAD;
     for (auto& team : gTacticalStatus.Team)
     {
         team.bFirstID = SoldierID{1}; team.bLastID = SoldierID{0};
