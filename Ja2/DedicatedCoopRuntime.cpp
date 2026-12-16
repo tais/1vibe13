@@ -99,6 +99,7 @@
 
 #include "gameplay_lua_policy.h"
 #include "GameSettings.h"
+#include "Map Screen Interface.h"
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
 #include "interface Dialogue.h"
@@ -1480,6 +1481,9 @@ struct DedicatedCoopRuntime::Impl
 			if (selfRetirementActive || starterMission != StarterMissionState::PeacefulTactical ||
 				!securedSector || request.decision != securedSector || returnToMapRequested)
 				return {Outcome::NativeRejected, 0};
+			// Stock refuses the travel order itself; here the sector, and with it
+			// the room a merc stands in, is gone by then.
+			if (RefuseToLeaveMuseumWithChalice()) return {Outcome::NativeRejected, 0};
 			returnToMapRequested = true; returnWaitLogged = false;
 			return {Outcome::Applied, 0};
 		}
@@ -1600,6 +1604,14 @@ struct DedicatedCoopRuntime::Impl
 					result.preflight.nativeSentence >= 0)
 					detail = CoopSession::EncodeCoopCampaignTravelRefusal(
 						{static_cast<std::uint8_t>(result.preflight.nativeSentence), result.preflight.blockedMember});
+				if (result.code != Code::Started)
+				{
+					std::printf("[dedicated] travel refused: group=%u:%u; to=%u,%u; start=%u; preflight=%u; native=%d\n",
+						unsigned(request.group.slot), unsigned(request.group.incarnation), unsigned(request.destinationX),
+						unsigned(request.destinationY), unsigned(result.code), unsigned(result.preflight.code),
+						int(result.preflight.nativeError));
+					std::fflush(stdout);
+				}
 				return {result.code == Code::Started ? Outcome::Applied :
 					result.code == Code::AdjacentSectorRequired ? Outcome::Unsupported : Outcome::NativeRejected,
 					detail != 0 ? detail : static_cast<std::uint16_t>(result.code)};

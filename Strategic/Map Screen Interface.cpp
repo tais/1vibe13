@@ -6675,6 +6675,60 @@ void NotifyPlayerOfInvasionByEnemyForces( INT16 sSectorX, INT16 sSectorY, INT8 b
 }
 
 
+// Stock: if in L12 museum, and the museum alarm went off, and Eldin still around?
+static BOOLEAN MuseumHoldsCharacter( TacticalActor *pSoldier )
+{
+	if ( ( pSoldier->deployment().sectorX() == 12 ) && ( pSoldier->deployment().sectorY() == MAP_ROW_L ) && ( pSoldier->deployment().sectorZ() == 0 ) &&
+			( !pSoldier->deployment().isBetweenSectors() ) && gMercProfiles[ ELDIN ].bMercStatus != MERC_IS_DEAD )
+	{
+		//DBrot: More Rooms
+		SoldierID	/*ubRoom,*/ cnt;
+		UINT16 usRoom;
+		TacticalActor * pSoldier2;
+		if ( InARoom( pSoldier->position().gridNo(), &usRoom ) && usRoom >= 22 && usRoom <= 41 )
+		{
+			cnt = gTacticalStatus.Team[ gbPlayerNum ].bFirstID;
+
+			for ( ; cnt <= gTacticalStatus.Team[ gbPlayerNum ].bLastID; ++cnt)
+			{
+				pSoldier2 = GetJa2SoldierRepository().resolve(cnt);
+				if ( pSoldier2->roster().active() )
+				{
+					if ( FindObj( pSoldier2, CHALICE ) != ITEM_NOT_FOUND )
+					{
+						return( TRUE );
+					}
+				}
+			}
+		}
+	}
+	return( FALSE );
+}
+
+// Whether the merc stands on the loaded map, so that its room table tells the merc's room.
+static bool OnLoadedMap( TacticalActor *pSoldier )
+{
+	return IsJa2TacticalWorldLoaded() && gusWorldRoomInfo &&
+		pSoldier->deployment().sectorX() == gWorldSectorX && pSoldier->deployment().sectorY() == gWorldSectorY &&
+		pSoldier->deployment().sectorZ() == gbWorldSectorZ &&
+		pSoldier->position().gridNo() >= 0 && pSoldier->position().gridNo() < WORLD_MAX;
+}
+
+BOOLEAN RefuseToLeaveMuseumWithChalice()
+{
+	for ( SoldierID cnt = gTacticalStatus.Team[ gbPlayerNum ].bFirstID; cnt <= gTacticalStatus.Team[ gbPlayerNum ].bLastID; ++cnt )
+	{
+		TacticalActor *pSoldier = GetJa2SoldierRepository().resolve( cnt );
+		if ( pSoldier && pSoldier->roster().active() && pSoldier->vitals().health() >= OKLIFE && OnLoadedMap( pSoldier ) &&
+			MuseumHoldsCharacter( pSoldier ) )
+		{
+			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", pMapErrorString[ 34 ] );
+			return( TRUE );
+		}
+	}
+	return( FALSE );
+}
+
 static BOOLEAN CanCharacterMoveInStrategicInternal( TacticalActor *pSoldier, INT8 *pbErrorNumber, bool readOnly, INT8 *pbSentence = nullptr )
 {
 	INT16 sSector = 0;
@@ -6821,41 +6875,13 @@ static BOOLEAN CanCharacterMoveInStrategicInternal( TacticalActor *pSoldier, INT
 	}
 
 	// if in L12 museum, and the museum alarm went off, and Eldin still around?
-	if ( ( pSoldier->deployment().sectorX() == 12 ) && ( pSoldier->deployment().sectorY() == MAP_ROW_L ) && ( pSoldier->deployment().sectorZ() == 0 ) &&
-			( !pSoldier->deployment().isBetweenSectors() ) && gMercProfiles[ ELDIN ].bMercStatus != MERC_IS_DEAD )
+	// Off the loaded map nobody stands in a room, and a passive query must not
+	// read a null or unrelated world's room table. The co-op server asks the
+	// rule before it unloads the sector (RefuseToLeaveMuseumWithChalice).
+	if ( ( !readOnly || OnLoadedMap( pSoldier ) ) && MuseumHoldsCharacter( pSoldier ) )
 	{
-		//DBrot: More Rooms
-		SoldierID	/*ubRoom,*/ cnt;
-		UINT16 usRoom;
-		TacticalActor * pSoldier2;
-		// A passive query must not read a null or unrelated world's room table,
-		// or silently waive this quest restriction when that context is absent.
-		if (readOnly && (!IsJa2TacticalWorldLoaded() || !gusWorldRoomInfo ||
-			pSoldier->deployment().sectorX() != gWorldSectorX || pSoldier->deployment().sectorY() != gWorldSectorY ||
-			pSoldier->deployment().sectorZ() != gbWorldSectorZ ||
-			pSoldier->position().gridNo() < 0 || pSoldier->position().gridNo() >= WORLD_MAX))
-		{
-			*pbErrorNumber = STRATEGIC_MOVE_REQUIRES_TACTICAL_CONTEXT;
-			return FALSE;
-		}
-
-		if ( InARoom( pSoldier->position().gridNo(), &usRoom ) && usRoom >= 22 && usRoom <= 41 )
-		{
-			cnt = gTacticalStatus.Team[ gbPlayerNum ].bFirstID;
-
-			for ( ; cnt <= gTacticalStatus.Team[ gbPlayerNum ].bLastID; ++cnt)
-			{
-				pSoldier2 = GetJa2SoldierRepository().resolve(cnt);
-				if ( pSoldier2->roster().active() )
-				{
-					if ( FindObj( pSoldier2, CHALICE ) != ITEM_NOT_FOUND )
-					{
-						*pbErrorNumber = 34;
-						return( FALSE );
-					}
-				}
-			}
-		}
+		*pbErrorNumber = 34;
+		return( FALSE );
 	}
 
 	// on assignment, other than just in a VEHICLE?

@@ -9,7 +9,7 @@
 enum class DedicatedCoopTravelPlanCode : std::uint8_t
 {
 	Planned, HostUnavailable, InvalidDestination, GroupUnavailable, Busy,
-	UnsupportedGroup, NativeRejected, NativeContextUnavailable, NoRoute, InvalidRoute
+	UnsupportedGroup, NativeRejected, NoRoute, InvalidRoute
 };
 struct DedicatedCoopTravelPlanningResult
 {

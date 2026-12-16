@@ -22012,7 +22012,7 @@ require_ordered_fragments(coop_travel_planner_source
   "ResolveJa2StrategicGroup(identity)" "group->ubTransportationMask != FOOT"
   "group->fBetweenSectors || group->pWaypoints" "ResolveJa2TacticalEntity(actorId)"
   "actor->deployment().sectorX() != group->ubSectorX" "actor->strategicPath().empty()"
-  "CanCharacterMoveInStrategicWithoutSideEffects(actor, &error, &sentence)" "Code::NativeContextUnavailable"
+  "CanCharacterMoveInStrategicWithoutSideEffects(actor, &error, &sentence)"
   "QueryStrategicPathWithoutUi(" "GetSectorMvtTimeForGroupWithoutUiCache("
   "plan.observedWorldSeconds / 60" "x != destinationX || y != destinationY" "output = plan")
 extract_brace_bounded_slice(coop_travel_pathing_source
@@ -22032,10 +22032,11 @@ require_ordered_fragments(coop_travel_cost_slice
   "!pGroup || ubDirection >= 4" "StrategicMovementCostModifiers isolated"
   "GetSectorMvtTimeForGroupInternal(ubSector, ubDirection, pGroup, isolated, false)")
 require_ordered_fragments(coop_travel_eligibility_source
-  "Side-effect-free native eligibility lost custom-message/fatigue suppression or the museum context guard"
+  "Side-effect-free native eligibility lost custom-message/fatigue suppression or the museum rule's loaded-map guard"
+  "static bool OnLoadedMap(" "IsJa2TacticalWorldLoaded() && gusWorldRoomInfo"
+  "BOOLEAN RefuseToLeaveMuseumWithChalice()" "pMapErrorString[ 34 ]"
   "CanCharacterMoveInStrategicInternal(" "if (!readOnly) swprintf("
-  "readOnly && (!IsJa2TacticalWorldLoaded() || !gusWorldRoomInfo"
-  "*pbErrorNumber = STRATEGIC_MOVE_REQUIRES_TACTICAL_CONTEXT"
+  "( !readOnly || OnLoadedMap( pSoldier ) ) && MuseumHoldsCharacter( pSoldier )"
   "readOnly ? PlayerSoldierTooTiredToTravelWithoutSideEffects(pSoldier)"
   "CanCharacterMoveInStrategicWithoutSideEffects(" "CanCharacterMoveInStrategicInternal(pSoldier, pbErrorNumber, true, pbSentence)")
 foreach(travel_mutation IN ITEMS "AddWaypoint" "RebuildWayPoints" "GroupArrivedAtSector(" "RemovePGroupWaypoints("
@@ -22054,7 +22055,7 @@ require_ordered_fragments(coop_travel_native_test_source
   "Travel native regression lost real GUI-isolation / failure immutability / native fatigue / trait / long-route coverage"
   "Weight(outsider)" "gfKeyState[SHIFT] = TRUE" "plan.totalMinutes == 356"
   "CanEntireMovementGroupMercIsInMove(&first, &nativeError)" "Same(plan, successful)"
-  "Code::NativeContextUnavailable" "std::numeric_limits<UINT32>::max() - 30"
+  "RefuseToLeaveMuseumWithChalice()" "std::numeric_limits<UINT32>::max() - 30"
   "CanCharacterBeAwakened(&second, FALSE) && second.collapseState().fatigueCollapsed()"
   "plan.totalMinutes == 264" "Same(plan, skilled)" "plan.sectorCount == 256" "plan.totalMinutes == 255 * 89")
 
@@ -22594,6 +22595,7 @@ require_ordered_fragments(campaign_action_native_boundary
   "request.action == Action::ReturnToMap"
   "starterMission != StarterMissionState::PeacefulTactical"
   "request.decision != securedSector || returnToMapRequested"
+  "if (RefuseToLeaveMuseumWithChalice()) return {Outcome::NativeRejected, 0};"
   "returnToMapRequested = true; returnWaitLogged = false;"
   "return {Outcome::Applied, 0};"
   "!worldlessStrategicTimeControl() || selfRetirementActive")

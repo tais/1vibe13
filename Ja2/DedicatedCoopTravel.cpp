@@ -50,7 +50,6 @@ DedicatedCoopTravelPlanningResult PlanDedicatedCoopTravel(StrategicGroupId ident
 		INT8 error = -1, sentence = -1;
 		if (!CanCharacterMoveInStrategicWithoutSideEffects(actor, &error, &sentence))
 		{
-			if (error == STRATEGIC_MOVE_REQUIRES_TACTICAL_CONTEXT) return {Code::NativeContextUnavailable, actorId, error};
 			return {Code::NativeRejected, actorId, error, static_cast<std::int8_t>(error >= 0 ? error : sentence),
 				static_cast<std::uint8_t>(i)};
 		}

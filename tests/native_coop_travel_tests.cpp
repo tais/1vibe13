@@ -24,6 +24,8 @@
 #include "Soldier Profile.h"
 #include "Overhead.h"
 #include "Items.h"
+#include "Item Types.h"
+#include "Render Fun.h"
 #include "screenids.h"
 #include "input.h"
 #include "english.h"
@@ -32,6 +34,7 @@
 #include <cwchar>
 #include <algorithm>
 #include <limits>
+#include <vector>
 
 int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
@@ -206,9 +209,35 @@ int main()
 	CHECK(quest.code == Code::NativeRejected && quest.blockedActor == members[1].actor && quest.nativeError == -99 && quest.nativeSentence == 29 && Same(plan, successful),
 		"native Maria quest restriction rejects the actual group member without UI text mutation");
 	second.identity().profile() = 239; moveOrigin(12, 12);
-	const auto museum = PlanDedicatedCoopTravel(identity, 11, 1, plan);
-	CHECK(museum.code == Code::NativeContextUnavailable && museum.nativeError == STRATEGIC_MOVE_REQUIRES_TACTICAL_CONTEXT && Same(plan, successful),
-		"room-dependent museum rule requires exact native map context instead of reading an absent room table");
+	{
+		// Balime: the sector is unloaded by the time a squad travels on, so nobody stands in the museum.
+		Edge(12, 12, 3, ROAD);
+		auto leaving = successful;
+		auto& chalice = outsider.inventory()[0];
+		const auto carried = chalice; chalice.initialize(); chalice.usItem = CHALICE; chalice.ubNumberOfObjects = 1;
+		first.position().gridNo() = 100; second.position().gridNo() = 200;
+		CHECK(PlanDedicatedCoopTravel(identity, 11, 12, leaving).code == Code::Planned && leaving.sectorCount == 2,
+			"a squad travels on from Balime, even with the chalice");
+		CHECK(!RefuseToLeaveMuseumWithChalice(), "and nothing holds it while no sector is loaded");
+		// The way to the map leads past stock's rule while the sector is still loaded.
+		std::vector<UINT16> rooms(WORLD_MAX, 0); rooms[200] = 22;
+		UINT16* const oldRooms = gusWorldRoomInfo; gusWorldRoomInfo = rooms.data();
+		NotifyJa2TacticalWorldLoaded(1); SetJa2TacticalWorldSector(12, 12, 0);
+		INT8 error = 0;
+		CHECK(!CanCharacterMoveInStrategicWithoutSideEffects(&second, &error) && error == 34 && RefuseToLeaveMuseumWithChalice(),
+			"a merc in the museum holds the team while somebody has the chalice");
+		CHECK(CanCharacterMoveInStrategicWithoutSideEffects(&first, &error), "stock's rule is about the merc's own room");
+		rooms[200] = 42;
+		CHECK(!RefuseToLeaveMuseumWithChalice(), "outside the museum the team may go");
+		rooms[200] = 41; gMercProfiles[ELDIN].bMercStatus = MERC_IS_DEAD;
+		CHECK(!RefuseToLeaveMuseumWithChalice(), "nobody guards the museum once Eldin is dead");
+		gMercProfiles[ELDIN].bMercStatus = 0; chalice = carried;
+		CHECK(!RefuseToLeaveMuseumWithChalice() && CanCharacterMoveInStrategicWithoutSideEffects(&second, &error),
+			"without the chalice the museum holds nobody");
+		ClearJa2TacticalWorldSector(); NotifyJa2TacticalWorldUnloaded(); gusWorldRoomInfo = oldRooms;
+		first.position().gridNo() = second.position().gridNo() = -1;
+		TwoRoutes();
+	}
 	moveOrigin(9, 1);
 	RestoreJa2CampaignClock(std::numeric_limits<UINT32>::max() - 30, std::numeric_limits<UINT32>::max() - 30);
 	CHECK(PlanDedicatedCoopTravel(identity, 11, 1, plan).code == Code::InvalidRoute && Same(plan, successful), "route cannot overflow native event timestamps");

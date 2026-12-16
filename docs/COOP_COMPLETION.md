@@ -6949,8 +6949,19 @@ What it found so far:
 - `ja2-coop-tour-8tylp2z9` went through C7, C8, E6, G5, J4, K5, I12, H13 and G12. There an
   enemy group came the other way and the next order was refused. Fixed, see "A squad could
   not leave while an enemy group came the other way".
+- `ja2-coop-tour-hikdzole` reached G12, I8, I13 and D2, and ended in San Mona, which stopped
+  the server. Fixed.
+- `ja2-coop-tour-cm1wp62p` waited at G12 for the end of a battle into which a second group had
+  come. The probe wins every wave now. `ja2-coop-tour-rk5cr0mi` did, and ended at G11, where
+  the click on the map took a patient. Fixed, see "A click on the map plotted the patient's
+  route".
+- `ja2-coop-tour-7d9lwzaz` reached Balime and could not leave. Fixed, see "A squad that
+  entered Balime could never travel on".
 
-The tour has not reached its end yet.
+Shorter routes from Omerta have passed, each with a clean checkpoint at the end: Grumm and Orta
+(G1 H3 K4, `ja2-coop-tour-33f_j4tb`), Balime and Meduna (L12 N5 N4 N3, `-l9679on7`), and Balime
+and back (L11 L12 L11 I8, `-kldyh6kd`). The default route has not been walked to its end in
+one campaign: the four starters wear out on the way.
 
 ## Strategic map S1: stock's map and route plotting on the client (client)
 
@@ -12798,6 +12809,24 @@ where it took the first group before, a patient or a dead merc left behind
 
 Tests: `full_engine_coop_client_campaign_action_input`. The tour had stopped on the click in
 G11 (`ja2-coop-tour-rk5cr0mi`).
+
+### A squad that entered Balime could never travel on
+
+Stock refuses a travel order from Balime (L12) while the merc stands in the museum and
+somebody on the team has its chalice, as long as Eldin lives. The co-op server unloads the
+sector before anybody can travel, so it could not tell the room, and refused every order from
+L12 without a reason (`ja2-coop-tour-7d9lwzaz`).
+
+Off the loaded map a merc now stands in no room, as in stock. The server asks the rule one
+step earlier instead, when a player wants to go back to the map: the mercs stay, and everyone
+reads stock's "You must leave the museum first!" (`RefuseToLeaveMuseumWithChalice`). A return
+nobody asked for, such as stopping the server, does not ask.
+
+The server's log now names every refused travel order with its reason.
+
+Tests: `native_coop_travel`. The tour went from Balime on into Meduna
+(`ja2-coop-tour-l9679on7`), and out again the way it came (`-kldyh6kd`). The refusal in the
+museum itself has not been seen on an installed server.
 
 ### Every sector, one after the other
 
