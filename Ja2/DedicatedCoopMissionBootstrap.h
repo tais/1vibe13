@@ -87,7 +87,7 @@ LaunchDedicatedCoopStarterMission() noexcept;
 DedicatedCoopMissionBootstrapError
 LaunchDedicatedCoopEstablishedMission() noexcept;
 
-enum class DedicatedCoopPeacefulEntryCode : std::uint8_t
+enum class DedicatedCoopSectorEntryCode : std::uint8_t
 {
 	Entered = 1,
 	HostUnavailable,
@@ -96,15 +96,18 @@ enum class DedicatedCoopPeacefulEntryCode : std::uint8_t
 	Busy,
 	HostilesPresent,
 	NativeRejected,
-	EntryFailed
+	EntryFailed,
+	EnteredBattle
 };
 
-// Loads one player group's own sector (surface or underground) for peaceful
-// play through the ordinary strategic gate and native world loader. A sector
-// with hostiles is refused: hostile sectors are entered through native arrival
-// and battle decisions, never through this peaceful path.
-DedicatedCoopPeacefulEntryCode
-EnterDedicatedCoopPeacefulSector(StrategicGroupId group) noexcept;
+// Loads one player group's own sector (surface or underground) through the
+// ordinary strategic gate and native world loader. From the map a sector with
+// hostiles is refused: those are entered through native arrival and battle
+// decisions. `byExit`: the group just took stairs or a tunnel. Stock then loads
+// the level at once, enemies or not, without the pre-battle panel
+// (AllMercsWalkedToExitGrid); EnteredBattle says that enemies stand there.
+DedicatedCoopSectorEntryCode
+EnterDedicatedCoopSector(StrategicGroupId group, bool byExit = false) noexcept;
 
 // Bounded, non-sensitive state captured only to explain a failed initial actor
 // arrival. It deliberately contains no peer identity, token, filesystem path,

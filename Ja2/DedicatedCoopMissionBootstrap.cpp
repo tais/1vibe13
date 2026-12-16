@@ -34,6 +34,7 @@
 #include "Tactical Save.h"
 #include "Timer Control.h"
 #include "Assignments.h"
+#include "Dialogue Control.h"
 #include "Strategic Movement.h"
 #include "aim.h"
 #include "finances.h"
@@ -1058,10 +1059,10 @@ const char* DedicatedCoopMissionBootstrapErrorName(
 	return "unknown dedicated co-op mission bootstrap error";
 }
 
-DedicatedCoopPeacefulEntryCode
-EnterDedicatedCoopPeacefulSector(StrategicGroupId identity) noexcept
+DedicatedCoopSectorEntryCode
+EnterDedicatedCoopSector(StrategicGroupId identity, bool byExit) noexcept
 {
-	using Code = DedicatedCoopPeacefulEntryCode;
+	using Code = DedicatedCoopSectorEntryCode;
 	try
 	{
 		if (!IsDedicatedCoopStarterMissionMapReady() || gTacticalStatus.fDidGameJustStart)
@@ -1078,16 +1079,25 @@ EnterDedicatedCoopPeacefulSector(StrategicGroupId identity) noexcept
 		const INT16 x = group->ubSectorX, y = group->ubSectorY;
 		const INT8 z = static_cast<INT8>(group->ubSectorZ);
 		if (x < 1 || x > 16 || y < 1 || y > 16 || z < 0 || z > 3) return Code::GroupUnavailable;
-		if (NumHostilesInSector(x, y, z) != 0) return Code::HostilesPresent;
+		const bool hostile = NumHostilesInSector(x, y, z) != 0;
+		if (hostile && !byExit) return Code::HostilesPresent;
 		// CanGoToTacticalInSector consults the canonical map selection as well as
 		// the requested coordinates; publish the group's own sector first.
 		ChangeSelectedMapSector(x, y, z);
 		if (!CanGoToTacticalInSector(x, y, static_cast<std::uint8_t>(z))) return Code::NativeRejected;
+		// As stock's AllMercsWalkedToExitGrid, before it loads the new level.
+		if (hostile) std::memset(&gTacticalStatus.bNumFoughtInBattle, 0, MAXTEAMS);
 		if (!SetCurrentWorldSector(x, y, z)) return Code::EntryFailed;
+		const bool enemies = NumEnemyInSector() != 0;
 		if (!IsJa2TacticalWorldLoaded() || gWorldSectorX != x || gWorldSectorY != y || gbWorldSectorZ != z ||
-			CountDedicatedCoopControllableActors() == 0 || NumEnemyInSector() != 0)
+			CountDedicatedCoopControllableActors() == 0 || (enemies && !hostile))
 			return Code::EntryFailed;
-		return Code::Entered;
+		if (!enemies) return Code::Entered;
+		// "Enemy presence", said by one of the squad (DoneFadeOutExitGridSector).
+		if (TacticalActor* const first = group->pPlayerList ? ResolvePlayerGroupMember(group->pPlayerList) : nullptr;
+			first && gTacticalStatus.fEnemyInSector)
+			TacticalCharacterDialogueWithSpecialEvent(first, QUOTE_ENEMY_PRESENCE, 0, 0, 0);
+		return Code::EnteredBattle;
 	}
 	catch (...)
 	{

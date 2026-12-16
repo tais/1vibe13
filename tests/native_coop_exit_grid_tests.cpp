@@ -5,6 +5,7 @@
 #include "DedicatedCoopExitGrids.h"
 #include "GameContext.h"
 #include "Strategic Movement.h"
+#include "Queen Command.h"
 #include "StrategicGroupHost.h"
 #include "Exit Grids.h"
 #include "SoldierRepository.h"
@@ -90,6 +91,14 @@ int main()
 		plan.originX == 10 && plan.originY == 1 && plan.originZ == 0 && plan.memberCount == 2 &&
 		plan.members[0] == members[0].actor && plan.members[1] == members[1].actor,
 		"one member on a native exit grid plans the whole group into the exit grid's destination");
+	// The queen's bunker, Tixa's dungeon: stairs into enemies, as in stock.
+	UNDERGROUND_SECTORINFO below{};
+	below.ubSectorX = 10; below.ubSectorY = 1; below.ubSectorZ = 1; below.ubNumTroops = 3;
+	gpUndergroundSectorInfoHead = &below;
+	DedicatedCoopExitGridPlan intoEnemies;
+	CHECK(NumHostilesInSector(10, 1, 1) == 3 && PlanDedicatedCoopExitGridTraversal(identity, intoEnemies) == Code::Planned &&
+		SameDedicatedCoopExitGridPlan(intoEnemies, plan), "enemies below the stairs do not stop the squad");
+	gpUndergroundSectorInfoHead = nullptr;
 	EXITGRID tunnel = basement; tunnel.ubGotoSectorZ = 2;
 	AddExitGridToWorld(second.position().gridNo(), &tunnel);
 	DedicatedCoopExitGridPlan ambiguous;
@@ -221,9 +230,13 @@ int main()
 	auto elsewhere = plan; elsewhere.originX = 9;
 	CHECK(ApplyDedicatedCoopExitGridRelocation(elsewhere, moved) == Code::Changed && group.ubSectorZ == 0,
 		"a group that already left its origin is not relocated");
+	gpUndergroundSectorInfoHead = &below;
+	CHECK(ApplyDedicatedCoopExitGridRelocation(scripted, moved) == Code::HostileDestination && group.ubSectorZ == 0,
+		"a script does not take the squad to enemies");
 	CHECK(ApplyDedicatedCoopExitGridRelocation(plan, moved) == Code::Planned && moved == identity &&
 		group.ubSectorX == 10 && group.ubSectorY == 1 && group.ubSectorZ == 1 && !group.fBetweenSectors,
-		"the planned group moves to the exit grid's destination sector");
+		"the planned group moves to the exit grid's destination sector, enemies and all");
+	gpUndergroundSectorInfoHead = nullptr;
 	for (auto* actor : {&first, &second})
 		CHECK(actor->deployment().sectorZ() == 1 && actor->deployment().strategicInsertionCode() == INSERTION_CODE_GRIDNO &&
 			actor->deployment().strategicInsertionData() == landing && actor->deployment().useExitGridForReentryDirection(),

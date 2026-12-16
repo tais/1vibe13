@@ -248,8 +248,7 @@ DedicatedCoopExitGridCode PlanDedicatedCoopExitGridTraversal(StrategicGroupId id
 			TileIsOutOfBounds(plan.destinationGrid) ||
 			(plan.x == gWorldSectorX && plan.y == gWorldSectorY && plan.z == static_cast<UINT8>(gbWorldSectorZ)))
 			return Code::InvalidDestination;
-		// Hostile destinations need native battle entry; this path is peaceful only.
-		if (NumHostilesInSector(plan.x, plan.y, plan.z) != 0) return Code::HostileDestination;
+		// Enemies down there are no obstacle, as in stock: the squad walks into them.
 		output = plan;
 		return Code::Planned;
 	}
@@ -282,7 +281,8 @@ DedicatedCoopExitGridCode ApplyDedicatedCoopExitGridRelocation(const DedicatedCo
 				member->deployment().sectorZ() != plan.originZ || member->vitals().health() < OKLIFE)
 				return Code::Changed;
 		}
-		if (NumHostilesInSector(plan.x, plan.y, plan.z) != 0) return Code::HostileDestination;
+		if ((plan.scripted || plan.edge != NoDedicatedCoopEdge) && NumHostilesInSector(plan.x, plan.y, plan.z) != 0)
+			return Code::HostileDestination;
 		// The stock exit-grid insertion (SetInsertionDataFromAdjacentMoveDirection
 		// case 255), using the destination grid captured while the map was loaded.
 		for (std::size_t i = 0; i < plan.memberCount; ++i)

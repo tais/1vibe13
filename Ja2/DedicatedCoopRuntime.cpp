@@ -1492,8 +1492,8 @@ struct DedicatedCoopRuntime::Impl
 			const auto code = PlanDedicatedCoopExitGridTraversal(request.group, plan);
 			using Code = DedicatedCoopExitGridCode;
 			if (code != Code::Planned)
-				return {code == Code::UnsupportedGroup || code == Code::HostileDestination ? Outcome::Unsupported :
-					Outcome::NativeRejected, static_cast<std::uint16_t>(code)};
+				return {code == Code::UnsupportedGroup ? Outcome::Unsupported : Outcome::NativeRejected,
+					static_cast<std::uint16_t>(code)};
 			exitGrid = plan; exitGridPending = true; returnToMapRequested = true; returnWaitLogged = false;
 			std::printf("[dedicated] exit-grid traversal accepted to (%u,%u,%u) grid %d with %zu mercs\n",
 				unsigned(plan.x), unsigned(plan.y), unsigned(plan.z), plan.destinationGrid, plan.memberCount);
@@ -1626,8 +1626,8 @@ struct DedicatedCoopRuntime::Impl
 			}
 			case Action::EnterSector:
 			{
-				const auto result = runtime.enterPeacefulSector(request.group);
-				using Code = DedicatedCoopPeacefulEntryCode;
+				const auto result = runtime.enterSector(request.group);
+				using Code = DedicatedCoopSectorEntryCode;
 				return {result == Code::Entered ? Outcome::Applied : result == Code::EntryFailed ? Outcome::Failed :
 					result == Code::UnsupportedGroup ? Outcome::Unsupported : Outcome::NativeRejected,
 					static_cast<std::uint16_t>(result)};
@@ -4531,8 +4531,9 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			// sector loads (AllMercsHaveWalkedOffSector, surface).
 			if (edge)
 				WarpGameTime((GetWorldTotalMin() + 5) * 60 - GetWorldTotalSeconds(), WARPTIME_PROCESS_TARGET_TIME_FIRST);
-			const auto entered = enterPeacefulSector(moved);
-			if (entered != DedicatedCoopPeacefulEntryCode::Entered && !impl_->fatal)
+			const auto entered = enterSector(moved, !edge && !hideout);
+			if (entered != DedicatedCoopSectorEntryCode::Entered &&
+				entered != DedicatedCoopSectorEntryCode::EnteredBattle && !impl_->fatal)
 			{
 				std::printf("[dedicated] exit-grid destination entry refused (%u); the group waits on the map\n",
 					static_cast<unsigned>(entered));
@@ -4590,30 +4591,32 @@ DedicatedCoopArrivalRetreatResult DedicatedCoopRuntime::retreatArrivalBattle(std
 	return result;
 }
 
-DedicatedCoopPeacefulEntryCode DedicatedCoopRuntime::enterPeacefulSector(StrategicGroupId group) noexcept
+DedicatedCoopSectorEntryCode DedicatedCoopRuntime::enterSector(StrategicGroupId group, bool byExit) noexcept
 {
-	using Code = DedicatedCoopPeacefulEntryCode;
+	using Code = DedicatedCoopSectorEntryCode;
 	if (!impl_ || impl_->error != DedicatedCoopRuntimeError::None || !impl_->campaignEntered ||
 		impl_->starterMission != StarterMissionState::StrategicIdle || impl_->worldDraining ||
 		!impl_->tactical || impl_->tactical->server.worldActive() || impl_->selfRetirementActive ||
 		impl_->arrivalDecisions.front())
 		return Code::HostUnavailable;
-	const Code result = EnterDedicatedCoopPeacefulSector(group);
+	const Code result = EnterDedicatedCoopSector(group, byExit);
 	if (result == Code::EntryFailed)
 	{
 		impl_->fail(DedicatedCoopRuntimeError::MissionLaunchFailed, "campaign.enter-sector",
-			"peaceful sector entry failed after native validation");
+			"sector entry failed after native validation");
 		return result;
 	}
-	if (result != Code::Entered) return result;
-	// Reuse fresh world observation and assignment/baseline admission. The
-	// sector is secured on entry; the ordinary victory/return path applies.
+	if (result != Code::Entered && result != Code::EnteredBattle) return result;
+	// Reuse fresh world observation and assignment/baseline admission. Without
+	// enemies the sector is secured on entry; below stairs that lead to them it
+	// takes a won battle first. The ordinary victory/return path applies.
 	impl_->starterMission = StarterMissionState::WaitingForControllableActor;
 	impl_->minimumControllableActors = 1;
 	impl_->postCombatReturnArmed = true;
-	impl_->sectorSecuredByEntry = true;
+	impl_->sectorSecuredByEntry = result == Code::Entered;
 	impl_->starterActorArrivalDeadline = Clock::now() + StarterActorArrivalTimeout;
-	std::printf("[dedicated] peaceful sector entered (%d,%d,%d)\n", gWorldSectorX, gWorldSectorY, gbWorldSectorZ);
+	std::printf(result == Code::Entered ? "[dedicated] peaceful sector entered (%d,%d,%d)\n" :
+		"[dedicated] hostile sector entered (%d,%d,%d)\n", gWorldSectorX, gWorldSectorY, gbWorldSectorZ);
 	std::fflush(stdout);
 	return result;
 }

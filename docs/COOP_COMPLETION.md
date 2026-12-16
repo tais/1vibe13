@@ -3405,7 +3405,7 @@ player-held sector, surface or underground, with the campaign action
 `E` arms it for the selected group and a separate `Enter` confirms; with a
 pending arrival decision `E` keeps answering that decision instead.
 
-`EnterDedicatedCoopPeacefulSector` refuses vehicles, travelling or routed
+`EnterDedicatedCoopSector` refuses vehicles, travelling or routed
 groups and any sector with hostiles (those go through native arrival and battle
 decisions), publishes the map selection, passes `CanGoToTacticalInSector`, and
 loads the world with `SetCurrentWorldSector`. The sector is secured on entry:
@@ -3429,8 +3429,8 @@ the exit grid.
 
 - `PlanDedicatedCoopExitGridTraversal` is read-only: the group must be in the
   loaded sector, every member conscious and controllable, all occupied exit
-  grids must lead to one destination, and the destination must be hostile-free
-  (hostile levels still need native battle entry).
+  grids must lead to one destination. Enemies there are no obstacle; see "The
+  stairs into the enemy were refused".
 - The accepted plan is rechecked immediately before leaving; any change
   abandons the traversal and the players stay in the secured sector.
 - The squad leaves through the ordinary shared return. Only after the cold
@@ -3439,7 +3439,7 @@ the exit grid.
   exit-grid re-entry direction) and `SetGroupSectorValue`, worldless: the
   native unload check inside `SetGroupSectorValue` would otherwise tear down a
   live co-op world outside the drain path (a native fixture crashes without
-  this guard). The server then enters the destination peacefully.
+  this guard). The server then enters the destination.
 
 Miguel's basement is not an exit grid in stock: Fatima's NPC action moves the
 squad there with a fade. That belongs to the NPC dialogue work. A10 has no
@@ -12749,6 +12749,28 @@ Tests: `full_engine_coop_installed_maps.py` reads and builds every map file a se
 have, the way a battle does: all 261 of the installed 1.13 maps (`ja2-coop-maps-pf6hve2s`).
 Negative control: the client from before refuses exactly those 14 (`-6nn9slnp`). Nothing is
 painted in this test.
+
+### The stairs into the enemy were refused
+
+Stock loads the level below at once when a squad takes the stairs, enemies or not, and
+the battle begins there. The co-op server refused stairs, trapdoors and tunnels that led
+to enemies. Tixa's dungeon and Orta's cellars could not be freed, and the campaign could
+not be won: when the squad fights its way through the palace, the queen runs down the
+stairs to her bunker, and nobody could follow her.
+
+The squad now walks into the level below and the battle begins, without a pre-battle panel,
+as in stock (`EnterDedicatedCoopSector` with `byExit`). Entering an enemy sector from the
+map, over its edge or by an NPC's action still needs stock's arrival decision.
+
+Tests: `native_coop_exit_grid` (enemies below do not stop the squad, an NPC's action into
+them is refused). `full_engine_coop_installed_stairs.py`: Tixa down, won and up again; Orta
+down, won and back to the map; in the palace the queen leaves by the stairs, the squad
+follows, wins below and kills her, both clients show the won campaign, and the server saves
+and stops (`ja2-coop-stairs-8xvy5ezl`, `-k4qnd857`). The battles are won with seeded
+victories, against at most six soldiers on each level, and the test host puts the squad in
+the sector and a merc on the stairs. With `--resume-below` the server is stopped in the
+battle below and started again, and the battle goes on (`-hvgixegn`). Negative control: the
+server from before never accepts the stairs in Tixa (`-ja68gzts`).
 
 ### Every sector, one after the other
 

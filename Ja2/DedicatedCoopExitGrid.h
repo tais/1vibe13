@@ -59,7 +59,8 @@ bool SameDedicatedCoopExitGridPlan(const DedicatedCoopExitGridPlan& a, const Ded
 
 // Read-only: the group must be in the loaded sector, every member conscious,
 // controllable and on foot, at least one member on an exit grid, and every
-// occupied exit grid must lead to the same hostile-free destination.
+// occupied exit grid must lead to the same destination. Enemies there are no
+// obstacle: the squad walks into their battle, as in stock.
 DedicatedCoopExitGridCode PlanDedicatedCoopExitGridTraversal(StrategicGroupId group,
 	DedicatedCoopExitGridPlan& output) noexcept;
 
@@ -96,7 +97,8 @@ StrategicGroupId DedicatedCoopLargestInSectorGroup() noexcept;
 // and relocates the group. Runs
 // only after the origin world was unloaded through the co-op return path, so
 // SetGroupSectorValue's native unload check cannot tear down a live world.
-// Returns Changed (no mutation) when the group no longer matches the plan.
+// Returns Changed (no mutation) when the group no longer matches the plan, and
+// HostileDestination for a script or a map edge into a sector with enemies.
 // `resultGroup` names the group holding the first member afterwards (a native
 // merge may replace the original group).
 DedicatedCoopExitGridCode ApplyDedicatedCoopExitGridRelocation(const DedicatedCoopExitGridPlan& plan,
