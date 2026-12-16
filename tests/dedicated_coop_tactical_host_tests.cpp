@@ -1998,9 +1998,31 @@ void TestActorCollectionIsStrictAndTransactional()
 }
 }
 
+void TestServerEndsATurnNobodyCanActIn()
+{
+	FakeLiveState live;
+	FakeCommandService commands;
+	RecordingReceiptSink receipts;
+	DedicatedCoopTacticalHost host(live, commands, receipts, CampaignPackageId, 8);
+	CHECK(host.endTurnForNobody() && commands.submissionCount == 1, "the server ends the players' turn");
+	const EndTurnCommand* end = std::get_if<EndTurnCommand>(&commands.submissions[0].command);
+	CHECK(end && end->nextTeam == live.turn.playerTeam + 1 && end->source == SimulationCommandSource::System,
+		"in its own name, for the team after the players");
+	const DedicatedCoopTacticalTurnState turn = live.turn;
+	live.turn.sharedDecisionPending = true;
+	CHECK(!host.endTurnForNobody(), "not while a decision is open");
+	live.turn = turn; live.turn.interruptPhase = TacticalInterruptPhase::Active; live.turn.interruptSerial = 3;
+	CHECK(!host.endTurnForNobody(), "nor in an interrupt");
+	live.turn = turn; live.turn.inCombat = false;
+	CHECK(!host.endTurnForNobody(), "nor in real time");
+	live.turn = turn; live.turn.currentTeam = live.turn.playerTeam + 1;
+	CHECK(!host.endTurnForNobody() && commands.submissionCount == 1, "nor in somebody else's turn");
+}
+
 int main()
 {
 	TestTranslatesSupportedIntentVocabulary();
+	TestServerEndsATurnNobodyCanActIn();
 	TestMoveLifecycleRejectsRouteReplacementAndUnaffordableStart();
 	TestExitWalkPlansStockExitRoute();
 	TestMoveContextDiagnosticsAreOptInAndDoNotRepeatPreparation();

@@ -8545,6 +8545,12 @@ BOOLEAN CheckForLosingEndOfBattle( )
         {
             if( GetCurrentScreen() != AUTORESOLVE_SCREEN )
             {
+                // A dedicated co-op server has nobody to click through the autoresolve
+                // screen: the militia fight on here, and the server passes the players'
+                // turns until they win or fall.
+                if ( DedicatedCoopProcessConfigured() && NumCapableEnemyInSector() > 0 )
+                    return( FALSE );
+
                 // if here, check if we should autoresolve.
                 // if we have at least one guy unconscious, call below function...
                 if ( HandlePotentialBringUpAutoresolveToFinishBattle(  gWorldSectorX, gWorldSectorY, gbWorldSectorZ  ) )

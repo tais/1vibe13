@@ -535,8 +535,19 @@ void InteractWithOpenableStruct( TacticalActor *pSoldier, STRUCTURE *pStructure,
 			  return;
 		  }
 
-			fCompletionPending = InitDoorOpenMenu(
-				pSoldier, pStructure, ubDirection, FALSE );
+			// Nobody can answer the menu on a dedicated server, and it stops the clock: the
+			// merc stands at the door, where their player has the door orders.
+			extern BOOLEAN gfDedicatedServer;
+			if ( gfDedicatedServer )
+			{
+				pSoldier->pendingAction().clearAction();
+				UnSetUIBusy( pSoldier->identity().id() );
+			}
+			else
+			{
+				fCompletionPending = InitDoorOpenMenu(
+					pSoldier, pStructure, ubDirection, FALSE );
+			}
 		}
 		else
 		{

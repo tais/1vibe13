@@ -12132,3 +12132,16 @@ collapsed merc was told to shoot) and `-_eqb7iz7` (a shot ended on paper).
 
 Tests: `native_coop_remote_attack_completion`, `native_fence_path_start`,
 `native_coop_move_preflight`.
+
+### The server opened screens that nobody can click
+
+- When every merc was down and militia still fought, stock goes to the autoresolve
+  screen. The server went there and never came back. Now the militia fight on in
+  the sector, and the server ends the players' turns, each after two seconds,
+  since nobody can give an order. It logs "no merc can act".
+- A merc who reached a door that had been closed and locked on the way opened
+  stock's door menu on the server, which stops the clock. Now they stand at the
+  door, where their player has the door orders.
+
+Tests: `native_battle_resolution`, `dedicated_coop_tactical_host`,
+`native_coop_move_preflight`. Not yet seen on an installed server.

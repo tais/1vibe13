@@ -840,6 +840,24 @@ bool DedicatedCoopTacticalHost::passInterruptForOfflineOwner(TacticalEntityId ac
 	return static_cast<bool>(commands_->submit(campaignPackageId_, command));
 }
 
+bool DedicatedCoopTacticalHost::endTurnForNobody() noexcept
+{
+	if (liveState_ == nullptr || commands_ == nullptr || !liveState_->onMainThread() || operationActive_ ||
+		campaignPackageId_.empty() || !liveState_->dedicatedCoopActive() ||
+		!liveState_->campaignPackageActive(campaignPackageId_))
+		return false;
+	DedicatedCoopTacticalTurnState turn;
+	if (!liveState_->captureTurn(turn) || !turn.worldLoaded || turn.worldGeneration == 0 ||
+		!turn.turnBased || !turn.inCombat || turn.sharedDecisionPending ||
+		turn.interruptPhase != TacticalInterruptPhase::None || turn.currentTeam != turn.playerTeam ||
+		turn.playerTeam >= Ja2TacticalTeamCount - 1 || turn.nextTeam != turn.playerTeam + 1)
+		return false;
+	const SimulationCommand command = EndTurnCommand{turn.nextTeam, SimulationCommandSource::System};
+	if (!IsStructurallyValidSimulationCommand(command)) return false;
+	OperationGuard operation(operationActive_);
+	return static_cast<bool>(commands_->submit(campaignPackageId_, command));
+}
+
 TacticalIntentExecutionDisposition DedicatedCoopTacticalHost::execute(
 	const AuthorizedTacticalIntent& intent) noexcept
 {

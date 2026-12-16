@@ -30,6 +30,7 @@
 #include "history.h"
 #include "screenids.h"
 #include "gameloop.h"
+#include "gamescreen.h"
 #include "World Tile Map.h"
 #include "worlddef.h"
 #include "MemMan.h"
@@ -138,6 +139,31 @@ int main()
 		"native team populations set");
 	SectorInfo[SECTOR(5, 5)].ubNumTroops = SectorInfo[SECTOR(5, 5)].ubTroopsInBattle = 2;
 	CHECK(!CheckForEndOfBattle(FALSE) && IsJa2TacticalCombatActive(), "capable enemies keep the battle open");
+	// Every merc is down and militia fight on. Stock moves that to the autoresolve
+	// screen; a server has nobody to leave it again, so the battle goes on here.
+	{
+		auto& merc = *repository.resolve(0);
+		const unsigned slot = gTacticalStatus.Team[MILITIA_TEAM].bFirstID;
+		auto& militia = *repository.resolve(slot);
+		militia.identity().id() = SoldierID{static_cast<UINT16>(slot)};
+		militia.identity().incarnation() = 9;
+		militia.identity().profile() = NO_PROFILE; militia.identity().bodyType() = REGMALE;
+		militia.roster().active() = militia.roster().inSector() = TRUE;
+		militia.roster().team() = MILITIA_TEAM; militia.roster().side() = gbPlayerNum;
+		militia.deployment().setSector(5, 5, 0);
+		militia.vitals().health() = militia.vitals().maximumHealth() = 80;
+		militia.animationPlayback().state() = STANDING;
+		for (const int life : {10, 0})
+		{
+			merc.vitals().health() = life;
+			gfEnteringMapScreen = gfAutomaticallyStartAutoResolve = FALSE;
+			CHECK(!CheckForEndOfBattle(FALSE) && IsJa2TacticalCombatActive(), "militia keep the battle open");
+			CHECK(!gfEnteringMapScreen && !gfAutomaticallyStartAutoResolve, "the server stays in the battle");
+		}
+		gfEnteringMapScreen = gfAutomaticallyStartAutoResolve = FALSE;
+		merc.vitals().health() = 80;
+		militia.roster().active() = militia.roster().inSector() = FALSE;
+	}
 	for (unsigned slot = 1; slot <= 2; ++slot) repository.resolve(slot)->vitals().health() = 1;
 	CHECK(NumCapableEnemyInSector() == 0, "both enemies are incapacitated before native completion");
 	CHECK(CheckForEndOfBattle(FALSE), "real native battle completion succeeds");

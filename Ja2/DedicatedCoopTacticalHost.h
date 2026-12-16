@@ -385,6 +385,11 @@ public:
 	// result is uncorrelated. False when no live grant/context allows it.
 	bool passInterruptForOfflineOwner(TacticalEntityId actor) noexcept;
 
+	// Server-originated (System) end of the players' turn when no merc of either
+	// player can act: every order names a merc who can, End Turn too. False when
+	// it is not a players' turn that could be ended now.
+	bool endTurnForNobody() noexcept;
+
 	// Deterministic assignment input for the server coordinator. Failure leaves
 	// both caller outputs unchanged.
 	bool collectControllableActors(

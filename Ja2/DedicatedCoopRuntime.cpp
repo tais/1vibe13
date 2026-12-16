@@ -127,6 +127,8 @@ constexpr auto PauseLockStallLimit = std::chrono::seconds(60);
 // still this long is not going to get there any more.
 constexpr auto InterruptStallLimit = std::chrono::seconds(3);
 constexpr auto AttackStallLimit = std::chrono::seconds(3);
+// Long enough for the players to see whose turn it is before the server ends it.
+constexpr auto NobodyTurnLimit = std::chrono::seconds(2);
 // Stock auto-bandage finishes once no medic can treat anyone (its "complete");
 // a session that never gets there is ended rather than holding the clock.
 constexpr auto AutoBandageStallLimit = std::chrono::seconds(120);
@@ -1688,6 +1690,22 @@ struct DedicatedCoopRuntime::Impl
 		std::fflush(stdout);
 	}
 
+	// Every merc of both players is down while militia fight on: nobody can give
+	// an order, so the server ends the players' turns until the fight is over.
+	void endTurnWhenNobodyCanAct() noexcept
+	{
+		bool nobody = IsJa2TacticalWorldLoaded() && IsJa2TacticalTurnBasedCombat() &&
+			GetJa2TacticalCurrentTeam() == gbPlayerNum && GetJa2PendingTacticalCombatActions() == 0;
+		DedicatedCoopTacticalActorList actors{};
+		std::size_t count = 0;
+		nobody = nobody && tactical->host.collectControllableActors(actors, count) && count == 0;
+		if (!nobodyTurn.observe(nobody, Clock::now(), NobodyTurnLimit)) return;
+		const bool submitted = tactical->host.endTurnForNobody();
+		std::printf("[dedicated] no merc can act; the server ends the players' turn: submitted=%u\n", unsigned(submitted));
+		std::fflush(stdout);
+		if (!submitted) nobodyTurn = {}; // something is still being settled: look again
+	}
+
 	// The leader hands the time controls to the other ready player; a claimer
 	// takes them while the leader is offline (the policy already decided which).
 	CoopSession::CoopCampaignActionNativeResult transferTimeLead(const CoopSession::PeerIdentity& requester) noexcept
@@ -3008,6 +3026,7 @@ struct DedicatedCoopRuntime::Impl
 			!stageCurrentWorld(*publication.snapshot, assignmentsDeferred))
 			return false;
 		if (tactical->server.worldActive() && !assignmentsDeferred) passInterruptsForOfflineOwners();
+		if (tactical->server.worldActive()) endTurnWhenNobodyCanAct();
 		if (assignmentsDeferred)
 		{
 			// An old assignment may name an actor that has just left the world.
@@ -3253,6 +3272,8 @@ struct DedicatedCoopRuntime::Impl
 	CoopSession::CoopStallWatch interruptStall;
 	// The same for a player's attack that never comes.
 	CoopSession::CoopStallWatch attackStall;
+	// The players' turn has come with nobody who can act in it.
+	CoopSession::CoopStallWatch nobodyTurn;
 	std::size_t reportedLeftOut = 0;
 	std::size_t minimumControllableActors = 0;
 	bool prepared = false;

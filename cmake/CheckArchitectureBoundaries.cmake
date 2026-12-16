@@ -52207,7 +52207,9 @@ require_ordered_fragments(coop_undefined_interrupt_source
   "pSoldier = ResolveDedicatedCoopChainStarter();" "ForgetDedicatedCoopChainStarter();")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_battle_flow_source)
 require_ordered_fragments(coop_battle_flow_source
-  "The server must end an attack whose attacker is at rest"
+  "The server must end a players' turn in which nobody can act, and an attack whose attacker is at rest"
+  "tactical->host.collectControllableActors(actors, count) && count == 0;"
+  "tactical->host.endTurnForNobody();"
   "ObserveDedicatedCoopAttackAtRest();" "SettleDedicatedCoopStalledAttack();")
 require_ordered_fragments(coop_aid_walk_route_source
   "A dropped throw must give the item back, also when more of them are in the hand"
@@ -52219,6 +52221,18 @@ require_ordered_fragments(coop_turn_start_source
   "What an enemy raised during their own interrupt must not hold up the players after it"
   "void EndInterrupt(" "ClearIntList();" "if ( gfDedicatedServer )"
   "SetJa2PendingInterrupt( DISABLED_INTERRUPT );")
+
+# Nobody can click on a server: no autoresolve screen and no door menu.
+require_ordered_fragments(coop_undefined_interrupt_source
+  "With every merc down the militia must fight on in the sector, not on the autoresolve screen"
+  "BOOLEAN CheckForLosingEndOfBattle( )"
+  "if ( DedicatedCoopProcessConfigured() && NumCapableEnemyInSector() > 0 )" "return( FALSE );"
+  "HandlePotentialBringUpAutoresolveToFinishBattle(")
+file(READ "${SOURCE_ROOT}/Tactical/Handle Doors.cpp" coop_door_menu_source)
+require_ordered_fragments(coop_door_menu_source
+  "A merc who reaches a locked door must not open stock's menu on the server: it stops the clock"
+  "void InteractWithOpenableStruct(" "if ( gfDedicatedServer )"
+  "pSoldier->pendingAction().clearAction();" "fCompletionPending = InitDoorOpenMenu(")
 
 # A headless campaign has no player to dismiss first-visit help. Keep this
 # before all modal/help-preference handling without changing save-owned bits.
