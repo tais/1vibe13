@@ -10,10 +10,17 @@ enum class DedicatedCoopBattleNoticeKind : std::uint8_t
 	// Worldless: an autoresolved army attack on a militia-only sector.
 	MilitiaHeld = 5, MilitiaDefeated = 6,
 	// Worldless: the enemy took a town, mine or SAM site (the stock map box).
-	SectorLost = 7
+	SectorLost = 7,
+	// Worldless: an autoresolved army attack on a sector where all our mercs
+	// lay unconscious, lost: they died, or the enemy took them prisoner.
+	MercsKilled = 8, MercsCaptured = 9
 };
+// The battles the server autoresolved.
 inline bool IsDedicatedCoopMilitiaBattleNotice(DedicatedCoopBattleNoticeKind kind) noexcept
-{ return kind == DedicatedCoopBattleNoticeKind::MilitiaHeld || kind == DedicatedCoopBattleNoticeKind::MilitiaDefeated; }
+{
+	return kind == DedicatedCoopBattleNoticeKind::MilitiaHeld || kind == DedicatedCoopBattleNoticeKind::MilitiaDefeated ||
+		kind == DedicatedCoopBattleNoticeKind::MercsKilled || kind == DedicatedCoopBattleNoticeKind::MercsCaptured;
+}
 inline bool IsDedicatedCoopMapNotice(DedicatedCoopBattleNoticeKind kind) noexcept
 { return IsDedicatedCoopMilitiaBattleNotice(kind) || kind == DedicatedCoopBattleNoticeKind::SectorLost; }
 struct DedicatedCoopBattleNotice
@@ -48,7 +55,7 @@ public:
 private:
 	friend bool DeferDedicatedCoopBattleNotice(DedicatedCoopBattleNoticeKind) noexcept;
 	friend bool DeferDedicatedCoopBattleSectorLoss(std::int16_t, std::int16_t, std::int8_t) noexcept;
-	friend bool PublishDedicatedCoopMilitiaBattleNotice(std::uint8_t, std::uint8_t, bool, std::uint16_t, std::uint16_t) noexcept;
+	friend bool PublishDedicatedCoopMilitiaBattleNotice(std::uint8_t, std::uint8_t, DedicatedCoopBattleNoticeKind, std::uint16_t, std::uint16_t) noexcept;
 	friend bool DeferDedicatedCoopWorldlessSectorLoss(std::int16_t, std::int16_t, std::int8_t) noexcept;
 	friend DedicatedCoopBattleNoticeResult AcknowledgeDedicatedCoopBattleNotice(std::uint64_t) noexcept;
 	friend DedicatedCoopBattleNoticeResult CompleteDedicatedCoopBattleNotice(std::uint64_t) noexcept;
@@ -68,13 +75,14 @@ bool DeferDedicatedCoopBattleNotice(DedicatedCoopBattleNoticeKind) noexcept;
 // A new identity invalidates any acknowledgement prepared before this addition.
 // Unrelated sector notifications retain their ordinary presentation path.
 bool DeferDedicatedCoopBattleSectorLoss(std::int16_t x, std::int16_t y, std::int8_t z) noexcept;
-// The outcome of a militia battle the server autoresolved with no world loaded.
+// The outcome of a battle the server autoresolved with no world loaded (one of
+// the four kinds above).
 // It holds the campaign (paused, no checkpoint) until a player acknowledges it;
 // the acknowledgement just clears it. False latches a failure (overlap, IDs).
-bool PublishDedicatedCoopMilitiaBattleNotice(std::uint8_t x, std::uint8_t y, bool held,
+bool PublishDedicatedCoopMilitiaBattleNotice(std::uint8_t x, std::uint8_t y, DedicatedCoopBattleNoticeKind kind,
 	std::uint16_t militiaLost, std::uint16_t enemiesKilled) noexcept;
 // The stock "enemy has taken <sector>" map box while no world is loaded:
-// attaches the loss to a pending militia defeat at that sector, or becomes a
+// attaches the loss to a pending autoresolved defeat at that sector, or becomes a
 // SectorLost notice that holds the campaign until acknowledged. True consumes
 // the box (including a latched failure); false (a world is loaded, or not a
 // dedicated co-op host) keeps the ordinary presentation.

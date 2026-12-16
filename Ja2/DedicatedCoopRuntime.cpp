@@ -3901,12 +3901,15 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		}
 		if (result == DedicatedCoopMilitiaBattleResult::Resolved)
 		{
-			std::printf("[dedicated] militia battle autoresolved: sector=%u,%u; outcome=%s; militia=%u; militia_lost=%u; enemies=%u; enemies_killed=%u; battle_seconds=%u; sector_lost=%u\n",
-				unsigned(outcome.x), unsigned(outcome.y), outcome.held ? "held" : "defeated", unsigned(outcome.militia),
-				unsigned(outcome.militiaLost), unsigned(outcome.enemies), unsigned(outcome.enemiesKilled), outcome.battleSeconds,
-				unsigned(outcome.sectorLost));
+			std::printf("[dedicated] militia battle autoresolved: sector=%u,%u; outcome=%s; militia=%u; militia_lost=%u; enemies=%u; enemies_killed=%u; battle_seconds=%u; sector_lost=%u; mercs=%u; mercs_killed=%u\n",
+				unsigned(outcome.x), unsigned(outcome.y), outcome.held ? "held" : outcome.captured ? "captured" : "defeated",
+				unsigned(outcome.militia), unsigned(outcome.militiaLost), unsigned(outcome.enemies), unsigned(outcome.enemiesKilled),
+				outcome.battleSeconds, unsigned(outcome.sectorLost), unsigned(outcome.mercs), unsigned(outcome.mercsKilled));
 			std::fflush(stdout);
-			if (!PublishDedicatedCoopMilitiaBattleNotice(outcome.x, outcome.y, outcome.held, outcome.militiaLost, outcome.enemiesKilled))
+			using Kind = DedicatedCoopBattleNoticeKind;
+			const Kind kind = outcome.held ? Kind::MilitiaHeld : outcome.captured ? Kind::MercsCaptured :
+				outcome.mercs ? Kind::MercsKilled : Kind::MilitiaDefeated;
+			if (!PublishDedicatedCoopMilitiaBattleNotice(outcome.x, outcome.y, kind, outcome.militiaLost, outcome.enemiesKilled))
 			{
 				impl_->fail(DedicatedCoopRuntimeError::InvalidState, "campaign.battle-notice", impl_->battleNotice.failure());
 				return;

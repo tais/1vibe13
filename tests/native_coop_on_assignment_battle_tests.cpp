@@ -1,5 +1,5 @@
 // Wall 1: the army reaches a sector where our mercs are on assignment, lie dead
-// or landed from nowhere. Real squads and heap-owned groups, the real
+// or landed from nowhere, or where every one of them is unconscious. Real squads and heap-owned groups, the real
 // preparation, entry and retreat; no assignment, route or battle rule is
 // replaced. Each case runs in its own process.
 #include "DedicatedCoopArrival.h"
@@ -96,8 +96,9 @@ int main(int argc, char** argv)
 	const auto option = [=](const char* name) { return argc == 2 && std::strcmp(argv[1], name) == 0; };
 	const bool patient = option("--patient"), withSquad = option("--with-squad"), dead = option("--dead"), landed = option("--landed");
 	const bool captive = option("--captive"), spy = option("--spy"), vehicle = option("--vehicle"), closed = option("--closed");
+	const bool unconscious = option("--unconscious");
 	const bool refused = captive || spy || vehicle || closed;
-	if (argc > 2 || (argc == 2 && !patient && !withSquad && !dead && !landed && !refused)) return 2;
+	if (argc > 2 || (argc == 2 && !patient && !withSquad && !dead && !landed && !unconscious && !refused)) return 2;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	CHECK(InstallGameSimulationRandom(20261215) == GameSimulationRandomInstallError::None, "native RNG installed");
 	auto& game = GetGameContext();
@@ -138,11 +139,11 @@ int main(int argc, char** argv)
 	const UINT8 west = SECTOR(8, 1);
 	TacticalActor* const first = patient ? &OnAssignment(0, west, PATIENT) : captive ? &OnAssignment(0, west, ASSIGNMENT_POW) :
 		spy ? &OnAssignment(0, west, CONCEALED) : vehicle ? &OnSquad(0, west, FIRST_SQUAD) : dead ? &OnSquad(0, west, FIRST_SQUAD) :
-		landed ? &OnSquad(0, west, FIRST_SQUAD) : &OnAssignment(0, Nowhere, TRAIN_TOWN);
+		landed || unconscious ? &OnSquad(0, west, FIRST_SQUAD) : &OnAssignment(0, Nowhere, TRAIN_TOWN);
 	if (vehicle) first->assignment().current() = VEHICLE;
 	if (patient) first->assignment().fallAsleep();
 	TacticalActor* second = nullptr;
-	if (withSquad) second = &OnSquad(1, west, FIRST_SQUAD);
+	if (withSquad || unconscious) second = &OnSquad(1, west, FIRST_SQUAD);
 	if (landed) second = &OnSquad(1, Nowhere, static_cast<INT8>(FIRST_SQUAD + 1));
 	if (dead)
 	{
@@ -163,6 +164,54 @@ int main(int argc, char** argv)
 	GROUP* const own = GetGroup(first->deployment().groupId());
 	CHECK(own && own->pPlayerList, "the first merc leads the dialog group");
 	if (failures) return 1;
+
+	const auto endFixture = [&] {
+		for (tail = &gpGroupList; *tail; tail = &(*tail)->next)
+			if (*tail == &attacker) { *tail = attacker.next; break; }
+		RemovePGroupWaypoints(&attacker); (void)ReleaseJa2StrategicGroup(attacker);
+		RemoveAllGroups(); GetJa2CampaignEventQueue().clear();
+	};
+	if (unconscious)
+	{
+		// Stock calls an attack on a town or a SAM site an invasion.
+		auto& town = StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].bNameId;
+		CHECK(NativeGroupAttackEncounterCode(attacker) == ENEMY_ENCOUNTER_CODE, "the army meets us in the wilderness");
+		town = OMERTA;
+		CHECK(NativeGroupAttackEncounterCode(attacker) == ENEMY_INVASION_CODE, "the army invades a town");
+		town = BLANK_SECTOR; SectorInfo[SECTOR(9, 1)].uiFlags |= SF_SAM_SITE;
+		CHECK(NativeGroupAttackEncounterCode(attacker) == ENEMY_INVASION_CODE, "the army invades a SAM site");
+		SectorInfo[SECTOR(9, 1)].uiFlags &= ~SF_SAM_SITE; enemies.ubIntention = TRANSPORT;
+		CHECK(NativeGroupAttackEncounterCode(attacker) == TRANSPORT_INTERCEPT_CODE, "a transport is intercepted");
+		enemies.ubIntention = ASSAULT;
+
+		// Whose battle is it? Deferred as stock reports it: no squad to ask.
+		const auto kind = [&] {
+			DedicatedCoopArrivalState asked;
+			CHECK(BindDedicatedCoopArrivalState(asked) && DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::Battle, &attacker, nullptr) &&
+				asked.front() && !asked.failure(), "the arrival is kept for the server");
+			const auto result = asked.front() ? asked.front()->kind : DedicatedCoopArrivalKind::WildernessNpc;
+			UnbindDedicatedCoopArrivalState(asked);
+			return result;
+		};
+		CHECK(!NativeOnlyUnconsciousMercsDefend(9, 1) && kind() == DedicatedCoopArrivalKind::Battle, "two mercs on their feet fight for themselves");
+		first->vitals().health() = OKLIFE - 1;
+		CHECK(!NativeOnlyUnconsciousMercsDefend(9, 1) && kind() == DedicatedCoopArrivalKind::Battle, "one merc on their feet still fights");
+		second->vitals().health() = 1;
+		CHECK(NativeOnlyUnconsciousMercsDefend(9, 1) && kind() == DedicatedCoopArrivalKind::MilitiaBattle,
+			"with everybody unconscious the server settles the battle, as stock's autoresolve does");
+		CHECK(!NativeOnlyUnconsciousMercsDefend(8, 1) && !NativeOnlyUnconsciousMercsDefend(9, 2), "only in their own sector");
+		second->vitals().health() = 0; RemoveCharacterFromSquads(second); second->assignment().current() = ASSIGNMENT_DEAD;
+		CHECK(NativeOnlyUnconsciousMercsDefend(9, 1), "the dead are not asked");
+		first->vitals().health() = 0; first->assignment().current() = ASSIGNMENT_DEAD;
+		CHECK(!NativeOnlyUnconsciousMercsDefend(9, 1), "nobody alive is nobody to defend");
+		first->vitals().health() = OKLIFE - 1; first->assignment().current() = ASSIGNMENT_POW;
+		CHECK(!NativeOnlyUnconsciousMercsDefend(9, 1), "a prisoner does not defend the sector");
+		first->assignment().current() = CONCEALED;
+		CHECK(!NativeOnlyUnconsciousMercsDefend(9, 1) && kind() == DedicatedCoopArrivalKind::Battle, "a spy's battle stays unsupported");
+		endFixture();
+		if (!failures) std::printf("on-assignment battle (unconscious) passed\n");
+		return failures ? 1 : 0;
+	}
 
 	auto& queue = GetJa2CampaignEventQueue(); queue.clear();
 	const INT8 assignment = first->assignment().current();
@@ -232,10 +281,7 @@ int main(int argc, char** argv)
 			GetPendingNewScreen() != MSG_BOX_SCREEN, "the clock stays paused, with no box and no world");
 	}
 	UnbindDedicatedCoopArrivalState(state);
-	for (tail = &gpGroupList; *tail; tail = &(*tail)->next)
-		if (*tail == &attacker) { *tail = attacker.next; break; }
-	RemovePGroupWaypoints(&attacker); (void)ReleaseJa2StrategicGroup(attacker);
-	RemoveAllGroups(); queue.clear();
+	endFixture();
 	if (!failures) std::printf("on-assignment battle (%s) passed\n", argc == 2 ? argv[1] + 2 : "trainer");
 	return failures ? 1 : 0;
 }

@@ -47,6 +47,16 @@ bool NativePreBattleUsesTacticalPlacement(const GROUP* battleGroup);
 // not for creature, bloodcat, zombie or bandit encounters, and only once the
 // player knows how many are in the battle sector.
 bool NativePreBattleEnemyCountKnown();
+// What stock calls an army (or militia) group's attack on the sector it is in:
+// a transport met on its way, an invasion where the sector matters (a town, a
+// SAM site), else an encounter. Autoresolve favours the defenders only in the
+// last and the first.
+std::uint8_t NativeGroupAttackEncounterCode(const GROUP& attacker);
+// Every merc of ours in this surface sector is alive but unconscious, and
+// there is at least one: stock sends that battle straight to autoresolve.
+// False when anybody there can fight, or is a robot, an escorted person or in
+// a vehicle, which co-op does not autoresolve.
+bool NativeOnlyUnconsciousMercsDefend(std::uint8_t x, std::uint8_t y);
 // The panel's COND column for a merc: the index of stock's pConditionStrings
 // that GetSoldierConditionInfo prints (0 excellent .. 8 dead).
 std::uint8_t NativeSoldierConditionIndex(TacticalActor& soldier);

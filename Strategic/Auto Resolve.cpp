@@ -1131,12 +1131,15 @@ void CalculateSoldierCells( BOOLEAN fReset )
 					gpMercs[ index ].uiFlags |= CELL_EPC;
 				}
 			}
-			gpMercs[ index ].pRegion = (MOUSE_REGION*)MemAlloc( sizeof( MOUSE_REGION ) );
-			Assert( gpMercs[ index ].pRegion );
-			memset( gpMercs[ index ].pRegion, 0, sizeof( MOUSE_REGION ) );
-			MSYS_DefineRegion( gpMercs[ index ].pRegion, gpMercs[ index ].xp, gpMercs[ index ].yp,
-				(UINT16)(gpMercs[ index ].xp + 50), (UINT16)(gpMercs[ index ].yp + 44), MSYS_PRIORITY_HIGH, 0,
-				MercCellMouseMoveCallback, MercCellMouseClickCallback );
+			if( !gfHeadlessAutoResolve )
+			{
+				gpMercs[ index ].pRegion = (MOUSE_REGION*)MemAlloc( sizeof( MOUSE_REGION ) );
+				Assert( gpMercs[ index ].pRegion );
+				memset( gpMercs[ index ].pRegion, 0, sizeof( MOUSE_REGION ) );
+				MSYS_DefineRegion( gpMercs[ index ].pRegion, gpMercs[ index ].xp, gpMercs[ index ].yp,
+					(UINT16)(gpMercs[ index ].xp + 50), (UINT16)(gpMercs[ index ].yp + 44), MSYS_PRIORITY_HIGH, 0,
+					MercCellMouseMoveCallback, MercCellMouseClickCallback );
+			}
 			if( fReset )
 				RefreshMerc( gpMercs[ index ].pSoldier );
 			if( !gpMercs[ index ].pSoldier->vitals().health() )
@@ -5941,24 +5944,28 @@ NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 	if( gpAR || gfHeadlessAutoResolve || gfPreBattleInterfaceActive || IsHeadlessPreBattleActive() || ResolvePreBattleGroup() ||
 		x < 1 || x > 16 || y < 1 || y > 16 )
 		return Result::InvalidContext;
-	// Army attacks on militia-only sectors: creatures, bloodcats, zombies and
-	// bandits keep their own town-attack bookkeeping and are not covered here.
+	// Army attacks where no merc of ours can fight: creatures, bloodcats, zombies
+	// and bandits keep their own town-attack bookkeeping and are not covered here.
+	const bool unconscious = NativeOnlyUnconsciousMercsDefend( x, y );
 	if( attacker.usGroupTeam != ENEMY_TEAM || !attacker.pEnemyGroup || attacker.fBetweenSectors || attacker.ubSectorZ ||
 		( IsJa2TacticalWorldLoaded() && gWorldSectorX == x && gWorldSectorY == y && !gbWorldSectorZ ) ||
-		!NumNonPlayerTeamMembersInSector( x, y, MILITIA_TEAM ) || !NumNonPlayerTeamMembersInSector( x, y, ENEMY_TEAM ) )
+		( !unconscious && !NumNonPlayerTeamMembersInSector( x, y, MILITIA_TEAM ) ) || !NumNonPlayerTeamMembersInSector( x, y, ENEMY_TEAM ) )
 		return Result::UnsupportedContext;
-	for( const GROUP* group = gpGroupList; group; group = group->next )
+	for( const GROUP* group = gpGroupList; group && !unconscious; group = group->next )
 		if( group->usGroupTeam == OUR_TEAM && group->ubGroupSize && !group->fBetweenSectors &&
 			group->ubSectorX == x && group->ubSectorY == y && !group->ubSectorZ )
 			return Result::UnsupportedContext; // mercs fight their own battles
 
-	// As the stock pre-battle interface does for an attack on militia.
-	SetEnemyEncounterCode( attacker.pEnemyGroup->ubIntention == TRANSPORT ? TRANSPORT_INTERCEPT_CODE : ENEMY_ENCOUNTER_CODE );
+	// As the stock pre-battle interface does: an attack on a town or a SAM site
+	// is an invasion, and gives its defenders no advantage.
+	SetEnemyEncounterCode( NativeGroupAttackEncounterCode( attacker ) );
 	if( !SetPreBattleGroup( &attacker ) )
 		return Result::InvalidContext;
 	gfHeadlessAutoResolve = true;
 	gfHeadlessAutoResolveStalled = false;
 	AllocateAutoResolveState( x, y );
+	if( unconscious )
+		WakeUpAllMercsInSectorUnderAttack( );
 	CalculateAutoResolveInfo();
 	CalculateSoldierCells( FALSE );
 	CreateAutoResolveParticipants();
@@ -5976,6 +5983,7 @@ NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 	summary = {};
 	summary.militia = gpAR->ubCivs;
 	summary.enemies = gpAR->ubEnemies;
+	summary.mercs = gpAR->ubMercs;
 	for( int pass = 0; pass < 4 && gpAR->ubBattleStatus == BATTLE_IN_PROGRESS && !gfHeadlessAutoResolveStalled; ++pass )
 		ProcessBattleFrame();
 	// What the stock end-of-battle screen applies before Done: morale, loyalty,
@@ -5983,6 +5991,8 @@ NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 	if( gpAR->ubBattleStatus != BATTLE_IN_PROGRESS )
 		HandleAutoResolveBattleEnd();
 	summary.sectorLost = gsEnemyGainedControlOfSectorID >= 0;
+	for( INT32 i = 0; i < gpAR->ubMercs; ++i )
+		if( gpMercs[ i ].pSoldier && !gpMercs[ i ].pSoldier->vitals().health() ) ++summary.mercsKilled;
 	for( INT32 i = 0; i < gpAR->ubCivs; ++i )
 		if( gpCivs[ i ].pSoldier && gpCivs[ i ].pSoldier->vitals().health() < OKLIFE / 2 ) ++summary.militiaLost;
 	for( INT32 i = 0; i < gpAR->ubEnemies; ++i )
@@ -6000,6 +6010,7 @@ NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 	{
 		case BATTLE_VICTORY: return Result::Victory;
 		case BATTLE_DEFEAT: return Result::Defeat;
+		case BATTLE_CAPTURED: return Result::Captured;
 		case BATTLE_RETREAT: return Result::Retreat;
 		default: return Result::Stalled;
 	}

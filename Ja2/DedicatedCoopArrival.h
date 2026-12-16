@@ -49,6 +49,9 @@ struct DedicatedCoopMilitiaBattleOutcome
 	std::uint8_t x = 0, y = 0;
 	bool held = false, sectorLost = false;
 	std::uint16_t militia = 0, militiaLost = 0, enemies = 0, enemiesKilled = 0;
+	// Our unconscious mercs in the sector, if any; captured: the rest of them.
+	std::uint16_t mercs = 0, mercsKilled = 0;
+	bool captured = false;
 	std::uint32_t battleSeconds = 0;
 };
 enum class DedicatedCoopArrivalReplyResult : std::uint8_t

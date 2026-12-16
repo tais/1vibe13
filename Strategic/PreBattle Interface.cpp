@@ -680,15 +680,7 @@ void PrepareNativePreBattleParticipants(GROUP*& pBattleGroup,
 		}
 		else
 		{ //Are enemies invading a town, or just encountered the player.
-			if (pBattleGroup && pBattleGroup->usGroupTeam == ENEMY_TEAM && pBattleGroup->pEnemyGroup->ubIntention == TRANSPORT)
-				SetEnemyEncounterCode( TRANSPORT_INTERCEPT_CODE );
-			else if( GetTownIdForSector( gubPBSectorX, gubPBSectorY ) )
-				SetEnemyEncounterCode( ENEMY_INVASION_CODE );
-			//SAM sites not in towns will also be considered to be important
-			else if( pSector->uiFlags & SF_SAM_SITE )
-				SetEnemyEncounterCode( ENEMY_INVASION_CODE );
-			else
-				SetEnemyEncounterCode( ENEMY_ENCOUNTER_CODE );
+			SetEnemyEncounterCode( NativeGroupAttackEncounterCode( *pBattleGroup ) );
 		}
 
 		// haxx
@@ -947,6 +939,32 @@ bool FindRetreatWay(GROUP& group, RetreatWay& way)
 	way.minutes = cost ? static_cast<UINT32>(cost) : 5u;
 	return way.minutes <= std::numeric_limits<UINT32>::max() / 60u - GetWorldTotalMin();
 }
+}
+
+std::uint8_t NativeGroupAttackEncounterCode(const GROUP& attacker)
+{
+	if (attacker.usGroupTeam == ENEMY_TEAM && attacker.pEnemyGroup->ubIntention == TRANSPORT) return TRANSPORT_INTERCEPT_CODE;
+	//SAM sites not in towns will also be considered to be important
+	if (GetTownIdForSector(attacker.ubSectorX, attacker.ubSectorY) ||
+		(SectorInfo[SECTOR(attacker.ubSectorX, attacker.ubSectorY)].uiFlags & SF_SAM_SITE)) return ENEMY_INVASION_CODE;
+	return ENEMY_ENCOUNTER_CODE;
+}
+
+bool NativeOnlyUnconsciousMercsDefend(std::uint8_t x, std::uint8_t y)
+{
+	unsigned down = 0;
+	for (SoldierID i = gTacticalStatus.Team[OUR_TEAM].bFirstID; i <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++i)
+	{
+		auto* const actor = GetJa2SoldierRepository().resolve(i);
+		if (!actor || !actor->roster().active() || !actor->vitals().health() || actor->deployment().isBetweenSectors() ||
+			actor->deployment().sectorX() != x || actor->deployment().sectorY() != y || actor->deployment().sectorZ() ||
+			AssignmentStaysOutOfBattle(*actor)) continue;
+		GROUP* const group = GetGroup(actor->deployment().groupId());
+		if (actor->vitals().health() >= OKLIFE || (actor->status().flags() & SOLDIER_VEHICLE) || AM_A_ROBOT(actor) || AM_AN_EPC(actor) ||
+			AssignmentUnsupportedInBattle(*actor) || !group || group->fVehicle || GroupHasInTransitDeadOrPOWMercs(group)) return false;
+		++down;
+	}
+	return down != 0;
 }
 
 bool NativePreBattleEnemyCountKnown()

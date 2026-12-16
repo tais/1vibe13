@@ -3089,6 +3089,15 @@ const wchar_t* CampaignBoxText(CampaignBox box, const CoopSession::CoopCampaignS
 			Message[STR_SURRENDER]);
 	else if (notice.kind == Kind::SectorLost)
 		written = (std::swprintf)(text.data(), text.size(), L"Enemy forces have taken %lc%u.", row, unsigned(notice.x));
+	else if (notice.kind == Kind::MercsKilled || notice.kind == Kind::MercsCaptured)
+	{
+		// Stock's box about the attack, then what came of it.
+		CHAR16 sector[128] = {}, attack[256] = {};
+		GetSectorIDString(static_cast<INT16>(notice.x), static_cast<INT16>(notice.y), 0, sector, TRUE);
+		swprintf(attack, gpStrategicString[STR_DIALOG_ENEMIES_ATTACK_UNCONCIOUSMERCS], sector);
+		written = (std::swprintf)(text.data(), text.size(), L"%ls %ls%ls", attack,
+			notice.kind == Kind::MercsKilled ? L"They were killed." : L"They were captured.", lost);
+	}
 	else if (CoopSession::IsCoopCampaignMilitiaBattleNotice(notice.kind))
 		written = (std::swprintf)(text.data(), text.size(),
 			L"Enemy forces attacked the militia at %lc%u. %ls %u militia lost, %u enemies killed.%ls", row,

@@ -42,18 +42,21 @@ void EnterAutoResolveMode( UINT8 ubSectorX, UINT8 ubSectorY );
 struct GROUP;
 enum class NativeHeadlessAutoResolveResult : unsigned char
 {
-	Victory, Defeat, Retreat, InvalidContext, UnsupportedContext, Stalled
+	Victory, Defeat, Captured, Retreat, InvalidContext, UnsupportedContext, Stalled
 };
 struct NativeHeadlessAutoResolveSummary
 {
 	unsigned short militia = 0, militiaLost = 0, enemies = 0, enemiesKilled = 0;
+	unsigned short mercs = 0, mercsKilled = 0; // the unconscious ones in the sector
 	unsigned int battleSeconds = 0;
 	bool sectorLost = false; // the enemy gains the sector (applied separately)
 };
 // Dedicated co-op: the stock autoresolve of an army attack on a sector that
-// only militia defend, run to completion without the screen (as the stock
+// only militia defend, or where all our mercs lie unconscious (the two stock
+// sends straight there), run to completion without the screen (as the stock
 // Finish and Done buttons would) and applied. Refuses (no side effects) a
-// sector with player groups, a loaded sector, or a non-army attacker.
+// sector where a merc can fight, a loaded sector, or a non-army attacker.
+// Captured: the enemy took the unconscious mercs prisoner.
 NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 	NativeHeadlessAutoResolveSummary& summary );
 // After the caller has published its outcome notice: the change of control a

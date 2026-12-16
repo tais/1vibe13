@@ -489,6 +489,18 @@ void TestMilitiaBattleNotice()
 		auto tactical = taken; tactical.phase = CoopCampaignPhase::Tactical;
 		CHECK(!EncodeCoopCampaignStatus(noLoss, bytes) && !EncodeCoopCampaignStatus(counted, bytes) && !EncodeCoopCampaignStatus(tactical, bytes),
 			"a sector-lost notice always reports the loss, carries no counts and lives on the map"); }
+	for (const auto kind : {CoopCampaignBattleNoticeKind::MercsKilled, CoopCampaignBattleNoticeKind::MercsCaptured})
+	{
+		auto mercs = status; mercs.battleNotice = {0x41ull, kind, 13, 4, 0, true, 2, 1};
+		CHECK(EncodeCoopCampaignStatus(mercs, bytes) && bytes[104] == static_cast<unsigned>(kind) && bytes[109] == 2 && bytes[110] == 1 &&
+			DecodeCoopCampaignStatus(bytes.data(), bytes.size(), decoded) && SameCoopCampaignStatus(mercs, decoded) && IsCoopCampaignMapNotice(kind),
+			"the fate of unconscious mercs is a map notice, with the casualties and a lost town");
+		auto tactical = mercs; tactical.phase = CoopCampaignPhase::Tactical;
+		auto deep = mercs; deep.battleNotice.z = 1;
+		CHECK(!EncodeCoopCampaignStatus(tactical, bytes) && !EncodeCoopCampaignStatus(deep, bytes), "it lives on the map, above ground");
+	}
+	{ auto unknown = status; unknown.battleNotice = {0x41ull, static_cast<CoopCampaignBattleNoticeKind>(10), 13, 4, 0, false, 0, 0};
+		CHECK(!EncodeCoopCampaignStatus(unknown, bytes), "there is no tenth notice"); }
 	(void)EncodeCoopCampaignStatus(status, bytes);
 	auto corrupt = bytes; corrupt[111] = 1;
 	CHECK(!DecodeCoopCampaignStatus(corrupt.data(), corrupt.size(), decoded), "byte 111 is only a wilderness notice's squad (S4c)");

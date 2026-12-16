@@ -26,10 +26,17 @@ enum class CoopCampaignBattleNoticeKind : std::uint8_t
 	MilitiaHeld = 5, MilitiaDefeated = 6,
 	// The enemy took a town, mine or SAM site while no world was loaded (the
 	// stock map-screen box). Strategic-phase notice; sectorControlLost is set.
-	SectorLost = 7
+	SectorLost = 7,
+	// An army attack on a sector where all our mercs lay unconscious, lost in
+	// the server's autoresolve: they died, or were taken prisoner.
+	MercsKilled = 8, MercsCaptured = 9
 };
+// The battles the server autoresolved: they carry the casualty counts.
 inline bool IsCoopCampaignMilitiaBattleNotice(CoopCampaignBattleNoticeKind kind) noexcept
-{ return kind == CoopCampaignBattleNoticeKind::MilitiaHeld || kind == CoopCampaignBattleNoticeKind::MilitiaDefeated; }
+{
+	return kind == CoopCampaignBattleNoticeKind::MilitiaHeld || kind == CoopCampaignBattleNoticeKind::MilitiaDefeated ||
+		kind == CoopCampaignBattleNoticeKind::MercsKilled || kind == CoopCampaignBattleNoticeKind::MercsCaptured;
+}
 // Notices acknowledged on the map (no loaded battle to end).
 inline bool IsCoopCampaignMapNotice(CoopCampaignBattleNoticeKind kind) noexcept
 { return IsCoopCampaignMilitiaBattleNotice(kind) || kind == CoopCampaignBattleNoticeKind::SectorLost; }
@@ -39,7 +46,7 @@ struct CoopCampaignBattleNotice
 	CoopCampaignBattleNoticeKind kind = CoopCampaignBattleNoticeKind::None;
 	std::uint8_t x = 0, y = 0, z = 0;
 	bool sectorControlLost = false;
-	// Militia notices only: the autoresolve's militia casualties and enemy dead.
+	// Autoresolved battles only: the militia casualties and the enemy dead.
 	std::uint8_t militiaLost = 0, enemiesKilled = 0;
 };
 inline bool ValidCoopCampaignBattleNotice(const CoopCampaignBattleNotice& value) noexcept
@@ -47,7 +54,7 @@ inline bool ValidCoopCampaignBattleNotice(const CoopCampaignBattleNotice& value)
 	if (!value.id) return value.kind == CoopCampaignBattleNoticeKind::None && !value.x && !value.y && !value.z && !value.sectorControlLost &&
 		!value.militiaLost && !value.enemiesKilled;
 	const bool militia = IsCoopCampaignMilitiaBattleNotice(value.kind);
-	return value.kind >= CoopCampaignBattleNoticeKind::Defeated && value.kind <= CoopCampaignBattleNoticeKind::SectorLost &&
+	return value.kind >= CoopCampaignBattleNoticeKind::Defeated && value.kind <= CoopCampaignBattleNoticeKind::MercsCaptured &&
 		value.x >= 1 && value.x <= 16 && value.y >= 1 && value.y <= 16 && value.z <= 3 && (!value.sectorControlLost || value.z == 0) &&
 		(IsCoopCampaignMapNotice(value.kind) ? value.z == 0 : true) &&
 		(value.kind != CoopCampaignBattleNoticeKind::MilitiaHeld || !value.sectorControlLost) &&

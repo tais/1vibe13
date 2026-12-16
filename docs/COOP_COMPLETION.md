@@ -3900,8 +3900,9 @@ In dedicated co-op:
   waits for Done.
 
 Not covered yet, each an explicit failure rather than a silent skip: creature,
-bloodcat, zombie and bandit attacks on towns; an attack on a sector whose only
-mercs are unconscious; and mobile militia groups attacking enemies.
+bloodcat, zombie and bandit attacks on towns; and mobile militia groups attacking
+enemies. (An attack on a sector whose only mercs are unconscious is covered since
+2026-12-16: see "The army came where every merc was unconscious".)
 
 Installed evidence (`full_engine_coop_installed_militia_battle.py`): after the
 seeded A9 victory and the shared return, the test host makes B9 a player-held
@@ -11994,9 +11995,9 @@ Still refused, by name, before anything changes:
   vehicles and cannot send spies.
 - A sector with every side closed: no retreat.
 
-Not supported, the same endless hold as before:
-- Only unconscious mercs in the sector. Stock goes to autoresolve there, which
-  co-op does not have for mercs.
+Only unconscious mercs in the sector: stock goes to autoresolve there. Co-op did not
+have that for mercs at the time and held the campaign for ever; it does now, see "The
+army came where every merc was unconscious".
 
 Tests:
 - `native_coop_on_assignment_battle_tests` (new, real squads and groups): a
@@ -12633,3 +12634,46 @@ of them fails. Installed:
   sent farther than their points reach changes what they hold on the next turn and changes
   it back, without walking on (`ja2-coop-fought-battle-89oqzs3o`). The server from before
   refuses (`-hzgmojo3`).
+
+### The army came where every merc was unconscious
+
+When the army reaches a sector where all our mercs lie unconscious, nobody can be asked
+what to do. Stock says "None of your mercs are able to fight!" and opens autoresolve. The
+co-op server kept the arrival as a battle that no player could answer, and the campaign
+stood still for ever. It can happen to anyone: a squad now leaves its unconscious mercs
+behind as patients.
+
+The server settles that battle itself now, with the screenless autoresolve it already had
+for militia. Stock's own rules decide:
+
+- The enemy kills them, and the sector is lost. One merc alone always ends this way,
+  unless militia hold the sector.
+- From the fourth day on, two or three mercs can be taken prisoner instead.
+- Militia in the sector fight for them.
+
+Both players get stock's sentence and what came of it ("They were killed." or "They were
+captured."), in the box that holds the clock until one of them answers OK. When the militia
+won, it is the militia's box as before. One merc who can stand keeps the battle the
+players' own, and a spy, a vehicle, a robot or an escorted person in the sector keeps it
+unsupported, as before.
+
+Two faults in the screenless autoresolve came up on the way:
+
+- It called every attack an encounter. Stock calls an attack on a town or a SAM site an
+  invasion, and gives the defenders their advantage only in an encounter. Militia in towns
+  were therefore stronger in co-op than in stock. The panel and the server share one
+  function for it now (`NativeGroupAttackEncounterCode`).
+- It would have left one mouse area behind for every merc in such a battle.
+
+Tests: `native_coop_on_assignment_battle_unconscious` (whose battle it is, for mercs
+standing, down, dead, captive and spying; what an attack is called),
+`coop_campaign_status` (the two new notices). Installed:
+`full_engine_coop_installed_militia_battle.py --outcome mercs-killed | mercs-captured |
+mercs-held`, with the fate of each merc read from the server, the box on both clients, the
+clock running again, and the campaign saved and resumed.
+
+- `mercs-killed` (`ja2-coop-militia-battle-fub2feua`): one merc against fifteen, killed.
+- `mercs-captured` (`-1yn483fr`): two mercs on the fourth day, both prisoners in I13.
+- `mercs-held` (`-9kv5apk6`): twelve militia beat ten attackers; the merc lies where they lay.
+- Negative control, the same battle with the old rule (`-0wo24lra`): no notice ever comes
+  and the server repeats that the decision waits for a player.

@@ -5708,11 +5708,13 @@ extract_brace_bounded_slice(coop_headless_autoresolve_source
   coop_headless_autoresolve_driver "Cannot bound the headless militia autoresolve")
 require_ordered_fragments(coop_headless_autoresolve_driver
   "Headless militia autoresolve must run the stock battle steps in stock order"
+  "const bool unconscious = NativeOnlyUnconsciousMercsDefend( x, y );"
   "if( attacker.usGroupTeam != ENEMY_TEAM || !attacker.pEnemyGroup"
   "return Result::UnsupportedContext; // mercs fight their own battles"
-  "SetEnemyEncounterCode( attacker.pEnemyGroup->ubIntention == TRANSPORT ? TRANSPORT_INTERCEPT_CODE : ENEMY_ENCOUNTER_CODE );"
+  "SetEnemyEncounterCode( NativeGroupAttackEncounterCode( attacker ) );"
   "gfHeadlessAutoResolve = true;"
   "AllocateAutoResolveState( x, y );"
+  "WakeUpAllMercsInSectorUnderAttack( );"
   "CalculateAutoResolveInfo();"
   "CalculateSoldierCells( FALSE );"
   "CreateAutoResolveParticipants();"
@@ -5726,6 +5728,31 @@ require_ordered_fragments(coop_headless_autoresolve_driver
   "summary.sectorLost = gsEnemyGainedControlOfSectorID >= 0;"
   "RemoveAutoResolveInterface( TRUE );"
   "gfHeadlessAutoResolve = false;")
+# Mercs take part only when every one of them is alive and unconscious: anybody
+# who can fight, or whom co-op does not autoresolve, keeps the players' decision.
+file(READ "${SOURCE_ROOT}/Strategic/PreBattle Interface.cpp" coop_unconscious_source)
+string(REPLACE "\r" "" coop_unconscious_source "${coop_unconscious_source}")
+extract_brace_bounded_slice(coop_unconscious_source "bool NativeOnlyUnconsciousMercsDefend(std::uint8_t x, std::uint8_t y)"
+  coop_unconscious_rule "Cannot bound the unconscious mercs' battle rule")
+require_ordered_fragments(coop_unconscious_rule
+  "Only a sector where every living merc is unconscious may be autoresolved"
+  "AssignmentStaysOutOfBattle(*actor)) continue"
+  "actor->vitals().health() >= OKLIFE"
+  "AssignmentUnsupportedInBattle(*actor)"
+  "return false"
+  "return down != 0")
+extract_brace_bounded_slice(coop_unconscious_source "std::uint8_t NativeGroupAttackEncounterCode(const GROUP& attacker)"
+  coop_encounter_code_rule "Cannot bound stock's attack encounter code")
+require_ordered_fragments(coop_encounter_code_rule
+  "Attacks on towns and SAM sites must stay invasions: an encounter gives the defenders an advantage in autoresolve"
+  "return TRANSPORT_INTERCEPT_CODE" "GetTownIdForSector(" "SF_SAM_SITE" "return ENEMY_INVASION_CODE" "return ENEMY_ENCOUNTER_CODE")
+string(REGEX MATCHALL "SetEnemyEncounterCode\\( ENEMY_INVASION_CODE \\)" coop_encounter_code_copies "${coop_unconscious_source}")
+if(coop_encounter_code_copies)
+  message(FATAL_ERROR "Stock's panel and the headless autoresolve must share NativeGroupAttackEncounterCode")
+endif()
+require_ordered_fragments(coop_headless_autoresolve_source
+  "Headless autoresolve must not register mouse areas for mercs: nothing would remove them"
+  "if( !gfHeadlessAutoResolve )\n\t\t\t{\n\t\t\t\tgpMercs[ index ].pRegion = (MOUSE_REGION*)MemAlloc(")
 # The stock end-of-battle results (morale, loyalty, first-battle facts, the
 # battle log, the pending change of control) run once, from one function, for
 # the screen and the headless server alike.
@@ -5775,18 +5802,21 @@ require_ordered_fragments(coop_conversation_runtime_source
   "The server must run a front militia battle itself and hold the map on its notice"
   "decision && decision->kind == DedicatedCoopArrivalKind::MilitiaBattle && !DedicatedCoopBattleNoticePending())"
   "const auto result = ResolveDedicatedCoopMilitiaBattle(decision->id, outcome);"
-  "if (!PublishDedicatedCoopMilitiaBattleNotice(outcome.x, outcome.y, outcome.held, outcome.militiaLost, outcome.enemiesKilled))"
+  "outcome.held ? Kind::MilitiaHeld : outcome.captured ? Kind::MercsCaptured :"
+  "outcome.mercs ? Kind::MercsKilled : Kind::MilitiaDefeated;"
+  "if (!PublishDedicatedCoopMilitiaBattleNotice(outcome.x, outcome.y, kind, outcome.militiaLost, outcome.enemiesKilled))"
   "if (outcome.sectorLost)"
   "try { ApplyHeadlessAutoResolveSectorLoss(); }")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBattleNotice.cpp" coop_militia_notice_source)
 require_ordered_fragments(coop_militia_notice_source
   "A militia notice must hold the campaign and clear only on an exact acknowledgement"
-  "bool PublishDedicatedCoopMilitiaBattleNotice(std::uint8_t x, std::uint8_t y, bool held,"
+  "bool PublishDedicatedCoopMilitiaBattleNotice(std::uint8_t x, std::uint8_t y, DedicatedCoopBattleNoticeKind kind,"
   "InterruptTime(); StopTimeCompression(); PauseGame();"
   "bound->failure_ = bound->notice_.id ? \"overlapping native battle notices\" : \"invalid militia battle notice\";"
   "bool DeferDedicatedCoopWorldlessSectorLoss(std::int16_t x, std::int16_t y, std::int8_t z) noexcept"
   "IsJa2TacticalWorldLoaded()) return false;"
-  "if (bound->notice_.kind != DedicatedCoopBattleNoticeKind::MilitiaDefeated || !(bound->notice_.sector == sector) ||"
+  "if (!IsDedicatedCoopMilitiaBattleNotice(bound->notice_.kind) ||"
+  "bound->notice_.kind == DedicatedCoopBattleNoticeKind::MilitiaHeld || !(bound->notice_.sector == sector) ||"
   "bound->notice_.id = bound->nextId_++;"
   "notice.kind = DedicatedCoopBattleNoticeKind::SectorLost;"
   "if (!id || id != bound->notice_.id) return Result::StaleNotice;"
@@ -22112,8 +22142,9 @@ require_ordered_fragments(coop_arrival_militia_resolver
   "bound->failure_ = \"headless militia autoresolve did not finish\";"
   "bound->decisions_[--bound->count_] = {};")
 require_ordered_fragments(coop_arrival_source
-  "Only an army attack on a militia-held sector with no player group may skip the player decision"
+  "Only an army attack where every merc is unconscious, or on a militia-held sector with no player group, may skip the player decision"
   "if (kind == DedicatedCoopArrivalKind::Battle && !dialogGroup && group->usGroupTeam == ENEMY_TEAM && !group->ubSectorZ &&"
+  "NativeOnlyUnconsciousMercsDefend(group->ubSectorX, group->ubSectorY) ||"
   "NumNonPlayerTeamMembersInSector(group->ubSectorX, group->ubSectorY, MILITIA_TEAM) &&"
   "NoPlayerGroupInSector(group->ubSectorX, group->ubSectorY))"
   "candidate.kind = DedicatedCoopArrivalKind::MilitiaBattle;")
@@ -52124,7 +52155,7 @@ require_ordered_fragments(wall1_retreat "A group from nowhere moves in the inner
   "CalculateGroupRetreatSector( pGroup );" "RetreatGroupToPreviousSector( pGroup );" "return;" "//Calc time to get to next waypoint")
 file(READ "${SOURCE_ROOT}/CMakeLists.txt" wall1_root_build)
 require_ordered_fragments(wall1_root_build "The wall 1 native cases must stay registered"
-  "foreach(assignment_case IN ITEMS patient with-squad dead landed captive spy vehicle closed)"
+  "foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed)"
   "native_coop_on_assignment_battle_tests --\${assignment_case}")
 file(READ "${SOURCE_ROOT}/tests/CMakeLists.txt" wall1_probe_build)
 require_ordered_fragments(wall1_probe_build "The wall 1 installed probe's helper tests must stay registered"

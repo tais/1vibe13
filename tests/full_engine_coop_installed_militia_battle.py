@@ -8,8 +8,13 @@ host then makes B9 a player-held wilderness sector defended only by militia
 army group from C9 to attack it. The time leader runs the clock; when the group
 arrives the server runs the stock autoresolve without its screen and publishes
 the result as a shared battle notice that holds the clock. The non-leader
-acknowledges it on the map (C then Enter) and the clock runs again. Seeded
-fixture; queued Screen input, not physical OS input or painted pixels.
+acknowledges it on the map (C then Enter) and the clock runs again.
+
+With --outcome mercs-killed, mercs-captured or mercs-held one or two of the
+players' mercs lie unconscious in B9 instead (the last case with militia): stock
+sends that battle to autoresolve too. The mercs must die, become prisoners or
+stay, the box must say so, and the campaign must save and resume afterwards.
+Seeded fixture; queued Screen input, not physical OS input or painted pixels.
 """
 import argparse
 from copy import deepcopy
@@ -38,8 +43,11 @@ from full_engine_coop_installed_secured_stop import halt
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 SEEDED_MARKER = "[co-op entry test] militia attack seeded"
-RESOLVED = re.compile(r"\[dedicated\] militia battle autoresolved: sector=(\d+),(\d+); outcome=(held|defeated); militia=(\d+); "
-                      r"militia_lost=(\d+); enemies=(\d+); enemies_killed=(\d+); battle_seconds=(\d+); sector_lost=(\d)")
+RESOLVED = re.compile(r"\[dedicated\] militia battle autoresolved: sector=(\d+),(\d+); outcome=(held|defeated|captured); militia=(\d+); "
+                      r"militia_lost=(\d+); enemies=(\d+); enemies_killed=(\d+); battle_seconds=(\d+); sector_lost=(\d); "
+                      r"mercs=(\d+); mercs_killed=(\d+)")
+MERC = re.compile(r"\[co-op entry test\] unconscious merc (\d+):(\d+): life=(-?\d+); dead=(\d); prisoner=(\d); sector=(\d+),(\d+)")
+RESUMED = "[dedicated] co-op campaign resumed; admission listening on 127.0.0.1:"
 CONTROL = re.compile(r"\[co-op entry test\] militia target enemy-controlled=(\d); message-box=(\d)")
 STOP_MARKERS = ("[dedicated] stop: the server closes the open battle notice",
                 "[dedicated] stop requested with a box open; waiting until it is closed",
@@ -47,9 +55,10 @@ STOP_MARKERS = ("[dedicated] stop: the server closes the open battle notice",
 STOP_FAILED = "[dedicated] final co-op checkpoint failed:"
 ACKNOWLEDGED_MARKER = "[dedicated] militia battle notice acknowledged"
 PROMOTION_ANSWERED = re.compile(r"\[dedicated\] native prompt answered OK \(map notice\): (.*)")
-HELD_OUTCOMES = ("held", "promoted", "held-loaded")
+HELD_OUTCOMES = ("held", "promoted", "held-loaded", "mercs-held")
+MERC_OUTCOMES = {"mercs-killed": 1, "mercs-captured": 2, "mercs-held": 1}
 MAP_RETURN_MARKER = "[dedicated] a campaign decision needs the map; returning to the strategic map"
-MILITIA_HELD, MILITIA_DEFEATED, SECTOR_LOST = 5, 6, 7
+MILITIA_HELD, MILITIA_DEFEATED, SECTOR_LOST, MERCS_KILLED, MERCS_CAPTURED = 5, 6, 7, 8, 9
 ACKNOWLEDGE_BATTLE_NOTICE = 9
 TIME_APPLIED, TIME_NATIVE_BLOCKED = 1, 5
 
@@ -60,7 +69,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
     parser.add_argument("--outcome", choices=("held", "promoted", "held-loaded", "defeated", "town-defeated",
-                                              "town-taken"),
+                                              "town-taken", *MERC_OUTCOMES),
                         default="held")
     parser.add_argument("--stop-at-notice", action="store_true",
                         help="stop the server while the notice is open: it closes the box itself and saves")
@@ -76,10 +85,26 @@ def parse_resolution(text):
     match = RESOLVED.search(text)
     if not match:
         return None
-    x, y, outcome, militia, lost, enemies, killed, seconds, sector_lost = match.groups()
-    return {"x": int(x), "y": int(y), "held": outcome == "held", "militia": int(militia), "militia_lost": int(lost),
-            "enemies": int(enemies), "enemies_killed": int(killed), "battle_seconds": int(seconds),
-            "sector_lost": sector_lost == "1"}
+    x, y, outcome, militia, lost, enemies, killed, seconds, sector_lost, mercs, mercs_killed = match.groups()
+    return {"x": int(x), "y": int(y), "held": outcome == "held", "captured": outcome == "captured", "militia": int(militia),
+            "militia_lost": int(lost), "enemies": int(enemies), "enemies_killed": int(killed), "battle_seconds": int(seconds),
+            "sector_lost": sector_lost == "1", "mercs": int(mercs), "mercs_killed": int(mercs_killed)}
+
+
+def merc_states(text):
+    """The test host's last sight of each unconscious merc: {merc: (life, dead, prisoner, sector)}."""
+    return {(int(m[1]), int(m[2])): (int(m[3]), m[4] == "1", m[5] == "1", (int(m[6]), int(m[7]))) for m in MERC.finditer(text)}
+
+
+def check_mercs(resolution, mercs, outcome):
+    """The unconscious mercs took part, and what the battle did to them stuck."""
+    if resolution["mercs"] != MERC_OUTCOMES[outcome] or len(mercs) != resolution["mercs"]:
+        raise SmokeFailure(f"the battle had {resolution['mercs']} of the {len(mercs)} unconscious merc(s)")
+    dead = sum(life == 0 and gone for life, gone, _, _ in mercs.values())
+    taken = sum(life > 0 and prisoner for life, _, prisoner, _ in mercs.values())
+    if dead != resolution["mercs_killed"] or taken != (len(mercs) - dead if outcome == "mercs-captured" else 0) or (
+            outcome == "mercs-killed" and dead != len(mercs)):
+        raise SmokeFailure(f"the mercs of {outcome} ended as {mercs}, not as {resolution} says")
 
 
 def control_changes(text):
@@ -91,7 +116,8 @@ def expected_notice(resolution, important=False):
     """The battle notice both clients must show for this resolution. Only a
     lost town, mine or SAM site raises the stock "enemy has taken" box that
     the notice absorbs."""
-    return {"outcome": MILITIA_HELD if resolution["held"] else MILITIA_DEFEATED, "x": resolution["x"], "y": resolution["y"],
+    return {"outcome": MILITIA_HELD if resolution["held"] else MERCS_CAPTURED if resolution.get("captured") else
+            MERCS_KILLED if resolution.get("mercs") else MILITIA_DEFEATED, "x": resolution["x"], "y": resolution["y"],
             "z": 0, "sector_control_lost": important and resolution["sector_lost"],
             "militia_lost": min(resolution["militia_lost"], 255),
             "enemies_killed": min(resolution["enemies_killed"], 255)}
@@ -114,6 +140,8 @@ def check_resolution(resolution, outcome):
     """The server's autoresolve summary must match the seeded battle; returns
     the notice both clients must then show."""
     target = (10, 1) if outcome == "town-defeated" else (9, 2)
+    if (outcome == "mercs-captured") != resolution["captured"]:
+        raise SmokeFailure(f"unexpected autoresolve result: {resolution}")
     if (resolution["x"], resolution["y"]) != target or resolution["held"] != (outcome in HELD_OUTCOMES):
         raise SmokeFailure(f"unexpected autoresolve result: {resolution}")
     if outcome in HELD_OUTCOMES and resolution["enemies_killed"] != resolution["enemies"]:
@@ -155,9 +183,20 @@ def notice_text(view):
     sector = f"{chr(ord('A') + view['y'] - 1)}{view['x']}"
     if view["outcome"] == SECTOR_LOST:
         return f"Enemy forces have taken {sector}."
+    if view["outcome"] in (MERCS_KILLED, MERCS_CAPTURED):
+        return f"Enemies attack your mercs in sector {sector}" # stock adds the sector's kind ("B9: Forest")
     held = "held" if view["outcome"] == MILITIA_HELD else "were defeated"
     return (f"Enemy forces attacked the militia at {sector}. The militia {held}: "
             f"{view['militia_lost']} militia lost, {view['enemies_killed']} enemies killed."
+            f"{' Enemy forces have taken control of this sector.' if view['sector_control_lost'] else ''}")
+
+
+def notice_end(view):
+    """How the box ends when unconscious mercs were attacked: with their fate."""
+    if view["outcome"] not in (MERCS_KILLED, MERCS_CAPTURED):
+        return ""
+    return ("None of your mercs are able to fight! "
+            f"{'They were killed.' if view['outcome'] == MERCS_KILLED else 'They were captured.'}"
             f"{' Enemy forces have taken control of this sector.' if view['sector_control_lost'] else ''}")
 
 
@@ -174,6 +213,8 @@ def acknowledge(probes, guard, views, sender, timeout, evidence):
     shown = wait_campaign_box(lambda: query(probes[sender], "BATTLE_NOTICE_UI", "battle_notice_ui", deadline, guard),
                               "battle_notice_ui", validate_notice, scope, scope(view), deadline, text, (OK_LABEL,))
     record["box"] = deepcopy(shown["box"])
+    if not shown["box"]["text"].endswith(notice_end(view)):
+        raise SmokeFailure(f"the box does not tell how it ended: {shown['box']['text']}")
     send_key(probes[sender], view, KEY_ENTER, deadline, guard, record)
     while time.monotonic() < deadline:
         ui = query(probes[sender], "CAMPAIGN_UI", "campaign_ui", deadline, guard)
@@ -194,6 +235,35 @@ def acknowledge(probes, guard, views, sender, timeout, evidence):
             return
         time.sleep(0.1)
     raise SmokeFailure("the militia notice stayed visible after its acknowledgement")
+
+
+def run_until_seeded(probes, guard, server, timeout, evidence):
+    """The leader runs the clock until the test host seeds the attack (stock takes prisoners from day 4 on)."""
+    deadline = time.monotonic() + timeout
+    leader = leader_index(ready_campaigns(probes, guard, deadline))
+    last_time = 0
+    while SEEDED_MARKER not in log_text(server):
+        if time.monotonic() > deadline:
+            raise SmokeFailure("the attack was never seeded")
+        skip_scene_if_shown(probes, guard, timeout, evidence)
+        if not ready_campaigns(probes, guard, deadline)[0]["compression_active"]:
+            last_time = press_run(probes[leader], guard, last_time, evidence)
+        time.sleep(1.0)
+
+
+def stop_and_resume(supervisor, server, fixture, run, environment, timeout):
+    """The server saves the campaign after the battle and takes it up again."""
+    before = checkpoint_record(run / "server-state")
+    supervisor.stop(server, expected_exit=0, timeout_seconds=120)
+    after = checkpoint_record(run / "server-state")
+    if after["generation"] <= before["generation"] or after["save_header"]["world_loaded"]:
+        raise SmokeFailure(f"no newer map save: {before['generation']} -> {after['generation']}")
+    port = free_loopback_port()
+    again = supervisor.start("server-resumed", server_command(fixture, run / "server-state", port, "resume"), run / "server",
+                             dict(environment, JA2_COOP_ENTRY_TEST_MODE="plain-resume"))
+    wait_for_marker(again, f"{RESUMED}{port}", timeout)
+    supervisor.stop(again, expected_exit=0, timeout_seconds=120)
+    return {"before": before["generation"], "after": after["generation"]}
 
 
 def stop_sequence_ok(text):
@@ -269,9 +339,12 @@ def main(argv=None):
         else:
             evidence["return"] = return_from_secured_sector(probes, guard, server, timeout)
             wait_count(server, CHECKPOINT_MARKER, 1, timeout)
-            wait_for_marker(server, SEEDED_MARKER, timeout)
+            if args.outcome != "mercs-captured":
+                wait_for_marker(server, SEEDED_MARKER, timeout)
         guard = qualification_guard(server, clients, planned_reconnects=1)
         probes = [_Probe(client) for client in clients]
+        if args.outcome == "mercs-captured":
+            run_until_seeded(probes, guard, server, args.timeout_seconds, evidence)
 
         leader, views = run_until_notice(probes, guard, server, timeout, evidence)
         if args.outcome == "town-taken":
@@ -353,9 +426,19 @@ def main(argv=None):
             raise SmokeFailure("a native message box opened on the server")
         if not changes or changes[-1][0] != (not resolution["held"]):
             raise SmokeFailure(f"the attacked sector did not end with the right owner: {changes}")
+        if args.outcome in MERC_OUTCOMES:
+            evidence["mercs"] = {str(merc): state for merc, state in merc_states(log_text(server)).items()}
+            check_mercs(resolution, merc_states(log_text(server)), args.outcome)
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
+        if args.outcome in MERC_OUTCOMES:
+            evidence["resume"] = stop_and_resume(supervisor, server, fixture, run, environment, timeout)
         evidence["passed"] = True
+        if args.outcome in MERC_OUTCOMES:
+            print(f"PASS: {resolution['mercs']} unconscious merc(s) in B9, {args.outcome}: the server resolved the battle "
+                  f"({resolution['mercs_killed']} killed); both clients showed the notice, the clock ran again after the "
+                  f"non-leader acknowledged it, and the campaign saved and resumed.", flush=True)
+            return 0
         where = "A10 (Omerta)" if args.outcome.startswith("town") else "B9"
         print(f"PASS: militia-held {where}, {args.outcome}: the server resolved it ("
               f"{resolution['militia_lost']}/{resolution['militia']} militia lost, "

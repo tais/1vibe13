@@ -5,14 +5,14 @@ import full_engine_coop_installed_militia_battle as militia
 
 
 LINE = ("[dedicated] militia battle autoresolved: sector=9,2; outcome=held; militia=12; militia_lost=0; "
-        "enemies=10; enemies_killed=10; battle_seconds=13; sector_lost=0")
+        "enemies=10; enemies_killed=10; battle_seconds=13; sector_lost=0; mercs=0; mercs_killed=0")
 
 
 class MilitiaBattleProbeTests(unittest.TestCase):
     def test_parses_the_server_summary(self):
         self.assertEqual(militia.parse_resolution("noise\n" + LINE + "\n"),
-                         {"x": 9, "y": 2, "held": True, "militia": 12, "militia_lost": 0, "enemies": 10,
-                          "enemies_killed": 10, "battle_seconds": 13, "sector_lost": False})
+                         {"x": 9, "y": 2, "held": True, "captured": False, "militia": 12, "militia_lost": 0, "enemies": 10,
+                          "enemies_killed": 10, "battle_seconds": 13, "sector_lost": False, "mercs": 0, "mercs_killed": 0})
         self.assertIsNone(militia.parse_resolution("[dedicated] something else"))
 
     def test_expected_notice_matches_the_outcome(self):
@@ -50,6 +50,32 @@ class MilitiaBattleProbeTests(unittest.TestCase):
                          "Enemy forces attacked the militia at B9. The militia held: 3 militia lost, 4 enemies killed.")
         self.assertTrue(militia.notice_text({**fought, "outcome": militia.MILITIA_DEFEATED}).endswith(
             "were defeated: 3 militia lost, 4 enemies killed. Enemy forces have taken control of this sector."))
+
+    def test_unconscious_mercs_die_are_taken_or_stay(self):
+        line = LINE.replace("outcome=held", "outcome=captured").replace("mercs=0", "mercs=2")
+        taken = militia.parse_resolution(line)
+        self.assertEqual(militia.expected_notice(taken)["outcome"], militia.MERCS_CAPTURED)
+        self.assertEqual(militia.expected_notice(dict(taken, captured=False))["outcome"], militia.MERCS_KILLED)
+        self.assertEqual(militia.expected_notice(dict(taken, held=True))["outcome"], militia.MILITIA_HELD)
+        seen = "".join(f"[co-op entry test] unconscious merc {slot}:1: life={life}; dead=0; prisoner={prisoner}; sector=9,2; minute=1\n"
+                       for slot, life, prisoner in ((2, 10, 0), (3, 10, 0), (2, 35, 1), (3, 35, 1)))
+        mercs = militia.merc_states(seen)
+        self.assertEqual(mercs, {(2, 1): (35, False, True, (9, 2)), (3, 1): (35, False, True, (9, 2))})
+        militia.check_mercs(taken, mercs, "mercs-captured")
+        with self.assertRaises(militia.SmokeFailure):
+            militia.check_mercs(dict(taken, mercs=1), mercs, "mercs-captured")
+        killed = dict(taken, captured=False, mercs=1, mercs_killed=1)
+        militia.check_mercs(killed, {(2, 1): (0, True, False, (9, 2))}, "mercs-killed")
+        with self.assertRaises(militia.SmokeFailure):
+            militia.check_mercs(killed, {(2, 1): (10, False, False, (9, 2))}, "mercs-killed")
+
+    def test_the_box_tells_the_fate_of_unconscious_mercs(self):
+        view = {"x": 9, "y": 2, "outcome": militia.MERCS_KILLED, "militia_lost": 0, "enemies_killed": 0, "sector_control_lost": False}
+        self.assertEqual(militia.notice_text(view), "Enemies attack your mercs in sector B9")
+        self.assertTrue(militia.notice_end(view).endswith("able to fight! They were killed."))
+        self.assertIn("They were captured. Enemy forces", militia.notice_end(
+            dict(view, outcome=militia.MERCS_CAPTURED, sector_control_lost=True)))
+        self.assertEqual(militia.notice_end(dict(view, outcome=militia.MILITIA_HELD)), "")
 
 
 if __name__ == "__main__":

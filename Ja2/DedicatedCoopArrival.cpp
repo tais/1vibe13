@@ -414,11 +414,13 @@ bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind kind, const GROUP* group
 		(kind == DedicatedCoopArrivalKind::WildernessNpc && (group->usGroupTeam != OUR_TEAM || !group->pPlayerList)) ||
 		static_cast<unsigned>(kind) > static_cast<unsigned>(DedicatedCoopArrivalKind::Battle))
 	{ bound->failure_ = "invalid native arrival context"; return true; }
-	// The stock autoresolve-only battle: an army group reaches a surface sector
-	// that militia hold and no player group stands in.
+	// The stock autoresolve-only battles: an army group reaches a surface sector
+	// where all our mercs lie unconscious, or that militia hold and no player
+	// group stands in.
 	if (kind == DedicatedCoopArrivalKind::Battle && !dialogGroup && group->usGroupTeam == ENEMY_TEAM && !group->ubSectorZ &&
-		NumNonPlayerTeamMembersInSector(group->ubSectorX, group->ubSectorY, MILITIA_TEAM) &&
-		NoPlayerGroupInSector(group->ubSectorX, group->ubSectorY))
+		(NativeOnlyUnconsciousMercsDefend(group->ubSectorX, group->ubSectorY) ||
+		 (NumNonPlayerTeamMembersInSector(group->ubSectorX, group->ubSectorY, MILITIA_TEAM) &&
+		  NoPlayerGroupInSector(group->ubSectorX, group->ubSectorY))))
 		candidate.kind = DedicatedCoopArrivalKind::MilitiaBattle;
 	candidate.worldSeconds = GetWorldTotalSeconds();
 	candidate.x = group->ubSectorX; candidate.y = group->ubSectorY; candidate.z = group->ubSectorZ;
@@ -706,6 +708,8 @@ DedicatedCoopMilitiaBattleResult ResolveDedicatedCoopMilitiaBattle(std::uint64_t
 	outcome.held = result == NativeHeadlessAutoResolveResult::Victory;
 	outcome.militia = summary.militia; outcome.militiaLost = summary.militiaLost;
 	outcome.enemies = summary.enemies; outcome.enemiesKilled = summary.enemiesKilled;
+	outcome.mercs = summary.mercs; outcome.mercsKilled = summary.mercsKilled;
+	outcome.captured = result == NativeHeadlessAutoResolveResult::Captured;
 	outcome.battleSeconds = summary.battleSeconds;
 	outcome.sectorLost = summary.sectorLost;
 	std::move(bound->decisions_.begin() + 1, bound->decisions_.begin() + bound->count_, bound->decisions_.begin());

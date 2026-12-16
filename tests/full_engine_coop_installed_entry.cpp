@@ -2462,6 +2462,8 @@ void PollTrainerAttackSeed()
 
 std::chrono::steady_clock::time_point takenAt{};
 bool takenApplied = false;
+// The unconscious mercs of the mercs-* cases, and what was last seen of each.
+std::vector<std::pair<TacticalEntityId, std::string>> attackedMercs;
 
 void PollMilitiaAttackSeed()
 {
@@ -2482,6 +2484,19 @@ void PollMilitiaAttackSeed()
 		// message box is waiting on the server.
 		const bool town = std::strncmp(mode, "town-", 5) == 0;
 		const INT16 x = town ? 10 : 9, y = town ? 1 : 2;
+		for (auto& merc : attackedMercs)
+			if (const TacticalActor* actor = ResolveJa2TacticalEntity(merc.first))
+			{
+				char text[96];
+				std::snprintf(text, sizeof text, "life=%d; dead=%d; prisoner=%d; sector=%d,%d", int(actor->vitals().health()),
+					int(actor->assignment().current() == ASSIGNMENT_DEAD), int(actor->assignment().current() == ASSIGNMENT_POW),
+					int(actor->deployment().sectorX()), int(actor->deployment().sectorY()));
+				if (merc.second == text) continue;
+				merc.second = text;
+				std::printf("[co-op entry test] unconscious merc %u:%u: %s; minute=%u\n", unsigned(merc.first.slot),
+					unsigned(merc.first.incarnation), text, GetWorldTotalMin());
+				std::fflush(stdout);
+			}
 		const int control = StrategicMap[CALCULATE_STRATEGIC_INDEX(x, y)].fEnemyControlled ? 1 : 0;
 		const int pending = GetPendingNewScreen() == MSG_BOX_SCREEN || GetCurrentScreen() == MSG_BOX_SCREEN ? 1 : 0;
 		if (control != lastControl || pending != lastPending)
@@ -2510,17 +2525,23 @@ void PollMilitiaAttackSeed()
 		if (now - calmSince < std::chrono::seconds(5)) return;
 	}
 	else if (!IsDedicatedCoopStarterMissionMapReady() || IsJa2TacticalWorldLoaded()) return;
+	// mercs-killed|mercs-captured|mercs-held: one or two of our mercs lie
+	// unconscious in B9; the third case has militia with them. Stock takes
+	// prisoners from the fourth day on, so that case waits for it.
+	const bool mercsCaptured = std::strcmp(mode, "mercs-captured") == 0, mercsHeld = std::strcmp(mode, "mercs-held") == 0;
+	const bool mercs = mercsCaptured || mercsHeld || std::strcmp(mode, "mercs-killed") == 0;
+	if (mercsCaptured && GetWorldDay() < STARTDAY_ALLOW_PLAYER_CAPTURE_FOR_RESCUE) return;
 	seeded = true;
 	// promoted: the held battle fought by green militia, whose kills earn the
 	// stock "militia promoted" box on the map.
 	const bool promoted = std::strcmp(mode, "promoted") == 0;
-	const bool held = promoted || whileLoaded || std::strcmp(mode, "held") == 0;
+	const bool held = promoted || whileLoaded || mercsHeld || std::strcmp(mode, "held") == 0;
 	// town-defeated: Omerta (A10, a town) instead of wilderness B9, attacked from A11.
 	// town-taken: undefended Omerta retaken without a battle, through the stock
 	// call the strategic AI uses (no militia, no attacker).
 	const bool taken = std::strcmp(mode, "town-taken") == 0;
 	const bool town = taken || std::strcmp(mode, "town-defeated") == 0;
-	if (!held && !town && std::strcmp(mode, "defeated") != 0) { Finish(false, "unknown militia attack mode"); return; }
+	if (!held && !town && !mercs && std::strcmp(mode, "defeated") != 0) { Finish(false, "unknown militia attack mode"); return; }
 	const UINT8 targetX = town ? 10 : 9, targetY = town ? 1 : 2, fromX = town ? 11 : 9, fromY = town ? 1 : 3;
 	for (const auto sector : {SECTOR(targetX, targetY), SECTOR(fromX, fromY)})
 	{
@@ -2539,7 +2560,22 @@ void PollMilitiaAttackSeed()
 		takenAt = std::chrono::steady_clock::now();
 		return;
 	}
-	StrategicAddMilitiaToSector(targetX, targetY, held && !promoted ? ELITE_MILITIA : GREEN_MILITIA, held ? 12 : 1);
+	if (mercs)
+	{
+		GROUP *squad = nullptr, *down = nullptr;
+		if (!SplitA9Squad(squad, down, mercsCaptured ? 2 : 1)) { Finish(false, "fixture could not leave mercs in B9"); return; }
+		SetGroupSectorValue(targetX, targetY, 0, down->ubGroupID);
+		down->ubPrevX = 9; down->ubPrevY = 1;
+		for (PLAYERGROUP* member = down->pPlayerList; member; member = member->next)
+			if (TacticalActor* actor = ResolvePlayerGroupMember(member))
+			{
+				actor->deployment().previousSectorId() = SECTOR(9, 1);
+				actor->vitals().health() = OKLIFE - 5;
+				actor->vitals().bleeding() = 0;
+				attackedMercs.emplace_back(GetJa2TacticalEntityId(*actor), std::string());
+			}
+	}
+	if (held || !mercs) StrategicAddMilitiaToSector(targetX, targetY, held && !promoted ? ELITE_MILITIA : GREEN_MILITIA, held ? 12 : 1);
 	GROUP* attacker = CreateNewEnemyGroupDepartingFromSector(SECTOR(fromX, fromY), 0, held ? 3 : 0, held ? 0 : 8, 0, 0, 0);
 	if (!attacker) { Finish(false, "fixture militia attacker creation failed"); return; }
 	MoveSAIGroupToSector(&attacker, SECTOR(targetX, targetY), DIRECT, ASSAULT);
