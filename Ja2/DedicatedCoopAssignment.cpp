@@ -34,7 +34,10 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 		if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;
 		TacticalActor* const merc = identity.valid() ? ResolveJa2TacticalEntity(identity) : nullptr;
 		if (!merc || !merc->roster().active() || merc->roster().team() != OUR_TEAM ||
-			merc->identity().profile() == NO_PROFILE || merc->vitals().health() < OKLIFE ||
+			merc->identity().profile() == NO_PROFILE || merc->vitals().health() <= 0 ||
+			// Stock lets an unconscious merc only become a patient; the doctors
+			// treat nobody else.
+			(merc->vitals().health() < OKLIFE && static_cast<Kind>(kind) != Kind::Patient) ||
 			IsCharacterInTransit(merc) || merc->assignment().current() == ASSIGNMENT_POW)
 			return Code::MercUnavailable;
 		if (merc->deployment().isBetweenSectors()) return Code::BetweenSectors;

@@ -17,6 +17,7 @@
 #include "CoopOfflineInterruptGuard.h"
 #include "CoopStallWatch.h"
 #include "DedicatedCoopNativePrompt.h"
+#include "CoopCampaignTravelRefusal.h"
 #include "CoopSecuredSectorStop.h"
 #include "TacticalBattleCheckpointPolicy.h"
 #include "DedicatedCoopMeanwhile.h"
@@ -1581,9 +1582,15 @@ struct DedicatedCoopRuntime::Impl
 			{
 				const auto result = StartDedicatedCoopTravel(request.group, request.destinationX, request.destinationY);
 				using Code = DedicatedCoopTravelStartCode;
+				// Stock's map tells the player who holds the squad up, and why.
+				std::uint16_t detail = 0;
+				if (result.code == Code::PreflightRejected && result.preflight.code == DedicatedCoopTravelPlanCode::NativeRejected &&
+					result.preflight.nativeSentence >= 0)
+					detail = CoopSession::EncodeCoopCampaignTravelRefusal(
+						{static_cast<std::uint8_t>(result.preflight.nativeSentence), result.preflight.blockedMember});
 				return {result.code == Code::Started ? Outcome::Applied :
 					result.code == Code::AdjacentSectorRequired ? Outcome::Unsupported : Outcome::NativeRejected,
-					static_cast<std::uint16_t>(result.code)};
+					detail != 0 ? detail : static_cast<std::uint16_t>(result.code)};
 			}
 			case Action::AcknowledgeArrival:
 			case Action::StopArrival:

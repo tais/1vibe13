@@ -1,4 +1,5 @@
 #include "CoopCampaignActionAuthority.h"
+#include "CoopCampaignTravelRefusal.h"
 #include "CoopCampaignTime.h"
 #include <cstdio>
 #include <stdexcept>
@@ -772,5 +773,37 @@ void SurrenderSerialization()
 		"fresh request ID cannot answer an offer that another peer consumed");
 }
 
+// Why stock will not let a squad travel goes with the refused order, and only with it.
+void TravelRefusal()
+{
+	CoopCampaignActionResult result;
+	result.request.sessionEpoch = result.request.controlRevision = result.request.groupsRevision = result.request.requestId = 1;
+	result.request.action = CoopCampaignAction::Travel; result.request.group = {1, 1};
+	result.request.destinationX = 10; result.request.destinationY = 1;
+	result.controlRevision = result.groupsRevision = 2;
+	result.outcome = CoopCampaignActionOutcome::NativeRejected;
+	for (const unsigned sentence : {0u, 33u, 49u})
+		for (const unsigned member : {0u, 1u, 9u, 127u})
+		{
+			result.nativeDetail = EncodeCoopCampaignTravelRefusal({static_cast<std::uint8_t>(sentence), static_cast<std::uint8_t>(member)});
+			CoopCampaignActionResultBytes bytes; CoopCampaignActionResult received;
+			CHECK(EncodeCoopCampaignActionResult(result, bytes) && DecodeCoopCampaignActionResult(bytes.data(), bytes.size(), received),
+				"the refusal fits the result as it is");
+			const auto refusal = ReadCoopCampaignTravelRefusal(received);
+			CHECK(refusal && refusal->sentence == sentence && refusal->member == member, "sentence and merc arrive");
+		}
+	CHECK(EncodeCoopCampaignTravelRefusal({50, 0}) == 0 && EncodeCoopCampaignTravelRefusal({33, 128}) == 0,
+		"what does not fit is not sent as something else");
+	auto other = result; other.request.action = CoopCampaignAction::EnterSector;
+	CHECK(!ReadCoopCampaignTravelRefusal(other), "another action's detail is no sentence");
+	other = result; other.outcome = CoopCampaignActionOutcome::Failed;
+	CHECK(!ReadCoopCampaignTravelRefusal(other), "nor is a failure's");
+	for (const unsigned plain : {0u, 1u, 6u, 0x7FFFu, 0x8032u})
+	{
+		other = result; other.nativeDetail = static_cast<std::uint16_t>(plain);
+		CHECK(!ReadCoopCampaignTravelRefusal(other), "a plain code or an unknown sentence is none");
+	}
 }
-int main() { BattleNoticeSerialization(); MilitiaBattleNoticeOnTheMap();  Codec(); SurrenderSerialization(); PolicyAndState(); CoordinationQuestion(); HandOverInALoadedSector(); ReturnToMapFromSecuredSector(); EnterSectorForPeacefulPlay(); TakeExitGridFromSecuredSector(); ExitSectorFromSecuredSector(); AutoBandageInSecuredSector(); SetAssignmentOnTheMap(); ContractDecisions(); TimeLeadTransfer(); ReceiptsAndSerialization(); TransportAndFailure(); return failures ? 1 : 0; }
+
+}
+int main() { TravelRefusal(); BattleNoticeSerialization(); MilitiaBattleNoticeOnTheMap();  Codec(); SurrenderSerialization(); PolicyAndState(); CoordinationQuestion(); HandOverInALoadedSector(); ReturnToMapFromSecuredSector(); EnterSectorForPeacefulPlay(); TakeExitGridFromSecuredSector(); ExitSectorFromSecuredSector(); AutoBandageInSecuredSector(); SetAssignmentOnTheMap(); ContractDecisions(); TimeLeadTransfer(); ReceiptsAndSerialization(); TransportAndFailure(); return failures ? 1 : 0; }

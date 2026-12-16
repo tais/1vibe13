@@ -749,7 +749,8 @@ extern BOOLEAN CanCharacterMoveInStrategic( TacticalActor *pSoldier, INT8 *pbErr
 // checks one actor, never the map-screen selection or an implicit movement set.
 // Room-dependent restrictions cannot be evaluated against an absent/other map.
 constexpr INT8 STRATEGIC_MOVE_REQUIRES_TACTICAL_CONTEXT = -100;
-BOOLEAN CanCharacterMoveInStrategicWithoutSideEffects( TacticalActor *pSoldier, INT8 *pbErrorNumber );
+// For a customized message (-99), pbSentence gets its number in pMapErrorString.
+BOOLEAN CanCharacterMoveInStrategicWithoutSideEffects( TacticalActor *pSoldier, INT8 *pbErrorNumber, INT8 *pbSentence = nullptr );
 extern BOOLEAN MapscreenCanPassItemToCharNum( INT32 iNewCharSlot );
 
 

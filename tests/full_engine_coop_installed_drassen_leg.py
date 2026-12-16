@@ -15,7 +15,8 @@ Screen input, not physical OS input or painted pixels.
 
 With --fight-battles N the players fight the first N battles themselves (see
 full_engine_coop_installed_fought_battle.py) and bandage their mercs afterwards
-with stock's Alt+A; the later ones are seeded.
+with stock's Alt+A; the later ones are seeded. A merc the battle left too badly
+hurt to travel stays behind as a patient, as stock's box asks of the players.
 
 With --counterattack the squad then takes Drassen's other two sectors. Stock
 answers with the queen's scene, which a player skips, and an attack on the
@@ -29,7 +30,7 @@ import time
 
 from full_engine_coop_installed_battle_notice import scope as notice_scope, validate as validate_notice
 from full_engine_coop_installed_campaign import (
-    group_with_id, order_travel, paired_query, press_battle, qualification_guard, wait_shared, wait_ui,
+    group_with_id, paired_query, press_battle, qualification_guard, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_contracts import press_run, skip_scene
 from full_engine_coop_installed_cursor import click
@@ -84,17 +85,6 @@ def parse_arguments(argv=None):
     if not 0 <= args.fight_battles <= 20 or not 60 <= args.battle_seconds <= 14400:
         parser.error("0..20 battles of 60..14400 seconds can be fought")
     return args
-
-
-def order_route(probe, guard, timeout, target, squad):
-    """One player's stock map order with the mouse (S5b): a click on the
-    squad's sector `squad`, then two on `target`. Returns (group identity,
-    receipt)."""
-    deadline = time.monotonic() + timeout
-    ui = wait_ui(probe, deadline, guard, lambda value: value["ready"] and value["enabled"] and
-                 value["selected"] != [0, 0] and not value["action_pending"] and value["decision"] == 0)
-    _, done = order_travel(probe, ui, squad, target, deadline, guard)
-    return ui["selected"], done["action_result"]
 
 
 class Leg:
@@ -344,7 +334,9 @@ def travel_leg(leg, budget, start, goal, trust_route=False, capture=False, must_
             continue
         if not ordered:
             squad = visits[-1] if visits else start
-            identity, receipt = order_route(leg.probes[follower], leg.guard, leg.timeout, goal, squad)
+            from full_engine_coop_installed_travel_refusal import travel_without_the_wounded  # it imports the map probes
+            identity, receipt = travel_without_the_wounded(leg.probes, leg.guard, leg.timeout, follower, squad, goal,
+                                                           evidence.setdefault("left_behind", []))
             orders.append({"from": squad, "receipt": receipt})
             ordered = True
             continue

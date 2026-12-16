@@ -6675,7 +6675,7 @@ void NotifyPlayerOfInvasionByEnemyForces( INT16 sSectorX, INT16 sSectorY, INT8 b
 }
 
 
-static BOOLEAN CanCharacterMoveInStrategicInternal( TacticalActor *pSoldier, INT8 *pbErrorNumber, bool readOnly )
+static BOOLEAN CanCharacterMoveInStrategicInternal( TacticalActor *pSoldier, INT8 *pbErrorNumber, bool readOnly, INT8 *pbSentence = nullptr )
 {
 	INT16 sSector = 0;
 	BOOLEAN fProblemExists = FALSE;
@@ -6763,6 +6763,7 @@ static BOOLEAN CanCharacterMoveInStrategicInternal( TacticalActor *pSoldier, INT
 		// dead?
 		if ( pSoldier->vitals().health() <= 0 )
 		{
+			if (pbSentence) *pbSentence = 35;
 			if (!readOnly) swprintf( gsCustomErrorString, pMapErrorString[ 35 ], pSoldier->identity().name() );
 			*pbErrorNumber = -99;	// customized error message!
 			return( FALSE );
@@ -6771,6 +6772,7 @@ static BOOLEAN CanCharacterMoveInStrategicInternal( TacticalActor *pSoldier, INT
 		// too injured?
 		if ( pSoldier->vitals().health() < OKLIFE )
 		{
+			if (pbSentence) *pbSentence = 33;
 			if (!readOnly) swprintf( gsCustomErrorString, pMapErrorString[ 33 ], pSoldier->identity().name() );
 			*pbErrorNumber = -99;	// customized error message!
 			return( FALSE );
@@ -6868,6 +6870,7 @@ static BOOLEAN CanCharacterMoveInStrategicInternal( TacticalActor *pSoldier, INT
 	if ( readOnly ? PlayerSoldierTooTiredToTravelWithoutSideEffects(pSoldier) : PlayerSoldierTooTiredToTravel(pSoldier) )
 	{
 		// too tired
+		if (pbSentence) *pbSentence = 43;
 		if (!readOnly) swprintf( gsCustomErrorString, pMapErrorString[ 43 ], pSoldier->identity().name() );
 		*pbErrorNumber = -99;	// customized error message!
 		return( FALSE );
@@ -6894,10 +6897,12 @@ static BOOLEAN CanCharacterMoveInStrategicInternal( TacticalActor *pSoldier, INT
 			// are they male or female
 			if( gMercProfiles[ pSoldier->identity().profile() ].bSex == MALE )
 			{
+				if (pbSentence) *pbSentence = 6;
 				if (!readOnly) swprintf( gsCustomErrorString, L"%s %s", pSoldier->identity().name() ,pMapErrorString[ 6 ] );
 			}
 			else
 			{
+				if (pbSentence) *pbSentence = 7;
 				if (!readOnly) swprintf( gsCustomErrorString, L"%s %s", pSoldier->identity().name() ,pMapErrorString[ 7 ] );
 			}
 
@@ -6926,6 +6931,7 @@ static BOOLEAN CanCharacterMoveInStrategicInternal( TacticalActor *pSoldier, INT
 	if ( fProblemExists )
 	{
 		// inform user this specific merc cannot be moved out of the sector
+		if (pbSentence) *pbSentence = 29;
 		if (!readOnly) swprintf( gsCustomErrorString, pMapErrorString[ 29 ], pSoldier->identity().name() );
 		*pbErrorNumber = -99;	// customized error message!
 		return( FALSE );
@@ -6941,11 +6947,11 @@ BOOLEAN CanCharacterMoveInStrategic( TacticalActor *pSoldier, INT8 *pbErrorNumbe
 	return CanCharacterMoveInStrategicInternal(pSoldier, pbErrorNumber, false);
 }
 
-BOOLEAN CanCharacterMoveInStrategicWithoutSideEffects( TacticalActor *pSoldier, INT8 *pbErrorNumber )
+BOOLEAN CanCharacterMoveInStrategicWithoutSideEffects( TacticalActor *pSoldier, INT8 *pbErrorNumber, INT8 *pbSentence )
 {
 	if (!pSoldier || !pSoldier->roster().active() || !pbErrorNumber) return FALSE;
 	*pbErrorNumber = 0;
-	return CanCharacterMoveInStrategicInternal(pSoldier, pbErrorNumber, true);
+	return CanCharacterMoveInStrategicInternal(pSoldier, pbErrorNumber, true, pbSentence);
 }
 
 BOOLEAN CanEntireMovementGroupMercIsInMove( TacticalActor *pSoldier, INT8 *pbErrorNumber )

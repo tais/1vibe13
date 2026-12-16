@@ -45,9 +45,15 @@ DedicatedCoopTravelPlanningResult PlanDedicatedCoopTravel(StrategicGroupId ident
 		if ((actor->status().flags() & SOLDIER_VEHICLE) || actor->assignment().current() == VEHICLE || actor->assignment().current() < 0)
 			return {Code::UnsupportedGroup, actorId};
 		if (!actor->strategicPath().empty()) return {Code::Busy, actorId};
-		INT8 error = 0;
-		if (!CanCharacterMoveInStrategicWithoutSideEffects(actor, &error))
-			return {error == STRATEGIC_MOVE_REQUIRES_TACTICAL_CONTEXT ? Code::NativeContextUnavailable : Code::NativeRejected, actorId, error};
+		// Stock names its own message, or none at all (-1); a customized one (-99)
+		// by its sentence.
+		INT8 error = -1, sentence = -1;
+		if (!CanCharacterMoveInStrategicWithoutSideEffects(actor, &error, &sentence))
+		{
+			if (error == STRATEGIC_MOVE_REQUIRES_TACTICAL_CONTEXT) return {Code::NativeContextUnavailable, actorId, error};
+			return {Code::NativeRejected, actorId, error, static_cast<std::int8_t>(error >= 0 ? error : sentence),
+				static_cast<std::uint8_t>(i)};
+		}
 		plan.members[plan.memberCount++] = actorId;
 	}
 	StrategicPathDirections path;

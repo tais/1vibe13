@@ -8004,7 +8004,8 @@ require_ordered_fragments(coop_map_battle_model_source
   "request.action = yes ? Action::AcceptReinforcements : Action::DeclineReinforcements;")
 require_ordered_fragments(coop_map_battle_screen_source
   "The co-op Screen must ask the reinforcement question in stock's YES/NO box, in stock's text, and send only the box's answer"
-  "if (!MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown && !MapTimeLead.shown()) RenderFullEngineCoopClientMapAssignMessage(nullptr);"
+  "if (!MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown && !MapTimeLead.shown() && !MapTravelRefusal.shown())"
+  "RenderFullEngineCoopClientMapAssignMessage(nullptr);"
   "GetSectorIDString(static_cast<INT16>(campaign->arrival.x), static_cast<INT16>(campaign->arrival.y), 0, sector, FALSE);"
   "swprintf(MapReinforcementText, gzCWStrings[0], sector);"
   "message.ok = pMessageStrings[MSG_YES];"
@@ -8363,6 +8364,55 @@ require_ordered_fragments(coop_time_lead_screen_source
 require_ordered_fragments(coop_time_lead_driver_source
   "The test client's campaign keys must not press T any more (S5d)"
   "ENTER, ESC, 0, 0, 0, 0, 0, 0, 0, 0, 'o', 0, 0, 'y', 'n', SPACE}};")
+
+# Stock's OK box that says why a squad may not travel
+# (ReportMapScreenMovementError): the server names stock's own sentence and the
+# squad member it is about in the refused order's detail; the client of the
+# player who gave the order shows the sentence once, with that merc's name.
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignTravelRefusal.h" coop_travel_refusal_wire_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapTravelRefusal.h" coop_travel_refusal_model_source)
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTravel.cpp" coop_travel_refusal_planner_source)
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_travel_refusal_runtime_source)
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopAssignment.cpp" coop_travel_refusal_assignment_source)
+require_ordered_fragments(coop_travel_refusal_wire_source
+  "A refused travel order must carry stock's sentence and its merc in the native detail, apart from every plain code"
+  "if (refusal.sentence > MaximumCoopCampaignTravelSentence || refusal.member > 0x7F) return 0;"
+  "0x8000u | (unsigned(refusal.member) << 8) | refusal.sentence"
+  "result.request.action != CoopCampaignAction::Travel ||"
+  "result.outcome != CoopCampaignActionOutcome::NativeRejected || (result.nativeDetail & 0x8000u) == 0")
+require_ordered_fragments(coop_travel_refusal_planner_source
+  "Travel planning must name stock's sentence for a native refusal and the member it is about"
+  "CanCharacterMoveInStrategicWithoutSideEffects(actor, &error, &sentence)"
+  "return {Code::NativeRejected, actorId, error, static_cast<std::int8_t>(error >= 0 ? error : sentence),")
+require_ordered_fragments(coop_travel_refusal_runtime_source
+  "The server must answer a refused travel order with stock's sentence"
+  "result.preflight.code == DedicatedCoopTravelPlanCode::NativeRejected &&"
+  "detail = CoopSession::EncodeCoopCampaignTravelRefusal("
+  "detail != 0 ? detail : static_cast<std::uint16_t>(result.code)")
+require_ordered_fragments(coop_travel_refusal_model_source
+  "A refused travel order opens one box, never over another one or about a squad that has changed"
+  "if (!usable) close();"
+  "result->request.sessionEpoch == session_ && result->request.requestId == request_"
+  "const auto refusal = CoopSession::ReadCoopCampaignTravelRefusal(*result);"
+  "groups->revision != result->groupsRevision) return;"
+  "if (squad.id != result->request.group || refusal->member >= squad.memberCount ||")
+require_ordered_fragments(coop_time_lead_screen_source
+  "The co-op Screen must show stock's own sentence for a refused travel order in stock's OK box, which takes every key and click"
+  "void RenderMapTravelRefusal() noexcept"
+  "if (sentence == 6 || sentence == 7) swprintf(MapTravelRefusalText, L\"%s %s\", name, pMapErrorString[sentence]);"
+  "else swprintf(MapTravelRefusalText, pMapErrorString[sentence], sentence == 8 ? pCountryNames[COUNTRY_NAME] : name);"
+  "message.ok = pMessageStrings[MSG_OK];"
+  "MapTravelRefusal.synchronize(haveAction ? &action : nullptr, haveGroups ? &groups : nullptr,"
+  "bool HandleMapTravelRefusalInput(const InputAtom& event) noexcept"
+  "if (ok) MapTravelRefusal.close();"
+  "RenderMapTimeLead();"
+  "RenderMapTravelRefusal();"
+  "if (HandleMapTravelRefusalInput(event)) continue;")
+require_ordered_fragments(coop_travel_refusal_assignment_source
+  "An unconscious merc must be able to become a patient, as in stock, and nothing else"
+  "merc->vitals().health() <= 0 ||"
+  "(merc->vitals().health() < OKLIFE && static_cast<Kind>(kind) != Kind::Patient) ||"
+  "if (!CanCharacterPatient(merc)) return Code::Refused;")
 
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
 # applied pause on the map asks for an autosave; it saves through the drain a
@@ -21882,7 +21932,7 @@ require_ordered_fragments(coop_travel_planner_source
   "ResolveJa2StrategicGroup(identity)" "group->ubTransportationMask != FOOT"
   "group->fBetweenSectors || group->pWaypoints" "ResolveJa2TacticalEntity(actorId)"
   "actor->deployment().sectorX() != group->ubSectorX" "actor->strategicPath().empty()"
-  "CanCharacterMoveInStrategicWithoutSideEffects(actor, &error)" "Code::NativeContextUnavailable"
+  "CanCharacterMoveInStrategicWithoutSideEffects(actor, &error, &sentence)" "Code::NativeContextUnavailable"
   "QueryStrategicPathWithoutUi(" "GetSectorMvtTimeForGroupWithoutUiCache("
   "plan.observedWorldSeconds / 60" "x != destinationX || y != destinationY" "output = plan")
 extract_brace_bounded_slice(coop_travel_pathing_source
@@ -21907,7 +21957,7 @@ require_ordered_fragments(coop_travel_eligibility_source
   "readOnly && (!IsJa2TacticalWorldLoaded() || !gusWorldRoomInfo"
   "*pbErrorNumber = STRATEGIC_MOVE_REQUIRES_TACTICAL_CONTEXT"
   "readOnly ? PlayerSoldierTooTiredToTravelWithoutSideEffects(pSoldier)"
-  "CanCharacterMoveInStrategicWithoutSideEffects(" "CanCharacterMoveInStrategicInternal(pSoldier, pbErrorNumber, true)")
+  "CanCharacterMoveInStrategicWithoutSideEffects(" "CanCharacterMoveInStrategicInternal(pSoldier, pbErrorNumber, true, pbSentence)")
 foreach(travel_mutation IN ITEMS "AddWaypoint" "RebuildWayPoints" "GroupArrivedAtSector(" "RemovePGroupWaypoints("
     "BuildAStrategicPath(" "AddStrategicEvent(" "DeleteAllStrategicEvents" "InitiateGroupMovement"
     "CanCharacterMoveInStrategic(" "CanEntireMovementGroupMercIsInMove(" "CanCharacterBeAwakened("

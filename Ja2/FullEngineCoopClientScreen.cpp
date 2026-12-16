@@ -32,6 +32,7 @@
 #include "FullEngineCoopClientMapTeamPanel.h"
 #include "FullEngineCoopClientMapTime.h"
 #include "FullEngineCoopClientMapTimeLead.h"
+#include "FullEngineCoopClientMapTravelRefusal.h"
 #include "FullEngineCoopClientStrategicMap.h"
 #include "FullEngineCoopClientMapMilitiaBoxes.h"
 #include "FullEngineCoopClientTextWrap.h"
@@ -135,6 +136,10 @@ std::int32_t MapReinforcementPressed = -1;
 // Stock's boxes on the time controls (S5d) and the button held down on one.
 FullEngineCoopClientMapTimeLead MapTimeLead;
 std::int32_t MapTimeLeadPressed = -1;
+// Stock's OK box that says why a squad may not travel, and its pressed button.
+FullEngineCoopClientMapTravelRefusal MapTravelRefusal;
+std::int32_t MapTravelRefusalPressed = -1;
+CHAR16 MapTravelRefusalText[256] = {};
 CHAR16 MapReinforcementText[256] = {};
 // Stock's question whether squads attack together (wall 2) in the same box,
 // the button held down on it, and its text (stock's own size).
@@ -3845,7 +3850,8 @@ void RenderMapAssign(const FullEngineCoopClientRuntime& runtime) noexcept
 		// The reinforcement question (S4b), the coordination question (wall
 		// 2), a squad's notice (S4c) and the boxes on the time controls (S5d)
 		// draw in the same box.
-		if (!MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown && !MapTimeLead.shown()) RenderFullEngineCoopClientMapAssignMessage(nullptr);
+		if (!MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown && !MapTimeLead.shown() && !MapTravelRefusal.shown())
+			RenderFullEngineCoopClientMapAssignMessage(nullptr);
 	}
 }
 
@@ -3927,6 +3933,34 @@ void RenderMapTimeLead() noexcept
 	RenderFullEngineCoopClientMapAssignMessage(&message);
 	// Nor a box nobody can see.
 	if (!GetFullEngineCoopClientMapAssignDrawn().message) MapTimeLead.close();
+}
+
+// Stock's box that says why a squad may not travel (ReportMapScreenMovementError),
+// with the merc's name where the sentence has one.
+void RenderMapTravelRefusal() noexcept
+{
+	if (!MapTravelRefusal.shown()) return;
+	const wchar_t* name = nullptr;
+	for (std::size_t index = 0; index < MapTeamReplica.memberCount && index < MapTeamNames.size(); ++index)
+		if (MapTeamReplica.members[index].actor == MapTravelRefusal.actor()) name = MapTeamNames[index].data();
+	if (name == nullptr)
+	{
+		MapTravelRefusal.close();
+		RenderFullEngineCoopClientMapAssignMessage(nullptr);
+		return;
+	}
+	const std::uint8_t sentence = MapTravelRefusal.sentence();
+	// "needs an escort to move..." follows the name; one sentence names the
+	// country; the others name the merc or nobody.
+	if (sentence == 6 || sentence == 7) swprintf(MapTravelRefusalText, L"%s %s", name, pMapErrorString[sentence]);
+	else swprintf(MapTravelRefusalText, pMapErrorString[sentence], sentence == 8 ? pCountryNames[COUNTRY_NAME] : name);
+	FullEngineCoopClientMapAssignMessageView message;
+	message.text = MapTravelRefusalText;
+	message.ok = pMessageStrings[MSG_OK];
+	message.pressed = MapTravelRefusalPressed;
+	RenderFullEngineCoopClientMapAssignMessage(&message);
+	// Nor a box nobody can see.
+	if (!GetFullEngineCoopClientMapAssignDrawn().message) MapTravelRefusal.close();
 }
 
 // Whether this player may answer stock's boxes on the time controls (S5d):
@@ -4028,6 +4062,23 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 		CloseMapAssign();
 	}
 	else MapTimeLeadPressed = -1;
+	// Stock's box on a travel order the server refused stands the same way, when
+	// no other box does.
+	{
+		CoopSession::CoopCampaignActionResult action;
+		bool actionPending = false;
+		const bool haveAction = runtime.campaignActionFeedback(action, actionPending);
+		MapTravelRefusal.synchronize(haveAction ? &action : nullptr, haveGroups ? &groups : nullptr,
+			MapShown && !MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown && !MapTimeLead.shown() &&
+				!campaign->meanwhile.id && !campaign->battleNotice.id && !campaign->arrival.decision &&
+				FullEngineCoopClientMapAssignReady());
+	}
+	if (MapTravelRefusal.shown())
+	{
+		CloseMapContract();
+		CloseMapAssign();
+	}
+	else MapTravelRefusalPressed = -1;
 	// Stock's "Game Paused" box (S5c) shows to both players while the time
 	// leader's pause stands.
 	MapPausedShown = MapShown && campaign->playerPaused;
@@ -4170,7 +4221,7 @@ bool MapTimeAllowed(const FullEngineCoopClientRuntime& runtime, const CoopSessio
 	(void)runtime.campaignHireFeedback(hire, hirePending);
 	return MapPanelShown && FullEngineCoopClientMapTimeAllowed(campaign, localLeader,
 			timePending || actionPending || hirePending, MapPlot.plotting()) &&
-		!CampaignHireInput.open() && !MapTimeLead.shown() &&
+		!CampaignHireInput.open() && !MapTimeLead.shown() && !MapTravelRefusal.shown() &&
 		MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !MapAssign.active() &&
 		!runtime.selfRetirementPending() &&
 		!runtime.retired() && !RetirementConfirmation.pending();
@@ -4606,6 +4657,25 @@ bool HandleMapTimeLeadInput(FullEngineCoopClientRuntime& runtime, const InputAto
 	return true;
 }
 
+// Stock's box on a refused travel order takes every key and click while it
+// stands: Enter, Esc, N and O answer OK, as does a click on its button.
+bool HandleMapTravelRefusalInput(const InputAtom& event) noexcept
+{
+	if (!MapTravelRefusal.shown() || !GetFullEngineCoopClientMapAssignDrawn().message) return false;
+	const std::uint16_t kind = event.usEvent;
+	const auto x = static_cast<std::int32_t>(_EvMouseX(&event)), y = static_cast<std::int32_t>(_EvMouseY(&event));
+	bool ok = kind == KEY_DOWN &&
+		(event.usParam == ENTER || event.usParam == ESC || event.usParam == 'n' || event.usParam == 'o');
+	if (kind == LEFT_BUTTON_DOWN) MapTravelRefusalPressed = FullEngineCoopClientMapAssignMessageButtonAt(x, y);
+	else if (kind == LEFT_BUTTON_UP)
+	{
+		ok = MapTravelRefusalPressed >= 0 && MapTravelRefusalPressed == FullEngineCoopClientMapAssignMessageButtonAt(x, y);
+		MapTravelRefusalPressed = -1;
+	}
+	if (ok) MapTravelRefusal.close();
+	return true;
+}
+
 // The tactical view replaces the strategic map: a plot, a pressed time
 // control or the map's prompt never outlives it.
 void LeaveMapForTactical(const TacticalWorldSnapshot* snapshot) noexcept
@@ -4632,6 +4702,8 @@ void LeaveMapForTactical(const TacticalWorldSnapshot* snapshot) noexcept
 	RenderFullEngineCoopClientMapPaused(false);
 	MapTimeLead.close();
 	MapTimeLeadPressed = -1;
+	MapTravelRefusal.close();
+	MapTravelRefusalPressed = -1;
 	if (snapshot == nullptr) return;
 	const TacticalSectorSnapshot& sector = snapshot->sector();
 	if (sector.loaded && sector.x >= 1 && sector.x <= 16 && sector.y >= 1 && sector.y <= 16 && sector.z >= 0)
@@ -5405,7 +5477,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			}
 			else Column.print(236, L"Waiting for the server's friendly group observation...");
 			if (actionPending) Column.print(336, L"Waiting for the server's campaign-action result...");
-			else if (haveActionResult)
+			else if (haveActionResult && !MapTravelRefusal.told(actionResult))
 				Column.print(336, L"Last campaign action: %ls", FullEngineCoopClientCampaignActionOutcomeText(actionResult.outcome));
 			if (!campaign.arrival.decision)
 			{
@@ -5437,10 +5509,11 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	RenderMapCoordination(haveCampaign ? &campaign : nullptr);
 	RenderMapNotice(haveCampaign ? &campaign : nullptr);
 	RenderMapTimeLead();
+	RenderMapTravelRefusal();
 	// Stock's "Game Paused" box over everything (S5c), except a box on the
 	// time controls (S5d), until it is answered, and a campaign decision's box
 	// (11.25).
-	RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapTimeLead.shown() &&
+	RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapTimeLead.shown() && !MapTravelRefusal.shown() &&
 		!(haveCampaign && (campaign.meanwhile.id || campaign.battleNotice.id || campaign.surrenderOffer)));
 }
 
@@ -6395,6 +6468,7 @@ void HandleFullEngineCoopClientInput() noexcept
 			if (HandleMapNoticeInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
 			// Stock's boxes on the time controls (S5d) take every key and click too.
 			if (HandleMapTimeLeadInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;
+			if (HandleMapTravelRefusalInput(event)) continue;
 			// Stock's paused game (S5c): the time leader's keys and clicks only unpause.
 			if (HandleMapPausedInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;
 			if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;

@@ -154,6 +154,7 @@ int main()
 		WAYPOINT waypoint{10, 1, nullptr};
 		path existingPath{};
 		Code expected = Code::GroupUnavailable; StrategicGroupId requested = identity;
+		int sentence = -1;   // stock's own for the refusal, in pMapErrorString
 		if (fault == 0) { ++requested.incarnation; }
 		if (fault == 1) { other.next = &group; }
 		if (fault == 2) { ++members[1].actor.incarnation; }
@@ -161,15 +162,15 @@ int main()
 		if (fault == 4) { group.fVehicle = TRUE; expected = Code::UnsupportedGroup; }
 		if (fault == 5) { group.pWaypoints = &waypoint; expected = Code::Busy; }
 		if (fault == 6) { group.fBetweenSectors = TRUE; group.ubNextX = 10; group.ubNextY = 1; expected = Code::Busy; }
-		if (fault == 7) { second.assignment().current() = IN_TRANSIT; expected = Code::NativeRejected; }
-		if (fault == 8) { second.vitals().health() = 0; expected = Code::NativeRejected; }
-		if (fault == 9) { second.assignment().fallAsleep(); second.vitals().maximumBreath() = BREATHMAX_ABSOLUTE_MINIMUM; expected = Code::NativeRejected; }
-		if (fault == 10) { second.vitals().maximumBreath() = BREATHMAX_GOTTA_STOP_MOVING - 1; expected = Code::NativeRejected; }
+		if (fault == 7) { second.assignment().current() = IN_TRANSIT; expected = Code::NativeRejected; sentence = 8; }
+		if (fault == 8) { second.vitals().health() = 0; expected = Code::NativeRejected; sentence = 35; }
+		if (fault == 9) { second.assignment().fallAsleep(); second.vitals().maximumBreath() = BREATHMAX_ABSOLUTE_MINIMUM; expected = Code::NativeRejected; sentence = 43; }
+		if (fault == 10) { second.vitals().maximumBreath() = BREATHMAX_GOTTA_STOP_MOVING - 1; expected = Code::NativeRejected; sentence = 43; }
 		if (fault == 11) { BlockTerrain(); expected = Code::NoRoute; }
 		if (fault == 12) { group.ubTransportationMask = AIR; expected = Code::UnsupportedGroup; }
-		if (fault == 13) { second.assignment().current() = ASSIGNMENT_POW; expected = Code::NativeRejected; }
-		if (fault == 14) { second.vitals().health() = OKLIFE - 1; expected = Code::NativeRejected; }
-		if (fault == 15) { second.assignment().current() = DOCTOR; expected = Code::NativeRejected; }
+		if (fault == 13) { second.assignment().current() = ASSIGNMENT_POW; expected = Code::NativeRejected; sentence = 5; }
+		if (fault == 14) { second.vitals().health() = OKLIFE - 1; expected = Code::NativeRejected; sentence = 33; }
+		if (fault == 15) { second.assignment().current() = DOCTOR; expected = Code::NativeRejected; sentence = 3; }
 		if (fault == 16) { second.strategicPath().rebind(&existingPath); expected = Code::Busy; }
 		if (fault == 17) { group.ubGroupSize = 1; }
 		if (fault == 18) { waypoint.next = &waypoint; group.pWaypoints = &waypoint; }
@@ -177,10 +178,12 @@ int main()
 		if (fault == 20) { second.deployment().beginStrategicTransit(); }
 		if (fault == 21) { members[1].next = &members[0]; }
 		if (fault == 22) { second.assignment().current() = VEHICLE; expected = Code::UnsupportedGroup; }
-		if (fault == 23) { second.assignment().current() = ASSIGNMENT_MINIEVENT; expected = Code::NativeRejected; }
+		if (fault == 23) { second.assignment().current() = ASSIGNMENT_MINIEVENT; expected = Code::NativeRejected; sentence = 29; }
 		const auto result = PlanDedicatedCoopTravel(requested, 11, 1, plan);
 		CHECK(result.code == expected && Same(plan, successful), "rejected travel preflight preserves previous plan");
-		if (expected == Code::NativeRejected) CHECK(result.blockedActor == members[1].actor, "native refusal identifies the exact actual group member");
+		if (expected == Code::NativeRejected) CHECK(result.blockedActor == members[1].actor && result.blockedMember == 1,
+			"native refusal identifies the exact actual group member");
+		CHECK(result.nativeSentence == sentence, "a native refusal, and no other, names stock's own sentence");
 		CHECK(!second.collapseState().fatigueCollapsed() && std::wcscmp(gsCustomErrorString, L"unchanged UI error") == 0,
 			"even exhausted/asleep/dead member checks never mutate collapse state or UI error text");
 		other.next = nullptr; members[1].actor = GetJa2TacticalEntityId(second); second.deployment().sectorY() = 1;
@@ -196,11 +199,11 @@ int main()
 	};
 	SectorInfo[SECTOR(9, 1)].ubNumTroops = 1;
 	const auto hostile = PlanDedicatedCoopTravel(identity, 11, 1, plan);
-	CHECK(hostile.code == Code::NativeRejected && hostile.nativeError == 2 && Same(plan, successful), "native hostile origin rejects travel");
+	CHECK(hostile.code == Code::NativeRejected && hostile.nativeError == 2 && hostile.nativeSentence == 2 && hostile.blockedMember == 0 && Same(plan, successful), "native hostile origin rejects travel");
 	SectorInfo[SECTOR(9, 1)].ubNumTroops = 0;
 	moveOrigin(5, 3); second.identity().profile() = MARIA;
 	const auto quest = PlanDedicatedCoopTravel(identity, 11, 1, plan);
-	CHECK(quest.code == Code::NativeRejected && quest.blockedActor == members[1].actor && quest.nativeError == -99 && Same(plan, successful),
+	CHECK(quest.code == Code::NativeRejected && quest.blockedActor == members[1].actor && quest.nativeError == -99 && quest.nativeSentence == 29 && Same(plan, successful),
 		"native Maria quest restriction rejects the actual group member without UI text mutation");
 	second.identity().profile() = 239; moveOrigin(12, 12);
 	const auto museum = PlanDedicatedCoopTravel(identity, 11, 1, plan);

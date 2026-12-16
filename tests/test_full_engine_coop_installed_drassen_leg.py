@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import full_engine_coop_installed_campaign as campaign
 import full_engine_coop_installed_drassen_leg as leg
+import full_engine_coop_installed_travel_refusal as travel_refusal
 
 CENTRES = {(9, 1): [700, 90], (11, 4): [760, 180], (13, 4): [820, 180]}
 
@@ -53,13 +54,44 @@ class DrassenLegProbeTests(unittest.TestCase):
         with patch.object(campaign, "validate_ui", return_value=True), \
                 patch.object(campaign, "query", return_value=screen()), \
                 patch.object(campaign, "wait_ui", return_value=done), \
-                patch.object(campaign, "require_applied") as applied, \
-                patch.object(leg, "wait_ui", return_value=screen()):
-            identity, receipt = leg.order_route(probe, None, 5, leg.D13, [11, 4])
+                patch.object(travel_refusal, "require_applied") as applied, \
+                patch.object(travel_refusal, "refusal_of", return_value=None), \
+                patch.object(travel_refusal, "wait_ui", return_value=screen()):
+            identity, receipt = travel_refusal.travel_without_the_wounded(
+                [None, probe], None, 5, 1, [11, 4], leg.D13, [])
         # The squad's sector, then the destination twice: plot, then confirm.
         self.assertEqual(probe.clicks, [[760, 180, "LEFT"], [820, 180, "LEFT"], [820, 180, "LEFT"]])
         self.assertEqual((identity, receipt), ([3, 4], {"request_id": 1}))
         applied.assert_called_once_with({"request_id": 1}, screen(), campaign.TRAVEL_ACTION, [3, 4], leg.D13)
+
+    def test_a_merc_too_injured_stays_behind_and_the_squad_goes(self):
+        left_behind = []
+        refused = screen(action_result={"request_id": 1})
+        gone = screen(action_result={"request_id": 2})
+        with patch.object(travel_refusal, "wait_ui", return_value=screen()), \
+                patch.object(travel_refusal, "send_travel", side_effect=[({}, screen(), refused), ({}, screen(), gone)]), \
+                patch.object(travel_refusal, "refusal_of", side_effect=[(travel_refusal.TOO_INJURED, 2), None]), \
+                patch.object(travel_refusal, "refused_merc", return_value=[5, 6]), \
+                patch.object(travel_refusal, "answer_refusal", return_value="Bull is too injured to travel!"), \
+                patch.object(travel_refusal, "require_applied") as applied, \
+                patch.object(travel_refusal, "make_patient") as patient:
+            identity, receipt = travel_refusal.travel_without_the_wounded(
+                [None, None], None, 5, 1, [9, 1], leg.D13, left_behind)
+        patient.assert_called_once_with([None, None], None, 5, 1, [5, 6])
+        self.assertEqual((identity, receipt), ([3, 4], {"request_id": 2}))
+        self.assertEqual([merc["actor"] for merc in left_behind], [[5, 6]])
+        applied.assert_called_once()
+
+    def test_another_refusal_ends_the_trip(self):
+        refused = screen(action_result={"request_id": 1})
+        with patch.object(travel_refusal, "wait_ui", return_value=screen()), \
+                patch.object(travel_refusal, "send_travel", return_value=({}, screen(), refused)), \
+                patch.object(travel_refusal, "refusal_of", return_value=(43, 0)), \
+                patch.object(travel_refusal, "require_applied", side_effect=campaign.SmokeFailure("refused")), \
+                patch.object(travel_refusal, "make_patient") as patient:
+            with self.assertRaises(campaign.SmokeFailure):
+                travel_refusal.travel_without_the_wounded([None, None], None, 5, 1, [9, 1], leg.D13, [])
+        patient.assert_not_called()
 
     def test_a_plot_that_takes_another_squad_sends_nothing(self):
         probe = MapProbe([9, 1], leg.D13, [5, 6])

@@ -10,6 +10,7 @@
 #include <Ja2/FullEngineCoopClientMapMessages.h>
 #include <Ja2/FullEngineCoopClientMapTime.h>
 #include <Ja2/FullEngineCoopClientMapTimeLead.h>
+#include <Ja2/FullEngineCoopClientMapTravelRefusal.h>
 #include <Ja2/FullEngineCoopClientMapTeam.h>
 #include <Ja2/FullEngineCoopClientMapContract.h>
 #include <Ja2/FullEngineCoopClientMapAssign.h>
@@ -641,6 +642,53 @@ void MapTimeLeadBoxes()
 		"no box opens with a request in flight or for a player who is leaving");
 	busy.status.phase = CoopCampaignPhase::Tactical;
 	CHECK(!lead.clickControl(busy.status, false, true), "no box opens off the map");
+}
+
+// Stock's box that says why a squad may not travel: once for each refused order,
+// about the right merc, and never on top of another box.
+void MapTravelRefusal()
+{
+	Fixture f;
+	f.groups.groupCount = 1; f.groups.groups[0].memberCount = 2;
+	CoopCampaignActionResult result;
+	result.request.sessionEpoch = 7; result.request.requestId = 1;
+	result.request.action = CoopCampaignAction::Travel; result.request.group = f.groups.groups[0].id;
+	result.outcome = CoopCampaignActionOutcome::NativeRejected;
+	result.controlRevision = 2; result.groupsRevision = f.groups.revision;
+	result.nativeDetail = EncodeCoopCampaignTravelRefusal({33, 1});
+	FullEngineCoopClientMapTravelRefusal box;
+	box.synchronize(nullptr, &f.groups, true);
+	CHECK(!box.shown(), "nothing was refused yet");
+	CHECK(!box.told(result), "nor told");
+	box.synchronize(&result, &f.groups, true);
+	CHECK(box.told(result), "the box tells what the map's general line would");
+	CHECK(box.shown() && box.sentence() == 33 && box.actor() == f.groups.members[1].actor, "the refusal opens stock's box about that merc");
+	box.synchronize(&result, &f.groups, true);
+	CHECK(box.shown(), "it stays until it is answered");
+	box.close();
+	box.synchronize(&result, &f.groups, true);
+	CHECK(!box.shown() && box.told(result), "the same refusal does not come back after OK");
+	++result.request.requestId;
+	box.synchronize(&result, &f.groups, true);
+	CHECK(box.shown(), "the next refused order opens it again");
+	box.synchronize(&result, &f.groups, false);
+	CHECK(!box.shown(), "another box or screen takes its place");
+	box.synchronize(&result, &f.groups, true);
+	CHECK(!box.shown(), "and it does not come back afterwards");
+	for (unsigned change = 0; change < 7; ++change)
+	{
+		auto next = result; auto groups = f.groups;
+		next.request.requestId += change + 1;
+		if (change == 0) next.outcome = CoopCampaignActionOutcome::Applied;
+		if (change == 1) next.nativeDetail = 1;
+		if (change == 2) ++groups.revision;
+		if (change == 3) groups.available = false;
+		if (change == 4) ++next.request.group.incarnation;
+		if (change == 5) next.nativeDetail = EncodeCoopCampaignTravelRefusal({33, 2});
+		if (change == 6) groups.sessionEpoch = 8;
+		box.synchronize(&next, &groups, true);
+		CHECK(!box.shown() && !box.told(next), "no box without a reason, or when the squad is not the one that was refused: the line stays");
+	}
 }
 
 // A box on the time controls closes once what it asks about has changed;
@@ -2108,4 +2156,4 @@ void MapEta()
 		"the plot's end clears the box");
 }
 
-int main() { MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); return failures ? 1 : 0; }

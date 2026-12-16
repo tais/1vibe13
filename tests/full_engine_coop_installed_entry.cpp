@@ -966,6 +966,36 @@ void PollDrassenSeed()
 	std::fflush(stdout);
 }
 
+// Fixture-only (JA2_COOP_ENTRY_HURT_MERC=1, starter-victory mode): once the
+// players are back on the worldless map, the last merc of A9's squad lies
+// unconscious, as after a battle that went badly: stock refuses to let the
+// squad travel with them.
+void PollHurtMercSeed()
+{
+	static bool seeded = false;
+	if (seeded || !std::getenv("JA2_COOP_ENTRY_HURT_MERC") || !gfProgramIsRunning ||
+		!GetDedicatedCoopRuntime().campaignEntered() || !IsDedicatedCoopStarterMissionMapReady() ||
+		IsJa2TacticalWorldLoaded() || DedicatedCoopArrivalDecisionPending() ||
+		StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled || NumEnemiesInAnySector(9, 1, 0)) return;
+	for (GROUP* group = gpGroupList; group; group = group->next)
+	{
+		if (group->usGroupTeam != OUR_TEAM || group->fVehicle || group->ubSectorX != 9 || group->ubSectorY != 1 ||
+			group->ubGroupSize < 2) continue;
+		PLAYERGROUP* last = group->pPlayerList;
+		while (last && last->next) last = last->next;
+		TacticalActor* const actor = last ? ResolvePlayerGroupMember(last) : nullptr;
+		if (!actor) continue;
+		seeded = true;
+		actor->vitals().health() = OKLIFE - 5;
+		actor->vitals().bleeding() = 0;
+		const TacticalEntityId id = GetJa2TacticalEntityId(*actor);
+		std::printf("[co-op entry test] hurt merc seeded: actor=%u:%u; life=%d; squad=%u\n", unsigned(id.slot),
+			unsigned(id.incarnation), int(actor->vitals().health()), unsigned(group->ubGroupSize));
+		std::fflush(stdout);
+		return;
+	}
+}
+
 // Fixture-only (JA2_COOP_ENTRY_REPAIR=1, starter-victory mode): once the
 // players are back on the worldless map, the first healthy A9 merc with a gun
 // in hand gets a toolkit, the mechanical skill the stock repair rate wants and
@@ -2974,6 +3004,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollContractTrigger();
 	PollDrassenSeed();
 	PollRepairSeed();
+	PollHurtMercSeed();
 	PollCombatBurstSeed();
 	PollCombatBayonetSeed();
 	PollCombatGrenadeSeed();

@@ -12428,3 +12428,43 @@ start, then a turn that can be saved). Found by reading the code after
 `-lkc3a08d` (`--stop-in-real-time`): stopped after turn 15 in real time, the
 server started the players' turn, saved the battle and resumed it. Two runs
 before it failed on a body on the ground (the section above).
+
+### The map did not say why a squad could not travel
+
+After a battle that went badly, the travel order was refused and the map said only
+"The squad cannot perform this action right now; review its state." Stock says who
+holds the squad up and why, in an OK box: "Bull is too injured to travel!".
+
+The server now sends stock's own sentence (its number in `pMapErrorString`) and the
+squad member it is about in the refused order's detail
+(`Multiplayer/CoopCampaignTravelRefusal.h`; no new message, no wire change). The map
+of the player who gave the order shows that sentence in stock's OK box
+(`FullEngineCoopClientMapTravelRefusal.h`). It covers everything stock checks here:
+dead, too injured, too tired, asleep, a prisoner, on another assignment, in transit,
+needing an escort, enemies in the sector. Enter, Esc, O, N or a click on OK closes it,
+and nothing is sent. The box does not open over another one, nor when the squad has
+changed since the order.
+
+Different from stock: stock says it when the plot starts, and here the server says it
+when the order is given, two clicks later. Refusals that are not stock's (a group that
+is busy, no route) keep the general line, as does one the box could not show.
+
+### An unconscious merc could not become a patient
+
+The server refused every assignment for a merc below 15 life. Stock lets such a merc
+become a patient, and a doctor treats nobody but patients. So a merc who was knocked
+out could never be healed, and kept the whole squad where it was. The menu did offer
+the Patient line. Only Patient is allowed now; the other assignments need someone
+conscious, as in stock.
+
+Tests for both: `native_coop_travel` (the sentence and the member for each of stock's
+refusals), `coop_campaign_action` (the detail there and back),
+`full_engine_coop_client_campaign_action_input` (`MapTravelRefusal`: one box per
+refused order, the right merc, never over another box). Installed:
+`full_engine_coop_installed_travel_refusal.py` (`ja2-coop-travel-refusal-cwv7tre4`)
+leaves one merc unconscious after the seeded victory; the box names them to the player
+who gave the order and to nobody else, OK sends nothing, the merc becomes a patient and
+the squad leaves. Negative controls: the client from before (`-uep9k3ym`) never shows a
+box; the server from before the second change (`-us46n9kz`) refuses the patient. Found
+by `ja2-coop-drassen-leg-t3a1blgr`, the first trip to Drassen after a starter battle
+that was really fought.

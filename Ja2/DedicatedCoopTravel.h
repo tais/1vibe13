@@ -16,6 +16,10 @@ struct DedicatedCoopTravelPlanningResult
 	DedicatedCoopTravelPlanCode code = DedicatedCoopTravelPlanCode::HostUnavailable;
 	TacticalEntityId blockedActor{};
 	std::int8_t nativeError = 0;
+	// With NativeRejected: stock's sentence for it (pMapErrorString), or -1, and
+	// the blocked actor's place in the replicated squad.
+	std::int8_t nativeSentence = -1;
+	std::uint8_t blockedMember = 0;
 };
 struct DedicatedCoopTravelSector
 {

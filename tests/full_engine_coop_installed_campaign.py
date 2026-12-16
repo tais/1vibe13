@@ -480,12 +480,21 @@ def map_view(probe, guard, deadline, sector, predicate, what, within=20):
 
 
 def order_travel(probe, ui, squad, target, deadline, guard):
+    """send_travel's order, which the server must apply. Returns (the plot's
+    evidence, the Screen view with the server's Applied receipt)."""
+    plot, before, done = send_travel(probe, ui, squad, target, deadline, guard)
+    require_applied(done["action_result"], before, TRAVEL_ACTION, ui["selected"], list(target))
+    return plot, done
+
+
+def send_travel(probe, ui, squad, target, deadline, guard):
     """Stock's map order with the mouse (S1), the way a player sends a squad
     since the travel keys retired (S5b): a left click on the squad's sector
     starts the plot, one on `target` plots the route there and a second one
     sends the order. `ui` is the Screen view the order goes out from; its
     selected squad is the one the plot must take. Returns (the plot's
-    evidence, the Screen view with the server's Applied receipt)."""
+    evidence, the Screen view the order left from, the one with the server's
+    answer)."""
     if (not validate_ui(ui) or not ui["enabled"] or ui["action_pending"] or ui["time_pending"] or ui["decision"] or
             ui["selected"] == [0, 0]):
         raise SmokeFailure("the strategic map cannot take a travel order now")
@@ -520,8 +529,7 @@ def order_travel(probe, ui, squad, target, deadline, guard):
     left_click(goal)
     done = wait_ui(probe, deadline, guard, lambda value: not value["action_pending"] and
                    value["action_result"] is not None and value["action_result"]["request_id"] > earlier)
-    require_applied(done["action_result"], before, TRAVEL_ACTION, ui["selected"], target)
-    return {"squad": squad, "target": target, "clicks": [start, goal, goal], "route": plotted["route"]}, done
+    return {"squad": squad, "target": target, "clicks": [start, goal, goal], "route": plotted["route"]}, before, done
 
 
 def require_applied(receipt, before, action, group=None, destination=None, decision=0):
