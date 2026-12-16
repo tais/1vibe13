@@ -126,6 +126,7 @@ constexpr auto PauseLockStallLimit = std::chrono::seconds(60);
 // Interrupts resolve within the action that raised them; a merc who has been
 // still this long is not going to get there any more.
 constexpr auto InterruptStallLimit = std::chrono::seconds(3);
+constexpr auto AttackStallLimit = std::chrono::seconds(3);
 // Stock auto-bandage finishes once no medic can treat anyone (its "complete");
 // a session that never gets there is ended rather than holding the clock.
 constexpr auto AutoBandageStallLimit = std::chrono::seconds(120);
@@ -3250,6 +3251,8 @@ struct DedicatedCoopRuntime::Impl
 	// Names and settles an interrupt left pending on the players' turn, which
 	// refuses every order they give.
 	CoopSession::CoopStallWatch interruptStall;
+	// The same for a player's attack that never comes.
+	CoopSession::CoopStallWatch attackStall;
 	std::size_t reportedLeftOut = 0;
 	std::size_t minimumControllableActors = 0;
 	bool prepared = false;
@@ -3761,6 +3764,19 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 				static_cast<unsigned>(actor.incarnation));
 			std::fflush(stdout);
 			SettleJa2AbandonedInterrupt();
+		}
+	}
+	{
+		// During an enemy's interrupt the shot may still be waiting for its turn.
+		const bool stalled = IsJa2TacticalWorldLoaded() && GetJa2TacticalCurrentTeam() == gbPlayerNum &&
+			CaptureJa2TacticalInterruptProjection().phase != Ja2TacticalInterruptPhase::Resolving &&
+			ObserveDedicatedCoopAttackAtRest();
+		if (impl_->attackStall.observe(stalled, Clock::now(), AttackStallLimit))
+		{
+			const TacticalEntityId actor = SettleDedicatedCoopStalledAttack();
+			std::printf("[dedicated] attack left pending for 3 s with the attacker at rest; ended: actor=%u:%u\n",
+				static_cast<unsigned>(actor.slot), static_cast<unsigned>(actor.incarnation));
+			std::fflush(stdout);
 		}
 	}
 	if (const char* failure = impl_->meanwhile.failure())

@@ -490,6 +490,39 @@ bool requestPathUnchecked(
 	return true;
 }
 
+void returnPendingItem(TacticalActor& actor)
+{
+	THROW_PARAMS* throwParameters =
+		actor.pendingItem().throwParameters();
+	if (throwParameters != nullptr &&
+		throwParameters->ubActionCode == THROW_ARM_ITEM)
+	{
+		// With more of them still in the hand the one taken out goes back to the
+		// inventory; stock put it nowhere then, and it was gone.
+		if (actor.inventory()[HANDPOS].exists() ||
+			!PlaceObject(
+				&actor,
+				HANDPOS,
+				actor.pendingItem().object()))
+		{
+			AutoPlaceObject(
+				&actor,
+				actor.pendingItem().object(),
+				FALSE);
+		}
+	}
+	else
+	{
+		AutoPlaceObject(
+			&actor,
+			actor.pendingItem().object(),
+			FALSE);
+	}
+
+	actor.pendingItem().clearThrowTransaction();
+	actor.animationIntent().clearPendingAnimations();
+}
+
 void haltForSightingUnchecked(
 	TacticalActor& actor,
 	BOOLEAN sightingEnemy)
@@ -523,33 +556,7 @@ void haltForSightingUnchecked(
 
 	if (actor.pendingItem().hasObject() && sightingEnemy)
 	{
-		THROW_PARAMS* throwParameters =
-			actor.pendingItem().throwParameters();
-		if (throwParameters != nullptr &&
-			throwParameters->ubActionCode == THROW_ARM_ITEM)
-		{
-			if (!actor.inventory()[HANDPOS].exists() &&
-				!PlaceObject(
-					&actor,
-					HANDPOS,
-					actor.pendingItem().object()))
-			{
-				AutoPlaceObject(
-					&actor,
-					actor.pendingItem().object(),
-					FALSE);
-			}
-		}
-		else
-		{
-			AutoPlaceObject(
-				&actor,
-				actor.pendingItem().object(),
-				FALSE);
-		}
-
-		actor.pendingItem().clearThrowTransaction();
-		actor.animationIntent().clearPendingAnimations();
+		returnPendingItem(actor);
 		DebugMsg(
 			TOPIC_JA2,
 			DBG_LEVEL_3,
@@ -638,6 +645,8 @@ void haltForSightingUnchecked(
 			}
 			actor.animationIntent().clearPendingAnimations();
 			actor.animationIntent().clearContinuation();
+			// The fence jump that held this lock is gone with its continuation.
+			actor.status().flags() &= ~SOLDIER_LOCKPENDINGACTIONCOUNTER;
 		}
 
 		if (!actor.animationActivity().turningToShoot())
@@ -701,6 +710,16 @@ bool TacticalActorRouteExecution::haltedEnRoute(const TacticalActor& actor) noex
 	return halted &&
 		!movement.delayed() && !movement.delayedByNetwork() && !movement.continuedPathValid() &&
 		!movement.waitingForAction() && !movement.turnActive();
+}
+
+bool TacticalActorRouteExecution::returnInterruptedThrow(TacticalActor& actor)
+{
+	if (!actor.pendingItem().hasObject() || actor.pendingItem().throwParameters() == nullptr ||
+		GetJa2PendingTacticalCombatActions() != 0)
+		return false;
+	returnPendingItem(actor);
+	DirtyMercPanelInterface(&actor, DIRTYLEVEL2);
+	return true;
 }
 
 bool TacticalActorRouteExecution::endHaltedRoute(TacticalActor& actor)

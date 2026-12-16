@@ -1,5 +1,6 @@
 #include "TacticalActorAnimationTransitions.h"
 
+#include "DedicatedCoopAttack.h"
 #include "Grid Direction.h"
 #include "TacticalActorCrowBehavior.h"
 #include "TacticalActorAnimationState.h"
@@ -1697,6 +1698,8 @@ bool TacticalActorAnimationTransitions::initializeAnimation(TacticalActor& subje
 	if ( subject.animationPlayback().previousState() != subject.animationPlayback().state() )
 	{
 		if ( uiNewAnimFlags & ANIM_ATTACK ) {
+			if ( GetJa2PendingTacticalCombatActions() == 0 )
+				NoteDedicatedCoopChainStarter( subject );
 			BeginJa2TacticalCombatAction();
 			DebugAttackBusy( String( "**** Attack animation transfer to %s for %d.\nABC now %d\n", gAnimControl[usNewState].zAnimStr, subject.identity().id(), GetJa2PendingTacticalCombatActions() ) );
 		} else if (uiOldAnimFlags & ANIM_ATTACK || subject.animationActivity().suppressionStanceChange() ) {

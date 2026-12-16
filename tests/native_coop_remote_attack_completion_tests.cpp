@@ -33,6 +33,7 @@
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
+#include "TeamTurns.h"
 #include "Weapons.h"
 #include "World Tile Map.h"
 #include "connect.h"
@@ -141,7 +142,7 @@ int main(int argc, char** argv)
     selected.awareness().opponentKnowledge()[target.identity().id()] = SEEN_CURRENTLY;
     shooter.awareness().opponentKnowledge()[target.identity().id()] = SEEN_CURRENTLY;
     CHECK(UsingImprovedInterruptSystem(), "installed-style native IIS is active");
-    gMAXITEMS_READ = 7;
+    gMAXITEMS_READ = 8;
     Item[5].usItemClass = IC_GUN; Weapon[5].ubWeaponType = GUN_RIFLE; Weapon[5].ubReadyTime = 6;
     Weapon[5].ubWeaponClass = RIFLECLASS; Weapon[5].ubCalibre = 1; Weapon[5].ubMagSize = 30;
     Item[6].usItemClass = IC_AMMO; Item[6].ubClassIndex = 0;
@@ -463,6 +464,167 @@ int main(int argc, char** argv)
         CHECK(CaptureDedicatedCoopAttackOutcome(1, 1, id) == Outcome::Completed && !state.failure(),
             "native action drain follows the actual shooter's ammunition use");
         CHECK(ReleaseDedicatedCoopAttack(1, 1, id) && !ReleaseDedicatedCoopAttack(1, 1, id), "a terminal acknowledgement is consumed once");
+        // The last bullets of someone else's burst land while the merc still turns to shoot.
+        CHECK(BeginDedicatedCoopAttack(4, shooter), "a shot that still has to be turned for starts");
+        shooter.animationActivity().turningToShoot() = TRUE;
+        NoteDedicatedCoopChainStarter(target);
+        CHECK(BeginJa2TacticalCombatAction(), "someone else's bullets are in the air");
+        (void)ReduceAttackBusyCount();
+        CHECK(DedicatedCoopAttackPending() && shooter.animationActivity().turningToShoot() && !state.failure(),
+            "their landing does not end this shot");
+        shooter.animationActivity().turningToShoot() = FALSE;
+        shooter.animationIntent().pendingAnimation() = STAB;
+        NoteDedicatedCoopChainStarter(target);
+        CHECK(BeginJa2TacticalCombatAction(), "the same while a strike waits for its stance");
+        (void)ReduceAttackBusyCount();
+        CHECK(DedicatedCoopAttackPending() && !state.failure(), "nor does it end a strike that has yet to come");
+        shooter.animationIntent().clearPendingAnimation();
+        CHECK(BeginJa2TacticalCombatAction(), "the merc's own shot is in the air");
+        DeductAmmo(&shooter, HANDPOS);
+        (void)ReduceAttackBusyCount();
+        CHECK(CaptureDedicatedCoopAttackOutcome(4, 1, id) == Outcome::Completed && ReleaseDedicatedCoopAttack(4, 1, id) &&
+            !state.failure(), "the merc's own shot does");
+        // A throw is no tracked attack. Its end belongs to the thrower all the same, not to
+        // whomever the server once selected (stock's fallback in the players' turn).
+        selected.targeting().gridNo() = 43; selected.targeting().lastGridNo() = 42;
+        target.targeting().gridNo() = 44; target.targeting().lastGridNo() = NOWHERE;
+        NoteDedicatedCoopChainStarter(target);
+        CHECK(BeginJa2TacticalCombatAction(), "someone throws");
+        (void)ReduceAttackBusyCount();
+        CHECK(target.targeting().lastGridNo() == 44 && selected.targeting().lastGridNo() == 42 &&
+            ResolveDedicatedCoopChainStarter() == nullptr, "the end of a throw belongs to the thrower, once");
+        // A prone merc gets up to shoot another way, and an enemy who saw enough of it
+        // gets the interrupt. Stock forgets the shot there (StartInterrupt); the attack
+        // has to end with it, or every later order of both players waits for it.
+        const AnimationSurfaceType retainedSurface = gAnimSurfaceDatabase[0];
+        ETRLEObject frames[8]{}; SGPVObject video{};
+        video.usNumberOfObjects = 8; video.pETRLEObject = frames;
+        gAnimSurfaceDatabase[0].hVideoObject = &video;
+        gAnimSurfaceDatabase[0].uiNumDirections = 8; gAnimSurfaceDatabase[0].uiNumFramesPerDir = 1;
+        gAnimSurfaceDatabase[0].bStructDataType = NO_STRUCT; gAnimSurfaceDatabase[0].bProfile = -1;
+        for (UINT16 animation : {UINT16(STANDING), UINT16(CROUCHING), UINT16(READY_RIFLE_CROUCH)})
+        {
+            gubAnimSurfaceIndex[REGMALE][animation] = 0;
+            gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION;
+        }
+        const auto maximumPoints = gubMaxActionPoints[REGMALE];
+        gubMaxActionPoints[REGMALE] = 100; // an enemy with a turn of their own can interrupt
+        enum class Stopped { Rising, Raising, Waiting, Standing, Aiming };
+        std::uint64_t sequence = 20;
+        for (const Stopped stopped : {Stopped::Rising, Stopped::Raising, Stopped::Waiting, Stopped::Standing, Stopped::Aiming})
+        {
+            const bool raising = stopped == Stopped::Raising;
+            ++sequence;
+            RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+            shooter.actionPoints().current() = target.actionPoints().current() = 100;
+            target.turnState().interruptCounters()[shooter.identity().id()] = 1000;
+            SetJa2PendingInterrupt(DISABLED_INTERRUPT);
+            CHECK(BeginDedicatedCoopAttack(sequence, shooter), "an attack that is interrupted halfway starts");
+            shooter.animationActivity().turningToShoot() = TRUE;
+            if (raising)
+            {
+                // Animation code 498: raising the weapon is stock's last chance to interrupt.
+                shooter.animationPlayback().state() = READY_RIFLE_CROUCH; shooter.animationPlayback().code() = 0;
+                const auto instruction = gusAnimInst[READY_RIFLE_CROUCH][0];
+                gusAnimInst[READY_RIFLE_CROUCH][0] = 498;
+                DeductPoints(&shooter, 5, 0, BEFORESHOT_INTERRUPT);
+                CHECK(AdjustToNextAnimationFrame(&shooter), "the weapon-raising script runs");
+                gusAnimInst[READY_RIFLE_CROUCH][0] = instruction;
+            }
+            else
+            {
+                // Getting up from prone, or a pose that has to come first (out of a cower, down to a strike).
+                if (stopped == Stopped::Rising) shooter.animationActivity().turningFromProneMode() = TURNING_FROM_PRONE_ON;
+                if (stopped == Stopped::Waiting || stopped == Stopped::Aiming)
+                    shooter.animationIntent().pendingAnimation() = READY_RIFLE_CROUCH;
+                shooter.animationPlayback().state() = stopped == Stopped::Aiming ? AIM_RIFLE_CROUCH : CROUCHING;
+                DeductPoints(&shooter, 5, 0);
+                giTimerCounters[TOVERHEAD] = 0;
+                CHECK(ExecuteOverhead(), "the frame after getting up runs");
+            }
+            CHECK(target.turnState().interruptCounters()[shooter.identity().id()] == 0 &&
+                GetJa2PendingInterrupt() == DISABLED_INTERRUPT, "the enemy who saw it gets the interrupt");
+            if (stopped == Stopped::Standing || stopped == Stopped::Aiming)
+            {
+                CHECK(shooter.animationActivity().turningToShoot() && DedicatedCoopAttackPending(),
+                    "a merc who only turns still fires after the interrupt, as in stock");
+                DropDedicatedCoopAttack(shooter);
+                CHECK(!DedicatedCoopAttackPending(), "the control ends its attack");
+            }
+            CHECK(!shooter.animationActivity().turningToShoot() && !DedicatedCoopAttackPending() &&
+                CaptureDedicatedCoopAttackOutcome(sequence, 1, id) == Outcome::Interrupted,
+                "the shot stock drops ends the attack too");
+            (void)ReleaseDedicatedCoopAttack(sequence, 1, id);
+            if (DedicatedCoopAttackPending()) state.reset();
+            shooter.animationActivity().turningFromProneMode() = TURNING_FROM_PRONE_OFF;
+            shooter.animationActivity().turningToShoot() = FALSE;
+        }
+        constexpr UINT16 GrenadeItem = 7;
+        Item[GrenadeItem].usItemClass = IC_GRENADE; Item[GrenadeItem].ubPerPocket = 4;
+        // A throw stopped while the merc still turns for it: stock took the grenade out of
+        // the hand with the order. Once with an empty hand, once with more of them in it.
+        for (const bool more : {false, true})
+        {
+            RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+            shooter.actionPoints().current() = target.actionPoints().current() = 100;
+            target.turnState().interruptCounters()[shooter.identity().id()] = 1000;
+            SetJa2PendingInterrupt(DISABLED_INTERRUPT);
+            OBJECTTYPE grenade; CHECK(CreateItem(GrenadeItem, 100, &grenade), "a grenade exists");
+            OBJECTTYPE held(shooter.inventory()[HANDPOS]);
+            for (UINT32 slot = 0; slot < shooter.inventory().size(); ++slot) DeleteObj(&shooter.inventory()[slot]);
+            if (more) shooter.inventory()[HANDPOS] = grenade;
+            shooter.pendingItem().prepareThrow(grenade).ubActionCode = THROW_ARM_ITEM;
+            shooter.animationPlayback().state() = STANDING;
+            shooter.animationIntent().pendingAnimation() = THROW_ITEM;
+            shooter.animationActivity().turningUntilDone() = TRUE;
+            const auto facing = shooter.position().direction();
+            DeductPoints(&shooter, 5, 0);
+            giTimerCounters[TOVERHEAD] = 0;
+            CHECK(ExecuteOverhead(), "the frame after the turn began runs");
+            unsigned grenades = 0;
+            for (UINT32 slot = 0; slot < shooter.inventory().size(); ++slot)
+                if (shooter.inventory()[slot].exists() && shooter.inventory()[slot].usItem == GrenadeItem)
+                    grenades += shooter.inventory()[slot].ubNumberOfObjects;
+            CHECK(!shooter.pendingItem().hasObject() && !shooter.animationIntent().hasPendingAnimation() && grenades == (more ? 2u : 1u),
+                "the interrupted merc has the grenade back");
+            shooter.position().direction() = facing; shooter.pathing().desiredDirection() = facing;
+            CHECK(TacticalActorOrientation::advanceTurn(shooter) && !shooter.animationActivity().turningUntilDone(),
+                "and is done turning once they face that way");
+            for (UINT32 slot = 0; slot < shooter.inventory().size(); ++slot) DeleteObj(&shooter.inventory()[slot]);
+            shooter.inventory()[HANDPOS] = held;
+            shooter.animationActivity().turningUntilDone() = FALSE;
+        }
+        // An enemy's hit in their interrupt can take the weapon before the first round.
+        CHECK(BeginDedicatedCoopAttack(13, shooter), "a shot starts");
+        OBJECTTYPE lost(shooter.inventory()[HANDPOS]);
+        DeleteObj(&shooter.inventory()[HANDPOS]);
+        DropDedicatedCoopAttack(shooter);
+        CHECK(CaptureDedicatedCoopAttackOutcome(13, 1, id) == Outcome::Interrupted && !state.failure() &&
+            ReleaseDedicatedCoopAttack(13, 1, id), "a weapon lost before the first round is an interrupted attack, not a failure");
+        shooter.inventory()[HANDPOS] = lost;
+        RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+        target.actionPoints().current() = -30;
+        SetJa2PendingInterrupt(DISABLED_INTERRUPT);
+        shooter.animationPlayback().state() = CROUCHING;
+        gubMaxActionPoints[REGMALE] = maximumPoints;
+        // The safety net: an attack with the attacker at rest will never come.
+        CHECK(!ObserveDedicatedCoopAttackAtRest(), "without an attack nobody is watched");
+        CHECK(BeginDedicatedCoopAttack(12, shooter), "an attack that never comes starts");
+        shooter.animationActivity().turningToShoot() = TRUE;
+        CHECK(!ObserveDedicatedCoopAttackAtRest() && ObserveDedicatedCoopAttackAtRest(),
+            "an attacker who does not stir is at rest from the second look on");
+        shooter.position().direction() = shooter.position().direction() == NORTH ? EAST : NORTH;
+        CHECK(!ObserveDedicatedCoopAttackAtRest() && ObserveDedicatedCoopAttackAtRest(), "one who turns is still at it");
+        CHECK(BeginJa2TacticalCombatAction() && !ObserveDedicatedCoopAttackAtRest() && DedicatedCoopAttackPending(),
+            "nor is an attack at rest while its shot is in the air");
+        CHECK(CompleteJa2TacticalCombatAction() && DedicatedCoopAttackPending() &&
+            SettleDedicatedCoopStalledAttack() == id, "ending it names the attacker");
+        CHECK(!DedicatedCoopAttackPending() && !state.failure() && !shooter.animationActivity().turningToShoot() &&
+            CaptureDedicatedCoopAttackOutcome(12, 1, id) == Outcome::Interrupted && ReleaseDedicatedCoopAttack(12, 1, id),
+            "an ended attack frees the players and leaves the merc ready for another order");
+        for (TacticalActor* actor : {&selected, &shooter, &target}) actor->animationCache().reset();
+        gAnimSurfaceDatabase[0] = retainedSurface;
+
         CHECK(BeginDedicatedCoopAttack(2, shooter), "stale-actor control starts a third native chain");
         ++shooter.identity().incarnation();
         CHECK(BeginJa2TacticalCombatAction(), "stale-actor control reaches ordinary completion");
@@ -617,6 +779,13 @@ int main(int argc, char** argv)
         DeductPoints(&target, 10, 0);
         CHECK(GetJa2PendingInterrupt() == UNDEFINED_INTERRUPT && ResolveJa2PendingInterruptPlayerActor() == nullptr,
             "an enemy's own turn is never resolved for a player's merc");
+        // Raised during their interrupt it ends with that interrupt.
+        ClearIntList();
+        AddToIntList(shooter.identity().id(), FALSE, FALSE);
+        EndInterrupt(TRUE, FALSE);
+        CHECK(GetJa2TacticalCurrentTeam() == OUR_TEAM && GetJa2PendingInterrupt() == DISABLED_INTERRUPT &&
+            CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::None,
+            "what an enemy's last step raised does not hold up the players");
         // The safety net: any kind left behind on the players' turn is settled.
         RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
         target.actionPoints().current() = -30;

@@ -214,7 +214,8 @@ bool TacticalActorMedicalSession::beginFirstAid(
 	if (!patient ||
 		!patient->roster().active() ||
 		!patient->roster().inSector() ||
-		patient->position().gridNo() != patientGrid ||
+		// Not their own tile as well: someone lying down covers two, and stock
+		// treats them at the one beside the medic.
 		patient->position().level() !=
 			medic.position().level() ||
 		!hasValidTacticalPosition(*patient) ||

@@ -911,6 +911,61 @@ int main()
 		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "crawl fixture releases native world placement");
 	}
 	}
+	// Someone who collapsed lies in a pose no weapon is raised from. Such a shot was
+	// accepted and never came, and the battle waited for it for good. Stock's cursor
+	// offers no action there, and a turn is refused too. The same goes for someone who
+	// climbs or jumps, for a swimmer, and for a shot straight up at a roof.
+	enum class Shooter { Lying, Collapsed, Climbing, Swimming, Below };
+	for (const Shooter shooter : {Shooter::Lying, Shooter::Collapsed, Shooter::Climbing, Shooter::Swimming, Shooter::Below})
+	{
+		const bool collapsed = shooter == Shooter::Collapsed, canShoot = shooter == Shooter::Lying;
+		const INT32 enemyGrid = enemy.position().gridNo();
+		const auto ground = gpWorldLevelData[16255].ubTerrainID;
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = 16255;
+		actor.renderBindings().faceIndex() = -1;
+		actor.animationPlayback().state() = collapsed ? UINT16(STAND_FALLFORWARD_STOP) : UINT16(PRONE);
+		if (collapsed) { actor.collapseState().collapse(); actor.vitals().breath() = 4; }
+		if (shooter == Shooter::Climbing) actor.animationActivity().nonInterruptible() = TRUE;
+		if (shooter == Shooter::Swimming) gpWorldLevelData[16255].ubTerrainID = DEEP_WATER;
+		if (shooter == Shooter::Below) { enemy.position().gridNo() = 16255; enemy.position().level() = SECOND_LEVEL; }
+		CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "the fallen merc still holds a real native rifle");
+		actor.attackSelection().hand() = HANDPOS;
+		actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 30;
+		actor.inventory()[HANDPOS][0]->data.gun.ubGunState |= GS_CARTRIDGE_IN_CHAMBER;
+		actor.awareness().opponentKnowledge()[enemy.identity().id()] = SEEN_CURRENTLY;
+		AimedFirearmAttackPreview shot;
+		AuthoritativeFireAtTileCommand tile;
+		CHECK(PreviewAimedFirearmAttack(id, enemyId, 0, shot) && shot.computed && shot.possible == canShoot,
+			"a merc who cannot raise the weapon is offered no shot at an enemy; one who lies down is");
+		enemy.position().gridNo() = enemyGrid; enemy.position().level() = FIRST_LEVEL;
+		const bool canAct = canShoot || shooter == Shooter::Below;
+		CHECK(PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, tile) == canAct, "nor at a tile");
+		Item[5].usItemClass = IC_GRENADE; Item[5].ubCursor = TOSSCURS;
+		CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "the fallen merc holds something to throw");
+		AuthoritativeThrowCommand toss;
+		CHECK(PrepareAuthoritativeThrowCommand(id, 16415, 0, toss) == canAct, "nor a throw");
+		gpWorldLevelData[16255].ubTerrainID = ground;
+		Item[5].usItemClass = IC_GUN; Item[5].ubCursor = 0;
+		actor.inventory()[HANDPOS].initialize();
+		// Without the points to look the other way stock does not turn anyone either.
+		for (const INT16 points : {INT16(0), INT16(60)})
+		{
+			if (!collapsed && !canShoot) break;
+			actor.actionPoints().current() = points;
+			const auto before = state();
+			BeginSimulationCommandFrameBudget(++frame, 1);
+			const auto turned = TryDispatchSimulationCommandNow(SimulationCommand{SetFacingCommand{id, SOUTH,
+				SimulationCommandSource::NetworkPeer, TacticalEventPolicy::LocalOnly, TacticalCommandAuthorityPolicy::DedicatedCoop}});
+			const bool turns = !collapsed && points != 0;
+			CHECK((turned.status == SimulationCommandDispatchStatus::Applied) == turns && (turns || state() == before),
+				"a merc who cannot get up, or cannot pay for it, is not turned");
+		}
+		CHECK(GetJa2PendingTacticalCombatActions() == 0, "no refused order leaves an attack pending");
+		(void)TacticalActorWorldPlacement::removeFromGrid(actor);
+	}
 	// 10.10: a plain walk debits exactly what stock's move cursor, and so the
 	// co-op preview, priced for it.
 	for (bool alternate : {false, true})

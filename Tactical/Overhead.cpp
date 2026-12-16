@@ -1866,10 +1866,17 @@ BOOLEAN ExecuteOverhead( )
     {
         if ( pSoldier->roster().active() )
         {
+            // Stock forgets an attack that still waits for its stance when its merc is
+            // interrupted (the pending animation below, the rise from prone in
+            // StartInterrupt). Then it is over for both players too.
+            const bool fDropsAttack = DedicatedCoopAttackAwaitsStance( *pSoldier );
             if ( ResolvePendingInterrupt( pSoldier, UNDEFINED_INTERRUPT ) )
             {
+                if ( fDropsAttack )
+                    DropDedicatedCoopAttack( *pSoldier );
                 fKeepMoving = FALSE;
                 (void)TacticalActorRouteExecution::setOutOfActionPoints(*pSoldier, true );
+                (void)TacticalActorRouteExecution::returnInterruptedThrow( *pSoldier );
                 pSoldier->animationIntent().clearFacingAnimation();
 
                 // "artificially" set lock ui flag in this case
@@ -9709,14 +9716,19 @@ static TacticalActor *InternalReduceAttackBusyCount( )
     // no attackers that happened due to actions from other soldiers or turns, shots against dead bodies, etc.
 
     pSoldier = NULL;
-    const bool exactCoopOwner = ResolveDedicatedCoopAttackOwner(pSoldier);
+    const bool exactCoopOwner = ResolveDedicatedCoopAttackChainOwner(pSoldier);
 
-    if (!exactCoopOwner && GetJa2TacticalCurrentTeam() == gbPlayerNum && gusSelectedSoldier < TOTAL_SOLDIERS)
+    // A dedicated server has no selected merc: whoever began this stands for them.
+    extern BOOLEAN gfDedicatedServer;
+    if (!exactCoopOwner && gfDedicatedServer && GetJa2TacticalCurrentTeam() == gbPlayerNum)
+        pSoldier = ResolveDedicatedCoopChainStarter();
+
+    if (!exactCoopOwner && !pSoldier && GetJa2TacticalCurrentTeam() == gbPlayerNum && gusSelectedSoldier < TOTAL_SOLDIERS)
     {
         pSoldier =
             GetJa2SoldierRepository().resolve(gusSelectedSoldier.i);
     }
-    else if (!exactCoopOwner)
+    else if (!exactCoopOwner && !pSoldier)
     {
         for ( SoldierID id = gTacticalStatus.Team[ GetJa2TacticalCurrentTeam() ].bFirstID;
                 id <= gTacticalStatus.Team[ GetJa2TacticalCurrentTeam() ].bLastID;
@@ -10072,6 +10084,7 @@ static TacticalActor *InternalReduceAttackBusyCount( )
     }
 
     if (exactCoopOwner) CompleteDedicatedCoopAttack(*completedAttacker);
+    ForgetDedicatedCoopChainStarter();
 
     CheckForEndOfBattle( FALSE );
 

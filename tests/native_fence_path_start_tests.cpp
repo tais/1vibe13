@@ -14,7 +14,9 @@
 #include "Soldier Profile Constants.h"
 #include "Structure Wrap.h"
 #include "TacticalActor.h"
+#include "TacticalActorRouteExecution.h"
 #include "TacticalActorStateFlags.h"
+#include "Soldier Ani.h"
 #include "TacticalActorAnimationState.h"
 #include "TacticalActorTraversal.h"
 #include "TacticalEntityHost.h"
@@ -143,6 +145,30 @@ int main()
         actor.animationIntent().pendingAnimation() == HOPFENCE && actor.animationActivity().turningUntilDone() &&
         actor.animationIntent().continuationMode() == 2,
         "a fresh path producer cannot overwrite an already queued native jump");
+
+    // The jump is the last step of the walk: its end hands the merc back.
+    const auto lockOff = [&] { return (actor.status().flags() & SOLDIER_LOCKPENDINGACTIONCOUNTER) == 0; };
+    resetRoute();
+    CHECK(dispatch().status == SimulationCommandDispatchStatus::Applied && !lockOff(), "a jump as the last step starts");
+    actor.position().gridNo() = landingGrid;
+    actor.animationActivity().turningUntilDone() = FALSE;
+    actor.animationIntent().clearPendingAnimations();
+    actor.animationPlayback().state() = HOPFENCE; actor.animationPlayback().code() = 0;
+    const auto firstInstruction = gusAnimInst[HOPFENCE][0];
+    gusAnimInst[HOPFENCE][0] = 499;
+    CHECK(AdjustToNextAnimationFrame(&actor) && actor.animationIntent().continuationMode() == 0 &&
+        actor.pathing().pathIndex() == actor.pathing().pathSize() && lockOff(),
+        "a jump that ends on the destination leaves no action lock behind");
+    gusAnimInst[HOPFENCE][0] = firstInstruction;
+    actor.position().gridNo() = NewGridNo(fenceGrid, DirectionInc(WEST));
+
+    // An enemy comes into sight before the jump: it is dropped, with its lock.
+    resetRoute();
+    CHECK(dispatch().status == SimulationCommandDispatchStatus::Applied && !lockOff(), "a jump to be dropped starts");
+    CHECK(TacticalActorRouteExecution::haltForSighting(actor, true), "the sighting halts the merc");
+    CHECK(actor.animationIntent().pendingAnimation() == NO_PENDING_ANIMATION &&
+        actor.animationIntent().continuationMode() == 0 && lockOff(),
+        "a sighting that drops the jump drops its action lock too");
 
     resetRoute();
     actor.pathing().path()[1] = NORTH;

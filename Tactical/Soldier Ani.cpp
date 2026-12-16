@@ -11,6 +11,7 @@
 #include "Soldier Profile Constants.h"
 #include "TacticalActorBattleSounds.h"
 #include "TacticalActorDamageResolution.h"
+#include "DedicatedCoopAttack.h"
 #include "TacticalActorAnimationTransitions.h"
 #include "TacticalActorOrientation.h"
 #include "TacticalActorRouteExecution.h"
@@ -2400,8 +2401,8 @@ BOOLEAN AdjustToNextAnimationFrame( TacticalActor *pSoldier )
 				{
 					if ( ResolvePendingInterrupt( pSoldier, BEFORESHOT_INTERRUPT ) )
 					{	
-						if ( pSoldier->animationActivity().turningToShoot() )
-							pSoldier->animationActivity().turningToShoot() = FALSE;
+						// The shot is dropped; for a co-op player's merc that ends the attack.
+						DropDedicatedCoopAttack( *pSoldier );
 
 						pSoldier->animationIntent().clearFacingAnimation();
 						// "artificially" set lock ui flag in this case
@@ -2688,10 +2689,9 @@ BOOLEAN AdjustToNextAnimationFrame( TacticalActor *pSoldier )
 							{
 								TacticalActorAnimationTransitions::initializeAnimation(*pSoldier,  pSoldier->movement().mode(), 0 , FALSE );
 
-								// UNSET LOCK PENDING ACTION COUNTER FLAG
-								pSoldier->status().flags() &= ( ~SOLDIER_LOCKPENDINGACTIONCOUNTER );
-
 							}
+							// The jump is over, also when it was the last step of the walk.
+							pSoldier->status().flags() &= ( ~SOLDIER_LOCKPENDINGACTIONCOUNTER );
 						}
 						else
 						{

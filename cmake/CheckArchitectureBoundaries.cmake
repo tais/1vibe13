@@ -52166,6 +52166,60 @@ require_ordered_fragments(coop_interrupt_raise_source
   "SetJa2PendingInterrupt(ubInterruptType);"
   "NotifyJa2PendingInterruptRaised(GetJa2TacticalEntityId(*pSoldier));")
 
+# Both players wait for an attack until it ends. Stock can drop one before it
+# begins (an interrupt, an enemy in sight), and some can never begin: each of
+# these has to end the attack, and the last resort is a merc who is at rest.
+extract_brace_bounded_slice(coop_halted_order_source
+  "bool CanAttackFromPose(const TacticalActor& actor) noexcept"
+  coop_attack_pose "Cannot bound the co-op attack pose check")
+require_ordered_fragments(coop_attack_pose
+  "An attack nobody can begin must be refused: collapsed, in an animation that cannot be cut off, or in deep water"
+  "!actor.collapseState().tactical()" "!actor.collapseState().breathTriggered()"
+  "!actor.animationActivity().nonInterruptible()" "!WaterTooDeepForAttacks(")
+require_ordered_fragments(coop_halted_order_source
+  "Aimed shots, throws, tile shots and strikes must all check the pose, and a turn its points"
+  "bool ResolveAimedFirearmAttack(" "resolvedSoldier->position().gridNo() ==" "!CanAttackFromPose(*resolvedSoldier)"
+  "!CanAttackFromPose(*soldier)" "!CanAttackFromPose(*soldier)" "!CanAttackFromPose(*attacker)"
+  "std::is_same<Command, SetFacingCommand>::value"
+  "!EnoughPoints(soldier, GetAPsToLook(soldier), 0, FALSE)")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopAttack.cpp" coop_attack_end_source)
+require_ordered_fragments(coop_attack_end_source
+  "A chain that ends while the attacker still turns is someone else's, and a lost weapon before the first round is no failure"
+  "bool ResolveDedicatedCoopAttackChainOwner(TacticalActor*& actor) noexcept"
+  "if (!actor->animationActivity().turningToShoot() &&" "ANIM_ATTACK"
+  "void CompleteDedicatedCoopAttack(TacticalActor& actor) noexcept"
+  "if (!sameWeapon && !bound->roundCommitted_)" "DedicatedCoopAttackOutcome::Interrupted"
+  "bool DedicatedCoopAttackAwaitsStance(const TacticalActor& actor) noexcept"
+  "ANIM_FIREREADY" "hasPendingAnimation() && !weaponUp;")
+file(READ "${SOURCE_ROOT}/Tactical/Soldier Ani.cpp" coop_animation_script_source)
+require_ordered_fragments(coop_animation_script_source
+  "An interrupt while the weapon is raised drops the shot, and a fence jump gives the merc back at its end"
+  "ResolvePendingInterrupt( pSoldier, BEFORESHOT_INTERRUPT )" "DropDedicatedCoopAttack( *pSoldier );"
+  "pSoldier->animationIntent().clearFacingAnimation();"
+  "pSoldier->status().flags() &= ( ~SOLDIER_LOCKPENDINGACTIONCOUNTER );")
+require_ordered_fragments(coop_undefined_interrupt_source
+  "What an interrupt drops must end for the players, and a chain must be wrapped up for whoever began it"
+  "const bool fDropsAttack = DedicatedCoopAttackAwaitsStance( *pSoldier );"
+  "ResolvePendingInterrupt( pSoldier, UNDEFINED_INTERRUPT )" "DropDedicatedCoopAttack( *pSoldier );"
+  "TacticalActorRouteExecution::returnInterruptedThrow( *pSoldier );"
+  "pSoldier->animationIntent().clearFacingAnimation();"
+  "ResolveDedicatedCoopAttackChainOwner(pSoldier)"
+  "pSoldier = ResolveDedicatedCoopChainStarter();" "ForgetDedicatedCoopChainStarter();")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_battle_flow_source)
+require_ordered_fragments(coop_battle_flow_source
+  "The server must end an attack whose attacker is at rest"
+  "ObserveDedicatedCoopAttackAtRest();" "SettleDedicatedCoopStalledAttack();")
+require_ordered_fragments(coop_aid_walk_route_source
+  "A dropped throw must give the item back, also when more of them are in the hand"
+  "void returnPendingItem(TacticalActor& actor)" "if (actor.inventory()[HANDPOS].exists() ||"
+  "AutoPlaceObject(" "actor.pendingItem().clearThrowTransaction();"
+  "actor.status().flags() &= ~SOLDIER_LOCKPENDINGACTIONCOUNTER;"
+  "bool TacticalActorRouteExecution::returnInterruptedThrow(TacticalActor& actor)")
+require_ordered_fragments(coop_turn_start_source
+  "What an enemy raised during their own interrupt must not hold up the players after it"
+  "void EndInterrupt(" "ClearIntList();" "if ( gfDedicatedServer )"
+  "SetJa2PendingInterrupt( DISABLED_INTERRUPT );")
+
 # A headless campaign has no player to dismiss first-visit help. Keep this
 # before all modal/help-preference handling without changing save-owned bits.
 file(READ "${SOURCE_ROOT}/Ja2/HelpScreen.cpp" campaign_runtime_help_code)

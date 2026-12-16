@@ -55,6 +55,10 @@ namespace TacticalActorRouteExecution
 	// a merc turns on the ground and never reaches the pose the order waits for.
 	// Stock's own stop, without cost. False when the merc was not halted.
 	bool endHaltedRoute(TacticalActor& actor);
+	// Puts a grenade or thrown weapon back that an interrupt stopped before its
+	// throw began (it left the hand with the order, as a sighting's halt does).
+	// False when nothing was about to be thrown or the throw is under way.
+	bool returnInterruptedThrow(TacticalActor& actor);
 	// Dedicated co-op admission and immediate execution revalidation. This
 	// checks a fresh ordinary route without changing actor, path policy or RNG;
 	// with exitGridPath, stock's exit-walk route, accepted only to an exit tile

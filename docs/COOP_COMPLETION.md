@@ -12088,3 +12088,47 @@ server has no player's interface, and the clock stands still in turn-based comba
 anyway, so it no longer takes the lock there. Outside a battle it stays stock's.
 
 Tests for both: `native_coop_remote_attack_completion`.
+
+### An attack that never came froze the battle
+
+Both players wait for an attack until it ends, and nothing else can be ordered or
+saved meanwhile. Stock can drop an attack before its first round, and takes the
+next order as if nothing happened. The server went on waiting, for good, when:
+
+- an interrupt came while the merc still rose, knelt, turned or raised the weapon
+  for it, or an enemy came in sight then. The attack now ends as "interrupted"
+  and the players give their next order;
+- the merc could not begin it at all: collapsed, out of breath, in deep water, in
+  the middle of a climb or jump, or straight below the enemy. Such an order is
+  refused now, as by stock's cursor;
+- a burst or a shot of somebody else ended just then. It was booked as the end of
+  the waiting attack, which was then fired all the same. The end of an attack now
+  belongs to whoever began it. That includes a grenade's, which was booked on
+  whichever merc the server had selected, with the wrong suppression.
+
+A hit that knocks the weapon out of the attacker's hand before the first round
+used to stop the server; it ends the attack. For anything not foreseen here there
+is a net: when the attacker has not moved, turned or changed pose for 3 seconds
+and nothing is in the air, the server ends the attack and logs "attack left
+pending".
+
+Tests: `native_coop_remote_attack_completion --attack-lifecycle`,
+`native_coop_move_preflight`. Evidence: `ja2-coop-fought-battle-u5u9uyc_` (a
+collapsed merc was told to shoot) and `-_eqb7iz7` (a shot ended on paper).
+
+### What a dropped throw, jump or turn left behind
+
+- A throw takes the grenade out of the hand when it is ordered. Interrupted before
+  the throw, it stayed "in the air": the merc could not shoot, throw, strike or be
+  saved. It goes back to the hand, or to the pack when there are more of them in
+  the hand. Stock lost it in that last case.
+- A merc who turned for a throw or a climb that was dropped counted as turning
+  from then on, and refused every walk.
+- A fence jump at the end of a walk, or one stopped by an enemy in sight, left the
+  merc locked for the rest of the battle.
+- An interrupt raised by an enemy's last step, in their own interrupt, held the
+  players up for 3 seconds after it.
+- A turn order was carried out without the points for it.
+
+Tests: `native_coop_remote_attack_completion`, `native_fence_path_start`,
+`native_coop_move_preflight`.

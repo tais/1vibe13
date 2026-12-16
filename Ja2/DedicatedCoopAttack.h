@@ -39,6 +39,8 @@ private:
 	friend void RecordDedicatedCoopAttackAmmunitionUse(TacticalActor&, std::uint16_t) noexcept;
 	friend void RecordDedicatedCoopAttackStrike(TacticalActor&, std::uint16_t) noexcept;
 	friend bool DedicatedCoopAttackPending() noexcept;
+	friend bool ObserveDedicatedCoopAttackAtRest() noexcept;
+	friend TacticalEntityId SettleDedicatedCoopStalledAttack() noexcept;
 	friend DedicatedCoopAttackOutcome CaptureDedicatedCoopAttackOutcome(
 		std::uint64_t, std::uint64_t, TacticalEntityId) noexcept;
 	friend bool ReleaseDedicatedCoopAttack(std::uint64_t, std::uint64_t, TacticalEntityId) noexcept;
@@ -57,6 +59,10 @@ private:
 	std::uint8_t approachDirection_ = 0;
 	std::int32_t approachStrikeGrid_ = 0;
 	std::uint32_t approachFrames_ = 0;
+	// Where the attacker was at the last look (ObserveDedicatedCoopAttackAtRest).
+	float observedX_ = 0, observedY_ = 0;
+	std::uint16_t observedAnimation_ = 0;
+	std::uint8_t observedDirection_ = 0;
 	DedicatedCoopAttackOutcome outcome_ = DedicatedCoopAttackOutcome::Untracked;
 	const char* failure_ = nullptr;
 };
@@ -84,7 +90,30 @@ void AbandonDedicatedCoopAttack(std::uint64_t sequence) noexcept;
 // true means this chain belongs to the co-op tracker, including a failed
 // resolution. A null output must never fall back to the UI-selected actor.
 bool ResolveDedicatedCoopAttackOwner(TacticalActor*& actor) noexcept;
+// The same for a native chain that has just ended: false while the attacker is
+// still turning or getting up, because that chain was someone else's (the last
+// bullets of an enemy's burst, an enemy's shot during an interrupt).
+bool ResolveDedicatedCoopAttackChainOwner(TacticalActor*& actor) noexcept;
+// Who began the native chain that is running, tracked attack or not (a throw is
+// not): stock credits its end in the players' turn to the selected merc, whom a
+// dedicated server does not have. Forgotten when the chain has been wrapped up.
+void NoteDedicatedCoopChainStarter(const TacticalActor& actor) noexcept;
+TacticalActor* ResolveDedicatedCoopChainStarter() noexcept;
+void ForgetDedicatedCoopChainStarter() noexcept;
 void CompleteDedicatedCoopAttack(TacticalActor& actor) noexcept;
+// This merc's attack still waits for a stance or a rise from prone, so stock
+// forgets it when an interrupt stops them there. One who already raises or
+// holds the weapon still fires afterwards.
+bool DedicatedCoopAttackAwaitsStance(const TacticalActor& actor) noexcept;
+// Stock dropped this merc's shot before it was fired (an interrupt while they
+// turned or raised the weapon): nothing of it is left, and the attack ends.
+void DropDedicatedCoopAttack(TacticalActor& actor) noexcept;
+// The safety net for an attack that will never come. Once per frame: true when
+// the attack is pending, no native effect of it runs, and the attacker has not
+// moved, turned or changed pose since the last look.
+bool ObserveDedicatedCoopAttackAtRest() noexcept;
+// Ends such an attack and returns its merc.
+TacticalEntityId SettleDedicatedCoopStalledAttack() noexcept;
 // Called by native gun ammunition accounting, including external feeding.
 // This observes a native discharge; it does not claim a hit or kill.
 void RecordDedicatedCoopAttackAmmunitionUse(TacticalActor& actor, std::uint16_t item) noexcept;

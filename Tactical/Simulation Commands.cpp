@@ -245,6 +245,17 @@ namespace
 			: actor.fireControl().burstCounter() == 0 && actor.fireControl().autofireShots() == 0;
 	}
 
+	// Where no weapon can be raised or struck with, the attack would never end:
+	// someone who collapsed (out of breath, hurt) or swims in deep water, which
+	// stock's cursor refuses, and someone in an animation that may not be cut off.
+	bool CanAttackFromPose(const TacticalActor& actor) noexcept
+	{
+		return !actor.collapseState().tactical() && !actor.collapseState().breathTriggered() &&
+			!actor.animationActivity().nonInterruptible() &&
+			(actor.position().level() != FIRST_LEVEL ||
+			 !WaterTooDeepForAttacks(actor.position().gridNo(), actor.position().level()));
+	}
+
 	bool ResolveAimedFirearmAttack(
 		const AimedFirearmAttackCommand& command,
 		TacticalActor*& soldier,
@@ -277,6 +288,9 @@ namespace
 			OK_ENEMY_MERC(resolvedTarget) == FALSE ||
 			resolvedTarget->position().gridNo() !=
 				command.expectedTargetGrid ||
+			// Straight above or below: no shot can be fired there.
+			resolvedSoldier->position().gridNo() ==
+				command.expectedTargetGrid ||
 			resolvedTarget->position().level() !=
 				command.expectedTargetLevel)
 			return false;
@@ -292,6 +306,7 @@ namespace
 		if (resolvedSoldier->attackSelection().hand() != HANDPOS ||
 			resolvedSoldier->attackSelection().weaponMode() ==
 				WM_ATTACHED_BAYONET ||
+			!CanAttackFromPose(*resolvedSoldier) ||
 			!FireSequenceIdle(*resolvedSoldier) ||
 			resolvedSoldier->fireControl().reloading())
 			return false;
@@ -2278,6 +2293,7 @@ namespace
 		if (!soldier || OK_CONTROLLABLE_MERC(soldier) == FALSE || soldier->roster().team() != gbPlayerNum ||
 			(CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active &&
 			 !IsJa2TacticalInterruptActorEligible(command.soldier)) ||
+			!CanAttackFromPose(*soldier) ||
 			!FireSequenceIdle(*soldier) || soldier->fireControl().reloading() ||
 			soldier->position().gridNo() == command.targetGrid)
 			return nullptr;
@@ -2407,6 +2423,7 @@ namespace
 			soldier->attackSelection().hand() != HANDPOS ||
 			// A bayonet's blade attack at a distant tile, as in the aimed fire.
 			soldier->attackSelection().weaponMode() == WM_ATTACHED_BAYONET ||
+			!CanAttackFromPose(*soldier) ||
 			!FireSequenceIdle(*soldier) || soldier->fireControl().reloading())
 			return nullptr;
 		const OBJECTTYPE& hand = soldier->inventory()[HANDPOS];
@@ -2507,7 +2524,8 @@ namespace
 		if (attacker->awareness().opponentKnowledge()[targetId] != SEEN_CURRENTLY &&
 			gbPublicOpplist[attacker->roster().team()][targetId] != SEEN_CURRENTLY)
 			return false;
-		if (attacker->attackSelection().hand() != HANDPOS || !FireSequenceIdle(*attacker) ||
+		if (attacker->attackSelection().hand() != HANDPOS || !CanAttackFromPose(*attacker) ||
+			!FireSequenceIdle(*attacker) ||
 			attacker->fireControl().reloading())
 			return false;
 		const OBJECTTYPE& hand = attacker->inventory()[HANDPOS];
@@ -3562,7 +3580,15 @@ namespace
 						value.soldier, value.source, value.authority))
 				{
 					if (value.authority == TacticalCommandAuthorityPolicy::DedicatedCoop)
+					{
+						// Stock's MakeSoldierTurn checks these before it turns anyone.
+						if ((!TacticalActorMobility::isValidStance(*soldier, ANIM_CROUCH) &&
+							 !TacticalActorMobility::isValidStance(*soldier, ANIM_STAND)) ||
+							(value.direction != soldier->position().direction() &&
+							 !EnoughPoints(soldier, GetAPsToLook(soldier), 0, FALSE)))
+							return CommandDisposition::Discard;
 						(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
+					}
 					if (value.eventPolicy == TacticalEventPolicy::LocalOnly)
 						(void)TacticalActorOrientation::setDesiredDirection(*soldier, value.direction);
 					else

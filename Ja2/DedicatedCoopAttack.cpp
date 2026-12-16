@@ -1,6 +1,7 @@
 #include "DedicatedCoopAttack.h"
 #include "DedicatedCoopRuntime.h"
 #include "TacticalActor.h"
+#include "TacticalActorAnimationState.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 #include "Items.h"
@@ -11,6 +12,7 @@
 namespace
 {
 DedicatedCoopAttackState* bound = nullptr;
+TacticalEntityId chainStarter;
 // A walk-up that has not arrived after this many committed frames (two
 // minutes at the default 60 frames a second) has stalled.
 constexpr std::uint32_t ApproachFrameLimit = 7200;
@@ -46,6 +48,7 @@ void DedicatedCoopAttackState::reset() noexcept
 	handItem_ = ammunition_ = 0; roundCommitted_ = false; melee_ = false;
 	approaching_ = false; approachAction_ = approachDirection_ = 0;
 	approachStrikeGrid_ = 0; approachFrames_ = 0;
+	observedX_ = observedY_ = 0; observedAnimation_ = 0; observedDirection_ = 0;
 	outcome_ = DedicatedCoopAttackOutcome::Untracked; failure_ = nullptr;
 }
 bool BindDedicatedCoopAttackState(DedicatedCoopAttackState& state) noexcept
@@ -189,6 +192,34 @@ bool ResolveDedicatedCoopAttackOwner(TacticalActor*& actor) noexcept
 	return true;
 }
 
+bool ResolveDedicatedCoopAttackChainOwner(TacticalActor*& actor) noexcept
+{
+	if (!ResolveDedicatedCoopAttackOwner(actor)) return false;
+	if (!actor) return true;
+	const auto& intent = actor->animationIntent();
+	const std::uint16_t pending = intent.hasPendingAnimation() ? intent.pendingAnimation() : NUMANIMATIONSTATES;
+	if (!actor->animationActivity().turningToShoot() &&
+		(pending >= NUMANIMATIONSTATES || (gAnimControl[pending].uiFlags & ANIM_ATTACK) == 0))
+		return true;
+	actor = nullptr;
+	return false;
+}
+
+void NoteDedicatedCoopChainStarter(const TacticalActor& actor) noexcept
+{
+	chainStarter = GetJa2TacticalEntityId(actor);
+}
+
+TacticalActor* ResolveDedicatedCoopChainStarter() noexcept
+{
+	return chainStarter.valid() ? ResolveJa2TacticalEntity(chainStarter) : nullptr;
+}
+
+void ForgetDedicatedCoopChainStarter() noexcept
+{
+	chainStarter = {};
+}
+
 void CompleteDedicatedCoopAttack(TacticalActor& actor) noexcept
 {
 	if (!bound || !bound->occupied_ || bound->failure_ || bound->approaching_ ||
@@ -199,12 +230,65 @@ void CompleteDedicatedCoopAttack(TacticalActor& actor) noexcept
 	if (GetJa2PendingTacticalCombatActions() != 0) return;
 	std::uint16_t item = 0, ammunition = 0;
 	bool melee = false;
-	if (!NativeWeapon(actor, item, ammunition, melee) || melee != bound->melee_ || item != bound->handItem_ ||
-		ammunition > bound->ammunition_ ||
+	const bool sameWeapon = NativeWeapon(actor, item, ammunition, melee) && melee == bound->melee_ &&
+		item == bound->handItem_;
+	// Nothing was fired or struck, and an enemy's hit in their interrupt can have
+	// knocked the weapon out of the hand: the attack just did not come.
+	if (!sameWeapon && !bound->roundCommitted_)
+	{
+		bound->outcome_ = DedicatedCoopAttackOutcome::Interrupted;
+		return;
+	}
+	if (!sameWeapon || ammunition > bound->ammunition_ ||
 		(ammunition < bound->ammunition_ && !bound->roundCommitted_))
 	{ bound->failure_ = "native attack weapon changed before completion"; return; }
 	bound->outcome_ = bound->roundCommitted_
 		? DedicatedCoopAttackOutcome::Completed : DedicatedCoopAttackOutcome::Interrupted;
+}
+
+bool DedicatedCoopAttackAwaitsStance(const TacticalActor& actor) noexcept
+{
+	TacticalActor* owner = nullptr;
+	if (!ResolveDedicatedCoopAttackOwner(owner) || owner != &actor || GetJa2PendingTacticalCombatActions() != 0)
+		return false;
+	const auto& activity = actor.animationActivity();
+	if (activity.turningToShoot() && activity.turningFromProneMode() != TURNING_FROM_PRONE_OFF) return true;
+	const std::uint16_t pose = actor.animationPlayback().state();
+	const bool weaponUp = activity.turningToShoot() && pose < NUMANIMATIONSTATES &&
+		(gAnimControl[pose].uiFlags & ANIM_FIREREADY) != 0;
+	return actor.animationIntent().hasPendingAnimation() && !weaponUp;
+}
+
+void DropDedicatedCoopAttack(TacticalActor& actor) noexcept
+{
+	actor.animationActivity().turningToShoot() = FALSE;
+	TacticalActor* owner = nullptr;
+	if (ResolveDedicatedCoopAttackOwner(owner) && owner == &actor) CompleteDedicatedCoopAttack(actor);
+}
+
+bool ObserveDedicatedCoopAttackAtRest() noexcept
+{
+	TacticalActor* actor = nullptr;
+	if (!ResolveDedicatedCoopAttackOwner(actor) || !actor || bound->failure_ ||
+		GetJa2PendingTacticalCombatActions() != 0) return false;
+	const float x = actor->position().worldX(), y = actor->position().worldY();
+	const std::uint16_t animation = actor->animationPlayback().state();
+	const std::uint8_t direction = static_cast<std::uint8_t>(actor->position().direction());
+	const bool still = bound->observedX_ == x && bound->observedY_ == y &&
+		bound->observedAnimation_ == animation && bound->observedDirection_ == direction;
+	bound->observedX_ = x; bound->observedY_ = y;
+	bound->observedAnimation_ = animation; bound->observedDirection_ = direction;
+	return still;
+}
+
+TacticalEntityId SettleDedicatedCoopStalledAttack() noexcept
+{
+	TacticalActor* actor = nullptr;
+	if (!ResolveDedicatedCoopAttackOwner(actor) || !actor) return {};
+	const TacticalEntityId attacker = bound->actor_;
+	actor->animationActivity().turningFromProneMode() = TURNING_FROM_PRONE_OFF;
+	DropDedicatedCoopAttack(*actor);
+	return attacker;
 }
 
 void RecordDedicatedCoopAttackAmmunitionUse(TacticalActor& actor, std::uint16_t item) noexcept

@@ -1522,6 +1522,13 @@ void EndInterrupt(
 
 			ClearIntList();
 
+			// What the enemy's last step in their interrupt raised is over with it. A
+			// dedicated server resolves only what a player's merc raised, and every
+			// order of both players waits for that.
+			extern BOOLEAN gfDedicatedServer;
+			if ( gfDedicatedServer )
+				SetJa2PendingInterrupt( DISABLED_INTERRUPT );
+
 			// Select soldier....
 			if ( pSoldier->vitals().health() < OKLIFE )
 			{

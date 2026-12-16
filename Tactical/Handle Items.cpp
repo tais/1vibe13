@@ -1303,11 +1303,9 @@ static INT32 HandleItemInternal(
 			else
 			{
 				pSoldier->aiPlanning().action() = AI_ACTION_KNIFE_STAB;
-				(void)TacticalActorCombatActions::
-					beginPunchAttack(
-						*pSoldier,
-						sAdjustedGridNo,
-						ubDirection);
+				// A punch that cannot start must be told: nothing would ever end it.
+				if ( !TacticalActorCombatActions::beginPunchAttack( *pSoldier, sAdjustedGridNo, ubDirection ) )
+					return( ITEM_HANDLE_CANNOT_GETTO_LOCATION );
 			}
 
 			// OK, set UI

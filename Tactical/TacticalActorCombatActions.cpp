@@ -79,7 +79,8 @@ TacticalActor* resolveTarget(
 		target == &actor ||
 		!target->roster().active() ||
 		!target->roster().inSector() ||
-		target->position().gridNo() != targetGrid ||
+		// Not their own tile as well: someone lying down covers two, and stock
+		// strikes at the one beside the attacker.
 		target->position().level() !=
 			actor.position().level() ||
 		target->position().direction() >=
