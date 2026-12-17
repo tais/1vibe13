@@ -223,7 +223,7 @@ int main(int argc, char** argv)
 	queue.clear(); gfProcessingGameEvents = FALSE; gfPreventDeletionOfAnyEvent = FALSE;
 	ShutdownFileManager();
 	getVFS()->getProfileStack()->removeProfile(vfs::String("native-campaign-failure"));
-	ShutdownMemoryManager(); std::filesystem::remove_all(root);
+	ShutdownMemoryManager(); std::error_code ignored; std::filesystem::remove_all(root, ignored);
 	std::printf("native campaign simulation failure: %d failures\n", failures);
 	return failures ? 1 : 0;
 }

@@ -934,7 +934,7 @@ void TestNativeArrival(bool dispatch)
 	ReleaseWorldTileMap();
 	ShutdownVideoObjectManager(); ShutdownFileManager();
 	getVFS()->getProfileStack()->removeProfile(vfs::String("native-aim-arrival"));
-	ShutdownMemoryManager(); std::filesystem::remove_all(root);
+	ShutdownMemoryManager(); std::error_code ignored; std::filesystem::remove_all(root, ignored);
 }
 }
 

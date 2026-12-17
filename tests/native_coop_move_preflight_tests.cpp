@@ -1628,7 +1628,7 @@ int main()
 	actor.animationCache().reset(); gAnimSurfaceDatabase[0] = savedSurface;
 	ShutDownPathAI(); MemFree(gubWorldMovementCosts); gubWorldMovementCosts = nullptr; ReleaseWorldTileMap();
 	ShutdownFileManager(); vfs::CVirtualFileSystem::shutdownVFS();
-	std::filesystem::remove_all(fixtureRoot);
+	std::error_code ignored; std::filesystem::remove_all(fixtureRoot, ignored);
 	std::printf("native co-op move preflight: %d failures\n", failures);
 	return failures ? 1 : 0;
 }

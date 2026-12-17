@@ -397,7 +397,7 @@ int main()
 	gAnimSurfaceDatabase[RGMNOTHING_STD].hVideoObject = nullptr;
 	FileDelete("actor.bin");
 	ShutdownFileManager();
-	std::filesystem::remove_all(fixtureRoot);
+	std::error_code ignored; std::filesystem::remove_all(fixtureRoot, ignored);
 	std::printf("native saved idle animation: %d failures\n", failures);
 	return failures ? 1 : 0;
 }
