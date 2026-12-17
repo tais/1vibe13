@@ -270,6 +270,8 @@ class Fight:
                 self.refused(verb, final[1])
                 return "refused"
             time.sleep(0.05)
+        if time.monotonic() >= self.deadline:
+            return "stale"   # the battle's time is up, which run() says
         raise SmokeFailure(f"{verb} {command} from client {sender + 1} never got its answer")
 
     def refused(self, verb, reason):

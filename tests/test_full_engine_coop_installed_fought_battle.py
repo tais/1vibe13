@@ -83,6 +83,21 @@ class FoughtBattleProbeTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIsNone(fought.answer(value, 10))
 
+    def test_an_order_given_as_the_time_runs_out_is_no_missing_answer(self):
+        sent = mock.Mock()
+        sent.receive.return_value = {"submitted": True, "command": 7}
+        for over, expected in ((True, "stale"), (False, None)):
+            with self.subTest(over=over), mock.patch.object(fought, "_secured_marker_sectors", return_value=[]):
+                fight = fought.Fight([sent, sent], None, None, 600, {})
+                with mock.patch.object(fought.time, "monotonic", return_value=fight.deadline if over else 0) as clock:
+                    if over:
+                        self.assertEqual(fight.order(0, "MOVE", 0, 1, 5), expected)
+                        continue
+                    clock.side_effect = [0, 100, 100]   # sent, and a minute later still no answer
+                    fight.deadline = 600
+                    with self.assertRaises(fought.SmokeFailure):
+                        fight.order(0, "MOVE", 0, 1, 5)
+
     def test_the_stop_waits_for_its_moment(self):
         turn = {"in_combat": True, "turn_based": True, "team": 0, "interrupt_phase": 0}
         at = fought.stop_in_turn(3)

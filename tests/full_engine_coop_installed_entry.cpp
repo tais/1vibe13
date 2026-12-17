@@ -2892,12 +2892,18 @@ void PollScenarioTrigger()
 // Fixture-only (JA2_COOP_ENTRY_TOUGH=1): two clients play out one battle after the other,
 // which four starters with pistols don't live through. In each battle the mercs get a good
 // rifle and a veteran's skills, and at the start of each of their turns whoever lives is fit
-// again, with a full magazine. Everything else is the game's.
+// again, with a full magazine. Between the turns nobody runs out of breath on the way to the
+// next enemy: that takes most of an hour to come back. Everything else is the game's.
 void PollToughSquad()
 {
 	if (!std::getenv("JA2_COOP_ENTRY_TOUGH") || !gfProgramIsRunning) return;
 	static std::uint64_t lastWorld = 0, lastTurn = 0;
 	const auto world = CaptureJa2TacticalWorld();
+	if (world.loaded && !world.turn.inCombat)
+		for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
+			if (auto* const merc = GetJa2SoldierRepository().resolve(id); merc && merc->roster().active() &&
+				merc->roster().inSector() && merc->vitals().health() >= OKLIFE && merc->vitals().breath() < 40)
+				merc->vitals().breath() = merc->vitals().maximumBreath();
 	if (!world.loaded || !world.turn.inCombat || world.turn.currentTeam != OUR_TEAM || world.turn.pendingCombatActions ||
 		(world.worldGeneration == lastWorld && world.turnSerial == lastTurn)) return;
 	const bool first = world.worldGeneration != lastWorld;
