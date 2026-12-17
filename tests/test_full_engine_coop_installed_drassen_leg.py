@@ -1,5 +1,6 @@
 """Drassen leg probe helpers: stock's map order with the mouse (S5b)."""
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -266,6 +267,20 @@ class RefusedSquad(TiredSquad):
 
 
 class TiredTests(unittest.TestCase):
+    def test_a_scene_over_the_map_is_no_answer_about_sleep(self):
+        squad = {"members": [{"slot": 0, "inc": 1}, {"slot": 2, "inc": 3}]}
+        row = lambda slot, inc, name, asleep: {"actor": [slot, inc], "name": name, "asleep": asleep}
+        hidden = {"shown": False, "team": {"shown": False, "members": []}}
+        half = {"shown": True, "team": {"shown": True, "members": [row(0, 1, "Bull", True)]}}
+        whole = {"shown": True, "team": {"shown": True, "members": [row(0, 1, "Bull", True), row(2, 3, "Gary", False),
+                                                                    row(4, 5, "Ira", True)]}}
+        for views, expected in (([hidden], None), ([half, whole], ["Bull"]), ([half, hidden], None)):
+            def map_assign(probe, guard, deadline, predicate, what):
+                return next(view for view in views if predicate(view))
+            fake = SimpleNamespace(timeout=1, probes=[None], guard=None)
+            with self.subTest(expected=expected), patch.object(travel_refusal, "map_assign", map_assign):
+                self.assertEqual(leg.sleepers(fake, squad), expected)
+
     def test_a_squad_too_tired_to_leave_sleeps_first(self):
         squad = RefusedSquad(5)
         squad.slept = False

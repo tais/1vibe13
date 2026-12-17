@@ -78,6 +78,7 @@ class FoughtBattleProbeTests(unittest.TestCase):
         self.assertEqual(fought.answer(state(10, 3, 0), 10), (3, 0))
         self.assertEqual(fought.answer(state(11, 2, 12), 10), (2, 12))
         self.assertEqual(fought.answer(state(10, 5, 21), 10), (5, 21))   # an interrupt came before the shot
+        self.assertEqual(fought.answer(state(10, 4, 18), 10), (4, 18))   # taken, and then dropped by the server
         for value in ({"receipt": None, "outstanding": 10}, state(9, 2, 12), state(10, 1, 0, 10), state(10, 2, 9, 11)):
             with self.subTest(value=value):
                 self.assertIsNone(fought.answer(value, 10))

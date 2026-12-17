@@ -423,6 +423,29 @@ def log_text(managed: ManagedProcess) -> str:
         return ""
 
 
+class MarkerCount:
+    """How often a marker stands in a log that grows, reading only what is new: a client's log of a long
+    battle has hundreds of megabytes."""
+
+    def __init__(self, managed: ManagedProcess, marker: str) -> None:
+        self.path, self.marker = managed.log_path, marker.encode("utf-8")
+        self.offset, self.rest, self.count = 0, b"", 0
+
+    def read(self) -> int:
+        try:
+            with self.path.open("rb") as source:
+                source.seek(self.offset)
+                while chunk := source.read(1024 * 1024):
+                    text = self.rest + chunk
+                    self.count += text.count(self.marker)
+                    # Shorter than the marker, so nothing is counted twice.
+                    self.rest = text[len(text) - min(len(text), len(self.marker) - 1):]
+                    self.offset += len(chunk)
+        except OSError:
+            pass
+        return self.count
+
+
 def log_tail(managed: ManagedProcess, maximum_lines: int = 80) -> str:
     lines = log_text(managed).splitlines()
     # STATE replies can contain the entire public actor roster. Keep the last

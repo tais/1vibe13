@@ -47,7 +47,7 @@ WORTH_IT = 25           # percent; below this a merc saves the ammunition and wa
 POINT_BLANK = 3         # tiles; this close a merc shoots anyway. Farther away a shown "0" is not worth the
                         # ammunition: 1 hit in 151 shots over the first eleven fights
 READY = 1               # the server's answer: this shot can be fired now
-APPLIED, REFUSED, CANCELLED = 3, 2, 5
+APPLIED, REFUSED, DISCARDED, CANCELLED = 3, 2, 4, 5
 STALE = (5, 9)          # the view was behind the server: order again from a fresh one
 CELL = 12               # tiles; the search looks at the sector in squares of this size
 SEEN_WITHIN = 12        # tiles; a square this close to a merc counts as looked at
@@ -161,7 +161,7 @@ def answer(state, command):
     The client sends an order again under a new number when its view was a moment old, so a later number is
     this order's answer too: a client never has two orders out."""
     receipt = state["receipt"]
-    if not receipt or receipt["command"] < command or receipt["status"] not in (APPLIED, REFUSED, CANCELLED) or state["outstanding"]:
+    if not receipt or receipt["command"] < command or receipt["status"] not in (APPLIED, REFUSED, DISCARDED, CANCELLED) or state["outstanding"]:
         return None
     return receipt["status"], receipt["reason"]
 

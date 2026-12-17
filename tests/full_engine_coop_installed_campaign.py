@@ -22,7 +22,7 @@ from full_engine_coop_installed_movement import (
 )
 from full_engine_coop_installed_process_smoke import (
     ProcessSupervisor, SmokeFailure, client_command, fingerprint_installed_inputs,
-    free_loopback_port, installed_content_roots, log_text, make_private_directory,
+    MarkerCount, free_loopback_port, installed_content_roots, log_text, make_private_directory,
     make_run_root, process_environment, selected_configuration, server_command,
     wait_for_marker, READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER,
 )
@@ -214,6 +214,7 @@ def qualification_guard(server, clients, planned_reconnects=0):
     """`planned_reconnects` counts transitions that disconnect clients on purpose;
     the server's pause autosaves count too."""
     alive = _guard([server, *clients])
+    reconnects = [MarkerCount(client, "[co-op client] reconnecting to server;") for client in clients]
 
     def check():
         alive()
@@ -228,8 +229,7 @@ def qualification_guard(server, clients, planned_reconnects=0):
         # in both clients cannot qualify a stable shared campaign; keep the
         # ordinary checkpoint interval and preserve the failure for diagnosis.
         planned = planned_reconnects + log_text(server).count(PAUSE_AUTOSAVE_MARKER)
-        if all(log_text(client).count("[co-op client] reconnecting to server;") >= 2 + planned
-               for client in clients):
+        if all(count.read() >= 2 + planned for count in reconnects):
             raise SmokeFailure("both clients repeatedly lost their campaign connection after becoming Ready")
 
     return check

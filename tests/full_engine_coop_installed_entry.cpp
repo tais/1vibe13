@@ -2880,6 +2880,43 @@ void PollScenarioTrigger()
 	std::fflush(stdout);
 }
 
+// Fixture-only (JA2_COOP_ENTRY_TOUGH=1): two clients play out one battle after the other,
+// which four starters with pistols don't live through. In each battle the mercs get a good
+// rifle and a veteran's skills, and at the start of each of their turns whoever lives is fit
+// again, with a full magazine. Everything else is the game's.
+void PollToughSquad()
+{
+	if (!std::getenv("JA2_COOP_ENTRY_TOUGH") || !gfProgramIsRunning) return;
+	static std::uint64_t lastWorld = 0, lastTurn = 0;
+	const auto world = CaptureJa2TacticalWorld();
+	if (!world.loaded || !world.turn.inCombat || world.turn.currentTeam != OUR_TEAM || world.turn.pendingCombatActions ||
+		(world.worldGeneration == lastWorld && world.turnSerial == lastTurn)) return;
+	const bool first = world.worldGeneration != lastWorld;
+	lastWorld = world.worldGeneration; lastTurn = world.turnSerial;
+	for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
+	{
+		auto* const merc = GetJa2SoldierRepository().resolve(id);
+		if (!merc || !merc->roster().active() || !merc->roster().inSector() || merc->vitals().health() <= 0 ||
+			(merc->status().flags() & (SOLDIER_DEAD | SOLDIER_VEHICLE))) continue;
+		auto& gun = merc->inventory()[HANDPOS];
+		if (OBJECTTYPE rifle; first && gun.usItem != FNFAL && CreateItem(FNFAL, 100, &rifle))
+		{
+			DeleteObj(&merc->inventory()[SECONDHANDPOS]);
+			gun = rifle;
+			merc->statistics().marksmanship() = merc->statistics().agility() = merc->statistics().dexterity() = 95;
+			merc->statistics().experienceLevel() = 8;
+		}
+		if (gun.exists() && Item[gun.usItem].usItemClass == IC_GUN)
+		{
+			gun[0]->data.gun.ubGunShotsLeft = GetMagSize(&gun);
+			gun[0]->data.gun.bGunStatus = gun[0]->data.gun.bGunAmmoStatus = 100;
+		}
+		merc->vitals().health() = merc->vitals().maximumHealth();
+		merc->vitals().bleeding() = 0;
+		merc->vitals().breath() = merc->vitals().maximumBreath();
+	}
+}
+
 void PollControlledBattleTrigger()
 {
 	if (controlledBattle == ControlledBattle::None || controlledBattleSeeded || !gfProgramIsRunning) return;
@@ -3411,6 +3448,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	ReportLoadedWorldExitGrids();
 	ReportHideoutSurface();
 	PollConversationExperiment();
+	PollToughSquad();
 	PollControlledBattleTrigger();
 	PollMilitiaAttackSeed();
 	PollReinforcementBattleSeed();

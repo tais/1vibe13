@@ -4,6 +4,7 @@ from copy import deepcopy
 import io
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -233,23 +234,40 @@ class InstalledCampaignTests(unittest.TestCase):
     def test_repeated_connection_loss_fails_without_hiding_ordinary_checkpoint_behavior(self):
         marker = "[co-op client] reconnecting to server; reason=connection lost\n"
         alive = Mock()
-        with patch.object(campaign, "_guard", return_value=alive), patch.object(campaign, "log_text", return_value=marker):
-            campaign.qualification_guard(object(), [object(), object()])()
-        alive.assert_called_once()
-        with patch.object(campaign, "_guard", return_value=lambda: None), patch.object(campaign, "log_text", return_value=marker * 2):
-            with self.assertRaises(campaign.SmokeFailure):
-                campaign.qualification_guard(object(), [object(), object()])()
+        with tempfile.TemporaryDirectory() as folder:
+            clients = [SimpleNamespace(log_path=Path(folder) / name) for name in ("a", "b")]
+            with patch.object(campaign, "_guard", return_value=alive), patch.object(campaign, "log_text", return_value=""):
+                check = campaign.qualification_guard(object(), clients)
+                check()   # no log yet
+                for client in clients:
+                    client.log_path.write_text(marker)
+                check()
+                clients[0].log_path.write_text(marker * 2)
+                check()   # one client alone may reconnect
+                clients[1].log_path.write_text(marker * 2)
+                with self.assertRaises(campaign.SmokeFailure):
+                    check()
+        self.assertEqual(alive.call_count, 4)
+
+    def test_a_growing_log_is_counted_once_however_it_arrives(self):
+        with tempfile.TemporaryDirectory() as folder:
+            client = SimpleNamespace(log_path=Path(folder) / "log")
+            count = campaign.MarkerCount(client, "abc")
+            for added, expected in (("x abc a", 1), ("b", 1), ("c abcabc", 4), ("", 4), ("ab", 4), ("c", 5)):
+                with client.log_path.open("a") as log:
+                    log.write(added)
+                self.assertEqual(count.read(), expected)
 
     def test_living_server_cannot_qualify_an_unhandled_native_interaction(self):
-        server, first, second = object(), object(), object()
+        server, first, second = object(), SimpleNamespace(log_path=Path("no-log")), SimpleNamespace(log_path=Path("no-log"))
         for diagnostic in (
                 "[dedicated] native dialog requires handling: screen=5; flags=4; text=Surrender?",
                 "ERROR: [states] Screen handler failed for ID 5 with code 4"):
             with self.subTest(diagnostic=diagnostic):
-                logs = {server: "normal progress\n" + diagnostic + "\n", first: "Ready\n", second: "Ready\n"}
+                log = "normal progress\n" + diagnostic + "\n"
                 alive = Mock()
                 with patch.object(campaign, "_guard", return_value=alive), \
-                        patch.object(campaign, "log_text", side_effect=logs.__getitem__):
+                        patch.object(campaign, "log_text", return_value=log):
                     with self.assertRaises(campaign.SmokeFailure) as failure:
                         campaign.qualification_guard(server, [first, second])()
                 self.assertIn(diagnostic, str(failure.exception))

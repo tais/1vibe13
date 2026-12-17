@@ -11,9 +11,11 @@ for every sector: both clients show it, the players return to the map, and the
 checkpoint is written. --sectors for a list, --after to go on behind one. The
 palace is left out: its battle ends the campaign. --ambushes makes bloodcats attack
 in every sector of the list, which they otherwise do by chance. --scenes starts a
-cutaway scene in the minute of every arrival: the players skip it first. At most twenty soldiers wait in
-a sector and none come from next door: other probes see to second waves. Nothing
-is painted.
+cutaway scene in the minute of every arrival: the players skip it first. --fight: the two
+players fight every battle out themselves, with a squad that is patched up at the start of
+each of its turns. --stop-in-battle, for one sector: the server is stopped in the battle there,
+saves it, and a new server resumes it with everybody where they were. At most twenty soldiers wait in a sector (--garrison) and none come from
+next door: other probes see to second waves. Nothing is painted.
 """
 import argparse
 import json
@@ -23,6 +25,7 @@ import re
 import tempfile
 import time
 
+from full_engine_coop_installed_battle_resume import RUN_ROOT_SOURCES, battle_view, resume_battle, stop_and_save_battle
 from full_engine_coop_installed_campaign import wait_shared, wait_ui
 from full_engine_coop_installed_contracts import skip_scene
 from full_engine_coop_installed_drassen_leg import (
@@ -59,6 +62,11 @@ def parse_arguments(argv=None):
     parser.add_argument("--after", default="", help="skip everything up to and including this sector")
     parser.add_argument("--ambushes", action="store_true", help="bloodcats attack in each of these --sectors")
     parser.add_argument("--scenes", action="store_true", help="a cutaway scene comes due as the squad arrives")
+    parser.add_argument("--fight", action="store_true", help="fight the battles in these --sectors instead of seeding the win")
+    parser.add_argument("--stop-in-battle", action="store_true",
+                        help="stop the server in the battle of the one --sectors entry, and resume it")
+    parser.add_argument("--garrison", type=int, default=GARRISON, help="soldiers on each level of a sector, at most")
+    parser.add_argument("--battle-seconds", type=float, default=3600, help="for one battle fought out")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
@@ -72,6 +80,12 @@ def parse_arguments(argv=None):
         parser.error("no sector is left to visit")
     if args.ambushes and len(args.sectors) > 20:
         parser.error("--ambushes needs --sectors where bloodcats attack")
+    if args.fight and len(args.sectors) > 40:
+        parser.error("--fight needs --sectors to fight in")
+    if args.stop_in_battle and (len(args.sectors) != 1 or args.fight):
+        parser.error("--stop-in-battle needs one sector, and no --fight")
+    if not 1 <= args.garrison <= 32 or not 60 <= args.battle_seconds <= 14400:
+        parser.error("1..32 soldiers, and 60..14400 seconds for a battle")
     return args
 
 
@@ -128,10 +142,11 @@ def enter_quietly(leg, where, meanwhile=None):
     leg.readmit()
 
 
-def visit(leg, where, number, ambush=False, scene=False):
-    """One sector: arrive, enter, and back to the map. Returns what was there."""
+def visit(leg, where, number, ambush=False, scene=False, garrison=GARRISON, in_battle=None):
+    """One sector: arrive, enter, and back to the map. Returns what was there. With `in_battle` the visit ends
+    in the battle, with that."""
     scenes = len(leg.evidence.get("scenes_skipped", []))
-    seen = arrive(leg, where, number, GARRISON, ambush, scene)
+    seen = arrive(leg, where, number, garrison, ambush, scene)
     if not seen["exists"]:
         return seen
     if ambush and (seen["enemies"] or not seen["decision"]):
@@ -162,8 +177,11 @@ def visit(leg, where, number, ambush=False, scene=False):
         leg.settled()
         if max(_secured_marker_sectors(leg.server), default=0) > previous:
             raise SmokeFailure(f"the server called {name_of(where)} secured before its battle was won")
-        leg.win_here()
         seen["entered"] = "battle"
+        if in_battle:
+            in_battle()
+            return seen
+        leg.win_here()
     else:
         enter_quietly(leg, where)
         seen["entered"] = "quietly"
@@ -187,7 +205,8 @@ def main(argv=None):
     for name in ("server", "client-a", "client-b"):
         make_run_root(run / name, ja2_ini, configuration, roots)
         make_private_directory(run / f"{name}-state")
-    evidence = {"qualification_scope": "seeded_victories_every_sector", "seeded_native_fixture": True,
+    evidence = {"qualification_scope": "fought_battles_tough_squad" if args.fight else "seeded_victories_every_sector",
+                "seeded_native_fixture": True,
                 "physical_input_verified": False, "paint_verified": False, "passed": False, "sectors": {}}
     supervisor = ProcessSupervisor()
     environment = process_environment()
@@ -195,7 +214,8 @@ def main(argv=None):
     try:
         port = free_loopback_port()
         server = supervisor.start("server", server_command(fixture, run / "server-state", port, "new"), run / "server",
-                                  dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory"))
+                                  dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory",
+                                       **({"JA2_COOP_ENTRY_TOUGH": "1"} if args.fight else {})))
         wait_for_marker(server, f"[dedicated] co-op campaign created; admission listening on 127.0.0.1:{port}",
                         args.timeout_seconds)
         clients = [supervisor.start(name, client_command(client_exe, run / f"{name}-state", port), run / name,
@@ -205,15 +225,33 @@ def main(argv=None):
                           (clients[1], TACTICAL_PRESENTATION_READY_MARKER)], args.timeout_seconds)
         leg = TourLeg(server, clients, run, args.timeout_seconds, evidence)
         evidence["starter"] = leg.win_here()
+        leg.to_fight, leg.battle_seconds = len(args.sectors) if args.fight else 0, args.battle_seconds
+        def stop_and_resume():
+            """The server saves the battle and stops; another one resumes it, and saves it once more."""
+            saved = battle_view(leg.settled()[0])
+            stop = evidence["stop"] = {"people": len(saved), "checkpoint": stop_and_save_battle(supervisor, server, clients, run)}
+            RUN_ROOT_SOURCES[str(run)] = (ja2_ini, configuration, roots)
+            resumed = resume_battle(supervisor, fixture, client_exe, run, environment, args.timeout_seconds,
+                                    "server-resumed", saved)
+            stop["again"] = stop_and_save_battle(supervisor, resumed[0], resumed[1], run)
+
         for number, where in enumerate(args.sectors, start=1):
             evidence["under_way_to"] = name_of(where)
             started = time.monotonic()
-            seen = evidence["sectors"][name_of(where)] = visit(leg, where, number, args.ambushes, args.scenes)
+            seen = evidence["sectors"][name_of(where)] = visit(leg, where, number, args.ambushes, args.scenes, args.garrison,
+                                                                 stop_and_resume if args.stop_in_battle else None)
             seen["seconds"] = round(time.monotonic() - started)
             print(f"{name_of(where)}: {seen.get('entered', 'no map')}, {seen['enemies']} enemies, {seen['seconds']} s", flush=True)
             problem = slot_problem(log_text(server))
             if problem:
                 raise SmokeFailure(problem)
+        if args.stop_in_battle:
+            if "stop" not in evidence:
+                raise SmokeFailure(f"no battle to stop in: {evidence['sectors']}")
+            evidence["passed"] = True
+            print(f"PASS: the battle in {name_of(args.sectors[0])} was saved when the server stopped, resumed with all "
+                  f"{evidence['stop']['people']} people in their places, and saved once more.", flush=True)
+            return 0
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)

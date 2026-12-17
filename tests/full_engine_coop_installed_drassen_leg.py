@@ -333,13 +333,16 @@ def acknowledge_notice(leg):
 
 
 def sleepers(leg, group):
-    """The names of the squad's mercs who are asleep, as the team list shows them."""
+    """The names of the squad's mercs who are asleep, as the team list shows them; None while a scene or a
+    notice that came in the meantime hides the map."""
     from full_engine_coop_installed_travel_refusal import map_assign  # it imports the map probes
     deadline = time.monotonic() + leg.timeout
     squad = [[member["slot"], member["inc"]] for member in group["members"]]
-    seen = map_assign(leg.probes[0], leg.guard, deadline, lambda value: value["shown"] and value["team"]["shown"] and
+    seen = map_assign(leg.probes[0], leg.guard, deadline, lambda value: not value["shown"] or value["team"]["shown"] and
                       all(any(member["actor"] == actor for member in value["team"]["members"]) for actor in squad),
                       "the team list with the squad")
+    if not seen["shown"]:
+        return None
     return [member["name"] for member in seen["team"]["members"] if member["actor"] in squad and member["asleep"]]
 
 
@@ -415,13 +418,14 @@ def travel_leg(leg, budget, start, goal, trust_route=False, capture=False, must_
                 idle = (here, campaign["world_seconds"])
             elif ordered and rest is None and campaign["world_seconds"] - idle[1] > IDLE_SECONDS:
                 tired = sleepers(leg, group)
-                if not tired:
+                if tired == []:
                     raise SmokeFailure(f"the squad sat in {here} for an hour of running time: its route to {goal} was lost")
-                # Stock ends the trip of a squad in which somebody falls asleep.
-                rest = {"sector": here, "asleep": tired, "from": idle[1]}
-                evidence.setdefault("rests", []).append(rest)
-                print(f"{', '.join(tired)} fell asleep in {here}; the squad rests.", flush=True)
-            elif rest is not None and not sleepers(leg, group):
+                if tired:
+                    # Stock ends the trip of a squad in which somebody falls asleep.
+                    rest = {"sector": here, "asleep": tired, "from": idle[1]}
+                    evidence.setdefault("rests", []).append(rest)
+                    print(f"{', '.join(tired)} fell asleep in {here}; the squad rests.", flush=True)
+            elif rest is not None and sleepers(leg, group) == []:
                 rest["until"] = campaign["world_seconds"]
                 rest, idle, ordered = None, None, False
         if skip_scene(leg.probes, leg.guard, 60, evidence):

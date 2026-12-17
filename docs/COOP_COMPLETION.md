@@ -6985,6 +6985,9 @@ What it found so far:
 - `ja2-coop-tour-jjwua9i9` (`--from-omerta`, the same options) **passed**: from Omerta through San Mona, the SAM
   site at D2, Chitzena, Grumm, Orta and Balime to the first streets of Meduna (C5 C6 D2 B2 A2 G1 G2 H2 H1 H3
   K4 L11 L12 N5 N4 N3) in one campaign of 6.1 days with 33 battles.
+- `ja2-coop-tour-71l_c8ws` (`--hire 2 --doctor`, the default route) took D15, Alma (H13 H14 I14 I13), I8 and all of
+  Cambria (G9 G8 F8 F9) and reached I6 after 3.7 days. It ended on a mistake in the probe: a scene came up while the squad slept, and
+  the probe waited for the team list behind it. It skips the scene first now.
 
 Shorter routes from Omerta have passed, each with a clean checkpoint at the end: Grumm and Orta
 (G1 H3 K4, `ja2-coop-tour-33f_j4tb`), Balime and Meduna (L12 N5 N4 N3, `-l9679on7`), Balime
