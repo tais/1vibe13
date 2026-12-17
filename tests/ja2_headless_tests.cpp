@@ -170,6 +170,7 @@
 #include "TacticalWorldObserverHost.h"
 #include "Tactical Save.h"
 #include "SaveLoadMap.h"
+#include "opplist.h"
 #include "interface Dialogue.h"
 #include "Assignments.h"
 #include "Merc Contract.h"
@@ -1810,6 +1811,56 @@ static void RunMapTempFileCacheAppendTests()
 	(void)FileDelete(tempName);
 	SectorInfo[SECTOR(sectorX, sectorY)].uiFlags = savedSectorFlags;
 	gTacticalStatus.uiFlags = savedTacticalFlags;
+}
+
+// Everybody who leaves a sector gives their slot back. Stock's removal marks the
+// record inactive before it deletes it, and the delete then found no identity:
+// the list of slots grew with every sector, and past 255 the 8-bit count in
+// RemoveManAsTarget never came to an end.
+static void RunActiveActorSlotTests()
+{
+	constexpr std::size_t people = 300;
+	auto& repository = GetJa2SoldierRepository();
+	CHECK(repository.capacity() > people, "the slot fixture fits in the repository");
+	ResetJa2TacticalActorRosters();
+	bool seated = true;
+	for (std::size_t slot = 0; slot < people; ++slot)
+	{
+		auto& actor = repository.record(slot);
+		actor.initialize();
+		actor.identity().id() = SoldierID{static_cast<UINT16>(slot)};
+		actor.identity().incarnation() = IssueJa2TacticalEntityIncarnation();
+		actor.position().gridNo() = NOWHERE;
+		actor.movement().reservedGrid() = NOWHERE;
+		actor.assignment().current() = ASSIGNMENT_EMPTY;
+		actor.roster().active() = TRUE;
+		actor.roster().inSector() = TRUE;
+		actor.roster().team() = CIV_TEAM;
+		actor.aiBehavior().neutral() = TRUE;
+		seated = AdoptJa2TacticalEntity(actor) &&
+			AddJa2ActiveTacticalActor(GetJa2TacticalEntityId(actor)) == static_cast<int>(slot) && seated;
+		gbSeenOpponents[slot][1] = TRUE;
+		actor.awareness().opponentKnowledge()[1] = HEARD_THIS_TURN;
+	}
+	CHECK(seated && Ja2ActiveTacticalActorSlotCount() == people, "three hundred people each take a slot");
+	if (!seated) return;
+
+	RemoveManAsTarget(&repository.record(1));
+	bool forgotten = true;
+	for (std::size_t slot = 0; slot < people; ++slot)
+		forgotten = forgotten && !gbSeenOpponents[slot][1] &&
+			repository.record(slot).awareness().opponentKnowledge()[1] == NOT_HEARD_OR_SEEN;
+	CHECK(forgotten, "all three hundred forget a dead one, also past slot 255");
+
+	bool removed = true;
+	for (std::size_t slot = people; slot-- > 0;)
+	{
+		auto& actor = repository.record(slot);
+		actor.roster().active() = FALSE; // as TacticalRemoveSoldierPointer does
+		removed = TacticalActorLifecycle::destroy(actor) && removed;
+	}
+	CHECK(removed && Ja2ActiveTacticalActorSlotCount() == 0, "people who leave a sector give their slots back");
+	ResetJa2TacticalActorRosters();
 }
 
 static void RunImageUtilityBoundaryTests(const std::string& fixtureToken)
@@ -28983,6 +29034,7 @@ int main( int argc, char** argv )
 		RunAtomicVfsPublicationTests(vfsPriorityToken);
 		RunImageUtilityBoundaryTests(vfsPriorityToken);
 		RunMapTempFileCacheAppendTests();
+		RunActiveActorSlotTests();
 	}
 	catch (const std::exception& error)
 	{
