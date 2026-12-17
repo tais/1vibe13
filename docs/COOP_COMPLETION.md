@@ -6988,6 +6988,10 @@ What it found so far:
 - `ja2-coop-tour-71l_c8ws` (`--hire 2 --doctor`, the default route) took D15, Alma (H13 H14 I14 I13), I8 and all of
   Cambria (G9 G8 F8 F9) and reached I6 after 3.7 days. It ended on a mistake in the probe: a scene came up while the squad slept, and
   the probe waited for the team list behind it. It skips the scene first now.
+- **`ja2-coop-tour-fjb3bn6k`, the same options again, walked the whole default route in one campaign and passed**
+  (2026-12-17): Drassen, D15, Alma, Cambria, I6, San Mona, D2, Chitzena, Grumm, Orta, Balime and the first streets
+  of Meduna (N5 N4 N3), 28 sectors beyond Drassen in 9.0 days, with 55 battles, two contracts decided and a clean
+  save at the end. The battles were won by the test host, not fought out.
 
 Shorter routes from Omerta have passed, each with a clean checkpoint at the end: Grumm and Orta
 (G1 H3 K4, `ja2-coop-tour-33f_j4tb`), Balime and Meduna (L12 N5 N4 N3, `-l9679on7`), Balime
