@@ -17625,6 +17625,29 @@ int main( int argc, char** argv )
 		       locomotionRecoveredWorld.find( worldActorIdentity )->grid == 345,
 		       "live tactical capture accepts native locomotion's bounded logical-grid/render-position transition and recovers normally" );
 
+		// A merc who lies or stands beside their tile and walks off the other way:
+		// the tile is two away from the body for a moment. That stopped the server.
+		const auto capturedBeside = [&]( INT32 grid, std::int32_t& x, std::int32_t& y ) {
+			worldActor.position().gridNo() = grid;
+			worldActor.animationPlayback().state() = WALKING;
+			TacticalWorldSnapshot strayed;
+			const bool taken = tacticalWorld.service->capture( strayed ) == TacticalWorldCaptureResult::Success;
+			const TacticalActorSnapshot* const actor = strayed.find( worldActorIdentity );
+			x = actor ? actor->presentation.worldXQ8 : -1;
+			y = actor ? actor->presentation.worldYQ8 : -1;
+			worldActor.position().gridNo() = 345;
+			worldActor.animationPlayback().state() = STANDING;
+			return taken && actor && actor->grid == grid;
+		};
+		constexpr std::int32_t strayCell = TacticalWorldCellSize * TacticalWorldCoordinateScale;
+		std::int32_t eastX = 0, eastY = 0, westX = 0, westY = 0, southX = 0, southY = 0, farX = 0, farY = 0;
+		CHECK( capturedBeside( 347, eastX, eastY ) && eastX == 26 * strayCell && eastY == 25 * TacticalWorldCoordinateScale &&
+		       capturedBeside( 343, westX, westY ) && westX == 25 * strayCell - 1 && westY == eastY &&
+		       capturedBeside( 345 + 2 * WORLD_COLS, southX, southY ) &&
+		       southX == 255 * TacticalWorldCoordinateScale && southY == 3 * strayCell &&
+		       !capturedBeside( 360, farX, farY ),
+		       "live tactical capture shows a strayed body at the edge of the next tile, and refuses one nobody can stray to" );
+
 		TacticalWorldSnapshot invalidMapIdentityOutput = liveWorld;
 		std::fill(std::begin(gzLastLoadedFile), std::end(gzLastLoadedFile), 'A');
 		const TacticalWorldCaptureResult unterminatedMapIdentityCapture =

@@ -17855,6 +17855,14 @@ require_ordered_fragments(
   "const std::int32_t columnDistance"
   "const std::int32_t rowDistance"
   "return columnDistance <= 1 && rowDistance <= 1")
+file(READ "${SOURCE_ROOT}/Ja2/TacticalEntityHost.cpp" coop_strayed_body_source)
+require_ordered_fragments(coop_strayed_body_source
+  "A merc whom stock left beside their line must not stop the server when they turn back"
+  "void HoldStrayedBody(std::int32_t tile, std::int32_t& encoded) noexcept"
+  "soldier.position().worldY(), candidate.worldYQ8))"
+  "HoldStrayedBody(soldier.position().gridNo() % columns, candidate.worldXQ8);"
+  "HoldStrayedBody(soldier.position().gridNo() / columns, candidate.worldYQ8);"
+  "candidate.flags |= TacticalActorRenderPosePresent;")
 extract_brace_bounded_slice(dedicated_live_snapshot_header_code
   "struct TacticalDoorSnapshot"
   dedicated_live_snapshot_door_shape_slice

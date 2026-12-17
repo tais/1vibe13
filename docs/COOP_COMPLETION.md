@@ -13140,3 +13140,15 @@ server names the two reasons now, and the client shows stock's lines.
 
 Tests: `native_coop_move_preflight` (each reason), `dedicated_coop_tactical_host`, `coop_tactical_protocol`,
 `full_engine_coop_client_presentation_command_feedback`.
+
+### A merc who strayed off their tile and turned back stopped the server
+
+About a quarter of an hour into a fight in H13 the server ended with "snapshot actor presentation invalid"
+(`ja2-coop-sectors-lhm_6uk3`). Stock never puts a walker back on the middle of a tile: the lines that did are
+switched off in `Overhead.cpp`. On a long walk with many turns people drift off their line (10.4 units was the
+most in 300,000 recorded poses; a tile has 10), and one who collapses out of breath lies where they were. When
+such a merc walks off the other way, they get the next tile of their path at once, and their body can be two
+tiles behind it. The snapshot allows one, so the server took its own merc for damaged data. It shows the body
+at the nearest place the snapshot allows now, a step or less off for a moment.
+
+Test: `ja2_headless` (two tiles off in three directions; fifteen tiles off is still refused).

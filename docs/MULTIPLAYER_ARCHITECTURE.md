@@ -1076,7 +1076,9 @@ before its sub-tile world coordinates finish crossing into that tile. Snapshot
 validation therefore admits a same-or-adjacent cardinal/diagonal disagreement,
 while bounding both representations to the map and rejecting greater
 divergence. This keeps a normal mid-walk frame observable without weakening the
-fail-closed coordinate envelope.
+fail-closed coordinate envelope. JA2 never recentres a walker, so a body that has
+strayed from its line can be two tiles from its logical grid when the merc turns
+back; the authority's capture then publishes the nearest point inside the envelope.
 Only `AddMercToHead(..., FALSE)` nodes are published: no collision structures,
 pathing, AI, inventory, personal lights, entity-authority directory, clock, or
 RNG state is constructed. Failed preparation or publication restores the prior

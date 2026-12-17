@@ -23,6 +23,7 @@
 #include "Strategic Movement.h"
 #include "StrategicSquadHost.h"
 #include "VehiclePassengerHost.h"
+#include "worlddef.h"
 
 namespace
 {
@@ -191,6 +192,21 @@ bool EncodeWorldCoordinate(FLOAT coordinate,
 	return true;
 }
 
+// A snapshot holds a body to the tiles around its own. Stock holds it to less: it
+// never puts a walker back on the middle of a tile (Overhead.cpp, "CHECK TO SEE IF
+// WE'RE ON A MIDDLE TILE"), so a long walk or a fall leaves them beside their line.
+// If they then turn back, they get the next tile of their path at once (setGrid),
+// and the body can be two tiles behind. Show it at the nearest place the snapshot
+// has; what is farther off than anyone strays is still refused.
+void HoldStrayedBody(std::int32_t tile, std::int32_t& encoded) noexcept
+{
+	constexpr std::int32_t cell = TacticalWorldCellSize * TacticalWorldCoordinateScale;
+	constexpr std::int32_t strays = 8 * cell;
+	const std::int32_t first = (tile - 1) * cell, last = (tile + 2) * cell - 1;
+	if (encoded < first && first - encoded <= strays) encoded = first;
+	else if (encoded > last && encoded - last <= strays) encoded = last;
+}
+
 TacticalPortraitSnapshot LegacyPortraitState(const TacticalActor& soldier) noexcept
 {
 	const auto profileId = soldier.identity().profile();
@@ -258,6 +274,11 @@ bool LegacyPresentationState(const TacticalActor& soldier,
 			!EncodeWorldCoordinate(
 				soldier.position().worldY(), candidate.worldYQ8))
 			return false;
+		if (const std::int32_t columns = WORLD_COLS; columns > 0)
+		{
+			HoldStrayedBody(soldier.position().gridNo() % columns, candidate.worldXQ8);
+			HoldStrayedBody(soldier.position().gridNo() / columns, candidate.worldYQ8);
+		}
 		candidate.flags |= TacticalActorRenderPosePresent;
 		candidate.animationDirection =
 			soldier.movement().animationDirection();
