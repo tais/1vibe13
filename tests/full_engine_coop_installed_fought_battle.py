@@ -56,6 +56,8 @@ STANDOFF = 60           # player turns without a shot or a walk by anyone: the b
 STRIDE = 5              # tiles walked towards an enemy before looking again
 STEP = 8                # points: what a step costs at most on open ground, standing
 RESERVE = 40            # points kept when walking, so the merc can still react in the enemy's turn
+DOOR_LOCKED = 22        # the answer to a click on a locked door
+FORCE, FORCE_TRIES = 4, 12  # the door menu's boot
 INTERRUPT_SECONDS = 180 # one interrupt open for this long: nobody can end it
 PATIENCE = 2            # turns without a shot before anyone walks closer: the enemy usually comes
 FAR_WALK = 25           # tiles; more than a turn's points
@@ -257,7 +259,8 @@ class Fight:
         """Give one order and wait for the server's answer: "applied", "stale" or "refused"; "not sent" when the
         client itself sees that it cannot be (too few points)."""
         kind = {"FIRE": "fire", "MOVE": "move", "RELOAD": "reload", "CROUCH": "crouch", "ENDTURN": "endturn",
-                "SWAP": "swap", "PASS_INTERRUPT": "pass_interrupt", "DOOR": "door"}[verb]
+                "SWAP": "swap", "PASS_INTERRUPT": "pass_interrupt", "DOOR": "door",
+                "DOOR_ACTION": "door_action"}[verb]
         probe = self.probes[sender]
         reply = probe.receive(probe.send(verb, *arguments), (kind, "error"), self.answer_by, self.guard)
         if not reply.get("submitted"):
@@ -282,7 +285,7 @@ class Fight:
                 if final[1] in STALE:
                     return "stale"
                 self.refused(verb, final[1])
-                return "refused"
+                return "locked" if final[1] == DOOR_LOCKED else "refused"
             time.sleep(0.05)
         if time.monotonic() >= self.deadline:
             return "stale"   # the battle's time is up, which run() says
@@ -403,13 +406,18 @@ class Fight:
 
     def open_door(self, sender, merc, door):
         """Click on a door, as a player does: the first click walks there, the next one opens it. Only a door
-        somebody sees can be clicked, so to another one the merc walks first."""
-        for attempt in range(5):
+        somebody sees can be clicked, so to another one the merc walks first. A locked one is kicked in."""
+        kicks = 0
+        for attempt in range(5 + FORCE_TRIES):
             result = self.order(sender, "DOOR", *key(merc), door)
+            if result == "locked" and kicks < FORCE_TRIES:
+                kicks += 1
+                result = self.order(sender, "DOOR_ACTION", *key(merc), door, FORCE)
+                self.record["kicks"] = self.record.get("kicks", 0) + (result == "applied")
             if result == "not sent" and not attempt:
                 result = "applied" if self.walk(sender, merc, door, self.columns) else "refused"
             if result not in ("applied", "stale"):
-                return False    # locked, or no way to it
+                return False    # it holds, or there is no way to it
             if self.stand_still(sender, merc) is None:
                 return False
             if self.doors.get(door):

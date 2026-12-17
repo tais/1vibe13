@@ -69,6 +69,7 @@
 #include "Tactical Placement GUI.h"
 #include "Overhead.h"
 #include "PATHAI.H"
+#include "Render Fun.h"
 #include "Handle Items.h"
 #include "worldman.h"
 #include "soldier tile.h"
@@ -2932,6 +2933,37 @@ void PollToughSquad()
 	}
 }
 
+// Same mode: when nobody has fought for a while, where the enemies are who are left, and
+// whether a merc could walk to them as the doors stand. The log then tells a poor search
+// from an enemy no player can get at.
+void ReportHiddenEnemies()
+{
+	if (!std::getenv("JA2_COOP_ENTRY_TOUGH") || !gfProgramIsRunning) return;
+	static auto next = std::chrono::steady_clock::now();
+	const auto now = std::chrono::steady_clock::now();
+	const auto world = CaptureJa2TacticalWorld();
+	if (!world.loaded || world.turn.inCombat) { next = now + std::chrono::seconds(60); return; }
+	if (now < next) return;
+	next = now + std::chrono::seconds(60);
+	TacticalActor* walker = nullptr;
+	for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID && !walker; ++id)
+		if (auto* const merc = GetJa2SoldierRepository().resolve(id); merc && merc->roster().active() &&
+			merc->roster().inSector() && merc->vitals().health() >= OKLIFE && merc->position().level() == 0) walker = merc;
+	for (SoldierID id = gTacticalStatus.Team[ENEMY_TEAM].bFirstID; walker && id <= gTacticalStatus.Team[ENEMY_TEAM].bLastID; ++id)
+	{
+		auto* const enemy = GetJa2SoldierRepository().resolve(id);
+		if (!enemy || !enemy->roster().active() || !enemy->roster().inSector() || enemy->vitals().health() <= 0) continue;
+		UINT8 direction = 0;
+		const INT32 grid = enemy->position().gridNo();
+		const bool path = enemy->position().level() == 0 &&
+			FindBestPathForMoveAdmission(*walker, grid, 0, WALKING, direction, nullptr, false);
+		std::printf("[co-op entry test] still hidden: slot=%u grid=%d x=%d y=%d level=%d life=%d room=%u path=%d from=%d\n",
+			unsigned(id.i), grid, grid % WORLD_COLS, grid / WORLD_COLS, enemy->position().level(), enemy->vitals().health(),
+			unsigned(gusWorldRoomInfo[grid]), int(path), walker->position().gridNo());
+		std::fflush(stdout);
+	}
+}
+
 void PollControlledBattleTrigger()
 {
 	if (controlledBattle == ControlledBattle::None || controlledBattleSeeded || !gfProgramIsRunning) return;
@@ -3464,6 +3496,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	ReportHideoutSurface();
 	PollConversationExperiment();
 	PollToughSquad();
+	ReportHiddenEnemies();
 	PollControlledBattleTrigger();
 	PollMilitiaAttackSeed();
 	PollReinforcementBattleSeed();

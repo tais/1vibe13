@@ -152,7 +152,9 @@ class FoughtBattleProbeTests(unittest.TestCase):
     def test_a_door_is_clicked_until_it_is_open(self):
         with mock.patch.object(fought, "_secured_marker_sectors", return_value=[]):
             for answers, opens_at, expected in ((["applied", "applied"], 2, True), (["applied", "refused"], 9, False),
-                                                (["applied"] * 5, 9, False),
+                                                (["applied"] * (5 + fought.FORCE_TRIES), 99, False),
+                                                (["applied", "locked", "applied", "locked", "applied", "applied"], 6, True),
+                                                (["locked", "refused"], 9, False),
                                                 (["not sent", "applied"], 2, True), (["not sent"] * 2, 9, False)):
                 with self.subTest(answers=answers):
                     fight = fought.Fight([None, None], None, None, 600, {})
