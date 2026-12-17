@@ -5252,6 +5252,15 @@ require_ordered_fragments(coop_battle_readiness_source
 # campaign load rebuilds its world on a private fixed stream between the
 # runtime preflight and the runtime restore, which restores the campaign stream.
 file(READ "${SOURCE_ROOT}/Tactical/PATHAI.cpp" coop_battle_save_pathai_source)
+file(READ "${SOURCE_ROOT}/Tactical/TacticalActorRouteExecution.cpp" coop_deep_water_route_source)
+file(READ "${SOURCE_ROOT}/Ja2/TacticalCheckpointReadiness.cpp" coop_deep_water_readiness_source)
+require_ordered_fragments(coop_deep_water_route_source
+  "Who treads deep water must be able to swim on, and an order to run is taken in water as in stock"
+  "bool IdleStance(UINT16 animation) noexcept" "case DEEP_WATER_TRED:" "return true;"
+  "if (!TacticalActorMobility::isValidMoveOrder(actor, movementMode)) return reject(TacticalMoveFailure::MovementMode);")
+require_ordered_fragments(coop_deep_water_readiness_source
+  "A battle must be savable while somebody treads deep water"
+  "bool SteadyAnimation(UINT16 state) noexcept" "case DEEP_WATER_TRED:" "return true;")
 require_ordered_fragments(coop_battle_save_pathai_source
   "Reachability marking must never consume the campaign stream"
   "struct PrivatePathSearchRandomScope"
@@ -6706,7 +6715,7 @@ require_ordered_fragments(coop_move_preview_command_source
   "ScopedReconstructionRandom privateRandom;"
   "if (!privateRandom.active()) return false;"
   "TacticalActor* const mover = ResolveLiveCommandActor(actor);"
-  "!TacticalActorMobility::isValidMovementMode(*mover, movementMode))"
+  "!TacticalActorMobility::isValidMoveOrder(*mover, movementMode))"
   "if (!PreviewPlotPathCost(*mover, destination, movementMode, cost)) return true;"
   "output.possible = cost <= output.actionPointsAvailable;"
   "bool PreviewAimedFirearmAttack(")

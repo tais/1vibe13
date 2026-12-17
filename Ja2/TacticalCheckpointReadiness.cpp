@@ -61,6 +61,7 @@ bool SteadyAnimation(UINT16 state) noexcept
 	case PUNCH_BREATH:
 	case NINJA_BREATH:
 	case KNIFE_BREATH:
+	case DEEP_WATER_TRED:
 		return true;
 	default:
 		return false;

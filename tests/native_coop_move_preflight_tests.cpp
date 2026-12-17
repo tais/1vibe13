@@ -221,6 +221,23 @@ int main()
 		rejected(TacticalMoveFailure::NonIdlePose, "a civilian body's cowering is not stock's merc cowering");
 		actor.identity().bodyType() = REGMALE;
 	}
+	// A merc who stops in deep water treads it. A walk order takes them out, and
+	// so does an order to run, as in stock: they swim until it is dry.
+	{
+		const auto ground = gpWorldLevelData[origin].ubTerrainID;
+		const auto dry = actor.position().terrainType();
+		gpWorldLevelData[origin].ubTerrainID = actor.position().terrainType() = DEEP_WATER;
+		actor.animationPlayback().state() = DEEP_WATER_TRED;
+		accepted(newDestination, "a merc who treads deep water takes a walk order");
+		TacticalMoveDiagnostic swims;
+		CHECK(TacticalActorRouteExecution::canBeginMoveToGrid(actor, newDestination, RUNNING, false, &swims), "and an order to run");
+		CHECK(!TacticalActorRouteExecution::canBeginMoveToGrid(actor, newDestination, CRAWLING, false, &swims) &&
+			swims.reason == TacticalMoveFailure::MovementMode, "nobody crawls in water");
+		actor.animationPlayback().state() = LOW_TO_DEEP_WATER;
+		rejected(TacticalMoveFailure::NonIdlePose, "wading into deep water is not rest");
+		gpWorldLevelData[origin].ubTerrainID = ground;
+		actor.position().terrainType() = dry;
+	}
 	actor.animationPlayback().state() = END_COWER;
 	rejected(TacticalMoveFailure::NonIdlePose, "stance transition is not an ordinary idle boundary even on a completed route");
 	actor = stopped; actor.status().flags() |= SOLDIER_COWERING;

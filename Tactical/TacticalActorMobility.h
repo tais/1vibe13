@@ -38,6 +38,9 @@ namespace TacticalActorMobility
 	[[nodiscard]] bool isValidMovementMode(
 		const TacticalActor& actor,
 		std::uint16_t movementMode) noexcept;
+	[[nodiscard]] bool isValidMoveOrder(
+		const TacticalActor& actor,
+		std::uint16_t movementMode) noexcept;
 	[[nodiscard]] bool selectMovementForCurrentStance(
 		TacticalActor& actor);
 	[[nodiscard]] bool isCrouchedAgainstCover(

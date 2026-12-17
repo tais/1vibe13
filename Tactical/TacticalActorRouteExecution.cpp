@@ -725,6 +725,8 @@ bool IdleStance(UINT16 animation) noexcept
 		case AIM_RIFLE_STAND: case AIM_RIFLE_CROUCH: case AIM_RIFLE_PRONE:
 		case AIM_DUAL_STAND: case AIM_DUAL_CROUCH: case AIM_DUAL_PRONE:
 		case AIM_ALTERNATIVE_STAND: case PUNCH_BREATH: case NINJA_BREATH: case KNIFE_BREATH:
+		// In deep water nobody stands: they tread water where they stop.
+		case DEEP_WATER_TRED:
 			return true;
 		default:
 			return false;
@@ -877,7 +879,7 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	EXITGRID exit;
 	if (exitGridPath && (reverse || actor.position().level() != 0 ||
 		!GetExitGrid(static_cast<UINT32>(destinationGrid), &exit))) return reject(TacticalMoveFailure::ExitGridDestination);
-	if (!TacticalActorMobility::isValidMovementMode(actor, movementMode)) return reject(TacticalMoveFailure::MovementMode);
+	if (!TacticalActorMobility::isValidMoveOrder(actor, movementMode)) return reject(TacticalMoveFailure::MovementMode);
 	if ((gAnimControl[movementMode].uiFlags & ANIM_MOVING) == 0) return reject(TacticalMoveFailure::MovementAnimation);
 
 	const std::uint16_t animationState = actor.animationPlayback().state();

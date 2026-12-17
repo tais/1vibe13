@@ -3587,7 +3587,7 @@ namespace
 						TraceDedicatedCoopMoveRejection("execution-context", diagnostic);
 					return CommandDisposition::Discard;
 				}
-				if (!TacticalActorMobility::isValidMovementMode(*soldier, value.movementMode))
+				if (!TacticalActorMobility::isValidMoveOrder(*soldier, value.movementMode))
 				{
 					diagnostic.reason = TacticalMoveFailure::MovementMode;
 					if (value.authority == TacticalCommandAuthorityPolicy::DedicatedCoop)
@@ -4250,7 +4250,7 @@ namespace
 			{
 				TacticalActor* soldier = ResolveLiveCommandActor(value.soldier);
 				if (!soldier || !CanBeginWorldObjectInteraction(*soldier) ||
-					!TacticalActorMobility::isValidMovementMode(*soldier, value.movementMode))
+					!TacticalActorMobility::isValidMoveOrder(*soldier, value.movementMode))
 					return CommandDisposition::Discard;
 				STRUCTURE* structure = ResolveLiveWorldObject(value.object);
 				if (!structure) return CommandDisposition::Discard;
@@ -4298,7 +4298,7 @@ namespace
 				TacticalActor* target = ResolveLiveCommandActor(value.target);
 				if (!soldier || !target ||
 					!IsValidConversationPair(*soldier, *target) ||
-					!TacticalActorMobility::isValidMovementMode(*soldier, value.movementMode))
+					!TacticalActorMobility::isValidMoveOrder(*soldier, value.movementMode))
 					return CommandDisposition::Discard;
 
 				const UINT8 previousAction = soldier->pendingAction().action();
@@ -4368,7 +4368,7 @@ namespace
 				if (!soldier || !vehicle ||
 					!CanEnterCommandVehicle(
 						*soldier, *vehicle, value.seatIndex) ||
-					!TacticalActorMobility::isValidMovementMode(*soldier, value.movementMode))
+					!TacticalActorMobility::isValidMoveOrder(*soldier, value.movementMode))
 					return CommandDisposition::Discard;
 
 				const UINT8 previousAction = soldier->pendingAction().action();
@@ -4731,7 +4731,7 @@ bool PreviewTacticalMove(TacticalEntityId actor, std::int32_t destination, std::
 	if (!privateRandom.active()) return false;
 	TacticalActor* const mover = ResolveLiveCommandActor(actor);
 	if (!mover || TileIsOutOfBounds(destination) || destination == mover->position().gridNo() ||
-		!TacticalActorMobility::isValidMovementMode(*mover, movementMode))
+		!TacticalActorMobility::isValidMoveOrder(*mover, movementMode))
 		return true;
 	INT16 cost = 0;
 	if (!PreviewPlotPathCost(*mover, destination, movementMode, cost)) return true;

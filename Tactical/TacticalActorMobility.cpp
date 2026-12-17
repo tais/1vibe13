@@ -350,6 +350,16 @@ bool TacticalActorMobility::isValidMovementMode(
 		 movementMode != CRAWLING);
 }
 
+// Stock takes an order to run from a merc who stands in water: they wade or
+// swim (requestPath) and run where it is dry.
+bool TacticalActorMobility::isValidMoveOrder(
+	const TacticalActor& actor,
+	std::uint16_t movementMode) noexcept
+{
+	return movementMode == RUNNING ||
+		isValidMovementMode(actor, movementMode);
+}
+
 bool TacticalActorMobility::selectMovementForCurrentStance(
 	TacticalActor& actor)
 {
