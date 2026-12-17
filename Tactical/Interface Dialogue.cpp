@@ -99,6 +99,7 @@
 
 #ifndef _DEBUG
 #include "Cheats.h"
+#endif
 #include "DedicatedServerOptions.h"
 
 namespace
@@ -107,7 +108,6 @@ namespace
 BOOLEAN gfDedicatedCoopHideoutRequested = FALSE;
 BOOLEAN gfDedicatedCoopLeaveHideoutRequested = FALSE;
 }
-#endif
 
 //forward declarations of common classes to eliminate includes
 class OBJECTTYPE;
