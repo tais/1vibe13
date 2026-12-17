@@ -6,9 +6,9 @@ goes on along --route: by default the SAM site at D15, Alma, the SAM site at I8,
 Cambria, Estoni, San Mona, the SAM site at D2, Chitzena, Grumm, Orta, Balime and
 the first streets of Meduna. Each stretch is one order on stock's map. Battles
 are entered from their decision and won (seeded, or by fighting with
---fight-battles N), scenes are skipped, notices acknowledged, and a contract that
-ends is renewed by a week (by a day, or the merc dismissed, when the money or the
-merc says no). With --hire N a player hires N mercs from AIM after the first battle,
+--fight-battles N, after --seeded-first N seeded ones), scenes are skipped, notices
+acknowledged, and a contract that ends is renewed by a week (by a day, or the merc
+dismissed, when the money or the merc says no). With --hire N a player hires N mercs from AIM after the first battle,
 and the trip waits until they have joined the squad. With --doctor the test host treats the wounded after every battle,
 so that four mercs last for the whole route. A stop that asks for something else
 fails by name: that is what this probe looks for. Queued Screen input, not
@@ -59,12 +59,15 @@ def parse_arguments(argv=None):
     parser.add_argument("--doctor", action="store_true", help="the test host treats the wounded after every battle")
     parser.add_argument("--hire", type=int, default=0, help="AIM mercs to hire after the first battle (0..2: the squad holds six)")
     parser.add_argument("--fight-battles", type=int, default=0)
+    parser.add_argument("--seeded-first", type=int, default=0, help="seeded wins before the battles to fight")
     parser.add_argument("--battle-seconds", type=float, default=3600)
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
     if not 60 <= args.leg_seconds <= 7200:
         parser.error("a stretch's budget must be 60..7200 seconds")
+    if not 0 <= args.seeded_first <= 40 or (args.seeded_first and not args.fight_battles):
+        parser.error("0..40 seeded wins can come before battles to fight")
     if not 0 <= args.fight_battles <= 40 or not 60 <= args.battle_seconds <= 14400:
         parser.error("0..40 battles of 60..14400 seconds can be fought")
     if not 0 <= args.hire <= 2:
@@ -98,9 +101,15 @@ class TourLeg(Leg):
     """A leg on which contracts end, and on which a doctor may treat the wounded."""
 
     doctor = False
+    seeded_first = 0
 
     def win_here(self):
+        waiting = 0
+        if self.seeded_first:
+            self.seeded_first -= 1
+            waiting, self.to_fight = self.to_fight, 0
         returned = super().win_here()
+        self.to_fight += waiting
         if self.doctor:
             # Back on the map; another arrival may come first, and then the doctor waits for it.
             from full_engine_coop_installed_sectors import arrange  # it imports this module
@@ -189,6 +198,7 @@ def main(argv=None):
                           (clients[1], TACTICAL_PRESENTATION_READY_MARKER)], args.timeout_seconds)
         leg = TourLeg(server, clients, run, args.timeout_seconds, evidence)
         leg.to_fight, leg.battle_seconds, leg.doctor = args.fight_battles, args.battle_seconds, args.doctor
+        leg.seeded_first = args.seeded_first
         evidence["starter"] = leg.win_here()
         here = A9
         if args.hire:

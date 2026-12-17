@@ -6977,6 +6977,14 @@ What it found so far:
   could be let go on the road. Fixed, see "A contract that ended on the road stopped the campaign".
 - `ja2-coop-tour-pp4ek16w` (the same options) won 18 battles and reached its eighth stop, G8, in 3.6 days.
   It ended in F8, on a scene in the minute of a battle. Fixed, see "A scene in the same minute as a battle stopped the server".
+- `ja2-coop-tour-2eno2tcf` (the same options) passed San Mona, D2 and Chitzena and ended in D3 after 5.7 days:
+  eight reinforcements came in the turn of the seeded victory, and the probe waited for a later turn. It wins
+  them at once now.
+- `ja2-coop-tour-tcoxkhnu` (the same options) could not leave G14: a merc had been shot dead while ducking, and
+  had never finished dying. Fixed, see "A merc shot dead while ducking lived on at zero health".
+- `ja2-coop-tour-jjwua9i9` (`--from-omerta`, the same options) **passed**: from Omerta through San Mona, the SAM
+  site at D2, Chitzena, Grumm, Orta and Balime to the first streets of Meduna (C5 C6 D2 B2 A2 G1 G2 H2 H1 H3
+  K4 L11 L12 N5 N4 N3) in one campaign of 6.1 days with 33 battles.
 
 Shorter routes from Omerta have passed, each with a clean checkpoint at the end: Grumm and Orta
 (G1 H3 K4, `ja2-coop-tour-33f_j4tb`), Balime and Meduna (L12 N5 N4 N3, `-l9679on7`), Balime

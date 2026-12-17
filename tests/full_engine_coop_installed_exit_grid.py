@@ -180,6 +180,13 @@ def second_wave(states, won_turn):
                                     for state in states)
 
 
+def fight_goes_on(states):
+    """Both clients are in combat and see a living enemy: after a seeded win, reinforcements in the same turn."""
+    return len(states) == 2 and all(state.get("ready") and state["in_combat"] and
+                                    any(actor["hostile"] and actor["in_sector"] and actor["life"] > 0 for actor in state["actors"])
+                                    for state in states)
+
+
 def interrupt_to_pass(states, passed):
     """The client and merc whose vote a granted player interrupt still waits for, or None. `passed` holds
     the (grant, merc) votes already given: the server holds the enemy's turn until every such merc passed."""

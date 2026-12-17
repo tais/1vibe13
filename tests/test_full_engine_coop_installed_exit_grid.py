@@ -35,6 +35,16 @@ class PlayersTurnTests(unittest.TestCase):
             with self.subTest(states=states, turn=turn):
                 self.assertFalse(exit_grid.second_wave(states, turn))
 
+    def test_living_enemies_after_a_won_fight_are_reinforcements_of_the_same_turn(self):
+        enemy = {"hostile": True, "in_sector": True, "life": 72}
+        fighting = self.state(actors=[enemy])
+        self.assertTrue(exit_grid.fight_goes_on([fighting, fighting]))
+        for other in (self.state(actors=[dict(enemy, life=0)]), self.state(actors=[dict(enemy, hostile=False)]),
+                      self.state(actors=[dict(enemy, in_sector=False)]), self.state(actors=[enemy], in_combat=False),
+                      self.state(actors=[])):
+            self.assertFalse(exit_grid.fight_goes_on([fighting, other]))
+        self.assertFalse(exit_grid.fight_goes_on([fighting]))
+
     def test_the_wait_takes_the_first_playable_turn_and_names_a_fight_that_never_gets_there(self):
         enemy, ours = self.state(team=1), self.state(turn_serial=6)
         offered = mock.patch("full_engine_coop_installed_surrender.answer_if_offered", return_value=False)

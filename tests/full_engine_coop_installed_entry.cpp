@@ -2947,8 +2947,10 @@ void PollControlledBattleTrigger()
 			}
 		}
 		std::filesystem::rename(trigger, "controlled-battle-trigger.consumed." + std::to_string(++consumed));
-		if (requestedWorld < lastSeededWorld || (requestedWorld == lastSeededWorld && requestedTurn <= lastSeededTurn))
-		{ Finish(false, "repeated starter victory trigger for one turn"); return; }
+		// The same turn again: reinforcements came in at once, as when the sector could
+		// not hold them all. Without living enemies the win is refused below.
+		if (requestedWorld < lastSeededWorld || (requestedWorld == lastSeededWorld && requestedTurn < lastSeededTurn))
+		{ Finish(false, "starter victory trigger for an earlier turn"); return; }
 		const auto world = CaptureJa2TacticalWorld();
 		// The turn changed while the trigger was under way, as when a merc gets
 		// an interrupt just then. Nothing is seeded; the probe asks again.

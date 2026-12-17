@@ -35,7 +35,7 @@ from full_engine_coop_installed_campaign import (
 from full_engine_coop_installed_contracts import press_run, skip_scene
 from full_engine_coop_installed_cursor import click
 from full_engine_coop_installed_exit_grid import (
-    second_wave, seed_victory, tactical_counts, wait_count, wait_players_turn, wait_tactical,
+    fight_goes_on, second_wave, seed_victory, tactical_counts, wait_count, wait_players_turn, wait_tactical,
 )
 from full_engine_coop_installed_fought_battle import Fight
 from full_engine_coop_installed_militia_battle import acknowledge
@@ -51,6 +51,7 @@ from full_engine_coop_installed_process_smoke import (
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 TOO_LATE = "[co-op entry test] seeded win came too late"
+SEEDED = "[co-op controlled battle] seeded outcome=starter-victory"
 TRAVEL = 1
 NOTICE_DECISION, BATTLE_DECISION = 1, 3
 STRATEGIC, TACTICAL = 2, 3
@@ -155,8 +156,9 @@ class Leg:
 
     def win_every_wave(self, previous):
         """Seeded wins until the sector is the players', after the last secured one, `previous`. When the
-        last enemy falls and the army knows of the mercs, more may come from next door: won the same way."""
-        won, late = None, 0
+        last enemy falls and the army knows of the mercs, more may come from next door: won the same way.
+        They come in a later turn, or at once when the sector could not hold them all."""
+        won, late, wins, since = None, 0, 0, None
         secured = lambda: max(_secured_marker_sectors(self.server), default=0) > previous
         deadline = time.monotonic() + self.timeout
         while not secured():
@@ -164,10 +166,16 @@ class Leg:
             if won is not None and log_text(self.server).count(TOO_LATE) > late:
                 won = None  # the turn changed under the trigger, as by an interrupt: ask again
                 self.evidence["seeded_wins"] -= 1
-            if won is None or second_wave(_states(self.probes, deadline, self.guard), won["turn_serial"]) and not secured():
+            states = [] if won is None else _states(self.probes, deadline, self.guard)
+            if won is None or log_text(self.server).count(SEEDED) <= wins or not fight_goes_on(states):
+                since = None
+            elif since is None:
+                since = time.monotonic()
+            at_once = since is not None and time.monotonic() - since > 3
+            if won is None or (second_wave(states, won["turn_serial"]) or at_once) and not secured():
                 self.sequence += 1
                 states = self.settled()
-                late = log_text(self.server).count(TOO_LATE)
+                late, wins, since = log_text(self.server).count(TOO_LATE), log_text(self.server).count(SEEDED), None
                 won = seed_victory(self.run / "server", states, self.sequence)
                 self.evidence["seeded_wins"] = self.evidence.get("seeded_wins", 0) + 1
                 deadline = time.monotonic() + self.timeout

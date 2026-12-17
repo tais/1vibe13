@@ -396,11 +396,10 @@ class Fight:
         if cell is None:
             self.looked.clear()
             return
-        went = [self.walk(sender, merc, middles[cell] + offset, columns)
-                for offset, (sender, merc) in enumerate(mercs)]
-        if not any(went):
-            self.looked.add(cell)
-            return
+        for offset, (sender, merc) in enumerate(mercs):
+            if not self.walk(sender, merc, middles[cell] + offset, columns) and not offset:
+                self.looked.add(cell)   # water, or behind a closed door: nobody gets there
+                return
         # Until they stop, or somebody sees an enemy.
         still, places = time.monotonic(), None
         until = min(self.deadline, time.monotonic() + 90)
