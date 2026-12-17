@@ -173,6 +173,8 @@ int main()
 		auto& sector = SectorInfo[SECTOR(6, 5)];
 		sector.ubNumTroops = sector.ubTroopsInBattle = 1;
 		gGameExternalOptions.iMaxEnemyGroupSize = 20;
+		// Debug builds warn with a message box when a sector holds more than the game's maximum.
+		gGameExternalOptions.ubGameMaximumNumberOfEnemies = 32;
 		GROUP* groups[2]{};
 		for (auto*& group : groups)
 		{
