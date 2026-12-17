@@ -133,6 +133,8 @@ int main(int argc, char** argv)
 		UnLockPauseState(); UnPauseGame();
 		CHECK(gfMeanwhileTryingToStart && !GamePaused() && !PauseStateLocked(), "a finished line released the scene's lock");
 	}
+	// The scene may still wait for a merc's line; what came due with it waits already.
+	CHECK(!state.pending() && DedicatedCoopMeanwhileComesFirst(), "a scene comes first as soon as it wants to start");
 	if (foreignLock)
 	{
 		LockPauseState(8);
@@ -201,6 +203,7 @@ int main(int argc, char** argv)
 			CHECK(CompleteDedicatedCoopMeanwhile(notice.id) == Result::Applied && !state.pending() && !state.failure() &&
 				!gfMeanwhileTryingToStart && !gfInMeanwhile && GamePaused() && !PauseStateLocked() && !IsTimeBeingCompressed(),
 				"native Skip finishes and releases only its scene lock, leaving campaign time paused");
+			CHECK(!DedicatedCoopMeanwhileComesFirst(), "after the Skip the next decision may come");
 			CHECK(gfQueenAIAwake && giReinforcementPool == 92 && gpGroupList && !gpGroupList->next &&
 				gpGroupList->usGroupTeam == ENEMY_TEAM && gpGroupList->ubGroupSize == 8 && gpGroupList->fBetweenSectors &&
 				gpGroupList->ubSectorX == 9 && gpGroupList->ubSectorY == 2 && gpGroupList->ubNextX == 9 && gpGroupList->ubNextY == 1,

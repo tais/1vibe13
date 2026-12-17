@@ -936,7 +936,8 @@ struct DedicatedCoopRuntime::Impl
 		// The stock fact survives saves and restarts.
 		captured.campaignComplete = CheckFact(FACT_QUEEN_DEAD, 0) != FALSE;
 		if (const auto* offer = surrenderDecision.pending()) captured.surrenderOffer = offer->id;
-		if (const auto* notice = battleNotice.pending())
+		const bool sceneFirst = DedicatedCoopMeanwhileComesFirst();
+		if (const auto* notice = battleNotice.pending(); notice && !(meanwhile.pending() && IsDedicatedCoopMapNotice(notice->kind)))
 		{
 			if (battleNotice.acknowledged()) captured.phase = CoopSession::CoopCampaignPhase::Transition;
 			else captured.battleNotice = {notice->id, static_cast<CoopSession::CoopCampaignBattleNoticeKind>(notice->kind),
@@ -955,7 +956,7 @@ struct DedicatedCoopRuntime::Impl
 		if (captured.phase != CoopSession::CoopCampaignPhase::Strategic || !captured.gamePaused || captured.compressionActive)
 			playerPaused = false;
 		captured.playerPaused = playerPaused;
-		if (!arrivalDecisions.captureObservation(captured.arrival) || !campaignStatusLedger.observe(captured, ready.data(), count))
+		if ((!sceneFirst && !arrivalDecisions.captureObservation(captured.arrival)) || !campaignStatusLedger.observe(captured, ready.data(), count))
 		{
 			fail(DedicatedCoopRuntimeError::CampaignSyncFailed,
 				"campaign.status", "invalid or regressing campaign observation");
@@ -3912,7 +3913,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		impl_->fail(DedicatedCoopRuntimeError::InvalidState, "campaign.arrival.capture", failure);
 		return;
 	}
-	if (const auto* decision = impl_->arrivalDecisions.front();
+	const bool sceneFirst = DedicatedCoopMeanwhileComesFirst();
+	if (const auto* decision = sceneFirst ? nullptr : impl_->arrivalDecisions.front();
 		decision && decision->kind == DedicatedCoopArrivalKind::MilitiaBattle && !DedicatedCoopBattleNoticePending())
 	{
 		// The stock autoresolve-only battle: run it here, then hold the
@@ -3951,7 +3953,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			}
 		}
 	}
-	else if (const auto* decision = impl_->arrivalDecisions.front();
+	else if (const auto* decision = sceneFirst ? nullptr : impl_->arrivalDecisions.front();
 		decision && decision->kind != DedicatedCoopArrivalKind::MilitiaBattle)
 	{
 		StopTimeCompression(); PauseGame();
@@ -4014,6 +4016,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		(void)impl_->tryFinishWorldDrain(context);
 		return;
 	}
+	// A scene to skip keeps the world it began over: nobody leaves the sector first.
+	if (impl_->meanwhile.pending()) return;
 	// A won sector runs the campaign clock, so a campaign decision that only the
 	// map can make (an arrival or an attack elsewhere, an ended contract) can
 	// come due while it is loaded. It holds the clock and takes everyone back to

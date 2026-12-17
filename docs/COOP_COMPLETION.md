@@ -6975,6 +6975,8 @@ What it found so far:
 - `ja2-coop-tour-k34mhxy8` (`--hire 2 --doctor`) won 46 battles in 8 days, with two hired mercs in
   the squad, and reached every stop up to Balime. On the way to N5 a contract ended, and nobody
   could be let go on the road. Fixed, see "A contract that ended on the road stopped the campaign".
+- `ja2-coop-tour-pp4ek16w` (the same options) won 18 battles and reached its eighth stop, G8, in 3.6 days.
+  It ended in F8, on a scene in the minute of a battle. Fixed, see "A scene in the same minute as a battle stopped the server".
 
 Shorter routes from Omerta have passed, each with a clean checkpoint at the end: Grumm and Orta
 (G1 H3 K4, `ja2-coop-tour-33f_j4tb`), Balime and Meduna (L12 N5 N4 N3, `-l9679on7`), Balime
@@ -13013,3 +13015,18 @@ Test: `full_engine_coop_installed_road_contract.py` (`ja2-coop-road-contract-pj6
 who landed in quiet A9 is dismissed there, another merc on the road to B9, the gear of both lies in A9
 and the other three arrive. Negative controls: with the old refusal the dismissal on the road fails
 (`-4xb478cx`); without a tile for the gear the server stops (`-eda0askz`).
+
+### A scene in the same minute as a battle stopped the server
+
+A cutaway scene ("Meanwhile.....") and the squad's arrival among the enemy can come due in the same
+minute. The server then offered the players both at once, which its own rules for the campaign status
+forbid, and stopped. It happened on the long tour, in F8 (`ja2-coop-tour-pp4ek16w`). A
+sector lost in the minute of a scene did the same.
+
+Stock says in `AreInMeanwhile` which goes first: "Meanwhile scenes have precedence over a new battle if
+they occur in the same second." The players see and skip the scene first now; the battle is prepared
+and the notice shown after it. Nobody leaves a sector while a scene waits for its Skip.
+
+Tests: `native_coop_meanwhile`; `full_engine_coop_installed_sectors.py --scenes`: a scene in the
+minute of four arrivals, three of them among the enemy; `full_engine_coop_installed_militia_battle.py
+--outcome town-taken --with-scene`. Without the fix the server stops in both.

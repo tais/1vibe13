@@ -10,6 +10,9 @@ arrives the server runs the stock autoresolve without its screen and publishes
 the result as a shared battle notice that holds the clock. The non-leader
 acknowledges it on the map (C then Enter) and the clock runs again.
 
+With --outcome town-taken --with-scene a cutaway scene comes due in the same minute.
+The players see and skip the scene first, as in stock, and then get the notice. Both
+at once used to stop the server.
 With --outcome mercs-killed, mercs-captured or mercs-held one or two of the
 players' mercs lie unconscious in B9 instead (the last case with militia): stock
 sends that battle to autoresolve too. The mercs must die, become prisoners or
@@ -30,7 +33,7 @@ from full_engine_coop_installed_battle_notice import KEY_ENTER, OK_LABEL, scope,
 from full_engine_coop_installed_campaign import (
     checkpoint_record, paired_query, qualification_guard, query, validate_action_result, validate_ui, wait_campaign_box,
 )
-from full_engine_coop_installed_contracts import press_run, ready_campaigns
+from full_engine_coop_installed_contracts import press_run, ready_campaigns, skip_scene
 from full_engine_coop_installed_exit_grid import seed_victory, wait_count
 from full_engine_coop_installed_meanwhile import skip_first_battle, validate as validate_scene
 from full_engine_coop_installed_movement import _Probe, _states
@@ -55,6 +58,7 @@ STOP_MARKERS = ("[dedicated] stop: the server closes the open battle notice",
                 "[dedicated] stop requested with a box open; waiting until it is closed",
                 "[dedicated] stop: nobody talks any more; stopping")
 STOP_FAILED = "[dedicated] final co-op checkpoint failed:"
+FLOWERS_PENDING = re.compile(r"native meanwhile pending: id=\d+; scene=9; time=(\d+)")
 ACKNOWLEDGED_MARKER = "[dedicated] militia battle notice acknowledged"
 PROMOTION_ANSWERED = re.compile(r"\[dedicated\] native prompt answered OK \(map notice\): (.*)")
 HELD_OUTCOMES = ("held", "promoted", "held-loaded", "mercs-held")
@@ -76,10 +80,13 @@ def parse_arguments(argv=None):
                         default="held")
     parser.add_argument("--stop-at-notice", action="store_true",
                         help="stop the server while the notice is open: it closes the box itself and saves")
+    parser.add_argument("--with-scene", action="store_true", help="with town-taken: a cutaway scene comes due in the same minute")
     parser.add_argument("--timeout-seconds", type=float, default=300)
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
+    if args.with_scene and args.outcome != "town-taken":
+        parser.error("--with-scene goes with --outcome town-taken")
     return args
 
 
@@ -135,6 +142,8 @@ def skip_scene_if_shown(probes, guard, timeout, evidence):
     views = paired_query(probes, "MEANWHILE_UI", "meanwhile_ui", deadline, guard)
     if not any(validate_scene(view) for view in views):
         return False
+    if any(view["scene"] not in (0, 1) for view in views):  # another scene than the first battle's
+        return skip_scene(probes, guard, timeout, evidence)
     skip_first_battle(probes, guard, deadline, evidence)
     return True
 
@@ -174,6 +183,8 @@ def run_until_notice(probes, guard, server, timeout, evidence):
         if all(validate_notice(view) for view in views) and scope(views[0]) == scope(views[1]):
             evidence["notice_views"] = deepcopy(views)
             return leader, views
+        if skip_scene_if_shown(probes, guard, timeout, evidence):
+            continue
         campaigns = ready_campaigns(probes, guard, deadline)
         if not campaigns[0]["compression_active"] and not any(validate_notice(view) for view in views):
             last_time = press_run(probes[leader], guard, last_time, evidence)
@@ -316,7 +327,8 @@ def main(argv=None):
         port = free_loopback_port()
         server = supervisor.start("server", server_command(fixture, run / "server-state", port, "new"), run / "server",
                                   dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory",
-                                       JA2_COOP_ENTRY_MILITIA_ATTACK=args.outcome))
+                                       JA2_COOP_ENTRY_MILITIA_ATTACK=args.outcome,
+                                       **({"JA2_COOP_ENTRY_SCENE": "1"} if args.with_scene else {})))
         wait_for_marker(server, f"[dedicated] co-op campaign created; admission listening on 127.0.0.1:{port}", timeout)
         clients = [supervisor.start(name, client_command(client_exe, run / f"{name}-state", port), run / name,
                                     environment, driven=True) for name in ("client-a", "client-b")]
@@ -368,6 +380,8 @@ def main(argv=None):
 
         # The notice holds the clock: world time stands still and running is refused.
         held = ready_campaigns(probes, guard, time.monotonic() + timeout)
+        if args.with_scene and str(held[0]["world_seconds"]) not in (times := FLOWERS_PENDING.findall(log_text(server))):
+            raise SmokeFailure(f"no scene came due in the minute of the notice ({held[0]['world_seconds']}): {times}")
         if held[0]["compression_active"] or held[0]["world_seconds"] != held[1]["world_seconds"] or held[0]["phase"] != 2:
             raise SmokeFailure(f"the clock is not held on the map by the notice: {held[0]}")
         outcomes = evidence.setdefault("run_outcomes", [])

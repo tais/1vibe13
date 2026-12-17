@@ -10,7 +10,8 @@ and won (seeded); a quiet sector is entered with stock's Tactical button. Requir
 for every sector: both clients show it, the players return to the map, and the
 checkpoint is written. --sectors for a list, --after to go on behind one. The
 palace is left out: its battle ends the campaign. --ambushes makes bloodcats attack
-in every sector of the list, which they otherwise do by chance. At most twenty soldiers wait in
+in every sector of the list, which they otherwise do by chance. --scenes starts a
+cutaway scene in the minute of every arrival: the players skip it first. At most twenty soldiers wait in
 a sector and none come from next door: other probes see to second waves. Nothing
 is painted.
 """
@@ -57,6 +58,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--sectors", default="", help="sectors to visit, in order (all of them without this)")
     parser.add_argument("--after", default="", help="skip everything up to and including this sector")
     parser.add_argument("--ambushes", action="store_true", help="bloodcats attack in each of these --sectors")
+    parser.add_argument("--scenes", action="store_true", help="a cutaway scene comes due as the squad arrives")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
@@ -81,10 +83,11 @@ def arrange(leg, what):
     os.replace(temporary, path)
 
 
-def arrive(leg, where, number, garrison=0, ambush=False):
+def arrive(leg, where, number, garrison=0, ambush=False, scene=False):
     """The test host puts the squad there. Returns its line: the map, whether there is one, enemies and a decision.
-    With `garrison` at most so many soldiers wait on each level; with `ambush` bloodcats attack."""
-    arrange(leg, f"visit {where[0]} {where[1]} {garrison} {int(ambush)}")
+    With `garrison` at most so many soldiers wait on each level; with `ambush` bloodcats attack; with `scene` a
+    cutaway scene starts in the same minute."""
+    arrange(leg, f"visit {where[0]} {where[1]} {garrison} {int(ambush)} {int(scene)}")
     deadline = time.monotonic() + leg.timeout
     while time.monotonic() < deadline:
         leg.guard()
@@ -123,13 +126,21 @@ def enter_quietly(leg, where):
     leg.readmit()
 
 
-def visit(leg, where, number, ambush=False):
+def visit(leg, where, number, ambush=False, scene=False):
     """One sector: arrive, enter, and back to the map. Returns what was there."""
-    seen = arrive(leg, where, number, GARRISON, ambush)
+    scenes = len(leg.evidence.get("scenes_skipped", []))
+    seen = arrive(leg, where, number, GARRISON, ambush, scene)
     if not seen["exists"]:
         return seen
     if ambush and (seen["enemies"] or not seen["decision"]):
         raise SmokeFailure(f"no bloodcats attacked in {name_of(where)}")
+    if scene:
+        deadline = time.monotonic() + leg.timeout
+        while len(leg.evidence.get("scenes_skipped", [])) == scenes:
+            leg.guard()
+            if time.monotonic() > deadline:
+                raise SmokeFailure(f"no scene came before the arrival in {name_of(where)}")
+            skip_scene(leg.probes, leg.guard, 60, leg.evidence) or time.sleep(0.1)
     group_here = lambda value: any([group["x"], group["y"]] == where and not group["between"]
                                    for group in value["groups"][0]["groups"])
     snapshot = on_the_map(leg, lambda value: group_here(value) and
@@ -195,7 +206,7 @@ def main(argv=None):
         for number, where in enumerate(args.sectors, start=1):
             evidence["under_way_to"] = name_of(where)
             started = time.monotonic()
-            seen = evidence["sectors"][name_of(where)] = visit(leg, where, number, args.ambushes)
+            seen = evidence["sectors"][name_of(where)] = visit(leg, where, number, args.ambushes, args.scenes)
             seen["seconds"] = round(time.monotonic() - started)
             print(f"{name_of(where)}: {seen.get('entered', 'no map')}, {seen['enemies']} enemies, {seen['seconds']} s", flush=True)
             problem = slot_problem(log_text(server))

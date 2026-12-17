@@ -5826,6 +5826,18 @@ string(FIND "${coop_headless_autoresolve_source}" "pSoldier, RandomGridNo()" coo
 if(NOT coop_autoresolve_random_corpse_at EQUAL -1)
   message(FATAL_ERROR "Autoresolve corpses must go through AutoResolveCorpseGridNo (no render-bounds sampling headless)")
 endif()
+# Stock: "Meanwhile scenes have precedence over a new battle if they occur in the same
+# second." Both at once is a campaign status no client accepts.
+require_ordered_fragments(coop_conversation_runtime_source
+  "A cutaway scene must come before the arrival or map notice of the same minute"
+  "const bool sceneFirst = DedicatedCoopMeanwhileComesFirst();"
+  "notice && !(meanwhile.pending() && IsDedicatedCoopMapNotice(notice->kind)))"
+  "if ((!sceneFirst && !arrivalDecisions.captureObservation(captured.arrival)) ||"
+  "const bool sceneFirst = DedicatedCoopMeanwhileComesFirst();"
+  "if (const auto* decision = sceneFirst ? nullptr : impl_->arrivalDecisions.front();"
+  "else if (const auto* decision = sceneFirst ? nullptr : impl_->arrivalDecisions.front();"
+  "if (impl_->meanwhile.pending()) return;"
+  "impl_->returnToMapRequested = true;")
 require_ordered_fragments(coop_conversation_runtime_source
   "The server must run a front militia battle itself and hold the map on its notice"
   "decision && decision->kind == DedicatedCoopArrivalKind::MilitiaBattle && !DedicatedCoopBattleNoticePending())"

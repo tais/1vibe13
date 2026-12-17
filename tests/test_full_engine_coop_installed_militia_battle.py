@@ -1,4 +1,6 @@
 """Militia battle probe helpers."""
+import contextlib
+import io
 import unittest
 
 import full_engine_coop_installed_militia_battle as militia
@@ -40,6 +42,11 @@ class MilitiaBattleProbeTests(unittest.TestCase):
         self.assertFalse(militia.stop_sequence_ok(log + militia.STOP_FAILED))
         self.assertFalse(militia.stop_sequence_ok("\n".join(militia.STOP_MARKERS[:2])))
         self.assertTrue(militia.parse_arguments(["--stop-at-notice"]).stop_at_notice)
+
+    def test_a_scene_goes_with_the_lost_town_only(self):
+        self.assertTrue(militia.parse_arguments(["--outcome", "town-taken", "--with-scene"]).with_scene)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            militia.parse_arguments(["--with-scene"])
 
     def test_the_box_tells_a_militia_battle_or_a_lost_sector(self):
         view = {"x": 9, "y": 1, "outcome": militia.SECTOR_LOST, "militia_lost": 0, "enemies_killed": 0,

@@ -25,6 +25,7 @@
 #include "Game Clock.h"
 #include "Game Event Hook.h"
 #include "Game Events.h"
+#include "Meanwhile.h"
 #include "GameSettings.h"
 #include "PreBattle Interface.h"
 #include "Strategic Movement.h"
@@ -2487,6 +2488,18 @@ void PollTrainerAttackSeed()
 	std::fflush(stdout);
 }
 
+// A cutaway scene comes due in the same minute as what the probe arranges, as its
+// event would start it. The flowers scene has no effect on the campaign.
+void BeginSceneInTheSameMinute()
+{
+	MEANWHILE_DEFINITION scene{3, 16, 0, FLOWERS, QUEEN};
+	ScheduleMeanwhileEvent(&scene, GetWorldTotalMin());
+	DeleteStrategicEvent(EVENT_MEANWHILE, FLOWERS);
+	BeginMeanwhile(FLOWERS);
+	std::printf("[co-op entry test] a scene comes due at minute %u\n", GetWorldTotalMin());
+	std::fflush(stdout);
+}
+
 std::chrono::steady_clock::time_point takenAt{};
 bool takenApplied = false;
 // The unconscious mercs of the mercs-* cases, and what was last seen of each.
@@ -2499,7 +2512,11 @@ void PollMilitiaAttackSeed()
 		std::chrono::steady_clock::now() - takenAt > std::chrono::seconds(3) && !IsJa2TacticalWorldLoaded())
 	{
 		takenApplied = true;
+		const bool scene = std::getenv("JA2_COOP_ENTRY_SCENE") != nullptr;
+		if (scene) BeginSceneInTheSameMinute();
 		const BOOLEAN lost = SetThisSectorAsEnemyControlled(10, 1, 0, TRUE);
+		// Within one frame, as when both are events: the notice stops the next one.
+		if (scene) CheckForMeanwhileOKStart();
 		std::printf("[co-op entry test] town taken by the stock strategic call: result=%u\n", unsigned(lost));
 		std::fflush(stdout);
 	}
@@ -2649,7 +2666,8 @@ void PollMilitiaAttackSeed()
 //                below it, none of the queen's mobile reserves (ninety wait in the
 //                palace) and no help from next door; a further 1 makes bloodcats
 //                attack there and from then on, if they ever do in that sector
-//                (gfAutoAmbush, stock's own cheat);
+//                (gfAutoAmbush, stock's own cheat); and one more 1 starts a cutaway
+//                scene in the same minute;
 //   stand GRID SLOT  that merc stands on that tile of the secured sector;
 //   queen-flees  the queen leaves the palace by the stairs, as when her turn's
 //                action is AI_ACTION_TRAVERSE_DOWN;
@@ -2668,10 +2686,10 @@ void PollScenarioTrigger()
 	const std::filesystem::path trigger("scenario-trigger.txt");
 	if (controlledBattle != ControlledBattle::StarterVictory || !std::filesystem::exists(trigger)) return;
 	std::string magic, what;
-	int first = 0, second = 0, garrison = 0, ambush = 0;
+	int first = 0, second = 0, garrison = 0, ambush = 0, scene = 0;
 	std::ifstream input(trigger);
 	if (!(input >> magic >> what) || magic != "JA2_COOP_SCENARIO_V1") { Finish(false, "invalid scenario trigger"); return; }
-	input >> first >> second >> garrison >> ambush;
+	input >> first >> second >> garrison >> ambush >> scene;
 	input.close();
 	const bool doctor = what == "doctor", faint = what == "faint", beset = what == "beset", visit = what == "visit";
 	const bool contracts = what == "contracts", items = what == "items";
@@ -2774,6 +2792,7 @@ void PollScenarioTrigger()
 		}
 		// It stays on: the waiting decision remembers it.
 		if (ambush) gfAutoAmbush = TRUE;
+		if (scene) BeginSceneInTheSameMinute();
 		if (exists) PlaceGroupInSector(merc->deployment().groupId(), static_cast<INT16>(x > 1 ? x - 1 : x + 1), y, x, y, 0, TRUE);
 		std::printf("[co-op entry test] visit %u: sector=%d,%d map=%s exists=%u enemies=%u decision=%u\n", consumed, x, y, map,
 			exists ? 1u : 0u, static_cast<unsigned>(NumNonPlayerTeamMembersInSector(x, y, ENEMY_TEAM)),

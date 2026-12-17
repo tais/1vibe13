@@ -47,6 +47,10 @@ private:
 bool BindDedicatedCoopMeanwhileState(DedicatedCoopMeanwhileState&) noexcept;
 void UnbindDedicatedCoopMeanwhileState(DedicatedCoopMeanwhileState&) noexcept;
 bool DedicatedCoopMeanwhilePending() noexcept;
+// A scene waits for its Skip, or will as soon as nobody talks. Arrivals and map
+// notices that came due in the same minute wait for it: players answer one question
+// at a time, and a battle is only prepared once the scene's own effects are in.
+bool DedicatedCoopMeanwhileComesFirst() noexcept;
 // Called at the native pre-cinematic boundary. True consumes only that local
 // presentation path, including latched failure. Unbound/single player/PvP are unchanged.
 bool DeferDedicatedCoopMeanwhile() noexcept;

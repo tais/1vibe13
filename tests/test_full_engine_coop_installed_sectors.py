@@ -21,6 +21,10 @@ class Sectors(unittest.TestCase):
             with self.subTest(wrong=wrong), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 sectors.parse_arguments(wrong)
 
+    def test_scenes_come_only_when_asked_for(self):
+        self.assertFalse(sectors.parse_arguments(["--sectors", "D13"]).scenes)
+        self.assertTrue(sectors.parse_arguments(["--sectors", "D13", "--scenes"]).scenes)
+
     def test_what_the_test_host_says_about_a_visit(self):
         line = "[co-op entry test] visit 7: sector=13,4 map=D13.DAT exists=1 enemies=8 decision=1"
         self.assertEqual(sectors.VISIT.search(line).groups(), ("7", "13", "4", "D13.DAT", "1", "8", "1"))
