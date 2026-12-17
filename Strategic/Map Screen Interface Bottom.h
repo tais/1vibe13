@@ -3,6 +3,40 @@
 
 #include "types.h"
 
+// Stock map-screen bottom panel layout (InitMapScreenInterfaceBottomCoords);
+// read by the co-op client, which draws the same panel from replicated state.
+struct UILayout_BottomButtons
+{
+	SGPPoint CompressTime;
+	SGPPoint CompressLess;
+	SGPPoint Laptop;
+	SGPPoint Options;
+	SGPPoint Tactical;
+	SGPPoint ScrollUp;
+	SGPPoint ScrollDown;
+};
+struct UILayout_BottomTexts
+{
+	SGPRectangle BalanceTitle;
+	SGPRectangle IncomeTitle;
+	SGPRectangle ExpensesTitle;
+	SGPRectangle CurrentBalance;
+	SGPRectangle CurrentIncome;
+	SGPRectangle CurrentExpenses;
+	SGPRectangle CompressTime;
+	SGPRectangle LoadedSector;
+};
+struct BottomUILayout
+{
+	SGPRectangle Region;
+	UILayout_BottomButtons Button;
+	UILayout_BottomTexts Text;
+};
+extern BottomUILayout UI_BOTTOM;
+// The message list's slider bar columns (InitMapScreenInterfaceBottomCoords).
+extern UINT16 MESSAGE_SCROLL_AREA_START_X;
+extern UINT16 MESSAGE_SCROLL_AREA_END_X;
+
 extern	INT8 gbExitingMapScreenToWhere;
 // exit to where defines
 enum{

@@ -11,7 +11,12 @@
 namespace
 {
 constexpr std::uint32_t TacticalWorldDeltaMagic = 0x31445754u; // "TWD1"
-constexpr std::size_t MinimumEncodedEventBytes = 7; // tag + TacticalEntityId
+constexpr std::size_t MinimumEncodedEventBytes =
+	EncodedTacticalLightingChangedEventBytes; // tag + previous/current ambient
+constexpr std::uint8_t TacticalHandItemAmmunitionStateFlag = 1u << 0;
+constexpr std::uint8_t TacticalHandItemChamberedFlag = 1u << 1;
+constexpr std::uint8_t TacticalHandItemKnownFlags =
+	TacticalHandItemAmmunitionStateFlag | TacticalHandItemChamberedFlag;
 static_assert(MaximumTacticalWorldDeltaEvents <=
 	std::numeric_limits<std::uint32_t>::max(),
 	"the tactical delta event count must fit its version 1 wire field");
@@ -23,9 +28,11 @@ enum class TacticalWorldEventTag : std::uint8_t
 	TurnChanged = 3,
 	ActorEntered = 4,
 	ActorLeft = 5,
-	ActorMoved = 6,
-	ActorStanceChanged = 7,
-	ActorVitalsChanged = 8
+	ActorUpdated = 6,
+	DoorEntered = 10,
+	DoorLeft = 11,
+	DoorChanged = 12,
+	LightingChanged = 13
 };
 
 std::size_t EffectiveMaximum(std::size_t requested)
@@ -74,6 +81,57 @@ bool ReadBool(BinaryReader& reader, bool& value)
 	return true;
 }
 
+void WriteHandItem(BinaryWriter& writer,
+	const TacticalHandItemSnapshot& hand)
+{
+	writer.writeU16(hand.item);
+	writer.writeU8(hand.quantity);
+	WriteI16(writer, hand.condition);
+	writer.writeU16(hand.ammunitionItem);
+	writer.writeU16(hand.ammunitionCount);
+	WriteI16(writer, hand.ammunitionCondition);
+	std::uint8_t flags = 0;
+	if (hand.ammunitionState)
+		flags |= TacticalHandItemAmmunitionStateFlag;
+	if (hand.chambered) flags |= TacticalHandItemChamberedFlag;
+	writer.writeU8(flags);
+}
+
+bool ReadHandItem(BinaryReader& reader, TacticalHandItemSnapshot& hand)
+{
+	std::uint8_t flags = 0;
+	if (!reader.readU16(hand.item) || !reader.readU8(hand.quantity) ||
+		!ReadI16(reader, hand.condition) ||
+		!reader.readU16(hand.ammunitionItem) ||
+		!reader.readU16(hand.ammunitionCount) ||
+		!ReadI16(reader, hand.ammunitionCondition) ||
+		!reader.readU8(flags) || (flags & ~TacticalHandItemKnownFlags) != 0)
+		return false;
+	hand.ammunitionState =
+		(flags & TacticalHandItemAmmunitionStateFlag) != 0;
+	hand.chambered = (flags & TacticalHandItemChamberedFlag) != 0;
+	return hand.valid();
+}
+
+void WriteLoadout(BinaryWriter& writer,
+	const TacticalActorLoadoutSnapshot& loadout)
+{
+	WriteHandItem(writer, loadout.helmet);
+	WriteHandItem(writer, loadout.vest);
+	WriteHandItem(writer, loadout.legs);
+	WriteHandItem(writer, loadout.primaryHand);
+	WriteHandItem(writer, loadout.secondaryHand);
+}
+
+bool ReadLoadout(BinaryReader& reader, TacticalActorLoadoutSnapshot& loadout)
+{
+	return ReadHandItem(reader, loadout.helmet) &&
+		ReadHandItem(reader, loadout.vest) &&
+		ReadHandItem(reader, loadout.legs) &&
+		ReadHandItem(reader, loadout.primaryHand) &&
+		ReadHandItem(reader, loadout.secondaryHand);
+}
+
 void WriteEntity(BinaryWriter& writer, TacticalEntityId entity)
 {
 	writer.writeU16(entity.slot);
@@ -92,12 +150,23 @@ void WriteSector(BinaryWriter& writer, const TacticalSectorSnapshot& sector)
 	WriteI16(writer, sector.y);
 	writer.writeI8(sector.z);
 	WriteBool(writer, sector.loaded);
+	writer.writeBytes(
+		reinterpret_cast<const std::uint8_t*>(sector.mapAssetKey.bytes.data()),
+		sector.mapAssetKey.bytes.size());
 }
 
 bool ReadSector(BinaryReader& reader, TacticalSectorSnapshot& sector)
 {
-	return ReadI16(reader, sector.x) && ReadI16(reader, sector.y) &&
-		reader.readI8(sector.z) && ReadBool(reader, sector.loaded);
+	if (!ReadI16(reader, sector.x) || !ReadI16(reader, sector.y) ||
+		!reader.readI8(sector.z) || !ReadBool(reader, sector.loaded))
+		return false;
+	for (char& byte : sector.mapAssetKey.bytes)
+	{
+		std::uint8_t encoded = 0;
+		if (!reader.readU8(encoded)) return false;
+		byte = static_cast<char>(encoded);
+	}
+	return IsValidTacticalSectorSnapshot(sector);
 }
 
 void WriteTurn(BinaryWriter& writer, const TacticalTurnSnapshot& turn)
@@ -106,16 +175,88 @@ void WriteTurn(BinaryWriter& writer, const TacticalTurnSnapshot& turn)
 	WriteBool(writer, turn.inCombat);
 	writer.writeU8(turn.activeTeam);
 	writer.writeU64(turn.serial);
+	writer.writeU8(static_cast<std::uint8_t>(turn.interruptPhase));
+	writer.writeU64(turn.interruptSerial);
+	WriteBool(writer, turn.commandsBlocked);
 }
 
 bool ReadTurn(BinaryReader& reader, TacticalTurnSnapshot& turn)
 {
-	return ReadBool(reader, turn.turnBased) && ReadBool(reader, turn.inCombat) &&
-		reader.readU8(turn.activeTeam) && reader.readU64(turn.serial);
+	if (!(ReadBool(reader, turn.turnBased) && ReadBool(reader, turn.inCombat) &&
+		reader.readU8(turn.activeTeam) && reader.readU64(turn.serial))) return false;
+	std::uint8_t phase = 0;
+	if (!reader.readU8(phase) ||
+		phase > static_cast<std::uint8_t>(TacticalInterruptPhase::Active) ||
+		!reader.readU64(turn.interruptSerial)) return false;
+	turn.interruptPhase = static_cast<TacticalInterruptPhase>(phase);
+	return ReadBool(reader, turn.commandsBlocked);
+}
+
+void WriteLighting(BinaryWriter& writer,
+	const TacticalWorldLightingSnapshot& lighting)
+{
+	writer.writeU8(lighting.ambientLightLevel);
+}
+
+bool ReadLighting(BinaryReader& reader,
+	TacticalWorldLightingSnapshot& lighting)
+{
+	return reader.readU8(lighting.ambientLightLevel) && lighting.valid();
+}
+
+void WritePresentation(BinaryWriter& writer,
+	const TacticalActorPresentationSnapshot& presentation)
+{
+	writer.writeU8(presentation.bodyType);
+	writer.writeU8(presentation.flags);
+	writer.writeI8(presentation.animationDirection);
+	writer.writeI32(presentation.worldXQ8);
+	writer.writeI32(presentation.worldYQ8);
+	WriteI16(writer, presentation.heightAdjustment);
+	writer.writeU16(presentation.animationSurface);
+	writer.writeU16(presentation.animationFrame);
+	writer.writeU8(presentation.headPaletteIndex);
+	writer.writeU8(presentation.pantsPaletteIndex);
+	writer.writeU8(presentation.vestPaletteIndex);
+	writer.writeU8(presentation.skinPaletteIndex);
+	for (const std::uint16_t codeUnit : presentation.displayNameUtf16)
+		writer.writeU16(codeUnit);
+	writer.writeU8(static_cast<std::uint8_t>(presentation.portrait.family));
+	writer.writeU8(presentation.portrait.faceIndex);
+	writer.writeU8(static_cast<std::uint8_t>(presentation.portrait.camouflage));
+}
+
+bool ReadPresentation(BinaryReader& reader,
+	TacticalActorPresentationSnapshot& presentation)
+{
+	if (!reader.readU8(presentation.bodyType) ||
+		!reader.readU8(presentation.flags) ||
+		!reader.readI8(presentation.animationDirection) ||
+		!reader.readI32(presentation.worldXQ8) ||
+		!reader.readI32(presentation.worldYQ8) ||
+		!ReadI16(reader, presentation.heightAdjustment) ||
+		!reader.readU16(presentation.animationSurface) ||
+		!reader.readU16(presentation.animationFrame) ||
+		!reader.readU8(presentation.headPaletteIndex) ||
+		!reader.readU8(presentation.pantsPaletteIndex) ||
+		!reader.readU8(presentation.vestPaletteIndex) ||
+		!reader.readU8(presentation.skinPaletteIndex))
+		return false;
+	for (std::uint16_t& codeUnit : presentation.displayNameUtf16)
+		if (!reader.readU16(codeUnit)) return false;
+	std::uint8_t family = 0, camouflage = 0;
+	if (!reader.readU8(family) || !reader.readU8(presentation.portrait.faceIndex) ||
+		!reader.readU8(camouflage)) return false;
+	presentation.portrait.family = static_cast<TacticalPortraitFamily>(family);
+	presentation.portrait.camouflage = static_cast<TacticalPortraitCamouflage>(camouflage);
+	return IsCanonicalTacticalActorPresentation(presentation);
 }
 
 bool WriteActor(BinaryWriter& writer, const TacticalActorSnapshot& actor)
 {
+	if (!actor.id.valid() || !actor.loadout.valid() || !actor.medicalStateValid() ||
+		actor.animation >= TacticalAnimationStateCount ||
+		!IsCanonicalTacticalActorPresentation(actor.presentation)) return false;
 	WriteEntity(writer, actor.id);
 	writer.writeU8(actor.team);
 	writer.writeU16(actor.profile);
@@ -131,6 +272,18 @@ bool WriteActor(BinaryWriter& writer, const TacticalActorSnapshot& actor)
 	WriteI16(writer, actor.maximumBreath);
 	WriteBool(writer, actor.active);
 	WriteBool(writer, actor.inSector);
+	WriteBool(writer, actor.hostileToPlayerTeam);
+	WriteBool(writer, actor.interruptActionEligible);
+	WriteLoadout(writer, actor.loadout);
+	WritePresentation(writer, actor.presentation);
+	WriteI16(writer, actor.bleeding);
+	writer.writeU16(actor.handMedicalKitPoints);
+	WriteBool(writer, actor.medicalService.providing);
+	writer.writeU16(actor.medicalService.patient.slot);
+	writer.writeU32(actor.medicalService.patient.incarnation);
+	writer.writeU8(actor.medicalService.receivingCount);
+	// The fire mode (0-9) and, in the top bit, the stealth flag: one byte.
+	writer.writeU8(static_cast<std::uint8_t>(actor.weaponMode | (actor.stealth ? 0x80u : 0u)));
 	return true;
 }
 
@@ -157,7 +310,33 @@ bool ReadActor(BinaryReader& reader, TacticalActorSnapshot& actor)
 		ReadI16(reader, actor.actionPoints) && ReadI16(reader, actor.life) &&
 		ReadI16(reader, actor.maximumLife) && ReadI16(reader, actor.breath) &&
 		ReadI16(reader, actor.maximumBreath) && ReadBool(reader, actor.active) &&
-		ReadBool(reader, actor.inSector);
+		ReadBool(reader, actor.inSector) &&
+		ReadBool(reader, actor.hostileToPlayerTeam) &&
+		ReadBool(reader, actor.interruptActionEligible) &&
+		ReadLoadout(reader, actor.loadout) &&
+		ReadPresentation(reader, actor.presentation) &&
+		ReadI16(reader, actor.bleeding) && reader.readU16(actor.handMedicalKitPoints) &&
+		ReadBool(reader, actor.medicalService.providing) &&
+		reader.readU16(actor.medicalService.patient.slot) &&
+		reader.readU32(actor.medicalService.patient.incarnation) &&
+		reader.readU8(actor.medicalService.receivingCount) &&
+		reader.readU8(actor.weaponMode) && UnpackTacticalActorModeByte(actor) &&
+		actor.medicalStateValid() &&
+		actor.animation < TacticalAnimationStateCount;
+}
+
+void WriteDoor(BinaryWriter& writer, const TacticalDoorSnapshot& door)
+{
+	writer.writeI32(door.baseGrid);
+	writer.writeU16(door.structureId);
+	WriteBool(writer, door.open);
+}
+
+bool ReadDoor(BinaryReader& reader, TacticalDoorSnapshot& door)
+{
+	return reader.readI32(door.baseGrid) && door.baseGrid >= 0 &&
+		reader.readU16(door.structureId) && door.structureId != 0 &&
+		ReadBool(reader, door.open);
 }
 
 bool WriteEvent(BinaryWriter& writer, const TacticalWorldEvent& event)
@@ -174,6 +353,14 @@ bool WriteEvent(BinaryWriter& writer, const TacticalWorldEvent& event)
 		}
 		else if constexpr (std::is_same<Event, TacticalSectorChangedEvent>::value)
 		{
+			if (!IsValidTacticalSectorSnapshot(value.previous) ||
+				!IsValidTacticalSectorSnapshot(value.current) ||
+				(value.previous.x == value.current.x &&
+				 value.previous.y == value.current.y &&
+				 value.previous.z == value.current.z &&
+				 value.previous.loaded == value.current.loaded &&
+				 value.previous.mapAssetKey == value.current.mapAssetKey))
+				return false;
 			writer.writeU8(static_cast<std::uint8_t>(TacticalWorldEventTag::SectorChanged));
 			WriteSector(writer, value.previous);
 			WriteSector(writer, value.current);
@@ -184,9 +371,20 @@ bool WriteEvent(BinaryWriter& writer, const TacticalWorldEvent& event)
 			WriteTurn(writer, value.previous);
 			WriteTurn(writer, value.current);
 		}
+		else if constexpr (std::is_same<Event, TacticalLightingChangedEvent>::value)
+		{
+			if (!value.previous.valid() || !value.current.valid() ||
+				value.previous == value.current)
+				return false;
+			writer.writeU8(static_cast<std::uint8_t>(
+				TacticalWorldEventTag::LightingChanged));
+			WriteLighting(writer, value.previous);
+			WriteLighting(writer, value.current);
+		}
 		else if constexpr (std::is_same<Event, TacticalActorEnteredEvent>::value)
 		{
-			if (!value.actor.id.valid()) return false;
+			if (!value.actor.id.valid() || !value.actor.loadout.valid())
+				return false;
 			writer.writeU8(static_cast<std::uint8_t>(TacticalWorldEventTag::ActorEntered));
 			if (!WriteActor(writer, value.actor)) return false;
 		}
@@ -196,43 +394,40 @@ bool WriteEvent(BinaryWriter& writer, const TacticalWorldEvent& event)
 			writer.writeU8(static_cast<std::uint8_t>(TacticalWorldEventTag::ActorLeft));
 			WriteEntity(writer, value.actor);
 		}
-		else if constexpr (std::is_same<Event, TacticalActorMovedEvent>::value)
+		else if constexpr (std::is_same<Event, TacticalActorUpdatedEvent>::value)
 		{
-			if (!value.actor.valid()) return false;
-			writer.writeU8(static_cast<std::uint8_t>(TacticalWorldEventTag::ActorMoved));
-			WriteEntity(writer, value.actor);
-			writer.writeI32(value.previousGrid);
-			writer.writeI32(value.currentGrid);
-			writer.writeI8(value.previousLevel);
-			writer.writeI8(value.currentLevel);
-			writer.writeU8(value.previousDirection);
-			writer.writeU8(value.currentDirection);
+			writer.writeU8(static_cast<std::uint8_t>(
+				TacticalWorldEventTag::ActorUpdated));
+			if (!WriteActor(writer, value.actor)) return false;
 		}
-		else if constexpr (std::is_same<Event, TacticalActorStanceChangedEvent>::value)
+		else if constexpr (std::is_same<Event, TacticalDoorEnteredEvent>::value)
 		{
-			if (!value.actor.valid()) return false;
-			writer.writeU8(static_cast<std::uint8_t>(TacticalWorldEventTag::ActorStanceChanged));
-			WriteEntity(writer, value.actor);
-			if (!WriteStance(writer, value.previous) ||
-				!WriteStance(writer, value.current)) return false;
-			writer.writeU16(value.previousAnimation);
-			writer.writeU16(value.currentAnimation);
+			if (value.door.baseGrid < 0 || value.door.structureId == 0)
+				return false;
+			writer.writeU8(static_cast<std::uint8_t>(TacticalWorldEventTag::DoorEntered));
+			WriteDoor(writer, value.door);
 		}
-		else if constexpr (std::is_same<Event, TacticalActorVitalsChangedEvent>::value)
+		else if constexpr (std::is_same<Event, TacticalDoorLeftEvent>::value)
 		{
-			if (!value.actor.valid()) return false;
-			writer.writeU8(static_cast<std::uint8_t>(TacticalWorldEventTag::ActorVitalsChanged));
-			WriteEntity(writer, value.actor);
-			WriteI16(writer, value.previousActionPoints);
-			WriteI16(writer, value.currentActionPoints);
-			WriteI16(writer, value.previousLife);
-			WriteI16(writer, value.currentLife);
-			WriteI16(writer, value.previousMaximumLife);
-			WriteI16(writer, value.currentMaximumLife);
-			WriteI16(writer, value.previousBreath);
-			WriteI16(writer, value.currentBreath);
-			WriteI16(writer, value.previousMaximumBreath);
-			WriteI16(writer, value.currentMaximumBreath);
+			if (value.baseGrid < 0) return false;
+			writer.writeU8(static_cast<std::uint8_t>(TacticalWorldEventTag::DoorLeft));
+			writer.writeI32(value.baseGrid);
+		}
+		else if constexpr (std::is_same<Event, TacticalDoorChangedEvent>::value)
+		{
+			if (value.previous.baseGrid < 0 ||
+				value.previous.baseGrid != value.current.baseGrid ||
+				value.previous.structureId == 0 ||
+				value.current.structureId == 0 ||
+				(value.previous.structureId == value.current.structureId &&
+				 value.previous.open == value.current.open))
+				return false;
+			writer.writeU8(static_cast<std::uint8_t>(TacticalWorldEventTag::DoorChanged));
+			writer.writeI32(value.previous.baseGrid);
+			writer.writeU16(value.previous.structureId);
+			WriteBool(writer, value.previous.open);
+			writer.writeU16(value.current.structureId);
+			WriteBool(writer, value.current.open);
 		}
 		return true;
 	}, event);
@@ -256,7 +451,13 @@ bool ReadEvent(BinaryReader& reader, TacticalWorldEvent& event)
 		case TacticalWorldEventTag::SectorChanged:
 		{
 			TacticalSectorChangedEvent value{};
-			if (!ReadSector(reader, value.previous) || !ReadSector(reader, value.current))
+			if (!ReadSector(reader, value.previous) ||
+				!ReadSector(reader, value.current) ||
+				(value.previous.x == value.current.x &&
+				 value.previous.y == value.current.y &&
+				 value.previous.z == value.current.z &&
+				 value.previous.loaded == value.current.loaded &&
+				 value.previous.mapAssetKey == value.current.mapAssetKey))
 				return false;
 			event = value;
 			return true;
@@ -265,6 +466,16 @@ bool ReadEvent(BinaryReader& reader, TacticalWorldEvent& event)
 		{
 			TacticalTurnChangedEvent value{};
 			if (!ReadTurn(reader, value.previous) || !ReadTurn(reader, value.current))
+				return false;
+			event = value;
+			return true;
+		}
+		case TacticalWorldEventTag::LightingChanged:
+		{
+			TacticalLightingChangedEvent value{};
+			if (!ReadLighting(reader, value.previous) ||
+				!ReadLighting(reader, value.current) ||
+				value.previous == value.current)
 				return false;
 			event = value;
 			return true;
@@ -283,44 +494,44 @@ bool ReadEvent(BinaryReader& reader, TacticalWorldEvent& event)
 			event = value;
 			return true;
 		}
-		case TacticalWorldEventTag::ActorMoved:
+		case TacticalWorldEventTag::ActorUpdated:
 		{
-			TacticalActorMovedEvent value{};
-			if (!ReadEntity(reader, value.actor) ||
-				!reader.readI32(value.previousGrid) ||
-				!reader.readI32(value.currentGrid) ||
-				!reader.readI8(value.previousLevel) ||
-				!reader.readI8(value.currentLevel) ||
-				!reader.readU8(value.previousDirection) ||
-				!reader.readU8(value.currentDirection)) return false;
+			TacticalActorUpdatedEvent value{};
+			if (!ReadActor(reader, value.actor)) return false;
 			event = value;
 			return true;
 		}
-		case TacticalWorldEventTag::ActorStanceChanged:
+		case TacticalWorldEventTag::DoorEntered:
 		{
-			TacticalActorStanceChangedEvent value{};
-			if (!ReadEntity(reader, value.actor) ||
-				!ReadStance(reader, value.previous) ||
-				!ReadStance(reader, value.current) ||
-				!reader.readU16(value.previousAnimation) ||
-				!reader.readU16(value.currentAnimation)) return false;
+			TacticalDoorEnteredEvent value{};
+			if (!ReadDoor(reader, value.door)) return false;
 			event = value;
 			return true;
 		}
-		case TacticalWorldEventTag::ActorVitalsChanged:
+		case TacticalWorldEventTag::DoorLeft:
 		{
-			TacticalActorVitalsChangedEvent value{};
-			if (!ReadEntity(reader, value.actor) ||
-				!ReadI16(reader, value.previousActionPoints) ||
-				!ReadI16(reader, value.currentActionPoints) ||
-				!ReadI16(reader, value.previousLife) ||
-				!ReadI16(reader, value.currentLife) ||
-				!ReadI16(reader, value.previousMaximumLife) ||
-				!ReadI16(reader, value.currentMaximumLife) ||
-				!ReadI16(reader, value.previousBreath) ||
-				!ReadI16(reader, value.currentBreath) ||
-				!ReadI16(reader, value.previousMaximumBreath) ||
-				!ReadI16(reader, value.currentMaximumBreath)) return false;
+			TacticalDoorLeftEvent value{};
+			if (!reader.readI32(value.baseGrid) || value.baseGrid < 0)
+				return false;
+			event = value;
+			return true;
+		}
+		case TacticalWorldEventTag::DoorChanged:
+		{
+			TacticalDoorChangedEvent value{};
+			if (!reader.readI32(value.previous.baseGrid) ||
+				value.previous.baseGrid < 0 ||
+				!reader.readU16(value.previous.structureId) ||
+				value.previous.structureId == 0 ||
+				!ReadBool(reader, value.previous.open) ||
+				!reader.readU16(value.current.structureId) ||
+				value.current.structureId == 0 ||
+				!ReadBool(reader, value.current.open))
+				return false;
+			value.current.baseGrid = value.previous.baseGrid;
+			if (value.previous.structureId == value.current.structureId &&
+				value.previous.open == value.current.open)
+				return false;
 			event = value;
 			return true;
 		}

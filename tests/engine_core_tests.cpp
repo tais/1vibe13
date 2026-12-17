@@ -32,6 +32,7 @@
 #include <exception>
 #include <functional>
 #include <limits>
+#include <locale>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -860,11 +861,11 @@ int main()
 	const PackageRandomResult expectedSecondLoot = packageRandom.next("loot", 1000);
 	const PackageRandomCheckpoint advancedRandomCheckpoint = packageRandom.checkpoint();
 	PackageRandomCheckpoint duplicateRandomCheckpoint = randomCheckpoint;
-	duplicateRandomCheckpoint.streams.push_back(
-		duplicateRandomCheckpoint.streams.front());
+	duplicateRandomCheckpoint.streams[1] =
+		duplicateRandomCheckpoint.streams.front();
 	PackageRandomCheckpoint invalidRandomCheckpoint = randomCheckpoint;
 	invalidRandomCheckpoint.schema = 99;
-	PackageRandomSource duplicateCheckpointTarget("rules.ballistics", 0, 3);
+	PackageRandomSource duplicateCheckpointTarget("rules.ballistics", 0, 2);
 	check(packageRandom.restoreCheckpoint(randomCheckpoint) ==
 			PackageRandomCheckpointError::None &&
 		packageRandom.next("combat", 1000).value == expectedThirdCombat.value &&
@@ -879,6 +880,7 @@ int main()
 	PackageRandomSource exhaustedRandom("rules.exhausted", 0, 1);
 	const PackageRandomCheckpoint exhaustedCheckpoint{
 		PackageRandomCheckpoint::CurrentSchema, "rules.exhausted",
+		0, 1,
 		{{"stream", 42, std::numeric_limits<std::uint64_t>::max()}}};
 	check(exhaustedRandom.restoreCheckpoint(exhaustedCheckpoint) ==
 			PackageRandomCheckpointError::None &&
@@ -1630,19 +1632,73 @@ int main()
 	RuntimeReport serializableReport = runtimeReport;
 	serializableReport.configuration.push_back(RuntimeConfigurationEntry{
 		"diagnostics.label", std::string("Quoted \"line\"\nR\xc3\xa9" "ady")});
+	serializableReport.configuration.push_back(RuntimeConfigurationEntry{
+		"diagnostics.ratio", 1234.5});
+	serializableReport.configuration.push_back(RuntimeConfigurationEntry{
+		"diagnostics.precision", 1.0000000000000002});
+	serializableReport.configuration.push_back(RuntimeConfigurationEntry{
+		"diagnostics.denormal", std::numeric_limits<double>::denorm_min()});
+	serializableReport.configuration.push_back(RuntimeConfigurationEntry{
+		"diagnostics.maximum", std::numeric_limits<double>::max()});
+	serializableReport.configuration.push_back(RuntimeConfigurationEntry{
+		"diagnostics.negative-zero", -0.0});
+	class CommaDecimalPoint final : public std::numpunct<char>
+	{
+	protected:
+		char do_decimal_point() const override { return ','; }
+	};
+	const std::locale previousGlobalLocale = std::locale();
+	std::locale::global(std::locale(
+		previousGlobalLocale, new CommaDecimalPoint));
 	const RuntimeReportJsonResult reportJson =
 		SerializeRuntimeReportJson(serializableReport);
 	const RuntimeReportJsonResult repeatedReportJson =
 		SerializeRuntimeReportJson(serializableReport);
 	const RuntimeReportJsonResult boundedReportJson =
 		SerializeRuntimeReportJson(serializableReport, 32);
+	std::locale::global(previousGlobalLocale);
 	check(reportJson && reportJson.json == repeatedReportJson.json &&
 		reportJson.json.find("\"schema\":1") != std::string::npos &&
 		reportJson.json.find("Quoted \\\"line\\\"\\nR\xc3\xa9" "ady") != std::string::npos &&
+		reportJson.json.find(
+			"\"key\":\"diagnostics.ratio\",\"value\":1234.5") !=
+			std::string::npos &&
+		reportJson.json.find(
+			"\"key\":\"diagnostics.precision\",\"value\":1.0000000000000002") !=
+			std::string::npos &&
+		reportJson.json.find(
+			"\"key\":\"diagnostics.denormal\",\"value\":4.9406564584124654e-324") !=
+			std::string::npos &&
+		reportJson.json.find(
+			"\"key\":\"diagnostics.maximum\",\"value\":1.7976931348623157e+308") !=
+			std::string::npos &&
+		reportJson.json.find(
+			"\"key\":\"diagnostics.negative-zero\",\"value\":-0") !=
+			std::string::npos &&
 		reportJson.json.find("\"packages\":[]") != std::string::npos &&
 		boundedReportJson.error == RuntimeReportJsonError::TooLarge &&
 		boundedReportJson.json.empty(),
-		"runtime report JSON is deterministic, escaped, UTF-8, and bounded transactionally");
+		"runtime report JSON is deterministic, locale-independent, escaped, UTF-8, and bounded transactionally");
+	auto serializeInvalidReal = [&](double value)
+	{
+		RuntimeReport invalidReport = runtimeReport;
+		invalidReport.configuration.push_back(RuntimeConfigurationEntry{
+			"diagnostics.invalid", value});
+		return SerializeRuntimeReportJson(invalidReport);
+	};
+	const RuntimeReportJsonResult nanReportJson =
+		serializeInvalidReal(std::numeric_limits<double>::quiet_NaN());
+	const RuntimeReportJsonResult positiveInfinityReportJson =
+		serializeInvalidReal(std::numeric_limits<double>::infinity());
+	const RuntimeReportJsonResult negativeInfinityReportJson =
+		serializeInvalidReal(-std::numeric_limits<double>::infinity());
+	check(nanReportJson.error == RuntimeReportJsonError::InvalidValue &&
+		nanReportJson.json.empty() &&
+		positiveInfinityReportJson.error == RuntimeReportJsonError::InvalidValue &&
+		positiveInfinityReportJson.json.empty() &&
+		negativeInfinityReportJson.error == RuntimeReportJsonError::InvalidValue &&
+		negativeInfinityReportJson.json.empty(),
+		"runtime report JSON rejects every non-finite real transactionally");
 	MemoryByteStorage reportStorage;
 	EngineServices reportServices{
 		ZeroTimeSource::instance(), ZeroRandomSource::instance(), reportStorage};
@@ -3180,7 +3236,9 @@ int main()
 	PersistenceService checkpointPersistence(checkpointStorage, 4096);
 	RuntimeCheckpointService checkpoints(checkpointPersistence, 1);
 	const RuntimeCheckpoint savedCheckpoint{
-		firstFingerprint, 17, 23, {{"rules.fingerprint", "2.0"}}};
+		firstFingerprint, 17, 23, {{"rules.fingerprint", "2.0"}},
+		FrameDriverBoundaryState{17, 18, false},
+		SimulationTickBoundaryState{16667, 4, 23, 383341, 0, false}};
 	check(checkpoints.save("runtime.checkpoint", savedCheckpoint) ==
 			RuntimeCheckpointSaveError::None,
 		"runtime checkpoint service writes a bounded integrity-checked manifest");
@@ -3212,7 +3270,7 @@ int main()
 	savedPackageArchive.state.engineRecords.push_back(PackageEngineSaveStateRecord{
 		"rules.fingerprint", "2.0",
 		PackageRandomCheckpoint{PackageRandomCheckpoint::CurrentSchema,
-			"rules.fingerprint", {{"combat", 123, 7}}}});
+			"rules.fingerprint", 0, 64, {{"combat", 123, 7}}}});
 	check(packageArchives.save("package-state", savedPackageArchive) ==
 			PackageSaveArchiveSaveError::None,
 		"package save archive writes ordered bounded state through persistence envelopes");
@@ -3243,9 +3301,9 @@ int main()
 		loadedPackageArchive.state.engineRecords.size() == 1 &&
 		loadedPackageArchive.state.engineRecords[0].random.streams.size() == 1 &&
 		loadedPackageArchive.state.engineRecords[0].random.streams[0].state == 123 &&
-		encodedPackageArchive.size() >= 6 && encodedPackageArchive[4] == 3 &&
+		encodedPackageArchive.size() >= 6 && encodedPackageArchive[4] == 4 &&
 		encodedPackageArchive[5] == 0,
-		"package save archive v3 round-trips opaque and engine-owned state");
+		"package save archive v4 round-trips opaque and complete engine-owned state");
 	PackageSaveArchive tightLoadOutput{firstFingerprint,
 		PackageSaveStateSnapshot{{PackageSaveStateRecord{"unchanged", "1", 1, {9}}}}};
 	const PackageSaveArchiveLoadResult tightLoad = tightPackageArchives.load(

@@ -413,10 +413,334 @@ discarding the live inbox. The established email catalogs, XML identifiers,
 sender and substitution semantics, save structures, artwork, and campaign
 behavior remain unchanged.
 
+Full-engine multiplayer host startup no longer reads campaign identity merely
+to choose an intro route. Both supported dedicated PvP variants now enter the
+connection screen so listener startup, self-connect, and canonical settings
+precede game initialization. The explicit co-op launch form now acquires a
+campaign lease, precreates fixed scratch entries and installs the isolated
+writable profile before VFS discovery. SGP mounts packages, runs a separate
+rollback-safe `co-op installed content manifest` subsystem, and only then enters
+legacy content and game initialization. That boundary validates and counts all
+encountered occurrences, omits exclusive VFS runtime directories and the
+separately allowlisted exact root-level `Strategic Decisions.txt` and
+`DebugMessage.txt` logger outputs,
+selects the smallest-layer normalized read-only overlay (including case-only
+spellings across layers), rejects same-layer ambiguity/duplicates and remaining
+writable shadows, and caches the digest. A capture failure rolls back the
+active package subsystem; late campaign open consumes the cache, binds the
+runtime fingerprint, and opens or resumes the durable A/B campaign
+without VFS recomputation. Resume checkpoint bytes are materialized into the precreated
+entry after identity/open and before the legacy save loader reads them. Both
+co-op modes bypass the ordinary `InitMainMenu` transition during INIT, allowing
+the dedicated stage-four campaign-entry request and passive worldless screen to
+win before a pending main-menu transition can commit. Only dedicated creation
+calls `InitGameOptions()` immediately before `InitNewGame(FALSE)`; its canonical
+defaults provide installed difficulty 2 and a six-actor squad, whereas a skipped
+settings screen otherwise leaves both fields at invalid zero values. Resume
+keeps checkpointed options. A configurable trusted-LAN listener selected with
+`--dedicated-coop-bind` and `--dedicated-coop-port` defaults to
+private loopback `127.0.0.1:60005`; LAN hosting requires an explicit reachable
+bind. It uses OS-CSPRNG session epochs, identities, and reconnect
+bearer tokens; it admits and transport-binds permissionless first joins but does
+not authenticate human users. Periodic and final strategic checkpoints stop the
+listener and require the tactical command host and server obligations to drain
+before saving. The
+  production co-op server now composes baseline-gated actor assignment, the
+  tactical observer, and global co-op protocol v1 execution of fourteen JA2 command
+intents without entering legacy `GAME_TYPE=2`. The sixth is an exact-target
+aimed single-shot firearm request; authority revalidates the live target,
+visibility, weapon/ammunition, aim, action points, and turn state before a
+local-only fire event and committed delta/receipt. The seventh is a zero-payload
+selected-actor reload mapped through prepared `ReloadWeaponCommand` state to
+native `AutoReload`, including manual chambering.
+The eighth is a public visible-door open/close request carrying only exact base
+grid, current ephemeral structure ID, and desired state. The authority accepts
+only synchronous cardinally adjacent ordinary ground doors, revalidates
+visibility, actor/object fingerprints, AP/BP, and idle on-foot state, and rejects
+stealth, lock/trap, busy/tin-can, animation, pending, and legacy-network cases.
+The ninth is an exact-serial interrupt pass for one exact eligible actor
+incarnation. Resolving interrupts block input; active player interrupts allow
+ordinary actions only for eligible actors and release after the final eligible
+pass vote. Native interrupt lists and hidden interrupters remain private, and
+AI interrupts remain under native AI control.
+The tenth intent starts native first aid for a distinct adjacent wounded
+teammate using an already equipped usable medical kit. Authority revalidates
+exact patient identity, native adjacency/obstruction, skill, service, kit, and
+AP; an Applied receipt means initiation, not completed bandaging. Public medical
+state includes bleeding, usable equipped hand-kit points and native providing/
+receiving activity with an optional exact published patient identity. It does not
+transfer kits or add self-treatment, surgery, or auto-bandaging. First-aid kind 10
+carries a six-byte patient identity and appends `BeginFirstAidCommand` at journal tag 35.
+The eleventh intent equips/unequips complete ordinary stacks through a same-actor
+two-slot swap, backed by an owner-only slot summary and its server revision.
+The one retained native command revalidates actor/world/turn/pose, full ordinary
+object fingerprints, native slot access/capacity and AP; it does not dispatch
+nested equipment commands. Attachments, active LBE graphs, partial moves and
+cross-owner transfers remain unsupported. Post-mutation failure poisons the world rather
+than replaying a partial swap. `SwapInventorySlotsCommand` appends journal tag 36;
+global session v14 rejects pre-service-state clients.
+The twelfth intent transfers a whole ordinary stack to an explicitly empty
+hand/pocket on another conscious human merc owned by the same peer. Kind 12
+contains the exact recipient, both slots and both private revisions;
+`TransferInventoryItemCommand` uses journal tag 37. Native execution rechecks
+both actors, pose/object proofs, distance/LOS and capacity, with the stock panel's
+3-AP combat admission gate and 2 AP charged to each on success. `G` in the passive
+inventory panel selects the recipient flow; it never mutates client inventory.
+Both private revisions must have been sent to the owner, both replacements
+precede the terminal receipt, and assignment changes wait for pending native
+commands to terminate. Existing wire versions remain unchanged. See
+[COOP_COMPLETION.md](COOP_COMPLETION.md) for precise scope and current verification;
+the historical runs below do not certify this new transfer path.
+The six co-op translations that reuse legacy shapes (end turn, move, face,
+stance, stop, and reload) are tagged
+`TacticalCommandAuthorityPolicy::DedicatedCoop`. Only `NetworkPeer` and
+`Replay` may carry that policy, and simulation-command journal wire v1 retains
+it through replay source substitution. The executor repeats live-world and
+controllable on-foot actor checks and, in combat, player-turn/no-pending-action
+checks. Ordinary end turn is rejected during an active interrupt and otherwise
+rechecks the exact next team, while reload
+repeats its weapon/ammunition/chamber/AP resolver. Default `Legacy` commands
+keep established replica and system behavior; aimed fire remains on its strict
+synchronization-source resolver.
+The server independently permits only one pending command per peer. Exact-next
+pipelining is a non-consuming `InvalidCommandSequence` rejection before
+replication, reservation, or gameplay and may retry after the earlier terminal
+result. Global `AuthoritySequenceExhausted` reason 20 instead consumes the peer
+cursor: the server stays active to flush its terminal receipt, then the client
+records the exact receipt history/cursor before failing and closing.
+Each accepted reservation records its main-thread pump frame. A configurable
+nonzero completion deadline defaults to 3600 frames; the expiry pump result
+identifies the exact peer/command and fail-stops the tactical session and actor
+ACL without changing the pending command, cursor, or receipt history. World drain advances
+the same watchdog, so a missing engine terminal result cannot indefinitely
+block unload or the next admission/reconnect boundary.
+
+Global co-op protocol-v14 retains voluntary self-retirement with exact 24-byte
+request and 48-byte result shapes. The request carries version, epoch, and
+request ID only; the authenticated transport resolves its own identity, so
+there is no client-provided victim. Begin atomically reserves bounded same-epoch
+tombstone capacity and marks that identity Pending, closing gameplay while
+leaving just enough authenticated transport state to finish. A capacity refusal
+happens before the close. An accepted request globally freezes admission,
+tactical, and campaign input and discards their queued/deferred frames. The
+committed-frame runtime waits only for already-authorized local correlations,
+command inbox, receipts, deferred cancellations, and tracked commands—not
+unrelated runtime messages or campaign/delta ACKs. It commits the
+credential tombstone and releases the active seat before the truthful result is eligible
+to send.
+
+The runtime then stops and reconciles every network layer before stable-
+compacting the retiree from replication, command, ACL, authority-sequence,
+campaign Ready, and world-participant state. Survivor cursors, receipt history,
+and replication records remain exact. Four-seat coverage retires one identity
+and admits a distinct fifth only behind a fresh baseline and cursor one;
+ordinary disconnect still preserves its seat and actors.
+For the exact untouched initial strategic state, the runtime deterministically
+selects the four cheapest eligible healthy A.I.M. profiles by computed charge
+then profile ID, hires seven-day contracts with profile items and normal
+finance/history records, installs one canonical arrival minute in both actor
+and event, and checkpoints the complete in-transit state before admission/
+campaign transfer. It launches the ordinary
+first-arrival path into the configured hostile sector after either four peers
+are campaign-ready or at least one has remained ready through a ten-second
+gather grace, and requires all four actors to become controllable within two
+minutes. Resume accepts the exact prepared-initial checkpoint without
+rehiring, and an exact empty initial resume follows the same one-time bootstrap.
+A cold non-initial strategic checkpoint with at least one valid live player
+on-foot squad mercenary is preserved at entry and starts admission/campaign sync
+without initial-roster mutation. Once a peer is campaign-ready, the server
+enters the canonical hostile sector occupied by such an actor. Peaceful-only
+established campaigns remain connected and worldless in `StrategicIdle`, while
+vehicle bodies, drivers, passengers, vehicle-duty actors, and other non-squad
+duties are excluded from direct co-op control. Ambiguous/partial initial shapes
+fail closed rather than being repaired.
+
+Every automatically entered hostile world arms one process-local post-combat
+return. Its first committed trigger requires exact victory with drained combat actions,
+interrupts, projectiles/explosions, dialogue/trigger work, autoresolve,
+meanwhile, traversal, auto-bandage, boxing, save/load, UI/custom timers,
+then immediately stops admission, clears both Ready sets, and discards inbound
+work so ACK and intent traffic cannot starve return. A pure recheck restores
+`Playable` and same-epoch admission when evidence regresses, waits while stable
+evidence lacks the fresh assignment/receipt/replication boundary, and only then
+cold-unloads through the normal sector-temp/
+`HandleDefiniteUnloadingOfWorld`/`TrashWorld` tail while bypassing only the live-
+player occupancy guard. Native teardown retires tactical-only
+temporary schedules, and the required cold strategic checkpoint proves none survive.
+Admission stays closed through tactical host/server drain and the deferred
+`MAP_SCREEN` transition. That checkpoint supersedes campaign transfer before
+admission reopens in the same epoch. Dedicated co-op victory also suppresses
+interactive auto-bandage prompts.
+
+Normal `JA2` now also composes the passive client. A pre-random/VFS bootstrap
+obtains the authoritative campaign descriptor, installs private scratch/profile
+storage and the exact simulation seed. After exact outer campaign-identity
+validation, restart atomically quarantines a nonempty disposable client VFS
+profile as a strict private `profile.orphan.<pid>.<seq>` sibling, requires a
+freshly empty replacement, and recreates its two scratch files. `Temp`,
+`ShadeTables`, settings, and prior load bytes are disposable, while reconnect
+and retired evidence remain in the held parent; quarantine siblings require the
+identity record. The post-package, pre-legacy manifest
+subsystem captures and descriptor-verifies installed-content identity; late
+open reuses that cached digest and rejects runtime-fingerprint mismatch without
+re-enumerating the VFS. The passive client bypasses `INTRO_SCREEN` and enters
+INIT state zero directly, preventing its INIT-only frame policy from looping
+before `InitializeJA2` opens live transport. Only after those checks does it load the private 224-byte
+canonical bootstrap + `AdmissionAck` + SHA-256 reconnect record outside the
+profile: same-epoch state restores before connect, epoch-only stale state is
+erased, and corrupt/unsafe/differently bound state fails closed. Accepted
+credentials publish through private atomic staging before admission ACK, and a
+live epoch mismatch closes before any admission request. A durable same-epoch
+bearer retries without an attempt cap while the authority deliberately holds
+admission closed; the unsigned counter saturates. Credential-less startup keeps
+the eight-attempt bound, and an active credential is never restored across an
+epoch. The worldless screen's `L` leave operation requires key-down, physical
+release, and a later second key-down while both screen paths drain the complete
+input FIFO. The core retains the request ID before send and replays that exact
+request after a same-process reconnect ACK instead of restoring gameplay.
+
+Committed success atomically renames the private 224-byte bearer to the exact
+`client-reconnect-credential.retired` marker before credentials clear, the
+client enters clean `Retired`, or transport closes. The idempotent marker is
+validated on startup and stops before network construction even across epoch
+changes; corrupt, unsafe, or simultaneous active/retired evidence fails closed.
+The documented combined-failure window is narrower: if the server commits,
+marker storage fails before rename so the active `.bin` remains, and the server
+independently rolls epoch before convergence, a compatibility-verified restart
+may classify the active record `StaleSession`, erase it, and fresh-admit.
+Same-epoch remains fail-closed; cross-epoch terminality starts only once `.retired`
+publishes. The real
+SDL3_net adapter then transfers the selected
+checkpoint; the client hash-verifies, atomically commits, and cold-loads it
+before campaign Ready can expose a committed tactical snapshot. The dedicated
+full-load scope owns `ScopedSavedGameFaceReconstruction`, so saved faces use
+profile-derived presentation timing without consuming canonical RNG while
+ordinary face creation retains all three legacy draws. Strategic AI loads with
+`StrategicAILoadPolicy::DedicatedExactRestore`: current SAI save v29 skips
+compatibility and repair gameplay, while a stale SAI version is rejected.
+Generic SdlNet
+retains a 256 KiB/s sustained inbound rate and a 1 MiB burst;
+`SdlNetInboundMessageBudget` is configurable only before `Start()` and capped at
+32 MiB/s and 4 MiB. Only the full-engine client with a non-null campaign sink
+selects that maximum profile; bootstrap, core-only, and legacy peers keep strict
+defaults. A static bound covers one campaign window at 144 FPS. The production
+socket E2E transfers an exact 11,796,517-byte checkpoint twice,
+193 chunks per transfer, at 7 ms pacing. Snapshot wire
+v10 carries exact authority dimensions, canonical hostility, visible public
+door state, the public `commandsBlocked` bool, compact interrupt phase/serial,
+per-actor interrupt-action eligibility, and five bounded 12-byte combat-
+equipment records: primary hand, secondary hand, helmet, vest, and legs. Each
+record captures only the first object's item ID, stack count, and condition. For
+an ammunition-bearing hand object it also captures loaded-ammunition item/count,
+signed ammunition condition (including a negative jam state), and chambered
+state; those fields stay canonical zero for ordinary equipment. Older layouts
+are rejected rather
+than inferring absent fields. Raw pending-action state and native interrupt
+details stay private.
+Authority capture always retains player-team actors, while every
+non-player actor requires exact player-team public `SEEN_CURRENTLY` knowledge;
+loss and reacquisition emit actor-left/actor-entered deltas. Its separate game-
+loop branch advances no local clock, AI, packages, messages, command queue,
+observer, campaign, or tactical simulation. Instead, `INIT_SCREEN` presents a
+worldless sector/turn view with an exact-dimension logical diamond, friendly
+actor markers, and an actor table fallback. Outside modals, arrow movement is an
+allocation-free exact-grid request: Up is row -1/column -1, Down +1/+1, Left
++1/-1, and Right -1/+1. Current and target grids must fit the authority's exact
+dimensions and the client never predicts the move. Tab or `]` selects the next
+assigned actor, `[` the previous, and `M` retains numeric-grid entry. The other
+controls produce facing, stance, stop, normal end-turn or active-interrupt pass,
+bounded aimed-fire, and
+selected-actor reload plus modal `D` door selection (Up/Down/Tab, Enter inverse
+state, Esc cancel). Native terrain clicks now use one tested modal dispatcher:
+assigned actors select locally, empty grids return one unsent stance-correct
+move request, hostile clicks retarget during `F`, and exact adjacent published
+door grids retarget during `D` without movement fallthrough. The native status
+strip shows numeric move, exact target/aim, or exact door state while a mode is
+active and otherwise shows authoritative command progress or a distinctly local
+red send failure; local failures are world-generation stamped and cannot be
+mistaken for authority receipts. The target receives a presentation-only radar
+outline. All three modes are bound to their originating world generation and
+cancel across replacement. `commandsBlocked` disables every action and closes all three
+command modals until committed state clears it, without predicting AP spend,
+inventory/world mutation, or damage. Campaign-ready late peers enter the grow-only active
+participant set only at a drained fresh-baseline boundary, and their actor ACLs
+remain closed until baseline ACK; disconnect preserves ownership. The
+Snapshot wire v1 uses an exact 314-byte header with the authority's fixed-width,
+path-safe exact `.dat` map asset basename and ambient light, a 148-byte actor
+(including five 12-byte combat-equipment records and a 44-byte render
+presentation followed by signed 16-bit bleeding and unsigned 16-bit equipped
+hand-kit points and an eight-byte service descriptor), and 7-byte public door records; its generic bound is 617786
+bytes. Delta wire v1 permits 10243 generic events, publishes ambient-light
+changes, coalesces all changes to one actor into one full actor-update event,
+and encodes a same-serial interrupt phase change as one exact 43-byte event.
+Co-op tactical wire v1 narrows this to 256 actors, 1024 doors, 2563 events,
+45626/47238-byte baseline payload/envelope, and 54109/54181-byte delta
+payload/envelope beneath 64 KiB. Intent wire v1 is a
+72-byte header plus at most 26
+payload bytes (98 total), both tactical-world services are 3.0,
+`DoorCapacityReached` is 12; journal door/pass command tags are 33/34. The native
+helper preflights status/graphic, computes explicit-grid noise, swaps and verifies
+the partner, commits status plus `LEVELNODE`, recompiles movement, performs POW
+and flashlight maintenance, then returns; only success deducts AP/BP, emits
+exactly one `OurNoise`, and runs sight/opponent-list/interrupt/AI work.
+Integrity failure latches the world with no points/noise and stops replication.
+Same-connection tactical recovery is implemented. An authenticated exact 88-byte
+request is self-only and names one of six bounded reasons: delta-sequence gap,
+payload-checksum mismatch, state mismatch, replica rejection, invalid envelope,
+or baseline rejection. During recovery the client retains its last committed
+view and freezes input; the server publishes a fresh baseline on the same socket
+and waits for its ACK. The server validates the last committed checkpoint even
+when a rejected replacement rotates to another baseline. Admission, socket,
+identity, actor assignment, the server command cursor, pending commands, and
+receipt history are preserved. An unchanged cursor clears only a proven-
+unconsumed command; a consumed command remains locked through baseline ACK until
+retained Queued and terminal receipts replay. Three failed replacement-baseline
+attempts close the connection; reconnect remains transport-loss recovery.
+Focused and real-socket tests cover both replacement rejection and recovery
+with a consumed pending command.
+The production-adapter socket E2E destroys and recreates the client composition,
+restores the same peer without a second identity issuance, then reaches Move,
+aimed fire, and reload, authoritative movement/AP/damage delta application, and
+Applied receipts. It finishes by proving commit-before-result, durable marker
+publication before clean socket stop, and peer compaction before world/epoch
+teardown.
+
+This remains a narrow technical slice: the client has a passive JA2 static-map
+and actor renderer, not the complete interactive tactical interface. The
+five-slot combat-equipment projection is not the future
+authorized, chunked full 55-slot inventory domain: reserve ammunition,
+remaining equipment-stack
+objects, attachments/LBE,
+other items, general structures, door lock/key/trap/asynchronous interaction,
+per-peer visibility, and broader-combat replication remain incomplete;
+general strategic mission/session control is unfinished, and admission is
+plaintext and permissionless rather than TLS/public authentication. An opt-in
+installed-data independent-process smoke is registered only when both absolute
+CMake cache paths `JA2_COOP_INSTALLED_SMOKE_EXECUTABLE` and
+`JA2_COOP_INSTALLED_SMOKE_DATA_ROOT` are set; it is absent by default and is
+currently POSIX-only. With free loopback ports and private temporary roots it
+proves create, Ready, independent same-root client restart with a byte-identical
+224-byte credential, then clean worldless final checkpoint/resume into an actual
+tactical world where two independent clients each commit a baseline with a
+non-empty actor assignment. A separate bounded tactical deadline includes both
+client cold loads and starter-actor arrival. The active-world shutdown rejects
+an unsafe cold checkpoint as designed. The harness
+fingerprints installed inputs before/after and deterministically removes child
+processes and temporary state.
+Without the optional gameplay driver it submits no gameplay action. With the
+driver, explicit fire/reload/turn-cycle options add bounded native action
+certificates. The full installed lifecycle passed on 2026-09-05 with turn 4 to 7
+and one explicit interrupt pass; the [multiplayer evidence record](MULTIPLAYER_ARCHITECTURE.md#installed-turn-cycle-evidence)
+records its exact artifacts. That pre-medical-binary result does not certify
+first aid or active-battle persistence. This is not a complete playthrough,
+interoperability matrix, or soak. Removing the former
+presentation-only selector reduces the reviewed inventory by one context leaf
+and one consumer file.
+
 ## Runtime-selection TODO
 
-The reviewed executable raw-selector baseline is 104 sites across 29 files,
-down from 149: 99 live-context calls, four cached-campaign comparisons, and
+The reviewed executable raw-selector baseline is 103 sites across 28 files,
+down from 149: 98 live-context calls, four cached-campaign comparisons, and
 one active-package capability leaf. The strategic sector slice reduces its
 private wrapper call inventory from 26 to 20 without changing the single
 underlying context selector. The UB-option boundary now has 252 executable and

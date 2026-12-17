@@ -1388,6 +1388,13 @@ BOOLEAN DoesCharacterHaveAnyItemsToRepair( TacticalActor *pSoldier, INT8 bHighes
 	return( FALSE );
 }
 
+// The repair menu's Items line (HandleShadingOfLinesForRepairMenu): anything
+// to repair in any pass.
+BOOLEAN DoesCharacterHaveAnyItemsToRepairInAnyPass( TacticalActor *pSoldier )
+{
+	return DoesCharacterHaveAnyItemsToRepair( pSoldier, FINAL_REPAIR_PASS );
+}
+
 static BOOLEAN BasicCanCharacterRepair( TacticalActor * pSoldier )
 {
 	AssertNotNIL(pSoldier);
@@ -2607,6 +2614,12 @@ BOOLEAN CanCharacterSleep( TacticalActor *pSoldier, BOOLEAN fExplainWhyNot )
 	
 	// can sleep
 	return( TRUE );
+}
+
+BOOLEAN CanCharacterBeAwakenedWithoutSideEffects( const TacticalActor *pSoldier )
+{
+	return pSoldier && pSoldier->vitals().maximumBreath() > BREATHMAX_ABSOLUTE_MINIMUM &&
+		!pSoldier->collapseState().fatigueCollapsed();
 }
 
 BOOLEAN CanCharacterBeAwakened( TacticalActor *pSoldier, BOOLEAN fExplainWhyNot )
@@ -18319,7 +18332,7 @@ BOOLEAN AnyMercInGroupCantContinueMoving( GROUP *pGroup )
 	return( fGroupMustStop );
 }
 
-BOOLEAN PlayerSoldierTooTiredToTravel( TacticalActor *pSoldier )
+static BOOLEAN PlayerSoldierTooTiredToTravelInternal( TacticalActor *pSoldier, bool readOnly )
 {
 	Assert( pSoldier );
 
@@ -18336,7 +18349,8 @@ BOOLEAN PlayerSoldierTooTiredToTravel( TacticalActor *pSoldier )
 			}
 
 			// asleep, and can't be awakened?
-			if ( ( pSoldier->assignment().isAsleep() ) && !CanCharacterBeAwakened( pSoldier, FALSE ) )
+			if ( pSoldier->assignment().isAsleep() && !(readOnly
+				? CanCharacterBeAwakenedWithoutSideEffects(pSoldier) : CanCharacterBeAwakened(pSoldier, FALSE)) )
 			{
 				return( TRUE );
 			}
@@ -18344,6 +18358,16 @@ BOOLEAN PlayerSoldierTooTiredToTravel( TacticalActor *pSoldier )
 	}
 
 	return( FALSE );
+}
+
+BOOLEAN PlayerSoldierTooTiredToTravel( TacticalActor *pSoldier )
+{
+	return PlayerSoldierTooTiredToTravelInternal(pSoldier, false);
+}
+
+BOOLEAN PlayerSoldierTooTiredToTravelWithoutSideEffects( TacticalActor *pSoldier )
+{
+	return pSoldier && PlayerSoldierTooTiredToTravelInternal(pSoldier, true);
 }
 
 BOOLEAN AssignMercToAMovementGroup( TacticalActor *pSoldier )
@@ -20195,25 +20219,21 @@ BOOLEAN CanCharacterTrainWorkers( TacticalActor *pSoldier )
 	return FALSE;
 }
 
-BOOLEAN CanCharacterTrainMilitiaWithErrorReport( TacticalActor *pSoldier )
+UINT8 MilitiaTrainingRefusal( TacticalActor *pSoldier, UINT8 *pubTrainersAllowed )
 {
-	// Temp string.
-	CHAR16 sString[ 128 ];
-	CHAR16 sStringA[ 128 ];
+	if ( pubTrainersAllowed )
+		*pubTrainersAllowed = 0;
 
 	// Enemies present?
 	if( NumEnemiesInAnySector( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY(), pSoldier->deployment().sectorZ() ) )
 	{
 		// Report "Enemies present!"
-		DoScreenIndependantMessageBox( New113HAMMessage[5], MSG_BOX_FLAG_OK, NULL );
-		return( FALSE );
+		return( MILITIA_TRAINING_REFUSED_ENEMIES );
 	}
 
 	if ( !GetVolunteerPool() )
 	{
-		swprintf( sString, szSMilitiaResourceText[4] );
-		DoScreenIndependantMessageBox( sString, MSG_BOX_FLAG_OK, NULL );
-		return (FALSE);
+		return ( MILITIA_TRAINING_REFUSED_NO_VOLUNTEERS );
 	}
 
 	if ( gGameExternalOptions.fMilitiaResources && !gGameExternalOptions.fMilitiaUseSectorInventory )
@@ -20223,9 +20243,7 @@ BOOLEAN CanCharacterTrainMilitiaWithErrorReport( TacticalActor *pSoldier )
 
 		if ( val_gun <= 1.0f )
 		{
-			swprintf( sString, szSMilitiaResourceText[5] );
-			DoScreenIndependantMessageBox( sString, MSG_BOX_FLAG_OK, NULL );
-			return (FALSE);
+			return ( MILITIA_TRAINING_REFUSED_NO_GUNS );
 		}
 	}
 
@@ -20277,9 +20295,7 @@ BOOLEAN CanCharacterTrainMilitiaWithErrorReport( TacticalActor *pSoldier )
 	if( !fSufficientLeadership )
 	{
 		// Report "Insufficient Leadership Skill"
-		swprintf(sString, New113HAMMessage[6], pSoldier->GetName());
-		DoScreenIndependantMessageBox( sString, MSG_BOX_FLAG_OK, NULL );
-		return ( FALSE );
+		return ( MILITIA_TRAINING_REFUSED_LEADERSHIP );
 	}
 
 	////////////////////////
@@ -20294,8 +20310,7 @@ BOOLEAN CanCharacterTrainMilitiaWithErrorReport( TacticalActor *pSoldier )
 		if( DoesSectorMercIsInHaveSufficientLoyaltyToTrainMilitia( pSoldier ) == FALSE )
 		{
 			// Report "Not enough loyalty!"
-			DoScreenIndependantMessageBox( zMarksMapScreenText[ 20 ], MSG_BOX_FLAG_OK, NULL );
-			return (FALSE);
+			return ( MILITIA_TRAINING_REFUSED_LOYALTY );
 		}
 	}
 
@@ -20304,21 +20319,8 @@ BOOLEAN CanCharacterTrainMilitiaWithErrorReport( TacticalActor *pSoldier )
 
 	if(IsMilitiaTrainableFromSoldiersSectorMaxed( pSoldier, ELITE_MILITIA ))
 	{
-		if( bTownId == BLANK_SECTOR )
-		{
-			// SAM site
-			GetShortSectorString(	pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY(), sStringA );
-			swprintf( sString, zMarksMapScreenText[ 21 ], sStringA );
-		}
-		else
-		{
-			// town
-			swprintf( sString, zMarksMapScreenText[ 21 ], pTownNames[ bTownId ] );
-		}
-		
 		// Report "Not enough room for Militia!"
-		DoScreenIndependantMessageBox( sString, MSG_BOX_FLAG_OK, NULL );
-		return (FALSE);
+		return ( MILITIA_TRAINING_REFUSED_FULL );
 	}
 
 	//////////////////////////////////////////////
@@ -20347,11 +20349,82 @@ BOOLEAN CanCharacterTrainMilitiaWithErrorReport( TacticalActor *pSoldier )
 	// Otherwise we'd have failed the BasicCanTrain check
 	if ( CountMilitiaTrainersInSoldiersSector( pSoldier, TOWN_MILITIA ) >= ubFacilityTrainersAllowed )
 	{
-		swprintf( sString, gzLateLocalizedString[ 47 ], ubFacilityTrainersAllowed );
-		
+		if ( pubTrainersAllowed )
+			*pubTrainersAllowed = ubFacilityTrainersAllowed;
+		// Report "Too many Militia Trainers!"
+		return ( MILITIA_TRAINING_REFUSED_TRAINERS );
+	}
+
+	// No errors to report. Character can perform this assignment.
+	return ( MILITIA_TRAINING_ALLOWED );
+}
+
+BOOLEAN CanCharacterTrainMilitiaWithErrorReport( TacticalActor *pSoldier )
+{
+	// Temp string.
+	CHAR16 sString[ 128 ];
+	CHAR16 sStringA[ 128 ];
+	UINT8 ubTrainersAllowed = 0;
+
+	// Check for specific errors why this merc should not be able to train, and
+	// display a specific error message if one is encountered.
+	switch ( MilitiaTrainingRefusal( pSoldier, &ubTrainersAllowed ) )
+	{
+	case MILITIA_TRAINING_REFUSED_ENEMIES:
+		// Report "Enemies present!"
+		DoScreenIndependantMessageBox( New113HAMMessage[5], MSG_BOX_FLAG_OK, NULL );
+		return( FALSE );
+
+	case MILITIA_TRAINING_REFUSED_NO_VOLUNTEERS:
+		swprintf( sString, szSMilitiaResourceText[4] );
+		DoScreenIndependantMessageBox( sString, MSG_BOX_FLAG_OK, NULL );
+		return (FALSE);
+
+	case MILITIA_TRAINING_REFUSED_NO_GUNS:
+		swprintf( sString, szSMilitiaResourceText[5] );
+		DoScreenIndependantMessageBox( sString, MSG_BOX_FLAG_OK, NULL );
+		return (FALSE);
+
+	case MILITIA_TRAINING_REFUSED_LEADERSHIP:
+		// Report "Insufficient Leadership Skill"
+		swprintf(sString, New113HAMMessage[6], pSoldier->GetName());
+		DoScreenIndependantMessageBox( sString, MSG_BOX_FLAG_OK, NULL );
+		return ( FALSE );
+
+	case MILITIA_TRAINING_REFUSED_LOYALTY:
+		// Report "Not enough loyalty!"
+		DoScreenIndependantMessageBox( zMarksMapScreenText[ 20 ], MSG_BOX_FLAG_OK, NULL );
+		return (FALSE);
+
+	case MILITIA_TRAINING_REFUSED_FULL:
+	{
+		INT8 bTownId = GetTownIdForSector( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY() );
+		if( bTownId == BLANK_SECTOR )
+		{
+			// SAM site
+			GetShortSectorString(	pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY(), sStringA );
+			swprintf( sString, zMarksMapScreenText[ 21 ], sStringA );
+		}
+		else
+		{
+			// town
+			swprintf( sString, zMarksMapScreenText[ 21 ], pTownNames[ bTownId ] );
+		}
+
+		// Report "Not enough room for Militia!"
+		DoScreenIndependantMessageBox( sString, MSG_BOX_FLAG_OK, NULL );
+		return (FALSE);
+	}
+
+	case MILITIA_TRAINING_REFUSED_TRAINERS:
+		swprintf( sString, gzLateLocalizedString[ 47 ], ubTrainersAllowed );
+
 		// Report "Too many Militia Trainers!"
 		DoScreenIndependantMessageBox( sString, MSG_BOX_FLAG_OK, NULL );
 		return (FALSE);
+
+	default:
+		break;
 	}
 
 	// No errors to report. Character can perform this assignment.

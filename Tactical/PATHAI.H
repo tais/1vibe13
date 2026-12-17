@@ -1,3 +1,4 @@
+#include <Engine/Adapters/JA2/TacticalMoveDiagnostic.h>
 /*
 	Filename		:		pathai.h
 	Author			:		Ray E. Bornert II
@@ -212,13 +213,45 @@ private:
 BOOLEAN InitPathAI( void );
 void ShutDownPathAI( void );
 INT32 PlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
+// Stock's move cursor cost for a preview: PlotPath inside a probe scope that
+// restores every path global it borrows. False when there is no path.
+bool PreviewPlotPathCost(TacticalActor& actor, INT32 destination, UINT16 movementMode, INT16& apCost) noexcept;
+// Stock's talk walk-up spot (HandleTalkInit): the sweet spot within `radius` of
+// the NPC the merc walks to before talking, found inside a probe scope (no
+// campaign random, every path global restored). NOWHERE when he can't get there.
+INT32 FindTalkApproachGrid(TacticalActor& merc, INT32 npcGrid, UINT16 movementMode, INT8 radius) noexcept;
+// Stock's tile for using a door (FindAdjacentGridEx with the door flag), found
+// inside a probe scope. NOWHERE when the merc can't get there.
+INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction) noexcept;
+// Stock's melee walk-up (HandleItem's punch and blade searches) and the cost
+// stock's melee cursor shows (CalcTotalAPsToAttack, the walk included), found
+// inside a probe scope: the tile the merc strikes from, the tile and direction
+// it strikes. NOWHERE when there is no such tile or no path to it.
+INT32 FindMeleeActionGrid(TacticalActor& merc, INT32 targetGrid, bool blade, UINT8& direction,
+	INT32& strikeGrid, INT16& apCost) noexcept;
+// Stock's first-aid walk-up (HandleItem's medkit branch): the tile the medic
+// treats from (FindAdjacentGridEx forced to the person: the four straight
+// neighbours), the direction it then faces and the tile it treats, and the
+// walk's cost (stock adds it to the begin cost), found inside a probe scope.
+// NOWHERE when there is no such tile or no path to it. With `turnCost`, also
+// the turn stock's first-aid cursor adds there (CalculateActionTurningCost).
+INT32 FindFirstAidActionGrid(TacticalActor& medic, INT32 patientGrid, UINT8& direction, INT32& treatedGrid,
+	INT16& walkCost, INT16* turnCost = nullptr) noexcept;
 INT32 UIPlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
 INT32 EstimatePlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
 
 void ErasePath(char bEraseOldOne);
 INT32 FindBestPath(TacticalActor *s , INT32 sDestination, INT8 ubLevel, INT16 usMovementMode, INT8 bCopy, UINT8 fFlags );
+// Main-thread admission probe: uses ordinary path policy (stock's exit-walk
+// policy, gfPlotPathToExitGrid, with exitGridPath; 11.26b), a private skip-list RNG,
+// and isolated output scratch. Restores actor/path policy on every exit; leaves
+// the native pathfinder's internal search generations free to advance normally.
+bool FindBestPathForMoveAdmission(TacticalActor& actor, INT32 destination,
+    INT8 level, INT16 movementMode, UINT8& firstDirection,
+	TacticalMoveFailure* failure = nullptr, bool exitGridPath = false) noexcept;
 void GlobalReachableTest( INT32 sStartGridNo );
 void GlobalItemsReachableTest( INT32 sStartGridNo1, INT32 sStartGridNo2 );
+BOOLEAN SoldierReachesIsolatedGridNo( TacticalActor *pSoldier, INT32 sGridNo );
 void RoofReachableTest( INT32 sStartGridNo, UINT8 ubBuildingID );
 void LocalReachableTest( INT32 sStartGridNo, INT8 bRadius );
 

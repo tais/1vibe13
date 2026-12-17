@@ -33,6 +33,7 @@ enum class SimulationCommandDomainError
 	InvalidTargetGrid,
 	InvalidTargetLevel,
 	InvalidTargetCubeLevel,
+	InvalidAimTime,
 	InvalidActorGrid,
 	InvalidActorLevel,
 	InvalidReportedGrid,
@@ -62,16 +63,249 @@ enum class SimulationCommandDomainError
 	InvalidBulkReloadMode,
 	InvalidBulkReloadSquad,
 	InvalidBulkReloadRoster,
+	InvalidInterruptPrecondition,
+	InvalidFirstAidPrecondition,
+	InvalidInventorySwapPrecondition,
+	InvalidInventoryTransferPrecondition,
+	InvalidAuthoritativePickupPrecondition,
 	InvalidWeaponConfigurationResult,
 	InvalidWeaponConfigurationCause,
 	InvalidWeaponConfigurationPostApplyPolicy,
-	InvalidWeaponConfigurationContinuation
+	InvalidWeaponConfigurationContinuation,
+	InvalidAuthoritativeDropPrecondition,
+	InvalidConversationPrecondition,
+	InvalidGivePrecondition
 };
 
 // Complete value-domain validation shared by package admission and every
 // execution entry point. Live actor/context checks remain executor policy.
 SimulationCommandDomainError ValidateSimulationCommandDomain(
 	const SimulationCommand& command) noexcept;
+
+// Main-thread server seam for one exact hostile target. Success captures the
+// current target position and hand item into a NetworkPeer command; failure
+// leaves output unchanged. The executor repeats every live precondition.
+bool PrepareAimedFirearmAttackCommand(
+	TacticalEntityId actor,
+	TacticalEntityId target,
+	std::uint8_t aimTime,
+	AimedFirearmAttackCommand& output) noexcept;
+
+// The numbers stock's targeting cursor shows for an aimed shot (10.8),
+// computed on the server without firing. The shot's own checks
+// (PrepareAimedFirearmAttackCommand) decide whether it can be fired now; the
+// cost is CalcTotalAPsToAttack as those checks compute it, the chance is
+// stock's readout (CalcChanceToHitGun with the used weapon and the target's
+// level, restored afterwards, approximated when INACCURATE_CTH_READOUT is on).
+// Runs inside a private random stream (ScopedReconstructionRandom's fixed-seed
+// stream), so it never moves the campaign's. False for malformed input; true with
+// computed == false when there is no live shooter, target or gun.
+// Stock's move cursor cost (10.10): the action points a move of this merc to
+// the tile in this movement mode would cost (PlotPath inside a probe scope that
+// restores every path global it borrows), and whether he could pay them now.
+// Nothing changes; computed is false when no path exists.
+struct TacticalMovePreview
+{
+	bool computed = false;
+	bool possible = false;
+	std::int16_t actionPointCost = 0;
+	std::int16_t actionPointsAvailable = 0;
+};
+bool PreviewTacticalMove(TacticalEntityId actor, std::int32_t destination, std::uint16_t movementMode,
+	TacticalMovePreview& output) noexcept;
+
+// Stock's locked-door menu (Interface.cpp, InitDoorOpenMenu; 11.22): which of
+// its actions the merc can try now (DoorMenuActionAvailable: keys, kits,
+// points), bit (code - HANDLE_DOOR_EXAMINE) for each HANDLE_DOOR_* code from
+// EXAMINE to CROWBAR. Nothing changes; computed is false without a live merc.
+struct TacticalDoorMenuPreview
+{
+	bool computed = false;
+	std::uint8_t available = 0;
+	std::int16_t actionPointsAvailable = 0;
+};
+bool PreviewTacticalDoorMenu(TacticalEntityId actor, std::int32_t doorGrid,
+	TacticalDoorMenuPreview& output) noexcept;
+
+// Stock's first-aid click refusals, in stock's order (slice 10): first
+// UIMouseOnValidAttackLocation's medkit branch, then HandleItem's. The
+// numbers are the co-op wire's (CoopTacticalFirstAidRefusal).
+enum class TacticalFirstAidRefusal : std::uint8_t
+{
+	None = 0,
+	CannotTreat = 1,    // the patient is a vehicle or the robot
+	NoMedicalSkill = 2, // the medic has no medical skill
+	NeedsRest = 3,      // not bleeding, below full life
+	NoNeed = 4,         // not bleeding, at full life
+	NoWay = 5,          // no action tile beside the patient
+	TooFewPoints = 6    // turn-based: the begin and the walk cost more than the medic has
+};
+
+// Stock's first-aid cursor and click (slice 10): whether stock's action tile
+// beside the patient exists (`priced`), the cursor's number there (the begin,
+// the walk and the turn to the patient, as DrawUIMovementPath adds them for
+// MOVEUI_TARGET_MERCSFORAID), and the refusal the click meets first. The
+// patient may be the medic itself. Nothing changes. computed is false without
+// a live pair on the player team on one level, and for what only the
+// authority refuses (a medic body or kit first aid can't use, a patient on
+// duty or riding, a surgery stock would ask about, which co-op doesn't offer):
+// the client then sends the click and the authority says no.
+struct TacticalFirstAidPreview
+{
+	bool computed = false;
+	bool priced = false;
+	TacticalFirstAidRefusal refusal = TacticalFirstAidRefusal::None;
+	std::int16_t actionPointCost = 0;
+	std::int16_t actionPointsAvailable = 0;
+};
+bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,
+	TacticalFirstAidPreview& output) noexcept;
+
+struct AimedFirearmAttackPreview
+{
+	bool computed = false;
+	bool possible = false;
+	std::int16_t actionPointCost = 0;
+	std::int16_t actionPointsAvailable = 0;
+	std::uint8_t chanceToHit = 0;
+	std::uint8_t maximumAim = 0;
+};
+bool PreviewAimedFirearmAttack(
+	TacticalEntityId actor,
+	TacticalEntityId target,
+	std::uint8_t aimTime,
+	AimedFirearmAttackPreview& output) noexcept;
+
+// Main-thread server seam for the native selected-actor reload action. The
+// client chooses neither an inventory slot nor ammunition: JA2 resolves both
+// under the same live checks at preparation and retained-command execution.
+bool PrepareReloadWeaponCommand(
+	TacticalEntityId actor,
+	ReloadWeaponCommand& output) noexcept;
+
+// Adjacent teammate only: captures exact identities, poses, and equipped kit.
+// The native aid animation owns startup AP; this bridge only preflights it.
+bool PrepareBeginFirstAidCommand(
+	TacticalEntityId actor,
+	TacticalEntityId target,
+	BeginFirstAidCommand& output) noexcept;
+
+// Complete ordinary stacks only; all slot, pose, AP and object proofs are
+// prepared by the server and repeated by the one retained native command.
+bool PrepareSwapInventorySlotsCommand(
+	TacticalEntityId actor,
+	std::uint8_t sourceSlot,
+	std::uint8_t destinationSlot,
+	SwapInventorySlotsCommand& output) noexcept;
+
+bool PrepareTransferInventoryItemCommand(
+	TacticalEntityId actor, TacticalEntityId target,
+	std::uint8_t sourceSlot, std::uint8_t destinationSlot,
+	TransferInventoryItemCommand& output) noexcept;
+
+struct TacticalCoopGroundItemCandidate
+{
+	TacticalWorldItemId item;
+	std::int32_t grid = -1;
+	std::int8_t level = -1;
+	std::uint64_t objectStateFingerprint = 0;
+};
+
+// Read-only projection of one exact visible, neutral, ordinary ground item on
+// this actor's tile. Deliberately independent of AP/idle/turn admission gates.
+// Failure leaves output unchanged; no UI, item discovery, or identity repair.
+bool CaptureCoopPickupGroundItem(TacticalEntityId actor, TacticalWorldItemId item,
+	TacticalCoopGroundItemCandidate& output) noexcept;
+
+constexpr std::int32_t TacticalCoopNearbyLootRadius = 12;
+
+// Persistent, already-discovered loot within a same-floor Chebyshev radius.
+// This is presentation only: no discovery, LOS, AP/idle or pickup admission.
+// The retained pickup path still requires the actor's exact tile.
+bool CaptureCoopNearbyLootItem(TacticalEntityId actor, TacticalWorldItemId item,
+	TacticalCoopGroundItemCandidate& output) noexcept;
+
+bool PrepareAuthoritativePickupWorldItemCommand(TacticalEntityId actor,
+	TacticalWorldItemId item, std::uint8_t destinationSlot,
+	AuthoritativePickupWorldItemCommand& output) noexcept;
+
+// Ordinary whole pocket stack onto this actor's exact empty, safe ground tile.
+// The retained command repeats source/pose/AP proofs and commits one native
+// item insertion; no asynchronous drop animation or client inventory mutation.
+// A stock throw of an idle co-op merc's hand grenade or thrown item at a tile.
+bool PrepareAuthoritativeThrowCommand(TacticalEntityId actor, std::int32_t targetGrid, std::int8_t targetLevel,
+	AuthoritativeThrowCommand& output) noexcept;
+// The stock unload of a loaded gun in a slot of a settled co-op merc.
+bool PrepareAuthoritativeUnloadGunCommand(TacticalEntityId actor, std::uint8_t slot,
+	AuthoritativeUnloadGunCommand& output) noexcept;
+// The stock shot of an idle co-op merc's hand gun at a tile, with an aim level.
+bool PrepareAuthoritativeFireAtTileCommand(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
+	std::uint8_t aimTime, AuthoritativeFireAtTileCommand& output) noexcept;
+// The stock use of a consumable on a settled co-op merc itself, from a slot.
+bool PrepareAuthoritativeUseItemCommand(TacticalEntityId actor, std::uint8_t slot,
+	AuthoritativeUseItemCommand& output) noexcept;
+// A stock knife stab or punch of a settled co-op merc at an adjacent hostile.
+bool PrepareAuthoritativeMeleeAttackCommand(TacticalEntityId actor, TacticalEntityId target,
+	AuthoritativeMeleeAttackCommand& output) noexcept;
+// The stock J / Shift+J (climb or jump; `window` for a window) of a settled
+// co-op merc from where it stands now.
+bool PrepareAuthoritativeTraverseCommand(TacticalEntityId actor, bool window,
+	AuthoritativeTraverseCommand& output) noexcept;
+// The stock stealth toggle of a co-op merc whose current flag the owner saw.
+// Whether a player's merc may take the stance now, and if not, why.
+DedicatedCoopStanceAnswer AnswerDedicatedCoopStance(TacticalEntityId actor, std::uint8_t stance) noexcept;
+
+bool PrepareAuthoritativeStealthCommand(TacticalEntityId actor, bool expectedStealth,
+	AuthoritativeStealthCommand& output) noexcept;
+// The stock attach of one ordinary object of an idle co-op merc onto another.
+bool PrepareAuthoritativeAttachItemCommand(TacticalEntityId actor, std::uint8_t sourceSlot, std::uint8_t targetSlot,
+	AuthoritativeAttachItemCommand& output) noexcept;
+// The stock weapon-mode cycle for an idle co-op merc whose mode is still the
+// one its owner saw.
+bool PrepareAuthoritativeWeaponModeCommand(TacticalEntityId actor, std::uint8_t expectedWeaponMode,
+	AuthoritativeWeaponModeCommand& output) noexcept;
+// A stock door-menu choice (HANDLE_DOOR_* code) on an exact adjacent locked
+// closed door, with the stock button's availability proven against live state.
+bool PrepareAuthoritativeDoorActionCommand(TacticalEntityId actor, TacticalWorldObjectId object,
+	std::uint8_t handleCode, AuthoritativeDoorActionCommand& output) noexcept;
+bool PrepareAuthoritativeGiveItemCommand(TacticalEntityId actor, TacticalEntityId target,
+	std::uint8_t sourceSlot, AuthoritativeGiveItemCommand& output) noexcept;
+bool PrepareAuthoritativeDropInventoryItemCommand(TacticalEntityId actor,
+	std::uint8_t sourceSlot, AuthoritativeDropInventoryItemCommand& output) noexcept;
+
+// Read-only supported-object fingerprint, independent of turn/idle/AP gates.
+// Zero means unsupported; this is a stale-state proof, not an item identity.
+std::uint64_t CaptureInventorySwapObjectState(
+	TacticalEntityId actor, std::uint8_t slot) noexcept;
+
+// Main-thread server seam for an exact currently projected door. The public
+// identity is combined with private live fingerprints/costs; both preparation
+// and retained execution repeat the complete native eligibility predicate.
+bool PrepareAuthoritativeDoorOpenCloseCommand(
+	TacticalEntityId actor,
+	TacticalWorldObjectId object,
+	bool desiredOpen,
+	AuthoritativeDoorOpenCloseCommand& output) noexcept;
+
+// Stock's door click from afar (Handle UI.cpp, 11.9): a walk in the merc's
+// movement mode to the door's action tile, for a door on his level that is
+// not yet as wanted and that he does not stand at. Only the walk; the open or
+// close is asked for again on arrival, through the door seam above.
+bool PrepareDedicatedCoopDoorApproach(
+	TacticalEntityId actor,
+	TacticalWorldObjectId object,
+	bool desiredOpen,
+	MoveToGridCommand& output) noexcept;
+
+// Stock's first-aid click from afar (HandleItem's medkit branch, slice 10): a
+// walk in the medic's movement mode to stock's action tile beside the
+// patient, for a pair the begin would admit and a medic with a kit in hand,
+// when the begin and the walk are affordable together. Only the walk; the
+// begin is asked for again on arrival, through the first-aid seam above.
+bool PrepareDedicatedCoopFirstAidApproach(
+	TacticalEntityId actor,
+	TacticalEntityId target,
+	MoveToGridCommand& output) noexcept;
 
 enum class SimulationCommandDispatchStatus
 {

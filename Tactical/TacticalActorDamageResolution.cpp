@@ -544,6 +544,18 @@ void TacticalActorDamageResolution::applyHit(TacticalActor& subject, UINT16 usWe
 	// DEDUCT LIFE
 	ubCombinedLoss = TacticalActorDamageResolution::takeDamage(subject,  ANIM_CROUCH, sDamage, sBreathLoss, ubReason, subject.combatResult().currentAttacker(), NOWHERE, FALSE, TRUE );
 
+	// Ducking down to cower can't be interrupted, and a merc who was hit while cowering ducks down again. The next
+	// bullet of the same burst then took the last health but was refused the fall: the merc cowered on at zero
+	// health, neither alive nor dead, and the squad could never travel again. Somebody who is shot down stops ducking.
+	if ( subject.vitals().health() < OKLIFE &&
+		 ( subject.animationPlayback().state() == START_COWER ||
+		   subject.animationPlayback().state() == START_COWER_CROUCHED ||
+		   subject.animationPlayback().state() == START_COWER_PRONE ) )
+	{
+		subject.animationActivity().nonInterruptible() = FALSE;
+		UnSetUIBusy( subject.identity().id() );	// as the end of the animation would
+	}
+
 	// ATE: OK, Let's check our ASSIGNMENT state,
 	// If anything other than on a squad or guard, make them guard....
 	if ( subject.roster().team() == gbPlayerNum )

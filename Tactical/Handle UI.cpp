@@ -86,6 +86,7 @@
 #include "Queen Command.h"
 #include "Options Screen.h"
 #include "SaveLoadGame.h"
+#include "DedicatedCampaignSaveBridge.h"
 #include "Spread burst.h"
 #include "ai.h"
 #include "Game Clock.h"
@@ -1431,7 +1432,9 @@ UINT32 UIHandleEndTurn( UI_EVENT *pUIEvent )
 		// to an option setting.
 		// So no more need to have a file AutoSave.pls in you ja2 root directory
 		//if( FileExists( "..\\AutoSave.pls" ) && CanGameBeSaved() )
-		if (GetGameContext().settings().fOptions[TOPTION_USE_AUTO_SAVE] == TRUE && CanGameBeSaved() )
+		if (!IsDedicatedCampaignPersistenceRequested() &&
+			GetGameContext().settings().fOptions[TOPTION_USE_AUTO_SAVE] == TRUE &&
+			CanGameBeSaved() )
 		{
 			SetOptionsPreviousScreen(GetCurrentScreen());
 
@@ -5906,6 +5909,13 @@ UINT32 UIHandleLUIBeginLock( UI_EVENT *pUIEvent )
 	// Don't let both versions of the locks to happen at the same time!
 	// ( They are mutually exclusive )!
 	UIHandleLAEndLockOurTurn( NULL );
+
+	// The co-op server has no player's interface to lock, and the clock already
+	// stands still in turn-based combat. Not every lock is released there (a
+	// hidden interrupt leaves it), and a lock left behind holds every save.
+	extern BOOLEAN gfDedicatedServer;
+	if ( gfDedicatedServer && !is_networked && IsJa2TacticalTurnBasedCombat() )
+		return( GAME_SCREEN );
 
 	if ( !gfDisableRegionActive )
 	{

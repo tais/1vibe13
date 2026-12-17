@@ -8,6 +8,10 @@
 #include "GameSettings.h"
 #include "../Engine/Core/RandomSource.h"
 
+#include <cstdlib>
+
+class SimulationRandom;
+
 //IMPORTANT: Changing this define will invalidate the JA2 save.	If this is necessary, please ifdef your own value.
 #define MAX_PREGENERATED_NUMS 256		
 
@@ -22,6 +26,56 @@ extern bool gfMPDebugOutputRandoms;
 
 UINT32 NewRandom(UINT32 max);
 RandomSource& GetGameRandomSource();
+// Main thread only. While alive, Random() (GetGameRandomSource) draws from a
+// private stream with a fixed seed instead of the campaign stream; the
+// campaign source and GetGameSimulationRandomSource() are untouched. For the
+// world reconstruction inside a dedicated campaign load, whose campaign stream
+// is restored from the save afterwards, so reconstruction stays deterministic
+// and never advances the campaign stream. Not reentrant.
+class ScopedReconstructionRandom
+{
+public:
+	ScopedReconstructionRandom() noexcept;
+	~ScopedReconstructionRandom();
+	ScopedReconstructionRandom(const ScopedReconstructionRandom&) = delete;
+	ScopedReconstructionRandom& operator=(const ScopedReconstructionRandom&) = delete;
+	bool active() const noexcept { return active_; }
+private:
+	bool active_ = false;
+};
+
+enum class GameSimulationRandomInstallError : std::uint8_t
+{
+	None,
+	SourceAlreadyObserved,
+	AlreadyInstalled
+};
+
+// The authoritative source can be selected exactly once, before either game
+// RNG accessor has exposed the process-default legacy source. There is no reset:
+// source identity and campaign seed remain immutable for the process lifetime.
+GameSimulationRandomInstallError InstallGameSimulationRandom(
+	std::uint64_t campaignSeed) noexcept;
+SimulationRandom* GetGameSimulationRandomSource() noexcept;
+
+// A small number of authoritative legacy algorithms were written directly in
+// terms of C rand(). Keep their ordinary-game behavior byte-for-byte, while a
+// process with an installed campaign stream uses one fixed cross-platform
+// RAND_MAX-compatible domain instead.
+constexpr UINT32 CanonicalLegacyRandMaximum = 0x7fffffffu;
+
+inline UINT32 LegacyCompatibleRandomMaximum() noexcept
+{
+	return GetGameSimulationRandomSource() != nullptr ?
+		CanonicalLegacyRandMaximum : static_cast<UINT32>(RAND_MAX);
+}
+
+inline UINT32 LegacyCompatibleRandom()
+{
+	if (GetGameSimulationRandomSource() != nullptr)
+		return GetGameRandomSource().next(CanonicalLegacyRandMaximum + 1u);
+	return static_cast<UINT32>(std::rand());
+}
 
 extern GAME_EXTERNAL_OPTIONS gGameExternalOptions;
 

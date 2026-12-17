@@ -23,11 +23,15 @@
 #include "JA2 Splash.h"
 #include "GameVersion.h"
 #include "GameContext.h"
+#include "DedicatedCoopRuntime.h"
 #include "connect.h"
 #include "strategic.h"
 #include "Strategic Movement.h"
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/vfs_profile.h>
+
+#include <cstdio>
+#include <exception>
 
 #include "ub_config.h"
 
@@ -96,10 +100,19 @@ UINT32	MainMenuScreenInit( )
 	return( TRUE );
 }
 
+static void FailDedicatedMainMenuStartup(const char* reason) noexcept
+{
+	extern BOOLEAN gfDedicatedServerProcessFailed;
+	std::fprintf(stderr, "[dedicated] ERROR: %s\n", reason);
+	std::fflush(stderr);
+	gfDedicatedServerProcessFailed = TRUE;
+	gfProgramIsRunning = FALSE;
+}
+
 UINT32	MainMenuScreenHandle( )
 {
 	extern BOOLEAN gfDedicatedServer;
-	if ( gfDedicatedServer )
+	if ( gfDedicatedServer && !IsDedicatedCoopProcess() )
 	{
 		// headless host: pick Multiplayer exactly like the 'm' hotkey, once the
 		// splash (4s) and fade have certainly finished
@@ -107,8 +120,20 @@ UINT32	MainMenuScreenHandle( )
 		if ( !fDedicatedAutoMP && guiSplashStartTime + 6000 < GetJA2Clock() )
 		{
 			fDedicatedAutoMP = TRUE;
-			gbHandledMainMenu = NEW_MP_GAME;
-			HandleMainMenuInput();
+			try
+			{
+				gbHandledMainMenu = NEW_MP_GAME;
+				HandleMainMenuInput();
+			}
+			catch (const std::exception& error)
+			{
+				FailDedicatedMainMenuStartup(error.what());
+			}
+			catch (...)
+			{
+				FailDedicatedMainMenuStartup(
+					"unexpected exception entering multiplayer setup");
+			}
 		}
 	}
 	UINT32 cnt;
@@ -317,7 +342,7 @@ BOOLEAN InitMainMenu( )
 		DisableButton( iMenuButtons[ LOAD_GAME ] );
 		
 		
-	// Multiplayer is live again (RakNet-compat netshim over SDL3_net);
+	// Multiplayer uses the project-native SDL3_net transport;
 	// the button is enabled like any other.
 
 	gbHandledMainMenu = 0;

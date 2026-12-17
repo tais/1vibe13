@@ -18,9 +18,13 @@
 #include <Engine/Core/EngineHost.h>
 #include <Engine/Core/EngineHostOptions.h>
 #include <Engine/Core/EngineServiceContracts.h>
+#include <Engine/Core/DedicatedCheckpointEligibility.h>
+#include <Engine/Core/RandomConsumptionEpoch.h>
 #include <Engine/Core/RenderCommands.h>
 #include <Engine/Core/RenderSurfaceAccess.h>
+#include <Engine/Core/RuntimeRandomCheckpoint.h>
 #include <Engine/Core/ServiceCatalog.h>
+#include <Engine/Core/SimulationRandom.h>
 
 #include <array>
 #include <cstddef>
@@ -73,7 +77,9 @@ bool MakeExternalSnapshot(
 {
 	return TacticalWorldSnapshot::create(
 		epoch,
-		TacticalSectorSnapshot{9, 1, 0, true},
+		TacticalWorldDimensions{160, 160},
+		TacticalSectorSnapshot{9, 1, 0, true,
+			TacticalMapAssetKey{{'A', '9', '.', 'D', 'A', 'T'}}},
 		TacticalTurnSnapshot{true, true, 0, 12},
 		std::move(actors), snapshot) == TacticalSnapshotCreateError::None;
 }
@@ -103,7 +109,7 @@ class ExternalChunkedDeltaSink final : public RuntimeMessageSink
 {
 public:
 	ExternalChunkedDeltaSink()
-		: reassembler(TacticalWorldDeltaReassemblyLimits{4096, 128, 3}) {}
+		: reassembler(TacticalWorldDeltaReassemblyLimits{4096, 128, 1}) {}
 
 	void receiveMessage(const RuntimeMessage& message) override
 	{
@@ -191,6 +197,62 @@ inline constexpr EngineServiceContract<ExternalTypedService>
 
 int main()
 {
+	NonRewindableRandomEpoch installedConsumptionEpoch(9);
+	if (!installedConsumptionEpoch.tryAdvance(7) ||
+		installedConsumptionEpoch.value() != 16)
+		return 63;
+
+	SimulationRandom installedRandom(42);
+	const SimulationRandomResult installedRandomDraw =
+		installedRandom.tryNext(1000);
+	SimulationRandomCheckpointBytes installedRandomBytes{};
+	SimulationRandomCheckpoint installedRandomCheckpoint;
+	if (!installedRandomDraw || installedRandomDraw.value >= 1000 ||
+		!EncodeSimulationRandomCheckpoint(
+			installedRandom.checkpoint(), installedRandomBytes) ||
+		DecodeSimulationRandomCheckpoint(installedRandomBytes.data(),
+			installedRandomBytes.size(), installedRandomCheckpoint) !=
+			SimulationRandomCheckpointDecodeError::None ||
+		installedRandom.restoreCheckpoint(installedRandomCheckpoint) !=
+			SimulationRandomCheckpointError::None)
+		return 64;
+
+	DedicatedCheckpointEligibilitySnapshot installedCheckpointPolicy;
+	installedCheckpointPolicy.resumeMode = DedicatedCheckpointResumeMode::Cold;
+	installedCheckpointPolicy.commandQueue =
+		DedicatedCheckpointDrainState::Drained;
+	installedCheckpointPolicy.networkQueue =
+		DedicatedCheckpointDrainState::Drained;
+	installedCheckpointPolicy.packageQueue =
+		DedicatedCheckpointDrainState::Drained;
+	installedCheckpointPolicy.dialogueQueue =
+		DedicatedCheckpointDrainState::Drained;
+	installedCheckpointPolicy.simulation = DedicatedCheckpointRunState::Paused;
+	installedCheckpointPolicy.frameBoundary =
+		DedicatedCheckpointFrameBoundary::Committed;
+	installedCheckpointPolicy.tacticalWorldLoaded = false;
+	installedCheckpointPolicy.worldItemsLoaded = false;
+	installedCheckpointPolicy.combatActive = false;
+	installedCheckpointPolicy.autoResolveActive = false;
+	installedCheckpointPolicy.meanwhileActive = false;
+	installedCheckpointPolicy.projectileActive = false;
+	installedCheckpointPolicy.explosionActive = false;
+	installedCheckpointPolicy.dialogueActive = false;
+	installedCheckpointPolicy.realtimeAiActive = false;
+	installedCheckpointPolicy.customizableCallbackPending = false;
+	installedCheckpointPolicy.reinforcementTurnCounter = 0;
+	installedCheckpointPolicy.enemyReinforcementTurn = 0;
+	installedCheckpointPolicy.enemyReinforcementsArrived = 0;
+	installedCheckpointPolicy.militiaReinforcementTurn = 0;
+	installedCheckpointPolicy.militiaReinforcementsArrived = 0;
+	installedCheckpointPolicy.temporarySchedulesPresent = false;
+	installedCheckpointPolicy.miniEventsEnabled = false;
+	installedCheckpointPolicy.unrestrictedLuaRandomnessEnabled = false;
+	installedCheckpointPolicy.nativeModalOpen = false;
+	if (EvaluateDedicatedCheckpointEligibility(installedCheckpointPolicy) !=
+		DedicatedCheckpointEligibilityReason::None)
+		return 65;
+
 	EngineHost<> legacyBraceHost({});
 	EngineRuntime<> legacyBraceRuntime({});
 	if (legacyBraceHost.serviceCatalog().size() != 14 ||
@@ -553,6 +615,23 @@ int main()
 	const RuntimeCompatibilityFingerprint fingerprint = host.compatibilityFingerprint();
 	if (fingerprint.hex().size() != 40 ||
 		fingerprint != host.diagnostics().compatibility) return 8;
+	const RuntimeCheckpointCaptureResult capturedCheckpoint =
+		host.captureRuntimeCheckpoint();
+	if (!capturedCheckpoint ||
+		capturedCheckpoint.checkpoint.frameBoundary.nextFrameSequence != 1 ||
+		capturedCheckpoint.checkpoint.simulationTickBoundary.stepMicroseconds == 0)
+		return 66;
+	RuntimeRandomCheckpointService randomCheckpoints(host.persistence());
+	const RuntimeRandomCheckpoint savedRandomRoots{
+		fingerprint, installedRandom.checkpoint(), host.packageRandomHostSeed()};
+	std::vector<std::uint8_t> encodedRandomRoots;
+	RuntimeRandomCheckpoint loadedRandomRoots;
+	if (randomCheckpoints.encode(savedRandomRoots, encodedRandomRoots) !=
+			RuntimeRandomCheckpointSaveError::None ||
+		!randomCheckpoints.decode(encodedRandomRoots, fingerprint,
+			installedRandom.campaignSeed(), host.packageRandomHostSeed(),
+			loadedRandomRoots) || loadedRandomRoots != savedRandomRoots)
+		return 67;
 	const PackageResourceUsageSnapshot resources = host.packageResourceUsage();
 	const PackageResourceUsage* packageResources = resources.find("external.rules");
 	if (!packageResources || !packageResources->active ||
@@ -560,7 +639,11 @@ int main()
 	if (host.saveRuntimeCheckpoint("external.checkpoint") !=
 		RuntimeCheckpointSaveError::None) return 10;
 	RuntimeCheckpoint checkpoint;
-	if (!host.loadRuntimeCheckpoint("external.checkpoint", checkpoint) ||
+	const RuntimeCheckpointLoadResult checkpointLoaded =
+		host.loadRuntimeCheckpoint("external.checkpoint", checkpoint);
+	if (!checkpointLoaded ||
+		checkpointLoaded.storedVersion != RuntimeCheckpointService::CurrentVersion ||
+		!checkpointLoaded.hasDeterministicBoundary ||
 		checkpoint.activePackages.size() != 1 ||
 		checkpoint.activePackages[0].id != "external.rules") return 11;
 	const PackageSaveArchive externalPackageState{fingerprint,
@@ -605,6 +688,11 @@ int main()
 			std::vector<std::uint8_t>({1, 2, 3}) ||
 		!host.validatePackageSaveState(capturedExternalState.snapshot) ||
 		!host.restorePackageSaveState(capturedExternalState.snapshot)) return 14;
+	PackageRandomTransaction externalRandomTransaction =
+		host.beginPackageRandomTransaction();
+	if (!host.hasActiveStatefulPackageSaveState() ||
+		!externalRandomTransaction || !externalRandomTransaction.rollback())
+		return 66;
 	const TacticalCommandSubmissionResult commandRequest =
 		package.commandBinding()
 			? package.commandBinding().client.submit(
@@ -765,13 +853,13 @@ int main()
 		{currentActor, previousEarlierActor}, current)) return 17;
 
 	TacticalWorldDelta delta;
-	if (DiffTacticalWorldSnapshots(previous, current, 3, delta) !=
+	if (DiffTacticalWorldSnapshots(previous, current, 1, delta) !=
 		TacticalWorldDiffResult::Success ||
 		delta.previousEpoch != 41 || delta.currentEpoch != 41 ||
-		delta.events.size() != 3 ||
-		!std::holds_alternative<TacticalActorMovedEvent>(delta.events[0]) ||
-		!std::holds_alternative<TacticalActorStanceChangedEvent>(delta.events[1]) ||
-		!std::holds_alternative<TacticalActorVitalsChangedEvent>(delta.events[2])) return 18;
+		delta.events.size() != 1 ||
+		!std::holds_alternative<TacticalActorUpdatedEvent>(delta.events[0]) ||
+		std::get<TacticalActorUpdatedEvent>(delta.events[0]).actor !=
+			currentActor) return 18;
 
 	std::vector<std::uint8_t> encodedDelta;
 	TacticalWorldDelta decodedDelta;
@@ -780,12 +868,12 @@ int main()
 		DecodeTacticalWorldDelta(encodedDelta, decodedDelta) !=
 		TacticalWorldDeltaDecodeResult::Success ||
 		decodedDelta.events.size() != delta.events.size() ||
-		std::get<TacticalActorMovedEvent>(decodedDelta.events[0]).currentGrid != 1211 ||
-		std::get<TacticalActorVitalsChangedEvent>(decodedDelta.events[2]).currentLife != 79)
+		std::get<TacticalActorUpdatedEvent>(decodedDelta.events[0]).actor.grid != 1211 ||
+		std::get<TacticalActorUpdatedEvent>(decodedDelta.events[0]).actor.life != 79)
 		return 19;
 
 	MemoryTacticalWorldService tacticalSource;
-	TacticalWorldObserver observer(tacticalSource, TacticalWorldObserverLimits{2, 3});
+	TacticalWorldObserver observer(tacticalSource, TacticalWorldObserverLimits{2, 1});
 	tacticalSource.publish(previous);
 	if (observer.update() != TacticalWorldObserverUpdateResult::PublishedBaseline)
 		return 20;
@@ -799,7 +887,7 @@ int main()
 		return 22;
 	const TacticalWorldPublicationView publication = observer.latest();
 	if (!publication || publication.status != TacticalWorldPublicationStatus::Delta ||
-		publication.serial != 2 || publication.delta->events.size() != 3)
+		publication.serial != 2 || publication.delta->events.size() != 1)
 		return 23;
 
 	RuntimeMessageBus messages(2, 4096);
@@ -807,7 +895,7 @@ int main()
 	if (messages.addSink(sink) != RuntimeMessageSinkRegistrationError::None)
 		return 24;
 	TacticalWorldDeltaPublisher publisher(
-		messages, TacticalWorldDeltaPublishLimits{3, 4096});
+		messages, TacticalWorldDeltaPublishLimits{1, 4096});
 	PreparedTacticalWorldDeltaMessage preparedPublication;
 	if (publisher.prepare(*publication.delta, preparedPublication) !=
 		TacticalWorldDeltaPublishError::None) return 25;
@@ -821,7 +909,7 @@ int main()
 		sink.topic != TacticalWorldDeltaMessageTopic ||
 		sink.source != TacticalWorldDeltaMessageSource ||
 		sink.decodeResult != TacticalWorldDeltaDecodeResult::Success ||
-		sink.delta.events.size() != 3) return 26;
+		sink.delta.events.size() != 1) return 26;
 
 	RuntimeMessageBus chunkMessages(
 		2, TacticalWorldDeltaChunkHeaderBytes + 8);
@@ -831,7 +919,7 @@ int main()
 	TacticalWorldDeltaPublisher chunkPublisher(
 		chunkMessages,
 		TacticalWorldDeltaPublishLimits{
-			3, TacticalWorldDeltaChunkHeaderBytes + 8, 4096, 128});
+			1, TacticalWorldDeltaChunkHeaderBytes + 8, 4096, 128});
 	PreparedTacticalWorldDeltaBatch chunkBatch;
 	if (chunkPublisher.prepareBatch(*publication.delta, 1, chunkBatch) !=
 			TacticalWorldDeltaPublishError::None || !chunkBatch.chunked)

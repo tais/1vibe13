@@ -18,6 +18,7 @@
 #include <string.h>
 #include <cstdio>
 #include <csignal>
+#include <filesystem>
 #include <stdexcept>
 #include <Engine/Core/SubsystemRuntime.h>
 #ifdef _WIN32
@@ -39,6 +40,12 @@
 #include "Utilities.h"
 #include "structure.h"
 #include "GameSettings.h"
+#include "GameContext.h"
+#include "DedicatedCoopRuntime.h"
+#include "DedicatedServerOptions.h"
+#include "FullEngineCoopClientOptions.h"
+#include "FullEngineCoopClientPresentationRuntime.h"
+#include "FullEngineCoopClientRuntime.h"
 #include "PackageHost.h"
 #include "RuntimeReportHost.h"
 #include "video.h"
@@ -66,6 +73,7 @@ static void MAGIC(std::string const& aarrrrgggh = "")
 {}
 
 static bool			s_VfsIsInitialized = false;
+static volatile std::sig_atomic_t s_TerminationRequested = 0;
 static std::list<vfs::Path> vfs_config_ini;
 static PackageStartupOptions s_packageStartupOptions;
 
@@ -73,6 +81,55 @@ static bool			s_DebugKeyboardInput = false;
 static vfs::Path	s_CodePage;
 
 static vfs::FileLogger *vfslog = NULL;
+
+extern BOOLEAN gfDedicatedServer;
+extern BOOLEAN gfDedicatedServerProcessFailed;
+
+static void RequestProcessTermination(int) noexcept
+{
+	// Counted: a second signal forces the stop (see TerminationEndsFrameLoop).
+	s_TerminationRequested = s_TerminationRequested < 2 ? s_TerminationRequested + 1 : 2;
+}
+
+static bool ProcessTerminationRequested() noexcept
+{
+	return s_TerminationRequested != 0;
+}
+
+// A dedicated co-op server standing in a secured sector first takes the shared
+// return to the strategic map, so its final checkpoint keeps the sector's
+// progress; a second signal stops at once.
+static bool TerminationEndsFrameLoop() noexcept
+{
+	if (!ProcessTerminationRequested()) return false;
+	return !IsDedicatedCoopProcess() ||
+		!GetDedicatedCoopRuntime().deferStopForSecuredSectorReturn(s_TerminationRequested > 1);
+}
+
+static int ProcessFailureExitStatus() noexcept
+{
+	return gfDedicatedServer || IsFullEngineCoopClientProcess() ? 2 : 0;
+}
+
+static void CloseClientAfterStoppedPlatform() noexcept
+{
+	if (!IsFullEngineCoopClientProcess()) return;
+	FullEngineCoopClientRuntime& runtime =
+		GetFullEngineCoopClientRuntime();
+	runtime.stopTransport();
+	runtime.closeAfterVfs();
+}
+
+static void ShutdownClientForFatalExit() noexcept
+{
+	if (!IsFullEngineCoopClientProcess()) return;
+	// If SubsystemRuntime acquired the lease, SGPExit orders composition,
+	// GameContext, VFS, then lease teardown. If startup failed before that
+	// handoff, the explicit close below releases the still-early lease.
+	try { SGPExit(); }
+	catch (...) {}
+	CloseClientAfterStoppedPlatform();
+}
 
 int		iWindowedMode;
 
@@ -83,7 +140,8 @@ static void SHOWEXCEPTION(sgp::Exception& ex)
 	}
 	catch(sgp::Exception &ex2) {
 		SGP_ERROR(ex2.what());
-		exit(0);
+		ShutdownClientForFatalExit();
+		exit(ProcessFailureExitStatus());
 	}
 }
 
@@ -94,31 +152,37 @@ static void SHOWEXCEPTION(vfs::Exception& ex)
 	}
 	catch(vfs::Exception &ex2) {
 		SGP_ERROR(ex2.what());
-		exit(0);
+		ShutdownClientForFatalExit();
+		exit(ProcessFailureExitStatus());
 	}
 }
 
 #define HANDLE_FATAL_ERROR \
 	catch(sgp::Exception &ex){ \
 		SGP_ERROR(ex.what()); \
+		ShutdownClientForFatalExit(); \
 		FatalError((const STR8)ex.what()); \
-		exit(0); } \
+		exit(ProcessFailureExitStatus()); } \
 	catch(vfs::Exception &ex){ \
 		SGP_ERROR(ex.what()); \
+		ShutdownClientForFatalExit(); \
 		FatalError((const STR8)ex.getExceptionString().utf8().c_str()); \
-		exit(0); } \
+		exit(ProcessFailureExitStatus()); } \
 	catch(std::exception &ex){ \
 		SGP_ERROR(ex.what()); \
+		ShutdownClientForFatalExit(); \
 		FatalError((const STR8)ex.what()); \
-		exit(0); } \
+		exit(ProcessFailureExitStatus()); } \
 	catch(const char* msg){ \
 		SGP_ERROR(msg); \
+		ShutdownClientForFatalExit(); \
 		FatalError((const STR8)msg); \
-		exit(0); } \
+		exit(ProcessFailureExitStatus()); } \
 	catch(...){ \
 		SGP_ERROR("Caught undefined exception"); \
+		ShutdownClientForFatalExit(); \
 		FatalError("Caught undefined exception"); \
-		exit(0); }
+		exit(ProcessFailureExitStatus()); }
 
 
 extern UINT32		MemDebugCounter;
@@ -141,6 +205,7 @@ static bool CallGameLoop(bool wait);
 // Dedicated multiplayer host: --dedicated runs the full game headless on
 // SDL's offscreen/dummy drivers; the MP screens auto-drive to the lobby.
 BOOLEAN gfDedicatedServer = FALSE;
+BOOLEAN gfDedicatedServerProcessFailed = FALSE;
 
 // Argv cached for PopulateSectionFromCommandLine.
 static int    g_argc = 0;
@@ -415,7 +480,34 @@ bool InitializeVirtualFileSystemBoundary()
 {
 	try
 	{
-		if (!vfs_init::initVirtualFileSystem(vfs_config_ini))
+		bool initialized = false;
+		if (IsDedicatedCoopProcess())
+		{
+			const std::filesystem::path& profile =
+				GetDedicatedCoopRuntime().profileDirectory();
+			if (profile.empty()) return false;
+			vfs_init::WritableProfileOverride replacement;
+			replacement.name = L"_DEDICATED_CAMPAIGN";
+			replacement.root = vfs::String(profile.c_str());
+			initialized = vfs_init::initVirtualFileSystem(
+				vfs_config_ini, replacement);
+		}
+		else if (IsFullEngineCoopClientProcess())
+		{
+			const std::filesystem::path& profile =
+				GetFullEngineCoopClientRuntime().profileDirectory();
+			if (profile.empty()) return false;
+			vfs_init::WritableProfileOverride replacement;
+			replacement.name = L"_COOP_CLIENT_CAMPAIGN";
+			replacement.root = vfs::String(profile.c_str());
+			initialized = vfs_init::initVirtualFileSystem(
+				vfs_config_ini, replacement);
+		}
+		else
+		{
+			initialized = vfs_init::initVirtualFileSystem(vfs_config_ini);
+		}
+		if (!initialized)
 		{
 			ShutdownVirtualFileSystemBoundary();
 			return false;
@@ -456,6 +548,40 @@ bool InitializePackageBoundary()
 	throw std::runtime_error(message);
 }
 
+void ConfigureLegacyExclusiveVirtualLocations()
+{
+	getVFS()->getVirtualLocation(vfs::Path("Temp"), true)->
+		setIsExclusive(true);
+	getVFS()->getVirtualLocation(vfs::Path("ShadeTables"), true)->
+		setIsExclusive(true);
+	getVFS()->getVirtualLocation(
+		vfs::Path(pMessageStrings[MSG_SAVEDIRECTORY] + 3), true)->
+		setIsExclusive(true);
+	getVFS()->getVirtualLocation(
+		vfs::Path(pMessageStrings[MSG_MPSAVEDIRECTORY] + 3), true)->
+		setIsExclusive(true);
+}
+
+bool InitializeCoopContentManifestBoundary()
+{
+	// Package profiles are complete, but legacy game initialization has not yet
+	// had a chance to create visual caches in the private writable profile. Keep
+	// this as a separate transactional subsystem: if capture fails, the already
+	// active package boundary is still guaranteed to participate in rollback.
+	// Configure the legacy runtime namespaces first: a resumed profile may
+	// already contain their checkpointed cache/sidecar files, and bfVFS makes
+	// installed bytes below these exclusive locations semantically unreachable.
+	if (IsDedicatedCoopProcess() || IsFullEngineCoopClientProcess())
+		ConfigureLegacyExclusiveVirtualLocations();
+	if (IsDedicatedCoopProcess())
+		return GetDedicatedCoopRuntime().
+			captureContentManifestAfterPackageMount();
+	if (IsFullEngineCoopClientProcess())
+		return GetFullEngineCoopClientRuntime().
+			captureContentManifestAfterPackageMount();
+	return true;
+}
+
 void ShutdownPackageBoundary()
 {
 	const PackageHostShutdownResult result = ShutdownStartupDataPackages();
@@ -470,12 +596,7 @@ void ShutdownPackageBoundary()
 
 bool InitializeLegacyContentBoundary()
 {
-	getVFS()->getVirtualLocation(vfs::Path("Temp"),true)->setIsExclusive(true);
-	getVFS()->getVirtualLocation(vfs::Path("ShadeTables"),true)->setIsExclusive(true);
-	getVFS()->getVirtualLocation(
-		vfs::Path(pMessageStrings[MSG_SAVEDIRECTORY]+3),true)->setIsExclusive(true);
-	getVFS()->getVirtualLocation(
-		vfs::Path(pMessageStrings[MSG_MPSAVEDIRECTORY]+3),true)->setIsExclusive(true);
+	ConfigureLegacyExclusiveVirtualLocations();
 
 	if(!sp_force_load_jsd_xml_file.empty())
 	{
@@ -550,6 +671,24 @@ void ShutdownGameBoundary()
 SubsystemRuntime& GetStandardGamingPlatformRuntime()
 {
 	static SubsystemRuntime runtime({
+		SubsystemDefinition{"dedicated campaign lease",
+			[] {
+				return !IsDedicatedCoopProcess() ||
+					GetDedicatedCoopRuntime().prepared();
+			},
+			[] {
+				if (IsDedicatedCoopProcess())
+					GetDedicatedCoopRuntime().close();
+			}, 140},
+		SubsystemDefinition{"full-engine co-op client campaign lease",
+			[] {
+				return !IsFullEngineCoopClientProcess() ||
+					GetFullEngineCoopClientRuntime().prepared();
+			},
+			[] {
+				if (IsFullEngineCoopClientProcess())
+					GetFullEngineCoopClientRuntime().closeAfterVfs();
+			}, 140},
 		SubsystemDefinition{"SDL",
 			[] {
 				if (SDL_WasInit(SDL_INIT_VIDEO)) return true;
@@ -558,6 +697,12 @@ SubsystemRuntime& GetStandardGamingPlatformRuntime()
 				return false;
 			},
 			[] { SDL_Quit(); }, 125},
+		SubsystemDefinition{"dedicated co-op admission transport",
+			[] { return true; },
+			[] {
+				if (IsDedicatedCoopProcess())
+					GetDedicatedCoopRuntime().stopAdmissionTransport();
+			}, 124},
 		SubsystemDefinition{"debug",
 			[] {
 				if (!InitializeDebugManager()) return false;
@@ -600,10 +745,13 @@ SubsystemRuntime& GetStandardGamingPlatformRuntime()
 		SubsystemDefinition{"virtual file system",
 			InitializeVirtualFileSystemBoundary,
 			ShutdownVirtualFileSystemBoundary, 130},
-		SubsystemDefinition{"data packages",
-			InitializePackageBoundary,
-			ShutdownPackageBoundary, 10},
-		SubsystemDefinition{"legacy content",
+			SubsystemDefinition{"data packages",
+				InitializePackageBoundary,
+				ShutdownPackageBoundary, 10},
+			SubsystemDefinition{"co-op installed content manifest",
+				InitializeCoopContentManifestBoundary,
+				[] {}, 5},
+			SubsystemDefinition{"legacy content",
 			InitializeLegacyContentBoundary,
 			[] {}, 55},
 		SubsystemDefinition{"clock",
@@ -623,23 +771,48 @@ SubsystemRuntime& GetStandardGamingPlatformRuntime()
 			[] { ShutdownMusicLists(); }, 20},
 		SubsystemDefinition{"game",
 			InitializeGameBoundary,
-			ShutdownGameBoundary, 0}});
+			ShutdownGameBoundary, 0},
+		// Equal-order boundaries stop in reverse initialization order.  This
+		// no-op startup entry is deliberately last so a registered tactical
+		// RuntimeMessageBus sink is detached while GameContext is still alive,
+		// including exit()-driven fatal teardown that bypasses main's tail.
+		SubsystemDefinition{"dedicated co-op tactical composition",
+			[] { return true; },
+			[] {
+				if (IsDedicatedCoopProcess())
+					(void)GetDedicatedCoopRuntime()
+						.detachTacticalComposition();
+			}, 0},
+		// This entry is later than game at the same order, so it detaches the
+		// client socket, synchronizer, and passive replica before GameContext.
+		// SDL and the private VFS profile remain alive until their own boundaries.
+		SubsystemDefinition{"full-engine co-op client composition",
+			[] { return true; },
+			[] {
+				if (IsFullEngineCoopClientProcess())
+				{
+					// Renderer proxies own tile/animation resources and must be
+					// detached before transport drops their source identity and
+					// before the later game boundary destroys tactical services.
+					ShutdownFullEngineCoopClientPresentation();
+					GetFullEngineCoopClientRuntime().stopTransport();
+				}
+			}, 0}});
 	return runtime;
 }
 }
 
 BOOLEAN InitializeStandardGamingPlatform(void)
 {
-	if (!s_ExitHandlerRegistered)
-	{
-		if (atexit(SafeSGPExit) != 0) return FALSE;
-		s_ExitHandlerRegistered = true;
-	}
+	// Construct the runtime before startup. SafeSGPExit is registered only after
+	// startup has constructed every subsystem-owned function static, so reverse
+	// atexit ordering stops the live runtime before any of those destructors.
+	SubsystemRuntime& runtime = GetStandardGamingPlatformRuntime();
 
 	// Second, read in settings
 	GetRuntimeSettings( );
 	const SubsystemStartResult result =
-		GetStandardGamingPlatformRuntime().start();
+		runtime.start();
 	if (result.callbackException)
 	{
 		if (result.rollback.callbackFailures != 0)
@@ -661,6 +834,15 @@ BOOLEAN InitializeStandardGamingPlatform(void)
 			name, result.started, result.rollback.stopped,
 			result.rollback.callbackFailures);
 		return FALSE;
+	}
+	if (!s_ExitHandlerRegistered)
+	{
+		if (atexit(SafeSGPExit) != 0)
+		{
+			(void)runtime.stop();
+			return FALSE;
+		}
+		s_ExitHandlerRegistered = true;
 	}
 	return TRUE;
 }
@@ -1098,7 +1280,11 @@ void ShutdownWithErrorBox(const CHAR8 *pcMessage)
 	strncpy(gzErrorMsg, pcMessage, 255);
 	gzErrorMsg[255]='\0';
 	gfIgnoreMessages=TRUE;
-
+	if (gfDedicatedServer)
+	{
+		gfDedicatedServerProcessFailed = TRUE;
+		exit(2);
+	}
 	exit(0);
 }
 
@@ -1192,6 +1378,16 @@ static void PopulateSectionFromCommandLine(vfs::PropertyContainer& oProps,
 // portably wants a signal handler hooked up via SDL_SetSignalHandler;
 // that's a future cleanup.
 
+static bool StopDedicatedProcessAfterException(const char* reason) noexcept
+{
+	if (!gfDedicatedServer) return false;
+	std::fprintf(stderr, "[dedicated] fatal game-loop exception: %s\n", reason);
+	std::fflush(stderr);
+	gfDedicatedServerProcessFailed = TRUE;
+	gfProgramIsRunning = FALSE;
+	return true;
+}
+
 static void SGPGameLoop()
 {
 	try
@@ -1201,28 +1397,38 @@ static void SGPGameLoop()
 	catch(sgp::Exception &ex)
 	{
 		std::fprintf(stderr, "[SGPGameLoop] sgp::Exception: %s\n", ex.what()); std::fflush(stderr);
+		if (StopDedicatedProcessAfterException(ex.what())) return;
 		SGP_ERROR(ex.what());
 		SHOWEXCEPTION(ex);
 	}
 	catch(vfs::Exception &ex)
 	{
 		std::fprintf(stderr, "[SGPGameLoop] vfs::Exception: %s\n", ex.what()); std::fflush(stderr);
+		if (StopDedicatedProcessAfterException(ex.what())) return;
 		SGP_ERROR(ex.what());
 		SHOWEXCEPTION(ex);
 	}
 	catch(std::exception &ex)
 	{
 		std::fprintf(stderr, "[SGPGameLoop] std::exception: %s\n", ex.what()); std::fflush(stderr);
+		if (StopDedicatedProcessAfterException(ex.what())) return;
 		sgp::Exception nex(ex.what());
 		SGP_ERROR(nex.what());
 		SHOWEXCEPTION(nex);
 	}
 	catch(const char* msg)
 	{
-		std::fprintf(stderr, "[SGPGameLoop] const char*: %s\n", msg); std::fflush(stderr);
-		sgp::Exception ex(msg);
+		const char* safeMessage = msg ? msg : "null const-char exception";
+		std::fprintf(stderr, "[SGPGameLoop] const char*: %s\n", safeMessage); std::fflush(stderr);
+		if (StopDedicatedProcessAfterException(safeMessage)) return;
+		sgp::Exception ex(safeMessage);
 		SGP_ERROR(ex.what());
 		SHOWEXCEPTION(ex);
+	}
+	catch (...)
+	{
+		if (StopDedicatedProcessAfterException("unknown exception")) return;
+		throw;
 	}
 }
 
@@ -1304,16 +1510,38 @@ int main(int argc, char** argv)
 	g_argc = argc;
 	g_argv = argv;
 
-	for (int i = 1; i < argc; ++i) {
-		if (SDL_strcasecmp(argv[i], "--dedicated") == 0) {
-			gfDedicatedServer = TRUE;
-			SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
-			SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
-			SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
-			std::printf("[dedicated] headless multiplayer host mode\n");
-			std::fflush(stdout);
-			break;
-		}
+	const DedicatedServerOptionParseResult dedicated =
+		ParseDedicatedServerOptions(argc, argv);
+	if (!dedicated)
+	{
+		std::fprintf(stderr, "[dedicated] invalid options: %s%s%s\n",
+			DedicatedServerOptionErrorName(dedicated.error),
+			dedicated.argument.empty() ? "" : " near ",
+			dedicated.argument.c_str());
+		return 2;
+	}
+	InstallDedicatedServerOptions(dedicated.options);
+	const FullEngineCoopClientOptionParseResult coopClient =
+		ParseFullEngineCoopClientOptions(argc, argv);
+	if (!coopClient)
+	{
+		std::fprintf(stderr, "[co-op client] invalid options: %s%s%s\n",
+			FullEngineCoopClientOptionErrorName(coopClient.error),
+			coopClient.argument.empty() ? "" : " near ",
+			coopClient.argument.c_str());
+		return 2;
+	}
+	InstallFullEngineCoopClientOptions(coopClient.options);
+	if (dedicated.options.enabled)
+	{
+		gfDedicatedServer = TRUE;
+		SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+		SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
+		SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
+		std::printf("[dedicated] full-engine %s host mode\n",
+			dedicated.options.mode == DedicatedServerMode::Coop
+				? "persistent co-op" : "PvP");
+		std::fflush(stdout);
 	}
 
 	// Working-directory rescue. A bare executable launched from Finder (macOS) or
@@ -1371,14 +1599,56 @@ int main(int argc, char** argv)
 		cmdline += argv[i];
 	}
 
-	// Make Ctrl+C / SIGTERM tear the game down cleanly instead of
-	// requiring a force-quit if the SDL3 window stops responding.
-	std::signal(SIGINT,  [](int){ gfProgramIsRunning = FALSE; });
-	std::signal(SIGTERM, [](int){ gfProgramIsRunning = FALSE; });
+	// Signal handlers only publish a signal-safe request. The main thread owns
+	// transport shutdown today and will own the final campaign checkpoint; no
+	// game, allocator, filesystem, or network code may run in signal context.
+	std::signal(SIGINT, RequestProcessTermination);
+	std::signal(SIGTERM, RequestProcessTermination);
+
+	if (IsDedicatedCoopProcess() &&
+		!GetDedicatedCoopRuntime().prepareEarly())
+	{
+		DedicatedCoopRuntime& runtime = GetDedicatedCoopRuntime();
+		const CoopRuntimeFailureDiagnostic& diagnostic =
+			runtime.failureDiagnostic();
+		std::fprintf(stderr,
+			"[dedicated] co-op campaign preparation failed: %s; "
+			"stage=%s; reason=%s; detail=%s; endpoint=%s:%u\n",
+			DedicatedCoopRuntimeErrorName(
+				GetDedicatedCoopRuntime().error()),
+			diagnostic.stage(), diagnostic.reason(), diagnostic.detail(),
+			runtime.bindAddress()[0] != '\0' ? runtime.bindAddress() :
+				"<unavailable>",
+			static_cast<unsigned>(runtime.bindPort()));
+		GetDedicatedCoopRuntime().close();
+		return 2;
+	}
 
 	if (!SDL_Init(SDL_INIT_VIDEO)) {
 		std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+		if (IsDedicatedCoopProcess()) GetDedicatedCoopRuntime().close();
 		return 1;
+	}
+	if (IsFullEngineCoopClientProcess() &&
+		!GetFullEngineCoopClientRuntime().prepareEarly(
+			ProcessTerminationRequested))
+	{
+		FullEngineCoopClientRuntime& runtime =
+			GetFullEngineCoopClientRuntime();
+		const CoopRuntimeFailureDiagnostic& diagnostic =
+			runtime.failureDiagnostic();
+		std::fprintf(stderr,
+			"[co-op client] campaign bootstrap failed: %s; "
+			"stage=%s; reason=%s; detail=%s; endpoint=%s:%u\n",
+			FullEngineCoopClientRuntimeErrorName(
+				GetFullEngineCoopClientRuntime().error()),
+			diagnostic.stage(), diagnostic.reason(), diagnostic.detail(),
+			runtime.serverHost()[0] != '\0' ? runtime.serverHost() :
+				"<unavailable>",
+			static_cast<unsigned>(runtime.serverPort()));
+		GetFullEngineCoopClientRuntime().closeAfterVfs();
+		SDL_Quit();
+		return 2;
 	}
 
 	FastDebugMsg("Initializing Random");
@@ -1388,10 +1658,19 @@ int main(int argc, char** argv)
 	gzCommandLine[99] = '\0';
 	ProcessJa2CommandLineBeforeInitialization((CHAR8*)cmdline.c_str());
 
-	if (!HandleJA2CDCheck()) return 0;
+	if (!HandleJA2CDCheck())
+	{
+		CloseClientAfterStoppedPlatform();
+		if (IsFullEngineCoopClientProcess()) SDL_Quit();
+		return ProcessFailureExitStatus();
+	}
 
 	try {
-		if (!InitializeStandardGamingPlatform()) return 0;
+		if (!InitializeStandardGamingPlatform())
+		{
+			CloseClientAfterStoppedPlatform();
+			return ProcessFailureExitStatus();
+		}
 	}
 	HANDLE_FATAL_ERROR
 
@@ -1412,7 +1691,7 @@ int main(int argc, char** argv)
 	// message pump used to: events feed input.cpp's queue (via
 	// SgpHandleSDLEvent), CallGameLoop runs one tick of game logic
 	// each iteration. The video manager's RefreshScreen presents.
-	while (gfProgramIsRunning) {
+	while (gfProgramIsRunning && !TerminationEndsFrameLoop()) {
 		SDL_Event event;
 		while (SDL_PollEvent(&event)) {
 			// Opt-in mouse-coordinate diagnostics (set JA2_MOUSE_DEBUG): dump
@@ -1473,7 +1752,48 @@ int main(int argc, char** argv)
 		}
 	}
 
+	gfProgramIsRunning = FALSE;
+	if (IsDedicatedCoopProcess())
+	{
+		DedicatedCoopRuntime& runtime = GetDedicatedCoopRuntime();
+		// An exception may leave legacy globals partially mutated even though
+		// FrameDriver correctly unwinds its in-frame marker.  Preserve the last
+		// known-good checkpoint on every failed process and only finalize after a
+		// cleanly completed loop.
+		if (gfDedicatedServerProcessFailed)
+			runtime.stopAdmissionTransport();
+		else if (runtime.campaignEntered() &&
+			!runtime.shutdownAtCommittedBoundary(GetGameContext()))
+		{
+			const CoopRuntimeFailureDiagnostic& diagnostic =
+				runtime.failureDiagnostic();
+			std::fprintf(stderr,
+				"[dedicated] final co-op checkpoint failed: %s; "
+				"stage=%s; reason=%s; detail=%s; endpoint=%s:%u\n",
+				DedicatedCoopRuntimeErrorName(
+					GetDedicatedCoopRuntime().error()),
+				diagnostic.stage(), diagnostic.reason(), diagnostic.detail(),
+				runtime.bindAddress()[0] != '\0' ? runtime.bindAddress() :
+					"<unavailable>",
+				static_cast<unsigned>(runtime.bindPort()));
+			gfDedicatedServerProcessFailed = TRUE;
+		}
+	}
+	else if (is_networked)
+	{
+		// Keep the listener and local transitional host client alive until the
+		// frame loop has stopped, then close both before game/VFS teardown.
+		client_disconnect();
+		server_disconnect();
+	}
+
 	FastDebugMsg("Exiting Game");
-	// SGPExit() runs via atexit() registered in InitializeStandardGamingPlatform.
-	return 0;
+	const int exitStatus = gfDedicatedServerProcessFailed ||
+		(IsFullEngineCoopClientProcess() &&
+			GetFullEngineCoopClientRuntime().failed()) ? 2 : 0;
+	// Normal return performs deterministic teardown while every function-local
+	// static is still alive. The registered atexit fallback is exact-once and
+	// remains for fatal exit() paths.
+	SGPExit();
+	return exitStatus;
 }

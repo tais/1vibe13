@@ -1,3 +1,4 @@
+#include "DedicatedCoopAttack.h"
 #include "TacticalActorBattleSounds.h"
 #include "TacticalActorDamageResolution.h"
 	#include "CampaignApplicationPolicy.h"
@@ -1475,9 +1476,11 @@ BOOLEAN FireWeapon( TacticalActor *pSoldier , INT32 sTargetGridNo )
 			break;
 		case IC_BLADE:
 
+			RecordDedicatedCoopAttackStrike( *pSoldier, pSoldier->attackSelection().weapon() );
 			UseBlade( pSoldier, sTargetGridNo );
 			break;
 		case IC_PUNCH:
+			RecordDedicatedCoopAttackStrike( *pSoldier, pSoldier->attackSelection().weapon() );
 			UseHandToHand( pSoldier, sTargetGridNo, FALSE );
 			break;
 
@@ -4942,6 +4945,12 @@ BOOLEAN UseThrown( TacticalActor *pSoldier, INT32 sTargetGridNo )
 
 	HandleSoldierThrowItem(pSoldier, pSoldier->targeting().gridNo());
 	pSoldier->inventory()[HANDPOS].RemoveObjectsFromStack(1);
+	// The pending throw is one item: the copy taken for the ballistics holds the
+	// whole hand stack, and a throw halted before launch returns that copy to the
+	// inventory, which already lost the thrown item above.
+	if (OBJECTTYPE* thrown = pSoldier->pendingItem().object())
+		if (thrown->ubNumberOfObjects > 1)
+			thrown->RemoveObjectsFromStack(thrown->ubNumberOfObjects - 1);
 
 	return( TRUE );
 }
@@ -5165,7 +5174,7 @@ BOOLEAN UseLauncher( TacticalActor *pSoldier, INT32 sTargetGridNo )
 	// OJW - 20091002 - Explosives
 	if (is_networked && is_client)
 	{
-		if (pSoldier->roster().team() == 0 || (pSoldier->roster().team() == 1 && is_server))
+		if (IsLocallyControlledMultiplayerActor(pSoldier))
 		{
 			send_grenade( pSoldier->pendingItem().object(), pSoldier->pendingItem().throwParameters()->dLifeSpan,	pSoldier->pendingItem().throwParameters()->dX, pSoldier->pendingItem().throwParameters()->dY, pSoldier->pendingItem().throwParameters()->dZ, pSoldier->pendingItem().throwParameters()->dForceX, pSoldier->pendingItem().throwParameters()->dForceY, pSoldier->pendingItem().throwParameters()->dForceZ, sTargetGridNo, pSoldier->identity().id(), pSoldier->pendingItem().throwParameters()->ubActionCode, pSoldier->pendingItem().throwParameters()->uiActionData, iID, false);
 		}
@@ -9912,6 +9921,13 @@ BOOLEAN IsGunBurstCapable(OBJECTTYPE* pObject, BOOLEAN fNotify, TacticalActor* p
 
 void HandleTacticalEffectsOfEquipmentChange( TacticalActor *pSoldier, UINT32 uiInvPos, UINT16 usOldItem, UINT16 usNewItem )
 {
+	(void)TryHandleTacticalEffectsOfEquipmentChange(
+		pSoldier, uiInvPos, usOldItem, usNewItem);
+}
+
+SimulationCommandDispatchResult TryHandleTacticalEffectsOfEquipmentChange(
+	TacticalActor *pSoldier, UINT32 uiInvPos, UINT16 usOldItem, UINT16 usNewItem)
+{
 #ifdef ADB_TODO
 	SetBurstAndAutoFireMode(pSoldier, GetWeaponMode(&pSoldier->inventory()[uiInvPos]));
 #endif
@@ -9920,7 +9936,7 @@ void HandleTacticalEffectsOfEquipmentChange( TacticalActor *pSoldier, UINT32 uiI
 	(void)ResolveEquipmentTacticalWeaponConfiguration(
 		*pSoldier, uiInvPos, usOldItem, usNewItem,
 		configuration, completesHandItemChange);
-	(void)TryDispatchSystemApplyWeaponConfigurationCommand(
+	return TryDispatchSystemApplyWeaponConfigurationCommand(
 		GetJa2TacticalEntityId(*pSoldier), configuration,
 		TacticalWeaponConfigurationCause::EquipmentChanged,
 		TacticalWeaponConfigurationPostApplyPolicy::None,
@@ -12427,6 +12443,12 @@ extern BOOLEAN	IsRoofPresentAtGridNo( INT32 sGridNo );
 // Flugente: fire item from A to B (intended for mortarshells and launchable grenades)
 BOOLEAN ArtilleryStrike( UINT16 usItem, SoldierID ubOwnerID, UINT32 usStartingGridNo, UINT32 usTargetMapPos )
 {
+	// Delayed artillery waves do not have a legacy multiplayer action ID or
+	// replay/continuation protocol. Refuse the low-level path as a final guard so
+	// scripted and chain-triggered callers cannot create peer-local shells.
+	if (is_networked)
+		return FALSE;
+
 	FLOAT				dForce, dDegrees;
 	INT16				sDestX, sDestY, sSrcX, sSrcY;
 	vector_3			vForce, vDirNormal;	

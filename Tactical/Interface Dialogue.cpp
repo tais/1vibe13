@@ -100,6 +100,14 @@
 #ifndef _DEBUG
 #include "Cheats.h"
 #endif
+#include "DedicatedServerOptions.h"
+
+namespace
+{
+// Set by the deferred co-op NPC_ACTION_GOTO_HIDEOUT; taken by the runtime.
+BOOLEAN gfDedicatedCoopHideoutRequested = FALSE;
+BOOLEAN gfDedicatedCoopLeaveHideoutRequested = FALSE;
+}
 
 //forward declarations of common classes to eliminate includes
 class OBJECTTYPE;
@@ -2107,6 +2115,27 @@ void HandleNPCDoAction( UINT8 ubTargetNPC, UINT16 usActionCode, UINT8 ubQuoteNum
 				AddExitGridToWorld( gModSettings.iHideoutEntryGrid, &ExitGrid );
 				ApplyMapChangesToMapTempFile( FALSE );
 
+				if ( DedicatedCoopDefersHideoutTraversal() )
+				{
+					// Co-op: no squad move or fade here; the runtime takes the
+					// nearest group down through its checkpointed traversal.
+					ChangeNpcToDifferentSector( FATIMA, gModSettings.ubHideoutSectorX, gModSettings.ubHideoutSectorY, gModSettings.ubHideoutSectorZ);
+					ChangeNpcToDifferentSector(
+						mercenaryPolicy.profile(CampaignProfileCode::Role::Dimitri),
+						gModSettings.ubHideoutSectorX,
+						gModSettings.ubHideoutSectorY,
+						gModSettings.ubHideoutSectorZ);
+					gfDedicatedCoopHideoutRequested = TRUE;
+					// The stock fade carries this conversation into Carlos's
+					// welcome; co-op ends it here, as the leave-hideout branch
+					// does, so HandleDialogue releases its pause and UI locks
+					// before the traversal's checkpoint (the runtime starts the
+					// welcome afresh below).
+					gTacticalStatus.uiFlags &= ~ENGAGED_IN_CONV;
+					giNPCReferenceCount = 0;
+					break;
+				}
+
 				// For one, loop through our current squad and move them over
 				cnt = gTacticalStatus.Team[ gbPlayerNum ].bFirstID;
 
@@ -2423,6 +2452,16 @@ void HandleNPCDoAction( UINT8 ubTargetNPC, UINT16 usActionCode, UINT8 ubQuoteNum
 				//if we are already leaving the sector, dont leave the sector again
 				if( gubWaitingForAllMercsToExitCode != 0 )
 					return;
+
+				if ( DedicatedCoopDefersHideoutTraversal() )
+				{
+					// Co-op: no squad move or fade; the runtime takes the squad up
+					// through its checkpointed traversal.
+					gfDedicatedCoopLeaveHideoutRequested = TRUE;
+					gTacticalStatus.uiFlags &= ~ENGAGED_IN_CONV;
+					giNPCReferenceCount = 0;
+					break;
+				}
 
 				// OK, we want to goto the basement level!
 				// For one, loop through our current squad and move them over
@@ -5269,6 +5308,40 @@ void DialogueMessageBoxCallBack( UINT8 ubExitValue )
 	}
 }
 
+
+bool DedicatedCoopDefersHideoutTraversal() noexcept
+{
+	const DedicatedServerOptions& options = GetDedicatedServerOptions();
+	return options.enabled && options.mode == DedicatedServerMode::Coop;
+}
+
+bool TakeDedicatedCoopHideoutRequest() noexcept
+{
+	const bool requested = gfDedicatedCoopHideoutRequested != FALSE;
+	gfDedicatedCoopHideoutRequested = FALSE;
+	return requested;
+}
+
+bool TakeDedicatedCoopLeaveHideoutRequest() noexcept
+{
+	const bool requested = gfDedicatedCoopLeaveHideoutRequested != FALSE;
+	gfDedicatedCoopLeaveHideoutRequested = FALSE;
+	return requested;
+}
+
+void ApplyDedicatedCoopHideoutSurfaceChanges() noexcept
+{
+	RemoveStructFromUnLoadedMapTempFile( gModSettings.iHideoutEntryGrid, gModSettings.usCrateTileDef, gModSettings.ubHideoutSurfaceX, gModSettings.ubHideoutSurfaceY, gModSettings.ubHideoutSurfaceZ );
+	AddStructToUnLoadedMapTempFile( gModSettings.iFinalCrateGrid, gModSettings.usCrateTileDef, gModSettings.ubHideoutSurfaceX, gModSettings.ubHideoutSurfaceY, gModSettings.ubHideoutSurfaceZ );
+	AddStructToUnLoadedMapTempFile( gModSettings.iHideoutEntryGrid, gModSettings.usTrapdoorTileDef, gModSettings.ubHideoutSurfaceX, gModSettings.ubHideoutSurfaceY, gModSettings.ubHideoutSurfaceZ );
+}
+
+bool StartDedicatedCoopHideoutWelcome() noexcept
+{
+	if ( !FindSoldierByProfileID( 58, FALSE ) ) return false;
+	TriggerNPCRecordImmediately( 58, 1 );
+	return true;
+}
 
 void	DoneFadeOutActionBasement( )
 {

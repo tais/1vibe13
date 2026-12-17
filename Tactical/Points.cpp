@@ -1,3 +1,4 @@
+#include "DedicatedCoopAttack.h"
 #include "TacticalActorWeaponHandling.h"
 #include "TacticalActorAnimationSelection.h"
 #include "TacticalActorMobility.h"
@@ -6,6 +7,7 @@
 #include "TacticalActorEquipment.h"
 #include "TacticalActorInteractions.h"
 #include "TacticalActorRangedActions.h"
+#include "TacticalInterruptHost.h"
 	#include "sgp.h"
 #include "TacticalActorModifiers.h"
 #include "TacticalWorldAdapter.h"
@@ -1038,7 +1040,12 @@ void DeductPoints( TacticalActor *pSoldier, INT16 sAPCost, INT32 iBPCost, UINT8 
 
 	//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 	// SANDRO - Interrupt counter
-	if( UsingImprovedInterruptSystem() && sAPCost > 0 && ubInterruptType != DISABLED_INTERRUPT )
+	// Hit/stance recovery can spend AP outside the actor's turn. Preserve that
+	// cost, but never register an interrupt for it or overwrite the current
+	// action's pending kind. A native interrupt grant changes the current team
+	// before its granted actor begins an action.
+	if( UsingImprovedInterruptSystem() && sAPCost > 0 && ubInterruptType != DISABLED_INTERRUPT &&
+		pSoldier->roster().team() == GetJa2TacticalCurrentTeam() )
 	{
 		UINT8 ubPointsRegistered = 0;
 		UINT16 uCnt = 0;
@@ -1152,6 +1159,7 @@ void DeductPoints( TacticalActor *pSoldier, INT16 sAPCost, INT32 iBPCost, UINT8 
 			}
 			// OK, something happened, set the interrupt pending flag
 			SetJa2PendingInterrupt(ubInterruptType);
+			NotifyJa2PendingInterruptRaised(GetJa2TacticalEntityId(*pSoldier));
 		}
 	}
 	//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -2856,6 +2864,8 @@ void DeductAmmo( TacticalActor *pSoldier, OBJECTTYPE* pObj )
 				}	
 			}
 
+			RecordDedicatedCoopAttackAmmunitionUse(*pSoldier, pObj->usItem);
+
 			// Flugente: campaign stats - ammo. explosive consumption is handled elsewhere
 			if ( pSoldier->roster().team() == OUR_TEAM )
 			{
@@ -3060,7 +3070,7 @@ INT16 GetAPsToReloadGunWithAmmo( TacticalActor *pSoldier, OBJECTTYPE * pGun, OBJ
 
 INT16 GetAPsToAutoReload( TacticalActor * pSoldier, bool aReloadEvenIfNotEmpty )
 {
-	OBJECTTYPE *	pObj;
+	OBJECTTYPE *	pObj, *pObj2;
 	INT8					bSlot, bSlot2, bExcludeSlot;
 	INT16					bAPCost = 0, bAPCost2 = 0;;
 
@@ -3100,6 +3110,48 @@ INT16 GetAPsToAutoReload( TacticalActor * pSoldier, bool aReloadEvenIfNotEmpty )
 		////////////////////////////////////////////////////////////////////////////////////////////////////////
 	}
 //</SB>
+	// AutoReload gives a second-hand manual chamber priority over magazine
+	// replacement when the primary weapon does not need chambering. Mirror that
+	// branch here before bSlot can remain NO_SLOT and before callers use this as
+	// a non-mutating affordability check.
+	if ( TacticalActorWeaponHandling::isValidSecondHandShot(*pSoldier) )
+	{
+		pObj2 = &(pSoldier->inventory()[SECONDHANDPOS]);
+		if ((*pObj2)[0]->data.gun.ubGunShotsLeft &&
+			!((*pObj2)[0]->data.gun.ubGunState & GS_CARTRIDGE_IN_CHAMBER))
+		{
+			INT16 sModifiedReloadAP =
+				Weapon[Item[pObj2->usItem].ubClassIndex].APsToReloadManually;
+			if ( Item[pObj2->usItem].usItemClass == IC_GUN )
+				sModifiedReloadAP *=
+					gItemSettings.fAPtoReloadManuallyModifierGun[
+						Weapon[pObj2->usItem].ubWeaponType];
+			else if ( Item[pObj2->usItem].usItemClass == IC_LAUNCHER )
+				sModifiedReloadAP *=
+					gItemSettings.fAPtoReloadManuallyModifierLauncher;
+
+			if ( gGameOptions.fNewTraitSystem )
+			{
+				if ((Weapon[Item[pObj2->usItem].ubClassIndex].ubWeaponType ==
+						GUN_SN_RIFLE ||
+					 Weapon[Item[pObj2->usItem].ubClassIndex].ubWeaponType ==
+						GUN_RIFLE) &&
+					HAS_SKILL_TRAIT(pSoldier, SNIPER_NT))
+					return static_cast<INT16>(sModifiedReloadAP *
+						(100 - gSkillTraitValues.ubSNChamberRoundAPsReduction *
+							NUM_SKILL_TRAITS(pSoldier, SNIPER_NT)) /
+						100.0f + 0.5f);
+				if (Weapon[Item[pObj2->usItem].ubClassIndex].ubWeaponType ==
+						GUN_SHOTGUN &&
+					HAS_SKILL_TRAIT(pSoldier, RANGER_NT))
+					return static_cast<INT16>(sModifiedReloadAP *
+						(100 - gSkillTraitValues.ubRAPumpShotgunsAPsReduction *
+							NUM_SKILL_TRAITS(pSoldier, RANGER_NT)) /
+						100.0f + 0.5f);
+			}
+			return sModifiedReloadAP;
+		}
+	}
 
 	if (Item[pObj->usItem].usItemClass == IC_GUN || Item[pObj->usItem].usItemClass == IC_LAUNCHER)
 	{

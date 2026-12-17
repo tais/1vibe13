@@ -745,6 +745,14 @@ BOOLEAN CheckIfSalaryIncreasedAndSayQuote( TacticalActor *pSoldier, BOOLEAN fTri
 void EndUpdateBox( BOOLEAN fContinueTimeCompression );
 
 extern BOOLEAN CanCharacterMoveInStrategic( TacticalActor *pSoldier, INT8 *pbErrorNumber );
+// Same native rules, but no custom UI text or fatigue-collapse mutation. This
+// checks one actor, never the map-screen selection or an implicit movement set.
+// Off the loaded map a merc stands in no room, so stock's museum rule lets them go.
+// For a customized message (-99), pbSentence gets its number in pMapErrorString.
+BOOLEAN CanCharacterMoveInStrategicWithoutSideEffects( TacticalActor *pSoldier, INT8 *pbErrorNumber, INT8 *pbSentence = nullptr );
+// Stock's museum rule, asked by the co-op server while L12 is still loaded: TRUE, with stock's
+// sentence, when a merc stands in the museum while the team has its chalice.
+BOOLEAN RefuseToLeaveMuseumWithChalice();
 extern BOOLEAN MapscreenCanPassItemToCharNum( INT32 iNewCharSlot );
 
 

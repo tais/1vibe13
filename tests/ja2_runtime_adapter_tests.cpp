@@ -20,6 +20,7 @@
 #include <Engine/Adapters/JA2/TacticalWorldObserver.h>
 #include <Engine/Adapters/JA2/TacticalWorldService.h>
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
+#include <Engine/Adapters/JA2/TacticalWorldSnapshotCodec.h>
 
 #include <algorithm>
 #include <array>
@@ -47,11 +48,72 @@ void check(bool condition, const char* message)
 	std::printf("ok    %s\n", message);
 }
 
+template <std::size_t Size>
+TacticalSectorSnapshot LoadedSector(std::int16_t x, std::int16_t y,
+	std::int8_t z, const char (&mapAssetKey)[Size])
+{
+	TacticalSectorSnapshot sector{x, y, z, true};
+	check(AssignTacticalMapAssetKey(sector.mapAssetKey, mapAssetKey),
+		"loaded tactical-sector fixture has a valid map identity");
+	return sector;
+}
+
 TacticalWorldDelta CodecFixture()
 {
 	TacticalWorldDelta delta;
 	delta.previousEpoch = 0x0102030405060708ull;
 	delta.currentEpoch = 0x1112131415161718ull;
+	TacticalActorSnapshot entered;
+	entered.id = TacticalEntityId{0x1234u, 0x89abcdefu};
+	entered.team = 0xfeu;
+	entered.profile = 0x4567u;
+	entered.grid = std::numeric_limits<std::int32_t>::min();
+	entered.level = -127;
+	entered.direction = 0xffu;
+	entered.animation = TacticalAnimationStateCount - 1;
+	entered.stance = TacticalStance::Prone;
+	entered.actionPoints = std::numeric_limits<std::int16_t>::min();
+	entered.life = -1;
+	entered.maximumLife = std::numeric_limits<std::int16_t>::max();
+	entered.breath = -12345;
+	entered.maximumBreath = 23456;
+	entered.active = true;
+	entered.inSector = true;
+	entered.hostileToPlayerTeam = true;
+	entered.bleeding = 127;
+	entered.loadout = TacticalActorLoadoutSnapshot{
+		TacticalHandItemSnapshot{0x0102u, 1, 91, 0, 0, 0, false, false},
+		TacticalHandItemSnapshot{0x0304u, 1, 82, 0, 0, 0, false, false},
+		TacticalHandItemSnapshot{0x0506u, 1, 73, 0, 0, 0, false, false},
+		TacticalHandItemSnapshot{
+			0x1112u, 2, -100, 0x2122u, 0x3132u, -90, true, true},
+		TacticalHandItemSnapshot{0x4142u, 1, 75, 0, 0, 0, false, false}};
+
+	TacticalActorSnapshot updated;
+	updated.id = TacticalEntityId{4, 5};
+	updated.team = 0xfdu;
+	updated.profile = 0x7654u;
+	updated.grid = std::numeric_limits<std::int32_t>::max();
+	updated.level = std::numeric_limits<std::int8_t>::max();
+	updated.direction = 0xffu;
+	updated.animation = TacticalAnimationStateCount - 2;
+	updated.stance = TacticalStance::Prone;
+	updated.actionPoints = std::numeric_limits<std::int16_t>::max();
+	updated.life = 0;
+	updated.maximumLife = 2;
+	updated.breath = 400;
+	updated.maximumBreath = 600;
+	updated.active = true;
+	updated.inSector = true;
+	updated.hostileToPlayerTeam = true;
+	updated.bleeding = 3;
+	updated.loadout = TacticalActorLoadoutSnapshot{
+		TacticalHandItemSnapshot{0x1113u, 1, 89, 0, 0, 0, false, false},
+		TacticalHandItemSnapshot{0x1114u, 1, 79, 0, 0, 0, false, false},
+		TacticalHandItemSnapshot{0x1115u, 1, 69, 0, 0, 0, false, false},
+		TacticalHandItemSnapshot{
+			0x5152u, 1, 59, 0x6162u, 7, -80, true, false},
+		TacticalHandItemSnapshot{0x7172u, 3, 40, 0, 0, 0, false, false}};
 	delta.events = {
 		TacticalWorldResetEvent{
 			0x0102030405060708ull, 0x1112131415161718ull},
@@ -60,32 +122,26 @@ TacticalWorldDelta CodecFixture()
 				std::numeric_limits<std::int16_t>::min(),
 				std::numeric_limits<std::int16_t>::max(),
 				std::numeric_limits<std::int8_t>::min(), false},
-			TacticalSectorSnapshot{
-				-1, 258, std::numeric_limits<std::int8_t>::max(), true}},
+			LoadedSector(
+				-1, 258, std::numeric_limits<std::int8_t>::max(),
+				"P3_B1_A.DAT")},
 		TacticalTurnChangedEvent{
-			TacticalTurnSnapshot{false, true, 0x7fu, 0x2122232425262728ull},
-			TacticalTurnSnapshot{true, false, 0xffu, 0x3132333435363738ull}},
-		TacticalActorEnteredEvent{TacticalActorSnapshot{
-			TacticalEntityId{0x1234u, 0x89abcdefu}, 0xfeu, 0x4567u,
-			std::numeric_limits<std::int32_t>::min(), -127, 0xffu, 0xbeefu,
-			TacticalStance::Prone, std::numeric_limits<std::int16_t>::min(),
-			-1, std::numeric_limits<std::int16_t>::max(), -12345, 23456,
-			true, true}},
+			TacticalTurnSnapshot{
+				false, true, 0x7fu, 0x2122232425262728ull, false},
+			TacticalTurnSnapshot{
+				true, false, 0xffu, 0x3132333435363738ull, true}},
+		TacticalLightingChangedEvent{
+			TacticalWorldLightingSnapshot{1},
+			TacticalWorldLightingSnapshot{15}},
+		TacticalActorEnteredEvent{entered},
 		TacticalActorLeftEvent{TacticalEntityId{0, 1}},
-		TacticalActorMovedEvent{
-			TacticalEntityId{1, 2},
-			std::numeric_limits<std::int32_t>::min(),
-			std::numeric_limits<std::int32_t>::max(),
-			std::numeric_limits<std::int8_t>::min(),
-			std::numeric_limits<std::int8_t>::max(), 0, 0xffu},
-		TacticalActorStanceChangedEvent{
-			TacticalEntityId{2, 3}, TacticalStance::Unknown,
-			TacticalStance::Prone, 0, 0xffffu},
-		TacticalActorVitalsChangedEvent{
-			TacticalEntityId{3, 4},
-			std::numeric_limits<std::int16_t>::min(),
-			std::numeric_limits<std::int16_t>::max(),
-			-1, 0, 1, 2, -300, 400, -500, 600}};
+		TacticalActorUpdatedEvent{updated},
+		TacticalDoorEnteredEvent{TacticalDoorSnapshot{
+			std::numeric_limits<std::int32_t>::max(), 0x1234u, true}},
+		TacticalDoorLeftEvent{0},
+		TacticalDoorChangedEvent{
+			TacticalDoorSnapshot{123, 0x2345u, false},
+			TacticalDoorSnapshot{123, 0x3456u, true}}};
 	return delta;
 }
 
@@ -99,6 +155,260 @@ std::vector<std::uint8_t> EncodeSingleCodecEvent(TacticalWorldEvent event)
 	if (EncodeTacticalWorldDelta(delta, bytes) !=
 		TacticalWorldDeltaEncodeResult::Success) bytes.clear();
 	return bytes;
+}
+
+void TestMedicalDeltaRecords()
+{
+	static_assert(TacticalWorldDeltaWireVersion == 1);
+	static_assert(EncodedTacticalActorFullEventBytes == 150);
+	TacticalActorSnapshot actor;
+	actor.id = {7, 1};
+	actor.grid = 0;
+	actor.stance = TacticalStance::Standing;
+	actor.life = actor.maximumLife = 80;
+	actor.bleeding = 127;
+	actor.loadout.primaryHand = {17, 1, 90};
+	actor.handMedicalKitPoints = 0xffff;
+	for (bool entered : {false, true})
+	{
+		const TacticalWorldEvent event = entered
+			? TacticalWorldEvent{TacticalActorEnteredEvent{actor}}
+			: TacticalWorldEvent{TacticalActorUpdatedEvent{actor}};
+		const auto bytes = EncodeSingleCodecEvent(event);
+		TacticalWorldDelta decoded;
+		const bool decodedOkay = DecodeTacticalWorldDelta(bytes, decoded) ==
+			TacticalWorldDeltaDecodeResult::Success && decoded.events.size() == 1;
+		check(decodedOkay && (entered
+			? std::get<TacticalActorEnteredEvent>(decoded.events[0]).actor == actor
+			: std::get<TacticalActorUpdatedEvent>(decoded.events[0]).actor == actor) &&
+			bytes.size() == 176 && bytes[163] == 127 && bytes[164] == 0 &&
+			bytes[165] == 0xff && bytes[166] == 0xff,
+			"entered and updated actors preserve bounded bleeding and full-range unsigned kit points in exact appended bytes");
+		for (unsigned mutation = 0; mutation < 4; ++mutation)
+		{
+			auto malformed = bytes;
+			TacticalActorSnapshot invalid = actor;
+			if (mutation == 0)
+			{
+				malformed[163] = malformed[164] = 0xff;
+				invalid.bleeding = -1;
+			}
+			else if (mutation == 1)
+			{
+				malformed[163] = 128;
+				invalid.bleeding = 128;
+			}
+			else if (mutation == 2)
+			{
+				std::fill(malformed.begin() + 95, malformed.begin() + 107, 0);
+				invalid.loadout.primaryHand = {};
+			}
+			else
+			{
+				malformed[106] = 1;
+				invalid.loadout.primaryHand.ammunitionState = true;
+			}
+			TacticalWorldDelta retained{99, 99, {TacticalActorLeftEvent{{8, 1}}}};
+			check(DecodeTacticalWorldDelta(malformed, retained) ==
+				TacticalWorldDeltaDecodeResult::Invalid && retained.previousEpoch == 99 &&
+				retained.events.size() == 1 &&
+				std::holds_alternative<TacticalActorLeftEvent>(retained.events[0]),
+				"invalid medical actor bytes reject transactionally in entered and updated records");
+			TacticalWorldDelta invalidDelta{1, 1, {entered
+				? TacticalWorldEvent{TacticalActorEnteredEvent{invalid}}
+				: TacticalWorldEvent{TacticalActorUpdatedEvent{invalid}}}};
+			std::vector<std::uint8_t> retainedBytes{0xaa, 0xbb};
+			check(EncodeTacticalWorldDelta(invalidDelta, retainedBytes) ==
+				TacticalWorldDeltaEncodeResult::Invalid &&
+				retainedBytes == std::vector<std::uint8_t>({0xaa, 0xbb}),
+				"invalid medical fields cannot encode or replace retained delta bytes");
+		}
+	}
+}
+
+void TestMedicalServiceDeltaRecords()
+{
+	TacticalActorSnapshot actor;
+	actor.id = {7, 1};
+	actor.grid = 0;
+	actor.stance = TacticalStance::Standing;
+	actor.active = actor.inSector = true;
+	actor.life = actor.maximumLife = 80;
+	constexpr std::size_t serviceOffset = 27 + 140;
+	for (const bool entered : {false, true})
+		for (const TacticalMedicalServiceSnapshot service : {
+			TacticalMedicalServiceSnapshot{},
+			TacticalMedicalServiceSnapshot{false, {}, 255},
+			TacticalMedicalServiceSnapshot{true, {}, 0},
+			TacticalMedicalServiceSnapshot{true, actor.id, 1},
+			TacticalMedicalServiceSnapshot{true, {0xfffe, 0xffffffff}, 255}})
+		{
+			actor.medicalService = service;
+			const auto event = entered ? TacticalWorldEvent{TacticalActorEnteredEvent{actor}}
+				: TacticalWorldEvent{TacticalActorUpdatedEvent{actor}};
+			const auto bytes = EncodeSingleCodecEvent(event);
+			TacticalWorldDelta decoded;
+			check(bytes.size() == 176 && bytes[serviceOffset] == (service.providing ? 1 : 0) &&
+				bytes[serviceOffset + 1] == (service.patient.slot & 0xff) &&
+				bytes[serviceOffset + 2] == (service.patient.slot >> 8) &&
+				bytes[serviceOffset + 3] == (service.patient.incarnation & 0xff) &&
+				bytes[serviceOffset + 4] == ((service.patient.incarnation >> 8) & 0xff) &&
+				bytes[serviceOffset + 5] == ((service.patient.incarnation >> 16) & 0xff) &&
+				bytes[serviceOffset + 6] == (service.patient.incarnation >> 24) &&
+				bytes[serviceOffset + 7] == service.receivingCount && bytes[serviceOffset + 8] == actor.weaponMode &&
+				DecodeTacticalWorldDelta(bytes, decoded) == TacticalWorldDeltaDecodeResult::Success &&
+				decoded.events.size() == 1 && (entered
+					? std::get<TacticalActorEnteredEvent>(decoded.events[0]).actor == actor
+					: std::get<TacticalActorUpdatedEvent>(decoded.events[0]).actor == actor),
+				"entered and updated records preserve exact medical-service suffix including self and unresolved patient identities");
+			for (const TacticalMedicalServiceSnapshot invalid : {
+				TacticalMedicalServiceSnapshot{false, {1, 1}, 0},
+				TacticalMedicalServiceSnapshot{false, {0, 0}, 0},
+				TacticalMedicalServiceSnapshot{true, {1, 0}, 0},
+				TacticalMedicalServiceSnapshot{true, {0xffff, 1}, 255}})
+			{
+				auto malformed = bytes;
+				malformed[serviceOffset] = invalid.providing ? 1 : 0;
+				malformed[serviceOffset + 1] = invalid.patient.slot & 0xff;
+				malformed[serviceOffset + 2] = invalid.patient.slot >> 8;
+				for (unsigned byte = 0; byte < 4; ++byte)
+					malformed[serviceOffset + 3 + byte] = (invalid.patient.incarnation >> (byte * 8)) & 0xff;
+				malformed[serviceOffset + 7] = invalid.receivingCount;
+				TacticalWorldDelta retained{99, 99, {TacticalActorLeftEvent{{8, 1}}}};
+				check(DecodeTacticalWorldDelta(malformed, retained) == TacticalWorldDeltaDecodeResult::Invalid &&
+					retained.previousEpoch == 99 && retained.currentEpoch == 99 && retained.events.size() == 1 &&
+					std::get<TacticalActorLeftEvent>(retained.events[0]).actor == TacticalEntityId{8, 1},
+					"noncanonical medical service rejects entered and updated deltas transactionally");
+				auto invalidActor = actor;
+				invalidActor.medicalService = invalid;
+				TacticalWorldDelta invalidDelta{1, 1, {entered
+					? TacticalWorldEvent{TacticalActorEnteredEvent{invalidActor}}
+					: TacticalWorldEvent{TacticalActorUpdatedEvent{invalidActor}}}};
+				std::vector<std::uint8_t> retainedBytes{0xaa, 0xbb};
+				check(EncodeTacticalWorldDelta(invalidDelta, retainedBytes) == TacticalWorldDeltaEncodeResult::Invalid &&
+					retainedBytes == std::vector<std::uint8_t>({0xaa, 0xbb}),
+					"invalid medical service cannot encode or replace retained delta bytes");
+			}
+			auto malformed = bytes;
+			malformed[serviceOffset] = 2;
+			TacticalWorldDelta retained{99, 99, {TacticalActorLeftEvent{{8, 1}}}};
+			check(DecodeTacticalWorldDelta(malformed, retained) == TacticalWorldDeltaDecodeResult::Invalid &&
+				retained.previousEpoch == 99 && retained.events.size() == 1 &&
+				std::holds_alternative<TacticalActorLeftEvent>(retained.events[0]),
+				"noncanonical providing flag rejects without replacing existing delta state");
+		}
+	actor.medicalService = {};
+	TacticalWorldSnapshot previous;
+	check(TacticalWorldSnapshot::create(1, {160, 160}, {}, {}, {actor}, previous) ==
+		TacticalSnapshotCreateError::None, "medical-service-only diff predecessor creates");
+	for (const TacticalMedicalServiceSnapshot service : {
+		TacticalMedicalServiceSnapshot{true, {}, 0},
+		TacticalMedicalServiceSnapshot{true, {9, 1}, 0},
+		TacticalMedicalServiceSnapshot{true, {9, 2}, 0},
+		TacticalMedicalServiceSnapshot{true, {9, 2}, 3},
+		TacticalMedicalServiceSnapshot{false, {}, 3},
+		TacticalMedicalServiceSnapshot{}})
+	{
+		actor.medicalService = service;
+		TacticalWorldSnapshot current;
+		TacticalWorldDelta delta;
+		check(TacticalWorldSnapshot::create(1, {160, 160}, {}, {}, {actor}, current) ==
+			TacticalSnapshotCreateError::None &&
+			DiffTacticalWorldSnapshots(previous, current, 1, delta) == TacticalWorldDiffResult::Success &&
+			delta.events.size() == 1 && std::holds_alternative<TacticalActorUpdatedEvent>(delta.events[0]) &&
+			std::get<TacticalActorUpdatedEvent>(delta.events[0]).actor == actor,
+			"medical service start, patient, incarnation, count, stop and clear each emit a full-current actor update");
+		TacticalWorldDelta identical;
+		check(DiffTacticalWorldSnapshots(current, current, 1, identical) == TacticalWorldDiffResult::Success &&
+			identical.events.empty(), "unchanged medical service emits no duplicate actor update");
+		previous = std::move(current);
+	}
+}
+
+void TestPortraitDeltaRecords()
+{
+	using Family = TacticalPortraitFamily;
+	using Camo = TacticalPortraitCamouflage;
+	TacticalActorSnapshot actor;
+	actor.id = {7, 1};
+	actor.grid = 0;
+	actor.stance = TacticalStance::Standing;
+	actor.active = actor.inSector = true;
+	actor.life = actor.maximumLife = 80;
+	for (const bool entered : {false, true})
+		for (const TacticalPortraitSnapshot portrait : {
+			TacticalPortraitSnapshot{},
+			TacticalPortraitSnapshot{Family::Faces, 0, Camo::None},
+			TacticalPortraitSnapshot{Family::Faces, 151, Camo::Wood},
+			TacticalPortraitSnapshot{Family::ImpFaces, 154, Camo::Urban},
+			TacticalPortraitSnapshot{Family::ImpFaces, 255, Camo::Desert},
+			TacticalPortraitSnapshot{Family::ImpFaces, 255, Camo::Snow}})
+		{
+			actor.presentation.portrait = portrait;
+			const auto event = entered ? TacticalWorldEvent{TacticalActorEnteredEvent{actor}}
+				: TacticalWorldEvent{TacticalActorUpdatedEvent{actor}};
+			const auto bytes = EncodeSingleCodecEvent(event);
+			TacticalWorldDelta decoded;
+			check(bytes.size() == 176 &&
+				bytes[160] == static_cast<std::uint8_t>(portrait.family) &&
+				bytes[161] == portrait.faceIndex && bytes[162] == static_cast<std::uint8_t>(portrait.camouflage) &&
+				DecodeTacticalWorldDelta(bytes, decoded) == TacticalWorldDeltaDecodeResult::Success &&
+				decoded.events.size() == 1 && (entered
+					? std::get<TacticalActorEnteredEvent>(decoded.events[0]).actor == actor
+					: std::get<TacticalActorUpdatedEvent>(decoded.events[0]).actor == actor),
+				"entered and full-current updated records preserve the exact three portrait bytes after display name");
+			for (const TacticalPortraitSnapshot invalid : {
+				TacticalPortraitSnapshot{static_cast<Family>(3), 0, Camo::None},
+				TacticalPortraitSnapshot{Family::Faces, 0, static_cast<Camo>(5)},
+				TacticalPortraitSnapshot{Family::Absent, 1, Camo::None},
+				TacticalPortraitSnapshot{Family::Absent, 0, Camo::Snow}})
+			{
+				auto malformed = bytes;
+				malformed[160] = static_cast<std::uint8_t>(invalid.family);
+				malformed[161] = invalid.faceIndex;
+				malformed[162] = static_cast<std::uint8_t>(invalid.camouflage);
+				TacticalWorldDelta retained{99, 99, {TacticalActorLeftEvent{{8, 1}}}};
+				check(DecodeTacticalWorldDelta(malformed, retained) == TacticalWorldDeltaDecodeResult::Invalid &&
+					retained.previousEpoch == 99 && retained.currentEpoch == 99 && retained.events.size() == 1 &&
+					std::holds_alternative<TacticalActorLeftEvent>(retained.events[0]),
+					"invalid portrait enums or decorated absence cannot partially replace a decoded delta");
+				auto invalidActor = actor;
+				invalidActor.presentation.portrait = invalid;
+				TacticalWorldDelta invalidDelta{1, 1, {entered
+					? TacticalWorldEvent{TacticalActorEnteredEvent{invalidActor}}
+					: TacticalWorldEvent{TacticalActorUpdatedEvent{invalidActor}}}};
+				std::vector<std::uint8_t> retainedBytes{0xaa, 0xbb};
+				check(EncodeTacticalWorldDelta(invalidDelta, retainedBytes) == TacticalWorldDeltaEncodeResult::Invalid &&
+					retainedBytes == std::vector<std::uint8_t>({0xaa, 0xbb}),
+					"invalid portrait values cannot encode or replace retained delta bytes");
+			}
+		}
+
+	actor.presentation.portrait = {};
+	TacticalWorldSnapshot previous;
+	check(TacticalWorldSnapshot::create(1, {160, 160}, {}, {}, {actor}, previous) ==
+		TacticalSnapshotCreateError::None, "portrait-only diff predecessor creates");
+	for (const TacticalPortraitSnapshot portrait : {
+		TacticalPortraitSnapshot{Family::Faces, 21, Camo::None},
+		TacticalPortraitSnapshot{Family::ImpFaces, 21, Camo::None},
+		TacticalPortraitSnapshot{Family::ImpFaces, 255, Camo::None},
+		TacticalPortraitSnapshot{Family::ImpFaces, 255, Camo::Snow},
+		TacticalPortraitSnapshot{}})
+	{
+		actor.presentation.portrait = portrait;
+		TacticalWorldSnapshot current;
+		TacticalWorldDelta delta;
+		check(TacticalWorldSnapshot::create(1, {160, 160}, {}, {}, {actor}, current) ==
+			TacticalSnapshotCreateError::None &&
+			DiffTacticalWorldSnapshots(previous, current, 1, delta) == TacticalWorldDiffResult::Success &&
+			delta.events.size() == 1 && std::holds_alternative<TacticalActorUpdatedEvent>(delta.events[0]) &&
+			std::get<TacticalActorUpdatedEvent>(delta.events[0]).actor == actor,
+			"family-only, index-only, camouflage-only and absent transitions each emit one full-current actor update");
+		TacticalWorldDelta identical;
+		check(DiffTacticalWorldSnapshots(current, current, 1, identical) == TacticalWorldDiffResult::Success &&
+			identical.events.empty(), "unchanged portrait descriptor emits no duplicate actor update");
+		previous = std::move(current);
+	}
 }
 
 class RecordingRuntimeMessageSink final : public RuntimeMessageSink
@@ -318,6 +628,11 @@ SimulationCommand MakeTurnCommand(
 
 int main()
 {
+	TestMedicalDeltaRecords();
+	TestMedicalServiceDeltaRecords();
+	TestPortraitDeltaRecords();
+	static_assert(MaximumTacticalWorldDeltaEvents == 10243,
+		"coalesced actor and door categories define the wire bound");
 	EngineRuntime<> legacyBraceRuntime({});
 	check(legacyBraceRuntime.serviceCatalog().size() == 14 &&
 		legacyBraceRuntime.runtimeMessages().maxQueuedMessages() == 1024,
@@ -396,8 +711,14 @@ int main()
 				TacticalEntityId{8, 8008},
 				SimulationCommandSource::System}},
 			4, 9) == CommandDisposition::Discard &&
+		tacticalExecutor.execute(
+			SimulationCommand{PassInterruptCommand{
+				simulatedPlayer, 1, 1,
+				SimulationCommandSource::NetworkPeer,
+				TacticalCommandAuthorityPolicy::DedicatedCoop}},
+			4, 10) == CommandDisposition::Discard &&
 		tacticalSimulation.snapshot() == acceptedTacticalState,
-		"bounded shots and stale actors discard without partial state changes");
+		"bounded shots, stale actors, and native-only interrupt passes discard without partial model state changes");
 	tacticalSimulation.clearShots();
 	check(
 		tacticalSimulation.snapshot().shots.empty() &&
@@ -1158,6 +1479,94 @@ int main()
 		exhaustedWorldItemDirectory.issueIncarnation() == 0 &&
 		exhaustedWorldItemDirectory.nextIncarnation() == 0,
 		"world-item incarnation exhaustion fails closed instead of wrapping into stale identities");
+	TacticalWorldItemDirectory preparedWorldItemDirectory(4);
+	check(!preparedWorldItemDirectory.activatePrepared({0, 1}) &&
+		preparedWorldItemDirectory.reserveSlots(0) &&
+		!preparedWorldItemDirectory.activatePrepared({0, 1}) &&
+		!preparedWorldItemDirectory.reserveSlots(5) &&
+		!preparedWorldItemDirectory.reserveSlots(std::numeric_limits<std::size_t>::max()) &&
+		preparedWorldItemDirectory.trackedSlots() == 0 &&
+		preparedWorldItemDirectory.activeCount() == 0 &&
+		preparedWorldItemDirectory.nextIncarnation() == 1,
+		"unreserved activation and out-of-bounds reservation leave world-item liveness and sequence unchanged");
+	check(preparedWorldItemDirectory.reserveSlots(4) &&
+		preparedWorldItemDirectory.trackedSlots() == 0 &&
+		preparedWorldItemDirectory.activeCount() == 0 &&
+		preparedWorldItemDirectory.nextIncarnation() == 1 &&
+		!preparedWorldItemDirectory.identity(0).valid() &&
+		!preparedWorldItemDirectory.identity(3).valid(),
+		"world-item reservation allocates capacity without publishing tracked slots, identities or sequence");
+	for (const TacticalWorldItemId invalid : {TacticalWorldItemId{}, TacticalWorldItemId{4, 1},
+		TacticalWorldItemId{std::numeric_limits<std::uint32_t>::max(), 1},
+		TacticalWorldItemId{3, 0}, TacticalWorldItemId{3, 2}})
+	{
+		check(!preparedWorldItemDirectory.activatePrepared(invalid) &&
+			preparedWorldItemDirectory.trackedSlots() == 0 &&
+			preparedWorldItemDirectory.activeCount() == 0 &&
+			preparedWorldItemDirectory.nextIncarnation() == 1,
+			"prepared world-item activation rejects invalid slot/incarnation or a guessed future sequence transactionally");
+	}
+	const TacticalWorldItemId preparedFirstWorldItem{3, 1};
+	check(preparedWorldItemDirectory.activatePrepared(preparedFirstWorldItem) &&
+		preparedWorldItemDirectory.trackedSlots() == 4 &&
+		preparedWorldItemDirectory.activeCount() == 1 &&
+		preparedWorldItemDirectory.nextIncarnation() == 2 &&
+		preparedWorldItemDirectory.identity(3) == preparedFirstWorldItem &&
+		!preparedWorldItemDirectory.identity(2).valid(),
+		"prepared activation publishes only its exact reserved slot and consumes the next incarnation once");
+	check(preparedWorldItemDirectory.reserveSlots(4) && preparedWorldItemDirectory.reserveSlots(1) &&
+		preparedWorldItemDirectory.reserveSlots(0) &&
+		!preparedWorldItemDirectory.activatePrepared(preparedFirstWorldItem) &&
+		!preparedWorldItemDirectory.activatePrepared({3, 2}) &&
+		!preparedWorldItemDirectory.activatePrepared({1, 1}) &&
+		!preparedWorldItemDirectory.activatePrepared({1, 3}) &&
+		preparedWorldItemDirectory.trackedSlots() == 4 &&
+		preparedWorldItemDirectory.activeCount() == 1 &&
+		preparedWorldItemDirectory.nextIncarnation() == 2 &&
+		preparedWorldItemDirectory.identity(3) == preparedFirstWorldItem,
+		"repeated reservations, duplicate/stale identities and occupied-slot activation cannot replace a live item");
+	check(preparedWorldItemDirectory.activatePrepared({1, 2}) &&
+		preparedWorldItemDirectory.activeCount() == 2 && preparedWorldItemDirectory.nextIncarnation() == 3 &&
+		preparedWorldItemDirectory.release(preparedFirstWorldItem) &&
+		!preparedWorldItemDirectory.activatePrepared(preparedFirstWorldItem) &&
+		preparedWorldItemDirectory.activatePrepared({3, 3}) &&
+		preparedWorldItemDirectory.activeCount() == 2 && preparedWorldItemDirectory.nextIncarnation() == 4 &&
+		preparedWorldItemDirectory.contains({1, 2}) && preparedWorldItemDirectory.contains({3, 3}) &&
+		!preparedWorldItemDirectory.release(preparedFirstWorldItem),
+		"prepared activation can reuse a released slot only with the exact new incarnation");
+	preparedWorldItemDirectory.reset();
+	check(preparedWorldItemDirectory.trackedSlots() == 4 && preparedWorldItemDirectory.activeCount() == 0 &&
+		preparedWorldItemDirectory.nextIncarnation() == 4 &&
+		!preparedWorldItemDirectory.activatePrepared({0, 3}) &&
+		preparedWorldItemDirectory.activatePrepared({0, 4}) &&
+		preparedWorldItemDirectory.issueIncarnation() == 5 &&
+		!preparedWorldItemDirectory.activatePrepared({1, 5}) &&
+		preparedWorldItemDirectory.activatePrepared({1, 6}) &&
+		preparedWorldItemDirectory.activeCount() == 2 && preparedWorldItemDirectory.nextIncarnation() == 7,
+		"reset preserves reserved capacity and sequence, while intervening issuance invalidates an old prepared identity");
+	TacticalWorldItemDirectory exhaustedPreparedWorldItemDirectory(2);
+	check(exhaustedPreparedWorldItemDirectory.reserveSlots(2), "exhaustion fixture reserves before identity merge");
+	exhaustedPreparedWorldItemDirectory.mergeNextIncarnation(0);
+	exhaustedPreparedWorldItemDirectory.mergeNextIncarnation(1);
+	check(exhaustedPreparedWorldItemDirectory.reserveSlots(2) &&
+		!exhaustedPreparedWorldItemDirectory.activatePrepared({0, 1}) &&
+		!exhaustedPreparedWorldItemDirectory.activatePrepared({0, 0}) &&
+		exhaustedPreparedWorldItemDirectory.trackedSlots() == 0 &&
+		exhaustedPreparedWorldItemDirectory.activeCount() == 0 &&
+		exhaustedPreparedWorldItemDirectory.nextIncarnation() == 0,
+		"merged incarnation exhaustion cannot be revived by reservation or prepared activation");
+	TacticalWorldItemDirectory lastPreparedWorldItemDirectory(2);
+	check(lastPreparedWorldItemDirectory.reserveSlots(2), "last-incarnation fixture reserves storage");
+	lastPreparedWorldItemDirectory.mergeNextIncarnation(std::numeric_limits<std::uint32_t>::max());
+	const TacticalWorldItemId lastPreparedWorldItem{0, std::numeric_limits<std::uint32_t>::max()};
+	check(lastPreparedWorldItemDirectory.activatePrepared(lastPreparedWorldItem) &&
+		lastPreparedWorldItemDirectory.nextIncarnation() == 0 &&
+		!lastPreparedWorldItemDirectory.activatePrepared(lastPreparedWorldItem) &&
+		!lastPreparedWorldItemDirectory.activatePrepared({1, 1}) &&
+		lastPreparedWorldItemDirectory.trackedSlots() == 1 &&
+		lastPreparedWorldItemDirectory.activeCount() == 1 &&
+		lastPreparedWorldItemDirectory.contains(lastPreparedWorldItem),
+		"final prepared incarnation is published exactly once and exhaustion never wraps");
 	check(&legacyBraceRuntime.tacticalWorldItemDirectory() ==
 		&legacyBraceRuntime.tacticalWorldItemDirectory() &&
 		legacyBraceRuntime.tacticalWorldItemDirectory().maximumSlots() >=
@@ -1859,36 +2268,56 @@ int main()
 		"null and disabled command services validate input but never retain work");
 
 	TacticalWorldSnapshot tacticalSnapshot;
+	const TacticalEntityId snapshotThird{8, 9002};
 	std::vector<TacticalActorSnapshot> unorderedActors{
-		TacticalActorSnapshot{reusedSlot, 1, 12, 220, 0, 3, 18,
+		TacticalActorSnapshot{snapshotThird, 1, 12, 220, 0, 3, 18,
 			TacticalStance::Crouched, 65, 77, 80, 54, 90, true, true},
 		TacticalActorSnapshot{TacticalEntityId{2, 51}, 0, 4, 100, 0, 1, 4,
 			TacticalStance::Standing, 90, 95, 95, 100, 100, true, true},
 		TacticalActorSnapshot{firstIncarnation, 1, 12, 219, 0, 2, 17,
 			TacticalStance::Crouched, 70, 78, 80, 55, 90, true, true}};
 	check(TacticalWorldSnapshot::create(
-			44, TacticalSectorSnapshot{9, 1, 0, true},
+			44, TacticalWorldDimensions{160, 160},
+			LoadedSector(9, 1, 0, "A9.DAT"),
 			TacticalTurnSnapshot{true, true, 0, 8},
 			unorderedActors, tacticalSnapshot) == TacticalSnapshotCreateError::None &&
 		tacticalSnapshot.epoch() == 44 && tacticalSnapshot.actors().size() == 3 &&
 		tacticalSnapshot.actors()[0].id == TacticalEntityId{2, 51} &&
 		tacticalSnapshot.actors()[1].id == firstIncarnation &&
-		tacticalSnapshot.find(reusedSlot) != nullptr &&
+		tacticalSnapshot.find(snapshotThird) != nullptr &&
 		tacticalSnapshot.find(TacticalEntityId{7, 9003}) == nullptr,
 		"tactical snapshots own pointer-free actors in deterministic identity order");
 	const std::uint64_t acceptedEpoch = tacticalSnapshot.epoch();
 	std::vector<TacticalActorSnapshot> duplicateActors{
 		unorderedActors[0], unorderedActors[0]};
 	check(TacticalWorldSnapshot::create(
-			45, TacticalSectorSnapshot{}, TacticalTurnSnapshot{},
+			45, TacticalWorldDimensions{160, 160},
+			TacticalSectorSnapshot{}, TacticalTurnSnapshot{},
 			duplicateActors, tacticalSnapshot) == TacticalSnapshotCreateError::DuplicateEntity &&
 		tacticalSnapshot.epoch() == acceptedEpoch,
 		"invalid tactical captures cannot partially replace the last good snapshot");
+	check(TacticalWorldSnapshot::create(
+			45, TacticalWorldDimensions{}, TacticalSectorSnapshot{},
+			TacticalTurnSnapshot{}, {}, tacticalSnapshot) ==
+				TacticalSnapshotCreateError::InvalidDimensions &&
+		tacticalSnapshot.epoch() == acceptedEpoch &&
+		tacticalSnapshot.dimensions().columns == 160,
+		"dimensionless tactical captures reject transactionally");
+	std::vector<TacticalActorSnapshot> invalidLoadoutActors =
+		tacticalSnapshot.actors();
+	invalidLoadoutActors[0].loadout.primaryHand.quantity = 1;
+	check(TacticalWorldSnapshot::create(
+			45, TacticalWorldDimensions{160, 160}, TacticalSectorSnapshot{},
+			TacticalTurnSnapshot{}, std::move(invalidLoadoutActors),
+			tacticalSnapshot) == TacticalSnapshotCreateError::InvalidEntity &&
+		tacticalSnapshot.epoch() == acceptedEpoch,
+		"noncanonical actor loadouts cannot replace the last good snapshot");
 	std::vector<TacticalActorSnapshot> orderedScratch = tacticalSnapshot.actors();
 	const TacticalActorSnapshot* orderedScratchStorage = orderedScratch.data();
 	TacticalWorldSnapshot orderedSnapshot;
 	check(TacticalWorldSnapshot::createReusableOrdered(
-			44, tacticalSnapshot.sector(), tacticalSnapshot.turn(),
+			44, tacticalSnapshot.dimensions(), tacticalSnapshot.sector(),
+			tacticalSnapshot.turn(),
 			orderedScratch, orderedSnapshot, 3) == TacticalSnapshotCreateError::None &&
 		orderedScratch.empty() && orderedSnapshot.actors().data() == orderedScratchStorage &&
 		orderedSnapshot.find(firstIncarnation) != nullptr,
@@ -1896,7 +2325,8 @@ int main()
 	std::vector<TacticalActorSnapshot> descendingScratch = orderedSnapshot.actors();
 	std::reverse(descendingScratch.begin(), descendingScratch.end());
 	check(TacticalWorldSnapshot::createReusableOrdered(
-			45, TacticalSectorSnapshot{}, TacticalTurnSnapshot{},
+			45, TacticalWorldDimensions{160, 160},
+			TacticalSectorSnapshot{}, TacticalTurnSnapshot{},
 			descendingScratch, orderedSnapshot, 3) ==
 				TacticalSnapshotCreateError::UnorderedEntity &&
 		orderedSnapshot.epoch() == 44 && !descendingScratch.empty(),
@@ -1904,7 +2334,8 @@ int main()
 	std::vector<TacticalActorSnapshot> orderedDuplicates = orderedSnapshot.actors();
 	orderedDuplicates[1] = orderedDuplicates[0];
 	check(TacticalWorldSnapshot::createReusableOrdered(
-			45, TacticalSectorSnapshot{}, TacticalTurnSnapshot{},
+			45, TacticalWorldDimensions{160, 160},
+			TacticalSectorSnapshot{}, TacticalTurnSnapshot{},
 			orderedDuplicates, orderedSnapshot, 3) ==
 				TacticalSnapshotCreateError::DuplicateEntity &&
 		orderedSnapshot.epoch() == 44 && !orderedDuplicates.empty(),
@@ -1926,7 +2357,7 @@ int main()
 	check(memoryWorld.capture(capturedWorld) == TacticalWorldCaptureResult::Unavailable &&
 		capturedWorld.epoch() == tacticalSnapshot.epoch() &&
 		!tacticalServices.resolve<TacticalWorldService>(
-			TacticalWorldServiceId, EngineServiceVersion{2, 0}),
+			TacticalWorldServiceId, EngineServiceVersion{1, 0}),
 		"unavailable and incompatible tactical services preserve the last good capture");
 	std::vector<TacticalActorSnapshot> changedActors = tacticalSnapshot.actors();
 	changedActors.erase(changedActors.begin());
@@ -1940,26 +2371,116 @@ int main()
 		TacticalStance::Standing, 80, 90, 90, 70, 80, true, true});
 	TacticalWorldSnapshot changedWorld;
 	check(TacticalWorldSnapshot::create(
-			44, tacticalSnapshot.sector(), TacticalTurnSnapshot{true, true, 1, 9},
+			44, tacticalSnapshot.dimensions(), tacticalSnapshot.sector(),
+			TacticalTurnSnapshot{true, true, 1, 9},
 			changedActors, changedWorld) == TacticalSnapshotCreateError::None,
 		"changed tactical fixture remains a valid immutable snapshot");
 	TacticalWorldDelta worldDelta;
-	check(DiffTacticalWorldSnapshots(tacticalSnapshot, changedWorld, 6, worldDelta) ==
-			TacticalWorldDiffResult::Success && worldDelta.events.size() == 6 &&
+	check(DiffTacticalWorldSnapshots(tacticalSnapshot, changedWorld, 4, worldDelta) ==
+			TacticalWorldDiffResult::Success && worldDelta.events.size() == 4 &&
 		std::holds_alternative<TacticalTurnChangedEvent>(worldDelta.events[0]) &&
-		std::holds_alternative<TacticalActorLeftEvent>(worldDelta.events[1]) &&
-		std::holds_alternative<TacticalActorMovedEvent>(worldDelta.events[2]) &&
-		std::holds_alternative<TacticalActorStanceChangedEvent>(worldDelta.events[3]) &&
-		std::holds_alternative<TacticalActorVitalsChangedEvent>(worldDelta.events[4]) &&
-		std::holds_alternative<TacticalActorEnteredEvent>(worldDelta.events[5]),
-		"tactical world diffs emit bounded deterministic turn and actor events");
+		std::holds_alternative<TacticalActorEnteredEvent>(worldDelta.events[1]) &&
+		std::holds_alternative<TacticalActorLeftEvent>(worldDelta.events[2]) &&
+		std::holds_alternative<TacticalActorUpdatedEvent>(worldDelta.events[3]) &&
+		std::get<TacticalActorUpdatedEvent>(worldDelta.events[3]).actor ==
+			changedActors[0],
+		"tactical world diffs emit bounded category-major then identity-major events");
+	TacticalSectorSnapshot alternateMapSector = tacticalSnapshot.sector();
+	check(AssignTacticalMapAssetKey(
+			alternateMapSector.mapAssetKey, "A9_A.DAT"),
+		"alternate-map identity fixture is valid");
+	TacticalWorldSnapshot alternateMapWorld;
+	TacticalWorldDelta mapIdentityDelta;
+	check(TacticalWorldSnapshot::create(
+			tacticalSnapshot.epoch(), tacticalSnapshot.dimensions(),
+			alternateMapSector, tacticalSnapshot.turn(),
+			tacticalSnapshot.actors(), alternateMapWorld) ==
+				TacticalSnapshotCreateError::None &&
+		DiffTacticalWorldSnapshots(tacticalSnapshot, alternateMapWorld, 1,
+			mapIdentityDelta) == TacticalWorldDiffResult::Success &&
+		mapIdentityDelta.events.size() == 1 &&
+		std::holds_alternative<TacticalSectorChangedEvent>(
+			mapIdentityDelta.events.front()) &&
+		std::get<TacticalSectorChangedEvent>(mapIdentityDelta.events.front()).
+			current.mapAssetKey == alternateMapSector.mapAssetKey,
+		"exact map identity changes emit a sector-change event even when coordinates are unchanged");
+	TacticalWorldSnapshot resizedSameWorld;
+	check(TacticalWorldSnapshot::create(
+			44, TacticalWorldDimensions{320, 240},
+			tacticalSnapshot.sector(), tacticalSnapshot.turn(),
+			tacticalSnapshot.actors(), resizedSameWorld) ==
+				TacticalSnapshotCreateError::None &&
+		DiffTacticalWorldSnapshots(tacticalSnapshot, resizedSameWorld, 6,
+			worldDelta) == TacticalWorldDiffResult::InvalidSnapshot &&
+		worldDelta.events.size() == 4,
+		"same-generation dimension changes require a fresh world baseline");
+	TacticalTurnSnapshot blockedTurn = tacticalSnapshot.turn();
+	blockedTurn.commandsBlocked = true;
+	TacticalWorldSnapshot blockedWorld;
+	check(TacticalWorldSnapshot::create(
+			tacticalSnapshot.epoch(), tacticalSnapshot.dimensions(),
+			tacticalSnapshot.sector(), blockedTurn,
+			tacticalSnapshot.actors(), blockedWorld) ==
+				TacticalSnapshotCreateError::None,
+		"command-busy-only tactical fixture remains valid");
+	TacticalWorldDelta blockedDelta;
+	std::vector<std::uint8_t> blockedDeltaBytes;
+	TacticalWorldDelta decodedBlockedDelta;
+	check(DiffTacticalWorldSnapshots(
+			tacticalSnapshot, blockedWorld, 1, blockedDelta) ==
+				TacticalWorldDiffResult::Success &&
+		blockedDelta.events.size() == 1 &&
+		std::holds_alternative<TacticalTurnChangedEvent>(
+			blockedDelta.events[0]) &&
+		!std::get<TacticalTurnChangedEvent>(blockedDelta.events[0]).
+			previous.commandsBlocked &&
+		std::get<TacticalTurnChangedEvent>(blockedDelta.events[0]).
+			current.commandsBlocked &&
+		std::get<TacticalTurnChangedEvent>(blockedDelta.events[0]).
+			previous.serial ==
+			std::get<TacticalTurnChangedEvent>(blockedDelta.events[0]).
+				current.serial &&
+		EncodeTacticalWorldDelta(blockedDelta, blockedDeltaBytes) ==
+			TacticalWorldDeltaEncodeResult::Success &&
+		blockedDeltaBytes.size() == 26 + 43 &&
+		DecodeTacticalWorldDelta(blockedDeltaBytes, decodedBlockedDelta) ==
+			TacticalWorldDeltaDecodeResult::Success &&
+		std::get<TacticalTurnChangedEvent>(
+			decodedBlockedDelta.events[0]).current.commandsBlocked,
+		"busy-only change emits and round-trips one exact 43-byte turn event without advancing serial");
+
+	std::vector<TacticalActorSnapshot> mixedActors = tacticalSnapshot.actors();
+	mixedActors[0].life -= 1;
+	mixedActors[0].loadout.primaryHand = TacticalHandItemSnapshot{
+		10, 1, 90, 20, 4, -80, true, true};
+	mixedActors[1].grid += 1;
+	mixedActors[1].loadout.secondaryHand = TacticalHandItemSnapshot{
+		30, 2, 70, 0, 0, 0, false, false};
+	TacticalWorldSnapshot mixedWorld;
+	check(TacticalWorldSnapshot::create(
+			44, tacticalSnapshot.dimensions(), tacticalSnapshot.sector(),
+			tacticalSnapshot.turn(),
+			mixedActors, mixedWorld) == TacticalSnapshotCreateError::None,
+		"mixed-category tactical fixture remains valid");
+	TacticalWorldDelta mixedDelta;
+	check(DiffTacticalWorldSnapshots(
+			tacticalSnapshot, mixedWorld, 2, mixedDelta) ==
+			TacticalWorldDiffResult::Success && mixedDelta.events.size() == 2 &&
+		std::holds_alternative<TacticalActorUpdatedEvent>(mixedDelta.events[0]) &&
+		std::get<TacticalActorUpdatedEvent>(mixedDelta.events[0]).actor ==
+			mixedActors[0] &&
+		std::holds_alternative<TacticalActorUpdatedEvent>(mixedDelta.events[1]) &&
+		std::get<TacticalActorUpdatedEvent>(mixedDelta.events[1]).actor ==
+			mixedActors[1],
+		"mixed actor changes coalesce into one identity-major update per actor");
 	TacticalWorldDelta undersizedDelta;
-	check(DiffTacticalWorldSnapshots(tacticalSnapshot, changedWorld, 5, undersizedDelta) ==
+	check(DiffTacticalWorldSnapshots(tacticalSnapshot, changedWorld, 3, undersizedDelta) ==
 			TacticalWorldDiffResult::CapacityReached && undersizedDelta.events.empty(),
 		"tactical world diff capacity failure cannot publish a partial event stream");
 	TacticalWorldSnapshot reloadedWorld;
 	TacticalWorldSnapshot::create(
-		45, tacticalSnapshot.sector(), tacticalSnapshot.turn(),
+		45, tacticalSnapshot.dimensions(), tacticalSnapshot.sector(),
+		tacticalSnapshot.turn(),
 		tacticalSnapshot.actors(), reloadedWorld);
 	check(DiffTacticalWorldSnapshots(tacticalSnapshot, reloadedWorld, 1, worldDelta) ==
 			TacticalWorldDiffResult::Success && worldDelta.events.size() == 1 &&
@@ -1976,23 +2497,32 @@ int main()
 		DecodeTacticalWorldDelta(encodedDelta, decodedDelta);
 	const bool decodedEventTypes =
 		deltaDecodeResult == TacticalWorldDeltaDecodeResult::Success &&
-		decodedDelta.events.size() == 8 &&
+		decodedDelta.events.size() == 10 &&
 		std::holds_alternative<TacticalWorldResetEvent>(decodedDelta.events[0]) &&
 		std::holds_alternative<TacticalSectorChangedEvent>(decodedDelta.events[1]) &&
 		std::holds_alternative<TacticalTurnChangedEvent>(decodedDelta.events[2]) &&
-		std::holds_alternative<TacticalActorEnteredEvent>(decodedDelta.events[3]) &&
-		std::holds_alternative<TacticalActorLeftEvent>(decodedDelta.events[4]) &&
-		std::holds_alternative<TacticalActorMovedEvent>(decodedDelta.events[5]) &&
-		std::holds_alternative<TacticalActorStanceChangedEvent>(decodedDelta.events[6]) &&
-		std::holds_alternative<TacticalActorVitalsChangedEvent>(decodedDelta.events[7]);
+		std::holds_alternative<TacticalLightingChangedEvent>(decodedDelta.events[3]) &&
+		std::holds_alternative<TacticalActorEnteredEvent>(decodedDelta.events[4]) &&
+		std::holds_alternative<TacticalActorLeftEvent>(decodedDelta.events[5]) &&
+		std::holds_alternative<TacticalActorUpdatedEvent>(decodedDelta.events[6]) &&
+		std::holds_alternative<TacticalDoorEnteredEvent>(decodedDelta.events[7]) &&
+		std::holds_alternative<TacticalDoorLeftEvent>(decodedDelta.events[8]) &&
+		std::holds_alternative<TacticalDoorChangedEvent>(decodedDelta.events[9]);
 	bool decodedEventFields = false;
 	if (decodedEventTypes)
 	{
 		const auto& sector = std::get<TacticalSectorChangedEvent>(decodedDelta.events[1]);
 		const auto& turn = std::get<TacticalTurnChangedEvent>(decodedDelta.events[2]);
-		const auto& actor = std::get<TacticalActorEnteredEvent>(decodedDelta.events[3]).actor;
-		const auto& moved = std::get<TacticalActorMovedEvent>(decodedDelta.events[5]);
-		const auto& vitals = std::get<TacticalActorVitalsChangedEvent>(decodedDelta.events[7]);
+		const auto& lighting =
+			std::get<TacticalLightingChangedEvent>(decodedDelta.events[3]);
+		const auto& actor =
+			std::get<TacticalActorEnteredEvent>(decodedDelta.events[4]).actor;
+		const auto& updated =
+			std::get<TacticalActorUpdatedEvent>(decodedDelta.events[6]).actor;
+		const auto& enteredDoor =
+			std::get<TacticalDoorEnteredEvent>(decodedDelta.events[7]).door;
+		const auto& changedDoor =
+			std::get<TacticalDoorChangedEvent>(decodedDelta.events[9]);
 		decodedEventFields =
 			decodedDelta.previousEpoch == codecFixture.previousEpoch &&
 			decodedDelta.currentEpoch == codecFixture.currentEpoch &&
@@ -2000,20 +2530,55 @@ int main()
 			sector.previous.y == std::numeric_limits<std::int16_t>::max() &&
 			sector.previous.z == std::numeric_limits<std::int8_t>::min() &&
 			!sector.previous.loaded && sector.current.loaded &&
-			!turn.previous.turnBased && turn.previous.inCombat &&
-			turn.current.turnBased && !turn.current.inCombat &&
-			turn.current.serial == 0x3132333435363738ull &&
+			std::string(sector.current.mapAssetKey.c_str()) ==
+				"P3_B1_A.DAT" &&
+				!turn.previous.turnBased && turn.previous.inCombat &&
+				turn.current.turnBased && !turn.current.inCombat &&
+				turn.current.serial == 0x3132333435363738ull &&
+				!turn.previous.commandsBlocked &&
+				turn.current.commandsBlocked &&
+			lighting.previous.ambientLightLevel == 1 &&
+			lighting.current.ambientLightLevel == 15 &&
 			actor.id == TacticalEntityId{0x1234u, 0x89abcdefu} &&
 			actor.grid == std::numeric_limits<std::int32_t>::min() &&
 			actor.level == -127 && actor.stance == TacticalStance::Prone &&
 			actor.actionPoints == std::numeric_limits<std::int16_t>::min() &&
 			actor.maximumLife == std::numeric_limits<std::int16_t>::max() &&
 			actor.breath == -12345 && actor.maximumBreath == 23456 &&
-			moved.previousLevel == std::numeric_limits<std::int8_t>::min() &&
-			moved.currentGrid == std::numeric_limits<std::int32_t>::max() &&
-			vitals.previousActionPoints == std::numeric_limits<std::int16_t>::min() &&
-			vitals.currentActionPoints == std::numeric_limits<std::int16_t>::max() &&
-			vitals.previousBreath == -300 && vitals.currentMaximumBreath == 600;
+			actor.loadout.helmet.item == 0x0102u &&
+			actor.loadout.vest.item == 0x0304u &&
+			actor.loadout.legs.item == 0x0506u &&
+			actor.loadout.primaryHand == TacticalHandItemSnapshot{
+				0x1112u, 2, -100, 0x2122u, 0x3132u, -90, true, true} &&
+			actor.loadout.secondaryHand == TacticalHandItemSnapshot{
+				0x4142u, 1, 75, 0, 0, 0, false, false} &&
+			actor.hostileToPlayerTeam &&
+			actor.bleeding == 127 && actor.handMedicalKitPoints == 0 &&
+			updated.id == TacticalEntityId{4, 5} &&
+			updated.grid == std::numeric_limits<std::int32_t>::max() &&
+			updated.level == std::numeric_limits<std::int8_t>::max() &&
+			updated.actionPoints == std::numeric_limits<std::int16_t>::max() &&
+			updated.breath == 400 && updated.maximumBreath == 600 &&
+			updated.hostileToPlayerTeam &&
+			updated.bleeding == 3 && updated.handMedicalKitPoints == 0 &&
+			updated.loadout.helmet.item == 0x1113u &&
+			updated.loadout.vest.item == 0x1114u &&
+			updated.loadout.legs.item == 0x1115u &&
+			updated.loadout.primaryHand.condition == 59 &&
+			updated.loadout.primaryHand.ammunitionItem == 0x6162u &&
+			updated.loadout.primaryHand.ammunitionCount == 7 &&
+			updated.loadout.primaryHand.ammunitionCondition == -80 &&
+			updated.loadout.primaryHand.ammunitionState &&
+			!updated.loadout.primaryHand.chambered &&
+			updated.loadout.secondaryHand.item == 0x7172u &&
+			enteredDoor.baseGrid == std::numeric_limits<std::int32_t>::max() &&
+			enteredDoor.structureId == 0x1234u && enteredDoor.open &&
+			std::get<TacticalDoorLeftEvent>(decodedDelta.events[8]).baseGrid == 0 &&
+			changedDoor.previous.baseGrid == 123 &&
+			changedDoor.previous.structureId == 0x2345u &&
+			!changedDoor.previous.open &&
+			changedDoor.current.structureId == 0x3456u &&
+			changedDoor.current.open;
 	}
 	std::vector<std::uint8_t> reencodedDelta;
 	check(decodedEventFields &&
@@ -2070,11 +2635,15 @@ int main()
 			TacticalEntityId{5, 6},
 		"trailing tactical delta bytes are rejected without replacing prior state");
 
-	malformed = encodedDelta;
-	malformed[4] = 2;
-	check(DecodeTacticalWorldDelta(malformed, unchangedDelta) ==
-			TacticalWorldDeltaDecodeResult::UnsupportedVersion,
-		"tactical delta codec distinguishes unsupported format versions");
+	for (const std::uint8_t version : {std::uint8_t{0}, std::uint8_t{2}, std::uint8_t{0xff}})
+	{
+		malformed = encodedDelta;
+		malformed[4] = version;
+		check(DecodeTacticalWorldDelta(malformed, unchangedDelta) ==
+				TacticalWorldDeltaDecodeResult::UnsupportedVersion &&
+			unchangedDelta.previousEpoch == 777 && unchangedDelta.currentEpoch == 888,
+			"tactical delta codec rejects unknown format versions without replacing prior state");
+	}
 	malformed = encodedDelta;
 	malformed[0] ^= 0xffu;
 	check(DecodeTacticalWorldDelta(malformed, unchangedDelta) ==
@@ -2096,22 +2665,45 @@ int main()
 	const bool rejectsUnknownTag = DecodeTacticalWorldDelta(malformed, unchangedDelta) ==
 		TacticalWorldDeltaDecodeResult::Invalid;
 	malformed = EncodeSingleCodecEvent(TacticalSectorChangedEvent{
-		TacticalSectorSnapshot{1, 2, 0, true},
+		LoadedSector(1, 2, 0, "A1.DAT"),
 		TacticalSectorSnapshot{2, 3, 1, false}});
 	malformed[32] = 2;
 	const bool rejectsBoolean = DecodeTacticalWorldDelta(malformed, unchangedDelta) ==
 		TacticalWorldDeltaDecodeResult::Invalid;
+	malformed = EncodeSingleCodecEvent(TacticalSectorChangedEvent{
+		LoadedSector(1, 2, 0, "A1.DAT"),
+		TacticalSectorSnapshot{2, 3, 1, false}});
+	malformed[35] = '/';
+	const bool rejectsUnsafeMapIdentity =
+		DecodeTacticalWorldDelta(malformed, unchangedDelta) ==
+			TacticalWorldDeltaDecodeResult::Invalid;
+	malformed = EncodeSingleCodecEvent(TacticalSectorChangedEvent{
+		LoadedSector(1, 2, 0, "A1.DAT"),
+		TacticalSectorSnapshot{2, 3, 1, false}});
+	std::copy(malformed.begin() + 27,
+		malformed.begin() + 27 + EncodedTacticalSectorSnapshotBytes,
+		malformed.begin() + 27 + EncodedTacticalSectorSnapshotBytes);
+	const bool rejectsNoOpMapIdentity =
+		DecodeTacticalWorldDelta(malformed, unchangedDelta) ==
+			TacticalWorldDeltaDecodeResult::Invalid;
+	malformed = EncodeSingleCodecEvent(TacticalTurnChangedEvent{
+		TacticalTurnSnapshot{true, true, 0, 1, false},
+		TacticalTurnSnapshot{true, true, 0, 1, true}});
+	malformed[47] = 2;
+	const bool rejectsCommandBlockedBoolean =
+		DecodeTacticalWorldDelta(malformed, unchangedDelta) ==
+			TacticalWorldDeltaDecodeResult::Invalid;
 	malformed = EncodeSingleCodecEvent(TacticalActorEnteredEvent{
 		TacticalActorSnapshot{TacticalEntityId{8, 9}, 0, 0, -1, 0, 0, 0,
 			TacticalStance::Standing, 0, 1, 1, 2, 2, true, true}});
 	malformed[44] = 0xffu;
 	const bool rejectsActorStance = DecodeTacticalWorldDelta(malformed, unchangedDelta) ==
 		TacticalWorldDeltaDecodeResult::Invalid;
-	malformed = EncodeSingleCodecEvent(TacticalActorStanceChangedEvent{
-		TacticalEntityId{8, 9}, TacticalStance::Standing,
-		TacticalStance::Crouched, 1, 2});
-	const bool usesFixedStanceCodes = malformed[33] == 1 && malformed[34] == 2;
-	malformed[33] = 0xffu;
+	const auto fixtureUpdate =
+		std::get<TacticalActorUpdatedEvent>(codecFixture.events[6]);
+	malformed = EncodeSingleCodecEvent(fixtureUpdate);
+	const bool usesFixedStanceCodes = malformed[44] == 3;
+	malformed[44] = 0xffu;
 	const bool rejectsChangedStance = DecodeTacticalWorldDelta(malformed, unchangedDelta) ==
 		TacticalWorldDeltaDecodeResult::Invalid;
 	malformed = EncodeSingleCodecEvent(TacticalActorLeftEvent{TacticalEntityId{8, 9}});
@@ -2119,9 +2711,35 @@ int main()
 	malformed[28] = 0xffu;
 	const bool rejectsInvalidEntity = DecodeTacticalWorldDelta(malformed, unchangedDelta) ==
 		TacticalWorldDeltaDecodeResult::Invalid;
-	check(usesFixedStanceCodes && rejectsUnknownTag && rejectsBoolean && rejectsActorStance &&
-		rejectsChangedStance && rejectsInvalidEntity,
-		"tactical delta codec rejects malformed tags, booleans, stances, and identities");
+	malformed = EncodeSingleCodecEvent(fixtureUpdate);
+	const bool packsHandFlags =
+		malformed.size() == 26 + EncodedTacticalActorFullEventBytes &&
+		malformed[70] == 0 && malformed[82] == 0 &&
+		malformed[94] == 0 && malformed[106] == 1 &&
+		malformed[118] == 0;
+	malformed[70] = 0x04u;
+	const bool rejectsReservedLoadoutFlags =
+		DecodeTacticalWorldDelta(malformed, unchangedDelta) ==
+			TacticalWorldDeltaDecodeResult::Invalid;
+	malformed = EncodeSingleCodecEvent(fixtureUpdate);
+	malformed[106] = 0;
+	const bool rejectsUnmarkedAmmunitionState =
+		DecodeTacticalWorldDelta(malformed, unchangedDelta) ==
+			TacticalWorldDeltaDecodeResult::Invalid;
+	malformed = EncodeSingleCodecEvent(fixtureUpdate);
+	malformed[70] = 0x02u;
+	const bool rejectsChamberWithoutAmmunitionState =
+		DecodeTacticalWorldDelta(malformed, unchangedDelta) ==
+			TacticalWorldDeltaDecodeResult::Invalid;
+	check(usesFixedStanceCodes && rejectsUnknownTag && rejectsBoolean &&
+		rejectsUnsafeMapIdentity && rejectsNoOpMapIdentity &&
+		rejectsCommandBlockedBoolean && rejectsActorStance &&
+		rejectsChangedStance && rejectsInvalidEntity && packsHandFlags &&
+		rejectsReservedLoadoutFlags && rejectsUnmarkedAmmunitionState &&
+		rejectsChamberWithoutAmmunitionState &&
+		unchangedDelta.previousEpoch == 777 && unchangedDelta.currentEpoch == 888 &&
+		unchangedDelta.events.size() == 1,
+		"tactical delta codec rejects malformed tags, hand flags/state, booleans, stances, and identities transactionally");
 
 	std::vector<std::uint8_t> unchangedBytes{0xaa, 0x55};
 	TacticalWorldDelta invalidDelta = codecFixture;
@@ -2130,13 +2748,38 @@ int main()
 		EncodeTacticalWorldDelta(invalidDelta, unchangedBytes) ==
 			TacticalWorldDeltaEncodeResult::Invalid;
 	invalidDelta = codecFixture;
-	invalidDelta.events[3] = TacticalActorEnteredEvent{TacticalActorSnapshot{
+	auto invalidSector =
+		std::get<TacticalSectorChangedEvent>(invalidDelta.events[1]);
+	invalidSector.current.mapAssetKey.bytes[0] = '/';
+	invalidDelta.events[1] = invalidSector;
+	const bool rejectsInvalidMapIdentity =
+		EncodeTacticalWorldDelta(invalidDelta, unchangedBytes) ==
+			TacticalWorldDeltaEncodeResult::Invalid;
+	invalidDelta = codecFixture;
+	invalidDelta.events[4] = TacticalActorEnteredEvent{TacticalActorSnapshot{
 		TacticalEntityId{}, 0, 0, 0, 0, 0, 0, TacticalStance::Unknown,
 		0, 0, 0, 0, 0, true, true}};
 	const bool rejectsInvalidActor =
 		EncodeTacticalWorldDelta(invalidDelta, unchangedBytes) ==
 			TacticalWorldDeltaEncodeResult::Invalid;
-	check(rejectsInvalidEncode && rejectsInvalidActor &&
+	invalidDelta = codecFixture;
+	auto invalidEntered =
+		std::get<TacticalActorEnteredEvent>(invalidDelta.events[4]);
+	invalidEntered.actor.loadout.primaryHand.quantity = 0;
+	invalidDelta.events[4] = invalidEntered;
+	const bool rejectsInvalidEnteredLoadout =
+		EncodeTacticalWorldDelta(invalidDelta, unchangedBytes) ==
+			TacticalWorldDeltaEncodeResult::Invalid;
+	invalidDelta = codecFixture;
+	auto invalidUpdated =
+		std::get<TacticalActorUpdatedEvent>(invalidDelta.events[6]);
+	invalidUpdated.actor.loadout.primaryHand.quantity = 0;
+	invalidDelta.events[6] = invalidUpdated;
+	const bool rejectsInvalidUpdatedLoadout =
+		EncodeTacticalWorldDelta(invalidDelta, unchangedBytes) ==
+			TacticalWorldDeltaEncodeResult::Invalid;
+	check(rejectsInvalidEncode && rejectsInvalidMapIdentity && rejectsInvalidActor &&
+		rejectsInvalidEnteredLoadout && rejectsInvalidUpdatedLoadout &&
 		unchangedBytes == std::vector<std::uint8_t>({0xaa, 0x55}) &&
 		EncodeTacticalWorldDelta(codecFixture, unchangedBytes, 7) ==
 			TacticalWorldDeltaEncodeResult::TooManyEvents &&
@@ -2150,7 +2793,7 @@ int main()
 	RecordingRuntimeMessageSink tacticalMessageSink;
 	TacticalWorldDeltaPublisher tacticalPublisher(
 		tacticalMessages,
-		TacticalWorldDeltaPublishLimits{8, encodedDelta.size()});
+		TacticalWorldDeltaPublishLimits{codecFixture.events.size(), encodedDelta.size()});
 	const TacticalWorldDeltaPublishResult tacticalPublished =
 		tacticalPublisher.publish(codecFixture);
 	const RuntimeMessageDispatchResult tacticalDispatch =
@@ -2166,7 +2809,8 @@ int main()
 	check(tacticalPublished && tacticalPublished.sequence == 1 &&
 		tacticalPublished.payloadBytes == encodedDelta.size() &&
 		tacticalDispatch.messages == 1 && tacticalDispatch.delivered == 1 &&
-		deliveredPayloadDecodes && deliveredDelta.events.size() == 8 &&
+		deliveredPayloadDecodes &&
+		deliveredDelta.events.size() == codecFixture.events.size() &&
 		tacticalMessageSink.messages[0].topic == TacticalWorldDeltaMessageTopic &&
 		tacticalMessageSink.messages[0].source == TacticalWorldDeltaMessageSource &&
 		tacticalMessageSink.messages[0].payload == encodedDelta,
@@ -2179,7 +2823,7 @@ int main()
 		"fixture.blocker", "fixture.host", {9}});
 	TacticalWorldDeltaPublisher preparedDeltaPublisher(
 		preparedDeltaMessages,
-		TacticalWorldDeltaPublishLimits{8, encodedDelta.size()});
+		TacticalWorldDeltaPublishLimits{codecFixture.events.size(), encodedDelta.size()});
 	PreparedTacticalWorldDeltaMessage preparedDelta;
 	const TacticalWorldDeltaPublishError deltaPrepared =
 		preparedDeltaPublisher.prepare(codecFixture, preparedDelta);
@@ -2206,7 +2850,8 @@ int main()
 		preparedDeltaPressure.error == TacticalWorldDeltaPublishError::QueueFull &&
 		preparedDeltaRetained && preparedDeltaPublished &&
 		preparedDeltaPublished.sequence == 2 && preparedDelta.request.payload.empty() &&
-		preparedDeltaDecoded && deliveredPreparedDelta.events.size() == 8,
+		preparedDeltaDecoded &&
+		deliveredPreparedDelta.events.size() == codecFixture.events.size(),
 		"prepared tactical deltas encode once and retain exact bytes across bus pressure");
 	PreparedTacticalWorldDeltaMessage retainedPreparedDelta;
 	retainedPreparedDelta.request.payload = {7};
@@ -2214,7 +2859,8 @@ int main()
 	retainedPreparedDelta.payloadBytes = 1;
 	TacticalWorldDeltaPublisher tinyPreparedDeltaPublisher(
 		preparedDeltaMessages,
-		TacticalWorldDeltaPublishLimits{8, encodedDelta.size() - 1});
+		TacticalWorldDeltaPublishLimits{
+			codecFixture.events.size(), encodedDelta.size() - 1});
 	check(tinyPreparedDeltaPublisher.prepare(codecFixture, retainedPreparedDelta) ==
 			TacticalWorldDeltaPublishError::PayloadTooLarge &&
 		retainedPreparedDelta.request.payload == std::vector<std::uint8_t>({7}) &&
@@ -2228,12 +2874,12 @@ int main()
 		directBatch.requests[0].topic == TacticalWorldDeltaMessageTopic &&
 		directBatch.requests[0].source == TacticalWorldDeltaMessageSource &&
 		directBatch.requests[0].payload == encodedDelta,
-		"deltas within the bus limit retain their exact version-1 topic and bytes");
+		"deltas within the bus limit retain their exact version-4 topic and bytes");
 	RuntimeMessageBus noChunkMessages(1, encodedDelta.size());
 	TacticalWorldDeltaPublisher noChunkPublisher(
 		noChunkMessages,
 		TacticalWorldDeltaPublishLimits{
-			8, encodedDelta.size(), encodedDelta.size() + 1, 0});
+			codecFixture.events.size(), encodedDelta.size(), encodedDelta.size() + 1, 0});
 	PreparedTacticalWorldDeltaBatch noChunkBatch;
 	const TacticalWorldDeltaPublishError noChunkPrepared =
 		noChunkPublisher.prepareBatch(codecFixture, 91, noChunkBatch);
@@ -2252,12 +2898,13 @@ int main()
 	constexpr std::size_t ChunkPayloadLimit = TacticalWorldDeltaChunkHeaderBytes + 8;
 	RuntimeMessageBus chunkMessages(2, ChunkPayloadLimit);
 	ReassemblingTacticalDeltaSink chunkSink(
-		TacticalWorldDeltaReassemblyLimits{encodedDelta.size(), 128, 8});
+		TacticalWorldDeltaReassemblyLimits{
+			encodedDelta.size(), 128, codecFixture.events.size()});
 	chunkMessages.addSink(chunkSink);
 	TacticalWorldDeltaPublisher chunkPublisher(
 		chunkMessages,
 		TacticalWorldDeltaPublishLimits{
-			8, ChunkPayloadLimit, encodedDelta.size(), 128});
+			codecFixture.events.size(), ChunkPayloadLimit, encodedDelta.size(), 128});
 	PreparedTacticalWorldDeltaBatch chunkBatch;
 	const TacticalWorldDeltaPublishError chunkPrepared =
 		chunkPublisher.prepareBatch(codecFixture, 100, chunkBatch);
@@ -2291,7 +2938,8 @@ int main()
 		firstChunkPass.messagesPublished == 2 && cursorAfterPressure == 2 &&
 		chunkRetryValid && chunkBatch.complete() &&
 		chunkSink.results.size() == preparedChunkCount && chunkResultsOrdered &&
-		chunkSink.completed == 1 && chunkSink.delta.events.size() == 8 &&
+		chunkSink.completed == 1 &&
+		chunkSink.delta.events.size() == codecFixture.events.size() &&
 		chunkSink.delta.previousEpoch == codecFixture.previousEpoch &&
 		chunkSink.delta.currentEpoch == codecFixture.currentEpoch,
 		"chunk publication resumes its retained cursor without duplicates across frames");
@@ -2342,7 +2990,8 @@ int main()
 	retainedReassembly.previousEpoch = 777;
 	retainedReassembly.currentEpoch = 888;
 	TacticalWorldDeltaReassembler supersedingReassembler(
-		TacticalWorldDeltaReassemblyLimits{encodedDelta.size(), 128, 8});
+		TacticalWorldDeltaReassemblyLimits{
+			encodedDelta.size(), 128, codecFixture.events.size()});
 	const TacticalWorldDeltaReassemblyResult firstTransferAccepted =
 		supersedingReassembler.accept(
 			chunkMessage(transferA.payloads[0]), retainedReassembly);
@@ -2387,7 +3036,8 @@ int main()
 		"a new index-zero transfer supersedes abandoned world data while duplicates and foreign continuations fail");
 
 	TacticalWorldDeltaReassembler directBoundaryReassembler(
-		TacticalWorldDeltaReassemblyLimits{encodedDelta.size(), 128, 8});
+		TacticalWorldDeltaReassemblyLimits{
+			encodedDelta.size(), 128, codecFixture.events.size()});
 	TacticalWorldDelta directBoundaryOutput;
 	directBoundaryOutput.previousEpoch = 777;
 	const TacticalWorldDeltaReassemblyResult directPrefixAccepted =
@@ -2442,7 +3092,8 @@ int main()
 	std::vector<std::uint8_t> excessiveCountChunk = transferA.payloads[0];
 	WriteTestU32(excessiveCountChunk, 18, 129);
 	TacticalWorldDeltaReassembler malformedReassembler(
-		TacticalWorldDeltaReassemblyLimits{encodedDelta.size(), 128, 8});
+		TacticalWorldDeltaReassemblyLimits{
+			encodedDelta.size(), 128, codecFixture.events.size()});
 	const bool rejectsMalformedEnvelopes =
 		malformedReassembler.accept(
 			chunkMessage(unsupportedChunk), retainedReassembly) ==
@@ -2479,7 +3130,8 @@ int main()
 	std::vector<std::vector<std::uint8_t>> corruptTransfer = transferA.payloads;
 	corruptTransfer.back().back() ^= 0x80u;
 	TacticalWorldDeltaReassembler integrityReassembler(
-		TacticalWorldDeltaReassemblyLimits{encodedDelta.size(), 128, 8});
+		TacticalWorldDeltaReassemblyLimits{
+			encodedDelta.size(), 128, codecFixture.events.size()});
 	retainedReassembly.previousEpoch = 777;
 	retainedReassembly.currentEpoch = 888;
 	retainedReassembly.events.clear();
@@ -2560,7 +3212,8 @@ int main()
 	const TacticalWorldDeltaPublishResult eventLimitedPublication =
 		validationPublisher.publish(codecFixture);
 	TacticalWorldDeltaPublisher validationSuccessPublisher(
-		validationMessages, TacticalWorldDeltaPublishLimits{8, encodedDelta.size()});
+		validationMessages,
+		TacticalWorldDeltaPublishLimits{codecFixture.events.size(), encodedDelta.size()});
 	const TacticalWorldDeltaPublishResult afterValidationFailures =
 		validationSuccessPublisher.publish(codecFixture);
 	check(invalidPublication.error == TacticalWorldDeltaPublishError::InvalidDelta &&
@@ -2573,7 +3226,8 @@ int main()
 	RuntimeMessageBus busPayloadMessages(2, encodedDelta.size() - 1);
 	TacticalWorldDeltaPublisher busPayloadPublisher(
 		busPayloadMessages,
-		TacticalWorldDeltaPublishLimits{8, encodedDelta.size() + 100});
+		TacticalWorldDeltaPublishLimits{
+			codecFixture.events.size(), encodedDelta.size() + 100});
 	const TacticalWorldDeltaPublishResult busPayloadRejected =
 		busPayloadPublisher.publish(codecFixture);
 	const TacticalWorldDeltaPublishResult smallerPayloadAccepted =
@@ -2581,12 +3235,14 @@ int main()
 	RuntimeMessageBus callerPayloadMessages(2, encodedDelta.size());
 	TacticalWorldDeltaPublisher callerPayloadPublisher(
 		callerPayloadMessages,
-		TacticalWorldDeltaPublishLimits{8, encodedDelta.size() - 1});
+		TacticalWorldDeltaPublishLimits{
+			codecFixture.events.size(), encodedDelta.size() - 1});
 	const TacticalWorldDeltaPublishResult callerPayloadRejected =
 		callerPayloadPublisher.publish(codecFixture);
 	TacticalWorldDeltaPublisher callerPayloadSuccessPublisher(
 		callerPayloadMessages,
-		TacticalWorldDeltaPublishLimits{8, encodedDelta.size()});
+		TacticalWorldDeltaPublishLimits{
+			codecFixture.events.size(), encodedDelta.size()});
 	const TacticalWorldDeltaPublishResult afterCallerPayloadFailure =
 		callerPayloadSuccessPublisher.publish(codecFixture);
 	check(busPayloadPublisher.maximumPayloadBytes() == encodedDelta.size() - 1 &&
@@ -2638,7 +3294,7 @@ int main()
 	const auto resolvedObserver = tacticalServices.resolve(TacticalWorldObserverServiceContract);
 	check(resolvedObserver && resolvedObserver.service->latest().serial == 1 &&
 		!tacticalServices.resolve<TacticalWorldObserverService>(
-			TacticalWorldObserverServiceId, EngineServiceVersion{2, 0}),
+			TacticalWorldObserverServiceId, EngineServiceVersion{1, 0}),
 		"packages resolve only compatible tactical observer service versions");
 
 	memoryWorld.publish(changedWorld);
@@ -2647,13 +3303,11 @@ int main()
 	publication = observedWorld.latest();
 	check(publication && publication.status == TacticalWorldPublicationStatus::Delta &&
 		publication.serial == 2 && publication.snapshot->find(TacticalEntityId{9, 1}) &&
-		publication.delta->events.size() == 6 &&
+		publication.delta->events.size() == 4 &&
 		std::holds_alternative<TacticalTurnChangedEvent>(publication.delta->events[0]) &&
-		std::holds_alternative<TacticalActorLeftEvent>(publication.delta->events[1]) &&
-		std::holds_alternative<TacticalActorMovedEvent>(publication.delta->events[2]) &&
-		std::holds_alternative<TacticalActorStanceChangedEvent>(publication.delta->events[3]) &&
-		std::holds_alternative<TacticalActorVitalsChangedEvent>(publication.delta->events[4]) &&
-		std::holds_alternative<TacticalActorEnteredEvent>(publication.delta->events[5]),
+		std::holds_alternative<TacticalActorEnteredEvent>(publication.delta->events[1]) &&
+		std::holds_alternative<TacticalActorLeftEvent>(publication.delta->events[2]) &&
+		std::holds_alternative<TacticalActorUpdatedEvent>(publication.delta->events[3]),
 		"observer publications retain deterministic delta category and entity order");
 	const TacticalWorldSnapshot* changedPublicationSnapshot = publication.snapshot;
 	const TacticalWorldDelta* changedPublicationDelta = publication.delta;
@@ -2661,7 +3315,7 @@ int main()
 		"an unchanged successful capture is suppressed before observer publication");
 	publication = observedWorld.latest();
 	check(publication.serial == 2 && publication.snapshot == changedPublicationSnapshot &&
-		publication.delta == changedPublicationDelta && publication.delta->events.size() == 6,
+		publication.delta == changedPublicationDelta && publication.delta->events.size() == 4,
 		"unchanged capture preserves the last meaningful snapshot, delta, and serial");
 	memoryWorld.clear();
 	check(observedWorld.update() == TacticalWorldObserverUpdateResult::SourceUnavailable &&
@@ -2677,7 +3331,8 @@ int main()
 		"observer serials restart only after the old publication becomes unavailable");
 	TacticalWorldSnapshot replacedWorld;
 	check(TacticalWorldSnapshot::create(
-			46, reloadedWorld.sector(), reloadedWorld.turn(),
+			46, reloadedWorld.dimensions(), reloadedWorld.sector(),
+			reloadedWorld.turn(),
 			reloadedWorld.actors(), replacedWorld) == TacticalSnapshotCreateError::None,
 		"direct epoch replacement fixture remains valid");
 	memoryWorld.publish(replacedWorld);
@@ -2693,7 +3348,8 @@ int main()
 		TacticalStance::Standing, 80, 80, 80, 80, 80, true, true});
 	TacticalWorldSnapshot excessiveWorld;
 	check(TacticalWorldSnapshot::create(
-			45, reloadedWorld.sector(), reloadedWorld.turn(), excessiveActors,
+			45, reloadedWorld.dimensions(), reloadedWorld.sector(),
+			reloadedWorld.turn(), excessiveActors,
 			excessiveWorld) == TacticalSnapshotCreateError::None,
 		"observer actor-capacity fixture is a valid tactical snapshot");
 	memoryWorld.publish(excessiveWorld);
@@ -2706,7 +3362,7 @@ int main()
 	MemoryTacticalWorldService eventLimitedMemory;
 	eventLimitedMemory.publish(tacticalSnapshot);
 	TacticalWorldObserver eventLimitedWorld(
-		eventLimitedMemory, TacticalWorldObserverLimits{3, 5});
+		eventLimitedMemory, TacticalWorldObserverLimits{3, 3});
 	check(eventLimitedWorld.update() == TacticalWorldObserverUpdateResult::PublishedBaseline,
 		"an event-limited observer can establish its baseline");
 	eventLimitedMemory.publish(changedWorld);
@@ -2774,7 +3430,9 @@ int main()
 				TacticalPendingActionPolicy::Preserve}}},
 		RecordedSimulationCommand{
 			21, 45, CommandJournalStatus::Blocked,
-			SimulationCommand{EndTurnCommand{2, SimulationCommandSource::NetworkPeer}}},
+			SimulationCommand{EndTurnCommand{
+				2, SimulationCommandSource::NetworkPeer,
+				TacticalCommandAuthorityPolicy::DedicatedCoop}}},
 		RecordedSimulationCommand{
 			22, 46, CommandJournalStatus::Applied,
 			SimulationCommand{SetFacingCommand{
@@ -2799,7 +3457,8 @@ int main()
 		RecordedSimulationCommand{
 			27, 51, CommandJournalStatus::Queued,
 			SimulationCommand{ReloadWeaponCommand{
-				reusedSlot, false, SimulationCommandSource::Replay}}},
+				reusedSlot, true, SimulationCommandSource::NetworkPeer,
+				TacticalCommandAuthorityPolicy::DedicatedCoop}}},
 		RecordedSimulationCommand{
 			28, 52, CommandJournalStatus::Applied,
 			SimulationCommand{TraverseObstacleCommand{
@@ -2900,7 +3559,18 @@ int main()
 				TacticalWorldObjectNoExpectedPathValue,
 				TacticalDirectionCount, 1, 2,
 				TacticalWorldObjectNoExpectedPointCost,
-				TacticalWorldObjectNoExpectedPointCost}}}};
+				TacticalWorldObjectNoExpectedPointCost}}},
+		RecordedSimulationCommand{
+			46, 70, CommandJournalStatus::Queued,
+			SimulationCommand{AimedFirearmAttackCommand{
+				firstIncarnation, reusedSlot, 7200, 1, 5, 1234,
+				SimulationCommandSource::NetworkPeer}}},
+		RecordedSimulationCommand{
+			47, 71, CommandJournalStatus::Applied,
+			SimulationCommand{PassInterruptCommand{
+				reusedSlot, 0x1122334455667788ull, 0x8877665544332211ull,
+				SimulationCommandSource::Replay,
+				TacticalCommandAuthorityPolicy::DedicatedCoop}}}};
 	std::vector<std::uint8_t> encoded;
 	check(EncodeSimulationCommandJournal(recorded, 3, encoded) &&
 		encoded.size() > 5 && encoded[4] == SimulationCommandJournalWireVersion &&
@@ -2912,7 +3582,7 @@ int main()
 		DecodeSimulationCommandJournal(encoded, decoded, dropped);
 	bool decodedFields = false;
 	if (decodeResult == SimulationCommandJournalDecodeResult::Success &&
-		decoded.size() == 29)
+		decoded.size() == 31)
 	{
 		const auto& oldOccupant = std::get<ChangeStanceCommand>(decoded[0].command);
 		const auto& newOccupant = std::get<ChangeStanceCommand>(decoded[1].command);
@@ -2966,6 +3636,10 @@ int main()
 		const auto& automaticWorldObject =
 			std::get<SystemWorldObjectInteractionCommand>(
 				decoded[28].command);
+		const auto& aimedFirearmAttack =
+			std::get<AimedFirearmAttackCommand>(decoded[29].command);
+		const auto& interruptPass =
+			std::get<PassInterruptCommand>(decoded[30].command);
 		decodedFields = dropped == 3 && decoded[0].tick == 17 &&
 			decoded[0].sequence == 41 &&
 			decoded[0].status == CommandJournalStatus::Applied &&
@@ -2979,12 +3653,14 @@ int main()
 			fire.targetCubeLevel == 4 &&
 			fire.source == SimulationCommandSource::LocalPlayer &&
 			move.soldier == reusedSlot && move.destinationGrid == 2345 &&
-			move.movementMode == 6 && move.reverse && !move.forceRestart &&
+			move.movementMode == 6 && move.reverse && !move.forceRestart && !move.exitGridPath &&
 			move.source == SimulationCommandSource::Replay &&
 			move.origin == TacticalMoveOrigin::TeamAwareUi &&
 			move.pendingAction == TacticalPendingActionPolicy::Preserve &&
-			decoded[4].status == CommandJournalStatus::Blocked && turn.nextTeam == 2 &&
-			turn.source == SimulationCommandSource::NetworkPeer &&
+				decoded[4].status == CommandJournalStatus::Blocked && turn.nextTeam == 2 &&
+				turn.source == SimulationCommandSource::NetworkPeer &&
+				turn.authority ==
+					TacticalCommandAuthorityPolicy::DedicatedCoop &&
 			facing.soldier == firstIncarnation && facing.direction == 7 &&
 			facing.source == SimulationCommandSource::LocalPlayer &&
 			facing.eventPolicy == TacticalEventPolicy::LocalOnly &&
@@ -2997,8 +3673,10 @@ int main()
 			scopeMode.soldier == firstIncarnation &&
 			scopeMode.targetGrid == 3456 &&
 			scopeMode.source == SimulationCommandSource::NetworkPeer &&
-			reload.soldier == reusedSlot && !reload.reloadEvenIfNotEmpty &&
-			reload.source == SimulationCommandSource::Replay &&
+			reload.soldier == reusedSlot && reload.reloadEvenIfNotEmpty &&
+			reload.source == SimulationCommandSource::NetworkPeer &&
+			reload.authority ==
+				TacticalCommandAuthorityPolicy::DedicatedCoop &&
 			traversal.soldier == firstIncarnation &&
 			traversal.kind == TacticalTraversalKind::JumpWindow &&
 			traversal.source == SimulationCommandSource::LocalPlayer &&
@@ -3103,10 +3781,46 @@ int main()
 			selectedFire.targetCubeLevel == 3 &&
 			selectedFire.attackingHand == 1 &&
 			selectedFire.attackingWeapon == 4321 &&
-			selectedFire.source == SimulationCommandSource::System;
+			selectedFire.source == SimulationCommandSource::System &&
+			aimedFirearmAttack.soldier == firstIncarnation &&
+			aimedFirearmAttack.target == reusedSlot &&
+			aimedFirearmAttack.expectedTargetGrid == 7200 &&
+			aimedFirearmAttack.expectedTargetLevel == 1 &&
+			aimedFirearmAttack.aimTime == 5 &&
+			aimedFirearmAttack.expectedHandItem == 1234 &&
+			aimedFirearmAttack.source ==
+				SimulationCommandSource::NetworkPeer &&
+			interruptPass.soldier == reusedSlot &&
+			interruptPass.expectedWorldGeneration ==
+				0x1122334455667788ull &&
+			interruptPass.expectedInterruptSerial ==
+				0x8877665544332211ull &&
+			interruptPass.source == SimulationCommandSource::Replay &&
+			interruptPass.authority ==
+				TacticalCommandAuthorityPolicy::DedicatedCoop;
 	}
 	check(decodedFields,
 		"current commands preserve player intent and multiplayer reconciliation snapshots");
+	const std::array<std::uint8_t, 8> interruptSerialEncoding{
+		0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+	const auto interruptSerialPosition = std::search(
+		encoded.begin(), encoded.end(),
+		interruptSerialEncoding.begin(), interruptSerialEncoding.end());
+	std::vector<std::uint8_t> invalidEncodedInterruptPass = encoded;
+	if (interruptSerialPosition != encoded.end())
+	{
+		const std::size_t offset = static_cast<std::size_t>(
+			std::distance(encoded.begin(), interruptSerialPosition));
+		std::fill_n(
+			invalidEncodedInterruptPass.begin() + offset,
+			interruptSerialEncoding.size(), 0);
+	}
+	check(
+		interruptSerialPosition != encoded.end() &&
+		RejectsJournalWithoutPublishing(
+			invalidEncodedInterruptPass,
+			SimulationCommandJournalDecodeResult::Invalid),
+		"journal decode transactionally rejects an interrupt pass with a zero grant serial");
 
 	std::vector<RecordedSimulationCommand> invalidSynchronization = recorded;
 	std::get<SynchronizeActorPathCommand>(
@@ -3144,6 +3858,27 @@ int main()
 			std::vector<std::uint8_t>{0xa5, 0x5a},
 		"selected System fire rejects player/network provenance");
 	invalidSystemAction = recorded;
+	std::get<AimedFirearmAttackCommand>(
+		invalidSystemAction[29].command).source =
+			SimulationCommandSource::System;
+	check(
+		!EncodeSimulationCommandJournal(
+			invalidSystemAction, 0,
+			preservedSynchronizationEncoding) &&
+		preservedSynchronizationEncoding ==
+			std::vector<std::uint8_t>{0xa5, 0x5a},
+		"aimed firearm command rejects non-network/replay provenance");
+	invalidSystemAction = recorded;
+	std::get<PassInterruptCommand>(
+		invalidSystemAction[30].command).expectedInterruptSerial = 0;
+	check(
+		!EncodeSimulationCommandJournal(
+			invalidSystemAction, 0,
+			preservedSynchronizationEncoding) &&
+		preservedSynchronizationEncoding ==
+			std::vector<std::uint8_t>{0xa5, 0x5a},
+		"interrupt pass rejects a missing authoritative grant serial");
+	invalidSystemAction = recorded;
 	std::get<SetFacingCommand>(
 		invalidSystemAction[5].command).eventPolicy =
 			static_cast<TacticalEventPolicy>(0xffu);
@@ -3158,14 +3893,25 @@ int main()
 	auto& invalidNetworkPolicy = std::get<ChangeStanceCommand>(
 		invalidSystemAction[0].command);
 	invalidNetworkPolicy.source = SimulationCommandSource::NetworkPeer;
-	invalidNetworkPolicy.eventPolicy = TacticalEventPolicy::Replicated;
+		invalidNetworkPolicy.eventPolicy = TacticalEventPolicy::Replicated;
 	check(
 		!EncodeSimulationCommandJournal(
 			invalidSystemAction, 0,
 			preservedSynchronizationEncoding) &&
 		preservedSynchronizationEncoding ==
 			std::vector<std::uint8_t>{0xa5, 0x5a},
-		"received stance/facing commands cannot echo outbound replication");
+			"received stance/facing commands cannot echo outbound replication");
+		invalidSystemAction = recorded;
+		auto& invalidAuthoritySource = std::get<EndTurnCommand>(
+			invalidSystemAction[4].command);
+		invalidAuthoritySource.source = SimulationCommandSource::System;
+		check(
+			!EncodeSimulationCommandJournal(
+				invalidSystemAction, 0,
+				preservedSynchronizationEncoding) &&
+			preservedSynchronizationEncoding ==
+				std::vector<std::uint8_t>{0xa5, 0x5a},
+			"dedicated co-op authority cannot be attached to local/System provenance");
 
 	std::vector<RecordedSimulationCommand> unresolved = recorded;
 	std::get<ChangeStanceCommand>(unresolved[0].command).soldier.incarnation = 0;
@@ -3197,6 +3943,23 @@ int main()
 	check(!EncodeSimulationCommandJournal(invalidMove, 0, preservedEncoding) &&
 		preservedEncoding == std::vector<std::uint8_t>{0xa5, 0x5a},
 		"command encoding rejects unknown pending-action policy transactionally");
+	{
+		// Stock's exit-walk route (11.26b) survives the journal.
+		std::vector<RecordedSimulationCommand> exitWalk{recorded[3]};
+		auto& walk = std::get<MoveToGridCommand>(exitWalk[0].command);
+		walk.reverse = false;
+		walk.exitGridPath = true;
+		std::vector<std::uint8_t> exitEncoded;
+		std::vector<RecordedSimulationCommand> exitDecoded;
+		std::uint64_t exitDropped = 0;
+		check(EncodeSimulationCommandJournal(exitWalk, 0, exitEncoded) &&
+			DecodeSimulationCommandJournal(exitEncoded, exitDecoded, exitDropped) ==
+				SimulationCommandJournalDecodeResult::Success &&
+			exitDecoded.size() == 1 &&
+			std::get<MoveToGridCommand>(exitDecoded[0].command).exitGridPath &&
+			!std::get<MoveToGridCommand>(exitDecoded[0].command).reverse,
+			"the journal keeps stock's exit-walk route");
+	}
 	std::vector<RecordedSimulationCommand> invalidFacing = recorded;
 	std::get<SetFacingCommand>(invalidFacing[5].command).direction =
 		TacticalDirectionCount;
@@ -3291,17 +4054,18 @@ int main()
 	check(RejectsJournalWithoutPublishing(
 		unsupportedVersion,
 		SimulationCommandJournalDecodeResult::UnsupportedVersion),
-		"command journals reject unsupported future wire versions");
+		"the command journal rejects unknown format versions");
 
 	std::vector<RecordedSimulationCommand> oneStance{recorded[0]};
 	std::vector<std::uint8_t> malformedStance;
 	const bool encodedStanceFixture =
 		EncodeSimulationCommandJournal(oneStance, 0, malformedStance) &&
-		malformedStance.size() == 45;
+		malformedStance.size() == 46;
 	std::vector<std::uint8_t> invalidStatus = malformedStance;
 	std::vector<std::uint8_t> invalidTag = malformedStance;
 	std::vector<std::uint8_t> invalidSourceBytes = malformedStance;
 	std::vector<std::uint8_t> invalidEventPolicyBytes = malformedStance;
+	std::vector<std::uint8_t> invalidAuthorityBytes = malformedStance;
 	std::vector<std::uint8_t> truncatedStance = malformedStance;
 	if (encodedStanceFixture)
 	{
@@ -3313,6 +4077,7 @@ int main()
 		invalidTag[35] = 0xff;
 		invalidSourceBytes[43] = 0xff;
 		invalidEventPolicyBytes[44] = 0xff;
+		invalidAuthorityBytes[45] = 0xff;
 		truncatedStance.pop_back();
 	}
 	check(encodedStanceFixture &&
@@ -3328,14 +4093,17 @@ int main()
 			invalidEventPolicyBytes,
 			SimulationCommandJournalDecodeResult::Invalid) &&
 		RejectsJournalWithoutPublishing(
+			invalidAuthorityBytes,
+			SimulationCommandJournalDecodeResult::Invalid) &&
+		RejectsJournalWithoutPublishing(
 			truncatedStance, SimulationCommandJournalDecodeResult::Invalid),
-		"the current command format rejects malformed record identity, status, tag, source, policy, and length");
+		"the current command format rejects malformed record identity, status, tag, source, event/authority policy, and length");
 
 	std::vector<RecordedSimulationCommand> oneMove{recorded[3]};
 	std::vector<std::uint8_t> malformedMove;
 	const bool encodedMoveFixture =
 		EncodeSimulationCommandJournal(oneMove, 0, malformedMove) &&
-		malformedMove.size() == 52;
+		malformedMove.size() == 53;
 	check(encodedMoveFixture,
 		"the current move fixture encodes all stable value fields");
 	if (encodedMoveFixture)
@@ -3347,19 +4115,25 @@ int main()
 		"move decoding rejects unknown packed flags transactionally");
 	std::vector<std::uint8_t> malformedMoveOrigin;
 	std::vector<std::uint8_t> malformedPendingAction;
+	std::vector<std::uint8_t> malformedMoveAuthority;
 	if (encodedMoveFixture)
 	{
 		EncodeSimulationCommandJournal(oneMove, 0, malformedMoveOrigin);
 		malformedPendingAction = malformedMoveOrigin;
+		malformedMoveAuthority = malformedMoveOrigin;
 		malformedMoveOrigin[50] = 0xff;
 		malformedPendingAction[51] = 0xff;
+		malformedMoveAuthority[52] = 0xff;
 	}
 	check(encodedMoveFixture && RejectsJournalWithoutPublishing(
 		malformedMoveOrigin, SimulationCommandJournalDecodeResult::Invalid),
 		"move decoding rejects unknown movement origins transactionally");
 	check(encodedMoveFixture && RejectsJournalWithoutPublishing(
-		malformedPendingAction, SimulationCommandJournalDecodeResult::Invalid),
+			malformedPendingAction, SimulationCommandJournalDecodeResult::Invalid),
 		"move decoding rejects unknown pending-action policy transactionally");
+	check(encodedMoveFixture && RejectsJournalWithoutPublishing(
+			malformedMoveAuthority, SimulationCommandJournalDecodeResult::Invalid),
+		"move decoding rejects unknown authority policy transactionally");
 
 	std::vector<RecordedSimulationCommand> oneFacing{recorded[5]};
 	std::vector<RecordedSimulationCommand> oneStealth{recorded[6]};
@@ -3368,7 +4142,7 @@ int main()
 	const bool encodedNewCommands =
 		EncodeSimulationCommandJournal(oneFacing, 0, malformedFacing) &&
 		EncodeSimulationCommandJournal(oneStealth, 0, malformedStealth) &&
-		malformedFacing.size() == 45 && malformedStealth.size() == 44;
+		malformedFacing.size() == 46 && malformedStealth.size() == 44;
 	if (encodedNewCommands)
 	{
 		malformedFacing[42] = TacticalDirectionCount;
@@ -3383,16 +4157,23 @@ int main()
 
 	std::vector<RecordedSimulationCommand> oneReload{recorded[10]};
 	std::vector<std::uint8_t> malformedReload;
+	std::vector<std::uint8_t> malformedReloadAuthority;
 	const bool encodedWeaponControlCommands =
 		EncodeSimulationCommandJournal(oneReload, 0, malformedReload) &&
-		malformedReload.size() == 44;
+		malformedReload.size() == 45;
 	if (encodedWeaponControlCommands)
 	{
+		malformedReloadAuthority = malformedReload;
 		malformedReload[42] = 2;
+		malformedReloadAuthority[44] = 0xff;
 	}
-	check(encodedWeaponControlCommands && RejectsJournalWithoutPublishing(
-		malformedReload, SimulationCommandJournalDecodeResult::Invalid),
-		"reload decoding rejects malformed booleans transactionally");
+	check(encodedWeaponControlCommands &&
+		RejectsJournalWithoutPublishing(
+			malformedReload, SimulationCommandJournalDecodeResult::Invalid) &&
+		RejectsJournalWithoutPublishing(
+			malformedReloadAuthority,
+			SimulationCommandJournalDecodeResult::Invalid),
+		"reload decoding rejects malformed booleans and authority policy transactionally");
 
 	std::vector<RecordedSimulationCommand> oneWeaponReady{recorded[21]};
 	std::vector<std::uint8_t> malformedWeaponReadyDirection;
@@ -3646,38 +4427,58 @@ int main()
 		12, SimulationCommand{ChangeStanceCommand{
 			TacticalEntityId{5, 501}, 1, SimulationCommandSource::LocalPlayer}});
 	captureRuntime.submitCommand(
-		11, SimulationCommand{EndTurnCommand{2, SimulationCommandSource::NetworkPeer}});
+		11, SimulationCommand{EndTurnCommand{
+			2, SimulationCommandSource::NetworkPeer,
+			TacticalCommandAuthorityPolicy::DedicatedCoop}});
+	captureRuntime.submitCommand(
+		13, SimulationCommand{ReloadWeaponCommand{
+			TacticalEntityId{5, 501}, true,
+			SimulationCommandSource::NetworkPeer,
+			TacticalCommandAuthorityPolicy::DedicatedCoop}});
 	check(captureRuntime.saveCommandReplay("capture.replay") ==
 		CommandReplaySaveResult::Success,
 		"JA2 runtime persists its bounded command journal as a durable replay");
 	SimulationCommandReplay replay;
 	EngineRuntime<> playbackRuntime(replayServices);
 	check(playbackRuntime.loadCommandReplay("capture.replay", replay) ==
-		CommandReplayLoadResult::Success && replay.records.size() == 2 &&
+		CommandReplayLoadResult::Success && replay.records.size() == 3 &&
 		replay.droppedCount == 0,
 		"JA2 runtime loads a complete integrity-checked replay capture");
 	check(playbackRuntime.stageCommandReplay(replay) ==
 		CommandReplayStageResult::Success,
 		"JA2 runtime transactionally stages a complete replay");
-	const auto replayed = playbackRuntime.commands().drainThrough(12);
+	const auto replayed = playbackRuntime.commands().drainThrough(13);
 	const auto playbackJournal =
 		playbackRuntime.commandJournal().snapshot();
-	check(replayed.size() == 2 && replayed[0].tick == 11 &&
+	check(replayed.size() == 3 && replayed[0].tick == 11 &&
 		replayed[0].sequence == 1 && replayed[1].tick == 12 &&
-		replayed[1].sequence == 0 &&
+		replayed[1].sequence == 0 && replayed[2].tick == 13 &&
+		replayed[2].sequence == 2 &&
 		std::get<EndTurnCommand>(replayed[0].command).nextTeam == 2 &&
 		std::get<EndTurnCommand>(replayed[0].command).source ==
 			SimulationCommandSource::Replay &&
+		std::get<EndTurnCommand>(replayed[0].command).authority ==
+			TacticalCommandAuthorityPolicy::DedicatedCoop &&
 		std::get<ChangeStanceCommand>(replayed[1].command).soldier ==
 			TacticalEntityId{5, 501} &&
 		std::get<ChangeStanceCommand>(replayed[1].command).source ==
 			SimulationCommandSource::Replay &&
-		playbackJournal.size() == 2 &&
+		std::get<ReloadWeaponCommand>(replayed[2].command).source ==
+			SimulationCommandSource::Replay &&
+		std::get<ReloadWeaponCommand>(replayed[2].command).authority ==
+			TacticalCommandAuthorityPolicy::DedicatedCoop &&
+		playbackJournal.size() == 3 &&
 		std::get<ChangeStanceCommand>(playbackJournal[0].command).source ==
 			SimulationCommandSource::LocalPlayer &&
 		std::get<EndTurnCommand>(playbackJournal[1].command).source ==
-			SimulationCommandSource::NetworkPeer,
-		"staged replay retains deterministic order and captured journal provenance while execution is Replay-originated");
+			SimulationCommandSource::NetworkPeer &&
+		std::get<EndTurnCommand>(playbackJournal[1].command).authority ==
+			TacticalCommandAuthorityPolicy::DedicatedCoop &&
+		std::get<ReloadWeaponCommand>(playbackJournal[2].command).source ==
+			SimulationCommandSource::NetworkPeer &&
+		std::get<ReloadWeaponCommand>(playbackJournal[2].command).authority ==
+			TacticalCommandAuthorityPolicy::DedicatedCoop,
+		"staged replay retains dedicated co-op authority and deterministic order while substituting only Replay execution provenance");
 	check(playbackRuntime.stageCommandReplay(replay) ==
 		CommandReplayStageResult::SequenceConflict &&
 		playbackRuntime.commands().empty(),

@@ -646,6 +646,16 @@ void HandleMercsAboutToLeave( TacticalActor *pMercList )
 	*/
 
 
+// They leave from the dialogue queue, after their line. Somebody who can't say it (out
+// cold, gassed) leaves as well: a merc's own dialogue functions queue nothing then, and
+// the merc used to stay on the team with the time locked for good.
+static void QueueUnpaidMercLeaving( TacticalActor *pSoldier )
+{
+	CharacterDialogueWithSpecialEvent( pSoldier->identity().profile(), 0, pSoldier->renderBindings().faceIndex(),
+		DIALOGUE_TACTICAL_UI, TRUE, FALSE, DIALOGUE_SPECIAL_EVENT_CONTRACT_ENDING_NO_ASK_EQUIP, 0, 0 );
+}
+
+
 // ATE: This function deals with MERC MERC and NPC's leaving because of not getting paid...
 // NOT AIM renewals....
 void MercsContractIsFinished( SoldierID ubID )
@@ -679,7 +689,7 @@ void MercsContractIsFinished( SoldierID ubID )
 			// Say quote for wishing to leave
 			TacticalCharacterDialogue( pSoldier, QUOTE_NOT_GETTING_PAID );
 
-			TacticalCharacterDialogueWithSpecialEvent( pSoldier, 0, DIALOGUE_SPECIAL_EVENT_CONTRACT_ENDING_NO_ASK_EQUIP, 0, 0 );
+			QueueUnpaidMercLeaving( pSoldier );
 
 			pSoldier->deployment().leaveHistoryCode() = HISTORY_MERC_QUIT;
 		}
@@ -692,7 +702,7 @@ void MercsContractIsFinished( SoldierID ubID )
 
 		TacticalCharacterDialogue( pSoldier, QUOTE_NOT_GETTING_PAID_RPC );
 
-		TacticalCharacterDialogueWithSpecialEvent( pSoldier, 0, DIALOGUE_SPECIAL_EVENT_CONTRACT_ENDING_NO_ASK_EQUIP, 0, 0 );
+		QueueUnpaidMercLeaving( pSoldier );
 
 		pSoldier->deployment().leaveHistoryCode() = HISTORY_MERC_QUIT;
 

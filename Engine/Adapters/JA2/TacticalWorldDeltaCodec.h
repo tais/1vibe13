@@ -6,17 +6,22 @@
 #include <vector>
 
 #include <Engine/Adapters/JA2/TacticalWorldDelta.h>
+#include <Engine/Adapters/JA2/TacticalWorldSnapshotCodec.h>
 
-// Version 1 uses a little-endian, field-by-field representation. It is a
-// standalone transport contract: no JA2 savegame or command replay bytes are
-// read or written by this codec.
+// Each full-current actor update carries authority medical-service outcomes.
+// This is a standalone little-endian transport
+// contract: no JA2 savegame or command replay bytes are read or written here.
 inline constexpr std::uint16_t TacticalWorldDeltaWireVersion = 1;
+inline constexpr std::size_t EncodedTacticalActorFullEventBytes =
+	1 + EncodedTacticalActorSnapshotBytes;
+inline constexpr std::size_t EncodedTacticalLightingChangedEventBytes = 3;
 
-// A default snapshot can produce at most three changes per actor plus sector
-// and turn changes. Keeping the wire contract bounded also prevents an
-// untrusted event count from driving an unbounded allocation during decode.
+// Disjoint old/new identity sets can produce one enter and one leave per actor
+// or door. Sector, turn, and lighting are singleton categories. This also
+// prevents an untrusted event count from driving an unbounded allocation.
 inline constexpr std::size_t MaximumTacticalWorldDeltaEvents =
-	TacticalWorldSnapshot::DefaultMaximumActors * 3 + 2;
+	TacticalWorldSnapshot::DefaultMaximumActors * 2 +
+	TacticalWorldSnapshot::DefaultMaximumDoors * 2 + 3;
 
 enum class TacticalWorldDeltaEncodeResult
 {

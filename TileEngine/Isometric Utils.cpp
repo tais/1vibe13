@@ -1335,6 +1335,11 @@ BOOLEAN FindFenceJumpDirection( TacticalActor *pSoldier, INT32 sGridNo, INT8 bSt
 INT32 RandomGridNo()
 {
 	INT32 iMapXPos, iMapYPos, iMapIndex;
+	// Before the first map is loaded (a server that went on from a save) the map has no
+	// edges, so no tile lies inside them and the search would never end: the middle.
+	// Loading the sector looks for a free tile there.
+	if( gsTRX - gsTLX < 60 || gsBLY - gsTLY < 30 )
+		return ( WORLD_ROWS / 2 ) * WORLD_COLS + WORLD_COLS / 2;
 	do
 	{
 		iMapXPos = Random( WORLD_COLS );

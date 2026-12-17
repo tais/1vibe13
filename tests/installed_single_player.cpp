@@ -1,0 +1,340 @@
+// The ordinary single-player game, played without a window on installed data: the main
+// menu, a new game, four hired mercs, the landing in Omerta, the battle there, a quick
+// save and a quick load in its middle, and on to its end. It wraps the real game loop and
+// uses the player's own keys and the calls behind the mouse; only the mercs are made tough
+// enough to win. Run it with tests/installed_single_player.py.
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <string>
+
+#include "types.h"
+#include "gameloop.h"
+#include "screenids.h"
+#include "GameSettings.h"
+#include "Animation Control.h"
+#include "Game Clock.h"
+#include "Handle Items.h"
+#include "Isometric Utils.h"
+#include "Item Types.h"
+#include "Items.h"
+#include "LaptopSave.h"
+#include "laptop.h"
+#include "Merc Hiring.h"
+#include "Overhead.h"
+#include "SoldierRepository.h"
+#include "Simulation Commands.h"
+#include "Soldier Profile.h"
+#include "Soldier Profile Constants.h"
+#include "strategicmap.h"
+#include "strategic.h"
+#include "TacticalActor.h"
+#include "TacticalActorStateFlags.h"
+#include "TacticalEntityHost.h"
+#include "TacticalWorldAdapter.h"
+#include "TacticalActorEmploymentTypes.h"
+#include "Weapons.h"
+#include "opplist.h"
+
+extern BOOLEAN gfProgramIsRunning;
+
+namespace
+{
+using Clock = std::chrono::steady_clock;
+
+void Say(const std::string& text)
+{
+	static const auto begin = Clock::now();
+	std::printf("[single player] %4lld s  %s\n",
+		static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - begin).count()), text.c_str());
+	std::fflush(stdout);
+}
+
+void Press(SDL_Keycode key, SDL_Scancode scancode, SDL_Keymod mod = SDL_KMOD_NONE)
+{
+	SDL_SetModState(mod);
+	for (const bool down : {true, false})
+	{
+		SDL_Event event{};
+		event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+		event.key.key = key;
+		event.key.scancode = scancode;
+		event.key.mod = mod;
+		event.key.down = down;
+		SDL_PushEvent(&event);
+	}
+}
+
+template <class Visit> void EachOf(int team, Visit visit)
+{
+	for (SoldierID id = gTacticalStatus.Team[team].bFirstID; id <= gTacticalStatus.Team[team].bLastID; ++id)
+		if (auto* const actor = GetJa2SoldierRepository().resolve(id); actor && actor->roster().active() &&
+			actor->vitals().health() > 0 && !(actor->status().flags() & (SOLDIER_DEAD | SOLDIER_VEHICLE)))
+			visit(*actor);
+}
+
+int Count(int team)
+{
+	int count = 0;
+	EachOf(team, [&](TacticalActor& actor) { count += actor.roster().inSector() != FALSE; });
+	return count;
+}
+
+// What a save has to bring back.
+struct Picture
+{
+	std::uint32_t second = 0;
+	int enemies = 0, balance = 0;
+	std::array<std::array<int, 4>, 8> mercs{};
+	bool operator==(const Picture&) const = default;
+};
+
+Picture Take()
+{
+	Picture picture;
+	picture.second = GetWorldTotalSeconds();
+	picture.enemies = Count(ENEMY_TEAM);
+	picture.balance = LaptopSaveInfo.iCurrentBalance;
+	std::size_t at = 0;
+	EachOf(OUR_TEAM, [&](TacticalActor& merc) {
+		if (at < picture.mercs.size())
+			picture.mercs[at++] = {int(merc.identity().profile()), int(merc.position().gridNo()), int(merc.vitals().health()),
+				int(merc.actionPoints().current())};
+	});
+	return picture;
+}
+
+class Player
+{
+public:
+	void Poll()
+	{
+		const auto now = Clock::now();
+		if (!gfProgramIsRunning || now < next_) return;
+		if (now - told_ > std::chrono::seconds(20))
+		{
+			told_ = now;
+			Say("at screen " + std::to_string(GetCurrentScreen()) + " team " + std::to_string(GetJa2TacticalCurrentTeam()) +
+				" pending " + std::to_string(GetJa2PendingTacticalCombatActions()) + " turn based " +
+				std::to_string(IsJa2TacticalTurnBasedCombat()) + " shots " + std::to_string(shots_) + " enemies " + std::to_string(Count(ENEMY_TEAM)));
+			EachOf(OUR_TEAM, [](TacticalActor& merc) {
+				Say("  merc " + std::to_string(merc.identity().id().i) + " tile " + std::to_string(merc.position().gridNo()) + " life " +
+					std::to_string(merc.vitals().health()) + " breath " + std::to_string(merc.vitals().breath()) + " points " +
+					std::to_string(merc.actionPoints().current()) + " animation " + std::to_string(merc.animationPlayback().state()) +
+					" busy " + std::to_string(merc.animationActivity().nonInterruptible()));
+			});
+		}
+		next_ = now + std::chrono::milliseconds(250);
+		const UINT32 screen = GetCurrentScreen();
+		if (screen != screen_)
+		{
+			screen_ = screen;
+			Say("screen " + std::to_string(screen));
+		}
+		switch (screen)
+		{
+			case MAINMENU_SCREEN:
+				if (!begun_) { begun_ = true; Press(SDLK_N, SDL_SCANCODE_N); Wait(2000); }
+				break;
+			case GAME_INIT_OPTIONS_SCREEN: case MSG_BOX_SCREEN:
+				Press(SDLK_RETURN, SDL_SCANCODE_RETURN); Wait(1000);
+				break;
+			case INTRO_SCREEN:
+				Press(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE); Wait(1000);
+				break;
+			case LAPTOP_SCREEN: Laptop(); break;
+			case MAP_SCREEN: Map(); break;
+			case GAME_SCREEN: Tactical(); break;
+			default: break;
+		}
+	}
+
+private:
+	void Wait(int milliseconds) { next_ = Clock::now() + std::chrono::milliseconds(milliseconds); }
+
+	void Laptop()
+	{
+		if (!hired_)
+		{
+			hired_ = true;
+			int count = 0;
+			for (unsigned profile = 0; profile < 40 && count < 4; ++profile)
+			{
+				const auto& merc = gMercProfiles[profile];
+				if (merc.Type != PROFILETYPE_AIM || merc.bMercStatus != MERC_OK || merc.ubBodyType > REGFEMALE ||
+					!IsMercHireable(static_cast<UINT8>(profile))) continue;
+				MERC_HIRE_STRUCT hire{};
+				hire.ubProfileID = static_cast<UINT8>(profile);
+				hire.iTotalContractLength = 7;
+				hire.sSectorX = gsMercArriveSectorX; hire.sSectorY = gsMercArriveSectorY;
+				hire.fUseLandingZoneForArrival = TRUE;
+				hire.ubInsertionCode = INSERTION_CODE_ARRIVING_GAME;
+				hire.uiTimeTillMercArrives = GetMercArrivalTimeOfDay();
+				count += HireMerc(&hire) == MERC_HIRE_OK;
+			}
+			Say("hired " + std::to_string(count));
+			Wait(1500);
+			return;
+		}
+		HandleLapTopESCKey();
+		Wait(1500);
+	}
+
+	void Map()
+	{
+		if (!hired_ || fought_) return;
+		// The player's plus key: time runs faster, until the helicopter lands.
+		if (!IsJa2TacticalWorldLoaded() && !IsTimeBeingCompressed())
+		{
+			Press(SDLK_EQUALS, SDL_SCANCODE_EQUALS, SDL_KMOD_SHIFT);
+			StartTimeCompression();
+			Wait(1500);
+		}
+	}
+
+	void Tactical()
+	{
+		if (!landed_)
+		{
+			if (Count(OUR_TEAM) < 4 || Count(ENEMY_TEAM) == 0) return;
+			landed_ = true;
+			Say("landed: mercs " + std::to_string(Count(OUR_TEAM)) + " enemies " + std::to_string(Count(ENEMY_TEAM)));
+		}
+		if (loading_)
+		{
+			const Picture now = Take();
+			loading_ = false;
+			loaded_ = true;
+			Say(std::string("loaded: ") + (now == saved_ ? "as it was saved" : "DIFFERENT"));
+			if (!(now == saved_))
+				for (std::size_t i = 0; i < now.mercs.size(); ++i)
+					Say("  merc " + std::to_string(saved_.mercs[i][0]) + " tile " + std::to_string(saved_.mercs[i][1]) + "/" +
+						std::to_string(now.mercs[i][1]) + " life " + std::to_string(saved_.mercs[i][2]) + "/" + std::to_string(now.mercs[i][2]) +
+						" points " + std::to_string(saved_.mercs[i][3]) + "/" + std::to_string(now.mercs[i][3]));
+			Wait(1500);
+			return;
+		}
+		const int enemies = Count(ENEMY_TEAM);
+		if (enemies == 0 && !fought_)
+		{
+			fought_ = true;
+			Say("won: turns " + std::to_string(turns_) + " shots " + std::to_string(shots_) + " mercs " + std::to_string(Count(OUR_TEAM)));
+			gfProgramIsRunning = FALSE;
+			return;
+		}
+		if (GetJa2PendingTacticalCombatActions() != 0) return;
+		const bool turnBased = IsJa2TacticalTurnBasedCombat();
+		if (turnBased && GetJa2TacticalCurrentTeam() != gbPlayerNum) { myTurn_ = false; return; }
+		if (turnBased && !myTurn_)
+		{
+			myTurn_ = true; ++turns_;
+			Fit();
+			Say("turn " + std::to_string(turns_) + ": mercs " + std::to_string(Count(OUR_TEAM)) + " enemies " + std::to_string(enemies));
+			if (turns_ == 3 && !loaded_)
+			{
+				saved_ = Take();
+				Say("quick save");
+				Press(SDLK_S, SDL_SCANCODE_S, SDL_KMOD_ALT);
+				saving_ = true;
+				Wait(4000);
+				return;
+			}
+		}
+		if (saving_)
+		{
+			saving_ = false;
+			// Something has to change, or a load that does nothing would pass.
+			EachOf(OUR_TEAM, [](TacticalActor& merc) { merc.vitals().health() = merc.vitals().health() - 1; });
+			Say("quick load");
+			Press(SDLK_L, SDL_SCANCODE_L, SDL_KMOD_ALT);
+			loading_ = true;
+			Wait(6000);
+			return;
+		}
+		if (!Act() && turnBased)
+		{
+			Press(SDLK_D, SDL_SCANCODE_D);
+			Wait(1000);
+		}
+	}
+
+	// The mercs get a good rifle and a veteran's skills, and are fit at the start of a turn.
+	void Fit()
+	{
+		EachOf(OUR_TEAM, [](TacticalActor& merc) {
+			auto& gun = merc.inventory()[HANDPOS];
+			if (OBJECTTYPE rifle; gun.usItem != FNFAL && CreateItem(FNFAL, 100, &rifle))
+			{
+				DeleteObj(&merc.inventory()[SECONDHANDPOS]);
+				gun = rifle;
+				merc.statistics().marksmanship() = merc.statistics().agility() = merc.statistics().dexterity() = 95;
+				merc.statistics().experienceLevel() = 8;
+			}
+			if (gun.usItem == FNFAL) gun[0]->data.gun.ubGunShotsLeft = GetMagSize(&gun);
+			merc.vitals().health() = merc.vitals().maximumHealth();
+			merc.vitals().bleeding() = 0;
+			merc.vitals().breath() = merc.vitals().maximumBreath();
+		});
+	}
+
+	// One order, as the mouse gives it: a shot at somebody seen, or a walk towards the nearest.
+	bool Act()
+	{
+		bool acted = false;
+		EachOf(OUR_TEAM, [&](TacticalActor& merc) {
+			if (acted || !merc.roster().inSector() || merc.vitals().health() < OKLIFE || merc.vitals().breath() < OKBREATH ||
+				(gAnimControl[merc.animationPlayback().state()].uiFlags & (ANIM_MOVING | ANIM_FIRE | ANIM_NONINTERRUPT))) return;
+			if (merc.animationActivity().nonInterruptible()) { acted = true; return; }
+			TacticalActor* nearest = nullptr; bool seen = false; int best = 1 << 30;
+			EachOf(ENEMY_TEAM, [&](TacticalActor& enemy) {
+				if (!enemy.roster().inSector()) return;
+				const bool sees = merc.awareness().opponentKnowledge()[enemy.identity().id()] == SEEN_CURRENTLY;
+				const int range = PythSpacesAway(merc.position().gridNo(), enemy.position().gridNo());
+				if ((sees && !seen) || (sees == seen && range < best)) { nearest = &enemy; seen = sees; best = range; }
+			});
+			if (!nearest) return;
+			const auto who = merc.identity().id().i;
+			const bool turnBased = IsJa2TacticalTurnBasedCombat();
+			if (seen && merc.actionPoints().current() != triedAt_[who % 8])
+			{
+				triedAt_[who % 8] = merc.actionPoints().current();
+				if (HandleItem(&merc, nearest->position().gridNo(), nearest->position().level(), merc.inventory()[HANDPOS].usItem, TRUE) == ITEM_HANDLE_OK)
+				{ ++shots_; acted = true; Wait(1500); return; }
+			}
+			if (!seen && (!turnBased || merc.actionPoints().current() != walkedAt_[who % 8]))
+			{
+				walkedAt_[who % 8] = merc.actionPoints().current();
+				INT32 goal = merc.position().gridNo();
+				const INT32 there = nearest->position().gridNo();
+				// A part of the way, so that nobody runs into the middle of them.
+				const int steps = (std::min)(best, turnBased ? 4 : 10);
+				const int dx = there % WORLD_COLS - goal % WORLD_COLS, dy = there / WORLD_COLS - goal / WORLD_COLS;
+				const int longest = (std::max)(1, (std::max)(std::abs(dx), std::abs(dy)));
+				goal += dx * steps / longest + dy * steps / longest * WORLD_COLS;
+				if (TryDispatchMoveToGridCommandNow(GetJa2TacticalEntityId(merc), goal, WALKING, false, false))
+				{ acted = true; Wait(700); }
+			}
+		});
+		return acted;
+	}
+
+	Clock::time_point next_{}, told_{};
+	UINT32 screen_ = 0xffffffff;
+	bool begun_ = false, hired_ = false, landed_ = false, fought_ = false, myTurn_ = false;
+	bool saving_ = false, loading_ = false, loaded_ = false;
+	int turns_ = 0, shots_ = 0;
+	std::array<int, 8> triedAt_{}, walkedAt_{};
+	Picture saved_;
+};
+}
+
+// sgp.cpp is compiled for the installed-data tests with GameLoop=FullEngineCoopInstalledTestGameLoop.
+void FullEngineCoopInstalledTestGameLoop()
+{
+	GameLoop();
+	static Player player;
+	player.Poll();
+}

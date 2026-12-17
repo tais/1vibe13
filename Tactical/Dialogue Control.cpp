@@ -71,6 +71,7 @@
 
 
 #include "Intro.h"
+#include "DedicatedServerOptions.h"
 #include "Ja25 Strategic Ai.h"
 #include "Ja25_Tactical.h"
 #include "Animation Control.h"
@@ -368,6 +369,23 @@ void EmptyDialogueQueue( )
 	gfWaitingForTriggerTimer = FALSE;
 }
 
+
+BOOLEAN SummarizeDialogueQueue( DialogueQueueSummary* summary )
+{
+	if ( summary == NULL || ghDialogueQ.empty() )
+	{
+		return( FALSE );
+	}
+	const DIALOGUE_Q_STRUCT& front = ghDialogueQ.front();
+	summary->items = static_cast<UINT32>( ghDialogueQ.size() );
+	summary->specialFlags = LegacyFlagsForDialogueEffect( front.specialEvent );
+	summary->specialData = front.uiSpecialEventData;
+	summary->quote = front.usQuoteNum;
+	summary->character = front.ubCharacterNum;
+	summary->ui = front.bUIHandlerID;
+	summary->queuePaused = gfDialogueQueuePaused;
+	return( TRUE );
+}
 
 BOOLEAN DialogueQueueIsEmpty( )
 {
@@ -1318,7 +1336,12 @@ void HandleDialogue( )
 		}
 		else if( uiSpecialEventFlags & DIALOGUE_SPECIAL_EVENT_ENTER_MAPSCREEN )
 		{
-			if( !(guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN ) )
+			// Dedicated co-op: only the shared return takes the players to the map. An
+			// unpaid recruit who quits in a loaded sector would leave that sector
+			// loaded behind the map for good, and time locked.
+			const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
+			const bool fCoopServer = dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop;
+			if( !(guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN ) && !fCoopServer )
 			{
 				gfEnteringMapScreen = TRUE;
 				fEnterMapDueToContract = TRUE;
@@ -2876,6 +2899,17 @@ void HandleTacticalTextUI( INT32 iFaceIndex, TacticalActor *pSoldier, STR16 zQuo
 	// How do we do this with defines?
 	//swprintf( zText, L"\xb4\xa2 %s: \xb5 \"%s\"", gMercProfiles[ ubCharacterNum ].zNickname, zQuoteStr );
 	swprintf( zText, L"\"%s\"", zQuoteStr );
+
+	// Stock has the merc say this in a box on the player's own screen. A dedicated
+	// server has no such screen: the words go into the message history, as an
+	// NPC's do, and reach the players with it.
+	extern BOOLEAN gfDedicatedServer;
+	if ( gfDedicatedServer && pSoldier )
+	{
+		CHAR16 zLine[ QUOTE_MESSAGE_SIZE ];
+		swprintf( zLine, L"%s: \"%s\"", pSoldier->identity().name(), zQuoteStr );
+		MapScreenMessage( FONT_MCOLOR_WHITE, MSG_DIALOG, L"%s", zLine );
+	}
 
 	// TODO.RW: Wenn wir in tactical sind, dann normal. In strategy den offset dazurechnen!
 	if ( GetCurrentScreen() == GAME_SCREEN )

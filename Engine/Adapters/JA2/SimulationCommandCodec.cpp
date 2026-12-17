@@ -45,13 +45,37 @@ enum class CommandTag : std::uint8_t
 	BulkReloadWeapons = 28,
 	ApplyWeaponConfiguration = 29,
 	SystemWorldObjectInteraction = 30,
-	SynchronizeActorVitals = 31
+	SynchronizeActorVitals = 31,
+	AimedFirearmAttack = 32,
+	AuthoritativeDoorOpenClose = 33,
+	PassInterrupt = 34,
+	BeginFirstAid = 35,
+	SwapInventorySlots = 36,
+	TransferInventoryItem = 37,
+	AuthoritativePickupWorldItem = 38,
+	AuthoritativeDropInventoryItem = 39,
+	AuthoritativeConverse = 40,
+	AuthoritativeGiveItem = 41,
+	AuthoritativeDoorAction = 42,
+	AuthoritativeWeaponMode = 43,
+	AuthoritativeThrow = 44,
+	AuthoritativeAttachItem = 45,
+	AuthoritativeStealth = 46,
+	AuthoritativeTraverse = 47,
+	AuthoritativeMeleeAttack = 48,
+	AuthoritativeUseItem = 49,
+	AuthoritativeFireAtTile = 50,
+	AuthoritativeUnloadGun = 51
 };
 
 constexpr std::uint8_t MoveReverseFlag = 0x01u;
 constexpr std::uint8_t MoveForceRestartFlag = 0x02u;
 constexpr std::uint8_t MoveKnownFlags =
 	MoveReverseFlag | MoveForceRestartFlag;
+// MoveToGrid only: stock's exit-walk route (11.26b).
+constexpr std::uint8_t MoveExitGridPathFlag = 0x04u;
+constexpr std::uint8_t MoveToGridKnownFlags =
+	MoveKnownFlags | MoveExitGridPathFlag;
 constexpr std::uint8_t WeaponReadyFlag = 0x01u;
 constexpr std::uint8_t WeaponAlternativeHoldFlag = 0x02u;
 constexpr std::uint8_t WeaponReadyKnownFlags =
@@ -71,6 +95,12 @@ bool IsValidSource(std::uint8_t value)
 {
 	return IsValidSimulationCommandSource(
 		static_cast<SimulationCommandSource>(value));
+}
+
+bool IsValidAuthorityPolicy(std::uint8_t value)
+{
+	return IsValidTacticalCommandAuthorityPolicy(
+		static_cast<TacticalCommandAuthorityPolicy>(value));
 }
 
 bool IsValidStatus(std::uint8_t value)
@@ -182,6 +212,7 @@ void WriteCommand(BinaryWriter& writer, const SimulationCommand& command)
 			writer.writeU8(static_cast<std::uint8_t>(CommandTag::EndTurn));
 			writer.writeU8(value.nextTeam);
 			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
 		}
 		else if constexpr (std::is_same<Command, ChangeStanceCommand>::value)
 		{
@@ -191,6 +222,7 @@ void WriteCommand(BinaryWriter& writer, const SimulationCommand& command)
 			writer.writeU8(value.stance);
 			writer.writeU8(static_cast<std::uint8_t>(value.source));
 			writer.writeU8(static_cast<std::uint8_t>(value.eventPolicy));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
 		}
 		else if constexpr (std::is_same<Command, BeginFireWeaponCommand>::value)
 		{
@@ -217,6 +249,354 @@ void WriteCommand(BinaryWriter& writer, const SimulationCommand& command)
 			writer.writeU32(value.attackingWeapon);
 			writer.writeU8(static_cast<std::uint8_t>(value.source));
 		}
+		else if constexpr (
+			std::is_same<Command, AimedFirearmAttackCommand>::value)
+		{
+			writer.writeU8(
+				static_cast<std::uint8_t>(CommandTag::AimedFirearmAttack));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU16(value.target.slot);
+			writer.writeU32(value.target.incarnation);
+			writer.writeI32(value.expectedTargetGrid);
+			writer.writeI8(value.expectedTargetLevel);
+			writer.writeU8(value.aimTime);
+			writer.writeU32(value.expectedHandItem);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+		}
+		else if constexpr (
+			std::is_same<Command,
+				AuthoritativeDoorOpenCloseCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(
+				CommandTag::AuthoritativeDoorOpenClose));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeI32(value.object.grid);
+			writer.writeU16(value.object.structureId);
+			writer.writeU8(static_cast<std::uint8_t>(value.operation));
+			writer.writeU8(value.direction);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeI32(value.expectedActorGrid);
+			writer.writeI8(value.expectedActorLevel);
+			writer.writeU16(value.expectedAnimationState);
+			writer.writeU64(value.expectedActorStateFingerprint);
+			writer.writeU64(value.expectedObjectFingerprint);
+			WriteI16(writer, value.expectedActionPointCost);
+			WriteI16(writer, value.expectedBreathPointCost);
+		}
+		else if constexpr (std::is_same<Command, BeginFirstAidCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::BeginFirstAid));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU16(value.target.slot);
+			writer.writeU32(value.target.incarnation);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeI32(value.expectedActorGrid);
+			writer.writeI32(value.expectedTargetGrid);
+			writer.writeI8(value.expectedLevel);
+			writer.writeU8(value.direction);
+			writer.writeU16(value.expectedAnimationState);
+			writer.writeU16(value.expectedTargetAnimationState);
+			writer.writeU16(value.expectedHandItem);
+			writer.writeU64(value.expectedKitStateFingerprint);
+			WriteI16(writer, value.expectedActionPointCost);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeThrowCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativeThrow));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeI32(value.targetGrid);
+			writer.writeI8(value.targetLevel);
+			writer.writeU16(value.expectedHandItem);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeUnloadGunCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativeUnloadGun));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU8(value.slot);
+			writer.writeU64(value.objectStateFingerprint);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeFireAtTileCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativeFireAtTile));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeI32(value.targetGrid);
+			writer.writeU8(static_cast<std::uint8_t>(value.targetLevel));
+			writer.writeU8(value.aimTime);
+			writer.writeU16(value.expectedHandItem);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeUseItemCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativeUseItem));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU8(value.slot);
+			writer.writeU64(value.objectStateFingerprint);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeMeleeAttackCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativeMeleeAttack));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU16(value.target.slot);
+			writer.writeU32(value.target.incarnation);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeI32(value.expectedActorGrid);
+			writer.writeI32(value.expectedTargetGrid);
+			writer.writeU8(static_cast<std::uint8_t>(value.expectedTargetLevel));
+			writer.writeU16(value.expectedHandItem);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeTraverseCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativeTraverse));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeI32(value.expectedGrid);
+			writer.writeU8(static_cast<std::uint8_t>(value.expectedLevel));
+			writer.writeU8(value.expectedDirection);
+			writer.writeU8(value.window ? 1 : 0);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeStealthCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativeStealth));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeU8(value.expectedStealth ? 1 : 0);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeAttachItemCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativeAttachItem));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU8(value.sourceSlot);
+			writer.writeU8(value.targetSlot);
+			writer.writeU64(value.sourceStateFingerprint);
+			writer.writeU64(value.targetStateFingerprint);
+			WriteI16(writer, value.expectedActionPointCost);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeWeaponModeCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativeWeaponMode));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeU16(value.expectedHandItem);
+			writer.writeU8(value.expectedWeaponMode);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeDoorActionCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativeDoorAction));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeI32(value.object.grid);
+			writer.writeU16(value.object.structureId);
+			writer.writeU8(value.handleCode);
+			writer.writeU8(value.direction);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeI32(value.expectedActorGrid);
+			writer.writeI8(value.expectedActorLevel);
+			writer.writeU16(value.expectedAnimationState);
+			writer.writeU64(value.expectedActorStateFingerprint);
+			writer.writeU64(value.expectedObjectFingerprint);
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeGiveItemCommand>::value)
+		{
+			writer.writeU8(
+				static_cast<std::uint8_t>(CommandTag::AuthoritativeGiveItem));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU16(value.target.slot);
+			writer.writeU32(value.target.incarnation);
+			writer.writeU8(value.sourceSlot);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeI32(value.expectedActorGrid);
+			writer.writeI32(value.expectedTargetGrid);
+			writer.writeI8(value.expectedActorLevel);
+			writer.writeU16(value.expectedAnimationState);
+			writer.writeU8(value.expectedDirection);
+			writer.writeU64(value.expectedActorStateFingerprint);
+			writer.writeU64(value.sourceStateFingerprint);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeConverseCommand>::value)
+		{
+			writer.writeU8(
+				static_cast<std::uint8_t>(CommandTag::AuthoritativeConverse));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU8(value.npcProfile);
+			writer.writeU8(value.sourceProfile);
+			writer.writeU8(value.approach);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, PassInterruptCommand>::value)
+		{
+			writer.writeU8(
+				static_cast<std::uint8_t>(CommandTag::PassInterrupt));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedInterruptSerial);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (std::is_same<Command, SwapInventorySlotsCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::SwapInventorySlots));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU8(value.sourceSlot);
+			writer.writeU8(value.destinationSlot);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeI32(value.expectedActorGrid);
+			writer.writeI8(value.expectedActorLevel);
+			writer.writeU16(value.expectedAnimationState);
+			writer.writeU8(value.expectedDirection);
+			writer.writeU64(value.expectedActorStateFingerprint);
+			writer.writeU64(value.sourceStateFingerprint);
+			writer.writeU64(value.destinationStateFingerprint);
+			writer.writeU64(value.handStateFingerprint);
+			writer.writeU64(value.offhandStateFingerprint);
+			WriteI16(writer, value.expectedActionPointCost);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (std::is_same<Command, TransferInventoryItemCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::TransferInventoryItem));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU16(value.target.slot);
+			writer.writeU32(value.target.incarnation);
+			writer.writeU8(value.sourceSlot);
+			writer.writeU8(value.destinationSlot);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeI32(value.expectedActorGrid);
+			writer.writeI32(value.expectedTargetGrid);
+			writer.writeI8(value.expectedLevel);
+			writer.writeU16(value.expectedAnimationState);
+			writer.writeU16(value.expectedTargetAnimationState);
+			writer.writeU8(value.expectedDirection);
+			writer.writeU8(value.expectedTargetDirection);
+			writer.writeU64(value.expectedActorStateFingerprint);
+			writer.writeU64(value.expectedTargetStateFingerprint);
+			writer.writeU64(value.sourceStateFingerprint);
+			writer.writeU64(value.destinationStateFingerprint);
+			writer.writeU64(value.handStateFingerprint);
+			writer.writeU64(value.offhandStateFingerprint);
+			writer.writeU64(value.targetHandStateFingerprint);
+			writer.writeU64(value.targetOffhandStateFingerprint);
+			WriteI16(writer, value.expectedActionPointCost);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (std::is_same<Command, AuthoritativePickupWorldItemCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativePickupWorldItem));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU32(value.item.slot);
+			writer.writeU32(value.item.incarnation);
+			writer.writeU8(value.destinationSlot);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeI32(value.expectedActorGrid);
+			writer.writeI8(value.expectedActorLevel);
+			writer.writeU16(value.expectedAnimationState);
+			writer.writeU8(value.expectedDirection);
+			writer.writeU64(value.expectedActorStateFingerprint);
+			writer.writeU64(value.sourceStateFingerprint);
+			writer.writeU64(value.destinationStateFingerprint);
+			writer.writeU64(value.expectedPoolStateFingerprint);
+			WriteI16(writer, value.expectedActionPointCost);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (std::is_same<Command, AuthoritativeDropInventoryItemCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativeDropInventoryItem));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU8(value.sourceSlot);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeI32(value.expectedActorGrid);
+			writer.writeI8(value.expectedActorLevel);
+			writer.writeU16(value.expectedAnimationState);
+			writer.writeU8(value.expectedDirection);
+			writer.writeU64(value.expectedActorStateFingerprint);
+			writer.writeU64(value.sourceStateFingerprint);
+			WriteI16(writer, value.expectedActionPointCost);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
 		else if constexpr (std::is_same<Command, MoveToGridCommand>::value)
 		{
 			writer.writeU8(static_cast<std::uint8_t>(CommandTag::MoveToGrid));
@@ -226,10 +606,12 @@ void WriteCommand(BinaryWriter& writer, const SimulationCommand& command)
 			writer.writeU16(value.movementMode);
 			writer.writeU8(
 				(value.reverse ? MoveReverseFlag : 0u) |
-				(value.forceRestart ? MoveForceRestartFlag : 0u));
+				(value.forceRestart ? MoveForceRestartFlag : 0u) |
+				(value.exitGridPath ? MoveExitGridPathFlag : 0u));
 			writer.writeU8(static_cast<std::uint8_t>(value.source));
 			writer.writeU8(static_cast<std::uint8_t>(value.origin));
 			writer.writeU8(static_cast<std::uint8_t>(value.pendingAction));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
 		}
 		else if constexpr (std::is_same<Command, SetFacingCommand>::value)
 		{
@@ -239,6 +621,7 @@ void WriteCommand(BinaryWriter& writer, const SimulationCommand& command)
 			writer.writeU8(value.direction);
 			writer.writeU8(static_cast<std::uint8_t>(value.source));
 			writer.writeU8(static_cast<std::uint8_t>(value.eventPolicy));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
 		}
 		else if constexpr (std::is_same<Command, SetStealthModeCommand>::value)
 		{
@@ -254,6 +637,7 @@ void WriteCommand(BinaryWriter& writer, const SimulationCommand& command)
 			writer.writeU16(value.soldier.slot);
 			writer.writeU32(value.soldier.incarnation);
 			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
 		}
 		else if constexpr (std::is_same<Command, CancelDragCommand>::value)
 		{
@@ -284,6 +668,7 @@ void WriteCommand(BinaryWriter& writer, const SimulationCommand& command)
 			writer.writeU32(value.soldier.incarnation);
 			writer.writeU8(value.reloadEvenIfNotEmpty ? 1u : 0u);
 			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
 		}
 		else if constexpr (
 			std::is_same<Command, BulkReloadWeaponsCommand>::value)
@@ -601,6 +986,16 @@ bool ReadSource(BinaryReader& reader, SimulationCommandSource& source)
 	return true;
 }
 
+bool ReadAuthorityPolicy(
+	BinaryReader& reader,
+	TacticalCommandAuthorityPolicy& policy)
+{
+	std::uint8_t value = 0;
+	if (!reader.readU8(value) || !IsValidAuthorityPolicy(value)) return false;
+	policy = static_cast<TacticalCommandAuthorityPolicy>(value);
+	return true;
+}
+
 bool ReadCommand(BinaryReader& reader, SimulationCommand& command)
 {
 	std::uint8_t rawTag = 0;
@@ -610,7 +1005,9 @@ bool ReadCommand(BinaryReader& reader, SimulationCommand& command)
 		case CommandTag::EndTurn:
 		{
 			EndTurnCommand value{};
-			if (!reader.readU8(value.nextTeam) || !ReadSource(reader, value.source))
+			if (!reader.readU8(value.nextTeam) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority))
 				return false;
 			command = value;
 			return true;
@@ -625,7 +1022,8 @@ bool ReadCommand(BinaryReader& reader, SimulationCommand& command)
 			if (!reader.readU8(value.stance) ||
 				!ReadSource(reader, value.source) ||
 				!reader.readU8(eventPolicy) ||
-				!IsValidEventPolicy(eventPolicy))
+				!IsValidEventPolicy(eventPolicy) ||
+				!ReadAuthorityPolicy(reader, value.authority))
 				return false;
 			value.eventPolicy =
 				static_cast<TacticalEventPolicy>(eventPolicy);
@@ -662,6 +1060,397 @@ bool ReadCommand(BinaryReader& reader, SimulationCommand& command)
 			command = value;
 			return true;
 		}
+		case CommandTag::AimedFirearmAttack:
+		{
+			AimedFirearmAttackCommand value{};
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU16(value.target.slot) ||
+				!reader.readU32(value.target.incarnation) ||
+				!reader.readI32(value.expectedTargetGrid) ||
+				!reader.readI8(value.expectedTargetLevel) ||
+				!reader.readU8(value.aimTime) ||
+				!reader.readU32(value.expectedHandItem) ||
+				!ReadSource(reader, value.source) ||
+				!IsStructurallyValidSimulationCommand(
+					SimulationCommand{value}))
+				return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeDoorOpenClose:
+		{
+			AuthoritativeDoorOpenCloseCommand value{};
+			std::uint8_t operation = 0;
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readI32(value.object.grid) ||
+				!reader.readU16(value.object.structureId) ||
+				!reader.readU8(operation) ||
+				!IsValidWorldObjectOperation(operation) ||
+				!reader.readU8(value.direction) ||
+				!IsValidTacticalDirection(value.direction) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!reader.readI32(value.expectedActorGrid) ||
+				!reader.readI8(value.expectedActorLevel) ||
+				!reader.readU16(value.expectedAnimationState) ||
+				!reader.readU64(value.expectedActorStateFingerprint) ||
+				!reader.readU64(value.expectedObjectFingerprint) ||
+				!ReadI16(reader, value.expectedActionPointCost) ||
+				!ReadI16(reader, value.expectedBreathPointCost))
+				return false;
+			value.operation =
+				static_cast<TacticalWorldObjectOperation>(operation);
+			if (!IsStructurallyValidSimulationCommand(
+					SimulationCommand{value}))
+				return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeUnloadGun:
+		{
+			AuthoritativeUnloadGunCommand value{};
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU8(value.slot) ||
+				!reader.readU64(value.objectStateFingerprint) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority))
+				return false;
+			if (!IsStructurallyValidAuthoritativeUnloadGunCommand(value)) return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeFireAtTile:
+		{
+			AuthoritativeFireAtTileCommand value{};
+			std::uint8_t level = 0;
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!reader.readI32(value.targetGrid) ||
+				!reader.readU8(level) || level > 1 ||
+				!reader.readU8(value.aimTime) ||
+				!reader.readU16(value.expectedHandItem) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority))
+				return false;
+			value.targetLevel = static_cast<std::int8_t>(level);
+			if (!IsStructurallyValidAuthoritativeFireAtTileCommand(value)) return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeUseItem:
+		{
+			AuthoritativeUseItemCommand value{};
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU8(value.slot) ||
+				!reader.readU64(value.objectStateFingerprint) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority))
+				return false;
+			if (!IsStructurallyValidAuthoritativeUseItemCommand(value)) return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeMeleeAttack:
+		{
+			AuthoritativeMeleeAttackCommand value{};
+			std::uint8_t level = 0;
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU16(value.target.slot) ||
+				!reader.readU32(value.target.incarnation) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!reader.readI32(value.expectedActorGrid) ||
+				!reader.readI32(value.expectedTargetGrid) ||
+				!reader.readU8(level) || level > 1 ||
+				!reader.readU16(value.expectedHandItem) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority))
+				return false;
+			value.expectedTargetLevel = static_cast<std::int8_t>(level);
+			if (!IsStructurallyValidAuthoritativeMeleeAttackCommand(value)) return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeTraverse:
+		{
+			AuthoritativeTraverseCommand value{};
+			std::uint8_t level = 0;
+			std::uint8_t window = 0;
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!reader.readI32(value.expectedGrid) ||
+				!reader.readU8(level) || level > 1 ||
+				!reader.readU8(value.expectedDirection) ||
+				!reader.readU8(window) || window > 1 ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority))
+				return false;
+			value.expectedLevel = static_cast<std::int8_t>(level);
+			value.window = window != 0;
+			if (!IsStructurallyValidAuthoritativeTraverseCommand(value)) return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeStealth:
+		{
+			AuthoritativeStealthCommand value{};
+			std::uint8_t stealth = 0;
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!reader.readU8(stealth) || stealth > 1 ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority))
+				return false;
+			value.expectedStealth = stealth != 0;
+			if (!IsStructurallyValidAuthoritativeStealthCommand(value)) return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeAttachItem:
+		{
+			AuthoritativeAttachItemCommand value{};
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU8(value.sourceSlot) ||
+				!reader.readU8(value.targetSlot) ||
+				!reader.readU64(value.sourceStateFingerprint) ||
+				!reader.readU64(value.targetStateFingerprint) ||
+				!ReadI16(reader, value.expectedActionPointCost) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority) ||
+				!IsStructurallyValidAuthoritativeAttachItemCommand(value))
+				return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeThrow:
+		{
+			AuthoritativeThrowCommand value{};
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readI32(value.targetGrid) ||
+				!reader.readI8(value.targetLevel) ||
+				!reader.readU16(value.expectedHandItem) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority) ||
+				!IsStructurallyValidAuthoritativeThrowCommand(value))
+				return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeWeaponMode:
+		{
+			AuthoritativeWeaponModeCommand value{};
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!reader.readU16(value.expectedHandItem) ||
+				!reader.readU8(value.expectedWeaponMode) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority) ||
+				!IsStructurallyValidAuthoritativeWeaponModeCommand(value))
+				return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeDoorAction:
+		{
+			AuthoritativeDoorActionCommand value{};
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readI32(value.object.grid) ||
+				!reader.readU16(value.object.structureId) ||
+				!reader.readU8(value.handleCode) ||
+				!reader.readU8(value.direction) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!reader.readI32(value.expectedActorGrid) ||
+				!reader.readI8(value.expectedActorLevel) ||
+				!reader.readU16(value.expectedAnimationState) ||
+				!reader.readU64(value.expectedActorStateFingerprint) ||
+				!reader.readU64(value.expectedObjectFingerprint) ||
+				!IsStructurallyValidAuthoritativeDoorActionCommand(value))
+				return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeGiveItem:
+		{
+			AuthoritativeGiveItemCommand value{};
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU16(value.target.slot) ||
+				!reader.readU32(value.target.incarnation) ||
+				!reader.readU8(value.sourceSlot) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!reader.readI32(value.expectedActorGrid) ||
+				!reader.readI32(value.expectedTargetGrid) ||
+				!reader.readI8(value.expectedActorLevel) ||
+				!reader.readU16(value.expectedAnimationState) ||
+				!reader.readU8(value.expectedDirection) ||
+				!reader.readU64(value.expectedActorStateFingerprint) ||
+				!reader.readU64(value.sourceStateFingerprint) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority) ||
+				!IsStructurallyValidAuthoritativeGiveItemCommand(value))
+				return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeConverse:
+		{
+			AuthoritativeConverseCommand value{};
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU8(value.npcProfile) ||
+				!reader.readU8(value.sourceProfile) ||
+				!reader.readU8(value.approach) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority) ||
+				!IsStructurallyValidAuthoritativeConverseCommand(value))
+				return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::PassInterrupt:
+		{
+			PassInterruptCommand value{};
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedInterruptSerial) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority) ||
+				!IsStructurallyValidPassInterruptCommand(value))
+				return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::BeginFirstAid:
+		{
+			BeginFirstAidCommand value{};
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU16(value.target.slot) ||
+				!reader.readU32(value.target.incarnation) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!reader.readI32(value.expectedActorGrid) ||
+				!reader.readI32(value.expectedTargetGrid) ||
+				!reader.readI8(value.expectedLevel) ||
+				!reader.readU8(value.direction) ||
+				!reader.readU16(value.expectedAnimationState) ||
+				!reader.readU16(value.expectedTargetAnimationState) ||
+				!reader.readU16(value.expectedHandItem) ||
+				!reader.readU64(value.expectedKitStateFingerprint) ||
+				!ReadI16(reader, value.expectedActionPointCost) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority) ||
+				!IsStructurallyValidBeginFirstAidCommand(value))
+				return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::SwapInventorySlots:
+		{
+			SwapInventorySlotsCommand value{};
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU8(value.sourceSlot) || !reader.readU8(value.destinationSlot) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!reader.readI32(value.expectedActorGrid) ||
+				!reader.readI8(value.expectedActorLevel) ||
+				!reader.readU16(value.expectedAnimationState) ||
+				!reader.readU8(value.expectedDirection) ||
+				!reader.readU64(value.expectedActorStateFingerprint) ||
+				!reader.readU64(value.sourceStateFingerprint) ||
+				!reader.readU64(value.destinationStateFingerprint) ||
+				!reader.readU64(value.handStateFingerprint) ||
+				!reader.readU64(value.offhandStateFingerprint) ||
+				!ReadI16(reader, value.expectedActionPointCost) ||
+				!ReadSource(reader, value.source) || !ReadAuthorityPolicy(reader, value.authority) ||
+				!IsStructurallyValidSwapInventorySlotsCommand(value))
+				return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::TransferInventoryItem:
+		{
+			TransferInventoryItemCommand value{};
+			if (!reader.readU16(value.soldier.slot) || !reader.readU32(value.soldier.incarnation) ||
+				!reader.readU16(value.target.slot) || !reader.readU32(value.target.incarnation) ||
+				!reader.readU8(value.sourceSlot) || !reader.readU8(value.destinationSlot) ||
+				!reader.readU64(value.expectedWorldGeneration) || !reader.readU64(value.expectedTurnSerial) ||
+				!reader.readI32(value.expectedActorGrid) || !reader.readI32(value.expectedTargetGrid) ||
+				!reader.readI8(value.expectedLevel) || !reader.readU16(value.expectedAnimationState) ||
+				!reader.readU16(value.expectedTargetAnimationState) || !reader.readU8(value.expectedDirection) ||
+				!reader.readU8(value.expectedTargetDirection) || !reader.readU64(value.expectedActorStateFingerprint) ||
+				!reader.readU64(value.expectedTargetStateFingerprint) || !reader.readU64(value.sourceStateFingerprint) ||
+				!reader.readU64(value.destinationStateFingerprint) || !reader.readU64(value.handStateFingerprint) ||
+				!reader.readU64(value.offhandStateFingerprint) || !reader.readU64(value.targetHandStateFingerprint) ||
+				!reader.readU64(value.targetOffhandStateFingerprint) || !ReadI16(reader, value.expectedActionPointCost) ||
+				!ReadSource(reader, value.source) || !ReadAuthorityPolicy(reader, value.authority) ||
+				!IsStructurallyValidTransferInventoryItemCommand(value)) return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativePickupWorldItem:
+		{
+			AuthoritativePickupWorldItemCommand value{};
+			if (!reader.readU16(value.soldier.slot) || !reader.readU32(value.soldier.incarnation) ||
+				!reader.readU32(value.item.slot) || !reader.readU32(value.item.incarnation) ||
+				!reader.readU8(value.destinationSlot) || !reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) || !reader.readI32(value.expectedActorGrid) ||
+				!reader.readI8(value.expectedActorLevel) || !reader.readU16(value.expectedAnimationState) ||
+				!reader.readU8(value.expectedDirection) || !reader.readU64(value.expectedActorStateFingerprint) ||
+				!reader.readU64(value.sourceStateFingerprint) || !reader.readU64(value.destinationStateFingerprint) ||
+				!reader.readU64(value.expectedPoolStateFingerprint) || !ReadI16(reader, value.expectedActionPointCost) ||
+				!ReadSource(reader, value.source) || !ReadAuthorityPolicy(reader, value.authority) ||
+				!IsStructurallyValidAuthoritativePickupWorldItemCommand(value)) return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeDropInventoryItem:
+		{
+			AuthoritativeDropInventoryItemCommand value{};
+			if (!reader.readU16(value.soldier.slot) || !reader.readU32(value.soldier.incarnation) ||
+				!reader.readU8(value.sourceSlot) || !reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) || !reader.readI32(value.expectedActorGrid) ||
+				!reader.readI8(value.expectedActorLevel) || !reader.readU16(value.expectedAnimationState) ||
+				!reader.readU8(value.expectedDirection) || !reader.readU64(value.expectedActorStateFingerprint) ||
+				!reader.readU64(value.sourceStateFingerprint) || !ReadI16(reader, value.expectedActionPointCost) ||
+				!ReadSource(reader, value.source) || !ReadAuthorityPolicy(reader, value.authority) ||
+				!IsStructurallyValidAuthoritativeDropInventoryItemCommand(value)) return false;
+			command = value;
+			return true;
+		}
 		case CommandTag::MoveToGrid:
 		{
 			MoveToGridCommand value{};
@@ -673,13 +1462,15 @@ bool ReadCommand(BinaryReader& reader, SimulationCommand& command)
 				!value.soldier.valid() ||
 				!reader.readI32(value.destinationGrid) ||
 				!reader.readU16(value.movementMode) ||
-				!reader.readU8(flags) || (flags & ~MoveKnownFlags) != 0 ||
+				!reader.readU8(flags) || (flags & ~MoveToGridKnownFlags) != 0 ||
 				!ReadSource(reader, value.source) ||
 				!reader.readU8(origin) || !IsValidMoveOrigin(origin) ||
 				!reader.readU8(pendingAction) ||
-				!IsValidPendingActionPolicy(pendingAction)) return false;
+				!IsValidPendingActionPolicy(pendingAction) ||
+				!ReadAuthorityPolicy(reader, value.authority)) return false;
 			value.reverse = (flags & MoveReverseFlag) != 0;
 			value.forceRestart = (flags & MoveForceRestartFlag) != 0;
+			value.exitGridPath = (flags & MoveExitGridPathFlag) != 0;
 			value.origin = static_cast<TacticalMoveOrigin>(origin);
 			value.pendingAction =
 				static_cast<TacticalPendingActionPolicy>(pendingAction);
@@ -697,7 +1488,8 @@ bool ReadCommand(BinaryReader& reader, SimulationCommand& command)
 				!IsValidTacticalDirection(value.direction) ||
 				!ReadSource(reader, value.source) ||
 				!reader.readU8(eventPolicy) ||
-				!IsValidEventPolicy(eventPolicy)) return false;
+				!IsValidEventPolicy(eventPolicy) ||
+				!ReadAuthorityPolicy(reader, value.authority)) return false;
 			value.eventPolicy =
 				static_cast<TacticalEventPolicy>(eventPolicy);
 			command = value;
@@ -720,7 +1512,8 @@ bool ReadCommand(BinaryReader& reader, SimulationCommand& command)
 			StopMovementCommand value{};
 			if (!reader.readU16(value.soldier.slot) ||
 				!reader.readU32(value.soldier.incarnation) ||
-				!value.soldier.valid() || !ReadSource(reader, value.source))
+				!value.soldier.valid() || !ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority))
 				return false;
 			command = value;
 			return true;
@@ -765,7 +1558,8 @@ bool ReadCommand(BinaryReader& reader, SimulationCommand& command)
 				!value.soldier.valid() ||
 				!reader.readU8(reloadEvenIfNotEmpty) ||
 				reloadEvenIfNotEmpty > 1 ||
-				!ReadSource(reader, value.source)) return false;
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority)) return false;
 			value.reloadEvenIfNotEmpty = reloadEvenIfNotEmpty != 0;
 			command = value;
 			return true;
@@ -1285,7 +2079,8 @@ SimulationCommandJournalDecodeResult DecodeSimulationCommandJournal(
 		std::uint8_t status = 0;
 		if (!reader.readU64(record.tick) || !reader.readU64(record.sequence) ||
 			!reader.readU8(status) || !IsValidStatus(status) ||
-			!ReadCommand(reader, record.command))
+			!ReadCommand(reader, record.command) ||
+			!IsStructurallyValidSimulationCommand(record.command))
 			return SimulationCommandJournalDecodeResult::Invalid;
 		record.status = static_cast<CommandJournalStatus>(status);
 		decoded.push_back(std::move(record));

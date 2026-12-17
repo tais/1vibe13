@@ -12,6 +12,7 @@ set(engine_core_public_headers
   CommandStream.h
   CommandProcessor.h
   ContentApi.h
+  DedicatedCheckpointEligibility.h
   DeterministicCommandQueue.h
   DefinitionCatalog.h
   EngineHost.h
@@ -51,6 +52,7 @@ set(engine_core_public_headers
   PackageTasks.h
   PersistenceService.h
   PinnedSlotCache.h
+  RandomConsumptionEpoch.h
   RandomSource.h
   RenderCommands.h
   RenderSurfaceAccess.h
@@ -61,6 +63,7 @@ set(engine_core_public_headers
   RuntimeFaultJournal.h
   RuntimeFingerprint.h
   RuntimeMessageBus.h
+  RuntimeRandomCheckpoint.h
   RuntimeReport.h
   RuntimeReportJson.h
   RuntimeReportService.h
@@ -69,6 +72,7 @@ set(engine_core_public_headers
   RuntimeUpdate.h
   ResourceHandleSet.h
   ServiceCatalog.h
+  SimulationRandom.h
   SimulationTick.h
   StateController.h
   StateRegistry.h
@@ -86,6 +90,7 @@ set(engine_core_public_headers
 add_library(ja2_engine_core STATIC
   AssetSource.cpp
   BinaryArchive.cpp
+  DedicatedCheckpointEligibility.cpp
   Identifier.cpp
   LocalizationDocument.cpp
   PackageContentLoader.cpp
@@ -96,10 +101,12 @@ add_library(ja2_engine_core STATIC
   RuntimeCapabilities.cpp
   RuntimeCheckpoint.cpp
   RuntimeFingerprint.cpp
+  RuntimeRandomCheckpoint.cpp
   RuntimeReport.cpp
   RuntimeReportJson.cpp
   RuntimeReportService.cpp
   RuntimeSaveContainer.cpp
+  SimulationRandom.cpp
   SubsystemRuntime.cpp
   ${engine_core_public_headers})
 add_library(JA2::EngineCore ALIAS ja2_engine_core)
@@ -138,7 +145,7 @@ write_basic_package_version_file(
   ${CMAKE_CURRENT_BINARY_DIR}/JA2EngineConfigVersion.cmake
   VERSION ${JA2_ENGINE_SDK_VERSION}
   # Pre-1.0 minor versions may make breaking source changes.  SameMajorVersion
-  # would incorrectly let a future 0.2 SDK satisfy a 0.1 request.
+  # would incorrectly let a future 0.3 SDK satisfy a 0.2 request.
   COMPATIBILITY SameMinorVersion)
 
 configure_file(

@@ -19,6 +19,43 @@ struct Ja2TacticalTurnIdentity
 	}
 };
 
+// Application-local detail for the production adapter's most recent failed
+// capture. This does not extend the package-facing TacticalWorldCaptureResult
+// contract or cross a persistence/network boundary; it only gives the
+// dedicated host a bounded, non-sensitive reason string for fatal diagnostics.
+enum class Ja2TacticalWorldCaptureFailure : std::uint8_t
+{
+	None,
+	IntegrityInvalid,
+	InterruptProjectionInvalid,
+	DimensionsInvalid,
+	PlayerTeamInvalid,
+	MapAssetIdentityInvalid,
+	EntitySynchronizationFailed,
+	EntityDirectoryInvalid,
+	ActorStateInvalid,
+	WorldLevelDataUnavailable,
+	DuplicateProjectedDoor,
+	SnapshotEpochInvalid,
+	SnapshotDimensionsInvalid,
+	SnapshotSectorInvalid,
+	SnapshotTurnInvalid,
+	SnapshotLightingInvalid,
+	SnapshotActorInvalid,
+	SnapshotActorPresentationInvalid,
+	SnapshotActorDuplicate,
+	SnapshotActorUnordered,
+	SnapshotDoorInvalid,
+	SnapshotDoorDuplicate,
+	SnapshotDoorUnordered,
+	ActorCapacityReached,
+	DoorCapacityReached,
+	AllocationFailure
+};
+
+const char* Ja2TacticalWorldCaptureFailureName(
+	Ja2TacticalWorldCaptureFailure failure) noexcept;
+
 // Read-only production projection of the engine-owned tactical session and
 // actor directory. Capture asks TacticalEntityHost to reconcile remaining
 // compatibility-pool mutations at the main-thread package/frame boundary, then
@@ -27,8 +64,10 @@ class Ja2TacticalWorldAdapter final : public TacticalWorldService
 {
 public:
 	explicit Ja2TacticalWorldAdapter(
-		std::size_t maximumActors = TacticalWorldSnapshot::DefaultMaximumActors)
-		: session_(&ownedSession_), maximumActors_(maximumActors) {}
+		std::size_t maximumActors = TacticalWorldSnapshot::DefaultMaximumActors,
+		std::size_t maximumDoors = TacticalWorldSnapshot::DefaultMaximumDoors)
+		: session_(&ownedSession_), maximumActors_(maximumActors),
+		  maximumDoors_(maximumDoors) {}
 
 	TacticalWorldCaptureResult capture(TacticalWorldSnapshot& output) noexcept override;
 	void bindSession(TacticalWorldSession& session) noexcept
@@ -50,12 +89,23 @@ public:
 	// Defensive main-thread view used by the production observer before a
 	// retained delta retry, including lifecycle paths that only changed globals.
 	Ja2TacticalTurnIdentity liveTurnIdentity() noexcept;
+	void markIntegrityFailure() noexcept { integrityValid_ = false; }
+	bool integrityValid() const noexcept { return integrityValid_; }
+	Ja2TacticalWorldCaptureFailure lastCaptureFailure() const noexcept
+	{
+		return lastCaptureFailure_;
+	}
 
 private:
 	TacticalWorldSession ownedSession_;
 	TacticalWorldSession* session_;
 	std::size_t maximumActors_;
+	std::size_t maximumDoors_;
 	std::vector<TacticalActorSnapshot> actorScratch_;
+	std::vector<TacticalDoorSnapshot> doorScratch_;
+	bool integrityValid_ = true;
+	Ja2TacticalWorldCaptureFailure lastCaptureFailure_ =
+		Ja2TacticalWorldCaptureFailure::None;
 };
 
 Ja2TacticalWorldAdapter& GetJa2TacticalWorldAdapter();
@@ -68,6 +118,10 @@ CaptureJa2TacticalInterruptState() noexcept;
 const TacticalWorldSession::Snapshot::TeamPopulation*
 CaptureJa2TacticalTeamPopulation(std::size_t team) noexcept;
 bool IsJa2TacticalWorldLoaded() noexcept;
+bool IsJa2TacticalDoorVisibleToPlayerTeam(
+	std::int32_t baseGrid) noexcept;
+void MarkJa2TacticalWorldIntegrityFailure() noexcept;
+bool IsJa2TacticalWorldIntegrityValid() noexcept;
 inline bool IsJa2TacticalTurnBased() noexcept
 {
 	return CaptureJa2TacticalTurn().turnBased;

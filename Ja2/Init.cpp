@@ -32,6 +32,8 @@
 #include "Summary Info.h"
 #include "GameSettings.h"
 #include "GameContext.h"
+#include "DedicatedCoopRuntime.h"
+#include "FullEngineCoopClientRuntime.h"
 #include "CampaignApplicationPolicy.h"
 #include "RuntimeReportHost.h"
 #include "TacticalWorldAdapter.h"
@@ -1612,6 +1614,46 @@ UINT32 InitializeJA2(void)
 	{
 		if (runtimeStart.packages.callbackException)
 			std::rethrow_exception(runtimeStart.packages.callbackException);
+		return ERROR_SCREEN;
+	}
+	if (IsDedicatedCoopProcess() &&
+		!GetDedicatedCoopRuntime().openCampaignAfterBootstrap(gameContext))
+	{
+		extern BOOLEAN gfDedicatedServerProcessFailed;
+		DedicatedCoopRuntime& runtime = GetDedicatedCoopRuntime();
+		const CoopRuntimeFailureDiagnostic& diagnostic =
+			runtime.failureDiagnostic();
+		std::fprintf(stderr,
+			"[dedicated] co-op campaign open failed: %s; "
+			"stage=%s; reason=%s; detail=%s; endpoint=%s:%u\n",
+			DedicatedCoopRuntimeErrorName(
+				GetDedicatedCoopRuntime().error()),
+			diagnostic.stage(), diagnostic.reason(), diagnostic.detail(),
+			runtime.bindAddress()[0] != '\0' ? runtime.bindAddress() :
+				"<unavailable>",
+			static_cast<unsigned>(runtime.bindPort()));
+		gfDedicatedServerProcessFailed = TRUE;
+		gfProgramIsRunning = FALSE;
+		return ERROR_SCREEN;
+	}
+	if (IsFullEngineCoopClientProcess() &&
+		!GetFullEngineCoopClientRuntime().openAfterPackageBootstrap(
+			gameContext))
+	{
+		FullEngineCoopClientRuntime& runtime =
+			GetFullEngineCoopClientRuntime();
+		const CoopRuntimeFailureDiagnostic& diagnostic =
+			runtime.failureDiagnostic();
+		std::fprintf(stderr,
+			"[co-op client] runtime composition failed: %s; "
+			"stage=%s; reason=%s; detail=%s; endpoint=%s:%u\n",
+			FullEngineCoopClientRuntimeErrorName(
+				GetFullEngineCoopClientRuntime().error()),
+			diagnostic.stage(), diagnostic.reason(), diagnostic.detail(),
+			runtime.serverHost()[0] != '\0' ? runtime.serverHost() :
+				"<unavailable>",
+			static_cast<unsigned>(runtime.serverPort()));
+		gfProgramIsRunning = FALSE;
 		return ERROR_SCREEN;
 	}
 	if (!initialization.markRunning())

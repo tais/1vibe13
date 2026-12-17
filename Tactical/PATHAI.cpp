@@ -51,6 +51,18 @@
 #include "opplist.h"
 #include "Weapons.h"
 #include <new>
+#include <thread>
+#include <vector>
+#include <Engine/Core/SimulationRandom.h>
+#include "Overhead.h"
+#include "Soldier Add.h"
+
+namespace
+{
+RandomSource* moveAdmissionRandom = nullptr;
+std::thread::id pathAiOwnerThread;
+}
+
 
 //forward declarations of common classes to eliminate includes
 class OBJECTTYPE;
@@ -2118,7 +2130,8 @@ INT8 RandomSkipListLevel( void )
 {
 	INT8 bLevel = 1;
 
-	while( Random( 4 ) == 0 && bLevel < iMaxSkipListLevel - 1)
+	while( (moveAdmissionRandom ? moveAdmissionRandom->next(4) : Random(4)) == 0 &&
+		bLevel < iMaxSkipListLevel - 1)
 	{
 		bLevel++;
 	}
@@ -2153,6 +2166,7 @@ void RestorePathAIToDefaults( void )
 //dnl ch50 071009
 static void FreePathAIBuffers()
 {
+	pathAiOwnerThread = {};
 	if (guiPathingData) { MemFree(guiPathingData); guiPathingData = nullptr; }
 	if (guiPlottedPath) { MemFree(guiPlottedPath); guiPlottedPath = nullptr; }
 	if (pathQ) { MemFree(pathQ); pathQ = nullptr; }
@@ -2191,6 +2205,7 @@ BOOLEAN InitPathAI(void)
 		return(FALSE);
 	}
 	RestorePathAIToDefaults();
+	pathAiOwnerThread = std::this_thread::get_id();
 	return(TRUE);
 }
 
@@ -4000,6 +4015,221 @@ ENDOFLOOP:
 	}
 }
 
+// The path globals a probe borrows (scratch route storage, search limits, the
+// plotted end direction and AP count, the private random source), restored on
+// every exit: a probe changes nothing a later search or the UI reads.
+struct PathProbeScope
+{
+	TacticalActor& actor;
+	INT32 source, dataSize;
+	UINT32* data;
+	INT16 apBudget;
+	UINT16 apsToMove;
+	UINT8 distance, flags, endDirection, building;
+	BOOLEAN circular, direct, estimate, around, exitGrid, edgepoints;
+	PathProbeScope(TacticalActor& value, UINT32* output, RandomSource& random)
+		: actor(value), source(value.runtime().pendingAction.pathSearchSourceGrid),
+		  dataSize(giPathDataSize), data(guiPathingData), apBudget(gubNPCAPBudget), apsToMove(gusAPtsToMove),
+		  distance(gubNPCDistLimit), flags(gubGlobalPathFlags), endDirection(gfPlotPathEndDirection),
+		  building(gubBuildingInfoToSet), circular(gfNPCCircularDistLimit), direct(gfPlotDirectPath),
+		  estimate(gfEstimatePath), around(gfPathAroundObstacles), exitGrid(gfPlotPathToExitGrid),
+		  edgepoints(gfGeneratingMapEdgepoints)
+	{
+		guiPathingData = output; giPathDataSize = 0;
+		gubNPCAPBudget = 0; gubNPCDistLimit = 0; gubGlobalPathFlags = 0;
+		gubBuildingInfoToSet = 0; gfNPCCircularDistLimit = FALSE;
+		gfPlotDirectPath = FALSE; gfEstimatePath = FALSE; gfPathAroundObstacles = TRUE;
+		gfPlotPathToExitGrid = FALSE; gfGeneratingMapEdgepoints = FALSE;
+		moveAdmissionRandom = &random;
+	}
+	~PathProbeScope()
+	{
+		moveAdmissionRandom = nullptr;
+		actor.runtime().pendingAction.pathSearchSourceGrid = source;
+		guiPathingData = data; giPathDataSize = dataSize; gusAPtsToMove = apsToMove;
+		gubNPCAPBudget = apBudget; gubNPCDistLimit = distance; gubGlobalPathFlags = flags;
+		gfPlotPathEndDirection = endDirection; gubBuildingInfoToSet = building;
+		gfNPCCircularDistLimit = circular; gfPlotDirectPath = direct; gfEstimatePath = estimate;
+		gfPathAroundObstacles = around; gfPlotPathToExitGrid = exitGrid; gfGeneratingMapEdgepoints = edgepoints;
+	}
+	PathProbeScope(const PathProbeScope&) = delete;
+	PathProbeScope& operator=(const PathProbeScope&) = delete;
+};
+
+// Stock's move cursor cost (PlotPath without copying the route or plotting
+// it): the action points this merc's move to `destination` in `movementMode`
+// would cost, inside a probe scope. False when there is no path.
+bool PreviewPlotPathCost(TacticalActor& actor, INT32 destination, UINT16 movementMode, INT16& apCost) noexcept
+{
+	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||
+		!guiPathingData || !pathQ || !trailTree)
+		return false;
+	try
+	{
+		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH);
+		SimulationRandom probeRandom(0);
+		const PathProbeScope scope(actor, scratch.data(), probeRandom);
+		const INT32 points = PlotPath(&actor, destination, NO_COPYROUTE, NO_PLOT, TEMPORARY, movementMode,
+			NOT_STEALTH, FORWARD, actor.actionPoints().current());
+		if (giPathDataSize <= 0 || points <= 0 || points > INT16_MAX || !probeRandom.healthy()) return false;
+		apCost = static_cast<INT16>(points);
+		return true;
+	}
+	catch (...) { return false; }
+}
+
+// Stock's talk walk-up spot (HandleTalkInit in Handle UI.cpp): the NPC's
+// adjacent tile must be reachable, then the sweet spot within `radius` of him,
+// nearest the merc, searched with the circular distance limit. Inside a probe
+// scope: no campaign random, and every borrowed path global comes back.
+// NOWHERE when the merc can't get there.
+INT32 FindTalkApproachGrid(TacticalActor& merc, INT32 npcGrid, UINT16 movementMode, INT8 radius) noexcept
+{
+	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||
+		!guiPathingData || !pathQ || !trailTree)
+		return NOWHERE;
+	try
+	{
+		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH);
+		SimulationRandom probeRandom(0);
+		const PathProbeScope scope(merc, scratch.data(), probeRandom);
+		UINT8 direction = 0;
+		const INT32 adjacent = FindAdjacentGridEx(&merc, npcGrid, &direction, nullptr, FALSE, TRUE);
+		if (adjacent == -1 || PlotPath(&merc, adjacent, NO_COPYROUTE, NO_PLOT, TEMPORARY, movementMode,
+				NOT_STEALTH, FORWARD, merc.actionPoints().current()) == 0)
+			return NOWHERE;
+		gfNPCCircularDistLimit = TRUE;
+		const INT32 spot = FindGridNoFromSweetSpotWithStructData(&merc, movementMode, npcGrid, radius, &direction, TRUE);
+		return probeRandom.healthy() ? spot : NOWHERE;
+	}
+	catch (...) { return NOWHERE; }
+}
+
+// Stock's tile for using a door (FindAdjacentGridEx with the door flag, as
+// Handle UI.cpp walks a merc there before opening it), found inside a probe
+// scope: no campaign random, and every borrowed path global comes back.
+// NOWHERE when the merc can't get there.
+INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction) noexcept
+{
+	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||
+		!guiPathingData || !pathQ || !trailTree)
+		return NOWHERE;
+	try
+	{
+		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH);
+		SimulationRandom probeRandom(0);
+		const PathProbeScope scope(merc, scratch.data(), probeRandom);
+		const INT32 grid = FindAdjacentGridEx(&merc, doorGrid, &direction, nullptr, FALSE, TRUE);
+		return probeRandom.healthy() ? grid : NOWHERE;
+	}
+	catch (...) { return NOWHERE; }
+}
+
+// Stock's melee walk-up tile (HandleItem: a punch searches the four straight
+// neighbours, a blade all eight) and its cursor cost (CalcTotalAPsToAttack,
+// which plots the walk), inside a probe scope: no campaign random, every
+// borrowed path global and the merc's melee path cache come back. NOWHERE
+// when there is no tile or no path to it.
+INT32 FindMeleeActionGrid(TacticalActor& merc, INT32 targetGrid, bool blade, UINT8& direction,
+	INT32& strikeGrid, INT16& apCost) noexcept
+{
+	strikeGrid = NOWHERE;
+	apCost = 0;
+	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||
+		!guiPathingData || !pathQ || !trailTree)
+		return NOWHERE;
+	try
+	{
+		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH);
+		SimulationRandom probeRandom(0);
+		const SoldierMeleeApproachComponent cache = merc.meleeApproach();
+		INT32 grid = NOWHERE;
+		{
+			const PathProbeScope scope(merc, scratch.data(), probeRandom);
+			grid = blade ? FindAdjacentGridEx(&merc, targetGrid, &direction, &strikeGrid, TRUE, FALSE, true)
+				: FindAdjacentGridEx(&merc, targetGrid, &direction, &strikeGrid, TRUE, FALSE);
+			if (grid != NOWHERE && grid != merc.position().gridNo() &&
+				PlotPath(&merc, grid, NO_COPYROUTE, NO_PLOT, TEMPORARY, merc.movement().mode(), NOT_STEALTH, FORWARD,
+					merc.actionPoints().current()) <= 0)
+				grid = NOWHERE;
+			if (grid != NOWHERE) apCost = CalcTotalAPsToAttack(&merc, targetGrid, TRUE, 0);
+		}
+		merc.meleeApproach() = cache;
+		return probeRandom.healthy() ? grid : NOWHERE;
+	}
+	catch (...) { return NOWHERE; }
+}
+
+// Stock's first-aid walk-up tile (HandleItem's medkit branch: FindAdjacentGridEx
+// forced to the person, then PlotPath to it, whose cost stock adds to the
+// begin cost), inside a probe scope: no campaign random, and every borrowed
+// path global comes back. NOWHERE when there is no tile or no path to it.
+// The cursor's turn (slice 10) needs the plotted end direction, which the
+// scope restores, so it is taken inside the scope.
+INT32 FindFirstAidActionGrid(TacticalActor& medic, INT32 patientGrid, UINT8& direction, INT32& treatedGrid,
+	INT16& walkCost, INT16* turnCost) noexcept
+{
+	treatedGrid = NOWHERE;
+	walkCost = 0;
+	if (turnCost) *turnCost = 0;
+	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||
+		!guiPathingData || !pathQ || !trailTree)
+		return NOWHERE;
+	try
+	{
+		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH);
+		SimulationRandom probeRandom(0);
+		INT32 grid = NOWHERE;
+		{
+			const PathProbeScope scope(medic, scratch.data(), probeRandom);
+			grid = FindAdjacentGridEx(&medic, patientGrid, &direction, &treatedGrid, TRUE, FALSE);
+			if (grid != NOWHERE && grid != medic.position().gridNo())
+			{
+				const INT32 walk = PlotPath(&medic, grid, NO_COPYROUTE, NO_PLOT, TEMPORARY, medic.movement().mode(),
+					NOT_STEALTH, FORWARD, medic.actionPoints().current());
+				if (walk <= 0 || walk > INT16_MAX) grid = NOWHERE;
+				else walkCost = static_cast<INT16>(walk);
+			}
+			// Stock's cursor turn (DrawUIMovementPath): from the walk's last
+			// step, or from the medic's own facing on its own tile.
+			if (grid != NOWHERE && turnCost)
+				*turnCost = static_cast<INT16>(CalculateActionTurningCost(&medic, grid, treatedGrid,
+					gfPlotPathEndDirection));
+		}
+		return probeRandom.healthy() ? grid : NOWHERE;
+	}
+	catch (...) { return NOWHERE; }
+}
+
+bool FindBestPathForMoveAdmission(TacticalActor& actor, INT32 destination,
+	INT8 level, INT16 movementMode, UINT8& firstDirection, TacticalMoveFailure* failure,
+	bool exitGridPath) noexcept
+{
+	if (failure) *failure = TacticalMoveFailure::None;
+	const auto reject = [&](TacticalMoveFailure reason) noexcept {
+		if (failure) *failure = reason;
+		return false;
+	};
+	if (pathAiOwnerThread != std::this_thread::get_id()) return reject(TacticalMoveFailure::ProbeWrongThread);
+	if (moveAdmissionRandom) return reject(TacticalMoveFailure::ProbeReentry);
+	if (!guiPathingData || !pathQ || !trailTree) return reject(TacticalMoveFailure::ProbeStorage);
+	try
+	{
+		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH);
+		SimulationRandom probeRandom(0);
+		const PathProbeScope scope(actor, scratch.data(), probeRandom);
+		// The scope cleared the policy flags and restores them on exit.
+		if (exitGridPath) gfPlotPathToExitGrid = TRUE;
+		const INT32 length = FindBestPath(&actor, destination, level, movementMode, NO_COPYROUTE, 0);
+		if (length <= 0) return reject(TacticalMoveFailure::NoPath);
+		if (scratch[0] >= NUM_WORLD_DIRECTIONS) return reject(TacticalMoveFailure::ProbeDirection);
+		if (!probeRandom.healthy()) return reject(TacticalMoveFailure::ProbeRandom);
+		firstDirection = static_cast<UINT8>(scratch[0]);
+		return true;
+	}
+	catch (...) { return reject(TacticalMoveFailure::ProbeException); }
+}
+
 void GlobalReachableTest( INT32 sStartGridNo )
 {
 	TacticalActor s;
@@ -4068,8 +4298,24 @@ void LocalReachableTest( INT32 sStartGridNo, INT8 bRadius )
 	gubNPCDistLimit = 0;
 }
 
+// Reachability marking must not consume the simulation RNG: the skip-list
+// levels its searches draw only shape the open list, never which tiles are
+// reached. It runs inside every save of a loaded sector, where an advancing
+// campaign stream refuses the save; like the move-admission probe it draws
+// from a private stream instead.
+struct PrivatePathSearchRandomScope
+{
+	SimulationRandom random{0};
+	const bool installed = moveAdmissionRandom == nullptr;
+	PrivatePathSearchRandomScope() noexcept { if (installed) moveAdmissionRandom = &random; }
+	~PrivatePathSearchRandomScope() { if (installed) moveAdmissionRandom = nullptr; }
+	PrivatePathSearchRandomScope(const PrivatePathSearchRandomScope&) = delete;
+	PrivatePathSearchRandomScope& operator=(const PrivatePathSearchRandomScope&) = delete;
+};
+
 void GlobalItemsReachableTest( INT32 sStartGridNo1, INT32 sStartGridNo2 )
 {
+	const PrivatePathSearchRandomScope privateRandom;
 	TacticalActor s;
 	INT32 iCurrentGridNo =0;
 
@@ -4095,6 +4341,14 @@ void GlobalItemsReachableTest( INT32 sStartGridNo1, INT32 sStartGridNo2 )
 		FindBestPath( &s, GRIDSIZE, 0, WALKING, COPYREACHABLE, PATH_THROUGH_PEOPLE );//dnl ch50 071009
 	}
 	RestorePathAIToDefaults();
+}
+
+// Whether the soldier can walk to an isolated part of the map, asked before the
+// marking above on maps that have one, so inside the same saves.
+BOOLEAN SoldierReachesIsolatedGridNo( TacticalActor *pSoldier, INT32 sGridNo )
+{
+	const PrivatePathSearchRandomScope privateRandom;
+	return FindBestPath( pSoldier, sGridNo, pSoldier->position().level(), WALKING, NO_COPYROUTE, 0 ) != 0;
 }
 
 void RoofReachableTest( INT32 sStartGridNo, UINT8 ubBuildingID )

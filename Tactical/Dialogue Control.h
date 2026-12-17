@@ -424,6 +424,19 @@ void ShutDownLastQuoteTacticalTextBox( void );
 // Used for option when no speech sound file
 void DialogueAdvanceSpeech( );
 
+// A read-only view of the front of the dialogue queue, for server
+// diagnostics. FALSE when the queue is empty.
+struct DialogueQueueSummary
+{
+	UINT32	items;
+	UINT32	specialFlags;
+	UINT32	specialData;
+	UINT16	quote;
+	UINT8	character;
+	INT8	ui;
+	BOOLEAN	queuePaused;
+};
+BOOLEAN SummarizeDialogueQueue( DialogueQueueSummary* summary );
 BOOLEAN DialogueQueueIsEmpty( );
 BOOLEAN	DialogueQueueIsEmptyOrSomebodyTalkingNow( );
 

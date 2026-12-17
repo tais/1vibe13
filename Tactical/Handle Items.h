@@ -69,6 +69,38 @@ typedef struct TAG_ITEM_POOL
 
 } ITEM_POOL;
 
+// Narrow synchronous insertion for an authoritative ordinary whole-stack
+// pocket drop. This is not the animated legacy drop/auto-placement pathway.
+struct CoopOrdinaryGroundDropPlacement
+{
+	std::int32_t grid = -1;
+	std::uint16_t graphic = 0;
+	std::uint64_t fingerprint = 0;
+};
+
+enum class CoopOrdinaryGroundDropResult
+{
+	Applied,
+	Rejected,
+	AllocationFailure,
+	IdentityUnavailable,
+	IntegrityFailure
+};
+
+// Read-only, no AP/idle test; output is unchanged on failure. The caller owns
+// authorization, actor readiness and AP accounting around the commit.
+bool CaptureCoopOrdinaryGroundDropPlacement(TacticalEntityId actor,
+	std::uint8_t sourceSlot, CoopOrdinaryGroundDropPlacement& output) noexcept;
+
+// All fallible allocation/preflight work precedes publication. On ordinary
+// failure the source, world items, item pools and output remain unchanged.
+// IntegrityFailure means publication began: the world is poisoned and must
+// not continue/replay. Successful insertion preserves the exact object stack.
+CoopOrdinaryGroundDropResult CommitCoopOrdinaryGroundDrop(TacticalEntityId actor,
+	std::uint8_t sourceSlot, std::uint64_t expectedSourceFingerprint,
+	const CoopOrdinaryGroundDropPlacement& expectedPlacement,
+	TacticalWorldItemId& output) noexcept;
+
 // Legacy source-compatibility layout. The production flashing-item table uses
 // a private stable-identity record and never instantiates this pointer-bearing
 // type.
@@ -203,6 +235,9 @@ BOOLEAN SoldierDropItem( TacticalActor * pSoldier, OBJECTTYPE * pObj );
 
 void HandleSoldierThrowItem( TacticalActor *pSoldier, INT32 sGridNo );
 BOOLEAN VerifyGiveItem( TacticalActor *pSoldier, TacticalActor **ppTargetSoldier );
+// True on the dedicated co-op authority, which has no item cursor: given
+// items that come back are placed on the giver or their tile instead.
+bool DedicatedCoopGiveReturnsToGiver() noexcept;
 void SoldierGiveItemFromAnimation( TacticalActor *pSoldier );
 void SoldierGiveItem( TacticalActor *pSoldier, TacticalActor *pTargetSoldier, OBJECTTYPE *pObject, INT8 bInvPos );
 

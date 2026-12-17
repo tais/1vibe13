@@ -42,6 +42,9 @@ static UINT16 sdl_to_vk(SDL_Scancode sc, SDL_Keycode key)
 		case SDL_SCANCODE_HOME:      return 252;  // HOME
 		case SDL_SCANCODE_UP:        return 253;  // UPARROW
 		case SDL_SCANCODE_PAGEUP:    return 254;  // PGUP
+		// Stock's Pause key (english.h PAUSE): HandlePlayerPauseUnPauseOfGame on
+		// the map and in tactical. Without it the key never reached the game.
+		case SDL_SCANCODE_PAUSE:     return 19;   // PAUSE
 		// Modifier keys: JA2 polls _KeyDown(SHIFT/CTRL/ALT), and those
 		// english.h constants are 16/17/18 (== generic VK_SHIFT/CONTROL/
 		// MENU) -- NOT the L/R-specific VK_LSHIFT (0xA0) etc. Returning
@@ -179,7 +182,13 @@ bool SgpHandleSDLEvent(const SDL_Event* ev)
 			// path that pulls in the video subsystem. The queue +
 			// _KeyDown(vk) callers see the same state either way.
 			gfKeyState[vk & 0xFF] = TRUE;
-			QueueEvent(KEY_DOWN, caseAdjustedParam(vk, ev->key.mod), 0);
+			// SDL reports keyboard autorepeat as another KEY_DOWN event and
+			// distinguishes it with this flag. Preserve the legacy JA2 atom
+			// vocabulary so discrete-key consumers do not treat a held key as
+			// a stream of fresh presses, while text and scrolling consumers can
+			// still opt in to KEY_REPEAT.
+			QueueEvent(ev->key.repeat ? KEY_REPEAT : KEY_DOWN,
+				caseAdjustedParam(vk, ev->key.mod), 0);
 		}
 		break;
 	}

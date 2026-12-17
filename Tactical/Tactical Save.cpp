@@ -1178,7 +1178,7 @@ void HandleAllReachAbleItemsInTheSector( INT16 sSectorX, INT16 sSectorY, INT8 bS
 				GetJa2SoldierRepository().resolve(uiCounter.i);
 			if ( pSoldier && pSoldier->roster().active() && pSoldier->vitals().health() > 0 && pSoldier->deployment().sectorX() == sSectorX && pSoldier->deployment().sectorY() == sSectorY && pSoldier->deployment().sectorZ() == bSectorZ )
 			{
-				if ( FindBestPath( pSoldier, sGridNo2, pSoldier->position().level(), WALKING, NO_COPYROUTE, 0 ) )
+				if ( SoldierReachesIsolatedGridNo( pSoldier, sGridNo2 ) )
 				{
 					fSecondary = TRUE;
 					break;

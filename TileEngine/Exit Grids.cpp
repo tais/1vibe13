@@ -124,6 +124,16 @@ void RemoveExitGridFromWorld( INT32 iMapIndex )
 	}
 }
 
+UINT16 GetExitGridTableSize() noexcept
+{
+	return ExitGridTable ? gusNumExitGrids : 0;
+}
+
+const EXITGRID* GetExitGridTableEntry(UINT16 index) noexcept
+{
+	return ExitGridTable && index < gusNumExitGrids ? &ExitGridTable[index] : NULL;
+}
+
 void TrashExitGridTable(void)//dnl ch86 170214
 {
 	if(ExitGridTable)

@@ -1,5 +1,7 @@
+#include <optional>
 #include "types.h"
 #include "TacticalActorAiBehavior.h"
+#include "faces.h"
 #include "TacticalWorldAdapter.h"
 #include "TacticalActorCovertOps.h"
 #include "TacticalActorEmploymentTypes.h"
@@ -9,6 +11,8 @@
 #include "FileMan.h"
 #include "SaveSerializer.h"
 #include <cstddef>      // offsetof
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -33,11 +37,15 @@
 #include "worlddef.h"
 #include "LaptopSave.h"
 #include "Queen Command.h"
+#include "Reinforcement.h"
 #include "SaveLoadGame.h"
+#include "DedicatedCampaignSaveBridge.h"
+#include "DedicatedServerOptions.h"
 #include "GameContext.h"
 #include "CampaignMercenaryPolicy.h"
 #include "CampaignStrategicAiScenarioPolicy.h"
 #include "RuntimeSaveState.h"
+#include "DedicatedCoopArrival.h"
 #include "SoldierRepository.h"
 #include "TacticalEntityHost.h"
 #include "Tactical Save.h"
@@ -529,7 +537,7 @@ BOOLEAN		LoadOppListInfoFromSavedGame( HWFILE hFile );
 BOOLEAN		SaveOppListInfoToSavedGame( HWFILE hFile );
 
 BOOLEAN		LoadGeneralInfo( HWFILE hFile );
-BOOLEAN		SaveGeneralInfo( HWFILE hFile );
+BOOLEAN		SaveGeneralInfo( HWFILE hFile, UINT32 uiResumeScreen );
 BOOLEAN		SavePreRandomNumbersToSaveGameFile( HWFILE hFile );
 BOOLEAN		LoadPreRandomNumbersFromSaveGameFile( HWFILE hFile );
 
@@ -2620,8 +2628,52 @@ BOOLEAN LoadPathNodeFromFile( HWFILE hFile, PathSt* p )
 extern bool alreadySaving = false;
 extern bool bHideTopMessage;
 
-BOOLEAN SaveGame( int ubSaveGameID, CHAR16 *pGameDesc )
+namespace
 {
+enum class LegacySaveInvocation : std::uint8_t
+{
+	Interactive,
+	DedicatedCampaign
+};
+
+static_assert(SAVE__END_TURN_NUM_1 == 6 && SAVE__END_TURN_NUM_2 == 7,
+	"Dedicated campaign A/B slots require legacy identities 6 and 7");
+
+int DedicatedLegacySaveSlot(DedicatedCampaignSlot slot) noexcept
+{
+	switch (slot)
+	{
+		case DedicatedCampaignSlot::A: return SAVE__END_TURN_NUM_1;
+		case DedicatedCampaignSlot::B: return SAVE__END_TURN_NUM_2;
+	}
+	return -1;
+}
+
+bool ExactDedicatedScratch(int legacySlot, const char* path) noexcept
+{
+	if (!path) return false;
+	const DedicatedCampaignSlot slot = legacySlot == SAVE__END_TURN_NUM_1
+		? DedicatedCampaignSlot::A : DedicatedCampaignSlot::B;
+	return (legacySlot == SAVE__END_TURN_NUM_1 ||
+		legacySlot == SAVE__END_TURN_NUM_2) &&
+		std::strcmp(path, DedicatedCampaignLogicalScratch(slot)) == 0;
+}
+}
+
+bool IsDedicatedCampaignPersistenceRequested() noexcept
+{
+	const DedicatedServerOptions& options = GetDedicatedServerOptions();
+	return options.enabled && options.mode == DedicatedServerMode::Coop &&
+		options.campaignAction != DedicatedCampaignAction::None;
+}
+
+static BOOLEAN SaveGameToPathImpl(int ubSaveGameID, CHAR16* pGameDesc,
+	const char* logicalVfsPath, LegacySaveInvocation invocation)
+{
+	const bool dedicatedCampaign =
+		invocation == LegacySaveInvocation::DedicatedCampaign;
+	const UINT32 uiResumeScreen = dedicatedCampaign
+		? MAP_SCREEN : guiPreviousOptionScreen;
 	UINT32	uiNumBytesWritten=0;
 	HWFILE	hFile=0;
 	SAVED_GAME_HEADER SaveGameHeader;
@@ -2639,6 +2691,15 @@ BOOLEAN SaveGame( int ubSaveGameID, CHAR16 *pGameDesc )
 
 	if( ubSaveGameID > NUM_SAVE_GAMES || ubSaveGameID == EARLIST_SPECIAL_SAVE )
 		return( FALSE );
+	if (dedicatedCampaign && !ExactDedicatedScratch(
+		ubSaveGameID, logicalVfsPath))
+		return FALSE;
+	GameContext& gameContext = GetGameContext();
+	RuntimeSaveExecutionGuard runtimeSaveExecution =
+		BeginRuntimeSaveExecution(gameContext, dedicatedCampaign
+			? RuntimeSavePolicy::DedicatedDeterministic
+			: RuntimeSavePolicy::Interactive);
+	if (!runtimeSaveExecution) return FALSE;
 	alreadySaving = true;
 
 #ifdef LOADSAVEGAME_LOGTIME
@@ -2657,55 +2718,41 @@ BOOLEAN SaveGame( int ubSaveGameID, CHAR16 *pGameDesc )
 		InitShutDownMapTempFileTest( TRUE, "SaveMapTempFile", ubSaveGameID );
 	#endif
 
-	//Place a message on the screen telling the user that we are saving the game
-	if ( ubSaveGameID >= SAVE__TIMED_AUTOSAVE_SLOT1 && ubSaveGameID < SAVE__TIMED_AUTOSAVE_SLOT5 + 1 )
+	if (!dedicatedCampaign)
 	{
-		swprintf( zString, L"%s%d",pMessageStrings[ MSG_SAVE_AUTOSAVE_SAVING_TEXT ],ubSaveGameID );
-		iSaveLoadGameMessageBoxID = PrepareMercPopupBox( iSaveLoadGameMessageBoxID, BASIC_MERC_POPUP_BACKGROUND, BASIC_MERC_POPUP_BORDER, zString, 300, 0, 0, 0, &usActualWidth, &usActualHeight);
-	}
-	else if ( ubSaveGameID == SAVE__END_TURN_NUM ) //SAVE__END_TURN_NUM_1 || ubSaveGameID == SAVE__END_TURN_NUM_2 )
-	{
-		swprintf( zString, L"%s",pMessageStrings[ MSG_SAVE_END_TURN_SAVE_SAVING_TEXT ] );
-		iSaveLoadGameMessageBoxID = PrepareMercPopupBox( iSaveLoadGameMessageBoxID, BASIC_MERC_POPUP_BACKGROUND, BASIC_MERC_POPUP_BORDER, zString, 300, 0, 0, 0, &usActualWidth, &usActualHeight);
-	}
-	else	
-		iSaveLoadGameMessageBoxID = PrepareMercPopupBox( iSaveLoadGameMessageBoxID, BASIC_MERC_POPUP_BACKGROUND, BASIC_MERC_POPUP_BORDER, zSaveLoadText[ SLG_SAVING_GAME_MESSAGE ], 300, 0, 0, 0, &usActualWidth, &usActualHeight);
-	
-	usPosX = ( SCREEN_WIDTH - usActualWidth ) / 2 ;
+		// Place a message on the screen telling the player that we are saving.
+		if ( ubSaveGameID >= SAVE__TIMED_AUTOSAVE_SLOT1 && ubSaveGameID < SAVE__TIMED_AUTOSAVE_SLOT5 + 1 )
+		{
+			swprintf( zString, L"%s%d",pMessageStrings[ MSG_SAVE_AUTOSAVE_SAVING_TEXT ],ubSaveGameID );
+			iSaveLoadGameMessageBoxID = PrepareMercPopupBox( iSaveLoadGameMessageBoxID, BASIC_MERC_POPUP_BACKGROUND, BASIC_MERC_POPUP_BORDER, zString, 300, 0, 0, 0, &usActualWidth, &usActualHeight);
+		}
+		else if ( ubSaveGameID == SAVE__END_TURN_NUM )
+		{
+			swprintf( zString, L"%s",pMessageStrings[ MSG_SAVE_END_TURN_SAVE_SAVING_TEXT ] );
+			iSaveLoadGameMessageBoxID = PrepareMercPopupBox( iSaveLoadGameMessageBoxID, BASIC_MERC_POPUP_BACKGROUND, BASIC_MERC_POPUP_BORDER, zString, 300, 0, 0, 0, &usActualWidth, &usActualHeight);
+		}
+		else
+			iSaveLoadGameMessageBoxID = PrepareMercPopupBox( iSaveLoadGameMessageBoxID, BASIC_MERC_POPUP_BACKGROUND, BASIC_MERC_POPUP_BORDER, zSaveLoadText[ SLG_SAVING_GAME_MESSAGE ], 300, 0, 0, 0, &usActualWidth, &usActualHeight);
 
-	RenderMercPopUpBoxFromIndex( iSaveLoadGameMessageBoxID, usPosX, iScreenHeightOffset + 160, FRAME_BUFFER );
+		usPosX = ( SCREEN_WIDTH - usActualWidth ) / 2 ;
+		RenderMercPopUpBoxFromIndex( iSaveLoadGameMessageBoxID, usPosX, iScreenHeightOffset + 160, FRAME_BUFFER );
+		InvalidateRegion(0,0,SCREEN_WIDTH,SCREEN_HEIGHT);
+		ExecuteBaseDirtyRectQueue( );
+		EndFrameBufferRender( );
+		RefreshScreen( NULL );
+		if( RemoveMercPopupBoxFromIndex( iSaveLoadGameMessageBoxID ) )
+			iSaveLoadGameMessageBoxID = -1;
 
-	InvalidateRegion(0,0,SCREEN_WIDTH,SCREEN_HEIGHT);
-
-	ExecuteBaseDirtyRectQueue( );
-	EndFrameBufferRender( );
-	RefreshScreen( NULL );
-
-	if( RemoveMercPopupBoxFromIndex( iSaveLoadGameMessageBoxID ) )
-	{
-		iSaveLoadGameMessageBoxID = -1;
-	}
-
-	//
-	// make sure we redraw the screen when we are done
-	//
-
-	//if we are in the game screen
-	if( GetCurrentScreen() == GAME_SCREEN )
-	{
-		SetRenderFlags( RENDER_FLAG_FULL );
-	}
-
-	else if( GetCurrentScreen() == MAP_SCREEN )
-	{
-		fMapPanelDirty = TRUE;
-		fTeamPanelDirty = TRUE;
-		fCharacterInfoPanelDirty = TRUE;
-	}
-
-	else if( GetCurrentScreen() == SAVE_LOAD_SCREEN )
-	{
-		gfRedrawSaveLoadScreen = TRUE;
+		if( GetCurrentScreen() == GAME_SCREEN )
+			SetRenderFlags( RENDER_FLAG_FULL );
+		else if( GetCurrentScreen() == MAP_SCREEN )
+		{
+			fMapPanelDirty = TRUE;
+			fTeamPanelDirty = TRUE;
+			fCharacterInfoPanelDirty = TRUE;
+		}
+		else if( GetCurrentScreen() == SAVE_LOAD_SCREEN )
+			gfRedrawSaveLoadScreen = TRUE;
 	}
 
 
@@ -2722,7 +2769,23 @@ BOOLEAN SaveGame( int ubSaveGameID, CHAR16 *pGameDesc )
 	gTacticalStatus.uiFlags |= LOADING_SAVED_GAME;
 	// Capture framework state at this single paused-game boundary. It is sealed
 	// into the same file only after the domain serializer closes successfully.
-	preparedRuntimeSave = PrepareRuntimeSave( GetGameContext() );
+	preparedRuntimeSave = PrepareRuntimeSave(
+		gameContext, runtimeSaveExecution );
+	if (!preparedRuntimeSave)
+		goto FAILED_TO_SAVE;
+	preparedRuntimeSave.reinforcementState = CaptureTacticalReinforcementState();
+	preparedRuntimeSave.scheduleState.emplace();
+	if (!CaptureTacticalScheduleState(*preparedRuntimeSave.scheduleState))
+		goto FAILED_TO_SAVE;
+	if (dedicatedCampaign)
+	{
+		preparedRuntimeSave.passiveView.emplace();
+		if (!CapturePassiveCampaignView(*preparedRuntimeSave.passiveView))
+			goto FAILED_TO_SAVE;
+		// A battle or a question the players have not answered yet (6.5).
+		if (!CaptureDedicatedCoopArrivals(preparedRuntimeSave.arrivalState))
+			goto FAILED_TO_SAVE;
+	}
 
 
 	//ADB this has been moved ahead of SaveCurrentSectorsInformationToTempItemFile
@@ -2758,14 +2821,24 @@ BOOLEAN SaveGame( int ubSaveGameID, CHAR16 *pGameDesc )
 	SaveGameHeader.iCurrentBalance = LaptopSaveInfo.iCurrentBalance;
 
 
-	SaveGameHeader.uiCurrentScreen = guiPreviousOptionScreen;
+	// Interactive saves are launched through the options/save UI, whose
+	// previous-screen global identifies the resume destination. A service
+	// checkpoint is taken directly between committed frames and therefore has
+	// no such UI provenance. The cold-resume eligibility contract admits only
+	// the strategic boundary, so persist that destination explicitly.
+	SaveGameHeader.uiCurrentScreen = uiResumeScreen;
 
 	SaveGameHeader.fAlternateSector = GetSectorFlagStatus( gWorldSectorX, gWorldSectorY, gbWorldSectorZ, SF_USE_ALTERNATE_MAP );
 
 	if( IsJa2TacticalWorldLoaded() )
 	{
 		SaveGameHeader.fWorldLoaded = TRUE;
-		SaveGameHeader.ubLoadScreenID = GetLoadScreenID( gWorldSectorX, gWorldSectorY, gbWorldSectorZ );
+		// Loading-screen selection is cosmetic and can consume gameplay RNG for
+		// town variants. A service checkpoint must not advance simulation after
+		// PrepareRuntimeSave captured its framework state.
+		SaveGameHeader.ubLoadScreenID = dedicatedCampaign
+			? LOADINGSCREEN_NOTHING
+			: GetLoadScreenID( gWorldSectorX, gWorldSectorY, gbWorldSectorZ );
 	}
 	else
 	{
@@ -2773,7 +2846,10 @@ BOOLEAN SaveGame( int ubSaveGameID, CHAR16 *pGameDesc )
 		SaveGameHeader.ubLoadScreenID = 0;
 	}
 
-	SaveGameHeader.uiRandom = Random( RAND_MAX );
+	// The legacy header selector need not consume simulation RNG. Persistent
+	// service checkpoints use a fixed valid selector; interactive saves retain
+	// their historical randomized selector.
+	SaveGameHeader.uiRandom = dedicatedCampaign ? 0 : Random( RAND_MAX );
 
 	// CHRISL: We need to know what inventory system we're using early on
 	SaveGameHeader.sInitialGameOptions.ubInventorySystem = gGameOptions.ubInventorySystem;
@@ -2824,16 +2900,28 @@ BOOLEAN SaveGame( int ubSaveGameID, CHAR16 *pGameDesc )
 		}
 	}*/
 
-	//Create the name of the file
-	CreateSavedGameFileNameFromNumber( ubSaveGameID, zSaveGameName, sizeof( zSaveGameName ) );
+	if (dedicatedCampaign)
+	{
+		const int length = std::snprintf(zSaveGameName,
+			sizeof(zSaveGameName), "%s", logicalVfsPath);
+		if (length <= 0 || static_cast<std::size_t>(length) >= sizeof(zSaveGameName))
+			goto FAILED_TO_SAVE;
+	}
+	else
+	{
+		CreateSavedGameFileNameFromNumber(
+			ubSaveGameID, zSaveGameName, sizeof( zSaveGameName ) );
+	}
 #if LOADSAVEGAME_LOGTIME
 	TimingLogWrite("Save ");
 	TimingLogWrite(zSaveGameName);
 	TimingLog("\nShutdown stuff", 10);
 #endif
 
-	//if the file already exists, delete it
-	if( FileExists( zSaveGameName ) )
+	// Interactive saves preserve the legacy delete-before-create behavior.
+	// Dedicated scratch may intentionally shadow a same-name read-only Data or
+	// package entry; FILE_CREATE_ALWAYS selects the campaign write profile.
+	if( !dedicatedCampaign && FileExists( zSaveGameName ) )
 	{
 		if( !FileDelete( zSaveGameName ) )
 		{
@@ -2842,7 +2930,7 @@ BOOLEAN SaveGame( int ubSaveGameID, CHAR16 *pGameDesc )
 		}
 	}
 
-	if(gGameExternalOptions.fEnableInventoryPoolQ)//dnl ch51 081009
+	if(!dedicatedCampaign && gGameExternalOptions.fEnableInventoryPoolQ)//dnl ch51 081009
 		if(!SaveInventoryPoolQ(ubSaveGameID))
 			goto FAILED_TO_SAVE;
 
@@ -3283,7 +3371,7 @@ BOOLEAN SaveGame( int ubSaveGameID, CHAR16 *pGameDesc )
 
 
 
-	if( !SaveGeneralInfo( hFile ) )
+	if( !SaveGeneralInfo( hFile, uiResumeScreen ) )
 	{
 		ScreenMsg( FONT_MCOLOR_WHITE, MSG_ERROR, L"ERROR general info");
 		goto FAILED_TO_SAVE;
@@ -3687,7 +3775,12 @@ BOOLEAN SaveGame( int ubSaveGameID, CHAR16 *pGameDesc )
 	// sealed as one complete container is removed and reported as a failed save.
 	{
 		const RuntimeSaveCommitResult runtimeSave = CommitRuntimeSave(
-			GetGameContext(), zSaveGameName, std::move( preparedRuntimeSave ) );
+			gameContext, zSaveGameName, std::move( preparedRuntimeSave ),
+			runtimeSaveExecution );
+		// CommitRuntimeSave owns the container path from this point onward: on
+		// failure it removes the incomplete container while the RNG guard is
+		// still armed, and on success it publishes the sealed container.
+		fSaveFileCreated = FALSE;
 		if ( !runtimeSave )
 		{
 			try
@@ -3697,6 +3790,8 @@ BOOLEAN SaveGame( int ubSaveGameID, CHAR16 *pGameDesc )
 					"Could not seal runtime save " +
 						std::string( zSaveGameName ) + " (checkpoint " +
 						std::to_string( static_cast<int>( runtimeSave.checkpointError ) ) +
+						", policy " + std::to_string(
+							static_cast<int>( runtimeSave.policyError ) ) +
 						", capture " + std::to_string(
 							static_cast<int>( runtimeSave.packageCaptureError ) ) +
 						", archive " + std::to_string(
@@ -3711,66 +3806,48 @@ BOOLEAN SaveGame( int ubSaveGameID, CHAR16 *pGameDesc )
 		}
 	}
 
-	// This defines, which savegame is highlighted in the load screen
-	if (ubSaveGameID == SAVE__END_TURN_NUM)
+	if (!dedicatedCampaign)
 	{
-		if (guiLastSaveGameNum == 0)
-			gGameSettings.bLastSavedGameSlot = SAVE__END_TURN_NUM_1;
+		if (ubSaveGameID == SAVE__END_TURN_NUM)
+		{
+			if (guiLastSaveGameNum == 0)
+				gGameSettings.bLastSavedGameSlot = SAVE__END_TURN_NUM_1;
+			else
+				gGameSettings.bLastSavedGameSlot = SAVE__END_TURN_NUM_2;
+		}
+		else if ( ubSaveGameID >= 0 && (ubSaveGameID != SAVE__ASSERTION_FAILURE || ubSaveGameID != EARLIST_SPECIAL_SAVE))
+			gGameSettings.bLastSavedGameSlot = ubSaveGameID;
 		else
-			gGameSettings.bLastSavedGameSlot = SAVE__END_TURN_NUM_2;
-	}
-	else if ( ubSaveGameID >= 0 && (ubSaveGameID != SAVE__ASSERTION_FAILURE || ubSaveGameID != EARLIST_SPECIAL_SAVE))
-	{
-		gGameSettings.bLastSavedGameSlot = ubSaveGameID;
-	}
-	else
-	{
-		// No selection
-		gGameSettings.bLastSavedGameSlot = -1;
-	}
+			gGameSettings.bLastSavedGameSlot = -1;
+		SaveGameSettings();
+		SaveFeatureFlags();
 
-	//Save the save game settings
-	SaveGameSettings();
-	SaveFeatureFlags();
+		if( ubSaveGameID == 0 )
+			ScreenMsg( FONT_MCOLOR_WHITE, MSG_INTERFACE, pMessageStrings[ MSG_SAVESUCCESS ] );
+		else if( ubSaveGameID != SAVE__END_TURN_NUM )
+			ScreenMsg( FONT_MCOLOR_WHITE, MSG_INTERFACE, pMessageStrings[ MSG_SAVESLOTSUCCESS ] );
 
-	//
-	// Display a screen message that the save was succesful
-	//
-
-	//if its the quick save slot
-	if( ubSaveGameID == 0 )
-	{
-		ScreenMsg( FONT_MCOLOR_WHITE, MSG_INTERFACE, pMessageStrings[ MSG_SAVESUCCESS ] );
+		#ifdef NEWMUSIC
+		if ( GetMusicMode() == MUSIC_TACTICAL_NOTHING && MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalNothing[gbWorldSectorZ] != -1 )
+			SetMusicModeID( GetMusicMode(), MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalNothing[gbWorldSectorZ] );
+		else if ( GetMusicMode() == MUSIC_TACTICAL_ENEMYPRESENT && MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalTensor[gbWorldSectorZ] != -1 )
+			SetMusicModeID( GetMusicMode(), MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalTensor[gbWorldSectorZ] );
+		else if ( GetMusicMode() == MUSIC_TACTICAL_BATTLE && MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalBattle[gbWorldSectorZ] != -1 )
+			SetMusicModeID( GetMusicMode(), MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalBattle[gbWorldSectorZ] );
+		else if ( GetMusicMode() == MUSIC_TACTICAL_VICTORY && MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalVictory[gbWorldSectorZ] != -1 )
+			SetMusicModeID( GetMusicMode(), MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalVictory[gbWorldSectorZ] );
+		else
+		#endif
+		SetMusicMode( GetMusicMode() );
 	}
-//#ifdef JA2BETAVERSION
-	else if( ubSaveGameID == SAVE__END_TURN_NUM ) //SAVE__END_TURN_NUM_1 || ubSaveGameID == SAVE__END_TURN_NUM_2 )
-	{
-//		ScreenMsg( FONT_MCOLOR_WHITE, MSG_INTERFACE, pMessageStrings[ MSG_END_TURN_AUTO_SAVE ] );
-	}
-//#endif
-	else
-	{
-		ScreenMsg( FONT_MCOLOR_WHITE, MSG_INTERFACE, pMessageStrings[ MSG_SAVESLOTSUCCESS ] );
-	}
-
-	//restore the music mode
-	#ifdef NEWMUSIC
-	if ( GetMusicMode() == MUSIC_TACTICAL_NOTHING && MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalNothing[gbWorldSectorZ] != -1 )
-		SetMusicModeID( GetMusicMode(), MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalNothing[gbWorldSectorZ] );
-	else if ( GetMusicMode() == MUSIC_TACTICAL_ENEMYPRESENT && MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalTensor[gbWorldSectorZ] != -1 )
-		SetMusicModeID( GetMusicMode(), MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalTensor[gbWorldSectorZ] );
-	else if ( GetMusicMode() == MUSIC_TACTICAL_BATTLE && MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalBattle[gbWorldSectorZ] != -1 )
-		SetMusicModeID( GetMusicMode(), MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalBattle[gbWorldSectorZ] );
-	else if ( GetMusicMode() == MUSIC_TACTICAL_VICTORY && MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalVictory[gbWorldSectorZ] != -1 )
-		SetMusicModeID( GetMusicMode(), MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalVictory[gbWorldSectorZ] );
-	else
-	#endif
-	SetMusicMode( GetMusicMode() );
 
 	//Unset the fact that we are saving a game
 	gTacticalStatus.uiFlags &= ~LOADING_SAVED_GAME;
 
-	UnPauseAfterSaveGame();
+	// Interactive saves retain their legacy post-save unpause behavior. A
+	// service checkpoint only undoes a pause that this invocation introduced.
+	if ( !dedicatedCampaign || fWePausedIt )
+		UnPauseAfterSaveGame();
 
 	#ifdef JA2BETAVERSION
 		InitShutDownMapTempFileTest( FALSE, "SaveMapTempFile", ubSaveGameID );
@@ -3781,7 +3858,8 @@ BOOLEAN SaveGame( int ubSaveGameID, CHAR16 *pGameDesc )
 	#endif
 
 	//Check for enough free hard drive space
-	NextLoopCheckForEnoughFreeHardDriveSpace();
+	if (!dedicatedCampaign)
+		NextLoopCheckForEnoughFreeHardDriveSpace();
 
 	alreadySaving = false;
 
@@ -3794,7 +3872,6 @@ BOOLEAN SaveGame( int ubSaveGameID, CHAR16 *pGameDesc )
 
 	//if there is an error saving the game
 FAILED_TO_SAVE:
-
 #ifdef JA2BETAVERSION
 	if ( hFile )
 		SaveGameFilePosition( FileGetPos( hFile ), "Failed to Save!!!" );
@@ -3821,6 +3898,22 @@ FAILED_TO_SAVE:
 	// A failed save must not leave tactical input in the global load/save state.
 	gTacticalStatus.uiFlags &= ~LOADING_SAVED_GAME;
 
+	// Keep strict RNG ownership armed until the serializer file and every
+	// failure-owned save artifact are closed or removed.
+	{
+		const auto runtimeRollback = runtimeSaveExecution.rollback();
+		if (!runtimeRollback)
+		{
+			try
+			{
+				gameContext.log().write(LogRecord{
+					LogSeverity::Error, "runtime-save",
+					"Runtime save execution rollback failed"});
+			}
+			catch (...) {}
+		}
+	}
+
 	if ( fWePausedIt )
 	{
 		UnPauseAfterSaveGame();
@@ -3833,14 +3926,16 @@ FAILED_TO_SAVE:
 #endif
 
 	//Put out an error message
-	ScreenMsg( FONT_MCOLOR_WHITE, MSG_INTERFACE, zSaveLoadText[SLG_SAVE_GAME_ERROR] );
+	if (!dedicatedCampaign)
+		ScreenMsg( FONT_MCOLOR_WHITE, MSG_INTERFACE, zSaveLoadText[SLG_SAVE_GAME_ERROR] );
 
 	#ifdef JA2BETAVERSION
 		InitShutDownMapTempFileTest( FALSE, "SaveMapTempFile", ubSaveGameID );
 	#endif
 
 	//Check for enough free hard drive space
-	NextLoopCheckForEnoughFreeHardDriveSpace();
+	if (!dedicatedCampaign)
+		NextLoopCheckForEnoughFreeHardDriveSpace();
 
 #ifdef JA2BETAVERSION
 	if( fDisableDueToBattleRoster || fDisableMapInterfaceDueToBattle )
@@ -3856,6 +3951,52 @@ FAILED_TO_SAVE:
 	return( FALSE );
 }
 
+BOOLEAN SaveGame(int ubSaveGameID, CHAR16* pGameDesc)
+{
+	if (IsDedicatedCampaignPersistenceRequested()) return FALSE;
+	return SaveGameToPathImpl(ubSaveGameID, pGameDesc, nullptr,
+		LegacySaveInvocation::Interactive);
+}
+
+bool SaveDedicatedCampaignGame(DedicatedCampaignSlot slot) noexcept
+{
+	try
+	{
+		const int legacySlot = DedicatedLegacySaveSlot(slot);
+		if (legacySlot < 0) return false;
+		CHAR16 description[] = L"Dedicated campaign checkpoint";
+		return SaveGameToPathImpl(legacySlot, description,
+			DedicatedCampaignLogicalScratch(slot),
+			LegacySaveInvocation::DedicatedCampaign) == TRUE;
+	}
+	catch (...)
+	{
+		return false;
+	}
+}
+
+bool ValidateDedicatedCampaignGame(DedicatedCampaignSlot slot) noexcept
+{
+	try
+	{
+		if (DedicatedLegacySaveSlot(slot) < 0) return false;
+		GameContext& context = GetGameContext();
+		RuntimeLoadExecutionGuard runtimeLoadExecution =
+			BeginRuntimeLoadExecution(
+				context, RuntimeSavePolicy::DedicatedDeterministic);
+		const PreparedRuntimeLoad prepared = PrepareRuntimeLoad(
+			context, DedicatedCampaignLogicalScratch(slot),
+			runtimeLoadExecution);
+		const auto runtimeRollback = runtimeLoadExecution.rollback();
+		return static_cast<bool>(prepared) &&
+			static_cast<bool>(runtimeRollback);
+	}
+	catch (...)
+	{
+		return false;
+	}
+}
+
 
 
 UINT32 guiBrokenSaveGameVersion = 0;
@@ -3863,9 +4004,12 @@ extern int gEnemyPreservedTempFileVersion[256];
 extern int gCivPreservedTempFileVersion[256];
 
 
-BOOLEAN LoadSavedGame( int ubSavedGameID )
+static BOOLEAN LoadSavedGameFromPathImpl(int ubSavedGameID,
+	const char* logicalVfsPath, LegacySaveInvocation invocation)
 {
-	HWFILE	hFile;
+	const bool dedicatedCampaign =
+		invocation == LegacySaveInvocation::DedicatedCampaign;
+	HWFILE	hFile = 0;
 	SAVED_GAME_HEADER SaveGameHeader;
 	UINT32	uiNumBytesRead=0;
 
@@ -3876,26 +4020,80 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	UINT32 uiRelStartPerc;
 	UINT32 uiRelEndPerc;
 	PreparedRuntimeLoad preparedRuntimeLoad;
+	// Dedicated campaign loads rebuild the world from the save, then restore the
+	// campaign stream from it; the rebuild draws from a private fixed stream.
+	std::optional<ScopedReconstructionRandom> reconstructionRandom;
 
 #ifdef JA2BETAVERSION
 	gfDisplaySaveGamesNowInvalidatedMsg = FALSE;
 #endif
 
-	// Reject an invalid slot before dismantling the current tactical state.
-	if( ubSavedGameID < 0 )
-		return( FALSE );
-	if( ubSavedGameID >= SAVE__END_TURN_NUM )
+	if (dedicatedCampaign)
 	{
-		if( ubSavedGameID != SAVE__END_TURN_NUM )
+		if (!ExactDedicatedScratch(ubSavedGameID, logicalVfsPath))
+			return FALSE;
+	}
+	else
+	{
+		// Interactive loading retains the save-screen presence gate.
+		if( ubSavedGameID < 0 )
+			return( FALSE );
+		if( ubSavedGameID >= SAVE__END_TURN_NUM )
+		{
+			if( ubSavedGameID != SAVE__END_TURN_NUM )
+				return( FALSE );
+		}
+		else if( !gbSaveGameArray[ ubSavedGameID ] )
 			return( FALSE );
 	}
-	else if( !gbSaveGameArray[ ubSavedGameID ] )
-		return( FALSE );
 
-	CreateSavedGameFileNameFromNumber(
-		ubSavedGameID, zSaveGameName, sizeof( zSaveGameName ) );
+	if (dedicatedCampaign)
+	{
+		const int length = std::snprintf(zSaveGameName,
+			sizeof(zSaveGameName), "%s", logicalVfsPath);
+		if (length <= 0 || static_cast<std::size_t>(length) >= sizeof(zSaveGameName))
+			return FALSE;
+	}
+	else
+	{
+		CreateSavedGameFileNameFromNumber(
+			ubSavedGameID, zSaveGameName, sizeof( zSaveGameName ) );
+	}
+	GameContext& gameContext = GetGameContext();
+	RuntimeLoadExecutionGuard runtimeLoadExecution =
+		BeginRuntimeLoadExecution(gameContext, dedicatedCampaign
+			? RuntimeSavePolicy::DedicatedDeterministic
+			: RuntimeSavePolicy::Interactive);
+	auto failRuntimeLoad = [&]() -> BOOLEAN
+	{
+		if (hFile)
+		{
+			FileClose(hFile);
+			hFile = 0;
+		}
+		gTacticalStatus.uiFlags &= ~LOADING_SAVED_GAME;
+		const auto runtimeRollback = runtimeLoadExecution.rollback();
+		if (!runtimeRollback)
+		{
+			try
+			{
+				gameContext.log().write(LogRecord{
+					LogSeverity::Error, "runtime-save",
+					"Runtime load execution rollback failed"});
+			}
+			catch (...) {}
+		}
+		return FALSE;
+	};
+	if (!runtimeLoadExecution) return failRuntimeLoad();
+	// Dedicated cold-load reconstruction allocates soldier and static NPC faces
+	// while the runtime transaction requires the canonical simulation stream to
+	// remain untouched. Face timing is presentation-only, so derive it from the
+	// loaded profiles for this synchronous scope. Interactive loads retain the
+	// established randomized timing.
+	ScopedSavedGameFaceReconstruction faceReconstruction(dedicatedCampaign);
 	preparedRuntimeLoad = PrepareRuntimeLoad(
-		GetGameContext(), zSaveGameName );
+		gameContext, zSaveGameName, runtimeLoadExecution );
 	if ( !preparedRuntimeLoad )
 	{
 		try
@@ -3909,16 +4107,21 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 						preparedRuntimeLoad.checkpointError ) +
 					", packages " + PackageSaveArchiveLoadErrorName(
 						preparedRuntimeLoad.packageArchiveError ) +
+					", policy " + std::to_string( static_cast<int>(
+						preparedRuntimeLoad.policyError ) ) +
 					", contract " + std::to_string( static_cast<int>(
 						preparedRuntimeLoad.packageContractError ) ) +
 					(preparedRuntimeLoad.packageId.empty() ? ")" :
 						", package " + preparedRuntimeLoad.packageId + ")") } );
 		}
 		catch ( ... ) {}
-		ScreenMsg( FONT_MCOLOR_WHITE, MSG_ERROR,
-			L"This save is not a valid save for the active engine and package stack; see the log." );
-		return( FALSE );
+		if (!dedicatedCampaign)
+			ScreenMsg( FONT_MCOLOR_WHITE, MSG_ERROR,
+				L"This save is not a valid save for the active engine and package stack; see the log." );
+		return failRuntimeLoad();
 	}
+	// After the preflight: it resolves the canonical campaign stream itself.
+	if (dedicatedCampaign) reconstructionRandom.emplace();
 
 #ifdef LOADSAVEGAME_LOGTIME
 	TimingLogInitialize("TimeLog_LoadSavedGame.txt");
@@ -4001,8 +4204,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !hFile )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("FileOpen failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 
 	#ifdef JA2BETAVERSION
@@ -4014,8 +4216,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadSaveGameHeaderFromFile( hFile, SaveGameHeader ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("Loading Save Game Header failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Save Game Header" );
@@ -4034,8 +4235,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( guiCurrentSaveGameVersion < PORTABLE_SAVE_FORMAT )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("Save is older than the portable save format (v%d < %d) -- rejected", guiCurrentSaveGameVersion, PORTABLE_SAVE_FORMAT ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 
 	// WANNE: Store the info
@@ -4062,8 +4262,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	{
 		if(IsNIVModeValid(true) == FALSE){
 			// Only load NewInv in higher screen res
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 		InitInventoryNew();
 		InitNewInventorySystem();
@@ -4073,7 +4272,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	else
 	{
 		if(UsingNewAttachmentSystem()==true)
-			return(FALSE);
+			return failRuntimeLoad();
 
 		InitInventoryOld();
 		InitOldInventorySystem();
@@ -4084,8 +4283,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if ((gGameOptions.ubSquadSize == 8 && iResolution < _800x600) || 
 		(gGameOptions.ubSquadSize == 10 && iResolution < _1280x720))
 	{
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 
 	//if the player is loading up an older version of the game, and the person DOESNT have the cheats on, 
@@ -4095,8 +4293,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		gfDisplaySaveGamesNowInvalidatedMsg = TRUE;
 #endif
 		//Fail loading the save
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 
 	//Store the loading screenID that was saved
@@ -4106,8 +4303,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 /*
 	if( !LoadGeneralInfo( hFile ) )
 	{
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Misc info" );
@@ -4120,8 +4316,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadTacticalStatusFromSavedGame( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadTacticalStatusFromSavedGame failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Tactical Status" );
@@ -4139,8 +4334,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadGameClock( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadGameClock failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Game Clock" );
@@ -4223,8 +4417,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadStrategicEventsFromSavedGame( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadStrategicEventsFromSavedGame failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Strategic Events" );
@@ -4232,7 +4425,14 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 
 	// anv: we need to rebuild ambient sounds now, as those added when loading tileset are removed
 	// in LoadStrategicEventsFromSavedGame
-	HandleNewSectorAmbience( gTilesets[ giCurrentTilesetID ].ubAmbientID );
+	// A cold strategic checkpoint has no tactical tileset (the ID is -1).
+	// Rebuild only the ambience belonging to a world actually loaded above.
+	if (IsJa2TacticalWorldLoaded())
+	{
+		if (giCurrentTilesetID < 0 || giCurrentTilesetID >= MAX_TILESETS)
+			return failRuntimeLoad();
+		HandleNewSectorAmbience(gTilesets[giCurrentTilesetID].ubAmbientID);
+	}
 
 	uiRelEndPerc += 0;
 	SetRelativeStartAndEndPercentage( 0, uiRelStartPerc, uiRelEndPerc, L"Laptop Info" );
@@ -4244,8 +4444,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadLaptopInfoFromSavedGame( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadLaptopInfoFromSavedGame failed" ) );
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Laptop Info" );
@@ -4266,8 +4465,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadSavedMercProfiles( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadSavedMercProfiles failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 
 	#ifdef JA2BETAVERSION
@@ -4287,8 +4485,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadSoldierStructure( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadSoldierStructure failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Soldier Structure" );
@@ -4310,8 +4507,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadFilesFromSavedGame( FINANCES_DATA_FILE, hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadFilesFromSavedGame FINANCES_DATA_FILE failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Finances Data File" );
@@ -4332,8 +4528,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadFilesFromSavedGame( HISTORY_DATA_FILE, hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadFilesFromSavedGame HISTORY_DATA_FILE failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "History File" );
@@ -4354,8 +4549,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadFilesFromSavedGame( FILES_DAT_FILE, hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadFilesFromSavedGame FILES_DAT_FILE failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "The Laptop FILES file" );
@@ -4373,8 +4567,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadEmailFromSavedGame( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadEmailFromSavedGame failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Email" );
@@ -4393,8 +4586,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadStrategicInfoFromSavedFile( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadStrategicInfoFromSavedFile failed" ) );
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Strategic Information" );
@@ -4404,8 +4596,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadStrategicSupplyFromSavedFile( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadStrategicSupplyFromSavedFile failed" ) );
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 #ifdef JA2BETAVERSION
 	LoadGameFilePosition( FileGetPos( hFile ), "Strategic Supply" );
@@ -4431,8 +4622,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadUnderGroundSectorInfoFromSavedGame( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadUnderGroundSectorInfoFromSavedGame failed" ) );
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 #ifdef JA2BETAVERSION
 	LoadGameFilePosition( FileGetPos( hFile ), "UnderGround Information" );
@@ -4451,8 +4641,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadSquadInfoFromSavedGameFile( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadSquadInfoFromSavedGameFile failed" ) );
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Squad Info" );
@@ -4469,8 +4658,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadStrategicMovementGroupsFromSavedGameFile( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadStrategicMovementGroupsFromSavedGameFile failed" ) );
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Strategic Movement Groups" );
@@ -4491,8 +4679,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadMapTempFilesFromSavedGameFile( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadMapTempFilesFromSavedGameFile failed" ) );
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "All the Map Temp files" );
@@ -4512,8 +4699,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadQuestInfoFromSavedGameFile( hFile, MAX_OLD_QUESTS ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadQuestInfoFromSavedGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Quest Info" );
@@ -4524,8 +4710,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadQuestInfoFromSavedGameFile( hFile, MAX_QUESTS ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadQuestInfoFromSavedGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Quest Info" );
@@ -4542,8 +4727,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if ( !LoadLUAModderDataFromSavedGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String( "LoadLUAModderDataFromSavedGameFile failed" ) );
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 #ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "LUA Modder Data" );
@@ -4564,8 +4748,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadOppListInfoFromSavedGame( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadOppListInfoFromSavedGame failed" ) );
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "OppList Info" );
@@ -4584,8 +4767,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadMapScreenMessagesFromSaveGameFile( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadMapScreenMessagesFromSaveGameFile failed" ) );
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "MapScreen Messages" );
@@ -4603,8 +4785,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadNPCInfoFromSavedGameFile( hFile, guiCurrentSaveGameVersion ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadNPCInfoFromSavedGameFile failed" ) );
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "NPC Info" );
@@ -4622,8 +4803,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadKeyTableFromSaveedGameFile( hFile, guiCurrentSaveGameVersion ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadKeyTableFromSaveedGameFile failed" ) );
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "KeyTable" );
@@ -4640,8 +4820,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadTempNpcQuoteArrayToSaveGameFile( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadTempNpcQuoteArrayToSaveGameFile failed" ) );
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Npc Temp Quote File" );
@@ -4659,8 +4838,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadPreRandomNumbersFromSaveGameFile( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadPreRandomNumbersFromSaveGameFile failed" ) );
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "PreGenerated Random Files" );
@@ -4679,8 +4857,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadSmokeEffectsFromLoadGameFile( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadSmokeEffectsFromLoadGameFile failed" ) );
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Smoke Effect Structures" );
@@ -4698,8 +4875,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadArmsDealerInventoryFromSavedGameFile( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadArmsDealerInventoryFromSavedGameFile failed" ) );
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Arms Dealers Inventory" );
@@ -4714,8 +4890,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadGeneralInfo( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadGeneralInfo failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Misc info" );
@@ -4730,8 +4905,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if( !LoadMineStatusFromSavedGameFile( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadMineStatusFromSavedGameFile failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Mine Status" );
@@ -4753,8 +4927,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadStrategicTownLoyaltyFromSavedGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadStrategicTownLoyaltyFromSavedGameFile failed" ) );
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Town Loyalty" );
@@ -4772,8 +4945,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadVehicleInformationFromSavedGameFile( hFile, guiCurrentSaveGameVersion ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadVehicleInformationFromSavedGameFile failed" ) );
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 
 #ifdef JA2BETAVERSION
@@ -4789,8 +4961,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if ( !LoadMilitiaMovementInformationFromSavedGameFile( hFile, guiCurrentSaveGameVersion ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String( "LoadMilitiaMovementInformationFromSavedGameFile failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 
 #ifdef JA2BETAVERSION
@@ -4811,8 +4982,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadBulletStructureFromSavedGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadBulletStructureFromSavedGameFile failed" ) );
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Bullet Information" );
@@ -4835,8 +5005,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadPhysicsTableFromSavedGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadPhysicsTableFromSavedGameFile failed" ) );
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Physics table" );
@@ -4858,8 +5027,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadAirRaidInfoFromSaveGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadAirRaidInfoFromSaveGameFile failed" ) );
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Air Raid Info" );
@@ -4880,8 +5048,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadTeamTurnsFromTheSavedGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadTeamTurnsFromTheSavedGameFile failed" ) );
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Team Turn Info" );
@@ -4903,8 +5070,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadExplosionTableFromSavedGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadExplosionTableFromSavedGameFile failed" ) );
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Explosion Table" );
@@ -4927,8 +5093,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadCreatureDirectives( hFile, guiCurrentSaveGameVersion ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadCreatureDirectives failed" ) );
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Creature Spreading" );
@@ -4951,8 +5116,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadStrategicStatusFromSaveGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadStrategicStatusFromSaveGameFile failed" ) );
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Strategic Status" );
@@ -4970,11 +5134,12 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 
 	if( guiCurrentSaveGameVersion	>= 31 )
 	{
-		if( !LoadStrategicAI( hFile ) )
+		if( !LoadStrategicAI( hFile, dedicatedCampaign
+			? StrategicAILoadPolicy::DedicatedExactRestore
+			: StrategicAILoadPolicy::InteractiveRepair ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadStrategicAI failed" ) );
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Strategic AI" );
@@ -4995,8 +5160,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadLightEffectsFromLoadGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadLightEffectsFromLoadGameFile failed" ) );
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Lighting Effects" );
@@ -5017,8 +5181,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if ( !LoadWatchedLocsFromSavedGame( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadWatchedLocsFromSavedGame failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 	}
 	#ifdef JA2BETAVERSION
@@ -5039,8 +5202,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if ( !LoadItemCursorFromSavedGame( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadItemCursorFromSavedGame failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 	}
 	#ifdef JA2BETAVERSION
@@ -5061,8 +5223,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadCivQuotesFromLoadGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadCivQuotesFromLoadGameFile failed" ) );
-			FileClose( hFile );
-			return FALSE;
+			return failRuntimeLoad();
 		}
 	}
 	#ifdef JA2BETAVERSION
@@ -5084,8 +5245,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadBackupNPCInfoFromSavedGameFile( hFile, guiCurrentSaveGameVersion ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadBackupNPCInfoFromSavedGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 	}
 	#ifdef JA2BETAVERSION
@@ -5106,8 +5266,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadMeanwhileDefsFromSaveGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadMeanwhileDefsFromSaveGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Meanwhile definitions" );
@@ -5135,8 +5294,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if ( !LoadSchedulesFromSave( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadSchedulesFromSave failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Schedules" );
@@ -5159,8 +5317,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if ( !LoadVehicleMovementInfoFromSavedGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadVehicleMovementInfoFromSavedGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Extra Vehicle Info" );
@@ -5171,8 +5328,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if ( !NewLoadVehicleMovementInfoFromSavedGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("NewLoadVehicleMovementInfoFromSavedGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Extra Vehicle Info" );
@@ -5198,8 +5354,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if ( !LoadContractRenewalDataFromSaveGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadContractRenewalDataFromSaveGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Contract renewal sequence stuff" );
@@ -5212,8 +5367,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if ( !LoadLeaveItemList( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadLeaveItemList failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "Leave List" );
@@ -5232,8 +5386,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if ( !NewWayOfLoadingBobbyRMailOrdersToSaveGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("NewWayOfLoadingBobbyRMailOrdersToSaveGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 		#ifdef JA2BETAVERSION
 			LoadGameFilePosition( FileGetPos( hFile ), "New way of loading Bobby R mailorders" );
@@ -5252,8 +5405,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if ( !gPostalService.LoadShipmentListFromSaveGameFile(hFile) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("gPostalService.LoadShipmentListFromSaveGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 	}
 
@@ -5266,8 +5418,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 
 	if ( !LoadJa25SaveInfoFromSavedGame( hFile ) )
 	{
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 
 	#ifdef JA2BETAVERSION
@@ -5281,8 +5432,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 
 	if ( !LoadJa25TacticalInfoFromSavedGame( hFile ) )
 	{
-		FileClose( hFile );
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 
 	#ifdef JA2BETAVERSION
@@ -5300,8 +5450,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadNewMercsFromLoadGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadNewMercsFromLoadGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 	}
 	#ifdef JA2BETAVERSION
@@ -5319,8 +5468,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadNewSystemMercsToSaveGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadNewSystemMercsToSaveGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 	}
 	#ifdef JA2BETAVERSION
@@ -5343,8 +5491,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadLuaGlobalFromLoadGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadLuaGlobalFromLoadGameFile failed" ) );
-			FileClose( hFile );
-			return FALSE;
+			return failRuntimeLoad();
 		}
 	}
 
@@ -5366,8 +5513,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadNewVehiclesToSaveGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadNewVehiclesToSaveGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 	}
 
@@ -5386,8 +5532,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadDataSaveFromLoadGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadDataSaveFromLoadGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 		
 	#ifdef JA2BETAVERSION
@@ -5406,8 +5551,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadNewEmailDataFromLoadGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadNewEmailDataFromLoadGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 		
 	#ifdef JA2BETAVERSION
@@ -5426,8 +5570,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadHiddenTownFromLoadGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadHiddenTownFromLoadGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 
 	#ifdef JA2BETAVERSION
@@ -5446,8 +5589,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadBriefingRoomFromLoadGameFile( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadBriefingRoomFromLoadGameFile failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 
 	#ifdef JA2BETAVERSION
@@ -5462,8 +5604,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if ( !LoadEncyclopediaItemVisibility( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadEncyclopediaItemVisibility failed") );
-			FileClose( hFile );
-			return (FALSE);
+			return failRuntimeLoad();
 		}
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile), "Encyclopedia item visibility" );
@@ -5484,16 +5625,14 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !gCampaignStats.Load( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("gCampaignStats.Load failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 
 		// we also have to load the currently active incident
 		if( !gCurrentIncident.Load( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("gCurrentIncident.Load failed" ) );
-			FileClose( hFile );
-			return( FALSE );
+			return failRuntimeLoad();
 		}
 	}
 
@@ -5507,8 +5646,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if ( !LoadDynamicDialogue( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String( "Dynamic Dialogue Load failed" ) );
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 	}
 		
@@ -5520,8 +5658,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if ( !LoadPMC( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String( "PMC data failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 
 	if ( guiCurrentSaveGameVersion >= ENEMY_HELICOPTERS )
@@ -5534,8 +5671,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if ( !LoadASDData( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String( "Arulco special division data Load failed" ) );
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 	}
 	else
@@ -5563,8 +5699,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if ( !LoadIndividualMilitiaData( hFile ) )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String( "Individual militia data Load failed" ) );
-			FileClose( hFile );
-			return(FALSE);
+			return failRuntimeLoad();
 		}
 	}
 	else
@@ -5580,8 +5715,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	if ( !RebelCommand::Load( hFile ) )
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String( "Rebel Command data Load failed" ) );
-		FileClose( hFile );
-		return(FALSE);
+		return failRuntimeLoad();
 	}
 
 #if LOADSAVEGAME_LOGTIME
@@ -5603,15 +5737,14 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 					std::to_string( preparedRuntimeLoad.domainBytes ) } );
 		}
 		catch ( ... ) {}
-		FileClose( hFile );
-		gTacticalStatus.uiFlags &= ~LOADING_SAVED_GAME;
-		return( FALSE );
+		return failRuntimeLoad();
 	}
 
 	//
 	//Close the saved game file
 	//
 	FileClose( hFile );
+	hFile = 0;
 
 	//CHRISL: To correct a problem with the MERC email, at this point we want to see if the email has been sent and force it if necessary
 	if(gGameExternalOptions.fAllMercsAvailable == TRUE && GetWorldDay() >= 3 )
@@ -5730,6 +5863,10 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		if( !LoadCurrentSectorsInformationFromTempItemsFile() )
 		{
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadCurrentSectorsInformationFromTempItemsFile failed" ) );
+			guiCurrentSaveGameVersion = tempVersion;
+			if (dedicatedCampaign)
+				return failRuntimeLoad();
+			(void)runtimeLoadExecution.rollback();
 			InitExitGameDialogBecauseFileHackDetected();
 			return( TRUE );
 		}
@@ -5746,8 +5883,9 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	//Update the mercs in the sector with the new soldier info
 	UpdateMercsInSector( gWorldSectorX, gWorldSectorY, gbWorldSectorZ );
 
-	//ReconnectSchedules();
-	PostSchedules();
+	if (!RestoreTacticalSchedulesAfterLoad(preparedRuntimeLoad.scheduleState
+		? &*preparedRuntimeLoad.scheduleState : nullptr))
+		return failRuntimeLoad();
 
 
 	uiRelEndPerc += 1;
@@ -5797,12 +5935,12 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	//AssertMsg( uiSizeOfGeneralInfo == 1024, String( "Saved General info is NOT 1024, it is %d.	DF 1.", uiSizeOfGeneralInfo ) );
 #endif
 
-	//if we succesfully LOADED! the game, mark this entry as the last saved game file
-	gGameSettings.bLastSavedGameSlot		= ubSavedGameID;
-
-	//Save the save game settings
-	SaveGameSettings();
-	SaveFeatureFlags();
+	if (!dedicatedCampaign)
+	{
+		gGameSettings.bLastSavedGameSlot = ubSavedGameID;
+		SaveGameSettings();
+		SaveFeatureFlags();
+	}
 
 	uiRelEndPerc += 1;
 	SetRelativeStartAndEndPercentage( 0, uiRelStartPerc, uiRelEndPerc, L"Final Checks..." );
@@ -6014,14 +6152,17 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	//we must reset the values
 	HandlePlayerTogglingLightEffects( FALSE );
 
-	if(gGameExternalOptions.fEnableInventoryPoolQ)//dnl ch51 081009
+	if(!dedicatedCampaign && gGameExternalOptions.fEnableInventoryPoolQ)//dnl ch51 081009
 		if(!LoadInventoryPoolQ(ubSavedGameID))
-			return(FALSE);
-	//dnl ch68 100913 // basic guess when reinforcement should arrive after load game as reinforcement globals are not saved
-	if(guiReinforceTurn)
-		guiReinforceTurn = guiTurnCnt + gGameExternalOptions.sMinDelayEnemyReinforcements/2 + Random(gGameExternalOptions.sRndDelayEnemyReinforcements+1);
-	if(guiMilitiaReinforceTurn)
-		guiMilitiaReinforceTurn = guiTurnCnt + gGameExternalOptions.sMinDelayMilitiaReinforcements/2 + Random(gGameExternalOptions.sRndDelayMilitiaReinforcements+1);
+			return failRuntimeLoad();
+	// Restore after sector loading has reset its transient counters. Only old
+	// saves without the native extension retain the legacy randomized guesses.
+	RestoreTacticalReinforcementStateAfterLoad(preparedRuntimeLoad.reinforcementState
+		? &*preparedRuntimeLoad.reinforcementState : nullptr);
+	// The decisions the players owed when this campaign was saved wait for the
+	// co-op runtime, which takes them over when it binds its own.
+	if (dedicatedCampaign)
+		StageDedicatedCoopArrivals(std::move(preparedRuntimeLoad.arrivalState));
 
 	//now change the savegame format so that temp files are saved and loaded correctly
 	guiCurrentSaveGameVersion = SAVE_GAME_VERSION;
@@ -6056,10 +6197,11 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	// Package bytes came from the already-validated in-file runtime container
 	// and are consumed at most once.
 	{
+		reconstructionRandom.reset();
 		if ( preparedRuntimeLoad.restorePending() )
 		{
 			const PackageSaveStateLoadResult restored = RestorePreparedRuntimeSave(
-				GetGameContext(), preparedRuntimeLoad );
+				gameContext, preparedRuntimeLoad, runtimeLoadExecution );
 			if ( !restored )
 			{
 				try
@@ -6071,6 +6213,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 							std::to_string( static_cast<int>( restored.error ) ) + ")" } );
 				}
 				catch ( ... ) {}
+				return failRuntimeLoad();
 			}
 		}
 	}
@@ -7339,6 +7482,29 @@ BOOLEAN LoadTacticalStatusFromSavedGame( HWFILE hFile )
 	return( TRUE );
 }
 
+BOOLEAN LoadSavedGame(int ubSavedGameID)
+{
+	if (IsDedicatedCampaignPersistenceRequested()) return FALSE;
+	return LoadSavedGameFromPathImpl(ubSavedGameID, nullptr,
+		LegacySaveInvocation::Interactive);
+}
+
+bool LoadDedicatedCampaignGame(DedicatedCampaignSlot slot) noexcept
+{
+	try
+	{
+		const int legacySlot = DedicatedLegacySaveSlot(slot);
+		if (legacySlot < 0) return false;
+		return LoadSavedGameFromPathImpl(legacySlot,
+			DedicatedCampaignLogicalScratch(slot),
+			LegacySaveInvocation::DedicatedCampaign) == TRUE;
+	}
+	catch (...)
+	{
+		return false;
+	}
+}
+
 
 
 BOOLEAN CopySavedSoldierInfoToNewSoldier( TacticalActor *pDestSourceInfo, TacticalActor *pSourceInfo )
@@ -7856,7 +8022,7 @@ void LoadGameFilePosition( INT32 iPos, STR pMsg )
 
 
 
-BOOLEAN SaveGeneralInfo( HWFILE hFile )
+BOOLEAN SaveGeneralInfo( HWFILE hFile, UINT32 uiResumeScreen )
 {
 	UINT32	uiNumBytesWritten;
 
@@ -7865,7 +8031,7 @@ BOOLEAN SaveGeneralInfo( HWFILE hFile )
 
 	sGeneralInfo.ubMusicMode = GetMusicMode();
 	sGeneralInfo.uiCurrentUniqueSoldierId = NextJa2TacticalEntityIncarnation();
-	sGeneralInfo.uiCurrentScreen = guiPreviousOptionScreen;
+	sGeneralInfo.uiCurrentScreen = uiResumeScreen;
 
 	sGeneralInfo.usSelectedSoldier = gusSelectedSoldier;
 	sGeneralInfo.sRenderCenterX = gsRenderCenterX;

@@ -1,0 +1,1664 @@
+#include "move_diagnostic_capture.h"
+#include "TacticalActorRouteExecution.h"
+// Native pathfinding and MoveToGrid execution with inert animation pixels.
+// Reproduce the exhausted standing tile-wait seen in the closed co-op trace.
+#include "DedicatedCoopTacticalHost.h"
+#include "DedicatedServerOptions.h"
+#include "Animation Control.h"
+#include "Animation Data.h"
+#include "GameContext.h"
+#include "GameSettings.h"
+#include "Isometric Utils.h"
+#include "Items.h"
+#include "Weapons.h"
+#include "Game Clock.h"
+#include "Timer Control.h"
+#include "MemMan.h"
+#include "FileMan.h"
+#include "Overhead.h"
+#include "PATHAI.H"
+#include "Points.h"
+#include "renderworld.h"
+#include "Soldier Profile Constants.h"
+#include "SoldierRepository.h"
+#include "Simulation Commands.h"
+#include "Handle Doors.h"
+#include "Keys.h"
+#include "TacticalActorVisibility.h"
+#include "Interface.h"
+#include "TacticalActor.h"
+#include "TacticalActorAnimationState.h"
+#include "TacticalActorConditions.h"
+#include "TacticalActorMedicalSession.h"
+#include "TacticalActorSkills.h"
+#include "TacticalActorMovementState.h"
+#include "TacticalActorPendingActionTypes.h"
+#include "TacticalActorWorldPlacement.h"
+#include "TacticalActorStateFlags.h"
+#include "TacticalCheckpointReadiness.h"
+#include "ai.h"
+#include "TacticalEntityHost.h"
+#include "TacticalInterruptHost.h"
+#include "TacticalWorldAdapter.h"
+#include "World Tile Map.h"
+#include "structure.h"
+#include "worldman.h"
+#include "connect.h"
+#include "random.h"
+#include "sgp.h"
+#include "worlddef.h"
+#include "Exit Grids.h"
+#include "Event Pump.h"
+#include <Engine/Core/SimulationRandom.h>
+#include <array>
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <tuple>
+#include <vector>
+#include <thread>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <vfs/Core/vfs.h>
+#include <vfs/Core/vfs_init.h>
+
+extern UINT8* gubGridNoMarkers;
+extern UINT16 gubAnimSurfaceIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
+extern UINT16 gubAnimSurfaceItemSubIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
+int iWindowedMode = 1;
+BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
+BOOLEAN gfDedicatedServerProcessFailed = FALSE, gfDontUseDDBlits = FALSE;
+bool g_bUseXML_Structures = false;
+extern EXITGRID* ExitGridTable;
+extern UINT16 gusNumExitGrids;
+CHAR8 gzCommandLine[100] = {};
+void ShutdownWithErrorBox(const CHAR8* message)
+{ std::fprintf(stderr, "unexpected shutdown: %s\n", message ? message : ""); std::exit(1); }
+
+int main()
+{
+	int failures = 0;
+#define CHECK(c, m) do { if (!(c)) { ++failures; std::fprintf(stderr, "FAIL %d: %s\n", __LINE__, m); } } while (0)
+	const auto fixtureRoot = std::filesystem::temp_directory_path() /
+		("ja2-native-retained-movement-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	std::filesystem::create_directories(fixtureRoot / "scripts");
+	{
+		std::ofstream script(fixtureRoot / "scripts/Overhead.lua");
+		script << "function HandleAtNewGridNo() end\n";
+		CHECK(script.good(), "native arrival Lua callback fixture written");
+		std::ofstream plans(fixtureRoot / "AI.ini");
+		plans << "[Modularized Tactical AI]\nNumFactories = 1\nFactory_0 = NullPlanFactory\n";
+		CHECK(plans.good(), "an AI plan that does nothing is written for an enemy who hears something");
+	}
+	CHECK(InitializeMemoryManager(), "native memory manager initialized");
+	vfs_init::VfsConfig vfsConfig;
+	auto* profile = new vfs_init::Profile();
+	profile->m_name = L"native-retained-movement";
+	profile->m_root = vfs::Path(fixtureRoot.generic_u8string()); profile->m_writable = false;
+	auto* location = new vfs_init::Location(); location->m_type = L"DIRECTORY";
+	profile->addLocation(location, true); vfsConfig.addProfile(profile, true);
+	CHECK(vfs_init::initVirtualFileSystem(vfsConfig, false) && InitializeFileManager(nullptr),
+		"native arrival callback VFS mounted");
+	if (failures) return 1;
+	CHECK(InstallGameSimulationRandom(20260928) == GameSimulationRandomInstallError::None, "native RNG installed");
+	auto& game = GetGameContext();
+	CHECK(game.beginInitialization() && game.advancePackagesTo(PackageBootstrapPhase::StartRuntime) && game.markRunning(),
+		"native runtime starts");
+	auto& repository = GetJa2SoldierRepository();
+	repository.initializeSlots(); ResetJa2TacticalActorRosters(); ResetJa2TacticalInterruptForNewWorld();
+	CHECK(AllocateWorldTileMap(static_cast<std::uint32_t>(WORLD_MAX)), "native logical world allocated");
+	gubWorldMovementCosts = static_cast<UINT8 (*)[MAXDIR][2]>(
+		MemAlloc(static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2));
+	if (!gubWorldMovementCosts || !GetWorldTileMapSize() || failures) return 1;
+	std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+	InitRenderParams(0); NotifyJa2TacticalWorldLoaded(1);
+	CHECK(InitPathAI(), "real native pathfinder initializes");
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+	gbPlayerNum = OUR_TEAM; gusSelectedSoldier = NOBODY;
+	is_networked = is_client = is_server = false;
+	gGameOptions.fNewTraitSystem = FALSE;
+	gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
+	APBPConstants[AP_MAXIMUM] = 100;
+	APBPConstants[AP_MOVEMENT_FLAT] = 4;
+	APBPConstants[AP_MODIFIER_WALK] = 0;
+	APBPConstants[BP_RATIO_RED_PTS_TO_NORMAL] = 100;
+	for (auto& team : gTacticalStatus.Team)
+	{ team.bFirstID = SoldierID{1}; team.bLastID = SoldierID{0}; }
+	gTacticalStatus.Team[OUR_TEAM].bFirstID = gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{4};
+	auto& actor = *repository.resolve(4);
+	actor.identity().id() = SoldierID{4}; actor.identity().incarnation() = 5;
+	actor.identity().profile() = NO_PROFILE; actor.identity().bodyType() = REGMALE;
+	actor.roster().active() = actor.roster().inSector() = TRUE;
+	actor.roster().team() = OUR_TEAM; actor.status().flags() = SOLDIER_PC;
+	actor.assignment().current() = 0;
+	actor.vitals().health() = actor.vitals().maximumHealth() = 80;
+	actor.vitals().breath() = actor.vitals().maximumBreath() = 76;
+	actor.actionPoints().current() = 82;
+	const INT32 origin = 20546, oldDestination = 20555, newDestination = 18965;
+	actor.position().gridNo() = origin; actor.position().level() = FIRST_LEVEL;
+	actor.position().direction() = NORTH; actor.pathing().desiredDirection() = NORTH;
+	actor.movement().mode() = WALKING;
+	actor.animationPlayback().state() = STANDING;
+	actor.pathing().destinationGrid() = origin;
+	actor.pathing().finalDestinationGrid() = oldDestination;
+	actor.pathing().pathIndex() = actor.pathing().pathSize() = 30;
+	actor.movement().waitForGrid(origin + 1, 1);
+	actor.runtime().pendingAction.pathSearchSourceGrid = 731;
+	CHECK(AdoptJa2TacticalEntity(actor), "exact native actor adopted");
+	const auto id = GetJa2TacticalEntityId(actor);
+	DedicatedCoopTacticalJa2LiveState live(game);
+	const TacticalActor stopped = actor;
+	auto* campaignRandom = GetGameSimulationRandomSource();
+	CHECK(campaignRandom != nullptr, "campaign random stream available");
+	gubGlobalPathFlags = PATH_THROUGH_PEOPLE | PATH_IGNORE_PERSON_AT_DEST;
+	gubNPCAPBudget = 1; gubNPCDistLimit = 1; gfEstimatePath = TRUE;
+	gfPathAroundObstacles = FALSE; gfPlotPathToExitGrid = TRUE; gfNPCCircularDistLimit = TRUE;
+	gfPlotPathEndDirection = 7;
+	std::fill_n(guiPathingData, MAX_PATH_DATA_LENGTH, UINT32(77));
+	auto state = [&] {
+		std::array<UINT16, MAX_PATH_LIST_SIZE> path{};
+		std::copy_n(actor.pathing().path(), path.size(), path.begin());
+		return std::make_tuple(actor.position().gridNo(), actor.position().worldX(), actor.position().worldY(),
+			actor.pathing().destinationGrid(), actor.pathing().destinationX(), actor.pathing().destinationY(),
+			actor.movement().outOfActionPoints(), actor.actionPoints().current(), actor.vitals().breath(),
+			actor.pathing().pathIndex(), actor.pathing().pathSize(), actor.pathing().finalDestinationGrid(), path,
+			actor.movement().delayCounter(), actor.movement().delayedFlags(), actor.movement().continuedPathValid(),
+			actor.animationPlayback().state(), actor.animationIntent().pendingAnimation(),
+			actor.animationIntent().pendingDirection(), actor.animationIntent().continuationMode(),
+			actor.position().direction(), actor.pathing().desiredDirection(), actor.animationActivity().turningIncrement(),
+			actor.pendingAction().action(), actor.status().flags(), actor.runtime().pendingAction.pathSearchSourceGrid,
+			campaignRandom->checkpoint(), campaignRandom->consumptionEpoch(),
+			gubGlobalPathFlags, gubNPCAPBudget, gubNPCDistLimit, gfEstimatePath, gfPathAroundObstacles,
+			gfPlotPathToExitGrid, gfNPCCircularDistLimit, gfPlotPathEndDirection, guiPathingData,
+			std::vector<UINT32>(guiPathingData, guiPathingData + MAX_PATH_DATA_LENGTH));
+	};
+	auto rejected = [&](TacticalMoveFailure expected, const char* message) {
+		const auto before = state();
+		TacticalMoveDiagnostic diagnostic;
+		CHECK(!TacticalActorRouteExecution::canBeginMoveToGrid(actor, newDestination, WALKING, false, &diagnostic) &&
+			diagnostic.reason == expected && state() == before, message);
+	};
+	actor.actionPoints().current() = 0;
+	rejected(TacticalMoveFailure::InsufficientPoints, "unaffordable stopped route fails preflight without spending or clearing state");
+	actor = stopped; actor.identity().bodyType() = TOTALBODYTYPES;
+	rejected(TacticalMoveFailure::LiveRouteContext, "invalid native body type is rejected before animation/path indexing");
+	actor = stopped; actor.position().level() = SECOND_LEVEL + 1;
+	rejected(TacticalMoveFailure::LiveRouteContext, "invalid native level is rejected before tile-cost indexing");
+	actor = stopped; actor.position().gridNo() = WORLD_MAX;
+	rejected(TacticalMoveFailure::LiveRouteContext, "invalid native origin is rejected before pathfinding");
+	actor = stopped; actor.vitals().health() = 0;
+	rejected(TacticalMoveFailure::Health, "dead actor cannot begin a native route");
+	actor = stopped; actor.animationPlayback().state() = WALKING;
+	rejected(TacticalMoveFailure::NonIdlePose, "live locomotion cannot be replaced using a delayed flag");
+	actor = stopped; actor.pathing().pathIndex() = 29;
+	rejected(TacticalMoveFailure::PathUnconsumed, "unconsumed route cannot be replaced even in standing animation");
+	actor = stopped; actor.animationPlayback().state() = HOPFENCE;
+	rejected(TacticalMoveFailure::AnimationActivity, "active HOPFENCE remains excluded despite ANIM_STATIONARY");
+	actor = stopped; actor.movement().clearDelay(); actor.pathing().finalDestinationGrid() = origin;
+	auto accepted = [&](INT32 destination, const char* message) {
+		const auto before = state();
+		TacticalMoveDiagnostic diagnostic;
+		CHECK(TacticalActorRouteExecution::canBeginMoveToGrid(actor, destination, WALKING, false, &diagnostic) &&
+			diagnostic.reason == TacticalMoveFailure::None && state() == before, message);
+	};
+	// All thirty stored steps taken and no further way found: they stand there.
+	actor.pathing().finalDestinationGrid() = oldDestination;
+	accepted(newDestination, "a merc whose long route ended short of its destination takes a new one");
+	actor.pathing().finalDestinationGrid() = origin;
+	// Pressed to the ground by fire: the player's order ends it, as in stock
+	// (requestPath, StopCowering). Civilians' and enemies' cowering is not the player's.
+	for (UINT16 animation : {UINT16(COWERING), UINT16(COWERING_PRONE)})
+	{
+		actor.animationPlayback().state() = animation;
+		accepted(newDestination, "a player's merc who cowers under fire takes a walk order");
+		CHECK(!TacticalActorRouteExecution::haltedEnRoute(actor), "a cowering merc without route left is not halted on the way");
+		actor.roster().team() = ENEMY_TEAM;
+		rejected(TacticalMoveFailure::NonIdlePose, "nobody else's cowering ends with a walk order");
+		actor.roster().team() = OUR_TEAM;
+		actor.identity().bodyType() = FATCIV;
+		rejected(TacticalMoveFailure::NonIdlePose, "a civilian body's cowering is not stock's merc cowering");
+		actor.identity().bodyType() = REGMALE;
+	}
+	// A merc who stops in deep water treads it. A walk order takes them out, and
+	// so does an order to run, as in stock: they swim until it is dry.
+	{
+		const auto ground = gpWorldLevelData[origin].ubTerrainID;
+		const auto dry = actor.position().terrainType();
+		gpWorldLevelData[origin].ubTerrainID = actor.position().terrainType() = DEEP_WATER;
+		actor.animationPlayback().state() = DEEP_WATER_TRED;
+		accepted(newDestination, "a merc who treads deep water takes a walk order");
+		TacticalMoveDiagnostic swims;
+		CHECK(TacticalActorRouteExecution::canBeginMoveToGrid(actor, newDestination, RUNNING, false, &swims), "and an order to run");
+		CHECK(!TacticalActorRouteExecution::canBeginMoveToGrid(actor, newDestination, CRAWLING, false, &swims) &&
+			swims.reason == TacticalMoveFailure::MovementMode, "nobody crawls in water");
+		actor.animationPlayback().state() = LOW_TO_DEEP_WATER;
+		rejected(TacticalMoveFailure::NonIdlePose, "wading into deep water is not rest");
+		// Why a stance is refused: stock names each reason in its own line.
+		actor.animationPlayback().state() = STANDING;
+		CHECK(AnswerDedicatedCoopStance(id, ANIM_CROUCH) == DedicatedCoopStanceAnswer::NotHere, "nobody crouches in water");
+		gpWorldLevelData[origin].ubTerrainID = ground;
+		actor.position().terrainType() = dry;
+		const auto points = actor.actionPoints().current();
+		const auto crouch = APBPConstants[AP_CROUCH];
+		APBPConstants[AP_CROUCH] = 6;
+		CHECK(AnswerDedicatedCoopStance(id, ANIM_CROUCH) == DedicatedCoopStanceAnswer::Allowed, "a merc with points crouches");
+		actor.actionPoints().current() = 1;
+		CHECK(AnswerDedicatedCoopStance(id, ANIM_CROUCH) == DedicatedCoopStanceAnswer::TooFewPoints, "one point is too few");
+		actor.animationActivity().nonInterruptible() = TRUE;
+		CHECK(AnswerDedicatedCoopStance(id, ANIM_CROUCH) == DedicatedCoopStanceAnswer::NotNow, "nor in the middle of something");
+		actor.animationActivity().nonInterruptible() = FALSE;
+		actor.actionPoints().current() = points; APBPConstants[AP_CROUCH] = crouch;
+	}
+	actor.animationPlayback().state() = END_COWER;
+	rejected(TacticalMoveFailure::NonIdlePose, "stance transition is not an ordinary idle boundary even on a completed route");
+	actor = stopped; actor.status().flags() |= SOLDIER_COWERING;
+	rejected(TacticalMoveFailure::ActionLockOrCowering, "retained cowering work cannot be cleared by replacement admission");
+	for (UINT16 animation : {UINT16(READY_RIFLE_STAND), UINT16(END_RIFLE_STAND),
+		UINT16(SHOOT_RIFLE_STAND), UINT16(CATCH_STANDING)})
+	{
+		actor = stopped; actor.animationPlayback().state() = animation;
+		rejected((animation == SHOOT_RIFLE_STAND || animation == CATCH_STANDING) ? TacticalMoveFailure::AnimationActivity : TacticalMoveFailure::NonIdlePose, "raising, lowering, firing and catch animations are not steady ready poses");
+	}
+	actor = stopped; actor.animationIntent().queueAnimation(HOPFENCE);
+	actor.animationActivity().turningUntilDone() = TRUE;
+	actor.animationIntent().continueAfterStance(2);
+	actor.status().flags() |= SOLDIER_LOCKPENDINGACTIONCOUNTER;
+	rejected(TacticalMoveFailure::PendingAnimation, "pending standing HOPFENCE preserves its continuation and action lock");
+	actor = stopped; actor.animationIntent().queueDirection(EAST);
+	rejected(TacticalMoveFailure::PendingDirection, "queued facing work is not an ordinary tile wait");
+	actor = stopped; actor.pathing().desiredDirection() = EAST; actor.animationActivity().turningIncrement() = 1;
+	rejected(TacticalMoveFailure::DirectionMismatch, "native facing work remains pending without an intent direction or movement turn flag");
+	actor = stopped; actor.pendingAction().begin(1);
+	rejected(TacticalMoveFailure::PendingAction, "pending native action cannot be cleared by replacement admission");
+	actor = stopped; actor.schedule().beginDoorContinuation(origin + 1);
+	rejected(TacticalMoveFailure::ScheduleDoor, "schedule door work cannot be replaced");
+	actor = stopped; actor.animationActivity().turningToShoot() = TRUE;
+	rejected(TacticalMoveFailure::TurningToShoot, "attack work cannot be replaced");
+	actor = stopped; actor.movement().setContinuedPath(oldDestination);
+	rejected(TacticalMoveFailure::ContinuedPath, "native path continuation remains pending");
+	actor = stopped; actor.movement().delayedFlags() = DELAYED_MOVEMENT_FLAG_PATH_THROUGH_PEOPLE;
+	rejected(TacticalMoveFailure::RetainedRoute, "escalated through-people wait cannot lend its old policy to a new destination");
+	actor = stopped; actor.movement().pauseMovement();
+	rejected(TacticalMoveFailure::MovementPaused, "paused native movement is not an ordinary tile wait");
+	CHECK(TacticalActorRouteExecution::movementPausedEnRoute(actor), "a pause with an unreached final tile holds the merc");
+	actor.movement().clearDelay(); actor.pathing().finalDestinationGrid() = origin;
+	CHECK(!TacticalActorRouteExecution::movementPausedEnRoute(actor),
+		"a pause left from a finished route is stale (stock's next walk lifts it before its first step)");
+	actor.pathing().pathIndex() = 29;
+	CHECK(TacticalActorRouteExecution::movementPausedEnRoute(actor), "a pause with path left to walk holds the merc");
+	actor = stopped;
+	const auto before = state();
+	UINT8 offThreadDirection = 255;
+	bool offThreadAccepted = true;
+	TacticalMoveFailure offThreadFailure = TacticalMoveFailure::None;
+	std::thread other([&] {
+		offThreadAccepted = FindBestPathForMoveAdmission(actor, newDestination, FIRST_LEVEL, WALKING, offThreadDirection, &offThreadFailure);
+	});
+	other.join();
+	CHECK(!offThreadAccepted && offThreadFailure == TacticalMoveFailure::ProbeWrongThread && offThreadDirection == 255 && state() == before,
+		"path admission refuses other threads without touching native globals or output");
+	// 10.10: stock's move cursor cost (PlotPath) runs in the same probe scope:
+	// never on another thread, nothing without a path, and every borrowed
+	// global (the poisoned ones above and the path scratch) comes back.
+	{
+		const auto previewBefore = state();
+		INT16 offThreadCost = -1;
+		bool offThreadPriced = true;
+		std::thread previewer([&] { offThreadPriced = PreviewPlotPathCost(actor, newDestination, WALKING, offThreadCost); });
+		previewer.join();
+		CHECK(!offThreadPriced && offThreadCost == -1 && state() == previewBefore,
+			"the move preview refuses other threads without touching native globals or output");
+		INT16 cost = -1;
+		CHECK(PreviewPlotPathCost(actor, newDestination, WALKING, cost) && cost > 0 && state() == previewBefore,
+			"the move preview prices a route and restores the path globals, the actor and the campaign stream");
+		std::memset(gubWorldMovementCosts, TRAVELCOST_BLOCKED, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+		INT16 blockedCost = -1;
+		CHECK(!PreviewPlotPathCost(actor, newDestination, WALKING, blockedCost) && blockedCost == -1 &&
+			state() == previewBefore, "a move without a path has no price and changes nothing");
+		std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+	}
+	CHECK(!live.canBeginMoveToGrid(id, origin, WALKING, false, false) && state() == before,
+		"same-tile request does not cancel the old route");
+	std::memset(gubWorldMovementCosts, TRAVELCOST_BLOCKED, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+	rejected(TacticalMoveFailure::NoPath, "unreachable replacement preserves the old delayed route and path scratch");
+	std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+	for (bool alternate : {false, true})
+	{
+		gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = alternate;
+		actor = stopped;
+		const auto preserved = state();
+		const bool ready = live.canBeginMoveToGrid(id, newDestination, WALKING, false, false);
+		CHECK(ready && state() == preserved,
+			"both native pathfinders isolate poisoned policy, output scratch and campaign RNG including monotonic work");
+		actor.actionPoints().current() = 0;
+		rejected(TacticalMoveFailure::InsufficientPoints, "both native pathfinders preserve campaign RNG and poisoned globals on low-AP rejection");
+		actor = stopped;
+		std::memset(gubWorldMovementCosts, TRAVELCOST_BLOCKED, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+		rejected(TacticalMoveFailure::NoPath, "both native pathfinders preserve campaign RNG and poisoned globals when no path exists");
+		std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+	}
+	gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
+	// Stock's exit walk (11.26b): an exit tile is an obstacle to every route
+	// (TRAVELCOST_EXITGRID) but the one stock plans with gfPlotPathToExitGrid
+	// (strategicmap.cpp, JumpIntoAdjacentSector). The fixture's poisoned TRUE
+	// flag must neither open an ordinary route nor be left changed.
+	{
+		const INT32 exitTile = newDestination;
+		for (int direction = 0; direction < MAXDIR; ++direction)
+			gubWorldMovementCosts[exitTile][direction][0] = TRAVELCOST_EXITGRID;
+		EXITGRID* const savedTable = ExitGridTable;
+		const UINT16 savedCount = gusNumExitGrids;
+		EXITGRID basement;
+		basement.iMapIndex = exitTile; basement.usGridNo = 8048;
+		basement.ubGotoSectorX = 10; basement.ubGotoSectorY = 1; basement.ubGotoSectorZ = 0;
+		ExitGridTable = &basement; gusNumExitGrids = 1;
+		auto exitWalk = [&](bool reverse, bool exitGridPath, INT8 level, TacticalMoveFailure expected,
+			const char* message) {
+			actor = stopped; actor.position().level() = level;
+			const auto before = state();
+			TacticalMoveDiagnostic diagnostic;
+			const bool admitted = TacticalActorRouteExecution::canBeginMoveToGrid(
+				actor, exitTile, WALKING, reverse, &diagnostic, exitGridPath);
+			CHECK(admitted == (expected == TacticalMoveFailure::None) && diagnostic.reason == expected &&
+				state() == before, message);
+		};
+		exitWalk(false, false, FIRST_LEVEL, TacticalMoveFailure::NoPath, "an ordinary walk cannot end on an exit tile");
+		exitWalk(false, true, FIRST_LEVEL, TacticalMoveFailure::None,
+			"stock's exit walk reaches the exit tile and leaves the path policy as it found it");
+		exitWalk(true, true, FIRST_LEVEL, TacticalMoveFailure::ExitGridDestination, "an exit walk is never backwards");
+		exitWalk(false, true, SECOND_LEVEL, TacticalMoveFailure::ExitGridDestination, "an exit walk starts on the ground");
+		actor = stopped;
+		CHECK(live.canBeginMoveToGrid(id, exitTile, WALKING, false, true) &&
+			!live.canBeginMoveToGrid(id, exitTile, WALKING, false, false),
+			"the live state passes stock's exit walk on");
+		gusNumExitGrids = 0;
+		exitWalk(false, true, FIRST_LEVEL, TacticalMoveFailure::ExitGridDestination, "an exit walk goes only to an exit tile");
+		ExitGridTable = savedTable; gusNumExitGrids = savedCount;
+		std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+	}
+	actor = stopped;
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
+	for (UINT16 animation : {UINT16(AIM_RIFLE_STAND), UINT16(AIM_RIFLE_CROUCH), UINT16(AIM_RIFLE_PRONE),
+		UINT16(AIM_DUAL_STAND), UINT16(AIM_DUAL_CROUCH), UINT16(AIM_DUAL_PRONE),
+		UINT16(AIM_ALTERNATIVE_STAND), UINT16(PUNCH_BREATH), UINT16(NINJA_BREATH), UINT16(KNIFE_BREATH)})
+	{
+		actor = stopped; actor.animationPlayback().state() = animation;
+		const auto readyBefore = state();
+		CHECK(live.canBeginMoveToGrid(id, newDestination, WALKING, false, false) && state() == readyBefore,
+			"quiescent native weapon-ready poses preserve fresh-move eligibility");
+	}
+	actor = stopped;
+	actor.movement().clearDelay(); actor.pathing().finalDestinationGrid() = origin;
+	actor.animationPlayback().state() = WALKING;
+	const auto completedBefore = state();
+	CHECK(live.canBeginMoveToGrid(id, newDestination, WALKING, false, false) && state() == completedBefore,
+		"completed native locomotion presentation remains eligible for a fresh move");
+	// A route that ended on stock's do-not-move frame (code 402) leaves the
+	// pause set; stock ignores it and the next walk lifts it.
+	actor.movement().pauseMovement();
+	const auto stalePausedBefore = state();
+	CHECK(live.canBeginMoveToGrid(id, newDestination, WALKING, false, false) && state() == stalePausedBefore,
+		"a stale pause on completed locomotion does not hold the merc");
+	actor.animationPlayback().state() = STANDING;
+	const auto stalePausedStanding = state();
+	CHECK(live.canBeginMoveToGrid(id, newDestination, WALKING, false, false) && state() == stalePausedStanding,
+		"a stale pause on a merc standing at his finished route does not hold him");
+	actor = stopped;
+	const auto noncombatBefore = state();
+	const bool admitted = live.canBeginMoveToGrid(id, newDestination, WALKING, false, false);
+	CHECK(admitted && state() == noncombatBefore, "installed noncombat tile wait admits a fresh route without side effects");
+	gubGlobalPathFlags = 0; gubNPCAPBudget = 0; gubNPCDistLimit = 0;
+	gfEstimatePath = FALSE; gfPathAroundObstacles = TRUE; gfPlotPathToExitGrid = FALSE; gfNPCCircularDistLimit = FALSE;
+
+	for (bool enabled : {false, true})
+	{
+		actor = stopped; actor.animationIntent().queueDirection(EAST);
+		const auto beforeTrace = state();
+		MoveDiagnosticCapture trace(enabled);
+		CHECK(trace.valid(), "trace capture opens");
+		const bool accepted = live.canBeginMoveToGrid(id, newDestination, WALKING, false, false);
+		const auto output = trace.finish();
+		CHECK(!accepted && state() == beforeTrace, "opt-in admission trace preserves native rejection, route, actor and RNG");
+		CHECK(enabled ? output.find("stage=admission reason=pending-direction") != std::string::npos : output.empty(),
+			"admission diagnostics are explicit opt-in and name the actual guard");
+	}
+	actor = stopped;
+	ETRLEObject frames[8]{}; SGPVObject video{};
+	video.usNumberOfObjects = 8; video.pETRLEObject = frames;
+	const auto savedSurface = gAnimSurfaceDatabase[0];
+	gAnimSurfaceDatabase[0].hVideoObject = &video;
+	gAnimSurfaceDatabase[0].uiNumDirections = 8; gAnimSurfaceDatabase[0].uiNumFramesPerDir = 1;
+	gAnimSurfaceDatabase[0].bStructDataType = NO_STRUCT; gAnimSurfaceDatabase[0].bProfile = -1;
+	for (UINT16 animation : {UINT16(STANDING), UINT16(WALKING), UINT16(RUNNING)})
+	{ gubAnimSurfaceIndex[REGMALE][animation] = 0; gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION; }
+	CHECK(BindJa2SimulationCommandExecutor(game), "real native MoveToGrid executor binds");
+	std::uint64_t frame = 0;
+	auto dispatchTo = [&](INT32 destination, UINT16 mode) {
+		BeginSimulationCommandFrameBudget(++frame, 1);
+		return TryDispatchSimulationCommandNow(SimulationCommand{MoveToGridCommand{
+			id, destination, mode, false, false, SimulationCommandSource::NetworkPeer,
+			TacticalMoveOrigin::TeamAwareUi, TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop}});
+	};
+	auto dispatch = [&] { return dispatchTo(newDestination, WALKING); };
+	actor.animationIntent().queueAnimation(HOPFENCE); actor.animationActivity().turningUntilDone() = TRUE;
+	actor.animationIntent().continueAfterStance(2); actor.status().flags() |= SOLDIER_LOCKPENDINGACTIONCOUNTER;
+	const auto pendingRace = state();
+	{
+		MoveDiagnosticCapture trace(true);
+		const auto result = dispatch();
+		const auto output = trace.finish();
+		CHECK(result.status == SimulationCommandDispatchStatus::Discarded && state() == pendingRace,
+			"traversal beginning after admission is rejected by actual Move execution before any route/pending mutation");
+		CHECK(output.find("stage=execution-readiness reason=pending-animation") != std::string::npos,
+			"actual execution labels its own single revalidation failure");
+	}
+	actor = stopped;
+	auto& blocker = *repository.resolve(5);
+	blocker.position().gridNo() = newDestination; blocker.position().level() = FIRST_LEVEL;
+	blocker.roster().active() = blocker.roster().inSector() = TRUE; blocker.vitals().health() = 80;
+	STRUCTURE occupied{}; occupied.usStructureID = 5; occupied.fFlags = STRUCTURE_PERSON;
+	GetMapElement(newDestination).pStructureHead = GetMapElement(newDestination).pStructureTail = &occupied;
+	CHECK(WhoIsThere2(newDestination, FIRST_LEVEL) == SoldierID{5}, "native target occupancy is real");
+	const auto occupiedRace = state();
+	CHECK(dispatch().status == SimulationCommandDispatchStatus::Discarded && state() == occupiedRace,
+		"target occupied after admission rejects execution without inheriting delayed ignore-person policy or losing old route");
+	GetMapElement(newDestination).pStructureHead = GetMapElement(newDestination).pStructureTail = nullptr;
+	actor = stopped;
+	gubNPCAPBudget = 1;
+	{
+		MoveDiagnosticCapture trace(true);
+		const auto result = dispatch();
+		const auto output = trace.finish();
+		CHECK(result.status == SimulationCommandDispatchStatus::Discarded &&
+			output.find("stage=execution-path-start reason=native-path-start-rejected") != std::string::npos &&
+			output.find("firstStep=1") != std::string::npos,
+			"actual legacy path start failure is distinct from successful fresh preflight");
+	}
+	gubNPCAPBudget = 0;
+	actor = stopped;
+	if (admitted)
+	{
+		const auto nativeDrawsBefore = campaignRandom->consumptionEpoch();
+		const auto result = dispatch();
+		CHECK(result.status == SimulationCommandDispatchStatus::Applied && !actor.movement().delayed() &&
+			!actor.movement().continuedPathValid() && actor.pathing().finalDestinationGrid() == newDestination &&
+			actor.pathing().pathIndex() < actor.pathing().pathSize() && actor.animationPlayback().state() == WALKING,
+			"actual accepted MoveToGrid releases old wait and starts a fresh native route");
+		CHECK(actor.position().gridNo() == origin && actor.actionPoints().current() == 82,
+			"route acceptance does not claim arrival or spend later movement AP");
+		CHECK(campaignRandom->consumptionEpoch() > nativeDrawsBefore,
+			"accepted ordinary native path execution retains its existing campaign RNG behavior");
+	}
+	actor.animationCache().reset(); actor = stopped;
+	actor.animationPlayback().state() = AIM_RIFLE_STAND;
+	actor.movement().clearDelay(); actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+	actor.pathing().finalDestinationGrid() = origin;
+	CHECK(dispatch().status == SimulationCommandDispatchStatus::Applied &&
+		actor.animationPlayback().state() == WALKING && actor.pathing().pathIndex() < actor.pathing().pathSize() &&
+		actor.pathing().finalDestinationGrid() == newDestination && actor.position().gridNo() == origin &&
+		actor.actionPoints().current() == 82,
+		"actual dedicated move preserves native ready-to-walking transition without claiming arrival");
+
+	gubGridNoMarkers = static_cast<UINT8*>(MemAlloc(WORLD_MAX));
+	CHECK(gubGridNoMarkers != nullptr, "native arrival sight markers allocated");
+	if (!gubGridNoMarkers) return 1;
+	std::memset(gubGridNoMarkers, 0, WORLD_MAX);
+	// Drive the real Overhead final-destination branch: arrival cancels the
+	// route before the option deliberately retains locomotion and pauses it.
+	// Pixel frames are inert; native arrival, policy, admission and dispatch run.
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+	gGameExternalOptions.fNoStandingAnimAdjustInCombat = TRUE;
+	APBPConstants[AP_START_RUN_COST] = 7;
+	CHECK(AddJa2ActiveTacticalActor(id) >= 0, "arrival actor enters real overhead roster");
+	for (UINT16 retainedAnimation : {UINT16(WALKING), UINT16(RUNNING)})
+	{
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.animationPlayback().state() = retainedAnimation;
+		actor.animationPlayback().code() = 0;
+		actor.movement().mode() = retainedAnimation;
+		actor.pathing().pathIndex() = 0; actor.pathing().pathSize() = 1;
+		actor.pathing().path()[0] = NORTH;
+		actor.pathing().finalDestinationGrid() = origin;
+		INT16 centerX = 0, centerY = 0;
+		ConvertGridNoToCenterCellXY(origin, &centerX, &centerY);
+		actor.position().setWorldCoordinates(centerX, centerY);
+		actor.pathing().destinationX() = centerX; actor.pathing().destinationY() = centerY;
+		actor.movement().markPastXDestination(); actor.movement().markPastYDestination();
+		actor.renderBindings().faceIndex() = -1;
+		actor.timing().start(SoldierTimingComponent::Timer::AnimationUpdate, 0);
+		gusAnimInst[retainedAnimation][0] = 1;
+		giTimerCounters[TOVERHEAD] = 0;
+		CHECK(ExecuteOverhead(), "real native overhead arrival runs");
+		CHECK(actor.animationPlayback().state() == retainedAnimation &&
+			actor.pathing().pathIndex() == 0 && actor.pathing().pathSize() == 0 &&
+			actor.pathing().finalDestinationGrid() == origin && actor.movement().outOfActionPoints() &&
+			actor.position().worldX() == centerX && actor.position().worldY() == centerY &&
+			!actor.animationIntent().hasPendingAnimation() && actor.actionPoints().current() == 82,
+			"native arrival retains paused locomotion at tile center after clearing its route");
+		const TacticalActor retained = actor;
+		for (bool alternate : {false, true})
+		{
+			gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = alternate;
+			const auto preserved = state();
+			CHECK(live.canBeginMoveToGrid(id, newDestination, retainedAnimation, false, false) && state() == preserved,
+				"both native pathfinders admit actual retained zero-route arrival without mutation");
+		}
+		gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
+		actor.movement().setOutOfActionPoints(false);
+		rejected(TacticalMoveFailure::NonIdlePose, "zero-route locomotion without native pause marker remains active");
+		actor = retained; actor.pathing().finalDestinationGrid() = oldDestination;
+		rejected(TacticalMoveFailure::NonIdlePose, "unreached zero-route destination is not retained arrival");
+		actor = retained; actor.position().worldX() += 0.25f;
+		rejected(TacticalMoveFailure::NonIdlePose, "subtile locomotion cannot be mistaken for centered arrival");
+		actor = retained; actor.pathing().destinationGrid() = oldDestination;
+		rejected(TacticalMoveFailure::NonIdlePose, "inconsistent next tile is not completed arrival");
+		actor = retained; actor.pathing().destinationY() += 1;
+		rejected(TacticalMoveFailure::NonIdlePose, "inconsistent destination center is not completed arrival");
+		// Halted on the way (out of points, a sighting, an interrupt): stock's
+		// next move click plans a new route from here.
+		actor = retained; actor.pathing().pathSize() = 2; actor.pathing().pathIndex() = 1;
+		actor.pathing().finalDestinationGrid() = oldDestination;
+		CHECK(TacticalActorRouteExecution::haltedEnRoute(actor), "the out-of-AP marker with route left is a halt");
+		accepted(newDestination, "a halted merc's old route gives way to a new one");
+		const TacticalActor haltedHere = actor;
+		actor.movement().pauseMovement();
+		accepted(newDestination, "a pause on the halted stride ends with the new order too");
+		actor = haltedHere; actor.movement().setOutOfActionPoints(false);
+		rejected(TacticalMoveFailure::PathUnconsumed, "a merc still walking is not halted");
+		actor = haltedHere; actor.movement().waitForGrid(origin + 1, 1);
+		rejected(TacticalMoveFailure::PathUnconsumed, "a wait for a tile on the way is not a halt");
+		actor = haltedHere; actor.movement().setContinuedPath(oldDestination);
+		rejected(TacticalMoveFailure::ContinuedPath, "a continued path is still pending work");
+		actor = haltedHere; actor.actionPoints().current() = 0;
+		rejected(TacticalMoveFailure::InsufficientPoints, "a halted merc needs the points for the first step");
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
+		actor = haltedHere;
+		rejected(TacticalMoveFailure::PathUnconsumed, "outside combat a route left is not a halt");
+		// At rest on the way in real time: out of breath, they fell and got up again,
+		// or the route found no further way after its last stored step.
+		actor.movement().setOutOfActionPoints(false);
+		for (const UINT16 taken : {UINT16(1), UINT16(2)})
+		{
+			actor.pathing().pathIndex() = taken;
+			for (UINT16 animation : {UINT16(STANDING), UINT16(CROUCHING), UINT16(PRONE)})
+			{
+				actor.animationPlayback().state() = animation;
+				accepted(newDestination, "a merc at rest on the way takes a new route in real time");
+			}
+			const TacticalActor rested = actor;
+			actor.movement().waitForGrid(origin + 1, 1); actor.movement().pauseMovement();
+			rejected(TacticalMoveFailure::MovementPaused, "not while they wait for a tile or a pause to end");
+			actor = rested; actor.animationPlayback().state() = KNEEL_UP;
+			CHECK(!TacticalActorRouteExecution::haltedEnRoute(actor), "nor while they get up for it");
+			actor = rested; actor.animationIntent().queueAnimation(WALKING);
+			CHECK(!TacticalActorRouteExecution::haltedEnRoute(actor), "nor with the next step already queued");
+			actor = rested;
+		}
+		CHECK(TacticalActorRouteExecution::endHaltedRoute(actor) && actor.pathing().pathSize() == 0 &&
+			actor.pathing().finalDestinationGrid() == origin, "another order ends what is left of it");
+		actor = haltedHere; actor.movement().setOutOfActionPoints(false); actor.animationPlayback().state() = STANDING;
+		// What ExitCombatMode leaves of a halted walk: the steps, with the merc's own tile as destination.
+		actor.pathing().finalDestinationGrid() = origin;
+		for (UINT16 animation : {UINT16(STANDING), UINT16(CROUCHING), UINT16(PRONE), UINT16(COWERING_PRONE)})
+		{
+			actor.animationPlayback().state() = animation;
+			accepted(newDestination, "the rest of a walk the battle ended does not hold the merc in real time");
+		}
+		actor.animationPlayback().state() = WALKING;
+		rejected(TacticalMoveFailure::PathUnconsumed, "a merc still in stride in real time is not halted");
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+		for (UINT16 animation : {UINT16(STANDING), UINT16(PRONE), UINT16(COWERING_PRONE)})
+		{
+			actor = haltedHere; actor.animationPlayback().state() = animation;
+			actor.movement().setOutOfActionPoints(false);
+			accepted(newDestination, "a merc stopped on the way in an idle or cowering pose takes a new route");
+		}
+		actor = retained; actor.animationIntent().queueAnimation(HOPFENCE);
+		rejected(TacticalMoveFailure::PendingAnimation, "retained arrival cannot replace pending fence traversal");
+		actor = retained; actor.animationPlayback().state() = HOPFENCE;
+		rejected(TacticalMoveFailure::AnimationActivity, "active traversal cannot reuse retained arrival marker");
+		actor = retained; actor.animationPlayback().state() = SWATTING;
+		rejected(TacticalMoveFailure::NonIdlePose, "crouched movement excluded by native retention policy stays rejected");
+		actor = retained; actor.movement().setNetworkDelayed(true);
+		rejected(TacticalMoveFailure::NonIdlePose, "network-delayed locomotion is not the native retained boundary");
+		actor = retained; actor.status().flags() |= SOLDIER_PAUSEANIMOVE;
+		rejected(TacticalMoveFailure::NonIdlePose, "animation-move pause flag cannot reuse retained arrival marker");
+		actor = retained; actor.status().flags() &= ~SOLDIER_PC;
+		rejected(TacticalMoveFailure::NonIdlePose, "native retention is limited to player merc policy");
+		actor = retained; gGameExternalOptions.fNoStandingAnimAdjustInCombat = FALSE;
+		rejected(TacticalMoveFailure::NonIdlePose, "disabled retention policy cannot admit zero-route locomotion");
+		gGameExternalOptions.fNoStandingAnimAdjustInCombat = TRUE;
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
+		rejected(TacticalMoveFailure::NonIdlePose, "realtime zero-route locomotion cannot use combat retention policy");
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+		actor = retained; actor.actionPoints().current() = 0;
+		rejected(TacticalMoveFailure::InsufficientPoints, "retained arrival still requires native first-step AP");
+		actor = retained;
+		if (retainedAnimation == RUNNING)
+		{
+			const INT32 nextGrid = NewGridNo(origin, DirectionInc(NORTH));
+			const INT16 retainedCost = ActionPointCost(&actor, nextGrid, NORTH, RUNNING);
+			actor.animationPlayback().state() = STANDING;
+			const INT16 restartedCost = ActionPointCost(&actor, nextGrid, NORTH, RUNNING);
+			CHECK(restartedCost == retainedCost + GetAPsStartRun(&actor) && restartedCost > retainedCost,
+				"native cost proves forcing standing would add the run restart surcharge");
+			actor = retained;
+		}
+		for (bool alternate : {false, true})
+		{
+			gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = alternate;
+			actor.animationCache().reset(); actor = retained;
+			actor.position().direction() = WEST; actor.pathing().desiredDirection() = WEST;
+			actor.movement().animationDirection() = WEST;
+			for (INT32 destination : {origin - 1, origin - 2})
+			{
+				INT16 targetX = 0, targetY = 0;
+				ConvertGridNoToCenterCellXY(destination, &targetX, &targetY);
+				const INT16 beforeAP = actor.actionPoints().current();
+				const INT16 stepCost = ActionPointCost(&actor, destination, WEST, retainedAnimation);
+				CHECK(stepCost == 4, "retained native step excludes the seven-AP run restart surcharge");
+				CHECK(dispatchTo(destination, retainedAnimation).status == SimulationCommandDispatchStatus::Applied &&
+					actor.animationPlayback().state() == retainedAnimation && !actor.movement().outOfActionPoints() &&
+					actor.pathing().pathIndex() == 0 && actor.pathing().pathSize() == 1 &&
+					actor.pathing().destinationGrid() == destination && actor.pathing().finalDestinationGrid() == destination &&
+					actor.pathing().destinationX() == targetX && actor.pathing().destinationY() == targetY &&
+					actor.actionPoints().current() == beforeAP - stepCost,
+					"retained route restart initializes the first native tile and charges its exact AP once");
+				for (unsigned tick = 0; tick < 64; ++tick)
+				{
+					// Pixel frames are inert; only scheduling is advanced by the fixture.
+					// Overhead owns locomotion, grid updates, route cursor and arrival.
+					actor.animationPlayback().code() = 0;
+					actor.timing().start(SoldierTimingComponent::Timer::AnimationUpdate, 0);
+					giTimerCounters[TOVERHEAD] = 0;
+					CHECK(ExecuteOverhead(), "native retained replan movement tick runs");
+					if (actor.movement().outOfActionPoints() || actor.animationPlayback().state() == STANDING ||
+						(actor.pathing().pathSize() != 0 && actor.pathing().pathIndex() == actor.pathing().pathSize())) break;
+				}
+				CHECK(actor.position().gridNo() == destination && actor.position().worldX() == targetX && actor.position().worldY() == targetY &&
+					actor.pathing().destinationGrid() == destination && actor.pathing().finalDestinationGrid() == destination &&
+					actor.pathing().pathIndex() == 0 && actor.pathing().pathSize() == 0 && actor.movement().outOfActionPoints() &&
+					actor.animationPlayback().state() == retainedAnimation,
+					"consecutive native retained route reaches exact next tile center and native arrival boundary");
+				CHECK(actor.actionPoints().current() == beforeAP - stepCost,
+					"actual retained arrival preserves the one native step debit without a run restart charge");
+			}
+			CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "consecutive arrival fixture releases native world placement");
+		}
+		gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
+		actor.animationCache().reset(); actor = retained;
+	}
+
+	// Use a real rifle: the earlier ready-pose admission case has empty hands
+	// and therefore never enters WALKING_WEAPON_RDY. Pixels remain inert while
+	// native Overhead owns every coordinate, route cursor, debit and arrival.
+	gGameExternalOptions.fAllowWalkingWithWeaponRaised = TRUE;
+	gGameExternalOptions.ubEnergyCostForWeaponWeight = 0;
+	gGameExternalOptions.ubAllowAlternativeWeaponHolding = 0;
+	APBPConstants[AP_MODIFIER_READY] = 1;
+	gMAXITEMS_READ = 7;
+	Item[5].usItemClass = IC_GUN;
+	Weapon[5].ubWeaponType = GUN_RIFLE; Weapon[5].ubReadyTime = 6;
+	Weapon[5].ubWeaponClass = RIFLECLASS; Weapon[5].ubCalibre = 1; Weapon[5].ubMagSize = 30;
+	Item[6].usItemClass = IC_AMMO; Item[6].ubClassIndex = 0;
+	Magazine[0].ubCalibre = 1; Magazine[0].ubMagSize = 30; Magazine[0].ubAmmoType = 0;
+	Magazine[1].ubCalibre = NOAMMO; AmmoTypes[0].standardIssue = TRUE;
+	for (UINT16 animation : {UINT16(AIM_RIFLE_STAND), UINT16(WALKING_WEAPON_RDY)})
+	{
+		gubAnimSurfaceIndex[REGMALE][animation] = 0;
+		gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION;
+		gusAnimInst[animation][0] = 1;
+	}
+	auto raisedTick = [&] {
+		actor.animationPlayback().code() = 0;
+		actor.timing().start(SoldierTimingComponent::Timer::AnimationUpdate, 0);
+		giTimerCounters[TOVERHEAD] = 0;
+		CHECK(ExecuteOverhead(), "native raised-rifle movement tick runs");
+	};
+	auto raisedTrace = [&](const char* stage, bool alternate) {
+		std::printf("raised-walk stage=%s alternate=%u grid=%d xy=%.3f,%.3f next=%d dest=%d,%d final=%d path=%u/%u anim=%u pending=%u ap=%d noAP=%u reason=%u delay=%u paused=%u pauseAnim=%u\n",
+			stage, alternate, actor.position().gridNo(), actor.position().worldX(), actor.position().worldY(),
+			actor.pathing().destinationGrid(), actor.pathing().destinationX(), actor.pathing().destinationY(),
+			actor.pathing().finalDestinationGrid(), actor.pathing().pathIndex(), actor.pathing().pathSize(),
+			actor.animationPlayback().state(), actor.animationIntent().pendingAnimation(), actor.actionPoints().current(),
+			actor.movement().outOfActionPoints(), actor.movement().stopReason(), actor.movement().delayCounter(),
+			actor.movement().movementPaused(), !!(actor.status().flags() & SOLDIER_PAUSEANIMOVE));
+	};
+	// An enemy in plain sight behind the walking merc, so a shot has to turn it.
+	auto& enemy = *repository.resolve(20);
+	enemy.identity().id() = SoldierID{20}; enemy.identity().incarnation() = 6;
+	enemy.identity().bodyType() = REGMALE; enemy.identity().profile() = NO_PROFILE;
+	enemy.roster().active() = enemy.roster().inSector() = TRUE;
+	enemy.roster().team() = ENEMY_TEAM; enemy.roster().side() = 1;
+	enemy.vitals().health() = enemy.vitals().maximumHealth() = 80;
+	enemy.vitals().breath() = enemy.vitals().maximumBreath() = 100;
+	enemy.awareness().visibility() = 1;
+	enemy.animationPlayback().state() = STANDING;
+	enemy.position().gridNo() = 16415; enemy.position().level() = FIRST_LEVEL;
+	CHECK(AdoptJa2TacticalEntity(enemy), "exact native enemy adopted");
+	const auto enemyId = GetJa2TacticalEntityId(enemy);
+	DedicatedServerOptions coopOptions; coopOptions.enabled = true; coopOptions.mode = DedicatedServerMode::Coop;
+	auto fireAtTarget = [&] {
+		InstallDedicatedServerOptions(coopOptions); // the attack tracker only follows a co-op server's shots
+		actor.awareness().opponentKnowledge()[enemy.identity().id()] = SEEN_CURRENTLY;
+		actor.attackSelection().hand() = HANDPOS;
+		actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 30;
+		actor.inventory()[HANDPOS][0]->data.gun.ubGunState |= GS_CARTRIDGE_IN_CHAMBER;
+		return TryDispatchSimulationCommandNow(SimulationCommand{AimedFirearmAttackCommand{
+			id, enemyId, enemy.position().gridNo(), enemy.position().level(), 0, 5, SimulationCommandSource::NetworkPeer}});
+	};
+	for (bool alternate : {false, true})
+	// 1 and 2 stop the halted merc first; 3 gives the new order at once. 4 to 6
+	// give another order than a walk: turn, crouch, shoot. 7 stops the server.
+	for (unsigned scenario : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u})
+	{
+		const bool sighting = scenario != 0, traceEnabled = scenario == 2, atOnce = scenario == 3;
+		gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = alternate;
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = 16255;
+		INT16 startX = 0, startY = 0;
+		ConvertGridNoToCenterCellXY(actor.position().gridNo(), &startX, &startY);
+		actor.position().setWorldCoordinates(startX, startY);
+		actor.pathing().destinationX() = startX; actor.pathing().destinationY() = startY;
+		actor.renderBindings().faceIndex() = -1;
+		actor.animationPlayback().state() = AIM_RIFLE_STAND;
+		CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "raised route carries a real native rifle");
+		const INT16 initialAP = actor.actionPoints().current();
+		// 10.10: a co-op client's move preview is stock's move cursor number,
+		// and asking changes nothing. Stock's cursor prices a walk as a plain
+		// walk (PlotPath leaves out the raised-weapon modifier: `0 &&`), while
+		// the walk below raises the rifle (ALLOW_WALKING_WITH_WEAPON_RAISED)
+		// and debits that modifier per tile; the final check pins the gap.
+		// 11.22: stock's door menu greys what the merc cannot try; the preview is
+		// exactly DoorMenuActionAvailable per HANDLE_DOOR_* code, and asking
+		// changes nothing.
+		{
+			const auto before = state();
+			TacticalDoorMenuPreview door, nobody;
+			bool same = PreviewTacticalDoorMenu(id, actor.position().gridNo() + 1, door) && door.computed &&
+				door.actionPointsAvailable == actor.actionPoints().current();
+			for (UINT8 code = HANDLE_DOOR_EXAMINE; code <= HANDLE_DOOR_CROWBAR; ++code)
+				same = same && (((door.available >> (code - HANDLE_DOOR_EXAMINE)) & 1u) != 0) ==
+					(DoorMenuActionAvailable(&actor, code, FALSE) != FALSE);
+			CHECK(same && (door.available & (1u << (HANDLE_DOOR_LOCK - HANDLE_DOOR_EXAMINE))) == 0 &&
+				state() == before, "the door menu preview is stock's DoorMenuActionAvailable per row, without side effects");
+			CHECK(!PreviewTacticalDoorMenu(TacticalEntityId{}, actor.position().gridNo() + 1, nobody) &&
+				!PreviewTacticalDoorMenu(id, -1, nobody) && !nobody.computed, "no merc or no door is no menu");
+		}
+		TacticalMovePreview raisedPreview;
+		{
+			const auto previewBefore = state();
+			TacticalMovePreview here, invalid;
+			CHECK(PreviewTacticalMove(id, 15455, WALKING, raisedPreview) && raisedPreview.computed &&
+				raisedPreview.possible && raisedPreview.actionPointCost == 20 &&
+				raisedPreview.actionPointsAvailable == initialAP && state() == previewBefore,
+				"the move preview prices the five-tile walk as stock's cursor does, without side effects");
+			CHECK(PreviewTacticalMove(id, actor.position().gridNo(), WALKING, here) && !here.computed &&
+				PreviewTacticalMove(id, 15455, 0xffff, invalid) && !invalid.computed && state() == previewBefore,
+				"the merc's own tile and an unknown movement mode have no price");
+		}
+		CHECK(dispatchTo(15455, WALKING).status == SimulationCommandDispatchStatus::Applied &&
+			actor.animationPlayback().state() == WALKING_WEAPON_RDY && actor.pathing().pathSize() == 5 &&
+			actor.actionPoints().current() == initialAP - 5,
+			"actual ready-rifle route starts native weapon-raised locomotion and charges its first tile");
+		raisedTrace("start", alternate);
+		INT32 observedGrid = actor.position().gridNo();
+		for (unsigned tick = 0; tick < 512; ++tick)
+		{
+			raisedTick();
+			if (actor.position().gridNo() != observedGrid)
+			{
+				observedGrid = actor.position().gridNo(); raisedTrace("tile", alternate);
+				if (sighting && actor.pathing().pathIndex() >= 2) break;
+			}
+			if (actor.animationPlayback().state() != WALKING_WEAPON_RDY || actor.movement().outOfActionPoints()) break;
+		}
+		if (sighting)
+		{
+			INT16 sightX = 0, sightY = 0;
+			ConvertGridNoToCenterCellXY(actor.position().gridNo(), &sightX, &sightY);
+			CHECK(actor.animationPlayback().state() == WALKING_WEAPON_RDY &&
+				actor.pathing().pathIndex() < actor.pathing().pathSize() &&
+				(actor.position().worldX() != sightX || actor.position().worldY() != sightY),
+				"sighting fixture reaches a real off-center unconsumed raised route");
+			const auto beforeSighting = std::make_tuple(actor.position().gridNo(), actor.position().worldX(), actor.position().worldY(),
+				actor.pathing().pathIndex(), actor.pathing().pathSize(), actor.pathing().finalDestinationGrid(), actor.actionPoints().current());
+			const auto sightingRandom = std::make_pair(campaignRandom->checkpoint(), campaignRandom->consumptionEpoch());
+			{
+				MoveDiagnosticCapture trace(traceEnabled);
+				const bool traceValid = trace.valid();
+				const bool haltedForSighting = TacticalActorRouteExecution::haltForSighting(actor, true);
+				const auto output = trace.finish();
+				CHECK(traceValid && haltedForSighting, "actual native sighting halt accepts moving actor");
+				char expected[512]{};
+				std::snprintf(expected, sizeof(expected),
+					"[coop-move] stage=sighting-halt actor=4:5 sightingEnemy=1 reason=1 noAP=1 "
+					"animation=331 ap=67 path=2/5 grid=15775 final=15455 next=15775 "
+					"world=%.6f,%.6f destination=955,985\n",
+					double(actor.position().worldX()), double(actor.position().worldY()));
+				CHECK(traceEnabled ? output == expected : output.empty(),
+					"native sighting trace is default off and reports the exact actual halt only when enabled");
+			}
+			CHECK(sightingRandom == std::make_pair(campaignRandom->checkpoint(), campaignRandom->consumptionEpoch()),
+				"enabled and disabled native sighting observations preserve RNG state and draw epoch");
+			CHECK(beforeSighting == std::make_tuple(actor.position().gridNo(), actor.position().worldX(), actor.position().worldY(),
+				actor.pathing().pathIndex(), actor.pathing().pathSize(), actor.pathing().finalDestinationGrid(), actor.actionPoints().current()) &&
+				actor.movement().outOfActionPoints() && actor.movement().stopReason() == REASON_STOPPED_SIGHT &&
+				actor.animationPlayback().state() == WALKING_WEAPON_RDY,
+				"combat sighting deliberately pauses off-center with route and AP retained");
+			raisedTrace("sighting-halt", alternate);
+			const auto halted = state();
+			for (unsigned tick = 0; tick < 8; ++tick) raisedTick();
+			CHECK(state() == halted, "native overhead preserves the deliberate sighting halt");
+			CHECK(live.canBeginMoveToGrid(id, 15455, WALKING, false, false) && state() == halted,
+				"a sighting-halted route gives way to a new order, and asking changes nothing");
+			const INT16 stoppedAP = actor.actionPoints().current();
+			if (scenario == 7)
+			{
+				// The battle can be saved only when nobody is on the way. The merc
+				// halted at the sighting, and an enemy who ran out of points on the
+				// way to them, would stay so until their next turn.
+				using Hazard = Ja2TacticalCheckpointActorHazard;
+				const TacticalActor enemyBefore = enemy;
+				const BOOLEAN blockerBefore = blocker.roster().active(); // an earlier fixture, never a whole actor
+				blocker.roster().active() = FALSE;
+				LEVELNODE enemyLand{}; // standing somewhere takes the light of the ground there
+				LEVELNODE* const landBefore = GetMapElement(enemy.position().gridNo()).pLandHead;
+				GetMapElement(enemy.position().gridNo()).pLandHead = &enemyLand;
+				enemy.position().setWorldCoordinates(enemy.position().gridNo() % WORLD_COLS * CELL_X_SIZE + CELL_X_SIZE / 2,
+					enemy.position().gridNo() / WORLD_COLS * CELL_Y_SIZE + CELL_Y_SIZE / 2);
+				enemy.pathing().desiredDirection() = enemy.position().direction();
+				enemy.movement().reservedGrid() = NOWHERE;
+				enemy.pathing().pathSize() = 4; enemy.pathing().pathIndex() = 1;
+				enemy.pathing().finalDestinationGrid() = actor.position().gridNo();
+				enemy.movement().setOutOfActionPoints(true);
+				enemy.aiPlanning().action() = AI_ACTION_SEEK_OPPONENT;
+				enemy.aiPlanning().actionData() = actor.position().gridNo();
+				enemy.aiPlanning().actionInProgress() = TRUE;
+				const auto onTheWay = CaptureJa2TacticalCheckpointReadiness().actors;
+				CHECK(onTheWay.busyActors == 2 && (onTheWay.hazards & Ja2TacticalCheckpointBlockingActorHazards) ==
+					(static_cast<std::uint32_t>(Hazard::RouteContinuation) | static_cast<std::uint32_t>(Hazard::NonIdleAnimation)),
+					"a merc and an enemy who stopped with steps left both count as moving");
+				// Whoever still walks goes on, and somebody who still changes stance
+				// settles that first.
+				enemy.animationIntent().queueStance(ANIM_CROUCH);
+				actor.movement().setOutOfActionPoints(false);
+				CHECK(EndJa2HaltedRoutes() == 0 && actor.pathing().pathIndex() < actor.pathing().pathSize(),
+					"the stop leaves a merc who is still walking alone");
+				actor.movement().setOutOfActionPoints(true);
+				CHECK(EndJa2HaltedRoutes() == 1 && enemy.pathing().pathIndex() == 1 && enemy.aiPlanning().actionInProgress(),
+					"the stop ends the merc's way and leaves the busy enemy alone");
+				enemy.animationIntent().clearPendingStance();
+				CHECK(EndJa2HaltedRoutes() == 1 && EndJa2HaltedRoutes() == 0, "then the enemy's, and nothing is left to end");
+				CHECK(actor.position().gridNo() == observedGrid && actor.position().worldX() == sightX && actor.position().worldY() == sightY &&
+					actor.pathing().finalDestinationGrid() == observedGrid && actor.pathing().pathSize() == 0 &&
+					actor.animationPlayback().state() == AIM_RIFLE_STAND && actor.actionPoints().current() == stoppedAP,
+					"the merc stays where they halted, for no action points");
+				// An enemy left with a move in progress and no way would wait for it all their next turn.
+				CHECK(enemy.position().gridNo() == enemyBefore.position().gridNo() && enemy.pathing().pathSize() == 0 &&
+					enemy.aiPlanning().action() == AI_ACTION_NONE && !enemy.aiPlanning().actionInProgress(),
+					"the enemy stays too and decides anew in their next turn");
+				const auto atRest = CaptureJa2TacticalCheckpointReadiness().actors;
+				CHECK(atRest.busyActors == 0 && (atRest.hazards & Ja2TacticalCheckpointBlockingActorHazards) == 0,
+					"then nobody holds the save up");
+				CHECK(TacticalActorWorldPlacement::removeFromGrid(enemy) && TacticalActorWorldPlacement::removeFromGrid(actor),
+					"server-stop fixture releases native world placement");
+				enemy = enemyBefore;
+				GetMapElement(enemy.position().gridNo()).pLandHead = landBefore;
+				blocker.roster().active() = blockerBefore;
+				continue;
+			}
+			if (scenario >= 4)
+			{
+				// Turning a merc who still holds a moving pose used to walk the
+				// old route on: the shot never came and the battle waited for it.
+				BeginSimulationCommandFrameBudget(++frame, 1);
+				const auto ordered = scenario == 4
+					? TryDispatchSimulationCommandNow(SimulationCommand{SetFacingCommand{id, SOUTH,
+						SimulationCommandSource::NetworkPeer, TacticalEventPolicy::LocalOnly, TacticalCommandAuthorityPolicy::DedicatedCoop}})
+					: scenario == 5
+					? TryDispatchSimulationCommandNow(SimulationCommand{ChangeStanceCommand{id, ANIM_CROUCH,
+						SimulationCommandSource::NetworkPeer, TacticalEventPolicy::LocalOnly, TacticalCommandAuthorityPolicy::DedicatedCoop}})
+					: fireAtTarget();
+				CHECK(ordered.status == SimulationCommandDispatchStatus::Applied, "a halted merc takes a turn, stance or fire order");
+				CHECK(actor.pathing().pathIndex() == 0 && actor.pathing().pathSize() == 0 &&
+					actor.pathing().finalDestinationGrid() == observedGrid,
+					"another order ends what is left of the halted walk");
+				const INT32 orderedGrid = actor.position().gridNo();
+				bool turnedToShoot = false;
+				for (unsigned tick = 0; tick < 64; ++tick)
+				{
+					CHECK(DequeAllGameEvents(TRUE), "stock's queued events run");
+					turnedToShoot = turnedToShoot || actor.animationActivity().turningToShoot();
+					raisedTick();
+				}
+				raisedTrace("other-order", alternate);
+				CHECK(orderedGrid == observedGrid && actor.position().gridNo() == observedGrid &&
+					actor.position().worldX() == sightX && actor.position().worldY() == sightY,
+					"the merc stays where it halted instead of walking the old route on");
+				CHECK(scenario != 4 || actor.position().direction() == SOUTH, "the turn order is carried out");
+				CHECK(scenario != 6 || (turnedToShoot && actor.position().direction() == SOUTH),
+					"the merc turns to the enemy to shoot");
+				CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "other-order fixture releases native world placement");
+				continue;
+			}
+			if (!atOnce)
+			{
+			BeginSimulationCommandFrameBudget(++frame, 1);
+			CHECK(TryDispatchSimulationCommandNow(SimulationCommand{StopMovementCommand{
+				id, SimulationCommandSource::NetworkPeer, TacticalCommandAuthorityPolicy::DedicatedCoop}}).status == SimulationCommandDispatchStatus::Applied,
+				"ordinary dedicated Stop command applies to an off-center sighting halt");
+			CHECK(actor.position().gridNo() == observedGrid && actor.position().worldX() == sightX && actor.position().worldY() == sightY &&
+				actor.pathing().finalDestinationGrid() == observedGrid && actor.pathing().pathIndex() == 0 && actor.pathing().pathSize() == 0 &&
+				!actor.movement().delayed() && !actor.pendingAction().active() && !actor.animationIntent().hasPendingAnimation() &&
+				actor.animationPlayback().state() == AIM_RIFLE_STAND && actor.actionPoints().current() == stoppedAP,
+				"native Stop centers the current tile, cancels route and preserves rifle readiness without AP cost");
+			raisedTrace("stop", alternate);
+			}
+			CHECK(dispatchTo(15455, WALKING).status == SimulationCommandDispatchStatus::Applied &&
+				actor.animationPlayback().state() == WALKING_WEAPON_RDY && !actor.movement().outOfActionPoints() &&
+				actor.pathing().pathSize() > 0 && actor.pathing().finalDestinationGrid() == 15455,
+				"a new route resumes raised-rifle locomotion, after an explicit Stop or at once");
+			raisedTrace("again", alternate);
+			for (unsigned tick = 0; tick < 512; ++tick)
+			{
+				raisedTick();
+				if (actor.animationPlayback().state() != WALKING_WEAPON_RDY || actor.movement().outOfActionPoints()) break;
+			}
+		}
+		INT16 finishX = 0, finishY = 0;
+		ConvertGridNoToCenterCellXY(15455, &finishX, &finishY);
+		raisedTrace("finish", alternate);
+		CHECK(actor.position().gridNo() == 15455 && actor.position().worldX() == finishX && actor.position().worldY() == finishY &&
+			actor.pathing().finalDestinationGrid() == 15455 && actor.pathing().pathIndex() == 0 && actor.pathing().pathSize() == 0 &&
+			actor.animationPlayback().state() == AIM_RIFLE_STAND && actor.actionPoints().current() == initialAP - 25,
+			"both pathfinders complete a real five-tile raised route with exact native AP debit, including Stop recovery");
+		CHECK(25 == raisedPreview.actionPointCost + 5 * APBPConstants[AP_MODIFIER_READY],
+			"a raised walk debits stock's cursor price plus the raised-weapon modifier per tile, as in stock");
+		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "raised-rifle fixture releases native world placement");
+	}
+	// A merc who finished a crawl keeps the crawling pose, held by the same marker
+	// (NO_STANDING_ANIM_ADJUSTMENT_IN_COMBAT). Stock turns a prone merc by getting
+	// up first, but not out of a moving pose: they turned on the ground and the
+	// shot, which waits for a weapon-ready pose, never came.
+	for (bool shoots : {true, false})
+	{
+	INT16 proneCost = -1;
+	for (UINT16 pose : {UINT16(PRONE), UINT16(CRAWLING)})
+	{
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = 16255;
+		INT16 crawlX = 0, crawlY = 0;
+		ConvertGridNoToCenterCellXY(actor.position().gridNo(), &crawlX, &crawlY);
+		actor.position().setWorldCoordinates(crawlX, crawlY);
+		actor.pathing().destinationX() = crawlX; actor.pathing().destinationY() = crawlY;
+		actor.renderBindings().faceIndex() = -1;
+		actor.animationPlayback().state() = pose; actor.movement().mode() = CRAWLING;
+		actor.movement().setOutOfActionPoints(pose == CRAWLING);
+		CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "the crawling merc carries a real native rifle");
+		CHECK(TacticalActorRouteExecution::retainedLocomotionAtDestination(actor) == (pose == CRAWLING),
+			"the crawl has ended in its moving pose");
+		const INT16 beforeAP = actor.actionPoints().current();
+		APBPConstants[AP_LOOK_PRONE] = 4;
+		BeginSimulationCommandFrameBudget(++frame, 1);
+		const auto ordered = shoots ? fireAtTarget()
+			: TryDispatchSimulationCommandNow(SimulationCommand{SetFacingCommand{id, SOUTH,
+				SimulationCommandSource::NetworkPeer, TacticalEventPolicy::LocalOnly, TacticalCommandAuthorityPolicy::DedicatedCoop}});
+		CHECK(ordered.status == SimulationCommandDispatchStatus::Applied, "a merc at the end of a crawl takes a turn or fire order");
+		bool rises = false;
+		for (unsigned tick = 0; tick < 4; ++tick)
+		{
+			CHECK(DequeAllGameEvents(TRUE), "stock's queued events run");
+			rises = rises || actor.animationActivity().turningFromProneMode() == TURNING_FROM_PRONE_ON;
+			raisedTick();
+		}
+		CHECK(rises && (gAnimControl[actor.animationPlayback().state()].uiFlags & ANIM_MOVING) == 0,
+			"the merc leaves the crawling pose and gets up to turn, as stock's prone merc does");
+		const INT16 spent = static_cast<INT16>(beforeAP - actor.actionPoints().current());
+		if (pose == PRONE) proneCost = spent;
+		CHECK(spent == proneCost && spent >= APBPConstants[AP_LOOK_PRONE],
+			"it costs what it costs a merc who simply lies there");
+		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "crawl fixture releases native world placement");
+	}
+	}
+	// Someone who collapsed lies in a pose no weapon is raised from. Such a shot was
+	// accepted and never came, and the battle waited for it for good. Stock's cursor
+	// offers no action there, and a turn is refused too. The same goes for someone who
+	// climbs or jumps, for a swimmer, and for a shot straight up at a roof.
+	enum class Shooter { Lying, Collapsed, Climbing, Swimming, Below };
+	for (const Shooter shooter : {Shooter::Lying, Shooter::Collapsed, Shooter::Climbing, Shooter::Swimming, Shooter::Below})
+	{
+		const bool collapsed = shooter == Shooter::Collapsed, canShoot = shooter == Shooter::Lying;
+		const INT32 enemyGrid = enemy.position().gridNo();
+		const auto ground = gpWorldLevelData[16255].ubTerrainID;
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = 16255;
+		actor.renderBindings().faceIndex() = -1;
+		actor.animationPlayback().state() = collapsed ? UINT16(STAND_FALLFORWARD_STOP) : UINT16(PRONE);
+		if (collapsed) { actor.collapseState().collapse(); actor.vitals().breath() = 4; }
+		if (shooter == Shooter::Climbing) actor.animationActivity().nonInterruptible() = TRUE;
+		if (shooter == Shooter::Swimming) gpWorldLevelData[16255].ubTerrainID = DEEP_WATER;
+		if (shooter == Shooter::Below) { enemy.position().gridNo() = 16255; enemy.position().level() = SECOND_LEVEL; }
+		CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "the fallen merc still holds a real native rifle");
+		actor.attackSelection().hand() = HANDPOS;
+		actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 30;
+		actor.inventory()[HANDPOS][0]->data.gun.ubGunState |= GS_CARTRIDGE_IN_CHAMBER;
+		actor.awareness().opponentKnowledge()[enemy.identity().id()] = SEEN_CURRENTLY;
+		AimedFirearmAttackPreview shot;
+		AuthoritativeFireAtTileCommand tile;
+		CHECK(PreviewAimedFirearmAttack(id, enemyId, 0, shot) && shot.computed && shot.possible == canShoot,
+			"a merc who cannot raise the weapon is offered no shot at an enemy; one who lies down is");
+		enemy.position().gridNo() = enemyGrid; enemy.position().level() = FIRST_LEVEL;
+		const bool canAct = canShoot || shooter == Shooter::Below;
+		CHECK(PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, tile) == canAct, "nor at a tile");
+		Item[5].usItemClass = IC_GRENADE; Item[5].ubCursor = TOSSCURS;
+		gItemSettings.fShotsPer10TurnsModifierThrowGrenade = 1.0f;	// divides the cost of a throw
+		CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "the fallen merc holds something to throw");
+		AuthoritativeThrowCommand toss;
+		CHECK(PrepareAuthoritativeThrowCommand(id, 16415, 0, toss) == canAct, "nor a throw");
+		gpWorldLevelData[16255].ubTerrainID = ground;
+		Item[5].usItemClass = IC_GUN; Item[5].ubCursor = 0;
+		actor.inventory()[HANDPOS].initialize();
+		// Without the points to look the other way stock does not turn anyone either.
+		for (const INT16 points : {INT16(0), INT16(60)})
+		{
+			if (!collapsed && !canShoot) break;
+			actor.actionPoints().current() = points;
+			const auto before = state();
+			BeginSimulationCommandFrameBudget(++frame, 1);
+			const auto turned = TryDispatchSimulationCommandNow(SimulationCommand{SetFacingCommand{id, SOUTH,
+				SimulationCommandSource::NetworkPeer, TacticalEventPolicy::LocalOnly, TacticalCommandAuthorityPolicy::DedicatedCoop}});
+			const bool turns = !collapsed && points != 0;
+			CHECK((turned.status == SimulationCommandDispatchStatus::Applied) == turns && (turns || state() == before),
+				"a merc who cannot get up, or cannot pay for it, is not turned");
+		}
+		CHECK(GetJa2PendingTacticalCombatActions() == 0, "no refused order leaves an attack pending");
+		(void)TacticalActorWorldPlacement::removeFromGrid(actor);
+	}
+	// 10.10: a plain walk debits exactly what stock's move cursor, and so the
+	// co-op preview, priced for it.
+	for (bool alternate : {false, true})
+	{
+		gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = alternate;
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = 16255;
+		INT16 startX = 0, startY = 0;
+		ConvertGridNoToCenterCellXY(actor.position().gridNo(), &startX, &startY);
+		actor.position().setWorldCoordinates(startX, startY);
+		actor.pathing().destinationX() = startX; actor.pathing().destinationY() = startY;
+		actor.renderBindings().faceIndex() = -1;
+		actor.animationPlayback().state() = STANDING;
+		const INT16 initialAP = actor.actionPoints().current();
+		TacticalMovePreview plain;
+		CHECK(PreviewTacticalMove(id, 15455, WALKING, plain) && plain.computed && plain.possible &&
+			plain.actionPointCost == 20 && plain.actionPointsAvailable == initialAP,
+			"the move preview prices a plain five-tile walk");
+		CHECK(dispatchTo(15455, WALKING).status == SimulationCommandDispatchStatus::Applied &&
+			actor.animationPlayback().state() == WALKING, "the plain walk starts");
+		for (unsigned tick = 0; tick < 512; ++tick)
+		{
+			raisedTick();
+			if (actor.animationPlayback().state() != WALKING || actor.movement().outOfActionPoints()) break;
+		}
+		CHECK(actor.position().gridNo() == 15455 && actor.actionPoints().current() == initialAP - plain.actionPointCost,
+			"both pathfinders debit a plain walk exactly the previewed points");
+		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "plain-walk fixture releases native world placement");
+	}
+	// The order to walk ends the cowering itself (stock's StopCowering) and the
+	// route is on its way.
+	for (UINT16 animation : {UINT16(COWERING), UINT16(COWERING_PRONE)})
+	{
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = 16255;
+		INT16 cowerX = 0, cowerY = 0;
+		ConvertGridNoToCenterCellXY(actor.position().gridNo(), &cowerX, &cowerY);
+		actor.position().setWorldCoordinates(cowerX, cowerY);
+		actor.pathing().destinationX() = cowerX; actor.pathing().destinationY() = cowerY;
+		actor.renderBindings().faceIndex() = -1;
+		actor.animationPlayback().state() = animation;
+		const UINT16 mode = animation == COWERING_PRONE ? UINT16(CRAWLING) : UINT16(WALKING);
+		CHECK(dispatchTo(15455, mode).status == SimulationCommandDispatchStatus::Applied &&
+			!TacticalActorConditions::isCowering(actor) && actor.pathing().pathSize() > 0 &&
+			actor.pathing().finalDestinationGrid() == 15455,
+			"a walk order ends the cowering and starts the route");
+		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "cowering fixture releases native world placement");
+	}
+	gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
+
+	// A merc who walked up to a door or a fence in combat still holds the last
+	// stride. Stock opens, kicks and jumps from there; so does the co-op order.
+	// A sneaking merc may use a door too. Stock rolls for a quiet one: this merc's
+	// skill always passes, so the enemy who hears the plain door hears nothing.
+	enum class AtWalksEnd { OpenDoor, KickDoor, JumpFence };
+	for (const bool sneaks : {false, true})
+	for (const AtWalksEnd order : {AtWalksEnd::OpenDoor, AtWalksEnd::KickDoor, AtWalksEnd::JumpFence})
+	{
+		const INT32 walkEnd = 15455, object = NewGridNo(walkEnd, DirectionInc(NORTH));
+		const bool isDoor = order != AtWalksEnd::JumpFence;
+		DB_STRUCTURE definitions[2]{}; DB_STRUCTURE_REF references[2]{}; DB_STRUCTURE_TILE tile{};
+		DB_STRUCTURE_TILE* tiles[] = {&tile}; LEVELNODE node{};
+		for (int open = 0; open < 2; ++open)
+		{
+			definitions[open].ubHitPoints = 100; definitions[open].ubNumberOfTiles = 1;
+			definitions[open].fFlags = isDoor ? STRUCTURE_OPENABLE | STRUCTURE_DOOR : STRUCTURE_FENCE;
+			definitions[open].bPartnerDelta = open ? -1 : 1;
+			references[open].pDBStructure = &definitions[open]; references[open].ppTile = tiles;
+		}
+		definitions[1].fFlags |= STRUCTURE_OPEN;
+		node.usIndex = static_cast<UINT16>(gOpenDoorList[0]);
+		GetMapElement(object).pStructHead = &node;
+		CHECK(AddStructureToWorld(object, 0, &references[0], &node) && node.pStructureData,
+			"a native door or fence stands at the end of the walk");
+		const TacticalWorldObjectId door{object, node.pStructureData->usStructureID};
+		if (order == AtWalksEnd::KickDoor)
+		{
+			DOOR lock{}; lock.sGridNo = object; lock.fLocked = TRUE;
+			AddDoorInfoToTable(&lock);
+		}
+		APBPConstants[AP_OPEN_DOOR] = 3; APBPConstants[AP_BOOT_DOOR] = 8; APBPConstants[AP_JUMPFENCE] = 6;
+		gGameExternalOptions.ubStraightSightRange = 13;
+		std::fill(std::begin(gGameExternalOptions.ubBrightnessVisionMod), std::end(gGameExternalOptions.ubBrightnessVisionMod), 100);
+		TacticalActorVisibility::initializeRanges();
+		for (const UINT16 animation : {UINT16(STANDING), UINT16(KICK_DOOR), UINT16(HOPFENCE)})
+		{ gubAnimSurfaceIndex[REGMALE][animation] = 0; gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION; gusAnimInst[animation][0] = 1; }
+
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = 16255;
+		INT16 walkX = 0, walkY = 0;
+		ConvertGridNoToCenterCellXY(actor.position().gridNo(), &walkX, &walkY);
+		actor.position().setWorldCoordinates(walkX, walkY);
+		actor.pathing().destinationX() = walkX; actor.pathing().destinationY() = walkY;
+		actor.renderBindings().faceIndex() = -1;
+		actor.animationPlayback().state() = STANDING;
+		CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "the merc carries a real native rifle");
+		actor.movement().setStealth(sneaks);
+		actor.statistics().experienceLevel() = 10; actor.statistics().agility() = 100;
+		enemy.perception().noiseVolume() = 0; enemy.perception().setBlindness(1); // hears, but does not see who it was
+		enemy.awareness().opponentKnowledge()[actor.identity().id()] = NOT_HEARD_OR_SEEN;
+		const auto enemyTeam = std::make_pair(gTacticalStatus.Team[ENEMY_TEAM].bFirstID, gTacticalStatus.Team[ENEMY_TEAM].bLastID);
+		CHECK(dispatchTo(walkEnd, WALKING).status == SimulationCommandDispatchStatus::Applied, "the walk to it starts");
+		for (unsigned tick = 0; tick < 512 && !actor.movement().outOfActionPoints(); ++tick) raisedTick();
+		CHECK(actor.position().gridNo() == walkEnd && actor.animationPlayback().state() == WALKING &&
+			actor.position().direction() == NORTH && TacticalActorRouteExecution::retainedLocomotionAtDestination(actor),
+			"the merc keeps the last stride in front of it");
+		{
+			// Without the marker the merc is still walking, and that is not an idle pose.
+			AuthoritativeDoorOpenCloseCommand open; AuthoritativeDoorActionCommand kick; AuthoritativeTraverseCommand jump;
+			actor.movement().setOutOfActionPoints(false);
+			CHECK(!PrepareAuthoritativeDoorOpenCloseCommand(id, door, true, open) &&
+				!PrepareAuthoritativeDoorActionCommand(id, door, HANDLE_DOOR_FORCE, kick) &&
+				!PrepareAuthoritativeTraverseCommand(id, false, jump), "a merc who is still walking takes none of these orders");
+			actor.movement().setOutOfActionPoints(true);
+		}
+		const INT16 beforeAP = actor.actionPoints().current();
+		auto applied = [&](const auto& command) {
+			BeginSimulationCommandFrameBudget(++frame, 1);
+			return TryDispatchSimulationCommandNow(SimulationCommand{command}).status == SimulationCommandDispatchStatus::Applied;
+		};
+		if (order == AtWalksEnd::OpenDoor)
+		{
+			AuthoritativeDoorOpenCloseCommand command;
+			gTacticalStatus.Team[ENEMY_TEAM].bFirstID = gTacticalStatus.Team[ENEMY_TEAM].bLastID = enemy.identity().id();
+			CHECK(SetTacticalTeamPopulation(ENEMY_TEAM, 1, TRUE), "the enemy is there to hear it");
+			CHECK(PrepareAuthoritativeDoorOpenCloseCommand(id, door, true, command) && applied(command),
+				"a merc at the end of a walk opens the door, sneaking or not");
+			CHECK((enemy.perception().noiseVolume() != 0) == !sneaks, "a sneaking merc opens it without a noise");
+			CHECK((node.pStructureData->fFlags & STRUCTURE_OPEN) != 0 && actor.actionPoints().current() == beforeAP - 3 &&
+				actor.animationPlayback().state() == STANDING && !actor.movement().outOfActionPoints(),
+				"the door stands open, at its price, and the merc at rest");
+		}
+		else if (order == AtWalksEnd::KickDoor)
+		{
+			AuthoritativeDoorActionCommand command;
+			CHECK(PrepareAuthoritativeDoorActionCommand(id, door, HANDLE_DOOR_FORCE, command) && applied(command),
+				"a merc at the end of a walk kicks a locked door");
+			CHECK(actor.pendingAction().action() == MERC_OPENDOOR && actor.pendingAction().secondaryData() == object &&
+				actor.runtime().worldObject.active() && actor.animationPlayback().state() == KICK_DOOR,
+				"the kick is under way, with its door");
+			// Whoever walks up to it otherwise gets stock's door menu. A server has nobody
+			// to click it, and it stops the clock: the merc just stands there.
+			actor.animationPlayback().state() = STANDING;
+			actor.animationIntent().clearPendingAnimations();
+			const bool paused = GamePaused();
+			if (paused) UnPauseGame();
+			InteractWithOpenableStruct(&actor, node.pStructureData, NORTH, TRUE);
+			CHECK(!GamePaused() && !PauseStateLocked() && !IsJA2ClockPaused() &&
+				actor.pendingAction().action() == NO_PENDING_ACTION && !actor.runtime().worldObject.active() &&
+				(node.pStructureData->fFlags & STRUCTURE_OPEN) == 0,
+				"a merc who reaches a locked door opens no menu on the server, and is free for the next order");
+			if (paused) PauseGame();
+		}
+		else
+		{
+			AuthoritativeTraverseCommand command;
+			CHECK(PrepareAuthoritativeTraverseCommand(id, false, command) && applied(command),
+				"a merc at the end of a walk jumps the fence");
+			CHECK(actor.animationIntent().pendingAnimation() == HOPFENCE && actor.animationPlayback().state() == STANDING &&
+				!actor.movement().outOfActionPoints(), "the jump follows the ended stride");
+		}
+		ResetJa2TacticalCombatActions(); // the kick counts as an attack until its animation ends
+		enemy.perception().setBlindness(0);
+		(void)SetTacticalTeamPopulation(ENEMY_TEAM, 0, FALSE);
+		std::tie(gTacticalStatus.Team[ENEMY_TEAM].bFirstID, gTacticalStatus.Team[ENEMY_TEAM].bLastID) = enemyTeam;
+		if (STRUCTURE* const left = node.pStructureData) CHECK(DeleteStructureFromWorld(left), "the door or fence goes");
+		GetMapElement(object).pStructHead = nullptr;
+		TrashDoorTable(); TrashDoorStatusArray();
+		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "walk's-end fixture releases native world placement");
+	}
+
+	// Slice 10: stock's first-aid cursor and click. The preview is stock's
+	// cursor number where stock's action tile exists (DrawUIMovementPath for
+	// MOVEUI_TARGET_MERCSFORAID: the begin, the walk, the turn to the patient),
+	// the refusal the click meets first in stock's order
+	// (UIMouseOnValidAttackLocation's medkit branch, then HandleItem), and it
+	// changes nothing. The begin and the walk-up share stock's click rule (G5).
+	{
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		const INT32 medicGrid = 16255;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = medicGrid;
+		INT16 medicX = 0, medicY = 0;
+		ConvertGridNoToCenterCellXY(medicGrid, &medicX, &medicY);
+		actor.position().setWorldCoordinates(medicX, medicY);
+		actor.pathing().destinationX() = medicX; actor.pathing().destinationY() = medicY;
+		actor.animationPlayback().state() = STANDING;
+		actor.statistics().medical() = 40;
+		gMAXITEMS_READ = 8;
+		Item[7].usItemClass = IC_MEDKIT;
+		CHECK(CreateItem(7, 100, &actor.inventory()[HANDPOS]), "the medic holds a native first-aid kit");
+		APBPConstants[AP_CROUCH] = 2; APBPConstants[AP_START_FIRST_AID] = 5;
+		APBPConstants[AP_LOOK_STANDING] = 1; APBPConstants[AP_LOOK_CROUCHED] = 2;
+		auto& patient = *repository.resolve(5);
+		patient.identity().id() = SoldierID{5}; patient.identity().incarnation() = 3;
+		patient.identity().profile() = NO_PROFILE; patient.identity().bodyType() = REGMALE;
+		patient.roster().active() = patient.roster().inSector() = TRUE;
+		patient.roster().team() = OUR_TEAM; patient.status().flags() = SOLDIER_PC;
+		patient.assignment().current() = 0;
+		patient.position().level() = FIRST_LEVEL;
+		patient.animationPlayback().state() = STANDING;
+		patient.vitals().maximumHealth() = 80;
+		gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{5};
+		patient.awareness().visibility() = TRUE;
+		CHECK(AdoptJa2TacticalEntity(patient), "the patient is a native actor");
+		const auto patientId = GetJa2TacticalEntityId(patient);
+		// Stock's search finds the person on the tile through the active roster.
+		CHECK(AddJa2ActiveTacticalActor(patientId) >= 0, "the patient is on the overhead roster");
+		STRUCTURE body{}; body.usStructureID = 5; body.fFlags = STRUCTURE_PERSON;
+		STRUCTURE medicBody{}; medicBody.usStructureID = 4; medicBody.fFlags = STRUCTURE_PERSON;
+		GetMapElement(medicGrid).pStructureHead = GetMapElement(medicGrid).pStructureTail = &medicBody;
+		auto place = [&](INT32 grid, INT8 life, INT8 bleeding) {
+			GetMapElement(patient.position().gridNo()).pStructureHead =
+				GetMapElement(patient.position().gridNo()).pStructureTail = nullptr;
+			patient.position().gridNo() = grid;
+			GetMapElement(grid).pStructureHead = GetMapElement(grid).pStructureTail = &body;
+			patient.vitals().health() = life; patient.vitals().bleeding() = bleeding;
+		};
+		// Stock's formula run directly, under the path policy the probe scope
+		// gives every search (no NPC limits, no estimate, around obstacles).
+		auto stockCursor = [&](INT32 patientGrid, INT16& turn, INT32& tile) {
+			const auto flags = gubGlobalPathFlags; const auto budget = gubNPCAPBudget;
+			const auto distance = gubNPCDistLimit; const auto estimate = gfEstimatePath;
+			const auto around = gfPathAroundObstacles; const auto exitGrid = gfPlotPathToExitGrid;
+			const auto circular = gfNPCCircularDistLimit;
+			gubGlobalPathFlags = 0; gubNPCAPBudget = 0; gubNPCDistLimit = 0; gfEstimatePath = FALSE;
+			gfPathAroundObstacles = TRUE; gfPlotPathToExitGrid = FALSE; gfNPCCircularDistLimit = FALSE;
+			UINT8 direction = 0;
+			INT32 adjusted = NOWHERE, cost = -1;
+			turn = 0;
+			tile = FindAdjacentGridEx(&actor, patientGrid, &direction, &adjusted, TRUE, FALSE);
+			if (tile != NOWHERE)
+			{
+				cost = TacticalActorMedicalSession::beginActionPointCost(actor) +
+					PlotPath(&actor, tile, NO_COPYROUTE, NO_PLOT, TEMPORARY, actor.movement().mode(), NOT_STEALTH,
+						FORWARD, actor.actionPoints().current());
+				turn = static_cast<INT16>(CalculateActionTurningCost(&actor, tile, adjusted, gfPlotPathEndDirection));
+				cost += turn;
+			}
+			gubGlobalPathFlags = flags; gubNPCAPBudget = budget; gubNPCDistLimit = distance;
+			gfEstimatePath = estimate; gfPathAroundObstacles = around; gfPlotPathToExitGrid = exitGrid;
+			gfNPCCircularDistLimit = circular;
+			return cost;
+		};
+		auto preview = [&](TacticalEntityId who) {
+			TacticalFirstAidPreview value;
+			const auto patientState = [&] {
+				return std::make_tuple(patient.vitals().health(), patient.vitals().bleeding(), patient.position().gridNo(),
+					patient.position().direction(), patient.animationPlayback().state(), patient.service().hasProviders(),
+					patient.pendingAction().action());
+			};
+			const auto before = state();
+			const auto patientBefore = patientState();
+			const bool answered = PreviewTacticalFirstAid(id, who, value);
+			CHECK(answered && state() == before && patientState() == patientBefore,
+				"a first-aid preview walks, turns, treats and spends nothing");
+			return value;
+		};
+		using Refusal = TacticalFirstAidRefusal;
+		const INT16 begin = TacticalActorMedicalSession::beginActionPointCost(actor);
+		CHECK(begin == 7, "the begin is the crouch and the kit, as stock prices it");
+		// Two tiles diagonally: every straight neighbour of the patient is
+		// reached facing away from it, so stock's number includes a turn.
+		const INT32 farGrid = medicGrid + 2 + 2 * WORLD_COLS;
+		place(farGrid, 40, 12);
+		INT16 farTurn = 0;
+		INT32 farTile = NOWHERE;
+		const INT32 farCost = stockCursor(farGrid, farTurn, farTile);
+		const auto distant = preview(patientId);
+		CHECK(distant.computed && distant.priced && distant.refusal == Refusal::None && farTile != NOWHERE &&
+			distant.actionPointCost == farCost && farTurn > 0 && farCost > begin + farTurn &&
+			distant.actionPointsAvailable == actor.actionPoints().current(),
+			"the preview is stock's cursor number: the begin, the walk to stock's tile and the turn to the patient");
+		MoveToGridCommand walk{};
+		CHECK(PrepareDedicatedCoopFirstAidApproach(id, patientId, walk) && walk.destinationGrid == farTile,
+			"the walk-up goes to the tile the number was priced at");
+		// Beside the patient, facing away: no walk, the begin and the turn.
+		place(medicGrid + 1, 40, 12);
+		actor.position().direction() = actor.pathing().desiredDirection() = WEST;
+		INT16 nearTurn = 0;
+		INT32 nearTile = NOWHERE;
+		const INT32 nearCost = stockCursor(medicGrid + 1, nearTurn, nearTile);
+		const auto near_ = preview(patientId);
+		CHECK(nearTile == medicGrid && near_.priced && near_.refusal == Refusal::None &&
+			near_.actionPointCost == nearCost && nearCost == begin + nearTurn && nearTurn > 0,
+			"beside the patient stock's number is the begin and the turn to it");
+		// Self-aid: the medic's own tile and facing.
+		actor.vitals().health() = 60; actor.vitals().bleeding() = 5;
+		INT16 selfTurn = 0;
+		INT32 selfTile = NOWHERE;
+		const INT32 selfCost = stockCursor(medicGrid, selfTurn, selfTile);
+		const auto self = preview(id);
+		CHECK(selfTile == medicGrid && self.computed && self.priced && self.refusal == Refusal::None &&
+			self.actionPointCost == selfCost, "self-aid is priced on the medic's own tile, as stock's cursor does");
+		actor.vitals().health() = 80; actor.vitals().bleeding() = 0;
+		const auto selfHealthy = preview(id);
+		CHECK(selfHealthy.priced && selfHealthy.refusal == Refusal::NoNeed, "a healthy medic needs no first aid either");
+		// Stock's order: the body, the medic's skill, then bleeding and life.
+		patient.status().flags() |= SOLDIER_ROBOT;
+		actor.statistics().medical() = 0;
+		const auto robot = preview(patientId);
+		CHECK(robot.priced && robot.actionPointCost == nearCost && robot.refusal == Refusal::CannotTreat,
+			"the robot can't be treated, before anything about the medic, and stock's cursor still shows its number");
+		patient.status().flags() &= ~SOLDIER_ROBOT;
+		const auto unskilled = preview(patientId);
+		place(medicGrid + 1, 40, 0);
+		const auto unskilledResting = preview(patientId);
+		CHECK(unskilled.refusal == Refusal::NoMedicalSkill && unskilledResting.refusal == Refusal::NoMedicalSkill,
+			"a medic without medical skill can't treat, before anything about the patient");
+		actor.statistics().medical() = 40;
+		const auto resting = preview(patientId);
+		place(medicGrid + 1, 80, 0);
+		const auto healthy = preview(patientId);
+		patient.vitals().maximumHealth() = 10;
+		place(medicGrid + 1, 10, 0);
+		const auto frail = preview(patientId);
+		patient.vitals().maximumHealth() = 80;
+		CHECK(resting.refusal == Refusal::NeedsRest && healthy.refusal == Refusal::NoNeed &&
+			frail.priced && frail.refusal == Refusal::None,
+			"no bleeding below full life needs rest, at full life no aid, and stock lets a frail full-life merc through");
+		// G5: the walk-up and the begin refuse what stock's click refuses.
+		place(farGrid, 40, 0);
+		CHECK(!PrepareDedicatedCoopFirstAidApproach(id, patientId, walk), "no walk-up to a patient who needs rest");
+		place(farGrid, 10, 0);
+		CHECK(!PrepareDedicatedCoopFirstAidApproach(id, patientId, walk),
+			"no walk-up to a patient below OKLIFE who doesn't bleed: stock says rest");
+		place(farGrid, 80, 0);
+		CHECK(!PrepareDedicatedCoopFirstAidApproach(id, patientId, walk), "no walk-up to a healthy patient");
+		place(farGrid, 40, 12);
+		patient.status().flags() |= SOLDIER_ROBOT;
+		CHECK(!PrepareDedicatedCoopFirstAidApproach(id, patientId, walk), "no walk-up to the robot");
+		patient.status().flags() &= ~SOLDIER_ROBOT;
+		actor.statistics().medical() = 0;
+		CHECK(!PrepareDedicatedCoopFirstAidApproach(id, patientId, walk), "no walk-up for a medic without skill");
+		actor.statistics().medical() = 40;
+		// HandleItem's points: the begin and the walk, without the turn.
+		const INT16 initialPoints = actor.actionPoints().current();
+		actor.actionPoints().current() = static_cast<INT16>(farCost - farTurn);
+		const auto exact = preview(patientId);
+		actor.actionPoints().current() = static_cast<INT16>(farCost - farTurn - 1);
+		const auto short_ = preview(patientId);
+		CHECK(exact.priced && exact.refusal == Refusal::None && exact.actionPointCost > exact.actionPointsAvailable &&
+			short_.priced && short_.refusal == Refusal::TooFewPoints && short_.actionPointCost == farCost,
+			"turn-based, the click needs the begin and the walk; the number also counts the turn");
+		actor.actionPoints().current() = 0;
+		SetJa2TacticalCombatMode(false); SetJa2TacticalTurnBasedMode(false);
+		const auto realTime = preview(patientId);
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+		actor.actionPoints().current() = initialPoints;
+		CHECK(realTime.priced && realTime.refusal == Refusal::None, "in real time points never refuse first aid");
+		// No straight neighbour to treat from: no number, and stock's silence
+		// unless a refusal stands first.
+		const UINT8 straight[] = {NORTH, EAST, SOUTH, WEST};
+		for (const UINT8 direction : straight)
+			gubWorldMovementCosts[NewGridNo(farGrid, DirectionInc(direction))][direction][FIRST_LEVEL] = TRAVELCOST_OBSTACLE;
+		const auto walled = preview(patientId);
+		place(farGrid, 80, 0);
+		const auto walledHealthy = preview(patientId);
+		for (const UINT8 direction : straight)
+			gubWorldMovementCosts[NewGridNo(farGrid, DirectionInc(direction))][direction][FIRST_LEVEL] = TRAVELCOST_FLAT;
+		CHECK(walled.computed && !walled.priced && walled.refusal == Refusal::NoWay && walled.actionPointCost == 0 &&
+			walledHealthy.computed && !walledHealthy.priced && walledHealthy.refusal == Refusal::NoNeed,
+			"no tile beside the patient is no number and stock's silence, unless a refusal stands first");
+		// What only the authority refuses is left to it, unless stock's line
+		// stands first.
+		place(farGrid, 40, 12);
+		patient.assignment().current() = ON_DUTY;
+		const auto onDuty = preview(patientId);
+		place(farGrid, 80, 0);
+		const auto onDutyHealthy = preview(patientId);
+		patient.assignment().current() = 0;
+		place(farGrid, 40, 12);
+		patient.roster().team() = ENEMY_TEAM;
+		const auto enemy = preview(patientId);
+		patient.roster().team() = OUR_TEAM;
+		patient.position().level() = SECOND_LEVEL;
+		const auto upstairs = preview(patientId);
+		patient.position().level() = FIRST_LEVEL;
+		CHECK(!onDuty.computed && onDutyHealthy.computed && onDutyHealthy.refusal == Refusal::NoNeed &&
+			!enemy.computed && !upstairs.computed,
+			"a patient on duty, an enemy or one on another level is the authority's to refuse");
+		// Stock asks before a surgery; co-op asks nothing, so the preview
+		// leaves it to the authority, which keeps its earlier rule.
+		const BOOLEAN traits = gGameOptions.fNewTraitSystem;
+		const UINT8 surgeryTraits = gSkillTraitValues.ubDONumberTraitsNeededForSurgery;
+		const auto itemFlags = Item[7].usItemFlag2;
+		gGameOptions.fNewTraitSystem = TRUE;
+		gSkillTraitValues.ubDONumberTraitsNeededForSurgery = 0;
+		Item[7].usItemFlag2 |= ITEM_medicalkit;
+		patient.vitals().healableInjury() = 4000;
+		place(farGrid, 40, 0);
+		const auto surgery = preview(patientId);
+		const bool surgeryRefused = !PrepareDedicatedCoopFirstAidApproach(id, patientId, walk);
+		place(farGrid, 10, 0);
+		const bool surgeryPlainAid = PrepareDedicatedCoopFirstAidApproach(id, patientId, walk);
+		patient.vitals().healableInjury() = 0;
+		Item[7].usItemFlag2 = itemFlags;
+		gSkillTraitValues.ubDONumberTraitsNeededForSurgery = surgeryTraits;
+		gGameOptions.fNewTraitSystem = traits;
+		CHECK(!surgery.computed && surgeryRefused && surgeryPlainAid,
+			"a surgery stock would ask about is the authority's: plain aid below OKLIFE, nothing above it");
+		place(farGrid, 40, 12);
+		DeleteObj(&actor.inventory()[HANDPOS]);
+		const auto noKit = preview(patientId);
+		TacticalFirstAidPreview nobody;
+		CHECK(!noKit.computed && !PreviewTacticalFirstAid(TacticalEntityId{}, patientId, nobody) &&
+			!PreviewTacticalFirstAid(id, TacticalEntityId{}, nobody) && !nobody.computed,
+			"no kit is the authority's to refuse, and no medic or patient is no preview");
+		GetMapElement(patient.position().gridNo()).pStructureHead =
+			GetMapElement(patient.position().gridNo()).pStructureTail = nullptr;
+		GetMapElement(medicGrid).pStructureHead = GetMapElement(medicGrid).pStructureTail = nullptr;
+		CHECK(RemoveJa2ActiveTacticalActor(patientId) && ReleaseJa2TacticalEntity(patient),
+			"the patient leaves the overhead roster");
+		gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{4};
+	}
+
+	// In real time a player sends a walking merc elsewhere with a new click, as in
+	// stock: the new route goes on from the tile the merc is stepping onto, on
+	// either half of the stride, and the merc never goes on to the first goal.
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
+	for (const bool secondHalf : {false, true})
+	for (const bool running : {false, true})
+	{
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		const INT32 start = 16255, firstGoal = 15455, secondGoal = 15780;   // five tiles north; three tiles north and five east
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = start;
+		INT16 x = 0, y = 0;
+		ConvertGridNoToCenterCellXY(start, &x, &y);
+		actor.position().setWorldCoordinates(x, y);
+		actor.pathing().destinationX() = x; actor.pathing().destinationY() = y;
+		actor.renderBindings().faceIndex() = -1;
+		actor.animationPlayback().state() = STANDING;
+		const UINT16 mode = running ? RUNNING : WALKING;
+		CHECK(!TacticalActorRouteExecution::redirectable(actor), "a merc who stands is not on the way");
+		CHECK(dispatchTo(firstGoal, mode).status == SimulationCommandDispatchStatus::Applied &&
+			actor.animationPlayback().state() == mode && actor.pathing().pathSize() == 5, "the walk to the first goal starts");
+		const auto offCentre = [&] {
+			INT16 cx = 0, cy = 0;
+			ConvertGridNoToCenterCellXY(actor.position().gridNo(), &cx, &cy);
+			return actor.position().worldX() != cx || actor.position().worldY() != cy;
+		};
+		for (unsigned tick = 0; tick < 256; ++tick)
+		{
+			raisedTick();
+			if (actor.pathing().pathIndex() >= 1 && offCentre() &&
+				(actor.position().gridNo() == actor.pathing().destinationGrid()) == secondHalf) break;
+		}
+		const INT32 steppingOnto = actor.pathing().destinationGrid();
+		CHECK(TacticalActorRouteExecution::redirectable(actor) && offCentre() &&
+			(actor.position().gridNo() == steppingOnto) == secondHalf, "the merc is on the way, between two tiles");
+		const auto walking = state();
+		CHECK(!live.canBeginMoveToGrid(id, steppingOnto, mode, false, false) && state() == walking,
+			"the tile the merc steps onto is no new goal");
+		CHECK(live.canBeginMoveToGrid(id, secondGoal, mode, false, false) && state() == walking,
+			"a merc on the way takes a new goal, and asking changes nothing");
+		actor.movement().pauseMovement();
+		CHECK(live.canBeginMoveToGrid(id, secondGoal, mode, false, false), "nor does a frame of the stride that does not move matter");
+		actor.movement().resumeMovement();
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+		CHECK(!live.canBeginMoveToGrid(id, secondGoal, mode, false, false), "in a battle's turn the walk is finished first, as in stock");
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
+		const FLOAT beforeX = actor.position().worldX(), beforeY = actor.position().worldY();
+		CHECK(dispatchTo(secondGoal, mode).status == SimulationCommandDispatchStatus::Applied &&
+			actor.pathing().finalDestinationGrid() == secondGoal && actor.pathing().destinationGrid() == steppingOnto &&
+			actor.animationPlayback().state() == mode && actor.position().worldX() == beforeX &&
+			actor.position().worldY() == beforeY, "the new goal is taken in the middle of the stride, without a jump or a halt");
+		bool sawFirstGoal = false, stepsTouch = true;
+		INT32 last = actor.position().gridNo();
+		for (unsigned tick = 0; tick < 1024 && actor.position().gridNo() != secondGoal; ++tick)
+		{
+			raisedTick();
+			const INT32 now = actor.position().gridNo();
+			stepsTouch = stepsTouch && PythSpacesAway(last, now) <= 1;
+			sawFirstGoal = sawFirstGoal || now == firstGoal;
+			last = now;
+		}
+		for (unsigned tick = 0; tick < 64 && actor.animationPlayback().state() != STANDING; ++tick) raisedTick();
+		CHECK(actor.position().gridNo() == secondGoal && !offCentre() && !sawFirstGoal && stepsTouch &&
+			!TacticalActorRouteExecution::redirectable(actor), "the merc walks tile by tile to the new goal and stops there");
+		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "the redirected walk releases its tile");
+	}
+	// Stock's stance keys in real time change how a merc on the way goes on.
+	{
+		for (UINT16 animation : {UINT16(SWATTING), UINT16(CROUCHING)})
+		{
+			gubAnimSurfaceIndex[REGMALE][animation] = 0;
+			gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION;
+			gusAnimInst[animation][0] = 1;
+		}
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		const INT32 start = 16255, goal = 15455;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = start;
+		INT16 x = 0, y = 0;
+		ConvertGridNoToCenterCellXY(start, &x, &y);
+		actor.position().setWorldCoordinates(x, y);
+		actor.pathing().destinationX() = x; actor.pathing().destinationY() = y;
+		actor.renderBindings().faceIndex() = -1;
+		actor.animationPlayback().state() = STANDING;
+		CHECK(dispatchTo(goal, WALKING).status == SimulationCommandDispatchStatus::Applied, "the walk starts upright");
+		for (unsigned tick = 0; tick < 256 && actor.pathing().pathIndex() < 2; ++tick) raisedTick();
+		const INT32 steppingOnto = actor.pathing().destinationGrid();
+		const UINT16 steps = actor.pathing().pathSize(), taken = actor.pathing().pathIndex();
+		CHECK(TacticalActorRouteExecution::redirectable(actor), "the merc is on the way");
+		BeginSimulationCommandFrameBudget(++frame, 1);
+		CHECK(TryDispatchSimulationCommandNow(SimulationCommand{ChangeStanceCommand{id, ANIM_CROUCH,
+				SimulationCommandSource::NetworkPeer, TacticalEventPolicy::LocalOnly,
+				TacticalCommandAuthorityPolicy::DedicatedCoop}}).status == SimulationCommandDispatchStatus::Applied &&
+			actor.animationPlayback().state() == START_SWAT && actor.movement().mode() == SWATTING &&
+			actor.pathing().finalDestinationGrid() == goal && actor.pathing().destinationGrid() == steppingOnto &&
+			actor.pathing().pathSize() == steps && actor.pathing().pathIndex() == taken,
+			"crouching on the way keeps the route and goes on crouched");
+		for (unsigned tick = 0; tick < 1024 && actor.animationPlayback().state() != CROUCHING; ++tick) raisedTick();
+		CHECK(actor.position().gridNo() == goal && actor.animationPlayback().state() == CROUCHING &&
+			!TacticalActorRouteExecution::redirectable(actor), "the merc arrives crouched at the same goal");
+		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "the crouched walk releases its tile");
+		// The same while the merc turns around on the spot for a new goal behind
+		// them, and on a frame of the stride that does not move.
+		for (const bool turning : {true, false})
+		{
+			actor.animationCache().reset(); actor = stopped;
+			actor.movement().clearDelay();
+			actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+			actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = start;
+			actor.position().setWorldCoordinates(x, y);
+			actor.pathing().destinationX() = x; actor.pathing().destinationY() = y;
+			actor.renderBindings().faceIndex() = -1;
+			actor.animationPlayback().state() = STANDING;
+			CHECK(dispatchTo(goal, WALKING).status == SimulationCommandDispatchStatus::Applied, "the walk starts upright again");
+			for (unsigned tick = 0; tick < 256 && actor.pathing().pathIndex() < 3; ++tick) raisedTick();
+			if (turning)
+			{
+				CHECK(dispatchTo(start, WALKING).status == SimulationCommandDispatchStatus::Applied &&
+					actor.pathing().finalDestinationGrid() == start, "the merc is sent back");
+				bool turns = false;
+				for (unsigned tick = 0; tick < 64 && !turns; ++tick)
+				{
+					raisedTick();
+					turns = actor.pathing().desiredDirection() != actor.position().direction() || actor.position().direction() == SOUTH;
+				}
+				CHECK(turns && actor.position().gridNo() != start, "and turns around at the end of the step");
+			}
+			else
+				actor.movement().pauseMovement();
+			const INT32 wayTo = actor.pathing().finalDestinationGrid();
+			BeginSimulationCommandFrameBudget(++frame, 1);
+			CHECK(TryDispatchSimulationCommandNow(SimulationCommand{ChangeStanceCommand{id, ANIM_CROUCH,
+					SimulationCommandSource::NetworkPeer, TacticalEventPolicy::LocalOnly,
+					TacticalCommandAuthorityPolicy::DedicatedCoop}}).status == SimulationCommandDispatchStatus::Applied &&
+				actor.pathing().finalDestinationGrid() == wayTo && actor.movement().mode() == SWATTING,
+				"crouching in a turn or between two steps keeps the way too");
+			for (unsigned tick = 0; tick < 1024 && actor.animationPlayback().state() != CROUCHING; ++tick) raisedTick();
+			CHECK(actor.position().gridNo() == wayTo && actor.animationPlayback().state() == CROUCHING, "and the merc gets there crouched");
+			CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "this walk releases its tile too");
+		}
+	}
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+
+	CHECK(RemoveJa2ActiveTacticalActor(id), "arrival actor leaves overhead roster");
+	MemFree(gubGridNoMarkers); gubGridNoMarkers = nullptr;
+	actor.animationCache().reset(); gAnimSurfaceDatabase[0] = savedSurface;
+	ShutDownPathAI(); MemFree(gubWorldMovementCosts); gubWorldMovementCosts = nullptr; ReleaseWorldTileMap();
+	ShutdownFileManager(); vfs::CVirtualFileSystem::shutdownVFS();
+	std::error_code ignored; std::filesystem::remove_all(fixtureRoot, ignored);
+	std::printf("native co-op move preflight: %d failures\n", failures);
+	return failures ? 1 : 0;
+}

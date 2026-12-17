@@ -36,6 +36,7 @@
 #include "Luaglobal.h"
 #include "LuaInitNPCs.h"
 #include "SaveLoadGame.h"
+#include "DedicatedCampaignSaveBridge.h"
 #include "GameContext.h"
 #include "CampaignMercenaryPolicy.h"
 #include "GameSettings.h"
@@ -162,6 +163,8 @@ CHAR16	zString[128];
 
 	// WANNE: This check should avoid the resaving of a loaded auto-save game, when entering tactical
 	BOOLEAN doAutoSave = TRUE;
+	if (IsDedicatedCampaignPersistenceRequested())
+		doAutoSave = FALSE;
 	if (lastLoadedSaveGameDay == GetWorldDay() && lastLoadedSaveGameHour == GetWorldHour() )
 	{
 		doAutoSave = FALSE;
@@ -450,7 +453,23 @@ void HourlyLarryUpdate()
 										else
 										{
 											std::vector<INT16> shuffledRiskDrugItems = riskDrugItems;
-											std::shuffle(shuffledRiskDrugItems.begin(), shuffledRiskDrugItems.end(), std::mt19937{ std::random_device{}() });
+											if (GetGameSimulationRandomSource() != nullptr)
+											{
+												for (std::size_t remaining =
+													shuffledRiskDrugItems.size(); remaining > 1;
+													--remaining)
+												{
+													std::swap(shuffledRiskDrugItems[remaining - 1],
+														shuffledRiskDrugItems[Random(
+															static_cast<UINT32>(remaining))]);
+												}
+											}
+											else
+											{
+												std::shuffle(shuffledRiskDrugItems.begin(),
+													shuffledRiskDrugItems.end(),
+													std::mt19937{ std::random_device{}() });
+											}
 											for (INT16 sItemId : shuffledRiskDrugItems)
 											{
 												if (sItemId < MAXITEMS && Item[sItemId].usItemClass & (IC_KIT | IC_MISC) && GetCurrentBalance() >= Item[sItemId].usPrice)

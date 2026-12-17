@@ -1,4 +1,6 @@
 #include "Map Screen Interface.h"
+#include "DedicatedCoopBattleNotice.h"
+#include "DedicatedServerOptions.h"
 #include "CampaignLaptopCommunicationsPolicy.h"
 #include "CampaignMapScreenPolicy.h"
 #include "GameContext.h"
@@ -7,6 +9,7 @@
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 #include <array>
+#include <cstdio>
 	#include "Map Screen Interface Map.h"
 	#include "Render Dirty.h"
 	#include "Font Control.h"
@@ -5533,8 +5536,43 @@ void AddDisplayBoxToWaitingQueue( void )
 }
 
 
+// Dedicated co-op has no map-screen panel to click: the stock update box
+// pause-locks the campaign (the clock and every time request) until a click
+// that never comes. The server reports the update instead and keeps stock's
+// interruption of time compression; the players run time again themselves.
+static bool DedicatedCoopSkipsUpdateBox()
+{
+	const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
+	return dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop;
+}
+
+static void SkipUpdateBoxForDedicatedCoop()
+{
+	char names[256] = "";
+	size_t used = 0;
+	for (MapScreenUpdateActorEntry& entry : gMapScreenUpdateActors)
+	{
+		const TacticalActor* const merc = entry.actor.resolve();
+		if (!merc) continue;
+		const int written = std::snprintf(names + used, sizeof(names) - used, "%s%ls",
+			used ? ", " : "", gMercProfiles[merc->identity().profile()].zNickname);
+		if (written < 0 || static_cast<size_t>(written) >= sizeof(names) - used) break;
+		used += static_cast<size_t>(written);
+	}
+	std::printf("[dedicated] assignment update (reason %d): %s; time compression stopped, no pause lock\n",
+		static_cast<int>(iReasonForSoldierUpDate), used ? names : "nobody");
+	std::fflush(stdout);
+	ResetSoldierUpdateBox();
+	StopTimeCompression();
+}
+
 void ShowUpdateBox( void )
 {
+	if ( DedicatedCoopSkipsUpdateBox() )
+	{
+		SkipUpdateBoxForDedicatedCoop();
+		return;
+	}
 	// we want to show the box
 	fShowUpdateBox = TRUE;
 }
@@ -6046,7 +6084,7 @@ void CreateDestroyTheUpdateBox( void )
 	if( ( fCreated == FALSE ) && ( fShowUpdateBox == TRUE ) )
 	{
 
-		if( GetNumberOfMercsInUpdateList( ) == 0 )
+		if( GetNumberOfMercsInUpdateList( ) == 0 || DedicatedCoopSkipsUpdateBox() )
 		{
 			ResetSoldierUpdateBox();
 			fShowUpdateBox = FALSE;
@@ -6236,6 +6274,11 @@ void EndUpdateBox( BOOLEAN fContinueTimeCompression )
 
 void SetUpdateBoxFlag( BOOLEAN fFlag )
 {
+	if ( fFlag && DedicatedCoopSkipsUpdateBox() )
+	{
+		SkipUpdateBoxForDedicatedCoop();
+		return;
+	}
 	// set the flag
 	fShowUpdateBox = fFlag;
 	return;
@@ -6511,7 +6554,7 @@ BOOLEAN NotifyPlayerWhenEnemyTakesControlOfImportantSector( INT16 sSectorX, INT1
 		swprintf( sStringB, pMapErrorString[ 15 ], sString );
 
 		// put up the message informing the player of the event
-		DoScreenIndependantMessageBox( sStringB, MSG_BOX_FLAG_OK, MapScreenDefaultOkBoxCallback );
+		if (!DeferDedicatedCoopWorldlessSectorLoss(sSectorX, sSectorY, bSectorZ)) DoScreenIndependantMessageBox( sStringB, MSG_BOX_FLAG_OK, MapScreenDefaultOkBoxCallback );
 		return( TRUE );
 	}
 
@@ -6533,7 +6576,7 @@ BOOLEAN NotifyPlayerWhenEnemyTakesControlOfImportantSector( INT16 sSectorX, INT1
 			swprintf( sStringB, pMapErrorString[ 16 ], sString, sStringC );
 
 			// put up the message informing the player of the event
-			DoScreenIndependantMessageBox( sStringB, MSG_BOX_FLAG_OK, MapScreenDefaultOkBoxCallback );
+			if (!DeferDedicatedCoopWorldlessSectorLoss(sSectorX, sSectorY, bSectorZ)) DoScreenIndependantMessageBox( sStringB, MSG_BOX_FLAG_OK, MapScreenDefaultOkBoxCallback );
 			return( TRUE );
 		}
 	}
@@ -6552,8 +6595,9 @@ BOOLEAN NotifyPlayerWhenEnemyTakesControlOfImportantSector( INT16 sSectorX, INT1
 		{
 			HandleDisplayingOfPlayerLostDialogue( );
 		}
+		if (DeferDedicatedCoopBattleSectorLoss(sSectorX, sSectorY, bSectorZ)) return TRUE;
 		// put up the message informing the player of the event
-		DoScreenIndependantMessageBox( sStringB, MSG_BOX_FLAG_OK, MapScreenDefaultOkBoxCallback );
+		if (!DeferDedicatedCoopWorldlessSectorLoss(sSectorX, sSectorY, bSectorZ)) DoScreenIndependantMessageBox( sStringB, MSG_BOX_FLAG_OK, MapScreenDefaultOkBoxCallback );
 		return( TRUE );
 	}
 
@@ -6572,7 +6616,7 @@ BOOLEAN NotifyPlayerWhenEnemyTakesControlOfImportantSector( INT16 sSectorX, INT1
 	swprintf( sString, pMapErrorString[ 17 ], sStringA );
 
 	// put up the message box
-	DoScreenIndependantMessageBox( sString, MSG_BOX_FLAG_OK, NULL );
+	if (!DeferDedicatedCoopWorldlessSectorLoss(sSectorX, sSectorY, bSectorZ)) DoScreenIndependantMessageBox( sString, MSG_BOX_FLAG_OK, NULL );
 
 	return( TRUE );
 }
@@ -6631,7 +6675,61 @@ void NotifyPlayerOfInvasionByEnemyForces( INT16 sSectorX, INT16 sSectorY, INT8 b
 }
 
 
-BOOLEAN CanCharacterMoveInStrategic( TacticalActor *pSoldier, INT8 *pbErrorNumber )
+// Stock: if in L12 museum, and the museum alarm went off, and Eldin still around?
+static BOOLEAN MuseumHoldsCharacter( TacticalActor *pSoldier )
+{
+	if ( ( pSoldier->deployment().sectorX() == 12 ) && ( pSoldier->deployment().sectorY() == MAP_ROW_L ) && ( pSoldier->deployment().sectorZ() == 0 ) &&
+			( !pSoldier->deployment().isBetweenSectors() ) && gMercProfiles[ ELDIN ].bMercStatus != MERC_IS_DEAD )
+	{
+		//DBrot: More Rooms
+		SoldierID	/*ubRoom,*/ cnt;
+		UINT16 usRoom;
+		TacticalActor * pSoldier2;
+		if ( InARoom( pSoldier->position().gridNo(), &usRoom ) && usRoom >= 22 && usRoom <= 41 )
+		{
+			cnt = gTacticalStatus.Team[ gbPlayerNum ].bFirstID;
+
+			for ( ; cnt <= gTacticalStatus.Team[ gbPlayerNum ].bLastID; ++cnt)
+			{
+				pSoldier2 = GetJa2SoldierRepository().resolve(cnt);
+				if ( pSoldier2->roster().active() )
+				{
+					if ( FindObj( pSoldier2, CHALICE ) != ITEM_NOT_FOUND )
+					{
+						return( TRUE );
+					}
+				}
+			}
+		}
+	}
+	return( FALSE );
+}
+
+// Whether the merc stands on the loaded map, so that its room table tells the merc's room.
+static bool OnLoadedMap( TacticalActor *pSoldier )
+{
+	return IsJa2TacticalWorldLoaded() && gusWorldRoomInfo &&
+		pSoldier->deployment().sectorX() == gWorldSectorX && pSoldier->deployment().sectorY() == gWorldSectorY &&
+		pSoldier->deployment().sectorZ() == gbWorldSectorZ &&
+		pSoldier->position().gridNo() >= 0 && pSoldier->position().gridNo() < WORLD_MAX;
+}
+
+BOOLEAN RefuseToLeaveMuseumWithChalice()
+{
+	for ( SoldierID cnt = gTacticalStatus.Team[ gbPlayerNum ].bFirstID; cnt <= gTacticalStatus.Team[ gbPlayerNum ].bLastID; ++cnt )
+	{
+		TacticalActor *pSoldier = GetJa2SoldierRepository().resolve( cnt );
+		if ( pSoldier && pSoldier->roster().active() && pSoldier->vitals().health() >= OKLIFE && OnLoadedMap( pSoldier ) &&
+			MuseumHoldsCharacter( pSoldier ) )
+		{
+			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", pMapErrorString[ 34 ] );
+			return( TRUE );
+		}
+	}
+	return( FALSE );
+}
+
+static BOOLEAN CanCharacterMoveInStrategicInternal( TacticalActor *pSoldier, INT8 *pbErrorNumber, bool readOnly, INT8 *pbSentence = nullptr )
 {
 	INT16 sSector = 0;
 	BOOLEAN fProblemExists = FALSE;
@@ -6719,7 +6817,8 @@ BOOLEAN CanCharacterMoveInStrategic( TacticalActor *pSoldier, INT8 *pbErrorNumbe
 		// dead?
 		if ( pSoldier->vitals().health() <= 0 )
 		{
-			swprintf( gsCustomErrorString, pMapErrorString[ 35 ], pSoldier->identity().name() );
+			if (pbSentence) *pbSentence = 35;
+			if (!readOnly) swprintf( gsCustomErrorString, pMapErrorString[ 35 ], pSoldier->identity().name() );
 			*pbErrorNumber = -99;	// customized error message!
 			return( FALSE );
 		}
@@ -6727,7 +6826,8 @@ BOOLEAN CanCharacterMoveInStrategic( TacticalActor *pSoldier, INT8 *pbErrorNumbe
 		// too injured?
 		if ( pSoldier->vitals().health() < OKLIFE )
 		{
-			swprintf( gsCustomErrorString, pMapErrorString[ 33 ], pSoldier->identity().name() );
+			if (pbSentence) *pbSentence = 33;
+			if (!readOnly) swprintf( gsCustomErrorString, pMapErrorString[ 33 ], pSoldier->identity().name() );
 			*pbErrorNumber = -99;	// customized error message!
 			return( FALSE );
 		}
@@ -6775,31 +6875,13 @@ BOOLEAN CanCharacterMoveInStrategic( TacticalActor *pSoldier, INT8 *pbErrorNumbe
 	}
 
 	// if in L12 museum, and the museum alarm went off, and Eldin still around?
-	if ( ( pSoldier->deployment().sectorX() == 12 ) && ( pSoldier->deployment().sectorY() == MAP_ROW_L ) && ( pSoldier->deployment().sectorZ() == 0 ) &&
-			( !pSoldier->deployment().isBetweenSectors() ) && gMercProfiles[ ELDIN ].bMercStatus != MERC_IS_DEAD )
+	// Off the loaded map nobody stands in a room, and a passive query must not
+	// read a null or unrelated world's room table. The co-op server asks the
+	// rule before it unloads the sector (RefuseToLeaveMuseumWithChalice).
+	if ( ( !readOnly || OnLoadedMap( pSoldier ) ) && MuseumHoldsCharacter( pSoldier ) )
 	{
-		//DBrot: More Rooms
-		SoldierID	/*ubRoom,*/ cnt;
-		UINT16 usRoom;
-		TacticalActor * pSoldier2;
-
-		if ( InARoom( pSoldier->position().gridNo(), &usRoom ) && usRoom >= 22 && usRoom <= 41 )
-		{
-			cnt = gTacticalStatus.Team[ gbPlayerNum ].bFirstID;
-
-			for ( ; cnt <= gTacticalStatus.Team[ gbPlayerNum ].bLastID; ++cnt)
-			{
-				pSoldier2 = GetJa2SoldierRepository().resolve(cnt);
-				if ( pSoldier2->roster().active() )
-				{
-					if ( FindObj( pSoldier2, CHALICE ) != ITEM_NOT_FOUND )
-					{
-						*pbErrorNumber = 34;
-						return( FALSE );
-					}
-				}
-			}
-		}
+		*pbErrorNumber = 34;
+		return( FALSE );
 	}
 
 	// on assignment, other than just in a VEHICLE?
@@ -6811,10 +6893,11 @@ BOOLEAN CanCharacterMoveInStrategic( TacticalActor *pSoldier, INT8 *pbErrorNumbe
 
 	// if he's walking/driving, and so tired that he would just stop the group anyway in the next sector,
 	// or already asleep and can't be awakened
-	if ( PlayerSoldierTooTiredToTravel( pSoldier ) )
+	if ( readOnly ? PlayerSoldierTooTiredToTravelWithoutSideEffects(pSoldier) : PlayerSoldierTooTiredToTravel(pSoldier) )
 	{
 		// too tired
-		swprintf( gsCustomErrorString, pMapErrorString[ 43 ], pSoldier->identity().name() );
+		if (pbSentence) *pbSentence = 43;
+		if (!readOnly) swprintf( gsCustomErrorString, pMapErrorString[ 43 ], pSoldier->identity().name() );
 		*pbErrorNumber = -99;	// customized error message!
 		return( FALSE );
 	}
@@ -6840,11 +6923,13 @@ BOOLEAN CanCharacterMoveInStrategic( TacticalActor *pSoldier, INT8 *pbErrorNumbe
 			// are they male or female
 			if( gMercProfiles[ pSoldier->identity().profile() ].bSex == MALE )
 			{
-				swprintf( gsCustomErrorString, L"%s %s", pSoldier->identity().name() ,pMapErrorString[ 6 ] );
+				if (pbSentence) *pbSentence = 6;
+				if (!readOnly) swprintf( gsCustomErrorString, L"%s %s", pSoldier->identity().name() ,pMapErrorString[ 6 ] );
 			}
 			else
 			{
-				swprintf( gsCustomErrorString, L"%s %s", pSoldier->identity().name() ,pMapErrorString[ 7 ] );
+				if (pbSentence) *pbSentence = 7;
+				if (!readOnly) swprintf( gsCustomErrorString, L"%s %s", pSoldier->identity().name() ,pMapErrorString[ 7 ] );
 			}
 
 			*pbErrorNumber = -99;	// customized error message!
@@ -6872,7 +6957,8 @@ BOOLEAN CanCharacterMoveInStrategic( TacticalActor *pSoldier, INT8 *pbErrorNumbe
 	if ( fProblemExists )
 	{
 		// inform user this specific merc cannot be moved out of the sector
-		swprintf( gsCustomErrorString, pMapErrorString[ 29 ], pSoldier->identity().name() );
+		if (pbSentence) *pbSentence = 29;
+		if (!readOnly) swprintf( gsCustomErrorString, pMapErrorString[ 29 ], pSoldier->identity().name() );
 		*pbErrorNumber = -99;	// customized error message!
 		return( FALSE );
 	}
@@ -6881,6 +6967,18 @@ BOOLEAN CanCharacterMoveInStrategic( TacticalActor *pSoldier, INT8 *pbErrorNumbe
 	return( TRUE );
 }
 
+
+BOOLEAN CanCharacterMoveInStrategic( TacticalActor *pSoldier, INT8 *pbErrorNumber )
+{
+	return CanCharacterMoveInStrategicInternal(pSoldier, pbErrorNumber, false);
+}
+
+BOOLEAN CanCharacterMoveInStrategicWithoutSideEffects( TacticalActor *pSoldier, INT8 *pbErrorNumber, INT8 *pbSentence )
+{
+	if (!pSoldier || !pSoldier->roster().active() || !pbErrorNumber) return FALSE;
+	*pbErrorNumber = 0;
+	return CanCharacterMoveInStrategicInternal(pSoldier, pbErrorNumber, true, pbSentence);
+}
 
 BOOLEAN CanEntireMovementGroupMercIsInMove( TacticalActor *pSoldier, INT8 *pbErrorNumber )
 {

@@ -2,6 +2,7 @@
 #define __STRATMAP_H
 // this file is for manipulation of the strategic map structure
 #include "types.h"
+#include <cstddef>
 #include "FileMan.h"
 
 #include "mapscreen.h"
@@ -117,7 +118,16 @@ void GetShortSectorString( INT16 sMapX,INT16 sMapY, CHAR16 *sString );
 void GetLoadedSectorString( CHAR16 *pString );
 
 // This will get an ID string like A9- OMERTA...
-void GetSectorIDString( INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ , CHAR16 *zString, BOOLEAN fDetailed );
+// Pointer callers must state their writable capacity; array callers retain
+// the ordinary API and infer the exact extent, including the terminator.
+void GetSectorIDString(INT16 x, INT16 y, INT8 z, CHAR16* text,
+    std::size_t capacity, BOOLEAN detailed);
+template <std::size_t N>
+inline void GetSectorIDString(INT16 x, INT16 y, INT8 z,
+    CHAR16 (&text)[N], BOOLEAN detailed)
+{
+    GetSectorIDString(x, y, z, text, N, detailed);
+}
 
 void GetMapFileName(INT16 sMapX, INT16 sMapY, INT8 bSectorZ,
 	CHAR8 *bString, size_t stringCapacity,
@@ -165,6 +175,12 @@ BOOLEAN SectorIsPartOfTown( INT8 bTownId, INT16 sSectorX, INT16 sSectorY );
 //BOOLEAN IsThereAnyOneInThisTown( UINT8 ubTownId );
 
 
+// The map-edge band of SoldierOKForSectorExit for a ground-floor grid (also the
+// co-op client's exit-arrow preflight).
+BOOLEAN GridNoNearSectorExitEdge( INT32 sGridNo, INT8 bExitDirection );
+// Stock's insertion values for a merc arriving across a map edge (the opposite
+// edge's code) or through the exit grid at sAdditionalData (direction 255).
+UINT8 SetInsertionDataFromAdjacentMoveDirection( TacticalActor *pSoldier, UINT8 ubTacticalDirection, INT32 sAdditionalData );
 BOOLEAN SoldierOKForSectorExit( TacticalActor * pSoldier, INT8 bExitDirection, INT32 usAdditionalData );//dnl ch56 151009
 BOOLEAN OKForSectorExit( INT8 bExitDirection, INT32 usAdditionalData, UINT32 *puiTraverseTimeInMinutes );//dnl ch56 151009
 void SetupNewStrategicGame( );
@@ -191,7 +207,11 @@ void HandleQuestCodeOnSectorEntry( INT16 sNewSectorX, INT16 sNewSectorY, INT8 bN
 void HandleSoldierLeavingSectorByThemSelf( TacticalActor *pSoldier );
 
 BOOLEAN CheckAndHandleUnloadingOfCurrentWorld();
+// Dedicated co-op post-victory return. Bypasses only the ordinary live-player
+// occupancy refusal and otherwise uses the exact native cold-unload path.
+BOOLEAN UnloadCurrentWorldForDedicatedCoopPostCombatReturn();
 
+BOOLEAN UnloadCurrentWorldForDedicatedCoopPeacefulReturn();
 // number of SAM sites under player control
 INT32 GetNumberOfSAMSitesUnderPlayerControl( void );
 

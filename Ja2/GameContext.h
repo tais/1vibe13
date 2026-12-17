@@ -5,6 +5,7 @@
 #include "GameSettings.h"
 #include "GameCapabilities.h"
 #include "SoldierRepository.h"
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <Engine/Adapters/JA2/EngineRuntime.h>
@@ -20,9 +21,11 @@ class GameContext
 public:
 	GameContext(GAME_SETTINGS& settings, GAME_OPTIONS& options, GameCapabilities capabilities = {},
 	            EngineServices services = EngineServices::defaults(),
-	            PackageEventSink& packageEvents = NullPackageEventSink::instance())
+	            PackageEventSink& packageEvents = NullPackageEventSink::instance(),
+	            std::uint64_t packageRandomSeed = 0)
 		: settings_(settings), options_(options), capabilities_(capabilities),
-		  runtime_(makeRuntimeOptions(capabilities), services, packageEvents),
+		  runtime_(makeRuntimeOptions(capabilities, packageRandomSeed), services,
+		           packageEvents),
 		  campaignSimulation_(runtime_.campaignClockScheduler())
 	{
 	}
@@ -107,19 +110,33 @@ public:
 		return runtime_.runtimeSession().shutdownPackages();
 	}
 	PackageCatalogSnapshot packageCatalog() const { return runtime_.packageCatalog(); }
-	PackageSaveStateCaptureResult capturePackageSaveState() noexcept
+	PackageSaveStateCaptureResult capturePackageSaveState(
+		PackageSaveRandomPolicy randomPolicy =
+			PackageSaveRandomPolicy::AllowAndRollback) noexcept
 	{
-		return runtime_.capturePackageSaveState();
+		return runtime_.capturePackageSaveState(randomPolicy);
 	}
 	PackageSaveStateLoadResult validatePackageSaveState(
-		const PackageSaveStateSnapshot& snapshot) const noexcept
+		const PackageSaveStateSnapshot& snapshot,
+		PackageSaveRandomPolicy randomPolicy =
+			PackageSaveRandomPolicy::AllowAndRollback) const noexcept
 	{
-		return runtime_.validatePackageSaveState(snapshot);
+		return runtime_.validatePackageSaveState(snapshot, randomPolicy);
 	}
 	PackageSaveStateLoadResult restorePackageSaveState(
-		const PackageSaveStateSnapshot& snapshot) noexcept
+		const PackageSaveStateSnapshot& snapshot,
+		PackageSaveRandomPolicy randomPolicy =
+			PackageSaveRandomPolicy::AllowAndRollback) noexcept
 	{
-		return runtime_.restorePackageSaveState(snapshot);
+		return runtime_.restorePackageSaveState(snapshot, randomPolicy);
+	}
+	PackageRandomTransaction beginPackageRandomTransaction() noexcept
+	{
+		return runtime_.beginPackageRandomTransaction();
+	}
+	bool hasActiveStatefulPackageSaveState() const noexcept
+	{
+		return runtime_.hasActiveStatefulPackageSaveState();
 	}
 	PackageSaveArchiveService& packageSaveArchives()
 	{
@@ -220,10 +237,12 @@ private:
 		if (capabilities.isEditor()) result.add(GameCapability::ApplicationMapEditor);
 		return result;
 	}
-	static EngineHostOptions makeRuntimeOptions(GameCapabilities capabilities)
+	static EngineHostOptions makeRuntimeOptions(GameCapabilities capabilities,
+		std::uint64_t packageRandomSeed)
 	{
 		EngineHostOptions options;
 		options.hostCapabilities = makeHostCapabilities(capabilities);
+		options.packageRandomSeed = packageRandomSeed;
 		return options;
 	}
 

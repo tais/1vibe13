@@ -19,6 +19,41 @@
 
 UINT8 gubReinforcementMinEnemyStaticGroupSize = 12;
 UINT32 guiMilitiaReinforceTurn = 0, guiMilitiaArrived = 0;//dnl ch68 090913
+extern UINT32 guiArrived;
+
+TacticalReinforcementSaveState CaptureTacticalReinforcementState() noexcept
+{
+	return {guiTurnCnt, guiReinforceTurn, guiArrived,
+		guiMilitiaReinforceTurn, guiMilitiaArrived};
+}
+
+void RestoreTacticalReinforcementStateAfterLoad(
+	const TacticalReinforcementSaveState* saved) noexcept
+{
+	if (saved)
+	{
+		guiTurnCnt = saved->turnCounter;
+		guiReinforceTurn = saved->enemyTurn;
+		guiArrived = saved->enemyArrived;
+		guiMilitiaReinforceTurn = saved->militiaTurn;
+		guiMilitiaArrived = saved->militiaArrived;
+		return;
+	}
+	// Saves predating RINF keep the exact historical conditional draws.
+	if(guiReinforceTurn)
+		guiReinforceTurn = guiTurnCnt + gGameExternalOptions.sMinDelayEnemyReinforcements/2 + Random(gGameExternalOptions.sRndDelayEnemyReinforcements+1);
+	if(guiMilitiaReinforceTurn)
+		guiMilitiaReinforceTurn = guiTurnCnt + gGameExternalOptions.sMinDelayMilitiaReinforcements/2 + Random(gGameExternalOptions.sRndDelayMilitiaReinforcements+1);
+}
+
+void ResetTacticalReinforcementState() noexcept
+{
+	guiTurnCnt = 0;
+	guiReinforceTurn = 0;
+	guiArrived = 0;
+	guiMilitiaReinforceTurn = 0;
+	guiMilitiaArrived = 0;
+}
 
 void GetNumberOfEnemiesInFiveSectors( INT16 sSectorX, INT16 sSectorY, UINT16 *pubNumAdmins, UINT16 *pubNumTroops, UINT16 *pubNumElites, UINT16 *pubNumRobots, UINT16 *pubNumTanks, UINT16 *pubNumJeeps )
 {

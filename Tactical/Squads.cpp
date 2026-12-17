@@ -13,6 +13,7 @@
 #include "TacticalActorStateFlags.h"
 #include "Soldier Profile Constants.h"
 	#include "Interface.h"
+#include "Interface Control.h"
 	#include "Vehicles.h"
 	#include "Map Screen Helicopter.h"
 	#include "Soldier Profile.h"
@@ -589,7 +590,11 @@ BOOLEAN RemoveCharacterFromSquads( TacticalActor *pCharacter )
 
 				//if we are not loading a saved game
 				// OJW - 20090427 - fix bug leaving gamescree/tactical for MAIN_MENU
-				if( !(gTacticalStatus.uiFlags & LOADING_SAVED_GAME ) && GetCurrentScreen() == GAME_SCREEN && GetPendingNewScreen() != MAINMENU_SCREEN )
+				// A merc who quits in the loaded sector goes from a box over it: without this
+				// they stay selected, and the tactical UI's next frame reads nobody.
+				const bool fInTactical = GetCurrentScreen() == GAME_SCREEN ||
+					( GetCurrentScreen() == MSG_BOX_SCREEN && !( guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN ) );
+				if( !(gTacticalStatus.uiFlags & LOADING_SAVED_GAME ) && fInTactical && GetPendingNewScreen() != MAINMENU_SCREEN )
 				{
 					UpdateCurrentlySelectedMerc( pCharacter, ( INT8 )iCounterA );
 				}

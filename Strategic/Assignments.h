@@ -225,6 +225,8 @@ typedef struct TOWN_TRAINER_TYPE
 
 // can this character be assigned as a doctor?
 BOOLEAN CanCharacterDoctor( TacticalActor *pCharacter );
+// able to doctor but for a medical kit (the assignment menu's yellow Doctor line)
+BOOLEAN CanCharacterDoctorButDoesntHaveMedKit( TacticalActor *pSoldier );
 
 // can this character doctor militia (assignmentwise)?
 BOOLEAN CanCharacterDoctorMilitia( TacticalActor *pSoldier );
@@ -245,6 +247,12 @@ BOOLEAN CanCharacterExplore( TacticalActor *pSoldier );
 
 // can this character be assigned as a repairman?
 BOOLEAN CanCharacterRepair( TacticalActor *pCharacter );
+// able to repair but for a tool kit (the assignment menu's yellow Repair line)
+BOOLEAN CanCharacterRepairButDoesntHaveARepairkit( TacticalActor *pSoldier );
+// anything to repair in any pass (the repair menu's Items line)
+BOOLEAN DoesCharacterHaveAnyItemsToRepairInAnyPass( TacticalActor *pSoldier );
+// The squad box lists squads 0 to this one (S2d: the co-op server sends it).
+UINT32 GetLastSquadListedInSquadMenu( void );
 
 // can character be patient?
 BOOLEAN CanCharacterPatient( TacticalActor *pCharacter );
@@ -252,6 +260,9 @@ BOOLEAN CanCharacterPatient( TacticalActor *pCharacter );
 // can character train militia?
 BOOLEAN CanCharacterDrillMilitia( TacticalActor *pSoldier, BOOLEAN aErrorReport = FALSE );
 BOOLEAN CanCharacterTrainMilitia( TacticalActor *pCharacter );
+// The basic merc and sector checks (S2e: the co-op server shades stock's
+// militia box with it).
+BOOLEAN BasicCanCharacterTrainMilitia( TacticalActor *pCharacter );
 
 BOOLEAN CanCharacterTrainWorkers( TacticalActor *pSoldier );
 
@@ -272,6 +283,9 @@ BOOLEAN CanCharacterOnDuty( TacticalActor *pCharacter );
 BOOLEAN CanCharacterSleep( TacticalActor *pCharacter, BOOLEAN fExplainWhyNot );
 
 BOOLEAN CanCharacterBeAwakened( TacticalActor *pSoldier, BOOLEAN fExplainWhyNot );
+// Eligibility queries must not mark fatigue collapse or display GUI errors.
+BOOLEAN CanCharacterBeAwakenedWithoutSideEffects( const TacticalActor *pSoldier );
+BOOLEAN PlayerSoldierTooTiredToTravelWithoutSideEffects( TacticalActor *pSoldier );
 
 // put character in vehicle?
 BOOLEAN CanCharacterVehicle( TacticalActor *pCharacter );
@@ -589,6 +603,21 @@ BOOLEAN FindAnyAwakeTrainees( TacticalActor *pTrainer );
 
 // HEADROCK HAM 3.6: Functions for testing and reporting reasons why character can't train here.
 BOOLEAN CanCharacterTrainMilitiaWithErrorReport( TacticalActor *pSoldier );
+// The checks CanCharacterTrainMilitiaWithErrorReport makes, in its order,
+// without its boxes (S2e: the co-op server sends the reason).
+enum
+{
+	MILITIA_TRAINING_ALLOWED = 0,
+	MILITIA_TRAINING_REFUSED_ENEMIES,		// New113HAMMessage[5]
+	MILITIA_TRAINING_REFUSED_NO_VOLUNTEERS,	// szSMilitiaResourceText[4]
+	MILITIA_TRAINING_REFUSED_NO_GUNS,		// szSMilitiaResourceText[5]
+	MILITIA_TRAINING_REFUSED_LEADERSHIP,	// New113HAMMessage[6] with the merc's name
+	MILITIA_TRAINING_REFUSED_LOYALTY,		// zMarksMapScreenText[20]
+	MILITIA_TRAINING_REFUSED_FULL,			// zMarksMapScreenText[21] with the town, or the SAM site's sector
+	MILITIA_TRAINING_REFUSED_TRAINERS,		// gzLateLocalizedString[47] with the trainers the sector allows
+};
+// pubTrainersAllowed (may be NULL) gets the sector's trainer slots for the last.
+UINT8 MilitiaTrainingRefusal( TacticalActor *pSoldier, UINT8 *pubTrainersAllowed );
 // HEADROCK HAM 3.6: Function for testing and reporting reasons why character can't staff a facility.
 BOOLEAN CanCharacterFacilityWithErrorReport( TacticalActor *pSoldier, UINT8 ubFacilityType, UINT8 ubAssignmentType );
 void HandleInterfaceMessageForCostOfOperatingFacility( TacticalActor *pSoldier, UINT8 ubAssignmentType );

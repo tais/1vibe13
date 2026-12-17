@@ -1,0 +1,337 @@
+// Wall 1: the army reaches a sector where our mercs are on assignment, lie dead
+// or landed from nowhere, or where every one of them is unconscious; and an
+// unconscious squad reaches the army. Real squads and heap-owned groups, the real
+// preparation, entry and retreat; no assignment, route or battle rule is
+// replaced. Each case runs in its own process.
+#include "DedicatedCoopArrival.h"
+#include "GameContext.h"
+#include "GameSettings.h"
+#include "CampaignClockAdapter.h"
+#include "CampaignEventAdapter.h"
+#include "Game Clock.h"
+#include "Game Events.h"
+#include "Strategic Movement.h"
+#include "StrategicGroupHost.h"
+#include "StrategicSquadHost.h"
+#include "Campaign Types.h"
+#include "strategicmap.h"
+#include "strategic.h"
+#include "Strategic AI.h"
+#include "Map Screen Interface.h"
+#include "Map Screen Interface Map.h"
+#include "Animation Data.h"
+#include "PreBattle Interface.h"
+#include "Assignments.h"
+#include "Squads.h"
+#include "SoldierRepository.h"
+#include "TacticalActor.h"
+#include "TacticalActorStateFlags.h"
+#include "TacticalEntityHost.h"
+#include "TacticalWorldAdapter.h"
+#include "Soldier Profile.h"
+#include "Overhead.h"
+#include "screenids.h"
+#include "gameloop.h"
+#include "MemMan.h"
+#include "random.h"
+#include <Engine/Core/SimulationRandom.h>
+#include <vfs/Core/vfs_init.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+int iWindowedMode = 1;
+BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
+BOOLEAN gfDedicatedServerProcessFailed = FALSE, gfDontUseDDBlits = FALSE;
+bool g_bUseXML_Structures = false;
+CHAR8 gzCommandLine[100] = {};
+void ShutdownWithErrorBox(const CHAR8* message)
+{ std::fprintf(stderr, "ShutdownWithErrorBox: %s\n", message ? message : ""); std::exit(1); }
+extern BOOLEAN fInMapMode;
+extern GARRISON_GROUP* gGarrisonGroup;
+extern INT32 giGarrisonArraySize;
+
+namespace
+{
+int failures = 0;
+#define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
+constexpr UINT32 Minute = 1875;
+constexpr UINT8 Nowhere = 255; // previous sector of a merc who landed here
+
+TacticalActor& Merc(unsigned slot, UINT8 previousSector)
+{
+	auto& actor = *GetJa2SoldierRepository().resolve(slot);
+	actor.identity().id() = SoldierID{static_cast<UINT16>(slot)}; actor.identity().incarnation() = 101 + slot;
+	actor.identity().profile() = static_cast<UINT8>(21 + slot); actor.identity().bodyType() = REGMALE;
+	actor.roster().active() = TRUE; actor.roster().team() = OUR_TEAM; actor.roster().inSector() = FALSE;
+	actor.deployment().setSector(9, 1, 0); actor.deployment().groupId() = 0;
+	actor.deployment().previousSectorId() = previousSector;
+	actor.vitals().health() = actor.vitals().maximumHealth() = 100;
+	actor.vitals().breath() = actor.vitals().maximumBreath() = 100;
+	actor.statistics().experienceLevel() = 6; actor.statistics().leadership() = 20; actor.statistics().strength() = 100;
+	actor.assignment().current() = actor.assignment().previous() = NO_ASSIGNMENT;
+	CHECK(AdoptJa2TacticalEntity(actor), "merc adopted");
+	return actor;
+}
+
+// Off every squad and in a group of their own, as stock's assignment menu leaves a merc.
+TacticalActor& OnAssignment(unsigned slot, UINT8 previousSector, INT8 assignment)
+{
+	auto& actor = Merc(slot, previousSector);
+	actor.assignment().current() = assignment;
+	CHECK(AssignMercToAMovementGroup(&actor) && actor.deployment().groupId(), "stock gives a merc on assignment a group of their own");
+	return actor;
+}
+
+TacticalActor& OnSquad(unsigned slot, UINT8 previousSector, INT8 squad)
+{
+	auto& actor = Merc(slot, previousSector);
+	CHECK(AddCharacterToSquad(&actor, squad) && actor.assignment().current() == squad, "merc joins a real squad");
+	return actor;
+}
+}
+
+int main(int argc, char** argv)
+{
+	using Prepared = DedicatedCoopArrivalPrepareResult;
+	using Enter = DedicatedCoopArrivalEnterResult;
+	using Retreat = DedicatedCoopArrivalRetreatResult;
+	const auto option = [=](const char* name) { return argc == 2 && std::strcmp(argv[1], name) == 0; };
+	const bool patient = option("--patient"), withSquad = option("--with-squad"), dead = option("--dead"), landed = option("--landed");
+	const bool captive = option("--captive"), spy = option("--spy"), vehicle = option("--vehicle"), closed = option("--closed");
+	const bool unconscious = option("--unconscious");
+	const bool refused = captive || spy || vehicle || closed;
+	if (argc > 2 || (argc == 2 && !patient && !withSquad && !dead && !landed && !unconscious && !refused)) return 2;
+	std::setvbuf(stdout, nullptr, _IONBF, 0);
+	CHECK(InstallGameSimulationRandom(20261215) == GameSimulationRandomInstallError::None, "native RNG installed");
+	auto& game = GetGameContext();
+	CHECK(game.beginInitialization() && game.advancePackagesTo(PackageBootstrapPhase::StartRuntime) && game.markRunning(),
+		"actual native fixture starts");
+	CHECK(InitializeMemoryManager(), "native allocator starts");
+	vfs_init::VfsConfig config;
+	auto* profile = new vfs_init::Profile();
+	profile->m_name = L"native-coop-on-assignment-battle-fixture";
+	profile->m_root = vfs::Path(NATIVE_COOP_TRAVEL_FIXTURE_ROOT); profile->m_writable = false;
+	auto* location = new vfs_init::Location(); location->m_type = L"DIRECTORY";
+	profile->addLocation(location, true); config.addProfile(profile, true);
+	CHECK(vfs_init::initVirtualFileSystem(config, false), "test-owned Lua mounted without installed assets");
+	if (failures) return 1;
+	auto& repository = GetJa2SoldierRepository(); repository.initializeSlots(); ResetJa2TacticalActorRosters();
+	[[maybe_unused]] auto screen = OverrideCurrentScreen(MAP_SCREEN);
+	fInMapMode = TRUE; gTacticalStatus.fDidGameJustStart = FALSE; gTacticalStatus.fEnemyInSector = FALSE;
+	gbPlayerNum = OUR_TEAM; gfAtLeastOneMercWasHired = TRUE;
+	gTacticalStatus.Team[OUR_TEAM].bFirstID = SoldierID{0}; gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{1};
+	gGameOptions.fNewTraitSystem = FALSE; gGameExternalOptions.fDisease = FALSE; gGameOptions.ubSquadSize = 6;
+	gGameExternalOptions.iStrengthToLiftHalfKilo = 2; gGameExternalOptions.gfAllowReinforcements = FALSE;
+	RestoreJa2TacticalTurnState(0, OUR_TEAM, 0); RestoreJa2CampaignClock(Minute * 60, Minute * 60);
+	SetJa2TacticalWorldSector(0, 0, -1); SetPendingNewScreen(NO_PENDING_SCREEN); gusSelectedSoldier = NOBODY;
+	SetSelectedDestChar(-1); UnLockPauseState(); PauseGame(); SetEnemyEncounterCode(NO_ENCOUNTER_CODE);
+	for (auto& sector : SectorInfo)
+	{
+		sector.ubGarrisonID = NO_GARRISON;
+		for (auto& terrain : sector.ubTraversability) terrain = GROUNDBARRIER;
+	}
+	// A9 opens to the east and the west: stock tries the east first.
+	if (!closed)
+	{
+		SectorInfo[SECTOR(9, 1)].ubTraversability[EAST_STRATEGIC_MOVE] = SectorInfo[SECTOR(9, 1)].ubTraversability[WEST_STRATEGIC_MOVE] = ROAD;
+		SectorInfo[SECTOR(10, 1)].ubTraversability[WEST_STRATEGIC_MOVE] = SectorInfo[SECTOR(8, 1)].ubTraversability[EAST_STRATEGIC_MOVE] = ROAD;
+	}
+	StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].bNameId = BLANK_SECTOR;
+	InitSquads(); // the native, heap-owned movement groups
+	const UINT8 west = SECTOR(8, 1);
+	TacticalActor* const first = patient ? &OnAssignment(0, west, PATIENT) : captive ? &OnAssignment(0, west, ASSIGNMENT_POW) :
+		spy ? &OnAssignment(0, west, CONCEALED) : vehicle ? &OnSquad(0, west, FIRST_SQUAD) : dead ? &OnSquad(0, west, FIRST_SQUAD) :
+		landed || unconscious ? &OnSquad(0, west, FIRST_SQUAD) : &OnAssignment(0, Nowhere, TRAIN_TOWN);
+	if (vehicle) first->assignment().current() = VEHICLE;
+	if (patient) first->assignment().fallAsleep();
+	TacticalActor* second = nullptr;
+	if (withSquad || unconscious) second = &OnSquad(1, west, FIRST_SQUAD);
+	if (landed) second = &OnSquad(1, Nowhere, static_cast<INT8>(FIRST_SQUAD + 1));
+	if (dead)
+	{
+		// What a finished skull panel leaves: on the roster, off squad and group, still lying here.
+		second = &Merc(1, west);
+		second->assignment().current() = ASSIGNMENT_DEAD; second->vitals().health() = 0;
+		second->status().flags() |= SOLDIER_DEAD;
+	}
+	ENEMYGROUP enemies{}; enemies.ubNumTroops = 7;
+	GROUP attacker{};
+	for (unsigned id = 1; id < 256 && !attacker.ubGroupID; ++id)
+		if (!GetGroup(static_cast<UINT8>(id))) attacker.ubGroupID = static_cast<UINT8>(id);
+	attacker.usGroupTeam = ENEMY_TEAM; attacker.ubGroupSize = 7; attacker.ubTransportationMask = FOOT;
+	attacker.ubSectorX = 9; attacker.ubSectorY = 1; attacker.ubPrevX = 10; attacker.ubPrevY = 1; attacker.pEnemyGroup = &enemies;
+	GROUP** tail = &gpGroupList; while (*tail) tail = &(*tail)->next;
+	*tail = &attacker;
+	CHECK(attacker.ubGroupID && AdoptJa2StrategicGroup(attacker), "hostile group joins the native list");
+	GROUP* const own = GetGroup(first->deployment().groupId());
+	CHECK(own && own->pPlayerList, "the first merc leads the dialog group");
+	if (failures) return 1;
+
+	const auto endFixture = [&] {
+		for (tail = &gpGroupList; *tail; tail = &(*tail)->next)
+			if (*tail == &attacker) { *tail = attacker.next; break; }
+		RemovePGroupWaypoints(&attacker); (void)ReleaseJa2StrategicGroup(attacker);
+		RemoveAllGroups(); GetJa2CampaignEventQueue().clear();
+	};
+	if (unconscious)
+	{
+		// Stock calls an attack on a town or a SAM site an invasion.
+		auto& town = StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].bNameId;
+		CHECK(NativeGroupAttackEncounterCode(attacker) == ENEMY_ENCOUNTER_CODE, "the army meets us in the wilderness");
+		town = OMERTA;
+		CHECK(NativeGroupAttackEncounterCode(attacker) == ENEMY_INVASION_CODE, "the army invades a town");
+		town = BLANK_SECTOR; SectorInfo[SECTOR(9, 1)].uiFlags |= SF_SAM_SITE;
+		CHECK(NativeGroupAttackEncounterCode(attacker) == ENEMY_INVASION_CODE, "the army invades a SAM site");
+		SectorInfo[SECTOR(9, 1)].uiFlags &= ~SF_SAM_SITE; enemies.ubIntention = TRANSPORT;
+		CHECK(NativeGroupAttackEncounterCode(attacker) == TRANSPORT_INTERCEPT_CODE, "a transport is intercepted");
+		enemies.ubIntention = ASSAULT;
+
+		// Whose battle is it? Deferred as stock reports it: no squad to ask.
+		const auto kind = [&] {
+			DedicatedCoopArrivalState asked;
+			CHECK(BindDedicatedCoopArrivalState(asked) && DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::Battle, &attacker, nullptr) &&
+				asked.front() && !asked.failure(), "the arrival is kept for the server");
+			const auto result = asked.front() ? asked.front()->kind : DedicatedCoopArrivalKind::WildernessNpc;
+			UnbindDedicatedCoopArrivalState(asked);
+			return result;
+		};
+		CHECK(!NativeOnlyUnconsciousMercsDefend(9, 1) && kind() == DedicatedCoopArrivalKind::Battle, "two mercs on their feet fight for themselves");
+		first->vitals().health() = OKLIFE - 1;
+		CHECK(!NativeOnlyUnconsciousMercsDefend(9, 1) && kind() == DedicatedCoopArrivalKind::Battle, "one merc on their feet still fights");
+		second->vitals().health() = 1;
+		CHECK(NativeOnlyUnconsciousMercsDefend(9, 1) && kind() == DedicatedCoopArrivalKind::MilitiaBattle,
+			"with everybody unconscious the server settles the battle, as stock's autoresolve does");
+		CHECK(!NativeOnlyUnconsciousMercsDefend(8, 1) && !NativeOnlyUnconsciousMercsDefend(9, 2), "only in their own sector");
+
+		// The other way round: our squad walks into the army.
+		const auto ourKind = [&] {
+			DedicatedCoopArrivalState asked;
+			CHECK(BindDedicatedCoopArrivalState(asked) && DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::Battle, own, own) &&
+				asked.front() && !asked.failure(), "our own arrival is kept for the server");
+			const auto result = asked.front() ? asked.front()->kind : DedicatedCoopArrivalKind::WildernessNpc;
+			UnbindDedicatedCoopArrivalState(asked);
+			return result;
+		};
+		auto& here = SectorInfo[SECTOR(9, 1)];
+		CHECK(ourKind() == DedicatedCoopArrivalKind::MilitiaBattle, "a squad that arrives unconscious is settled by the server too");
+		SetEnemyEncounterCode(BLOODCAT_AMBUSH_CODE);
+		CHECK(ourKind() == DedicatedCoopArrivalKind::Battle, "bloodcats have no autoresolve");
+		SetEnemyEncounterCode(ENTERING_BLOODCAT_LAIR_CODE);
+		CHECK(ourKind() == DedicatedCoopArrivalKind::Battle, "nor has their lair");
+		SetEnemyEncounterCode(NO_ENCOUNTER_CODE); attacker.ubSectorX = 10;
+		CHECK(ourKind() == DedicatedCoopArrivalKind::Battle, "without an enemy there is nothing to settle");
+		attacker.ubSectorX = 9; second->vitals().health() = OKLIFE;
+		CHECK(ourKind() == DedicatedCoopArrivalKind::Battle, "one merc on their feet keeps the battle the players' own");
+		second->vitals().health() = 1;
+		CHECK(NativeGroupAttackEncounterCode(*own) == ENEMY_ENCOUNTER_CODE, "we meet the army on the road");
+		enemies.ubIntention = TRANSPORT;
+		CHECK(NativeGroupAttackEncounterCode(*own) == TRANSPORT_INTERCEPT_CODE, "we meet a transport");
+		enemies.ubIntention = ASSAULT;
+		GARRISON_GROUP garrison{};
+		gGarrisonGroup = &garrison; giGarrisonArraySize = 1; here.ubGarrisonID = 0; here.ubNumTroops = 3;
+		CHECK(NativeGroupAttackEncounterCode(*own) == ENTERING_ENEMY_SECTOR_CODE, "we walk into a garrison");
+		gGarrisonGroup = nullptr; giGarrisonArraySize = 0; here.ubGarrisonID = NO_GARRISON; here.ubNumTroops = 0;
+
+		// A squad nobody can speak for is no question of its own, unless another squad in the sector can fight.
+		const auto preparedWith = [&](INT8 rescuer) {
+			second->vitals().health() = rescuer; RemoveCharacterFromSquads(second);
+			CHECK(AddCharacterToSquad(second, static_cast<INT8>(FIRST_SQUAD + 1)), "the second merc leads another squad");
+			GROUP& down = *GetGroup(first->deployment().groupId());
+			NativePreBattlePreparation report;
+			const auto result = PrepareHeadlessPreBattle(down, down, false, NativePreBattleReinforcement::Unasked, report);
+			const bool held = IsHeadlessPreBattleActive();
+			if (held) ResetHeadlessPreBattle();
+			return result == NativePreBattlePrepareResult::Prepared && held && report.involvedMercs == 2;
+		};
+		CHECK(!preparedWith(1), "two unconscious squads are nobody's question");
+		CHECK(preparedWith(100), "an unconscious squad beside one that can fight is the players' battle");
+		RemoveCharacterFromSquads(second); CHECK(AddCharacterToSquad(second, FIRST_SQUAD), "back in one squad");
+		SetEnemyEncounterCode(NO_ENCOUNTER_CODE);
+
+		second->vitals().health() = 0; RemoveCharacterFromSquads(second); second->assignment().current() = ASSIGNMENT_DEAD;
+		CHECK(NativeOnlyUnconsciousMercsDefend(9, 1), "the dead are not asked");
+		first->vitals().health() = 0; first->assignment().current() = ASSIGNMENT_DEAD;
+		CHECK(!NativeOnlyUnconsciousMercsDefend(9, 1), "nobody alive is nobody to defend");
+		first->vitals().health() = OKLIFE - 1; first->assignment().current() = ASSIGNMENT_POW;
+		CHECK(!NativeOnlyUnconsciousMercsDefend(9, 1), "a prisoner does not defend the sector");
+		first->assignment().current() = CONCEALED;
+		CHECK(!NativeOnlyUnconsciousMercsDefend(9, 1) && kind() == DedicatedCoopArrivalKind::Battle, "a spy's battle stays unsupported");
+		endFixture();
+		if (!failures) std::printf("on-assignment battle (unconscious) passed\n");
+		return failures ? 1 : 0;
+	}
+
+	auto& queue = GetJa2CampaignEventQueue(); queue.clear();
+	const INT8 assignment = first->assignment().current();
+	const UINT8 ownId = first->deployment().groupId();
+	DedicatedCoopArrivalState state;
+	CHECK(BindDedicatedCoopArrivalState(state) && DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::Battle, &attacker, own) &&
+		state.front() && !state.failure(), "the arrival becomes the shared battle decision");
+	if (!state.front()) return 1;
+	const auto decision = state.front()->id;
+	const auto random = GetGameSimulationRandomSource()->checkpoint();
+	NativePreBattlePreparation report;
+	const auto prepared = PrepareDedicatedCoopArrivalBattle(decision, report);
+	if (refused)
+	{
+		CHECK(prepared != Prepared::Prepared && !state.failure() && !state.preparedBattle() && !IsHeadlessPreBattleActive() &&
+			first->assignment().current() == assignment && first->deployment().groupId() == ownId && queue.empty() &&
+			GetGameSimulationRandomSource()->checkpoint() == random,
+			"what co-op cannot play is refused before anything changes");
+	}
+	else
+	{
+		const unsigned involved = withSquad || landed ? 2 : 1;
+		CHECK(prepared == Prepared::Prepared && state.preparedBattle() && IsHeadlessPreBattleActive() && !first->assignment().isAsleep(),
+			"a merc on assignment defends the sector, and is woken for it");
+		CHECK(report.involvedMercs == involved && report.actions.enterSector && report.actions.retreat && !report.actions.tacticalPlacement,
+			"stock counts the merc as involved and leaves both ways open; the dead are not counted");
+		CHECK(first->assignment().current() == assignment, "the question alone ends no assignment");
+		if (!state.preparedBattle()) return 1;
+		const auto held = GetGameSimulationRandomSource()->checkpoint();
+		CHECK(EnterDedicatedCoopArrivalBattle(decision, NativePreBattleDeployment::Forced) == Enter::MapUnavailable &&
+			state.size() == 1 && !state.failure() && first->assignment().current() == assignment && first->deployment().groupId() == ownId &&
+			GetGameSimulationRandomSource()->checkpoint() == held && queue.empty(),
+			"Go To Sector passes every merc check and stops only at the fixture's missing map, with nothing changed");
+
+		CHECK(RetreatFromDedicatedCoopArrivalBattle(decision) == Retreat::Retreated && !state.failure() && !state.size() &&
+			!IsHeadlessPreBattleActive(), "the retreat succeeds");
+		const auto left = [&](const TacticalActor& actor, UINT8 x, const char* what) {
+			GROUP* const group = GetGroup(actor.deployment().groupId());
+			CHECK(group && group->fBetweenSectors && group->ubSectorX == 9 && group->ubSectorY == 1 && group->ubNextX == x && group->ubNextY == 1 &&
+				group->uiArrivalTime == Minute + group->uiTraverseTime && group->uiTraverseTime &&
+				(group->uiFlags & GROUPFLAG_JUST_RETREATED_FROM_BATTLE) && actor.deployment().isBetweenSectors(), what);
+			CHECK(actor.assignment().current() >= FIRST_SQUAD && actor.assignment().current() < ON_DUTY &&
+				GetJa2StrategicSquadActor(static_cast<std::size_t>(actor.assignment().current()), 0).valid(), "the merc walks with a real squad");
+			unsigned arrivals = 0;
+			for (const auto* event = queue.head(); event; event = event->next)
+				if (group && event->callbackId == EVENT_GROUP_ARRIVAL && event->parameter == group->ubGroupID) ++arrivals;
+			CHECK(arrivals == 1, "one arrival event for the group");
+		};
+		if (withSquad)
+		{
+			left(*first, 8, "the trainer leaves with the squad in that sector, the way that squad came");
+			left(*second, 8, "the squad retreats the way it came");
+			CHECK(first->deployment().groupId() == second->deployment().groupId() && GetGroup(second->deployment().groupId())->ubGroupSize == 2,
+				"they walk together");
+		}
+		else if (landed)
+		{
+			left(*first, 8, "the first squad retreats the way it came");
+			left(*second, 10, "the squad that landed here takes stock's first open side");
+			CHECK(first->deployment().groupId() != second->deployment().groupId(), "two squads stay two groups");
+		}
+		else left(*first, patient || dead ? 8 : 10, patient || dead ? "the merc retreats the way they came" : "a trainer who landed here takes stock's first open side");
+		if (dead) CHECK(second->assignment().current() == ASSIGNMENT_DEAD && !second->deployment().isBetweenSectors() && !second->deployment().groupId(),
+			"the dead stay where they lie");
+		if (assignment >= ON_DUTY) CHECK(!GetGroup(ownId) || GetGroup(ownId) == GetGroup(first->deployment().groupId()), "the merc's own group ended");
+		CHECK(queue.validate() && GamePaused() && !PauseStateLocked() && GetWorldTotalMin() == Minute && !IsJa2TacticalWorldLoaded() &&
+			GetPendingNewScreen() != MSG_BOX_SCREEN, "the clock stays paused, with no box and no world");
+	}
+	UnbindDedicatedCoopArrivalState(state);
+	endFixture();
+	if (!failures) std::printf("on-assignment battle (%s) passed\n", argc == 2 ? argv[1] + 2 : "trainer");
+	return failures ? 1 : 0;
+}

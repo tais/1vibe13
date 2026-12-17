@@ -1,6 +1,8 @@
 #ifndef _DOORS_H
 #define _DOORS_H
 
+#include <cstdint>
+
 #define HANDLE_DOOR_OPEN				1
 #define HANDLE_DOOR_EXAMINE			2
 #define HANDLE_DOOR_LOCKPICK		3
@@ -19,10 +21,35 @@ BOOLEAN HandleOpenableStruct( TacticalActor *pSoldier, INT32 sGridNo, STRUCTURE 
 void InteractWithOpenableStruct( TacticalActor *pSoldier, STRUCTURE *pStructure, UINT8 ubDirection, BOOLEAN fDoor );
 
 void InteractWithClosedDoor( TacticalActor *pSoldier, UINT8 ubHandleCode );
+// Dedicated co-op door menu choice (no menu): Started plays the stock action,
+// TrapNoticed is the stock trap notice that pre-empts the menu, Refused leaves
+// everything untouched (unlocked/open/busy door, or the button unavailable).
+enum class DedicatedCoopDoorActionStart : unsigned char { Started, TrapNoticed, Refused };
+DedicatedCoopDoorActionStart BeginDedicatedCoopDoorAction( TacticalActor& soldier, STRUCTURE& structure,
+	UINT8 ubDirection, UINT8 ubHandleCode );
 
 void SetDoorString( INT32 sGridNo );
 
 void HandleDoorChangeFromGridNo( TacticalActor *pSoldier, INT32 sGridNo, BOOLEAN fNoAnimations );
+
+enum class ImmediateDoorOpenCloseResult
+{
+	Rejected,
+	Applied,
+	IntegrityFailure
+};
+
+// Synchronous no-animation door mutation used only after the authoritative
+// command has validated actor policy, identity, adjacency, visibility, and
+// point costs. Presentation audio and animation are suppressed; the caller
+// emits gameplay noise only after this mutation and AP/BP deduction succeed.
+// On success resultingBase names the newly installed partner.
+ImmediateDoorOpenCloseResult TryHandleDoorOpenCloseImmediately(
+	TacticalActor& actor,
+	INT32 baseGrid,
+	std::uint16_t expectedStructureId,
+	bool desiredOpen,
+	STRUCTURE*& resultingBase) noexcept;
 
 
 

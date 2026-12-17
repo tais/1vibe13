@@ -242,6 +242,9 @@ INT32 CalculateTravelTimeOfGroup( GROUP *pGroup );
 INT32 CalculateTravelTimeOfGroupId( UINT8 ubId );
 
 INT32 GetSectorMvtTimeForGroup( UINT8 ubSector, UINT8 ubDirection, GROUP *pGroup );
+// Same native terrain/weight/trait rules, independently of map selection and
+// its shared encumbrance cache. Caller supplies a validated live group.
+INT32 GetSectorMvtTimeForGroupWithoutUiCache( UINT8 ubSector, UINT8 ubDirection, GROUP *pGroup );
 
 UINT8 PlayerMercsInSector( UINT8 ubSectorX, UINT8 ubSectorY, UINT8 ubSectorZ );
 UINT8 PlayerGroupsInSector( UINT8 ubSectorX, UINT8 ubSectorY, UINT8 ubSectorZ );
@@ -287,6 +290,9 @@ void CheckMembersOfMvtGroupAndComplainAboutBleeding( TacticalActor *pSoldier );
 void HandleArrivalOfReinforcements( GROUP *pGroup );
 
 void PlanSimultaneousGroupArrivalCallback( UINT8 bMessageValue );
+// Dedicated co-op: the players' YES to that question for the exact squad the
+// server holds it for. Stock's plan, without the pause stock's box took.
+BOOLEAN PlanHeadlessSimultaneousArrival( GROUP *pFirstGroup );
 
 //When groups meet up, then it is possible that they may join up.	This only happens if
 //the groups were separated because of singular tactical/exitgrid traversal, and the timing

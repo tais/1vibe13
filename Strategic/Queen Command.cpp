@@ -599,6 +599,56 @@ UINT16 NumFreeSlots( UINT8 ubTeam )
 //Called when entering a sector so the campaign AI can automatically insert the
 //correct number of troops of each type based on the current number in the sector
 //in global focus (gWorldSectorX/Y)
+// The soldiers who came with a mobile group get its id once they are placed. Their deaths
+// lower the group's strength only through that id (ProcessQueenCmdImplicationsOfDeath).
+// Every group looks at every soldier: the men of one group needn't stand together in the
+// slots. One pass that never went back left part of the later groups without an id, so
+// those groups kept their dead, and after the victory nobody could leave the sector.
+void AssignPlacedEnemiesToTheirGroups( INT16 sSectorX, INT16 sSectorY )
+{
+	for ( GROUP* pGroup = gpGroupList; pGroup; pGroup = pGroup->next )
+	{
+		if ( pGroup->usGroupTeam != ENEMY_TEAM || pGroup->fVehicle || pGroup->ubSectorX != sSectorX || pGroup->ubSectorY != sSectorY )
+			continue;
+
+		UINT16 usAdmins = pGroup->pEnemyGroup->ubAdminsInBattle;
+		UINT16 usTroops = pGroup->pEnemyGroup->ubTroopsInBattle;
+		UINT16 usElites = pGroup->pEnemyGroup->ubElitesInBattle;
+		UINT16 usRobots = pGroup->pEnemyGroup->ubRobotsInBattle;
+		UINT16 usTanks = pGroup->pEnemyGroup->ubTanksInBattle;
+		UINT16 usJeeps = pGroup->pEnemyGroup->ubJeepsInBattle;
+
+		for ( UINT32 uiSlot = gTacticalStatus.Team[ ENEMY_TEAM ].bFirstID; uiSlot <= gTacticalStatus.Team[ ENEMY_TEAM ].bLastID; ++uiSlot )
+		{
+			TacticalActor *pSoldier = &GetJa2SoldierRepository().record( uiSlot );
+			if ( !pSoldier->roster().active() || pSoldier->deployment().groupId() )
+				continue;
+
+			UINT16 *pusMissing = NULL;
+			switch ( pSoldier->roster().soldierClass() )
+			{
+				case SOLDIER_CLASS_ADMINISTRATOR:	pusMissing = &usAdmins;	break;
+				case SOLDIER_CLASS_ARMY:			pusMissing = &usTroops;	break;
+				case SOLDIER_CLASS_ELITE:			pusMissing = &usElites;	break;
+				case SOLDIER_CLASS_ROBOT:			pusMissing = &usRobots;	break;
+				case SOLDIER_CLASS_TANK:			pusMissing = &usTanks;	break;
+				case SOLDIER_CLASS_JEEP:			pusMissing = &usJeeps;	break;
+				// Mike and Iggy take an elite's place without being of that class.
+				case SOLDIER_CLASS_NONE:
+					if ( pSoldier->identity().profile() == MIKE || pSoldier->identity().profile() == IGGY )
+						pusMissing = &usElites;
+					break;
+			}
+
+			if ( pusMissing && *pusMissing )
+			{
+				--*pusMissing;
+				pSoldier->deployment().groupId() = pGroup->ubGroupID;
+			}
+		}
+	}
+}
+
 BOOLEAN PrepareEnemyForSectorBattle()
 {
 	SECTORINFO *pSector;
@@ -1001,145 +1051,7 @@ BOOLEAN PrepareEnemyForSectorBattle()
 
 	AddSoldierInitListEnemyDefenceSoldiers( ubTotalAdmins, ubTotalTroops, ubTotalElites, ubTotalRobots, ubTotalTanks, ubTotalJeeps );
 
-	//Now, we have to go through all of the enemies in the new map, and assign their respective groups if
-	//in a mobile group, but only for the ones that were assigned from the
-	//sNumSlots = mapMaximumNumberOfEnemies - totalCountOfStationaryEnemies;
-
-	// Flugente: at this point, soldiers have already been placed, thus enough slots for them exist
-	sNumSlots = min( mapMaximumNumberOfEnemies, NumNonPlayerTeamMembersInSector( gWorldSectorX, gWorldSectorY, ENEMY_TEAM ) );
-
-	pGroup = gpGroupList;
-	unsigned firstSlot = gTacticalStatus.Team[ ENEMY_TEAM ].bFirstID;
-	unsigned lastSlot = gTacticalStatus.Team[ ENEMY_TEAM ].bLastID;
-	unsigned slotsAvailable = lastSlot-firstSlot+1;
-
-	while( pGroup && sNumSlots > 0 )
-	{
-		if ( pGroup->usGroupTeam != OUR_TEAM && !pGroup->fVehicle &&
-				 pGroup->ubSectorX == gWorldSectorX && pGroup->ubSectorY == gWorldSectorY && !gbWorldSectorZ )
-		{
-			ubNumAdmins = pGroup->pEnemyGroup->ubAdminsInBattle;
-			ubNumTroops = pGroup->pEnemyGroup->ubTroopsInBattle;
-			ubNumElites = pGroup->pEnemyGroup->ubElitesInBattle;
-			ubNumRobots = pGroup->pEnemyGroup->ubRobotsInBattle;
-			ubNumTanks = pGroup->pEnemyGroup->ubTanksInBattle;
-			ubNumJeeps = pGroup->pEnemyGroup->ubJeepsInBattle;
-			unsigned num = ubNumAdmins + ubNumTroops + ubNumElites + ubNumRobots + ubNumTanks + ubNumJeeps;
-
-			AssertGE((int)slotsAvailable, sNumSlots);
-
-			for (unsigned slot = firstSlot;	(slot <= lastSlot) && num && sNumSlots;	++slot)
-			{
-				pSoldier = &GetJa2SoldierRepository().record(slot);
-
-				// Skip inactive and already grouped soldiers
-				if (!pSoldier->roster().active() || pSoldier->deployment().groupId())
-				{
-					// if this guy already has an ID, reduce the number of people who still need one
-					--num;
-					--sNumSlots;
-					firstSlot = slot + 1;
-					
-					continue;
-				}
-
-				// At this point we should not have added more soldiers than are in slots
-				AssertGT( sNumSlots, 0 );
-
-				switch( pSoldier->roster().soldierClass() )
-				{
-					case SOLDIER_CLASS_ADMINISTRATOR:
-						if( ubNumAdmins )
-						{
-							num--;
-							sNumSlots--;
-							ubNumAdmins--;
-							pSoldier->deployment().groupId() = pGroup->ubGroupID;
-							firstSlot = slot + 1;
-						}
-						break;
-					case SOLDIER_CLASS_ARMY:
-						if( ubNumTroops )
-						{
-							num--;
-							sNumSlots--;
-							ubNumTroops--;
-							pSoldier->deployment().groupId() = pGroup->ubGroupID;
-							firstSlot = slot + 1;
-						}
-						break;
-					case SOLDIER_CLASS_ELITE:
-						if( ubNumElites )
-						{
-							num--;
-							sNumSlots--;
-							ubNumElites--;
-							pSoldier->deployment().groupId() = pGroup->ubGroupID;
-							firstSlot = slot + 1;
-						}
-						break;
-					// silversurfer: bugfix for Jaggzilla bug #623
-					// Mike or Iggy can be part of the enemy team and they are created from an Elite but they don't have SOLDIER_CLASS_ELITE.
-					// Therefore once this for loop was done ubNumElites was still 1 which caused an assertion error.
-					case SOLDIER_CLASS_NONE:
-						if( ubNumElites )
-						{
-							if ( pSoldier->identity().profile() == MIKE || pSoldier->identity().profile() == IGGY )
-							{
-								num--;
-								sNumSlots--;
-								ubNumElites--;
-								pSoldier->deployment().groupId() = pGroup->ubGroupID;
-								firstSlot = slot + 1;
-							}
-						}
-						break;
-					case SOLDIER_CLASS_ROBOT:
-						if( ubNumRobots )
-						{
-							num--;
-							sNumSlots--;
-							ubNumRobots--;
-							pSoldier->deployment().groupId() = pGroup->ubGroupID;
-							firstSlot = slot + 1;
-						}
-						break;
-					case SOLDIER_CLASS_TANK:
-						if( ubNumTanks )
-						{
-							num--;
-							sNumSlots--;
-							ubNumTanks--;
-							pSoldier->deployment().groupId() = pGroup->ubGroupID;
-							firstSlot = slot + 1;
-						}
-						break;
-					case SOLDIER_CLASS_JEEP:
-						if ( ubNumJeeps )
-						{
-							num--;
-							sNumSlots--;
-							ubNumJeeps--;
-							pSoldier->deployment().groupId() = pGroup->ubGroupID;
-							firstSlot = slot + 1;
-						}
-						break;
-				}
-
-			}
-
-			// Flugente: instead of just crashing the game without any explanation to the user, ignore this issue if it still exists.
-			// The worst that should happen is a warning that a soldier has no group id.
-			/*AssertEQ( ubNumElites , 0);
-			AssertEQ( ubNumTroops , 0);
-			AssertEQ( ubNumAdmins , 0);
-			AssertEQ( ubNumTanks , 0);
-			AssertEQ( ubNumJeeps , 0);
-			AssertEQ( ubNumRobots , 0);
-			AssertEQ( num , 0);*/
-		}
-		pGroup = pGroup->next;
-	}
+	AssignPlacedEnemiesToTheirGroups( gWorldSectorX, gWorldSectorY );
 
 	UpdateTransportGroupInventory();
 

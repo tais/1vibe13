@@ -1,4 +1,5 @@
 #include "builddefines.h"
+#include "DedicatedServerOptions.h"
 #include "SoldierRepository.h"
 #include "TacticalWorldAdapter.h"
 #include "Disease.h"
@@ -1062,8 +1063,7 @@ DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"Militia3");
 		{
 			// wilderness SAM site
 			GetSectorIDString( sSectorX, sSectorY, 0, sStringB, TRUE );
-			void (*tempFptr)(INT16 , INT16 , INT8	, CHAR16 *, BOOLEAN) = GetSectorIDString;
-			swprintf( sString, pMilitiaConfirmStrings[ 10 ], sStringB, tempFptr, iMinLoyaltyToTrain );
+			swprintf( sString, pMilitiaConfirmStrings[ 10 ], sStringB );
 		}
 		else
 		{
@@ -1596,6 +1596,30 @@ void HandleContinueOfTownTraining( void )
 	BOOLEAN fContinueEventPosted = FALSE;
 
 
+	// Dedicated co-op has no map-screen prompt: the players' militia order is
+	// the confirmation and the payment for one session. A finished session
+	// takes the stock "no" answer (its trainers stand down, as
+	// MilitiaTrainingRejected does); ordering training again pays for the next.
+	const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
+	if ( dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop )
+	{
+		while( giListOfMercsInSectorsCompletedMilitiaTraining[ iCounter ] != NOBODY )
+		{
+			pSoldier = GetJa2SoldierRepository().resolve(giListOfMercsInSectorsCompletedMilitiaTraining[ iCounter ]);
+			if( pSoldier && pSoldier->roster().active() && pSoldier->assignment().current() == TRAIN_TOWN )
+			{
+				const INT16 sectorX = pSoldier->deployment().sectorX();
+				const INT16 sectorY = pSoldier->deployment().sectorY();
+				ResetAssignmentOfMercsThatWereTrainingMilitiaInThisSector( sectorX, sectorY, TOWN_MILITIA );
+				printf( "[dedicated] militia training session finished in (%d,%d); its trainers stand down\n", sectorX, sectorY );
+				fflush( stdout );
+			}
+			iCounter++;
+		}
+		ClearSectorListForCompletedTrainingOfMilitia( );
+		return;
+	}
+
 	while( giListOfMercsInSectorsCompletedMilitiaTraining[ iCounter ] != NOBODY )
 	{
 		// get the soldier
@@ -1795,6 +1819,59 @@ DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"Militia6");
 
 	// reset done flags
 	ResetDoneFlagForAllMilitiaTrainersInSector( ubSector, ubMilitiaType );
+}
+
+namespace
+{
+// The prompt's multiplier for one trainer's sector (stock
+// HandleInterfaceMessageForCostOfTrainingMilitia, garrison case).
+INT32 DedicatedCoopMilitiaCostMultiplier( TacticalActor *pSoldier )
+{
+	if (IsMilitiaTrainableFromSoldiersSectorMaxed( pSoldier, REGULAR_MILITIA ) &&
+		gGameExternalOptions.gfTrainVeteranMilitia &&
+		GetWorldDay( ) >= gGameExternalOptions.guiTrainVeteranMilitiaDelay)
+		return gGameExternalOptions.iVeteranCostModifier;
+	if (IsMilitiaTrainableFromSoldiersSectorMaxed( pSoldier, GREEN_MILITIA ))
+		return gGameExternalOptions.iRegularCostModifier;
+	return 1;
+}
+
+bool DedicatedCoopTrainerSector( TacticalActor *pSoldier, UINT8 &ubSector )
+{
+	if (!pSoldier || pSoldier->deployment().sectorZ() != 0) return false;
+	ubSector = SECTOR( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY() );
+	return true;
+}
+}
+
+INT32 DedicatedCoopMilitiaTrainingCost( TacticalActor *pSoldier )
+{
+	UINT8 ubSector = 0;
+	if (!DedicatedCoopTrainerSector( pSoldier, ubSector ) || SectorInfo[ ubSector ].fMilitiaTrainingPaid) return 0;
+	const INT32 iMilitiaTrainingCost = gGameExternalOptions.iMilitiaTrainingCost * RebelCommand::GetMilitiaTrainingCostModifier();
+	return iMilitiaTrainingCost * DedicatedCoopMilitiaCostMultiplier( pSoldier );
+}
+
+BOOLEAN PayForDedicatedCoopMilitiaTraining( TacticalActor *pSoldier, INT32 *piPaid )
+{
+	UINT8 ubSector = 0;
+	if (piPaid) *piPaid = 0;
+	if (!DedicatedCoopTrainerSector( pSoldier, ubSector )) return FALSE;
+	if (SectorInfo[ ubSector ].fMilitiaTrainingPaid) return TRUE;
+	const INT32 iCost = DedicatedCoopMilitiaTrainingCost( pSoldier );
+	if (iCost <= 0 || LaptopSaveInfo.iCurrentBalance < iCost) return FALSE;
+	PayForTrainingInSector( ubSector, TOWN_MILITIA, DedicatedCoopMilitiaCostMultiplier( pSoldier ) );
+	if (!SectorInfo[ ubSector ].fMilitiaTrainingPaid) return FALSE;
+	if (piPaid) *piPaid = iCost;
+	return TRUE;
+}
+
+void RefundDedicatedCoopMilitiaTraining( TacticalActor *pSoldier, INT32 iPaid )
+{
+	UINT8 ubSector = 0;
+	if (iPaid <= 0 || !DedicatedCoopTrainerSector( pSoldier, ubSector )) return;
+	SectorInfo[ ubSector ].fMilitiaTrainingPaid = FALSE;
+	AddTransactionToPlayersBook( TRAIN_TOWN_MILITIA, ubSector, GetWorldTotalMin(), iPaid );
 }
 
 void ResetDoneFlagForAllMilitiaTrainersInSector( UINT8 ubSector, UINT8 ubMilitiaType )

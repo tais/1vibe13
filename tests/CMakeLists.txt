@@ -1,12 +1,1263 @@
-# First test suite in the project: loopback tests for the multiplayer netshim.
-# Links only the shim + SDL3_net + SDL3 -- no game code.
-add_executable(mp_netshim_tests
-  mp_netshim_tests.cpp
-  ${CMAKE_SOURCE_DIR}/Multiplayer/netshim/netshim.cpp
+# Invoke the actual assertion handler before renderer/VFS initialization. Only
+# outgoing UI/save/stacktrace effects are instrumented; process options and the
+# fatal exception path are production code.
+add_executable(dedicated_coop_assertion_tests
+  dedicated_coop_assertion_tests.cpp
+  ${CMAKE_SOURCE_DIR}/sgp/DEBUG.cpp
+  ${CMAKE_SOURCE_DIR}/sgp/sgp_logger.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedServerOptions.cpp)
+target_include_directories(dedicated_coop_assertion_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_definitions(dedicated_coop_assertion_tests PRIVATE
+  JA2TESTVERSION)
+target_link_libraries(dedicated_coop_assertion_tests PRIVATE
+  bfVFS SDL3::SDL3)
+target_compile_features(dedicated_coop_assertion_tests PRIVATE cxx_std_17)
+add_test(NAME dedicated_coop_assertion COMMAND dedicated_coop_assertion_tests)
+add_test(NAME assertion_disabled_coop_options
+  COMMAND dedicated_coop_assertion_tests disabled)
+add_test(NAME assertion_legacy_dedicated_pvp
+  COMMAND dedicated_coop_assertion_tests pvp)
+
+add_executable(coop_campaign_hire_tests
+  coop_campaign_hire_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_campaign_hire_tests PRIVATE
+  ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_hire_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_hire COMMAND coop_campaign_hire_tests)
+
+# Native checked scheduling uses the actual bound queue and dispatcher guard.
+# Only legacy notification sinks are observed by the fixture; no callback or
+# scheduling implementation is replaced.
+add_executable(native_campaign_event_scheduling_tests
+  native_campaign_event_scheduling_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Strategic/CampaignEventScheduling.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/CampaignEventAdapter.cpp)
+target_include_directories(native_campaign_event_scheduling_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_definitions(native_campaign_event_scheduling_tests PRIVATE
+  JA2TESTVERSION FORCE_ASSERTS_ON)
+target_link_libraries(native_campaign_event_scheduling_tests PRIVATE
+  JA2::RuntimeAdapter SDL3::SDL3)
+target_compile_features(native_campaign_event_scheduling_tests PRIVATE cxx_std_17)
+add_test(NAME native_campaign_event_scheduling
+  COMMAND native_campaign_event_scheduling_tests)
+
+# Loopback and raw-wire tests link the production SDL3_net transport target.
+add_executable(mp_sdl_net_transport_tests
+  mp_sdl_net_transport_tests.cpp
 )
-target_include_directories(mp_netshim_tests PRIVATE ${CMAKE_SOURCE_DIR}/Multiplayer/netshim)
-target_link_libraries(mp_netshim_tests PRIVATE SDL3_net::SDL3_net SDL3::SDL3)
-add_test(NAME mp_netshim COMMAND mp_netshim_tests)
+target_link_libraries(mp_sdl_net_transport_tests PRIVATE SdlNetTransport)
+add_test(NAME mp_sdl_net_transport COMMAND mp_sdl_net_transport_tests)
+
+# The embedded legacy host remains engine-coupled, but its untrusted admission
+# and fixed-payload primitives are isolated and data-free. This regression pins
+# duplicate/full-slot safety, exact lengths, transfer-set parsing, and indices.
+add_executable(legacy_server_ingress_tests
+  legacy_server_ingress_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/LegacyServerIngress.cpp)
+target_include_directories(legacy_server_ingress_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(legacy_server_ingress_tests PRIVATE cxx_std_17)
+add_test(NAME legacy_server_ingress COMMAND legacy_server_ingress_tests)
+
+# The hello/challenge is shared by the isolated client and listener without
+# importing SDL or listener lifecycle state into either protocol test.
+add_executable(coop_handshake_protocol_tests
+  coop_handshake_protocol_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopHandshakeProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_handshake_protocol_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_handshake_protocol_tests PRIVATE cxx_std_17)
+add_test(NAME coop_handshake_protocol COMMAND coop_handshake_protocol_tests)
+
+# Campaign checkpoint synchronization is a data-free canonical wire contract.
+# It binds every frame to one seed/campaign/checkpoint identity and keeps each
+# chunk below the isolated co-op transport ceiling.
+add_executable(coop_campaign_sync_protocol_tests
+  coop_campaign_sync_protocol_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignSyncProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_campaign_sync_protocol_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_sync_protocol_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_sync_protocol
+  COMMAND coop_campaign_sync_protocol_tests)
+
+# The one-shot pre-RNG client handshake repeats the server's immutable
+# campaign identity in a fixed-width, data-free descriptor.
+add_executable(coop_campaign_bootstrap_protocol_tests
+  coop_campaign_bootstrap_protocol_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignBootstrapProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignSyncProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_campaign_bootstrap_protocol_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_bootstrap_protocol_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_bootstrap_protocol
+  COMMAND coop_campaign_bootstrap_protocol_tests)
+
+# Campaign observations and serialized command authorities are standalone
+# contracts. Native gameplay callbacks and client input stay outside these tests.
+add_executable(coop_campaign_meanwhile_tests
+  coop_campaign_meanwhile_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_campaign_meanwhile_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}/Multiplayer ${CMAKE_SOURCE_DIR})
+target_compile_features(coop_campaign_meanwhile_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_meanwhile COMMAND coop_campaign_meanwhile_tests)
+
+add_executable(coop_campaign_status_tests
+  coop_campaign_status_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_campaign_status_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_status_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_status COMMAND coop_campaign_status_tests)
+
+add_executable(coop_conversation_tests
+  coop_conversation_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_conversation_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_conversation_tests PRIVATE cxx_std_17)
+add_test(NAME coop_conversation COMMAND coop_conversation_tests)
+
+add_executable(coop_message_log_tests coop_message_log_tests.cpp)
+target_include_directories(coop_message_log_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_message_log_tests PRIVATE cxx_std_17)
+add_test(NAME coop_message_log COMMAND coop_message_log_tests)
+
+add_executable(coop_exit_grids_tests coop_exit_grids_tests.cpp)
+target_include_directories(coop_exit_grids_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_exit_grids_tests PRIVATE cxx_std_17)
+add_test(NAME coop_exit_grids COMMAND coop_exit_grids_tests)
+
+add_executable(coop_tactical_preview_tests coop_tactical_preview_tests.cpp)
+target_include_directories(coop_tactical_preview_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_tactical_preview_tests PRIVATE cxx_std_17)
+add_test(NAME coop_tactical_preview COMMAND coop_tactical_preview_tests)
+
+add_executable(coop_campaign_travel_preview_tests coop_campaign_travel_preview_tests.cpp)
+target_include_directories(coop_campaign_travel_preview_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_travel_preview_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_travel_preview COMMAND coop_campaign_travel_preview_tests)
+
+add_executable(coop_campaign_groups_tests coop_campaign_groups_tests.cpp)
+target_include_directories(coop_campaign_groups_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_groups_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_groups COMMAND coop_campaign_groups_tests)
+
+add_executable(coop_campaign_team_tests coop_campaign_team_tests.cpp)
+target_include_directories(coop_campaign_team_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_team_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_team COMMAND coop_campaign_team_tests)
+
+add_executable(coop_campaign_map_tests coop_campaign_map_tests.cpp)
+target_include_directories(coop_campaign_map_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_map_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_map COMMAND coop_campaign_map_tests)
+
+add_executable(coop_offline_interrupt_guard_tests
+  coop_offline_interrupt_guard_tests.cpp)
+target_include_directories(coop_offline_interrupt_guard_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_offline_interrupt_guard_tests PRIVATE cxx_std_17)
+add_test(NAME coop_offline_interrupt_guard COMMAND coop_offline_interrupt_guard_tests)
+
+add_executable(coop_secured_sector_stop_tests
+  coop_secured_sector_stop_tests.cpp)
+target_include_directories(coop_secured_sector_stop_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_secured_sector_stop_tests PRIVATE cxx_std_17)
+add_test(NAME coop_secured_sector_stop COMMAND coop_secured_sector_stop_tests)
+
+add_executable(tactical_battle_checkpoint_policy_tests
+  tactical_battle_checkpoint_policy_tests.cpp)
+target_include_directories(tactical_battle_checkpoint_policy_tests PRIVATE
+  ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/Ja2)
+target_compile_features(tactical_battle_checkpoint_policy_tests PRIVATE cxx_std_17)
+add_test(NAME tactical_battle_checkpoint_policy COMMAND tactical_battle_checkpoint_policy_tests)
+
+add_executable(coop_campaign_time_tests
+  coop_campaign_time_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_campaign_time_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_time_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_time COMMAND coop_campaign_time_tests)
+
+add_executable(coop_campaign_action_tests
+  coop_campaign_action_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_campaign_action_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_action_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_action COMMAND coop_campaign_action_tests)
+
+
+# The passive client publishes a checkpoint only after exact ordered staging,
+# full-hash verification, atomic scratch publication, and successful cold load.
+add_executable(full_engine_coop_campaign_sync_client_tests
+  full_engine_coop_campaign_sync_client_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopCampaignSyncClient.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignBootstrapProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignSyncProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(full_engine_coop_campaign_sync_client_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(full_engine_coop_campaign_sync_client_tests PRIVATE
+  cxx_std_17)
+add_test(NAME full_engine_coop_campaign_sync_client
+  COMMAND full_engine_coop_campaign_sync_client_tests)
+
+# The authoritative host streams one immutable cold checkpoint through a
+# bounded three-chunk window and only marks a transport ready after the client
+# reports that the verified checkpoint was atomically published and loaded.
+add_executable(full_engine_coop_campaign_sync_server_tests
+  full_engine_coop_campaign_sync_server_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopCampaignSyncServer.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignSyncProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(full_engine_coop_campaign_sync_server_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(full_engine_coop_campaign_sync_server_tests PRIVATE
+  cxx_std_17)
+add_test(NAME full_engine_coop_campaign_sync_server
+  COMMAND full_engine_coop_campaign_sync_server_tests)
+
+# Exercise the two independent campaign-sync coordinators against each other:
+# metadata, the three-chunk window, cumulative controls, exact staging, commit,
+# and final readiness must agree without a socket or installed game data.
+add_executable(full_engine_coop_campaign_sync_loopback_tests
+  full_engine_coop_campaign_sync_loopback_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopCampaignSyncClient.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopCampaignSyncServer.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignBootstrapProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignSyncProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(full_engine_coop_campaign_sync_loopback_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(full_engine_coop_campaign_sync_loopback_tests PRIVATE
+  cxx_std_17)
+add_test(NAME full_engine_coop_campaign_sync_loopback
+  COMMAND full_engine_coop_campaign_sync_loopback_tests)
+
+# Run the complete bootstrap/admission/checkpoint-transfer handshake over the
+# production SDL3_net adapters. A reconnect must receive a fresh transfer and
+# re-commit before the authoritative server promotes that transport to Ready.
+add_executable(full_engine_coop_socket_e2e_tests
+  full_engine_coop_socket_e2e_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopAdmission.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignBootstrapProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignSyncProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopHandshakeProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalAuthority.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopAdmissionListener.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopCampaignSyncClient.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopCampaignSyncServer.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopClient.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopClientBootstrapTransport.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopClientTransport.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopIngress.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopServerSession.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopSnapshotReplica.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopTacticalServer.cpp)
+target_include_directories(full_engine_coop_socket_e2e_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_link_libraries(full_engine_coop_socket_e2e_tests PRIVATE
+  JA2::RuntimeAdapter SdlNetTransport)
+target_compile_features(full_engine_coop_socket_e2e_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_socket_e2e
+  COMMAND full_engine_coop_socket_e2e_tests)
+
+# Installed JA2 data cannot be distributed with the source tree or public CI.
+# Operators may explicitly supply both paths to certify independently launched
+# full game processes against their local, unmodified installation. The harness
+# reaches a two-client tactical baseline, restarts one live tactical client,
+# and checks reconnection feedback after server shutdown, but submits no actions.
+# Empty defaults keep it completely absent from ordinary configure/build/test
+# runs.
+set(JA2_COOP_INSTALLED_SMOKE_EXECUTABLE "" CACHE FILEPATH
+  "Absolute full-engine JA2 executable for the opt-in co-op process smoke")
+set(JA2_COOP_INSTALLED_SMOKE_DATA_ROOT "" CACHE PATH
+  "Absolute installed JA2 data root for the opt-in co-op process smoke")
+if(JA2_COOP_INSTALLED_SMOKE_EXECUTABLE OR
+   JA2_COOP_INSTALLED_SMOKE_DATA_ROOT)
+  if(NOT JA2_COOP_INSTALLED_SMOKE_EXECUTABLE OR
+     NOT JA2_COOP_INSTALLED_SMOKE_DATA_ROOT)
+    message(FATAL_ERROR
+      "JA2 co-op installed smoke requires both "
+      "JA2_COOP_INSTALLED_SMOKE_EXECUTABLE and "
+      "JA2_COOP_INSTALLED_SMOKE_DATA_ROOT")
+  endif()
+  if(NOT UNIX)
+    message(FATAL_ERROR
+      "JA2 co-op installed smoke currently requires POSIX SIGTERM semantics")
+  endif()
+  if(NOT IS_ABSOLUTE "${JA2_COOP_INSTALLED_SMOKE_EXECUTABLE}" OR
+     NOT EXISTS "${JA2_COOP_INSTALLED_SMOKE_EXECUTABLE}" OR
+     IS_DIRECTORY "${JA2_COOP_INSTALLED_SMOKE_EXECUTABLE}")
+    message(FATAL_ERROR
+      "JA2_COOP_INSTALLED_SMOKE_EXECUTABLE must be an absolute existing file")
+  endif()
+  if(NOT IS_ABSOLUTE "${JA2_COOP_INSTALLED_SMOKE_DATA_ROOT}" OR
+     NOT IS_DIRECTORY "${JA2_COOP_INSTALLED_SMOKE_DATA_ROOT}" OR
+     NOT EXISTS "${JA2_COOP_INSTALLED_SMOKE_DATA_ROOT}/Ja2.ini" OR
+     NOT IS_DIRECTORY "${JA2_COOP_INSTALLED_SMOKE_DATA_ROOT}/Data")
+    message(FATAL_ERROR
+      "JA2_COOP_INSTALLED_SMOKE_DATA_ROOT must be an absolute installed root "
+      "containing Ja2.ini and Data")
+  endif()
+  find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME full_engine_coop_installed_process_smoke
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/full_engine_coop_installed_process_smoke.py"
+      --executable "${JA2_COOP_INSTALLED_SMOKE_EXECUTABLE}"
+      --installed-data-root "${JA2_COOP_INSTALLED_SMOKE_DATA_ROOT}")
+  set_tests_properties(full_engine_coop_installed_process_smoke PROPERTIES
+    LABELS "installed-data;multiplayer"
+    RUN_SERIAL TRUE
+    # Four sequential bootstrap deadlines, two server stops, four client
+    # stops, and the shared tactical deadline can legitimately approach 1442s.
+    TIMEOUT 1800)
+endif()
+
+# A tactical world freezes a canonical peer roster and distributes its sorted
+# controllable actors deterministically. Reconnect cannot transfer authority,
+# while every selected peer receives one actor before any peer receives two.
+add_executable(coop_actor_assignment_policy_tests
+  coop_actor_assignment_policy_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopActorAssignmentPolicy.cpp)
+target_include_directories(coop_actor_assignment_policy_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(coop_actor_assignment_policy_tests PRIVATE cxx_std_17)
+add_test(NAME coop_actor_assignment_policy
+  COMMAND coop_actor_assignment_policy_tests)
+
+# A stall watch names native work (a queued dialogue item) that should clear
+# on its own but holds past a limit, once per stall.
+add_executable(full_engine_coop_client_cursor_policy_tests full_engine_coop_client_cursor_policy_tests.cpp)
+target_include_directories(full_engine_coop_client_cursor_policy_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(full_engine_coop_client_cursor_policy_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_cursor_policy
+  COMMAND full_engine_coop_client_cursor_policy_tests)
+
+add_executable(coop_stall_watch_tests coop_stall_watch_tests.cpp)
+target_include_directories(coop_stall_watch_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(coop_stall_watch_tests PRIVATE cxx_std_17)
+add_test(NAME coop_stall_watch
+  COMMAND coop_stall_watch_tests)
+
+# A fresh persistent co-op campaign preflights one complete, affordable A.I.M.
+# roster before any legacy hire mutation. Selection is allocation-free,
+# content-order independent, and either covers all four authority seats or
+# publishes no partial roster.
+add_executable(dedicated_coop_mission_bootstrap_tests
+  dedicated_coop_mission_bootstrap_tests.cpp)
+target_include_directories(dedicated_coop_mission_bootstrap_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(dedicated_coop_mission_bootstrap_tests PRIVATE
+  cxx_std_17)
+add_test(NAME dedicated_coop_mission_bootstrap
+  COMMAND dedicated_coop_mission_bootstrap_tests)
+
+# The passive client's worldless control model selects only server-assigned
+# actors from the committed replica and emits typed intents without mutating
+# game state or depending on tactical UI globals.
+add_executable(full_engine_coop_client_controller_tests
+  full_engine_coop_client_controller_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientCommandTranslator.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientController.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationLoot.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp)
+target_include_directories(full_engine_coop_client_controller_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_link_libraries(full_engine_coop_client_controller_tests PRIVATE
+  JA2::RuntimeAdapter)
+target_compile_features(full_engine_coop_client_controller_tests PRIVATE
+  cxx_std_17)
+add_test(NAME full_engine_coop_client_controller
+  COMMAND full_engine_coop_client_controller_tests)
+
+# The passive client projects authority-published world dimensions and actor
+# grids into a bounded, worldless tactical view without loading or simulating a
+# local JA2 sector.
+add_executable(full_engine_coop_client_tactical_presentation_tests
+  full_engine_coop_client_tactical_presentation_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientTacticalPresentation.cpp)
+target_include_directories(
+  full_engine_coop_client_tactical_presentation_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(
+  full_engine_coop_client_tactical_presentation_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_tactical_presentation
+  COMMAND full_engine_coop_client_tactical_presentation_tests)
+
+# The normal GAME_SCREEN is reusable by the passive client only through an
+# explicit phase policy: ordinary/legacy multiplayer keeps local simulation,
+# while full-engine co-op may render the tactical UI without becoming a second
+# campaign authority or executing legacy local commands.
+add_executable(full_engine_coop_client_game_screen_policy_tests
+  full_engine_coop_client_game_screen_policy_tests.cpp)
+target_include_directories(
+  full_engine_coop_client_game_screen_policy_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(
+  full_engine_coop_client_game_screen_policy_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_game_screen_policy
+  COMMAND full_engine_coop_client_game_screen_policy_tests)
+
+# Normal tactical presentation focus remains restricted to exact server
+# assignments. Its pure camera policy also pins follow/detach behavior across
+# same-world revisions without granting an enemy or implicit spectator focus.
+add_executable(full_engine_coop_client_presentation_focus_policy_tests
+  full_engine_coop_client_presentation_focus_policy_tests.cpp)
+target_include_directories(
+  full_engine_coop_client_presentation_focus_policy_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(
+  full_engine_coop_client_presentation_focus_policy_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_presentation_focus_policy
+  COMMAND full_engine_coop_client_presentation_focus_policy_tests)
+
+# Passive native input inverts only renderer-owned viewport/radar state into
+# the authority's logical grid. It never consults legacy mouse regions, cold
+# world dimensions, pathing, or tactical simulation state.
+add_executable(full_engine_coop_client_presentation_input_tests
+  full_engine_coop_client_presentation_input_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp)
+target_include_directories(
+  full_engine_coop_client_presentation_input_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(
+  full_engine_coop_client_presentation_input_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_presentation_input
+  COMMAND full_engine_coop_client_presentation_input_tests)
+
+# Roster, passive radar, and world geometry compose through one pure resolver;
+# exact TEAM slots win first and radar navigation cannot become a move click.
+add_executable(full_engine_coop_client_presentation_click_resolver_tests
+  full_engine_coop_client_presentation_click_resolver_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationClickResolver.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationLoot.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp)
+target_include_directories(
+  full_engine_coop_client_presentation_click_resolver_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/sgp)
+target_compile_features(
+  full_engine_coop_client_presentation_click_resolver_tests PRIVATE cxx_std_17)
+target_link_libraries(full_engine_coop_client_presentation_click_resolver_tests PRIVATE JA2::RuntimeAdapter)
+add_test(NAME full_engine_coop_client_presentation_click_resolver
+  COMMAND full_engine_coop_client_presentation_click_resolver_tests)
+
+# One resolved native click changes only local presentation selection or
+# returns one unsent typed intent. Modal routing, exact actor/door identity,
+# and stance-derived movement stay independently testable without renderer or
+# network globals.
+add_executable(full_engine_coop_client_presentation_interaction_tests
+  full_engine_coop_client_presentation_interaction_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientController.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationLoot.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInteraction.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp)
+target_include_directories(
+  full_engine_coop_client_presentation_interaction_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_link_libraries(
+  full_engine_coop_client_presentation_interaction_tests PRIVATE
+  JA2::RuntimeAdapter)
+target_compile_features(
+  full_engine_coop_client_presentation_interaction_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_presentation_interaction
+  COMMAND full_engine_coop_client_presentation_interaction_tests)
+
+add_executable(full_engine_coop_client_presentation_loot_tests
+  full_engine_coop_client_presentation_loot_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationLoot.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(full_engine_coop_client_presentation_loot_tests PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(full_engine_coop_client_presentation_loot_tests PRIVATE JA2::RuntimeAdapter)
+target_compile_features(full_engine_coop_client_presentation_loot_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_presentation_loot COMMAND full_engine_coop_client_presentation_loot_tests)
+
+# Command progress in the passive native interface is derived exclusively from
+# the client's causal lock and authenticated authoritative receipt. The model
+# suppresses stale-world history and formats a bounded allocation-free line.
+add_executable(full_engine_coop_client_presentation_command_feedback_tests
+  full_engine_coop_client_presentation_command_feedback_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationCommandFeedback.cpp)
+target_include_directories(
+  full_engine_coop_client_presentation_command_feedback_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(
+  full_engine_coop_client_presentation_command_feedback_tests PRIVATE
+  cxx_std_17)
+add_test(NAME full_engine_coop_client_presentation_command_feedback
+  COMMAND full_engine_coop_client_presentation_command_feedback_tests)
+
+# Active move, attack, and door modes are projected into one fixed-capacity
+# native status plan. Exact target/door values are revalidated against the
+# committed snapshot and inactive-mode fields must remain canonical.
+add_executable(full_engine_coop_client_presentation_control_feedback_tests
+  full_engine_coop_client_presentation_control_feedback_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp)
+target_include_directories(
+  full_engine_coop_client_presentation_control_feedback_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(
+  full_engine_coop_client_presentation_control_feedback_tests PRIVATE
+  cxx_std_17)
+add_test(NAME full_engine_coop_client_presentation_control_feedback
+  COMMAND full_engine_coop_client_presentation_control_feedback_tests)
+
+add_executable(full_engine_coop_client_presentation_inventory_tests
+  full_engine_coop_client_presentation_inventory_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInventory.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(full_engine_coop_client_presentation_inventory_tests PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(full_engine_coop_client_presentation_inventory_tests PRIVATE JA2::RuntimeAdapter)
+target_compile_features(full_engine_coop_client_presentation_inventory_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_presentation_inventory
+  COMMAND full_engine_coop_client_presentation_inventory_tests)
+
+# The authority's exact map basename is resolved and its fixed map-header
+# dimensions are checked without loading a local world or advancing simulation.
+add_executable(full_engine_coop_client_presentation_map_tests
+  full_engine_coop_client_presentation_map_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationMapPlan.cpp)
+# Parse an already-read authority-selected asset into immutable section spans.
+# This target links no native world loader, VFS, renderer, or SDL dependency.
+target_include_directories(
+  full_engine_coop_client_presentation_map_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(
+  full_engine_coop_client_presentation_map_tests PRIVATE cxx_std_17)
+set(JA2_PRESENTATION_MAP_TEST_ASSET "" CACHE FILEPATH
+  "Optional installed legacy map for complete-body presentation parser validation")
+if(JA2_PRESENTATION_MAP_TEST_ASSET)
+  if(NOT IS_ABSOLUTE "${JA2_PRESENTATION_MAP_TEST_ASSET}" OR
+     NOT EXISTS "${JA2_PRESENTATION_MAP_TEST_ASSET}" OR
+     IS_DIRECTORY "${JA2_PRESENTATION_MAP_TEST_ASSET}")
+    message(FATAL_ERROR
+      "JA2_PRESENTATION_MAP_TEST_ASSET must be an absolute existing map file")
+  endif()
+  add_test(NAME full_engine_coop_client_presentation_map
+    COMMAND full_engine_coop_client_presentation_map_tests
+      --installed-map "${JA2_PRESENTATION_MAP_TEST_ASSET}")
+  set_tests_properties(full_engine_coop_client_presentation_map PROPERTIES
+    LABELS "installed-data;multiplayer")
+else()
+  add_test(NAME full_engine_coop_client_presentation_map
+    COMMAND full_engine_coop_client_presentation_map_tests)
+endif()
+
+# Presentation-world publication is generation/revision-bound and strictly
+# orders static geometry, renderer proxies, and inert interface state.
+add_executable(full_engine_coop_client_presentation_world_host_tests
+  full_engine_coop_client_presentation_world_host_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationWorldHost.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationMapPlan.cpp)
+target_include_directories(
+  full_engine_coop_client_presentation_world_host_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(
+  full_engine_coop_client_presentation_world_host_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_presentation_world_host
+  COMMAND full_engine_coop_client_presentation_world_host_tests)
+
+# Renderer-facing actor slots are an incarnation-aware projection of one
+# committed generation. Reconciliation is bounded and detaches every stale
+# proxy before publishing replacements into a presentation-owned repository.
+add_executable(full_engine_coop_client_presentation_actor_directory_tests
+  full_engine_coop_client_presentation_actor_directory_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationActorDirectory.cpp)
+target_include_directories(
+  full_engine_coop_client_presentation_actor_directory_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(
+  full_engine_coop_client_presentation_actor_directory_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_presentation_actor_directory
+  COMMAND full_engine_coop_client_presentation_actor_directory_tests)
+
+# The passive GAME_SCREEN chrome/radar projection owns its native resources and
+# consumes a bounded copy of one committed snapshot.  A narrow fake render seam
+# pins exact paths, rollback, clipping, colors, ordering, and stale-pin removal
+# without loading installed JA2 artwork or touching tactical globals.
+add_executable(full_engine_coop_client_presentation_passive_ui_tests
+  full_engine_coop_client_presentation_passive_ui_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationCommandFeedback.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPortraits.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiNativeShade.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRaster.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp
+  ${CMAKE_SOURCE_DIR}/sgp/line.cpp)
+target_include_directories(
+  full_engine_coop_client_presentation_passive_ui_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/sgp)
+target_compile_definitions(
+  full_engine_coop_client_presentation_passive_ui_tests PRIVATE
+  JA2_PASSIVE_UI_DATA_FREE_TEST=1)
+target_compile_features(
+  full_engine_coop_client_presentation_passive_ui_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_presentation_passive_ui
+  COMMAND full_engine_coop_client_presentation_passive_ui_tests)
+
+add_executable(full_engine_coop_client_presentation_portraits_tests
+  full_engine_coop_client_presentation_portraits_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPortraits.cpp)
+target_include_directories(full_engine_coop_client_presentation_portraits_tests PRIVATE ${CMAKE_SOURCE_DIR})
+target_compile_features(full_engine_coop_client_presentation_portraits_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_presentation_portraits
+  COMMAND full_engine_coop_client_presentation_portraits_tests)
+
+# Native roster strings are decoded, formatted, and assigned stock TEAM-panel
+# alignment/clip rectangles without loading fonts or touching render globals.
+add_executable(
+  full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests
+  full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterTextPlan.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp)
+target_include_directories(
+  full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/sgp)
+target_compile_features(
+  full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests PRIVATE
+  cxx_std_17)
+add_test(NAME full_engine_coop_client_presentation_passive_ui_roster_text_plan
+  COMMAND full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests)
+
+# The INIT-screen renderer consumes only the immutable worldless projection.
+# A fake padded video surface pins its bounds and pixel behavior without
+# importing the full JA2 application into this focused test.
+add_executable(full_engine_coop_client_tactical_plot_renderer_tests
+  full_engine_coop_client_tactical_plot_renderer_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientTacticalPlotRenderer.cpp)
+target_include_directories(
+  full_engine_coop_client_tactical_plot_renderer_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Ja2
+  ${CMAKE_SOURCE_DIR}/sgp
+  ${CMAKE_SOURCE_DIR}/ext/VFS/include)
+target_compile_features(
+  full_engine_coop_client_tactical_plot_renderer_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_tactical_plot_renderer
+  COMMAND full_engine_coop_client_tactical_plot_renderer_tests)
+
+# The passive client applies the closed tactical delta vocabulary into a
+# transactional shadow snapshot. Previous-value mismatches and generation
+# resets fail without mutating the last committed view.
+add_executable(full_engine_coop_snapshot_replica_tests
+  full_engine_coop_snapshot_replica_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopSnapshotReplica.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(full_engine_coop_snapshot_replica_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_link_libraries(full_engine_coop_snapshot_replica_tests PRIVATE
+  JA2::RuntimeAdapter)
+target_compile_features(full_engine_coop_snapshot_replica_tests PRIVATE
+  cxx_std_17)
+add_test(NAME full_engine_coop_snapshot_replica
+  COMMAND full_engine_coop_snapshot_replica_tests)
+
+# Fixed-width co-op admission codecs and sender/epoch binding are independent
+# from SDL, the game engine, and installed Data.
+add_executable(coop_session_protocol_tests
+  coop_session_protocol_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopAdmission.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+)
+target_include_directories(coop_session_protocol_tests
+  PRIVATE ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_session_protocol_tests PRIVATE cxx_std_17)
+add_test(NAME coop_session_protocol COMMAND coop_session_protocol_tests)
+
+
+
+
+
+target_include_directories(coop_campaign_meanwhile_tests PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/Multiplayer)
+
+add_executable(full_engine_coop_client_campaign_action_input_tests full_engine_coop_client_campaign_action_input_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(full_engine_coop_client_campaign_action_input_tests PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(full_engine_coop_client_campaign_action_input_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_campaign_action_input COMMAND full_engine_coop_client_campaign_action_input_tests)
+add_executable(full_engine_coop_client_hand_over_input_tests full_engine_coop_client_hand_over_input_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(full_engine_coop_client_hand_over_input_tests PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(full_engine_coop_client_hand_over_input_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_hand_over_input COMMAND full_engine_coop_client_hand_over_input_tests)
+add_executable(full_engine_coop_client_movement_mode_tests full_engine_coop_client_movement_mode_tests.cpp)
+target_include_directories(full_engine_coop_client_movement_mode_tests PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(full_engine_coop_client_movement_mode_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_movement_mode COMMAND full_engine_coop_client_movement_mode_tests)
+add_executable(full_engine_coop_client_campaign_hire_input_tests full_engine_coop_client_campaign_hire_input_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(full_engine_coop_client_campaign_hire_input_tests PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(full_engine_coop_client_campaign_hire_input_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_campaign_hire_input COMMAND full_engine_coop_client_campaign_hire_input_tests)
+
+add_executable(campaign_event_batch_tests campaign_event_batch_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Engine/Adapters/JA2/CampaignEventQueue.cpp)
+target_include_directories(campaign_event_batch_tests PRIVATE ${CMAKE_SOURCE_DIR})
+target_compile_features(campaign_event_batch_tests PRIVATE cxx_std_17)
+add_test(NAME campaign_event_batch COMMAND campaign_event_batch_tests)
+
+# The first authoritative co-op command boundary is deliberately independent
+# from the game and transport implementations. It pins the exact intent bytes,
+# sender-bound admission, command order, tactical context, and actor ACL used by
+# the separately tested live JA2 execution adapter.
+add_executable(coop_tactical_presentation_change_tests
+  coop_tactical_presentation_change_tests.cpp)
+target_include_directories(coop_tactical_presentation_change_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(coop_tactical_presentation_change_tests PRIVATE cxx_std_17)
+add_test(NAME coop_tactical_presentation_change
+  COMMAND coop_tactical_presentation_change_tests)
+
+add_executable(coop_tactical_authority_tests
+  coop_tactical_authority_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopAdmission.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalAuthority.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp
+)
+target_include_directories(coop_tactical_authority_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_tactical_authority_tests PRIVATE cxx_std_17)
+add_test(NAME coop_tactical_authority COMMAND coop_tactical_authority_tests)
+
+# Canonical tactical replication envelopes and the bounded server-side
+# baseline/delta/receipt state machine remain data-free. They are wired into
+# production Multiplayer now; live JA2 execution and the passive client remain
+# separate outer integration boundaries.
+add_executable(coop_tactical_protocol_tests
+  coop_tactical_protocol_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalProtocol.cpp
+)
+target_include_directories(coop_tactical_protocol_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_link_libraries(coop_tactical_protocol_tests PRIVATE JA2::RuntimeAdapter)
+target_compile_features(coop_tactical_protocol_tests PRIVATE cxx_std_17)
+add_test(NAME coop_tactical_protocol COMMAND coop_tactical_protocol_tests)
+
+add_executable(coop_inventory_protocol_tests
+  coop_inventory_protocol_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_inventory_protocol_tests PRIVATE
+  ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_inventory_protocol_tests PRIVATE cxx_std_17)
+add_test(NAME coop_inventory_protocol COMMAND coop_inventory_protocol_tests)
+
+add_executable(full_engine_coop_server_session_tests
+  full_engine_coop_server_session_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopServerSession.cpp
+)
+target_include_directories(full_engine_coop_server_session_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_link_libraries(full_engine_coop_server_session_tests PRIVATE
+  JA2::RuntimeAdapter)
+target_compile_features(full_engine_coop_server_session_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_server_session
+  COMMAND full_engine_coop_server_session_tests)
+
+# Compose admission, sender-derived intent authority, and an injected execution
+# sink at the boundary intended for JA2 --dedicated. This remains data-free and
+# does not register or reinterpret any legacy multiplayer RPC.
+add_executable(full_engine_coop_ingress_tests
+  full_engine_coop_ingress_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopAdmission.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalAuthority.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopIngress.cpp
+)
+target_include_directories(full_engine_coop_ingress_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(full_engine_coop_ingress_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_ingress COMMAND full_engine_coop_ingress_tests)
+
+# Exercise the isolated full-engine admission/tactical listener over production
+# SDL3_net. The target deliberately links no legacy arena server/client code.
+add_executable(full_engine_coop_admission_listener_tests
+  full_engine_coop_admission_listener_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopAdmission.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignBootstrapProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignSyncProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopHandshakeProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalAuthority.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopIngress.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopAdmissionListener.cpp
+)
+target_include_directories(full_engine_coop_admission_listener_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_link_libraries(full_engine_coop_admission_listener_tests PRIVATE
+  SdlNetTransport)
+target_compile_features(full_engine_coop_admission_listener_tests PRIVATE
+  cxx_std_17)
+add_test(NAME full_engine_coop_admission_listener
+  COMMAND full_engine_coop_admission_listener_tests)
+
+# Exercise the complete isolated tactical transport coordinator over the real
+# SDL3_net loopback: ACK-gated baselines, at-most-once intents, host-owned
+# receipts, ordered deltas, bounded backpressure, reconnect, and world drain.
+add_executable(full_engine_coop_tactical_server_tests
+  full_engine_coop_tactical_server_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopAdmission.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignBootstrapProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignSyncProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopHandshakeProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalAuthority.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopAdmissionListener.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopIngress.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopServerSession.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopTacticalServer.cpp)
+target_include_directories(full_engine_coop_tactical_server_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_link_libraries(full_engine_coop_tactical_server_tests PRIVATE
+  JA2::RuntimeAdapter SdlNetTransport)
+target_compile_features(full_engine_coop_tactical_server_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_tactical_server
+  COMMAND full_engine_coop_tactical_server_tests)
+
+# The passive client state machine is transport-injected and data-free. It can
+# mutate a replica only through a committed-boundary callback and never starts
+# the legacy multiplayer client or a local authoritative simulation.
+add_executable(full_engine_coop_client_tests
+  full_engine_coop_client_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientController.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopHandshakeProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationLoot.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopClient.cpp)
+target_include_directories(full_engine_coop_client_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_link_libraries(full_engine_coop_client_tests PRIVATE JA2::RuntimeAdapter)
+target_compile_features(full_engine_coop_client_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client COMMAND full_engine_coop_client_tests)
+
+# The concrete client wire owns one outbound-only SDL3_net peer and feeds the
+# passive core only after the transport pump has unwound. Real loopback tests
+# pin namespace isolation, FIFO delivery, bounded writes, and fail-closed
+# teardown without registering any legacy arena/file-transfer handler.
+add_executable(full_engine_coop_client_transport_tests
+  full_engine_coop_client_transport_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopHandshakeProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopClient.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopClientTransport.cpp)
+target_include_directories(full_engine_coop_client_transport_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_link_libraries(full_engine_coop_client_transport_tests PRIVATE
+  JA2::RuntimeAdapter SdlNetTransport)
+target_compile_features(full_engine_coop_client_transport_tests PRIVATE
+  cxx_std_17)
+add_test(NAME full_engine_coop_client_transport
+  COMMAND full_engine_coop_client_transport_tests)
+
+# Deterministic ACK-write loss exercises the real adapter and passive core
+# while substituting only the opaque socket peer at link time. Do not link
+# SdlNetTransport here: no production hooks or OS disconnect timing are used.
+add_executable(full_engine_coop_client_transport_ack_failure_tests
+  full_engine_coop_client_transport_ack_failure_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopHandshakeProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopClient.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopClientTransport.cpp)
+target_include_directories(full_engine_coop_client_transport_ack_failure_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_link_libraries(full_engine_coop_client_transport_ack_failure_tests PRIVATE
+  JA2::RuntimeAdapter)
+target_compile_features(full_engine_coop_client_transport_ack_failure_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_transport_ack_failure
+  COMMAND full_engine_coop_client_transport_ack_failure_tests)
+# Existing explicit CI builds of the real transport suite also exercise
+# deterministic ACK-write failures without a second workflow target list.
+add_dependencies(full_engine_coop_client_transport_tests
+  full_engine_coop_client_transport_ack_failure_tests)
+
+# The one-shot outbound preflight obtains the immutable campaign seed and
+# identity after SDL initialization but before any RNG/GameContext observation.
+add_executable(full_engine_coop_client_bootstrap_transport_tests
+  full_engine_coop_client_bootstrap_transport_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignBootstrapProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignSyncProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopHandshakeProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopClientBootstrapTransport.cpp)
+target_include_directories(
+  full_engine_coop_client_bootstrap_transport_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_link_libraries(full_engine_coop_client_bootstrap_transport_tests PRIVATE
+  SdlNetTransport)
+target_compile_features(
+  full_engine_coop_client_bootstrap_transport_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_bootstrap_transport
+  COMMAND full_engine_coop_client_bootstrap_transport_tests)
+
+# The passive-client role is selected before RNG/GameContext construction and
+# has a disjoint, fail-closed command-line namespace from dedicated authority.
+add_executable(full_engine_coop_client_options_tests
+  full_engine_coop_client_options_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientOptions.cpp)
+target_include_directories(full_engine_coop_client_options_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(full_engine_coop_client_options_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_options
+  COMMAND full_engine_coop_client_options_tests)
+
+# The application composition keeps socket/core teardown ahead of VFS lease
+# release, exposes a replica only after both campaign Ready and tactical Active,
+# and bounds reconnects to the retained credential and immutable epoch.
+add_executable(full_engine_coop_client_runtime_tests
+  full_engine_coop_client_runtime_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationMapPlan.cpp)
+target_include_directories(full_engine_coop_client_runtime_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(full_engine_coop_client_runtime_tests PRIVATE
+  cxx_std_17)
+add_test(NAME full_engine_coop_client_runtime
+  COMMAND full_engine_coop_client_runtime_tests)
+
+# The JA2 execution bridge is tested against injected live state and command
+# services. The legacy actor projection lives in a separate production TU, so
+# this focused contract needs neither installed Data nor game globals.
+add_executable(dedicated_coop_tactical_host_tests
+  dedicated_coop_tactical_host_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCoopTacticalHost.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopAdmission.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalAuthority.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopIngress.cpp)
+target_include_directories(dedicated_coop_tactical_host_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_link_libraries(dedicated_coop_tactical_host_tests PRIVATE
+  JA2::RuntimeAdapter)
+target_compile_features(dedicated_coop_tactical_host_tests PRIVATE cxx_std_17)
+add_test(NAME dedicated_coop_tactical_host
+  COMMAND dedicated_coop_tactical_host_tests)
+
+# Production admission credentials and session epochs must come directly from
+# the host operating system's cryptographic random source.
+add_executable(os_admission_token_source_tests
+  os_admission_token_source_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/OsAdmissionTokenSource.cpp
+)
+target_include_directories(os_admission_token_source_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(os_admission_token_source_tests PRIVATE cxx_std_17)
+if(WIN32)
+  target_link_libraries(os_admission_token_source_tests PRIVATE bcrypt)
+endif()
+add_test(NAME os_admission_token_source
+  COMMAND os_admission_token_source_tests)
+
+# Drive the real standalone coordinator pump over loopback with two lightweight
+# clients. The server translation unit is unchanged except for its test-only
+# entry-point name; no game data or engine target is linked.
+find_package(Threads REQUIRED)
+add_library(mp_coordinator_server_for_tests OBJECT
+  ${CMAKE_SOURCE_DIR}/Multiplayer/ja2server/ja2server.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/LegacyServerIngress.cpp)
+target_compile_definitions(mp_coordinator_server_for_tests PRIVATE
+  main=ja2server_test_main
+  JA2SERVER_LOOPBACK_TEST=1)
+target_include_directories(mp_coordinator_server_for_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}/Multiplayer
+  ${CMAKE_SOURCE_DIR}/Multiplayer/ja2server)
+target_link_libraries(mp_coordinator_server_for_tests PRIVATE
+  SdlNetTransport)
+
+add_executable(mp_coordinator_session_tests
+  mp_coordinator_session_tests.cpp
+  $<TARGET_OBJECTS:mp_coordinator_server_for_tests>)
+target_include_directories(mp_coordinator_session_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}/Multiplayer
+  ${CMAKE_SOURCE_DIR}/Multiplayer/ja2server)
+target_link_libraries(mp_coordinator_session_tests PRIVATE
+  SdlNetTransport Threads::Threads)
+add_test(NAME mp_coordinator_session COMMAND mp_coordinator_session_tests)
+set_tests_properties(mp_coordinator_session PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME mp_coordinator_coop_rejection
+  COMMAND mp_coordinator_session_tests --coop-only)
+
+# The full-engine dedicated process has one explicit launch contract. PvP
+# retains the transitional arena route; co-op options drive persistent
+# strategic create/resume and the separately tested authoritative server path.
+# The socket/passive JA2 client remains a worldless technical preview rather
+# than a generally playable co-op client.
+add_executable(dedicated_server_options_tests
+  dedicated_server_options_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedServerOptions.cpp)
+target_include_directories(dedicated_server_options_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(dedicated_server_options_tests PRIVATE cxx_std_17)
+add_test(NAME dedicated_server_options COMMAND dedicated_server_options_tests)
+
+# Pin the fixed campaign-manifest bytes and the fail-closed A/B transaction
+# state machine without linking VFS, SDL, SaveGame, or installed game data.
+add_executable(dedicated_campaign_store_tests
+  dedicated_campaign_store_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignStore.cpp)
+target_include_directories(dedicated_campaign_store_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(dedicated_campaign_store_tests PRIVATE cxx_std_17)
+add_test(NAME dedicated_campaign_store COMMAND dedicated_campaign_store_tests)
+
+# Exercise the production native state-root adapter with real files, a retained
+# process lock, streaming SHA-256, bounded reads, and same-directory manifest
+# publication. It still injects checkpoint bytes and never calls SaveGame.
+add_executable(dedicated_campaign_filesystem_tests
+  dedicated_campaign_filesystem_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignFilesystem.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignStore.cpp)
+target_include_directories(dedicated_campaign_filesystem_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(dedicated_campaign_filesystem_tests PRIVATE cxx_std_17)
+add_test(NAME dedicated_campaign_filesystem
+  COMMAND dedicated_campaign_filesystem_tests)
+
+# The legacy save implementation is injected here. This proves that only the
+# fixed A/B scratch names can enter the exact backend-reserved staging file,
+# without linking the full game or requiring installed Data.
+add_executable(dedicated_campaign_save_adapter_tests
+  dedicated_campaign_save_adapter_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignSaveAdapter.cpp)
+target_include_directories(dedicated_campaign_save_adapter_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(dedicated_campaign_save_adapter_tests PRIVATE cxx_std_17)
+add_test(NAME dedicated_campaign_save_adapter
+  COMMAND dedicated_campaign_save_adapter_tests)
+
+# Compose the early campaign lease/profile preparation with late identity open,
+# resume materialization, and live A/B SaveGame checkpoint publication.
+add_executable(dedicated_campaign_boot_tests
+  dedicated_campaign_boot_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignBoot.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignFilesystem.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignSaveAdapter.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignStore.cpp)
+target_include_directories(dedicated_campaign_boot_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(dedicated_campaign_boot_tests PRIVATE cxx_std_17)
+add_test(NAME dedicated_campaign_boot
+  COMMAND dedicated_campaign_boot_tests)
+
+# The passive client owns a private leased profile and publishes each fully
+# received checkpoint into alternating fixed slots only after exact hashing,
+# strict validation, and a successful cold load.
+add_executable(full_engine_coop_client_campaign_scratch_tests
+  full_engine_coop_client_campaign_scratch_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientCampaignScratch.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignFilesystem.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignSaveAdapter.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignStore.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignBootstrapProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignSyncProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(full_engine_coop_client_campaign_scratch_tests PRIVATE
+  ${CMAKE_SOURCE_DIR})
+target_compile_features(full_engine_coop_client_campaign_scratch_tests PRIVATE
+  cxx_std_17)
+add_test(NAME full_engine_coop_client_campaign_scratch
+  COMMAND full_engine_coop_client_campaign_scratch_tests)
+
+# Pin the canonical effective read-only VFS namespace digest independently of
+# installed game data and of the writable per-campaign profile.
+add_executable(dedicated_content_manifest_tests
+  dedicated_content_manifest_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedContentManifest.cpp)
+target_link_libraries(dedicated_content_manifest_tests PRIVATE
+  JA2::EngineCore bfVFS)
+target_compile_features(dedicated_content_manifest_tests PRIVATE cxx_std_17)
+add_test(NAME dedicated_content_manifest
+  COMMAND dedicated_content_manifest_tests)
+
+# A dedicated campaign replaces every configured global writable profile
+# before bfVFS scans it. Shared read-only Data/package layers remain visible,
+# while root, Temp, and SavedGames writes are confined to one campaign.
+add_executable(dedicated_campaign_vfs_profile_tests
+  dedicated_campaign_vfs_profile_tests.cpp)
+target_link_libraries(dedicated_campaign_vfs_profile_tests PRIVATE bfVFS)
+target_compile_features(dedicated_campaign_vfs_profile_tests PRIVATE cxx_std_17)
+add_test(NAME dedicated_campaign_vfs_profile
+  COMMAND dedicated_campaign_vfs_profile_tests)
+
+# Portable authoritative randomness and the cold strategic checkpoint barrier
+# are data-free engine contracts. They stay independently executable so a
+# dedicated campaign cannot silently regain platform RNG or tactical-state
+# persistence before the live lifecycle is wired.
+add_executable(simulation_random_tests simulation_random_tests.cpp)
+target_link_libraries(simulation_random_tests PRIVATE JA2::EngineCore)
+target_compile_features(simulation_random_tests PRIVATE cxx_std_17)
+add_test(NAME simulation_random COMMAND simulation_random_tests)
+
+# The game RNG is process-global and deliberately has no reset API. Each CTest
+# case therefore starts this focused production-Random.cpp harness in a fresh
+# process, proving both install-before-observe and permanently closed branches.
+add_executable(game_random_installation_tests
+  game_random_installation_tests.cpp
+  ${CMAKE_SOURCE_DIR}/sgp/Random.cpp)
+target_link_libraries(game_random_installation_tests
+  PRIVATE JA2::EngineCore SDL3::SDL3 Threads::Threads)
+target_compile_features(game_random_installation_tests PRIVATE cxx_std_17)
+add_test(NAME game_random_legacy_observation
+  COMMAND game_random_installation_tests --legacy-observation)
+add_test(NAME game_random_typed_observation
+  COMMAND game_random_installation_tests --typed-observation)
+add_test(NAME game_random_install_zero
+  COMMAND game_random_installation_tests --install-zero)
+add_test(NAME game_random_install_max
+  COMMAND game_random_installation_tests --install-max)
+add_test(NAME game_random_private_scope
+  COMMAND game_random_installation_tests --private-scope)
+
+add_executable(dedicated_checkpoint_eligibility_tests
+  dedicated_checkpoint_eligibility_tests.cpp)
+target_link_libraries(dedicated_checkpoint_eligibility_tests
+  PRIVATE JA2::EngineCore)
+target_compile_features(dedicated_checkpoint_eligibility_tests
+  PRIVATE cxx_std_17)
+add_test(NAME dedicated_checkpoint_eligibility
+  COMMAND dedicated_checkpoint_eligibility_tests)
+
+add_executable(runtime_boundary_state_tests runtime_boundary_state_tests.cpp)
+target_link_libraries(runtime_boundary_state_tests PRIVATE JA2::EngineCore)
+target_compile_features(runtime_boundary_state_tests PRIVATE cxx_std_17)
+add_test(NAME runtime_boundary_state COMMAND runtime_boundary_state_tests)
+
+add_executable(package_random_root_state_tests
+  package_random_root_state_tests.cpp)
+target_link_libraries(package_random_root_state_tests PRIVATE JA2::EngineCore)
+target_compile_features(package_random_root_state_tests PRIVATE cxx_std_17)
+add_test(NAME package_random_root_state COMMAND package_random_root_state_tests)
+
+add_executable(runtime_checkpoint_v2_tests runtime_checkpoint_v2_tests.cpp)
+target_link_libraries(runtime_checkpoint_v2_tests PRIVATE JA2::EngineCore)
+target_compile_features(runtime_checkpoint_v2_tests PRIVATE cxx_std_17)
+add_test(NAME runtime_checkpoint_v2 COMMAND runtime_checkpoint_v2_tests)
+
+add_executable(runtime_random_checkpoint_tests
+  runtime_random_checkpoint_tests.cpp)
+target_link_libraries(runtime_random_checkpoint_tests PRIVATE JA2::EngineCore)
+target_compile_features(runtime_random_checkpoint_tests PRIVATE cxx_std_17)
+add_test(NAME runtime_random_checkpoint COMMAND runtime_random_checkpoint_tests)
+
+add_executable(package_save_rng_policy_tests
+  package_save_rng_policy_tests.cpp)
+target_link_libraries(package_save_rng_policy_tests PRIVATE JA2::EngineCore)
+target_compile_features(package_save_rng_policy_tests PRIVATE cxx_std_17)
+add_test(NAME package_save_rng_policy COMMAND package_save_rng_policy_tests)
+
+add_executable(package_random_transaction_tests
+  package_random_transaction_tests.cpp)
+target_link_libraries(package_random_transaction_tests PRIVATE JA2::EngineCore)
+target_compile_features(package_random_transaction_tests PRIVATE cxx_std_17)
+add_test(NAME package_random_transaction
+  COMMAND package_random_transaction_tests)
+
+# Gameplay Lua states delegate to Lua's stock RNG ordinarily, but switch to the
+# process-owned campaign stream and make legacy reseeding a deterministic
+# compatibility no-op in dedicated co-op.
+add_executable(gameplay_lua_policy_tests
+  gameplay_lua_policy_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedServerOptions.cpp
+  ${CMAKE_SOURCE_DIR}/lua/gameplay_lua_policy.cpp
+  ${CMAKE_SOURCE_DIR}/sgp/Random.cpp)
+target_link_libraries(gameplay_lua_policy_tests PRIVATE
+  JA2::EngineCore SDL3::SDL3 Threads::Threads lua)
+target_compile_features(gameplay_lua_policy_tests PRIVATE cxx_std_17)
+add_test(NAME gameplay_lua_policy_ordinary
+  COMMAND gameplay_lua_policy_tests --ordinary)
+add_test(NAME gameplay_lua_policy_dedicated_coop
+  COMMAND gameplay_lua_policy_tests --dedicated-coop)
 
 # This executable deliberately links only the campaign/platform-independent
 # target. It prevents accidental reliance on SDL, SGP, or JA2 globals from
@@ -57,6 +1308,17 @@ add_test(NAME portable_font_model COMMAND portable_font_model_tests)
 add_executable(ja2_runtime_adapter_tests ja2_runtime_adapter_tests.cpp)
 target_link_libraries(ja2_runtime_adapter_tests PRIVATE JA2::RuntimeAdapter)
 add_test(NAME ja2_runtime_adapter COMMAND ja2_runtime_adapter_tests)
+
+# Co-op join/reconnect requires a complete generation baseline before ordered
+# tactical deltas can be applied. Keep the versioned baseline codec adapter-only
+# and data-free so every host platform pins identical bytes and fail-closed
+# decode behavior without installed game data.
+add_executable(tactical_world_snapshot_codec_tests
+  tactical_world_snapshot_codec_tests.cpp)
+target_link_libraries(tactical_world_snapshot_codec_tests
+  PRIVATE JA2::RuntimeAdapter)
+add_test(NAME tactical_world_snapshot_codec
+  COMMAND tactical_world_snapshot_codec_tests)
 
 add_executable(tactical_interrupt_session_model_tests
   tactical_interrupt_session_model_tests.cpp
@@ -361,6 +1623,14 @@ add_executable(campaign_aim_site_policy_tests
 target_include_directories(campaign_aim_site_policy_tests
   PRIVATE ${CMAKE_SOURCE_DIR}/Ja2)
 add_test(NAME campaign_aim_site_policy COMMAND campaign_aim_site_policy_tests)
+
+# Shared A.I.M. willingness decisions preserve relationship/refusal precedence
+# without laptop UI, and reject absent profile IDs before native reads.
+add_executable(campaign_aim_willingness_policy_tests
+  campaign_aim_willingness_policy_tests.cpp)
+target_include_directories(campaign_aim_willingness_policy_tests
+  PRIVATE ${CMAKE_SOURCE_DIR}/Ja2)
+add_test(NAME campaign_aim_willingness_policy COMMAND campaign_aim_willingness_policy_tests)
 
 # Email catalogs, insurance/shipment notices, tactical death notices, and
 # M.E.R.C. level-up IDs are selected at runtime. The same data-free target pins
@@ -907,6 +2177,491 @@ add_test(
 # build environment has Python.
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+  add_test(
+    NAME full_engine_coop_installed_campaign_status_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_campaign_status.py)
+  add_test(
+    NAME full_engine_coop_installed_movement_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_movement.py)
+  add_test(
+    NAME full_engine_coop_installed_fire_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_fire.py)
+  add_test(
+    NAME full_engine_coop_installed_inventory_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_inventory.py)
+  add_test(
+    NAME full_engine_coop_installed_drop_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_drop.py)
+  add_test(
+    NAME full_engine_coop_installed_drop_input_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_drop_input.py)
+  add_test(
+    NAME full_engine_coop_installed_equipment_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_equipment.py)
+  add_test(
+    NAME full_engine_coop_installed_first_aid_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_first_aid.py)
+  add_test(
+    NAME full_engine_coop_installed_loot_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_loot.py)
+  add_test(
+    NAME full_engine_coop_installed_portraits_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_portraits.py)
+  add_test(
+    NAME full_engine_coop_installed_reload_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_reload.py)
+  add_test(
+    NAME full_engine_coop_installed_smoke_options
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_smoke_options.py)
+  add_test(
+    NAME full_engine_coop_installed_turns_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_turns.py)
+  add_test(
+    NAME full_engine_coop_installed_campaign_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_campaign.py)
+  add_test(
+    NAME full_engine_coop_installed_campaign_restore_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_campaign_restore.py)
+  add_test(
+    NAME full_engine_coop_installed_hiring_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_hiring.py)
+  add_test(
+    NAME full_engine_coop_installed_hiring_restore_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_hiring_restore.py)
+  add_test(
+    NAME full_engine_coop_installed_cohort_restore_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_cohort_restore.py)
+  add_test(
+    NAME full_engine_coop_installed_controlled_battle_return_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_controlled_battle_return.py)
+  add_test(
+    NAME full_engine_coop_installed_exit_grid_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_exit_grid.py)
+  add_test(
+    NAME full_engine_coop_installed_assignments_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_assignments.py)
+  add_test(
+    NAME full_engine_coop_installed_contracts_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_contracts.py)
+  add_test(
+    NAME full_engine_coop_installed_assign_menu_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_assign_menu.py)
+  add_test(
+    NAME full_engine_coop_installed_battle_resume_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_battle_resume.py)
+  add_test(
+    NAME full_engine_coop_installed_battle_save_diagnostic
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_battle_save_diagnostic.py)
+  add_test(
+    NAME full_engine_coop_installed_stealth_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_stealth.py)
+  add_test(
+    NAME full_engine_coop_installed_attach_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_attach.py)
+  add_test(
+    NAME full_engine_coop_installed_complex_items_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_complex_items.py)
+  add_test(
+    NAME full_engine_coop_installed_pause_autosave_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_pause_autosave.py)
+  add_test(
+    NAME full_engine_coop_installed_drassen_leg_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_drassen_leg.py)
+  add_test(
+    NAME full_engine_coop_installed_campaign_driver_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_campaign_driver.py)
+  add_test(
+    NAME full_engine_coop_installed_decision_resume_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_decision_resume.py)
+  add_test(
+    NAME full_engine_coop_installed_after_defeat_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_after_defeat.py)
+  add_test(
+    NAME full_engine_coop_installed_maps_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_maps.py)
+  add_test(
+    NAME full_engine_coop_installed_sectors_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_sectors.py)
+  add_test(
+    NAME full_engine_coop_installed_own_sector_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_own_sector.py)
+  add_test(
+    NAME full_engine_coop_installed_road_contract_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_road_contract.py)
+  add_test(
+    NAME full_engine_coop_installed_quitting_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_quitting.py)
+  add_test(
+    NAME full_engine_coop_installed_stairs_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_stairs.py)
+  add_test(
+    NAME full_engine_coop_installed_tour_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_tour.py)
+  add_test(
+    NAME full_engine_coop_installed_map_travel_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_map_travel.py)
+  add_test(
+    NAME full_engine_coop_installed_map_time_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_map_time.py)
+  add_test(
+    NAME full_engine_coop_installed_map_messages_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_map_messages.py)
+  add_test(
+    NAME full_engine_coop_installed_map_team_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_map_team.py)
+  add_test(
+    NAME full_engine_coop_installed_map_filters_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_map_filters.py)
+  add_test(
+    NAME full_engine_coop_installed_running_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_running.py)
+  add_test(
+    NAME full_engine_coop_installed_grenade_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_grenade.py)
+  add_test(
+    NAME full_engine_coop_installed_fought_battle_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_fought_battle.py)
+  add_test(
+    NAME full_engine_coop_installed_burst_fire_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_burst_fire.py)
+  add_test(
+    NAME full_engine_coop_installed_bayonet_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_bayonet.py)
+  add_test(
+    NAME full_engine_coop_installed_hand_over_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_hand_over.py)
+  add_test(
+    NAME full_engine_coop_installed_stable_ownership_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_stable_ownership.py)
+  add_test(
+    NAME full_engine_coop_installed_unload_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_unload.py)
+  add_test(
+    NAME full_engine_coop_installed_drassen_militia_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_drassen_militia.py)
+  add_test(
+    NAME full_engine_coop_installed_militia_box_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_militia_box.py)
+  add_test(
+    NAME full_engine_coop_installed_assignment_done_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_assignment_done.py)
+  add_test(
+    NAME full_engine_coop_installed_turn_banner_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_turn_banner.py)
+  add_test(
+    NAME full_engine_coop_installed_camera_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_camera.py)
+  add_test(
+    NAME full_engine_coop_installed_cursor_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_cursor.py)
+  add_test(
+    NAME full_engine_coop_installed_hover_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_hover.py)
+  add_test(
+    NAME full_engine_coop_installed_fire_preview_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_fire_preview.py)
+  add_test(
+    NAME full_engine_coop_installed_move_preview_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_move_preview.py)
+  add_test(
+    NAME full_engine_coop_installed_peaceful_clock_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_peaceful_clock.py)
+  add_test(
+    NAME full_engine_coop_installed_aim_landing_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_aim_landing.py)
+  add_test(
+    NAME full_engine_coop_installed_loaded_attack_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_loaded_attack.py)
+  add_test(
+    NAME full_engine_coop_installed_training_attack_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_training_attack.py)
+  add_test(
+    NAME full_engine_coop_installed_coordination_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_coordination.py)
+  add_test(
+    NAME full_engine_coop_installed_fire_tile_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_fire_tile.py)
+  add_test(
+    NAME full_engine_coop_installed_use_item_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_use_item.py)
+  add_test(
+    NAME full_engine_coop_installed_self_aid_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_self_aid.py)
+  add_test(
+    NAME full_engine_coop_installed_aid_walk_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_aid_walk.py)
+  add_test(
+    NAME full_engine_coop_installed_melee_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_melee.py)
+  add_test(
+    NAME full_engine_coop_installed_climb_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_climb.py)
+  add_test(
+    NAME full_engine_coop_installed_offline_lend_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_offline_lend.py)
+  add_test(
+    NAME full_engine_coop_installed_late_join_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_late_join.py)
+  add_test(
+    NAME full_engine_coop_installed_secured_stop_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_secured_stop.py)
+  add_test(
+    NAME full_engine_coop_installed_hideout_resume_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_hideout_resume.py)
+  add_test(
+    NAME full_engine_coop_installed_campaign_complete_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_campaign_complete.py)
+  add_test(
+    NAME full_engine_coop_installed_multi_leg_travel_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_multi_leg_travel.py)
+  add_test(
+    NAME full_engine_coop_installed_wilderness_notice_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_wilderness_notice.py)
+  add_test(
+    NAME full_engine_coop_installed_throw_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_throw.py)
+  add_test(
+    NAME full_engine_coop_installed_weapon_mode_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_weapon_mode.py)
+  add_test(
+    NAME full_engine_coop_installed_door_actions_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_door_actions.py)
+  add_test(
+    NAME full_engine_coop_installed_map_edge_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_map_edge.py)
+  add_test(
+    NAME full_engine_coop_installed_auto_bandage_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_auto_bandage.py)
+  add_test(
+    NAME full_engine_coop_installed_reinforcements_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_reinforcements.py)
+  add_test(
+    NAME full_engine_coop_installed_militia_battle_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_militia_battle.py)
+  add_test(
+    NAME full_engine_coop_installed_time_lead_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_time_lead.py)
+  add_test(
+    NAME full_engine_coop_installed_travel_refusal_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_travel_refusal.py)
+  add_test(
+    NAME full_engine_coop_installed_npc_dialogue_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_npc_dialogue.py)
+  add_test(
+    NAME full_engine_coop_installed_peaceful_sector_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_peaceful_sector.py)
+  add_test(
+    NAME full_engine_coop_installed_pending_hire_arrival_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_pending_hire_arrival.py)
+  add_test(
+    NAME full_engine_coop_installed_defensive_entry_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_defensive_entry.py)
+  add_test(
+    NAME full_engine_coop_installed_battle_history_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_battle_history.py)
+  add_test(
+    NAME full_engine_coop_installed_defensive_battle_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_defensive_battle.py)
+  add_test(
+    NAME full_engine_coop_installed_surrender_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_surrender.py)
+  add_test(
+    NAME full_engine_coop_installed_meanwhile_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_meanwhile.py)
+  add_test(
+    NAME full_engine_coop_installed_battle_notice_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_battle_notice.py)
+  add_test(
+    NAME full_engine_coop_installed_defeat_restore_probe
+    COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+      -s "${CMAKE_CURRENT_SOURCE_DIR}"
+      -p test_full_engine_coop_installed_defeat_restore.py)
+  add_test(
+    NAME full_engine_coop_installed_victory_restore_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_victory_restore.py)
   # Build-free shape, exact conditioned-value, linked GameStrings adapter,
   # ordered output-byte snapshots, source-derived limits, and exhaustive
   # raw-range/pointer-entry gates for all compiled catalogs. These remain
@@ -968,17 +2723,17 @@ if(Python3_Interpreter_FOUND)
 endif()
 
 # Standalone multiplayer coordinator/relay server (no game engine).
-# Uses the netshim's RakNet 3.401-compatible API over SDL3_net TCP. Protocol
-# interoperability with in-game clients and end-to-end multiplayer behavior are
-# experimental and unverified. Built only when explicitly requested.
+# Uses the project-native SDL3_net TCP transport. Protocol
+# admission and coordinator session behavior are covered above by the real-pump
+# loopback test; a complete in-engine playthrough remains experimental. Built
+# only when explicitly requested.
 option(BUILD_JA2SERVER "Build the standalone ja2server MP coordinator" OFF)
 if(BUILD_JA2SERVER)
   add_executable(ja2server
     ${CMAKE_SOURCE_DIR}/Multiplayer/ja2server/ja2server.cpp
-    ${CMAKE_SOURCE_DIR}/Multiplayer/netshim/netshim.cpp
+    ${CMAKE_SOURCE_DIR}/Multiplayer/LegacyServerIngress.cpp
   )
-  target_include_directories(ja2server PRIVATE ${CMAKE_SOURCE_DIR}/Multiplayer/netshim)
-  target_link_libraries(ja2server PRIVATE SDL3_net::SDL3_net SDL3::SDL3)
+  target_link_libraries(ja2server PRIVATE SdlNetTransport)
   if(APPLE)
     # The linker's ad-hoc signature on a bare arm64 executable can intermittently
     # fail dyld's page validation at launch (SIGKILL "Code Signature Invalid",
@@ -988,3 +2743,5 @@ if(BUILD_JA2SERVER)
       VERBATIM)
   endif()
 endif()
+
+

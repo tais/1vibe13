@@ -31,8 +31,8 @@ pre-built `.lib` blobs at the repo root are deleted.
 | 7 | Audio — SDL3_mixer / SoLoud, drop FMOD | ✅ Done — landed as Phase 6r. SDL3_mixer is the only audio path. |
 | 8 | Cinematics — libsmacker, decide on Bink | ✅ Done — landed as Phase 6u. libsmacker vendored in `ext/libsmacker`; Bink path stubbed (JA2 ships no `.bik` files). |
 | 9 | Fonts — stb_truetype, drop GDI | ✅ Done — `sgp/WinFont.cpp` is a cross-platform stb_truetype rasterizer over SDL-owned native-pixel surfaces. The default STI bitmap catalogue is unchanged; scalable text and tooltip scaling use a configured/VFS or bounded platform font fallback and fall back transactionally to bitmap text when unavailable. |
-| 10 | Platform packaging + CI | ✅ Done — CI compile-check and tagged zip releases cover **Linux x64, Linux ARM64, macOS, and Windows**. Tagged releases additionally publish byte-reproducible x64/ARM64 AppImages and a native per-user Windows installer. macOS `.app` bundles are ad-hoc signed and strictly verified; native packages remain unsigned until protected release keys exist. |
-| ∞ | Multiplayer — client/server wrapper + SDL3_net compatibility shim | ✅ Built. The main-menu entry is enabled, and tagged releases package `ja2server`. This is not a protocol-interoperability claim. |
+| 10 | Platform packaging + CI | ✅ Done — CI compile-check and tagged zip releases cover **Linux x64, Linux ARM64, macOS x64, macOS ARM64, and Windows x64** with explicit architecture labels and enforced Linux/macOS runtime floors. Tagged releases additionally publish byte-reproducible x64/ARM64 AppImages and a native per-user Windows installer. macOS `.app` bundles are ad-hoc signed and strictly verified; native packages remain unsigned until protected release keys exist. |
+| ∞ | Multiplayer — client/server wrapper + project-native framed SDL3_net transport | ✅ Built. The main-menu entry is enabled, tagged releases package the data-free PvP `ja2server`, and full-engine co-op has deterministic campaign persistence/sync, trusted-LAN admission, and a fourteen-intent authoritative server including fire, reload, visible-door open/close, interrupt pass, equipped-kit first-aid initiation, bounded ordinary inventory swaps, same-owner whole-stack transfers, exact-tile ordinary ground pickup and confirmed whole-pocket drops onto clear dry ground. An installed controller drop/pickup round trip passed; physical drop-input qualification remains open. See [COOP_COMPLETION.md](COOP_COMPLETION.md). The passive JA2 client renders a static map, actors and bounded nearby discovered-loot hints, with a worldless logical-grid fallback. This remains a narrow technical slice, not the complete tactical interface. |
 
 As of Phase 1 closing, the build hits `[100%] Built target JA2_ENGLISH`
 on macOS. The resulting binary prints a "not yet implemented" notice
@@ -70,9 +70,15 @@ named phase below**; that's the work plan.
 - Touching the modding/INI/Lua interfaces.
 - Rewriting the editor as a separate concern — it must keep building
   but is not the focus.
-- Certifying multiplayer protocol interoperability or end-to-end behavior;
-  the current port establishes the client/server/netshim build, enabled menu
-  entry, and `ja2server` packaging only.
+- Certifying a complete in-engine, two-machine multiplayer playthrough. The
+  standalone coordinator's PvP session path is loopback-tested. The full-engine
+  co-op process now supplies persistent strategic state, trusted-LAN admission,
+  campaign transfer, a wired authoritative tactical server, and a composed
+  passive client with a worldless committed-snapshot control screen and logical
+  spatial plot. The JA2 terrain/static-world renderer, complete combat/world
+  replication, general strategic mission control, and an installed-data
+  gameplay-action playthrough remain unfinished. The opt-in process smoke now
+  reaches one server-owned tactical world with two assigned-baseline clients.
 
 ## Approach
 
@@ -368,24 +374,267 @@ will revive them:
   `libexpatMT.lib`) already gated `if(WIN32)`. Pulling Lua, Expat,
   Bink (when replaced), Smacker (when replaced) from source on every
   platform is Phase 10 cleanup.
-- The completed CI matrix covers Windows, macOS, Linux x64, and Linux ARM64.
-  Tagged packaging retains the four zip artifacts, ships macOS app bundles,
-  creates reproducible AppImages, and creates a native Windows installer. The
-  implementation and signing boundary are documented in
+- The completed CI matrix covers Windows x64, macOS x64/ARM64, and Linux
+  x64/ARM64. Tagged packaging publishes five architecture-labelled zips, with
+  enforced baseline labels on Linux and macOS, ships macOS app bundles, creates reproducible AppImages, and
+  creates a native Windows installer. The implementation and signing boundary are documented in
   [packaging/README.md](../packaging/README.md).
 
 ### Multiplayer — current build and packaging state
 
-- The `Multiplayer` CMake target builds `client.cpp`, `server.cpp`,
-  `transfer_rules.cpp`, and `netshim/netshim.cpp`. The shim supplies the
-  RakNet 3.401 API surface used by the wrapper over SDL3_net; neither
-  `mp_stubs.cpp` nor the old 32-bit Win32 `RakNetLibStatic.lib` is part of
-  that target.
+- The `Multiplayer` CMake target builds `client.cpp`, `server.cpp`, and
+  `transfer_rules.cpp`, and links the production `SdlNetTransport` target.
+  The transport owns the project-private framed SDL3_net TCP protocol directly;
+  the compatibility shim, dormant third-party source archive, and no-op stubs
+  have been removed.
 - The main-menu Multiplayer entry is enabled.
 - Tagged release jobs build `ja2server` and package it with its sample
-  configuration and README on Linux, macOS, and Windows. These source, menu,
-  and packaging facts do not by themselves establish protocol interoperability
-  or end-to-end multiplayer behavior.
+  configuration and README on Linux, macOS, and Windows. The real coordinator
+  pump has a data-free two-client loopback test for admission, roster, barriers,
+  PvP turns/interrupts, late join, and disconnect. Full in-engine play remains
+  experimental. The standalone process remains PvP-only because it has no
+  AI/campaign authority. Separately, full-engine
+  `JA2 --dedicated --dedicated-mode=coop` now creates or resumes a deterministic
+  strategic campaign and listens on a configurable `--dedicated-coop-bind` and
+  `--dedicated-coop-port` endpoint, defaulting to private loopback
+  `127.0.0.1:60005`; LAN hosting requires an explicit reachable bind. Its
+  permissionless first joins, OS-CSPRNG bearer credentials, and plaintext
+  transport provide transport-bound trusted-LAN admission, not user
+  authentication. The dedicated runtime uses global co-op protocol v1 and
+  composes `CoopTacticalProtocol`/`FullEngineCoopServerSession` with
+  fresh-baseline-gated actor assignment, including grow-only late peers, ten-
+  intent JA2 command execution, observer deltas, and receipts. The sixth intent
+  is an exact-target aimed single-shot firearm attack with server-side live
+  validation. The seventh is a zero-payload selected-actor reload prepared as a
+  `ReloadWeaponCommand` and revalidated through native `AutoReload`, including
+  manual chambering. The eighth requests the inverse state of an exact projected
+  visible door and is limited to synchronous visible-door open/close: one
+  adjacent native action.
+  The ninth passes one exact eligible actor's exact interrupt serial; pass votes
+  never expose the native interrupt list or mutate the actor to fake an action.
+  The tenth starts native first aid for a distinct adjacent wounded teammate
+  with an already equipped usable medical kit. The authority repeats identity,
+  native adjacency/obstruction, skill, service, kit, and AP validation. Applied
+  proves initiation, not completed bandaging. Public medical state includes
+  bleeding, usable equipped hand-kit points and native service activity with
+  optional exact published patient identity. Automatic kit equipping/transfers,
+  full inventory, self-treatment, surgery, and auto-bandaging remain outside the
+  first-aid operation; explicit ordinary swaps and same-owner transfers use
+  separate inventory intents below.
+  End turn, move, face, stance, stop, and reload carry
+  `TacticalCommandAuthorityPolicy::DedicatedCoop`; only `NetworkPeer` or
+  `Replay` may carry it, and simulation-command journal wire v1 preserves it
+  through replay source substitution. Execution repeats live-world and
+  controllable on-foot actor validation and, in combat, the player-turn/no-
+  pending-action gate. Resolving interrupts block input; active player
+  interrupts admit only eligible actors, reject ordinary end turn, and release
+  after the last eligible exact-incarnation vote. AI interrupts remain native.
+  Outside that phase, end turn rechecks the exact next team and
+  reload repeats its weapon/ammunition/chamber/AP resolver. Default `Legacy`
+  commands keep established replica and system behavior; aimed fire retains
+  its strict synchronization-source resolver. The untrusted server boundary
+  allows one pending command per peer. Exact-next pipelining receives a
+  non-consuming `InvalidCommandSequence` before replication/reservation/gameplay
+  and can retry after the earlier terminal result. Global
+  `AuthoritySequenceExhausted` reason 20 instead consumes the cursor; the server
+  remains active to flush its terminal receipt, and the client records the exact
+  receipt history/cursor before failing and closing.
+
+  Protocol v3 also carries a 24-byte authenticated self-retirement request and
+  a 48-byte result. The request has only version, epoch, and request ID, with
+  no client-selected peer or victim. The transport resolves its own identity;
+  begin reserves bounded same-epoch tombstone capacity and marks it Pending,
+  closing gameplay. An accepted request globally freezes listener input and
+  discards admission/tactical/campaign FIFO work. At a committed frame the
+  runtime waits only for already-authorized local command/receipt work, commits
+  the retired-credential tombstone and releases the seat, and only then permits
+  the truthful result. It stops/reconciles the wire layers before stable-
+  compacting replication, command, ACL, authority, Ready, and participant
+  tables. Four-to-five churn coverage preserves every survivor cursor/history
+  and gives the distinct replacement a fresh baseline and cursor one.
+
+  An exact untouched campaign deterministically hires and durably
+  saves the four cheapest eligible healthy A.I.M. mercenaries plus their normal
+  arrival events before admission, then enters its configured hostile arrival
+  encounter after the bounded campaign-ready gather gate. Resume currently
+  accepts that exact prepared-initial in-transit roster/event shape without
+  rehiring, bootstraps an exact empty initial checkpoint once, or opens a cold
+  non-initial strategic checkpoint with a valid live on-foot squad mercenary.
+  The last case is preserved at entry and starts admission/sync without starter
+  mutation, then enters the canonical hostile sector occupied by an eligible
+  actor once a peer is ready. Peaceful-only campaigns stay worldless in
+  `StrategicIdle`; vehicles, drivers, passengers, and non-squad duties are not
+  direct-control actors. After exact victory and full tactical/dialogue/timer/
+  gameplay drain, admission closes immediately, both Ready sets are reconciled
+  away, and inbound work is discarded before ACK or intent traffic can starve
+  return. A pure recheck reopens `Playable` on regressed evidence, waits for the
+  fresh command/receipt/replication boundary on stable evidence, and only then
+  cold-unloads through JA2's normal sector-temp/`TrashWorld` tail, drains the tactical world, commits a
+  required strategic checkpoint, supersedes campaign transfer, and then reopens
+  admission. Native unload retires tactical-only temporary schedules before that
+  cold checkpoint. Dedicated co-op suppresses the interactive auto-bandage
+  prompt. Ambiguous partial initial states fail closed.
+  The normal `JA2 --coop-client` path now composes pre-random/VFS bootstrap,
+  private scratch, and a separate rollback-safe post-package/pre-legacy
+  installed-content manifest subsystem. It validates and counts every VFS
+  occurrence before omitting exclusive runtime directories and the separately
+  allowlisted exact root-level `Strategic Decisions.txt` and `DebugMessage.txt`
+  logger outputs,
+  selects the smallest-layer normalized read-only overlay while allowing case-only
+  spellings across layers, rejects same-layer ambiguity/duplicates and any
+  remaining writable shadow, and caches the descriptor-verified digest. Late
+  open reuses that cache without VFS recomputation and verifies the runtime
+  fingerprint before hash-verified checkpoint transfer and cold load. Dedicated
+  full loading holds `ScopedSavedGameFaceReconstruction` for the complete
+  synchronous load, so saved faces use profile presentation timing with no
+  canonical RNG draws while ordinary face creation retains all three legacy
+  draws. `StrategicAILoadPolicy::DedicatedExactRestore` accepts current SAI save
+  v29 without compatibility or repair gameplay and rejects stale versions;
+  interactive loads keep their repair policy. A manifest capture failure
+  unwinds the already-active package subsystem. The
+  bootstrap first exact-validates outer campaign identity, then atomically
+  quarantines a nonempty disposable client VFS profile as a strict private
+  `profile.orphan.<pid>.<seq>` sibling, requires a freshly empty replacement,
+  and recreates its scratch files. VFS caches, `Temp`, settings, and load output
+  are disposable; reconnect/retired evidence remains in the held parent, and
+  existing quarantine siblings require the identity record. The passive client
+  bypasses `INTRO_SCREEN` for INIT state zero so its INIT-only frame policy
+  cannot loop before `InitializeJA2` opens live transport. The
+  co-op modes bypass the ordinary `InitMainMenu` transition during INIT, so the
+  dedicated stage-four campaign-entry request and passive worldless screen run
+  before any pending main-menu transition commits. Dedicated creation alone
+  runs `InitGameOptions()` immediately before `InitNewGame(FALSE)` so the
+  skipped settings screen still provides installed
+  difficulty 2 and a six-actor squad instead of invalid zero values; resume leaves checkpointed
+  options untouched. The client also owns a private atomic 224-byte canonical
+  bootstrap + `AdmissionAck` + SHA-256 reconnect record outside the profile, the real socket adapter, the snapshot
+  replica, and a worldless `INIT_SCREEN` view. Tactical snapshot wire v1 supplies
+  exact authority dimensions, the path-safe exact loaded-map asset basename,
+  canonical hostility, visible public door records,
+  the public `commandsBlocked` bool, compact interrupt phase/serial, per-actor
+  interrupt-action eligibility, and five bounded 12-byte combat-equipment
+  records—primary hand, secondary hand, helmet, vest, and legs—to a passive
+  logical diamond with friendly markers and an actor-table fallback. Each record
+  captures only the first object's item ID, stack count, and condition. For an
+  ammunition-bearing hand object it also captures loaded-ammunition item/count,
+  signed ammunition condition (including a negative jam state), and chambered
+  state; those fields stay canonical zero for ordinary equipment. Older
+  layouts are rejected rather than inferred.
+  Native interrupt-list details and hidden interrupters remain private. Player-
+  team actors are always retained, while non-player records require exact shared
+  public `SEEN_CURRENTLY` knowledge and leave/re-enter as that knowledge changes.
+  Outside modals, its allocation-free direct arrows submit exact isometric
+  row/column deltas: Up -1/-1, Down +1/+1, Left +1/-1, and Right -1/+1. Current
+  and target grids are authority-dimension-bounded and never predicted.
+  Tab or `]` selects the next assigned actor, `[` the previous, and `M` retains numeric-
+  grid entry. Face, stance, stop, end-turn, bounded opposing-target/aim,
+  selected-actor reload, modal `D` visible-door selection, and `T` end-turn or
+  active-interrupt pass controls send typed
+  intents; `commandsBlocked` disables all actions and closes every command
+  modal while local clocks, AI,
+  campaign, pathing, and tactical simulation stay paused. A real loopback socket
+  E2E destroys/recreates the client composition, restores the same peer without
+  a second identity issuance, and reaches Move, aimed fire, reload, and an
+  exact-serial interrupt pass with authoritative deltas and Applied receipts. Credentials are
+  restored before connect and persisted before ACK; epoch-only stale records are
+  erased only after compatibility verification, while unsafe or differently
+  bound records fail closed and live epoch mismatch precedes any request. A
+  retained durable same-epoch bearer retries without an attempt cap across the
+  intentional post-combat admission blackout, with a saturating unsigned retry
+  counter; credential-less startup retains the eight-attempt bound. Voluntary
+  leave is a bounded two-step `L` control requiring a physical release between
+  key-downs, and both worldless screen states drain the complete input FIFO. The
+  core retains the request before send and replays its exact ID after a
+  same-process reconnect ACK instead of resuming gameplay.
+
+  A committed result atomically renames the exact private bearer to
+  `client-reconnect-credential.retired` before clean `Retired` state or socket
+  stop. The idempotent marker is terminal at startup before network construction
+  and across epoch changes; ambiguous, corrupt, or unsafe evidence fails closed.
+  If marker storage fails before rename, however, the active `.bin` remains. If
+  the server also independently rolls epoch before convergence, late verified
+  startup may classify that active record `StaleSession`, erase it, and fresh-
+  admit. Same-epoch remains fail-closed, and durable cross-epoch terminality
+  begins only after `.retired` publishes. The real socket E2E continues through
+  commit-before-result, client marker publication before clean close, and
+  stopped-layer peer compaction before world/epoch teardown.
+  Generic SdlNet retains a 256 KiB/s sustained inbound rate and a 1 MiB burst.
+  `SdlNetInboundMessageBudget` is selectable only before `Start()` and capped at
+  32 MiB/s and 4 MiB. Only a full-engine client with a non-null campaign sink
+  opts into that maximum profile; bootstrap/core-only/legacy peers keep strict
+  defaults. Its static bound covers one campaign window at 144 FPS. The
+  production socket E2E transfers one exact 11,796,517-byte checkpoint twice,
+  193 chunks per transfer, at 7 ms pacing.
+  Snapshot v1's exact header/actor/door sizes are 314/148/7 bytes; its header
+  includes the authority's fixed-width, path-safe exact `.dat` map asset
+  basename, the actor includes five 12-byte combat-equipment records and a
+  44-byte render presentation followed by signed 16-bit bleeding and unsigned
+  16-bit equipped hand-kit points and an eight-byte medical-service descriptor,
+  and the generic bound is 617786 bytes. Delta
+  wire v1 permits 10243 generic events, publishes ambient-light changes,
+  coalesces all changes to an actor into one full actor-update event, and
+  encodes a same-serial interrupt-phase turn change as one exact 43-byte event.
+  The inner co-op tactical envelope is wire v1 and caps 256 actors, 1024 doors,
+  and 2563 events, with baseline payload/envelope 45626/47238 bytes and delta
+  payload/envelope 54109/54181 bytes under
+  64 KiB. Intent wire v1 is bounded at
+  72+26=98 bytes; tactical-world service/observer are 3.0,
+  `DoorCapacityReached` is 12, and journal authoritative door/pass tags are 33/34.
+  First-aid kind 10 adds a six-byte exact patient identity; `BeginFirstAidCommand`
+  appends journal tag 35. Inventory swap kind 11 adds a twelve-byte slot/revision
+  payload and journal tag 36. It uses one retained native command and owner-only
+  ordinary-stack summaries. Transfer kind 12 adds a 26-byte recipient/slot/two-revision
+  payload and journal tag 37, with no wire-version changes. It accepts only a
+  complete ordinary stack into an empty supported hand/pocket on another owned,
+  conscious human merc. Native distance/LOS, capacity, both actor/object proofs
+  and the stock panel's 3-AP admission/2-AP cost per merc are revalidated.
+  The passive inventory's `G` flow selects a recipient without local mutation.
+  Both private revisions must have been sent to the same owner, both replacements
+  precede terminal receipts, and ownership changes defer during retained commands.
+  Attachments, active LBE, partial moves and cross-owner transfers remain outside
+  this slice; see [COOP_COMPLETION.md](COOP_COMPLETION.md) for scope and current
+  verification rather than treating historical runs as new transfer evidence.
+  Global session protocol v14 rejects pre-service-state clients
+  at admission; client and server builds must match.
+  Same-connection tactical resynchronization is implemented around an
+  authenticated exact 88-byte self-only request. Its bounded reasons cover a
+  delta-sequence gap, payload-checksum mismatch, state mismatch, replica
+  rejection, invalid envelope, and baseline rejection. The client retains its
+  last committed view and freezes input while the server sends a fresh baseline
+  on the existing socket; the normal baseline ACK restores replication. The
+  server validates the last committed checkpoint across rotated replacement-
+  baseline retries. Admission, socket, identity, assignment, server command
+  cursor, pending commands, and receipt history survive. A bounded per-peer
+  ledger records only successfully sent baselines and deltas. Exact late ACKs
+  may advance committed recovery evidence without mutating the current phase or
+  staged send; monotonic send ordinals prevent equal-revision regression. A new
+  accepted request purges prior sent proofs after validating its checkpoint.
+  Input remains frozen: an unchanged cursor clears only a proven-unconsumed
+  command, while a consumed command's lock survives baseline ACK until retained
+  Queued and terminal receipts replay in the same tactical world. A newer-world
+  baseline adopts its authoritative cursor and retires the obsolete old-world
+  lock; a late old-world receipt remains idempotent. A reconnect baseline waits
+  behind a retained pending command, while same-connection resync remains
+  baseline-eligible with that lock intact. Three replacement-baseline failures
+  close the connection. Disconnect and reconnect remain transport-loss
+  recovery. Focused and real-socket tests cover rejected replacement and
+  pending-command recovery.
+  Door authority accepts only visible cardinally adjacent ordinary doors and
+  rejects stealth, locks/traps, busy/tin-can, animation, pending, and legacy-
+  network states. The native helper preflights graphic/status, computes pure
+  explicit-grid noise, swaps/verifies and commits the partner/status/
+  `LEVELNODE`, recompiles movement, and performs POW/flashlight maintenance;
+  AP/BP, exactly one `OurNoise`, and sight/opponent-list/interrupt/AI work follow
+  only success. Integrity failure latches the world with no points/noise.
+  This still lacks the JA2 terrain/static-world renderer and full combat/world
+  replication. The five-slot combat-equipment projection is not the future
+  authorized, chunked full 55-slot inventory domain: reserve ammunition,
+  remaining equipment-stack
+  objects, attachments/LBE, other
+  items, general structures, and door lock/key/trap/asynchronous interaction state,
+  per-peer visibility, broader attacks/interactions, and asynchronous effects.
+  There is no TLS or public-host authorization, and general strategic mission/
+  session control remains outside the starter slice.
 
 ### Other clang-strictness fixes landed in Phase 1
 
@@ -452,7 +701,7 @@ Done.
 **Actual outcome**: configures AND compiles AND links 100% on macOS,
 producing a runnable (no-op) `JA2_ENGLISH` executable. Took ~50 commits
 because of the extensive Win32 surface across `sgp/`, the multiple
-inline-asm blocks, the Multiplayer/RakNet situation, and AppleClang's
+inline-asm blocks, the legacy multiplayer transport situation, and AppleClang's
 strictness vs MSVC.
 
 What landed:
@@ -1511,9 +1760,41 @@ _None currently open._
 1. **Lua 5.1 vs Lua 5.4** — the master-branch TODO mentions building
    Lua from source. JA2 mods may depend on 5.1 semantics. Default:
    stay on 5.1.x source build, defer any version bump.
-2. **Multiplayer validation** — protocol interoperability and end-to-end
-   behavior remain to be established. The client/server/netshim build, enabled
-   menu entry, and packaged `ja2server` do not answer those questions.
+2. **Multiplayer validation** — the standalone coordinator/session protocol is
+   exercised over real loopback sockets with two lightweight clients. The
+   full-engine path now wires strategic persistence, campaign sync, admission,
+   tactical authority/execution, baseline/delta replication, receipts, and a
+   passive worldless client with a logical spatial plot. Its production-adapter
+   socket E2E covers campaign synchronization, client-composition destruction/
+   durable-credential restore without second identity issuance, Move, aimed
+   fire, and reload through authoritative movement/AP/damage deltas and Applied
+   receipts.
+   The ordinary game has an opt-in installed-data run as well:
+   `tests/installed_single_player.py --executable <build>/installed_single_player
+   --installed-data-root <install>` (target `installed_single_player`, built by
+   name) plays it without a window, from the main menu through a new campaign,
+   four hired mercs, the landing in Omerta and its battle, with a quick save and
+   a quick load in the middle that must bring everybody back as saved, to the
+   victory. It takes about three minutes and only reads the installation.
+   A separate installed-data independent-process smoke is absent from default
+   CTest and registered only when both absolute cache paths
+   `JA2_COOP_INSTALLED_SMOKE_EXECUTABLE` and
+   `JA2_COOP_INSTALLED_SMOKE_DATA_ROOT` are configured. The POSIX-only serial
+   harness uses free loopback ports and private temporary roots to prove
+   create/Ready, independent same-root restart with a byte-identical 224-byte
+   credential, then clean worldless final checkpoint/resume into a server-owned
+   tactical world where two clients each commit a non-empty assigned baseline.
+   A separate bounded tactical deadline covers both client cold loads and
+   starter-actor arrival. Without the optional gameplay driver it submits no
+   gameplay actions and explicitly observes that active-
+   world shutdown refuses an unsafe cold checkpoint. It fingerprints installed
+   inputs before/after and deterministically cleans process groups and temporary
+   state. Explicit driver options now certify native fire, reload, and a complete
+   player/AI/player turn cycle. The 2026-09-05 full lifecycle passed turn 4 to 7
+   with one explicit interrupt pass; see the [multiplayer evidence record](MULTIPLAYER_ARCHITECTURE.md#installed-turn-cycle-evidence).
+   That pre-medical-binary result does not certify first aid or live-battle persistence.
+   Complete combat/world replication and tactical interaction, general mission/session control, a full installed-data
+   playthrough, and a long-running soak still remain.
 3. **Editor builds** — JA2MAPEDITOR / JA2UBMAPEDITOR targets must
    keep building. Should they share the SDL3 surface or stay legacy?
 4. **Threading** — once Phase 2 ports Timer Control to std::thread,
@@ -1531,9 +1812,6 @@ _None currently open._
   and 1.13's feature surface is dramatically larger. License is
   compatible (SFI-1.0 / GPL-style); attribution required if we lift
   specific code.
-- [facebookarchive/RakNet](https://github.com/facebookarchive/RakNet)
-  — RakNet 4.081, the only public RakNet source. JA2 uses 3.401
-  which has incompatible API; see Multiplayer section.
 - [libsdl-org/SDL](https://github.com/libsdl-org/SDL) — SDL3, latest
   release.
 - [nothings/stb](https://github.com/nothings/stb) — stb_truetype for

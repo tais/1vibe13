@@ -679,6 +679,10 @@ bool TacticalActorOrientation::advanceTurn(TacticalActor& actor)
 	if (actor.position().direction() ==
 		actor.pathing().desiredDirection())
 	{
+		// What the turn was for has been dropped on the way (an interrupt, an enemy
+		// coming into view): nothing else would ever end it.
+		actor.animationActivity().turningUntilDone() = FALSE;
+
 		if (ARMED_VEHICLE(&actor) &&
 			actor.audio().hasTurningSound())
 		{

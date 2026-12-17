@@ -27,6 +27,65 @@ struct PackageEngineSaveStateRecord
 	std::string packageId;
 	std::string packageVersion;
 	PackageRandomCheckpoint random;
+
+	bool operator==(const PackageEngineSaveStateRecord& other) const
+	{
+		return packageId == other.packageId &&
+			packageVersion == other.packageVersion && random == other.random;
+	}
+
+	bool operator!=(const PackageEngineSaveStateRecord& other) const
+	{
+		return !(*this == other);
+	}
+};
+
+// Process-local evidence captured around a strict runtime save/load boundary.
+// The activation-ordered engine records are deterministic state; the epoch is
+// deliberately non-serializable and only proves that no registry-derived RNG
+// source consumed randomness while a transaction was armed.
+struct PackageRandomTransactionStamp
+{
+	std::uint64_t consumptionEpoch = 0;
+	std::vector<PackageEngineSaveStateRecord> engineRecords;
+
+	bool operator==(const PackageRandomTransactionStamp& other) const
+	{
+		return consumptionEpoch == other.consumptionEpoch &&
+			engineRecords == other.engineRecords;
+	}
+
+	bool operator!=(const PackageRandomTransactionStamp& other) const
+	{
+		return !(*this == other);
+	}
+};
+
+enum class PackageRandomTransactionError
+{
+	None,
+	RuntimeNotReady,
+	OperationInProgress,
+	TransactionAlreadyActive,
+	TooManyPackages,
+	IdentityMismatch,
+	VersionMismatch,
+	InvalidCheckpoint,
+	StateChanged,
+	RandomConsumed,
+	AllocationFailure,
+	InvariantViolation
+};
+
+struct PackageRandomTransactionResult
+{
+	PackageRandomTransactionError error = PackageRandomTransactionError::None;
+	std::string packageId;
+
+	explicit operator bool() const
+	{
+		return error == PackageRandomTransactionError::None;
+	}
 };
 
 struct PackageSaveStateSnapshot
@@ -50,6 +109,19 @@ struct PackageSaveStateSnapshot
 	}
 };
 
+// Interactive saves preserve the established behavior: package callback RNG
+// draws are rolled back with the capture/load transaction. Deterministic
+// dedicated saves additionally reject successful PackageRandomSource::next()
+// draws made on the synchronous callback thread, including through retained
+// or directly copy/move-derived values. Read-only checkpoint inspection
+// remains allowed; other random services require their own coordinator-level
+// guard.
+enum class PackageSaveRandomPolicy
+{
+	AllowAndRollback,
+	RequireUnconsumed
+};
+
 enum class PackageSaveStateError
 {
 	None,
@@ -64,7 +136,8 @@ enum class PackageSaveStateError
 	ValidationFailed,
 	CallbackFailed,
 	AllocationFailure,
-	EngineStateMismatch
+	EngineStateMismatch,
+	RandomConsumed
 };
 
 struct PackageSaveStateCaptureResult
