@@ -3,6 +3,7 @@
 #include "Animation Data.h"
 #include "GameContext.h"
 #include "GameSettings.h"
+#include "Item Types.h"
 #include "MemMan.h"
 #include "Overhead.h"
 #include "PATHAI.H"
@@ -12,9 +13,11 @@
 #include "SoldierRepository.h"
 #include "TacticalActor.h"
 #include "TacticalActorAnimationTransitions.h"
+#include "TacticalActorDamageResolution.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
+#include "Weapons.h"
 #include "World Tile Map.h"
 #include "connect.h"
 #include "random.h"
@@ -108,6 +111,25 @@ int main()
         actor.vitals().breath(), actor.pathing().pathIndex(), actor.pathing().pathSize(),
         actor.pathing().finalDestinationGrid(), afterPath, actor.movement().delayCounter(), actor.movement().delayedCauseGrid()),
         "stationary animation changes preserve the consumed native route, wait, position and movement points");
+    // Nothing interrupts a merc who ducks down to cower, except the bullet that brings them down: they fall.
+    const auto savedClass = Item[GLOCK_17].usItemClass;
+    Item[GLOCK_17].usItemClass = IC_GUN;
+    APBPConstants[AP_GET_WOUNDED_DIVISOR] = 4;
+    for (UINT16 animation : {UINT16(START_COWER_CROUCHED), UINT16(START_COWER_PRONE), UINT16(GENERIC_HIT_CROUCH), UINT16(GENERIC_HIT_PRONE)})
+    { gubAnimSurfaceIndex[REGMALE][animation] = surface; gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION; }
+    for (const auto& [ducking, hit] : {std::pair{UINT16(START_COWER), UINT16(GENERIC_HIT_CROUCH)},
+            std::pair{UINT16(START_COWER_CROUCHED), UINT16(GENERIC_HIT_CROUCH)}, std::pair{UINT16(START_COWER_PRONE), UINT16(GENERIC_HIT_PRONE)}})
+        for (const auto& [damage, left] : {std::pair{5, 75}, std::pair{66, 14}, std::pair{1000, 0}})
+        {
+            actor.vitals().health() = 80; actor.vitals().bleeding() = 0;
+            actor.animationPlayback().state() = ducking; actor.animationActivity().nonInterruptible() = TRUE;
+            TacticalActorDamageResolution::applyHit(actor, GLOCK_17, static_cast<INT16>(damage), 0, EAST, 1, NOBODY,
+                FIRE_WEAPON_NO_SPECIAL, AIM_SHOT_TORSO, 0, NOWHERE);
+            CHECK(actor.vitals().health() == left, "the bullet takes its health");
+            CHECK(actor.animationPlayback().state() == (left < OKLIFE ? hit : ducking), left < OKLIFE ?
+                "a merc shot down while ducking falls" : "a graze leaves a merc ducking, as in stock");
+        }
+    Item[GLOCK_17].usItemClass = savedClass;
     actor.animationCache().reset(); gAnimSurfaceDatabase[surface] = savedSurface;
     MemFree(gubWorldMovementCosts); gubWorldMovementCosts = nullptr; ReleaseWorldTileMap();
     std::printf("native stationary animation cursor: %d failures\n", failures);

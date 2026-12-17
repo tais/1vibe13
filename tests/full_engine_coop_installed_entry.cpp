@@ -35,7 +35,9 @@
 #include "strategicmap.h"
 #include "Squads.h"
 #include "Assignments.h"
+#include "Item Types.h"
 #include "TacticalActor.h"
+#include "TacticalActorAnimationTransitions.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 #include "Scheduling.h"
@@ -2672,6 +2674,8 @@ void PollMilitiaAttackSeed()
 //   queen-flees  the queen leaves the palace by the stairs, as when her turn's
 //                action is AI_ACTION_TRAVERSE_DOWN;
 //   kill PROFILE a merc's hit kills that person, as stock's attack code does;
+//   shot-ducking a bullet kills the first merc in the half second in which they
+//                duck down to cower;
 //   doctor       on the map, every merc who lives is as fit as on the first day
 //                (a long tour has no week to lie in bed);
 //   faint        on the map, every merc who lives passes out;
@@ -2841,6 +2845,18 @@ void PollScenarioTrigger()
 		const bool stands = walker && walker->roster().active() && walker->roster().inSector() && walker->roster().team() == OUR_TEAM &&
 			(walker->position().gridNo() == first || TeleportSoldier(walker, first, TRUE) != FALSE);
 		std::printf("[co-op entry test] scenario %u: stand grid=%d merc=%d done=%u\n", consumed, first, second, stands ? 1u : 0u);
+	}
+	else if (what == "shot-ducking")
+	{
+		// The next bullet of a burst finds a merc who has just ducked down to cower.
+		merc->animationActivity().nonInterruptible() = FALSE;
+		const UINT16 duck = gAnimControl[merc->animationPlayback().state()].ubEndHeight == ANIM_STAND ? UINT16(START_COWER) : UINT16(START_COWER_CROUCHED);
+		const bool ducks = TacticalActorAnimationTransitions::changeState(*merc, duck, 0, TRUE) &&
+			merc->animationPlayback().state() == duck && merc->animationActivity().nonInterruptible();
+		TacticalActorDamageResolution::applyHit(*merc, GLOCK_17, 10000, 0, merc->position().direction(), 320, NOBODY,
+			FIRE_WEAPON_NO_SPECIAL, AIM_SHOT_TORSO, 0, NOWHERE);
+		std::printf("[co-op entry test] scenario %u: shot while ducking merc=%u ducked=%u health=%d\n", consumed,
+			unsigned(merc->identity().id()), ducks ? 1u : 0u, int(merc->vitals().health()));
 	}
 	else if (what == "queen-flees" || what == "kill")
 	{

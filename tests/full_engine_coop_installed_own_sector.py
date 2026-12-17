@@ -9,8 +9,11 @@ clients win the starter battle (seeded) and go back to the map. Then the test ho
 2. treats the squad and puts a garrison and two army groups in its sector, as if
    they had come while nobody looked. Travel is refused, as in stock. The Tactical
    button must lead into the battle, as in stock: it used to be refused as well, so
-   the squad could never leave. After the win (seeded) nobody may be counted there
-   any more, though several groups stood in one sector, and the squad must travel on.
+   the squad could never leave. In the battle one merc is shot dead while ducking down
+   to cower: the fall was refused in that half second, and the merc stayed in the squad
+   at zero health, neither alive nor dead. After the win (seeded) nobody may be counted
+   there any more, though several groups stood in one sector, and the squad must travel
+   on without the dead merc.
 
 The server then stops with a clean checkpoint. Nothing is painted.
 """
@@ -21,7 +24,7 @@ import re
 import tempfile
 import time
 
-from full_engine_coop_installed_campaign import send_travel, wait_ui
+from full_engine_coop_installed_campaign import query, send_travel, wait_ui
 from full_engine_coop_installed_exit_grid import tactical_counts, wait_tactical
 from full_engine_coop_installed_map_time import press_exit
 from full_engine_coop_installed_movement import _Probe
@@ -38,6 +41,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HOME, NEXT = [9, 1], [10, 1]  # A9 and A10
 ENTER_SECTOR, APPLIED, NATIVE_REJECTED, NOBODY_ABLE = 12, 1, 6, 6
 HOSTILE_ENTERED = f"[dedicated] hostile sector entered ({HOME[0]},{HOME[1]},0)"
+DUCKING = re.compile(r"shot while ducking merc=(\d+) ducked=(\d) health=(-?\d+)")
 HOSTILES = re.compile(r"\[co-op entry test\] hostiles ([a-z ]+): sector=(\d+),(\d+) total=(\d+) garrison=\d+/(\d+)/\d+[^;\n]*((?:; group [^;\n]*)*)")
 
 
@@ -145,6 +149,11 @@ def main(argv=None):
         wait_tactical(server, clients, counts, args.timeout_seconds)
         leg.probes = [_Probe(client) for client in clients]
         leg.settled()
+        scenario(leg, "shot-ducking", "shot while ducking ")
+        shot = evidence["shot_ducking"] = [int(value) for value in DUCKING.findall(log_text(server))[-1]]
+        if shot[1:] != [1, 0]:
+            raise SmokeFailure(f"the test host did not shoot a ducking merc dead: {shot}")
+        leg.settled()
         leg.win_here()
         evidence["on_entry"] = hostiles(log_text(server), "on entry")
         evidence["after"] = hostiles(log_text(server), "after the seeded win")
@@ -153,12 +162,16 @@ def main(argv=None):
         left = evidence["travel_after"] = order(leg)
         if left["outcome"] != APPLIED:
             raise SmokeFailure(f"the squad cannot leave the sector it won: {left}")
+        squad = evidence["squad_after"] = [member["slot"] for group in query(leg.probes[0], "GROUPS", "groups",
+                time.monotonic() + leg.timeout, leg.guard)["groups"] for member in group["members"]]
+        if not squad or shot[0] in squad:
+            raise SmokeFailure(f"merc {shot[0]} was shot dead and still travels along: {squad}")
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)
         evidence["passed"] = True
         print("PASS: nobody enters a sector in which nobody can act; a squad among the enemy fights there, "
-              "wins, and leaves; the server stopped with a clean checkpoint.", flush=True)
+              "wins, and leaves without its dead; the server stopped with a clean checkpoint.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

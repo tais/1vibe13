@@ -5865,6 +5865,17 @@ require_ordered_fragments(coop_box_over_sector_source
   "UINT32	MessageBoxScreenHandle( )"
   "if( !IsDedicatedCoopProcess() )"
   "HandleTacticalUILoseCursorFromOtherScreen( );")
+file(READ "${SOURCE_ROOT}/Tactical/TacticalActorDamageResolution.cpp" coop_shot_while_ducking_source)
+require_ordered_fragments(coop_shot_while_ducking_source
+  "A merc shot down while ducking to cower falls, and dies"
+  "ubCombinedLoss = TacticalActorDamageResolution::takeDamage(subject,  ANIM_CROUCH, sDamage, sBreathLoss, ubReason,"
+  "if ( subject.vitals().health() < OKLIFE &&"
+  "( subject.animationPlayback().state() == START_COWER ||"
+  "subject.animationPlayback().state() == START_COWER_CROUCHED ||"
+  "subject.animationPlayback().state() == START_COWER_PRONE ) )"
+  "subject.animationActivity().nonInterruptible() = FALSE;"
+  "UnSetUIBusy( subject.identity().id() );"
+  "// CHECK FOR DOING HIT WHILE DOWN")
 # Stock: "Meanwhile scenes have precedence over a new battle if they occur in the same
 # second." Both at once is a campaign status no client accepts.
 require_ordered_fragments(coop_conversation_runtime_source

@@ -13078,3 +13078,20 @@ crashed at the first (`ja2-coop-quitting-n54icf47`), and at the second the way b
 Each box over a loaded sector also made stock draw the sector once more from inside the box. The
 server's screens refuse that, and every box left an error line in the log. A dedicated server draws
 nothing and skips it.
+
+### A merc shot dead while ducking lived on at zero health
+
+The long tour stopped in G14: the squad could not travel, because "Gary is dead!". Gary was: no
+health left, still crouching, still in the squad, and no body (`ja2-coop-tour-tcoxkhnu`).
+
+A frightened merc cowers. Hit while cowering, the merc ducks down again, and stock lets nothing
+interrupt that half second. The next bullet of the same burst took the last health, but the fall was
+refused, and with it everything that follows: the body, leaving the squad, the history. Stock finishes
+off an enemy in that state when the battle ends; a merc stayed that way, and a squad with such a member
+can never travel. Somebody who is shot down stops ducking now, and falls. Single player has the same
+fault.
+
+Tests: `native_animation_route_cursor` (dead or knocked out, they fall; after a graze they go on
+ducking, as in stock); `full_engine_coop_installed_own_sector.py` shoots a ducking merc dead in the
+battle, and the squad must travel on without that merc. Negative control: stock answers that the
+merc is dead, and the squad stays (`ja2-coop-own-sector-gnzogfkp`).
