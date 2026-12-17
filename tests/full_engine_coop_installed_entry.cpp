@@ -2935,8 +2935,12 @@ void PollControlledBattleTrigger()
 		if (enemies.empty()) { Finish(false, "starter victory has no native enemies"); return; }
 		for (auto* enemy : enemies) { enemy->vitals().health() = 1; enemy->vitals().bleeding() = 0; }
 		const bool ended = CheckForEndOfBattle(FALSE) != FALSE;
-		if (!ended || IsJa2TacticalCombatActive() || !gTacticalStatus.fLastBattleWon ||
-			DedicatedCoopBattleNoticePending())
+		// The next group may join as the last enemy falls; the battle then goes on against that
+		// group, and the probe asks again (win_every_wave).
+		const bool nextWave = ended && IsJa2TacticalCombatActive() && NumCapableEnemyInSector() > 0 &&
+			!DedicatedCoopBattleNoticePending();
+		if (!nextWave && (!ended || IsJa2TacticalCombatActive() || !gTacticalStatus.fLastBattleWon ||
+			DedicatedCoopBattleNoticePending()))
 		{
 			std::printf("[co-op entry test] the battle goes on: ended=%d pending-actions=%d combat=%d won=%d notice=%d killed=%zu capable=%d waiting=%d\n",
 				int(ended), int(GetJa2PendingTacticalCombatActions()), int(IsJa2TacticalCombatActive()), int(gTacticalStatus.fLastBattleWon),
@@ -2945,8 +2949,9 @@ void PollControlledBattleTrigger()
 		}
 		std::printf("[co-op controlled battle] seeded outcome=starter-victory world=%llu turn=%llu enemies=%zu; awaiting native return\n",
 			static_cast<unsigned long long>(world.worldGeneration), static_cast<unsigned long long>(world.turnSerial), enemies.size());
+		if (nextWave) std::printf("[co-op entry test] the next group joined at once: capable=%d\n", int(NumCapableEnemyInSector()));
 		std::fflush(stdout);
-		if (world.sector.z == 0) ReportHostiles("after the seeded win", world.sector.x, world.sector.y);
+		if (world.sector.z == 0 && !nextWave) ReportHostiles("after the seeded win", world.sector.x, world.sector.y);
 		return;
 	}
 	const bool capture = controlledBattle == ControlledBattle::Capture;
