@@ -5944,10 +5944,12 @@ NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 	if( gpAR || gfHeadlessAutoResolve || gfPreBattleInterfaceActive || IsHeadlessPreBattleActive() || ResolvePreBattleGroup() ||
 		x < 1 || x > 16 || y < 1 || y > 16 )
 		return Result::InvalidContext;
-	// Army attacks where no merc of ours can fight: creatures, bloodcats, zombies
-	// and bandits keep their own town-attack bookkeeping and are not covered here.
+	// Battles with the army where no merc of ours can fight, whichever side
+	// arrived: creatures, bloodcats, zombies and bandits keep their own
+	// town-attack bookkeeping and are not covered here.
 	const bool unconscious = NativeOnlyUnconsciousMercsDefend( x, y );
-	if( attacker.usGroupTeam != ENEMY_TEAM || !attacker.pEnemyGroup || attacker.fBetweenSectors || attacker.ubSectorZ ||
+	const bool arrived = unconscious && attacker.usGroupTeam == OUR_TEAM && attacker.pPlayerList;
+	if( ( !arrived && ( attacker.usGroupTeam != ENEMY_TEAM || !attacker.pEnemyGroup ) ) || attacker.fBetweenSectors || attacker.ubSectorZ ||
 		( IsJa2TacticalWorldLoaded() && gWorldSectorX == x && gWorldSectorY == y && !gbWorldSectorZ ) ||
 		( !unconscious && !NumNonPlayerTeamMembersInSector( x, y, MILITIA_TEAM ) ) || !NumNonPlayerTeamMembersInSector( x, y, ENEMY_TEAM ) )
 		return Result::UnsupportedContext;

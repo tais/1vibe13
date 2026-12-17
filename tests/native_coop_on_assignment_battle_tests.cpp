@@ -1,5 +1,6 @@
 // Wall 1: the army reaches a sector where our mercs are on assignment, lie dead
-// or landed from nowhere, or where every one of them is unconscious. Real squads and heap-owned groups, the real
+// or landed from nowhere, or where every one of them is unconscious; and an
+// unconscious squad reaches the army. Real squads and heap-owned groups, the real
 // preparation, entry and retreat; no assignment, route or battle rule is
 // replaced. Each case runs in its own process.
 #include "DedicatedCoopArrival.h"
@@ -15,6 +16,7 @@
 #include "Campaign Types.h"
 #include "strategicmap.h"
 #include "strategic.h"
+#include "Strategic AI.h"
 #include "Map Screen Interface.h"
 #include "Map Screen Interface Map.h"
 #include "Animation Data.h"
@@ -47,6 +49,8 @@ CHAR8 gzCommandLine[100] = {};
 void ShutdownWithErrorBox(const CHAR8* message)
 { std::fprintf(stderr, "ShutdownWithErrorBox: %s\n", message ? message : ""); std::exit(1); }
 extern BOOLEAN fInMapMode;
+extern GARRISON_GROUP* gGarrisonGroup;
+extern INT32 giGarrisonArraySize;
 
 namespace
 {
@@ -200,6 +204,52 @@ int main(int argc, char** argv)
 		CHECK(NativeOnlyUnconsciousMercsDefend(9, 1) && kind() == DedicatedCoopArrivalKind::MilitiaBattle,
 			"with everybody unconscious the server settles the battle, as stock's autoresolve does");
 		CHECK(!NativeOnlyUnconsciousMercsDefend(8, 1) && !NativeOnlyUnconsciousMercsDefend(9, 2), "only in their own sector");
+
+		// The other way round: our squad walks into the army.
+		const auto ourKind = [&] {
+			DedicatedCoopArrivalState asked;
+			CHECK(BindDedicatedCoopArrivalState(asked) && DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::Battle, own, own) &&
+				asked.front() && !asked.failure(), "our own arrival is kept for the server");
+			const auto result = asked.front() ? asked.front()->kind : DedicatedCoopArrivalKind::WildernessNpc;
+			UnbindDedicatedCoopArrivalState(asked);
+			return result;
+		};
+		auto& here = SectorInfo[SECTOR(9, 1)];
+		CHECK(ourKind() == DedicatedCoopArrivalKind::MilitiaBattle, "a squad that arrives unconscious is settled by the server too");
+		SetEnemyEncounterCode(BLOODCAT_AMBUSH_CODE);
+		CHECK(ourKind() == DedicatedCoopArrivalKind::Battle, "bloodcats have no autoresolve");
+		SetEnemyEncounterCode(ENTERING_BLOODCAT_LAIR_CODE);
+		CHECK(ourKind() == DedicatedCoopArrivalKind::Battle, "nor has their lair");
+		SetEnemyEncounterCode(NO_ENCOUNTER_CODE); attacker.ubSectorX = 10;
+		CHECK(ourKind() == DedicatedCoopArrivalKind::Battle, "without an enemy there is nothing to settle");
+		attacker.ubSectorX = 9; second->vitals().health() = OKLIFE;
+		CHECK(ourKind() == DedicatedCoopArrivalKind::Battle, "one merc on their feet keeps the battle the players' own");
+		second->vitals().health() = 1;
+		CHECK(NativeGroupAttackEncounterCode(*own) == ENEMY_ENCOUNTER_CODE, "we meet the army on the road");
+		enemies.ubIntention = TRANSPORT;
+		CHECK(NativeGroupAttackEncounterCode(*own) == TRANSPORT_INTERCEPT_CODE, "we meet a transport");
+		enemies.ubIntention = ASSAULT;
+		GARRISON_GROUP garrison{};
+		gGarrisonGroup = &garrison; giGarrisonArraySize = 1; here.ubGarrisonID = 0; here.ubNumTroops = 3;
+		CHECK(NativeGroupAttackEncounterCode(*own) == ENTERING_ENEMY_SECTOR_CODE, "we walk into a garrison");
+		gGarrisonGroup = nullptr; giGarrisonArraySize = 0; here.ubGarrisonID = NO_GARRISON; here.ubNumTroops = 0;
+
+		// A squad nobody can speak for is no question of its own, unless another squad in the sector can fight.
+		const auto preparedWith = [&](INT8 rescuer) {
+			second->vitals().health() = rescuer; RemoveCharacterFromSquads(second);
+			CHECK(AddCharacterToSquad(second, static_cast<INT8>(FIRST_SQUAD + 1)), "the second merc leads another squad");
+			GROUP& down = *GetGroup(first->deployment().groupId());
+			NativePreBattlePreparation report;
+			const auto result = PrepareHeadlessPreBattle(down, down, false, NativePreBattleReinforcement::Unasked, report);
+			const bool held = IsHeadlessPreBattleActive();
+			if (held) ResetHeadlessPreBattle();
+			return result == NativePreBattlePrepareResult::Prepared && held && report.involvedMercs == 2;
+		};
+		CHECK(!preparedWith(1), "two unconscious squads are nobody's question");
+		CHECK(preparedWith(100), "an unconscious squad beside one that can fight is the players' battle");
+		RemoveCharacterFromSquads(second); CHECK(AddCharacterToSquad(second, FIRST_SQUAD), "back in one squad");
+		SetEnemyEncounterCode(NO_ENCOUNTER_CODE);
+
 		second->vitals().health() = 0; RemoveCharacterFromSquads(second); second->assignment().current() = ASSIGNMENT_DEAD;
 		CHECK(NativeOnlyUnconsciousMercsDefend(9, 1), "the dead are not asked");
 		first->vitals().health() = 0; first->assignment().current() = ASSIGNMENT_DEAD;

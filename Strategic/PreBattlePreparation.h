@@ -50,7 +50,8 @@ bool NativePreBattleEnemyCountKnown();
 // What stock calls an army (or militia) group's attack on the sector it is in:
 // a transport met on its way, an invasion where the sector matters (a town, a
 // SAM site), else an encounter. Autoresolve favours the defenders only in the
-// last and the first.
+// last and the first. Our own squad enters an enemy sector where a garrison
+// stands, or else meets a transport or a group on the road.
 std::uint8_t NativeGroupAttackEncounterCode(const GROUP& attacker);
 // Every merc of ours in this surface sector is alive but unconscious, and
 // there is at least one: stock sends that battle straight to autoresolve.

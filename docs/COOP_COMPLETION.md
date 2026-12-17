@@ -6960,17 +6960,17 @@ What it found so far:
 - `ja2-coop-tour-17ay3ces` ended in B9: a merc got an interrupt at the moment the test host
   was told to win the battle, and the host stopped. It now says that the win came too late,
   and the probe asks again in the next quiet moment.
-- `ja2-coop-tour-f31dq0_o` reached C5, C6 and D5 in San Mona, won in D4 and ended at D2. NOT
-  FIXED: one merc bled to death on the road, and the last one most likely arrived
-  unconscious (the logs do not show that merc's health). The server cannot prepare a battle
-  for a squad in which nobody can stand, so no player can answer it, the clock stays still,
-  and stopping the server cannot save. Stock goes to autoresolve there. Co-op does that only
-  when the army is the one that arrives, see "The army came where every merc was unconscious".
+- `ja2-coop-tour-f31dq0_o` reached C5, C6 and D5 in San Mona, won in D4 and ended at D2. One
+  merc bled to death on the road, and the last one most likely arrived unconscious (the logs
+  do not show that merc's health). The server could not prepare a battle for a squad in which
+  nobody can stand: no player could answer it, the clock stood still, and stopping the server
+  could not save. Fixed, see "A squad that reached the enemy with nobody conscious".
 
 Shorter routes from Omerta have passed, each with a clean checkpoint at the end: Grumm and Orta
-(G1 H3 K4, `ja2-coop-tour-33f_j4tb`), Balime and Meduna (L12 N5 N4 N3, `-l9679on7`), and Balime
-and back (L11 L12 L11 I8, `-kldyh6kd`). The default route has not been walked to its end in
-one campaign: the four starters wear out on the way.
+(G1 H3 K4, `ja2-coop-tour-33f_j4tb`), Balime and Meduna (L12 N5 N4 N3, `-l9679on7`), Balime
+and back (L11 L12 L11 I8, `-kldyh6kd`), and San Mona and Chitzena (C5 C6 D5 D2 B2 A2,
+`-d6296p3m`; D2 B2 A2, `-s1skuc4n`). Every town has been reached by now. The default route has
+not been walked to its end in one campaign: the four starters wear out on the way.
 
 ## Strategic map S1: stock's map and route plotting on the client (client)
 
@@ -12708,6 +12708,35 @@ clock running again, and the campaign saved and resumed.
 - `mercs-held` (`-9kv5apk6`): twelve militia beat ten attackers; the merc lies where they lay.
 - Negative control, the same battle with the old rule (`-0wo24lra`): no notice ever comes
   and the server repeats that the decision waits for a player.
+
+### A squad that reached the enemy with nobody conscious
+
+The same battle the other way round. A merc can pass out on the road, from blood loss, and the
+squad walks on. When it reached the army with nobody on their feet, the co-op server asked the
+players about a battle it could not prepare. No answer was possible, the clock stood still for
+ever, and stopping the server could not save the campaign. Stock settles that battle by
+autoresolve too, whichever side arrived.
+
+- The server now settles it itself, with the same box for both players: "None of your mercs
+  are able to fight!" and what became of them. Militia in the sector fight for them.
+- It is called what stock calls it: entering an enemy sector where a garrison stands, else a
+  transport or an encounter. The panel and the server share that choice. Stock also rolls for
+  an ambush here; co-op leaves that out, since it only matters to a squad that can fight.
+- An unconscious squad that joins one that can fight is part of that squad's battle.
+- After NO to "attack together?" the same rule holds.
+
+NOT covered: an unconscious squad attacked by bloodcats on arrival. Stock has no autoresolve
+for them; co-op still cannot prepare that battle.
+
+Tests: `native_coop_on_assignment_battle_unconscious` (whose battle it is when our squad
+arrives, with one merc standing, without an enemy, among bloodcats; what it is called; two
+squads, one of which can fight). Installed, with a merc who passes out between A9 and B9:
+`full_engine_coop_installed_militia_battle.py --outcome mercs-arrive`.
+
+- `ja2-coop-militia-battle-eqxnu456`: one merc against fifteen, killed; both clients show the
+  box, the clock runs again, and the campaign saves and resumes.
+- Negative control with the old rule (`-zhof8tml`): "native pre-battle remains pending", as in
+  the tour, and no notice ever comes.
 
 ### What the mercs say did not reach the players
 

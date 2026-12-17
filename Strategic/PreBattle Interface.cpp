@@ -379,6 +379,14 @@ FLOAT gAmbushRadiusModifier = 1.0f;
 
 namespace
 {
+bool NativeSquadMeetsTransport(const GROUP& squad)
+{
+	for (const GROUP* group = gpGroupList; group; group = group->next)
+		if (group->usGroupTeam == ENEMY_TEAM && group->pEnemyGroup->ubIntention == TRANSPORT && group->ubSectorX == squad.ubSectorX &&
+			group->ubSectorY == squad.ubSectorY && group->ubSectorZ == squad.ubSectorZ) return true;
+	return false;
+}
+
 // One native preparation path for both the local PBI and a worldless host.
 // Call once per encounter: this wakes mercs, consumes native RNG and records
 // ambush experience. Presentation must never replay it.
@@ -543,19 +551,7 @@ void PrepareNativePreBattleParticipants(GROUP*& pBattleGroup,
 				{
 					SetEnemyEncounterCode( ENEMY_ENCOUNTER_CODE );
 
-					GROUP* pGroup = gpGroupList;
-					BOOLEAN encounteredTransportGroup = FALSE;
-					while (pGroup)
-					{
-						if (pGroup->usGroupTeam == ENEMY_TEAM && pGroup->pEnemyGroup->ubIntention == TRANSPORT && pGroup->ubSectorX == pBattleGroup->ubSectorX && pGroup->ubSectorY == pBattleGroup->ubSectorY && pGroup->ubSectorZ == pBattleGroup->ubSectorZ)
-						{
-							encounteredTransportGroup = TRUE;
-							break;
-						}
-
-						pGroup = pGroup->next;
-					}
-					if (encounteredTransportGroup)
+					if ( NativeSquadMeetsTransport( *pBattleGroup ) )
 					{
 						SetEnemyEncounterCode( TRANSPORT_INTERCEPT_CODE );
 					}
@@ -943,6 +939,11 @@ bool FindRetreatWay(GROUP& group, RetreatWay& way)
 
 std::uint8_t NativeGroupAttackEncounterCode(const GROUP& attacker)
 {
+	// Our own squad walked into them. Stock also rolls for an ambush here, which
+	// only a squad that can fight has any use for.
+	if (attacker.usGroupTeam == OUR_TEAM)
+		return NumStationaryEnemiesInSector(attacker.ubSectorX, attacker.ubSectorY) ? ENTERING_ENEMY_SECTOR_CODE :
+			NativeSquadMeetsTransport(attacker) ? TRANSPORT_INTERCEPT_CODE : ENEMY_ENCOUNTER_CODE;
 	if (attacker.usGroupTeam == ENEMY_TEAM && attacker.pEnemyGroup->ubIntention == TRANSPORT) return TRANSPORT_INTERCEPT_CODE;
 	//SAM sites not in towns will also be considered to be important
 	if (GetTownIdForSector(attacker.ubSectorX, attacker.ubSectorY) ||
@@ -965,6 +966,20 @@ bool NativeOnlyUnconsciousMercsDefend(std::uint8_t x, std::uint8_t y)
 		++down;
 	}
 	return down != 0;
+}
+
+// Somebody in the sector who can fight, in whichever squad.
+static bool NativeMercCanFightIn(std::uint8_t x, std::uint8_t y)
+{
+	for (SoldierID i = gTacticalStatus.Team[OUR_TEAM].bFirstID; i <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++i)
+	{
+		auto* const actor = GetJa2SoldierRepository().resolve(i);
+		if (actor && actor->roster().active() && actor->vitals().health() >= OKLIFE && !actor->deployment().isBetweenSectors() &&
+			actor->deployment().sectorX() == x && actor->deployment().sectorY() == y && !actor->deployment().sectorZ() &&
+			!(actor->status().flags() & SOLDIER_VEHICLE) && !AM_A_ROBOT(actor) && !AM_AN_EPC(actor) &&
+			!AssignmentStaysOutOfBattle(*actor) && !AssignmentUnsupportedInBattle(*actor)) return true;
+	}
+	return false;
 }
 
 bool NativePreBattleEnemyCountKnown()
@@ -1048,7 +1063,8 @@ NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 			!AM_A_ROBOT(actor) && !AM_AN_EPC(actor)) ++speakers;
 	}
 	// Unconscious/militia-only battles have their own native autoresolve branch.
-	if (!speakers) return Result::UnsupportedContext;
+	// A squad nobody can speak for fights beside one that can, as in stock.
+	if (!speakers && !NativeMercCanFightIn(battleGroup.ubSectorX, battleGroup.ubSectorY)) return Result::UnsupportedContext;
 	const auto& sector = SectorInfo[SECTOR(battleGroup.ubSectorX, battleGroup.ubSectorY)];
 	if (sector.ubAdminsInBattle || sector.ubTroopsInBattle || sector.ubElitesInBattle || sector.ubCreaturesInBattle ||
 		sector.ubTanksInBattle || sector.ubJeepsInBattle || sector.ubRobotsInBattle) return Result::InvalidContext;
@@ -1102,7 +1118,7 @@ NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 		if (justRetreated) gfCantRetreatInPBI = TRUE;
 		// Preserve the normal native speaker draw, without queuing a GUI quote or
 		// taking its global pause lock. Bloodcat notification never takes this path.
-		(void)Random(speakers);
+		if (speakers) (void)Random(speakers);
 		if (!CheckFact(FACT_FIRST_BATTLE_FOUGHT, 0)) SetFactTrue(FACT_FIRST_BATTLE_BEING_FOUGHT);
 		// The stock Yes answer to the reinforcement box (MSCallBack): militia
 		// from the neighbouring sectors move into the battle sector.

@@ -439,6 +439,13 @@ bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind kind, const GROUP* group
 		 (NumNonPlayerTeamMembersInSector(group->ubSectorX, group->ubSectorY, MILITIA_TEAM) &&
 		  NoPlayerGroupInSector(group->ubSectorX, group->ubSectorY))))
 		candidate.kind = DedicatedCoopArrivalKind::MilitiaBattle;
+	// The same the other way round: our squad reaches the army, and nobody in
+	// that sector is on their feet. Bloodcats have no autoresolve.
+	if (kind == DedicatedCoopArrivalKind::Battle && group->usGroupTeam == OUR_TEAM && !group->ubSectorZ &&
+		GetEnemyEncounterCode() != BLOODCAT_AMBUSH_CODE && GetEnemyEncounterCode() != ENTERING_BLOODCAT_LAIR_CODE &&
+		NumNonPlayerTeamMembersInSector(group->ubSectorX, group->ubSectorY, ENEMY_TEAM) &&
+		NativeOnlyUnconsciousMercsDefend(group->ubSectorX, group->ubSectorY))
+		candidate.kind = DedicatedCoopArrivalKind::MilitiaBattle;
 	candidate.worldSeconds = GetWorldTotalSeconds();
 	candidate.x = group->ubSectorX; candidate.y = group->ubSectorY; candidate.z = group->ubSectorZ;
 	candidate.encounterCode = GetEnemyEncounterCode();
@@ -700,7 +707,7 @@ DedicatedCoopMilitiaBattleResult ResolveDedicatedCoopMilitiaBattle(std::uint64_t
 		return Result::NativeContextUnavailable;
 	CoopSession::CoopCampaignGroups groups;
 	GROUP* group = CaptureDedicatedCoopCampaignGroups(groups) ? nullptr : ResolveJa2StrategicGroup(pending.group);
-	if (!group || group->usGroupTeam != ENEMY_TEAM || group->fBetweenSectors ||
+	if (!group || (group->usGroupTeam != ENEMY_TEAM && group->usGroupTeam != OUR_TEAM) || group->fBetweenSectors ||
 		group->ubSectorX != pending.x || group->ubSectorY != pending.y || group->ubSectorZ != pending.z)
 	{ bound->failure_ = "militia battle attacker changed before autoresolve"; return Result::Failed; }
 	auto* random = GetGameSimulationRandomSource();
@@ -786,12 +793,14 @@ DedicatedCoopArrivalCoordinationResult AnswerDedicatedCoopArrivalCoordination(st
 	if (!together)
 	{
 		// Stock's NO (PlanSimultaneousGroupArrivalCallback) starts the battle
-		// with this squad, and does not ask about the militia next door.
+		// with this squad, and does not ask about the militia next door. With
+		// nobody on their feet that battle is settled without a question.
 		consume();
 		(void)DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::Battle, group, group);
 		if (bound->failure_) return Result::Failed;
 		auto& battle = bound->decisions_[bound->count_ ? bound->count_ - 1 : 0];
-		if (battle.id <= decision || battle.group != pending.group || battle.kind != DedicatedCoopArrivalKind::Battle)
+		if (battle.id <= decision || battle.group != pending.group ||
+			(battle.kind != DedicatedCoopArrivalKind::Battle && battle.kind != DedicatedCoopArrivalKind::MilitiaBattle))
 		{ bound->failure_ = "declined coordination left no battle"; return Result::Failed; }
 		battle.reinforcement = NativePreBattleReinforcement::Declined;
 		std::printf("[dedicated] coordinated arrival declined: id=%llu; sector=%u,%u; group=%u:%u; battle=%llu\n",

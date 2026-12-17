@@ -16,8 +16,9 @@ struct GROUP;
 enum class DedicatedCoopArrivalKind : std::uint8_t
 {
 	WildernessNpc, CoordinateAttack, Battle,
-	// Server-only: an army attack on a sector only militia defend. There is no
-	// player choice in stock either; the server autoresolves it.
+	// Server-only: a battle with the army where no merc of ours can fight (only
+	// militia, or only unconscious mercs). There is no player choice in stock
+	// either; the server autoresolves it.
 	MilitiaBattle
 };
 struct DedicatedCoopArrivalDecision

@@ -14,6 +14,8 @@ With --outcome mercs-killed, mercs-captured or mercs-held one or two of the
 players' mercs lie unconscious in B9 instead (the last case with militia): stock
 sends that battle to autoresolve too. The mercs must die, become prisoners or
 stay, the box must say so, and the campaign must save and resume afterwards.
+With mercs-arrive it is the merc who comes: they pass out on the road from A9 and
+reach the garrison of B9.
 Seeded fixture; queued Screen input, not physical OS input or painted pixels.
 """
 import argparse
@@ -56,7 +58,8 @@ STOP_FAILED = "[dedicated] final co-op checkpoint failed:"
 ACKNOWLEDGED_MARKER = "[dedicated] militia battle notice acknowledged"
 PROMOTION_ANSWERED = re.compile(r"\[dedicated\] native prompt answered OK \(map notice\): (.*)")
 HELD_OUTCOMES = ("held", "promoted", "held-loaded", "mercs-held")
-MERC_OUTCOMES = {"mercs-killed": 1, "mercs-captured": 2, "mercs-held": 1}
+MERC_OUTCOMES = {"mercs-killed": 1, "mercs-captured": 2, "mercs-held": 1, "mercs-arrive": 1}
+KILLED_OUTCOMES = ("mercs-killed", "mercs-arrive")
 MAP_RETURN_MARKER = "[dedicated] a campaign decision needs the map; returning to the strategic map"
 MILITIA_HELD, MILITIA_DEFEATED, SECTOR_LOST, MERCS_KILLED, MERCS_CAPTURED = 5, 6, 7, 8, 9
 ACKNOWLEDGE_BATTLE_NOTICE = 9
@@ -103,7 +106,7 @@ def check_mercs(resolution, mercs, outcome):
     dead = sum(life == 0 and gone for life, gone, _, _ in mercs.values())
     taken = sum(life > 0 and prisoner for life, _, prisoner, _ in mercs.values())
     if dead != resolution["mercs_killed"] or taken != (len(mercs) - dead if outcome == "mercs-captured" else 0) or (
-            outcome == "mercs-killed" and dead != len(mercs)):
+            outcome in KILLED_OUTCOMES and dead != len(mercs)):
         raise SmokeFailure(f"the mercs of {outcome} ended as {mercs}, not as {resolution} says")
 
 

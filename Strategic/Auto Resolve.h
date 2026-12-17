@@ -54,8 +54,9 @@ struct NativeHeadlessAutoResolveSummary
 // Dedicated co-op: the stock autoresolve of an army attack on a sector that
 // only militia defend, or where all our mercs lie unconscious (the two stock
 // sends straight there), run to completion without the screen (as the stock
-// Finish and Done buttons would) and applied. Refuses (no side effects) a
-// sector where a merc can fight, a loaded sector, or a non-army attacker.
+// Finish and Done buttons would) and applied. The group that arrived can also
+// be our own squad, with nobody in it conscious. Refuses (no side effects) a
+// sector where a merc can fight, a loaded sector, or any other attacker.
 // Captured: the enemy took the unconscious mercs prisoner.
 NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 	NativeHeadlessAutoResolveSummary& summary );

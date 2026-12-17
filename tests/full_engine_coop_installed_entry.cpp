@@ -74,6 +74,7 @@
 #include "mapscreen.h"
 #include "Strategic Town Loyalty.h"
 #include "DedicatedCoopExitGrid.h"
+#include "DedicatedCoopTravel.h"
 #include "TacticalActorEmploymentTypes.h"
 #include "Points.h"
 #include "TacticalActorMedicalSession.h"
@@ -2529,9 +2530,11 @@ void PollMilitiaAttackSeed()
 	else if (!IsDedicatedCoopStarterMissionMapReady() || IsJa2TacticalWorldLoaded()) return;
 	// mercs-killed|mercs-captured|mercs-held: one or two of our mercs lie
 	// unconscious in B9; the third case has militia with them. Stock takes
-	// prisoners from the fourth day on, so that case waits for it.
+	// prisoners from the fourth day on, so that case waits for it. mercs-arrive:
+	// a merc passes out on the road from A9 and walks into the garrison of B9.
 	const bool mercsCaptured = std::strcmp(mode, "mercs-captured") == 0, mercsHeld = std::strcmp(mode, "mercs-held") == 0;
-	const bool mercs = mercsCaptured || mercsHeld || std::strcmp(mode, "mercs-killed") == 0;
+	const bool mercsArrive = std::strcmp(mode, "mercs-arrive") == 0;
+	const bool mercs = mercsCaptured || mercsHeld || mercsArrive || std::strcmp(mode, "mercs-killed") == 0;
 	if (mercsCaptured && GetWorldDay() < STARTDAY_ALLOW_PLAYER_CAPTURE_FOR_RESCUE) return;
 	seeded = true;
 	// promoted: the held battle fought by green militia, whose kills earn the
@@ -2566,16 +2569,34 @@ void PollMilitiaAttackSeed()
 	{
 		GROUP *squad = nullptr, *down = nullptr;
 		if (!SplitA9Squad(squad, down, mercsCaptured ? 2 : 1)) { Finish(false, "fixture could not leave mercs in B9"); return; }
-		SetGroupSectorValue(targetX, targetY, 0, down->ubGroupID);
-		down->ubPrevX = 9; down->ubPrevY = 1;
+		if (mercsArrive)
+		{
+			SectorInfo[SECTOR(targetX, targetY)].ubNumTroops = 8;
+			StrategicMap[CALCULATE_STRATEGIC_INDEX(targetX, targetY)].fEnemyControlled = TRUE;
+			const auto started = StartDedicatedCoopTravel(GetJa2StrategicGroupId(down->ubGroupID), targetX, targetY);
+			if (started.code != DedicatedCoopTravelStartCode::Started || !down->fBetweenSectors)
+			{ Finish(false, "fixture squad did not set out for B9"); return; }
+		}
+		else
+		{
+			SetGroupSectorValue(targetX, targetY, 0, down->ubGroupID);
+			down->ubPrevX = 9; down->ubPrevY = 1;
+		}
 		for (PLAYERGROUP* member = down->pPlayerList; member; member = member->next)
 			if (TacticalActor* actor = ResolvePlayerGroupMember(member))
 			{
-				actor->deployment().previousSectorId() = SECTOR(9, 1);
+				if (!mercsArrive) actor->deployment().previousSectorId() = SECTOR(9, 1);
 				actor->vitals().health() = OKLIFE - 5;
 				actor->vitals().bleeding() = 0;
 				attackedMercs.emplace_back(GetJa2TacticalEntityId(*actor), std::string());
 			}
+		if (mercsArrive)
+		{
+			std::printf("[co-op entry test] militia attack seeded: mode=%s; militia=0; attackers=%u; group=%u; clock=%u\n", mode,
+				unsigned(NumNonPlayerTeamMembersInSector(targetX, targetY, ENEMY_TEAM)), unsigned(down->ubGroupID), GetWorldTotalSeconds());
+			std::fflush(stdout);
+			return;
+		}
 	}
 	if (held || !mercs) StrategicAddMilitiaToSector(targetX, targetY, held && !promoted ? ELITE_MILITIA : GREEN_MILITIA, held ? 12 : 1);
 	GROUP* attacker = CreateNewEnemyGroupDepartingFromSector(SECTOR(fromX, fromY), 0, held ? 3 : 0, held ? 0 : 8, 0, 0, 0);

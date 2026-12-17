@@ -5729,7 +5729,8 @@ extract_brace_bounded_slice(coop_headless_autoresolve_source
 require_ordered_fragments(coop_headless_autoresolve_driver
   "Headless militia autoresolve must run the stock battle steps in stock order"
   "const bool unconscious = NativeOnlyUnconsciousMercsDefend( x, y );"
-  "if( attacker.usGroupTeam != ENEMY_TEAM || !attacker.pEnemyGroup"
+  "const bool arrived = unconscious && attacker.usGroupTeam == OUR_TEAM && attacker.pPlayerList;"
+  "( !arrived && ( attacker.usGroupTeam != ENEMY_TEAM || !attacker.pEnemyGroup ) )"
   "return Result::UnsupportedContext; // mercs fight their own battles"
   "SetEnemyEncounterCode( NativeGroupAttackEncounterCode( attacker ) );"
   "gfHeadlessAutoResolve = true;"
@@ -5765,6 +5766,7 @@ extract_brace_bounded_slice(coop_unconscious_source "std::uint8_t NativeGroupAtt
   coop_encounter_code_rule "Cannot bound stock's attack encounter code")
 require_ordered_fragments(coop_encounter_code_rule
   "Attacks on towns and SAM sites must stay invasions: an encounter gives the defenders an advantage in autoresolve"
+  "if (attacker.usGroupTeam == OUR_TEAM)" "ENTERING_ENEMY_SECTOR_CODE" "NativeSquadMeetsTransport(attacker)"
   "return TRANSPORT_INTERCEPT_CODE" "GetTownIdForSector(" "SF_SAM_SITE" "return ENEMY_INVASION_CODE" "return ENEMY_ENCOUNTER_CODE")
 string(REGEX MATCHALL "SetEnemyEncounterCode\\( ENEMY_INVASION_CODE \\)" coop_encounter_code_copies "${coop_unconscious_source}")
 if(coop_encounter_code_copies)
@@ -22158,7 +22160,7 @@ extract_brace_bounded_slice(coop_arrival_source "bool ValidNpcRoutePaths(const G
 require_ordered_fragments(coop_arrival_stop_paths "NPC stop must reject aliased/cyclic/incoherent actor paths before native destruction"
   "members == heads.size()" "std::find(heads.begin(), heads.begin() + members, head)"
   "++nodes > 1024 || path->pPrev != previous")
-# The militia battle is the one stock autoresolve-only arrival (no player choice
+# The battle nobody can fight is the one stock autoresolve-only arrival (no player choice
 # in stock either). Its single headless call is pinned inside the resolver; blank
 # exactly that call before scanning for implicit choices.
 string(REGEX MATCHALL "RunHeadlessMilitiaAutoResolve\\(" coop_arrival_militia_calls "${coop_arrival_source}")
@@ -22185,6 +22187,13 @@ require_ordered_fragments(coop_arrival_source
   "NativeOnlyUnconsciousMercsDefend(group->ubSectorX, group->ubSectorY) ||"
   "NumNonPlayerTeamMembersInSector(group->ubSectorX, group->ubSectorY, MILITIA_TEAM) &&"
   "NoPlayerGroupInSector(group->ubSectorX, group->ubSectorY))"
+  "candidate.kind = DedicatedCoopArrivalKind::MilitiaBattle;")
+require_ordered_fragments(coop_arrival_source
+  "A squad of ours that reaches the army with nobody conscious is settled by the server, except among bloodcats"
+  "if (kind == DedicatedCoopArrivalKind::Battle && group->usGroupTeam == OUR_TEAM && !group->ubSectorZ &&"
+  "GetEnemyEncounterCode() != BLOODCAT_AMBUSH_CODE && GetEnemyEncounterCode() != ENTERING_BLOODCAT_LAIR_CODE &&"
+  "NumNonPlayerTeamMembersInSector(group->ubSectorX, group->ubSectorY, ENEMY_TEAM) &&"
+  "NativeOnlyUnconsciousMercsDefend(group->ubSectorX, group->ubSectorY))"
   "candidate.kind = DedicatedCoopArrivalKind::MilitiaBattle;")
 string(REPLACE "RunHeadlessMilitiaAutoResolve(" "" coop_arrival_choice_scan "${coop_arrival_source}")
 foreach(arrival_shortcut IN ITEMS "UnPauseGame(" "UnLockPauseState(" "WarpGameTime(" "RestoreJa2CampaignClock("
@@ -22227,7 +22236,8 @@ require_ordered_fragments(coop_prebattle_prepare "Native preparation lost side-e
   "(!playerAttack && !enemyAttack)" "dialogGroup.usGroupTeam != OUR_TEAM"
   "playerAttack ? !battleGroup.pPlayerList : !battleGroup.pEnemyGroup"
   "if (!size || size != battleGroup.ubGroupSize)" "if (enemyAttack && bloodcats)"
-  "if (!speakers)" "if (!group->pEnemyGroup)" "IsThereMilitiaInAdjacentSector("
+  "if (!speakers && !NativeMercCanFightIn(battleGroup.ubSectorX, battleGroup.ubSectorY))"
+  "if (!group->pEnemyGroup)" "IsThereMilitiaInAdjacentSector("
   "reinforcement == NativePreBattleReinforcement::Unasked" "Result::ReinforcementDecisionRequired" "SetPreBattleGroup(&battleGroup)"
   "gHeadlessPreBattleActive = true" "gTacticalStatus.uiFlags &= ~WANT_MILITIA_REINFORCEMENTS"
   "ApplyNativePreBattleMorale(dialogGroup)" "if (justRetreated)"

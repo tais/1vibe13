@@ -68,6 +68,9 @@ class MilitiaBattleProbeTests(unittest.TestCase):
         militia.check_mercs(killed, {(2, 1): (0, True, False, (9, 2))}, "mercs-killed")
         with self.assertRaises(militia.SmokeFailure):
             militia.check_mercs(killed, {(2, 1): (10, False, False, (9, 2))}, "mercs-killed")
+        militia.check_mercs(killed, {(2, 1): (0, True, False, (9, 2))}, "mercs-arrive")
+        with self.assertRaises(militia.SmokeFailure):
+            militia.check_mercs(dict(killed, mercs_killed=0), {(2, 1): (10, False, False, (9, 2))}, "mercs-arrive")
 
     def test_the_box_tells_the_fate_of_unconscious_mercs(self):
         view = {"x": 9, "y": 2, "outcome": militia.MERCS_KILLED, "militia_lost": 0, "enemies_killed": 0, "sector_control_lost": False}
