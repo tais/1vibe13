@@ -58,6 +58,8 @@ STEP = 8                # points: what a step costs at most on open ground, stan
 RESERVE = 40            # points kept when walking, so the merc can still react in the enemy's turn
 DOOR_LOCKED = 22        # the answer to a click on a locked door
 FORCE, FORCE_TRIES = 4, 12  # the door menu's boot
+UNTRAP = 8              # and its hand that disarms a trap
+HURT = 45               # below this a merc leaves a trapped door alone
 DOOR_AGAIN = 8          # parts of the sector searched before a door that stayed shut is tried again
 INTERRUPT_SECONDS = 180 # one interrupt open for this long: nobody can end it
 PATIENCE = 2            # turns without a shot before anyone walks closer: the enemy usually comes
@@ -201,6 +203,7 @@ class Fight:
         self.doors = {}             # every door seen: its tile and whether it stood open then
         self.tried = {}             # doors somebody went to open, and after how many searches
         self.searched = 0
+        self.trapped = set()        # locked doors that gave somebody a shock
         self.last_seen = None       # (grid, turn) of the last enemy anyone saw
         self.turn = None
         self.columns = 1
@@ -409,14 +412,17 @@ class Fight:
     def open_door(self, sender, merc, door):
         """Click on a door, as a player does: the first click walks there, the next one opens it. Only a door
         somebody sees can be clicked, so to another one the merc walks first. A locked one is kicked in. An order
-        just when the merc turns or gets down is refused, so one refusal is not the end."""
-        kicks, walks, refusals = 0, 0, 0
+        just when the merc turns or gets down is refused, so one refusal is not the end. Whoever is hurt by a
+        door has found its trap: from then on it is disarmed first."""
+        kicks, walks, refusals, life = 0, 0, 0, merc["life"]
         for _ in range(5 + FORCE_TRIES):
             result = self.order(sender, "DOOR", *key(merc), door)
             if result == "locked" and kicks < FORCE_TRIES:
                 kicks += 1
-                result = self.order(sender, "DOOR_ACTION", *key(merc), door, FORCE)
-                self.record["kicks"] = self.record.get("kicks", 0) + (result == "applied")
+                action, name = (UNTRAP, "disarmed") if door in self.trapped else (FORCE, "kicks")
+                self.trapped.discard(door)      # if it goes off again, the next try is for the trap again
+                result = self.order(sender, "DOOR_ACTION", *key(merc), door, action)
+                self.record[name] = self.record.get(name, 0) + (result == "applied")
             if result == "not sent" and walks < 3:
                 walks += 1
                 result = "applied" if self.walk(sender, merc, door, self.columns) else "no way"
@@ -425,8 +431,14 @@ class Fight:
             if result not in ("applied", "stale"):
                 return False    # it holds, or there is no way to it
             # Getting down and turning come before the first step: that is not yet the arrival.
-            if self.stand_still(sender, merc, still=2, within=90) is None:
+            now = self.stand_still(sender, merc, still=2, within=90)
+            if now is None:
                 return False
+            if now.get("life", life) < life:
+                self.trapped.add(door)
+                if now["life"] < HURT:
+                    return False    # somebody else's turn
+            life = now.get("life", life)
             if self.doors.get(door):
                 self.record["doors"] += 1
                 return True

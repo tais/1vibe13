@@ -2919,7 +2919,8 @@ void PollToughSquad()
 		{
 			DeleteObj(&merc->inventory()[SECONDHANDPOS]);
 			gun = rifle;
-			merc->statistics().marksmanship() = merc->statistics().agility() = merc->statistics().dexterity() = 95;
+			merc->statistics().marksmanship() = merc->statistics().agility() = merc->statistics().dexterity() =
+				merc->statistics().mechanical() = merc->statistics().explosives() = 95;
 			merc->statistics().experienceLevel() = 8;
 		}
 		if (gun.exists() && Item[gun.usItem].usItemClass == IC_GUN)

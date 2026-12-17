@@ -166,6 +166,27 @@ class FoughtBattleProbeTests(unittest.TestCase):
                     self.assertEqual((fight.order.call_count, fight.record["doors"]), (len(answers), int(expected)))
                     self.assertEqual(fight.walk.call_count, min(3, answers.count("not sent")))
 
+    def test_a_door_that_shocks_is_disarmed_before_the_next_kick(self):
+        with mock.patch.object(fought, "_secured_marker_sectors", return_value=[]):
+            for hurt_to, actions, opened in ((70, [fought.FORCE, fought.UNTRAP, fought.FORCE], True), (20, [fought.FORCE], False)):
+                with self.subTest(hurt_to=hurt_to):
+                    fight = fought.Fight([None, None], None, None, 600, {})
+                    taken, merc = [], {**_actor(0, 1), "life": 90}
+
+                    def order(_, verb, *arguments):
+                        if verb == "DOOR_ACTION":
+                            taken.append(arguments[-1])
+                            return "applied"
+                        return "locked"
+
+                    def stand_still(*_, **__):
+                        fight.doors[7] = len(taken) == 3
+                        return {"life": hurt_to}
+
+                    fight.order, fight.stand_still = order, stand_still
+                    self.assertEqual((fight.open_door(0, merc, 7), taken), (opened, actions))
+                    self.assertEqual(7 in fight.trapped, not opened)
+
 
 if __name__ == "__main__":
     unittest.main()
