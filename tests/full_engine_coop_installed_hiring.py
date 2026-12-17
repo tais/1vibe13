@@ -253,6 +253,7 @@ def aim_input(probe, ui, key, deadline, guard):
 
 # AIM_INPUT's Esc (Key 1 was H, which stock's Laptop button replaced).
 AIM_ESC = 8
+EQUIPMENT = 9
 
 
 def open_laptop(probe, deadline, guard):
@@ -421,15 +422,19 @@ def main():
         require_restored({key: initial[key] for key in ("campaign", "groups")}, source["returned_paused"])
         evidence.update(initial=initial, restored_four_mercs_verified=True)
         economy, offers = initial["economy"][0], initial["quotes"][0]
-        candidates = [q for q in offers["quotes"] if q["status"] == 1 and not q["gear_available"] and max(q["total"]) <= economy["balance"]]
+        candidates = [q for q in offers["quotes"] if q["status"] == 1 and max(q["total"]) <= economy["balance"]]
         if not economy["available"] or not offers["available"] or not candidates:
-            raise SmokeFailure("source campaign has no affordable current no-gear AIM offer for all three contract choices")
+            raise SmokeFailure("source campaign has no affordable current AIM offer for all three contract choices")
         quote = min(candidates, key=lambda q: (not bool(q["medical_deposit"]), q["profile"]))
         leader = next(i for i, status in enumerate(initial["campaign"]) if status["local_leader"]); follower = 1 - leader
         evidence.update(selected_quote=quote, same_economy_quotes_verified=True, leader=clients[leader].name, hire_sender=clients[follower].name)
         deadline = time.monotonic() + args.timeout_seconds; steps = evidence["screen_inputs"]
         for index in (leader, follower):
             ui = select_offer(probes[index], quote["profile"], deadline, guard, steps)
+            if ui["buy_gear"]:
+                # The merc comes with their equipment unless the player says no, as in stock.
+                steps.append(aim_input(probes[index], ui, EQUIPMENT, deadline, guard))
+                ui = wait_aim(probes[index], deadline, guard, lambda v: v["ready"] and not v["buy_gear"])
             for days in (1, 14, 7, args.contract_days):
                 if ui["days"] == days:
                     continue

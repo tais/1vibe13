@@ -3008,7 +3008,9 @@ void RenderCampaignHiring(const FullEngineCoopClientRuntime& runtime, const Coop
 			mprintf(24,414,L"Esc: cancel this confirmation");
 		}
 		else if (!pending && CampaignHireInput.canHire(status,*economy,*quotes)) mprintf(24,396,L"Enter: review and confirm this hire   Esc: close AIM");
-		else if (!pending && economy->balance < selected->total[choice]) mprintf(24,396,L"The shared balance cannot cover this contract.");
+		else if (!pending && economy->balance < selected->total[choice]) mprintf(24,396,
+			CampaignHireInput.buyGear() && economy->balance >= selected->total[choice - 1] ?
+				L"The shared balance covers this contract only without the equipment." : L"The shared balance cannot cover this contract.");
 		else if (!pending) mprintf(24,396,L"Hiring is unavailable while another campaign request is pending.");
 	}
 	else mprintf(24,356,L"%ls",FullEngineCoopClientCampaignAimQuoteText(selected->status));

@@ -57,7 +57,8 @@ void EquipmentSelection()
 	Fixture f;
 	auto& offer = f.quotes.quotes[0];
 	offer.gearAvailable = true; offer.gearCost = 250; offer.total = {400,650,900,1150,1400,1650};
-	f.open(); CHECK(!f.input.buyGear(), "equipment starts unselected");
+	f.open(); CHECK(f.input.buyGear(), "a merc comes with their equipment unless the player says no, as in stock");
+	CHECK(!f.press(Key::Equipment) && !f.input.buyGear(), "the player may leave the equipment");
 	CHECK(!f.press(Key::Confirm) && f.input.armed(), "original no-gear terms can be reviewed");
 	CHECK(!f.press(Key::Equipment) && f.input.buyGear() && !f.input.armed(), "changing equipment cancels the old confirmation");
 	CHECK(!f.key(Key::Equipment) && f.input.buyGear(), "held gear key cannot oscillate the selection");
@@ -71,12 +72,22 @@ void EquipmentSelection()
 		"released confirmation returns the explicitly reviewed equipment choice");
 	CHECK(!f.press(Key::Next) && !f.input.buyGear(), "another merc does not inherit a purchase choice");
 	CHECK(!f.press(Key::Equipment) && !f.input.buyGear(), "unavailable gear cannot be selected");
-	(void)f.press(Key::Previous); (void)f.press(Key::Equipment); (void)f.press(Key::Confirm);
+	(void)f.press(Key::Previous); CHECK(f.input.buyGear(), "the next call starts with the equipment again");
+	(void)f.press(Key::Equipment); ++f.quotes.revision; f.input.synchronize(&f.status,&f.economy,&f.quotes,true,false);
+	CHECK(!f.input.buyGear(), "new quotes keep the player's choice for the same merc");
+	(void)f.press(Key::Cancel); f.open(); CHECK(f.input.buyGear(), "opening the laptop again starts with the equipment");
+	(void)f.press(Key::Confirm);
 	CHECK(f.input.armed() && f.input.buyGear(), "equipment terms armed before offer withdrawal");
 	offer.gearAvailable = false; offer.gearCost = 0; offer.total = {400,0,900,0,1400,0}; ++f.quotes.revision;
 	f.input.synchronize(&f.status,&f.economy,&f.quotes,true,false);
 	CHECK(!f.input.armed() && !f.input.buyGear() && !f.key(Key::Confirm), "withdrawn equipment invalidates selection and held confirmation");
 	CHECK(!f.press(Key::Confirm) && f.input.armed(), "remaining no-gear offer must be reviewed separately");
+	offer.gearAvailable = true; offer.gearCost = 250; offer.total = {400,650,900,1150,1400,1650}; ++f.quotes.revision;
+	f.input.synchronize(&f.status,&f.economy,&f.quotes,true,false);
+	CHECK(f.input.buyGear() && !f.input.armed(), "equipment offered again is chosen again and needs its own review");
+	offer.gearCost = 0; offer.total = {400,400,900,900,1400,1400}; ++f.quotes.revision;
+	f.input.synchronize(&f.status,&f.economy,&f.quotes,true,false);
+	CHECK(!f.input.buyGear(), "nothing to pay for is not chosen, as in stock");
 }
 
 void Invalidation()

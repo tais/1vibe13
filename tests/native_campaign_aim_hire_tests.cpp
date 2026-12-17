@@ -262,6 +262,14 @@ void TestCheckedEquipmentDistribution()
 	CHECK(CanCopyProfileItemsChecked(0) && profile.inv == supplied &&
 		profile.bInvStatus == condition && profile.bInvNumber == count,
 		"native pocket redistribution preserves a complete medical stack without modifying the source");
+	profile.bInvStatus[HANDPOS] = 0; profile.bInvNumber[HANDPOS] = 0;
+	CHECK(CanCopyProfileItemsChecked(0) && profile.bInvStatus[HANDPOS] == 0 && profile.bInvNumber[HANDPOS] == 0,
+		"an item named without its condition or quantity is one whole item, as in stock's own kits");
+	for (auto status : {-1, 101})
+	{ profile.bInvStatus[HANDPOS] = status; CHECK(!CanCopyProfileItemsChecked(0), "a condition out of range stays refused"); }
+	profile.bInvStatus[HANDPOS] = 80;
+	for (auto number : {-1, 256})
+	{ profile.bInvNumber[HANDPOS] = number; CHECK(!CanCopyProfileItemsChecked(0), "a quantity out of range stays refused"); }
 	// Enough medical supplies to overflow native profile sorting. No amount can
 	// be quietly dropped simply to produce a syntactically valid hire plan.
 	for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)

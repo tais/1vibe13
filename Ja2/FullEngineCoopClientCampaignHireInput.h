@@ -35,7 +35,7 @@ public:
 		const auto control = strategic ? status->timeControlRevision : 0;
 		const auto economic = haveEconomy ? economy->revision : 0;
 		const auto quoted = haveQuotes ? quotes->revision : 0;
-		if (session != session_) { open_ = false; profile_ = NoProfile; days_ = 7; buyGear_ = false; }
+		if (session != session_) { open_ = false; profile_ = NoProfile; days_ = 7; gearOffered_ = buyGear_ = false; }
 		if (!enabled || pending || session != session_ || control != control_ || economic != economyRevision_ || quoted != quoteRevision_)
 			armed_ = false;
 		session_ = session; control_ = control; economyRevision_ = economic; quoteRevision_ = quoted;
@@ -44,8 +44,9 @@ public:
 		if (haveQuotes)
 		{
 			if (!quotes->available || !quotes->quoteCount) profile_ = NoProfile;
-			else if (!selectedQuote(*quotes)) { profile_ = quotes->quotes[0].profile; armed_ = false; }
+			else if (!selectedQuote(*quotes)) select(quotes->quotes[0].profile,*quotes);
 			const auto* selected = selectedQuote(*quotes);
+			if (OffersEquipment(selected) != gearOffered_) select(profile_,*quotes);
 			if (buyGear_ && (!selected || !selected->gearAvailable)) { buyGear_ = false; armed_ = false; }
 		}
 	}
@@ -68,7 +69,7 @@ public:
 		{
 			const auto at = static_cast<std::size_t>(quote - quotes->quotes.data());
 			const auto next = key == Key::Next ? (at + 1) % quotes->quoteCount : (at + quotes->quoteCount - 1) % quotes->quoteCount;
-			profile_ = quotes->quotes[next].profile; buyGear_ = false; armed_ = false; return {};
+			select(quotes->quotes[next].profile,*quotes); return {};
 		}
 		if (key == Key::OneDay || key == Key::SevenDays || key == Key::FourteenDays)
 		{
@@ -110,7 +111,7 @@ public:
 	{
 		if (!laptopAvailable(status, economy, quotes, enabled, pending)) return false;
 		open_ = true;
-		armed_ = false;
+		select(profile_,*quotes);
 		return true;
 	}
 	bool buyGear() const noexcept { return buyGear_; }
@@ -119,11 +120,19 @@ public:
 	std::uint16_t profile() const noexcept { return profile_; }
 	std::uint8_t days() const noexcept { return days_; }
 private:
+	// Stock calls a merc with "Buy Equipment" chosen, unless there is none to pay for.
+	static bool OffersEquipment(const CoopSession::CoopCampaignAimQuote* quote) noexcept
+	{ return quote && quote->gearAvailable && quote->gearCost > 0; }
+	void select(std::uint16_t profile, const CoopSession::CoopCampaignAimQuotes& quotes) noexcept
+	{
+		profile_ = profile; armed_ = false;
+		gearOffered_ = buyGear_ = OffersEquipment(selectedQuote(quotes));
+	}
 	std::array<bool,static_cast<unsigned>(Key::Count)> held_{};
 	std::uint64_t session_ = 0, control_ = 0, economyRevision_ = 0, quoteRevision_ = 0;
 	std::uint16_t profile_ = NoProfile;
 	std::uint8_t days_ = 7;
-	bool open_ = false, armed_ = false, enabled_ = false, buyGear_ = false;
+	bool open_ = false, armed_ = false, enabled_ = false, gearOffered_ = false, buyGear_ = false;
 };
 
 inline const wchar_t* FullEngineCoopClientCampaignHireOutcomeText(CoopSession::CoopCampaignHireOutcome outcome) noexcept

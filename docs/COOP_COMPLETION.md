@@ -12972,3 +12972,24 @@ Tests: `full_engine_coop_installed_own_sector.py`: an unconscious squad is refus
 26 enemies may not travel, enters the battle, wins it (seeded) and travels on. Negative control:
 without the check the server stops at the button (`ja2-coop-own-sector-63abb491`). A squad that is
 only being treated or training takes the same refusal, but that was not tried separately.
+
+### Hired mercs came without their equipment
+
+Stock's call to an AIM merc starts with "Buy Equipment" chosen, unless there is nothing to pay for.
+The co-op panel started without it, so a player who did not notice the line "G: add starting
+equipment." got mercs with empty hands. It starts with the equipment now, for every merc and at
+every opening of the laptop; `G` leaves it out. When the money only covers the contract without it,
+the panel says so.
+
+Most mercs could not bring any. Half of the kits in 1.13's `MercStartingGear.xml` name an item
+without its condition or its quantity. Stock's `DistributeInitialGear` reads that as a whole item and
+as one of it, but the check that guards a paid kit ran first and refused the whole kit. It applies the
+same reading now; an impossible condition or quantity is still refused. On the installed data 47 of
+the 48 mercs on offer bring their equipment, where it was 21; the last one owns none.
+
+Tests: `full_engine_coop_client_campaign_hire_input`, `native_campaign_aim_hire`, and
+`full_engine_coop_installed_after_defeat.py`, which now also wants a weapon in the hands of everyone
+whose equipment was paid for (`ja2-coop-after-defeat-e0rfka4s`: three of three). With the old default
+the first test fails; the old check gave the three cheapest mercs no equipment
+(`-sb0iax_v`). `full_engine_coop_installed_hiring.py` was adapted but not run: the campaign it starts
+from is gone.

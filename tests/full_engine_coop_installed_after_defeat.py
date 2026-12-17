@@ -56,10 +56,15 @@ def parse_arguments(argv=None):
     return args
 
 
+def week_price(quote):
+    """What the laptop asks for a week: with the merc's equipment when there is any to buy, as in stock."""
+    return quote["total"][3 if quote["gear_available"] and quote["gear_cost"] else 2]
+
+
 def cheapest(quotes, balance):
     """The cheapest merc on offer whom the balance can pay for a week (None without one). Asked again before every
     hire: each new colleague can make another merc refuse."""
-    offers = sorted((quote["total"][2], quote["profile"]) for quote in quotes if quote["status"] == 1)
+    offers = sorted((week_price(quote), quote["profile"]) for quote in quotes if quote["status"] == 1)
     return offers[0][1] if offers and offers[0][0] <= balance else None
 
 
@@ -73,7 +78,16 @@ def hire_squad(leg, player, wanted, steps):
         if profile is None:
             raise SmokeFailure(f"nobody else can be hired after {len(receipts)} of {wanted} mercs")
         receipts.append(hire(leg, player, profile, steps))
+        quote = next(quote for quote in offers["quotes"][0]["quotes"] if quote["profile"] == profile)
+        if receipts[-1]["buy_gear"] != bool(quote["gear_available"] and quote["gear_cost"]):
+            raise SmokeFailure(f"the laptop did not offer profile {profile} with their equipment: {receipts[-1]}")
     return receipts
+
+
+def unarmed(actors, receipts):
+    """The mercs hired with their equipment who hold nothing."""
+    hands = {(actor["slot"], actor["inc"]): actor["primary"]["item"] for actor in actors if actor["team"] == 0}
+    return [receipt["actor"] for receipt in receipts if receipt["buy_gear"] and not hands.get(tuple(receipt["actor"]))]
 
 
 def hire(leg, index, profile, steps):
@@ -197,7 +211,9 @@ def lose_and_come_back(leg, hires, choice):
     states = _states(leg.probes, time.monotonic() + leg.timeout, leg.guard)
     ours = [[actor["slot"], actor["inc"]] for actor in states[0]["actors"] if actor["team"] == 0 and actor["life"] > 0]
     owned = [merc for state in states for merc in state["assigned"]]
-    evidence["second_battle"] = {"mercs": ours, "owned": owned}
+    evidence["second_battle"] = {"mercs": ours, "owned": owned, "unarmed": unarmed(states[0]["actors"], receipts)}
+    if evidence["second_battle"]["unarmed"]:
+        raise SmokeFailure(f"hired mercs came without the weapons that were paid for: {evidence['second_battle']}")
     if sorted(ours) != sorted(actors) or sorted(owned) != sorted(actors):
         raise SmokeFailure(f"the new squad is not the one in the battle, with a player for everybody: {ours} {owned} {actors}")
     evidence["won"] = leg.win_here()

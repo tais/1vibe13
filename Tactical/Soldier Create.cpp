@@ -589,7 +589,7 @@ INT16 gsStrategicDiseaseOriginSector = -1;
 namespace
 {
 // Distribution uses the native placement rules on a private profile. Never let
-// a quote consume/reorder live gear, normalize malformed quantities, or silently
+// a quote consume/reorder live gear, accept malformed quantities, or silently
 // discard items that do not fit the selected inventory system.
 std::unique_ptr<MERCPROFILESTRUCT> PrepareCheckedProfileEquipment(UINT32 profileId)
 {
@@ -597,6 +597,17 @@ std::unique_ptr<MERCPROFILESTRUCT> PrepareCheckedProfileEquipment(UINT32 profile
 	const auto& source = gMercProfiles[profileId];
 	if (source.inv.size() != NUM_INV_SLOTS || source.bInvStatus.size() != NUM_INV_SLOTS ||
 		source.bInvNumber.size() != NUM_INV_SLOTS) return {};
+	auto prepared = std::make_unique<MERCPROFILESTRUCT>(source);
+	// Half of 1.13's own kits name an item without its condition or quantity.
+	// DistributeInitialGear reads that as a whole item and as one of it.
+	if (UsingNewInventorySystem())
+		for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+		{
+			if (source.inv[slot] == NOTHING) continue;
+			if (!source.bInvStatus[slot]) prepared->bInvStatus[slot] = 100;
+			if (!source.bInvNumber[slot]) prepared->bInvNumber[slot] = 1;
+		}
+	const auto condition = prepared->bInvStatus, quantity = prepared->bInvNumber;
 	bool nonempty = false;
 	std::size_t maximumItemSize = 0;
 	for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
@@ -604,8 +615,8 @@ std::unique_ptr<MERCPROFILESTRUCT> PrepareCheckedProfileEquipment(UINT32 profile
 		const auto item = source.inv[slot];
 		if (item == NOTHING) continue;
 		if (item < 0 || item >= MAXITEMS || static_cast<UINT32>(item) >= gMAXITEMS_READ ||
-			source.bInvStatus[slot] < 1 || source.bInvStatus[slot] > 100 ||
-			source.bInvNumber[slot] < 1 || source.bInvNumber[slot] > UINT8_MAX ||
+			condition[slot] < 1 || condition[slot] > 100 ||
+			quantity[slot] < 1 || quantity[slot] > UINT8_MAX ||
 			!Item[item].usItemClass || Item[item].randomitem ||
 			Item[item].ubClassIndex >= MAXITEMS) return {};
 		// CreateAmmo succeeds even for a zero-capacity catalog entry. Such an
@@ -646,7 +657,6 @@ std::unique_ptr<MERCPROFILESTRUCT> PrepareCheckedProfileEquipment(UINT32 profile
 			if (item != NOTHING && Item[item].usItemClass == IC_LBEGEAR &&
 				!validLbe(Item[item].ubClassIndex)) return {};
 	}
-	auto prepared = std::make_unique<MERCPROFILESTRUCT>(source);
 	DistributeInitialGear(prepared.get());
 	// Match quantities per item and condition, including split/merged stacks.
 	// All vectors are bounded by NUM_INV_SLOTS, so no catalog-sized stack frame.
@@ -661,11 +671,11 @@ std::unique_ptr<MERCPROFILESTRUCT> PrepareCheckedProfileEquipment(UINT32 profile
 	for (std::size_t before = 0; before < NUM_INV_SLOTS; ++before)
 	{
 		if (source.inv[before] == NOTHING) continue;
-		unsigned needed = static_cast<unsigned>(source.bInvNumber[before]);
+		unsigned needed = static_cast<unsigned>(quantity[before]);
 		for (std::size_t after = 0; after < NUM_INV_SLOTS && needed; ++after)
 		{
 			if (source.inv[before] != prepared->inv[after] ||
-				source.bInvStatus[before] != prepared->bInvStatus[after]) continue;
+				condition[before] != prepared->bInvStatus[after]) continue;
 			const unsigned take = std::min(needed, remaining[after]);
 			needed -= take; remaining[after] -= take;
 		}

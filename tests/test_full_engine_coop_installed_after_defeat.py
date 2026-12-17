@@ -5,7 +5,7 @@ import full_engine_coop_installed_after_defeat as after
 
 
 def quote(profile, week, status=1):
-    return {"profile": profile, "status": status, "total": [0, 0, week]}
+    return {"profile": profile, "status": status, "total": [0, 0, week, week + 200], "gear_available": False, "gear_cost": 0}
 
 
 def merc(slot, **changes):
@@ -26,6 +26,15 @@ class AfterDefeatProbeTests(unittest.TestCase):
         self.assertEqual(after.cheapest(quotes, 1000), 3)
         self.assertIsNone(after.cheapest(quotes, 400))
         self.assertIsNone(after.cheapest([quote(2, 300, status=4)], 1000))
+
+    def test_equipment_is_part_of_the_price_and_comes_along(self):
+        kitted = dict(quote(5, 400), gear_available=True, gear_cost=200)
+        self.assertEqual([after.week_price(kitted), after.week_price(dict(kitted, gear_cost=0))], [600, 400])
+        self.assertEqual(after.cheapest([kitted, quote(3, 500)], 1000), 3)
+        actors = [{"slot": slot, "inc": slot + 10, "team": team, "primary": {"item": item}}
+                  for slot, team, item in ((1, 0, 6), (2, 0, 0), (3, 0, 0), (4, 1, 0))]
+        receipts = [{"actor": [slot, slot + 10], "buy_gear": gear} for slot, gear in ((1, True), (2, True), (3, False))]
+        self.assertEqual(after.unarmed(actors, receipts), [[2, 12]])
 
     def test_a_merc_on_the_way_has_not_landed(self):
         economy = {"roster": [merc(4), merc(5, pending_hire=True), merc(6)]}
