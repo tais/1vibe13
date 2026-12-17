@@ -23,6 +23,10 @@ class Route(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             tour.parse_arguments(["--route", "D15 X9"])
 
+    def test_the_doctor_comes_only_when_asked(self):
+        self.assertEqual([tour.parse_arguments(line).doctor for line in ([], ["--doctor"])], [False, True])
+        self.assertEqual(tour.DOCTOR.findall("[co-op entry test] doctor 1: treated=3\n[co-op entry test] doctor 2: treated=0\n"), ["3", "0"])
+
 
 class Contracts(unittest.TestCase):
     def test_a_week_if_there_is_money_else_a_day_else_goodbye(self):

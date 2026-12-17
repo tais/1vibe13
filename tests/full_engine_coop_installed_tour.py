@@ -8,8 +8,10 @@ the first streets of Meduna. Each stretch is one order on stock's map. Battles
 are entered from their decision and won (seeded, or by fighting with
 --fight-battles N), scenes are skipped, notices acknowledged, and a contract that
 ends is renewed by a week (by a day, or the merc dismissed, when the money or the
-merc says no). A stop that asks for something else fails by name: that is what
-this probe looks for. Queued Screen input, not physical OS input or pixels.
+merc says no). With --doctor the test host treats the wounded after every battle,
+so that four mercs last for the whole route. A stop that asks for something else
+fails by name: that is what this probe looks for. Queued Screen input, not
+physical OS input or pixels.
 """
 import argparse
 import json
@@ -26,6 +28,7 @@ from full_engine_coop_installed_process_smoke import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+DOCTOR = re.compile(r"\[co-op entry test\] doctor \d+: treated=(\d+)")
 PEOPLE = re.compile(r"\[co-op entry test\] people slots=(\d+) named=(\d+) ")
 GAPS = 12                               # slots a sector may leave empty between its people
 ROUTE = ("D15 H13 H14 I14 I13 I8 G9 G8 F8 F9 I6 D5 C5 C6 D2 B2 A2 G1 G2 H2 H1 H3 K4 L11 L12 N5 N4 N3")
@@ -48,6 +51,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--leg-seconds", type=float, default=1800, help="the budget of one stretch")
     parser.add_argument("--route", default=ROUTE, help="sectors to visit after Drassen, in order")
     parser.add_argument("--from-omerta", action="store_true", help="start the route at A9 instead of going to Drassen first")
+    parser.add_argument("--doctor", action="store_true", help="the test host treats the wounded after every battle")
     parser.add_argument("--fight-battles", type=int, default=0)
     parser.add_argument("--battle-seconds", type=float, default=3600)
     args = parser.parse_args(argv)
@@ -83,7 +87,17 @@ def renewal(member, balance):
 
 
 class TourLeg(Leg):
-    """A leg on which contracts end."""
+    """A leg on which contracts end, and on which a doctor may treat the wounded."""
+
+    doctor = False
+
+    def win_here(self):
+        returned = super().win_here()
+        if self.doctor:
+            # Back on the map; another arrival may come first, and then the doctor waits for it.
+            from full_engine_coop_installed_sectors import arrange  # it imports this module
+            arrange(self, "doctor")
+        return returned
 
     def decide_contracts(self):
         """Every ended contract, through stock's contract menu. True when there was one."""
@@ -136,7 +150,7 @@ def main(argv=None):
                           (clients[0], TACTICAL_PRESENTATION_READY_MARKER),
                           (clients[1], TACTICAL_PRESENTATION_READY_MARKER)], args.timeout_seconds)
         leg = TourLeg(server, clients, run, args.timeout_seconds, evidence)
-        leg.to_fight, leg.battle_seconds = args.fight_battles, args.battle_seconds
+        leg.to_fight, leg.battle_seconds, leg.doctor = args.fight_battles, args.battle_seconds, args.doctor
         evidence["starter"] = leg.win_here()
         here = A9
         if not args.from_omerta:
@@ -154,6 +168,7 @@ def main(argv=None):
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)
+        evidence["treated"] = [int(count) for count in DOCTOR.findall(log_text(server))]
         evidence["passed"] = True
         print(f"PASS: the squad visited {len(args.route)} more sectors in {evidence['arrived_world_seconds'] / 86400:.1f} days, "
               f"won {len(evidence['battles'])} battle(s) on the way, decided {len(evidence.get('contracts', []))} contract(s), and "

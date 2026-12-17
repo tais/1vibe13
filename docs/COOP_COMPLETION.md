@@ -6919,8 +6919,9 @@ by default the SAM sites, Alma, Cambria, Estoni, San Mona, Chitzena, Grumm, Orta
 Balime and the first streets of Meduna (`--route` for another list, `--from-omerta`
 to start at A9). Each stretch is one order on stock's map. Battles are entered from
 their decision and won with a seeded victory, or by fighting with `--fight-battles
-N`; scenes are skipped, notices acknowledged, and contracts that end are renewed. A
-stop that asks for anything else fails by name.
+N`; scenes are skipped, notices acknowledged, and contracts that end are renewed. With
+`--doctor` the test host treats the wounded after every battle, so that four mercs last for
+the whole route. A stop that asks for anything else fails by name.
 
 The test host also reports how many people each loaded sector has and how many slots
 they take. The probe fails when a sector uses a dozen slots more than the fullest one so
@@ -6965,6 +6966,8 @@ What it found so far:
   do not show that merc's health). The server could not prepare a battle for a squad in which
   nobody can stand: no player could answer it, the clock stood still, and stopping the server
   could not save. Fixed, see "A squad that reached the enemy with nobody conscious".
+- `ja2-coop-tour-jsh39woo` (`--doctor`) won 12 battles and could not leave H12, where dead
+  soldiers were still counted. Fixed, see "The dead kept a squad in the sector it had won".
 
 Shorter routes from Omerta have passed, each with a clean checkpoint at the end: Grumm and Orta
 (G1 H3 K4, `ja2-coop-tour-33f_j4tb`), Balime and Meduna (L12 N5 N4 N3, `-l9679on7`), Balime
