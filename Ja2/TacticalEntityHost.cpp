@@ -274,6 +274,16 @@ TacticalEntityId GetJa2TacticalEntityId(
 		: TacticalEntityId{};
 }
 
+TacticalEntityId GetJa2TacticalRecordId(
+	const TacticalActor& soldier) noexcept
+{
+	const TacticalEntityId entity = LegacyIdentity(soldier);
+	return entity.valid() &&
+			GetJa2SoldierRepository().contains(entity.slot, soldier)
+		? entity
+		: TacticalEntityId{};
+}
+
 void ResetJa2TacticalActorRosters() noexcept
 {
 	ActiveActorRoster().clear();

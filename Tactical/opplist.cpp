@@ -2866,9 +2866,10 @@ void RemoveManAsTarget(TacticalActor *pSoldier)
 
 
 	// clean up all opponent's opplists
-	for (ubLoop = 0; ubLoop < Ja2ActiveTacticalActorSlotCount(); ubLoop++)
+	// More than 255 slots can be in use: an 8-bit counter would never get there.
+	for (UINT32 uiSlot = 0; uiSlot < Ja2ActiveTacticalActorSlotCount(); uiSlot++)
 	{
-		pOpponent = ResolveJa2ActiveTacticalActorSlot(ubLoop);
+		pOpponent = ResolveJa2ActiveTacticalActorSlot(uiSlot);
 
 	// if the target is active, a true opponent and currently seen by this merc
 		if (pOpponent)
@@ -2882,7 +2883,7 @@ void RemoveManAsTarget(TacticalActor *pSoldier)
 					RemoveOneOpponent(pOpponent);
 			}
 			UpdatePersonal(pOpponent, ubTarget, NOT_HEARD_OR_SEEN, NOWHERE, 0);
-			gbSeenOpponents[ubLoop][ubTarget] = FALSE;
+			gbSeenOpponents[uiSlot][ubTarget] = FALSE;
 		}
 	}
 

@@ -17,7 +17,7 @@ name: build
 # manual-dispatch only) for the SDL3 port. Every platform drives the
 # same CMake/Ninja/clang build; on Windows we use clang's GCC-compat
 # driver through the LLVM toolchain that ships with Visual Studio 2022
-# on the windows-latest runner image.
+# on the versioned windows-2022 runner image.
 
 on:
   workflow_call:
@@ -39,7 +39,7 @@ jobs:
           - { os: ubuntu-latest,    name: linux }
           - { os: ubuntu-24.04-arm, name: linux-arm64 }
           - { os: macos-latest,     name: macos }
-          - { os: windows-latest,   name: windows }
+          - { os: windows-2022,     name: windows }
     runs-on: ${{ matrix.platform.os }}
 
     # sccache caches compiled object files (SDL3, SDL3_mixer, opus, expat,
@@ -260,7 +260,11 @@ jobs:
 
       - name: Run tests under AddressSanitizer
         run: |
-          export LD_LIBRARY_PATH="$(clang --print-runtime-dir):${LD_LIBRARY_PATH:-}"
+          # The linker can pick the shared runtime from the legacy lib/linux
+          # layout while --print-runtime-dir reports the per-target layout, so
+          # add the directory of the exact library that was linked too.
+          asan_runtime="$(clang -print-file-name=libclang_rt.asan-x86_64.so)"
+          export LD_LIBRARY_PATH="$(dirname "$asan_runtime"):$(clang --print-runtime-dir):${LD_LIBRARY_PATH:-}"
           ctest --test-dir build --output-on-failure
 
       - name: sccache stats

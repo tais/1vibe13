@@ -24851,7 +24851,7 @@ foreach(required_overhead_repository_fragment IN ITEMS
 endforeach()
 
 foreach(required_exact_roster_deletion_fragment IN ITEMS
-    "actor = GetJa2TacticalEntityId(subject)"
+    "actor = GetJa2TacticalRecordId(subject)"
     "(void)ReleaseJa2TacticalEntity(subject)"
     "RemoveJa2ActiveTacticalActor(actor)"
     "RemoveJa2AwayTacticalActor(actor)")

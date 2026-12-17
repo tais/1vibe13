@@ -156,6 +156,9 @@
 #include "VehiclePassengerHost.h"
 #include "TacticalWorldItemHost.h"
 #include "TacticalWorldObserverHost.h"
+#include "Tactical Save.h"
+#include "SaveLoadMap.h"
+#include "opplist.h"
 #include "interface Dialogue.h"
 #include "Assignments.h"
 #include "Merc Contract.h"
@@ -1709,6 +1712,122 @@ static void RunAtomicVfsPublicationTests(const std::string& fixtureToken)
 		delete lowerProfile;
 	}
 	std::filesystem::remove_all(fixtureRoot, filesystemError);
+}
+
+// The map save cache appends to a sector's lasting changes. FileOpen honours
+// FILE_CREATE_ALWAYS since 784adef44, and the cache's open used it, so the
+// first cached write of a sector save emptied the file: leaving A10 lost the
+// Omerta hideout trapdoor (A10 7887 -> (10,1,1) 12722, GOTO_HIDEOUT), blown
+// walls, shattered windows and mine flags, in single player and co-op alike.
+extern BOOLEAN EnableModifiedFileSetCache(BOOLEAN value);
+
+static void RunMapTempFileCacheAppendTests()
+{
+	constexpr INT16 sectorX = 10;
+	constexpr INT16 sectorY = 1;
+	constexpr INT8 sectorZ = 0;
+	CHAR8 tempName[128];
+	GetMapTempFileName(SF_MAP_MODIFICATIONS_TEMP_FILE_EXISTS, tempName,
+		sectorX, sectorY, sectorZ);
+	const UINT32 savedSectorFlags = SectorInfo[SECTOR(sectorX, sectorY)].uiFlags;
+	const UINT32 savedTacticalFlags = gTacticalStatus.uiFlags;
+	gTacticalStatus.uiFlags &= ~LOADING_SAVED_GAME;
+	(void)FileDelete(tempName);
+
+	// GOTO_HIDEOUT: the trapdoor goes into A10's lasting changes.
+	EXITGRID trapdoor;
+	trapdoor.usGridNo = 12722;
+	trapdoor.ubGotoSectorX = 10;
+	trapdoor.ubGotoSectorY = 1;
+	trapdoor.ubGotoSectorZ = 1;
+	ApplyMapChangesToMapTempFile(TRUE);
+	AddExitGridToMapTempFile(7887, &trapdoor, sectorX, sectorY,
+		static_cast<UINT8>(sectorZ));
+	ApplyMapChangesToMapTempFile(FALSE);
+
+	// Leaving A10: SaveCurrentSectorsInformationToTempItemFile writes the
+	// sector's transient records (blood, smell, openables) through the cache.
+	MODIFY_MAP bloodSmell{};
+	bloodSmell.usGridNo = 4321;
+	bloodSmell.ubType = SLM_BLOOD_SMELL;
+	const BOOLEAN previousCache = EnableModifiedFileSetCache(TRUE);
+	const BOOLEAN cachedWrite = SaveModifiedMapStructToMapTempFile(
+		&bloodSmell, sectorX, sectorY, sectorZ);
+	(void)EnableModifiedFileSetCache(previousCache);
+
+	std::vector<MODIFY_MAP> records;
+	if (const HWFILE file = FileOpen(tempName, FILE_ACCESS_READ, FALSE))
+	{
+		const UINT32 size = FileGetSize(file);
+		UINT32 read = 0;
+		if (size % sizeof(MODIFY_MAP) == 0 && size != 0)
+		{
+			records.resize(size / sizeof(MODIFY_MAP));
+			if (!FileRead(file, records.data(), size, &read) || read != size)
+				records.clear();
+		}
+		FileClose(file);
+	}
+	CHECK(cachedWrite && records.size() == 2 &&
+		records[0].usGridNo == 7887 && records[0].ubType == SLM_EXIT_GRIDS &&
+		records[0].usSubImageIndex == 12722 && records[0].ubExtra == 1 &&
+		records[0].usImageType == (10 | (1 << 8)) &&
+		records[1].usGridNo == 4321 && records[1].ubType == SLM_BLOOD_SMELL,
+		"the map save cache appends to a sector's lasting changes: the hideout trapdoor survives leaving A10");
+
+	(void)FileDelete(tempName);
+	SectorInfo[SECTOR(sectorX, sectorY)].uiFlags = savedSectorFlags;
+	gTacticalStatus.uiFlags = savedTacticalFlags;
+}
+
+// Everybody who leaves a sector gives their slot back. Stock's removal marks the
+// record inactive before it deletes it, and the delete then found no identity:
+// the list of slots grew with every sector, and past 255 the 8-bit count in
+// RemoveManAsTarget never came to an end.
+static void RunActiveActorSlotTests()
+{
+	constexpr std::size_t people = 300;
+	auto& repository = GetJa2SoldierRepository();
+	CHECK(repository.capacity() > people, "the slot fixture fits in the repository");
+	ResetJa2TacticalActorRosters();
+	bool seated = true;
+	for (std::size_t slot = 0; slot < people; ++slot)
+	{
+		auto& actor = repository.record(slot);
+		actor.initialize();
+		actor.identity().id() = SoldierID{static_cast<UINT16>(slot)};
+		actor.identity().incarnation() = IssueJa2TacticalEntityIncarnation();
+		actor.position().gridNo() = NOWHERE;
+		actor.movement().reservedGrid() = NOWHERE;
+		actor.assignment().current() = ASSIGNMENT_EMPTY;
+		actor.roster().active() = TRUE;
+		actor.roster().inSector() = TRUE;
+		actor.roster().team() = CIV_TEAM;
+		actor.aiBehavior().neutral() = TRUE;
+		seated = AdoptJa2TacticalEntity(actor) &&
+			AddJa2ActiveTacticalActor(GetJa2TacticalEntityId(actor)) == static_cast<int>(slot) && seated;
+		gbSeenOpponents[slot][1] = TRUE;
+		actor.awareness().opponentKnowledge()[1] = HEARD_THIS_TURN;
+	}
+	CHECK(seated && Ja2ActiveTacticalActorSlotCount() == people, "three hundred people each take a slot");
+	if (!seated) return;
+
+	RemoveManAsTarget(&repository.record(1));
+	bool forgotten = true;
+	for (std::size_t slot = 0; slot < people; ++slot)
+		forgotten = forgotten && !gbSeenOpponents[slot][1] &&
+			repository.record(slot).awareness().opponentKnowledge()[1] == NOT_HEARD_OR_SEEN;
+	CHECK(forgotten, "all three hundred forget a dead one, also past slot 255");
+
+	bool removed = true;
+	for (std::size_t slot = people; slot-- > 0;)
+	{
+		auto& actor = repository.record(slot);
+		actor.roster().active() = FALSE; // as TacticalRemoveSoldierPointer does
+		removed = TacticalActorLifecycle::destroy(actor) && removed;
+	}
+	CHECK(removed && Ja2ActiveTacticalActorSlotCount() == 0, "people who leave a sector give their slots back");
+	ResetJa2TacticalActorRosters();
 }
 
 static void RunImageUtilityBoundaryTests(const std::string& fixtureToken)
@@ -19898,6 +20017,8 @@ int main( int, char** )
 		RunItemXmlWriterTests(vfsPriorityToken);
 		RunAtomicVfsPublicationTests(vfsPriorityToken);
 		RunImageUtilityBoundaryTests(vfsPriorityToken);
+		RunMapTempFileCacheAppendTests();
+		RunActiveActorSlotTests();
 	}
 	catch (const std::exception& error)
 	{

@@ -94,7 +94,11 @@ struct ModifiedMapFile
 		if ( hFileHandle == 0 && szMapName[0] != 0)
 		{
 			// we assume that we 'own' the file
-			hFileHandle = FileOpen( szMapName, FILE_ACCESS_WRITE | FILE_CREATE_ALWAYS, FALSE );
+			// Append, as every 1.13 build did: the file already holds the sector's
+			// lasting changes (exit grids added in play, removed structures, mine
+			// flags). FileOpen honours CREATE_ALWAYS since 784adef44 and would
+			// truncate them; the load path deletes the file before it re-saves.
+			hFileHandle = FileOpen( szMapName, FILE_ACCESS_WRITE | FILE_OPEN_ALWAYS, FALSE );
 
 			//Move to the end of the file
 			FileSeek( hFileHandle, 0, FILE_SEEK_FROM_END );
