@@ -25,6 +25,8 @@
 #include "strategic.h"
 #include "Strategic Status.h"
 #include "Queen Command.h"
+#include "Strategic Movement.h"
+#include "Soldier Class.h"
 #include "PreBattle Interface.h"
 #include "Quests.h"
 #include "history.h"
@@ -163,6 +165,55 @@ int main()
 		gfEnteringMapScreen = gfAutomaticallyStartAutoResolve = FALSE;
 		merc.vitals().health() = 80;
 		militia.roster().active() = militia.roster().inSector() = FALSE;
+	}
+	// Two army groups beside a garrison of one, placed as the map places them: soldiers first, then elites.
+	// Everybody who came with a group belongs to it, so the last death leaves nobody counted in the sector.
+	{
+		gTacticalStatus.Team[ENEMY_TEAM].bFirstID = SoldierID{20}; gTacticalStatus.Team[ENEMY_TEAM].bLastID = SoldierID{27};
+		auto& sector = SectorInfo[SECTOR(6, 5)];
+		sector.ubNumTroops = sector.ubTroopsInBattle = 1;
+		gGameExternalOptions.iMaxEnemyGroupSize = 20;
+		GROUP* groups[2]{};
+		for (auto*& group : groups)
+		{
+			group = CreateNewEnemyGroupDepartingFromSector(SECTOR(6, 5), 0, 1, 1, 0, 0, 0);
+			CHECK(group && group->pEnemyGroup, "native army group created");
+			if (!group) return 1;
+			group->pEnemyGroup->ubTroopsInBattle = group->pEnemyGroup->ubElitesInBattle = 1;
+		}
+		const UINT8 ids[2] = {groups[0]->ubGroupID, groups[1]->ubGroupID};
+		// An empty slot in between, as after somebody left.
+		for (const unsigned slot : {20u, 21u, 23u, 24u, 25u})
+		{
+			auto& enemy = *repository.resolve(slot);
+			enemy.identity().id() = SoldierID{static_cast<UINT16>(slot)};
+			enemy.identity().incarnation() = slot + 1;
+			enemy.identity().profile() = NO_PROFILE; enemy.identity().bodyType() = REGMALE;
+			enemy.roster().active() = enemy.roster().inSector() = TRUE;
+			enemy.roster().team() = ENEMY_TEAM; enemy.roster().side() = 1;
+			enemy.roster().soldierClass() = slot < 24 ? SOLDIER_CLASS_ARMY : SOLDIER_CLASS_ELITE;
+			enemy.aiBehavior().neutral() = FALSE;
+			enemy.deployment().setSector(6, 5, 0); enemy.deployment().groupId() = 0;
+		}
+		CHECK(NumHostilesInSector(6, 5, 0) == 5, "five enemies in the sector");
+		AssignPlacedEnemiesToTheirGroups(6, 5);
+		unsigned members[2]{}, garrison = 0;
+		for (unsigned slot = 20; slot <= 27; ++slot)
+		{
+			const auto& enemy = *repository.resolve(slot);
+			if (!enemy.roster().active()) continue;
+			const auto group = enemy.deployment().groupId();
+			garrison += !group; members[0] += group == ids[0]; members[1] += group == ids[1];
+		}
+		CHECK(members[0] == 2 && members[1] == 2 && garrison == 1, "every man of both groups has the group's id");
+		for (unsigned slot = 20; slot <= 27; ++slot)
+			if (auto& enemy = *repository.resolve(slot); enemy.roster().active())
+			{
+				ProcessQueenCmdImplicationsOfDeath(&enemy);
+				enemy.roster().active() = enemy.roster().inSector() = FALSE;
+			}
+		CHECK(NumHostilesInSector(6, 5, 0) == 0, "the dead are not counted: the squad may leave the sector");
+		gTacticalStatus.Team[ENEMY_TEAM].bFirstID = SoldierID{1}; gTacticalStatus.Team[ENEMY_TEAM].bLastID = SoldierID{2};
 	}
 	for (unsigned slot = 1; slot <= 2; ++slot) repository.resolve(slot)->vitals().health() = 1;
 	CHECK(NumCapableEnemyInSector() == 0, "both enemies are incapacitated before native completion");

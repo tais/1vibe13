@@ -12929,3 +12929,25 @@ it, so that the two meet. Later legs of a route already did that. The first one 
 Tests: `native_coop_travel_commit` (the group from the other side arrives just after the
 squad, one on another road keeps its time; negative control: without the call the first
 fails). The tour found it at G12 (`ja2-coop-tour-8tylp2z9`).
+
+### The dead kept a squad in the sector it had won
+
+After about twelve battles on one trip the squad could not leave H12. The sector was secured
+and everybody in it was dead, yet stock still counted fifteen enemies there, and stock lets no
+squad leave a sector with enemies.
+
+This is a fault of 1.13 itself. Stock gives every soldier on the map the number of the army
+group they came with, and takes them off that group when they die. It went through the soldiers
+only once for all groups together. Soldiers are placed by kind, all regulars first and then all
+elites, so with two or more groups in one sector the later groups found nobody of a kind that
+had already been passed. Those soldiers counted as the garrison's, and their own group stayed
+at full strength after their death.
+
+Every group now looks at every soldier who has no group yet
+(`AssignPlacedEnemiesToTheirGroups` in `Strategic/Queen Command.cpp`).
+
+Tests: `native_battle_resolution` (a garrison and two groups of a regular and an elite;
+negative control: the old rule leaves dead soldiers counted). `full_engine_coop_installed_own_sector.py`
+does it in the installed game with 26 enemies (`ja2-coop-own-sector-tdxklkdl`; with the old rule
+five dead still count and the squad's next order is refused, `-nqu2_s1i`). The tour had stopped
+on it in H12 (`ja2-coop-tour-jsh39woo`) and stood still in G12 (`-hijn47xu`).

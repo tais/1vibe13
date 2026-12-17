@@ -39,6 +39,7 @@ void GetNumberOfEnemiesInSector( INT16 sSectorX, INT16 sSectorY, UINT16 *pubNumA
 //correct number of troops of each type based on the current number in the sector
 //in global focus (gWorldSectorX/Y)
 BOOLEAN PrepareEnemyForSectorBattle();
+void AssignPlacedEnemiesToTheirGroups( INT16 sSectorX, INT16 sSectorY );
 BOOLEAN PrepareEnemyForUndergroundBattle();
 
 void AddEnemiesToBattle( GROUP *pGroup, UINT8 ubStrategicInsertionCode, UINT16 ubNumAdmins, UINT16 ubNumTroops, UINT16 ubNumElites, UINT16 ubNumRobots, UINT16 ubNumTanks, UINT16 abNumJeeps, BOOLEAN fMagicallyAppeared );
