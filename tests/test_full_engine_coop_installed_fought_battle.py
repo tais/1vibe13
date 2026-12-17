@@ -143,6 +143,24 @@ class FoughtBattleProbeTests(unittest.TestCase):
             grid = middles[cell]
         self.assertEqual(done, set(middles))
 
+    def test_the_search_opens_the_nearest_closed_door(self):
+        doors = {330: False, 20: False, 4: True}
+        self.assertEqual(fought.next_door(160, doors, set(), [0, 331]), (1, 1, 330))
+        self.assertEqual(fought.next_door(160, doors, {330}, [0, 331]), (9, 1, 20))
+        self.assertIsNone(fought.next_door(160, doors, {330, 20}, [0, 331]))
+
+    def test_a_door_is_clicked_until_it_is_open(self):
+        with mock.patch.object(fought, "_secured_marker_sectors", return_value=[]):
+            for answers, opens_at, expected in ((["applied", "applied"], 2, True), (["applied", "refused"], 9, False),
+                                                (["applied"] * 4, 9, False)):
+                with self.subTest(answers=answers):
+                    fight = fought.Fight([None, None], None, None, 600, {})
+                    fight.order = mock.Mock(side_effect=answers)
+                    fight.stand_still = mock.Mock(side_effect=lambda *_: fight.doors.update(
+                        {7: fight.order.call_count >= opens_at}) or {})
+                    self.assertEqual(fight.open_door(0, _actor(0, 1), 7), expected)
+                    self.assertEqual((fight.order.call_count, fight.record["doors"]), (len(answers), int(expected)))
+
 
 if __name__ == "__main__":
     unittest.main()

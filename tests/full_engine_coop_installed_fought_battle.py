@@ -157,6 +157,12 @@ def next_cell(columns, middles, done, grid):
     return min(left, key=lambda cell: (distance(columns, grid, middles[cell]), cell)) if left else None
 
 
+def next_door(columns, doors, tried, grids):
+    """(distance, merc's index, tile) of the closed door nearest to any of these mercs, or None."""
+    return min(((distance(columns, grid, door), index, door) for door, is_open in doors.items()
+                if not is_open and door not in tried for index, grid in enumerate(grids)), default=None)
+
+
 def answer(state, command):
     """The server's final answer to this client's order, as (status, reason), or None while it is still out.
     The client sends an order again under a new number when its view was a moment old, so a later number is
@@ -173,8 +179,9 @@ class Fight:
     def __init__(self, probes, guard, server, seconds, record):
         self.probes, self.guard, self.server = probes, guard, server
         self.deadline = time.monotonic() + seconds
+        self.answer_by = self.deadline + 60     # for a client's own answer, so that the end of the time is no hang
         self.record = record
-        record.update(shots=[0, 0], hits=[0, 0], reloads=[0, 0], walks=[0, 0], chances=[], refusals={}, turns=0, passes=0,
+        record.update(shots=[0, 0], hits=[0, 0], reloads=[0, 0], walks=[0, 0], chances=[], refusals={}, turns=0, passes=0, doors=0,
                       enemies_seen=0, enemies_down=0, dead=0, mercs_down=[], outcome=None)
         self.secured_before = len(_secured_marker_sectors(server))
         self.enemies, self.down, self.lost, self.dead = {}, set(), set(), set()
@@ -186,7 +193,10 @@ class Fight:
         self.spent = set()          # (turn, merc): nothing useful left to do this turn
         self.passed = set()         # (interrupt, merc)
         self.open_interrupt = (None, 0.0)   # its number, and when it was first seen
-        self.looked = set()
+        self.looked = set()         # search squares somebody has seen
+        self.closed_off = set()     # search squares nobody could walk to
+        self.doors = {}             # every door seen: its tile and whether it stood open then
+        self.tried = set()          # doors somebody went to open
         self.last_seen = None       # (grid, turn) of the last enemy anyone saw
         self.turn = None
         self.columns = 1
@@ -206,7 +216,7 @@ class Fight:
 
     def read(self):
         self.probes[:] = [_Probe(probe.managed) if probe.request > PROBE_REQUESTS else probe for probe in self.probes]
-        states = _states(self.probes, self.deadline, self.guard)
+        states = _states(self.probes, self.answer_by, self.guard)
         if not all(state.get("ready") and not state["resynchronizing"] for state in states):
             return None
         if states[0]["world"] != states[1]["world"]:
@@ -226,6 +236,7 @@ class Fight:
                 self.last_seen = enemy["grid"], state["turn_serial"]
             # A dead merc is no longer assigned to their player.
             self.owned |= {tuple(identity) for identity in state["assigned"]}
+            self.doors.update((door[0], door[2]) for door in state.get("doors", ()))
             for merc in state["actors"]:
                 if key(merc) in self.owned and merc["life"] < CONSCIOUS and key(merc) not in self.lost:
                     self.lost.add(key(merc))
@@ -246,9 +257,9 @@ class Fight:
         """Give one order and wait for the server's answer: "applied", "stale" or "refused"; "not sent" when the
         client itself sees that it cannot be (too few points)."""
         kind = {"FIRE": "fire", "MOVE": "move", "RELOAD": "reload", "CROUCH": "crouch", "ENDTURN": "endturn",
-                "SWAP": "swap", "PASS_INTERRUPT": "pass_interrupt"}[verb]
+                "SWAP": "swap", "PASS_INTERRUPT": "pass_interrupt", "DOOR": "door"}[verb]
         probe = self.probes[sender]
-        reply = probe.receive(probe.send(verb, *arguments), (kind, "error"), self.deadline, self.guard)
+        reply = probe.receive(probe.send(verb, *arguments), (kind, "error"), self.answer_by, self.guard)
         if not reply.get("submitted"):
             self.refused(verb, "client")
             return "not sent"
@@ -306,10 +317,10 @@ class Fight:
         for aim in range(MOST_AIM + 1):
             if maximum is not None and aim > maximum:
                 break
-            probe.receive(probe.send("CHANCE", *key(merc), *key(enemy), aim), "chance", self.deadline, self.guard)
+            probe.receive(probe.send("CHANCE", *key(merc), *key(enemy), aim), "chance", self.answer_by, self.guard)
             until = time.monotonic() + 2
             while time.monotonic() < until:
-                value = probe.receive(probe.send("CHANCE_ANSWER"), "chance_answer", self.deadline, self.guard)
+                value = probe.receive(probe.send("CHANCE_ANSWER"), "chance_answer", self.answer_by, self.guard)
                 if value["ready"]:
                     found.append((enemy, aim, value))
                     maximum = value["max_aim"]
@@ -390,6 +401,18 @@ class Fight:
             self.settle()
         return False
 
+    def open_door(self, sender, merc, door):
+        """Click on a door, as a player does: the first click walks there, the next one opens it."""
+        for _ in range(4):
+            if self.order(sender, "DOOR", *key(merc), door) not in ("applied", "stale"):
+                return False    # locked, or no way to it
+            if self.stand_still(sender, merc) is None:
+                return False
+            if self.doors.get(door):
+                self.record["doors"] += 1
+                return True
+        return False
+
     def search(self, states):
         """Nobody is fighting: everyone walks on to the nearest part of the sector nobody has looked at."""
         columns, middles = states[0]["columns"], cells(states[0]["columns"], states[0]["rows"])
@@ -397,13 +420,21 @@ class Fight:
         for _, merc in mercs:
             self.looked |= {cell for cell, middle in middles.items()
                             if distance(columns, merc["grid"], middle) <= SEEN_WITHIN}
-        cell = next_cell(columns, middles, self.looked, mercs[0][1]["grid"])
+        cell = next_cell(columns, middles, self.looked | self.closed_off, mercs[0][1]["grid"])
+        door = next_door(columns, self.doors, self.tried, [merc["grid"] for _, merc in mercs])
+        if door and (cell is None or door[0] <= distance(columns, mercs[0][1]["grid"], middles[cell]) + CELL):
+            self.tried.add(door[2])
+            if self.open_door(*mercs[door[1]], door[2]):
+                self.closed_off.clear()     # there may be a way now
+            return
         if cell is None:
             self.looked.clear()
+            self.closed_off.clear()
+            self.tried.clear()
             return
         for offset, (sender, merc) in enumerate(mercs):
             if not self.walk(sender, merc, middles[cell] + offset, columns) and not offset:
-                self.looked.add(cell)   # water, or behind a closed door: nobody gets there
+                self.closed_off.add(cell)   # water, or behind a closed door
                 return
         # Until they stop, or somebody sees an enemy.
         still, places = time.monotonic(), None
@@ -484,7 +515,7 @@ class Fight:
             elif fighting and first["interrupt_phase"] == 2:
                 self.interrupt(states)
             elif fighting and first["team"] != PLAYER_TEAM:
-                answer_if_offered(self.probes, self.guard, self.deadline, "continue-fighting", self.record)
+                answer_if_offered(self.probes, self.guard, self.answer_by, "continue-fighting", self.record)
                 time.sleep(0.1)
             elif first["interrupt_phase"] or any(state["commands_blocked"] for state in states):
                 time.sleep(0.05)
