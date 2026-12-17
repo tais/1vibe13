@@ -235,8 +235,21 @@ int main()
 			swims.reason == TacticalMoveFailure::MovementMode, "nobody crawls in water");
 		actor.animationPlayback().state() = LOW_TO_DEEP_WATER;
 		rejected(TacticalMoveFailure::NonIdlePose, "wading into deep water is not rest");
+		// Why a stance is refused: stock names each reason in its own line.
+		actor.animationPlayback().state() = STANDING;
+		CHECK(AnswerDedicatedCoopStance(id, ANIM_CROUCH) == DedicatedCoopStanceAnswer::NotHere, "nobody crouches in water");
 		gpWorldLevelData[origin].ubTerrainID = ground;
 		actor.position().terrainType() = dry;
+		const auto points = actor.actionPoints().current();
+		const auto crouch = APBPConstants[AP_CROUCH];
+		APBPConstants[AP_CROUCH] = 6;
+		CHECK(AnswerDedicatedCoopStance(id, ANIM_CROUCH) == DedicatedCoopStanceAnswer::Allowed, "a merc with points crouches");
+		actor.actionPoints().current() = 1;
+		CHECK(AnswerDedicatedCoopStance(id, ANIM_CROUCH) == DedicatedCoopStanceAnswer::TooFewPoints, "one point is too few");
+		actor.animationActivity().nonInterruptible() = TRUE;
+		CHECK(AnswerDedicatedCoopStance(id, ANIM_CROUCH) == DedicatedCoopStanceAnswer::NotNow, "nor in the middle of something");
+		actor.animationActivity().nonInterruptible() = FALSE;
+		actor.actionPoints().current() = points; APBPConstants[AP_CROUCH] = crouch;
 	}
 	actor.animationPlayback().state() = END_COWER;
 	rejected(TacticalMoveFailure::NonIdlePose, "stance transition is not an ordinary idle boundary even on a completed route");

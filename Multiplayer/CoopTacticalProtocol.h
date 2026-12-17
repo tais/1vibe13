@@ -150,7 +150,12 @@ enum class CoopTacticalIntentReceiptReason : std::uint8_t
 	// An open of a closed door the merc stands at, refused because the door is
 	// locked: stock brings up its door menu here (Handle Doors.cpp), and the
 	// client does (11.2). Only ever a rejection; nothing was executed.
-	DoorLocked = 22
+	DoorLocked = 22,
+	// A stance the merc has too few points for, and one they cannot take where
+	// they are (no room to lie down, water): stock says each in its own words
+	// (Handle UI.cpp, UIHandleSoldierStanceChange). Only ever rejections.
+	NotEnoughPoints = 23,
+	NoStanceChange = 24
 };
 
 struct CoopTacticalIntentReceipt

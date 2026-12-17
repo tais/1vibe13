@@ -420,6 +420,10 @@ const wchar_t* ReceiptReasonName(
 			return L"authority sequence exhausted";
 		case CoopSession::CoopTacticalIntentReceiptReason::DoorLocked:
 			return L"door locked";
+		case CoopSession::CoopTacticalIntentReceiptReason::NotEnoughPoints:
+			return L"not enough points";
+		case CoopSession::CoopTacticalIntentReceiptReason::NoStanceChange:
+			return L"no stance change here";
 	}
 	return L"unknown reason";
 }
@@ -1486,6 +1490,17 @@ void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentat
 			presentation.lastReceipt, ReceiptLaneShown, line))
 		return;
 	ReceiptLaneShown = line.mark;
+	if (line.stock == FullEngineCoopClientReceiptStockLine::NotEnoughPoints)
+		return ScreenFeedback(TacticalStr[NOT_ENOUGH_APS_STR], nullptr);
+	if (line.stock == FullEngineCoopClientReceiptStockLine::NoStanceChange)
+	{
+		const TacticalActorSnapshot* const merc = presentation.snapshot != nullptr
+			? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
+		std::array<wchar_t, TacticalActorDisplayNameCodeUnits + 1> name{};
+		for (std::size_t index = 0; merc != nullptr && index < TacticalActorDisplayNameCodeUnits; ++index)
+			name[index] = static_cast<wchar_t>(merc->presentation.displayNameUtf16[index]);
+		return ScreenFeedback(TacticalStr[CANNOT_STANCE_CHANGE_STR], name.data());
+	}
 	std::array<wchar_t, FullEngineCoopClientPresentationCommandFeedbackTextCapacity> text{};
 	for (std::size_t index = 0; index < line.length && index + 1 < text.size(); ++index)
 		text[index] = static_cast<wchar_t>(static_cast<unsigned char>(line.text[index]));

@@ -364,6 +364,16 @@ bool DedicatedCoopTacticalHost::translate(
 					translated = false;
 					return;
 			}
+			// Stock says why a merc does not change stance (Handle UI.cpp).
+			const DedicatedCoopStanceAnswer answer = liveState_->answerStance(intent.actor, stance);
+			if (answer != DedicatedCoopStanceAnswer::Allowed)
+			{
+				reason = answer == DedicatedCoopStanceAnswer::TooFewPoints ? CoopTacticalIntentReceiptReason::NotEnoughPoints :
+					answer == DedicatedCoopStanceAnswer::NotHere ? CoopTacticalIntentReceiptReason::NoStanceChange :
+					CoopTacticalIntentReceiptReason::GameplayRejected;
+				translated = false;
+				return;
+			}
 			command = ChangeStanceCommand{
 				intent.actor, stance, SimulationCommandSource::NetworkPeer,
 				TacticalEventPolicy::LocalOnly,

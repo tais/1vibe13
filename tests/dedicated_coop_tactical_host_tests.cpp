@@ -331,6 +331,8 @@ public:
 	}
 	bool attachPreparationSucceeds = true;
 	mutable std::size_t attachPreparationCalls = 0;
+	DedicatedCoopStanceAnswer answerStance(TacticalEntityId, std::uint8_t) const noexcept override { return stanceAnswer; }
+	DedicatedCoopStanceAnswer stanceAnswer = DedicatedCoopStanceAnswer::Allowed;
 	bool prepareStealth(TacticalEntityId actor, bool expected, AuthoritativeStealthCommand& command) const noexcept override
 	{
 		if (!stealthPreparationSucceeds) return false;
@@ -1388,6 +1390,16 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		DoorOpenCloseTacticalIntent{1400, 91, false}),
 		CoopTacticalIntentReceiptReason::GameplayRejected,
 		"stale, locked, trapped, non-adjacent, or unaffordable door is terminal");
+	for (const auto [answer, named] : {
+		std::pair(DedicatedCoopStanceAnswer::TooFewPoints, CoopTacticalIntentReceiptReason::NotEnoughPoints),
+		std::pair(DedicatedCoopStanceAnswer::NotHere, CoopTacticalIntentReceiptReason::NoStanceChange),
+		std::pair(DedicatedCoopStanceAnswer::NotNow, CoopTacticalIntentReceiptReason::GameplayRejected)})
+	{
+		FakeLiveState stands;
+		stands.stanceAnswer = answer;
+		rejects(stands, Intent(1, StanceTacticalIntent{TacticalIntentStance::Prone}), named,
+			"a refused stance says why, as stock does");
+	}
 	FakeLiveState lockedDoor;
 	lockedDoor.doorPreparationSucceeds = false;
 	rejects(lockedDoor, Intent(1, DoorOpenCloseTacticalIntent{1400, 91, true}),

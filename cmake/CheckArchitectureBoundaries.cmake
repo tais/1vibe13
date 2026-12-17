@@ -8860,7 +8860,7 @@ endforeach()
 # Slice 8, part 5 (E5, D2 c): with the strip gone, a refusal the player can
 # act on reaches stock's UI message and the message lane, once per command,
 # through ScreenFeedback. A pure line decides which receipts and the words:
-# the seven actionable refusals only (every reason listed, no default), from
+# the nine actionable refusals only (every reason listed, no default), from
 # the view's own session and world, not one already shown. NotBaselineReady is
 # one of them: it only arrives here once the client core stopped retrying.
 extract_brace_bounded_slice(dedicated_live_client_command_feedback_source
@@ -8871,6 +8871,7 @@ require_ordered_fragments(coop_receipt_lane_refusal_slice
   "case ReceiptReason::GameplayRejected:" "case ReceiptReason::TurnMismatch:"
   "case ReceiptReason::WrongTeam:" "case ReceiptReason::ActorNotOwned:"
   "case ReceiptReason::ActorUnavailable:" "case ReceiptReason::NotBaselineReady:"
+  "case ReceiptReason::NotEnoughPoints:" "case ReceiptReason::NoStanceChange:"
   "return receipt.status == ReceiptStatus::Rejected;"
   "case ReceiptReason::NativeAttackInterrupted:" "return receipt.status == ReceiptStatus::Cancelled;"
   "case ReceiptReason::DoorLocked:" "case ReceiptReason::RevisionMismatch:"
@@ -8899,6 +8900,10 @@ require_ordered_fragments(coop_receipt_refusal_screen_slice
   "BuildFullEngineCoopClientReceiptLaneLine(presentation.state, presentation.hasLastReceipt,"
   "presentation.lastReceipt, ReceiptLaneShown, line)"
   "ReceiptLaneShown = line.mark;"
+  "if (line.stock == FullEngineCoopClientReceiptStockLine::NotEnoughPoints)"
+  "return ScreenFeedback(TacticalStr[NOT_ENOUGH_APS_STR], nullptr);"
+  "if (line.stock == FullEngineCoopClientReceiptStockLine::NoStanceChange)"
+  "return ScreenFeedback(TacticalStr[CANNOT_STANCE_CHANGE_STR], name.data());"
   "ScreenFeedback(text.data(), nullptr);")
 foreach(coop_receipt_refusal_screen_forbidden IN ITEMS
     "ReceiptReasonName(" "lastReceipt.reason" "lastReceipt.status" "BeginUiMessage(" "addLocalMessage(")
@@ -8916,7 +8921,7 @@ require_ordered_fragments(dedicated_live_client_screen_source
 foreach(coop_receipt_lane_test_contract IN ITEMS
     "TestReceiptLaneShowsOnlyActionableRefusals()" "TestReceiptLaneShowsARefusalOnce()"
     "TestReceiptLaneIgnoresOtherWorldsAndBadInput()"
-    "exactly the seven actionable refusals give a line, in the strip's words, marked by session, world and command"
+    "exactly the nine actionable refusals give a line, in the strip's words, marked by session, world and command"
     "every other status and reason gives no line and leaves the output untouched"
     "the same refusal again gives no second line")
   string(FIND "${dedicated_live_client_command_feedback_test_source}" "${coop_receipt_lane_test_contract}"

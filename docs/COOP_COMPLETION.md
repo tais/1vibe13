@@ -13127,3 +13127,12 @@ battle can be saved while somebody is in the water. An order to run is taken the
 swim, and run where it is dry. Crouching and lying down stay impossible in water, as in stock.
 
 Tests: `native_coop_move_preflight`, `native_tactical_checkpoint_readiness`.
+
+### A refused stance was silent
+
+A merc with too few points to crouch just stood there, and the player was not told. Stock answers such a key
+with "Not enough APs!", and with a line of its own where there is no room for the stance (or in water). The
+server names the two reasons now, and the client shows stock's lines.
+
+Tests: `native_coop_move_preflight` (each reason), `dedicated_coop_tactical_host`, `coop_tactical_protocol`,
+`full_engine_coop_client_presentation_command_feedback`.

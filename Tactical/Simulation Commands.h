@@ -252,6 +252,9 @@ bool PrepareAuthoritativeMeleeAttackCommand(TacticalEntityId actor, TacticalEnti
 bool PrepareAuthoritativeTraverseCommand(TacticalEntityId actor, bool window,
 	AuthoritativeTraverseCommand& output) noexcept;
 // The stock stealth toggle of a co-op merc whose current flag the owner saw.
+// Whether a player's merc may take the stance now, and if not, why.
+DedicatedCoopStanceAnswer AnswerDedicatedCoopStance(TacticalEntityId actor, std::uint8_t stance) noexcept;
+
 bool PrepareAuthoritativeStealthCommand(TacticalEntityId actor, bool expectedStealth,
 	AuthoritativeStealthCommand& output) noexcept;
 // The stock attach of one ordinary object of an idle co-op merc onto another.

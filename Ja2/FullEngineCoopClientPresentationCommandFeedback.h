@@ -160,20 +160,29 @@ struct FullEngineCoopClientReceiptLaneMark
 	}
 };
 
+// The refusals stock has a line of its own for; the rest keep the strip's words.
+enum class FullEngineCoopClientReceiptStockLine : std::uint8_t
+{
+	None,
+	NotEnoughPoints,   // TacticalStr[NOT_ENOUGH_APS_STR]
+	NoStanceChange     // TacticalStr[CANNOT_STANCE_CHANGE_STR], the merc's name
+};
+
 struct FullEngineCoopClientReceiptLaneLine
 {
 	FullEngineCoopClientReceiptLaneMark mark{};
 	std::array<char,
 		FullEngineCoopClientPresentationCommandFeedbackTextCapacity> text{};
 	std::size_t length = 0;
+	FullEngineCoopClientReceiptStockLine stock = FullEngineCoopClientReceiptStockLine::None;
 };
 
 // Slice 8, part 5 (D2 c): with the strip gone, a refusal the player can act
 // on goes to stock's centred UI message and the message lane, where stock
 // puts its own refusals (ScreenMsg with MSG_UI_FEEDBACK). True, with the line
 // and its mark, for a receipt from the view's own session and world that is
-//   - Rejected for GameplayRejected, TurnMismatch, WrongTeam, ActorNotOwned
-//     or ActorUnavailable, or
+//   - Rejected for GameplayRejected, TurnMismatch, WrongTeam, ActorNotOwned,
+//     ActorUnavailable, NotEnoughPoints or NoStanceChange, or
 //   - Cancelled for NativeAttackInterrupted,
 // unless `shown` already marks it. False, with output untouched, for all
 // else: no receipt, an invalid or other-world receipt, Queued, Applied and

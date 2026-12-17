@@ -280,6 +280,13 @@ bool DedicatedCoopTacticalJa2LiveState::prepareAttachItem(
 	return onMainThread() && PrepareAuthoritativeAttachItemCommand(actor, sourceSlot, targetSlot, command);
 }
 
+DedicatedCoopStanceAnswer DedicatedCoopTacticalJa2LiveState::answerStance(
+	TacticalEntityId actor,
+	std::uint8_t stance) const noexcept
+{
+	return onMainThread() ? AnswerDedicatedCoopStance(actor, stance) : DedicatedCoopStanceAnswer::NotNow;
+}
+
 bool DedicatedCoopTacticalJa2LiveState::prepareStealth(
 	TacticalEntityId actor,
 	bool expectedStealth,

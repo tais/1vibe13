@@ -157,6 +157,9 @@ public:
 		std::uint8_t sourceSlot,
 		std::uint8_t targetSlot,
 		AuthoritativeAttachItemCommand& command) const noexcept = 0;
+	virtual DedicatedCoopStanceAnswer answerStance(
+		TacticalEntityId actor,
+		std::uint8_t stance) const noexcept = 0;
 	virtual bool prepareStealth(
 		TacticalEntityId actor,
 		bool expectedStealth,
@@ -299,6 +302,9 @@ public:
 		std::uint8_t sourceSlot,
 		std::uint8_t targetSlot,
 		AuthoritativeAttachItemCommand& command) const noexcept override;
+	DedicatedCoopStanceAnswer answerStance(
+		TacticalEntityId actor,
+		std::uint8_t stance) const noexcept override;
 	bool prepareStealth(
 		TacticalEntityId actor,
 		bool expectedStealth,

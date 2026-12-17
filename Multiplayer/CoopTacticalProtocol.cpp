@@ -389,6 +389,8 @@ bool IsKnownCoopTacticalIntentReceiptReason(
 		case CoopTacticalIntentReceiptReason::AuthoritySequenceExhausted:
 		case CoopTacticalIntentReceiptReason::NativeAttackInterrupted:
 		case CoopTacticalIntentReceiptReason::DoorLocked:
+		case CoopTacticalIntentReceiptReason::NotEnoughPoints:
+		case CoopTacticalIntentReceiptReason::NoStanceChange:
 			return true;
 	}
 	return false;

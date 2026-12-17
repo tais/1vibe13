@@ -58,6 +58,8 @@ bool KnownReason(ReceiptReason reason) noexcept
 		case ReceiptReason::AuthoritySequenceExhausted:
 		case ReceiptReason::NativeAttackInterrupted:
 		case ReceiptReason::DoorLocked:
+		case ReceiptReason::NotEnoughPoints:
+		case ReceiptReason::NoStanceChange:
 			return true;
 	}
 	return false;
@@ -238,6 +240,8 @@ const char* ReasonText(ReceiptReason reason) noexcept
 			return "authority sequence exhausted";
 		case ReceiptReason::NativeAttackInterrupted: return "attack interrupted";
 		case ReceiptReason::DoorLocked: return "the door is locked";
+		case ReceiptReason::NotEnoughPoints: return "not enough points";
+		case ReceiptReason::NoStanceChange: return "no stance change here";
 	}
 	return nullptr;
 }
@@ -348,6 +352,8 @@ bool ActionableRefusal(
 		case ReceiptReason::ActorUnavailable:
 		// The client core has sent this one again by itself before it shows.
 		case ReceiptReason::NotBaselineReady:
+		case ReceiptReason::NotEnoughPoints:
+		case ReceiptReason::NoStanceChange:
 			return receipt.status == ReceiptStatus::Rejected;
 		case ReceiptReason::NativeAttackInterrupted:
 			return receipt.status == ReceiptStatus::Cancelled;
@@ -397,6 +403,9 @@ bool BuildFullEngineCoopClientReceiptLaneLine(
 		!writer.append(": ") || !writer.append(ReasonText(receipt.reason)))
 		return false;
 	candidate.length = writer.length;
+	candidate.stock = receipt.reason == ReceiptReason::NotEnoughPoints ? FullEngineCoopClientReceiptStockLine::NotEnoughPoints :
+		receipt.reason == ReceiptReason::NoStanceChange ? FullEngineCoopClientReceiptStockLine::NoStanceChange :
+		FullEngineCoopClientReceiptStockLine::None;
 	output = candidate;
 	return true;
 }

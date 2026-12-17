@@ -99,6 +99,10 @@ constexpr bool IsValidTacticalEventPolicy(
 	return false;
 }
 
+// Whether a player's merc may take the stance now, and if not, why: stock tells
+// the last two apart (Handle UI.cpp, UIHandleSoldierStanceChange).
+enum class DedicatedCoopStanceAnswer : std::uint8_t { Allowed, NotNow, NotHere, TooFewPoints };
+
 struct ChangeStanceCommand
 {
 	TacticalEntityId soldier;

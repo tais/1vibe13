@@ -99,6 +99,18 @@ namespace
 			CODE_MAXIMUM_NUMBER_OF_PLAYER_VEHICLES,
 		"public bulk-reload roster bound must match legacy player storage");
 
+	DedicatedCoopStanceAnswer AnswerStance(TacticalActor& soldier, UINT8 stance) noexcept
+	{
+		if (soldier.animationPlayback().state() >= NUMANIMATIONSTATES ||
+			soldier.animationActivity().nonInterruptible())
+			return DedicatedCoopStanceAnswer::NotNow;
+		if (!TacticalActorMobility::isValidStance(soldier, stance))
+			return DedicatedCoopStanceAnswer::NotHere;
+		const INT16 cost = GetAPsToChangeStance(&soldier, stance);
+		return cost < 0 || !EnoughPoints(&soldier, cost, 0, FALSE)
+			? DedicatedCoopStanceAnswer::TooFewPoints : DedicatedCoopStanceAnswer::Allowed;
+	}
+
 	// Stock's stance change for a merc on the move in real time: they go on along
 	// their route in the new stance's way of walking.
 	void ContinueWalkInStance(TacticalActor& soldier, UINT8 stance)
@@ -3196,12 +3208,7 @@ namespace
 							// Remote player input bypasses ChangeSoldierStance's UI
 							// preflight. Recheck the complete native cost here, before
 							// the first step of a possible prone-to-standing rise.
-							if (soldier->animationPlayback().state() >= NUMANIMATIONSTATES ||
-								soldier->animationActivity().nonInterruptible() ||
-								!TacticalActorMobility::isValidStance(*soldier, value.stance))
-								return CommandDisposition::Discard;
-							const INT16 cost = GetAPsToChangeStance(soldier, value.stance);
-							if (cost < 0 || !EnoughPoints(soldier, cost, 0, FALSE))
+							if (AnswerStance(*soldier, value.stance) != DedicatedCoopStanceAnswer::Allowed)
 								return CommandDisposition::Discard;
 							// Stock's stance keys in real time change how a walking
 							// merc goes on; they do not stop the walk.
@@ -5170,6 +5177,12 @@ bool PrepareAuthoritativeThrowCommand(TacticalEntityId actor, std::int32_t targe
 	if (ResolveAuthoritativeThrow(prepared) != live) return false;
 	output = prepared;
 	return true;
+}
+
+DedicatedCoopStanceAnswer AnswerDedicatedCoopStance(TacticalEntityId actor, std::uint8_t stance) noexcept
+{
+	TacticalActor* const soldier = IsJa2TacticalWorldLoaded() ? ResolveLiveCommandActor(actor) : nullptr;
+	return soldier ? AnswerStance(*soldier, stance) : DedicatedCoopStanceAnswer::NotNow;
 }
 
 bool PrepareAuthoritativeStealthCommand(TacticalEntityId actor, bool expectedStealth,
