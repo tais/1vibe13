@@ -5826,6 +5826,13 @@ string(FIND "${coop_headless_autoresolve_source}" "pSoldier, RandomGridNo()" coo
 if(NOT coop_autoresolve_random_corpse_at EQUAL -1)
   message(FATAL_ERROR "Autoresolve corpses must go through AutoResolveCorpseGridNo (no render-bounds sampling headless)")
 endif()
+file(READ "${SOURCE_ROOT}/TileEngine/Isometric Utils.cpp" coop_random_tile_source)
+require_ordered_fragments(coop_random_tile_source
+  "Without a loaded map the search for a random tile must end"
+  "INT32 RandomGridNo()"
+  "if( gsTRX - gsTLX < 60 || gsBLY - gsTLY < 30 )"
+  "return ( WORLD_ROWS / 2 ) * WORLD_COLS + WORLD_COLS / 2;"
+  "while( !GridNoOnVisibleWorldTile( iMapIndex ) )")
 # Stock: "Meanwhile scenes have precedence over a new battle if they occur in the same
 # second." Both at once is a campaign status no client accepts.
 require_ordered_fragments(coop_conversation_runtime_source
@@ -11030,6 +11037,8 @@ require_ordered_fragments(coop_native_prompt_table_source
   "answer = MSG_BOX_RETURN_OK;"
   "else if (callback == &MineSpottedMessageBoxCallBack)"
   "answer = MSG_BOX_RETURN_YES;"
+  "else if (callback == &MercDepartEquipmentBoxCallBack)"
+  "answer = (flags & (MSG_BOX_FLAG_OK | MSG_BOX_FLAG_OKCONTRACT)) ? MSG_BOX_RETURN_OK : MSG_BOX_RETURN_YES;"
   "else if (callback == &DialogueMessageBoxCallBack)"
   "RepeatableNpcRequestor(gusDialogueMessageBoxType)"
   "answer = MSG_BOX_RETURN_NO;"

@@ -8,6 +8,7 @@
 void MapScreenDefaultOkBoxCallback(UINT8 bExitValue);
 void MineSpottedMessageBoxCallBack(UINT8 ubExitValue);
 void DialogueMessageBoxCallBack(UINT8 ubExitValue);
+void MercDepartEquipmentBoxCallBack(UINT8 bExitValue);
 extern UINT16 gusDialogueMessageBoxType;
 
 namespace
@@ -74,6 +75,14 @@ INT8 AnswerDedicatedCoopNativePrompt(MSGBOX_CALLBACK callback, UINT32 flags, con
 		// "Place a blue flag?": what the stock automatic-flag option does.
 		name = "mine spotted";
 		answer = MSG_BOX_RETURN_YES;
+	}
+	else if (callback == &MercDepartEquipmentBoxCallBack)
+	{
+		// A merc goes home unasked, over a colleague they can't stand: the gear stays
+		// where they are, as when the players dismiss someone. That is the box's only
+		// button there, or the first of two (the other sends it to Drassen or Omerta).
+		name = "gear of a leaving merc";
+		answer = (flags & (MSG_BOX_FLAG_OK | MSG_BOX_FLAG_OKCONTRACT)) ? MSG_BOX_RETURN_OK : MSG_BOX_RETURN_YES;
 	}
 	else if (callback == &DialogueMessageBoxCallBack)
 	{

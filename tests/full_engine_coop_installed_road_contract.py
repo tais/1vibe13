@@ -36,7 +36,7 @@ from full_engine_coop_installed_tour import TourLeg, reinforce
 ROOT = Path(__file__).resolve().parents[1]
 NEXT = [9, 2]  # B9
 MINUTES = 20   # no sector is that near on foot
-COUNT = re.compile(r"\[co-op entry test\] (contracts|items) (\d+),(\d+): found=(\d+) nowhere=(\d+)")
+COUNT = re.compile(r"\[co-op entry test\] (contracts|items|quits) (\d+),(\d+): found=(\d+) nowhere=(\d+)")
 
 
 def parse_arguments(argv=None):

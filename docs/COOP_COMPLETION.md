@@ -13030,3 +13030,18 @@ and the notice shown after it. Nobody leaves a sector while a scene waits for it
 Tests: `native_coop_meanwhile`; `full_engine_coop_installed_sectors.py --scenes`: a scene in the
 minute of four arrivals, three of them among the enemy; `full_engine_coop_installed_militia_battle.py
 --outcome town-taken --with-scene`. Without the fix the server stops in both.
+
+### A merc who went home unasked stopped the server
+
+Some people leave by themselves. A local recruit who has had no pay for three days quits at midnight;
+that worked. Somebody who can't stand a colleague any longer quits within the hour, and stock then
+asks in a box where the gear should stay. The server had no answer to that box and stopped. It leaves
+the gear where the merc is, as when the players dismiss someone.
+
+A server that went on from a save and had loaded no sector yet would also have hung for ever looking
+for a random tile, for instance for the body of a merc who dies on the road: without a map no tile
+lies inside its edges. It takes the middle one then.
+
+Tests: `full_engine_coop_installed_quitting.py`: an unpaid recruit, one who is out cold, and a merc
+who can't stand a colleague go home, the clock runs on each time, and the last one's gear lies in A9;
+before, the server stopped at the third. `native_battle_resolution` has the tile without a map.

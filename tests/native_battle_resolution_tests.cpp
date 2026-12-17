@@ -34,6 +34,7 @@
 #include "gameloop.h"
 #include "gamescreen.h"
 #include "World Tile Map.h"
+#include "Isometric Utils.h"
 #include "worlddef.h"
 #include "MemMan.h"
 #include "FileMan.h"
@@ -70,6 +71,9 @@ int main()
 		"native campaign runtime starts");
 	CHECK(InitializeMemoryManager() && AllocateWorldTileMap(WORLD_MAX), "logical tactical world allocated");
 	if (failures) return 1;
+	// No map was loaded yet, as on a server that went on from a save: the tile for what a
+	// merc leaves behind is the middle one. The search for a random one never ended here.
+	CHECK(RandomGridNo() == WORLD_ROWS / 2 * WORLD_COLS + WORLD_COLS / 2, "without a map the middle tile is taken");
 	const auto root = std::filesystem::temp_directory_path() /
 		("ja2-battle-resolution-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
 	std::filesystem::create_directories(root / "TEMP");

@@ -2677,6 +2677,10 @@ void PollMilitiaAttackSeed()
 //   faint        on the map, every merc who lives passes out;
 //   contracts N  on the map, every AIM merc's contract ends in N minutes;
 //   items X Y    on the map, what lies on the surface of that sector is counted;
+//   quits HOW    on the map, the next merc on duty goes home soon without being asked:
+//                1 a local recruit who has had no pay for two days (leaves at midnight),
+//                2 the same, out cold by then, 3 one who can't stand a colleague in the
+//                sector any longer (leaves within the hour);
 //   beset        on the map, a garrison of six and two army groups of five
 //                soldiers and five elites stand in the squad's own sector, as
 //                if they had come while nobody looked.
@@ -2692,8 +2696,8 @@ void PollScenarioTrigger()
 	input >> first >> second >> garrison >> ambush >> scene;
 	input.close();
 	const bool doctor = what == "doctor", faint = what == "faint", beset = what == "beset", visit = what == "visit";
-	const bool contracts = what == "contracts", items = what == "items";
-	const bool onMap = doctor || faint || beset || visit || contracts || items;
+	const bool contracts = what == "contracts", items = what == "items", quits = what == "quits";
+	const bool onMap = doctor || faint || beset || visit || contracts || items || quits;
 	if (DedicatedCoopArrivalDecisionPending() || DedicatedCoopBattleNoticePending()) return;
 	if (onMap ? IsJa2TacticalWorldLoaded() || GetCurrentScreen() != MAP_SCREEN || IsHeadlessPreBattleActive()
 			: !IsJa2TacticalWorldLoaded() || GetCurrentScreen() != GAME_SCREEN || GetJa2PendingTacticalCombatActions() != 0) return;
@@ -2748,6 +2752,34 @@ void PollScenarioTrigger()
 		return;
 	}
 	if (!merc) { Finish(false, "no merc for the scenario"); return; }
+	if (quits)
+	{
+		TacticalActor* colleague = nullptr;
+		for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
+		{
+			auto* const actor = GetJa2SoldierRepository().resolve(id);
+			if (actor && actor != merc && actor->roster().active() && actor->assignment().current() < ON_DUTY &&
+				actor->deployment().sectorX() == merc->deployment().sectorX() &&
+				actor->deployment().sectorY() == merc->deployment().sectorY()) colleague = actor;
+		}
+		auto& profile = gMercProfiles[merc->identity().profile()];
+		merc->employment().mercenaryType() = MERC_TYPE__NPC;
+		profile.Type = PROFILETYPE_RPC;
+		profile.sSalary = first == 3 ? 0 : 20000;
+		profile.iBalance = first == 3 ? 0 : -2 * 20000;
+		if (first == 2) merc->vitals().health() = CONSCIOUSNESS - 1;
+		if (first == 3 && colleague)
+		{
+			profile.bHated[0] = static_cast<INT16>(colleague->identity().profile());
+			profile.bHatedTime[0] = 10;
+			profile.bHatedCount[0] = 1;
+		}
+		if (first < 1 || first > 3 || (first == 3 && !colleague) || (first != 3 && LaptopSaveInfo.iCurrentBalance >= 3 * 20000))
+		{ Finish(false, "nobody can quit as asked"); return; }
+		std::printf("[co-op entry test] quits %d,%d: found=%u nowhere=0\n", first, second, unsigned(merc->identity().id()));
+		std::fflush(stdout);
+		return;
+	}
 	if (beset)
 	{
 		const INT16 x = merc->deployment().sectorX(), y = merc->deployment().sectorY();
