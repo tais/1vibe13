@@ -5257,7 +5257,22 @@ require_ordered_fragments(coop_battle_save_pathai_source
   "struct PrivatePathSearchRandomScope"
   "const bool installed = moveAdmissionRandom == nullptr;"
   "void GlobalItemsReachableTest( INT32 sStartGridNo1, INT32 sStartGridNo2 )"
-  "const PrivatePathSearchRandomScope privateRandom;")
+  "const PrivatePathSearchRandomScope privateRandom;"
+  "BOOLEAN SoldierReachesIsolatedGridNo( TacticalActor *pSoldier, INT32 sGridNo )"
+  "const PrivatePathSearchRandomScope privateRandom;"
+  "return FindBestPath( pSoldier, sGridNo, pSoldier->position().level(), WALKING, NO_COPYROUTE, 0 ) != 0;")
+file(READ "${SOURCE_ROOT}/Tactical/Tactical Save.cpp" coop_battle_save_sector_source)
+extract_brace_bounded_slice(coop_battle_save_sector_source
+  "void HandleAllReachAbleItemsInTheSector( INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ )"
+  coop_battle_save_reachable_slice "Cannot bound the reachable items of a saved sector")
+require_ordered_fragments(coop_battle_save_reachable_slice
+  "A saved sector must look for its isolated part on the private stream too"
+  "if ( SoldierReachesIsolatedGridNo( pSoldier, sGridNo2 ) )"
+  "GlobalItemsReachableTest( sGridNo, sGridNo2 );")
+string(FIND "${coop_battle_save_reachable_slice}" "FindBestPath(" coop_battle_save_reachable_position)
+if(NOT coop_battle_save_reachable_position EQUAL -1)
+  message(FATAL_ERROR "A saved sector may search for paths only through PATHAI's private stream")
+endif()
 file(READ "${SOURCE_ROOT}/sgp/Random.cpp" coop_battle_save_random_source)
 require_ordered_fragments(coop_battle_save_random_source
   "Only Random() may be redirected during a reconstruction; the campaign source stays canonical"

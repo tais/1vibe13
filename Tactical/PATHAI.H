@@ -251,6 +251,7 @@ bool FindBestPathForMoveAdmission(TacticalActor& actor, INT32 destination,
 	TacticalMoveFailure* failure = nullptr, bool exitGridPath = false) noexcept;
 void GlobalReachableTest( INT32 sStartGridNo );
 void GlobalItemsReachableTest( INT32 sStartGridNo1, INT32 sStartGridNo2 );
+BOOLEAN SoldierReachesIsolatedGridNo( TacticalActor *pSoldier, INT32 sGridNo );
 void RoofReachableTest( INT32 sStartGridNo, UINT8 ubBuildingID );
 void LocalReachableTest( INT32 sStartGridNo, INT8 bRadius );
 

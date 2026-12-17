@@ -13103,3 +13103,17 @@ Tests: `native_animation_route_cursor` (dead or knocked out, they fall; after a 
 ducking, as in stock); `full_engine_coop_installed_own_sector.py` shoots a ducking merc dead in the
 battle, and the squad must travel on without that merc. Negative control: stock answers that the
 merc is dead, and the squad stays (`ja2-coop-own-sector-gnzogfkp`).
+
+### Stopping the server in a battle lost it on some maps
+
+Stopping the server in a battle saves the battle. In Alma that save was refused, and the campaign went back
+to the last one on the map (`ja2-coop-sectors-aci7779e`). Saving a sector first works out which items in it
+can be reached. Some maps (Alma, Tixa and others) have a part that is cut off, with an arrival point of its
+own, and on those the game also looks for a path to it. That search drew thousands of the campaign's random
+numbers, and a dedicated save that touches them is refused. It draws from a private stream now, like the rest
+of that work. The battles saved before were all in A9, which has no such part.
+
+`full_engine_coop_installed_sectors.py --sectors H13 --stop-in-battle` stops the server in the battle of any
+one sector, resumes it with everybody in their places and saves it again: H13 (`ja2-coop-sectors-jm35mdkk`),
+I13 (`-y3b3phix`), J9 (`-odzcrvrw`), and D2 with the whole squad in the water (`-7h7cz4g3`). Negative control:
+without the fix the server ends with an error in H13 (`-aqta4oli`).

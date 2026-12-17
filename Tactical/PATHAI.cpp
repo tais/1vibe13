@@ -4343,6 +4343,14 @@ void GlobalItemsReachableTest( INT32 sStartGridNo1, INT32 sStartGridNo2 )
 	RestorePathAIToDefaults();
 }
 
+// Whether the soldier can walk to an isolated part of the map, asked before the
+// marking above on maps that have one, so inside the same saves.
+BOOLEAN SoldierReachesIsolatedGridNo( TacticalActor *pSoldier, INT32 sGridNo )
+{
+	const PrivatePathSearchRandomScope privateRandom;
+	return FindBestPath( pSoldier, sGridNo, pSoldier->position().level(), WALKING, NO_COPYROUTE, 0 ) != 0;
+}
+
 void RoofReachableTest( INT32 sStartGridNo, UINT8 ubBuildingID )
 {
 	TacticalActor s;
