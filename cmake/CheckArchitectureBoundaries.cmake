@@ -6861,11 +6861,11 @@ require_ordered_fragments(coop_stock_door_screen_source
 # (stock's FindAdjacentGridEx inside the path probe scope) as an ordinary,
 # admitted move, after the door menu answer; once the merc that walked has
 # stood still at the door the client clicks it again, once, unless anything
-# else happened meanwhile.
+# else happened meanwhile. A door that goes out of sight on the way is kept.
 require_ordered_fragments(coop_stock_door_screen_source
   "A far door click must wait for the merc to stand at the door and then click it again, once"
   "void RefreshDoorArrival(const FullEngineCoopClientPresentationView& presentation,"
-  "door->open == PendingDoor.desiredOpen || Controller.selectedActor() != PendingDoor.merc ||"
+  "(door != nullptr && door->open == PendingDoor.desiredOpen) || Controller.selectedActor() != PendingDoor.merc ||"
   "view.outstandingCommandId != 0)"
   "if (now - PendingDoor.stillSince < DoorArrivalStillMs) return;"
   "if (!Controller.doorUsable(view, PendingDoor.grid))"

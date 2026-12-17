@@ -2056,6 +2056,7 @@ FullEngineCoopClientDoorMenuView CurrentDoorMenu() noexcept
 // The walk to a far door (11.9): once the merc that walked has stood still by
 // the door for a moment, the door click goes again. Any other command, another
 // selection, the door already as wanted or a stop away from it ends the wait.
+// A door out of sight on the way is still the door he goes to, as in stock.
 void RefreshDoorArrival(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view) noexcept
 {
@@ -2063,8 +2064,8 @@ void RefreshDoorArrival(const FullEngineCoopClientPresentationView& presentation
 		presentation.snapshot != nullptr ? presentation.snapshot->find(PendingDoor.merc) : nullptr;
 	const TacticalDoorSnapshot* const door =
 		presentation.snapshot != nullptr ? presentation.snapshot->findDoor(PendingDoor.grid) : nullptr;
-	if (presentation.state.worldGeneration != PendingDoor.world || merc == nullptr || door == nullptr ||
-		door->open == PendingDoor.desiredOpen || Controller.selectedActor() != PendingDoor.merc ||
+	if (presentation.state.worldGeneration != PendingDoor.world || merc == nullptr ||
+		(door != nullptr && door->open == PendingDoor.desiredOpen) || Controller.selectedActor() != PendingDoor.merc ||
 		view.outstandingCommandId != 0)
 	{
 		PendingDoor = {};
