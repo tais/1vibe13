@@ -56,6 +56,7 @@ STANDOFF = 60           # player turns without a shot or a walk by anyone: the b
 STRIDE = 5              # tiles walked towards an enemy before looking again
 STEP = 8                # points: what a step costs at most on open ground, standing
 RESERVE = 40            # points kept when walking, so the merc can still react in the enemy's turn
+INTERRUPT_SECONDS = 180 # one interrupt open for this long: nobody can end it
 PATIENCE = 2            # turns without a shot before anyone walks closer: the enemy usually comes
 FAR_WALK = 25           # tiles; more than a turn's points
 PROBE_REQUESTS = 9000   # a client's question numbers start again before they run out (10000)
@@ -184,6 +185,7 @@ class Fight:
         self.out = set()            # mercs with an empty gun and no ammunition for it
         self.spent = set()          # (turn, merc): nothing useful left to do this turn
         self.passed = set()         # (interrupt, merc)
+        self.open_interrupt = (None, 0.0)   # its number, and when it was first seen
         self.looked = set()
         self.last_seen = None       # (grid, turn) of the last enemy anyone saw
         self.turn = None
@@ -196,6 +198,7 @@ class Fight:
         self.secured_before = len(_secured_marker_sectors(server))
         self.spent.clear()
         self.passed.clear()
+        self.open_interrupt = (None, 0.0)
         self.turn = None
 
     def won(self):
@@ -422,15 +425,25 @@ class Fight:
 
     def interrupt(self, states):
         serial = states[0]["interrupt_serial"]
+        if serial != self.open_interrupt[0]:
+            self.open_interrupt = (serial, time.monotonic())
+        elif time.monotonic() - self.open_interrupt[1] > INTERRUPT_SECONDS:
+            raise SmokeFailure(f"interrupt {serial} is still open after {INTERRUPT_SECONDS} s: {json.dumps(self.record)}")
+        if any(state["commands_blocked"] for state in states):   # a shot or a line of somebody's; no order counts yet
+            time.sleep(0.05)
+            return
         for sender, state in enumerate(states):
             for merc in own_mercs(state):
                 if not merc["interrupt_eligible"] or (serial, key(merc)) in self.passed:
                     continue
                 if merc["ap"] > 0 and self.act(sender, state, merc, interrupt=True):
                     return
-                if self.order(sender, "PASS_INTERRUPT", *key(merc), serial) != "stale":
+                # Only a pass the server took is one; any other is given again.
+                if self.order(sender, "PASS_INTERRUPT", *key(merc), serial) == "applied":
                     self.passed.add((serial, key(merc)))
                     self.record["passes"] += 1
+                else:
+                    time.sleep(0.1)
                 return
 
     def play_turn(self, states):

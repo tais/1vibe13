@@ -98,6 +98,25 @@ class FoughtBattleProbeTests(unittest.TestCase):
                     with self.assertRaises(fought.SmokeFailure):
                         fight.order(0, "MOVE", 0, 1, 5)
 
+    def test_a_pass_counts_once_the_server_took_it(self):
+        merc = _actor(0, 1, interrupt_eligible=True, ap=0)
+        state = {**_state([merc], [(0, 1)]), "interrupt_serial": 9, "commands_blocked": True}
+        with mock.patch.object(fought, "_secured_marker_sectors", return_value=[]), \
+                mock.patch.object(fought.time, "sleep"), mock.patch.object(fought.time, "monotonic", return_value=0.0) as clock:
+            fight = fought.Fight([None, None], None, None, 600, {})
+            fight.order = mock.Mock(side_effect=["not sent", "refused", "applied"])
+            fight.interrupt([state])
+            fight.order.assert_not_called()         # a line or a shot of somebody's: no order counts yet
+            state["commands_blocked"] = False
+            for passes in (0, 0, 1, 1):
+                fight.interrupt([state])
+                self.assertEqual(fight.record["passes"], passes)
+            self.assertEqual(fight.order.call_count, 3)
+            clock.return_value = fought.INTERRUPT_SECONDS + 1.0
+            with self.assertRaisesRegex(fought.SmokeFailure, "interrupt 9 is still open"):
+                fight.interrupt([state])
+            fight.interrupt([{**state, "interrupt_serial": 10, "commands_blocked": True}])   # another one: time anew
+
     def test_the_stop_waits_for_its_moment(self):
         turn = {"in_combat": True, "turn_based": True, "team": 0, "interrupt_phase": 0}
         at = fought.stop_in_turn(3)
