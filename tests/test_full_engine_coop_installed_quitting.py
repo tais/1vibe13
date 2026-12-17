@@ -10,6 +10,7 @@ class Quitting(unittest.TestCase):
     def test_every_reason_runs_unless_asked_otherwise(self):
         self.assertEqual(quitting.parse_arguments([]).reasons, [3, 1, 2])
         self.assertEqual(quitting.parse_arguments(["--reasons", "2"]).reasons, [2])
+        self.assertFalse(quitting.parse_arguments([]).in_sector)
 
     def test_unknown_reasons_and_timeouts_are_refused(self):
         for wrong in (["--reasons", "4"], ["--reasons", ""], ["--reasons", "1,1,2,3"], ["--reasons", "pay"],

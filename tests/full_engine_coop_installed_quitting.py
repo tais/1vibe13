@@ -11,6 +11,9 @@ the merc must leave both rosters and the clock must run on for hours. Of the one
 leaves over a colleague the gear must lie in A9, on a tile of the map (stock takes the
 gear of an unpaid recruit along). The server then stops with a clean checkpoint. Nothing
 is painted.
+
+With --in-sector the players have entered quiet A9 when the merc leaves: the merc must be
+gone from the sector there too, and the players go back to the map afterwards.
 """
 import argparse
 import json
@@ -21,12 +24,14 @@ import time
 import full_engine_coop_installed_contracts as contracts
 from full_engine_coop_installed_drassen_leg import A9, Leg, acknowledge_notice
 from full_engine_coop_installed_hiring import shared_context, wait_snapshot
+from full_engine_coop_installed_movement import _states
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
     client_command, free_loopback_port, installed_content_roots, make_private_directory, make_run_root,
     process_environment, selected_configuration, server_command, wait_for_marker, wait_for_markers,
 )
 from full_engine_coop_installed_road_contract import ask, gear_problem
+from full_engine_coop_installed_sectors import enter_quietly
 
 ROOT = Path(__file__).resolve().parents[1]
 UNPAID, UNPAID_OUT_COLD, HATES = 1, 2, 3
@@ -34,6 +39,7 @@ NAMES = {UNPAID: "an unpaid recruit", UNPAID_OUT_COLD: "an unpaid recruit who is
          HATES: "a merc who can't stand a colleague"}
 WITHIN = {UNPAID: 26 * 3600, UNPAID_OUT_COLD: 26 * 3600, HATES: 3 * 3600}  # game seconds
 RUNS_ON = 3 * 3600
+DAY_TWO = 2 * 86400     # the campaign clock starts on day 1
 
 
 def parse_arguments(argv=None):
@@ -43,6 +49,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
     parser.add_argument("--timeout-seconds", type=float, default=120, help="for one step")
     parser.add_argument("--reasons", default="3,1,2", help="1 unpaid, 2 unpaid and out cold, 3 can't stand a colleague")
+    parser.add_argument("--in-sector", action="store_true", help="they leave while the players stand in the sector")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
@@ -76,10 +83,29 @@ def run_until(leg, done, seconds, what):
     raise SmokeFailure(f"{what}: the clock stood still")
 
 
-def quit_by_themselves(leg, reason):
+def leaves_the_sector(leg, reason):
+    """In the loaded sector: the test host makes one merc leave in a minute. Returns their slot."""
+    slot = ask(leg, "quits", reason, 1)[0]
+    here = lambda state: any(actor["slot"] == slot and actor["team"] == 0 and actor["in_sector"] for actor in state["actors"])
+    deadline = time.monotonic() + leg.timeout + 90
+    if not all(here(state) for state in _states(leg.probes, deadline, leg.guard)):
+        raise SmokeFailure(f"merc {slot} does not stand in the sector")
+    while any(here(state) for state in _states(leg.probes, deadline, leg.guard)):
+        if time.monotonic() > deadline:
+            raise SmokeFailure(f"merc {slot} never left the sector")
+        time.sleep(0.5)
+    return slot
+
+
+def quit_by_themselves(leg, reason, in_sector=False):
     """One merc leaves for that reason; returns what it took."""
-    gear = ask(leg, "items", *A9)
-    slot = ask(leg, "quits", reason)[0]
+    gear, left = ask(leg, "items", *A9), []
+    if reason != HATES:     # stock pays nobody on the first day
+        run_until(leg, lambda s: s["campaign"][0]["world_seconds"] >= DAY_TWO, 24 * 3600, "the second day")
+    if in_sector:
+        enter_quietly(leg, A9, lambda: left.append(leaves_the_sector(leg, reason)))
+    # Out cold: pay day comes before the merc gets better.
+    slot = left[0] if in_sector else ask(leg, "quits", reason, 5 if reason == UNPAID_OUT_COLD else 0)[0]
     def gone(snapshot):
         return all(all(row["actor"][0] != slot for row in economy["roster"]) for economy in snapshot["economy"])
     took = run_until(leg, gone, WITHIN[reason], f"{NAMES[reason]} leaves")
@@ -123,7 +149,7 @@ def main(argv=None):
         leg = Leg(server, clients, run, args.timeout_seconds, evidence)
         evidence["starter"] = leg.win_here()
         for reason in args.reasons:
-            evidence["quit"].append(quit_by_themselves(leg, reason))
+            evidence["quit"].append(quit_by_themselves(leg, reason, args.in_sector))
             print(f"{NAMES[reason]} left after {evidence['quit'][-1]['left_after'] / 3600:.1f} h; the clock ran on.", flush=True)
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)

@@ -1472,7 +1472,9 @@ UINT32	MessageBoxScreenHandle( )
 
 			if( gfStartedFromGameScreen )
 			{
-				HandleTacticalUILoseCursorFromOtherScreen( );
+				// Draws the sector once more without its cursor. A dedicated host draws none.
+				if( !IsDedicatedCoopProcess() )
+					HandleTacticalUILoseCursorFromOtherScreen( );
 			}
 			else
 			{

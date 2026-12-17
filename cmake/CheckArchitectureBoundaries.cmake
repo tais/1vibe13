@@ -5833,6 +5833,38 @@ require_ordered_fragments(coop_random_tile_source
   "if( gsTRX - gsTLX < 60 || gsBLY - gsTLY < 30 )"
   "return ( WORLD_ROWS / 2 ) * WORLD_COLS + WORLD_COLS / 2;"
   "while( !GridNoOnVisibleWorldTile( iMapIndex ) )")
+file(READ "${SOURCE_ROOT}/Tactical/Squads.cpp" coop_leaving_selection_source)
+require_ordered_fragments(coop_leaving_selection_source
+  "A merc who leaves through a box over the loaded sector must not stay selected"
+  "BOOLEAN RemoveCharacterFromSquads( TacticalActor *pCharacter )"
+  "const bool fInTactical = GetCurrentScreen() == GAME_SCREEN ||"
+  "( GetCurrentScreen() == MSG_BOX_SCREEN && !( guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN ) );"
+  "&& fInTactical && GetPendingNewScreen() != MAINMENU_SCREEN )"
+  "UpdateCurrentlySelectedMerc( pCharacter, ( INT8 )iCounterA );")
+file(READ "${SOURCE_ROOT}/Tactical/Dialogue Control.cpp" coop_map_switch_source)
+require_ordered_fragments(coop_map_switch_source
+  "Only the shared return may take a co-op server's players from a loaded sector to the map"
+  "else if( uiSpecialEventFlags & DIALOGUE_SPECIAL_EVENT_ENTER_MAPSCREEN )"
+  "const bool fCoopServer = dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop;"
+  "if( !(guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN ) && !fCoopServer )"
+  "fEnterMapDueToContract = TRUE;")
+file(READ "${SOURCE_ROOT}/Strategic/Strategic Merc Handler.cpp" coop_unpaid_leaving_source)
+require_ordered_fragments(coop_unpaid_leaving_source
+  "An unpaid recruit who can't say a line leaves as well, or the time stays locked for good"
+  "static void QueueUnpaidMercLeaving( TacticalActor *pSoldier )"
+  "CharacterDialogueWithSpecialEvent( pSoldier->identity().profile(), 0, pSoldier->renderBindings().faceIndex(),"
+  "DIALOGUE_TACTICAL_UI, TRUE, FALSE, DIALOGUE_SPECIAL_EVENT_CONTRACT_ENDING_NO_ASK_EQUIP, 0, 0 );"
+  "void MercsContractIsFinished( SoldierID ubID )"
+  "TacticalCharacterDialogue( pSoldier, QUOTE_NOT_GETTING_PAID );"
+  "QueueUnpaidMercLeaving( pSoldier );"
+  "TacticalCharacterDialogue( pSoldier, QUOTE_NOT_GETTING_PAID_RPC );"
+  "QueueUnpaidMercLeaving( pSoldier );")
+file(READ "${SOURCE_ROOT}/Ja2/MessageBoxScreen.cpp" coop_box_over_sector_source)
+require_ordered_fragments(coop_box_over_sector_source
+  "A box over the loaded sector draws no nested game frame on a dedicated host"
+  "UINT32	MessageBoxScreenHandle( )"
+  "if( !IsDedicatedCoopProcess() )"
+  "HandleTacticalUILoseCursorFromOtherScreen( );")
 # Stock: "Meanwhile scenes have precedence over a new battle if they occur in the same
 # second." Both at once is a campaign status no client accepts.
 require_ordered_fragments(coop_conversation_runtime_source

@@ -13042,6 +13042,39 @@ A server that went on from a save and had loaded no sector yet would also have h
 for a random tile, for instance for the body of a merc who dies on the road: without a map no tile
 lies inside its edges. It takes the middle one then.
 
-Tests: `full_engine_coop_installed_quitting.py`: an unpaid recruit, one who is out cold, and a merc
-who can't stand a colleague go home, the clock runs on each time, and the last one's gear lies in A9;
-before, the server stopped at the third. `native_battle_resolution` has the tile without a map.
+Tests: `full_engine_coop_installed_quitting.py`: an unpaid recruit and a merc who can't stand a
+colleague go home, the clock runs on each time, and the last one's gear lies in A9; before, the server
+stopped at the second. `native_battle_resolution` has the tile without a map.
+
+### An unpaid recruit who is out cold never left
+
+An unpaid recruit says a line, and leaves once it is said. Somebody who is out cold or gassed says
+nothing, and then stock queued the leaving neither: they stayed on the team, and the pause that stock
+takes for the leaving locked the time for good. They leave without a word now. Single player has the
+same fault.
+
+Test: `full_engine_coop_installed_quitting.py --reasons 2`; pay day comes five minutes after the merc
+passes out (an earlier run waited until midnight and proved nothing: the merc had come round by then).
+Negative control: the time stays locked (`ja2-coop-quitting-klwkosp2` and `-2gy4jya5`).
+
+### A merc who went home while the players stood in the sector
+
+The same people can leave while the players are in a quiet sector with them, and two more things went
+wrong there:
+
+- Somebody who can't stand a colleague left through stock's box. Stock hands the selection to the next
+  merc only while the sector is the current screen, and then the box was, so the one who had left
+  stayed selected and the next frame of stock's cursor code crashed the server. The selection moves on
+  from a box over the sector as well now. Single player has the same fault.
+- For a recruit without pay, stock switches to the map screen by itself. The server then stood on the
+  map with the sector still loaded and the clock locked, and the players' way back to the map never
+  finished. In co-op only that shared way leads to the map now; the recruit leaves from the sector.
+
+Tests: `full_engine_coop_installed_quitting.py --in-sector`, for all three. Negative controls: the server
+crashed at the first (`ja2-coop-quitting-n54icf47`), and at the second the way back never finished
+(`-syub13q9`). An AIM contract that ends in a loaded sector takes the players to the map
+(`full_engine_coop_installed_peaceful_clock.py`).
+
+Each box over a loaded sector also made stock draw the sector once more from inside the box. The
+server's screens refuse that, and every box left an error line in the log. A dedicated server draws
+nothing and skips it.

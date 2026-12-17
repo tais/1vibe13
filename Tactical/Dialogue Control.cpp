@@ -71,6 +71,7 @@
 
 
 #include "Intro.h"
+#include "DedicatedServerOptions.h"
 #include "Ja25 Strategic Ai.h"
 #include "Ja25_Tactical.h"
 #include "Animation Control.h"
@@ -1335,7 +1336,12 @@ void HandleDialogue( )
 		}
 		else if( uiSpecialEventFlags & DIALOGUE_SPECIAL_EVENT_ENTER_MAPSCREEN )
 		{
-			if( !(guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN ) )
+			// Dedicated co-op: only the shared return takes the players to the map. An
+			// unpaid recruit who quits in a loaded sector would leave that sector
+			// loaded behind the map for good, and time locked.
+			const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
+			const bool fCoopServer = dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop;
+			if( !(guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN ) && !fCoopServer )
 			{
 				gfEnteringMapScreen = TRUE;
 				fEnterMapDueToContract = TRUE;

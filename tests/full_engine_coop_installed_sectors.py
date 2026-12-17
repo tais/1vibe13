@@ -108,8 +108,9 @@ def on_the_map(leg, wanted):
                        lambda value: value["campaign"][0]["phase"] == STRATEGIC and wanted(value))
 
 
-def enter_quietly(leg, where):
-    """Stock's Tactical button under the map enters the quiet sector the squad stands in."""
+def enter_quietly(leg, where, meanwhile=None):
+    """Stock's Tactical button under the map enters the quiet sector the squad stands in. `meanwhile` happens there
+    before the players go back to the map; it returns whether the server already takes them there."""
     from full_engine_coop_installed_map_time import press_exit
     counts, previous = tactical_counts(leg.server, leg.clients), max(_secured_marker_sectors(leg.server), default=0)
     deadline = time.monotonic() + leg.timeout
@@ -119,7 +120,8 @@ def enter_quietly(leg, where):
     wait_for_marker(leg.server, f"[dedicated] peaceful sector entered ({where[0]},{where[1]},0)", leg.timeout)
     wait_tactical(leg.server, leg.clients, counts, leg.timeout)
     leg.probes = [_Probe(client) for client in leg.clients]
-    return_from_secured_sector(leg.probes, leg.guard, leg.server, leg.timeout, hold_seconds=1.0, previous=previous)
+    if not (meanwhile and meanwhile()):
+        return_from_secured_sector(leg.probes, leg.guard, leg.server, leg.timeout, hold_seconds=1.0, previous=previous)
     leg.checkpoints += 1
     leg.planned += 1
     wait_count(leg.server, CHECKPOINT_MARKER, leg.checkpoints, leg.timeout)

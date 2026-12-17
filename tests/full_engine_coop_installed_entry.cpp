@@ -2680,7 +2680,8 @@ void PollMilitiaAttackSeed()
 //   quits HOW    on the map, the next merc on duty goes home soon without being asked:
 //                1 a local recruit who has had no pay for two days (leaves at midnight),
 //                2 the same, out cold by then, 3 one who can't stand a colleague in the
-//                sector any longer (leaves within the hour);
+//                sector any longer (leaves within the hour); quits HOW M in M
+//                minutes, also in a loaded quiet sector;
 //   beset        on the map, a garrison of six and two army groups of five
 //                soldiers and five elites stand in the squad's own sector, as
 //                if they had come while nobody looked.
@@ -2697,7 +2698,8 @@ void PollScenarioTrigger()
 	input.close();
 	const bool doctor = what == "doctor", faint = what == "faint", beset = what == "beset", visit = what == "visit";
 	const bool contracts = what == "contracts", items = what == "items", quits = what == "quits";
-	const bool onMap = doctor || faint || beset || visit || contracts || items || quits;
+	// Contracts end and people quit in a loaded quiet sector as well.
+	const bool onMap = doctor || faint || beset || visit || ((contracts || items || quits) && !IsJa2TacticalWorldLoaded());
 	if (DedicatedCoopArrivalDecisionPending() || DedicatedCoopBattleNoticePending()) return;
 	if (onMap ? IsJa2TacticalWorldLoaded() || GetCurrentScreen() != MAP_SCREEN || IsHeadlessPreBattleActive()
 			: !IsJa2TacticalWorldLoaded() || GetCurrentScreen() != GAME_SCREEN || GetJa2PendingTacticalCombatActions() != 0) return;
@@ -2776,6 +2778,9 @@ void PollScenarioTrigger()
 		}
 		if (first < 1 || first > 3 || (first == 3 && !colleague) || (first != 3 && LaptopSaveInfo.iCurrentBalance >= 3 * 20000))
 		{ Finish(false, "nobody can quit as asked"); return; }
+		// Soon, for a sector where the clock runs at the tactical rate.
+		if (second > 0 && !AddStrategicEvent(first == 3 ? EVENT_HOURLY_UPDATE : EVENT_MERC_DAILY_UPDATE, GetWorldTotalMin() + second, 0))
+		{ Finish(false, "no event for the one who quits"); return; }
 		std::printf("[co-op entry test] quits %d,%d: found=%u nowhere=0\n", first, second, unsigned(merc->identity().id()));
 		std::fflush(stdout);
 		return;
