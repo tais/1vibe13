@@ -13125,8 +13125,9 @@ without the fix the server ends with an error in H13 (`-aqta4oli`).
 
 In deep water nobody stands: a merc who stops there treads water, and that costs breath until they drown.
 The server's list of poses an order may start from did not have it, so every walk was refused. Four mercs
-trod water off D2 for twenty minutes and 6500 orders (`ja2-coop-sectors-mkdd4ccf`). They swim now, and a
-battle can be saved while somebody is in the water. An order to run is taken there too, as in stock: they
+trod water off D2 for twenty minutes and 6500 orders (`ja2-coop-sectors-mkdd4ccf`). They swim now
+(`-2n2gi78o`), and a battle can be saved while somebody is in the water. The probe had put them in that sea:
+west of D2 nobody can travel. A visit starts from a side that can be travelled now. An order to run is taken there too, as in stock: they
 swim, and run where it is dry. Crouching and lying down stay impossible in water, as in stock.
 
 Tests: `native_coop_move_preflight`, `native_tactical_checkpoint_readiness`.

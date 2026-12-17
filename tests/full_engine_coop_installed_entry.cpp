@@ -2834,7 +2834,16 @@ void PollScenarioTrigger()
 		// It stays on: the waiting decision remembers it.
 		if (ambush) gfAutoAmbush = TRUE;
 		if (scene) BeginSceneInTheSameMinute();
-		if (exists) PlaceGroupInSector(merc->deployment().groupId(), static_cast<INT16>(x > 1 ? x - 1 : x + 1), y, x, y, 0, TRUE);
+		// From a side one can travel in from: west of D2, say, is only sea.
+		INT16 fromX = static_cast<INT16>(x > 1 ? x - 1 : x + 1), fromY = y;
+		for (const auto [side, dx, dy] : {std::array<int, 3>{WEST_STRATEGIC_MOVE, -1, 0}, {EAST_STRATEGIC_MOVE, 1, 0},
+				{NORTH_STRATEGIC_MOVE, 0, -1}, {SOUTH_STRATEGIC_MOVE, 0, 1}})
+		{
+			if (SectorIsImpassable(static_cast<INT16>(SECTOR(x, y)), static_cast<UINT8>(side))) continue;
+			fromX = static_cast<INT16>(x + dx); fromY = static_cast<INT16>(y + dy);
+			break;
+		}
+		if (exists) PlaceGroupInSector(merc->deployment().groupId(), fromX, fromY, x, y, 0, TRUE);
 		std::printf("[co-op entry test] visit %u: sector=%d,%d map=%s exists=%u enemies=%u decision=%u\n", consumed, x, y, map,
 			exists ? 1u : 0u, static_cast<unsigned>(NumNonPlayerTeamMembersInSector(x, y, ENEMY_TEAM)),
 			DedicatedCoopArrivalDecisionPending() ? 1u : 0u);
