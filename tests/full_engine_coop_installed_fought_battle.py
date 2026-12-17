@@ -58,6 +58,7 @@ STEP = 8                # points: what a step costs at most on open ground, stan
 RESERVE = 40            # points kept when walking, so the merc can still react in the enemy's turn
 DOOR_LOCKED = 22        # the answer to a click on a locked door
 FORCE, FORCE_TRIES = 4, 12  # the door menu's boot
+DOOR_AGAIN = 8          # parts of the sector searched before a door that stayed shut is tried again
 INTERRUPT_SECONDS = 180 # one interrupt open for this long: nobody can end it
 PATIENCE = 2            # turns without a shot before anyone walks closer: the enemy usually comes
 FAR_WALK = 25           # tiles; more than a turn's points
@@ -198,7 +199,8 @@ class Fight:
         self.looked = set()         # search squares somebody has seen
         self.closed_off = set()     # search squares nobody could walk to
         self.doors = {}             # every door seen: its tile and whether it stood open then
-        self.tried = set()          # doors somebody went to open
+        self.tried = {}             # doors somebody went to open, and after how many searches
+        self.searched = 0
         self.last_seen = None       # (grid, turn) of the last enemy anyone saw
         self.turn = None
         self.columns = 1
@@ -356,10 +358,10 @@ class Fight:
                 return True
         return False
 
-    def stand_still(self, sender, merc):
+    def stand_still(self, sender, merc, still=0.6, within=30):
         """Wait until a walking merc stops; their state then, or None when the turn or the battle is over."""
         since, place = time.monotonic(), None
-        until = min(self.deadline, time.monotonic() + 30)
+        until = min(self.deadline, time.monotonic() + within)
         while time.monotonic() < until and not self.won():
             states = self.read()
             if states:
@@ -368,7 +370,7 @@ class Fight:
                     return None
                 if (now["world_x"], now["world_y"]) != place:
                     since, place = time.monotonic(), (now["world_x"], now["world_y"])
-                elif time.monotonic() - since > 0.6:
+                elif time.monotonic() - since > still:
                     return now
             time.sleep(0.05)
         return None
@@ -406,19 +408,24 @@ class Fight:
 
     def open_door(self, sender, merc, door):
         """Click on a door, as a player does: the first click walks there, the next one opens it. Only a door
-        somebody sees can be clicked, so to another one the merc walks first. A locked one is kicked in."""
-        kicks = 0
-        for attempt in range(5 + FORCE_TRIES):
+        somebody sees can be clicked, so to another one the merc walks first. A locked one is kicked in. An order
+        just when the merc turns or gets down is refused, so one refusal is not the end."""
+        kicks, walks, refusals = 0, 0, 0
+        for _ in range(5 + FORCE_TRIES):
             result = self.order(sender, "DOOR", *key(merc), door)
             if result == "locked" and kicks < FORCE_TRIES:
                 kicks += 1
                 result = self.order(sender, "DOOR_ACTION", *key(merc), door, FORCE)
                 self.record["kicks"] = self.record.get("kicks", 0) + (result == "applied")
-            if result == "not sent" and not attempt:
-                result = "applied" if self.walk(sender, merc, door, self.columns) else "refused"
+            if result == "not sent" and walks < 3:
+                walks += 1
+                result = "applied" if self.walk(sender, merc, door, self.columns) else "no way"
+            if result == "refused" and not refusals:
+                refusals, result = 1, "stale"
             if result not in ("applied", "stale"):
                 return False    # it holds, or there is no way to it
-            if self.stand_still(sender, merc) is None:
+            # Getting down and turning come before the first step: that is not yet the arrival.
+            if self.stand_still(sender, merc, still=2, within=90) is None:
                 return False
             if self.doors.get(door):
                 self.record["doors"] += 1
@@ -433,9 +440,11 @@ class Fight:
             self.looked |= {cell for cell, middle in middles.items()
                             if distance(columns, merc["grid"], middle) <= SEEN_WITHIN}
         cell = next_cell(columns, middles, self.looked | self.closed_off, mercs[0][1]["grid"])
-        door = next_door(columns, self.doors, self.tried, [merc["grid"] for _, merc in mercs])
+        self.searched += 1
+        left = {door for door, when in self.tried.items() if self.searched - when < DOOR_AGAIN}
+        door = next_door(columns, self.doors, left, [merc["grid"] for _, merc in mercs])
         if door and (cell is None or door[0] <= distance(columns, mercs[0][1]["grid"], middles[cell]) + CELL):
-            self.tried.add(door[2])
+            self.tried[door[2]] = self.searched
             if self.open_door(*mercs[door[1]], door[2]):
                 self.closed_off.clear()     # there may be a way now
             return
