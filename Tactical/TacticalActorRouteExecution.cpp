@@ -792,6 +792,26 @@ bool TacticalActorRouteExecution::returnInterruptedThrow(TacticalActor& actor)
 	return true;
 }
 
+bool TacticalActorRouteExecution::endInterruptedDoorAction(TacticalActor& actor)
+{
+	const auto& action = actor.pendingAction();
+	const auto& intent = actor.animationIntent();
+	const auto& activity = actor.animationActivity();
+	const auto& path = actor.pathing();
+	if (action.action() != MERC_OPENDOOR && action.action() != MERC_OPENSTRUCT) return false;
+	if (!IdleStance(actor.animationPlayback().state()) && !TacticalActorConditions::cowersOrLiesStill(actor)) return false;
+	// Getting up, turning and walking come before the door's own animation.
+	if (intent.hasPendingAnimation() || intent.hasSecondaryPendingAnimation() || intent.hasPendingStance() ||
+		intent.hasPendingDirection() || intent.continuesAfterStance() || activity.turningUntilDone() ||
+		activity.turningFromProneMode() != 0 || activity.nonInterruptible() || activity.gettingHit() ||
+		path.desiredDirection() != actor.position().direction() || actor.movement().delayed() ||
+		actor.movement().waitingForAction() || (path.pathIndex() < path.pathSize() && !haltedEnRoute(actor)))
+		return false;
+	actor.pendingAction().clearAction();
+	actor.runtime().worldObject.reset();
+	return true;
+}
+
 bool TacticalActorRouteExecution::endHaltedRoute(TacticalActor& actor)
 {
 	if (!haltedEnRoute(actor) && !haltedMidStride(actor)) return false;

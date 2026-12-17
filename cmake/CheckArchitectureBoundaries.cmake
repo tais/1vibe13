@@ -6030,6 +6030,14 @@ require_ordered_fragments(coop_door_action_command_source
   "!StartInteractiveObject(value.object.grid, value.object.structureId, soldier, value.direction))"
   "switch (BeginDedicatedCoopDoorAction(*soldier, *structure, value.direction, value.handleCode))")
 
+# A merc knocked down or interrupted in the middle of a kick never reaches the
+# keyframe that settles it; the server drops what is left, or no order is taken.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_cut_short_door_source)
+require_ordered_fragments(coop_cut_short_door_source
+  "A door action that was cut short must end once its merc is at rest"
+  "!gTacticalStatus.fAutoBandageMode)"
+  "TacticalActorRouteExecution::endInterruptedDoorAction(*merc))")
+
 # Fire modes: co-op runs the stock ChangeWeaponMode for a merc whose mode is
 # still the one its owner saw, the fire mode is replicated, and every co-op
 # "is the merc idle" check follows stock's meaning of the burst counter (1 while

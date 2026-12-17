@@ -1,4 +1,5 @@
 #include "move_diagnostic_capture.h"
+#include "TacticalActorAnimationTransitions.h"
 #include "TacticalActorRouteExecution.h"
 // Native pathfinding and MoveToGrid execution with inert animation pixels.
 // Reproduce the exhausted standing tile-wait seen in the closed co-op trace.
@@ -1230,6 +1231,24 @@ int main()
 			CHECK(actor.pendingAction().action() == MERC_OPENDOOR && actor.pendingAction().secondaryData() == object &&
 				actor.runtime().worldObject.active() && actor.animationPlayback().state() == KICK_DOOR,
 				"the kick is under way, with its door");
+			CHECK(!TacticalActorRouteExecution::endInterruptedDoorAction(actor) && actor.pendingAction().active(),
+				"a kick that still runs goes on");
+			// The merc falls in the middle of it, gets up and stands there. The kick never
+			// comes to its end, and as long as it is left the server takes no order.
+			(void)TacticalActorAnimationTransitions::initializeAnimation(actor, STANDING, 0, TRUE);
+			CHECK(actor.animationPlayback().state() == STANDING && GetJa2PendingTacticalCombatActions() == 0 &&
+				actor.pendingAction().active(), "nothing but the door action is left of it");
+			TacticalMoveDiagnostic refused;
+			CHECK(!TacticalActorRouteExecution::canBeginMoveToGrid(actor, object + 2 * WORLD_COLS + 1, WALKING, false, &refused) &&
+				refused.reason == TacticalMoveFailure::PendingAction, "what is left of the kick blocks every order");
+			actor.animationIntent().queueAnimation(KICK_DOOR);
+			CHECK(!TacticalActorRouteExecution::endInterruptedDoorAction(actor), "a merc who still gets up for the kick goes on");
+			actor.animationIntent().clearPendingAnimations();
+			CHECK(TacticalActorRouteExecution::endInterruptedDoorAction(actor) && !actor.pendingAction().active() &&
+				!actor.runtime().worldObject.active() && !TacticalActorRouteExecution::endInterruptedDoorAction(actor),
+				"the rest of a kick that was cut short goes once the merc is at rest");
+			CHECK(PrepareAuthoritativeDoorActionCommand(id, door, HANDLE_DOOR_FORCE, command) && applied(command),
+				"and the merc kicks again");
 			// Whoever walks up to it otherwise gets stock's door menu. A server has nobody
 			// to click it, and it stops the clock: the merc just stands there.
 			actor.animationPlayback().state() = STANDING;
