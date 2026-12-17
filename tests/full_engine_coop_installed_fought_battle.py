@@ -402,9 +402,13 @@ class Fight:
         return False
 
     def open_door(self, sender, merc, door):
-        """Click on a door, as a player does: the first click walks there, the next one opens it."""
-        for _ in range(4):
-            if self.order(sender, "DOOR", *key(merc), door) not in ("applied", "stale"):
+        """Click on a door, as a player does: the first click walks there, the next one opens it. Only a door
+        somebody sees can be clicked, so to another one the merc walks first."""
+        for attempt in range(5):
+            result = self.order(sender, "DOOR", *key(merc), door)
+            if result == "not sent" and not attempt:
+                result = "applied" if self.walk(sender, merc, door, self.columns) else "refused"
+            if result not in ("applied", "stale"):
                 return False    # locked, or no way to it
             if self.stand_still(sender, merc) is None:
                 return False

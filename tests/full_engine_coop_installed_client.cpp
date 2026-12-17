@@ -1657,9 +1657,8 @@ void ReplyDoor(std::uint64_t request, TacticalEntityId actor, std::int32_t grid,
 	if (!runtime.presentationView(presentation) || !presentation.snapshot) { ReplyControllerRejected(request, "door"); return; }
 	const auto view = ControllerView(presentation);
 	controller.synchronize(view);
-	if (!controller.selectActor(view, actor) || !controller.beginDoorSelection(view) || !controller.selectDoor(view, grid))
-	{ controller.cancelDoorSelection(); ReplyControllerRejected(request, "door"); return; }
-	const auto intent = controller.submitDoorOpenClose(view);
+	if (!controller.selectActor(view, actor)) { ReplyControllerRejected(request, "door"); return; }
+	const auto intent = controller.clickDoor(view, grid);
 	const auto* payload = std::get_if<CoopSession::DoorOpenCloseTacticalIntent>(&intent.payload);
 	if (!intent || intent.actor != actor || !payload || payload->baseGrid != grid) { ReplyControllerRejected(request, "door"); return; }
 	const auto result = runtime.sendIntent(intent.actor, intent.payload);

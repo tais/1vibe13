@@ -152,14 +152,17 @@ class FoughtBattleProbeTests(unittest.TestCase):
     def test_a_door_is_clicked_until_it_is_open(self):
         with mock.patch.object(fought, "_secured_marker_sectors", return_value=[]):
             for answers, opens_at, expected in ((["applied", "applied"], 2, True), (["applied", "refused"], 9, False),
-                                                (["applied"] * 4, 9, False)):
+                                                (["applied"] * 5, 9, False),
+                                                (["not sent", "applied"], 2, True), (["not sent"] * 2, 9, False)):
                 with self.subTest(answers=answers):
                     fight = fought.Fight([None, None], None, None, 600, {})
                     fight.order = mock.Mock(side_effect=answers)
+                    fight.walk = mock.Mock(return_value=True)
                     fight.stand_still = mock.Mock(side_effect=lambda *_: fight.doors.update(
                         {7: fight.order.call_count >= opens_at}) or {})
                     self.assertEqual(fight.open_door(0, _actor(0, 1), 7), expected)
                     self.assertEqual((fight.order.call_count, fight.record["doors"]), (len(answers), int(expected)))
+                    self.assertEqual(fight.walk.call_count, int(answers[0] == "not sent"))
 
 
 if __name__ == "__main__":
