@@ -1556,6 +1556,22 @@ int main()
 		("ja2-platform-legacy-" + std::to_string(
 			static_cast<unsigned long long>(SDL_GetTicksNS())));
 	std::error_code error;
+	// A new installation: neither the profiles' folder nor the player's is there.
+	const std::filesystem::path player = root / "Profiles" / "UserProfile";
+	{
+		vfs_init::VfsConfig fresh;
+		auto* const newPlayer = new vfs_init::Profile();
+		newPlayer->m_name = L"platform-legacy-new-player";
+		newPlayer->m_root = vfs::Path(player.generic_u8string());
+		newPlayer->m_writable = true;
+		fresh.addProfile(newPlayer, true);
+		bool opened = false;
+		try { opened = vfs_init::initVirtualFileSystem(fresh); }
+		catch (...) {}
+		Check(opened && std::filesystem::is_directory(player, error),
+			"a writable profile's missing folders are made");
+		vfs::CVirtualFileSystem::shutdownVFS();
+	}
 	std::filesystem::create_directories(root, error);
 	Check(!error, "temporary VFS root is available");
 
