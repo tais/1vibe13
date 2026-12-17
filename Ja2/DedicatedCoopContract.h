@@ -31,8 +31,8 @@ std::uint8_t CountDedicatedCoopExpiredContracts() noexcept;
 DedicatedCoopContractCode ExtendDedicatedCoopContract(TacticalEntityId merc, std::uint8_t length) noexcept;
 
 // Dismiss (fire) one merc: its whole inventory is left in its current sector
-// and the stock StrategicRemoveMerc removes it from the team, with no
-// departure prompt. Only on the strategic map.
+// (on the road: the one the squad left) and the stock StrategicRemoveMerc
+// removes it from the team, with no departure prompt. Only on the strategic map.
 DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId merc) noexcept;
 
 #endif

@@ -99,19 +99,24 @@ DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId identity) no
 		TacticalActor* const merc = identity.valid() ? ResolveJa2TacticalEntity(identity) : nullptr;
 		if (!merc || !merc->roster().active() || merc->roster().team() != OUR_TEAM ||
 			merc->identity().profile() == NO_PROFILE || merc->assignment().current() == IN_TRANSIT ||
-			merc->assignment().current() == ASSIGNMENT_POW || merc->deployment().isBetweenSectors() ||
+			merc->assignment().current() == ASSIGNMENT_POW ||
 			merc->employment().mercenaryType() == MERC_TYPE__EPC || merc->employment().mercenaryType() == MERC_TYPE__VEHICLE)
 			return Code::MercUnavailable;
+		// A merc on the road may go as well, as in stock; the gear stays in the sector
+		// the squad left. An ended contract holds the clock, so a squad that had to
+		// arrive first would never arrive.
 		merc->deployment().leaveHistoryCode() = HISTORY_MERC_FIRED;
 		// The unloaded-sector item drop needs an exact grid: without one it
 		// picks a random tile from render bounds that only a loaded world sets.
+		// Whoever landed in a quiet sector has not stood on any tile yet: their gear
+		// lies near the middle (loading the sector looks for a free tile there).
 		if (merc->deployment().strategicInsertionCode() != INSERTION_CODE_GRIDNO ||
 			TileIsOutOfBounds(merc->deployment().strategicInsertionData()))
 		{
 			const INT32 last = merc->position().gridNo();
-			if (TileIsOutOfBounds(last)) return Code::Failed;
 			merc->deployment().strategicInsertionCode() = INSERTION_CODE_GRIDNO;
-			merc->deployment().strategicInsertionData() = last;
+			merc->deployment().strategicInsertionData() = TileIsOutOfBounds(last)
+				? WORLD_ROWS / 2 * WORLD_COLS + WORLD_COLS / 2 : last;
 		}
 		HandleLeavingOfEquipmentInCurrentSector(merc->identity().id());
 		if (!StrategicRemoveMerc(merc)) return Code::Failed;

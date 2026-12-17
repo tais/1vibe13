@@ -6972,6 +6972,9 @@ What it found so far:
 - `ja2-coop-tour-2smfxurv` (`--doctor`) won 49 battles in 8 days and reached every stop of the
   default route up to Balime. It ended one sector before Meduna, in N6, on a mistake in the
   probe: it wanted to renew the contract of a merc who had died. The server doesn't ask that.
+- `ja2-coop-tour-k34mhxy8` (`--hire 2 --doctor`) won 46 battles in 8 days, with two hired mercs in
+  the squad, and reached every stop up to Balime. On the way to N5 a contract ended, and nobody
+  could be let go on the road. Fixed, see "A contract that ended on the road stopped the campaign".
 
 Shorter routes from Omerta have passed, each with a clean checkpoint at the end: Grumm and Orta
 (G1 H3 K4, `ja2-coop-tour-33f_j4tb`), Balime and Meduna (L12 N5 N4 N3, `-l9679on7`), Balime
@@ -12993,3 +12996,20 @@ whose equipment was paid for (`ja2-coop-after-defeat-e0rfka4s`: three of three).
 the first test fails; the old check gave the three cheapest mercs no equipment
 (`-sb0iax_v`). `full_engine_coop_installed_hiring.py` was adapted but not run: the campaign it starts
 from is gone.
+
+### A contract that ended on the road stopped the campaign
+
+An ended contract holds the clock until the players extend it or let the merc go. On the road the
+server refused to let anybody go, so when that merc would not stay either, the squad could not
+arrive and nothing could be decided any more. The long tour with two hired mercs ran into it on day 8
+(`ja2-coop-tour-k34mhxy8`). Stock's contract menu works on the road; the gear stays in the sector the
+squad left. It does now.
+
+Dismissing a merc who had landed in a quiet sector stopped the server: nobody had ever stood on a tile
+of that map, and the gear had no place to go. It now lies near the middle of the map, and loading the
+sector looks for a free tile there.
+
+Test: `full_engine_coop_installed_road_contract.py` (`ja2-coop-road-contract-pj6jffui`): a hired merc
+who landed in quiet A9 is dismissed there, another merc on the road to B9, the gear of both lies in A9
+and the other three arrive. Negative controls: with the old refusal the dismissal on the road fails
+(`-4xb478cx`); without a tile for the gear the server stops (`-eda0askz`).

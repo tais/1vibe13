@@ -5686,8 +5686,12 @@ require_ordered_fragments(coop_contract_source
   "if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;"
   "merc->deployment().leaveHistoryCode() = HISTORY_MERC_FIRED;"
   "merc->deployment().strategicInsertionCode() = INSERTION_CODE_GRIDNO;"
+  "? WORLD_ROWS / 2 * WORLD_COLS + WORLD_COLS / 2 : last;"
   "HandleLeavingOfEquipmentInCurrentSector(merc->identity().id());"
   "if (!StrategicRemoveMerc(merc)) return Code::Failed;")
+if(coop_contract_source MATCHES "isBetweenSectors")
+  message(FATAL_ERROR "An ended contract holds the clock, so a merc on the road must be dismissable, as in stock")
+endif()
 
 # Time leadership moves only by an explicit request: the leader hands the
 # controls to another ready player, anyone else takes them only while the

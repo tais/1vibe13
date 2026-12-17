@@ -103,6 +103,7 @@
 #include <fstream>
 #include <string>
 #include <vector>
+extern WorldItems gAllWorldItems;
 extern UINT32 guiArrived;
 extern UINT32 guiMilitiaArrived;
 
@@ -2656,6 +2657,8 @@ void PollMilitiaAttackSeed()
 //   doctor       on the map, every merc who lives is as fit as on the first day
 //                (a long tour has no week to lie in bed);
 //   faint        on the map, every merc who lives passes out;
+//   contracts N  on the map, every AIM merc's contract ends in N minutes;
+//   items X Y    on the map, what lies on the surface of that sector is counted;
 //   beset        on the map, a garrison of six and two army groups of five
 //                soldiers and five elites stand in the squad's own sector, as
 //                if they had come while nobody looked.
@@ -2671,7 +2674,8 @@ void PollScenarioTrigger()
 	input >> first >> second >> garrison >> ambush;
 	input.close();
 	const bool doctor = what == "doctor", faint = what == "faint", beset = what == "beset", visit = what == "visit";
-	const bool onMap = doctor || faint || beset || visit;
+	const bool contracts = what == "contracts", items = what == "items";
+	const bool onMap = doctor || faint || beset || visit || contracts || items;
 	if (DedicatedCoopArrivalDecisionPending() || DedicatedCoopBattleNoticePending()) return;
 	if (onMap ? IsJa2TacticalWorldLoaded() || GetCurrentScreen() != MAP_SCREEN || IsHeadlessPreBattleActive()
 			: !IsJa2TacticalWorldLoaded() || GetCurrentScreen() != GAME_SCREEN || GetJa2PendingTacticalCombatActions() != 0) return;
@@ -2685,6 +2689,28 @@ void PollScenarioTrigger()
 	}
 	static unsigned consumed = 0;
 	std::filesystem::rename(trigger, "scenario-trigger.consumed." + std::to_string(++consumed));
+	if (contracts || items)
+	{
+		unsigned found = 0, nowhere = 0;
+		for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; contracts && id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
+		{
+			auto* const actor = GetJa2SoldierRepository().resolve(id);
+			if (!actor || !actor->roster().active() || !actor->vitals().health() || actor->assignment().current() == IN_TRANSIT ||
+				actor->employment().mercenaryType() != MERC_TYPE__AIM_MERC) continue;
+			actor->employment().endTime() = static_cast<INT32>(GetWorldTotalMin()) + first;
+			++found;
+		}
+		if (const INT32 sector = items ? FindWorldItemSector(static_cast<INT16>(first), static_cast<INT16>(second), 0) : -1; sector != -1)
+			for (const auto& item : gAllWorldItems.Items[sector])
+				if (item.fExists)
+				{
+					found += item.object.ubNumberOfObjects;
+					nowhere += TileIsOutOfBounds(item.sGridNo) != FALSE;
+				}
+		std::printf("[co-op entry test] %s %d,%d: found=%u nowhere=%u\n", what.c_str(), first, second, found, nowhere);
+		std::fflush(stdout);
+		return;
+	}
 	if (doctor || faint)
 	{
 		if (merc) ReportHostiles("on the map", merc->deployment().sectorX(), merc->deployment().sectorY());
