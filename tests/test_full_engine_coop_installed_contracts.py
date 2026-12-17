@@ -22,6 +22,14 @@ class ContractProbeTests(unittest.TestCase):
         self.assertEqual(c.shaded_lines(dict(aim, life=c.OKLIFE - 1), 100000), extensions)
         self.assertEqual(c.shaded_lines(dict(aim, life=c.OKLIFE), 100000), 0)
 
+    def test_nobody_decides_about_the_dead_or_the_captured(self):
+        merc = {"contract_end_minutes": 600, "pending_hire": False, "assignment": 0}
+        roster = [dict(merc, actor=[3, 4]), dict(merc, actor=[1, 2], assignment=contracts.ASSIGNMENT_DEAD),
+                  dict(merc, actor=[2, 3], assignment=contracts.ASSIGNMENT_POW), dict(merc, actor=[4, 5], pending_hire=True),
+                  dict(merc, actor=[5, 6], contract_end_minutes=0), dict(merc, actor=[0, 1])]
+        self.assertEqual(contracts.due_contracts(roster, 599), [])
+        self.assertEqual(contracts.due_contracts(roster, 600), [[0, 1], [3, 4]])
+
     def test_actions_address_a_merc_by_slot_and_incarnation(self):
         self.assertEqual(contracts.packed([3, 11]), 3 | (11 << 16))
 

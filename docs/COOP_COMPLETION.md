@@ -6921,7 +6921,8 @@ to start at A9). Each stretch is one order on stock's map. Battles are entered f
 their decision and won with a seeded victory, or by fighting with `--fight-battles
 N`; scenes are skipped, notices acknowledged, and contracts that end are renewed. With
 `--doctor` the test host treats the wounded after every battle, so that four mercs last for
-the whole route. A stop that asks for anything else fails by name.
+the whole route. With `--hire N` a player first hires N AIM mercs, who join the squad. A
+stop that asks for anything else fails by name.
 
 The test host also reports how many people each loaded sector has and how many slots
 they take. The probe fails when a sector uses a dozen slots more than the fullest one so
@@ -6968,6 +6969,9 @@ What it found so far:
   could not save. Fixed, see "A squad that reached the enemy with nobody conscious".
 - `ja2-coop-tour-jsh39woo` (`--doctor`) won 12 battles and could not leave H12, where dead
   soldiers were still counted. Fixed, see "The dead kept a squad in the sector it had won".
+- `ja2-coop-tour-2smfxurv` (`--doctor`) won 49 battles in 8 days and reached every stop of the
+  default route up to Balime. It ended one sector before Meduna, in N6, on a mistake in the
+  probe: it wanted to renew the contract of a merc who had died. The server doesn't ask that.
 
 Shorter routes from Omerta have passed, each with a clean checkpoint at the end: Grumm and Orta
 (G1 H3 K4, `ja2-coop-tour-33f_j4tb`), Balime and Meduna (L12 N5 N4 N3, `-l9679on7`), Balime

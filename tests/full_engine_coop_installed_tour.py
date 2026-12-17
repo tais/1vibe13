@@ -8,7 +8,8 @@ the first streets of Meduna. Each stretch is one order on stock's map. Battles
 are entered from their decision and won (seeded, or by fighting with
 --fight-battles N), scenes are skipped, notices acknowledged, and a contract that
 ends is renewed by a week (by a day, or the merc dismissed, when the money or the
-merc says no). With --doctor the test host treats the wounded after every battle,
+merc says no). With --hire N a player hires N mercs from AIM after the first battle,
+and the trip waits until they have joined the squad. With --doctor the test host treats the wounded after every battle,
 so that four mercs last for the whole route. A stop that asks for something else
 fails by name: that is what this probe looks for. Queued Screen input, not
 physical OS input or pixels.
@@ -18,9 +19,13 @@ import json
 from pathlib import Path
 import re
 import tempfile
+import time
 
 import full_engine_coop_installed_contracts as contracts
-from full_engine_coop_installed_drassen_leg import A9, D13, Leg, drassen_leg, travel_leg
+from full_engine_coop_installed_drassen_leg import (
+    A9, D13, NOTICE_DECISION, STRATEGIC, Leg, acknowledge_notice, drassen_leg, pass_notice, travel_leg,
+)
+from full_engine_coop_installed_hiring import wait_snapshot
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
     client_command, free_loopback_port, installed_content_roots, log_text, make_private_directory, make_run_root,
@@ -52,6 +57,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--route", default=ROUTE, help="sectors to visit after Drassen, in order")
     parser.add_argument("--from-omerta", action="store_true", help="start the route at A9 instead of going to Drassen first")
     parser.add_argument("--doctor", action="store_true", help="the test host treats the wounded after every battle")
+    parser.add_argument("--hire", type=int, default=0, help="AIM mercs to hire after the first battle (0..2: the squad holds six)")
     parser.add_argument("--fight-battles", type=int, default=0)
     parser.add_argument("--battle-seconds", type=float, default=3600)
     args = parser.parse_args(argv)
@@ -61,6 +67,8 @@ def parse_arguments(argv=None):
         parser.error("a stretch's budget must be 60..7200 seconds")
     if not 0 <= args.fight_battles <= 40 or not 60 <= args.battle_seconds <= 14400:
         parser.error("0..40 battles of 60..14400 seconds can be fought")
+    if not 0 <= args.hire <= 2:
+        parser.error("the squad has room for 0..2 more mercs")
     try:
         args.route = [sector(name) for name in args.route.split()]
     except ValueError as error:
@@ -120,6 +128,36 @@ class TourLeg(Leg):
         return decided
 
 
+def reinforce(leg, wanted):
+    """The second player hires the mercs on the laptop; the clock runs until they have landed and joined the squad."""
+    from full_engine_coop_installed_after_defeat import close_laptop, hire_squad, landed  # both import the leg's module
+    steps = leg.evidence.setdefault("laptop", [])
+    receipts = leg.evidence["hires"] = hire_squad(leg, 1, wanted, steps)
+    close_laptop(leg, 1, steps)
+    actors, deadline, last_time = [receipt["actor"] for receipt in receipts], time.monotonic() + leg.timeout * 3, 0
+    while time.monotonic() < deadline:
+        snapshot = wait_snapshot(leg.probes, leg.guard, leg.timeout, lambda s: s["campaign"][0]["phase"] == STRATEGIC, leg.evidence)
+        campaign = snapshot["campaign"][0]
+        leader = next(index for index, value in enumerate(snapshot["campaign"]) if value["local_leader"])
+        rows = landed(snapshot["economy"][0], actors)
+        if campaign["arrival"]["decision"]:
+            if campaign["arrival"]["kind"] == NOTICE_DECISION:
+                pass_notice(leg, campaign["arrival"], 1 - leader)
+            else:
+                leg.enter_battle(campaign["arrival"], 1 - leader)
+                leg.win_here()
+        elif len(rows) == len(actors):
+            squads = [group for group in snapshot["groups"][0]["groups"] if [group["x"], group["y"]] == A9]
+            if len(squads) != 1 or any(row["group"] != [squads[0]["slot"], squads[0]["inc"]] for row in rows):
+                raise SmokeFailure(f"the hired mercs did not join the squad in A9: {rows} {squads}")
+            print(f"{len(rows)} hired merc(s) joined the squad after {campaign['world_seconds'] / 86400:.1f} days.", flush=True)
+            return
+        elif not contracts.skip_scene(leg.probes, leg.guard, 60, leg.evidence) and not acknowledge_notice(leg) and not campaign["compression_active"]:
+            last_time = contracts.press_run(leg.probes[leader], leg.guard, last_time, leg.evidence)
+        time.sleep(0.5)
+    raise SmokeFailure("the hired mercs never landed")
+
+
 def main(argv=None):
     args = parse_arguments(argv)
     fixture, client_exe = (path.resolve(strict=True) for path in (args.fixture_executable, args.client_executable))
@@ -153,6 +191,8 @@ def main(argv=None):
         leg.to_fight, leg.battle_seconds, leg.doctor = args.fight_battles, args.battle_seconds, args.doctor
         evidence["starter"] = leg.win_here()
         here = A9
+        if args.hire:
+            reinforce(leg, args.hire)
         if not args.from_omerta:
             drassen_leg(leg, args.leg_seconds)
             here = D13

@@ -23,6 +23,12 @@ class Route(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             tour.parse_arguments(["--route", "D15 X9"])
 
+    def test_the_squad_has_room_for_two_more(self):
+        self.assertEqual([tour.parse_arguments(line).hire for line in ([], ["--hire", "2"])], [0, 2])
+        for wrong in ("3", "-1"):
+            with self.subTest(wrong=wrong), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                tour.parse_arguments(["--hire", wrong])
+
     def test_the_doctor_comes_only_when_asked(self):
         self.assertEqual([tour.parse_arguments(line).doctor for line in ([], ["--doctor"])], [False, True])
         self.assertEqual(tour.DOCTOR.findall("[co-op entry test] doctor 1: treated=3\n[co-op entry test] doctor 2: treated=0\n"), ["3", "0"])

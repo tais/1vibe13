@@ -53,6 +53,7 @@ TIME_PAUSE, TIME_SIXTY_MINUTES, TIME_NATIVE_BLOCKED = 1, 4, 5
 FUNDS, SPACE, ONE_DAY, ONE_WEEK, TWO_WEEKS, DISMISS, CANCEL = range(7)
 CLOSED, MENU, QUESTION = 0, 1, 2
 OKLIFE = 15
+ASSIGNMENT_DEAD, ASSIGNMENT_POW = 57, 59  # Strategic/Assignments.h
 A9 = [9, 1]
 
 
@@ -211,14 +212,20 @@ def run_until_contracts_due(probes, guard, timeout, evidence):
     raise SmokeFailure("no starter contract ended within the timeout")
 
 
+def due_contracts(roster, now):
+    """The mercs whose contract has ended, as the server counts them: not the dead, captured or still on their way,
+    who stay in the list."""
+    return sorted(row["actor"] for row in roster if 0 < row["contract_end_minutes"] <= now and not row["pending_hire"] and
+                  row["assignment"] not in (ASSIGNMENT_DEAD, ASSIGNMENT_POW))
+
+
 def next_due(probe, guard, timeout):
     """A merc whose contract has ended, from the client's own replicated roster (None: none)."""
     deadline = time.monotonic() + timeout
     campaign = query(probe, "CAMPAIGN", "campaign", deadline, guard)
     economy = query(probe, "ECONOMY", "economy", deadline, guard)
     now = campaign["world_seconds"] // 60
-    due = sorted(row["actor"] for row in economy.get("roster", [])
-                 if 0 < row["contract_end_minutes"] <= now and not row["pending_hire"])
+    due = due_contracts(economy.get("roster", []), now)
     return due[0] if due else None
 
 
