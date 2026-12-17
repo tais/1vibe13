@@ -6030,6 +6030,14 @@ require_ordered_fragments(coop_door_action_command_source
   "!StartInteractiveObject(value.object.grid, value.object.structureId, soldier, value.direction))"
   "switch (BeginDedicatedCoopDoorAction(*soldier, *structure, value.direction, value.handleCode))")
 
+# A merc knocked down or interrupted in the middle of a kick never reaches the
+# keyframe that settles it; the server drops what is left, or no order is taken.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_cut_short_door_source)
+require_ordered_fragments(coop_cut_short_door_source
+  "A door action that was cut short must end once its merc is at rest"
+  "!gTacticalStatus.fAutoBandageMode)"
+  "TacticalActorRouteExecution::endInterruptedDoorAction(*merc))")
+
 # Fire modes: co-op runs the stock ChangeWeaponMode for a merc whose mode is
 # still the one its owner saw, the fire mode is replicated, and every co-op
 # "is the merc idle" check follows stock's meaning of the burst counter (1 while
@@ -6861,11 +6869,11 @@ require_ordered_fragments(coop_stock_door_screen_source
 # (stock's FindAdjacentGridEx inside the path probe scope) as an ordinary,
 # admitted move, after the door menu answer; once the merc that walked has
 # stood still at the door the client clicks it again, once, unless anything
-# else happened meanwhile.
+# else happened meanwhile. A door that goes out of sight on the way is kept.
 require_ordered_fragments(coop_stock_door_screen_source
   "A far door click must wait for the merc to stand at the door and then click it again, once"
   "void RefreshDoorArrival(const FullEngineCoopClientPresentationView& presentation,"
-  "door->open == PendingDoor.desiredOpen || Controller.selectedActor() != PendingDoor.merc ||"
+  "(door != nullptr && door->open == PendingDoor.desiredOpen) || Controller.selectedActor() != PendingDoor.merc ||"
   "view.outstandingCommandId != 0)"
   "if (now - PendingDoor.stillSince < DoorArrivalStillMs) return;"
   "if (!Controller.doorUsable(view, PendingDoor.grid))"

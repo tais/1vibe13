@@ -68,6 +68,11 @@ namespace TacticalActorRouteExecution
 	// throw began (it left the hand with the order, as a sighting's halt does).
 	// False when nothing was about to be thrown or the throw is under way.
 	bool returnInterruptedThrow(TacticalActor& actor);
+	// Drops a door action that never reached its keyframe: the merc fell, was
+	// hit or was interrupted while kicking the door or picking its lock, and is
+	// at rest again. Stock's next click wipes it; a server takes no order from a
+	// merc with an action under way. False while the action still runs.
+	bool endInterruptedDoorAction(TacticalActor& actor);
 	// Dedicated co-op admission and immediate execution revalidation. This
 	// checks a fresh ordinary route without changing actor, path policy or RNG;
 	// with exitGridPath, stock's exit-walk route, accepted only to an exit tile

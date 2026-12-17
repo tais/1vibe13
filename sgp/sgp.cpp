@@ -461,6 +461,9 @@ void ShutdownVirtualFileSystemBoundary()
 			if (!failure) failure = std::current_exception();
 		}
 	};
+	// The logger lets go of its files first: when the file system could not be
+	// started, it is stopped after this, and would close deleted ones.
+	cleanup([] { sgp::Logger::instance().shutdown(); });
 	cleanup([] { vfs::Log::flushDeleteAll(); });
 	cleanup([] {
 		vfs::FileLogger* const logger = vfslog;

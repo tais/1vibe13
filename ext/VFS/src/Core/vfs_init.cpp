@@ -42,6 +42,9 @@
 #include <vfs/Aspects/vfs_logging.h>
 #include <vfs/Aspects/vfs_settings.h>
 
+#include <filesystem>
+#include <system_error>
+
 /////////////////////////////////
 
 vfs_init::Location::Location()
@@ -266,6 +269,18 @@ bool vfs_init::initVirtualFileSystem(vfs_init::VfsConfig const& conf, bool repla
 		vfs::Path profileRoot = prof->m_root;
 
 		bool bIsWritable = prof->m_writable;
+		if(bIsWritable && !profileRoot.empty())
+		{
+			// A new installation has no player profile yet. Should this fail,
+			// opening the directory below says so.
+			std::error_code ignored;
+#ifdef WIN32
+			std::filesystem::create_directories(std::filesystem::path(profileRoot.c_wcs()), ignored);
+#else
+			std::filesystem::create_directories(
+				std::filesystem::path(vfs::String::as_utf8(profileRoot.c_wcs())), ignored);
+#endif
+		}
 
 		vfs::CProfileStack *pPS = pVFS->getProfileStack();
 		vfs::CVirtualProfile *pProf = pPS->getProfile(prof->m_name);

@@ -42,6 +42,9 @@
 #include "CampaignPackage.h"
 #include "GameContext.h"
 #include "SaveLoadGame.h"
+#include "SoldierRepository.h"
+#include "TacticalActor.h"
+#include "TacticalActorRouteExecution.h"
 #include "TacticalCommandHost.h"
 #include "TacticalWorldAdapter.h"
 #include "TacticalWorldObserverHost.h"
@@ -3888,6 +3891,16 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		std::printf("[dedicated] melee walk-up ended (%s)\n", why);
 		std::fflush(stdout);
 	}
+	// A merc knocked down or interrupted in the middle of kicking a door takes
+	// orders again once at rest. Auto-bandage opens its doors by itself.
+	if (IsJa2TacticalWorldLoaded() && !gTacticalStatus.fAutoBandageMode)
+		for (SoldierID id = gTacticalStatus.Team[gbPlayerNum].bFirstID; id <= gTacticalStatus.Team[gbPlayerNum].bLastID; ++id)
+			if (TacticalActor* const merc = GetJa2SoldierRepository().resolve(id); merc != nullptr && merc->roster().active() &&
+				merc->roster().inSector() && TacticalActorRouteExecution::endInterruptedDoorAction(*merc))
+			{
+				std::printf("[dedicated] door action ended halfway: merc=%u\n", unsigned(id.i));
+				std::fflush(stdout);
+			}
 	if (const char* failure = impl_->nativeAttack.failure())
 	{
 		impl_->fail(DedicatedCoopRuntimeError::InvalidState, "tactical.attack", failure);

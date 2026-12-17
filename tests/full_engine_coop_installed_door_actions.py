@@ -23,6 +23,7 @@ import re
 import tempfile
 import time
 
+from full_engine_coop_installed_aid_walk import ui_message_gone
 from full_engine_coop_installed_campaign import qualification_guard
 from full_engine_coop_installed_cursor import DOOR, click, cursor_reply, mouse_at, wait_cursor
 from full_engine_coop_installed_exit_grid import seed_victory
@@ -391,7 +392,8 @@ def main(argv=None):
         # (Handle Doors.cpp), on both clients. A click on the open door closes
         # it. The merc may still be finishing the animation; a click then is
         # refused, as stock ignores clicks while a merc is busy, so the player
-        # clicks again a moment later.
+        # clicks again a moment later. The refusal shows in stock's message box,
+        # and as in stock a click while it is up only takes it away.
         wait_door(probes, guard, deadline, seed["door"], True)
         refused = []
         for _ in range(20):
@@ -403,6 +405,7 @@ def main(argv=None):
             if opened.get("status") != 2 or opened.get("reason") not in (12, *TRANSIENT_REASONS):
                 raise SmokeFailure(f"the click on the unlocked door did not open it: {opened}")
             refused.append(opened)
+            ui_message_gone(probe, guard, deadline)
             time.sleep(0.5)
         else:
             raise SmokeFailure(f"the open door never closed: {refused}")

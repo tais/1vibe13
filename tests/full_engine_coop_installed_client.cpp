@@ -1645,6 +1645,33 @@ void ReplyDoorAction(std::uint64_t request, TacticalEntityId actor, std::int32_t
 	FlushReply();
 }
 
+// The click on a door in sight: the server walks the merc up to it, or opens or closes it.
+void ReplyDoor(std::uint64_t request, TacticalEntityId actor, std::int32_t grid, FullEngineCoopClientController& controller) noexcept
+{
+	controller.closeInventory();
+	controller.cancelAttackTargeting();
+	controller.cancelDestinationEntry();
+	controller.cancelDoorSelection();
+	auto& runtime = GetFullEngineCoopClientRuntime();
+	FullEngineCoopClientPresentationView presentation;
+	if (!runtime.presentationView(presentation) || !presentation.snapshot) { ReplyControllerRejected(request, "door"); return; }
+	const auto view = ControllerView(presentation);
+	controller.synchronize(view);
+	if (!controller.selectActor(view, actor)) { ReplyControllerRejected(request, "door"); return; }
+	const auto intent = controller.clickDoor(view, grid);
+	const auto* payload = std::get_if<CoopSession::DoorOpenCloseTacticalIntent>(&intent.payload);
+	if (!intent || intent.actor != actor || !payload || payload->baseGrid != grid) { ReplyControllerRejected(request, "door"); return; }
+	const auto result = runtime.sendIntent(intent.actor, intent.payload);
+	std::uint64_t command = 0;
+	FullEngineCoopClientPresentationView refreshed;
+	if (result == CoopSession::FullEngineCoopClientResult::Success && runtime.presentationView(refreshed))
+		command = refreshed.outstandingCommandId;
+	std::printf("%s{\"request\":%llu,\"kind\":\"door\",\"submitted\":%s,\"result\":%u,\"command\":%llu}", ReplyPrefix,
+		static_cast<unsigned long long>(request), result == CoopSession::FullEngineCoopClientResult::Success ? "true" : "false",
+		static_cast<unsigned>(result), static_cast<unsigned long long>(command));
+	FlushReply();
+}
+
 // One stock throw at a grid through the shipping controller.
 void ReplyThrow(std::uint64_t request, TacticalEntityId actor, std::int32_t grid, FullEngineCoopClientController& controller) noexcept
 {
@@ -5115,6 +5142,25 @@ private:
 			}
 			ReplyWeaponMode(request, TacticalEntityId{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])},
 				controller_);
+			return;
+		}
+		if (operation == "DOOR")
+		{
+			std::uint64_t values[3]{};
+			bool valid = true;
+			for (auto& value : values)
+			{
+				std::string_view token;
+				valid = valid && cursor.next(token) && ParseInteger(token, value);
+			}
+			if (!valid || !cursor.exhausted() || values[0] >= UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX ||
+				values[2] > static_cast<std::uint64_t>(INT32_MAX))
+			{
+				ReplyError(request, "malformed DOOR arguments");
+				return;
+			}
+			ReplyDoor(request, TacticalEntityId{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])},
+				static_cast<std::int32_t>(values[2]), controller_);
 			return;
 		}
 		if (operation == "DOOR_ACTION")
