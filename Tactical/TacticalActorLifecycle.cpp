@@ -157,6 +157,7 @@
 
 
 extern INT16 DirIncrementer[8];
+extern BOOLEAN gfDedicatedServer;
 
 bool TacticalActorLifecycle::create(TacticalActor& subject, UINT8 ubBodyType, SoldierID usSoldierID, UINT16 usState, bool preserveSavedIdle)
 {
@@ -250,7 +251,13 @@ bool TacticalActorLifecycle::create(TacticalActor& subject, UINT8 ubBodyType, So
 				 TacticalActorRouteExecution::haltedMidStride(subject)))
 			{
 				if (!TacticalActorAnimationTransitions::restoreSavedIdlePresentation(subject))
-					break;
+				{
+					// The server's campaign is loaded exactly or not at all. In a
+					// player's own game one odd frame must not cost the save (other
+					// animation files, say): there the pose begins anew.
+					if (gfDedicatedServer) break;
+					TacticalActorAnimationTransitions::initializeAnimation(subject, usState, 0, TRUE);
+				}
 			}
 			else if ( !IsJa2TacticalWorldLoaded() &&
 				 (usState == HOPFENCE || usState == JUMPWINDOWS ||

@@ -287,6 +287,27 @@ int main()
 		gTacticalStatus.uiFlags &= ~LOADING_SAVED_GAME;
 		gubAnimSurfaceIndex[REGMALE][STANDING] = RGMNOTHING_STD;
 	}
+	// A player's own game is never refused for such a record: the pose begins anew.
+	gfDedicatedServer = FALSE;
+	for (UINT16 pose : {UINT16(STANDING), UINT16(WALKING), UINT16(COWERING)})
+	for (unsigned fault = 0; fault < 2; ++fault)
+	{
+		std::printf("odd record in an ordinary game: pose %u fault %u\n", pose, fault);
+		seedPose(pose);
+		actor.movement().setOutOfActionPoints(pose == WALKING);
+		if (pose == COWERING) actor.status().flags() |= SOLDIER_COWERING;
+		if (fault == 0) actor.animationPlayback().code() = MAX_FRAMES_PER_ANIM;
+		if (fault == 1) actor.animationPlayback().frame() = video.usNumberOfObjects;
+		CHECK(diskRoundtrip(), "the odd record round-trips through the native disk format");
+		gTacticalStatus.uiFlags |= LOADING_SAVED_GAME;
+		CHECK(TacticalActorLifecycle::create(actor, REGMALE, SoldierID{0}, pose, true),
+			"one odd frame does not cost a player the save");
+		CHECK(actor.animationPlayback().state() == pose && actor.animationPlayback().code() == 1 &&
+			actor.animationPlayback().frame() < video.usNumberOfObjects,
+			"the pose begins anew on a frame that exists");
+		gTacticalStatus.uiFlags &= ~LOADING_SAVED_GAME;
+	}
+	gfDedicatedServer = TRUE;
 	// A merc halted mid-stride (stock no-AP-to-finish flag, no route left) is
 	// frozen on one moving frame like an idle pose: a load must not execute its
 	// next instruction either. The same walk without the flag keeps the

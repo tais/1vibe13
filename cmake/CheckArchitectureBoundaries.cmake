@@ -5153,6 +5153,12 @@ require_ordered_fragments(coop_halted_transition_source
   "bool TacticalActorAnimationTransitions::restoreSavedIdlePresentation(TacticalActor& subject)"
   "!TacticalActorConditions::cowersOrLiesStill(subject) &&")
 
+require_ordered_fragments(coop_halted_lifecycle_source
+  "The server must load a saved pose exactly or not at all, and an ordinary game must start an odd one anew"
+  "if (!TacticalActorAnimationTransitions::restoreSavedIdlePresentation(subject))"
+  "if (gfDedicatedServer) break"
+  "TacticalActorAnimationTransitions::initializeAnimation(subject, usState, 0, TRUE)")
+
 # 8.5/8.6: a stop in a battle waits for the checkpoint's whole preflight at a
 # quiet player turn, ends replication (never the native battle) and saves the
 # battle; a resume adopts a loaded battle as is, validated by the same policy,
