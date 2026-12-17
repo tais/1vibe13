@@ -1769,6 +1769,13 @@ _None currently open._
    durable-credential restore without second identity issuance, Move, aimed
    fire, and reload through authoritative movement/AP/damage deltas and Applied
    receipts.
+   The ordinary game has an opt-in installed-data run as well:
+   `tests/installed_single_player.py --executable <build>/installed_single_player
+   --installed-data-root <install>` (target `installed_single_player`, built by
+   name) plays it without a window, from the main menu through a new campaign,
+   four hired mercs, the landing in Omerta and its battle, with a quick save and
+   a quick load in the middle that must bring everybody back as saved, to the
+   victory. It takes about three minutes and only reads the installation.
    A separate installed-data independent-process smoke is absent from default
    CTest and registered only when both absolute cache paths
    `JA2_COOP_INSTALLED_SMOKE_EXECUTABLE` and
