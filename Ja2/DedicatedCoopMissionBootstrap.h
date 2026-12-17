@@ -94,20 +94,19 @@ enum class DedicatedCoopSectorEntryCode : std::uint8_t
 	GroupUnavailable,
 	UnsupportedGroup,
 	Busy,
-	HostilesPresent,
+	NobodyAble,
 	NativeRejected,
 	EntryFailed,
 	EnteredBattle
 };
 
 // Loads one player group's own sector (surface or underground) through the
-// ordinary strategic gate and native world loader. From the map a sector with
-// hostiles is refused: those are entered through native arrival and battle
-// decisions. `byExit`: the group just took stairs or a tunnel. Stock then loads
-// the level at once, enemies or not, without the pre-battle panel
-// (AllMercsWalkedToExitGrid); EnteredBattle says that enemies stand there.
+// ordinary strategic gate and native world loader: by the map's Tactical button
+// or because the group took stairs or a tunnel. As in stock the sector loads at
+// once, enemies or not, without the pre-battle panel; EnteredBattle says that
+// enemies stand there. NobodyAble: no squad merc there can act.
 DedicatedCoopSectorEntryCode
-EnterDedicatedCoopSector(StrategicGroupId group, bool byExit = false) noexcept;
+EnterDedicatedCoopSector(StrategicGroupId group) noexcept;
 
 // Bounded, non-sensitive state captured only to explain a failed initial actor
 // arrival. It deliberately contains no peer identity, token, filesystem path,

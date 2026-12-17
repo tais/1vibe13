@@ -1059,8 +1059,25 @@ const char* DedicatedCoopMissionBootstrapErrorName(
 	return "unknown dedicated co-op mission bootstrap error";
 }
 
+// Somebody the players can command there once the sector is loaded
+// (CountDedicatedCoopControllableActors): a patient, a trainer or an unconscious
+// squad alone can do nothing, and the loaded sector could not be left again.
+static bool AbleSquadMercInSector(INT16 x, INT16 y, INT8 z) noexcept
+{
+	for (SoldierID id = gTacticalStatus.Team[gbPlayerNum].bFirstID; id <= gTacticalStatus.Team[gbPlayerNum].bLastID; ++id)
+	{
+		const TacticalActor* const actor = GetJa2SoldierRepository().resolve(id);
+		if (!actor || !actor->roster().active() || actor->vitals().health() < OKLIFE || actor->deployment().isBetweenSectors() ||
+			actor->deployment().sectorX() != x || actor->deployment().sectorY() != y || actor->deployment().sectorZ() != z) continue;
+		const std::uint32_t flags = actor->status().flags();
+		if (DedicatedCoopEstablishedActorRoleEligible(actor->assignment().current() < ON_DUTY, (flags & SOLDIER_VEHICLE) != 0,
+				(flags & SOLDIER_DRIVER) != 0, (flags & SOLDIER_PASSENGER) != 0)) return true;
+	}
+	return false;
+}
+
 DedicatedCoopSectorEntryCode
-EnterDedicatedCoopSector(StrategicGroupId identity, bool byExit) noexcept
+EnterDedicatedCoopSector(StrategicGroupId identity) noexcept
 {
 	using Code = DedicatedCoopSectorEntryCode;
 	try
@@ -1080,12 +1097,13 @@ EnterDedicatedCoopSector(StrategicGroupId identity, bool byExit) noexcept
 		const INT8 z = static_cast<INT8>(group->ubSectorZ);
 		if (x < 1 || x > 16 || y < 1 || y > 16 || z < 0 || z > 3) return Code::GroupUnavailable;
 		const bool hostile = NumHostilesInSector(x, y, z) != 0;
-		if (hostile && !byExit) return Code::HostilesPresent;
+		if (!AbleSquadMercInSector(x, y, z)) return Code::NobodyAble;
 		// CanGoToTacticalInSector consults the canonical map selection as well as
 		// the requested coordinates; publish the group's own sector first.
 		ChangeSelectedMapSector(x, y, z);
 		if (!CanGoToTacticalInSector(x, y, static_cast<std::uint8_t>(z))) return Code::NativeRejected;
-		// As stock's AllMercsWalkedToExitGrid, before it loads the new level.
+		// Enemies or not, stock loads the sector at once, without the pre-battle panel: by its map
+		// button and on the stairs (AllMercsWalkedToExitGrid, which also clears this count first).
 		if (hostile) std::memset(&gTacticalStatus.bNumFoughtInBattle, 0, MAXTEAMS);
 		if (!SetCurrentWorldSector(x, y, z)) return Code::EntryFailed;
 		const bool enemies = NumEnemyInSector() != 0;

@@ -1640,7 +1640,7 @@ struct DedicatedCoopRuntime::Impl
 			{
 				const auto result = runtime.enterSector(request.group);
 				using Code = DedicatedCoopSectorEntryCode;
-				return {result == Code::Entered ? Outcome::Applied : result == Code::EntryFailed ? Outcome::Failed :
+				return {result == Code::Entered || result == Code::EnteredBattle ? Outcome::Applied : result == Code::EntryFailed ? Outcome::Failed :
 					result == Code::UnsupportedGroup ? Outcome::Unsupported : Outcome::NativeRejected,
 					static_cast<std::uint16_t>(result)};
 			}
@@ -4543,7 +4543,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			// sector loads (AllMercsHaveWalkedOffSector, surface).
 			if (edge)
 				WarpGameTime((GetWorldTotalMin() + 5) * 60 - GetWorldTotalSeconds(), WARPTIME_PROCESS_TARGET_TIME_FIRST);
-			const auto entered = enterSector(moved, !edge && !hideout);
+			const auto entered = enterSector(moved);
 			if (entered != DedicatedCoopSectorEntryCode::Entered &&
 				entered != DedicatedCoopSectorEntryCode::EnteredBattle && !impl_->fatal)
 			{
@@ -4603,7 +4603,7 @@ DedicatedCoopArrivalRetreatResult DedicatedCoopRuntime::retreatArrivalBattle(std
 	return result;
 }
 
-DedicatedCoopSectorEntryCode DedicatedCoopRuntime::enterSector(StrategicGroupId group, bool byExit) noexcept
+DedicatedCoopSectorEntryCode DedicatedCoopRuntime::enterSector(StrategicGroupId group) noexcept
 {
 	using Code = DedicatedCoopSectorEntryCode;
 	if (!impl_ || impl_->error != DedicatedCoopRuntimeError::None || !impl_->campaignEntered ||
@@ -4611,7 +4611,7 @@ DedicatedCoopSectorEntryCode DedicatedCoopRuntime::enterSector(StrategicGroupId 
 		!impl_->tactical || impl_->tactical->server.worldActive() || impl_->selfRetirementActive ||
 		impl_->arrivalDecisions.front())
 		return Code::HostUnavailable;
-	const Code result = EnterDedicatedCoopSector(group, byExit);
+	const Code result = EnterDedicatedCoopSector(group);
 	if (result == Code::EntryFailed)
 	{
 		impl_->fail(DedicatedCoopRuntimeError::MissionLaunchFailed, "campaign.enter-sector",
@@ -4620,8 +4620,8 @@ DedicatedCoopSectorEntryCode DedicatedCoopRuntime::enterSector(StrategicGroupId 
 	}
 	if (result != Code::Entered && result != Code::EnteredBattle) return result;
 	// Reuse fresh world observation and assignment/baseline admission. Without
-	// enemies the sector is secured on entry; below stairs that lead to them it
-	// takes a won battle first. The ordinary victory/return path applies.
+	// enemies the sector is secured on entry; with enemies it takes a won battle
+	// first. The ordinary victory/return path applies.
 	impl_->starterMission = StarterMissionState::WaitingForControllableActor;
 	impl_->minimumControllableActors = 1;
 	impl_->postCombatReturnArmed = true;

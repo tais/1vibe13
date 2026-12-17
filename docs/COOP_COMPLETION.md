@@ -8139,13 +8139,13 @@ button-down and acts on release over the same button, as stock's
 - **Tactical** replaces E then Enter. Stock goes to tactical in the selected
   sector when mercs are there and nothing holds the map
   (`AllowedToExitFromMapscreenTo`). Here the server loads the selected
-  squad's own sector for peaceful play (`EnterSector`), the same request E
-  then Enter sent. The squad is the one the team list selects (S2a), and an
+  squad's own sector (`EnterSector`), the same request E then Enter sent:
+  for peaceful play or, with enemies there, for the battle. The squad is the one the team list selects (S2a), and an
   underground level counts. It is disabled for a squad between sectors,
   with a destination, or in a vehicle; during an arrival decision; while a
   campaign request is in flight; and for a retired player. Any ready player
-  may use it, as the server allows; the server and the native rules still
-  decide whether the sector is free of hostiles. A route being plotted ends.
+  may use it, as the server allows; the server refuses it when nobody in the
+  sector can be commanded. A route being plotted ends.
 - **Laptop** replaces the H key. Stock opens the laptop, where AIM hires;
   here it opens the co-op hiring panel. Esc closes the panel (the H key also
   closed it). Laptop is disabled while the economy or AIM offers are not
@@ -12951,3 +12951,17 @@ negative control: the old rule leaves dead soldiers counted). `full_engine_coop_
 does it in the installed game with 26 enemies (`ja2-coop-own-sector-tdxklkdl`; with the old rule
 five dead still count and the squad's next order is refused, `-nqu2_s1i`). The tour had stopped
 on it in H12 (`ja2-coop-tour-jsh39woo`) and stood still in G12 (`-hijn47xu`).
+
+### A squad among the enemy could not fight
+
+A squad can find enemies in its own sector on the map, as after the fault above. It may not
+leave, and the server also refused stock's Tactical button, so that squad was stuck for good.
+Stock enters the sector and the battle begins; the server does so too now, above and below ground.
+
+When nobody in the sector can be commanded, for instance because the whole squad is unconscious,
+the server used to load the sector and stop. It refuses that now before it loads anything.
+
+Tests: `full_engine_coop_installed_own_sector.py`: an unconscious squad is refused, a squad among
+26 enemies may not travel, enters the battle, wins it (seeded) and travels on. Negative control:
+without the check the server stops at the button (`ja2-coop-own-sector-63abb491`). A squad that is
+only being treated or training takes the same refusal, but that was not tried separately.

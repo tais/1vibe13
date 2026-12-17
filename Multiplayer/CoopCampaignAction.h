@@ -299,8 +299,8 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 		return Outcome::Unavailable;
 	if (request.action == CoopCampaignAction::EnterSector)
 	{
-		// Load the group's own player-held sector for peaceful play, including an
-		// underground level. Native rules decide whether it is free of hostiles.
+		// Load the group's own sector, including an underground level: for peaceful
+		// play or, with enemies there, for the battle. Native rules decide.
 		if (!groups.available || status.arrival.decision) return Outcome::Unavailable;
 		for (std::size_t i = 0; i < groups.groupCount; ++i)
 		{

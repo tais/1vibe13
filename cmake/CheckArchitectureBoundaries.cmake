@@ -4673,14 +4673,14 @@ require_ordered_fragments(dedicated_live_strategic_release_slice
   "return TRUE;")
 
 extract_brace_bounded_slice(dedicated_live_runtime_code
-  "DedicatedCoopSectorEntryCode DedicatedCoopRuntime::enterSector(StrategicGroupId group, bool byExit) noexcept"
+  "DedicatedCoopSectorEntryCode DedicatedCoopRuntime::enterSector(StrategicGroupId group) noexcept"
   dedicated_live_peaceful_entry_slice "Cannot bound dedicated peaceful sector entry")
 require_ordered_fragments(dedicated_live_peaceful_entry_slice
   "Sector entry must start only from worldless strategic play and call a sector secured only without enemies in it"
   "impl_->starterMission != StarterMissionState::StrategicIdle || impl_->worldDraining"
   "impl_->tactical->server.worldActive()"
   "impl_->arrivalDecisions.front()"
-  "EnterDedicatedCoopSector(group, byExit)"
+  "EnterDedicatedCoopSector(group)"
   "impl_->starterMission = StarterMissionState::WaitingForControllableActor"
   "impl_->postCombatReturnArmed = true"
   "impl_->sectorSecuredByEntry = result == Code::Entered")
@@ -4691,15 +4691,17 @@ require_ordered_fragments(dedicated_live_runtime_code
   "bool OnlyBloodcatsToBeat() noexcept" "HostileBloodcatsPresent() != FALSE" "BLOODCAT_PLACEMENT_STATIC"
   "if (bloodcatBattle && HostileBloodcatsPresent() != FALSE) evidence.enemiesRemaining = true"
   "impl_->bloodcatBattle = !impl_->sectorSecuredByEntry && OnlyBloodcatsToBeat()")
-# Stairs lead to enemies too, as in stock: the way to the queen's bunker, Tixa's
-# dungeon and the cellars of Orta. Only the map's own button refuses them.
+# The map's button and the stairs lead to enemies too, as in stock: the way to the
+# queen's bunker, Tixa's dungeon and the cellars of Orta, and a squad that finds
+# itself among the enemy fights its way out. A sector in which nobody can act is
+# refused before it loads: it could not be left again.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMissionBootstrap.cpp" coop_sector_entry_source)
 extract_brace_bounded_slice(coop_sector_entry_source
-  "EnterDedicatedCoopSector(StrategicGroupId identity, bool byExit) noexcept\n"
+  "EnterDedicatedCoopSector(StrategicGroupId identity) noexcept\n"
   coop_sector_entry_slice "Cannot bound the co-op sector entry")
 require_ordered_fragments(coop_sector_entry_slice
-  "A squad that takes stairs must walk into the enemies below, as in stock; from the map a hostile sector stays refused"
-  "if (hostile && !byExit) return Code::HostilesPresent"
+  "A squad must walk into the enemies of its own sector, as in stock, and only where somebody can act"
+  "if (!AbleSquadMercInSector(x, y, z)) return Code::NobodyAble"
   "SetCurrentWorldSector(x, y, z)"
   "(enemies && !hostile)"
   "QUOTE_ENEMY_PRESENCE"
@@ -9410,7 +9412,7 @@ require_ordered_fragments(coop_map_edge_runtime_source
   "const auto travel = StartDedicatedCoopTravel(plan.group, plan.x, plan.y);"
   "const auto relocated = ApplyDedicatedCoopExitGridRelocation(impl_->exitGrid, moved);"
   "WarpGameTime((GetWorldTotalMin() + 5) * 60 - GetWorldTotalSeconds(), WARPTIME_PROCESS_TARGET_TIME_FIRST);"
-  "const auto entered = enterSector(moved, !edge && !hideout);")
+  "const auto entered = enterSector(moved);")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignAction.h" coop_map_edge_action_source)
 require_ordered_fragments(coop_map_edge_action_source
   "ExitSector must name the exact group and the sector across one edge"
@@ -22599,7 +22601,7 @@ require_ordered_fragments(dedicated_live_runtime_pump_slice
   "impl_->checkpointNow(context, true)"
   "impl_->starterMission = StarterMissionState::StrategicIdle"
   "ApplyDedicatedCoopExitGridRelocation(impl_->exitGrid, moved)"
-  "enterSector(moved, !edge && !hideout)")
+  "enterSector(moved)")
 require_ordered_fragments(campaign_action_native_boundary
   "Return-to-map must only record an exact secured-sector request; the frame loop unloads after delivery"
   "request.action == Action::ReturnToMap"

@@ -223,6 +223,28 @@ void SeedColdCohort(bool capture)
 	cohortSeedTime = std::chrono::steady_clock::now();
 }
 
+// Who stock's strategic layer counts in a sector (NumHostilesInSector), and where they come from.
+void ReportHostiles(const char* when, int x, int y)
+{
+	const SECTORINFO& sector = SectorInfo[SECTOR(x, y)];
+	std::printf("[co-op entry test] hostiles %s: sector=%d,%d total=%u garrison=%u/%u/%u robots=%u jeeps=%u tanks=%u creatures=%u", when, x, y,
+		unsigned(NumHostilesInSector(INT16(x), INT16(y), 0)), unsigned(sector.ubNumAdmins), unsigned(sector.ubNumTroops), unsigned(sector.ubNumElites),
+		unsigned(sector.ubNumRobots), unsigned(sector.ubNumJeeps), unsigned(sector.ubNumTanks), unsigned(sector.ubNumCreatures));
+	for (const GROUP* group = gpGroupList; group; group = group->next)
+		if (group->usGroupTeam != OUR_TEAM && group->usGroupTeam != MILITIA_TEAM && !group->fVehicle && group->ubSectorX == x && group->ubSectorY == y)
+		{
+			std::printf("; group %u team=%u size=%u between=%d from=%u,%u to=%u,%u", unsigned(group->ubGroupID), unsigned(group->usGroupTeam),
+				unsigned(group->ubGroupSize), int(group->fBetweenSectors), unsigned(group->ubPrevX), unsigned(group->ubPrevY), unsigned(group->ubNextX), unsigned(group->ubNextY));
+			if (const auto* army = group->pEnemyGroup)
+				std::printf(" army=%u/%u/%u robots=%u jeeps=%u tanks=%u fighting=%u/%u/%u/%u/%u/%u intention=%u", unsigned(army->ubNumAdmins), unsigned(army->ubNumTroops),
+					unsigned(army->ubNumElites), unsigned(army->ubNumRobots), unsigned(army->ubNumJeeps), unsigned(army->ubNumTanks),
+					unsigned(army->ubAdminsInBattle), unsigned(army->ubTroopsInBattle), unsigned(army->ubElitesInBattle), unsigned(army->ubRobotsInBattle),
+					unsigned(army->ubJeepsInBattle), unsigned(army->ubTanksInBattle), unsigned(army->ubIntention));
+		}
+	std::printf("\n");
+	std::fflush(stdout);
+}
+
 // Read-only map facts for exit-grid probes: once per newly loaded world, the
 // first exit-grid tile per destination in that sector.
 void ReportLoadedWorldExitGrids()
@@ -251,6 +273,7 @@ void ReportLoadedWorldExitGrids()
 			{ ++named; if (actor->roster().team() < MAXTEAMS) ++teams[actor->roster().team()]; }
 	std::printf("[co-op entry test] people slots=%zu named=%zu ours=%zu enemies=%zu creatures=%zu militia=%zu civilians=%zu\n",
 		Ja2ActiveTacticalActorSlotCount(), named, teams[OUR_TEAM], teams[ENEMY_TEAM], teams[CREATURE_TEAM], teams[MILITIA_TEAM], teams[CIV_TEAM]);
+	if (world.sector.z == 0) ReportHostiles("on entry", world.sector.x, world.sector.y);
 	for (const auto& exit : exits)
 		std::printf("[co-op entry test] exit-grid source=%d destination=%d,%d,%d grid=%d\n",
 			exit[0], exit[1], exit[2], exit[3], exit[4]);
@@ -2629,7 +2652,13 @@ void PollMilitiaAttackSeed()
 //   stand GRID SLOT  that merc stands on that tile of the secured sector;
 //   queen-flees  the queen leaves the palace by the stairs, as when her turn's
 //                action is AI_ACTION_TRAVERSE_DOWN;
-//   kill PROFILE a merc's hit kills that person, as stock's attack code does.
+//   kill PROFILE a merc's hit kills that person, as stock's attack code does;
+//   doctor       on the map, every merc who lives is as fit as on the first day
+//                (a long tour has no week to lie in bed);
+//   faint        on the map, every merc who lives passes out;
+//   beset        on the map, a garrison of six and two army groups of five
+//                soldiers and five elites stand in the squad's own sector, as
+//                if they had come while nobody looked.
 // Looked at again while the campaign is busy.
 void PollScenarioTrigger()
 {
@@ -2641,22 +2670,50 @@ void PollScenarioTrigger()
 	if (!(input >> magic >> what) || magic != "JA2_COOP_SCENARIO_V1") { Finish(false, "invalid scenario trigger"); return; }
 	input >> first >> second >> garrison >> ambush;
 	input.close();
-	const bool visit = what == "visit";
+	const bool doctor = what == "doctor", faint = what == "faint", beset = what == "beset", visit = what == "visit";
+	const bool onMap = doctor || faint || beset || visit;
 	if (DedicatedCoopArrivalDecisionPending() || DedicatedCoopBattleNoticePending()) return;
-	if (visit ? IsJa2TacticalWorldLoaded() || GetCurrentScreen() != MAP_SCREEN || IsHeadlessPreBattleActive()
+	if (onMap ? IsJa2TacticalWorldLoaded() || GetCurrentScreen() != MAP_SCREEN || IsHeadlessPreBattleActive()
 			: !IsJa2TacticalWorldLoaded() || GetCurrentScreen() != GAME_SCREEN || GetJa2PendingTacticalCombatActions() != 0) return;
 	TacticalActor* merc = nullptr;
 	for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID && !merc; ++id)
 	{
 		auto* const actor = GetJa2SoldierRepository().resolve(id);
 		if (actor && actor->roster().active() && actor->vitals().health() >= OKLIFE && actor->assignment().current() < ON_DUTY &&
-			!actor->deployment().isBetweenSectors() && actor->deployment().groupId() && (visit || actor->roster().inSector()))
+			!actor->deployment().isBetweenSectors() && actor->deployment().groupId() && (onMap || actor->roster().inSector()))
 			merc = actor;
 	}
 	static unsigned consumed = 0;
 	std::filesystem::rename(trigger, "scenario-trigger.consumed." + std::to_string(++consumed));
+	if (doctor || faint)
+	{
+		if (merc) ReportHostiles("on the map", merc->deployment().sectorX(), merc->deployment().sectorY());
+		unsigned treated = 0;
+		for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
+		{
+			auto* const actor = GetJa2SoldierRepository().resolve(id);
+			if (!actor || !actor->roster().active() || !actor->vitals().health() || (actor->status().flags() & SOLDIER_VEHICLE) ||
+				actor->assignment().current() == IN_TRANSIT || actor->assignment().current() == ASSIGNMENT_POW) continue;
+			const INT8 health = faint ? static_cast<INT8>(OKLIFE - 1) : actor->vitals().maximumHealth();
+			treated += actor->vitals().health() != health || actor->vitals().bleeding();
+			actor->vitals().health() = health;
+			actor->vitals().bleeding() = 0;
+		}
+		std::printf("[co-op entry test] %s %u: treated=%u\n", what.c_str(), consumed, treated);
+		std::fflush(stdout);
+		return;
+	}
 	if (!merc) { Finish(false, "no merc for the scenario"); return; }
-	if (visit)
+	if (beset)
+	{
+		const INT16 x = merc->deployment().sectorX(), y = merc->deployment().sectorY();
+		SectorInfo[SECTOR(x, y)].ubNumTroops = 6;
+		for (int group = 0; group < 2; ++group)
+			if (!CreateNewEnemyGroupDepartingFromSector(SECTOR(x, y), 0, 5, 5, 0, 0, 0)) { Finish(false, "no army group for the scenario"); return; }
+		gGameExternalOptions.gfAllowReinforcements = FALSE;
+		ReportHostiles("beset", x, y);
+	}
+	else if (visit)
 	{
 		if (first < 1 || first > 16 || second < 1 || second > 16) { Finish(false, "invalid sector to visit"); return; }
 		const INT16 x = static_cast<INT16>(first), y = static_cast<INT16>(second);
@@ -2889,6 +2946,7 @@ void PollControlledBattleTrigger()
 		std::printf("[co-op controlled battle] seeded outcome=starter-victory world=%llu turn=%llu enemies=%zu; awaiting native return\n",
 			static_cast<unsigned long long>(world.worldGeneration), static_cast<unsigned long long>(world.turnSerial), enemies.size());
 		std::fflush(stdout);
+		if (world.sector.z == 0) ReportHostiles("after the seeded win", world.sector.x, world.sector.y);
 		return;
 	}
 	const bool capture = controlledBattle == ControlledBattle::Capture;
@@ -3356,6 +3414,9 @@ void FullEngineCoopInstalledTestGameLoop()
 		// No seed mutation: the resumed campaign plays as shipped; only the
 		// read-only observers (e.g. JA2_COOP_ENTRY_SECTOR_MARKER=find) run.
 		std::printf("[co-op entry test] plain resume; no seed\n"); std::fflush(stdout);
+		for (const GROUP* group = gpGroupList; group; group = group->next)
+			if (group->usGroupTeam == OUR_TEAM && group->ubGroupSize && !group->fBetweenSectors && group->ubSectorZ == 0)
+				ReportHostiles("on resume", group->ubSectorX, group->ubSectorY);
 		return;
 	}
 	if (GetDedicatedServerOptions().campaignAction != DedicatedCampaignAction::Create)

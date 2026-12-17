@@ -38,9 +38,9 @@ public:
 
 	// Stock's Tactical button under the map (S3e), which replaced E and Enter:
 	// stock goes to tactical in the selected sector; here the server loads the
-	// selected squad's own sector (underground included) for peaceful play.
-	// Any ready player may; the server and the native rules decide whether the
-	// sector is free of hostiles.
+	// selected squad's own sector (underground included), for peaceful play or,
+	// with enemies there, for the battle. Any ready player may; the server and
+	// the native rules decide.
 	bool tacticalAvailable(const CoopSession::CoopCampaignStatus* status,
 		const CoopSession::CoopCampaignGroups* groups, bool enabled, bool pending) noexcept
 	{

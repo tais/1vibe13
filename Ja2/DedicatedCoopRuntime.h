@@ -97,7 +97,7 @@ public:
 		NativePreBattleDeployment deployment) noexcept;
 	DedicatedCoopArrivalRetreatResult retreatArrivalBattle(std::uint64_t decision) noexcept;
 	// Loads a group's own hostile-free sector for peaceful play (secured on entry).
-	DedicatedCoopSectorEntryCode enterSector(StrategicGroupId group, bool byExit = false) noexcept;
+	DedicatedCoopSectorEntryCode enterSector(StrategicGroupId group) noexcept;
 	bool shutdownAtCommittedBoundary(GameContext& context) noexcept;
 	bool detachTacticalComposition() noexcept;
 	void stopAdmissionTransport() noexcept;
