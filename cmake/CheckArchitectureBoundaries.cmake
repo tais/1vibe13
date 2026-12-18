@@ -5279,6 +5279,22 @@ require_ordered_fragments(coop_battle_readiness_source
   "std::uint32_t ActorHazards(const TacticalActor& actor, std::uint8_t actingTeam) noexcept"
   "(movement.reservedGrid() != NOWHERE && actor.roster().inSector())"
   "add(Hazard::RouteContinuation);")
+# A stop right after a warp that skipped events (stock's auto-bandage) saves a
+# landing overdue. Refusing it made the save unresumable; the server books an
+# overdue landing again for the next minute.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMissionPolicy.h" coop_overdue_landing_policy_source)
+extract_brace_bounded_slice(coop_overdue_landing_policy_source
+  "const DedicatedCoopPendingAimHireEvidence& evidence) noexcept"
+  coop_overdue_landing_policy_slice
+  "Cannot bound the pending AIM hire resume rule")
+require_ordered_fragments(coop_overdue_landing_policy_slice
+  "A saved landing behind the clock must be resumed"
+  "evidence.arrivalMinute > std::numeric_limits<std::uint32_t>::max() / 60u ||"
+  "A landing behind the clock is resumed as it was saved."
+  "PostponeDedicatedCoopAimLanding")
+if(coop_overdue_landing_policy_slice MATCHES "arrivalMinute \\* 60u < evidence\\.worldSeconds")
+  message(FATAL_ERROR "A saved landing behind the clock must not make the save unresumable")
+endif()
 
 # 8.2: a save of a loaded battle must not advance the campaign stream (the
 # reachability marking inside it draws from a private stream), and a dedicated

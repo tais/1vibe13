@@ -1285,6 +1285,24 @@ void PollAimLandingSeed()
 			unsigned(loaded && (IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector)));
 		std::fflush(stdout);
 	}
+	// JA2_COOP_ENTRY_AIM_LANDING_OVERDUE=1: once the landing waits on the quiet
+	// map, the clock jumps past it without running events, as at the end of
+	// stock's auto-bandage. A stop then saves the landing overdue.
+	static bool overdue = false;
+	if (!overdue && std::getenv("JA2_COOP_ENTRY_AIM_LANDING_OVERDUE") && !battle && !beside &&
+		gMercProfiles[actor->identity().profile()].bMercStatus == MERC_HIRED_BUT_NOT_ARRIVED_YET &&
+		actor->deployment().arrivalTime() == bookedMinute && bookedMinute > GetWorldTotalMin() &&
+		!IsJa2TacticalWorldLoaded() && IsDedicatedCoopStarterMissionMapReady() && GamePaused() &&
+		delayedHires(actor->identity().id().i) == 1)
+	{
+		overdue = true;
+		const UINT32 before = GetWorldTotalMin();
+		WarpGameTime((bookedMinute + 3) * NUM_SEC_IN_MIN - GetWorldTotalSeconds(), WARPTIME_NO_PROCESSING_OF_EVENTS);
+		std::printf("[co-op entry test] aim landing overdue: actor=%u:%u; arrival=%u; minute=%u->%u; events=%u\n",
+			unsigned(hired.slot), unsigned(hired.incarnation), unsigned(bookedMinute), unsigned(before),
+			unsigned(GetWorldTotalMin()), delayedHires(actor->identity().id().i));
+		std::fflush(stdout);
+	}
 	// Landed: out of transit, in a squad and a group, with stock's contract.
 	if (actor->assignment().current() >= ON_DUTY || !actor->deployment().groupId() ||
 		gMercProfiles[actor->identity().profile()].bMercStatus == MERC_HIRED_BUT_NOT_ARRIVED_YET) return;

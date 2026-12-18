@@ -124,6 +124,35 @@ class AimLandingProbeTests(unittest.TestCase):
         self.assertTrue(any("exactly one landing after the resume, found 0" in problem
                             for problem in landing.resumed_landing_problems(before_stop, resumed.split("\n")[0])))
 
+    def test_an_overdue_landing_across_a_resume_is_booked_again_and_lands_once(self):
+        before = log().split("\n")
+        before_stop = "\n".join(line for line in before if "AIM merc landed" not in line and "settled" not in line)
+        before_stop += ("[co-op entry test] aim landing overdue: actor=4:11; arrival=1862; minute=1861->1865; "
+                        "events=1\n")
+        rebooked = WAIT.format(reason="next minute", x=9, y=1, world="0,0,-1", before=1862, after=1866)
+        landed = LANDED.format(path="map", x=9, y=1, minute=1866, end=landing.stock_contract_end(1866, 7),
+                               world="0,0,-1")
+        resumed = "[dedicated] co-op campaign resumed; admission listening on 127.0.0.1:1\n" + rebooked + "\n" + landed + "\n"
+        self.assertEqual(landing.resumed_landing_problems(before_stop, resumed, overdue=True), [])
+        self.assertEqual(landing.check_landing("map", resumed, before_stop, overdue=True), [])
+        # Without the overdue flag the same logs break the plain rule (landed late, waited again).
+        self.assertTrue(landing.resumed_landing_problems(before_stop, resumed))
+        unbooked = "[dedicated] co-op campaign resumed; admission listening on 127.0.0.1:1\n" + landed + "\n"
+        self.assertTrue(any("not booked again once" in problem for problem in
+                            landing.resumed_landing_problems(before_stop, unbooked, overdue=True)))
+        elsewhen = resumed.replace("minute=1866; contract-end=", "minute=1867; contract-end=")
+        self.assertTrue(any("not the rebooked 1866" in problem for problem in
+                            landing.resumed_landing_problems(before_stop, elsewhen, overdue=True)))
+        no_jump = "\n".join(line for line in before_stop.split("\n") if "aim landing overdue" not in line)
+        self.assertTrue(any("did not move the clock" in problem for problem in
+                            landing.resumed_landing_problems(no_jump, resumed, overdue=True)))
+
+    def test_overdue_needs_the_resume(self):
+        self.assertTrue(landing.parse_arguments(["--resume-before-landing", "--overdue"]).overdue)
+        import contextlib, io
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            landing.parse_arguments(["--overdue"])
+
     def test_waits_must_book_one_landing_later_each_time(self):
         jumbled = [("map", 1861, 1862, "9,1,0"), ("map", 1863, 1864, "9,1,0")]
         self.assertTrue(any("one after the other" in problem

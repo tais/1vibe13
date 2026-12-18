@@ -370,9 +370,9 @@ void TestPendingAimHirePolicy()
 	actor.worldSeconds = actor.arrivalMinute * 60;
 	Check(DedicatedCoopPendingAimHireEligible(actor),
 		"a precisely due pending hire can remain paused without executing its event");
-	++actor.worldSeconds;
-	Check(!DedicatedCoopPendingAimHireEligible(actor),
-		"overdue pending hires cannot be silently resumed past their native callback boundary");
+	actor.worldSeconds += 3 * 60;
+	Check(DedicatedCoopPendingAimHireEligible(actor),
+		"an overdue pending hire resumes as saved: the server books it again for the next minute");
 	actor = valid;
 	actor.contractDays = 14;
 	actor.contractEndMinute += 7 * 1440;

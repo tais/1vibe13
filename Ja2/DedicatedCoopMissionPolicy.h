@@ -205,9 +205,12 @@ inline constexpr bool DedicatedCoopPendingAimHireEligible(
 		evidence.z != 0 || evidence.x != evidence.landingX || evidence.y != evidence.landingY ||
 		evidence.arrivalMinute == 0 ||
 		evidence.arrivalMinute > std::numeric_limits<std::uint32_t>::max() / 60u ||
-		evidence.arrivalMinute * 60u < evidence.worldSeconds ||
 		evidence.arrivalEvents != 1 || evidence.matchingArrivalEvents != 1)
 		return false;
+	// A landing behind the clock is resumed as it was saved. A warp that skips
+	// events (stock's auto-bandage, autoresolve) leaves it overdue, and a stop
+	// right after saves it so; stock runs it at the next tick, where the server
+	// books it again for the next minute (PostponeDedicatedCoopAimLanding).
 	// Native pre-arrival contracts use the hire day's midnight plus days+1.
 	// A normal flight is either later that day or on the following morning.
 	const std::uint64_t arrival = evidence.arrivalMinute;

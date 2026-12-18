@@ -31,7 +31,11 @@ running (the map wait was settled on the map, not left to send them back).
 --resume-before-landing (map path only): once the landing waits on the map,
 both clients and the server stop; a plain resume of that checkpoint must take
 the waiting landing (the resume's pending-hire rule), and the merc lands once
-the time leader runs the clock, as without the stop.
+the time leader runs the clock, as without the stop. With --overdue the test host
+first moves the clock past the waiting landing without running events, as stock's
+auto-bandage does at its end, so the stop saves the landing overdue: the resume
+must take it, and the merc lands once, at the next minute after the time leader
+runs the clock (the server books an overdue landing again).
 
 Seeded hire and landing time; controller input, not physical OS input or
 painted pixels.
@@ -103,6 +107,9 @@ LANDED = re.compile(
     r"\[dedicated\] AIM merc landed: path=(?P<path>[\w-]+); actor=(?P<slot>\d+):(?P<incarnation>\d+); "
     r"landing=(?P<x>\d+),(?P<y>\d+); group=(?P<group>\d+):(?P<group_incarnation>\d+); minute=(?P<minute>\d+); "
     r"contract-end=(?P<end>\d+); world=(?P<wx>-?\d+),(?P<wy>-?\d+),(?P<wz>-?\d+)")
+OVERDUE = re.compile(
+    r"\[co-op entry test\] aim landing overdue: actor=(?P<slot>\d+):(?P<incarnation>\d+); arrival=(?P<arrival>\d+); "
+    r"minute=(?P<before>\d+)->(?P<after>\d+); events=(?P<events>\d+)")
 INTEGER_FIELDS = re.compile(r"-?\d+")
 
 
@@ -115,11 +122,15 @@ def parse_arguments(argv=None):
     parser.add_argument("--timeout-seconds", type=float, default=420)
     parser.add_argument("--resume-before-landing", action="store_true",
                         help="map path only: stop while the landing waits on the map, resume, then land")
+    parser.add_argument("--overdue", action="store_true",
+                        help="with --resume-before-landing: the clock jumps past the landing before the stop")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
     if args.resume_before_landing and args.path != "map":
         parser.error("--resume-before-landing applies to the map path only")
+    if args.overdue and not args.resume_before_landing:
+        parser.error("--overdue needs --resume-before-landing")
     return args
 
 
@@ -217,7 +228,7 @@ def landing_problems(path, text):
     return problems
 
 
-def resumed_landing_problems(before_stop, resumed, days=CONTRACT_DAYS):
+def resumed_landing_problems(before_stop, resumed, days=CONTRACT_DAYS, overdue=False):
     """What is wrong with a landing that waited on the map across a stop and a resume (empty when it holds).
 
     `before_stop` is the first server's log, `resumed` the resumed server's. The resumed host seeds nothing,
@@ -237,18 +248,31 @@ def resumed_landing_problems(before_stop, resumed, days=CONTRACT_DAYS):
     hire, land, booked = hired[0], landed[0], waits[-1]["after"]
     if land["slot"] != hire["slot"] or (land["x"], land["y"]) != (hire["x"], hire["y"]) or land["path"] != "map":
         problems.append(f"the resumed landing is not the hired merc's, on the map, at the landing zone: {land}")
-    if land["minute"] != booked:
-        problems.append(f"the resumed merc landed at minute {land['minute']}, not the booked {booked}")
     if land["end"] != stock_contract_end(land["minute"], days):
         problems.append(f"contract end {land['end']} is not stock's for minute {land['minute']}")
-    if records(WAITS, resumed):
-        problems.append("the resumed landing waited again")
+    again = records(WAITS, resumed)
+    if not overdue:
+        if land["minute"] != booked:
+            problems.append(f"the resumed merc landed at minute {land['minute']}, not the booked {booked}")
+        if again:
+            problems.append("the resumed landing waited again")
+        return problems
+    # Overdue when saved: booked once more, for the next minute, and landed then.
+    shifted = records(OVERDUE, before_stop)
+    if len(shifted) != 1 or shifted[0]["arrival"] != booked or shifted[0]["after"] <= booked:
+        problems.append(f"the first server did not move the clock past the booked minute once: {shifted}")
+    if len(again) != 1 or again[0]["reason"] != "next minute" or again[0]["before"] != booked or \
+            again[0]["slot"] != hire["slot"]:
+        problems.append(f"the resumed overdue landing was not booked again once for the next minute: {again}")
+    elif land["minute"] != again[0]["after"] or land["minute"] <= booked:
+        problems.append(f"the resumed merc landed at minute {land['minute']}, not the rebooked {again[0]['after']}")
     return problems
 
 
-def check_landing(path, text, resumed_from=None):
+def check_landing(path, text, resumed_from=None, overdue=False):
     """The landing's problems: one server's log, or the stopped and the resumed server's logs."""
-    return landing_problems(path, text) if resumed_from is None else resumed_landing_problems(resumed_from, text)
+    return landing_problems(path, text) if resumed_from is None else \
+        resumed_landing_problems(resumed_from, text, overdue=overdue)
 
 
 def roster_row(economy, actor):
@@ -389,14 +413,14 @@ def main(argv=None):
     installed = args.installed_data_root.resolve(strict=True)
     ja2_ini, configuration = selected_configuration(installed)
     roots = installed_content_roots(installed)
-    variant = f"{path}-resume" if args.resume_before_landing else path
+    variant = (f"{path}-overdue" if args.overdue else f"{path}-resume") if args.resume_before_landing else path
     run = Path(tempfile.mkdtemp(prefix=f"ja2-coop-aim-landing-{variant}-"))
     print(f"Installed AIM landing ({path}) logs: {run}", flush=True)
     for name in ("server", "client-a", "client-b"):
         make_run_root(run / name, ja2_ini, configuration, roots)
         make_private_directory(run / f"{name}-state")
     evidence = {"qualification_scope": f"aim_landing_while_players_in_a_sector_{variant}", "path": path,
-                "resume_before_landing": args.resume_before_landing,
+                "resume_before_landing": args.resume_before_landing, "overdue": args.overdue,
                 "seeded_native_fixture": True, "physical_input_verified": False, "paint_verified": False,
                 "passed": False}
     supervisor = ProcessSupervisor()
@@ -409,7 +433,8 @@ def main(argv=None):
         port = free_loopback_port()
         server = supervisor.start("server", server_command(fixture, run / "server-state", port, "new"), run / "server",
                                   dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory",
-                                       JA2_COOP_ENTRY_AIM_LANDING=path))
+                                       JA2_COOP_ENTRY_AIM_LANDING=path,
+                                       **({"JA2_COOP_ENTRY_AIM_LANDING_OVERDUE": "1"} if args.overdue else {})))
         wait_for_marker(server, f"[dedicated] co-op campaign created; admission listening on 127.0.0.1:{port}", timeout)
         clients = [supervisor.start(name, client_command(client_exe, run / f"{name}-state", port), run / name,
                                     environment, driven=True) for name in ("client-a", "client-b")]
@@ -469,14 +494,20 @@ def main(argv=None):
                 booked = evidence["map_wait"]["after"]
                 wait_economies(probes, guard, timeout, lambda value: pending_on(value, actor, booked),
                                "the landing waiting on the map")
+                if args.overdue:
+                    evidence["overdue"] = wait_line(server, OVERDUE, timeout, "the clock past the waiting landing", guard)
+                    if evidence["overdue"]["arrival"] != booked or evidence["overdue"]["events"] != 1:
+                        raise SmokeFailure(f"the clock did not move past the one waiting landing: {evidence['overdue']}")
                 for client in clients:
                     supervisor.stop(client, expected_exit=0, timeout_seconds=30)
                 supervisor.stop(server, expected_exit=0, timeout_seconds=120)
                 resumed_from = log_text(server)
                 held = checkpoint_record(run / "server-state")
                 evidence["checkpoint_with_waiting_landing"] = held
-                if held["save_header"]["world_loaded"] or held["world_minutes"] >= booked:
-                    raise SmokeFailure(f"the stop's checkpoint does not hold the landing waiting on the map: {held}")
+                if held["save_header"]["world_loaded"] or (held["world_minutes"] <= booked if args.overdue
+                                                           else held["world_minutes"] >= booked):
+                    raise SmokeFailure(f"the stop's checkpoint does not hold the landing "
+                                       f"{'overdue' if args.overdue else 'waiting'} on the map: {held}")
                 port = free_loopback_port()
                 # plain-resume: the fixture seeds nothing (no AIM variable either).
                 server = supervisor.start("server-resumed", server_command(fixture, run / "server-state", port, "resume"),
@@ -531,7 +562,7 @@ def main(argv=None):
             probes = [_Probe(client) for client in clients]
         time.sleep(2)
         text = log_text(server)
-        problems = check_landing(path, text, resumed_from)
+        problems = check_landing(path, text, resumed_from, overdue=args.overdue)
         evidence["problems_before_stop"] = problems
         if problems:
             raise SmokeFailure("; ".join(problems))
@@ -540,7 +571,7 @@ def main(argv=None):
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)
         text = log_text(server)
-        problems = check_landing(path, text, resumed_from)
+        problems = check_landing(path, text, resumed_from, overdue=args.overdue)
         if problems:
             raise SmokeFailure("after the stop: " + "; ".join(problems))
         final = checkpoint_record(run / "server-state")
