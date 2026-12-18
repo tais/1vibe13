@@ -1079,9 +1079,10 @@ void PollRepairSeed()
 	std::fflush(stdout);
 }
 
-// Fixture-only (JA2_COOP_ENTRY_AIM_LANDING=map|beside|battle, starter-victory
-// mode): a hired AIM merc's landing comes due while players are in a sector
-// (wall 4). The hire is seeded; the hiring probe proves the players' hire.
+// Fixture-only (JA2_COOP_ENTRY_AIM_LANDING=map|beside|battle|battle-pending;
+// starter-victory mode, battle-pending in any): a hired AIM merc's landing
+// comes due while players are in a sector (wall 4). The hire is seeded; the
+// hiring probe proves the players' hire.
 //   map:    hired on the worldless map after the starter victory, landing in
 //           A9. Once A9 is loaded again and quiet for five seconds, the landing
 //           moves to the next game minute, and the pending contract end with it
@@ -1093,6 +1094,9 @@ void PollRepairSeed()
 //           in a battle), landing in A9, due at the next clock second: the
 //           battle runs the campaign clock only in real time, until a sighting
 //           turns it turn-based.
+//   battle-pending: hired as in battle, also once the battle has begun, but due
+//           a day later: the merc is still on the way when the server stops in
+//           the battle and saves it (the battle resume probe's --pending-hire).
 // The balance and both ledgers are reported at the hire, each time the server
 // books the landing again (a wait), and once the merc has landed together with
 // their values just before the landing could come due: neither a wait nor the
@@ -1104,7 +1108,10 @@ void PollAimLandingSeed()
 	static std::chrono::steady_clock::time_point calmSince{};
 	const char* const mode = std::getenv("JA2_COOP_ENTRY_AIM_LANDING");
 	if (!mode || stage < 0 || stage > 2 || !gfProgramIsRunning || !GetDedicatedCoopRuntime().campaignEntered()) return;
-	const bool battle = std::strcmp(mode, "battle") == 0, beside = std::strcmp(mode, "beside") == 0;
+	// "battle-pending": hired the same way, to land a day later, so the merc is
+	// still on the way when the battle is stopped and saved.
+	const bool pending = std::strcmp(mode, "battle-pending") == 0;
+	const bool battle = pending || std::strcmp(mode, "battle") == 0, beside = std::strcmp(mode, "beside") == 0;
 	if (!battle && !beside && std::strcmp(mode, "map") != 0)
 	{ stage = -1; Finish(false, "unknown aim landing mode"); return; }
 	const auto ledgers = [](std::uint32_t& finance, std::uint32_t& history) {
@@ -1136,7 +1143,7 @@ void PollAimLandingSeed()
 	{
 		const bool ready = battle ?
 			IsJa2TacticalWorldLoaded() && gWorldSectorX == 9 && gWorldSectorY == 1 && !gbWorldSectorZ &&
-				gTacticalStatus.fEnemyInSector && !IsJa2TacticalCombatActive() && !DidGameJustStart() &&
+				gTacticalStatus.fEnemyInSector && (pending || !IsJa2TacticalCombatActive()) && !DidGameJustStart() &&
 				UsesCheckedDedicatedCoopAimArrivals() && GetCurrentScreen() == GAME_SCREEN :
 			IsDedicatedCoopStarterMissionMapReady() && !IsJa2TacticalWorldLoaded() &&
 				!DedicatedCoopArrivalDecisionPending() && UsesCheckedDedicatedCoopAimArrivals() &&
@@ -1184,7 +1191,7 @@ void PollAimLandingSeed()
 			hire.ubInsertionCode = INSERTION_CODE_ARRIVING_GAME;
 			// Due at the next clock second: the battle runs the campaign clock
 			// only in real time, until a sighting turns it turn-based.
-			hire.uiTimeTillMercArrives = GetWorldTotalMin();
+			hire.uiTimeTillMercArrives = GetWorldTotalMin() + (pending ? 24 * 60 : 0);
 			if (profile >= NUM_PROFILES || HireMerc(&hire) != MERC_HIRE_OK)
 			{ stage = -1; Finish(false, "aim landing fixture could not hire during the battle"); return; }
 			for (SoldierID slot = gTacticalStatus.Team[OUR_TEAM].bFirstID; slot <= gTacticalStatus.Team[OUR_TEAM].bLastID && !actor; ++slot)
@@ -1213,7 +1220,7 @@ void PollAimLandingSeed()
 			int(gWorldSectorX), int(gWorldSectorY), int(gbWorldSectorZ), unsigned(gTacticalStatus.fEnemyInSector != FALSE),
 			int(LaptopSaveInfo.iCurrentBalance), unsigned(finance), unsigned(history), unsigned(read));
 		std::fflush(stdout);
-		if (battle) stage = 2;
+		if (battle) stage = pending ? 3 : 2;
 		return;
 	}
 	TacticalActor* const actor = ResolveJa2TacticalEntity(hired);

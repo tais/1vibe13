@@ -320,6 +320,16 @@ int main()
 	}
 	actor.movement().waitForGrid(12345, 1); ExpectHazard(Hazard::RouteContinuation, "movement contention observed"); actor.movement().clearDelay();
 	actor.movement().setContinuedPath(12345); ExpectHazard(Hazard::RouteContinuation, "continued route observed"); actor.movement().clearContinuedPath();
+	actor.movement().reservedGrid() = 12345; ExpectHazard(Hazard::RouteContinuation, "a tile reserved on the map observed"); actor.movement().reservedGrid() = NOWHERE;
+	{
+		// A hired merc who has not landed keeps the 0 they were made with: stock sets
+		// NOWHERE only when it places them. Not on the map, they hold no tile there.
+		away.movement().reservedGrid() = 0;
+		const auto pendingHire = CaptureJa2TacticalCheckpointReadiness();
+		CHECK(pendingHire.actors.hazards == 0 && pendingHire.actors.busyActors == 0,
+			"a merc away from the map reserves no tile on it");
+		away.movement().reservedGrid() = NOWHERE;
+	}
 	actor.pathing().desiredDirection() = NORTH; ExpectHazard(Hazard::Turning, "turning direction observed"); actor.pathing().desiredDirection() = EAST;
 	actor.movement().setHighResolutionFacing(0, 8);
 	CHECK(CaptureJa2TacticalCheckpointReadiness().actors.hazards == 0, "a turn that stock dropped is no turn");
