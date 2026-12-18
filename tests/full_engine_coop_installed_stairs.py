@@ -21,7 +21,9 @@ the next stairs.
 below the first one instead and started again: both players are back in that battle,
 see everybody where they were, and one of their moves is applied. With --lose-below the
 whole squad dies in that battle: a player answers the defeat box on the map, the other
-one hires a merc, who lands. Nothing is painted.
+one hires a merc, who lands. With --fight-below (Tixa and Orta) the two players fight the
+battle below out themselves, with the sector probe's tough squad, instead of seeding the
+win; the surface is still won seeded. Nothing is painted.
 """
 import argparse
 import json
@@ -67,12 +69,18 @@ def parse_arguments(argv=None):
     below = parser.add_mutually_exclusive_group()
     below.add_argument("--resume-below", action="store_true", help="stop and resume the server in the first battle below")
     below.add_argument("--lose-below", action="store_true", help="the squad dies in the first battle below")
+    below.add_argument("--fight-below", action="store_true", help="fight the battles below instead of seeding the win")
+    parser.add_argument("--battle-seconds", type=float, default=1800, help="for one battle fought out below")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
+    if not 60 <= args.battle_seconds <= 14400:
+        parser.error("battle time must be 60..14400 seconds")
     names = args.sectors.split()
     if not names or any(name not in SECTORS.split() for name in names) or "P3" in names[:-1]:
         parser.error(f"choose from {SECTORS}, the palace last")
+    if args.fight_below and "P3" in names:
+        parser.error("--fight-below is for J9 and K4: the queen's bunker ends with her death, not a secured sector")
     args.sectors = [sector(name) for name in names]
     return args
 
@@ -86,6 +94,7 @@ def stairs_to(server, here, below):
 class StairsLeg(TourLeg):
     """A tour leg whose test host arranges what would take an hour of walking."""
     scenarios = 0
+    fight_below = False
 
     def scenario(self, what):
         """Asks for `what` and returns what the test host says about it."""
@@ -105,6 +114,13 @@ class StairsLeg(TourLeg):
         previous = max(_secured_marker_sectors(self.server), default=0)
         enemies = sum(actor["team"] != 0 for actor in self.settled()[0]["actors"])
         self.win_every_wave(previous)
+        self.settled()
+        return enemies
+
+    def fight_and_stay(self):
+        """The two players win the loaded battle by fighting; the sector stays loaded for peaceful play."""
+        enemies = sum(actor["team"] != 0 for actor in self.settled()[0]["actors"])
+        self.fight_here()
         self.settled()
         return enemies
 
@@ -217,7 +233,7 @@ def visit(leg, where, take_over_below=None):
     if take_over_below:
         seen["below"] = take_over_below(below)
         return seen
-    seen["won_below"] = leg.win_and_stay()
+    seen["won_below"] = leg.fight_and_stay() if leg.fight_below else leg.win_and_stay()
     if where == PALACE:
         seen["killed"] = leg.scenario(f"kill {QUEEN}")
         if "here=1" not in seen["killed"]:
@@ -248,7 +264,8 @@ def main(argv=None):
     try:
         port = free_loopback_port()
         server = supervisor.start("server", server_command(fixture, run / "server-state", port, "new"), run / "server",
-                                  dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory"))
+                                  dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory",
+                                       **({"JA2_COOP_ENTRY_TOUGH": "1"} if args.fight_below else {})))
         wait_for_marker(server, f"[dedicated] co-op campaign created; admission listening on 127.0.0.1:{port}",
                         args.timeout_seconds)
         clients = [supervisor.start(name, client_command(client_exe, run / f"{name}-state", port), run / name,
@@ -257,6 +274,9 @@ def main(argv=None):
                           (clients[0], TACTICAL_PRESENTATION_READY_MARKER),
                           (clients[1], TACTICAL_PRESENTATION_READY_MARKER)], args.timeout_seconds)
         leg = StairsLeg(server, clients, run, args.timeout_seconds, evidence)
+        leg.fight_below, leg.battle_seconds = args.fight_below, args.battle_seconds
+        if args.fight_below:
+            evidence["qualification_scope"] = "stairs_into_enemies_fought_below"
         evidence["starter"] = leg.win_here()
         if args.resume_below:
             where = args.sectors[0]

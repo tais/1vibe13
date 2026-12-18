@@ -15,9 +15,16 @@ class Stairs(unittest.TestCase):
         self.assertEqual(stairs.parse_arguments([]).sectors, [[9, 10], [4, 11], stairs.PALACE])
         self.assertEqual(stairs.parse_arguments(["--sectors", "K4 J9"]).sectors, [[4, 11], [9, 10]])
         for wrong in (["--sectors", "P3 J9"], ["--sectors", "A9"], ["--sectors", " "], ["--timeout-seconds", "0"],
-                      ["--resume-below", "--lose-below"]):
+                      ["--resume-below", "--lose-below"], ["--fight-below"], ["--fight-below", "--resume-below",
+                      "--sectors", "J9"], ["--fight-below", "--sectors", "J9", "--battle-seconds", "30"]):
             with self.subTest(wrong=wrong), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 stairs.parse_arguments(wrong)
+
+    def test_fighting_below_is_for_tixa_and_orta(self):
+        args = stairs.parse_arguments(["--fight-below", "--sectors", "J9 K4"])
+        self.assertTrue(args.fight_below)
+        self.assertEqual(args.sectors, [[9, 10], [4, 11]])
+        self.assertFalse(stairs.parse_arguments([]).fight_below)
 
     def test_the_stairs_down_from_the_loaded_sector(self):
         with tempfile.TemporaryDirectory() as folder:

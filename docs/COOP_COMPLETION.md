@@ -13224,3 +13224,12 @@ battle who lands a day later (`JA2_COOP_ENTRY_AIM_LANDING=battle-pending`), then
 saves it and resumes it (`ja2-coop-battle-resume-ciki83o5`, the merc in slot 4). Negative control, the old rule: the
 stop waits and gives up, "busy actors=1 (first slot 4, hazards 0x40020)", and the server ends with 2
 (`-cuufwhpe`).
+
+### Battles below fought out
+
+The stairs probe had only won the battles below with seeded victories. With `--fight-below` the two players fight
+them out themselves, with the sector probe's tough squad (the surface above is still won seeded). Under Tixa the
+battle went 92 turns and under Orta 52 (`ja2-coop-stairs-lf74o3lj`, `-eprl4jw4`), with no fault on the server; both
+were lost. The probe's players are the weak side there: they kick at locked doors that do not give (334 refused as
+locked in Orta, 306 kicks), set off a trap, and walk into fire. The server refused walks only for the usual reasons
+(no way there, the merc still turning or crouching, an enemy's turn or an interrupt under way).
