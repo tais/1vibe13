@@ -13156,3 +13156,52 @@ tiles behind it. The snapshot allows one, so the server took its own merc for da
 at the nearest place the snapshot allows now, a step or less off for a moment.
 
 Test: `ja2_headless` (two tiles off in three directions; fifteen tiles off is still refused).
+
+### Players of two releases refuse each other
+
+The co-op admission compared protocol 1, the runtime fingerprint and the game data, and none of them changes
+with a release: an alpha3 client could join an alpha4 server. Both sides now fold the release label into the
+fingerprint they compare (`Ja2/CoopAdmissionFingerprint.h`), so a client of another release is refused at
+admission and says why. A client whose saved seat comes from the same campaign on an older release treats it as
+a stale seat, as after any restart, and joins again; another campaign or other game data is still refused.
+
+Tests: `full_engine_coop_client_campaign_scratch` (the label, the upgraded server). Installed: a test client
+whose label differs is refused by the server.
+
+### The slot check counts the slots that are held
+
+The fight in Cambria (G9) ended with "a sector with 16 people uses 29 slots": the test compared the highest slot
+ever used with the people seen so far. In the next run Cambria again went up to slot 29 with 16 people there, and
+exactly 16 slots were held, each by a living person: a gap left by people its loading took away, not a leak.
+The test host now also says how many slots hold somebody, and the check wants each of them to name a living
+person, plus no slot near 256 (`ja2-coop-sectors-8o57xrj8`).
+
+### A bloodcat that could not walk backwards stopped the server
+
+In N5 bloodcats fought beside the army. Under suppression fire one was told to walk backwards, which a bloodcat
+has no picture for ("Invalid Animation File for Body 20, animation WALK BACKWARDS"). Stock's
+`SetSoldierAnimationSurface` then clears the stored picture and leaves the animation as it was (`BLOODCAT_RUN`)
+until the next one begins; stock draws nobody meanwhile. The server took the missing picture for damaged data
+and stopped (`ja2-coop-sectors-cag5bozi`). It now shows such a person in the animation they are still in, with the
+body's picture for it read from stock's tables. A capture does not call `DetermineSoldierAnimationSurface`: that writes
+screen messages and its cache (the first version did, and the Linux memory-check build failed on it).
+
+Tests: `ja2_headless` (a cleared picture is shown as the animation's own; without the fix the capture fails), `ja2_headless_authoritative_render_capture` (an animation the body lacks still rejects).
+
+### A line that ended under the "battle lost" notice stopped the server
+
+In the Meduna palace (P3) the last merc fell in real time, just after combat had ended. Stock's death timer raised the
+loss box, which the server holds as a shared notice; the rest of that native frame ran on, and a merc's line that ended
+then un-paused the game (Dialogue Control: `fWasPausedDuringDialogue`). The campaign status requires the pause while the
+players owe an answer, so the server stopped: "invalid or regressing campaign observation"
+(`ja2-coop-sectors-7vpgs84d`). Stock's box takes over the screen, and nothing under it runs. Now the server takes the
+pause back after the frame, before it publishes anything, for an unanswered battle notice or surrender offer
+(`HoldDedicatedCoopBattleNoticePause`, `HoldDedicatedCoopSurrenderPause`); from the next frame on native frames wait
+anyway. A refused campaign observation now also prints all its fields, since the stop itself named no rule.
+
+The exact moment did not come back in a second fight, so the cause is the one the log shows (the pause toggling under
+the dialogue, then the notice, then the stop in the same frame) and the native tests reproduce: an un-pause under the
+unanswered notice or offer is taken back once, and an answered one holds nothing.
+
+Tests: `native_coop_battle_notice`, `native_coop_surrender` (both fail without the hold).
+

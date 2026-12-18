@@ -34,8 +34,9 @@ from full_engine_coop_installed_process_smoke import (
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCTOR = re.compile(r"\[co-op entry test\] doctor \d+: treated=(\d+)")
-PEOPLE = re.compile(r"\[co-op entry test\] people slots=(\d+) named=(\d+) ")
-GAPS = 12                               # slots a sector may leave empty between its people
+PEOPLE = re.compile(r"\[co-op entry test\] people slots=(\d+) (?:held=(\d+) )?named=(\d+) ")
+GAPS = 12                               # slots a sector may leave empty between its people (older hosts)
+SLOT_LIMIT = 200                        # an 8-bit loop over the slots never ends at 256
 ROUTE = ("D15 H13 H14 I14 I13 I8 G9 G8 F8 F9 I6 D5 C5 C6 D2 B2 A2 G1 G2 H2 H1 H3 K4 L11 L12 N5 N4 N3")
 
 
@@ -80,13 +81,19 @@ def parse_arguments(argv=None):
 
 
 def slot_problem(log):
-    """What the test host's lines about people say is wrong: a sector may use as many slots as the fullest one so far
-    had people, and some more for those its own loading took away again (C5 has up to four). Slots that stay behind made
-    the server count for ever at the twelfth sector: a whole sector's people each time, so they pass this soon."""
+    """What the test host's lines about people say is wrong. Slots that stayed behind when people left made the server
+    count for ever at the twelfth sector, a whole sector's people each time. The host says how many slots hold somebody
+    now: each of them must name a living person. The highest slot ever used may lie well above that, as a sector's
+    own loading takes some people away again (Cambria up to 13), but not near 256. Older hosts only told the highest
+    slot: a sector may use as many as the fullest one so far had people, and a few more."""
     most = 0
-    for slots, named in ((int(slots), int(named)) for slots, named in PEOPLE.findall(log)):
+    for slots, held, named in ((int(slots), held, int(named)) for slots, held, named in PEOPLE.findall(log)):
         most = max(most, named)
-        if slots > most + GAPS:
+        if held and int(held) > named:
+            return f"{int(held) - named} slot(s) are held by people who are gone: {held} held, {named} people"
+        if held and slots > SLOT_LIMIT:
+            return f"a sector with {named} people reaches slot {slots}"
+        if not held and slots > most + GAPS:
             return f"a sector with {named} people uses {slots} slots; the fullest one so far had {most} people"
     return "" if most else "the test host reported no people"
 

@@ -49,6 +49,8 @@ TacticalActor* ResolveJa2TacticalEntity(TacticalEntityId entity) noexcept;
 void ResetJa2TacticalActorRosters() noexcept;
 
 std::size_t Ja2ActiveTacticalActorSlotCount() noexcept;
+// The slots that hold somebody now (the slot count above is the highest ever used).
+std::size_t Ja2ActiveTacticalActorCount() noexcept;
 std::size_t Ja2AwayTacticalActorSlotCount() noexcept;
 TacticalActor* ResolveJa2ActiveTacticalActorSlot(
 	std::size_t rosterSlot) noexcept;

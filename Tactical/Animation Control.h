@@ -655,6 +655,8 @@ INT8	GetBodyTypePaletteSubstitutionCode( TacticalActor *pSoldier, UINT8 ubBodyTy
 
 BOOLEAN SetSoldierAnimationSurface( TacticalActor *pSoldier, UINT16 usAnimState );
 UINT16	DetermineSoldierAnimationSurface( TacticalActor *pSoldier, UINT16 usAnimState );
+// Each body's picture for each animation (INVALID_ANIMATION where it has none).
+extern UINT16 gubAnimSurfaceIndex[ TOTALBODYTYPES ][ NUMANIMATIONSTATES ];
 UINT16 LoadSoldierAnimationSurface( TacticalActor *pSoldier, UINT16 usAnimState );
 
 // This function could be wrapped in a debug marco, since it only returns pSoldier->ubAnimSurface but

@@ -48,6 +48,14 @@ class Slots(unittest.TestCase):
         self.assertIn("34 slots", tour.slot_problem(people((6, 6), (17, 11), (34, 17))))
         self.assertTrue(tour.slot_problem("nothing"))
 
+    def test_every_held_slot_names_a_living_person(self):
+        def held(*rows):
+            return "\n".join(f"[co-op entry test] people slots={slots} held={kept} named={named} ours=4 enemies=5 creatures=0 "
+                             f"militia=0 civilians=7" for slots, kept, named in rows)
+        self.assertEqual(tour.slot_problem(held((6, 6, 6), (29, 16, 16))), "")    # Cambria's loading takes 13 away again
+        self.assertIn("13 slot(s) are held by people who are gone", tour.slot_problem(held((6, 6, 6), (29, 29, 16))))
+        self.assertIn("reaches slot 201", tour.slot_problem(held((201, 40, 40))))
+
 
 if __name__ == "__main__":
     unittest.main()

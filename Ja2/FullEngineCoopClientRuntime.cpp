@@ -1,11 +1,14 @@
 #include "FullEngineCoopClientRuntime.h"
 
+#include "CoopAdmissionFingerprint.h"
 #include "DedicatedContentManifest.h"
 #include "FullEngineCoopClientCampaignScratch.h"
 #include "FullEngineCoopClientMessageLogPolicy.h"
 #include "FullEngineCoopClientOptions.h"
 #include "FullEngineCoopClientPresentationMapPlan.h"
 #include "GameContext.h"
+#include "types.h"
+#include "GameVersion.h"
 #include "random.h"
 
 #include <Multiplayer/FullEngineCoopCampaignSyncClient.h>
@@ -35,8 +38,7 @@ using MonotonicClock = std::chrono::steady_clock;
 CoopSession::RuntimeCompatibilityFingerprint AdmissionFingerprint(
 	const RuntimeCompatibilityFingerprint& fingerprint) noexcept
 {
-	return CoopSession::RuntimeCompatibilityFingerprint{
-		fingerprint.schema, fingerprint.high, fingerprint.low};
+	return CoopAdmissionFingerprint(fingerprint, czVersionString, sizeof(czVersionString));
 }
 
 bool CampaignResultKeepsTransportOpen(
@@ -813,7 +815,8 @@ bool FullEngineCoopClientRuntime::openAfterPackageBootstrap(
 	{
 		impl_->fail(
 			FullEngineCoopClientRuntimeError::CompatibilityMismatch,
-			"runtime-fingerprint.compare", "runtime differs from server");
+			"runtime-fingerprint.compare",
+			"the server runs another release of the game, or other game data");
 		return false;
 	}
 	CoopSession::AdmissionAck restoredCredential;

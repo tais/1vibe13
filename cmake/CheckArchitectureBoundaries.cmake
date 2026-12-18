@@ -5165,6 +5165,26 @@ require_ordered_fragments(coop_halted_lifecycle_source
 # with no sector entry, arrival or turn start.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_battle_runtime_source)
 require_ordered_fragments(coop_battle_runtime_source
+  "A shared box raised during a frame must keep its pause before the frame's status is published"
+  "void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcept"
+  "if (!impl_ || impl_->fatal || !impl_->campaignOpen) return;"
+  "if (HoldDedicatedCoopBattleNoticePause() || HoldDedicatedCoopSurrenderPause())"
+  "if (impl_->entryRequested && !impl_->campaignEntered)"
+  "if (!impl_->pumpTactical(context, *this)) return;")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBattleNotice.cpp" coop_notice_pause_source)
+require_ordered_fragments(coop_notice_pause_source
+  "An unanswered battle notice must take back the pause and nothing else"
+  "bool HoldDedicatedCoopBattleNoticePause() noexcept"
+  "if (!bound || !bound->pending() || bound->acknowledged() || bound->failure() ||"
+  "(GamePaused() && !IsTimeBeingCompressed())) return false;"
+  "StopTimeCompression(); PauseGame();")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSurrender.cpp" coop_surrender_pause_source)
+require_ordered_fragments(coop_surrender_pause_source
+  "An unanswered surrender offer must take back the pause and nothing else"
+  "bool HoldDedicatedCoopSurrenderPause() noexcept"
+  "if (!bound || !bound->pending() || bound->failure() || (GamePaused() && !IsTimeBeingCompressed())) return false;"
+  "StopTimeCompression(); PauseGame();")
+require_ordered_fragments(coop_battle_runtime_source
   "A battle checkpoint must pass the native policy and keep every other strategic hazard strict"
   "static DedicatedCheckpointEligibilityReason BattleCheckpointEligibility("
   "if (EvaluateJa2TacticalBattleCheckpoint(CaptureJa2TacticalCheckpointReadiness()) !="
@@ -5912,7 +5932,8 @@ require_ordered_fragments(coop_conversation_runtime_source
   "A cutaway scene must come before the arrival or map notice of the same minute"
   "const bool sceneFirst = DedicatedCoopMeanwhileComesFirst();"
   "notice && !(meanwhile.pending() && IsDedicatedCoopMapNotice(notice->kind)))"
-  "if ((!sceneFirst && !arrivalDecisions.captureObservation(captured.arrival)) ||"
+  "const bool arrivalCaptured = sceneFirst || arrivalDecisions.captureObservation(captured.arrival);"
+  "if (!arrivalCaptured || !campaignStatusLedger.observe(captured, ready.data(), count))"
   "const bool sceneFirst = DedicatedCoopMeanwhileComesFirst();"
   "if (const auto* decision = sceneFirst ? nullptr : impl_->arrivalDecisions.front();"
   "else if (const auto* decision = sceneFirst ? nullptr : impl_->arrivalDecisions.front();"
@@ -12164,12 +12185,24 @@ extract_brace_bounded_slice(dedicated_live_client_scratch_code
   dedicated_live_credential_campaign_binding_slice
   "Cannot bound reconnect credential campaign binding")
 require_ordered_fragments(dedicated_live_credential_campaign_binding_slice
-  "Persisted credential compatibility must keep the exact protocol and campaign/runtime/content binding"
+  "Persisted credential compatibility must keep the exact protocol and campaign/content binding (the release may change between sessions)"
   "left.protocolVersion == right.protocolVersion &&"
   "left.campaignSeed == right.campaignSeed"
   "left.campaignIdentitySha256 == right.campaignIdentitySha256"
-  "left.runtimeFingerprint == right.runtimeFingerprint"
   "left.contentManifestSha256 == right.contentManifestSha256")
+
+# Players of two releases refuse each other: the co-op admission fingerprint on
+# both sides carries the release label (Ja2/CoopAdmissionFingerprint.h).
+foreach(coop_admission_code IN ITEMS dedicated_live_runtime_code
+    dedicated_live_client_runtime_code)
+  extract_brace_bounded_slice(${coop_admission_code}
+    "CoopSession::RuntimeCompatibilityFingerprint AdmissionFingerprint(\n\tconst RuntimeCompatibilityFingerprint& fingerprint) noexcept"
+    coop_admission_fingerprint_slice
+    "Cannot bound the co-op admission fingerprint")
+  require_ordered_fragments(coop_admission_fingerprint_slice
+    "The co-op admission fingerprint must carry the release label"
+    "CoopAdmissionFingerprint(fingerprint, czVersionString, sizeof(czVersionString))")
+endforeach()
 
 extract_brace_bounded_slice(dedicated_live_client_scratch_code
   "bool DecodeReconnectCredentialRecord(\n\tconst ReconnectCredentialRecord& record,\n\tCoopCampaignBootstrapDescriptor& bootstrap,\n\tAdmissionAck& credential) noexcept"
@@ -17877,6 +17910,23 @@ require_ordered_fragments(coop_strayed_body_source
   "HoldStrayedBody(soldier.position().gridNo() % columns, candidate.worldXQ8);"
   "HoldStrayedBody(soldier.position().gridNo() / columns, candidate.worldYQ8);"
   "candidate.flags |= TacticalActorRenderPosePresent;")
+require_ordered_fragments(coop_strayed_body_source
+  "Somebody whose stored picture stock cleared must be shown in the animation they are still in"
+  "UINT16 PresentedAnimationSurface(const TacticalActor& soldier) noexcept"
+  "if (stored != INVALID_ANIMATION_SURFACE ||"
+  "SubstituteBodyTypeAnimation(const_cast<TacticalActor*>(&soldier), state, &substituted)"
+  "const UINT16 surface = gubAnimSurfaceIndex[body][state];"
+  "return surface < NUMANIMATIONSURFACETYPES ? surface : INVALID_ANIMATION_SURFACE;"
+  "const UINT16 surface = PresentedAnimationSurface(soldier);"
+  "surface >= NUMANIMATIONSURFACETYPES ||"
+  "candidate.animationSurface = surface;")
+extract_brace_bounded_slice(coop_strayed_body_source
+  "UINT16 PresentedAnimationSurface(const TacticalActor& soldier) noexcept"
+  coop_presented_surface_slice
+  "Cannot bound the presented animation surface")
+if(coop_presented_surface_slice MATCHES "DetermineSoldierAnimationSurface\\(|ScreenMsg")
+  message(FATAL_ERROR "A capture must not call stock's animation surface lookup, which writes screen messages and its cache")
+endif()
 extract_brace_bounded_slice(dedicated_live_snapshot_header_code
   "struct TacticalDoorSnapshot"
   dedicated_live_snapshot_door_shape_slice

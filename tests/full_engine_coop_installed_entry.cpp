@@ -270,14 +270,14 @@ void ReportLoadedWorldExitGrids()
 	}
 	std::printf("[co-op entry test] world=%llu sector=%d,%d,%d exits=%zu\n", static_cast<unsigned long long>(world.worldGeneration),
 		world.sector.x, world.sector.y, world.sector.z, exits.size());
-	// Every slot up to the last one in use, and those of them that name a living record.
+	// Every slot up to the highest one used, those that hold somebody now, and those of them that name a living record.
 	std::array<std::size_t, MAXTEAMS> teams{};
 	std::size_t named = 0;
 	for (std::size_t slot = 0; slot < Ja2ActiveTacticalActorSlotCount(); ++slot)
 		if (const TacticalActor* actor = ResolveJa2ActiveTacticalActorSlot(slot))
 			{ ++named; if (actor->roster().team() < MAXTEAMS) ++teams[actor->roster().team()]; }
-	std::printf("[co-op entry test] people slots=%zu named=%zu ours=%zu enemies=%zu creatures=%zu militia=%zu civilians=%zu\n",
-		Ja2ActiveTacticalActorSlotCount(), named, teams[OUR_TEAM], teams[ENEMY_TEAM], teams[CREATURE_TEAM], teams[MILITIA_TEAM], teams[CIV_TEAM]);
+	std::printf("[co-op entry test] people slots=%zu held=%zu named=%zu ours=%zu enemies=%zu creatures=%zu militia=%zu civilians=%zu\n",
+		Ja2ActiveTacticalActorSlotCount(), Ja2ActiveTacticalActorCount(), named, teams[OUR_TEAM], teams[ENEMY_TEAM], teams[CREATURE_TEAM], teams[MILITIA_TEAM], teams[CIV_TEAM]);
 	if (world.sector.z == 0) ReportHostiles("on entry", world.sector.x, world.sector.y);
 	for (const auto& exit : exits)
 		std::printf("[co-op entry test] exit-grid source=%d destination=%d,%d,%d grid=%d\n",

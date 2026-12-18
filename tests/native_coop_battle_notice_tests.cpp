@@ -77,6 +77,12 @@ int main(int argc, char** argv)
 	CHECK(state.pending() && !state.failure() && DedicatedCoopBattleNoticePending() && GamePaused(),
 		"real native timer publishes a held notice without opening the dedicated message box");
 	if (!state.pending()) return 1;
+	// The rest of the timer's frame runs on: a merc's line that ends un-pauses
+	// the game, as in the Meduna palace. The runtime takes the pause back.
+	CHECK(!HoldDedicatedCoopBattleNoticePause() && GamePaused(), "a held pause needs nothing taken back");
+	UnPauseGame();
+	CHECK(!GamePaused() && HoldDedicatedCoopBattleNoticePause() && GamePaused() && !HoldDedicatedCoopBattleNoticePause(),
+		"a pause given up under the unanswered notice is taken back once");
 	auto notice = *state.pending();
 	CHECK(notice.worldGeneration == 41 && notice.turnSerial && notice.sector == (TacticalWorldSession::Sector{9, 1, 0}) &&
 		notice.kind == (capture ? Kind::Surrendered : creatures ? Kind::DefeatedByCreatures : Kind::Defeated),
@@ -125,6 +131,9 @@ int main(int argc, char** argv)
 		CHECK(AcknowledgeDedicatedCoopBattleNotice(notice.id) == Result::Applied && state.pending() && state.acknowledged() &&
 			IsJa2TacticalWorldLoaded() && DedicatedCoopBattleNoticePending(),
 			"acknowledgement keeps the native world held until receipt delivery and a later committed boundary");
+		UnPauseGame();
+		CHECK(!HoldDedicatedCoopBattleNoticePause() && !GamePaused(), "an answered notice holds no pause");
+		PauseGame();
 		CHECK(!CheckAndHandleUnloadingOfCurrentWorld() && IsJa2TacticalWorldLoaded(),
 			"ordinary native unload cannot bypass receipt delivery after acknowledgement");
 		CHECK(AcknowledgeDedicatedCoopBattleNotice(notice.id) == Result::NotPending && state.acknowledged(),

@@ -44,6 +44,14 @@ void UnbindDedicatedCoopBattleNoticeState(DedicatedCoopBattleNoticeState& state)
 bool DedicatedCoopBattleNoticePending() noexcept
 { return bound && (bound->pending() || bound->failure()); }
 
+bool HoldDedicatedCoopBattleNoticePause() noexcept
+{
+	if (!bound || !bound->pending() || bound->acknowledged() || bound->failure() ||
+		(GamePaused() && !IsTimeBeingCompressed())) return false;
+	StopTimeCompression(); PauseGame();
+	return true;
+}
+
 bool DeferDedicatedCoopBattleNotice(DedicatedCoopBattleNoticeKind kind) noexcept
 {
 	if (!bound || !IsDedicatedCoopProcess() || is_networked || is_client || is_server) return false;

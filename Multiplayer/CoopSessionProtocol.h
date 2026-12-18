@@ -9,7 +9,9 @@
 namespace CoopSession
 {
 // Co-op is pre-release: the protocol is not versioned per change. Host and
-// clients must run the same build; any other version is rejected at admission.
+// clients must run the same release: the admission fingerprint carries the
+// release label (Ja2/CoopAdmissionFingerprint.h), so another release is
+// rejected at admission.
 constexpr std::uint16_t CurrentProtocolVersion = 1;
 constexpr std::size_t AdmissionRequestWireSize = 116;
 constexpr std::size_t AdmissionResponseWireSize = 68;

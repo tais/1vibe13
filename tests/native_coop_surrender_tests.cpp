@@ -86,6 +86,10 @@ int main(int argc, char** argv)
 	CHECK(state.pending() && !state.failure() && DedicatedCoopSurrenderPending() && GamePaused(),
 		"native offer reaches an explicit held decision without a quote renderer or local message box");
 	if (!state.pending()) return 1;
+	CHECK(!HoldDedicatedCoopSurrenderPause() && GamePaused(), "a held pause needs nothing taken back");
+	UnPauseGame();
+	CHECK(!GamePaused() && HoldDedicatedCoopSurrenderPause() && GamePaused() && !HoldDedicatedCoopSurrenderPause(),
+		"a pause given up under the unanswered offer is taken back once");
 	const auto offer = *state.pending();
 	CHECK(offer.worldGeneration == 41 && offer.speaker == (TacticalEntityId{263, 72}) && offer.turnSerial,
 		"offer retains its exact world, turn and native actor incarnation");
@@ -115,6 +119,9 @@ int main(int argc, char** argv)
 			!DedicatedCoopSurrenderPending() && (gTacticalStatus.fEnemyFlags & ENEMY_OFFERED_SURRENDER) &&
 			speaker.aiPlanning().action() == AI_ACTION_NONE && speaker.aiPlanning().lastAction() == AI_ACTION_OFFER_SURRENDER &&
 			!speaker.aiPlanning().actionInProgress(), "explicit refusal executes native ActionDone once for the exact speaker");
+		UnPauseGame();
+		CHECK(!HoldDedicatedCoopSurrenderPause() && !GamePaused(), "an answered offer holds no pause");
+		PauseGame();
 		CHECK(ReplyToDedicatedCoopSurrender(offer.id, Reply::Surrender) == Result::NotPending,
 			"late conflicting answer cannot reverse the consumed decision");
 		state.reset(); gTacticalStatus.fEnemyFlags &= ~ENEMY_OFFERED_SURRENDER;
