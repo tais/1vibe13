@@ -5165,6 +5165,26 @@ require_ordered_fragments(coop_halted_lifecycle_source
 # with no sector entry, arrival or turn start.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_battle_runtime_source)
 require_ordered_fragments(coop_battle_runtime_source
+  "A shared box raised during a frame must keep its pause before the frame's status is published"
+  "void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcept"
+  "if (!impl_ || impl_->fatal || !impl_->campaignOpen) return;"
+  "if (HoldDedicatedCoopBattleNoticePause() || HoldDedicatedCoopSurrenderPause())"
+  "if (impl_->entryRequested && !impl_->campaignEntered)"
+  "if (!impl_->pumpTactical(context, *this)) return;")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBattleNotice.cpp" coop_notice_pause_source)
+require_ordered_fragments(coop_notice_pause_source
+  "An unanswered battle notice must take back the pause and nothing else"
+  "bool HoldDedicatedCoopBattleNoticePause() noexcept"
+  "if (!bound || !bound->pending() || bound->acknowledged() || bound->failure() ||"
+  "(GamePaused() && !IsTimeBeingCompressed())) return false;"
+  "StopTimeCompression(); PauseGame();")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSurrender.cpp" coop_surrender_pause_source)
+require_ordered_fragments(coop_surrender_pause_source
+  "An unanswered surrender offer must take back the pause and nothing else"
+  "bool HoldDedicatedCoopSurrenderPause() noexcept"
+  "if (!bound || !bound->pending() || bound->failure() || (GamePaused() && !IsTimeBeingCompressed())) return false;"
+  "StopTimeCompression(); PauseGame();")
+require_ordered_fragments(coop_battle_runtime_source
   "A battle checkpoint must pass the native policy and keep every other strategic hazard strict"
   "static DedicatedCheckpointEligibilityReason BattleCheckpointEligibility("
   "if (EvaluateJa2TacticalBattleCheckpoint(CaptureJa2TacticalCheckpointReadiness()) !="
@@ -5912,7 +5932,8 @@ require_ordered_fragments(coop_conversation_runtime_source
   "A cutaway scene must come before the arrival or map notice of the same minute"
   "const bool sceneFirst = DedicatedCoopMeanwhileComesFirst();"
   "notice && !(meanwhile.pending() && IsDedicatedCoopMapNotice(notice->kind)))"
-  "if ((!sceneFirst && !arrivalDecisions.captureObservation(captured.arrival)) ||"
+  "const bool arrivalCaptured = sceneFirst || arrivalDecisions.captureObservation(captured.arrival);"
+  "if (!arrivalCaptured || !campaignStatusLedger.observe(captured, ready.data(), count))"
   "const bool sceneFirst = DedicatedCoopMeanwhileComesFirst();"
   "if (const auto* decision = sceneFirst ? nullptr : impl_->arrivalDecisions.front();"
   "else if (const auto* decision = sceneFirst ? nullptr : impl_->arrivalDecisions.front();"

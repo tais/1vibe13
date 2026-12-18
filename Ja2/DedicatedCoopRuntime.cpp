@@ -961,10 +961,28 @@ struct DedicatedCoopRuntime::Impl
 		if (captured.phase != CoopSession::CoopCampaignPhase::Strategic || !captured.gamePaused || captured.compressionActive)
 			playerPaused = false;
 		captured.playerPaused = playerPaused;
-		if ((!sceneFirst && !arrivalDecisions.captureObservation(captured.arrival)) || !campaignStatusLedger.observe(captured, ready.data(), count))
+		const bool arrivalCaptured = sceneFirst || arrivalDecisions.captureObservation(captured.arrival);
+		if (!arrivalCaptured || !campaignStatusLedger.observe(captured, ready.data(), count))
 		{
+			// Which rule the observation broke is only seen in its fields.
+			const auto& last = campaignStatusLedger.value();
+			std::printf("[dedicated] campaign observation refused: arrival-capture=%d phase=%u paused=%d locked=%d "
+				"compression=%d/%d interrupted=%d player-paused=%d surrender=%llu notice=%llu/%u/%u,%u,%u/%d "
+				"meanwhile=%llu/%u arrival=%llu secured=%u bandage=%d seconds=%u last-seconds=%u last-notice=%llu "
+				"last-phase=%u\n",
+				int(arrivalCaptured), unsigned(captured.phase), int(captured.gamePaused), int(captured.pauseLocked),
+				int(captured.compressionActive), int(captured.compressionMode), int(captured.timeInterrupted),
+				int(captured.playerPaused), static_cast<unsigned long long>(captured.surrenderOffer),
+				static_cast<unsigned long long>(captured.battleNotice.id), unsigned(captured.battleNotice.kind),
+				unsigned(captured.battleNotice.x), unsigned(captured.battleNotice.y), unsigned(captured.battleNotice.z),
+				int(captured.battleNotice.sectorControlLost), static_cast<unsigned long long>(captured.meanwhile.id),
+				unsigned(captured.meanwhile.scene), static_cast<unsigned long long>(captured.arrival.decision),
+				unsigned(captured.securedSector), int(captured.autoBandage), unsigned(captured.worldSeconds),
+				unsigned(last.worldSeconds), static_cast<unsigned long long>(last.battleNotice.id), unsigned(last.phase));
+			std::fflush(stdout);
 			fail(DedicatedCoopRuntimeError::CampaignSyncFailed,
-				"campaign.status", "invalid or regressing campaign observation");
+				"campaign.status", "invalid or regressing campaign observation",
+				arrivalCaptured ? "the status broke a rule; see the refused observation" : "arrival decision capture");
 			return false;
 		}
 		CoopSession::CoopCampaignStatusBytes bytes;
@@ -3636,6 +3654,13 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		return;
 	}
 	if (!impl_ || impl_->fatal || !impl_->campaignOpen) return;
+	// A shared box raised during this frame keeps the pause the rest of the
+	// frame may have given up (see HoldDedicatedCoopBattleNoticePause).
+	if (HoldDedicatedCoopBattleNoticePause() || HoldDedicatedCoopSurrenderPause())
+	{
+		std::printf("[dedicated] a shared box takes back the pause given up during its frame\n");
+		std::fflush(stdout);
+	}
 	if (impl_->entryRequested && !impl_->campaignEntered)
 	{
 		bool restoredBattle = false;

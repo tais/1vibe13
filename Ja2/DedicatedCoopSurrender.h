@@ -45,6 +45,8 @@ private:
 bool BindDedicatedCoopSurrenderState(DedicatedCoopSurrenderState&) noexcept;
 void UnbindDedicatedCoopSurrenderState(DedicatedCoopSurrenderState&) noexcept;
 bool DedicatedCoopSurrenderPending() noexcept;
+// As HoldDedicatedCoopBattleNoticePause, for an offer the players have not answered.
+bool HoldDedicatedCoopSurrenderPause() noexcept;
 // True consumes the native presentation path, including a latched failure.
 // Only a native AI_ACTION_OFFER_SURRENDER may enter this boundary.
 bool DeferDedicatedCoopSurrender(TacticalActor&) noexcept;

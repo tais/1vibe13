@@ -43,6 +43,13 @@ void UnbindDedicatedCoopSurrenderState(DedicatedCoopSurrenderState& state) noexc
 bool DedicatedCoopSurrenderPending() noexcept
 { return bound && (bound->pending() || bound->failure()); }
 
+bool HoldDedicatedCoopSurrenderPause() noexcept
+{
+	if (!bound || !bound->pending() || bound->failure() || (GamePaused() && !IsTimeBeingCompressed())) return false;
+	StopTimeCompression(); PauseGame();
+	return true;
+}
+
 bool DeferDedicatedCoopSurrender(TacticalActor& speaker) noexcept
 {
 	if (!bound || !IsDedicatedCoopProcess() || is_networked || is_client || is_server)

@@ -13188,3 +13188,20 @@ screen messages and its cache (the first version did, and the Linux memory-check
 
 Tests: `ja2_headless` (a cleared picture is shown as the animation's own; without the fix the capture fails), `ja2_headless_authoritative_render_capture` (an animation the body lacks still rejects).
 
+### A line that ended under the "battle lost" notice stopped the server
+
+In the Meduna palace (P3) the last merc fell in real time, just after combat had ended. Stock's death timer raised the
+loss box, which the server holds as a shared notice; the rest of that native frame ran on, and a merc's line that ended
+then un-paused the game (Dialogue Control: `fWasPausedDuringDialogue`). The campaign status requires the pause while the
+players owe an answer, so the server stopped: "invalid or regressing campaign observation"
+(`ja2-coop-sectors-7vpgs84d`). Stock's box takes over the screen, and nothing under it runs. Now the server takes the
+pause back after the frame, before it publishes anything, for an unanswered battle notice or surrender offer
+(`HoldDedicatedCoopBattleNoticePause`, `HoldDedicatedCoopSurrenderPause`); from the next frame on native frames wait
+anyway. A refused campaign observation now also prints all its fields, since the stop itself named no rule.
+
+The exact moment did not come back in a second fight, so the cause is the one the log shows (the pause toggling under
+the dialogue, then the notice, then the stop in the same frame) and the native tests reproduce: an un-pause under the
+unanswered notice or offer is taken back once, and an answered one holds nothing.
+
+Tests: `native_coop_battle_notice`, `native_coop_surrender` (both fail without the hold).
+

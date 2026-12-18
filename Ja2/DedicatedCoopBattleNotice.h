@@ -68,6 +68,14 @@ private:
 bool BindDedicatedCoopBattleNoticeState(DedicatedCoopBattleNoticeState&) noexcept;
 void UnbindDedicatedCoopBattleNoticeState(DedicatedCoopBattleNoticeState&) noexcept;
 bool DedicatedCoopBattleNoticePending() noexcept;
+// Stock's box takes over the screen and nothing under it runs. The shared
+// one is raised inside a native frame (a timer callback), and the rest of that
+// frame still runs: a merc's line that ends then un-pauses the game (Dialogue
+// Control). The campaign status needs the pause while the players owe their
+// answer, so the runtime takes it back after the frame, before it publishes.
+// From the next frame on native frames wait (PrepareGameFrame). True when the
+// pause had to be taken back.
+bool HoldDedicatedCoopBattleNoticePause() noexcept;
 // Only the native loss/capture timer callbacks produce these notices. True
 // consumes their local presentation path, including a latched failure.
 bool DeferDedicatedCoopBattleNotice(DedicatedCoopBattleNoticeKind) noexcept;
