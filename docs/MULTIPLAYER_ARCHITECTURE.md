@@ -232,9 +232,17 @@ message containing:
 
 - authoritative co-op protocol version;
 - server session epoch;
-- runtime compatibility fingerprint;
+- runtime compatibility fingerprint, with the release label folded in;
 - installed-content manifest digest;
 - optional server-issued peer identity and reconnect token.
+
+The fingerprint both sides compare is the runtime's with the game's release
+label folded in (`Ja2/CoopAdmissionFingerprint.h`; the release workflow stamps
+the label into `GameVersion.cpp`). A server and a client of two releases
+therefore refuse each other even when the runtime did not change; the client
+says that the server runs another release of the game, or other game data.
+Unstamped builds share the placeholder label. Campaign saves keep the plain
+runtime fingerprint, so a campaign resumes on an upgraded server.
 
 The live listener sends a fixed 72-byte server hello before processing the
 current 116-byte request. Neither has a separate application or campaign-name
@@ -277,8 +285,10 @@ The private credential loader also recognizes the unchanged protocol-14, protoco
 layouts during the protocol-18 upgrade. It validates the original outer SHA-256,
 bootstrap checksum, schema and reserved bytes, then checks all semantic fields
 through the current codecs using a temporary copy. Only an exact campaign seed,
-identity, runtime fingerprint and content manifest with a different server epoch
-may follow the existing stale-session retirement path. Same-epoch protocol
+identity and content manifest with a different server epoch may follow the
+existing stale-session retirement path. The runtime fingerprint may differ
+there: a server upgraded between two sessions is a restart like any other, and
+admission has already refused a client of another release. Same-epoch protocol
 mismatches remain invalid; retired markers retain their original bytes and
 terminal meaning. Live admission and bootstrap decoders still reject protocol
 14, and an old bearer is never converted into a current-session credential.

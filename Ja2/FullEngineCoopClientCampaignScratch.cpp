@@ -272,6 +272,11 @@ private:
 	std::size_t bufferedBytes_ = 0;
 };
 
+// The same campaign served by a later server process. The runtime fingerprint
+// may differ: it carries the release label (CoopAdmissionFingerprint), and a
+// server upgraded between two sessions is a restart like any other. The
+// admission has already refused a client whose release differs from the
+// server's.
 bool SameCampaignBindingAcrossSessions(
 	const CoopCampaignBootstrapDescriptor& left,
 	const CoopCampaignBootstrapDescriptor& right) noexcept
@@ -279,7 +284,6 @@ bool SameCampaignBindingAcrossSessions(
 	return left.protocolVersion == right.protocolVersion &&
 		left.campaignSeed == right.campaignSeed &&
 		left.campaignIdentitySha256 == right.campaignIdentitySha256 &&
-		left.runtimeFingerprint == right.runtimeFingerprint &&
 		left.contentManifestSha256 == right.contentManifestSha256;
 }
 

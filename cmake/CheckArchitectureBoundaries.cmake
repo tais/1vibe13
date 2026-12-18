@@ -12164,12 +12164,24 @@ extract_brace_bounded_slice(dedicated_live_client_scratch_code
   dedicated_live_credential_campaign_binding_slice
   "Cannot bound reconnect credential campaign binding")
 require_ordered_fragments(dedicated_live_credential_campaign_binding_slice
-  "Persisted credential compatibility must keep the exact protocol and campaign/runtime/content binding"
+  "Persisted credential compatibility must keep the exact protocol and campaign/content binding (the release may change between sessions)"
   "left.protocolVersion == right.protocolVersion &&"
   "left.campaignSeed == right.campaignSeed"
   "left.campaignIdentitySha256 == right.campaignIdentitySha256"
-  "left.runtimeFingerprint == right.runtimeFingerprint"
   "left.contentManifestSha256 == right.contentManifestSha256")
+
+# Players of two releases refuse each other: the co-op admission fingerprint on
+# both sides carries the release label (Ja2/CoopAdmissionFingerprint.h).
+foreach(coop_admission_code IN ITEMS dedicated_live_runtime_code
+    dedicated_live_client_runtime_code)
+  extract_brace_bounded_slice(${coop_admission_code}
+    "CoopSession::RuntimeCompatibilityFingerprint AdmissionFingerprint(\n\tconst RuntimeCompatibilityFingerprint& fingerprint) noexcept"
+    coop_admission_fingerprint_slice
+    "Cannot bound the co-op admission fingerprint")
+  require_ordered_fragments(coop_admission_fingerprint_slice
+    "The co-op admission fingerprint must carry the release label"
+    "CoopAdmissionFingerprint(fingerprint, czVersionString, sizeof(czVersionString))")
+endforeach()
 
 extract_brace_bounded_slice(dedicated_live_client_scratch_code
   "bool DecodeReconnectCredentialRecord(\n\tconst ReconnectCredentialRecord& record,\n\tCoopCampaignBootstrapDescriptor& bootstrap,\n\tAdmissionAck& credential) noexcept"

@@ -1,5 +1,7 @@
 #include <Ja2/FullEngineCoopClientCampaignScratch.h>
 
+#include <Ja2/CoopAdmissionFingerprint.h>
+
 #include <Ja2/DedicatedCampaignFilesystem.h>
 #include <Ja2/DedicatedCampaignSaveBridge.h>
 
@@ -839,6 +841,71 @@ void TestDurableRetirementMarkerLifecycle()
 	}
 }
 
+void TestUpgradedServerIsARestart()
+{
+	const CoopCampaignBootstrapDescriptor bootstrap = Bootstrap(0x48);
+	const AdmissionAck credential = Credential(bootstrap, 0x28);
+	const auto restartedAs = [&](const CoopCampaignBootstrapDescriptor& next)
+	{
+		TemporaryStateRoot root;
+		FullEngineCoopClientCampaignScratch scratch;
+		const bool stored = scratch.prepare(root.path(), bootstrap) ==
+				FullEngineCoopClientCampaignScratchPrepareResult::Success &&
+			scratch.persistReconnectCredential(credential);
+		scratch.close();
+		FullEngineCoopClientCampaignScratch restarted;
+		AdmissionAck loaded;
+		return stored && restarted.prepare(root.path(), next) ==
+				FullEngineCoopClientCampaignScratchPrepareResult::Success
+			? restarted.loadReconnectCredential(loaded)
+			: FullEngineCoopReconnectCredentialLoadResult::InvalidState;
+	};
+	CoopCampaignBootstrapDescriptor upgraded = bootstrap;
+	++upgraded.sessionEpoch;
+	upgraded.runtimeFingerprint.high ^= 0x5a5a;
+	CHECK(restartedAs(upgraded) ==
+			FullEngineCoopReconnectCredentialLoadResult::StaleSession,
+		"the same campaign on an upgraded server is a restart: the old seat is stale");
+	CoopCampaignBootstrapDescriptor otherCampaign = upgraded;
+	++otherCampaign.campaignSeed;
+	CHECK(restartedAs(otherCampaign) ==
+			FullEngineCoopReconnectCredentialLoadResult::BindingMismatch,
+		"another campaign is still refused, whatever the release");
+	CoopCampaignBootstrapDescriptor otherData = upgraded;
+	++otherData.contentManifestSha256[0];
+	CHECK(restartedAs(otherData) ==
+			FullEngineCoopReconnectCredentialLoadResult::BindingMismatch,
+		"other game data is still refused");
+}
+
+void TestReleaseLabelInAdmissionFingerprint()
+{
+	const ::RuntimeCompatibilityFingerprint runtime{
+		::RuntimeCompatibilityFingerprint::CurrentSchema, 0x1234, 0x5678};
+	const char alpha4[16] = "v0.10.0-alpha4";
+	const char alpha5[16] = "v0.10.0-alpha5";
+	const char placeholder[16] = "@Version@";
+	const auto fingerprint = [&](const char* label)
+	{
+		return CoopAdmissionFingerprint(runtime, label, 16);
+	};
+	CHECK(fingerprint(alpha4) == fingerprint(alpha4) &&
+			fingerprint(placeholder) == fingerprint(placeholder),
+		"two players of one release meet");
+	CHECK(fingerprint(alpha4) != fingerprint(alpha5) &&
+			fingerprint(alpha4) != fingerprint(placeholder),
+		"players of two releases refuse each other");
+	CHECK(fingerprint(alpha4).schema == runtime.schema,
+		"the schema stays the runtime's");
+	::RuntimeCompatibilityFingerprint otherRuntime = runtime;
+	++otherRuntime.low;
+	CHECK(CoopAdmissionFingerprint(otherRuntime, alpha4, 16) != fingerprint(alpha4),
+		"another runtime is still refused within one release");
+	CHECK(CoopAdmissionFingerprint(runtime, "0123456789abcdefX", 16) ==
+			CoopAdmissionFingerprint(runtime, "0123456789abcdefY", 16),
+		"the label is read no further than its 16 bytes");
+}
+
 void TestReconnectCredentialAdversarialStorage()
 {
 	const CoopCampaignBootstrapDescriptor bootstrap = Bootstrap(0x46);
@@ -1340,6 +1407,8 @@ int main()
 	TestDurableReconnectCredentialLifecycle();
 	TestReconnectCredentialMalformedRecords();
 	TestDurableRetirementMarkerLifecycle();
+	TestUpgradedServerIsARestart();
+	TestReleaseLabelInAdmissionFingerprint();
 	TestReconnectCredentialAdversarialStorage();
 	TestRetiredMarkerAdversarialStorage();
 	TestSequentialCommitAlternationAndAbort();

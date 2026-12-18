@@ -1,5 +1,8 @@
 #include "DedicatedCoopAttack.h"
 #include "DedicatedCoopRuntime.h"
+#include "CoopAdmissionFingerprint.h"
+#include "types.h"
+#include "GameVersion.h"
 #include "DedicatedCoopArrival.h"
 #include "DedicatedCoopTravel.h"
 #include "DedicatedCoopAimHire.h"
@@ -596,8 +599,7 @@ DedicatedCampaignRuntimeFingerprint CampaignFingerprint(
 CoopSession::RuntimeCompatibilityFingerprint AdmissionFingerprint(
 	const RuntimeCompatibilityFingerprint& fingerprint) noexcept
 {
-	return CoopSession::RuntimeCompatibilityFingerprint{
-		fingerprint.schema, fingerprint.high, fingerprint.low};
+	return CoopAdmissionFingerprint(fingerprint, czVersionString, sizeof(czVersionString));
 }
 
 class DedicatedCampaignSyncCheckpointSource final :

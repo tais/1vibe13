@@ -13156,3 +13156,15 @@ tiles behind it. The snapshot allows one, so the server took its own merc for da
 at the nearest place the snapshot allows now, a step or less off for a moment.
 
 Test: `ja2_headless` (two tiles off in three directions; fifteen tiles off is still refused).
+
+### Players of two releases refuse each other
+
+The co-op admission compared protocol 1, the runtime fingerprint and the game data, and none of them changes
+with a release: an alpha3 client could join an alpha4 server. Both sides now fold the release label into the
+fingerprint they compare (`Ja2/CoopAdmissionFingerprint.h`), so a client of another release is refused at
+admission and says why. A client whose saved seat comes from the same campaign on an older release treats it as
+a stale seat, as after any restart, and joins again; another campaign or other game data is still refused.
+
+Tests: `full_engine_coop_client_campaign_scratch` (the label, the upgraded server). Installed: a test client
+whose label differs is refused by the server.
+
