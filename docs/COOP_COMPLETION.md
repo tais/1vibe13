@@ -13182,7 +13182,9 @@ In N5 bloodcats fought beside the army. Under suppression fire one was told to w
 has no picture for ("Invalid Animation File for Body 20, animation WALK BACKWARDS"). Stock's
 `SetSoldierAnimationSurface` then clears the stored picture and leaves the animation as it was (`BLOODCAT_RUN`)
 until the next one begins; stock draws nobody meanwhile. The server took the missing picture for damaged data
-and stopped (`ja2-coop-sectors-cag5bozi`). It now shows such a person in the animation they are still in.
+and stopped (`ja2-coop-sectors-cag5bozi`). It now shows such a person in the animation they are still in, with the
+body's picture for it read from stock's tables. A capture does not call `DetermineSoldierAnimationSurface`: that writes
+screen messages and its cache (the first version did, and the Linux memory-check build failed on it).
 
 Tests: `ja2_headless` (a cleared picture is shown as the animation's own; without the fix the capture fails), `ja2_headless_authoritative_render_capture` (an animation the body lacks still rejects).
 

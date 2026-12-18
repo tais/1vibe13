@@ -17893,10 +17893,19 @@ require_ordered_fragments(coop_strayed_body_source
   "Somebody whose stored picture stock cleared must be shown in the animation they are still in"
   "UINT16 PresentedAnimationSurface(const TacticalActor& soldier) noexcept"
   "if (stored != INVALID_ANIMATION_SURFACE ||"
-  "return DetermineSoldierAnimationSurface("
+  "SubstituteBodyTypeAnimation(const_cast<TacticalActor*>(&soldier), state, &substituted)"
+  "const UINT16 surface = gubAnimSurfaceIndex[body][state];"
+  "return surface < NUMANIMATIONSURFACETYPES ? surface : INVALID_ANIMATION_SURFACE;"
   "const UINT16 surface = PresentedAnimationSurface(soldier);"
   "surface >= NUMANIMATIONSURFACETYPES ||"
   "candidate.animationSurface = surface;")
+extract_brace_bounded_slice(coop_strayed_body_source
+  "UINT16 PresentedAnimationSurface(const TacticalActor& soldier) noexcept"
+  coop_presented_surface_slice
+  "Cannot bound the presented animation surface")
+if(coop_presented_surface_slice MATCHES "DetermineSoldierAnimationSurface\\(|ScreenMsg")
+  message(FATAL_ERROR "A capture must not call stock's animation surface lookup, which writes screen messages and its cache")
+endif()
 extract_brace_bounded_slice(dedicated_live_snapshot_header_code
   "struct TacticalDoorSnapshot"
   dedicated_live_snapshot_door_shape_slice

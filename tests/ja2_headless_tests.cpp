@@ -9444,7 +9444,7 @@ static int RunAuthoritativeRenderCaptureTests()
 	// keeps the animation: the pose shows that animation's own surface. An
 	// animation the body has no surface for at all still rejects.
 	{
-		const UINT16 standingSurface = DetermineSoldierAnimationSurface(&actor, STANDING);
+		const UINT16 standingSurface = gubAnimSurfaceIndex[actor.identity().bodyType()][STANDING];
 		actor.animationPlayback().surface() = INVALID_ANIMATION_SURFACE;
 		const TacticalActorSnapshot cleared = captureActor();
 		actor.animationPlayback().surface() = 0;
@@ -17726,7 +17726,7 @@ int main( int argc, char** argv )
 		// server; the players now see the animation the body is still in.
 		{
 			const UINT16 keptSurface = worldActor.animationPlayback().surface();
-			const UINT16 standingSurface = DetermineSoldierAnimationSurface( &worldActor, STANDING );
+			const UINT16 standingSurface = gubAnimSurfaceIndex[worldActor.identity().bodyType()][STANDING];
 			worldActor.animationPlayback().surface() = INVALID_ANIMATION_SURFACE;
 			TacticalWorldSnapshot pictureless;
 			const bool taken = tacticalWorld.service->capture( pictureless ) == TacticalWorldCaptureResult::Success;
