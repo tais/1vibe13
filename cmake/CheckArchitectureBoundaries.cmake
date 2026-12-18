@@ -17889,6 +17889,14 @@ require_ordered_fragments(coop_strayed_body_source
   "HoldStrayedBody(soldier.position().gridNo() % columns, candidate.worldXQ8);"
   "HoldStrayedBody(soldier.position().gridNo() / columns, candidate.worldYQ8);"
   "candidate.flags |= TacticalActorRenderPosePresent;")
+require_ordered_fragments(coop_strayed_body_source
+  "Somebody whose stored picture stock cleared must be shown in the animation they are still in"
+  "UINT16 PresentedAnimationSurface(const TacticalActor& soldier) noexcept"
+  "if (stored != INVALID_ANIMATION_SURFACE ||"
+  "return DetermineSoldierAnimationSurface("
+  "const UINT16 surface = PresentedAnimationSurface(soldier);"
+  "surface >= NUMANIMATIONSURFACETYPES ||"
+  "candidate.animationSurface = surface;")
 extract_brace_bounded_slice(dedicated_live_snapshot_header_code
   "struct TacticalDoorSnapshot"
   dedicated_live_snapshot_door_shape_slice

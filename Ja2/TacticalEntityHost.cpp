@@ -233,6 +233,22 @@ TacticalPortraitSnapshot LegacyPortraitState(const TacticalActor& soldier) noexc
 	return portrait;
 }
 
+// The picture of the animation somebody is in. After an animation their body
+// lacks (a bloodcat told to walk backwards or crawl under suppression fire:
+// "Invalid Animation File"), stock's SetSoldierAnimationSurface clears the
+// stored surface but leaves the animation as it was, until the next one
+// begins. The players see the animation they are still in.
+UINT16 PresentedAnimationSurface(const TacticalActor& soldier) noexcept
+{
+	const UINT16 stored = soldier.animationPlayback().surface();
+	if (stored != INVALID_ANIMATION_SURFACE ||
+		soldier.identity().bodyType() >= TOTALBODYTYPES ||
+		soldier.animationPlayback().state() >= NUMANIMATIONSTATES)
+		return stored;
+	return DetermineSoldierAnimationSurface(const_cast<TacticalActor*>(&soldier),
+		soldier.animationPlayback().state());
+}
+
 bool LegacyPresentationState(const TacticalActor& soldier,
 	TacticalActorPresentationSnapshot& presentation) noexcept
 {
@@ -262,12 +278,12 @@ bool LegacyPresentationState(const TacticalActor& soldier,
 	if (soldier.roster().active() && soldier.roster().inSector() &&
 		soldier.position().gridNo() >= 0)
 	{
+		const UINT16 surface = PresentedAnimationSurface(soldier);
 		if (soldier.position().level() < 0 || soldier.position().level() > 1 ||
 			soldier.position().direction() >= 8 ||
 			soldier.movement().animationDirection() < 0 ||
 			soldier.movement().animationDirection() >= NUM_WORLD_DIRECTIONS ||
-			soldier.animationPlayback().surface() >=
-				NUMANIMATIONSURFACETYPES ||
+			surface >= NUMANIMATIONSURFACETYPES ||
 			!std::isfinite(soldier.position().animationHeightAdjustment()) ||
 			!EncodeWorldCoordinate(
 				soldier.position().worldX(), candidate.worldXQ8) ||
@@ -289,7 +305,7 @@ bool LegacyPresentationState(const TacticalActor& soldier,
 		if ((soldier.status().flags() & SOLDIER_MULTITILE_Z) != 0)
 			candidate.flags |= TacticalActorMultiTileZ;
 		candidate.heightAdjustment = soldier.position().heightAdjustment();
-		candidate.animationSurface = soldier.animationPlayback().surface();
+		candidate.animationSurface = surface;
 		candidate.animationFrame = soldier.animationPlayback().frame();
 	}
 
@@ -431,7 +447,7 @@ const char* LegacyStateProblem(const TacticalActor& soldier) noexcept
 	if (soldier.position().level() < 0 || soldier.position().level() > 1) return "the level";
 	if (soldier.position().direction() >= 8 || soldier.movement().animationDirection() < 0 ||
 		soldier.movement().animationDirection() >= NUM_WORLD_DIRECTIONS) return "the direction";
-	if (soldier.animationPlayback().surface() >= NUMANIMATIONSURFACETYPES) return "the animation surface";
+	if (PresentedAnimationSurface(soldier) >= NUMANIMATIONSURFACETYPES) return "the animation surface";
 	if (!BoundDirectory()->contains(LegacyIdentity(soldier))) return "not registered at their creation";
 	return "the position or the medical kit";
 }

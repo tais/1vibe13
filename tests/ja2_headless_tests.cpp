@@ -9438,8 +9438,30 @@ static int RunAuthoritativeRenderCaptureTests()
 		[&] { actor.identity().bodyType() = REGMALE; }, "invalid native body type rejects");
 	rejectActor([&] { actor.animationPlayback().state() = NUMANIMATIONSTATES; },
 		[&] { actor.animationPlayback().state() = STANDING; }, "invalid native animation state rejects before control-table indexing");
-	rejectActor([&] { actor.animationPlayback().surface() = INVALID_ANIMATION_SURFACE; },
+	rejectActor([&] { actor.animationPlayback().surface() = NUMANIMATIONSURFACETYPES; },
 		[&] { actor.animationPlayback().surface() = 0; }, "a present pose requires a native animation surface");
+	// Stock clears the stored surface after an animation the body lacks and
+	// keeps the animation: the pose shows that animation's own surface. An
+	// animation the body has no surface for at all still rejects.
+	{
+		const UINT16 standingSurface = DetermineSoldierAnimationSurface(&actor, STANDING);
+		actor.animationPlayback().surface() = INVALID_ANIMATION_SURFACE;
+		const TacticalActorSnapshot cleared = captureActor();
+		actor.animationPlayback().surface() = 0;
+		CHECK(standingSurface < NUMANIMATIONSURFACETYPES &&
+			cleared.presentation.animationSurface == standingSurface &&
+			(cleared.presentation.flags & TacticalActorRenderPosePresent) != 0,
+			"a cleared native surface is shown as the current animation's own");
+	}
+	{
+		const UINT16 kept = gubAnimSurfaceIndex[REGMALE][BLOODCAT_RUN];
+		gubAnimSurfaceIndex[REGMALE][BLOODCAT_RUN] = INVALID_ANIMATION;
+		rejectActor([&] { actor.animationPlayback().surface() = INVALID_ANIMATION_SURFACE;
+				actor.animationPlayback().state() = BLOODCAT_RUN; },
+			[&] { actor.animationPlayback().surface() = 0; actor.animationPlayback().state() = STANDING; },
+			"a cleared surface of an animation the body lacks still rejects");
+		gubAnimSurfaceIndex[REGMALE][BLOODCAT_RUN] = kept;
+	}
 	rejectActor([&] { actor.movement().animationDirection() = -1; },
 		[&] { actor.movement().animationDirection() = 3; }, "negative native animation direction rejects");
 	rejectActor([&] { actor.movement().animationDirection() = 8; },
@@ -17698,6 +17720,23 @@ int main( int argc, char** argv )
 		       southX == 255 * TacticalWorldCoordinateScale && southY == 3 * strayCell &&
 		       !capturedBeside( 360, farX, farY ),
 		       "live tactical capture shows a strayed body at the edge of the next tile, and refuses one nobody can stray to" );
+
+		// An animation the body lacks (a bloodcat told to walk backwards) clears
+		// the stored surface and leaves the animation as it was. That stopped the
+		// server; the players now see the animation the body is still in.
+		{
+			const UINT16 keptSurface = worldActor.animationPlayback().surface();
+			const UINT16 standingSurface = DetermineSoldierAnimationSurface( &worldActor, STANDING );
+			worldActor.animationPlayback().surface() = INVALID_ANIMATION_SURFACE;
+			TacticalWorldSnapshot pictureless;
+			const bool taken = tacticalWorld.service->capture( pictureless ) == TacticalWorldCaptureResult::Success;
+			const TacticalActorSnapshot* const actor = pictureless.find( worldActorIdentity );
+			worldActor.animationPlayback().surface() = keptSurface;
+			CHECK( standingSurface < NUMANIMATIONSURFACETYPES && taken && actor &&
+			       actor->animation == STANDING &&
+			       actor->presentation.animationSurface == standingSurface,
+			       "live tactical capture shows somebody whose stored picture was cleared in the animation they are still in" );
+		}
 
 		TacticalWorldSnapshot invalidMapIdentityOutput = liveWorld;
 		std::fill(std::begin(gzLastLoadedFile), std::end(gzLastLoadedFile), 'A');

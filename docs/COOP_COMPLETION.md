@@ -13175,3 +13175,14 @@ ever used with the people seen so far. In the next run Cambria again went up to 
 exactly 16 slots were held, each by a living person: a gap left by people its loading took away, not a leak.
 The test host now also says how many slots hold somebody, and the check wants each of them to name a living
 person, plus no slot near 256 (`ja2-coop-sectors-8o57xrj8`).
+
+### A bloodcat that could not walk backwards stopped the server
+
+In N5 bloodcats fought beside the army. Under suppression fire one was told to walk backwards, which a bloodcat
+has no picture for ("Invalid Animation File for Body 20, animation WALK BACKWARDS"). Stock's
+`SetSoldierAnimationSurface` then clears the stored picture and leaves the animation as it was (`BLOODCAT_RUN`)
+until the next one begins; stock draws nobody meanwhile. The server took the missing picture for damaged data
+and stopped (`ja2-coop-sectors-cag5bozi`). It now shows such a person in the animation they are still in.
+
+Tests: `ja2_headless` (a cleared picture is shown as the animation's own; without the fix the capture fails), `ja2_headless_authoritative_render_capture` (an animation the body lacks still rejects).
+
