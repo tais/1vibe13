@@ -13168,3 +13168,10 @@ a stale seat, as after any restart, and joins again; another campaign or other g
 Tests: `full_engine_coop_client_campaign_scratch` (the label, the upgraded server). Installed: a test client
 whose label differs is refused by the server.
 
+### The slot check counts the slots that are held
+
+The fight in Cambria (G9) ended with "a sector with 16 people uses 29 slots": the test compared the highest slot
+ever used with the people seen so far. In the next run Cambria again went up to slot 29 with 16 people there, and
+exactly 16 slots were held, each by a living person: a gap left by people its loading took away, not a leak.
+The test host now also says how many slots hold somebody, and the check wants each of them to name a living
+person, plus no slot near 256 (`ja2-coop-sectors-8o57xrj8`).

@@ -668,6 +668,11 @@ std::size_t Ja2ActiveTacticalActorSlotCount() noexcept
 	return ActiveActorRoster().highWaterMark();
 }
 
+std::size_t Ja2ActiveTacticalActorCount() noexcept
+{
+	return ActiveActorRoster().size();
+}
+
 std::size_t Ja2AwayTacticalActorSlotCount() noexcept
 {
 	return AwayActorRoster().highWaterMark();
