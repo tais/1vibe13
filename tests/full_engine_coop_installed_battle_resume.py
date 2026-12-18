@@ -8,6 +8,8 @@ loaded battle as the campaign checkpoint and exits cleanly. A resumed server
 (test host in read-only plain-resume mode) loads that battle and adopts it as
 is; both clients come back (same identities) and see every actor where it was,
 with the same life, and a player's move is applied in the restored battle.
+--pending-hire: the test host first hires an AIM merc during the battle who
+lands a day later, so the battle is saved with a merc still on the way.
 Queued controller input, not physical OS input or painted pixels.
 """
 import argparse
@@ -31,6 +33,7 @@ STOP_MARKERS = ("[dedicated] stop requested in a battle; waiting for a quiet pla
                 "[dedicated] battle checkpoint committed in sector")
 RESUME_MARKERS = ("[dedicated] resumed a saved battle in sector", "[dedicated] restored battle adopted",
                   "[dedicated] co-op tactical encounter playable")
+PENDING_HIRE_MARKER = "[co-op entry test] aim landing hired: path=battle-pending;"
 FAILED = ("[dedicated] final co-op checkpoint failed:", "[dedicated] co-op runtime failed:",
           "[dedicated] battle stop: no quiet player turn in time")
 
@@ -41,6 +44,8 @@ def parse_arguments(argv=None):
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
     parser.add_argument("--timeout-seconds", type=float, default=600)
+    parser.add_argument("--pending-hire", action="store_true",
+                        help="stop the battle with a hired merc still on the way")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 1800:
         parser.error("timeout must be 1..1800 seconds")
@@ -85,11 +90,11 @@ def wait_for_player_turn(clients, server, timeout, planned_reconnects=0):
     raise SmokeFailure("the battle never reached a player turn of turn-based combat")
 
 
-def start_new_battle(supervisor, fixture, client_exe, run, environment, timeout):
+def start_new_battle(supervisor, fixture, client_exe, run, environment, timeout, server_environment=None):
     """A new campaign and both clients in the untouched starter battle, at a player turn."""
     port = free_loopback_port()
     server = supervisor.start("server", server_command(fixture, run / "server-state", port, "new"), run / "server",
-                              dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory"))
+                              dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory", **(server_environment or {})))
     wait_for_marker(server, f"[dedicated] co-op campaign created; admission listening on 127.0.0.1:{port}", timeout)
     clients = start_clients(supervisor, client_exe, run, port, environment)
     wait_for_markers([(clients[0], READY_MARKER), (clients[1], READY_MARKER), (server, TACTICAL_SERVER_MARKER),
@@ -194,7 +199,15 @@ def main(argv=None):
     environment.pop("JA2_COOP_ENTRY_TEST_MODE", None)
     timeout = args.timeout_seconds
     try:
-        server, clients, states = start_new_battle(supervisor, fixture, client_exe, run, environment, timeout)
+        server, clients, states = start_new_battle(
+            supervisor, fixture, client_exe, run, environment, timeout,
+            {"JA2_COOP_ENTRY_AIM_LANDING": "battle-pending"} if args.pending_hire else None)
+        if args.pending_hire:
+            evidence["qualification_scope"] = "starter_battle_stop_and_resume_with_pending_hire"
+            wait_for_marker(server, PENDING_HIRE_MARKER, timeout)
+            evidence["pending_hire"] = next(line for line in log_text(server).splitlines()
+                                            if PENDING_HIRE_MARKER in line)
+            print(f"Pending hire: {evidence['pending_hire']}", flush=True)
         saved = battle_view(states[0])
         evidence["checkpoint"] = stop_and_save_battle(supervisor, server, clients, run)
         server, clients, probes, guard, states, restored = resume_battle(

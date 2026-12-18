@@ -11750,6 +11750,8 @@ Open, not fixed here (each predates wall 4):
   until the deadline, which then stops with the last checkpoint. Wall 4 only
   makes such a merc stay pending through more battles. The fix belongs to
   the battle checkpoint's actor scan (away actors), not to the landing.
+  Fixed since: see "A battle could not be saved while a hired merc was on the
+  way".
 - A checkpoint that holds an overdue landing (a stop requested during
   auto-bandage, whose warp skipped the event) cannot be resumed:
   `DedicatedCoopPendingAimHireEligible` refuses an overdue pending hire, and
@@ -13205,3 +13207,20 @@ unanswered notice or offer is taken back once, and an answered one holds nothing
 
 Tests: `native_coop_battle_notice`, `native_coop_surrender` (both fail without the hold).
 
+
+### A battle could not be saved while a hired merc was on the way
+
+Stopping the server in a battle saves it at a quiet moment of the players' turn. With an AIM merc hired but not yet
+landed, that moment never came: the stop waited its two minutes, saved nothing, and the campaign went back to the last
+save on the map (seen in wall 4's first battle run: "busy actors=2 (first slot 4, hazards 0x40024)", slot 4 the
+merc on the way). The save looks at everyone on the team, also those away, since it carries their state too. A merc on
+the way still has the reserved tile 0 they were made with; stock sets "no tile" only when it puts them on a map. A
+reserved tile belongs to the loaded map, so it now counts only for someone who is on it.
+
+Tests: `native_tactical_checkpoint_readiness` (an away merc with tile 0 holds nothing up; one on the map with a
+reserved tile still does; without the fix the first fails). Installed:
+`full_engine_coop_installed_battle_resume.py --pending-hire`, where the test host hires a merc during the starter
+battle who lands a day later (`JA2_COOP_ENTRY_AIM_LANDING=battle-pending`), then the server is stopped in the battle,
+saves it and resumes it (`ja2-coop-battle-resume-ciki83o5`, the merc in slot 4). Negative control, the old rule: the
+stop waits and gives up, "busy actors=1 (first slot 4, hazards 0x40020)", and the server ends with 2
+(`-cuufwhpe`).

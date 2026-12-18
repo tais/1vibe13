@@ -5272,6 +5272,13 @@ require_ordered_fragments(coop_battle_readiness_source
   "add(Hazard::AiContinuation);"
   "add(Hazard::DormantAiState);"
   "if ((hazards & Ja2TacticalCheckpointBlockingActorHazards) != 0)")
+# A hired merc who has not landed keeps the reserved tile 0 they were made with;
+# counting it held up every battle save until the merc landed.
+require_ordered_fragments(coop_battle_readiness_source
+  "A merc away from the map must not hold up a battle save with a reserved tile"
+  "std::uint32_t ActorHazards(const TacticalActor& actor, std::uint8_t actingTeam) noexcept"
+  "(movement.reservedGrid() != NOWHERE && actor.roster().inSector())"
+  "add(Hazard::RouteContinuation);")
 
 # 8.2: a save of a loaded battle must not advance the campaign stream (the
 # reachability marking inside it draws from a private stream), and a dedicated

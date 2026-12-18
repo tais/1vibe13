@@ -91,9 +91,12 @@ std::uint32_t ActorHazards(const TacticalActor& actor, std::uint8_t actingTeam) 
 		add(Hazard::InvalidRoute);
 	else if (route.pathIndex() < route.pathSize()) add(Hazard::RouteContinuation);
 	// A consumed 30/30 cursor is valid and must never index the route array.
+	// A reserved tile is a tile of the loaded map: someone who is not on it holds
+	// none. A hired merc who has not landed still has the 0 they were made with;
+	// stock sets NOWHERE only when it places them.
 	if (movement.delayed() || movement.continuedPathValid() ||
 		movement.blockedByAnotherMerc() || movement.waitingForAction() ||
-		movement.reservedGrid() != NOWHERE || movement.delayedByNetwork())
+		(movement.reservedGrid() != NOWHERE && actor.roster().inSector()) || movement.delayedByNetwork())
 		add(Hazard::RouteContinuation);
 
 	const auto& activity = actor.animationActivity();
