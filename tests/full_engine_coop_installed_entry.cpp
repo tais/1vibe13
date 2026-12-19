@@ -2996,6 +2996,10 @@ void PollToughSquad()
 				merc->statistics().mechanical() = merc->statistics().explosives() = 95;
 			merc->statistics().experienceLevel() = 8;
 		}
+		// Some doors hold against every kick; a player then picks the lock, so each
+		// merc of the test squad carries a locksmith's kit as a player's would.
+		if (OBJECTTYPE kit; first && FindLocksmithKit(merc) == NO_SLOT && CreateItem(LOCKSMITHKIT, 100, &kit))
+			AutoPlaceObject(merc, &kit, FALSE);
 		if (gun.exists() && Item[gun.usItem].usItemClass == IC_GUN)
 		{
 			gun[0]->data.gun.ubGunShotsLeft = GetMagSize(&gun);

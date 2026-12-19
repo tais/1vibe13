@@ -58,6 +58,7 @@ STEP = 8                # points: what a step costs at most on open ground, stan
 RESERVE = 40            # points kept when walking, so the merc can still react in the enemy's turn
 DOOR_LOCKED = 22        # the answer to a click on a locked door
 FORCE, FORCE_TRIES = 4, 12  # the door menu's boot
+LOCKPICK, PICK_TRIES, KICKS_FIRST = 3, 4, 4     # its lock pick, tried after so many kicks; a merc needs a kit
 UNTRAP = 8              # and its hand that disarms a trap
 HURT = 45               # below this a merc leaves a trapped door alone
 DOOR_AGAIN = 8          # parts of the sector searched before a door that stayed shut is tried again
@@ -204,6 +205,7 @@ class Fight:
         self.tried = {}             # doors somebody went to open, and after how many searches
         self.searched = 0
         self.trapped = set()        # locked doors that gave somebody a shock
+        self.no_kit = set()         # mercs the lock pick was refused to: they carry no locksmith's kit
         self.last_seen = None       # (grid, turn) of the last enemy anyone saw
         self.turn = None
         self.columns = 1
@@ -413,15 +415,27 @@ class Fight:
         """Click on a door, as a player does: the first click walks there, the next one opens it. Only a door
         somebody sees can be clicked, so to another one the merc walks first. A locked one is kicked in. An order
         just when the merc turns or gets down is refused, so one refusal is not the end. Whoever is hurt by a
-        door has found its trap: from then on it is disarmed first."""
-        kicks, walks, refusals, life = 0, 0, 0, merc["life"]
-        for _ in range(5 + FORCE_TRIES):
+        door has found its trap: from then on it is disarmed first. A lock that holds against a few kicks is
+        picked, if the merc carries a kit (stock refuses the pick to one who does not)."""
+        kicks, picks, walks, refusals, life = 0, 0, 0, 0, merc["life"]
+        for _ in range(5 + FORCE_TRIES + PICK_TRIES):
             result = self.order(sender, "DOOR", *key(merc), door)
-            if result == "locked" and kicks < FORCE_TRIES:
-                kicks += 1
-                action, name = (UNTRAP, "disarmed") if door in self.trapped else (FORCE, "kicks")
+            can_pick = key(merc) not in self.no_kit and picks < PICK_TRIES
+            if result == "locked" and (kicks < FORCE_TRIES or can_pick):
+                if door in self.trapped:
+                    action, name = UNTRAP, "disarmed"
+                    kicks += 1
+                elif can_pick and kicks >= KICKS_FIRST:
+                    action, name = LOCKPICK, "picks"
+                    picks += 1
+                else:
+                    action, name = FORCE, "kicks"
+                    kicks += 1
                 self.trapped.discard(door)      # if it goes off again, the next try is for the trap again
                 result = self.order(sender, "DOOR_ACTION", *key(merc), door, action)
+                if action == LOCKPICK and result in ("refused", "not sent"):
+                    self.no_kit.add(key(merc))
+                    result = "stale"            # back to the boot
                 self.record[name] = self.record.get(name, 0) + (result == "applied")
             if result == "not sent" and walks < 3:
                 walks += 1

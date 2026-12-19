@@ -13396,3 +13396,13 @@ as in stock; getting up, raising a rifle and the other transitions still wait fo
 Evidence: native `native_coop_move_preflight_tests` (refused with the change off); installed fights in G9 and I14
 (`ja2-coop-sectors-6zw6pa9t`), both won, with no fidget among the refused moves and I14, a standoff twice before, won
 in 94 turns.
+
+### Fight fixture: a lock that holds against the boot is picked
+
+Each merc of the fight fixture's squad carries a locksmith's kit, and the test player picks a lock that four kicks
+did not open (stock refuses the pick to a merc without a kit; the player then goes back to the boot). The stock
+door menu's pick is proven on the server by `full_engine_coop_installed_door_actions.py`.
+
+Known small hitch, not fixed: once or twice in a fight a merc readies a weapon at the start of a battle (or after
+a shot) and stock's before-shot interrupt (`BEFORESHOT_INTERRUPT`) or a movement interrupt stays pending; the
+server settles it after 3 seconds ("interrupt left pending"), and in those seconds the players' orders are refused.
