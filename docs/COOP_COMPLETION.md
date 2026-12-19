@@ -13337,3 +13337,13 @@ Six days (`ja2-coop-campaign-driver-5lt0jp5c`): from hour 93 to 238 the queen at
 (all beaten), the starter contracts ended at hour 199: two mercs were kept for a week ($2,500 and $2,700), two would
 not stay and were dismissed (one medical deposit, $300, came back), and the server stopped with a clean checkpoint. Nothing else
 came up, and the server log holds no refusal or stall.
+
+Fourteen days (`ja2-coop-campaign-driver-t_22xlqp`): from hour 94 to 431 (day 18) eight more attacks on the airport,
+all beaten; contracts ended at hour 199 (two kept a week, one let go by stock) and again at hour 367 (the two kept
+again); a clean stop and a clean log.
+
+`--onward "F8 H13"` goes on from there: the squad travels on to each sector in turn, wins every battle on the way,
+and ended contracts met on the road are decided as in the soak. After two days of soak the squad went from the
+airport to Cambria (battles in F9 and F8) and on to Alma (F8 is left by G8, G9, G11, G12, H12 and H13, a battle in
+each); in H12 Vinny was too tired to go on, stock refused the trip, the squad slept there, and went on at hour 144
+(`ja2-coop-campaign-driver-okd_n89z`). A clean stop.

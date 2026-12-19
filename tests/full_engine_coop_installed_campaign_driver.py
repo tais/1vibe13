@@ -21,7 +21,9 @@ left, through stock Screen input only:
    answered as players would (soak_leg): a battle entered and won, a scene
    skipped, a notice acknowledged, ended contracts decided in stock's menu
    (a week if the bank holds it, else a day, else dismissed); any other
-   decision stops the run with what it was;
+   decision stops the run with what it was; with --onward "F8 H13" the squad
+   then travels on to each of those sectors in turn, winning every battle on
+   the way, and ended contracts met on the road are decided as in the soak;
 6. the server stops with a clean checkpoint.
 Victories are seeded, except the first N after Omerta with --fight-battles N,
 which the two players win by fighting. Queued Screen input, not physical OS input or pixels.
@@ -35,7 +37,9 @@ import time
 from full_engine_coop_installed_assign_menu import TRAIN_MILITIA, order_by_menu
 from full_engine_coop_installed_assignments import shared_balance
 from full_engine_coop_installed_campaign import paired_query
-from full_engine_coop_installed_drassen_leg import D13, Leg, counterattack_leg, drassen_leg, hold_leg, soak_leg
+from full_engine_coop_installed_drassen_leg import (
+    D13, Leg, counterattack_leg, decide_ended_contracts, drassen_leg, hold_leg, soak_leg, travel_leg,
+)
 from full_engine_coop_installed_exit_grid import seed_victory
 from full_engine_coop_installed_movement import _states
 from full_engine_coop_installed_npc_dialogue import (
@@ -66,6 +70,8 @@ def parse_arguments(argv=None):
                         help="go on: take the rest of Drassen and beat the queen's attack on it")
     parser.add_argument("--days", type=int, default=0,
                         help="with --counterattack: then run the clock so many more game days and answer what comes")
+    parser.add_argument("--onward", default="",
+                        help="with --counterattack: then the squad travels on to each of these sectors (\"F8 H13\")")
     parser.add_argument("--fight-battles", type=int, default=0,
                         help="the first so many battles after Omerta are won by fighting instead of seeded")
     parser.add_argument("--battle-seconds", type=float, default=3600, help="the budget of one such fight")
@@ -78,7 +84,21 @@ def parse_arguments(argv=None):
         parser.error("0..20 battles of 60..14400 seconds can be fought")
     if not 0 <= args.days <= 14 or (args.days and not args.counterattack):
         parser.error("--days is 0..14 and goes on from --counterattack")
+    try:
+        args.onward = [sector_of(name) for name in args.onward.split()]
+    except ValueError as error:
+        parser.error(str(error))
+    if args.onward and not args.counterattack:
+        parser.error("--onward goes on from --counterattack")
     return args
+
+
+def sector_of(name):
+    """A sector's name as the map shows it ("F8") as [x, y]."""
+    row, column = name[:1].upper(), name[1:]
+    if row not in "ABCDEFGHIJKLMNOP" or not column.isdigit() or not 1 <= int(column) <= 16:
+        raise ValueError(f"not a sector: {name}")
+    return [int(column), "ABCDEFGHIJKLMNOP".index(row) + 1]
 
 
 def omerta(leg, timeout, evidence):
@@ -227,6 +247,16 @@ def main(argv=None):
                 evidence["steps"].append(
                     f"{args.days} more day(s): {len(soak['battles'])} battle(s), {len(soak['contracts'])} contract "
                     f"decision round(s), {len(soak['scenes'])} scene(s), {len(soak['notices'])} notice(s)")
+            if args.onward:
+                # A trip of days meets ended contracts: they are decided as in the soak.
+                onward = evidence["drassen"].setdefault("onward_contracts", [])
+                leg.decide_contracts = lambda: onward.append(decide_ended_contracts(leg)) or True
+                here = D13
+                for goal in args.onward:
+                    travel_leg(leg, args.leg_seconds, here, goal, must_fight=False)
+                    here = goal
+                names = " -> ".join(f"{'ABCDEFGHIJKLMNOP'[y - 1]}{x}" for x, y in [D13] + args.onward)
+                evidence["steps"].append(f"onward {names}, {len(onward)} contract round(s) on the way")
 
         # 6. A clean stop.
         for client in clients:

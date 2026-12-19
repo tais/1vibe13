@@ -39,6 +39,12 @@ class CampaignDriverTests(unittest.TestCase):
         self.assertLess(source.index("counterattack_leg(leg, args.leg_seconds)"),
                         source.index("soak_leg(leg, args.leg_seconds * args.days, args.days)"))
 
+    def test_onward_names_sectors_as_the_map_does(self):
+        self.assertEqual(driver.parse_arguments(["--counterattack", "--onward", "F8 h13"]).onward, [[8, 6], [13, 8]])
+        for argv in (["--onward", "F8"], ["--counterattack", "--onward", "Q1"], ["--counterattack", "--onward", "F17"]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                driver.parse_arguments(argv)
+
     def test_the_soak_stops_on_a_decision_it_does_not_answer(self):
         # A wall is what the soak looks for: anything but a battle stops it with what it was.
         source = (ROOT / "tests" / "full_engine_coop_installed_drassen_leg.py").read_text(encoding="utf-8")
