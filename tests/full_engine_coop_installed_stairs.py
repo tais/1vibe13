@@ -137,7 +137,12 @@ class StairsLeg(TourLeg):
 
     def take_stairs(self, here, below, kind):
         """A player's click on the stairs from `here` to `below`, with one merc already on them."""
+        from full_engine_coop_installed_contracts import skip_scene
         from full_engine_coop_installed_npc_dialogue import conversations
+        # A won battle starts stock's scenes (the first one's comes a few minutes after it): a player skips a
+        # scene that is up before going on, as its box holds the sector's orders.
+        if skip_scene(self.probes, self.guard, self.timeout, self.evidence):
+            print("A scene came up in the won sector; a player skipped it there.", flush=True)
         tiles = stairs_to(self.server, here, below)
         if not tiles:
             raise SmokeFailure(f"no stairs lead from {here} to {below}")

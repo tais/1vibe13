@@ -934,8 +934,6 @@ struct DedicatedCoopRuntime::Impl
 				: (worldDraining || starterMission == StarterMissionState::ReturningToStrategic ||
 				   starterMission == StarterMissionState::WaitingForStrategicCheckpoint)
 					? CoopSession::CoopCampaignPhase::Transition : CoopSession::CoopCampaignPhase::Starting;
-		if (starterMission == StarterMissionState::PeacefulTactical) captured.securedSector = securedSector;
-		captured.autoBandage = captured.securedSector != 0 && autoBandageRunning && gTacticalStatus.fAutoBandageMode;
 		if (captured.phase == CoopSession::CoopCampaignPhase::Strategic)
 			captured.contractsDue = CountDedicatedCoopExpiredContracts();
 		// The stock fact survives saves and restarts.
@@ -956,6 +954,14 @@ struct DedicatedCoopRuntime::Impl
 			if (meanwhile.acknowledged()) captured.phase = CoopSession::CoopCampaignPhase::Transition;
 			else captured.meanwhile = {notice->id, static_cast<CoopSession::CoopCampaignMeanwhileScene>(notice->scene + 1)};
 		}
+		// A secured sector is a decision of the Tactical phase only. A skipped
+		// scene or a closed battle notice turns the phase to Transition above
+		// while the won sector is still loaded; the token comes back with the
+		// Tactical phase once the skip is done.
+		if (starterMission == StarterMissionState::PeacefulTactical &&
+			captured.phase == CoopSession::CoopCampaignPhase::Tactical)
+			captured.securedSector = securedSector;
+		captured.autoBandage = captured.securedSector != 0 && autoBandageRunning && gTacticalStatus.fAutoBandageMode;
 		// The player's pause (S5c) belongs to the paused map: leaving the map
 		// or any resume ends it.
 		if (captured.phase != CoopSession::CoopCampaignPhase::Strategic || !captured.gamePaused || captured.compressionActive)

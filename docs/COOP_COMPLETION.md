@@ -13282,3 +13282,23 @@ point per shot (`-_7jr2kbo`). A fixture fault: the game was never affected.
 Fights on the same build, no server fault: H8 Cambria won (`-llnorkk1`); K14 won, E4 quiet; I13 Alma timed out
 with three enemies behind doors the test player cannot open; G2 ended in a standoff with the last enemy out of rifle
 range and no stock path to it from where the mercs stood (`-zw31ndsh`). Both are test player limits.
+
+### Skipping a scene in a won sector stopped the server
+
+Players stay in a won sector with the clock running (1.1). Stock starts its scenes there: the first one a few
+minutes after the players' first won battle, the next ones after later events. The server reported the won sector
+("secured sector") whenever it was in peaceful tactical play, then turned the phase to Transition once a player had
+skipped the scene, until the skip was done. A secured sector belongs to the Tactical phase only, so that status broke
+a rule and the server stopped ("campaign observation refused ... phase=4 ... secured=1"; "campaign synchronization
+failed"). The same happened when the server was stopped with such a scene open: the stop skips it. So in a real
+campaign, skipping the first-battle scene in Omerta would have ended the session. The status now carries the secured
+sector only with the Tactical phase; it comes back once the skip is done (the ledger takes the sequence, a unit test
+in `coop_campaign_status`). Found by the stairs probe fighting the J9 basement: the battle won, the first-battle
+scene came up, the probe stopped the server and it failed (`ja2-coop-stairs-_lw4oole`).
+
+Installed: `full_engine_coop_installed_peaceful_clock.py --scene`: after the A9 victory the clock runs, the test host
+starts the flowers scene in the won sector ("scene-trigger.txt"), a player skips it in stock's box, both clients show
+the same secured sector again, the clock runs on (111621 -> 111626 in 5 s), and self-aid and the ended contract's
+return to the map follow as before (`ja2-coop-peaceful-clock-nx4txxtz`). Negative control, the old status: the server
+stops at the skip with the refusal above, exit 2 (`-mpetn84l`). The stairs probe now skips a scene that is up before
+it takes the stairs, as a player does.

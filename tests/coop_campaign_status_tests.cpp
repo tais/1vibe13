@@ -165,6 +165,15 @@ void TestSecuredSector()
 	}
 	auto cleared = s; cleared.securedSector = 0;
 	CHECK(!SameCoopCampaignTimeState(s, cleared), "securing or leaving a sector is a control-state change");
+	// A scene skipped in a won sector: the server publishes Transition without
+	// the token while it skips, then the same token with the Tactical phase.
+	CoopCampaignStatusLedger ledger;
+	const PeerIdentity peers[] = {Peer(3), Peer(8)};
+	auto skipping = cleared; skipping.phase = CoopCampaignPhase::Transition;
+	CHECK(ledger.beginSession(40) && ledger.observe(s, peers, 2) && ledger.observe(skipping, peers, 2) &&
+		ledger.value().securedSector == 0 && ledger.observe(s, peers, 2) &&
+		ledger.value().securedSector == s.securedSector && ledger.value().phase == CoopCampaignPhase::Tactical,
+		"the secured sector leaves with the Transition of a skip and comes back with the Tactical phase");
 }
 void TestLedger()
 {

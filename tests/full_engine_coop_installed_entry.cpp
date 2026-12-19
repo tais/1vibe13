@@ -2556,6 +2556,19 @@ void BeginSceneInTheSameMinute()
 	std::fflush(stdout);
 }
 
+// Fixture-only: "scene-trigger.txt" (the peaceful-clock probe's --scene) starts
+// the flowers scene in the loaded, won sector, as its event would: the scene a
+// player then skips there. Each trigger file starts one scene.
+void PollSecuredSceneTrigger()
+{
+	const std::filesystem::path trigger("scene-trigger.txt");
+	if (!gfProgramIsRunning || !IsJa2TacticalWorldLoaded() || IsJa2TacticalCombatActive() ||
+		!std::filesystem::exists(trigger)) return;
+	std::error_code ignored;
+	std::filesystem::rename(trigger, "scene-trigger.consumed", ignored);
+	BeginSceneInTheSameMinute();
+}
+
 std::chrono::steady_clock::time_point takenAt{};
 bool takenApplied = false;
 // The unconscious mercs of the mercs-* cases, and what was last seen of each.
@@ -3578,6 +3591,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollMeleeTrigger();
 	PollShotTrigger();
 	PollWoundTrigger();
+	PollSecuredSceneTrigger();
 	PollAidTrigger();
 	PollDrinkTrigger();
 	PollContractTrigger();
