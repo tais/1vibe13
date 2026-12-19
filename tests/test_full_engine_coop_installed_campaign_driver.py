@@ -21,7 +21,8 @@ class CampaignDriverTests(unittest.TestCase):
         order = ["seed_victory(run / \"server\", leg.settled(), leg.sequence)", "probes = omerta(leg, timeout,",
                  "leg.adopt(probes, OMERTA_RECONNECTS)", "drassen_leg(leg, args.leg_seconds)",
                  "evidence[\"drassen_militia\"] = drassen_militia_orders(leg, timeout, evidence)", "supervisor.stop(server, expected_exit=0"]
-        positions = [source.index(fragment) for fragment in order]
+        main = source.index("def main(")
+        positions = [source.index(fragment, main) for fragment in order]
         self.assertEqual(positions, sorted(positions))
 
     def test_the_militia_summary_counts_what_stocks_menu_offered(self):
@@ -44,6 +45,20 @@ class CampaignDriverTests(unittest.TestCase):
         for argv in (["--onward", "F8"], ["--counterattack", "--onward", "Q1"], ["--counterattack", "--onward", "F17"]):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 driver.parse_arguments(argv)
+
+    def test_resume_starts_again_from_the_save_and_compares_what_it_kept(self):
+        self.assertTrue(driver.parse_arguments(["--resume"]).resume)
+        source = (ROOT / "tests" / "full_engine_coop_installed_campaign_driver.py").read_text(encoding="utf-8")
+        main = source.index("def main(")
+        positions = [source.index(fragment, main) for fragment in (
+            "if args.resume else None)", "supervisor.stop(server, expected_exit=0", "evidence[\"clean_stop\"] = True",
+            "resume_and_go_on(supervisor, run, fixture")]
+        self.assertEqual(positions, sorted(positions))
+        snapshot = {"groups": [{"groups": [{"x": 13, "y": 4, "z": 0, "between": False, "slot": 9, "inc": 3,
+                                            "members": [{"profile": 7, "slot": 2}, {"profile": 3, "slot": 1}]}]}]}
+        other = {"groups": [{"groups": [{"x": 13, "y": 4, "z": 0, "between": False, "slot": 4, "inc": 1,
+                                         "members": [{"profile": 3, "slot": 5}, {"profile": 7, "slot": 6}]}]}]}
+        self.assertEqual(driver.squads(snapshot), driver.squads(other))  # handles are a process's own
 
     def test_the_soak_stops_on_a_decision_it_does_not_answer(self):
         # A wall is what the soak looks for: anything but a battle stops it with what it was.
