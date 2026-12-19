@@ -58,6 +58,18 @@ class InstalledCampaignTests(unittest.TestCase):
         with self.assertRaises(campaign.SmokeFailure):
             campaign.validate_action_result(dict(self.receipt(), result_control_revision=3))
 
+    def test_with_the_clock_running_an_order_may_bind_a_later_revision_only(self):
+        # 2026-12-19: a squad woke and was ordered on while the clock ran; the control revision moved by one
+        # between the probe's look and the confirming click, and the server applied the order against it.
+        later = dict(self.receipt(), control_revision=4, result_control_revision=5)
+        with self.assertRaises(campaign.SmokeFailure):
+            campaign.require_applied(later, self.ui(), 1, [7, 8], [10, 1])
+        campaign.require_applied(later, self.ui(), 1, [7, 8], [10, 1], clock_running=True)
+        for field, value in (("control_revision", 2), ("groups_revision", 3), ("session", 3), ("group", [7, 9])):
+            with self.subTest(field=field), self.assertRaises(campaign.SmokeFailure):
+                campaign.require_applied(dict(self.receipt(), **{field: value}), self.ui(), 1, [7, 8], [10, 1],
+                                         clock_running=True)
+
     def test_exact_arrival_identity_cannot_reuse_travel_payload(self):
         arrival = dict(self.receipt(), action=5, decision=9, group=[0, 0], destination=[0, 0])
         campaign.require_applied(arrival, self.ui(), 5, decision=9)

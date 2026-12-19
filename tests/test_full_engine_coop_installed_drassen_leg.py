@@ -78,7 +78,8 @@ class DrassenLegProbeTests(unittest.TestCase):
         # The squad's sector, then the destination twice: plot, then confirm.
         self.assertEqual(probe.clicks, [[760, 180, "LEFT"], [820, 180, "LEFT"], [820, 180, "LEFT"]])
         self.assertEqual((identity, receipt), ([3, 4], {"request_id": 1}))
-        applied.assert_called_once_with({"request_id": 1}, screen(), campaign.TRAVEL_ACTION, [3, 4], leg.D13)
+        applied.assert_called_once_with({"request_id": 1}, screen(), campaign.TRAVEL_ACTION, [3, 4], leg.D13,
+                                        clock_running=True)
 
     def test_a_merc_too_injured_stays_behind_and_the_squad_goes(self):
         left_behind = []
