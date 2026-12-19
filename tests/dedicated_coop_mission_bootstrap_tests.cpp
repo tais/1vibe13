@@ -370,9 +370,9 @@ void TestPendingAimHirePolicy()
 	actor.worldSeconds = actor.arrivalMinute * 60;
 	Check(DedicatedCoopPendingAimHireEligible(actor),
 		"a precisely due pending hire can remain paused without executing its event");
-	++actor.worldSeconds;
-	Check(!DedicatedCoopPendingAimHireEligible(actor),
-		"overdue pending hires cannot be silently resumed past their native callback boundary");
+	actor.worldSeconds += 3 * 60;
+	Check(DedicatedCoopPendingAimHireEligible(actor),
+		"an overdue pending hire resumes as saved: the server books it again for the next minute");
 	actor = valid;
 	actor.contractDays = 14;
 	actor.contractEndMinute += 7 * 1440;
@@ -711,13 +711,19 @@ void TestEstablishedGroupTravelConsistency()
 		Check(!DedicatedCoopEstablishedGroupConsistent(group),
 			"missing or duplicate arrival events cannot be silently repaired");
 	}
-	for (std::uint32_t arrival : {0u, 1000u,
+	for (std::uint32_t arrival : {0u,
 		std::numeric_limits<std::uint32_t>::max() / 60u + 1u})
 	{
 		auto group = valid;
 		group.arrivalMinutes = arrival;
 		Check(!DedicatedCoopEstablishedGroupConsistent(group),
-			"zero, overdue, or overflowing travel arrival time fails closed");
+			"zero or overflowing travel arrival time fails closed");
+	}
+	{
+		auto group = valid;
+		group.arrivalMinutes = 1000u;
+		Check(group.arrivalMinutes * 60u < group.worldSeconds && DedicatedCoopEstablishedGroupConsistent(group),
+			"an overdue arrival resumes as saved: stock runs it at the next tick");
 	}
 	auto group = valid;
 	group.nextX = 10;

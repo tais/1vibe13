@@ -11756,7 +11756,8 @@ Open, not fixed here (each predates wall 4):
   auto-bandage, whose warp skipped the event) cannot be resumed:
   `DedicatedCoopPendingAimHireEligible` refuses an overdue pending hire, and
   its unit test pins that. The landing itself would now be booked again on
-  the resumed map.
+  the resumed map. Fixed since: see "A save with a landing behind the clock
+  could not be resumed".
 
 ## Wall 2: two squads to one enemy sector (the coordinated attack)
 
@@ -13224,3 +13225,46 @@ battle who lands a day later (`JA2_COOP_ENTRY_AIM_LANDING=battle-pending`), then
 saves it and resumes it (`ja2-coop-battle-resume-ciki83o5`, the merc in slot 4). Negative control, the old rule: the
 stop waits and gives up, "busy actors=1 (first slot 4, hazards 0x40020)", and the server ends with 2
 (`-cuufwhpe`).
+
+### Battles below fought out
+
+The stairs probe had only won the battles below with seeded victories. With `--fight-below` the two players fight
+them out themselves, with the sector probe's tough squad (the surface above is still won seeded). Under Tixa the
+battle went 92 turns and under Orta 52 (`ja2-coop-stairs-lf74o3lj`, `-eprl4jw4`), with no fault on the server; both
+were lost. The probe's players are the weak side there: they kick at locked doors that do not give (334 refused as
+locked in Orta, 306 kicks), set off a trap, and walk into fire. The server refused walks only for the usual reasons
+(no way there, the merc still turning or crouching, an enemy's turn or an interrupt under way).
+
+### A save with a landing behind the clock could not be resumed
+
+Stock's auto-bandage moves the clock on by the time it took, at its end, without running what fell due meanwhile;
+the next tick runs it. A server stopped during auto-bandage goes to the map with the clock held, so a merc's landing
+that fell inside that time was saved behind the clock. The resume refused such a save outright ("starter mission
+preparation failed; stage=mission.inspect; reason=ineligible"), so the campaign could not go on from it. The resume
+now takes the landing as it was saved, with every other proof as before. When the time leader runs the clock, stock
+runs the landing, and the server books an overdue landing again for the next minute, as it does in a running game.
+
+Tests: `dedicated_coop_mission_bootstrap` (an overdue pending hire is eligible; with the old rule it fails) and
+`ja2_headless_dedicated_coop_resume_classifier` (a real native campaign with the landing a minute overdue resumes as an
+established strategic campaign). Installed:
+`full_engine_coop_installed_aim_landing.py --path map --resume-before-landing --overdue`: once the landing waits on
+the map, the test host moves the clock three minutes past it without running events
+(`JA2_COOP_ENTRY_AIM_LANDING_OVERDUE=1`, `WARPTIME_NO_PROCESSING_OF_EVENTS` as stock's auto-bandage), the server
+stops and saves (minute 1865, landing booked for 1862), the resumed server books it again for 1866 and the merc
+lands there once, with stock's contract end (`ja2-coop-aim-landing-map-overdue-6ynt2ndt`). Negative control, the old
+rule: the resumed server stops with the refusal above, exit 2 (`-kktalook`).
+
+### A save with a squad's arrival behind the clock could not be resumed
+
+The same cause for a squad on the road: an arrival that fell inside the time stock's auto-bandage skipped was saved
+behind the clock, and the resume refused the save (`DedicatedCoopEstablishedGroupConsistent`). It now takes the
+arrival as saved; stock runs it at the first tick once the time leader runs the clock.
+
+Tests: `dedicated_coop_mission_bootstrap` (an overdue arrival is consistent; zero and overflowing ones still fail)
+and `ja2_headless_dedicated_coop_resume_classifier` (a real native squad a minute overdue resumes as an established
+strategic campaign). Installed: `full_engine_coop_installed_coordination.py --answer together --resume-while-waiting
+--overdue`: both squads wait on the road for minute 1960 after YES; the test host moves the clock to 1963 without
+running events (`JA2_COOP_ENTRY_ROAD_OVERDUE=1`); the stop saves minute 1963; after the resume both squads arrive
+at the first tick (minute 1963) and enter B9 together, 4 mercs, and win
+(`ja2-coop-coordination-together-resume-overdue-1c_loy1c`). Negative control, the old rule: the resumed server stops with "starter mission preparation
+failed; stage=mission.inspect; reason=ineligible", exit 2 (`-8yq3bt6q`).
