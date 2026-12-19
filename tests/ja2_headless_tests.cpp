@@ -8099,7 +8099,7 @@ static int RunDedicatedCoopResumeClassifierTests()
 	inspect(State::EstablishedStrategicCold, "exactly due ordinary arrival can remain paused on resume");
 	--group.uiArrivalTime;
 	arrival->uiTimeStamp -= NUM_SEC_IN_MIN;
-	inspect(State::Ineligible, "travel resume rejects an overdue native arrival");
+	inspect(State::EstablishedStrategicCold, "an overdue native arrival resumes as saved: stock runs it at the next tick");
 	// Established hires are a distinct cohort from the initial four-merc
 	// starter proof. Use actual repository identities and native event nodes.
 	group.uiArrivalTime = 2100;

@@ -14,7 +14,11 @@ nobody could answer it and the campaign never moved again.
                      at the second one's minute and fight together, with no
                      second question. --resume-while-waiting also stops both
                      clients and the server while it waits and goes on from that
-                     checkpoint.
+                     checkpoint. --overdue first moves the clock three minutes past
+                     the squads' arrival without running events, as stock's
+                     auto-bandage does at its end: the stop saves the arrival
+                     overdue, the resumed server must take it, and both squads
+                     arrive at the first tick once the leader runs the clock.
   --answer alone     NO: the first squad's battle starts at once, without the
                      question about the militia next door (stock asks none after
                      NO). The second squad walks into the won sector later, with
@@ -77,6 +81,8 @@ DECLINED = re.compile(
     r"\[dedicated\] coordinated arrival declined: id=(?P<id>\d+); sector=(?P<x>\d+),(?P<y>\d+); group=(?P<slot>\d+):(?P<inc>\d+); "
     r"battle=(?P<battle>\d+)")
 ASKED_AGAIN = "[dedicated] resumed with 1 arrival decision(s) the players still owe: kind=1;"
+ROAD_OVERDUE = re.compile(r"\[co-op entry test\] road arrival overdue: groups=(?P<groups>\d+); arrival=(?P<arrival>\d+); "
+                          r"minute=(?P<before>\d+)->(?P<after>\d+)")
 ASKED = re.compile(r"\[dedicated\] campaign arrival decision pending: id=(?P<id>\d+); kind=(?P<kind>[\w-]+);")
 FAILURE_MARKERS = ("coordinated arrival could not be scheduled", "declined coordination left no battle",
                    "[dedicated] final co-op checkpoint failed", "[dedicated] fatal game-loop exception",
@@ -90,6 +96,8 @@ def parse_arguments(argv=None):
                         help="together only: stop everything while the first squad waits, then resume")
     parser.add_argument("--resume-while-asked", action="store_true",
                         help="stop everything while the question is open, then resume and answer it")
+    parser.add_argument("--overdue", action="store_true",
+                        help="with --resume-while-waiting: the clock jumps past the squads' arrival before the stop")
     parser.add_argument("--ambush", action="store_true", help="the B9 battle opens as an ambush")
     parser.add_argument("--fixture-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_entry")
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
@@ -102,6 +110,8 @@ def parse_arguments(argv=None):
         parser.error("--resume-while-waiting needs --answer together: only YES makes a squad wait")
     if args.resume_while_waiting and args.resume_while_asked:
         parser.error("one stop per run: while waiting or while asked")
+    if args.overdue and not args.resume_while_waiting:
+        parser.error("--overdue needs --resume-while-waiting")
     return args
 
 
@@ -314,7 +324,8 @@ def main(argv=None):
     ja2_ini, configuration = selected_configuration(installed)
     roots = installed_content_roots(installed)
     yes = args.answer == "together"
-    variant = args.answer + ("-resume" if args.resume_while_waiting else "-asked-again" if args.resume_while_asked else "") + ("-ambush" if args.ambush else "")
+    variant = args.answer + ("-resume" if args.resume_while_waiting else "-asked-again" if args.resume_while_asked else "") + \
+        ("-overdue" if args.overdue else "") + ("-ambush" if args.ambush else "")
     run = Path(tempfile.mkdtemp(prefix=f"ja2-coop-coordination-{variant}-"))
     print(f"Installed coordination ({variant}) logs: {run}", flush=True)
     for name in ("server", "client-a", "client-b"):
@@ -325,7 +336,8 @@ def main(argv=None):
     supervisor = ProcessSupervisor()
     environment = process_environment()
     environment.pop("JA2_COOP_ENTRY_TEST_MODE", None)
-    seeds = {"JA2_COOP_ENTRY_COORDINATION": args.answer, **({"JA2_COOP_ENTRY_AMBUSH": "1"} if args.ambush else {})}
+    seeds = {"JA2_COOP_ENTRY_COORDINATION": args.answer, **({"JA2_COOP_ENTRY_AMBUSH": "1"} if args.ambush else {}),
+             **({"JA2_COOP_ENTRY_ROAD_OVERDUE": "1"} if args.overdue else {})}
     timeout = args.timeout_seconds
     server = None
     earlier = ""
@@ -444,13 +456,25 @@ def main(argv=None):
             evidence["waiting"] = [group_with_id(waiting, identity) for identity in (first, second)]
             print(f"YES: the first squad waits on the road until minute {minutes[1]}.", flush=True)
             if args.resume_while_waiting:
+                if args.overdue:
+                    deadline = time.monotonic() + timeout
+                    while not records(ROAD_OVERDUE, log_text(server)):
+                        guard()
+                        if time.monotonic() > deadline:
+                            raise SmokeFailure("the test host never moved the clock past the squads' arrival")
+                        time.sleep(0.2)
+                    overdue = evidence["overdue"] = records(ROAD_OVERDUE, log_text(server))[0]
+                    if overdue["groups"] != 2 or overdue["arrival"] != minutes[1] or overdue["after"] <= minutes[1]:
+                        raise SmokeFailure(f"the clock did not move past the two squads' arrival: {overdue}")
                 earlier = log_text(server)
                 held, server, clients, guard, probes, leader, first, second = stop_and_resume(
                     supervisor, server, clients, run, fixture, client_exe, environment, timeout, first, second)
                 follower = 1 - leader
                 evidence["checkpoint_while_waiting"] = held
-                if not minutes[0] <= held["world_minutes"] < minutes[1]:
-                    raise SmokeFailure(f"the stop's checkpoint does not hold the waiting squad: {held}")
+                if (held["world_minutes"] <= minutes[1]) if args.overdue else \
+                        not minutes[0] <= held["world_minutes"] < minutes[1]:
+                    raise SmokeFailure(f"the stop's checkpoint does not hold the "
+                                       f"{'overdue' if args.overdue else 'waiting'} squad: {held}")
                 resumed = wait_shared(probes, guard, timeout, lambda snapshot: len(snapshot["groups"][0]["groups"]) >= 2)
                 problems = waiting_problems(group_with_id(resumed, first), minutes[1])
                 if problems:
@@ -469,7 +493,13 @@ def main(argv=None):
         if (arrival["stage"], arrival["x"], arrival["y"], arrival["involved"]) != (STAGE_PREPARED, 9, 2, mercs) or not arrival["native_enter"]:
             raise SmokeFailure(f"the B9 battle is not prepared for {mercs} mercs: {arrival}")
         expected = minutes[1] if yes else minutes[0]
-        if prepared["campaign"][0]["world_seconds"] != expected * 60:
+        if args.overdue:
+            # Behind the clock when saved: both squads arrive at the first tick after the resume.
+            after = evidence["overdue"]["after"]
+            if not after * 60 <= prepared["campaign"][0]["world_seconds"] <= (after + 5) * 60:
+                raise SmokeFailure(f"the overdue squads did not arrive at the first tick after minute {after}: "
+                                   f"{prepared['campaign'][0]['world_seconds']}")
+        elif prepared["campaign"][0]["world_seconds"] != expected * 60:
             raise SmokeFailure(f"the battle is not at minute {expected}: {prepared['campaign'][0]['world_seconds']}")
         squads = [group_with_id(prepared, identity) for identity in (first, second)]
         if squads[0]["between"] or squads[1]["between"] is yes:

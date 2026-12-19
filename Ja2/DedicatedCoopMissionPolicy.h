@@ -358,9 +358,11 @@ inline constexpr bool DedicatedCoopEstablishedGroupConsistent(
 		evidence.traverseMinutes == std::numeric_limits<std::uint32_t>::max() ||
 		evidence.arrivalMinutes == 0 ||
 		evidence.arrivalMinutes > std::numeric_limits<std::uint32_t>::max() / 60u ||
-		evidence.arrivalMinutes * 60u < evidence.worldSeconds ||
 		evidence.arrivalEvents != 1 || evidence.matchingArrivalEvents != 1)
 		return false;
+	// An arrival behind the clock is resumed as it was saved: a warp that skips
+	// events (stock's auto-bandage) leaves it so, and stock runs it at the next
+	// tick, once the time leader runs the clock.
 	const int dx = evidence.nextX - evidence.x;
 	const int dy = evidence.nextY - evidence.y;
 	return (dx == 0 && (dy == -1 || dy == 1)) ||

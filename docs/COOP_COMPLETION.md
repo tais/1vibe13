@@ -13254,5 +13254,17 @@ stops and saves (minute 1865, landing booked for 1862), the resumed server books
 lands there once, with stock's contract end (`ja2-coop-aim-landing-map-overdue-6ynt2ndt`). Negative control, the old
 rule: the resumed server stops with the refusal above, exit 2 (`-kktalook`).
 
-Still open, the same cause: a squad on the road whose arrival fell inside the skipped time
-(`DedicatedCoopEstablishedGroupConsistent` refuses an overdue group arrival the same way).
+### A save with a squad's arrival behind the clock could not be resumed
+
+The same cause for a squad on the road: an arrival that fell inside the time stock's auto-bandage skipped was saved
+behind the clock, and the resume refused the save (`DedicatedCoopEstablishedGroupConsistent`). It now takes the
+arrival as saved; stock runs it at the first tick once the time leader runs the clock.
+
+Tests: `dedicated_coop_mission_bootstrap` (an overdue arrival is consistent; zero and overflowing ones still fail)
+and `ja2_headless_dedicated_coop_resume_classifier` (a real native squad a minute overdue resumes as an established
+strategic campaign). Installed: `full_engine_coop_installed_coordination.py --answer together --resume-while-waiting
+--overdue`: both squads wait on the road for minute 1960 after YES; the test host moves the clock to 1963 without
+running events (`JA2_COOP_ENTRY_ROAD_OVERDUE=1`); the stop saves minute 1963; after the resume both squads arrive
+at the first tick (minute 1963) and enter B9 together, 4 mercs, and win
+(`ja2-coop-coordination-together-resume-overdue-1c_loy1c`). Negative control, the old rule: the resumed server stops with "starter mission preparation
+failed; stage=mission.inspect; reason=ineligible", exit 2 (`-8yq3bt6q`).

@@ -2282,6 +2282,34 @@ bool SplitA9Squad(GROUP*& squad, GROUP*& other, std::size_t count = 0)
 	return members.size() >= 2 && other && other != squad;
 }
 
+// Fixture-only (JA2_COOP_ENTRY_ROAD_OVERDUE=1): once two or more of the players'
+// squads wait on the road for the same minute (the coordinated arrival after
+// YES) on the paused map, the clock jumps three minutes past it without running
+// events, as at the end of stock's auto-bandage. A stop then saves the arrival
+// overdue (the coordination probe's --overdue).
+void PollRoadOverdue()
+{
+	static bool done = false;
+	if (done || !std::getenv("JA2_COOP_ENTRY_ROAD_OVERDUE") || !gfProgramIsRunning ||
+		!GetDedicatedCoopRuntime().campaignEntered() || !IsDedicatedCoopStarterMissionMapReady() ||
+		IsJa2TacticalWorldLoaded() || DedicatedCoopArrivalDecisionPending() || !GamePaused()) return;
+	unsigned waiting = 0;
+	UINT32 arrival = 0;
+	for (const GROUP* group = gpGroupList; group; group = group->next)
+	{
+		if (group->usGroupTeam != OUR_TEAM || group->fVehicle || !group->fBetweenSectors) continue;
+		if (waiting++ && group->uiArrivalTime != arrival) return;
+		arrival = group->uiArrivalTime;
+	}
+	if (waiting < 2 || arrival <= GetWorldTotalMin()) return;
+	done = true;
+	const UINT32 before = GetWorldTotalMin();
+	WarpGameTime((arrival + 3) * NUM_SEC_IN_MIN - GetWorldTotalSeconds(), WARPTIME_NO_PROCESSING_OF_EVENTS);
+	std::printf("[co-op entry test] road arrival overdue: groups=%u; arrival=%u; minute=%u->%u\n",
+		waiting, unsigned(arrival), unsigned(before), unsigned(GetWorldTotalMin()));
+	std::fflush(stdout);
+}
+
 // Fixture-only (JA2_COOP_ENTRY_COORDINATION=together|alone, starter-victory
 // mode): once the players are back on the worldless map, an army garrison
 // holds B9 and half of the A9 squad is put in squad 2 (co-op's own
@@ -3527,6 +3555,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollMilitiaAttackSeed();
 	PollReinforcementBattleSeed();
 	PollCoordinationSeed();
+	PollRoadOverdue();
 	PollLoadedAttackSeed();
 	PollJoiningSquadSeed();
 	PollTrainerAttackSeed();

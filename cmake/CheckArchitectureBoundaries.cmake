@@ -5295,6 +5295,17 @@ require_ordered_fragments(coop_overdue_landing_policy_slice
 if(coop_overdue_landing_policy_slice MATCHES "arrivalMinute \\* 60u < evidence\\.worldSeconds")
   message(FATAL_ERROR "A saved landing behind the clock must not make the save unresumable")
 endif()
+extract_brace_bounded_slice(coop_overdue_landing_policy_source
+  "const DedicatedCoopEstablishedGroupEvidence& evidence) noexcept"
+  coop_overdue_road_policy_slice
+  "Cannot bound the travelling squad resume rule")
+require_ordered_fragments(coop_overdue_road_policy_slice
+  "A squad's saved arrival behind the clock must be resumed"
+  "evidence.arrivalMinutes > std::numeric_limits<std::uint32_t>::max() / 60u ||"
+  "An arrival behind the clock is resumed as it was saved")
+if(coop_overdue_road_policy_slice MATCHES "arrivalMinutes \\* 60u < evidence\\.worldSeconds")
+  message(FATAL_ERROR "A squad's saved arrival behind the clock must not make the save unresumable")
+endif()
 
 # 8.2: a save of a loaded battle must not advance the campaign stream (the
 # reachability marking inside it draws from a private stream), and a dedicated

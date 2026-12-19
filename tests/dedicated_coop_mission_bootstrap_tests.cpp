@@ -711,13 +711,19 @@ void TestEstablishedGroupTravelConsistency()
 		Check(!DedicatedCoopEstablishedGroupConsistent(group),
 			"missing or duplicate arrival events cannot be silently repaired");
 	}
-	for (std::uint32_t arrival : {0u, 1000u,
+	for (std::uint32_t arrival : {0u,
 		std::numeric_limits<std::uint32_t>::max() / 60u + 1u})
 	{
 		auto group = valid;
 		group.arrivalMinutes = arrival;
 		Check(!DedicatedCoopEstablishedGroupConsistent(group),
-			"zero, overdue, or overflowing travel arrival time fails closed");
+			"zero or overflowing travel arrival time fails closed");
+	}
+	{
+		auto group = valid;
+		group.arrivalMinutes = 1000u;
+		Check(group.arrivalMinutes * 60u < group.worldSeconds && DedicatedCoopEstablishedGroupConsistent(group),
+			"an overdue arrival resumes as saved: stock runs it at the next tick");
 	}
 	auto group = valid;
 	group.nextX = 10;

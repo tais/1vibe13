@@ -37,6 +37,16 @@ class CoordinationProbeTests(unittest.TestCase):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 coordination.parse_arguments(argv)
 
+    def test_overdue_is_a_stop_while_the_squads_wait(self):
+        args = coordination.parse_arguments(["--resume-while-waiting", "--overdue"])
+        self.assertTrue(args.overdue and args.resume_while_waiting)
+        for argv in (["--overdue"], ["--answer", "alone", "--overdue"], ["--resume-while-asked", "--overdue"]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                coordination.parse_arguments(argv)
+        line = "[co-op entry test] road arrival overdue: groups=2; arrival=1960; minute=1955->1963"
+        self.assertEqual(coordination.records(coordination.ROAD_OVERDUE, line),
+                         [{"groups": 2, "arrival": 1960, "before": 1955, "after": 1963}])
+
     def test_the_question_is_stocks_text_with_yes_and_no(self):
         box = {"text": coordination.QUESTION, "message_shown": True, "message": "", "button_count": 2, "label": "YES", "label_no": "NO"}
         self.assertTrue(coordination.question_shown(box))
