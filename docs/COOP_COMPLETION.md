@@ -13302,3 +13302,12 @@ the same secured sector again, the clock runs on (111621 -> 111626 in 5 s), and 
 return to the map follow as before (`ja2-coop-peaceful-clock-nx4txxtz`). Negative control, the old status: the server
 stops at the skip with the refusal above, exit 2 (`-mpetn84l`). The stairs probe now skips a scene that is up before
 it takes the stairs, as a player does.
+
+### Single-player test: one stall seen, now explained when it comes again
+
+Once (`ja2-single-player-06ntu0lw`) the single-player test's game stayed on the players' turn 10 for eleven minutes:
+nobody busy, every merc at full points, one enemy left, nothing pending, and no turn change, though the test presses
+stock's D whenever it has no order to give. Two reruns on the same build passed. Stock's D ends the turn only with
+nothing held on the cursor, the panel buttons on and the panel's Done button enabled
+(`Tactical/Turn Based Input.cpp`), so the test's status line now prints those three and whether it gave an order.
+Its refill also clears the breath spent now, as the co-op fight fixture's does.
