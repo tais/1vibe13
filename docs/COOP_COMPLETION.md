@@ -13370,3 +13370,12 @@ The first try stopped in the probe (`-374ut0bl`): after a rest the squad was ord
 control revision moved by one between the probe's look and its confirming click, and the probe wanted the exact one
 it had looked at. The server had applied the order. The travel helper now takes a later revision there, never an
 earlier one; every other order still needs the exact one.
+
+### The campaign's battles fought out
+
+`--tough` (with `--fight-battles N`) has the fight fixture's squad fight the driver's battles: the starter mercs with
+a rifle and a veteran's skills, patched up at the start of each turn, as in the sector fights. The real starter
+squad loses such battles to the test players' poor tactics (B11 with seven soldiers, `-svv_0xuk`), which says
+nothing about the server. With it the trip to Drassen and the queen's attack were all fought out in one campaign:
+B11 (6 down in 17 turns), B13 (18 in 71), C13 (6 in 21), D13 (7 in 41) and the attack on the airport (3 in 13), no
+merc lost, a clean stop and a clean log (`ja2-coop-campaign-driver-7e5wsn02`).

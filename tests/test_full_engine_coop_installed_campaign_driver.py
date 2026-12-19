@@ -60,6 +60,13 @@ class CampaignDriverTests(unittest.TestCase):
                                          "members": [{"profile": 3, "slot": 5}, {"profile": 7, "slot": 6}]}]}]}
         self.assertEqual(driver.squads(snapshot), driver.squads(other))  # handles are a process's own
 
+    def test_tough_is_for_fought_battles(self):
+        self.assertTrue(driver.parse_arguments(["--fight-battles", "4", "--tough"]).tough)
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            driver.parse_arguments(["--tough"])
+        source = (ROOT / "tests" / "full_engine_coop_installed_campaign_driver.py").read_text(encoding="utf-8")
+        self.assertEqual(source.count('**({"JA2_COOP_ENTRY_TOUGH": "1"} if'), 2)  # the first server and the resumed one
+
     def test_the_soak_stops_on_a_decision_it_does_not_answer(self):
         # A wall is what the soak looks for: anything but a battle stops it with what it was.
         source = (ROOT / "tests" / "full_engine_coop_installed_drassen_leg.py").read_text(encoding="utf-8")
