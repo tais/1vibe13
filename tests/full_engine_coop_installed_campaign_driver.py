@@ -17,6 +17,15 @@ left, through stock Screen input only:
 5. with --counterattack: the rest of Drassen is taken, whoever trains militia
    stays at it, the queen sends her army, and the attack on the airport is
    beaten (counterattack_leg of the Drassen leg);
+   with --days N then the clock runs N more game days, and what comes is
+   answered as players would (soak_leg): a battle entered and won, a scene
+   skipped, a notice acknowledged, ended contracts decided in stock's menu
+   (a week if the bank holds it, else a day, else dismissed); any other
+   decision stops the run with what it was; with --onward "F8 H13" the squad
+   then travels on to each of those sectors in turn, winning every battle on
+   the way, and ended contracts met on the road are decided as in the soak;
+   with --resume the server then stops, starts again from the save, both
+   players join again, and one more day is played;
 6. the server stops with a clean checkpoint.
 Victories are seeded, except the first N after Omerta with --fight-battles N,
 which the two players win by fighting. Queued Screen input, not physical OS input or pixels.
@@ -29,8 +38,10 @@ import time
 
 from full_engine_coop_installed_assign_menu import TRAIN_MILITIA, order_by_menu
 from full_engine_coop_installed_assignments import shared_balance
-from full_engine_coop_installed_campaign import paired_query
-from full_engine_coop_installed_drassen_leg import D13, Leg, counterattack_leg, drassen_leg, hold_leg
+from full_engine_coop_installed_campaign import checkpoint_record, paired_query, wait_shared
+from full_engine_coop_installed_drassen_leg import (
+    D13, STRATEGIC, Leg, counterattack_leg, decide_ended_contracts, drassen_leg, hold_leg, soak_leg, travel_leg,
+)
 from full_engine_coop_installed_exit_grid import seed_victory
 from full_engine_coop_installed_movement import _states
 from full_engine_coop_installed_npc_dialogue import (
@@ -59,6 +70,12 @@ def parse_arguments(argv=None):
     parser.add_argument("--leg-seconds", type=float, default=1800)
     parser.add_argument("--counterattack", action="store_true",
                         help="go on: take the rest of Drassen and beat the queen's attack on it")
+    parser.add_argument("--days", type=int, default=0,
+                        help="with --counterattack: then run the clock so many more game days and answer what comes")
+    parser.add_argument("--onward", default="",
+                        help="with --counterattack: then the squad travels on to each of these sectors (\"F8 H13\")")
+    parser.add_argument("--resume", action="store_true",
+                        help="then stop, start again from the save, and play one more day")
     parser.add_argument("--fight-battles", type=int, default=0,
                         help="the first so many battles after Omerta are won by fighting instead of seeded")
     parser.add_argument("--battle-seconds", type=float, default=3600, help="the budget of one such fight")
@@ -69,7 +86,64 @@ def parse_arguments(argv=None):
         parser.error("the Drassen leg's budget must be 60..7200 seconds")
     if not 0 <= args.fight_battles <= 20 or not 60 <= args.battle_seconds <= 14400:
         parser.error("0..20 battles of 60..14400 seconds can be fought")
+    if not 0 <= args.days <= 14 or (args.days and not args.counterattack):
+        parser.error("--days is 0..14 and goes on from --counterattack")
+    try:
+        args.onward = [sector_of(name) for name in args.onward.split()]
+    except ValueError as error:
+        parser.error(str(error))
+    if args.onward and not args.counterattack:
+        parser.error("--onward goes on from --counterattack")
     return args
+
+
+def sector_of(name):
+    """A sector's name as the map shows it ("F8") as [x, y]."""
+    row, column = name[:1].upper(), name[1:]
+    if row not in "ABCDEFGHIJKLMNOP" or not column.isdigit() or not 1 <= int(column) <= 16:
+        raise ValueError(f"not a sector: {name}")
+    return [int(column), "ABCDEFGHIJKLMNOP".index(row) + 1]
+
+
+def squads(snapshot):
+    """The players' squads as a save keeps them: where each is and who is in it (handles are a process's own)."""
+    return sorted((group["x"], group["y"], group["z"], group["between"],
+                   tuple(sorted(member["profile"] for member in group["members"])))
+                  for group in snapshot["groups"][0]["groups"])
+
+
+def resume_and_go_on(supervisor, run, fixture, client_exe, environment, timeout, saved, budget, evidence):
+    """The players stop for the night and go on the next day: the server starts again from the save in the same
+    state directory, both clients join with their own identities, the campaign is where it was saved, and one
+    more day is played as in the soak."""
+    checkpoint = checkpoint_record(run / "server-state")
+    port = free_loopback_port()
+    server = supervisor.start("server-resumed", server_command(fixture, run / "server-state", port, "resume"),
+                              run / "server", dict(environment, JA2_COOP_ENTRY_TEST_MODE="resumed-victory"))
+    wait_for_marker(server, f"[dedicated] co-op campaign resumed; admission listening on 127.0.0.1:{port}", timeout)
+    clients = [supervisor.start(f"{name}-resumed", client_command(client_exe, run / f"{name}-state", port), run / name,
+                                environment, driven=True) for name in ("client-a", "client-b")]
+    for client in clients:
+        wait_for_marker(client, READY_MARKER, timeout)
+    leg = Leg(server, clients, run, timeout, evidence)
+    # The seeded victories' trigger files go on from the first server's.
+    leg.sequence = len(list((run / "server").glob("controlled-battle-trigger.request.*")))
+    restored = wait_shared(leg.probes, leg.guard, timeout, lambda value: value["campaign"][0]["phase"] == STRATEGIC)
+    world = restored["campaign"][0]["world_seconds"]
+    evidence.update({"checkpoint": checkpoint, "world_seconds": world, "squads": squads(restored)})
+    if restored["campaign"][0]["session"] == saved["campaign"][0]["session"]:
+        raise SmokeFailure("the resumed campaign kept the stopped session")
+    if world // 60 != checkpoint["world_minutes"] or squads(restored) != squads(saved):
+        raise SmokeFailure(f"the campaign did not come back as saved: minute {world // 60} of "
+                           f"{checkpoint['world_minutes']}, squads {squads(restored)} of {squads(saved)}")
+    print(f"Resumed at hour {world // 3600} with the squads where they were; one more day.", flush=True)
+    soak_leg(leg, budget, 1)
+    for client in clients:
+        supervisor.stop(client, expected_exit=0, timeout_seconds=30)
+    supervisor.stop(server, expected_exit=0, timeout_seconds=120)
+    soak = evidence["soak"]
+    return (f"resumed from the save at hour {world // 3600}, one more day: {len(soak['battles'])} battle(s), "
+            f"{len(soak['contracts'])} contract round(s)")
 
 
 def omerta(leg, timeout, evidence):
@@ -212,12 +286,34 @@ def main(argv=None):
             else:
                 hold_leg(leg, args.leg_seconds, D13)
             evidence["steps"].append(f"{len(evidence['drassen']['attacks'])} attack(s) on Drassen beaten")
+            if args.days:
+                soak_leg(leg, args.leg_seconds * args.days, args.days)
+                soak = evidence["drassen"]["soak"]
+                evidence["steps"].append(
+                    f"{args.days} more day(s): {len(soak['battles'])} battle(s), {len(soak['contracts'])} contract "
+                    f"decision round(s), {len(soak['scenes'])} scene(s), {len(soak['notices'])} notice(s)")
+            if args.onward:
+                # A trip of days meets ended contracts: they are decided as in the soak.
+                onward = evidence["drassen"].setdefault("onward_contracts", [])
+                leg.decide_contracts = lambda: onward.append(decide_ended_contracts(leg)) or True
+                here = D13
+                for goal in args.onward:
+                    travel_leg(leg, args.leg_seconds, here, goal, must_fight=False)
+                    here = goal
+                names = " -> ".join(f"{'ABCDEFGHIJKLMNOP'[y - 1]}{x}" for x, y in [D13] + args.onward)
+                evidence["steps"].append(f"onward {names}, {len(onward)} contract round(s) on the way")
 
         # 6. A clean stop.
+        saved = (wait_shared(leg.probes, leg.guard, timeout, lambda value: value["campaign"][0]["phase"] == STRATEGIC)
+                 if args.resume else None)
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)
         evidence["clean_stop"] = True
+        if args.resume:
+            # 7. The next evening: on from the save.
+            evidence["steps"].append(resume_and_go_on(supervisor, run, fixture, client_exe, environment, timeout, saved,
+                                                      args.leg_seconds, evidence.setdefault("resumed", {})))
         evidence["passed"] = True
         fought = len(evidence["drassen"].get("fights", []))
         evidence["steps"].append(f"{fought} of all battles won by fighting")

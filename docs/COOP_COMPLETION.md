@@ -13324,3 +13324,40 @@ Fights on the fixed fixtures (2026-12-19), all with five soldiers and no server 
 G9, L11 (`-rzscxy9g`), B2, D15, I8 (`-j0naublo`); C6, D5 and I6 hold no army. I14 and H14 end in standoffs the test
 players cause: an enemy on a roof, cells the player picks but cannot reach, and in H14 a lock too strong to kick
 (stock's `AttemptToSmashDoor`; a player would pick it or blow it) (`-ouxso0ef`, `-0trijnex`).
+
+### A week more of the campaign, answered as players would
+
+`full_engine_coop_installed_campaign_driver.py --counterattack --days N` goes on after the counterattack: the clock
+runs N more game days, and what comes is answered as players would. A battle is entered and won (seeded), a scene
+skipped, a battle notice acknowledged, and ended contracts decided in stock's contract menu: a week if the bank holds
+it, else a day, else the merc is dismissed; a merc whom stock lets go (`WillMercRenew`) is dismissed. Any other
+decision stops the run and says what it was: that would be a wall.
+
+Six days (`ja2-coop-campaign-driver-5lt0jp5c`): from hour 93 to 238 the queen attacked the airport six more times
+(all beaten), the starter contracts ended at hour 199: two mercs were kept for a week ($2,500 and $2,700), two would
+not stay and were dismissed (one medical deposit, $300, came back), and the server stopped with a clean checkpoint. Nothing else
+came up, and the server log holds no refusal or stall.
+
+Fourteen days (`ja2-coop-campaign-driver-t_22xlqp`): from hour 94 to 431 (day 18) eight more attacks on the airport,
+all beaten; contracts ended at hour 199 (two kept a week, one let go by stock) and again at hour 367 (the two kept
+again); a clean stop and a clean log.
+
+`--onward "F8 H13"` goes on from there: the squad travels on to each sector in turn, wins every battle on the way,
+and ended contracts met on the road are decided as in the soak. After two days of soak the squad went from the
+airport to Cambria (battles in F9 and F8) and on to Alma (F8 is left by G8, G9, G11, G12, H12 and H13, a battle in
+each); in H12 Vinny was too tired to go on, stock refused the trip, the squad slept there, and went on at hour 144
+(`ja2-coop-campaign-driver-okd_n89z`). A clean stop.
+
+Further on (`ja2-coop-campaign-driver-6tzoazmj`): four days of soak, then the airport to Cambria, Alma and Balime
+(L11), twelve battles on the way; six militia battles elsewhere came to both players as stock's notices; one round
+of contracts on the road (stock let one merc go, three kept a week); the squad slept twice when a merc fell asleep,
+and reached Balime at hour 203.
+
+### Stopping for the night and going on from the save
+
+`--resume` stops the server after all that, starts it again from the save in the same state directory (the test host
+in its `resumed-victory` mode, so a battle can still be won seeded), and both clients join again with their own
+identities. The campaign must come back under a new session at the saved minute with the players' squads where they
+were (sector, on the road or not, who is in each); then one more day is played as in the soak. After a day of soak the
+campaign came back at hour 119 with the squad of five in D13, and in the next day the queen's attack on the airport
+was beaten (`ja2-coop-campaign-driver-yuw3zrr1`; both servers' logs are kept). A clean stop.
