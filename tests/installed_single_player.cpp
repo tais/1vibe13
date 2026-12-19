@@ -38,6 +38,13 @@
 #include "TacticalActorEmploymentTypes.h"
 #include "Weapons.h"
 #include "opplist.h"
+#include "Button System.h"
+#include "Interface.h"
+#include "Interface Items.h"
+#include "Interface Panels.h"
+
+extern INT32 iSMPanelButtons[NUM_SM_BUTTONS];
+extern INT32 iTEAMPanelButtons[NUM_TEAM_BUTTONS];
 
 extern BOOLEAN gfProgramIsRunning;
 
@@ -119,7 +126,10 @@ public:
 			told_ = now;
 			Say("at screen " + std::to_string(GetCurrentScreen()) + " team " + std::to_string(GetJa2TacticalCurrentTeam()) +
 				" pending " + std::to_string(GetJa2PendingTacticalCombatActions()) + " turn based " +
-				std::to_string(IsJa2TacticalTurnBasedCombat()) + " shots " + std::to_string(shots_) + " enemies " + std::to_string(Count(ENEMY_TEAM)));
+				std::to_string(IsJa2TacticalTurnBasedCombat()) + " shots " + std::to_string(shots_) + " enemies " + std::to_string(Count(ENEMY_TEAM)) +
+				// What stock's D (end turn) needs: nothing held, panel buttons on, the Done button enabled.
+				" held " + std::to_string(gpItemPointer != nullptr) + " buttons off " + std::to_string(gfDisableTacticalPanelButtons != FALSE) +
+				" done " + std::to_string(DoneEnabled()) + " acted " + std::to_string(lastActed_));
 			EachOf(OUR_TEAM, [](TacticalActor& merc) {
 				Say("  merc " + std::to_string(merc.identity().id().i) + " tile " + std::to_string(merc.position().gridNo()) + " life " +
 					std::to_string(merc.vitals().health()) + " breath " + std::to_string(merc.vitals().breath()) + " points " +
@@ -254,11 +264,23 @@ private:
 			Wait(6000);
 			return;
 		}
-		if (!Act() && turnBased)
+		lastActed_ = Act();
+		if (!lastActed_ && turnBased)
 		{
 			Press(SDLK_D, SDL_SCANCODE_D);
 			Wait(1000);
 		}
+	}
+
+	static int DoneEnabled()
+	{
+		const auto enabled = [](INT32 index) {
+			const GUI_BUTTON* button = GetButtonPtr(index);
+			return button && (button->uiFlags & BUTTON_ENABLED);
+		};
+		if (gsCurInterfacePanel == SM_PANEL) return enabled(iSMPanelButtons[SM_DONE_BUTTON]) ? 1 : 0;
+		if (gsCurInterfacePanel == TEAM_PANEL) return enabled(iTEAMPanelButtons[TEAM_DONE_BUTTON]) ? 1 : 0;
+		return -1;
 	}
 
 	// The mercs get a good rifle and a veteran's skills, and are fit at the start of a turn.
@@ -277,6 +299,7 @@ private:
 			merc.vitals().health() = merc.vitals().maximumHealth();
 			merc.vitals().bleeding() = 0;
 			merc.vitals().breath() = merc.vitals().maximumBreath();
+			merc.vitals().breathReduction() = 0; // as stock's full restore: deductions recompute breath from it
 		});
 	}
 
@@ -323,7 +346,7 @@ private:
 
 	Clock::time_point next_{}, told_{};
 	UINT32 screen_ = 0xffffffff;
-	bool begun_ = false, hired_ = false, landed_ = false, fought_ = false, myTurn_ = false;
+	bool begun_ = false, hired_ = false, landed_ = false, fought_ = false, myTurn_ = false, lastActed_ = false;
 	bool saving_ = false, loading_ = false, loaded_ = false;
 	int turns_ = 0, shots_ = 0;
 	std::array<int, 8> triedAt_{}, walkedAt_{};

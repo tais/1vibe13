@@ -2556,6 +2556,19 @@ void BeginSceneInTheSameMinute()
 	std::fflush(stdout);
 }
 
+// Fixture-only: "scene-trigger.txt" (the peaceful-clock probe's --scene) starts
+// the flowers scene in the loaded, won sector, as its event would: the scene a
+// player then skips there. Each trigger file starts one scene.
+void PollSecuredSceneTrigger()
+{
+	const std::filesystem::path trigger("scene-trigger.txt");
+	if (!gfProgramIsRunning || !IsJa2TacticalWorldLoaded() || IsJa2TacticalCombatActive() ||
+		!std::filesystem::exists(trigger)) return;
+	std::error_code ignored;
+	std::filesystem::rename(trigger, "scene-trigger.consumed", ignored);
+	BeginSceneInTheSameMinute();
+}
+
 std::chrono::steady_clock::time_point takenAt{};
 bool takenApplied = false;
 // The unconscious mercs of the mercs-* cases, and what was last seen of each.
@@ -2957,7 +2970,10 @@ void PollToughSquad()
 		for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
 			if (auto* const merc = GetJa2SoldierRepository().resolve(id); merc && merc->roster().active() &&
 				merc->roster().inSector() && merc->vitals().health() >= OKLIFE && merc->vitals().breath() < 40)
+			{
 				merc->vitals().breath() = merc->vitals().maximumBreath();
+				merc->vitals().breathReduction() = 0;
+			}
 	if (!world.loaded || !world.turn.inCombat || world.turn.currentTeam != OUR_TEAM || world.turn.pendingCombatActions ||
 		(world.worldGeneration == lastWorld && world.turnSerial == lastTurn)) return;
 	const bool first = world.worldGeneration != lastWorld;
@@ -2983,7 +2999,10 @@ void PollToughSquad()
 		}
 		merc->vitals().health() = merc->vitals().maximumHealth();
 		merc->vitals().bleeding() = 0;
+		// As stock's own full restore: the breath spent is kept apart and every stock
+		// deduction recomputes breath from it, so it must be cleared too.
 		merc->vitals().breath() = merc->vitals().maximumBreath();
+		merc->vitals().breathReduction() = 0;
 	}
 }
 
@@ -3572,6 +3591,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollMeleeTrigger();
 	PollShotTrigger();
 	PollWoundTrigger();
+	PollSecuredSceneTrigger();
 	PollAidTrigger();
 	PollDrinkTrigger();
 	PollContractTrigger();

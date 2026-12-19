@@ -5306,6 +5306,24 @@ require_ordered_fragments(coop_overdue_road_policy_slice
 if(coop_overdue_road_policy_slice MATCHES "arrivalMinutes \\* 60u < evidence\\.worldSeconds")
   message(FATAL_ERROR "A squad's saved arrival behind the clock must not make the save unresumable")
 endif()
+# A scene skipped (or a battle notice closed) in a won sector turns the phase
+# to Transition while the sector is still loaded. The secured sector belongs to
+# the Tactical phase only; publishing both stopped the server on every skip there.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_secured_phase_runtime_source)
+require_ordered_fragments(coop_secured_phase_runtime_source
+  "A won sector's status must not hold the secured sector in the Transition phase"
+  "if (battleNotice.acknowledged()) captured.phase = CoopSession::CoopCampaignPhase::Transition;"
+  "if (meanwhile.acknowledged()) captured.phase = CoopSession::CoopCampaignPhase::Transition;"
+  "if (starterMission == StarterMissionState::PeacefulTactical &&"
+  "captured.phase == CoopSession::CoopCampaignPhase::Tactical)"
+  "captured.securedSector = securedSector;"
+  "captured.autoBandage = captured.securedSector != 0")
+string(FIND "${coop_secured_phase_runtime_source}"
+  "if (starterMission == StarterMissionState::PeacefulTactical) captured.securedSector = securedSector;"
+  coop_secured_phase_old_position)
+if(NOT coop_secured_phase_old_position EQUAL -1)
+  message(FATAL_ERROR "The secured sector must be published only with the Tactical phase")
+endif()
 
 # 8.2: a save of a loaded battle must not advance the campaign stream (the
 # reachability marking inside it draws from a private stream), and a dedicated

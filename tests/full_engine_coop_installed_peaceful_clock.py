@@ -13,6 +13,13 @@ play. Required, on both clients:
    game minute ahead; when it ends the server returns to the strategic map,
    the ended contract is reported and the clock holds.
 
+--scene: after (1) the test host starts a Meanwhile scene (the flowers scene,
+as its event would) in the loaded, won sector; a player skips it in stock's
+box. The server must survive the skip, the sector stays the players' (both
+clients show the same secured sector again), the clock runs again, and (2)
+and (3) follow as usual. Before the fix the skip stopped the server: its
+status held the secured sector in the Transition phase.
+
 Seeded wound and contract end; controller input, not physical OS input or
 painted pixels.
 """
@@ -46,6 +53,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
     parser.add_argument("--timeout-seconds", type=float, default=420)
+    parser.add_argument("--scene", action="store_true", help="skip a Meanwhile scene in the secured sector after (1)")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
@@ -57,6 +65,56 @@ def campaign(probes, guard, deadline):
     if not all(reply.get("kind") == "campaign" and reply.get("ready") for reply in replies):
         return None
     return replies
+
+
+def secured_sectors(probes, guard, deadline):
+    """The secured sector each client shows (0 when it shows none, None when not ready)."""
+    replies = [probe.receive(probe.send("RETURN_MAP_UI"), ("return_map_ui", "error"), deadline, guard) for probe in probes]
+    return [reply["sector"] if reply.get("ready") else None for reply in replies]
+
+
+def skip_scene_in_sector(probes, guard, server, run, timeout, evidence):
+    """The test host starts a scene in the won sector; a player skips it there and play goes on."""
+    from full_engine_coop_installed_contracts import skip_scene
+    deadline = time.monotonic() + timeout
+    sector = None
+    while time.monotonic() < deadline:
+        seen = secured_sectors(probes, guard, deadline)
+        if seen[0] and seen[0] == seen[1]:
+            sector = seen[0]
+            break
+        time.sleep(0.2)
+    if not sector:
+        raise SmokeFailure("the clients never showed the secured sector")
+    trigger = run / "server" / "scene-trigger.request"
+    trigger.write_text("flowers\n", encoding="ascii")
+    trigger.rename(run / "server" / "scene-trigger.txt")
+    wait_for_marker(server, "[co-op entry test] a scene comes due", timeout)
+    wait_for_marker(server, "[dedicated] native meanwhile pending", timeout)
+    while not skip_scene(probes, guard, timeout, evidence):
+        if time.monotonic() > deadline:
+            raise SmokeFailure("the scene never became skippable on both clients")
+        time.sleep(0.2)
+    wait_for_marker(server, "[dedicated] native meanwhile skipped", timeout)
+    while time.monotonic() < deadline:
+        seen = secured_sectors(probes, guard, deadline)
+        if seen == [sector, sector]:
+            break
+        time.sleep(0.2)
+    else:
+        raise SmokeFailure(f"the clients did not show the secured sector {sector} again after the skip: {seen}")
+    first = None
+    while first is None and time.monotonic() < deadline:
+        first = shared_seconds(campaign(probes, guard, deadline))
+    time.sleep(5)
+    second = None
+    while second is None and time.monotonic() < deadline:
+        second = shared_seconds(campaign(probes, guard, deadline))
+    if first is None or second is None or second - first < 2:
+        raise SmokeFailure(f"the clock did not run again after the skip: {first} -> {second}")
+    evidence["scene"] = {"sector": sector, "clock_after_skip": [first, second]}
+    print(f"The scene was skipped in the won sector; sector {sector} is still the players' and the clock runs "
+          f"({first} -> {second}).", flush=True)
 
 
 def shared_seconds(replies):
@@ -117,6 +175,9 @@ def main(argv=None):
         evidence["clock"] = {"first": first, "second_after_10s": second}
         if first is None or second is None or second - first < 5:
             raise SmokeFailure(f"the clock did not run in the secured sector: {first} -> {second}")
+        if args.scene:
+            evidence["qualification_scope"] += "_with_a_scene_skipped_in_the_sector"
+            skip_scene_in_sector(probes, guard, server, run, timeout, evidence)
 
         # 2. Real-time first aid progresses without a turn.
         states = _states(probes, deadline, guard)

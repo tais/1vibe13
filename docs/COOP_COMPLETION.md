@@ -13268,3 +13268,46 @@ running events (`JA2_COOP_ENTRY_ROAD_OVERDUE=1`); the stop saves minute 1963; af
 at the first tick (minute 1963) and enter B9 together, 4 mercs, and win
 (`ja2-coop-coordination-together-resume-overdue-1c_loy1c`). Negative control, the old rule: the resumed server stops with "starter mission preparation
 failed; stage=mission.inspect; reason=ineligible", exit 2 (`-8yq3bt6q`).
+
+### The fight fixture's refill kept the breath spent
+
+The test host (`JA2_COOP_ENTRY_TOUGH=1`) makes the probe's mercs fit again at the start of each of their turns. It
+set breath to the maximum but kept stock's breath reduction, from which every stock deduction recomputes breath. Over
+a long battle the first shot of a turn then took the merc down to a few points, the next turn began with fewer AP,
+and hits all but stopped: M10 ran 196 turns, 535 shots, 7 hits, and timed out
+(`ja2-coop-sectors-mekjlhyg`, breath down 67 per shot in the median). The refill now clears the reduction too, as
+stock's own full restore does (`Tactical/Turn Based Input.cpp`). The same battle was won in 27 turns, one breath
+point per shot (`-_7jr2kbo`). A fixture fault: the game was never affected.
+
+Fights on the same build, no server fault: H8 Cambria won (`-llnorkk1`); K14 won, E4 quiet; I13 Alma timed out
+with three enemies behind doors the test player cannot open; G2 ended in a standoff with the last enemy out of rifle
+range and no stock path to it from where the mercs stood (`-zw31ndsh`). Both are test player limits.
+
+### Skipping a scene in a won sector stopped the server
+
+Players stay in a won sector with the clock running (1.1). Stock starts its scenes there: the first one a few
+minutes after the players' first won battle, the next ones after later events. The server reported the won sector
+("secured sector") whenever it was in peaceful tactical play, then turned the phase to Transition once a player had
+skipped the scene, until the skip was done. A secured sector belongs to the Tactical phase only, so that status broke
+a rule and the server stopped ("campaign observation refused ... phase=4 ... secured=1"; "campaign synchronization
+failed"). The same happened when the server was stopped with such a scene open: the stop skips it. So in a real
+campaign, skipping the first-battle scene in Omerta would have ended the session. The status now carries the secured
+sector only with the Tactical phase; it comes back once the skip is done (the ledger takes the sequence, a unit test
+in `coop_campaign_status`). Found by the stairs probe fighting the J9 basement: the battle won, the first-battle
+scene came up, the probe stopped the server and it failed (`ja2-coop-stairs-_lw4oole`).
+
+Installed: `full_engine_coop_installed_peaceful_clock.py --scene`: after the A9 victory the clock runs, the test host
+starts the flowers scene in the won sector ("scene-trigger.txt"), a player skips it in stock's box, both clients show
+the same secured sector again, the clock runs on (111621 -> 111626 in 5 s), and self-aid and the ended contract's
+return to the map follow as before (`ja2-coop-peaceful-clock-nx4txxtz`). Negative control, the old status: the server
+stops at the skip with the refusal above, exit 2 (`-mpetn84l`). The stairs probe now skips a scene that is up before
+it takes the stairs, as a player does.
+
+### Single-player test: one stall seen, now explained when it comes again
+
+Once (`ja2-single-player-06ntu0lw`) the single-player test's game stayed on the players' turn 10 for eleven minutes:
+nobody busy, every merc at full points, one enemy left, nothing pending, and no turn change, though the test presses
+stock's D whenever it has no order to give. Two reruns on the same build passed. Stock's D ends the turn only with
+nothing held on the cursor, the panel buttons on and the panel's Done button enabled
+(`Tactical/Turn Based Input.cpp`), so the test's status line now prints those three and whether it gave an order.
+Its refill also clears the breath spent now, as the co-op fight fixture's does.
