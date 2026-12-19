@@ -222,6 +222,18 @@ int main()
 		rejected(TacticalMoveFailure::NonIdlePose, "a civilian body's cowering is not stock's merc cowering");
 		actor.identity().bodyType() = REGMALE;
 	}
+	// A merc's fidget, which stock plays for the mercs nobody selected: the order cuts it off.
+	for (UINT16 animation : {UINT16(BIGBUY_HEADTURN), UINT16(BIGGUY_STONE), UINT16(REG_SPIT), UINT16(FEM_LOOK)})
+	{
+		actor.animationPlayback().state() = animation;
+		accepted(newDestination, "a player's merc who fidgets takes a walk order");
+		actor.roster().team() = ENEMY_TEAM;
+		rejected(TacticalMoveFailure::NonIdlePose, "nobody else's fidget ends with a walk order");
+		actor.roster().team() = OUR_TEAM;
+	}
+	actor.animationPlayback().state() = PRONE_UP;
+	rejected(TacticalMoveFailure::NonIdlePose, "getting up is no fidget");
+	actor.animationPlayback().state() = STANDING;
 	// A merc who stops in deep water treads it. A walk order takes them out, and
 	// so does an order to run, as in stock: they swim until it is dry.
 	{

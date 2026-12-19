@@ -964,7 +964,13 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	const bool haltedStride = halted && (gAnimControl[animationState].uiFlags & ANIM_MOVING) != 0;
 	const bool cowering = TacticalActorConditions::isCowering(actor) &&
 		actor.identity().bodyType() <= REGFEMALE && actor.roster().team() == gbPlayerNum;
-	if (!idleStance && !completedLocomotion && !retainedLocomotion && !haltedStride && !cowering && !redirected)
+	// So does a merc's fidget (a stretch, a head turn, a stone tossed): stock plays
+	// it for the mercs the player has not selected and the next order cuts it off.
+	// The server selects nobody, so every merc fidgets now and then.
+	const bool fidgeting = (gAnimControl[animationState].uiFlags & ANIM_MERCIDLE) != 0 &&
+		actor.roster().team() == gbPlayerNum;
+	if (!idleStance && !completedLocomotion && !retainedLocomotion && !haltedStride && !cowering && !fidgeting &&
+		!redirected)
 		return reject(TacticalMoveFailure::NonIdlePose);
 	// A stopped, exhausted tile-wait route can retain a destination it never
 	// reached. Permit a new explicit route only from an ordinary idle stance;

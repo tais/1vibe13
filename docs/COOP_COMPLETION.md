@@ -13379,3 +13379,20 @@ squad loses such battles to the test players' poor tactics (B11 with seven soldi
 nothing about the server. With it the trip to Drassen and the queen's attack were all fought out in one campaign:
 B11 (6 down in 17 turns), B13 (18 in 71), C13 (6 in 21), D13 (7 in 41) and the attack on the airport (3 in 13), no
 merc lost, a clean stop and a clean log (`ja2-coop-campaign-driver-7e5wsn02`).
+
+The same campaign with more to do (`--days 3 --onward "F8 H13" --resume --fight-battles 20 --tough`,
+`ja2-coop-campaign-driver-krfq2uxv`): the four battles to Drassen, the attack at hour 68 and one more at hour 157
+were fought out and won; on the way to Cambria the four mercs left lost F9 to ten soldiers and the reinforcements
+that came (19 seen). The test players' tactics lose such a fight; the server's log is clean.
+
+### A merc who fidgets takes a walk order
+
+Stock plays a random fidget for the mercs the player has not selected: a stretch, a head turn, the big guy's stone.
+The next order cuts it off. The server selects nobody, so every merc fidgets now and then, and its move admission
+refused a walk order for as long as the fidget lasted: the player's click did nothing. Of about 2,070 such refusals
+in the kept fight logs about 1,900 were fidgets (`ANIM_MERCIDLE`). A player's merc who fidgets now takes the order,
+as in stock; getting up, raising a rifle and the other transitions still wait for their end, as before.
+
+Evidence: native `native_coop_move_preflight_tests` (refused with the change off); installed fights in G9 and I14
+(`ja2-coop-sectors-6zw6pa9t`), both won, with no fidget among the refused moves and I14, a standoff twice before, won
+in 94 turns.
