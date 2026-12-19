@@ -2984,8 +2984,12 @@ void PollToughSquad()
 		if (!merc || !merc->roster().active() || !merc->roster().inSector() || merc->vitals().health() <= 0 ||
 			(merc->status().flags() & (SOLDIER_DEAD | SOLDIER_VEHICLE))) continue;
 		auto& gun = merc->inventory()[HANDPOS];
-		if (OBJECTTYPE rifle; first && gun.usItem != FNFAL && CreateItem(FNFAL, 100, &rifle))
+		// Stock makes a hit merc drop the gun now and then; the test players do not pick it
+		// up again, so an empty hand gets a fresh rifle at the start of the players' turn.
+		const bool dropped = !first && !gun.exists();
+		if (OBJECTTYPE rifle; ((first && gun.usItem != FNFAL) || dropped) && CreateItem(FNFAL, 100, &rifle))
 		{
+			if (dropped) std::printf("[co-op entry test] re-armed: slot=%u\n", static_cast<unsigned>(id.i));
 			DeleteObj(&merc->inventory()[SECONDHANDPOS]);
 			gun = rifle;
 			merc->statistics().marksmanship() = merc->statistics().agility() = merc->statistics().dexterity() =

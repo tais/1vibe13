@@ -13311,3 +13311,16 @@ stock's D whenever it has no order to give. Two reruns on the same build passed.
 nothing held on the cursor, the panel buttons on and the panel's Done button enabled
 (`Tactical/Turn Based Input.cpp`), so the test's status line now prints those three and whether it gave an order.
 Its refill also clears the breath spent now, as the co-op fight fixture's does.
+
+### Fight fixture: a merc who dropped the rifle gets a fresh one
+
+Stock makes a hit merc drop the gun in hand now and then (`TacticalActorDamageResolution.cpp`, chance from damage
+and breath loss against strength). The test players do not pick it up again, so in I14 two unhurt mercs stood
+unarmed while the enemies, out of ammunition, kicked them: nobody could win (`ja2-coop-sectors-kzx30v5o`). The fight
+fixture now puts a fresh rifle in an empty hand at the start of the players' turn and says so ("re-armed"). Picking up
+in combat is proven by the drop probe.
+
+Fights on the fixed fixtures (2026-12-19), all with five soldiers and no server fault: won in H1 (`-k7_irchc`), F8,
+G9, L11 (`-rzscxy9g`), B2, D15, I8 (`-j0naublo`); C6, D5 and I6 hold no army. I14 and H14 end in standoffs the test
+players cause: an enemy on a roof, cells the player picks but cannot reach, and in H14 a lock too strong to kick
+(stock's `AttemptToSmashDoor`; a player would pick it or blow it) (`-ouxso0ef`, `-0trijnex`).
