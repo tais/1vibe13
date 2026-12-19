@@ -5336,6 +5336,12 @@ require_ordered_fragments(coop_deep_water_route_source
   "Who treads deep water must be able to swim on, and an order to run is taken in water as in stock"
   "bool IdleStance(UINT16 animation) noexcept" "case DEEP_WATER_TRED:" "return true;"
   "if (!TacticalActorMobility::isValidMoveOrder(actor, movementMode)) return reject(TacticalMoveFailure::MovementMode);")
+require_ordered_fragments(coop_deep_water_route_source
+  "A player's merc who fidgets must take a walk order, as stock's next order cuts the fidget off"
+  "const bool fidgeting = (gAnimControl[animationState].uiFlags & ANIM_MERCIDLE) != 0 &&"
+  "actor.roster().team() == gbPlayerNum;"
+  "!cowering && !fidgeting &&"
+  "return reject(TacticalMoveFailure::NonIdlePose);")
 require_ordered_fragments(coop_deep_water_readiness_source
   "A battle must be savable while somebody treads deep water"
   "bool SteadyAnimation(UINT16 state) noexcept" "case DEEP_WATER_TRED:" "return true;")
@@ -9294,7 +9300,7 @@ require_ordered_fragments(coop_aid_walk_route_source
   "const bool retainedLocomotion = retainedLocomotionAtDestination(actor);"
   "const bool cowering = TacticalActorConditions::isCowering(actor) &&"
   "actor.identity().bodyType() <= REGFEMALE && actor.roster().team() == gbPlayerNum;"
-  "if (!idleStance && !completedLocomotion && !retainedLocomotion && !haltedStride && !cowering && !redirected)"
+  "if (!idleStance && !completedLocomotion && !retainedLocomotion && !haltedStride && !cowering && !fidgeting &&"
   "const StepTargetScope from(actor, redirected);"
   "if (!FindBestPathForMoveAdmission(actor, destinationGrid,")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientAidWalk.h" coop_aid_walk_model_source)

@@ -152,7 +152,7 @@ class FoughtBattleProbeTests(unittest.TestCase):
     def test_a_door_is_clicked_until_it_is_open(self):
         with mock.patch.object(fought, "_secured_marker_sectors", return_value=[]):
             for answers, opens_at, expected in ((["applied", "applied"], 2, True), (["applied", "refused", "refused"], 9, False), (["refused", "applied"], 2, True),
-                                                (["applied"] * (5 + fought.FORCE_TRIES), 99, False),
+                                                (["applied"] * (5 + fought.FORCE_TRIES + fought.PICK_TRIES), 99, False),
                                                 (["applied", "locked", "applied", "locked", "applied", "applied"], 6, True),
                                                 (["locked", "refused", "refused"], 9, False),
                                                 (["not sent", "applied"], 2, True), (["not sent"] * 4, 9, False)):
@@ -186,6 +186,31 @@ class FoughtBattleProbeTests(unittest.TestCase):
                     fight.order, fight.stand_still = order, stand_still
                     self.assertEqual((fight.open_door(0, merc, 7), taken), (opened, actions))
                     self.assertEqual(7 in fight.trapped, not opened)
+
+    def test_a_lock_that_holds_against_the_boot_is_picked_by_a_merc_with_a_kit(self):
+        kicks = [fought.FORCE] * fought.KICKS_FIRST
+        with mock.patch.object(fought, "_secured_marker_sectors", return_value=[]):
+            for kit, actions in ((True, kicks + [fought.LOCKPICK, fought.LOCKPICK]),
+                                 (False, kicks + [fought.LOCKPICK, fought.FORCE, fought.FORCE])):
+                with self.subTest(kit=kit):
+                    fight = fought.Fight([None, None], None, None, 600, {})
+                    taken = []
+
+                    def order(_, verb, *arguments):
+                        if verb != "DOOR_ACTION":
+                            return "locked"
+                        taken.append(arguments[-1])
+                        return "applied" if kit or arguments[-1] != fought.LOCKPICK else "refused"
+
+                    def stand_still(*_, **__):
+                        fight.doors[7] = len(taken) == len(actions)
+                        return {"life": 90}
+
+                    fight.order, fight.stand_still = order, stand_still
+                    self.assertEqual((fight.open_door(0, {**_actor(0, 1), "life": 90}, 7), taken), (True, actions))
+                    self.assertEqual(fight.record.get("picks", 0), 2 if kit else 0)
+                    # Who was refused the pick is not asked again at the next door.
+                    self.assertEqual((0, 1) in fight.no_kit, not kit)
 
 
 if __name__ == "__main__":

@@ -28,7 +28,8 @@ left, through stock Screen input only:
    players join again, and one more day is played;
 6. the server stops with a clean checkpoint.
 Victories are seeded, except the first N after Omerta with --fight-battles N,
-which the two players win by fighting. Queued Screen input, not physical OS input or pixels.
+which the two players win by fighting; with --tough the fight fixture's squad
+fights them (a rifle, a veteran's skills, patched up each turn). Queued Screen input, not physical OS input or pixels.
 """
 import argparse
 import json
@@ -79,6 +80,9 @@ def parse_arguments(argv=None):
     parser.add_argument("--fight-battles", type=int, default=0,
                         help="the first so many battles after Omerta are won by fighting instead of seeded")
     parser.add_argument("--battle-seconds", type=float, default=3600, help="the budget of one such fight")
+    parser.add_argument("--tough", action="store_true",
+                        help="the fought battles with the fight fixture's squad: a rifle, a veteran's skills, patched up "
+                             "at the start of each turn (JA2_COOP_ENTRY_TOUGH)")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
@@ -86,6 +90,8 @@ def parse_arguments(argv=None):
         parser.error("the Drassen leg's budget must be 60..7200 seconds")
     if not 0 <= args.fight_battles <= 20 or not 60 <= args.battle_seconds <= 14400:
         parser.error("0..20 battles of 60..14400 seconds can be fought")
+    if args.tough and not args.fight_battles:
+        parser.error("--tough is for --fight-battles")
     if not 0 <= args.days <= 14 or (args.days and not args.counterattack):
         parser.error("--days is 0..14 and goes on from --counterattack")
     try:
@@ -112,14 +118,15 @@ def squads(snapshot):
                   for group in snapshot["groups"][0]["groups"])
 
 
-def resume_and_go_on(supervisor, run, fixture, client_exe, environment, timeout, saved, budget, evidence):
+def resume_and_go_on(supervisor, run, fixture, client_exe, environment, timeout, saved, budget, evidence, tough=False):
     """The players stop for the night and go on the next day: the server starts again from the save in the same
     state directory, both clients join with their own identities, the campaign is where it was saved, and one
     more day is played as in the soak."""
     checkpoint = checkpoint_record(run / "server-state")
     port = free_loopback_port()
     server = supervisor.start("server-resumed", server_command(fixture, run / "server-state", port, "resume"),
-                              run / "server", dict(environment, JA2_COOP_ENTRY_TEST_MODE="resumed-victory"))
+                              run / "server", dict(environment, JA2_COOP_ENTRY_TEST_MODE="resumed-victory",
+                                                   **({"JA2_COOP_ENTRY_TOUGH": "1"} if tough else {})))
     wait_for_marker(server, f"[dedicated] co-op campaign resumed; admission listening on 127.0.0.1:{port}", timeout)
     clients = [supervisor.start(f"{name}-resumed", client_command(client_exe, run / f"{name}-state", port), run / name,
                                 environment, driven=True) for name in ("client-a", "client-b")]
@@ -242,7 +249,8 @@ def main(argv=None):
     try:
         port = free_loopback_port()
         server = supervisor.start("server", server_command(fixture, run / "server-state", port, "new"), run / "server",
-                                  dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory"))
+                                  dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory",
+                                       **({"JA2_COOP_ENTRY_TOUGH": "1"} if args.tough else {})))
         wait_for_marker(server, f"[dedicated] co-op campaign created; admission listening on 127.0.0.1:{port}", timeout)
         clients = [supervisor.start(name, client_command(client_exe, run / f"{name}-state", port), run / name,
                                     environment, driven=True) for name in ("client-a", "client-b")]
@@ -313,7 +321,7 @@ def main(argv=None):
         if args.resume:
             # 7. The next evening: on from the save.
             evidence["steps"].append(resume_and_go_on(supervisor, run, fixture, client_exe, environment, timeout, saved,
-                                                      args.leg_seconds, evidence.setdefault("resumed", {})))
+                                                      args.leg_seconds, evidence.setdefault("resumed", {}), args.tough))
         evidence["passed"] = True
         fought = len(evidence["drassen"].get("fights", []))
         evidence["steps"].append(f"{fought} of all battles won by fighting")
