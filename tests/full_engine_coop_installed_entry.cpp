@@ -2957,7 +2957,10 @@ void PollToughSquad()
 		for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
 			if (auto* const merc = GetJa2SoldierRepository().resolve(id); merc && merc->roster().active() &&
 				merc->roster().inSector() && merc->vitals().health() >= OKLIFE && merc->vitals().breath() < 40)
+			{
 				merc->vitals().breath() = merc->vitals().maximumBreath();
+				merc->vitals().breathReduction() = 0;
+			}
 	if (!world.loaded || !world.turn.inCombat || world.turn.currentTeam != OUR_TEAM || world.turn.pendingCombatActions ||
 		(world.worldGeneration == lastWorld && world.turnSerial == lastTurn)) return;
 	const bool first = world.worldGeneration != lastWorld;
@@ -2983,7 +2986,10 @@ void PollToughSquad()
 		}
 		merc->vitals().health() = merc->vitals().maximumHealth();
 		merc->vitals().bleeding() = 0;
+		// As stock's own full restore: the breath spent is kept apart and every stock
+		// deduction recomputes breath from it, so it must be cleared too.
 		merc->vitals().breath() = merc->vitals().maximumBreath();
+		merc->vitals().breathReduction() = 0;
 	}
 }
 

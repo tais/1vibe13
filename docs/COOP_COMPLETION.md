@@ -13268,3 +13268,17 @@ running events (`JA2_COOP_ENTRY_ROAD_OVERDUE=1`); the stop saves minute 1963; af
 at the first tick (minute 1963) and enter B9 together, 4 mercs, and win
 (`ja2-coop-coordination-together-resume-overdue-1c_loy1c`). Negative control, the old rule: the resumed server stops with "starter mission preparation
 failed; stage=mission.inspect; reason=ineligible", exit 2 (`-8yq3bt6q`).
+
+### The fight fixture's refill kept the breath spent
+
+The test host (`JA2_COOP_ENTRY_TOUGH=1`) makes the probe's mercs fit again at the start of each of their turns. It
+set breath to the maximum but kept stock's breath reduction, from which every stock deduction recomputes breath. Over
+a long battle the first shot of a turn then took the merc down to a few points, the next turn began with fewer AP,
+and hits all but stopped: M10 ran 196 turns, 535 shots, 7 hits, and timed out
+(`ja2-coop-sectors-mekjlhyg`, breath down 67 per shot in the median). The refill now clears the reduction too, as
+stock's own full restore does (`Tactical/Turn Based Input.cpp`). The same battle was won in 27 turns, one breath
+point per shot (`-_7jr2kbo`). A fixture fault: the game was never affected.
+
+Fights on the same build, no server fault: H8 Cambria won (`-llnorkk1`); K14 won, E4 quiet; I13 Alma timed out
+with three enemies behind doors the test player cannot open; G2 ended in a standoff with the last enemy out of rifle
+range and no stock path to it from where the mercs stood (`-zw31ndsh`). Both are test player limits.
