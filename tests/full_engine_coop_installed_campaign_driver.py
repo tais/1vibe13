@@ -17,6 +17,11 @@ left, through stock Screen input only:
 5. with --counterattack: the rest of Drassen is taken, whoever trains militia
    stays at it, the queen sends her army, and the attack on the airport is
    beaten (counterattack_leg of the Drassen leg);
+   with --days N then the clock runs N more game days, and what comes is
+   answered as players would (soak_leg): a battle entered and won, a scene
+   skipped, a notice acknowledged, ended contracts decided in stock's menu
+   (a week if the bank holds it, else a day, else dismissed); any other
+   decision stops the run with what it was;
 6. the server stops with a clean checkpoint.
 Victories are seeded, except the first N after Omerta with --fight-battles N,
 which the two players win by fighting. Queued Screen input, not physical OS input or pixels.
@@ -30,7 +35,7 @@ import time
 from full_engine_coop_installed_assign_menu import TRAIN_MILITIA, order_by_menu
 from full_engine_coop_installed_assignments import shared_balance
 from full_engine_coop_installed_campaign import paired_query
-from full_engine_coop_installed_drassen_leg import D13, Leg, counterattack_leg, drassen_leg, hold_leg
+from full_engine_coop_installed_drassen_leg import D13, Leg, counterattack_leg, drassen_leg, hold_leg, soak_leg
 from full_engine_coop_installed_exit_grid import seed_victory
 from full_engine_coop_installed_movement import _states
 from full_engine_coop_installed_npc_dialogue import (
@@ -59,6 +64,8 @@ def parse_arguments(argv=None):
     parser.add_argument("--leg-seconds", type=float, default=1800)
     parser.add_argument("--counterattack", action="store_true",
                         help="go on: take the rest of Drassen and beat the queen's attack on it")
+    parser.add_argument("--days", type=int, default=0,
+                        help="with --counterattack: then run the clock so many more game days and answer what comes")
     parser.add_argument("--fight-battles", type=int, default=0,
                         help="the first so many battles after Omerta are won by fighting instead of seeded")
     parser.add_argument("--battle-seconds", type=float, default=3600, help="the budget of one such fight")
@@ -69,6 +76,8 @@ def parse_arguments(argv=None):
         parser.error("the Drassen leg's budget must be 60..7200 seconds")
     if not 0 <= args.fight_battles <= 20 or not 60 <= args.battle_seconds <= 14400:
         parser.error("0..20 battles of 60..14400 seconds can be fought")
+    if not 0 <= args.days <= 14 or (args.days and not args.counterattack):
+        parser.error("--days is 0..14 and goes on from --counterattack")
     return args
 
 
@@ -212,6 +221,12 @@ def main(argv=None):
             else:
                 hold_leg(leg, args.leg_seconds, D13)
             evidence["steps"].append(f"{len(evidence['drassen']['attacks'])} attack(s) on Drassen beaten")
+            if args.days:
+                soak_leg(leg, args.leg_seconds * args.days, args.days)
+                soak = evidence["drassen"]["soak"]
+                evidence["steps"].append(
+                    f"{args.days} more day(s): {len(soak['battles'])} battle(s), {len(soak['contracts'])} contract "
+                    f"decision round(s), {len(soak['scenes'])} scene(s), {len(soak['notices'])} notice(s)")
 
         # 6. A clean stop.
         for client in clients:

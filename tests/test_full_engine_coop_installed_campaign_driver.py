@@ -1,4 +1,6 @@
 """Campaign driver helpers."""
+import contextlib
+import io
 from pathlib import Path
 import unittest
 
@@ -27,6 +29,22 @@ class CampaignDriverTests(unittest.TestCase):
         result = {"members": 5, "applied": 1, "not_offered": 4}
         self.assertEqual(driver.militia_step(result),
                          "Drassen militia: 1 of 5 members trained, 4 not offered by stock's menu")
+
+    def test_the_soak_goes_on_from_the_counterattack(self):
+        self.assertEqual(driver.parse_arguments(["--counterattack", "--days", "6"]).days, 6)
+        for argv in (["--days", "6"], ["--counterattack", "--days", "15"], ["--counterattack", "--days", "-1"]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                driver.parse_arguments(argv)
+        source = (ROOT / "tests" / "full_engine_coop_installed_campaign_driver.py").read_text(encoding="utf-8")
+        self.assertLess(source.index("counterattack_leg(leg, args.leg_seconds)"),
+                        source.index("soak_leg(leg, args.leg_seconds * args.days, args.days)"))
+
+    def test_the_soak_stops_on_a_decision_it_does_not_answer(self):
+        # A wall is what the soak looks for: anything but a battle stops it with what it was.
+        source = (ROOT / "tests" / "full_engine_coop_installed_drassen_leg.py").read_text(encoding="utf-8")
+        soak = source[source.index("def soak_leg("):source.index("def acknowledge_notice(")]
+        self.assertIn('raise SmokeFailure(f"a decision the soak does not answer', soak)
+        self.assertLess(soak.index("arrival[\"kind\"] != BATTLE_DECISION"), soak.index("leg.enter_battle(arrival"))
 
 
 if __name__ == "__main__":

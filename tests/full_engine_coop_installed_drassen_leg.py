@@ -322,6 +322,83 @@ def hold_leg(leg, budget, sector):
     raise SmokeFailure(f"{sector} was not held within {budget:.0f} s: attacks {attacks}")
 
 
+def decide_ended_contracts(leg):
+    """Stock's contract menu for every merc whose contract has ended: a week if the bank holds it, else a day,
+    else the merc is dismissed; a merc whom stock lets go (WillMercRenew) is dismissed too. The decisions."""
+    from full_engine_coop_installed_contracts import (
+        APPLIED, DISMISS, MERC_REFUSES, NATIVE_REJECTED, ONE_DAY, ONE_WEEK, decide_measured, listed_row, member_of,
+        next_due, ready_campaigns, settled_balance, shaded_lines,
+    )
+    decisions = []
+    while ready_campaigns(leg.probes, leg.guard, time.monotonic() + leg.timeout)[0]["contracts_due"]:
+        if len(decisions) > 12:
+            raise SmokeFailure("contracts kept ending while being decided")
+        actor = next_due(leg.probes[0], leg.guard, leg.timeout)
+        if actor is None:
+            raise SmokeFailure("the server holds the clock for ended contracts the roster does not show")
+        value, _ = listed_row(leg.probes[0], leg.guard, time.monotonic() + leg.timeout, actor, f"merc {actor}")
+        shaded = shaded_lines(member_of(value["team"], actor), settled_balance(leg.probes, leg.guard, leg.timeout))
+        choice = next((line for line in (ONE_WEEK, ONE_DAY) if not shaded & (1 << line)), DISMISS)
+        decision = decide_measured(leg.probes, leg.guard, leg.timeout, choice, actor)
+        receipt = decision["receipt"]
+        if receipt["outcome"] == NATIVE_REJECTED and receipt["native_detail"] == MERC_REFUSES and choice != DISMISS:
+            time.sleep(1.0)
+            decision = dict(decide_measured(leg.probes, leg.guard, leg.timeout, DISMISS, actor), after_refusal=True)
+            receipt = decision["receipt"]
+        if receipt["outcome"] != APPLIED:
+            raise SmokeFailure(f"a contract decision was not applied: {receipt}")
+        decisions.append({"actor": actor, "choice": decision["choice"], "change": decision["change"],
+                          "after_refusal": decision.get("after_refusal", False)})
+        time.sleep(1.0)
+    return decisions
+
+
+def soak_leg(leg, budget, days):
+    """The clock runs `days` more game days and the players answer what comes, as players would: a battle is
+    entered and won, a scene skipped, a battle notice acknowledged, ended contracts decided in stock's menu.
+    Any other decision is a wall: the leg stops and says what it was."""
+    evidence, deadline = leg.evidence.setdefault("soak", {"days": days}), time.monotonic() + budget
+    for key in ("battles", "contracts", "scenes", "notices"):
+        evidence.setdefault(key, [])
+    began, last_time = None, 0
+    while time.monotonic() < deadline:
+        snapshot = wait_shared(leg.probes, leg.guard, leg.timeout,
+                               lambda value: value["campaign"][0]["phase"] == STRATEGIC)
+        campaign = snapshot["campaign"][0]
+        now = campaign["world_seconds"]
+        began = now if began is None else began
+        evidence["world_seconds"] = [began, now]
+        leader = next(index for index, value in enumerate(snapshot["campaign"]) if value["local_leader"])
+        arrival = campaign["arrival"]
+        if arrival["decision"]:
+            where = [arrival["x"], arrival["y"], arrival["z"]]
+            if arrival["kind"] != BATTLE_DECISION:
+                raise SmokeFailure(f"a decision the soak does not answer, at {now // 3600} h: {arrival}")
+            print(f"Soak: battle at {where} at {now // 3600} h; entering it.", flush=True)
+            leg.enter_battle(arrival, 1 - leader)
+            leg.win_here()
+            evidence["battles"].append({"sector": where, "world_seconds": now})
+            continue
+        if campaign.get("contracts_due"):
+            decided = decide_ended_contracts(leg)
+            print(f"Soak: {len(decided)} ended contract(s) decided at {now // 3600} h.", flush=True)
+            evidence["contracts"].append({"world_seconds": now, "decisions": decided})
+            continue
+        if skip_scene(leg.probes, leg.guard, 60, leg.evidence):
+            evidence["scenes"].append(now)
+            continue
+        if acknowledge_notice(leg):
+            evidence["notices"].append(now)
+            continue
+        if now - began >= days * 24 * 3600:
+            return
+        if not campaign["compression_active"]:
+            last_time = press_run(leg.probes[leader], leg.guard, last_time, leg.evidence)
+        time.sleep(1.0)
+    raise SmokeFailure(f"{days} game days did not pass within {budget:.0f} s: "
+                       f"{(evidence['world_seconds'][1] - evidence['world_seconds'][0]) // 3600} h passed")
+
+
 def acknowledge_notice(leg):
     """Both clients show the same battle notice: a player clicks it away. True when there was one."""
     views = paired_query(leg.probes, "BATTLE_NOTICE_UI", "battle_notice_ui", time.monotonic() + 60, leg.guard)
