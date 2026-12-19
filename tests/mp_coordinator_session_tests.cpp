@@ -501,8 +501,17 @@ int main(int argc, char** argv)
 	SDL_Init(0);
 	SdlNetPeer occupied;
 	unsigned int occupiedAttempts = 0;
-	if (!ja2server_test_start_listener(occupied, 2, "127.0.0.1", port, 128,
-		occupiedAttempts))
+	// Any free port will do for the fixture. Windows reserves whole port blocks
+	// (bind then fails with an access error, not address-in-use), so a refused
+	// block is left for another random port rather than failing the run.
+	bool occupiedBound = false;
+	for (int block = 0; block < 16 && !occupiedBound; ++block)
+	{
+		if (block) port = (unsigned short)(40000 + (port - 40000 + 1009 * block) % 20000);
+		occupiedBound = ja2server_test_start_listener(occupied, 2, "127.0.0.1", port, 128,
+			occupiedAttempts);
+	}
+	if (!occupiedBound)
 	{
 		const char* error = SDL_GetError();
 		const bool denied = error && std::strstr(error, "Operation not permitted");
