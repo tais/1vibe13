@@ -533,10 +533,12 @@ def send_travel(probe, ui, squad, target, deadline, guard, identity=None):
     return {"squad": squad, "target": target, "clicks": [start, goal, goal], "route": plotted["route"]}, before, done
 
 
-def require_applied(receipt, before, action, group=None, destination=None, decision=0):
+def require_applied(receipt, before, action, group=None, destination=None, decision=0, clock_running=False):
+    """With the clock running the order may be sent against a later revision than `before`'s, never an earlier."""
+    same = (lambda key: receipt[key] >= before[key]) if clock_running else (lambda key: receipt[key] == before[key])
     if (not validate_action_result(receipt) or receipt["outcome"] != 1 or receipt["action"] != action or
-            receipt["session"] != before["session"] or receipt["control_revision"] != before["control_revision"] or
-            receipt["groups_revision"] != before["groups_revision"] or receipt["decision"] != decision or
+            receipt["session"] != before["session"] or not same("control_revision") or
+            not same("groups_revision") or receipt["decision"] != decision or
             receipt["group"] != (group or [0, 0]) or receipt["destination"] != (destination or [0, 0])):
         raise SmokeFailure("campaign action lacks an exact authoritative Applied receipt")
 

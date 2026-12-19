@@ -129,7 +129,8 @@ def squad_in(groups, sector):
 def travel_without_the_wounded(probes, guard, timeout, index, squad, target, left_behind):
     """Player `index` orders the squad in sector `squad` to `target`. A merc stock finds too injured to travel stays
     behind as a patient, and the squad is ordered again. Returns (group identity, the applied receipt); each merc
-    left behind goes into `left_behind` with the box's text. Raises SquadTooTired when somebody must sleep first."""
+    left behind goes into `left_behind` with the box's text. Raises SquadTooTired when somebody must sleep first.
+    After a rest the clock still runs while the order is plotted, so the order may bind a later revision."""
     while True:
         deadline = time.monotonic() + timeout
         ui = wait_ui(probes[index], deadline, guard, lambda value: value["ready"] and value["enabled"] and
@@ -141,7 +142,7 @@ def travel_without_the_wounded(probes, guard, timeout, index, squad, target, lef
         if refusal is not None and refusal[0] == TOO_TIRED:
             raise SquadTooTired(answer_refusal(probes[index], guard, deadline), identity)
         if refusal is None or refusal[0] != TOO_INJURED or len(left_behind) >= 18:
-            require_applied(receipt, before, TRAVEL, identity, list(target))
+            require_applied(receipt, before, TRAVEL, identity, list(target), clock_running=True)
             return identity, receipt
         actor = refused_merc(probes, guard, deadline, identity, refusal[1])
         text = answer_refusal(probes[index], guard, deadline)

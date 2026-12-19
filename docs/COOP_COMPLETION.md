@@ -13361,3 +13361,12 @@ identities. The campaign must come back under a new session at the saved minute 
 were (sector, on the road or not, who is in each); then one more day is played as in the soak. After a day of soak the
 campaign came back at hour 119 with the squad of five in D13, and in the next day the queen's attack on the airport
 was beaten (`ja2-coop-campaign-driver-yuw3zrr1`; both servers' logs are kept). A clean stop.
+
+All of it in one campaign (`--counterattack --days 7 --onward "F8 H13 I8 L11" --resume`,
+`ja2-coop-campaign-driver-kpvwkb79`): seven days at the airport (six attacks beaten, the contracts ended at hour 199:
+two mercs left), then Cambria, Alma, the SAM site I8 and Balime, the squad sleeping twice when a merc was too tired;
+stopped and resumed at hour 298 in Balime, and the next day the queen's attack on Balime was beaten. A clean stop.
+The first try stopped in the probe (`-374ut0bl`): after a rest the squad was ordered on while the clock still ran, the
+control revision moved by one between the probe's look and its confirming click, and the probe wanted the exact one
+it had looked at. The server had applied the order. The travel helper now takes a later revision there, never an
+earlier one; every other order still needs the exact one.
