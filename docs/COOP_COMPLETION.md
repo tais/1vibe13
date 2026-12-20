@@ -13430,3 +13430,21 @@ the error screen), and on the co-op server an assertion ends the run. The edge c
 
 Evidence: native `native_pending_enemy_edge_tests` (each stock edge, and a random one of the four for the three cases
 with none; with the assertion put back it fails on the group with no orders).
+
+### The palace's stairs: an exit walk stopped one tile short
+
+The queen does not stand and fight: once she is hostile she runs through her door to the stairs and down to the
+palace's basement (P3, level 1), as in stock. The squad could not follow her. The stock exit menu's OK walks the merc
+onto the stairs on stock's exit-walk route (11.26b), which ends on the exit tile; but the stairs are a structure that
+blocks an ordinary step, and the merc stopped on the tile next to them. Stock's own exit walk takes that last step
+through its wait: its mercs carry a wait marker (`waitAction` 1), the blocked step waits, and the wait looks again with
+the exit-path flag (`gfPlotPathToExitGrid`) set, which lets the merc onto the stairs at the tile's terrain cost. The
+co-op walk has no such wait, so on the co-op server the last step of a player merc's route that ends on an exit tile
+is now costed and checked with that flag set (`HandleGotoNewGridNo`). No other route can end on an exit tile, so
+nothing else changes, and single player and stock's own exit walk keep their wait.
+
+Evidence: native `native_exit_step_tests` (a step onto stairs at the end of a co-op exit walk is taken at the flat
+cost; a route that would only cross them, stock's walk with its marker, a structure with no exit and single player
+all stop as before; with the change off the merc stops in front of the stairs). Installed: the P3 finale walks a merc
+from the queen's rooms onto the stairs and the server takes the squad down ("exit-grid traversal accepted to
+(3,16,1)").
