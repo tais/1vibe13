@@ -13406,3 +13406,14 @@ door menu's pick is proven on the server by `full_engine_coop_installed_door_act
 Known small hitch, not fixed: once or twice in a fight a merc readies a weapon at the start of a battle (or after
 a shot) and stock's before-shot interrupt (`BEFORESHOT_INTERRUPT`) or a movement interrupt stays pending; the
 server settles it after 3 seconds ("interrupt left pending"), and in those seconds the players' orders are refused.
+
+### A merc who bled to death stopped the server
+
+At the start of a real-time turn stock lets each bleeding merc drop blood where they stand. A merc who bled to death
+in that same pass had just been taken off the map (their tile is `NOWHERE`), and stock's `InternalDropBlood` read the
+terrain of that tile one line before its own "blood nowhere" check. On this port `GetMapElement` takes the tile as an
+unsigned number, so `NOWHERE` read some four billion tiles past the map and the server stopped (seen in the palace,
+P3, after its battle). The check now comes first, for every caller.
+
+Evidence: native `native_drop_blood_tests` (off the map, on the ground, on a roof, in water; with the change off it
+stops the same way, exit 139).

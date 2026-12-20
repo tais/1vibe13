@@ -374,19 +374,21 @@ void InternalDropBlood( INT32 sGridNo, INT8 bLevel, UINT8 ubType, UINT8 ubStreng
 	* We can check the type of blood by consulting the type in the smell byte
 	*/
 
-	bOverTerrainType = GetTerrainType( sGridNo);
-	// If we are in water...
-	if ( TERRAIN_IS_WATER( bOverTerrainType) )
-	{
-		return;
-	}
-
-	// ATE: Send warning if dropping blood nowhere....	
+	// ATE: Send warning if dropping blood nowhere....
+	// Before the terrain read: GetMapElement takes the grid as UINT32, so NOWHERE (a merc
+	// bled to death and taken off the map this very turn) read billions of elements past it.
 	if (TileIsOutOfBounds(sGridNo))
 	{
 #ifdef JA2BETAVERSION
 		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_TESTVERSION, L"Attempting to drop blood NOWHERE" );
 #endif
+		return;
+	}
+
+	bOverTerrainType = GetTerrainType( sGridNo);
+	// If we are in water...
+	if ( TERRAIN_IS_WATER( bOverTerrainType) )
+	{
 		return;
 	}
 
