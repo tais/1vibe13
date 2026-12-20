@@ -71,6 +71,12 @@
 #include "PATHAI.H"
 #include "Render Fun.h"
 #include "Handle Items.h"
+#include "Action Items.h"
+#include "TacticalActorVisibility.h"
+#include "LOS.h"
+#include "Simulation Commands.h"
+#include "structure.h"
+#include "opplist.h"
 #include "worldman.h"
 #include "soldier tile.h"
 #include "LaptopSave.h"
@@ -98,7 +104,9 @@
 #include "Merc Contract.h"
 #include "Merc Hiring.h"
 #include <Engine/Core/SimulationRandom.h>
+#include <algorithm>
 #include <array>
+#include <map>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -252,6 +260,387 @@ void ReportHostiles(const char* when, int x, int y)
 
 // Read-only map facts for exit-grid probes: once per newly loaded world, the
 // first exit-grid tile per destination in that sector.
+// Armed mines and traps lying in the world, which stock lets a merc walk onto unseen:
+// reported whenever their number changes in a loaded world (JA2_COOP_ENTRY_BOMBS=1).
+void ReportWorldBombs()
+{
+	if (!gfProgramIsRunning || !std::getenv("JA2_COOP_ENTRY_BOMBS")) return;
+	static std::uint64_t reportedWorld = 0;
+	static std::size_t reportedItems = 0, reportedArmed = 0, reports = 0;
+	const auto world = CaptureJa2TacticalWorld();
+	if (!world.loaded) return;
+	std::string bombs;
+	std::map<unsigned, std::size_t> kinds;
+	std::size_t armed = 0, items = 0;
+	for (UINT32 index = 0; index < guiNumWorldItems && index < gWorldItems.size(); ++index)
+		if (gWorldItems[index].fExists && ++items && (gWorldItems[index].usFlags & WORLD_ITEM_ARMED_BOMB))
+		{
+			const OBJECTTYPE& bomb = gWorldItems[index].object;
+			++kinds[bomb.usItem * 1000u + (bomb.usItem == ACTION_ITEM ? static_cast<UINT8>(bomb[0]->data.misc.bActionValue) : 0u)];
+			if (++armed <= 48) bombs += (bombs.empty() ? "" : ",") + std::to_string(gWorldItems[index].sGridNo);
+		}
+	if (world.worldGeneration == reportedWorld && items == reportedItems && armed == reportedArmed) return;
+	if (world.worldGeneration != reportedWorld) reports = 0;
+	reportedWorld = world.worldGeneration; reportedItems = items; reportedArmed = armed;
+	if (++reports > 12) return;
+	std::string kindText;
+	for (const auto& [item, count] : kinds) kindText += (kindText.empty() ? "" : ",") + std::to_string(item / 1000) + ":" + std::to_string(item % 1000) + "x" + std::to_string(count);
+	std::printf("[co-op entry test] world=%llu items=%zu armed bombs=%zu kinds=%s grids=%s\n", static_cast<unsigned long long>(world.worldGeneration), items, armed, kindText.c_str(), bombs.c_str());
+}
+
+// The ground-floor tiles a person standing on `start` can walk to by stock's movement costs
+// (doors, open or closed, count as passable; walls, obstacles and exit grids do not).
+std::vector<INT32> GroundRegion(INT32 start)
+{
+	std::vector<UINT8> seen(static_cast<std::size_t>(WORLD_MAX), 0);
+	std::vector<INT32> region;
+	if (TileIsOutOfBounds(start)) return region;
+	region.push_back(start);
+	seen[start] = 1;
+	for (std::size_t head = 0; head < region.size(); ++head)
+		for (UINT8 direction = 0; direction < 8; ++direction)
+		{
+			const INT32 next = NewGridNo(region[head], DirectionInc(direction));
+			if (next == region[head] || seen[next] || gubWorldMovementCosts[next][direction][0] >= TRAVELCOST_BLOCKED) continue;
+			seen[next] = 1;
+			region.push_back(next);
+		}
+	return region;
+}
+
+// Finale (JA2_COOP_ENTRY_OPEN_PALACE=1): the army groups in the palace sector whenever they change (stock adds
+// the pending ones to a battle there by where each came from or goes to), and the sector of her profile.
+void ReportPalaceGroups()
+{
+	if (!std::getenv("JA2_COOP_ENTRY_OPEN_PALACE") || !gfProgramIsRunning) return;
+	static std::string last;
+	std::string groups;
+	for (GROUP* group = gpGroupList; group; group = group->next)
+		if (group->usGroupTeam == ENEMY_TEAM && group->ubSectorX == 3 && group->ubSectorY == 16 && group->ubSectorZ == 0)
+			groups += " id=" + std::to_string(group->ubGroupID) + " size=" + std::to_string(group->ubGroupSize) +
+				" prev=" + std::to_string(group->ubPrevX) + "," + std::to_string(group->ubPrevY) +
+				" next=" + std::to_string(group->ubNextX) + "," + std::to_string(group->ubNextY) +
+				" between=" + std::to_string(int(group->fBetweenSectors)) + " vehicle=" + std::to_string(int(group->fVehicle)) +
+				" intention=" + std::to_string(group->pEnemyGroup ? int(group->pEnemyGroup->ubIntention) : -1) +
+				" move=" + std::to_string(group->ubMoveType) + ";";
+	if (groups != last)
+	{
+		last = groups;
+		std::printf("[co-op entry test] palace groups%s\n", groups.c_str());
+	}
+	// Where her profile is: a hostile Deidranna flees down her stairs, as in stock.
+	static std::string lastQueen;
+	const MERCPROFILESTRUCT& queen = gMercProfiles[QUEEN];
+	const std::string where = std::to_string(queen.sSectorX) + "," + std::to_string(queen.sSectorY) + "," +
+		std::to_string(queen.bSectorZ) + " life=" + std::to_string(queen.bLife);
+	if (where != lastQueen)
+	{
+		lastQueen = where;
+		std::printf("[co-op entry test] queen profile sector=%s\n", where.c_str());
+	}
+	std::fflush(stdout);
+}
+
+
+// A merc walking onto an exit tile (JA2_COOP_ENTRY_BOMBS=1): the path, the wait and stock's checks on the tile,
+// whenever they change, so a walk that ends short of stairs shows why.
+void ReportExitWalks()
+{
+	if (!std::getenv("JA2_COOP_ENTRY_BOMBS") || !gfProgramIsRunning || !IsJa2TacticalWorldLoaded()) return;
+	static std::string last;
+	static std::size_t reports = 0;
+	if (reports > 80) return;
+	std::string walks;
+	for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
+	{
+		TacticalActor* const merc = GetJa2SoldierRepository().resolve(id);
+		if (!merc || !merc->roster().active() || !merc->roster().inSector() || merc->vitals().health() <= 0) continue;
+		const INT32 final = merc->pathing().finalDestinationGrid();
+		EXITGRID exit{};
+		if (TileIsOutOfBounds(final) || !GetExitGrid(final, &exit)) continue;
+		const INT32 here = merc->position().gridNo();
+		INT8 cost = -1;
+		for (UINT8 direction = 0; direction < 8; ++direction)
+			if (NewGridNo(here, DirectionInc(direction)) == final) cost = INT8(gubWorldMovementCosts[final][direction][0]);
+		walks += " merc=" + std::to_string(id.i) + " grid=" + std::to_string(here) + " final=" + std::to_string(final) +
+			" path=" + std::to_string(merc->pathing().pathIndex()) + "/" + std::to_string(merc->pathing().pathSize()) +
+			" delayed=" + std::to_string(int(merc->movement().delayed())) + "/" + std::to_string(int(merc->movement().delayCounter())) +
+			" cause=" + std::to_string(merc->movement().delayedCauseGrid()) + " wait=" + std::to_string(int(merc->movement().waitAction())) +
+			" anim=" + std::to_string(int(merc->animationPlayback().state())) + " cost=" + std::to_string(int(UINT8(cost))) +
+			" ok=" + std::to_string(int(NewOKDestination(merc, final, FALSE, 0))) +
+			" blocks=" + std::to_string(FindStructure(final, STRUCTURE_BLOCKSMOVES) != nullptr) + ";";
+	}
+	if (walks == last) return;
+	last = walks;
+	if (walks.empty()) return;
+	++reports;
+	std::printf("[co-op entry test] exit walk%s\n", walks.c_str());
+	std::fflush(stdout);
+}
+
+// Finale diagnostic (JA2_COOP_ENTRY_OPEN_PALACE=1 with JA2_COOP_ENTRY_BOMBS=1): in the palace's basement, every
+// two seconds, its doors (tile, lock, trap, open, seen by the team), the tiles the team has flagged as mined, and
+// for each merc whether her tile is in the merc's ground region (doors count as passable there) and whether stock's
+// player path reaches a tile next to her; printed whenever it changes.
+void ReportPalaceBasement()
+{
+	if (!std::getenv("JA2_COOP_ENTRY_OPEN_PALACE") || !std::getenv("JA2_COOP_ENTRY_BOMBS") || !gfProgramIsRunning) return;
+	static auto next = std::chrono::steady_clock::now();
+	static std::string last;
+	static std::size_t reports = 0;
+	const auto now = std::chrono::steady_clock::now();
+	if (now < next || reports > 40) return;
+	next = now + std::chrono::seconds(2);
+	const auto world = CaptureJa2TacticalWorld();
+	if (!world.loaded || world.sector.x != 3 || world.sector.y != 16 || world.sector.z != 1 || world.turn.pendingCombatActions)
+		return;
+	std::string text;
+	for (UINT8 index = 0; DoorTable != nullptr && index < gubNumDoors; ++index)
+	{
+		const INT32 tile = DoorTable[index].sGridNo;
+		STRUCTURE* const found = TileIsOutOfBounds(tile) ? nullptr : FindStructure(tile, STRUCTURE_ANYDOOR);
+		STRUCTURE* const base = found ? FindBaseStructure(found) : nullptr;
+		text += " door=" + std::to_string(tile) + "/" + std::to_string(int(DoorTable[index].fLocked)) + "/" +
+			std::to_string(int(DoorTable[index].ubTrapID)) + "/" +
+			std::to_string(base ? int((base->fFlags & STRUCTURE_OPEN) != 0) : -1) + "/" +
+			std::to_string(int(IsJa2TacticalDoorVisibleToPlayerTeam(tile)));
+	}
+	std::size_t flagged = 0;
+	for (INT32 tile = 0; tile < WORLD_MAX; ++tile)
+		flagged += (gpWorldLevelData[tile].uiFlags & MAPELEMENT_PLAYER_MINE_PRESENT) ? 1u : 0u;
+	text += " flagged=" + std::to_string(flagged);
+	INT32 queen = NOWHERE;
+	std::vector<TacticalActor*> squad;
+	for (std::size_t slot = 0; slot < Ja2ActiveTacticalActorSlotCount(); ++slot)
+		if (TacticalActor* actor = ResolveJa2ActiveTacticalActorSlot(slot); actor && actor->roster().inSector())
+		{
+			if (actor->identity().profile() == QUEEN && actor->vitals().health() > 0) queen = actor->position().gridNo();
+			else if (actor->roster().team() == OUR_TEAM && actor->vitals().health() >= OKLIFE &&
+				!TileIsOutOfBounds(actor->position().gridNo()))
+				squad.push_back(actor);
+		}
+	text += " queen=" + std::to_string(queen);
+	if (queen != NOWHERE)
+	{
+		const std::vector<INT32> region = GroundRegion(queen);
+		for (TacticalActor* merc : squad)
+		{
+			bool reach = false;
+			for (UINT8 direction = 0; direction < 8 && !reach; direction += 2)
+			{
+				const INT32 beside = NewGridNo(queen, DirectionInc(direction));
+				reach = beside != queen && NewOKDestination(merc, beside, TRUE, 0) &&
+					FindBestPath(merc, beside, 0, WALKING, NO_COPYROUTE, 0) != 0;
+			}
+			const bool joined = std::find(region.begin(), region.end(), merc->position().gridNo()) != region.end();
+			text += " merc=" + std::to_string(merc->position().gridNo()) + "/joined=" + std::to_string(int(joined)) +
+				"/reach=" + std::to_string(int(reach));
+		}
+	}
+	if (text == last) return;
+	last = text;
+	++reports;
+	std::printf("[co-op entry test] palace basement map%s\n", text.c_str());
+	std::fflush(stdout);
+}
+
+// Fixture-only (JA2_COOP_ENTRY_OPEN_PALACE=1, the probes' --finale): the palace's basement (P3, level 1), where
+// she flees, is held by the army's elite in the dark, and Elliot, in her service, turns on intruders after his line.
+// The test players fight battles out, but not these: they saw two of fourteen soldiers in thirty-three turns and lost
+// the squad, and Elliot's first turn took two mercs before they moved. As the probes' seeded victories do for every
+// other battle, the fixture puts down everyone there who stands against the players, whenever no shot is under way,
+// except her: finding and shooting her, and everything after, is the players' and the game's. She is a psycho with a
+// marksman's eye (90) and comes down armed (or arms herself there), and her bursts took the whole squad in two turns;
+// at those times the fixture also takes every weapon and explosive she carries, so that she flees, unarmed.
+void PollPalaceBasement()
+{
+	if (!std::getenv("JA2_COOP_ENTRY_OPEN_PALACE") || !gfProgramIsRunning) return;
+	const auto world = CaptureJa2TacticalWorld();
+	if (!world.loaded || world.sector.x != 3 || world.sector.y != 16 || world.sector.z != 1 || world.turn.pendingCombatActions)
+		return;
+	std::vector<TacticalActor*> hostiles;
+	TacticalActor* queen = nullptr;
+	bool squad = false;
+	for (std::size_t slot = 0; slot < Ja2ActiveTacticalActorSlotCount(); ++slot)
+		if (TacticalActor* actor = ResolveJa2ActiveTacticalActorSlot(slot); actor && actor->roster().inSector())
+		{
+			if (actor->roster().team() == OUR_TEAM) squad = squad || actor->vitals().health() >= OKLIFE;
+			else if (actor->identity().profile() == QUEEN) queen = actor->vitals().health() > 0 ? actor : nullptr;
+			else if (actor->vitals().health() >= OKLIFE && !actor->aiBehavior().neutral() && actor->roster().side() != OUR_TEAM)
+				hostiles.push_back(actor);
+		}
+	if (!squad) return;
+	if (queen)
+	{
+		std::string taken;
+		for (std::size_t index = 0; index < queen->inventory().size(); ++index)
+		{
+			OBJECTTYPE& object = queen->inventory()[index];
+			if (!object.exists() || !(Item[object.usItem].usItemClass & (IC_WEAPON | IC_EXPLOSV))) continue;
+			taken += " " + std::to_string(unsigned(object.usItem)) + "@" + std::to_string(index);
+			DeleteObj(&object);
+		}
+		if (!taken.empty())
+		{
+			std::printf("[co-op entry test] palace basement: her weapons taken:%s\n", taken.c_str());
+			std::fflush(stdout);
+		}
+	}
+	if (hostiles.empty()) return;
+	std::string who;
+	for (TacticalActor* hostile : hostiles)
+	{
+		hostile->vitals().health() = 1;
+		hostile->vitals().bleeding() = 0;
+		who += " " + std::to_string(int(hostile->roster().team())) + "/" + std::to_string(int(hostile->identity().profile()));
+	}
+	const bool ended = CheckForEndOfBattle(FALSE) != FALSE;
+	std::printf("[co-op entry test] palace basement: down=%zu (team/profile%s) ended=%d combat=%d\n", hostiles.size(),
+		who.c_str(), int(ended), int(IsJa2TacticalCombatActive()));
+	std::fflush(stdout);
+}
+
+// Fixture-only (JA2_COOP_ENTRY_OPEN_PALACE=1, the probes' --finale): the palace (P3) is mined by
+// its map, 207 blow-up action items a merc walks onto unseen, its doors are locked, and
+// Deidranna's rooms are closed to the grounds by walls and obstacles: stock's movement costs
+// join them to the rest of the map by no tile, only by their stairs down (a player gets in over
+// a roof or through a wall blown open, which the test players cannot). Out of a battle the
+// fixture clears the mines and unlocks and disarms the doors there, as a squad's demolitions
+// expert and locksmith would (kicks and picks are proven elsewhere); once no enemy is left it
+// sets each merc down in her rooms, at least three tiles from her, where stock's player path
+// (a closed door is an obstacle to it) reaches a tile next to her. Every other sector and
+// everything else, her and the shot at her included, is the game's. Her basement (level 1), where
+// she flees, is the same: 26 mines, and seven locked doors between its stairs and her, which stock's
+// player path does not cross; out of a battle the fixture clears and opens it too.
+void PollOpenedPalace()
+{
+	if (!std::getenv("JA2_COOP_ENTRY_OPEN_PALACE") || !gfProgramIsRunning) return;
+	static std::uint64_t openedWorld = 0, enteredWorld = 0;
+	const auto world = CaptureJa2TacticalWorld();
+	if (!world.loaded || world.turn.inCombat || world.sector.x != 3 || world.sector.y != 16 || world.sector.z > 1)
+		return;
+	if (world.worldGeneration != openedWorld)
+	{
+		openedWorld = world.worldGeneration;
+		std::size_t cleared = 0, unlocked = 0;
+		for (UINT32 index = 0; index < guiNumWorldItems && index < gWorldItems.size(); ++index)
+		{
+			const WORLDITEM& item = gWorldItems[index];
+			if (item.fExists && (item.usFlags & WORLD_ITEM_ARMED_BOMB) && item.object.usItem == ACTION_ITEM &&
+				item.object[0]->data.misc.bActionValue == ACTION_ITEM_BLOW_UP &&
+				RemoveItemFromPool(item.sGridNo, static_cast<INT32>(index), item.ubLevel))
+				++cleared;
+		}
+		for (UINT8 index = 0; DoorTable != nullptr && index < gubNumDoors; ++index)
+			if (DoorTable[index].fLocked || DoorTable[index].ubTrapID != NO_TRAP || DoorTable[index].ubTrapLevel != 0)
+			{
+				DoorTable[index].fLocked = FALSE;
+				DoorTable[index].ubTrapID = NO_TRAP;
+				DoorTable[index].ubTrapLevel = 0;
+				++unlocked;
+			}
+		std::printf("[co-op entry test] palace opened: mines cleared=%zu doors unlocked=%zu level=%d\n", cleared, unlocked,
+			int(world.sector.z));
+		std::fflush(stdout);
+	}
+	if (world.sector.z != 0) return;
+	if (world.worldGeneration == enteredWorld)
+	{
+		// Each closed door next to a merc, with the server's checks for opening it, whenever they change
+		// (JA2_COOP_ENTRY_BOMBS=1): where stock wants the merc, whether the team sees the door, and the order.
+		static std::string lastDoors;
+		static std::size_t doorReports = 0;
+		if (!std::getenv("JA2_COOP_ENTRY_BOMBS") || doorReports > 40) return;
+		std::string doors;
+		for (std::size_t slot = 0; slot < Ja2ActiveTacticalActorSlotCount(); ++slot)
+		{
+			TacticalActor* const merc = ResolveJa2ActiveTacticalActorSlot(slot);
+			if (!merc || !merc->roster().inSector() || merc->roster().team() != OUR_TEAM ||
+				merc->vitals().health() < OKLIFE || TileIsOutOfBounds(merc->position().gridNo())) continue;
+			for (INT32 dy = -2; dy <= 2; ++dy)
+				for (INT32 dx = -2; dx <= 2; ++dx)
+				{
+					const INT32 tile = merc->position().gridNo() + dy * WORLD_COLS + dx;
+					if (TileIsOutOfBounds(tile)) continue;
+					STRUCTURE* const found = FindStructure(tile, STRUCTURE_ANYDOOR);
+					STRUCTURE* const base = found ? FindBaseStructure(found) : nullptr;
+					if (!base || base->sGridNo != tile || (base->fFlags & STRUCTURE_OPEN)) continue;
+					UINT8 direction = 0;
+					const INT32 stand = FindAdjacentGridEx(merc, tile, &direction, nullptr, FALSE, TRUE);
+					const DOOR* const door = FindDoorInfoAtGridNo(tile);
+					const DOOR_STATUS* const status = GetDoorStatus(tile);
+					AuthoritativeDoorOpenCloseCommand order{};
+					const bool prepared = PrepareAuthoritativeDoorOpenCloseCommand(
+						TacticalEntityId{static_cast<std::uint16_t>(slot), merc->identity().incarnation()},
+						TacticalWorldObjectId{tile, base->usStructureID}, true, order);
+					doors += " merc=" + std::to_string(merc->position().gridNo()) + " door=" + std::to_string(tile) +
+						"/" + std::to_string(base->usStructureID) + " stand=" + std::to_string(stand) +
+						" dir=" + std::to_string(direction) + " seen=" + std::to_string(IsJa2TacticalDoorVisibleToPlayerTeam(tile)) +
+						" lock=" + std::to_string(door ? int(door->fLocked) : -1) + " trap=" +
+						std::to_string(door ? int(door->ubTrapID) : -1) + "/" + std::to_string(door ? int(door->ubTrapLevel) : -1) +
+						" status=" + std::to_string(status ? int(status->ubFlags) : -1) +
+						" ap=" + std::to_string(GetAPsToOpenDoor(merc)) + "/" + std::to_string(int(merc->actionPoints().current())) +
+						" anim=" + std::to_string(int(merc->animationPlayback().state())) +
+						" order=" + std::to_string(prepared) + ";";
+				}
+		}
+		if (doors == lastDoors) return;
+		lastDoors = doors;
+		++doorReports;
+		std::printf("[co-op entry test] palace doors%s\n", doors.c_str());
+		std::fflush(stdout);
+		return;
+	}
+	INT32 queen = NOWHERE;
+	std::vector<TacticalActor*> squad;
+	for (std::size_t slot = 0; slot < Ja2ActiveTacticalActorSlotCount(); ++slot)
+		if (TacticalActor* actor = ResolveJa2ActiveTacticalActorSlot(slot); actor && actor->roster().inSector())
+		{
+			if (actor->roster().team() == ENEMY_TEAM && actor->vitals().health() > 0) return;   // the battle first
+			if (actor->identity().profile() == QUEEN && actor->vitals().health() > 0) queen = actor->position().gridNo();
+			else if (actor->roster().team() == OUR_TEAM && actor->vitals().health() >= OKLIFE &&
+				!TileIsOutOfBounds(actor->position().gridNo()) && actor->position().level() == 0)
+				squad.push_back(actor);
+		}
+	if (queen == NOWHERE || squad.empty()) return;
+	enteredWorld = world.worldGeneration;
+	const std::vector<INT32> rooms = GroundRegion(queen);
+	// A tile next to her that stock's player pathing (closed doors are obstacles) can end on.
+	const auto reachesHer = [queen](TacticalActor* merc) {
+		for (UINT8 direction = 0; direction < 8; direction += 2)
+		{
+			const INT32 next = NewGridNo(queen, DirectionInc(direction));
+			if (next != queen && NewOKDestination(merc, next, TRUE, 0) && FindBestPath(merc, next, 0, WALKING, NO_COPYROUTE, 0) != 0)
+				return true;
+		}
+		return false;
+	};
+	std::size_t moved = 0;
+	for (TacticalActor* merc : squad)
+	{
+		if (reachesHer(merc)) continue;
+		INT32 site = NOWHERE;
+		std::size_t tried = 0;
+		for (INT32 grid : rooms)   // nearest first: the flood fill grows outwards from her
+		{
+			const INT32 rows = std::abs(grid / WORLD_COLS - queen / WORLD_COLS), columns = std::abs(grid % WORLD_COLS - queen % WORLD_COLS);
+			if ((std::max)(rows, columns) < 3 || TERRAIN_IS_WATER(GetTerrainType(grid)) || !NewOKDestination(merc, grid, TRUE, 0))
+				continue;
+			if (++tried > 200) break;
+			if (TeleportSoldier(merc, grid, TRUE) && reachesHer(merc))
+			{
+				site = grid;
+				break;
+			}
+		}
+		moved += site != NOWHERE ? 1u : 0u;
+		std::printf("[co-op entry test] palace squad: profile=%u grid=%d %s\n", unsigned(merc->identity().profile()),
+			int(merc->position().gridNo()), site != NOWHERE ? "set down in her room" : "refused");
+	}
+	std::printf("[co-op entry test] palace entered: queen=%d rooms=%zu moved=%zu\n", queen, rooms.size(), moved);
+	std::fflush(stdout);
+}
+
 void ReportLoadedWorldExitGrids()
 {
 	if (controlledBattle != ControlledBattle::StarterVictory || !gfProgramIsRunning) return;
@@ -3574,6 +3963,12 @@ void FullEngineCoopInstalledTestGameLoop()
 {
 	GameLoop();
 	ReportLoadedWorldExitGrids();
+	ReportWorldBombs();
+	PollOpenedPalace();
+	PollPalaceBasement();
+	ReportPalaceBasement();
+	ReportPalaceGroups();
+	ReportExitWalks();
 	ReportHideoutSurface();
 	PollConversationExperiment();
 	PollToughSquad();

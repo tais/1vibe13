@@ -67,6 +67,8 @@ def parse_arguments(argv=None):
                         help="stop the server in the battle of the one --sectors entry, and resume it")
     parser.add_argument("--garrison", type=int, default=GARRISON, help="soldiers on each level of a sector, at most")
     parser.add_argument("--battle-seconds", type=float, default=3600, help="for one battle fought out")
+    parser.add_argument("--finale", action="store_true",
+                        help="the --sectors end in P3: into the palace from the map, and Deidranna shot there (the fixture opens the palace and fights her battle with its tough squad: JA2_COOP_ENTRY_OPEN_PALACE, JA2_COOP_ENTRY_TOUGH)")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
@@ -84,6 +86,8 @@ def parse_arguments(argv=None):
         parser.error("--fight needs --sectors to fight in")
     if args.stop_in_battle and (len(args.sectors) != 1 or args.fight):
         parser.error("--stop-in-battle needs one sector, and no --fight")
+    if args.finale and (args.sectors[-1] != [3, 16] or args.stop_in_battle):
+        parser.error("--finale needs --sectors that end in P3, and no --stop-in-battle")
     if not 1 <= args.garrison <= 32 or not 60 <= args.battle_seconds <= 14400:
         parser.error("1..32 soldiers, and 60..14400 seconds for a battle")
     return args
@@ -215,7 +219,8 @@ def main(argv=None):
         port = free_loopback_port()
         server = supervisor.start("server", server_command(fixture, run / "server-state", port, "new"), run / "server",
                                   dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory",
-                                       **({"JA2_COOP_ENTRY_TOUGH": "1"} if args.fight else {})))
+                                       **({"JA2_COOP_ENTRY_TOUGH": "1"} if args.fight or args.finale else {}),
+                                       **({"JA2_COOP_ENTRY_OPEN_PALACE": "1"} if args.finale else {})))
         wait_for_marker(server, f"[dedicated] co-op campaign created; admission listening on 127.0.0.1:{port}",
                         args.timeout_seconds)
         clients = [supervisor.start(name, client_command(client_exe, run / f"{name}-state", port), run / name,
@@ -252,6 +257,9 @@ def main(argv=None):
             print(f"PASS: the battle in {name_of(args.sectors[0])} was saved when the server stopped, resumed with all "
                   f"{evidence['stop']['people']} people in their places, and saved once more.", flush=True)
             return 0
+        if args.finale:
+            from full_engine_coop_installed_finale import finale
+            finale(leg, args.timeout_seconds, evidence.setdefault("finale", {}))
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)

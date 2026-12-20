@@ -44,6 +44,7 @@ from full_engine_coop_installed_drassen_leg import (
     D13, STRATEGIC, Leg, counterattack_leg, decide_ended_contracts, drassen_leg, hold_leg, soak_leg, travel_leg,
 )
 from full_engine_coop_installed_exit_grid import seed_victory
+from full_engine_coop_installed_finale import PALACE, finale
 from full_engine_coop_installed_movement import _states
 from full_engine_coop_installed_npc_dialogue import (
     FATIMA, IRA, follow_into_a10, follow_npc_once, follow_to_hideout, give_letter, leave_basement, letter_holder,
@@ -80,6 +81,8 @@ def parse_arguments(argv=None):
     parser.add_argument("--fight-battles", type=int, default=0,
                         help="the first so many battles after Omerta are won by fighting instead of seeded")
     parser.add_argument("--battle-seconds", type=float, default=3600, help="the budget of one such fight")
+    parser.add_argument("--finale", action="store_true",
+                        help="with --onward ending in P3: into the palace from the map, and Deidranna shot there (the fixture opens the palace and fights her battle with its tough squad: JA2_COOP_ENTRY_OPEN_PALACE, JA2_COOP_ENTRY_TOUGH)")
     parser.add_argument("--tough", action="store_true",
                         help="the fought battles with the fight fixture's squad: a rifle, a veteran's skills, patched up "
                              "at the start of each turn (JA2_COOP_ENTRY_TOUGH)")
@@ -100,6 +103,8 @@ def parse_arguments(argv=None):
         parser.error(str(error))
     if args.onward and not args.counterattack:
         parser.error("--onward goes on from --counterattack")
+    if args.finale and (not args.onward or args.onward[-1] != PALACE or args.resume):
+        parser.error("--finale needs an --onward trip that ends in P3, and no --resume")
     return args
 
 
@@ -250,7 +255,8 @@ def main(argv=None):
         port = free_loopback_port()
         server = supervisor.start("server", server_command(fixture, run / "server-state", port, "new"), run / "server",
                                   dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory",
-                                       **({"JA2_COOP_ENTRY_TOUGH": "1"} if args.tough else {})))
+                                       **({"JA2_COOP_ENTRY_TOUGH": "1"} if args.tough or args.finale else {}),
+                                       **({"JA2_COOP_ENTRY_OPEN_PALACE": "1"} if args.finale else {})))
         wait_for_marker(server, f"[dedicated] co-op campaign created; admission listening on 127.0.0.1:{port}", timeout)
         clients = [supervisor.start(name, client_command(client_exe, run / f"{name}-state", port), run / name,
                                     environment, driven=True) for name in ("client-a", "client-b")]
@@ -310,6 +316,10 @@ def main(argv=None):
                     here = goal
                 names = " -> ".join(f"{'ABCDEFGHIJKLMNOP'[y - 1]}{x}" for x, y in [D13] + args.onward)
                 evidence["steps"].append(f"onward {names}, {len(onward)} contract round(s) on the way")
+            if args.finale:
+                finale(leg, timeout, evidence.setdefault("finale", {}))
+                evidence["steps"].append(f"Deidranna shot in her palace ({len(evidence['finale']['shots'])} "
+                                         "shot(s)); the campaign is won on both clients")
 
         # 6. A clean stop.
         saved = (wait_shared(leg.probes, leg.guard, timeout, lambda value: value["campaign"][0]["phase"] == STRATEGIC)

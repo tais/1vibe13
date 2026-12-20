@@ -13471,3 +13471,60 @@ Four more gaps of the fight player, found in the palace's battles:
 Evidence: unit tests in `tests/test_full_engine_coop_installed_fought_battle.py` (an order let go is stale; no shot
 past a teammate; a surrender offer is answered in an enemy's interrupt and not looked for in the players' own); the P3
 finale runs that stopped on each (kept as `ja2-coop-sectors-*` under `coop-artifacts/probe-evidence/`).
+
+### The finale probe: into the palace, after her down the stairs, and the campaign won
+
+`full_engine_coop_installed_sectors.py --sectors P3 --finale` (and the campaign driver's `--finale`, after an
+`--onward` trip that ends in P3) plays the end of the campaign on the installed game with two players. After the
+palace sector's battle (seeded, as every probe battle is unless fought) the players enter the palace from the map, a
+player shoots at the queen with the stock fire cursor, and from there it is the game's: hostile, she runs through her
+door to the stairs and down to the basement, the squad follows her through the stock exit menu, finds her there and
+shoots her, stock's death handling runs on the server (9.3), and both clients show the campaign won. On the way the
+probe answers what players answer: the campaign's scenes are skipped, an army that reaches the palace while the squad
+stands there is fought from the map (walls 3/3n), the mercs who bleed are bandaged, and the fight player fights
+whatever battle comes up and searches for her while nobody sees her.
+
+What the test players cannot do the test host does, opt-in (`JA2_COOP_ENTRY_OPEN_PALACE`, set by `--finale`, with
+the tough squad of `JA2_COOP_ENTRY_TOUGH`), as the seeded victories do for every other battle; none of it touches
+the server's code:
+- The palace is mined by its map (207 blow-up action items) and its doors are locked; her basement has 26 more mines
+  and seven locked doors between its stairs and her. Out of a battle the fixture clears the mines and unlocks and
+  disarms the doors, as a squad's demolitions expert and locksmith would (kicks and picks are proven by
+  `full_engine_coop_installed_door_actions.py` and the fight fixture). Without it the fight player got one
+  basement door open in twenty minutes and then made no progress for ten more, the other six still locked and two
+  mines flagged on the way (stock's player path crosses neither).
+- Her rooms join the grounds by no tile, only by her stairs down (a player gets in over a roof or through a wall blown
+  open). Once no enemy is left the fixture sets each merc who cannot reach her down in her rooms, at least three
+  tiles from her.
+- The basement is held by fourteen of the army's elite in the dark, and Elliot, in her service, turns on intruders
+  after his line ("Life is a bitch!"). The test players saw two of the fourteen in thirty-three turns and lost the
+  squad, and Elliot's first turn took two mercs before they moved. The fixture puts down everyone there who stands
+  against the players, whenever no shot is under way, except her.
+- She is a psycho (stock's disability, forced into bursts now and then) with a marksman's eye (90), and in the
+  basement she fights armed: her bursts took the squad, four tough mercs, while it hit her four times. At the same
+  times the fixture takes every weapon and explosive she carries, so that she flees, unarmed.
+
+Diagnostics for these runs (opt-in, `JA2_COOP_ENTRY_BOMBS`): the palace's army groups and her profile's sector, the
+doors next to each merc with the server's checks for opening them, each exit walk's last steps, and the basement's
+doors, flagged mines and whether stock's player path reaches her.
+
+Seen on the way and left as is: she reaches the basement healed. The hits she took above stay with the soldier
+of the palace's level, and the basement's map makes hers anew from her profile's life, which stock does not lower for
+a wounded NPC who leaves the level. A civilian's AI steal from a merc's hands (SANDRO's `AI_ACTION_STEAL_MOVE`) holds
+its turn until stock's deadlock breaker ends it ("Aborting AI deadlock", `gubDeadLockDelay` seconds). The steal code
+is stock 1.13's line for line (1.13 itself left the attack count out and the end to the animation), so single player
+waits the same; it is a pause, not a stop.
+
+Evidence: `ja2-coop-sectors-cty9jo_p` (`--sectors P3 --finale`): the palace sector's battle (seeded); in the palace the
+fixture cleared 207 mines and 7 doors and set the four mercs down in her rooms; one shot at her tile with the fire
+cursor made her hostile, she ran down her stairs and the squad followed through the exit menu (the stairs' step,
+above); in the basement the fixture cleared 23 mines and 11 doors, put down the fourteen guards and Elliot and took
+her gun; the fight player searched, found her and fought her battle (17 turns, no merc lost) until she died; stock's
+death handling ran on the server, both clients reported the campaign won, and the server stopped with a clean
+checkpoint. The runs that stopped on the gaps above are kept with it (`coop-artifacts/probe-evidence/`).
+
+The whole campaign in one run (`ja2-coop-campaign-driver-klei3f9a`, `--counterattack --onward "F8 H13 L11 P3"
+--finale`): the starter battle, Omerta's story (the letter, Miguel, Ira), the trip to Drassen and its two attacks
+beaten, then on through F8, H13 and L11 to the palace, where she died after a 24-turn battle in her basement with no
+merc lost; both clients reported the campaign won and the server stopped with a clean checkpoint. Every battle on
+the way was won by the test host, as in the driver's other runs.
