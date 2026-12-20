@@ -13406,3 +13406,125 @@ door menu's pick is proven on the server by `full_engine_coop_installed_door_act
 Known small hitch, not fixed: once or twice in a fight a merc readies a weapon at the start of a battle (or after
 a shot) and stock's before-shot interrupt (`BEFORESHOT_INTERRUPT`) or a movement interrupt stays pending; the
 server settles it after 3 seconds ("interrupt left pending"), and in those seconds the players' orders are refused.
+
+### A merc who bled to death stopped the server
+
+At the start of a real-time turn stock lets each bleeding merc drop blood where they stand. A merc who bled to death
+in that same pass had just been taken off the map (their tile is `NOWHERE`), and stock's `InternalDropBlood` read the
+terrain of that tile one line before its own "blood nowhere" check. On this port `GetMapElement` takes the tile as an
+unsigned number, so `NOWHERE` read some four billion tiles past the map and the server stopped (seen in the palace,
+P3, after its battle). The check now comes first, for every caller.
+
+Evidence: native `native_drop_blood_tests` (off the map, on the ground, on a roof, in water; with the change off it
+stops the same way, exit 139).
+
+### An army in the palace sector stopped the server
+
+When players stand in the palace (P3) and an army group arrives, the server takes everyone to the map and the
+battle is entered from there (walls 3/3n). Entering it stopped the server: stock adds an army group's leftover
+soldiers to a battle from the edge the group came from, or else the one it heads for, and the strategic AI keeps a
+group waiting in the palace with neither. For that case stock had `Assert(0)` ("Where did it come from?"); 1.13's
+fix (a random edge) covered the two neighbouring cases only. Asserts are live in this build (single player would show
+the error screen), and on the co-op server an assertion ends the run. The edge choice is now one function,
+`PendingEnemyGroupInsertionCode`, with the random edge for all three cases.
+
+Evidence: native `native_pending_enemy_edge_tests` (each stock edge, and a random one of the four for the three cases
+with none; with the assertion put back it fails on the group with no orders).
+
+### The palace's stairs: an exit walk stopped one tile short
+
+The queen does not stand and fight: once she is hostile she runs through her door to the stairs and down to the
+palace's basement (P3, level 1), as in stock. The squad could not follow her. The stock exit menu's OK walks the merc
+onto the stairs on stock's exit-walk route (11.26b), which ends on the exit tile; but the stairs are a structure that
+blocks an ordinary step, and the merc stopped on the tile next to them. Stock's own exit walk takes that last step
+through its wait: its mercs carry a wait marker (`waitAction` 1), the blocked step waits, and the wait looks again with
+the exit-path flag (`gfPlotPathToExitGrid`) set, which lets the merc onto the stairs at the tile's terrain cost. The
+co-op walk has no such wait, so on the co-op server the last step of a player merc's route that ends on an exit tile
+is now costed and checked with that flag set (`HandleGotoNewGridNo`). No other route can end on an exit tile, so
+nothing else changes, and single player and stock's own exit walk keep their wait.
+
+Evidence: native `native_exit_step_tests` (a step onto stairs at the end of a co-op exit walk is taken at the flat
+cost; a route that would only cross them, stock's walk with its marker, a structure with no exit and single player
+all stop as before; with the change off the merc stops in front of the stairs). Installed: the P3 finale walks a merc
+from the queen's rooms onto the stairs and the server takes the squad down ("exit-grid traversal accepted to
+(3,16,1)").
+
+### Test players: an order let go for a fresh picture
+
+When a merc goes down (or the owners of the mercs change) the server sends the player a fresh picture and ignores an
+order still on its way until that picture is taken; the client then lets the order go, unanswered, since the server
+never ran it. The fight player waited for its answer and failed with "never got its answer" (five kept runs). It now
+takes such an order as stale and gives the next one.
+
+Four more gaps of the fight player, found in the palace's battles:
+- It fired past a teammate standing on the line to the target, and stock's bullet may hit whoever stands there. It
+  now leaves such a target to a merc with a clear line.
+- The merc nearest a door could not open it when a teammate stood on the one tile stock wants the opener on. The
+  next nearest (up to three) now tries.
+- A line an NPC opens stock's talk panel with (Elliot's in the palace's basement) holds the game, as in single
+  player, until a player closes it. The fight player never did, and the turn stayed open. It now closes the panel
+  with Done once the line is spoken, as the player who may.
+- An enemy who interrupts may offer the players a surrender (stock's YES/NO box, 11.25) and waits for the answer.
+  The fight player only looked for that box in the enemies' own turn, so the interrupt stayed open. It now answers
+  "fight on" there too.
+
+Evidence: unit tests in `tests/test_full_engine_coop_installed_fought_battle.py` (an order let go is stale; no shot
+past a teammate; a surrender offer is answered in an enemy's interrupt and not looked for in the players' own); the P3
+finale runs that stopped on each (kept as `ja2-coop-sectors-*` under `coop-artifacts/probe-evidence/`).
+
+### The finale probe: into the palace, after her down the stairs, and the campaign won
+
+`full_engine_coop_installed_sectors.py --sectors P3 --finale` (and the campaign driver's `--finale`, after an
+`--onward` trip that ends in P3) plays the end of the campaign on the installed game with two players. After the
+palace sector's battle (seeded, as every probe battle is unless fought) the players enter the palace from the map, a
+player shoots at the queen with the stock fire cursor, and from there it is the game's: hostile, she runs through her
+door to the stairs and down to the basement, the squad follows her through the stock exit menu, finds her there and
+shoots her, stock's death handling runs on the server (9.3), and both clients show the campaign won. On the way the
+probe answers what players answer: the campaign's scenes are skipped, an army that reaches the palace while the squad
+stands there is fought from the map (walls 3/3n), the mercs who bleed are bandaged, and the fight player fights
+whatever battle comes up and searches for her while nobody sees her.
+
+What the test players cannot do the test host does, opt-in (`JA2_COOP_ENTRY_OPEN_PALACE`, set by `--finale`, with
+the tough squad of `JA2_COOP_ENTRY_TOUGH`), as the seeded victories do for every other battle; none of it touches
+the server's code:
+- The palace is mined by its map (207 blow-up action items) and its doors are locked; her basement has 26 more mines
+  and seven locked doors between its stairs and her. Out of a battle the fixture clears the mines and unlocks and
+  disarms the doors, as a squad's demolitions expert and locksmith would (kicks and picks are proven by
+  `full_engine_coop_installed_door_actions.py` and the fight fixture). Without it the fight player got one
+  basement door open in twenty minutes and then made no progress for ten more, the other six still locked and two
+  mines flagged on the way (stock's player path crosses neither).
+- Her rooms join the grounds by no tile, only by her stairs down (a player gets in over a roof or through a wall blown
+  open). Once no enemy is left the fixture sets each merc who cannot reach her down in her rooms, at least three
+  tiles from her.
+- The basement is held by fourteen of the army's elite in the dark, and Elliot, in her service, turns on intruders
+  after his line ("Life is a bitch!"). The test players saw two of the fourteen in thirty-three turns and lost the
+  squad, and Elliot's first turn took two mercs before they moved. The fixture puts down everyone there who stands
+  against the players, whenever no shot is under way, except her.
+- She is a psycho (stock's disability, forced into bursts now and then) with a marksman's eye (90), and in the
+  basement she fights armed: her bursts took the squad, four tough mercs, while it hit her four times. At the same
+  times the fixture takes every weapon and explosive she carries, so that she flees, unarmed.
+
+Diagnostics for these runs (opt-in, `JA2_COOP_ENTRY_BOMBS`): the palace's army groups and her profile's sector, the
+doors next to each merc with the server's checks for opening them, each exit walk's last steps, and the basement's
+doors, flagged mines and whether stock's player path reaches her.
+
+Seen on the way and left as is: she reaches the basement healed. The hits she took above stay with the soldier
+of the palace's level, and the basement's map makes hers anew from her profile's life, which stock does not lower for
+a wounded NPC who leaves the level. A civilian's AI steal from a merc's hands (SANDRO's `AI_ACTION_STEAL_MOVE`) holds
+its turn until stock's deadlock breaker ends it ("Aborting AI deadlock", `gubDeadLockDelay` seconds). The steal code
+is stock 1.13's line for line (1.13 itself left the attack count out and the end to the animation), so single player
+waits the same; it is a pause, not a stop.
+
+Evidence: `ja2-coop-sectors-cty9jo_p` (`--sectors P3 --finale`): the palace sector's battle (seeded); in the palace the
+fixture cleared 207 mines and 7 doors and set the four mercs down in her rooms; one shot at her tile with the fire
+cursor made her hostile, she ran down her stairs and the squad followed through the exit menu (the stairs' step,
+above); in the basement the fixture cleared 23 mines and 11 doors, put down the fourteen guards and Elliot and took
+her gun; the fight player searched, found her and fought her battle (17 turns, no merc lost) until she died; stock's
+death handling ran on the server, both clients reported the campaign won, and the server stopped with a clean
+checkpoint. The runs that stopped on the gaps above are kept with it (`coop-artifacts/probe-evidence/`).
+
+The whole campaign in one run (`ja2-coop-campaign-driver-klei3f9a`, `--counterattack --onward "F8 H13 L11 P3"
+--finale`): the starter battle, Omerta's story (the letter, Miguel, Ira), the trip to Drassen and its two attacks
+beaten, then on through F8, H13 and L11 to the palace, where she died after a 24-turn battle in her basement with no
+merc lost; both clients reported the campaign won and the server stopped with a clean checkpoint. Every battle on
+the way was won by the test host, as in the driver's other runs.

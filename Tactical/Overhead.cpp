@@ -2212,15 +2212,30 @@ BOOLEAN HandleGotoNewGridNo( TacticalActor *pSoldier, BOOLEAN *pfKeepMoving, BOO
     }
 
 
-    // Find out how much it takes to move here!
-    sAPCost = ActionPointCost( pSoldier, usNewGridNo, (INT8)pSoldier->pathing().path()[ pSoldier->pathing().pathIndex() ], usAnimState );
-    sBPCost = TerrainBreathPoints( pSoldier, usNewGridNo, (INT8)pSoldier->pathing().path()[ pSoldier->pathing().pathIndex() ], usAnimState );
-    // SANDRO: add BP cost for weapon holding (additional for APBPConstants[BP_MOVEMENT_READY]), this one is specifically based on the weapon itself
-    if ( gGameExternalOptions.ubEnergyCostForWeaponWeight )
-        sBPCost += sAPCost * GetBPCostPer10APsForGunHolding( pSoldier ) / 10;
+    // Dedicated co-op's exit walk (11.26b) is planned as stock's: JumpIntoAdjacentSector plans with
+    // gfPlotPathToExitGrid, so the route ends on the exit tile, which no other route can. Stock's walk takes that
+    // last step through its wait (waitAction 1): the blocked step waits, and HandleNextTileWaiting looks again with
+    // gfPlotPathToExitGrid set, which lets the merc onto an exit tile a structure stands on, such as the palace's
+    // stairs (P3), at the tile's terrain cost. The co-op walk has no such wait, so its last step is costed and
+    // checked with the flag set, as stock's is after that wait. Without it the merc stopped next to the stairs.
+    EXITGRID exitGrid;
+    const bool fExitStep = DedicatedCoopProcessConfigured() && pSoldier->roster().team() == gbPlayerNum &&
+        pSoldier->movement().waitAction() == 0 && usNewGridNo == pSoldier->pathing().finalDestinationGrid() &&
+        GetExitGrid( usNewGridNo, &exitGrid );
+    BOOLEAN fTileClear;
+    {
+        const TacticalActorRouteExecution::ExitGridPathScope exitStep( fExitStep || gfPlotPathToExitGrid );
+        // Find out how much it takes to move here!
+        sAPCost = ActionPointCost( pSoldier, usNewGridNo, (INT8)pSoldier->pathing().path()[ pSoldier->pathing().pathIndex() ], usAnimState );
+        sBPCost = TerrainBreathPoints( pSoldier, usNewGridNo, (INT8)pSoldier->pathing().path()[ pSoldier->pathing().pathIndex() ], usAnimState );
+        // SANDRO: add BP cost for weapon holding (additional for APBPConstants[BP_MOVEMENT_READY]), this one is specifically based on the weapon itself
+        if ( gGameExternalOptions.ubEnergyCostForWeaponWeight )
+            sBPCost += sAPCost * GetBPCostPer10APsForGunHolding( pSoldier ) / 10;
 
-    // CHECK IF THIS TILE IS A GOOD ONE!
-    if ( !HandleNextTile( pSoldier, (INT8)pSoldier->pathing().path()[ pSoldier->pathing().pathIndex() ], usNewGridNo, pSoldier->pathing().finalDestinationGrid() ) )
+        // CHECK IF THIS TILE IS A GOOD ONE!
+        fTileClear = HandleNextTile( pSoldier, (INT8)pSoldier->pathing().path()[ pSoldier->pathing().pathIndex() ], usNewGridNo, pSoldier->pathing().finalDestinationGrid() );
+    }
+    if ( !fTileClear )
     {
         DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String( "HandleGotoNewGridNo() Failed: Tile %d Was blocked", usNewGridNo ) );
 

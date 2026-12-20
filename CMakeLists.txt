@@ -785,6 +785,27 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_test(NAME native_bullet_window COMMAND native_bullet_window_tests)
   add_dependencies(ja2_headless_tests native_bullet_window_tests)
 
+  # Blood dropped off the map (a merc who bled to death this turn) reads no tile.
+  add_executable(native_drop_blood_tests tests/native_drop_blood_tests.cpp)
+  target_compile_definitions(native_drop_blood_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_drop_blood_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_drop_blood COMMAND native_drop_blood_tests)
+  add_dependencies(ja2_headless_tests native_drop_blood_tests)
+
+  # An army group with no movement orders joins a battle late from a random edge (stock asserted).
+  add_executable(native_pending_enemy_edge_tests tests/native_pending_enemy_edge_tests.cpp)
+  target_compile_definitions(native_pending_enemy_edge_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_pending_enemy_edge_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_pending_enemy_edge COMMAND native_pending_enemy_edge_tests)
+  add_dependencies(ja2_headless_tests native_pending_enemy_edge_tests)
+
+  # The co-op exit walk's last step onto stairs (an exit tile a structure stands on) is taken, as stock's walk takes it.
+  add_executable(native_exit_step_tests tests/native_exit_step_tests.cpp)
+  target_compile_definitions(native_exit_step_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_exit_step_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_exit_step COMMAND native_exit_step_tests)
+  add_dependencies(ja2_headless_tests native_exit_step_tests)
+
   # Exercise real turn decay at both ends of the public knowledge table.
   add_executable(native_opplist_decay_tests tests/native_opplist_decay_tests.cpp)
   target_compile_definitions(native_opplist_decay_tests PRIVATE ${debugFlags})

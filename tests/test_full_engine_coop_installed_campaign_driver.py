@@ -60,6 +60,13 @@ class CampaignDriverTests(unittest.TestCase):
                                          "members": [{"profile": 3, "slot": 5}, {"profile": 7, "slot": 6}]}]}]}
         self.assertEqual(driver.squads(snapshot), driver.squads(other))  # handles are a process's own
 
+    def test_the_finale_ends_a_trip_to_the_palace(self):
+        self.assertEqual(driver.parse_arguments(["--counterattack", "--onward", "N4 P3", "--finale"]).onward[-1], [3, 16])
+        for wrong in (["--finale"], ["--counterattack", "--onward", "N4", "--finale"],
+                      ["--counterattack", "--onward", "P3", "--finale", "--resume"]):
+            with self.subTest(wrong=wrong), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                driver.parse_arguments(wrong)
+
     def test_tough_is_for_fought_battles(self):
         self.assertTrue(driver.parse_arguments(["--fight-battles", "4", "--tough"]).tough)
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
