@@ -1672,6 +1672,29 @@ void ProcessQueenCmdImplicationsOfDeath( TacticalActor *pSoldier )
 	}
 }
 
+// The map edge a group's soldiers come in from when they join a battle late: the side the group came from,
+// or else the side it heads for. With neither (no move yet, or a move within the sector) the edge is random,
+// as WANNE's and sevenfm's fix has it. Stock asserted "Where did it come from?" for a group with no movement
+// orders at all, such as one the strategic AI keeps waiting in the palace (P3): the battle there could not start.
+UINT8 PendingEnemyGroupInsertionCode( const GROUP& group )
+{
+	if( group.ubPrevX && group.ubPrevY )
+	{
+		if( group.ubSectorX < group.ubPrevX )	return INSERTION_CODE_EAST;
+		if( group.ubSectorX > group.ubPrevX )	return INSERTION_CODE_WEST;
+		if( group.ubSectorY < group.ubPrevY )	return INSERTION_CODE_SOUTH;
+		if( group.ubSectorY > group.ubPrevY )	return INSERTION_CODE_NORTH;
+	}
+	else if( group.ubNextX && group.ubNextY )
+	{
+		if( group.ubSectorX < group.ubNextX )	return INSERTION_CODE_EAST;
+		if( group.ubSectorX > group.ubNextX )	return INSERTION_CODE_WEST;
+		if( group.ubSectorY < group.ubNextY )	return INSERTION_CODE_SOUTH;
+		if( group.ubSectorY > group.ubNextY )	return INSERTION_CODE_NORTH;
+	}
+	return static_cast<UINT8>( Random( 4 ) );
+}
+
 //Well, not so rarely with mobile reinforcements!
 //Rarely, there will be more enemies than supported by the engine.  In this case, these
 //soldiers are waiting for a slot to be free so that they can enter the battle.  This
@@ -1935,53 +1958,7 @@ void AddPossiblePendingEnemiesToBattle()
 			continue;
 		}
 
-		if( pGroup->ubPrevX && pGroup->ubPrevY )
-		{
-			if( pGroup->ubSectorX < pGroup->ubPrevX )
-				ubInsertionCode = INSERTION_CODE_EAST;
-			else if( pGroup->ubSectorX > pGroup->ubPrevX )
-				ubInsertionCode = INSERTION_CODE_WEST;
-			else if( pGroup->ubSectorY < pGroup->ubPrevY )
-				ubInsertionCode = INSERTION_CODE_SOUTH;
-			else if( pGroup->ubSectorY > pGroup->ubPrevY )
-				ubInsertionCode = INSERTION_CODE_NORTH;
-			else
-			{
-				// WANNE: Hack: If no valid insertion is found, get random insertion instead of Assert() error
-				// sevenfm: use Random() instead
-				//UINT32 rndInsertionCode = GetRndNum(3);
-				UINT32 rndInsertionCode = Random(4);
-				ubInsertionCode = rndInsertionCode;
-
-				//Assert(0);
-			}
-		}
-		else if( pGroup->ubNextX && pGroup->ubNextY )
-		{
-			if( pGroup->ubSectorX < pGroup->ubNextX )
-				ubInsertionCode = INSERTION_CODE_EAST;
-			else if( pGroup->ubSectorX > pGroup->ubNextX )
-				ubInsertionCode = INSERTION_CODE_WEST;
-			else if( pGroup->ubSectorY < pGroup->ubNextY )
-				ubInsertionCode = INSERTION_CODE_SOUTH;
-			else if( pGroup->ubSectorY > pGroup->ubNextY )
-				ubInsertionCode = INSERTION_CODE_NORTH;
-			else
-			{
-				// WANNE: Hack: If no valid insertion is found, get random insertion instead of Assert() error
-				// sevenfm: use Random() instead
-				//UINT32 rndInsertionCode = GetRndNum(3);
-				UINT32 rndInsertionCode = Random(4);
-				ubInsertionCode = rndInsertionCode;
-
-				//Assert(0);
-			}
-		}
-		else
-		{
-			// The group has no movement orders.  Where did it come from?
-			Assert(0);
-		}
+		ubInsertionCode = PendingEnemyGroupInsertionCode( *pGroup );
 		
 		if ( pGroup->pEnemyGroup->ubElitesInBattle < pGroup->pEnemyGroup->ubNumElites )
 		{ //Add an elite troop

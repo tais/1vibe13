@@ -44,6 +44,8 @@ BOOLEAN PrepareEnemyForUndergroundBattle();
 
 void AddEnemiesToBattle( GROUP *pGroup, UINT8 ubStrategicInsertionCode, UINT16 ubNumAdmins, UINT16 ubNumTroops, UINT16 ubNumElites, UINT16 ubNumRobots, UINT16 ubNumTanks, UINT16 abNumJeeps, BOOLEAN fMagicallyAppeared );
 void AddMilitiaToBattle( GROUP *pGroup, UINT8 ubStrategicInsertionCode, UINT16 ubNumGreens, UINT16 ubNumRegulars, UINT16 ubNumElites, BOOLEAN fMagicallyAppeared );
+// The map edge a group's late soldiers join a battle from (INSERTION_CODE_NORTH..WEST).
+UINT8 PendingEnemyGroupInsertionCode( const GROUP& group );
 void AddPossiblePendingEnemiesToBattle();
 void EndTacticalBattleForEnemy();
 

@@ -13417,3 +13417,16 @@ P3, after its battle). The check now comes first, for every caller.
 
 Evidence: native `native_drop_blood_tests` (off the map, on the ground, on a roof, in water; with the change off it
 stops the same way, exit 139).
+
+### An army in the palace sector stopped the server
+
+When players stand in the palace (P3) and an army group arrives, the server takes everyone to the map and the
+battle is entered from there (walls 3/3n). Entering it stopped the server: stock adds an army group's leftover
+soldiers to a battle from the edge the group came from, or else the one it heads for, and the strategic AI keeps a
+group waiting in the palace with neither. For that case stock had `Assert(0)` ("Where did it come from?"); 1.13's
+fix (a random edge) covered the two neighbouring cases only. Asserts are live in this build (single player would show
+the error screen), and on the co-op server an assertion ends the run. The edge choice is now one function,
+`PendingEnemyGroupInsertionCode`, with the random edge for all three cases.
+
+Evidence: native `native_pending_enemy_edge_tests` (each stock edge, and a random one of the four for the three cases
+with none; with the assertion put back it fails on the group with no orders).
