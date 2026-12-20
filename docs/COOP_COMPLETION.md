@@ -13448,3 +13448,26 @@ cost; a route that would only cross them, stock's walk with its marker, a struct
 all stop as before; with the change off the merc stops in front of the stairs). Installed: the P3 finale walks a merc
 from the queen's rooms onto the stairs and the server takes the squad down ("exit-grid traversal accepted to
 (3,16,1)").
+
+### Test players: an order let go for a fresh picture
+
+When a merc goes down (or the owners of the mercs change) the server sends the player a fresh picture and ignores an
+order still on its way until that picture is taken; the client then lets the order go, unanswered, since the server
+never ran it. The fight player waited for its answer and failed with "never got its answer" (five kept runs). It now
+takes such an order as stale and gives the next one.
+
+Four more gaps of the fight player, found in the palace's battles:
+- It fired past a teammate standing on the line to the target, and stock's bullet may hit whoever stands there. It
+  now leaves such a target to a merc with a clear line.
+- The merc nearest a door could not open it when a teammate stood on the one tile stock wants the opener on. The
+  next nearest (up to three) now tries.
+- A line an NPC opens stock's talk panel with (Elliot's in the palace's basement) holds the game, as in single
+  player, until a player closes it. The fight player never did, and the turn stayed open. It now closes the panel
+  with Done once the line is spoken, as the player who may.
+- An enemy who interrupts may offer the players a surrender (stock's YES/NO box, 11.25) and waits for the answer.
+  The fight player only looked for that box in the enemies' own turn, so the interrupt stayed open. It now answers
+  "fight on" there too.
+
+Evidence: unit tests in `tests/test_full_engine_coop_installed_fought_battle.py` (an order let go is stale; no shot
+past a teammate; a surrender offer is answered in an enemy's interrupt and not looked for in the players' own); the P3
+finale runs that stopped on each (kept as `ja2-coop-sectors-*` under `coop-artifacts/probe-evidence/`).

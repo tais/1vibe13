@@ -29,6 +29,7 @@ from full_engine_coop_installed_battle_resume import (
 from full_engine_coop_installed_campaign import checkpoint_record, qualification_guard
 from full_engine_coop_installed_inventory import HAND, _candidate, _inventories
 from full_engine_coop_installed_movement import _Probe, _states
+from full_engine_coop_installed_npc_dialogue import answer as answer_talk, conversations
 from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
@@ -48,7 +49,8 @@ POINT_BLANK = 3         # tiles; this close a merc shoots anyway. Farther away a
                         # ammunition: 1 hit in 151 shots over the first eleven fights
 READY = 1               # the server's answer: this shot can be fired now
 APPLIED, REFUSED, DISCARDED, CANCELLED = 3, 2, 4, 5
-STALE = (5, 9)          # the view was behind the server: order again from a fresh one
+DROPPED = -1            # a fresh picture came before the server took the order, which it then never ran
+STALE = (5, 9, DROPPED)  # the view was behind the server: order again from a fresh one
 CELL = 12               # tiles; the search looks at the sector in squares of this size
 SEEN_WITHIN = 12        # tiles; a square this close to a merc counts as looked at
 CLOSE = 2               # tiles; nearer than this, a merc without a shot stays put
@@ -134,6 +136,12 @@ def towards(columns, start, goal, stride):
     return (row + round((goal_row - row) * stride / steps)) * columns + column + round((goal_column - column) * stride / steps)
 
 
+def friend_in_the_way(columns, start, goal, friends):
+    """Whether one of these tiles (teammates) lies on the straight line from start to goal, between them: stock's
+    bullet may hit whoever stands there, so a player does not fire past a teammate."""
+    return any(towards(columns, start, goal, step) in friends for step in range(1, distance(columns, start, goal)))
+
+
 def stride_for(points):
     """How far a merc walks with these points and still keeps the reserve."""
     return max(0, min(STRIDE, (points - RESERVE) // STEP))
@@ -172,8 +180,12 @@ def next_door(columns, doors, tried, grids):
 def answer(state, command):
     """The server's final answer to this client's order, as (status, reason), or None while it is still out.
     The client sends an order again under a new number when its view was a moment old, so a later number is
-    this order's answer too: a client never has two orders out."""
+    this order's answer too: a client never has two orders out.
+    When a merc goes down (or the owners change) the server sends the player a fresh picture and ignores what
+    was in flight until it is taken; the client then lets the order go without an answer. That is DROPPED."""
     receipt = state["receipt"]
+    if not state["outstanding"] and (not receipt or receipt["command"] < command):
+        return None, DROPPED
     if not receipt or receipt["command"] < command or receipt["status"] not in (APPLIED, REFUSED, DISCARDED, CANCELLED) or state["outstanding"]:
         return None
     return receipt["status"], receipt["reason"]
@@ -188,7 +200,7 @@ class Fight:
         self.answer_by = self.deadline + 60     # for a client's own answer, so that the end of the time is no hang
         self.record = record
         record.update(shots=[0, 0], hits=[0, 0], reloads=[0, 0], walks=[0, 0], chances=[], refusals={}, turns=0, passes=0, doors=0,
-                      enemies_seen=0, enemies_down=0, dead=0, mercs_down=[], outcome=None)
+                      enemies_seen=0, enemies_down=0, dead=0, mercs_down=[], talks=[], outcome=None)
         self.secured_before = len(_secured_marker_sectors(server))
         self.enemies, self.down, self.lost, self.dead = {}, set(), set(), set()
         self.owned = set()          # every merc the two players had
@@ -210,6 +222,7 @@ class Fight:
         self.turn = None
         self.columns = 1
         self.stop_when = None       # a check on the state: run() returns there once, with no outcome yet
+        self.talk_checked = 0.0     # when the talk panel was last looked at
 
     def resume(self, probes, guard, server):
         """Fight on against a server that resumed this battle."""
@@ -391,7 +404,10 @@ class Fight:
             self.out.add(key(merc))     # nothing left to load it with: stay low and out of the way
         else:
             self.out.discard(key(merc))
-        targets = targets_for(state, merc)
+        friends = {actor["grid"] for actor in state["actors"]
+                   if actor["team"] == PLAYER_TEAM and actor["life"] > 0 and key(actor) != key(merc)}
+        targets = [enemy for enemy in targets_for(state, merc)
+                   if not friend_in_the_way(state["columns"], merc["grid"], enemy["grid"], friends)]
         if key(merc) not in self.out and self.shoot(sender, merc, targets[:3]):
             return True
         if interrupt or not state["in_combat"]:
@@ -471,8 +487,12 @@ class Fight:
         door = next_door(columns, self.doors, left, [merc["grid"] for _, merc in mercs])
         if door and (cell is None or door[0] <= distance(columns, mercs[0][1]["grid"], middles[cell]) + CELL):
             self.tried[door[2]] = self.searched
-            if self.open_door(*mercs[door[1]], door[2]):
-                self.closed_off.clear()     # there may be a way now
+            # The nearest merc may not get there: stock wants the opener on one tile, and a teammate may stand on it
+            # (two mercs can be equally near). Then the next nearest tries.
+            for index in sorted(range(len(mercs)), key=lambda i: (distance(columns, mercs[i][1]["grid"], door[2]), i))[:3]:
+                if self.open_door(*mercs[index], door[2]):
+                    self.closed_off.clear()     # there may be a way now
+                    break
             return
         if cell is None:
             self.looked.clear()
@@ -501,12 +521,32 @@ class Fight:
             time.sleep(0.1)
         self.looked.add(cell)
 
+    def close_talk(self):
+        """A line an NPC opens stock's talk panel with (Elliot's in the palace's basement) holds the game, as in single
+        player, until a player closes it: the one who may, with Done, once the line is spoken. True if it closed one."""
+        if time.monotonic() - self.talk_checked < 1:
+            return False
+        self.talk_checked = time.monotonic()
+        records = conversations(self.probes, self.guard, self.answer_by)
+        if not all(record["ready"] for record in records) or not records[0]["conversation"] or records[0]["speaking"]:
+            return False
+        closer = next((index for index, record in enumerate(records) if record["answerable"]), None)
+        if closer is None:
+            return False
+        answer_talk(self.probes[closer], self.guard, records[0]["conversation"], 0, 30)
+        self.record["talks"].append(records[0]["npc_profile"])
+        return True
+
     def interrupt(self, states):
         serial = states[0]["interrupt_serial"]
         if serial != self.open_interrupt[0]:
             self.open_interrupt = (serial, time.monotonic())
         elif time.monotonic() - self.open_interrupt[1] > INTERRUPT_SECONDS:
             raise SmokeFailure(f"interrupt {serial} is still open after {INTERRUPT_SECONDS} s: {json.dumps(self.record)}")
+        # An enemy who interrupts may offer the players a surrender (stock's YES/NO box) and waits for the answer.
+        if states[0]["team"] != PLAYER_TEAM and \
+                answer_if_offered(self.probes, self.guard, self.answer_by, "continue-fighting", self.record):
+            return
         if any(state["commands_blocked"] for state in states):   # a shot or a line of somebody's; no order counts yet
             time.sleep(0.05)
             return
@@ -551,6 +591,8 @@ class Fight:
             if not any(own_mercs(state) for state in states):
                 self.record["outcome"] = "lost"
                 return self.record
+            if self.close_talk():
+                continue
             first = states[0]
             fighting = first["turn_based"] and first["in_combat"]
             if self.stop_when is not None and not any(state["commands_blocked"] for state in states) and \

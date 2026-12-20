@@ -42,6 +42,15 @@ class FoughtBattleProbeTests(unittest.TestCase):
         self.assertEqual(fought.towards(160, 20 * 160 + 10, 0, 6), 14 * 160 + 7)
         self.assertEqual(fought.towards(160, 0, 3 * 160, 6), 3 * 160)
 
+    def test_no_shot_past_a_teammate(self):
+        # A shooter at row 10, the enemy five tiles east: a teammate between them is in the way, one beside the
+        # line, behind the shooter or beyond the enemy is not.
+        shooter, enemy = 10 * 160 + 10, 10 * 160 + 15
+        self.assertTrue(fought.friend_in_the_way(160, shooter, enemy, {10 * 160 + 12}))
+        self.assertFalse(fought.friend_in_the_way(160, shooter, enemy, {11 * 160 + 12, 10 * 160 + 9, 10 * 160 + 16}))
+        self.assertTrue(fought.friend_in_the_way(160, 0, 4 * 160 + 4, {2 * 160 + 2}))     # on a diagonal
+        self.assertFalse(fought.friend_in_the_way(160, shooter, shooter + 1, {shooter + 1}))   # next to each other
+
     def test_a_walk_keeps_points_to_react_with(self):
         self.assertEqual([fought.stride_for(points) for points in (-20, 40, 47, 48, 64, 100)], [0, 0, 0, 1, 3, 5])
 
@@ -79,9 +88,17 @@ class FoughtBattleProbeTests(unittest.TestCase):
         self.assertEqual(fought.answer(state(11, 2, 12), 10), (2, 12))
         self.assertEqual(fought.answer(state(10, 5, 21), 10), (5, 21))   # an interrupt came before the shot
         self.assertEqual(fought.answer(state(10, 4, 18), 10), (4, 18))   # taken, and then dropped by the server
-        for value in ({"receipt": None, "outstanding": 10}, state(9, 2, 12), state(10, 1, 0, 10), state(10, 2, 9, 11)):
+        for value in ({"receipt": None, "outstanding": 10}, state(9, 2, 12, 10), state(10, 1, 0, 10), state(10, 2, 9, 11)):
             with self.subTest(value=value):
                 self.assertIsNone(fought.answer(value, 10))
+
+    def test_an_order_let_go_for_a_fresh_picture_is_stale(self):
+        # A merc went down: the client took a fresh picture and let the order go; the server never ran it.
+        for value in ({"receipt": None, "outstanding": 0}, {"receipt": {"command": 9, "status": 2, "reason": 12}, "outstanding": 0}):
+            with self.subTest(value=value):
+                final = fought.answer(value, 10)
+                self.assertEqual(final, (None, fought.DROPPED))
+                self.assertIn(final[1], fought.STALE)
 
     def test_an_order_given_as_the_time_runs_out_is_no_missing_answer(self):
         sent = mock.Mock()
@@ -98,9 +115,25 @@ class FoughtBattleProbeTests(unittest.TestCase):
                     with self.assertRaises(fought.SmokeFailure):
                         fight.order(0, "MOVE", 0, 1, 5)
 
+    def test_an_enemy_interrupt_may_bring_a_surrender_offer(self):
+        merc = _actor(0, 1, interrupt_eligible=False, ap=40)
+        state = {**_state([merc], [(0, 1)]), "interrupt_serial": 6, "commands_blocked": False, "team": 1}
+        with mock.patch.object(fought, "_secured_marker_sectors", return_value=[]), \
+                mock.patch.object(fought.time, "sleep"), mock.patch.object(fought.time, "monotonic", return_value=0.0), \
+                mock.patch.object(fought, "answer_if_offered", return_value=True) as offered:
+            fight = fought.Fight([None, None], None, None, 600, {})
+            fight.order = mock.Mock()
+            fight.interrupt([state, state])
+            offered.assert_called_once()
+            self.assertEqual(offered.call_args.args[3], "continue-fighting")
+            fight.order.assert_not_called()
+            offered.reset_mock()
+            fight.interrupt([{**state, "team": fought.PLAYER_TEAM}] * 2)   # the players' own interrupt: no offer to look for
+            offered.assert_not_called()
+
     def test_a_pass_counts_once_the_server_took_it(self):
         merc = _actor(0, 1, interrupt_eligible=True, ap=0)
-        state = {**_state([merc], [(0, 1)]), "interrupt_serial": 9, "commands_blocked": True}
+        state = {**_state([merc], [(0, 1)]), "interrupt_serial": 9, "commands_blocked": True, "team": fought.PLAYER_TEAM}
         with mock.patch.object(fought, "_secured_marker_sectors", return_value=[]), \
                 mock.patch.object(fought.time, "sleep"), mock.patch.object(fought.time, "monotonic", return_value=0.0) as clock:
             fight = fought.Fight([None, None], None, None, 600, {})
