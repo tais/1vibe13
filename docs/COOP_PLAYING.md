@@ -1,0 +1,135 @@
+# Playing the campaign in co-op
+
+Two players can play the JA2 1.13 campaign together. One dedicated server runs the campaign, and each player
+joins it with the normal game. Co-op is still an alpha: automatic test players have played the campaign to its
+end, but no two people have done so yet.
+
+This page is for players. How it works inside is in [`MULTIPLAYER_ARCHITECTURE.md`](MULTIPLAYER_ARCHITECTURE.md),
+and what has been built and tested is in [`COOP_COMPLETION.md`](COOP_COMPLETION.md).
+
+## What you need
+
+- The **same release** of the game on the server and on every player's computer. Other releases are refused.
+- The **same Jagged Alliance 2 with 1.13** everywhere: the same version of the mod, with the same changes to its
+  files. Different game data is refused too. The game files are not included.
+- A network you trust, such as your home network or a VPN. The connection is not encrypted and there is no
+  password: whoever can reach the server can join. Do not open its port to the internet.
+
+Run the server on a Mac or on Linux. A Windows server has not been tried, and there Ctrl+C may not stop it
+cleanly. Co-op has been tested on Macs only; Linux and Windows players, or a mix, should work but are untried.
+
+## Starting
+
+The server and each player need a folder of their own for co-op's files. Make it once, readable only by you:
+
+```bash
+mkdir -m 700 ~/ja2-coop-server     # on the computer that runs the server
+mkdir -m 700 ~/ja2-coop-client     # on each player's computer
+```
+
+Start everything from the folder with the game (where `Ja2.ini` is). On a Mac, write
+`JA2_ENGLISH.app/Contents/MacOS/JA2_ENGLISH` where these commands say `JA2_ENGLISH`; on Windows, `JA2_ENGLISH.exe`.
+First the server:
+
+```bash
+./JA2_ENGLISH --dedicated --dedicated-mode=coop \
+  --campaign=our-campaign --campaign-action=new --campaign-seed=12345 \
+  --dedicated-state-dir=$HOME/ja2-coop-server \
+  --dedicated-coop-bind=0.0.0.0
+```
+
+- `--campaign` is a name you choose. `--campaign-seed` is any number; the campaign's chance rolls start from it.
+- `--dedicated-coop-bind=0.0.0.0` lets other computers join. Leave it out when everybody plays on the same one.
+- The server opens no window. It writes what happens to its terminal, so keep that open.
+
+**Wait until the server says "admission listening".** That can take a minute; a player who starts earlier is turned
+away and has to start again. Then each player, with the server's address:
+
+```bash
+./JA2_ENGLISH --coop-client --coop-server=192.168.1.50 \
+  --coop-state-dir=$HOME/ja2-coop-client
+```
+
+The port is 60005 unless you choose another with `--dedicated-coop-port` (server) and `--coop-port` (players).
+To try it alone, start two clients on one computer, each with its own folder and `--coop-server=127.0.0.1`.
+
+The campaign begins with four mercs, already hired for a week, landing in Omerta. They are shared out between the
+players. The battle starts soon after the first player is in; whoever comes later gets a fair share of the mercs.
+
+## Stopping and going on another day
+
+1. Press **Ctrl+C once** in the server's terminal and wait until the server has ended. In a battle it waits for a
+   quiet moment in your own turn, for at most two minutes, and saves the battle.
+2. The players close their game.
+3. Next time, start the server with `--campaign-action=resume` in place of `--campaign-action=new` and
+   `--campaign-seed`. The players use the same command as before.
+
+The server also saves when a sector is left for the map, and when the player with the time controls pauses on the
+map (at most every ten minutes). Players are then disconnected for a moment and come back by themselves.
+
+**Do not press Alt+X to stop for the day.** It leaves the campaign for good, and you give up your place. Just close
+the game.
+
+## Playing together
+
+- **Each merc belongs to one player,** who gives the orders. To give a merc to the other player, select them and
+  press Alt+J. A merc you hire goes to the player with the fewest.
+- **When a player drops out,** the other one gets their mercs after 45 seconds, until they are back.
+- **Money is shared,** and so are the big decisions. Either player can answer them: a battle, militia
+  reinforcements, a surrender offer.
+- **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
+  away, the other one can take them over with a click on the time controls.
+- **In a battle you share the turn.** Move your mercs at the same time; the turn ends when a player ends it.
+- **Cutscenes are skipped,** but what they change in the campaign still happens.
+
+## Controls
+
+Co-op uses the original mouse controls, menus and keys. The ones you need most:
+
+| In a sector | |
+|---|---|
+| Move | Click a tile. In a turn-based battle, click twice. |
+| Shoot, hit, throw, first aid | Point at an enemy, or right-click for the action cursor of the item in hand, then click |
+| Aim longer | Right-click while the cursor is on the target (turn-based) |
+| Next merc | Space, or the mouse wheel |
+| Stand, crouch, lie down | S, C, P |
+| Run, stealth | R, Z |
+| Reload, fire mode | Alt+R, B |
+| Turn toward the mouse, look | W, L |
+| Climb or jump, through a window | J, Shift+J |
+| Open a door, talk, pick up | Click it |
+| Inventory | \` or a right-click on the merc's portrait |
+| Bandage everyone after a battle | Alt+A |
+| Stop a merc | Esc |
+| End the turn, or let an interrupt pass | D |
+| Leave for the next sector | Click at the map's edge, or on the stairs |
+| Back to the map | M |
+
+| On the map | |
+|---|---|
+| Travel | Click the squad's sector, then the destination twice |
+| Run time | The arrows under the map, + and - ; Space stops and starts it |
+| Go into a sector | Select a merc there, then the Tactical button |
+| Hire a merc | The Laptop button (A.I.M. only) |
+| Contracts, assignments, sleep | Click the merc's column in the list |
+| Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
+
+## What is not there yet
+
+- **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight), and no
+  retreat over the map's edge or down the stairs.
+- **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
+- **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
+- **Creatures:** attacks on towns by creatures, bloodcats, zombies or bandits are not supported.
+- **Voices:** what mercs say appears as text, without face or voice.
+- **Language:** English only.
+
+## When something goes wrong
+
+- **A player cannot join:** compare the release and the game files first, then the address, the port and the
+  computer's firewall.
+- **macOS will not open the game:** the builds are not signed by Apple. Run
+  `xattr -dr com.apple.quarantine JA2_ENGLISH.app` once in the game's folder.
+- **The server refuses its folder:** it must belong to you and be closed to others (`chmod 700`).
+- **Something hangs or looks wrong:** note the time and what you did last, and copy the last 40 lines of the
+  server's terminal. Report it on [GitHub](https://github.com/tais/1vibe13/issues).
