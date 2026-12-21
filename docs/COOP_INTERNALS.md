@@ -89,7 +89,7 @@ zero bleeding or an Applied receipt alone never marks a service complete.
 Esc requests cancellation; an incapacitated recipient must use the medic.
 For an inventory action the server checks placement, AP, exact object state and
 private inventory revision, and a transfer checks both inventories again.
-Surgery remains outside. See
+First aid does not include surgery. See
 [inventory scope](MULTIPLAYER_ARCHITECTURE.md#owner-inventory-passive-equipping-and-same-owner-transfers).
 
 Commands based on an already acknowledged state can now survive consecutive
