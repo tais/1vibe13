@@ -1,4 +1,5 @@
 #include "FullEngineCoopClientCampaignScratch.h"
+#include "OperatingSystemFiles.h"
 
 #include "DedicatedCampaignFilesystem.h"
 #include "DedicatedCampaignSaveAdapter.h"
@@ -1211,6 +1212,9 @@ CampaignDirectoryScan ScanCampaignDirectory(
 				profileQuarantinePresent = true;
 				continue;
 			}
+			// Somebody looked into the folder: that must not cost them their seat.
+			if (IsOperatingSystemFileName(name) && SafeRegularPath(path))
+				continue;
 			return CampaignDirectoryScan::Unsafe;
 		}
 		if (error) return CampaignDirectoryScan::Unsafe;

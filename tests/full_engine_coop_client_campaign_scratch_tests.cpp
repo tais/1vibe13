@@ -384,6 +384,30 @@ void TestPrepareLeaseRestartAndIdentity()
 		"a derived-path collision cannot inherit another full campaign identity");
 }
 
+void TestLookingIntoTheFolderCostsNothing()
+{
+	const CoopCampaignBootstrapDescriptor bootstrap = Bootstrap(0x31);
+	const auto restartedWith = [&](const char* name)
+	{
+		TemporaryStateRoot root;
+		FullEngineCoopClientCampaignScratch first;
+		const bool prepared = first.prepare(root.path(), bootstrap) ==
+			FullEngineCoopClientCampaignScratchPrepareResult::Success;
+		first.close();
+		const std::filesystem::path extra = CampaignDirectory(root.path()) / name;
+		const bool written = WriteBytes(extra, {1, 2, 3});
+		FullEngineCoopClientCampaignScratch restarted;
+		return prepared && written && restarted.prepare(root.path(), bootstrap) ==
+				FullEngineCoopClientCampaignScratchPrepareResult::Success &&
+			std::filesystem::exists(extra);
+	};
+	CHECK(restartedWith(".DS_Store") && restartedWith("Thumbs.db") &&
+			restartedWith("desktop.ini") && restartedWith("._identity"),
+		"files the system puts into the campaign's folder are left alone");
+	CHECK(!restartedWith("unexpected.dat") && !restartedWith(".DS_Store2"),
+		"any other file there is still refused");
+}
+
 void TestRestartAllowlistRejectsWritableAliases()
 {
 	const CoopCampaignBootstrapDescriptor bootstrap = Bootstrap(0x30);
@@ -1402,6 +1426,7 @@ PassiveCampaignPreparationResult PreparePassiveDedicatedCampaignCheckpoint(
 int main()
 {
 	TestPrepareLeaseRestartAndIdentity();
+	TestLookingIntoTheFolderCostsNothing();
 	TestRestartAllowlistRejectsWritableAliases();
 	TestRestartResetsVfsOwnedDisposableProfile();
 	TestDurableReconnectCredentialLifecycle();

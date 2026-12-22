@@ -13603,6 +13603,9 @@ on as long as those files stay as they are, which was the rule before. A new cam
 clients hear only today's. A client's stored seat no longer has to match in this digest, only in the campaign: the
 client has just compared its own game files with the server's, and the seat of an earlier server is discarded anyway.
 
+The same files in a player's own co-op folder refused that player at the next start ("client-state.prepare"), because
+anything unknown there does. They are skipped there too now (`Ja2/OperatingSystemFiles.h` holds the one list).
+
 Files the game writes itself do not get into the digest, so nothing changed there: the game writes through its
 writable profile, whose bytes are never hashed and which both co-op modes replace with a private one, the exclusive
 folders (`Temp`, `ShadeTables`, the saved games) and the two root logs were left out already, and the logs it writes

@@ -1,4 +1,5 @@
 #include "DedicatedContentManifest.h"
+#include "OperatingSystemFiles.h"
 
 #include <Engine/Core/AssetSource.h>
 
@@ -276,18 +277,11 @@ bool IsExactRuntimeOutputPath(const std::string& normalizedPath) noexcept
 		normalizedPath == DebugMessageLogPath;
 }
 
-bool IsOperatingSystemFile(const std::string& normalizedPath) noexcept
+bool IsOperatingSystemFile(const std::string& normalizedPath)
 {
-	// Finder and Explorer write these by themselves into a folder somebody
-	// opens, so they differ between computers with the same game. Other names
-	// with a leading dot (".45 ACP") are content.
 	const std::size_t slash = normalizedPath.rfind('/');
-	const char* const name = normalizedPath.c_str() +
-		(slash == std::string::npos ? 0 : slash + 1);
-	return std::strcmp(name, ".ds_store") == 0 ||
-		std::strcmp(name, "thumbs.db") == 0 ||
-		std::strcmp(name, "desktop.ini") == 0 ||
-		std::strncmp(name, "._", 2) == 0;
+	return IsOperatingSystemFileName(slash == std::string::npos
+		? normalizedPath : normalizedPath.substr(slash + 1));
 }
 
 bool UnderExclusiveVirtualLocation(vfs::CVirtualFileSystem& fileSystem,
