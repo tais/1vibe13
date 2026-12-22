@@ -1182,6 +1182,14 @@ struct DedicatedCoopRuntime::Impl
 			conversation = ++lastConversation;
 		}
 		if (!open) { conversation = 0; conversationInitiator = {}; }
+		// The initiator left: the panel is for whoever commands its merc, who
+		// is lent out after OfflineLendGrace.
+		if (!CoopSession::IsZero(conversationInitiator))
+		{
+			CoopSession::FullEngineCoopTacticalPeerCommandState state;
+			if (tactical == nullptr || !tactical->server.peerCommandState(conversationInitiator, state) || !state.connected)
+				conversationInitiator = {};
+		}
 		talkPanelWasOpen = open;
 		CoopSession::CoopConversation captured;
 		if (!open || !CaptureDedicatedCoopConversation(conversation, conversationInitiator, captured)) captured = {};
@@ -1190,15 +1198,17 @@ struct DedicatedCoopRuntime::Impl
 		if (opened && captured.conversation)
 			captured.initiator = conversationInitiator =
 				TakeDedicatedCoopConversationRequest(captured.merc, captured.npc);
-		SetDedicatedCoopConversationState(captured.conversation
-			? DedicatedCoopConversationState{captured.conversation, captured.initiator, captured.merc, captured.npcProfile,
-				captured.mercProfile, captured.npcSource}
-			: DedicatedCoopConversationState{});
 		if (!conversationLedger.observe(captured))
 		{
 			fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "conversation", "invalid native conversation observation");
 			return false;
 		}
+		const auto now = Clock::now();
+		conversationWatch.observe(conversationLedger.value(), now);
+		SetDedicatedCoopConversationState(captured.conversation
+			? DedicatedCoopConversationState{captured.conversation, captured.initiator, captured.merc, captured.npcProfile,
+				captured.mercProfile, captured.npcSource, conversationWatch.unanswered(conversationLedger.value(), now)}
+			: DedicatedCoopConversationState{});
 		CoopSession::CoopConversationBytes bytes;
 		if (!CoopSession::EncodeCoopConversation(conversationLedger.value(), bytes))
 		{
@@ -3282,6 +3292,7 @@ struct DedicatedCoopRuntime::Impl
 	CoopSession::CoopCampaignEconomyLedger campaignEconomyLedger;
 	CoopSession::CoopCampaignAimQuotesLedger campaignQuotesLedger;
 	CoopSession::CoopConversationLedger conversationLedger;
+	CoopSession::CoopConversationWatch conversationWatch;
 	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> conversationDeliveries{};
 	CoopSession::CoopMessageLogLedger messageLogLedger;
 	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> messageLogDeliveries{};

@@ -112,19 +112,20 @@ inline std::int32_t TalkPanelRowAt(TalkPanelPoint panel, std::int32_t x, std::in
 
 // Who may use the panel. Stock shades the menu and disables Done while the
 // face talks or lines are queued (RenderTalkingMenu); a player who may not
-// answer sees that same busy look all along. In an NPC-to-NPC scene the
-// rows stay shaded (the authority accepts only leaving) but Done works.
+// answer sees that same busy look all along. Where the authority accepts only
+// leaving (an NPC-to-NPC scene, or a panel its player does not answer), the
+// rows stay shaded but Done works.
 struct TalkPanelState
 {
 	bool rowsEnabled = false;
 	bool doneEnabled = false;
 	bool shaded = true;
 };
-inline TalkPanelState TalkPanelStateFor(bool answerable, bool speaking, bool npcSource) noexcept
+inline TalkPanelState TalkPanelStateFor(bool usable, bool speaking, bool leaveOnly) noexcept
 {
 	TalkPanelState state;
-	state.rowsEnabled = answerable && !speaking && !npcSource;
-	state.doneEnabled = answerable && !speaking;
+	state.rowsEnabled = usable && !speaking && !leaveOnly;
+	state.doneEnabled = usable && !speaking;
 	state.shaded = !state.rowsEnabled;
 	return state;
 }

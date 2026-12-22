@@ -86,6 +86,9 @@ the game.
 - **When a player drops out,** the other one gets their mercs after 45 seconds, until they are back.
 - **When a player only walks away,** with the game still running, the other one can get stuck: nobody else can let
   that player's interrupts pass or take over the time controls. Closing the absent player's game solves both.
+- **A talk belongs to the player who started it.** The game waits for both of you until it is closed. If that player
+  does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
+  with the talk.
 - **Money is shared,** and so are the big decisions. Either player can answer them: a battle, militia
   reinforcements, a surrender offer.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is

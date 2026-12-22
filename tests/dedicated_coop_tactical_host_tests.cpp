@@ -1469,6 +1469,54 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		"non-dedicated composition cannot execute co-op intent");
 }
 
+// An open talk panel holds the game. Done closes it whoever's turn it is; the
+// answers that make the NPC act wait for the players' turn like any order.
+void TestLeavingAConversationWaitsForNoTurn()
+{
+	const auto run = [](FakeLiveState& live, std::uint32_t conversation, std::uint8_t approach) {
+		FakeCommandService commands;
+		RecordingReceiptSink receipts;
+		DedicatedCoopTacticalHost host(live, commands, receipts, CampaignPackageId, 2);
+		return host.execute(Intent(1, ConverseTacticalIntent{conversation, approach})) ==
+			TacticalIntentExecutionDisposition::Retained && commands.submissionCount == 1;
+	};
+	FakeLiveState enemyTurn;
+	enemyTurn.turn.currentTeam = 1;
+	FakeLiveState attack = enemyTurn;
+	attack.turn.pendingCombatActions = 1;
+	FakeLiveState resolving;
+	resolving.turn.interruptPhase = TacticalInterruptPhase::Resolving;
+	resolving.turn.interruptPending = true;
+	FakeLiveState interrupt;
+	interrupt.turn.interruptPhase = TacticalInterruptPhase::Active;
+	interrupt.turn.interruptSerial = 44;
+	interrupt.defaultActor.interruptActionEligible = false;
+	FakeLiveState enemyInterrupt = interrupt;
+	enemyInterrupt.turn.currentTeam = 1;
+	// A player's own shot that waits for the enemy's interrupt to end.
+	FakeLiveState ownShot = enemyInterrupt;
+	ownShot.turn.sharedDecisionPending = true;
+	for (FakeLiveState* const live : {&enemyTurn, &attack, &resolving, &interrupt, &enemyInterrupt, &ownShot})
+	{
+		CHECK(run(*live, 1, CoopSession::TacticalConverseLeave),
+			"the published panel closes in the enemies' turn, an attack or an interrupt");
+		CHECK(!run(*live, 1, 1) && !run(*live, 1, CoopSession::MaximumTacticalConverseApproach),
+			"every other answer stays refused there");
+		CHECK(!run(*live, 2, CoopSession::TacticalConverseLeave),
+			"and a panel that is not the published one is never closed");
+	}
+	FakeLiveState sharedDecision = enemyTurn;
+	sharedDecision.turn.sharedDecisionPending = sharedDecision.turn.sharedBoxPending = true;
+	CHECK(!run(sharedDecision, 1, CoopSession::TacticalConverseLeave),
+		"a box both players must answer comes first");
+	FakeLiveState foreign = enemyTurn;
+	foreign.defaultActor.playerTeam = false;
+	CHECK(!run(foreign, 1, CoopSession::TacticalConverseLeave), "the panel is closed with a player's merc");
+	FakeLiveState staleTurn = enemyTurn;
+	staleTurn.turn.turnSerial = 4;
+	CHECK(!run(staleTurn, 1, CoopSession::TacticalConverseLeave), "and only in the turn the player saw");
+}
+
 void TestInterruptAuthorityAndPassTranslation()
 {
 	FakeLiveState active;
@@ -2039,6 +2087,7 @@ int main()
 	TestExitWalkPlansStockExitRoute();
 	TestMoveContextDiagnosticsAreOptInAndDoNotRepeatPreparation();
 	TestLiveActorAndTurnPolicyRejectsBeforeSubmission();
+	TestLeavingAConversationWaitsForNoTurn();
 	TestInterruptAuthorityAndPassTranslation();
 	TestSubmissionFailuresAndCorrelationCapacityFailClosed();
 	TestRuntimeResultsRequireExactTopicPackageAndRequest();

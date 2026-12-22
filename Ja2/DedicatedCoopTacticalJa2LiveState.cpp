@@ -143,6 +143,8 @@ bool DedicatedCoopTacticalJa2LiveState::captureTurn(
 	captured.interruptPending =
 		captured.interruptPhase == TacticalInterruptPhase::Resolving;
 	captured.interruptSerial = interrupt.serial;
+	// A player's shot can wait for an enemy's interrupt to end, so it must not hold an open talk panel.
+	captured.sharedBoxPending = DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending();
 	// Stock auto-bandage (5.6) moves the team itself; stock masks all input meanwhile.
 	captured.sharedDecisionPending = DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() || DedicatedCoopAttackPending() ||
 		gTacticalStatus.fAutoBandageMode;
@@ -243,15 +245,18 @@ bool DedicatedCoopTacticalJa2LiveState::prepareConverse(const CoopSession::PeerI
 	std::uint64_t worldGeneration, AuthoritativeConverseCommand& command) const noexcept
 {
 	// Only the exact published conversation's merc answers, and only for its
-	// initiator (any owner of that merc for a natively opened panel; ownership
-	// of the actor was already checked by the intent authority).
-	// A scripted NPC-to-NPC scene may be closed (only) by any player, with one
-	// of their own mercs as the commanding actor.
+	// initiator (any owner of that merc for a natively opened panel, or when the
+	// initiator is offline; ownership of the actor was already checked by the
+	// intent authority). A scripted NPC-to-NPC scene, or a panel left unanswered,
+	// may be closed (only) by any player, with one of their own mercs as the
+	// commanding actor.
 	const auto current = CurrentDedicatedCoopConversation();
 	if (!onMainThread() || !current.conversation || conversation != current.conversation || worldGeneration == 0)
 		return false;
-	if (current.npcSource ? approach != 0 :
-		(actor != current.merc || (!CoopSession::IsZero(current.initiator) && current.initiator != peer)))
+	const auto use = CoopSession::CoopConversationUseFor(current.initiator, current.npcSource, peer,
+		actor == current.merc, current.unanswered);
+	if (use == CoopSession::CoopConversationUse::None ||
+		(use == CoopSession::CoopConversationUse::Leave && approach != CoopSession::TacticalConverseLeave))
 		return false;
 	command = AuthoritativeConverseCommand{};
 	command.soldier = actor;

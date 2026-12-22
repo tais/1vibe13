@@ -9614,8 +9614,10 @@ server's conversation is open:
   below it, else left, else above, else right, worked out for each line.
 - **Who may use it.** The player who may answer (the initiator, or the
   merc's owner when native gameplay opened the conversation) gets the rows
-  and Done once the line is spoken. The other player sees stock's busy look
-  the whole time, so nothing looks clickable, and no new words were added.
+  and Done once the line is spoken. The other player sees stock's busy look,
+  so nothing looks clickable, and no new words were added; after 60 seconds
+  without an answer Done works for them too (see "A talk panel that nobody
+  could close").
   In an NPC-to-NPC scene the rows stay shaded (the server accepts only
   leaving there) and Done works for every player with mercs.
 - **Input.** While a conversation is open the panel takes every key and
@@ -13677,3 +13679,38 @@ behind, a prone merc the shot hit; and what has to stay: another merc's and the 
 come, and single player's). Not tested: the installed game, and a real jam. That the enemy loses sight just before the shot is read from the code and the distances
 in the logs (20 to 27 tiles in nine of the ten cases measured; one at 13 is not explained by that alone), and no saved
 log shows the jam.
+
+### A talk panel that nobody could close
+
+An open talk panel holds the whole game, as in stock, so somebody must always be able to close it. Three ways it could
+stay open for good, all found by reading the code:
+- **Barry talks.** The server refused every answer of the merc with profile 0, also Done: the command check took
+  profile 0 for "nobody". Stock's "nobody" is 200 (`NO_PROFILE`), and the check now uses that. The client, the wire
+  format, the published panel and hiring already took profile 0 for a real merc.
+- **The player who opened it is gone or away.** Only that player could use the panel, even after their mercs were lent
+  out. The server now forgets the opener when they go offline, so the panel is for whoever commands its merc: the other
+  player after the usual 45 seconds. An opener who is here but does nothing for 60 seconds after the last line keeps the
+  panel, but the other player's Done now works too (only Done, with one of their own mercs). An opener whose merc went
+  down or was handed over can still leave.
+- **The panel opens or stays open outside the players' turn.** Every answer waited for the players' turn, and an
+  enemy's turn can itself wait for the panel (stock's AI holds some people while it is open). Leaving the published
+  panel is now accepted in the enemies' turn, during an attack and in an interrupt; every other answer is refused there
+  as before, and a shared box still comes first. Stock's Done takes down the panel, frees the NPC and touches neither
+  the turn, the interrupt nor the attack count; `HandleDialogue` gives the screen back to the enemies' turn by itself.
+
+Nothing changed on the wire. The server and the client use one rule (`CoopConversationUseFor`) and each times the 60
+seconds from the panel's last change (`CoopConversationWatch`). The client's time starts when that change arrives, so it
+does not offer a Done the server would still refuse. An answer that changes nothing on the panel does not start the
+time again.
+
+Left as is: a panel whose two parties are the same NPC (stock's `HandleNPCTrigger` when no merc is near) is not
+published, so no player can close it. Closing needs one conscious merc of one's own in the sector. A player alone on the
+server whose own shot waits for the enemy's interrupt that opened the panel cannot close it.
+
+A shot of a player that waits for an enemy's interrupt to end does not hold up Done either (`sharedBoxPending`).
+
+Tests: `coop_conversation` (who may use the panel, the 60 seconds), `dedicated_coop_tactical_host` (leaving in the
+enemies' turn, under fire and in an interrupt, and nothing else there), `native_coop_move_preflight` (Barry, the opener
+offline or idle, stock's Done run in the enemies' turn), `simulation_command_world_object_model` (profile 0 in the
+command and its journal). Not tested: the server's step that forgets an offline opener, and taking down a real panel in
+an enemy's turn. Installed: not run.

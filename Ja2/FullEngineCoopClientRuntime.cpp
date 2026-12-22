@@ -587,6 +587,7 @@ struct FullEngineCoopClientRuntime::Impl
 			CoopSession::FullEngineCoopClientTransportConnectResult::Success;
 	MonotonicClock::time_point reconnectAt{};
 	CoopSession::CoopMessageHistory messageHistory;
+	CoopSession::CoopConversationWatch conversationWatch;
 	FullEngineCoopClientLocalMessages localMessages;
 	FullEngineCoopClientTacticalReadyMarker tacticalReadyMarker;
 	FullEngineCoopClientPresentationMapPlanBinding presentationMap;
@@ -987,6 +988,8 @@ void FullEngineCoopClientRuntime::pumpAfterCommittedFrame() noexcept
 	live.transport.poll();
 	if (const auto* log = live.client.messageLog())
 		(void)impl_->messageHistory.merge(*log, FullEngineCoopClientMessageClock());
+	if (const auto* conversation = live.client.conversation())
+		impl_->conversationWatch.observe(*conversation, MonotonicClock::now());
 
 	impl_->commitPendingFailure();
 	if (!impl_->lifecycle.failed() && live.client.sessionEpoch() != 0 &&
@@ -1343,16 +1346,17 @@ std::uint64_t FullEngineCoopClientMessageClock() noexcept
 		MonotonicClock::now().time_since_epoch()).count());
 }
 
-bool FullEngineCoopClientRuntime::conversationAnswerable(const CoopSession::CoopConversation& conversation) const noexcept
+CoopSession::CoopConversationUse FullEngineCoopClientRuntime::conversationUse(
+	const CoopSession::CoopConversation& conversation) const noexcept
 {
-	if (!conversation.conversation || !campaignReady() || failed()) return false;
+	// Every answer, also Done, is sent for one of this player's own mercs.
+	if (!conversation.conversation || !campaignReady() || failed() ||
+		impl_->composition->client.assignedActorCount() == 0)
+		return CoopSession::CoopConversationUse::None;
 	const auto& client = impl_->composition->client;
-	// A scripted NPC-to-NPC scene has no player party: any player may close it.
-	if (conversation.npcSource) return client.assignedActorCount() != 0;
-	if (!CoopSession::IsZero(conversation.initiator)) return conversation.initiator == client.peerIdentity();
-	for (std::size_t i = 0; i < client.assignedActorCount(); ++i)
-		if (client.assignedActor(i) == conversation.merc) return true;
-	return false;
+	return CoopSession::CoopConversationUseFor(conversation.initiator, conversation.npcSource, client.peerIdentity(),
+		client.isActorAssigned(conversation.merc),
+		impl_->conversationWatch.unanswered(conversation, MonotonicClock::now()));
 }
 
 bool FullEngineCoopClientRuntime::conversationNpcNickname(const CoopSession::CoopConversation& conversation,

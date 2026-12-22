@@ -69,6 +69,17 @@ bool IsPassInterruptIntent(
 		CoopSession::PassInterruptTacticalIntent>(payload);
 }
 
+// Done on the talk panel. It is no action of a merc, and an open panel holds
+// the game: stock takes it in the enemies' turn and in an interrupt too.
+bool IsLeaveConversationIntent(
+	const CoopSession::TacticalIntentPayload& payload) noexcept
+{
+	const auto* converse =
+		std::get_if<CoopSession::ConverseTacticalIntent>(&payload);
+	return converse != nullptr &&
+		converse->approach == CoopSession::TacticalConverseLeave;
+}
+
 CoopTacticalIntentReceiptReason SubmissionReason(
 	TacticalCommandSubmissionError error) noexcept
 {
@@ -248,6 +259,10 @@ bool DedicatedCoopTacticalHost::validateContextAndActor(
 		reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 		return rejectContext(TacticalMoveFailure::NotControllable);
 	}
+
+	// Leaving waits for no turn, interrupt or attack; prepareConverse still binds
+	// it to the exact published conversation.
+	if (!turn.sharedBoxPending && IsLeaveConversationIntent(intent.payload)) return true;
 
 	if (turn.sharedDecisionPending || turn.pendingCombatActions != 0 || turn.interruptPending ||
 		turn.interruptPhase == TacticalInterruptPhase::Resolving)

@@ -4,6 +4,7 @@
 #include "CoopSessionProtocol.h"
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 
@@ -26,7 +27,8 @@ struct CoopConversation
 	std::uint8_t mercProfile = 0;
 	TacticalEntityId npc{};
 	TacticalEntityId merc{};
-	// The peer whose request opened it; zero when native gameplay opened it.
+	// The peer whose request opened it; zero when native gameplay opened it or
+	// that peer is offline.
 	PeerIdentity initiator{};
 	// The NPC (or merc) is still speaking or more lines are queued.
 	bool speaking = false;
@@ -140,6 +142,52 @@ public:
 	}
 private:
 	CoopConversation value_;
+};
+
+// What a player may do with the open panel: nothing, leave it (Done), or
+// answer it (every row and Done).
+enum class CoopConversationUse : std::uint8_t { None, Leave, Answer };
+
+// The authority and the clients share this rule. `controlsMerc`: the panel's
+// merc is this player's now (also lent to them). `unanswered`: see
+// CoopConversationWatch. The authority forgets an initiator who goes offline.
+inline CoopConversationUse CoopConversationUseFor(const PeerIdentity& initiator, bool npcSource,
+	const PeerIdentity& player, bool controlsMerc, bool unanswered) noexcept
+{
+	if (npcSource) return CoopConversationUse::Leave;
+	const bool own = initiator == player;
+	if (controlsMerc && (own || IsZero(initiator))) return CoopConversationUse::Answer;
+	// The player who opened it may leave it when the merc is down or no longer theirs.
+	return own || unanswered ? CoopConversationUse::Leave : CoopConversationUse::None;
+}
+
+// How long an open panel waits for the player who may answer it before the
+// other player may close it: it holds the whole game for both.
+inline constexpr auto CoopConversationAnswerGrace = std::chrono::seconds(60);
+
+// Times how long the published panel has stood unchanged with its line spoken.
+// Every answer and every line changes it. A client's watch starts when the
+// record arrives, so it never offers a Done before the authority takes it.
+class CoopConversationWatch
+{
+public:
+	using Clock = std::chrono::steady_clock;
+	void observe(const CoopConversation& value, Clock::time_point now) noexcept
+	{
+		if (value.sessionEpoch == epoch_ && value.revision == revision_) return;
+		epoch_ = value.sessionEpoch;
+		revision_ = value.revision;
+		since_ = now;
+	}
+	bool unanswered(const CoopConversation& value, Clock::time_point now) const noexcept
+	{
+		return value.conversation != 0 && !value.speaking && value.sessionEpoch == epoch_ &&
+			value.revision == revision_ && now - since_ >= CoopConversationAnswerGrace;
+	}
+private:
+	std::uint64_t epoch_ = 0;
+	std::uint64_t revision_ = 0;
+	Clock::time_point since_{};
 };
 }
 #endif

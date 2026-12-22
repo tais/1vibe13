@@ -467,10 +467,9 @@ public:
 	bool campaignEconomy(CoopSession::CoopCampaignEconomy& output) const noexcept;
 	bool campaignAimQuotes(CoopSession::CoopCampaignAimQuotes& output) const noexcept;
 	bool conversation(CoopSession::CoopConversation& output) const noexcept;
-	// True when the open conversation may be answered by this player: its
-	// initiator, or the owner of its merc when native gameplay opened it, or
-	// any player (leave only) for a scripted NPC-to-NPC scene.
-	bool conversationAnswerable(const CoopSession::CoopConversation& conversation) const noexcept;
+	// What this player may do with the open conversation, by the authority's own
+	// rule: answer it, only leave it (Done), or nothing.
+	CoopSession::CoopConversationUse conversationUse(const CoopSession::CoopConversation& conversation) const noexcept;
 	// The open conversation's NPC's nickname (stock's talk panel shows
 	// gMercProfiles[npc].zNickname), from the synchronized passive checkpoint;
 	// false for any other conversation or when the checkpoint has none.

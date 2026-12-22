@@ -4759,6 +4759,9 @@ require_ordered_fragments(dedicated_live_strategic_peaceful_return_slice
 # panel's initiator is only the peer whose accepted Talk asked for exactly that
 # pair; answers bind to the published conversation, its merc and initiator,
 # and execute only the stock talk-panel paths while no line is being spoken.
+# Somebody can always close the panel: an initiator who goes offline is
+# forgotten, one who lets it stand lets the other player leave it (never answer
+# it), and leaving waits for no turn, interrupt or attack.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopConversation.cpp" coop_conversation_source)
 extract_brace_bounded_slice(coop_conversation_source
   "bool CaptureDedicatedCoopConversation(std::uint32_t conversation,\n\tconst CoopSession::PeerIdentity& initiator, CoopSession::CoopConversation& output) noexcept"
@@ -4812,20 +4815,47 @@ require_ordered_fragments(coop_conversation_answer_slice
   "Conversation answers must bind to the exact published conversation, merc and initiator"
   "CurrentDedicatedCoopConversation()"
   "conversation != current.conversation"
-  "current.npcSource ? approach != 0 :"
-  "actor != current.merc"
-  "current.initiator != peer"
+  "CoopSession::CoopConversationUseFor(current.initiator, current.npcSource, peer,"
+  "actor == current.merc, current.unanswered)"
+  "use == CoopSession::CoopConversationUse::None"
+  "use == CoopSession::CoopConversationUse::Leave && approach != CoopSession::TacticalConverseLeave"
+  "return false;"
   "command.npcProfile = current.npcProfile"
   "command.sourceProfile = current.mercProfile"
   "IsStructurallyValidAuthoritativeConverseCommand(command)")
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopConversation.h" coop_conversation_rule_source)
+require_ordered_fragments(coop_conversation_rule_source
+  "The rule both sides share must let only the merc's own player answer, and anybody else only leave"
+  "inline CoopConversationUse CoopConversationUseFor("
+  "if (npcSource) return CoopConversationUse::Leave;"
+  "const bool own = initiator == player;"
+  "if (controlsMerc && (own || IsZero(initiator))) return CoopConversationUse::Answer;"
+  "return own || unanswered ? CoopConversationUse::Leave : CoopConversationUse::None;"
+  "return value.conversation != 0 && !value.speaking && value.sessionEpoch == epoch_ &&"
+  "value.revision == revision_ && now - since_ >= CoopConversationAnswerGrace;")
+extract_brace_bounded_slice(coop_talk_walk_up_host_source
+  "bool DedicatedCoopTacticalHost::validateContextAndActor(\n\tconst AuthorizedTacticalIntent& intent,\n\tDedicatedCoopTacticalTurnState& turn,\n\tCoopTacticalIntentReceiptReason& reason) const noexcept"
+  coop_conversation_admission_slice "Cannot bound the tactical context check")
+require_ordered_fragments(coop_conversation_admission_slice
+  "Only leaving a conversation may pass the turn, attack and interrupt checks, after the world, turn and actor checks"
+  "turn.turnSerial != intent.context.turnSerial"
+  "if (!actor.playerTeam)"
+  "if (!actor.controllable)"
+  "if (!turn.sharedBoxPending && IsLeaveConversationIntent(intent.payload)) return true;"
+  "if (turn.sharedDecisionPending || turn.pendingCombatActions != 0 || turn.interruptPending ||"
+  "switch (turn.interruptPhase)")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_conversation_runtime_source)
 require_ordered_fragments(coop_conversation_runtime_source
-  "A conversation's initiator may only come from an accepted Talk for exactly the opened pair"
+  "A conversation's initiator may only come from an accepted Talk for exactly the opened pair, and only while connected"
   "const bool opened = open && !talkPanelWasOpen;"
+  "!tactical->server.peerCommandState(conversationInitiator, state) || !state.connected)"
+  "conversationInitiator = {};"
   "CaptureDedicatedCoopConversation(conversation, conversationInitiator, captured)"
   "if (opened && captured.conversation)"
   "TakeDedicatedCoopConversationRequest(captured.merc, captured.npc)"
-  "SetDedicatedCoopConversationState(captured.conversation")
+  "conversationWatch.observe(conversationLedger.value(), now);"
+  "SetDedicatedCoopConversationState(captured.conversation"
+  "conversationWatch.unanswered(conversationLedger.value(), now)")
 file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_conversation_command_source)
 extract_brace_bounded_slice(coop_conversation_command_source
   "bool ApplyDedicatedCoopConversationChoice(const TacticalActor& merc,\n\t\tstd::uint8_t npcProfile, std::uint8_t sourceProfile, std::uint8_t approach)"
@@ -4836,10 +4866,18 @@ require_ordered_fragments(coop_conversation_choice_slice
   "gubSrcSoldierProfile != sourceProfile"
   "DialogueActive() || !DialogueQueueIsEmpty()"
   "return false;"
-  "merc.identity().profile() != sourceProfile"
-  "approach != 0 || FindSoldierByProfileID(sourceProfile, TRUE)"
+  "if (merc.identity().profile() != sourceProfile && approach != 0)"
+  "return false;"
   "(void)HandleTalkingMenuEscape(TRUE, FALSE);"
   "Converse(gTalkPanel.ubCharNum, gubSrcSoldierProfile, static_cast<INT8>(approach), 0);")
+require_ordered_fragments(coop_conversation_command_source
+  "Only leaving a conversation may execute outside the players' turn"
+  "TacticalActor* const merc = value.approach == 0"
+  "? ResolveLiveCommandActor(value.soldier)"
+  ": ResolveCoopAuthorizedLegacyCommandActor("
+  "identity.worldGeneration != value.expectedWorldGeneration || !merc ||"
+  "merc->roster().team() != gbPlayerNum ||"
+  "!ApplyDedicatedCoopConversationChoice(*merc, value.npcProfile, value.sourceProfile, value.approach))")
 
 # Giving an item to an NPC: the authority has no item cursor, so the source slot
 # is emptied before the stock SoldierGiveItem and restored if no give pends;
@@ -10225,8 +10263,8 @@ require_ordered_fragments(coop_talk_panel_policy_source
   "if (at.x < 0) at.x = 0;"
   "if (at.y < viewTop) at.y = viewTop;"
   "if (at.y + height > panelLine) at.y = panelLine - height;"
-  "state.rowsEnabled = answerable && !speaking && !npcSource;"
-  "state.doneEnabled = answerable && !speaking;"
+  "state.rowsEnabled = usable && !speaking && !leaveOnly;"
+  "state.doneEnabled = usable && !speaking;"
   "state.shaded = !state.rowsEnabled;"
   "if (panel.y + boxHeight + panelHeight < panelLine) return TalkPanelSubtitleSide::Bottom;"
   "if (panel.x - boxWidth > 0) return TalkPanelSubtitleSide::Left;"
@@ -10284,7 +10322,8 @@ require_ordered_fragments(coop_talk_panel_screen_source
   "at = presentation->snapshot->find(conversation.npc);"
   "if (at != nullptr) (void)FullEngineCoopClientTalkPanel::anchorAt(at->grid, anchor);"
   "if (Controller.selectingDoor()) Controller.cancelDoorSelection();"
-  "request.actor = conversation.npcSource ? Controller.selectedActor() : conversation.merc;"
+  "request.actor = GetFullEngineCoopClientRuntime().conversationUse(conversation) =="
+  "CoopSession::CoopConversationUse::Answer ? conversation.merc : Controller.selectedActor();"
   "request.payload = CoopSession::ConverseTacticalIntent{conversation.conversation, approach};"
   "bool HandleTalkPanelInput(const InputAtom& event, FullEngineCoopClientControllerView& view) noexcept"
   "case KEY_UP:\n\t\tif (event.usParam == ESC && state.doneEnabled)"

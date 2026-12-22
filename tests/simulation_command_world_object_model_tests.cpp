@@ -791,9 +791,26 @@ int main()
 		EncodeSimulationCommandJournal(decodedAnswer, answerDropped, answerReencoded) &&
 		answerReencoded == answerWire,
 		"a conversation answer journal round trips under its append-only tag");
+	// Stock's profile 0 is Barry, who talks and leaves like anyone else.
+	for (const std::uint8_t approach : {std::uint8_t(0), std::uint8_t(4)})
+	{
+		AuthoritativeConverseCommand barry = answer;
+		barry.sourceProfile = 0;
+		barry.approach = approach;
+		const std::vector<RecordedSimulationCommand> barryRecords{
+			{14, 18, CommandJournalStatus::Applied, SimulationCommand{barry}}};
+		Require(IsStructurallyValidSimulationCommand(SimulationCommand{barry}) &&
+			EncodeSimulationCommandJournal(barryRecords, 0, answerWire) &&
+			DecodeSimulationCommandJournal(answerWire, decodedAnswer, answerDropped) ==
+				SimulationCommandJournalDecodeResult::Success && decodedAnswer.size() == 1 &&
+			std::get<AuthoritativeConverseCommand>(decodedAnswer[0].command).sourceProfile == 0,
+			"the merc with profile 0 may answer and leave a conversation");
+	}
+	Require(AuthoritativeConverseCommand{}.sourceProfile == TacticalNoProfile,
+		"an answer names no party until it is given one");
 	std::array<AuthoritativeConverseCommand, 7> invalidAnswers;
 	invalidAnswers.fill(answer);
-	invalidAnswers[5].sourceProfile = 0;
+	invalidAnswers[5].sourceProfile = TacticalNoProfile;
 	invalidAnswers[6].sourceProfile = answer.npcProfile;
 	invalidAnswers[0].expectedWorldGeneration = 0;
 	invalidAnswers[1].npcProfile = 0;

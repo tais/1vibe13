@@ -62,6 +62,8 @@ struct DedicatedCoopTacticalTurnState
 	TacticalInterruptPhase interruptPhase = TacticalInterruptPhase::None;
 	std::uint64_t interruptSerial = 0;
 	bool sharedDecisionPending = false;
+	// Only a box both players share, not a shot or auto-bandage under way.
+	bool sharedBoxPending = false;
 };
 
 // Read-only seams used by the main-thread bridge. The production implementation
