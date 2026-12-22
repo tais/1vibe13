@@ -189,8 +189,8 @@ void TestColdStarterCampaignClassification()
 		"a fully validated wounded roster resumes cold without tactical launch");
 	evidence.validEstablishedRosterMercs = 0;
 	Check(ClassifyDedicatedCoopStarterCampaign(evidence) ==
-		DedicatedCoopStarterCampaignState::Ineligible,
-		"a cold non-initial campaign without a valid supported roster must fail closed");
+		DedicatedCoopStarterCampaignState::EstablishedUnprovenCold,
+		"a running campaign whose roster proves nothing still resumes, paused on the map");
 }
 
 void TestEstablishedResumeRequiresCompleteCohort()
@@ -226,14 +226,14 @@ void TestEstablishedResumeRequiresCompleteCohort()
 	evidence.unexpectedActivePlayerActors = 0;
 	evidence.travelingEstablishedMercs = 1;
 	Check(ClassifyDedicatedCoopStarterCampaign(evidence) ==
-		DedicatedCoopStarterCampaignState::Ineligible,
-		"an observed unvalidated traveler prevents falling through to legacy stationary launch");
+		DedicatedCoopStarterCampaignState::EstablishedUnprovenCold,
+		"an unvalidated traveler keeps the campaign on the map instead of launching a sector");
 	evidence.travelingEstablishedMercs = 0;
 	evidence.validEstablishedMercs = 0;
 	evidence.validEstablishedRosterMercs = 3;
 	Check(ClassifyDedicatedCoopStarterCampaign(evidence) ==
-		DedicatedCoopStarterCampaignState::Ineligible,
-		"wounded-only resume does not silently add support for mixed dead or duty rosters");
+		DedicatedCoopStarterCampaignState::EstablishedUnprovenCold,
+		"wounded, dead and mercs on an assignment together resume paused on the map");
 	evidence.validEstablishedRosterMercs = 4;
 	evidence.validEstablishedMercs = 2;
 	evidence.travelingEstablishedMercs = 2;
@@ -243,24 +243,24 @@ void TestEstablishedResumeRequiresCompleteCohort()
 		evidence = valid;
 		evidence.validEstablishedRosterMercs = count;
 		Check(ClassifyDedicatedCoopStarterCampaign(evidence) ==
-			DedicatedCoopStarterCampaignState::Ineligible,
-			"missing, extra, or empty roster accounting cannot hide behind a healthy merc");
+			DedicatedCoopStarterCampaignState::EstablishedUnprovenCold,
+			"missing, extra, or empty roster accounting never launches a sector");
 	}
 	evidence = valid;
 	evidence.travelingEstablishedMercs = 3;
 	Check(ClassifyDedicatedCoopStarterCampaign(evidence) ==
-		DedicatedCoopStarterCampaignState::Ineligible,
-		"launchable and traveling counts must be disjoint subsets of the exact cohort");
+		DedicatedCoopStarterCampaignState::EstablishedUnprovenCold,
+		"launchable and traveling counts that overlap never launch a sector");
 	evidence = valid;
 	evidence.validEstablishedMercs = 5;
 	Check(ClassifyDedicatedCoopStarterCampaign(evidence) ==
-		DedicatedCoopStarterCampaignState::Ineligible,
-		"launchable actors cannot exceed the validated roster");
+		DedicatedCoopStarterCampaignState::EstablishedUnprovenCold,
+		"more launchable actors than the validated roster never launch a sector");
 	evidence = valid;
 	evidence.unexpectedActivePlayerActors = 1;
 	Check(ClassifyDedicatedCoopStarterCampaign(evidence) ==
-		DedicatedCoopStarterCampaignState::Ineligible,
-		"an unexpected vehicle or foreign-team actor remains unsupported");
+		DedicatedCoopStarterCampaignState::EstablishedUnprovenCold,
+		"a vehicle beside a traveling cohort stays on the map");
 	evidence = valid;
 	evidence.gameJustStarted = true;
 	Check(ClassifyDedicatedCoopStarterCampaign(evidence) ==
@@ -270,8 +270,45 @@ void TestEstablishedResumeRequiresCompleteCohort()
 	evidence.activePlayerMercs = evidence.validEstablishedRosterMercs =
 		MaximumDedicatedCoopEstablishedSectorCandidates + 1;
 	Check(ClassifyDedicatedCoopStarterCampaign(evidence) ==
-		DedicatedCoopStarterCampaignState::Ineligible,
-		"established roster accounting is bounded by native capture capacity");
+		DedicatedCoopStarterCampaignState::EstablishedUnprovenCold,
+		"a roster beyond the native capacity never launches a sector");
+}
+
+// The server saves in every one of these ordinary states. None may end the campaign.
+void TestEveryRunningCampaignResumes()
+{
+	using State = DedicatedCoopStarterCampaignState;
+	struct Case { std::size_t mercs, squad, ready, travelling, hires, dead, prisoners; State state; const char* what; };
+	const Case cases[] = {
+		{4, 0, 0, 0, 0, 0, 0, State::EstablishedUnprovenCold, "everybody on an assignment"},
+		{4, 3, 0, 3, 0, 0, 0, State::EstablishedUnprovenCold, "one doctor at home while the squad travels"},
+		{4, 3, 0, 3, 0, 1, 0, State::EstablishedUnprovenCold, "one dead while the squad travels"},
+		{5, 3, 3, 0, 1, 0, 0, State::EstablishedUnprovenCold, "one doctor while a hire is on the way"},
+		{4, 0, 0, 0, 0, 4, 0, State::EstablishedUnprovenCold, "everybody dead"},
+		{0, 0, 0, 0, 0, 0, 0, State::EstablishedUnprovenCold, "nobody hired"},
+		{2, 0, 0, 0, 2, 0, 0, State::EstablishedUnprovenCold, "only hires on the way"},
+		{4, 2, 0, 2, 0, 0, 2, State::EstablishedUnprovenCold, "a later capture while the others travel"},
+		{4, 3, 3, 0, 0, 0, 0, State::EstablishedCold, "one doctor beside a squad that stands ready"},
+		{4, 4, 0, 4, 0, 0, 0, State::EstablishedStrategicCold, "the whole squad on the road"}};
+	for (const Case& item : cases)
+	{
+		DedicatedCoopStarterCampaignEvidence evidence;
+		evidence.noWorldSector = evidence.tacticalWorldUnloaded = evidence.pendingHireCohortConsistent = true;
+		evidence.activePlayerMercs = item.mercs; evidence.validEstablishedRosterMercs = item.squad;
+		evidence.validEstablishedMercs = item.ready; evidence.travelingEstablishedMercs = item.travelling;
+		evidence.observedPendingHireActors = evidence.validPendingAimHireActors = evidence.delayedHiringEvents = item.hires;
+		evidence.validCompletedDeadMercs = item.dead; evidence.observedPrisonerActors = item.prisoners;
+		Check(ClassifyDedicatedCoopStarterCampaign(evidence) == item.state, item.what);
+		Check(DedicatedCoopResumesPausedOnMap(item.state) == (item.state != State::EstablishedCold),
+			"only a squad that stands ready enters its sector by itself");
+		evidence.gameJustStarted = true;
+		Check(ClassifyDedicatedCoopStarterCampaign(evidence) == State::Ineligible,
+			"a contradictory initial campaign is still refused");
+		evidence.gameJustStarted = false;
+		evidence.tacticalWorldUnloaded = false;
+		Check(ClassifyDedicatedCoopStarterCampaign(evidence) == State::Ineligible,
+			"a map resume never starts with a sector loaded");
+	}
 }
 
 DedicatedCoopPendingAimHireEvidence PendingAimHireEvidence()
@@ -416,16 +453,18 @@ void TestEstablishedPendingHireCohort()
 		case 10: evidence.activePlayerMercs = 1;
 			evidence.validEstablishedRosterMercs = evidence.validEstablishedMercs = 0; break;
 		}
+		const bool initial = evidence.gameJustStarted || evidence.initialWorldTime;
 		Check(ClassifyDedicatedCoopStarterCampaign(evidence) ==
-			DedicatedCoopStarterCampaignState::Ineligible,
-			"healthy stationary merc cannot hide incomplete, unsupported or ambiguous pending cohort");
+			(initial ? DedicatedCoopStarterCampaignState::Ineligible :
+				DedicatedCoopStarterCampaignState::EstablishedUnprovenCold),
+			"healthy stationary merc cannot launch over an incomplete or ambiguous pending cohort");
 	}
 	evidence = valid;
 	evidence.observedPendingHireActors = evidence.validPendingAimHireActors = 0;
 	evidence.activePlayerMercs = 2;
 	Check(ClassifyDedicatedCoopStarterCampaign(evidence) ==
-		DedicatedCoopStarterCampaignState::Ineligible,
-		"an orphan delayed event alone blocks historical healthy stationary fallthrough");
+		DedicatedCoopStarterCampaignState::EstablishedUnprovenCold,
+		"an orphan delayed event alone keeps a healthy stationary merc on the map");
 }
 
 void TestCapturedPrisonerCohort()
@@ -502,8 +541,8 @@ void TestCapturedPrisonerCohort()
 		case 7: ++cohort.delayedHiringEvents; break;
 		case 8: ++cohort.travelingEstablishedMercs; break;
 		}
-		Check(ClassifyDedicatedCoopStarterCampaign(cohort) == State::Ineligible,
-			"prisoner count mismatch, overlap, underflow, orphan event and unsafe mixed cohort reject");
+		Check(ClassifyDedicatedCoopStarterCampaign(cohort) == State::EstablishedUnprovenCold,
+			"prisoner count mismatch, overlap, underflow, orphan event and mixed cohort stay on the map unproven");
 	}
 	cohort = valid;
 	--cohort.activePlayerMercs;
@@ -589,8 +628,8 @@ void TestCompletedDeathPendingHireCohort()
 		case 8: cohort.delayedHiringEvents = 2; break;
 		case 9: cohort.observedPendingHireActors = 2; break;
 		}
-		Check(ClassifyDedicatedCoopStarterCampaign(cohort) == DedicatedCoopStarterCampaignState::Ineligible,
-			"completed-death allowance cannot hide missing living members, bad pending events or overflow");
+		Check(ClassifyDedicatedCoopStarterCampaign(cohort) == DedicatedCoopStarterCampaignState::EstablishedUnprovenCold,
+			"completed-death allowance cannot prove missing living members, bad pending events or overflow");
 	}
 	cohort = valid;
 	cohort.validEstablishedRosterMercs = cohort.validEstablishedMercs = 0;
@@ -598,7 +637,7 @@ void TestCompletedDeathPendingHireCohort()
 	Check(ClassifyDedicatedCoopStarterCampaign(cohort) == DedicatedCoopStarterCampaignState::EstablishedStrategicCold,
 		"completed deaths and a paid pending arrival can resume paused without a living squad");
 	cohort.pendingHireCohortConsistent = false;
-	Check(ClassifyDedicatedCoopStarterCampaign(cohort) == DedicatedCoopStarterCampaignState::Ineligible,
+	Check(ClassifyDedicatedCoopStarterCampaign(cohort) == DedicatedCoopStarterCampaignState::EstablishedUnprovenCold,
 		"absence of a living squad cannot bypass exact native death and pending-hire evidence");
 	cohort = valid;
 	cohort.activePlayerMercs = MaximumDedicatedCoopEstablishedSectorCandidates;
@@ -606,7 +645,7 @@ void TestCompletedDeathPendingHireCohort()
 	Check(ClassifyDedicatedCoopStarterCampaign(cohort) == DedicatedCoopStarterCampaignState::EstablishedStrategicCold,
 		"exact bounded roster capacity includes terminal retained records without adding their counts");
 	++cohort.activePlayerMercs; ++cohort.validCompletedDeadMercs;
-	Check(ClassifyDedicatedCoopStarterCampaign(cohort) == DedicatedCoopStarterCampaignState::Ineligible,
+	Check(ClassifyDedicatedCoopStarterCampaign(cohort) == DedicatedCoopStarterCampaignState::EstablishedUnprovenCold,
 		"retained death records cannot exceed the existing native roster bound");
 }
 
@@ -1069,6 +1108,7 @@ int main()
 	TestMalformedAndUnrepresentableInput();
 	TestColdStarterCampaignClassification();
 	TestEstablishedResumeRequiresCompleteCohort();
+	TestEveryRunningCampaignResumes();
 	TestPendingAimHirePolicy();
 	TestEstablishedPendingHireCohort();
 	TestCompletedDeathPendingHireCohort();

@@ -8015,22 +8015,22 @@ static int RunDedicatedCoopResumeClassifierTests()
 	second.status().flags() &= ~SOLDIER_VEHICLE;
 	second.assignment().current() = FIRST_SQUAD;
 	first.vitals().health() = 5;
-	inspect(State::Ineligible, "all-wounded plus dead does not acquire unsupported resume eligibility");
+	inspect(State::EstablishedUnprovenCold, "all-wounded plus dead resumes paused on the map");
 	second.vitals().health() = 5;
 	group.ubGroupSize = 3;
-	inspect(State::Ineligible, "wounded resume rejects native group count mismatch");
+	inspect(State::EstablishedUnprovenCold, "wounded resume does not vouch for native group count mismatch");
 	group.ubGroupSize = 2;
 	secondMember.actor = firstMember.actor;
-	inspect(State::Ineligible, "wounded resume rejects duplicate native member identity");
+	inspect(State::EstablishedUnprovenCold, "wounded resume does not vouch for duplicate native member identity");
 	secondMember.actor = GetJa2TacticalEntityId(second);
 	++secondMember.actor.incarnation;
-	inspect(State::Ineligible, "wounded resume rejects stale native member incarnation");
+	inspect(State::EstablishedUnprovenCold, "wounded resume does not vouch for stale native member incarnation");
 	secondMember.actor = GetJa2TacticalEntityId(second);
 	secondMember.ubProfileID = firstMember.ubProfileID;
-	inspect(State::Ineligible, "wounded resume rejects persisted profile and exact member disagreement");
+	inspect(State::EstablishedUnprovenCold, "wounded resume does not vouch for persisted profile and exact member disagreement");
 	secondMember.ubProfileID = second.identity().profile();
 	CHECK(ReleaseJa2StrategicGroup(group), "resume fixture can retire the native group identity");
-	inspect(State::Ineligible, "wounded resume rejects a group outside the exact identity directory");
+	inspect(State::EstablishedUnprovenCold, "wounded resume does not vouch for a group outside the exact identity directory");
 	CHECK(AdoptJa2StrategicGroup(group), "resume fixture can readopt its native group");
 	group.fBetweenSectors = TRUE;
 	group.ubNextX = 9;
@@ -8073,26 +8073,37 @@ static int RunDedicatedCoopResumeClassifierTests()
 	second.deployment().sectorX() = 9;
 	second.assignment().current() = FIRST_SQUAD;
 	second.deployment().betweenSectors() = FALSE;
-	inspect(State::Ineligible, "healthy stationary actor cannot hide a contradictory traveler cohort");
+	inspect(State::EstablishedUnprovenCold, "healthy stationary actor cannot hide a contradictory traveler cohort");
 	second.deployment().betweenSectors() = TRUE;
+	// Ordinary play: one merc stays behind on an assignment while the squad travels.
+	{
+		const auto groupId = second.deployment().groupId();
+		second.deployment().betweenSectors() = FALSE; second.deployment().groupId() = 0;
+		second.assignment().current() = DOCTOR;
+		group.ubGroupSize = 1; firstMember.next = nullptr;
+		inspect(State::EstablishedUnprovenCold, "a doctor at home while the squad travels resumes paused on the map");
+		second.assignment().current() = FIRST_SQUAD;
+		group.ubGroupSize = 2; firstMember.next = &secondMember;
+		second.deployment().groupId() = groupId; second.deployment().betweenSectors() = TRUE;
+	}
 	arrival->ubEventType = QUEUED_EVENT;
-	inspect(State::Ineligible, "travel resume rejects a queued instead of ordinary arrival");
+	inspect(State::EstablishedUnprovenCold, "travel resume does not vouch for a queued instead of ordinary arrival");
 	arrival->ubEventType = ONETIME_EVENT;
 	arrival->ubFlags = SEF_DELETION_PENDING;
-	inspect(State::Ineligible, "travel resume rejects an arrival pending deletion");
+	inspect(State::EstablishedUnprovenCold, "travel resume does not vouch for an arrival pending deletion");
 	arrival->ubFlags = 0;
 	arrival->uiParam += 256;
-	inspect(State::Ineligible, "travel resume rejects a narrowed group ID alias");
+	inspect(State::EstablishedUnprovenCold, "travel resume does not vouch for a narrowed group ID alias");
 	arrival->uiParam = group.ubGroupID;
 	STRATEGICEVENT* duplicate = AddAdvancedStrategicEvent(ONETIME_EVENT,
 		EVENT_GROUP_ARRIVAL, arrival->uiTimeStamp, group.ubGroupID + 256);
 	CHECK(duplicate != nullptr, "resume fixture schedules contradictory alias arrival");
-	inspect(State::Ineligible, "travel resume counts a duplicate narrowed group ID alias");
+	inspect(State::EstablishedUnprovenCold, "travel resume counts a duplicate narrowed group ID alias");
 	GetJa2CampaignEventQueue().erase(duplicate);
 	STRATEGICEVENT* delayedHire = AddAdvancedStrategicEvent(ONETIME_EVENT,
 		EVENT_DELAYED_HIRING_OF_MERC, arrival->uiTimeStamp, first.identity().id().i);
 	CHECK(delayedHire != nullptr, "resume fixture schedules contradictory native hire event");
-	inspect(State::Ineligible, "travel resume rejects contradictory delayed actor hiring");
+	inspect(State::EstablishedUnprovenCold, "travel resume does not vouch for contradictory delayed actor hiring");
 	GetJa2CampaignEventQueue().erase(delayedHire);
 	group.uiArrivalTime = GetWorldTotalSeconds() / NUM_SEC_IN_MIN;
 	arrival->uiTimeStamp = GetWorldTotalSeconds();
@@ -8164,30 +8175,30 @@ static int RunDedicatedCoopResumeClassifierTests()
 	hiddenMember.ubProfileID = pending.identity().profile();
 	group.next = &hiddenGroup;
 	CHECK(AdoptJa2StrategicGroup(hiddenGroup), "pending fixture adopts an otherwise unreferenced player group");
-	inspect(State::Ineligible, "pending groupId zero cannot hide a real member in another native player group");
+	inspect(State::EstablishedUnprovenCold, "pending groupId zero cannot hide a real member in another native player group");
 	++hiddenMember.actor.incarnation;
-	inspect(State::Ineligible, "pending resume rejects hidden group membership with a stale incarnation for its slot");
+	inspect(State::EstablishedUnprovenCold, "pending resume does not vouch for hidden group membership with a stale incarnation for its slot");
 	hiddenMember.actor = GetJa2TacticalEntityId(first);
 	hiddenMember.next = &hiddenMember;
-	inspect(State::Ineligible, "unreferenced player member-list cycle is bounded during pending cohort validation");
+	inspect(State::EstablishedUnprovenCold, "unreferenced player member-list cycle is bounded during pending cohort validation");
 	hiddenMember.next = nullptr;
 	hiddenGroup.pPlayerList = nullptr;
 	hiddenGroup.next = &hiddenGroup;
-	inspect(State::Ineligible, "unreferenced group-list cycle is bounded during pending cohort validation");
+	inspect(State::EstablishedUnprovenCold, "unreferenced group-list cycle is bounded during pending cohort validation");
 	hiddenGroup.next = nullptr;
 	(void)ReleaseJa2StrategicGroup(hiddenGroup);
 	group.next = nullptr;
 	CHECK(AddJa2StrategicSquadActor(39, GetJa2TacticalEntityId(pending)) == 0,
 		"pending fixture inserts actual hidden strategic squad membership");
-	inspect(State::Ineligible, "pending IN_TRANSIT marker cannot hide membership in an unrelated native squad");
+	inspect(State::EstablishedUnprovenCold, "pending IN_TRANSIT marker cannot hide membership in an unrelated native squad");
 	CHECK(RemoveJa2StrategicSquadActor(39, GetJa2TacticalEntityId(pending)),
 		"pending fixture removes hidden native squad membership");
 	inspect(State::EstablishedStrategicCold, "removing hidden memberships restores the unchanged valid pending cohort");
 	second.vitals().health() = 0;
-	inspect(State::Ineligible, "a pending hire prevents healthy stationary fallthrough hiding an unsupported dead cohort member");
+	inspect(State::EstablishedUnprovenCold, "a pending hire prevents healthy stationary fallthrough hiding an unsupported dead cohort member");
 	second.vitals().health() = 90;
 	second.assignment().current() = ASSIGNMENT_POW;
-	inspect(State::Ineligible, "pending resume requires the ordinary roster's full native squad proof");
+	inspect(State::EstablishedUnprovenCold, "pending resume requires the ordinary roster's full native squad proof");
 	second.assignment().current() = FIRST_SQUAD;
 	for (int change = 0; change < 15; ++change)
 	{
@@ -8209,7 +8220,7 @@ static int RunDedicatedCoopResumeClassifierTests()
 		case 13: pending.identity().bodyType() = REGFEMALE; break;
 		case 14: pending.employment().insuranceLengthDays() = 1; break;
 		}
-		inspect(State::Ineligible,
+		inspect(State::EstablishedUnprovenCold,
 			"pending native actor with invalid identity, status, contract or insertion cannot hide behind a healthy squad");
 		pending.roster().inSector() = FALSE;
 		pending.deployment().betweenSectors() = FALSE;
@@ -8228,7 +8239,7 @@ static int RunDedicatedCoopResumeClassifierTests()
 		pending.employment().insuranceLengthDays() = 0;
 	}
 	CHECK(ReleaseJa2TacticalEntity(pending), "pending fixture retires its exact native identity");
-	inspect(State::Ineligible, "an unpublished pending actor cannot be resumed using only its reused slot");
+	inspect(State::EstablishedUnprovenCold, "an unpublished pending actor cannot be resumed using only its reused slot");
 	CHECK(AdoptJa2TacticalEntity(pending), "pending fixture readopts its exact identity");
 	TacticalActor& foreign = *soldiers.resolve(10);
 	foreign.roster().active() = TRUE;
@@ -8242,9 +8253,9 @@ static int RunDedicatedCoopResumeClassifierTests()
 		"two generic foreign actors do not turn the native NO_PROFILE sentinel into a duplicate real profile");
 	otherGeneric.roster().active() = FALSE;
 	foreign.identity().profile() = 2;
-	inspect(State::Ineligible, "a duplicate active pending profile outside player slots is rejected");
+	inspect(State::EstablishedUnprovenCold, "a duplicate active pending profile outside player slots is rejected");
 	foreign.identity().profile() = first.identity().profile();
-	inspect(State::Ineligible, "pending resume also rejects duplicate ordinary roster profiles outside player slots");
+	inspect(State::EstablishedUnprovenCold, "pending resume also does not vouch for duplicate ordinary roster profiles outside player slots");
 	foreign.roster().active() = FALSE;
 	for (int change = 0; change < 5; ++change)
 	{
@@ -8256,7 +8267,7 @@ static int RunDedicatedCoopResumeClassifierTests()
 		case 3: pendingArrival->uiTimeOffset = 1; break;
 		case 4: ++pendingArrival->uiTimeStamp; break;
 		}
-		inspect(State::Ineligible, "pending resume rejects delayed event alias, type, deletion, offset or time mismatch");
+		inspect(State::EstablishedUnprovenCold, "pending resume does not vouch for delayed event alias, type, deletion, offset or time mismatch");
 		pendingArrival->uiParam = 2;
 		pendingArrival->ubEventType = ONETIME_EVENT;
 		pendingArrival->ubFlags = 0;
@@ -8268,11 +8279,11 @@ static int RunDedicatedCoopResumeClassifierTests()
 		STRATEGICEVENT* extra = AddAdvancedStrategicEvent(ONETIME_EVENT,
 			EVENT_DELAYED_HIRING_OF_MERC, pendingArrival->uiTimeStamp, parameter);
 		CHECK(extra != nullptr, "pending fixture adds a contradictory delayed hire node");
-		inspect(State::Ineligible, "pending cohort rejects duplicate, aliased duplicate and orphan delayed events");
+		inspect(State::EstablishedUnprovenCold, "pending cohort does not vouch for duplicate, aliased duplicate and orphan delayed events");
 		GetJa2CampaignEventQueue().erase(extra);
 	}
 	first.roster().active() = second.roster().active() = FALSE;
-	inspect(State::Ineligible, "pending-only established campaign stays outside this bounded resume extension");
+	inspect(State::EstablishedUnprovenCold, "a campaign with only hires on the way resumes paused on the map");
 	first.roster().active() = second.roster().active() = TRUE;
 	pending.deployment().arrivalTime() = GetWorldTotalMin();
 	pending.employment().endTime() = 13500;
@@ -8286,12 +8297,12 @@ static int RunDedicatedCoopResumeClassifierTests()
 	pending.employment().endTime() = 14100;
 	pendingArrival->uiTimeStamp = pending.deployment().arrivalTime() * NUM_SEC_IN_MIN;
 	GetJa2CampaignEventQueue().erase(pendingArrival);
-	inspect(State::Ineligible, "a missing delayed event prevents stationary pending-actor fallthrough");
+	inspect(State::EstablishedUnprovenCold, "a missing delayed event prevents stationary pending-actor fallthrough");
 	pending.roster().active() = FALSE;
 	pendingArrival = AddAdvancedStrategicEvent(ONETIME_EVENT,
 		EVENT_DELAYED_HIRING_OF_MERC, 2610 * NUM_SEC_IN_MIN, 2);
 	CHECK(pendingArrival != nullptr, "orphan-only fixture keeps a real delayed hire event");
-	inspect(State::Ineligible, "orphan delayed event alone prevents healthy stationary fallthrough with no active pending actor");
+	inspect(State::EstablishedUnprovenCold, "orphan delayed event alone prevents healthy stationary fallthrough with no active pending actor");
 	GetJa2CampaignEventQueue().clear();
 	(void)ReleaseJa2StrategicGroup(group);
 	gpGroupList = nullptr;

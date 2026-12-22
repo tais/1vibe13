@@ -11405,7 +11405,7 @@ require_ordered_fragments(dedicated_live_runtime_pump_slice
   "IneligibleRetryDelay")
 require_ordered_fragments(dedicated_live_runtime_pump_slice
   "Dedicated co-op starter resume/checkpoint/admission/launch ordering changed"
-  "InspectDedicatedCoopStarterCampaign()"
+  "InspectDedicatedCoopStarterCampaign(&starterEvidence)"
   "DedicatedCoopStarterCampaignState::UntouchedInitial"
   "PrepareDedicatedCoopStarterMission()"
   "DedicatedCoopStarterCampaignState::PreparedInitial"

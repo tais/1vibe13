@@ -3728,9 +3728,10 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		// A battle checkpoint is an established campaign by construction (it was
 		// saved from a running co-op battle); the classifier's worldless rule is
 		// the strategic resume's.
+		DedicatedCoopStarterCampaignEvidence starterEvidence;
 		const DedicatedCoopStarterCampaignState starterState = restoredBattle
 			? DedicatedCoopStarterCampaignState::EstablishedCold
-			: InspectDedicatedCoopStarterCampaign();
+			: InspectDedicatedCoopStarterCampaign(&starterEvidence);
 		bool rosterCheckpointRequired = false;
 		if (starterState ==
 			DedicatedCoopStarterCampaignState::UntouchedInitial)
@@ -3753,8 +3754,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 					DedicatedCoopStarterCampaignState::PreparedInitial &&
 				starterState !=
 					DedicatedCoopStarterCampaignState::EstablishedCold &&
-				starterState !=
-					DedicatedCoopStarterCampaignState::EstablishedStrategicCold) ||
+				!DedicatedCoopResumesPausedOnMap(starterState)) ||
 			impl_->entry != DedicatedCoopCampaignEntry::Resume)
 		{
 			std::fprintf(stderr,
@@ -3768,8 +3768,18 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		// Established ownership must not depend on DidGameJustStart,
 		// which can change while the initial helicopter's events are still pending.
 		if (starterState == DedicatedCoopStarterCampaignState::EstablishedCold ||
-			starterState == DedicatedCoopStarterCampaignState::EstablishedStrategicCold)
+			DedicatedCoopResumesPausedOnMap(starterState))
 			impl_->arrivalDecisions.enableEstablishedAimArrivals();
+		if (starterState == DedicatedCoopStarterCampaignState::EstablishedUnprovenCold)
+		{
+			std::printf("[dedicated] resumed paused on the map: mercs=%zu; in a squad=%zu; ready=%zu; travelling=%zu; "
+				"on the way in=%zu; dead=%zu; captured=%zu; other=%zu\n", starterEvidence.activePlayerMercs,
+				starterEvidence.validEstablishedRosterMercs, starterEvidence.validEstablishedMercs,
+				starterEvidence.travelingEstablishedMercs, starterEvidence.observedPendingHireActors,
+				starterEvidence.validCompletedDeadMercs, starterEvidence.observedPrisonerActors,
+				starterEvidence.unexpectedActivePlayerActors);
+			std::fflush(stdout);
+		}
 		// A restored battle keeps its world loaded, which passive preparation
 		// rightly refuses on the host; its view (world kind Tactical) was
 		// captured by the same saver, and every client validates it itself.
@@ -3797,8 +3807,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		{
 			return;
 		}
-		if (starterState ==
-			DedicatedCoopStarterCampaignState::EstablishedStrategicCold)
+		if (DedicatedCoopResumesPausedOnMap(starterState))
 		{
 			// A loaded checkpoint can retain an active compression rate. A
 			// traveling or wounded roster awaits an explicit time-leader request;
@@ -3806,8 +3815,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			StopTimeCompression();
 			PauseGame();
 		}
-		impl_->starterMission = restoredBattle ? StarterMissionState::WaitingForRestoredBattlePeer : starterState ==
-			DedicatedCoopStarterCampaignState::EstablishedStrategicCold
+		impl_->starterMission = restoredBattle ? StarterMissionState::WaitingForRestoredBattlePeer :
+			DedicatedCoopResumesPausedOnMap(starterState)
 			? StarterMissionState::StrategicIdle
 			: (starterState == DedicatedCoopStarterCampaignState::EstablishedCold
 				? StarterMissionState::WaitingForEstablishedCampaignReadyPeer

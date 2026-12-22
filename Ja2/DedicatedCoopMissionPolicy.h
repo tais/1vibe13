@@ -17,8 +17,18 @@ enum class DedicatedCoopStarterCampaignState : std::uint8_t
 	UntouchedInitial,
 	PreparedInitial,
 	EstablishedCold,
-	EstablishedStrategicCold
+	EstablishedStrategicCold,
+	// A running campaign that the strict proofs below do not cover. It resumes
+	// like EstablishedStrategicCold: paused on the map, no sector entered.
+	EstablishedUnprovenCold
 };
+
+inline constexpr bool DedicatedCoopResumesPausedOnMap(
+	DedicatedCoopStarterCampaignState state) noexcept
+{
+	return state == DedicatedCoopStarterCampaignState::EstablishedStrategicCold ||
+		state == DedicatedCoopStarterCampaignState::EstablishedUnprovenCold;
+}
 
 struct DedicatedCoopStarterCampaignEvidence
 {
@@ -74,6 +84,9 @@ inline constexpr bool ComputeDedicatedCoopStarterArrivalMinute(
 // validated arrival event for every roster member, and only an unambiguously
 // non-initial cold campaign follows the established tactical-launch policy or
 // the separately validated strategic-only roster policy below.
+// A running campaign is never refused for its roster: the server saved it while
+// it ran in that very state (everybody on an assignment, a doctor at home while
+// the squad travels, all dead, nobody hired), and refusing it ends the campaign.
 inline constexpr DedicatedCoopStarterCampaignState
 ClassifyDedicatedCoopStarterCampaign(
 	const DedicatedCoopStarterCampaignEvidence& evidence) noexcept
@@ -131,7 +144,7 @@ ClassifyDedicatedCoopStarterCampaign(
 			evidence.travelingEstablishedMercs > evidence.validEstablishedRosterMercs ||
 			evidence.validEstablishedMercs > evidence.validEstablishedRosterMercs -
 				evidence.travelingEstablishedMercs)
-			return DedicatedCoopStarterCampaignState::Ineligible;
+			return DedicatedCoopStarterCampaignState::EstablishedUnprovenCold;
 		return DedicatedCoopStarterCampaignState::EstablishedStrategicCold;
 	}
 	// Preserve established support for stationary mixed rosters (for example a
@@ -156,7 +169,7 @@ ClassifyDedicatedCoopStarterCampaign(
 	{
 		return DedicatedCoopStarterCampaignState::EstablishedStrategicCold;
 	}
-	return DedicatedCoopStarterCampaignState::Ineligible;
+	return DedicatedCoopStarterCampaignState::EstablishedUnprovenCold;
 }
 
 struct DedicatedCoopPendingAimHireEvidence

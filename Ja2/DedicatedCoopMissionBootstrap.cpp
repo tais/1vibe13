@@ -546,7 +546,8 @@ bool HireStarter(
 }
 
 DedicatedCoopStarterCampaignState
-InspectDedicatedCoopStarterCampaign() noexcept
+InspectDedicatedCoopStarterCampaign(
+	DedicatedCoopStarterCampaignEvidence* observed) noexcept
 {
 	try
 	{
@@ -670,6 +671,7 @@ InspectDedicatedCoopStarterCampaign() noexcept
 				++evidence.matchedPreparedEvents;
 		if (!evidence.gameJustStarted && !evidence.initialWorldTime)
 			InspectEstablishedPendingAimHires(evidence);
+		if (observed != nullptr) *observed = evidence;
 
 		return ClassifyDedicatedCoopStarterCampaign(evidence);
 	}
@@ -694,6 +696,8 @@ const char* DedicatedCoopStarterCampaignStateName(
 			return "established-cold";
 		case DedicatedCoopStarterCampaignState::EstablishedStrategicCold:
 			return "established-strategic-cold";
+		case DedicatedCoopStarterCampaignState::EstablishedUnprovenCold:
+			return "established-unproven-cold";
 	}
 	return "unknown";
 }

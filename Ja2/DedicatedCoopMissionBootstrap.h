@@ -56,11 +56,16 @@ struct DedicatedCoopMissionPreparationResult
 // prisoners in the configured Alma prison with exact quest/count/position
 // evidence, no live membership and confiscated inventory. A prisoner-only
 // surviving roster can resume paused without an unrelated pending hire.
-// Pending-only, vehicle, duty, later capture and partially rescued prisoner
-// cohorts remain unsupported by this extension.
-// No state, group, event, or clock is changed while classifying.
+// Every other running campaign (pending hires only, nobody hired, vehicles,
+// mercs on an assignment beside a traveling squad, later captures, or a group or
+// hire whose records disagree) is EstablishedUnprovenCold: it resumes paused on
+// the map as well. Ineligible is left for a contradictory initial campaign and
+// for a damaged actor repository or event queue.
+// No state, group, event, or clock is changed while classifying. `observed`
+// receives the counts the answer rests on, for the server's log.
 DedicatedCoopStarterCampaignState
-InspectDedicatedCoopStarterCampaign() noexcept;
+InspectDedicatedCoopStarterCampaign(
+	DedicatedCoopStarterCampaignEvidence* observed = nullptr) noexcept;
 
 const char* DedicatedCoopStarterCampaignStateName(
 	DedicatedCoopStarterCampaignState state) noexcept;

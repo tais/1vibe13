@@ -13550,3 +13550,20 @@ after the merc's own shot has hit.
 
 Test: `native_coop_remote_attack_completion`. Two battles fought after the change (D2, H13) were won, but neither
 case came up in them.
+
+### An ordinary save could be refused the next day
+
+The server saved the campaign, stopped cleanly, and refused the same save at the next start: "starter campaign state
+rejected: ineligible", exit 2. It happened with everybody on an assignment, with a doctor, a patient, a trainer or a dead
+merc at home while the squad travelled or a hire was on the way, with everybody dead, with nobody hired, and with prisoners
+of a later capture. The resume let only rosters through that it could prove in full, and the stop never asked. Builds up to
+alpha5 have this; the save itself is intact, and a newer server resumes it.
+
+A running campaign is never refused for its roster now. What the strict checks do not cover
+(`EstablishedUnprovenCold`) resumes like a travelling squad: paused on the map, no sector entered by itself. The server
+prints the counts ("resumed paused on the map: mercs=4; in a squad=3; ..."). Still refused: a brand-new campaign that
+contradicts itself, a save with a sector loaded that is not a battle, and a damaged list of people or events.
+
+Tests: `dedicated_coop_mission_bootstrap` (every one of these states), `ja2_headless_dedicated_coop_resume_classifier`,
+`native_coop_pending_hire_death`. Installed: `full_engine_coop_installed_duty_resume.py`, with one merc training and the
+others on the road, and with `--everybody` training.

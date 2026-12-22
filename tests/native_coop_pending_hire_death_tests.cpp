@@ -290,7 +290,7 @@ int main(int argc, char** argv)
 		case 10: dead.deployment().sectorX() = 0; break;
 		case 11: dead.employment().endTime() = -1; break;
 		}
-		inspect(State::Ineligible, "incomplete death, stale identity, unsafe deployment and retained UI cannot hide in dead cohort");
+		inspect(State::EstablishedUnprovenCold, "incomplete death, stale identity, unsafe deployment and retained UI cannot hide in dead cohort");
 		dead.status().flags() |= SOLDIER_DEAD; dead.assignment().current() = ASSIGNMENT_DEAD;
 		gMercProfiles[238].bMercStatus = MERC_IS_DEAD; dead.vitals().health() = 0;
 		dead.deployment().groupId() = 0; dead.deployment().betweenSectors() = FALSE;
@@ -299,13 +299,13 @@ int main(int argc, char** argv)
 		dead.deployment().sectorX() = 9; dead.employment().endTime() = contract;
 	}
 	CHECK(AddJa2StrategicSquadActor(3, deadId) == 0, "insert contradictory real live squad membership");
-	inspect(State::Ineligible, "completed dead actor cannot retain live squad membership");
+	inspect(State::EstablishedUnprovenCold, "completed dead actor cannot retain live squad membership");
 	CHECK(RemoveJa2StrategicSquadActor(3, deadId), "remove contradictory squad membership");
 	GROUP hidden{}; PLAYERGROUP hiddenMember{};
 	hidden.ubGroupID = 250; hidden.usGroupTeam = OUR_TEAM; hidden.ubGroupSize = 1;
 	hidden.pPlayerList = &hiddenMember; hiddenMember.actor = deadId; ++hiddenMember.actor.incarnation;
 	hiddenMember.ubProfileID = 238; hidden.next = gpGroupList; gpGroupList = &hidden;
-	inspect(State::Ineligible, "groupId zero cannot conceal a stale same-slot player group membership");
+	inspect(State::EstablishedUnprovenCold, "groupId zero cannot conceal a stale same-slot player group membership");
 	gpGroupList = hidden.next;
 	inspect(State::EstablishedStrategicCold, "removing contradictory metadata restores the unchanged valid cold campaign");
 	if (capture)
@@ -394,7 +394,7 @@ int main(int argc, char** argv)
 			case 15: gMercProfiles[21].ubMiscFlags |= PROFILE_MISC_FLAG_EPCACTIVE; break;
 			case 16: gMercProfiles[21].bMercStatus = MERC_IS_DEAD; break;
 			}
-			inspectPrisoner(State::Ineligible);
+			inspectPrisoner(State::EstablishedUnprovenCold);
 			// Restore fields changed by this negative case, without cloning an actor.
 			alive.assignment().current() = ASSIGNMENT_POW; alive.deployment().sectorX() = 13;
 			alive.deployment().strategicInsertionData() = 1000; alive.roster().inSector() = FALSE;
@@ -409,11 +409,11 @@ int main(int argc, char** argv)
 		}
 		CHECK(Representation(alive) == prisoner, "negative checks restore the actual native prisoner without reconstruction");
 		CHECK(AddJa2StrategicSquadActor(3, GetJa2TacticalEntityId(alive)) == 0, "insert contradictory prisoner squad membership");
-		inspectPrisoner(State::Ineligible);
+		inspectPrisoner(State::EstablishedUnprovenCold);
 		CHECK(RemoveJa2StrategicSquadActor(3, GetJa2TacticalEntityId(alive)), "remove contradictory prisoner membership");
 		inspectPrisoner(State::EstablishedStrategicCold);
 		otherPrisoner.deployment().strategicInsertionData() = 1000;
-		inspectPrisoner(State::Ineligible);
+		inspectPrisoner(State::EstablishedUnprovenCold);
 		otherPrisoner.deployment().strategicInsertionData() = 1001;
 		inspectPrisoner(State::EstablishedStrategicCold);
 		(void)ReleaseJa2TacticalEntity(otherPrisoner);
