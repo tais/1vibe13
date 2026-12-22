@@ -698,6 +698,15 @@ def run_smoke(arguments: argparse.Namespace, temporary_root: Path,
 
     environment = process_environment()
     first_port = free_loopback_port()
+    # A player may start before the server: the client waits for it.
+    first_client = supervisor.start(
+        "client-first",
+        client_command(executable, client_state, first_port),
+        run_roots["client-first"],
+        environment,
+    )
+    wait_for_marker(first_client, f"[co-op client] no server at 127.0.0.1:{first_port} yet",
+                    arguments.phase_timeout_seconds)
     server = supervisor.start(
         "server-create",
         server_command(executable, server_state, first_port, "new"),
@@ -711,13 +720,7 @@ def run_smoke(arguments: argparse.Namespace, temporary_root: Path,
         arguments.phase_timeout_seconds,
     )
 
-    print("installed lifecycle: campaign created; starting first client", flush=True)
-    first_client = supervisor.start(
-        "client-first",
-        client_command(executable, client_state, first_port),
-        run_roots["client-first"],
-        environment,
-    )
+    print("installed lifecycle: campaign created; the waiting client joins", flush=True)
     wait_for_marker(first_client, READY_MARKER, arguments.phase_timeout_seconds)
     print("installed lifecycle: first client Ready; checking restart", flush=True)
     credential_path, first_credential = credential_record(client_state)

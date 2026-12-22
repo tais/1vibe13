@@ -13528,3 +13528,13 @@ The whole campaign in one run (`ja2-coop-campaign-driver-klei3f9a`, `--counterat
 beaten, then on through F8, H13 and L11 to the palace, where she died after a 24-turn battle in her basement with no
 merc lost; both clients reported the campaign won and the server stopped with a clean checkpoint. Every battle on
 the way was won by the test host, as in the driver's other runs.
+
+### A player who started before the server was turned away
+
+The server hashes the installed data before it listens, about 40 seconds on the test Mac. A client started in that
+time got "connection attempt failed" and ended. It now says "no server at ... yet" and tries again every second, for
+at most three minutes (`Ja2/FullEngineCoopClientServerWait.h`); Ctrl+C still ends it. Only a refused connection is
+tried again: a server that answers wrongly ends the start at once, as before.
+
+Tests: `full_engine_coop_client_bootstrap_transport` (which results wait, and for how long). Installed: the process
+smoke starts its first client before the server.

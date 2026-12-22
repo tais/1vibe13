@@ -6,6 +6,7 @@
 #include "FullEngineCoopClientMessageLogPolicy.h"
 #include "FullEngineCoopClientOptions.h"
 #include "FullEngineCoopClientPresentationMapPlan.h"
+#include "FullEngineCoopClientServerWait.h"
 #include "GameContext.h"
 #include "types.h"
 #include "GameVersion.h"
@@ -637,56 +638,91 @@ bool FullEngineCoopClientRuntime::prepareEarly(
 		return false;
 	}
 
-	CoopSession::FullEngineCoopClientBootstrapTransport bootstrap;
-	CoopSession::FullEngineCoopClientBootstrapTransportConfiguration wire;
-	wire.serverEndpoint = ja2::mp::net::SdlNetEndpoint(
-		impl_->options.serverPort, impl_->options.serverHost.c_str());
-	const CoopSession::FullEngineCoopClientBootstrapTransportConnectResult
-		bootstrapConnected = bootstrap.connect(wire);
-	if (bootstrapConnected != CoopSession::
-		FullEngineCoopClientBootstrapTransportConnectResult::Success)
-	{
+	const auto cancelled = [&]() noexcept {
+		if (cancellationRequested == nullptr || !cancellationRequested())
+			return false;
 		impl_->fail(
-			FullEngineCoopClientRuntimeError::BootstrapConnectFailed,
-			"bootstrap.connect", BootstrapConnectResultName(bootstrapConnected));
-		return false;
-	}
-
+			FullEngineCoopClientRuntimeError::BootstrapCancelled,
+			"bootstrap.handshake", "cancelled by process termination request");
+		return true;
+	};
+	CoopSession::CoopCampaignBootstrapDescriptor descriptor;
+	const auto waitStarted = std::chrono::steady_clock::now();
+	bool waitAnnounced = false;
 	for (;;)
 	{
-		if (cancellationRequested != nullptr && cancellationRequested())
+		// One transport makes one attempt.
+		CoopSession::FullEngineCoopClientBootstrapTransport bootstrap;
+		CoopSession::FullEngineCoopClientBootstrapTransportConfiguration wire;
+		wire.serverEndpoint = ja2::mp::net::SdlNetEndpoint(
+			impl_->options.serverPort, impl_->options.serverHost.c_str());
+		const CoopSession::FullEngineCoopClientBootstrapTransportConnectResult
+			bootstrapConnected = bootstrap.connect(wire);
+		if (bootstrapConnected != CoopSession::
+			FullEngineCoopClientBootstrapTransportConnectResult::Success)
 		{
-			bootstrap.stop();
 			impl_->fail(
-				FullEngineCoopClientRuntimeError::BootstrapCancelled,
-				"bootstrap.handshake", "cancelled by process termination request");
+				FullEngineCoopClientRuntimeError::BootstrapConnectFailed,
+				"bootstrap.connect", BootstrapConnectResultName(bootstrapConnected));
 			return false;
 		}
-		bootstrap.poll();
-		const auto state = bootstrap.state();
-		if (state == CoopSession::
-			FullEngineCoopClientBootstrapTransportState::Complete)
+
+		bool complete = false;
+		for (;;)
+		{
+			if (cancelled())
+			{
+				bootstrap.stop();
+				return false;
+			}
+			bootstrap.poll();
+			const auto state = bootstrap.state();
+			complete = state == CoopSession::
+				FullEngineCoopClientBootstrapTransportState::Complete;
+			if (complete || state == CoopSession::
+					FullEngineCoopClientBootstrapTransportState::Failed ||
+				state == CoopSession::
+					FullEngineCoopClientBootstrapTransportState::Stopped)
+				break;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		if (complete)
+		{
+			if (!bootstrap.descriptor(descriptor) ||
+				!CoopSession::IsValidCoopCampaignBootstrapDescriptor(descriptor))
+			{
+				impl_->fail(
+					FullEngineCoopClientRuntimeError::DescriptorUnavailable,
+					"bootstrap.descriptor", "descriptor missing or invalid");
+				return false;
+			}
 			break;
-		if (state == CoopSession::
-				FullEngineCoopClientBootstrapTransportState::Failed ||
-			state == CoopSession::
-				FullEngineCoopClientBootstrapTransportState::Stopped)
+		}
+		if (!FullEngineCoopClientShouldWaitForServer(bootstrap.result(),
+			std::chrono::steady_clock::now() - waitStarted))
 		{
 			impl_->fail(FullEngineCoopClientRuntimeError::BootstrapFailed,
 				"bootstrap.handshake", BootstrapResultName(bootstrap.result()));
 			return false;
 		}
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	}
-
-	CoopSession::CoopCampaignBootstrapDescriptor descriptor;
-	if (!bootstrap.descriptor(descriptor) ||
-		!CoopSession::IsValidCoopCampaignBootstrapDescriptor(descriptor))
-	{
-		impl_->fail(
-			FullEngineCoopClientRuntimeError::DescriptorUnavailable,
-			"bootstrap.descriptor", "descriptor missing or invalid");
-		return false;
+		if (!waitAnnounced)
+		{
+			waitAnnounced = true;
+			std::fprintf(stderr,
+				"[co-op client] no server at %s:%u yet; trying again for up to %d minutes\n",
+				impl_->options.serverHost.c_str(),
+				static_cast<unsigned>(impl_->options.serverPort),
+				static_cast<int>(std::chrono::duration_cast<std::chrono::minutes>(
+					FullEngineCoopClientServerWait).count()));
+			std::fflush(stderr);
+		}
+		const auto retryAt = std::chrono::steady_clock::now() +
+			FullEngineCoopClientServerRetryInterval;
+		while (std::chrono::steady_clock::now() < retryAt)
+		{
+			if (cancelled()) return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
 	}
 
 	std::filesystem::path stateRoot;
