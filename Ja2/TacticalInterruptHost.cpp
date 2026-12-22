@@ -4,6 +4,7 @@
 #include "SoldierRepository.h"
 #include "TacticalWorldAdapter.h"
 
+#include "Animation Control.h"
 #include "Assignments.h"
 #include "Overhead.h"
 #include "Soldier macros.h"
@@ -221,6 +222,30 @@ void SettleJa2AbandonedInterrupt()
 		(void)TacticalActorRouteExecution::setOutOfActionPoints(*actor, true);
 		actor->animationIntent().clearFacingAnimation();
 		return;
+	}
+	SetJa2PendingInterrupt(DISABLED_INTERRUPT);
+}
+
+void DropJa2StrandedBeforeShotInterrupt(const TacticalActor& attacker) noexcept
+{
+	if (GetJa2PendingInterrupt() != BEFORESHOT_INTERRUPT) return;
+	const TacticalActor* const raiser = ResolveJa2PendingInterruptPlayerActor();
+	if (!raiser) return;
+	switch (raiser->animationPlayback().state())
+	{
+	case READY_RIFLE_PRONE:
+		break;
+	// Hit while aiming, a merc raises the weapon again: here the 498 is still to come.
+	case READY_RIFLE_STAND:
+	case READY_RIFLE_CROUCH:
+	case READY_DUAL_STAND:
+	case READY_DUAL_CROUCH:
+	case READY_DUAL_PRONE:
+	case READY_ALTERNATIVE_STAND:
+		return;
+	default:
+		if (raiser != &attacker) return;
+		break;
 	}
 	SetJa2PendingInterrupt(DISABLED_INTERRUPT);
 }

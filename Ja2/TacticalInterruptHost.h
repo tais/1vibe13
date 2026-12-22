@@ -77,6 +77,14 @@ bool IsJa2PendingInterruptActorOut() noexcept;
 // player. Resolves it for the merc who paid, or drops it when nobody reacts.
 void SettleJa2AbandonedInterrupt();
 
+// Stock resolves a before-shot interrupt while the weapon comes up (animation
+// code 498), but READY_RIFLE_PRONE has no 498: what a prone merc raises there
+// stays, unless the shot raises its own. At the end of an attack this drops it
+// when it is the attacker's, or that of a merc still in READY_RIFLE_PRONE. Stock
+// grants nobody an interrupt there either, and what the enemy saw stays counted.
+// One that a 498 still has to resolve is left alone.
+void DropJa2StrandedBeforeShotInterrupt(const TacticalActor& attacker) noexcept;
+
 // Native TeamTurns lifecycle hooks.
 void NotifyJa2TacticalInterruptStarted() noexcept;
 void NotifyJa2TacticalInterruptCleared() noexcept;

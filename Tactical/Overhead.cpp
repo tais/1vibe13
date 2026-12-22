@@ -10070,6 +10070,10 @@ static TacticalActor *InternalReduceAttackBusyCount( )
     // SANDRO - if pending interrupt flag was set for after-shot type of interupt, try to resolve it now
     if ( UsingImprovedInterruptSystem() )
     {
+        // What a prone merc raised with the weapon has no resolve point. Stock lets it lie; here every
+        // order of both players would wait for it.
+        if ( gfDedicatedServer && GetJa2TacticalCurrentTeam() == gbPlayerNum )
+            DropJa2StrandedBeforeShotInterrupt( *pSoldier );
         if ( ResolvePendingInterrupt( pSoldier, AFTERSHOT_INTERRUPT ) )
         {
             pSoldier->animationIntent().clearFacingAnimation();

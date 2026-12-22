@@ -13404,9 +13404,12 @@ Each merc of the fight fixture's squad carries a locksmith's kit, and the test p
 did not open (stock refuses the pick to a merc without a kit; the player then goes back to the boot). The stock
 door menu's pick is proven on the server by `full_engine_coop_installed_door_actions.py`.
 
-Known small hitch, not fixed: once or twice in a fight a merc readies a weapon at the start of a battle (or after
-a shot) and stock's before-shot interrupt (`BEFORESHOT_INTERRUPT`) or a movement interrupt stays pending; the
-server settles it after 3 seconds ("interrupt left pending"), and in those seconds the players' orders are refused.
+A small hitch of these fights, explained since: once or twice in a fight stock's before-shot interrupt
+(`BEFORESHOT_INTERRUPT`) stayed pending and the players' orders were refused until the server settled it after 3
+seconds ("interrupt left pending"). It came from a prone merc who had to turn to shoot: see "A prone merc who had to
+turn to shoot held up both players" below. A movement interrupt could be left too, by a merc who collapses in mid-step;
+the server now settles that one at once (see "A merc who goes down in mid-step no longer holds up the players for 3
+seconds" below).
 
 ### A merc who bled to death stopped the server
 
@@ -13545,7 +13548,8 @@ smoke starts its first client before the server.
 An action raises an interrupt that stock resolves when the action ends. A merc who collapses or is badly hurt halfway
 never gets there, and the server's safety net only settled it after 3 seconds. It now settles it at once
 (`IsJa2PendingInterruptActorOut`); a merc on their feet still gets the 3 seconds. The log line now also names the
-merc's animation and action points: an interrupt before a shot (kind 5) has been left pending too, cause not known yet.
+merc's animation and action points: an interrupt before a shot (kind 5) has been left pending too. Its
+cause and its fix are in "A prone merc who had to turn to shoot held up both players" below.
 All saved battle logs together hold 5 of the first kind and 11 of the second; the logs read of the second show it just
 after the merc's own shot has hit.
 
@@ -13646,3 +13650,30 @@ campaign map, on a server without a loaded sector and in single player nothing c
 Tests: `native_coop_head_miner` calls the stock function in all four cases and looks at the queued words and the screen
 switch. Negative control: with `if ( fForceMapscreen )` as before the first case fails. Not tested: no installed probe
 has a mine run low while a squad is in a sector. The same switch in `InitPreBattleInterface` is not touched here.
+
+### A prone merc who had to turn to shoot held up both players
+
+A merc who lies prone and shoots at something to the side gets up, turns, lies down again and fires. Now and then the
+players' orders were then refused for 3 seconds ("interrupt left pending ... kind=5", 11 times in the saved battle
+logs). Raising a weapon before an enemy's eyes raises stock's before-shot interrupt, and the script that raises it
+resolves it (animation code 498), except one: `READY_RIFLE_PRONE` has no 498. When an enemy still sees the shot, the
+shot's own interrupt takes its place and the end of the attack resolves that. An enemy at the edge of sight loses the
+merc as they lie flat, and then the first one stayed.
+
+Stock leaves it lying in single player too. It grants nobody an interrupt at the end of that attack, and it refuses no
+order for it: the next interrupt overwrites it, a later shot in the same turn uses it up, or the change of turn clears
+it. In co-op a pending interrupt holds every order. So the co-op server drops it at the end of the attack and does not
+resolve it, which would give the enemy an interrupt that stock does not give there. What the enemy saw of the merc
+stays counted towards their next one, as in stock. It is dropped only where its own action can resolve it no more
+(`DropJa2StrandedBeforeShotInterrupt`): when the merc whose attack ended raised it, or when the merc who did is in
+`READY_RIFLE_PRONE`. A merc who raises a weapon standing or crouched, say after a teammate's bullet hit them while they
+aimed, keeps theirs for the 498 to come. Single player is unchanged.
+
+By the code this also covers a gun that jams on such a shot, which leaves the same interrupt with the enemy still
+watching. A shot called off between the raising of the weapon and the first round is still left to the 3 seconds.
+
+Tests: `native_coop_remote_attack_completion --attack-lifecycle` (a prone shot nobody sees, the state a jam leaves
+behind, a prone merc the shot hit; and what has to stay: another merc's and the shooter's own while a 498 is still to
+come, and single player's). Not tested: the installed game, and a real jam. That the enemy loses sight just before the shot is read from the code and the distances
+in the logs (20 to 27 tiles in nine of the ten cases measured; one at 13 is not explained by that alone), and no saved
+log shows the jam.
