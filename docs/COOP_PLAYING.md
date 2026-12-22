@@ -42,8 +42,9 @@ First the server:
 - `--dedicated-coop-bind=0.0.0.0` lets other computers join. Leave it out when everybody plays on the same one.
 - The server opens no window. It writes what happens to its terminal, so keep that open.
 
-**Wait until the server says "admission listening".** That can take a minute; a player who starts earlier is turned
-away and has to start again. Then each player, with the server's address:
+The server is ready once it says "admission listening", which can take a minute. Players may start earlier: the game
+then waits up to three minutes for the server. In alpha5 and older it gives up at once, so wait there. Each player
+starts with the server's address:
 
 ```bash
 ./JA2_ENGLISH --coop-client --coop-server=192.168.1.50 \

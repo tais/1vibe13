@@ -180,7 +180,7 @@ that holds `Ja2.ini`:
   --campaign=our-campaign --campaign-action=new --campaign-seed=12345 \
   --dedicated-state-dir=$HOME/ja2-coop-server --dedicated-coop-bind=0.0.0.0
 
-# each player, once the server says "admission listening"
+# each player
 # (mkdir -m 700 ~/ja2-coop-client)
 ./JA2_ENGLISH --coop-client --coop-server=192.168.1.50 \
   --coop-state-dir=$HOME/ja2-coop-client
