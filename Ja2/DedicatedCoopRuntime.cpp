@@ -3889,12 +3889,19 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			GetJa2PendingTacticalCombatActions() == 0 &&
 			CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Resolving;
 		const bool busy = pending && ObserveJa2PendingInterruptActorBusy();
-		if (impl_->interruptStall.observe(pending && !busy, Clock::now(), InterruptStallLimit))
+		// A merc who went down in the middle of a step will not finish it.
+		const bool out = pending && IsJa2PendingInterruptActorOut();
+		if (impl_->interruptStall.observe(pending && !busy, Clock::now(), InterruptStallLimit) || out)
 		{
 			const TacticalEntityId actor = GetJa2PendingInterruptActor();
-			std::printf("[dedicated] interrupt left pending for 3 s on the players' turn; settled: kind=%u actor=%u:%u\n",
+			const TacticalActor* const merc = ResolveJa2PendingInterruptPlayerActor();
+			std::printf("[dedicated] interrupt left pending %s on the players' turn; settled: kind=%u actor=%u:%u "
+				"animation=%d pending-animation=%d ap=%d\n", out ? "by a merc who is down" : "for 3 s",
 				static_cast<unsigned>(GetJa2PendingInterrupt()), static_cast<unsigned>(actor.slot),
-				static_cast<unsigned>(actor.incarnation));
+				static_cast<unsigned>(actor.incarnation),
+				merc ? static_cast<int>(merc->animationPlayback().state()) : -1,
+				merc ? static_cast<int>(merc->animationIntent().pendingAnimation()) : -1,
+				merc ? static_cast<int>(merc->actionPoints().current()) : -1);
 			std::fflush(stdout);
 			SettleJa2AbandonedInterrupt();
 		}

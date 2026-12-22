@@ -13538,3 +13538,15 @@ tried again: a server that answers wrongly ends the start at once, as before.
 
 Tests: `full_engine_coop_client_bootstrap_transport` (which results wait, and for how long). Installed: the process
 smoke starts its first client before the server.
+
+### A merc who goes down in mid-step no longer holds up the players for 3 seconds
+
+An action raises an interrupt that stock resolves when the action ends. A merc who collapses or is badly hurt halfway
+never gets there, and the server's safety net only settled it after 3 seconds. It now settles it at once
+(`IsJa2PendingInterruptActorOut`); a merc on their feet still gets the 3 seconds. The log line now also names the
+merc's animation and action points: an interrupt before a shot (kind 5) has been left pending too, cause not known yet.
+All saved battle logs together hold 5 of the first kind and 11 of the second; the logs read of the second show it just
+after the merc's own shot has hit.
+
+Test: `native_coop_remote_attack_completion`. Two battles fought after the change (D2, H13) were won, but neither
+case came up in them.

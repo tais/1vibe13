@@ -866,6 +866,11 @@ int main(int argc, char** argv)
             shooter.position().direction() = shooter.position().direction() == NORTH ? EAST : NORTH;
             CHECK(ObserveJa2PendingInterruptActorBusy() && !ObserveJa2PendingInterruptActorBusy(),
                 "a merc who turns is still about it");
+            CHECK(!IsJa2PendingInterruptActorOut(), "a merc on their feet may still finish the action");
+            const auto standing = shooter.collapseState();
+            shooter.collapseState().collapse();
+            CHECK(IsJa2PendingInterruptActorOut(), "a merc who collapsed in mid-step will not finish it");
+            shooter.collapseState() = standing;
             SettleJa2AbandonedInterrupt();
             CHECK(GetJa2PendingInterrupt() == DISABLED_INTERRUPT &&
                 CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::None,
