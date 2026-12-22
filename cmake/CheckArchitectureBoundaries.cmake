@@ -4006,7 +4006,7 @@ require_ordered_fragments(dedicated_live_boot_prepare_slice
   "return {}")
 
 set(dedicated_live_boot_open_marker
-  "DedicatedCampaignBootResult DedicatedCampaignBoot::openCampaign(\n\tconst DedicatedCampaignRuntimeFingerprint& runtimeFingerprint,\n\tconst DedicatedCampaignContentManifestSha256&\n\t\tcontentManifestSha256) noexcept")
+  "DedicatedCampaignBootResult DedicatedCampaignBoot::openCampaign(\n\tconst DedicatedCampaignRuntimeFingerprint& runtimeFingerprint,\n\tconst DedicatedCampaignContentManifestSha256&\n\t\tcontentManifestSha256,\n\tconst DedicatedCampaignContentManifestSha256&\n\t\tolderContentManifestSha256) noexcept")
 extract_brace_bounded_slice(dedicated_live_boot_code
   "${dedicated_live_boot_open_marker}" dedicated_live_boot_open_slice
   "Cannot bound dedicated campaign late open")
@@ -4018,6 +4018,10 @@ require_ordered_fragments(dedicated_live_boot_open_slice
   "identity.contentManifestSha256 = contentManifestSha256"
   "identity.campaignSeed = campaignSeed_"
   "store_->resume(identity) : store_->create(identity)"
+  "opened == DedicatedCampaignStoreError::IncompatibleManifest &&"
+  "!ZeroDigest(olderContentManifestSha256)"
+  "identity.contentManifestSha256 = olderContentManifestSha256"
+  "opened = store_->resume(identity)"
   "SameIdentity(openedState->identity, identity)"
   "resume && !saveAdapter_->materializeCheckpoint("
   "backend_->checkpointPath(openedState->activeSlot)"
@@ -4199,7 +4203,7 @@ foreach(dedicated_live_content_header_contract IN ITEMS
 endforeach()
 
 set(dedicated_live_content_compute_marker
-  "DedicatedContentManifestError ComputeDedicatedContentManifest(\n\tconst std::vector<DedicatedContentManifestOccurrence>& occurrences,\n\tDedicatedContentManifestSha256& digest) noexcept")
+  "DedicatedContentManifestError ComputeDedicatedContentManifest(\n\tconst std::vector<DedicatedContentManifestOccurrence>& occurrences,\n\tDedicatedContentManifestSha256& digest,\n\tstd::vector<DedicatedContentManifestFolder>* folders,\n\tDedicatedContentManifestSha256* olderDigest) noexcept")
 extract_brace_bounded_slice(dedicated_live_content_code
   "${dedicated_live_content_compute_marker}"
   dedicated_live_content_compute_slice
@@ -4226,11 +4230,15 @@ require_ordered_fragments(dedicated_live_content_compute_slice
   "for (const std::string& writablePath : writablePaths)"
   "selected.find(writablePath) != selected.end()"
   "DedicatedContentManifestError::WritableShadow"
+  "BeginManifest(manifest, selected.size() - systemFiles)"
   "for (const auto& entry : selected)"
+  "if (entry.second.operatingSystemFile)"
+  "continue;"
+  "UpdatePath(manifest, entry.first)"
   "HashSelectedFile(")
 
 set(dedicated_live_content_vfs_marker
-  "DedicatedContentManifestError ComputeDedicatedContentManifestFromVfs(\n\tvfs::CVirtualFileSystem& fileSystem,\n\tDedicatedContentManifestSha256& digest) noexcept")
+  "DedicatedContentManifestError ComputeDedicatedContentManifestFromVfs(\n\tvfs::CVirtualFileSystem& fileSystem,\n\tDedicatedContentManifestSha256& digest,\n\tstd::vector<DedicatedContentManifestFolder>* folders,\n\tDedicatedContentManifestSha256* olderDigest) noexcept")
 extract_brace_bounded_slice(dedicated_live_content_code
   "${dedicated_live_content_vfs_marker}" dedicated_live_content_vfs_slice
   "Cannot bound dedicated VFS content-manifest adapter")
@@ -4250,7 +4258,9 @@ require_ordered_fragments(dedicated_live_content_vfs_slice
   "DedicatedContentManifestMaximumTotalPathBytes -"
   "logicalPath.size()"
   "encounteredPathBytes += logicalPath.size()"
+  "const bool systemFile = IsOperatingSystemFile(normalized)"
   "IsExactRuntimeOutputPath(normalized)"
+  "(systemFile && (!olderDigest || current->cWritable))"
   "UnderExclusiveVirtualLocation(fileSystem, base->getPath())"
   "continue"
   "current->cWritable"
@@ -4259,10 +4269,10 @@ require_ordered_fragments(dedicated_live_content_vfs_slice
   "base->implementsWritable()"
   "vfs::tReadableFile::cast(base)"
   "new VfsReader(*readable)"
-  "readOnlyLayer, false, logicalPath, reader.get()"
+  "readOnlyLayer, false, logicalPath, reader.get(), systemFile"
   "readers.push_back(std::move(reader))"
   "++readOnlyLayer"
-  "ComputeDedicatedContentManifest(occurrences, digest)")
+  "occurrences, digest, folders, olderDigest)")
 
 set(dedicated_live_content_exclusive_marker
   "bool UnderExclusiveVirtualLocation(vfs::CVirtualFileSystem& fileSystem,\n\tconst vfs::Path& filePath) noexcept")
@@ -4297,7 +4307,9 @@ foreach(dedicated_live_content_test_contract IN ITEMS
     "TestRealVfsReadOnlyOverlay()"
     "TestRealVfsWritableShadowFailsClosed()"
     "TestRealVfsExclusiveRuntimeNamespacesAreNotContent()"
-    "TestRealVfsExactRuntimeFileExclusionIsNarrow()")
+    "TestRealVfsExactRuntimeFileExclusionIsNarrow()"
+    "TestRealVfsOperatingSystemFilesAreNotContent()"
+    "TestTheDigestOlderBuildsMade()")
   string(FIND "${dedicated_live_content_test_code}"
     "${dedicated_live_content_test_contract}"
     dedicated_live_content_test_contract_position)
@@ -11338,7 +11350,8 @@ require_ordered_fragments(dedicated_live_runtime_manifest_capture_slice
   "impl_->fatal"
   "impl_->contentManifestCaptured"
   "getVFS()"
-  "ComputeDedicatedContentManifestFromVfs(*fileSystem, content)"
+  "ComputeDedicatedContentManifestFromVfs("
+  "*fileSystem, content, &folders, &impl_->olderContentManifest)"
   "manifestResult != DedicatedContentManifestError::None"
   "DedicatedContentManifestErrorName(manifestResult)"
   "DedicatedCoopRuntimeError::ContentManifestFailed"
@@ -11358,6 +11371,7 @@ require_ordered_fragments(dedicated_live_runtime_open_slice
   "context.runtime().compatibilityFingerprint()"
   "impl_->boot.openCampaign("
   "CampaignFingerprint(fingerprint), impl_->contentManifest"
+  "impl_->olderContentManifest)"
   "impl_->boot.entry()"
   "impl_->admissionFingerprint = AdmissionFingerprint(fingerprint)"
   "context.packages().activeCampaign()"
@@ -12244,11 +12258,10 @@ extract_brace_bounded_slice(dedicated_live_client_scratch_code
   dedicated_live_credential_campaign_binding_slice
   "Cannot bound reconnect credential campaign binding")
 require_ordered_fragments(dedicated_live_credential_campaign_binding_slice
-  "Persisted credential compatibility must keep the exact protocol and campaign/content binding (the release may change between sessions)"
+  "Persisted credential compatibility must keep the exact protocol and campaign binding (the release, and how it counts the game files, may change between sessions)"
   "left.protocolVersion == right.protocolVersion &&"
   "left.campaignSeed == right.campaignSeed"
-  "left.campaignIdentitySha256 == right.campaignIdentitySha256"
-  "left.contentManifestSha256 == right.contentManifestSha256")
+  "left.campaignIdentitySha256 == right.campaignIdentitySha256")
 
 # Players of two releases refuse each other: the co-op admission fingerprint on
 # both sides carries the release label (Ja2/CoopAdmissionFingerprint.h).
@@ -12616,7 +12629,7 @@ require_ordered_fragments(dedicated_live_client_manifest_capture_slice
   "impl_->composition"
   "impl_->contentManifestCaptured"
   "getVFS()"
-  "ComputeDedicatedContentManifestFromVfs(*fileSystem, content)"
+  "ComputeDedicatedContentManifestFromVfs(*fileSystem, content, &folders)"
   "manifestResult != DedicatedContentManifestError::None"
   "DedicatedContentManifestErrorName(manifestResult)"
   "FullEngineCoopClientRuntimeError::ContentManifestFailed"

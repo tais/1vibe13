@@ -3317,6 +3317,9 @@ struct DedicatedCoopRuntime::Impl
 			CoopSession::FullEngineCoopCampaignSyncServerResult::Success;
 	CoopSession::RuntimeCompatibilityFingerprint admissionFingerprint;
 	CoopSession::ContentManifestSha256 contentManifest{};
+	// What builds up to alpha5 made of the same files; only a campaign started
+	// with it is compared with it, and no client hears of it.
+	DedicatedContentManifestSha256 olderContentManifest{};
 	CoopSession::CoopCampaignIdentitySha256 campaignIdentity{};
 	std::array<CoopSession::PeerIdentity,
 		CoopSession::MaximumCoopTacticalSessionPeers> worldParticipants{};
@@ -3539,8 +3542,10 @@ bool DedicatedCoopRuntime::captureContentManifestAfterPackageMount() noexcept
 	}
 	vfs::CVirtualFileSystem* const fileSystem = getVFS();
 	DedicatedContentManifestSha256 content{};
+	std::vector<DedicatedContentManifestFolder> folders;
 	const DedicatedContentManifestError manifestResult = fileSystem
-		? ComputeDedicatedContentManifestFromVfs(*fileSystem, content)
+		? ComputeDedicatedContentManifestFromVfs(
+			*fileSystem, content, &folders, &impl_->olderContentManifest)
 		: DedicatedContentManifestError::SourceFailure;
 	if (manifestResult != DedicatedContentManifestError::None)
 	{
@@ -3552,6 +3557,11 @@ bool DedicatedCoopRuntime::captureContentManifestAfterPackageMount() noexcept
 			DedicatedContentManifestErrorName(manifestResult));
 		return false;
 	}
+	// A client with other game files refuses by itself, and the server never
+	// hears why. So the list to compare with is written here, once.
+	std::printf("%s", DescribeDedicatedContentManifest(
+		"[dedicated]", content, folders).c_str());
+	std::fflush(stdout);
 	std::copy(content.begin(), content.end(), impl_->contentManifest.begin());
 	impl_->contentManifestCaptured = true;
 	return true;
@@ -3572,7 +3582,8 @@ bool DedicatedCoopRuntime::openCampaignAfterBootstrap(
 	const RuntimeCompatibilityFingerprint fingerprint =
 		context.runtime().compatibilityFingerprint();
 	impl_->campaignResult = impl_->boot.openCampaign(
-		CampaignFingerprint(fingerprint), impl_->contentManifest);
+		CampaignFingerprint(fingerprint), impl_->contentManifest,
+		impl_->olderContentManifest);
 	if (!impl_->campaignResult)
 	{
 		impl_->fail(DedicatedCoopRuntimeError::CampaignOpenFailed,
@@ -3591,6 +3602,16 @@ bool DedicatedCoopRuntime::openCampaignAfterBootstrap(
 			"campaign.open-entry",
 			"opened campaign does not match requested create/resume action");
 		return false;
+	}
+	const DedicatedCampaignStoreState* const openedCampaign =
+		impl_->boot.campaignState();
+	if (openedCampaign && openedCampaign->identity.contentManifestSha256 !=
+		impl_->contentManifest)
+	{
+		std::printf("[dedicated] this campaign was started in an older release that counted the computer's own "
+			"hidden files (.DS_Store, Thumbs.db, desktop.ini, ._*) as game files: leave the ones in Data and "
+			"Data-1.13 as they are\n");
+		std::fflush(stdout);
 	}
 	impl_->admissionFingerprint = AdmissionFingerprint(fingerprint);
 	if (!CoopSession::ComputeCoopCampaignIdentitySha256(
@@ -4763,6 +4784,7 @@ bool DedicatedCoopRuntime::shutdownAtCommittedBoundary(
 	}
 	impl_->admissionConfigured = false;
 	impl_->contentManifest = {};
+	impl_->olderContentManifest = {};
 	impl_->contentManifestCaptured = false;
 	impl_->sessionEpoch = 0;
 	return impl_->detachTacticalComposition();

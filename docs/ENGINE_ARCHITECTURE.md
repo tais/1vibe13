@@ -1529,8 +1529,10 @@ the engine must not contain SDL types in its public domain model.
   captures and caches installed-content identity after package mounting and
   before legacy cache writes; a failure unwinds the active package subsystem.
   It validates and counts every occurrence before omitting exclusive VFS
-  runtime directories and the separately allowlisted exact root-level
-  `Strategic Decisions.txt` and `DebugMessage.txt` logger outputs, accepts
+  runtime directories, the separately allowlisted exact root-level
+  `Strategic Decisions.txt` and `DebugMessage.txt` logger outputs, and the
+  files an operating system adds to folders by itself
+  (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`), accepts
   case-only spellings across different read-only layers as normalized overlays
   selected by the smallest layer, and rejects
   same-layer ambiguity/duplicates or any remaining writable shadow. Late open

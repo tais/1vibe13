@@ -27,6 +27,7 @@
 #include <new>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -795,8 +796,9 @@ bool FullEngineCoopClientRuntime::captureContentManifestAfterPackageMount()
 	}
 	vfs::CVirtualFileSystem* const fileSystem = getVFS();
 	DedicatedContentManifestSha256 content{};
+	std::vector<DedicatedContentManifestFolder> folders;
 	const DedicatedContentManifestError manifestResult = fileSystem
-		? ComputeDedicatedContentManifestFromVfs(*fileSystem, content)
+		? ComputeDedicatedContentManifestFromVfs(*fileSystem, content, &folders)
 		: DedicatedContentManifestError::SourceFailure;
 	if (manifestResult != DedicatedContentManifestError::None)
 	{
@@ -810,6 +812,13 @@ bool FullEngineCoopClientRuntime::captureContentManifestAfterPackageMount()
 	}
 	if (content != impl_->descriptor.contentManifestSha256)
 	{
+		std::fprintf(stderr,
+			"%s[co-op client] the server has other game files (check %s); compare "
+			"this list with the one its terminal showed when it started\n",
+			DescribeDedicatedContentManifest(
+				"[co-op client]", content, folders).c_str(),
+			DedicatedContentManifestShortDigest(
+				impl_->descriptor.contentManifestSha256).data());
 		impl_->fail(FullEngineCoopClientRuntimeError::CompatibilityMismatch,
 			"content-manifest.compare", "installed content differs from server");
 		return false;

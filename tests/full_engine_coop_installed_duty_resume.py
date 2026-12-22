@@ -13,6 +13,11 @@ Before EstablishedUnprovenCold the resumed server ended with "starter campaign
 state rejected: ineligible" and the campaign was over: an older server
 executable is the negative control.
 
+--earlier-build DIR plays the first evening with the fixture and client of an
+older build from DIR: a campaign goes on after an upgrade. Where the installed
+folders hold files the operating system puts there (.DS_Store), a build that
+counted them as game files is recognized by its digest.
+
 Seeded victory only; queued Screen input, not physical OS input or painted
 pixels.
 """
@@ -42,6 +47,7 @@ CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
 A9 = [9, 1]
 TIME_FIVE_MINUTES = 2
 CLOCK_SECONDS = 10 * 60
+OLDER_DIGEST = "[dedicated] this campaign was started in an older release that counted the computer's own hidden files"
 RESUMED = re.compile(r"\[dedicated\] resumed paused on the map: mercs=(?P<mercs>\d+); in a squad=(?P<squad>\d+); "
                      r"ready=(?P<ready>\d+); travelling=(?P<travelling>\d+); on the way in=(?P<hires>\d+); "
                      r"dead=(?P<dead>\d+); captured=(?P<captured>\d+); other=(?P<other>\d+)")
@@ -53,6 +59,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
     parser.add_argument("--timeout-seconds", type=float, default=300)
+    parser.add_argument("--earlier-build", type=Path, help="folder with the fixture and client of the first evening")
     parser.add_argument("--everybody", action="store_true", help="give every merc the assignment; nobody travels")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
@@ -106,6 +113,8 @@ def main(argv=None):
     fixture, client_exe = (path.resolve(strict=True) for path in (args.fixture_executable, args.client_executable))
     if fixture.name != "full_engine_coop_installed_entry":
         raise SmokeFailure("the duty resume probe requires the test-only host")
+    before_fixture, before_client = (args.earlier_build.resolve(strict=True) / path.name for path in (fixture, client_exe)) \
+        if args.earlier_build else (fixture, client_exe)
     installed = args.installed_data_root.resolve(strict=True)
     ja2_ini, configuration = selected_configuration(installed)
     roots = installed_content_roots(installed)
@@ -123,10 +132,10 @@ def main(argv=None):
     timeout = args.timeout_seconds
     try:
         port = free_loopback_port()
-        server = supervisor.start("server", server_command(fixture, run / "server-state", port, "new"), run / "server",
+        server = supervisor.start("server", server_command(before_fixture, run / "server-state", port, "new"), run / "server",
                                   dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory"))
         wait_for_marker(server, f"[dedicated] co-op campaign created; admission listening on 127.0.0.1:{port}", timeout)
-        clients = [supervisor.start(name, client_command(client_exe, run / f"{name}-state", port), run / name,
+        clients = [supervisor.start(name, client_command(before_client, run / f"{name}-state", port), run / name,
                                     environment, driven=True) for name in ("client-a", "client-b")]
         wait_for_markers([(clients[0], READY_MARKER), (clients[1], READY_MARKER), (server, TACTICAL_SERVER_MARKER),
                           (clients[0], TACTICAL_PRESENTATION_READY_MARKER),
@@ -174,6 +183,7 @@ def main(argv=None):
                                   run / "server", dict(environment, JA2_COOP_ENTRY_TEST_MODE="plain-resume"))
         wait_for_marker(server, f"[dedicated] co-op campaign resumed; admission listening on 127.0.0.1:{port}", timeout)
         evidence["resumed"] = resumed_counts(log_text(server))
+        evidence["older_digest"] = OLDER_DIGEST in log_text(server)
         if evidence["resumed"] != expected_counts(len(before), len(chosen)):
             raise SmokeFailure(f"the resumed server counted {evidence['resumed']}, not {len(chosen)} of {len(before)} on duty")
         clients = [supervisor.start(f"{name}-resumed", client_command(client_exe, run / f"{name}-state", port),
@@ -203,6 +213,8 @@ def main(argv=None):
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)
+        if args.earlier_build and not evidence["older_digest"]:
+            print("Note: both builds made the same digest of the game files.", flush=True)
         evidence["passed"] = True
         print(f"PASS: the save with {len(chosen)} of {len(before)} mercs on an assignment"
               f"{'' if args.everybody else ' and the others on the road'} resumed paused on the map; both clients came back to "

@@ -142,6 +142,18 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 
 - **A player cannot join:** compare the release and the game files first, then the address, the port and the
   computer's firewall.
+- **"The server has other game files":** the terminal of the player who was refused lists the game files by folder,
+  with a short check for each. The server's terminal showed such a list when it started. Read them to each other:
+  where the check of a folder differs, a file in it is different, missing or extra. Hidden files that the computer
+  puts into folders by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`, and names that start with `._`) do not count.
+- **The same in alpha5 and older:** there the game only says "SGP startup rejected by co-op installed content
+  manifest", and those hidden files do count. Before a new campaign, delete them on every computer. Once a campaign
+  has begun, do not touch the server's files: copy its `Data` and `Data-1.13`, hidden files included, to the other
+  computers. Without those files the server refuses to go on with the campaign.
+- **The server will not go on with a campaign ("incompatible campaign manifest"):** a campaign needs the game files
+  it was started with. Compare the server's list with the one from an earlier start, if you still have it. A campaign
+  started in alpha5 or older also needs the hidden files that were in `Data` and `Data-1.13` then: do not delete them,
+  and do not open those folders in the Finder. Campaigns started with a newer release do not have this.
 - **macOS will not open the game:** the builds are not signed by Apple. Run
   `xattr -dr com.apple.quarantine JA2_ENGLISH.app` once in the game's folder.
 - **The server refuses its folder:** it must belong to you and be closed to others (`chmod 700`).

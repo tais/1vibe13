@@ -276,15 +276,16 @@ private:
 // may differ: it carries the release label (CoopAdmissionFingerprint), and a
 // server upgraded between two sessions is a restart like any other. The
 // admission has already refused a client whose release differs from the
-// server's.
+// server's. The same goes for the digest of the game files: this client has
+// just compared its own with the server's, and a newer release may count them
+// another way.
 bool SameCampaignBindingAcrossSessions(
 	const CoopCampaignBootstrapDescriptor& left,
 	const CoopCampaignBootstrapDescriptor& right) noexcept
 {
 	return left.protocolVersion == right.protocolVersion &&
 		left.campaignSeed == right.campaignSeed &&
-		left.campaignIdentitySha256 == right.campaignIdentitySha256 &&
-		left.contentManifestSha256 == right.contentManifestSha256;
+		left.campaignIdentitySha256 == right.campaignIdentitySha256;
 }
 
 bool EncodeReconnectCredentialRecord(

@@ -477,9 +477,10 @@ will revive them:
   The normal `JA2 --coop-client` path now composes pre-random/VFS bootstrap,
   private scratch, and a separate rollback-safe post-package/pre-legacy
   installed-content manifest subsystem. It validates and counts every VFS
-  occurrence before omitting exclusive runtime directories and the separately
+  occurrence before omitting exclusive runtime directories, the separately
   allowlisted exact root-level `Strategic Decisions.txt` and `DebugMessage.txt`
-  logger outputs,
+  logger outputs, and the files an operating system adds to folders by itself
+  (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`),
   selects the smallest-layer normalized read-only overlay while allowing case-only
   spellings across layers, rejects same-layer ambiguity/duplicates and any
   remaining writable shadow, and caches the descriptor-verified digest. Late

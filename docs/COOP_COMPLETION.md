@@ -13567,3 +13567,45 @@ contradicts itself, a save with a sector loaded that is not a battle, and a dama
 Tests: `dedicated_coop_mission_bootstrap` (every one of these states), `ja2_headless_dedicated_coop_resume_classifier`,
 `native_coop_pending_hire_death`. Installed: `full_engine_coop_installed_duty_resume.py`, with one merc training and the
 others on the road, and with `--everybody` training.
+
+### A hidden .DS_Store file kept a player out
+
+Every file under `Data` and `Data-1.13` counted as game content, also the ones the operating system puts there by
+itself: Finder writes `.DS_Store` into a folder somebody opens, Explorer may add `Thumbs.db` and `desktop.ini`, and a
+Mac that copies to some other disks adds a `._` file next to each file. Two players with the same game then had
+different digests, and the client ended with "SGP startup rejected by co-op installed content manifest": the reason it
+recorded ("installed content differs from server") was never printed, nor which file. The
+campaign keeps the digest it was started with, so a server whose `.DS_Store` had changed since then refused to resume
+it. The probes never showed this, because all their processes share one install.
+
+These files (the three names and `._*`, in any folder and any case) are now left out of the digest, on the server and
+on the client alike (`IsOperatingSystemFile` in `Ja2/DedicatedContentManifest.cpp`), and one in the campaign's own
+profile folder is no writable shadow either. Other names with a leading dot count as before: the game has sound
+folders called `.45 ACP`. The manifest's schema number stays, so a campaign from an install without such files goes on.
+
+A refusal for other game files can now be sorted out by two people. The manifest also keeps, for each top-level folder,
+the number of files and a digest of their paths and bytes, from the files it reads anyway. The server prints this list
+once, when it starts: the client compares and refuses by itself, so the server never hears of it. A client prints its
+own list only when it is refused, with the server's total check, which it has from the server's first answer. Nothing
+changes on the wire.
+
+**Campaigns from older builds** that were started with such files have them in their digest. The server makes that older
+digest in the same pass over the files, and a resume that finds neither today's digest nor another campaign tries it
+once (`DedicatedCampaignBoot::openCampaign`). The campaign then keeps its older digest and the server says so; it goes
+on as long as those files stay as they are, which was the rule before. A new campaign never takes the older digest, and
+clients hear only today's. A client's stored seat no longer has to match in this digest, only in the campaign: the
+client has just compared its own game files with the server's, and the seat of an earlier server is discarded anyway.
+
+Files the game writes itself do not get into the digest, so nothing changed there: the game writes through its
+writable profile, whose bytes are never hashed and which both co-op modes replace with a private one, the exclusive
+folders (`Temp`, `ShadeTables`, the saved games) and the two root logs were left out already, and the logs it writes
+without the profile land beside `Data`, not in it. In the test Mac's install, in use since April, the only files under
+`Data` and `Data-1.13` newer than the installation are four `.DS_Store` files.
+
+Tests: `dedicated_content_manifest` (a real folder tree with and without these files has one digest, also with one in
+the campaign's folder; a changed map, a changed `.45 ACP` and a `Thumbs.db.txt` still change it; the list per folder,
+its text, that a changed file shows in its own folder only, and the older digest); `dedicated_campaign_boot` (a campaign
+with the older digest goes on, other game files are refused); `full_engine_coop_client_campaign_scratch`. Installed:
+`full_engine_coop_installed_duty_resume.py --earlier-build DIR` plays the first evening with an older build on an
+install with `.DS_Store` files and goes on with this one. Not tested: two installs that differ, and the lists in two
+real terminals.

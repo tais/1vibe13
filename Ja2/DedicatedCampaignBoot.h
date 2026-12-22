@@ -91,7 +91,11 @@ public:
 	DedicatedCampaignBootResult openCampaign(
 		const DedicatedCampaignRuntimeFingerprint& runtimeFingerprint,
 		const DedicatedCampaignContentManifestSha256&
-			contentManifestSha256) noexcept;
+			contentManifestSha256,
+		// The digest an older build made of the same files, or zeros. A resumed
+		// campaign that was started with it goes on with it.
+		const DedicatedCampaignContentManifestSha256&
+			olderContentManifestSha256 = {}) noexcept;
 	DedicatedCampaignBootResult checkpoint(
 		std::uint64_t worldMinutes) noexcept;
 	void close() noexcept;

@@ -143,7 +143,9 @@ DedicatedCampaignBootResult DedicatedCampaignBoot::prepare(
 DedicatedCampaignBootResult DedicatedCampaignBoot::openCampaign(
 	const DedicatedCampaignRuntimeFingerprint& runtimeFingerprint,
 	const DedicatedCampaignContentManifestSha256&
-		contentManifestSha256) noexcept
+		contentManifestSha256,
+	const DedicatedCampaignContentManifestSha256&
+		olderContentManifestSha256) noexcept
 {
 	if (!isPrepared())
 		return Failure(DedicatedCampaignBootError::InvalidState);
@@ -179,8 +181,15 @@ DedicatedCampaignBootResult DedicatedCampaignBoot::openCampaign(
 		identity.contentManifestSha256 = contentManifestSha256;
 		identity.campaignSeed = campaignSeed_;
 
-		const DedicatedCampaignStoreError opened = resume
+		DedicatedCampaignStoreError opened = resume
 			? store_->resume(identity) : store_->create(identity);
+		if (resume &&
+			opened == DedicatedCampaignStoreError::IncompatibleManifest &&
+			!ZeroDigest(olderContentManifestSha256))
+		{
+			identity.contentManifestSha256 = olderContentManifestSha256;
+			opened = store_->resume(identity);
+		}
 		if (opened != DedicatedCampaignStoreError::None)
 			return poison(DedicatedCampaignBootError::StoreOpenFailed,
 				DedicatedCampaignFilesystemError::None, opened);

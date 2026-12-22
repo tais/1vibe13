@@ -421,9 +421,10 @@ campaign lease, precreates fixed scratch entries and installs the isolated
 writable profile before VFS discovery. SGP mounts packages, runs a separate
 rollback-safe `co-op installed content manifest` subsystem, and only then enters
 legacy content and game initialization. That boundary validates and counts all
-encountered occurrences, omits exclusive VFS runtime directories and the
+encountered occurrences, omits exclusive VFS runtime directories, the
 separately allowlisted exact root-level `Strategic Decisions.txt` and
-`DebugMessage.txt` logger outputs,
+`DebugMessage.txt` logger outputs, and the files an operating system adds to
+folders by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`),
 selects the smallest-layer normalized read-only overlay (including case-only
 spellings across layers), rejects same-layer ambiguity/duplicates and remaining
 writable shadows, and caches the digest. A capture failure rolls back the

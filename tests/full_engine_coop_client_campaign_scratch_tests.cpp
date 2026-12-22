@@ -874,8 +874,8 @@ void TestUpgradedServerIsARestart()
 	CoopCampaignBootstrapDescriptor otherData = upgraded;
 	++otherData.contentManifestSha256[0];
 	CHECK(restartedAs(otherData) ==
-			FullEngineCoopReconnectCredentialLoadResult::BindingMismatch,
-		"other game data is still refused");
+			FullEngineCoopReconnectCredentialLoadResult::StaleSession,
+		"a release that counts the game files another way is a restart too");
 }
 
 void TestReleaseLabelInAdmissionFingerprint()
