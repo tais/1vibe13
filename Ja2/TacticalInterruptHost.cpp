@@ -202,6 +202,16 @@ bool ObserveJa2PendingInterruptActorBusy() noexcept
 	return busy;
 }
 
+bool IsJa2PendingInterruptActorOut() noexcept
+{
+	if (!Coordinator.raisedBy.valid()) return false;
+	const TacticalActor* const actor = ResolveJa2TacticalEntity(Coordinator.raisedBy);
+	if (!actor) return true;
+	return actor->roster().team() == gbPlayerNum &&
+		(actor->vitals().health() < OKLIFE || actor->collapseState().collapsed() ||
+			actor->collapseState().breathCollapsed());
+}
+
 void SettleJa2AbandonedInterrupt()
 {
 	if (CaptureJa2TacticalInterruptProjection().phase != Ja2TacticalInterruptPhase::Resolving) return;

@@ -69,6 +69,10 @@ TacticalActor* ResolveJa2PendingInterruptPlayerActor() noexcept;
 // never reaches the point where stock resolves the step's interrupt.
 bool ObserveJa2PendingInterruptActorBusy() noexcept;
 
+// True when that merc is down or gone and so cannot finish the action: there is
+// nothing left to wait for.
+bool IsJa2PendingInterruptActorOut() noexcept;
+
 // A pending interrupt whose action never reached its resolve point blocks every
 // player. Resolves it for the merc who paid, or drops it when nobody reacts.
 void SettleJa2AbandonedInterrupt();
