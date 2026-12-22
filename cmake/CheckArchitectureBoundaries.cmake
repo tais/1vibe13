@@ -15966,8 +15966,8 @@ file(READ "${SOURCE_ROOT}/Tactical/Handle Doors.cpp"
   dedicated_live_handle_doors_source)
 file(READ "${SOURCE_ROOT}/tests/simulation_command_world_object_model_tests.cpp"
   dedicated_live_world_object_model_test_source)
-file(READ "${SOURCE_ROOT}/README.md"
-  dedicated_live_readme_docs)
+file(READ "${SOURCE_ROOT}/docs/COOP_INTERNALS.md"
+  dedicated_live_internals_docs)
 file(READ "${SOURCE_ROOT}/docs/MULTIPLAYER_ARCHITECTURE.md"
   dedicated_live_multiplayer_docs)
 file(READ "${SOURCE_ROOT}/docs/ENGINE_ARCHITECTURE.md"
@@ -23564,7 +23564,7 @@ require_ordered_fragments(dedicated_live_socket_e2e_slice
 # independently versioned snapshot/delta/intent/journal wires, bounded public
 # door projection and synchronous authority, worldless presentation, and the
 # established persistence/return/reconnect policies.
-foreach(dedicated_live_readme_contract IN ITEMS
+foreach(dedicated_live_internals_contract IN ITEMS
     "--dedicated-coop-bind"
     "rollback-safe `co-op installed content manifest`"
     "before `legacy content` and `game`"
@@ -23586,11 +23586,6 @@ foreach(dedicated_live_readme_contract IN ITEMS
     "Tactical snapshot wire v1"
     "five-slot public combat-equipment projection"
     "five 12-byte combat-equipment records"
-    "allocation-free one-tile isometric"
-    "Up is row -1/column -1"
-    "Tab or `]` selects"
-    "`[` selects the previous"
-    "`M` retains numeric"
     "`commandsBlocked`"
     "compact interrupt phase/serial"
     "Older layouts"
@@ -23601,7 +23596,6 @@ foreach(dedicated_live_readme_contract IN ITEMS
     "fourteen bounded tactical"
     "selected-actor reload"
     "synchronous adjacent"
-    "`D` enters a modal door selector"
     "`{baseGrid, structureId, desiredOpen}`"
     "314-byte header"
     "148-byte actor"
@@ -23668,12 +23662,12 @@ foreach(dedicated_live_readme_contract IN ITEMS
     "required strategic checkpoint"
     "temporary schedules"
     "auto-bandage")
-  string(FIND "${dedicated_live_readme_docs}"
-    "${dedicated_live_readme_contract}"
-    dedicated_live_readme_contract_position)
-  if(dedicated_live_readme_contract_position EQUAL -1)
+  string(FIND "${dedicated_live_internals_docs}"
+    "${dedicated_live_internals_contract}"
+    dedicated_live_internals_contract_position)
+  if(dedicated_live_internals_contract_position EQUAL -1)
     message(FATAL_ERROR
-      "README co-op contract lost '${dedicated_live_readme_contract}'")
+      "Co-op internals doc lost '${dedicated_live_internals_contract}'")
   endif()
 endforeach()
 foreach(dedicated_live_multiplayer_doc_contract IN ITEMS
@@ -24150,9 +24144,9 @@ foreach(dedicated_live_sdl_port_doc_contract IN ITEMS
 endforeach()
 
 set(dedicated_live_all_coop_docs
-  "${dedicated_live_readme_docs}\n${dedicated_live_multiplayer_docs}\n${dedicated_live_engine_docs}\n${dedicated_live_campaign_runtime_docs}\n${dedicated_live_sdl_port_docs}")
+  "${dedicated_live_internals_docs}\n${dedicated_live_multiplayer_docs}\n${dedicated_live_engine_docs}\n${dedicated_live_campaign_runtime_docs}\n${dedicated_live_sdl_port_docs}")
 foreach(dedicated_live_medical_doc IN ITEMS
-    dedicated_live_readme_docs dedicated_live_multiplayer_docs
+    dedicated_live_internals_docs dedicated_live_multiplayer_docs
     dedicated_live_engine_docs dedicated_live_campaign_runtime_docs
     dedicated_live_sdl_port_docs)
   foreach(dedicated_live_medical_doc_contract IN ITEMS
