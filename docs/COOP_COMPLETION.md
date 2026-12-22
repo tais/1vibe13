@@ -13715,5 +13715,7 @@ A shot of a player that waits for an enemy's interrupt to end does not hold up D
 Tests: `coop_conversation` (who may use the panel, the 60 seconds), `dedicated_coop_tactical_host` (leaving in the
 enemies' turn, under fire and in an interrupt, and nothing else there), `native_coop_move_preflight` (Barry, the opener
 offline or idle, stock's Done run in the enemies' turn), `simulation_command_world_object_model` (profile 0 in the
-command and its journal). Not tested: the server's step that forgets an offline opener, and taking down a real panel in
-an enemy's turn. Installed: not run.
+command and its journal). Installed: `full_engine_coop_installed_talk_abandoned.py`. With the opener idle the other
+player's Done works after 60 seconds (never in the build before); with the opener killed, the other player gets the
+talk after 45 seconds and an answer. Not tested: taking down a real panel in an enemy's turn, and Barry in the
+installed game.
