@@ -1605,6 +1605,13 @@ bool FullEngineCoopClientRuntime::presentationView(
 			client.acceptedState().worldGeneration, committed.sector().x, committed.sector().y,
 			committed.sector().z, committed.dimensions().columns, committed.dimensions().rows))
 		output.exitGrids = exitGrids;
+	const CoopSession::CoopRevealedRooms* const revealedRooms = client.revealedRooms();
+	if (output.mapPlan != nullptr && !output.resynchronizing && revealedRooms != nullptr &&
+		committed.epoch() == client.acceptedState().worldGeneration &&
+		CoopSession::CoopRevealedRoomsBoundTo(*revealedRooms, client.sessionEpoch(),
+			client.acceptedState().worldGeneration, committed.sector().x, committed.sector().y,
+			committed.sector().z))
+		output.revealedRooms = revealedRooms;
 	output.hasLastReceipt = client.hasLastIntentReceipt();
 	if (output.hasLastReceipt)
 		output.lastReceipt = client.lastIntentReceipt();

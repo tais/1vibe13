@@ -49,6 +49,8 @@ static_assert(CoopMessageLogWireSize <= MaximumFullEngineCoopClientInboundWireSi
 	"the client callback FIFO must retain the message-log window");
 static_assert(MaximumCoopExitGridsWireSize <= MaximumFullEngineCoopClientInboundWireSize,
 	"the client callback FIFO must retain the largest exit-grid table");
+static_assert(MaximumCoopRevealedRoomsWireSize <= MaximumFullEngineCoopClientInboundWireSize,
+	"the client callback FIFO must retain the longest room list");
 static_assert(CoopTacticalPreviewResultWireSize <= MaximumFullEngineCoopClientInboundWireSize,
 	"the client callback FIFO must retain a shot preview answer");
 static_assert(CoopCampaignTravelPreviewResultWireSize <= MaximumFullEngineCoopClientInboundWireSize,
@@ -187,6 +189,7 @@ private:
 		Conversation,
 		MessageLog,
 		ExitGrids,
+		RevealedRooms,
 		TacticalPreviewResult,
 		TravelPreviewResult,
 		CampaignHireResult,
@@ -237,6 +240,8 @@ private:
 	static void HandleMessageLog(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleExitGrids(
+		ja2::mp::net::SdlNetMessage* message, void* context);
+	static void HandleRevealedRooms(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleTacticalPreviewResult(
 		ja2::mp::net::SdlNetMessage* message, void* context);

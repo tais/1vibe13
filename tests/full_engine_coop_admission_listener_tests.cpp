@@ -2,6 +2,7 @@
 #include "CoopCampaignStatus.h"
 #include "CoopCampaignGroups.h"
 #include "CoopCampaignMap.h"
+#include "CoopRevealedRooms.h"
 
 #include <SDL3/SDL.h>
 
@@ -1055,6 +1056,13 @@ void TestAuthenticatedCampaignQueueAndTargetedDelivery()
 		!listener.sendToPeer(admitted.peerIdentity, CoopCampaignHireRequestMessageName, hireRequest.data(), hireRequest.size()) &&
 		!listener.sendToPeer(PeerIdentity{}, CoopCampaignHireResultMessageName, hireResult.data(), hireResult.size()),
 		"only exact hire results unicast to authenticated peers in server direction");
+	const std::vector<std::uint8_t> roomBytes(MaximumCoopRevealedRoomsWireSize + 2, 0x5au);
+	const auto sendRooms = [&](std::size_t size) {
+		return listener.sendToPeer(admitted.peerIdentity, CoopRevealedRoomsMessageName, roomBytes.data(), size); };
+	CHECK(sendRooms(CoopRevealedRoomsHeaderWireSize) && sendRooms(MaximumCoopRevealedRoomsWireSize) &&
+		!sendRooms(CoopRevealedRoomsHeaderWireSize - 2) && !sendRooms(CoopRevealedRoomsHeaderWireSize + 1) &&
+		!sendRooms(MaximumCoopRevealedRoomsWireSize + 2),
+		"the seen rooms go out from the bare header to the longest list, in whole rooms");
 	actionResult.fill(0xcau);
 	CHECK(listener.sendToPeer(admitted.peerIdentity, CoopCampaignActionResultMessageName,
 			actionResult.data(), actionResult.size()) &&

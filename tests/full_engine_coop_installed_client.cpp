@@ -28,6 +28,8 @@
 
 #include <Tactical/Interface.h>
 #include <Tactical/Animation Control.h>
+#include <TileEngine/Render Fun.h>
+#include <TileEngine/worlddef.h>
 #include <sgp/FileMan.h>
 #include <sgp/english.h>
 #include <sgp/input.h>
@@ -42,9 +44,11 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -941,6 +945,48 @@ void ReplyExitGrids(std::uint64_t request) noexcept
 			const CoopSession::CoopExitGrid& exit = exits->entries[i];
 			std::printf("%s[%d,%d,%u,%u,%u]", i ? "," : "", int(exit.grid), int(exit.destinationGrid),
 				unsigned(exit.sectorX), unsigned(exit.sectorY), unsigned(exit.sectorZ));
+		}
+		std::fputs("]", stdout);
+	}
+	std::fputs("}", stdout); FlushReply();
+}
+
+// The rooms of the client's drawn map: number, tiles, roof pieces drawn over
+// them, roof pieces taken off, and up to five of the room's tiles.
+void ReplyRooms(std::uint64_t request) noexcept
+{
+	struct Room { unsigned tiles = 0, drawn = 0, taken = 0; std::vector<INT32> grids; };
+	FullEngineCoopClientPresentationView view;
+	const bool ready = GetFullEngineCoopClientRuntime().presentationView(view) && gusWorldRoomInfo != nullptr &&
+		IsWorldPreparedForStaticPresentation();
+	std::printf("%s{\"request\":%llu,\"kind\":\"rooms\",\"ready\":%s,\"bound\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), ready ? "true" : "false",
+		ready && view.revealedRooms ? "true" : "false");
+	if (ready)
+	{
+		std::fputs(",\"seen\":[", stdout);
+		for (std::size_t i = 0; view.revealedRooms && i < view.revealedRooms->count; ++i)
+			std::printf("%s%u", i ? "," : "", unsigned(view.revealedRooms->rooms[i]));
+		std::map<unsigned, Room> rooms;
+		for (INT32 grid = 0; grid < WORLD_MAX; ++grid)
+		{
+			if (!gusWorldRoomInfo[grid]) continue;
+			Room& room = rooms[gusWorldRoomInfo[grid]];
+			++room.tiles;
+			room.grids.push_back(grid);
+			for (const LEVELNODE* node = GetMapElement(grid).pRoofHead; node != nullptr; node = node->pNext)
+				if ((node->uiFlags & LEVELNODE_WIREFRAME) == 0) ++((node->uiFlags & LEVELNODE_HIDDEN) ? room.taken : room.drawn);
+		}
+		std::fputs("],\"rooms\":[", stdout);
+		bool first = true;
+		for (const auto& entry : rooms)
+		{
+			const Room& room = entry.second;
+			std::printf("%s[%u,%u,%u,%u,[", first ? "" : ",", entry.first, room.tiles, room.drawn, room.taken);
+			for (std::size_t i = 0; i < 5 && i < room.grids.size(); ++i)
+				std::printf("%s%d", i ? "," : "", int(room.grids[(2 * i + 1) * room.grids.size() / 10]));
+			std::fputs("]]", stdout);
+			first = false;
 		}
 		std::fputs("]", stdout);
 	}
@@ -4677,6 +4723,12 @@ private:
 		{
 			if (!cursor.exhausted()) ReplyError(request, "EXIT_GRIDS takes only a request id");
 			else ReplyExitGrids(request);
+			return;
+		}
+		if (operation == "ROOMS")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "ROOMS takes only a request id");
+			else ReplyRooms(request);
 			return;
 		}
 		if (operation == "GROUPS")

@@ -1864,7 +1864,7 @@ void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentat
 		{
 			// Stock's UIHandleMercAttack: a soldier under the cursor is the target,
 			// on the soldier's own level; else the clicked tile on the ground
-			// (the view shows no roofs).
+			// (the client has no view of the upper level yet).
 			TacticalEntityId hovered;
 			const TacticalActorSnapshot* const under = HoveredActor(hovered) && hovered.valid()
 				? view.snapshot->find(hovered) : nullptr;

@@ -4,6 +4,7 @@
 #include "FullEngineCoopClientPresentationMapPlan.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
+#include <Multiplayer/CoopRevealedRooms.h>
 
 #include <array>
 #include <cstdint>
@@ -52,6 +53,11 @@ public:
 	// No personal or map light sprite is created or evaluated here.
 	FullEngineCoopClientPresentationStaticGeometryResult synchronizeLighting(
 		const TacticalWorldLightingSnapshot& authorityLighting) noexcept;
+
+	// Takes the roofs off the rooms the team has looked into, with stock's own
+	// RemoveRoomRoof. A roof that is off stays off until the world is replaced.
+	FullEngineCoopClientPresentationStaticGeometryResult revealRooms(
+		const CoopSession::CoopRevealedRooms& rooms) noexcept;
 
 	// Safe after success, after any failed load, and when already empty.
 	void teardown() noexcept;

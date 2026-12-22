@@ -3,6 +3,7 @@
 #include "Render Fun.h"
 #include "TileDat.h"
 #include "environment.h"
+#include "fov.h"
 #include "lighting.h"
 #include "renderworld.h"
 #include "tiledef.h"
@@ -610,5 +611,24 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeLighting(
 			authorityLighting.ambientLightLevel))
 		return Result::RendererInitializationFailure;
 	SetRenderFlags(RENDER_FLAG_FULL);
+	return Result::Success;
+}
+
+FullEngineCoopClientPresentationStaticGeometryResult
+FullEngineCoopClientPresentationStaticGeometry::revealRooms(
+	const CoopSession::CoopRevealedRooms& rooms) noexcept
+{
+	if (!loaded_ || !worldPrepared_ ||
+		!IsWorldPreparedForStaticPresentation())
+		return Result::NotLoaded;
+	for (std::size_t index = 0; index < rooms.count; ++index)
+	{
+		const std::uint16_t room = rooms.rooms[index];
+		if (room >= MAX_ROOMS || !gubWorldRoomHidden[room]) continue;
+		// No merc: nobody comments on what lies in the room.
+		RemoveRoomRoof(0, room, nullptr);
+		// Once per room, because stock's list of slanted roofs is short.
+		ExamineSlantRoofFOVSlots();
+	}
 	return Result::Success;
 }

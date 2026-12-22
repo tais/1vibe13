@@ -158,6 +158,9 @@ struct FullEngineCoopClientPresentationView
 	// sector, size). Exits added or removed in play are in it; when it is
 	// null, exits come from the map file.
 	const CoopSession::CoopExitGrids* exitGrids = nullptr;
+	// The rooms whose roof is gone because the team looked into them, set under
+	// the same conditions. Null: the roofs stay as they are.
+	const CoopSession::CoopRevealedRooms* revealedRooms = nullptr;
 	std::array<TacticalEntityId,
 		CoopSession::MaximumCoopTacticalAssignedActors> assignedActors{};
 	std::size_t assignedActorCount = 0;

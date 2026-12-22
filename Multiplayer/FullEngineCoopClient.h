@@ -10,6 +10,7 @@
 #include "CoopConversation.h"
 #include "CoopMessageLog.h"
 #include "CoopExitGrids.h"
+#include "CoopRevealedRooms.h"
 #include "CoopCampaignTeam.h"
 #include "CoopCampaignMap.h"
 #include "CoopTacticalPreview.h"
@@ -178,6 +179,7 @@ public:
 	FullEngineCoopClientResult receiveConversation(const std::uint8_t* bytes, std::size_t size) noexcept;
 	FullEngineCoopClientResult receiveMessageLog(const std::uint8_t* bytes, std::size_t size) noexcept;
 	FullEngineCoopClientResult receiveExitGrids(const std::uint8_t* bytes, std::size_t size) noexcept;
+	FullEngineCoopClientResult receiveRevealedRooms(const std::uint8_t* bytes, std::size_t size) noexcept;
 	FullEngineCoopClientResult receiveTacticalPreviewResult(const std::uint8_t* bytes, std::size_t size) noexcept;
 	// A shot preview (10.8): asks the authority for the numbers stock's
 	// targeting cursor shows. The caller sets world generation, shooter,
@@ -207,6 +209,8 @@ public:
 	// removed in play included), or null before the first observation. Bind it
 	// with CoopExitGridsBoundTo before trusting it for a world.
 	const CoopExitGrids* exitGrids() const noexcept;
+	// The rooms the team has looked into; check with CoopRevealedRoomsBoundTo.
+	const CoopRevealedRooms* revealedRooms() const noexcept;
 	FullEngineCoopClientResult requestCampaignHire(std::uint16_t profile, std::uint8_t days, bool buyGear) noexcept;
 	FullEngineCoopClientResult receiveCampaignHireResult(const std::uint8_t* bytes, std::size_t size) noexcept;
 	bool campaignHirePending() const noexcept { return pendingCampaignHire_.requestId != 0; }
@@ -373,6 +377,7 @@ private:
 	// swapped on acceptance.
 	std::unique_ptr<CoopExitGrids> exitGrids_;
 	std::unique_ptr<CoopExitGrids> exitGridsScratch_;
+	CoopRevealedRooms revealedRooms_;
 	CoopTacticalPreviewRequest pendingTacticalPreview_{};
 	CoopTacticalPreviewResult tacticalPreview_{};
 	std::uint64_t nextTacticalPreviewRequestId_ = 1;

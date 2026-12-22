@@ -3,6 +3,8 @@
 // exit-grid insertion values. No client command, walk-off animation or dialog.
 #include "DedicatedCoopExitGrid.h"
 #include "DedicatedCoopExitGrids.h"
+#include "DedicatedCoopRevealedRooms.h"
+#include "Render Fun.h"
 #include "GameContext.h"
 #include "Strategic Movement.h"
 #include "Queen Command.h"
@@ -25,6 +27,7 @@
 #include "Soldier Profile Constants.h"
 #include "Campaign Types.h"
 #include "renderworld.h"
+#include <algorithm>
 #include <vector>
 #include <Engine/Core/SimulationRandom.h>
 #include <cstdio>
@@ -301,7 +304,35 @@ int main()
 			captured.sessionEpoch = captured.revision = 1; return captured; }()),
 		"an exit outside the world marks the table unavailable, still a valid record");
 	ExitGridTable[0].iMapIndex = kept;
+
+	// The rooms the team has looked into: stock's own flag, cleared by the
+	// call that takes the roof off.
+	CoopSession::CoopRevealedRooms seen;
+	UINT16* const savedRooms = gusWorldRoomInfo;
+	std::vector<UINT16> roomOfTile(static_cast<std::size_t>(WORLD_MAX), 0);
+	gusWorldRoomInfo = roomOfTile.data();
+	std::fill(gubWorldRoomHidden, gubWorldRoomHidden + MAX_ROOMS, static_cast<UINT8>(TRUE));
+	gusWorldRoomInfo[stairs] = 12; gusWorldRoomInfo[stairs + 1] = 12; gusWorldRoomInfo[stairs + 5] = 7;
+	gusWorldRoomInfo[stairs + 9] = 30;
+	CHECK(CaptureDedicatedCoopRevealedRooms(seen) == nullptr && seen.loaded && !seen.unavailable && !seen.count &&
+		seen.worldGeneration == CaptureJa2TacticalWorld().worldGeneration && seen.sectorX == 10 && seen.sectorY == 1,
+		"a world nobody looked into yet names itself and no room");
+	gubWorldRoomHidden[0] = FALSE; // stock clears it for every seen tile outside a room
+	RemoveRoomRoof(stairs, 12, nullptr);
+	RemoveRoomRoof(stairs + 5, 7, nullptr);
+	CHECK(CaptureDedicatedCoopRevealedRooms(seen) == nullptr && seen.count == 2 && seen.rooms[0] == 7 &&
+		seen.rooms[1] == 12 && seen.rooms[2] == 0, "both seen rooms by number, not the unseen one and not \"no room\"");
+	gubWorldRoomHidden[MAX_ROOMS - 1] = FALSE;
+	CHECK(CaptureDedicatedCoopRevealedRooms(seen) == nullptr && seen.count == 3 && seen.rooms[2] == MAX_ROOMS - 1,
+		"the last room number is read too");
+	std::fill(gubWorldRoomHidden, gubWorldRoomHidden + 1100, static_cast<UINT8>(FALSE));
+	CHECK(CaptureDedicatedCoopRevealedRooms(seen) != nullptr && seen.loaded && seen.unavailable && !seen.count &&
+		!seen.rooms[0], "more rooms than the record carries: marked unavailable");
+	std::fill(gubWorldRoomHidden, gubWorldRoomHidden + MAX_ROOMS, static_cast<UINT8>(TRUE));
 	NotifyJa2TacticalWorldUnloaded();
+	CHECK(CaptureDedicatedCoopRevealedRooms(seen) == nullptr && !seen.loaded && !seen.worldGeneration,
+		"no world loaded: no rooms");
+	gusWorldRoomInfo = savedRooms;
 
 	TrashExitGridTable();
 	gpGroupList = nullptr; ResetJa2StrategicGroupDirectory();

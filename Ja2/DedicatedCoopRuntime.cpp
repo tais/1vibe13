@@ -34,6 +34,7 @@
 #include "DedicatedCoopContract.h"
 #include "DedicatedCoopConversation.h"
 #include "DedicatedCoopExitGrids.h"
+#include "DedicatedCoopRevealedRooms.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopCampaignTeam.h"
 #include "DedicatedCoopCampaignMap.h"
@@ -1344,6 +1345,33 @@ struct DedicatedCoopRuntime::Impl
 			exitGridsSize, exits.revision, exitGridsDeliveries);
 	}
 
+	// The rooms the team has looked into, replicated to every campaign-ready
+	// peer as a full replacement: clients take the roofs off those rooms.
+	bool publishRevealedRooms() noexcept
+	{
+		const char* diagnostic = CaptureDedicatedCoopRevealedRooms(revealedRoomsCapture);
+		if (diagnostic && !lastRevealedRoomsDiagnostic)
+			std::fprintf(stderr, "[dedicated] revealed rooms unavailable: %s\n", diagnostic);
+		lastRevealedRoomsDiagnostic = diagnostic;
+		if (!revealedRoomsLedger.observe(revealedRoomsCapture))
+		{
+			fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "revealed-rooms", "invalid room observation");
+			return false;
+		}
+		const auto& seen = revealedRoomsLedger.value();
+		if (revealedRoomsEncodedRevision != seen.revision)
+		{
+			if (!CoopSession::EncodeCoopRevealedRooms(seen, revealedRoomsBytes, revealedRoomsSize))
+			{
+				fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "revealed-rooms", "room encoding failed");
+				return false;
+			}
+			revealedRoomsEncodedRevision = seen.revision;
+		}
+		return queueCampaignEconomicObservation(CoopSession::CoopRevealedRoomsMessageName, revealedRoomsBytes.data(),
+			revealedRoomsSize, seen.revision, revealedRoomsDeliveries);
+	}
+
 	// The stock message history (10.6), replicated to every campaign-ready peer
 	// as its newest lines. The bound observer fills the ledger as stock prints;
 	// the window is encoded once per revision.
@@ -2402,12 +2430,15 @@ struct DedicatedCoopRuntime::Impl
 			messageLogLedger.clear(); messageLogDeliveries = {}; messageLogEncodedRevision = 0;
 			exitGridsLedger.clear(); exitGridsDeliveries = {}; exitGridsEncodedRevision = 0; exitGridsSize = 0;
 			lastExitGridsDiagnostic = nullptr;
+			revealedRoomsLedger.clear(); revealedRoomsDeliveries = {}; revealedRoomsEncodedRevision = 0; revealedRoomsSize = 0;
+			lastRevealedRoomsDiagnostic = nullptr;
 			lastCampaignEconomyDiagnostic = lastCampaignQuotesDiagnostic = nullptr;
 			if (!campaignStatusLedger.beginSession(epoch)) return false;
 			if (!campaignGroupsLedger.beginSession(epoch) || !campaignTeamLedger.beginSession(epoch)) return false;
 			if (!campaignEconomyLedger.beginSession(epoch) || !campaignQuotesLedger.beginSession(epoch) ||
 				!conversationLedger.beginSession(epoch) || !messageLogLedger.beginSession(epoch)) return false;
 			if (!exitGridsLedger.beginSession(epoch)) return false;
+			if (!revealedRoomsLedger.beginSession(epoch)) return false;
 			if (!campaignMapLedger.beginSession(epoch)) return false;
 			BindDedicatedCoopMessageLog(messageLogLedger);
 			admissionConfigured = true;
@@ -3099,7 +3130,7 @@ struct DedicatedCoopRuntime::Impl
 			return finishSelfRetirementAtBoundary();
 		if (!reconcileCampaignPeersAndGateTactical()) return false;
 		pauseStrategicTimeWithoutLeader();
-		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishCampaignEconomyAndQuotes() || !publishCampaignMap() || !publishConversation() ||
+		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishRevealedRooms() || !publishCampaignEconomyAndQuotes() || !publishCampaignMap() || !publishConversation() ||
 			!publishExitGrids() ||
 			!publishMessageLog() || !reconcileCampaignTimePeers() ||
 			!reconcileCampaignActionPeers() || !reconcileCampaignHirePeers() || !pumpCampaignInboundAndOutbound(runtime))
@@ -3107,7 +3138,7 @@ struct DedicatedCoopRuntime::Impl
 		// A resync in this FIFO can remove readiness too. Never auto-resume on
 		// reconnect or overwrite a native event pause on a later frame.
 		pauseStrategicTimeWithoutLeader();
-		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishCampaignEconomyAndQuotes() || !publishCampaignMap() || !publishConversation() ||
+		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishRevealedRooms() || !publishCampaignEconomyAndQuotes() || !publishCampaignMap() || !publishConversation() ||
 			!publishExitGrids() ||
 			!publishMessageLog() || !flushCampaignTimeResults() || !flushCampaignActionResults() || !flushCampaignHireResults())
 			return false;
@@ -3306,6 +3337,13 @@ struct DedicatedCoopRuntime::Impl
 	std::size_t exitGridsSize = 0;
 	std::uint64_t exitGridsEncodedRevision = 0;
 	const char* lastExitGridsDiagnostic = nullptr;
+	CoopSession::CoopRevealedRoomsLedger revealedRoomsLedger;
+	CoopSession::CoopRevealedRooms revealedRoomsCapture;
+	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> revealedRoomsDeliveries{};
+	CoopSession::CoopRevealedRoomsBytes revealedRoomsBytes{};
+	std::size_t revealedRoomsSize = 0;
+	std::uint64_t revealedRoomsEncodedRevision = 0;
+	const char* lastRevealedRoomsDiagnostic = nullptr;
 	std::uint32_t conversation = 0, lastConversation = 0;
 	CoopSession::PeerIdentity conversationInitiator{};
 	bool talkPanelWasOpen = false;

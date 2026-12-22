@@ -975,6 +975,7 @@ FullEngineCoopClientResult FullEngineCoopClient::fail(
 	campaignGroups_ = {}; campaignTeam_ = {}; campaignMap_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
+	revealedRooms_ = {};
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
@@ -1096,6 +1097,7 @@ void FullEngineCoopClient::clearCredentials() noexcept
 	campaignGroups_ = {}; campaignTeam_ = {}; campaignMap_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
+	revealedRooms_ = {};
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
@@ -1175,6 +1177,7 @@ void FullEngineCoopClient::clearConnectionState() noexcept
 	campaignGroups_ = {}; campaignTeam_ = {}; campaignMap_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
+	revealedRooms_ = {};
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
@@ -1407,6 +1410,27 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveExitGrids(const std::uin
 		 (candidate.revision == exitGrids_->revision && !SameCoopExitGridsContent(candidate, *exitGrids_)))))
 		return fail(FullEngineCoopClientResult::InvalidMessage);
 	exitGrids_.swap(exitGridsScratch_);
+	return FullEngineCoopClientResult::Success;
+}
+
+const CoopRevealedRooms* FullEngineCoopClient::revealedRooms() const noexcept
+{
+	return revealedRooms_.sessionEpoch == sessionEpoch_ && revealedRooms_.revision ? &revealedRooms_ : nullptr;
+}
+
+FullEngineCoopClientResult FullEngineCoopClient::receiveRevealedRooms(const std::uint8_t* bytes, std::size_t size) noexcept
+{
+	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_ ||
+		(state_ != FullEngineCoopClientState::AwaitingBaseline && state_ != FullEngineCoopClientState::Active &&
+		 state_ != FullEngineCoopClientState::ResyncRequired && state_ != FullEngineCoopClientState::Retiring))
+		return FullEngineCoopClientResult::InvalidState;
+	CoopRevealedRooms candidate;
+	// Revisions only move forward; an equal revision must carry equal rooms.
+	if (!DecodeCoopRevealedRooms(bytes, size, candidate) || candidate.sessionEpoch != sessionEpoch_ ||
+		(revealedRooms_.sessionEpoch == sessionEpoch_ && (candidate.revision < revealedRooms_.revision ||
+		 (candidate.revision == revealedRooms_.revision && !SameCoopRevealedRoomsContent(candidate, revealedRooms_)))))
+		return fail(FullEngineCoopClientResult::InvalidMessage);
+	revealedRooms_ = candidate;
 	return FullEngineCoopClientResult::Success;
 }
 

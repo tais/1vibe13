@@ -9825,7 +9825,7 @@ The client did only the latter, so a click on an enemy's body aimed at the
 tile drawn behind the body (in the installed run, 6450, the tile just above
 the enemy's 6611 on screen). Now
 the throw click aims at the hovered soldier's tile and level, else at the
-clicked tile on the ground (the client draws no roofs). The controller's
+clicked tile on the ground (the client has no view of the upper level). The controller's
 `throwAt` takes the level and still refuses the thrower's own tile on either
 level. The typed throw entry (`beginThrowEntry`, `submitThrow`), unused since
 11.1, is gone.
@@ -9889,7 +9889,7 @@ Left:
   the throw's arc need the server's throw preview (10.11).
 - Stock's other action cursors (bomb, wire cutters, handcuffs, camera,
   blood bag, splint, applying an item to others) wait for their actions.
-- A throw at a tile on a roof needs roofs in the client's view.
+- A throw at a tile on a roof needs a view of the upper level on the client.
 - The bayonet gap on the server, above.
 
 ## Strategic map S6a: stock's filter buttons (Towns and Teams)
@@ -13719,3 +13719,37 @@ command and its journal). Installed: `full_engine_coop_installed_talk_abandoned.
 player's Done works after 60 seconds (never in the build before); with the opener killed, the other player gets the
 talk after 45 seconds and an answer. Not tested: taking down a real panel in an enemy's turn, and Barry in the
 installed game.
+
+### Nobody inside a house could be seen
+
+The client draws the map file, in which every room has its roof, and it never took one off. A merc who walked into a
+house disappeared under the roof on both screens, and so did enemies, people and loot in there. The probes did not
+notice: they read the game's state, not the picture. An earlier note here said that the client draws no roofs; that was
+wrong.
+
+In stock a roof goes when a merc looks into the room (`RemoveRoomRoof`, which clears the room's `gubWorldRoomHidden`),
+and a sector loaded again restores that from its map temp file. The server runs stock's code, so it has the answer.
+- **Record:** `coop.rooms` (`Multiplayer/CoopRevealedRooms.h`), modelled on the exit grids: the world it speaks for and
+  the numbers of the rooms seen, ascending, always the whole list, with a revision. 40 bytes plus 2 per room, at most
+  1024 rooms (the game's own maps have at most 104). More than that marks the record unavailable: roofs stay.
+- **Server:** `CaptureDedicatedCoopRevealedRooms` reads the flags every time the campaign records go out. It changes
+  nothing.
+- **Client:** for every listed room that still has its roof it calls stock's `RemoveRoomRoof` without a merc, so nobody
+  comments on the room, then stock's `ExamineSlantRoofFOVSlots`. The list has its own message, so a roof can go between
+  two snapshots. A new world starts with all roofs and applies the list again; so does a client that comes back.
+- **Stock fault on the way:** `SetRecalculateWireFrameFlagRadius` walks two tiles around every tile of the room and
+  wrote outside the map for a room beside its edge ("CLIP TO WORLD!" said its comment). It skips those tiles now. No map
+  of the game has a room that close, so single player never hit it.
+
+Both players see the same rooms, because what the team sees is shared in stock too.
+
+Tests: `coop_revealed_rooms` (record), `full_engine_coop_client` and `full_engine_coop_admission_listener` (receipt and
+sending), `full_engine_coop_client_presentation_world_host` (when the list is applied), `static_presentation_world_lifecycle`
+(the roof piece of a seen room is hidden, that of another is not; with the call taken out the check fails, and with the
+map-edge fix taken out the test crashes), `native_coop_exit_grid` (the server's capture). Installed:
+`full_engine_coop_installed_rooms.py`, which reads the client's drawn map and keeps screenshots. In A9 a merc walked into
+a house: its roof went on both clients, 61 rooms nobody had looked into kept theirs, and a client that was killed and
+came back saw the same rooms open. The screenshots show the inside of the house.
+
+Left: the client cannot look at the upper level yet (stock's Tab), so a merc on a roof is drawn above it only as the
+renderer does by itself, and nobody can aim at a tile up there.

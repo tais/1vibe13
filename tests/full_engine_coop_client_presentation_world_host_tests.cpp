@@ -93,13 +93,56 @@ public:
 		calls.emplace_back("interface");
 		return interfaceSucceeds;
 	}
+	bool revealRooms(const CoopSession::CoopRevealedRooms& rooms) noexcept override
+	{
+		calls.emplace_back("rooms " + std::to_string(rooms.count));
+		return roomsSucceed;
+	}
 	void teardown() noexcept override { calls.emplace_back("teardown"); }
 
 	std::vector<std::string> calls;
 	bool geometrySucceeds = true;
 	bool replicaSucceeds = true;
 	bool interfaceSucceeds = true;
+	bool roomsSucceed = true;
 };
+
+// The rooms the team has seen come in their own message: the roofs must go
+// without waiting for the next snapshot, and only when the list changed.
+void TestSeenRoomsLoseTheirRoofs()
+{
+	const TacticalWorldSnapshot first = Snapshot(7, 11, "A9.dat");
+	const TacticalWorldSnapshot next = Snapshot(8, 12, "A9_a.dat");
+	const FullEngineCoopClientPresentationMapPlan firstPlan = MapPlan(first);
+	const FullEngineCoopClientPresentationMapPlan nextPlan = MapPlan(next);
+	CoopSession::CoopRevealedRooms rooms;
+	rooms.revision = 2; rooms.count = 1; rooms.rooms[0] = 5;
+	FullEngineCoopClientPresentationWorldHost host;
+	FakeAdapter adapter;
+	auto commit = Commit(first, &firstPlan, 3);
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.size() == 3, "a world without the room list is shown with its roofs");
+	commit.revealedRooms = &rooms;
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.size() == 4 && adapter.calls.back() == "rooms 1" && host.readiness().ready(),
+		"the room list applies between two snapshots");
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.size() == 4, "the same list is not applied again");
+	rooms.revision = 3; rooms.count = 2; rooms.rooms[1] = 9;
+	commit.revision = 4;
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.back() == "rooms 2" && adapter.calls.size() == 7, "a longer list follows the new snapshot");
+	auto replaced = Commit(next, &nextPlan, 1);
+	replaced.revealedRooms = &rooms;
+	adapter.calls.clear();
+	CHECK(host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls == std::vector<std::string>({"teardown", "geometry", "replica", "interface", "rooms 2"}),
+		"a new world gets its rooms again, whatever the last list's number was");
+	adapter.roomsSucceed = false;
+	rooms.revision = 4;
+	CHECK(host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::StaticGeometryFailure &&
+		adapter.calls.back() == "teardown" && !host.readiness().ready(), "a failure takes the world down");
+}
 
 void TestOrderedReadinessAndRevisionRefresh()
 {
@@ -229,6 +272,7 @@ int main()
 	TestIdentityChangeAndResyncTearDown();
 	TestInvalidAndPartialStatesFailClosed();
 	TestStaleRevisionRevokesReadyState();
+	TestSeenRoomsLoseTheirRoofs();
 	if (failures != 0)
 	{
 		std::printf("%d co-op presentation-world host test(s) failed\n",

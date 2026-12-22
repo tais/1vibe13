@@ -31,6 +31,7 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopTacticalPreview.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopExitGrid.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopExitGrids.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopRevealedRooms.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopAssignment.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopContract.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopTravel.cpp"

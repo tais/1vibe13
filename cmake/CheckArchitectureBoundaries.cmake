@@ -10206,6 +10206,64 @@ require_ordered_fragments(coop_exit_grids_view_source
   "CoopSession::CoopExitGridsBoundTo(*exitGrids, client.sessionEpoch(),"
   "output.exitGrids = exitGrids;")
 
+# Seen rooms lose their roof on the clients. The server only reads stock's own
+# flags; the client takes a roof off with stock's RemoveRoomRoof and never
+# decides by itself which room the team has seen. Without the listener's size
+# rule the record would never leave the server, and nobody in a house is seen.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRevealedRooms.cpp" coop_revealed_rooms_capture_source)
+strip_cxx_comments(coop_revealed_rooms_capture_source coop_revealed_rooms_capture_code)
+require_ordered_fragments(coop_revealed_rooms_capture_code
+  "The room capture must read stock's hidden-room flags"
+  "const char* CaptureDedicatedCoopRevealedRooms(CoopSession::CoopRevealedRooms& output) noexcept"
+  "if (!IsJa2TacticalWorldLoaded()) return nullptr;"
+  "std::memchr(at, FALSE,")
+foreach(coop_revealed_rooms_mutator IN ITEMS
+    "RemoveRoomRoof" "SetGridNoRevealedFlag" "gubWorldRoomHidden[" "#include \"Text.h\"")
+  string(FIND "${coop_revealed_rooms_capture_code}" "${coop_revealed_rooms_mutator}" coop_revealed_rooms_mutator_position)
+  if(NOT coop_revealed_rooms_mutator_position EQUAL -1)
+    message(FATAL_ERROR "Ja2/DedicatedCoopRevealedRooms.cpp must only read the hidden-room flags: it names '${coop_revealed_rooms_mutator}'")
+  endif()
+endforeach()
+require_ordered_fragments(coop_exit_grids_runtime_source
+  "The runtime must publish the seen rooms on both campaign publish lines"
+  "bool publishRevealedRooms() noexcept"
+  "CaptureDedicatedCoopRevealedRooms(revealedRoomsCapture);"
+  "if (!revealedRoomsLedger.observe(revealedRoomsCapture))"
+  "return queueCampaignEconomicObservation(CoopSession::CoopRevealedRoomsMessageName, revealedRoomsBytes.data(),"
+  "if (!revealedRoomsLedger.beginSession(epoch)) return false;"
+  "!publishCampaignTeam() || !publishRevealedRooms() || !publishCampaignEconomyAndQuotes() ||"
+  "!publishCampaignTeam() || !publishRevealedRooms() || !publishCampaignEconomyAndQuotes() ||")
+require_ordered_fragments(coop_exit_grids_listener_source
+  "The listener must send only well-formed room lists"
+  "if (std::strcmp(name, CoopRevealedRoomsMessageName) == 0)"
+  "return size >= CoopRevealedRoomsHeaderWireSize && size <= MaximumCoopRevealedRoomsWireSize &&")
+require_ordered_fragments(coop_exit_grids_client_source
+  "The client must accept room lists only forward"
+  "FullEngineCoopClientResult FullEngineCoopClient::receiveRevealedRooms(const std::uint8_t* bytes, std::size_t size) noexcept"
+  "if (!DecodeCoopRevealedRooms(bytes, size, candidate) || candidate.sessionEpoch != sessionEpoch_ ||"
+  "revealedRooms_ = candidate;")
+require_ordered_fragments(coop_exit_grids_view_source
+  "The presentation view must bind the room list to the committed world"
+  "if (output.mapPlan != nullptr && !output.resynchronizing && revealedRooms != nullptr &&"
+  "CoopSession::CoopRevealedRoomsBoundTo(*revealedRooms, client.sessionEpoch(),"
+  "output.revealedRooms = revealedRooms;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationStaticGeometry.cpp" coop_revealed_rooms_geometry_source)
+require_ordered_fragments(coop_revealed_rooms_geometry_source
+  "The client must take the roof off exactly the rooms the server lists, with stock's own call and no merc"
+  "FullEngineCoopClientPresentationStaticGeometry::revealRooms("
+  "if (room >= MAX_ROOMS || !gubWorldRoomHidden[room]) continue;"
+  "RemoveRoomRoof(0, room, nullptr);"
+  "ExamineSlantRoofFOVSlots();")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationWorldHost.cpp" coop_revealed_rooms_host_source)
+require_ordered_fragments(coop_revealed_rooms_host_source
+  "A changed room list must reach the drawn world without waiting for the next snapshot"
+  "if (commit.revision != materializedRevision_)"
+  "adapter.synchronizeInterface(*commit.snapshot)"
+  "if (commit.revealedRooms != nullptr &&"
+  "commit.revealedRooms->revision != revealedRoomsRevision_)"
+  "adapter.revealRooms(*commit.revealedRooms)"
+  "result_ = Result::Ready;")
+
 # G1: no client words name a retired key. I (inventory, 11.10) and P (pickup,
 # 11.17) are gone, D ends the turn and passes an interrupt, Alt+X leaves.
 foreach(coop_stale_key_file IN ITEMS
@@ -22235,6 +22293,7 @@ foreach(dedicated_live_client_inbound_name IN ITEMS
     "CoopConversationMessageName"
     "CoopMessageLogMessageName"
     "CoopExitGridsMessageName"
+    "CoopRevealedRoomsMessageName"
     "CoopTacticalPreviewResultMessageName"
     "CoopCampaignTravelPreviewResultMessageName"
     "CoopCampaignHireResultMessageName"
@@ -22259,9 +22318,9 @@ string(REGEX MATCHALL "RegisterMessage\\("
   "${dedicated_live_client_transport_register_slice}")
 list(LENGTH dedicated_live_client_inbound_handlers
   dedicated_live_client_inbound_handler_count)
-if(NOT dedicated_live_client_inbound_handler_count EQUAL 25)
+if(NOT dedicated_live_client_inbound_handler_count EQUAL 26)
   message(FATAL_ERROR
-    "Co-op client transport must register exactly twenty-five inbound handlers")
+    "Co-op client transport must register exactly twenty-six inbound handlers")
 endif()
 
 # Friendly strategic groups are an independent read-only observation. Neither
