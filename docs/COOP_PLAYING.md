@@ -15,8 +15,9 @@ and what has been built and tested is in [`COOP_COMPLETION.md`](COOP_COMPLETION.
 - A network you trust, such as your home network or a VPN. The connection is not encrypted and there is no
   password: whoever can reach the server can join. Do not open its port to the internet.
 
-Run the server on a Mac or on Linux. A Windows server has not been tried, and there Ctrl+C may not stop it
-cleanly. Co-op has been tested on Macs only; Linux and Windows players, or a mix, should work but are untried.
+Run the server on a Mac or on Linux, not on Windows: there it shows no messages, and Ctrl+C may end it without a
+save. Co-op has been tested on Macs only; Linux and Windows players, or a mix, should work but are untried.
+A campaign made by a Windows server does not load on a Mac or on Linux.
 
 ## Starting
 
@@ -41,6 +42,7 @@ First the server:
 - `--campaign` is a name you choose. `--campaign-seed` is any number; the campaign's chance rolls start from it.
 - `--dedicated-coop-bind=0.0.0.0` lets other computers join. Leave it out when everybody plays on the same one.
 - The server opens no window. It writes what happens to its terminal, so keep that open.
+- The computer must not go to sleep. On a Mac, put `caffeinate -i` before the command.
 
 The server is ready once it says "admission listening", which can take a minute. Players may start earlier: the game
 then waits up to three minutes for the server. In alpha5 and older it gives up at once, so wait there. Each player
@@ -50,6 +52,9 @@ starts with the server's address:
 ./JA2_ENGLISH --coop-client --coop-server=192.168.1.50 \
   --coop-state-dir=$HOME/ja2-coop-client
 ```
+
+On Windows the game shows no messages in the terminal. Add `> client.log 2>&1` to the command and look in that file
+if the game does not start or closes by itself.
 
 The port is 60005 unless you choose another with `--dedicated-coop-port` (server) and `--coop-port` (players).
 To try it alone, start two clients on one computer, each with its own folder and `--coop-server=127.0.0.1`.
@@ -65,6 +70,9 @@ players. The battle starts soon after the first player is in; whoever comes late
 3. Next time, start the server with `--campaign-action=resume` in place of `--campaign-action=new` and
    `--campaign-seed`. The players use the same command as before.
 
+In alpha5 and older, a server can refuse its own save the next time ("starter campaign state rejected: ineligible"),
+for example when one merc trains while the others travel. The save is not damaged: a newer release goes on with it.
+
 The server also saves when a sector is left for the map, and when the player with the time controls pauses on the
 map (at most every ten minutes). Players are then disconnected for a moment and come back by themselves.
 
@@ -76,10 +84,12 @@ the game.
 - **Each merc belongs to one player,** who gives the orders. To give a merc to the other player, select them and
   press Alt+J. A merc you hire goes to the player with the fewest.
 - **When a player drops out,** the other one gets their mercs after 45 seconds, until they are back.
+- **When a player only walks away,** with the game still running, the other one can get stuck: nobody else can let
+  that player's interrupts pass or take over the time controls. Closing the absent player's game solves both.
 - **Money is shared,** and so are the big decisions. Either player can answer them: a battle, militia
   reinforcements, a surrender offer.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
-  away, the other one can take them over with a click on the time controls.
+  disconnected, the other one can take them over with a click on the time controls.
 - **In a battle you share the turn.** Move your mercs at the same time; the turn ends when a player ends it.
 - **Cutscenes are skipped,** but what they change in the campaign still happens.
 
@@ -121,6 +131,9 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
   retreat over the map's edge or down the stairs.
 - **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
+- **Locals:** whoever wants money or an escort (paid recruits, the hospital, boxing) is always told no.
+- **Loot:** crates, lockers and cabinets do not open. Items on tables, money and load-bearing vests stay where they
+  are.
 - **Creatures:** attacks on towns by creatures, bloodcats, zombies or bandits are not supported.
 - **Voices:** what mercs say appears as text, without face or voice.
 - **Language:** English only.
