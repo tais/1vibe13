@@ -131,7 +131,9 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
   retreat over the map's edge or down the stairs.
 - **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
-- **Locals:** whoever wants money or an escort (paid recruits, the hospital, boxing) is always told no.
+- **What people ask you:** you cannot answer yes or no yet. The server declines paid recruits, escorts, hospital
+  treatment, boxing, goods and repairs for sale and Daryl's proposal for you, and a line in the messages says so.
+  Sergeant Krott is spared for you.
 - **Loot:** crates, lockers and cabinets do not open. Items on tables, money and load-bearing vests stay where they
   are.
 - **Creatures:** attacks on towns by creatures, bloodcats, zombies or bandits are not supported.

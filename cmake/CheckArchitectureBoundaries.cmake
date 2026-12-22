@@ -11195,7 +11195,8 @@ require_ordered_fragments(coop_turn_banner_screen
 # 10.2: a native message box on the dedicated server gets the answer of an
 # explicit table of stock callbacks (set as the box's handled value, as the
 # stock buttons do; ExitMsgBox then runs the callback), or fails the run by
-# name. One-shot story choices are never answered automatically.
+# name. What an NPC asks is declined, except that Sergeant Krott is spared; both
+# give the players a line. The lie to the queen is never answered automatically.
 file(READ "${SOURCE_ROOT}/Ja2/MessageBoxScreen.cpp" coop_native_prompt_box_source)
 require_ordered_fragments(coop_native_prompt_box_source
   "A dedicated co-op message box must be answered from the co-op table or named and failed"
@@ -11209,6 +11210,13 @@ require_ordered_fragments(coop_native_prompt_box_source
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopNativePrompt.cpp" coop_native_prompt_table_source)
 require_ordered_fragments(coop_native_prompt_table_source
   "The co-op native prompt table must answer only the known stock callbacks"
+  "bool DeclinedNpcRequestor(UINT16 type) noexcept"
+  "case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:"
+  "return true;"
+  "void TellPlayersDeclined(const CHAR16* question) noexcept"
+  "ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,"
+  "void TellPlayersKrottIsSpared() noexcept"
+  "ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,"
   "if (callback == nullptr)"
   "if (flags & MSG_BOX_FLAG_OK) answer = MSG_BOX_RETURN_OK;"
   "else if (callback == &MapScreenDefaultOkBoxCallback)"
@@ -11218,21 +11226,20 @@ require_ordered_fragments(coop_native_prompt_table_source
   "else if (callback == &MercDepartEquipmentBoxCallBack)"
   "answer = (flags & (MSG_BOX_FLAG_OK | MSG_BOX_FLAG_OKCONTRACT)) ? MSG_BOX_RETURN_OK : MSG_BOX_RETURN_YES;"
   "else if (callback == &DialogueMessageBoxCallBack)"
-  "RepeatableNpcRequestor(gusDialogueMessageBoxType)"
+  "gusDialogueMessageBoxType == NPC_ACTION_KROTT_REQUESTOR)"
+  "answer = MSG_BOX_RETURN_YES;"
+  "TellPlayersKrottIsSpared();"
+  "DeclinedNpcRequestor(gusDialogueMessageBoxType)"
   "answer = MSG_BOX_RETURN_NO;"
+  "TellPlayersDeclined("
   "[dedicated] native prompt answered %s (%s): %.200ls"
   "has no co-op answer")
-foreach(coop_native_prompt_one_shot IN ITEMS
-    "NPC_ACTION_PROMPT_PLAYER_TO_LIE"
-    "NPC_ACTION_KROTT_REQUESTOR"
-    "NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT")
-  string(FIND "${coop_native_prompt_table_source}" "${coop_native_prompt_one_shot}"
-    coop_native_prompt_one_shot_position)
-  if(NOT coop_native_prompt_one_shot_position EQUAL -1)
-    message(FATAL_ERROR
-      "One-shot story prompt ${coop_native_prompt_one_shot} must not get an automatic co-op answer")
-  endif()
-endforeach()
+string(FIND "${coop_native_prompt_table_source}" "NPC_ACTION_PROMPT_PLAYER_TO_LIE"
+  coop_native_prompt_lie_position)
+if(NOT coop_native_prompt_lie_position EQUAL -1)
+  message(FATAL_ERROR
+    "The lie to the queen must not get an automatic co-op answer")
+endif()
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_native_prompt_runtime_source)
 require_ordered_fragments(coop_native_prompt_runtime_source
   "The dedicated runtime must fail by name on a native prompt without a co-op answer"
@@ -11245,6 +11252,14 @@ require_ordered_fragments(coop_native_prompt_runtime_source
 # fails). In dedicated co-op the box is never raised: the update is reported,
 # stock's interruption of time compression is kept, no lock is taken.
 file(READ "${SOURCE_ROOT}/Strategic/Map Screen Interface.cpp" coop_update_box_source)
+require_ordered_fragments(coop_update_box_source
+  "A head miner's warning must not take dedicated co-op out of a loaded sector"
+  "void HandleMinerEvent( UINT8 ubHeadMinerIndex,"
+  "dedicated.mode == DedicatedServerMode::Coop && IsJa2TacticalWorldLoaded();"
+  "if ( fForceMapscreen && !fCoopSector )"
+  "EnterMapScreen( );"
+  "stay in tactical"
+  "CharacterDialogue(")
 require_ordered_fragments(coop_update_box_source
   "Dedicated co-op must report a finished assignment instead of raising the pause-locking update box"
   "#include \"DedicatedServerOptions.h\""

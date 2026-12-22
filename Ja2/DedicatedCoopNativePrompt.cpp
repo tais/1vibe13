@@ -1,6 +1,11 @@
 #include "DedicatedCoopNativePrompt.h"
 
+#include "Font Control.h"
+#include "Soldier Profile.h"
+#include "Soldier Profile Constants.h"
+#include "TacticalActor.h"
 #include "interface Dialogue.h"
+#include "message.h"
 
 #include <cstdio>
 
@@ -27,11 +32,11 @@ const char* AnswerName(INT8 answer) noexcept
 	}
 }
 
-// NPC requestors the player can bring up again by talking to the NPC once
-// more: declining is the stock "No" and loses nothing for good. One-shot
-// story choices (lie, Krott, marrying Daryl) have no default here; they wait
-// for the conversation's own yes/no in a later slice.
-bool RepeatableNpcRequestor(UINT16 type) noexcept
+// What an NPC asks and co-op has no yes/no for yet: the server gives the stock
+// "No". Most ask again when somebody talks to them once more; Daryl does not ask
+// the same woman twice, but a "yes" would take her away from her player. The lie
+// to the queen has no answer here: that box still stops the run.
+bool DeclinedNpcRequestor(UINT16 type) noexcept
 {
 	switch (type)
 	{
@@ -46,10 +51,38 @@ bool RepeatableNpcRequestor(UINT16 type) noexcept
 		case NPC_ACTION_MEDICAL_REQUESTOR_2:
 		case NPC_ACTION_BUY_VEHICLE_REQUESTOR:
 		case NPC_ACTION_WALDO_REPAIR_REQUESTOR:
+		case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:
 			return true;
 		default:
 			return type == JA25_NPC_ACTION_WALDO_REPAIR_REQUESTOR;
 	}
+}
+
+const MERCPROFILESTRUCT* AskingNpc() noexcept
+{
+	const TacticalActor* const npc = GetDialogueDestinationSoldier();
+	return npc && npc->identity().profile() != NO_PROFILE ? &gMercProfiles[npc->identity().profile()] : nullptr;
+}
+
+// One line in the message history of both players. The reason comes first: a
+// long line loses its end.
+void TellPlayersDeclined(const CHAR16* question) noexcept
+{
+	const MERCPROFILESTRUCT* const npc = AskingNpc();
+	if (npc && npc->zNickname[0])
+		ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,
+			L"Not possible in co-op yet, so the server said no to %s: \"%s\"", npc->zNickname, question);
+	else
+		ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,
+			L"Not possible in co-op yet, so the server said no: \"%s\"", question);
+}
+
+void TellPlayersKrottIsSpared() noexcept
+{
+	const MERCPROFILESTRUCT* const npc = AskingNpc();
+	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,
+		L"The server said yes for you: %s is spared, and he promised you a special weapon.",
+		npc && npc->zName[0] ? npc->zName : L"Sergeant Krott");
 }
 }
 
@@ -87,8 +120,18 @@ INT8 AnswerDedicatedCoopNativePrompt(MSGBOX_CALLBACK callback, UINT32 flags, con
 	else if (callback == &DialogueMessageBoxCallBack)
 	{
 		name = "NPC requestor";
-		if ((flags & MSG_BOX_FLAG_YESNO) && RepeatableNpcRequestor(gusDialogueMessageBoxType))
+		if ((flags & MSG_BOX_FLAG_YESNO) && gusDialogueMessageBoxType == NPC_ACTION_KROTT_REQUESTOR)
+		{
+			// "Spare Krott?" comes once. Yes costs nothing and he hands over his rocket
+			// rifle; after a "no" he takes it himself and turns on the mercs.
+			answer = MSG_BOX_RETURN_YES;
+			TellPlayersKrottIsSpared();
+		}
+		else if ((flags & MSG_BOX_FLAG_YESNO) && DeclinedNpcRequestor(gusDialogueMessageBoxType))
+		{
 			answer = MSG_BOX_RETURN_NO;
+			TellPlayersDeclined(text ? text : L"");
+		}
 	}
 	if (answer != 0)
 	{

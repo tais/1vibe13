@@ -4951,8 +4951,9 @@ Installed evidence:
     boxing. This is a stopgap until the conversation carries yes/no answers
     (10.9). Until then the hospital cannot be used in co-op, but it no longer
     stalls the campaign.
-- One-shot story choices (the lie prompt, Krott, marrying Daryl) and any
-  unknown box are not answered. The server logs "native dialog requires
+- The lie prompt and any unknown box are not answered (Krott's and Daryl's
+  were not either until 2026-12-22; see "The server stopped when Sergeant
+  Krott or Daryl asked" below). The server logs "native dialog requires
   handling" and the runtime fails by name: `campaign.native-prompt ... has no
   co-op answer`. A box dropped because another is open is also named.
 - Answered boxes log "[dedicated] native prompt answered OK|YES|NO (kind):
@@ -13609,3 +13610,39 @@ with the older digest goes on, other game files are refused); `full_engine_coop_
 `full_engine_coop_installed_duty_resume.py --earlier-build DIR` plays the first evening with an older build on an
 install with `.DS_Store` files and goes on with this one. Not tested: two installs that differ, and the lists in two
 real terminals.
+
+### The server stopped when Sergeant Krott or Daryl asked, and said no to everybody else in silence
+
+Two story boxes had no answer in the table of 10.2, so each ended the session for both players with
+`campaign.native-prompt`: "Spare Krott?" in Alma and "Agree to marry ...?" when Daryl meets a woman. All other
+requests (a paid recruit, an escort, the hospital, boxing, Angel's vest, Dave's vehicle, Waldo's repairs) were declined
+and only the server's log said so: the players saw the person react as if they had said no, or, for an escort, saw
+nothing happen.
+
+- Krott's box is answered YES. In the installed `121.NPC` he offers "a proposition" for his life. YES runs his record 7
+  ("It is a deal"): he fetches the rocket rifle from the cabinet and gives it to the merc. NO runs record 6, which sets
+  the fact that makes him keep the rifle and turn hostile (record 11, `NPC_ACTION_BECOME_ENEMY`). YES costs nothing.
+- Daryl's box is answered NO: YES takes the woman off the team. He does not ask her again.
+- For every request it declines the server writes one line in the message history of both players, once per box, with
+  the person's name and stock's own question: `Not possible in co-op yet, so the server said no to Darren: "You want to
+  fight?"`. For Krott the line says what was agreed. Notices and boxes answered YES or OK for other reasons give none.
+- The lie to the queen (asked only in her interrogation, a scene co-op skips) and any unknown box still stop the server
+  by name.
+
+Tests: `native_coop_native_prompts` runs the real table and the real message history: both answers, one line per declined
+request, none for a notice, and the lie prompt still failing by name. Negative control: without
+`case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:` Daryl's check fails. Not tested: neither scene was played on the installed
+game, so Krott's walk to the cabinet and his gift on the co-op server are read from the code and the data only.
+
+### A head miner's warning took the players out of their sector
+
+When a mine is running out or creatures attack it, stock switches to the map to flash the mine while its head miner
+speaks (`HandleMinerEvent`). On the co-op server the sector stayed loaded behind the map, as after a merc's "enter
+the map" line once: the players' return never finished, and stopping the server lost everything since the last
+checkpoint. With a sector loaded the server now takes stock's other branch, "stay in
+tactical": the miner says the same words, which reach both players in the message history, and nobody leaves. On the
+campaign map, on a server without a loaded sector and in single player nothing changed.
+
+Tests: `native_coop_head_miner` calls the stock function in all four cases and looks at the queued words and the screen
+switch. Negative control: with `if ( fForceMapscreen )` as before the first case fails. Not tested: no installed probe
+has a mine run low while a squad is in a sector. The same switch in `InitPreBattleInterface` is not touched here.
