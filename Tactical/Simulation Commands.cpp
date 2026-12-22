@@ -1402,6 +1402,22 @@ namespace
 			(actor.position().level() == FIRST_LEVEL || actor.position().level() == SECOND_LEVEL);
 	}
 
+	// What lies on this tile and level lies in a container: closed hides it,
+	// open shows it. A door is openable too, but holds nothing.
+	enum class ItemTileContainer : std::uint8_t { None, Open, Closed };
+	ItemTileContainer ContainerOnTile(INT32 grid, INT8 level) noexcept
+	{
+		for (const STRUCTURE* box = FindStructure(grid, STRUCTURE_OPENABLE); box != nullptr;
+			box = FindNextStructure(const_cast<STRUCTURE*>(box), STRUCTURE_OPENABLE))
+		{
+			if ((box->fFlags & STRUCTURE_ANYDOOR) != 0 ||
+				box->sCubeOffset != (level ? STRUCTURE_ON_ROOF : STRUCTURE_ON_GROUND)) continue;
+			return (box->fFlags & STRUCTURE_SWITCH) == 0 && (box->fFlags & STRUCTURE_OPEN) != 0 ?
+				ItemTileContainer::Open : ItemTileContainer::Closed;
+		}
+		return ItemTileContainer::None;
+	}
+
 	bool CaptureOrdinaryGroundItemPool(TacticalWorldItemId itemId, WORLDITEM*& item,
 		ITEM_POOL*& itemPool, std::uint64_t& objectFingerprint, std::uint64_t& poolFingerprint) noexcept
 	{
@@ -1416,9 +1432,8 @@ namespace
 			static_cast<UINT32>(selected->sGridNo) >= GetWorldTileMapSize() ||
 			(selected->ubLevel != FIRST_LEVEL && selected->ubLevel != SECOND_LEVEL) ||
 			selected->bVisible != VISIBLE ||
-			selected->bRenderZHeightAboveLevel != 0 ||
 			(GetMapElement(selected->sGridNo).uiFlags & MAPELEMENT_PLAYER_MINE_PRESENT) != 0 ||
-			(selected->usFlags & (WORLD_ITEM_ARMED_BOMB | WORLD_ITEM_DONTRENDER |
+			(selected->usFlags & (WORLD_ITEM_ARMED_BOMB |
 				WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT)) != 0 || !selected->object.exists() ||
 			selected->object.usItem == SWITCH || selected->object.usItem == ACTION_ITEM ||
 			selected->object.usItem == OWNERSHIP) return false;
@@ -1426,6 +1441,12 @@ namespace
 		if (objectState == 0) return false;
 		ITEM_POOL* pool = nullptr;
 		if (!GetItemPool(selected->sGridNo, &pool, selected->ubLevel)) return false;
+		// Nothing leaves a closed container, and what stock keeps out of the
+		// picture is only in reach in an open one.
+		const ItemTileContainer container = ContainerOnTile(selected->sGridNo, selected->ubLevel);
+		if (container == ItemTileContainer::Closed || (container == ItemTileContainer::None &&
+			(selected->usFlags & WORLD_ITEM_DONTRENDER) != 0)) return false;
+		ITEM_POOL* const head = pool;
 		const std::size_t maximum = std::min<std::size_t>(guiNumWorldItems, gWorldItems.size());
 		std::size_t count = 0;
 		ITEM_POOL* found = nullptr;
@@ -1455,12 +1476,15 @@ namespace
 			MixTraversalState(fingerprint, pool->bRenderZHeightAboveLevel);
 			if (poolId == itemId)
 			{
-				if (found || pool->bRenderZHeightAboveLevel != 0 || pool->pLevelNode == nullptr ||
+				if (found || pool->pLevelNode == nullptr ||
 					(pool->pLevelNode->uiFlags & LEVELNODE_ITEM) == 0) return false;
 				found = pool;
 			}
 		}
-		if (!found) return false;
+		// Stock takes from the top of the furniture or from the ground, by the
+		// height in the pool (ItemPoolOKForPickup), not in the world item.
+		if (!found || (found->bRenderZHeightAboveLevel != 0 &&
+			found->bRenderZHeightAboveLevel != GetLargestZLevelOfItemPool(head))) return false;
 		item = selected;
 		itemPool = found;
 		objectFingerprint = objectState;
@@ -1475,10 +1499,25 @@ namespace
 		objectFingerprint = poolFingerprint = 0;
 		if (!CoopGroundProjectionActorReady(actor)) return false;
 		const WORLDITEM* const selected = ResolveJa2TacticalWorldItem(itemId);
-		if (!selected || selected->sGridNo != actor.position().gridNo() ||
-			selected->ubLevel != actor.position().level()) return false;
+		if (!selected || TileIsOutOfBounds(selected->sGridNo) ||
+			static_cast<UINT32>(selected->sGridNo) >= GetWorldTileMapSize() ||
+			selected->ubLevel != actor.position().level() ||
+			!ItemPoolWithinReach(&actor, selected->sGridNo)) return false;
 		ITEM_POOL* selectedPool = nullptr;
 		return CaptureOrdinaryGroundItemPool(itemId, item, selectedPool, objectFingerprint, poolFingerprint);
+	}
+
+	// Stock picks up from where this merc stands now, for `cost` points.
+	bool PickupFromHere(TacticalActor& actor, INT32 poolGrid, UINT16& cost) noexcept
+	{
+		const INT32 grid = actor.position().gridNo();
+		if (poolGrid == grid)
+		{
+			cost = GetAPsToPickupItem(&actor, grid);
+			return AdjustGridNoForItemPlacement(&actor, grid) == grid;
+		}
+		INT32 actionGrid = NOWHERE;
+		return FindItemPickupAction(actor, poolGrid, actionGrid, cost) && actionGrid == grid;
 	}
 
 	bool ResolveAuthoritativeGroundPickup(const AuthoritativePickupWorldItemCommand& command,
@@ -1513,8 +1552,7 @@ namespace
 			objectState != command.sourceStateFingerprint || poolState != command.expectedPoolStateFingerprint) return false;
 		if (command.destinationSlot == AuthoritativePickupAutoPlaceSlot)
 		{
-			if (CaptureAutoPlaceInventoryState(*live) != command.destinationStateFingerprint ||
-				AdjustGridNoForItemPlacement(live, command.expectedActorGrid) != command.expectedActorGrid) return false;
+			if (CaptureAutoPlaceInventoryState(*live) != command.destinationStateFingerprint) return false;
 		}
 		else
 		{
@@ -1524,11 +1562,11 @@ namespace
 				!InventorySwapSlotAccessible(*live, command.destinationSlot, selected->object)) return false;
 			const UINT8 capacity = ItemSlotLimit(&selected->object, command.destinationSlot, live, FALSE);
 			if (capacity == 0 || selected->object.ubNumberOfObjects > capacity ||
-				!CanItemFitInPosition(live, &selected->object, command.destinationSlot, FALSE) ||
-				AdjustGridNoForItemPlacement(live, command.expectedActorGrid) != command.expectedActorGrid) return false;
+				!CanItemFitInPosition(live, &selected->object, command.destinationSlot, FALSE)) return false;
 		}
-		const UINT16 cost = GetAPsToPickupItem(live, command.expectedActorGrid);
-		if (cost == 0 || cost > INT16_MAX || cost != command.expectedActionPointCost ||
+		UINT16 cost = 0;
+		if (!PickupFromHere(*live, selected->sGridNo, cost) ||
+			cost == 0 || cost > INT16_MAX || cost != command.expectedActionPointCost ||
 			(IsJa2TacticalTurnBasedCombat() && live->actionPoints().current() < cost) ||
 			!EnoughPoints(live, static_cast<INT16>(cost), 0, FALSE)) return false;
 		actor = live;
@@ -1579,6 +1617,10 @@ namespace
 	CommandDisposition ExecuteAutoPlacedGroundPickup(const AuthoritativePickupWorldItemCommand& value,
 		TacticalActor* actor, WORLDITEM* item, INT16 beforeAP, INT16 chargedAP)
 	{
+		// The item's own tile: beside the merc when it lay on a table or in a
+		// crate. Read before the mutation empties the world item.
+		const INT32 itemGrid = item->sGridNo;
+		const UINT8 itemLevel = item->ubLevel;
 		try
 		{
 			const std::array<UINT16, 2> hands = CoopHandItems(*actor);
@@ -1593,11 +1635,11 @@ namespace
 			if (!item->object.exists())
 			{
 				if (!placed ||
-					!RemoveItemFromPool(value.expectedActorGrid,
-						static_cast<INT32>(value.item.slot), value.expectedActorLevel) ||
+					!RemoveItemFromPool(itemGrid,
+						static_cast<INT32>(value.item.slot), itemLevel) ||
 					ResolveJa2TacticalWorldItem(value.item) != nullptr ||
-					ItemExistsAtLocation(value.expectedActorGrid, static_cast<INT32>(value.item.slot),
-						value.expectedActorLevel) ||
+					ItemExistsAtLocation(itemGrid, static_cast<INT32>(value.item.slot),
+						itemLevel) ||
 					ResolveJa2TacticalEntity(value.soldier) != actor)
 					throw std::runtime_error("authoritative auto-placed pickup failed after mutation");
 				DeductPoints(actor, value.expectedActionPointCost, 0);
@@ -3428,6 +3470,8 @@ namespace
 				const INT16 chargedAP = IsJa2TacticalTurnBasedCombat() ? value.expectedActionPointCost : 0;
 				if (value.destinationSlot == AuthoritativePickupAutoPlaceSlot)
 					return ExecuteAutoPlacedGroundPickup(value, actor, item, beforeAP, chargedAP);
+				const INT32 itemGrid = item->sGridNo;
+				const UINT8 itemLevel = item->ubLevel;
 				try
 				{
 					// The only object mutation exchanges native list storage with an
@@ -3436,10 +3480,10 @@ namespace
 					static_assert(std::is_nothrow_swappable<OBJECTTYPE>::value,
 						"retained ground pickup must move native storage without allocation");
 					std::swap(item->object, actor->inventory()[value.destinationSlot]);
-					if (!RemoveItemFromPool(value.expectedActorGrid,
-							static_cast<INT32>(value.item.slot), value.expectedActorLevel) ||
+					if (!RemoveItemFromPool(itemGrid,
+							static_cast<INT32>(value.item.slot), itemLevel) ||
 						ResolveJa2TacticalWorldItem(value.item) != nullptr ||
-						ItemExistsAtLocation(value.expectedActorGrid, static_cast<INT32>(value.item.slot), value.expectedActorLevel) ||
+						ItemExistsAtLocation(itemGrid, static_cast<INT32>(value.item.slot), itemLevel) ||
 						ResolveJa2TacticalEntity(value.soldier) != actor ||
 						CaptureOrdinaryInventoryObject(actor->inventory()[value.destinationSlot]) != value.sourceStateFingerprint)
 						throw std::runtime_error("authoritative ground pickup failed after mutation");
@@ -5083,7 +5127,8 @@ bool CaptureCoopNearbyLootItem(TacticalEntityId actor, TacticalWorldItemId item,
 	ITEM_POOL* selectedPool = nullptr;
 	std::uint64_t objectState = 0, poolState = 0;
 	if (!CaptureOrdinaryGroundItemPool(item, checkedItem, selectedPool, objectState, poolState) ||
-		(selectedPool->usFlags & WORLD_ITEM_DONTRENDER) != 0) return false;
+		((selectedPool->usFlags & WORLD_ITEM_DONTRENDER) != 0 &&
+			ContainerOnTile(checkedItem->sGridNo, checkedItem->ubLevel) != ItemTileContainer::Open)) return false;
 	output = TacticalCoopGroundItemCandidate{item, checkedItem->sGridNo,
 		static_cast<std::int8_t>(checkedItem->ubLevel), objectState};
 	return true;
@@ -5102,10 +5147,10 @@ bool PrepareAuthoritativePickupWorldItemCommand(TacticalEntityId actor,
 			(!autoPlace && !IsSupportedAuthoritativePickupPocket(destinationSlot))) return false;
 		WORLDITEM* selected = nullptr;
 		std::uint64_t objectState = 0, poolState = 0;
+		UINT16 cost = 0;
 		if (!CaptureGroundPickupPool(*live, item, selected, objectState, poolState) ||
-			AdjustGridNoForItemPlacement(live, live->position().gridNo()) != live->position().gridNo()) return false;
-		const UINT16 cost = GetAPsToPickupItem(live, live->position().gridNo());
-		if (cost == 0 || cost > INT16_MAX) return false;
+			!PickupFromHere(*live, selected->sGridNo, cost) ||
+			cost == 0 || cost > INT16_MAX) return false;
 		AuthoritativePickupWorldItemCommand prepared;
 		prepared.soldier = actor;
 		prepared.item = item;
@@ -5528,6 +5573,45 @@ bool PrepareDedicatedCoopFirstAidApproach(
 		SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
 		TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
 	return true;
+}
+
+DedicatedCoopLootApproach PrepareDedicatedCoopLootApproach(
+	TacticalEntityId actor,
+	std::int32_t lootGrid,
+	std::uint16_t movementMode,
+	MoveToGridCommand& output) noexcept
+{
+	TacticalActor* const merc = ResolveLiveCommandActor(actor);
+	if (!merc || !CoopGroundProjectionActorReady(*merc) || !gubWorldMovementCosts || AM_AN_EPC(merc) ||
+		TileIsOutOfBounds(lootGrid) || static_cast<UINT32>(lootGrid) >= GetWorldTileMapSize() ||
+		ItemPoolWithinReach(merc, lootGrid)) return DedicatedCoopLootApproach::Refused;
+	// Only to something this merc could take there: the tile itself stays
+	// blocked for every other walk.
+	ITEM_POOL* pool = nullptr;
+	GetItemPool(lootGrid, &pool, static_cast<UINT8>(merc->position().level()));
+	const std::size_t maximum = std::min<std::size_t>(guiNumWorldItems, gWorldItems.size());
+	bool offered = false;
+	for (std::size_t count = 0; pool && !offered; pool = pool->pNext)
+	{
+		if (++count > maximum || pool->iItemIndex < 0 || static_cast<std::size_t>(pool->iItemIndex) >= maximum)
+			return DedicatedCoopLootApproach::Refused;
+		TacticalCoopGroundItemCandidate candidate;
+		offered = CaptureCoopNearbyLootItem(actor,
+			GetJa2TacticalWorldItemDirectory().identity(static_cast<std::uint32_t>(pool->iItemIndex)), candidate);
+	}
+	if (!offered) return DedicatedCoopLootApproach::Refused;
+	INT32 actionGrid = NOWHERE;
+	UINT16 cost = 0;
+	if (!FindItemPickupAction(*merc, lootGrid, actionGrid, cost) || actionGrid == merc->position().gridNo())
+		return DedicatedCoopLootApproach::Refused;
+	// Stock's check before the walk: the walk and the pickup together
+	// (EnoughPoints is always true outside turn-based combat).
+	if (cost > INT16_MAX || !EnoughPoints(merc, static_cast<INT16>(cost), 0, FALSE))
+		return DedicatedCoopLootApproach::TooFewPoints;
+	output = MoveToGridCommand{actor, actionGrid, movementMode, false, false,
+		SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
+		TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
+	return DedicatedCoopLootApproach::Ready;
 }
 
 SimulationCommandDomainError ValidateSimulationCommandDomain(

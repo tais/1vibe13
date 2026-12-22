@@ -30,13 +30,17 @@ def after_states(before=None, *, pickup=False, cost=3):
     else:
         summary = copy.deepcopy(owner["slots"][14])
         owner["slots"][14] = drop._empty_slot(14)
-        owner["ground"]["items"] = [{"id": [99, 1], "summary": {**summary, "slot": 0}}]
+        owner["ground"]["items"] = [{"id": [99, 1], "reach": 0, "summary": {**summary, "slot": 0}}]
+    # The other player's merc stands right beside it (east) and can take it too.
+    result[1]["inventories"][0]["ground"]["items"] = [
+        {**entry, "reach": 4} for entry in copy.deepcopy(owner["ground"]["items"])]
     for state in result:
         inventory = state["inventories"][0]
         inventory["revision"] += 1
         inventory["nearby_loot"]["markers"] = [] if pickup else [
             {"grid": owner["ground"]["grid"], "level": 0,
-             "medical": summary["status_kind"] == 3 and summary["resource_total"] > 0}]
+             "medical": summary["status_kind"] == 3 and summary["resource_total"] > 0,
+             "height": 0, "container": False}]
         state["revision"] += 1
         state["actors"][0]["ap"] -= cost
     result[0]["receipt"] = {"command": 3 if pickup else 2, "status": 3,
@@ -75,7 +79,8 @@ class Harness:
                          "inventory_revision": inventory["revision"], "origin_grid": inventory["ground"]["grid"],
                          "origin_level": 0, "viewport": [0, 0, 640, 300], "available": len(markers),
                          "count": len(markers), "truncated": False, "hovered": -1,
-                         "markers": [{**marker, "x": 100, "y": 100} for marker in markers]}
+                         "markers": [{**{field: marker[field] for field in ("grid", "level", "medical")}, "x": 100, "y": 100,
+                                      "in_reach": True, "floor": marker["grid"], "picture": []} for marker in markers]}
                 if self.h.change_ui:
                     self.h.change_ui(reply)
                 return reply
@@ -162,7 +167,7 @@ class DropTests(unittest.TestCase):
                 if roof:
                     inventory["ground"]["level"] = 1
                 else:
-                    inventory["ground"]["items"] = [{"id": [88, 1], "summary": {
+                    inventory["ground"]["items"] = [{"id": [88, 1], "reach": 0, "summary": {
                         **inventory["slots"][14], "slot": 0}}]
             with self.subTest(roof=roof):
                 self.assertIsNone(drop._candidate(states, (1, 2)))

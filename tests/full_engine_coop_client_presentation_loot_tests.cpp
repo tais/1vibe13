@@ -99,6 +99,26 @@ void TestExactProjectionAndOwnedCopy()
 	owner.groundLevel = 1; for (auto& marker : owner.nearbyLoot) marker.level = 1;
 	CHECK(Build(Snapshot(Origin,1),owner,elevated,moved,12) && elevated.markers[0].y == 142,
 		"render height combines with static terrain and roof offsets");
+	// On furniture the marker is drawn where stock draws the item.
+	{
+		auto raised = Owner(); Model drawn;
+		raised.nearbyLoot = {{Origin,0,false,0},{Origin+1,0,false,1},{Origin+2,0,false,2,true},{Origin+3,0,false,3},{Origin+4,0,false,4}};
+		CHECK(Build(snapshot,raised,drawn) && drawn.count == 5 && drawn.markers[0].y == 180 && drawn.markers[1].y == 190-12 &&
+			drawn.markers[2].y == 200-25 && drawn.markers[3].y == 210-37 && drawn.markers[4].y == 220-50 &&
+			drawn.markers[4].x == 400, "a marker floats at the height of its furniture");
+		CHECK(HitTestFullEngineCoopClientPresentationLoot(drawn,360,175,hit) && hit.grid == Origin+2 &&
+			ResolveFullEngineCoopClientPresentationGrid(Transform(),snapshot.dimensions(),360,175,terrain) ==
+				FullEngineCoopClientPresentationGridHitResult::Success && terrain != hit.grid,
+			"and a click on it means its tile, not the floor behind it");
+		CHECK(drawn.markers[0].inReach && !drawn.markers[1].inReach, "the merc's own tile is in reach, a table beside it only if the server says so");
+		UpdateFullEngineCoopClientPresentationLootHover(drawn,340,178);
+		CHECK(drawn.hovered == 1 && Caption(drawn).find("walk") != std::string::npos, "a table on the other side of a wall is walked to");
+		raised.groundItems = {{{30,7},{0,45,1,90,CoopSession::CoopInventorySlotSupport::OrdinarySwappable,
+			CoopSession::CoopInventoryStatusKind::MedicalKitPoints,90},CoopSession::CoopGroundReach::East}};
+		CHECK(Build(snapshot,raised,drawn) && drawn.markers[1].inReach && !drawn.markers[2].inReach, "a table in reach says so");
+		UpdateFullEngineCoopClientPresentationLootHover(drawn,340,178);
+		CHECK(Caption(drawn).find("pick up") != std::string::npos, "and offers the pickup");
+	}
 	const auto drawnTransform = moved; ++moved.renderHeight;
 	CHECK(!(drawnTransform == moved), "changing only render height invalidates the retained drawn-hit transform");
 }

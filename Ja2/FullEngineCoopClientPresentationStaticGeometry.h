@@ -94,4 +94,10 @@ private:
 	std::uint32_t structuresLeftOut_ = 0;
 };
 
+// The picture of the furniture standing on this ground tile lies under the
+// screen point (stock's LogMouseOverInteractiveTile test). A table or crate is
+// drawn over the tiles behind it, so the point's own ground tile says nothing.
+bool FullEngineCoopClientFurniturePictureAt(
+	std::int32_t grid, std::int32_t screenX, std::int32_t screenY) noexcept;
+
 #endif

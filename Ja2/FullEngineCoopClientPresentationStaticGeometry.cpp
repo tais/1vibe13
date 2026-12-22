@@ -6,9 +6,12 @@
 #include "fov.h"
 #include "lighting.h"
 #include "renderworld.h"
+#include "structure.h"
 #include "tiledef.h"
 #include "worlddef.h"
 #include "worldman.h"
+#include "Isometric Utils.h"
+#include "Interactive Tiles.h"
 
 #include <array>
 #include <cstddef>
@@ -631,4 +634,31 @@ FullEngineCoopClientPresentationStaticGeometry::revealRooms(
 		ExamineSlantRoofFOVSlots();
 	}
 	return Result::Success;
+}
+
+bool FullEngineCoopClientFurniturePictureAt(
+	std::int32_t grid, std::int32_t screenX, std::int32_t screenY) noexcept
+{
+	if (gpWorldLevelData == nullptr || TileIsOutOfBounds(grid) ||
+		screenX < 0 || screenX > INT16_MAX || screenY < 0 || screenY > INT16_MAX) return false;
+	for (STRUCTURE* part = GetMapElement(grid).pStructureHead; part != nullptr; part = part->pNext)
+	{
+		if ((part->fFlags & (STRUCTURE_WALLSTUFF | STRUCTURE_PERSON | STRUCTURE_CORPSE)) != 0) continue;
+		// Only the base tile of a large piece carries its picture.
+		const STRUCTURE* const base = FindBaseStructure(part);
+		if (base == nullptr || TileIsOutOfBounds(base->sGridNo)) continue;
+		INT16 cellX = 0, cellY = 0;
+		ConvertGridNoToCellXY(base->sGridNo, &cellX, &cellY);
+		for (LEVELNODE* node = GetMapElement(base->sGridNo).pStructHead; node != nullptr; node = node->pNext)
+		{
+			if (node->pStructureData != base) continue;
+			SGPRect picture{};
+			GetLevelNodeScreenRect(node, &picture, cellX, cellY, base->sGridNo);
+			if (screenX >= picture.iLeft && screenX <= picture.iRight &&
+				screenY >= picture.iTop && screenY <= picture.iBottom &&
+				RefinePointCollisionOnStruct(base->sGridNo, static_cast<INT16>(screenX), static_cast<INT16>(screenY),
+					static_cast<INT16>(picture.iLeft), static_cast<INT16>(picture.iBottom), node)) return true;
+		}
+	}
+	return false;
 }

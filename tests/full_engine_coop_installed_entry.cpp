@@ -2629,6 +2629,81 @@ void PollLockedDoorSeed()
 	std::fflush(stdout);
 }
 
+// Fixture-only (JA2_COOP_ENTRY_LOOT=table or open, starter-victory mode): once
+// A9 is secured, a first-aid kit and a knife lie on the nearest table a merc can
+// get beside, or in the cupboard that stands open in A9's room 28. Stock's own
+// AddItemToPool lays them, so the height and the flags are the game's. The line
+// says where stock has the merc stand to take them.
+void PollFurnitureLootSeed()
+{
+	static bool seeded = false;
+	static std::chrono::steady_clock::time_point calmSince{};
+	const char* const mode = std::getenv("JA2_COOP_ENTRY_LOOT");
+	if (seeded || !mode || !gfProgramIsRunning) return;
+	if (!IsJa2TacticalWorldLoaded() || gWorldSectorX != 9 || gWorldSectorY != 1 || gbWorldSectorZ ||
+		NumEnemiesInAnySector(9, 1, 0) || IsJa2TacticalCombatActive())
+	{ calmSince = {}; return; }
+	const auto now = std::chrono::steady_clock::now();
+	if (calmSince == std::chrono::steady_clock::time_point{}) { calmSince = now; return; }
+	if (now - calmSince < std::chrono::seconds(3)) return;
+	TacticalActor* merc = nullptr;
+	for (SoldierID slot = gTacticalStatus.Team[OUR_TEAM].bFirstID; slot <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++slot)
+	{
+		auto* actor = GetJa2SoldierRepository().resolve(slot);
+		if (actor && actor->roster().active() && actor->roster().inSector() && actor->vitals().health() >= OKLIFE &&
+			!actor->position().level()) { merc = actor; break; }
+	}
+	if (!merc) return;
+	seeded = true;
+	const bool cupboard = std::strcmp(mode, "open") == 0;
+	constexpr INT32 OpenCupboard = 18143;
+	std::vector<std::pair<INT32, INT32>> places;
+	for (INT32 grid = 0; grid < WORLD_MAX; ++grid)
+	{
+		if (cupboard && grid != OpenCupboard) continue;
+		const STRUCTURE* const furniture = FindStructure(grid, STRUCTURE_GENERIC);
+		ITEM_POOL* pool = nullptr;
+		if (!furniture || (furniture->fFlags & STRUCTURE_PASSABLE) || furniture->sCubeOffset != STRUCTURE_ON_GROUND ||
+			((furniture->fFlags & STRUCTURE_OPENABLE) != 0) != cupboard ||
+			(cupboard && !(furniture->fFlags & STRUCTURE_OPEN)) || (GetItemPool(grid, &pool, 0) && !cupboard)) continue;
+		places.emplace_back(PythSpacesAway(merc->position().gridNo(), grid), grid);
+	}
+	std::sort(places.begin(), places.end());
+	for (const auto& place : places)
+	{
+		std::array<INT32, 2> laid{-1, -1};
+		const std::array<UINT16, 2> kinds{FIRSTAIDKIT, COMBAT_KNIFE};
+		INT32 tile = place.second, action = NOWHERE;
+		int height = 0;
+		bool usable = true;
+		for (std::size_t index = 0; index < kinds.size() && usable; ++index)
+		{
+			OBJECTTYPE object;
+			usable = CreateItem(kinds[index], 100, &object) && AddItemToPoolAndGetIndex(place.second, &object, VISIBLE, 0,
+				WORLD_ITEM_REACHABLE, 0, NOBODY, &laid[index]) != nullptr && laid[index] >= 0;
+			if (!usable) break;
+			tile = gWorldItems[laid[index]].sGridNo;
+			ITEM_POOL* pool = nullptr;
+			if (GetItemPool(tile, &pool, 0)) height = GetLargestZLevelOfItemPool(pool);
+			UINT16 cost = 0;
+			usable = height > 0 && FindItemPickupAction(*merc, tile, action, cost) && action != tile &&
+				SpacesAway(action, tile) == 1 && action != merc->position().gridNo();
+		}
+		if (!usable)
+		{
+			for (const INT32 item : laid)
+				if (item >= 0 && gWorldItems[item].fExists) (void)RemoveItemFromPool(gWorldItems[item].sGridNo, item, 0);
+			continue;
+		}
+		const auto id = GetJa2TacticalEntityId(*merc);
+		std::printf("[co-op entry test] furniture loot seeded: mode=%s; actor=%u:%u; tile=%d; action=%d; height=%d; items=%u,%u\n",
+			mode, unsigned(id.slot), unsigned(id.incarnation), int(tile), int(action), height, unsigned(kinds[0]), unsigned(kinds[1]));
+		std::fflush(stdout);
+		return;
+	}
+	Finish(false, "furniture loot fixture found no table or open cupboard a merc can take from");
+}
+
 // Fixture-only (JA2_COOP_ENTRY_REINFORCEMENT_BATTLE=1, starter-victory mode):
 // once the players are back on the worldless map, militia hold A9 and an army
 // garrison holds B9, so the squad's arrival in B9 asks the stock militia
@@ -3982,6 +4057,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollJoiningSquadSeed();
 	PollTrainerAttackSeed();
 	PollLockedDoorSeed();
+	PollFurnitureLootSeed();
 	PollBurstWeaponSeed();
 	PollThrowItemSeed();
 	PollClearRouteSeed();

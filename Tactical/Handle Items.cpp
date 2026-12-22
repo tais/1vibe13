@@ -4360,6 +4360,12 @@ void RevealAllUnburiedItems( INT32 sGridNo, UINT8 ubLevel )
 			gWorldItems[pItemPool->iItemIndex].bRenderZHeightAboveLevel = 0;
 			gWorldItems[pItemPool->iItemIndex].ubNonExistChance = 0;
 			gWorldItems[pItemPool->iItemIndex].usFlags &= ( ~WORLD_ITEM_DONTRENDER );
+
+			// The pool's own copies too: the pickup compares this height, and an
+			// item with the flag set is never drawn.
+			pItemPool->bVisible = VISIBLE;
+			pItemPool->bRenderZHeightAboveLevel = 0;
+			pItemPool->usFlags &= ( ~WORLD_ITEM_DONTRENDER );
 		}
 
 		pItemPool = pItemPool->pNext;
@@ -5928,18 +5934,13 @@ void SoldierGiveItemFromAnimation( TacticalActor *pSoldier )
 
 
 
-INT32 AdjustGridNoForItemPlacement( TacticalActor *pSoldier, INT32 sGridNo )
+// Stock does not stand on this tile to pick up what lies there: something
+// blocks it (a table, a crate), or somebody else is on it.
+static BOOLEAN ItemTileNeedsNeighbour( TacticalActor *pSoldier, INT32 sGridNo )
 {
 	STRUCTURE	*pStructure;
 	INT16		sDesiredLevel;
-	INT32		sActionGridNo;
-	BOOLEAN		fStructFound = FALSE;
-	UINT8		ubDirection;
-	INT32		sAdjustedGridNo;
 	SoldierID	ubTargetID;
-
-
-	sActionGridNo = sGridNo;
 
 	// Check structure database
 	if( gpWorldLevelData[ sGridNo ].pStructureHead )
@@ -5953,10 +5954,7 @@ INT32 AdjustGridNoForItemPlacement( TacticalActor *pSoldier, INT32 sGridNo )
 			{
 				// Check for openable flag....
 				//if ( pStructure->fFlags & ( STRUCTURE_OPENABLE | STRUCTURE_HASITEMONTOP ) )
-				{
-					fStructFound = TRUE;
-					break;
-				}
+				return( TRUE );
 			}
 			pStructure = FindNextStructure( pStructure, STRUCTURE_BLOCKSMOVES );
 		}
@@ -5965,7 +5963,20 @@ INT32 AdjustGridNoForItemPlacement( TacticalActor *pSoldier, INT32 sGridNo )
 	// ATE: IF a person is found, use adjacent gridno for it!
 	ubTargetID = WhoIsThere2( sGridNo, pSoldier->position().level() );
 
-	if ( fStructFound || ( ubTargetID != NOBODY && ubTargetID != pSoldier->identity().id() ) )
+	return( ubTargetID != NOBODY && ubTargetID != pSoldier->identity().id() );
+}
+
+INT32 AdjustGridNoForItemPlacement( TacticalActor *pSoldier, INT32 sGridNo )
+{
+	INT32		sActionGridNo;
+	UINT8		ubDirection;
+	// FindAdjacentGridEx leaves this alone here; without a value a tile nobody
+	// can get beside gave a random answer.
+	INT32		sAdjustedGridNo = sGridNo;
+
+	sActionGridNo = sGridNo;
+
+	if ( ItemTileNeedsNeighbour( pSoldier, sGridNo ) )
 	{
 		// GET ADJACENT GRIDNO
 		sActionGridNo =	FindAdjacentGridEx( pSoldier, sGridNo, &ubDirection, &sAdjustedGridNo, FALSE, FALSE );
@@ -5977,6 +5988,32 @@ INT32 AdjustGridNoForItemPlacement( TacticalActor *pSoldier, INT32 sGridNo )
 	}
 
 	return( sActionGridNo );
+}
+
+// Stock takes what lies on sPoolGridNo from where the merc stands: on the tile
+// itself, or beside a blocked one. FindAdjacentGridEx gives the merc's own tile
+// at once when it is one of the four straight neighbours and nothing is in
+// between, so this says the same without its path searches.
+BOOLEAN ItemPoolWithinReach( TacticalActor *pSoldier, INT32 sPoolGridNo )
+{
+	const INT32 sGridNo = pSoldier->position().gridNo();
+
+	if ( sPoolGridNo == sGridNo )
+	{
+		return( TRUE );
+	}
+
+	for ( const UINT8 ubDirection : { UINT8( NORTH ), UINT8( EAST ), UINT8( SOUTH ), UINT8( WEST ) } )
+	{
+		const INT32 sSpot = NewGridNo( sPoolGridNo, DirectionInc( ubDirection ) );
+		if ( sSpot == sGridNo )
+		{
+			return( ItemTileNeedsNeighbour( pSoldier, sPoolGridNo ) &&
+				DoorTravelCost( pSoldier, sSpot, gubWorldMovementCosts[ sSpot ][ ubDirection ][ pSoldier->position().level() ], FALSE, NULL ) < TRAVELCOST_BLOCKED );
+		}
+	}
+
+	return( FALSE );
 }
 
 // Flugente

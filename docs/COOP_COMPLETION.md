@@ -13753,3 +13753,37 @@ came back saw the same rooms open. The screenshots show the inside of the house.
 
 Left: the client cannot look at the upper level yet (stock's Tab), so a merc on a roof is drawn above it only as the
 renderer does by itself, and nobody can aim at a tile up there.
+
+### Loot on tables and in open containers
+
+Only what lay on the ground under a merc's own feet could be taken. A9 alone has items on tables and in crates that no
+player could touch, and Arulco's houses are full of them.
+
+In stock nobody stands on a table. `AdjustGridNoForItemPlacement` says from which tile a merc takes what lies on it, and
+`GetLargestZLevelOfItemPool` that the top comes before the floor below it. The server asks the same functions.
+- **What a merc can take without a step** (`ItemPoolWithinReach`): its own tile, and any of the four tiles beside it where
+  the items lie on something that blocks the way and stock finds this side usable (no wall between, not the closed side).
+  Diagonals do not count, as in stock. Owned piles, armed traps, mines and closed containers stay refused. A container
+  that is open gives what stock keeps out of the picture (`WORLD_ITEM_DONTRENDER`) as well.
+- **Walking up:** a move onto such a tile used to be refused, because nobody can stand there. The server now looks up
+  where stock has the merc stand (`FindItemPickupAction`) and walks it there. Too few points and no way there are
+  separate answers; the client says "no path" for the second.
+- **Taking:** the item leaves the pool of its own tile. The code before took it out of the pool of the merc's tile.
+- **On the wire:** a ground item says on which side of the merc it lies, and a loot marker how high it lies and whether
+  it lies in a container, both in bits that were zero. Players of two releases refuse each other already.
+- **Client:** the marker is drawn at the height of the furniture. A click on it, or anywhere on the picture of the
+  table, means the table's tile and not the floor behind it (`LootTileMeant`). The hand shows at once there, as over
+  stock's interactive tiles; over the floor it still waits a second and a half. Every click takes one item; a click
+  after a refusal asks for the next one, so one item the merc cannot carry does not block the rest. An escorted person
+  takes nothing and says so.
+
+`GetLargestZLevelOfItemPool` returns the first raised height in the pool and not the largest; the server follows stock.
+
+Tests: `authoritative_ground_pickup` (four sides, corners, walls, traps, owned piles, closed, open and switch crates,
+heights; the rule for reach compared with stock's walking rule in 250 cases), `dedicated_coop_tactical_host` (walking
+up), `coop_inventory_protocol`, and the client's controller, cursor, marker and click tests. Installed:
+`full_engine_coop_installed_containers.py --mode table` and `--mode open`. One click walks the merc to the table and
+takes the first item, a click on the picture of the table takes the second without a step, and the same with a cupboard
+that stands open in A9.
+
+Left: closed containers (next), locked and trapped ones, and piles that belong to somebody.

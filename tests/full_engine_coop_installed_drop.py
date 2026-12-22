@@ -151,8 +151,20 @@ def _expected(before, sender, identity, source, item, summary, *, pickup, column
                 inventory["slots"][source] = {**summary, "slot": source} if pickup else _empty_slot(source)
             ground = inventory["ground"]
             if (ground["grid"], ground["level"]) == (origin["grid"], origin["level"]):
-                ground["items"] = [] if pickup else [{"id": list(item), "summary": {**summary, "slot": 0}}]
+                ground["items"] = [] if pickup else [{"id": list(item), "reach": 0, "summary": {**summary, "slot": 0}}]
                 ground["truncated"] = False
+            elif ground["grid"] >= 0 and ground["level"] == origin["level"]:
+                # Beside the one who stands on the item: stock lets a merc take
+                # it from there too (AdjustGridNoForItemPlacement).
+                step = (origin["grid"] // columns - ground["grid"] // columns, origin["grid"] % columns - ground["grid"] % columns)
+                reach = {(-1, 0): 1, (0, 1): 2, (1, 0): 3, (0, -1): 4}.get(step)
+                if reach:
+                    others = [entry for entry in ground["items"] if entry["id"] != list(item)]
+                    if not pickup:
+                        others.append({"id": list(item), "reach": reach, "summary": dict(summary)})
+                    others.sort(key=lambda entry: entry["id"])
+                    ground["items"] = [{**entry, "summary": {**entry["summary"], "slot": index}}
+                                       for index, entry in enumerate(others)]
             near = inventory["nearby_loot"]
             if ground["grid"] >= 0 and ground["level"] == origin["level"]:
                 y, x = divmod(ground["grid"], columns)
@@ -160,7 +172,8 @@ def _expected(before, sender, identity, source, item, summary, *, pickup, column
                 if abs(y - oy) <= RADIUS and abs(x - ox) <= RADIUS:
                     markers = [marker for marker in near["markers"] if marker["grid"] != origin["grid"]]
                     if not pickup:
-                        markers.append({"grid": origin["grid"], "level": origin["level"], "medical": medical})
+                        markers.append({"grid": origin["grid"], "level": origin["level"], "medical": medical,
+                                        "height": 0, "container": False})
                     markers.sort(key=lambda marker: marker["grid"])
                     near["markers"], near["truncated"] = markers[:128], len(markers) > 128
     return expected
@@ -176,7 +189,7 @@ def _wait_action(probes, guard, sender, command, identity, source, initial, dead
     old_ids = {tuple(entry["id"]) for cache in before for inventory in cache.values()
                for entry in inventory["ground"]["items"]}
     if pickup and (item is None or original["ground"]["items"] !=
-                   [{"id": list(item), "summary": {**summary, "slot": 0}}]):
+                   [{"id": list(item), "reach": 0, "summary": {**summary, "slot": 0}}]):
         raise DropFailure("pickup no longer names the exact dropped ground stack; no replay")
     applied = None
     stable_since = stable_value = None

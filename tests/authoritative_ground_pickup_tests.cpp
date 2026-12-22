@@ -10,6 +10,7 @@
 #include "Interface Items.h"
 #include "Items.h"
 #include "Overhead.h"
+#include "PATHAI.H"
 #include "Points.h"
 #include "random.h"
 #include "renderworld.h"
@@ -24,6 +25,8 @@
 #include "TacticalWorldAdapter.h"
 #include "TacticalWorldItemHost.h"
 #include "World Items.h"
+#include "structure.h"
+#include "MemMan.h"
 #include "World Tile Map.h"
 #include "connect.h"
 #include "worlddef.h"
@@ -652,8 +655,7 @@ int main(int argc, char** argv)
 	gTacticalStatus.uiFlags &= ~SHOW_ALL_ITEMS;
 	ResolveJa2TacticalWorldItem(itemId)->bVisible = VISIBLE;
 	ResolveJa2TacticalWorldItem(itemId)->bRenderZHeightAboveLevel = 5;
-	inspectNearby(actorId, itemId, false, "raised/table item is not an ordinary ground marker");
-	rejected("raised/table item is unsupported");
+	inspectNearby(actorId, itemId, true, "stock's pickup asks the pool for the height, not the world item");
 	ResolveJa2TacticalWorldItem(itemId)->bRenderZHeightAboveLevel = 0;
 	ResolveJa2TacticalWorldItem(itemId)->usFlags |= WORLD_ITEM_ARMED_BOMB;
 	inspectNearby(actorId, itemId, false, "armed world item is not exposed as nearby loot");
@@ -907,6 +909,263 @@ int main(int argc, char** argv)
 		actor.actionPoints().current() == 16 && IsJa2TacticalWorldIntegrityValid(),
 		"a partly placed stack leaves the rest on the ground and, as in stock, charges nothing");
 	for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) actor.inventory()[slot] = kept[slot];
+
+	// Loot on something nobody can stand on (a table, an open crate): stock
+	// takes it from one of the four tiles beside it.
+	{
+		CHECK(RemoveItemFromPool(origin, static_cast<INT32>(noRoom.slot), FIRST_LEVEL) &&
+			RemoveItemFromPool(origin, static_cast<INT32>(partial.slot), FIRST_LEVEL), "the floor is clear again");
+		gubWorldMovementCosts = static_cast<UINT8 (*)[MAXDIR][2]>(
+			MemAlloc(static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2));
+		CHECK(gubWorldMovementCosts != nullptr && InitPathAI(), "real native pathfinder initializes");
+		if (!gubWorldMovementCosts) { cleanup(); return 1; }
+		std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+		APBPConstants[AP_MAXIMUM] = 100;
+		APBPConstants[AP_MOVEMENT_FLAT] = 2;
+		actor.movement().mode() = WALKING;
+		actor.animationPlayback().state() = STANDING;
+		for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) actor.inventory()[slot].initialize();
+		// Full hands: a new hand item loads an animation this fixture lacks.
+		for (const UINT8 hand : {UINT8(HANDPOS), UINT8(SECONDHANDPOS)}) MakeObject(actor.inventory()[hand], COMBAT_KNIFE, 4, 90);
+		const INT32 table = origin + 6 * WORLD_COLS + 6;
+		constexpr UINT8 Sides[] = {NORTH, EAST, SOUTH, WEST};
+		const auto beside = [&](UINT8 side) { return NewGridNo(table, DirectionInc(side)); };
+		DB_STRUCTURE shape{};
+		shape.ubNumberOfTiles = 1;
+		DB_STRUCTURE_REF shapeRef{&shape, nullptr};
+		STRUCTURE furniture{};
+		const auto furnish = [&](UINT32 flags) {
+			furniture = STRUCTURE{};
+			furniture.pDBStructureRef = &shapeRef;
+			furniture.fFlags = flags;
+			furniture.sGridNo = table;
+			furniture.usStructureID = INVALID_STRUCTURE_ID;
+			furniture.sCubeOffset = STRUCTURE_ON_GROUND;
+			GetMapElement(table).pStructureHead = GetMapElement(table).pStructureTail = flags ? &furniture : nullptr;
+		};
+		constexpr UINT32 Table = STRUCTURE_BASE_TILE | STRUCTURE_GENERIC | STRUCTURE_HASITEMONTOP;
+		constexpr UINT32 Crate = STRUCTURE_BASE_TILE | STRUCTURE_GENERIC | STRUCTURE_OPENABLE;
+		// Laid down before the furniture is there, so the height is the given one.
+		const auto lay = [&](UINT16 kind, INT8 pixels, UINT16 flags, INT16 condition) {
+			STRUCTURE* const there = GetMapElement(table).pStructureHead;
+			GetMapElement(table).pStructureHead = nullptr;
+			OBJECTTYPE object;
+			MakeObject(object, kind, 1, condition);
+			INT32 slot = -1;
+			CHECK(AddItemToPoolAndGetIndex(table, &object, VISIBLE, FIRST_LEVEL, WORLD_ITEM_REACHABLE | flags, pixels,
+				NOBODY, &slot) != nullptr && slot >= 0, "an item lies on the furniture");
+			GetMapElement(table).pStructureHead = there;
+			return slot >= 0 ? GetJa2TacticalWorldItemId(static_cast<UINT32>(slot)) : TacticalWorldItemId{};
+		};
+		const auto stand = [&](INT32 grid) {
+			actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = grid;
+			actor.actionPoints().current() = 20;
+		};
+		const auto prepared = [&](TacticalWorldItemId id, std::uint16_t slot = AuthoritativePickupAutoPlaceSlot) {
+			return PrepareAuthoritativePickupWorldItemCommand(actorId, id, slot, autoPick);
+		};
+		const auto gone = [&](TacticalWorldItemId id) {
+			return ResolveJa2TacticalWorldItem(id) == nullptr &&
+				!ItemExistsAtLocation(table, static_cast<INT32>(id.slot), FIRST_LEVEL) && IsJa2TacticalWorldIntegrityValid();
+		};
+		const auto remove = [&](TacticalWorldItemId id) {
+			CHECK(RemoveItemFromPool(table, static_cast<INT32>(id.slot), FIRST_LEVEL), "furniture fixture cleanup");
+		};
+		for (const UINT8 side : Sides)
+		{
+			furnish(Table);
+			const auto item = lay(FIRSTAIDKIT, 25, 0, 40 + side);
+			stand(beside(side));
+			const unsigned carried = kitsCarried();
+			CHECK(prepared(item) && autoPick.expectedActorGrid == beside(side) && autoPick.expectedActionPointCost == 4 &&
+				dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(item) &&
+				kitsCarried() == carried + 1 && actor.actionPoints().current() == 16 &&
+				actor.position().gridNo() == beside(side),
+				"an item on a table is taken from each side of it, for the pickup's points alone");
+		}
+		{
+			const auto item = lay(COMBAT_KNIFE, 25, 0, 77);
+			stand(beside(EAST));
+			CHECK(prepared(item, BIGPOCK2POS) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied &&
+				gone(item) && actor.inventory()[BIGPOCK2POS].exists() && actor.inventory()[BIGPOCK2POS].usItem == COMBAT_KNIFE,
+				"and into a pocket the player names");
+			actor.inventory()[BIGPOCK2POS].initialize();
+		}
+		// What stays out of reach.
+		{
+			const auto item = lay(FIRSTAIDKIT, 25, 0, 60);
+			const auto refusedHere = [&](const char* reason) {
+				CHECK(!prepared(item) && ResolveJa2TacticalWorldItem(item) != nullptr, reason);
+			};
+			stand(beside(NORTH) + 1);
+			refusedHere("nobody reaches over the corner of a table");
+			stand(beside(EAST) + 1);
+			refusedHere("nor from two tiles away");
+			stand(beside(WEST));
+			CHECK(prepared(item), "the west side is free");
+			gubWorldMovementCosts[beside(WEST)][WEST][FIRST_LEVEL] = TRAVELCOST_WALL;
+			refusedHere("nobody reaches through a wall");
+			CHECK(dispatch(autoPick).status == SimulationCommandDispatchStatus::Discarded &&
+				ResolveJa2TacticalWorldItem(item) != nullptr, "nor when the wall came after the click");
+			gubWorldMovementCosts[beside(WEST)][WEST][FIRST_LEVEL] = TRAVELCOST_FLAT;
+			ResolveJa2TacticalWorldItem(item)->object[0]->data.bTrap = 1;
+			refusedHere("a trapped item on a table is left alone");
+			ResolveJa2TacticalWorldItem(item)->object[0]->data.bTrap = 0;
+			const auto owner = lay(OWNERSHIP, 25, 0, 100);
+			ResolveJa2TacticalWorldItem(owner)->bVisible = HIDDEN_ITEM;
+			refusedHere("an owned pile on a table is left alone");
+			remove(owner);
+			furnish(0);
+			refusedHere("on a bare tile the merc has to stand on it");
+			furnish(Table);
+			remove(item);
+		}
+		// Containers: open ones show and give what they hold, closed ones neither.
+		Ja2CoopInventoryAuthority looting;
+		CoopSession::CoopOwnerInventorySnapshot seen;
+		const auto look = [&] { return looting.capture(actorId, autoPick.expectedWorldGeneration, seen); };
+		{
+			furnish(Crate);
+			const auto item = lay(FIRSTAIDKIT, 25, WORLD_ITEM_DONTRENDER, 61);
+			stand(beside(SOUTH));
+			CHECK(!prepared(item) && look() && seen.groundItems.empty() && seen.nearbyLoot.empty(),
+				"a closed crate neither shows nor gives what it holds");
+			furnish(Crate | STRUCTURE_OPEN | STRUCTURE_SWITCH);
+			CHECK(!prepared(item) && look() && seen.nearbyLoot.empty(), "a switch is no container");
+			furnish(Table);
+			CHECK(!prepared(item) && look() && seen.nearbyLoot.empty(), "what stock hides needs an open container");
+			furnish(Crate | STRUCTURE_OPEN);
+			CHECK(look() && seen.groundGrid == beside(SOUTH) && seen.groundItems.size() == 1 &&
+				seen.groundItems[0].id == item && seen.groundItems[0].reach == CoopSession::CoopGroundReach::North &&
+				seen.nearbyLoot == (std::vector<CoopSession::CoopNearbyLootMarker>{{table, FIRST_LEVEL, true, 2, true}}),
+				"an open crate shows what it holds, and that it is north of the merc");
+			CHECK(prepared(item) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(item),
+				"and gives it");
+			// Blown up: what a closed crate held lies on the floor.
+			furnish(Crate);
+			const auto freed = lay(FIRSTAIDKIT, 25, WORLD_ITEM_DONTRENDER, 62);
+			ResolveJa2TacticalWorldItem(freed)->bVisible = HIDDEN_IN_OBJECT;
+			furnish(0);
+			RevealAllUnburiedItems(table, FIRST_LEVEL);
+			ITEM_POOL* pool = nullptr;
+			CHECK(GetItemPool(table, &pool, FIRST_LEVEL) && pool && pool->bRenderZHeightAboveLevel == 0 &&
+				pool->bVisible == VISIBLE && (pool->usFlags & WORLD_ITEM_DONTRENDER) == 0,
+				"a destroyed crate leaves its loot on the ground, in the picture");
+			stand(table);
+			CHECK(look() && seen.groundItems.size() == 1 && seen.groundItems[0].reach == CoopSession::CoopGroundReach::OwnTile &&
+				prepared(freed) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(freed),
+				"and a merc standing there takes it");
+		}
+		// Items on top of a table and under it: stock gives the raised ones first,
+		// at the first raised height in the pile (GetLargestZLevelOfItemPool).
+		{
+			furnish(Table);
+			const auto below = lay(COMBAT_KNIFE, 0, 0, 63);
+			const auto top = lay(FIRSTAIDKIT, 25, 0, 64);
+			const auto other = lay(COMBAT_KNIFE, 12, 0, 65);
+			stand(beside(WEST));
+			CHECK(look() && seen.groundItems.size() == 1 && seen.groundItems[0].id == top &&
+				seen.nearbyLoot.size() == 1 && seen.nearbyLoot[0].height == 2 && !seen.nearbyLoot[0].inContainer &&
+				!prepared(other), "the top of the table comes first, and nothing from another height");
+			CHECK(prepared(top) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(top) &&
+				look() && seen.groundItems.size() == 1 && seen.groundItems[0].id == other &&
+				seen.nearbyLoot[0].height == 1, "then the next height");
+			ResolveJa2TacticalWorldItem(other)->object[0]->data.bTrap = 1;
+			CHECK(look() && seen.groundItems.size() == 1 && seen.groundItems[0].id == below &&
+				seen.nearbyLoot[0].height == 0 && prepared(below),
+				"something on top that nobody can take does not block what lies under it");
+			ResolveJa2TacticalWorldItem(other)->object[0]->data.bTrap = 0;
+			remove(other);
+			remove(below);
+		}
+		// A map file can hold any height; the merc's inventory must survive it.
+		for (const auto& [pixels, level] : {std::pair<INT8, int>{0, 0}, {12, 1}, {25, 2}, {37, 3}, {50, 4},
+			{5, 0}, {7, 1}, {31, 2}, {-9, 0}, {-128, 0}, {127, 4}})
+		{
+			const auto item = lay(FIRSTAIDKIT, 0, 0, 66);
+			ITEM_POOL* pool = nullptr;
+			CHECK(GetItemPool(table, &pool, FIRST_LEVEL) && pool != nullptr, "one item");
+			if (pool) pool->bRenderZHeightAboveLevel = pixels;
+			// Stock counts a height below the floor as none.
+			const bool shown = pixels >= 0;
+			CHECK(look() && seen.nearbyLoot.size() == (shown ? 1u : 0u) &&
+				(!shown || seen.nearbyLoot[0].height == level), "every height a map can hold has a level");
+			remove(item);
+		}
+		// The cheap answer for every merc on every frame is stock's own answer.
+		{
+			STRUCTURE body{};
+			body.fFlags = STRUCTURE_PERSON | STRUCTURE_BASE_TILE;
+			body.usStructureID = 1;
+			body.sGridNo = table;
+			unsigned compared = 0, reached = 0;
+			for (const UINT32 flags : {UINT32(0), Table, Crate, Crate | STRUCTURE_OPEN, Table | STRUCTURE_PASSABLE})
+				for (const bool walled : {false, true})
+				{
+					furnish(flags);
+					const auto item = lay(FIRSTAIDKIT, 25, 0, 67);
+					if (walled) gubWorldMovementCosts[beside(NORTH)][NORTH][FIRST_LEVEL] = TRAVELCOST_WALL;
+					for (INT32 row = -2; row <= 2; ++row)
+						for (INT32 column = -2; column <= 2; ++column)
+						{
+							stand(table + row * WORLD_COLS + column);
+							INT32 actionGrid = NOWHERE;
+							UINT16 cost = 0;
+							const bool stock = FindItemPickupAction(actor, table, actionGrid, cost) &&
+								actionGrid == actor.position().gridNo();
+							const bool cheap = ItemPoolWithinReach(&actor, table) != FALSE;
+							CHECK(stock == cheap, "reach without a path search is stock's reach");
+							++compared;
+							reached += cheap;
+						}
+					gubWorldMovementCosts[beside(NORTH)][NORTH][FIRST_LEVEL] = TRAVELCOST_FLAT;
+					remove(item);
+				}
+			// Two bare kinds of tile: only the tile itself. Three blocked kinds:
+			// four sides (three with the wall), and the tile itself.
+			CHECK(compared == 250 && reached == 4 + 3 * (5 + 4), "the comparison met both answers");
+		}
+		// The walk to it.
+		{
+			furnish(Table);
+			const auto item = lay(FIRSTAIDKIT, 25, 0, 68);
+			stand(table - 4);
+			MoveToGridCommand walk{};
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Ready &&
+				walk.soldier == actorId && walk.destinationGrid == beside(WEST) && walk.movementMode == WALKING &&
+				walk.authority == TacticalCommandAuthorityPolicy::DedicatedCoop, "a click on a table walks the merc beside it");
+			INT32 actionGrid = NOWHERE;
+			UINT16 cost = 0;
+			CHECK(FindItemPickupAction(actor, table, actionGrid, cost) && actionGrid == beside(WEST) && cost > 4,
+				"for the walk and the pickup together");
+			actor.actionPoints().current() = static_cast<INT16>(cost - 1);
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::TooFewPoints,
+				"one point short of both is too few");
+			actor.actionPoints().current() = static_cast<INT16>(cost);
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Ready,
+				"and exactly enough is enough");
+			stand(table - 4);
+			for (const UINT8 side : Sides) gubWorldMovementCosts[beside(side)][side][FIRST_LEVEL] = TRAVELCOST_WALL;
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Refused,
+				"walled in on every side it cannot be reached");
+			for (const UINT8 side : Sides) gubWorldMovementCosts[beside(side)][side][FIRST_LEVEL] = TRAVELCOST_FLAT;
+			furnish(Crate);
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Refused,
+				"nobody walks to what a closed crate holds");
+			furnish(Table);
+			stand(beside(EAST));
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Refused,
+				"nor to what is already in reach");
+			remove(item);
+			stand(table - 4);
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Refused,
+				"nor to an empty table");
+		}
+		furnish(0);
+		ShutDownPathAI();
+		MemFree(gubWorldMovementCosts);
+		gubWorldMovementCosts = nullptr;
+	}
 	cleanup();
 	std::printf("authoritative ground pickup: %d failure(s)\n", failures);
 	return failures ? 1 : 0;

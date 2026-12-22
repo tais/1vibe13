@@ -221,6 +221,14 @@ bool DedicatedCoopTacticalJa2LiveState::prepareFirstAidApproach(
 	return onMainThread() && PrepareDedicatedCoopFirstAidApproach(actor, target, command);
 }
 
+DedicatedCoopLootApproach DedicatedCoopTacticalJa2LiveState::prepareLootApproach(
+	TacticalEntityId actor, std::int32_t lootGrid, std::uint16_t movementMode,
+	MoveToGridCommand& command) const noexcept
+{
+	return onMainThread() ? PrepareDedicatedCoopLootApproach(actor, lootGrid, movementMode, command) :
+		DedicatedCoopLootApproach::Refused;
+}
+
 bool DedicatedCoopTacticalJa2LiveState::prepareTalk(const CoopSession::PeerIdentity& peer,
 	TacticalEntityId actor, TacticalEntityId target,
 	SimulationCommand& command) noexcept

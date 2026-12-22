@@ -44,11 +44,28 @@ bool operator==(const CoopOwnerInventorySnapshot& left,
 }
 bool operator==(const CoopGroundItemSummary& left, const CoopGroundItemSummary& right) noexcept
 {
-	return left.id == right.id && left.summary == right.summary;
+	return left.id == right.id && left.summary == right.summary && left.reach == right.reach;
 }
 bool operator==(const CoopNearbyLootMarker& left, const CoopNearbyLootMarker& right) noexcept
 {
-	return left.grid == right.grid && left.level == right.level && left.hasMedicalKit == right.hasMedicalKit;
+	return left.grid == right.grid && left.level == right.level && left.hasMedicalKit == right.hasMedicalKit &&
+		left.height == right.height && left.inContainer == right.inContainer;
+}
+std::int32_t CoopGroundReachGrid(std::int32_t groundGrid, CoopGroundReach reach,
+	std::uint16_t columns, std::uint16_t rows) noexcept
+{
+	if (columns == 0 || rows == 0 || groundGrid < 0 ||
+		groundGrid >= static_cast<std::int64_t>(columns) * rows) return -1;
+	const std::int32_t column = groundGrid % columns, row = groundGrid / columns;
+	switch (reach)
+	{
+		case CoopGroundReach::OwnTile: return groundGrid;
+		case CoopGroundReach::North: return row > 0 ? groundGrid - columns : -1;
+		case CoopGroundReach::East: return column + 1 < columns ? groundGrid + 1 : -1;
+		case CoopGroundReach::South: return row + 1 < rows ? groundGrid + columns : -1;
+		case CoopGroundReach::West: return column > 0 ? groundGrid - 1 : -1;
+	}
+	return -1;
 }
 namespace
 {
@@ -95,7 +112,8 @@ bool IsValidSlot(const CoopInventorySlotSummary& slot, std::size_t index) noexce
 		}
 	return true;
 }
-void WriteSlot(std::uint8_t*& cursor, const CoopInventorySlotSummary& slot) noexcept
+void WriteSlot(std::uint8_t*& cursor, const CoopInventorySlotSummary& slot,
+	CoopGroundReach reach = CoopGroundReach::OwnTile) noexcept
 {
 	Write(cursor, slot.slot, 2);
 	Write(cursor, slot.item, 2);
@@ -103,10 +121,12 @@ void WriteSlot(std::uint8_t*& cursor, const CoopInventorySlotSummary& slot) noex
 	Write(cursor, static_cast<std::uint16_t>(slot.firstCondition), 2);
 	*cursor++ = static_cast<std::uint8_t>(slot.support);
 	*cursor++ = static_cast<std::uint8_t>(slot.statusKind);
-	cursor += 3;
+	*cursor++ = static_cast<std::uint8_t>(reach);
+	cursor += 2;
 	Write(cursor, slot.resourceTotal, 4);
 }
-bool ReadSlot(const std::uint8_t*& cursor, CoopInventorySlotSummary& slot) noexcept
+// Only a ground item says where it lies; a merc's slot has zero there.
+bool ReadSlot(const std::uint8_t*& cursor, CoopInventorySlotSummary& slot, CoopGroundReach* reach = nullptr) noexcept
 {
 	slot.slot = static_cast<std::uint16_t>(Read(cursor, 2));
 	slot.item = static_cast<std::uint16_t>(Read(cursor, 2));
@@ -115,7 +135,10 @@ bool ReadSlot(const std::uint8_t*& cursor, CoopInventorySlotSummary& slot) noexc
 	slot.firstCondition = static_cast<std::int16_t>(condition <= 32767 ? condition : condition - 65536);
 	slot.support = static_cast<CoopInventorySlotSupport>(*cursor++);
 	slot.statusKind = static_cast<CoopInventoryStatusKind>(*cursor++);
-	for (unsigned index = 0; index < 3; ++index)
+	const std::uint8_t where = *cursor++;
+	if (where > (reach ? static_cast<std::uint8_t>(CoopGroundReach::West) : 0u)) return false;
+	if (reach) *reach = static_cast<CoopGroundReach>(where);
+	for (unsigned index = 0; index < 2; ++index)
 		if (*cursor++ != 0) return false;
 	slot.resourceTotal = static_cast<std::uint32_t>(Read(cursor, 4));
 	return true;
@@ -141,7 +164,7 @@ bool IsValidCoopGroundItems(const CoopOwnerInventorySnapshot& snapshot) noexcept
 	{
 		const auto& item = snapshot.groundItems[index];
 		if (!item.id.valid() || (index != 0 && snapshot.groundItems[index - 1].id.slot >= item.id.slot) ||
-			!IsValidSlot(item.summary, index) ||
+			!IsValidSlot(item.summary, index) || item.reach > CoopGroundReach::West ||
 			// A plain misc item (a can, a letter, camouflage) has no status kind,
 			// on the ground as in a pocket. IsValidSlot keeps its total at zero.
 			item.summary.support != CoopInventorySlotSupport::OrdinarySwappable) return false;
@@ -159,7 +182,7 @@ bool IsValidCoopNearbyLoot(const CoopOwnerInventorySnapshot& snapshot) noexcept
 	for (std::size_t index = 0; index < snapshot.nearbyLoot.size(); ++index)
 	{
 		const auto& marker = snapshot.nearbyLoot[index];
-		if (marker.grid < 0 || marker.level != snapshot.groundLevel ||
+		if (marker.grid < 0 || marker.level != snapshot.groundLevel || marker.height > MaximumCoopLootHeight ||
 			(index != 0 && snapshot.nearbyLoot[index - 1].grid >= marker.grid)) return false;
 	}
 	return true;
@@ -171,6 +194,8 @@ bool IsValidCoopNearbyLootGeometry(const CoopOwnerInventorySnapshot& snapshot,
 	if (snapshot.groundGrid == -1) return true;
 	const std::int64_t size = static_cast<std::int64_t>(columns) * rows;
 	if (columns == 0 || rows == 0 || snapshot.groundGrid >= size) return false;
+	for (const auto& item : snapshot.groundItems)
+		if (CoopGroundReachGrid(snapshot.groundGrid, item.reach, columns, rows) < 0) return false;
 	const auto originColumn = snapshot.groundGrid % columns;
 	const auto originRow = snapshot.groundGrid / columns;
 	for (const auto& marker : snapshot.nearbyLoot)
@@ -228,13 +253,15 @@ CoopInventoryCodecResult EncodeCoopOwnerInventorySnapshot(
 		{
 			Write(cursor, item.id.slot, 4);
 			Write(cursor, item.id.incarnation, 4);
-			WriteSlot(cursor, item.summary);
+			WriteSlot(cursor, item.summary, item.reach);
 		}
 		for (const auto& marker : snapshot.nearbyLoot)
 		{
 			Write(cursor, static_cast<std::uint32_t>(marker.grid), 4);
 			*cursor++ = static_cast<std::uint8_t>(marker.level);
-			*cursor++ = marker.hasMedicalKit ? 1 : 0;
+			// Bit 0 a usable medkit, bits 1-3 the height, bit 4 in a container.
+			*cursor++ = static_cast<std::uint8_t>((marker.hasMedicalKit ? 1u : 0u) | marker.height << 1 |
+				(marker.inContainer ? 16u : 0u));
 		}
 		output = std::move(encoded);
 		return CoopInventoryCodecResult::Success;
@@ -291,7 +318,7 @@ CoopInventoryCodecResult DecodeCoopOwnerInventorySnapshot(
 		{
 			item.id.slot = static_cast<std::uint32_t>(Read(cursor, 4));
 			item.id.incarnation = static_cast<std::uint32_t>(Read(cursor, 4));
-			if (!ReadSlot(cursor, item.summary)) return CoopInventoryCodecResult::Invalid;
+			if (!ReadSlot(cursor, item.summary, &item.reach)) return CoopInventoryCodecResult::Invalid;
 		}
 		decoded.nearbyLoot.resize(markerCount);
 		for (auto& marker : decoded.nearbyLoot)
@@ -301,9 +328,11 @@ CoopInventoryCodecResult DecodeCoopOwnerInventorySnapshot(
 				static_cast<std::int32_t>(-1 - static_cast<std::int64_t>(0xffffffffu - grid));
 			const std::uint8_t level = *cursor++;
 			marker.level = static_cast<std::int8_t>(level <= 127 ? level : level - 256);
-			const std::uint8_t medical = *cursor++;
-			if (medical > 1) return CoopInventoryCodecResult::Invalid;
-			marker.hasMedicalKit = medical != 0;
+			const std::uint8_t flags = *cursor++;
+			if (flags > 31u) return CoopInventoryCodecResult::Invalid;
+			marker.hasMedicalKit = (flags & 1u) != 0;
+			marker.height = static_cast<std::uint8_t>(flags >> 1 & 7u);
+			marker.inContainer = (flags & 16u) != 0;
 		}
 		if (!IsValidCoopOwnerInventorySnapshot(decoded)) return CoopInventoryCodecResult::Invalid;
 		output = std::move(decoded);

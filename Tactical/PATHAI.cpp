@@ -35,6 +35,7 @@
 	#include "worldman.h"
 	#include "PATHAI.H"
 	#include "Points.h"
+	#include "Handle Items.h"
 	#include "ai.h"
 	#include "random.h"
 	#include "message.h"
@@ -4123,6 +4124,35 @@ INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction) 
 		return probeRandom.healthy() ? grid : NOWHERE;
 	}
 	catch (...) { return NOWHERE; }
+}
+
+// Stock's pickup of what lies on `poolGrid` (SoldierGetItemFromWorld's walk):
+// the tile the merc takes it from and the points for the walk and the pickup,
+// inside a probe scope. False when the merc can't get there.
+bool FindItemPickupAction(TacticalActor& merc, INT32 poolGrid, INT32& actionGrid, UINT16& cost) noexcept
+{
+	actionGrid = NOWHERE;
+	cost = 0;
+	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||
+		!guiPathingData || !pathQ || !trailTree)
+		return false;
+	try
+	{
+		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH);
+		SimulationRandom probeRandom(0);
+		INT32 grid = NOWHERE;
+		UINT16 points = 0;
+		{
+			const PathProbeScope scope(merc, scratch.data(), probeRandom);
+			grid = AdjustGridNoForItemPlacement(&merc, poolGrid);
+			points = GetAPsToPickupItem(&merc, poolGrid);
+		}
+		if (!probeRandom.healthy() || TileIsOutOfBounds(grid) || points == 0) return false;
+		actionGrid = grid;
+		cost = points;
+		return true;
+	}
+	catch (...) { return false; }
 }
 
 // Stock's melee walk-up tile (HandleItem: a punch searches the four straight

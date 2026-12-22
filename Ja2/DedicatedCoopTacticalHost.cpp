@@ -338,7 +338,22 @@ bool DedicatedCoopTacticalHost::translate(
 					intent.actor, payload.destinationGrid, payload.movementMode,
 					payload.reverse, payload.exitGrid))
 			{
-				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+				// Stock walks a merc beside loot it cannot stand on (a table, an
+				// open crate) and takes it from there; the client asks for the
+				// item once the merc is beside it.
+				MoveToGridCommand approach{};
+				const DedicatedCoopLootApproach answer = payload.reverse || payload.exitGrid ?
+					DedicatedCoopLootApproach::Refused :
+					liveState_->prepareLootApproach(intent.actor, payload.destinationGrid, payload.movementMode, approach);
+				if (answer == DedicatedCoopLootApproach::Ready && approach.soldier == intent.actor &&
+					liveState_->canBeginMoveToGrid(intent.actor, approach.destinationGrid,
+						approach.movementMode, false, false))
+				{
+					command = approach;
+					return;
+				}
+				reason = answer == DedicatedCoopLootApproach::TooFewPoints ?
+					CoopTacticalIntentReceiptReason::NotEnoughPoints : CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
 				return;
 			}

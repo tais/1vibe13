@@ -2377,6 +2377,57 @@ void TestItemsAtFeetArePickedUpByAClickWithStocksAutoPlacement()
 	CHECK(!controller.itemsAtFeet(fixture.view(), feet), "no items, no hand");
 }
 
+// Loot on a table or in an open container beside the merc: each tile is its
+// own pile, and an item that doesn't fit makes room for the next click.
+void TestItemsBesideTheMercAreTakenPerTile()
+{
+	using Reach = CoopSession::CoopGroundReach;
+	PickupFixture fixture;
+	const std::int32_t feet = fixture.snapshot.find({1,1})->grid;
+	const std::int32_t columns = fixture.snapshot.dimensions().columns;
+	const std::int32_t table = feet - columns, crate = feet + 1;
+	auto more = fixture.first.groundItems[1];
+	more.id = {32,9}; more.summary.slot = 2;
+	fixture.first.groundItems.push_back(more);
+	more.id = {33,1}; more.summary.slot = 3;
+	fixture.first.groundItems.push_back(more);
+	fixture.first.groundItems[1].reach = fixture.first.groundItems[3].reach = Reach::North;
+	fixture.first.groundItems[2].reach = Reach::East;
+	fixture.first.nearbyLoot = {{table, 0, false, 2, false}, {feet, 0, true}, {crate, 0, false, 1, true},
+		{feet + 4, 0, false, 1, false}, {feet + 6, 0, false}};
+	auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	const auto asked = [&](std::int32_t grid) {
+		const auto request = controller.pickUpAtFeet(view, grid);
+		const auto* pickup = std::get_if<CoopSession::PickupWorldItemTacticalIntent>(&request.payload);
+		return request && pickup ? pickup->item : TacticalWorldItemId{};
+	};
+	CHECK(controller.itemsAtFeet(view, feet) && controller.itemsAtFeet(view, table) && controller.itemsAtFeet(view, crate) &&
+		!controller.itemsAtFeet(view, feet - 1) && !controller.itemsAtFeet(view, feet + columns),
+		"the hand shows over every pile in reach and over nothing else");
+	CHECK(asked(crate) == (TacticalWorldItemId{32,9}) && asked(feet) == (TacticalWorldItemId{30,7}) &&
+		asked(table) == (TacticalWorldItemId{31,8}), "a click takes from the pile it is on");
+	CHECK(!controller.itemsNearby(view, table) && !controller.itemsNearby(view, crate) &&
+		controller.itemsNearby(view, feet + 4) && controller.itemsNearby(view, feet + 6),
+		"nobody walks to what is in reach");
+	CHECK(controller.itemsOnFurniture(view, table) && controller.itemsOnFurniture(view, crate) &&
+		controller.itemsOnFurniture(view, feet + 4) && !controller.itemsOnFurniture(view, feet) &&
+		!controller.itemsOnFurniture(view, feet + 6) && !controller.itemsOnFurniture(view, -1),
+		"a pile above the floor or in a container lies on furniture");
+	// Nothing changed since the last click on the table: that item was refused.
+	CHECK(asked(table) == (TacticalWorldItemId{33,1}) && asked(table) == (TacticalWorldItemId{31,8}) &&
+		asked(table) == (TacticalWorldItemId{33,1}), "an item that doesn't fit makes way for the next one, round and round");
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	CHECK(asked(table) == (TacticalWorldItemId{31,8}), "a changed inventory starts at the top again");
+	CHECK(asked(feet) == (TacticalWorldItemId{30,7}) && asked(feet) == (TacticalWorldItemId{30,7}),
+		"a pile of one stays that one");
+	fixture.first.groundItems.resize(1);
+	view = fixture.view();
+	CHECK(!controller.itemsAtFeet(view, table) && controller.itemsNearby(view, table),
+		"a table on the other side of a wall is one to walk to");
+}
+
 // 11.23: stock's hand over items farther away. Only a pool the merc's private
 // view marks on his level, not his own tile, and only while he can act.
 void TestItemsNearbyAreThePoolsTheMercsViewMarks()
@@ -2650,6 +2701,7 @@ int main()
 	TestHeldItemIsUsedByAClickOnTheBody();
 	TestHeldItemIsPassedByAClickOnATeammate();
 	TestItemsAtFeetArePickedUpByAClickWithStocksAutoPlacement();
+	TestItemsBesideTheMercAreTakenPerTile();
 	TestItemsNearbyAreThePoolsTheMercsViewMarks();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();

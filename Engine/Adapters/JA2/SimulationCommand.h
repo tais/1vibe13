@@ -103,6 +103,10 @@ constexpr bool IsValidTacticalEventPolicy(
 // the last two apart (Handle UI.cpp, UIHandleSoldierStanceChange).
 enum class DedicatedCoopStanceAnswer : std::uint8_t { Allowed, NotNow, NotHere, TooFewPoints };
 
+// Whether a player's merc may walk to loot it cannot stand on, and if not,
+// whether only the points are missing.
+enum class DedicatedCoopLootApproach : std::uint8_t { Ready, TooFewPoints, Refused };
+
 struct ChangeStanceCommand
 {
 	TacticalEntityId soldier;

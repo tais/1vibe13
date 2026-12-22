@@ -79,9 +79,10 @@ DispatchFullEngineCoopClientPresentationClick(
 				other->grid == grid && other->level == click.loot.level)
 				return Result(controller.selectActor(view, id) ? ResultKind::ActorSelected : ResultKind::Ignored);
 		}
-		// The marker at the merc's own feet is stock's hand there (11.16): the
-		// top item, placed by the authority as stock's AutoPlaceObject does.
-		if (grid == click.loot.context.originGrid)
+		// The marker in reach (at the merc's feet, or on a table or in an open
+		// container beside it) is stock's hand there (11.16): the top item,
+		// placed by the authority as stock's AutoPlaceObject does.
+		if (grid == click.loot.context.originGrid || controller.itemsAtFeet(view, grid))
 		{
 			const FullEngineCoopClientIntentRequest pickup = controller.pickUpAtFeet(view, grid);
 			if (!pickup) return Result(ResultKind::Ignored);

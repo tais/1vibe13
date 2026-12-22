@@ -774,6 +774,18 @@ void TestLootClicksMoveOrOpenPickupWithoutChangingPriority()
 		pickup->destinationSlot == CoopSession::PickupWorldItemAutoPlaceSlot && !controller.inventoryOpen() &&
 		!controller.pickingUpInventory() && owner.groundItems.size() == 1,
 		"the marker at the merc's own feet is stock's hand: the top item with stock's auto placement, no list");
+	// A table right below the merc (20 tiles a row) and a farther one.
+	owner.nearbyLoot = {{21,0,false},{22,0,true},{41,0,true,2,false},{43,0,true},{61,0,true,2,false}};
+	owner.groundItems.push_back({{70001,9},owner.groundItems.front().summary,CoopSession::CoopGroundReach::South});
+	owner.groundItems.back().summary.slot = 1;
+	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(41));
+	pickup = std::get_if<CoopSession::PickupWorldItemTacticalIntent>(&result.intent.payload);
+	CHECK(result.kind == InteractionKind::IntentReady && pickup && pickup->item == (TacticalWorldItemId{70001,9}) &&
+		!controller.inventoryOpen(), "the marker on a table beside the merc takes the item there, with no move onto the table");
+	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(61));
+	CHECK(result.kind == InteractionKind::MoveArmed && !result.intent, "a table out of reach is a move first");
+	owner.nearbyLoot = {{21,0,false},{22,0,true},{43,0,true}};
+	owner.groundItems.pop_back();
 	CHECK(controller.openInventory(view), "the panel opens over the loot fixture");
 	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(43));
 	CHECK(result.kind == InteractionKind::Ignored && !result.intent,

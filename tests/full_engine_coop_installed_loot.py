@@ -57,7 +57,8 @@ def _ground(inventory, columns, rows):
         return
     previous_id = None
     for index, item in enumerate(ground["items"]):
-        if (not isinstance(item, dict) or set(item) != {"id", "summary"} or
+        if (not isinstance(item, dict) or set(item) != {"id", "reach", "summary"} or
+                not _integer(item["reach"], 0, 4) or
                 not isinstance(item["id"], list) or len(item["id"]) != 2 or
                 not _integer(item["id"][0], 0, 4294967294) or
                 not _integer(item["id"][1], 1, 4294967295) or
@@ -68,7 +69,8 @@ def _ground(inventory, columns, rows):
     previous_grid = -1
     origin_row, origin_column = divmod(ground["grid"], columns)
     for marker in nearby["markers"]:
-        if (not isinstance(marker, dict) or set(marker) != {"grid", "level", "medical"} or
+        if (not isinstance(marker, dict) or set(marker) != {"grid", "level", "medical", "height", "container"} or
+                not _integer(marker["height"], 0, 4) or type(marker["container"]) is not bool or
                 not _integer(marker["grid"], 0, columns * rows - 1) or
                 not _integer(marker["level"], 0, 1) or marker["level"] != ground["level"] or
                 type(marker["medical"]) is not bool or marker["grid"] <= previous_grid):
@@ -182,7 +184,9 @@ def _validate_view(reply, request, sender, before, after, before_cache, after_ca
         raise LootFailure("loot model viewport is malformed")
     previous = -1
     for marker in reply["markers"]:
-        if (not isinstance(marker, dict) or set(marker) != {"grid", "level", "medical", "x", "y"} or
+        if (not isinstance(marker, dict) or set(marker) != {"grid", "level", "medical", "x", "y", "in_reach", "floor", "picture"} or
+                type(marker["in_reach"]) is not bool or type(marker["floor"]) is not int or
+                not isinstance(marker["picture"], list) or len(marker["picture"]) > 24 or
                 not _integer(marker["grid"], 0, before[sender]["columns"] * before[sender]["rows"] - 1) or
                 not _integer(marker["level"], 0, 1) or type(marker["medical"]) is not bool or
                 not _integer(marker["x"], viewport[0], viewport[2] - 1) or
@@ -190,7 +194,7 @@ def _validate_view(reply, request, sender, before, after, before_cache, after_ca
             raise LootFailure("projected marker has malformed geometry/type or claims item identity")
         location = {field: marker[field] for field in ("grid", "level", "medical")}
         try:
-            index = authorized["markers"].index(location)
+            index = [{field: entry[field] for field in location} for entry in authorized["markers"]].index(location)
         except ValueError as error:
             raise LootFailure("projected marker is not in the exact owner-authorized location list") from error
         if index <= previous:

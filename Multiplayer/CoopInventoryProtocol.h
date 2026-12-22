@@ -66,12 +66,20 @@ bool operator==(const CoopInventorySlotSummary& left,
 inline bool operator!=(const CoopInventorySlotSummary& left,
 	const CoopInventorySlotSummary& right) noexcept { return !(left == right); }
 
+// Where a ground item lies: on the merc's own tile, or beside it on something
+// nobody can stand on (a table, an open crate).
+enum class CoopGroundReach : std::uint8_t { OwnTile = 0, North = 1, East = 2, South = 3, West = 4 };
+
 struct CoopGroundItemSummary
 {
 	TacticalWorldItemId id;
 	// Dense list index, not a native item slot. Only supported ordinary objects.
 	CoopInventorySlotSummary summary;
+	CoopGroundReach reach = CoopGroundReach::OwnTile;
 };
+// The tile an item in reach lies on, or -1 outside a map of this size.
+std::int32_t CoopGroundReachGrid(std::int32_t groundGrid, CoopGroundReach reach,
+	std::uint16_t columns, std::uint16_t rows) noexcept;
 bool operator==(const CoopGroundItemSummary& left, const CoopGroundItemSummary& right) noexcept;
 inline bool operator!=(const CoopGroundItemSummary& left,
 	const CoopGroundItemSummary& right) noexcept { return !(left == right); }
@@ -82,7 +90,12 @@ struct CoopNearbyLootMarker
 	std::int32_t grid = -1;
 	std::int8_t level = -1;
 	bool hasMedicalKit = false;
+	// Stock's height of the items above the ground, in quarters of a wall: 0 on
+	// the ground, up to 4 on top of high furniture.
+	std::uint8_t height = 0;
+	bool inContainer = false;
 };
+inline constexpr std::uint8_t MaximumCoopLootHeight = 4;
 bool operator==(const CoopNearbyLootMarker& left, const CoopNearbyLootMarker& right) noexcept;
 inline bool operator!=(const CoopNearbyLootMarker& left,
 	const CoopNearbyLootMarker& right) noexcept { return !(left == right); }
@@ -98,7 +111,8 @@ struct CoopOwnerInventorySnapshot
 	bool usesNewInventory = false;
 	// Complete dense slot-summary replacement, including canonical empty slots.
 	std::vector<CoopInventorySlotSummary> slots;
-	// Visible, neutral, supported whole stacks on this actor's exact tile/floor.
+	// Visible, neutral, supported whole stacks this actor can take without a
+	// step: on its own tile, or beside it on a table or in an open container.
 	// Native item incarnations prevent selecting a replacement at a reused slot.
 	// Sorted by native slot; two incarnations of one slot cannot coexist.
 	std::int32_t groundGrid = -1;

@@ -285,9 +285,10 @@ void ReplyState(std::uint64_t request) noexcept
 		{
 			const auto& ground = inventory->groundItems[index];
 			const auto& slot = ground.summary;
-			std::printf("%s{\"id\":[%u,%u],\"summary\":{\"slot\":%u,\"item\":%u,\"count\":%u,"
+			std::printf("%s{\"id\":[%u,%u],\"reach\":%u,\"summary\":{\"slot\":%u,\"item\":%u,\"count\":%u,"
 				"\"condition\":%d,\"support\":%u,\"status_kind\":%u,\"resource_total\":%u}}",
 				index == 0 ? "" : ",", static_cast<unsigned>(ground.id.slot), static_cast<unsigned>(ground.id.incarnation),
+				static_cast<unsigned>(ground.reach),
 				static_cast<unsigned>(slot.slot), static_cast<unsigned>(slot.item), static_cast<unsigned>(slot.count),
 				static_cast<int>(slot.firstCondition), static_cast<unsigned>(slot.support),
 				static_cast<unsigned>(slot.statusKind), static_cast<unsigned>(slot.resourceTotal));
@@ -297,8 +298,9 @@ void ReplyState(std::uint64_t request) noexcept
 		for (std::size_t index = 0; index < inventory->nearbyLoot.size(); ++index)
 		{
 			const auto& marker = inventory->nearbyLoot[index];
-			std::printf("%s{\"grid\":%d,\"level\":%d,\"medical\":%s}", index == 0 ? "" : ",",
-				static_cast<int>(marker.grid), static_cast<int>(marker.level), marker.hasMedicalKit ? "true" : "false");
+			std::printf("%s{\"grid\":%d,\"level\":%d,\"medical\":%s,\"height\":%u,\"container\":%s}", index == 0 ? "" : ",",
+				static_cast<int>(marker.grid), static_cast<int>(marker.level), marker.hasMedicalKit ? "true" : "false",
+				static_cast<unsigned>(marker.height), marker.inContainer ? "true" : "false");
 		}
 		std::fputs("]}}", stdout);
 	}
@@ -3008,9 +3010,25 @@ void ReplyLootUi(std::uint64_t request) noexcept
 	for (std::size_t index = 0; index < model.count; ++index)
 	{
 		const auto& marker = model.markers[index];
-		std::printf("%s{\"grid\":%d,\"level\":%d,\"medical\":%s,\"x\":%d,\"y\":%d}",
+		// The ground tile under the marker: another one when it floats on furniture.
+		FullEngineCoopClientPresentationClick under;
+		const std::int32_t floor = ResolveFullEngineCoopClientPresentationClick(marker.x, marker.y, under) ? under.grid : -1;
+		std::printf("%s{\"grid\":%d,\"level\":%d,\"medical\":%s,\"x\":%d,\"y\":%d,\"in_reach\":%s,\"floor\":%d,"
+			"\"picture\":[",
 			index ? "," : "", marker.grid, static_cast<int>(marker.level),
-			marker.hasMedicalKit ? "true" : "false", marker.x, marker.y);
+			marker.hasMedicalKit ? "true" : "false", marker.x, marker.y, marker.inReach ? "true" : "false", floor);
+		// Points on the furniture's picture, off every marker and over another tile.
+		unsigned points = 0;
+		for (std::int32_t dy = -40; dy <= 40; dy += 5)
+			for (std::int32_t dx = -40; dx <= 40 && points < 24; dx += 5)
+			{
+				const std::int32_t x = marker.x + dx, y = marker.y + dy;
+				if (FullEngineCoopClientFurniturePictureAt(marker.grid, x, y) &&
+					ResolveFullEngineCoopClientPresentationClick(x, y, under) && !under.hasLoot && under.grid != marker.grid &&
+					under.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
+					std::printf("%s[%d,%d]", points++ ? "," : "", x, y);
+			}
+		std::printf("]}");
 	}
 	std::fputs("]}", stdout);
 	FlushReply();

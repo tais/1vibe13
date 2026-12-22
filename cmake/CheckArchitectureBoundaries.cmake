@@ -7300,7 +7300,8 @@ file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_autoplace_picku
 require_ordered_fragments(coop_autoplace_pickup_source
   "The auto-placed ground pickup must be stock's AutoPlaceObject on the ground object"
   "std::uint64_t CaptureAutoPlaceInventoryState(const TacticalActor& actor) noexcept"
-  "if (CaptureAutoPlaceInventoryState(*live) != command.destinationStateFingerprint ||"
+  "if (CaptureAutoPlaceInventoryState(*live) != command.destinationStateFingerprint) return false;"
+  "if (!PickupFromHere(*live, selected->sGridNo, cost) ||"
   "CommandDisposition ExecuteAutoPlacedGroundPickup(const AuthoritativePickupWorldItemCommand& value,"
   "const std::array<UINT16, 2> hands = CoopHandItems(*actor);"
   "const BOOLEAN placed = AutoPlaceObject(actor, &item->object, TRUE);"
@@ -7327,11 +7328,12 @@ require_ordered_fragments(coop_autoplace_intent_source
   "The wire's ground pickup must name stock's auto placement as pocket 255"
   "constexpr std::uint16_t PickupWorldItemAutoPlaceSlot = 255;")
 require_ordered_fragments(coop_stock_talk_screen_source
-  "The co-op Screen must pick up the items at the merc's feet by a click, before doors"
-  "Controller.itemsAtFeet(view, click.grid))"
-  "(void)Submit(Controller.pickUpAtFeet(view, click.grid), view);"
+  "The co-op Screen must pick up the items in the merc's reach by a click, before doors"
+  "if (Controller.itemsAtFeet(view, loot))"
+  "if (!EscortedPersonRefusesLoot()) (void)Submit(Controller.pickUpAtFeet(view, loot), view);"
   "// Stock's door click: a door the merc stands at opens or closes; a"
-  "input.overItemsAtFeet = !ActorUnderMouse() && Controller.itemsAtFeet(doorView, GridUnderMouse());")
+  "const std::int32_t loot = LootTileUnderMouse(doorView);"
+  "input.overItemsAtFeet = Controller.itemsAtFeet(doorView, loot);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_autoplace_cursor_source)
 require_ordered_fragments(coop_autoplace_cursor_source
   "The co-op cursor must show stock's hand over items before a door"
@@ -7352,40 +7354,55 @@ endforeach()
 # resting on a pool the merc's private view marks switches to stock's OK hand;
 # the hand click walks him there as an ordinary move, without the turn-based
 # confirm, and once he stands still on the pool the client sends stock's hand
-# click at his feet (11.16), once.
+# click at his feet (11.16), once. On a table or in an open container (loot on
+# furniture) the hand shows at once, as over stock's interactive tiles, and the
+# authority walks the merc beside it. One function says which tile the mouse
+# means, for the cursor, the hover and every click.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientItemWalk.h" coop_item_walk_source)
 require_ordered_fragments(coop_item_walk_source
   "Stock's hand mode must wait for the mouse to rest more than 1500 ms on the same pool"
   "static constexpr std::uint64_t RestMs = 1500;"
   "if (grid != grid_ || world != world_)"
-  "hand_ = now - since_ > RestMs;")
+  "hand_ = furniture;"
+  "hand_ = furniture || now - since_ > RestMs;")
 require_ordered_fragments(coop_item_walk_source
-  "The walk to a pool must wait for the applied walk, then for the merc standing still on the pool with items at his feet"
+  "The walk to a pool must wait for the applied walk, then for the merc standing still with the items in reach"
   "(seen.outstanding != 0 && seen.outstanding != move_))"
   "if (seen.move == Answer::None || seen.move == Answer::Queued) return false;"
   "if (seen.move != Answer::Applied)"
   "if (now - stillSince_ < StillMs) return false;"
-  "if (seen.mercGrid != grid_ || !seen.goalAtFeet)"
+  "if (!seen.goalReached)"
   "if (now - stillSince_ >= GiveUpMs) disarm();")
 require_ordered_fragments(coop_stock_drop_controller_source
-  "The co-op hand over a pool farther away must be a pool the merc's view marks on his level, not his own tile"
+  "The co-op hand over a pool farther away must be a pool the merc's view marks on his level, not one in reach"
   "bool FullEngineCoopClientController::itemsNearby("
   "if (actor == nullptr || inventory == nullptr || grid < 0 || grid == actor->grid ||"
-  "inventory->groundGrid != actor->grid || inventory->groundLevel != actor->level) return false;"
+  "inventory->groundGrid != actor->grid || inventory->groundLevel != actor->level ||"
+  "itemsAtFeet(view, grid)) return false;"
   "if (marker.grid == grid && marker.level == actor->level) return true;")
+require_ordered_fragments(coop_stock_drop_controller_source
+  "What a merc takes without a step must be named by the authority, tile by tile"
+  "return CoopSession::CoopGroundReachGrid(inventory.groundGrid, item.reach,"
+  "bool FullEngineCoopClientController::itemsAtFeet("
+  "return GroundItemGrid(view, *inventory, entry) == grid;")
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen's hand click on a pool farther away must walk there and pick up on arrival"
-  "if (click.hasLoot && Controller.nearbyLootHitCurrent(view, click.loot) &&"
+  "std::int32_t LootTileMeant(const FullEngineCoopClientControllerView& view,"
+  "if (click.hasLoot && Controller.nearbyLootHitCurrent(view, click.loot)) return click.loot.grid;"
+  "!FullEngineCoopClientFurniturePictureAt(marker.grid, x, y)) continue;"
+  "return LootTileMeant(view, under, x, y);"
+  "const std::int32_t grid = LootTileUnderMouse(view);"
   "if (validMode && Submit(Controller.moveToGrid(view, pool, movementMode), view))"
   "ItemWalk.arm(presentation.state.worldGeneration, walker, pool, view.outstandingCommandId);"
   "if (ItemWalk.update(seen, now))"
   "ItemWalk.sent(Submit(Controller.pickUpAtFeet(view, ItemWalk.grid()), view), now);"
-  "if (pool >= 0 && ItemHover.handOver(presentation.state.worldGeneration, pool))"
-  "WalkToItems(presentation, view, pool);"
+  "if (Controller.itemsNearby(view, loot) &&"
+  "(Controller.itemsOnFurniture(view, loot) || ItemHover.handOver(presentation.state.worldGeneration, loot)))"
+  "if (!EscortedPersonRefusesLoot()) WalkToItems(presentation, view, loot);"
   "// Stock's exit arrows on an exit tile (HandleCheckForExitArrowsInput):"
-  "(void)Submit(Controller.pickUpAtFeet(view, click.grid), view);"
+  "(void)Submit(Controller.pickUpAtFeet(view, loot), view);"
   "// Stock's door click: a door the merc stands at opens or closes; a"
-  "input.handOverItems = ItemHover.handOver(doorPresentation.state.worldGeneration, PoolUnderMouse(doorView));"
+  "input.handOverItems = Controller.itemsNearby(doorView, loot) &&"
   "RefreshItemWalk(presentation, view);"
   "RefreshItemHover(presentation, view);")
 extract_brace_bounded_slice(coop_stock_talk_screen_source
@@ -9042,12 +9059,14 @@ extract_brace_bounded_slice(dedicated_live_client_screen_source
 require_ordered_fragments(coop_receipt_refusal_screen_slice
   "The Screen must show a refusal only through the pure line, once, by ScreenFeedback"
   "BuildFullEngineCoopClientReceiptLaneLine(presentation.state, presentation.hasLastReceipt,"
-  "presentation.lastReceipt, ReceiptLaneShown, line)"
+  "presentation.lastReceipt, ReceiptLaneShown, LootWalkCommand, line)"
   "ReceiptLaneShown = line.mark;"
   "if (line.stock == FullEngineCoopClientReceiptStockLine::NotEnoughPoints)"
   "return ScreenFeedback(TacticalStr[NOT_ENOUGH_APS_STR], nullptr);"
   "if (line.stock == FullEngineCoopClientReceiptStockLine::NoStanceChange)"
   "return ScreenFeedback(TacticalStr[CANNOT_STANCE_CHANGE_STR], name.data());"
+  "if (line.stock == FullEngineCoopClientReceiptStockLine::NoPath)"
+  "return ScreenFeedback(TacticalStr[NO_PATH], nullptr);"
   "ScreenFeedback(text.data(), nullptr);")
 foreach(coop_receipt_refusal_screen_forbidden IN ITEMS
     "ReceiptReasonName(" "lastReceipt.reason" "lastReceipt.status" "BeginUiMessage(" "addLocalMessage(")
@@ -9522,8 +9541,8 @@ require_ordered_fragments(coop_aid_preview_screen_source
 # (the top item with stock's auto placement), never the old ground list.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInteraction.cpp" coop_loot_marker_source)
 require_ordered_fragments(coop_loot_marker_source
-  "The loot marker at the merc's feet must pick up with stock's hand"
-  "if (grid == click.loot.context.originGrid)"
+  "The loot marker in the merc's reach must pick up with stock's hand"
+  "if (grid == click.loot.context.originGrid || controller.itemsAtFeet(view, grid))"
   "controller.pickUpAtFeet(view, grid);")
 string(FIND "${coop_loot_marker_source}" "beginInventoryPickup(" coop_loot_marker_list_position)
 if(NOT coop_loot_marker_list_position EQUAL -1)
@@ -10127,7 +10146,7 @@ require_ordered_fragments(coop_exit_menu_screen_source
   "ExitMenuLoads = edge.town;"
   "ExitConfirmArrows = true;"
   "bool TakeExitForSquad() noexcept"
-  "seen.goalAtFeet = seen.mercPresent && ExitGridAt(presentation, seen.mercGrid);"
+  "seen.goalReached = seen.mercPresent && seen.mercGrid == ExitWalk.grid() && ExitGridAt(presentation, seen.mercGrid);"
   "if (ExitWalk.update(seen, now)) ExitWalk.sent(TakeExitForSquad(), now);"
   "const bool walk = ok && ReturnToMapInput.exitArmed() && ExitMenuTile >= 0 && merc != nullptr &&"
   "HandleReturnToMapInput(ok && !walk ? ExitKey::Confirm : ExitKey::Cancel, KEY_DOWN);"
@@ -11162,7 +11181,7 @@ require_ordered_fragments(coop_stock_exit_screen_source
   "ExitMenuTile = click.grid;"
   "if (merc == nullptr || merc->grid == click.grid) continue;"
   "(void)Controller.beginActionCursor(view, ActionCursorForSelected(presentation));"
-  "input.overExitGrid = !ActorUnderMouse() && ExitGridAt(doorPresentation, GridUnderMouse());")
+  "input.overExitGrid = !ActorUnderMouse() && loot == GridUnderMouse() && ExitGridAt(doorPresentation, loot);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationMapPlan.cpp" coop_stock_exit_plan_source)
 require_ordered_fragments(coop_stock_exit_plan_source
   "The map plan must read exit tiles from the map's own exit-grid table"
@@ -51753,14 +51772,24 @@ extract_brace_bounded_slice(dedicated_live_simulation_command_code
 require_ordered_fragments(ground_pickup_native_execute
   "Ground pickup must revalidate, move exact storage, retire native identity, charge AP and contain failure"
   "ResolveAuthoritativeGroundPickup(value, actor, item)"
+  "const INT32 itemGrid = item->sGridNo;" "const UINT8 itemLevel = item->ubLevel;"
   "try"
   "std::swap(item->object, actor->inventory()[value.destinationSlot])"
-  "RemoveItemFromPool(value.expectedActorGrid"
+  "RemoveItemFromPool(itemGrid"
   "ResolveJa2TacticalWorldItem(value.item) != nullptr"
   "CaptureOrdinaryInventoryObject(actor->inventory()[value.destinationSlot]) != value.sourceStateFingerprint"
   "DeductPoints(actor, value.expectedActionPointCost, 0)"
   "return CommandDisposition::Applied"
   "catch (...)" "MarkJa2TacticalWorldIntegrityFailure()" "throw")
+require_ordered_fragments(dedicated_live_simulation_command_code
+  "A merc must take only what stock lets it take from where it stands, never out of a closed container"
+  "ItemTileContainer ContainerOnTile(INT32 grid, INT8 level) noexcept"
+  "if ((box->fFlags & STRUCTURE_ANYDOOR) != 0 ||"
+  "return (box->fFlags & STRUCTURE_SWITCH) == 0 && (box->fFlags & STRUCTURE_OPEN) != 0 ?"
+  "if (container == ItemTileContainer::Closed ||"
+  "!ItemPoolWithinReach(&actor, selected->sGridNo)) return false;"
+  "bool PickupFromHere(TacticalActor& actor, INT32 poolGrid, UINT16& cost) noexcept"
+  "return FindItemPickupAction(actor, poolGrid, actionGrid, cost) && actionGrid == grid;")
 foreach(ground_pickup_forbidden IN ITEMS
     "TryDispatch" "SoldierPickupItem" "SoldierGetItemFromWorld" "PlaceObject" "AutoPlaceObject" "gpItemPointer")
   string(FIND "${ground_pickup_native_execute}" "${ground_pickup_forbidden}" ground_pickup_forbidden_position)
@@ -51772,16 +51801,19 @@ extract_brace_bounded_slice(inventory_authority_code
   "bool CaptureGroundItems(TacticalEntityId actor, const TacticalActor& native,\n\tCoopSession::CoopOwnerInventorySnapshot& candidate, std::uint64_t& fingerprint)"
   ground_pickup_projection "Cannot bound private ground-item projection")
 require_ordered_fragments(ground_pickup_projection
-  "Ground projection must be actor-tile bounded, exact-identity, native-eligible and revision-bound"
+  "Ground projection must be bounded by the actor's reach, exact-identity, native-eligible and revision-bound"
   "native.position().gridNo()" "native.position().level()"
   "selected.reserve(MaximumCoopGroundItems)"
-  "CaptureNeutralGroundPool(grid, level, head, ownedPool)"
+  "CoopGroundReachGrid(grid, reach,"
+  "CaptureNeutralGroundPool(tile, level, head, ownedPool)"
+  "if (!head || ownedPool || !ItemPoolWithinReach(const_cast<TacticalActor*>(&native), tile)) continue;"
   "GetJa2TacticalWorldItemDirectory().identity(" "ResolveJa2TacticalWorldItem(id)"
   "CaptureCoopPickupGroundItem(actor, id, proof)"
   "candidate.groundItemsTruncated = true"
   "CaptureOrdinarySlotMetrics(item->object, ground.summary)"
   "std::sort(selected.begin(), selected.end()"
   "Mix(fingerprint, item.first.id.incarnation)" "Mix(fingerprint, item.second)"
+  "Mix(fingerprint, static_cast<std::uint8_t>(item.first.reach))"
   "Mix(fingerprint, static_cast<std::uint32_t>(candidate.groundGrid))")
 string(FIND "${ground_pickup_projection}" "GetJa2TacticalWorldItemId(" ground_pickup_repair_position)
 if(NOT ground_pickup_repair_position EQUAL -1)
@@ -51814,7 +51846,8 @@ require_ordered_fragments(nearby_loot_projection
   "candidate.nearbyLoot.size() == MaximumCoopNearbyLootMarkers"
   "candidate.nearbyLootTruncated = true"
   "std::sort(candidate.nearbyLoot.begin(), candidate.nearbyLoot.end()"
-  "Mix(fingerprint, marker.hasMedicalKit)")
+  "Mix(fingerprint, marker.hasMedicalKit)"
+  "Mix(fingerprint, marker.height)" "Mix(fingerprint, marker.inContainer)")
 foreach(nearby_loot_forbidden IN ITEMS
     "GetJa2TacticalWorldItemId(" "RevealRoofsAndItems" "LookForHiddenItems" "SetItemPoolVisibilityOn"
     "SoldierPickupItem" "TryDispatch" "ShowAllItems" "Random(")

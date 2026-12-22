@@ -8,6 +8,8 @@
 namespace
 {
 constexpr std::int32_t Extent = 6;
+// Stock's heights of items on furniture in pixels (CONVERT_INDEX_TO_PIXELS).
+constexpr std::int32_t RaisedBy[CoopSession::MaximumCoopLootHeight + 1] = {0, 12, 25, 37, 50};
 
 bool ValidSource(const TacticalWorldSnapshot& snapshot,
 	const CoopSession::CoopOwnerInventorySnapshot& owner,
@@ -39,10 +41,10 @@ void Caption(FullEngineCoopClientPresentationLootModel& model) noexcept
 	if (!model.count) return;
 	const auto* hovered = model.hovered >= 0 && std::size_t(model.hovered) < model.count
 		? &model.markers[model.hovered] : nullptr;
-	// The click at the feet picks the top item up (stock's hand, 11.17
+	// The click on a marker in reach picks the top item up (stock's hand, 11.17
 	// follow-up); a marker elsewhere walks the merc there. I and P are gone.
 	const char* text = hovered
-		? (hovered->grid == model.context.originGrid
+		? (hovered->inReach
 			? (hovered->hasMedicalKit ? "Medical kit here: click to pick up" : "Items here: click to pick up")
 			: (hovered->hasMedicalKit ? "Medical kit: click to walk here" : "Items: click to walk here"))
 		: (model.truncated ? "Items nearby (128+ tiles): click a marker to walk there"
@@ -101,11 +103,14 @@ bool BuildFullEngineCoopClientPresentationLootModel(
 			TacticalWorldCellSize / 2 - transform.renderCenterWorldY;
 		const std::int64_t x = transform.screenOriginX + 2 * dx - 2 * dy - transform.renderWorldOffsetX;
 		const std::int64_t y = transform.screenOriginY + dx + dy - transform.renderWorldOffsetY -
-			height - std::int64_t(source.level) * roofHeight + transform.renderHeight;
+			height - std::int64_t(source.level) * roofHeight + transform.renderHeight - RaisedBy[source.height];
 		if (x - Extent < candidate.viewport.left || x + Extent >= candidate.viewport.right ||
 			y - Extent < candidate.viewport.top || y + Extent >= candidate.viewport.bottom) continue;
 		candidate.markers[candidate.count++] = {source.grid, static_cast<std::int32_t>(x),
-			static_cast<std::int32_t>(y), source.level, source.hasMedicalKit};
+			static_cast<std::int32_t>(y), source.level, source.hasMedicalKit,
+			source.grid == owner.groundGrid || std::any_of(owner.groundItems.begin(), owner.groundItems.end(),
+				[&](const auto& item) { return CoopSession::CoopGroundReachGrid(owner.groundGrid, item.reach,
+					snapshot.dimensions().columns, snapshot.dimensions().rows) == source.grid; })};
 	}
 	if (candidate.count && transform.viewportRight - transform.viewportLeft >= 40 &&
 		transform.viewportBottom - transform.viewportTop >= 30)

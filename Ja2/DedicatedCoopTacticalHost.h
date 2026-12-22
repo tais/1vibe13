@@ -109,6 +109,11 @@ public:
 	virtual bool prepareFirstAidApproach(
 		TacticalEntityId actor, TacticalEntityId target,
 		MoveToGridCommand& command) const noexcept = 0;
+	// Stock's click on loot nobody can stand on (a table, an open crate): the
+	// walk to the tile beside it.
+	virtual DedicatedCoopLootApproach prepareLootApproach(
+		TacticalEntityId actor, std::int32_t lootGrid, std::uint16_t movementMode,
+		MoveToGridCommand& command) const noexcept = 0;
 	// Talk preflight: a talk now, or stock's walk-up with the talk pending.
 	// On success remembers `peer` as the requester of exactly this merc/NPC
 	// pair so the panel that opens takes it as initiator.
@@ -246,6 +251,9 @@ public:
 		BeginFirstAidCommand& command) const noexcept override;
 	bool prepareFirstAidApproach(
 		TacticalEntityId actor, TacticalEntityId target,
+		MoveToGridCommand& command) const noexcept override;
+	DedicatedCoopLootApproach prepareLootApproach(
+		TacticalEntityId actor, std::int32_t lootGrid, std::uint16_t movementMode,
 		MoveToGridCommand& command) const noexcept override;
 	bool prepareTalk(const CoopSession::PeerIdentity& peer,
 		TacticalEntityId actor, TacticalEntityId target,

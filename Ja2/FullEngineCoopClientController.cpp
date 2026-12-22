@@ -8,6 +8,15 @@
 
 namespace
 {
+// The tile an item in the merc's reach lies on.
+std::int32_t GroundItemGrid(const FullEngineCoopClientControllerView& view,
+	const CoopSession::CoopOwnerInventorySnapshot& inventory,
+	const CoopSession::CoopGroundItemSummary& item) noexcept
+{
+	return CoopSession::CoopGroundReachGrid(inventory.groundGrid, item.reach,
+		view.snapshot->dimensions().columns, view.snapshot->dimensions().rows);
+}
+
 bool SupportedInventorySwapSlot(std::uint16_t slot) noexcept
 {
 	// Ordinary armor, face equipment, hands and pockets. Native placement and
@@ -1688,9 +1697,10 @@ bool FullEngineCoopClientController::itemsAtFeet(
 		(inventoryOpen_ && inventorySourceSlot_ != 0xffff)) return false;
 	const TacticalActorSnapshot* const actor = view.snapshot->find(selectedActor_);
 	const auto* inventory = view.inventoryFor(selectedActor_);
-	return actor != nullptr && inventory != nullptr && grid >= 0 && grid == actor->grid &&
-		inventory->groundGrid == actor->grid && inventory->groundLevel == actor->level &&
-		!inventory->groundItems.empty();
+	if (actor == nullptr || inventory == nullptr || grid < 0 || inventory->groundGrid != actor->grid ||
+		inventory->groundLevel != actor->level) return false;
+	return std::any_of(inventory->groundItems.begin(), inventory->groundItems.end(),
+		[&](const auto& entry) { return GroundItemGrid(view, *inventory, entry) == grid; });
 }
 
 bool FullEngineCoopClientController::itemsNearby(
@@ -1701,9 +1711,20 @@ bool FullEngineCoopClientController::itemsNearby(
 	const TacticalActorSnapshot* const actor = view.snapshot->find(selectedActor_);
 	const auto* inventory = view.inventoryFor(selectedActor_);
 	if (actor == nullptr || inventory == nullptr || grid < 0 || grid == actor->grid ||
-		inventory->groundGrid != actor->grid || inventory->groundLevel != actor->level) return false;
+		inventory->groundGrid != actor->grid || inventory->groundLevel != actor->level ||
+		itemsAtFeet(view, grid)) return false;
 	for (const auto& marker : inventory->nearbyLoot)
 		if (marker.grid == grid && marker.level == actor->level) return true;
+	return false;
+}
+
+bool FullEngineCoopClientController::itemsOnFurniture(
+	const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept
+{
+	const auto* inventory = ready(view) ? view.inventoryFor(selectedActor_) : nullptr;
+	if (inventory == nullptr) return false;
+	for (const auto& marker : inventory->nearbyLoot)
+		if (marker.grid == grid) return marker.height != 0 || marker.inContainer;
 	return false;
 }
 
@@ -1713,7 +1734,20 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::pickUpAtFeet(
 	synchronize(view);
 	if (!itemsAtFeet(view, grid)) return {};
 	const auto* inventory = view.inventoryFor(selectedActor_);
-	return {selectedActor_, CoopSession::PickupWorldItemTacticalIntent{inventory->groundItems.front().id,
+	// The same click again with nothing changed: the last item was refused, so
+	// it is the next one's turn, and after the last one the first again.
+	const bool again = askedItem_.actor == selectedActor_ && askedItem_.grid == grid &&
+		askedItem_.world == inventory->worldGeneration && askedItem_.revision == inventory->inventoryRevision;
+	TacticalWorldItemId first, next;
+	for (const auto& entry : inventory->groundItems)
+	{
+		if (GroundItemGrid(view, *inventory, entry) != grid) continue;
+		if (!first.valid()) first = entry.id;
+		if (again && !next.valid() && askedItem_.item < entry.id) next = entry.id;
+	}
+	askedItem_ = {selectedActor_, grid, inventory->worldGeneration, inventory->inventoryRevision,
+		next.valid() ? next : first};
+	return {selectedActor_, CoopSession::PickupWorldItemTacticalIntent{askedItem_.item,
 		CoopSession::PickupWorldItemAutoPlaceSlot, inventory->inventoryRevision}, true};
 }
 

@@ -14,6 +14,7 @@
 #include "worlddef.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <limits>
 #include <utility>
 
@@ -75,6 +76,18 @@ bool CaptureOrdinarySlotMetrics(const OBJECTTYPE& object,
 	return true;
 }
 
+// Stock's height of an item pool in pixels, as the nearest quarter of a wall
+// (0, 12, 25, 37 or 50 pixels). A map file can hold any number there; an odd one
+// must not cost the merc its inventory.
+std::uint8_t LootHeight(INT8 pixels) noexcept
+{
+	constexpr int heights[] = {0, 12, 25, 37, 50};
+	std::uint8_t nearest = 0;
+	for (std::uint8_t level = 1; level <= CoopSession::MaximumCoopLootHeight; ++level)
+		if (std::abs(pixels - heights[level]) < std::abs(pixels - heights[nearest])) nearest = level;
+	return nearest;
+}
+
 bool CaptureNeutralGroundPool(std::int32_t grid, std::int8_t level,
 	ITEM_POOL*& head, bool& ownedPool) noexcept
 {
@@ -118,36 +131,56 @@ bool CaptureGroundItems(TacticalEntityId actor, const TacticalActor& native,
 		candidate.groundLevel = level;
 		std::vector<std::pair<CoopGroundItemSummary, std::uint64_t>> selected;
 		selected.reserve(MaximumCoopGroundItems);
-		ITEM_POOL* head = nullptr;
-		bool ownedPool = false;
-		if (!CaptureNeutralGroundPool(grid, level, head, ownedPool)) return false;
-		// Ownership is a pool-wide exclusion. Detect it once before testing
-		// individual ordinary objects, avoiding quadratic scans of owned piles.
-		for (ITEM_POOL* pool = ownedPool ? nullptr : head; pool; pool = pool->pNext)
+		// The merc's own tile first, then what lies beside it on something nobody
+		// can stand on, in stock's order.
+		for (const CoopGroundReach reach : {CoopGroundReach::OwnTile, CoopGroundReach::North, CoopGroundReach::East,
+			CoopGroundReach::South, CoopGroundReach::West})
 		{
-			const auto id = GetJa2TacticalWorldItemDirectory().identity(
-				static_cast<std::uint32_t>(pool->iItemIndex));
-			const WORLDITEM* const item = ResolveJa2TacticalWorldItem(id);
-			if (!item) return false;
-			TacticalCoopGroundItemCandidate proof;
-			if (!CaptureCoopPickupGroundItem(actor, id, proof)) continue;
-			if (proof.item != id || proof.grid != grid || proof.level != level ||
-				proof.objectStateFingerprint == 0) return false;
-			if (selected.size() == MaximumCoopGroundItems)
+			if (candidate.groundItemsTruncated) break;
+			const auto tile = CoopGroundReachGrid(grid, reach, static_cast<std::uint16_t>(WORLD_COLS),
+				static_cast<std::uint16_t>(WORLD_ROWS));
+			if (tile < 0 || static_cast<UINT32>(tile) >= GetWorldTileMapSize()) continue;
+			ITEM_POOL* head = nullptr;
+			bool ownedPool = false;
+			if (!CaptureNeutralGroundPool(tile, level, head, ownedPool)) return false;
+			// Ownership is a pool-wide exclusion. Detect it once before testing
+			// individual ordinary objects, avoiding quadratic scans of owned piles.
+			if (!head || ownedPool || !ItemPoolWithinReach(const_cast<TacticalActor*>(&native), tile)) continue;
+			// Stock takes from the top of the furniture before what lies under it.
+			const INT8 top = GetLargestZLevelOfItemPool(head);
+			const std::size_t before = selected.size();
+			for (const INT8 height : {top, INT8(0)})
 			{
-				candidate.groundItemsTruncated = true;
-				// The native proof has already traversed and validated the whole
-				// pool. No need to fingerprint an unbounded number of omitted items.
-				break;
+				if (selected.size() != before || candidate.groundItemsTruncated) break;
+				for (ITEM_POOL* pool = head; pool; pool = pool->pNext)
+				{
+					if (pool->bRenderZHeightAboveLevel != height) continue;
+					const auto id = GetJa2TacticalWorldItemDirectory().identity(
+						static_cast<std::uint32_t>(pool->iItemIndex));
+					const WORLDITEM* const item = ResolveJa2TacticalWorldItem(id);
+					if (!item) return false;
+					TacticalCoopGroundItemCandidate proof;
+					if (!CaptureCoopPickupGroundItem(actor, id, proof)) continue;
+					if (proof.item != id || proof.grid != tile || proof.level != level ||
+						proof.objectStateFingerprint == 0) return false;
+					if (selected.size() == MaximumCoopGroundItems)
+					{
+						candidate.groundItemsTruncated = true;
+						// The native proof has already traversed and validated the whole
+						// pool. No need to fingerprint an unbounded number of omitted items.
+						break;
+					}
+					CoopGroundItemSummary ground;
+					ground.id = id;
+					ground.reach = reach;
+					ground.summary.item = item->object.usItem;
+					ground.summary.count = item->object.ubNumberOfObjects;
+					ground.summary.firstCondition = item->object.objectStack.front().data.objectStatus;
+					ground.summary.support = CoopInventorySlotSupport::OrdinarySwappable;
+					if (!CaptureOrdinarySlotMetrics(item->object, ground.summary)) return false;
+					selected.emplace_back(ground, proof.objectStateFingerprint);
+				}
 			}
-			CoopGroundItemSummary ground;
-			ground.id = id;
-			ground.summary.item = item->object.usItem;
-			ground.summary.count = item->object.ubNumberOfObjects;
-			ground.summary.firstCondition = item->object.objectStack.front().data.objectStatus;
-			ground.summary.support = CoopInventorySlotSupport::OrdinarySwappable;
-			if (!CaptureOrdinarySlotMetrics(item->object, ground.summary)) return false;
-			selected.emplace_back(ground, proof.objectStateFingerprint);
 		}
 		std::sort(selected.begin(), selected.end(), [](const auto& left, const auto& right) {
 			return left.first.id < right.first.id;
@@ -161,6 +194,7 @@ bool CaptureGroundItems(TacticalEntityId actor, const TacticalActor& native,
 			Mix(fingerprint, item.first.id.slot);
 			Mix(fingerprint, item.first.id.incarnation);
 			Mix(fingerprint, item.second);
+			Mix(fingerprint, static_cast<std::uint8_t>(item.first.reach));
 			candidate.groundItems.push_back(item.first);
 		}
 	}
@@ -211,41 +245,52 @@ bool CaptureNearbyLoot(TacticalEntityId actor,
 			if (ownedPool) continue;
 			bool found = false;
 			bool medical = false;
-			for (ITEM_POOL* pool = head; pool; pool = pool->pNext)
+			// As in reach: the marker speaks for the top of the furniture, and for
+			// what lies under it once the top holds nothing a merc could take.
+			const INT8 top = GetLargestZLevelOfItemPool(head);
+			INT8 height = top;
+			bool inContainer = false;
+			for (;; height = 0)
 			{
-				if ((pool->usFlags & WORLD_ITEM_DONTRENDER) != 0) continue;
-				const auto id = GetJa2TacticalWorldItemDirectory().identity(
-					static_cast<std::uint32_t>(pool->iItemIndex));
-				const WORLDITEM* const item = ResolveJa2TacticalWorldItem(id);
-				if (!item) return false;
-				// Once ordinary loot is proven, only a usable ordinary medkit
-				// can improve this marker. Avoid rescanning large nonmedical piles.
-				const bool medkit = item->object.usItem < MAXITEMS && item->object.usItem < gMAXITEMS_READ &&
-					Item[item->object.usItem].usItemClass == IC_MEDKIT;
-				if (found && !medkit) continue;
-				if (found && medkit)
+				for (ITEM_POOL* pool = head; pool; pool = pool->pNext)
 				{
-					// Empty kits cannot improve an already proven loot marker.
-					// Bound this cheap scan before the full native pool proof so a
-					// large pile of empty medkits does not cause quadratic work.
-					if (item->object.ubNumberOfObjects == 0 ||
-						item->object.objectStack.size() != item->object.ubNumberOfObjects ||
-						std::none_of(item->object.objectStack.begin(), item->object.objectStack.end(),
-							[](const auto& stack) { return stack.data.objectStatus > 0; })) continue;
+					if (pool->bRenderZHeightAboveLevel != height) continue;
+					const auto id = GetJa2TacticalWorldItemDirectory().identity(
+						static_cast<std::uint32_t>(pool->iItemIndex));
+					const WORLDITEM* const item = ResolveJa2TacticalWorldItem(id);
+					if (!item) return false;
+					// Once ordinary loot is proven, only a usable ordinary medkit
+					// can improve this marker. Avoid rescanning large nonmedical piles.
+					const bool medkit = item->object.usItem < MAXITEMS && item->object.usItem < gMAXITEMS_READ &&
+						Item[item->object.usItem].usItemClass == IC_MEDKIT;
+					if (found && !medkit) continue;
+					if (found && medkit)
+					{
+						// Empty kits cannot improve an already proven loot marker.
+						// Bound this cheap scan before the full native pool proof so a
+						// large pile of empty medkits does not cause quadratic work.
+						if (item->object.ubNumberOfObjects == 0 ||
+							item->object.objectStack.size() != item->object.ubNumberOfObjects ||
+							std::none_of(item->object.objectStack.begin(), item->object.objectStack.end(),
+								[](const auto& stack) { return stack.data.objectStatus > 0; })) continue;
+					}
+					TacticalCoopGroundItemCandidate proof;
+					if (!CaptureCoopNearbyLootItem(actor, id, proof)) continue;
+					if (proof.item != id || proof.grid != grid || proof.level != candidate.groundLevel ||
+						proof.objectStateFingerprint == 0) return false;
+					found = true;
+					// Stock keeps what lies in a container out of the picture.
+					inContainer = ((item->usFlags | pool->usFlags) & WORLD_ITEM_DONTRENDER) != 0;
+					if (medkit)
+					{
+						CoopInventorySlotSummary summary;
+						summary.firstCondition = item->object.objectStack.front().data.objectStatus;
+						if (!CaptureOrdinarySlotMetrics(item->object, summary)) return false;
+						medical = summary.resourceTotal != 0;
+						if (medical) break;
+					}
 				}
-				TacticalCoopGroundItemCandidate proof;
-				if (!CaptureCoopNearbyLootItem(actor, id, proof)) continue;
-				if (proof.item != id || proof.grid != grid || proof.level != candidate.groundLevel ||
-					proof.objectStateFingerprint == 0) return false;
-				found = true;
-				if (medkit)
-				{
-					CoopInventorySlotSummary summary;
-					summary.firstCondition = item->object.objectStack.front().data.objectStatus;
-					if (!CaptureOrdinarySlotMetrics(item->object, summary)) return false;
-					medical = summary.resourceTotal != 0;
-					if (medical) break;
-				}
+				if (found || height == 0) break;
 			}
 			if (!found) continue;
 			if (candidate.nearbyLoot.size() == MaximumCoopNearbyLootMarkers)
@@ -253,7 +298,7 @@ bool CaptureNearbyLoot(TacticalEntityId actor,
 				candidate.nearbyLootTruncated = true;
 				break;
 			}
-			candidate.nearbyLoot.push_back({grid, candidate.groundLevel, medical});
+			candidate.nearbyLoot.push_back({grid, candidate.groundLevel, medical, LootHeight(height), inContainer});
 		}
 		std::sort(candidate.nearbyLoot.begin(), candidate.nearbyLoot.end(), [](const auto& left, const auto& right) {
 			return left.grid < right.grid;
@@ -266,6 +311,8 @@ bool CaptureNearbyLoot(TacticalEntityId actor,
 		Mix(fingerprint, static_cast<std::uint32_t>(marker.grid));
 		Mix(fingerprint, static_cast<std::uint8_t>(marker.level));
 		Mix(fingerprint, marker.hasMedicalKit);
+		Mix(fingerprint, marker.height);
+		Mix(fingerprint, marker.inContainer);
 	}
 	return true;
 }

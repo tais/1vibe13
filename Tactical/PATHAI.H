@@ -223,6 +223,10 @@ INT32 FindTalkApproachGrid(TacticalActor& merc, INT32 npcGrid, UINT16 movementMo
 // Stock's tile for using a door (FindAdjacentGridEx with the door flag), found
 // inside a probe scope. NOWHERE when the merc can't get there.
 INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction) noexcept;
+// Stock's pickup of what lies on `poolGrid`: the tile the merc takes it from
+// (beside a table or crate) and the points for the walk and the pickup, found
+// inside a probe scope. False when the merc can't get there.
+bool FindItemPickupAction(TacticalActor& merc, INT32 poolGrid, INT32& actionGrid, UINT16& cost) noexcept;
 // Stock's melee walk-up (HandleItem's punch and blade searches) and the cost
 // stock's melee cursor shows (CalcTotalAPsToAttack, the walk included), found
 // inside a probe scope: the tile the merc strikes from, the tile and direction
