@@ -11422,6 +11422,20 @@ int main( int argc, char** argv )
 				SimulationCommand{ mismatchedReplicatedStop } ) ==
 					SimulationCommandDomainError::InvalidReplicatedPosition,
 			"replicated STOP requires coherent grid and world coordinates" );
+		const auto passBy = [&]( SimulationCommandSource source, TacticalCommandAuthorityPolicy authority ) {
+			return ValidateSimulationCommandDomain( SimulationCommand{ PassInterruptCommand{
+				actor, 1, 1, source, authority } } );
+		};
+		CHECK(
+			passBy( SimulationCommandSource::System, TacticalCommandAuthorityPolicy::DedicatedCoop ) ==
+				SimulationCommandDomainError::None &&
+			passBy( SimulationCommandSource::NetworkPeer, TacticalCommandAuthorityPolicy::DedicatedCoop ) ==
+				SimulationCommandDomainError::None &&
+			passBy( SimulationCommandSource::LocalPlayer, TacticalCommandAuthorityPolicy::DedicatedCoop ) ==
+				SimulationCommandDomainError::InvalidInterruptPrecondition &&
+			passBy( SimulationCommandSource::System, TacticalCommandAuthorityPolicy::Legacy ) ==
+				SimulationCommandDomainError::InvalidInterruptPrecondition,
+			"the server may pass an interrupt for a merc whose owner is away" );
 		CHECK(
 			ValidateSimulationCommandDomain( validMove ) ==
 				SimulationCommandDomainError::None &&
@@ -14831,6 +14845,7 @@ int main( int argc, char** argv )
 
 		bool retainedDoorRejectedChangedStructure = false;
 		bool doorMenuIdentityRejectedChangedStructure = false;
+		bool doorMenuServesLockedContainers = false;
 		bool doorMenuRejectedInvalidBaseGrid = false;
 		bool doorMenuCleanupProtectedNewContinuation = false;
 		bool doorMenuRejectedChangedWorld = false;
@@ -14936,6 +14951,37 @@ int main( int argc, char** argv )
 				doorMenuIdentityCaptured &&
 				ResolveJa2TacticalDoorUiActorForCleanup(
 					doorUiSession) == &commandHostActor;
+			// A locked crate has an action of its own (StartInteractiveObject)
+			// and the same menu. Any other action has none.
+			commandHostActor.pendingAction().begin(MERC_OPENSTRUCT);
+			commandHostActor.pendingAction().primaryData() =
+				retainedDoorStructure.usStructureID;
+			commandHostActor.pendingAction().secondaryData() =
+				retainedDoorGrid;
+			commandHostActor.pendingAction().tertiaryData() = EAST;
+			TacticalDoorUiSession containerSession;
+			doorMenuServesLockedContainers =
+				CaptureJa2TacticalDoorUiContext(
+					containerSession, commandHostActor,
+					retainedDoorStructure, EAST, false) &&
+				ResolveJa2TacticalDoorUiContext(
+					containerSession, resolvedDoorActor,
+					resolvedDoorStructure) &&
+				resolvedDoorActor == &commandHostActor &&
+				resolvedDoorStructure == &retainedDoorStructure &&
+				ResolveJa2TacticalDoorUiActorForCleanup(
+					containerSession) == &commandHostActor;
+			commandHostActor.pendingAction().begin(MERC_TALK);
+			commandHostActor.pendingAction().primaryData() =
+				retainedDoorStructure.usStructureID;
+			commandHostActor.pendingAction().secondaryData() =
+				retainedDoorGrid;
+			commandHostActor.pendingAction().tertiaryData() = EAST;
+			doorMenuServesLockedContainers =
+				doorMenuServesLockedContainers &&
+				!ResolveJa2TacticalDoorUiContext(
+					containerSession, resolvedDoorActor,
+					resolvedDoorStructure);
 			const UINT16 newerDoorStructureId =
 				static_cast<UINT16>(
 					retainedDoorStructure.usStructureID - 1);
@@ -15371,6 +15417,7 @@ int main( int argc, char** argv )
 		       retainedRoofRejectedChangedPointBudget &&
 		       retainedDoorRejectedChangedStructure &&
 		       doorMenuIdentityRejectedChangedStructure &&
+		       doorMenuServesLockedContainers &&
 		       doorMenuRejectedInvalidBaseGrid &&
 		       doorMenuCleanupProtectedNewContinuation &&
 		       doorMenuRejectedChangedWorld &&

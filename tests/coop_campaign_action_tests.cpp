@@ -240,8 +240,8 @@ void CoordinationQuestion()
 	CHECK(EncodeCoopCampaignActionRequest(together, bytes) && bytes[6] == 24 &&
 		DecodeCoopCampaignActionRequest(bytes.data(), bytes.size(), decoded) && SameCoopCampaignActionRequest(decoded, together) &&
 		EncodeCoopCampaignActionRequest(alone, bytes) && bytes[6] == 25, "the two answers are kinds 24 and 25");
-	bytes[6] = 26;
-	CHECK(!DecodeCoopCampaignActionRequest(bytes.data(), bytes.size(), decoded), "there is no kind after them");
+	bytes[6] = 27;
+	CHECK(!DecodeCoopCampaignActionRequest(bytes.data(), bytes.size(), decoded), "kind 26 is the last one");
 	CHECK(allowed(together) == CoopCampaignActionOutcome::Applied && allowed(alone) == CoopCampaignActionOutcome::Applied,
 		"any ready player may give either answer");
 	for (const auto action : {CoopCampaignAction::AcknowledgeArrival, CoopCampaignAction::StopArrival, CoopCampaignAction::EnterArrivalForced,
@@ -565,6 +565,24 @@ void TimeLeadTransfer()
 		"the leader may hand the time controls to the other ready player");
 	CHECK(ValidateCoopCampaignActionRequest(lead, status, f.groups, other, true, true, true) == CoopCampaignActionOutcome::Unauthorized,
 		"nobody may take the controls from a ready leader");
+	auto away = status; away.phase = CoopCampaignPhase::Strategic; away.timeLeaderIdle = true;
+	CHECK(ValidateCoopCampaignActionRequest(lead, away, f.groups, other, true, true, true) == CoopCampaignActionOutcome::Applied &&
+		ValidateCoopCampaignActionRequest(lead, away, f.groups, other, false, true, true) == CoopCampaignActionOutcome::NotReady,
+		"after a minute without anything from the leader, another ready player may");
+	auto pass = f.arrival(CoopCampaignAction::PassIdleInterrupt); pass.decision = 44;
+	CHECK(EncodeCoopCampaignActionRequest(pass, bytes) && bytes[6] == 26 &&
+		DecodeCoopCampaignActionRequest(bytes.data(), bytes.size(), decoded) && SameCoopCampaignActionRequest(decoded, pass),
+		"passing an idle player's interrupt is kind 26 and names the interrupt");
+	auto unnamed = pass; unnamed.decision = 0;
+	auto fight = status; fight.phase = CoopCampaignPhase::Tactical;
+	CHECK(!ValidCoopCampaignActionRequest(unnamed) && ValidateCoopCampaignActionRequest(pass, fight, f.groups, other, true, true, false) ==
+		CoopCampaignActionOutcome::Unavailable, "not while its player may still answer");
+	fight.interruptUnanswered = true;
+	CHECK(ValidateCoopCampaignActionRequest(pass, fight, f.groups, other, true, true, false) == CoopCampaignActionOutcome::Applied,
+		"after that minute it may be passed");
+	fight.gamePaused = true; fight.compressionActive = false; fight.surrenderOffer = 4;
+	CHECK(ValidCoopCampaignStatus(fight) && ValidateCoopCampaignActionRequest(pass, fight, f.groups, other, true, true, false) ==
+		CoopCampaignActionOutcome::Unavailable, "a surrender offer comes first");
 	auto clock = status; clock.readyPeers = 1;
 	CoopCampaignStatusLedger offline; CHECK(offline.beginSession(1), "third ledger");
 	const PeerIdentity both[] = {f.identities[0], f.identities[1]};

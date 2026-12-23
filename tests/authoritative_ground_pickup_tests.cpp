@@ -6,9 +6,13 @@
 #include "CoopInventoryAuthority.h"
 #include "GameContext.h"
 #include "GameSettings.h"
+#include "Game Clock.h"
+#include "CampaignClockAdapter.h"
+#include "CampaignLedger.h"
 #include "Handle Items.h"
 #include "Interface Items.h"
 #include "Items.h"
+#include "LaptopSave.h"
 #include "Overhead.h"
 #include "PATHAI.H"
 #include "Points.h"
@@ -21,24 +25,35 @@
 #include "TacticalActor.h"
 #include "TacticalActorPendingActionTypes.h"
 #include "TacticalEntityHost.h"
+#include "TacticalActorVisibility.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
 #include "TacticalWorldItemHost.h"
+#include "Timer Control.h"
 #include "World Items.h"
 #include "structure.h"
 #include "MemMan.h"
+#include "FileMan.h"
 #include "World Tile Map.h"
 #include "connect.h"
+#include "finances.h"
 #include "worlddef.h"
+
+#include <vfs/Core/vfs.h>
+#include <vfs/Core/Location/vfs_directory_tree.h>
 
 #include <Engine/Adapters/JA2/MemoryTacticalSimulation.h>
 #include <Engine/Adapters/JA2/SimulationCommandCodec.h>
 #include <Engine/Core/SimulationRandom.h>
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <new>
+#include <string>
+#include <utility>
 #include <vector>
 
 int iWindowedMode = 1;
@@ -53,6 +68,10 @@ void ShutdownWithErrorBox(const CHAR8* message)
 	std::fprintf(stderr, "ShutdownWithErrorBox: %s\n", message ? message : "");
 	std::exit(1);
 }
+
+// Who becomes hostile or says something once the dialogue queue is empty (opplist.cpp).
+extern SoldierID gubShouldBecomeHostileOrSayQuote[];
+extern UINT8 gubNumShouldBecomeHostileOrSayQuote;
 
 namespace
 {
@@ -413,10 +432,8 @@ int main(int argc, char** argv)
 	const auto tailOwnership = insert(OWNERSHIP, 1, 100);
 	if (!tailOwnership.valid()) { cleanup(); return 1; }
 	ResolveJa2TacticalWorldItem(tailOwnership)->bVisible = HIDDEN_ITEM;
-	CHECK(authority.capture(actorId, command.expectedWorldGeneration, crowdedAgain) &&
-		crowdedAgain.inventoryRevision > crowded.inventoryRevision && crowdedAgain.groundItems.empty() &&
-		!crowdedAgain.groundItemsTruncated && crowdedAgain.groundGrid == origin && crowdedAgain.nearbyLoot.empty(),
-		"hidden ownership marker after 66 real items excludes the entire pool without a partial truncated view");
+	CHECK(authority.capture(actorId, command.expectedWorldGeneration, crowdedAgain) && crowdedAgain == crowded,
+		"a hidden ownership marker after 66 real items is not listed and hides none of them");
 	CHECK(RemoveItemFromPool(origin, static_cast<INT32>(tailOwnership.slot), FIRST_LEVEL),
 		"native cleanup removes large-pool ownership marker");
 	for (const auto extra : extraItems)
@@ -463,16 +480,9 @@ int main(int argc, char** argv)
 		const auto nearbyOwner = insertAt(nearbyGrid, OWNERSHIP, 1, 100);
 		if (!nearbyOwner.valid()) { cleanup(); return 1; }
 		ResolveJa2TacticalWorldItem(nearbyOwner)->bVisible = HIDDEN_ITEM;
-		CHECK(authority.capture(actorId, command.expectedWorldGeneration, changed) &&
-			changed.inventoryRevision > markers.inventoryRevision && changed.nearbyLoot.size() == 1 &&
-			hasMarker(changed, origin, true) && changed.groundItems == singleGround,
-			"hidden ownership excludes the complete nearby multi-item tile without affecting exact-tile loot");
-		markers = changed;
+		CHECK(authority.capture(actorId, command.expectedWorldGeneration, changed) && changed == markers,
+			"nobody hears from the loot marker that a nearby pile belongs to somebody, as in stock");
 		CHECK(RemoveItemFromPool(nearbyGrid, static_cast<INT32>(nearbyOwner.slot), FIRST_LEVEL), "nearby ownership cleanup");
-		CHECK(authority.capture(actorId, command.expectedWorldGeneration, changed) &&
-			changed.inventoryRevision > markers.inventoryRevision && hasMarker(changed, nearbyGrid, true),
-			"native ownership removal restores a nearby marker and advances revision");
-		markers = changed;
 		CHECK(RemoveItemFromPool(nearbyGrid, static_cast<INT32>(emptyKit.slot), FIRST_LEVEL) &&
 			RemoveItemFromPool(nearbyGrid, static_cast<INT32>(knife.slot), FIRST_LEVEL), "nearby fixture items removed natively");
 		CHECK(authority.capture(actorId, command.expectedWorldGeneration, changed) &&
@@ -686,10 +696,12 @@ int main(int argc, char** argv)
 	const TacticalWorldItemId ownership = insert(OWNERSHIP, 1, 100);
 	CHECK(ownership.valid(), "separate ownership pool marker inserted");
 	ResolveJa2TacticalWorldItem(ownership)->bVisible = HIDDEN_ITEM;
-	inspectNearby(actorId, itemId, false, "hidden ownership anywhere in the pool suppresses nearby loot too");
-	rejected("hidden ownership marker anywhere in same pool prevents theft bypass");
-	CHECK(authority.capture(actorId, command.expectedWorldGeneration, next) && next.groundItems.empty(),
-		"owner ledger omits all ordinary items on owned pool");
+	inspectNearby(actorId, itemId, true, "what lies on a tile that belongs to somebody shows like anything else");
+	inspectNearby(actorId, ownership, false, "the ownership marker itself never does");
+	CHECK(dispatch(command).status == SimulationCommandDispatchStatus::Discarded && !destination.exists(),
+		"an order from before the pile belonged to somebody is out of date");
+	CHECK(!PrepareAuthoritativePickupWorldItemCommand(actorId, ownership, BIGPOCK2POS, sentinel),
+		"nobody can take the ownership marker");
 	CHECK(RemoveItemFromPool(origin, static_cast<INT32>(ownership.slot), FIRST_LEVEL), "native ownership marker cleanup");
 	destination.ubMission = 1;
 	rejected("noncanonical empty pocket rejects");
@@ -1011,10 +1023,6 @@ int main(int argc, char** argv)
 			ResolveJa2TacticalWorldItem(item)->object[0]->data.bTrap = 1;
 			refusedHere("a trapped item on a table is left alone");
 			ResolveJa2TacticalWorldItem(item)->object[0]->data.bTrap = 0;
-			const auto owner = lay(OWNERSHIP, 25, 0, 100);
-			ResolveJa2TacticalWorldItem(owner)->bVisible = HIDDEN_ITEM;
-			refusedHere("an owned pile on a table is left alone");
-			remove(owner);
 			furnish(0);
 			refusedHere("on a bare tile the merc has to stand on it");
 			furnish(Table);
@@ -1039,6 +1047,20 @@ int main(int argc, char** argv)
 				seen.groundItems[0].id == item && seen.groundItems[0].reach == CoopSession::CoopGroundReach::North &&
 				seen.nearbyLoot == (std::vector<CoopSession::CoopNearbyLootMarker>{{table, FIRST_LEVEL, true, 2, true}}),
 				"an open crate shows what it holds, and that it is north of the merc");
+			using Contents = TacticalContainerContents;
+			const auto holds = [&] { return CaptureCoopContainerContents(table); };
+			CHECK(holds() == Contents::Takeable, "everybody hears that something in it can be taken");
+			ResolveJa2TacticalWorldItem(item)->object[0]->data.bTrap = 1;
+			CHECK(holds() == Contents::NotForCoop, "or that nothing can be");
+			ResolveJa2TacticalWorldItem(item)->object[0]->data.bTrap = 0;
+			ResolveJa2TacticalWorldItem(item)->bVisible = HIDDEN_IN_OBJECT;
+			CHECK(holds() == Contents::None, "nobody hears of what the team has not seen");
+			ResolveJa2TacticalWorldItem(item)->bVisible = VISIBLE;
+			furnish(Crate);
+			CHECK(holds() == Contents::None, "nor of anything in a closed one");
+			furnish(Table);
+			CHECK(holds() == Contents::None, "and a table is no crate");
+			furnish(Crate | STRUCTURE_OPEN);
 			CHECK(prepared(item) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(item),
 				"and gives it");
 			// Blown up: what a closed crate held lies on the floor.
@@ -1055,6 +1077,176 @@ int main(int argc, char** argv)
 			CHECK(look() && seen.groundItems.size() == 1 && seen.groundItems[0].reach == CoopSession::CoopGroundReach::OwnTile &&
 				prepared(freed) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(freed),
 				"and a merc standing there takes it");
+		}
+		// What belongs to somebody is taken like anything else, and an owner who
+		// sees it reacts, as in stock. Nobody is told beforehand.
+		{
+			constexpr UINT8 Owner = 90;
+			const auto took = [&](TacticalWorldItemId id) {
+				return dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(id);
+			};
+			const auto noticed = [&] {
+				if (gpCustomizableTimerCallback == nullptr) return false;
+				gubNumShouldBecomeHostileOrSayQuote = 0;
+				std::exchange(gpCustomizableTimerCallback, nullptr)();
+				return gubNumShouldBecomeHostileOrSayQuote == 1 &&
+					gubShouldBecomeHostileOrSayQuote[0] == competitor.identity().id();
+			};
+			// The look of the owner asks how light it is where the two stand.
+			LEVELNODE land{};
+			for (const INT32 grid : {competitor.position().gridNo(), beside(NORTH)}) GetMapElement(grid).pLandHead = &land;
+			gpCustomizableTimerCallback = nullptr;
+			competitor.identity().profile() = Owner;
+			furnish(Table);
+			stand(beside(NORTH));
+			for (TacticalActor* merc : {&actor, &competitor})
+			{
+				INT16 x = 0, y = 0;
+				ConvertGridNoToCenterCellXY(merc->position().gridNo(), &x, &y);
+				merc->position().setWorldCoordinates(x, y);
+			}
+			gGameExternalOptions.ubStraightSightRange = 13;
+			std::fill(std::begin(gGameExternalOptions.ubBrightnessVisionMod),
+				std::end(gGameExternalOptions.ubBrightnessVisionMod), 100);
+			TacticalActorVisibility::initializeRanges();
+			const auto nobodys = lay(COMBAT_KNIFE, 25, 0, 71);
+			CHECK(prepared(nobodys) && took(nobodys) && gpCustomizableTimerCallback == nullptr, "nobody minds what is nobody's");
+
+			const auto kit = lay(FIRSTAIDKIT, 25, 0, 72), knife = lay(COMBAT_KNIFE, 25, 0, 73), third = lay(COMBAT_KNIFE, 25, 0, 74);
+			const auto mark = lay(OWNERSHIP, 25, 0, 100);
+			ResolveJa2TacticalWorldItem(mark)->bVisible = HIDDEN_ITEM;
+			ResolveJa2TacticalWorldItem(mark)->object[0]->data.owner.ubOwnerProfile = Owner;
+			ResolveJa2TacticalWorldItem(mark)->object[0]->data.owner.ubOwnerCivGroup = NON_CIV_GROUP;
+			CHECK(look() && seen.groundItems.size() == 3 && std::none_of(seen.groundItems.begin(), seen.groundItems.end(),
+				[&](const auto& ground) { return ground.id == mark; }) && !prepared(mark), "the marker is not among what a merc can take");
+			// The game has one timer for this, and something else may be waiting on it.
+			const CUSTOMIZABLE_TIMER_CALLBACK other = [] {};
+			CHECK(prepared(kit), "somebody's kit can be taken");
+			gpCustomizableTimerCallback = other;
+			CHECK(!prepared(kit) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Discarded &&
+				gpCustomizableTimerCallback == other && ResolveJa2TacticalWorldItem(kit) != nullptr,
+				"not while something else waits on the timer, which it leaves alone");
+			gpCustomizableTimerCallback = nullptr;
+			CHECK(prepared(kit) && took(kit) && noticed(), "the owner sees the kit go");
+			CHECK(prepared(knife, BIGPOCK2POS) && took(knife) && noticed(), "and a knife that goes into a named pocket");
+			actor.inventory()[BIGPOCK2POS].initialize();
+			competitor.roster().inSector() = FALSE;
+			CHECK(prepared(third) && took(third) && gpCustomizableTimerCallback != nullptr && !noticed() &&
+				gubNumShouldBecomeHostileOrSayQuote == 0, "an owner who is not there does not");
+			competitor.roster().inSector() = TRUE;
+			competitor.identity().profile() = NO_PROFILE;
+			for (const INT32 grid : {competitor.position().gridNo(), beside(NORTH)}) GetMapElement(grid).pLandHead = nullptr;
+			remove(mark);
+		}
+		// Money is picked up like anything else, joins what the merc already has,
+		// and goes from there into the players' account, whole and once.
+		{
+			const std::filesystem::path books = std::filesystem::temp_directory_path() /
+				("ja2-money-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+			std::filesystem::create_directories(books / "TEMP");
+			auto* const profile = new vfs::CVirtualProfile(L"_MONEY_TEST", vfs::Path(books.c_str()), true);
+			getVFS()->getProfileStack()->pushProfile(profile);
+			auto* const tree = new vfs::CDirectoryTree(vfs::Path(""), vfs::Path(books.c_str()));
+			CHECK(tree->init(), "the books have a folder");
+			profile->addLocation(tree);
+			CHECK(getVFS()->addLocation(tree, profile), "the game can write there");
+			InitializeJa2CampaignClock(86400 + 8 * 3600);
+			LaptopSaveInfo.iCurrentBalance = 1000;
+
+			Item[MONEY].usItemClass = IC_MONEY;
+			Item[MONEY].ubPerPocket = 1;
+			const auto cash = [&](INT16 condition, UINT32 amount) {
+				const auto id = lay(MONEY, 25, 0, condition);
+				ResolveJa2TacticalWorldItem(id)->object[0]->data.money.uiMoneyAmount = amount;
+				return id;
+			};
+			const auto wallet = [&] {
+				INT32 found = -1;
+				for (INT32 slot = 0; slot < static_cast<INT32>(actor.inventory().size()); ++slot)
+					if (actor.inventory()[slot].exists() && actor.inventory()[slot].usItem == MONEY)
+						found = found < 0 ? slot : 1000;
+				return found;
+			};
+			const auto pay = [&](const AuthoritativeDepositMoneyCommand& order) {
+				BeginSimulationCommandFrameBudget(++frame, 1);
+				return TryDispatchSimulationCommandNow(SimulationCommand{order}).status;
+			};
+			const UINT8 merc = actor.identity().profile();
+			actor.identity().profile() = 7;
+			CHECK(wallet() < 0, "the merc has no money yet");
+			furnish(Table);
+			stand(beside(NORTH));
+			const auto nothing = cash(100, 0);
+			CHECK(look() && seen.groundItems.empty() && !prepared(nothing), "money without an amount is no money");
+			remove(nothing);
+			const auto first = cash(100, 70300);
+			CHECK(look() && seen.groundItems.size() == 1 && seen.groundItems[0].id == first &&
+				seen.groundItems[0].summary.statusKind == CoopSession::CoopInventoryStatusKind::Money &&
+				seen.groundItems[0].summary.resourceTotal == 70300, "the players read how much lies there");
+			CHECK(prepared(first), "and a merc can take it");
+			ResolveJa2TacticalWorldItem(first)->object[0]->data.money.uiMoneyAmount += 65536;
+			CHECK(dispatch(autoPick).status == SimulationCommandDispatchStatus::Discarded, "not when the amount has changed meanwhile");
+			ResolveJa2TacticalWorldItem(first)->object[0]->data.money.uiMoneyAmount -= 65536;
+			CHECK(prepared(first) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(first),
+				"it goes into a pocket");
+			const auto second = cash(100, 450);
+			stand(beside(NORTH));
+			CHECK(prepared(second) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(second),
+				"and more of it to the rest");
+			const INT32 slot = wallet();
+			CHECK(slot >= 0 && slot < NUM_INV_SLOTS, "in one pocket");
+			if (slot >= 0 && slot < NUM_INV_SLOTS)
+			{
+				OBJECTTYPE& money = actor.inventory()[slot];
+				CHECK(money.ubNumberOfObjects == 1 && money[0]->data.money.uiMoneyAmount == 70750, "all of it");
+				CHECK(look() && seen.slots[slot].support == CoopSession::CoopInventorySlotSupport::OrdinarySwappable &&
+					seen.slots[slot].statusKind == CoopSession::CoopInventoryStatusKind::Money &&
+					seen.slots[slot].resourceTotal == 70750, "which the panel shows");
+				AuthoritativeDepositMoneyCommand order;
+				const auto ready = [&](INT32 from) {
+					return PrepareAuthoritativeDepositMoneyCommand(actorId, static_cast<UINT8>(from), order);
+				};
+				const auto kept = [&](INT32 balance) {
+					return money.exists() && money[0]->data.money.uiMoneyAmount == 70750 &&
+						LaptopSaveInfo.iCurrentBalance == balance && IsJa2TacticalWorldIntegrityValid();
+				};
+				INT32 other = -1;
+				for (INT32 at = BIGPOCK1POS; other < 0 && at < static_cast<INT32>(actor.inventory().size()); ++at)
+					if (!actor.inventory()[at].exists()) other = at;
+				CHECK(other >= 0 && !ready(other), "an empty pocket pays nothing in");
+				MakeObject(actor.inventory()[other], COMBAT_KNIFE, 1, 90);
+				CHECK(!ready(other), "nor does a knife");
+				actor.inventory()[other].initialize();
+				LaptopSaveInfo.iCurrentBalance = INT32_MAX - 70749;
+				CHECK(!ready(slot) && kept(INT32_MAX - 70749), "an account that cannot hold it stays as it is");
+				LaptopSaveInfo.iCurrentBalance = 1000;
+				CHECK(ready(slot), "the money can be paid in");
+				money[0]->data.money.uiMoneyAmount = 70751;
+				CHECK(pay(order) == SimulationCommandDispatchStatus::Discarded && LaptopSaveInfo.iCurrentBalance == 1000,
+					"not after the amount has changed");
+				money[0]->data.money.uiMoneyAmount = 70750;
+				// Something else has the books open: nothing is booked and nothing is lost.
+				CHECK(AddTransactionToPlayersBookChecked(ANONYMOUS_DEPOSIT, 0, GetWorldTotalMin(), 500).succeeded() &&
+					LaptopSaveInfo.iCurrentBalance == 1500, "the books have a page");
+				{
+					const auto held = FileOpen(FINANCES_DATA_FILE, FILE_ACCESS_READ, FALSE);
+					CHECK(held && ready(slot) && pay(order) == SimulationCommandDispatchStatus::Discarded && kept(1500),
+						"money the books do not take stays with the merc");
+					if (held) FileClose(held);
+				}
+				const INT16 points = actor.actionPoints().current();
+				CHECK(ready(slot) && pay(order) == SimulationCommandDispatchStatus::Applied && !money.exists() &&
+					LaptopSaveInfo.iCurrentBalance == 72250 && actor.actionPoints().current() == points &&
+					IsJa2TacticalWorldIntegrityValid(), "the account has it, the merc does not, and it costs no points");
+				CampaignLedgerSnapshot written;
+				CHECK(InspectFinanceLedger(written) == CampaignLedgerError::None && written.balance == 72250, "it stands in the books");
+				CHECK(pay(order) == SimulationCommandDispatchStatus::Discarded && LaptopSaveInfo.iCurrentBalance == 72250,
+					"the same order cannot pay twice");
+			}
+			actor.identity().profile() = merc;
+			vfs::CVirtualFileSystem::shutdownVFS();
+			std::error_code ignored;
+			std::filesystem::remove_all(books, ignored);
 		}
 		// Items on top of a table and under it: stock gives the raised ones first,
 		// at the first raised height in the pile (GetLargestZLevelOfItemPool).
@@ -1131,7 +1323,7 @@ int main(int argc, char** argv)
 			const auto item = lay(FIRSTAIDKIT, 25, 0, 68);
 			stand(table - 4);
 			MoveToGridCommand walk{};
-			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Ready &&
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopApproach::Ready &&
 				walk.soldier == actorId && walk.destinationGrid == beside(WEST) && walk.movementMode == WALKING &&
 				walk.authority == TacticalCommandAuthorityPolicy::DedicatedCoop, "a click on a table walks the merc beside it");
 			INT32 actionGrid = NOWHERE;
@@ -1139,26 +1331,26 @@ int main(int argc, char** argv)
 			CHECK(FindItemPickupAction(actor, table, actionGrid, cost) && actionGrid == beside(WEST) && cost > 4,
 				"for the walk and the pickup together");
 			actor.actionPoints().current() = static_cast<INT16>(cost - 1);
-			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::TooFewPoints,
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopApproach::TooFewPoints,
 				"one point short of both is too few");
 			actor.actionPoints().current() = static_cast<INT16>(cost);
-			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Ready,
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopApproach::Ready,
 				"and exactly enough is enough");
 			stand(table - 4);
 			for (const UINT8 side : Sides) gubWorldMovementCosts[beside(side)][side][FIRST_LEVEL] = TRAVELCOST_WALL;
-			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Refused,
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopApproach::Refused,
 				"walled in on every side it cannot be reached");
 			for (const UINT8 side : Sides) gubWorldMovementCosts[beside(side)][side][FIRST_LEVEL] = TRAVELCOST_FLAT;
 			furnish(Crate);
-			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Refused,
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopApproach::Refused,
 				"nobody walks to what a closed crate holds");
 			furnish(Table);
 			stand(beside(EAST));
-			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Refused,
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopApproach::Refused,
 				"nor to what is already in reach");
 			remove(item);
 			stand(table - 4);
-			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Refused,
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopApproach::Refused,
 				"nor to an empty table");
 		}
 		furnish(0);

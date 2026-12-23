@@ -25,7 +25,11 @@
 #include "SoldierRepository.h"
 #include "Simulation Commands.h"
 #include "Handle Doors.h"
+#include "Dialogue Control.h"
+#include "opplist.h"
 #include "Keys.h"
+#include "Interactive Tiles.h"
+#include "Render Fun.h"
 #include "TacticalActorVisibility.h"
 #include "Interface.h"
 #include "interface Dialogue.h"
@@ -124,6 +128,7 @@ int main()
 	gGameOptions.fNewTraitSystem = FALSE;
 	gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
 	APBPConstants[AP_MAXIMUM] = 100;
+	APBPConstants[AP_GET_WOUNDED_DIVISOR] = 4;
 	APBPConstants[AP_MOVEMENT_FLAT] = 4;
 	APBPConstants[AP_MODIFIER_WALK] = 0;
 	APBPConstants[BP_RATIO_RED_PTS_TO_NORMAL] = 100;
@@ -1292,6 +1297,266 @@ int main()
 		GetMapElement(object).pStructHead = nullptr;
 		TrashDoorTable(); TrashDoorStatusArray();
 		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "walk's-end fixture releases native world placement");
+	}
+
+	// A crate, locker or cupboard opens and closes by the same order as a door,
+	// with stock's own change (HandleStructChangeFromGridNo).
+	{
+		const INT32 crate = 15455, south = NewGridNo(crate, DirectionInc(SOUTH));
+		constexpr UINT32 Kind = STRUCTURE_OPENABLE | STRUCTURE_GENERIC;
+		APBPConstants[AP_OPEN_DOOR] = 3;
+		DB_STRUCTURE definitions[2]{}; DB_STRUCTURE_REF references[2]{}; DB_STRUCTURE_TILE tile{}, eastOfIt{};
+		eastOfIt.sPosRelToBase = eastOfIt.bXPosRelToBase = 1;
+		DB_STRUCTURE_TILE* tiles[] = {&tile, &eastOfIt}; LEVELNODE node{};
+		const auto build = [&](UINT32 kind, bool partnerOpens, UINT8 wide = 1) {
+			if (node.pStructureData) CHECK(DeleteStructureFromWorld(node.pStructureData), "the last crate goes");
+			node = LEVELNODE{};
+			for (int open = 0; open < 2; ++open)
+			{
+				definitions[open] = DB_STRUCTURE{};
+				definitions[open].ubHitPoints = 100; definitions[open].ubNumberOfTiles = wide;
+				definitions[open].fFlags = kind;
+				definitions[open].bPartnerDelta = open ? -1 : 1;
+				references[open].pDBStructure = &definitions[open]; references[open].ppTile = tiles;
+			}
+			if (partnerOpens) definitions[1].fFlags |= STRUCTURE_OPEN;
+			node.usIndex = 40;
+			GetMapElement(crate).pStructHead = &node;
+			CHECK(AddStructureToWorld(crate, 0, &references[0], &node) && node.pStructureData, "a native crate stands there");
+			return TacticalWorldObjectId{crate, node.pStructureData->usStructureID};
+		};
+		const auto stand = [&](INT32 grid) {
+			actor.animationCache().reset(); actor = stopped;
+			actor.movement().clearDelay();
+			actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+			actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = grid;
+			INT16 x = 0, y = 0;
+			ConvertGridNoToCenterCellXY(grid, &x, &y);
+			actor.position().setWorldCoordinates(x, y);
+			actor.pathing().destinationX() = x; actor.pathing().destinationY() = y;
+			actor.renderBindings().faceIndex() = -1;
+			actor.animationPlayback().state() = STANDING;
+			actor.actionPoints().current() = 40;
+		};
+		const auto isOpen = [&] { return node.pStructureData && (node.pStructureData->fFlags & STRUCTURE_OPEN) != 0; };
+		const auto thing = [&] { return TacticalWorldObjectId{crate, node.pStructureData->usStructureID}; };
+		AuthoritativeDoorOpenCloseCommand command;
+		const auto prepared = [&](bool open) { return PrepareAuthoritativeDoorOpenCloseCommand(id, thing(), open, command); };
+		const auto applied = [&] {
+			BeginSimulationCommandFrameBudget(++frame, 1);
+			return TryDispatchSimulationCommandNow(SimulationCommand{command}).status == SimulationCommandDispatchStatus::Applied;
+		};
+
+		build(Kind, true);
+		stand(south);
+		// Stock's round of looking (AllTeamsLookForAll) ends with this cleared.
+		gubInterruptProvoker = SoldierID{20};
+		CHECK(prepared(true) && command.expectedActionPointCost == 3 && applied() && isOpen() && node.usIndex == 41 &&
+			actor.actionPoints().current() == 37 && IsJa2TacticalWorldIntegrityValid(),
+			"a merc beside a crate opens it, at stock's price, and its picture changes");
+		CHECK(gubInterruptProvoker == NOBODY, "opening one lets everybody look");
+		gubInterruptProvoker = SoldierID{20};
+		CHECK(!prepared(true) && prepared(false) && applied() && !isOpen() && node.usIndex == 40 &&
+			actor.actionPoints().current() == 34, "and closes it again");
+		CHECK(gubInterruptProvoker == SoldierID{20}, "closing one changes nothing anybody could see");
+		gubInterruptProvoker = NOBODY;
+		const auto stale = command;
+		CHECK(prepared(true) && applied(), "somebody else opens it");
+		command = stale;
+		CHECK(!applied() && isOpen(), "and an order for the crate as it was is refused");
+
+		// One of two tiles goes by its first tile, and both change.
+		{
+			build(Kind, true, 2);
+			const auto half = [&] { return FindStructure(crate + 1, STRUCTURE_OPENABLE); };
+			CHECK(half() && !IsWorkingContainer(half()) && !PrepareAuthoritativeDoorOpenCloseCommand(id,
+				TacticalWorldObjectId{crate + 1, half()->usStructureID}, true, command), "the second tile of a cupboard is no crate");
+			CHECK(prepared(true) && applied() && isOpen() && half() && (half()->fFlags & STRUCTURE_OPEN) != 0 &&
+				prepared(false) && applied() && !isOpen() && half() && (half()->fFlags & STRUCTURE_OPEN) == 0,
+				"a cupboard of two tiles opens and closes as one");
+		}
+
+		// The lock, and the trap stock springs only while it is locked.
+		build(Kind, true);
+		{
+			DOOR lock{}; lock.sGridNo = crate; lock.fLocked = TRUE; lock.ubTrapID = EXPLOSION; lock.ubTrapLevel = 3;
+			AddDoorInfoToTable(&lock);
+			CHECK(!prepared(true) && !isOpen(), "a locked crate stays shut");
+			FindDoorInfoAtGridNo(crate)->fLocked = FALSE;
+			CHECK(prepared(true) && applied() && isOpen(), "one with a trap and no lock opens, as in stock");
+			TrashDoorTable();
+		}
+
+		// Locked, it brings up stock's menu for doors, and stock's own action opens it.
+		{
+			const auto lockIt = [&](UINT8 trap, UINT8 level) {
+				TrashDoorTable();
+				DOOR lock{}; lock.sGridNo = crate; lock.fLocked = TRUE; lock.ubTrapID = trap; lock.ubTrapLevel = level;
+				AddDoorInfoToTable(&lock);
+				actor.pendingAction().clearAction();
+				actor.runtime().worldObject.reset();
+				stand(south);
+			};
+			AuthoritativeDoorActionCommand action;
+			const auto offered = [&](std::uint8_t code) { return PrepareAuthoritativeDoorActionCommand(id, thing(), code, action); };
+			const auto begun = [&] {
+				BeginSimulationCommandFrameBudget(++frame, 1);
+				return TryDispatchSimulationCommandNow(SimulationCommand{action}).status == SimulationCommandDispatchStatus::Applied;
+			};
+			// The end of stock's animation (Soldier Ani.cpp, code 495).
+			const auto atTheLock = [&](UINT8 code) {
+				CHECK(StartInteractiveObject(crate, node.pStructureData->usStructureID, &actor, NORTH), "the merc is at the lock");
+				actor.pendingAction().doorHandleCode() = code;
+				const BOOLEAN changed = SoldierHandleInteractiveObject(&actor);
+				actor.pendingAction().clearAction();
+				return changed != FALSE;
+			};
+			// Stock asks which room the merc is in (the brothel's owner minds): none.
+			std::vector<UINT16> rooms(WORLD_MAX, NO_ROOM);
+			UINT16* const roomsBefore = gusWorldRoomInfo;
+			gusWorldRoomInfo = rooms.data();
+			build(Kind, true);
+			stand(south);
+			CHECK(!offered(HANDLE_DOOR_FORCE), "a crate without a lock has no menu");
+			lockIt(NO_TRAP, 0);
+			CHECK(!prepared(true) && offered(HANDLE_DOOR_FORCE) && offered(HANDLE_DOOR_EXAMINE) && offered(HANDLE_DOOR_UNTRAP) &&
+				!offered(HANDLE_DOOR_LOCKPICK) && !offered(HANDLE_DOOR_UNLOCK), "a locked one has it, with what the merc can do");
+			stand(south + 3 * WORLD_COLS);
+			MoveToGridCommand walk{};
+			CHECK(!offered(HANDLE_DOOR_FORCE) &&
+				PrepareDedicatedCoopDoorApproach(id, thing(), true, walk) == DedicatedCoopApproach::Ready && walk.destinationGrid == south,
+				"from afar the merc walks up to it first");
+			stand(south);
+			CHECK(offered(HANDLE_DOOR_FORCE) && begun() && actor.pendingAction().action() == MERC_OPENSTRUCT &&
+				actor.pendingAction().secondaryData() == crate && actor.runtime().worldObject.active() &&
+				actor.animationPlayback().state() == KICK_DOOR && !isOpen(), "forcing it is stock's kick");
+			actor.animationPlayback().state() = STANDING;
+			actor.animationIntent().clearPendingAnimations();
+			ResetJa2TacticalCombatActions();	// stock's kick counts as an attack until its animation ends
+			CHECK(TacticalActorRouteExecution::endInterruptedDoorAction(actor) && !actor.pendingAction().active() &&
+				!actor.runtime().worldObject.active(), "a merc knocked down on the way is free for the next order");
+			bool opened = false;
+			for (unsigned attempt = 0; attempt < 200 && !opened; ++attempt)
+			{
+				stand(south);
+				opened = atTheLock(HANDLE_DOOR_FORCE);
+				CHECK(opened == isOpen(), "it opens when the lock gives, and not before");
+			}
+			CHECK(opened && node.usIndex == 41, "the lock gives in the end");
+
+			// A trap the merc notices stops the hand; one that goes off stops the opening.
+			build(Kind, true);
+			lockIt(ELECTRIC, 0);
+			CHECK(offered(HANDLE_DOOR_FORCE) && begun() && FindDoorInfoAtGridNo(crate)->bPerceivedTrapped == DOOR_PERCEIVED_TRAPPED &&
+				actor.animationPlayback().state() != KICK_DOOR && !isOpen(), "a merc who notices a trap leaves the crate alone");
+			(void)TacticalActorRouteExecution::endInterruptedDoorAction(actor);
+			lockIt(ELECTRIC, 100);
+			const INT8 healthBefore = actor.vitals().health();
+			CHECK(!atTheLock(HANDLE_DOOR_FORCE) && !isOpen() && FindDoorInfoAtGridNo(crate)->fLocked &&
+				actor.vitals().health() < healthBefore, "a trap nobody noticed hurts the merc, and the crate stays shut");
+			ResetJa2TacticalCombatActions();
+			TrashDoorTable();
+			actor.pendingAction().clearAction();
+			actor.runtime().worldObject.reset();
+			gusWorldRoomInfo = roomsBefore;
+		}
+
+		// What only looks like one. Nothing changes.
+		for (const auto& [kind, partnerOpens, reason] : {
+				std::make_tuple(Kind | STRUCTURE_SWITCH, true, "a switch is no crate"),
+				std::make_tuple(Kind | STRUCTURE_WALLNWINDOW, true, "nor is a window"),
+				std::make_tuple(Kind, false, "nor furniture whose other picture is just as closed"),
+				std::make_tuple(UINT32(STRUCTURE_GENERIC), true, "nor furniture that does not open")})
+		{
+			build(kind, partnerOpens);
+			MoveToGridCommand walk{};
+			stand(south);
+			CHECK(!prepared(true) && !isOpen() && node.usIndex == 40, reason);
+			stand(south + 3 * WORLD_COLS);
+			CHECK(PrepareDedicatedCoopDoorApproach(id, thing(), true, walk) == DedicatedCoopApproach::Refused,
+				"and nobody walks to it");
+		}
+
+		// From afar: the walk beside it, for the walk and the opening together.
+		{
+			build(Kind, true);
+			const INT32 start = south + 3 * WORLD_COLS;
+			stand(start);
+			MoveToGridCommand walk{};
+			CHECK(!prepared(true) && PrepareDedicatedCoopDoorApproach(id, thing(), true, walk) == DedicatedCoopApproach::Ready &&
+				walk.destinationGrid == south && walk.authority == TacticalCommandAuthorityPolicy::DedicatedCoop,
+				"a click from afar walks the merc beside the crate");
+			UINT8 direction = 0;
+			INT32 cost = 0;
+			CHECK(FindDoorActionGrid(actor, crate, direction, cost) == south && cost > 0, "the walk has its price");
+			actor.actionPoints().current() = static_cast<INT16>(cost + 2);
+			CHECK(PrepareDedicatedCoopDoorApproach(id, thing(), true, walk) == DedicatedCoopApproach::TooFewPoints,
+				"one point short of both is too few");
+			actor.actionPoints().current() = static_cast<INT16>(cost + 3);
+			CHECK(PrepareDedicatedCoopDoorApproach(id, thing(), true, walk) == DedicatedCoopApproach::Ready,
+				"and exactly enough is enough");
+			stand(south);
+			actor.actionPoints().current() = 2;
+			CHECK(!prepared(true) && PrepareDedicatedCoopDoorApproach(id, thing(), true, walk) ==
+				DedicatedCoopApproach::TooFewPoints, "a merc beside it without the points hears just that");
+		}
+
+		// Under a roof nobody has looked under it is neither shown nor opened.
+		{
+			build(Kind, true);
+			stand(south);
+			STRUCTURE roof{};
+			roof.fFlags = STRUCTURE_NORMAL_ROOF; roof.sGridNo = crate; roof.usStructureID = 900;
+			STRUCTURE* const box = node.pStructureData;
+			box->pNext = &roof;
+			const auto projected = [&](TacticalDoorSnapshot& found) {
+				TacticalWorldSnapshot world;
+				if (GetJa2TacticalWorldAdapter().capture(world) != TacticalWorldCaptureResult::Success)
+				{
+					std::fprintf(stderr, "world capture failure %d\n", static_cast<int>(GetJa2TacticalWorldAdapter().lastCaptureFailure()));
+					return -1;
+				}
+				const TacticalDoorSnapshot* const seen = world.findDoor(crate);
+				if (seen) found = *seen;
+				return seen ? 1 : 0;
+			};
+			const BOOLEAN blockerBefore = blocker.roster().active();
+			blocker.roster().active() = FALSE;   // a bare fixture, nobody a player could be shown
+			INT16 enemyX = 0, enemyY = 0;
+			ConvertGridNoToCenterCellXY(enemy.position().gridNo(), &enemyX, &enemyY);
+			enemy.position().setWorldCoordinates(enemyX, enemyY);
+			const std::string asset(gzLastLoadedFile);
+			std::snprintf(gzLastLoadedFile, sizeof(gzLastLoadedFile), "A9.DAT");
+			TacticalDoorSnapshot found;
+			MoveToGridCommand walk{};
+			GetMapElement(crate).uiFlags &= ~MAPELEMENT_REVEALED;
+			CHECK(!prepared(true) && projected(found) == 0, "a crate under a roof is hidden and stays shut");
+			{
+				DOOR lock{}; lock.sGridNo = crate; lock.fLocked = TRUE;
+				AddDoorInfoToTable(&lock);
+				AuthoritativeDoorActionCommand action;
+				CHECK(!PrepareAuthoritativeDoorActionCommand(id, thing(), HANDLE_DOOR_FORCE, action), "and so does a locked one");
+				TrashDoorTable();
+			}
+			stand(south + 3 * WORLD_COLS);
+			CHECK(PrepareDedicatedCoopDoorApproach(id, thing(), true, walk) == DedicatedCoopApproach::Refused,
+				"and a click does not find it");
+			stand(south);
+			GetMapElement(crate).uiFlags |= MAPELEMENT_REVEALED;
+			CHECK(projected(found) == 1 && found == (TacticalDoorSnapshot{crate, box->usStructureID, false, true}) &&
+				prepared(true), "once the room is seen it is both");
+			box->pNext = nullptr;
+			CHECK(applied() && projected(found) == 1 &&
+				found == (TacticalDoorSnapshot{crate, node.pStructureData->usStructureID, true, true}),
+				"the players see it open");
+			GetMapElement(crate).uiFlags &= ~MAPELEMENT_REVEALED;
+			std::snprintf(gzLastLoadedFile, sizeof(gzLastLoadedFile), "%s", asset.c_str());
+			blocker.roster().active() = blockerBefore;
+		}
+		CHECK(DeleteStructureFromWorld(node.pStructureData), "crate fixture cleanup");
+		GetMapElement(crate).pStructHead = nullptr;
+		std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+		EmptyDialogueQueue();
 	}
 
 	// Slice 10: stock's first-aid cursor and click. The preview is stock's

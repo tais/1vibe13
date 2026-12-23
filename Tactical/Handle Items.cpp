@@ -3262,13 +3262,24 @@ void SoldierGetItemFromWorld( TacticalActor *pSoldier, INT32 iItemIndex, INT32 s
 		TacticalCharacterDialogue( pSoldier, (UINT16)( QUOTE_SPOTTED_SOMETHING_ONE + Random( 2 ) ) );
 	}
 
+	AwaitOwnerReaction( *pSoldier, sGridNo );
+}
+
+
+void AwaitOwnerReaction( TacticalActor& thief, INT32 sGridNo )
+{
 	if ( gOwnershipCallbackContext.capture(
-			GetJa2TacticalEntityId(*pSoldier),
-			sGridNo, pSoldier->position().level() ) )
+			GetJa2TacticalEntityId(thief),
+			sGridNo, thief.position().level() ) )
 	{
 		SetCustomizableTimerCallbackAndDelay(
 			1000, CheckForPickedOwnership, TRUE );
 	}
+}
+
+BOOLEAN OwnerReactionCanWait( void )
+{
+	return( gpCustomizableTimerCallback == NULL || gpCustomizableTimerCallback == CheckForPickedOwnership );
 }
 
 
@@ -8394,13 +8405,7 @@ void SoldierStealItemFromSoldier( TacticalActor *pSoldier, TacticalActor *pOppon
 		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, New113Message[MSG113_NOT_ENOUGH_APS_TO_STEAL_ALL], pSoldier->GetName() );
 	}
 
-	if ( gOwnershipCallbackContext.capture(
-			GetJa2TacticalEntityId(*pSoldier),
-			sGridNo, pSoldier->position().level() ) )
-	{
-		SetCustomizableTimerCallbackAndDelay(
-			1000, CheckForPickedOwnership, TRUE );
-	}
+	AwaitOwnerReaction( *pSoldier, sGridNo );
 }
 
 INT16 GetTileSetTindexToTileSetName( INT32 asTileSetId, std::string aTileSetName )

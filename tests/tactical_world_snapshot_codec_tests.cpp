@@ -209,7 +209,7 @@ bool SameSnapshot(
 		if (left.doors()[index].baseGrid != right.doors()[index].baseGrid ||
 			left.doors()[index].structureId !=
 				right.doors()[index].structureId ||
-			left.doors()[index].open != right.doors()[index].open)
+			left.doors()[index] != right.doors()[index])
 			return false;
 	return true;
 }
@@ -843,8 +843,24 @@ int main()
 	changed[622] = changed[615];
 	RejectsInvalid(changed, "duplicate door base grid is rejected");
 	changed = encoded;
-	changed[618] = 2;
-	RejectsInvalid(changed, "noncanonical door open bit is rejected");
+	// The state byte: open, a container, and what the team sees in it.
+	for (const std::uint8_t state : {4, 5, 6, 10, 15, 16, 128, 255})
+	{
+		changed[618] = state;
+		RejectsInvalid(changed, "a door state that cannot be is rejected");
+	}
+	for (const std::uint8_t state : {2, 3, 7, 11})
+	{
+		changed[618] = state;
+		TacticalWorldSnapshot crate;
+		std::vector<std::uint8_t> again;
+		Check(DecodeTacticalWorldSnapshot(changed, crate) ==
+				TacticalWorldSnapshotDecodeResult::Success && crate.doors()[0].container &&
+			crate.doors()[0].open == ((state & 1) != 0) &&
+			static_cast<unsigned>(crate.doors()[0].contents) == state >> 2 &&
+			EncodeTacticalWorldSnapshot(crate, again) == TacticalWorldSnapshotEncodeResult::Success && again == changed,
+			"a crate, closed or open, empty or not, is carried as it is");
+	}
 	changed = encoded;
 	changed[450] = changed[451] = 0xff;
 	RejectsInvalid(changed, "negative signed bleeding is rejected");

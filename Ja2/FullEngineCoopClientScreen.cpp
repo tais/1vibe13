@@ -611,9 +611,12 @@ void HandleHandOverKey(UINT32 key, UINT32 eventKind) noexcept
 // their box once what it asks about changes. A click on stock's exit arrow at
 // a map edge or on an exit tile opens stock's "Exiting Sector" menu instead
 // (11.26), which takes only Enter (OK) and Esc (Cancel), as RenderSectorExitMenu does.
-enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver };
+enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit };
 const wchar_t* TacticalNotice = nullptr;  // stock's refusal, in an OK box
 std::uint64_t TacticalNoticeSession = 0, TacticalNoticeSector = 0;
+// Stock's question at the money button: the amount asked about, 0 without one.
+std::uint32_t DepositAsked = 0;
+wchar_t DepositQuestion[512] = {};
 std::int32_t TacticalBoxPressed = -1;
 bool TacticalBoxDrawn = false;
 
@@ -637,6 +640,7 @@ TacticalBox CurrentTacticalBox() noexcept
 	if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;
 	if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;
 	if (HandOverInput.armed()) return TacticalBox::HandOver;
+	if (DepositAsked != 0) return TacticalBox::Deposit;
 	return TacticalBox::None;
 }
 
@@ -651,6 +655,26 @@ void OpenTacticalNotice(const wchar_t* text, const CoopSession::CoopCampaignStat
 	TacticalNoticeSession = status.sessionEpoch;
 	TacticalNoticeSector = status.securedSector;
 	TacticalBoxPressed = -1;
+}
+
+// Stock's money button with money on the item cursor (SMInvMoneyButtonCallback).
+void AskForDeposit(std::uint32_t amount) noexcept
+{
+	try
+	{
+		const std::wstring money = FormatMoney(static_cast<INT32>(amount));
+		swprintf(DepositQuestion, gzMoneyWithdrawMessageText[CONFIRMATION_TO_DEPOSIT_MONEY_TO_ACCOUNT], money.c_str());
+		DepositAsked = amount;
+		TacticalBoxPressed = -1;
+	}
+	catch (...) { DepositAsked = 0; }
+}
+
+// The question stands only while that money is still held.
+void SynchronizeDeposit(const FullEngineCoopClientControllerView& view) noexcept
+{
+	std::uint32_t amount = 0;
+	if (DepositAsked != 0 && (!Controller.heldMoney(view, amount) || amount != DepositAsked)) DepositAsked = 0;
 }
 
 // Closes a box whose question went stale: the inputs disarm themselves
@@ -670,6 +694,7 @@ void SynchronizeTacticalBox() noexcept
 		ReturnToMapInput.synchronize(nullptr, nullptr, false, false);
 	if (talking || !CaptureFullEngineCoopClientHandOverControls(handOverControls))
 		HandOverInput.synchronize(nullptr, {}, false, false, false);
+	if (talking || !Controller.inventoryOpen()) DepositAsked = 0;
 	if (TacticalNotice != nullptr && (talking || !observed || status.phase != CoopSession::CoopCampaignPhase::Tactical ||
 		status.sessionEpoch != TacticalNoticeSession || status.securedSector != TacticalNoticeSector))
 		TacticalNotice = nullptr;
@@ -732,6 +757,7 @@ void RenderTacticalBox() noexcept
 		FullEngineCoopClientMapAssignMessageView message;
 		message.text = box == TacticalBox::Notice ? TacticalNotice :
 			box == TacticalBox::Bandage ? TacticalStr[BEGIN_AUTOBANDAGE_PROMPT_STR] :
+			box == TacticalBox::Deposit ? DepositQuestion :
 			box == TacticalBox::ReturnToMap ? L"Go back to the map? Every player leaves this sector." :
 			L"Give this merc to your teammate?";
 		message.ok = pMessageStrings[question ? MSG_YES : MSG_OK];
@@ -752,6 +778,7 @@ void RenderTacticalBox() noexcept
 		ReturnToMapInput.synchronize(nullptr, nullptr, false, false);
 		HandOverInput.synchronize(nullptr, {}, false, false, false);
 		TacticalNotice = nullptr;
+		DepositAsked = 0;
 	}
 	TacticalBoxPressed = -1;
 	if (!TacticalBoxDrawn) return;
@@ -803,6 +830,16 @@ void AnswerTacticalBox(TacticalBox box, bool yes) noexcept
 void AnswerExitMenu(bool ok, const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view) noexcept;
 
+void AnswerDeposit(bool yes, FullEngineCoopClientControllerView& view) noexcept
+{
+	SynchronizeDeposit(view);
+	const bool asked = DepositAsked != 0;
+	DepositAsked = 0;
+	TacticalBoxPressed = -1;
+	// After a no the money stays on the item cursor, as in stock.
+	if (asked && yes) (void)Submit(Controller.depositHeldMoney(view), view);
+}
+
 // The standing box takes the event (true), as MSG_BOX_SCREEN takes them all.
 bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view) noexcept
@@ -811,6 +848,10 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 	const TacticalBox box = CurrentTacticalBox();
 	if (box == TacticalBox::None) return false;
 	const bool question = box != TacticalBox::Notice;
+	const auto answer = [&](bool yes) noexcept {
+		if (box == TacticalBox::Deposit) AnswerDeposit(yes, view);
+		else AnswerTacticalBox(box, yes);
+	};
 	const UINT32 key = event.usParam;
 	if (event.usEvent == KEY_UP)
 	{
@@ -849,11 +890,12 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 		{
 			if (box == TacticalBox::Notice) TacticalNotice = nullptr;
 			else if (box == TacticalBox::HandOver) HandleHandOverKey(key, KEY_DOWN);
+			else if (box == TacticalBox::Deposit) answer(key == ENTER);
 			else HandleReturnToMapKey(key, KEY_DOWN);
 			TacticalBoxPressed = -1;
 		}
-		else if (question && key == 'y') AnswerTacticalBox(box, true);
-		else if (key == 'n' || (!question && key == 'o')) AnswerTacticalBox(box, !question);
+		else if (question && key == 'y') answer(true);
+		else if (key == 'n' || (!question && key == 'o')) answer(!question);
 		return true;
 	}
 	// A button answers when released where it was pressed, as stock's do.
@@ -865,7 +907,7 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 		TacticalBoxPressed = button;
 		break;
 	case LEFT_BUTTON_UP:
-		if (button >= 0 && button == TacticalBoxPressed) AnswerTacticalBox(box, button == 0);
+		if (button >= 0 && button == TacticalBoxPressed) answer(button == 0);
 		TacticalBoxPressed = -1;
 		break;
 	default:
@@ -1478,6 +1520,46 @@ void ScreenFeedback(const wchar_t* format, const wchar_t* name) noexcept
 	(void)GetFullEngineCoopClientRuntime().addLocalMessage(
 		FullEngineCoopClientLocalLine(text.data(), FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK));
 	BeginUiMessage(text.data());
+}
+
+// The interrupt of a teammate who is here but has done nothing for a minute, as
+// the server sees it (interruptUnanswered); otherwise 0.
+std::uint64_t IdleTeammatesInterrupt(const FullEngineCoopClientControllerView& view) noexcept
+{
+	auto& runtime = GetFullEngineCoopClientRuntime();
+	CoopSession::CoopCampaignStatus status;
+	bool leader = false;
+	return runtime.campaignStatus(status, leader) && status.interruptUnanswered && !runtime.selfRetirementPending() &&
+		!runtime.retired() ? Controller.teammatesInterrupt(view) : 0;
+}
+
+// Says once per interrupt that D now ends the wait.
+std::uint64_t IdleInterruptTold = 0;
+void AnnounceIdleInterrupt(const FullEngineCoopClientControllerView& view) noexcept
+{
+	const std::uint64_t serial = IdleTeammatesInterrupt(view);
+	if (serial == 0 || serial == IdleInterruptTold) return;
+	IdleInterruptTold = serial;
+	ScreenFeedback(L"Your teammate has done nothing with this interrupt for a minute. Press D to let it pass.", nullptr);
+}
+
+// Stock's D and its End Turn button: the players' turn, this player's
+// interrupt or, after that minute, the teammate's.
+void EndTurnOrInterrupt(FullEngineCoopClientControllerView& view) noexcept
+{
+	auto& runtime = GetFullEngineCoopClientRuntime();
+	const std::uint64_t serial = IdleTeammatesInterrupt(view);
+	if (serial == 0 || CampaignRequestPending(runtime))
+	{
+		(void)Submit(Controller.endTurn(view), view);
+		return;
+	}
+	CoopSession::CoopCampaignActionRequest request;
+	request.action = CoopSession::CoopCampaignAction::PassIdleInterrupt;
+	request.decision = serial;
+	LastSendResult = runtime.requestCampaignAction(request);
+	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
+	LastSendWorldGeneration = 0;
 }
 
 // Slice 8, part 5 (D2 c): with the strip gone, a refusal the player can act
@@ -2148,8 +2230,8 @@ FullEngineCoopClientItemHover ItemHover;
 FullEngineCoopClientItemWalk ItemWalk;
 
 // The tile a click at x, y means when it is about loot, for the cursor, the
-// hover and every click alike: a drawn loot marker first, then the table or
-// open container under the mouse with items on or in it, else the ground tile.
+// hover and every click alike: a drawn loot marker first, then the crate,
+// locker or table with items under the mouse, else the ground tile.
 std::int32_t LootTileMeant(const FullEngineCoopClientControllerView& view,
 	const FullEngineCoopClientPresentationClick& click, std::int32_t x, std::int32_t y) noexcept
 {
@@ -2157,22 +2239,35 @@ std::int32_t LootTileMeant(const FullEngineCoopClientControllerView& view,
 	if (click.hasLoot && Controller.nearbyLootHitCurrent(view, click.loot)) return click.loot.grid;
 	const auto* const owner = view.inventoryFor(Controller.selectedActor());
 	const std::int32_t columns = view.snapshot->dimensions().columns;
-	if (owner == nullptr || columns <= 0 || click.grid < 0) return click.grid;
+	if (columns <= 0 || click.grid < 0) return click.grid;
 	// Furniture reaches over the tiles behind it, three at most.
 	constexpr std::int32_t Reach = 3;
 	std::int32_t meant = click.grid, nearest = (Reach + 1) * (Reach + 1) * 2;
-	for (const auto& marker : owner->nearbyLoot)
-	{
-		const std::int32_t rows = marker.grid / columns - click.grid / columns;
-		const std::int32_t cols = marker.grid % columns - click.grid % columns;
+	const auto consider = [&](std::int32_t grid) noexcept {
+		const std::int32_t rows = grid / columns - click.grid / columns;
+		const std::int32_t cols = grid % columns - click.grid % columns;
 		const std::int32_t distance = rows * rows + cols * cols;
-		if (marker.level != 0 || (marker.height == 0 && !marker.inContainer) || rows < -Reach || rows > Reach ||
-			cols < -Reach || cols > Reach || distance >= nearest ||
-			!FullEngineCoopClientFurniturePictureAt(marker.grid, x, y)) continue;
+		if (rows < -Reach || rows > Reach || cols < -Reach || cols > Reach || distance >= nearest ||
+			!FullEngineCoopClientFurniturePictureAt(grid, x, y)) return;
 		nearest = distance;
-		meant = marker.grid;
-	}
+		meant = grid;
+	};
+	if (owner != nullptr)
+		for (const auto& marker : owner->nearbyLoot)
+			if (marker.level == 0 && (marker.height != 0 || marker.inContainer)) consider(marker.grid);
+	for (const TacticalDoorSnapshot& door : view.snapshot->doors())
+		if (door.container) consider(door.baseGrid);
 	return meant;
+}
+
+// The door or the crate that click means: a crate by its picture, a door by
+// its own tile.
+std::int32_t DoorTileMeant(const FullEngineCoopClientControllerView& view,
+	std::int32_t clicked, std::int32_t loot) noexcept
+{
+	const TacticalDoorSnapshot* const door =
+		view.snapshot != nullptr && loot >= 0 ? view.snapshot->findDoor(loot) : nullptr;
+	return door != nullptr && door->container ? loot : clicked;
 }
 
 // The same for the mouse; -1 off the map view or over a soldier.
@@ -2437,6 +2532,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view,
 	bool retirementEligible, bool medicalModal) noexcept
 {
+	SynchronizeDeposit(view);
 	InputAtom event;
 	// This screen is the complete passive input consumer. Drain every queued
 	// atom so an ignored mouse event can never pin keyboard commands behind it.
@@ -2604,6 +2700,12 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				{
 					(void)Submit(Controller.useHeldItem(view), view);
 				}
+				// Stock's item cursor over the money button: its question comes first.
+				// Anything but money does nothing there, as in stock.
+				else if (std::uint32_t amount = 0; onPanel && inventoryClick.money)
+				{
+					if (Controller.heldMoney(view, amount)) AskForDeposit(amount);
+				}
 				// Stock's item cursor (Interface Items.cpp, HandleItemPointerClick):
 				// with an object held, a click on an NPC gives it to him (11.12) and
 				// a click on the merc's own tile or one beside him drops it. A
@@ -2675,7 +2777,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				continue;
 			if (click.kind == FullEngineCoopClientPresentationClickKind::EndTurn)
 			{
-				(void)Submit(Controller.endTurn(view), view);
+				EndTurnOrInterrupt(view);
 				continue;
 			}
 			if (click.kind ==
@@ -2769,17 +2871,35 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			// Stock's door click: a door the merc stands at opens or closes; a
 			// locked one answers with the door menu (RefreshDoorMenu); a far one
 			// walks him there first (RefreshDoorArrival). A soldier under the
-			// mouse comes first, as in stock.
+			// mouse comes first, as in stock. A crate, locker or cupboard is one
+			// too, by its picture.
+			const std::int32_t doorTile = DoorTileMeant(view, click.grid, loot);
 			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
-				!ActorUnderMouse() && Controller.doorReachable(view, click.grid))
+				!ActorUnderMouse() && Controller.doorReachable(view, doorTile))
 			{
-				const bool atDoor = Controller.doorUsable(view, click.grid);
-				const TacticalDoorSnapshot* const door = view.snapshot->findDoor(click.grid);
-				const bool desiredOpen = door != nullptr && !door->open;
+				const bool atDoor = Controller.doorUsable(view, doorTile);
+				const TacticalDoorSnapshot door = *view.snapshot->findDoor(doorTile);
+				const bool desiredOpen = !door.open;
 				const TacticalEntityId merc = Controller.selectedActor();
-				if (Submit(Controller.clickDoor(view, click.grid), view))
+				// Stock takes what shows in an open container instead of closing it.
+				if (door.contents == TacticalContainerContents::NotForCoop)
 				{
-					PendingDoor = {view.outstandingCommandId, presentation.state.worldGeneration, click.grid,
+					ScreenFeedback(L"What is in there can't be taken in co-op yet.", nullptr);
+					continue;
+				}
+				if (door.contents == TacticalContainerContents::Takeable && EscortedPersonRefusesLoot()) continue;
+				if (Submit(Controller.clickDoor(view, doorTile), view))
+				{
+					// Only the walk to a crate can fail for want of a way there.
+					if (door.container && !atDoor) LootWalkCommand = view.outstandingCommandId;
+					// Too far away to see what is in it: the merc walks there and
+					// takes the top item (RefreshItemWalk).
+					if (door.contents == TacticalContainerContents::Takeable)
+					{
+						ItemWalk.arm(presentation.state.worldGeneration, merc, doorTile, view.outstandingCommandId);
+						continue;
+					}
+					PendingDoor = {view.outstandingCommandId, presentation.state.worldGeneration, doorTile,
 						static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event))};
 					PendingDoor.approach = !atDoor;
 					PendingDoor.desiredOpen = desiredOpen;
@@ -3013,7 +3133,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			// Stock D ends the players' turn, or passes this player's interrupt.
 			case 'd':
 			case 'D':
-				(void)Submit(Controller.endTurn(view), view);
+				EndTurnOrInterrupt(view);
 				break;
 			case 'j':
 			case 'J':
@@ -4005,6 +4125,8 @@ void RenderMapTimeLead() noexcept
 	FullEngineCoopClientMapAssignMessageView message;
 	message.text = MapTimeLead.box() == Box::Held ? L"The other player holds the time controls."
 		: MapTimeLead.box() == Box::TakeOver ? L"The player holding the time controls is offline. Take them over?"
+		: MapTimeLead.box() == Box::TakeOverIdle
+			? L"The player holding the time controls has done nothing for a minute. Take them over?"
 		: L"Hand the time controls to the other player?";
 	message.ok = pMessageStrings[MapTimeLead.question() ? MSG_YES : MSG_OK];
 	message.no = MapTimeLead.question() ? pMessageStrings[MSG_NO] : nullptr;
@@ -6107,9 +6229,10 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		doorPresentation.snapshot != nullptr)
 	{
 		const FullEngineCoopClientControllerView doorView = ControllerView(doorPresentation);
-		input.overUsableDoor = !ActorUnderMouse() && Controller.doorReachable(doorView, GridUnderMouse());
-		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();
 		const std::int32_t loot = LootTileUnderMouse(doorView);
+		input.overUsableDoor = !ActorUnderMouse() &&
+			Controller.doorReachable(doorView, DoorTileMeant(doorView, GridUnderMouse(), loot));
+		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();
 		input.overExitGrid = !ActorUnderMouse() && loot == GridUnderMouse() && ExitGridAt(doorPresentation, loot);
 		input.overItemsAtFeet = Controller.itemsAtFeet(doorView, loot);
 		input.handOverItems = Controller.itemsNearby(doorView, loot) &&
@@ -6771,6 +6894,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (!talking) RefreshActionCursor(presentation, view);
 	RefreshDoorMenu(presentation, view);
 	RefreshReceiptRefusal(presentation);
+	AnnounceIdleInterrupt(ControllerView(presentation));
 	RefreshItemWalk(presentation, view);
 	RefreshAidWalk(presentation, view);
 	RefreshExitWalk(presentation);

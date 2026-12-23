@@ -946,6 +946,16 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::endTurn(
 	return request(view, CoopSession::EndTurnTacticalIntent{});
 }
 
+std::uint64_t FullEngineCoopClientController::teammatesInterrupt(
+	const FullEngineCoopClientControllerView& view) const noexcept
+{
+	if (!ValidView(view) || view.resynchronizing || view.outstandingCommandId != 0 || inventoryOpen_) return 0;
+	const TacticalTurnSnapshot& turn = view.snapshot->turn();
+	return turn.turnBased && turn.inCombat && !turn.commandsBlocked &&
+		turn.interruptPhase == TacticalInterruptPhase::Active && !FirstInterruptActor(view).valid()
+		? turn.interruptSerial : 0;
+}
+
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::reload(
 	const FullEngineCoopClientControllerView& view) const noexcept
 {
@@ -1233,7 +1243,7 @@ bool FullEngineCoopClientController::selectDoorRelative(
 				? doors.size() - offset
 				: (selectedIndex + doors.size() -
 					(offset % doors.size())) % doors.size());
-		if (!doorCandidate(view, doors[index])) continue;
+		if (doors[index].container || !doorCandidate(view, doors[index])) continue;
 		selectedDoorBaseGrid_ = doors[index].baseGrid;
 		selectedDoorStructureId_ = doors[index].structureId;
 		selectedDoorOpen_ = doors[index].open;
@@ -1759,6 +1769,30 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::useHeldItem(
 		return {};
 	const FullEngineCoopClientIntentRequest result = useInventoryItem(view, inventorySourceSlot_);
 	if (!result) return {};
+	inventorySourceSlot_ = 0xffff;
+	inventorySourceRevision_ = 0;
+	inventoryNotice_ = "";
+	return result;
+}
+
+bool FullEngineCoopClientController::heldMoney(
+	const FullEngineCoopClientControllerView& view, std::uint32_t& amount) const noexcept
+{
+	if (transferringInventory() || !inventorySourceCurrent(view)) return false;
+	const auto& held = view.inventoryFor(selectedActor_)->slots[inventorySourceSlot_];
+	if (held.statusKind != CoopSession::CoopInventoryStatusKind::Money) return false;
+	amount = held.resourceTotal;
+	return true;
+}
+
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::depositHeldMoney(
+	const FullEngineCoopClientControllerView& view) noexcept
+{
+	synchronize(view);
+	std::uint32_t amount = 0;
+	if (!heldMoney(view, amount)) return {};
+	const FullEngineCoopClientIntentRequest result{selectedActor_, CoopSession::DepositMoneyTacticalIntent{
+		inventorySourceSlot_, view.inventoryFor(selectedActor_)->inventoryRevision}, true};
 	inventorySourceSlot_ = 0xffff;
 	inventorySourceRevision_ = 0;
 	inventoryNotice_ = "";

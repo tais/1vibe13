@@ -29,7 +29,11 @@
 #include <Tactical/Interface.h>
 #include <Tactical/Animation Control.h>
 #include <TileEngine/Render Fun.h>
+#include <TileEngine/Isometric Utils.h>
+#include <TileEngine/renderworld.h>
+#include <TileEngine/structure.h>
 #include <TileEngine/worlddef.h>
+#include <TileEngine/worldman.h>
 #include <sgp/FileMan.h>
 #include <sgp/english.h>
 #include <sgp/input.h>
@@ -389,13 +393,14 @@ void ReplyState(std::uint64_t request) noexcept
 			actor.loadout.secondaryHand.ammunitionState && actor.loadout.secondaryHand.ammunitionCondition < 0
 				? "true" : "false");
 	}
-	// The replicated doors: base grid, structure and open.
+	// The replicated doors: base grid, structure, open, a container instead of a
+	// door, and what the team sees in it (TacticalContainerContents).
 	std::fputs("],\"doors\":[", stdout);
 	bool firstDoor = true;
 	for (const TacticalDoorSnapshot& door : snapshot.doors())
 	{
-		std::printf("%s[%d,%u,%s]", firstDoor ? "" : ",", door.baseGrid, static_cast<unsigned>(door.structureId),
-			door.open ? "true" : "false");
+		std::printf("%s[%d,%u,%s,%s,%u]", firstDoor ? "" : ",", door.baseGrid, static_cast<unsigned>(door.structureId),
+			door.open ? "true" : "false", door.container ? "true" : "false", static_cast<unsigned>(door.contents));
 		firstDoor = false;
 	}
 	std::fputs("]}", stdout);
@@ -439,6 +444,9 @@ void ReplyCampaign(std::uint64_t request) noexcept
 			status.campaignComplete ? "true" : "false", status.autoBandage ? "true" : "false");
 		// The player's pause (S5c): stock's "Game Paused" box stands.
 		std::printf(",\"player_paused\":%s", status.playerPaused ? "true" : "false");
+		// A player who is here but does nothing, as the server sees it.
+		std::printf(",\"leader_idle\":%s,\"interrupt_unanswered\":%s", status.timeLeaderIdle ? "true" : "false",
+			status.interruptUnanswered ? "true" : "false");
 	}
 	std::fputs("}", stdout);
 	FlushReply();
@@ -3034,6 +3042,28 @@ void ReplyLootUi(std::uint64_t request) noexcept
 	FlushReply();
 }
 
+// The crate, locker or cupboard on this tile as the client draws it: open or
+// not, which picture, and points on it over another ground tile.
+void ReplyPicture(std::uint64_t request, std::int32_t grid) noexcept
+{
+	const STRUCTURE* const box = IsWorldPreparedForStaticPresentation() && !TileIsOutOfBounds(grid) ?
+		FindStructure(grid, STRUCTURE_OPENABLE | STRUCTURE_ANYDOOR) : nullptr;
+	const LEVELNODE* const node = box ? FindLevelNodeBasedOnStructure(grid, const_cast<STRUCTURE*>(box)) : nullptr;
+	std::printf("%s{\"request\":%llu,\"kind\":\"picture\",\"found\":%s,\"open\":%s,\"image\":%d,\"points\":[", ReplyPrefix,
+		static_cast<unsigned long long>(request), node ? "true" : "false",
+		box && (box->fFlags & STRUCTURE_OPEN) != 0 ? "true" : "false", node ? static_cast<int>(node->usIndex) : -1);
+	unsigned points = 0;
+	FullEngineCoopClientPresentationClick under;
+	for (std::int32_t y = gsVIEWPORT_WINDOW_START_Y; node && y < gsVIEWPORT_WINDOW_END_Y && points < 24; y += 5)
+		for (std::int32_t x = gsVIEWPORT_START_X; x < gsVIEWPORT_END_X && points < 24; x += 5)
+			if (FullEngineCoopClientFurniturePictureAt(grid, x, y) &&
+				ResolveFullEngineCoopClientPresentationClick(x, y, under) && !under.hasLoot && under.grid != grid &&
+				under.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
+				std::printf("%s[%d,%d]", points++ ? "," : "", x, y);
+	std::fputs("]}", stdout);
+	FlushReply();
+}
+
 struct InventoryUiObservation
 {
 	FullEngineCoopClientPresentationView presentation;
@@ -3937,7 +3967,9 @@ void ReplyPassInput(std::uint64_t request, const std::array<std::uint64_t, 5>& v
 // USE_INPUT actor-slot incarnation source inventory-revision: stock's item
 // cursor over the merc's body in his panel (11.15). With the source held, one
 // click on the centre of the rendered body region; the Screen sends the use.
-void ReplyUseInput(std::uint64_t request, const std::array<std::uint64_t, 4>& values, unsigned& inputs) noexcept
+// MONEY_INPUT with the same values: the click on stock's money button, after
+// which the Screen asks whether the money goes into the account.
+void ReplyUseInput(std::uint64_t request, const std::array<std::uint64_t, 4>& values, unsigned& inputs, bool pay) noexcept
 {
 	InventoryUiObservation observation;
 	const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
@@ -3950,17 +3982,18 @@ void ReplyUseInput(std::uint64_t request, const std::array<std::uint64_t, 4>& va
 		INTERFACE_WIDTH < 0 || INTERFACE_WIDTH > UINT16_MAX ||
 		!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
 			static_cast<std::uint16_t>(INTERFACE_WIDTH), observation.owner->usesNewInventory, layout) ||
-		!layout.body.valid())
+		!(pay ? layout.money : layout.body).valid())
 	{
-		ReplyError(request, "use input requires the held source and the rendered body region; no retry");
+		ReplyError(request, "use input requires the held source and the rendered region; no retry");
 		return;
 	}
-	const auto x = (layout.body.left + layout.body.right) / 2, y = (layout.body.top + layout.body.bottom) / 2;
+	const auto& region = pay ? layout.money : layout.body;
+	const auto x = (region.left + region.right) / 2, y = (region.top + region.bottom) / 2;
 	FullEngineCoopClientPresentationInventoryClick hit;
-	if (!ResolveFullEngineCoopClientPresentationInventoryClick(x, y, hit) || !hit.consumed || !hit.body ||
-		hit.slot != FullEngineCoopClientInventoryNoSlot)
+	if (!ResolveFullEngineCoopClientPresentationInventoryClick(x, y, hit) || !hit.consumed || hit.body == pay ||
+		hit.money != pay || hit.slot != FullEngineCoopClientInventoryNoSlot)
 	{
-		ReplyError(request, "native inventory hit resolver did not return the body region");
+		ReplyError(request, "native inventory hit resolver did not return the body region or the money button");
 		return;
 	}
 	++inputs;
@@ -3968,8 +4001,8 @@ void ReplyUseInput(std::uint64_t request, const std::array<std::uint64_t, 4>& va
 	gusMouseYPos = static_cast<INT16>(y);
 	std::uint64_t accepted = 0;
 	const bool queued = QueueInventoryUiPair(true, (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x), accepted);
-	std::printf("%s{\"request\":%llu,\"kind\":\"use_input\",\"queued\":%s,\"source\":%u,\"at\":[%d,%d]}",
-		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false", unsigned(source),
+	std::printf("%s{\"request\":%llu,\"kind\":\"%s\",\"queued\":%s,\"source\":%u,\"at\":[%d,%d]}",
+		ReplyPrefix, static_cast<unsigned long long>(request), pay ? "money_input" : "use_input", queued ? "true" : "false", unsigned(source),
 		int(x), int(y));
 	FlushReply();
 }
@@ -4638,7 +4671,7 @@ private:
 			else ReplyFeetClick(request, values, inventoryUiInputs_);
 			return;
 		}
-		if (operation == "USE_INPUT")
+		if (operation == "USE_INPUT" || operation == "MONEY_INPUT")
 		{
 			std::array<std::uint64_t, 4> values{}; bool parsed = true;
 			for (auto& value : values)
@@ -4648,8 +4681,8 @@ private:
 			}
 			if (!parsed || !cursor.exhausted() || values[0] > UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX ||
 				values[2] > UINT16_MAX || values[3] == 0)
-				ReplyError(request, "USE_INPUT needs actor slot, incarnation, source and inventory revision");
-			else ReplyUseInput(request, values, inventoryUiInputs_);
+				ReplyError(request, "USE_INPUT and MONEY_INPUT need actor slot, incarnation, source and inventory revision");
+			else ReplyUseInput(request, values, inventoryUiInputs_, operation == "MONEY_INPUT");
 			return;
 		}
 		if (operation == "ATTACH_INPUT")
@@ -5049,6 +5082,15 @@ private:
 		{
 			if (!cursor.exhausted()) ReplyError(request, "LOOT_UI takes only a request id");
 			else ReplyLootUi(request);
+			return;
+		}
+		if (operation == "PICTURE")
+		{
+			std::string_view token;
+			std::uint64_t grid = 0;
+			if (!cursor.next(token) || !ParseInteger(token, grid) || !cursor.exhausted() || grid > 0x7fffffff)
+				ReplyError(request, "PICTURE takes a grid");
+			else ReplyPicture(request, static_cast<std::int32_t>(grid));
 			return;
 		}
 		if (operation == "ROSTER_CAPTURE")

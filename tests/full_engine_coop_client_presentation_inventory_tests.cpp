@@ -249,6 +249,15 @@ void TestGeometryAndHits()
 				CHECK(!HitTestFullEngineCoopClientPresentationInventory(model,layout,0,layout.covered.top).body &&
 					!HitTestFullEngineCoopClientPresentationInventory(model,layout,layout.body.right,layout.body.top).body,
 					"outside the square is no body click (right edge exclusive)");
+				// Stock's money button (MONEY_X/Y, 30 by 22), clear of every pocket.
+				const std::int32_t moneyX = newInventory ? 185 : 460, moneyY = newInventory ? 5 : 105;
+				CHECK(layout.money.left == layout.panel.left + moneyX && layout.money.top == layout.panel.top + moneyY &&
+					layout.money.right == layout.money.left + 30 && layout.money.bottom == layout.money.top + 22,
+					"the money button is stock's");
+				const auto money = HitTestFullEngineCoopClientPresentationInventory(model,layout,layout.money.left,layout.money.top);
+				CHECK(money.consumed && money.money && !money.body && money.slot == NoSlot && !body.money &&
+					!HitTestFullEngineCoopClientPresentationInventory(model,layout,layout.money.right,layout.money.top).money,
+					"a click there is the button's and nothing else's");
 				Model invalid = model;
 				invalid.inventoryRevision = 0;
 				const auto inert = HitTestFullEngineCoopClientPresentationInventory(invalid,layout,
@@ -414,7 +423,8 @@ void TestTypedMetricDetails()
 				Metric{StatusKind::Condition, 100, 0, "Condition", "First 100%", nullptr},
 				Metric{StatusKind::AmmoRounds, -1, 16711425, "Ammo rounds", "First 65535", "Total 16711425"},
 				Metric{StatusKind::MedicalKitPoints, 100, 25500, "Medical points", "First 100", "Total 25500"},
-				Metric{StatusKind::ToolKitPoints, 100, 25500, "Tool points", "First 100", "Total 25500"}})
+				Metric{StatusKind::ToolKitPoints, 100, 25500, "Tool points", "First 100", "Total 25500"},
+				Metric{StatusKind::Money, 100, 1234567, "Money", "$1234567", nullptr}})
 			{
 				Fake fake;
 				Layout layout;
@@ -424,7 +434,8 @@ void TestTypedMetricDetails()
 				model.inspectedSlot = newInventory ? 7 : 0;
 				// Worn LBE remains inspect-only; old inventory has no such slot.
 				// Exercise exact typed units both with and without the warning.
-				model.slots[model.inspectedSlot] = {204,255,metric.first,Kind::Ordinary,metric.kind,metric.total};
+				model.slots[model.inspectedSlot] = {204,std::uint8_t(metric.kind == StatusKind::Money ? 1 : 255),metric.first,
+					Kind::Ordinary,metric.kind,metric.total};
 				FullEngineCoopClientPresentationInventory renderer(fake.services());
 				CHECK(renderer.render(model,layout) && fake.saw("Locksmith Kit") &&
 					fake.saw(metric.label) && fake.saw(metric.firstLabel) && fake.saw("Inspect only")==newInventory &&

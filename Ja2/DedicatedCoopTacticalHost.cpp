@@ -342,17 +342,17 @@ bool DedicatedCoopTacticalHost::translate(
 				// open crate) and takes it from there; the client asks for the
 				// item once the merc is beside it.
 				MoveToGridCommand approach{};
-				const DedicatedCoopLootApproach answer = payload.reverse || payload.exitGrid ?
-					DedicatedCoopLootApproach::Refused :
+				const DedicatedCoopApproach answer = payload.reverse || payload.exitGrid ?
+					DedicatedCoopApproach::Refused :
 					liveState_->prepareLootApproach(intent.actor, payload.destinationGrid, payload.movementMode, approach);
-				if (answer == DedicatedCoopLootApproach::Ready && approach.soldier == intent.actor &&
+				if (answer == DedicatedCoopApproach::Ready && approach.soldier == intent.actor &&
 					liveState_->canBeginMoveToGrid(intent.actor, approach.destinationGrid,
 						approach.movementMode, false, false))
 				{
 					command = approach;
 					return;
 				}
-				reason = answer == DedicatedCoopLootApproach::TooFewPoints ?
+				reason = answer == DedicatedCoopApproach::TooFewPoints ?
 					CoopTacticalIntentReceiptReason::NotEnoughPoints : CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
 				return;
@@ -589,6 +589,19 @@ bool DedicatedCoopTacticalHost::translate(
 			command = prepared;
 		}
 		else if constexpr (std::is_same<Payload,
+			CoopSession::DepositMoneyTacticalIntent>::value)
+		{
+			AuthoritativeDepositMoneyCommand prepared{};
+			if (liveState_->legacyNetworkingActive() || payload.slot > UINT8_MAX ||
+				!liveState_->prepareDepositMoney(intent.actor, static_cast<std::uint8_t>(payload.slot), prepared))
+			{
+				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+				translated = false;
+				return;
+			}
+			command = prepared;
+		}
+		else if constexpr (std::is_same<Payload,
 			CoopSession::FireAtTileTacticalIntent>::value)
 		{
 			AuthoritativeFireAtTileCommand prepared{};
@@ -725,18 +738,20 @@ bool DedicatedCoopTacticalHost::translate(
 					return;
 				}
 				// Stock's door click from afar (Handle UI.cpp): the merc walks
-				// to the door's action tile first, as an ordinary move; the
+				// to its action tile first, as an ordinary move; the
 				// client asks for the door again once he stands there (11.9).
 				MoveToGridCommand approach{};
-				if (liveState_->prepareDoorApproach(intent.actor, door, payload.desiredOpen, approach) &&
-					approach.soldier == intent.actor &&
+				const DedicatedCoopApproach answer =
+					liveState_->prepareDoorApproach(intent.actor, door, payload.desiredOpen, approach);
+				if (answer == DedicatedCoopApproach::Ready && approach.soldier == intent.actor &&
 					liveState_->canBeginMoveToGrid(intent.actor, approach.destinationGrid,
 						approach.movementMode, false, false))
 				{
 					command = approach;
 					return;
 				}
-				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+				reason = answer == DedicatedCoopApproach::TooFewPoints ?
+					CoopTacticalIntentReceiptReason::NotEnoughPoints : CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
 				return;
 			}
@@ -862,7 +877,7 @@ bool DedicatedCoopTacticalHost::ready() const noexcept
 		turn.worldGeneration != 0 && turn.turnSerial != 0;
 }
 
-bool DedicatedCoopTacticalHost::passInterruptForOfflineOwner(TacticalEntityId actor) noexcept
+bool DedicatedCoopTacticalHost::passInterruptForAbsentOwner(TacticalEntityId actor) noexcept
 {
 	if (liveState_ == nullptr || commands_ == nullptr || !liveState_->onMainThread() || operationActive_ ||
 		campaignPackageId_.empty() || !liveState_->dedicatedCoopActive() ||

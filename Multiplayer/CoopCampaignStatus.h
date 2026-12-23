@@ -93,6 +93,9 @@ struct CoopCampaignStatus
 	PeerIdentity timeLeader{};
 	std::uint64_t leadershipRevision = 0;
 	bool timeLeaderReady = false;
+	// The ready leader has sent nothing for a minute on the map: another ready
+	// player may take the time controls.
+	bool timeLeaderIdle = false;
 	std::uint8_t readyPeers = 0;
 	// Changes on clock-control state transitions and consumed time requests,
 	// not on ordinary clock ticks. An old resume must never undo a newer pause.
@@ -116,6 +119,9 @@ struct CoopCampaignStatus
 	// Stock auto-bandage (5.6) runs in the secured sector: the clock is held,
 	// tactical orders wait, and any player may stop it.
 	bool autoBandage = false;
+	// The live interrupt waits for one player alone, who is here and has sent
+	// nothing for a minute: the other player may let it pass.
+	bool interruptUnanswered = false;
 };
 using CoopCampaignStatusBytes = std::array<std::uint8_t, CoopCampaignStatusWireSize>;
 
@@ -127,6 +133,8 @@ inline bool ValidCoopCampaignStatus(const CoopCampaignStatus& value) noexcept
 		value.readyPeers <= MaximumCampaignStatusReadyPeers &&
 		(IsZero(value.timeLeader) == (value.leadershipRevision == 0)) &&
 		(!value.timeLeaderReady || (!IsZero(value.timeLeader) && value.readyPeers != 0)) &&
+		(!value.timeLeaderIdle || (value.timeLeaderReady && value.phase == CoopCampaignPhase::Strategic)) &&
+		(!value.interruptUnanswered || value.phase == CoopCampaignPhase::Tactical) &&
 		(!value.compressionActive || (!value.gamePaused && value.compressionMode != 0)) &&
 		(!value.playerPaused || (value.gamePaused && !value.compressionActive && value.phase == CoopCampaignPhase::Strategic)) &&
 		ValidCoopCampaignArrival(value.arrival) && (!value.arrival.decision ||
@@ -162,6 +170,8 @@ inline bool SameCoopCampaignStatus(const CoopCampaignStatus& a, const CoopCampai
 {
 	return SameCoopCampaignTimeState(a, b) && a.sessionEpoch == b.sessionEpoch && a.revision == b.revision &&
 		a.worldSeconds == b.worldSeconds && a.readyPeers == b.readyPeers &&
+		// Not part of the time state: a leader who comes back keeps an order under way.
+		a.timeLeaderIdle == b.timeLeaderIdle && a.interruptUnanswered == b.interruptUnanswered &&
 		a.timeControlRevision == b.timeControlRevision;
 }
 
@@ -209,7 +219,7 @@ inline bool EncodeCoopCampaignStatus(const CoopCampaignStatus& value, CoopCampai
 	bytes[120] = static_cast<std::uint8_t>(value.meanwhile.scene);
 	put(121, value.securedSector, 4);
 	bytes[125] = value.contractsDue;
-	bytes[126] = value.campaignComplete ? 1 : 0;
+	bytes[126] = (value.campaignComplete ? 1 : 0) | (value.timeLeaderIdle ? 2 : 0) | (value.interruptUnanswered ? 4 : 0);
 	bytes[127] = value.autoBandage ? 1 : 0;
 	output = bytes;
 	return true;
@@ -221,7 +231,7 @@ inline bool DecodeCoopCampaignStatus(const std::uint8_t* bytes, std::size_t size
 		bytes[2] != 'C' || bytes[3] != 'T' || bytes[6] != 1 || bytes[7] || bytes[29] > 6 || (bytes[30] & ~63u) ||
 		(bytes[74] & ~127u)) return false;
 	if (bytes[108] > 1) return false;
-	if (bytes[126] > 1 || bytes[127] > 1) return false;
+	if ((bytes[126] & ~7u) || bytes[127] > 1) return false;
 	for (std::size_t i = 128; i < CoopCampaignStatusWireSize; ++i) if (bytes[i]) return false;
 	const auto get = [&](std::size_t at, unsigned count) {
 		std::uint64_t number = 0;
@@ -259,7 +269,8 @@ inline bool DecodeCoopCampaignStatus(const std::uint8_t* bytes, std::size_t size
 	value.meanwhile = {get(112, 8), static_cast<CoopCampaignMeanwhileScene>(bytes[120])};
 	value.securedSector = static_cast<std::uint32_t>(get(121, 4));
 	value.contractsDue = bytes[125];
-	value.campaignComplete = bytes[126] != 0;
+	value.campaignComplete = (bytes[126] & 1) != 0;
+	value.timeLeaderIdle = (bytes[126] & 2) != 0; value.interruptUnanswered = (bytes[126] & 4) != 0;
 	value.autoBandage = bytes[127] != 0;
 	if (!ValidCoopCampaignStatus(value)) return false;
 	output = value;
@@ -288,7 +299,7 @@ public:
 		if (!value_.revision || IsZero(to) || to == value_.timeLeader || value_.leadershipRevision == UINT64_MAX ||
 			value_.revision == UINT64_MAX || value_.timeControlRevision == UINT64_MAX) return false;
 		auto next = value_;
-		next.timeLeader = to; next.timeLeaderReady = true;
+		next.timeLeader = to; next.timeLeaderReady = true; next.timeLeaderIdle = false;
 		++next.leadershipRevision; ++next.timeControlRevision; ++next.revision;
 		if (!ValidCoopCampaignStatus(next)) return false;
 		value_ = next;

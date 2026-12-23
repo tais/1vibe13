@@ -59,6 +59,7 @@
 #include "Town Militia.h"
 #include "Player Command.h"
 #include "Keys.h"
+#include "TacticalActorRouteExecution.h"
 #include "End Game.h"
 #include "Explosion Control.h"
 #include "physics.h"
@@ -71,6 +72,7 @@
 #include "PATHAI.H"
 #include "Render Fun.h"
 #include "Handle Items.h"
+#include "Timer Control.h"
 #include "Action Items.h"
 #include "TacticalActorVisibility.h"
 #include "LOS.h"
@@ -127,6 +129,9 @@ BOOLEAN EnsureQuoteFileLoaded(UINT8 ubNPC);
 void ClearPreviousAIGroupAssignment(GROUP* pGroup); // Strategic AI.cpp, not exported
 // Strategic Movement.cpp's wilderness rule (not exported); fixture-only check.
 BOOLEAN WildernessSectorWithAllProfiledNPCsNotSpokenWith(INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ);
+
+// Who becomes hostile or says something once the dialogue queue is empty (opplist.cpp).
+extern UINT8 gubNumShouldBecomeHostileOrSayQuote;
 
 namespace
 {
@@ -2550,6 +2555,38 @@ void PollBattleSaveDiagnostic()
 		saved && loaded ? "battle save diagnostic compared the digests" : "battle save diagnostic could not save or load");
 }
 
+// Reports every change of the lock a fixture put on `grid`.
+void ReportSeededLock(std::int32_t grid)
+{
+	static int lastLocked = -1;
+	const DOOR* door = grid >= 0 ? FindDoorInfoAtGridNo(grid) : nullptr;
+	const int locked = door ? (door->fLocked ? 1 : 0) : -1;
+	if (locked == lastLocked) return;
+	std::printf("[co-op entry test] seeded door locked=%d\n", locked);
+	std::fflush(stdout);
+	lastLocked = locked;
+}
+
+// Gives `merc` a locksmith's kit and the skill to use it, and returns the
+// easiest ordinary lock in the game data: the stock lockpick roll still decides,
+// but the probe need not retry for long. The kit's item number, or 0.
+UINT16 EquipLocksmith(TacticalActor& merc, UINT8& lock)
+{
+	UINT16 kit = 0;
+	for (UINT16 item = 1; item < MAXITEMS && !kit; ++item)
+		if (ItemIsLocksmithKit(item)) kit = item;
+	OBJECTTYPE object;
+	if (!kit || !CreateItem(kit, 100, &object) || !AutoPlaceObject(&merc, &object, TRUE)) return 0;
+	UINT8 difficulty = 255;
+	for (UINT16 id = 0; id < NUM_LOCKS; ++id)
+		if (id != LOCK_UNOPENABLE && (LockTable[id].ubLockType == LOCK_REGULAR || LockTable[id].ubLockType == LOCK_PADLOCK) &&
+			LockTable[id].ubPickDifficulty < difficulty) { lock = static_cast<UINT8>(id); difficulty = LockTable[id].ubPickDifficulty; }
+	// Stock's roll counts all three; with an ordinary merc ten misses in a row happen.
+	merc.statistics().mechanical() = merc.statistics().wisdom() = merc.statistics().dexterity() = 100;
+	std::printf("[co-op entry test] seeded lock id=%u; pick difficulty=%u\n", unsigned(lock), unsigned(difficulty));
+	return kit;
+}
+
 // Fixture-only (JA2_COOP_ENTRY_LOCKED_DOOR=1, starter-victory mode): once A9
 // is secured for peaceful play, lock the closed door nearest a player merc and
 // give that merc a locksmith kit; log the door and the tile to stand on. The
@@ -2559,21 +2596,9 @@ void PollLockedDoorSeed()
 {
 	static bool seeded = false;
 	static std::int32_t doorGrid = -1;
-	static int lastLocked = -1;
 	static std::chrono::steady_clock::time_point calmSince{};
 	if (!std::getenv("JA2_COOP_ENTRY_LOCKED_DOOR") || !gfProgramIsRunning) return;
-	if (seeded)
-	{
-		const DOOR* door = doorGrid >= 0 ? FindDoorInfoAtGridNo(doorGrid) : nullptr;
-		const int locked = door ? (door->fLocked ? 1 : 0) : -1;
-		if (locked != lastLocked)
-		{
-			std::printf("[co-op entry test] seeded door locked=%d\n", locked);
-			std::fflush(stdout);
-			lastLocked = locked;
-		}
-		return;
-	}
+	if (seeded) { ReportSeededLock(doorGrid); return; }
 	if (!IsJa2TacticalWorldLoaded() || gWorldSectorX != 9 || gWorldSectorY != 1 || gbWorldSectorZ ||
 		NumEnemiesInAnySector(9, 1, 0) || IsJa2TacticalCombatActive())
 	{ calmSince = {}; return; }
@@ -2602,24 +2627,13 @@ void PollLockedDoorSeed()
 		const INT16 distance = PythSpacesAway(merc->position().gridNo(), stand);
 		if (distance < bestDistance) { best = door; bestStand = stand; bestDistance = distance; }
 	}
-	UINT16 kit = 0;
-	for (UINT16 item = 1; item < MAXITEMS && !kit; ++item)
-		if (ItemIsLocksmithKit(item)) kit = item;
-	OBJECTTYPE object;
-	if (!best || !kit || !CreateItem(kit, 100, &object) || !AutoPlaceObject(merc, &object, TRUE))
-	{ Finish(false, "locked door fixture found no door, kit or inventory room"); return; }
-	// The easiest ordinary lock in the game data and a skilled merc: the stock
-	// lockpick roll still decides, but the probe need not retry for long.
-	UINT8 lock = 0; UINT8 difficulty = 255;
-	for (UINT16 id = 0; id < NUM_LOCKS; ++id)
-		if (id != LOCK_UNOPENABLE && (LockTable[id].ubLockType == LOCK_REGULAR || LockTable[id].ubLockType == LOCK_PADLOCK) &&
-			LockTable[id].ubPickDifficulty < difficulty) { lock = static_cast<UINT8>(id); difficulty = LockTable[id].ubPickDifficulty; }
-	merc->statistics().mechanical() = 100;
+	UINT8 lock = 0;
+	const UINT16 kit = best ? EquipLocksmith(*merc, lock) : 0;
+	if (!kit) { Finish(false, "locked door fixture found no door, kit or inventory room"); return; }
 	best->fLocked = TRUE;
 	best->ubLockID = lock;
 	best->ubTrapID = NO_TRAP;
 	best->ubTrapLevel = 0;
-	std::printf("[co-op entry test] seeded lock id=%u; pick difficulty=%u\n", unsigned(lock), unsigned(difficulty));
 	doorGrid = best->sGridNo;
 	STRUCTURE* structure = FindBaseStructure(FindStructure(best->sGridNo, STRUCTURE_ANYDOOR));
 	const auto id = GetJa2TacticalEntityId(*merc);
@@ -2629,7 +2643,31 @@ void PollLockedDoorSeed()
 	std::fflush(stdout);
 }
 
-// Fixture-only (JA2_COOP_ENTRY_LOOT=table or open, starter-victory mode): once
+// JA2_COOP_ENTRY_LOOT=owned: reports the theft check that waits a second, and
+// what the owner does about it.
+void ReportOwner(SoldierID owner)
+{
+	static bool waiting = false, reacted = false;
+	if (reacted) return;
+	const auto* const person = GetJa2SoldierRepository().resolve(owner);
+	if (!person) return;
+	if (!waiting && gpCustomizableTimerCallback != nullptr)
+	{
+		waiting = true;
+		std::printf("[co-op entry test] owner's check waits\n");
+	}
+	if (gubNumShouldBecomeHostileOrSayQuote || !person->aiBehavior().neutral() ||
+		(gMercProfiles[person->identity().profile()].ubMiscFlags3 & PROFILE_MISC_FLAG3_NPC_PISSED_OFF))
+	{
+		reacted = true;
+		std::printf("[co-op entry test] owner reacted: profile=%u; waited=%d; listed=%u; neutral=%d\n",
+			unsigned(person->identity().profile()), int(waiting), unsigned(gubNumShouldBecomeHostileOrSayQuote),
+			int(person->aiBehavior().neutral()));
+	}
+	std::fflush(stdout);
+}
+
+// Fixture-only (JA2_COOP_ENTRY_LOOT=table, open, closed or locked, starter-victory mode): once
 // A9 is secured, a first-aid kit and a knife lie on the nearest table a merc can
 // get beside, or in the cupboard that stands open in A9's room 28. Stock's own
 // AddItemToPool lays them, so the height and the flags are the game's. The line
@@ -2637,8 +2675,12 @@ void PollLockedDoorSeed()
 void PollFurnitureLootSeed()
 {
 	static bool seeded = false;
+	static std::int32_t lockedCrate = -1;
+	static SoldierID owner = NOBODY;
 	static std::chrono::steady_clock::time_point calmSince{};
 	const char* const mode = std::getenv("JA2_COOP_ENTRY_LOOT");
+	if (lockedCrate >= 0) ReportSeededLock(lockedCrate);
+	if (owner != NOBODY) ReportOwner(owner);
 	if (seeded || !mode || !gfProgramIsRunning) return;
 	if (!IsJa2TacticalWorldLoaded() || gWorldSectorX != 9 || gWorldSectorY != 1 || gbWorldSectorZ ||
 		NumEnemiesInAnySector(9, 1, 0) || IsJa2TacticalCombatActive())
@@ -2655,7 +2697,95 @@ void PollFurnitureLootSeed()
 	}
 	if (!merc) return;
 	seeded = true;
+	// A closed crate, locker or cupboard: stock hides what is laid in it. `near`
+	// is a tile in its room from where the merc has yet to walk up to it. "locked":
+	// the same with a lock on it, and a merc with a kit who can pick it.
+	const bool lockIt = std::strcmp(mode, "locked") == 0;
+	if (lockIt || std::strcmp(mode, "closed") == 0)
+	{
+		std::vector<std::pair<INT32, INT32>> boxes;
+		for (INT32 grid = 0; grid < WORLD_MAX; ++grid)
+		{
+			const STRUCTURE* const box = FindStructure(grid, STRUCTURE_OPENABLE);
+			const DOOR* const lock = FindDoorInfoAtGridNo(grid);
+			if (box && box->sGridNo == grid && IsWorkingContainer(box) && !(box->fFlags & STRUCTURE_OPEN) &&
+				!(lock && lock->fLocked))
+				boxes.emplace_back(PythSpacesAway(merc->position().gridNo(), grid), grid);
+		}
+		std::sort(boxes.begin(), boxes.end());
+		for (const auto& [distance, box] : boxes)
+		{
+			UINT8 direction = 0;
+			INT32 walk = 0, near_ = NOWHERE;
+			const INT32 action = FindDoorActionGrid(*merc, box, direction, walk);
+			std::printf("[co-op entry test] closed crate: tile=%d distance=%d action=%d walk=%d room=%u merc=%d\n", int(box),
+				int(distance), int(action), int(walk), unsigned(gusWorldRoomInfo[box]), int(merc->position().gridNo()));
+			if (TileIsOutOfBounds(action) || SpacesAway(action, box) != 1) continue;
+			for (INT32 row = -4; row <= 4 && near_ == NOWHERE; ++row)
+				for (INT32 column = -4; column <= 4 && near_ == NOWHERE; ++column)
+				{
+					const INT32 tile = box + row * WORLD_COLS + column;
+					if (!TileIsOutOfBounds(tile) && SpacesAway(tile, box) >= 3 &&
+						gusWorldRoomInfo[tile] == gusWorldRoomInfo[box] && WhoIsThere2(tile, 0) == NOBODY &&
+						TacticalActorRouteExecution::canBeginMoveToGrid(*merc, tile, WALKING, false)) near_ = tile;
+				}
+			if (near_ == NOWHERE) continue;
+			// What the map put in it goes, so that the count at the end is exact.
+			for (ITEM_POOL* pool = nullptr; GetItemPool(box, &pool, 0);)
+			{
+				const INT32 old = pool->iItemIndex;
+				std::printf("[co-op entry test] closed crate: held item %u, visible %d\n", unsigned(gWorldItems[old].object.usItem),
+					int(gWorldItems[old].bVisible));
+				if (!RemoveItemFromPool(box, old, 0)) { Finish(false, "closed crate fixture could not empty the crate"); return; }
+			}
+			const std::array<UINT16, 2> kinds{FIRSTAIDKIT, COMBAT_KNIFE};
+			for (const UINT16 kind : kinds)
+			{
+				OBJECTTYPE object;
+				INT32 item = -1;
+				if (!CreateItem(kind, 100, &object) || !AddItemToPoolAndGetIndex(box, &object, HIDDEN_IN_OBJECT, 0,
+					WORLD_ITEM_REACHABLE, 0, NOBODY, &item) || item < 0 || gWorldItems[item].bVisible == VISIBLE)
+				{ Finish(false, "closed crate fixture could not hide an item in the crate"); return; }
+			}
+			if (lockIt)
+			{
+				DOOR lock{};
+				lock.sGridNo = box;
+				lock.fLocked = TRUE;
+				lock.ubTrapID = NO_TRAP;
+				if (!EquipLocksmith(*merc, lock.ubLockID))
+				{ Finish(false, "locked crate fixture found no kit or inventory room"); return; }
+				AddDoorInfoToTable(&lock);
+				lockedCrate = box;
+			}
+			const auto id = GetJa2TacticalEntityId(*merc);
+			std::printf("[co-op entry test] furniture loot seeded: mode=%s; actor=%u:%u; tile=%d; action=%d; height=0; "
+				"items=%u,%u; near=%d; room=%u; distance=%d\n", mode, unsigned(id.slot), unsigned(id.incarnation), int(box), int(action),
+				unsigned(kinds[0]), unsigned(kinds[1]), int(near_), unsigned(gusWorldRoomInfo[box]), int(distance));
+			std::fflush(stdout);
+			return;
+		}
+		std::fflush(stdout);
+		Finish(false, "closed crate fixture found no crate a merc can walk to");
+		return;
+	}
+	// "owned": a table where somebody with a name can see the merc take things,
+	// and stock's marker says that they are theirs.
+	const bool owned = std::strcmp(mode, "owned") == 0;
+	std::vector<SoldierID> people;
+	for (SoldierID slot = gTacticalStatus.Team[CIV_TEAM].bFirstID; owned && slot <= gTacticalStatus.Team[CIV_TEAM].bLastID; ++slot)
+	{
+		const auto* const person = GetJa2SoldierRepository().resolve(slot);
+		if (!person || !person->roster().active() || !person->roster().inSector() || person->vitals().health() < OKLIFE ||
+			person->identity().profile() == NO_PROFILE || !person->aiBehavior().neutral()) continue;
+		people.push_back(slot);
+		std::printf("[co-op entry test] possible owner: profile=%u; grid=%d; level=%d\n", unsigned(person->identity().profile()),
+			int(person->position().gridNo()), int(person->position().level()));
+	}
 	const bool cupboard = std::strcmp(mode, "open") == 0;
+	// "money": two piles of it, which a merc carries as one.
+	const bool money = std::strcmp(mode, "money") == 0;
+	constexpr std::array<UINT32, 2> amounts{450, 300};
 	constexpr INT32 OpenCupboard = 18143;
 	std::vector<std::pair<INT32, INT32>> places;
 	for (INT32 grid = 0; grid < WORLD_MAX; ++grid)
@@ -2672,14 +2802,16 @@ void PollFurnitureLootSeed()
 	for (const auto& place : places)
 	{
 		std::array<INT32, 2> laid{-1, -1};
-		const std::array<UINT16, 2> kinds{FIRSTAIDKIT, COMBAT_KNIFE};
+		const std::array<UINT16, 2> kinds{static_cast<UINT16>(money ? MONEY : FIRSTAIDKIT),
+			static_cast<UINT16>(money ? MONEY : COMBAT_KNIFE)};
 		INT32 tile = place.second, action = NOWHERE;
 		int height = 0;
 		bool usable = true;
 		for (std::size_t index = 0; index < kinds.size() && usable; ++index)
 		{
 			OBJECTTYPE object;
-			usable = CreateItem(kinds[index], 100, &object) && AddItemToPoolAndGetIndex(place.second, &object, VISIBLE, 0,
+			usable = (money ? CreateMoney(amounts[index], &object) : CreateItem(kinds[index], 100, &object)) &&
+				AddItemToPoolAndGetIndex(place.second, &object, VISIBLE, 0,
 				WORLD_ITEM_REACHABLE, 0, NOBODY, &laid[index]) != nullptr && laid[index] >= 0;
 			if (!usable) break;
 			tile = gWorldItems[laid[index]].sGridNo;
@@ -2688,6 +2820,23 @@ void PollFurnitureLootSeed()
 			UINT16 cost = 0;
 			usable = height > 0 && FindItemPickupAction(*merc, tile, action, cost) && action != tile &&
 				SpacesAway(action, tile) == 1 && action != merc->position().gridNo();
+		}
+		SoldierID seenBy = NOBODY;
+		for (const SoldierID person : people)
+			if (usable && seenBy == NOBODY && SoldierToVirtualSoldierLineOfSightTest(
+				GetJa2SoldierRepository().resolve(person), action, 0, ANIM_STAND, TRUE)) seenBy = person;
+		if (owned && seenBy == NOBODY) usable = false;
+		if (owned && usable)
+		{
+			OBJECTTYPE mark;
+			INT32 item = -1;
+			if (!CreateItem(OWNERSHIP, 100, &mark))
+			{ Finish(false, "furniture loot fixture could not make the owner's marker"); return; }
+			mark[0]->data.owner.ubOwnerProfile = GetJa2SoldierRepository().resolve(seenBy)->identity().profile();
+			mark[0]->data.owner.ubOwnerCivGroup = NON_CIV_GROUP;
+			if (!AddItemToPoolAndGetIndex(place.second, &mark, HIDDEN_ITEM, 0, WORLD_ITEM_REACHABLE, 0, NOBODY, &item) || item < 0)
+			{ Finish(false, "furniture loot fixture could not lay the owner's marker"); return; }
+			owner = seenBy;
 		}
 		if (!usable)
 		{

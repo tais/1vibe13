@@ -1,9 +1,12 @@
 #include "DedicatedCoopAttack.h"
 #include "TacticalWorldAdapter.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include "Grid Direction.h"
+#include "Handle Doors.h"
 #include "Isometric Utils.h"
 #include "lighting.h"
 #include "LOS.h"
@@ -16,6 +19,7 @@
 #include "TacticalActor.h"
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
+#include "Simulation Commands.h"
 #include "structure.h"
 #include "worlddef.h"
 
@@ -269,12 +273,24 @@ TacticalWorldCaptureResult Ja2TacticalWorldAdapter::capture(
 			return fail(Failure::WorldLevelDataUnavailable);
 		doorScratch_.clear();
 		doorScratch_.reserve(maximumDoors_);
+		containerScratch_.clear();
+		containerScratch_.reserve(maximumDoors_);
 		for (INT32 grid = 0; grid < WORLD_MAX; ++grid)
 		{
 			for (STRUCTURE* structure =
 					GetMapElement(grid).pStructureHead;
 				 structure != nullptr; structure = structure->pNext)
 			{
+				if (containerScratch_.size() < maximumDoors_ && structure->usStructureID != 0 &&
+					structure->sGridNo == grid && IsWorkingContainer(structure) &&
+					IsContainerVisibleToPlayerTeam(*structure))
+				{
+					TacticalDoorSnapshot container{grid, structure->usStructureID,
+						(structure->fFlags & STRUCTURE_OPEN) != 0, true};
+					if (container.open) container.contents = CaptureCoopContainerContents(grid);
+					containerScratch_.push_back(container);
+					continue;
+				}
 				if ((structure->fFlags & STRUCTURE_ANYDOOR) == 0 ||
 					(structure->fFlags & STRUCTURE_SWITCH) != 0 ||
 					(structure->fFlags & STRUCTURE_BASE_TILE) == 0 ||
@@ -295,6 +311,16 @@ TacticalWorldCaptureResult Ja2TacticalWorldAdapter::capture(
 					(structure->fFlags & STRUCTURE_OPEN) != 0});
 			}
 		}
+		// The crates take the room the doors leave. A tile names one thing.
+		const auto doorsEnd = static_cast<std::ptrdiff_t>(doorScratch_.size());
+		const auto byGrid = [](const TacticalDoorSnapshot& left, const TacticalDoorSnapshot& right) noexcept {
+			return left.baseGrid < right.baseGrid;
+		};
+		for (const TacticalDoorSnapshot& container : containerScratch_)
+			if (doorScratch_.size() < maximumDoors_ &&
+				!std::binary_search(doorScratch_.begin(), doorScratch_.begin() + doorsEnd, container, byGrid))
+				doorScratch_.push_back(container);
+		std::sort(doorScratch_.begin(), doorScratch_.end(), byGrid);
 
 		TacticalTurnSnapshot projectedTurn;
 		projectedTurn.turnBased = state.turn.turnBased;

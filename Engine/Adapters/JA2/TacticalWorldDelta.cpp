@@ -41,8 +41,7 @@ bool Present(const TacticalActorSnapshot& actor)
 bool SameDoor(const TacticalDoorSnapshot& left,
 	const TacticalDoorSnapshot& right)
 {
-	return left.baseGrid == right.baseGrid &&
-		left.structureId == right.structureId && left.open == right.open;
+	return left == right;
 }
 
 template <typename Visitor>

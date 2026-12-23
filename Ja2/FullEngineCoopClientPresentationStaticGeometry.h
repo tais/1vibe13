@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 enum class FullEngineCoopClientPresentationStaticGeometryResult : std::uint8_t
 {
@@ -53,6 +54,11 @@ public:
 	// No personal or map light sprite is created or evaluated here.
 	FullEngineCoopClientPresentationStaticGeometryResult synchronizeLighting(
 		const TacticalWorldLightingSnapshot& authorityLighting) noexcept;
+
+	// Shows every door, crate, locker and cupboard as open or closed as the
+	// authority has it. One this map does not have is left alone.
+	FullEngineCoopClientPresentationStaticGeometryResult synchronizeDoors(
+		const std::vector<TacticalDoorSnapshot>& doors) noexcept;
 
 	// Takes the roofs off the rooms the team has looked into, with stock's own
 	// RemoveRoomRoof. A roof that is off stays off until the world is replaced.

@@ -101,6 +101,8 @@ bool ValidStatus(const FullEngineCoopClientInventorySlotModel& slot) noexcept
 				slot.resourceTotal >= static_cast<std::uint32_t>(slot.firstCondition) &&
 				slot.resourceTotal <= static_cast<std::uint32_t>(slot.firstCondition) +
 					(static_cast<std::uint32_t>(slot.count) - 1u) * 100u;
+		case StatusKind::Money:
+			return slot.count == 1 && slot.firstCondition >= 0 && slot.firstCondition <= 100 && slot.resourceTotal != 0;
 		case StatusKind::AmmoRounds:
 		{
 			const auto first = static_cast<std::uint16_t>(slot.firstCondition);
@@ -124,6 +126,7 @@ bool CopySlotSummary(const CoopSession::CoopInventorySlotSummary& slot,
 		case WireStatus::AmmoRounds: copied.statusKind = StatusKind::AmmoRounds; break;
 		case WireStatus::MedicalKitPoints: copied.statusKind = StatusKind::MedicalKitPoints; break;
 		case WireStatus::ToolKitPoints: copied.statusKind = StatusKind::ToolKitPoints; break;
+		case WireStatus::Money: copied.statusKind = StatusKind::Money; break;
 		default: return false;
 	}
 	copied.resourceTotal = slot.resourceTotal;
@@ -194,7 +197,8 @@ bool ValidLayout(const FullEngineCoopClientPresentationInventoryLayout& layout) 
 		layout.covered.bottom, layout.panelWidth, layout.newInventory, expected) ||
 		!SameRect(expected.panel, layout.panel) || !SameRect(expected.covered, layout.covered) ||
 		!SameRect(expected.title, layout.title) || !SameRect(expected.instructions, layout.instructions) ||
-		!SameRect(expected.detail, layout.detail) || !SameRect(expected.body, layout.body)) return false;
+		!SameRect(expected.detail, layout.detail) || !SameRect(expected.body, layout.body) ||
+		!SameRect(expected.money, layout.money)) return false;
 	for (std::size_t i = 0; i < layout.slots.size(); ++i)
 		if (!SameRect(expected.slots[i], layout.slots[i])) return false;
 	return true;
@@ -301,6 +305,13 @@ bool BuildFullEngineCoopClientPresentationInventoryLayout(
 		result.body = {x + bodyX, y + bodyY, x + bodyX + 75, y + bodyY + 75};
 		if (!Contains(result.panel, result.body)) return false;
 	}
+	// Stock's money button (Interface Panels.cpp: MONEY_X/Y): NIV 185, 5; OIV 460, 105.
+	{
+		const std::int32_t moneyX = newInventory ? 185 : 460;
+		const std::int32_t moneyY = newInventory ? 5 : 105;
+		result.money = {x + moneyX, y + moneyY, x + moneyX + 30, y + moneyY + 22};
+		if (!Contains(result.panel, result.money)) return false;
+	}
 	const auto& positions = nativePanelWidth == 640 ? New640 :
 		nativePanelWidth == 800 ? New800 : New1024;
 	for (std::size_t slot = 0; slot < result.slots.size(); ++slot)
@@ -363,6 +374,7 @@ HitTestFullEngineCoopClientPresentationInventory(
 			return result;
 		}
 	result.body = Contains(layout.body, x, y);
+	result.money = Contains(layout.money, x, y);
 	return result;
 }
 
@@ -508,9 +520,15 @@ bool FullEngineCoopClientPresentationInventory::render(
 			case StatusKind::AmmoRounds: statusLabel = "Ammo rounds"; break;
 			case StatusKind::MedicalKitPoints: statusLabel = "Medical points"; break;
 			case StatusKind::ToolKitPoints: statusLabel = "Tool points"; break;
+			case StatusKind::Money: statusLabel = "Money"; break;
 		}
 		if (!detail(statusLabel, Paint::Text)) return false;
 		char info[48];
+		if (slot.statusKind == StatusKind::Money)
+		{
+			std::snprintf(info, sizeof(info), "$%u", unsigned(slot.resourceTotal));
+			return detail(info, Paint::Text);
+		}
 		if (slot.statusKind == StatusKind::AmmoRounds)
 			std::snprintf(info, sizeof(info), "First %u", unsigned(static_cast<std::uint16_t>(slot.firstCondition)));
 		else std::snprintf(info, sizeof(info), "First %d%s", int(slot.firstCondition),

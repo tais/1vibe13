@@ -618,6 +618,18 @@ void MapTimeLeadBoxes()
 	CHECK(lead.clickControl(f.status, false, true) && lead.box() == Box::Held && !lead.question(),
 		"another player's click shows who holds the time controls");
 	CHECK(!lead.answer(true, &f.status, false, true) && !lead.shown(), "OK closes that box and sends nothing");
+	f.status.timeLeaderIdle = true;
+	CHECK(lead.clickControl(f.status, false, true) && lead.box() == Box::TakeOverIdle && lead.question(),
+		"when the leader has done nothing for a minute the click offers to take them over");
+	f.status.timeLeaderIdle = false;
+	lead.synchronize(&f.status, false, true);
+	CHECK(!lead.shown(), "the question closes when the leader is back");
+	f.status.timeLeaderIdle = true;
+	CHECK(lead.clickControl(f.status, false, true), "asked again");
+	const auto taken = lead.answer(true, &f.status, false, true);
+	CHECK(taken && taken->action == CoopCampaignAction::TransferTimeLead, "YES sends the transfer");
+	CHECK(!lead.clickControl(f.status, true, true), "an idle leader's own controls never ask");
+	f.status.timeLeaderIdle = false;
 	f.led(false);
 	CHECK(lead.clickControl(f.status, false, true) && lead.box() == Box::TakeOver && lead.question(),
 		"with the leader offline the click offers to take them over");

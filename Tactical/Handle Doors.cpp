@@ -31,6 +31,7 @@
 	#include "strategicmap.h"
 	#include "Quests.h"
 	#include "Render Fun.h"
+	#include "Structure Wrap.h"
 	#include "Map Screen Interface Map.h"
 	#include "Soldier Profile.h"
 	#include "Isometric Utils.h"
@@ -209,6 +210,53 @@ ImmediateDoorOpenCloseResult TryHandleDoorOpenCloseImmediately(
 	TacticalActorEquipment::refreshFlashlights(actor);
 	resultingBase = base;
 	return ImmediateDoorOpenCloseResult::Applied;
+}
+
+bool IsContainerVisibleToPlayerTeam(const STRUCTURE& container) noexcept
+{
+	const LEVELNODE* const node = FindLevelNodeBasedOnStructure(
+		container.sGridNo, const_cast<STRUCTURE*>(&container));
+	return node != nullptr && (gfBasement || !IsRoofVisible(container.sGridNo)) &&
+		IsHiddenStructureVisible(container.sGridNo, node->usIndex);
+}
+
+ImmediateDoorOpenCloseResult TryHandleContainerOpenCloseImmediately(
+	TacticalActor& actor,
+	INT32 baseGrid,
+	std::uint16_t expectedStructureId,
+	bool desiredOpen,
+	STRUCTURE*& resultingBase) noexcept
+{
+	resultingBase = nullptr;
+	if (!IsJa2TacticalWorldLoaded() || TileIsOutOfBounds(baseGrid) ||
+		expectedStructureId == 0)
+		return ImmediateDoorOpenCloseResult::Rejected;
+	STRUCTURE* const structure =
+		FindStructureByID(baseGrid, expectedStructureId);
+	if (!IsWorkingContainer(structure) || structure->sGridNo != baseGrid ||
+		((structure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen)
+		return ImmediateDoorOpenCloseResult::Rejected;
+	const LEVELNODE* const node =
+		FindLevelNodeBasedOnStructure(baseGrid, structure);
+	if (!node || (node->uiFlags & LEVELNODE_ANIMATION) != 0)
+		return ImmediateDoorOpenCloseResult::Rejected;
+	const DOOR* const lock = FindDoorInfoAtGridNo(baseGrid);
+	if (lock && lock->fLocked) return ImmediateDoorOpenCloseResult::Rejected;
+	try
+	{
+		HandleStructChangeFromGridNo(&actor, baseGrid);
+		STRUCTURE* const base = FindStructure(baseGrid, STRUCTURE_OPENABLE);
+		if (IsWorkingContainer(base) &&
+			((base->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen)
+		{
+			resultingBase = base;
+			return ImmediateDoorOpenCloseResult::Applied;
+		}
+	}
+	catch (...) {}
+	// The old half is gone, or what lies in it already shows.
+	MarkJa2TacticalWorldIntegrityFailure();
+	return ImmediateDoorOpenCloseResult::IntegrityFailure;
 }
 
 UINT16 GetAnimStateForInteraction( TacticalActor *pSoldier, BOOLEAN fDoor, UINT16 usAnimState )

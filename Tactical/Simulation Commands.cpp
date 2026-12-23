@@ -44,6 +44,7 @@
 
 #include "Animation Control.h"
 #include "Animation Data.h"
+#include "Game Clock.h"
 #include "GameContext.h"
 #include "GameSettings.h"
 #include "Grid Direction.h"
@@ -62,6 +63,7 @@
 #include "LOS.h"
 #include "Map Information.h"
 #include "Keys.h"
+#include "LaptopSave.h"
 #include "Overhead.h"
 #include "PATHAI.H"
 #include "Points.h"
@@ -77,6 +79,8 @@
 #include "Vehicles.h"
 #include "Weapons.h"
 #include "connect.h"
+#include "CampaignLedger.h"
+#include "finances.h"
 #include "opplist.h"
 #include "soldier tile.h"
 #include "structure.h"
@@ -900,8 +904,10 @@ namespace
 			case IC_ARMOUR: case IC_MEDKIT: case IC_KIT: case IC_FACE: case IC_MISC:
 			// Loot a campaign needs: launchers, thrown items and grenades,
 			// unarmed explosives, appliables and keys. Load-bearing gear (its
-			// contents live in a separate native node table) and money stay out.
+			// contents live in a separate native node table) stays out.
 			case IC_LAUNCHER: case IC_THROWN: case IC_GRENADE: case IC_BOMB: case IC_APPLIABLE: case IC_KEY: break;
+			// Stock keeps all the money of one slot in a single object.
+			case IC_MONEY: if (object.ubNumberOfObjects != 1) return 0; break;
 			default: return 0;
 		}
 		const bool gunLike = itemClass == IC_GUN || itemClass == IC_LAUNCHER;
@@ -920,6 +926,13 @@ namespace
 			{
 				if (data.gun.bGunStatus < 0 || data.gun.bGunStatus > 100 ||
 					data.gun.usGunAmmoItem >= MAXITEMS) return 0;
+			}
+			else if (itemClass == IC_MONEY)
+			{
+				// The amount lies where a gun has its rounds and its magazine.
+				if (data.money.bMoneyStatus < 0 || data.money.bMoneyStatus > 100 || data.money.uiMoneyAmount == 0 ||
+					data.gun.ubGunAmmoType != 0 || data.gun.bGunAmmoStatus != 0 || data.gun.ubGunState != 0) return 0;
+				MixTraversalState(fingerprint, data.money.uiMoneyAmount);
 			}
 			// A key's ID shares the union byte of a gun's ammo type (mixed below).
 			else if ((itemClass != IC_KEY && data.gun.ubGunAmmoType != 0) || data.gun.ubGunShotsLeft != 0 ||
@@ -1130,7 +1143,7 @@ namespace
 
 	// Every slot of the merc's inventory, for stock's AutoPlaceObject (11.16):
 	// the ordinary fingerprint where the slice has one, otherwise the item and
-	// count (load-bearing gear, money and other kept objects stay as they are).
+	// count (load-bearing gear and other kept objects stay as they are).
 	std::uint64_t CaptureAutoPlaceInventoryState(const TacticalActor& actor) noexcept
 	{
 		if (actor.inventory().size() != NUM_INV_SLOTS) return 0;
@@ -1459,10 +1472,10 @@ namespace
 				pool->sGridNo != selected->sGridNo || pool->ubLevel != selected->ubLevel) return false;
 			const auto poolId = GetJa2TacticalWorldItemDirectory().identity(pool->iItemIndex);
 			const WORLDITEM* const member = ResolveJa2TacticalWorldItem(poolId);
-			if (!member || member->sGridNo != selected->sGridNo || member->ubLevel != selected->ubLevel ||
-				member->object.usItem == OWNERSHIP) return false;
-			// Ownership is a separate (normally hidden) pool marker. Never let
-			// this UI-free slice bypass the stock deferred theft reaction.
+			// A marker (OWNERSHIP, normally hidden) says that the pile belongs to
+			// somebody. Nobody can take the marker; what lies with it can be taken,
+			// and the owner's reaction follows (AwaitOwnerReaction).
+			if (!member || member->sGridNo != selected->sGridNo || member->ubLevel != selected->ubLevel) return false;
 			MixTraversalState(fingerprint, poolId.slot);
 			MixTraversalState(fingerprint, poolId.incarnation);
 			MixTraversalState(fingerprint, member->object.usItem);
@@ -1505,6 +1518,11 @@ namespace
 			!ItemPoolWithinReach(&actor, selected->sGridNo)) return false;
 		ITEM_POOL* selectedPool = nullptr;
 		return CaptureOrdinaryGroundItemPool(itemId, item, selectedPool, objectFingerprint, poolFingerprint);
+	}
+
+	bool BelongsToSomebody(const WORLDITEM& item) noexcept
+	{
+		return ItemTypeExistsAtLocation(item.sGridNo, OWNERSHIP, item.ubLevel, nullptr) != FALSE;
 	}
 
 	// Stock picks up from where this merc stands now, for `cost` points.
@@ -1550,6 +1568,9 @@ namespace
 		std::uint64_t objectState = 0, poolState = 0;
 		if (!CaptureGroundPickupPool(*live, command.item, selected, objectState, poolState) ||
 			objectState != command.sourceStateFingerprint || poolState != command.expectedPoolStateFingerprint) return false;
+		// What belongs to somebody stays while something else waits on the timer the
+		// owner's reaction needs: for a second or so, and the player clicks again.
+		if (BelongsToSomebody(*selected) && !OwnerReactionCanWait()) return false;
 		if (command.destinationSlot == AuthoritativePickupAutoPlaceSlot)
 		{
 			if (CaptureAutoPlaceInventoryState(*live) != command.destinationStateFingerprint) return false;
@@ -1621,6 +1642,7 @@ namespace
 		// crate. Read before the mutation empties the world item.
 		const INT32 itemGrid = item->sGridNo;
 		const UINT8 itemLevel = item->ubLevel;
+		const bool owned = BelongsToSomebody(*item);
 		try
 		{
 			const std::array<UINT16, 2> hands = CoopHandItems(*actor);
@@ -1646,11 +1668,13 @@ namespace
 				if (!IsJa2TacticalWorldIntegrityValid() || ResolveJa2TacticalEntity(value.soldier) != actor ||
 					actor->actionPoints().current() != beforeAP - chargedAP)
 					throw std::runtime_error("authoritative auto-placed pickup accounting failed after mutation");
+				if (owned) AwaitOwnerReaction(*actor, itemGrid);
 				return CommandDisposition::Applied;
 			}
 			if (!IsJa2TacticalWorldIntegrityValid() || ResolveJa2TacticalEntity(value.soldier) != actor ||
 				ResolveJa2TacticalWorldItem(value.item) != item || actor->actionPoints().current() != beforeAP)
 				throw std::runtime_error("authoritative partial pickup failed after mutation");
+			if (owned) AwaitOwnerReaction(*actor, itemGrid);
 			return CommandDisposition::Applied;
 		}
 		catch (...)
@@ -2289,6 +2313,7 @@ namespace
 			 TacticalActorRouteExecution::restsInStride(soldier));
 	}
 
+	// A door, or a crate, locker or cupboard: the same order opens both.
 	bool ResolveAuthoritativeDoorOpenClose(
 		const AuthoritativeDoorOpenCloseCommand& command,
 		TacticalActor*& soldier,
@@ -2329,11 +2354,12 @@ namespace
 
 		STRUCTURE* const resolvedStructure =
 			ResolveLiveWorldObject(command.object);
+		const bool container = IsWorkingContainer(resolvedStructure) != FALSE;
 		if (!resolvedStructure ||
 			FindBaseStructure(resolvedStructure) != resolvedStructure ||
 			resolvedStructure->sGridNo != command.object.grid ||
 			(resolvedStructure->fFlags & STRUCTURE_BASE_TILE) == 0 ||
-			(resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0 ||
+			(!container && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0) ||
 			(resolvedStructure->fFlags & STRUCTURE_SWITCH) != 0 ||
 			resolvedStructure->sCubeOffset != STRUCTURE_ON_GROUND ||
 			!resolvedStructure->pDBStructureRef ||
@@ -2350,7 +2376,9 @@ namespace
 			CaptureWorldObjectFingerprint(*resolvedStructure) !=
 				command.expectedObjectFingerprint)
 			return false;
-		if (const DOOR_STATUS* status =
+		// Only a door has a door status, and stock springs a container's trap
+		// only while its lock is locked.
+		if (const DOOR_STATUS* status = container ? nullptr :
 			GetDoorStatus(command.object.grid))
 		{
 			const bool open =
@@ -2362,11 +2390,16 @@ namespace
 		if (const DOOR* door =
 			FindDoorInfoAtGridNo(command.object.grid))
 		{
-			if (door->fLocked || door->ubTrapID != NO_TRAP ||
-				door->ubTrapLevel != 0)
+			if (door->fLocked || (!container &&
+				(door->ubTrapID != NO_TRAP || door->ubTrapLevel != 0)))
 				return false;
 		}
-		if (!IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid))
+		if (container ? !IsContainerVisibleToPlayerTeam(*resolvedStructure) :
+			!IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid))
+			return false;
+		// Stock takes what shows in an open container; only an empty one closes.
+		if (container && command.operation == TacticalWorldObjectOperation::Close &&
+			CaptureCoopContainerContents(command.object.grid) != TacticalContainerContents::None)
 			return false;
 		UINT8 direction = 0;
 		if (FindAdjacentGridEx(
@@ -2516,6 +2549,37 @@ namespace
 			EnoughPoints(soldier, APBPConstants[AP_RELOAD_GUN], 0, FALSE) == FALSE)
 			return nullptr;
 		return soldier;
+	}
+
+	// Stock's money button: exact money in one of an exact settled co-op merc's
+	// slots, no more than the account can still hold. It costs no points.
+	TacticalActor* ResolveAuthoritativeDepositMoney(const AuthoritativeDepositMoneyCommand& command) noexcept
+	{
+		if (!IsStructurallyValidAuthoritativeDepositMoneyCommand(command) || is_networked || is_client || is_server ||
+			!IsJa2TacticalWorldLoaded() || !IsJa2TacticalWorldIntegrityValid())
+			return nullptr;
+		const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+		if (!identity || identity.worldGeneration != command.expectedWorldGeneration ||
+			identity.serial != command.expectedTurnSerial)
+			return nullptr;
+		if (IsJa2TacticalTurnBasedCombat() &&
+			(GetJa2TacticalCurrentTeam() != gbPlayerNum || GetJa2PendingTacticalCombatActions() != 0 ||
+			 CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Resolving))
+			return nullptr;
+		TacticalActor* const soldier = ResolveCoopAuthorizedLegacyCommandActor(command.soldier, command.source, command.authority);
+		if (!soldier || OK_CONTROLLABLE_MERC(soldier) == FALSE || soldier->roster().team() != gbPlayerNum ||
+			soldier->identity().profile() >= NUM_PROFILES ||
+			soldier->inventory().size() != NUM_INV_SLOTS || !IsSupportedInventorySwapSlot(command.slot) ||
+			(CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active &&
+			 !IsJa2TacticalInterruptActorEligible(command.soldier)) ||
+			!InventorySwapPoseReady(*soldier))
+			return nullptr;
+		const OBJECTTYPE& money = soldier->inventory()[command.slot];
+		if (!money.exists() || money.usItem >= MAXITEMS || Item[money.usItem].usItemClass != IC_MONEY ||
+			CaptureOrdinaryInventoryObject(money) != command.objectStateFingerprint)
+			return nullptr;
+		const std::int64_t balance = std::int64_t{LaptopSaveInfo.iCurrentBalance} + money[0]->data.money.uiMoneyAmount;
+		return balance <= (std::numeric_limits<INT32>::max)() ? soldier : nullptr;
 	}
 
 	// The stock shot of an exact idle co-op merc's hand gun at a tile: the aimed
@@ -2724,7 +2788,8 @@ namespace
 	}
 
 	// A stock door-menu choice: the same exact actor/door/adjacency proofs as an
-	// open/close, on a locked closed door, with the stock menu button available.
+	// open/close, on a locked closed door or container, with the stock menu button
+	// available.
 	bool ResolveAuthoritativeDoorAction(
 		const AuthoritativeDoorActionCommand& command,
 		TacticalActor*& soldier,
@@ -2753,11 +2818,12 @@ namespace
 			CaptureWorldObjectActorStateFingerprint(*resolvedSoldier) != command.expectedActorStateFingerprint)
 			return false;
 		STRUCTURE* const resolvedStructure = ResolveLiveWorldObject(command.object);
+		const bool container = IsWorkingContainer(resolvedStructure) != FALSE;
 		if (!resolvedStructure ||
 			FindBaseStructure(resolvedStructure) != resolvedStructure ||
 			resolvedStructure->sGridNo != command.object.grid ||
 			(resolvedStructure->fFlags & STRUCTURE_BASE_TILE) == 0 ||
-			(resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0 ||
+			(!container && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0) ||
 			(resolvedStructure->fFlags & STRUCTURE_SWITCH) != 0 ||
 			(resolvedStructure->fFlags & STRUCTURE_OPEN) != 0 ||
 			resolvedStructure->sCubeOffset != STRUCTURE_ON_GROUND ||
@@ -2765,10 +2831,11 @@ namespace
 			(FindLevelNodeBasedOnStructure(command.object.grid, resolvedStructure)->uiFlags & LEVELNODE_ANIMATION) != 0 ||
 			CaptureWorldObjectFingerprint(*resolvedStructure) != command.expectedObjectFingerprint)
 			return false;
-		if (const DOOR_STATUS* status = GetDoorStatus(command.object.grid))
+		if (const DOOR_STATUS* status = container ? nullptr : GetDoorStatus(command.object.grid))
 			if ((status->ubFlags & (DOOR_BUSY | DOOR_OPEN)) != 0) return false;
 		const DOOR* const door = FindDoorInfoAtGridNo(command.object.grid);
-		if (!door || !door->fLocked || !IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid) ||
+		if (!door || !door->fLocked || !(container ? IsContainerVisibleToPlayerTeam(*resolvedStructure) :
+				IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid)) ||
 			!DoorMenuActionAvailable(resolvedSoldier, command.handleCode, FALSE))
 			return false;
 		UINT8 direction = 0;
@@ -3472,6 +3539,7 @@ namespace
 					return ExecuteAutoPlacedGroundPickup(value, actor, item, beforeAP, chargedAP);
 				const INT32 itemGrid = item->sGridNo;
 				const UINT8 itemLevel = item->ubLevel;
+				const bool owned = BelongsToSomebody(*item);
 				try
 				{
 					// The only object mutation exchanges native list storage with an
@@ -3494,6 +3562,7 @@ namespace
 						actor->actionPoints().current() != beforeAP - chargedAP ||
 						CaptureOrdinaryInventoryObject(actor->inventory()[value.destinationSlot]) != value.sourceStateFingerprint)
 						throw std::runtime_error("authoritative ground pickup accounting failed after mutation");
+					if (owned) AwaitOwnerReaction(*actor, itemGrid);
 					return CommandDisposition::Applied;
 				}
 				catch (...)
@@ -3958,6 +4027,35 @@ namespace
 				return CommandDisposition::Applied;
 			}
 			else if constexpr (
+				std::is_same<Command, AuthoritativeDepositMoneyCommand>::value)
+			{
+				TacticalActor* const soldier = ResolveAuthoritativeDepositMoney(value);
+				if (!soldier) return CommandDisposition::Discard;
+				try
+				{
+					OBJECTTYPE& money = soldier->inventory()[value.slot];
+					const UINT16 item = money.usItem;
+					const INT32 amount = static_cast<INT32>(money[0]->data.money.uiMoneyAmount);
+					const INT32 before = LaptopSaveInfo.iCurrentBalance;
+					// Stock's booking. Money the books did not take stays with the merc.
+					if (!AddTransactionToPlayersBookChecked(MERC_DEPOSITED_MONEY_TO_PLAYER_ACCOUNT,
+						static_cast<UINT8>(soldier->identity().profile()), GetWorldTotalMin(), amount).succeeded())
+						return CommandDisposition::Discard;
+					if (LaptopSaveInfo.iCurrentBalance != before + amount)
+						throw std::runtime_error("the account does not show the money that was paid in");
+					DeleteObj(&money);
+					if (value.slot < 14) CompleteCoopHandEquipmentChange(*soldier, value.slot, item, NOTHING);
+					if (money.exists() || ResolveJa2TacticalEntity(value.soldier) != soldier)
+						throw std::runtime_error("money was paid in and is still there");
+					return CommandDisposition::Applied;
+				}
+				catch (...)
+				{
+					MarkJa2TacticalWorldIntegrityFailure();
+					throw;
+				}
+			}
+			else if constexpr (
 				std::is_same<Command, AuthoritativeFireAtTileCommand>::value)
 			{
 				TacticalActor* const soldier = ResolveAuthoritativeFireAtTile(value);
@@ -4137,7 +4235,6 @@ namespace
 						value, soldier, structure, actionPointCost,
 						breathPointCost))
 					return CommandDisposition::Discard;
-				(void)structure;
 				(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
 				STRUCTURE* resultingBase = nullptr;
 				const bool desiredOpen = value.operation ==
@@ -4149,7 +4246,12 @@ namespace
 				// committed.
 				const UINT8 doorNoise =
 					DoorOpeningNoise(soldier, value.object.grid);
-				const ImmediateDoorOpenCloseResult changed =
+				const bool container = IsWorkingContainer(structure) != FALSE;
+				const ImmediateDoorOpenCloseResult changed = container ?
+					TryHandleContainerOpenCloseImmediately(
+						*soldier, value.object.grid,
+						value.object.structureId, desiredOpen,
+						resultingBase) :
 					TryHandleDoorOpenCloseImmediately(
 						*soldier, value.object.grid,
 						value.object.structureId, desiredOpen,
@@ -4167,6 +4269,9 @@ namespace
 						soldier->position().level(),
 						GetMapElement(soldier->position().gridNo()).ubTerrainID,
 						doorNoise, NOISE_CREAKING);
+				// Stock looks around after any door and after opening a container,
+				// not after closing one (Soldier Ani.cpp, codes 494 and 495).
+				if (container && !desiredOpen) return CommandDisposition::Applied;
 				HandleSight(
 					soldier,
 					SIGHT_LOOK | SIGHT_RADIO | SIGHT_INTERRUPT);
@@ -5134,6 +5239,30 @@ bool CaptureCoopNearbyLootItem(TacticalEntityId actor, TacticalWorldItemId item,
 	return true;
 }
 
+TacticalContainerContents CaptureCoopContainerContents(std::int32_t grid) noexcept
+{
+	ITEM_POOL* pool = nullptr;
+	if (TileIsOutOfBounds(grid) || static_cast<UINT32>(grid) >= GetWorldTileMapSize() ||
+		ContainerOnTile(grid, FIRST_LEVEL) != ItemTileContainer::Open ||
+		!GetItemPool(grid, &pool, FIRST_LEVEL)) return TacticalContainerContents::None;
+	const std::size_t maximum = std::min<std::size_t>(guiNumWorldItems, gWorldItems.size());
+	TacticalContainerContents contents = TacticalContainerContents::None;
+	for (std::size_t count = 0; pool != nullptr && ++count <= maximum; pool = pool->pNext)
+	{
+		if (pool->iItemIndex < 0 || static_cast<std::size_t>(pool->iItemIndex) >= maximum) break;
+		const WORLDITEM& lying = gWorldItems[pool->iItemIndex];
+		if (!lying.fExists || lying.bVisible != VISIBLE || lying.object.usItem == OWNERSHIP) continue;
+		WORLDITEM* item = nullptr;
+		ITEM_POOL* itemPool = nullptr;
+		std::uint64_t objectState = 0, poolState = 0;
+		if (CaptureOrdinaryGroundItemPool(GetJa2TacticalWorldItemDirectory().identity(
+				static_cast<std::uint32_t>(pool->iItemIndex)), item, itemPool, objectState, poolState))
+			return TacticalContainerContents::Takeable;
+		contents = TacticalContainerContents::NotForCoop;
+	}
+	return contents;
+}
+
 bool PrepareAuthoritativePickupWorldItemCommand(TacticalEntityId actor,
 	TacticalWorldItemId item, std::uint8_t destinationSlot,
 	AuthoritativePickupWorldItemCommand& output) noexcept
@@ -5269,6 +5398,25 @@ bool PrepareAuthoritativeUnloadGunCommand(TacticalEntityId actor, std::uint8_t s
 	prepared.expectedWorldGeneration = identity.worldGeneration;
 	prepared.expectedTurnSerial = identity.serial;
 	if (ResolveAuthoritativeUnloadGun(prepared) != live) return false;
+	output = prepared;
+	return true;
+}
+
+bool PrepareAuthoritativeDepositMoneyCommand(TacticalEntityId actor, std::uint8_t slot,
+	AuthoritativeDepositMoneyCommand& output) noexcept
+{
+	TacticalActor* const live = ResolveLiveCommandActor(actor);
+	const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+	if (!live || !identity || live->inventory().size() != NUM_INV_SLOTS || !IsSupportedInventorySwapSlot(slot) ||
+		!live->inventory()[slot].exists())
+		return false;
+	AuthoritativeDepositMoneyCommand prepared;
+	prepared.soldier = actor;
+	prepared.slot = slot;
+	prepared.objectStateFingerprint = CaptureOrdinaryInventoryObject(live->inventory()[slot]);
+	prepared.expectedWorldGeneration = identity.worldGeneration;
+	prepared.expectedTurnSerial = identity.serial;
+	if (ResolveAuthoritativeDepositMoney(prepared) != live) return false;
 	output = prepared;
 	return true;
 }
@@ -5521,27 +5669,34 @@ bool PrepareAuthoritativeDoorOpenCloseCommand(
 	return true;
 }
 
-bool PrepareDedicatedCoopDoorApproach(
+DedicatedCoopApproach PrepareDedicatedCoopDoorApproach(
 	TacticalEntityId actor,
 	TacticalWorldObjectId object,
 	bool desiredOpen,
 	MoveToGridCommand& output) noexcept
 {
 	if (!actor.valid() || object.grid < 0 || object.structureId == 0)
-		return false;
+		return DedicatedCoopApproach::Refused;
 	TacticalActor* const liveActor = ResolveLiveCommandActor(actor);
 	STRUCTURE* const liveStructure = ResolveLiveWorldObject(object);
-	if (!liveActor || !liveStructure || (liveStructure->fFlags & STRUCTURE_ANYDOOR) == 0 ||
-		((liveStructure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen)
-		return false;
+	if (!liveActor || !liveStructure || ((liveStructure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen ||
+		((liveStructure->fFlags & STRUCTURE_ANYDOOR) == 0 &&
+			!(IsWorkingContainer(liveStructure) && IsContainerVisibleToPlayerTeam(*liveStructure))))
+		return DedicatedCoopApproach::Refused;
 	UINT8 direction = 0;
-	const INT32 actionGrid = FindDoorActionGrid(*liveActor, object.grid, direction);
-	if (TileIsOutOfBounds(actionGrid) || actionGrid == liveActor->position().gridNo())
-		return false;
+	INT32 walk = 0;
+	const INT32 actionGrid = FindDoorActionGrid(*liveActor, object.grid, direction, walk);
+	if (TileIsOutOfBounds(actionGrid)) return DedicatedCoopApproach::Refused;
+	// Stock's check before the walk: the walk and the opening together
+	// (EnoughPoints is always true outside turn-based combat).
+	const INT32 cost = walk + GetAPsToOpenDoor(liveActor);
+	if (cost < 0 || cost > INT16_MAX || !EnoughPoints(liveActor, static_cast<INT16>(cost), 0, FALSE))
+		return DedicatedCoopApproach::TooFewPoints;
+	if (actionGrid == liveActor->position().gridNo()) return DedicatedCoopApproach::Refused;
 	output = MoveToGridCommand{actor, actionGrid, static_cast<std::uint16_t>(liveActor->movement().mode()), false, false,
 		SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
 		TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
-	return true;
+	return DedicatedCoopApproach::Ready;
 }
 
 bool PrepareDedicatedCoopFirstAidApproach(
@@ -5575,7 +5730,7 @@ bool PrepareDedicatedCoopFirstAidApproach(
 	return true;
 }
 
-DedicatedCoopLootApproach PrepareDedicatedCoopLootApproach(
+DedicatedCoopApproach PrepareDedicatedCoopLootApproach(
 	TacticalEntityId actor,
 	std::int32_t lootGrid,
 	std::uint16_t movementMode,
@@ -5584,7 +5739,7 @@ DedicatedCoopLootApproach PrepareDedicatedCoopLootApproach(
 	TacticalActor* const merc = ResolveLiveCommandActor(actor);
 	if (!merc || !CoopGroundProjectionActorReady(*merc) || !gubWorldMovementCosts || AM_AN_EPC(merc) ||
 		TileIsOutOfBounds(lootGrid) || static_cast<UINT32>(lootGrid) >= GetWorldTileMapSize() ||
-		ItemPoolWithinReach(merc, lootGrid)) return DedicatedCoopLootApproach::Refused;
+		ItemPoolWithinReach(merc, lootGrid)) return DedicatedCoopApproach::Refused;
 	// Only to something this merc could take there: the tile itself stays
 	// blocked for every other walk.
 	ITEM_POOL* pool = nullptr;
@@ -5594,24 +5749,24 @@ DedicatedCoopLootApproach PrepareDedicatedCoopLootApproach(
 	for (std::size_t count = 0; pool && !offered; pool = pool->pNext)
 	{
 		if (++count > maximum || pool->iItemIndex < 0 || static_cast<std::size_t>(pool->iItemIndex) >= maximum)
-			return DedicatedCoopLootApproach::Refused;
+			return DedicatedCoopApproach::Refused;
 		TacticalCoopGroundItemCandidate candidate;
 		offered = CaptureCoopNearbyLootItem(actor,
 			GetJa2TacticalWorldItemDirectory().identity(static_cast<std::uint32_t>(pool->iItemIndex)), candidate);
 	}
-	if (!offered) return DedicatedCoopLootApproach::Refused;
+	if (!offered) return DedicatedCoopApproach::Refused;
 	INT32 actionGrid = NOWHERE;
 	UINT16 cost = 0;
 	if (!FindItemPickupAction(*merc, lootGrid, actionGrid, cost) || actionGrid == merc->position().gridNo())
-		return DedicatedCoopLootApproach::Refused;
+		return DedicatedCoopApproach::Refused;
 	// Stock's check before the walk: the walk and the pickup together
 	// (EnoughPoints is always true outside turn-based combat).
 	if (cost > INT16_MAX || !EnoughPoints(merc, static_cast<INT16>(cost), 0, FALSE))
-		return DedicatedCoopLootApproach::TooFewPoints;
+		return DedicatedCoopApproach::TooFewPoints;
 	output = MoveToGridCommand{actor, actionGrid, movementMode, false, false,
 		SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
 		TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
-	return DedicatedCoopLootApproach::Ready;
+	return DedicatedCoopApproach::Ready;
 }
 
 SimulationCommandDomainError ValidateSimulationCommandDomain(
@@ -5632,7 +5787,6 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			std::is_same<Command, ReloadWeaponCommand>::value ||
 			std::is_same<Command,
 				AuthoritativeDoorOpenCloseCommand>::value ||
-			std::is_same<Command, PassInterruptCommand>::value ||
 			std::is_same<Command, BeginFirstAidCommand>::value ||
 			std::is_same<Command, SwapInventorySlotsCommand>::value ||
 			std::is_same<Command, TransferInventoryItemCommand>::value ||
@@ -5649,7 +5803,8 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			std::is_same<Command, AuthoritativeMeleeAttackCommand>::value ||
 			std::is_same<Command, AuthoritativeUseItemCommand>::value ||
 			std::is_same<Command, AuthoritativeFireAtTileCommand>::value ||
-			std::is_same<Command, AuthoritativeUnloadGunCommand>::value)
+			std::is_same<Command, AuthoritativeUnloadGunCommand>::value ||
+			std::is_same<Command, AuthoritativeDepositMoneyCommand>::value)
 		{
 			if (!IsValidTacticalCommandAuthorityPolicyForSource(
 					value.authority, value.source))
@@ -5782,6 +5937,8 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			if constexpr (
 				std::is_same<Command, PassInterruptCommand>::value)
 			{
+				// It has its own rule for who may send it: the server itself passes
+				// for a merc whose owner is offline or idle.
 				return IsStructurallyValidPassInterruptCommand(value)
 					? SimulationCommandDomainError::None
 					: SimulationCommandDomainError::InvalidInterruptPrecondition;
@@ -5831,6 +5988,11 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			else if constexpr (std::is_same<Command, AuthoritativeUnloadGunCommand>::value)
 			{
 				return IsStructurallyValidAuthoritativeUnloadGunCommand(value) && value.soldier.slot < TOTAL_SOLDIERS
+					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidActor;
+			}
+			else if constexpr (std::is_same<Command, AuthoritativeDepositMoneyCommand>::value)
+			{
+				return IsStructurallyValidAuthoritativeDepositMoneyCommand(value) && value.soldier.slot < TOTAL_SOLDIERS
 					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidActor;
 			}
 			else if constexpr (std::is_same<Command, AuthoritativeFireAtTileCommand>::value)

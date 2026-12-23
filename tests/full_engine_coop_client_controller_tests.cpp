@@ -955,6 +955,10 @@ void TestInterruptSelectsTheMercsOfThisPlayerInTurn()
 	controller.synchronize(View(others, assigned));
 	CHECK(controller.selectedActor() == (TacticalEntityId{2, 1}) && !controller.endTurn(View(others, assigned)),
 		"the last one stays selected while another player's mercs decide");
+	CHECK(controller.teammatesInterrupt(View(others, assigned)) == 44, "whose interrupt it is");
+	CHECK(!controller.teammatesInterrupt(View(secondLeft, assigned)) && !controller.teammatesInterrupt(View(normal, assigned)) &&
+		!controller.teammatesInterrupt(View(others, assigned, 9)) && !controller.teammatesInterrupt(View(others, assigned, 0, true)),
+		"not this player's own, none at all, or with an order under way");
 	controller.synchronize(View(normal, assigned));
 	CHECK(!controller.interruptFocusDue() && controller.selectedActor() == (TacticalEntityId{2, 1}),
 		"after the interrupt the camera is left alone");
@@ -1858,6 +1862,33 @@ void TestHeldItemIsUsedByAClickOnTheBody()
 		"over a teammate's panel the body is his: the holder's item is not used on the holder");
 }
 
+// Stock's money button: only money held by the merc whose panel is up can be
+// paid in, once, at the revision the player saw.
+void TestHeldMoneyIsPaidIn()
+{
+	InventoryFixture fixture;
+	fixture.first.slots[16]={16,300,1,100,CoopSession::CoopInventorySlotSupport::OrdinarySwappable,
+		CoopSession::CoopInventoryStatusKind::Money,450};
+	auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	std::uint32_t amount = 7;
+	CHECK(!controller.heldMoney(view, amount) && !controller.depositHeldMoney(view) && controller.openInventory(view) &&
+		!controller.heldMoney(view, amount) && !controller.depositHeldMoney(view) && amount == 7, "nothing is held");
+	CHECK(controller.selectInventorySource(view,14) && !controller.heldMoney(view, amount) && !controller.depositHeldMoney(view) &&
+		controller.inventorySourceSlot() == 14 && amount == 7, "another item stays on the cursor");
+	controller.closeInventory();
+	CHECK(controller.openInventory(view) && controller.selectInventorySource(view,16) && controller.heldMoney(view, amount) &&
+		amount == 450, "the money and its amount");
+	const auto result = controller.depositHeldMoney(view);
+	const auto* deposit = std::get_if<CoopSession::DepositMoneyTacticalIntent>(&result.payload);
+	CHECK(result && result.actor == (TacticalEntityId{1,1}) && deposit && deposit->slot == 16 &&
+		deposit->expectedInventoryRevision == fixture.first.inventoryRevision && controller.inventorySourceSlot() == 65535 &&
+		controller.inventoryOpen(), "exactly that slot is paid in, and the cursor is empty");
+	CHECK(!controller.depositHeldMoney(view), "a lost answer cannot pay twice");
+	CHECK(controller.selectInventorySource(view,16) && controller.cycleInventoryPanel(view) && controller.transferringInventory() &&
+		!controller.heldMoney(view, amount) && !controller.depositHeldMoney(view), "over a teammate's panel it is passed, not paid in");
+}
+
 // 11.21: stock's item cursor over a teammate in the world passes the held
 // object to him; the authority places it as stock's AutoPlaceObject does.
 void TestHeldItemIsPassedByAClickOnATeammate()
@@ -2699,6 +2730,7 @@ int main()
 	TestHeldItemFittedOntoAnotherLeavesTheCursor();
 	TestSpaceWithThePanelUpFollowsStock();
 	TestHeldItemIsUsedByAClickOnTheBody();
+	TestHeldMoneyIsPaidIn();
 	TestHeldItemIsPassedByAClickOnATeammate();
 	TestItemsAtFeetArePickedUpByAClickWithStocksAutoPlacement();
 	TestItemsBesideTheMercAreTakenPerTile();

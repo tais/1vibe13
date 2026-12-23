@@ -86,7 +86,7 @@ bool ValidSnapshotActors(
 bool ValidDoor(const TacticalDoorSnapshot& door,
 	const TacticalWorldDimensions& dimensions) noexcept
 {
-	return dimensions.contains(door.baseGrid) && door.structureId != 0;
+	return dimensions.contains(door.baseGrid) && door.structureId != 0 && door.valid();
 }
 
 bool ValidSnapshotDoors(const TacticalWorldSnapshot& snapshot) noexcept
@@ -164,8 +164,7 @@ bool EventHasChange(const TacticalWorldEvent& event) noexcept
 	if (const auto* changed =
 		std::get_if<TacticalDoorChangedEvent>(&event))
 		return changed->previous.baseGrid == changed->current.baseGrid &&
-			(changed->previous.structureId != changed->current.structureId ||
-			 changed->previous.open != changed->current.open);
+			changed->previous != changed->current;
 	return true;
 }
 
@@ -238,7 +237,7 @@ bool ValidDeltaShape(const TacticalWorldDelta& delta,
 			std::get_if<TacticalDoorEnteredEvent>(&event))
 		{
 			if (entered->door.baseGrid < 0 ||
-				entered->door.structureId == 0)
+				entered->door.structureId == 0 || !entered->door.valid())
 				return false;
 		}
 		else if (const auto* left =
@@ -252,7 +251,8 @@ bool ValidDeltaShape(const TacticalWorldDelta& delta,
 			if (changed->previous.baseGrid < 0 ||
 				changed->previous.baseGrid != changed->current.baseGrid ||
 				changed->previous.structureId == 0 ||
-				changed->current.structureId == 0)
+				changed->current.structureId == 0 ||
+				!changed->previous.valid() || !changed->current.valid())
 				return false;
 		}
 
@@ -416,8 +416,7 @@ bool ApplyEvent(const TacticalWorldEvent& event,
 		auto door = FindDoor(doors, changed->previous.baseGrid);
 		if (door == doors.end() ||
 			door->baseGrid != changed->previous.baseGrid ||
-			door->structureId != changed->previous.structureId ||
-			door->open != changed->previous.open)
+			*door != changed->previous)
 			return false;
 		*door = changed->current;
 		return true;

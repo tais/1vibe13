@@ -101,6 +101,10 @@ bool IsValidSlot(const CoopInventorySlotSummary& slot, std::size_t index) noexce
 					slot.resourceTotal > static_cast<std::uint32_t>(slot.firstCondition) +
 						(static_cast<std::uint32_t>(slot.count) - 1u) * 100u) return false;
 				break;
+			case CoopInventoryStatusKind::Money:
+				if (slot.firstCondition < 0 || slot.firstCondition > 100 || slot.count != 1 ||
+					slot.resourceTotal == 0) return false;
+				break;
 			case CoopInventoryStatusKind::AmmoRounds:
 			{
 				const std::uint32_t first = static_cast<std::uint16_t>(slot.firstCondition);

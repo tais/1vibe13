@@ -63,6 +63,13 @@ STRUCTURE * FindNonBaseStructure( INT32 sGridNo, STRUCTURE * pStructure );
 STRUCTURE * SwapStructureForPartner( INT32 sGridNo, STRUCTURE * pStructure );
 STRUCTURE * SwapStructureForPartnerWithoutTriggeringSwitches( INT32 sGridNo, STRUCTURE * pStructure );
 STRUCTURE * SwapStructureForPartnerAndStoreChangeInMap( INT32 sGridNo, STRUCTURE * pStructure );
+// Only the picture and the structure of a passive presentation world: nothing is
+// stored and no movement cost is touched.
+STRUCTURE * SwapStructureForPartnerForStaticPresentation( INT32 sGridNo, STRUCTURE * pStructure );
+// A crate, locker or cupboard a merc can open and close. Stock swaps every
+// openable piece that has a partner, also the few whose partner is just as open
+// or closed; those are none.
+BOOLEAN IsWorkingContainer( const STRUCTURE * pStructure );
 
 STRUCTURE * SwapStructureForPartnerForcingGraphicalChange( INT32 sGridNo, STRUCTURE * pStructure );
 //

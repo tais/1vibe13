@@ -5605,6 +5605,22 @@ require_ordered_fragments(coop_unload_server_source
   "const auto* inventoryUnload = std::get_if<UnloadGunTacticalIntent>(&intent.payload);"
   "(inventoryUnload && !replication_.hasInventoryRevision(peer->identity, intent.actor,")
 
+# Money: exact money in a slot goes into the shared account with the checked
+# booking, and leaves the merc only once it stands in the books.
+require_ordered_fragments(coop_traverse_command_source
+  "Money must be in the players' account before it leaves the merc"
+  "TacticalActor* ResolveAuthoritativeDepositMoney(const AuthoritativeDepositMoneyCommand& command) noexcept"
+  "Item[money.usItem].usItemClass != IC_MONEY ||"
+  "CaptureOrdinaryInventoryObject(money) != command.objectStateFingerprint)"
+  "TacticalActor* const soldier = ResolveAuthoritativeDepositMoney(value);"
+  "if (!AddTransactionToPlayersBookChecked(MERC_DEPOSITED_MONEY_TO_PLAYER_ACCOUNT,"
+  "return CommandDisposition::Discard;"
+  "DeleteObj(&money);")
+require_ordered_fragments(coop_unload_server_source
+  "Money must be paid in only at the owner's current private inventory revision"
+  "const auto* moneyDeposit = std::get_if<DepositMoneyTacticalIntent>(&intent.payload);"
+  "(moneyDeposit && !replication_.hasInventoryRevision(peer->identity, intent.actor,")
+
 # 4.2 (second slice): the hand gun fired at a tile through the stock fire
 # sequence, with the aimed shot's weapon/ammunition/aim/AP gates and the attack
 # tracker; on the client a tile is chosen only where nobody stands.
@@ -5854,7 +5870,7 @@ endif()
 
 # Time leadership moves only by an explicit request: the leader hands the
 # controls to another ready player, anyone else takes them only while the
-# leader is not ready, and every move is a new leadership and control revision
+# leader is not ready or has sent nothing for a minute, and every move is a new leadership and control revision
 # that leaves the clock paused for the new leader.
 require_ordered_fragments(coop_assignment_policy_source
   "Time-lead transfers must name nothing and be decided per requesting peer"
@@ -5863,7 +5879,7 @@ require_ordered_fragments(coop_assignment_policy_source
   "if (request.action == CoopCampaignAction::TransferTimeLead) return Outcome::Applied;"
   "if (outcome != CoopCampaignActionOutcome::Applied || request.action != CoopCampaignAction::TransferTimeLead) return outcome;"
   "if (peer == status.timeLeader) return status.readyPeers >= 2 ? outcome : CoopCampaignActionOutcome::Unavailable;"
-  "return status.timeLeaderReady ? CoopCampaignActionOutcome::Unauthorized : outcome;")
+  "return status.timeLeaderReady && !status.timeLeaderIdle ? CoopCampaignActionOutcome::Unauthorized : outcome;")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignStatus.h" coop_time_lead_status_source)
 require_ordered_fragments(coop_time_lead_status_source
   "A time-lead transfer must be a new leadership and control revision"
@@ -6119,10 +6135,28 @@ require_ordered_fragments(coop_conversation_runtime_source
   "if (!online && IsJa2TacticalInterruptActorEligible(assignment.actor)) stalled[count++] = assignment.actor;"
   "const Step step = offlineInterrupt.observe(active, count, Clock::now());"
   "if (step != Step::PassNow) return;"
-  "tactical->host.passInterruptForOfflineOwner(stalled[i]);")
+  "tactical->host.passInterruptForAbsentOwner(stalled[i]);")
+# A player who is here but sends nothing holds an interrupt or the time controls
+# for a minute at most. The server alone times it; the other player asks.
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopIdleWatch.h" coop_idle_watch_source)
+require_ordered_fragments(coop_idle_watch_source
+  "An idle player must get a whole minute, again after anything they send"
+  "inline constexpr auto CoopIdlePlayerGrace = std::chrono::seconds(60);"
+  "if (subject == subject_ && activity == activity_) return;"
+  "since_ = now;"
+  "return subject_ != 0 && now - since_ >= CoopIdlePlayerGrace;")
+require_ordered_fragments(coop_conversation_runtime_source
+  "The server must time idle players itself and let only another player's request end the wait"
+  "timeLeaderWatch.observe(leads ? led.leadershipRevision : 0, timeLeaderRequests, Clock::now());"
+  "captured.timeLeaderIdle = timeLeaderWatch.idle(Clock::now());"
+  "interruptWatch.observe(CoopSession::IsZero(player) || several ? 0 : active, sent, Clock::now());"
+  "interrupt.serial != serial ||"
+  "!interruptWatch.idle(Clock::now())) return {Outcome::NativeRejected, 1};"
+  "if (assignment.peerIdentity == requester || !IsJa2TacticalInterruptActorEligible(assignment.actor)) continue;"
+  "return passIdleInterrupt(message.peerIdentity, accepted.decision);")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTacticalHost.cpp" coop_offline_interrupt_host_source)
 extract_brace_bounded_slice(coop_offline_interrupt_host_source
-  "bool DedicatedCoopTacticalHost::passInterruptForOfflineOwner(TacticalEntityId actor) noexcept"
+  "bool DedicatedCoopTacticalHost::passInterruptForAbsentOwner(TacticalEntityId actor) noexcept"
   coop_offline_interrupt_host "Cannot bound the server-originated interrupt pass")
 require_ordered_fragments(coop_offline_interrupt_host
   "The server-originated pass must target the live grant and be a System command"
@@ -6153,7 +6187,10 @@ file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_door_action_com
 require_ordered_fragments(coop_door_action_command_source
   "The door-action command must prove a locked door and the stock button before starting it"
   "bool ResolveAuthoritativeDoorAction("
-  "if (!door || !door->fLocked || !IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid) ||"
+  "const bool container = IsWorkingContainer(resolvedStructure) != FALSE;"
+  "(!container && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0) ||"
+  "if (!door || !door->fLocked || !(container ? IsContainerVisibleToPlayerTeam(*resolvedStructure) :"
+  "IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid)) ||"
   "!DoorMenuActionAvailable(resolvedSoldier, command.handleCode, FALSE))"
   "std::is_same<Command, AuthoritativeDoorActionCommand>::value)"
   "(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);"
@@ -6991,8 +7028,10 @@ require_ordered_fragments(coop_stock_door_screen_source
   "void HandleDoorMenuClick(FullEngineCoopClientControllerView& view, std::int32_t x, std::int32_t y) noexcept"
   "if (!inside) Controller.cancelDoorSelection();"
   "else (void)Submit(Controller.submitDoorAction(view, action), view);"
-  "if (Submit(Controller.clickDoor(view, click.grid), view))"
-  "input.overUsableDoor = !ActorUnderMouse() && Controller.doorReachable(doorView, GridUnderMouse());"
+  "if (Submit(Controller.clickDoor(view, doorTile), view))"
+  "const std::int32_t loot = LootTileUnderMouse(doorView);"
+  "input.overUsableDoor = !ActorUnderMouse() &&"
+  "Controller.doorReachable(doorView, DoorTileMeant(doorView, GridUnderMouse(), loot));"
   "RefreshDoorMenu(presentation, view);")
 # 11.9: stock's door click from afar (Handle UI.cpp). The client clicks any
 # door on the merc's level; the server walks him to the door's action tile
@@ -7012,21 +7051,26 @@ require_ordered_fragments(coop_stock_door_screen_source
   "RefreshDoorArrival(presentation, view);"
   "if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Queued) return;"
   "else if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Applied && PendingDoor.approach)"
-  "!ActorUnderMouse() && Controller.doorReachable(view, click.grid))"
+  "const std::int32_t doorTile = DoorTileMeant(view, click.grid, loot);"
+  "!ActorUnderMouse() && Controller.doorReachable(view, doorTile))"
   "PendingDoor.approach = !atDoor;")
 file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_door_walk_up_command_source)
 require_ordered_fragments(coop_door_walk_up_command_source
   "The door walk-up must go to stock's action tile for a door that is not yet as wanted"
-  "bool PrepareDedicatedCoopDoorApproach("
-  "(liveStructure->fFlags & STRUCTURE_ANYDOOR) == 0 ||"
-  "((liveStructure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen)"
-  "const INT32 actionGrid = FindDoorActionGrid(*liveActor, object.grid, direction);"
-  "if (TileIsOutOfBounds(actionGrid) || actionGrid == liveActor->position().gridNo())"
+  "DedicatedCoopApproach PrepareDedicatedCoopDoorApproach("
+  "((liveStructure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen ||"
+  "((liveStructure->fFlags & STRUCTURE_ANYDOOR) == 0 &&"
+  "!(IsWorkingContainer(liveStructure) && IsContainerVisibleToPlayerTeam(*liveStructure))))"
+  "const INT32 actionGrid = FindDoorActionGrid(*liveActor, object.grid, direction, walk);"
+  "if (TileIsOutOfBounds(actionGrid)) return DedicatedCoopApproach::Refused;"
+  "const INT32 cost = walk + GetAPsToOpenDoor(liveActor);"
+  "return DedicatedCoopApproach::TooFewPoints;"
+  "if (actionGrid == liveActor->position().gridNo()) return DedicatedCoopApproach::Refused;"
   "TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};")
 file(READ "${SOURCE_ROOT}/Tactical/PATHAI.cpp" coop_door_walk_up_path_source)
 require_ordered_fragments(coop_door_walk_up_path_source
   "The door's action tile must be found inside the shared path probe scope"
-  "INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction) noexcept"
+  "INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction, INT32& walkCost) noexcept"
   "const PathProbeScope scope(merc, scratch.data(), probeRandom);"
   "const INT32 grid = FindAdjacentGridEx(&merc, doorGrid, &direction, nullptr, FALSE, TRUE);"
   "bool FindBestPathForMoveAdmission(")
@@ -7083,7 +7127,7 @@ require_ordered_fragments(coop_stock_keys_screen_source
   "(void)Submit(Controller.cycleWeaponMode(view), view);"
   "(void)Submit(Controller.toggleStealth(view), view);"
   "case 'd':"
-  "(void)Submit(Controller.endTurn(view), view);")
+  "EndTurnOrInterrupt(view);")
 extract_bounded_slice(coop_stock_keys_screen_source
   "// Stock's tactical keys (Turn Based Input.cpp, 11.3)."
   "std::array<wchar_t,32> CampaignProfileLabel("
@@ -7278,6 +7322,11 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op inventory must use a held item by a click on the merc's body"
   "else if (onPanel && inventoryClick.body &&"
   "(void)Submit(Controller.useHeldItem(view), view);")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "Stock's question must come before money is paid in"
+  "gzMoneyWithdrawMessageText[CONFIRMATION_TO_DEPOSIT_MONEY_TO_ACCOUNT]"
+  "if (asked && yes) (void)Submit(Controller.depositHeldMoney(view), view);"
+  "if (Controller.heldMoney(view, amount)) AskForDeposit(amount);")
 require_ordered_fragments(coop_stock_drop_controller_source
   "A held item used on the merc must leave the cursor"
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::useHeldItem("
@@ -7389,7 +7438,10 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen's hand click on a pool farther away must walk there and pick up on arrival"
   "std::int32_t LootTileMeant(const FullEngineCoopClientControllerView& view,"
   "if (click.hasLoot && Controller.nearbyLootHitCurrent(view, click.loot)) return click.loot.grid;"
-  "!FullEngineCoopClientFurniturePictureAt(marker.grid, x, y)) continue;"
+  "!FullEngineCoopClientFurniturePictureAt(grid, x, y)) return;"
+  "if (marker.level == 0 && (marker.height != 0 || marker.inContainer)) consider(marker.grid);"
+  "if (door.container) consider(door.baseGrid);"
+  "return door != nullptr && door->container ? loot : clicked;"
   "return LootTileMeant(view, under, x, y);"
   "const std::int32_t grid = LootTileUnderMouse(view);"
   "if (validMode && Submit(Controller.moveToGrid(view, pool, movementMode), view))"
@@ -8653,12 +8705,12 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_time_lead_scr
 file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_client.cpp" coop_time_lead_driver_source)
 require_ordered_fragments(coop_time_lead_model_source
   "The boxes on the time controls must ask what the time leader's state calls for (S5d)"
-  "enum class Box : std::uint8_t { None, Held, TakeOver, HandOver };"
+  "enum class Box : std::uint8_t { None, Held, TakeOver, TakeOverIdle, HandOver };"
   "if (localLeader || !eligible(status, usable)) return false;"
   "if (!localLeader || !eligible(status, usable)) return false;"
   "if (CoopSession::IsZero(status.timeLeader)) return Box::None;"
   "if (localLeader) return status.timeLeaderReady && status.readyPeers >= 2 ? Box::HandOver : Box::None;"
-  "return status.timeLeaderReady ? Box::Held : Box::TakeOver;")
+  "return !status.timeLeaderReady ? Box::TakeOver : status.timeLeaderIdle ? Box::TakeOverIdle : Box::Held;")
 require_ordered_fragments(coop_time_lead_screen_source
   "The co-op Screen must draw stock's boxes on the time controls in stock's box with stock's buttons (S5d)"
   "message.text = MapTimeLead.box() == Box::Held ? L\"The other player holds the time controls.\""
@@ -9675,7 +9727,7 @@ file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignAction.h" coop_map_edge_action
 require_ordered_fragments(coop_map_edge_action_source
   "ExitSector must name the exact group and the sector across one edge"
   "ExitSector = 21"
-  "action <= CoopCampaignAction::DeclineCoordination"
+  "action <= CoopCampaignAction::PassIdleInterrupt"
   "if (request.action == CoopCampaignAction::ExitSector)"
   "return request.decision && request.group.valid() && ValidCoopCampaignSector(request.destinationX, request.destinationY);"
   "if (request.action == CoopCampaignAction::ExitSector)"
@@ -9855,7 +9907,7 @@ require_ordered_fragments(coop_auto_bandage_status_source
   "(!value.autoBandage || (value.phase == CoopCampaignPhase::Tactical && value.securedSector));"
   "a.autoBandage == b.autoBandage;"
   "bytes[127] = value.autoBandage ? 1 : 0;"
-  "if (bytes[126] > 1 || bytes[127] > 1) return false;"
+  "if ((bytes[126] & ~7u) || bytes[127] > 1) return false;"
   "for (std::size_t i = 128; i < CoopCampaignStatusWireSize; ++i) if (bytes[i]) return false;"
   "value.autoBandage = bytes[127] != 0;")
 require_ordered_fragments(client_return_to_map_input_source
@@ -9896,7 +9948,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
 # still confirm with a second click until stock's exit menu replaces them.
 require_ordered_fragments(coop_auto_bandage_screen_source
   "The tactical confirmations must be stock's message boxes centred on the screen, closing when stale (11.24)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit };"
   "if (TacticalNotice != nullptr) return TacticalBox::Notice;"
   "if (ReturnToMapInput.bandageArmed()) return TacticalBox::Bandage;"
   "if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;"
@@ -9928,12 +9980,15 @@ require_ordered_fragments(coop_auto_bandage_screen_source
   "HandleReturnToMapInput(yes ? Key::Confirm : Key::Cancel, KEY_UP);"
   "bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPresentationView& presentation,"
   "SynchronizeTacticalBox();"
+  "if (box == TacticalBox::Deposit) AnswerDeposit(yes, view);"
+  "else AnswerTacticalBox(box, yes);"
   "ReleaseTacticalBoxKey(key);"
   "if (key == ENTER || key == ESC)"
-  "else if (question && key == 'y') AnswerTacticalBox(box, true);"
-  "else if (key == 'n' || (!question && key == 'o')) AnswerTacticalBox(box, !question);"
+  "else if (box == TacticalBox::Deposit) answer(key == ENTER);"
+  "else if (question && key == 'y') answer(true);"
+  "else if (key == 'n' || (!question && key == 'o')) answer(!question);"
   "case LEFT_BUTTON_UP:"
-  "if (button >= 0 && button == TacticalBoxPressed) AnswerTacticalBox(box, button == 0);"
+  "if (button >= 0 && button == TacticalBoxPressed) answer(button == 0);"
   "Controller.selectingDoor() || TacticalBoxShown() ||"
   "if (HandleTacticalBoxInput(event, presentation, view))"
   "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);"
@@ -10126,7 +10181,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_exit_menu_scr
 strip_cxx_comments(coop_exit_menu_screen_raw coop_exit_menu_screen_source)
 require_ordered_fragments(coop_exit_menu_screen_source
   "The client must ask the sector exit in stock's Exiting Sector menu, opened by the exit's click, answered by OK, Cancel, Enter and Esc, with the walk on an exit tile's OK (11.26)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit };"
   "if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;"
   "menu.title = TacticalStr[EXIT_GUI_TITLE_STR];"
   "menu.options = {TacticalStr[EXIT_GUI_SELECTED_MERC_STR], TacticalStr[EXIT_GUI_ALL_MERCS_IN_SQUAD_STR],"
@@ -11303,10 +11358,12 @@ require_ordered_fragments(coop_turn_banner_resolver
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_turn_banner_screen)
 require_ordered_fragments(coop_turn_banner_screen
   "The end-turn button must submit the same EndTurn as stock's D key"
-  "if (click.kind == FullEngineCoopClientPresentationClickKind::EndTurn)"
+  "void EndTurnOrInterrupt(FullEngineCoopClientControllerView& view) noexcept"
   "(void)Submit(Controller.endTurn(view), view);"
+  "if (click.kind == FullEngineCoopClientPresentationClickKind::EndTurn)"
+  "EndTurnOrInterrupt(view);"
   "case 'd':"
-  "(void)Submit(Controller.endTurn(view), view);")
+  "EndTurnOrInterrupt(view);")
 
 # 10.2: a native message box on the dedicated server gets the answer of an
 # explicit table of stock callbacks (set as the box's handled value, as the
@@ -15334,6 +15391,7 @@ require_ordered_fragments(dedicated_live_client_passive_door_model_builder_slice
   "door.structureId == 0"
   "snapshot.doors()[index - 1].baseGrid >="
   "door.baseGrid"
+  "if (door.container) continue;"
   "candidate.doors.push_back("
   "door.baseGrid, door.structureId, door.open, false"
   "output = std::move(candidate)")
@@ -18282,12 +18340,19 @@ require_ordered_fragments(dedicated_live_snapshot_capture_slice
   "actorScratch_.push_back(projected)"
   "gpWorldLevelData"
   "doorScratch_.clear()"
+  "IsWorkingContainer(structure) &&"
+  "IsContainerVisibleToPlayerTeam(*structure))"
+  "container.contents = CaptureCoopContainerContents(grid);"
+  "containerScratch_.push_back(container);"
   "STRUCTURE_ANYDOOR"
   "STRUCTURE_SWITCH"
   "STRUCTURE_BASE_TILE"
   "IsJa2TacticalDoorVisibleToPlayerTeam(grid)"
   "doorScratch_.size() >= maximumDoors_"
   "doorScratch_.push_back(TacticalDoorSnapshot"
+  "if (doorScratch_.size() < maximumDoors_ &&"
+  "!std::binary_search("
+  "std::sort(doorScratch_.begin(), doorScratch_.end(), byGrid);"
   "TacticalWorldSnapshot::createReusableOrdered("
   "actorScratch_, doorScratch_, output"
   "maximumActors_, maximumDoors_")
@@ -18540,7 +18605,7 @@ foreach(dedicated_live_snapshot_v7_test_contract IN ITEMS
     "empty hand items require all-zero state"
     "zero door structure identity is rejected"
     "duplicate door base grid is rejected"
-    "noncanonical door open bit is rejected"
+    "a door state that cannot be is rejected"
     "changed[4] = version"
     "unknown baseline version has a distinct result"
     "TacticalWorldSnapshotDecodeResult::UnsupportedVersion"
@@ -19156,7 +19221,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "intent = std::move(decoded)")
 
 foreach(dedicated_live_aimed_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 27> payloads"
+    "const std::array<PayloadCase, 28> payloads"
     "AimedFirearmAttackTacticalIntent{"
     "attackBytes[6] == 6"
     "attackBytes[70] == 7"
@@ -19572,7 +19637,7 @@ string(REGEX MATCHALL
   "${dedicated_live_authority_command_write_slice}")
 list(LENGTH dedicated_live_authority_write_calls
   dedicated_live_authority_write_call_count)
-if(NOT dedicated_live_authority_write_call_count EQUAL 25)
+if(NOT dedicated_live_authority_write_call_count EQUAL 26)
   message(FATAL_ERROR
     "Simulation-command journal must encode every reused-command authority field")
 endif()
@@ -19586,7 +19651,7 @@ string(REGEX MATCHALL "ReadAuthorityPolicy[ \t\r\n]*\\("
   "${dedicated_live_authority_command_read_slice}")
 list(LENGTH dedicated_live_authority_read_calls
   dedicated_live_authority_read_call_count)
-if(NOT dedicated_live_authority_read_call_count EQUAL 25)
+if(NOT dedicated_live_authority_read_call_count EQUAL 26)
   message(FATAL_ERROR
     "Simulation-command journal must decode every reused-command authority field")
 endif()
@@ -20925,7 +20990,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "!IsStructurallyValidTacticalIntent(decoded)"
   "intent = std::move(decoded)")
 foreach(dedicated_live_door_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 27> payloads"
+    "const std::array<PayloadCase, 28> payloads"
     "DoorOpenCloseTacticalIntent{0x04030201, 0x0605, true}, 79"
     "doorBytes.size() == 79"
     "doorBytes[6] == 8"
@@ -21081,8 +21146,9 @@ require_ordered_fragments(dedicated_live_door_resolve_slice
   "IsAuthoritativeDoorActorEligible(*resolvedSoldier)"
   "CaptureWorldObjectActorStateFingerprint(*resolvedSoldier)"
   "ResolveLiveWorldObject(command.object)"
+  "const bool container = IsWorkingContainer(resolvedStructure) != FALSE;"
   "STRUCTURE_BASE_TILE"
-  "STRUCTURE_ANYDOOR"
+  "(!container && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0)"
   "STRUCTURE_SWITCH"
   "STRUCTURE_ON_GROUND"
   "NO_PARTNER_STRUCTURE"
@@ -21092,7 +21158,10 @@ require_ordered_fragments(dedicated_live_door_resolve_slice
   "door->fLocked"
   "door->ubTrapID != NO_TRAP"
   "door->ubTrapLevel != 0"
+  "container ? !IsContainerVisibleToPlayerTeam(*resolvedStructure)"
   "IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid)"
+  "command.operation == TacticalWorldObjectOperation::Close &&"
+  "CaptureCoopContainerContents(command.object.grid) != TacticalContainerContents::None)"
   "FindAdjacentGridEx("
   "direction != command.direction"
   "GetAPsToOpenDoor(resolvedSoldier)"
@@ -21137,18 +21206,53 @@ require_ordered_fragments(dedicated_live_simulation_execute_slice
   "ResolveAuthoritativeDoorOpenClose("
   "TacticalActorRouteExecution::endHaltedRoute(*soldier)"
   "DoorOpeningNoise(soldier, value.object.grid)"
+  "TryHandleContainerOpenCloseImmediately("
   "TryHandleDoorOpenCloseImmediately("
   "changed != ImmediateDoorOpenCloseResult::Applied"
   "return CommandDisposition::Discard"
   "DeductPoints("
   "if (doorNoise != 0)"
   "OurNoise("
+  "if (container && !desiredOpen) return CommandDisposition::Applied;"
   "HandleSight("
   "InitOpplistForDoorOpening()"
   "gubInterruptProvoker = soldier->identity().id()"
   "AllTeamsLookForAll(TRUE)"
   "HandleSystemNewAISituation(soldier, TRUE)"
   "return CommandDisposition::Applied")
+
+# A crate, locker or cupboard: stock's own change, for one that works, that no
+# roof hides and that is not locked. A client only changes its picture.
+extract_brace_bounded_slice(dedicated_live_handle_doors_code
+  "ImmediateDoorOpenCloseResult TryHandleContainerOpenCloseImmediately(\n\tTacticalActor& actor,\n\tINT32 baseGrid,\n\tstd::uint16_t expectedStructureId,\n\tbool desiredOpen,\n\tSTRUCTURE*& resultingBase) noexcept"
+  dedicated_live_immediate_container_slice
+  "Cannot bound native synchronous container helper")
+require_ordered_fragments(dedicated_live_immediate_container_slice
+  "Native synchronous container helper lost its preflight, stock's own change or the check after it"
+  "FindStructureByID(baseGrid, expectedStructureId)"
+  "if (!IsWorkingContainer(structure) || structure->sGridNo != baseGrid ||"
+  "if (lock && lock->fLocked) return ImmediateDoorOpenCloseResult::Rejected;"
+  "HandleStructChangeFromGridNo(&actor, baseGrid);"
+  "if (IsWorkingContainer(base) &&"
+  "return ImmediateDoorOpenCloseResult::Applied;"
+  "MarkJa2TacticalWorldIntegrityFailure()")
+file(READ "${SOURCE_ROOT}/TileEngine/structure.cpp" coop_container_structure_source)
+string(REPLACE "\r\n" "\n" coop_container_structure_source "${coop_container_structure_source}")
+require_ordered_fragments(coop_container_structure_source
+  "A container must be one that stock opens and closes, and a client must change only its picture"
+  "STRUCTURE * SwapStructureForPartnerForStaticPresentation( INT32 sGridNo, STRUCTURE * pStructure )"
+  "return( InternalSwapStructureForPartner( sGridNo, pStructure, FALSE, FALSE, FALSE ) );"
+  "BOOLEAN IsWorkingContainer( const STRUCTURE * pStructure )"
+  "( pStructure->fFlags & ( STRUCTURE_WALLSTUFF | STRUCTURE_SWITCH ) ) != 0 ||"
+  "( ( pPartner->fFlags ^ pStructure->fFlags ) & STRUCTURE_OPEN ) != 0 &&"
+  "FindStructure( pStructure->sGridNo, STRUCTURE_OPENABLE ) == pStructure );")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationStaticGeometry.cpp" coop_container_picture_source)
+require_ordered_fragments(coop_container_picture_source
+  "The client must show a door or a container as the authority has it, and change only its picture"
+  "FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors("
+  "if (TileIsOutOfBounds(door.baseGrid)) continue;"
+  "SwapStructureForPartnerForStaticPresentation(door.baseGrid, piece)"
+  "node->usIndex = DoorPicture(node->usIndex, door.open);")
 
 extract_brace_bounded_slice(dedicated_live_handle_doors_code
   "ImmediateDoorOpenCloseResult TryHandleDoorOpenCloseImmediately(\n\tTacticalActor& actor,\n\tINT32 baseGrid,\n\tstd::uint16_t expectedStructureId,\n\tbool desiredOpen,\n\tSTRUCTURE*& resultingBase) noexcept"
@@ -21217,8 +21321,8 @@ require_ordered_fragments(dedicated_live_reload_host_translate_slice
   "if (payload.desiredOpen && DoorMenuOffered(*liveState_, intent.actor, door))"
   "reason = CoopTacticalIntentReceiptReason::DoorLocked;"
   "MoveToGridCommand approach{};"
-  "if (liveState_->prepareDoorApproach(intent.actor, door, payload.desiredOpen, approach) &&"
-  "approach.soldier == intent.actor &&"
+  "liveState_->prepareDoorApproach(intent.actor, door, payload.desiredOpen, approach);"
+  "if (answer == DedicatedCoopApproach::Ready && approach.soldier == intent.actor &&"
   "liveState_->canBeginMoveToGrid(intent.actor, approach.destinationGrid,"
   "command = approach;"
   "reason = CoopTacticalIntentReceiptReason::GameplayRejected;"
@@ -21269,8 +21373,8 @@ require_ordered_fragments(dedicated_live_door_controller_submit_slice
 foreach(dedicated_live_door_ui_contract IN ITEMS
     "Controller.selectingDoor()"
     "Controller.cancelDoorSelection()"
-    "!ActorUnderMouse() && Controller.doorReachable(view, click.grid)"
-    "Controller.clickDoor(view, click.grid)"
+    "!ActorUnderMouse() && Controller.doorReachable(view, doorTile)"
+    "Controller.clickDoor(view, doorTile)"
     "Controller.openDoorMenu(view, PendingDoor.grid)"
     "Controller.submitDoorAction(view, action)"
     "Locked door grid %d")
@@ -41530,6 +41634,7 @@ foreach(required_door_adapter_marker IN ITEMS
     "structure.sBaseGridNo < 0"
     "structure.sBaseGridNo >= WORLD_MAX"
     "PendingDoorMatches(*actor, session.context())"
+    "actor.pendingAction().action() == MERC_OPENSTRUCT) &&"
     "CaptureStructureIdentity(")
   string(FIND "${tactical_door_ui_adapter_contents}"
     "${required_door_adapter_marker}" required_door_adapter_marker_index)
@@ -51204,7 +51309,7 @@ foreach(inventory_wire_contract IN ITEMS
     "PickupWorldItem = 13" "PickupWorldItemTacticalIntent,"
     "DropInventoryItem = 14," "DropInventoryItemTacticalIntent,"
     "Talk = 15," "TalkTacticalIntent," "Converse = 16," "ConverseTacticalIntent,"
-    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27" "UnloadGunTacticalIntent>")
+    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28" "DepositMoneyTacticalIntent>")
   string(FIND "${dedicated_live_intent_header_code}" "${inventory_wire_contract}" inventory_wire_position)
   if(inventory_wire_position EQUAL -1)
     message(FATAL_ERROR "Inventory intent closed vocabulary lost ${inventory_wire_contract}")
@@ -51280,6 +51385,8 @@ require_ordered_fragments(inventory_native_metrics
   "case IC_AMMO: slot.statusKind = Kind::AmmoRounds"
   "case IC_MEDKIT: slot.statusKind = Kind::MedicalKitPoints"
   "case IC_KIT: slot.statusKind = Kind::ToolKitPoints"
+  "slot.statusKind = Kind::Money"
+  "slot.resourceTotal = object.objectStack.front().data.money.uiMoneyAmount"
   "slot.statusKind = Kind::Condition"
   "std::uint64_t total = 0"
   "for (const StackedObjectData& stack : object.objectStack)"
@@ -51773,14 +51880,26 @@ require_ordered_fragments(ground_pickup_native_execute
   "Ground pickup must revalidate, move exact storage, retire native identity, charge AP and contain failure"
   "ResolveAuthoritativeGroundPickup(value, actor, item)"
   "const INT32 itemGrid = item->sGridNo;" "const UINT8 itemLevel = item->ubLevel;"
+  "const bool owned = BelongsToSomebody(*item);"
   "try"
   "std::swap(item->object, actor->inventory()[value.destinationSlot])"
   "RemoveItemFromPool(itemGrid"
   "ResolveJa2TacticalWorldItem(value.item) != nullptr"
   "CaptureOrdinaryInventoryObject(actor->inventory()[value.destinationSlot]) != value.sourceStateFingerprint"
   "DeductPoints(actor, value.expectedActionPointCost, 0)"
+  "if (owned) AwaitOwnerReaction(*actor, itemGrid);"
   "return CommandDisposition::Applied"
   "catch (...)" "MarkJa2TacticalWorldIntegrityFailure()" "throw")
+require_ordered_fragments(dedicated_live_simulation_command_code
+  "What belongs to somebody can be taken, its marker cannot, and the owner's reaction follows or nothing is taken"
+  "selected->object.usItem == OWNERSHIP) return false;"
+  "bool BelongsToSomebody(const WORLDITEM& item) noexcept"
+  "return ItemTypeExistsAtLocation(item.sGridNo, OWNERSHIP, item.ubLevel, nullptr) != FALSE;"
+  "if (BelongsToSomebody(*selected) && !OwnerReactionCanWait()) return false;"
+  "CommandDisposition ExecuteAutoPlacedGroundPickup("
+  "const bool owned = BelongsToSomebody(*item);"
+  "if (owned) AwaitOwnerReaction(*actor, itemGrid);"
+  "if (owned) AwaitOwnerReaction(*actor, itemGrid);")
 require_ordered_fragments(dedicated_live_simulation_command_code
   "A merc must take only what stock lets it take from where it stands, never out of a closed container"
   "ItemTileContainer ContainerOnTile(INT32 grid, INT8 level) noexcept"
@@ -51805,8 +51924,8 @@ require_ordered_fragments(ground_pickup_projection
   "native.position().gridNo()" "native.position().level()"
   "selected.reserve(MaximumCoopGroundItems)"
   "CoopGroundReachGrid(grid, reach,"
-  "CaptureNeutralGroundPool(tile, level, head, ownedPool)"
-  "if (!head || ownedPool || !ItemPoolWithinReach(const_cast<TacticalActor*>(&native), tile)) continue;"
+  "CaptureGroundPool(tile, level, head)"
+  "if (!head || !ItemPoolWithinReach(const_cast<TacticalActor*>(&native), tile)) continue;"
   "GetJa2TacticalWorldItemDirectory().identity(" "ResolveJa2TacticalWorldItem(id)"
   "CaptureCoopPickupGroundItem(actor, id, proof)"
   "candidate.groundItemsTruncated = true"
@@ -51821,13 +51940,17 @@ if(NOT ground_pickup_repair_position EQUAL -1)
 endif()
 
 extract_brace_bounded_slice(inventory_authority_code
-  "bool CaptureNeutralGroundPool(std::int32_t grid, std::int8_t level,\n\tITEM_POOL*& head, bool& ownedPool) noexcept"
-  nearby_loot_pool "Cannot bound read-only native neutral-pool projection")
+  "bool CaptureGroundPool(std::int32_t grid, std::int8_t level, ITEM_POOL*& head) noexcept"
+  nearby_loot_pool "Cannot bound read-only native pool projection")
 require_ordered_fragments(nearby_loot_pool
-  "Loot projection must validate complete bounded pools without repairing identity or revealing hidden ownership"
+  "Loot projection must validate complete bounded pools without repairing identity"
   "GetItemPool(grid, &head" "++visited > gWorldItems.size()" "pool->pPrev != previous"
-  "GetJa2TacticalWorldItemDirectory().identity(" "ResolveJa2TacticalWorldItem(id)"
-  "item->object.usItem == OWNERSHIP")
+  "GetJa2TacticalWorldItemDirectory().identity(" "ResolveJa2TacticalWorldItem(id)")
+# Stock tells nobody that a pile belongs to somebody; neither does the server.
+string(FIND "${inventory_authority_code}" "OWNERSHIP" revealed_ownership_position)
+if(NOT revealed_ownership_position EQUAL -1)
+  message(FATAL_ERROR "The private inventory projection must not tell a player that a pile belongs to somebody")
+endif()
 extract_brace_bounded_slice(inventory_authority_code
   "bool CaptureNearbyLoot(TacticalEntityId actor,\n\tCoopSession::CoopOwnerInventorySnapshot& candidate, std::uint64_t& fingerprint)"
   nearby_loot_projection "Cannot bound private nearby-loot projection")
@@ -51839,8 +51962,7 @@ require_ordered_fragments(nearby_loot_projection
   "originColumn = candidate.groundGrid % WORLD_COLS"
   "std::sort(tiles.begin(), tiles.begin() + tileCount"
   "candidate.nearbyLoot.reserve(MaximumCoopNearbyLootMarkers)"
-  "CaptureNeutralGroundPool(grid, candidate.groundLevel, head, ownedPool)"
-  "if (ownedPool) continue"
+  "CaptureGroundPool(grid, candidate.groundLevel, head)"
   "CaptureCoopNearbyLootItem(actor, id, proof)"
   "medical = summary.resourceTotal != 0"
   "candidate.nearbyLoot.size() == MaximumCoopNearbyLootMarkers"
@@ -52445,7 +52567,7 @@ require_ordered_fragments(dedicated_live_runtime_code "The runtime must give bot
   "result == Code::Failed ? Outcome::Failed")
 foreach(wall2_wire IN ITEMS
     "Multiplayer/CoopCampaignAction.h|AcceptCoordination = 24, DeclineCoordination = 25"
-    "Multiplayer/CoopCampaignAction.h|action <= CoopCampaignAction::DeclineCoordination;"
+    "Multiplayer/CoopCampaignAction.h|action <= CoopCampaignAction::PassIdleInterrupt;"
     "Multiplayer/CoopCampaignAction.h|return arrival.kind == CoopCampaignArrivalKind::CoordinateAttack && arrival.stage == CoopCampaignArrivalStage::Pending"
     "Multiplayer/CoopCampaignArrival.h|inline constexpr std::uint8_t CoopCampaignBloodcatLairCode = 7;"
     "Multiplayer/CoopCampaignArrival.h|(value.severalSquads && value.kind != CoopCampaignArrivalKind::CoordinateAttack)"

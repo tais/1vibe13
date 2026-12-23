@@ -111,7 +111,7 @@ public:
 		MoveToGridCommand& command) const noexcept = 0;
 	// Stock's click on loot nobody can stand on (a table, an open crate): the
 	// walk to the tile beside it.
-	virtual DedicatedCoopLootApproach prepareLootApproach(
+	virtual DedicatedCoopApproach prepareLootApproach(
 		TacticalEntityId actor, std::int32_t lootGrid, std::uint16_t movementMode,
 		MoveToGridCommand& command) const noexcept = 0;
 	// Talk preflight: a talk now, or stock's walk-up with the talk pending.
@@ -139,8 +139,9 @@ public:
 		TacticalWorldObjectId object,
 		bool desiredOpen,
 		AuthoritativeDoorOpenCloseCommand& command) const noexcept = 0;
-	// Stock's door click from afar: the walk to the door's action tile (11.9).
-	virtual bool prepareDoorApproach(
+	// Stock's click from afar on a door or a crate: the walk to its action tile
+	// (11.9).
+	virtual DedicatedCoopApproach prepareDoorApproach(
 		TacticalEntityId actor,
 		TacticalWorldObjectId object,
 		bool desiredOpen,
@@ -187,6 +188,10 @@ public:
 		TacticalEntityId actor,
 		std::uint8_t slot,
 		AuthoritativeUnloadGunCommand& command) const noexcept = 0;
+	virtual bool prepareDepositMoney(
+		TacticalEntityId actor,
+		std::uint8_t slot,
+		AuthoritativeDepositMoneyCommand& command) const noexcept = 0;
 	virtual bool prepareFireAtTile(
 		TacticalEntityId actor,
 		std::int32_t grid,
@@ -252,7 +257,7 @@ public:
 	bool prepareFirstAidApproach(
 		TacticalEntityId actor, TacticalEntityId target,
 		MoveToGridCommand& command) const noexcept override;
-	DedicatedCoopLootApproach prepareLootApproach(
+	DedicatedCoopApproach prepareLootApproach(
 		TacticalEntityId actor, std::int32_t lootGrid, std::uint16_t movementMode,
 		MoveToGridCommand& command) const noexcept override;
 	bool prepareTalk(const CoopSession::PeerIdentity& peer,
@@ -288,7 +293,7 @@ public:
 		TacticalWorldObjectId object,
 		bool desiredOpen,
 		AuthoritativeDoorOpenCloseCommand& command) const noexcept override;
-	bool prepareDoorApproach(
+	DedicatedCoopApproach prepareDoorApproach(
 		TacticalEntityId actor,
 		TacticalWorldObjectId object,
 		bool desiredOpen,
@@ -341,6 +346,10 @@ public:
 		TacticalEntityId actor,
 		std::uint8_t slot,
 		AuthoritativeUnloadGunCommand& command) const noexcept override;
+	bool prepareDepositMoney(
+		TacticalEntityId actor,
+		std::uint8_t slot,
+		AuthoritativeDepositMoneyCommand& command) const noexcept override;
 	bool collectControllableActors(
 		DedicatedCoopTacticalActorList& actors,
 		std::size_t& count) const noexcept override;
@@ -397,9 +406,9 @@ public:
 	bool endWorld() noexcept;
 
 	// Server-originated (System) interrupt pass for one eligible merc whose
-	// owner is offline, against the live interrupt grant. No peer receipt: the
+	// owner is offline or idle, against the live interrupt grant. No peer receipt: the
 	// result is uncorrelated. False when no live grant/context allows it.
-	bool passInterruptForOfflineOwner(TacticalEntityId actor) noexcept;
+	bool passInterruptForAbsentOwner(TacticalEntityId actor) noexcept;
 
 	// Server-originated (System) end of the players' turn when no merc of either
 	// player can act: every order names a merc who can, End Turn too. False when

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <utility>
 #include <variant>
@@ -159,12 +160,12 @@ public:
 			0, 2, 1, 1, 99, 17, 10};
 		return true;
 	}
-	DedicatedCoopLootApproach prepareLootApproach(TacticalEntityId actor, std::int32_t lootGrid,
+	DedicatedCoopApproach prepareLootApproach(TacticalEntityId actor, std::int32_t lootGrid,
 		std::uint16_t movementMode, MoveToGridCommand& command) const noexcept override
 	{
 		++lootApproachCalls;
 		lastLootApproachGrid = lootGrid;
-		if (lootApproachAnswer == DedicatedCoopLootApproach::Ready)
+		if (lootApproachAnswer == DedicatedCoopApproach::Ready)
 			command = MoveToGridCommand{actor, lootActionGrid, movementMode, false, false,
 				SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
 				TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
@@ -280,7 +281,7 @@ public:
 			: TacticalWorldObjectOperation::Close;
 		return true;
 	}
-	bool prepareDoorApproach(
+	DedicatedCoopApproach prepareDoorApproach(
 		TacticalEntityId actor,
 		TacticalWorldObjectId object,
 		bool desiredOpen,
@@ -290,11 +291,11 @@ public:
 		lastDoorActor = actor;
 		lastDoorObject = object;
 		lastDoorDesiredOpen = desiredOpen;
-		if (!doorApproachSucceeds) return false;
+		if (doorApproachAnswer != DedicatedCoopApproach::Ready) return doorApproachAnswer;
 		command = MoveToGridCommand{actor, 1450, 6, false, false, SimulationCommandSource::NetworkPeer,
 			TacticalMoveOrigin::TeamAwareUi, TacticalPendingActionPolicy::Clear,
 			TacticalCommandAuthorityPolicy::DedicatedCoop};
-		return true;
+		return DedicatedCoopApproach::Ready;
 	}
 	bool preparePickupWorldItem(TacticalEntityId actor, TacticalWorldItemId item,
 		std::uint16_t destination, std::uint64_t revision,
@@ -400,6 +401,15 @@ public:
 		return true;
 	}
 	bool unloadPreparationSucceeds = true;
+	bool prepareDepositMoney(TacticalEntityId actor, std::uint8_t slot, AuthoritativeDepositMoneyCommand& command) const noexcept override
+	{
+		if (!depositPreparationSucceeds) return false;
+		command = AuthoritativeDepositMoneyCommand{};
+		command.soldier = actor; command.slot = slot; command.objectStateFingerprint = 19;
+		command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
+		return true;
+	}
+	bool depositPreparationSucceeds = true;
 	bool prepareWeaponMode(TacticalEntityId actor, std::uint8_t mode,
 		AuthoritativeWeaponModeCommand& command) const noexcept override
 	{
@@ -493,7 +503,7 @@ public:
 	bool attackPreparationSucceeds = true;
 	bool reloadPreparationSucceeds = true;
 	bool doorPreparationSucceeds = true;
-	bool doorApproachSucceeds = false;
+	DedicatedCoopApproach doorApproachAnswer = DedicatedCoopApproach::Refused;
 	mutable std::size_t doorApproachCalls = 0;
 	std::int32_t attackTargetGrid = 1300;
 	std::int8_t attackTargetLevel = 0;
@@ -511,7 +521,7 @@ public:
 	mutable std::size_t reloadPreparationCalls = 0;
 	bool firstAidPreparationSucceeds = true;
 	bool firstAidApproachSucceeds = false;
-	DedicatedCoopLootApproach lootApproachAnswer = DedicatedCoopLootApproach::Refused;
+	DedicatedCoopApproach lootApproachAnswer = DedicatedCoopApproach::Refused;
 	std::int32_t lootActionGrid = -1;
 	std::int32_t blockedMoveGrid = -1;
 	mutable std::size_t lootApproachCalls = 0;
@@ -567,6 +577,19 @@ public:
 	std::size_t collectedCount = 0;
 };
 
+// The host takes over 100 KB, and a program on Windows has 1 MB of stack: on the
+// heap, so that a test function may use many.
+class HeapHost
+{
+public:
+	template <class... Arguments>
+	explicit HeapHost(Arguments&&... arguments) :
+		host_(std::make_unique<DedicatedCoopTacticalHost>(std::forward<Arguments>(arguments)...)) {}
+	DedicatedCoopTacticalHost& operator*() const noexcept { return *host_; }
+private:
+	std::unique_ptr<DedicatedCoopTacticalHost> host_;
+};
+
 class FakeCommandService final : public TacticalCommandService
 {
 public:
@@ -609,7 +632,7 @@ public:
 		return TacticalCommandSnapshotError::None;
 	}
 
-	std::array<Submission, 32> submissions{};
+	std::vector<Submission> submissions = std::vector<Submission>(32);	// 67 KB, see HeapHost
 	std::size_t submissionCount = 0;
 	TacticalCommandSubmissionError error =
 		TacticalCommandSubmissionError::None;
@@ -637,7 +660,7 @@ public:
 		return true;
 	}
 
-	std::array<CoopTacticalIntentReceipt, 64> receipts{};
+	std::vector<CoopTacticalIntentReceipt> receipts = std::vector<CoopTacticalIntentReceipt>(64);
 	std::size_t count = 0;
 	std::size_t calls = 0;
 	bool accept = true;
@@ -698,8 +721,9 @@ void TestTranslatesSupportedIntentVocabulary()
 	FakeLiveState live;
 	FakeCommandService commands;
 	RecordingReceiptSink receipts;
-	DedicatedCoopTacticalHost host(
+	HeapHost hostOwner(
 		live, commands, receipts, CampaignPackageId, 16);
+	DedicatedCoopTacticalHost& host = *hostOwner;
 
 	CHECK(host.execute(Intent(1,
 		MoveTacticalIntent{1234, 17, true})) ==
@@ -912,8 +936,9 @@ void TestMoveLifecycleRejectsRouteReplacementAndUnaffordableStart()
 	FakeLiveState live;
 	FakeCommandService commands;
 	RecordingReceiptSink receipts;
-	DedicatedCoopTacticalHost host(
+	HeapHost hostOwner(
 		live, commands, receipts, CampaignPackageId, 8);
+	DedicatedCoopTacticalHost& host = *hostOwner;
 
 	CHECK(host.execute(Intent(1,
 		MoveTacticalIntent{1234, 17, false})) ==
@@ -947,9 +972,10 @@ void TestMoveLifecycleRejectsRouteReplacementAndUnaffordableStart()
 	exhausted.moveFirstStepAffordable = false;
 	FakeCommandService exhaustedCommands;
 	RecordingReceiptSink exhaustedReceipts;
-	DedicatedCoopTacticalHost exhaustedHost(
+	HeapHost exhaustedHostOwner(
 		exhausted, exhaustedCommands, exhaustedReceipts,
 		CampaignPackageId, 4);
+	DedicatedCoopTacticalHost& exhaustedHost = *exhaustedHostOwner;
 	CHECK(exhaustedHost.execute(Intent(1,
 		MoveTacticalIntent{1234, 17, false})) ==
 		TacticalIntentExecutionDisposition::Rejected,
@@ -971,8 +997,9 @@ void TestExitWalkPlansStockExitRoute()
 	FakeLiveState live;
 	FakeCommandService commands;
 	RecordingReceiptSink receipts;
-	DedicatedCoopTacticalHost host(
+	HeapHost hostOwner(
 		live, commands, receipts, CampaignPackageId, 4);
+	DedicatedCoopTacticalHost& host = *hostOwner;
 	CHECK(host.execute(Intent(1,
 		MoveTacticalIntent{12562, 17, false, true})) ==
 		TacticalIntentExecutionDisposition::Retained,
@@ -993,7 +1020,8 @@ void TestMoveContextDiagnosticsAreOptInAndDoNotRepeatPreparation()
 		live.turn.pendingCombatActions = 1;
 		FakeCommandService commands;
 		RecordingReceiptSink receipts;
-		DedicatedCoopTacticalHost host(live, commands, receipts, CampaignPackageId, 4);
+		HeapHost hostOwner(live, commands, receipts, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& host = *hostOwner;
 		MoveDiagnosticCapture trace(enabled);
 		CHECK(trace.valid(), "host diagnostic capture opens");
 		const auto result = host.execute(Intent(1, MoveTacticalIntent{1234, 17, false}));
@@ -1010,7 +1038,8 @@ void TestMoveContextDiagnosticsAreOptInAndDoNotRepeatPreparation()
 	live.defaultActor.controllable = false;
 	FakeCommandService commands;
 	RecordingReceiptSink receipts;
-	DedicatedCoopTacticalHost host(live, commands, receipts, CampaignPackageId, 4);
+	HeapHost hostOwner(live, commands, receipts, CampaignPackageId, 4);
+	DedicatedCoopTacticalHost& host = *hostOwner;
 	MoveDiagnosticCapture trace(true);
 	const auto result = host.execute(Intent(1, MoveTacticalIntent{1234, 17, false}));
 	const auto output = trace.finish();
@@ -1027,8 +1056,9 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		const char* message) {
 		FakeCommandService commands;
 		RecordingReceiptSink receipts;
-		DedicatedCoopTacticalHost host(
+		HeapHost hostOwner(
 			live, commands, receipts, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& host = *hostOwner;
 		CHECK(host.execute(intent) ==
 			TacticalIntentExecutionDisposition::Rejected,
 			message);
@@ -1160,7 +1190,8 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		walking.firstAidApproachSucceeds = true;
 		FakeCommandService commands;
 		RecordingReceiptSink receipts;
-		DedicatedCoopTacticalHost host(walking, commands, receipts, CampaignPackageId, 4);
+		HeapHost hostOwner(walking, commands, receipts, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& host = *hostOwner;
 		CHECK(host.execute(Intent(1, BeginFirstAidTacticalIntent{ActorTwo})) ==
 			TacticalIntentExecutionDisposition::Retained && commands.submissionCount == 1,
 			"a patient the medic does not stand beside enters the inbox as stock's walk to it");
@@ -1179,10 +1210,11 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		FakeLiveState looting;
 		looting.blockedMoveGrid = 1500;
 		looting.lootActionGrid = 1499;
-		looting.lootApproachAnswer = DedicatedCoopLootApproach::Ready;
+		looting.lootApproachAnswer = DedicatedCoopApproach::Ready;
 		FakeCommandService commands;
 		RecordingReceiptSink receipts;
-		DedicatedCoopTacticalHost host(looting, commands, receipts, CampaignPackageId, 4);
+		HeapHost hostOwner(looting, commands, receipts, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& host = *hostOwner;
 		CHECK(host.execute(Intent(1, MoveTacticalIntent{1500, 2, false})) ==
 			TacticalIntentExecutionDisposition::Retained && commands.submissionCount == 1,
 			"a click on a table with loot enters the inbox as a walk");
@@ -1196,27 +1228,28 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	{
 		FakeLiveState open;
 		open.lootActionGrid = 1499;
-		open.lootApproachAnswer = DedicatedCoopLootApproach::Ready;
+		open.lootApproachAnswer = DedicatedCoopApproach::Ready;
 		FakeCommandService commands;
 		RecordingReceiptSink receipts;
-		DedicatedCoopTacticalHost host(open, commands, receipts, CampaignPackageId, 4);
+		HeapHost hostOwner(open, commands, receipts, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& host = *hostOwner;
 		CHECK(host.execute(Intent(1, MoveTacticalIntent{1500, 2, false})) ==
 			TacticalIntentExecutionDisposition::Retained && open.lootApproachCalls == 0,
 			"a tile the merc can stand on is an ordinary walk");
 	}
 	FakeLiveState tiredLooter;
 	tiredLooter.blockedMoveGrid = 1500;
-	tiredLooter.lootApproachAnswer = DedicatedCoopLootApproach::TooFewPoints;
+	tiredLooter.lootApproachAnswer = DedicatedCoopApproach::TooFewPoints;
 	rejects(tiredLooter, Intent(1, MoveTacticalIntent{1500, 2, false}),
 		CoopTacticalIntentReceiptReason::NotEnoughPoints, "too few points for the walk and the pickup say so");
 	FakeLiveState walledLoot;
 	walledLoot.movePreparationSucceeds = false;
-	walledLoot.lootApproachAnswer = DedicatedCoopLootApproach::Ready;
+	walledLoot.lootApproachAnswer = DedicatedCoopApproach::Ready;
 	rejects(walledLoot, Intent(1, MoveTacticalIntent{1500, 2, false}),
 		CoopTacticalIntentReceiptReason::GameplayRejected, "a walk beside the loot that is refused too is refused plainly");
 	FakeLiveState backwards;
 	backwards.blockedMoveGrid = 1500;
-	backwards.lootApproachAnswer = DedicatedCoopLootApproach::Ready;
+	backwards.lootApproachAnswer = DedicatedCoopApproach::Ready;
 	rejects(backwards, Intent(1, MoveTacticalIntent{1500, 2, true}),
 		CoopTacticalIntentReceiptReason::GameplayRejected, "nobody walks backwards to loot");
 	CHECK(backwards.lootApproachCalls == 0, "and the loot is not looked at for it");
@@ -1232,7 +1265,8 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	{
 		FakeCommandService commands;
 		RecordingReceiptSink receipts;
-		DedicatedCoopTacticalHost host(besidePatient, commands, receipts, CampaignPackageId, 4);
+		HeapHost hostOwner(besidePatient, commands, receipts, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& host = *hostOwner;
 		CHECK(host.execute(Intent(1, BeginFirstAidTacticalIntent{ActorTwo})) ==
 			TacticalIntentExecutionDisposition::Retained && commands.submissionCount == 1 &&
 			std::get_if<BeginFirstAidCommand>(&commands.submissions[0].command) != nullptr &&
@@ -1251,7 +1285,8 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		"legacy role rejection precedes native give preparation");
 	{
 		FakeLiveState live; FakeCommandService queue; RecordingReceiptSink sink;
-		DedicatedCoopTacticalHost doorHost(live, queue, sink, CampaignPackageId, 4);
+		HeapHost doorHostOwner(live, queue, sink, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& doorHost = *doorHostOwner;
 		CHECK(doorHost.execute(Intent(1, DoorActionTacticalIntent{2000, 7, 3})) == TacticalIntentExecutionDisposition::Retained &&
 			queue.submissionCount == 1 && live.lastDoorAction == 3,
 			"a lockpick door choice enters the retained command inbox");
@@ -1262,7 +1297,8 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	}
 	{
 		FakeLiveState live; FakeCommandService queue; RecordingReceiptSink sink;
-		DedicatedCoopTacticalHost modeHost(live, queue, sink, CampaignPackageId, 4);
+		HeapHost modeHostOwner(live, queue, sink, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& modeHost = *modeHostOwner;
 		CHECK(modeHost.execute(Intent(1, CycleWeaponModeTacticalIntent{0})) == TacticalIntentExecutionDisposition::Retained,
 			"a weapon-mode cycle enters the retained command inbox");
 		const auto* mode = std::get_if<AuthoritativeWeaponModeCommand>(&queue.submissions[0].command);
@@ -1274,7 +1310,8 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	}
 	{
 		FakeLiveState live; FakeCommandService queue; RecordingReceiptSink sink;
-		DedicatedCoopTacticalHost throwHost(live, queue, sink, CampaignPackageId, 4);
+		HeapHost throwHostOwner(live, queue, sink, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& throwHost = *throwHostOwner;
 		CHECK(throwHost.execute(Intent(1, ThrowItemTacticalIntent{2400, 0})) == TacticalIntentExecutionDisposition::Retained,
 			"a throw at a tile enters the retained command inbox");
 		const auto* thrown = std::get_if<AuthoritativeThrowCommand>(&queue.submissions[0].command);
@@ -1286,7 +1323,8 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	}
 	{
 		FakeLiveState live; FakeCommandService queue; RecordingReceiptSink sink;
-		DedicatedCoopTacticalHost attachHost(live, queue, sink, CampaignPackageId, 4);
+		HeapHost attachHostOwner(live, queue, sink, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& attachHost = *attachHostOwner;
 		CHECK(attachHost.execute(Intent(1, AttachItemTacticalIntent{20, 0, 5})) == TacticalIntentExecutionDisposition::Retained,
 			"an attach enters the retained command inbox");
 		const auto* attach = std::get_if<AuthoritativeAttachItemCommand>(&queue.submissions[0].command);
@@ -1301,7 +1339,8 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	}
 	{
 		FakeLiveState live; FakeCommandService queue; RecordingReceiptSink sink;
-		DedicatedCoopTacticalHost stealthHost(live, queue, sink, CampaignPackageId, 4);
+		HeapHost stealthHostOwner(live, queue, sink, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& stealthHost = *stealthHostOwner;
 		CHECK(stealthHost.execute(Intent(1, ToggleStealthTacticalIntent{false})) == TacticalIntentExecutionDisposition::Retained,
 			"a stealth toggle enters the retained command inbox");
 		const auto* stealth = std::get_if<AuthoritativeStealthCommand>(&queue.submissions[0].command);
@@ -1313,7 +1352,8 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	}
 	{
 		FakeLiveState live; FakeCommandService queue; RecordingReceiptSink sink;
-		DedicatedCoopTacticalHost climbHost(live, queue, sink, CampaignPackageId, 4);
+		HeapHost climbHostOwner(live, queue, sink, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& climbHost = *climbHostOwner;
 		CHECK(climbHost.execute(Intent(1, TraverseTacticalIntent{true})) == TacticalIntentExecutionDisposition::Retained,
 			"a climb or jump enters the retained command inbox");
 		const auto* climb = std::get_if<AuthoritativeTraverseCommand>(&queue.submissions[0].command);
@@ -1325,7 +1365,8 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	}
 	{
 		FakeLiveState live; FakeCommandService queue; RecordingReceiptSink sink;
-		DedicatedCoopTacticalHost meleeHost(live, queue, sink, CampaignPackageId, 4);
+		HeapHost meleeHostOwner(live, queue, sink, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& meleeHost = *meleeHostOwner;
 		const TacticalEntityId enemy{7, 9};
 		CHECK(meleeHost.execute(Intent(1, MeleeAttackTacticalIntent{enemy})) == TacticalIntentExecutionDisposition::Retained,
 			"a stab or punch enters the retained command inbox");
@@ -1334,7 +1375,8 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 			"the prepared stab or punch keeps the target the owner chose");
 		FakeLiveState refusedMelee; refusedMelee.meleePreparationSucceeds = false;
 		FakeLiveState useLive; FakeCommandService useQueue; RecordingReceiptSink useSink;
-		DedicatedCoopTacticalHost useHost(useLive, useQueue, useSink, CampaignPackageId, 4);
+		HeapHost useHostOwner(useLive, useQueue, useSink, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& useHost = *useHostOwner;
 		CHECK(useHost.execute(Intent(1, UseItemTacticalIntent{5, 9})) == TacticalIntentExecutionDisposition::Retained,
 			"using an item on the merc itself enters the retained command inbox");
 		const auto* use = std::get_if<AuthoritativeUseItemCommand>(&useQueue.submissions[0].command);
@@ -1344,7 +1386,8 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		rejects(refusedUse, Intent(1, UseItemTacticalIntent{5, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"a non-consumable, a changed object or a busy merc never enters the inbox");
 		FakeLiveState tileLive; FakeCommandService tileQueue; RecordingReceiptSink tileSink;
-		DedicatedCoopTacticalHost tileHost(tileLive, tileQueue, tileSink, CampaignPackageId, 4);
+		HeapHost tileHostOwner(tileLive, tileQueue, tileSink, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& tileHost = *tileHostOwner;
 		CHECK(tileHost.execute(Intent(1, FireAtTileTacticalIntent{6611, 0, 2})) == TacticalIntentExecutionDisposition::Retained,
 			"a shot at a tile enters the retained command inbox");
 		const auto* tile = std::get_if<AuthoritativeFireAtTileCommand>(&tileQueue.submissions[0].command);
@@ -1354,7 +1397,8 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		rejects(refusedTile, Intent(1, FireAtTileTacticalIntent{6611, 0, 0}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"no gun, no ammunition, too much aim or too few points never enters the inbox");
 		FakeLiveState unloadLive; FakeCommandService unloadQueue; RecordingReceiptSink unloadSink;
-		DedicatedCoopTacticalHost unloadHost(unloadLive, unloadQueue, unloadSink, CampaignPackageId, 4);
+		HeapHost unloadHostOwner(unloadLive, unloadQueue, unloadSink, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& unloadHost = *unloadHostOwner;
 		CHECK(unloadHost.execute(Intent(1, UnloadGunTacticalIntent{5, 9})) == TacticalIntentExecutionDisposition::Retained,
 			"an unload enters the retained command inbox");
 		const auto* unload = std::get_if<AuthoritativeUnloadGunCommand>(&unloadQueue.submissions[0].command);
@@ -1363,6 +1407,20 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		FakeLiveState refusedUnload; refusedUnload.unloadPreparationSucceeds = false;
 		rejects(refusedUnload, Intent(1, UnloadGunTacticalIntent{5, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"an empty or changed gun, a busy merc or too few points never enters the inbox");
+		FakeLiveState depositLive; FakeCommandService depositQueue; RecordingReceiptSink depositSink;
+		HeapHost depositHostOwner(depositLive, depositQueue, depositSink, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& depositHost = *depositHostOwner;
+		CHECK(depositHost.execute(Intent(1, DepositMoneyTacticalIntent{30, 9})) == TacticalIntentExecutionDisposition::Retained,
+			"paying money in enters the retained command inbox");
+		const auto* deposit = std::get_if<AuthoritativeDepositMoneyCommand>(&depositQueue.submissions[0].command);
+		CHECK(deposit && deposit->slot == 30 && deposit->source == SimulationCommandSource::NetworkPeer,
+			"the prepared deposit keeps the slot the owner chose");
+		FakeLiveState refusedDeposit; refusedDeposit.depositPreparationSucceeds = false;
+		rejects(refusedDeposit, Intent(1, DepositMoneyTacticalIntent{30, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
+			"something that is no money, changed money or a busy merc never enters the inbox");
+		FakeLiveState wideDeposit;
+		rejects(wideDeposit, Intent(1, DepositMoneyTacticalIntent{300, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
+			"money in a slot beyond the native inventory never reaches native preparation");
 		FakeLiveState wideUse;
 		rejects(wideUse, Intent(1, UseItemTacticalIntent{300, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"a slot beyond the native inventory never reaches native preparation");
@@ -1395,7 +1453,8 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		walking.talkPreparationApproaches = true;
 		FakeCommandService commands;
 		RecordingReceiptSink receipts;
-		DedicatedCoopTacticalHost host(walking, commands, receipts, CampaignPackageId, 4);
+		HeapHost hostOwner(walking, commands, receipts, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& host = *hostOwner;
 		CHECK(host.execute(Intent(1, TalkTacticalIntent{ActorTwo})) == TacticalIntentExecutionDisposition::Retained &&
 			commands.submissionCount == 1, "a far talk enters the inbox as stock's walk-up");
 		const auto* approach = commands.submissionCount == 1
@@ -1488,10 +1547,11 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		FakeLiveState walking;
 		walking.doorPreparationSucceeds = false;
 		walking.doorActionPreparationSucceeds = false;
-		walking.doorApproachSucceeds = true;
+		walking.doorApproachAnswer = DedicatedCoopApproach::Ready;
 		FakeCommandService commands;
 		RecordingReceiptSink receipts;
-		DedicatedCoopTacticalHost host(walking, commands, receipts, CampaignPackageId, 4);
+		HeapHost hostOwner(walking, commands, receipts, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& host = *hostOwner;
 		CHECK(host.execute(Intent(1, DoorOpenCloseTacticalIntent{1400, 91, true})) ==
 			TacticalIntentExecutionDisposition::Retained && commands.submissionCount == 1,
 			"a door the merc does not stand at enters the inbox as stock's walk to it");
@@ -1507,14 +1567,21 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	FakeLiveState blockedWalk;
 	blockedWalk.doorPreparationSucceeds = false;
 	blockedWalk.doorActionPreparationSucceeds = false;
-	blockedWalk.doorApproachSucceeds = true;
+	blockedWalk.doorApproachAnswer = DedicatedCoopApproach::Ready;
 	blockedWalk.movePreparationSucceeds = false;
 	rejects(blockedWalk, Intent(1, DoorOpenCloseTacticalIntent{1400, 91, true}),
 		CoopTacticalIntentReceiptReason::GameplayRejected,
 		"a walk to the door that the move admission refuses is refused plainly");
+	FakeLiveState tiredWalk;
+	tiredWalk.doorPreparationSucceeds = false;
+	tiredWalk.doorActionPreparationSucceeds = false;
+	tiredWalk.doorApproachAnswer = DedicatedCoopApproach::TooFewPoints;
+	rejects(tiredWalk, Intent(1, DoorOpenCloseTacticalIntent{1400, 91, true}),
+		CoopTacticalIntentReceiptReason::NotEnoughPoints,
+		"a merc too tired for the walk and the opening hears just that");
 	FakeLiveState lockedNearby;
 	lockedNearby.doorPreparationSucceeds = false;
-	lockedNearby.doorApproachSucceeds = true;
+	lockedNearby.doorApproachAnswer = DedicatedCoopApproach::Ready;
 	rejects(lockedNearby, Intent(1, DoorOpenCloseTacticalIntent{1400, 91, true}),
 		CoopTacticalIntentReceiptReason::DoorLocked,
 		"a merc at a locked door gets stock's door menu, not a walk");
@@ -1538,7 +1605,8 @@ void TestLeavingAConversationWaitsForNoTurn()
 	const auto run = [](FakeLiveState& live, std::uint32_t conversation, std::uint8_t approach) {
 		FakeCommandService commands;
 		RecordingReceiptSink receipts;
-		DedicatedCoopTacticalHost host(live, commands, receipts, CampaignPackageId, 2);
+		HeapHost hostOwner(live, commands, receipts, CampaignPackageId, 2);
+		DedicatedCoopTacticalHost& host = *hostOwner;
 		return host.execute(Intent(1, ConverseTacticalIntent{conversation, approach})) ==
 			TacticalIntentExecutionDisposition::Retained && commands.submissionCount == 1;
 	};
@@ -1587,8 +1655,9 @@ void TestInterruptAuthorityAndPassTranslation()
 	active.defaultActor.interruptActionEligible = true;
 	FakeCommandService commands;
 	RecordingReceiptSink receipts;
-	DedicatedCoopTacticalHost host(
+	HeapHost hostOwner(
 		active, commands, receipts, CampaignPackageId, 4);
+	DedicatedCoopTacticalHost& host = *hostOwner;
 
 	CHECK(host.execute(Intent(1, PassInterruptTacticalIntent{44})) ==
 			TacticalIntentExecutionDisposition::Retained &&
@@ -1612,8 +1681,9 @@ void TestInterruptAuthorityAndPassTranslation()
 		const char* message) {
 		FakeCommandService rejectedCommands;
 		RecordingReceiptSink rejectedReceipts;
-		DedicatedCoopTacticalHost rejectedHost(live, rejectedCommands,
+		HeapHost rejectedHostOwner(live, rejectedCommands,
 			rejectedReceipts, CampaignPackageId, 2);
+		DedicatedCoopTacticalHost& rejectedHost = *rejectedHostOwner;
 		CHECK(rejectedHost.execute(intent) ==
 				TacticalIntentExecutionDisposition::Rejected &&
 			rejectedCommands.submissionCount == 0 &&
@@ -1674,8 +1744,9 @@ void TestSubmissionFailuresAndCorrelationCapacityFailClosed()
 		FakeCommandService commands;
 		commands.error = test.error;
 		RecordingReceiptSink receipts;
-		DedicatedCoopTacticalHost host(
+		HeapHost hostOwner(
 			live, commands, receipts, CampaignPackageId, 2);
+		DedicatedCoopTacticalHost& host = *hostOwner;
 		CHECK(host.execute(Intent(1)) ==
 			TacticalIntentExecutionDisposition::Rejected,
 			"command service failure rejects immediately");
@@ -1688,8 +1759,9 @@ void TestSubmissionFailuresAndCorrelationCapacityFailClosed()
 	FakeLiveState live;
 	FakeCommandService commands;
 	RecordingReceiptSink receipts;
-	DedicatedCoopTacticalHost oneSlot(
+	HeapHost oneSlotOwner(
 		live, commands, receipts, CampaignPackageId, 1);
+	DedicatedCoopTacticalHost& oneSlot = *oneSlotOwner;
 	CHECK(oneSlot.ready(),
 		"one empty obligation slot makes ingress execution ready");
 	CHECK(oneSlot.execute(Intent(1)) ==
@@ -1712,8 +1784,9 @@ void TestSubmissionFailuresAndCorrelationCapacityFailClosed()
 	duplicateCommands.requestId = 9;
 	duplicateCommands.incrementRequestId = false;
 	RecordingReceiptSink duplicateReceipts;
-	DedicatedCoopTacticalHost duplicateHost(
+	HeapHost duplicateHostOwner(
 		live, duplicateCommands, duplicateReceipts, CampaignPackageId, 2);
+	DedicatedCoopTacticalHost& duplicateHost = *duplicateHostOwner;
 	CHECK(duplicateHost.execute(Intent(1)) ==
 		TacticalIntentExecutionDisposition::Retained,
 		"first service request id is correlated");
@@ -1734,8 +1807,9 @@ void TestRuntimeResultsRequireExactTopicPackageAndRequest()
 	receipts.authoritativeRevision = 20;
 	receipts.authoritativeTurnSerial = 3;
 	receipts.authoritativeNextExpectedCommandId = 8;
-	DedicatedCoopTacticalHost host(
+	HeapHost hostOwner(
 		live, commands, receipts, CampaignPackageId, 4);
+	DedicatedCoopTacticalHost& host = *hostOwner;
 	CHECK(host.execute(Intent(7)) ==
 		TacticalIntentExecutionDisposition::Retained,
 		"fixture command is correlated");
@@ -1791,7 +1865,8 @@ void TestNativeAttackWaitsForCompletion()
 	{
 		FakeLiveState live; FakeCommandService commands; RecordingReceiptSink receipts;
 		live.attackOutcome = DedicatedCoopAttackOutcome::Pending;
-		DedicatedCoopTacticalHost host(live, commands, receipts, CampaignPackageId, 4);
+		HeapHost hostOwner(live, commands, receipts, CampaignPackageId, 4);
+		DedicatedCoopTacticalHost& host = *hostOwner;
 		CHECK(host.execute(Intent(7, AimedFirearmAttackTacticalIntent{ActorTwo, 2})) ==
 			TacticalIntentExecutionDisposition::Retained, "remote attack is correlated before its native chain");
 		host.receiveMessage(ResultMessage(CampaignPackageId, 1, TacticalCommandTerminalStatus::Applied,
@@ -1863,8 +1938,9 @@ void TestTerminalReasonMappings()
 		FakeCommandService commands;
 		commands.requestId = 100 + index;
 		RecordingReceiptSink receipts;
-		DedicatedCoopTacticalHost host(
+		HeapHost hostOwner(
 			live, commands, receipts, CampaignPackageId, 2);
+		DedicatedCoopTacticalHost& host = *hostOwner;
 		CHECK(host.execute(Intent(index + 1)) ==
 			TacticalIntentExecutionDisposition::Retained,
 			"mapping fixture is queued");
@@ -1891,8 +1967,9 @@ void TestReceiptBackpressureRetainsOrderAndWorldCancellation()
 	commands.requestId = 51;
 	RecordingReceiptSink receipts;
 	receipts.accept = false;
-	DedicatedCoopTacticalHost host(
+	HeapHost hostOwner(
 		live, commands, receipts, CampaignPackageId, 4);
+	DedicatedCoopTacticalHost& host = *hostOwner;
 	CHECK(host.execute(Intent(1)) ==
 		TacticalIntentExecutionDisposition::Retained &&
 		host.correlationCount() == 1,
@@ -1915,8 +1992,9 @@ void TestReceiptBackpressureRetainsOrderAndWorldCancellation()
 	RecordingReceiptSink cancellationReceipts;
 	cancellationReceipts.accept = false;
 	FakeCommandService cancellationCommands;
-	DedicatedCoopTacticalHost cancellationHost(live, cancellationCommands,
+	HeapHost cancellationHostOwner(live, cancellationCommands,
 		cancellationReceipts, CampaignPackageId, 2);
+	DedicatedCoopTacticalHost& cancellationHost = *cancellationHostOwner;
 	CHECK(cancellationHost.execute(Intent(2)) ==
 		TacticalIntentExecutionDisposition::Retained,
 		"world-cancellation fixture is queued");
@@ -1942,8 +2020,9 @@ void TestImmediateReceiptBackpressureAndThreadGate()
 	FakeCommandService commands;
 	RecordingReceiptSink receipts;
 	receipts.accept = false;
-	DedicatedCoopTacticalHost host(
+	HeapHost hostOwner(
 		live, commands, receipts, CampaignPackageId, 2);
+	DedicatedCoopTacticalHost& host = *hostOwner;
 	CHECK(host.execute(Intent(1)) ==
 		TacticalIntentExecutionDisposition::Rejected &&
 		host.pendingImmediateReceiptCount() == 1,
@@ -1964,8 +2043,9 @@ void TestImmediateReceiptBackpressureAndThreadGate()
 	wrongThread.mainThread = false;
 	FakeCommandService wrongThreadCommands;
 	RecordingReceiptSink wrongThreadReceipts;
-	DedicatedCoopTacticalHost wrongThreadHost(wrongThread,
+	HeapHost wrongThreadHostOwner(wrongThread,
 		wrongThreadCommands, wrongThreadReceipts, CampaignPackageId, 2);
+	DedicatedCoopTacticalHost& wrongThreadHost = *wrongThreadHostOwner;
 	CHECK(wrongThreadHost.execute(Intent(1)) ==
 		TacticalIntentExecutionDisposition::Rejected &&
 		wrongThreadCommands.submissionCount == 0 &&
@@ -1985,8 +2065,9 @@ void TestIngressSaturationDoesNotConsumeCommandId()
 	FakeLiveState live;
 	FakeCommandService commands;
 	RecordingReceiptSink receipts;
-	DedicatedCoopTacticalHost host(
+	HeapHost hostOwner(
 		live, commands, receipts, CampaignPackageId, 1);
+	DedicatedCoopTacticalHost& host = *hostOwner;
 	FixedTokenSource tokens;
 	FullEngineCoopIngress ingress(tokens, host);
 	FullEngineCoopSessionConfiguration configuration;
@@ -2082,8 +2163,9 @@ void TestActorCollectionIsStrictAndTransactional()
 	live.setActor(ActorTwo, {true, true, true, true, true});
 	FakeCommandService commands;
 	RecordingReceiptSink receipts;
-	DedicatedCoopTacticalHost host(
+	HeapHost hostOwner(
 		live, commands, receipts, CampaignPackageId, 4);
+	DedicatedCoopTacticalHost& host = *hostOwner;
 	DedicatedCoopTacticalActorList actors{};
 	std::size_t count = 0;
 	CHECK(host.collectControllableActors(actors, count) && count == 2 &&
@@ -2125,7 +2207,8 @@ void TestServerEndsATurnNobodyCanActIn()
 	FakeLiveState live;
 	FakeCommandService commands;
 	RecordingReceiptSink receipts;
-	DedicatedCoopTacticalHost host(live, commands, receipts, CampaignPackageId, 8);
+	HeapHost hostOwner(live, commands, receipts, CampaignPackageId, 8);
+	DedicatedCoopTacticalHost& host = *hostOwner;
 	CHECK(host.endTurnForNobody() && commands.submissionCount == 1, "the server ends the players' turn");
 	const EndTurnCommand* end = std::get_if<EndTurnCommand>(&commands.submissions[0].command);
 	CHECK(end && end->nextTeam == live.turn.playerTeam + 1 && end->source == SimulationCommandSource::System,

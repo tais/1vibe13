@@ -13786,4 +13786,131 @@ up), `coop_inventory_protocol`, and the client's controller, cursor, marker and 
 takes the first item, a click on the picture of the table takes the second without a step, and the same with a cupboard
 that stands open in A9.
 
-Left: closed containers (next), locked and trapped ones, and piles that belong to somebody.
+Left then: closed containers (the next section), locked and trapped ones, and piles that belong to somebody.
+
+### Closed crates, lockers and cupboards
+
+A closed crate could not be opened. In stock it is a piece of furniture with a second picture, and a click changes the
+one into the other (`HandleStructChangeFromGridNo`), which also shows or hides what lies in it.
+- **What counts as one** (`IsWorkingContainer`): furniture that opens, stands on the ground, is no door, window or
+  switch, and whose other picture really is the open one. Some of the game's furniture says that it opens and has no
+  such picture; stock plays the sound and nothing changes. Those stay out.
+- **The order** is the one for doors: the same message, the same price, the same walk up to it. The server makes stock's
+  own change and checks afterwards that it happened. Opening one lets everybody look, as stock does, so an enemy can
+  interrupt; closing one does not. A trap without a lock does nothing, as in stock.
+- **Too few points:** the server now adds up the walk and the opening before it sends a merc off, for doors as well, and
+  says so when they are not there. Stock does that; the server used to let the merc walk and then refuse.
+- **On the wire:** crates are listed with the doors, marked in bits that were zero, with one more mark: nothing in it,
+  something a player can take, or only things co-op cannot hand over yet (load-bearing vests). The last one keeps
+  a click from closing a crate that only looks empty; the player reads why.
+- **Who sees it:** nobody hears of a crate under a roof the team has not looked under, or of one behind a hidden tile.
+  Doors go first when a map has more of both than the message holds.
+- **Client:** it changes the picture as the server says (`synchronizeDoors`) and nothing else: no movement costs, no
+  record for the map's temp file. A click on the picture means the crate. If there is something to take, the merc takes
+  it; otherwise the click opens or closes it. A crate that stands open farther away, with something in it, is a walk and
+  the first item with one click.
+
+Stock opens only the first openable piece on a tile, and so does this.
+
+Tests: `native_coop_move_preflight` (open, close, an order for the crate as it was, locks and traps, a switch, a window,
+furniture without an open picture, two tiles, the walk and its price, roofs, what the players are sent),
+`authoritative_ground_pickup` (what the contents count as), `tactical_world_snapshot_codec` (every value of the marks),
+`dedicated_coop_tactical_host` (too few points), `static_presentation_world_lifecycle` (the picture changes and changes
+back, without a step into the movement costs). Three of them were seen to fail with the code broken on purpose: nobody
+looks after an opening, a crate sent the way of a door, no new picture. Installed:
+`full_engine_coop_installed_containers.py --mode closed`. In A9 one click walks the merc to the only closed crate and
+opens it on both clients, two more take what lies in it, and the last closes it.
+
+Locked and trapped containers follow below, and after them what belongs to somebody.
+
+### Locked and trapped crates
+
+A click on a locked crate, locker or cupboard only gave a refusal. Stock has one menu for every lock: key, crowbar,
+lockpick, explosive, look for traps, force, disarm.
+- **Server:** the door-menu order (`AuthoritativeDoorActionCommand`) now also takes a container that works and that the team
+  can see. Everything after that is stock's: the merc's animation, the skill rolls, the traps, the quote when a merc
+  notices one, and the change of the crate at the end (`HandleOpenableStruct`). Afterwards the players hear what lies in
+  it, as with one that was never locked.
+- **Client:** the menu was there already, for doors. The crate it stands beside may now be chosen; it has no mark on the
+  radar.
+- **Fixed for the normal game too:** stock's menu never opened on a locked crate, locker or cupboard. A check on the merc's
+  running action (`PendingDoorMatches`, added on 2026-08-13) knew the action for doors only, so a click there did
+  nothing. This is in every release since v0.10.0-alpha1.
+
+Tests: `native_coop_move_preflight` (which rows are offered, from beside and from afar, the kick, the lock that gives after
+some tries, a merc who is stopped halfway, a trap noticed and one that goes off, a crate under a roof),
+`ja2_headless_tests` (the normal game's menu accepts a crate and no other action) and
+`full_engine_coop_client_presentation_passive_ui`. The first two were seen to fail with the changes taken out. Installed:
+`full_engine_coop_installed_containers.py --mode locked` puts a lock on A9's crate and gives the merc a locksmith's kit. One
+click walks the merc there and brings up the menu, its Lockpick row opens the lock in as many tries as stock's rolls take,
+and stock opens the crate on both clients.
+
+The check that plays battles let only the first merc lead a search. In the palace's basement that merc stood in a doorway
+with a teammate right behind, so nobody moved again. The mercs now take turns.
+
+### Things that belong to somebody
+
+A pile in which the map has put a marker (`OWNERSHIP`) belongs to a person or a group. The players did not see such a pile at
+all. In stock it looks like any other; whoever owns it and sees a merc take something reacts a second later, with a
+remark or by turning hostile (`CheckForPickedOwnership`).
+- **Server:** such a pile shows and can be taken, except for the marker. After a pickup the server sets stock's check
+  (`AwaitOwnerReaction`, the step stock's own two places now share) for the tile the thing lay on.
+- **One timer:** the game has a single timer for this and for a few other things, like Carmen who leaves or the queen's
+  death. While something else waits on it, a thing that belongs to somebody stays where it is; a second later it can be
+  taken. Stock would forget what was waiting.
+- **Players:** nobody is told that something belongs to somebody, as in stock.
+
+Tests: `authoritative_ground_pickup` (the marker is not offered, the owner sees a thing go by either way of taking it, an
+owner who is not there does not, nothing happens for a pile of nobody's, another waiting check survives). It was seen to
+fail with the check left out. Installed: `full_engine_coop_installed_containers.py --mode owned`.
+
+Left: load-bearing vests.
+
+### Open doors look open
+
+The client changed the picture of a crate that opened, but never that of a door: it kept the picture from the map file, so
+an open door still looked closed on both screens. The server's list of doors was right, and so were the clicks.
+`synchronizeDoors` now does both. A door's two pictures stand in stock's two lists instead of next to each other. A door
+that the team no longer sees stays as it was last seen, as in stock.
+
+Tests: `static_presentation_world_lifecycle` (open, closed again, out of sight, a map that mixes the two up, a door with
+one picture, one that cannot open), seen to fail without the change of picture. Installed:
+`full_engine_coop_installed_door_actions.py` now compares what both clients draw before, while and after the door is open.
+
+### Money
+
+A merc picks money up like anything else. It joins the money that merc already carries, as in stock, and the panel names
+the amount. To pay it into the account both players share, the player holds it and clicks stock's money button. Stock's
+question names the amount; after NO the money stays on the cursor.
+- **Order:** `DepositMoney` names the slot and the inventory revision the player saw. The server checks the exact amount
+  again, books it with `AddTransactionToPlayersBookChecked` and only then takes the money from the merc. What the books do
+  not take stays with the merc.
+- **Limits:** the whole amount or nothing, no action points, and never more than the account can hold.
+
+Tests: `authoritative_ground_pickup` (picked up, joined, paid in once; refused for another item, a changed amount, a full
+account or books something else has open), `coop_tactical_authority`, `coop_inventory_protocol`,
+`dedicated_coop_tactical_host`, `simulation_command_world_object_model`, `full_engine_coop_client_controller` and
+`full_engine_coop_client_presentation_inventory`. Installed: `full_engine_coop_installed_containers.py --mode money`.
+
+Left: taking money out of the account (stock's button with nothing held).
+
+### A player who walks away with the game open
+
+An interrupt belongs to the player whose merc may act, and the time controls to one player. The server passed an interrupt
+for a disconnected player, and let the other one take the controls over. A player who was connected but did nothing held
+the other up for as long as that lasted.
+- **One minute:** the server alone times it (`CoopIdleWatch`). Anything that player sends starts the minute again, and so
+  does the next interrupt or a new holder of the controls. An interrupt that waits for more than one player is not timed.
+- **Nothing happens by itself:** the server only says that the minute is over (two bits in the campaign status). The other
+  player then decides. In a sector a message says that D lets the interrupt pass (`PassIdleInterrupt`, which names the
+  interrupt, so a late D never passes the next one). On the map a click on the time controls asks whether to take them over.
+- **Taking over stops the clock,** as every hand-over does.
+
+**A fault this brought up:** the server's own pass never worked, not for a disconnected player either (phase 0.4). It was put in
+the queue, but `ValidateSimulationCommandDomain` refused it there: its general check lets only a player send an order under
+co-op's rules. `PassInterruptCommand` has a check of its own, which allows the server, and now only that one counts. So far
+the interrupt of a player who was gone ended only because their mercs were lent to the other one after 45 seconds.
+
+Tests: `ja2_headless` (who may pass, seen to fail without the change), `coop_idle_watch`, `coop_campaign_status`, `coop_campaign_action`, `full_engine_coop_client_campaign_action_input`
+and `full_engine_coop_client_controller`. Installed: `full_engine_coop_installed_time_lead.py --idle`, and
+`full_engine_coop_installed_fought_battle.py` with `--idle-player` and with `--player-gone`.
