@@ -148,6 +148,13 @@ target_include_directories(coop_revealed_rooms_tests PRIVATE
 target_compile_features(coop_revealed_rooms_tests PRIVATE cxx_std_17)
 add_test(NAME coop_revealed_rooms COMMAND coop_revealed_rooms_tests)
 
+add_executable(coop_lamps_tests coop_lamps_tests.cpp)
+target_include_directories(coop_lamps_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_lamps_tests PRIVATE cxx_std_17)
+add_test(NAME coop_lamps COMMAND coop_lamps_tests)
+
 add_executable(coop_tactical_preview_tests coop_tactical_preview_tests.cpp)
 target_include_directories(coop_tactical_preview_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
@@ -2596,6 +2603,11 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
       -s ${CMAKE_CURRENT_SOURCE_DIR}
       -p test_full_engine_coop_installed_rooms.py)
+  add_test(
+    NAME full_engine_coop_installed_lamps_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_lamps.py)
   add_test(
     NAME full_engine_coop_installed_campaign_complete_probe
     COMMAND ${Python3_EXECUTABLE} -m unittest discover

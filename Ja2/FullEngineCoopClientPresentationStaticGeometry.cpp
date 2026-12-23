@@ -13,6 +13,7 @@
 #include "Isometric Utils.h"
 #include "Interactive Tiles.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -496,8 +497,8 @@ void FullEngineCoopClientPresentationStaticGeometry::rollback() noexcept
 	worldPrepared_ = false;
 	environmentMutated_ = false;
 	loaded_ = false;
-	omittedMapLightSprites_ = false;
 	structuresLeftOut_ = 0;
+	lamps_ = {};
 }
 
 void FullEngineCoopClientPresentationStaticGeometry::teardown() noexcept
@@ -546,8 +547,9 @@ FullEngineCoopClientPresentationStaticGeometry::load(
 		rollback();
 		return Result::TilesetLoadFailure;
 	}
-	// World-light sprites remain authority-dependent and are omitted below, but
-	// the first saved light colour is static map rendering metadata. The legacy
+	// Which of the map's lamps burn depends on the campaign's time and is the
+	// authority's to say (synchronizeLamps), but the first saved light colour is
+	// static map rendering metadata. The legacy
 	// loader likewise normalizes map files to one active colour.
 	SGPPaletteEntry mapLightColor{};
 	const Span& worldLights = plan.section(Section::WorldLights);
@@ -597,8 +599,6 @@ FullEngineCoopClientPresentationStaticGeometry::load(
 		return Result::RendererInitializationFailure;
 	}
 
-	omittedMapLightSprites_ =
-		plan.section(Section::WorldLights).present;
 	loaded_ = true;
 	return Result::Success;
 }
@@ -611,11 +611,40 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeLighting(
 		!IsWorldPreparedForStaticPresentation())
 		return Result::NotLoaded;
 	if (!authorityLighting.valid()) return Result::InvalidAuthorityLighting;
-	if (!LightSetBaseLevelForStaticPresentation(
-			authorityLighting.ambientLightLevel))
-		return Result::RendererInitializationFailure;
+	if (authorityLighting.ambientLightLevel != ubAmbientLightLevel)
+	{
+		// This takes the lamps' light away, too.
+		if (!LightSetBaseLevelForStaticPresentation(
+				authorityLighting.ambientLightLevel) || !drawLamps())
+			return Result::RendererInitializationFailure;
+	}
 	SetRenderFlags(RENDER_FLAG_FULL);
 	return Result::Success;
+}
+
+FullEngineCoopClientPresentationStaticGeometryResult
+FullEngineCoopClientPresentationStaticGeometry::synchronizeLamps(
+	const CoopSession::CoopLamps& lamps) noexcept
+{
+	if (!loaded_ || !worldPrepared_ ||
+		!IsWorldPreparedForStaticPresentation())
+		return Result::NotLoaded;
+	lamps_ = lamps;
+	return drawLamps() ? Result::Success : Result::RendererInitializationFailure;
+}
+
+bool FullEngineCoopClientPresentationStaticGeometry::drawLamps() const noexcept
+{
+	// Only the game's own thread draws, and this is too much for a small stack.
+	static std::array<STATIC_PRESENTATION_LIGHT, CoopSession::MaximumCoopLamps> lights;
+	const std::size_t count = (std::min)(static_cast<std::size_t>(lamps_.count), lights.size());
+	for (std::size_t index = 0; index < count; ++index)
+	{
+		const CoopSession::CoopLamp& lamp = lamps_.lamps[index];
+		lights[index] = {lamp.shape < lamps_.shapeCount ? lamps_.shapes[lamp.shape].data() : nullptr,
+			static_cast<INT16>(lamp.column), static_cast<INT16>(lamp.row), static_cast<BOOLEAN>(lamp.onRoof)};
+	}
+	return LightDrawAllForStaticPresentation(lights.data(), static_cast<UINT32>(count)) != FALSE;
 }
 
 namespace

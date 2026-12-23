@@ -975,7 +975,7 @@ FullEngineCoopClientResult FullEngineCoopClient::fail(
 	campaignGroups_ = {}; campaignTeam_ = {}; campaignMap_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
-	revealedRooms_ = {};
+	revealedRooms_ = {}; lamps_ = {};
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
@@ -1097,7 +1097,7 @@ void FullEngineCoopClient::clearCredentials() noexcept
 	campaignGroups_ = {}; campaignTeam_ = {}; campaignMap_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
-	revealedRooms_ = {};
+	revealedRooms_ = {}; lamps_ = {};
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
@@ -1177,7 +1177,7 @@ void FullEngineCoopClient::clearConnectionState() noexcept
 	campaignGroups_ = {}; campaignTeam_ = {}; campaignMap_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
-	revealedRooms_ = {};
+	revealedRooms_ = {}; lamps_ = {};
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
@@ -1431,6 +1431,27 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveRevealedRooms(const std:
 		 (candidate.revision == revealedRooms_.revision && !SameCoopRevealedRoomsContent(candidate, revealedRooms_)))))
 		return fail(FullEngineCoopClientResult::InvalidMessage);
 	revealedRooms_ = candidate;
+	return FullEngineCoopClientResult::Success;
+}
+
+const CoopLamps* FullEngineCoopClient::lamps() const noexcept
+{
+	return lamps_.sessionEpoch == sessionEpoch_ && lamps_.revision ? &lamps_ : nullptr;
+}
+
+FullEngineCoopClientResult FullEngineCoopClient::receiveLamps(const std::uint8_t* bytes, std::size_t size) noexcept
+{
+	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_ ||
+		(state_ != FullEngineCoopClientState::AwaitingBaseline && state_ != FullEngineCoopClientState::Active &&
+		 state_ != FullEngineCoopClientState::ResyncRequired && state_ != FullEngineCoopClientState::Retiring))
+		return FullEngineCoopClientResult::InvalidState;
+	CoopLamps candidate;
+	// Revisions only move forward; an equal revision must carry equal lamps.
+	if (!DecodeCoopLamps(bytes, size, candidate) || candidate.sessionEpoch != sessionEpoch_ ||
+		(lamps_.sessionEpoch == sessionEpoch_ && (candidate.revision < lamps_.revision ||
+		 (candidate.revision == lamps_.revision && !SameCoopLampsContent(candidate, lamps_)))))
+		return fail(FullEngineCoopClientResult::InvalidMessage);
+	lamps_ = candidate;
 	return FullEngineCoopClientResult::Success;
 }
 

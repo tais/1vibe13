@@ -5,6 +5,7 @@
 #include "FullEngineCoopClientPresentationMapPlan.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
+#include <Multiplayer/CoopLamps.h>
 #include <Multiplayer/CoopRevealedRooms.h>
 
 #include <cstdint>
@@ -25,6 +26,8 @@ struct FullEngineCoopClientPresentationWorldCommit
 	// The rooms the team has looked into, already bound to this world; null
 	// while the server's record is not here yet.
 	const CoopSession::CoopRevealedRooms* revealedRooms = nullptr;
+	// The lamps that burn, likewise.
+	const CoopSession::CoopLamps* lamps = nullptr;
 };
 
 class FullEngineCoopClientPresentationWorldAdapter
@@ -52,6 +55,9 @@ public:
 	// its own message, so it may change without a new snapshot revision.
 	virtual bool revealRooms(
 		const CoopSession::CoopRevealedRooms& rooms) noexcept = 0;
+	// Lights the drawn world with the lamps that burn, and no others.
+	virtual bool synchronizeLamps(
+		const CoopSession::CoopLamps& lamps) noexcept = 0;
 	// Idempotent rollback for complete and partially completed operations.
 	virtual void teardown() noexcept = 0;
 };
@@ -110,6 +116,7 @@ private:
 	std::uint64_t observedTurnSerial_ = 0;
 	std::uint64_t materializedRevision_ = 0;
 	std::uint64_t revealedRoomsRevision_ = 0;
+	std::uint64_t lampsRevision_ = 0;
 	FullEngineCoopClientPresentationWorldResult result_ =
 		FullEngineCoopClientPresentationWorldResult::Waiting;
 	bool mapIdentityVerified_ = false;

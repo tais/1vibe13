@@ -818,6 +818,10 @@ static void CompileWorldTerrainIDs( void )
 			{	// Try terrain instead!
 				pNode = GetMapElement( sGridNo ).pLandHead;
 			}
+			if (pNode == NULL)
+			{	// A presentation world can have a tile without land.
+				continue;
+			}
 			pTileElement = &(gTileDatabase[ pNode->usIndex ]);
 			if (pTileElement->ubNumberOfTiles > 1)
 			{
@@ -3502,6 +3506,32 @@ BOOLEAN PrepareWorldForStaticPresentation(
 
 	guiStaticPresentationWorldTileCount = tileCount;
 	gfStaticPresentationWorldPrepared = TRUE;
+	return TRUE;
+}
+
+
+BOOLEAN RunWithMovementCostsForStaticPresentation( void ( *pRun )( void * ), void *pContext )
+{
+	if ( pRun == NULL || !IsWorldPreparedForStaticPresentation() || gpWorldLevelData == NULL )
+	{
+		return FALSE;
+	}
+	// A wall also marks the tiles around its own. On the edge of the map those
+	// lie outside it, so there is room for them on both sides.
+	const UINT32 uiMargin = 2 * static_cast<UINT32>( WORLD_COLS ) + 2;
+	UINT8 ( * const pCosts )[MAXDIR][2] = static_cast<UINT8 ( * )[MAXDIR][2]>( MemAlloc(
+		( guiStaticPresentationWorldTileCount + 2 * uiMargin ) * MAXDIR * 2 ) );
+	if ( pCosts == NULL )
+	{
+		return FALSE;
+	}
+	memset( pCosts, 0, ( guiStaticPresentationWorldTileCount + 2 * uiMargin ) * MAXDIR * 2 );
+	UINT8 ( * const pPrevious )[MAXDIR][2] = gubWorldMovementCosts;
+	gubWorldMovementCosts = pCosts + uiMargin;
+	CompileWorldMovementCosts();
+	pRun( pContext );
+	gubWorldMovementCosts = pPrevious;
+	MemFree( pCosts );
 	return TRUE;
 }
 

@@ -13753,6 +13753,35 @@ came back saw the same rooms open. The screenshots show the inside of the house.
 
 The roofs themselves are shown with stock's Tab: see "Roofs, and sectors on raised ground".
 
+### At night the towns were dark
+
+The client darkened its world with the hour and drew no lamp: a town at night was as black as a field. In stock 113 of
+the game's 261 maps have lamps, 5037 in all. Most burn from nine in the evening to seven in the morning, some only until
+midnight, and those in basements always. San Mona (C5) has 65 for the night and 31 for the evening.
+
+Light is no decoration in JA2: who stands in it is seen from further away, and the server reckons with that. The
+players could not see it.
+- **Record:** `coop.lamps` (`Multiplayer/CoopLamps.h`), modelled on the seen rooms: the world it speaks for, the light
+  files in use by name (at most 32) and every lamp that burns (at most 1024; the game's own maps have at most 211):
+  column, row, file, and whether it lights roofs only. 40 bytes, 32 per file, 8 per lamp. More lamps than that mark the
+  record unavailable: the world keeps the sky's light.
+- **Server:** `CaptureDedicatedCoopLamps` reads stock's light sprites and changes nothing. Lamps, break lights, flares
+  and fires are in; a merc's own light (stock's option, off by default) and the flash of a shot, tracer or explosion are
+  not. Those flashes now carry the mark `LIGHT_FLASH`, or every shot at night would send the list twice.
+- **Client:** `LightDrawAllForStaticPresentation` starts from the sky's light and draws exactly the lamps of the list with
+  stock's own `LightDraw`, so walls, windows and closed doors stop the light as in stock. That code asks the movement
+  costs where a wall stands. A client has none, so `RunWithMovementCostsForStaticPresentation` works them out for the
+  moment of drawing and throws them away. The lamps are drawn again when the list or the sky changes.
+- **As in stock** a door that opens lets no light through until something else changes the lamps nearby.
+
+Tests: `coop_lamps` (record), `native_coop_exit_grid` (the server's capture), `full_engine_coop_client` and
+`full_engine_coop_admission_listener` (receipt and sending), `full_engine_coop_client_presentation_world_host` (when the
+list is applied), `static_presentation_world_lifecycle` (light on land and on roofs, through an open door and not through
+a wall or a closed one, darker and lighter skies, and nothing left behind). Installed: `full_engine_coop_installed_lamps.py`,
+which compares the shade of every tile's land and roof on the server and both clients. In San Mona 96 lamps went on by themselves
+at nine and lit 5109 tiles. All 25600 tiles were then the same on the server and both clients, as they were with a flare burning
+and for a client that was killed and came back. So they were in Drassen's mine (57 lamps, on raised ground).
+
 ### Loot on tables and in open containers
 
 Only what lay on the ground under a merc's own feet could be taken. A9 alone has items on tables and in crates that no
@@ -14089,3 +14118,12 @@ their whole squad, when they have to hire somebody before anything can go on.
 Tests: `coop_campaign_time`, `native_campaign_time_controls` (both reasons from stock's own checks) and
 `full_engine_coop_client_campaign_action_input` (`MapTimeRefused`). Installed: `full_engine_coop_installed_after_defeat.py` loses the
 whole squad, presses Space on the map, reads the box and hires.
+
+### Shots miss more often than the shown chance says
+
+Over about 500 shots in unscripted battles with a shown chance of 10 to 59%, the players hit one in five where the cursor promised
+one in three. This is JA2's own doing, not co-op's: with `INACCURATE_CTH_READOUT` on, as in the game's settings, a merc of little
+experience reads the chance in big steps, so 28% can be shown as 50%. A throwaway server that wrote down each shot's real chance and
+roll showed, for ten shots of one battle, that the chance worked out for the cursor before that rounding is exactly the one the shot
+is fired with, and that every roll below it struck. In those ten the cursor promised 4.4 hits and the real chances 3.2; three
+struck. Cover, which the number leaves out as in stock, can add to the difference. Nothing was changed.

@@ -61,6 +61,7 @@ class RenderPaletteBank;
 #define	MERC_LIGHT			0x0040
 #define		LIGHT_PRIMETIME			0x0080		// light turns goes on in evening, turns off at bedtime.
 #define		LIGHT_NIGHTTIME			0x0100		// light stays on when dark outside
+#define		LIGHT_FLASH				0x0200		// a shot, tracer or explosion: gone again in a moment
 
 
 #define		COLOR_RED						162
@@ -120,6 +121,17 @@ BOOLEAN		LightSetBaseLevel(UINT8 iIntensity);
 // Unlike LightSetBaseLevel, this never recreates personal lights or renders
 // local light sprites.
 BOOLEAN		LightSetBaseLevelForStaticPresentation(UINT8 iIntensity);
+// A light of a presentation world: its file, as LightSpriteCreate takes it, the
+// tile it stands on, and whether it lights roofs only.
+typedef struct {
+					const CHAR8	*pName;
+					INT16		iX, iY;
+					BOOLEAN	fOnRoof;
+			} STATIC_PRESENTATION_LIGHT;
+// Draws exactly these lights over the ambient, and no others. Walls, windows and
+// closed doors stop them as in a loaded world. A light whose file is missing is
+// left out. Keeps no light sprite.
+BOOLEAN		LightDrawAllForStaticPresentation(const STATIC_PRESENTATION_LIGHT *pLights, UINT32 uiLights);
 // Adds a light value to all tiles
 BOOLEAN		LightAddBaseLevel(UINT32 uiLightType, UINT8 iIntensity);
 // Subtracts a light value from all tiles

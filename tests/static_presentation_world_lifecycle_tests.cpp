@@ -5,6 +5,7 @@
 #include "types.h"
 #include "Buildings.h"
 #include "FileMan.h"
+#include "Isometric Utils.h"
 #include "FullEngineCoopClientPresentationStaticGeometry.h"
 #include "MemMan.h"
 #include "PATHAI.H"
@@ -31,6 +32,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <memory>
+#include <utility>
 #include <vector>
 
 // The application shell normally owns these. This focused executable links
@@ -274,6 +277,73 @@ std::vector<std::uint32_t> CaptureStaticGeometryCells()
 	return values;
 }
 
+// One lamp just east of a tile with land, a roof and a structure, and a light
+// file that reaches one tile west.
+struct LampFixture
+{
+	LampFixture(FullEngineCoopClientPresentationStaticGeometry& world, INT32 grid) :
+		piece(StructureOn(grid)), lamps(std::make_unique<CoopSession::CoopLamps>()), world_(world), grid_(grid)
+	{
+		static LIGHT_NODE nodes[] = {{0, 0, 0, 6}, {-1, 0, 0, 5}};
+		static UINT16 rays[] = {0, 1, LIGHT_NEW_RAY};
+		static CHAR8 name[] = "TEST.LHT";
+		pLightList[File] = nodes; usTemplateSize[File] = 2;
+		pLightRayList[File] = rays; usRaySize[File] = 3;
+		pLightNames[File] = name;
+		lamps->shapeCount = 1; lamps->count = 1;
+		std::strcpy(lamps->shapes[0].data(), "test.lht");
+		lamps->lamps[0] = {static_cast<std::uint16_t>(grid % WORLD_COLS + 1), static_cast<std::uint16_t>(grid / WORLD_COLS), 0, false};
+		if (piece) { flags_ = piece->fFlags; orientation_ = piece->ubWallOrientation; }
+	}
+	~LampFixture()
+	{
+		if (piece) { piece->fFlags = flags_; piece->ubWallOrientation = orientation_; }
+		pLightList[File] = nullptr; pLightRayList[File] = nullptr; pLightNames[File] = nullptr;
+		usTemplateSize[File] = usRaySize[File] = 0;
+	}
+	LampFixture(const LampFixture&) = delete;
+	LampFixture& operator=(const LampFixture&) = delete;
+	// What stands on the tile's east side.
+	void stands(UINT32 flags)
+	{
+		if (piece) { piece->fFlags = STRUCTURE_BASE_TILE | flags; piece->ubWallOrientation = OUTSIDE_TOP_RIGHT; }
+	}
+	bool drawn() { return world_.synchronizeLamps(*lamps) == FullEngineCoopClientPresentationStaticGeometryResult::Success; }
+	bool shades(int land, int roof) const
+	{
+		const auto& cell = GetMapElement(grid_);
+		return cell.pLandHead->ubShadeLevel == land && cell.pRoofHead->ubShadeLevel == roof;
+	}
+
+	STRUCTURE* const piece;
+	const std::unique_ptr<CoopSession::CoopLamps> lamps;
+
+private:
+	// The one that stands there, or a new one for the tile's own picture.
+	static STRUCTURE* StructureOn(INT32 grid)
+	{
+		static DB_STRUCTURE definition{};
+		static DB_STRUCTURE_REF reference{};
+		static DB_STRUCTURE_TILE tile{};
+		static DB_STRUCTURE_TILE* tiles[] = {&tile};
+		definition.ubHitPoints = 100;
+		definition.ubNumberOfTiles = 1;
+		definition.fFlags = STRUCTURE_GENERIC;
+		reference.pDBStructure = &definition;
+		reference.ppTile = tiles;
+		auto& cell = GetMapElement(grid);
+		if (cell.pStructureHead == nullptr && cell.pStructHead != nullptr)
+			AddStructureToWorld(grid, 0, &reference, cell.pStructHead);
+		return cell.pStructureHead;
+	}
+
+	static constexpr INT32 File = MAX_LIGHT_TEMPLATES - 1;
+	FullEngineCoopClientPresentationStaticGeometry& world_;
+	const INT32 grid_;
+	UINT32 flags_ = 0;
+	UINT8 orientation_ = 0;
+};
+
 void TestProductionStaticGeometryReplay()
 {
 	TrashStaticPresentationWorld();
@@ -339,10 +409,10 @@ void TestProductionStaticGeometryReplay()
 	const MAP_ELEMENT& first = GetMapElement(0);
 	Check(loaded ==
 		FullEngineCoopClientPresentationStaticGeometryResult::Success &&
-		geometry.loaded() && geometry.omittedMapLightSprites() &&
+		geometry.loaded() &&
 		IsWorldPreparedForStaticPresentation() &&
 		WORLD_ROWS == 1 && WORLD_COLS == 2,
-		"production replay commits exact authority dimensions and records omitted map lights");
+		"production replay commits exact authority dimensions");
 	Check(gTopLeftWorldLimitX == CELL_X_SIZE &&
 		gTopLeftWorldLimitY == (WORLD_ROWS / 2) * CELL_X_SIZE &&
 		gBottomRightWorldLimitX == WORLD_COLS * CELL_Y_SIZE &&
@@ -495,6 +565,38 @@ void TestProductionStaticGeometryReplay()
 				"no step into the movement costs for a door either");
 		}
 	}
+	// The lamps the authority says burn, drawn with stock's own light: tile 0
+	// lies west of a lamp on tile 1, and what stands between them stops it.
+	{
+		LampFixture fixture(geometry, 0);
+		Check(fixture.piece != nullptr && fixture.shades(8, 8), "the ground before any lamp is as dark as the authority's sky");
+		fixture.stands(STRUCTURE_GENERIC);
+		Check(fixture.drawn() && fixture.shades(3, 8), "a lamp lights the ground beside it and no roof");
+		Check(first.pLandHead->ubNaturalShadeLevel == 8 && fixture.drawn() && fixture.shades(3, 8),
+			"drawn again it is no brighter");
+		Check(geometry.synchronizeLighting(TacticalWorldLightingSnapshot{8}) ==
+				FullEngineCoopClientPresentationStaticGeometryResult::Success && fixture.shades(3, 8) &&
+			geometry.synchronizeLighting(TacticalWorldLightingSnapshot{12}) ==
+				FullEngineCoopClientPresentationStaticGeometryResult::Success && fixture.shades(7, 12) &&
+			geometry.synchronizeLighting(TacticalWorldLightingSnapshot{8}) ==
+				FullEngineCoopClientPresentationStaticGeometryResult::Success && fixture.shades(3, 8),
+			"the lamp keeps burning when the sky grows dark and light again");
+		auto& lamps = *fixture.lamps;
+		lamps.lamps[0].onRoof = true;
+		Check(fixture.drawn() && fixture.shades(8, 3), "a light on a roof lights roofs only");
+		lamps.lamps[0] = {1, 0, 1, false}; lamps.shapeCount = 2;
+		std::strcpy(lamps.shapes[1].data(), "nowhere.lht");
+		Check(fixture.drawn() && fixture.shades(8, 8), "a light file this game does not have is left out");
+		lamps.lamps[0] = {2, 0, 0, false};
+		Check(fixture.drawn() && fixture.shades(8, 8), "so is a lamp outside the map");
+		lamps.lamps[0] = {1, 0, 0, false};
+		Check(fixture.drawn() && fixture.shades(3, 8), "the lamp burns again");
+		fixture.stands(STRUCTURE_WALL);
+		Check(fixture.drawn() && fixture.shades(8, 8), "no light comes through a wall, not even on the edge of the map");
+		lamps.count = 0;
+		fixture.stands(STRUCTURE_GENERIC);
+		Check(fixture.drawn() && fixture.shades(8, 8), "and goes out");
+	}
 	Check(gubWorldMovementCosts == movementCostsBefore &&
 		guiPathingData == pathingDataBefore &&
 		gubGridNoMarkers == gridMarkersBefore &&
@@ -517,7 +619,9 @@ void TestProductionStaticGeometryReplay()
 		FullEngineCoopClientPresentationStaticGeometryResult::NotLoaded &&
 		geometry.synchronizeDoors({}) == FullEngineCoopClientPresentationStaticGeometryResult::NotLoaded,
 		"no roof, door or crate is touched without a loaded presentation world");
-	Check(!geometry.loaded() && !geometry.omittedMapLightSprites() &&
+	Check(geometry.synchronizeLamps({}) == FullEngineCoopClientPresentationStaticGeometryResult::NotLoaded &&
+		!LightDrawAllForStaticPresentation(nullptr, 0), "and no lamp is lit");
+	Check(!geometry.loaded() &&
 		!IsWorldPreparedForStaticPresentation() &&
 		GetMapElement(0).pLandHead == nullptr &&
 		gusWorldRoomInfo[0] == 0 && gusWorldRoomInfo[1] == 0 &&
@@ -543,6 +647,27 @@ void TestProductionStaticGeometryReplay()
 		GetMapElement(1).sHeight == 11 && ubAmbientLightLevel == 9,
 		"legacy UINT8 rooms replay alongside exact heights and authority ambient");
 	const auto legacyGeometry = CaptureStaticGeometryCells();
+	// Doors count for the light inside the map's border only, as in stock, so
+	// the one built tile moves to the middle of this full-sized world.
+	{
+		const INT32 middle = 80 * WORLD_COLS + 80;
+		std::swap(GetMapElement(0), GetMapElement(middle));
+		const auto height = GetMapElement(middle).sHeight;
+		GetMapElement(middle).sHeight = GetMapElement(middle + 1).sHeight;
+		{
+			LampFixture fixture(geometry, middle);
+			fixture.stands(STRUCTURE_WALL);
+			Check(GridNoOnVisibleWorldTile(middle) && fixture.piece != nullptr && fixture.drawn() && fixture.shades(9, 9),
+				"no light comes through a wall in the middle of the map");
+			fixture.stands(STRUCTURE_DOOR);
+			Check(fixture.drawn() && fixture.shades(9, 9), "nor through a closed door");
+			fixture.stands(STRUCTURE_DOOR | STRUCTURE_OPEN);
+			Check(fixture.drawn() && fixture.shades(4, 9), "through an open one it does");
+		}
+		DeleteStructureFromWorld(GetMapElement(middle).pStructureHead);
+		GetMapElement(middle).sHeight = height;
+		std::swap(GetMapElement(0), GetMapElement(middle));
+	}
 	geometry.teardown();
 
 	for (unsigned variant = 0; variant < 2; ++variant)

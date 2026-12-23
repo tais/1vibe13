@@ -672,6 +672,7 @@ BOOLEAN AdjustToNextAnimationFrame( TacticalActor *pSoldier )
 					return( TRUE );
 				}
 
+				LightSprites[pSoldier->renderState().muzzleFlashSprite()].uiFlags |= LIGHT_FLASH;
 				LightSpritePower(pSoldier->renderState().muzzleFlashSprite(), TRUE);
 				// Get one move forward
 				{
@@ -1170,6 +1171,7 @@ BOOLEAN AdjustToNextAnimationFrame( TacticalActor *pSoldier )
 					{
 						if ((pSoldier->renderState().muzzleFlashSprite() = LightSpriteCreate("L-R03.LHT", 0)) != -1)
 						{
+							LightSprites[pSoldier->renderState().muzzleFlashSprite()].uiFlags |= LIGHT_FLASH;
 							LightSpritePower(pSoldier->renderState().muzzleFlashSprite(), TRUE);
 
 							INT32	usNewGridNo;

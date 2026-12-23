@@ -42,6 +42,8 @@
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
+#include "full_engine_coop_installed_shades.h"
+
 #include <array>
 #include <cerrno>
 #include <charconv>
@@ -997,6 +999,22 @@ void ReplyExitGrids(std::uint64_t request) noexcept
 		std::fputs("]", stdout);
 	}
 	std::fputs("}", stdout); FlushReply();
+}
+
+// SHADES: writes how bright the client's drawn map is to shades.json in its run
+// root, and answers how many lamps the server says burn there.
+void ReplyShades(std::uint64_t request) noexcept
+{
+	FullEngineCoopClientPresentationView view;
+	const bool ready = GetFullEngineCoopClientRuntime().presentationView(view) && IsWorldPreparedForStaticPresentation();
+	const unsigned lamps = ready && view.lamps ? unsigned(view.lamps->count) : 0;
+	bool written = false;
+	try { written = ready && WriteInstalledShades("shades.json", lamps); }
+	catch (...) {}
+	std::printf("%s{\"request\":%llu,\"kind\":\"shades\",\"ready\":%s,\"bound\":%s,\"lamps\":%u}", ReplyPrefix,
+		static_cast<unsigned long long>(request), written ? "true" : "false",
+		ready && view.lamps ? "true" : "false", lamps);
+	FlushReply();
 }
 
 // The rooms of the client's drawn map: number, tiles, roof pieces drawn over
@@ -4909,6 +4927,12 @@ private:
 		{
 			if (!cursor.exhausted()) ReplyError(request, "EXIT_GRIDS takes only a request id");
 			else ReplyExitGrids(request);
+			return;
+		}
+		if (operation == "SHADES")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "SHADES takes only a request id");
+			else ReplyShades(request);
 			return;
 		}
 		if (operation == "ROOMS")

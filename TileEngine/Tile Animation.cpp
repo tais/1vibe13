@@ -348,6 +348,7 @@ ANITILE *CreateAnimationTile( ANITILE_PARAMS *pAniParams )
 			( pNewAniNode->lightSprite =
 				LightSpriteCreate( "L-R03.LHT", 0 ) ) != -1 )
 		{
+			LightSprites[ pNewAniNode->lightSprite ].uiFlags |= LIGHT_FLASH;
 			LightSpritePower( pNewAniNode->lightSprite, TRUE );
 			INT16 sXPos, sYPos;
 			ConvertGridNoToCenterCellXY( pAniParams->sGridNo, &sXPos, &sYPos );

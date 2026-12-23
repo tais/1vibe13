@@ -161,6 +161,9 @@ struct FullEngineCoopClientPresentationView
 	// The rooms whose roof is gone because the team looked into them, set under
 	// the same conditions. Null: the roofs stay as they are.
 	const CoopSession::CoopRevealedRooms* revealedRooms = nullptr;
+	// The lamps that burn in the server's world, set under the same conditions.
+	// Null: the light stays as it is.
+	const CoopSession::CoopLamps* lamps = nullptr;
 	std::array<TacticalEntityId,
 		CoopSession::MaximumCoopTacticalAssignedActors> assignedActors{};
 	std::size_t assignedActorCount = 0;
