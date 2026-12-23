@@ -3620,6 +3620,23 @@ void PollScenarioTrigger()
 		std::fflush(stdout);
 		return;
 	}
+	if (what == "feeble")
+	{
+		// Every creature here goes down at the first bullet that hits.
+		unsigned weakened = 0;
+		auto& repository = GetJa2SoldierRepository();
+		for (std::size_t slot = 0; slot < repository.capacity(); ++slot)
+		{
+			auto* const creature = repository.resolve(slot);
+			if (!creature || !creature->roster().active() || !creature->roster().inSector() || creature->roster().team() != CREATURE_TEAM ||
+				creature->vitals().health() <= OKLIFE) continue;
+			creature->vitals().health() = OKLIFE;
+			++weakened;
+		}
+		std::printf("[co-op entry test] scenario %u: feeble creatures=%u\n", consumed, weakened);
+		std::fflush(stdout);
+		return;
+	}
 	if (what == "shades")
 	{
 		unsigned lamps = 0;

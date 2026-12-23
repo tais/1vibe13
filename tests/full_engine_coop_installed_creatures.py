@@ -5,7 +5,7 @@ Two clients win the starter battle (seeded). The test host then makes Drassen th
 creature quest there with stock's own function and has stock's own event send five creatures to the
 mine's sector (D13) a few minutes later. --who says who is there: `militia` (twelve in each sector of
 the town), `nobody`, `squad` (the players' squad, with the server on the map) or `loaded` (the squad,
-with the sector loaded: the players fight the creatures, unseeded, and may lose). Then the players run
+with the sector loaded: the players shoot the creatures, who are weakened unless --strong). Then the players run
 the clock, and answer what they are asked. The probe passes when the campaign goes on; when it does
 not, it writes down what holds it up and whether the server can still stop and save.
 
@@ -45,6 +45,8 @@ def parse_arguments(argv=None):
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
     parser.add_argument("--timeout-seconds", type=float, default=240)
     parser.add_argument("--who", choices=("militia", "nobody", "squad", "loaded"), default="militia")
+    parser.add_argument("--strong", action="store_true", help="in the loaded sector: creatures as strong as stock's, "
+                        "who mostly win; otherwise the first bullet that hits one brings it down")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
@@ -143,6 +145,9 @@ def main(argv=None):
                 if time.monotonic() > until:
                     raise SmokeFailure("the creatures never fought the squad in the loaded sector")
                 time.sleep(0.5)
+            if not args.strong:
+                leg.settled()
+                arrange(leg, "feeble")
             leg.to_fight = 1  # a seeded win leaves creatures in the sector's count
             leg.win_here()
             print("The squad beat the creatures and went back to the map.", flush=True)

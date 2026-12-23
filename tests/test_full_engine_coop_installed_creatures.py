@@ -11,6 +11,7 @@ class CreatureProbeTests(unittest.TestCase):
         self.assertEqual(parse_arguments([]).who, "militia")
         for who in ("militia", "nobody", "squad", "loaded"):
             self.assertEqual(parse_arguments(["--who", who]).who, who)
+        self.assertFalse(parse_arguments([]).strong)
         for wrong in (["--who", "bloodcats"], ["--timeout-seconds", "0"], ["--timeout-seconds", "901"]):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 parse_arguments(wrong)

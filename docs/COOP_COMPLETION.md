@@ -14175,6 +14175,6 @@ quest and event. What the players then have, with nothing changed for it yet:
 - **Militia only** (`militia`): stock wants its autoresolve screen. The clock never runs again, and a stop of the server
   ends without a save ("auto resolve active").
 - **The squad there, the server on the map** (`squad`): stock wants its pre-battle screen. The same, with "native modal open".
-- **The squad in the loaded sector** (`loaded`): the fight comes and can be played. Both squads that fought it to a
-  finish or nearly so were beaten by the five creatures. After the defeat the server saved and went back to the map.
-  Not seen yet: a fight that was won. Stock's pause lock holds during it.
+- **The squad in the loaded sector** (`loaded`): the fight comes and can be played. Both squads that met creatures at full
+  strength (`--strong`) were beaten or nearly so. Against weakened ones the players won by shooting (6 turns, `loaded`). After a
+  win and after a defeat alike the server went back to the map and saved, and after the win the clock ran on.
