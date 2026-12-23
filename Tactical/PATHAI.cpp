@@ -4110,8 +4110,9 @@ INT32 FindTalkApproachGrid(TacticalActor& merc, INT32 npcGrid, UINT16 movementMo
 // Handle UI.cpp walks a merc there before opening it), found inside a probe
 // scope: no campaign random, and every borrowed path global comes back.
 // NOWHERE when the merc can't get there.
-INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction) noexcept
+INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction, INT32& walkCost) noexcept
 {
+	walkCost = 0;
 	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||
 		!guiPathingData || !pathQ || !trailTree)
 		return NOWHERE;
@@ -4121,6 +4122,9 @@ INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction) 
 		SimulationRandom probeRandom(0);
 		const PathProbeScope scope(merc, scratch.data(), probeRandom);
 		const INT32 grid = FindAdjacentGridEx(&merc, doorGrid, &direction, nullptr, FALSE, TRUE);
+		if (!TileIsOutOfBounds(grid) && grid != merc.position().gridNo())
+			walkCost = PlotPath(&merc, grid, NO_COPYROUTE, NO_PLOT, TEMPORARY, merc.movement().mode(),
+				NOT_STEALTH, FORWARD, merc.actionPoints().current());
 		return probeRandom.healthy() ? grid : NOWHERE;
 	}
 	catch (...) { return NOWHERE; }

@@ -159,12 +159,12 @@ public:
 			0, 2, 1, 1, 99, 17, 10};
 		return true;
 	}
-	DedicatedCoopLootApproach prepareLootApproach(TacticalEntityId actor, std::int32_t lootGrid,
+	DedicatedCoopApproach prepareLootApproach(TacticalEntityId actor, std::int32_t lootGrid,
 		std::uint16_t movementMode, MoveToGridCommand& command) const noexcept override
 	{
 		++lootApproachCalls;
 		lastLootApproachGrid = lootGrid;
-		if (lootApproachAnswer == DedicatedCoopLootApproach::Ready)
+		if (lootApproachAnswer == DedicatedCoopApproach::Ready)
 			command = MoveToGridCommand{actor, lootActionGrid, movementMode, false, false,
 				SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
 				TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
@@ -280,7 +280,7 @@ public:
 			: TacticalWorldObjectOperation::Close;
 		return true;
 	}
-	bool prepareDoorApproach(
+	DedicatedCoopApproach prepareDoorApproach(
 		TacticalEntityId actor,
 		TacticalWorldObjectId object,
 		bool desiredOpen,
@@ -290,11 +290,11 @@ public:
 		lastDoorActor = actor;
 		lastDoorObject = object;
 		lastDoorDesiredOpen = desiredOpen;
-		if (!doorApproachSucceeds) return false;
+		if (doorApproachAnswer != DedicatedCoopApproach::Ready) return doorApproachAnswer;
 		command = MoveToGridCommand{actor, 1450, 6, false, false, SimulationCommandSource::NetworkPeer,
 			TacticalMoveOrigin::TeamAwareUi, TacticalPendingActionPolicy::Clear,
 			TacticalCommandAuthorityPolicy::DedicatedCoop};
-		return true;
+		return DedicatedCoopApproach::Ready;
 	}
 	bool preparePickupWorldItem(TacticalEntityId actor, TacticalWorldItemId item,
 		std::uint16_t destination, std::uint64_t revision,
@@ -493,7 +493,7 @@ public:
 	bool attackPreparationSucceeds = true;
 	bool reloadPreparationSucceeds = true;
 	bool doorPreparationSucceeds = true;
-	bool doorApproachSucceeds = false;
+	DedicatedCoopApproach doorApproachAnswer = DedicatedCoopApproach::Refused;
 	mutable std::size_t doorApproachCalls = 0;
 	std::int32_t attackTargetGrid = 1300;
 	std::int8_t attackTargetLevel = 0;
@@ -511,7 +511,7 @@ public:
 	mutable std::size_t reloadPreparationCalls = 0;
 	bool firstAidPreparationSucceeds = true;
 	bool firstAidApproachSucceeds = false;
-	DedicatedCoopLootApproach lootApproachAnswer = DedicatedCoopLootApproach::Refused;
+	DedicatedCoopApproach lootApproachAnswer = DedicatedCoopApproach::Refused;
 	std::int32_t lootActionGrid = -1;
 	std::int32_t blockedMoveGrid = -1;
 	mutable std::size_t lootApproachCalls = 0;
@@ -1179,7 +1179,7 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		FakeLiveState looting;
 		looting.blockedMoveGrid = 1500;
 		looting.lootActionGrid = 1499;
-		looting.lootApproachAnswer = DedicatedCoopLootApproach::Ready;
+		looting.lootApproachAnswer = DedicatedCoopApproach::Ready;
 		FakeCommandService commands;
 		RecordingReceiptSink receipts;
 		DedicatedCoopTacticalHost host(looting, commands, receipts, CampaignPackageId, 4);
@@ -1196,7 +1196,7 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	{
 		FakeLiveState open;
 		open.lootActionGrid = 1499;
-		open.lootApproachAnswer = DedicatedCoopLootApproach::Ready;
+		open.lootApproachAnswer = DedicatedCoopApproach::Ready;
 		FakeCommandService commands;
 		RecordingReceiptSink receipts;
 		DedicatedCoopTacticalHost host(open, commands, receipts, CampaignPackageId, 4);
@@ -1206,17 +1206,17 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	}
 	FakeLiveState tiredLooter;
 	tiredLooter.blockedMoveGrid = 1500;
-	tiredLooter.lootApproachAnswer = DedicatedCoopLootApproach::TooFewPoints;
+	tiredLooter.lootApproachAnswer = DedicatedCoopApproach::TooFewPoints;
 	rejects(tiredLooter, Intent(1, MoveTacticalIntent{1500, 2, false}),
 		CoopTacticalIntentReceiptReason::NotEnoughPoints, "too few points for the walk and the pickup say so");
 	FakeLiveState walledLoot;
 	walledLoot.movePreparationSucceeds = false;
-	walledLoot.lootApproachAnswer = DedicatedCoopLootApproach::Ready;
+	walledLoot.lootApproachAnswer = DedicatedCoopApproach::Ready;
 	rejects(walledLoot, Intent(1, MoveTacticalIntent{1500, 2, false}),
 		CoopTacticalIntentReceiptReason::GameplayRejected, "a walk beside the loot that is refused too is refused plainly");
 	FakeLiveState backwards;
 	backwards.blockedMoveGrid = 1500;
-	backwards.lootApproachAnswer = DedicatedCoopLootApproach::Ready;
+	backwards.lootApproachAnswer = DedicatedCoopApproach::Ready;
 	rejects(backwards, Intent(1, MoveTacticalIntent{1500, 2, true}),
 		CoopTacticalIntentReceiptReason::GameplayRejected, "nobody walks backwards to loot");
 	CHECK(backwards.lootApproachCalls == 0, "and the loot is not looked at for it");
@@ -1488,7 +1488,7 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		FakeLiveState walking;
 		walking.doorPreparationSucceeds = false;
 		walking.doorActionPreparationSucceeds = false;
-		walking.doorApproachSucceeds = true;
+		walking.doorApproachAnswer = DedicatedCoopApproach::Ready;
 		FakeCommandService commands;
 		RecordingReceiptSink receipts;
 		DedicatedCoopTacticalHost host(walking, commands, receipts, CampaignPackageId, 4);
@@ -1507,14 +1507,21 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	FakeLiveState blockedWalk;
 	blockedWalk.doorPreparationSucceeds = false;
 	blockedWalk.doorActionPreparationSucceeds = false;
-	blockedWalk.doorApproachSucceeds = true;
+	blockedWalk.doorApproachAnswer = DedicatedCoopApproach::Ready;
 	blockedWalk.movePreparationSucceeds = false;
 	rejects(blockedWalk, Intent(1, DoorOpenCloseTacticalIntent{1400, 91, true}),
 		CoopTacticalIntentReceiptReason::GameplayRejected,
 		"a walk to the door that the move admission refuses is refused plainly");
+	FakeLiveState tiredWalk;
+	tiredWalk.doorPreparationSucceeds = false;
+	tiredWalk.doorActionPreparationSucceeds = false;
+	tiredWalk.doorApproachAnswer = DedicatedCoopApproach::TooFewPoints;
+	rejects(tiredWalk, Intent(1, DoorOpenCloseTacticalIntent{1400, 91, true}),
+		CoopTacticalIntentReceiptReason::NotEnoughPoints,
+		"a merc too tired for the walk and the opening hears just that");
 	FakeLiveState lockedNearby;
 	lockedNearby.doorPreparationSucceeds = false;
-	lockedNearby.doorApproachSucceeds = true;
+	lockedNearby.doorApproachAnswer = DedicatedCoopApproach::Ready;
 	rejects(lockedNearby, Intent(1, DoorOpenCloseTacticalIntent{1400, 91, true}),
 		CoopTacticalIntentReceiptReason::DoorLocked,
 		"a merc at a locked door gets stock's door menu, not a walk");

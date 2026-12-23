@@ -659,6 +659,11 @@ inline bool IsValidTacticalInterruptEligibility(
 		 actor.inSector && actor.team == turn.activeTeam);
 }
 
+// What the team sees in an open container: nothing, something a merc can take,
+// or only what co-op leaves where it is (money, load-bearing gear, a trap,
+// somebody's property).
+enum class TacticalContainerContents : std::uint8_t { None, Takeable, NotForCoop };
+
 // Public door state deliberately excludes lock, key, trap, perceived-state,
 // and structure-database details. baseGrid is the logical identity for the
 // current world generation; structureId is an ephemeral optimistic token that
@@ -668,7 +673,44 @@ struct TacticalDoorSnapshot
 	std::int32_t baseGrid = -1;
 	std::uint16_t structureId = 0;
 	bool open = false;
+	// A crate, locker or cupboard, not a door.
+	bool container = false;
+	TacticalContainerContents contents = TacticalContainerContents::None;
+
+	bool valid() const noexcept
+	{
+		return contents == TacticalContainerContents::None ||
+			(container && open && contents <= TacticalContainerContents::NotForCoop);
+	}
 };
+
+inline bool operator==(const TacticalDoorSnapshot& left, const TacticalDoorSnapshot& right) noexcept
+{
+	return left.baseGrid == right.baseGrid && left.structureId == right.structureId && left.open == right.open &&
+		left.container == right.container && left.contents == right.contents;
+}
+
+inline bool operator!=(const TacticalDoorSnapshot& left, const TacticalDoorSnapshot& right) noexcept
+{
+	return !(left == right);
+}
+
+// The door's state in one byte: bit 0 open, bit 1 a container, bits 2 and 3 its
+// contents. Other bits, and a state that cannot be, are refused.
+inline std::uint8_t PackTacticalDoorState(const TacticalDoorSnapshot& door) noexcept
+{
+	return static_cast<std::uint8_t>((door.open ? 1u : 0u) | (door.container ? 2u : 0u) |
+		(static_cast<unsigned>(door.contents) << 2));
+}
+
+inline bool UnpackTacticalDoorState(std::uint8_t state, TacticalDoorSnapshot& door) noexcept
+{
+	if (state > 15u) return false;
+	door.open = (state & 1u) != 0;
+	door.container = (state & 2u) != 0;
+	door.contents = static_cast<TacticalContainerContents>(state >> 2);
+	return door.valid();
+}
 
 enum class TacticalSnapshotCreateError
 {
@@ -726,7 +768,7 @@ public:
 				!IsValidTacticalInterruptEligibility(actor, turn))
 				return TacticalSnapshotCreateError::InvalidEntity;
 		for (const TacticalDoorSnapshot& door : doors)
-			if (!dimensions.contains(door.baseGrid) || door.structureId == 0)
+			if (!dimensions.contains(door.baseGrid) || door.structureId == 0 || !door.valid())
 				return TacticalSnapshotCreateError::InvalidDoor;
 
 		std::sort(actors.begin(), actors.end(),
@@ -806,7 +848,7 @@ public:
 				!IsValidTacticalInterruptEligibility(actor, turn))
 				return TacticalSnapshotCreateError::InvalidEntity;
 		for (const TacticalDoorSnapshot& door : doorScratch)
-			if (!dimensions.contains(door.baseGrid) || door.structureId == 0)
+			if (!dimensions.contains(door.baseGrid) || door.structureId == 0 || !door.valid())
 				return TacticalSnapshotCreateError::InvalidDoor;
 
 		std::sort(actorScratch.begin(), actorScratch.end(),
@@ -906,7 +948,7 @@ public:
 		for (std::size_t index = 0; index < doorScratch.size(); ++index)
 		{
 			const TacticalDoorSnapshot& door = doorScratch[index];
-			if (!dimensions.contains(door.baseGrid) || door.structureId == 0)
+			if (!dimensions.contains(door.baseGrid) || door.structureId == 0 || !door.valid())
 				return TacticalSnapshotCreateError::InvalidDoor;
 			if (index == 0) continue;
 			const std::int32_t previous = doorScratch[index - 1].baseGrid;

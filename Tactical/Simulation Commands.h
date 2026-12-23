@@ -6,6 +6,7 @@
 
 #include <Engine/Adapters/JA2/SimulationCommand.h>
 #include <Engine/Adapters/JA2/SimulationCommandExecutor.h>
+#include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 #include <Engine/Core/CommandProcessor.h>
 
 class GameContext;
@@ -217,6 +218,9 @@ struct TacticalCoopGroundItemCandidate
 bool CaptureCoopPickupGroundItem(TacticalEntityId actor, TacticalWorldItemId item,
 	TacticalCoopGroundItemCandidate& output) noexcept;
 
+// What the team sees in the open container on this ground tile.
+TacticalContainerContents CaptureCoopContainerContents(std::int32_t grid) noexcept;
+
 constexpr std::int32_t TacticalCoopNearbyLootRadius = 12;
 
 // Persistent, already-discovered loot within a same-floor Chebyshev radius.
@@ -287,11 +291,12 @@ bool PrepareAuthoritativeDoorOpenCloseCommand(
 	bool desiredOpen,
 	AuthoritativeDoorOpenCloseCommand& output) noexcept;
 
-// Stock's door click from afar (Handle UI.cpp, 11.9): a walk in the merc's
-// movement mode to the door's action tile, for a door on his level that is
-// not yet as wanted and that he does not stand at. Only the walk; the open or
-// close is asked for again on arrival, through the door seam above.
-bool PrepareDedicatedCoopDoorApproach(
+// Stock's click from afar on a door or a crate (Handle UI.cpp, 11.9): a walk in
+// the merc's movement mode to its action tile, when it is not yet as wanted and
+// the merc does not stand at it. As in stock, the points must do for the walk
+// and the opening together. Only the walk; the open or close is asked for again
+// on arrival, through the door seam above.
+DedicatedCoopApproach PrepareDedicatedCoopDoorApproach(
 	TacticalEntityId actor,
 	TacticalWorldObjectId object,
 	bool desiredOpen,
@@ -311,7 +316,7 @@ bool PrepareDedicatedCoopFirstAidApproach(
 // with somebody on it): the walk to stock's action tile beside it, when the
 // merc could take something there and can pay for the walk and the pickup
 // together. Only the walk; the client asks for the item once the merc is there.
-DedicatedCoopLootApproach PrepareDedicatedCoopLootApproach(
+DedicatedCoopApproach PrepareDedicatedCoopLootApproach(
 	TacticalEntityId actor,
 	std::int32_t lootGrid,
 	std::uint16_t movementMode,

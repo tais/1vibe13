@@ -2148,8 +2148,8 @@ FullEngineCoopClientItemHover ItemHover;
 FullEngineCoopClientItemWalk ItemWalk;
 
 // The tile a click at x, y means when it is about loot, for the cursor, the
-// hover and every click alike: a drawn loot marker first, then the table or
-// open container under the mouse with items on or in it, else the ground tile.
+// hover and every click alike: a drawn loot marker first, then the crate,
+// locker or table with items under the mouse, else the ground tile.
 std::int32_t LootTileMeant(const FullEngineCoopClientControllerView& view,
 	const FullEngineCoopClientPresentationClick& click, std::int32_t x, std::int32_t y) noexcept
 {
@@ -2157,22 +2157,35 @@ std::int32_t LootTileMeant(const FullEngineCoopClientControllerView& view,
 	if (click.hasLoot && Controller.nearbyLootHitCurrent(view, click.loot)) return click.loot.grid;
 	const auto* const owner = view.inventoryFor(Controller.selectedActor());
 	const std::int32_t columns = view.snapshot->dimensions().columns;
-	if (owner == nullptr || columns <= 0 || click.grid < 0) return click.grid;
+	if (columns <= 0 || click.grid < 0) return click.grid;
 	// Furniture reaches over the tiles behind it, three at most.
 	constexpr std::int32_t Reach = 3;
 	std::int32_t meant = click.grid, nearest = (Reach + 1) * (Reach + 1) * 2;
-	for (const auto& marker : owner->nearbyLoot)
-	{
-		const std::int32_t rows = marker.grid / columns - click.grid / columns;
-		const std::int32_t cols = marker.grid % columns - click.grid % columns;
+	const auto consider = [&](std::int32_t grid) noexcept {
+		const std::int32_t rows = grid / columns - click.grid / columns;
+		const std::int32_t cols = grid % columns - click.grid % columns;
 		const std::int32_t distance = rows * rows + cols * cols;
-		if (marker.level != 0 || (marker.height == 0 && !marker.inContainer) || rows < -Reach || rows > Reach ||
-			cols < -Reach || cols > Reach || distance >= nearest ||
-			!FullEngineCoopClientFurniturePictureAt(marker.grid, x, y)) continue;
+		if (rows < -Reach || rows > Reach || cols < -Reach || cols > Reach || distance >= nearest ||
+			!FullEngineCoopClientFurniturePictureAt(grid, x, y)) return;
 		nearest = distance;
-		meant = marker.grid;
-	}
+		meant = grid;
+	};
+	if (owner != nullptr)
+		for (const auto& marker : owner->nearbyLoot)
+			if (marker.level == 0 && (marker.height != 0 || marker.inContainer)) consider(marker.grid);
+	for (const TacticalDoorSnapshot& door : view.snapshot->doors())
+		if (door.container) consider(door.baseGrid);
 	return meant;
+}
+
+// The door or the crate that click means: a crate by its picture, a door by
+// its own tile.
+std::int32_t DoorTileMeant(const FullEngineCoopClientControllerView& view,
+	std::int32_t clicked, std::int32_t loot) noexcept
+{
+	const TacticalDoorSnapshot* const door =
+		view.snapshot != nullptr && loot >= 0 ? view.snapshot->findDoor(loot) : nullptr;
+	return door != nullptr && door->container ? loot : clicked;
 }
 
 // The same for the mouse; -1 off the map view or over a soldier.
@@ -2769,17 +2782,35 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			// Stock's door click: a door the merc stands at opens or closes; a
 			// locked one answers with the door menu (RefreshDoorMenu); a far one
 			// walks him there first (RefreshDoorArrival). A soldier under the
-			// mouse comes first, as in stock.
+			// mouse comes first, as in stock. A crate, locker or cupboard is one
+			// too, by its picture.
+			const std::int32_t doorTile = DoorTileMeant(view, click.grid, loot);
 			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
-				!ActorUnderMouse() && Controller.doorReachable(view, click.grid))
+				!ActorUnderMouse() && Controller.doorReachable(view, doorTile))
 			{
-				const bool atDoor = Controller.doorUsable(view, click.grid);
-				const TacticalDoorSnapshot* const door = view.snapshot->findDoor(click.grid);
-				const bool desiredOpen = door != nullptr && !door->open;
+				const bool atDoor = Controller.doorUsable(view, doorTile);
+				const TacticalDoorSnapshot door = *view.snapshot->findDoor(doorTile);
+				const bool desiredOpen = !door.open;
 				const TacticalEntityId merc = Controller.selectedActor();
-				if (Submit(Controller.clickDoor(view, click.grid), view))
+				// Stock takes what shows in an open container instead of closing it.
+				if (door.contents == TacticalContainerContents::NotForCoop)
 				{
-					PendingDoor = {view.outstandingCommandId, presentation.state.worldGeneration, click.grid,
+					ScreenFeedback(L"What is in there can't be taken in co-op yet.", nullptr);
+					continue;
+				}
+				if (door.contents == TacticalContainerContents::Takeable && EscortedPersonRefusesLoot()) continue;
+				if (Submit(Controller.clickDoor(view, doorTile), view))
+				{
+					// Only the walk to a crate can fail for want of a way there.
+					if (door.container && !atDoor) LootWalkCommand = view.outstandingCommandId;
+					// Too far away to see what is in it: the merc walks there and
+					// takes the top item (RefreshItemWalk).
+					if (door.contents == TacticalContainerContents::Takeable)
+					{
+						ItemWalk.arm(presentation.state.worldGeneration, merc, doorTile, view.outstandingCommandId);
+						continue;
+					}
+					PendingDoor = {view.outstandingCommandId, presentation.state.worldGeneration, doorTile,
 						static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event))};
 					PendingDoor.approach = !atDoor;
 					PendingDoor.desiredOpen = desiredOpen;
@@ -6107,9 +6138,10 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		doorPresentation.snapshot != nullptr)
 	{
 		const FullEngineCoopClientControllerView doorView = ControllerView(doorPresentation);
-		input.overUsableDoor = !ActorUnderMouse() && Controller.doorReachable(doorView, GridUnderMouse());
-		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();
 		const std::int32_t loot = LootTileUnderMouse(doorView);
+		input.overUsableDoor = !ActorUnderMouse() &&
+			Controller.doorReachable(doorView, DoorTileMeant(doorView, GridUnderMouse(), loot));
+		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();
 		input.overExitGrid = !ActorUnderMouse() && loot == GridUnderMouse() && ExitGridAt(doorPresentation, loot);
 		input.overItemsAtFeet = Controller.itemsAtFeet(doorView, loot);
 		input.handOverItems = Controller.itemsNearby(doorView, loot) &&

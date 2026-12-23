@@ -17,6 +17,15 @@ class ContainersProbeTests(unittest.TestCase):
                                                        "height": 25, "items": [201, 37]})
         self.assertIsNone(containers.parse_seed(LINE.replace("height=25", "height=-1")))
         self.assertIsNone(containers.parse_seed(""))
+        closed = LINE.replace("mode=table", "mode=closed").replace("height=25", "height=0").strip() + "; near=18147; room=60\n"
+        self.assertEqual((containers.parse_seed(closed)["mode"], containers.parse_seed(closed)["near"]), ("closed", 18147))
+
+    def test_only_a_crate_counts_as_one(self):
+        state = {"doors": [[18143, 5, True, False, 0], [18144, 6, True, True, 1], [18145, 7, False, True, 0]]}
+        self.assertIsNone(containers.crate_of(state, 18143))
+        self.assertEqual(containers.crate_of(state, 18144), (True, containers.TAKEABLE))
+        self.assertEqual(containers.crate_of(state, 18145), (False, 0))
+        self.assertIsNone(containers.crate_of({}, 18144))
 
     def test_what_the_merc_carries_and_sees(self):
         self.assertEqual(containers.carried(INVENTORY, [201, 37, 5]), [3, 1, 0])
@@ -40,7 +49,7 @@ class ContainersProbeTests(unittest.TestCase):
     def test_arguments(self):
         self.assertEqual(containers.parse_arguments([]).mode, "table")
         self.assertEqual(containers.parse_arguments(["--mode", "open"]).timeout_seconds, 240)
-        for wrong in (["--timeout-seconds", "0"], ["--mode", "closed"]):
+        for wrong in (["--timeout-seconds", "0"], ["--mode", "locked"]):
             with self.assertRaises(SystemExit):
                 containers.parse_arguments(wrong)
 

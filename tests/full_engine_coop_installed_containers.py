@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Installed loot on furniture: a click takes it from a table or an open container.
+"""Installed loot on furniture: a click takes it from a table or a container.
 
 Two clients win the starter battle (seeded) and stay in A9. The test host lays a
-first-aid kit and a knife on the nearest table (--mode table) or in the
-cupboard that stands open in room 28 (--mode open), through stock's own
-AddItemToPool. The merc's player then uses the mouse alone:
+first-aid kit and a knife on the nearest table (--mode table), in the cupboard
+that stands open in room 28 (--mode open) or in the nearest closed container a
+merc can walk to (--mode closed), through stock's own AddItemToPool. The merc's
+player then uses the mouse alone:
 
 1. The marker floats at the height of the furniture, so the ground tile under it
    is another one. The hand shows there at once, without stock's pause for loot
@@ -15,7 +16,16 @@ AddItemToPool. The merc's player then uses the mouse alone:
    item without a step.
 
 Afterwards nothing is left there for either player, and the merc carries exactly
-one more of each. Queued mouse input, not physical OS input or painted pixels.
+one more of each.
+
+With --mode closed the merc first walks into the crate's room, because neither
+client hears of a crate under a roof nobody has looked under. A click on the
+crate's picture, over another ground tile, then walks the merc up to it and opens
+it. Both clients draw it open and hear that it holds something to take. The merc
+takes both items without a step, and a last click closes the empty crate on both
+clients. Until it is open, nobody hears what lies in it.
+
+Queued mouse input, not physical OS input or painted pixels.
 """
 import argparse
 import json
@@ -39,9 +49,11 @@ from full_engine_coop_installed_process_smoke import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-SEEDED = re.compile(r"\[co-op entry test\] furniture loot seeded: mode=(table|open); actor=(\d+):(\d+); tile=(\d+); "
-                    r"action=(\d+); height=(\d+); items=(\d+),(\d+)")
+SEEDED = re.compile(r"\[co-op entry test\] furniture loot seeded: mode=(table|open|closed); actor=(\d+):(\d+); tile=(\d+); "
+                    r"action=(\d+); height=(\d+); items=(\d+),(\d+)(?:; near=(\d+))?")
 HANDS = (12, 13)        # FullEngineCoopClientCursor::Pickup, PickupCombat
+DOOR_HAND = (7,)        # FullEngineCoopClientCursor::Door
+TAKEABLE = 1            # TacticalContainerContents::Takeable
 HAND_WITHIN = 1.0       # seconds; stock's hand over the floor waits 1.5
 MARKER_RADIUS = 8       # tiles: near enough to see, and to walk with one click
 
@@ -51,7 +63,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--fixture-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_entry")
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
-    parser.add_argument("--mode", choices=("table", "open"), default="table")
+    parser.add_argument("--mode", choices=("table", "open", "closed"), default="table")
     parser.add_argument("--timeout-seconds", type=float, default=240)
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
@@ -64,9 +76,12 @@ def parse_seed(text):
     match = SEEDED.search(text)
     if not match:
         return None
-    values = [int(value) for value in match.groups()[1:]]
-    return {"mode": match.group(1), "actor": tuple(values[:2]), "tile": values[2], "action": values[3],
+    values = [int(value) for value in match.groups()[1:8]]
+    seed = {"mode": match.group(1), "actor": tuple(values[:2]), "tile": values[2], "action": values[3],
             "height": values[4], "items": values[5:]}
+    if match.group(9):
+        seed["near"] = int(match.group(9))
+    return seed
 
 
 def steps(columns, a, b):
@@ -103,14 +118,14 @@ def wait_marker(probe, guard, deadline, tile, wanted, what):
     raise SmokeFailure(f"{what}: {json.dumps(reply)[:600]}")
 
 
-def hand_at(probe, guard, deadline, point):
+def hand_at(probe, guard, deadline, point, hands=HANDS):
     """Seconds until the hand shows with the mouse on `point`."""
     started = time.monotonic()
     mouse_at(probe, guard, deadline, *point)
     seen = None
     while time.monotonic() - started < HAND_WITHIN:
         seen = cursor_of(probe, guard, deadline)
-        if seen in HANDS:
+        if seen in hands:
             return round(time.monotonic() - started, 2)
         time.sleep(0.05)
     raise SmokeFailure(f"the mouse on the furniture at {point} shows cursor {seen}, not the hand")
@@ -120,6 +135,110 @@ def clear_points(points, boxes, margin=4):
     """The points no drawn person covers: a person under the mouse comes before the furniture, as in stock."""
     grown = [(box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin) for box in boxes]
     return [point for point in points if not any(inside(point, box) for box in grown)]
+
+
+def crate_of(state, tile):
+    """(open, contents) of the crate the snapshot lists on `tile`, or None."""
+    for door in state.get("doors", []):
+        if door[0] == tile and door[3]:
+            return door[2], door[4]
+    return None
+
+
+def people_boxes(probe, guard, deadline, state):
+    drawn = [actor_screen(probe, guard, deadline, (actor["slot"], actor["inc"])) for actor in state["actors"]]
+    return [reply["box"] for reply in drawn if reply]
+
+
+def picture_of(probe, guard, deadline, tile):
+    return probe.receive(probe.send("PICTURE", tile), ("picture", "error"), deadline, guard)
+
+
+def picture_point(probe, guard, deadline, state, tile):
+    """A point on the crate's picture, over another ground tile and clear of people."""
+    picture = picture_of(probe, guard, deadline, tile)
+    points = clear_points(picture.get("points", []), people_boxes(probe, guard, deadline, state))
+    if not points:
+        raise SmokeFailure(f"no point on the crate's picture is clear of people: {picture}")
+    return points[len(points) // 2]
+
+
+def wait_crate(probes, guard, deadline, tile, wanted, what, within=60):
+    """Both states once both snapshots list the crate as `wanted` and both clients draw it so."""
+    until, seen, drawn = min(deadline, time.monotonic() + within), None, None
+    while time.monotonic() < until:
+        states = _states(probes, deadline, guard)
+        seen = [crate_of(state, tile) for state in states]
+        if all(crate == wanted for crate in seen) and not any(state["outstanding"] for state in states):
+            drawn = [picture_of(probe, guard, deadline, tile) for probe in probes]
+            if all(picture["found"] and picture["open"] == wanted[0] for picture in drawn):
+                return states, [picture["image"] for picture in drawn]
+        time.sleep(0.1)
+    raise SmokeFailure(f"{what}: the clients list {seen}, not {wanted}, and draw {drawn}; "
+                       f"receipts {[state.get('receipt') for state in states]}")
+
+
+def select_and_look(probe, guard, deadline, seed):
+    """Selects the merc by its face and looks at the furniture."""
+    portrait = probe.receive(probe.send("PORTRAIT_POINT", *seed["actor"]), ("portrait_point", "error"), deadline, guard)
+    if not portrait.get("found"):
+        raise SmokeFailure(f"the TEAM panel does not show the merc's face: {portrait}")
+    click(probe, guard, deadline, *portrait["point"], "LEFT")
+    wait_selected(probe, guard, deadline, lambda selected: selected == seed["actor"])
+    if not probe.receive(probe.send("CENTER", seed["tile"]), ("center", "error"), deadline, guard).get("centred"):
+        raise SmokeFailure("the camera could not look at the furniture")
+    time.sleep(0.5)
+
+
+def closed_crate(probes, guard, timeout, owner, seed, evidence):
+    """--mode closed: find the crate, open it, empty it, close it."""
+    deadline = time.monotonic() + timeout
+    probe, tile = probes[owner], seed["tile"]
+    states = _states(probes, deadline, guard)
+    columns = states[0]["columns"]
+    evidence["listed_before_the_room"] = [crate_of(state, tile) for state in states]
+    evidence["walked_near"] = walk_onto(probes, guard, owner, _actor(states[owner], seed["actor"]), [seed["near"]],
+                                        timeout, "the merc could not walk into the crate's room")
+    states, closed_images = wait_crate(probes, guard, deadline, tile, (False, 0), "the crate in the seen room")
+    marked = [inventory["actor"] for state in states for inventory in state["inventories"] if private_marker(inventory, tile)]
+    if marked:
+        raise SmokeFailure(f"mercs {marked} already see what lies in the closed crate")
+    before = carried(inventory_of(states[owner], seed["actor"]), seed["items"])
+    select_and_look(probe, guard, deadline, seed)
+
+    # One click on the picture: the walk, and the crate opens for both.
+    point = picture_point(probe, guard, deadline, states[owner], tile)
+    evidence["hand_after"] = [hand_at(probe, guard, deadline, point, DOOR_HAND)]
+    click(probe, guard, deadline, *point, "LEFT")
+    states, open_images = wait_crate(probes, guard, deadline, tile, (True, TAKEABLE), "the crate after one click")
+    beside = _actor(states[owner], seed["actor"])["grid"]
+    if steps(columns, beside, tile) not in ((0, 1), (1, 0)):
+        raise SmokeFailure(f"the merc opened the crate from tile {beside}, not from beside {tile}")
+    if any(shown == hidden for shown, hidden in zip(open_images, closed_images)):
+        raise SmokeFailure(f"the open crate still has the picture of the closed one: {closed_images}, {open_images}")
+    evidence["opened"] = {"from": seed["near"], "beside": beside, "images": [closed_images, open_images]}
+
+    # What lies in it, one click each, without a step.
+    for taken in (1, 2):
+        wait_marker(probe, guard, deadline, tile, lambda entry: entry["in_reach"], "the open crate shows nothing in reach")
+        point = picture_point(probe, guard, deadline, states[owner], tile)
+        evidence["hand_after"].append(hand_at(probe, guard, deadline, point))
+        click(probe, guard, deadline, *point, "LEFT")
+        states, now = wait_taken(probes, guard, deadline, owner, seed, before, taken)
+    if [after - old for after, old in zip(now, before)] != [1, 1]:
+        raise SmokeFailure(f"the merc carries {now} of {seed['items']}, {before} before: not one more of each")
+    states, _ = wait_crate(probes, guard, deadline, tile, (True, 0), "the emptied crate")
+
+    # An empty one closes again.
+    point = picture_point(probe, guard, deadline, states[owner], tile)
+    evidence["hand_after"].append(hand_at(probe, guard, deadline, point, DOOR_HAND))
+    click(probe, guard, deadline, *point, "LEFT")
+    states, images = wait_crate(probes, guard, deadline, tile, (False, 0), "the crate after the last click")
+    if images != closed_images or _actor(states[owner], seed["actor"])["grid"] != beside:
+        raise SmokeFailure(f"the closed crate looks different ({images}, {closed_images} before) or the merc moved")
+    evidence["closed_again"] = {"carried": now, "images": images}
+    return (f"one click on the closed crate on tile {tile} walked the merc from {seed['near']} to {beside} and opened it on "
+            f"both clients; two more took both items and a last one closed it again")
 
 
 def wait_taken(probes, guard, deadline, owner, seed, before, taken):
@@ -172,6 +291,7 @@ def main(argv=None):
         while not _secured_marker_sectors(server):
             if time.monotonic() > deadline:
                 raise SmokeFailure("the seeded A9 victory never secured the sector")
+            guard()
             time.sleep(0.2)
         wait_for_marker(server, "[co-op entry test] furniture loot seeded", timeout)
         seed = parse_seed(log_text(server))
@@ -181,6 +301,15 @@ def main(argv=None):
         deadline = time.monotonic() + timeout
         states = _states(probes, deadline, guard)
         columns = states[0]["columns"]
+        if args.mode == "closed":
+            owner = owner_of(states, seed["actor"])
+            evidence["owner"] = owner
+            done = closed_crate(probes, guard, timeout, owner, seed, evidence)
+            for client in clients:
+                supervisor.stop(client, expected_exit=0, timeout_seconds=30)
+            evidence["passed"] = True
+            print(f"PASS: {done}.", flush=True)
+            return 0
         if seed["height"] <= 0 or sorted(steps(columns, seed["action"], seed["tile"])) != [0, 1]:
             raise SmokeFailure(f"the seeded loot does not lie on furniture a merc stands beside: {seed}")
         owner = owner_of(states, seed["actor"])
@@ -196,14 +325,7 @@ def main(argv=None):
                                                 "no tile near the furniture could be reached")
             states = _states(probes, deadline, guard)
         start = _actor(states[owner], seed["actor"])["grid"]
-        portrait = probe.receive(probe.send("PORTRAIT_POINT", *seed["actor"]), ("portrait_point", "error"), deadline, guard)
-        if not portrait.get("found"):
-            raise SmokeFailure(f"the TEAM panel does not show the merc's face: {portrait}")
-        click(probe, guard, deadline, *portrait["point"], "LEFT")
-        wait_selected(probe, guard, deadline, lambda selected: selected == seed["actor"])
-        if not probe.receive(probe.send("CENTER", seed["tile"]), ("center", "error"), deadline, guard).get("centred"):
-            raise SmokeFailure("the camera could not look at the furniture")
-        time.sleep(0.5)
+        select_and_look(probe, guard, deadline, seed)
 
         # 1. The marker, the tile under it, and the hand.
         before = carried(inventory_of(states[owner], seed["actor"]), seed["items"])
@@ -229,8 +351,7 @@ def main(argv=None):
         # 3. The picture of the furniture, off the marker: the second item, no step.
         marker = wait_marker(probe, guard, deadline, seed["tile"], lambda entry: entry["in_reach"],
                              "the rest of the loot is not in reach of the merc beside it")
-        drawn = [actor_screen(probe, guard, deadline, (actor["slot"], actor["inc"])) for actor in states[owner]["actors"]]
-        boxes = [reply["box"] for reply in drawn if reply]
+        boxes = people_boxes(probe, guard, deadline, states[owner])
         points = clear_points(marker["picture"], boxes)
         evidence["picture"] = {"points": marker["picture"], "people": boxes, "clear": points}
         if not points:

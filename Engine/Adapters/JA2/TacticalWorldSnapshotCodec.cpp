@@ -298,14 +298,15 @@ void WriteDoor(BinaryWriter& writer, const TacticalDoorSnapshot& door)
 {
 	writer.writeI32(door.baseGrid);
 	writer.writeU16(door.structureId);
-	WriteBool(writer, door.open);
+	writer.writeU8(PackTacticalDoorState(door));
 }
 
 bool ReadDoor(BinaryReader& reader, TacticalDoorSnapshot& door)
 {
+	std::uint8_t state = 0;
 	return reader.readI32(door.baseGrid) &&
 		reader.readU16(door.structureId) && door.structureId != 0 &&
-		ReadBool(reader, door.open);
+		reader.readU8(state) && UnpackTacticalDoorState(state, door);
 }
 
 bool IsCanonical(const TacticalWorldSnapshot& snapshot)
@@ -331,7 +332,7 @@ bool IsCanonical(const TacticalWorldSnapshot& snapshot)
 	{
 		const TacticalDoorSnapshot& door = doors[index];
 		if (!snapshot.dimensions().contains(door.baseGrid) ||
-			door.structureId == 0)
+			door.structureId == 0 || !door.valid())
 			return false;
 		if (index != 0 &&
 			doors[index - 1].baseGrid >= door.baseGrid)

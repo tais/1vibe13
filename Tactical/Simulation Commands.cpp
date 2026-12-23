@@ -2289,6 +2289,7 @@ namespace
 			 TacticalActorRouteExecution::restsInStride(soldier));
 	}
 
+	// A door, or a crate, locker or cupboard: the same order opens both.
 	bool ResolveAuthoritativeDoorOpenClose(
 		const AuthoritativeDoorOpenCloseCommand& command,
 		TacticalActor*& soldier,
@@ -2329,11 +2330,12 @@ namespace
 
 		STRUCTURE* const resolvedStructure =
 			ResolveLiveWorldObject(command.object);
+		const bool container = IsWorkingContainer(resolvedStructure) != FALSE;
 		if (!resolvedStructure ||
 			FindBaseStructure(resolvedStructure) != resolvedStructure ||
 			resolvedStructure->sGridNo != command.object.grid ||
 			(resolvedStructure->fFlags & STRUCTURE_BASE_TILE) == 0 ||
-			(resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0 ||
+			(!container && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0) ||
 			(resolvedStructure->fFlags & STRUCTURE_SWITCH) != 0 ||
 			resolvedStructure->sCubeOffset != STRUCTURE_ON_GROUND ||
 			!resolvedStructure->pDBStructureRef ||
@@ -2350,7 +2352,9 @@ namespace
 			CaptureWorldObjectFingerprint(*resolvedStructure) !=
 				command.expectedObjectFingerprint)
 			return false;
-		if (const DOOR_STATUS* status =
+		// Only a door has a door status, and stock springs a container's trap
+		// only while its lock is locked.
+		if (const DOOR_STATUS* status = container ? nullptr :
 			GetDoorStatus(command.object.grid))
 		{
 			const bool open =
@@ -2362,11 +2366,16 @@ namespace
 		if (const DOOR* door =
 			FindDoorInfoAtGridNo(command.object.grid))
 		{
-			if (door->fLocked || door->ubTrapID != NO_TRAP ||
-				door->ubTrapLevel != 0)
+			if (door->fLocked || (!container &&
+				(door->ubTrapID != NO_TRAP || door->ubTrapLevel != 0)))
 				return false;
 		}
-		if (!IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid))
+		if (container ? !IsContainerVisibleToPlayerTeam(*resolvedStructure) :
+			!IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid))
+			return false;
+		// Stock takes what shows in an open container; only an empty one closes.
+		if (container && command.operation == TacticalWorldObjectOperation::Close &&
+			CaptureCoopContainerContents(command.object.grid) != TacticalContainerContents::None)
 			return false;
 		UINT8 direction = 0;
 		if (FindAdjacentGridEx(
@@ -4137,7 +4146,6 @@ namespace
 						value, soldier, structure, actionPointCost,
 						breathPointCost))
 					return CommandDisposition::Discard;
-				(void)structure;
 				(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
 				STRUCTURE* resultingBase = nullptr;
 				const bool desiredOpen = value.operation ==
@@ -4149,7 +4157,12 @@ namespace
 				// committed.
 				const UINT8 doorNoise =
 					DoorOpeningNoise(soldier, value.object.grid);
-				const ImmediateDoorOpenCloseResult changed =
+				const bool container = IsWorkingContainer(structure) != FALSE;
+				const ImmediateDoorOpenCloseResult changed = container ?
+					TryHandleContainerOpenCloseImmediately(
+						*soldier, value.object.grid,
+						value.object.structureId, desiredOpen,
+						resultingBase) :
 					TryHandleDoorOpenCloseImmediately(
 						*soldier, value.object.grid,
 						value.object.structureId, desiredOpen,
@@ -4167,6 +4180,9 @@ namespace
 						soldier->position().level(),
 						GetMapElement(soldier->position().gridNo()).ubTerrainID,
 						doorNoise, NOISE_CREAKING);
+				// Stock looks around after any door and after opening a container,
+				// not after closing one (Soldier Ani.cpp, codes 494 and 495).
+				if (container && !desiredOpen) return CommandDisposition::Applied;
 				HandleSight(
 					soldier,
 					SIGHT_LOOK | SIGHT_RADIO | SIGHT_INTERRUPT);
@@ -5134,6 +5150,30 @@ bool CaptureCoopNearbyLootItem(TacticalEntityId actor, TacticalWorldItemId item,
 	return true;
 }
 
+TacticalContainerContents CaptureCoopContainerContents(std::int32_t grid) noexcept
+{
+	ITEM_POOL* pool = nullptr;
+	if (TileIsOutOfBounds(grid) || static_cast<UINT32>(grid) >= GetWorldTileMapSize() ||
+		ContainerOnTile(grid, FIRST_LEVEL) != ItemTileContainer::Open ||
+		!GetItemPool(grid, &pool, FIRST_LEVEL)) return TacticalContainerContents::None;
+	const std::size_t maximum = std::min<std::size_t>(guiNumWorldItems, gWorldItems.size());
+	TacticalContainerContents contents = TacticalContainerContents::None;
+	for (std::size_t count = 0; pool != nullptr && ++count <= maximum; pool = pool->pNext)
+	{
+		if (pool->iItemIndex < 0 || static_cast<std::size_t>(pool->iItemIndex) >= maximum) break;
+		const WORLDITEM& lying = gWorldItems[pool->iItemIndex];
+		if (!lying.fExists || lying.bVisible != VISIBLE || lying.object.usItem == OWNERSHIP) continue;
+		WORLDITEM* item = nullptr;
+		ITEM_POOL* itemPool = nullptr;
+		std::uint64_t objectState = 0, poolState = 0;
+		if (CaptureOrdinaryGroundItemPool(GetJa2TacticalWorldItemDirectory().identity(
+				static_cast<std::uint32_t>(pool->iItemIndex)), item, itemPool, objectState, poolState))
+			return TacticalContainerContents::Takeable;
+		contents = TacticalContainerContents::NotForCoop;
+	}
+	return contents;
+}
+
 bool PrepareAuthoritativePickupWorldItemCommand(TacticalEntityId actor,
 	TacticalWorldItemId item, std::uint8_t destinationSlot,
 	AuthoritativePickupWorldItemCommand& output) noexcept
@@ -5521,27 +5561,34 @@ bool PrepareAuthoritativeDoorOpenCloseCommand(
 	return true;
 }
 
-bool PrepareDedicatedCoopDoorApproach(
+DedicatedCoopApproach PrepareDedicatedCoopDoorApproach(
 	TacticalEntityId actor,
 	TacticalWorldObjectId object,
 	bool desiredOpen,
 	MoveToGridCommand& output) noexcept
 {
 	if (!actor.valid() || object.grid < 0 || object.structureId == 0)
-		return false;
+		return DedicatedCoopApproach::Refused;
 	TacticalActor* const liveActor = ResolveLiveCommandActor(actor);
 	STRUCTURE* const liveStructure = ResolveLiveWorldObject(object);
-	if (!liveActor || !liveStructure || (liveStructure->fFlags & STRUCTURE_ANYDOOR) == 0 ||
-		((liveStructure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen)
-		return false;
+	if (!liveActor || !liveStructure || ((liveStructure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen ||
+		((liveStructure->fFlags & STRUCTURE_ANYDOOR) == 0 &&
+			!(IsWorkingContainer(liveStructure) && IsContainerVisibleToPlayerTeam(*liveStructure))))
+		return DedicatedCoopApproach::Refused;
 	UINT8 direction = 0;
-	const INT32 actionGrid = FindDoorActionGrid(*liveActor, object.grid, direction);
-	if (TileIsOutOfBounds(actionGrid) || actionGrid == liveActor->position().gridNo())
-		return false;
+	INT32 walk = 0;
+	const INT32 actionGrid = FindDoorActionGrid(*liveActor, object.grid, direction, walk);
+	if (TileIsOutOfBounds(actionGrid)) return DedicatedCoopApproach::Refused;
+	// Stock's check before the walk: the walk and the opening together
+	// (EnoughPoints is always true outside turn-based combat).
+	const INT32 cost = walk + GetAPsToOpenDoor(liveActor);
+	if (cost < 0 || cost > INT16_MAX || !EnoughPoints(liveActor, static_cast<INT16>(cost), 0, FALSE))
+		return DedicatedCoopApproach::TooFewPoints;
+	if (actionGrid == liveActor->position().gridNo()) return DedicatedCoopApproach::Refused;
 	output = MoveToGridCommand{actor, actionGrid, static_cast<std::uint16_t>(liveActor->movement().mode()), false, false,
 		SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
 		TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
-	return true;
+	return DedicatedCoopApproach::Ready;
 }
 
 bool PrepareDedicatedCoopFirstAidApproach(
@@ -5575,7 +5622,7 @@ bool PrepareDedicatedCoopFirstAidApproach(
 	return true;
 }
 
-DedicatedCoopLootApproach PrepareDedicatedCoopLootApproach(
+DedicatedCoopApproach PrepareDedicatedCoopLootApproach(
 	TacticalEntityId actor,
 	std::int32_t lootGrid,
 	std::uint16_t movementMode,
@@ -5584,7 +5631,7 @@ DedicatedCoopLootApproach PrepareDedicatedCoopLootApproach(
 	TacticalActor* const merc = ResolveLiveCommandActor(actor);
 	if (!merc || !CoopGroundProjectionActorReady(*merc) || !gubWorldMovementCosts || AM_AN_EPC(merc) ||
 		TileIsOutOfBounds(lootGrid) || static_cast<UINT32>(lootGrid) >= GetWorldTileMapSize() ||
-		ItemPoolWithinReach(merc, lootGrid)) return DedicatedCoopLootApproach::Refused;
+		ItemPoolWithinReach(merc, lootGrid)) return DedicatedCoopApproach::Refused;
 	// Only to something this merc could take there: the tile itself stays
 	// blocked for every other walk.
 	ITEM_POOL* pool = nullptr;
@@ -5594,24 +5641,24 @@ DedicatedCoopLootApproach PrepareDedicatedCoopLootApproach(
 	for (std::size_t count = 0; pool && !offered; pool = pool->pNext)
 	{
 		if (++count > maximum || pool->iItemIndex < 0 || static_cast<std::size_t>(pool->iItemIndex) >= maximum)
-			return DedicatedCoopLootApproach::Refused;
+			return DedicatedCoopApproach::Refused;
 		TacticalCoopGroundItemCandidate candidate;
 		offered = CaptureCoopNearbyLootItem(actor,
 			GetJa2TacticalWorldItemDirectory().identity(static_cast<std::uint32_t>(pool->iItemIndex)), candidate);
 	}
-	if (!offered) return DedicatedCoopLootApproach::Refused;
+	if (!offered) return DedicatedCoopApproach::Refused;
 	INT32 actionGrid = NOWHERE;
 	UINT16 cost = 0;
 	if (!FindItemPickupAction(*merc, lootGrid, actionGrid, cost) || actionGrid == merc->position().gridNo())
-		return DedicatedCoopLootApproach::Refused;
+		return DedicatedCoopApproach::Refused;
 	// Stock's check before the walk: the walk and the pickup together
 	// (EnoughPoints is always true outside turn-based combat).
 	if (cost > INT16_MAX || !EnoughPoints(merc, static_cast<INT16>(cost), 0, FALSE))
-		return DedicatedCoopLootApproach::TooFewPoints;
+		return DedicatedCoopApproach::TooFewPoints;
 	output = MoveToGridCommand{actor, actionGrid, movementMode, false, false,
 		SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
 		TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
-	return DedicatedCoopLootApproach::Ready;
+	return DedicatedCoopApproach::Ready;
 }
 
 SimulationCommandDomainError ValidateSimulationCommandDomain(

@@ -404,6 +404,46 @@ void TestProductionStaticGeometryReplay()
 			(GetMapElement(1).uiFlags & MAPELEMENT_REVEALED) == 0,
 			"a seen room loses its roof and no other room does");
 	}
+	// A crate shows open or closed as the authority has it; nothing else moves.
+	{
+		static DB_STRUCTURE definitions[2]{};
+		static DB_STRUCTURE_REF references[2]{};
+		static DB_STRUCTURE_TILE tile{};
+		static DB_STRUCTURE_TILE* tiles[] = {&tile};
+		for (int open = 0; open < 2; ++open)
+		{
+			definitions[open].ubHitPoints = 100;
+			definitions[open].ubNumberOfTiles = 1;
+			definitions[open].fFlags = STRUCTURE_OPENABLE | STRUCTURE_GENERIC | (open ? STRUCTURE_OPEN : 0);
+			definitions[open].bPartnerDelta = open ? -1 : 1;
+			references[open].pDBStructure = &definitions[open];
+			references[open].ppTile = tiles;
+		}
+		const INT32 grid = 1;
+		LEVELNODE* const box = GetMapElement(grid).pStructHead == nullptr ? AllocateNode() : nullptr;
+		Check(box != nullptr, "the crate has a tile of its own");
+		if (box != nullptr)
+		{
+			GetMapElement(grid).pStructHead = box;
+			box->usIndex = 40;
+			Check(AddStructureToWorld(grid, 0, &references[0], box) != FALSE, "a closed crate from the map file");
+			const auto shows = [&](std::vector<TacticalDoorSnapshot> doors) {
+				return geometry.synchronizeContainers(doors) ==
+					FullEngineCoopClientPresentationStaticGeometryResult::Success ? box->usIndex : 0;
+			};
+			const INT32 recompileBefore[] = {gsRecompileAreaTop, gsRecompileAreaLeft, gsRecompileAreaRight, gsRecompileAreaBottom};
+			Check(shows({{grid, 7, false, true}}) == 40 && shows({{grid, 7, true, false}}) == 40 && shows({}) == 40,
+				"as it is, for a door there, and for none it stays closed");
+			Check(shows({{0, 6, true, true}, {grid, 7, true, true}, {900, 8, true, true}}) == 41 && box->pStructureData != nullptr &&
+				(box->pStructureData->fFlags & STRUCTURE_OPEN) != 0 && shows({{grid, 7, true, true}}) == 41,
+				"opened by the authority it shows open, and a crate this map does not have is left out");
+			Check(shows({{grid, 8, false, true}}) == 40 && (box->pStructureData->fFlags & STRUCTURE_OPEN) == 0,
+				"and closed again");
+			Check(recompileBefore[0] == gsRecompileAreaTop && recompileBefore[1] == gsRecompileAreaLeft &&
+				recompileBefore[2] == gsRecompileAreaRight && recompileBefore[3] == gsRecompileAreaBottom,
+				"without a step into the movement costs");
+		}
+	}
 	Check(gubWorldMovementCosts == movementCostsBefore &&
 		guiPathingData == pathingDataBefore &&
 		gubGridNoMarkers == gridMarkersBefore &&
@@ -423,8 +463,9 @@ void TestProductionStaticGeometryReplay()
 
 	geometry.teardown();
 	Check(geometry.revealRooms({}) ==
-		FullEngineCoopClientPresentationStaticGeometryResult::NotLoaded,
-		"no roof is touched without a loaded presentation world");
+		FullEngineCoopClientPresentationStaticGeometryResult::NotLoaded &&
+		geometry.synchronizeContainers({}) == FullEngineCoopClientPresentationStaticGeometryResult::NotLoaded,
+		"no roof or crate is touched without a loaded presentation world");
 	Check(!geometry.loaded() && !geometry.omittedMapLightSprites() &&
 		!IsWorldPreparedForStaticPresentation() &&
 		GetMapElement(0).pLandHead == nullptr &&

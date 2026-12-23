@@ -103,6 +103,7 @@ private:
 	std::size_t maximumDoors_;
 	std::vector<TacticalActorSnapshot> actorScratch_;
 	std::vector<TacticalDoorSnapshot> doorScratch_;
+	std::vector<TacticalDoorSnapshot> containerScratch_;
 	bool integrityValid_ = true;
 	Ja2TacticalWorldCaptureFailure lastCaptureFailure_ =
 		Ja2TacticalWorldCaptureFailure::None;

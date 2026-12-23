@@ -212,6 +212,16 @@ public:
 					lightingResult);
 			return false;
 		}
+		const auto containerResult =
+			geometry_.synchronizeContainers(snapshot.doors());
+		if (containerResult !=
+			FullEngineCoopClientPresentationStaticGeometryResult::Success)
+		{
+			lastFailureDetail_ =
+				FullEngineCoopClientPresentationStaticGeometryResultName(
+					containerResult);
+			return false;
+		}
 		const auto result = actors_.materialize(snapshot);
 		if (result !=
 			FullEngineCoopClientPresentationActorProxyResult::Success)

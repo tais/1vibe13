@@ -1039,6 +1039,20 @@ int main(int argc, char** argv)
 				seen.groundItems[0].id == item && seen.groundItems[0].reach == CoopSession::CoopGroundReach::North &&
 				seen.nearbyLoot == (std::vector<CoopSession::CoopNearbyLootMarker>{{table, FIRST_LEVEL, true, 2, true}}),
 				"an open crate shows what it holds, and that it is north of the merc");
+			using Contents = TacticalContainerContents;
+			const auto holds = [&] { return CaptureCoopContainerContents(table); };
+			CHECK(holds() == Contents::Takeable, "everybody hears that something in it can be taken");
+			ResolveJa2TacticalWorldItem(item)->object[0]->data.bTrap = 1;
+			CHECK(holds() == Contents::NotForCoop, "or that nothing can be");
+			ResolveJa2TacticalWorldItem(item)->object[0]->data.bTrap = 0;
+			ResolveJa2TacticalWorldItem(item)->bVisible = HIDDEN_IN_OBJECT;
+			CHECK(holds() == Contents::None, "nobody hears of what the team has not seen");
+			ResolveJa2TacticalWorldItem(item)->bVisible = VISIBLE;
+			furnish(Crate);
+			CHECK(holds() == Contents::None, "nor of anything in a closed one");
+			furnish(Table);
+			CHECK(holds() == Contents::None, "and a table is no crate");
+			furnish(Crate | STRUCTURE_OPEN);
 			CHECK(prepared(item) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(item),
 				"and gives it");
 			// Blown up: what a closed crate held lies on the floor.
@@ -1131,7 +1145,7 @@ int main(int argc, char** argv)
 			const auto item = lay(FIRSTAIDKIT, 25, 0, 68);
 			stand(table - 4);
 			MoveToGridCommand walk{};
-			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Ready &&
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopApproach::Ready &&
 				walk.soldier == actorId && walk.destinationGrid == beside(WEST) && walk.movementMode == WALKING &&
 				walk.authority == TacticalCommandAuthorityPolicy::DedicatedCoop, "a click on a table walks the merc beside it");
 			INT32 actionGrid = NOWHERE;
@@ -1139,26 +1153,26 @@ int main(int argc, char** argv)
 			CHECK(FindItemPickupAction(actor, table, actionGrid, cost) && actionGrid == beside(WEST) && cost > 4,
 				"for the walk and the pickup together");
 			actor.actionPoints().current() = static_cast<INT16>(cost - 1);
-			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::TooFewPoints,
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopApproach::TooFewPoints,
 				"one point short of both is too few");
 			actor.actionPoints().current() = static_cast<INT16>(cost);
-			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Ready,
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopApproach::Ready,
 				"and exactly enough is enough");
 			stand(table - 4);
 			for (const UINT8 side : Sides) gubWorldMovementCosts[beside(side)][side][FIRST_LEVEL] = TRAVELCOST_WALL;
-			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Refused,
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopApproach::Refused,
 				"walled in on every side it cannot be reached");
 			for (const UINT8 side : Sides) gubWorldMovementCosts[beside(side)][side][FIRST_LEVEL] = TRAVELCOST_FLAT;
 			furnish(Crate);
-			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Refused,
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopApproach::Refused,
 				"nobody walks to what a closed crate holds");
 			furnish(Table);
 			stand(beside(EAST));
-			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Refused,
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopApproach::Refused,
 				"nor to what is already in reach");
 			remove(item);
 			stand(table - 4);
-			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopLootApproach::Refused,
+			CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == DedicatedCoopApproach::Refused,
 				"nor to an empty table");
 		}
 		furnish(0);

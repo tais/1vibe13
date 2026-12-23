@@ -225,6 +225,8 @@ def qualification_guard(server, clients, planned_reconnects=0):
             if ("[dedicated] native dialog requires handling:" in line or
                     "[states] Screen handler failed" in line):
                 raise SmokeFailure("dedicated native interaction failed: " + line)
+            if "[co-op entry test] FAIL:" in line:
+                raise SmokeFailure("the test host gave up: " + line)
         # A single reconnect may recover. Repeated immediate Ready/loss cycles
         # in both clients cannot qualify a stable shared campaign; keep the
         # ordinary checkpoint interval and preserve the failure for diagnosis.

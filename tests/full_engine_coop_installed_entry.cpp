@@ -59,6 +59,7 @@
 #include "Town Militia.h"
 #include "Player Command.h"
 #include "Keys.h"
+#include "TacticalActorRouteExecution.h"
 #include "End Game.h"
 #include "Explosion Control.h"
 #include "physics.h"
@@ -2655,6 +2656,65 @@ void PollFurnitureLootSeed()
 	}
 	if (!merc) return;
 	seeded = true;
+	// A closed crate, locker or cupboard: stock hides what is laid in it. `near`
+	// is a tile in its room from where the merc has yet to walk up to it.
+	if (std::strcmp(mode, "closed") == 0)
+	{
+		std::vector<std::pair<INT32, INT32>> boxes;
+		for (INT32 grid = 0; grid < WORLD_MAX; ++grid)
+		{
+			const STRUCTURE* const box = FindStructure(grid, STRUCTURE_OPENABLE);
+			const DOOR* const lock = FindDoorInfoAtGridNo(grid);
+			if (box && box->sGridNo == grid && IsWorkingContainer(box) && !(box->fFlags & STRUCTURE_OPEN) &&
+				!(lock && lock->fLocked))
+				boxes.emplace_back(PythSpacesAway(merc->position().gridNo(), grid), grid);
+		}
+		std::sort(boxes.begin(), boxes.end());
+		for (const auto& [distance, box] : boxes)
+		{
+			UINT8 direction = 0;
+			INT32 walk = 0, near_ = NOWHERE;
+			const INT32 action = FindDoorActionGrid(*merc, box, direction, walk);
+			std::printf("[co-op entry test] closed crate: tile=%d distance=%d action=%d walk=%d room=%u merc=%d\n", int(box),
+				int(distance), int(action), int(walk), unsigned(gusWorldRoomInfo[box]), int(merc->position().gridNo()));
+			if (TileIsOutOfBounds(action) || SpacesAway(action, box) != 1) continue;
+			for (INT32 row = -4; row <= 4 && near_ == NOWHERE; ++row)
+				for (INT32 column = -4; column <= 4 && near_ == NOWHERE; ++column)
+				{
+					const INT32 tile = box + row * WORLD_COLS + column;
+					if (!TileIsOutOfBounds(tile) && SpacesAway(tile, box) >= 3 &&
+						gusWorldRoomInfo[tile] == gusWorldRoomInfo[box] && WhoIsThere2(tile, 0) == NOBODY &&
+						TacticalActorRouteExecution::canBeginMoveToGrid(*merc, tile, WALKING, false)) near_ = tile;
+				}
+			if (near_ == NOWHERE) continue;
+			// What the map put in it goes, so that the count at the end is exact.
+			for (ITEM_POOL* pool = nullptr; GetItemPool(box, &pool, 0);)
+			{
+				const INT32 old = pool->iItemIndex;
+				std::printf("[co-op entry test] closed crate: held item %u, visible %d\n", unsigned(gWorldItems[old].object.usItem),
+					int(gWorldItems[old].bVisible));
+				if (!RemoveItemFromPool(box, old, 0)) { Finish(false, "closed crate fixture could not empty the crate"); return; }
+			}
+			const std::array<UINT16, 2> kinds{FIRSTAIDKIT, COMBAT_KNIFE};
+			for (const UINT16 kind : kinds)
+			{
+				OBJECTTYPE object;
+				INT32 item = -1;
+				if (!CreateItem(kind, 100, &object) || !AddItemToPoolAndGetIndex(box, &object, HIDDEN_IN_OBJECT, 0,
+					WORLD_ITEM_REACHABLE, 0, NOBODY, &item) || item < 0 || gWorldItems[item].bVisible == VISIBLE)
+				{ Finish(false, "closed crate fixture could not hide an item in the crate"); return; }
+			}
+			const auto id = GetJa2TacticalEntityId(*merc);
+			std::printf("[co-op entry test] furniture loot seeded: mode=closed; actor=%u:%u; tile=%d; action=%d; height=0; "
+				"items=%u,%u; near=%d; room=%u; distance=%d\n", unsigned(id.slot), unsigned(id.incarnation), int(box), int(action),
+				unsigned(kinds[0]), unsigned(kinds[1]), int(near_), unsigned(gusWorldRoomInfo[box]), int(distance));
+			std::fflush(stdout);
+			return;
+		}
+		std::fflush(stdout);
+		Finish(false, "closed crate fixture found no crate a merc can walk to");
+		return;
+	}
 	const bool cupboard = std::strcmp(mode, "open") == 0;
 	constexpr INT32 OpenCupboard = 18143;
 	std::vector<std::pair<INT32, INT32>> places;

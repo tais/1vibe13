@@ -29,7 +29,11 @@
 #include <Tactical/Interface.h>
 #include <Tactical/Animation Control.h>
 #include <TileEngine/Render Fun.h>
+#include <TileEngine/Isometric Utils.h>
+#include <TileEngine/renderworld.h>
+#include <TileEngine/structure.h>
 #include <TileEngine/worlddef.h>
+#include <TileEngine/worldman.h>
 #include <sgp/FileMan.h>
 #include <sgp/english.h>
 #include <sgp/input.h>
@@ -389,13 +393,14 @@ void ReplyState(std::uint64_t request) noexcept
 			actor.loadout.secondaryHand.ammunitionState && actor.loadout.secondaryHand.ammunitionCondition < 0
 				? "true" : "false");
 	}
-	// The replicated doors: base grid, structure and open.
+	// The replicated doors: base grid, structure, open, a container instead of a
+	// door, and what the team sees in it (TacticalContainerContents).
 	std::fputs("],\"doors\":[", stdout);
 	bool firstDoor = true;
 	for (const TacticalDoorSnapshot& door : snapshot.doors())
 	{
-		std::printf("%s[%d,%u,%s]", firstDoor ? "" : ",", door.baseGrid, static_cast<unsigned>(door.structureId),
-			door.open ? "true" : "false");
+		std::printf("%s[%d,%u,%s,%s,%u]", firstDoor ? "" : ",", door.baseGrid, static_cast<unsigned>(door.structureId),
+			door.open ? "true" : "false", door.container ? "true" : "false", static_cast<unsigned>(door.contents));
 		firstDoor = false;
 	}
 	std::fputs("]}", stdout);
@@ -3034,6 +3039,28 @@ void ReplyLootUi(std::uint64_t request) noexcept
 	FlushReply();
 }
 
+// The crate, locker or cupboard on this tile as the client draws it: open or
+// not, which picture, and points on it over another ground tile.
+void ReplyPicture(std::uint64_t request, std::int32_t grid) noexcept
+{
+	const STRUCTURE* const box = IsWorldPreparedForStaticPresentation() && !TileIsOutOfBounds(grid) ?
+		FindStructure(grid, STRUCTURE_OPENABLE) : nullptr;
+	const LEVELNODE* const node = box ? FindLevelNodeBasedOnStructure(grid, const_cast<STRUCTURE*>(box)) : nullptr;
+	std::printf("%s{\"request\":%llu,\"kind\":\"picture\",\"found\":%s,\"open\":%s,\"image\":%d,\"points\":[", ReplyPrefix,
+		static_cast<unsigned long long>(request), node ? "true" : "false",
+		box && (box->fFlags & STRUCTURE_OPEN) != 0 ? "true" : "false", node ? static_cast<int>(node->usIndex) : -1);
+	unsigned points = 0;
+	FullEngineCoopClientPresentationClick under;
+	for (std::int32_t y = gsVIEWPORT_WINDOW_START_Y; node && y < gsVIEWPORT_WINDOW_END_Y && points < 24; y += 5)
+		for (std::int32_t x = gsVIEWPORT_START_X; x < gsVIEWPORT_END_X && points < 24; x += 5)
+			if (FullEngineCoopClientFurniturePictureAt(grid, x, y) &&
+				ResolveFullEngineCoopClientPresentationClick(x, y, under) && !under.hasLoot && under.grid != grid &&
+				under.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
+				std::printf("%s[%d,%d]", points++ ? "," : "", x, y);
+	std::fputs("]}", stdout);
+	FlushReply();
+}
+
 struct InventoryUiObservation
 {
 	FullEngineCoopClientPresentationView presentation;
@@ -5049,6 +5076,15 @@ private:
 		{
 			if (!cursor.exhausted()) ReplyError(request, "LOOT_UI takes only a request id");
 			else ReplyLootUi(request);
+			return;
+		}
+		if (operation == "PICTURE")
+		{
+			std::string_view token;
+			std::uint64_t grid = 0;
+			if (!cursor.next(token) || !ParseInteger(token, grid) || !cursor.exhausted() || grid > 0x7fffffff)
+				ReplyError(request, "PICTURE takes a grid");
+			else ReplyPicture(request, static_cast<std::int32_t>(grid));
 			return;
 		}
 		if (operation == "ROSTER_CAPTURE")

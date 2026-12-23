@@ -1185,6 +1185,8 @@ BuildFullEngineCoopClientPassiveUiModel(
 				(index != 0 && snapshot.doors()[index - 1].baseGrid >=
 					door.baseGrid))
 				return Result::InvalidSnapshot;
+			// The map picture shows a crate itself; a mark is for doors only.
+			if (door.container) continue;
 			candidate.doors.push_back(
 				{door.baseGrid, door.structureId, door.open, false});
 		}

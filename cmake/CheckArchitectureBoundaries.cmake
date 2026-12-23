@@ -6991,8 +6991,10 @@ require_ordered_fragments(coop_stock_door_screen_source
   "void HandleDoorMenuClick(FullEngineCoopClientControllerView& view, std::int32_t x, std::int32_t y) noexcept"
   "if (!inside) Controller.cancelDoorSelection();"
   "else (void)Submit(Controller.submitDoorAction(view, action), view);"
-  "if (Submit(Controller.clickDoor(view, click.grid), view))"
-  "input.overUsableDoor = !ActorUnderMouse() && Controller.doorReachable(doorView, GridUnderMouse());"
+  "if (Submit(Controller.clickDoor(view, doorTile), view))"
+  "const std::int32_t loot = LootTileUnderMouse(doorView);"
+  "input.overUsableDoor = !ActorUnderMouse() &&"
+  "Controller.doorReachable(doorView, DoorTileMeant(doorView, GridUnderMouse(), loot));"
   "RefreshDoorMenu(presentation, view);")
 # 11.9: stock's door click from afar (Handle UI.cpp). The client clicks any
 # door on the merc's level; the server walks him to the door's action tile
@@ -7012,21 +7014,26 @@ require_ordered_fragments(coop_stock_door_screen_source
   "RefreshDoorArrival(presentation, view);"
   "if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Queued) return;"
   "else if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Applied && PendingDoor.approach)"
-  "!ActorUnderMouse() && Controller.doorReachable(view, click.grid))"
+  "const std::int32_t doorTile = DoorTileMeant(view, click.grid, loot);"
+  "!ActorUnderMouse() && Controller.doorReachable(view, doorTile))"
   "PendingDoor.approach = !atDoor;")
 file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_door_walk_up_command_source)
 require_ordered_fragments(coop_door_walk_up_command_source
   "The door walk-up must go to stock's action tile for a door that is not yet as wanted"
-  "bool PrepareDedicatedCoopDoorApproach("
-  "(liveStructure->fFlags & STRUCTURE_ANYDOOR) == 0 ||"
-  "((liveStructure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen)"
-  "const INT32 actionGrid = FindDoorActionGrid(*liveActor, object.grid, direction);"
-  "if (TileIsOutOfBounds(actionGrid) || actionGrid == liveActor->position().gridNo())"
+  "DedicatedCoopApproach PrepareDedicatedCoopDoorApproach("
+  "((liveStructure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen ||"
+  "((liveStructure->fFlags & STRUCTURE_ANYDOOR) == 0 &&"
+  "!(IsWorkingContainer(liveStructure) && IsContainerVisibleToPlayerTeam(*liveStructure))))"
+  "const INT32 actionGrid = FindDoorActionGrid(*liveActor, object.grid, direction, walk);"
+  "if (TileIsOutOfBounds(actionGrid)) return DedicatedCoopApproach::Refused;"
+  "const INT32 cost = walk + GetAPsToOpenDoor(liveActor);"
+  "return DedicatedCoopApproach::TooFewPoints;"
+  "if (actionGrid == liveActor->position().gridNo()) return DedicatedCoopApproach::Refused;"
   "TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};")
 file(READ "${SOURCE_ROOT}/Tactical/PATHAI.cpp" coop_door_walk_up_path_source)
 require_ordered_fragments(coop_door_walk_up_path_source
   "The door's action tile must be found inside the shared path probe scope"
-  "INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction) noexcept"
+  "INT32 FindDoorActionGrid(TacticalActor& merc, INT32 doorGrid, UINT8& direction, INT32& walkCost) noexcept"
   "const PathProbeScope scope(merc, scratch.data(), probeRandom);"
   "const INT32 grid = FindAdjacentGridEx(&merc, doorGrid, &direction, nullptr, FALSE, TRUE);"
   "bool FindBestPathForMoveAdmission(")
@@ -7389,7 +7396,10 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen's hand click on a pool farther away must walk there and pick up on arrival"
   "std::int32_t LootTileMeant(const FullEngineCoopClientControllerView& view,"
   "if (click.hasLoot && Controller.nearbyLootHitCurrent(view, click.loot)) return click.loot.grid;"
-  "!FullEngineCoopClientFurniturePictureAt(marker.grid, x, y)) continue;"
+  "!FullEngineCoopClientFurniturePictureAt(grid, x, y)) return;"
+  "if (marker.level == 0 && (marker.height != 0 || marker.inContainer)) consider(marker.grid);"
+  "if (door.container) consider(door.baseGrid);"
+  "return door != nullptr && door->container ? loot : clicked;"
   "return LootTileMeant(view, under, x, y);"
   "const std::int32_t grid = LootTileUnderMouse(view);"
   "if (validMode && Submit(Controller.moveToGrid(view, pool, movementMode), view))"
@@ -15334,6 +15344,7 @@ require_ordered_fragments(dedicated_live_client_passive_door_model_builder_slice
   "door.structureId == 0"
   "snapshot.doors()[index - 1].baseGrid >="
   "door.baseGrid"
+  "if (door.container) continue;"
   "candidate.doors.push_back("
   "door.baseGrid, door.structureId, door.open, false"
   "output = std::move(candidate)")
@@ -18282,12 +18293,19 @@ require_ordered_fragments(dedicated_live_snapshot_capture_slice
   "actorScratch_.push_back(projected)"
   "gpWorldLevelData"
   "doorScratch_.clear()"
+  "IsWorkingContainer(structure) &&"
+  "IsContainerVisibleToPlayerTeam(*structure))"
+  "container.contents = CaptureCoopContainerContents(grid);"
+  "containerScratch_.push_back(container);"
   "STRUCTURE_ANYDOOR"
   "STRUCTURE_SWITCH"
   "STRUCTURE_BASE_TILE"
   "IsJa2TacticalDoorVisibleToPlayerTeam(grid)"
   "doorScratch_.size() >= maximumDoors_"
   "doorScratch_.push_back(TacticalDoorSnapshot"
+  "if (doorScratch_.size() < maximumDoors_ &&"
+  "!std::binary_search("
+  "std::sort(doorScratch_.begin(), doorScratch_.end(), byGrid);"
   "TacticalWorldSnapshot::createReusableOrdered("
   "actorScratch_, doorScratch_, output"
   "maximumActors_, maximumDoors_")
@@ -18540,7 +18558,7 @@ foreach(dedicated_live_snapshot_v7_test_contract IN ITEMS
     "empty hand items require all-zero state"
     "zero door structure identity is rejected"
     "duplicate door base grid is rejected"
-    "noncanonical door open bit is rejected"
+    "a door state that cannot be is rejected"
     "changed[4] = version"
     "unknown baseline version has a distinct result"
     "TacticalWorldSnapshotDecodeResult::UnsupportedVersion"
@@ -21081,8 +21099,9 @@ require_ordered_fragments(dedicated_live_door_resolve_slice
   "IsAuthoritativeDoorActorEligible(*resolvedSoldier)"
   "CaptureWorldObjectActorStateFingerprint(*resolvedSoldier)"
   "ResolveLiveWorldObject(command.object)"
+  "const bool container = IsWorkingContainer(resolvedStructure) != FALSE;"
   "STRUCTURE_BASE_TILE"
-  "STRUCTURE_ANYDOOR"
+  "(!container && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0)"
   "STRUCTURE_SWITCH"
   "STRUCTURE_ON_GROUND"
   "NO_PARTNER_STRUCTURE"
@@ -21092,7 +21111,10 @@ require_ordered_fragments(dedicated_live_door_resolve_slice
   "door->fLocked"
   "door->ubTrapID != NO_TRAP"
   "door->ubTrapLevel != 0"
+  "container ? !IsContainerVisibleToPlayerTeam(*resolvedStructure)"
   "IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid)"
+  "command.operation == TacticalWorldObjectOperation::Close &&"
+  "CaptureCoopContainerContents(command.object.grid) != TacticalContainerContents::None)"
   "FindAdjacentGridEx("
   "direction != command.direction"
   "GetAPsToOpenDoor(resolvedSoldier)"
@@ -21137,18 +21159,52 @@ require_ordered_fragments(dedicated_live_simulation_execute_slice
   "ResolveAuthoritativeDoorOpenClose("
   "TacticalActorRouteExecution::endHaltedRoute(*soldier)"
   "DoorOpeningNoise(soldier, value.object.grid)"
+  "TryHandleContainerOpenCloseImmediately("
   "TryHandleDoorOpenCloseImmediately("
   "changed != ImmediateDoorOpenCloseResult::Applied"
   "return CommandDisposition::Discard"
   "DeductPoints("
   "if (doorNoise != 0)"
   "OurNoise("
+  "if (container && !desiredOpen) return CommandDisposition::Applied;"
   "HandleSight("
   "InitOpplistForDoorOpening()"
   "gubInterruptProvoker = soldier->identity().id()"
   "AllTeamsLookForAll(TRUE)"
   "HandleSystemNewAISituation(soldier, TRUE)"
   "return CommandDisposition::Applied")
+
+# A crate, locker or cupboard: stock's own change, for one that works, that no
+# roof hides and that is not locked. A client only changes its picture.
+extract_brace_bounded_slice(dedicated_live_handle_doors_code
+  "ImmediateDoorOpenCloseResult TryHandleContainerOpenCloseImmediately(\n\tTacticalActor& actor,\n\tINT32 baseGrid,\n\tstd::uint16_t expectedStructureId,\n\tbool desiredOpen,\n\tSTRUCTURE*& resultingBase) noexcept"
+  dedicated_live_immediate_container_slice
+  "Cannot bound native synchronous container helper")
+require_ordered_fragments(dedicated_live_immediate_container_slice
+  "Native synchronous container helper lost its preflight, stock's own change or the check after it"
+  "FindStructureByID(baseGrid, expectedStructureId)"
+  "if (!IsWorkingContainer(structure) || structure->sGridNo != baseGrid ||"
+  "if (lock && lock->fLocked) return ImmediateDoorOpenCloseResult::Rejected;"
+  "HandleStructChangeFromGridNo(&actor, baseGrid);"
+  "if (IsWorkingContainer(base) &&"
+  "return ImmediateDoorOpenCloseResult::Applied;"
+  "MarkJa2TacticalWorldIntegrityFailure()")
+file(READ "${SOURCE_ROOT}/TileEngine/structure.cpp" coop_container_structure_source)
+string(REPLACE "\r\n" "\n" coop_container_structure_source "${coop_container_structure_source}")
+require_ordered_fragments(coop_container_structure_source
+  "A container must be one that stock opens and closes, and a client must change only its picture"
+  "STRUCTURE * SwapStructureForPartnerForStaticPresentation( INT32 sGridNo, STRUCTURE * pStructure )"
+  "return( InternalSwapStructureForPartner( sGridNo, pStructure, FALSE, FALSE, FALSE ) );"
+  "BOOLEAN IsWorkingContainer( const STRUCTURE * pStructure )"
+  "( pStructure->fFlags & ( STRUCTURE_WALLSTUFF | STRUCTURE_SWITCH ) ) != 0 ||"
+  "( ( pPartner->fFlags ^ pStructure->fFlags ) & STRUCTURE_OPEN ) != 0 &&"
+  "FindStructure( pStructure->sGridNo, STRUCTURE_OPENABLE ) == pStructure );")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationStaticGeometry.cpp" coop_container_picture_source)
+require_ordered_fragments(coop_container_picture_source
+  "The client must show a container as the authority has it, and no door"
+  "FullEngineCoopClientPresentationStaticGeometry::synchronizeContainers("
+  "if (!door.container || TileIsOutOfBounds(door.baseGrid)) continue;"
+  "SwapStructureForPartnerForStaticPresentation(door.baseGrid, box)")
 
 extract_brace_bounded_slice(dedicated_live_handle_doors_code
   "ImmediateDoorOpenCloseResult TryHandleDoorOpenCloseImmediately(\n\tTacticalActor& actor,\n\tINT32 baseGrid,\n\tstd::uint16_t expectedStructureId,\n\tbool desiredOpen,\n\tSTRUCTURE*& resultingBase) noexcept"
@@ -21217,8 +21273,8 @@ require_ordered_fragments(dedicated_live_reload_host_translate_slice
   "if (payload.desiredOpen && DoorMenuOffered(*liveState_, intent.actor, door))"
   "reason = CoopTacticalIntentReceiptReason::DoorLocked;"
   "MoveToGridCommand approach{};"
-  "if (liveState_->prepareDoorApproach(intent.actor, door, payload.desiredOpen, approach) &&"
-  "approach.soldier == intent.actor &&"
+  "liveState_->prepareDoorApproach(intent.actor, door, payload.desiredOpen, approach);"
+  "if (answer == DedicatedCoopApproach::Ready && approach.soldier == intent.actor &&"
   "liveState_->canBeginMoveToGrid(intent.actor, approach.destinationGrid,"
   "command = approach;"
   "reason = CoopTacticalIntentReceiptReason::GameplayRejected;"
@@ -21269,8 +21325,8 @@ require_ordered_fragments(dedicated_live_door_controller_submit_slice
 foreach(dedicated_live_door_ui_contract IN ITEMS
     "Controller.selectingDoor()"
     "Controller.cancelDoorSelection()"
-    "!ActorUnderMouse() && Controller.doorReachable(view, click.grid)"
-    "Controller.clickDoor(view, click.grid)"
+    "!ActorUnderMouse() && Controller.doorReachable(view, doorTile)"
+    "Controller.clickDoor(view, doorTile)"
     "Controller.openDoorMenu(view, PendingDoor.grid)"
     "Controller.submitDoorAction(view, action)"
     "Locked door grid %d")

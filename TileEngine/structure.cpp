@@ -1360,7 +1360,8 @@ BOOLEAN DeleteStructureFromWorldForStaticPresentation(
 	return InternalDeleteStructureFromWorld( pStructure, FALSE );
 }
 
-static STRUCTURE * InternalSwapStructureForPartner( INT32 sGridNo, STRUCTURE * pStructure, BOOLEAN fFlipSwitches, BOOLEAN fStoreInMap )
+static STRUCTURE * InternalSwapStructureForPartner( INT32 sGridNo, STRUCTURE * pStructure, BOOLEAN fFlipSwitches, BOOLEAN fStoreInMap,
+	BOOLEAN fAllowMovementRecompile = TRUE )
 {
 	// switch structure
 	LEVELNODE *				pLevelNode;
@@ -1399,7 +1400,7 @@ static STRUCTURE * InternalSwapStructureForPartner( INT32 sGridNo, STRUCTURE * p
 	ubHitPoints = pBaseStructure->ubHitPoints;
 	sCubeOffset = pBaseStructure->sCubeOffset;
 	// delete the old structure and add the new one
-	if (DeleteStructureFromWorld( pBaseStructure ) == FALSE)
+	if (InternalDeleteStructureFromWorld( pBaseStructure, fAllowMovementRecompile ) == FALSE)
 	{
 		return( NULL );
 	}
@@ -1465,6 +1466,32 @@ STRUCTURE * SwapStructureForPartnerAndStoreChangeInMap( INT32 sGridNo, STRUCTURE
 STRUCTURE * SwapStructureForPartnerForcingGraphicalChange( INT32 sGridNo, STRUCTURE * pStructure )
 {
 	return( InternalSwapStructureForPartner( sGridNo, pStructure, FALSE, TRUE ) );
+}
+
+STRUCTURE * SwapStructureForPartnerForStaticPresentation( INT32 sGridNo, STRUCTURE * pStructure )
+{
+	return( InternalSwapStructureForPartner( sGridNo, pStructure, FALSE, FALSE, FALSE ) );
+}
+
+BOOLEAN IsWorkingContainer( const STRUCTURE * pStructure )
+{
+	if ( pStructure == NULL || ( pStructure->fFlags & STRUCTURE_BASE_TILE ) == 0 ||
+		( pStructure->fFlags & STRUCTURE_OPENABLE ) == 0 || ( pStructure->fFlags & STRUCTURE_GENERIC ) == 0 ||
+		( pStructure->fFlags & ( STRUCTURE_WALLSTUFF | STRUCTURE_SWITCH ) ) != 0 ||
+		pStructure->sCubeOffset != STRUCTURE_ON_GROUND ||
+		pStructure->pDBStructureRef == NULL || pStructure->pDBStructureRef->pDBStructure == NULL )
+	{
+		return( FALSE );
+	}
+	const INT8 bPartnerDelta = pStructure->pDBStructureRef->pDBStructure->bPartnerDelta;
+	if ( bPartnerDelta == NO_PARTNER_STRUCTURE )
+	{
+		return( FALSE );
+	}
+	const DB_STRUCTURE * pPartner = ( pStructure->pDBStructureRef + bPartnerDelta )->pDBStructure;
+	// Stock opens the first openable piece it finds on the tile.
+	return( pPartner != NULL && ( ( pPartner->fFlags ^ pStructure->fFlags ) & STRUCTURE_OPEN ) != 0 &&
+		FindStructure( pStructure->sGridNo, STRUCTURE_OPENABLE ) == pStructure );
 }
 
 // Finds the first structure with matching flag

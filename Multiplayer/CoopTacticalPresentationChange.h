@@ -55,8 +55,7 @@ inline bool IsFrameOnlyTacticalWorldChange(
 		const TacticalDoorSnapshot& oldDoor = previous.doors()[index];
 		const TacticalDoorSnapshot& newDoor = current.doors()[index];
 		if (!previous.dimensions().contains(oldDoor.baseGrid) ||
-			oldDoor.structureId == 0 || oldDoor.baseGrid != newDoor.baseGrid ||
-			oldDoor.structureId != newDoor.structureId || oldDoor.open != newDoor.open ||
+			oldDoor.structureId == 0 || oldDoor != newDoor ||
 			(index != 0 && previous.doors()[index - 1].baseGrid >= oldDoor.baseGrid))
 			return false;
 	}

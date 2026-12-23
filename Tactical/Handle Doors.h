@@ -3,6 +3,9 @@
 
 #include <cstdint>
 
+struct TAG_STRUCTURE;
+typedef TAG_STRUCTURE STRUCTURE;
+
 #define HANDLE_DOOR_OPEN				1
 #define HANDLE_DOOR_EXAMINE			2
 #define HANDLE_DOOR_LOCKPICK		3
@@ -45,6 +48,20 @@ enum class ImmediateDoorOpenCloseResult
 // emits gameplay noise only after this mutation and AP/BP deduction succeed.
 // On success resultingBase names the newly installed partner.
 ImmediateDoorOpenCloseResult TryHandleDoorOpenCloseImmediately(
+	TacticalActor& actor,
+	INT32 baseGrid,
+	std::uint16_t expectedStructureId,
+	bool desiredOpen,
+	STRUCTURE*& resultingBase) noexcept;
+
+// Stock's rule for the player's mouse on a container: no roof over it and no
+// hidden tile still to be found. Where the mercs look doesn't matter.
+bool IsContainerVisibleToPlayerTeam(const STRUCTURE& container) noexcept;
+
+// The same for a crate, locker or cupboard (IsWorkingContainer), whose change
+// stock makes at once anyway: its sound, what lies in it, the map file and the
+// movement costs. The caller has checked the merc and the points.
+ImmediateDoorOpenCloseResult TryHandleContainerOpenCloseImmediately(
 	TacticalActor& actor,
 	INT32 baseGrid,
 	std::uint16_t expectedStructureId,

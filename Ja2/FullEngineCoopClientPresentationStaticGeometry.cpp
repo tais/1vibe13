@@ -618,6 +618,25 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeLighting(
 }
 
 FullEngineCoopClientPresentationStaticGeometryResult
+FullEngineCoopClientPresentationStaticGeometry::synchronizeContainers(
+	const std::vector<TacticalDoorSnapshot>& doors) noexcept
+{
+	if (!loaded_ || !worldPrepared_ ||
+		!IsWorldPreparedForStaticPresentation())
+		return Result::NotLoaded;
+	for (const TacticalDoorSnapshot& door : doors)
+	{
+		if (!door.container || TileIsOutOfBounds(door.baseGrid)) continue;
+		STRUCTURE* const box = FindStructure(door.baseGrid, STRUCTURE_OPENABLE);
+		if (!IsWorkingContainer(box) || ((box->fFlags & STRUCTURE_OPEN) != 0) == door.open) continue;
+		if (SwapStructureForPartnerForStaticPresentation(door.baseGrid, box) == nullptr)
+			return Result::LayerInsertionFailure;
+		SetRenderFlags(RENDER_FLAG_FULL);
+	}
+	return Result::Success;
+}
+
+FullEngineCoopClientPresentationStaticGeometryResult
 FullEngineCoopClientPresentationStaticGeometry::revealRooms(
 	const CoopSession::CoopRevealedRooms& rooms) noexcept
 {

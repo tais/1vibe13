@@ -221,12 +221,12 @@ bool DedicatedCoopTacticalJa2LiveState::prepareFirstAidApproach(
 	return onMainThread() && PrepareDedicatedCoopFirstAidApproach(actor, target, command);
 }
 
-DedicatedCoopLootApproach DedicatedCoopTacticalJa2LiveState::prepareLootApproach(
+DedicatedCoopApproach DedicatedCoopTacticalJa2LiveState::prepareLootApproach(
 	TacticalEntityId actor, std::int32_t lootGrid, std::uint16_t movementMode,
 	MoveToGridCommand& command) const noexcept
 {
 	return onMainThread() ? PrepareDedicatedCoopLootApproach(actor, lootGrid, movementMode, command) :
-		DedicatedCoopLootApproach::Refused;
+		DedicatedCoopApproach::Refused;
 }
 
 bool DedicatedCoopTacticalJa2LiveState::prepareTalk(const CoopSession::PeerIdentity& peer,
@@ -377,13 +377,14 @@ bool DedicatedCoopTacticalJa2LiveState::prepareDoorOpenClose(
 		actor, object, desiredOpen, command);
 }
 
-bool DedicatedCoopTacticalJa2LiveState::prepareDoorApproach(
+DedicatedCoopApproach DedicatedCoopTacticalJa2LiveState::prepareDoorApproach(
 	TacticalEntityId actor,
 	TacticalWorldObjectId object,
 	bool desiredOpen,
 	MoveToGridCommand& command) const noexcept
 {
-	return onMainThread() && PrepareDedicatedCoopDoorApproach(actor, object, desiredOpen, command);
+	return onMainThread() ? PrepareDedicatedCoopDoorApproach(actor, object, desiredOpen, command) :
+		DedicatedCoopApproach::Refused;
 }
 
 bool DedicatedCoopTacticalJa2LiveState::captureInventory(TacticalEntityId actor,

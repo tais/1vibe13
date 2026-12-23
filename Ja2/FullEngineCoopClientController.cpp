@@ -1233,7 +1233,7 @@ bool FullEngineCoopClientController::selectDoorRelative(
 				? doors.size() - offset
 				: (selectedIndex + doors.size() -
 					(offset % doors.size())) % doors.size());
-		if (!doorCandidate(view, doors[index])) continue;
+		if (doors[index].container || !doorCandidate(view, doors[index])) continue;
 		selectedDoorBaseGrid_ = doors[index].baseGrid;
 		selectedDoorStructureId_ = doors[index].structureId;
 		selectedDoorOpen_ = doors[index].open;

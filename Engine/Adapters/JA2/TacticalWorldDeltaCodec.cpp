@@ -329,14 +329,15 @@ void WriteDoor(BinaryWriter& writer, const TacticalDoorSnapshot& door)
 {
 	writer.writeI32(door.baseGrid);
 	writer.writeU16(door.structureId);
-	WriteBool(writer, door.open);
+	writer.writeU8(PackTacticalDoorState(door));
 }
 
 bool ReadDoor(BinaryReader& reader, TacticalDoorSnapshot& door)
 {
+	std::uint8_t state = 0;
 	return reader.readI32(door.baseGrid) && door.baseGrid >= 0 &&
 		reader.readU16(door.structureId) && door.structureId != 0 &&
-		ReadBool(reader, door.open);
+		reader.readU8(state) && UnpackTacticalDoorState(state, door);
 }
 
 bool WriteEvent(BinaryWriter& writer, const TacticalWorldEvent& event)
@@ -402,7 +403,7 @@ bool WriteEvent(BinaryWriter& writer, const TacticalWorldEvent& event)
 		}
 		else if constexpr (std::is_same<Event, TacticalDoorEnteredEvent>::value)
 		{
-			if (value.door.baseGrid < 0 || value.door.structureId == 0)
+			if (value.door.baseGrid < 0 || value.door.structureId == 0 || !value.door.valid())
 				return false;
 			writer.writeU8(static_cast<std::uint8_t>(TacticalWorldEventTag::DoorEntered));
 			WriteDoor(writer, value.door);
@@ -419,15 +420,14 @@ bool WriteEvent(BinaryWriter& writer, const TacticalWorldEvent& event)
 				value.previous.baseGrid != value.current.baseGrid ||
 				value.previous.structureId == 0 ||
 				value.current.structureId == 0 ||
-				(value.previous.structureId == value.current.structureId &&
-				 value.previous.open == value.current.open))
+				!value.previous.valid() || !value.current.valid() || value.previous == value.current)
 				return false;
 			writer.writeU8(static_cast<std::uint8_t>(TacticalWorldEventTag::DoorChanged));
 			writer.writeI32(value.previous.baseGrid);
 			writer.writeU16(value.previous.structureId);
-			WriteBool(writer, value.previous.open);
+			writer.writeU8(PackTacticalDoorState(value.previous));
 			writer.writeU16(value.current.structureId);
-			WriteBool(writer, value.current.open);
+			writer.writeU8(PackTacticalDoorState(value.current));
 		}
 		return true;
 	}, event);
@@ -519,19 +519,21 @@ bool ReadEvent(BinaryReader& reader, TacticalWorldEvent& event)
 		case TacticalWorldEventTag::DoorChanged:
 		{
 			TacticalDoorChangedEvent value{};
+			std::uint8_t previousState = 0;
+			std::uint8_t currentState = 0;
 			if (!reader.readI32(value.previous.baseGrid) ||
 				value.previous.baseGrid < 0 ||
 				!reader.readU16(value.previous.structureId) ||
 				value.previous.structureId == 0 ||
-				!ReadBool(reader, value.previous.open) ||
+				!reader.readU8(previousState) ||
+				!UnpackTacticalDoorState(previousState, value.previous) ||
 				!reader.readU16(value.current.structureId) ||
 				value.current.structureId == 0 ||
-				!ReadBool(reader, value.current.open))
+				!reader.readU8(currentState) ||
+				!UnpackTacticalDoorState(currentState, value.current))
 				return false;
 			value.current.baseGrid = value.previous.baseGrid;
-			if (value.previous.structureId == value.current.structureId &&
-				value.previous.open == value.current.open)
-				return false;
+			if (value.previous == value.current) return false;
 			event = value;
 			return true;
 		}

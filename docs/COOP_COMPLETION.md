@@ -13786,4 +13786,39 @@ up), `coop_inventory_protocol`, and the client's controller, cursor, marker and 
 takes the first item, a click on the picture of the table takes the second without a step, and the same with a cupboard
 that stands open in A9.
 
-Left: closed containers (next), locked and trapped ones, and piles that belong to somebody.
+Left then: closed containers (the next section), locked and trapped ones, and piles that belong to somebody.
+
+### Closed crates, lockers and cupboards
+
+A closed crate could not be opened. In stock it is a piece of furniture with a second picture, and a click changes the
+one into the other (`HandleStructChangeFromGridNo`), which also shows or hides what lies in it.
+- **What counts as one** (`IsWorkingContainer`): furniture that opens, stands on the ground, is no door, window or
+  switch, and whose other picture really is the open one. Some of the game's furniture says that it opens and has no
+  such picture; stock plays the sound and nothing changes. Those stay out.
+- **The order** is the one for doors: the same message, the same price, the same walk up to it. The server makes stock's
+  own change and checks afterwards that it happened. Opening one lets everybody look, as stock does, so an enemy can
+  interrupt; closing one does not. A trap without a lock does nothing, as in stock.
+- **Too few points:** the server now adds up the walk and the opening before it sends a merc off, for doors as well, and
+  says so when they are not there. Stock does that; the server used to let the merc walk and then refuse.
+- **On the wire:** crates are listed with the doors, marked in bits that were zero, with one more mark: nothing in it,
+  something a player can take, or only things co-op cannot hand over yet (money, load-bearing vests, what belongs to
+  somebody). The last one keeps a click from closing a crate that only looks empty; the player reads why.
+- **Who sees it:** nobody hears of a crate under a roof the team has not looked under, or of one behind a hidden tile.
+  Doors go first when a map has more of both than the message holds.
+- **Client:** it changes the picture as the server says (`synchronizeContainers`) and nothing else: no movement costs, no
+  record for the map's temp file. A click on the picture means the crate. If there is something to take, the merc takes
+  it; otherwise the click opens or closes it. A crate that stands open farther away, with something in it, is a walk and
+  the first item with one click.
+
+Stock opens only the first openable piece on a tile, and so does this.
+
+Tests: `native_coop_move_preflight` (open, close, an order for the crate as it was, locks and traps, a switch, a window,
+furniture without an open picture, two tiles, the walk and its price, roofs, what the players are sent),
+`authoritative_ground_pickup` (what the contents count as), `tactical_world_snapshot_codec` (every value of the marks),
+`dedicated_coop_tactical_host` (too few points), `static_presentation_world_lifecycle` (the picture changes and changes
+back, without a step into the movement costs). Three of them were seen to fail with the code broken on purpose: nobody
+looks after an opening, a crate sent the way of a door, no new picture. Installed:
+`full_engine_coop_installed_containers.py --mode closed`. In A9 one click walks the merc to the only closed crate and
+opens it on both clients, two more take what lies in it, and the last closes it.
+
+Left: locked and trapped containers (a click gives a plain refusal), and piles that belong to somebody.
