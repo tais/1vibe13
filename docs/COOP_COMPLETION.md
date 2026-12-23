@@ -13519,7 +13519,7 @@ of the palace's level, and the basement's map makes hers anew from her profile's
 a wounded NPC who leaves the level. A civilian's AI steal from a merc's hands (SANDRO's `AI_ACTION_STEAL_MOVE`) holds
 its turn until stock's deadlock breaker ends it ("Aborting AI deadlock", `gubDeadLockDelay` seconds). The steal code
 is stock 1.13's line for line (1.13 itself left the attack count out and the end to the animation), so single player
-waits the same; it is a pause, not a stop.
+waits the same; it is a pause, not a stop. (Fixed since: see "An enemy who stole a gun held everyone up".)
 
 Evidence: `ja2-coop-sectors-cty9jo_p` (`--sectors P3 --finale`): the palace sector's battle (seeded); in the palace the
 fixture cleared 207 mines and 7 doors and set the four mercs down in her rooms; one shot at her tile with the fire
@@ -14127,3 +14127,23 @@ experience reads the chance in big steps, so 28% can be shown as 50%. A throwawa
 roll showed, for ten shots of one battle, that the chance worked out for the cursor before that rounding is exactly the one the shot
 is fired with, and that every roll below it struck. In those ten the cursor promised 4.4 hits and the real chances 3.2; three
 struck. Cover, which the number leaves out as in stock, can add to the difference. Nothing was changed.
+
+### An enemy who stole a gun held everyone up
+
+In three of the recent unseeded battles (`xx3a355n`, `liyo84m4`, `18p_35t1`) an enemy's turn ended only by stock's
+deadlock breaker, after half a minute. The line the server now logs ("ai gave up") showed what it was in the last two:
+an enemy trained in martial arts had taken a merc's gun from their hands and then stood still with the theft as their
+unfinished action. In the first the theft was the unfinished action too, but nothing was stolen. Stock tells the AI
+when an attack lands and when a pickup's animation ends, but never when a theft is over, in single player as well.
+
+The AI now lets go of a theft once the thief stands still again with nothing pending: it worked or failed, the
+victim was gone when they arrived, or something stopped them on the way. They go on with the points they have left.
+A theft that cannot begin (nobody there, no way to them, too few points) ends the turn at once, as a refused punch
+does. The AI plans it for a running thief and then may crouch, so too few points can happen. Both hold in single
+player too.
+
+The three older cases, all of 15 December, were two shots and a punch at a fallen merc's legs. What was found then is
+under "Enemies were cut off in the middle of a burst", and neither kind has come back in the battles kept since.
+
+Test: `native_ai_deadlock`. Installed: four unseeded battles after the change had three thefts and not
+one turn that was given up; in two of them the thief went on to hit the merc in the same turn.

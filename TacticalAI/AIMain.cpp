@@ -1,4 +1,5 @@
 #include <cstdio>
+#include "TacticalActorPendingActionTypes.h"
 #include "TacticalActorBattleSounds.h"
 #include "TacticalActorAnimationTransitions.h"
 #include "TacticalActorRouteExecution.h"
@@ -491,6 +492,19 @@ static void NoteDedicatedAiDeadlock( const TacticalActor& actor )
 	std::fflush( stdout );
 }
 
+// Stock lets go of an attack when it lands and of a pickup when its animation
+// ends, but of a theft never: the thief stood there until the deadlock breaker
+// ended their turn. It is over once they stand still again, whether it worked,
+// the victim was gone when they arrived, or something stopped them on the way.
+static bool StealIsOver( const TacticalActor& actor )
+{
+	const UINT16 state = actor.animationPlayback().state();
+	return actor.aiPlanning().action() == AI_ACTION_STEAL_MOVE && actor.aiPlanning().actionInProgress() &&
+		state != STEAL_ITEM && state != STEAL_ITEM_CROUCHED && (gAnimControl[state].uiFlags & ANIM_STATIONARY) &&
+		actor.animationIntent().pendingAnimation() == NO_PENDING_ANIMATION &&
+		!actor.animationIntent().continuationMode() && !actor.movement().delayed();
+}
+
 void HandleSoldierAI( TacticalActor *pSoldier ) // FIXME - this function is named inappropriately
 {
 	// ATE
@@ -956,6 +970,12 @@ void HandleSoldierAI( TacticalActor *pSoldier ) // FIXME - this function is name
 		}
 		else if (pSoldier->aiPlanning().action() == AI_ACTION_CLIMB_ROOF && !pSoldier->aiPlanning().actionInProgress())
 		{
+			ActionDone(pSoldier);
+		}
+		else if (StealIsOver(*pSoldier))
+		{
+			if (pSoldier->pendingAction().action() == MERC_STEAL)
+				pSoldier->pendingAction().clearAction();
 			ActionDone(pSoldier);
 		}
 	}
@@ -2760,14 +2780,19 @@ INT8 ExecuteAction(TacticalActor *pSoldier)
             pSoldier->pendingAction().clearAction();
             pSoldier->movement().mode() = DetermineMovementMode( pSoldier, AI_ACTION_KNIFE_MOVE );
             usSoldierIndex = WhoIsThere2( pSoldier->aiPlanning().actionData(), pSoldier->targeting().level());
-            if ( usSoldierIndex != NOBODY )
-			{
-                MercStealFromMerc(
+            if ( usSoldierIndex == NOBODY ||
+                !MercStealFromMerc(
 					pSoldier,
 					GetJa2SoldierRepository().resolve(
-						usSoldierIndex.i) );
-				PossiblyStartEnemyTaunt( pSoldier, TAUNT_STEAL, usSoldierIndex );
+						usSoldierIndex.i) ) )
+			{
+				// Nobody there, no way to them or too few points: nothing began, so nothing will end it.
+				DebugAI(AI_MSG_INFO, pSoldier, String("CancelAIAction: AI_ACTION_STEAL_MOVE: not begun"));
+				CancelAIAction( pSoldier, FORCE );
+				EndAIGuysTurn( pSoldier );
+				return( FALSE );
 			}
+			PossiblyStartEnemyTaunt( pSoldier, TAUNT_STEAL, usSoldierIndex );
 
             break;
         /////////////////////////////////////////////////////////////
