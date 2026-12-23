@@ -1116,9 +1116,22 @@ void TestStockActionCursorLocksAimsAndCancels()
 	controller.clearAttackLock();
 	CHECK(controller.targetingAttack() && !controller.attackLocked(),
 		"moving off the target ends the lock, not the cursor");
-	CHECK(controller.lockAttackTile(view, 50) && controller.attackTileSelected() &&
-		controller.attackTileGrid() == 50 && controller.cycleAttackAim(3) && controller.attackAimTime() == 1,
-		"a tile locks and aims like a target");
+	CHECK(controller.lockAttackTile(view, 50, 0) && controller.attackTileSelected() &&
+		controller.attackTileGrid() == 50 && controller.attackTileLevel() == 0 && controller.cycleAttackAim(3) &&
+		controller.attackAimTime() == 1, "a tile locks and aims like a target");
+	CHECK(controller.lockAttackTile(view, 50, 0) && controller.attackAimTime() == 1 &&
+		controller.lockAttackTile(view, 50, 1) && controller.attackTileLevel() == 1 && controller.attackAimTime() == 0,
+		"the roof above that tile is another target");
+	CHECK(!controller.lockAttackTile(view, 50, 2) && !controller.lockAttackTile(view, 50, -1) &&
+		controller.attackTileLevel() == 1, "there are two levels");
+	{
+		FullEngineCoopClientController shot = controller;
+		const auto fired = shot.submitFireAtTile(view);
+		const auto* const tile = std::get_if<CoopSession::FireAtTileTacticalIntent>(&fired.payload);
+		CHECK(fired && tile && tile->grid == 50 && tile->level == 1,
+			"the shot goes to the level the tile was picked on, not the merc's own");
+	}
+	CHECK(controller.lockAttackTile(view, 50, 0) && controller.cycleAttackAim(3), "back on the ground");
 	CHECK(!controller.actionCursorByHover(), "a right-click's cursor is not the mouse-over one");
 	controller.cancelActionCursor();
 	CHECK(controller.beginActionCursor(view, Cursor::Fire, true) && controller.actionCursorByHover() &&

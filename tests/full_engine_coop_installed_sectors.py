@@ -32,7 +32,8 @@ from full_engine_coop_installed_drassen_leg import (
     BATTLE_DECISION, CHECKPOINT_MARKER, NOTICE_DECISION, STRATEGIC, acknowledge_notice, pass_notice,
 )
 from full_engine_coop_installed_exit_grid import tactical_counts, wait_count, wait_tactical
-from full_engine_coop_installed_movement import _Probe
+from full_engine_coop_installed_hover import actor_screen
+from full_engine_coop_installed_movement import _Probe, _states
 from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors, return_from_secured_sector
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
@@ -146,6 +147,26 @@ def enter_quietly(leg, where, meanwhile=None):
     leg.readmit()
 
 
+def check_feet(leg, where):
+    """A click at the feet of anybody on the ground means the tile they stand on, on both clients, whatever the
+    height of the ground there. Returns how many were looked at."""
+    looked, deadline = 0, time.monotonic() + 15
+    for index, probe in enumerate(leg.probes):
+        while True:
+            state = _states(leg.probes, deadline + leg.timeout, leg.guard)[index]
+            people = [actor for actor in state["actors"] if actor["life"] > 0 and actor["level"] == 0]
+            drawn = [(actor, actor_screen(probe, leg.guard, deadline + leg.timeout, (actor["slot"], actor["inc"]))) for actor in people]
+            drawn = [(actor, screen) for actor, screen in drawn if screen and screen["tile"] >= 0]
+            wrong = [(actor["grid"], screen["tile"]) for actor, screen in drawn if actor["grid"] != screen["tile"]]
+            if drawn and not wrong:
+                looked += len(drawn)
+                break
+            if time.monotonic() > deadline:
+                raise SmokeFailure(f"a click at somebody's feet in {name_of(where)} means another tile: {wrong or 'nobody drawn'}")
+            time.sleep(0.5)  # somebody may still be walking
+    return looked
+
+
 def visit(leg, where, number, ambush=False, scene=False, garrison=GARRISON, in_battle=None):
     """One sector: arrive, enter, and back to the map. Returns what was there. With `in_battle` the visit ends
     in the battle, with that."""
@@ -182,12 +203,15 @@ def visit(leg, where, number, ambush=False, scene=False, garrison=GARRISON, in_b
         if max(_secured_marker_sectors(leg.server), default=0) > previous:
             raise SmokeFailure(f"the server called {name_of(where)} secured before its battle was won")
         seen["entered"] = "battle"
+        seen["feet"] = check_feet(leg, where)
         if in_battle:
             in_battle()
             return seen
         leg.win_here()
     else:
-        enter_quietly(leg, where)
+        def look():
+            seen["feet"] = check_feet(leg, where)
+        enter_quietly(leg, where, look)
         seen["entered"] = "quietly"
     return seen
 

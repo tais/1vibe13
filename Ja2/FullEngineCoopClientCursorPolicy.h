@@ -86,8 +86,8 @@ struct FullEngineCoopClientCursorInput
 	bool edgeArmed = false;
 	bool turnBasedCombat = false;
 	bool selectingFirstAid = false;
-	// A soldier is drawn under the mouse and the medic stands on the ground
-	// (stock's red cross: any soldier, the medic's level being the view's).
+	// A soldier is drawn under the mouse and the medic stands on the level in
+	// view (stock's red cross: any soldier).
 	bool aidOverActor = false;
 	bool enteringDestination = false;
 	bool hasSelection = false;

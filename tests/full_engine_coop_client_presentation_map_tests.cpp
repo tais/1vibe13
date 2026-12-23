@@ -362,6 +362,64 @@ void TestExitGridTilesComeFromTheMapTable()
 		"a record naming a tile off the map names no tile");
 }
 
+// Stock's SetInterfaceHeightLevel, over a map of either layout.
+void TestPlayAreaHeightComesFromTheFirstEntryPoint()
+{
+	using Section = FullEngineCoopClientPresentationMapSection;
+	using Entries = std::array<std::int32_t, 5>; // north, east, south, west, centre
+	const TacticalSectorSnapshot sector = LoadedSector("A9.dat");
+	const FullEngineCoopClientPresentationMapItemClassifier classifier{&SyntheticItemKind, nullptr};
+	FullEngineCoopClientPresentationMapPlan modern, legacy;
+	CHECK(modern.playAreaHeight() == 0 &&
+		ParseFullEngineCoopClientPresentationMap(sector, TacticalWorldDimensions{1, 1}, ModernMapWithEverySection(),
+			classifier, modern) == FullEngineCoopClientPresentationMapPlanResult::Success &&
+		ParseFullEngineCoopClientPresentationMap(sector, TacticalWorldDimensions{160, 160}, LegacyMapWithEverySection(),
+			{}, legacy) == FullEngineCoopClientPresentationMapPlanResult::Success &&
+		modern.playAreaHeight() == 0 && legacy.playAreaHeight() == 0, "no map and no entry point: height 0");
+
+	const std::size_t modernHeight = modern.section(Section::Heights).offset;
+	const std::size_t modernEntries = modern.section(Section::MapInformation).offset;
+	const std::size_t ambient = modern.section(Section::AmbientLight).offset;
+	const auto modernWith = [&](std::size_t entry, bool basement, bool caves) {
+		auto bytes = ModernMapWithEverySection();
+		bytes[modernHeight] = 80;
+		bytes[modernHeight + 1] = 7; // no part of the height
+		bytes[ambient] = basement ? 1 : 0;
+		bytes[ambient + 1] = caves ? 1 : 0;
+		const std::int32_t grid = 0;
+		std::memcpy(bytes.data() + modernEntries + entry * 4, &grid, sizeof(grid));
+		FullEngineCoopClientPresentationMapPlan plan;
+		CHECK(ParseFullEngineCoopClientPresentationMap(sector, TacticalWorldDimensions{1, 1}, std::move(bytes),
+			classifier, plan) == FullEngineCoopClientPresentationMapPlanResult::Success, "a raised one-tile map parses");
+		return plan.playAreaHeight();
+	};
+	for (std::size_t entry = 0; entry < 5; ++entry)
+		CHECK(modernWith(entry, false, false) == 80, "each entry point gives its ground's height");
+	CHECK(modernWith(5, false, false) == 0, "the isolated entry point does not count, as in stock");
+	CHECK(modernWith(0, true, false) == 0 && modernWith(0, false, true) == 0, "basements and caves are drawn at height 0");
+
+	const std::size_t legacyHeight = legacy.section(Section::Heights).offset;
+	const std::size_t legacyEntries = legacy.section(Section::MapInformation).offset;
+	const auto legacyWith = [&](const Entries& entries) {
+		auto bytes = LegacyMapWithEverySection();
+		for (std::size_t index = 0; index < 5; ++index)
+		{
+			const std::int32_t grid = static_cast<std::int32_t>(1000 + index);
+			bytes[legacyHeight + static_cast<std::size_t>(grid) * 2] = static_cast<std::uint8_t>(10 * (index + 1));
+			const std::int16_t stored = static_cast<std::int16_t>(entries[index]);
+			std::memcpy(bytes.data() + legacyEntries + (index < 4 ? index * 2 : 12), &stored, sizeof(stored));
+		}
+		FullEngineCoopClientPresentationMapPlan plan;
+		CHECK(ParseFullEngineCoopClientPresentationMap(sector, TacticalWorldDimensions{160, 160}, std::move(bytes),
+			{}, plan) == FullEngineCoopClientPresentationMapPlanResult::Success, "a raised old map parses");
+		return plan.playAreaHeight();
+	};
+	CHECK(legacyWith({1000, 1001, 1002, 1003, 1004}) == 10, "north comes first");
+	CHECK(legacyWith({-1, 1001, 1002, 1003, 1004}) == 20 && legacyWith({-1, -1, 1002, 1003, 1004}) == 30 &&
+		legacyWith({-1, -1, -1, 1003, 1004}) == 40 && legacyWith({-1, -1, -1, -1, 1004}) == 50,
+		"then east, south, west and the centre");
+}
+
 void TestLegacyMapAndFailureTransactionality()
 {
 	const TacticalSectorSnapshot sector = LoadedSector("A9.dat");
@@ -632,6 +690,7 @@ int main(int argc, char** argv)
 	TestAuthorityBindingRequiresExactIdentityAndDimensions();
 	TestCompleteModernMapBuildsImmutableReplayPlan();
 	TestExitGridTilesComeFromTheMapTable();
+	TestPlayAreaHeightComesFromTheFirstEntryPoint();
 	TestLegacyMapAndFailureTransactionality();
 	TestLegacyEditorRemainderIsBoundedAndInert();
 	TestLegacyEdgepointSplitIsInertMetadata();

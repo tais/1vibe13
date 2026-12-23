@@ -391,6 +391,7 @@ bool IsKnownCoopTacticalIntentReceiptReason(
 		case CoopTacticalIntentReceiptReason::DoorLocked:
 		case CoopTacticalIntentReceiptReason::NotEnoughPoints:
 		case CoopTacticalIntentReceiptReason::NoStanceChange:
+		case CoopTacticalIntentReceiptReason::NoPath:
 			return true;
 	}
 	return false;

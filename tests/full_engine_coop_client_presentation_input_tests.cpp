@@ -1,6 +1,8 @@
 #include <Ja2/FullEngineCoopClientPresentationInput.h>
+#include <Ja2/FullEngineCoopClientViewLevel.h>
 #include <Multiplayer/CoopTacticalProtocol.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdint>
@@ -304,13 +306,13 @@ void TestAssignedActorResolutionAndExactIdentity()
 	TacticalEntityId output = ActorId(90, 900);
 
 	CHECK(ResolveFullEngineCoopClientAssignedActorAtGrid(snapshot,
-		assigned.data(), assigned.size(), second, 42, output) &&
+		assigned.data(), assigned.size(), second, 42, 0, output) &&
 		output == second,
 		"selected assigned actor wins when actors share a grid");
 
 	output = ActorId(90, 900);
 	CHECK(ResolveFullEngineCoopClientAssignedActorAtGrid(snapshot,
-		assigned.data(), assigned.size(), ActorId(2, 999), 42, output) &&
+		assigned.data(), assigned.size(), ActorId(2, 999), 42, 0, output) &&
 		output == first,
 		"preferred actor matching only a reused slot does not match its incarnation");
 
@@ -318,21 +320,21 @@ void TestAssignedActorResolutionAndExactIdentity()
 		ActorId(first.slot, first.incarnation + 1)};
 	output = ActorId(90, 900);
 	CHECK(!ResolveFullEngineCoopClientAssignedActorAtGrid(snapshot,
-		wrongIncarnation.data(), wrongIncarnation.size(), {}, 42, output) &&
+		wrongIncarnation.data(), wrongIncarnation.size(), {}, 42, 0, output) &&
 		output == ActorId(90, 900),
 		"an assignment for a missing incarnation fails transactionally");
 
 	output = ActorId(90, 900);
 	CHECK(ResolveFullEngineCoopClientAssignedActorAtGrid(snapshot,
-		assigned.data(), assigned.size(), {}, 42, output) && output == first,
+		assigned.data(), assigned.size(), {}, 42, 0, output) && output == first,
 		"canonical assignment order supplies the shared-grid fallback");
 	output = ActorId(90, 900);
 	CHECK(!ResolveFullEngineCoopClientAssignedActorAtGrid(snapshot,
-		nullptr, 0, {}, 42, output) && output == ActorId(90, 900),
+		nullptr, 0, {}, 42, 0, output) && output == ActorId(90, 900),
 		"an empty assignment has no hit and leaves output unchanged");
 	output = ActorId(90, 900);
 	CHECK(!ResolveFullEngineCoopClientAssignedActorAtGrid(snapshot,
-		assigned.data(), assigned.size(), {}, 99, output) &&
+		assigned.data(), assigned.size(), {}, 99, 0, output) &&
 		output == ActorId(90, 900),
 		"a grid without an assigned actor leaves output unchanged");
 }
@@ -350,7 +352,7 @@ void TestMalformedAssignmentsFailTransactionally()
 		std::size_t count, const char* message) {
 		TacticalEntityId output = retained;
 		CHECK(!ResolveFullEngineCoopClientAssignedActorAtGrid(snapshot,
-			actors, count, first, 42, output) && output == retained, message);
+			actors, count, first, 42, 0, output) && output == retained, message);
 	};
 
 	rejected(nullptr, 1,
@@ -399,7 +401,7 @@ void TestAssignedActorPresentationEligibility()
 		TacticalEntityId actor, const char* message) {
 		TacticalEntityId output = ActorId(90, 900);
 		CHECK(!ResolveFullEngineCoopClientAssignedActorAtGrid(snapshot,
-			&actor, 1, actor, 42, output) && output == ActorId(90, 900),
+			&actor, 1, actor, 42, 0, output) && output == ActorId(90, 900),
 			message);
 	};
 	rejected(absentPoseSnapshot, absentPoseId,
@@ -408,6 +410,151 @@ void TestAssignedActorPresentationEligibility()
 		"an inactive assigned actor is rejected");
 	rejected(outOfSectorSnapshot, outOfSectorId,
 		"an out-of-sector assigned actor is rejected");
+}
+
+void TestActorsOnAnotherLevelAreNoHit()
+{
+	const TacticalEntityId below = ActorId(1, 101), above = ActorId(2, 202);
+	const TacticalEntityId enemyBelow = ActorId(3, 303), enemyAbove = ActorId(4, 404);
+	auto roofMerc = Actor(above, 0, 42), roofEnemy = Actor(enemyAbove, 1, 50, true);
+	roofMerc.level = roofEnemy.level = 1;
+	const TacticalWorldSnapshot snapshot = Snapshot({Actor(below, 0, 42), roofMerc,
+		Actor(enemyBelow, 1, 50, true), roofEnemy});
+	const std::array<TacticalEntityId, 2> assigned{below, above};
+	TacticalEntityId output;
+	CHECK(ResolveFullEngineCoopClientAssignedActorAtGrid(snapshot, assigned.data(), assigned.size(), above, 42, 0,
+			output) && output == below &&
+		ResolveFullEngineCoopClientAssignedActorAtGrid(snapshot, assigned.data(), assigned.size(), below, 42, 1,
+			output) && output == above, "the merc on the level in view is the one clicked, whoever is selected");
+	CHECK(ResolveFullEngineCoopClientHostileActorAtGrid(snapshot, below, enemyAbove, 50, 0, output) &&
+		output == enemyBelow &&
+		ResolveFullEngineCoopClientHostileActorAtGrid(snapshot, below, enemyBelow, 50, 1, output) &&
+		output == enemyAbove, "the enemy on the level in view is the one aimed at");
+	const TacticalWorldSnapshot roofOnly = Snapshot({Actor(below, 0, 43), roofMerc, roofEnemy});
+	output = ActorId(90, 900);
+	CHECK(!ResolveFullEngineCoopClientAssignedActorAtGrid(roofOnly, assigned.data(), assigned.size(), above, 42, 0,
+			output) &&
+		!ResolveFullEngineCoopClientHostileActorAtGrid(roofOnly, below, enemyAbove, 50, 0, output) &&
+		output == ActorId(90, 900), "nobody on that level: no hit");
+}
+
+// Ground heights for the pick, one byte per tile.
+struct Heights
+{
+	std::vector<std::uint8_t> values;
+	bool readable = true;
+	static bool read(std::int32_t grid, std::uint16_t& height, void* context) noexcept
+	{
+		const auto& self = *static_cast<const Heights*>(context);
+		if (!self.readable || grid < 0 || static_cast<std::size_t>(grid) >= self.values.size()) return false;
+		height = self.values[static_cast<std::size_t>(grid)];
+		return true;
+	}
+};
+
+// Where the renderer puts the middle of a tile's ground: up by its own height
+// and, on a roof, by the roof's; down by the height the view is drawn for.
+std::array<std::int32_t, 2> Drawn(const FullEngineCoopClientPresentationViewportTransform& transform,
+	std::int32_t column, std::int32_t row, std::int32_t height)
+{
+	const std::int32_t dx = column * TacticalWorldCellSize + 5 - transform.renderCenterWorldX;
+	const std::int32_t dy = row * TacticalWorldCellSize + 5 - transform.renderCenterWorldY;
+	return {transform.screenOriginX + 2 * dx - 2 * dy - transform.renderWorldOffsetX,
+		transform.screenOriginY + dx + dy - transform.renderWorldOffsetY + transform.renderHeight - height};
+}
+
+void TestRaisedGroundIsPickedWhereItIsDrawn()
+{
+	using Result = FullEngineCoopClientPresentationGridHitResult;
+	const TacticalWorldDimensions dimensions{160, 160};
+	Heights ground{std::vector<std::uint8_t>(160 * 160, 0)};
+	FullEngineCoopClientPresentationGround terrain{&Heights::read, &ground, 0, 50};
+	auto transform = Transform();
+	const auto at = [&](std::array<std::int32_t, 2> point) {
+		std::int32_t grid = -1;
+		return ResolveFullEngineCoopClientPresentationGrid(transform, dimensions, terrain, point[0], point[1], grid) ==
+			Result::Success ? grid : -1;
+	};
+	const auto tile = [](std::int32_t column, std::int32_t row) { return row * 160 + column; };
+
+	// Flat ground at height 0 is the plain inverse.
+	std::int32_t plain = -1;
+	CHECK(ResolveFullEngineCoopClientPresentationGrid(transform, dimensions, 333, 171, plain) == Result::Success &&
+		at({333, 171}) == plain, "flat ground needs no height");
+
+	// A whole map on a plateau (Drassen's mine), drawn 80 lower, on the ground
+	// and with the roofs in view.
+	std::fill(ground.values.begin(), ground.values.end(), std::uint8_t{80});
+	for (const std::int8_t level : {std::int8_t{0}, std::int8_t{1}})
+	{
+		terrain.level = level;
+		transform.renderHeight = 80 + level * 50;
+		for (const auto cell : std::array<std::array<std::int32_t, 2>, 4>{{{80, 80}, {79, 80}, {84, 77}, {77, 87}}})
+			CHECK(at(Drawn(transform, cell[0], cell[1], 80 + level * 50)) == tile(cell[0], cell[1]),
+				"a tile of a plateau is picked where it is drawn, on either level");
+	}
+	terrain.level = 0;
+
+	// A plateau beside lower ground: each part where it is drawn, and in front
+	// of the lower ground that it hides.
+	transform.renderHeight = 0;
+	for (std::int32_t row = 0; row < 160; ++row)
+		for (std::int32_t column = 0; column < 160; ++column)
+			ground.values[tile(column, row)] = row >= 80 ? 80 : 0;
+	CHECK(at(Drawn(transform, 80, 82, 80)) == tile(80, 82), "the plateau is picked where it is drawn");
+	CHECK(at(Drawn(transform, 80, 70, 0)) == tile(80, 70), "and so is the lower ground beside it");
+	CHECK(at(Drawn(transform, 78, 78, 0)) == tile(82, 82), "what the plateau hides is not picked through it");
+
+	// A cliff's face, where no tile's own height fits: stock's flat pick.
+	for (std::int32_t row = 0; row < 160; ++row)
+		for (std::int32_t column = 0; column < 160; ++column)
+			ground.values[tile(column, row)] = row >= 80 ? 0 : 80;
+	const std::int32_t face = at(Drawn(transform, 80, 78, 40));
+	CHECK(face >= 0 && ResolveFullEngineCoopClientPresentationGrid(transform, dimensions,
+			Drawn(transform, 80, 78, 40)[0], Drawn(transform, 80, 78, 40)[1], plain) == Result::Success &&
+		face == plain, "a cliff's face is the tile that lies there at the height the view is drawn for");
+	transform.renderHeight = 80;
+	CHECK(at(Drawn(transform, 80, 78, 40)) == tile(82, 80), "also when the view is drawn lower");
+	transform.renderHeight = 0;
+
+	// No answer leaves the output alone.
+	std::int32_t output = 777;
+	CHECK(ResolveFullEngineCoopClientPresentationGrid(transform, dimensions, terrain, 640, 100, output) ==
+			Result::OutsideViewport && output == 777, "outside the view");
+	terrain.level = 2;
+	CHECK(ResolveFullEngineCoopClientPresentationGrid(transform, dimensions, terrain, 320, 180, output) ==
+			Result::InvalidInput && output == 777, "there are two levels");
+	terrain = {nullptr, nullptr, 0, 50};
+	CHECK(ResolveFullEngineCoopClientPresentationGrid(transform, dimensions, terrain, 320, 180, output) ==
+			Result::InvalidInput && output == 777, "the ground must be known");
+}
+
+void TestViewLevelFollowsTheMerc()
+{
+	FullEngineCoopClientViewLevelPolicy view;
+	const TacticalEntityId first = ActorId(1, 101), second = ActorId(2, 202);
+	CHECK(view.level() == 0, "the ground first");
+	view.follow(5, first, 0);
+	view.toggle();
+	view.follow(5, first, 0);
+	CHECK(view.level() == 1, "Tab's level stays while nothing about the merc changes");
+	view.toggle();
+	CHECK(view.level() == 0, "Tab again shows the ground");
+	view.follow(5, first, 1);
+	CHECK(view.level() == 1, "the view goes up with a climbing merc");
+	view.toggle();
+	view.follow(5, first, 0);
+	CHECK(view.level() == 0, "and down again, whatever Tab showed");
+	view.toggle();
+	view.follow(5, second, 0);
+	CHECK(view.level() == 0, "another selected merc brings the view to that merc's level");
+	view.follow(5, first, 1);
+	CHECK(view.level() == 1, "also when that merc is on a roof");
+	view.toggle();
+	view.follow(6, first, 1);
+	CHECK(view.level() == 1, "another sector starts at the merc's level");
+	view.reset();
+	CHECK(view.level() == 0, "no sector: the ground");
 }
 
 void TestHostileActorResolution()
@@ -440,20 +587,20 @@ void TestHostileActorResolution()
 	TacticalEntityId output = ActorId(90, 900);
 
 	CHECK(ResolveFullEngineCoopClientHostileActorAtGrid(snapshot, selected,
-		preferred, 42, output) && output == preferred,
+		preferred, 42, 0, output) && output == preferred,
 		"preferred eligible hostile wins a shared-grid tie");
 	output = ActorId(90, 900);
 	CHECK(ResolveFullEngineCoopClientHostileActorAtGrid(snapshot, selected,
-		ActorId(preferred.slot, preferred.incarnation + 1), 42, output) &&
+		ActorId(preferred.slot, preferred.incarnation + 1), 42, 0, output) &&
 		output == canonical,
 		"missing preferred incarnation falls back to canonical eligible hostile");
 	output = ActorId(90, 900);
 	CHECK(ResolveFullEngineCoopClientHostileActorAtGrid(snapshot, selected,
-		dead, 42, output) && output == canonical,
+		dead, 42, 0, output) && output == canonical,
 		"dead preferred hostile is filtered before canonical fallback");
 	output = ActorId(90, 900);
 	CHECK(ResolveFullEngineCoopClientHostileActorAtGrid(snapshot, selected,
-		predicateFalse, 42, output) && output == canonical,
+		predicateFalse, 42, 0, output) && output == canonical,
 		"numeric enemy team alone does not satisfy the canonical hostility predicate");
 
 	const TacticalWorldSnapshot predicateSnapshot = Snapshot({
@@ -462,17 +609,17 @@ void TestHostileActorResolution()
 		Actor(friendlyTeamHostile, 0, 42, true)});
 	output = ActorId(90, 900);
 	CHECK(ResolveFullEngineCoopClientHostileActorAtGrid(predicateSnapshot,
-		selected, {}, 42, output) && output == friendlyTeamHostile,
+		selected, {}, 42, 0, output) && output == friendlyTeamHostile,
 		"published hostility, not numeric team, is the targeting predicate");
 
 	output = ActorId(90, 900);
 	CHECK(!ResolveFullEngineCoopClientHostileActorAtGrid(snapshot,
-		ActorId(selected.slot, selected.incarnation + 1), {}, 42, output) &&
+		ActorId(selected.slot, selected.incarnation + 1), {}, 42, 0, output) &&
 		output == ActorId(90, 900),
 		"a missing selected incarnation rejects hostile resolution transactionally");
 	output = ActorId(90, 900);
 	CHECK(!ResolveFullEngineCoopClientHostileActorAtGrid(snapshot,
-		selected, {}, 43, output) && output == ActorId(90, 900),
+		selected, {}, 43, 0, output) && output == ActorId(90, 900),
 		"a hostile miss leaves output unchanged");
 
 	const TacticalWorldSnapshot filteredSnapshot = Snapshot({
@@ -481,7 +628,7 @@ void TestHostileActorResolution()
 		Actor(dead, 1, 42, true, 0), inactive, outOfSector, absentPose});
 	output = ActorId(90, 900);
 	CHECK(!ResolveFullEngineCoopClientHostileActorAtGrid(filteredSnapshot,
-		selected, inactiveId, 42, output) && output == ActorId(90, 900),
+		selected, inactiveId, 42, 0, output) && output == ActorId(90, 900),
 		"dead, non-hostile, inactive, out-of-sector, and pose-absent targets are filtered");
 }
 }
@@ -510,6 +657,9 @@ int main()
 	TestMalformedAssignmentsFailTransactionally();
 	TestAssignedActorPresentationEligibility();
 	TestHostileActorResolution();
+	TestActorsOnAnotherLevelAreNoHit();
+	TestRaisedGroundIsPickedWhereItIsDrawn();
+	TestViewLevelFollowsTheMerc();
 	if (Failures != 0)
 	{
 		std::printf("%d full-engine co-op presentation input test(s) failed\n",

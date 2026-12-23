@@ -155,7 +155,10 @@ enum class CoopTacticalIntentReceiptReason : std::uint8_t
 	// they are (no room to lie down, water): stock says each in its own words
 	// (Handle UI.cpp, UIHandleSoldierStanceChange). Only ever rejections.
 	NotEnoughPoints = 23,
-	NoStanceChange = 24
+	NoStanceChange = 24,
+	// A walk to a tile no path leads to: stock's "Path Blocked". Only ever a
+	// rejection.
+	NoPath = 25
 };
 
 struct CoopTacticalIntentReceipt

@@ -10,6 +10,7 @@
 #include "FullEngineCoopClientPresentationStaticGeometry.h"
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientScreen.h"
+#include "FullEngineCoopClientViewLevel.h"
 
 #include "GameSettings.h"
 #include "Interface.h"
@@ -191,6 +192,8 @@ public:
 			optionCaptured_ = true;
 		}
 		gGameSettings.fOptions[TOPTION_USE_LOGICAL_BODYTYPES] = FALSE;
+		playAreaHeight_ = mapPlan.playAreaHeight();
+		applyViewLevel();
 		return true;
 	}
 
@@ -265,6 +268,7 @@ public:
 			lastFailureDetail_ = "presentation camera initialization failed";
 			return false;
 		}
+		followViewLevel(snapshot);
 		const auto uiResult = passiveUi_.synchronize(snapshot,
 			assignedActors_.data(), assignedActorCount_, focusedActor_,
 			CapturePassiveUiLayout());
@@ -296,6 +300,9 @@ public:
 			gusSelectedSoldier = previousSelectedSoldier_;
 			selectionCaptured_ = false;
 		}
+		viewLevel_.reset();
+		playAreaHeight_ = 0;
+		applyViewLevel();
 		actors_.teardown();
 		geometry_.teardown();
 		if (optionCaptured_)
@@ -315,8 +322,19 @@ public:
 			view.snapshot != nullptr && !view.resynchronizing)
 		{
 			(void)refreshFocus(*view.snapshot, false, false);
+			followViewLevel(*view.snapshot);
 			passiveUi_.updateSelected(focusedActor_);
 		}
+	}
+
+	std::int8_t viewLevel() const noexcept { return viewLevel_.level(); }
+
+	bool toggleViewLevel() noexcept
+	{
+		if (!interfaceReady_) return false;
+		viewLevel_.toggle();
+		applyViewLevel();
+		return true;
 	}
 
 	bool centerCameraAtGrid(std::uint64_t worldGeneration,
@@ -699,12 +717,15 @@ public:
 			return false;
 
 		FullEngineCoopClientPresentationView view;
-		const bool currentLoot = GetFullEngineCoopClientRuntime().presentationView(view) && lootCurrent(view);
+		if (!GetFullEngineCoopClientRuntime().presentationView(view) || !view.mapPlan) return false;
+		const bool currentLoot = lootCurrent(view);
+		const FullEngineCoopClientPresentationGround ground{LootMapHeight,
+			const_cast<FullEngineCoopClientPresentationMapPlan*>(view.mapPlan), viewLevel_.level(), ROOF_LEVEL_HEIGHT};
 		FullEngineCoopClientPresentationClick candidate;
 		if (!ResolveFullEngineCoopClientPresentationClick(
 			model, layout, CapturePresentationRadarTransform(),
 			CapturePresentationViewportTransform(),
-			screenX, screenY, candidate, currentLoot ? &lootDrawn_ : nullptr)) return false;
+			screenX, screenY, candidate, currentLoot ? &lootDrawn_ : nullptr, &ground)) return false;
 		// A hint drawn before a view/camera change remains a consumed miss until
 		// the next render clears it, never an unrelated underlying terrain move.
 		FullEngineCoopClientPresentationLootHit stale;
@@ -726,6 +747,29 @@ public:
 	}
 
 private:
+	void followViewLevel(const TacticalWorldSnapshot& snapshot) noexcept
+	{
+		const TacticalActorSnapshot* const merc = snapshot.find(focusedActor_);
+		viewLevel_.follow(actors_.worldGeneration(), focusedActor_, merc ? merc->level : std::int8_t{0});
+		applyViewLevel();
+	}
+
+	// Stock's ChangeInterfaceLevel and SetInterfaceHeightLevel: the world is
+	// drawn lower by the height of its own ground and, with the roofs in view,
+	// by theirs, and then every roof shows, also those of looked-into rooms.
+	void applyViewLevel() noexcept
+	{
+		const INT16 level = viewLevel_.level();
+		const INT16 height = static_cast<INT16>(playAreaHeight_ + level * ROOF_LEVEL_HEIGHT);
+		if (gsInterfaceLevel == level && gsRenderHeight == height) return;
+		gsInterfaceLevel = level;
+		gsRenderHeight = height;
+		if (level != 0) gTacticalStatus.uiFlags |= SHOW_ALL_ROOFS;
+		else gTacticalStatus.uiFlags &= ~SHOW_ALL_ROOFS;
+		if (geometry_.loaded()) InvalidateWorldRedundency();
+		SetRenderFlags(RENDER_FLAG_FULL);
+	}
+
 	bool prepareLoot(FullEngineCoopClientPresentationLootModel& output) const noexcept
 	{
 		FullEngineCoopClientPresentationView view;
@@ -740,6 +784,8 @@ private:
 			controls.selectedActor != focusedActor_ ||
 			!CaptureFullEngineCoopClientPresentationInventoryControls(inventory) || inventory.open) return false;
 		const auto* owner = view.inventoryFor(focusedActor_);
+		// Stock's mouse finds items on the level in view.
+		if (owner && owner->groundLevel != viewLevel_.level()) return false;
 		auto viewport = CapturePresentationViewportTransform();
 		// TEAM's tiny-font command strip is painted after this world overlay.
 		// Keep every marker/hit/caption above it, not merely the caption glyphs.
@@ -912,6 +958,8 @@ private:
 	bool previousLogicalBodyTypes_ = false;
 	bool optionCaptured_ = false;
 	bool selectionCaptured_ = false;
+	FullEngineCoopClientViewLevelPolicy viewLevel_;
+	std::uint8_t playAreaHeight_ = 0;
 	bool interfaceReady_ = false;
 	bool cameraInitialized_ = false;
 	bool assignmentConfigurationValid_ = false;
@@ -1030,6 +1078,20 @@ bool CenterFullEngineCoopClientPresentationCameraAtGrid(
 			FullEngineCoopClientPresentationWorldResult::Ready &&
 		composition.host.readiness().ready() &&
 		composition.adapter.centerCameraAtGrid(worldGeneration, grid);
+}
+
+std::int8_t FullEngineCoopClientPresentationViewLevel() noexcept
+{
+	return Composition().adapter.viewLevel();
+}
+
+bool ToggleFullEngineCoopClientPresentationViewLevel() noexcept
+{
+	PresentationComposition& composition = Composition();
+	return composition.result ==
+			FullEngineCoopClientPresentationWorldResult::Ready &&
+		composition.host.readiness().ready() &&
+		composition.adapter.toggleViewLevel();
 }
 
 bool RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(

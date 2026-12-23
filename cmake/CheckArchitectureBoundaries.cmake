@@ -5681,8 +5681,9 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInteraction.cpp" c
 require_ordered_fragments(coop_fire_tile_click_source
   "A tile target must never be a tile someone stands on"
   "if (controller.targetingAttack())"
-  "if (actor.active && actor.inSector && actor.grid == click.grid) return Result(ResultKind::Ignored);"
-  "return Result(controller.selectAttackTile(view, click.grid)")
+  "if (actor.active && actor.inSector && actor.grid == click.grid && actor.level == click.level)"
+  "return Result(ResultKind::Ignored);"
+  "return Result(controller.selectAttackTile(view, click.grid, click.level)")
 
 # 5.5 use: the stock portrait drop (ApplyConsumable) of an exact consumable
 # object in a slot of a settled co-op merc, at the owner's inventory revision;
@@ -7028,7 +7029,8 @@ require_ordered_fragments(coop_stock_mouse_screen_source
   "Controller.cancelActionCursor();"
   "void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentation,"
   "if (locked || !turnBased) fire();"
-  "? Controller.throwAt(view, under->grid, under->level) : Controller.throwAt(view, grid, 0);"
+  "? Controller.throwAt(view, under->grid, under->level)"
+  ": Controller.throwAt(view, grid, FullEngineCoopClientPresentationViewLevel());"
   "if (event.usEvent == RIGHT_BUTTON_UP)"
   "HandleActionRightClick(presentation, view);"
   "HandleActionLeftClick(presentation, view, click.grid);")
@@ -7522,7 +7524,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (click.hasLoot && Controller.nearbyLootHitCurrent(view, click.loot)) return click.loot.grid;"
   "!FullEngineCoopClientFurniturePictureAt(grid, x, y)) return;"
   "if (marker.level == 0 && (marker.height != 0 || marker.inContainer)) consider(marker.grid);"
-  "if (door.container) consider(door.baseGrid);"
+  "if (door.container && FullEngineCoopClientPresentationViewLevel() == 0) consider(door.baseGrid);"
   "return door != nullptr && door->container ? loot : clicked;"
   "return LootTileMeant(view, under, x, y);"
   "const std::int32_t grid = LootTileUnderMouse(view);"
@@ -9157,7 +9159,7 @@ endforeach()
 # Slice 8, part 5 (E5, D2 c): with the strip gone, a refusal the player can
 # act on reaches stock's UI message and the message lane, once per command,
 # through ScreenFeedback. A pure line decides which receipts and the words:
-# the nine actionable refusals only (every reason listed, no default), from
+# the ten actionable refusals only (every reason listed, no default), from
 # the view's own session and world, not one already shown. NotBaselineReady is
 # one of them: it only arrives here once the client core stopped retrying.
 extract_brace_bounded_slice(dedicated_live_client_command_feedback_source
@@ -9168,7 +9170,7 @@ require_ordered_fragments(coop_receipt_lane_refusal_slice
   "case ReceiptReason::GameplayRejected:" "case ReceiptReason::TurnMismatch:"
   "case ReceiptReason::WrongTeam:" "case ReceiptReason::ActorNotOwned:"
   "case ReceiptReason::ActorUnavailable:" "case ReceiptReason::NotBaselineReady:"
-  "case ReceiptReason::NotEnoughPoints:" "case ReceiptReason::NoStanceChange:"
+  "case ReceiptReason::NotEnoughPoints:" "case ReceiptReason::NoStanceChange:" "case ReceiptReason::NoPath:"
   "return receipt.status == ReceiptStatus::Rejected;"
   "case ReceiptReason::NativeAttackInterrupted:" "return receipt.status == ReceiptStatus::Cancelled;"
   "case ReceiptReason::DoorLocked:" "case ReceiptReason::RevisionMismatch:"
@@ -9220,7 +9222,7 @@ require_ordered_fragments(dedicated_live_client_screen_source
 foreach(coop_receipt_lane_test_contract IN ITEMS
     "TestReceiptLaneShowsOnlyActionableRefusals()" "TestReceiptLaneShowsARefusalOnce()"
     "TestReceiptLaneIgnoresOtherWorldsAndBadInput()"
-    "exactly the nine actionable refusals give a line, in the strip's words, marked by session, world and command"
+    "exactly the ten actionable refusals give a line, in the strip's words, marked by session, world and command"
     "every other status and reason gives no line and leaves the output untouched"
     "the same refusal again gives no second line")
   string(FIND "${dedicated_live_client_command_feedback_test_source}" "${coop_receipt_lane_test_contract}"
@@ -10739,14 +10741,15 @@ foreach(coop_throw_level_path IN ITEMS "Ja2/FullEngineCoopClientController.h" "J
 endforeach()
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_throw_level_screen_source)
 require_ordered_fragments(coop_throw_level_screen_source
-  "A throw click must aim at the soldier under the cursor on that soldier's level, else at the tile on the ground"
+  "A throw click must aim at the soldier under the cursor on that soldier's level, else at the tile on the level in view"
   "case ActionCursor::Throw:"
   "const TacticalActorSnapshot* const under = HoveredActor(hovered) && hovered.valid()"
   "? view.snapshot->find(hovered) : nullptr;"
-  "? Controller.throwAt(view, under->grid, under->level) : Controller.throwAt(view, grid, 0);"
+  "? Controller.throwAt(view, under->grid, under->level)"
+  ": Controller.throwAt(view, grid, FullEngineCoopClientPresentationViewLevel());"
   "input.selectingFirstAid = Controller.selectingFirstAid() || Controller.aidTargeting();"
   "if (input.selectingFirstAid && input.overViewport && ActorUnderMouse() &&"
-  "input.aidOverActor = medic != nullptr && medic->level == 0;")
+  "input.aidOverActor = medic != nullptr && medic->level == FullEngineCoopClientPresentationViewLevel();")
 require_ordered_fragments(coop_throw_level_screen_source
   "The red aid cross must draw stock's CURSOR_CROSS_ACTIVE"
   "case Cursor::Aid: return CURSOR_CROSS_REG;"
@@ -11257,7 +11260,7 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTacticalHost.cpp" coop_exit_walk_host
 strip_cxx_comments(coop_exit_walk_host_raw coop_exit_walk_host_source)
 require_ordered_fragments(coop_exit_walk_host_source
   "The server must admit and execute an exit walk on stock's exit-walk route (11.26b)"
-  "payload.reverse, payload.exitGrid))"
+  "payload.reverse, payload.exitGrid, &refusal))"
   "TacticalCommandAuthorityPolicy::DedicatedCoop, payload.exitGrid};")
 file(READ "${SOURCE_ROOT}/Tactical/TacticalActorRouteExecution.cpp" coop_exit_walk_route_raw)
 strip_cxx_comments(coop_exit_walk_route_raw coop_exit_walk_route_source)
@@ -11353,7 +11356,7 @@ require_ordered_fragments(coop_stock_exit_screen_source
   "ExitMenuTile = click.grid;"
   "if (merc == nullptr || merc->grid == click.grid) continue;"
   "(void)Controller.beginActionCursor(view, ActionCursorForSelected(presentation));"
-  "input.overExitGrid = !ActorUnderMouse() && loot == GridUnderMouse() && ExitGridAt(doorPresentation, loot);")
+  "input.overExitGrid = !ActorUnderMouse() && loot >= 0 && loot == GridUnderMouse() && ExitGridAt(doorPresentation, loot);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationMapPlan.cpp" coop_stock_exit_plan_source)
 require_ordered_fragments(coop_stock_exit_plan_source
   "The map plan must read exit tiles from the map's own exit-grid table"
@@ -14559,7 +14562,7 @@ require_ordered_fragments(
   "destinationGrid = static_cast<std::int32_t>(grid)"
   "return Result::Success")
 extract_brace_bounded_slice(dedicated_live_client_presentation_input_code
-  "TacticalEntityId preferredActor,\n\tstd::int32_t grid,\n\tTacticalEntityId& output) noexcept"
+  "TacticalEntityId preferredActor,\n\tstd::int32_t grid,\n\tstd::int8_t level,\n\tTacticalEntityId& output) noexcept"
   dedicated_live_client_assigned_actor_grid_slice
   "Cannot bound passive assigned-actor grid resolver")
 require_ordered_fragments(dedicated_live_client_assigned_actor_grid_slice
@@ -14570,14 +14573,14 @@ require_ordered_fragments(dedicated_live_client_assigned_actor_grid_slice
   "preferredActor.valid()"
   "ContainsActor(assignedActors, assignedActorCount, preferredActor)"
   "snapshot.find(preferredActor)"
-  "PresentedAtGrid(*actor, dimensions, grid)"
+  "PresentedAtGrid(*actor, dimensions, grid, level)"
   "output = preferredActor"
   "for (std::size_t index = 0; index < assignedActorCount; ++index)"
   "snapshot.find(assignedActors[index])"
   "output = assignedActors[index]"
   "return true")
 extract_brace_bounded_slice(dedicated_live_client_presentation_input_code
-  "TacticalEntityId preferredTarget,\n\tstd::int32_t grid,\n\tTacticalEntityId& output) noexcept"
+  "TacticalEntityId preferredTarget,\n\tstd::int32_t grid,\n\tstd::int8_t level,\n\tTacticalEntityId& output) noexcept"
   dedicated_live_client_hostile_actor_grid_slice
   "Cannot bound passive hostile-actor grid resolver")
 require_ordered_fragments(dedicated_live_client_hostile_actor_grid_slice
@@ -14585,7 +14588,7 @@ require_ordered_fragments(dedicated_live_client_hostile_actor_grid_slice
   "!selectedActor.valid() || snapshot.find(selectedActor) == nullptr"
   "!dimensions.contains(grid)"
   "actor->id != selectedActor"
-  "PresentedAtGrid(*actor, dimensions, grid)"
+  "PresentedAtGrid(*actor, dimensions, grid, level)"
   "actor->life > 0"
   "actor->hostileToPlayerTeam"
   "snapshot.find(preferredTarget)"
@@ -14658,7 +14661,8 @@ foreach(dedicated_live_client_presentation_click_resolver_header_contract IN ITE
     "const FullEngineCoopClientPresentationRadarTransform& radar"
     "const FullEngineCoopClientPresentationViewportTransform& viewport"
     "FullEngineCoopClientPresentationClick& output,"
-    "const FullEngineCoopClientPresentationLootModel* loot = nullptr) noexcept")
+    "const FullEngineCoopClientPresentationLootModel* loot = nullptr,"
+    "const FullEngineCoopClientPresentationGround* ground = nullptr) noexcept")
   string(FIND
     "${dedicated_live_client_presentation_click_resolver_header_source}"
     "${dedicated_live_client_presentation_click_resolver_header_contract}"
@@ -14670,7 +14674,7 @@ foreach(dedicated_live_client_presentation_click_resolver_header_contract IN ITE
 endforeach()
 extract_brace_bounded_slice(
   dedicated_live_client_presentation_click_resolver_source
-  "const FullEngineCoopClientPresentationLootModel* loot) noexcept"
+  "const FullEngineCoopClientPresentationGround* ground) noexcept"
   dedicated_live_client_presentation_click_resolver_slice
   "Cannot bound pure passive presentation click resolver")
 require_ordered_fragments(dedicated_live_client_presentation_click_resolver_slice
@@ -14696,9 +14700,10 @@ require_ordered_fragments(dedicated_live_client_presentation_click_resolver_slic
   "return true"
   "radarResult !="
   "FullEngineCoopClientPresentationGridHitResult::OutsideViewport"
-  "ResolveFullEngineCoopClientPresentationGrid("
-  "viewport, model.dimensions, screenX, screenY, grid"
+  "ResolveFullEngineCoopClientPresentationGrid(viewport, model.dimensions, *ground, screenX, screenY, grid)"
+  "ResolveFullEngineCoopClientPresentationGrid(viewport, model.dimensions, screenX, screenY, grid)"
   "FullEngineCoopClientPresentationGridHitResult::Success"
+  "if (ground) candidate.level = ground->level;"
   "FullEngineCoopClientPresentationClickKind::WorldGrid"
   "candidate.grid = grid"
   "output = candidate"
@@ -14854,7 +14859,7 @@ require_ordered_fragments(dedicated_live_client_presentation_resolve_click_slice
   "model, layout"
   "CapturePresentationRadarTransform()"
   "CapturePresentationViewportTransform()"
-  "screenX, screenY, candidate, currentLoot ? &lootDrawn_ : nullptr)"
+  "screenX, screenY, candidate, currentLoot ? &lootDrawn_ : nullptr, &ground)"
   "!currentLoot && candidate.kind == FullEngineCoopClientPresentationClickKind::WorldGrid"
   "HitTestFullEngineCoopClientPresentationLoot(lootDrawn_, screenX, screenY, stale)"
   "output = candidate"
@@ -53382,6 +53387,70 @@ require_ordered_fragments(coop_ai_watchdog_source
   "static void NoteDedicatedAiProgress( const TacticalActor& actor )"
   "4 * (time_t)gGameExternalOptions.gubDeadLockDelay" "if ( gfDedicatedServer )"
   "NoteDedicatedAiProgress( *pSoldier );")
+
+# Raised ground and roofs: a click means the tile that is drawn under it, on
+# the level the view shows (stock's SetInterfaceHeightLevel and Tab,
+# ChangeInterfaceLevel), and nothing on another level than the merc's own can
+# be walked to or used.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationMapPlan.cpp" coop_view_level_map_source)
+require_ordered_fragments(coop_view_level_map_source
+  "The view must be drawn for the ground under the map's first entry point, as stock's, and at 0 underground"
+  "std::uint8_t FullEngineCoopClientPresentationMapPlan::playAreaHeight() const noexcept"
+  "const Span& ambient = section(Section::AmbientLight);"
+  "for (std::size_t entry = 0; entry < 5; ++entry)"
+  "return bytes_[heights.offset + static_cast<std::size_t>(grid) * 2];")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInput.cpp" coop_view_level_input_source)
+require_ordered_fragments(coop_view_level_input_source
+  "A click must mean the highest tile that is drawn there, and stock's flat pick on a cliff"
+  "actor.level == level && level >= 0 && level <= 1 &&"
+  "const FullEngineCoopClientPresentationGround& ground,"
+  "drawn.renderHeight = transform.renderHeight - ground.level * ground.roofHeight - height;"
+  "!ground.height(grid, own, ground.context) || own != height) continue;"
+  "drawn.renderHeight = 0;"
+  "return ResolveFullEngineCoopClientPresentationGrid(drawn, dimensions, screenX, screenY, destinationGrid);")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_view_level_runtime_source)
+require_ordered_fragments(coop_view_level_runtime_source
+  "The view must go along with the selected merc's level, and leave stock's state as it was"
+  "playAreaHeight_ = mapPlan.playAreaHeight();" "applyViewLevel();" "followViewLevel(snapshot);"
+  "viewLevel_.reset();" "playAreaHeight_ = 0;" "applyViewLevel();" "actors_.teardown();"
+  "followViewLevel(*view.snapshot);"
+  "bool toggleViewLevel() noexcept" "viewLevel_.toggle();"
+  "const FullEngineCoopClientPresentationGround ground{LootMapHeight,"
+  "viewLevel_.level(), ROOF_LEVEL_HEIGHT};"
+  "viewLevel_.follow(actors_.worldGeneration(), focusedActor_, merc ? merc->level : std::int8_t{0});"
+  "playAreaHeight_ + level * ROOF_LEVEL_HEIGHT" "gsInterfaceLevel = level;" "gsRenderHeight = height;"
+  "gTacticalStatus.uiFlags |= SHOW_ALL_ROOFS;"
+  "if (owner && owner->groundLevel != viewLevel_.level()) return false;")
+require_ordered_fragments(coop_fire_tile_click_source
+  "With another level in view a click must not walk the merc to the tile below or above it"
+  "if (selected != nullptr && selected->level != click.level) return Result(ResultKind::OtherLevel);"
+  "controller.moveToGrid(view, grid, movementMode)")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTacticalHost.cpp" coop_walk_refusal_source)
+require_ordered_fragments(coop_walk_refusal_source
+  "A refused walk must say why, so that the player reads stock's words"
+  "payload.reverse, payload.exitGrid, &refusal))"
+  "answer == DedicatedCoopApproach::TooFewPoints || refusal == TacticalMoveFailure::InsufficientPoints ?"
+  "refusal == TacticalMoveFailure::NoPath ? CoopTacticalIntentReceiptReason::NoPath :")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_view_level_controller_source)
+require_ordered_fragments(coop_view_level_controller_source
+  "A shot at a tile must go to the level the tile was picked on"
+  "const bool same = attackTileGrid_ == grid && attackTileLevel_ == level;"
+  "attackTileLevel_ = level;"
+  "FireAtTileTacticalIntent payload{attackTileGrid_, attackTileLevel_, attackAimTime_};")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_view_level_screen_source)
+require_ordered_fragments(coop_view_level_screen_source
+  "Tab must show the roofs or the ground, and with another level in view nothing may be offered to the merc"
+  "bool ViewOnMercLevel(const TacticalWorldSnapshot* snapshot) noexcept"
+  "const std::int32_t grid = ViewOnMercLevel(presentation.snapshot) ? GridUnderMouse() : -1;"
+  "FullEngineCoopClientPresentationViewLevel() != Controller.attackTileLevel())))"
+  "!ViewOnMercLevel(view.snapshot)) return -1;"
+  "if (!ViewOnMercLevel(view.snapshot)) return -1;"
+  "ViewOnMercLevel(presentation.snapshot) && TileBesideSelected(presentation, click.grid))"
+  "if (HoveredActor(own) && own.valid() && own != Controller.selectedActor() &&"
+  "ScreenFeedback(TacticalStr[NO_PATH], nullptr);"
+  "if (key == TAB)"
+  "Controller.inventorySourceSlot() == FullEngineCoopClientInventoryNoSlot && !Controller.transferringInventory())"
+  "(void)ToggleFullEngineCoopClientPresentationViewLevel();")
 
 # A headless campaign has no player to dismiss first-visit help. Keep this
 # before all modal/help-preference handling without changing save-owned bits.

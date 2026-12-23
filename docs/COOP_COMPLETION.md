@@ -9826,7 +9826,7 @@ The client did only the latter, so a click on an enemy's body aimed at the
 tile drawn behind the body (in the installed run, 6450, the tile just above
 the enemy's 6611 on screen). Now
 the throw click aims at the hovered soldier's tile and level, else at the
-clicked tile on the ground (the client has no view of the upper level). The controller's
+clicked tile on the level in view. The controller's
 `throwAt` takes the level and still refuses the thrower's own tile on either
 level. The typed throw entry (`beginThrowEntry`, `submitThrow`), unused since
 11.1, is gone.
@@ -9890,7 +9890,6 @@ Left:
   the throw's arc need the server's throw preview (10.11).
 - Stock's other action cursors (bomb, wire cutters, handcuffs, camera,
   blood bag, splint, applying an item to others) wait for their actions.
-- A throw at a tile on a roof needs a view of the upper level on the client.
 - The bayonet gap on the server, above.
 
 ## Strategic map S6a: stock's filter buttons (Towns and Teams)
@@ -13752,8 +13751,7 @@ map-edge fix taken out the test crashes), `native_coop_exit_grid` (the server's 
 a house: its roof went on both clients, 61 rooms nobody had looked into kept theirs, and a client that was killed and
 came back saw the same rooms open. The screenshots show the inside of the house.
 
-Left: the client cannot look at the upper level yet (stock's Tab), so a merc on a roof is drawn above it only as the
-renderer does by itself, and nobody can aim at a tile up there.
+The roofs themselves are shown with stock's Tab: see "Roofs, and sectors on raised ground".
 
 ### Loot on tables and in open containers
 
@@ -14042,3 +14040,31 @@ contents, sling and sheath), `authoritative_inventory_transfer` (a pass from the
 (a vest that goes on and pushes knives to the ground) and `native_coop_inventory_capture` (the proof). Installed:
 `full_engine_coop_installed_gear.py`: a merc puts down the weapon, takes the vest off and puts it on again, drops it on the weapon
 and picks both up, and carries exactly the same as before.
+
+### Roofs, and sectors on raised ground
+
+A merc could climb onto a roof but do nothing there with the mouse: every click meant the ground below. And 27 of the game's 261
+maps lie partly or wholly on raised ground, Drassen's mine among them. There every click meant another tile than the one pointed at,
+in the mine four tiles away diagonally, so mercs walked to the wrong place.
+- **Raised ground:** stock draws such a sector lower by the height of the ground at the map's first entry point
+  (`SetInterfaceHeightLevel`), and its mouse then ignores heights. The client did not lower the view. It does now, and it also looks up
+  the tile that is really drawn under the mouse. So a click is right as well on ground higher or lower than that entry point, where
+  stock's own is off. On the face of a cliff, where no tile is drawn, it takes stock's answer.
+- **The roofs:** Tab shows them, and the ground again (`ChangeInterfaceLevel`). The view goes along with the selected merc:
+  when another one is selected and when the merc has climbed up or down. Each player has a view of their own.
+- **What a click means** is on the level in view: walking, shooting and throwing at a tile, first aid, and picking a merc or an
+  enemy by their tile. With another level in view than the merc's own a click to walk gives stock's "Path Blocked", and items,
+  doors and stairs are not offered. The way up or down stays J.
+- **A walk nobody can make** says "Path Blocked", or that the points do not reach, as in stock. It read "Command rejected: gameplay
+  rejected". The server now says which it is.
+- **Selecting a merc by clicking anywhere on the body**, as in stock. A click on a merc's head used to send the selected one to the
+  tile behind.
+
+Tests: `full_engine_coop_client_presentation_input` (the pick on plateaus, at their edge and on a cliff, the level, when the view
+goes along), `full_engine_coop_client_presentation_map` (the height from maps of both layouts, none underground),
+`full_engine_coop_client_presentation_click_resolver`, `full_engine_coop_client_presentation_interaction`,
+`full_engine_coop_client_controller`, and for the refused walk `dedicated_coop_tactical_host`, `native_coop_move_preflight`,
+`coop_tactical_protocol` and `full_engine_coop_client_presentation_command_feedback`. Installed: `full_engine_coop_installed_sectors.py` checks in every sector it enters that a click
+at the feet of each person in view means that person's tile. In D13 it failed before (14255 became 13611).
+`full_engine_coop_installed_climb.py`: a click on a merc's head selects that merc. The merc climbs a roof, walks there with a click,
+stays put while the player clicks the ground with Tab's other level in view ("Path Blocked"), and climbs down again.

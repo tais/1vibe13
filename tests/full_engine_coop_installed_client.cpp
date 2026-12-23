@@ -1901,9 +1901,9 @@ void ReplyCamera(std::uint64_t request) noexcept
 {
 	const bool ready = GetCurrentScreen() == GAME_SCREEN &&
 		GetFullEngineCoopClientPresentationReadiness().ready();
-	std::printf("%s{\"request\":%llu,\"kind\":\"camera\",\"ready\":%s,\"center\":[%d,%d]}",
+	std::printf("%s{\"request\":%llu,\"kind\":\"camera\",\"ready\":%s,\"center\":[%d,%d],\"level\":%d}",
 		ReplyPrefix, static_cast<unsigned long long>(request), ready ? "true" : "false",
-		static_cast<int>(gsRenderCenterX), static_cast<int>(gsRenderCenterY));
+		static_cast<int>(gsRenderCenterX), static_cast<int>(gsRenderCenterY), int(FullEngineCoopClientPresentationViewLevel()));
 	FlushReply();
 }
 
@@ -1921,6 +1921,7 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 	else if (name == "ESC") key = ESC;
 	else if (name == "ENTER") key = ENTER;
 	else if (name == "SPACE") key = SPACE;
+	else if (name == "TAB") key = TAB;
 	else if (name == "PGUP") key = PGUP;
 	else if (name == "PGDN") key = PGDN;
 	else if (name == "ALT_A") key = 'a';
@@ -1931,7 +1932,7 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 	{
 		char message[200];
 		std::snprintf(message, sizeof(message),
-			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, SLASH, ESC, ENTER, SPACE, PGUP, PGDN, ALT_A, R, Z, S, C, P, D, W, J, B, L, Y or N "
+			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, SLASH, ESC, ENTER, SPACE, TAB, PGUP, PGDN, ALT_A, R, Z, S, C, P, D, W, J, B, L, Y or N "
 			"on the tactical screen (key %u, screen %u)",
 			static_cast<unsigned>(key), static_cast<unsigned>(GetCurrentScreen()));
 		ReplyError(request, message);
@@ -2984,8 +2985,9 @@ void ReplyDamageUi(std::uint64_t request) noexcept
 	FlushReply();
 }
 
-// ACTOR_SCREEN slot inc: where one drawn actor's body is on screen now and
-// its display name (UTF-16 units), from the same projection the label uses.
+// ACTOR_SCREEN slot inc: where one drawn actor's body is on screen now, the
+// tile a click at the feet means (-1 for none) and its display name (UTF-16
+// units), from the same projection the label uses.
 void ReplyActorScreen(std::uint64_t request, TacticalEntityId actor) noexcept
 {
 	FullEngineCoopClientActorScreenBox body;
@@ -2996,8 +2998,12 @@ void ReplyActorScreen(std::uint64_t request, TacticalEntityId actor) noexcept
 		static_cast<unsigned long long>(request), found ? "true" : "false");
 	if (found)
 	{
-		std::printf(",\"box\":[%d,%d,%d,%d],\"foot\":[%d,%d],\"name\":[", body.left, body.top, body.right,
-			body.bottom, body.footX, body.footY);
+		// The tile a click at the actor's feet means (-1: none).
+		FullEngineCoopClientPresentationClick click;
+		const bool onMap = ResolveFullEngineCoopClientPresentationClick(body.footX, body.footY, click) &&
+			click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid;
+		std::printf(",\"box\":[%d,%d,%d,%d],\"foot\":[%d,%d],\"tile\":%d,\"name\":[", body.left, body.top, body.right,
+			body.bottom, body.footX, body.footY, onMap ? int(click.grid) : -1);
 		bool first = true;
 		for (const std::uint16_t unit : name)
 		{
@@ -3861,7 +3867,7 @@ void ReplySelectNextInput(std::uint64_t request, unsigned& inputs) noexcept
 	}
 	++inputs;
 	std::uint64_t accepted = 0;
-	const bool queued = QueueInventoryUiPair(false, TAB, accepted);
+	const bool queued = QueueInventoryUiPair(false, SPACE, accepted);
 	std::printf("%s{\"request\":%llu,\"kind\":\"select_next_input\",\"queued\":%s}", ReplyPrefix,
 		static_cast<unsigned long long>(request), queued ? "true" : "false");
 	FlushReply();
@@ -4572,7 +4578,7 @@ private:
 			const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
 			// The shipping path: F (fire targeting), a click on the tile, +/- aim, Enter.
 			bool ready = controller_.selectActor(view, actor) && controller_.beginAttackTargeting(view) &&
-				controller_.selectAttackTile(view, static_cast<std::int32_t>(values[2]));
+				controller_.selectAttackTile(view, static_cast<std::int32_t>(values[2]), view.snapshot->find(actor)->level);
 			const int delta = static_cast<int>(values[3]) - static_cast<int>(controller_.attackAimTime());
 			if (ready && delta != 0) ready = controller_.adjustAttackAim(delta);
 			const auto intent = ready ? controller_.submitFireAtTile(view) : FullEngineCoopClientIntentRequest{};

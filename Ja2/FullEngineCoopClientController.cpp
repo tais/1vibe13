@@ -563,11 +563,11 @@ bool FullEngineCoopClientController::lockAttackTarget(
 }
 
 bool FullEngineCoopClientController::lockAttackTile(
-	const FullEngineCoopClientControllerView& view, std::int32_t grid) noexcept
+	const FullEngineCoopClientControllerView& view, std::int32_t grid, std::int8_t level) noexcept
 {
-	const std::int32_t previous = attackTileGrid_;
-	if (!selectAttackTile(view, grid)) return false;
-	if (previous != grid) attackAimTime_ = 0;
+	const bool same = attackTileGrid_ == grid && attackTileLevel_ == level;
+	if (!selectAttackTile(view, grid, level)) return false;
+	if (!same) attackAimTime_ = 0;
 	return true;
 }
 
@@ -623,14 +623,15 @@ bool FullEngineCoopClientController::selectAttackTarget(
 }
 
 bool FullEngineCoopClientController::selectAttackTile(
-	const FullEngineCoopClientControllerView& view, std::int32_t grid) noexcept
+	const FullEngineCoopClientControllerView& view, std::int32_t grid, std::int8_t level) noexcept
 {
 	if (!targetingAttack_ || meleeTargeting_ || !ValidView(view) || view.snapshot->epoch() != attackWorldEpoch_ ||
-		!view.snapshot->dimensions().contains(grid))
+		!view.snapshot->dimensions().contains(grid) || level < 0 || level > 1)
 		return false;
 	const TacticalActorSnapshot* const actor = view.snapshot->find(selectedActor_);
 	if (actor == nullptr || actor->grid == grid) return false;
 	attackTileGrid_ = grid;
+	attackTileLevel_ = level;
 	attackTarget_ = TacticalEntityId{};
 	return true;
 }
@@ -643,7 +644,7 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::submitFireAtTi
 		return {};
 	const TacticalActorSnapshot* const actor = view.snapshot->find(selectedActor_);
 	if (actor == nullptr || !view.snapshot->dimensions().contains(attackTileGrid_)) return {};
-	const CoopSession::FireAtTileTacticalIntent payload{attackTileGrid_, actor->level, attackAimTime_};
+	const CoopSession::FireAtTileTacticalIntent payload{attackTileGrid_, attackTileLevel_, attackAimTime_};
 	cancelAttackTargeting();
 	return request(view, payload);
 }

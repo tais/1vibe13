@@ -116,6 +116,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Reload, fire mode | Alt+R, B |
 | Turn toward the mouse, look | W, L |
 | Climb or jump, through a window | J, Shift+J |
+| Look at the roofs, or at the ground again | Tab. The view goes along with the selected merc by itself |
 | Open a door or a crate, talk, pick up | Click it; a locked one brings up the game's lock menu |
 | Inventory | \` or a right-click on the merc's portrait |
 | Pay money into the account | In the inventory, click the money, then the money button |

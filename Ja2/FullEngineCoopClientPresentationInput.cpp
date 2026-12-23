@@ -8,10 +8,10 @@
 namespace
 {
 bool PresentedAtGrid(const TacticalActorSnapshot& actor,
-	const TacticalWorldDimensions& dimensions, std::int32_t grid) noexcept
+	const TacticalWorldDimensions& dimensions, std::int32_t grid, std::int8_t level) noexcept
 {
 	return actor.active && actor.inSector && actor.grid == grid &&
-		dimensions.contains(actor.grid) && actor.level >= 0 && actor.level <= 1 &&
+		dimensions.contains(actor.grid) && actor.level == level && level >= 0 && level <= 1 &&
 		actor.direction < 8 &&
 		(actor.presentation.flags & TacticalActorRenderPosePresent) != 0;
 }
@@ -123,6 +123,35 @@ ResolveFullEngineCoopClientPresentationGrid(
 }
 
 FullEngineCoopClientPresentationGridHitResult
+ResolveFullEngineCoopClientPresentationGrid(
+	const FullEngineCoopClientPresentationViewportTransform& transform,
+	const TacticalWorldDimensions& dimensions,
+	const FullEngineCoopClientPresentationGround& ground,
+	std::int32_t screenX,
+	std::int32_t screenY,
+	std::int32_t& destinationGrid) noexcept
+{
+	using Result = FullEngineCoopClientPresentationGridHitResult;
+	if (!ground.height || ground.level < 0 || ground.level > 1 || ground.roofHeight < 0)
+		return Result::InvalidInput;
+	FullEngineCoopClientPresentationViewportTransform drawn = transform;
+	for (std::int32_t height = (std::numeric_limits<std::uint8_t>::max)(); height >= 0; --height)
+	{
+		std::int32_t grid = -1;
+		std::uint16_t own = 0;
+		drawn.renderHeight = transform.renderHeight - ground.level * ground.roofHeight - height;
+		const Result result = ResolveFullEngineCoopClientPresentationGrid(drawn, dimensions, screenX, screenY, grid);
+		if (result == Result::InvalidInput || result == Result::OutsideViewport) return result;
+		if (result != Result::Success || !ground.height(grid, own, ground.context) || own != height) continue;
+		destinationGrid = grid;
+		return Result::Success;
+	}
+	// The view is drawn lower by the height of its own ground and roofs.
+	drawn.renderHeight = 0;
+	return ResolveFullEngineCoopClientPresentationGrid(drawn, dimensions, screenX, screenY, destinationGrid);
+}
+
+FullEngineCoopClientPresentationGridHitResult
 ResolveFullEngineCoopClientPresentationRadarGrid(
 	const FullEngineCoopClientPresentationRadarTransform& transform,
 	const TacticalWorldDimensions& dimensions,
@@ -181,6 +210,7 @@ bool ResolveFullEngineCoopClientAssignedActorAtGrid(
 	std::size_t assignedActorCount,
 	TacticalEntityId preferredActor,
 	std::int32_t grid,
+	std::int8_t level,
 	TacticalEntityId& output) noexcept
 {
 	const TacticalWorldDimensions& dimensions = snapshot.dimensions();
@@ -191,7 +221,7 @@ bool ResolveFullEngineCoopClientAssignedActorAtGrid(
 		ContainsActor(assignedActors, assignedActorCount, preferredActor))
 	{
 		const TacticalActorSnapshot* const actor = snapshot.find(preferredActor);
-		if (actor != nullptr && PresentedAtGrid(*actor, dimensions, grid))
+		if (actor != nullptr && PresentedAtGrid(*actor, dimensions, grid, level))
 		{
 			output = preferredActor;
 			return true;
@@ -201,7 +231,7 @@ bool ResolveFullEngineCoopClientAssignedActorAtGrid(
 	{
 		const TacticalActorSnapshot* const actor =
 			snapshot.find(assignedActors[index]);
-		if (actor == nullptr || !PresentedAtGrid(*actor, dimensions, grid))
+		if (actor == nullptr || !PresentedAtGrid(*actor, dimensions, grid, level))
 			continue;
 		output = assignedActors[index];
 		return true;
@@ -214,6 +244,7 @@ bool ResolveFullEngineCoopClientHostileActorAtGrid(
 	TacticalEntityId selectedActor,
 	TacticalEntityId preferredTarget,
 	std::int32_t grid,
+	std::int8_t level,
 	TacticalEntityId& output) noexcept
 {
 	const TacticalWorldDimensions& dimensions = snapshot.dimensions();
@@ -222,7 +253,7 @@ bool ResolveFullEngineCoopClientHostileActorAtGrid(
 		return false;
 	const auto eligible = [&](const TacticalActorSnapshot* actor) noexcept {
 		return actor != nullptr && actor->id != selectedActor &&
-			PresentedAtGrid(*actor, dimensions, grid) && actor->life > 0 &&
+			PresentedAtGrid(*actor, dimensions, grid, level) && actor->life > 0 &&
 			actor->hostileToPlayerTeam;
 	};
 	const TacticalActorSnapshot* const retained = snapshot.find(preferredTarget);

@@ -393,6 +393,9 @@ int main()
 		CHECK(live.canBeginMoveToGrid(id, exitTile, WALKING, false, true) &&
 			!live.canBeginMoveToGrid(id, exitTile, WALKING, false, false),
 			"the live state passes stock's exit walk on");
+		TacticalMoveFailure why = TacticalMoveFailure::None;
+		CHECK(!live.canBeginMoveToGrid(id, exitTile, WALKING, false, false, &why) && why == TacticalMoveFailure::NoPath,
+			"and says why a walk is refused");
 		gusNumExitGrids = 0;
 		exitWalk(false, true, FIRST_LEVEL, TacticalMoveFailure::ExitGridDestination, "an exit walk goes only to an exit tile");
 		ExitGridTable = savedTable; gusNumExitGrids = savedCount;
