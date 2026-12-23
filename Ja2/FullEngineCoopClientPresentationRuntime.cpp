@@ -248,6 +248,18 @@ public:
 		return false;
 	}
 
+	bool synchronizeLamps(
+		const CoopSession::CoopLamps& lamps) noexcept override
+	{
+		const auto result = geometry_.synchronizeLamps(lamps);
+		if (result ==
+			FullEngineCoopClientPresentationStaticGeometryResult::Success)
+			return true;
+		lastFailureDetail_ =
+			FullEngineCoopClientPresentationStaticGeometryResultName(result);
+		return false;
+	}
+
 	bool synchronizeInterface(
 		const TacticalWorldSnapshot& snapshot) noexcept override
 	{
@@ -1026,7 +1038,8 @@ bool SynchronizeFullEngineCoopClientPresentation() noexcept
 			view.state.revision,
 			view.state.turnSerial,
 			view.resynchronizing,
-			view.revealedRooms},
+			view.revealedRooms,
+			view.lamps},
 		composition.adapter);
 	if (composition.result ==
 		FullEngineCoopClientPresentationWorldResult::Ready)

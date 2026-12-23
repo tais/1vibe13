@@ -1612,6 +1612,13 @@ bool FullEngineCoopClientRuntime::presentationView(
 			client.acceptedState().worldGeneration, committed.sector().x, committed.sector().y,
 			committed.sector().z))
 		output.revealedRooms = revealedRooms;
+	const CoopSession::CoopLamps* const lamps = client.lamps();
+	if (output.mapPlan != nullptr && !output.resynchronizing && lamps != nullptr &&
+		committed.epoch() == client.acceptedState().worldGeneration &&
+		CoopSession::CoopLampsBoundTo(*lamps, client.sessionEpoch(),
+			client.acceptedState().worldGeneration, committed.sector().x, committed.sector().y,
+			committed.sector().z))
+		output.lamps = lamps;
 	output.hasLastReceipt = client.hasLastIntentReceipt();
 	if (output.hasLastReceipt)
 		output.lastReceipt = client.lastIntentReceipt();

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -98,6 +99,11 @@ public:
 		calls.emplace_back("rooms " + std::to_string(rooms.count));
 		return roomsSucceed;
 	}
+	bool synchronizeLamps(const CoopSession::CoopLamps& lamps) noexcept override
+	{
+		calls.emplace_back("lamps " + std::to_string(lamps.count));
+		return lampsSucceed;
+	}
 	void teardown() noexcept override { calls.emplace_back("teardown"); }
 
 	std::vector<std::string> calls;
@@ -105,6 +111,7 @@ public:
 	bool replicaSucceeds = true;
 	bool interfaceSucceeds = true;
 	bool roomsSucceed = true;
+	bool lampsSucceed = true;
 };
 
 // The rooms the team has seen come in their own message: the roofs must go
@@ -140,6 +147,39 @@ void TestSeenRoomsLoseTheirRoofs()
 		"a new world gets its rooms again, whatever the last list's number was");
 	adapter.roomsSucceed = false;
 	rooms.revision = 4;
+	CHECK(host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::StaticGeometryFailure &&
+		adapter.calls.back() == "teardown" && !host.readiness().ready(), "a failure takes the world down");
+}
+
+// So do the lamps that burn: one goes out at seven, whether or not anybody moves.
+void TestLampsLightTheWorld()
+{
+	const TacticalWorldSnapshot first = Snapshot(7, 11, "A9.dat");
+	const TacticalWorldSnapshot next = Snapshot(8, 12, "A9_a.dat");
+	const FullEngineCoopClientPresentationMapPlan firstPlan = MapPlan(first);
+	const FullEngineCoopClientPresentationMapPlan nextPlan = MapPlan(next);
+	const auto lamps = std::make_unique<CoopSession::CoopLamps>();
+	lamps->revision = 2; lamps->count = 3;
+	FullEngineCoopClientPresentationWorldHost host;
+	FakeAdapter adapter;
+	auto commit = Commit(first, &firstPlan, 3);
+	commit.lamps = lamps.get();
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls == std::vector<std::string>({"geometry", "replica", "interface", "lamps 3"}),
+		"a new world gets its light");
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.size() == 4, "the same lamps are not drawn again");
+	lamps->revision = 3; lamps->count = 2;
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.size() == 5 && adapter.calls.back() == "lamps 2" && host.readiness().ready(),
+		"a lamp goes out between two snapshots");
+	auto replaced = Commit(next, &nextPlan, 1);
+	replaced.lamps = lamps.get();
+	adapter.calls.clear();
+	CHECK(host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.back() == "lamps 2", "the next world is lit again, whatever the last list's number was");
+	adapter.lampsSucceed = false;
+	lamps->revision = 4;
 	CHECK(host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::StaticGeometryFailure &&
 		adapter.calls.back() == "teardown" && !host.readiness().ready(), "a failure takes the world down");
 }
@@ -273,6 +313,7 @@ int main()
 	TestInvalidAndPartialStatesFailClosed();
 	TestStaleRevisionRevokesReadyState();
 	TestSeenRoomsLoseTheirRoofs();
+	TestLampsLightTheWorld();
 	if (failures != 0)
 	{
 		std::printf("%d co-op presentation-world host test(s) failed\n",

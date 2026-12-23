@@ -353,6 +353,10 @@ BOOLEAN NewWorld( INT32 nMapRows,  INT32 nMapCols );
 BOOLEAN PrepareWorldForStaticPresentation(INT32 nWorldRows, INT32 nWorldCols);
 BOOLEAN IsWorldPreparedForStaticPresentation(void);
 void TrashStaticPresentationWorld(void);
+// Stock's light looks for walls in the movement costs, which a presentation
+// world does not have. Compiles them from the drawn structures as they stand
+// now, runs pRun with them, and takes them away again.
+BOOLEAN RunWithMovementCostsForStaticPresentation( void ( *pRun )( void * ), void *pContext );
 
 BOOLEAN SaveWorld(const STR8 puiFilename, FLOAT dMajorMapVersion=MAJOR_MAP_VERSION, UINT8 ubMinorMapVersion=MINOR_MAP_VERSION);//dnl ch33 150909
 BOOLEAN LoadWorld(const STR8 puiFilename, FLOAT* pMajorMapVersion=NULL, UINT8* pMinorMapVersion=NULL);//dnl ch44 290909

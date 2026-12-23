@@ -585,6 +585,7 @@ void GenerateExplosionFromExplosionPointer( EXPLOSIONTYPE *pExplosion )
 
 	if( pExplosion->iLightID != -1 )
 	{
+		LightSprites[ pExplosion->iLightID ].uiFlags |= LIGHT_FLASH;
 		LightSpritePower	 ( pExplosion->iLightID, TRUE );
 		LightSpriteRoofStatus( pExplosion->iLightID, pExplosion->Params.bLevel );
 		LightSpritePosition	( pExplosion->iLightID, (INT16)(sX/CELL_X_SIZE), (INT16)(sY/CELL_Y_SIZE) );

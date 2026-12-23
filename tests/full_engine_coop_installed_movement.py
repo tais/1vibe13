@@ -8,6 +8,11 @@ import time
 
 PREFIX = "[co-op test] "
 CELL_Q8 = 10 * 256
+# CoopTacticalIntentReceiptReason: RevisionMismatch and NotBaselineReady (ask
+# again from a fresh view), and what the server says to a walk it refuses:
+# GameplayRejected, NotEnoughPoints, NoPath.
+STALE_REASONS = (5, 9)
+REFUSED_WALK_REASONS = (12, 23, 25)
 MAX_FRESH_SNAPSHOT_ATTEMPTS = 8
 FRESH_SNAPSHOT_RETRY_DELAYS = (0.01, 0.03, 0.05, 0.09)
 STABLE_FIELDS = (
@@ -210,7 +215,7 @@ def _wait_move(probes, guard, sender: int, command: int,
             status, reason = receipt["status"], receipt["reason"]
             if status == 3 and reason == 0:
                 applied = True
-            elif status == 2 and reason in (5, 9, 12):
+            elif status == 2 and reason in (*STALE_REASONS, *REFUSED_WALK_REASONS):
                 if applied:
                     raise MovementFailure("move was rejected after an Applied receipt")
                 if states[sender]["outstanding"] != 0:
@@ -224,7 +229,7 @@ def _wait_move(probes, guard, sender: int, command: int,
                         raise MovementFailure("rejected move changed position or spent AP")
                 # RevisionMismatch and NotBaselineReady are both explicit,
                 # non-executed refusals: retry only from another fresh view.
-                return ("stale" if reason in (5, 9) else "rejected"), None
+                return ("stale" if reason in STALE_REASONS else "rejected"), None
             elif status != 1:
                 raise MovementFailure(
                     f"move {command} terminated with status={status}, reason={reason}")

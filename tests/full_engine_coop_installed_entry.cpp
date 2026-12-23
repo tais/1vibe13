@@ -105,6 +105,9 @@
 #include "CampaignLedger.h"
 #include "Merc Contract.h"
 #include "Merc Hiring.h"
+#include "LightEffects.h"
+#include "lighting.h"
+#include "full_engine_coop_installed_shades.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <algorithm>
 #include <array>
@@ -3525,9 +3528,9 @@ void PollScenarioTrigger()
 	input >> first >> second >> garrison >> ambush >> scene;
 	input.close();
 	const bool doctor = what == "doctor", faint = what == "faint", beset = what == "beset", visit = what == "visit";
-	const bool contracts = what == "contracts", items = what == "items", quits = what == "quits";
+	const bool contracts = what == "contracts", items = what == "items", quits = what == "quits", clock = what == "clock";
 	// Contracts end and people quit in a loaded quiet sector as well.
-	const bool onMap = doctor || faint || beset || visit || ((contracts || items || quits) && !IsJa2TacticalWorldLoaded());
+	const bool onMap = doctor || faint || beset || visit || clock || ((contracts || items || quits) && !IsJa2TacticalWorldLoaded());
 	if (DedicatedCoopArrivalDecisionPending() || DedicatedCoopBattleNoticePending()) return;
 	if (onMap ? IsJa2TacticalWorldLoaded() || GetCurrentScreen() != MAP_SCREEN || IsHeadlessPreBattleActive()
 			: !IsJa2TacticalWorldLoaded() || GetCurrentScreen() != GAME_SCREEN || GetJa2PendingTacticalCombatActions() != 0) return;
@@ -3579,6 +3582,25 @@ void PollScenarioTrigger()
 		}
 		std::printf("[co-op entry test] %s %u: treated=%u\n", what.c_str(), consumed, treated);
 		std::fflush(stdout);
+		return;
+	}
+	if (clock)
+	{
+		// On to the next time it is so late, with everything that happens until then.
+		const UINT32 now = GetWorldTotalMin(), day = 24 * 60, late = static_cast<UINT32>(first * 60 + second) % day;
+		WarpGameTime(((late + day - now % day) % day) * NUM_SEC_IN_MIN, WARPTIME_PROCESS_EVENTS_NORMALLY);
+		std::printf("[co-op entry test] scenario %u: clock %u:%02u\n", consumed, unsigned(GetWorldTotalMin() % day / 60),
+			unsigned(GetWorldTotalMin() % 60));
+		std::fflush(stdout);
+		return;
+	}
+	if (what == "shades")
+	{
+		unsigned lamps = 0;
+		for (const LIGHT_SPRITE& light : LightSprites)
+			lamps += (light.uiFlags & LIGHT_SPR_ACTIVE) && (light.uiFlags & LIGHT_SPR_ON) && !(light.uiFlags & (MERC_LIGHT | LIGHT_FLASH));
+		const std::string name = "shades-" + std::to_string(consumed) + ".json";
+		if (!WriteInstalledShades(name.c_str(), lamps)) { Finish(false, "the shades cannot be written"); return; }
 		return;
 	}
 	if (!merc) { Finish(false, "no merc for the scenario"); return; }
@@ -3678,6 +3700,12 @@ void PollScenarioTrigger()
 		const bool stands = walker && walker->roster().active() && walker->roster().inSector() && walker->roster().team() == OUR_TEAM &&
 			(walker->position().gridNo() == first || TeleportSoldier(walker, first, TRUE) != FALSE);
 		std::printf("[co-op entry test] scenario %u: stand grid=%d merc=%d done=%u\n", consumed, first, second, stands ? 1u : 0u);
+	}
+	else if (what == "flare")
+	{
+		// As a break light that has just landed there: tile, minutes, radius.
+		const INT32 light = first > 0 && first < WORLD_MAX ? NewLightEffect(first, static_cast<UINT8>(second), static_cast<UINT8>(garrison)) : -1;
+		std::printf("[co-op entry test] scenario %u: flare grid=%d burns=%u\n", consumed, first, light != -1 ? 1u : 0u);
 	}
 	else if (what == "shot-ducking")
 	{

@@ -1999,7 +1999,8 @@ BOOLEAN LightSetBaseLevel(UINT8 iIntensity)
 
 		Applies only the replicated renderer ambient to a presentation world.
 		Personal/soldier lights and map light sprites are authority-dependent
-		domains and are intentionally not inferred or rendered here.
+		domains and are intentionally not inferred or rendered here: see
+		LightDrawAllForStaticPresentation.
 
 ***************************************************************************************/
 BOOLEAN LightSetBaseLevelForStaticPresentation(UINT8 iIntensity)
@@ -2025,6 +2026,58 @@ BOOLEAN LightSetBaseLevelForStaticPresentation(UINT8 iIntensity)
 
 	RenderSetShadows( iIntensity < LIGHT_DUSK_CUTOFF );
 	return TRUE;
+}
+
+/****************************************************************************************
+	LightDrawAllForStaticPresentation
+
+		The authority says which lights burn; this draws them, as LightSpriteRenderAll
+		does for the light sprites of a loaded world.
+
+***************************************************************************************/
+struct StaticPresentationLights { const STATIC_PRESENTATION_LIGHT *pLights; UINT32 uiLights; };
+
+static void DrawStaticPresentationLights( void *pContext )
+{
+	const StaticPresentationLights & lights = *static_cast<const StaticPresentationLights *>( pContext );
+	for ( UINT32 uiLight = 0; uiLight < lights.uiLights; ++uiLight )
+	{
+		const STATIC_PRESENTATION_LIGHT & light = lights.pLights[uiLight];
+		CHAR8 zName[64];
+		if ( light.pName == NULL || strlen( light.pName ) >= sizeof( zName ) ||
+			light.iX < 0 || light.iX >= WORLD_COLS || light.iY < 0 || light.iY >= WORLD_ROWS )
+		{
+			continue;
+		}
+		snprintf( zName, sizeof( zName ), "%s", light.pName );
+		// LightDraw reads the roof flag from a sprite; it is free again at once.
+		const INT32 iSprite = LightSpriteCreate( zName, 0 );
+		if ( iSprite == -1 )
+		{
+			continue;
+		}
+		if ( light.fOnRoof )
+		{
+			LightSprites[iSprite].uiFlags |= LIGHT_SPR_ONROOF;
+		}
+		LightDraw( 0, LightSprites[iSprite].iTemplate, light.iX, light.iY, iSprite );
+		LightSprites[iSprite].uiFlags = 0;
+	}
+}
+
+BOOLEAN LightDrawAllForStaticPresentation( const STATIC_PRESENTATION_LIGHT *pLights, UINT32 uiLights )
+{
+	if ( !IsWorldPreparedForStaticPresentation() || gpWorldLevelData == NULL ||
+		( uiLights != 0 && pLights == NULL ) )
+	{
+		return FALSE;
+	}
+	LightResetAllTiles();
+	StaticPresentationLights lights = { pLights, uiLights };
+	const BOOLEAN fDrawn = uiLights == 0 ||
+		RunWithMovementCostsForStaticPresentation( DrawStaticPresentationLights, &lights );
+	SetRenderFlags( RENDER_FLAG_FULL );
+	return fDrawn;
 }
 
 /****************************************************************************************

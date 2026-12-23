@@ -3,6 +3,7 @@
 #include "CoopCampaignGroups.h"
 #include "CoopCampaignMap.h"
 #include "CoopRevealedRooms.h"
+#include "CoopLamps.h"
 
 #include <SDL3/SDL.h>
 
@@ -1063,6 +1064,13 @@ void TestAuthenticatedCampaignQueueAndTargetedDelivery()
 		!sendRooms(CoopRevealedRoomsHeaderWireSize - 2) && !sendRooms(CoopRevealedRoomsHeaderWireSize + 1) &&
 		!sendRooms(MaximumCoopRevealedRoomsWireSize + 2),
 		"the seen rooms go out from the bare header to the longest list, in whole rooms");
+	const std::vector<std::uint8_t> lampBytes(MaximumCoopLampsWireSize + CoopLampsUnitWireSize, 0x5au);
+	const auto sendLamps = [&](std::size_t size) {
+		return listener.sendToPeer(admitted.peerIdentity, CoopLampsMessageName, lampBytes.data(), size); };
+	CHECK(sendLamps(CoopLampsHeaderWireSize) && sendLamps(MaximumCoopLampsWireSize) &&
+		!sendLamps(CoopLampsHeaderWireSize - CoopLampsUnitWireSize) && !sendLamps(CoopLampsHeaderWireSize + 4) &&
+		!sendLamps(MaximumCoopLampsWireSize + CoopLampsUnitWireSize),
+		"so do the lamps, in whole units");
 	actionResult.fill(0xcau);
 	CHECK(listener.sendToPeer(admitted.peerIdentity, CoopCampaignActionResultMessageName,
 			actionResult.data(), actionResult.size()) &&

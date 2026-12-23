@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <utility>
@@ -2356,6 +2357,50 @@ void TestCampaignMapLifecycle()
 			"regression, the wrong epoch and a same-revision map with other content fail the session");
 	}
 }
+// The lamps that burn, by the same rules.
+void TestLampsLifecycle()
+{
+	const auto deliver = [](Harness& harness, const CoopLamps& value) {
+		const auto bytes = std::make_unique<CoopLampsBytes>(); std::size_t size = 0;
+		CHECK(EncodeCoopLamps(value, *bytes, size), "client lamp fixture encodes");
+		return harness.client.receiveLamps(bytes->data(), size);
+	};
+	const auto lamps = [] {
+		auto value = std::make_unique<CoopLamps>(); value->sessionEpoch = 902; value->revision = 10; value->loaded = true;
+		value->worldGeneration = 3; value->sectorX = 5; value->sectorY = 3; value->count = 1; value->shapeCount = 1;
+		std::strcpy(value->shapes[0].data(), "L-R05.LHT"); value->lamps[0] = {70, 80, 0, false};
+		return value;
+	};
+	Harness harness; const auto value = lamps();
+	CHECK(deliver(harness, *value) == FullEngineCoopClientResult::InvalidState && !harness.client.lamps(),
+		"no lamps before admission");
+	ReachBaseline(harness, Configuration(), 902, Identity(10), Token(30));
+	CHECK(!harness.client.lamps() && deliver(harness, *value) == FullEngineCoopClientResult::Success &&
+		harness.client.lamps() && SameCoopLampsContent(*harness.client.lamps(), *value),
+		"the lamps may come before the baseline");
+	Activate(harness, 902);
+	value->revision = 11; value->count = 2; value->lamps[1] = {71, 80, 0, false};
+	CHECK(deliver(harness, *value) == FullEngineCoopClientResult::Success &&
+		deliver(harness, *value) == FullEngineCoopClientResult::Success &&
+		harness.client.lamps()->count == 2, "one more lamp replaces the old list, which may be repeated");
+	harness.client.transportDisconnected();
+	CHECK(!harness.client.lamps(), "the lamps go with the connection");
+	ReachBaseline(harness, Configuration(), 902, Identity(10), Token(30), false);
+	CHECK(!harness.client.lamps() && deliver(harness, *lamps()) == FullEngineCoopClientResult::Success,
+		"a fresh connection starts over");
+	for (unsigned fault = 0; fault < 3; ++fault)
+	{
+		Harness rejected; ReachBaseline(rejected, Configuration(), 902, Identity(10), Token(30));
+		const auto wrong = lamps();
+		CHECK(deliver(rejected, *wrong) == FullEngineCoopClientResult::Success, "lamp rejection fixture populated");
+		if (fault == 0) --wrong->revision;
+		if (fault == 1) wrong->lamps[0].column = 72;
+		if (fault == 2) ++wrong->sessionEpoch;
+		CHECK(deliver(rejected, *wrong) == FullEngineCoopClientResult::InvalidMessage && !rejected.client.lamps() &&
+			rejected.client.state() == FullEngineCoopClientState::Failed,
+			"an older list, other lamps under the same number and another session fail closed");
+	}
+}
 // The rooms the team has seen: only forward, only for this session, and gone
 // with the connection (the next world's roofs must not follow an old list).
 void TestRevealedRoomsLifecycle()
@@ -2883,6 +2928,7 @@ int main()
 	TestCampaignGroupsLifecycle();
 	TestCampaignMapLifecycle();
 	TestRevealedRoomsLifecycle();
+	TestLampsLifecycle();
 	TestCampaignEconomyLifecycle();
 	TestCampaignHireControls();
 	TestCampaignHireReceiptRejections();

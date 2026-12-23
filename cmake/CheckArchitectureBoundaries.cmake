@@ -10450,9 +10450,9 @@ require_ordered_fragments(coop_exit_grids_runtime_source
   "CaptureDedicatedCoopRevealedRooms(revealedRoomsCapture);"
   "if (!revealedRoomsLedger.observe(revealedRoomsCapture))"
   "return queueCampaignEconomicObservation(CoopSession::CoopRevealedRoomsMessageName, revealedRoomsBytes.data(),"
-  "if (!revealedRoomsLedger.beginSession(epoch)) return false;"
-  "!publishCampaignTeam() || !publishRevealedRooms() || !publishCampaignEconomyAndQuotes() ||"
-  "!publishCampaignTeam() || !publishRevealedRooms() || !publishCampaignEconomyAndQuotes() ||")
+  "if (!revealedRoomsLedger.beginSession(epoch) || !lampsLedger.beginSession(epoch)) return false;"
+  "!publishCampaignTeam() || !publishRevealedRooms() || !publishLamps() || !publishCampaignEconomyAndQuotes() ||"
+  "!publishCampaignTeam() || !publishRevealedRooms() || !publishLamps() || !publishCampaignEconomyAndQuotes() ||")
 require_ordered_fragments(coop_exit_grids_listener_source
   "The listener must send only well-formed room lists"
   "if (std::strcmp(name, CoopRevealedRoomsMessageName) == 0)"
@@ -10483,6 +10483,79 @@ require_ordered_fragments(coop_revealed_rooms_host_source
   "commit.revealedRooms->revision != revealedRoomsRevision_)"
   "adapter.revealRooms(*commit.revealedRooms)"
   "result_ = Result::Ready;")
+
+# The lamps that burn light the clients' drawn world. The server only reads
+# stock's light sprites; the client draws exactly the lamps of the list with
+# stock's own light code and never decides which lamp burns or what time it is.
+# A merc's own light and the flash of a shot stay out of the list.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopLamps.cpp" coop_lamps_capture_source)
+strip_cxx_comments(coop_lamps_capture_source coop_lamps_capture_code)
+require_ordered_fragments(coop_lamps_capture_code
+  "The lamp capture must read stock's burning light sprites, without merc lights and flashes"
+  "(LIGHT_SPR_ACTIVE | LIGHT_SPR_ON)) == (LIGHT_SPR_ACTIVE | LIGHT_SPR_ON)"
+  "!(light.uiFlags & (MERC_LIGHT | LIGHT_FLASH))"
+  "const char* CaptureDedicatedCoopLamps(CoopSession::CoopLamps& output) noexcept"
+  "if (!IsJa2TacticalWorldLoaded()) return nullptr;"
+  "output.unavailable = true;")
+foreach(coop_lamps_mutator IN ITEMS
+    "LightSpriteCreate" "LightSpriteDestroy" "LightSpritePower" "LightSpritePosition" "LightSpriteRenderAll" "LightDraw"
+    "uiFlags |=" "uiFlags &=" "#include \"Text.h\"")
+  string(FIND "${coop_lamps_capture_code}" "${coop_lamps_mutator}" coop_lamps_mutator_position)
+  if(NOT coop_lamps_mutator_position EQUAL -1)
+    message(FATAL_ERROR "Ja2/DedicatedCoopLamps.cpp must only read the light sprites: it names '${coop_lamps_mutator}'")
+  endif()
+endforeach()
+foreach(coop_lamps_flash IN ITEMS
+    "Tactical/Soldier Ani.cpp" "TileEngine/Tile Animation.cpp" "TileEngine/Explosion Control.cpp")
+  file(READ "${SOURCE_ROOT}/${coop_lamps_flash}" coop_lamps_flash_source)
+  string(FIND "${coop_lamps_flash_source}" "LIGHT_FLASH" coop_lamps_flash_position)
+  if(coop_lamps_flash_position EQUAL -1)
+    message(FATAL_ERROR "${coop_lamps_flash} must mark the light of a shot or explosion as a flash, not a lamp")
+  endif()
+endforeach()
+require_ordered_fragments(coop_exit_grids_runtime_source
+  "The runtime must publish the burning lamps"
+  "bool publishLamps() noexcept"
+  "CaptureDedicatedCoopLamps(lampsCapture);"
+  "if (!lampsLedger.observe(lampsCapture))"
+  "return queueCampaignEconomicObservation(CoopSession::CoopLampsMessageName, lampsBytes.data(),")
+require_ordered_fragments(coop_exit_grids_listener_source
+  "The listener must send only well-formed lamp lists"
+  "if (std::strcmp(name, CoopLampsMessageName) == 0)"
+  "return size >= CoopLampsHeaderWireSize && size <= MaximumCoopLampsWireSize &&")
+require_ordered_fragments(coop_exit_grids_client_source
+  "The client must accept lamp lists only forward"
+  "FullEngineCoopClientResult FullEngineCoopClient::receiveLamps(const std::uint8_t* bytes, std::size_t size) noexcept"
+  "if (!DecodeCoopLamps(bytes, size, candidate) || candidate.sessionEpoch != sessionEpoch_ ||"
+  "lamps_ = candidate;")
+require_ordered_fragments(coop_exit_grids_view_source
+  "The presentation view must bind the lamp list to the committed world"
+  "if (output.mapPlan != nullptr && !output.resynchronizing && lamps != nullptr &&"
+  "CoopSession::CoopLampsBoundTo(*lamps, client.sessionEpoch(),"
+  "output.lamps = lamps;")
+require_ordered_fragments(coop_revealed_rooms_geometry_source
+  "The client must draw the server's lamps again when the sky changes, and nothing but them"
+  "authorityLighting.ambientLightLevel != ubAmbientLightLevel"
+  "authorityLighting.ambientLightLevel) || !drawLamps())"
+  "FullEngineCoopClientPresentationStaticGeometry::synchronizeLamps("
+  "lamps_ = lamps;"
+  "LightDrawAllForStaticPresentation(lights.data(), static_cast<UINT32>(count))")
+require_ordered_fragments(coop_revealed_rooms_host_source
+  "A changed lamp list must reach the drawn world without waiting for the next snapshot"
+  "if (commit.revision != materializedRevision_)"
+  "if (commit.lamps != nullptr && commit.lamps->revision != lampsRevision_)"
+  "adapter.synchronizeLamps(*commit.lamps)"
+  "result_ = Result::Ready;")
+file(READ "${SOURCE_ROOT}/TileEngine/lighting.cpp" coop_lamps_lighting_source)
+require_ordered_fragments(coop_lamps_lighting_source
+  "A presentation world's lamps must start from the bare sky and leave no light sprite behind"
+  "static void DrawStaticPresentationLights( void *pContext )"
+  "LightDraw( 0, LightSprites[iSprite].iTemplate, light.iX, light.iY, iSprite );"
+  "LightSprites[iSprite].uiFlags = 0;"
+  "BOOLEAN LightDrawAllForStaticPresentation( const STATIC_PRESENTATION_LIGHT *pLights, UINT32 uiLights )"
+  "!IsWorldPreparedForStaticPresentation()"
+  "LightResetAllTiles();"
+  "RunWithMovementCostsForStaticPresentation( DrawStaticPresentationLights, &lights );")
 
 # G1: no client words name a retired key. I (inventory, 11.10) and P (pickup,
 # 11.17) are gone, D ends the turn and passes an interrupt, Alt+X leaves.
@@ -22620,6 +22693,7 @@ foreach(dedicated_live_client_inbound_name IN ITEMS
     "CoopMessageLogMessageName"
     "CoopExitGridsMessageName"
     "CoopRevealedRoomsMessageName"
+    "CoopLampsMessageName"
     "CoopTacticalPreviewResultMessageName"
     "CoopCampaignTravelPreviewResultMessageName"
     "CoopCampaignHireResultMessageName"
@@ -22644,9 +22718,9 @@ string(REGEX MATCHALL "RegisterMessage\\("
   "${dedicated_live_client_transport_register_slice}")
 list(LENGTH dedicated_live_client_inbound_handlers
   dedicated_live_client_inbound_handler_count)
-if(NOT dedicated_live_client_inbound_handler_count EQUAL 26)
+if(NOT dedicated_live_client_inbound_handler_count EQUAL 27)
   message(FATAL_ERROR
-    "Co-op client transport must register exactly twenty-six inbound handlers")
+    "Co-op client transport must register exactly twenty-seven inbound handlers")
 endif()
 
 # Friendly strategic groups are an independent read-only observation. Neither

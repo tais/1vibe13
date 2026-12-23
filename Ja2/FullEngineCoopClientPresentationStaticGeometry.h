@@ -4,6 +4,7 @@
 #include "FullEngineCoopClientPresentationMapPlan.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
+#include <Multiplayer/CoopLamps.h>
 #include <Multiplayer/CoopRevealedRooms.h>
 
 #include <array>
@@ -50,8 +51,8 @@ public:
 	FullEngineCoopClientPresentationStaticGeometryResult load(
 		const FullEngineCoopClientPresentationMapPlan& plan,
 		const TacticalWorldLightingSnapshot& authorityLighting) noexcept;
-	// Applies a later committed authority ambient to the retained static world.
-	// No personal or map light sprite is created or evaluated here.
+	// Applies a later committed authority ambient to the retained static world,
+	// with the lamps it had.
 	FullEngineCoopClientPresentationStaticGeometryResult synchronizeLighting(
 		const TacticalWorldLightingSnapshot& authorityLighting) noexcept;
 
@@ -65,18 +66,14 @@ public:
 	FullEngineCoopClientPresentationStaticGeometryResult revealRooms(
 		const CoopSession::CoopRevealedRooms& rooms) noexcept;
 
+	// Lights the world with exactly these lamps, which the authority says burn.
+	FullEngineCoopClientPresentationStaticGeometryResult synchronizeLamps(
+		const CoopSession::CoopLamps& lamps) noexcept;
+
 	// Safe after success, after any failed load, and when already empty.
 	void teardown() noexcept;
 
 	bool loaded() const noexcept { return loaded_; }
-
-	// Map light-sprite records can be conditioned on campaign time. Until their
-	// active state is replicated, they are deliberately omitted rather than
-	// evaluated against the passive client's cold local clock.
-	bool omittedMapLightSprites() const noexcept
-	{
-		return loaded_ && omittedMapLightSprites_;
-	}
 
 	// The map's objects that stand where another one does: left out, as the
 	// native loader leaves them out of the server's world.
@@ -84,6 +81,7 @@ public:
 
 private:
 	void rollback() noexcept;
+	bool drawLamps() const noexcept;
 
 	std::uint8_t previousAmbientLightLevel_ = 0;
 	std::uint8_t previousLightColorCount_ = 0;
@@ -96,8 +94,8 @@ private:
 	bool worldPrepared_ = false;
 	bool environmentMutated_ = false;
 	bool loaded_ = false;
-	bool omittedMapLightSprites_ = false;
 	std::uint32_t structuresLeftOut_ = 0;
+	CoopSession::CoopLamps lamps_;
 };
 
 // The picture of the furniture standing on this ground tile lies under the

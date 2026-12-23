@@ -4,6 +4,8 @@
 #include "DedicatedCoopExitGrid.h"
 #include "DedicatedCoopExitGrids.h"
 #include "DedicatedCoopRevealedRooms.h"
+#include "DedicatedCoopLamps.h"
+#include "lighting.h"
 #include "Render Fun.h"
 #include "GameContext.h"
 #include "Strategic Movement.h"
@@ -38,6 +40,8 @@
 #include "Soldier Profile.h"
 #include "Squads.h"
 #include <algorithm>
+#include <cstring>
+#include <memory>
 #include <vector>
 #include <Engine/Core/SimulationRandom.h>
 #include <cstdio>
@@ -57,6 +61,50 @@ namespace { int failures = 0; }
 
 namespace
 {
+// The lamps that burn: not one that is off, not a merc's own light, not a flash.
+void LampsThatBurn()
+{
+	const auto lamps = std::make_unique<CoopSession::CoopLamps>();
+	static CHAR8 names[3][16] = {"Light4", "L-R05.LHT", "Lights/a.LHT"};
+	constexpr INT32 First = 20;
+	for (INT32 i = 0; i < 3; ++i) pLightNames[First + i] = names[i];
+	const auto light = [](int at, INT32 x, INT32 y, INT32 file, UINT32 flags) {
+		LightSprites[at] = {}; LightSprites[at].iX = static_cast<INT16>(x); LightSprites[at].iY = static_cast<INT16>(y);
+		LightSprites[at].iTemplate = file; LightSprites[at].uiFlags = flags;
+	};
+	constexpr UINT32 Burns = LIGHT_SPR_ACTIVE | LIGHT_SPR_ON;
+	light(0, 5, 3, First, Burns);
+	light(1, 4, 3, First + 1, Burns | LIGHT_NIGHTTIME);
+	light(2, 4, 3, First + 1, Burns | LIGHT_SPR_ONROOF);
+	light(3, 4, 3, First + 1, Burns);             // a second one on the same tile
+	light(4, 6, 3, First + 1, LIGHT_SPR_ACTIVE | LIGHT_NIGHTTIME); // off by day
+	light(5, 6, 3, First + 1, LIGHT_SPR_ON);      // destroyed
+	light(6, 6, 3, First + 1, Burns | MERC_LIGHT);
+	light(7, 6, 3, First + 1, Burns | LIGHT_FLASH);
+	light(8, WORLD_COLS + 1, WORLD_ROWS + 1, First + 1, Burns); // not placed yet
+	light(9, 6, 3, First + 2, Burns);             // a name the wire does not take
+	light(10, 6, 3, -1, Burns);
+	light(MAX_LIGHT_SPRITES - 1, 0, 9, First + 1, Burns);
+	CHECK(CaptureDedicatedCoopLamps(*lamps) == nullptr && lamps->loaded && !lamps->unavailable &&
+		lamps->worldGeneration == CaptureJa2TacticalWorld().worldGeneration && lamps->sectorX == 10 && lamps->sectorY == 1,
+		"the lamps name their world");
+	const CoopSession::CoopLamp burning[] = {{4, 3, 0, false}, {4, 3, 0, true}, {5, 3, 1, false}, {0, 9, 0, false}};
+	CHECK(lamps->shapeCount == 2 && std::strcmp(lamps->shapes[0].data(), "L-R05.LHT") == 0 &&
+		std::strcmp(lamps->shapes[1].data(), "Light4") == 0 && lamps->count == 4 &&
+		std::equal(std::begin(burning), std::end(burning), lamps->lamps.begin()),
+		"every lamp that burns, once, by row and column, and the light files by name");
+	lamps->sessionEpoch = lamps->revision = 1;
+	CHECK(CoopSession::ValidCoopLamps(*lamps), "a valid record");
+	for (int i = 0; i <= static_cast<int>(CoopSession::MaximumCoopLamps); ++i) light(i, i % 100, i / 100, First, Burns);
+	CHECK(CaptureDedicatedCoopLamps(*lamps) != nullptr && lamps->loaded && lamps->unavailable && !lamps->count &&
+		!lamps->shapeCount && lamps->lamps[0] == CoopSession::CoopLamp{} && lamps->shapes[0][0] == 0,
+		"more lamps than the record carries: marked unavailable");
+	for (LIGHT_SPRITE& sprite : LightSprites) sprite = {};
+	CHECK(CaptureDedicatedCoopLamps(*lamps) == nullptr && lamps->loaded && !lamps->count && !lamps->shapeCount,
+		"no lamp burns");
+	for (INT32 i = 0; i < 3; ++i) pLightNames[First + i] = nullptr;
+}
+
 // Stock's exit arrows with enemies in the sector: the squad's conscious mercs
 // walk off the edge into stock's own retreat, the rest stay and fight on.
 void RetreatOutOfABattle(INT32 atEdge, INT32 alsoAtEdge, INT32 inside)
@@ -444,9 +492,12 @@ int main()
 	CHECK(CaptureDedicatedCoopRevealedRooms(seen) != nullptr && seen.loaded && seen.unavailable && !seen.count &&
 		!seen.rooms[0], "more rooms than the record carries: marked unavailable");
 	std::fill(gubWorldRoomHidden, gubWorldRoomHidden + MAX_ROOMS, static_cast<UINT8>(TRUE));
+	LampsThatBurn();
 	NotifyJa2TacticalWorldUnloaded();
 	CHECK(CaptureDedicatedCoopRevealedRooms(seen) == nullptr && !seen.loaded && !seen.worldGeneration,
 		"no world loaded: no rooms");
+	const auto dark = std::make_unique<CoopSession::CoopLamps>();
+	CHECK(CaptureDedicatedCoopLamps(*dark) == nullptr && !dark->loaded && !dark->worldGeneration, "and no lamps");
 	gusWorldRoomInfo = savedRooms;
 
 	RetreatOutOfABattle(east[0], east[1], stairs);

@@ -135,7 +135,7 @@ class MovementEvidenceTests(unittest.TestCase):
             self.wait_move([state(ap=98, status=2, reason=12), state(ap=98)])
 
     def test_truthful_gameplay_rejection_and_revision_race_are_distinct(self):
-        for reason, expected in ((12, "rejected"), (5, "stale"), (9, "stale")):
+        for reason, expected in ((12, "rejected"), (23, "rejected"), (25, "rejected"), (5, "stale"), (9, "stale")):
             with self.subTest(reason=reason):
                 result, evidence = self.wait_move(
                     [state(status=2, reason=reason), state()])
