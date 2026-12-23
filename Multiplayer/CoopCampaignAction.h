@@ -113,7 +113,7 @@ inline bool ValidCoopCampaignActionRequest(const CoopCampaignActionRequest& requ
 	const bool packedMerc = (request.decision & 0xFFFFu) != 0xFFFFu && (request.decision >> 16) != 0 &&
 		(request.decision >> 48) == 0 && !request.group.slot && !request.group.incarnation;
 	if (request.action == CoopCampaignAction::SetAssignment)
-		return packedMerc && request.destinationX >= 1 && request.destinationX <= 8;
+		return packedMerc && request.destinationX >= 1 && request.destinationX <= 9;
 	if (request.action == CoopCampaignAction::ExtendContract)
 		return packedMerc && request.destinationX >= 1 && request.destinationX <= 3 && !request.destinationY;
 	if (request.action == CoopCampaignAction::DismissMerc || request.action == CoopCampaignAction::HandOverMerc)

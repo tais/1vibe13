@@ -537,13 +537,16 @@ void SetAssignmentOnTheMap()
 	auto noMerc = assign; noMerc.decision = 0x0003u;
 	auto noSlot = assign; noSlot.decision = 0xFFFFu | (std::uint64_t(7) << 16);
 	auto wide = assign; wide.decision |= std::uint64_t(1) << 48;
-	auto unknown = assign; unknown.destinationX = 9;
+	auto unknown = assign; unknown.destinationX = 10;
+	auto unescort = assign; unescort.destinationX = 9; unescort.destinationY = 0;
 	auto none = assign; none.destinationX = 0;
 	auto grouped = assign; grouped.group = f.groups.groups[0].id;
 	CHECK(!ValidCoopCampaignActionRequest(noMerc) && !ValidCoopCampaignActionRequest(noSlot) &&
 		!ValidCoopCampaignActionRequest(wide) && !ValidCoopCampaignActionRequest(unknown) &&
 		!ValidCoopCampaignActionRequest(none) && !ValidCoopCampaignActionRequest(grouped),
 		"an assignment names exactly one merc identity and a known co-op assignment code");
+	CHECK(ValidCoopCampaignActionRequest(unescort) && allowed(unescort) == CoopCampaignActionOutcome::Applied,
+		"unescort is the last known code");
 	CHECK(allowed(assign) == CoopCampaignActionOutcome::Applied, "any ready player may assign a merc on the map");
 	CHECK(allowed(assign, false) == CoopCampaignActionOutcome::Unavailable, "a loaded tactical world blocks assignments");
 	CoopCampaignArrival npc; npc.decision = 1; npc.kind = CoopCampaignArrivalKind::WildernessNpc;

@@ -31,6 +31,8 @@ struct FullEngineCoopClientPresentationInventoryControls
 	std::array<std::uint16_t, 96> notice{};
 	bool pickupOpen = false;
 	TacticalWorldItemId groundItem;
+	// Stock's talk cursor is up: the panel's Talk button is pressed.
+	bool talkCursor = false;
 };
 
 struct FullEngineCoopClientPresentationInventoryClick
@@ -44,6 +46,8 @@ struct FullEngineCoopClientPresentationInventoryClick
 	// Stock's money button (gSM_SELMERCMoneyRegion): money dropped there goes to
 	// the players' account.
 	bool money = false;
+	// Stock's Talk button (BtnTalkCallback): the talk cursor, up or away.
+	bool talk = false;
 };
 
 enum class FullEngineCoopClientInventorySlotKind : std::uint8_t
@@ -101,6 +105,7 @@ struct FullEngineCoopClientPresentationInventoryModel
 	std::size_t groundItemIndex = 0;
 	std::size_t groundItemCount = 0;
 	bool groundItemsTruncated = false;
+	bool talkCursor = false;
 	FullEngineCoopClientPresentationCommandFeedbackTextPlan commandFeedback;
 };
 
@@ -125,6 +130,8 @@ struct FullEngineCoopClientPresentationInventoryLayout
 	FullEngineCoopClientPassiveUiRect body;
 	// Stock's money button (MONEY_X/Y, 30 by 22).
 	FullEngineCoopClientPassiveUiRect money;
+	// Stock's Talk button (SM_TALKB_X/Y; inventory_buttons.sti draws it 21 by 21).
+	FullEngineCoopClientPassiveUiRect talk;
 	std::array<FullEngineCoopClientPassiveUiRect,
 		FullEngineCoopClientInventoryNativeSlots> slots{};
 	std::uint16_t panelWidth = 0;
@@ -204,8 +211,10 @@ public:
 private:
 	FullEngineCoopClientPresentationInventoryServices services_;
 	std::uint32_t panelHandle_ = 0;
+	std::uint32_t buttonsHandle_ = 0;
 	std::uint16_t panelWidth_ = 0;
 	bool panelLoaded_ = false;
+	bool buttonsLoaded_ = false;
 };
 
 // Supplied by the native renderer translation unit, never by data-free tests.

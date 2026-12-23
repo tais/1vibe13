@@ -7632,8 +7632,8 @@ by `Ja2/FullEngineCoopClientMapAssignPanel.cpp`):
   - Lines the client cannot assign yet are grey: On Duty and Militia (S2d),
     and the rest of 1.13's lines (Disease, Vehicle, Radio Scan, Snitch,
     Get Item, Fortify, Intel, Administer, Explore, Facility; the training
-    box's Train workers, Trainer and Student; the EPC box's On Duty, Vehicle
-    and Unescort; Remove Merc).
+    box's Train workers, Trainer and Student; the EPC box's On Duty and
+    Vehicle; Remove Merc). Unescort came later (see "People the squad escorts").
 
   The line under the mouse lights white unless it is grey.
 - **Clicks** (stock's `AssignmentMenuBtnCallback`, `TrainingMenuBtnCallback`,
@@ -13950,8 +13950,8 @@ server said no for the players (10.2). Now both players see stock's box with sto
   stop answers no, as does one that no longer plays a sector.
 
 The hospital and Angel want their money from a merc's hands after a yes, so a merc needs cash first (see Money). An
-escorted person is on one player's team and takes orders like a merc, with stock's limits. Nobody can talk
-to an escorted person yet.
+escorted person is on one player's team and takes orders like a merc, with stock's limits (see "People the squad
+escorts").
 
 Tests: `native_coop_native_prompts` (every question that is asked and every one that is declined, one answer, a late one, a
 stale one, the pause before and after), `coop_conversation`, `coop_campaign_status`, `coop_campaign_action`,
@@ -13990,3 +13990,23 @@ stock's retreat with native squads) and `native_battle_resolution` (the two faul
 `full_engine_coop_installed_retreat.py`: the whole squad leaves (`--mode all`), two leave while another squad fights on
 (`--mode split`), and three leave only an unconscious merc behind (`--mode fallen`). The test host puts them at the edge.
 Not tested on the installed game: a retreat with militia in the sector, and over an edge other than A9's east one.
+
+### People the squad escorts
+
+Somebody who came along could walk with the squad, but nobody could send them away or talk to them. Skyrider, for one, has to
+be spoken to at the helicopter.
+- **Unescort** in stock's box on their assignment (the map's team list) lets them go. They stay in the sector where they are, as
+  the villager they were, with their health kept, and what stock lets them say about it is in the message list. John and Mary go together, as
+  in stock. Refused while squads may not change, as for the other lines of that box.
+- **Why not stock's `UnEscortEPC`:** it ends in a dialogue event. On the server's map nothing runs those, so the person would
+  stay on the team and no save could be made any more. `LeaveEscortBehind` does the same steps itself.
+- **The Talk button** stands on the merc's panel where stock has it, with stock's picture. A plain click on somebody escorted
+  selects them, so the button brings up the talk cursor: red over somebody to talk to. A click there talks, from afar after
+  walking up. The button again, a right-click on the map and Esc put it away, and it works with the panel open. It is off while an item is held.
+- **On the server** only somebody escorted can be talked to among the players' own people. `IsValidTalkableNPC` wants the
+  talk cursor's mode for that; a server has none, so there the order itself counts.
+
+Tests: `native_coop_on_assignment_battle` (`--escort`: who is refused, the record they leave, John and Mary),
+`coop_campaign_action`, `full_engine_coop_client_campaign_action_input`, `full_engine_coop_client_presentation_inventory` (the
+button) and `full_engine_coop_client_cursor_policy`. Installed: `full_engine_coop_installed_question.py` talks to the
+villager with the button and then sends them away. Not tested on the installed game: John and Mary, and the talk with Skyrider.

@@ -4,6 +4,11 @@
 // preparation, entry and retreat; no assignment, route or battle rule is
 // replaced. Each case runs in its own process.
 #include "DedicatedCoopArrival.h"
+#include "DedicatedCoopAssignment.h"
+#include "Dialogue Control.h"
+#include "Isometric Utils.h"
+#include "Soldier Profile Constants.h"
+#include "TacticalActorEmploymentTypes.h"
 #include "GameContext.h"
 #include "GameSettings.h"
 #include "CampaignClockAdapter.h"
@@ -16,6 +21,7 @@
 #include "Campaign Types.h"
 #include "strategicmap.h"
 #include "strategic.h"
+#include "worlddef.h"
 #include "Strategic AI.h"
 #include "Map Screen Interface.h"
 #include "Map Screen Interface Map.h"
@@ -90,6 +96,64 @@ TacticalActor& OnSquad(unsigned slot, UINT8 previousSector, INT8 squad)
 	CHECK(AddCharacterToSquad(&actor, squad) && actor.assignment().current() == squad, "merc joins a real squad");
 	return actor;
 }
+
+// Stock's EPC box, Unescort: the escorted stay behind in this sector.
+int LeavingAnEscortBehind()
+{
+	using Code = DedicatedCoopAssignmentCode;
+	constexpr auto Unescort = static_cast<std::uint8_t>(DedicatedCoopAssignmentKind::Unescort);
+	// The game's map array exists whether or not a sector is loaded.
+	std::vector<MAP_ELEMENT> tiles(static_cast<std::size_t>(WORLD_MAX));
+	gpWorldLevelData = tiles.data();
+	auto& status = gTacticalStatus;
+	status.Team[OUR_TEAM].bLastID = SoldierID{3};
+	status.Team[CIV_TEAM].bFirstID = SoldierID{8}; status.Team[CIV_TEAM].bLastID = SoldierID{12};
+	auto& merc = OnSquad(0, Nowhere, FIRST_SQUAD);
+	auto& john = OnSquad(1, Nowhere, FIRST_SQUAD);
+	auto& mary = OnAssignment(2, Nowhere, PATIENT);
+	const UINT8 squad = merc.deployment().groupId(), herOwn = mary.deployment().groupId();
+	const auto escorted = [](TacticalActor& actor, UINT8 profile, INT8 health) {
+		actor.identity().profile() = profile; actor.employment().mercenaryType() = MERC_TYPE__EPC;
+		actor.vitals().health() = health; actor.vitals().maximumHealth() = 80; actor.position().gridNo() = NOWHERE;
+		auto& known = gMercProfiles[profile];
+		known.Type = PROFILETYPE_NPC; known.ubMiscFlags = PROFILE_MISC_FLAG_EPCACTIVE; known.bLife = known.bLifeMax = 80;
+		known.sSectorX = 1; known.sSectorY = 1; known.bSectorZ = 0; known.fUseProfileInsertionInfo = FALSE;
+	};
+	escorted(john, JOHN, 60); escorted(mary, MARY, 9); // she lies unconscious
+	john.deployment().strategicInsertionCode() = INSERTION_CODE_GRIDNO; john.deployment().strategicInsertionData() = 12345;
+	mary.deployment().strategicInsertionCode() = INSERTION_CODE_EAST; mary.deployment().strategicInsertionData() = 77;
+	const auto order = [&](const TacticalActor& actor) {
+		return ApplyDedicatedCoopAssignment(GetJa2TacticalEntityId(actor), Unescort, 0);
+	};
+	CHECK(squad && herOwn && GetGroup(squad)->ubGroupSize == 2 && GetGroup(herOwn)->ubGroupSize == 1, "one in the squad, one a patient");
+	CHECK(order(merc) == Code::Refused && merc.assignment().current() == FIRST_SQUAD, "nobody else can be sent away like that");
+	john.deployment().betweenSectors() = TRUE;
+	CHECK(order(john) == Code::BetweenSectors && john.roster().active(), "not on the road");
+	john.deployment().betweenSectors() = FALSE;
+	if (failures) return 1;
+
+	const TacticalEntityId johnBefore = GetJa2TacticalEntityId(john);
+	CHECK(order(mary) == Code::Applied, "she can be left behind unconscious");
+	for (const UINT8 profile : {JOHN, MARY})
+	{
+		CHECK(!FindSoldierByProfileID(profile, TRUE), "John and Mary both leave the team");
+		CHECK(!FindSoldierByProfileID(profile, FALSE), "and no civilian stands in a sector that is not loaded");
+		const auto& left = gMercProfiles[profile];
+		CHECK(!(left.ubMiscFlags & PROFILE_MISC_FLAG_EPCACTIVE) && left.sSectorX == 9 && left.sSectorY == 1 && left.bSectorZ == 0 &&
+			left.fUseProfileInsertionInfo && left.ubStrategicInsertionCode == INSERTION_CODE_GRIDNO, "they wait in this sector");
+	}
+	CHECK(gMercProfiles[JOHN].usStrategicInsertionData == 12345, "he waits where he stood");
+	CHECK(gMercProfiles[MARY].usStrategicInsertionData == static_cast<UINT32>(WORLD_ROWS / 2 * WORLD_COLS + WORLD_COLS / 2),
+		"she never stood here, and waits near the middle");
+	CHECK(gMercProfiles[JOHN].bLife == 60 && gMercProfiles[MARY].bLife == 9 && gMercProfiles[MARY].bLifeMax == 80, "their wounds stay with them");
+	CHECK(GetGroup(squad) && GetGroup(squad)->ubGroupSize == 1 && merc.deployment().groupId() == squad, "the merc keeps the squad");
+	CHECK(!GetGroup(herOwn), "no group is left with nobody in it");
+	CHECK(DialogueQueueIsEmpty() && !PauseStateLocked(), "nothing waits for a screen the server does not run");
+	CHECK(ApplyDedicatedCoopAssignment(johnBefore, Unescort, 0) == Code::MercUnavailable, "they are gone");
+	RemoveAllGroups(); GetJa2CampaignEventQueue().clear(); gpWorldLevelData = nullptr;
+	if (!failures) std::printf("leaving an escort behind passed\n");
+	return failures ? 1 : 0;
+}
 }
 
 int main(int argc, char** argv)
@@ -101,8 +165,9 @@ int main(int argc, char** argv)
 	const bool patient = option("--patient"), withSquad = option("--with-squad"), dead = option("--dead"), landed = option("--landed");
 	const bool captive = option("--captive"), spy = option("--spy"), vehicle = option("--vehicle"), closed = option("--closed");
 	const bool unconscious = option("--unconscious");
+	const bool escort = option("--escort");
 	const bool refused = captive || spy || vehicle || closed;
-	if (argc > 2 || (argc == 2 && !patient && !withSquad && !dead && !landed && !unconscious && !refused)) return 2;
+	if (argc > 2 || (argc == 2 && !escort && !patient && !withSquad && !dead && !landed && !unconscious && !refused)) return 2;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	CHECK(InstallGameSimulationRandom(20261215) == GameSimulationRandomInstallError::None, "native RNG installed");
 	auto& game = GetGameContext();
@@ -140,6 +205,7 @@ int main(int argc, char** argv)
 	}
 	StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].bNameId = BLANK_SECTOR;
 	InitSquads(); // the native, heap-owned movement groups
+	if (escort) return LeavingAnEscortBehind();
 	const UINT8 west = SECTOR(8, 1);
 	TacticalActor* const first = patient ? &OnAssignment(0, west, PATIENT) : captive ? &OnAssignment(0, west, ASSIGNMENT_POW) :
 		spy ? &OnAssignment(0, west, CONCEALED) : vehicle ? &OnSquad(0, west, FIRST_SQUAD) : dead ? &OnSquad(0, west, FIRST_SQUAD) :

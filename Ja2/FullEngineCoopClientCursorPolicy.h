@@ -52,7 +52,9 @@ enum class FullEngineCoopClientCursor : std::uint8_t
 	MapFoot,
 	MapConfirm,
 	// Stock's red cross over a soldier while aiding (HandleAidCursor).
-	AidActive
+	AidActive,
+	// The talk cursor of the panel's Talk button, over nobody to talk to.
+	TalkNobody
 };
 
 // A map edge under the mouse, in screen terms (stock's gfUIShowExit*).
@@ -72,6 +74,7 @@ struct FullEngineCoopClientCursorInput
 	bool overTalkTarget = false;   // an NPC near enough to talk to (11.4)
 	bool overExitGrid = false;     // an exit tile of the loaded map (11.5)
 	bool lookCursor = false;       // stock's look cursor (L) is up (11.7)
+	bool talkCursor = false;       // stock's talk cursor (the panel's Talk button) is up
 	bool overItemsAtFeet = false;  // items at the selected merc's own tile (11.16)
 	bool handOverItems = false;    // stock's hand over a pool farther away, once the mouse rested there (11.23)
 	std::uint16_t heldItem = 0;    // the item on stock's item cursor (11.19)
@@ -100,10 +103,12 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	if (!input.ready)
 		return !input.mapPlotting ? Cursor::Normal : input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;
 	if (input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;
+	// The Talk button's cursor, also with the panel up: red over somebody to talk to.
+	if (input.talkCursor && input.overViewport) return input.overTalkTarget ? Cursor::Talk : Cursor::TalkNobody;
 	// Stock's exit arrows belong to the move mode and win there, also over the
 	// panel at the bottom edge (Handle UI.cpp, MOVE_MODE).
 	if (input.edge != FullEngineCoopClientEdge::None && !input.inventoryOpen && !input.targetingAttack &&
-		!input.throwTargeting && !input.lookCursor && !input.selectingDoor && !input.selectingFirstAid &&
+		!input.throwTargeting && !input.lookCursor && !input.talkCursor && !input.selectingDoor && !input.selectingFirstAid &&
 		!input.enteringDestination && input.hasSelection)
 	{
 		const int side = static_cast<int>(input.edge) - static_cast<int>(FullEngineCoopClientEdge::North);

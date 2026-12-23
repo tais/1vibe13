@@ -4786,7 +4786,8 @@ require_ordered_fragments(coop_conversation_talk_slice
   "if (IsJa2TacticalCombatActive()) return Code::CombatActive;"
   "if (gfInTalkPanel) return Code::PanelBusy;"
   "merc->roster().team() != OUR_TEAM"
-  "npc->roster().team() == OUR_TEAM || npc->identity().profile() == NO_PROFILE"
+  "(npc->roster().team() == OUR_TEAM && npc->employment().mercenaryType() != MERC_TYPE__EPC) ||"
+  "npc->identity().profile() == NO_PROFILE ||"
   "if (npc->position().level() != merc->position().level()) return Code::OutOfRange;"
   "if (PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) <= NPC_TALK_RADIUS)"
   "output = StartConversationCommand{actor, target, SimulationCommandSource::NetworkPeer};"
@@ -5028,6 +5029,30 @@ require_ordered_fragments(coop_assignment_source
   "if (!PayForDedicatedCoopMilitiaTraining(merc, &paid)) return Code::InsufficientFunds;"
   "SetSoldierAssignment(merc, TRAIN_TOWN, 0, 0, 0);"
   "RefundDedicatedCoopMilitiaTraining(merc, paid);")
+# Stock's Unescort. UnEscortEPC queues the farewell and the event that takes the
+# person off the team for a map screen the server does not run: there they would
+# stay on the team for ever and the queue would block every checkpoint. So the
+# server does both itself, and leaves no civilian in a sector that is not loaded.
+require_ordered_fragments(coop_assignment_source
+  "Unescort must let somebody go at once, with stock's farewell, fact and insertion data, and with no civilian left in an unloaded sector"
+  "bool LeaveEscortBehind(UINT8 profile)"
+  "person->employment().mercenaryType() != MERC_TYPE__EPC) return false;"
+  "SetupProfileInsertionDataForSoldier(person);"
+  "if (GetInfoForAbandoningEPC(profile, &quote, &fact))"
+  "PostNPCQuoteToMessageHistory(profile, quote);"
+  "SetFactTrue(fact);"
+  "if (!UnRecruitEPC(profile)) return false;"
+  "civilian->roster().team() == CIV_TEAM)"
+  "TacticalRemoveSoldier(civilian->identity().id());"
+  "case Kind::Unescort:"
+  "merc->employment().mercenaryType() != MERC_TYPE__EPC || DedicatedCoopSquadChangeDeferred(*merc))"
+  "if (!LeaveEscortBehind(profile)) return settle(false);"
+  "if (profile == JOHN) (void)LeaveEscortBehind(MARY);"
+  "else if (profile == MARY) (void)LeaveEscortBehind(JOHN);")
+string(FIND "${coop_assignment_source}" "UnEscortEPC(" coop_assignment_stock_unescort)
+if(NOT coop_assignment_stock_unescort EQUAL -1)
+  message(FATAL_ERROR "The server must not call stock's UnEscortEPC: nothing on its map runs the dialogue queue")
+endif()
 # Militia payment is the stock price and payment, never below the balance.
 file(READ "${SOURCE_ROOT}/Strategic/Town Militia.cpp" coop_militia_source)
 require_ordered_fragments(coop_militia_source
@@ -6989,7 +7014,7 @@ require_ordered_fragments(coop_stock_mouse_screen_source
   "if (!HoveredActor(hovered)) return;"
   "const TacticalEntityId target = HostileUnderMouse(view, hovered, grid);"
   "if (!target.valid() || kind == ActionCursor::None || kind == ActionCursor::Aid ||"
-  "Controller.selectingFirstAid() || !Controller.beginActionCursor(view, kind, true))"
+  "Controller.selectingFirstAid() || TalkCursorUp() || !Controller.beginActionCursor(view, kind, true))"
   "else if (Controller.actionCursorByHover() && !target.valid())"
   "if (target.valid() && Controller.lockAttackTarget(view, target)) return;"
   "void HandleActionRightClick(const FullEngineCoopClientPresentationView& presentation,"
@@ -7173,8 +7198,10 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (!Talkable(snapshot, merc, actor)) return false;"
   "return distance <= 16;"
   "TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& view) noexcept"
-  "Talkable(*view.snapshot, *merc, *npc) ? hovered : TacticalEntityId{};"
+  "Talkable(*view.snapshot, *merc, *npc,\n\t\tTalkCursorUp() && Escorted(hovered)) ? hovered : TacticalEntityId{};"
+  "bool TalkToTargetUnderMouse(FullEngineCoopClientControllerView& view) noexcept"
   "const TacticalEntityId npc = TalkTargetUnderMouse(view);"
+  "TalkCursor = false;"
   "request.payload = CoopSession::TalkTacticalIntent{npc};"
   "input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();")
 string(FIND "${coop_stock_talk_screen_source}" "CoopSession::TalkTacticalIntent{target}" coop_stock_talk_key_position)
@@ -8082,6 +8109,7 @@ require_ordered_fragments(coop_map_assign_source
   "return join == Join::Can ? Shade::Green : join == Join::Cannot ? Shade::Gray : Shade::Yellow;"
   "else if (second_ == Box::Squad) firstHighlight_ = first_ == Box::Epc ? std::int32_t(EpcOnDuty) : std::int32_t(OnDuty);"
   "else if (box == Box::Epc && at == EpcOnDuty) second_ = Box::Squad;"
+  "else if (box == Box::Epc && at == EpcUnescort) return assign(Kind::Unescort, 0);"
   "case OnDuty: second_ = Box::Squad; break;"
   "if (box == Box::Squad)"
   "if (at == SquadLines(member))"
@@ -8831,9 +8859,10 @@ require_ordered_fragments(coop_time_lead_screen_source
   "RenderMapTravelRefusal();"
   "if (HandleMapTravelRefusalInput(event)) continue;")
 require_ordered_fragments(coop_travel_refusal_assignment_source
-  "An unconscious merc must be able to become a patient, as in stock, and nothing else"
+  "An unconscious merc must be able to become a patient, as in stock, or stay behind when escorted, and nothing else"
   "merc->vitals().health() <= 0 ||"
-  "(merc->vitals().health() < OKLIFE && static_cast<Kind>(kind) != Kind::Patient) ||"
+  "(merc->vitals().health() < OKLIFE && static_cast<Kind>(kind) != Kind::Patient &&"
+  "static_cast<Kind>(kind) != Kind::Unescort) ||"
   "if (!CanCharacterPatient(merc)) return Code::Refused;")
 
 # Saving while connected (the user's choice, 2026-12-08): the time leader's
@@ -11357,6 +11386,35 @@ require_ordered_fragments(coop_stock_look_screen_source
   "LookCursorActor = Controller.selectedActor();"
   "input.lookCursor = LookCursorUp();")
 
+# Stock's Talk button and its cursor (TALKCURSOR_MODE), the way to talk to
+# somebody escorted: a plain click selects them. The panel stays usable below it.
+require_ordered_fragments(coop_stock_look_screen_source
+  "The co-op tactical Screen must talk to somebody escorted through stock's Talk button only"
+  "bool TalkCursorUp() noexcept"
+  "TalkCursorActor != Controller.selectedActor() ||"
+  "return member != nullptr && member->epc;"
+  "if (event.usEvent == RIGHT_BUTTON_UP && TalkCursorUp())"
+  "else if (onPanel && inventoryClick.talk)"
+  "TalkCursor = !TalkCursorUp();"
+  "else if (!onPanel && TalkCursorUp()) (void)TalkToTargetUnderMouse(view);"
+  "if (TalkToTargetUnderMouse(view) || talkCursor) continue;"
+  "if (key == ESC && TalkCursorUp())"
+  "input.talkCursor = TalkCursorUp();")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInventory.cpp" coop_talk_button_source)
+require_ordered_fragments(coop_talk_button_source
+  "The merc's panel must draw and answer stock's Talk button at stock's place"
+  "return !model.pickupOpen && !model.transferSource.valid();"
+  "const std::int32_t talkX = newInventory ? 58 : 155;"
+  "const std::int32_t talkY = newInventory ? 98 : 108;"
+  "result.talk = OffersTalk(model) && model.selectedSourceSlot == FullEngineCoopClientInventoryNoSlot &&"
+  "INTERFACE\\\\inventory_buttons.sti"
+  "services_.blitPanel(buttonsHandle_, model.talkCursor ? 16 : 6, layout.talk, services_.context)")
+file(READ "${SOURCE_ROOT}/Tactical/Handle UI.cpp" coop_talk_native_source)
+require_ordered_fragments(coop_talk_native_source
+  "A dedicated server has no talk cursor: an order to talk to somebody escorted must count as one"
+  "BOOLEAN IsValidTalkableNPC( SoldierID ubSoldierID, BOOLEAN fGive, BOOLEAN fAllowMercs, BOOLEAN fCheckCollapsed )"
+  "( gCurrentUIMode == TALKCURSOR_MODE || fGive || gfDedicatedServer ) && AM_AN_EPC( pSoldier ) )")
+
 # 10.5 (first slice): the client's cursor is the stock cursor for what a
 # click would do, from a pure policy over the controller's modes; a cursor
 # that cannot be drawn falls back to the plain arrow, never stops the client.
@@ -11365,6 +11423,7 @@ require_ordered_fragments(coop_cursor_policy_source
   "The client cursor policy must keep the stock precedence"
   "if (!input.ready)"
   "return !input.mapPlotting ? Cursor::Normal : input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;"
+  "if (input.talkCursor && input.overViewport) return input.overTalkTarget ? Cursor::Talk : Cursor::TalkNobody;"
   "if (input.inventoryOpen || !input.overViewport) return Cursor::Normal;"
   "if (input.targetingAttack)"
   "return input.meleeTargeting ? (input.emptyHand ? Cursor::Punch : Cursor::Knife) : Cursor::Target;"
@@ -52848,7 +52907,7 @@ require_ordered_fragments(wall1_retreat "A group from nowhere moves in the inner
   "CalculateGroupRetreatSector( pGroup );" "RetreatGroupToPreviousSector( pGroup );" "return;" "//Calc time to get to next waypoint")
 file(READ "${SOURCE_ROOT}/CMakeLists.txt" wall1_root_build)
 require_ordered_fragments(wall1_root_build "The wall 1 native cases must stay registered"
-  "foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed)"
+  "foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort)"
   "native_coop_on_assignment_battle_tests --\${assignment_case}")
 file(READ "${SOURCE_ROOT}/tests/CMakeLists.txt" wall1_probe_build)
 require_ordered_fragments(wall1_probe_build "The wall 1 installed probe's helper tests must stay registered"

@@ -85,7 +85,7 @@ public:
 		MilitiaTrainers, MilitiaFee, MilitiaCantAfford
 	};
 	// What a click asks the Screen to send (the server's assignment kinds).
-	enum class Kind : std::uint8_t { None = 0, Squad = 1, Doctor = 2, Patient = 3, Repair = 4, TrainSelf = 5, TrainMilitia = 6 };
+	enum class Kind : std::uint8_t { None = 0, Squad = 1, Doctor = 2, Patient = 3, Repair = 4, TrainSelf = 5, TrainMilitia = 6, Unescort = 9 };
 	struct Choice
 	{
 		Kind kind = Kind::None;
@@ -165,7 +165,7 @@ public:
 			case Box::Epc:
 				if (line == EpcOnDuty) return green(has(Menu::OnDuty) && SquadLines(member) > 0);
 				if (line == EpcPatient) return green(has(Menu::Patient));
-				return green(line == EpcCancel);
+				return green(line == EpcUnescort || line == EpcCancel);
 			case Box::Remove: return green(line == RemoveCancel);
 			case Box::Training:
 				if (line == TrainSelf) return green(has(Menu::Practise));
@@ -325,6 +325,7 @@ public:
 				if (at == (box == Box::Remove ? std::uint8_t(RemoveCancel) : std::uint8_t(EpcCancel))) close();
 				else if (box == Box::Epc && at == EpcPatient) return assign(Kind::Patient, 0);
 				else if (box == Box::Epc && at == EpcOnDuty) second_ = Box::Squad;
+				else if (box == Box::Epc && at == EpcUnescort) return assign(Kind::Unescort, 0);
 				return choice;
 			}
 			switch (at)

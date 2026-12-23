@@ -3162,7 +3162,7 @@ void ReplyInventoryUi(std::uint64_t request) noexcept
 	std::printf("%s{\"request\":%llu,\"kind\":\"inventory_ui\",\"ready\":%s,\"open\":%s,"
 		"\"actor\":[%u,%u],\"session\":%llu,\"world\":%llu,\"baseline\":%llu,\"inventory_revision\":%llu,"
 		"\"source\":%u,\"inspected\":%u,\"actions_enabled\":%s,\"width\":%u,\"height\":%u,"
-		"\"revision\":%llu,\"outstanding\":%llu,\"giving\":%s,\"shown\":[%u,%u],\"receipt\":",
+		"\"revision\":%llu,\"outstanding\":%llu,\"giving\":%s,\"shown\":[%u,%u]",
 		ReplyPrefix, static_cast<unsigned long long>(request), ready ? "true" : "false",
 		ready && observation.controls.open ? "true" : "false",
 		static_cast<unsigned>(observation.actor.slot), static_cast<unsigned>(observation.actor.incarnation),
@@ -3177,6 +3177,14 @@ void ReplyInventoryUi(std::uint64_t request) noexcept
 		static_cast<unsigned long long>(ready ? observation.presentation.state.revision : 0),
 		static_cast<unsigned long long>(ready ? observation.presentation.outstandingCommandId : 0),
 		giving ? "true" : "false", static_cast<unsigned>(shown.slot), static_cast<unsigned>(shown.incarnation));
+	// The middle of stock's Talk button, and whether its cursor is up.
+	FullEngineCoopClientPresentationInventoryLayout layout;
+	if (ready && observation.controls.open && INTERFACE_WIDTH >= 0 && INTERFACE_WIDTH <= UINT16_MAX &&
+		BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
+			static_cast<std::uint16_t>(INTERFACE_WIDTH), owner->usesNewInventory, layout))
+		std::printf(",\"talk\":[%d,%d],\"talk_cursor\":%s", int(layout.talk.left + layout.talk.right) / 2,
+			int(layout.talk.top + layout.talk.bottom) / 2, observation.controls.talkCursor ? "true" : "false");
+	std::fputs(",\"receipt\":", stdout);
 	if (ready && observation.presentation.hasLastReceipt)
 	{
 		const auto& receipt = observation.presentation.lastReceipt;

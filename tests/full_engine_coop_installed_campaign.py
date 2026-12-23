@@ -91,10 +91,10 @@ def validate_action_result(result):
                 (result["action"] == 15 and not 1 <= destination[0] <= 3)):
             raise SmokeFailure("contract receipt has noncanonical merc/group/length")
     elif result["action"] == 14:
-        # One packed merc (slot | incarnation << 16), no group, code 1-8 and a parameter.
+        # One packed merc (slot | incarnation << 16), no group, code 1-9 and a parameter.
         destination = result["destination"]
         if (not result["decision"] >> 16 or result["group"] != [0, 0] or not isinstance(destination, list) or
-                len(destination) != 2 or not integer(destination[0], 1, 8) or not integer(destination[1], 0, 40)):
+                len(destination) != 2 or not integer(destination[0], 1, 9) or not integer(destination[1], 0, 40)):
             raise SmokeFailure("assignment receipt has noncanonical merc/group/choice")
     elif not result["decision"] or result["group"] != [0, 0] or result["destination"] != [0, 0]:
         raise SmokeFailure("arrival receipt has noncanonical group/decision/destination")

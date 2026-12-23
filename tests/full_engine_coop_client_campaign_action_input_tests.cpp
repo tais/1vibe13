@@ -446,6 +446,8 @@ void MapAssign()
 	CHECK(Assign::ShadeOf(Box::Main, kitless, Assign::Train) == Shade::Gray, "no practice, no Train");
 	CHECK(Assign::ShadeOf(Box::Epc, escort, Assign::EpcPatient) == Shade::Green &&
 		Assign::ShadeOf(Box::Epc, escort, Assign::EpcOnDuty) == Shade::Gray &&
+		Assign::ShadeOf(Box::Epc, escort, Assign::EpcVehicle) == Shade::Gray &&
+		Assign::ShadeOf(Box::Epc, escort, Assign::EpcUnescort) == Shade::Green &&
 		Assign::ShadeOf(Box::Epc, escort, Assign::EpcCancel) == Shade::Green, "the EPC box");
 	CHECK(Assign::ShadeOf(Box::Remove, other, Assign::RemoveMerc) == Shade::Gray &&
 		Assign::ShadeOf(Box::Remove, other, Assign::RemoveCancel) == Shade::Green, "Remove Merc waits; Cancel works");
@@ -562,7 +564,12 @@ void MapAssign()
 	choice = menu.release(Box::Epc, Assign::EpcPatient, false, escort);
 	CHECK(choice.send() && choice.kind == Assign::Kind::Patient && choice.merc == escort.actor, "an escort's Patient assigns");
 	(void)menu.openFor(escort);
-	CHECK(!menu.release(Box::Epc, Assign::EpcUnescort, false, escort).send() && menu.first() == Box::Epc, "Unescort waits");
+	CHECK(!menu.release(Box::Epc, Assign::EpcVehicle, false, escort).send() && menu.first() == Box::Epc, "Vehicle waits");
+	CHECK(!menu.release(Box::Epc, Assign::EpcUnescort, true, escort).send() && menu.first() == Box::Epc, "a right click sends nobody away");
+	choice = menu.release(Box::Epc, Assign::EpcUnescort, false, escort);
+	CHECK(choice.send() && static_cast<int>(choice.kind) == 9 && choice.stat == 0 && choice.merc == escort.actor && !menu.active(),
+		"Unescort sends the escort away and closes the box");
+	(void)menu.openFor(escort);
 	CHECK(!menu.release(Box::Epc, Assign::EpcCancel, false, escort).send() && !menu.active(), "the EPC box's Cancel");
 	other = merc; other.life = 0; other.assignMenu = 0; other.trainable = 0;
 	(void)menu.openFor(other);

@@ -190,6 +190,12 @@ bool ValidModel(const FullEngineCoopClientPresentationInventoryModel& model) noe
 		(model.inspectedSlot < model.slotCount && model.slots[model.inspectedSlot].item != 0 &&
 		 (model.newInventory || OldSlotVisible(model.inspectedSlot)));
 }
+// The merc's own panel has stock's Talk button; the client's give and pickup
+// modes use its place for their hints.
+bool OffersTalk(const FullEngineCoopClientPresentationInventoryModel& model) noexcept
+{
+	return !model.pickupOpen && !model.transferSource.valid();
+}
 bool ValidLayout(const FullEngineCoopClientPresentationInventoryLayout& layout) noexcept
 {
 	FullEngineCoopClientPresentationInventoryLayout expected;
@@ -198,7 +204,7 @@ bool ValidLayout(const FullEngineCoopClientPresentationInventoryLayout& layout) 
 		!SameRect(expected.panel, layout.panel) || !SameRect(expected.covered, layout.covered) ||
 		!SameRect(expected.title, layout.title) || !SameRect(expected.instructions, layout.instructions) ||
 		!SameRect(expected.detail, layout.detail) || !SameRect(expected.body, layout.body) ||
-		!SameRect(expected.money, layout.money)) return false;
+		!SameRect(expected.money, layout.money) || !SameRect(expected.talk, layout.talk)) return false;
 	for (std::size_t i = 0; i < layout.slots.size(); ++i)
 		if (!SameRect(expected.slots[i], layout.slots[i])) return false;
 	return true;
@@ -243,6 +249,7 @@ bool BuildFullEngineCoopClientPresentationInventoryModel(
 	candidate.notice = controls.notice;
 	candidate.pickupOpen = controls.pickupOpen;
 	candidate.groundItem = controls.groundItem;
+	candidate.talkCursor = controls.talkCursor;
 	if (controls.pickupOpen)
 	{
 		if (actor->grid != owner.groundGrid || actor->level != owner.groundLevel ||
@@ -312,6 +319,13 @@ bool BuildFullEngineCoopClientPresentationInventoryLayout(
 		result.money = {x + moneyX, y + moneyY, x + moneyX + 30, y + moneyY + 22};
 		if (!Contains(result.panel, result.money)) return false;
 	}
+	// Stock's Talk button (Interface Panels.cpp: SM_TALKB_X/Y): NIV 58, 98; OIV 155, 108.
+	{
+		const std::int32_t talkX = newInventory ? 58 : 155;
+		const std::int32_t talkY = newInventory ? 98 : 108;
+		result.talk = {x + talkX, y + talkY, x + talkX + 21, y + talkY + 21};
+		if (!Contains(result.panel, result.talk)) return false;
+	}
 	const auto& positions = nativePanelWidth == 640 ? New640 :
 		nativePanelWidth == 800 ? New800 : New1024;
 	for (std::size_t slot = 0; slot < result.slots.size(); ++slot)
@@ -375,6 +389,9 @@ HitTestFullEngineCoopClientPresentationInventory(
 		}
 	result.body = Contains(layout.body, x, y);
 	result.money = Contains(layout.money, x, y);
+	// Stock's panel buttons are off while an item hangs on the cursor.
+	result.talk = OffersTalk(model) && model.selectedSourceSlot == FullEngineCoopClientInventoryNoSlot &&
+		Contains(layout.talk, x, y);
 	return result;
 }
 
@@ -409,8 +426,10 @@ void FullEngineCoopClientPresentationInventory::teardown() noexcept
 {
 	if (panelLoaded_ && services_.releasePanel)
 		services_.releasePanel(panelHandle_, services_.context);
-	panelLoaded_ = false;
-	panelHandle_ = 0;
+	if (buttonsLoaded_ && services_.releasePanel)
+		services_.releasePanel(buttonsHandle_, services_.context);
+	panelLoaded_ = buttonsLoaded_ = false;
+	panelHandle_ = buttonsHandle_ = 0;
 	panelWidth_ = 0;
 }
 
@@ -428,6 +447,7 @@ bool FullEngineCoopClientPresentationInventory::render(
 		panelWidth_ = layout.panelWidth;
 		panelLoaded_ = services_.loadPanel(
 			FullEngineCoopClientPresentationInventoryPanelAsset(layout), panelHandle_, services_.context);
+		buttonsLoaded_ = services_.loadPanel("INTERFACE\\inventory_buttons.sti", buttonsHandle_, services_.context);
 	}
 	if (!services_.fill(layout.covered, Paint::Background, services_.context)) return false;
 	// If chrome cannot load/blit, retain the same checked native geometry and
@@ -561,9 +581,18 @@ bool FullEngineCoopClientPresentationInventory::render(
 		}
 		if (model.groundItemsTruncated && !detail("+ List capped: 64", Paint::Muted)) return false;
 	}
-	else if (!detail(transferring ? transferSummary : "Click: inspect", Paint::Text) ||
+	// An inspected item takes the hints' lines: below them stands the Talk button.
+	else if (model.inspectedSlot == FullEngineCoopClientInventoryNoSlot &&
+		(!detail(transferring ? transferSummary : "Click: inspect", Paint::Text) ||
 		!detail(transferring ? "Empty slots only" : "!: inspect only", Paint::Unsupported) ||
-		!detail(transferring ? "Esc: cancel" : "Feet: pick up", Paint::Muted)) return false;
+		!detail(transferring ? "Esc: cancel" : "Feet: pick up", Paint::Muted))) return false;
+	// Stock's Talk button, frame 6, and 16 while its cursor is up (TALK_IMAGES).
+	if (OffersTalk(model) && !(buttonsLoaded_ &&
+		services_.blitPanel(buttonsHandle_, model.talkCursor ? 16 : 6, layout.talk, services_.context)))
+	{
+		const Paint paint = model.talkCursor ? Paint::Selected : Paint::Border;
+		if (!services_.border(layout.talk, paint, services_.context) || !label("Talk", layout.talk, Paint::Text)) return false;
+	}
 	for (std::size_t index = 0; index < model.slotCount; ++index)
 	{
 		const Rect& rect = layout.slots[index];

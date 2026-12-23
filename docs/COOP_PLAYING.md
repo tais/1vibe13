@@ -89,11 +89,13 @@ the game.
 - **A talk belongs to the player who started it.** The game waits for both of you until it is closed. If that player
   does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
   with the talk.
-- **Money is shared,** and so are the big decisions. The hospital and whoever sells a vest want cash from a merc's
-  hands, so take some out of the account first. Either player can answer them: a battle, militia
-  reinforcements, a surrender offer.
+- **Money is shared.** The hospital and whoever sells a vest want cash from a merc's hands, so take some out of the
+  account first.
+- **The big decisions are shared too:** a battle, militia reinforcements, a surrender offer. Either player can answer them.
 - **When somebody asks the squad something,** such as pay, an escort or treatment, the question appears on both
   screens and the game waits. The first answer counts, so talk it over first.
+- **People you escort** walk with your squad. To talk to them, open a merc's panel, click its Talk button (the lips) and then the person.
+  To leave them behind, choose Unescort in the menu on their assignment on the map.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
   disconnected, or has done nothing for a minute, the other one can take them over with a click on the time controls.
 - **In a battle you share the turn.** Move your mercs at the same time; the turn ends when a player ends it.

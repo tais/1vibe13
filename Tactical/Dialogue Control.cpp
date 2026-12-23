@@ -2627,6 +2627,23 @@ static BOOLEAN SnitchDialogueDataFileExistsForProfile( UINT8 ubCharacterNum, UIN
 	return( FileExists( pFilename ) );
 }
 
+// The words of a quote go into the message history as HandleTacticalNPCTextUI
+// puts them there, for a server that has no face to say them.
+BOOLEAN PostNPCQuoteToMessageHistory( UINT8 ubCharacterNum, UINT16 usQuoteNum )
+{
+	STR8 pFilename;
+	// A record holds two bytes a character, whatever the size of a CHAR16 here.
+	CHAR16 zQuote[ DIALOGUESIZE / 2 ] = { 0 };
+
+	if ( ubCharacterNum == NO_PROFILE || !DialogueDataFileExistsForProfile( ubCharacterNum, 0, FALSE, &pFilename ) ||
+		!LoadEncryptedDataFromFile( pFilename, zQuote, usQuoteNum * DIALOGUESIZE, DIALOGUESIZE ) || zQuote[0] == 0 )
+	{
+		return( FALSE );
+	}
+	MapScreenMessage( FONT_MCOLOR_WHITE, MSG_DIALOG, L"%s: \"%s\"", gMercProfiles[ ubCharacterNum ].zNickname, zQuote );
+	return( TRUE );
+}
+
 BOOLEAN GetDialogue( UINT8 ubCharacterNum, UINT16 usQuoteNum, UINT32 iDataSize, CHAR16 *zDialogueText, UINT32 *puiSoundID, CHAR8 *zSoundString )
 {
 	STR8 pFilename;

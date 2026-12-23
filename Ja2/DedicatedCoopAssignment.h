@@ -18,9 +18,10 @@ enum class DedicatedCoopAssignmentKind : std::uint8_t
 	TrainSelf = 5,    // parameter: stat (1-based, stock HEALTH .. MEDICAL)
 	TrainMilitia = 6, // parameter 1: pays the stock per-session fee of the merc's sector if unpaid
 	Rest = 7,
-	Wake = 8
+	Wake = 8,
+	Unescort = 9      // stock's EPC box: somebody the squad escorts stays behind here
 };
-inline constexpr std::uint8_t MaximumDedicatedCoopAssignmentKind = 8;
+inline constexpr std::uint8_t MaximumDedicatedCoopAssignmentKind = 9;
 
 enum class DedicatedCoopAssignmentCode : std::uint8_t
 {

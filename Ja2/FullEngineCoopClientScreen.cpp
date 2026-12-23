@@ -1094,9 +1094,9 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 // walk the merc up first, as stock's does (11.8). A public preflight only; the
 // authority rechecks everything.
 bool Talkable(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,
-	const TacticalActorSnapshot& actor) noexcept
+	const TacticalActorSnapshot& actor, bool escorted = false) noexcept
 {
-	return snapshot.dimensions().columns > 0 && actor.id != merc.id && actor.team != merc.team && actor.profile &&
+	return snapshot.dimensions().columns > 0 && actor.id != merc.id && (actor.team != merc.team || escorted) && actor.profile &&
 		!actor.hostileToPlayerTeam && actor.active && actor.inSector && actor.life >= 15 && actor.level == merc.level;
 }
 
@@ -1448,8 +1448,35 @@ bool ActorUnderMouse() noexcept
 	return HoveredActor(hovered) && hovered.valid();
 }
 
+// Stock's talk cursor (the panel's Talk button, TALKCURSOR_MODE): the way to
+// talk to somebody the squad escorts, whom an ordinary click selects. A click
+// on somebody the merc can talk to talks and ends it; the button, a right-click
+// and Esc put it away. It works with the merc's panel up, as in stock.
+bool TalkCursor = false;
+TacticalEntityId TalkCursorActor{};
+
+bool TalkCursorUp() noexcept
+{
+	if (TalkCursor && (TalkCursorActor != Controller.selectedActor() ||
+			Controller.actionCursor() != FullEngineCoopClientController::ActionCursor::None ||
+			Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot || Controller.transferringInventory() ||
+			Controller.pickingUpInventory() || Controller.selectingDoor() || Controller.selectingFirstAid()))
+		TalkCursor = false;
+	return TalkCursor;
+}
+
+// Somebody the squad escorts (stock's AM_AN_EPC), as the team record says.
+bool Escorted(TacticalEntityId person) noexcept
+{
+	CoopSession::CoopCampaignTeam team;
+	if (!GetFullEngineCoopClientRuntime().campaignTeam(team) || !team.available) return false;
+	const auto* const member = CoopSession::FindCoopCampaignTeamMember(team, person);
+	return member != nullptr && member->epc;
+}
+
 // Stock's talk cursor (Real Time Input.cpp, T_CHANGE_TO_TALKING): the NPC
-// under the mouse when the merc can talk to him, near or far.
+// under the mouse when the merc can talk to him, near or far. Somebody escorted
+// is one only for the talk cursor of the Talk button (IsValidTalkableNPC).
 TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& view) noexcept
 {
 	TacticalEntityId hovered;
@@ -1458,7 +1485,23 @@ TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& 
 		return {};
 	const TacticalActorSnapshot* const merc = view.snapshot->find(Controller.selectedActor());
 	const TacticalActorSnapshot* const npc = view.snapshot->find(hovered);
-	return merc != nullptr && npc != nullptr && Talkable(*view.snapshot, *merc, *npc) ? hovered : TacticalEntityId{};
+	return merc != nullptr && npc != nullptr && Talkable(*view.snapshot, *merc, *npc,
+		TalkCursorUp() && Escorted(hovered)) ? hovered : TacticalEntityId{};
+}
+
+// A click with a talk cursor: the merc talks to whom it points at, and the Talk
+// button's cursor goes. False, and it stays, when that is nobody.
+bool TalkToTargetUnderMouse(FullEngineCoopClientControllerView& view) noexcept
+{
+	const TacticalEntityId npc = TalkTargetUnderMouse(view);
+	if (!npc.valid()) return false;
+	TalkCursor = false;
+	FullEngineCoopClientIntentRequest request;
+	request.actor = Controller.selectedActor();
+	request.payload = CoopSession::TalkTacticalIntent{npc};
+	request.valid = true;
+	(void)Submit(request, view);
+	return true;
 }
 
 // A click on a pocket with an item held (stock's item cursor, 11.13): an item
@@ -2076,7 +2119,7 @@ void RefreshActionCursor(const FullEngineCoopClientPresentationView& presentatio
 		const ActionCursor kind = ActionCursorForSelected(presentation);
 		if (!target.valid() || kind == ActionCursor::None || kind == ActionCursor::Aid ||
 			Controller.inventoryOpen() || Controller.enteringDestination() || Controller.selectingDoor() ||
-			Controller.selectingFirstAid() || !Controller.beginActionCursor(view, kind, true))
+			Controller.selectingFirstAid() || TalkCursorUp() || !Controller.beginActionCursor(view, kind, true))
 			return;
 		cursor = kind;
 	}
@@ -2491,10 +2534,7 @@ std::int32_t PoolUnderMouse(const FullEngineCoopClientControllerView& view) noex
 // (Turn Based Input.cpp, HandleMoveModeInteractiveClick).
 bool EscortedPersonRefusesLoot() noexcept
 {
-	CoopSession::CoopCampaignTeam team;
-	if (!GetFullEngineCoopClientRuntime().campaignTeam(team) || !team.available) return false;
-	const auto* const member = CoopSession::FindCoopCampaignTeamMember(team, Controller.selectedActor());
-	if (member == nullptr || !member->epc) return false;
+	if (!Escorted(Controller.selectedActor())) return false;
 	ScreenFeedback(TacticalStr[EPC_CANNOT_DO_THAT], nullptr);
 	return true;
 }
@@ -2505,7 +2545,7 @@ void RefreshItemHover(const FullEngineCoopClientPresentationView& presentation,
 	const FullEngineCoopClientControllerView& view) noexcept
 {
 	const bool moveCursor = !Controller.inventoryOpen() && Controller.actionCursor() == ActionCursor::None &&
-		!Controller.targetingAttack() && !Controller.throwTargeting() && !LookCursorUp() &&
+		!Controller.targetingAttack() && !Controller.throwTargeting() && !LookCursorUp() && !TalkCursorUp() &&
 		!Controller.enteringDestination() && !Controller.selectingDoor() && !Controller.selectingFirstAid() &&
 		!Controller.aidTargeting();
 	const std::int32_t pool = moveCursor ? PoolUnderMouse(view) : -1;
@@ -2830,6 +2870,18 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			LookCursor = false;
 			continue;
 		}
+		// The talk cursor too, but the merc's panel keeps its own right-clicks.
+		if (event.usEvent == RIGHT_BUTTON_UP && TalkCursorUp())
+		{
+			FullEngineCoopClientPresentationInventoryClick panelClick;
+			if (!Controller.inventoryOpen() || !ResolveFullEngineCoopClientPresentationInventoryClick(
+					static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event)), panelClick) ||
+				!panelClick.consumed)
+			{
+				TalkCursor = false;
+				continue;
+			}
+		}
 		// Stock's Shift+right-click on a gun in the merc's panel with nothing
 		// held unloads it (Interface Panels.cpp, SMInvClickCallback:
 		// EmptyWeaponMagazine; 11.18). The authority checks the rest.
@@ -2906,6 +2958,13 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				{
 					(void)Submit(InventorySlotClick(view, inventoryClick.slot), view);
 				}
+				// Stock's Talk button: its cursor comes up, or goes.
+				else if (onPanel && inventoryClick.talk)
+				{
+					TalkCursor = !TalkCursorUp();
+					TalkCursorActor = Controller.selectedActor();
+				}
+				else if (!onPanel && TalkCursorUp()) (void)TalkToTargetUnderMouse(view);
 				// Stock's item cursor over the merc's body (SMInvClickCamoCallback,
 				// 11.15): the held item is used on him.
 				else if (onPanel && inventoryClick.body &&
@@ -2973,7 +3032,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			}
 			// Stock's exit arrows at a map edge (HandleCheckForExitArrowsInput,
 			// first in the move mode; 1.3).
-			if (Controller.actionCursor() == ActionCursor::None && !LookCursorUp() &&
+			if (Controller.actionCursor() == ActionCursor::None && !LookCursorUp() && !TalkCursorUp() &&
 				!Controller.enteringDestination() && !Controller.selectingFirstAid())
 			{
 				const EdgeExit edge = EdgeExitAt(static_cast<std::int32_t>(_EvMouseX(&event)),
@@ -3027,16 +3086,9 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			// Stock's talk cursor: a click on an NPC the merc can talk to talks.
 			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
 			{
-				const TacticalEntityId npc = TalkTargetUnderMouse(view);
-				if (npc.valid())
-				{
-					FullEngineCoopClientIntentRequest request;
-					request.actor = Controller.selectedActor();
-					request.payload = CoopSession::TalkTacticalIntent{npc};
-					request.valid = true;
-					(void)Submit(request, view);
-					continue;
-				}
+				// With the Talk button's cursor a click on nobody does nothing.
+				const bool talkCursor = TalkCursorUp();
+				if (TalkToTargetUnderMouse(view) || talkCursor) continue;
 			}
 			// Stock's hand over items farther away (11.23): once the hand shows
 			// over a pool (the mouse rested there), a click walks the merc to it
@@ -3172,6 +3224,11 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		{
 			if (Controller.inventoryOpen()) Controller.closeInventory();
 			else (void)Controller.openInventory(view);
+			continue;
+		}
+		if (key == ESC && TalkCursorUp())
+		{
+			TalkCursor = false;
 			continue;
 		}
 		if (Controller.inventoryOpen())
@@ -4109,7 +4166,7 @@ const wchar_t* MapAssignLine(FullEngineCoopClientMapAssign::Box box, std::uint8_
 		Assign::Doctor == ASSIGN_MENU_DOCTOR && Assign::Patient == ASSIGN_MENU_PATIENT && Assign::Repair == ASSIGN_MENU_REPAIR &&
 		Assign::Train == ASSIGN_MENU_TRAIN && Assign::Militia == ASSIGN_MENU_MILITIA, "stock's assignment box lines");
 	static_assert(Assign::EpcLineCount == MAX_EPC_MENU_STRING_COUNT && Assign::EpcPatient == EPC_MENU_PATIENT &&
-		Assign::EpcCancel == EPC_MENU_CANCEL, "stock's EPC box lines");
+		Assign::EpcUnescort == EPC_MENU_REMOVE && Assign::EpcCancel == EPC_MENU_CANCEL, "stock's EPC box lines");
 	static_assert(Assign::RemoveLineCount == MAX_REMOVE_MERC_COUNT && Assign::RemoveCancel == REMOVE_MERC_CANCEL,
 		"stock's Remove Merc box lines");
 	static_assert(Assign::TrainLineCount == MAX_TRAIN_STRING_COUNT && Assign::TrainSelf == TRAIN_MENU_SELF &&
@@ -5200,8 +5257,8 @@ void SendMapSleep(FullEngineCoopClientRuntime& runtime, const CoopSession::CoopC
 
 // An assignment menu choice (the co-op assignment codes: 1 squad with the
 // squad + 1, 2 doctor, 3 patient, 4 repair, 5 train self with stock's stat +
-// 1, 6 train militia with 1 for the player's yes to the fee); the server
-// checks it again (DedicatedCoopAssignment). False when the choice should
+// 1, 6 train militia with 1 for the player's yes to the fee, 9 unescort); the
+// server checks it again (DedicatedCoopAssignment). False when the choice should
 // have gone out and did not (a request still in flight).
 bool SendMapAssign(FullEngineCoopClientRuntime& runtime, const FullEngineCoopClientMapAssign::Choice& choice) noexcept
 {
@@ -6388,7 +6445,9 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 		case Cursor::Door: return CURSOR_HANDGRAB;
 		case Cursor::Aid: return CURSOR_CROSS_REG;
 		case Cursor::AidActive: return CURSOR_CROSS_ACTIVE;
-		case Cursor::Talk: return CURSOR_TALK;
+		// TALK_A_UICURSOR over somebody, TALK_NA_UICURSOR over nobody.
+		case Cursor::Talk: return CURSOR_REDTALK;
+		case Cursor::TalkNobody: return CURSOR_TALK;
 		case Cursor::ExitGrid: return CURSOR_EXIT_GRID;
 		case Cursor::Look: return CURSOR_LOOK;
 		case Cursor::Pickup: return CURSOR_NORMGRAB;
@@ -6457,6 +6516,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	input.throwTargeting = Controller.throwTargeting();
 	input.selectingDoor = Controller.selectingDoor();
 	input.lookCursor = LookCursorUp();
+	input.talkCursor = TalkCursorUp();
 	FullEngineCoopClientPresentationView doorPresentation;
 	if (input.overViewport && GetFullEngineCoopClientRuntime().presentationView(doorPresentation) &&
 		doorPresentation.snapshot != nullptr)
@@ -7472,6 +7532,7 @@ bool CaptureFullEngineCoopClientPresentationInventoryControls(
 		candidate.actionsEnabled = Controller.actionsEnabled(view);
 		candidate.pickupOpen = Controller.pickingUpInventory();
 		candidate.groundItem = Controller.inventoryGroundItem();
+		candidate.talkCursor = TalkCursorUp();
 		if (candidate.pickupOpen) candidate.actionsEnabled = Controller.inventoryPickupActionsEnabled(view);
 		if (Controller.transferringInventory())
 		{

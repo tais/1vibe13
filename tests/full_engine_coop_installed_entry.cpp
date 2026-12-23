@@ -737,7 +737,9 @@ void PollConversationExperiment()
 		nextPoll = now + std::chrono::milliseconds(200);
 		static std::array<std::int32_t, 256> reported{};
 		static bool initialized = false;
-		if (!initialized) { reported.fill(-1); initialized = true; }
+		static std::uint64_t reportedWorld = 0;
+		const std::uint64_t world = CaptureJa2TacticalWorld().worldGeneration;
+		if (!initialized || reportedWorld != world) { reported.fill(-1); initialized = true; reportedWorld = world; }
 		for (SoldierID id = 0; id < TOTAL_SOLDIERS; ++id)
 		{
 			const auto* npc = GetJa2SoldierRepository().resolve(id);
@@ -761,8 +763,9 @@ void PollConversationExperiment()
 			}
 			if (reported[profile] == where) continue;
 			reported[profile] = where;
-			std::printf("[co-op entry test] npc profile=%u grid=%d level=%d\n", unsigned(profile),
-				int(npc->position().gridNo()), int(npc->position().level()));
+			std::printf("[co-op entry test] npc profile=%u grid=%d level=%d team=%d life=%d world=%llu\n", unsigned(profile),
+				int(npc->position().gridNo()), int(npc->position().level()), int(npc->roster().team()), int(npc->vitals().health()),
+				static_cast<unsigned long long>(world));
 			std::fflush(stdout);
 		}
 	}

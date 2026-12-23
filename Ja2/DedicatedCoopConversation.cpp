@@ -1,6 +1,7 @@
 #include "DedicatedCoopConversation.h"
 #include "TacticalEntityHost.h"
 #include "TacticalActor.h"
+#include "TacticalActorEmploymentTypes.h"
 #include "interface Dialogue.h"
 #include "Dialogue Control.h"
 #include "Soldier Profile.h"
@@ -72,8 +73,10 @@ DedicatedCoopTalkCode PrepareDedicatedCoopTalk(TacticalEntityId actor, TacticalE
 	if (!merc || !merc->roster().active() || !merc->roster().inSector() || merc->roster().team() != OUR_TEAM ||
 		merc->vitals().health() < OKLIFE || merc->identity().profile() == NO_PROFILE) return Code::ActorUnavailable;
 	TacticalActor* const npc = ResolveJa2TacticalEntity(target);
+	// Of the players' own people only somebody they escort (IsValidTalkableNPC).
 	if (!npc || npc == merc || !npc->roster().active() || !npc->roster().inSector() ||
-		npc->roster().team() == OUR_TEAM || npc->identity().profile() == NO_PROFILE ||
+		(npc->roster().team() == OUR_TEAM && npc->employment().mercenaryType() != MERC_TYPE__EPC) ||
+		npc->identity().profile() == NO_PROFILE ||
 		npc->vitals().health() < OKLIFE) return Code::TargetUnavailable;
 	if (npc->position().level() != merc->position().level()) return Code::OutOfRange;
 	if (PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) <= NPC_TALK_RADIUS)
