@@ -5,6 +5,7 @@
 #include "GameVersion.h"
 #include "DedicatedCoopArrival.h"
 #include "DedicatedCoopTravel.h"
+#include "DedicatedCoopTimeRefusal.h"
 #include "DedicatedCoopAimHire.h"
 #include "DedicatedCoopCampaignEconomy.h"
 #include "DedicatedCoopCampaignAimQuotes.h"
@@ -60,6 +61,7 @@
 #include "Bullets.h"
 #include "Dialogue Control.h"
 #include "Explosion Control.h"
+#include "Font Control.h"
 #include "Game Clock.h"
 #include "Auto Bandage.h"
 #include "Handle UI.h"
@@ -72,6 +74,7 @@
 #include "Scheduling.h"
 #include "Timer Control.h"
 #include "World Items.h"
+#include "message.h"
 #include "gamescreen.h"
 #include "random.h"
 #include "screenids.h"
@@ -1474,19 +1477,20 @@ struct DedicatedCoopRuntime::Impl
 					static_cast<UINT32>(CoopSession::CoopCampaignTimeAction::ThirtyMinutes) == TIME_COMPRESS_30MINS &&
 					static_cast<UINT32>(CoopSession::CoopCampaignTimeAction::SixtyMinutes) == TIME_COMPRESS_60MINS);
 				using Action = CoopSession::CoopCampaignTimeAction;
+				using Outcome = CoopSession::CoopCampaignTimeOutcome;
 				// Stock's Pause key (S5c): its pause keeps the compression under
 				// it, so its unpause puts time back as it was. Here the pause
 				// stops the clock as Pause does and remembers whether it ran.
 				if (action == Action::PlayerUnpause)
 				{
-					if (!playerPaused) return false;
+					if (!playerPaused) return Outcome::NativeBlocked;
 					const bool resumed = playerPauseResume != TIME_COMPRESS_X0 &&
 						TrySetWorldlessStrategicTimeCompression(playerPauseResume) != FALSE;
 					// A refused resume still ends the pause, stopped, as stock's
 					// UnPauseGame under a lock leaves the game paused without the box.
-					if (!resumed && TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0) == FALSE) return false;
+					if (!resumed && TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0) == FALSE) return Outcome::NativeBlocked;
 					playerPaused = false;
-					return resumed || playerPauseResume == TIME_COMPRESS_X0;
+					return resumed || playerPauseResume == TIME_COMPRESS_X0 ? Outcome::Applied : DedicatedCoopTimeRefusal();
 				}
 				const UINT32 resume = IsTimeBeingCompressed() ? static_cast<UINT32>(giTimeCompressMode) : TIME_COMPRESS_X0;
 				const UINT32 mode = action == Action::Pause || action == Action::PlayerPause ? TIME_COMPRESS_X0
@@ -1501,7 +1505,8 @@ struct DedicatedCoopRuntime::Impl
 				// Only the ready time leader's request is applied: that pause on
 				// the map asks for an autosave (autosaveOnPause).
 				if (applied && (action == Action::Pause || action == Action::PlayerPause)) pauseAutosaveRequested = true;
-				return applied;
+				// A refusal says why where stock's box does.
+				return applied ? Outcome::Applied : DedicatedCoopTimeRefusal();
 			});
 	}
 
@@ -1945,16 +1950,18 @@ struct DedicatedCoopRuntime::Impl
 	// frame has nothing more to do in the battle.
 	bool runBattleRetreat() noexcept
 	{
-		const auto drop = [this](const char* reason) noexcept {
+		// Both players read why nobody left: the menu's OK had been accepted.
+		const auto drop = [this](const char* reason, const CHAR16* told) noexcept {
 			retreatPending = false;
 			std::printf("[dedicated] retreat abandoned: %s\n", reason);
 			std::fflush(stdout);
+			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", told);
 			return false;
 		};
 		if (!IsJa2TacticalWorldLoaded() || tactical == nullptr || !tactical->server.worldActive())
-			return drop("the battle is over");
+			return drop("the battle is over", L"Nobody retreated: the battle is over.");
 		if (IsJa2TacticalTurnBasedCombat() && GetJa2TacticalCurrentTeam() != gbPlayerNum)
-			return drop("the players' turn ended first");
+			return drop("the players' turn ended first", L"Nobody retreated: your turn ended first.");
 		const auto field = captureSecuredSectorEvidence();
 		bool delivered = true;
 		for (const auto& delivery : campaignActionAuthority.deliveries()) delivered = delivered && !delivery.pending;
@@ -1978,7 +1985,7 @@ struct DedicatedCoopRuntime::Impl
 		DedicatedCoopExitGridPlan fresh;
 		if (ReplanDedicatedCoopTraversal(retreat, fresh) != DedicatedCoopExitGridCode::Planned ||
 			!SameDedicatedCoopExitGridPlan(fresh, retreat))
-			return drop("the squad moved before leaving");
+			return drop("the squad moved before leaving", L"Nobody retreated: somebody in the squad moved first.");
 		retreatPending = false;
 		const auto left = ObserveDedicatedCoopRetreatRemainder(retreat);
 		// The last ones out take the sector with them: close the connection's

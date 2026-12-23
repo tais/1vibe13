@@ -664,6 +664,51 @@ void MapTimeLeadBoxes()
 	CHECK(!lead.clickControl(busy.status, false, true), "no box opens off the map");
 }
 
+// Stock's box that says why time cannot run (TellPlayerWhyHeCantCompressTime):
+// once for each setting of this player the server refused for such a reason.
+void MapTimeRefused()
+{
+	using Lead = FullEngineCoopClientMapTimeLead;
+	using Box = Lead::Box;
+	Fixture f; f.led();
+	CoopCampaignTimeResult result;
+	result.request.sessionEpoch = f.status.sessionEpoch;
+	result.request.controlRevision = 1;
+	result.request.requestId = 1;
+	result.request.action = CoopCampaignTimeAction::FiveMinutes;
+	result.controlRevision = 2;
+	Lead lead;
+	CHECK(!lead.refused(nullptr, &f.status, true, true), "no answer yet, no box");
+	for (unsigned outcome = 1; outcome <= 6; ++outcome, ++result.request.requestId)
+	{
+		result.outcome = static_cast<CoopCampaignTimeOutcome>(outcome);
+		CHECK(!lead.refused(&result, &f.status, true, true) && !lead.shown(), "stock has no sentence for the other answers");
+	}
+	result.outcome = CoopCampaignTimeOutcome::NoUsableMercs;
+	CHECK(lead.refused(&result, &f.status, true, true) && lead.box() == Box::NoMercs && !lead.question(),
+		"with nobody left to lead a squad stock's OK box says so");
+	lead.synchronize(&f.status, true, true);
+	CHECK(lead.shown(), "it stands until it is answered");
+	CHECK(!lead.answer(true, &f.status, true, true) && !lead.shown(), "OK closes it and sends nothing");
+	CHECK(!lead.refused(&result, &f.status, true, true) && !lead.shown(), "one answer opens one box");
+	++result.request.requestId;
+	result.outcome = CoopCampaignTimeOutcome::InfestedMine;
+	CHECK(lead.refused(&result, &f.status, true, true) && lead.box() == Box::InfestedMine && !lead.question(),
+		"mercs in an infested mine have their own sentence");
+	lead.synchronize(&f.status, false, true);
+	CHECK(!lead.shown(), "the box closes for a player who no longer leads time");
+	for (unsigned fault = 0; fault < 5; ++fault)
+	{
+		++result.request.requestId;
+		Fixture other; other.led();
+		if (fault == 3) ++other.status.sessionEpoch;
+		if (fault == 4) other.status.phase = CoopCampaignPhase::Tactical;
+		CHECK(!lead.refused(&result, fault == 0 ? nullptr : &other.status, fault != 1, fault != 2) && !lead.shown(),
+			"no box off the map, for the other player, over another box, or from another session");
+		CHECK(!lead.refused(&result, &f.status, true, true), "and that answer opens none later");
+	}
+}
+
 // Stock's box that says why a squad may not travel: once for each refused order,
 // about the right merc, and never on top of another box.
 void MapTravelRefusal()
@@ -2272,4 +2317,4 @@ void MapEta()
 		"the plot's end clears the box");
 }
 
-int main() { MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapTimeRefused(); MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); return failures ? 1 : 0; }

@@ -523,6 +523,7 @@ const CoopSession::CoopCampaignGroup* SelectedMercGroup(const CoopSession::CoopC
 }
 
 std::uint64_t BattleToWalkOutOf(const CoopSession::CoopCampaignStatus& status) noexcept;
+void OpenedMapTimeLead(bool opened) noexcept;
 
 // M (stock's map key) asks and a separate Enter confirms the shared return
 // from a secured sector; a click on an exit grid (stock's exit arrows, 11.5)
@@ -4440,7 +4441,8 @@ void RenderMapNotice(const CoopSession::CoopCampaignStatus* campaign) noexcept
 // Stock's boxes on the time controls (S5d), in the box the assignment
 // menu's question uses: who holds them, in an OK box as stock's
 // TellPlayerWhyHeCantCompressTime explains why time cannot run, or a YES/NO
-// question to take them over or hand them on.
+// question to take them over or hand them on. A refusal of the server for one
+// of stock's own reasons shows stock's own sentence.
 void RenderMapTimeLead() noexcept
 {
 	if (!MapTimeLead.shown()) return;
@@ -4450,6 +4452,8 @@ void RenderMapTimeLead() noexcept
 		: MapTimeLead.box() == Box::TakeOver ? L"The player holding the time controls is offline. Take them over?"
 		: MapTimeLead.box() == Box::TakeOverIdle
 			? L"The player holding the time controls has done nothing for a minute. Take them over?"
+		: MapTimeLead.box() == Box::NoMercs ? pMapErrorString[39]
+		: MapTimeLead.box() == Box::InfestedMine ? gzLateLocalizedString[28]
 		: L"Hand the time controls to the other player?";
 	message.ok = pMessageStrings[MapTimeLead.question() ? MSG_YES : MSG_OK];
 	message.no = MapTimeLead.question() ? pMessageStrings[MSG_NO] : nullptr;
@@ -4579,6 +4583,13 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	// Stock's boxes on the time controls (S5d) stand the same way, until what
 	// they ask about changes.
 	MapTimeLead.synchronize(MapShown ? campaign : nullptr, localLeader, MapTimeLeadUsable(runtime));
+	{
+		CoopSession::CoopCampaignTimeResult answered;
+		bool timePending = false;
+		const bool haveTime = runtime.campaignTimeFeedback(answered, timePending);
+		OpenedMapTimeLead(MapTimeLead.refused(haveTime ? &answered : nullptr, MapShown ? campaign : nullptr, localLeader,
+			MapTimeLeadUsable(runtime) && !MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown));
+	}
 	if (!FullEngineCoopClientMapAssignReady()) MapTimeLead.close();
 	if (MapTimeLead.shown())
 	{

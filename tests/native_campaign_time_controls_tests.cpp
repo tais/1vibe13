@@ -13,6 +13,8 @@
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 #include "CampaignClockAdapter.h"
+#include "Campaign Types.h"
+#include "DedicatedCoopTimeRefusal.h"
 #include "gameloop.h"
 #include "screenids.h"
 #include "connect.h"
@@ -29,6 +31,13 @@ void ShutdownWithErrorBox(const CHAR8* message)
 {
 	std::fprintf(stderr, "ShutdownWithErrorBox: %s\n", message ? message : ""); std::exit(1);
 }
+// Creature Spreading.cpp's own list of the lair's sectors.
+typedef struct CREATURE_DIRECTIVE
+{
+	struct CREATURE_DIRECTIVE *next;
+	UNDERGROUND_SECTORINFO *pLevel;
+}CREATURE_DIRECTIVE;
+extern CREATURE_DIRECTIVE *lair;
 namespace
 {
 int failures = 0;
@@ -84,6 +93,25 @@ int main()
 		CHECK(TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0), "pause is allowed even with a native lock or obstacle");
 		UnLockPauseState(); is_networked = false; gTacticalStatus.fDidGameJustStart = FALSE;
 		gTacticalStatus.fEnemyInSector = FALSE; actor.vitals().health() = 80;
+	}
+	// What stock's box tells the player (TellPlayerWhyHeCantCompressTime).
+	{
+		using Outcome = CoopSession::CoopCampaignTimeOutcome;
+		CHECK(DedicatedCoopTimeRefusal() == Outcome::NativeBlocked, "a refusal that passes by itself has no sentence");
+		actor.vitals().health() = 0;
+		CHECK(!AllowedToTimeCompress() && DedicatedCoopTimeRefusal() == Outcome::NoUsableMercs, "nobody is left who can lead a squad");
+		actor.vitals().health() = 80;
+		UNDERGROUND_SECTORINFO mine{};
+		mine.ubSectorX = 4; mine.ubSectorY = 8; mine.ubSectorZ = 1;
+		CREATURE_DIRECTIVE level{nullptr, &mine};
+		lair = &level; giLairID = 1;
+		CHECK(AllowedToTimeCompress(), "an infested mine without mercs in it stops nothing");
+		actor.deployment().sectorX() = 4; actor.deployment().sectorY() = 8; actor.deployment().sectorZ() = 1;
+		CHECK(!AllowedToTimeCompress() && !TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_5MINS) &&
+			DedicatedCoopTimeRefusal() == Outcome::InfestedMine, "a merc stands in the infested mine");
+		lair = nullptr; giLairID = 0;
+		CHECK(AllowedToTimeCompress(), "without the creature quest the mine is a mine");
+		actor.deployment().sectorX() = 0; actor.deployment().sectorY() = 0; actor.deployment().sectorZ() = 0;
 	}
 	for (const UINT32 mode : {1u, 5u, 6u, UINT32_MAX})
 		CHECK(!TrySetWorldlessStrategicTimeCompression(mode) && GamePaused(), "1x, super and arbitrary rates rejected");

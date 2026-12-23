@@ -14068,3 +14068,24 @@ goes along), `full_engine_coop_client_presentation_map` (the height from maps of
 at the feet of each person in view means that person's tile. In D13 it failed before (14255 became 13611).
 `full_engine_coop_installed_climb.py`: a click on a merc's head selects that merc. The merc climbs a roof, walks there with a click,
 stays put while the player clicks the ground with Tab's other level in view ("Path Blocked"), and climbs down again.
+
+### An accepted retreat that does not happen
+
+The server accepts a retreat and takes the squad off the map once everything on the field has come to rest. When the battle or the
+turn ends before that, or somebody in the squad has moved, it gives the retreat up. Only its log said so. Now both players read it
+in the messages ("Nobody retreated: your turn ended first."). Not seen in an installed run: the wait lasts a few frames.
+
+### Why time will not run
+
+When stock refuses to run the clock it opens a box that says why (`TellPlayerWhyHeCantCompressTime`). In co-op the server refuses,
+and the client only had a technical line ("Native gameplay blocked this speed change"). That is what the players read after losing
+their whole squad, when they have to hire somebody before anything can go on.
+- The server's answer now names stock's reason where one can stand on the map: nobody is left who can lead a squad ("You can't
+  compress time until you hire some new mercs!"), or mercs stand in an infested mine. `Ja2/DedicatedCoopTimeRefusal.h` asks stock's
+  own checks. Stock's other sentences are about the loaded sector, and the clock on the map only runs without one.
+- The player who pressed gets stock's sentence in stock's OK box, once for each refused setting. The other player gets none.
+- A refusal that passes by itself (somebody talking, an event's lock) has no sentence in stock either.
+
+Tests: `coop_campaign_time`, `native_campaign_time_controls` (both reasons from stock's own checks) and
+`full_engine_coop_client_campaign_action_input` (`MapTimeRefused`). Installed: `full_engine_coop_installed_after_defeat.py` loses the
+whole squad, presses Space on the map, reads the box and hires.

@@ -8738,9 +8738,9 @@ require_ordered_fragments(coop_player_pause_runtime_source
 require_ordered_fragments(coop_player_pause_runtime_source
   "The player's unpause must put time back as it was before the player's pause"
   "if (action == Action::PlayerUnpause)"
-  "if (!playerPaused) return false;"
+  "if (!playerPaused) return Outcome::NativeBlocked;"
   "TrySetWorldlessStrategicTimeCompression(playerPauseResume) != FALSE;"
-  "if (!resumed && TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0) == FALSE) return false;"
+  "if (!resumed && TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0) == FALSE) return Outcome::NativeBlocked;"
   "playerPaused = false;"
   "const UINT32 resume = IsTimeBeingCompressed() ? static_cast<UINT32>(giTimeCompressMode) : TIME_COMPRESS_X0;"
   "const UINT32 mode = action == Action::Pause || action == Action::PlayerPause ? TIME_COMPRESS_X0"
@@ -8790,7 +8790,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_time_lead_scr
 file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_client.cpp" coop_time_lead_driver_source)
 require_ordered_fragments(coop_time_lead_model_source
   "The boxes on the time controls must ask what the time leader's state calls for (S5d)"
-  "enum class Box : std::uint8_t { None, Held, TakeOver, TakeOverIdle, HandOver };"
+  "enum class Box : std::uint8_t { None, Held, TakeOver, TakeOverIdle, HandOver, NoMercs, InfestedMine };"
   "if (localLeader || !eligible(status, usable)) return false;"
   "if (!localLeader || !eligible(status, usable)) return false;"
   "if (CoopSession::IsZero(status.timeLeader)) return Box::None;"
@@ -8821,6 +8821,32 @@ require_ordered_fragments(coop_time_lead_screen_source
   "if (event.usEvent == LEFT_BUTTON_DOWN && control && haveCampaign && localLeader)"
   "else if (event.usEvent == LEFT_BUTTON_UP && control && pressed == Hit::None && haveCampaign && !localLeader)"
   "OpenedMapTimeLead(MapTimeLead.clickControl(campaign, localLeader, MapTimeLeadUsable(runtime)));")
+# Stock's TellPlayerWhyHeCantCompressTime: the server names the reason in its
+# answer to the refused setting, and the leader's client shows stock's sentence.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTimeRefusal.h" coop_time_refusal_source)
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_time_refusal_runtime_source)
+require_ordered_fragments(coop_time_refusal_source
+  "The server must name stock's own reason why time cannot run"
+  "if (!AnyUsableRealMercenariesOnTeam()) return Outcome::NoUsableMercs;"
+  "if (PlayerGroupIsInACreatureInfestedMine()) return Outcome::InfestedMine;"
+  "return Outcome::NativeBlocked;")
+require_ordered_fragments(coop_time_refusal_runtime_source
+  "A refused time setting must answer with stock's reason"
+  "const bool applied = TrySetWorldlessStrategicTimeCompression(mode) != FALSE;"
+  "return applied ? Outcome::Applied : DedicatedCoopTimeRefusal();")
+require_ordered_fragments(coop_time_lead_model_source
+  "Stock's box on a refused time setting must open once, for the player who asked"
+  "bool refused(const CoopSession::CoopCampaignTimeResult* result, const CoopSession::CoopCampaignStatus* status,"
+  "if (!result || (result->request.sessionEpoch == answeredSession_ && result->request.requestId == answered_)) return false;"
+  "if (!status || status->sessionEpoch != answeredSession_ || !localLeader || !eligible(*status, usable)) return false;"
+  "return open(result->outcome == Outcome::NoUsableMercs ? Box::NoMercs"
+  "bool question() const noexcept { return box_ != Box::None && box_ != Box::Held && !told(); }")
+require_ordered_fragments(coop_time_lead_screen_source
+  "Stock's box on a refused time setting must carry stock's sentence and stand on no other box"
+  "MapTimeLead.box() == Box::NoMercs ? pMapErrorString[39]"
+  "MapTimeLead.box() == Box::InfestedMine ? gzLateLocalizedString[28]"
+  "OpenedMapTimeLead(MapTimeLead.refused(haveTime ? &answered : nullptr, MapShown ? campaign : nullptr, localLeader,"
+  "MapTimeLeadUsable(runtime) && !MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown));")
 require_ordered_fragments(coop_time_lead_driver_source
   "The test client's campaign keys must not press T any more (S5d)"
   "ENTER, ESC, 0, 0, 0, 0, 0, 0, 0, 0, 'o', 0, 0, 'y', 'n', SPACE}};")
@@ -9828,6 +9854,7 @@ require_ordered_fragments(coop_map_edge_runtime_source
   "starterMission != StarterMissionState::Playable || retreatPending ||"
   "request.decision != observedWorldGeneration"
   "bool runBattleRetreat() noexcept"
+  "ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L\"%s\", told);"
   "delivered = delivered && !delivery.pending;"
   "if (left.nobody() && !stopAdmissionForPostCombatReturn()) return true;"
   "const auto code = ApplyDedicatedCoopBattleRetreat(retreat);"
@@ -23293,7 +23320,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapTimeLead.h" campaign_time_l
 strip_cxx_comments_and_literals(campaign_time_lead_source campaign_time_lead_code)
 require_ordered_fragments(campaign_time_lead_code "A box on the time controls must close once its observation changed and send only YES's transfer (S5d)"
   "if (!status || !eligible(*status, usable) || status->sessionEpoch != session_ ||"
-  "status->leadershipRevision != leadership_ || expected(*status, localLeader) != box_)"
+  "status->leadershipRevision != leadership_ || (told() ? !localLeader : expected(*status, localLeader) != box_))"
   "synchronize(status, localLeader, usable);" "const bool question = this->question();" "close();"
   "if (!yes || !question) return {};" "request.action = CoopSession::CoopCampaignAction::TransferTimeLead;")
 extract_brace_bounded_slice(campaign_action_installed_driver_code "void ReplyCampaignInput(std::uint64_t request, const CampaignInputArguments& values, unsigned& count) noexcept"

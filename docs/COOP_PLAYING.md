@@ -98,6 +98,7 @@ the game.
   To leave them behind, choose Unescort in the menu on their assignment on the map.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
   disconnected, or has done nothing for a minute, the other one can take them over with a click on the time controls.
+- **Losing the whole squad does not end the campaign.** Time stands still until you hire somebody: the Laptop button on the map.
 - **In a battle you share the turn.** Move your mercs at the same time; the turn ends when a player ends it.
 - **Cutscenes are skipped,** but what they change in the campaign still happens.
 

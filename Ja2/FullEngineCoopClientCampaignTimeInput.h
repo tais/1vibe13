@@ -14,6 +14,9 @@ inline const wchar_t* FullEngineCoopClientCampaignTimeOutcomeText(CoopSession::C
 		case CoopSession::CoopCampaignTimeOutcome::Unavailable: return L"Time controls are available only in worldless strategic state.";
 		case CoopSession::CoopCampaignTimeOutcome::Stale: return L"Time state changed. Review the clock and press again if appropriate.";
 		case CoopSession::CoopCampaignTimeOutcome::NativeBlocked: return L"Native gameplay blocked this speed change (event, dialogue, battle or pause lock).";
+		// Stock's box has said these (FullEngineCoopClientMapTimeLead).
+		case CoopSession::CoopCampaignTimeOutcome::NoUsableMercs: return L"Refused: hire new mercs first.";
+		case CoopSession::CoopCampaignTimeOutcome::InfestedMine: return L"Refused: mercs are in an infested mine.";
 		case CoopSession::CoopCampaignTimeOutcome::NotReady: return L"Campaign synchronization is required before changing time.";
 	}
 	return L"Unknown time-control result.";

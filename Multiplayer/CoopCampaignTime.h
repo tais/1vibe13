@@ -21,7 +21,11 @@ enum class CoopCampaignTimeAction : std::uint8_t
 };
 enum class CoopCampaignTimeOutcome : std::uint8_t
 {
-	Applied = 1, NotLeader = 2, Unavailable = 3, Stale = 4, NativeBlocked = 5, NotReady = 6
+	Applied = 1, NotLeader = 2, Unavailable = 3, Stale = 4, NativeBlocked = 5, NotReady = 6,
+	// Stock's reasons why time cannot run, which it tells the player in a box
+	// (TellPlayerWhyHeCantCompressTime): nobody is left who can lead a squad,
+	// or mercs stand in an infested mine.
+	NoUsableMercs = 7, InfestedMine = 8
 };
 struct CoopCampaignTimeRequest
 {
@@ -88,7 +92,7 @@ inline bool EncodeCoopCampaignTimeResult(const CoopCampaignTimeResult& result, C
 {
 	const auto outcome = static_cast<unsigned>(result.outcome);
 	CoopCampaignTimeRequestBytes request;
-	if (!EncodeCoopCampaignTimeRequest(result.request, request) || !result.controlRevision || outcome < 1 || outcome > 6 ||
+	if (!EncodeCoopCampaignTimeRequest(result.request, request) || !result.controlRevision || outcome < 1 || outcome > 8 ||
 		(result.outcome == CoopCampaignTimeOutcome::Applied && result.controlRevision <= result.request.controlRevision)) return false;
 	CoopCampaignTimeResultBytes bytes{};
 	std::copy(request.begin(), request.end(), bytes.begin());
@@ -99,7 +103,7 @@ inline bool EncodeCoopCampaignTimeResult(const CoopCampaignTimeResult& result, C
 }
 inline bool DecodeCoopCampaignTimeResult(const std::uint8_t* bytes, std::size_t size, CoopCampaignTimeResult& output) noexcept
 {
-	if (!bytes || size != CoopCampaignTimeResultWireSize || bytes[3] != 'R' || bytes[7] < 1 || bytes[7] > 6) return false;
+	if (!bytes || size != CoopCampaignTimeResultWireSize || bytes[3] != 'R' || bytes[7] < 1 || bytes[7] > 8) return false;
 	CoopCampaignTimeRequestBytes request;
 	std::copy(bytes, bytes + request.size(), request.begin());
 	request[3] = 'Q'; request[7] = 0;
