@@ -54,7 +54,7 @@ class HeldCursorTests(unittest.TestCase):
 
 
 class FakeProbe:
-    """INVENTORY_UI reports the selected merc; SELECT_NEXT_INPUT is stock's Tab."""
+    """INVENTORY_UI reports the selected merc; SELECT_NEXT_INPUT is stock's Space."""
     def __init__(self, ring, start=0, tab_works=True):
         self.ring, self.index, self.tab_works, self.sent = ring, start, tab_works, []
 

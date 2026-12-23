@@ -744,7 +744,7 @@ void TestIntentCodec()
 	for (unsigned mutation = 0; mutation < 8; ++mutation)
 	{
 		auto malformedDrop = dropBytes;
-		if (mutation == 0) malformedDrop[72] = 13;
+		if (mutation == 0) malformedDrop[72] = 255;
 		else if (mutation == 1) malformedDrop[72] = 55;
 		else if (mutation == 2) malformedDrop[73] = 1;
 		else if (mutation == 3) std::fill(malformedDrop.begin() + 74, malformedDrop.end(), 0);
@@ -760,11 +760,11 @@ void TestIntentCodec()
 	{
 		dropIntent.payload = DropInventoryItemTacticalIntent{static_cast<std::uint16_t>(slot), 1};
 		std::vector<std::uint8_t> output{0xaa};
-		const bool supported = slot >= 14 && slot < 55;
+		const bool supported = slot < 55;
 		CHECK(IsStructurallyValidTacticalIntent(dropIntent) == supported &&
 			(EncodeTacticalIntent(dropIntent, output) == TacticalIntentCodecResult::Success) == supported &&
 			(supported || output == std::vector<std::uint8_t>({0xaa})),
-			"drop accepts only ordinary pockets14..54 and preserves output for every unsupported source");
+			"drop accepts every carried slot and preserves output for anything else");
 	}
 	dropIntent.payload = DropInventoryItemTacticalIntent{14, 0};
 	std::vector<std::uint8_t> dropSentinel{0xaa};

@@ -6646,6 +6646,31 @@ BOOLEAN UnloadCurrentWorldForDedicatedCoopPeacefulReturn()
 	return UnloadCurrentWorldForDedicatedCoopAndReleaseMercs();
 }
 
+BOOLEAN UnloadCurrentWorldForDedicatedCoopRetreat()
+{
+	// The players' last squad walked off in the middle of a battle: nobody of
+	// theirs and no militia who can fight are left, and the enemies keep the sector. This is
+	// the end of stock's AllMercsHaveWalkedOffSector for a crossing to the map.
+	const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
+	if (!dedicated.enabled || dedicated.mode != DedicatedServerMode::Coop ||
+		GetCurrentScreen() != GAME_SCREEN ||
+		!IsJa2TacticalWorldLoaded() || gWorldSectorX < 1 || gWorldSectorX > 16 ||
+		gWorldSectorY < 1 || gWorldSectorY > 16 || gbWorldSectorZ != 0 || gfTacticalTraversal ||
+		PlayerMercsInSector((UINT8)gWorldSectorX, (UINT8)gWorldSectorY, (UINT8)gbWorldSectorZ) != 0)
+	{
+		return FALSE;
+	}
+	// The enemies are left alone with the militia who lie there.
+	(void)KillIncapacitatedMilitiaInSector();
+	// Enemies on their way elsewhere stay in the sector they fought for, and five
+	// minutes pass, so that nobody comes straight back into a better position.
+	ResetMovementForNonPlayerGroupsInLocation((UINT8)gWorldSectorX, (UINT8)gWorldSectorY);
+	WarpGameTime(300, WARPTIME_NO_PROCESSING_OF_EVENTS);
+	memset(&(gTacticalStatus.bNumFoughtInBattle), 0, MAXTEAMS);
+	if (IsJa2TacticalCombatActive()) ExitCombatMode();
+	return CheckAndHandleUnloadingOfCurrentWorldInternal(FALSE);
+}
+
 
 
 //This is called just before the world is unloaded to preserve location information for RPCs and NPCs either in

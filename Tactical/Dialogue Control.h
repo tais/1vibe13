@@ -311,6 +311,9 @@ BOOLEAN InitalizeDialogueControl();
 void ShutdownDialogueControl();
 void EmptyDialogueQueue( );
 void HandleDialogue( );
+
+// The words of an NPC's quote into the message history; FALSE when there are none.
+BOOLEAN PostNPCQuoteToMessageHistory( UINT8 ubCharacterNum, UINT16 usQuoteNum );
 void HandleImportantMercQuote( TacticalActor * pSoldier, UINT16 usQuoteNumber );
 
 

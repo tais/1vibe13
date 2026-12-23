@@ -89,13 +89,16 @@ the game.
 - **A talk belongs to the player who started it.** The game waits for both of you until it is closed. If that player
   does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
   with the talk.
-- **Money is shared,** and so are the big decisions. The hospital and whoever sells a vest want cash from a merc's
-  hands, so take some out of the account first. Either player can answer them: a battle, militia
-  reinforcements, a surrender offer.
+- **Money is shared.** The hospital and whoever sells a vest want cash from a merc's hands, so take some out of the
+  account first.
+- **The big decisions are shared too:** a battle, militia reinforcements, a surrender offer. Either player can answer them.
 - **When somebody asks the squad something,** such as pay, an escort or treatment, the question appears on both
   screens and the game waits. The first answer counts, so talk it over first.
+- **People you escort** walk with your squad. To talk to them, open a merc's panel, click its Talk button (the lips) and then the person.
+  To leave them behind, choose Unescort in the menu on their assignment on the map.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
   disconnected, or has done nothing for a minute, the other one can take them over with a click on the time controls.
+- **Losing the whole squad does not end the campaign.** Time stands still until you hire somebody: the Laptop button on the map.
 - **In a battle you share the turn.** Move your mercs at the same time; the turn ends when a player ends it.
 - **Cutscenes are skipped,** but what they change in the campaign still happens.
 
@@ -114,6 +117,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Reload, fire mode | Alt+R, B |
 | Turn toward the mouse, look | W, L |
 | Climb or jump, through a window | J, Shift+J |
+| Look at the roofs, or at the ground again | Tab. The view goes along with the selected merc by itself |
 | Open a door or a crate, talk, pick up | Click it; a locked one brings up the game's lock menu |
 | Inventory | \` or a right-click on the merc's portrait |
 | Pay money into the account | In the inventory, click the money, then the money button |
@@ -123,6 +127,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Stop a merc | Esc |
 | End the turn, or let an interrupt pass | D |
 | Leave for the next sector | Click at the map's edge, or on the stairs |
+| Retreat from a battle | Bring everyone in the squad who can walk to the map's edge, then click there in your turn |
 | Back to the map | M |
 
 | On the map | |
@@ -137,13 +142,12 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 ## What is not there yet
 
 - **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight), and no
-  retreat over the map's edge or down the stairs.
+  retreat down the stairs. A retreat over the map's edge leaves the unconscious behind.
 - **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
 - **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
   Daryl's proposal, and a line in the messages says so.
-- **Loot:** load-bearing vests stay where they are. Who stands farther away sees a crate open, but not what is
-  in it.
+- **Loot:** who stands farther away sees a crate open, but not what is in it.
 - **Creatures:** attacks on towns by creatures, bloodcats, zombies or bandits are not supported.
 - **Voices:** what mercs say appears as text, without face or voice.
 - **Language:** English only.

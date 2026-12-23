@@ -334,9 +334,10 @@ bool DedicatedCoopTacticalHost::translate(
 				translated = false;
 				return;
 			}
+			TacticalMoveFailure refusal = TacticalMoveFailure::None;
 			if (!liveState_->canBeginMoveToGrid(
 					intent.actor, payload.destinationGrid, payload.movementMode,
-					payload.reverse, payload.exitGrid))
+					payload.reverse, payload.exitGrid, &refusal))
 			{
 				// Stock walks a merc beside loot it cannot stand on (a table, an
 				// open crate) and takes it from there; the client asks for the
@@ -352,8 +353,12 @@ bool DedicatedCoopTacticalHost::translate(
 					command = approach;
 					return;
 				}
-				reason = answer == DedicatedCoopApproach::TooFewPoints ?
-					CoopTacticalIntentReceiptReason::NotEnoughPoints : CoopTacticalIntentReceiptReason::GameplayRejected;
+				// Stock says so when no path leads there, or the points do not
+				// reach for the first step (Handle UI.cpp).
+				reason = answer == DedicatedCoopApproach::TooFewPoints || refusal == TacticalMoveFailure::InsufficientPoints ?
+					CoopTacticalIntentReceiptReason::NotEnoughPoints :
+					refusal == TacticalMoveFailure::NoPath ? CoopTacticalIntentReceiptReason::NoPath :
+					CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
 				return;
 			}

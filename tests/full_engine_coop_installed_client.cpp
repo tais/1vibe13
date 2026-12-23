@@ -784,12 +784,15 @@ void PrintExitMenu(const FullEngineCoopClientReturnToMapControls& c) noexcept
 	std::printf("]},\"exit_tile\":%d,\"exit_walking\":%s", int(c.exitTile), c.exitWalking ? "true" : "false");
 }
 
-void ReplyReturnMapUi(std::uint64_t request) noexcept
+// The exits of a secured sector, or (`battle`) of a battle the squad may walk
+// out of: the same Screen state, reported apart.
+void ReplyReturnMapUi(std::uint64_t request, bool battle) noexcept
 {
 	FullEngineCoopClientReturnToMapControls c;
-	const bool ready = CaptureFullEngineCoopClientReturnToMapControls(c);
-	std::printf("%s{\"request\":%llu,\"kind\":\"return_map_ui\",\"ready\":%s", ReplyPrefix,
-		static_cast<unsigned long long>(request), ready ? "true" : "false");
+	const bool ready = CaptureFullEngineCoopClientReturnToMapControls(c) && (c.battle != 0) == battle;
+	std::printf("%s{\"request\":%llu,\"kind\":\"%s\",\"ready\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), battle ? "retreat_ui" : "return_map_ui", ready ? "true" : "false");
+	if (ready && battle) std::printf(",\"battle\":%llu", static_cast<unsigned long long>(c.battle));
 	if (ready) std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"sector\":%u,\"armed\":%s,\"exit_armed\":%s,\"exit_group\":[%u,%u],\"edge_armed\":%s,\"edge\":[%u,%u],\"bandage_armed\":%s,\"enabled\":%s,\"pending\":%s",
 		static_cast<unsigned long long>(c.sessionEpoch), static_cast<unsigned long long>(c.controlRevision),
 		static_cast<unsigned long long>(c.groupsRevision), static_cast<unsigned>(c.securedSector),
@@ -826,7 +829,7 @@ void ReplyReturnMapInput(std::uint64_t request, const std::array<std::uint64_t, 
 	FullEngineCoopClientReturnToMapControls c;
 	if (count >= MaximumCampaignUiInputs || (GetCurrentScreen() != INIT_SCREEN && GetCurrentScreen() != GAME_SCREEN) ||
 		!CaptureFullEngineCoopClientReturnToMapControls(c) || !c.enabled || c.pending || GetInputQueueStatistics().queued ||
-		c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
+		c.battle || c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
 		c.securedSector != values[3] ||
 		((c.armed ? 1u : 0u) | (c.exitArmed ? 2u : 0u) | (c.edgeArmed ? 4u : 0u) | (c.bandageArmed ? 8u : 0u)) != values[4] ||
 		!values[5] || values[5] > 3)
@@ -1898,9 +1901,9 @@ void ReplyCamera(std::uint64_t request) noexcept
 {
 	const bool ready = GetCurrentScreen() == GAME_SCREEN &&
 		GetFullEngineCoopClientPresentationReadiness().ready();
-	std::printf("%s{\"request\":%llu,\"kind\":\"camera\",\"ready\":%s,\"center\":[%d,%d]}",
+	std::printf("%s{\"request\":%llu,\"kind\":\"camera\",\"ready\":%s,\"center\":[%d,%d],\"level\":%d}",
 		ReplyPrefix, static_cast<unsigned long long>(request), ready ? "true" : "false",
-		static_cast<int>(gsRenderCenterX), static_cast<int>(gsRenderCenterY));
+		static_cast<int>(gsRenderCenterX), static_cast<int>(gsRenderCenterY), int(FullEngineCoopClientPresentationViewLevel()));
 	FlushReply();
 }
 
@@ -1918,6 +1921,7 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 	else if (name == "ESC") key = ESC;
 	else if (name == "ENTER") key = ENTER;
 	else if (name == "SPACE") key = SPACE;
+	else if (name == "TAB") key = TAB;
 	else if (name == "PGUP") key = PGUP;
 	else if (name == "PGDN") key = PGDN;
 	else if (name == "ALT_A") key = 'a';
@@ -1928,7 +1932,7 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 	{
 		char message[200];
 		std::snprintf(message, sizeof(message),
-			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, SLASH, ESC, ENTER, SPACE, PGUP, PGDN, ALT_A, R, Z, S, C, P, D, W, J, B, L, Y or N "
+			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, SLASH, ESC, ENTER, SPACE, TAB, PGUP, PGDN, ALT_A, R, Z, S, C, P, D, W, J, B, L, Y or N "
 			"on the tactical screen (key %u, screen %u)",
 			static_cast<unsigned>(key), static_cast<unsigned>(GetCurrentScreen()));
 		ReplyError(request, message);
@@ -2936,19 +2940,6 @@ bool FindUncoveredGridPoint(std::uint64_t grid, bool offInventoryPanel, std::arr
 	return count != 0;
 }
 
-void ReplyGridPoint(std::uint64_t request, std::uint64_t grid) noexcept
-{
-	std::array<std::int32_t, 2> best{};
-	std::int64_t count = 0;
-	const bool found = FindUncoveredGridPoint(grid, false, best, count);
-	std::printf("%s{\"request\":%llu,\"kind\":\"grid_point\",\"found\":%s", ReplyPrefix,
-		static_cast<unsigned long long>(request), found ? "true" : "false");
-	if (found)
-		std::printf(",\"point\":[%d,%d],\"samples\":%lld", best[0], best[1], static_cast<long long>(count));
-	std::printf("}");
-	FlushReply();
-}
-
 // DOOR_MENU: stock's locked-door menu as the tactical view shows it now: its
 // door and each row's HANDLE_DOOR_* action (0 = Cancel) and rectangle.
 void ReplyDoorMenu(std::uint64_t request) noexcept
@@ -2994,8 +2985,9 @@ void ReplyDamageUi(std::uint64_t request) noexcept
 	FlushReply();
 }
 
-// ACTOR_SCREEN slot inc: where one drawn actor's body is on screen now and
-// its display name (UTF-16 units), from the same projection the label uses.
+// ACTOR_SCREEN slot inc: where one drawn actor's body is on screen now, the
+// tile a click at the feet means (-1 for none) and its display name (UTF-16
+// units), from the same projection the label uses.
 void ReplyActorScreen(std::uint64_t request, TacticalEntityId actor) noexcept
 {
 	FullEngineCoopClientActorScreenBox body;
@@ -3006,8 +2998,12 @@ void ReplyActorScreen(std::uint64_t request, TacticalEntityId actor) noexcept
 		static_cast<unsigned long long>(request), found ? "true" : "false");
 	if (found)
 	{
-		std::printf(",\"box\":[%d,%d,%d,%d],\"foot\":[%d,%d],\"name\":[", body.left, body.top, body.right,
-			body.bottom, body.footX, body.footY);
+		// The tile a click at the actor's feet means (-1: none).
+		FullEngineCoopClientPresentationClick click;
+		const bool onMap = ResolveFullEngineCoopClientPresentationClick(body.footX, body.footY, click) &&
+			click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid;
+		std::printf(",\"box\":[%d,%d,%d,%d],\"foot\":[%d,%d],\"tile\":%d,\"name\":[", body.left, body.top, body.right,
+			body.bottom, body.footX, body.footY, onMap ? int(click.grid) : -1);
 		bool first = true;
 		for (const std::uint16_t unit : name)
 		{
@@ -3139,6 +3135,40 @@ bool ObserveInventoryUi(InventoryUiObservation& observation) noexcept
 		 observation.controls.worldGeneration == observation.owner->worldGeneration));
 }
 
+void ReplyGridPoint(std::uint64_t request, std::uint64_t grid) noexcept
+{
+	std::array<std::int32_t, 2> best{};
+	std::int64_t count = 0;
+	// With the merc's panel open a point under it is no point on the map.
+	InventoryUiObservation observation;
+	const bool found = FindUncoveredGridPoint(grid, ObserveInventoryUi(observation) && observation.controls.open,
+		best, count);
+	std::printf("%s{\"request\":%llu,\"kind\":\"grid_point\",\"found\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), found ? "true" : "false");
+	if (found)
+		std::printf(",\"point\":[%d,%d],\"samples\":%lld", best[0], best[1], static_cast<long long>(count));
+	std::printf("}");
+	FlushReply();
+}
+
+// SLOT_POINT slot: the middle of that slot on the merc's open panel.
+void ReplySlotPoint(std::uint64_t request, std::uint64_t slot) noexcept
+{
+	InventoryUiObservation observation;
+	FullEngineCoopClientPresentationInventoryLayout layout;
+	const bool found = ObserveInventoryUi(observation) && observation.controls.open &&
+		INTERFACE_WIDTH >= 0 && INTERFACE_WIDTH <= UINT16_MAX &&
+		BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
+			static_cast<std::uint16_t>(INTERFACE_WIDTH), observation.owner->usesNewInventory, layout) &&
+		slot < layout.slots.size() && layout.slots[slot].valid();
+	std::printf("%s{\"request\":%llu,\"kind\":\"slot_point\",\"found\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), found ? "true" : "false");
+	if (found) std::printf(",\"point\":[%d,%d]", int(layout.slots[slot].left + layout.slots[slot].right) / 2,
+		int(layout.slots[slot].top + layout.slots[slot].bottom) / 2);
+	std::printf("}");
+	FlushReply();
+}
+
 // Stock's item cursor over another merc's panel (11.14): the panel shows the
 // teammate (controls.actor) while the item stays on the selected holder.
 bool InventoryGiveModeShown(const InventoryUiObservation& observation) noexcept
@@ -3159,7 +3189,7 @@ void ReplyInventoryUi(std::uint64_t request) noexcept
 	std::printf("%s{\"request\":%llu,\"kind\":\"inventory_ui\",\"ready\":%s,\"open\":%s,"
 		"\"actor\":[%u,%u],\"session\":%llu,\"world\":%llu,\"baseline\":%llu,\"inventory_revision\":%llu,"
 		"\"source\":%u,\"inspected\":%u,\"actions_enabled\":%s,\"width\":%u,\"height\":%u,"
-		"\"revision\":%llu,\"outstanding\":%llu,\"giving\":%s,\"shown\":[%u,%u],\"receipt\":",
+		"\"revision\":%llu,\"outstanding\":%llu,\"giving\":%s,\"shown\":[%u,%u]",
 		ReplyPrefix, static_cast<unsigned long long>(request), ready ? "true" : "false",
 		ready && observation.controls.open ? "true" : "false",
 		static_cast<unsigned>(observation.actor.slot), static_cast<unsigned>(observation.actor.incarnation),
@@ -3174,6 +3204,14 @@ void ReplyInventoryUi(std::uint64_t request) noexcept
 		static_cast<unsigned long long>(ready ? observation.presentation.state.revision : 0),
 		static_cast<unsigned long long>(ready ? observation.presentation.outstandingCommandId : 0),
 		giving ? "true" : "false", static_cast<unsigned>(shown.slot), static_cast<unsigned>(shown.incarnation));
+	// The middle of stock's Talk button, and whether its cursor is up.
+	FullEngineCoopClientPresentationInventoryLayout layout;
+	if (ready && observation.controls.open && INTERFACE_WIDTH >= 0 && INTERFACE_WIDTH <= UINT16_MAX &&
+		BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
+			static_cast<std::uint16_t>(INTERFACE_WIDTH), owner->usesNewInventory, layout))
+		std::printf(",\"talk\":[%d,%d],\"talk_cursor\":%s", int(layout.talk.left + layout.talk.right) / 2,
+			int(layout.talk.top + layout.talk.bottom) / 2, observation.controls.talkCursor ? "true" : "false");
+	std::fputs(",\"receipt\":", stdout);
 	if (ready && observation.presentation.hasLastReceipt)
 	{
 		const auto& receipt = observation.presentation.lastReceipt;
@@ -3745,12 +3783,11 @@ void ReplyInventoryInput(std::uint64_t request, unsigned action, TacticalEntityI
 		}
 		if (action == 2)
 		{
-			// The shipping inventory now swaps ordinary armor/face slots too.
-			// An inspection-only click must never target those as destinations
-			// while another live source is selected.
-			const bool supported = slot <= 6 || (slot >= 14 && slot < 55);
+			// The shipping inventory swaps every slot. An inspection-only click
+			// must never target one as a destination while another live source
+			// is selected.
 			if (controls.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot &&
-				controls.selectedSourceSlot != slot && supported &&
+				controls.selectedSourceSlot != slot &&
 				model.slots[slot].kind != FullEngineCoopClientInventorySlotKind::Unsupported)
 			{
 				ReplyError(request, "inspection click could swap ordinary items; refused");
@@ -3830,7 +3867,7 @@ void ReplySelectNextInput(std::uint64_t request, unsigned& inputs) noexcept
 	}
 	++inputs;
 	std::uint64_t accepted = 0;
-	const bool queued = QueueInventoryUiPair(false, TAB, accepted);
+	const bool queued = QueueInventoryUiPair(false, SPACE, accepted);
 	std::printf("%s{\"request\":%llu,\"kind\":\"select_next_input\",\"queued\":%s}", ReplyPrefix,
 		static_cast<unsigned long long>(request), queued ? "true" : "false");
 	FlushReply();
@@ -4502,10 +4539,10 @@ private:
 			else ReplyBattleNoticeInput(request, values, campaignUiInputs_);
 			return;
 		}
-		if (operation == "RETURN_MAP_UI")
+		if (operation == "RETURN_MAP_UI" || operation == "RETREAT_UI")
 		{
-			if (!cursor.exhausted()) ReplyError(request, "RETURN_MAP_UI takes only a request id");
-			else ReplyReturnMapUi(request);
+			if (!cursor.exhausted()) ReplyError(request, "RETURN_MAP_UI and RETREAT_UI take only a request id");
+			else ReplyReturnMapUi(request, operation == "RETREAT_UI");
 			return;
 		}
 		if (operation == "RETURN_MAP_INPUT")
@@ -4541,7 +4578,7 @@ private:
 			const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
 			// The shipping path: F (fire targeting), a click on the tile, +/- aim, Enter.
 			bool ready = controller_.selectActor(view, actor) && controller_.beginAttackTargeting(view) &&
-				controller_.selectAttackTile(view, static_cast<std::int32_t>(values[2]));
+				controller_.selectAttackTile(view, static_cast<std::int32_t>(values[2]), view.snapshot->find(actor)->level);
 			const int delta = static_cast<int>(values[3]) - static_cast<int>(controller_.attackAimTime());
 			if (ready && delta != 0) ready = controller_.adjustAttackAim(delta);
 			const auto intent = ready ? controller_.submitFireAtTile(view) : FullEngineCoopClientIntentRequest{};
@@ -5058,6 +5095,16 @@ private:
 			else
 				ReplyPortraitPoint(request, TacticalEntityId{static_cast<std::uint16_t>(slot),
 					static_cast<std::uint32_t>(incarnation)});
+			return;
+		}
+		if (operation == "SLOT_POINT")
+		{
+			std::string_view token;
+			std::uint64_t slot = 0;
+			if (!cursor.next(token) || !ParseInteger(token, slot) || !cursor.exhausted())
+				ReplyError(request, "SLOT_POINT takes an inventory slot");
+			else
+				ReplySlotPoint(request, slot);
 			return;
 		}
 		if (operation == "MOVE_PREVIEW")

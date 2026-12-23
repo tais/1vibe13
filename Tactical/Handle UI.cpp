@@ -6674,7 +6674,10 @@ BOOLEAN IsValidTalkableNPC( SoldierID ubSoldierID, BOOLEAN fGive, BOOLEAN fAllow
 	}
 
 	// Check for EPC...
-	if ( pSoldier->identity().profile() != NO_PROFILE && ( gCurrentUIMode == TALKCURSOR_MODE || fGive ) && AM_AN_EPC( pSoldier ) )
+	// A dedicated server has no cursor: an order to talk to them is what the talk
+	// cursor asks for.
+	extern BOOLEAN gfDedicatedServer;
+	if ( pSoldier->identity().profile() != NO_PROFILE && ( gCurrentUIMode == TALKCURSOR_MODE || fGive || gfDedicatedServer ) && AM_AN_EPC( pSoldier ) )
 	{
 		fValidGuy = TRUE;
 	}

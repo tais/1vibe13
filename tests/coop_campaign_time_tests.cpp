@@ -19,7 +19,7 @@ void Codec()
 		CoopCampaignTimeRequest out;
 		CHECK(EncodeCoopCampaignTimeRequest(r, bytes) && DecodeCoopCampaignTimeRequest(bytes.data(), bytes.size(), out) &&
 			SameCoopCampaignTimeRequest(r, out), "every absolute action roundtrips");
-		for (unsigned outcome = 1; outcome <= 6; ++outcome)
+		for (unsigned outcome = 1; outcome <= 8; ++outcome)
 		{
 			CoopCampaignTimeResult result{r, 11, static_cast<CoopCampaignTimeOutcome>(outcome)}, decoded;
 			CoopCampaignTimeResultBytes encoded;
@@ -58,6 +58,15 @@ void Codec()
 	r.action = static_cast<CoopCampaignTimeAction>(7);
 	CHECK(!EncodeCoopCampaignTimeRequest(r, bytes), "super compression excluded");
 	r.action = CoopCampaignTimeAction::Pause;
+	{
+		CoopCampaignTimeResult past{r, 11, static_cast<CoopCampaignTimeOutcome>(9)}, decoded;
+		CoopCampaignTimeResultBytes wire;
+		CHECK(!EncodeCoopCampaignTimeResult(past, wire), "an outcome past stock's reasons is not sent");
+		past.outcome = CoopCampaignTimeOutcome::InfestedMine;
+		CHECK(EncodeCoopCampaignTimeResult(past, wire) && wire[7] == 8, "an infested mine is outcome 8");
+		wire[7] = 9;
+		CHECK(!DecodeCoopCampaignTimeResult(wire.data(), wire.size(), decoded), "nor taken");
+	}
 	CoopCampaignTimeResult bad{r, r.controlRevision, CoopCampaignTimeOutcome::Applied};
 	CoopCampaignTimeResultBytes saved{}; saved.fill(0xee); auto encoded = saved;
 	CHECK(!EncodeCoopCampaignTimeResult(bad, encoded) && encoded == saved, "applied requires consumed revision; invalid encoder transactional");
@@ -97,6 +106,17 @@ void Authority()
 	CHECK(authority.submit(r, peers[0], true, true, ledger, apply) && executions == 2 &&
 		authority.deliveries()[0].result.outcome == CoopCampaignTimeOutcome::NativeBlocked, "rejected resume never springs to life when native obstacle clears");
 	authority.delivered(0);
+	// The native attempt may say why it refused; anything else it says is a plain refusal.
+	for (unsigned said = 1; said <= 8; ++said)
+	{
+		const auto native = static_cast<CoopCampaignTimeOutcome>(said);
+		const bool kept = said == 1 || said >= 7;
+		r = request(); r.requestId = 40 + said;
+		CHECK(authority.submit(r, peers[0], true, true, ledger, [&](CoopCampaignTimeAction) { return native; }) &&
+			authority.deliveries()[0].result.outcome == (kept ? native : CoopCampaignTimeOutcome::NativeBlocked),
+			"stock's reason reaches the player who asked");
+		authority.delivered(0);
+	}
 	for (unsigned fault = 0; fault < 5; ++fault)
 	{
 		r = request(); r.requestId = 10 + fault;

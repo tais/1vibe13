@@ -297,6 +297,8 @@ void CommonEnterCombatModeCode( );
 void CheckForPotentialAddToBattleIncrement( TacticalActor *pSoldier );
 void CencelAllActionsForTimeCompression( );
 BOOLEAN CheckForEndOfBattle( BOOLEAN fAnEnemyRetreated );
+// The players' own militia who lie unconscious once nobody can fight on.
+BOOLEAN KillIncapacitatedMilitiaInSector( );
 void AddManToTeam( INT8 bTeam );
 void RemoveManFromTeam( INT8 bTeam );
 void RemoveSoldierFromTacticalSector( TacticalActor *pSoldier, BOOLEAN fAdjustSelected );

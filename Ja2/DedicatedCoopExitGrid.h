@@ -53,6 +53,22 @@ struct DedicatedCoopExitGridPlan
 	std::uint8_t edge = NoDedicatedCoopEdge;
 	std::uint32_t edgeMinutes = 0;
 	bool edgeTravel = false;
+	// A retreat over that edge in the middle of a battle: `members` walk off and
+	// travel, and the squad's own unconscious mercs stay where they lie.
+	bool retreat = false;
+	std::array<TacticalEntityId, MaximumDedicatedCoopExitGridMembers> down{};
+	std::size_t downCount = 0;
+};
+
+// Who of the players' side is still in the loaded sector once a retreat's
+// members have gone.
+struct DedicatedCoopRetreatRemainder
+{
+	std::size_t standing = 0; // conscious mercs of other squads
+	std::size_t down = 0;     // unconscious mercs
+	std::size_t militia = 0;  // militia still able to fight
+	bool nobody() const noexcept { return !standing && !down && !militia; }
+	bool lost() const noexcept { return !standing && !militia; }
 };
 
 bool SameDedicatedCoopExitGridPlan(const DedicatedCoopExitGridPlan& a, const DedicatedCoopExitGridPlan& b) noexcept;
@@ -78,6 +94,21 @@ DedicatedCoopExitGridCode PlanDedicatedCoopScriptedTraversal(StrategicGroupId gr
 // sector enters it at once; otherwise `edgeTravel` sends the squad on the map.
 DedicatedCoopExitGridCode PlanDedicatedCoopEdgeTraversal(StrategicGroupId group,
 	std::uint8_t x, std::uint8_t y, DedicatedCoopExitGridPlan& output) noexcept;
+
+// Read-only, for stock's exit arrows with enemies in the loaded sector: the
+// group's conscious mercs, all near that edge, leave on the players' own turn
+// (or in real time); its unconscious ones stay. Always by travel, so the arrival
+// asks its own decision, also for the five-minute crossing of a town.
+DedicatedCoopExitGridCode PlanDedicatedCoopBattleRetreat(StrategicGroupId group,
+	std::uint8_t x, std::uint8_t y, DedicatedCoopExitGridPlan& output) noexcept;
+DedicatedCoopRetreatRemainder ObserveDedicatedCoopRetreatRemainder(const DedicatedCoopExitGridPlan& plan) noexcept;
+
+// Takes the planned members out of the loaded battle with stock's own
+// functions (AllMercsHaveWalkedOffSector's penalties and record, then
+// RetreatGroupToPreviousSector with the sector across the edge). The world
+// stays loaded: the caller ends the battle or unloads it for those who are
+// left. Returns Changed (no mutation) when the squad no longer matches.
+DedicatedCoopExitGridCode ApplyDedicatedCoopBattleRetreat(const DedicatedCoopExitGridPlan& plan) noexcept;
 
 // Re-plans an accepted traversal of any kind against the current world.
 DedicatedCoopExitGridCode ReplanDedicatedCoopTraversal(const DedicatedCoopExitGridPlan& accepted,

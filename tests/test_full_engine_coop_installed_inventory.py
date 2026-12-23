@@ -469,7 +469,7 @@ class InventoryUiTests(unittest.TestCase):
             elif action == 2:
                 ui["inspected"] = slot
                 item = owner["slots"][slot]
-                if actions and item["support"] == 1 and (slot <= 6 or 14 <= slot < 55):
+                if actions and item["support"] == 1 and slot < 55:
                     if ui["source"] not in (inventory.NO_SLOT, slot):
                         raise AssertionError("inspection-only control attempted a gameplay destination")
                     ui["source"] = inventory.NO_SLOT if ui["source"] == slot else slot

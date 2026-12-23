@@ -170,6 +170,21 @@ int main()
 		merc.vitals().health() = 80;
 		militia.roster().active() = militia.roster().inSector() = FALSE;
 	}
+	// A battle lost with a militia man still breathing: stock's autoresolve screen
+	// would finish him. Here the enemies do, or the sector could never be left.
+	{
+		auto& merc = *repository.resolve(0);
+		auto& militia = *repository.resolve(gTacticalStatus.Team[MILITIA_TEAM].bFirstID);
+		militia.roster().active() = militia.roster().inSector() = TRUE;
+		militia.vitals().health() = 80;
+		CHECK(!KillIncapacitatedMilitiaInSector() && militia.vitals().health() == 80, "militia who stand are left alone");
+		militia.vitals().health() = 10; merc.vitals().health() = 10;
+		CHECK(KillIncapacitatedMilitiaInSector() && militia.vitals().health() == 0 && merc.vitals().health() == 10 &&
+			repository.resolve(1)->vitals().health() == 80 && IsJa2TacticalCombatActive(), "only the fallen militia die, and nothing else ends");
+		CHECK(!KillIncapacitatedMilitiaInSector(), "nobody dies twice");
+		merc.vitals().health() = 80;
+		militia.roster().active() = militia.roster().inSector() = FALSE;
+	}
 	// Two army groups beside a garrison of one, placed as the map places them: soldiers first, then elites.
 	// Everybody who came with a group belongs to it, so the last death leaves nobody counted in the sector.
 	{
@@ -223,7 +238,18 @@ int main()
 	}
 	for (unsigned slot = 1; slot <= 2; ++slot) repository.resolve(slot)->vitals().health() = 1;
 	CHECK(NumCapableEnemyInSector() == 0, "both enemies are incapacitated before native completion");
+	// The militia dropped the last enemies while every merc lies unconscious: a
+	// won battle, in which nobody of the players' is finished off.
+	auto& lastMilitia = *repository.resolve(gTacticalStatus.Team[MILITIA_TEAM].bFirstID);
+	lastMilitia.roster().active() = lastMilitia.roster().inSector() = TRUE;
+	lastMilitia.vitals().health() = 80;
+	repository.resolve(0)->vitals().health() = 10;
+	gfEnteringMapScreen = gfAutomaticallyStartAutoResolve = FALSE;
 	CHECK(CheckForEndOfBattle(FALSE), "real native battle completion succeeds");
+	CHECK(repository.resolve(0)->vitals().health() == 10 && !gfEnteringMapScreen && !gfAutomaticallyStartAutoResolve,
+		"the unconscious merc lives, without stock's autoresolve screen");
+	repository.resolve(0)->vitals().health() = 80;
+	lastMilitia.roster().active() = lastMilitia.roster().inSector() = FALSE;
 	CHECK(!IsJa2TacticalCombatActive() && !gTacticalStatus.fEnemyInSector && gTacticalStatus.fLastBattleWon,
 		"native victory exits combat");
 	CHECK(!CheckForEndOfBattle(FALSE), "later ordinary check cannot repeat a completed battle");
@@ -257,8 +283,12 @@ int main()
 	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
 	CHECK(gTacticalStatus.fLastBattleWon, "the last battle was won");
 	repository.resolve(0)->vitals().health() = 0;
+	// A militia man lies there too: the lost battle finishes him, or the sector could never be left.
+	lastMilitia.roster().active() = lastMilitia.roster().inSector() = TRUE;
+	lastMilitia.vitals().health() = 10;
 	CHECK(CheckForEndOfBattle(FALSE) && !gTacticalStatus.fEnemyInSector && !gTacticalStatus.fLastBattleWon,
 		"a defeat in real time does not keep the last battle's victory");
+	CHECK(lastMilitia.vitals().health() == 0, "a lost battle leaves no militia man breathing");
 	ShutdownFileManager(); vfs::CVirtualFileSystem::shutdownVFS(); ReleaseWorldTileMap();
 	std::error_code ignored; std::filesystem::remove_all(root, ignored);
 	std::printf("native battle resolution: %d failures\n", failures);

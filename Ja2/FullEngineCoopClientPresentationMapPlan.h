@@ -148,6 +148,11 @@ public:
 	// tile. Decoded from the retained asset on each call; a map smaller than
 	// the world is centred, as stock's map translation does.
 	bool exitGridAt(std::int32_t grid) const noexcept;
+	// The height of the ground the map is played on (stock's
+	// SetInterfaceHeightLevel): under its first entry point; 0 without one, in
+	// a basement and in caves. Some maps lie on a plateau; stock draws those
+	// that much lower.
+	std::uint8_t playAreaHeight() const noexcept;
 
 private:
 	friend FullEngineCoopClientPresentationMapPlanResult

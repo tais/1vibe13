@@ -104,7 +104,7 @@ class ClickHarness:
                 self.ui["open"] = True
             elif action == 2:
                 summary = self.owner()["slots"][source]
-                if summary["support"] == 1 and (source <= 6 or 14 <= source < 55):
+                if summary["support"] == 1 and source < 55:
                     if self.ui["source"] not in (inventory.NO_SLOT, source):
                         raise AssertionError("inspection-only control attempted a gameplay destination")
                     self.source_pending = source
@@ -450,12 +450,12 @@ class InventoryClickPostfixTests(unittest.TestCase):
         self.assertEqual(harness.mutating(), [])
         self.assertEqual(harness.snapshots, original)
 
-    def test_niv_prefers_real_worn_lbe_slot_even_when_its_object_summary_is_ordinary(self):
+    def test_worn_gear_counts_as_opaque_only_when_its_own_summary_says_so(self):
         harness = ClickHarness()
         harness.owner()["slots"][0].update(item=991, count=1, condition=97, support=2)
         harness.owner()["slots"][7].update(support=1, status_kind=1)
         evidence = self.readonly_postfix(harness)
-        self.assertEqual(evidence["inspections"][1]["slot"]["slot"], 7)
+        self.assertEqual(evidence["inspections"][1]["slot"]["slot"], 0)
         self.assertEqual(evidence["inspections"][1]["source"], 6)
         self.assertTrue(evidence["no_gameplay_submission"])
 

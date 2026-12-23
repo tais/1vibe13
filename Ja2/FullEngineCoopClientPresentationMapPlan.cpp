@@ -722,6 +722,35 @@ ParseFullEngineCoopClientPresentationMap(
 	return Result::Success;
 }
 
+std::uint8_t FullEngineCoopClientPresentationMapPlan::playAreaHeight() const noexcept
+{
+	const Span& information = section(Section::MapInformation);
+	const Span& heights = section(Section::Heights);
+	// North, east, south, west and centre, as four-byte tiles or, in an older
+	// map, two-byte ones with two other bytes before the centre.
+	const bool old = information.size == LegacyMapInformationBytes;
+	if (!information.present || !information.validFor(bytes_.size()) || !heights.validFor(bytes_.size()) ||
+		(!old && information.size != CurrentMapInformationBytes)) return 0;
+	const Span& ambient = section(Section::AmbientLight);
+	if (ambient.present && ambient.size >= 2 && ambient.validFor(bytes_.size()) &&
+		(bytes_[ambient.offset] != 0 || bytes_[ambient.offset + 1] != 0)) return 0;
+	for (std::size_t entry = 0; entry < 5; ++entry)
+	{
+		std::int32_t grid = -1;
+		if (old)
+		{
+			std::int16_t narrow = -1;
+			std::memcpy(&narrow, bytes_.data() + information.offset + (entry < 4 ? entry * 2 : 12), 2);
+			grid = narrow;
+		}
+		else std::memcpy(&grid, bytes_.data() + information.offset + entry * 4, 4);
+		if (grid < 0 || static_cast<std::size_t>(grid) * 2 >= heights.size) continue;
+		// The second byte is no part of the height (StaticGeometry's replay).
+		return bytes_[heights.offset + static_cast<std::size_t>(grid) * 2];
+	}
+	return 0;
+}
+
 bool FullEngineCoopClientPresentationMapPlan::exitGridAt(std::int32_t grid) const noexcept
 {
 	const FullEngineCoopClientPresentationMapByteSpan& span =

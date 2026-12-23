@@ -6,6 +6,7 @@
 struct FullEngineCoopClientPassiveUiLayout;
 struct FullEngineCoopClientPassiveUiModel;
 struct FullEngineCoopClientPresentationClick;
+struct FullEngineCoopClientPresentationGround;
 struct FullEngineCoopClientPresentationRadarTransform;
 struct FullEngineCoopClientPresentationViewportTransform;
 struct FullEngineCoopClientPresentationLootModel;
@@ -13,6 +14,7 @@ struct FullEngineCoopClientPresentationLootModel;
 // Resolves one logical-screen point from an already-owned passive UI model.
 // Exact TEAM roster slots have first precedence, followed by the passive radar
 // and then terrain when rectangles overlap.
+// `ground` is the terrain under the view; without one it is flat.
 // Failure leaves output unchanged.
 bool ResolveFullEngineCoopClientPresentationClick(
 	const FullEngineCoopClientPassiveUiModel& model,
@@ -22,6 +24,7 @@ bool ResolveFullEngineCoopClientPresentationClick(
 	std::int32_t screenX,
 	std::int32_t screenY,
 	FullEngineCoopClientPresentationClick& output,
-	const FullEngineCoopClientPresentationLootModel* loot = nullptr) noexcept;
+	const FullEngineCoopClientPresentationLootModel* loot = nullptr,
+	const FullEngineCoopClientPresentationGround* ground = nullptr) noexcept;
 
 #endif

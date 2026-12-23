@@ -93,7 +93,8 @@ public:
 		std::int32_t destinationGrid,
 		std::uint16_t movementMode,
 		bool reverse,
-		bool exitGridPath) const noexcept override
+		bool exitGridPath,
+		TacticalMoveFailure* refusal) const noexcept override
 	{
 		++movePreparationCalls;
 		lastMoveActor = actor;
@@ -104,7 +105,10 @@ public:
 		if (moveRouteActive || moveSpecialAnimationActive ||
 			!moveFirstStepAffordable ||
 			!movePreparationSucceeds || destinationGrid == blockedMoveGrid)
+		{
+			if (refusal) *refusal = moveRefusal;
 			return false;
+		}
 		return true;
 	}
 	bool prepareAimedFirearmAttack(
@@ -511,6 +515,7 @@ public:
 	bool moveRouteActive = false;
 	bool moveSpecialAnimationActive = false;
 	bool moveFirstStepAffordable = true;
+	TacticalMoveFailure moveRefusal = TacticalMoveFailure::NonIdlePose;
 	bool attackPreparationSucceeds = true;
 	bool reloadPreparationSucceeds = true;
 	bool doorPreparationSucceeds = true;
@@ -1548,6 +1553,17 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		stands.stanceAnswer = answer;
 		rejects(stands, Intent(1, StanceTacticalIntent{TacticalIntentStance::Prone}), named,
 			"a refused stance says why, as stock does");
+	}
+	for (const auto [refusal, named] : {
+		std::pair(TacticalMoveFailure::NoPath, CoopTacticalIntentReceiptReason::NoPath),
+		std::pair(TacticalMoveFailure::InsufficientPoints, CoopTacticalIntentReceiptReason::NotEnoughPoints),
+		std::pair(TacticalMoveFailure::MovementMode, CoopTacticalIntentReceiptReason::GameplayRejected)})
+	{
+		FakeLiveState walks;
+		walks.movePreparationSucceeds = false;
+		walks.moveRefusal = refusal;
+		rejects(walks, Intent(1, MoveTacticalIntent{1400, 17, false}), named,
+			"a refused walk says why, as stock does");
 	}
 	FakeLiveState lockedDoor;
 	lockedDoor.doorPreparationSucceeds = false;

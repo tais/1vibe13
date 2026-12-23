@@ -12,6 +12,7 @@
 
 #include <Engine/Adapters/JA2/TacticalCommandService.h>
 #include <Engine/Adapters/JA2/TacticalCommandResult.h>
+#include <Engine/Adapters/JA2/TacticalMoveDiagnostic.h>
 #include <Engine/Core/RuntimeMessageBus.h>
 #include <Multiplayer/CoopTacticalProtocol.h>
 #include <Multiplayer/FullEngineCoopIngress.h>
@@ -83,12 +84,14 @@ public:
 	virtual bool captureActor(
 		TacticalEntityId actor,
 		DedicatedCoopTacticalActorState& state) const noexcept = 0;
+	// `refusal`, when asked for, says why not.
 	virtual bool canBeginMoveToGrid(
 		TacticalEntityId actor,
 		std::int32_t destinationGrid,
 		std::uint16_t movementMode,
 		bool reverse,
-		bool exitGridPath) const noexcept = 0;
+		bool exitGridPath,
+		TacticalMoveFailure* refusal = nullptr) const noexcept = 0;
 	virtual bool prepareAimedFirearmAttack(
 		TacticalEntityId actor,
 		TacticalEntityId target,
@@ -243,7 +246,8 @@ public:
 		std::int32_t destinationGrid,
 		std::uint16_t movementMode,
 		bool reverse,
-		bool exitGridPath) const noexcept override;
+		bool exitGridPath,
+		TacticalMoveFailure* refusal = nullptr) const noexcept override;
 	bool prepareAimedFirearmAttack(
 		TacticalEntityId actor,
 		TacticalEntityId target,

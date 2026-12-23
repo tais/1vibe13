@@ -68,7 +68,8 @@ bool ResolveFullEngineCoopClientPresentationClick(
 	std::int32_t screenX,
 	std::int32_t screenY,
 	FullEngineCoopClientPresentationClick& output,
-	const FullEngineCoopClientPresentationLootModel* loot) noexcept
+	const FullEngineCoopClientPresentationLootModel* loot,
+	const FullEngineCoopClientPresentationGround* ground) noexcept
 {
 	if (!ValidOwnedModel(model) || !ValidLayout(layout) || !viewport.valid())
 		return false;
@@ -125,10 +126,12 @@ bool ResolveFullEngineCoopClientPresentationClick(
 	if (loot)
 		candidate.hasLoot = HitTestFullEngineCoopClientPresentationLoot(
 			*loot, screenX, screenY, candidate.loot);
-	if (ResolveFullEngineCoopClientPresentationGrid(
-			viewport, model.dimensions, screenX, screenY, grid) !=
-		FullEngineCoopClientPresentationGridHitResult::Success && !candidate.hasLoot)
+	const auto tile = ground
+		? ResolveFullEngineCoopClientPresentationGrid(viewport, model.dimensions, *ground, screenX, screenY, grid)
+		: ResolveFullEngineCoopClientPresentationGrid(viewport, model.dimensions, screenX, screenY, grid);
+	if (tile != FullEngineCoopClientPresentationGridHitResult::Success && !candidate.hasLoot)
 		return false;
+	if (ground) candidate.level = ground->level;
 	candidate.kind = FullEngineCoopClientPresentationClickKind::WorldGrid;
 	candidate.grid = grid;
 	output = candidate;

@@ -38,14 +38,15 @@ DispatchFullEngineCoopClientPresentationClick(
 		TacticalEntityId target;
 		if (ResolveFullEngineCoopClientHostileActorAtGrid(
 				*view.snapshot, controller.selectedActor(),
-				controller.attackTarget(), click.grid, target))
+				controller.attackTarget(), click.grid, click.level, target))
 			return Result(controller.selectAttackTarget(view, target)
 				? ResultKind::TargetSelected : ResultKind::Ignored);
 		// A tile someone else stands on is never a tile target (no aiming at a
 		// teammate or a civilian); an empty tile is (fire targeting only).
 		for (const TacticalActorSnapshot& actor : view.snapshot->actors())
-			if (actor.active && actor.inSector && actor.grid == click.grid) return Result(ResultKind::Ignored);
-		return Result(controller.selectAttackTile(view, click.grid)
+			if (actor.active && actor.inSector && actor.grid == click.grid && actor.level == click.level)
+				return Result(ResultKind::Ignored);
+		return Result(controller.selectAttackTile(view, click.grid, click.level)
 			? ResultKind::TargetSelected : ResultKind::Ignored);
 	}
 	if (controller.enteringDestination()) return {};
@@ -94,12 +95,15 @@ DispatchFullEngineCoopClientPresentationClick(
 	}
 	if (!click.hasLoot && ResolveFullEngineCoopClientAssignedActorAtGrid(
 			*view.snapshot, view.assignedActors, view.assignedActorCount,
-			controller.selectedActor(), grid, actor))
+			controller.selectedActor(), grid, click.level, actor))
 		return Result(controller.selectActor(view, actor)
 			? ResultKind::ActorSelected : ResultKind::Ignored);
 
 	const TacticalActorSnapshot* const selected =
 		view.snapshot->find(controller.selectedActor());
+	// Stock plots no path to a tile on another level than the merc's own
+	// (UIPlotPath); the way up or down is to climb.
+	if (selected != nullptr && selected->level != click.level) return Result(ResultKind::OtherLevel);
 	std::uint16_t movementMode = 0;
 	if (selected == nullptr ||
 		!FullEngineCoopClientMovementModeFor(*selected, controller.running(), movementMode))

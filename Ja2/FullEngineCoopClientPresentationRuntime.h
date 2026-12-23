@@ -160,6 +160,12 @@ bool ScrollFullEngineCoopClientPresentationCamera(
 bool FullEngineCoopClientPresentationCameraAtEdge(
 	std::uint64_t worldGeneration, int deltaRow, int deltaColumn) noexcept;
 
+// The level the tactical view shows and the mouse points at: 0 the ground, 1
+// the roofs (stock's gsInterfaceLevel). It follows the selected merc.
+std::int8_t FullEngineCoopClientPresentationViewLevel() noexcept;
+// Stock's Tab. False while there is no tactical view.
+bool ToggleFullEngineCoopClientPresentationViewLevel() noexcept;
+
 // Resolves one physical left-button release against the adapter-owned TEAM
 // roster first, then the passive radar and renderer-owned tactical viewport.
 // It reads neither legacy mouse regions nor local pathing/simulation state.

@@ -361,6 +361,52 @@ void TestTargetModeSelectsOnlyHostilesAndNeverFallsThrough()
 		!controller.attackTileSelected(), "a hostile click afterwards targets the actor again, not the tile");
 }
 
+// With another level in view than the merc stands on (stock's Tab) nothing on
+// it can be walked to; who stands there can be picked and shot.
+void TestClicksMeanTheLevelInView()
+{
+	const TacticalEntityId below = Id(1, 101), above = Id(2, 202), enemyAbove = Id(10, 1001);
+	const std::array<TacticalEntityId, 2> assigned{below, above};
+	auto roofMerc = Actor(above, 0, 22), roofEnemy = Actor(enemyAbove, 1, 31, TacticalStance::Standing, true);
+	roofMerc.level = roofEnemy.level = 1;
+	TacticalWorldSnapshot snapshot;
+	CHECK(TacticalWorldSnapshot::create(11, TacticalWorldDimensions{20, 20}, TacticalSectorSnapshot{9, 2, 0, true},
+		TacticalTurnSnapshot{}, {Actor(below, 0, 21), roofMerc, roofEnemy}, {}, snapshot) ==
+		TacticalSnapshotCreateError::None, "two-level fixture is canonical");
+	const auto view = View(snapshot, assigned.data(), assigned.size());
+	const auto on = [](std::int32_t grid, std::int8_t level) {
+		auto click = GridClick(grid);
+		click.level = level;
+		return click;
+	};
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	CHECK(controller.selectActor(view, below) &&
+		DispatchFullEngineCoopClientPresentationClick(controller, view, on(42, 1)).kind == InteractionKind::OtherLevel &&
+		DispatchFullEngineCoopClientPresentationClick(controller, view, on(42, 0)).kind == InteractionKind::IntentReady,
+		"a merc on the ground walks on the ground only");
+	auto ground = DispatchFullEngineCoopClientPresentationClick(controller, view, on(22, 0));
+	const auto* move = std::get_if<CoopSession::MoveTacticalIntent>(&ground.intent.payload);
+	CHECK(ground.kind == InteractionKind::IntentReady && move && move->destinationGrid == 22 &&
+		controller.selectedActor() == below, "the ground under a merc on the roof is a tile to walk to");
+	CHECK(DispatchFullEngineCoopClientPresentationClick(controller, view, on(22, 1)).kind ==
+			InteractionKind::ActorSelected && controller.selectedActor() == above, "on the roof that click picks the merc");
+	auto roof = DispatchFullEngineCoopClientPresentationClick(controller, view, on(42, 1));
+	move = std::get_if<CoopSession::MoveTacticalIntent>(&roof.intent.payload);
+	CHECK(roof.kind == InteractionKind::IntentReady && move && move->destinationGrid == 42 &&
+		roof.intent.actor == above &&
+		DispatchFullEngineCoopClientPresentationClick(controller, view, on(42, 0)).kind == InteractionKind::OtherLevel,
+		"a merc on the roof walks on the roof only");
+	CHECK(controller.selectActor(view, below) && controller.beginAttackTargeting(view) &&
+		DispatchFullEngineCoopClientPresentationClick(controller, view, on(31, 0)).kind == InteractionKind::TargetSelected &&
+		controller.attackTileSelected() && controller.attackTileLevel() == 0 &&
+		DispatchFullEngineCoopClientPresentationClick(controller, view, on(31, 1)).kind == InteractionKind::TargetSelected &&
+		controller.attackTarget() == enemyAbove, "an enemy on the roof is aimed at with the roofs in view");
+	CHECK(DispatchFullEngineCoopClientPresentationClick(controller, view, on(22, 1)).kind == InteractionKind::Ignored &&
+		DispatchFullEngineCoopClientPresentationClick(controller, view, on(22, 0)).kind == InteractionKind::TargetSelected,
+		"a teammate is in the way of a tile only on that teammate's level");
+}
+
 void TestDestinationAndDoorModesConsumeWorldClicks()
 {
 	const TacticalEntityId selected = Id(1, 101);
@@ -983,6 +1029,7 @@ int main()
 	TestNormalGridClicksSelectBeforeMoving();
 	TestEmptyGridProducesStanceMovementModesWithoutMutation();
 	TestTargetModeSelectsOnlyHostilesAndNeverFallsThrough();
+	TestClicksMeanTheLevelInView();
 	TestDestinationAndDoorModesConsumeWorldClicks();
 	TestEquippedMedicalKitUsesExactAdjacentPatient();
 	TestOutstandingLockBlocksMovesButNotRosterSelection();

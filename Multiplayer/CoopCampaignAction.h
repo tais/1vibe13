@@ -51,7 +51,12 @@ enum class CoopCampaignAction : std::uint8_t
 	PassIdleInterrupt = 26,
 	// Either player's answer to what somebody in the sector asks the squad in
 	// stock's YES/NO box. Decision = the question's identity.
-	AnswerNpcYes = 27, AnswerNpcNo = 28
+	AnswerNpcYes = 27, AnswerNpcNo = 28,
+	// Stock's map-edge exit in the middle of a battle: the conscious mercs of one
+	// exact group walk off one edge of the sector they fight in (decision = the
+	// battle's world generation) and travel to the adjacent surface sector
+	// destinationX/Y. The wounded and other squads stay.
+	RetreatFromSector = 29
 };
 enum class CoopCampaignActionOutcome : std::uint8_t
 {
@@ -84,7 +89,7 @@ using CoopCampaignActionResultBytes = std::array<std::uint8_t, CoopCampaignActio
 
 inline bool ValidCoopCampaignAction(CoopCampaignAction action) noexcept
 {
-	return action >= CoopCampaignAction::Travel && action <= CoopCampaignAction::AnswerNpcNo;
+	return action >= CoopCampaignAction::Travel && action <= CoopCampaignAction::RetreatFromSector;
 }
 inline bool ValidCoopCampaignActionRequest(const CoopCampaignActionRequest& request) noexcept
 {
@@ -97,8 +102,9 @@ inline bool ValidCoopCampaignActionRequest(const CoopCampaignActionRequest& requ
 	// An exit grid moves one exact group out of the exact secured sector.
 	if (request.action == CoopCampaignAction::TakeExitGrid)
 		return request.decision && request.group.valid() && !request.destinationX && !request.destinationY;
-	// A map edge does too, into the named adjacent sector.
-	if (request.action == CoopCampaignAction::ExitSector)
+	// A map edge does too, into the named adjacent sector; so does a retreat over
+	// one from the exact battle.
+	if (request.action == CoopCampaignAction::ExitSector || request.action == CoopCampaignAction::RetreatFromSector)
 		return request.decision && request.group.valid() && ValidCoopCampaignSector(request.destinationX, request.destinationY);
 	// Auto-bandage names only the secured sector.
 	if (request.action == CoopCampaignAction::AutoBandage || request.action == CoopCampaignAction::StopAutoBandage)
@@ -107,7 +113,7 @@ inline bool ValidCoopCampaignActionRequest(const CoopCampaignActionRequest& requ
 	const bool packedMerc = (request.decision & 0xFFFFu) != 0xFFFFu && (request.decision >> 16) != 0 &&
 		(request.decision >> 48) == 0 && !request.group.slot && !request.group.incarnation;
 	if (request.action == CoopCampaignAction::SetAssignment)
-		return packedMerc && request.destinationX >= 1 && request.destinationX <= 8;
+		return packedMerc && request.destinationX >= 1 && request.destinationX <= 9;
 	if (request.action == CoopCampaignAction::ExtendContract)
 		return packedMerc && request.destinationX >= 1 && request.destinationX <= 3 && !request.destinationY;
 	if (request.action == CoopCampaignAction::DismissMerc || request.action == CoopCampaignAction::HandOverMerc)
@@ -274,12 +280,14 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 	}
 	// Stock's map-edge exit: the destination is the surface sector across one
 	// edge of the group's own; native rules decide whether the squad stands at
-	// that edge and whether the edge can be crossed.
-	if (request.action == CoopCampaignAction::ExitSector)
+	// that edge and whether the edge can be crossed. In a secured sector it names
+	// that sector; a retreat names the battle, whose world only the server knows.
+	if (request.action == CoopCampaignAction::ExitSector || request.action == CoopCampaignAction::RetreatFromSector)
 	{
-		if (status.phase != CoopCampaignPhase::Tactical || !status.securedSector ||
+		const bool retreats = request.action == CoopCampaignAction::RetreatFromSector;
+		if (status.phase != CoopCampaignPhase::Tactical || retreats == (status.securedSector != 0) ||
 			status.surrenderOffer || status.battleNotice.id || !groups.available) return Outcome::Unavailable;
-		if (request.decision != status.securedSector) return Outcome::Stale;
+		if (!retreats && request.decision != status.securedSector) return Outcome::Stale;
 		for (std::size_t i = 0; i < groups.groupCount; ++i)
 		{
 			const auto& group = groups.groups[i];

@@ -139,6 +139,27 @@ void TestTerrainClickReturnsAuthorityGrid()
 		"a viewport point outside TEAM chrome returns the authority row-major grid");
 }
 
+void TestTerrainClickKnowsTheGroundAndTheLevelInView()
+{
+	const auto model = Model();
+	auto viewport = Viewport();
+	viewport.renderHeight = 80 + 50;
+	std::uint16_t plateau = 80;
+	const auto height = [](std::int32_t, std::uint16_t& output, void* context) noexcept {
+		output = *static_cast<const std::uint16_t*>(context);
+		return true;
+	};
+	const FullEngineCoopClientPresentationGround ground{height, &plateau, 1, 50};
+	FullEngineCoopClientPresentationClick click = RetainedClick();
+	CHECK(ResolveFullEngineCoopClientPresentationClick(model, Layout(), Radar(), viewport, 320, 180, click, nullptr,
+			&ground) && click.kind == ClickKind::WorldGrid && click.grid == 80 * model.dimensions.columns + 80 &&
+		click.level == 1, "a click on a raised roof returns its tile and the level in view");
+	click = RetainedClick();
+	click.level = 1;
+	CHECK(ResolveFullEngineCoopClientPresentationClick(model, Layout(), Radar(), Viewport(), 320, 180, click) &&
+		click.level == 0, "without a ground the click is on the ground level");
+}
+
 void TestOutsideCoordinatesPreserveOutput()
 {
 	const auto retained = RetainedClick();
@@ -323,6 +344,7 @@ int main()
 	TestRosterPageRetainsExactAuthorityIdentity();
 	TestTerrainClickReturnsAuthorityGrid();
 	TestRadarPrecedenceAndExactGrid();
+	TestTerrainClickKnowsTheGroundAndTheLevelInView();
 	TestOutsideCoordinatesPreserveOutput();
 	TestMalformedInputsFailBeforeEitherHitPath();
 	TestLootOverlayPreservesSurfacePriorityAndElevatedIdentity();

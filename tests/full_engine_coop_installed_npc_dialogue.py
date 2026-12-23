@@ -290,14 +290,19 @@ def answer(probe, guard, conversation, approach, timeout, escape=False):
     raise SmokeFailure("a conversation answer stayed stale through every retry")
 
 
-def fixture_npc_position(server, npc_profile):
-    """The test host's latest authority-side position for an unseen NPC."""
+def fixture_npc(server, npc_profile):
+    """The test host's latest authority-side record of an unseen NPC (grid, level, team, life, world)."""
     prefix = f"[co-op entry test] npc profile={npc_profile} "
     lines = [line for line in log_text(server).splitlines() if line.startswith(prefix)]
     if not lines:
         return None
     fields = dict(part.split("=", 1) for part in lines[-1][len("[co-op entry test] npc "):].split())
-    return {"grid": int(fields["grid"]), "level": int(fields["level"])}
+    return {name: int(value) for name, value in fields.items()}
+
+
+def fixture_npc_position(server, npc_profile):
+    npc = fixture_npc(server, npc_profile)
+    return npc and {"grid": npc["grid"], "level": npc["level"]}
 
 
 def talk_from_afar(probes, guard, npc, timeout, evidence):

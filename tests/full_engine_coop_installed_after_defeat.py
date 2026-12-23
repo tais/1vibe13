@@ -2,8 +2,9 @@
 """Installed: the whole squad dies in the first battle, and the campaign goes on.
 
 Two clients lose the starter battle (the test host wipes the squad out; stock
-ends the battle and takes the sector away). A player answers the defeat box, the
-other one hires new mercs through the laptop, and the time leader runs the
+ends the battle and takes the sector away). A player answers the defeat box. The
+time leader tries to run the clock, and stock's box tells that player, and only
+that one, to hire new mercs first. The other player hires new mercs through the laptop, and the time leader runs the
 clock to their landing. The army holds Omerta and nobody is left elsewhere, so
 there is no free sector to land in: stock then drops the new squad into the
 landing sector, enemies or not. Required: every hired merc lands in A9, both
@@ -20,7 +21,8 @@ import tempfile
 import time
 
 from full_engine_coop_installed_battle_notice import KEY_ENTER, LOSS_TEXT, observe_loss, send_key, wait_box
-from full_engine_coop_installed_campaign import paired_query
+from full_engine_coop_installed_campaign import map_key, paired_query, query
+from full_engine_coop_installed_cursor import click
 from full_engine_coop_installed_contracts import press_run
 from full_engine_coop_installed_decision_resume import answer
 from full_engine_coop_installed_defensive_entry import ASSIGNMENT_DEAD
@@ -29,16 +31,20 @@ from full_engine_coop_installed_exit_grid import seed_victory, wait_count
 from full_engine_coop_installed_hiring import (
     AIM_ESC, aim_input, select_offer, validate_receipt, wait_aim, wait_snapshot,
 )
+from full_engine_coop_installed_map_time import middle
 from full_engine_coop_installed_movement import MovementFailure, _states
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
     client_command, free_loopback_port, installed_content_roots, make_private_directory, make_run_root,
     process_environment, selected_configuration, server_command, wait_for_marker, wait_for_markers,
 )
+from full_engine_coop_installed_time_lead import map_reply, no_time_box, time_box
 
 ROOT = Path(__file__).resolve().parents[1]
 STRATEGIC, PREPARED, A9 = 2, 2, [9, 1, 0]
 DEFEATED = 1                            # the battle notice's kind
+NO_USABLE_MERCS = 7                     # CoopCampaignTimeOutcome
+HIRE_FIRST_TEXT = "You can't compress time until you hire some new mercs!"    # stock's pMapErrorString[39]
 SEVEN_DAYS, ENTER, DAYS = 5, 7, 7       # AIM_INPUT's keys for a week and Enter; the contract
 
 
@@ -169,6 +175,38 @@ def answer_defeat(leg, sector=(9, 1, 0)):
     send_key(leg.probes[1], views[1], KEY_ENTER, deadline, leg.guard, notice)
 
 
+def refusal_problem(before, after):
+    """What is wrong with the refused time setting `after`, the leader's answer (`before`: the one before it)."""
+    answer = after.get("time_result")
+    if not answer or answer["request_id"] <= (before.get("time_result") or {}).get("request_id", 0):
+        return "the server never answered the time setting"
+    return "" if answer["outcome"] == NO_USABLE_MERCS else f"the server's answer does not say why: {answer}"
+
+
+def time_waits_for_a_squad(leg):
+    """The leader presses Space with nobody left alive: stock's OK box says to hire first, and time stays stopped."""
+    deadline = time.monotonic() + leg.timeout
+    campaigns = paired_query(leg.probes, "CAMPAIGN", "campaign", deadline, leg.guard)
+    leader = next(index for index, value in enumerate(campaigns) if value["local_leader"])
+    probe = leg.probes[leader]
+    map_reply(probe, leg.guard, deadline, lambda value: value["shown"] and value["panel"]["frames"] > 0, "the map's panel")
+    before = query(probe, "CAMPAIGN_UI", "campaign_ui", deadline, leg.guard)
+    map_key(probe, leg.guard, deadline, "SPACE")
+    box = time_box(probe, leg.guard, deadline, HIRE_FIRST_TEXT, 1)
+    problem = refusal_problem(before, query(probe, "CAMPAIGN_UI", "campaign_ui", deadline, leg.guard))
+    if problem:
+        raise SmokeFailure(problem)
+    other = map_reply(leg.probes[1 - leader], leg.guard, deadline, lambda value: value["shown"], "the other player's map")
+    if other["assign"]["message_shown"]:
+        raise SmokeFailure(f"the other player got a box too: {other['assign']['text']!r}")
+    click(probe, leg.guard, deadline, *middle(box["button"]), "LEFT")
+    no_time_box(probe, leg.guard, deadline)
+    after = paired_query(leg.probes, "CAMPAIGN", "campaign", deadline, leg.guard)
+    if any(value["world_seconds"] != campaigns[0]["world_seconds"] or value["compression_active"] for value in after):
+        raise SmokeFailure(f"time ran without a squad: {after}")
+    leg.evidence["time_refused"] = {"leader": leader, "text": box["text"]}
+
+
 def lose_and_come_back(leg, hires, choice):
     """The defeat, the hires, the landing and the second battle for A9."""
     evidence = leg.evidence
@@ -185,6 +223,7 @@ def lose_and_come_back(leg, hires, choice):
     alive = [row for row in before["economy"][0]["roster"] if row["assignment"] != ASSIGNMENT_DEAD]
     if alive:
         raise SmokeFailure(f"somebody survived the seeded defeat: {alive}")
+    time_waits_for_a_squad(leg)
     quotes = before["quotes"][0]
     evidence["landing"] = {"sector": quotes["landing"], "minute": quotes["arrival_minutes"]}
     player, steps = 1, evidence.setdefault("laptop", [])
@@ -254,7 +293,7 @@ def main(argv=None):
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)
         evidence["passed"] = True
-        print(f"PASS: the whole squad died in A9; {len(evidence['hires'])} new mercs landed there among the enemy, "
+        print(f"PASS: the whole squad died in A9; stock's box told the time leader to hire first; {len(evidence['hires'])} new mercs landed there among the enemy, "
               f"both players got the battle's panel, the new squad "
               f"{'won A9 back' if args.answer == 'enter' else 'retreated from A9'}, and the server stopped with a clean "
               f"checkpoint.", flush=True)

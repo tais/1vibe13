@@ -1,11 +1,14 @@
 #include "DedicatedCoopAssignment.h"
 #include "TacticalEntityHost.h"
 #include "TacticalActor.h"
+#include "TacticalActorEmploymentTypes.h"
 #include "TacticalWorldAdapter.h"
 #include "Assignments.h"
 #include "Squads.h"
 #include "Vehicles.h"
 #include "Overhead.h"
+#include "Isometric Utils.h"
+#include "strategic.h"
 #include "Soldier Profile Constants.h"
 #include "Town Militia.h"
 #include "Facilities.h"
@@ -14,6 +17,46 @@
 #include "strategicmap.h"
 #include "Map Screen Helicopter.h"
 #include "Queen Command.h"
+#include "Soldier Create.h"
+#include "Soldier Profile.h"
+#include "Dialogue Control.h"
+#include "NPC.h"
+#include "Quests.h"
+
+namespace
+{
+// Stock's UnEscortEPC for one person, on the map with no sector loaded. Stock
+// queues what they say and the event that takes them off the team for a map
+// screen the server does not run, so both happen here at once.
+bool LeaveEscortBehind(UINT8 profile)
+{
+	TacticalActor* const person = FindSoldierByProfileID(profile, TRUE);
+	if (!person || person->employment().mercenaryType() != MERC_TYPE__EPC) return false;
+	SetupProfileInsertionDataForSoldier(person);
+	UINT16 quote = 0, fact = 0;
+	if (GetInfoForAbandoningEPC(profile, &quote, &fact))
+	{
+		(void)PostNPCQuoteToMessageHistory(profile, quote);
+		SetFactTrue(fact);
+	}
+	if (person->assignment().current() == VEHICLE) (void)TakeSoldierOutOfVehicle(person);
+	const INT8 health = person->vitals().health(), maximum = person->vitals().maximumHealth();
+	// Where they stood when the sector was unloaded; whoever never stood there
+	// waits near the middle, where a merc's gear would lie (DismissDedicatedCoopMerc).
+	const INT32 stood = person->deployment().strategicInsertionCode() == INSERTION_CODE_GRIDNO
+		? static_cast<INT32>(person->deployment().strategicInsertionData()) : person->position().gridNo();
+	if (!UnRecruitEPC(profile)) return false;
+	auto& left = gMercProfiles[profile];
+	left.bLife = health; left.bLifeMax = maximum;
+	if (TileIsOutOfBounds(static_cast<INT32>(left.usStrategicInsertionData)))
+		left.usStrategicInsertionData = TileIsOutOfBounds(stood) ? WORLD_ROWS / 2 * WORLD_COLS + WORLD_COLS / 2 : stood;
+	// Stock's civilian would now stand in a sector nobody has loaded until the
+	// next one is unloaded. The profile has all that entering the sector needs.
+	if (TacticalActor* const civilian = FindSoldierByProfileID(profile, FALSE); civilian && civilian->roster().team() == CIV_TEAM)
+		(void)TacticalRemoveSoldier(civilian->identity().id());
+	return true;
+}
+}
 
 bool DedicatedCoopSquadChangeDeferred(const TacticalActor& merc) noexcept
 {
@@ -36,8 +79,9 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 		if (!merc || !merc->roster().active() || merc->roster().team() != OUR_TEAM ||
 			merc->identity().profile() == NO_PROFILE || merc->vitals().health() <= 0 ||
 			// Stock lets an unconscious merc only become a patient; the doctors
-			// treat nobody else.
-			(merc->vitals().health() < OKLIFE && static_cast<Kind>(kind) != Kind::Patient) ||
+			// treat nobody else. Somebody escorted can be left behind like that too.
+			(merc->vitals().health() < OKLIFE && static_cast<Kind>(kind) != Kind::Patient &&
+				static_cast<Kind>(kind) != Kind::Unescort) ||
 			IsCharacterInTransit(merc) || merc->assignment().current() == ASSIGNMENT_POW)
 			return Code::MercUnavailable;
 		if (merc->deployment().isBetweenSectors()) return Code::BetweenSectors;
@@ -103,6 +147,17 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 			case Kind::Wake:
 				if (!merc->assignment().isAsleep()) return Code::Unchanged;
 				return settle(SetMercAwake(merc, FALSE, FALSE) != FALSE && !merc->assignment().isAsleep());
+			case Kind::Unescort:
+			{
+				// AssignmentMenuBtnCallback's Unescort: John and Mary only go together.
+				const UINT8 profile = merc->identity().profile();
+				if (merc->employment().mercenaryType() != MERC_TYPE__EPC || DedicatedCoopSquadChangeDeferred(*merc))
+					return Code::Refused;
+				if (!LeaveEscortBehind(profile)) return settle(false);
+				if (profile == JOHN) (void)LeaveEscortBehind(MARY);
+				else if (profile == MARY) (void)LeaveEscortBehind(JOHN);
+				return settle(true);
+			}
 			case Kind::TrainMilitia:
 			{
 				// The co-op request is the confirmation the stock prompt asks for:

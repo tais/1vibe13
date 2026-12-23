@@ -940,7 +940,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_on_assignment_battle_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
-  foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed)
+  foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort)
     add_test(NAME native_coop_on_assignment_battle_${assignment_case}
       COMMAND native_coop_on_assignment_battle_tests --${assignment_case})
   endforeach()

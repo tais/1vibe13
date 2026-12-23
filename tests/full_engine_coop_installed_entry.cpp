@@ -737,7 +737,9 @@ void PollConversationExperiment()
 		nextPoll = now + std::chrono::milliseconds(200);
 		static std::array<std::int32_t, 256> reported{};
 		static bool initialized = false;
-		if (!initialized) { reported.fill(-1); initialized = true; }
+		static std::uint64_t reportedWorld = 0;
+		const std::uint64_t world = CaptureJa2TacticalWorld().worldGeneration;
+		if (!initialized || reportedWorld != world) { reported.fill(-1); initialized = true; reportedWorld = world; }
 		for (SoldierID id = 0; id < TOTAL_SOLDIERS; ++id)
 		{
 			const auto* npc = GetJa2SoldierRepository().resolve(id);
@@ -761,8 +763,9 @@ void PollConversationExperiment()
 			}
 			if (reported[profile] == where) continue;
 			reported[profile] = where;
-			std::printf("[co-op entry test] npc profile=%u grid=%d level=%d\n", unsigned(profile),
-				int(npc->position().gridNo()), int(npc->position().level()));
+			std::printf("[co-op entry test] npc profile=%u grid=%d level=%d team=%d life=%d world=%llu\n", unsigned(profile),
+				int(npc->position().gridNo()), int(npc->position().level()), int(npc->roster().team()), int(npc->vitals().health()),
+				static_cast<unsigned long long>(world));
 			std::fflush(stdout);
 		}
 	}
@@ -1175,6 +1178,94 @@ void PollWoundTrigger()
 	hand = object;
 	std::printf("[co-op entry test] wounded: actor=%u:%u; health=%d; bleeding=%d; kit=%u\n", slot, incarnation,
 		int(merc->vitals().health()), int(merc->vitals().bleeding()), unsigned(kit));
+	std::fflush(stdout);
+}
+
+// Fixture-only: "retreat-trigger.txt" ("all", "split" or "fallen", then the four
+// mercs as "<slot> <inc>"), in the starter battle in A9 with its enemies alive.
+// "all" puts the four on free tiles beside each other near the east edge. The
+// others begin the players' turn of a fight and shoot the third down there; in
+// "split" the fourth stays elsewhere, in a squad of their own.
+// Everything after that is the players' through the shipping client.
+TacticalEntityId retreatWatched{};
+// Once each: the first merc is between sectors, and then A9 is no longer loaded.
+void ReportRetreat()
+{
+	static int told = 0;
+	const TacticalActor* const merc = retreatWatched.valid() && told < 2 ? ResolveJa2TacticalEntity(retreatWatched) : nullptr;
+	if (!merc || (told == 0 && !merc->deployment().isBetweenSectors()) || (told == 1 && IsJa2TacticalWorldLoaded())) return;
+	std::printf("[co-op entry test] retreat %s: loaded=%d; enemies=%u; held=%d; between=%d; retreated=%u; minute=%u\n",
+		told ? "over" : "under way", int(IsJa2TacticalWorldLoaded()), unsigned(NumEnemiesInAnySector(9, 1, 0)),
+		int(StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled), int(merc->deployment().isBetweenSectors()),
+		unsigned(gMercProfiles[merc->identity().profile()].records.usBattlesRetreated), unsigned(GetWorldTotalMin()));
+	std::fflush(stdout);
+	++told;
+}
+
+void PollRetreatTrigger()
+{
+	ReportRetreat();
+	const std::filesystem::path trigger("retreat-trigger.txt");
+	if (!gfProgramIsRunning || !IsJa2TacticalWorldLoaded() || !std::filesystem::exists(trigger)) return;
+	char mode[16] = {};
+	std::array<TacticalActor*, 4> mercs{};
+	bool parsed = false;
+	if (FILE* file = std::fopen("retreat-trigger.txt", "r"))
+	{
+		parsed = std::fscanf(file, "%15s", mode) == 1;
+		for (auto& merc : mercs)
+		{
+			unsigned slot = 0, incarnation = 0;
+			parsed = parsed && std::fscanf(file, "%u %u", &slot, &incarnation) == 2;
+			merc = parsed ? ResolveJa2TacticalEntity(TacticalEntityId{static_cast<std::uint16_t>(slot), static_cast<std::uint32_t>(incarnation)}) : nullptr;
+			parsed = parsed && merc && merc->roster().team() == OUR_TEAM && merc->roster().inSector() && merc->vitals().health() >= OKLIFE;
+		}
+		std::fclose(file);
+	}
+	std::error_code ignored;
+	std::filesystem::rename(trigger, "retreat-trigger.consumed", ignored);
+	const bool split = std::strcmp(mode, "split") == 0, fallen = split || std::strcmp(mode, "fallen") == 0;
+	if (!parsed || (!fallen && std::strcmp(mode, "all") != 0) || gWorldSectorX != 9 || gWorldSectorY != 1 || gbWorldSectorZ ||
+		!NumEnemiesInAnySector(9, 1, 0) || (IsJa2TacticalTurnBasedCombat() && GetJa2TacticalCurrentTeam() != OUR_TEAM))
+	{ Finish(false, "retreat fixture needs four mercs and living enemies in A9, not in the enemies' turn"); return; }
+	std::vector<INT32> band;
+	for (INT32 grid = 0; grid < MAX_MAP_POS; ++grid)
+		if (GridNoOnVisibleWorldTile(grid) && GridNoNearSectorExitEdge(grid, EAST_STRATEGIC_MOVE) && IsLocationSittable(grid, FALSE) &&
+			WhoIsThere2(grid, 0) == NOBODY) band.push_back(grid);
+	// The first tile with room beside it for the rest.
+	const std::size_t leaving = split ? 3 : 4;
+	std::vector<INT32> places;
+	for (const INT32 first : band)
+	{
+		places.clear();
+		for (const INT32 grid : band)
+			if (places.size() < leaving && PythSpacesAway(first, grid) <= 6) places.push_back(grid);
+		if (places.size() == leaving) break;
+	}
+	if (places.size() != leaving) { Finish(false, "retreat fixture found no room near A9's east edge"); return; }
+	if (split && (AddCharacterToUniqueSquad(mercs[3]) < 0 ||
+		mercs[3]->deployment().groupId() == mercs[0]->deployment().groupId() ||
+		mercs[1]->deployment().groupId() != mercs[0]->deployment().groupId() ||
+		mercs[2]->deployment().groupId() != mercs[0]->deployment().groupId()))
+	{ Finish(false, "retreat fixture could not give the fourth merc a squad of their own"); return; }
+	for (std::size_t i = 0; i < leaving; ++i)
+		if (!TeleportSoldier(mercs[i], places[i], TRUE)) { Finish(false, "retreat fixture could not place a merc"); return; }
+	if (fallen)
+	{
+		if (!IsJa2TacticalCombatActive()) EnterCombatMode(OUR_TEAM);
+		(void)TacticalActorDamageResolution::takeDamage(*mercs[2], 0, static_cast<INT16>(mercs[2]->vitals().health() - 10), 0,
+			TAKE_DAMAGE_GUNFIRE, NOBODY, mercs[2]->position().gridNo(), 0, false);
+		mercs[2]->vitals().bleeding() = 0;
+	}
+	retreatWatched = GetJa2TacticalEntityId(*mercs[0]);
+	std::printf("[co-op entry test] retreat seeded: mode=%s; enemies=%u; combat=%d; turns=%d; squad=%u", mode,
+		unsigned(NumEnemiesInAnySector(9, 1, 0)), int(IsJa2TacticalCombatActive()), int(IsJa2TacticalTurnBasedCombat()),
+		unsigned(mercs[0]->deployment().groupId()));
+	for (const auto* const merc : mercs)
+		std::printf("; %u:%u grid=%d life=%d squad=%u", unsigned(GetJa2TacticalEntityId(*merc).slot),
+			unsigned(GetJa2TacticalEntityId(*merc).incarnation), int(merc->position().gridNo()), int(merc->vitals().health()),
+			unsigned(merc->deployment().groupId()));
+	std::printf("\n");
 	std::fflush(stdout);
 }
 
@@ -4273,6 +4364,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollMeleeTrigger();
 	PollShotTrigger();
 	PollWoundTrigger();
+	PollRetreatTrigger();
 	PollSecuredSceneTrigger();
 	PollAidTrigger();
 	PollDrinkTrigger();

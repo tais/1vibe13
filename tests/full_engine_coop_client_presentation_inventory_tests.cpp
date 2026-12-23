@@ -258,6 +258,27 @@ void TestGeometryAndHits()
 				CHECK(money.consumed && money.money && !money.body && money.slot == NoSlot && !body.money &&
 					!HitTestFullEngineCoopClientPresentationInventory(model,layout,layout.money.right,layout.money.top).money,
 					"a click there is the button's and nothing else's");
+				// Stock's Talk button (SM_TALKB_X/Y, 21 by 21): the button's own click,
+				// off while an item hangs on the cursor and in the give and pickup modes.
+				const std::int32_t talkX = newInventory ? 58 : 155, talkY = newInventory ? 98 : 108;
+				CHECK(layout.talk.left == layout.panel.left + talkX && layout.talk.top == layout.panel.top + talkY &&
+					layout.talk.right == layout.talk.left + 21 && layout.talk.bottom == layout.talk.top + 21,
+					"the Talk button is stock's");
+				Model free = model;
+				free.selectedSourceSlot = NoSlot;
+				const auto talk = HitTestFullEngineCoopClientPresentationInventory(free,layout,layout.talk.left,layout.talk.top);
+				CHECK(talk.consumed && talk.talk && !talk.money && !talk.body && talk.slot == NoSlot && !money.talk && !body.talk &&
+					!HitTestFullEngineCoopClientPresentationInventory(free,layout,layout.talk.right,layout.talk.top).talk,
+					"a click there is the Talk button's and nothing else's");
+				Model holding = free;
+				holding.selectedSourceSlot = 14;
+				CHECK(!HitTestFullEngineCoopClientPresentationInventory(holding,layout,layout.talk.left,layout.talk.top).talk,
+					"stock's panel buttons are off while an item is held");
+				Model picking = free;
+				picking.pickupOpen = true;
+				picking.inspectedSlot = NoSlot;
+				CHECK(!HitTestFullEngineCoopClientPresentationInventory(picking,layout,layout.talk.left,layout.talk.top).talk,
+					"the pickup list has no Talk button");
 				Model invalid = model;
 				invalid.inventoryRevision = 0;
 				const auto inert = HitTestFullEngineCoopClientPresentationInventory(invalid,layout,
@@ -282,6 +303,9 @@ void TestGeometryAndHits()
 
 struct Fake
 {
+	unsigned buttonLoads=0, buttonReleases=0, buttons=0;
+	std::uint16_t buttonFrame=99;
+	Rect buttonAt{};
 	unsigned loads=0, releases=0, blits=0, items=0, unsupported=0, selected=0, inspected=0, destinations=0;
 	bool loadSucceeds=true, blitSucceeds=true, itemSucceeds=true, textSucceeds=true;
 	std::uint16_t lastFrame=99;
@@ -290,11 +314,18 @@ struct Fake
 	std::vector<Rect> textRects;
 	static Fake& get(void* p) { return *static_cast<Fake*>(p); }
 	static bool load(const char* path,std::uint32_t& handle,void* p) noexcept
-	{ auto& f=get(p); ++f.loads; f.path=path; handle=42; return f.loadSucceeds; }
+	{
+		auto& f=get(p);
+		if (std::strcmp(path,"INTERFACE\\inventory_buttons.sti")==0) { ++f.buttonLoads; handle=43; return f.loadSucceeds; }
+		++f.loads; f.path=path; handle=42; return f.loadSucceeds;
+	}
 	static void release(std::uint32_t handle,void* p) noexcept
-	{ CHECK(handle==42,"only renderer-owned panel handle is released"); ++get(p).releases; }
-	static bool blit(std::uint32_t handle,std::uint16_t frame,const Rect&,void* p) noexcept
-	{ auto& f=get(p); CHECK(handle==42,"own panel used for blit"); ++f.blits; f.lastFrame=frame; return f.blitSucceeds; }
+	{
+		CHECK(handle==42 || handle==43,"only renderer-owned panel handle is released");
+		++(handle==43 ? get(p).buttonReleases : get(p).releases);
+	}
+	static bool blit(std::uint32_t handle,std::uint16_t frame,const Rect& at,void* p) noexcept
+	{ auto& f=get(p); if (handle==43) { ++f.buttons; f.buttonFrame=frame; f.buttonAt=at; return f.blitSucceeds; } CHECK(handle==42,"own panel used for blit"); ++f.blits; f.lastFrame=frame; return f.blitSucceeds; }
 	static bool fill(const Rect& rect,Paint,void*) noexcept { return rect.valid(); }
 	static bool border(const Rect& rect,Paint paint,void* p) noexcept
 	{ auto& f=get(p); if(paint==Paint::Unsupported)++f.unsupported; if(paint==Paint::Selected)++f.selected;
@@ -327,11 +358,15 @@ void TestRenderingAndResources()
 		FullEngineCoopClientPresentationInventory renderer(fake.services());
 		auto model=GoodModel();
 		CHECK(renderer.render(model,layout) && fake.loads==1 && fake.blits==1 && fake.lastFrame==1 &&
-			fake.items==3 && fake.unsupported==8 && fake.selected==1 && fake.destinations==46 &&
+			fake.items==3 && fake.unsupported==1 && fake.selected==1 && fake.destinations==53 &&
 			fake.saw("First Aid Kit") && fake.saw("Slot 14  x1") && fake.saw("Off-hand"),
 			"stock chrome, item art, bounded name, unsupported markers and ordinary equipment/pocket swap targets are visible");
 		CHECK(renderer.render(model,layout) && fake.loads==1 && fake.releases==0,
 			"same-family refresh borrows item art and reuses its owned chrome");
+		CHECK(fake.buttonLoads==1 && fake.buttons==2 && fake.buttonFrame==6 && SameRect(fake.buttonAt,layout.talk),
+			"stock's Talk button is drawn up, from stock's own picture");
+		model.talkCursor=true;
+		CHECK(renderer.render(model,layout) && fake.buttonFrame==16, "with its cursor up the button is pressed");
 		model=GoodModel(false);
 		CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(1280,720,800,false,layout) &&
 			renderer.render(model,layout) && fake.lastFrame==0 && fake.loads==1,
@@ -350,12 +385,13 @@ void TestRenderingAndResources()
 		CHECK(fake.releases==2,"explicit teardown is idempotent");
 	}
 	CHECK(fake.releases==2,"destructor does not double-release revoked resources");
+	CHECK(fake.buttonLoads==2 && fake.buttonReleases==2,"the Talk button's picture goes with the panel's");
 	Fake unavailable;
 	unavailable.loadSucceeds=false;
 	{
 		FullEngineCoopClientPresentationInventory renderer(unavailable.services());
 		CHECK(renderer.render(GoodModel(false),layout) && unavailable.loads==1 && unavailable.blits==0 &&
-			unavailable.items==3, "missing chrome preserves usable native geometry with a plain bounded background");
+			unavailable.items==3 && unavailable.buttons==0 && unavailable.saw("Talk"), "missing chrome preserves usable native geometry with a plain bounded background");
 		CHECK(renderer.render(GoodModel(false),layout) && unavailable.loads==1,
 			"missing resource is not repeatedly loaded every frame");
 	}
@@ -432,13 +468,12 @@ void TestTypedMetricDetails()
 					"metric details use every supported stock inventory panel family");
 				auto model = GoodModel(newInventory);
 				model.inspectedSlot = newInventory ? 7 : 0;
-				// Worn LBE remains inspect-only; old inventory has no such slot.
-				// Exercise exact typed units both with and without the warning.
+				// Exercise exact typed units on armour and on a worn vest.
 				model.slots[model.inspectedSlot] = {204,std::uint8_t(metric.kind == StatusKind::Money ? 1 : 255),metric.first,
 					Kind::Ordinary,metric.kind,metric.total};
 				FullEngineCoopClientPresentationInventory renderer(fake.services());
 				CHECK(renderer.render(model,layout) && fake.saw("Locksmith Kit") &&
-					fake.saw(metric.label) && fake.saw(metric.firstLabel) && fake.saw("Inspect only")==newInventory &&
+					fake.saw(metric.label) && fake.saw(metric.firstLabel) && !fake.saw("Inspect only") &&
 					(!metric.totalLabel || fake.saw(metric.totalLabel)),
 					"first-object values and exact stack totals keep their authority-declared units at numeric bounds");
 				for (const char* typedLabel : {"Reported status", "Condition", "Ammo rounds", "Medical points", "Tool points"})
@@ -452,10 +487,16 @@ void TestTypedMetricDetails()
 					++detailLines;
 					CHECK(rect.top >= layout.detail.top && rect.bottom <= layout.detail.bottom &&
 						fake.texts[index].size() <= 16,
-						"compact metric rows and inspect-only warning stay inside the narrow old/new detail column");
+						"compact metric rows stay inside the narrow old/new detail column");
+					CHECK(rect.bottom <= layout.talk.top || rect.left >= layout.talk.right || rect.right <= layout.talk.left,
+						"no row runs through stock's Talk button");
 				}
-				CHECK(detailLines == (metric.totalLabel ? 7u : 6u) + unsigned(newInventory),
-					"resource totals add exactly one row without silently hiding help or warnings");
+				CHECK(detailLines == (metric.totalLabel ? 4u : 3u) && !fake.saw("Click: inspect"),
+					"an inspected item takes the hints' rows, and its totals all show");
+				model.inspectedSlot = NoSlot;
+				fake.texts.clear();
+				CHECK(renderer.render(model,layout) && fake.saw("Click: inspect") && fake.saw("!: inspect only") &&
+					fake.saw("Feet: pick up"), "with nothing inspected the hints are back");
 				if (!metric.totalLabel)
 					for (const auto& text : fake.texts)
 						CHECK(text.rfind("Total ",0) != 0, "unknown and condition-only summaries invent no resource total");

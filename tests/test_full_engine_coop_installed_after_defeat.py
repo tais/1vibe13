@@ -53,6 +53,15 @@ class AfterDefeatProbeTests(unittest.TestCase):
         self.assertIn("not in a squad", after.landing_problem([merc(4), merc(5, group=[0, 0])], actors, decision()))
         self.assertIn("counts 1", after.landing_problem(both, actors, decision(involved=1)))
 
+    def test_the_refused_clock_says_why(self):
+        def answer(number, outcome):
+            return {"time_result": {"request_id": number, "outcome": outcome}}
+        self.assertEqual(after.refusal_problem({"time_result": None}, answer(1, after.NO_USABLE_MERCS)), "")
+        self.assertEqual(after.refusal_problem(answer(1, 1), answer(2, after.NO_USABLE_MERCS)), "")
+        self.assertIn("never answered", after.refusal_problem(answer(2, 7), answer(2, after.NO_USABLE_MERCS)))
+        self.assertIn("never answered", after.refusal_problem({}, {"time_result": None}))
+        self.assertIn("does not say why", after.refusal_problem(answer(1, 1), answer(2, 5)))
+
     def test_argument_bounds(self):
         for arguments in (["--timeout-seconds", "0"], ["--hires", "0"], ["--hires", "7"], ["--answer", "wait"]):
             with self.assertRaises(SystemExit):

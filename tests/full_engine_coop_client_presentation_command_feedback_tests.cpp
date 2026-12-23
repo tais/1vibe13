@@ -390,6 +390,7 @@ const char* ExpectedLane(ReceiptStatus status, ReceiptReason reason)
 				return "Command rejected: not enough points";
 			case ReceiptReason::NoStanceChange:
 				return "Command rejected: no stance change here";
+			case ReceiptReason::NoPath: return "Command rejected: no path";
 			default: return nullptr;
 		}
 	if (status == ReceiptStatus::Cancelled &&
@@ -412,7 +413,7 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 	bool exact = true, untouched = true, noFormat = true;
 	for (const ReceiptStatus status : statuses)
 		for (unsigned value = 0;
-			value <= unsigned(ReceiptReason::NoStanceChange); ++value)
+			value <= unsigned(ReceiptReason::NoPath); ++value)
 		{
 			const auto reason = static_cast<ReceiptReason>(value);
 			const auto receipt = Receipt(12, 40 + value, status, reason);
@@ -431,12 +432,13 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 				line.mark != LaneMark{71, 12, 40 + value} ||
 				line.stock != (reason == ReceiptReason::NotEnoughPoints ? FullEngineCoopClientReceiptStockLine::NotEnoughPoints :
 					reason == ReceiptReason::NoStanceChange ? FullEngineCoopClientReceiptStockLine::NoStanceChange :
+					reason == ReceiptReason::NoPath ? FullEngineCoopClientReceiptStockLine::NoPath :
 					FullEngineCoopClientReceiptStockLine::None))
 				exact = false;
 			if (std::strchr(line.text.data(), '%') != nullptr) noFormat = false;
 		}
-	CHECK(checked == 5 * 25 && shown == 9 && exact,
-		"exactly the nine actionable refusals give a line, in the strip's words, marked by session, world and command");
+	CHECK(checked == 5 * 26 && shown == 10 && exact,
+		"exactly the ten actionable refusals give a line, in the strip's words, marked by session, world and command");
 	CHECK(untouched,
 		"every other status and reason gives no line and leaves the output untouched");
 	CHECK(noFormat, "no refusal line holds a format character for ScreenFeedback");

@@ -55,8 +55,7 @@ public:
 			delivery.pending = true;
 			// Also consume a native-blocked request: a delayed duplicate must not
 			// start time after the event/dialogue/lock which rejected it disappears.
-			if (outcome == CoopCampaignTimeOutcome::Applied && !apply(request.action))
-				delivery.result.outcome = CoopCampaignTimeOutcome::NativeBlocked;
+			if (outcome == CoopCampaignTimeOutcome::Applied) delivery.result.outcome = nativeOutcome(apply(request.action));
 			return true;
 		}
 		return false;
@@ -65,6 +64,16 @@ public:
 	void delivered(std::size_t index) noexcept { if (index < deliveries_.size()) deliveries_[index].pending = false; }
 	void clear() noexcept { deliveries_ = {}; }
 private:
+	// What the native attempt came to: done, or refused with or without a reason to tell.
+	static CoopCampaignTimeOutcome nativeOutcome(bool applied) noexcept
+	{
+		return applied ? CoopCampaignTimeOutcome::Applied : CoopCampaignTimeOutcome::NativeBlocked;
+	}
+	static CoopCampaignTimeOutcome nativeOutcome(CoopCampaignTimeOutcome outcome) noexcept
+	{
+		return outcome == CoopCampaignTimeOutcome::Applied || outcome == CoopCampaignTimeOutcome::NoUsableMercs ||
+			outcome == CoopCampaignTimeOutcome::InfestedMine ? outcome : CoopCampaignTimeOutcome::NativeBlocked;
+	}
 	std::array<Delivery, MaximumCampaignStatusReadyPeers> deliveries_{};
 };
 }

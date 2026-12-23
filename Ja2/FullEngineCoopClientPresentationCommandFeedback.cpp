@@ -60,6 +60,7 @@ bool KnownReason(ReceiptReason reason) noexcept
 		case ReceiptReason::DoorLocked:
 		case ReceiptReason::NotEnoughPoints:
 		case ReceiptReason::NoStanceChange:
+		case ReceiptReason::NoPath:
 			return true;
 	}
 	return false;
@@ -242,6 +243,7 @@ const char* ReasonText(ReceiptReason reason) noexcept
 		case ReceiptReason::DoorLocked: return "the door is locked";
 		case ReceiptReason::NotEnoughPoints: return "not enough points";
 		case ReceiptReason::NoStanceChange: return "no stance change here";
+		case ReceiptReason::NoPath: return "no path";
 	}
 	return nullptr;
 }
@@ -354,6 +356,7 @@ bool ActionableRefusal(
 		case ReceiptReason::NotBaselineReady:
 		case ReceiptReason::NotEnoughPoints:
 		case ReceiptReason::NoStanceChange:
+		case ReceiptReason::NoPath:
 			return receipt.status == ReceiptStatus::Rejected;
 		case ReceiptReason::NativeAttackInterrupted:
 			return receipt.status == ReceiptStatus::Cancelled;
@@ -405,7 +408,8 @@ bool BuildFullEngineCoopClientReceiptLaneLine(
 	candidate.length = writer.length;
 	candidate.stock = receipt.reason == ReceiptReason::NotEnoughPoints ? FullEngineCoopClientReceiptStockLine::NotEnoughPoints :
 		receipt.reason == ReceiptReason::NoStanceChange ? FullEngineCoopClientReceiptStockLine::NoStanceChange :
-		receipt.reason == ReceiptReason::GameplayRejected && lootWalk != 0 && receipt.commandId == lootWalk ?
+		receipt.reason == ReceiptReason::NoPath ||
+			(receipt.reason == ReceiptReason::GameplayRejected && lootWalk != 0 && receipt.commandId == lootWalk) ?
 			FullEngineCoopClientReceiptStockLine::NoPath :
 		FullEngineCoopClientReceiptStockLine::None;
 	output = candidate;

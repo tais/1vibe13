@@ -169,7 +169,8 @@ bool DedicatedCoopTacticalJa2LiveState::canBeginMoveToGrid(
 	std::int32_t destinationGrid,
 	std::uint16_t movementMode,
 	bool reverse,
-	bool exitGridPath) const noexcept
+	bool exitGridPath,
+	TacticalMoveFailure* refusal) const noexcept
 {
 	TacticalMoveDiagnostic diagnostic;
 	diagnostic.actorSlot = actorId.slot; diagnostic.incarnation = actorId.incarnation;
@@ -177,6 +178,7 @@ bool DedicatedCoopTacticalJa2LiveState::canBeginMoveToGrid(
 	if (!onMainThread())
 	{
 		diagnostic.reason = TacticalMoveFailure::WrongThread;
+		if (refusal) *refusal = diagnostic.reason;
 		TraceDedicatedCoopMoveRejection("admission", diagnostic);
 		return false;
 	}
@@ -184,11 +186,13 @@ bool DedicatedCoopTacticalJa2LiveState::canBeginMoveToGrid(
 	if (!actor)
 	{
 		diagnostic.reason = TacticalMoveFailure::ActorUnavailable;
+		if (refusal) *refusal = diagnostic.reason;
 		TraceDedicatedCoopMoveRejection("admission", diagnostic);
 		return false;
 	}
 	const bool accepted = TacticalActorRouteExecution::canBeginMoveToGrid(
 		*actor, destinationGrid, movementMode, reverse, &diagnostic, exitGridPath);
+	if (refusal) *refusal = diagnostic.reason;
 	if (!accepted) TraceDedicatedCoopMoveRejection("admission", diagnostic);
 	return accepted;
 }
@@ -489,7 +493,7 @@ bool DedicatedCoopTacticalJa2LiveState::prepareDropInventoryItem(
 	TacticalEntityId actor, std::uint16_t sourceSlot,
 	std::uint64_t expectedInventoryRevision, AuthoritativeDropInventoryItemCommand& command) const noexcept
 {
-	if (!onMainThread() || sourceSlot < 14 || sourceSlot >= 55 ||
+	if (!onMainThread() || sourceSlot >= 55 ||
 		expectedInventoryRevision == 0) return false;
 	CoopSession::CoopOwnerInventorySnapshot current;
 	const auto world = GetJa2TacticalWorldAdapter().liveTurnIdentity();

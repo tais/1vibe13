@@ -446,6 +446,8 @@ void MapAssign()
 	CHECK(Assign::ShadeOf(Box::Main, kitless, Assign::Train) == Shade::Gray, "no practice, no Train");
 	CHECK(Assign::ShadeOf(Box::Epc, escort, Assign::EpcPatient) == Shade::Green &&
 		Assign::ShadeOf(Box::Epc, escort, Assign::EpcOnDuty) == Shade::Gray &&
+		Assign::ShadeOf(Box::Epc, escort, Assign::EpcVehicle) == Shade::Gray &&
+		Assign::ShadeOf(Box::Epc, escort, Assign::EpcUnescort) == Shade::Green &&
 		Assign::ShadeOf(Box::Epc, escort, Assign::EpcCancel) == Shade::Green, "the EPC box");
 	CHECK(Assign::ShadeOf(Box::Remove, other, Assign::RemoveMerc) == Shade::Gray &&
 		Assign::ShadeOf(Box::Remove, other, Assign::RemoveCancel) == Shade::Green, "Remove Merc waits; Cancel works");
@@ -562,7 +564,12 @@ void MapAssign()
 	choice = menu.release(Box::Epc, Assign::EpcPatient, false, escort);
 	CHECK(choice.send() && choice.kind == Assign::Kind::Patient && choice.merc == escort.actor, "an escort's Patient assigns");
 	(void)menu.openFor(escort);
-	CHECK(!menu.release(Box::Epc, Assign::EpcUnescort, false, escort).send() && menu.first() == Box::Epc, "Unescort waits");
+	CHECK(!menu.release(Box::Epc, Assign::EpcVehicle, false, escort).send() && menu.first() == Box::Epc, "Vehicle waits");
+	CHECK(!menu.release(Box::Epc, Assign::EpcUnescort, true, escort).send() && menu.first() == Box::Epc, "a right click sends nobody away");
+	choice = menu.release(Box::Epc, Assign::EpcUnescort, false, escort);
+	CHECK(choice.send() && static_cast<int>(choice.kind) == 9 && choice.stat == 0 && choice.merc == escort.actor && !menu.active(),
+		"Unescort sends the escort away and closes the box");
+	(void)menu.openFor(escort);
 	CHECK(!menu.release(Box::Epc, Assign::EpcCancel, false, escort).send() && !menu.active(), "the EPC box's Cancel");
 	other = merc; other.life = 0; other.assignMenu = 0; other.trainable = 0;
 	(void)menu.openFor(other);
@@ -655,6 +662,51 @@ void MapTimeLeadBoxes()
 		"no box opens with a request in flight or for a player who is leaving");
 	busy.status.phase = CoopCampaignPhase::Tactical;
 	CHECK(!lead.clickControl(busy.status, false, true), "no box opens off the map");
+}
+
+// Stock's box that says why time cannot run (TellPlayerWhyHeCantCompressTime):
+// once for each setting of this player the server refused for such a reason.
+void MapTimeRefused()
+{
+	using Lead = FullEngineCoopClientMapTimeLead;
+	using Box = Lead::Box;
+	Fixture f; f.led();
+	CoopCampaignTimeResult result;
+	result.request.sessionEpoch = f.status.sessionEpoch;
+	result.request.controlRevision = 1;
+	result.request.requestId = 1;
+	result.request.action = CoopCampaignTimeAction::FiveMinutes;
+	result.controlRevision = 2;
+	Lead lead;
+	CHECK(!lead.refused(nullptr, &f.status, true, true), "no answer yet, no box");
+	for (unsigned outcome = 1; outcome <= 6; ++outcome, ++result.request.requestId)
+	{
+		result.outcome = static_cast<CoopCampaignTimeOutcome>(outcome);
+		CHECK(!lead.refused(&result, &f.status, true, true) && !lead.shown(), "stock has no sentence for the other answers");
+	}
+	result.outcome = CoopCampaignTimeOutcome::NoUsableMercs;
+	CHECK(lead.refused(&result, &f.status, true, true) && lead.box() == Box::NoMercs && !lead.question(),
+		"with nobody left to lead a squad stock's OK box says so");
+	lead.synchronize(&f.status, true, true);
+	CHECK(lead.shown(), "it stands until it is answered");
+	CHECK(!lead.answer(true, &f.status, true, true) && !lead.shown(), "OK closes it and sends nothing");
+	CHECK(!lead.refused(&result, &f.status, true, true) && !lead.shown(), "one answer opens one box");
+	++result.request.requestId;
+	result.outcome = CoopCampaignTimeOutcome::InfestedMine;
+	CHECK(lead.refused(&result, &f.status, true, true) && lead.box() == Box::InfestedMine && !lead.question(),
+		"mercs in an infested mine have their own sentence");
+	lead.synchronize(&f.status, false, true);
+	CHECK(!lead.shown(), "the box closes for a player who no longer leads time");
+	for (unsigned fault = 0; fault < 5; ++fault)
+	{
+		++result.request.requestId;
+		Fixture other; other.led();
+		if (fault == 3) ++other.status.sessionEpoch;
+		if (fault == 4) other.status.phase = CoopCampaignPhase::Tactical;
+		CHECK(!lead.refused(&result, fault == 0 ? nullptr : &other.status, fault != 1, fault != 2) && !lead.shown(),
+			"no box off the map, for the other player, over another box, or from another session");
+		CHECK(!lead.refused(&result, &f.status, true, true), "and that answer opens none later");
+	}
 }
 
 // Stock's box that says why a squad may not travel: once for each refused order,
@@ -1172,6 +1224,39 @@ void MapEdgeConfirmation()
 	CHECK(!key(K::Confirm) && !input.edgeArmed(), "a new group observation disarms the edge");
 	release(K::Confirm);
 	CHECK(!key(K::ArmEdge, squad, 9, 2, 4) && !input.edgeArmed(), "an underground group cannot arm a map edge");
+}
+
+// The same arrow in a battle the squad may walk out of: only the edge arms, and
+// the confirmation names the battle.
+void RetreatConfirmation()
+{
+	using K = FullEngineCoopClientReturnToMapInput::Key;
+	Fixture f; FullEngineCoopClientReturnToMapInput input;
+	f.status.phase = CoopCampaignPhase::Tactical;
+	const StrategicGroupId squad{1, 10}; // in (9,1)
+	std::uint64_t battle = 88;
+	auto key = [&](K k, StrategicGroupId group = {}, std::uint8_t x = 0, std::uint8_t y = 0, std::uint8_t edge = 0) {
+		const auto answer = input.handle(k, true, false, &f.status, &f.groups, f.enabled, f.pending, group, x, y, edge, battle);
+		(void)input.handle(k, false, true, &f.status, &f.groups, f.enabled, f.pending, {}, 0, 0, 0, battle);
+		return answer; };
+	CHECK(!key(K::Arm) && !input.armed() && !key(K::ArmBandage) && !input.bandageArmed() && !key(K::ArmExit, squad) && !input.exitArmed(),
+		"a battle has no way back to the map, no auto-bandage and no stairs out");
+	CHECK(!key(K::ArmEdge, squad, 11, 1, 2) && !input.edgeArmed(), "a sector two edges away cannot be armed");
+	CHECK(!key(K::ArmEdge, squad, 10, 1, 2) && input.edgeArmed() && input.retreats(), "the exit arrow arms the retreat");
+	const auto answer = key(K::Confirm);
+	CHECK(answer && answer->action == CoopCampaignAction::RetreatFromSector && answer->decision == 88 && answer->group == squad &&
+		answer->destinationX == 10 && answer->destinationY == 1 && !input.edgeArmed(), "it names the battle, the squad and the sector across");
+	(void)key(K::ArmEdge, squad, 10, 1, 2); battle = 0;
+	CHECK(!key(K::Confirm) && !input.edgeArmed() && !input.enabled(), "the enemies' turn takes the question away");
+	battle = 88; (void)key(K::ArmEdge, squad, 10, 1, 2); battle = 89;
+	CHECK(!key(K::Confirm) && !input.edgeArmed(), "another battle is another question");
+	(void)key(K::ArmEdge, squad, 10, 1, 2); f.status.securedSector = 89;
+	CHECK(!key(K::Confirm) && !input.edgeArmed() && !input.retreats(), "so is the won sector, whatever its number");
+	(void)key(K::ArmEdge, squad, 10, 1, 2);
+	const auto peaceful = key(K::Confirm);
+	CHECK(peaceful && peaceful->action == CoopCampaignAction::ExitSector && peaceful->decision == 89, "there the squad leaves peacefully");
+	f.status.securedSector = 0; (void)key(K::ArmEdge, squad, 10, 1, 2); (void)key(K::Cancel);
+	CHECK(!input.edgeArmed(), "Esc disarms the retreat");
 }
 
 // 5.6: stock's Alt+A arms auto-bandage and Enter answers stock's question;
@@ -2232,4 +2317,4 @@ void MapEta()
 		"the plot's end clears the box");
 }
 
-int main() { MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapTimeRefused(); MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); return failures ? 1 : 0; }

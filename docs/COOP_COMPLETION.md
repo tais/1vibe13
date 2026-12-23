@@ -2887,7 +2887,8 @@ supported slot to request a whole-stack swap; click the selected source again
 to cancel it, or `Esc`/`I` to
 close. Item names and graphics come from the verified local content, while slot
 contents and the independent inventory revision come from the server. Orange
-`!` slots are inspect-only in this slice. Placement, pocket capacity, backpack
+`!` slots are inspect-only in this slice (what a merc wears on vest, thighs
+and back moves as well since "Vests, rigs and packs" below). Placement, pocket capacity, backpack
 access, two-handed restrictions, AP, idle state and object proofs are checked
 again by the native authority. Armor must match its native equipment position;
 face items must remain compatible with the other equipped face item. The native
@@ -4301,9 +4302,9 @@ dropped, swapped or passed on.
   must be ordinary itself, so the whole graph is the token.
 - Launchers (checked like guns), thrown items, grenades, unarmed explosives,
   appliables and keys are ordinary; a key's ID (the union byte a gun uses for
-  its ammo type) is part of its state. Armed bombs and traps stay refused, as
-  do load-bearing gear (its contents live in a separate native table) and
-  money.
+  its ammo type) is part of its state. Armed bombs and traps stay refused.
+  Load-bearing gear and money did too at first; both have their own sections
+  below.
 - The owner's slot summary accepts exactly the same classes (a class the
   fingerprint admits but the summary did not would fail the capture), and
   attachments are not summarized. First aid stays strict: a kit with anything
@@ -4319,7 +4320,7 @@ as ordinary, and the owner picks the grenade up through the shipping
 controller into the pocket the stock fit rule accepts. Negative control: with
 the old rule the three show as complex and the probe fails. Native fixtures:
 the inventory capture, swap, transfer, pickup and drop tests now use an
-attachment that is not ordinary itself (load-bearing gear) as their opaque
+attachment that is not ordinary itself (a trapped object) as their opaque
 object, and cover keys, grenades, a launcher with its grenade and appliables.
 
 ## Phase 5.2 (first slice): fitting attachments
@@ -7632,8 +7633,8 @@ by `Ja2/FullEngineCoopClientMapAssignPanel.cpp`):
   - Lines the client cannot assign yet are grey: On Duty and Militia (S2d),
     and the rest of 1.13's lines (Disease, Vehicle, Radio Scan, Snitch,
     Get Item, Fortify, Intel, Administer, Explore, Facility; the training
-    box's Train workers, Trainer and Student; the EPC box's On Duty, Vehicle
-    and Unescort; Remove Merc).
+    box's Train workers, Trainer and Student; the EPC box's On Duty and
+    Vehicle; Remove Merc). Unescort came later (see "People the squad escorts").
 
   The line under the mouse lights white unless it is grey.
 - **Clicks** (stock's `AssignmentMenuBtnCallback`, `TrainingMenuBtnCallback`,
@@ -9825,7 +9826,7 @@ The client did only the latter, so a click on an enemy's body aimed at the
 tile drawn behind the body (in the installed run, 6450, the tile just above
 the enemy's 6611 on screen). Now
 the throw click aims at the hovered soldier's tile and level, else at the
-clicked tile on the ground (the client has no view of the upper level). The controller's
+clicked tile on the level in view. The controller's
 `throwAt` takes the level and still refuses the thrower's own tile on either
 level. The typed throw entry (`beginThrowEntry`, `submitThrow`), unused since
 11.1, is gone.
@@ -9889,7 +9890,6 @@ Left:
   the throw's arc need the server's throw preview (10.11).
 - Stock's other action cursors (bomb, wire cutters, handcuffs, camera,
   blood bag, splint, applying an item to others) wait for their actions.
-- A throw at a tile on a roof needs a view of the upper level on the client.
 - The bayonet gap on the server, above.
 
 ## Strategic map S6a: stock's filter buttons (Towns and Teams)
@@ -13751,8 +13751,7 @@ map-edge fix taken out the test crashes), `native_coop_exit_grid` (the server's 
 a house: its roof went on both clients, 61 rooms nobody had looked into kept theirs, and a client that was killed and
 came back saw the same rooms open. The screenshots show the inside of the house.
 
-Left: the client cannot look at the upper level yet (stock's Tab), so a merc on a roof is drawn above it only as the
-renderer does by itself, and nobody can aim at a tile up there.
+The roofs themselves are shown with stock's Tab: see "Roofs, and sectors on raised ground".
 
 ### Loot on tables and in open containers
 
@@ -13801,7 +13800,7 @@ one into the other (`HandleStructChangeFromGridNo`), which also shows or hides w
 - **Too few points:** the server now adds up the walk and the opening before it sends a merc off, for doors as well, and
   says so when they are not there. Stock does that; the server used to let the merc walk and then refuse.
 - **On the wire:** crates are listed with the doors, marked in bits that were zero, with one more mark: nothing in it,
-  something a player can take, or only things co-op cannot hand over yet (load-bearing vests). The last one keeps
+  something a player can take, or only things co-op cannot hand over (a trapped one, say). The last one keeps
   a click from closing a crate that only looks empty; the player reads why.
 - **Who sees it:** nobody hears of a crate under a roof the team has not looked under, or of one behind a hidden tile.
   Doors go first when a map has more of both than the message holds.
@@ -13864,7 +13863,7 @@ Tests: `authoritative_ground_pickup` (the marker is not offered, the owner sees 
 owner who is not there does not, nothing happens for a pile of nobody's, another waiting check survives). It was seen to
 fail with the check left out. Installed: `full_engine_coop_installed_containers.py --mode owned`.
 
-Left: load-bearing vests.
+Load-bearing vests followed later: see "Vests, rigs and packs" below.
 
 ### Open doors look open
 
@@ -13950,8 +13949,8 @@ server said no for the players (10.2). Now both players see stock's box with sto
   stop answers no, as does one that no longer plays a sector.
 
 The hospital and Angel want their money from a merc's hands after a yes, so a merc needs cash first (see Money). An
-escorted person is on one player's team and takes orders like a merc, with stock's limits. Nobody can talk
-to an escorted person yet.
+escorted person is on one player's team and takes orders like a merc, with stock's limits (see "People the squad
+escorts").
 
 Tests: `native_coop_native_prompts` (every question that is asked and every one that is declined, one answer, a late one, a
 stale one, the pause before and after), `coop_conversation`, `coop_campaign_status`, `coop_campaign_action`,
@@ -13959,3 +13958,134 @@ stale one, the pause before and after), `coop_conversation`, `coop_campaign_stat
 `full_engine_coop_installed_question.py`: a villager asks to be escorted, one player says no, the other says yes the
 second time, and the villager then walks where their player sends them. Not tested on the installed game: the real talks
 that lead to these questions.
+
+### A squad can walk out of a battle
+
+Stock lets a squad leave over the map's edge while enemies are in the sector. Co-op had no way out of a battle other than
+winning, surrendering or losing it. Now the same exit arrow and the same "Exiting Sector" menu work there too.
+- **When:** in real time or in the players' own turn, without an interrupt, over a surface edge that can be crossed on foot.
+  Everyone in the squad who can walk stands near that edge (`SoldierOKForSectorExit`), whichever player they belong to.
+- **Who stays:** the unconscious ones, each in a squad of their own, as stock leaves them; and every other squad. The menu's
+  "Go to Map" is off when somebody stays, because the battle then goes on.
+- **The order** (`RetreatFromSector`) names the squad, the sector across the edge and the battle itself (its world
+  generation), so a late one never touches the next battle.
+- **On the server** it is accepted first and carried out once nothing moves and every answer is delivered. Then stock's own
+  `RetreatGroupToPreviousSector` takes the squad out: it travels to the sector across the edge, also when a peaceful exit
+  would enter that sector at once. Loyalty, the interrogation quest and the mercs' records follow
+  `AllMercsHaveWalkedOffSector`.
+- **When nobody is left,** the enemies keep the sector, five minutes pass as in stock, and both players are back on the map.
+  When only unconscious mercs are left, stock's lost battle follows (captured or killed).
+- **Dropped:** when the players end the turn first, or somebody moves away before it is carried out. The server's log says so;
+  the players get no message.
+
+**Two faults this brought up,** both found by reading and now covered by a native test:
+- A battle lost while a militia fighter lay unconscious stopped the server: stock leaves that fighter to its autoresolve
+  screen, so the sector was never unloaded. They now die with the lost battle, as stock's fallen enemies do.
+- With every merc down, militia who beat the last enemy did not count as a victory: the battle ended as lost, and the
+  unconscious mercs were killed or captured. The militia now win it for them.
+
+Tests: `coop_campaign_action`, `full_engine_coop_client_campaign_action_input`, `native_coop_exit_grid` (the plan, who stays, and
+stock's retreat with native squads) and `native_battle_resolution` (the two faults). Installed:
+`full_engine_coop_installed_retreat.py`: the whole squad leaves (`--mode all`), two leave while another squad fights on
+(`--mode split`), and three leave only an unconscious merc behind (`--mode fallen`). The test host puts them at the edge.
+Not tested on the installed game: a retreat with militia in the sector, and over an edge other than A9's east one.
+
+### People the squad escorts
+
+Somebody who came along could walk with the squad, but nobody could send them away or talk to them. Skyrider, for one, has to
+be spoken to at the helicopter.
+- **Unescort** in stock's box on their assignment (the map's team list) lets them go. They stay in the sector where they are, as
+  the villager they were, with their health kept, and what stock lets them say about it is in the message list. John and Mary go together, as
+  in stock. Refused while squads may not change, as for the other lines of that box.
+- **Why not stock's `UnEscortEPC`:** it ends in a dialogue event. On the server's map nothing runs those, so the person would
+  stay on the team and no save could be made any more. `LeaveEscortBehind` does the same steps itself.
+- **The Talk button** stands on the merc's panel where stock has it, with stock's picture. A plain click on somebody escorted
+  selects them, so the button brings up the talk cursor: red over somebody to talk to. A click there talks, from afar after
+  walking up. The button again, a right-click on the map and Esc put it away, and it works with the panel open. It is off while an item is held.
+- **On the server** only somebody escorted can be talked to among the players' own people. `IsValidTalkableNPC` wants the
+  talk cursor's mode for that; a server has none, so there the order itself counts.
+
+Tests: `native_coop_on_assignment_battle` (`--escort`: who is refused, the record they leave, John and Mary),
+`coop_campaign_action`, `full_engine_coop_client_campaign_action_input`, `full_engine_coop_client_presentation_inventory` (the
+button) and `full_engine_coop_client_cursor_policy`. Installed: `full_engine_coop_installed_question.py` talks to the
+villager with the button and then sends them away. Not tested on the installed game: John and Mary, and the talk with Skyrider.
+
+### Vests, rigs and packs, and putting things down anywhere
+
+What a merc wears on vest, thighs and back stayed where it was, and so did such gear on the ground or in a crate. The sling and the
+sheath could not be used either. Putting something down was limited too: only from a pocket, only on the ground, and only on
+a tile with nothing on it. A second thing on the same spot, the rifle from the hand or anything on a roof was refused.
+- **Where the contents are:** what lies in the pockets of worn gear is in the merc's own slots. Off the body, stock keeps it in one
+  list beside all items (`LBEArray`), and the gear only holds a number in it. The server's proof of an object now follows that
+  number: gear is as ordinary as what it holds, two pieces inside each other at most. Gear whose contents are missing stays
+  opaque, and looking at it repairs nothing (stock's own `GetLBEPointer` does).
+- **Off and on:** stock's own move (`OBJECTTYPE::MoveThisObjectTo` with the worn slot) puts the contents in and takes them out. What
+  the new gear has no room for goes to other pockets, and else to the ground, as in stock.
+- **Its size** grows with what it holds. The server works that out on a copy before it moves anything, so a full vest does not go
+  into a pocket that fits an empty one. Gear never goes into its own pocket, and a backpack with an open zipper stays on in combat.
+- **Stays on:** gear with something in a pocket that no order can move, such as a trapped item. Off the body it could not be put on or
+  picked up again. Once that thing is gone, the gear comes off.
+- **Taking off and putting on** use the same click and the same order as any other slot, with stock's points for it.
+- **Putting down:** from every slot, onto whatever lies there, also on a roof. On a bare tile a pocket still goes the exact way it
+  went; everything else goes through stock's `AddItemToPool`. Refused in water where the item would sink.
+- **Passing** to a teammate works from every slot too. When they have no room for worn gear, it goes on again with what it held.
+- **Picking up:** a vest goes on at once when the merc wears none. What then falls to the ground can make the list of the
+  world's items grow, and with that move the vest that is being picked up. The server works on a copy of it.
+
+Not there: a pouch fitted onto a vest, and giving a character in the game something straight from what a merc wears.
+
+Tests: `authoritative_inventory_swap` (off and on, two vests change places, a rig from left to right, sizes, the zipper, missing
+contents, sling and sheath), `authoritative_inventory_transfer` (a pass from the body, and one without room), `authoritative_ground_drop`
+(from the hand, from the body, on a pile, on and under a roof, on a marked mine, a stack that becomes two), `authoritative_ground_pickup`
+(a vest that goes on and pushes knives to the ground) and `native_coop_inventory_capture` (the proof). Installed:
+`full_engine_coop_installed_gear.py`: a merc puts down the weapon, takes the vest off and puts it on again, drops it on the weapon
+and picks both up, and carries exactly the same as before.
+
+### Roofs, and sectors on raised ground
+
+A merc could climb onto a roof but do nothing there with the mouse: every click meant the ground below. And 27 of the game's 261
+maps lie partly or wholly on raised ground, Drassen's mine among them. There every click meant another tile than the one pointed at,
+in the mine four tiles away diagonally, so mercs walked to the wrong place.
+- **Raised ground:** stock draws such a sector lower by the height of the ground at the map's first entry point
+  (`SetInterfaceHeightLevel`), and its mouse then ignores heights. The client did not lower the view. It does now, and it also looks up
+  the tile that is really drawn under the mouse. So a click is right as well on ground higher or lower than that entry point, where
+  stock's own is off. On the face of a cliff, where no tile is drawn, it takes stock's answer.
+- **The roofs:** Tab shows them, and the ground again (`ChangeInterfaceLevel`). The view goes along with the selected merc:
+  when another one is selected and when the merc has climbed up or down. Each player has a view of their own.
+- **What a click means** is on the level in view: walking, shooting and throwing at a tile, first aid, and picking a merc or an
+  enemy by their tile. With another level in view than the merc's own a click to walk gives stock's "Path Blocked", and items,
+  doors and stairs are not offered. The way up or down stays J.
+- **A walk nobody can make** says "Path Blocked", or that the points do not reach, as in stock. It read "Command rejected: gameplay
+  rejected". The server now says which it is.
+- **Selecting a merc by clicking anywhere on the body**, as in stock. A click on a merc's head used to send the selected one to the
+  tile behind.
+
+Tests: `full_engine_coop_client_presentation_input` (the pick on plateaus, at their edge and on a cliff, the level, when the view
+goes along), `full_engine_coop_client_presentation_map` (the height from maps of both layouts, none underground),
+`full_engine_coop_client_presentation_click_resolver`, `full_engine_coop_client_presentation_interaction`,
+`full_engine_coop_client_controller`, and for the refused walk `dedicated_coop_tactical_host`, `native_coop_move_preflight`,
+`coop_tactical_protocol` and `full_engine_coop_client_presentation_command_feedback`. Installed: `full_engine_coop_installed_sectors.py` checks in every sector it enters that a click
+at the feet of each person in view means that person's tile. In D13 it failed before (14255 became 13611).
+`full_engine_coop_installed_climb.py`: a click on a merc's head selects that merc. The merc climbs a roof, walks there with a click,
+stays put while the player clicks the ground with Tab's other level in view ("Path Blocked"), and climbs down again.
+
+### An accepted retreat that does not happen
+
+The server accepts a retreat and takes the squad off the map once everything on the field has come to rest. When the battle or the
+turn ends before that, or somebody in the squad has moved, it gives the retreat up. Only its log said so. Now both players read it
+in the messages ("Nobody retreated: your turn ended first."). Not seen in an installed run: the wait lasts a few frames.
+
+### Why time will not run
+
+When stock refuses to run the clock it opens a box that says why (`TellPlayerWhyHeCantCompressTime`). In co-op the server refuses,
+and the client only had a technical line ("Native gameplay blocked this speed change"). That is what the players read after losing
+their whole squad, when they have to hire somebody before anything can go on.
+- The server's answer now names stock's reason where one can stand on the map: nobody is left who can lead a squad ("You can't
+  compress time until you hire some new mercs!"), or mercs stand in an infested mine. `Ja2/DedicatedCoopTimeRefusal.h` asks stock's
+  own checks. Stock's other sentences are about the loaded sector, and the clock on the map only runs without one.
+- The player who pressed gets stock's sentence in stock's OK box, once for each refused setting. The other player gets none.
+- A refusal that passes by itself (somebody talking, an event's lock) has no sentence in stock either.
+
+Tests: `coop_campaign_time`, `native_campaign_time_controls` (both reasons from stock's own checks) and
+`full_engine_coop_client_campaign_action_input` (`MapTimeRefused`). Installed: `full_engine_coop_installed_after_defeat.py` loses the
+whole squad, presses Space on the map, reads the box and hires.

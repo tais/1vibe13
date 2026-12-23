@@ -32,6 +32,8 @@ struct FullEngineCoopClientPresentationClick
 	// reinterpret a loot overlay as their own target or bypass modal priority.
 	bool hasLoot = false;
 	FullEngineCoopClientPresentationLootHit loot;
+	// The level `grid` lies on: the one the view shows.
+	std::int8_t level = 0;
 };
 
 // Immutable renderer state required to invert one logical-screen point into
@@ -82,6 +84,16 @@ struct FullEngineCoopClientPresentationRadarTransform
 	bool valid() const noexcept;
 };
 
+// The ground a point on the map view lies on: how high each tile is drawn, and
+// the level the view shows with how much higher its roofs are drawn.
+struct FullEngineCoopClientPresentationGround
+{
+	FullEngineCoopClientPresentationLootHeightReader height = nullptr;
+	void* context = nullptr;
+	std::int8_t level = 0;
+	std::int32_t roofHeight = 0;
+};
+
 enum class FullEngineCoopClientPresentationGridHitResult : std::uint8_t
 {
 	Success,
@@ -102,6 +114,19 @@ ResolveFullEngineCoopClientPresentationGrid(
 	std::int32_t screenY,
 	std::int32_t& destinationGrid) noexcept;
 
+// The tile drawn at that point on uneven ground: of those whose own height puts
+// them there the highest, which is drawn in front of the others. Where nothing
+// is (the face of a cliff), the tile there at the height the view is drawn for,
+// which is what stock's mouse takes everywhere (GetMouseWorldCoords).
+FullEngineCoopClientPresentationGridHitResult
+ResolveFullEngineCoopClientPresentationGrid(
+	const FullEngineCoopClientPresentationViewportTransform& transform,
+	const TacticalWorldDimensions& dimensions,
+	const FullEngineCoopClientPresentationGround& ground,
+	std::int32_t screenX,
+	std::int32_t screenY,
+	std::int32_t& destinationGrid) noexcept;
+
 // Inverts the same isometric transform used by the passive radar camera
 // outline.  It reads no legacy radar region or tactical input state. Failure
 // is strongly transactional: destinationGrid is left unchanged.
@@ -116,13 +141,15 @@ ResolveFullEngineCoopClientPresentationRadarGrid(
 // Resolves actor occupancy only from the same committed snapshot that drew the
 // passive presentation. Exact identities are preserved, and canonical
 // assignment order provides a deterministic tie-break when actors share a
-// grid. Both helpers leave output untouched when there is no eligible hit.
+// grid. Only actors on that level count: a roof is another place than the tile
+// below it. Both helpers leave output untouched when there is no eligible hit.
 bool ResolveFullEngineCoopClientAssignedActorAtGrid(
 	const TacticalWorldSnapshot& snapshot,
 	const TacticalEntityId* assignedActors,
 	std::size_t assignedActorCount,
 	TacticalEntityId preferredActor,
 	std::int32_t grid,
+	std::int8_t level,
 	TacticalEntityId& output) noexcept;
 
 bool ResolveFullEngineCoopClientHostileActorAtGrid(
@@ -130,6 +157,7 @@ bool ResolveFullEngineCoopClientHostileActorAtGrid(
 	TacticalEntityId selectedActor,
 	TacticalEntityId preferredTarget,
 	std::int32_t grid,
+	std::int8_t level,
 	TacticalEntityId& output) noexcept;
 
 #endif

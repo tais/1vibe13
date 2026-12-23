@@ -99,6 +99,21 @@ int main()
 	input.lookCursor = true;
 	input.overExitGrid = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Look, "stock's look cursor shows while L is up");
+	// The Talk button's cursor: over nobody plain, over somebody red, also with
+	// the merc's panel up; over the panel itself the arrow.
+	input = OverTheMap();
+	input.talkCursor = true;
+	input.overExitGrid = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::TalkNobody, "the Talk button's cursor over nobody");
+	input.inventoryOpen = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::TalkNobody, "the merc's panel does not take it away");
+	input.overTalkTarget = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Talk, "over somebody to talk to it is the red one");
+	input.overViewport = false;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "over the panel stock's arrow");
+	input.inventoryOpen = false;
+	input.edge = FullEngineCoopClientEdge::South;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "no exit arrows while the talk cursor is up");
 	// 11.16: stock's hand over the items at the merc's feet; the OK hand in
 	// turn-based combat. Stock looks for items before interactive tiles.
 	input = OverTheMap();

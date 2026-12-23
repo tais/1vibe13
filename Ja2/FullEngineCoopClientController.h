@@ -114,9 +114,10 @@ public:
 	TacticalEntityId attackTarget() const noexcept { return attackTarget_; }
 	// Fire targeting at a tile instead of an actor (suppression, an enemy heard
 	// but not seen): a world tile with no hostile under the action cursor.
-	bool selectAttackTile(const FullEngineCoopClientControllerView& view, std::int32_t grid) noexcept;
+	bool selectAttackTile(const FullEngineCoopClientControllerView& view, std::int32_t grid, std::int8_t level) noexcept;
 	bool attackTileSelected() const noexcept { return targetingAttack_ && attackTileGrid_ >= 0; }
 	std::int32_t attackTileGrid() const noexcept { return attackTileGrid_; }
+	std::int8_t attackTileLevel() const noexcept { return attackTileLevel_; }
 	FullEngineCoopClientIntentRequest submitFireAtTile(const FullEngineCoopClientControllerView& view) noexcept;
 	std::uint8_t attackAimTime() const noexcept { return attackAimTime_; }
 
@@ -135,7 +136,7 @@ public:
 	// A lock on an actor or a tile keeps the action cursor; a new lock starts
 	// at stock's first aim level (REFINE_AIM_1, 0).
 	bool lockAttackTarget(const FullEngineCoopClientControllerView& view, TacticalEntityId target) noexcept;
-	bool lockAttackTile(const FullEngineCoopClientControllerView& view, std::int32_t grid) noexcept;
+	bool lockAttackTile(const FullEngineCoopClientControllerView& view, std::int32_t grid, std::int8_t level) noexcept;
 	void clearAttackLock() noexcept;
 	bool attackLocked() const noexcept { return targetingAttack_ && (attackTarget_.valid() || attackTileGrid_ >= 0); }
 	// Stock's right-click on a locked target: one more aim level up to
@@ -446,6 +447,7 @@ private:
 	bool targetingAttack_ = false;
 	bool meleeTargeting_ = false;
 	std::int32_t attackTileGrid_ = -1;
+	std::int8_t attackTileLevel_ = 0;
 	TacticalEntityId doorActor_{};
 	std::uint64_t doorWorldEpoch_ = 0;
 	std::int32_t selectedDoorBaseGrid_ = -1;
