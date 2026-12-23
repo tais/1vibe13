@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "TacticalActorBattleSounds.h"
 #include "TacticalActorAnimationTransitions.h"
 #include "TacticalActorRouteExecution.h"
@@ -466,6 +467,30 @@ static void NoteDedicatedAiProgress( const TacticalActor& actor )
 		gtTimeSinceMercAIStart = noted = time(0);
 }
 
+// One line about somebody the AI gives up on (stock's "Aborting AI deadlock"):
+// everybody waited half a minute for them, and only their state says why.
+static void NoteDedicatedAiDeadlock( const TacticalActor& actor )
+{
+	const TacticalActor* const target = actor.targeting().targetId() == NOBODY ? nullptr :
+		GetJa2SoldierRepository().resolve( actor.targeting().targetId().i );
+	std::printf( "[dedicated] ai gave up: actor=%u action=%d data=%d grid=%d final=%d next=%d path=%u/%u ap=%d breath=%d "
+		"animation=%u pendingAnimation=%u direction=%d desired=%d noAP=%u reason=%u collapsed=%u pendingAction=%u "
+		"flags=0x%x combatActions=%u bullets=%u item=%u target=%u targetGrid=%d targetAnimation=%u targetLife=%d\n",
+		unsigned( actor.identity().id().i ), int( actor.aiPlanning().action() ), int( actor.aiPlanning().actionData() ),
+		int( actor.position().gridNo() ), int( actor.pathing().finalDestinationGrid() ), int( actor.pathing().destinationGrid() ),
+		unsigned( actor.pathing().pathIndex() ), unsigned( actor.pathing().pathSize() ),
+		int( actor.actionPoints().current() ), int( actor.vitals().breath() ),
+		unsigned( actor.animationPlayback().state() ), unsigned( actor.animationIntent().pendingAnimation() ),
+		int( actor.position().direction() ), int( actor.pathing().desiredDirection() ),
+		unsigned( actor.movement().outOfActionPoints() ), unsigned( actor.movement().stopReason() ),
+		unsigned( actor.collapseState().collapsed() ), unsigned( actor.pendingAction().action() ),
+		unsigned( actor.status().flags() ), unsigned( GetJa2PendingTacticalCombatActions() ), unsigned( guiNumBullets ),
+		unsigned( actor.inventory()[HANDPOS].usItem ), unsigned( actor.targeting().targetId().i ),
+		target ? int( target->position().gridNo() ) : -1, target ? unsigned( target->animationPlayback().state() ) : 0u,
+		target ? int( target->vitals().health() ) : 0 );
+	std::fflush( stdout );
+}
+
 void HandleSoldierAI( TacticalActor *pSoldier ) // FIXME - this function is named inappropriately
 {
 	// ATE
@@ -779,6 +804,8 @@ void HandleSoldierAI( TacticalActor *pSoldier ) // FIXME - this function is name
 #ifdef JA2BETAVERSION
 				ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_ERROR, L"Aborting AI deadlock for %d. Please sent DEBUG.TXT file and SAVE.", pSoldier->identity().id().i );
 #endif
+				if ( gfDedicatedServer )
+					NoteDedicatedAiDeadlock( *pSoldier );
 				EndAIDeadlock();
 				if ( !(pSoldier->status().flags() & SOLDIER_UNDERAICONTROL) )
 				{
