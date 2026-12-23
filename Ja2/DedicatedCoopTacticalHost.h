@@ -406,9 +406,9 @@ public:
 	bool endWorld() noexcept;
 
 	// Server-originated (System) interrupt pass for one eligible merc whose
-	// owner is offline, against the live interrupt grant. No peer receipt: the
+	// owner is offline or idle, against the live interrupt grant. No peer receipt: the
 	// result is uncorrelated. False when no live grant/context allows it.
-	bool passInterruptForOfflineOwner(TacticalEntityId actor) noexcept;
+	bool passInterruptForAbsentOwner(TacticalEntityId actor) noexcept;
 
 	// Server-originated (System) end of the players' turn when no merc of either
 	// player can act: every order names a merc who can, End Turn too. False when

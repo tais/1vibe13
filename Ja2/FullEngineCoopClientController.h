@@ -316,6 +316,10 @@ public:
 		const FullEngineCoopClientControllerView& view) const noexcept;
 	FullEngineCoopClientIntentRequest endTurn(
 		const FullEngineCoopClientControllerView& view) const noexcept;
+	// The live interrupt's serial while none of this player's mercs may act in
+	// it and nothing holds the player's orders; otherwise 0.
+	std::uint64_t teammatesInterrupt(
+		const FullEngineCoopClientControllerView& view) const noexcept;
 	FullEngineCoopClientIntentRequest reload(
 		const FullEngineCoopClientControllerView& view) const noexcept;
 	// The stock weapon-mode cycle for the selected merc's hand weapon, against

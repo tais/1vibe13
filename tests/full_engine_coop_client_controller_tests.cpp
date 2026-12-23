@@ -955,6 +955,10 @@ void TestInterruptSelectsTheMercsOfThisPlayerInTurn()
 	controller.synchronize(View(others, assigned));
 	CHECK(controller.selectedActor() == (TacticalEntityId{2, 1}) && !controller.endTurn(View(others, assigned)),
 		"the last one stays selected while another player's mercs decide");
+	CHECK(controller.teammatesInterrupt(View(others, assigned)) == 44, "whose interrupt it is");
+	CHECK(!controller.teammatesInterrupt(View(secondLeft, assigned)) && !controller.teammatesInterrupt(View(normal, assigned)) &&
+		!controller.teammatesInterrupt(View(others, assigned, 9)) && !controller.teammatesInterrupt(View(others, assigned, 0, true)),
+		"not this player's own, none at all, or with an order under way");
 	controller.synchronize(View(normal, assigned));
 	CHECK(!controller.interruptFocusDue() && controller.selectedActor() == (TacticalEntityId{2, 1}),
 		"after the interrupt the camera is left alone");

@@ -17,6 +17,7 @@
 #include "DedicatedCoopBattleNotice.h"
 #include "TacticalInterruptHost.h"
 #include "Quests.h"
+#include "CoopIdleWatch.h"
 #include "CoopOfflineInterruptGuard.h"
 #include "CoopStallWatch.h"
 #include "DedicatedCoopNativePrompt.h"
@@ -968,6 +969,15 @@ struct DedicatedCoopRuntime::Impl
 		if (captured.phase != CoopSession::CoopCampaignPhase::Strategic || !captured.gamePaused || captured.compressionActive)
 			playerPaused = false;
 		captured.playerPaused = playerPaused;
+		// A leader who has sent nothing for a minute on the map may lose the time
+		// controls to another ready player.
+		const auto& led = campaignStatusLedger.value();
+		const bool leads = captured.phase == CoopSession::CoopCampaignPhase::Strategic && count >= 2 &&
+			std::find(ready.begin(), ready.begin() + count, led.timeLeader) != ready.begin() + count;
+		timeLeaderWatch.observe(leads ? led.leadershipRevision : 0, timeLeaderRequests, Clock::now());
+		captured.timeLeaderIdle = timeLeaderWatch.idle(Clock::now());
+		captured.interruptUnanswered = captured.phase == CoopSession::CoopCampaignPhase::Tactical &&
+			interruptWatch.idle(Clock::now());
 		const bool arrivalCaptured = sceneFirst || arrivalDecisions.captureObservation(captured.arrival);
 		if (!arrivalCaptured || !campaignStatusLedger.observe(captured, ready.data(), count))
 		{
@@ -1781,12 +1791,58 @@ struct DedicatedCoopRuntime::Impl
 		if (step != Step::PassNow) return;
 		for (std::size_t i = 0; i < count; ++i)
 		{
-			const bool submitted = tactical->host.passInterruptForOfflineOwner(stalled[i]);
+			const bool submitted = tactical->host.passInterruptForAbsentOwner(stalled[i]);
 			std::printf("[dedicated] interrupt passed for an offline player: serial=%llu; actor=%u:%u; submitted=%u\n",
 				static_cast<unsigned long long>(interrupt.serial), unsigned(stalled[i].slot), unsigned(stalled[i].incarnation),
 				unsigned(submitted));
 		}
 		std::fflush(stdout);
+	}
+
+	// An interrupt that waits for one player alone, who is here: how long they
+	// have sent nothing. The status then lets the other player end the wait.
+	void watchInterruptPlayer() noexcept
+	{
+		const auto interrupt = CaptureJa2TacticalInterruptProjection();
+		const std::uint64_t active = interrupt.phase == Ja2TacticalInterruptPhase::Active ? interrupt.serial : 0;
+		CoopSession::PeerIdentity player{};
+		std::uint64_t sent = 0;
+		bool several = false;
+		for (std::size_t i = 0; active && i < publishedAssignmentCount; ++i)
+		{
+			const auto& assignment = publishedAssignments[i];
+			CoopSession::FullEngineCoopTacticalPeerCommandState state;
+			if (!tactical->server.peerCommandState(assignment.peerIdentity, state) || !state.connected ||
+				!IsJa2TacticalInterruptActorEligible(assignment.actor)) continue;
+			several = several || (!CoopSession::IsZero(player) && player != assignment.peerIdentity);
+			player = assignment.peerIdentity;
+			sent = state.nextExpectedCommandId;
+		}
+		interruptWatch.observe(CoopSession::IsZero(player) || several ? 0 : active, sent, Clock::now());
+	}
+
+	// The other player lets such an interrupt pass: the pass the server gives an
+	// offline player's mercs, for every merc it still waits for.
+	CoopSession::CoopCampaignActionNativeResult passIdleInterrupt(const CoopSession::PeerIdentity& requester,
+		std::uint64_t serial) noexcept
+	{
+		using Outcome = CoopSession::CoopCampaignActionOutcome;
+		const auto interrupt = CaptureJa2TacticalInterruptProjection();
+		if (interrupt.phase != Ja2TacticalInterruptPhase::Active || interrupt.serial != serial ||
+			!interruptWatch.idle(Clock::now())) return {Outcome::NativeRejected, 1};
+		std::size_t passed = 0;
+		for (std::size_t i = 0; i < publishedAssignmentCount; ++i)
+		{
+			const auto& assignment = publishedAssignments[i];
+			if (assignment.peerIdentity == requester || !IsJa2TacticalInterruptActorEligible(assignment.actor)) continue;
+			if (!tactical->host.passInterruptForAbsentOwner(assignment.actor)) return {Outcome::NativeRejected, 2};
+			++passed;
+		}
+		if (!passed) return {Outcome::NativeRejected, 3};
+		std::printf("[dedicated] interrupt passed for an idle player: serial=%llu; mercs=%zu\n",
+			static_cast<unsigned long long>(serial), passed);
+		std::fflush(stdout);
+		return {Outcome::Applied, 0};
 	}
 
 	// A stop while a box with a single button is open: a battle's outcome, a lost
@@ -1831,7 +1887,7 @@ struct DedicatedCoopRuntime::Impl
 	}
 
 	// The leader hands the time controls to the other ready player; a claimer
-	// takes them while the leader is offline (the policy already decided which).
+	// takes them while the leader is offline or idle (the policy already decided which).
 	CoopSession::CoopCampaignActionNativeResult transferTimeLead(const CoopSession::PeerIdentity& requester) noexcept
 	{
 		using Outcome = CoopSession::CoopCampaignActionOutcome;
@@ -1898,6 +1954,8 @@ struct DedicatedCoopRuntime::Impl
 					return transferTimeLead(message.peerIdentity);
 				if (accepted.action == CoopSession::CoopCampaignAction::HandOverMerc)
 					return handOverMerc(message.peerIdentity, accepted.decision);
+				if (accepted.action == CoopSession::CoopCampaignAction::PassIdleInterrupt)
+					return passIdleInterrupt(message.peerIdentity, accepted.decision);
 				return applyCampaignAction(accepted, runtime);
 			});
 		if (fatal) return false;
@@ -2088,6 +2146,10 @@ struct DedicatedCoopRuntime::Impl
 		CoopSession::FullEngineCoopCampaignInboundMessage message;
 		while (tactical->listener.popCampaignInbound(message))
 		{
+			using Inbound = CoopSession::FullEngineCoopCampaignInboundKind;
+			if (message.peerIdentity == campaignStatusLedger.value().timeLeader &&
+				(message.kind == Inbound::TravelPreviewRequest || message.kind == Inbound::HireRequest ||
+				 message.kind == Inbound::ActionRequest || message.kind == Inbound::TimeRequest)) ++timeLeaderRequests;
 			if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::PreviewRequest)
 			{
 				answerTacticalPreview(message, previewed, previewedCount);
@@ -3156,6 +3218,7 @@ struct DedicatedCoopRuntime::Impl
 			!stageCurrentWorld(*publication.snapshot, assignmentsDeferred))
 			return false;
 		if (tactical->server.worldActive() && !assignmentsDeferred) passInterruptsForOfflineOwners();
+		if (tactical->server.worldActive() && !assignmentsDeferred) watchInterruptPlayer();
 		if (tactical->server.worldActive()) endTurnWhenNobodyCanAct();
 		if (assignmentsDeferred)
 		{
@@ -3375,6 +3438,9 @@ struct DedicatedCoopRuntime::Impl
 	std::array<CoopSession::CoopTacticalActorAssignment,
 		CoopSession::MaximumCoopTacticalAssignments> publishedAssignments{};
 	CoopSession::CoopOfflineInterruptGuard offlineInterrupt{OfflineInterruptGrace};
+	// A player who is here but does nothing (CoopIdleWatch.h).
+	CoopSession::CoopIdleWatch interruptWatch, timeLeaderWatch;
+	std::uint64_t timeLeaderRequests = 0;
 	std::chrono::seconds checkpointInterval{300};
 	std::chrono::seconds autosaveInterval{600};
 	Clock::time_point lastCheckpoint{};

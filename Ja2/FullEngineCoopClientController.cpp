@@ -946,6 +946,16 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::endTurn(
 	return request(view, CoopSession::EndTurnTacticalIntent{});
 }
 
+std::uint64_t FullEngineCoopClientController::teammatesInterrupt(
+	const FullEngineCoopClientControllerView& view) const noexcept
+{
+	if (!ValidView(view) || view.resynchronizing || view.outstandingCommandId != 0 || inventoryOpen_) return 0;
+	const TacticalTurnSnapshot& turn = view.snapshot->turn();
+	return turn.turnBased && turn.inCombat && !turn.commandsBlocked &&
+		turn.interruptPhase == TacticalInterruptPhase::Active && !FirstInterruptActor(view).valid()
+		? turn.interruptSerial : 0;
+}
+
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::reload(
 	const FullEngineCoopClientControllerView& view) const noexcept
 {

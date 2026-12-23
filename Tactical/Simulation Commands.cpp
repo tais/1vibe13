@@ -5787,7 +5787,6 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			std::is_same<Command, ReloadWeaponCommand>::value ||
 			std::is_same<Command,
 				AuthoritativeDoorOpenCloseCommand>::value ||
-			std::is_same<Command, PassInterruptCommand>::value ||
 			std::is_same<Command, BeginFirstAidCommand>::value ||
 			std::is_same<Command, SwapInventorySlotsCommand>::value ||
 			std::is_same<Command, TransferInventoryItemCommand>::value ||
@@ -5938,6 +5937,8 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			if constexpr (
 				std::is_same<Command, PassInterruptCommand>::value)
 			{
+				// It has its own rule for who may send it: the server itself passes
+				// for a merc whose owner is offline or idle.
 				return IsStructurallyValidPassInterruptCommand(value)
 					? SimulationCommandDomainError::None
 					: SimulationCommandDomainError::InvalidInterruptPrecondition;

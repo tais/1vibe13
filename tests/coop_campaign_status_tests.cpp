@@ -82,6 +82,33 @@ void TestCodec()
 			"semantic corruption rejected without replacing committed observation");
 	}
 }
+// A player who is here but does nothing: two bits beside the won campaign's.
+// They change what the other player may do, not the time state, so an order
+// under way stays good.
+void TestIdlePlayer()
+{
+	auto s = Sample();
+	s.phase = CoopCampaignPhase::Strategic;
+	auto idle = s; idle.timeLeaderIdle = true;
+	CoopCampaignStatusBytes bytes{};
+	CoopCampaignStatus out;
+	CHECK(EncodeCoopCampaignStatus(idle, bytes) && bytes[126] == 2 && DecodeCoopCampaignStatus(bytes.data(), bytes.size(), out) &&
+		SameCoopCampaignStatus(idle, out) && out.timeLeaderIdle && !out.interruptUnanswered && !out.campaignComplete,
+		"the idle leader travels");
+	CHECK(!SameCoopCampaignStatus(idle, s) && SameCoopCampaignTimeState(idle, s), "a new status, not a new time state");
+	auto complete = idle; complete.campaignComplete = true;
+	CHECK(EncodeCoopCampaignStatus(complete, bytes) && bytes[126] == 3, "beside the won campaign");
+	bytes[126] = 8;
+	CHECK(!DecodeCoopCampaignStatus(bytes.data(), bytes.size(), out), "an unknown bit is refused");
+	auto offline = idle; offline.timeLeaderReady = false;
+	auto battle = idle; battle.phase = CoopCampaignPhase::Tactical;
+	CHECK(!ValidCoopCampaignStatus(offline) && !ValidCoopCampaignStatus(battle), "only a leader who is here, on the map");
+	battle.timeLeaderIdle = false; battle.interruptUnanswered = true;
+	CHECK(EncodeCoopCampaignStatus(battle, bytes) && bytes[126] == 4 && DecodeCoopCampaignStatus(bytes.data(), bytes.size(), out) &&
+		SameCoopCampaignStatus(battle, out) && out.interruptUnanswered, "the unanswered interrupt travels");
+	battle.phase = CoopCampaignPhase::Strategic;
+	CHECK(!ValidCoopCampaignStatus(battle), "only in a sector");
+}
 // S5c: the player's pause travels in byte 30's bit 32, only on the paused,
 // stopped strategic map, and is part of the time-control state.
 void TestPlayerPause()
@@ -545,4 +572,4 @@ void TestSurrenderObservation()
 }
 
 }
-int main() { TestBattleNoticeObservation(); TestMilitiaBattleNotice();  TestCodec(); TestPlayerPause(); TestSecuredSector(); TestSurrenderObservation(); TestLedger(); TestText(); TestArrivalCodecAndText(); TestArrivalLedger(); return failures ? 1 : 0; }
+int main() { TestBattleNoticeObservation(); TestMilitiaBattleNotice();  TestCodec(); TestPlayerPause(); TestIdlePlayer(); TestSecuredSector(); TestSurrenderObservation(); TestLedger(); TestText(); TestArrivalCodecAndText(); TestArrivalLedger(); return failures ? 1 : 0; }

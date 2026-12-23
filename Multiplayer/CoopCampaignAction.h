@@ -24,7 +24,7 @@ enum class CoopCampaignAction : std::uint8_t
 	// destinationX is the length (1 = one day, 2 = one week, 3 = two weeks).
 	ExtendContract = 15, DismissMerc = 16,
 	// The time controls: the leader hands them to another ready player, or a
-	// ready player takes them while the leader is offline. Carries no fields.
+	// ready player takes them while the leader is offline or idle. Carries no fields.
 	TransferTimeLead = 17,
 	// The stock "militia in neighbouring sectors can help" question of a
 	// pending battle: call them in, or fight without them. Decision = arrival.
@@ -45,7 +45,10 @@ enum class CoopCampaignAction : std::uint8_t
 	// Stock's "coordinate a simultaneous arrival?" question of a squad that
 	// reached hostiles while others are on their way there: wait and arrive
 	// together, or attack alone now. Decision = arrival.
-	AcceptCoordination = 24, DeclineCoordination = 25
+	AcceptCoordination = 24, DeclineCoordination = 25,
+	// Lets an interrupt pass whose only remaining player has sent nothing for a
+	// minute (interruptUnanswered). Decision = the interrupt's serial.
+	PassIdleInterrupt = 26
 };
 enum class CoopCampaignActionOutcome : std::uint8_t
 {
@@ -78,7 +81,7 @@ using CoopCampaignActionResultBytes = std::array<std::uint8_t, CoopCampaignActio
 
 inline bool ValidCoopCampaignAction(CoopCampaignAction action) noexcept
 {
-	return action >= CoopCampaignAction::Travel && action <= CoopCampaignAction::DeclineCoordination;
+	return action >= CoopCampaignAction::Travel && action <= CoopCampaignAction::PassIdleInterrupt;
 }
 inline bool ValidCoopCampaignActionRequest(const CoopCampaignActionRequest& request) noexcept
 {
@@ -223,6 +226,9 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 	if (request.action == CoopCampaignAction::SkipMeanwhile)
 		return status.meanwhile.id && request.decision == status.meanwhile.id ? Outcome::Applied : Outcome::Stale;
 	if (status.meanwhile.id) return Outcome::Unavailable;
+	if (request.action == CoopCampaignAction::PassIdleInterrupt)
+		return status.phase == CoopCampaignPhase::Tactical && status.interruptUnanswered && !status.surrenderOffer &&
+			!status.battleNotice.id ? Outcome::Applied : Outcome::Unavailable;
 	// Any ready player may end peaceful play in a secured sector, exactly like
 	// ordering shared travel. Pending battle decisions keep the sector open.
 	if (request.action == CoopCampaignAction::ReturnToMap)
@@ -364,9 +370,9 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 		worldlessStrategic);
 	if (outcome != CoopCampaignActionOutcome::Applied || request.action != CoopCampaignAction::TransferTimeLead) return outcome;
 	// The leader may hand the controls to another ready player; anyone else may
-	// take them only while the leader is not ready (offline or retired).
+	// take them only while the leader is not ready (offline or retired) or idle.
 	if (peer == status.timeLeader) return status.readyPeers >= 2 ? outcome : CoopCampaignActionOutcome::Unavailable;
-	return status.timeLeaderReady ? CoopCampaignActionOutcome::Unauthorized : outcome;
+	return status.timeLeaderReady && !status.timeLeaderIdle ? CoopCampaignActionOutcome::Unauthorized : outcome;
 }
 }
 #endif

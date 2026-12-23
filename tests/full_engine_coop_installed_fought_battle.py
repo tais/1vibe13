@@ -13,7 +13,10 @@ With --stop-at-turn, --stop-after-a-death or --stop-in-real-time it is also
 stopped once during the fight, which it saves; a new server resumes that battle, both clients come back,
 and the players fight on from there.
 With --items-on-the-way it ends early instead: a merc sent farther than their
-points reach changes what they hold on the next turn, still on the way.
+points reach changes what they hold on the next turn, still on the way. With
+--idle-player it ends at the first interrupt that is one player's alone: that
+player does nothing, and after a minute the other one's D lets it pass. With
+--player-gone that player quits, and the server lets it pass by itself.
 Orders go through the client's normal controller; this is not physical OS input
 or pixels.
 """
@@ -26,7 +29,7 @@ import time
 from full_engine_coop_installed_battle_resume import (
     RUN_ROOT_SOURCES, battle_view, resume_battle, stop_and_save_battle,
 )
-from full_engine_coop_installed_campaign import checkpoint_record, qualification_guard
+from full_engine_coop_installed_campaign import checkpoint_record, qualification_guard, query
 from full_engine_coop_installed_inventory import HAND, _candidate, _inventories
 from full_engine_coop_installed_movement import _Probe, _states
 from full_engine_coop_installed_npc_dialogue import answer as answer_talk, conversations
@@ -64,6 +67,10 @@ LOCKPICK, PICK_TRIES, KICKS_FIRST = 3, 4, 4     # its lock pick, tried after so 
 UNTRAP = 8              # and its hand that disarms a trap
 HURT = 45               # below this a merc leaves a trapped door alone
 DOOR_AGAIN = 8          # parts of the sector searched before a door that stayed shut is tried again
+IDLE_SECONDS = 60       # CoopIdlePlayerGrace: how long an interrupt waits for a player who does nothing
+GONE_SECONDS = 30       # OfflineInterruptGrace: how long it waits for one who is disconnected
+LENT_SECONDS = 45       # OfflineLendGrace: after this the other player gets that player's mercs, and could pass
+IDLE_LINE = "Press D to let it pass."
 INTERRUPT_SECONDS = 180 # one interrupt open for this long: nobody can end it
 PATIENCE = 2            # turns without a shot before anyone walks closer: the enemy usually comes
 FAR_WALK = 25           # tiles; more than a turn's points
@@ -88,6 +95,10 @@ def parse_arguments(argv=None):
                        help="the same the first time the battle drops back to real time")
     pause.add_argument("--items-on-the-way", action="store_true",
                        help="only check that a merc halted on the way may change what they hold")
+    pause.add_argument("--idle-player", action="store_true",
+                       help="only check that a player who does nothing in an interrupt holds the other for a minute at most")
+    pause.add_argument("--player-gone", action="store_true",
+                       help="only check that the server lets the interrupt of a player who quits pass by itself")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
@@ -224,6 +235,8 @@ class Fight:
         self.columns = 1
         self.stop_when = None       # a check on the state: run() returns there once, with no outcome yet
         self.talk_checked = 0.0     # when the talk panel was last looked at
+        self.idle_player = False    # the next interrupt of one player alone is left to wait
+        self.leave = None           # or that player quits: ends their client and gives the guard for the rest
 
     def resume(self, probes, guard, server):
         """Fight on against a server that resumed this battle."""
@@ -555,6 +568,11 @@ class Fight:
         if any(state["commands_blocked"] for state in states):   # a shot or a line of somebody's; no order counts yet
             time.sleep(0.05)
             return
+        waiting = [sender for sender, state in enumerate(states)
+                   if any(merc["interrupt_eligible"] for merc in own_mercs(state))]
+        if (self.idle_player or self.leave) and len(waiting) == 1 and not any(entry[0] == serial for entry in self.passed):
+            (self.quit_in if self.leave else self.wait_out)(serial, waiting[0])
+            return
         for sender, state in enumerate(states):
             for merc in own_mercs(state):
                 if not merc["interrupt_eligible"] or (serial, key(merc)) in self.passed:
@@ -568,6 +586,72 @@ class Fight:
                 else:
                     time.sleep(0.1)
                 return
+
+    def quit_in(self, serial, gone):
+        """The player `gone` quits during interrupt `serial`: the server passes it before their mercs are lent out."""
+        guard, other = self.leave(gone), 1 - gone
+        left = time.monotonic()
+        while time.monotonic() - left < LENT_SECONDS:
+            state = _states([self.probes[other]], self.answer_by, guard)[0]
+            if state["interrupt_phase"] != 2 or state["interrupt_serial"] != serial:
+                break
+            time.sleep(0.2)
+        else:
+            raise SmokeFailure(f"interrupt {serial} still waits for a player who quit {LENT_SECONDS} s ago")
+        waited = time.monotonic() - left
+        if waited < GONE_SECONDS - 5 or "[dedicated] interrupt passed for an offline player:" not in log_text(self.server):
+            raise SmokeFailure(f"the interrupt ended after {waited:.0f} s, but not through the server's pass")
+        self.record["gone"] = {"interrupt": serial, "player": gone, "waited": round(waited)}
+        self.leave = None
+        self.record["outcome"] = "one player quit"
+
+    def wait_out(self, serial, idle):
+        """The player `idle` does nothing with interrupt `serial`: the other one's D ends it, but not in the first minute."""
+        other = 1 - idle
+
+        def unanswered():
+            return [query(probe, "CAMPAIGN", "campaign", self.answer_by, self.guard).get("interrupt_unanswered")
+                    for probe in self.probes]
+
+        def press():
+            reply = self.probes[other].receive(self.probes[other].send("TACTICAL_KEY", "D"), ("tactical_key", "error"),
+                                               self.answer_by, self.guard)
+            if not reply.get("queued"):
+                raise SmokeFailure(f"D was not queued: {reply}")
+
+        def open_still():
+            state = _states(self.probes, self.answer_by, self.guard)[other]
+            return state["interrupt_phase"] == 2 and state["interrupt_serial"] == serial
+
+        seen = time.monotonic()
+        if unanswered() != [False, False]:
+            raise SmokeFailure("the server gives the interrupt up at once")
+        press()                     # too early: nothing may happen
+        while unanswered() != [True, True]:
+            if not open_still():
+                raise SmokeFailure(f"interrupt {serial} ended after {time.monotonic() - seen:.0f} s with nobody passing it")
+            if time.monotonic() - seen > IDLE_SECONDS + 15:
+                raise SmokeFailure(f"the server still waits for the idle player after {time.monotonic() - seen:.0f} s")
+            time.sleep(0.5)
+        waited = time.monotonic() - seen
+        if waited < IDLE_SECONDS - 5:
+            raise SmokeFailure(f"the player had only {waited:.0f} s")
+        time.sleep(1)
+        told = [json.dumps(probe.receive(probe.send("MESSAGES"), ("messages", "error"), self.answer_by, self.guard)).count(IDLE_LINE)
+                for probe in self.probes]
+        if not told[other] or told[idle]:
+            raise SmokeFailure(f"the line about D shows {told} times for the players; {other} waits for {idle}")
+        press()
+        until = time.monotonic() + 20
+        while open_still():
+            if time.monotonic() > until:
+                raise SmokeFailure(f"D did not end interrupt {serial}")
+            time.sleep(0.1)
+        if "[dedicated] interrupt passed for an idle player:" not in log_text(self.server):
+            raise SmokeFailure("the interrupt ended, but not through the server's pass for the idle player")
+        self.record["idle"] = {"interrupt": serial, "idle_player": idle, "waited": round(waited), "told": told}
+        self.idle_player = False
+        self.stop_when = lambda state, record: True
 
     def play_turn(self, states):
         turn = states[0]["turn_serial"]
@@ -586,6 +670,8 @@ class Fight:
 
     def run(self):
         while time.monotonic() < self.deadline:
+            if "gone" in self.record:
+                return self.record
             if self.won():
                 self.record["outcome"] = "won"
                 return self.record
@@ -741,6 +827,28 @@ def main(argv=None):
             evidence["passed"] = True
             print(f"PASS: a merc sent from {seen['from']} to {seen['to']} and halted at {seen['halted_at']} changed what "
                   f"they hold and changed it back on the next turn.", flush=True)
+            return 0
+        if args.player_gone:
+            def leave(index):
+                supervisor.stop(clients[index], expected_exit=0, timeout_seconds=30)
+                return qualification_guard(server, [clients[1 - index]])
+            fight.leave = leave
+            fight.run()
+            if "gone" not in battle:
+                raise SmokeFailure(f"the battle ended without an interrupt of one player alone: {json.dumps(battle)}")
+            evidence["passed"] = True
+            print(f"PASS: one player quit during interrupt {battle['gone']['interrupt']}; the server let it pass after "
+                  f"{battle['gone']['waited']} s.", flush=True)
+            return 0
+        if args.idle_player:
+            fight.idle_player = True
+            fight.run()
+            if "idle" not in battle:
+                raise SmokeFailure(f"the battle ended without an interrupt of one player alone: {json.dumps(battle)}")
+            idle = evidence["idle"] = battle["idle"]
+            evidence["passed"] = True
+            print(f"PASS: one player did nothing with interrupt {idle['interrupt']}; after {idle['waited']} s the other was "
+                  f"told, and their D let it pass (an earlier D had done nothing).", flush=True)
             return 0
         if args.stop_at_turn or args.stop_after_a_death or args.stop_in_real_time:
             fight.stop_when = stop_in_turn(args.stop_at_turn) if args.stop_at_turn else \

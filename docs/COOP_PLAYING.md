@@ -84,15 +84,15 @@ the game.
 - **Each merc belongs to one player,** who gives the orders. To give a merc to the other player, select them and
   press Alt+J. A merc you hire goes to the player with the fewest.
 - **When a player drops out,** the other one gets their mercs after 45 seconds, until they are back.
-- **When a player only walks away,** with the game still running, the other one can get stuck: nobody else can let
-  that player's interrupts pass or take over the time controls. Closing the absent player's game solves both.
+- **When a player only walks away,** with the game still running, the other one waits a minute at most. Then a message
+  says that D lets the absent player's interrupt pass, and a click on the time controls offers to take them over.
 - **A talk belongs to the player who started it.** The game waits for both of you until it is closed. If that player
   does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
   with the talk.
 - **Money is shared,** and so are the big decisions. Either player can answer them: a battle, militia
   reinforcements, a surrender offer.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
-  disconnected, the other one can take them over with a click on the time controls.
+  disconnected, or has done nothing for a minute, the other one can take them over with a click on the time controls.
 - **In a battle you share the turn.** Move your mercs at the same time; the turn ends when a player ends it.
 - **Cutscenes are skipped,** but what they change in the campaign still happens.
 

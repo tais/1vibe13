@@ -11,6 +11,9 @@ Two clients win the starter battle (seeded) and return to the map.
 3. The new leader's client quits. The remaining player's click on the speed
    text offers to take the time controls over; YES makes that player the
    leader again.
+With --idle the leader starts the clock and then does nothing, with the game
+open. A minute later the other player's click offers to take the time controls
+over; YES does, and the clock stops.
 Seeded victory only; queued Screen input, not physical OS input or painted
 pixels.
 """
@@ -20,7 +23,9 @@ from pathlib import Path
 import tempfile
 import time
 
-from full_engine_coop_installed_campaign import qualification_guard, query, validate_campaign, wait_ui
+from full_engine_coop_installed_campaign import (
+    map_key, qualification_guard, query, validate_campaign, wait_ui,
+)
 from full_engine_coop_installed_cursor import click
 from full_engine_coop_installed_contracts import press_run, ready_campaigns
 from full_engine_coop_installed_exit_grid import seed_victory, wait_count
@@ -40,6 +45,8 @@ TRANSFER_TIME_LEAD = 17
 HELD = "The other player holds the time controls."
 HAND_OVER = "Hand the time controls to the other player?"
 TAKE_OVER = "The player holding the time controls is offline. Take them over?"
+TAKE_OVER_IDLE = "The player holding the time controls has done nothing for a minute. Take them over?"
+IDLE_SECONDS = 60       # CoopIdlePlayerGrace
 
 
 def parse_arguments(argv=None):
@@ -48,6 +55,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
     parser.add_argument("--timeout-seconds", type=float, default=300)
+    parser.add_argument("--idle", action="store_true", help="the leader stays and does nothing")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
@@ -183,6 +191,43 @@ def take_over(probe, guard, timeout, evidence):
                              "leader_revision": [before["leader_revision"], after["leader_revision"]]}
 
 
+def take_over_idle(probes, guard, timeout, evidence):
+    """--idle: the leader does nothing for a minute; the other player's click and YES then make that player the leader."""
+    deadline = time.monotonic() + timeout
+    before = ready_campaigns(probes, guard, deadline)
+    leader = leader_index(before)
+    if leader is None or before[0].get("leader_idle"):
+        raise SmokeFailure("exactly one client must hold the time controls, and not be idle yet")
+    other, started = 1 - leader, time.monotonic()
+    # The leader starts the clock at its slowest and walks away: the minute counts from there.
+    time.sleep(10)
+    map_key(probes[leader], guard, deadline, "PLUS")
+    pressed = time.monotonic()
+    campaign_of(probes[other], guard, deadline, lambda value: value["compression_active"], "the clock running")
+    campaign_of(probes[other], guard, deadline, lambda value: value.get("leader_idle"), "the time leader idle")
+    waited = time.monotonic() - pressed
+    if not IDLE_SECONDS - 5 <= waited <= IDLE_SECONDS + 15:
+        raise SmokeFailure(f"the leader was idle {waited:.0f} s after their last click")
+    now = ready_campaigns(probes, guard, deadline)
+    if not now[other]["leader_ready"] or now[other]["leader_revision"] != before[other]["leader_revision"]:
+        raise SmokeFailure("the time controls changed hands by themselves")
+    ui = wait_ui(probes[other], deadline, guard, lambda v: v["ready"] and v["enabled"] and not v["action_pending"])
+    earlier = (ui["action_result"] or {}).get("request_id", 0)
+    speed = panel_point(probes[other], guard, deadline, "speed")
+    click(probes[other], guard, deadline, *speed, "LEFT")
+    box = time_box(probes[other], guard, deadline, TAKE_OVER_IDLE, 2)
+    click(probes[other], guard, deadline, *middle(box["button"]), "LEFT")
+    receipt = answered(probes[other], guard, deadline, earlier, "the take-over")
+    after = campaign_of(probes[other], guard, deadline, lambda value: value["local_leader"] and value["leader_ready"] and
+                        value["leader_revision"] > before[other]["leader_revision"], "this player leading time")
+    if after.get("leader_idle") or after["compression_active"]:
+        raise SmokeFailure(f"the new leader counts as idle at once, or the clock runs on: {after}")
+    campaign_of(probes[leader], guard, deadline, lambda value: not value["local_leader"], "the idle player without the time controls")
+    evidence["take_over_idle"] = {"waited": round(waited), "from_start": round(pressed - started), "text": box["text"],
+                                  "receipt": receipt}
+    return round(waited)
+
+
 def main(argv=None):
     args = parse_arguments(argv)
     fixture, client_exe = (path.resolve(strict=True) for path in (args.fixture_executable, args.client_executable))
@@ -226,6 +271,14 @@ def main(argv=None):
         probes = [_Probe(client) for client in clients]
 
         holder_box(probes, guard, timeout, evidence)
+        if args.idle:
+            waited = take_over_idle(probes, guard, timeout, evidence)
+            for client in clients:
+                supervisor.stop(client, expected_exit=0, timeout_seconds=30)
+            evidence["passed"] = True
+            print(f"PASS: the leader started the clock and did nothing for {waited} s; the other player's click on the speed "
+                  f"text then offered the time controls, and YES moved them and stopped the clock.", flush=True)
+            return 0
         new, after = hand_over(probes, guard, timeout, evidence)
         start = after[0]["world_seconds"]
         press_run(probes[new], guard, 0, evidence)

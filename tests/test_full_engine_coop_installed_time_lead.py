@@ -10,6 +10,10 @@ class TimeLeadProbeTests(unittest.TestCase):
         self.assertIsNone(time_lead.leader_index([{"local_leader": True}, {"local_leader": True}]))
         self.assertIsNone(time_lead.leader_index([{"local_leader": False}, {"local_leader": False}]))
 
+    def test_arguments(self):
+        self.assertFalse(time_lead.parse_arguments([]).idle)
+        self.assertTrue(time_lead.parse_arguments(["--idle"]).idle)
+
 
 if __name__ == "__main__":
     unittest.main()

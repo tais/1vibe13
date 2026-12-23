@@ -1522,6 +1522,46 @@ void ScreenFeedback(const wchar_t* format, const wchar_t* name) noexcept
 	BeginUiMessage(text.data());
 }
 
+// The interrupt of a teammate who is here but has done nothing for a minute, as
+// the server sees it (interruptUnanswered); otherwise 0.
+std::uint64_t IdleTeammatesInterrupt(const FullEngineCoopClientControllerView& view) noexcept
+{
+	auto& runtime = GetFullEngineCoopClientRuntime();
+	CoopSession::CoopCampaignStatus status;
+	bool leader = false;
+	return runtime.campaignStatus(status, leader) && status.interruptUnanswered && !runtime.selfRetirementPending() &&
+		!runtime.retired() ? Controller.teammatesInterrupt(view) : 0;
+}
+
+// Says once per interrupt that D now ends the wait.
+std::uint64_t IdleInterruptTold = 0;
+void AnnounceIdleInterrupt(const FullEngineCoopClientControllerView& view) noexcept
+{
+	const std::uint64_t serial = IdleTeammatesInterrupt(view);
+	if (serial == 0 || serial == IdleInterruptTold) return;
+	IdleInterruptTold = serial;
+	ScreenFeedback(L"Your teammate has done nothing with this interrupt for a minute. Press D to let it pass.", nullptr);
+}
+
+// Stock's D and its End Turn button: the players' turn, this player's
+// interrupt or, after that minute, the teammate's.
+void EndTurnOrInterrupt(FullEngineCoopClientControllerView& view) noexcept
+{
+	auto& runtime = GetFullEngineCoopClientRuntime();
+	const std::uint64_t serial = IdleTeammatesInterrupt(view);
+	if (serial == 0 || CampaignRequestPending(runtime))
+	{
+		(void)Submit(Controller.endTurn(view), view);
+		return;
+	}
+	CoopSession::CoopCampaignActionRequest request;
+	request.action = CoopSession::CoopCampaignAction::PassIdleInterrupt;
+	request.decision = serial;
+	LastSendResult = runtime.requestCampaignAction(request);
+	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
+	LastSendWorldGeneration = 0;
+}
+
 // Slice 8, part 5 (D2 c): with the strip gone, a refusal the player can act
 // on shows once through ScreenFeedback, where stock shows its own refusals.
 // The pure line decides which receipts and words; the mark keeps it once.
@@ -2737,7 +2777,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				continue;
 			if (click.kind == FullEngineCoopClientPresentationClickKind::EndTurn)
 			{
-				(void)Submit(Controller.endTurn(view), view);
+				EndTurnOrInterrupt(view);
 				continue;
 			}
 			if (click.kind ==
@@ -3093,7 +3133,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			// Stock D ends the players' turn, or passes this player's interrupt.
 			case 'd':
 			case 'D':
-				(void)Submit(Controller.endTurn(view), view);
+				EndTurnOrInterrupt(view);
 				break;
 			case 'j':
 			case 'J':
@@ -4085,6 +4125,8 @@ void RenderMapTimeLead() noexcept
 	FullEngineCoopClientMapAssignMessageView message;
 	message.text = MapTimeLead.box() == Box::Held ? L"The other player holds the time controls."
 		: MapTimeLead.box() == Box::TakeOver ? L"The player holding the time controls is offline. Take them over?"
+		: MapTimeLead.box() == Box::TakeOverIdle
+			? L"The player holding the time controls has done nothing for a minute. Take them over?"
 		: L"Hand the time controls to the other player?";
 	message.ok = pMessageStrings[MapTimeLead.question() ? MSG_YES : MSG_OK];
 	message.no = MapTimeLead.question() ? pMessageStrings[MSG_NO] : nullptr;
@@ -6852,6 +6894,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (!talking) RefreshActionCursor(presentation, view);
 	RefreshDoorMenu(presentation, view);
 	RefreshReceiptRefusal(presentation);
+	AnnounceIdleInterrupt(ControllerView(presentation));
 	RefreshItemWalk(presentation, view);
 	RefreshAidWalk(presentation, view);
 	RefreshExitWalk(presentation);

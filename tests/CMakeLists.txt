@@ -190,6 +190,13 @@ target_include_directories(coop_offline_interrupt_guard_tests PRIVATE
 target_compile_features(coop_offline_interrupt_guard_tests PRIVATE cxx_std_17)
 add_test(NAME coop_offline_interrupt_guard COMMAND coop_offline_interrupt_guard_tests)
 
+add_executable(coop_idle_watch_tests
+  coop_idle_watch_tests.cpp)
+target_include_directories(coop_idle_watch_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_idle_watch_tests PRIVATE cxx_std_17)
+add_test(NAME coop_idle_watch COMMAND coop_idle_watch_tests)
+
 add_executable(coop_secured_sector_stop_tests
   coop_secured_sector_stop_tests.cpp)
 target_include_directories(coop_secured_sector_stop_tests PRIVATE

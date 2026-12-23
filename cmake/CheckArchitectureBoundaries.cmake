@@ -5870,7 +5870,7 @@ endif()
 
 # Time leadership moves only by an explicit request: the leader hands the
 # controls to another ready player, anyone else takes them only while the
-# leader is not ready, and every move is a new leadership and control revision
+# leader is not ready or has sent nothing for a minute, and every move is a new leadership and control revision
 # that leaves the clock paused for the new leader.
 require_ordered_fragments(coop_assignment_policy_source
   "Time-lead transfers must name nothing and be decided per requesting peer"
@@ -5879,7 +5879,7 @@ require_ordered_fragments(coop_assignment_policy_source
   "if (request.action == CoopCampaignAction::TransferTimeLead) return Outcome::Applied;"
   "if (outcome != CoopCampaignActionOutcome::Applied || request.action != CoopCampaignAction::TransferTimeLead) return outcome;"
   "if (peer == status.timeLeader) return status.readyPeers >= 2 ? outcome : CoopCampaignActionOutcome::Unavailable;"
-  "return status.timeLeaderReady ? CoopCampaignActionOutcome::Unauthorized : outcome;")
+  "return status.timeLeaderReady && !status.timeLeaderIdle ? CoopCampaignActionOutcome::Unauthorized : outcome;")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignStatus.h" coop_time_lead_status_source)
 require_ordered_fragments(coop_time_lead_status_source
   "A time-lead transfer must be a new leadership and control revision"
@@ -6135,10 +6135,28 @@ require_ordered_fragments(coop_conversation_runtime_source
   "if (!online && IsJa2TacticalInterruptActorEligible(assignment.actor)) stalled[count++] = assignment.actor;"
   "const Step step = offlineInterrupt.observe(active, count, Clock::now());"
   "if (step != Step::PassNow) return;"
-  "tactical->host.passInterruptForOfflineOwner(stalled[i]);")
+  "tactical->host.passInterruptForAbsentOwner(stalled[i]);")
+# A player who is here but sends nothing holds an interrupt or the time controls
+# for a minute at most. The server alone times it; the other player asks.
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopIdleWatch.h" coop_idle_watch_source)
+require_ordered_fragments(coop_idle_watch_source
+  "An idle player must get a whole minute, again after anything they send"
+  "inline constexpr auto CoopIdlePlayerGrace = std::chrono::seconds(60);"
+  "if (subject == subject_ && activity == activity_) return;"
+  "since_ = now;"
+  "return subject_ != 0 && now - since_ >= CoopIdlePlayerGrace;")
+require_ordered_fragments(coop_conversation_runtime_source
+  "The server must time idle players itself and let only another player's request end the wait"
+  "timeLeaderWatch.observe(leads ? led.leadershipRevision : 0, timeLeaderRequests, Clock::now());"
+  "captured.timeLeaderIdle = timeLeaderWatch.idle(Clock::now());"
+  "interruptWatch.observe(CoopSession::IsZero(player) || several ? 0 : active, sent, Clock::now());"
+  "interrupt.serial != serial ||"
+  "!interruptWatch.idle(Clock::now())) return {Outcome::NativeRejected, 1};"
+  "if (assignment.peerIdentity == requester || !IsJa2TacticalInterruptActorEligible(assignment.actor)) continue;"
+  "return passIdleInterrupt(message.peerIdentity, accepted.decision);")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTacticalHost.cpp" coop_offline_interrupt_host_source)
 extract_brace_bounded_slice(coop_offline_interrupt_host_source
-  "bool DedicatedCoopTacticalHost::passInterruptForOfflineOwner(TacticalEntityId actor) noexcept"
+  "bool DedicatedCoopTacticalHost::passInterruptForAbsentOwner(TacticalEntityId actor) noexcept"
   coop_offline_interrupt_host "Cannot bound the server-originated interrupt pass")
 require_ordered_fragments(coop_offline_interrupt_host
   "The server-originated pass must target the live grant and be a System command"
@@ -7109,7 +7127,7 @@ require_ordered_fragments(coop_stock_keys_screen_source
   "(void)Submit(Controller.cycleWeaponMode(view), view);"
   "(void)Submit(Controller.toggleStealth(view), view);"
   "case 'd':"
-  "(void)Submit(Controller.endTurn(view), view);")
+  "EndTurnOrInterrupt(view);")
 extract_bounded_slice(coop_stock_keys_screen_source
   "// Stock's tactical keys (Turn Based Input.cpp, 11.3)."
   "std::array<wchar_t,32> CampaignProfileLabel("
@@ -8687,12 +8705,12 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_time_lead_scr
 file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_client.cpp" coop_time_lead_driver_source)
 require_ordered_fragments(coop_time_lead_model_source
   "The boxes on the time controls must ask what the time leader's state calls for (S5d)"
-  "enum class Box : std::uint8_t { None, Held, TakeOver, HandOver };"
+  "enum class Box : std::uint8_t { None, Held, TakeOver, TakeOverIdle, HandOver };"
   "if (localLeader || !eligible(status, usable)) return false;"
   "if (!localLeader || !eligible(status, usable)) return false;"
   "if (CoopSession::IsZero(status.timeLeader)) return Box::None;"
   "if (localLeader) return status.timeLeaderReady && status.readyPeers >= 2 ? Box::HandOver : Box::None;"
-  "return status.timeLeaderReady ? Box::Held : Box::TakeOver;")
+  "return !status.timeLeaderReady ? Box::TakeOver : status.timeLeaderIdle ? Box::TakeOverIdle : Box::Held;")
 require_ordered_fragments(coop_time_lead_screen_source
   "The co-op Screen must draw stock's boxes on the time controls in stock's box with stock's buttons (S5d)"
   "message.text = MapTimeLead.box() == Box::Held ? L\"The other player holds the time controls.\""
@@ -9709,7 +9727,7 @@ file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignAction.h" coop_map_edge_action
 require_ordered_fragments(coop_map_edge_action_source
   "ExitSector must name the exact group and the sector across one edge"
   "ExitSector = 21"
-  "action <= CoopCampaignAction::DeclineCoordination"
+  "action <= CoopCampaignAction::PassIdleInterrupt"
   "if (request.action == CoopCampaignAction::ExitSector)"
   "return request.decision && request.group.valid() && ValidCoopCampaignSector(request.destinationX, request.destinationY);"
   "if (request.action == CoopCampaignAction::ExitSector)"
@@ -9889,7 +9907,7 @@ require_ordered_fragments(coop_auto_bandage_status_source
   "(!value.autoBandage || (value.phase == CoopCampaignPhase::Tactical && value.securedSector));"
   "a.autoBandage == b.autoBandage;"
   "bytes[127] = value.autoBandage ? 1 : 0;"
-  "if (bytes[126] > 1 || bytes[127] > 1) return false;"
+  "if ((bytes[126] & ~7u) || bytes[127] > 1) return false;"
   "for (std::size_t i = 128; i < CoopCampaignStatusWireSize; ++i) if (bytes[i]) return false;"
   "value.autoBandage = bytes[127] != 0;")
 require_ordered_fragments(client_return_to_map_input_source
@@ -11340,10 +11358,12 @@ require_ordered_fragments(coop_turn_banner_resolver
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_turn_banner_screen)
 require_ordered_fragments(coop_turn_banner_screen
   "The end-turn button must submit the same EndTurn as stock's D key"
-  "if (click.kind == FullEngineCoopClientPresentationClickKind::EndTurn)"
+  "void EndTurnOrInterrupt(FullEngineCoopClientControllerView& view) noexcept"
   "(void)Submit(Controller.endTurn(view), view);"
+  "if (click.kind == FullEngineCoopClientPresentationClickKind::EndTurn)"
+  "EndTurnOrInterrupt(view);"
   "case 'd':"
-  "(void)Submit(Controller.endTurn(view), view);")
+  "EndTurnOrInterrupt(view);")
 
 # 10.2: a native message box on the dedicated server gets the answer of an
 # explicit table of stock callbacks (set as the box's handled value, as the
@@ -52547,7 +52567,7 @@ require_ordered_fragments(dedicated_live_runtime_code "The runtime must give bot
   "result == Code::Failed ? Outcome::Failed")
 foreach(wall2_wire IN ITEMS
     "Multiplayer/CoopCampaignAction.h|AcceptCoordination = 24, DeclineCoordination = 25"
-    "Multiplayer/CoopCampaignAction.h|action <= CoopCampaignAction::DeclineCoordination;"
+    "Multiplayer/CoopCampaignAction.h|action <= CoopCampaignAction::PassIdleInterrupt;"
     "Multiplayer/CoopCampaignAction.h|return arrival.kind == CoopCampaignArrivalKind::CoordinateAttack && arrival.stage == CoopCampaignArrivalStage::Pending"
     "Multiplayer/CoopCampaignArrival.h|inline constexpr std::uint8_t CoopCampaignBloodcatLairCode = 7;"
     "Multiplayer/CoopCampaignArrival.h|(value.severalSquads && value.kind != CoopCampaignArrivalKind::CoordinateAttack)"

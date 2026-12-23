@@ -877,7 +877,7 @@ bool DedicatedCoopTacticalHost::ready() const noexcept
 		turn.worldGeneration != 0 && turn.turnSerial != 0;
 }
 
-bool DedicatedCoopTacticalHost::passInterruptForOfflineOwner(TacticalEntityId actor) noexcept
+bool DedicatedCoopTacticalHost::passInterruptForAbsentOwner(TacticalEntityId actor) noexcept
 {
 	if (liveState_ == nullptr || commands_ == nullptr || !liveState_->onMainThread() || operationActive_ ||
 		campaignPackageId_.empty() || !liveState_->dedicatedCoopActive() ||

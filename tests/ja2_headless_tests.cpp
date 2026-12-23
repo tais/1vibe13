@@ -11422,6 +11422,20 @@ int main( int argc, char** argv )
 				SimulationCommand{ mismatchedReplicatedStop } ) ==
 					SimulationCommandDomainError::InvalidReplicatedPosition,
 			"replicated STOP requires coherent grid and world coordinates" );
+		const auto passBy = [&]( SimulationCommandSource source, TacticalCommandAuthorityPolicy authority ) {
+			return ValidateSimulationCommandDomain( SimulationCommand{ PassInterruptCommand{
+				actor, 1, 1, source, authority } } );
+		};
+		CHECK(
+			passBy( SimulationCommandSource::System, TacticalCommandAuthorityPolicy::DedicatedCoop ) ==
+				SimulationCommandDomainError::None &&
+			passBy( SimulationCommandSource::NetworkPeer, TacticalCommandAuthorityPolicy::DedicatedCoop ) ==
+				SimulationCommandDomainError::None &&
+			passBy( SimulationCommandSource::LocalPlayer, TacticalCommandAuthorityPolicy::DedicatedCoop ) ==
+				SimulationCommandDomainError::InvalidInterruptPrecondition &&
+			passBy( SimulationCommandSource::System, TacticalCommandAuthorityPolicy::Legacy ) ==
+				SimulationCommandDomainError::InvalidInterruptPrecondition,
+			"the server may pass an interrupt for a merc whose owner is away" );
 		CHECK(
 			ValidateSimulationCommandDomain( validMove ) ==
 				SimulationCommandDomainError::None &&

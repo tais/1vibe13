@@ -13893,3 +13893,24 @@ account or books something else has open), `coop_tactical_authority`, `coop_inve
 `full_engine_coop_client_presentation_inventory`. Installed: `full_engine_coop_installed_containers.py --mode money`.
 
 Left: taking money out of the account (stock's button with nothing held).
+
+### A player who walks away with the game open
+
+An interrupt belongs to the player whose merc may act, and the time controls to one player. The server passed an interrupt
+for a disconnected player, and let the other one take the controls over. A player who was connected but did nothing held
+the other up for as long as that lasted.
+- **One minute:** the server alone times it (`CoopIdleWatch`). Anything that player sends starts the minute again, and so
+  does the next interrupt or a new holder of the controls. An interrupt that waits for more than one player is not timed.
+- **Nothing happens by itself:** the server only says that the minute is over (two bits in the campaign status). The other
+  player then decides. In a sector a message says that D lets the interrupt pass (`PassIdleInterrupt`, which names the
+  interrupt, so a late D never passes the next one). On the map a click on the time controls asks whether to take them over.
+- **Taking over stops the clock,** as every hand-over does.
+
+**A fault this brought up:** the server's own pass never worked, not for a disconnected player either (phase 0.4). It was put in
+the queue, but `ValidateSimulationCommandDomain` refused it there: its general check lets only a player send an order under
+co-op's rules. `PassInterruptCommand` has a check of its own, which allows the server, and now only that one counts. So far
+the interrupt of a player who was gone ended only because their mercs were lent to the other one after 45 seconds.
+
+Tests: `ja2_headless` (who may pass, seen to fail without the change), `coop_idle_watch`, `coop_campaign_status`, `coop_campaign_action`, `full_engine_coop_client_campaign_action_input`
+and `full_engine_coop_client_controller`. Installed: `full_engine_coop_installed_time_lead.py --idle`, and
+`full_engine_coop_installed_fought_battle.py` with `--idle-player` and with `--player-gone`.

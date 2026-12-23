@@ -11,7 +11,8 @@
 // (the mask over them calls TellPlayerWhyHeCantCompressTime, which shows an
 // OK box). In co-op one player, the time leader, holds them:
 // - another player's click on them opens stock's OK box saying so or, while
-//   the leader is offline, stock's YES/NO box offering to take them over;
+//   the leader is offline or has done nothing for a minute, stock's YES/NO box
+//   offering to take them over;
 // - the leader's right click on the clock, a button stock leaves free, asks in
 //   stock's YES/NO box whether to hand them to the other player.
 // YES sends the transfer; the server decides who may (transferTimeLead). The
@@ -20,7 +21,7 @@
 class FullEngineCoopClientMapTimeLead
 {
 public:
-	enum class Box : std::uint8_t { None, Held, TakeOver, HandOver };
+	enum class Box : std::uint8_t { None, Held, TakeOver, TakeOverIdle, HandOver };
 
 	// A left click on a time control by a player who does not lead time.
 	bool clickControl(const CoopSession::CoopCampaignStatus& status, bool localLeader, bool usable) noexcept
@@ -59,7 +60,7 @@ public:
 	}
 	Box box() const noexcept { return box_; }
 	bool shown() const noexcept { return box_ != Box::None; }
-	bool question() const noexcept { return box_ == Box::TakeOver || box_ == Box::HandOver; }
+	bool question() const noexcept { return box_ != Box::None && box_ != Box::Held; }
 	void close() noexcept { box_ = Box::None; }
 
 private:
@@ -71,12 +72,12 @@ private:
 	}
 	// The box a click asks for: the leader hands over only with another player
 	// ready; another player sees who holds them, or takes them while the leader
-	// is offline.
+	// is offline or, as the server sees it, idle.
 	static Box expected(const CoopSession::CoopCampaignStatus& status, bool localLeader) noexcept
 	{
 		if (CoopSession::IsZero(status.timeLeader)) return Box::None;
 		if (localLeader) return status.timeLeaderReady && status.readyPeers >= 2 ? Box::HandOver : Box::None;
-		return status.timeLeaderReady ? Box::Held : Box::TakeOver;
+		return !status.timeLeaderReady ? Box::TakeOver : status.timeLeaderIdle ? Box::TakeOverIdle : Box::Held;
 	}
 	bool open(Box box, const CoopSession::CoopCampaignStatus& status) noexcept
 	{

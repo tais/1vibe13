@@ -444,6 +444,9 @@ void ReplyCampaign(std::uint64_t request) noexcept
 			status.campaignComplete ? "true" : "false", status.autoBandage ? "true" : "false");
 		// The player's pause (S5c): stock's "Game Paused" box stands.
 		std::printf(",\"player_paused\":%s", status.playerPaused ? "true" : "false");
+		// A player who is here but does nothing, as the server sees it.
+		std::printf(",\"leader_idle\":%s,\"interrupt_unanswered\":%s", status.timeLeaderIdle ? "true" : "false",
+			status.interruptUnanswered ? "true" : "false");
 	}
 	std::fputs("}", stdout);
 	FlushReply();
