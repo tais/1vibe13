@@ -212,6 +212,9 @@ BOOLEAN CheckAndHandleUnloadingOfCurrentWorld();
 BOOLEAN UnloadCurrentWorldForDedicatedCoopPostCombatReturn();
 
 BOOLEAN UnloadCurrentWorldForDedicatedCoopPeacefulReturn();
+// The same for a battle the players' last squad walked out of: nobody of theirs
+// is left in it and the enemies keep the sector.
+BOOLEAN UnloadCurrentWorldForDedicatedCoopRetreat();
 // number of SAM sites under player control
 INT32 GetNumberOfSAMSitesUnderPlayerControl( void );
 

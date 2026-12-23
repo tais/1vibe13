@@ -520,11 +520,13 @@ const CoopSession::CoopCampaignGroup* SelectedMercGroup(const CoopSession::CoopC
 	return nullptr;
 }
 
+std::uint64_t BattleToWalkOutOf(const CoopSession::CoopCampaignStatus& status) noexcept;
+
 // M (stock's map key) asks and a separate Enter confirms the shared return
 // from a secured sector; a click on an exit grid (stock's exit arrows, 11.5)
 // or on stock's exit arrow at a map edge (1.3: ArmEdge names the sector
-// across that edge) opens stock's exit menu, whose OK takes it (11.26). True
-// when a request went to the server.
+// across that edge) opens stock's exit menu, whose OK takes it (11.26), out of
+// a battle too. True when a request went to the server.
 bool HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UINT32 eventKind,
 	std::uint8_t edgeX = 0, std::uint8_t edgeY = 0, std::uint8_t edge = 0) noexcept
 {
@@ -541,7 +543,7 @@ bool HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UI
 	const auto request = ReturnToMapInput.handle(mapped, eventKind == KEY_DOWN, eventKind == KEY_UP,
 		observed ? &status : nullptr, observed ? &groups : nullptr,
 		!runtime.selfRetirementPending() && !runtime.retired(), actionPending || timePending || hirePending, selectedGroup,
-		edgeX, edgeY, edge);
+		edgeX, edgeY, edge, observed ? BattleToWalkOutOf(status) : 0);
 	if (!request) return false;
 	LastSendResult = runtime.requestCampaignAction(*request);
 	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
@@ -635,6 +637,7 @@ bool TacticalBoxDrawn = false;
 FullEngineCoopClientSectorExitMenu ExitMenu;
 std::int32_t ExitMenuTile = -1;
 bool ExitMenuLoads = true;
+bool ExitMenuOthersStay = false;
 bool ExitMenuDrawn = false;
 bool ExitConfirmArrows = false;
 std::int32_t ExitConfirmX = 0, ExitConfirmY = 0;
@@ -802,7 +805,8 @@ void SynchronizeTacticalBox() noexcept
 // Stock's "Exiting Sector" menu as co-op offers it: the squad leaves whole,
 // so the squad's radio button is on and the selected merc's off and
 // disabled, and the check box stands locked to where the squad goes, as
-// stock's AllMoveAction locks it for an all-squad move.
+// stock's AllMoveAction locks it for an all-squad move. A squad that walks out
+// of a battle others fight on in leaves it off: nobody goes to the map then.
 bool RenderExitMenu() noexcept
 {
 	if (!FullEngineCoopClientMapAssignReady()) return false;
@@ -811,7 +815,7 @@ bool RenderExitMenu() noexcept
 	menu.title = TacticalStr[EXIT_GUI_TITLE_STR];
 	menu.options = {TacticalStr[EXIT_GUI_SELECTED_MERC_STR], TacticalStr[EXIT_GUI_ALL_MERCS_IN_SQUAD_STR],
 		TacticalStr[ExitMenuLoads ? EXIT_GUI_GOTO_SECTOR_STR : EXIT_GUI_GOTO_MAP_STR]};
-	menu.on = {false, true, true};
+	menu.on = {false, true, !ExitMenuOthersStay};
 	menu.enabled = {false, true, false};
 	// AllRegionMoveCallback: the squad's words light while the mouse is in its region.
 	const std::int32_t under = ExitMenu.optionAt(static_cast<std::int32_t>(gusMouseXPos),
@@ -1513,7 +1517,8 @@ bool ExitGridAt(const FullEngineCoopClientPresentationView& presentation, std::i
 // (GridNoNearSectorExitEdge, which SoldierOKForSectorExit uses); the edge of
 // the world and a barrier cannot be crossed on foot (the static SectorInfo
 // every process loads at start, read as stock's GetSectorMvtTimeForGroup
-// does). Only in a secured sector; the server decides.
+// does). In a battle the unconscious stay behind and the rest walk out on the
+// players' own turn (or in real time). The server decides.
 struct EdgeExit
 {
 	FullEngineCoopClientEdge edge = FullEngineCoopClientEdge::None;
@@ -1522,9 +1527,25 @@ struct EdgeExit
 	// A town crossing: stock's five minutes (GetSectorMvtTimeForGroup), which
 	// enters the sector across at once; any other goes to the map.
 	bool town = false;
+	// A battle that goes on without the squad: others of the players' stay.
+	bool othersStay = false;
 	StrategicGroupId group{};
 	std::uint8_t x = 0, y = 0;     // the sector across that edge
 };
+
+// The world of the battle a squad may walk out of now, or 0: the sector is not
+// won, and it is the players' turn or real time.
+std::uint64_t BattleToWalkOutOf(const CoopSession::CoopCampaignStatus& status) noexcept
+{
+	FullEngineCoopClientPresentationView view;
+	if (status.phase != CoopSession::CoopCampaignPhase::Tactical || status.securedSector ||
+		!GetFullEngineCoopClientRuntime().presentationView(view) || view.snapshot == nullptr) return 0;
+	const TacticalActorSnapshot* const merc = view.snapshot->find(Controller.selectedActor());
+	const TacticalTurnSnapshot& turn = view.snapshot->turn();
+	if (merc == nullptr || turn.interruptPhase != TacticalInterruptPhase::None ||
+		(turn.turnBased && turn.inCombat && turn.activeTeam != merc->team)) return 0;
+	return view.state.worldGeneration;
+}
 
 EdgeExit EdgeExitAt(std::int32_t mouseX, std::int32_t mouseY) noexcept
 {
@@ -1551,9 +1572,9 @@ EdgeExit EdgeExitAt(std::int32_t mouseX, std::int32_t mouseY) noexcept
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups;
 	bool leader = false;
-	if (!runtime.campaignStatus(status, leader) || !runtime.campaignGroups(groups) ||
-		!FullEngineCoopClientReturnToMapInput::available(&status, &groups))
-		return {};
+	if (!runtime.campaignStatus(status, leader) || !runtime.campaignGroups(groups)) return {};
+	const bool retreats = FullEngineCoopClientReturnToMapInput::retreatAvailable(&status, &groups, BattleToWalkOutOf(status));
+	if (!retreats && !FullEngineCoopClientReturnToMapInput::available(&status, &groups)) return {};
 	const CoopSession::CoopCampaignGroup* const group = SelectedMercGroup(groups);
 	if (group == nullptr || group->betweenSectors || group->vehicle) return result;
 	result.group = group->id;
@@ -1566,22 +1587,33 @@ EdgeExit EdgeExitAt(std::int32_t mouseX, std::int32_t mouseY) noexcept
 		x >= 1 && x <= 16 && y >= 1 && y <= 16;
 	const UINT8 terrain = onMap ? SectorInfo[SECTOR(group->x, group->y)].ubTraversability[move] : EDGEOFWORLD;
 	result.impassable = !onMap || terrain == EDGEOFWORLD || terrain == GROUNDBARRIER;
-	result.town = onMap && terrain == TOWN;
+	result.town = onMap && terrain == TOWN && !retreats; // a retreat always goes by the map
 	result.x = onMap ? static_cast<std::uint8_t>(x) : 0;
 	result.y = onMap ? static_cast<std::uint8_t>(y) : 0;
 	bool everyone = group->memberCount != 0;
+	std::size_t leaving = 0, living = 0;
 	for (std::size_t m = 0; m < group->memberCount; ++m)
 	{
 		const std::size_t index = group->firstMember + m;
 		const TacticalActorSnapshot* const member = index < groups.memberCount
 			? presentation.snapshot->find(groups.members[index].actor) : nullptr;
+		// Whoever lies unconscious in a battle stays (stock leaves them out too).
+		if (retreats && member != nullptr && member->life < OKLIFE) continue;
+		++leaving;
 		// Not "near": the Windows headers define near (and far) away.
 		const bool atEdge = member != nullptr && member->level == 0 &&
 			GridNoNearSectorExitEdge(member->grid, static_cast<INT8>(move));
 		everyone = everyone && atEdge;
 		if (member != nullptr && member->id == Controller.selectedActor()) result.selectedNear = atEdge;
 	}
-	result.allowed = !result.impassable && everyone;
+	result.allowed = !result.impassable && everyone && leaving != 0;
+	if (retreats)
+	{
+		const TacticalActorSnapshot* const merc = presentation.snapshot->find(Controller.selectedActor());
+		for (const TacticalActorSnapshot& actor : presentation.snapshot->actors())
+			if (merc != nullptr && actor.team == merc->team && actor.active && actor.inSector && actor.life > 0) ++living;
+		result.othersStay = living > leaving;
+	}
 	return result;
 }
 
@@ -1818,6 +1850,7 @@ void HandleEdgeExitClick(const EdgeExit& edge, std::int32_t mouseX, std::int32_t
 	if (!ReturnToMapInput.edgeArmed()) return;
 	ExitMenuTile = -1;
 	ExitMenuLoads = edge.town;
+	ExitMenuOthersStay = edge.othersStay;
 	ExitConfirmArrows = true;
 	ExitConfirmX = mouseX;
 	ExitConfirmY = mouseY;
@@ -3035,6 +3068,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				{
 					ExitMenuTile = click.grid;
 					ExitMenuLoads = true;
+					ExitMenuOthersStay = false;
 					ExitConfirmArrows = false;
 					continue;
 				}
@@ -7231,12 +7265,15 @@ bool CaptureFullEngineCoopClientReturnToMapControls(FullEngineCoopClientReturnTo
 	CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups;
 	CoopSession::CoopCampaignActionResult action; CoopSession::CoopCampaignTimeResult time; CoopSession::CoopCampaignHireResult hire;
 	bool leader = false, actionPending = false, timePending = false, hirePending = false;
-	if (!runtime.campaignStatus(status, leader) || !runtime.campaignGroups(groups) ||
-		!FullEngineCoopClientReturnToMapInput::available(&status, &groups)) return false;
+	if (!runtime.campaignStatus(status, leader) || !runtime.campaignGroups(groups)) return false;
+	const std::uint64_t battle = BattleToWalkOutOf(status);
+	const bool retreats = FullEngineCoopClientReturnToMapInput::retreatAvailable(&status, &groups, battle);
+	if (!retreats && !FullEngineCoopClientReturnToMapInput::available(&status, &groups)) return false;
+	output.battle = retreats ? battle : 0;
 	(void)runtime.campaignActionFeedback(action, actionPending); (void)runtime.campaignTimeFeedback(time, timePending);
 	(void)runtime.campaignHireFeedback(hire, hirePending);
 	output.pending = actionPending || timePending || hirePending;
-	ReturnToMapInput.synchronize(&status, &groups, !runtime.selfRetirementPending() && !runtime.retired(), output.pending);
+	ReturnToMapInput.synchronize(&status, &groups, !runtime.selfRetirementPending() && !runtime.retired(), output.pending, battle);
 	output.sessionEpoch = status.sessionEpoch; output.controlRevision = status.timeControlRevision;
 	output.groupsRevision = groups.revision; output.securedSector = status.securedSector;
 	output.armed = ReturnToMapInput.armed(); output.enabled = ReturnToMapInput.enabled();

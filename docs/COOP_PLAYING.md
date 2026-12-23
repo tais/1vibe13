@@ -123,6 +123,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Stop a merc | Esc |
 | End the turn, or let an interrupt pass | D |
 | Leave for the next sector | Click at the map's edge, or on the stairs |
+| Retreat from a battle | Bring everyone in the squad who can walk to the map's edge, then click there in your turn |
 | Back to the map | M |
 
 | On the map | |
@@ -137,7 +138,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 ## What is not there yet
 
 - **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight), and no
-  retreat over the map's edge or down the stairs.
+  retreat down the stairs. A retreat over the map's edge leaves the unconscious behind.
 - **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
 - **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and

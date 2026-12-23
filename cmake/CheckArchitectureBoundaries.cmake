@@ -3439,13 +3439,16 @@ require_ordered_fragments(dedicated_live_client_screen_source
   "if (!modal && (event.usEvent == KEY_DOWN || event.usEvent == KEY_UP)")
 require_ordered_fragments(client_return_to_map_input_source
   "Secured-sector exits must stay held-key-safe W/U arms plus a separate Enter for the exact sector and group"
-  "status->phase == CoopSession::CoopCampaignPhase::Tactical && status->securedSector"
+  "status->phase == CoopSession::CoopCampaignPhase::Tactical &&"
   "!status->surrenderOffer && !status->battleNotice.id && !status->meanwhile.id"
-  "sector != sector_ ||"
+  "return inASector(status, groups) && status->securedSector;"
+  "return battle && inASector(status, groups) && !status->securedSector;"
+  "retreats != retreats_ || sector != sector_ ||"
   "(valid && status->autoBandage))"
   "armed_ = false;"
   "exitGroup_ = {};"
   "if (wasHeld || !enabled_) return {};"
+  "if (retreats_ && key != Key::ArmEdge && key != Key::Confirm) return {};"
   "if (key == Key::Arm) { armed_ = true; exitGroup_ = {}; return {}; }"
   "exitGroup_ = observedGroup(*groups, selectedGroup) ? selectedGroup : StrategicGroupId{};"
   "if (key != Key::Confirm) return {};"
@@ -9749,11 +9752,13 @@ require_ordered_fragments(dedicated_live_strategic_map_source
   "if ( !GridNoNearSectorExitEdge( pSoldier->position().gridNo(), bExitDirection ) )")
 require_ordered_fragments(coop_exit_grid_source
   "The map-edge exit must plan with stock's sector-exit rules"
-  "DedicatedCoopExitGridCode PlanDedicatedCoopEdgeTraversal(StrategicGroupId identity,"
+  "DedicatedCoopExitGridCode PlanEdge(StrategicGroupId identity,"
   "const INT32 minutes = GetSectorMvtTimeForGroupWithoutUiCache("
   "if (minutes <= 0) return Code::ImpassableEdge;"
   "if (!SoldierOKForSectorExit(member, static_cast<INT8>(move), 0)) return Code::NotAtEdge;"
-  "plan.edgeTravel = minutes > 5 || NumHostilesInSector(x, y, 0) != 0;"
+  "plan.edgeTravel = plan.retreat || minutes > 5 || NumHostilesInSector(x, y, 0) != 0;"
+  "DedicatedCoopExitGridCode PlanDedicatedCoopEdgeTraversal(StrategicGroupId identity,"
+  "const Code planned = PlanEdge(identity, x, y, plan);"
   "if (accepted.edge != NoDedicatedCoopEdge)"
   "(void)SetInsertionDataFromAdjacentMoveDirection(member, plan.edge, 0);")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_map_edge_runtime_source)
@@ -9767,21 +9772,47 @@ require_ordered_fragments(coop_map_edge_runtime_source
   "const auto relocated = ApplyDedicatedCoopExitGridRelocation(impl_->exitGrid, moved);"
   "WarpGameTime((GetWorldTotalMin() + 5) * 60 - GetWorldTotalSeconds(), WARPTIME_PROCESS_TARGET_TIME_FIRST);"
   "const auto entered = enterSector(moved);")
+require_ordered_fragments(coop_exit_grid_source
+  "A retreat must leave a battle on the players' own turn, through stock's retreat, without the fallen"
+  "GetJa2TacticalCurrentTeam() == gbPlayerNum && CaptureJa2TacticalInterruptState().pending == 0"
+  "(plan.retreat ? !PlayersMayRetreatNow() : IsJa2TacticalCombatActive())"
+  "DedicatedCoopExitGridCode PlanDedicatedCoopBattleRetreat(StrategicGroupId identity,"
+  "DedicatedCoopExitGridCode ApplyDedicatedCoopBattleRetreat("
+  "if (!SameDedicatedCoopExitGridPlan(fresh, plan)) return Code::Changed;"
+  "(void)AddCharacterToUniqueSquad(merc);"
+  "HandleLoyaltyImplicationsOfMercRetreat(RETREAT_TACTICAL_TRAVERSAL, gWorldSectorX, gWorldSectorY, gbWorldSectorZ);"
+  "RetreatGroupToPreviousSector(group);"
+  "if (accepted.retreat) return PlanDedicatedCoopBattleRetreat(")
+require_ordered_fragments(coop_map_edge_runtime_source
+  "The server must take a squad out of the exact battle only once its field is quiet"
+  "if (request.action == Action::RetreatFromSector)"
+  "starterMission != StarterMissionState::Playable || retreatPending ||"
+  "request.decision != observedWorldGeneration"
+  "bool runBattleRetreat() noexcept"
+  "delivered = delivered && !delivery.pending;"
+  "if (left.nobody() && !stopAdmissionForPostCombatReturn()) return true;"
+  "const auto code = ApplyDedicatedCoopBattleRetreat(retreat);"
+  "UnloadCurrentWorldForDedicatedCoopRetreat()"
+  "holdAdmissionAfterWorldDrain = true;"
+  "if (impl_->retreatPending && impl_->runBattleRetreat()) return;")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignAction.h" coop_map_edge_action_source)
 require_ordered_fragments(coop_map_edge_action_source
   "ExitSector must name the exact group and the sector across one edge"
   "ExitSector = 21"
-  "action <= CoopCampaignAction::AnswerNpcNo"
-  "if (request.action == CoopCampaignAction::ExitSector)"
+  "RetreatFromSector = 29"
+  "action <= CoopCampaignAction::RetreatFromSector"
+  "if (request.action == CoopCampaignAction::ExitSector || request.action == CoopCampaignAction::RetreatFromSector)"
   "return request.decision && request.group.valid() && ValidCoopCampaignSector(request.destinationX, request.destinationY);"
-  "if (request.action == CoopCampaignAction::ExitSector)"
+  "if (request.action == CoopCampaignAction::ExitSector || request.action == CoopCampaignAction::RetreatFromSector)"
+  "retreats == (status.securedSector != 0)"
   "return (dx == 0) != (dy == 0) && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1")
 require_ordered_fragments(client_return_to_map_input_source
   "The exit arrow at a map edge must arm and confirm the exact sector across it"
   "enum class Key : unsigned { None, Arm, Confirm, Cancel, ArmExit, ArmEdge, ArmBandage, StopBandage, Count };"
   "if (key == Key::ArmEdge)"
   "const bool across = observedEdge(*groups, selectedGroup, edgeX, edgeY);"
-  "request.action = CoopSession::CoopCampaignAction::ExitSector;"
+  "request.action = retreats_ ? CoopSession::CoopCampaignAction::RetreatFromSector"
+  ": CoopSession::CoopCampaignAction::ExitSector;"
   "request.destinationX = edgeX_; request.destinationY = edgeY_;"
   "return !group.z && (dx == 0) != (dy == 0) && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_map_edge_cursor_source)
@@ -10057,7 +10088,7 @@ require_ordered_fragments(coop_tactical_box_driver_source
   "void PrintBox(const FullEngineCoopClientMapAssignDrawn& drawn) noexcept"
   "PrintAsciiField(\"text\", drawn.message ? drawn.text.data() : L\"\");"
   "void PrintTacticalBox() noexcept { PrintBox(GetFullEngineCoopClientMapAssignDrawn()); }"
-  "void ReplyReturnMapUi(std::uint64_t request) noexcept"
+  "void ReplyReturnMapUi(std::uint64_t request, bool battle) noexcept"
   "PrintTacticalBox();"
   "void ReplyHandOverUi(std::uint64_t request) noexcept"
   "if (ready) PrintTacticalBox();"
@@ -10235,7 +10266,7 @@ require_ordered_fragments(coop_exit_menu_screen_source
   "menu.title = TacticalStr[EXIT_GUI_TITLE_STR];"
   "menu.options = {TacticalStr[EXIT_GUI_SELECTED_MERC_STR], TacticalStr[EXIT_GUI_ALL_MERCS_IN_SQUAD_STR],"
   "TacticalStr[ExitMenuLoads ? EXIT_GUI_GOTO_SECTOR_STR : EXIT_GUI_GOTO_MAP_STR]};"
-  "menu.on = {false, true, true};"
+  "menu.on = {false, true, !ExitMenuOthersStay};"
   "menu.enabled = {false, true, false};"
   "menu.buttons = {TacticalStr[OK_BUTTON_TEXT_STR], TacticalStr[CANCEL_BUTTON_TEXT_STR]};"
   "ExitMenu.render(&menu);"
@@ -10270,7 +10301,7 @@ endforeach()
 require_ordered_fragments(coop_tactical_box_driver_source
   "The test client must report stock's exit menu, its buttons, words and states and the walk on its OK (11.26)"
   "void PrintExitMenu(const FullEngineCoopClientReturnToMapControls& c) noexcept"
-  "void ReplyReturnMapUi(std::uint64_t request) noexcept"
+  "void ReplyReturnMapUi(std::uint64_t request, bool battle) noexcept"
   "PrintTacticalBox();"
   "PrintExitMenu(c);")
 
@@ -52640,7 +52671,7 @@ require_ordered_fragments(dedicated_live_runtime_code "The runtime must give bot
   "result == Code::Failed ? Outcome::Failed")
 foreach(wall2_wire IN ITEMS
     "Multiplayer/CoopCampaignAction.h|AcceptCoordination = 24, DeclineCoordination = 25"
-    "Multiplayer/CoopCampaignAction.h|action <= CoopCampaignAction::AnswerNpcNo;"
+    "Multiplayer/CoopCampaignAction.h|action <= CoopCampaignAction::RetreatFromSector;"
     "Multiplayer/CoopCampaignAction.h|return arrival.kind == CoopCampaignArrivalKind::CoordinateAttack && arrival.stage == CoopCampaignArrivalStage::Pending"
     "Multiplayer/CoopCampaignArrival.h|inline constexpr std::uint8_t CoopCampaignBloodcatLairCode = 7;"
     "Multiplayer/CoopCampaignArrival.h|(value.severalSquads && value.kind != CoopCampaignArrivalKind::CoordinateAttack)"
@@ -53258,7 +53289,7 @@ require_ordered_fragments(coop_turn_start_source
 require_ordered_fragments(coop_undefined_interrupt_source
   "With every merc down the militia must fight on in the sector, not on the autoresolve screen"
   "BOOLEAN CheckForLosingEndOfBattle( )"
-  "if ( DedicatedCoopProcessConfigured() && NumCapableEnemyInSector() > 0 )" "return( FALSE );"
+  "if ( DedicatedCoopProcessConfigured() )" "return( FALSE );"
   "HandlePotentialBringUpAutoresolveToFinishBattle(")
 file(READ "${SOURCE_ROOT}/Tactical/Handle Doors.cpp" coop_door_menu_source)
 require_ordered_fragments(coop_door_menu_source

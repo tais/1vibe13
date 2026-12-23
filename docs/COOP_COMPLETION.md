@@ -13959,3 +13959,34 @@ stale one, the pause before and after), `coop_conversation`, `coop_campaign_stat
 `full_engine_coop_installed_question.py`: a villager asks to be escorted, one player says no, the other says yes the
 second time, and the villager then walks where their player sends them. Not tested on the installed game: the real talks
 that lead to these questions.
+
+### A squad can walk out of a battle
+
+Stock lets a squad leave over the map's edge while enemies are in the sector. Co-op had no way out of a battle other than
+winning, surrendering or losing it. Now the same exit arrow and the same "Exiting Sector" menu work there too.
+- **When:** in real time or in the players' own turn, without an interrupt, over a surface edge that can be crossed on foot.
+  Everyone in the squad who can walk stands near that edge (`SoldierOKForSectorExit`), whichever player they belong to.
+- **Who stays:** the unconscious ones, each in a squad of their own, as stock leaves them; and every other squad. The menu's
+  "Go to Map" is off when somebody stays, because the battle then goes on.
+- **The order** (`RetreatFromSector`) names the squad, the sector across the edge and the battle itself (its world
+  generation), so a late one never touches the next battle.
+- **On the server** it is accepted first and carried out once nothing moves and every answer is delivered. Then stock's own
+  `RetreatGroupToPreviousSector` takes the squad out: it travels to the sector across the edge, also when a peaceful exit
+  would enter that sector at once. Loyalty, the interrogation quest and the mercs' records follow
+  `AllMercsHaveWalkedOffSector`.
+- **When nobody is left,** the enemies keep the sector, five minutes pass as in stock, and both players are back on the map.
+  When only unconscious mercs are left, stock's lost battle follows (captured or killed).
+- **Dropped:** when the players end the turn first, or somebody moves away before it is carried out. The server's log says so;
+  the players get no message.
+
+**Two faults this brought up,** both found by reading and now covered by a native test:
+- A battle lost while a militia fighter lay unconscious stopped the server: stock leaves that fighter to its autoresolve
+  screen, so the sector was never unloaded. They now die with the lost battle, as stock's fallen enemies do.
+- With every merc down, militia who beat the last enemy did not count as a victory: the battle ended as lost, and the
+  unconscious mercs were killed or captured. The militia now win it for them.
+
+Tests: `coop_campaign_action`, `full_engine_coop_client_campaign_action_input`, `native_coop_exit_grid` (the plan, who stays, and
+stock's retreat with native squads) and `native_battle_resolution` (the two faults). Installed:
+`full_engine_coop_installed_retreat.py`: the whole squad leaves (`--mode all`), two leave while another squad fights on
+(`--mode split`), and three leave only an unconscious merc behind (`--mode fallen`). The test host puts them at the edge.
+Not tested on the installed game: a retreat with militia in the sector, and over an edge other than A9's east one.

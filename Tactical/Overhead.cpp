@@ -464,6 +464,7 @@ UINT16   NumEnemyInSectorExceptCreatures();
 UINT16   NumCapableEnemyInSector( );
 
 BOOLEAN KillIncompacitatedEnemyInSector( );
+BOOLEAN KillIncapacitatedMilitiaInSector( );
 BOOLEAN CheckForLosingEndOfBattle( );
 void    EndBattleWithUnconsciousGuysCallback( UINT8 bExitValue );
 UINT16   NumEnemyInSectorNotDeadOrDying( );
@@ -7592,6 +7593,8 @@ BOOLEAN CheckForEndOfBattle( BOOLEAN fAnEnemyRetreated )
 			}
 		}
 
+		if (DedicatedCoopProcessConfigured()) (void)KillIncapacitatedMilitiaInSector();
+
 		BOOLEAN fDefeat = FALSE;
 
 		// sevenfm: determine if we should consider this as defeat
@@ -8566,7 +8569,8 @@ BOOLEAN CheckForLosingEndOfBattle( )
                 // A dedicated co-op server has nobody to click through the autoresolve
                 // screen: the militia fight on here, and the server passes the players'
                 // turns until they win or fall.
-                if ( DedicatedCoopProcessConfigured() && NumCapableEnemyInSector() > 0 )
+                // When they win, nobody is lost: the mercs only lie there.
+                if ( DedicatedCoopProcessConfigured() )
                     return( FALSE );
 
                 // if here, check if we should autoresolve.
@@ -8708,6 +8712,28 @@ BOOLEAN KillIncompacitatedEnemyInSector( )
     return( fReturnVal );
 }
 
+
+// The same for the players' own militia once a battle is lost. Stock hands the
+// fallen to its autoresolve screen, which a dedicated server cannot show: the
+// sector was then never left and the server stopped.
+BOOLEAN KillIncapacitatedMilitiaInSector( )
+{
+    BOOLEAN fReturnVal = FALSE;
+    const BOOLEAN fKilling = gfKillingGuysForLosingBattle;
+    gfKillingGuysForLosingBattle = TRUE; // their deaths do not end the battle again
+    for ( SoldierID cnt = gTacticalStatus.Team[ MILITIA_TEAM ].bFirstID; cnt <= gTacticalStatus.Team[ MILITIA_TEAM ].bLastID; ++cnt )
+    {
+        TacticalActor* const pMilitia = GetJa2SoldierRepository().resolve(cnt);
+        if ( pMilitia && pMilitia->roster().active() && pMilitia->roster().inSector() && pMilitia->roster().side() == gbPlayerNum &&
+             pMilitia->vitals().health() > 0 && pMilitia->vitals().health() < OKLIFE )
+        {
+            TacticalActorDamageResolution::takeDamage(*pMilitia, ANIM_CROUCH, pMilitia->vitals().health(), 100, TAKE_DAMAGE_BLOODLOSS, NOBODY, NOWHERE, 0, TRUE );
+            fReturnVal = TRUE;
+        }
+    }
+    gfKillingGuysForLosingBattle = fKilling;
+    return( fReturnVal );
+}
 
 
 static BOOLEAN AttackOnGroupWitnessed( TacticalActor * pSoldier, TacticalActor * pTarget )

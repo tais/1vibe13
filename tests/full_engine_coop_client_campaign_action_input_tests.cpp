@@ -1174,6 +1174,39 @@ void MapEdgeConfirmation()
 	CHECK(!key(K::ArmEdge, squad, 9, 2, 4) && !input.edgeArmed(), "an underground group cannot arm a map edge");
 }
 
+// The same arrow in a battle the squad may walk out of: only the edge arms, and
+// the confirmation names the battle.
+void RetreatConfirmation()
+{
+	using K = FullEngineCoopClientReturnToMapInput::Key;
+	Fixture f; FullEngineCoopClientReturnToMapInput input;
+	f.status.phase = CoopCampaignPhase::Tactical;
+	const StrategicGroupId squad{1, 10}; // in (9,1)
+	std::uint64_t battle = 88;
+	auto key = [&](K k, StrategicGroupId group = {}, std::uint8_t x = 0, std::uint8_t y = 0, std::uint8_t edge = 0) {
+		const auto answer = input.handle(k, true, false, &f.status, &f.groups, f.enabled, f.pending, group, x, y, edge, battle);
+		(void)input.handle(k, false, true, &f.status, &f.groups, f.enabled, f.pending, {}, 0, 0, 0, battle);
+		return answer; };
+	CHECK(!key(K::Arm) && !input.armed() && !key(K::ArmBandage) && !input.bandageArmed() && !key(K::ArmExit, squad) && !input.exitArmed(),
+		"a battle has no way back to the map, no auto-bandage and no stairs out");
+	CHECK(!key(K::ArmEdge, squad, 11, 1, 2) && !input.edgeArmed(), "a sector two edges away cannot be armed");
+	CHECK(!key(K::ArmEdge, squad, 10, 1, 2) && input.edgeArmed() && input.retreats(), "the exit arrow arms the retreat");
+	const auto answer = key(K::Confirm);
+	CHECK(answer && answer->action == CoopCampaignAction::RetreatFromSector && answer->decision == 88 && answer->group == squad &&
+		answer->destinationX == 10 && answer->destinationY == 1 && !input.edgeArmed(), "it names the battle, the squad and the sector across");
+	(void)key(K::ArmEdge, squad, 10, 1, 2); battle = 0;
+	CHECK(!key(K::Confirm) && !input.edgeArmed() && !input.enabled(), "the enemies' turn takes the question away");
+	battle = 88; (void)key(K::ArmEdge, squad, 10, 1, 2); battle = 89;
+	CHECK(!key(K::Confirm) && !input.edgeArmed(), "another battle is another question");
+	(void)key(K::ArmEdge, squad, 10, 1, 2); f.status.securedSector = 89;
+	CHECK(!key(K::Confirm) && !input.edgeArmed() && !input.retreats(), "so is the won sector, whatever its number");
+	(void)key(K::ArmEdge, squad, 10, 1, 2);
+	const auto peaceful = key(K::Confirm);
+	CHECK(peaceful && peaceful->action == CoopCampaignAction::ExitSector && peaceful->decision == 89, "there the squad leaves peacefully");
+	f.status.securedSector = 0; (void)key(K::ArmEdge, squad, 10, 1, 2); (void)key(K::Cancel);
+	CHECK(!input.edgeArmed(), "Esc disarms the retreat");
+}
+
 // 5.6: stock's Alt+A arms auto-bandage and Enter answers stock's question;
 // while it runs only its stop (stock's Esc) is offered.
 void AutoBandageConfirmation()
@@ -2232,4 +2265,4 @@ void MapEta()
 		"the plot's end clears the box");
 }
 
-int main() { MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); return failures ? 1 : 0; }

@@ -240,7 +240,7 @@ void CoordinationQuestion()
 	CHECK(EncodeCoopCampaignActionRequest(together, bytes) && bytes[6] == 24 &&
 		DecodeCoopCampaignActionRequest(bytes.data(), bytes.size(), decoded) && SameCoopCampaignActionRequest(decoded, together) &&
 		EncodeCoopCampaignActionRequest(alone, bytes) && bytes[6] == 25, "the two answers are kinds 24 and 25");
-	bytes[6] = 29;
+	bytes[6] = 30;
 	CHECK(!DecodeCoopCampaignActionRequest(bytes.data(), bytes.size(), decoded), "kind 28 is the last one");
 	CHECK(allowed(together) == CoopCampaignActionOutcome::Applied && allowed(alone) == CoopCampaignActionOutcome::Applied,
 		"any ready player may give either answer");
@@ -432,6 +432,56 @@ void ExitSectorFromSecuredSector()
 	CHECK(allowed(edgeRequest(5, 10, 1)) == CoopCampaignActionOutcome::Unsupported, "vehicle groups cannot cross a map edge");
 	f.groups.groups[0].vehicle = false; f.groups.available = false; f.groups.groupCount = f.groups.memberCount = 0;
 	CHECK(allowed(edgeRequest(5, 10, 1)) == CoopCampaignActionOutcome::Unavailable, "map edges need a group observation");
+}
+
+// Stock's exit arrows during a battle: the exact group, the exact battle (its
+// world generation) and the surface sector across one edge.
+void RetreatFromABattle()
+{
+	Fixture f;
+	const auto allowed = [&](const CoopCampaignActionRequest& r) {
+		return ValidateCoopCampaignActionRequest(r, f.status.value(), f.groups, f.identities[1], true, true, false);
+	};
+	const auto retreat = [&](std::uint64_t battle, std::uint8_t x, std::uint8_t y) {
+		auto r = f.arrival(CoopCampaignAction::RetreatFromSector); r.decision = battle; r.group = f.groups.groups[0].id;
+		r.destinationX = x; r.destinationY = y;
+		return r;
+	};
+	CoopCampaignActionRequestBytes bytes{}; CoopCampaignActionRequest decoded;
+	CHECK(EncodeCoopCampaignActionRequest(retreat(77, 10, 1), bytes) && bytes[6] == 29 &&
+		DecodeCoopCampaignActionRequest(bytes.data(), bytes.size(), decoded) && SameCoopCampaignActionRequest(decoded, retreat(77, 10, 1)),
+		"a retreat is kind 29 and roundtrips the battle, the exact group and the sector across the edge");
+	auto noGroup = retreat(77, 10, 1); noGroup.group = {};
+	CHECK(!ValidCoopCampaignActionRequest(noGroup) && !ValidCoopCampaignActionRequest(retreat(0, 10, 1)) &&
+		!ValidCoopCampaignActionRequest(retreat(77, 0, 1)) && !ValidCoopCampaignActionRequest(retreat(77, 10, 17)),
+		"a retreat needs a battle, a group and a valid destination");
+	CHECK(allowed(retreat(77, 10, 1)) == CoopCampaignActionOutcome::Unavailable, "nobody retreats on the map");
+	auto battle = f.status.value(); battle.phase = CoopCampaignPhase::Tactical;
+	CHECK(f.status.observe(battle, f.identities, 2), "observe a battle");
+	CHECK(allowed(retreat(77, 10, 1)) == CoopCampaignActionOutcome::Applied &&
+		allowed(retreat(77, 8, 1)) == CoopCampaignActionOutcome::Applied &&
+		allowed(retreat(77, 9, 2)) == CoopCampaignActionOutcome::Applied, "any ready player may take the squad out of a battle");
+	CHECK(allowed(retreat(77, 11, 1)) == CoopCampaignActionOutcome::Stale &&
+		allowed(retreat(77, 10, 2)) == CoopCampaignActionOutcome::Stale &&
+		allowed(retreat(77, 9, 1)) == CoopCampaignActionOutcome::Stale, "only across one edge");
+	auto leave = f.arrival(CoopCampaignAction::ExitSector); leave.decision = 5; leave.group = f.groups.groups[0].id;
+	leave.destinationX = 10; leave.destinationY = 1;
+	CHECK(allowed(leave) == CoopCampaignActionOutcome::Unavailable, "the peaceful exit is not one from a battle");
+	f.groups.groups[0].z = 1;
+	CHECK(allowed(retreat(77, 10, 1)) == CoopCampaignActionOutcome::Unsupported, "underground edges are not crossed yet");
+	f.groups.groups[0].z = 0; f.groups.groups[0].vehicle = true;
+	CHECK(allowed(retreat(77, 10, 1)) == CoopCampaignActionOutcome::Unsupported, "vehicle groups cannot cross a map edge");
+	const auto standing = f.groups.groups[0];
+	f.groups.groups[0].vehicle = false; f.groups.groups[0].betweenSectors = true;
+	f.groups.groups[0].nextX = 10; f.groups.groups[0].nextY = 1;
+	CHECK(allowed(retreat(77, 10, 1)) == CoopCampaignActionOutcome::Unavailable, "a squad on the road is gone already");
+	f.groups.groups[0] = standing; f.groups.groups[0].vehicle = false;
+	battle = f.status.value(); battle.securedSector = 5;
+	CHECK(f.status.observe(battle, f.identities, 2), "observe the won sector");
+	leave = f.arrival(CoopCampaignAction::ExitSector); leave.decision = 5; leave.group = f.groups.groups[0].id;
+	leave.destinationX = 10; leave.destinationY = 1;
+	CHECK(allowed(retreat(77, 10, 1)) == CoopCampaignActionOutcome::Unavailable && allowed(leave) == CoopCampaignActionOutcome::Applied,
+		"after the battle the squad leaves the peaceful way");
 }
 
 // 5.6: stock auto-bandage in the exact secured sector, started when it is not
@@ -859,4 +909,4 @@ void TravelRefusal()
 }
 
 }
-int main() { TravelRefusal(); BattleNoticeSerialization(); MilitiaBattleNoticeOnTheMap();  Codec(); SurrenderSerialization(); PolicyAndState(); CoordinationQuestion(); HandOverInALoadedSector(); ReturnToMapFromSecuredSector(); EnterSectorForPeacefulPlay(); TakeExitGridFromSecuredSector(); ExitSectorFromSecuredSector(); AutoBandageInSecuredSector(); SetAssignmentOnTheMap(); ContractDecisions(); TimeLeadTransfer(); NpcQuestions(); ReceiptsAndSerialization(); TransportAndFailure(); return failures ? 1 : 0; }
+int main() { TravelRefusal(); BattleNoticeSerialization(); MilitiaBattleNoticeOnTheMap();  Codec(); SurrenderSerialization(); PolicyAndState(); CoordinationQuestion(); HandOverInALoadedSector(); ReturnToMapFromSecuredSector(); EnterSectorForPeacefulPlay(); TakeExitGridFromSecuredSector(); ExitSectorFromSecuredSector(); RetreatFromABattle(); AutoBandageInSecuredSector(); SetAssignmentOnTheMap(); ContractDecisions(); TimeLeadTransfer(); NpcQuestions(); ReceiptsAndSerialization(); TransportAndFailure(); return failures ? 1 : 0; }

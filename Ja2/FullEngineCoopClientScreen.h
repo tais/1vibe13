@@ -248,6 +248,9 @@ struct FullEngineCoopClientReturnToMapControls
 {
 	std::uint64_t sessionEpoch = 0, controlRevision = 0, groupsRevision = 0;
 	std::uint32_t securedSector = 0;
+	// The battle the squad may walk out of over the map's edge now (its world
+	// generation); 0 in a secured sector.
+	std::uint64_t battle = 0;
 	bool armed = false, enabled = false, pending = false;
 	bool exitArmed = false;
 	StrategicGroupId exitGroup{};

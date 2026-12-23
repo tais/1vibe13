@@ -27,6 +27,16 @@
 #include "Soldier Profile Constants.h"
 #include "Campaign Types.h"
 #include "renderworld.h"
+#include "Animation Data.h"
+#include "Assignments.h"
+#include "CampaignClockAdapter.h"
+#include "CampaignEventAdapter.h"
+#include "Game Clock.h"
+#include "Game Events.h"
+#include "GameSettings.h"
+#include "MemMan.h"
+#include "Soldier Profile.h"
+#include "Squads.h"
 #include <algorithm>
 #include <vector>
 #include <Engine/Core/SimulationRandom.h>
@@ -44,6 +54,111 @@ extern BOOLEAN gfTacticalTraversal;
 extern EXITGRID* ExitGridTable;
 namespace { int failures = 0; }
 #define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
+
+namespace
+{
+// Stock's exit arrows with enemies in the sector: the squad's conscious mercs
+// walk off the edge into stock's own retreat, the rest stay and fight on.
+void RetreatOutOfABattle(INT32 atEdge, INT32 alsoAtEdge, INT32 inside)
+{
+	using Code = DedicatedCoopExitGridCode;
+	constexpr UINT32 Minute = 1900;
+	auto& repository = GetJa2SoldierRepository();
+	gpGroupList = nullptr; ResetJa2StrategicGroupDirectory();
+	CHECK(InitializeMemoryManager(), "native allocator starts");
+	RestoreJa2CampaignClock(Minute * 60, Minute * 60);
+	gGameOptions.fNewTraitSystem = FALSE; gGameOptions.ubSquadSize = 6; gGameOptions.ubDifficultyLevel = DIF_LEVEL_EASY;
+	gGameExternalOptions.fDynamicOpinions = FALSE; gGameExternalOptions.fDisease = FALSE;
+	gTacticalStatus.fDidGameJustStart = FALSE; gusSelectedSoldier = NOBODY;
+	gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{2};
+	gTacticalStatus.Team[MILITIA_TEAM].bFirstID = gTacticalStatus.Team[MILITIA_TEAM].bLastID = SoldierID{5};
+	InitSquads(); // the native, heap-owned movement groups
+	for (unsigned slot = 0; slot < 3; ++slot)
+	{
+		auto& merc = *repository.resolve(slot);
+		merc.identity().id() = SoldierID{static_cast<UINT16>(slot)}; merc.identity().incarnation() = 301 + slot;
+		merc.identity().profile() = static_cast<UINT8>(21 + slot); merc.identity().bodyType() = REGMALE;
+		merc.roster().active() = merc.roster().inSector() = TRUE; merc.roster().team() = OUR_TEAM; merc.roster().side() = gbPlayerNum;
+		merc.deployment().groupId() = 0; merc.deployment().setSector(10, 1, 0);
+		merc.assignment().current() = NO_ASSIGNMENT;
+		merc.vitals().health() = merc.vitals().maximumHealth() = 100;
+		merc.position().level() = 0;
+		merc.position().gridNo() = slot == 0 ? atEdge : slot == 1 ? alsoAtEdge : inside;
+		CHECK(AdoptJa2TacticalEntity(merc) && AddCharacterToSquad(&merc, slot < 2 ? FIRST_SQUAD : FIRST_SQUAD + 1), "merc joins a native squad");
+		gMercProfiles[21 + slot].records.usBattlesRetreated = 0;
+	}
+	auto& walker = *repository.resolve(0); auto& fallen = *repository.resolve(1); auto& fighter = *repository.resolve(2);
+	const StrategicGroupId squad = GetJa2StrategicGroupId(walker.deployment().groupId());
+	const StrategicGroupId fighters = GetJa2StrategicGroupId(fighter.deployment().groupId());
+	CHECK(squad.valid() && fighters.valid() && squad != fighters && fallen.deployment().groupId() == walker.deployment().groupId(), "two squads");
+	SectorInfo[SECTOR(10, 1)].ubTraversability[EAST_STRATEGIC_MOVE] = TOWN;
+	SectorInfo[SECTOR(10, 1)].ubNumTroops = 3;
+	NotifyJa2TacticalWorldLoaded(3); SetJa2TacticalWorldSector(10, 1, 0);
+	DedicatedCoopExitGridPlan plan, untouched;
+	gTacticalStatus.fEnemyInSector = FALSE; RestoreJa2TacticalTurnState(0, OUR_TEAM, 0);
+	CHECK(PlanDedicatedCoopBattleRetreat(squad, 11, 1, plan) == Code::WorldUnavailable && SameDedicatedCoopExitGridPlan(plan, untouched),
+		"without enemies there is no battle to walk out of, and no output");
+	gTacticalStatus.fEnemyInSector = TRUE;
+	CHECK(PlanDedicatedCoopBattleRetreat(squad, 11, 1, plan) == Code::Planned && plan.memberCount == 2 && !plan.downCount,
+		"with enemies about, also before anybody took turns");
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, ENEMY_TEAM, 0);
+	DedicatedCoopExitGridPlan refused;
+	CHECK(PlanDedicatedCoopBattleRetreat(squad, 11, 1, refused) == Code::WorldUnavailable, "not in the enemies' turn");
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+	CHECK(PlanDedicatedCoopEdgeTraversal(squad, 11, 1, refused) == Code::WorldUnavailable, "the peaceful exit stays closed in a battle");
+	CHECK(PlanDedicatedCoopBattleRetreat(squad, 11, 1, plan) == Code::Planned && plan.retreat && plan.edge == EAST && plan.x == 11 &&
+		plan.y == 1 && plan.edgeMinutes == 5 && plan.edgeTravel, "the squad leaves by travel, also into a town sector");
+	CHECK(PlanDedicatedCoopBattleRetreat(fighters, 11, 1, refused) == Code::NotAtEdge, "a squad inside the sector cannot leave");
+	fallen.vitals().health() = 8; fallen.position().gridNo() = inside;
+	CHECK(ReplanDedicatedCoopTraversal(plan, refused) == Code::Planned && !SameDedicatedCoopExitGridPlan(refused, plan),
+		"a merc who fell since makes it another plan");
+	CHECK(PlanDedicatedCoopBattleRetreat(squad, 11, 1, plan) == Code::Planned && plan.memberCount == 1 && plan.downCount == 1 &&
+		plan.members[0] == GetJa2TacticalEntityId(walker) && plan.down[0] == GetJa2TacticalEntityId(fallen),
+		"the unconscious need not stand at the edge: they stay");
+	walker.vitals().health() = 9;
+	CHECK(PlanDedicatedCoopBattleRetreat(squad, 11, 1, refused) == Code::GroupUnavailable, "somebody has to be able to walk");
+	walker.vitals().health() = 100;
+
+	auto& militia = *repository.resolve(5);
+	militia.roster().active() = militia.roster().inSector() = TRUE; militia.roster().team() = MILITIA_TEAM;
+	militia.roster().side() = gbPlayerNum; militia.vitals().health() = 10;
+	auto left = ObserveDedicatedCoopRetreatRemainder(plan);
+	CHECK(left.standing == 1 && left.down == 1 && !left.militia && !left.nobody() && !left.lost(), "the other squad fights on");
+	fighter.roster().inSector() = FALSE;
+	left = ObserveDedicatedCoopRetreatRemainder(plan);
+	CHECK(!left.standing && left.down == 1 && !left.nobody() && left.lost(), "only the fallen would be left");
+	militia.vitals().health() = 80;
+	left = ObserveDedicatedCoopRetreatRemainder(plan);
+	CHECK(left.militia == 1 && !left.nobody() && !left.lost(), "militia who stand fight on");
+	fallen.roster().inSector() = FALSE; militia.vitals().health() = 10;
+	left = ObserveDedicatedCoopRetreatRemainder(plan);
+	CHECK(left.nobody(), "nobody is left who could keep the battle");
+	fallen.roster().inSector() = fighter.roster().inSector() = TRUE;
+	militia.roster().active() = militia.roster().inSector() = FALSE;
+
+	auto moved = plan; moved.memberCount = 2; moved.members[1] = GetJa2TacticalEntityId(fallen);
+	CHECK(ApplyDedicatedCoopBattleRetreat(moved) == Code::Changed && walker.roster().inSector(), "another squad than the planned one stays");
+	CHECK(ApplyDedicatedCoopBattleRetreat(plan) == Code::Planned, "stock takes the squad out");
+	const GROUP* const gone = ResolveJa2StrategicGroup(squad);
+	CHECK(gone && gone->fBetweenSectors && gone->ubSectorX == 10 && gone->ubSectorY == 1 && gone->ubNextX == 11 && gone->ubNextY == 1 &&
+		gone->ubGroupSize == 1 && gone->uiArrivalTime == Minute + 5 && (gone->uiFlags & GROUPFLAG_JUST_RETREATED_FROM_BATTLE),
+		"it travels to the sector across the edge");
+	unsigned arrivals = 0;
+	for (const auto* event = GetJa2CampaignEventQueue().head(); event; event = event->next)
+		if (event->callbackId == EVENT_GROUP_ARRIVAL && event->parameter == squad.slot && event->scheduledSeconds == (Minute + 5) * 60) ++arrivals;
+	CHECK(arrivals == 1, "one arrival is planned");
+	CHECK(!walker.roster().inSector() && walker.deployment().isBetweenSectors() && gMercProfiles[21].records.usBattlesRetreated == 1,
+		"the walker has left the field, and the record says so");
+	CHECK(fallen.roster().inSector() && !fallen.deployment().isBetweenSectors() && fallen.deployment().groupId() &&
+		fallen.deployment().groupId() != walker.deployment().groupId() && gMercProfiles[22].records.usBattlesRetreated == 0,
+		"the fallen one lies on in a squad of their own");
+	CHECK(fighter.roster().inSector() && IsJa2TacticalWorldLoaded() && IsJa2TacticalCombatActive() && gTacticalStatus.fEnemyInSector,
+		"the battle goes on for the others");
+	CHECK(ApplyDedicatedCoopBattleRetreat(plan) != Code::Planned && gMercProfiles[21].records.usBattlesRetreated == 1, "nobody leaves twice");
+	NotifyJa2TacticalWorldUnloaded();
+	SectorInfo[SECTOR(10, 1)].ubNumTroops = 0; gTacticalStatus.fEnemyInSector = FALSE; RestoreJa2TacticalTurnState(0, OUR_TEAM, 0);
+}
+}
 
 int main()
 {
@@ -333,6 +448,8 @@ int main()
 	CHECK(CaptureDedicatedCoopRevealedRooms(seen) == nullptr && !seen.loaded && !seen.worldGeneration,
 		"no world loaded: no rooms");
 	gusWorldRoomInfo = savedRooms;
+
+	RetreatOutOfABattle(east[0], east[1], stairs);
 
 	TrashExitGridTable();
 	gpGroupList = nullptr; ResetJa2StrategicGroupDirectory();

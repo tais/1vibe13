@@ -17,29 +17,46 @@
 #include "screenids.h"
 #include "sgp.h"
 #include "Soldier Profile.h"
+#include "Soldier Profile Constants.h"
 #include "SoldierRepository.h"
+#include "Squads.h"
+#include "Quests.h"
+#include "Strategic Pathing.h"
+#include "Strategic Town Loyalty.h"
 
 bool SameDedicatedCoopExitGridPlan(const DedicatedCoopExitGridPlan& a, const DedicatedCoopExitGridPlan& b) noexcept
 {
 	if (a.group != b.group || a.sourceGrid != b.sourceGrid || a.destinationGrid != b.destinationGrid ||
 		a.x != b.x || a.y != b.y || a.z != b.z || a.originX != b.originX || a.originY != b.originY ||
 		a.originZ != b.originZ || a.memberCount != b.memberCount || a.scripted != b.scripted ||
-		a.edge != b.edge || a.edgeMinutes != b.edgeMinutes || a.edgeTravel != b.edgeTravel) return false;
+		a.edge != b.edge || a.edgeMinutes != b.edgeMinutes || a.edgeTravel != b.edgeTravel ||
+		a.retreat != b.retreat || a.downCount != b.downCount) return false;
 	for (std::size_t i = 0; i < a.memberCount; ++i)
 		if (a.members[i] != b.members[i] || a.insertionGrids[i] != b.insertionGrids[i]) return false;
+	for (std::size_t i = 0; i < a.downCount; ++i)
+		if (a.down[i] != b.down[i]) return false;
 	return true;
 }
 
 namespace
 {
+// Enemies in the sector, and nobody else's turn or interrupt.
+bool PlayersMayRetreatNow() noexcept
+{
+	if (!gTacticalStatus.fEnemyInSector && !IsJa2TacticalCombatActive()) return false;
+	return !IsJa2TacticalTurnBasedCombat() ||
+		(GetJa2TacticalCurrentTeam() == gbPlayerNum && CaptureJa2TacticalInterruptState().pending == 0);
+}
+
 // Whole-group readiness shared by exit-grid and scripted traversals: the group
 // is in the loaded sector and every member is conscious, controllable, on foot
-// and in it. Fills origin and members only.
+// and in it. Fills origin and members only. A retreat (plan.retreat) is the
+// one that leaves a battle, on the players' own turn, without the unconscious.
 DedicatedCoopExitGridCode CaptureTraversalGroup(StrategicGroupId identity, DedicatedCoopExitGridPlan& plan)
 {
 	using Code = DedicatedCoopExitGridCode;
 	if (!IsJa2TacticalWorldLoaded() || GetCurrentScreen() != GAME_SCREEN || gfTacticalTraversal ||
-		IsJa2TacticalCombatActive() || gWorldSectorX < 1 || gWorldSectorX > 16 ||
+		(plan.retreat ? !PlayersMayRetreatNow() : IsJa2TacticalCombatActive()) || gWorldSectorX < 1 || gWorldSectorX > 16 ||
 		gWorldSectorY < 1 || gWorldSectorY > 16 || gbWorldSectorZ < 0 || gbWorldSectorZ > 3)
 		return Code::WorldUnavailable;
 	GROUP* const group = identity.valid() ? ResolveJa2StrategicGroup(identity) : nullptr;
@@ -54,7 +71,12 @@ DedicatedCoopExitGridCode CaptureTraversalGroup(StrategicGroupId identity, Dedic
 	{
 		TacticalActor* const member = ResolvePlayerGroupMember(entry);
 		if (!member) return Code::GroupUnavailable;
-		if (plan.memberCount == plan.members.size()) return Code::UnsupportedGroup;
+		if (plan.memberCount == plan.members.size() || plan.downCount == plan.down.size()) return Code::UnsupportedGroup;
+		if (plan.retreat && member->roster().active() && member->roster().inSector() && member->vitals().health() < OKLIFE)
+		{
+			plan.down[plan.downCount++] = GetJa2TacticalEntityId(*member);
+			continue;
+		}
 		if (!OK_CONTROLLABLE_MERC(member) || !member->roster().inSector() ||
 			member->vitals().health() < OKLIFE || member->assignment().current() == VEHICLE ||
 			(member->status().flags() & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) != 0 ||
@@ -63,6 +85,48 @@ DedicatedCoopExitGridCode CaptureTraversalGroup(StrategicGroupId identity, Dedic
 		plan.members[plan.memberCount++] = GetJa2TacticalEntityId(*member);
 	}
 	return plan.memberCount ? Code::Planned : Code::GroupUnavailable;
+}
+
+// The one edge between the plan's loaded sector and (x,y), crossed by every
+// member near it, peacefully or out of a battle (plan.retreat).
+DedicatedCoopExitGridCode PlanEdge(StrategicGroupId identity, std::uint8_t x, std::uint8_t y, DedicatedCoopExitGridPlan& plan)
+{
+	using Code = DedicatedCoopExitGridCode;
+	const Code captured = CaptureTraversalGroup(identity, plan);
+	if (captured != Code::Planned) return captured;
+	// Stock crosses underground edges with its own timing; not here yet.
+	if (plan.originZ != 0) return Code::UnsupportedGroup;
+	// The one edge between the loaded sector and (x,y), as stock's
+	// InitSectorExitMenu direction and its strategic move.
+	UINT8 edge = NoDedicatedCoopEdge, move = 0;
+	if (x == plan.originX && y + 1 == plan.originY) { edge = NORTH; move = NORTH_STRATEGIC_MOVE; }
+	else if (x == plan.originX + 1 && y == plan.originY) { edge = EAST; move = EAST_STRATEGIC_MOVE; }
+	else if (x == plan.originX && y == plan.originY + 1) { edge = SOUTH; move = SOUTH_STRATEGIC_MOVE; }
+	else if (x + 1 == plan.originX && y == plan.originY) { edge = WEST; move = WEST_STRATEGIC_MOVE; }
+	if (edge == NoDedicatedCoopEdge || x < 1 || x > 16 || y < 1 || y > 16) return Code::InvalidDestination;
+	GROUP* const group = ResolveJa2StrategicGroup(identity);
+	if (!group) return Code::GroupUnavailable;
+	// Stock's OKForSectorExit: the edge of the world or a barrier cannot be
+	// crossed (gfInvalidTraversal).
+	const INT32 minutes = GetSectorMvtTimeForGroupWithoutUiCache(
+		static_cast<UINT8>(SECTOR(plan.originX, plan.originY)), move, group);
+	if (minutes <= 0) return Code::ImpassableEdge;
+	// An all-squad move: every member near that edge, as stock's
+	// SoldierOKForSectorExit checks each.
+	for (std::size_t i = 0; i < plan.memberCount; ++i)
+	{
+		TacticalActor* const member = ResolveJa2TacticalEntity(plan.members[i]);
+		if (!member) return Code::GroupUnavailable;
+		if (!SoldierOKForSectorExit(member, static_cast<INT8>(move), 0)) return Code::NotAtEdge;
+	}
+	plan.edge = edge;
+	plan.edgeMinutes = static_cast<std::uint32_t>(minutes);
+	plan.x = x; plan.y = y; plan.z = 0;
+	// Stock loads the adjacent sector at once only for a crossing of five
+	// minutes or less (AllMercsHaveWalkedOffSector); co-op enters peaceful
+	// sectors only, so a hostile one is reached by travel and its arrival.
+	plan.edgeTravel = plan.retreat || minutes > 5 || NumHostilesInSector(x, y, 0) != 0;
+	return Code::Planned;
 }
 }
 
@@ -104,41 +168,98 @@ DedicatedCoopExitGridCode PlanDedicatedCoopEdgeTraversal(StrategicGroupId identi
 	try
 	{
 		DedicatedCoopExitGridPlan plan;
-		const Code captured = CaptureTraversalGroup(identity, plan);
-		if (captured != Code::Planned) return captured;
-		// Stock crosses underground edges with its own timing; not here yet.
-		if (plan.originZ != 0) return Code::UnsupportedGroup;
-		// The one edge between the loaded sector and (x,y), as stock's
-		// InitSectorExitMenu direction and its strategic move.
-		UINT8 edge = NoDedicatedCoopEdge, move = 0;
-		if (x == plan.originX && y + 1 == plan.originY) { edge = NORTH; move = NORTH_STRATEGIC_MOVE; }
-		else if (x == plan.originX + 1 && y == plan.originY) { edge = EAST; move = EAST_STRATEGIC_MOVE; }
-		else if (x == plan.originX && y == plan.originY + 1) { edge = SOUTH; move = SOUTH_STRATEGIC_MOVE; }
-		else if (x + 1 == plan.originX && y == plan.originY) { edge = WEST; move = WEST_STRATEGIC_MOVE; }
-		if (edge == NoDedicatedCoopEdge || x < 1 || x > 16 || y < 1 || y > 16) return Code::InvalidDestination;
-		GROUP* const group = ResolveJa2StrategicGroup(identity);
+		const Code planned = PlanEdge(identity, x, y, plan);
+		if (planned == Code::Planned) output = plan;
+		return planned;
+	}
+	catch (...)
+	{
+		return Code::WorldUnavailable;
+	}
+}
+
+DedicatedCoopExitGridCode PlanDedicatedCoopBattleRetreat(StrategicGroupId identity,
+	std::uint8_t x, std::uint8_t y, DedicatedCoopExitGridPlan& output) noexcept
+{
+	using Code = DedicatedCoopExitGridCode;
+	try
+	{
+		DedicatedCoopExitGridPlan plan;
+		plan.retreat = true;
+		const Code planned = PlanEdge(identity, x, y, plan);
+		if (planned == Code::Planned) output = plan;
+		return planned;
+	}
+	catch (...)
+	{
+		return Code::WorldUnavailable;
+	}
+}
+
+DedicatedCoopRetreatRemainder ObserveDedicatedCoopRetreatRemainder(const DedicatedCoopExitGridPlan& plan) noexcept
+{
+	DedicatedCoopRetreatRemainder left;
+	auto& soldiers = GetJa2SoldierRepository();
+	for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
+	{
+		const TacticalActor* const merc = soldiers.resolve(id);
+		if (!merc || !merc->roster().active() || !merc->roster().inSector() || !merc->vitals().health() ||
+			(merc->status().flags() & SOLDIER_VEHICLE)) continue;
+		const TacticalEntityId entity = GetJa2TacticalEntityId(*merc);
+		bool leaves = false;
+		for (std::size_t i = 0; i < plan.memberCount; ++i) leaves = leaves || plan.members[i] == entity;
+		if (leaves) continue;
+		++(merc->vitals().health() < OKLIFE ? left.down : left.standing);
+	}
+	// As CheckForLosingEndOfBattle counts them.
+	for (SoldierID id = gTacticalStatus.Team[MILITIA_TEAM].bFirstID; id <= gTacticalStatus.Team[MILITIA_TEAM].bLastID; ++id)
+	{
+		const TacticalActor* const militia = soldiers.resolve(id);
+		if (militia && militia->roster().active() && militia->roster().inSector() &&
+			militia->roster().side() == gbPlayerNum && militia->vitals().health() >= OKLIFE) ++left.militia;
+	}
+	return left;
+}
+
+DedicatedCoopExitGridCode ApplyDedicatedCoopBattleRetreat(const DedicatedCoopExitGridPlan& plan) noexcept
+{
+	using Code = DedicatedCoopExitGridCode;
+	try
+	{
+		DedicatedCoopExitGridPlan fresh;
+		if (!plan.retreat) return Code::Changed;
+		const Code planned = PlanDedicatedCoopBattleRetreat(plan.group, plan.x, plan.y, fresh);
+		if (planned != Code::Planned) return planned;
+		if (!SameDedicatedCoopExitGridPlan(fresh, plan)) return Code::Changed;
+		// Stock's walk-off takes the ones who cannot go out of the squad first
+		// (JumpIntoAdjacentSector): each lies on in a squad of their own.
+		for (std::size_t i = 0; i < plan.downCount; ++i)
+			if (TacticalActor* const merc = ResolveJa2TacticalEntity(plan.down[i])) (void)AddCharacterToUniqueSquad(merc);
+		GROUP* const group = ResolveJa2StrategicGroup(plan.group);
 		if (!group) return Code::GroupUnavailable;
-		// Stock's OKForSectorExit: the edge of the world or a barrier cannot be
-		// crossed (gfInvalidTraversal).
-		const INT32 minutes = GetSectorMvtTimeForGroupWithoutUiCache(
-			static_cast<UINT8>(SECTOR(plan.originX, plan.originY)), move, group);
-		if (minutes <= 0) return Code::ImpassableEdge;
-		// An all-squad move: every member near that edge, as stock's
-		// SoldierOKForSectorExit checks each.
-		for (std::size_t i = 0; i < plan.memberCount; ++i)
+		// AllMercsHaveWalkedOffSector: the last of the players' mercs to leave
+		// enemies behind pays for it; so do the militia they abandon.
+		if (NumEnemiesInAnySector(gWorldSectorX, gWorldSectorY, gbWorldSectorZ))
 		{
-			TacticalActor* const member = ResolveJa2TacticalEntity(plan.members[i]);
-			if (!member) return Code::GroupUnavailable;
-			if (!SoldierOKForSectorExit(member, static_cast<INT8>(move), 0)) return Code::NotAtEdge;
+			if (group->ubGroupSize >= PlayerMercsInSector(plan.originX, plan.originY, plan.originZ))
+			{
+				HandleLoyaltyImplicationsOfMercRetreat(RETREAT_TACTICAL_TRAVERSAL, gWorldSectorX, gWorldSectorY, gbWorldSectorZ);
+				HandlePOWQuestState(Q_END, QUEST_INTERROGATION, gWorldSectorX, gWorldSectorY, gbWorldSectorZ);
+			}
+			for (std::size_t i = 0; i < plan.memberCount; ++i)
+			{
+				const TacticalActor* const merc = ResolveJa2TacticalEntity(plan.members[i]);
+				if (merc && merc->identity().profile() != NO_PROFILE)
+					++gMercProfiles[merc->identity().profile()].records.usBattlesRetreated;
+			}
 		}
-		plan.edge = edge;
-		plan.edgeMinutes = static_cast<std::uint32_t>(minutes);
-		plan.x = x; plan.y = y; plan.z = 0;
-		// Stock loads the adjacent sector at once only for a crossing of five
-		// minutes or less (AllMercsHaveWalkedOffSector); co-op enters peaceful
-		// sectors only, so a hostile one is reached by travel and its arrival.
-		plan.edgeTravel = minutes > 5 || NumHostilesInSector(x, y, 0) != 0;
-		output = plan;
+		// Stock's retreat of a squad on foot (JumpIntoEscapedSector sets the way
+		// out like this too): the arrival event, everybody between sectors and
+		// off the tactical map.
+		ClearMercPathsAndWaypointsForAllInGroup(group);
+		group->ubPrevX = plan.x;
+		group->ubPrevY = plan.y;
+		RetreatGroupToPreviousSector(group);
 		return Code::Planned;
 	}
 	catch (...)
@@ -150,6 +271,7 @@ DedicatedCoopExitGridCode PlanDedicatedCoopEdgeTraversal(StrategicGroupId identi
 DedicatedCoopExitGridCode ReplanDedicatedCoopTraversal(const DedicatedCoopExitGridPlan& accepted,
 	DedicatedCoopExitGridPlan& fresh) noexcept
 {
+	if (accepted.retreat) return PlanDedicatedCoopBattleRetreat(accepted.group, accepted.x, accepted.y, fresh);
 	if (accepted.edge != NoDedicatedCoopEdge)
 		return PlanDedicatedCoopEdgeTraversal(accepted.group, accepted.x, accepted.y, fresh);
 	if (!accepted.scripted) return PlanDedicatedCoopExitGridTraversal(accepted.group, fresh);

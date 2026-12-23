@@ -784,12 +784,15 @@ void PrintExitMenu(const FullEngineCoopClientReturnToMapControls& c) noexcept
 	std::printf("]},\"exit_tile\":%d,\"exit_walking\":%s", int(c.exitTile), c.exitWalking ? "true" : "false");
 }
 
-void ReplyReturnMapUi(std::uint64_t request) noexcept
+// The exits of a secured sector, or (`battle`) of a battle the squad may walk
+// out of: the same Screen state, reported apart.
+void ReplyReturnMapUi(std::uint64_t request, bool battle) noexcept
 {
 	FullEngineCoopClientReturnToMapControls c;
-	const bool ready = CaptureFullEngineCoopClientReturnToMapControls(c);
-	std::printf("%s{\"request\":%llu,\"kind\":\"return_map_ui\",\"ready\":%s", ReplyPrefix,
-		static_cast<unsigned long long>(request), ready ? "true" : "false");
+	const bool ready = CaptureFullEngineCoopClientReturnToMapControls(c) && (c.battle != 0) == battle;
+	std::printf("%s{\"request\":%llu,\"kind\":\"%s\",\"ready\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), battle ? "retreat_ui" : "return_map_ui", ready ? "true" : "false");
+	if (ready && battle) std::printf(",\"battle\":%llu", static_cast<unsigned long long>(c.battle));
 	if (ready) std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"sector\":%u,\"armed\":%s,\"exit_armed\":%s,\"exit_group\":[%u,%u],\"edge_armed\":%s,\"edge\":[%u,%u],\"bandage_armed\":%s,\"enabled\":%s,\"pending\":%s",
 		static_cast<unsigned long long>(c.sessionEpoch), static_cast<unsigned long long>(c.controlRevision),
 		static_cast<unsigned long long>(c.groupsRevision), static_cast<unsigned>(c.securedSector),
@@ -826,7 +829,7 @@ void ReplyReturnMapInput(std::uint64_t request, const std::array<std::uint64_t, 
 	FullEngineCoopClientReturnToMapControls c;
 	if (count >= MaximumCampaignUiInputs || (GetCurrentScreen() != INIT_SCREEN && GetCurrentScreen() != GAME_SCREEN) ||
 		!CaptureFullEngineCoopClientReturnToMapControls(c) || !c.enabled || c.pending || GetInputQueueStatistics().queued ||
-		c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
+		c.battle || c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
 		c.securedSector != values[3] ||
 		((c.armed ? 1u : 0u) | (c.exitArmed ? 2u : 0u) | (c.edgeArmed ? 4u : 0u) | (c.bandageArmed ? 8u : 0u)) != values[4] ||
 		!values[5] || values[5] > 3)
@@ -4502,10 +4505,10 @@ private:
 			else ReplyBattleNoticeInput(request, values, campaignUiInputs_);
 			return;
 		}
-		if (operation == "RETURN_MAP_UI")
+		if (operation == "RETURN_MAP_UI" || operation == "RETREAT_UI")
 		{
-			if (!cursor.exhausted()) ReplyError(request, "RETURN_MAP_UI takes only a request id");
-			else ReplyReturnMapUi(request);
+			if (!cursor.exhausted()) ReplyError(request, "RETURN_MAP_UI and RETREAT_UI take only a request id");
+			else ReplyReturnMapUi(request, operation == "RETREAT_UI");
 			return;
 		}
 		if (operation == "RETURN_MAP_INPUT")

@@ -14,28 +14,45 @@
 // is offered, as stock masks the rest. Key repeat, a stale or replaced secured
 // sector or group, another pending campaign request, or any modal decision
 // disarms it. Authentication/revisions are filled by Client.
+// In a battle (`battle`: its world, while the squad may walk out of it) only
+// the exit arrow at a map edge arms, for the retreat.
 class FullEngineCoopClientReturnToMapInput
 {
 public:
 	enum class Key : unsigned { None, Arm, Confirm, Cancel, ArmExit, ArmEdge, ArmBandage, StopBandage, Count };
 	void reset() noexcept { *this = {}; }
-	static bool available(const CoopSession::CoopCampaignStatus* status,
+	// A loaded sector with nothing asked in it.
+	static bool inASector(const CoopSession::CoopCampaignStatus* status,
 		const CoopSession::CoopCampaignGroups* groups) noexcept
 	{
 		return status && groups && CoopSession::ValidCoopCampaignStatus(*status) &&
 			CoopSession::ValidCoopCampaignGroups(*groups) && groups->sessionEpoch == status->sessionEpoch &&
-			status->phase == CoopSession::CoopCampaignPhase::Tactical && status->securedSector &&
+			status->phase == CoopSession::CoopCampaignPhase::Tactical &&
 			!status->surrenderOffer && !status->battleNotice.id && !status->meanwhile.id && !status->npcQuestion;
 	}
-	void synchronize(const CoopSession::CoopCampaignStatus* status,
-		const CoopSession::CoopCampaignGroups* groups, bool enabled, bool pending) noexcept
+	// The sector is won.
+	static bool available(const CoopSession::CoopCampaignStatus* status,
+		const CoopSession::CoopCampaignGroups* groups) noexcept
 	{
-		const bool valid = available(status, groups);
+		return inASector(status, groups) && status->securedSector;
+	}
+	// The sector is not won yet: its battle, and nothing asked in it.
+	static bool retreatAvailable(const CoopSession::CoopCampaignStatus* status,
+		const CoopSession::CoopCampaignGroups* groups, std::uint64_t battle) noexcept
+	{
+		return battle && inASector(status, groups) && !status->securedSector;
+	}
+	void synchronize(const CoopSession::CoopCampaignStatus* status,
+		const CoopSession::CoopCampaignGroups* groups, bool enabled, bool pending, std::uint64_t battle = 0) noexcept
+	{
+		const bool retreats = retreatAvailable(status, groups, battle);
+		const bool valid = retreats || available(status, groups);
 		const auto session = valid ? status->sessionEpoch : 0;
 		const auto control = valid ? status->timeControlRevision : 0;
 		const auto revision = valid ? groups->revision : 0;
-		const auto sector = valid ? status->securedSector : 0;
-		if (!enabled || pending || session != session_ || control != control_ || revision != groups_ || sector != sector_ ||
+		const std::uint64_t sector = retreats ? battle : valid ? status->securedSector : 0;
+		if (!enabled || pending || session != session_ || control != control_ || revision != groups_ ||
+			retreats != retreats_ || sector != sector_ ||
 			(valid && status->autoBandage))
 		{
 			armed_ = false;
@@ -43,7 +60,7 @@ public:
 			edgeGroup_ = {};
 			bandageArmed_ = false;
 		}
-		session_ = session; control_ = control; groups_ = revision; sector_ = sector;
+		session_ = session; control_ = control; groups_ = revision; sector_ = sector; retreats_ = retreats;
 		enabled_ = enabled && valid && !pending;
 	}
 	// ArmEdge names the sector across the edge (edgeX, edgeY) and its stock
@@ -51,9 +68,9 @@ public:
 	std::optional<CoopSession::CoopCampaignActionRequest> handle(Key key, bool down, bool up,
 		const CoopSession::CoopCampaignStatus* status, const CoopSession::CoopCampaignGroups* groups,
 		bool enabled, bool pending, StrategicGroupId selectedGroup = {},
-		std::uint8_t edgeX = 0, std::uint8_t edgeY = 0, std::uint8_t edge = 0) noexcept
+		std::uint8_t edgeX = 0, std::uint8_t edgeY = 0, std::uint8_t edge = 0, std::uint64_t battle = 0) noexcept
 	{
-		synchronize(status, groups, enabled, pending);
+		synchronize(status, groups, enabled, pending, battle);
 		const auto index = static_cast<unsigned>(key);
 		if (key == Key::None || index >= held_.size()) return {};
 		if (up) { held_[index] = false; return {}; }
@@ -61,6 +78,7 @@ public:
 		const bool wasHeld = held_[index]; held_[index] = true;
 		if (wasHeld || !enabled_) return {};
 		if (key == Key::Cancel) { armed_ = false; exitGroup_ = {}; edgeGroup_ = {}; bandageArmed_ = false; return {}; }
+		if (retreats_ && key != Key::ArmEdge && key != Key::Confirm) return {};
 		if (key == Key::StopBandage)
 		{
 			if (!status->autoBandage) return {};
@@ -103,7 +121,8 @@ public:
 		}
 		else if (edgeGroup_.valid() && observedEdge(*groups, edgeGroup_, edgeX_, edgeY_))
 		{
-			request.action = CoopSession::CoopCampaignAction::ExitSector;
+			request.action = retreats_ ? CoopSession::CoopCampaignAction::RetreatFromSector
+				: CoopSession::CoopCampaignAction::ExitSector;
 			request.group = edgeGroup_;
 			request.destinationX = edgeX_; request.destinationY = edgeY_;
 		}
@@ -122,6 +141,7 @@ public:
 	std::uint8_t edgeX() const noexcept { return edgeGroup_.valid() ? edgeX_ : 0; }
 	std::uint8_t edgeY() const noexcept { return edgeGroup_.valid() ? edgeY_ : 0; }
 	bool enabled() const noexcept { return enabled_; }
+	bool retreats() const noexcept { return retreats_; }
 private:
 	static bool observedGroup(const CoopSession::CoopCampaignGroups& groups, StrategicGroupId id) noexcept
 	{
@@ -151,5 +171,6 @@ private:
 	bool armed_ = false;
 	bool bandageArmed_ = false;
 	bool enabled_ = false;
+	bool retreats_ = false;
 };
 #endif

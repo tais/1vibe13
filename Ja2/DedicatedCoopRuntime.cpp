@@ -1634,6 +1634,28 @@ struct DedicatedCoopRuntime::Impl
 			std::fflush(stdout);
 			return {Outcome::Applied, static_cast<std::uint16_t>(code)};
 		}
+		// The same exit arrows with enemies in the sector: the squad's conscious
+		// mercs walk out of the battle. Accept now; the frame loop takes them out
+		// once the field is quiet and this result has been delivered.
+		if (request.action == Action::RetreatFromSector)
+		{
+			if (selfRetirementActive || starterMission != StarterMissionState::Playable || retreatPending ||
+				worldDraining || tactical == nullptr || !tactical->server.worldActive() ||
+				request.decision != observedWorldGeneration)
+				return {Outcome::NativeRejected, 0};
+			DedicatedCoopExitGridPlan plan;
+			const auto code = PlanDedicatedCoopBattleRetreat(request.group, request.destinationX, request.destinationY, plan);
+			using Code = DedicatedCoopExitGridCode;
+			if (code != Code::Planned)
+				return {code == Code::UnsupportedGroup ? Outcome::Unsupported : Outcome::NativeRejected,
+					static_cast<std::uint16_t>(code)};
+			retreat = plan; retreatPending = true; retreatWaitLogged = false;
+			std::printf("[dedicated] retreat accepted to (%u,%u) across edge %u, %u minute(s), %zu mercs, %zu down\n",
+				unsigned(plan.x), unsigned(plan.y), unsigned(plan.edge), unsigned(plan.edgeMinutes), plan.memberCount,
+				plan.downCount);
+			std::fflush(stdout);
+			return {Outcome::Applied, static_cast<std::uint16_t>(code)};
+		}
 		if (request.action == Action::AcknowledgeBattleNotice)
 		{
 			if (selfRetirementActive) return {Outcome::NativeRejected, 0};
@@ -1913,6 +1935,73 @@ struct DedicatedCoopRuntime::Impl
 		std::printf("[dedicated] no merc can act; the server ends the players' turn: submitted=%u\n", unsigned(submitted));
 		std::fflush(stdout);
 		if (!submitted) nobodyTurn = {}; // something is still being settled: look again
+	}
+
+	// An accepted retreat (RetreatFromSector). Waits, within the players' turn
+	// it was ordered in, until nothing moves and every result is delivered; then
+	// stock takes the squad off the field. Others fight on. When nobody is left
+	// who can, stock's lost battle ends it, and when nobody is left at all the
+	// enemies keep the sector and everyone goes back to the map. True when this
+	// frame has nothing more to do in the battle.
+	bool runBattleRetreat() noexcept
+	{
+		const auto drop = [this](const char* reason) noexcept {
+			retreatPending = false;
+			std::printf("[dedicated] retreat abandoned: %s\n", reason);
+			std::fflush(stdout);
+			return false;
+		};
+		if (!IsJa2TacticalWorldLoaded() || tactical == nullptr || !tactical->server.worldActive())
+			return drop("the battle is over");
+		if (IsJa2TacticalTurnBasedCombat() && GetJa2TacticalCurrentTeam() != gbPlayerNum)
+			return drop("the players' turn ended first");
+		const auto field = captureSecuredSectorEvidence();
+		bool delivered = true;
+		for (const auto& delivery : campaignActionAuthority.deliveries()) delivered = delivered && !delivery.pending;
+		if (field.tacticalActionsPending || field.interruptPending || field.bulletsPending || field.explosionsPending ||
+			field.dialogueActive || field.dialogueQueued || field.triggerTimerPending || field.autoResolveActive ||
+			field.autoResolvePending || field.meanwhileActive || field.meanwhilePending || field.tacticalTraversal ||
+			field.autoBandageActive || field.boxingActive || field.saveLoadActive || field.uiTransitionPending ||
+			field.customTimerPending || !delivered || !freshAssignmentBaselineBoundary())
+		{
+			if (!retreatWaitLogged)
+			{
+				retreatWaitLogged = true;
+				std::printf("[dedicated] retreat waiting: actions=%u interrupt=%u bullets=%u explosions=%u dialogue=%u/%u "
+					"trigger=%u ui=%u timer=%u delivered=%u\n", field.tacticalActionsPending, field.interruptPending,
+					field.bulletsPending, field.explosionsPending, field.dialogueActive, field.dialogueQueued,
+					field.triggerTimerPending, field.uiTransitionPending, field.customTimerPending, delivered);
+				std::fflush(stdout);
+			}
+			return false;
+		}
+		DedicatedCoopExitGridPlan fresh;
+		if (ReplanDedicatedCoopTraversal(retreat, fresh) != DedicatedCoopExitGridCode::Planned ||
+			!SameDedicatedCoopExitGridPlan(fresh, retreat))
+			return drop("the squad moved before leaving");
+		retreatPending = false;
+		const auto left = ObserveDedicatedCoopRetreatRemainder(retreat);
+		// The last ones out take the sector with them: close the connection's
+		// ingress at this boundary first, as every return to the map does.
+		if (left.nobody() && !stopAdmissionForPostCombatReturn()) return true;
+		const auto code = ApplyDedicatedCoopBattleRetreat(retreat);
+		std::printf("[dedicated] retreat to (%u,%u): result=%u; mercs=%zu; stay standing=%zu down=%zu militia=%zu\n",
+			unsigned(retreat.x), unsigned(retreat.y), unsigned(code), retreat.memberCount, left.standing, left.down, left.militia);
+		std::fflush(stdout);
+		if (left.nobody())
+		{
+			if (code != DedicatedCoopExitGridCode::Planned || !UnloadCurrentWorldForDedicatedCoopRetreat())
+			{
+				fail(DedicatedCoopRuntimeError::MissionReturnFailed, "mission.retreat-unload",
+					code != DedicatedCoopExitGridCode::Planned ? "the squad could not leave" : "tactical world unload failed");
+				return true;
+			}
+			holdAdmissionAfterWorldDrain = true;
+			(void)beginWorldDrain();
+			return true;
+		}
+		if (code == DedicatedCoopExitGridCode::Planned && left.lost()) (void)CheckForEndOfBattle(FALSE);
+		return true;
 	}
 
 	// The leader hands the time controls to the other ready player; a claimer
@@ -3045,6 +3134,7 @@ struct DedicatedCoopRuntime::Impl
 		actorOwnership.beginWorld();
 		worldDraining = false;
 		postCombatReturnArmed = false;
+		retreatPending = false;
 		if (holdAdmissionAfterWorldDrain)
 		{
 			holdAdmissionAfterWorldDrain = false;
@@ -3547,6 +3637,9 @@ struct DedicatedCoopRuntime::Impl
 	bool hideoutTraversal = false;
 	bool hideoutWelcomePending = false;
 	DedicatedCoopExitGridPlan exitGrid{};
+	// An accepted retreat out of the loaded battle (runBattleRetreat).
+	DedicatedCoopExitGridPlan retreat{};
+	bool retreatPending = false, retreatWaitLogged = false;
 	// Stock auto-bandage (5.6) started by a player's AutoBandage action: ended
 	// at stock's completion, by StopAutoBandage, or after AutoBandageStallLimit.
 	bool autoBandageRunning = false;
@@ -4474,10 +4567,13 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	}
 	if (impl_->starterMission == StarterMissionState::Playable)
 	{
+		if (impl_->retreatPending && impl_->runBattleRetreat()) return;
 		const DedicatedCoopPostCombatReturnEvidence evidence =
 			impl_->captureSecuredSectorEvidence();
 		if (DedicatedCoopPostCombatReturnReady(evidence))
 		{
+			// Won before the squad got away: they leave the peaceful way now.
+			impl_->retreatPending = false;
 			// Victory secures the sector. Keep it loaded for peaceful play, as the
 			// stock game does, with the campaign clock running at the tactical rate
 			// (see PeacefulTactical below). Returning to the map is an explicit
@@ -4994,6 +5090,7 @@ void DedicatedCoopRuntime::close() noexcept
 	impl_->worldDraining = false;
 	impl_->postCombatReturnArmed = false;
 	impl_->holdAdmissionAfterWorldDrain = false;
+	impl_->retreatPending = false;
 	impl_->minimumControllableActors = 0;
 	impl_->starterMission = StarterMissionState::Unprepared;
 }
