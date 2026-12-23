@@ -2049,7 +2049,7 @@ static void DrawStaticPresentationLights( void *pContext )
 		{
 			continue;
 		}
-		strcpy( zName, light.pName );
+		snprintf( zName, sizeof( zName ), "%s", light.pName );
 		// LightDraw reads the roof flag from a sprite; it is free again at once.
 		const INT32 iSprite = LightSpriteCreate( zName, 0 );
 		if ( iSprite == -1 )
