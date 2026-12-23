@@ -192,6 +192,11 @@ public:
 		TacticalEntityId actor,
 		std::uint8_t slot,
 		AuthoritativeDepositMoneyCommand& command) const noexcept = 0;
+	virtual bool prepareTakeMoney(
+		TacticalEntityId actor,
+		std::uint8_t sourceSlot,
+		std::uint32_t amount,
+		AuthoritativeTakeMoneyCommand& command) const noexcept = 0;
 	virtual bool prepareFireAtTile(
 		TacticalEntityId actor,
 		std::int32_t grid,
@@ -350,6 +355,11 @@ public:
 		TacticalEntityId actor,
 		std::uint8_t slot,
 		AuthoritativeDepositMoneyCommand& command) const noexcept override;
+	bool prepareTakeMoney(
+		TacticalEntityId actor,
+		std::uint8_t sourceSlot,
+		std::uint32_t amount,
+		AuthoritativeTakeMoneyCommand& command) const noexcept override;
 	bool collectControllableActors(
 		DedicatedCoopTacticalActorList& actors,
 		std::size_t& count) const noexcept override;

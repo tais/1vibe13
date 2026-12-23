@@ -47,6 +47,7 @@
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientTacticalPlotRenderer.h"
 #include "FullEngineCoopClientTacticalPresentation.h"
+#include "FullEngineCoopClientMoneyBoxPanel.h"
 #include "FullEngineCoopClientTalkPanel.h"
 
 #include "Cursor Control.h"
@@ -613,12 +614,16 @@ void HandleHandOverKey(UINT32 key, UINT32 eventKind) noexcept
 // their box once what it asks about changes. A click on stock's exit arrow at
 // a map edge or on an exit tile opens stock's "Exiting Sector" menu instead
 // (11.26), which takes only Enter (OK) and Esc (Cancel), as RenderSectorExitMenu does.
-enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit };
+enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money };
 const wchar_t* TacticalNotice = nullptr;  // stock's refusal, in an OK box
 std::uint64_t TacticalNoticeSession = 0, TacticalNoticeSector = 0;
 // Stock's question at the money button: the amount asked about, 0 without one.
 std::uint32_t DepositAsked = 0;
 wchar_t DepositQuestion[512] = {};
+// Stock's money box: the amount to take out of the account or off a pile.
+FullEngineCoopClientMoneyBox MoneyBox;
+FullEngineCoopClientMoneyButton MoneyPressed = FullEngineCoopClientMoneyButton::None;
+bool MoneyPressedRight = false;
 std::int32_t TacticalBoxPressed = -1;
 bool TacticalBoxDrawn = false;
 
@@ -643,6 +648,7 @@ TacticalBox CurrentTacticalBox() noexcept
 	if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;
 	if (HandOverInput.armed()) return TacticalBox::HandOver;
 	if (DepositAsked != 0) return TacticalBox::Deposit;
+	if (MoneyBox.isOpen()) return TacticalBox::Money;
 	return TacticalBox::None;
 }
 
@@ -679,6 +685,93 @@ void SynchronizeDeposit(const FullEngineCoopClientControllerView& view) noexcept
 	if (DepositAsked != 0 && (!Controller.heldMoney(view, amount) || amount != DepositAsked)) DepositAsked = 0;
 }
 
+void CloseMoneyBox() noexcept
+{
+	MoneyBox.close();
+	MoneyPressed = FullEngineCoopClientMoneyButton::None;
+	MoneyPressedRight = false;
+}
+
+// The account both players share, 0 while it is not known or overdrawn.
+std::uint32_t AccountMoney() noexcept
+{
+	CoopSession::CoopCampaignEconomy economy;
+	return GetFullEngineCoopClientRuntime().campaignEconomy(economy) && economy.available && economy.balance > 0
+		? static_cast<std::uint32_t>(economy.balance) : 0;
+}
+
+// Stock's money button with nothing held (SMInvMoneyButtonCallback), or a
+// right-click on money the merc carries (InitItemDescriptionBox).
+void OpenMoneyBox(const FullEngineCoopClientControllerView& view, std::uint16_t source) noexcept
+{
+	if (!Controller.moneyBoxAllowed(view) || !FullEngineCoopClientMoneyBoxReady()) return;
+	const bool account = source == FullEngineCoopClientMoneyBox::Account;
+	const std::uint32_t total = account ? AccountMoney() : Controller.moneyIn(view, source);
+	if (!account && total == 0) return;
+	CloseMoneyBox();
+	MoneyBox.open(Controller.selectedActor(), source, total);
+}
+
+// The box stands while the merc may act and its money is what it was. The
+// other player may use the account meanwhile: then only the amounts change.
+void SynchronizeMoneyBox(const FullEngineCoopClientControllerView& view) noexcept
+{
+	if (!MoneyBox.isOpen()) return;
+	if (Controller.selectedActor() != MoneyBox.merc() || !Controller.moneyBoxAllowed(view)) CloseMoneyBox();
+	else if (MoneyBox.fromAccount()) MoneyBox.setTotal(AccountMoney());
+	else if (Controller.moneyIn(view, MoneyBox.source()) != MoneyBox.total()) CloseMoneyBox();
+}
+
+// Where the merc's panel puts the box; false while the panel has no layout.
+bool MoneyBoxPlace(FullEngineCoopClientMoneyBoxLayout& place) noexcept
+{
+	FullEngineCoopClientPresentationView presentation;
+	if (!GetFullEngineCoopClientRuntime().presentationView(presentation)) return false;
+	const auto* owner = presentation.inventoryFor(MoneyBox.merc());
+	FullEngineCoopClientPresentationInventoryLayout panel;
+	if (owner == nullptr || INTERFACE_WIDTH < 0 || INTERFACE_WIDTH > UINT16_MAX ||
+		!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
+			static_cast<std::uint16_t>(INTERFACE_WIDTH), owner->usesNewInventory, panel)) return false;
+	place = FullEngineCoopClientMoneyBoxLayout::At(panel.panel.left, panel.panel.top, panel.newInventory);
+	return true;
+}
+
+// Drawn under a message box: stock's own warning about too much money stands
+// over the money box.
+void RenderMoneyBox() noexcept
+{
+	FullEngineCoopClientMoneyBoxLayout place;
+	if (!MoneyBox.isOpen() || !MoneyBoxPlace(place))
+	{
+		CloseMoneyBox();
+		RenderFullEngineCoopClientMoneyBox(nullptr);
+		return;
+	}
+	try
+	{
+		const bool account = MoneyBox.fromAccount();
+		const std::wstring remaining = FormatMoney(static_cast<INT32>(MoneyBox.remaining()));
+		const std::wstring removing = FormatMoney(static_cast<INT32>(MoneyBox.removing()));
+		CHAR16 name[80] = {}, description[400] = {};
+		(void)LoadItemInfo(account ? MONEY_FOR_PLAYERS_ACCOUNT : MONEY, name, description);
+		FullEngineCoopClientMoneyBoxView box;
+		box.layout = place;
+		box.name = name;
+		box.description = description;
+		for (std::size_t index = 0; index < box.buttons.size(); ++index) box.buttons[index] = gzMoneyAmounts[index];
+		box.label = gzMoneyAmounts[account ? 5 : 4];
+		const std::size_t first = account ? MONEY_DESC_PLAYERS : MONEY_DESC_AMOUNT;
+		for (std::size_t index = 0; index < box.words.size(); ++index) box.words[index] = gMoneyStatsDesc[first + index];
+		box.remaining = remaining.c_str();
+		box.removing = removing.c_str();
+		box.pressed = static_cast<std::int32_t>(MoneyPressed);
+		RenderFullEngineCoopClientMoneyBox(&box);
+	}
+	catch (...) { RenderFullEngineCoopClientMoneyBox(nullptr); }
+	// A box that cannot be drawn may not take the clicks.
+	if (!GetFullEngineCoopClientMoneyBoxDrawn().shown) CloseMoneyBox();
+}
+
 // Closes a box whose question went stale: the inputs disarm themselves
 // (another session, sector, group or control revision, a request in flight,
 // a battle notice, a surrender offer, a Meanwhile scene), and an open
@@ -696,7 +789,11 @@ void SynchronizeTacticalBox() noexcept
 		ReturnToMapInput.synchronize(nullptr, nullptr, false, false);
 	if (talking || !CaptureFullEngineCoopClientHandOverControls(handOverControls))
 		HandOverInput.synchronize(nullptr, {}, false, false, false);
-	if (talking || !Controller.inventoryOpen()) DepositAsked = 0;
+	if (talking || !Controller.inventoryOpen())
+	{
+		DepositAsked = 0;
+		CloseMoneyBox();
+	}
 	if (TacticalNotice != nullptr && (talking || !observed || status.phase != CoopSession::CoopCampaignPhase::Tactical ||
 		status.sessionEpoch != TacticalNoticeSession || status.securedSector != TacticalNoticeSector))
 		TacticalNotice = nullptr;
@@ -741,6 +838,7 @@ void ReleaseExitMenu() noexcept
 void RenderTacticalBox() noexcept
 {
 	SynchronizeTacticalBox();
+	RenderMoneyBox();
 	const TacticalBox box = CurrentTacticalBox();
 	if (box != TacticalBox::ExitMenu) ReleaseExitMenu();
 	if (box == TacticalBox::ExitMenu && RenderExitMenu())
@@ -753,7 +851,8 @@ void RenderTacticalBox() noexcept
 		}
 		return;
 	}
-	if (box != TacticalBox::None && box != TacticalBox::ExitMenu && FullEngineCoopClientMapAssignReady())
+	if (box != TacticalBox::None && box != TacticalBox::ExitMenu && box != TacticalBox::Money &&
+		FullEngineCoopClientMapAssignReady())
 	{
 		const bool question = box != TacticalBox::Notice;
 		FullEngineCoopClientMapAssignMessageView message;
@@ -775,7 +874,7 @@ void RenderTacticalBox() noexcept
 	}
 	// No box, or one that cannot be drawn (logged once by the pictures' loader):
 	// nothing may stand invisibly over the input.
-	if (box != TacticalBox::None)
+	if (box != TacticalBox::None && box != TacticalBox::Money)
 	{
 		ReturnToMapInput.synchronize(nullptr, nullptr, false, false);
 		HandOverInput.synchronize(nullptr, {}, false, false, false);
@@ -842,6 +941,68 @@ void AnswerDeposit(bool yes, FullEngineCoopClientControllerView& view) noexcept
 	if (asked && yes) (void)Submit(Controller.depositHeldMoney(view), view);
 }
 
+// Done with an amount: the authority pays it out or splits it off, and the
+// panel then holds it. All of a pile is simply held.
+void TakeMoneyInBox(FullEngineCoopClientControllerView& view) noexcept
+{
+	const std::uint32_t amount = MoneyBox.removing();
+	const std::uint16_t source = MoneyBox.source();
+	const bool everything = !MoneyBox.fromAccount() && MoneyBox.remaining() == 0;
+	CloseMoneyBox();
+	if (amount == 0) return;
+	if (everything) (void)Submit(Controller.clickInventorySlot(view, source), view);
+	else (void)Submit(Controller.takeMoney(view, source, amount), view);
+}
+
+// Stock's buttons count up with the left button and down with the right one; a
+// right-click beside them, or Esc, closes the box and takes nothing.
+void HandleMoneyBoxInput(const InputAtom& event, FullEngineCoopClientControllerView& view) noexcept
+{
+	SynchronizeMoneyBox(view);
+	if (!MoneyBox.isOpen()) return;
+	if (event.usEvent == KEY_DOWN)
+	{
+		if (event.usParam == ESC) CloseMoneyBox();
+		return;
+	}
+	FullEngineCoopClientMoneyBoxLayout place;
+	if (!MoneyBoxPlace(place)) return;
+	const auto button = place.buttonAt(static_cast<std::int32_t>(_EvMouseX(&event)),
+		static_cast<std::int32_t>(_EvMouseY(&event)));
+	const bool right = event.usEvent == RIGHT_BUTTON_DOWN || event.usEvent == RIGHT_BUTTON_UP;
+	if (event.usEvent == LEFT_BUTTON_DOWN || event.usEvent == RIGHT_BUTTON_DOWN)
+	{
+		MoneyPressed = button;
+		MoneyPressedRight = right;
+		return;
+	}
+	if (event.usEvent != LEFT_BUTTON_UP && event.usEvent != RIGHT_BUTTON_UP) return;
+	const bool same = button == MoneyPressed && right == MoneyPressedRight;
+	MoneyPressed = FullEngineCoopClientMoneyButton::None;
+	MoneyPressedRight = false;
+	if (!same) return;
+	if (button == FullEngineCoopClientMoneyButton::None)
+	{
+		if (right) CloseMoneyBox();
+		return;
+	}
+	switch (MoneyBox.press(button, right))
+	{
+	case FullEngineCoopClientMoneyPress::Done:
+		TakeMoneyInBox(view);
+		break;
+	case FullEngineCoopClientMoneyPress::TooMuch:
+	{
+		CoopSession::CoopCampaignStatus status; bool leader = false;
+		if (GetFullEngineCoopClientRuntime().campaignStatus(status, leader))
+			OpenTacticalNotice(gzMoneyWithdrawMessageText[MONEY_TEXT_WITHDRAW_MORE_THEN_MAXIMUM], status);
+		break;
+	}
+	default:
+		break;
+	}
+}
+
 // The standing box takes the event (true), as MSG_BOX_SCREEN takes them all.
 bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view) noexcept
@@ -858,6 +1019,11 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 	if (event.usEvent == KEY_UP)
 	{
 		ReleaseTacticalBoxKey(key);
+		return true;
+	}
+	if (box == TacticalBox::Money)
+	{
+		HandleMoneyBoxInput(event, view);
 		return true;
 	}
 	if (box == TacticalBox::ExitMenu)
@@ -2535,6 +2701,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	bool retirementEligible, bool medicalModal) noexcept
 {
 	SynchronizeDeposit(view);
+	SynchronizeMoneyBox(view);
 	InputAtom event;
 	// This screen is the complete passive input consumer. Drain every queued
 	// atom so an ignored mouse event can never pin keyboard commands behind it.
@@ -2655,6 +2822,17 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		if (event.usEvent == RIGHT_BUTTON_UP)
 		{
 			RetirementConfirmation.cancel();
+			// Stock's right-click on money in the merc's panel opens its money box,
+			// where part of it can be split off.
+			FullEngineCoopClientPresentationInventoryClick moneyClick;
+			if (Controller.inventoryOpen() && Controller.moneyBoxAllowed(view) &&
+				ResolveFullEngineCoopClientPresentationInventoryClick(static_cast<std::int32_t>(_EvMouseX(&event)),
+					static_cast<std::int32_t>(_EvMouseY(&event)), moneyClick) &&
+				moneyClick.consumed && Controller.moneyIn(view, moneyClick.slot) != 0)
+			{
+				OpenMoneyBox(view, moneyClick.slot);
+				continue;
+			}
 			// Stock: a right-click on a merc's face in the TEAM panel opens that
 			// merc's panel (Interface Panels.cpp, gbNewPanel = SM_PANEL).
 			FullEngineCoopClientPresentationClick portrait;
@@ -2703,10 +2881,12 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					(void)Submit(Controller.useHeldItem(view), view);
 				}
 				// Stock's item cursor over the money button: its question comes first.
-				// Anything but money does nothing there, as in stock.
+				// Anything but money does nothing there, and with nothing held stock's
+				// money box opens for the account.
 				else if (std::uint32_t amount = 0; onPanel && inventoryClick.money)
 				{
 					if (Controller.heldMoney(view, amount)) AskForDeposit(amount);
+					else OpenMoneyBox(view, FullEngineCoopClientMoneyBox::Account);
 				}
 				// Stock's item cursor (Interface Items.cpp, HandleItemPointerClick):
 				// with an object held, a click on an NPC gives it to him (11.12) and
@@ -6545,6 +6725,10 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 		}
 	}
 	RenderUiMessage();
+}
+
+void RenderFullEngineCoopClientBoxes() noexcept
+{
 	(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());
 	RenderCampaignBox(true);
 	RenderTacticalBox();
@@ -7268,6 +7452,25 @@ bool CaptureFullEngineCoopClientPresentationInventoryControls(
 	}
 	output = candidate;
 	return true;
+}
+
+FullEngineCoopClientMoneyBoxControls CaptureFullEngineCoopClientMoneyBoxControls() noexcept
+{
+	FullEngineCoopClientMoneyBoxControls controls;
+	const auto& drawn = GetFullEngineCoopClientMoneyBoxDrawn();
+	controls.shown = drawn.shown && MoneyBox.isOpen();
+	if (!controls.shown) return controls;
+	controls.source = MoneyBox.source();
+	controls.remaining = MoneyBox.remaining();
+	controls.removing = MoneyBox.removing();
+	controls.left = drawn.layout.left;
+	controls.top = drawn.layout.top;
+	for (std::size_t index = 0; index < controls.buttons.size(); ++index)
+	{
+		const auto at = drawn.layout.button(index);
+		controls.buttons[index] = {at.x + drawn.layout.ButtonWidth / 2, at.y + drawn.layout.ButtonHeight / 2};
+	}
+	return controls;
 }
 
 bool CaptureFullEngineCoopClientPresentationDoorMenu(FullEngineCoopClientDoorMenuView& output) noexcept

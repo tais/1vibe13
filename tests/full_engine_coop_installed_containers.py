@@ -36,7 +36,10 @@ the owner reacts as in stock, and the game goes on for both players.
 With --mode money two piles of money lie on the table. The merc carries them as
 one. The player then opens the merc's panel, holds the money and clicks stock's
 money button. Stock's question names the amount; NO leaves everything as it was,
-YES puts the money into the account both players share.
+YES puts the money into the account both players share. With nothing held the
+same button then opens stock's money box: $1000, $100 and $10 count up and down, a
+right-click beside them takes nothing, and Done pays the merc exactly that much
+out of the account. A right-click on that money splits part of it off.
 
 Queued mouse input, not physical OS input or painted pixels.
 """
@@ -371,6 +374,121 @@ def pay_in(probes, guard, timeout, owner, seed, slot, amount, evidence):
     raise SmokeFailure(f"the account holds {now} after {amount} on top of {start}")
 
 
+def money_box(probe, guard, deadline, predicate, what):
+    return wait_ui(probe, guard, deadline, lambda value: predicate(value["money_box"]), what)["money_box"]
+
+
+def count_out(probe, guard, deadline, box, presses):
+    """Clicks the box's buttons: (button, mouse button) with $1000, $100 and $10 as 0, 1 and 2."""
+    total, removing = box["remaining"] + box["removing"], box["removing"]
+    for button, mouse in presses:
+        removing += (1000, 100, 10)[button] * (1 if mouse == "LEFT" else -1)
+        click(probe, guard, deadline, *box["buttons"][button], mouse)
+        box = money_box(probe, guard, deadline, lambda now: now["shown"] and now["removing"] == removing,
+                        f"{removing} counted out")
+        if box["remaining"] != total - removing:
+            raise SmokeFailure(f"the box does not count the rest: {box}")
+        time.sleep(0.3)
+    return box
+
+
+def take_out(probes, guard, timeout, owner, seed, evidence):
+    """Takes money out of the account with stock's box, then splits it."""
+    deadline = time.monotonic() + timeout
+    probe, merc = probes[owner], tuple(seed["actor"])
+    start = balances(probes, deadline, guard)
+    if start[0] != start[1] or start[0] < 2000:
+        raise SmokeFailure(f"the account cannot pay for this check: {start}")
+
+    def open_box(operation, source):
+        ui = wait_inventory_ui(probe, guard, lambda ui: ui["open"] and ui["outstanding"] == 0 and ui["source"] == 0xFFFF and
+                               tuple(ui["actor"]) == merc, timeout, "the merc's panel with nothing held")
+        reply = probe.receive(probe.send(operation, *merc, source, ui["inventory_revision"]),
+                              ("money_input", "split_input", "error"), deadline, guard)
+        if reply.get("kind") == "error" or not reply.get("queued"):
+            raise SmokeFailure(f"{operation} was not queued: {reply}")
+        return money_box(probe, guard, deadline, lambda now: now["shown"], "stock's money box")
+
+    # 1. A right-click beside the buttons takes nothing.
+    box = open_box("MONEY_INPUT", 0xFFFF)
+    if box["source"] != 0xFFFF or (box["remaining"], box["removing"]) != (start[0], 0):
+        raise SmokeFailure(f"the box does not show the account's {start[0]}: {box}")
+    count_out(probe, guard, deadline, box, [(0, "LEFT")])
+    time.sleep(1)
+    painted = money_box(probe, guard, deadline, lambda now: now["shown"], "the money box")["pixels"]
+    click(probe, guard, deadline, box["corner"][0] + 250, box["corner"][1] + 100, "RIGHT")
+    money_box(probe, guard, deadline, lambda now: not now["shown"], "the money box closed")
+    time.sleep(2)
+    bare = money_box(probe, guard, deadline, lambda now: not now["shown"], "the money box closed")["pixels"]
+    if painted == bare:
+        raise SmokeFailure("the players cannot see the money box: its place on the screen looks the same with and without it")
+    now = purse(inventory_of(_states(probes, deadline, guard)[owner], merc)), balances(probes, deadline, guard)
+    if now != ([], start):
+        raise SmokeFailure(f"closing the box moved money: {now}, {start} in the account before")
+
+    # 2. Stock pays out at most 20000 at once, and says so.
+    if start[0] >= 21000:
+        box = open_box("MONEY_INPUT", 0xFFFF)
+        box = count_out(probe, guard, deadline, box, [(0, "LEFT")] * 20)
+        click(probe, guard, deadline, *box["buttons"][0], "LEFT")
+        warning = wait_ui(probe, guard, deadline, lambda value: value["box"]["shown"], "stock's limit")["box"]
+        if warning["button_count"] != 1 or "20,000" not in warning["text"]:
+            raise SmokeFailure(f"more than 20000 at once does not bring stock's message: {warning}")
+        x, y, width, height = warning["button"]
+        time.sleep(0.3)
+        click(probe, guard, deadline, x + width // 2, y + height // 2, "LEFT")
+        money_box(probe, guard, deadline, lambda now: now["shown"] and now["removing"] == 20000, "the box after the message")
+        time.sleep(0.5)
+        click(probe, guard, deadline, box["corner"][0] + 250, box["corner"][1] + 100, "RIGHT")
+        money_box(probe, guard, deadline, lambda now: not now["shown"], "the money box closed again")
+        evidence["limit"] = warning["text"]
+
+    # 3. $1000 + 2 x $100 - $100 + 3 x $10, and Done.
+    box = open_box("MONEY_INPUT", 0xFFFF)
+    box = count_out(probe, guard, deadline, box, [(0, "LEFT"), (1, "LEFT"), (1, "LEFT"), (1, "RIGHT")] + [(2, "LEFT")] * 3)
+    probe.receive(probe.send("SCREENSHOT"), ("screenshot", "error"), deadline, guard)
+    time.sleep(1)
+    click(probe, guard, deadline, *box["buttons"][3], "LEFT")
+    states, found = wait_purse(probes, guard, deadline, owner, seed, 1130)
+    until, now = min(deadline, time.monotonic() + 30), None
+    while now != [start[0] - 1130] * 2:
+        if time.monotonic() > until:
+            raise SmokeFailure(f"the account holds {now} after 1130 out of {start}")
+        time.sleep(0.2)
+        now = balances(probes, deadline, guard)
+    slot = found[0][0]
+    ui = wait_inventory_ui(probe, guard, lambda ui: ui["open"] and ui["source"] == slot, timeout, "the money on the cursor")
+    evidence["taken_out"] = {"before": start, "after": now, "slot": slot}
+
+    # 4. Put it down, and split 200 off with the other mouse button.
+    reply = probe.receive(probe.send("INVENTORY_INPUT", 2, *merc, slot, ui["inventory_revision"]),
+                          ("inventory_input", "error"), deadline, guard)
+    if not reply.get("queued"):
+        raise SmokeFailure(f"the click that puts the money down was not queued: {reply}")
+    box = open_box("SPLIT_INPUT", slot)
+    if (box["source"], box["remaining"]) != (slot, 1130):
+        raise SmokeFailure(f"the box does not show the money in slot {slot}: {box}")
+    box = count_out(probe, guard, deadline, box, [(1, "LEFT")] * 2)
+    probe.receive(probe.send("SCREENSHOT"), ("screenshot", "error"), deadline, guard)
+    time.sleep(1)
+    click(probe, guard, deadline, *box["buttons"][3], "LEFT")
+    until, piles = min(deadline, time.monotonic() + 30), None
+    while piles is None or sorted(entry[1] for entry in piles) != [200, 930] or dict(piles).get(slot) != 930:
+        if time.monotonic() > until:
+            raise SmokeFailure(f"splitting 200 off 1130 left {piles}")
+        time.sleep(0.1)
+        piles = purse(inventory_of(_states(probes, deadline, guard)[owner], merc))
+    part = next(entry[0] for entry in piles if entry[1] == 200)
+    wait_inventory_ui(probe, guard, lambda ui: ui["open"] and ui["source"] == part, timeout, "the part on the cursor")
+    time.sleep(1)
+    if money_box(probe, guard, deadline, lambda now: not now["shown"], "the money box closed")["pixels"] in (painted, box["pixels"]):
+        raise SmokeFailure("the money box is gone and still on the screen")
+    if balances(probes, deadline, guard) != now:
+        raise SmokeFailure("splitting money the merc carries changed the account")
+    evidence["split"] = piles
+    return now[0]
+
+
 def main(argv=None):
     args = parse_arguments(argv)
     fixture, client_exe = (path.resolve(strict=True) for path in (args.fixture_executable, args.client_executable))
@@ -473,12 +591,15 @@ def main(argv=None):
             states, found = wait_purse(probes, guard, deadline, owner, seed, had + sum(AMOUNTS))
             evidence["purse"] = {"before": had, "first": now, "second": found}
             balance = pay_in(probes, guard, timeout, owner, seed, *found[0], evidence)
+            left = take_out(probes, guard, timeout, owner, seed, evidence)
             for client in clients:
                 supervisor.stop(client, expected_exit=0, timeout_seconds=30)
             evidence["passed"] = True
             print(f"PASS: two clicks took {AMOUNTS[0]} and {AMOUNTS[1]} dollars from a table on tile {seed['tile']} into one "
                   f"pocket; stock's money button asked, NO changed nothing and YES brought the shared account from "
-                  f"{evidence['paid_in']['before'][0]} to {balance} for both players.", flush=True)
+                  f"{evidence['paid_in']['before'][0]} to {balance} for both players. Stock's money box paid 1130 of it out "
+                  f"again, down to {left}, and split 200 off that; a right-click beside the buttons took nothing"
+                  f"{', and 20000 is the most at once' if 'limit' in evidence else ''}.", flush=True)
             return 0
 
         # 2. One click: the walk and the first item.

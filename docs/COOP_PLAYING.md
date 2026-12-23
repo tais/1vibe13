@@ -89,7 +89,8 @@ the game.
 - **A talk belongs to the player who started it.** The game waits for both of you until it is closed. If that player
   does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
   with the talk.
-- **Money is shared,** and so are the big decisions. Either player can answer them: a battle, militia
+- **Money is shared,** and so are the big decisions. The hospital and whoever sells a vest want cash from a merc's
+  hands, so take some out of the account first. Either player can answer them: a battle, militia
   reinforcements, a surrender offer.
 - **When somebody asks the squad something,** such as pay, an escort or treatment, the question appears on both
   screens and the game waits. The first answer counts, so talk it over first.
@@ -116,6 +117,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Open a door or a crate, talk, pick up | Click it; a locked one brings up the game's lock menu |
 | Inventory | \` or a right-click on the merc's portrait |
 | Pay money into the account | In the inventory, click the money, then the money button |
+| Take money out of the account | In the inventory, hold nothing and click the money button |
+| Split money | Right-click it in the inventory |
 | Bandage everyone after a battle | Alt+A |
 | Stop a merc | Esc |
 | End the turn, or let an interrupt pass | D |
@@ -136,8 +139,6 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight), and no
   retreat over the map's edge or down the stairs.
 - **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
-- **Money:** a merc can pay money into your shared account, but nobody can take money out of it. The hospital and
-  whoever sells a vest want cash from a merc's hands, so keep some of what you find.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
 - **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
   Daryl's proposal, and a line in the messages says so.

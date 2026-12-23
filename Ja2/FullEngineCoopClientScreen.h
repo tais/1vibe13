@@ -156,6 +156,9 @@ bool FullEngineCoopClientMapTeamName(const FullEngineCoopClientRuntime& runtime,
 
 // Read-only campaign status overlay in the existing native tactical renderer.
 void RenderFullEngineCoopClientCampaignStatus() noexcept;
+// Everything that asks for an answer (stock's message boxes, the money box),
+// last in the frame: over the merc's panel, which is painted every frame.
+void RenderFullEngineCoopClientBoxes() noexcept;
 
 // Authority identity currently selected by the isolated co-op controller.
 // Presentation adapters may use it for camera/panel focus only.
@@ -208,6 +211,17 @@ struct FullEngineCoopClientNpcQuestionControls
 	bool enabled = false, pending = false;
 };
 bool CaptureFullEngineCoopClientNpcQuestionControls(FullEngineCoopClientNpcQuestionControls& output) noexcept;
+
+// Stock's money box as the last frame drew it, with the middle of each button.
+struct FullEngineCoopClientMoneyBoxControls
+{
+	bool shown = false;
+	std::uint16_t source = 0xffff;  // the slot being split, 0xffff for the account
+	std::uint32_t remaining = 0, removing = 0;
+	std::int32_t left = 0, top = 0;
+	std::array<std::array<std::int32_t, 2>, 4> buttons{};
+};
+FullEngineCoopClientMoneyBoxControls CaptureFullEngineCoopClientMoneyBoxControls() noexcept;
 
 struct FullEngineCoopClientBattleNoticeControls
 {

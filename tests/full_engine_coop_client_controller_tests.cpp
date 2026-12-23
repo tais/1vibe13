@@ -1,4 +1,5 @@
 #include <Ja2/FullEngineCoopClientController.h>
+#include <Ja2/FullEngineCoopClientMoneyBox.h>
 #include <Ja2/FullEngineCoopClientCommandTranslator.h>
 #include <Ja2/FullEngineCoopClientPresentationControlFeedback.h>
 
@@ -1889,6 +1890,99 @@ void TestHeldMoneyIsPaidIn()
 		!controller.heldMoney(view, amount) && !controller.depositHeldMoney(view), "over a teammate's panel it is passed, not paid in");
 }
 
+// Stock's money boxes: an exact amount out of the account or off a pile, at the
+// revision the player saw; the money that arrives is on the item cursor.
+void TestMoneyIsTakenAndHeld()
+{
+	const auto money = [](std::uint16_t slot, std::uint32_t amount) {
+		return CoopSession::CoopInventorySlotSummary{slot,300,1,100,CoopSession::CoopInventorySlotSupport::OrdinarySwappable,
+			CoopSession::CoopInventoryStatusKind::Money,amount};
+	};
+	InventoryFixture fixture;
+	fixture.first.slots[16] = money(16, 450);
+	fixture.first.slots[20] = fixture.first.slots[21] = {};
+	fixture.first.slots[20].slot = 20;
+	fixture.first.slots[21].slot = 21;
+	auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	constexpr std::uint16_t account = CoopSession::TakeMoneyFromAccount;
+	CHECK(!controller.moneyBoxAllowed(view) && !controller.takeMoney(view, account, 100), "not without the merc's panel");
+	CHECK(controller.openInventory(view) && controller.moneyBoxAllowed(view) && controller.moneyIn(view, 16) == 450 &&
+		controller.moneyIn(view, 14) == 0 && controller.moneyIn(view, 9999) == 0, "money and nothing else has an amount");
+	CHECK(!controller.takeMoney(view, account, 0) && !controller.takeMoney(view, account, 15) &&
+		!controller.takeMoney(view, account, 20010) && !controller.takeMoney(view, 16, 450) &&
+		!controller.takeMoney(view, 14, 10), "nothing, odd amounts, too much, the whole pile and other items are no orders");
+	CHECK(controller.selectInventorySource(view, 14) && !controller.moneyBoxAllowed(view) &&
+		!controller.takeMoney(view, account, 100), "not with something on the cursor");
+	controller.closeInventory();
+	CHECK(controller.openInventory(view), "the panel is open again");
+	const auto result = controller.takeMoney(view, account, 1130);
+	const auto* take = std::get_if<CoopSession::TakeMoneyTacticalIntent>(&result.payload);
+	CHECK(result && result.actor == (TacticalEntityId{1,1}) && take && take->slot == account && take->amount == 1130 &&
+		take->expectedInventoryRevision == fixture.first.inventoryRevision && controller.inventorySourceSlot() == 65535,
+		"the exact amount out of the account; nothing is held yet");
+	controller.synchronize(view);
+	CHECK(controller.inventorySourceSlot() == 65535, "nor before the merc has it");
+	fixture.first.slots[21] = money(21, 1130);
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	controller.synchronize(view);
+	CHECK(controller.inventorySourceSlot() == 21, "the money that arrived is on the cursor");
+	controller.closeInventory();
+	CHECK(controller.openInventory(view), "the panel is open for the split");
+	const auto split = controller.takeMoney(view, 16, 200);
+	take = std::get_if<CoopSession::TakeMoneyTacticalIntent>(&split.payload);
+	CHECK(split && take && take->slot == 16 && take->amount == 200, "part of a pile");
+	fixture.first.slots[16] = money(16, 250);
+	fixture.first.slots[20] = {20,300,1,100,CoopSession::CoopInventorySlotSupport::OrdinarySwappable,
+		CoopSession::CoopInventoryStatusKind::Money,190};
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	controller.synchronize(view);
+	CHECK(controller.inventorySourceSlot() == 65535, "another amount is not what was asked for");
+	fixture.first.slots[20] = money(20, 200);
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	controller.synchronize(view);
+	CHECK(controller.inventorySourceSlot() == 65535, "and a later one is not taken for it");
+}
+
+void TestMoneyBoxCounts()
+{
+	using Box = FullEngineCoopClientMoneyBox;
+	using Button = FullEngineCoopClientMoneyButton;
+	using Press = FullEngineCoopClientMoneyPress;
+	Box box;
+	CHECK(!box.isOpen() && box.press(Button::Ten, false) == Press::Nothing, "a closed box does nothing");
+	box.open({1,1}, Box::Account, 45000);
+	CHECK(box.isOpen() && box.fromAccount() && box.press(Button::Hundred, true) == Press::Nothing && box.removing() == 0,
+		"nothing to take off yet");
+	for (int press = 0; press < 20; ++press) CHECK(box.press(Button::Thousand, false) == Press::Changed, "up to 20000");
+	CHECK(box.press(Button::Ten, false) == Press::TooMuch && box.removing() == 20000 && box.remaining() == 25000,
+		"stock's limit for the account");
+	CHECK(box.press(Button::Hundred, true) == Press::Changed && box.removing() == 19900 &&
+		box.press(Button::Ten, false) == Press::Changed && box.removing() == 19910, "down and up again");
+	box.setTotal(30000);
+	CHECK(box.removing() == 19910 && box.remaining() == 10090, "the amount stands while the account has it");
+	box.setTotal(500);
+	CHECK(box.removing() == 0 && box.remaining() == 500 && box.press(Button::Thousand, false) == Press::Nothing,
+		"and starts again when it does not");
+	CHECK(box.press(Button::Done, true) == Press::Nothing && box.press(Button::Done, false) == Press::Done, "Done is the left button");
+	box.open({1,1}, 16, 45000);
+	for (int press = 0; press < 45; ++press) (void)box.press(Button::Thousand, false);
+	CHECK(!box.fromAccount() && box.removing() == 45000 && box.remaining() == 0, "a pile has no limit of its own");
+	box.close();
+	CHECK(!box.isOpen() && box.removing() == 0, "closed and forgotten");
+
+	const auto place = FullEngineCoopClientMoneyBoxLayout::At(100, 400, true);
+	CHECK(place.left == 215 && place.top == 401 && FullEngineCoopClientMoneyBoxLayout::At(100, 400, false).left == 314,
+		"stock's two places over the panel");
+	CHECK(place.buttonAt(344, 411) == Button::Thousand && place.buttonAt(378, 411) == Button::Hundred &&
+		place.buttonAt(344, 443) == Button::Ten && place.buttonAt(411, 462) == Button::Done &&
+		place.buttonAt(412, 462) == Button::None && place.buttonAt(344, 431) == Button::None &&
+		place.buttonAt(343, 411) == Button::None, "the four buttons and nothing between them");
+}
+
 // 11.21: stock's item cursor over a teammate in the world passes the held
 // object to him; the authority places it as stock's AutoPlaceObject does.
 void TestHeldItemIsPassedByAClickOnATeammate()
@@ -2731,6 +2825,8 @@ int main()
 	TestSpaceWithThePanelUpFollowsStock();
 	TestHeldItemIsUsedByAClickOnTheBody();
 	TestHeldMoneyIsPaidIn();
+	TestMoneyIsTakenAndHeld();
+	TestMoneyBoxCounts();
 	TestHeldItemIsPassedByAClickOnATeammate();
 	TestItemsAtFeetArePickedUpByAClickWithStocksAutoPlacement();
 	TestItemsBesideTheMercAreTakenPerTile();

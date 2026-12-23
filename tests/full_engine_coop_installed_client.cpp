@@ -13,6 +13,7 @@
 #include <Ja2/FullEngineCoopClientPresentationStaticGeometry.h>
 #include <Ja2/FullEngineCoopClientRuntime.h>
 #include <Ja2/FullEngineCoopClientScreen.h>
+#include <Ja2/FullEngineCoopClientMoneyBox.h>
 #include <Ja2/FullEngineCoopClientMapPanel.h>
 #include <Ja2/FullEngineCoopClientMapMessages.h>
 #include <Ja2/FullEngineCoopClientMapContract.h>
@@ -639,6 +640,39 @@ void PrintBox(const FullEngineCoopClientMapAssignDrawn& drawn) noexcept
 void PrintTacticalBox() noexcept { PrintBox(GetFullEngineCoopClientMapAssignDrawn()); }
 void PrintCampaignBox() noexcept { PrintBox(GetFullEngineCoopClientCampaignMessageDrawn()); }
 
+// Stock's money box over the merc's panel: the slot being split (65535 for the
+// account), the amounts, its corner and the middle of $1000, $100, $10 and Done.
+// "pixels" is a checksum of the finished frame where the box stands, or last
+// stood: a box that something else paints over reads like no box at all.
+void PrintMoneyBox() noexcept
+{
+	static std::array<std::int32_t, 2> corner{{-1, -1}};
+	const FullEngineCoopClientMoneyBoxControls box = CaptureFullEngineCoopClientMoneyBoxControls();
+	if (box.shown) corner = {box.left, box.top};
+	std::uint64_t pixels = 0;
+	UINT32 pitch = 0;
+	if (corner[0] >= 0 && corner[1] >= 0 && corner[0] + FullEngineCoopClientMoneyBoxLayout::Width <= SCREEN_WIDTH &&
+		corner[1] + FullEngineCoopClientMoneyBoxLayout::Height <= SCREEN_HEIGHT)
+		if (const BYTE* const frame = LockVideoSurface(FRAME_BUFFER, &pitch))
+		{
+			pixels = 1469598103934665603ull;
+			for (std::int32_t y = 0; y < FullEngineCoopClientMoneyBoxLayout::Height; ++y)
+			{
+				const BYTE* const row = frame + static_cast<std::size_t>(corner[1] + y) * pitch +
+					static_cast<std::size_t>(corner[0]) * sizeof(PIXEL);
+				for (std::size_t index = 0; index < FullEngineCoopClientMoneyBoxLayout::Width * sizeof(PIXEL); ++index)
+					pixels = (pixels ^ row[index]) * 1099511628211ull;
+			}
+			UnLockVideoSurface(FRAME_BUFFER);
+		}
+	std::printf(",\"money_box\":{\"shown\":%s,\"source\":%u,\"remaining\":%u,\"removing\":%u,\"corner\":[%d,%d],\"buttons\":[",
+		box.shown ? "true" : "false", unsigned(box.source), unsigned(box.remaining), unsigned(box.removing), int(box.left),
+		int(box.top));
+	for (std::size_t index = 0; index < box.buttons.size(); ++index)
+		std::printf("%s[%d,%d]", index ? "," : "", int(box.buttons[index][0]), int(box.buttons[index][1]));
+	std::printf("],\"pixels\":\"%llx\"}", static_cast<unsigned long long>(pixels));
+}
+
 // One bounded native keyboard pair through the shipping screen input owner.
 // The test cannot nominate a request ID/revision for the wire or invoke native
 // gameplay. Every parameter identifies the exact currently displayed choice.
@@ -775,6 +809,7 @@ void ReplyReturnMapUi(std::uint64_t request) noexcept
 		}
 		std::printf("\"}");
 		PrintTacticalBox();
+		PrintMoneyBox();
 		PrintExitMenu(c);
 	}
 	std::fputs("}", stdout); FlushReply();
@@ -3987,7 +4022,8 @@ void ReplyPassInput(std::uint64_t request, const std::array<std::uint64_t, 5>& v
 // cursor over the merc's body in his panel (11.15). With the source held, one
 // click on the centre of the rendered body region; the Screen sends the use.
 // MONEY_INPUT with the same values: the click on stock's money button, after
-// which the Screen asks whether the money goes into the account.
+// which the Screen asks whether the money goes into the account, or with
+// nothing held (source 65535) opens stock's money box for the account.
 void ReplyUseInput(std::uint64_t request, const std::array<std::uint64_t, 4>& values, unsigned& inputs, bool pay) noexcept
 {
 	InventoryUiObservation observation;
@@ -4023,6 +4059,48 @@ void ReplyUseInput(std::uint64_t request, const std::array<std::uint64_t, 4>& va
 	std::printf("%s{\"request\":%llu,\"kind\":\"%s\",\"queued\":%s,\"source\":%u,\"at\":[%d,%d]}",
 		ReplyPrefix, static_cast<unsigned long long>(request), pay ? "money_input" : "use_input", queued ? "true" : "false", unsigned(source),
 		int(x), int(y));
+	FlushReply();
+}
+
+// SPLIT_INPUT actor-slot incarnation slot inventory-revision: with nothing held,
+// one right-click on the rendered middle of that slot in the merc's panel, which
+// opens stock's money box when it holds money.
+void ReplySplitInput(std::uint64_t request, const std::array<std::uint64_t, 4>& values, unsigned& inputs) noexcept
+{
+	InventoryUiObservation observation;
+	const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
+	FullEngineCoopClientPresentationInventoryLayout layout;
+	if (inputs >= MaximumInventoryUiInputs || GetCurrentScreen() != GAME_SCREEN || !ObserveInventoryUi(observation) ||
+		observation.actor != actor || !observation.controls.open || !observation.controls.actionsEnabled ||
+		observation.controls.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot ||
+		observation.owner->inventoryRevision != values[3] || observation.presentation.outstandingCommandId != 0 ||
+		GetInputQueueStatistics().queued != 0 || INTERFACE_WIDTH < 0 || INTERFACE_WIDTH > UINT16_MAX ||
+		!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
+			static_cast<std::uint16_t>(INTERFACE_WIDTH), observation.owner->usesNewInventory, layout) ||
+		values[2] >= layout.slots.size() || !layout.slots[static_cast<std::size_t>(values[2])].valid())
+	{
+		ReplyError(request, "split input requires the open panel with nothing held and the rendered slot; no retry");
+		return;
+	}
+	const auto& region = layout.slots[static_cast<std::size_t>(values[2])];
+	const auto x = (region.left + region.right) / 2, y = (region.top + region.bottom) / 2;
+	FullEngineCoopClientPresentationInventoryClick hit;
+	if (!ResolveFullEngineCoopClientPresentationInventoryClick(x, y, hit) || !hit.consumed || hit.slot != values[2])
+	{
+		ReplyError(request, "native inventory hit resolver did not return the slot");
+		return;
+	}
+	++inputs;
+	gusMouseXPos = static_cast<INT16>(x);
+	gusMouseYPos = static_cast<INT16>(y);
+	const UINT32 position = (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x);
+	const auto before = GetInputQueueStatistics();
+	QueueEvent(RIGHT_BUTTON_DOWN, 0, position);
+	QueueEvent(RIGHT_BUTTON_UP, 0, position);
+	const auto after = GetInputQueueStatistics();
+	std::printf("%s{\"request\":%llu,\"kind\":\"split_input\",\"queued\":%s,\"at\":[%d,%d]}", ReplyPrefix,
+		static_cast<unsigned long long>(request),
+		after.accepted - before.accepted >= 2 && after.dropped == before.dropped ? "true" : "false", int(x), int(y));
 	FlushReply();
 }
 
@@ -4690,7 +4768,7 @@ private:
 			else ReplyFeetClick(request, values, inventoryUiInputs_);
 			return;
 		}
-		if (operation == "USE_INPUT" || operation == "MONEY_INPUT")
+		if (operation == "USE_INPUT" || operation == "MONEY_INPUT" || operation == "SPLIT_INPUT")
 		{
 			std::array<std::uint64_t, 4> values{}; bool parsed = true;
 			for (auto& value : values)
@@ -4700,7 +4778,8 @@ private:
 			}
 			if (!parsed || !cursor.exhausted() || values[0] > UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX ||
 				values[2] > UINT16_MAX || values[3] == 0)
-				ReplyError(request, "USE_INPUT and MONEY_INPUT need actor slot, incarnation, source and inventory revision");
+				ReplyError(request, "USE_INPUT, MONEY_INPUT and SPLIT_INPUT need actor slot, incarnation, source and inventory revision");
+			else if (operation == "SPLIT_INPUT") ReplySplitInput(request, values, inventoryUiInputs_);
 			else ReplyUseInput(request, values, inventoryUiInputs_, operation == "MONEY_INPUT");
 			return;
 		}

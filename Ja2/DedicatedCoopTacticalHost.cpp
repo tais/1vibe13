@@ -602,6 +602,21 @@ bool DedicatedCoopTacticalHost::translate(
 			command = prepared;
 		}
 		else if constexpr (std::is_same<Payload,
+			CoopSession::TakeMoneyTacticalIntent>::value)
+		{
+			AuthoritativeTakeMoneyCommand prepared{};
+			const bool account = payload.slot == CoopSession::TakeMoneyFromAccount;
+			if (liveState_->legacyNetworkingActive() || (!account && payload.slot >= AuthoritativeMoneyAccount) ||
+				!liveState_->prepareTakeMoney(intent.actor,
+					account ? AuthoritativeMoneyAccount : static_cast<std::uint8_t>(payload.slot), payload.amount, prepared))
+			{
+				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+				translated = false;
+				return;
+			}
+			command = prepared;
+		}
+		else if constexpr (std::is_same<Payload,
 			CoopSession::FireAtTileTacticalIntent>::value)
 		{
 			AuthoritativeFireAtTileCommand prepared{};

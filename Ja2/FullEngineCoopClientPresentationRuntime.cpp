@@ -651,6 +651,7 @@ public:
 			inventoryUi_.teardown();
 			if (inventoryWasOpen_) SetRenderFlags(RENDER_FLAG_FULL);
 			inventoryWasOpen_ = false;
+			RenderFullEngineCoopClientBoxes();
 			return true;
 		}
 		inventory.commandFeedback = passiveUi_.model().commandFeedback;
@@ -661,6 +662,7 @@ public:
 			return false;
 		}
 		inventoryWasOpen_ = true;
+		RenderFullEngineCoopClientBoxes();
 		return true;
 	}
 

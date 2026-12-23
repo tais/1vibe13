@@ -66,7 +66,8 @@ enum class CommandTag : std::uint8_t
 	AuthoritativeUseItem = 49,
 	AuthoritativeFireAtTile = 50,
 	AuthoritativeUnloadGun = 51,
-	AuthoritativeDepositMoney = 52
+	AuthoritativeDepositMoney = 52,
+	AuthoritativeTakeMoney = 53
 };
 
 constexpr std::uint8_t MoveReverseFlag = 0x01u;
@@ -345,6 +346,21 @@ void WriteCommand(BinaryWriter& writer, const SimulationCommand& command)
 			writer.writeU32(value.soldier.incarnation);
 			writer.writeU8(value.slot);
 			writer.writeU64(value.objectStateFingerprint);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeTakeMoneyCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativeTakeMoney));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU8(value.sourceSlot);
+			writer.writeU8(value.destinationSlot);
+			writer.writeU32(value.amount);
+			writer.writeU64(value.sourceStateFingerprint);
 			writer.writeU64(value.expectedWorldGeneration);
 			writer.writeU64(value.expectedTurnSerial);
 			writer.writeU8(static_cast<std::uint8_t>(value.source));
@@ -1153,6 +1169,24 @@ bool ReadCommand(BinaryReader& reader, SimulationCommand& command)
 				!ReadAuthorityPolicy(reader, value.authority))
 				return false;
 			if (!IsStructurallyValidAuthoritativeDepositMoneyCommand(value)) return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeTakeMoney:
+		{
+			AuthoritativeTakeMoneyCommand value{};
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU8(value.sourceSlot) ||
+				!reader.readU8(value.destinationSlot) ||
+				!reader.readU32(value.amount) ||
+				!reader.readU64(value.sourceStateFingerprint) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority))
+				return false;
+			if (!IsStructurallyValidAuthoritativeTakeMoneyCommand(value)) return false;
 			command = value;
 			return true;
 		}
