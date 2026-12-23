@@ -14149,3 +14149,19 @@ under "Enemies were cut off in the middle of a burst", and neither kind has come
 
 Test: `native_ai_deadlock`. Installed: four unseeded battles after the change had three thefts and not
 one turn that was given up; in two of them the thief went on to hit the merc in the same turn.
+
+### An interrupt that nobody could use stopped the battle for good
+
+In a battle against creatures in Drassen's mine sector (`my9m3nd8`) an interrupt opened during the creatures' turn,
+and nothing moved after that for three minutes, when the probe gave up: no merc could use it, the team in control was
+still the creatures', and no turn was given up. Civilians see a creature as an enemy, unlike a soldier, so the improved
+interrupt system may give one of them the interrupt. But the AI passes over a civilian who is not alarmed nine times in
+ten, and over one who cowers out of sight always. When that left nobody, `StartInterrupt` started nobody and ended
+nothing. Stock's deadlock breaker does not help: it watches whoever the AI moves. Single player has the same fault.
+
+Such an interrupt now ends at once and whoever was interrupted goes on. The server logs "an interrupt nobody can use
+is over" with the actor and the team.
+
+Test: `native_ai_deadlock` (a cowering civilian interrupts); without the change the interrupt stays open. That this is
+what happened in `my9m3nd8` follows from its state only: that server did not log who had the interrupt. The one battle
+fought there since (`zc4ndltw`) went on to its end without such an interrupt.

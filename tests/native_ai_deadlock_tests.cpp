@@ -11,6 +11,7 @@
 #include "TacticalActorPendingActionTypes.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
+#include "TeamTurns.h"
 #include "Overhead.h"
 #include "ai.h"
 #include "AIList.h"
@@ -192,6 +193,40 @@ int main(int argc, char** argv)
         check(!ExecuteAction(&next) && next.turnState().moved() && !(next.status().flags() & SOLDIER_UNDERAICONTROL) &&
             next.aiPlanning().action() == AI_ACTION_NONE && (stuck.status().flags() & SOLDIER_UNDERAICONTROL),
             "a theft from nobody hands the turn to the next enemy");
+
+        // Civilians see a creature as an enemy and may win an interrupt against it, but the AI has no use for one who
+        // cowers out of sight. Whoever was interrupted goes on then: nobody else would end it.
+        auto& civilian = *repository.resolve(12);
+        civilian.identity().id() = SoldierID{12};
+        civilian.identity().incarnation() = 1;
+        civilian.identity().profile() = NO_PROFILE;
+        civilian.identity().bodyType() = FATCIV;
+        civilian.roster().active() = civilian.roster().inSector() = TRUE;
+        civilian.roster().team() = CIV_TEAM;
+        civilian.roster().side() = 0;
+        civilian.roster().civilianGroup() = NON_CIV_GROUP;
+        civilian.vitals().health() = civilian.vitals().maximumHealth() = 80;
+        civilian.vitals().breath() = 100;
+        civilian.awareness().visibility() = -1;
+        civilian.aiBehavior().neutral() = TRUE;
+        civilian.aiBehavior().alertStatus() = STATUS_BLACK;
+        civilian.status().flags() = SOLDIER_COWERING;
+        check(AdoptJa2TacticalEntity(civilian) && AddJa2ActiveTacticalActor(GetJa2TacticalEntityId(civilian)) >= 0,
+            "a civilian joins the native roster");
+        gTacticalStatus.Team[CIV_TEAM].bFirstID = gTacticalStatus.Team[CIV_TEAM].bLastID = SoldierID{12};
+        gTacticalStatus.Team[LAST_TEAM].bLastID = SoldierID{12};
+        stuck.status().flags() &= ~SOLDIER_UNDERAICONTROL;
+        stuck.turnState().moved() = next.turnState().moved() = FALSE;
+        stuck.actionPoints().current() = next.actionPoints().current() = 20;
+        ClearAIList();
+        ClearIntList();
+        AddToIntList(stuck.identity().id(), FALSE, TRUE);
+        AddToIntList(civilian.identity().id(), TRUE, TRUE);
+        DoneAddingToIntList(&stuck, TRUE, 1);
+        check(!INTERRUPT_QUEUED && GetJa2TacticalCurrentTeam() == ENEMY_TEAM &&
+            (stuck.status().flags() & SOLDIER_UNDERAICONTROL) && !stuck.turnState().moved(),
+            "an interrupt that nobody uses is over, and the interrupted goes on");
+        ReleaseJa2TacticalEntity(civilian);
     }
     check(stuck.vitals().health() == 80 && next.vitals().health() == 80,
         "watchdog recovery does not damage either actor");

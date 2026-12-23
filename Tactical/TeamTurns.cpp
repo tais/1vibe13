@@ -73,6 +73,7 @@
 #else
 #include "Meanwhile.h"
 #endif // JA2UB
+#include <cstdio>
 
 //forward declarations of common classes to eliminate includes
 class OBJECTTYPE;
@@ -1290,6 +1291,19 @@ void StartInterrupt( void )
 				else
 					EndInterrupt(TRUE);
 			}
+		}
+		else
+		{
+			// Not everybody who may interrupt is somebody the AI lets act: a civilian sees a creature
+			// as an enemy, but one who is not alarmed is passed over nine times in ten. The interrupt
+			// stayed open then with nobody to end it, and the battle stood still for good.
+			extern BOOLEAN gfDedicatedServer;
+			if ( gfDedicatedServer )
+			{
+				std::printf( "[dedicated] an interrupt nobody can use is over: actor=%u team=%d\n", unsigned( ubFirstInterrupter.i ), int( bTeam ) );
+				std::fflush( stdout );
+			}
+			EndInterrupt( TRUE );
 		}
 	}
 
