@@ -4,8 +4,8 @@
 Two clients win the starter battle (seeded) and stay in A9. The test host lays a
 first-aid kit and a knife on the nearest table (--mode table), in the cupboard
 that stands open in room 28 (--mode open) or in the nearest closed container a
-merc can walk to (--mode closed), through stock's own AddItemToPool. The merc's
-player then uses the mouse alone:
+merc can walk to (--mode closed, or --mode locked with a lock on it), through
+stock's own AddItemToPool. The merc's player then uses the mouse alone:
 
 1. The marker floats at the height of the furniture, so the ground tile under it
    is another one. The hand shows there at once, without stock's pause for loot
@@ -25,6 +25,10 @@ it. Both clients draw it open and hear that it holds something to take. The merc
 takes both items without a step, and a last click closes the empty crate on both
 clients. Until it is open, nobody hears what lies in it.
 
+With --mode locked the same click brings the merc to the crate and opens stock's
+door menu there. Its Lockpick row picks the lock, in as many tries as stock's
+rolls take, and stock then opens the crate.
+
 Queued mouse input, not physical OS input or painted pixels.
 """
 import argparse
@@ -36,7 +40,7 @@ import time
 
 from full_engine_coop_installed_campaign import qualification_guard
 from full_engine_coop_installed_cursor import click, cursor_of, mouse_at, wait_selected
-from full_engine_coop_installed_door_actions import near_door_tiles, owner_of
+from full_engine_coop_installed_door_actions import door_menu, near_door_tiles, owner_of, pick_lock
 from full_engine_coop_installed_exit_grid import seed_victory
 from full_engine_coop_installed_hover import actor_screen, inside
 from full_engine_coop_installed_movement import _Probe, _actor, _states
@@ -49,7 +53,7 @@ from full_engine_coop_installed_process_smoke import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-SEEDED = re.compile(r"\[co-op entry test\] furniture loot seeded: mode=(table|open|closed); actor=(\d+):(\d+); tile=(\d+); "
+SEEDED = re.compile(r"\[co-op entry test\] furniture loot seeded: mode=(table|open|closed|locked); actor=(\d+):(\d+); tile=(\d+); "
                     r"action=(\d+); height=(\d+); items=(\d+),(\d+)(?:; near=(\d+))?")
 HANDS = (12, 13)        # FullEngineCoopClientCursor::Pickup, PickupCombat
 DOOR_HAND = (7,)        # FullEngineCoopClientCursor::Door
@@ -63,7 +67,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--fixture-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_entry")
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
-    parser.add_argument("--mode", choices=("table", "open", "closed"), default="table")
+    parser.add_argument("--mode", choices=("table", "open", "closed", "locked"), default="table")
     parser.add_argument("--timeout-seconds", type=float, default=240)
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
@@ -190,8 +194,8 @@ def select_and_look(probe, guard, deadline, seed):
     time.sleep(0.5)
 
 
-def closed_crate(probes, guard, timeout, owner, seed, evidence):
-    """--mode closed: find the crate, open it, empty it, close it."""
+def closed_crate(probes, guard, timeout, owner, seed, evidence, server):
+    """--mode closed and --mode locked: find the crate, open it, empty it, close it."""
     deadline = time.monotonic() + timeout
     probe, tile = probes[owner], seed["tile"]
     states = _states(probes, deadline, guard)
@@ -206,10 +210,21 @@ def closed_crate(probes, guard, timeout, owner, seed, evidence):
     before = carried(inventory_of(states[owner], seed["actor"]), seed["items"])
     select_and_look(probe, guard, deadline, seed)
 
-    # One click on the picture: the walk, and the crate opens for both.
+    # One click on the picture: the walk, and the crate opens for both. A locked one brings up stock's menu first.
     point = picture_point(probe, guard, deadline, states[owner], tile)
     evidence["hand_after"] = [hand_at(probe, guard, deadline, point, DOOR_HAND)]
     click(probe, guard, deadline, *point, "LEFT")
+    opened = "opened it on both clients"
+    if seed["mode"] == "locked":
+        menu = door_menu(probe, guard, deadline, tile, within=60)
+        states = _states(probes, deadline, guard)
+        if [crate_of(state, tile) for state in states] != [(False, 0)] * 2:
+            raise SmokeFailure("the locked crate opened, or tells what lies in it, before anybody picked its lock")
+        evidence["attempts"], evidence["transient"] = [], []
+        pick_lock(probes, guard, deadline, server, owner, tile, picture_point(probe, guard, deadline, states[owner], tile),
+                  menu, evidence)
+        opened = (f"brought up stock's door menu there, whose Lockpick row opened the lock in {len(evidence['attempts'])} "
+                  f"attempt(s) and the crate on both clients")
     states, open_images = wait_crate(probes, guard, deadline, tile, (True, TAKEABLE), "the crate after one click")
     beside = _actor(states[owner], seed["actor"])["grid"]
     if steps(columns, beside, tile) not in ((0, 1), (1, 0)):
@@ -237,8 +252,8 @@ def closed_crate(probes, guard, timeout, owner, seed, evidence):
     if images != closed_images or _actor(states[owner], seed["actor"])["grid"] != beside:
         raise SmokeFailure(f"the closed crate looks different ({images}, {closed_images} before) or the merc moved")
     evidence["closed_again"] = {"carried": now, "images": images}
-    return (f"one click on the closed crate on tile {tile} walked the merc from {seed['near']} to {beside} and opened it on "
-            f"both clients; two more took both items and a last one closed it again")
+    return (f"one click on the {seed['mode']} crate on tile {tile} walked the merc from {seed['near']} to {beside} and "
+            f"{opened}; two more took both items and a last one closed it again")
 
 
 def wait_taken(probes, guard, deadline, owner, seed, before, taken):
@@ -301,10 +316,10 @@ def main(argv=None):
         deadline = time.monotonic() + timeout
         states = _states(probes, deadline, guard)
         columns = states[0]["columns"]
-        if args.mode == "closed":
+        if args.mode in ("closed", "locked"):
             owner = owner_of(states, seed["actor"])
             evidence["owner"] = owner
-            done = closed_crate(probes, guard, timeout, owner, seed, evidence)
+            done = closed_crate(probes, guard, timeout, owner, seed, evidence, server)
             for client in clients:
                 supervisor.stop(client, expected_exit=0, timeout_seconds=30)
             evidence["passed"] = True

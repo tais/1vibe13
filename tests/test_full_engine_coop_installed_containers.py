@@ -19,6 +19,7 @@ class ContainersProbeTests(unittest.TestCase):
         self.assertIsNone(containers.parse_seed(""))
         closed = LINE.replace("mode=table", "mode=closed").replace("height=25", "height=0").strip() + "; near=18147; room=60\n"
         self.assertEqual((containers.parse_seed(closed)["mode"], containers.parse_seed(closed)["near"]), ("closed", 18147))
+        self.assertEqual(containers.parse_seed(closed.replace("closed", "locked"))["mode"], "locked")
 
     def test_only_a_crate_counts_as_one(self):
         state = {"doors": [[18143, 5, True, False, 0], [18144, 6, True, True, 1], [18145, 7, False, True, 0]]}
@@ -49,7 +50,8 @@ class ContainersProbeTests(unittest.TestCase):
     def test_arguments(self):
         self.assertEqual(containers.parse_arguments([]).mode, "table")
         self.assertEqual(containers.parse_arguments(["--mode", "open"]).timeout_seconds, 240)
-        for wrong in (["--timeout-seconds", "0"], ["--mode", "locked"]):
+        self.assertEqual(containers.parse_arguments(["--mode", "locked"]).mode, "locked")
+        for wrong in (["--timeout-seconds", "0"], ["--mode", "shut"]):
             with self.assertRaises(SystemExit):
                 containers.parse_arguments(wrong)
 

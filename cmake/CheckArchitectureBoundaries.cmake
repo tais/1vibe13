@@ -6153,7 +6153,10 @@ file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_door_action_com
 require_ordered_fragments(coop_door_action_command_source
   "The door-action command must prove a locked door and the stock button before starting it"
   "bool ResolveAuthoritativeDoorAction("
-  "if (!door || !door->fLocked || !IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid) ||"
+  "const bool container = IsWorkingContainer(resolvedStructure) != FALSE;"
+  "(!container && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0) ||"
+  "if (!door || !door->fLocked || !(container ? IsContainerVisibleToPlayerTeam(*resolvedStructure) :"
+  "IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid)) ||"
   "!DoorMenuActionAvailable(resolvedSoldier, command.handleCode, FALSE))"
   "std::is_same<Command, AuthoritativeDoorActionCommand>::value)"
   "(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);"
@@ -41586,6 +41589,7 @@ foreach(required_door_adapter_marker IN ITEMS
     "structure.sBaseGridNo < 0"
     "structure.sBaseGridNo >= WORLD_MAX"
     "PendingDoorMatches(*actor, session.context())"
+    "actor.pendingAction().action() == MERC_OPENSTRUCT) &&"
     "CaptureStructureIdentity(")
   string(FIND "${tactical_door_ui_adapter_contents}"
     "${required_door_adapter_marker}" required_door_adapter_marker_index)

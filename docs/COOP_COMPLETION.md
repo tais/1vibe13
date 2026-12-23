@@ -13821,4 +13821,29 @@ looks after an opening, a crate sent the way of a door, no new picture. Installe
 `full_engine_coop_installed_containers.py --mode closed`. In A9 one click walks the merc to the only closed crate and
 opens it on both clients, two more take what lies in it, and the last closes it.
 
-Left: locked and trapped containers (a click gives a plain refusal), and piles that belong to somebody.
+Left: piles that belong to somebody. Locked and trapped containers follow below.
+
+### Locked and trapped crates
+
+A click on a locked crate, locker or cupboard only gave a refusal. Stock has one menu for every lock: key, crowbar,
+lockpick, explosive, look for traps, force, disarm.
+- **Server:** the door-menu order (`AuthoritativeDoorActionCommand`) now also takes a container that works and that the team
+  can see. Everything after that is stock's: the merc's animation, the skill rolls, the traps, the quote when a merc
+  notices one, and the change of the crate at the end (`HandleOpenableStruct`). Afterwards the players hear what lies in
+  it, as with one that was never locked.
+- **Client:** the menu was there already, for doors. The crate it stands beside may now be chosen; it has no mark on the
+  radar.
+- **Fixed for the normal game too:** stock's menu never opened on a locked crate, locker or cupboard. A check on the merc's
+  running action (`PendingDoorMatches`, added on 2026-08-13) knew the action for doors only, so a click there did
+  nothing. This is in every release since v0.10.0-alpha1.
+
+Tests: `native_coop_move_preflight` (which rows are offered, from beside and from afar, the kick, the lock that gives after
+some tries, a merc who is stopped halfway, a trap noticed and one that goes off, a crate under a roof),
+`ja2_headless_tests` (the normal game's menu accepts a crate and no other action) and
+`full_engine_coop_client_presentation_passive_ui`. The first two were seen to fail with the changes taken out. Installed:
+`full_engine_coop_installed_containers.py --mode locked` puts a lock on A9's crate and gives the merc a locksmith's kit. One
+click walks the merc there and brings up the menu, its Lockpick row opens the lock in as many tries as stock's rolls take,
+and stock opens the crate on both clients.
+
+The check that plays battles let only the first merc lead a search. In the palace's basement that merc stood in a doorway
+with a teammate right behind, so nobody moved again. The mercs now take turns.

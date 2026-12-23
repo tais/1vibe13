@@ -182,6 +182,21 @@ class FoughtBattleProbeTests(unittest.TestCase):
         self.assertEqual(fought.next_door(160, doors, {330}, [0, 331]), (9, 1, 20))
         self.assertIsNone(fought.next_door(160, doors, {330, 20}, [0, 331]))
 
+    def test_somebody_else_leads_the_search_when_the_first_merc_is_shut_in(self):
+        # Seen in the palace's basement: a merc in a doorway with a teammate right behind them could not take a step,
+        # and nobody else was asked.
+        states = [_state([_actor(0, 10626), _actor(1, 10786)], [(slot, 1)]) for slot in (0, 1)]
+        with mock.patch.object(fought, "_secured_marker_sectors", return_value=[]):
+            fight = fought.Fight([None, None], None, None, 600, {})
+            fight.won = lambda: True    # do not wait for them to arrive
+            asked = []
+            fight.walk = lambda sender, merc, *_: asked.append(merc["slot"]) or merc["slot"] != 0
+            fight.search(states)
+            self.assertEqual((asked, len(fight.closed_off)), ([0], 1))
+            asked.clear()
+            fight.search(states)
+            self.assertEqual((asked, len(fight.closed_off)), ([1, 0], 1))
+
     def test_a_door_is_clicked_until_it_is_open(self):
         with mock.patch.object(fought, "_secured_marker_sectors", return_value=[]):
             for answers, opens_at, expected in ((["applied", "applied"], 2, True), (["applied", "refused", "refused"], 9, False), (["refused", "applied"], 2, True),

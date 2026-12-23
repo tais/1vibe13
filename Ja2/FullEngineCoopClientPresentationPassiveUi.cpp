@@ -1706,7 +1706,12 @@ bool FullEngineCoopClientPresentationPassiveUi::updateControlFeedback(
 				break;
 			}
 		}
-		if (doorIndex == model_.doors.size()) return false;
+		if (doorIndex == model_.doors.size())
+		{
+			// A locked crate has the same menu and no mark on the radar.
+			const TacticalDoorSnapshot* const chosen = snapshot.findDoor(candidate.feedback.doorBaseGrid);
+			if (chosen == nullptr || !chosen->container) return false;
+		}
 	}
 
 	for (std::size_t index = 0; index < model_.markers.size(); ++index)

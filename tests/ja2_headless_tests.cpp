@@ -14831,6 +14831,7 @@ int main( int argc, char** argv )
 
 		bool retainedDoorRejectedChangedStructure = false;
 		bool doorMenuIdentityRejectedChangedStructure = false;
+		bool doorMenuServesLockedContainers = false;
 		bool doorMenuRejectedInvalidBaseGrid = false;
 		bool doorMenuCleanupProtectedNewContinuation = false;
 		bool doorMenuRejectedChangedWorld = false;
@@ -14936,6 +14937,37 @@ int main( int argc, char** argv )
 				doorMenuIdentityCaptured &&
 				ResolveJa2TacticalDoorUiActorForCleanup(
 					doorUiSession) == &commandHostActor;
+			// A locked crate has an action of its own (StartInteractiveObject)
+			// and the same menu. Any other action has none.
+			commandHostActor.pendingAction().begin(MERC_OPENSTRUCT);
+			commandHostActor.pendingAction().primaryData() =
+				retainedDoorStructure.usStructureID;
+			commandHostActor.pendingAction().secondaryData() =
+				retainedDoorGrid;
+			commandHostActor.pendingAction().tertiaryData() = EAST;
+			TacticalDoorUiSession containerSession;
+			doorMenuServesLockedContainers =
+				CaptureJa2TacticalDoorUiContext(
+					containerSession, commandHostActor,
+					retainedDoorStructure, EAST, false) &&
+				ResolveJa2TacticalDoorUiContext(
+					containerSession, resolvedDoorActor,
+					resolvedDoorStructure) &&
+				resolvedDoorActor == &commandHostActor &&
+				resolvedDoorStructure == &retainedDoorStructure &&
+				ResolveJa2TacticalDoorUiActorForCleanup(
+					containerSession) == &commandHostActor;
+			commandHostActor.pendingAction().begin(MERC_TALK);
+			commandHostActor.pendingAction().primaryData() =
+				retainedDoorStructure.usStructureID;
+			commandHostActor.pendingAction().secondaryData() =
+				retainedDoorGrid;
+			commandHostActor.pendingAction().tertiaryData() = EAST;
+			doorMenuServesLockedContainers =
+				doorMenuServesLockedContainers &&
+				!ResolveJa2TacticalDoorUiContext(
+					containerSession, resolvedDoorActor,
+					resolvedDoorStructure);
 			const UINT16 newerDoorStructureId =
 				static_cast<UINT16>(
 					retainedDoorStructure.usStructureID - 1);
@@ -15371,6 +15403,7 @@ int main( int argc, char** argv )
 		       retainedRoofRejectedChangedPointBudget &&
 		       retainedDoorRejectedChangedStructure &&
 		       doorMenuIdentityRejectedChangedStructure &&
+		       doorMenuServesLockedContainers &&
 		       doorMenuRejectedInvalidBaseGrid &&
 		       doorMenuCleanupProtectedNewContinuation &&
 		       doorMenuRejectedChangedWorld &&

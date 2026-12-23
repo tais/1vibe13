@@ -213,6 +213,7 @@ class Fight:
         self.open_interrupt = (None, 0.0)   # its number, and when it was first seen
         self.looked = set()         # search squares somebody has seen
         self.closed_off = set()     # search squares nobody could walk to
+        self.lead = 0               # whose turn it is to go first in a search
         self.doors = {}             # every door seen: its tile and whether it stood open then
         self.tried = {}             # doors somebody went to open, and after how many searches
         self.searched = 0
@@ -478,6 +479,8 @@ class Fight:
         """Nobody is fighting: everyone walks on to the nearest part of the sector nobody has looked at."""
         columns, middles = states[0]["columns"], cells(states[0]["columns"], states[0]["rows"])
         mercs = [(sender, merc) for sender, state in enumerate(states) for merc in own_mercs(state)]
+        first = self.lead % len(mercs) if mercs else 0
+        mercs = mercs[first:] + mercs[:first]
         for _, merc in mercs:
             self.looked |= {cell for cell, middle in middles.items()
                             if distance(columns, merc["grid"], middle) <= SEEN_WITHIN}
@@ -502,6 +505,8 @@ class Fight:
         for offset, (sender, merc) in enumerate(mercs):
             if not self.walk(sender, merc, middles[cell] + offset, columns) and not offset:
                 self.closed_off.add(cell)   # water, or behind a closed door
+                # Or a teammate stands in this merc's way (in a doorway, say): somebody else goes first next time.
+                self.lead += 1
                 return
         # Until they stop, or somebody sees an enemy.
         still, places = time.monotonic(), None

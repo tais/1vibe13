@@ -113,7 +113,10 @@ bool PendingDoorMatches(
 	const TacticalActor& actor,
 	const TacticalDoorUiContext& context) noexcept
 {
-	return actor.pendingAction().action() == MERC_OPENDOOR &&
+	// A locked crate, locker or cupboard brings up the same menu as a door
+	// (StartInteractiveObject gives it an action of its own).
+	return (actor.pendingAction().action() == MERC_OPENDOOR ||
+			actor.pendingAction().action() == MERC_OPENSTRUCT) &&
 		actor.pendingAction().primaryData() == context.structure.structureId &&
 		actor.pendingAction().secondaryData() == context.structure.grid &&
 		actor.pendingAction().tertiaryData() == context.direction &&

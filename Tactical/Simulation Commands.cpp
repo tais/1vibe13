@@ -2733,7 +2733,8 @@ namespace
 	}
 
 	// A stock door-menu choice: the same exact actor/door/adjacency proofs as an
-	// open/close, on a locked closed door, with the stock menu button available.
+	// open/close, on a locked closed door or container, with the stock menu button
+	// available.
 	bool ResolveAuthoritativeDoorAction(
 		const AuthoritativeDoorActionCommand& command,
 		TacticalActor*& soldier,
@@ -2762,11 +2763,12 @@ namespace
 			CaptureWorldObjectActorStateFingerprint(*resolvedSoldier) != command.expectedActorStateFingerprint)
 			return false;
 		STRUCTURE* const resolvedStructure = ResolveLiveWorldObject(command.object);
+		const bool container = IsWorkingContainer(resolvedStructure) != FALSE;
 		if (!resolvedStructure ||
 			FindBaseStructure(resolvedStructure) != resolvedStructure ||
 			resolvedStructure->sGridNo != command.object.grid ||
 			(resolvedStructure->fFlags & STRUCTURE_BASE_TILE) == 0 ||
-			(resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0 ||
+			(!container && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0) ||
 			(resolvedStructure->fFlags & STRUCTURE_SWITCH) != 0 ||
 			(resolvedStructure->fFlags & STRUCTURE_OPEN) != 0 ||
 			resolvedStructure->sCubeOffset != STRUCTURE_ON_GROUND ||
@@ -2774,10 +2776,11 @@ namespace
 			(FindLevelNodeBasedOnStructure(command.object.grid, resolvedStructure)->uiFlags & LEVELNODE_ANIMATION) != 0 ||
 			CaptureWorldObjectFingerprint(*resolvedStructure) != command.expectedObjectFingerprint)
 			return false;
-		if (const DOOR_STATUS* status = GetDoorStatus(command.object.grid))
+		if (const DOOR_STATUS* status = container ? nullptr : GetDoorStatus(command.object.grid))
 			if ((status->ubFlags & (DOOR_BUSY | DOOR_OPEN)) != 0) return false;
 		const DOOR* const door = FindDoorInfoAtGridNo(command.object.grid);
-		if (!door || !door->fLocked || !IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid) ||
+		if (!door || !door->fLocked || !(container ? IsContainerVisibleToPlayerTeam(*resolvedStructure) :
+				IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid)) ||
 			!DoorMenuActionAvailable(resolvedSoldier, command.handleCode, FALSE))
 			return false;
 		UINT8 direction = 0;

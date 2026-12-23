@@ -181,6 +181,54 @@ def wait_door(probes, guard, deadline, grid, open_, within=20):
     raise SmokeFailure(f"the door on {grid} never showed {'open' if open_ else 'closed'} on both clients: {shown}")
 
 
+def pick_lock(probes, guard, deadline, server, owner, door, point, menu, evidence):
+    """The door menu's Lockpick row picks the lock of the door or crate on `door`; a failed attempt is retried the
+    same way: a click on it at `point` is answered "locked" and the menu opens again. `menu` is the menu when it is
+    already open."""
+    probe = probes[owner]
+    for attempt in range(MAXIMUM_ATTEMPTS * 2):
+        if len(evidence["attempts"]) >= MAXIMUM_ATTEMPTS:
+            break
+        if menu is None:
+            previous = (_states(probes, deadline, guard)[owner].get("receipt") or {}).get("command", 0)
+            click(probe, guard, deadline, *point, "LEFT")
+            opened = wait_receipt(probes, guard, deadline, owner, previous)
+            if transient(opened):
+                # "State catching up; retry", as the command line says.
+                evidence["transient"].append(opened)
+                time.sleep(0.5)
+                continue
+            if opened.get("status") != 2 or opened.get("reason") != DOOR_LOCKED:
+                raise SmokeFailure(f"the click on the locked door was not answered as locked: {opened}")
+            menu = door_menu(probe, guard, deadline, door)
+        if "greyed" not in evidence:
+            menu = check_greyed(probes, guard, deadline, probe, owner, door, evidence)
+        target = row_point(menu, LOCKPICK)
+        shown, menu = menu, None
+        previous = (_states(probes, deadline, guard)[owner].get("receipt") or {}).get("command", 0)
+        click(probe, guard, deadline, *target, "LEFT")
+        picked = wait_receipt(probes, guard, deadline, owner, previous)
+        if transient(picked):
+            evidence["transient"].append(picked)
+            mouse_at(probe, guard, deadline, *point)
+            time.sleep(0.5)
+            continue
+        evidence["attempts"].append({"menu": shown["rows"], "lockpick": target, "receipt": picked})
+        if picked.get("status") != 3:
+            raise SmokeFailure(f"the Lockpick row did not run the stock lockpick: {picked}")
+        settle = time.monotonic() + 8
+        while time.monotonic() < settle and lock_states(log_text(server))[-1:] != [0]:
+            time.sleep(0.25)
+        if lock_states(log_text(server))[-1:] == [0]:
+            break
+        mouse_at(probe, guard, deadline, *point)
+    evidence["lock_states"] = lock_states(log_text(server))
+    if evidence["lock_states"][-1:] != [0]:
+        raise SmokeFailure(f"the lock never opened after {len(evidence['attempts'])} lockpick attempts: {evidence['attempts']}")
+    if evidence["lock_states"][:1] != [1]:
+        raise SmokeFailure(f"the door was not locked before the attempts: {evidence['lock_states']}")
+
+
 def door_seen(state, grid):
     """True when the team's view lists the door on `grid` (doors in sight)."""
     return any(door[0] == grid for door in state.get("doors", []))
@@ -343,50 +391,8 @@ def main(argv=None):
             evidence["door_point_at_door"] = list(point)
         print(f"The merc stands at the locked door (grid {seed['door']}); picking the lock.", flush=True)
 
-        # 2. The door menu's Lockpick row picks the lock; a failed attempt is
-        # retried the same way: a click on the door is answered "locked" and the
-        # menu opens again.
-        for attempt in range(MAXIMUM_ATTEMPTS * 2):
-            if len(evidence["attempts"]) >= MAXIMUM_ATTEMPTS:
-                break
-            if menu is None:
-                previous = (_states(probes, deadline, guard)[owner].get("receipt") or {}).get("command", 0)
-                click(probe, guard, deadline, *point, "LEFT")
-                opened = wait_receipt(probes, guard, deadline, owner, previous)
-                if transient(opened):
-                    # "State catching up; retry", as the command line says.
-                    evidence["transient"].append(opened)
-                    time.sleep(0.5)
-                    continue
-                if opened.get("status") != 2 or opened.get("reason") != DOOR_LOCKED:
-                    raise SmokeFailure(f"the click on the locked door was not answered as locked: {opened}")
-                menu = door_menu(probe, guard, deadline, seed["door"])
-            if "greyed" not in evidence:
-                menu = check_greyed(probes, guard, deadline, probe, owner, seed["door"], evidence)
-            target = row_point(menu, LOCKPICK)
-            shown, menu = menu, None
-            previous = (_states(probes, deadline, guard)[owner].get("receipt") or {}).get("command", 0)
-            click(probe, guard, deadline, *target, "LEFT")
-            picked = wait_receipt(probes, guard, deadline, owner, previous)
-            if transient(picked):
-                evidence["transient"].append(picked)
-                mouse_at(probe, guard, deadline, *point)
-                time.sleep(0.5)
-                continue
-            evidence["attempts"].append({"menu": shown["rows"], "lockpick": target, "receipt": picked})
-            if picked.get("status") != 3:
-                raise SmokeFailure(f"the Lockpick row did not run the stock lockpick: {picked}")
-            settle = time.monotonic() + 8
-            while time.monotonic() < settle and lock_states(log_text(server))[-1:] != [0]:
-                time.sleep(0.25)
-            if lock_states(log_text(server))[-1:] == [0]:
-                break
-            mouse_at(probe, guard, deadline, *point)
-        else:
-            raise SmokeFailure(f"the lock never opened after {MAXIMUM_ATTEMPTS} lockpick attempts: {evidence['attempts']}")
-        evidence["lock_states"] = lock_states(log_text(server))
-        if evidence["lock_states"][:1] != [1]:
-            raise SmokeFailure(f"the door was not locked before the attempts: {evidence['lock_states']}")
+        # 2. The door menu's Lockpick row picks the lock.
+        pick_lock(probes, guard, deadline, server, owner, seed["door"], point, menu, evidence)
 
         # 3. Out of combat stock's successful lockpick also opens the door
         # (Handle Doors.cpp), on both clients. A click on the open door closes

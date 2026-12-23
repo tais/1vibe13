@@ -744,7 +744,7 @@ void TestControlFeedbackAndExactTargetMarkerRefresh()
 	const auto snapshot = Snapshot(37, "A9.dat",
 		{Actor(1, 4, 21, dimensions),
 		 Actor(7, 9, 42, dimensions, true, 1)},
-		dimensions, {TacticalDoorSnapshot{22, 41, false}});
+		dimensions, {TacticalDoorSnapshot{22, 41, false}, TacticalDoorSnapshot{41, 44, false, true}});
 	const TacticalEntityId assigned[]{{1, 4}};
 	FakeServices fake;
 	FullEngineCoopClientPresentationPassiveUi ui(fake.services());
@@ -870,6 +870,17 @@ void TestControlFeedbackAndExactTargetMarkerRefresh()
 		ui.model().controlFeedback == retainedDoorPlan &&
 		ui.model().doors == retainedDoors,
 		"a stale open-state identity cannot move or clear the selected door marker");
+	auto crate = none;
+	crate.mode = Mode::Door;
+	crate.doorBaseGrid = 41;
+	crate.doorStructureId = 44;
+	CHECK(ui.updateControlFeedback(snapshot, crate) &&
+		ui.model().controlFeedback.feedback.mode == Mode::Door &&
+		ui.model().controlFeedback.feedback.doorBaseGrid == 41 &&
+		ui.model().doors.size() == 1 && !ui.model().doors[0].selected,
+		"a crate can be chosen for the lock menu and has no mark on the radar");
+	CHECK(ui.updateControlFeedback(snapshot, door) && ui.model().doors[0].selected,
+		"the door can be chosen after the crate");
 	CHECK(ui.updateControlFeedback(snapshot, none) &&
 		std::none_of(ui.model().doors.begin(), ui.model().doors.end(),
 			[](const auto& marker) { return marker.selected; }),
