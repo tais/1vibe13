@@ -18,7 +18,7 @@ from full_engine_coop_installed_defensive_entry import (
 )
 from full_engine_coop_installed_fire import _phase, _same_combat_ap_phase
 from full_engine_coop_installed_hiring_restore import validate_shared
-from full_engine_coop_installed_movement import MovementFailure, _Probe, _states
+from full_engine_coop_installed_movement import MovementFailure, REFUSED_WALK_REASONS, STALE_REASONS, _Probe, _states
 from full_engine_coop_installed_reload import _private_inventory, _reserve_conservation, _reserve_total
 from full_engine_coop_installed_turns import _coherent, _roster, _unlocked
 
@@ -448,7 +448,7 @@ class StationaryBattle:
                     print(f"Native battle FIRE: owner {sender + 1}, actor {identity}, command {command}, cancelled before firing; no shot attributed.", flush=True)
                     return False
                 if terminal["status"] == 2:
-                    if (terminal["reason"] not in (5, 9, 12) or _phase(current[0]) != _phase(before[0]) or
+                    if (terminal["reason"] not in (*STALE_REASONS, *REFUSED_WALK_REASONS) or _phase(current[0]) != _phase(before[0]) or
                             [_roster(state) for state in current] != [_roster(state) for state in before]):
                         raise MovementFailure("rejected battle action changed context or had an unsupported reason; no replay")
                     if original_inventory is not None and _private_inventory(current, sender, identity) != original_inventory:
