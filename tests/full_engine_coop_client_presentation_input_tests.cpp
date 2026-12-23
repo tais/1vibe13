@@ -495,15 +495,21 @@ void TestRaisedGroundIsPickedWhereItIsDrawn()
 	}
 	terrain.level = 0;
 
-	// A plateau beside lower ground: each part where it is drawn, and in front
-	// of the lower ground that it hides.
+	// A plateau beside lower ground: each part where it is drawn. Where it hides
+	// the ground people walk on, which the view is drawn for, that ground wins:
+	// nobody can go up there, and somebody may stand right behind the ledge.
 	transform.renderHeight = 0;
 	for (std::int32_t row = 0; row < 160; ++row)
 		for (std::int32_t column = 0; column < 160; ++column)
 			ground.values[tile(column, row)] = row >= 80 ? 80 : 0;
-	CHECK(at(Drawn(transform, 80, 82, 80)) == tile(80, 82), "the plateau is picked where it is drawn");
+	CHECK(at(Drawn(transform, 80, 90, 80)) == tile(80, 90), "the plateau is picked where it is drawn");
 	CHECK(at(Drawn(transform, 80, 70, 0)) == tile(80, 70), "and so is the lower ground beside it");
-	CHECK(at(Drawn(transform, 78, 78, 0)) == tile(82, 82), "what the plateau hides is not picked through it");
+	CHECK(at(Drawn(transform, 78, 78, 0)) == tile(78, 78), "the ground right behind a ledge is picked, as in stock");
+	transform.renderHeight = 80;
+	CHECK(at(Drawn(transform, 82, 82, 80)) == tile(82, 82), "with people up on the plateau it is the plateau");
+	transform.renderHeight = 160;
+	CHECK(at(Drawn(transform, 78, 78, 0)) == tile(82, 82), "and where nobody walks, what is drawn in front");
+	transform.renderHeight = 0;
 
 	// A cliff's face, where no tile's own height fits: stock's flat pick.
 	for (std::int32_t row = 0; row < 160; ++row)

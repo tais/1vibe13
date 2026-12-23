@@ -14076,9 +14076,11 @@ A merc could climb onto a roof but do nothing there with the mouse: every click 
 maps lie partly or wholly on raised ground, Drassen's mine among them. There every click meant another tile than the one pointed at,
 in the mine four tiles away diagonally, so mercs walked to the wrong place.
 - **Raised ground:** stock draws such a sector lower by the height of the ground at the map's first entry point
-  (`SetInterfaceHeightLevel`), and its mouse then ignores heights. The client did not lower the view. It does now, and it also looks up
-  the tile that is really drawn under the mouse. So a click is right as well on ground higher or lower than that entry point, where
-  stock's own is off. On the face of a cliff, where no tile is drawn, it takes stock's answer.
+  (`SetInterfaceHeightLevel`), and its mouse then ignores heights. The client did not lower the view. It does now, and takes stock's
+  answer wherever that tile lies at that height. People walk at no other height, and may stand right behind a ledge that is drawn over
+  their feet. Everywhere else it looks up the tile that is really drawn under the mouse, where stock's own is off. On the face of a
+  cliff, where no tile is drawn, it takes stock's answer again. (Until later that day the ledge won: in D13 a click at the feet of
+  somebody on tile 14735 meant 15379, a rock nobody can stand on.)
 - **The roofs:** Tab shows them, and the ground again (`ChangeInterfaceLevel`). The view goes along with the selected merc:
   when another one is selected and when the merc has climbed up or down. Each player has a view of their own.
 - **What a click means** is on the level in view: walking, shooting and throwing at a tile, first aid, and picking a merc or an

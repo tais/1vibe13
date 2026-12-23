@@ -114,10 +114,12 @@ ResolveFullEngineCoopClientPresentationGrid(
 	std::int32_t screenY,
 	std::int32_t& destinationGrid) noexcept;
 
-// The tile drawn at that point on uneven ground: of those whose own height puts
-// them there the highest, which is drawn in front of the others. Where nothing
-// is (the face of a cliff), the tile there at the height the view is drawn for,
-// which is what stock's mouse takes everywhere (GetMouseWorldCoords).
+// The tile drawn at that point on uneven ground. First the one stock's mouse
+// takes everywhere (GetMouseWorldCoords), if it lies at the height the view is
+// drawn for: people walk at that height only, also right behind a ledge that is
+// drawn over their feet. Then, of those whose own height puts them there, the
+// highest, which is drawn in front of the others. Where nothing is (the face of
+// a cliff), stock's again.
 FullEngineCoopClientPresentationGridHitResult
 ResolveFullEngineCoopClientPresentationGrid(
 	const FullEngineCoopClientPresentationViewportTransform& transform,
