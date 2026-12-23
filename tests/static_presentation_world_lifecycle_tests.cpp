@@ -428,7 +428,7 @@ void TestProductionStaticGeometryReplay()
 			box->usIndex = 40;
 			Check(AddStructureToWorld(grid, 0, &references[0], box) != FALSE, "a closed crate from the map file");
 			const auto shows = [&](std::vector<TacticalDoorSnapshot> doors) {
-				return geometry.synchronizeContainers(doors) ==
+				return geometry.synchronizeDoors(doors) ==
 					FullEngineCoopClientPresentationStaticGeometryResult::Success ? box->usIndex : 0;
 			};
 			const INT32 recompileBefore[] = {gsRecompileAreaTop, gsRecompileAreaLeft, gsRecompileAreaRight, gsRecompileAreaBottom};
@@ -442,6 +442,57 @@ void TestProductionStaticGeometryReplay()
 			Check(recompileBefore[0] == gsRecompileAreaTop && recompileBefore[1] == gsRecompileAreaLeft &&
 				recompileBefore[2] == gsRecompileAreaRight && recompileBefore[3] == gsRecompileAreaBottom,
 				"without a step into the movement costs");
+		}
+	}
+	// So does a door, whose other picture stands in stock's lists.
+	{
+		static DB_STRUCTURE definitions[2]{};
+		static DB_STRUCTURE_REF references[2]{};
+		static DB_STRUCTURE_TILE tile{};
+		static DB_STRUCTURE_TILE* tiles[] = {&tile};
+		for (int open = 0; open < 2; ++open)
+		{
+			definitions[open].ubHitPoints = 100;
+			definitions[open].ubNumberOfTiles = 1;
+			definitions[open].fFlags = STRUCTURE_DOOR | STRUCTURE_OPENABLE | (open ? STRUCTURE_OPEN : 0);
+			definitions[open].bPartnerDelta = open ? -1 : 1;
+			references[open].pDBStructure = &definitions[open];
+			references[open].ppTile = tiles;
+		}
+		const INT32 grid = 0;
+		LEVELNODE* const node = AllocateNode();
+		Check(node != nullptr, "the door has a picture");
+		if (node != nullptr)
+		{
+			node->pNext = GetMapElement(grid).pStructHead;
+			GetMapElement(grid).pStructHead = node;
+			node->usIndex = FIRSTDOOR6;
+			Check(AddStructureToWorld(grid, 0, &references[0], node) != FALSE, "a closed door from the map file");
+			const auto shows = [&](std::vector<TacticalDoorSnapshot> doors) {
+				const bool done = geometry.synchronizeDoors(doors) ==
+					FullEngineCoopClientPresentationStaticGeometryResult::Success && node->pStructureData != nullptr;
+				return std::pair<int, bool>(done ? node->usIndex : 0,
+					done && (node->pStructureData->fFlags & STRUCTURE_OPEN) != 0);
+			};
+			using Shown = std::pair<int, bool>;
+			const INT32 recompileBefore[] = {gsRecompileAreaTop, gsRecompileAreaLeft, gsRecompileAreaRight, gsRecompileAreaBottom};
+			Check(shows({}) == Shown(FIRSTDOOR6, false) && shows({{grid, 7, false}}) == Shown(FIRSTDOOR6, false) &&
+				shows({{grid, 7, true, true}}) == Shown(FIRSTDOOR6, false),
+				"a door nobody reports, a closed one and a crate on its tile leave it closed");
+			Check(shows({{grid, 7, true}}) == Shown(FIRSTDOOR10, true) && shows({{grid, 7, true}}) == Shown(FIRSTDOOR10, true) &&
+				shows({}) == Shown(FIRSTDOOR10, true), "an open door looks open, and stays so when nobody sees it any more");
+			node->usIndex = FIRSTDOOR6;
+			Check(shows({{grid, 7, true}}) == Shown(FIRSTDOOR10, true), "a map that mixes the two up is put right, as in stock");
+			Check(shows({{grid, 7, false}}) == Shown(FIRSTDOOR6, false), "closed again it looks closed");
+			node->usIndex = 40;
+			Check(shows({{grid, 7, true}}) == Shown(40, true) && shows({{grid, 7, false}}) == Shown(40, false),
+				"a door with one picture keeps it");
+			definitions[0].bPartnerDelta = NO_PARTNER_STRUCTURE;
+			Check(shows({{grid, 7, true}}) == Shown(40, false), "a door that cannot open is left alone");
+			definitions[0].bPartnerDelta = 1;
+			Check(recompileBefore[0] == gsRecompileAreaTop && recompileBefore[1] == gsRecompileAreaLeft &&
+				recompileBefore[2] == gsRecompileAreaRight && recompileBefore[3] == gsRecompileAreaBottom,
+				"no step into the movement costs for a door either");
 		}
 	}
 	Check(gubWorldMovementCosts == movementCostsBefore &&
@@ -464,8 +515,8 @@ void TestProductionStaticGeometryReplay()
 	geometry.teardown();
 	Check(geometry.revealRooms({}) ==
 		FullEngineCoopClientPresentationStaticGeometryResult::NotLoaded &&
-		geometry.synchronizeContainers({}) == FullEngineCoopClientPresentationStaticGeometryResult::NotLoaded,
-		"no roof or crate is touched without a loaded presentation world");
+		geometry.synchronizeDoors({}) == FullEngineCoopClientPresentationStaticGeometryResult::NotLoaded,
+		"no roof, door or crate is touched without a loaded presentation world");
 	Check(!geometry.loaded() && !geometry.omittedMapLightSprites() &&
 		!IsWorldPreparedForStaticPresentation() &&
 		GetMapElement(0).pLandHead == nullptr &&

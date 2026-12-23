@@ -181,6 +181,22 @@ def wait_door(probes, guard, deadline, grid, open_, within=20):
     raise SmokeFailure(f"the door on {grid} never showed {'open' if open_ else 'closed'} on both clients: {shown}")
 
 
+def picture_of(probe, guard, deadline, tile):
+    """What the client draws for the door, crate or cupboard on `tile`."""
+    return probe.receive(probe.send("PICTURE", tile), ("picture", "error"), deadline, guard)
+
+
+def door_images(probes, guard, deadline, grid, open_, within=10):
+    """The image each client draws for the door once both draw it open (or closed)."""
+    until, drawn = min(deadline, time.monotonic() + within), []
+    while time.monotonic() < until:
+        drawn = [picture_of(probe, guard, deadline, grid) for probe in probes]
+        if all(picture.get("found") and picture["open"] == open_ for picture in drawn):
+            return [picture["image"] for picture in drawn]
+        time.sleep(0.2)
+    raise SmokeFailure(f"the clients do not draw the door on {grid} {'open' if open_ else 'closed'}: {drawn}")
+
+
 def pick_lock(probes, guard, deadline, server, owner, door, point, menu, evidence):
     """The door menu's Lockpick row picks the lock of the door or crate on `door`; a failed attempt is retried the
     same way: a click on it at `point` is answered "locked" and the menu opens again. `menu` is the menu when it is
@@ -392,6 +408,7 @@ def main(argv=None):
         print(f"The merc stands at the locked door (grid {seed['door']}); picking the lock.", flush=True)
 
         # 2. The door menu's Lockpick row picks the lock.
+        closed_images = door_images(probes, guard, deadline, seed["door"], False)
         pick_lock(probes, guard, deadline, server, owner, seed["door"], point, menu, evidence)
 
         # 3. Out of combat stock's successful lockpick also opens the door
@@ -401,6 +418,9 @@ def main(argv=None):
         # clicks again a moment later. The refusal shows in stock's message box,
         # and as in stock a click while it is up only takes it away.
         wait_door(probes, guard, deadline, seed["door"], True)
+        evidence["images"] = {"closed": closed_images, "open": door_images(probes, guard, deadline, seed["door"], True)}
+        if any(image in closed_images for image in evidence["images"]["open"]):
+            raise SmokeFailure(f"the open door still has the picture of the closed one: {evidence['images']}")
         refused = []
         for _ in range(20):
             previous = (_states(probes, deadline, guard)[owner].get("receipt") or {}).get("command", 0)
@@ -417,6 +437,8 @@ def main(argv=None):
             raise SmokeFailure(f"the open door never closed: {refused}")
         evidence["refused_while_busy"] = len(refused)
         wait_door(probes, guard, deadline, seed["door"], False)
+        if door_images(probes, guard, deadline, seed["door"], False) != closed_images:
+            raise SmokeFailure(f"the closed door does not have its first picture again: {evidence['images']}")
         evidence["closed"] = opened
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)

@@ -3044,7 +3044,7 @@ void ReplyLootUi(std::uint64_t request) noexcept
 void ReplyPicture(std::uint64_t request, std::int32_t grid) noexcept
 {
 	const STRUCTURE* const box = IsWorldPreparedForStaticPresentation() && !TileIsOutOfBounds(grid) ?
-		FindStructure(grid, STRUCTURE_OPENABLE) : nullptr;
+		FindStructure(grid, STRUCTURE_OPENABLE | STRUCTURE_ANYDOOR) : nullptr;
 	const LEVELNODE* const node = box ? FindLevelNodeBasedOnStructure(grid, const_cast<STRUCTURE*>(box)) : nullptr;
 	std::printf("%s{\"request\":%llu,\"kind\":\"picture\",\"found\":%s,\"open\":%s,\"image\":%d,\"points\":[", ReplyPrefix,
 		static_cast<unsigned long long>(request), node ? "true" : "false",

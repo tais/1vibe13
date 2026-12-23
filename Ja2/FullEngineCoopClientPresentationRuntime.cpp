@@ -212,14 +212,14 @@ public:
 					lightingResult);
 			return false;
 		}
-		const auto containerResult =
-			geometry_.synchronizeContainers(snapshot.doors());
-		if (containerResult !=
+		const auto doorResult =
+			geometry_.synchronizeDoors(snapshot.doors());
+		if (doorResult !=
 			FullEngineCoopClientPresentationStaticGeometryResult::Success)
 		{
 			lastFailureDetail_ =
 				FullEngineCoopClientPresentationStaticGeometryResultName(
-					containerResult);
+					doorResult);
 			return false;
 		}
 		const auto result = actors_.materialize(snapshot);

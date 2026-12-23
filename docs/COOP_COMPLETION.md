@@ -13805,7 +13805,7 @@ one into the other (`HandleStructChangeFromGridNo`), which also shows or hides w
   a click from closing a crate that only looks empty; the player reads why.
 - **Who sees it:** nobody hears of a crate under a roof the team has not looked under, or of one behind a hidden tile.
   Doors go first when a map has more of both than the message holds.
-- **Client:** it changes the picture as the server says (`synchronizeContainers`) and nothing else: no movement costs, no
+- **Client:** it changes the picture as the server says (`synchronizeDoors`) and nothing else: no movement costs, no
   record for the map's temp file. A click on the picture means the crate. If there is something to take, the merc takes
   it; otherwise the click opens or closes it. A crate that stands open farther away, with something in it, is a walk and
   the first item with one click.
@@ -13865,3 +13865,14 @@ owner who is not there does not, nothing happens for a pile of nobody's, another
 fail with the check left out. Installed: `full_engine_coop_installed_containers.py --mode owned`.
 
 Left: money and load-bearing vests.
+
+### Open doors look open
+
+The client changed the picture of a crate that opened, but never that of a door: it kept the picture from the map file, so
+an open door still looked closed on both screens. The server's list of doors was right, and so were the clicks.
+`synchronizeDoors` now does both. A door's two pictures stand in stock's two lists instead of next to each other. A door
+that the team no longer sees stays as it was last seen, as in stock.
+
+Tests: `static_presentation_world_lifecycle` (open, closed again, out of sight, a map that mixes the two up, a door with
+one picture, one that cannot open), seen to fail without the change of picture. Installed:
+`full_engine_coop_installed_door_actions.py` now compares what both clients draw before, while and after the door is open.

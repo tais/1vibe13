@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <limits>
 
 namespace
@@ -617,8 +618,23 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeLighting(
 	return Result::Success;
 }
 
+namespace
+{
+// Stock keeps a door's two pictures in two lists. gOpenDoorList has the closed
+// doors, the ones to open, and gClosedDoorList the open ones. A picture that is
+// in neither list has no other.
+UINT16 DoorPicture(UINT16 picture, bool open) noexcept
+{
+	const auto& from = open ? gOpenDoorList : gClosedDoorList;
+	const auto& to = open ? gClosedDoorList : gOpenDoorList;
+	for (std::size_t index = 0; index < std::size(from) && from[index] != -1; ++index)
+		if (picture == static_cast<UINT16>(from[index])) return static_cast<UINT16>(to[index]);
+	return picture;
+}
+}
+
 FullEngineCoopClientPresentationStaticGeometryResult
-FullEngineCoopClientPresentationStaticGeometry::synchronizeContainers(
+FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors(
 	const std::vector<TacticalDoorSnapshot>& doors) noexcept
 {
 	if (!loaded_ || !worldPrepared_ ||
@@ -626,11 +642,22 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeContainers(
 		return Result::NotLoaded;
 	for (const TacticalDoorSnapshot& door : doors)
 	{
-		if (!door.container || TileIsOutOfBounds(door.baseGrid)) continue;
-		STRUCTURE* const box = FindStructure(door.baseGrid, STRUCTURE_OPENABLE);
-		if (!IsWorkingContainer(box) || ((box->fFlags & STRUCTURE_OPEN) != 0) == door.open) continue;
-		if (SwapStructureForPartnerForStaticPresentation(door.baseGrid, box) == nullptr)
-			return Result::LayerInsertionFailure;
+		if (TileIsOutOfBounds(door.baseGrid)) continue;
+		STRUCTURE* piece = FindStructure(door.baseGrid, door.container ? STRUCTURE_OPENABLE : STRUCTURE_ANYDOOR);
+		if (door.container ? !IsWorkingContainer(piece) :
+			piece == nullptr || FindBaseStructure(piece) != piece || piece->pDBStructureRef == nullptr ||
+			piece->pDBStructureRef->pDBStructure == nullptr) continue;
+		if (((piece->fFlags & STRUCTURE_OPEN) != 0) != door.open)
+		{
+			if (!door.container && piece->pDBStructureRef->pDBStructure->bPartnerDelta == NO_PARTNER_STRUCTURE) continue;
+			piece = SwapStructureForPartnerForStaticPresentation(door.baseGrid, piece);
+			if (piece == nullptr) return Result::LayerInsertionFailure;
+			SetRenderFlags(RENDER_FLAG_FULL);
+		}
+		// The change above gives a crate its other picture, but not a door.
+		LEVELNODE* const node = door.container ? nullptr : FindLevelNodeBasedOnStructure(door.baseGrid, piece);
+		if (node == nullptr || DoorPicture(node->usIndex, door.open) == node->usIndex) continue;
+		node->usIndex = DoorPicture(node->usIndex, door.open);
 		SetRenderFlags(RENDER_FLAG_FULL);
 	}
 	return Result::Success;

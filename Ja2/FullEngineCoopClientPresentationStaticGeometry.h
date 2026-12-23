@@ -55,9 +55,9 @@ public:
 	FullEngineCoopClientPresentationStaticGeometryResult synchronizeLighting(
 		const TacticalWorldLightingSnapshot& authorityLighting) noexcept;
 
-	// Shows every crate, locker and cupboard as open or closed as the authority
-	// has it. One this map does not have is left alone.
-	FullEngineCoopClientPresentationStaticGeometryResult synchronizeContainers(
+	// Shows every door, crate, locker and cupboard as open or closed as the
+	// authority has it. One this map does not have is left alone.
+	FullEngineCoopClientPresentationStaticGeometryResult synchronizeDoors(
 		const std::vector<TacticalDoorSnapshot>& doors) noexcept;
 
 	// Takes the roofs off the rooms the team has looked into, with stock's own

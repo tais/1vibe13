@@ -21204,10 +21204,11 @@ require_ordered_fragments(coop_container_structure_source
   "FindStructure( pStructure->sGridNo, STRUCTURE_OPENABLE ) == pStructure );")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationStaticGeometry.cpp" coop_container_picture_source)
 require_ordered_fragments(coop_container_picture_source
-  "The client must show a container as the authority has it, and no door"
-  "FullEngineCoopClientPresentationStaticGeometry::synchronizeContainers("
-  "if (!door.container || TileIsOutOfBounds(door.baseGrid)) continue;"
-  "SwapStructureForPartnerForStaticPresentation(door.baseGrid, box)")
+  "The client must show a door or a container as the authority has it, and change only its picture"
+  "FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors("
+  "if (TileIsOutOfBounds(door.baseGrid)) continue;"
+  "SwapStructureForPartnerForStaticPresentation(door.baseGrid, piece)"
+  "node->usIndex = DoorPicture(node->usIndex, door.open);")
 
 extract_brace_bounded_slice(dedicated_live_handle_doors_code
   "ImmediateDoorOpenCloseResult TryHandleDoorOpenCloseImmediately(\n\tTacticalActor& actor,\n\tINT32 baseGrid,\n\tstd::uint16_t expectedStructureId,\n\tbool desiredOpen,\n\tSTRUCTURE*& resultingBase) noexcept"

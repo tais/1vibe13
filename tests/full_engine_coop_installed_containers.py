@@ -44,7 +44,7 @@ import time
 
 from full_engine_coop_installed_campaign import qualification_guard
 from full_engine_coop_installed_cursor import click, cursor_of, mouse_at, wait_selected
-from full_engine_coop_installed_door_actions import door_menu, near_door_tiles, owner_of, pick_lock
+from full_engine_coop_installed_door_actions import door_menu, near_door_tiles, owner_of, pick_lock, picture_of
 from full_engine_coop_installed_exit_grid import seed_victory
 from full_engine_coop_installed_hover import actor_screen, inside
 from full_engine_coop_installed_movement import _Probe, _actor, _states
@@ -156,10 +156,6 @@ def crate_of(state, tile):
 def people_boxes(probe, guard, deadline, state):
     drawn = [actor_screen(probe, guard, deadline, (actor["slot"], actor["inc"])) for actor in state["actors"]]
     return [reply["box"] for reply in drawn if reply]
-
-
-def picture_of(probe, guard, deadline, tile):
-    return probe.receive(probe.send("PICTURE", tile), ("picture", "error"), deadline, guard)
 
 
 def picture_point(probe, guard, deadline, state, tile):
