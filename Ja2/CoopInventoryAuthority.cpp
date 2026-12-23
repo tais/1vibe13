@@ -56,7 +56,7 @@ bool CaptureOrdinarySlotMetrics(const OBJECTTYPE& object,
 			return true;
 		case IC_GUN: case IC_BLADE: case IC_THROWING_KNIFE:
 		case IC_ARMOUR: case IC_FACE:
-		case IC_LAUNCHER: case IC_THROWN: case IC_GRENADE: case IC_BOMB: case IC_KEY:
+		case IC_LAUNCHER: case IC_THROWN: case IC_GRENADE: case IC_BOMB: case IC_KEY: case IC_LBEGEAR:
 			slot.statusKind = Kind::Condition;
 			return slot.firstCondition >= 0 && slot.firstCondition <= 100;
 		default: return false;

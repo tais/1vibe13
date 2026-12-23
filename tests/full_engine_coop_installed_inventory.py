@@ -502,17 +502,15 @@ def _certify_inventory_ui(probes, guard, clients, sender, world, deadline, swap_
     visible = [slot for slot in owner["slots"] if slot["item"] and slot["slot"] < 55 and
                (owner["new_inventory"] or slot["slot"] <= 6 or
                 14 <= slot["slot"] <= 17 or 25 <= slot["slot"] <= 32)]
-    supported = lambda slot: slot["slot"] <= 6 or 14 <= slot["slot"] < 55
-    # Keep this existing hand/pocket probe's source scope; armor/face slots
-    # are nevertheless real swap destinations, never inspection-only items.
+    # Keep this existing hand/pocket probe's source scope; every other slot is
+    # nevertheless a real swap destination, never an inspection-only item.
     ordinary_candidates = [slot for slot in visible if slot["support"] == ORDINARY and
                            (slot["slot"] in (HAND, OFFHAND) or 14 <= slot["slot"] < 55)]
     metric_order = {TOOL_KIT_POINTS: 0, MEDICAL_KIT_POINTS: 1, AMMO_ROUNDS: 2}
     ordinary_candidates.sort(key=lambda slot: (metric_order.get(slot["status_kind"], 3), slot["slot"]))
     ordinary = next(iter(ordinary_candidates), None)
-    unsupported_candidates = [slot for slot in visible if slot["support"] == 2 or not supported(slot)]
-    # Prefer a real occupied worn-LBE slot7 in NIV; OIV has no such rendered
-    # slot, so only an actually visible opaque summary can qualify instead.
+    # Prefer worn gear in slot 7 that holds something opaque; else any opaque summary.
+    unsupported_candidates = [slot for slot in visible if slot["support"] == 2]
     unsupported_candidates.sort(key=lambda slot: (slot["slot"] != 7, slot["slot"]))
     unsupported = next(iter(unsupported_candidates), None)
     if ordinary is None:

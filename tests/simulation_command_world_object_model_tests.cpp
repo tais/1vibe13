@@ -998,7 +998,7 @@ int main()
 	std::array<SwapInventorySlotsCommand, 18> invalidSwaps;
 	invalidSwaps.fill(swap);
 	invalidSwaps[0].soldier = {};
-	invalidSwaps[1].sourceSlot = 7;
+	invalidSwaps[1].sourceSlot = 255;
 	invalidSwaps[2].destinationSlot = 55;
 	invalidSwaps[3].destinationSlot = swap.sourceSlot;
 	invalidSwaps[4].expectedWorldGeneration = 0;
@@ -1187,13 +1187,13 @@ int main()
 	std::array<AuthoritativeDropInventoryItemCommand, 17> invalidDrops;
 	invalidDrops.fill(drop);
 	invalidDrops[0].soldier = {};
-	invalidDrops[1].sourceSlot = 13;
+	invalidDrops[1].sourceSlot = 255;
 	invalidDrops[2].sourceSlot = 55;
 	invalidDrops[3].expectedWorldGeneration = 0;
 	invalidDrops[4].expectedTurnSerial = 0;
 	invalidDrops[5].expectedActorGrid = -1;
 	invalidDrops[6].expectedActorLevel = -1;
-	invalidDrops[7].expectedActorLevel = 1;
+	invalidDrops[7].expectedActorLevel = 2;
 	invalidDrops[8].expectedAnimationState = UINT16_MAX;
 	invalidDrops[9].expectedDirection = 8;
 	invalidDrops[10].expectedActorStateFingerprint = 0;
@@ -1209,16 +1209,16 @@ int main()
 		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{invalid}) &&
 			!EncodeSimulationCommandJournal({{13, 17, CommandJournalStatus::Applied,
 				SimulationCommand{invalid}}}, 5, output) && output == std::vector<std::uint8_t>({0xaa}),
-			"invalid drop source/ground-only pose/authority/proofs reject encoding transactionally");
+			"invalid drop source/pose/authority/proofs reject encoding transactionally");
 	}
 	for (unsigned mutation = 0; mutation < 10; ++mutation)
 	{
 		auto malformed = dropWire;
-		if (mutation == 0) malformed[42] = 13;
+		if (mutation == 0) malformed[42] = 255;
 		else if (mutation == 1) malformed[42] = 55;
 		else if (mutation == 2) malformed[43] = 0;
 		else if (mutation == 3) malformed[51] = 0;
-		else if (mutation == 4) malformed[63] = 1;
+		else if (mutation == 4) malformed[63] = 2;
 		else if (mutation == 5) malformed[66] = 8;
 		else if (mutation == 6) malformed[67] = 0;
 		else if (mutation == 7) malformed[75] = 0;

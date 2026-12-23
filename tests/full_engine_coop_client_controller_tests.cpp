@@ -1731,11 +1731,16 @@ void TestInventoryDropIsStocksItemCursorClick()
 	const auto before = fixture.first; const auto actorBefore = *fixture.snapshot.find({1,1});
 	CHECK(!controller.dropHeldItem(view) && controller.openInventory(view) && !controller.dropHeldItem(view),
 		"nothing drops without a held object");
-	CHECK(controller.selectInventorySource(view,5) && !controller.dropHeldItem(view),
-		"the hand may swap but is not part of the drop slice");
-	CHECK(controller.selectInventorySource(view,0) && !controller.dropHeldItem(view) &&
-		!controller.selectInventorySource(view,15) && !controller.selectInventorySource(view,16),
-		"equipment may swap but equipment, complex and empty pockets cannot be dropped");
+	for (const std::uint16_t slot : {5, 0})
+	{
+		const bool held = controller.selectInventorySource(view,slot);
+		const auto off = controller.dropHeldItem(view);
+		const auto* request = std::get_if<CoopSession::DropInventoryItemTacticalIntent>(&off.payload);
+		CHECK(held && off && request && request->sourceSlot == slot && fixture.first == before,
+			"what the merc holds or wears drops like anything in a pocket");
+	}
+	CHECK(!controller.selectInventorySource(view,15) && !controller.selectInventorySource(view,16) &&
+		!controller.dropHeldItem(view), "complex objects and empty pockets cannot be dropped");
 	CHECK(controller.selectInventorySource(view,14) && controller.inventorySourceSlot() == 14,
 		"an ordinary pocket stack is held");
 	const auto result = controller.dropHeldItem(view);
@@ -2003,8 +2008,14 @@ void TestHeldItemIsPassedByAClickOnATeammate()
 		controller.inventorySourceSlot() == 65535,
 		"the click passes exactly the held pocket for stock's placement and empties the cursor");
 	CHECK(!controller.passHeldItem(view, {2,1}), "the passed object left the cursor; a lost receipt cannot pass it twice");
-	CHECK(controller.selectInventorySource(view,0) && !controller.passHeldItem(view, {2,1}) &&
-		controller.inventorySourceSlot() == 0, "held armour does not pass");
+	{
+		const bool held = controller.selectInventorySource(view,0);
+		const auto armour = controller.passHeldItem(view, {2,1});
+		const auto* request = std::get_if<CoopSession::TransferInventoryItemTacticalIntent>(&armour.payload);
+		CHECK(held && armour && request && request->sourceSlot == 0 &&
+			request->destinationSlot == CoopSession::TransferInventoryItemAutoPlaceSlot,
+			"worn armour passes like anything the merc holds");
+	}
 }
 
 // The held object is checked when it is dropped, not armed earlier: a stale
@@ -2038,7 +2049,7 @@ void TestInventoryDropRefusesStaleContextOnly()
 				{
 					case 11: ++actor.grid; actor.presentation.worldXQ8 += TacticalWorldCellSize*TacticalWorldCoordinateScale;
 						refuses = false; break;
-					case 12: actor.level = 1; break;
+					case 12: actor.level = 1; refuses = false; break;
 					case 13: ++actor.direction; actor.presentation.animationDirection = actor.direction; refuses = false; break;
 					case 14: actor.stance = TacticalStance::Crouched; refuses = false; break;
 					case 15: ++actor.animation; refuses = false; break;
@@ -2069,15 +2080,25 @@ void TestInventoryOrdinarySwapsArePureAndSlotBounded()
 	CHECK(controller.openInventory(view) && controller.inventoryOpen(),
 		"owned current-baseline inventory opens through normal controller state");
 	const auto before=fixture.first;
-	CHECK(!controller.selectInventorySource(view,6) &&
-		!controller.selectInventorySource(view,15) && !controller.selectInventorySource(view,7) &&
+	CHECK(!controller.selectInventorySource(view,6) && !controller.selectInventorySource(view,15) &&
 		!controller.selectInventorySource(view,55) && !controller.selectInventorySource(view,65535),
-		"empty, complex, worn LBE and out-of-range slots cannot become a movable item cursor");
+		"empty, complex and out-of-range slots cannot become a movable item cursor");
+	for (const std::uint16_t destination : {7,12,13})
+	{
+		CHECK(controller.selectInventorySource(view,14),"ordinary stack is held");
+		const auto wear=controller.inventorySwap(view,destination);
+		const auto* request=std::get_if<CoopSession::SwapInventorySlotsTacticalIntent>(&wear.payload);
+		CHECK(wear && request && request->sourceSlot==14 && request->destinationSlot==destination && fixture.first==before,
+			"worn gear, the sling and the sheath are places like any other; the server knows what fits");
+	}
+	CHECK(controller.selectInventorySource(view,7) && controller.inventorySourceSlot()==7 &&
+		controller.selectInventorySource(view,7) && controller.inventorySourceSlot()==65535,
+		"worn gear goes onto the item cursor and back");
 	CHECK(controller.selectInventorySource(view,14) && controller.inventorySourceSlot()==14,
 		"ordinary carried stack becomes only a local source-slot choice");
-	for(std::uint16_t destination : {7,12,13,15,55,65535})
+	for(std::uint16_t destination : {15,55,65535})
 		CHECK(!controller.inventorySwap(view,destination) && controller.inventorySourceSlot()==14,
-			"unsupported LBE/sling/knife/complex/out-of-range destination is rejected without losing source");
+			"complex and out-of-range destinations are rejected without losing source");
 	CHECK(!controller.inventorySwap(view,14) && controller.inventorySourceSlot()==14,
 		"same-slot direct swap cannot generate a command");
 	const auto equip=controller.inventorySwap(view,6);
@@ -2115,8 +2136,8 @@ void TestOrdinaryArmorAndFaceSwapsKeepTransferAndDropBounded()
 		CHECK(controller.openInventory(view) && controller.selectInventorySource(view,equipment),
 			"ordinary helmet, vest, legs and face equipment can be selected without local unequip");
 		CHECK(!controller.beginInventoryTransfer(view) && !controller.selectInventoryRecipient(view,{2,1}) &&
-			!controller.dropHeldItem(view) && controller.inventorySourceSlot()==equipment && fixture.first==before,
-			"widening swaps does not implicitly give or drop worn equipment");
+			controller.inventorySourceSlot()==equipment && fixture.first==before,
+			"worn equipment does not go into a chosen slot of somebody else");
 		const auto remove = controller.inventorySwap(view,16);
 		const auto* request = std::get_if<CoopSession::SwapInventorySlotsTacticalIntent>(&remove.payload);
 		CHECK(remove && request && request->sourceSlot==equipment && request->destinationSlot==16 &&
@@ -2189,6 +2210,7 @@ void TestInventoryModalControlsAndBusyInspection()
 void TestInventoryInspectionNeverBecomesASwapCursor()
 {
 	InventoryFixture fixture;
+	fixture.first.slots[7].support = CoopSession::CoopInventorySlotSupport::UnsupportedComplex;
 	auto view=fixture.view();
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
@@ -2201,7 +2223,7 @@ void TestInventoryInspectionNeverBecomesASwapCursor()
 		"complex stack can be inspected without selecting or submitting a swap");
 	CHECK(controller.inspectInventorySlot(view,7) && controller.inventoryInspectedSlot()==7 &&
 		!controller.selectInventorySource(view,7) && controller.inventorySourceSlot()==65535,
-		"unsupported worn LBE slot can expose its details without equipment authority");
+		"worn gear that holds something unsupported can expose its details without equipment authority");
 	CHECK(!controller.inspectInventorySlot(view,6) && !controller.inspectInventorySlot(view,55) &&
 		!controller.inspectInventorySlot(view,65535) && controller.inventoryInspectedSlot()==7,
 		"empty and out-of-range clicks cannot invent or replace inspected item details");

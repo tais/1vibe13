@@ -358,7 +358,7 @@ void TestRenderingAndResources()
 		FullEngineCoopClientPresentationInventory renderer(fake.services());
 		auto model=GoodModel();
 		CHECK(renderer.render(model,layout) && fake.loads==1 && fake.blits==1 && fake.lastFrame==1 &&
-			fake.items==3 && fake.unsupported==8 && fake.selected==1 && fake.destinations==46 &&
+			fake.items==3 && fake.unsupported==1 && fake.selected==1 && fake.destinations==53 &&
 			fake.saw("First Aid Kit") && fake.saw("Slot 14  x1") && fake.saw("Off-hand"),
 			"stock chrome, item art, bounded name, unsupported markers and ordinary equipment/pocket swap targets are visible");
 		CHECK(renderer.render(model,layout) && fake.loads==1 && fake.releases==0,
@@ -468,13 +468,12 @@ void TestTypedMetricDetails()
 					"metric details use every supported stock inventory panel family");
 				auto model = GoodModel(newInventory);
 				model.inspectedSlot = newInventory ? 7 : 0;
-				// Worn LBE remains inspect-only; old inventory has no such slot.
-				// Exercise exact typed units both with and without the warning.
+				// Exercise exact typed units on armour and on a worn vest.
 				model.slots[model.inspectedSlot] = {204,std::uint8_t(metric.kind == StatusKind::Money ? 1 : 255),metric.first,
 					Kind::Ordinary,metric.kind,metric.total};
 				FullEngineCoopClientPresentationInventory renderer(fake.services());
 				CHECK(renderer.render(model,layout) && fake.saw("Locksmith Kit") &&
-					fake.saw(metric.label) && fake.saw(metric.firstLabel) && fake.saw("Inspect only")==newInventory &&
+					fake.saw(metric.label) && fake.saw(metric.firstLabel) && !fake.saw("Inspect only") &&
 					(!metric.totalLabel || fake.saw(metric.totalLabel)),
 					"first-object values and exact stack totals keep their authority-declared units at numeric bounds");
 				for (const char* typedLabel : {"Reported status", "Condition", "Ammo rounds", "Medical points", "Tool points"})
@@ -488,12 +487,12 @@ void TestTypedMetricDetails()
 					++detailLines;
 					CHECK(rect.top >= layout.detail.top && rect.bottom <= layout.detail.bottom &&
 						fake.texts[index].size() <= 16,
-						"compact metric rows and inspect-only warning stay inside the narrow old/new detail column");
+						"compact metric rows stay inside the narrow old/new detail column");
 					CHECK(rect.bottom <= layout.talk.top || rect.left >= layout.talk.right || rect.right <= layout.talk.left,
 						"no row runs through stock's Talk button");
 				}
-				CHECK(detailLines == (metric.totalLabel ? 4u : 3u) + unsigned(newInventory) && !fake.saw("Click: inspect"),
-					"an inspected item takes the hints' rows, and its totals and warning all show");
+				CHECK(detailLines == (metric.totalLabel ? 4u : 3u) && !fake.saw("Click: inspect"),
+					"an inspected item takes the hints' rows, and its totals all show");
 				model.inspectedSlot = NoSlot;
 				fake.texts.clear();
 				CHECK(renderer.render(model,layout) && fake.saw("Click: inspect") && fake.saw("!: inspect only") &&

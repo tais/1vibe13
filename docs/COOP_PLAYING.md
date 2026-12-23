@@ -145,8 +145,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
 - **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
   Daryl's proposal, and a line in the messages says so.
-- **Loot:** load-bearing vests stay where they are. Who stands farther away sees a crate open, but not what is
-  in it.
+- **Loot:** who stands farther away sees a crate open, but not what is in it.
 - **Creatures:** attacks on towns by creatures, bloodcats, zombies or bandits are not supported.
 - **Voices:** what mercs say appears as text, without face or voice.
 - **Language:** English only.

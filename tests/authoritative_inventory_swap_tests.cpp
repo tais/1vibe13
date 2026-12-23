@@ -565,6 +565,7 @@ int main(int argc, char** argv)
 	MakeObject(pocket[0]->attachments.front(), COMBAT_KNIFE, 1, 80);
 	CHECK(CaptureInventorySwapObjectState(id, BIGPOCK1POS) != 0, "an ordinary attachment travels with an ordinary stack");
 	MakeObject(pocket[0]->attachments.front(), DEFAULT_VEST, 1, 80);
+	pocket[0]->attachments.front()[0]->data.bTrap = 1;
 	CHECK(!PrepareSwapInventorySlotsCommand(id, BIGPOCK1POS, HANDPOS, sentinel),
 		"an attachment that is not ordinary itself rejects without implicit graph operations");
 	pocket[0]->attachments.front().initialize();
@@ -790,6 +791,7 @@ int main(int argc, char** argv)
 		MakeObject(offhand[0]->attachments.front(), COMBAT_KNIFE, 1, 80);
 		CHECK(CaptureInventorySwapObjectState(id, SECONDHANDPOS) != 0, "misc with an ordinary attachment is ordinary");
 		MakeObject(offhand[0]->attachments.front(), DEFAULT_VEST, 1, 80);
+		offhand[0]->attachments.front()[0]->data.bTrap = 1;
 		CHECK(CaptureInventorySwapObjectState(id, SECONDHANDPOS) == 0, "misc with an unsupported attachment remains unsupported");
 		offhand[0]->attachments.front().initialize();
 		offhand[0]->data.gun.ubGunAmmoType = UINT8_MAX;
@@ -940,7 +942,8 @@ int main(int argc, char** argv)
 		for (UINT8 slot : {HELMETPOS, VESTPOS, LEGPOS, HEAD1POS, HEAD2POS})
 		{
 			CHECK(IsSupportedInventorySwapSlot(slot) && !IsSupportedInventoryTransferSlot(slot) &&
-				!IsSupportedAuthoritativePickupPocket(slot), "equipment extension never broadens transfer, ground pickup or drop slots");
+				!IsSupportedAuthoritativePickupPocket(slot) && !IsWornGearSlot(slot),
+				"equipment slots broaden neither the exact transfer nor the exact ground pickup");
 		}
 		std::swap(pocket, retainedPocket);
 		actor.actionPoints().current() = 20;
@@ -1114,6 +1117,139 @@ int main(int argc, char** argv)
 		actor.inventory()[VESTPOCKPOS][0]->data.lbe.bLBE == 0,
 		"vest roundtrip restores both object fingerprints, preserves hands and creates no LBE graph");
 
+	// What a merc wears on vest, thighs and back, and the sling and the sheath.
+	// What the pockets hold comes off and goes on with it, as with stock's item
+	// cursor over the inventory panel.
+	{
+		std::vector<OBJECTTYPE> kept;
+		for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) kept.push_back(actor.inventory()[slot]);
+		const auto oldGear = LoadBearingEquipment; const auto oldPockets = LBEPocketType;
+		const INT16 oldAP = actor.actionPoints().current();
+		const auto contentsAtRest = LBEArray.size();
+		actor.actionPoints().current() = 20;
+		constexpr UINT16 Vest = 435, SmallVest = 436, Rig = 429, Pack = 447;
+		// Pocket 1 takes everything of size 0 or 1, pocket 2 is the sheath's type,
+		// pocket 3 stays disabled; only what is bigger than 1 fits nowhere but in a hand.
+		LBEPocketType.resize(4);
+		for (auto& type : LBEPocketType) { type.ItemCapacityPerSize.assign(15, 0); type.pType = 1; }
+		for (std::size_t type : {std::size_t{1}, std::size_t{2}})
+			LBEPocketType[type].ItemCapacityPerSize[0] = LBEPocketType[type].ItemCapacityPerSize[1] = 4;
+		LoadBearingEquipment.assign(5, oldGear[0]);
+		const auto define = [&](UINT16 item, UINT8 index, UINT32 kind, UINT8 pockets) {
+			Item[item].usItemClass = IC_LBEGEAR; Item[item].ubClassIndex = index; Item[item].ubPerPocket = 1;
+			Item[item].ItemSize = 1;
+			LoadBearingEquipment[index].lbeClass = kind; LoadBearingEquipment[index].lbeFilledSize = 13;
+			LoadBearingEquipment[index].lbePocketIndex.assign(12, 0);
+			for (UINT8 pocketIndex = 0; pocketIndex < pockets; ++pocketIndex)
+				LoadBearingEquipment[index].lbePocketIndex[pocketIndex] = 1;
+		};
+		define(Vest, 1, VEST_PACK, 12); define(SmallVest, 2, VEST_PACK, 1);
+		define(Rig, 3, THIGH_PACK, 5); define(Pack, 4, BACKPACK, 12);
+		for (UINT16 item : {UINT16(FIRSTAIDKIT), UINT16(COMBAT_KNIFE), UINT16(CLIP38_6)}) Item[item].ItemSize = 0;
+		Item[SW38].ItemSize = 1;
+		auto& carried = actor.inventory();
+		const auto state = [&](std::uint8_t slot) { return CaptureInventorySwapObjectState(id, slot); };
+		const auto clear = [&] { for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) carried[slot].initialize(); };
+		const auto prepared = [&](std::uint8_t sourceSlot, std::uint8_t destinationSlot) {
+			return PrepareSwapInventorySlotsCommand(id, sourceSlot, destinationSlot, command);
+		};
+		const auto move = [&](std::uint8_t sourceSlot, std::uint8_t destinationSlot) {
+			actor.actionPoints().current() = 20;
+			return prepared(sourceSlot, destinationSlot) &&
+				dispatch(command).status == SimulationCommandDispatchStatus::Applied && IsJa2TacticalWorldIntegrityValid();
+		};
+		clear();
+		MakeObject(carried[VESTPOCKPOS], Vest, 1, 80);
+		MakeObject(carried[SMALLPOCK1POS], CLIP38_6, 2, 6);
+		MakeObject(carried[MEDPOCK1POS], FIRSTAIDKIT, 1, 61);
+		MakeObject(carried[SMALLPOCK11POS], COMBAT_KNIFE, 1, 44);
+		const auto clips = state(SMALLPOCK1POS), kit = state(MEDPOCK1POS), empty = state(HANDPOS), blade = state(SMALLPOCK11POS);
+		CHECK(move(VESTPOCKPOS, HANDPOS) && carried[HANDPOS].usItem == Vest && carried[HANDPOS].IsActiveLBE(0) &&
+			state(HANDPOS) != 0 && state(VESTPOCKPOS) == empty && state(SMALLPOCK1POS) == empty && state(MEDPOCK1POS) == empty &&
+			state(SMALLPOCK11POS) == blade && LBEArray.size() == contentsAtRest + 1,
+			"a vest comes off with everything in its own pockets and nothing else");
+		CHECK(!prepared(HANDPOS, BIGPOCK1POS) && !prepared(HANDPOS, LTHIGHPOCKPOS) && !prepared(HANDPOS, CPACKPOCKPOS),
+			"filled it is too big for a pocket, and a vest is no thigh rig or pack");
+		CHECK(move(HANDPOS, VESTPOCKPOS) && state(HANDPOS) == empty && carried[VESTPOCKPOS].usItem == Vest &&
+			!carried[VESTPOCKPOS].IsActiveLBE(0) && state(SMALLPOCK1POS) == clips && state(MEDPOCK1POS) == kit &&
+			LBEArray.size() == contentsAtRest,
+			"put on again, everything is back in its pocket");
+		CHECK(!prepared(VESTPOCKPOS, BIGPOCK1POS) && state(SMALLPOCK1POS) == clips && LBEArray.size() == contentsAtRest,
+			"worn, its size with the contents counts before it moves, and asking changes nothing");
+		carried[SMALLPOCK1POS].initialize(); carried[MEDPOCK1POS].initialize();
+		CHECK(move(VESTPOCKPOS, BIGPOCK1POS) && carried[BIGPOCK1POS].usItem == Vest && !carried[BIGPOCK1POS].IsActiveLBE(0) &&
+			LBEArray.size() == contentsAtRest, "an empty vest fits a big pocket and holds nothing");
+		// Two vests change places: the old one keeps what it held.
+		CHECK(move(BIGPOCK1POS, VESTPOCKPOS), "the empty vest goes on again");
+		CHECK(!prepared(VESTPOCKPOS, MEDPOCK2POS) && prepared(VESTPOCKPOS, MEDPOCK3POS),
+			"it goes into a pocket of the thigh rig, never into its own");
+		MakeObject(carried[SMALLPOCK3POS], FIRSTAIDKIT, 1, 61);
+		MakeObject(carried[HANDPOS], SmallVest, 1, 70);
+		CHECK(move(HANDPOS, VESTPOCKPOS) && carried[VESTPOCKPOS].usItem == SmallVest && carried[HANDPOS].usItem == Vest &&
+			carried[HANDPOS].IsActiveLBE(0) && state(SMALLPOCK3POS) == empty && state(SMALLPOCK1POS) == empty &&
+			LBEArray.size() == contentsAtRest + 1, "the worn vest comes off into the hand with its kit");
+		CHECK(move(VESTPOCKPOS, HANDPOS) && carried[VESTPOCKPOS].usItem == Vest && carried[HANDPOS].usItem == SmallVest &&
+			state(SMALLPOCK3POS) == kit && LBEArray.size() == contentsAtRest, "and goes on again with it");
+		// Without a vest the default pockets hold things: they go into the new one.
+		clear();
+		MakeObject(carried[SMALLPOCK5POS], FIRSTAIDKIT, 1, 61);
+		MakeObject(carried[HANDPOS], SmallVest, 1, 70);
+		CHECK(move(HANDPOS, VESTPOCKPOS) && state(SMALLPOCK1POS) == kit && state(SMALLPOCK5POS) == empty &&
+			LBEArray.size() == contentsAtRest, "what lay in a pocket the new vest lacks moves to one it has");
+		// Left thigh to right thigh, with contents.
+		clear();
+		MakeObject(carried[LTHIGHPOCKPOS], Rig, 1, 90);
+		MakeObject(carried[SMALLPOCK12POS], CLIP38_6, 2, 6);
+		CHECK(move(LTHIGHPOCKPOS, RTHIGHPOCKPOS) && carried[RTHIGHPOCKPOS].usItem == Rig && state(LTHIGHPOCKPOS) == empty &&
+			state(SMALLPOCK12POS) == empty && state(SMALLPOCK16POS) == clips && LBEArray.size() == contentsAtRest,
+			"a thigh rig changes sides with what it holds");
+		CHECK(!prepared(RTHIGHPOCKPOS, VESTPOCKPOS), "a thigh rig is no vest");
+		// The backpack's zipper costs points to close in combat.
+		clear();
+		MakeObject(carried[BPACKPOCKPOS], Pack, 1, 90);
+		MakeObject(carried[BIGPOCK4POS], FIRSTAIDKIT, 1, 61);
+		const bool zipper = carried.zipperFlag() != FALSE;
+		carried.zipperFlag() = TRUE;
+		CHECK(!prepared(BPACKPOCKPOS, HANDPOS), "an open backpack stays on in combat");
+		carried.zipperFlag() = FALSE;
+		CHECK(move(BPACKPOCKPOS, HANDPOS) && carried[HANDPOS].usItem == Pack && carried[HANDPOS].IsActiveLBE(0) &&
+			state(BIGPOCK4POS) == empty, "a closed one comes off with what it holds");
+		CHECK(move(HANDPOS, BPACKPOCKPOS) && state(BIGPOCK4POS) == kit && LBEArray.size() == contentsAtRest,
+			"and goes on again");
+		carried.zipperFlag() = zipper ? TRUE : FALSE;
+		// Gear whose contents stock would throw away, or lost track of.
+		clear();
+		MakeObject(carried[VESTPOCKPOS], Vest, 1, 80);
+		carried[VESTPOCKPOS][0]->data.lbe.bLBE = -1;
+		carried[VESTPOCKPOS][0]->data.lbe.uniqueID = 987654;
+		CHECK(!prepared(VESTPOCKPOS, HANDPOS) && carried[VESTPOCKPOS].IsActiveLBE(0) && state(VESTPOCKPOS) == 0,
+			"a vest whose contents are missing stays where it is and is not repaired");
+		clear();
+		MakeObject(carried[VESTPOCKPOS], Vest, 1, 80);
+		MakeObject(carried[SMALLPOCK1POS], FIRSTAIDKIT, 1, 61);
+		carried[SMALLPOCK1POS][0]->data.bTrap = 1;
+		CHECK(!prepared(VESTPOCKPOS, HANDPOS) && LBEArray.size() == contentsAtRest,
+			"a vest that holds something no order can move stays on");
+		carried[SMALLPOCK1POS][0]->data.bTrap = 0;
+		CHECK(prepared(VESTPOCKPOS, HANDPOS) && LBEArray.size() == contentsAtRest, "and comes off without it");
+		// The sling and the sheath.
+		clear();
+		MakeObject(carried[HANDPOS], SW38, 1, 94);
+		MakeObject(carried[SMALLPOCK1POS], CLIP38_6, 1, 6);
+		MakeObject(carried[SMALLPOCK2POS], COMBAT_KNIFE, 1, 77);
+		const auto gun = state(HANDPOS), knife = state(SMALLPOCK2POS);
+		CHECK(move(HANDPOS, GUNSLINGPOCKPOS) && state(GUNSLINGPOCKPOS) == gun && state(HANDPOS) == empty, "a gun hangs on the sling");
+		CHECK(!prepared(SMALLPOCK1POS, GUNSLINGPOCKPOS), "a magazine on the slung gun is loading, no swap");
+		CHECK(move(GUNSLINGPOCKPOS, HANDPOS) && state(HANDPOS) == gun, "and comes back into the hand");
+		CHECK(move(SMALLPOCK2POS, KNIFEPOCKPOS) && state(KNIFEPOCKPOS) == knife && !prepared(HANDPOS, KNIFEPOCKPOS) &&
+			!prepared(SMALLPOCK1POS, KNIFEPOCKPOS), "the sheath takes a knife and nothing else");
+		clear();
+		LoadBearingEquipment = oldGear; LBEPocketType = oldPockets;
+		Item[SW38].ItemSize = 0; Item[CLIP38_6].ItemSize = 14;
+		for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) carried[slot] = kept[slot];
+		actor.actionPoints().current() = oldAP;
+	}
+
 	// Owner metrics describe all ordinary stack members, independently of which
 	// object appears first. No native items or injuries are injected by the
 	// installed probe; these edge cases belong only to this data-free fixture.
@@ -1134,10 +1270,10 @@ int main(int argc, char** argv)
 		metrics.slots[SMALLPOCK1POS].resourceTotal == 9 &&
 		metrics.slots[SMALLPOCK2POS].statusKind == Status::MedicalKitPoints &&
 		metrics.slots[SMALLPOCK2POS].resourceTotal == 113 &&
-		metrics.slots[VESTPOCKPOS].support == Support::UnsupportedComplex &&
-		metrics.slots[VESTPOCKPOS].statusKind == Status::Unknown &&
+		metrics.slots[VESTPOCKPOS].support == Support::OrdinarySwappable &&
+		metrics.slots[VESTPOCKPOS].statusKind == Status::Condition && metrics.slots[VESTPOCKPOS].firstCondition == 97 &&
 		metrics.slots[VESTPOCKPOS].resourceTotal == 0,
-		"owner metrics distinguish gun condition, tool points, total reserve rounds and total medical points without inspecting LBE");
+		"owner metrics distinguish gun and vest condition, tool points, total reserve rounds and total medical points");
 	ammunition[1]->data.ubShotsLeft = 2;
 	CHECK(metricsAuthority.capture(id, worldIdentity.worldGeneration, metrics) &&
 		metrics.inventoryRevision == 2 && metrics.slots[SMALLPOCK1POS].firstCondition == 6 &&
@@ -1160,6 +1296,7 @@ int main(int argc, char** argv)
 		metrics.slots[SMALLPOCK1POS].resourceTotal == 105535,
 		"unsigned native ammunition quantities do not turn into negative resource totals");
 	MakeObject(ammunition[0]->attachments.front(), DEFAULT_VEST, 1, 80);
+	ammunition[0]->attachments.front()[0]->data.bTrap = 1;
 	CHECK(metricsAuthority.capture(id, worldIdentity.worldGeneration, metrics) &&
 		metrics.slots[SMALLPOCK1POS].support == Support::UnsupportedComplex &&
 		metrics.slots[SMALLPOCK1POS].statusKind == Status::Unknown &&

@@ -5756,10 +5756,17 @@ file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_loot_rule_sourc
 require_ordered_fragments(coop_loot_rule_source
   "The ordinary-object fingerprint must cover attachment graphs recursively and the loot classes explicitly"
   "constexpr unsigned MaximumOrdinaryAttachmentDepth = 2;"
+  "constexpr unsigned MaximumOrdinaryGearDepth = 2;"
+  "const LBENODE* FindGearContents(const ObjectData& data) noexcept"
   "(object.fFlags & (OBJECT_ARMED_BOMB | OBJECT_KNOWN_TO_BE_TRAPPED |"
-  "case IC_LAUNCHER: case IC_THROWN: case IC_GRENADE: case IC_BOMB: case IC_APPLIABLE: case IC_KEY: break;"
+  "case IC_LAUNCHER: case IC_THROWN: case IC_GRENADE: case IC_BOMB: case IC_APPLIABLE: case IC_KEY:"
+  "case IC_LBEGEAR: break;"
+  "const bool filledGear = itemClass == IC_LBEGEAR && data.lbe.bLBE == -1;"
+  "const LBENODE* const contents = object.ubNumberOfObjects == 1 && gearDepth < MaximumOrdinaryGearDepth"
+  "const std::uint64_t state = CaptureOrdinaryInventoryObjectAtDepth(held, 0, gearDepth + 1);"
+  "if (state == 0) return 0;"
   "if (depth >= MaximumOrdinaryAttachmentDepth) return 0;"
-  "const std::uint64_t attached = CaptureOrdinaryInventoryObjectAtDepth(attachment, depth + 1);"
+  "const std::uint64_t attached = CaptureOrdinaryInventoryObjectAtDepth(attachment, depth + 1, gearDepth);"
   "if (attached == 0) return 0;"
   "HasOnlyEmptyAttachmentSlots(*kit[0]) && kit[0]->data.objectStatus > 0 ? fingerprint : 0;")
 file(READ "${SOURCE_ROOT}/Ja2/CoopInventoryAuthority.cpp" coop_loot_summary_source)
@@ -5767,12 +5774,10 @@ require_ordered_fragments(coop_loot_summary_source
   "The owner summary must accept every class the ordinary fingerprint admits"
   "case IC_MISC: case IC_APPLIABLE:"
   "case IC_LAUNCHER: case IC_THROWN: case IC_GRENADE: case IC_BOMB: case IC_KEY:")
-foreach(loot_excluded IN ITEMS "case IC_LBEGEAR:" "case IC_MONEY:")
-  string(FIND "${coop_loot_rule_source}" "${loot_excluded} break;" loot_excluded_at)
-  if(NOT loot_excluded_at EQUAL -1)
-    message(FATAL_ERROR "Load-bearing gear and money must stay outside the ordinary inventory slice (${loot_excluded})")
-  endif()
-endforeach()
+string(FIND "${coop_loot_rule_source}" "case IC_MONEY: break;" loot_unbounded_money)
+if(NOT loot_unbounded_money EQUAL -1)
+  message(FATAL_ERROR "Money is ordinary only as the single object of a slot")
+endif()
 
 # 4.5: both client move paths take the movement mode from the one shared
 # stance rule, with the player's run toggle; the server keeps validating it.
@@ -7427,7 +7432,10 @@ require_ordered_fragments(coop_autoplace_pickup_source
   "if (!PickupFromHere(*live, selected->sGridNo, cost) ||"
   "CommandDisposition ExecuteAutoPlacedGroundPickup(const AuthoritativePickupWorldItemCommand& value,"
   "const std::array<UINT16, 2> hands = CoopHandItems(*actor);"
-  "const BOOLEAN placed = AutoPlaceObject(actor, &item->object, TRUE);"
+  "OBJECTTYPE held = item->object;"
+  "const BOOLEAN placed = AutoPlaceObject(actor, &held, TRUE);"
+  "item = ResolveJa2TacticalWorldItem(value.item);"
+  "item->object = held;"
   "return CommandDisposition::Discard;"
   "CompleteAutoPlacedHands(*actor, hands);"
   "DeductPoints(actor, value.expectedActionPointCost, 0);"
@@ -51365,7 +51373,7 @@ foreach(inventory_slot_policy IN ITEMS
     inventory_slot_predicate "Cannot bound the ${inventory_slot_policy} policy")
   string(REGEX REPLACE "[ \t\r\n]" "" inventory_slot_predicate_compact "${inventory_slot_predicate}")
   if(inventory_slot_policy STREQUAL "InventorySwapSlot")
-    set(inventory_slot_expression "slot<=6||(slot>=14&&slot<55)")
+    set(inventory_slot_expression "slot<55")
   elseif(inventory_slot_policy STREQUAL "InventoryTransferSlot")
     set(inventory_slot_expression "slot==5||slot==6||(slot>=14&&slot<55)")
   else()
@@ -51754,7 +51762,7 @@ extract_brace_bounded_slice(inventory_inspection_presentation_code
   inventory_inspection_shipping_slots "Cannot bound shipping ordinary inventory click slots")
 string(REGEX REPLACE "[ \t\r\n]" "" inventory_inspection_shipping_compact "${inventory_inspection_shipping_slots}")
 if(NOT inventory_inspection_shipping_compact STREQUAL
-    "boolSwapSlot(std::size_tslot)noexcept{returnslot<=6||(slot>=14&&slot<55);}")
+    "boolSwapSlot(std::size_tslot)noexcept{returnslot<55;}")
   message(FATAL_ERROR "Installed inspection must be reviewed when the shipping ordinary slot policy changes")
 endif()
 strip_cxx_comments_and_literals(dedicated_live_installed_client_driver_source inventory_inspection_driver_code)
@@ -51764,17 +51772,10 @@ extract_brace_bounded_slice(inventory_inspection_driver_code
 extract_brace_bounded_slice(inventory_inspection_driver_input
   "if (action == 2)"
   inventory_inspection_driver_click "Cannot bound installed read-only item inspection")
-string(REGEX MATCH "const[ \t\r\n]+bool[ \t\r\n]+supported[ \t\r\n]*=[^;]+;"
-  inventory_inspection_driver_predicate "${inventory_inspection_driver_click}")
-string(REGEX REPLACE "[ \t\r\n]" "" inventory_inspection_driver_predicate_compact "${inventory_inspection_driver_predicate}")
-if(NOT inventory_inspection_driver_predicate_compact STREQUAL
-    "constboolsupported=slot<=6||(slot>=14&&slot<55);")
-  message(FATAL_ERROR "Installed inspection click guard must include ordinary armor/face slots before queueing input")
-endif()
 require_ordered_fragments(inventory_inspection_driver_click
   "Installed inspection must refuse an ordinary destination while another source is selected, before resolving a click"
   "controls.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot"
-  "controls.selectedSourceSlot != slot && supported"
+  "controls.selectedSourceSlot != slot &&"
   "model.slots[slot].kind != FullEngineCoopClientInventorySlotKind::Unsupported"
   "ReplyError" "return;" "ResolveFullEngineCoopClientPresentationInventoryClick")
 extract_brace_bounded_slice(inventory_inspection_driver_code
@@ -51793,18 +51794,11 @@ extract_bounded_slice(inventory_inspection_probe_source
   "def _certify_inventory_ui(probes, guard, clients, sender, world, deadline, swap_plan=None):"
   "\ndef certify_two_client_inventory("
   inventory_inspection_probe "Cannot bound installed inventory inspection certification")
-string(REGEX MATCH "\n    supported = lambda slot:[^\r\n]+"
-  inventory_inspection_probe_predicate "${inventory_inspection_probe}")
-string(REGEX REPLACE "[ \t\r\n]" "" inventory_inspection_probe_predicate_compact "${inventory_inspection_probe_predicate}")
-if(NOT inventory_inspection_probe_predicate_compact STREQUAL
-    "supported=lambdaslot:slot[\"slot\"]<=6or14<=slot[\"slot\"]<55")
-  message(FATAL_ERROR "Installed inspection candidate selection must match shipping armor/face/hand/pocket slots")
-endif()
 require_ordered_fragments(inventory_inspection_probe
   "Installed inspection must keep its hand/pocket source scope and only genuinely unsupported secondary inspections"
   "slot[\"support\"] == ORDINARY and"
   "slot[\"slot\"] in (HAND, OFFHAND) or 14 <= slot[\"slot\"] < 55"
-  "slot[\"support\"] == 2 or not supported(slot)"
+  "unsupported_candidates = [slot for slot in visible if slot[\"support\"] == 2]"
   "for slot in [ordinary] + ([unsupported] if unsupported is not None else [])"
   "_ui_input(probe, guard, 2, identity, slot[\"slot\"], owner, deadline)"
   "read_only_state=before[sender]"
@@ -51871,7 +51865,7 @@ require_ordered_fragments(ground_drop_codec_read
   "ReadSource(reader, value.source)" "ReadAuthorityPolicy(reader, value.authority)"
   "IsStructurallyValidAuthoritativeDropInventoryItemCommand(value)" "command = value")
 extract_brace_bounded_slice(dedicated_live_simulation_command_code
-  "bool ResolveAuthoritativeInventoryDrop(const AuthoritativeDropInventoryItemCommand& command,\n\t\tTacticalActor*& actor, CoopOrdinaryGroundDropPlacement& placement)"
+  "bool ResolveAuthoritativeInventoryDrop(const AuthoritativeDropInventoryItemCommand& command,\n\t\tTacticalActor*& actor, std::optional<CoopOrdinaryGroundDropPlacement>& placement)"
   ground_drop_resolve "Cannot bound retained drop preflight")
 require_ordered_fragments(ground_drop_resolve
   "Drop preflight must revalidate authority, world/turn, idle pose, exact source, placement and native basic AP cost"
@@ -51887,15 +51881,16 @@ require_ordered_fragments(ground_drop_resolve
   "live->pathing().desiredDirection() != command.expectedDirection"
   "CaptureInventorySwapActorState(*live) != command.expectedActorStateFingerprint"
   "CaptureOrdinaryInventoryObject(source) != command.sourceStateFingerprint"
-  "InventorySwapSlotAccessible" "AdjustGridNoForItemPlacement"
-  "CaptureCoopOrdinaryGroundDropPlacement" "GetBasicAPsToPickupItem(live)"
+  "!SlotCanBeEmptied(*live, command.sourceSlot)" "AdjustGridNoForItemPlacement"
+  "if (CaptureCoopOrdinaryGroundDropPlacement(command.soldier, command.sourceSlot, exact)) placement = exact"
+  "else if (!StockGroundDropReady(*live, source)) return false" "GetBasicAPsToPickupItem(live)"
   "cost != command.expectedActionPointCost" "EnoughPoints" "actor = live")
 extract_brace_bounded_slice(dedicated_live_simulation_command_code
   "bool PrepareAuthoritativeDropInventoryItemCommand(TacticalEntityId actor,\n\tstd::uint8_t sourceSlot, AuthoritativeDropInventoryItemCommand& output) noexcept"
   ground_drop_prepare "Cannot bound transactional drop preparation")
 require_ordered_fragments(ground_drop_prepare
   "Drop preparation must preserve exact source/pose proofs and caller output on rejection"
-  "IsSupportedAuthoritativePickupPocket(sourceSlot)" "GetBasicAPsToPickupItem(live)"
+  "IsSupportedInventorySwapSlot(sourceSlot)" "GetBasicAPsToPickupItem(live)"
   "prepared.expectedWorldGeneration = identity.worldGeneration"
   "prepared.expectedTurnSerial = identity.serial"
   "prepared.expectedActorStateFingerprint = CaptureInventorySwapActorState(*live)"
@@ -51908,6 +51903,7 @@ require_ordered_fragments(ground_drop_execute
   "Drop must reject before mutation, contain insertion failure and prove exact storage/AP after publication"
   "ResolveAuthoritativeInventoryDrop(value, actor, placement)" "return CommandDisposition::Discard"
   "const INT16 beforeAP" "IsJa2TacticalTurnBasedCombat() ? value.expectedActionPointCost : 0"
+  "if (!placement) return ExecuteStockGroundDrop(value, actor, beforeAP, chargedAP)"
   "CommitCoopOrdinaryGroundDrop(value.soldier, value.sourceSlot"
   "inserted != CoopOrdinaryGroundDropResult::Applied"
   "CoopOrdinaryGroundDropResult::IntegrityFailure" "MarkJa2TacticalWorldIntegrityFailure()"
@@ -51922,6 +51918,28 @@ require_ordered_fragments(ground_drop_execute
   "ResolveJa2TacticalWorldItem(itemId) != item"
   "CaptureOrdinaryInventoryObject(item->object) != value.sourceStateFingerprint"
   "return CommandDisposition::Applied" "catch (...)" "MarkJa2TacticalWorldIntegrityFailure()" "throw")
+
+# A drop from anywhere but a pocket, or onto anything but a bare tile, is stock's own.
+extract_brace_bounded_slice(dedicated_live_simulation_command_code
+  "CommandDisposition ExecuteStockGroundDrop(const AuthoritativeDropInventoryItemCommand& value,\n\t\tTacticalActor* actor, INT16 beforeAP, INT16 chargedAP)"
+  ground_drop_stock "Cannot bound stock's ground drop")
+require_ordered_fragments(ground_drop_stock
+  "Stock's drop must take the whole object, prove the new item's identity and charge once"
+  "TakeFromSlot(*actor, value.sourceSlot, dropped)"
+  "AddItemToPoolAndGetIndex(actor->position().gridNo(), &dropped, VISIBLE"
+  "GetJa2TacticalWorldItemDirectory().identity(static_cast<UINT32>(index)).valid()"
+  "!IsCanonicalEmptyInventoryObject(actor->inventory()[value.sourceSlot])"
+  "CompleteCoopEquipmentChange(*actor, value.sourceSlot, item, NOTHING)"
+  "DeductPoints(actor, value.expectedActionPointCost, 0)"
+  "actor->actionPoints().current() != beforeAP - chargedAP"
+  "return CommandDisposition::Applied" "catch (...)" "MarkJa2TacticalWorldIntegrityFailure()" "throw")
+extract_brace_bounded_slice(dedicated_live_simulation_command_code
+  "bool SlotCanBeEmptied(TacticalActor& merc, std::uint8_t slot)"
+  inventory_slot_emptied "Cannot bound what a merc can let go of")
+require_ordered_fragments(inventory_slot_emptied
+  "Gear that holds something no order can move stays on the merc"
+  "InventorySwapSlotAccessible(merc, slot, merc.inventory()[slot])"
+  "TakenOffGear gear" "IsWornGearSlot(slot)" "return gear.movable()")
 
 strip_cxx_comments_and_literals(tactical_item_callback_contents ground_drop_items_code)
 extract_brace_bounded_slice(ground_drop_items_code

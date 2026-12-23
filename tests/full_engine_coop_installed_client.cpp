@@ -2939,19 +2939,6 @@ bool FindUncoveredGridPoint(std::uint64_t grid, bool offInventoryPanel, std::arr
 	return count != 0;
 }
 
-void ReplyGridPoint(std::uint64_t request, std::uint64_t grid) noexcept
-{
-	std::array<std::int32_t, 2> best{};
-	std::int64_t count = 0;
-	const bool found = FindUncoveredGridPoint(grid, false, best, count);
-	std::printf("%s{\"request\":%llu,\"kind\":\"grid_point\",\"found\":%s", ReplyPrefix,
-		static_cast<unsigned long long>(request), found ? "true" : "false");
-	if (found)
-		std::printf(",\"point\":[%d,%d],\"samples\":%lld", best[0], best[1], static_cast<long long>(count));
-	std::printf("}");
-	FlushReply();
-}
-
 // DOOR_MENU: stock's locked-door menu as the tactical view shows it now: its
 // door and each row's HANDLE_DOOR_* action (0 = Cancel) and rectangle.
 void ReplyDoorMenu(std::uint64_t request) noexcept
@@ -3140,6 +3127,40 @@ bool ObserveInventoryUi(InventoryUiObservation& observation) noexcept
 	return observation.actor.valid() && observation.owner &&
 		(!observation.controls.open || (observation.controls.actor == observation.actor &&
 		 observation.controls.worldGeneration == observation.owner->worldGeneration));
+}
+
+void ReplyGridPoint(std::uint64_t request, std::uint64_t grid) noexcept
+{
+	std::array<std::int32_t, 2> best{};
+	std::int64_t count = 0;
+	// With the merc's panel open a point under it is no point on the map.
+	InventoryUiObservation observation;
+	const bool found = FindUncoveredGridPoint(grid, ObserveInventoryUi(observation) && observation.controls.open,
+		best, count);
+	std::printf("%s{\"request\":%llu,\"kind\":\"grid_point\",\"found\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), found ? "true" : "false");
+	if (found)
+		std::printf(",\"point\":[%d,%d],\"samples\":%lld", best[0], best[1], static_cast<long long>(count));
+	std::printf("}");
+	FlushReply();
+}
+
+// SLOT_POINT slot: the middle of that slot on the merc's open panel.
+void ReplySlotPoint(std::uint64_t request, std::uint64_t slot) noexcept
+{
+	InventoryUiObservation observation;
+	FullEngineCoopClientPresentationInventoryLayout layout;
+	const bool found = ObserveInventoryUi(observation) && observation.controls.open &&
+		INTERFACE_WIDTH >= 0 && INTERFACE_WIDTH <= UINT16_MAX &&
+		BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
+			static_cast<std::uint16_t>(INTERFACE_WIDTH), observation.owner->usesNewInventory, layout) &&
+		slot < layout.slots.size() && layout.slots[slot].valid();
+	std::printf("%s{\"request\":%llu,\"kind\":\"slot_point\",\"found\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), found ? "true" : "false");
+	if (found) std::printf(",\"point\":[%d,%d]", int(layout.slots[slot].left + layout.slots[slot].right) / 2,
+		int(layout.slots[slot].top + layout.slots[slot].bottom) / 2);
+	std::printf("}");
+	FlushReply();
 }
 
 // Stock's item cursor over another merc's panel (11.14): the panel shows the
@@ -3756,12 +3777,11 @@ void ReplyInventoryInput(std::uint64_t request, unsigned action, TacticalEntityI
 		}
 		if (action == 2)
 		{
-			// The shipping inventory now swaps ordinary armor/face slots too.
-			// An inspection-only click must never target those as destinations
-			// while another live source is selected.
-			const bool supported = slot <= 6 || (slot >= 14 && slot < 55);
+			// The shipping inventory swaps every slot. An inspection-only click
+			// must never target one as a destination while another live source
+			// is selected.
 			if (controls.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot &&
-				controls.selectedSourceSlot != slot && supported &&
+				controls.selectedSourceSlot != slot &&
 				model.slots[slot].kind != FullEngineCoopClientInventorySlotKind::Unsupported)
 			{
 				ReplyError(request, "inspection click could swap ordinary items; refused");
@@ -5069,6 +5089,16 @@ private:
 			else
 				ReplyPortraitPoint(request, TacticalEntityId{static_cast<std::uint16_t>(slot),
 					static_cast<std::uint32_t>(incarnation)});
+			return;
+		}
+		if (operation == "SLOT_POINT")
+		{
+			std::string_view token;
+			std::uint64_t slot = 0;
+			if (!cursor.next(token) || !ParseInteger(token, slot) || !cursor.exhausted())
+				ReplyError(request, "SLOT_POINT takes an inventory slot");
+			else
+				ReplySlotPoint(request, slot);
 			return;
 		}
 		if (operation == "MOVE_PREVIEW")

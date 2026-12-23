@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -886,8 +887,20 @@ namespace
 	// grenade, an under-barrel launcher with its own grenade); two levels bound
 	// the recursion, deeper graphs stay outside this slice.
 	constexpr unsigned MaximumOrdinaryAttachmentDepth = 2;
+	// A pack may hold a vest that holds something itself; deeper stays outside.
+	constexpr unsigned MaximumOrdinaryGearDepth = 2;
 
-	std::uint64_t CaptureOrdinaryInventoryObjectAtDepth(const OBJECTTYPE& object, unsigned depth) noexcept
+	// What a taken-off vest or pack holds; stock keeps it in LBEArray, by ID.
+	// GetLBEPointer repairs a missing entry on the way, so a proof cannot use it.
+	const LBENODE* FindGearContents(const ObjectData& data) noexcept
+	{
+		for (const LBENODE& contents : LBEArray)
+			if (contents.uniqueID == data.lbe.uniqueID) return &contents;
+		return nullptr;
+	}
+
+	std::uint64_t CaptureOrdinaryInventoryObjectAtDepth(const OBJECTTYPE& object, unsigned depth,
+		unsigned gearDepth = 0) noexcept
 	{
 		if (!object.exists())
 			return IsCanonicalEmptyInventoryObject(object) ? 1 : 0;
@@ -903,9 +916,9 @@ namespace
 			case IC_GUN: case IC_AMMO: case IC_BLADE: case IC_THROWING_KNIFE:
 			case IC_ARMOUR: case IC_MEDKIT: case IC_KIT: case IC_FACE: case IC_MISC:
 			// Loot a campaign needs: launchers, thrown items and grenades,
-			// unarmed explosives, appliables and keys. Load-bearing gear (its
-			// contents live in a separate native node table) stays out.
-			case IC_LAUNCHER: case IC_THROWN: case IC_GRENADE: case IC_BOMB: case IC_APPLIABLE: case IC_KEY: break;
+			// unarmed explosives, appliables, keys and load-bearing gear.
+			case IC_LAUNCHER: case IC_THROWN: case IC_GRENADE: case IC_BOMB: case IC_APPLIABLE: case IC_KEY:
+			case IC_LBEGEAR: break;
 			// Stock keeps all the money of one slot in a single object.
 			case IC_MONEY: if (object.ubNumberOfObjects != 1) return 0; break;
 			default: return 0;
@@ -919,9 +932,10 @@ namespace
 		for (const StackedObjectData& stack : object.objectStack)
 		{
 			const ObjectData& data = stack.data;
+			const bool filledGear = itemClass == IC_LBEGEAR && data.lbe.bLBE == -1;
 			if (data.bTrap != 0 || !std::isfinite(data.bTemperature) ||
-				stack.attachments.size() > MAX_ATTACHMENTS || data.gun.ubGunAmmoType == UINT8_MAX)
-				return 0; // Keep the native active-LBE alias outside this ordinary slice.
+				stack.attachments.size() > MAX_ATTACHMENTS || (data.gun.ubGunAmmoType == UINT8_MAX && !filledGear))
+				return 0; // Only load-bearing gear can hold something.
 			if (gunLike)
 			{
 				if (data.gun.bGunStatus < 0 || data.gun.bGunStatus > 100 ||
@@ -934,6 +948,21 @@ namespace
 					data.gun.ubGunAmmoType != 0 || data.gun.bGunAmmoStatus != 0 || data.gun.ubGunState != 0) return 0;
 				MixTraversalState(fingerprint, data.money.uiMoneyAmount);
 			}
+			else if (filledGear)
+			{
+				// The contents' ID lies where a gun has its rounds and its magazine.
+				const LBENODE* const contents = object.ubNumberOfObjects == 1 && gearDepth < MaximumOrdinaryGearDepth
+					? FindGearContents(data) : nullptr;
+				if (!contents || data.objectStatus < 0 || data.objectStatus > 100 ||
+					data.gun.bGunAmmoStatus != 0 || data.gun.ubGunState != 0) return 0;
+				MixTraversalState(fingerprint, static_cast<std::uint32_t>(contents->inv.size()));
+				for (const OBJECTTYPE& held : contents->inv)
+				{
+					const std::uint64_t state = CaptureOrdinaryInventoryObjectAtDepth(held, 0, gearDepth + 1);
+					if (state == 0) return 0;
+					MixTraversalState(fingerprint, state);
+				}
+			}
 			// A key's ID shares the union byte of a gun's ammo type (mixed below).
 			else if ((itemClass != IC_KEY && data.gun.ubGunAmmoType != 0) || data.gun.ubGunShotsLeft != 0 ||
 				data.gun.usGunAmmoItem != 0 || data.gun.bGunAmmoStatus != 0 || data.gun.ubGunState != 0 ||
@@ -945,7 +974,7 @@ namespace
 			{
 				if (IsCanonicalEmptyInventoryObject(attachment)) { MixTraversalState(fingerprint, std::uint8_t{1}); continue; }
 				if (depth >= MaximumOrdinaryAttachmentDepth) return 0;
-				const std::uint64_t attached = CaptureOrdinaryInventoryObjectAtDepth(attachment, depth + 1);
+				const std::uint64_t attached = CaptureOrdinaryInventoryObjectAtDepth(attachment, depth + 1, gearDepth);
 				if (attached == 0) return 0;
 				MixTraversalState(fingerprint, attached);
 			}
@@ -1009,6 +1038,38 @@ namespace
 			return false;
 		if (!UsingNewInventorySystem()) return oldInv[slot] != 0;
 		if (slot <= SECONDHANDPOS) return true;
+		const auto withinTable = [&](std::size_t pocket) {
+			// Check bounds before native placement/capacity helpers index the
+			// data-driven vectors.
+			if (pocket == 0 || pocket >= LBEPocketType.size()) return false;
+			const auto& capacities = LBEPocketType[pocket].ItemCapacityPerSize;
+			for (const OBJECTTYPE* object : {&incoming, static_cast<const OBJECTTYPE*>(&actor.inventory()[slot])})
+				if (object->exists() &&
+					static_cast<std::size_t>(std::min<UINT32>(Item[object->usItem].ItemSize,
+						gGameExternalOptions.guiMaxItemSize)) >= capacities.size()) return false;
+			return true;
+		};
+		if (IsWornGearSlot(slot))
+		{
+			// One piece is worn, and what it holds lies in the merc's pockets: stock
+			// throws away what it finds inside worn gear itself. An open backpack
+			// would first have to be closed, which costs points in combat.
+			const OBJECTTYPE& worn = actor.inventory()[slot];
+			for (const OBJECTTYPE* gear : {&worn, &incoming})
+				if (gear->exists() && (Item[gear->usItem].usItemClass != IC_LBEGEAR || gear->ubNumberOfObjects != 1 ||
+					Item[gear->usItem].ubClassIndex >= LoadBearingEquipment.size())) return false;
+			return (!worn.exists() || worn.objectStack.front().data.lbe.bLBE == 0) &&
+				(slot != BPACKPOCKPOS || !IsJa2TacticalCombatActive() || !actor.inventory().zipperFlag());
+		}
+		if (slot == GUNSLINGPOCKPOS || slot == KNIFEPOCKPOS)
+		{
+			// Stock loads or fits a magazine or an attachment put here into the
+			// weapon that hangs there; that is not a slot swap.
+			const UINT32 itemClass = incoming.exists() ? Item[incoming.usItem].usItemClass : 0;
+			return withinTable(slot == GUNSLINGPOCKPOS ? GUNSLING_POCKET_TYPE : KNIFE_POCKET_TYPE) &&
+				(slot == GUNSLINGPOCKPOS ? (itemClass & (IC_AMMO | IC_GRENADE | IC_MONEY)) == 0
+					: itemClass == 0 || itemClass == IC_BLADE || itemClass == IC_THROWING_KNIFE);
+		}
 		if (icLBE[slot] < 0 || icPocket[slot] < 0 || icDefault[slot] <= 0) return false;
 		if (icLBE[slot] == BPACKPOCKPOS && IsJa2TacticalCombatActive() &&
 			(!actor.inventory().zipperFlag() ||
@@ -1028,18 +1089,38 @@ namespace
 		}
 		const LBETYPE& definition = LoadBearingEquipment[Item[gearItem].ubClassIndex];
 		if (static_cast<std::size_t>(icPocket[slot]) >= definition.lbePocketIndex.size()) return false;
-		const UINT8 pocket = definition.lbePocketIndex[icPocket[slot]];
-		// No attachment-supplied or disabled pockets. Check bounds before native
-		// placement/capacity helpers index the data-driven vectors.
-		if (pocket == 0 || pocket >= LBEPocketType.size()) return false;
-		const auto& capacities = LBEPocketType[pocket].ItemCapacityPerSize;
-		const OBJECTTYPE* objects[] = {&incoming, &actor.inventory()[slot]};
-		for (const OBJECTTYPE* object : objects)
-			if (object->exists() &&
-				static_cast<std::size_t>(std::min<UINT32>(Item[object->usItem].ItemSize,
-					gGameExternalOptions.guiMaxItemSize)) >= capacities.size()) return false;
-		return true;
+		// No attachment-supplied or disabled pockets.
+		return withinTable(definition.lbePocketIndex[icPocket[slot]]);
 	}
+
+	// Worn gear as it comes off: with what its pockets hold inside, which makes
+	// it bigger. A copy for stock's size checks; the merc keeps everything.
+	class TakenOffGear
+	{
+	public:
+		TakenOffGear() = default;
+		TakenOffGear(const TakenOffGear&) = delete;
+		TakenOffGear& operator=(const TakenOffGear&) = delete;
+		~TakenOffGear() { DestroyLBE(&gear_); }
+		OBJECTTYPE& of(TacticalActor& merc, std::uint8_t slot)
+		{
+			gear_ = merc.inventory()[slot];
+			if (!gear_.exists()) return gear_;
+			std::vector<INT8> pockets;
+			GetLBESlots(slot, pockets);
+			CreateLBE(&gear_, merc.identity().id(), static_cast<int>(pockets.size()));
+			LBENODE* const contents = gear_.GetLBEPointer(0);
+			for (std::size_t index = 0; contents && index < pockets.size(); ++index)
+				contents->inv[index] = merc.inventory()[pockets[index]];
+			(void)DestroyLBEIfEmpty(&gear_);
+			return gear_;
+		}
+		// Gear that holds something no order can move stays on: off the body it
+		// could not be put on, dropped or picked up again.
+		bool movable() const noexcept { return CaptureOrdinaryInventoryObject(gear_) != 0; }
+	private:
+		OBJECTTYPE gear_;
+	};
 
 	bool IsInventoryFaceSlot(std::uint8_t slot) noexcept
 	{
@@ -1088,6 +1169,11 @@ namespace
 			const OBJECTTYPE& replacement = source == VESTPOS ? right : left;
 			if (!replacement.exists() || !ItemIsLeatherJacket(replacement.usItem)) return false;
 		}
+		// Worn gear never goes into one of its own pockets.
+		const auto ownPocket = [&](std::uint8_t gear, std::uint8_t slot) {
+			return IsWornGearSlot(gear) && actor.inventory()[gear].exists() && slot >= 14 && icLBE[slot] == gear;
+		};
+		if (ownPocket(source, destination) || ownPocket(destination, source)) return false;
 		const OBJECTTYPE& finalHand = source == HANDPOS ? right :
 			(destination == HANDPOS ? left : actor.inventory()[HANDPOS]);
 		const OBJECTTYPE& finalOffhand = source == SECONDHANDPOS ? right :
@@ -1103,7 +1189,64 @@ namespace
 			return capacity != 0 && object.ubNumberOfObjects <= capacity &&
 				CanItemFitInPosition(&actor, &object, slot, FALSE);
 		};
-		return fits(left, destination) && fits(right, source);
+		TakenOffGear leftGear, rightGear;
+		return fits(IsWornGearSlot(source) ? leftGear.of(actor, source) : left, destination) &&
+			fits(IsWornGearSlot(destination) ? rightGear.of(actor, destination) : right, source) &&
+			leftGear.movable() && rightGear.movable();
+	}
+
+	// Takes the whole object out of a slot. Worn gear comes off stock's way: what
+	// its pockets hold goes along inside it.
+	void TakeFromSlot(TacticalActor& merc, std::uint8_t slot, OBJECTTYPE& held)
+	{
+		OBJECTTYPE& object = merc.inventory()[slot];
+		if (!object.exists()) return;
+		if (IsWornGearSlot(slot)) (void)object.MoveThisObjectTo(held, ALL_OBJECTS, &merc, slot);
+		else std::swap(object, held);
+		// The backpack's zipper and its link to a pack left on the ground.
+		if (slot == BPACKPOCKPOS)
+			merc.inventory().zipperFlag() = merc.inventory().dropPackFlag() = FALSE;
+		if (object.exists() || !held.exists())
+			throw std::runtime_error("an object stayed in its slot");
+	}
+
+	// Stock's way back. Gear put on hands what it holds to the pockets; what does
+	// not fit there goes into other pockets, else to the ground, as in stock.
+	void PutIntoSlot(TacticalActor& merc, std::uint8_t slot, OBJECTTYPE& held)
+	{
+		if (!held.exists()) return;
+		OBJECTTYPE& object = merc.inventory()[slot];
+		if (!object.exists())
+		{
+			if (IsWornGearSlot(slot)) (void)held.MoveThisObjectTo(object, ALL_OBJECTS, &merc, slot);
+			else std::swap(object, held);
+		}
+		// Something other gear held may have gone into the slot meanwhile.
+		if (held.exists() && !AutoPlaceObjectAnywhere(&merc, &held, FALSE))
+			throw std::runtime_error("an object found no place");
+	}
+
+	// Stock's change of a worn vest, thigh rig or pack.
+	void MoveWornGear(TacticalActor& merc, std::uint8_t source, std::uint8_t destination)
+	{
+		OBJECTTYPE left, right;
+		TakeFromSlot(merc, source, left);
+		TakeFromSlot(merc, destination, right);
+		// What goes into a hand or pocket first: its place is still free.
+		if (IsWornGearSlot(destination)) { PutIntoSlot(merc, source, right); PutIntoSlot(merc, destination, left); }
+		else { PutIntoSlot(merc, destination, left); PutIntoSlot(merc, source, right); }
+	}
+
+	// Whether the merc can let go of what is in this slot.
+	bool SlotCanBeEmptied(TacticalActor& merc, std::uint8_t slot)
+	{
+		if (!InventorySwapSlotAccessible(merc, slot, merc.inventory()[slot]) ||
+			(IsInventoryFaceSlot(slot) && !TacticalActorLighting::canRefreshEquipmentPersonalLight(merc)) ||
+			// HandleNailsVestFetish: the vest does not come off.
+			(merc.identity().profile() == 34 && slot == VESTPOS)) return false;
+		TakenOffGear gear;
+		if (IsWornGearSlot(slot)) (void)gear.of(merc, slot);
+		return gear.movable();
 	}
 
 	bool InventorySwapCost(TacticalActor& actor, std::uint8_t source,
@@ -1143,7 +1286,7 @@ namespace
 
 	// Every slot of the merc's inventory, for stock's AutoPlaceObject (11.16):
 	// the ordinary fingerprint where the slice has one, otherwise the item and
-	// count (load-bearing gear and other kept objects stay as they are).
+	// count (a trapped object and the like stay as they are).
 	std::uint64_t CaptureAutoPlaceInventoryState(const TacticalActor& actor) noexcept
 	{
 		if (actor.inventory().size() != NUM_INV_SLOTS) return 0;
@@ -1371,6 +1514,7 @@ namespace
 			// the teammate sees the giver, both have 3 AP (the readiness gate);
 			// the teammate's whole inventory is as prepared.
 			if (!object.exists() || CaptureOrdinaryInventoryObject(object) != command.sourceStateFingerprint ||
+				!SlotCanBeEmptied(*from, command.sourceSlot) ||
 				CaptureAutoPlaceInventoryState(*to) != command.destinationStateFingerprint ||
 				PythSpacesAway(command.expectedActorGrid, command.expectedTargetGrid) > PASSING_ITEM_DISTANCE_OKLIFE ||
 				!SoldierTo3DLocationLineOfSightTest(to, command.expectedActorGrid,
@@ -1610,6 +1754,25 @@ namespace
 			throw std::runtime_error("transfer equipment bonuses failed after mutation");
 	}
 
+	// The same after any slot below the pockets changed: what a merc wears on the
+	// face can bring its own light.
+	void CompleteCoopEquipmentChange(TacticalActor& merc, UINT8 slot, UINT16 before, UINT16 after)
+	{
+		if (!IsInventoryFaceSlot(slot))
+		{
+			CompleteCoopHandEquipmentChange(merc, slot, before, after);
+			return;
+		}
+		TacticalWeaponConfigurationResult result{};
+		bool refreshHand = false;
+		(void)ResolveEquipmentTacticalWeaponConfiguration(merc, slot, before, after, result, refreshHand);
+		if (!IsValidTacticalWeaponConfigurationResult(result))
+			throw std::runtime_error("invalid face equipment continuation");
+		ApplyWeaponConfigurationResult(merc, result);
+		if (!TacticalActorLighting::refreshEquipmentPersonalLight(merc) || !ApplyEquipmentBonusesChecked(merc))
+			throw std::runtime_error("face equipment continuation failed after mutation");
+	}
+
 	// The merc's hand items, before an auto placement may change them.
 	std::array<UINT16, 2> CoopHandItems(const TacticalActor& merc) noexcept
 	{
@@ -1626,6 +1789,31 @@ namespace
 		const std::array<UINT16, 2> after = CoopHandItems(merc);
 		if (after[0] != before[0]) CompleteCoopHandEquipmentChange(merc, HANDPOS, before[0], after[0]);
 		if (after[1] != before[1]) CompleteCoopHandEquipmentChange(merc, SECONDHANDPOS, before[1], after[1]);
+	}
+
+	// A swap that changes what the merc wears on vest, thighs or back. The exact
+	// states of the swapped objects do not hold here: the gear fills or empties.
+	CommandDisposition ExecuteWornGearMove(const SwapInventorySlotsCommand& value, TacticalActor* actor)
+	{
+		try
+		{
+			const std::array<UINT16, 2> hands = CoopHandItems(*actor);
+			MoveWornGear(*actor, value.sourceSlot, value.destinationSlot);
+			CompleteAutoPlacedHands(*actor, hands);
+			if (!ApplyEquipmentBonusesChecked(*actor))
+				throw std::runtime_error("worn gear bonuses failed after mutation");
+			actor->actionPoints().current() -= value.expectedActionPointCost;
+			const UINT16 surface = actor->animationPlayback().surface();
+			if (!IsJa2TacticalWorldIntegrityValid() || ResolveJa2TacticalEntity(value.soldier) != actor ||
+				surface >= NUMANIMATIONSURFACETYPES || !gAnimSurfaceDatabase[surface].hVideoObject)
+				throw std::runtime_error("worn gear move failed after mutation");
+			return CommandDisposition::Applied;
+		}
+		catch (...)
+		{
+			MarkJa2TacticalWorldIntegrityFailure();
+			throw;
+		}
 	}
 
 	// Stock's single-item pickup (Handle Items.cpp, SoldierGetItemFromWorld)
@@ -1646,7 +1834,13 @@ namespace
 		try
 		{
 			const std::array<UINT16, 2> hands = CoopHandItems(*actor);
-			const BOOLEAN placed = AutoPlaceObject(actor, &item->object, TRUE);
+			// Gear the merc puts on at once may push something to the ground, which
+			// can move the world's items: stock works on a copy meanwhile.
+			OBJECTTYPE held = item->object;
+			const BOOLEAN placed = AutoPlaceObject(actor, &held, TRUE);
+			item = ResolveJa2TacticalWorldItem(value.item);
+			if (!item) throw std::runtime_error("authoritative auto-placed pickup lost the world item");
+			item->object = held;
 			if (item->object.exists() && CaptureOrdinaryInventoryObject(item->object) == value.sourceStateFingerprint)
 			{
 				if (placed || CaptureAutoPlaceInventoryState(*actor) != value.destinationStateFingerprint)
@@ -1695,11 +1889,22 @@ namespace
 	{
 		try
 		{
-			OBJECTTYPE& object = actor->inventory()[value.sourceSlot];
-			const UINT16 item = object.usItem;
+			// Worn gear comes off first, with what its pockets hold.
+			const bool worn = IsWornGearSlot(value.sourceSlot);
+			OBJECTTYPE takenOff;
+			const UINT16 item = actor->inventory()[value.sourceSlot].usItem;
+			if (worn) TakeFromSlot(*actor, value.sourceSlot, takenOff);
+			OBJECTTYPE& object = worn ? takenOff : actor->inventory()[value.sourceSlot];
 			const std::array<UINT16, 2> targetHands = CoopHandItems(*target);
 			const BOOLEAN placed = AutoPlaceObject(target, &object, TRUE);
 			const bool whole = !object.exists();
+			if (worn && !whole)
+			{
+				if (placed || CaptureAutoPlaceInventoryState(*target) != value.destinationStateFingerprint)
+					throw std::runtime_error("world-click pass changed the teammate but not the gear");
+				PutIntoSlot(*actor, value.sourceSlot, takenOff);
+				return CommandDisposition::Discard;
+			}
 			if (!whole && CaptureOrdinaryInventoryObject(object) == value.sourceStateFingerprint)
 			{
 				if (placed || CaptureAutoPlaceInventoryState(*target) != value.destinationStateFingerprint)
@@ -1708,7 +1913,7 @@ namespace
 			}
 			if (whole && !placed) throw std::runtime_error("world-click pass lost the object");
 			CompleteAutoPlacedHands(*target, targetHands);
-			if (whole && value.sourceSlot < 14) CompleteCoopHandEquipmentChange(*actor, value.sourceSlot, item, NOTHING);
+			if (whole && value.sourceSlot < 14) CompleteCoopEquipmentChange(*actor, value.sourceSlot, item, NOTHING);
 			const auto validSurface = [](const TacticalActor& merc) {
 				const auto surface = merc.animationPlayback().surface();
 				return surface < NUMANIMATIONSURFACETYPES && gAnimSurfaceDatabase[surface].hVideoObject;
@@ -1727,10 +1932,25 @@ namespace
 		}
 	}
 
+	// Whether stock's own drop (AddItemToPool) can put this object down where the
+	// merc stands: never where it would sink or turn into a corpse.
+	bool StockGroundDropReady(const TacticalActor& merc, const OBJECTTYPE& object) noexcept
+	{
+		const INT32 grid = merc.position().gridNo();
+		if (!gpWorldLevelData || TileIsOutOfBounds(grid) || static_cast<UINT32>(grid) >= GetWorldTileMapSize() ||
+			HasItemFlag(object.usItem, CORPSE)) return false;
+		const auto& directory = GetJa2TacticalWorldItemDirectory();
+		return directory.nextIncarnation() != 0 && gWorldItems.size() < directory.maximumSlots() &&
+			(merc.position().level() != FIRST_LEVEL || !ItemSinks(object.usItem) ||
+			 !TERRAIN_IS_WATER(GetTerrainType(grid)));
+	}
+
+	// `placement` stays empty when stock's own drop puts the object down.
 	bool ResolveAuthoritativeInventoryDrop(const AuthoritativeDropInventoryItemCommand& command,
-		TacticalActor*& actor, CoopOrdinaryGroundDropPlacement& placement)
+		TacticalActor*& actor, std::optional<CoopOrdinaryGroundDropPlacement>& placement)
 	{
 		actor = nullptr;
+		placement.reset();
 		if (!IsStructurallyValidAuthoritativeDropInventoryItemCommand(command) ||
 			!HasNetworkPeerTacticalExecutionContext() || gpItemPointer != nullptr) return false;
 		const auto identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
@@ -1754,9 +1974,11 @@ namespace
 			CaptureInventorySwapActorState(*live) != command.expectedActorStateFingerprint) return false;
 		const OBJECTTYPE& source = live->inventory()[command.sourceSlot];
 		if (!source.exists() || CaptureOrdinaryInventoryObject(source) != command.sourceStateFingerprint ||
-			!InventorySwapSlotAccessible(*live, command.sourceSlot, source) ||
-			AdjustGridNoForItemPlacement(live, command.expectedActorGrid) != command.expectedActorGrid ||
-			!CaptureCoopOrdinaryGroundDropPlacement(command.soldier, command.sourceSlot, placement)) return false;
+			!SlotCanBeEmptied(*live, command.sourceSlot) ||
+			AdjustGridNoForItemPlacement(live, command.expectedActorGrid) != command.expectedActorGrid) return false;
+		CoopOrdinaryGroundDropPlacement exact;
+		if (CaptureCoopOrdinaryGroundDropPlacement(command.soldier, command.sourceSlot, exact)) placement = exact;
+		else if (!StockGroundDropReady(*live, source)) return false;
 		// The native UI charges its basic pickup cost when dropping even if the
 		// destination tile currently has no items. GetAPsToPickupItem returns zero
 		// on such a tile and therefore is not the drop cost.
@@ -1766,6 +1988,38 @@ namespace
 			!EnoughPoints(live, static_cast<INT16>(cost), 0, FALSE)) return false;
 		actor = live;
 		return true;
+	}
+
+	// Stock's drop where the merc stands (Interface Items.cpp, HandleItemPointerClick),
+	// onto whatever lies there already. Worn gear goes with what its pockets hold.
+	CommandDisposition ExecuteStockGroundDrop(const AuthoritativeDropInventoryItemCommand& value,
+		TacticalActor* actor, INT16 beforeAP, INT16 chargedAP)
+	{
+		try
+		{
+			const UINT16 item = actor->inventory()[value.sourceSlot].usItem;
+			OBJECTTYPE dropped;
+			TakeFromSlot(*actor, value.sourceSlot, dropped);
+			INT32 index = -1;
+			if (!AddItemToPoolAndGetIndex(actor->position().gridNo(), &dropped, VISIBLE,
+					static_cast<UINT8>(actor->position().level()), 0, -1, actor->identity().id(), &index) ||
+				index < 0 || static_cast<std::size_t>(index) >= gWorldItems.size() ||
+				!gWorldItems[index].fExists || gWorldItems[index].object.usItem != item ||
+				!GetJa2TacticalWorldItemDirectory().identity(static_cast<UINT32>(index)).valid() ||
+				!IsCanonicalEmptyInventoryObject(actor->inventory()[value.sourceSlot]))
+				throw std::runtime_error("stock ground drop failed after mutation");
+			if (value.sourceSlot < 14) CompleteCoopEquipmentChange(*actor, value.sourceSlot, item, NOTHING);
+			DeductPoints(actor, value.expectedActionPointCost, 0);
+			if (!IsJa2TacticalWorldIntegrityValid() || ResolveJa2TacticalEntity(value.soldier) != actor ||
+				actor->actionPoints().current() != beforeAP - chargedAP)
+				throw std::runtime_error("stock ground drop accounting failed after mutation");
+			return CommandDisposition::Applied;
+		}
+		catch (...)
+		{
+			MarkJa2TacticalWorldIntegrityFailure();
+			throw;
+		}
 	}
 
 	// Peaceful stock give-to-NPC: every proof of the prepared command, no open
@@ -2495,6 +2749,8 @@ namespace
 		if (!source.exists() || !target.exists() ||
 			CaptureOrdinaryInventoryObject(source) != command.sourceStateFingerprint ||
 			CaptureOrdinaryInventoryObject(target) != command.targetStateFingerprint ||
+			// A pouch on a vest gives it pockets, which co-op does not hand out.
+			Item[target.usItem].usItemClass == IC_LBEGEAR ||
 			ValidAttachment(source.usItem, &target) == FALSE)
 			return nullptr;
 		const INT16 cost = AttachmentAPCost(source.usItem, &target, soldier);
@@ -3479,6 +3735,8 @@ namespace
 				if (!actor) return CommandDisposition::Discard;
 				const UINT16 leftItem = actor->inventory()[value.sourceSlot].usItem;
 				const UINT16 rightItem = actor->inventory()[value.destinationSlot].usItem;
+				if (IsWornGearSlot(value.sourceSlot) || IsWornGearSlot(value.destinationSlot))
+					return ExecuteWornGearMove(value, actor);
 				try
 				{
 					// Native OBJECTTYPE copy-swap can allocate; once entered, neither
@@ -3617,13 +3875,14 @@ namespace
 			else if constexpr (std::is_same<Command, AuthoritativeDropInventoryItemCommand>::value)
 			{
 				TacticalActor* actor = nullptr;
-				CoopOrdinaryGroundDropPlacement placement;
+				std::optional<CoopOrdinaryGroundDropPlacement> placement;
 				if (!ResolveAuthoritativeInventoryDrop(value, actor, placement)) return CommandDisposition::Discard;
 				const INT16 beforeAP = actor->actionPoints().current();
 				const INT16 chargedAP = IsJa2TacticalTurnBasedCombat() ? value.expectedActionPointCost : 0;
+				if (!placement) return ExecuteStockGroundDrop(value, actor, beforeAP, chargedAP);
 				TacticalWorldItemId itemId;
 				const auto inserted = CommitCoopOrdinaryGroundDrop(value.soldier, value.sourceSlot,
-					value.sourceStateFingerprint, placement, itemId);
+					value.sourceStateFingerprint, *placement, itemId);
 				if (inserted != CoopOrdinaryGroundDropResult::Applied)
 				{
 					if (inserted == CoopOrdinaryGroundDropResult::IntegrityFailure || !IsJa2TacticalWorldIntegrityValid())
@@ -5243,8 +5502,10 @@ bool PrepareTransferInventoryItemCommand(TacticalEntityId actor, TacticalEntityI
 		const auto identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
 		const bool pass = destinationSlot == TransferInventoryAutoPlaceSlot;
 		if (!from || !to || !identity || from->inventory().size() != NUM_INV_SLOTS ||
-			to->inventory().size() != NUM_INV_SLOTS || !IsSupportedInventoryTransferSlot(sourceSlot) ||
-			(!pass && !IsSupportedInventoryTransferSlot(destinationSlot))) return false;
+			to->inventory().size() != NUM_INV_SLOTS ||
+			!(pass ? IsSupportedInventorySwapSlot(sourceSlot) :
+				IsSupportedInventoryTransferSlot(sourceSlot) && IsSupportedInventoryTransferSlot(destinationSlot)))
+			return false;
 		TransferInventoryItemCommand prepared;
 		prepared.soldier = actor;
 		prepared.target = target;
@@ -5393,7 +5654,7 @@ bool PrepareAuthoritativeDropInventoryItemCommand(TacticalEntityId actor,
 		if (!live || !identity || live->identity().bodyType() > REGFEMALE ||
 			(live->identity().profile() != NO_PROFILE && live->identity().profile() >= NUM_PROFILES) ||
 			live->inventory().size() != NUM_INV_SLOTS ||
-			!IsSupportedAuthoritativePickupPocket(sourceSlot)) return false;
+			!IsSupportedInventorySwapSlot(sourceSlot)) return false;
 		const UINT16 cost = GetBasicAPsToPickupItem(live);
 		if (cost == 0 || cost > INT16_MAX) return false;
 		AuthoritativeDropInventoryItemCommand prepared;
@@ -5409,7 +5670,7 @@ bool PrepareAuthoritativeDropInventoryItemCommand(TacticalEntityId actor,
 		prepared.sourceStateFingerprint = CaptureOrdinaryInventoryObject(live->inventory()[sourceSlot]);
 		prepared.expectedActionPointCost = static_cast<INT16>(cost);
 		TacticalActor* checked = nullptr;
-		CoopOrdinaryGroundDropPlacement placement;
+		std::optional<CoopOrdinaryGroundDropPlacement> placement;
 		if (!ResolveAuthoritativeInventoryDrop(prepared, checked, placement)) return false;
 		output = prepared;
 		return true;

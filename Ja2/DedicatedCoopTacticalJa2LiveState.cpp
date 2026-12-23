@@ -489,7 +489,7 @@ bool DedicatedCoopTacticalJa2LiveState::prepareDropInventoryItem(
 	TacticalEntityId actor, std::uint16_t sourceSlot,
 	std::uint64_t expectedInventoryRevision, AuthoritativeDropInventoryItemCommand& command) const noexcept
 {
-	if (!onMainThread() || sourceSlot < 14 || sourceSlot >= 55 ||
+	if (!onMainThread() || sourceSlot >= 55 ||
 		expectedInventoryRevision == 0) return false;
 	CoopSession::CoopOwnerInventorySnapshot current;
 	const auto world = GetJa2TacticalWorldAdapter().liveTurnIdentity();

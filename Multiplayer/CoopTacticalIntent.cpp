@@ -281,8 +281,7 @@ bool IsStructurallyValidTacticalIntent(const TacticalIntent& intent) noexcept
 			return payload.item.valid() && payload.destinationSlot < 256 &&
 				payload.expectedInventoryRevision != 0;
 		if constexpr (std::is_same<Payload, DropInventoryItemTacticalIntent>::value)
-			return payload.sourceSlot >= 14 && payload.sourceSlot < 55 &&
-				payload.expectedInventoryRevision != 0;
+			return payload.sourceSlot < 55 && payload.expectedInventoryRevision != 0;
 		if constexpr (std::is_same<Payload, TalkTacticalIntent>::value ||
 			std::is_same<Payload, MeleeAttackTacticalIntent>::value)
 			return payload.target.valid() && payload.target != intent.actor;

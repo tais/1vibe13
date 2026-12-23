@@ -78,8 +78,8 @@ bool OldSlotVisible(std::size_t slot) noexcept
 }
 bool SwapSlot(std::size_t slot) noexcept
 {
-	// Exact ordinary armor/face/hand/pocket swaps; never worn LBE or complex gear.
-	return slot <= 6 || (slot >= 14 && slot < 55);
+	// Everything a merc wears, holds or carries.
+	return slot < 55;
 }
 bool TransferSlot(std::size_t slot) noexcept
 {

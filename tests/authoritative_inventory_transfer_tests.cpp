@@ -272,6 +272,7 @@ int main(int argc, char** argv)
 		!PrepareTransferInventoryItemCommand(from, to, BIGPOCK1POS, VESTPOCKPOS, sentinel),
 		"same actor and worn LBE destinations are unsupported");
 	MakeObject(source[0]->attachments.front(), DEFAULT_VEST, 1, 80);
+	source[0]->attachments.front()[0]->data.bTrap = 1;
 	CHECK(!PrepareTransferInventoryItemCommand(from, to, BIGPOCK1POS, BIGPOCK2POS, sentinel) &&
 		dispatch(command).status == SimulationCommandDispatchStatus::Discarded,
 		"a source graph with an unsupported attachment is not an ordinary transferable stack");
@@ -314,9 +315,10 @@ int main(int argc, char** argv)
 	gGameOptions.ubInventorySystem = INVENTORY_OLD;
 	// These exact native objects remain opaque, untouched and unreplicated as
 	// transferable payloads. A pocket transfer never depends on their graph.
-	// Keys are ordinary now; unclassified gear stays opaque.
+	// A trapped object stays opaque.
 	MakeObject(sender.inventory()[SECONDHANDPOS], DEFAULT_VEST, 1, 97);
 	MakeObject(receiver.inventory()[SECONDHANDPOS], DEFAULT_VEST, 1, 81);
+	sender.inventory()[SECONDHANDPOS][0]->data.bTrap = receiver.inventory()[SECONDHANDPOS][0]->data.bTrap = 1;
 	const auto* senderOpaqueNode = &sender.inventory()[SECONDHANDPOS].objectStack.front();
 	const auto* receiverOpaqueNode = &receiver.inventory()[SECONDHANDPOS].objectStack.front();
 	CHECK(CaptureInventorySwapObjectState(from, SECONDHANDPOS) == 0 &&
@@ -494,6 +496,45 @@ int main(int argc, char** argv)
 		sender.actionPoints().current() == 93 && receiver.actionPoints().current() == 93 &&
 		IsJa2TacticalWorldIntegrityValid(),
 		"the passed gun goes into the empty hand with its worn camo, at stock's 3 AP each");
+	// Stock's pass takes the object from any slot; a worn vest goes with what its
+	// pockets hold and is put on by a teammate who wears none.
+	{
+		constexpr UINT16 Vest = 435;
+		gGameOptions.ubInventorySystem = INVENTORY_NEW;
+		LoadBearingEquipment.resize(2); LoadBearingEquipment[1] = LoadBearingEquipment[0];
+		LoadBearingEquipment[1].lbeClass = VEST_PACK; LoadBearingEquipment[1].lbeFilledSize = 5;
+		LBEPocketType.resize(4);
+		for (auto& type : LBEPocketType) { type.pType = 1; type.ItemCapacityPerSize.assign(15, 0); type.ItemCapacityPerSize[0] = 4; }
+		gGameExternalOptions.guiMaxItemSize = 14;
+		Item[Vest].usItemClass = IC_LBEGEAR; Item[Vest].ubClassIndex = 1; Item[Vest].ubPerPocket = 1; Item[Vest].ItemSize = 1;
+		for (auto* merc : {&sender, &receiver})
+		{
+			for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) merc->inventory()[slot].initialize();
+			for (const UINT8 hand : {UINT8(HANDPOS), UINT8(SECONDHANDPOS)}) MakeObject(merc->inventory()[hand], FIRSTAIDKIT, 1, 50);
+			merc->actionPoints().current() = 100;
+		}
+		MakeObject(sender.inventory()[VESTPOCKPOS], Vest, 1, 80);
+		MakeObject(sender.inventory()[SMALLPOCK4POS], FIRSTAIDKIT, 2, 73);
+		const auto held = CaptureInventorySwapObjectState(from, SMALLPOCK4POS);
+		const auto contentsAtRest = LBEArray.size();
+		TransferInventoryItemCommand vestPass;
+		CHECK(PrepareTransferInventoryItemCommand(from, to, VESTPOCKPOS, TransferInventoryAutoPlaceSlot, vestPass) &&
+			dispatch(vestPass).status == SimulationCommandDispatchStatus::Applied &&
+			!sender.inventory()[VESTPOCKPOS].exists() && !sender.inventory()[SMALLPOCK4POS].exists() &&
+			receiver.inventory()[VESTPOCKPOS].usItem == Vest && CaptureInventorySwapObjectState(to, SMALLPOCK4POS) == held &&
+			LBEArray.size() == contentsAtRest && sender.actionPoints().current() == 97 &&
+			receiver.actionPoints().current() == 97 && IsJa2TacticalWorldIntegrityValid(),
+			"a passed vest arrives on the teammate with what it held");
+		// A teammate who wears one already has no pocket for a filled one.
+		MakeObject(sender.inventory()[VESTPOCKPOS], Vest, 1, 60);
+		MakeObject(sender.inventory()[SMALLPOCK4POS], FIRSTAIDKIT, 2, 73);
+		CHECK(PrepareTransferInventoryItemCommand(from, to, VESTPOCKPOS, TransferInventoryAutoPlaceSlot, vestPass) &&
+			dispatch(vestPass).status == SimulationCommandDispatchStatus::Discarded &&
+			sender.inventory()[VESTPOCKPOS].usItem == Vest && sender.inventory()[VESTPOCKPOS][0]->data.objectStatus == 60 &&
+			!sender.inventory()[VESTPOCKPOS].IsActiveLBE(0) && CaptureInventorySwapObjectState(from, SMALLPOCK4POS) == held &&
+			LBEArray.size() == contentsAtRest && sender.actionPoints().current() == 97 && IsJa2TacticalWorldIntegrityValid(),
+			"with no room for it the vest stays on, with everything in its pockets");
+	}
 	cleanup();
 	std::printf("authoritative inventory transfer: %s\n", failures ? "FAIL" : "PASS");
 	return failures ? 1 : 0;

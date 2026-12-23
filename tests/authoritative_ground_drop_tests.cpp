@@ -190,17 +190,12 @@ int main(int argc, char** argv)
 			actor.actionPoints().current() == ap && CaptureInventorySwapObjectState(actorId, BIGPOCK2POS) == previous &&
 			GetJa2TacticalWorldItemDirectory().activeCount() == 0, message);
 	};
-	actor.position().level() = SECOND_LEVEL; reject("roof-level drop rejects"); actor.position().level() = FIRST_LEVEL;
+	Item[FIRSTAIDKIT].usItemFlag |= ITEM_sinks;
 	GetMapElement(origin).ubTerrainID = DEEP_WATER; reject("water drop cannot destroy or sink the stack");
-	GetMapElement(origin).ubTerrainID = FLAT_GROUND;
-	GetMapElement(origin).uiFlags |= MAPELEMENT_PLAYER_MINE_PRESENT; reject("mine-marked tile rejects");
-	GetMapElement(origin).uiFlags &= ~MAPELEMENT_PLAYER_MINE_PRESENT;
-	LEVELNODE obstacle{}; GetMapElement(origin).pStructHead = &obstacle;
-	reject("structural tile cannot redirect drop placement"); GetMapElement(origin).pStructHead = nullptr;
-	GetMapElement(origin).pRoofHead = &obstacle; reject("roof-covered tile is outside the empty clear-ground slice");
-	GetMapElement(origin).pRoofHead = nullptr;
+	GetMapElement(origin).ubTerrainID = FLAT_GROUND; Item[FIRSTAIDKIT].usItemFlag &= ~ITEM_sinks;
 	source[0]->data.bTrap = 1; reject("trapped source rejects"); source[0]->data.bTrap = 0;
-	MakeObject(source[0]->attachments.front(), DEFAULT_VEST, 1, 50); reject("an unsupported attached graph rejects");
+	MakeObject(source[0]->attachments.front(), DEFAULT_VEST, 1, 50); source[0]->attachments.front()[0]->data.bTrap = 1;
+	reject("an unsupported attached graph rejects");
 	source[0]->attachments.front().initialize();
 	actor.actionPoints().current() = 3; reject("insufficient combat AP never moves the stack"); actor.actionPoints().current() = 20;
 	actor.animationPlayback().state() = WALKING; reject("moving merc cannot drop a retained stack");
@@ -247,8 +242,9 @@ int main(int argc, char** argv)
 	stale = command; ++stale.expectedTurnSerial;
 	CHECK(dispatch(stale).status == SimulationCommandDispatchStatus::Discarded, "stale turn rejects");
 	for (const auto slot : {HANDPOS, SECONDHANDPOS, HELMETPOS})
-		CHECK(!PrepareAuthoritativeDropInventoryItemCommand(actorId, slot, stale), "hands and equipment never enter pocket drop");
-	MakeObject(actor.inventory()[SECONDHANDPOS], DEFAULT_VEST, 1, 97); // keys are ordinary now; gear stays opaque
+		CHECK(!PrepareAuthoritativeDropInventoryItemCommand(actorId, slot, stale), "empty hands and equipment have nothing to drop");
+	MakeObject(actor.inventory()[SECONDHANDPOS], DEFAULT_VEST, 1, 97);
+	actor.inventory()[SECONDHANDPOS][0]->data.bTrap = 1; // trapped, so opaque
 	const auto* opaque = &actor.inventory()[SECONDHANDPOS].objectStack.front();
 	CHECK(PrepareAuthoritativeDropInventoryItemCommand(actorId, BIGPOCK2POS, command), "unrelated opaque hands do not block drop");
 	MakeObject(competitor.inventory()[BIGPOCK2POS], FIRSTAIDKIT, 1, 50);
@@ -280,8 +276,22 @@ int main(int argc, char** argv)
 		&actor.inventory()[SECONDHANDPOS].objectStack.front() == opaque && gpItemPointer == nullptr,
 		"drop preserves exact object list storage and leaves opaque hands/cursor untouched");
 	CHECK(dispatch(command).status == SimulationCommandDispatchStatus::Discarded && actor.actionPoints().current() == 16 &&
-		dispatch(competing).status == SimulationCommandDispatchStatus::Discarded && competitor.actionPoints().current() == 20 &&
-		GetJa2TacticalWorldItemDirectory().activeCount() == 1, "duplicate and competing drops cannot duplicate items or AP charges");
+		competitor.actionPoints().current() == 20 && GetJa2TacticalWorldItemDirectory().activeCount() == 1,
+		"a duplicate drop cannot duplicate items or AP charges");
+	// The tile is no longer bare, so the second drop goes stock's way: onto the pile.
+	CHECK(dispatch(competing).status == SimulationCommandDispatchStatus::Applied && competitor.actionPoints().current() == 16 &&
+		CaptureInventorySwapObjectState(competitorId, BIGPOCK2POS) == 1 &&
+		GetJa2TacticalWorldItemDirectory().activeCount() == 2, "a second merc's drop joins the pile");
+	{
+		const auto second = GetJa2TacticalWorldItemDirectory().identity(1);
+		AuthoritativePickupWorldItemCommand back;
+		CHECK(PrepareAuthoritativePickupWorldItemCommand(competitorId, second, BIGPOCK2POS, back) &&
+			dispatch(back).status == SimulationCommandDispatchStatus::Applied &&
+			competitor.inventory()[BIGPOCK2POS].usItem == FIRSTAIDKIT && competitor.inventory()[BIGPOCK2POS][0]->data.objectStatus == 50 &&
+			GetJa2TacticalWorldItemDirectory().activeCount() == 1, "and comes back up alone");
+	}
+	worldItem = ResolveJa2TacticalWorldItem(itemId);
+	CHECK(worldItem && &worldItem->object.objectStack.front() == storage, "the first stack lay untouched");
 	AuthoritativePickupWorldItemCommand pickup;
 	CHECK(PrepareAuthoritativePickupWorldItemCommand(actorId, itemId, BIGPOCK2POS, pickup) &&
 		dispatch(pickup).status == SimulationCommandDispatchStatus::Applied && actor.actionPoints().current() == 12 &&
@@ -498,6 +508,88 @@ int main(int argc, char** argv)
 		dispatch(pickup).status == SimulationCommandDispatchStatus::Applied && actor.actionPoints().current() == 12 &&
 		CaptureInventorySwapObjectState(actorId, BIGPOCK4POS) == backpackFingerprint,
 		"open crouched backpack drop/pickup conserves the full stack");
+	// Stock's own drop puts anything down anywhere a merc stands: from the hand,
+	// from what they wear, on a pile, beside a mine flag and on a roof.
+	{
+		constexpr UINT16 Vest = 435;
+		LBEPocketType[1].pType = 1; LoadBearingEquipment.resize(2); LoadBearingEquipment[1] = LoadBearingEquipment[0];
+		LoadBearingEquipment[1].lbeClass = VEST_PACK; LoadBearingEquipment[1].lbeFilledSize = 1;
+		Item[Vest].usItemClass = IC_LBEGEAR; Item[Vest].ubClassIndex = 1; Item[Vest].ubPerPocket = 1;
+		Item[Vest].ubGraphicType = 0; Item[Vest].ubGraphicNum = 0;
+		auto& carried = actor.inventory();
+		for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) carried[slot].initialize();
+		const auto directory = [] { return GetJa2TacticalWorldItemDirectory().activeCount(); };
+		const auto state = [&](std::uint8_t slot) { return CaptureInventorySwapObjectState(actorId, slot); };
+		const auto drop = [&](std::uint8_t slot) {
+			actor.actionPoints().current() = 20;
+			return PrepareAuthoritativeDropInventoryItemCommand(actorId, slot, command) &&
+				dispatch(command).status == SimulationCommandDispatchStatus::Applied &&
+				actor.actionPoints().current() == 16 && IsJa2TacticalWorldIntegrityValid();
+		};
+		const auto lying = [&](std::size_t slot) -> const WORLDITEM* {
+			return slot < gWorldItems.size() && gWorldItems[slot].fExists ? &gWorldItems[slot] : nullptr;
+		};
+		const auto contentsAtRest = LBEArray.size();
+		MakeObject(carried[HANDPOS], FIRSTAIDKIT, 2, 71);
+		MakeObject(carried[VESTPOCKPOS], Vest, 1, 88);
+		MakeObject(carried[SMALLPOCK1POS], FIRSTAIDKIT, 1, 33);
+		const auto inHand = state(HANDPOS), inVest = state(SMALLPOCK1POS);
+		CHECK(directory() == 0 && drop(HANDPOS) && !carried[HANDPOS].exists() && directory() == 1 &&
+			lying(0) && lying(0)->object.usItem == FIRSTAIDKIT && lying(0)->object.ubNumberOfObjects == 2 &&
+			lying(0)->bVisible == VISIBLE && lying(0)->sGridNo == origin && lying(0)->ubLevel == FIRST_LEVEL,
+			"what is in the hand goes down on a bare tile");
+		carried[SMALLPOCK1POS][0]->data.bTrap = 1;
+		CHECK(!drop(VESTPOCKPOS) && carried[VESTPOCKPOS].exists() && directory() == 1 && LBEArray.size() == contentsAtRest,
+			"a vest that holds something no order can move stays on");
+		carried[SMALLPOCK1POS][0]->data.bTrap = 0;
+		CHECK(drop(VESTPOCKPOS) && !carried[VESTPOCKPOS].exists() && !carried[SMALLPOCK1POS].exists() && directory() == 2 &&
+			lying(1) && lying(1)->object.usItem == Vest && lying(1)->object[0]->data.lbe.bLBE == -1 &&
+			LBEArray.size() == contentsAtRest + 1, "the worn vest goes down on the same tile with what it holds");
+		const auto vestItem = GetJa2TacticalWorldItemDirectory().identity(1);
+		CHECK(PrepareAuthoritativePickupWorldItemCommand(actorId, vestItem, AuthoritativePickupAutoPlaceSlot, pickup) &&
+			dispatch(pickup).status == SimulationCommandDispatchStatus::Applied && carried[VESTPOCKPOS].usItem == Vest &&
+			carried[VESTPOCKPOS][0]->data.lbe.bLBE == 0 && state(SMALLPOCK1POS) == inVest &&
+			LBEArray.size() == contentsAtRest && directory() == 1 && IsJa2TacticalWorldIntegrityValid(),
+			"picked up it goes back on, and its pockets fill again");
+		const auto handItem = GetJa2TacticalWorldItemDirectory().identity(0);
+		actor.actionPoints().current() = 20;
+		CHECK(PrepareAuthoritativePickupWorldItemCommand(actorId, handItem, BIGPOCK2POS, pickup) &&
+			dispatch(pickup).status == SimulationCommandDispatchStatus::Applied && state(BIGPOCK2POS) == inHand && directory() == 0,
+			"and the stack comes up whole");
+		GetMapElement(origin).uiFlags |= MAPELEMENT_PLAYER_MINE_PRESENT;
+		CHECK(drop(BIGPOCK2POS) && directory() == 1, "a marked mine does not stop stock's drop");
+		GetMapElement(origin).uiFlags &= ~MAPELEMENT_PLAYER_MINE_PRESENT;
+		CHECK(RemoveItemFromPool(origin, 0, FIRST_LEVEL) && directory() == 0, "the marked tile is clear again");
+		// On a roof the item lies on the roof, not on the ground below it.
+		const auto retainedTile = gTileDatabase[1]; const auto retainedTiles = giNumberOfTiles;
+		gTileDatabase[1].fType = FIRSTROOF; giNumberOfTiles = 2;
+		LEVELNODE roof{}; roof.usIndex = 1; GetMapElement(origin).pRoofHead = &roof;
+		CHECK(FlatRoofAboveGridNo(origin) != FALSE, "the fixture's roof is one");
+		MakeObject(carried[BIGPOCK2POS], FIRSTAIDKIT, 1, 42);
+		actor.position().level() = SECOND_LEVEL;
+		ITEM_POOL* pool = nullptr;
+		CHECK(drop(BIGPOCK2POS) && directory() == 1 && lying(0) && lying(0)->ubLevel == SECOND_LEVEL &&
+			GetItemPool(origin, &pool, SECOND_LEVEL) && !GetItemPool(origin, &pool, FIRST_LEVEL),
+			"on a roof it lies on the roof");
+		actor.position().level() = FIRST_LEVEL;
+		MakeObject(carried[BIGPOCK2POS], FIRSTAIDKIT, 1, 43);
+		CHECK(drop(BIGPOCK2POS) && directory() == 2 && lying(1) && lying(1)->ubLevel == FIRST_LEVEL,
+			"and under a roof on the ground");
+		CHECK(RemoveItemFromPool(origin, 0, SECOND_LEVEL) && RemoveItemFromPool(origin, 1, FIRST_LEVEL) && directory() == 0,
+			"both levels are clear again");
+		GetMapElement(origin).pRoofHead = nullptr;
+		gTileDatabase[1] = retainedTile; giNumberOfTiles = retainedTiles;
+		// More than one stack may hold: stock makes as many heaps as it takes.
+		LBEPocketType[VEHICLE_POCKET_TYPE].ItemCapacityPerSize.assign(2, 1);
+		Item[FIRSTAIDKIT].ItemSize = 1;
+		MakeObject(carried[BIGPOCK2POS], FIRSTAIDKIT, 6, 40);
+		LBEPocketType[1].ItemCapacityPerSize.assign(2, 9);
+		CHECK(drop(BIGPOCK2POS) && directory() == 2 && lying(0) && lying(1) &&
+			lying(0)->object.ubNumberOfObjects + lying(1)->object.ubNumberOfObjects == 6, "no kit is lost when a stack is split");
+		CHECK(RemoveItemFromPool(origin, 0, FIRST_LEVEL) && RemoveItemFromPool(origin, 1, FIRST_LEVEL), "the heaps are gone");
+		for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) carried[slot].initialize();
+		CHECK(LBEArray.size() == contentsAtRest, "no contents are left behind");
+	}
 	gGameOptions.ubInventorySystem = INVENTORY_OLD;
 	CHECK(GetGameSimulationRandomSource()->checkpoint() == rng && IsJa2TacticalWorldIntegrityValid(),
 		"drop/pickup and rejected proposals do not consume simulation RNG or corrupt the world");

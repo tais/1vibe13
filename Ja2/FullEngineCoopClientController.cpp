@@ -19,9 +19,9 @@ std::int32_t GroundItemGrid(const FullEngineCoopClientControllerView& view,
 
 bool SupportedInventorySwapSlot(std::uint16_t slot) noexcept
 {
-	// Ordinary armor, face equipment, hands and pockets. Native placement and
-	// projected face compatibility remain authoritative; worn LBE stays opaque.
-	return slot <= 6 || (slot >= 14 && slot < 55);
+	// Everything a merc wears, holds or carries. Native placement and projected
+	// face compatibility remain authoritative.
+	return slot < 55;
 }
 
 bool SupportedInventoryTransferSlot(std::uint16_t slot) noexcept
@@ -1673,13 +1673,12 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::inventoryTrans
 bool FullEngineCoopClientController::inventoryDropCandidate(
 	const FullEngineCoopClientControllerView& view) const noexcept
 {
-	if (transferringInventory() || pickingUpInventory() || !inventorySourceCurrent(view) ||
-		inventorySourceSlot_ < 14 || inventorySourceSlot_ >= 55) return false;
+	if (transferringInventory() || pickingUpInventory() || !inventorySourceCurrent(view)) return false;
 	const auto* actor = view.snapshot->find(selectedActor_);
 	const auto& turn = view.snapshot->turn();
-	// This is a public-state preflight only. Neither an empty owner ground list
-	// nor local map geometry proves the native drop tile is empty or safe.
-	return actor && actor->life >= 15 && actor->level == 0 && actor->presentation.bodyType <= 3 &&
+	// This is a public-state preflight only: the server may still refuse, over
+	// deep water for one.
+	return actor && actor->life >= 15 && actor->presentation.bodyType <= 3 &&
 		actor->stance != TacticalStance::Unknown && view.snapshot->dimensions().contains(actor->grid) &&
 		!actor->medicalService.providing && !actor->medicalService.receivingCount &&
 		turn.interruptPhase != TacticalInterruptPhase::Resolving &&
@@ -1870,8 +1869,7 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::passHeldItem(
 {
 	synchronize(view);
 	const std::uint16_t source = inventorySourceSlot_;
-	if (!passTarget(view, teammate) || !inventorySourceCurrent(view) || !SupportedInventoryTransferSlot(source))
-		return {};
+	if (!passTarget(view, teammate) || !inventorySourceCurrent(view)) return {};
 	const auto* recipient = view.inventoryFor(teammate);
 	const FullEngineCoopClientIntentRequest result{selectedActor_,
 		CoopSession::TransferInventoryItemTacticalIntent{teammate, source,

@@ -229,11 +229,18 @@ static_assert(std::is_trivially_copyable<SwapInventorySlotsCommand>::value,
 
 constexpr bool IsSupportedInventorySwapSlot(std::uint8_t slot) noexcept
 {
-	return slot <= 6 || (slot >= 14 && slot < 55);
+	return slot < 55;
 }
 
-// Cross-actor transfers intentionally do not edit worn equipment. Extending
-// local ordinary equipment swaps must not broaden passing/drop/pickup policy.
+// The vest, the two thigh rigs, the combat pack and the backpack a merc wears:
+// what their pockets hold comes off and goes on with them.
+constexpr bool IsWornGearSlot(std::uint8_t slot) noexcept
+{
+	return slot >= 7 && slot <= 11;
+}
+
+// A transfer into an exact slot does not edit worn equipment; stock's pass by a
+// click on a teammate takes the object from any slot.
 constexpr bool IsSupportedInventoryTransferSlot(std::uint8_t slot) noexcept
 {
 	return slot == 5 || slot == 6 || (slot >= 14 && slot < 55);
@@ -305,8 +312,9 @@ constexpr bool IsStructurallyValidTransferInventoryItemCommand(
 		: command.handStateFingerprint != 0 && command.offhandStateFingerprint != 0 &&
 			command.targetHandStateFingerprint != 0 && command.targetOffhandStateFingerprint != 0;
 	return command.soldier.valid() && command.target.valid() && command.soldier != command.target &&
-		IsSupportedInventoryTransferSlot(command.sourceSlot) &&
-		(pass || IsSupportedInventoryTransferSlot(command.destinationSlot)) &&
+		(pass ? IsSupportedInventorySwapSlot(command.sourceSlot) :
+			IsSupportedInventoryTransferSlot(command.sourceSlot) &&
+			IsSupportedInventoryTransferSlot(command.destinationSlot)) &&
 		command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
 		command.expectedActorGrid >= 0 && command.expectedTargetGrid >= 0 &&
 		(command.expectedLevel == 0 || command.expectedLevel == 1) &&
@@ -1830,7 +1838,8 @@ constexpr bool IsStructurallyValidAuthoritativePickupWorldItemCommand(
 }
 
 // Exact, synchronous dedicated-co-op drop. The authority pins the whole
-// source object and actor pose, then rechecks that the ground tile is empty.
+// source object and actor pose. From a pocket onto a bare tile the object moves
+// without an allocation; anything else goes stock's way (AddItemToPool).
 struct AuthoritativeDropInventoryItemCommand
 {
 	TacticalEntityId soldier;
@@ -1854,9 +1863,10 @@ static_assert(std::is_trivially_copyable<AuthoritativeDropInventoryItemCommand>:
 constexpr bool IsStructurallyValidAuthoritativeDropInventoryItemCommand(
 	const AuthoritativeDropInventoryItemCommand& command) noexcept
 {
-	return command.soldier.valid() && IsSupportedAuthoritativePickupPocket(command.sourceSlot) &&
+	return command.soldier.valid() && IsSupportedInventorySwapSlot(command.sourceSlot) &&
 		command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
-		command.expectedActorGrid >= 0 && command.expectedActorLevel == 0 &&
+		command.expectedActorGrid >= 0 &&
+		(command.expectedActorLevel == 0 || command.expectedActorLevel == 1) &&
 		command.expectedAnimationState != UINT16_MAX && command.expectedDirection < 8 &&
 		command.expectedActorStateFingerprint != 0 && command.sourceStateFingerprint != 0 &&
 		command.expectedActionPointCost > 0 &&

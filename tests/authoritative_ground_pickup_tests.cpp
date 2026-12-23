@@ -394,7 +394,7 @@ int main(int argc, char** argv)
 			const auto dropped = insert(COMBAT_KNIFE, 1, 70);
 			if (!dropped.valid()) { cleanup(); return 1; }
 			Item[COMBAT_KNIFE].usItemClass = itemClass;
-			const bool listed = itemClass != IC_MONEY && itemClass != IC_LBEGEAR;
+			const bool listed = itemClass != IC_MONEY;
 			CoopSession::CoopOwnerInventorySnapshot standing;
 			CHECK(authority.capture(actorId, command.expectedWorldGeneration, standing) &&
 				standing.groundItems.size() == (listed ? 2u : 1u),
@@ -684,6 +684,7 @@ int main(int argc, char** argv)
 	rejected("object armed-bomb flag rejects");
 	worldObject().fFlags &= ~OBJECT_ARMED_BOMB;
 	MakeObject(worldObject()[0]->attachments.front(), DEFAULT_VEST, 1, 80);
+	worldObject()[0]->attachments.front()[0]->data.bTrap = 1;
 	inspectNearby(actorId, itemId, false, "unsupported attachment graph is not exposed as nearby loot");
 	rejected("attachment-bearing graph is not an ordinary world pickup");
 	CHECK(authority.capture(actorId, command.expectedWorldGeneration, next) && next.groundItems.empty(),
@@ -755,8 +756,9 @@ int main(int argc, char** argv)
 		dispatch(command).status == SimulationCommandDispatchStatus::Discarded, "standing blocks combat backpack pickup");
 	actor.animationPlayback().state() = CROUCHING;
 	gGameOptions.ubInventorySystem = INVENTORY_OLD;
-	// Keys are ordinary now; an unclassified gear item stays opaque.
+	// A trapped object stays opaque.
 	MakeObject(actor.inventory()[SECONDHANDPOS], DEFAULT_VEST, 1, 97);
+	actor.inventory()[SECONDHANDPOS][0]->data.bTrap = 1;
 	const auto* opaqueNode = &actor.inventory()[SECONDHANDPOS].objectStack.front();
 	CHECK(CaptureInventorySwapObjectState(actorId, SECONDHANDPOS) == 0 &&
 		PrepareAuthoritativePickupWorldItemCommand(actorId, itemId, BIGPOCK2POS, command),
@@ -921,6 +923,51 @@ int main(int argc, char** argv)
 		actor.actionPoints().current() == 16 && IsJa2TacticalWorldIntegrityValid(),
 		"a partly placed stack leaves the rest on the ground and, as in stock, charges nothing");
 	for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) actor.inventory()[slot] = kept[slot];
+	// A vest from the ground goes on; what no longer fits where it was drops at
+	// the merc's feet, which can grow the list the vest itself lay in.
+	{
+		constexpr UINT16 Vest = 435;
+		gGameOptions.ubInventorySystem = INVENTORY_NEW;
+		LoadBearingEquipment.resize(2); LoadBearingEquipment[1] = LoadBearingEquipment[0];
+		LoadBearingEquipment[1].lbeClass = VEST_PACK; LoadBearingEquipment[1].lbePocketIndex.assign(12, 0);
+		Item[Vest].usItemClass = IC_LBEGEAR; Item[Vest].ubClassIndex = 1; Item[Vest].ubPerPocket = 1;
+		Item[Vest].ubGraphicType = 0; Item[Vest].ubGraphicNum = 0;
+		LBEPocketType.resize(4);
+		for (auto& type : LBEPocketType) if (type.ItemCapacityPerSize.size() < 2) type.ItemCapacityPerSize.assign(2, 4);
+		auto& carried = actor.inventory();
+		for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+			if (slot == HANDPOS || slot == SECONDHANDPOS || slot >= BODYPOSFINAL) MakeObject(carried[slot], COMBAT_KNIFE, 4, 90);
+			else carried[slot].initialize();
+		for (std::size_t slot : {std::size_t(GUNSLINGPOCKPOS), std::size_t(KNIFEPOCKPOS)}) carried[slot].initialize();
+		const auto blades = [&] {
+			unsigned total = 0;
+			for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+				if (carried[slot].exists() && carried[slot].usItem == COMBAT_KNIFE) total += carried[slot].ubNumberOfObjects;
+			for (const auto& item : gWorldItems)
+				if (item.fExists && item.object.usItem == COMBAT_KNIFE) total += item.object.ubNumberOfObjects;
+			return total;
+		};
+		actor.actionPoints().current() = 20;
+		const unsigned bladesBefore = blades();
+		const auto vest = insert(Vest, 1, 77);
+		std::size_t used = gWorldItems.size();
+		while (used > 0 && !gWorldItems[used - 1].fExists) --used;
+		gWorldItems.resize(used);
+		gWorldItems.shrink_to_fit();
+		guiNumWorldItems = static_cast<UINT32>(used);
+		CHECK(PrepareAuthoritativePickupWorldItemCommand(actorId, vest, AuthoritativePickupAutoPlaceSlot, autoPick) &&
+			dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && carried[VESTPOCKPOS].usItem == Vest &&
+			carried[VESTPOCKPOS][0]->data.objectStatus == 77 && ResolveJa2TacticalWorldItem(vest) == nullptr &&
+			!carried[SMALLPOCK1POS].exists() && gWorldItems.size() > used && blades() == bladesBefore &&
+			actor.actionPoints().current() == 16 && IsJa2TacticalWorldIntegrityValid(),
+			"a vest without pockets goes on and every knife it has no place for lies on the ground");
+		for (std::size_t slot = 0; slot < gWorldItems.size(); ++slot)
+			if (gWorldItems[slot].fExists && gWorldItems[slot].object.usItem == COMBAT_KNIFE)
+				CHECK(RemoveItemFromPool(gWorldItems[slot].sGridNo, static_cast<INT32>(slot), gWorldItems[slot].ubLevel), "knife cleared");
+		actor.actionPoints().current() = 16;
+		gGameOptions.ubInventorySystem = INVENTORY_OLD;
+		for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) actor.inventory()[slot] = kept[slot];
+	}
 
 	// Loot on something nobody can stand on (a table, an open crate): stock
 	// takes it from one of the four tiles beside it.

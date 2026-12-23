@@ -248,12 +248,13 @@ int main()
 	pocket[0]->attachments.front()[0]->data.objectStatus = 70;
 	CHECK(CaptureInventorySwapObjectState(id, BIGPOCK1POS) != attachedState, "the attachment's own state is fingerprinted");
 	MakeObject(pocket[0]->attachments.front(), DEFAULT_VEST, 1, 80);
+	pocket[0]->attachments.front()[0]->data.bTrap = 1;
 	CHECK(CaptureInventorySwapObjectState(id, BIGPOCK1POS) == 0,
-		"an attachment that is not ordinary itself (load-bearing gear) keeps the graph unsupported");
+		"an attachment that is not ordinary itself (a trapped one) keeps the graph unsupported");
 	pocket[0]->attachments.front().initialize();
 	{
 		// Campaign loot classes: keys (their ID is state), grenades, a launcher
-		// with its grenade attached, appliables; load-bearing gear stays out.
+		// with its grenade attached, appliables, load-bearing gear.
 		Item[KEY_1].usItemClass = IC_KEY;
 		Item[GL_HE_GRENADE].usItemClass = IC_GRENADE;
 		Item[GLAUNCHER].usItemClass = IC_LAUNCHER;
@@ -275,7 +276,36 @@ int main()
 		MakeObject(loot, ADRENALINE_BOOSTER, 1, 100);
 		CHECK(CaptureInventorySwapObjectState(id, BIGPOCK3POS) != 0, "an appliable is ordinary");
 		MakeObject(loot, DEFAULT_VEST, 1, 100);
-		CHECK(CaptureInventorySwapObjectState(id, BIGPOCK3POS) == 0, "load-bearing gear stays outside the ordinary slice");
+		const auto emptyVest = CaptureInventorySwapObjectState(id, BIGPOCK3POS);
+		CHECK(emptyVest != 0, "an empty vest is ordinary");
+		// What a taken-off vest holds lies in LBEArray and is part of its state.
+		const auto contentsAtRest = LBEArray.size();
+		if (LoadBearingEquipment.empty()) LoadBearingEquipment.resize(1);
+		CreateLBE(&loot, actor.identity().id(), 12);
+		OBJECTTYPE& held = LBEArray.back().inv[3];
+		CHECK(CaptureInventorySwapObjectState(id, BIGPOCK3POS) != 0, "a vest with empty contents is ordinary");
+		MakeObject(held, KEY_1, 1, 100);
+		held[0]->data.key.ubKeyID = 7;
+		const auto filledVest = CaptureInventorySwapObjectState(id, BIGPOCK3POS);
+		held[0]->data.key.ubKeyID = 8;
+		CHECK(filledVest != 0 && filledVest != emptyVest && CaptureInventorySwapObjectState(id, BIGPOCK3POS) != filledVest,
+			"a filled vest is ordinary and what it holds is part of its state");
+		held[0]->data.bTrap = 1;
+		CHECK(CaptureInventorySwapObjectState(id, BIGPOCK3POS) == 0, "a vest is as opaque as what it holds");
+		// A vest in a vest in a vest: two levels are followed.
+		MakeObject(held, DEFAULT_VEST, 1, 90);
+		CreateLBE(&held, actor.identity().id(), 12);
+		MakeObject(LBEArray.back().inv[0], DEFAULT_VEST, 1, 70);
+		CHECK(CaptureInventorySwapObjectState(id, BIGPOCK3POS) != 0, "an empty vest in a vest in a vest is ordinary");
+		OBJECTTYPE& deepest = LBEArray.back().inv[0];
+		CreateLBE(&deepest, actor.identity().id(), 12);
+		CHECK(CaptureInventorySwapObjectState(id, BIGPOCK3POS) == 0, "deeper contents stay outside");
+		DestroyLBE(&deepest); DestroyLBE(&held); DestroyLBE(&loot);
+		CHECK(LBEArray.size() == contentsAtRest && CaptureInventorySwapObjectState(id, BIGPOCK3POS) == emptyVest,
+			"the emptied vest is ordinary again");
+		loot[0]->data.lbe.bLBE = -1; loot[0]->data.lbe.uniqueID = 987654;
+		CHECK(CaptureInventorySwapObjectState(id, BIGPOCK3POS) == 0 && loot[0]->data.lbe.bLBE == -1,
+			"missing contents make it opaque; looking repairs nothing");
 		loot = saved;
 	}
 	pocket[0]->data.gun.ubGunAmmoType = UINT8_MAX;
@@ -324,9 +354,10 @@ int main()
 		metrics.slots[SECONDHANDPOS].statusKind == Status::ToolKitPoints && metrics.slots[SECONDHANDPOS].resourceTotal == 99 &&
 		metrics.slots[SMALLPOCK1POS].statusKind == Status::AmmoRounds && metrics.slots[SMALLPOCK1POS].resourceTotal == 9 &&
 		metrics.slots[SMALLPOCK2POS].statusKind == Status::MedicalKitPoints && metrics.slots[SMALLPOCK2POS].resourceTotal == 113 &&
-		metrics.slots[VESTPOCKPOS].support == Support::UnsupportedComplex &&
-		metrics.slots[VESTPOCKPOS].statusKind == Status::Unknown && metrics.slots[VESTPOCKPOS].resourceTotal == 0,
-		"metrics distinguish gun condition, tool points and full stack rounds/medical points without inspecting LBE");
+		metrics.slots[VESTPOCKPOS].support == Support::OrdinarySwappable &&
+		metrics.slots[VESTPOCKPOS].statusKind == Status::Condition && metrics.slots[VESTPOCKPOS].firstCondition == 97 &&
+		metrics.slots[VESTPOCKPOS].resourceTotal == 0,
+		"metrics distinguish gun and vest condition, tool points and full stack rounds/medical points");
 	ammunition[1]->data.ubShotsLeft = 2;
 	CHECK(metricsAuthority.capture(id, world.worldGeneration, metrics) && metrics.inventoryRevision == 2 &&
 		metrics.slots[SMALLPOCK1POS].firstCondition == 6 && metrics.slots[SMALLPOCK1POS].resourceTotal == 8,
@@ -346,6 +377,7 @@ int main()
 		metrics.slots[SMALLPOCK1POS].resourceTotal == 105535,
 		"unsigned native ammunition quantities do not turn into negative totals");
 	MakeObject(ammunition[0]->attachments.front(), DEFAULT_VEST, 1, 80);
+	ammunition[0]->attachments.front()[0]->data.bTrap = 1;
 	CHECK(metricsAuthority.capture(id, world.worldGeneration, metrics) &&
 		metrics.slots[SMALLPOCK1POS].support == Support::UnsupportedComplex &&
 		metrics.slots[SMALLPOCK1POS].statusKind == Status::Unknown && metrics.slots[SMALLPOCK1POS].resourceTotal == 0,

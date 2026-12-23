@@ -2887,7 +2887,8 @@ supported slot to request a whole-stack swap; click the selected source again
 to cancel it, or `Esc`/`I` to
 close. Item names and graphics come from the verified local content, while slot
 contents and the independent inventory revision come from the server. Orange
-`!` slots are inspect-only in this slice. Placement, pocket capacity, backpack
+`!` slots are inspect-only in this slice (what a merc wears on vest, thighs
+and back moves as well since "Vests, rigs and packs" below). Placement, pocket capacity, backpack
 access, two-handed restrictions, AP, idle state and object proofs are checked
 again by the native authority. Armor must match its native equipment position;
 face items must remain compatible with the other equipped face item. The native
@@ -4301,9 +4302,9 @@ dropped, swapped or passed on.
   must be ordinary itself, so the whole graph is the token.
 - Launchers (checked like guns), thrown items, grenades, unarmed explosives,
   appliables and keys are ordinary; a key's ID (the union byte a gun uses for
-  its ammo type) is part of its state. Armed bombs and traps stay refused, as
-  do load-bearing gear (its contents live in a separate native table) and
-  money.
+  its ammo type) is part of its state. Armed bombs and traps stay refused.
+  Load-bearing gear and money did too at first; both have their own sections
+  below.
 - The owner's slot summary accepts exactly the same classes (a class the
   fingerprint admits but the summary did not would fail the capture), and
   attachments are not summarized. First aid stays strict: a kit with anything
@@ -4319,7 +4320,7 @@ as ordinary, and the owner picks the grenade up through the shipping
 controller into the pocket the stock fit rule accepts. Negative control: with
 the old rule the three show as complex and the probe fails. Native fixtures:
 the inventory capture, swap, transfer, pickup and drop tests now use an
-attachment that is not ordinary itself (load-bearing gear) as their opaque
+attachment that is not ordinary itself (a trapped object) as their opaque
 object, and cover keys, grenades, a launcher with its grenade and appliables.
 
 ## Phase 5.2 (first slice): fitting attachments
@@ -13801,7 +13802,7 @@ one into the other (`HandleStructChangeFromGridNo`), which also shows or hides w
 - **Too few points:** the server now adds up the walk and the opening before it sends a merc off, for doors as well, and
   says so when they are not there. Stock does that; the server used to let the merc walk and then refuse.
 - **On the wire:** crates are listed with the doors, marked in bits that were zero, with one more mark: nothing in it,
-  something a player can take, or only things co-op cannot hand over yet (load-bearing vests). The last one keeps
+  something a player can take, or only things co-op cannot hand over (a trapped one, say). The last one keeps
   a click from closing a crate that only looks empty; the player reads why.
 - **Who sees it:** nobody hears of a crate under a roof the team has not looked under, or of one behind a hidden tile.
   Doors go first when a map has more of both than the message holds.
@@ -13864,7 +13865,7 @@ Tests: `authoritative_ground_pickup` (the marker is not offered, the owner sees 
 owner who is not there does not, nothing happens for a pile of nobody's, another waiting check survives). It was seen to
 fail with the check left out. Installed: `full_engine_coop_installed_containers.py --mode owned`.
 
-Left: load-bearing vests.
+Load-bearing vests followed later: see "Vests, rigs and packs" below.
 
 ### Open doors look open
 
@@ -14010,3 +14011,34 @@ Tests: `native_coop_on_assignment_battle` (`--escort`: who is refused, the recor
 `coop_campaign_action`, `full_engine_coop_client_campaign_action_input`, `full_engine_coop_client_presentation_inventory` (the
 button) and `full_engine_coop_client_cursor_policy`. Installed: `full_engine_coop_installed_question.py` talks to the
 villager with the button and then sends them away. Not tested on the installed game: John and Mary, and the talk with Skyrider.
+
+### Vests, rigs and packs, and putting things down anywhere
+
+What a merc wears on vest, thighs and back stayed where it was, and so did such gear on the ground or in a crate. The sling and the
+sheath could not be used either. Putting something down was limited too: only from a pocket, only on the ground, and only on
+a tile with nothing on it. A second thing on the same spot, the rifle from the hand or anything on a roof was refused.
+- **Where the contents are:** what lies in the pockets of worn gear is in the merc's own slots. Off the body, stock keeps it in one
+  list beside all items (`LBEArray`), and the gear only holds a number in it. The server's proof of an object now follows that
+  number: gear is as ordinary as what it holds, two pieces inside each other at most. Gear whose contents are missing stays
+  opaque, and looking at it repairs nothing (stock's own `GetLBEPointer` does).
+- **Off and on:** stock's own move (`OBJECTTYPE::MoveThisObjectTo` with the worn slot) puts the contents in and takes them out. What
+  the new gear has no room for goes to other pockets, and else to the ground, as in stock.
+- **Its size** grows with what it holds. The server works that out on a copy before it moves anything, so a full vest does not go
+  into a pocket that fits an empty one. Gear never goes into its own pocket, and a backpack with an open zipper stays on in combat.
+- **Stays on:** gear with something in a pocket that no order can move, such as a trapped item. Off the body it could not be put on or
+  picked up again. Once that thing is gone, the gear comes off.
+- **Taking off and putting on** use the same click and the same order as any other slot, with stock's points for it.
+- **Putting down:** from every slot, onto whatever lies there, also on a roof. On a bare tile a pocket still goes the exact way it
+  went; everything else goes through stock's `AddItemToPool`. Refused in water where the item would sink.
+- **Passing** to a teammate works from every slot too. When they have no room for worn gear, it goes on again with what it held.
+- **Picking up:** a vest goes on at once when the merc wears none. What then falls to the ground can make the list of the
+  world's items grow, and with that move the vest that is being picked up. The server works on a copy of it.
+
+Not there: a pouch fitted onto a vest, and giving a character in the game something straight from what a merc wears.
+
+Tests: `authoritative_inventory_swap` (off and on, two vests change places, a rig from left to right, sizes, the zipper, missing
+contents, sling and sheath), `authoritative_inventory_transfer` (a pass from the body, and one without room), `authoritative_ground_drop`
+(from the hand, from the body, on a pile, on and under a roof, on a marked mine, a stack that becomes two), `authoritative_ground_pickup`
+(a vest that goes on and pushes knives to the ground) and `native_coop_inventory_capture` (the proof). Installed:
+`full_engine_coop_installed_gear.py`: a merc puts down the weapon, takes the vest off and puts it on again, drops it on the weapon
+and picks both up, and carries exactly the same as before.
