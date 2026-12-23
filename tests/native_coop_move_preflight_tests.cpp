@@ -128,6 +128,7 @@ int main()
 	gGameOptions.fNewTraitSystem = FALSE;
 	gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
 	APBPConstants[AP_MAXIMUM] = 100;
+	APBPConstants[AP_GET_WOUNDED_DIVISOR] = 4;
 	APBPConstants[AP_MOVEMENT_FLAT] = 4;
 	APBPConstants[AP_MODIFIER_WALK] = 0;
 	APBPConstants[BP_RATIO_RED_PTS_TO_NORMAL] = 100;
