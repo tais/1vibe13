@@ -2609,6 +2609,11 @@ if(Python3_Interpreter_FOUND)
       -s ${CMAKE_CURRENT_SOURCE_DIR}
       -p test_full_engine_coop_installed_lamps.py)
   add_test(
+    NAME full_engine_coop_installed_creatures_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_creatures.py)
+  add_test(
     NAME full_engine_coop_installed_campaign_complete_probe
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
       -s ${CMAKE_CURRENT_SOURCE_DIR}

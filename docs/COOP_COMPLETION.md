@@ -14165,3 +14165,16 @@ is over" with the actor and the team.
 Test: `native_ai_deadlock` (a cowering civilian interrupts); without the change the interrupt stays open. That this is
 what happened in `my9m3nd8` follows from its state only: that server did not log who had the interrupt. The one battle
 fought there since (`zc4ndltw`) went on to its end without such an interrupt.
+
+### Creatures in a town (open)
+
+Holding three of the four mine towns that creatures can infest starts stock's creature quest, and from then on creatures
+may attack a town at night. `full_engine_coop_installed_creatures.py` brings that about in Drassen (D13) with stock's own
+quest and event. What the players then have, with nothing changed for it yet:
+- **Nobody there** (`--who nobody`): the town loses loyalty as in stock and the campaign goes on.
+- **Militia only** (`militia`): stock wants its autoresolve screen. The clock never runs again, and a stop of the server
+  ends without a save ("auto resolve active").
+- **The squad there, the server on the map** (`squad`): stock wants its pre-battle screen. The same, with "native modal open".
+- **The squad in the loaded sector** (`loaded`): the fight comes and can be played. Both squads that fought it to a
+  finish or nearly so were beaten by the five creatures. After the defeat the server saved and went back to the map.
+  Not seen yet: a fight that was won. Stock's pause lock holds during it.

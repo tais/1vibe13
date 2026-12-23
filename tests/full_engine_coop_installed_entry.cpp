@@ -23,6 +23,7 @@
 #include "CampaignEventAdapter.h"
 #include "CampaignClockAdapter.h"
 #include "Game Clock.h"
+#include "Creature Spreading.h"
 #include "Game Event Hook.h"
 #include "Game Events.h"
 #include "Meanwhile.h"
@@ -120,6 +121,7 @@
 #include <fstream>
 #include <string>
 #include <vector>
+extern BOOLEAN gfCreatureMeanwhileScenePlayed;
 extern WorldItems gAllWorldItems;
 extern UINT32 guiArrived;
 extern UINT32 guiMilitiaArrived;
@@ -3529,8 +3531,9 @@ void PollScenarioTrigger()
 	input.close();
 	const bool doctor = what == "doctor", faint = what == "faint", beset = what == "beset", visit = what == "visit";
 	const bool contracts = what == "contracts", items = what == "items", quits = what == "quits", clock = what == "clock";
+	const bool infest = what == "infest";
 	// Contracts end and people quit in a loaded quiet sector as well.
-	const bool onMap = doctor || faint || beset || visit || clock || ((contracts || items || quits) && !IsJa2TacticalWorldLoaded());
+	const bool onMap = doctor || faint || beset || visit || clock || ((contracts || items || quits || infest) && !IsJa2TacticalWorldLoaded());
 	if (DedicatedCoopArrivalDecisionPending() || DedicatedCoopBattleNoticePending()) return;
 	if (onMap ? IsJa2TacticalWorldLoaded() || GetCurrentScreen() != MAP_SCREEN || IsHeadlessPreBattleActive()
 			: !IsJa2TacticalWorldLoaded() || GetCurrentScreen() != GAME_SCREEN || GetJa2PendingTacticalCombatActions() != 0) return;
@@ -3591,6 +3594,29 @@ void PollScenarioTrigger()
 		WarpGameTime(((late + day - now % day) % day) * NUM_SEC_IN_MIN, WARPTIME_PROCESS_EVENTS_NORMALLY);
 		std::printf("[co-op entry test] scenario %u: clock %u:%02u\n", consumed, unsigned(GetWorldTotalMin() % day / 60),
 			unsigned(GetWorldTotalMin() % 60));
+		std::fflush(stdout);
+		return;
+	}
+	if (infest)
+	{
+		// Drassen is the players', with `first` militia in each of its sectors, and the creatures have a lair under it.
+		// They attack the mine's sector in `second` minutes, through stock's own event.
+		for (INT16 row = 2; row <= 4; ++row)
+		{
+			auto& sector = SectorInfo[SECTOR(13, row)];
+			sector.ubNumElites = sector.ubNumTroops = sector.ubNumAdmins = sector.ubNumTanks = sector.ubNumJeeps = sector.ubNumRobots = 0;
+			StrategicMap[CALCULATE_STRATEGIC_INDEX(13, row)].fEnemyControlled = FALSE;
+			if (first > 0) StrategicAddMilitiaToSector(13, row, REGULAR_MILITIA, static_cast<UINT8>(first));
+		}
+		gfCreatureMeanwhileScenePlayed = TRUE;
+		InitCreatureQuest();
+		if (giLairID < 1 || gCreaturePlacements[giLairID].sAttackSourceX != 13 || gCreaturePlacements[giLairID].sAttackSourceY != 4)
+		{ Finish(false, "the creatures did not settle under Drassen"); return; }
+		if (auto* const mine = FindUnderGroundSector(13, 4, 1)) mine->ubNumCreatures = 0;	// stock then sends five, to the mine's sector
+		if (!AddStrategicEvent(EVENT_CREATURE_ATTACK, GetWorldTotalMin() + second, SECTOR(13, 4)))
+		{ Finish(false, "no event for the creatures"); return; }
+		std::printf("[co-op entry test] scenario %u: infest lair=%d militia=%d at=%u\n", consumed, int(giLairID), first,
+			unsigned(GetWorldTotalMin() + second));
 		std::fflush(stdout);
 		return;
 	}
