@@ -2885,8 +2885,12 @@ void HandleMinerEvent( UINT8 ubHeadMinerIndex, INT16 sSectorX, INT16 sSectorY, I
 	}
 	else
 	{
+		// Dedicated co-op: with a sector loaded his words must not take the players out
+		// of it; they are in the message history either way.
+		const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
+		const bool fCoopSector = dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop && IsJa2TacticalWorldLoaded();
 		// if transition to mapscreen is required
-		if ( fForceMapscreen )
+		if ( fForceMapscreen && !fCoopSector )
 		{
 			// switch to mapscreen so we can flash the mine sector the guy is talking about
 			EnterMapScreen( );

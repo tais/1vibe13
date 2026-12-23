@@ -15,8 +15,9 @@ and what has been built and tested is in [`COOP_COMPLETION.md`](COOP_COMPLETION.
 - A network you trust, such as your home network or a VPN. The connection is not encrypted and there is no
   password: whoever can reach the server can join. Do not open its port to the internet.
 
-Run the server on a Mac or on Linux. A Windows server has not been tried, and there Ctrl+C may not stop it
-cleanly. Co-op has been tested on Macs only; Linux and Windows players, or a mix, should work but are untried.
+Run the server on a Mac or on Linux, not on Windows: there it shows no messages, and Ctrl+C may end it without a
+save. Co-op has been tested on Macs only; Linux and Windows players, or a mix, should work but are untried.
+A campaign made by a Windows server does not load on a Mac or on Linux.
 
 ## Starting
 
@@ -41,6 +42,7 @@ First the server:
 - `--campaign` is a name you choose. `--campaign-seed` is any number; the campaign's chance rolls start from it.
 - `--dedicated-coop-bind=0.0.0.0` lets other computers join. Leave it out when everybody plays on the same one.
 - The server opens no window. It writes what happens to its terminal, so keep that open.
+- The computer must not go to sleep. On a Mac, put `caffeinate -i` before the command.
 
 The server is ready once it says "admission listening", which can take a minute. Players may start earlier: the game
 then waits up to three minutes for the server. In alpha5 and older it gives up at once, so wait there. Each player
@@ -50,6 +52,9 @@ starts with the server's address:
 ./JA2_ENGLISH --coop-client --coop-server=192.168.1.50 \
   --coop-state-dir=$HOME/ja2-coop-client
 ```
+
+On Windows the game shows no messages in the terminal. Add `> client.log 2>&1` to the command and look in that file
+if the game does not start or closes by itself.
 
 The port is 60005 unless you choose another with `--dedicated-coop-port` (server) and `--coop-port` (players).
 To try it alone, start two clients on one computer, each with its own folder and `--coop-server=127.0.0.1`.
@@ -65,6 +70,9 @@ players. The battle starts soon after the first player is in; whoever comes late
 3. Next time, start the server with `--campaign-action=resume` in place of `--campaign-action=new` and
    `--campaign-seed`. The players use the same command as before.
 
+In alpha5 and older, a server can refuse its own save the next time ("starter campaign state rejected: ineligible"),
+for example when one merc trains while the others travel. The save is not damaged: a newer release goes on with it.
+
 The server also saves when a sector is left for the map, and when the player with the time controls pauses on the
 map (at most every ten minutes). Players are then disconnected for a moment and come back by themselves.
 
@@ -76,10 +84,15 @@ the game.
 - **Each merc belongs to one player,** who gives the orders. To give a merc to the other player, select them and
   press Alt+J. A merc you hire goes to the player with the fewest.
 - **When a player drops out,** the other one gets their mercs after 45 seconds, until they are back.
+- **When a player only walks away,** with the game still running, the other one can get stuck: nobody else can let
+  that player's interrupts pass or take over the time controls. Closing the absent player's game solves both.
+- **A talk belongs to the player who started it.** The game waits for both of you until it is closed. If that player
+  does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
+  with the talk.
 - **Money is shared,** and so are the big decisions. Either player can answer them: a battle, militia
   reinforcements, a surrender offer.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
-  away, the other one can take them over with a click on the time controls.
+  disconnected, the other one can take them over with a click on the time controls.
 - **In a battle you share the turn.** Move your mercs at the same time; the turn ends when a player ends it.
 - **Cutscenes are skipped,** but what they change in the campaign still happens.
 
@@ -121,6 +134,11 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
   retreat over the map's edge or down the stairs.
 - **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
+- **What people ask you:** you cannot answer yes or no yet. The server declines paid recruits, escorts, hospital
+  treatment, boxing, goods and repairs for sale and Daryl's proposal for you, and a line in the messages says so.
+  Sergeant Krott is spared for you.
+- **Loot:** crates, lockers and cabinets do not open. Items on tables, money and load-bearing vests stay where they
+  are.
 - **Creatures:** attacks on towns by creatures, bloodcats, zombies or bandits are not supported.
 - **Voices:** what mercs say appears as text, without face or voice.
 - **Language:** English only.
@@ -129,6 +147,18 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 
 - **A player cannot join:** compare the release and the game files first, then the address, the port and the
   computer's firewall.
+- **"The server has other game files":** the terminal of the player who was refused lists the game files by folder,
+  with a short check for each. The server's terminal showed such a list when it started. Read them to each other:
+  where the check of a folder differs, a file in it is different, missing or extra. Hidden files that the computer
+  puts into folders by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`, and names that start with `._`) do not count.
+- **The same in alpha5 and older:** there the game only says "SGP startup rejected by co-op installed content
+  manifest", and those hidden files do count. Before a new campaign, delete them on every computer. Once a campaign
+  has begun, do not touch the server's files: copy its `Data` and `Data-1.13`, hidden files included, to the other
+  computers. Without those files the server refuses to go on with the campaign.
+- **The server will not go on with a campaign ("incompatible campaign manifest"):** a campaign needs the game files
+  it was started with. Compare the server's list with the one from an earlier start, if you still have it. A campaign
+  started in alpha5 or older also needs the hidden files that were in `Data` and `Data-1.13` then: do not delete them,
+  and do not open those folders in the Finder. Campaigns started with a newer release do not have this.
 - **macOS will not open the game:** the builds are not signed by Apple. Run
   `xattr -dr com.apple.quarantine JA2_ENGLISH.app` once in the game's folder.
 - **The server refuses its folder:** it must belong to you and be closed to others (`chmod 700`).

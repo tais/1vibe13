@@ -43,6 +43,8 @@ struct DedicatedCoopConversationState
 	std::uint8_t npcProfile = 0;
 	std::uint8_t mercProfile = 0;
 	bool npcSource = false;
+	// CoopConversationWatch: the player who may answer has let it stand.
+	bool unanswered = false;
 };
 void SetDedicatedCoopConversationState(const DedicatedCoopConversationState& state) noexcept;
 DedicatedCoopConversationState CurrentDedicatedCoopConversation() noexcept;

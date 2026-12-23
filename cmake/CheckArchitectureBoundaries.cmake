@@ -4006,7 +4006,7 @@ require_ordered_fragments(dedicated_live_boot_prepare_slice
   "return {}")
 
 set(dedicated_live_boot_open_marker
-  "DedicatedCampaignBootResult DedicatedCampaignBoot::openCampaign(\n\tconst DedicatedCampaignRuntimeFingerprint& runtimeFingerprint,\n\tconst DedicatedCampaignContentManifestSha256&\n\t\tcontentManifestSha256) noexcept")
+  "DedicatedCampaignBootResult DedicatedCampaignBoot::openCampaign(\n\tconst DedicatedCampaignRuntimeFingerprint& runtimeFingerprint,\n\tconst DedicatedCampaignContentManifestSha256&\n\t\tcontentManifestSha256,\n\tconst DedicatedCampaignContentManifestSha256&\n\t\tolderContentManifestSha256) noexcept")
 extract_brace_bounded_slice(dedicated_live_boot_code
   "${dedicated_live_boot_open_marker}" dedicated_live_boot_open_slice
   "Cannot bound dedicated campaign late open")
@@ -4018,6 +4018,10 @@ require_ordered_fragments(dedicated_live_boot_open_slice
   "identity.contentManifestSha256 = contentManifestSha256"
   "identity.campaignSeed = campaignSeed_"
   "store_->resume(identity) : store_->create(identity)"
+  "opened == DedicatedCampaignStoreError::IncompatibleManifest &&"
+  "!ZeroDigest(olderContentManifestSha256)"
+  "identity.contentManifestSha256 = olderContentManifestSha256"
+  "opened = store_->resume(identity)"
   "SameIdentity(openedState->identity, identity)"
   "resume && !saveAdapter_->materializeCheckpoint("
   "backend_->checkpointPath(openedState->activeSlot)"
@@ -4199,7 +4203,7 @@ foreach(dedicated_live_content_header_contract IN ITEMS
 endforeach()
 
 set(dedicated_live_content_compute_marker
-  "DedicatedContentManifestError ComputeDedicatedContentManifest(\n\tconst std::vector<DedicatedContentManifestOccurrence>& occurrences,\n\tDedicatedContentManifestSha256& digest) noexcept")
+  "DedicatedContentManifestError ComputeDedicatedContentManifest(\n\tconst std::vector<DedicatedContentManifestOccurrence>& occurrences,\n\tDedicatedContentManifestSha256& digest,\n\tstd::vector<DedicatedContentManifestFolder>* folders,\n\tDedicatedContentManifestSha256* olderDigest) noexcept")
 extract_brace_bounded_slice(dedicated_live_content_code
   "${dedicated_live_content_compute_marker}"
   dedicated_live_content_compute_slice
@@ -4226,11 +4230,15 @@ require_ordered_fragments(dedicated_live_content_compute_slice
   "for (const std::string& writablePath : writablePaths)"
   "selected.find(writablePath) != selected.end()"
   "DedicatedContentManifestError::WritableShadow"
+  "BeginManifest(manifest, selected.size() - systemFiles)"
   "for (const auto& entry : selected)"
+  "if (entry.second.operatingSystemFile)"
+  "continue;"
+  "UpdatePath(manifest, entry.first)"
   "HashSelectedFile(")
 
 set(dedicated_live_content_vfs_marker
-  "DedicatedContentManifestError ComputeDedicatedContentManifestFromVfs(\n\tvfs::CVirtualFileSystem& fileSystem,\n\tDedicatedContentManifestSha256& digest) noexcept")
+  "DedicatedContentManifestError ComputeDedicatedContentManifestFromVfs(\n\tvfs::CVirtualFileSystem& fileSystem,\n\tDedicatedContentManifestSha256& digest,\n\tstd::vector<DedicatedContentManifestFolder>* folders,\n\tDedicatedContentManifestSha256* olderDigest) noexcept")
 extract_brace_bounded_slice(dedicated_live_content_code
   "${dedicated_live_content_vfs_marker}" dedicated_live_content_vfs_slice
   "Cannot bound dedicated VFS content-manifest adapter")
@@ -4250,7 +4258,9 @@ require_ordered_fragments(dedicated_live_content_vfs_slice
   "DedicatedContentManifestMaximumTotalPathBytes -"
   "logicalPath.size()"
   "encounteredPathBytes += logicalPath.size()"
+  "const bool systemFile = IsOperatingSystemFile(normalized)"
   "IsExactRuntimeOutputPath(normalized)"
+  "(systemFile && (!olderDigest || current->cWritable))"
   "UnderExclusiveVirtualLocation(fileSystem, base->getPath())"
   "continue"
   "current->cWritable"
@@ -4259,10 +4269,10 @@ require_ordered_fragments(dedicated_live_content_vfs_slice
   "base->implementsWritable()"
   "vfs::tReadableFile::cast(base)"
   "new VfsReader(*readable)"
-  "readOnlyLayer, false, logicalPath, reader.get()"
+  "readOnlyLayer, false, logicalPath, reader.get(), systemFile"
   "readers.push_back(std::move(reader))"
   "++readOnlyLayer"
-  "ComputeDedicatedContentManifest(occurrences, digest)")
+  "occurrences, digest, folders, olderDigest)")
 
 set(dedicated_live_content_exclusive_marker
   "bool UnderExclusiveVirtualLocation(vfs::CVirtualFileSystem& fileSystem,\n\tconst vfs::Path& filePath) noexcept")
@@ -4297,7 +4307,9 @@ foreach(dedicated_live_content_test_contract IN ITEMS
     "TestRealVfsReadOnlyOverlay()"
     "TestRealVfsWritableShadowFailsClosed()"
     "TestRealVfsExclusiveRuntimeNamespacesAreNotContent()"
-    "TestRealVfsExactRuntimeFileExclusionIsNarrow()")
+    "TestRealVfsExactRuntimeFileExclusionIsNarrow()"
+    "TestRealVfsOperatingSystemFilesAreNotContent()"
+    "TestTheDigestOlderBuildsMade()")
   string(FIND "${dedicated_live_content_test_code}"
     "${dedicated_live_content_test_contract}"
     dedicated_live_content_test_contract_position)
@@ -4747,6 +4759,9 @@ require_ordered_fragments(dedicated_live_strategic_peaceful_return_slice
 # panel's initiator is only the peer whose accepted Talk asked for exactly that
 # pair; answers bind to the published conversation, its merc and initiator,
 # and execute only the stock talk-panel paths while no line is being spoken.
+# Somebody can always close the panel: an initiator who goes offline is
+# forgotten, one who lets it stand lets the other player leave it (never answer
+# it), and leaving waits for no turn, interrupt or attack.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopConversation.cpp" coop_conversation_source)
 extract_brace_bounded_slice(coop_conversation_source
   "bool CaptureDedicatedCoopConversation(std::uint32_t conversation,\n\tconst CoopSession::PeerIdentity& initiator, CoopSession::CoopConversation& output) noexcept"
@@ -4800,20 +4815,47 @@ require_ordered_fragments(coop_conversation_answer_slice
   "Conversation answers must bind to the exact published conversation, merc and initiator"
   "CurrentDedicatedCoopConversation()"
   "conversation != current.conversation"
-  "current.npcSource ? approach != 0 :"
-  "actor != current.merc"
-  "current.initiator != peer"
+  "CoopSession::CoopConversationUseFor(current.initiator, current.npcSource, peer,"
+  "actor == current.merc, current.unanswered)"
+  "use == CoopSession::CoopConversationUse::None"
+  "use == CoopSession::CoopConversationUse::Leave && approach != CoopSession::TacticalConverseLeave"
+  "return false;"
   "command.npcProfile = current.npcProfile"
   "command.sourceProfile = current.mercProfile"
   "IsStructurallyValidAuthoritativeConverseCommand(command)")
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopConversation.h" coop_conversation_rule_source)
+require_ordered_fragments(coop_conversation_rule_source
+  "The rule both sides share must let only the merc's own player answer, and anybody else only leave"
+  "inline CoopConversationUse CoopConversationUseFor("
+  "if (npcSource) return CoopConversationUse::Leave;"
+  "const bool own = initiator == player;"
+  "if (controlsMerc && (own || IsZero(initiator))) return CoopConversationUse::Answer;"
+  "return own || unanswered ? CoopConversationUse::Leave : CoopConversationUse::None;"
+  "return value.conversation != 0 && !value.speaking && value.sessionEpoch == epoch_ &&"
+  "value.revision == revision_ && now - since_ >= CoopConversationAnswerGrace;")
+extract_brace_bounded_slice(coop_talk_walk_up_host_source
+  "bool DedicatedCoopTacticalHost::validateContextAndActor(\n\tconst AuthorizedTacticalIntent& intent,\n\tDedicatedCoopTacticalTurnState& turn,\n\tCoopTacticalIntentReceiptReason& reason) const noexcept"
+  coop_conversation_admission_slice "Cannot bound the tactical context check")
+require_ordered_fragments(coop_conversation_admission_slice
+  "Only leaving a conversation may pass the turn, attack and interrupt checks, after the world, turn and actor checks"
+  "turn.turnSerial != intent.context.turnSerial"
+  "if (!actor.playerTeam)"
+  "if (!actor.controllable)"
+  "if (!turn.sharedBoxPending && IsLeaveConversationIntent(intent.payload)) return true;"
+  "if (turn.sharedDecisionPending || turn.pendingCombatActions != 0 || turn.interruptPending ||"
+  "switch (turn.interruptPhase)")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_conversation_runtime_source)
 require_ordered_fragments(coop_conversation_runtime_source
-  "A conversation's initiator may only come from an accepted Talk for exactly the opened pair"
+  "A conversation's initiator may only come from an accepted Talk for exactly the opened pair, and only while connected"
   "const bool opened = open && !talkPanelWasOpen;"
+  "!tactical->server.peerCommandState(conversationInitiator, state) || !state.connected)"
+  "conversationInitiator = {};"
   "CaptureDedicatedCoopConversation(conversation, conversationInitiator, captured)"
   "if (opened && captured.conversation)"
   "TakeDedicatedCoopConversationRequest(captured.merc, captured.npc)"
-  "SetDedicatedCoopConversationState(captured.conversation")
+  "conversationWatch.observe(conversationLedger.value(), now);"
+  "SetDedicatedCoopConversationState(captured.conversation"
+  "conversationWatch.unanswered(conversationLedger.value(), now)")
 file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_conversation_command_source)
 extract_brace_bounded_slice(coop_conversation_command_source
   "bool ApplyDedicatedCoopConversationChoice(const TacticalActor& merc,\n\t\tstd::uint8_t npcProfile, std::uint8_t sourceProfile, std::uint8_t approach)"
@@ -4824,10 +4866,18 @@ require_ordered_fragments(coop_conversation_choice_slice
   "gubSrcSoldierProfile != sourceProfile"
   "DialogueActive() || !DialogueQueueIsEmpty()"
   "return false;"
-  "merc.identity().profile() != sourceProfile"
-  "approach != 0 || FindSoldierByProfileID(sourceProfile, TRUE)"
+  "if (merc.identity().profile() != sourceProfile && approach != 0)"
+  "return false;"
   "(void)HandleTalkingMenuEscape(TRUE, FALSE);"
   "Converse(gTalkPanel.ubCharNum, gubSrcSoldierProfile, static_cast<INT8>(approach), 0);")
+require_ordered_fragments(coop_conversation_command_source
+  "Only leaving a conversation may execute outside the players' turn"
+  "TacticalActor* const merc = value.approach == 0"
+  "? ResolveLiveCommandActor(value.soldier)"
+  ": ResolveCoopAuthorizedLegacyCommandActor("
+  "identity.worldGeneration != value.expectedWorldGeneration || !merc ||"
+  "merc->roster().team() != gbPlayerNum ||"
+  "!ApplyDedicatedCoopConversationChoice(*merc, value.npcProfile, value.sourceProfile, value.approach))")
 
 # Giving an item to an NPC: the authority has no item cursor, so the source slot
 # is emptied before the stock SoldierGiveItem and restored if no give pends;
@@ -10213,8 +10263,8 @@ require_ordered_fragments(coop_talk_panel_policy_source
   "if (at.x < 0) at.x = 0;"
   "if (at.y < viewTop) at.y = viewTop;"
   "if (at.y + height > panelLine) at.y = panelLine - height;"
-  "state.rowsEnabled = answerable && !speaking && !npcSource;"
-  "state.doneEnabled = answerable && !speaking;"
+  "state.rowsEnabled = usable && !speaking && !leaveOnly;"
+  "state.doneEnabled = usable && !speaking;"
   "state.shaded = !state.rowsEnabled;"
   "if (panel.y + boxHeight + panelHeight < panelLine) return TalkPanelSubtitleSide::Bottom;"
   "if (panel.x - boxWidth > 0) return TalkPanelSubtitleSide::Left;"
@@ -10272,7 +10322,8 @@ require_ordered_fragments(coop_talk_panel_screen_source
   "at = presentation->snapshot->find(conversation.npc);"
   "if (at != nullptr) (void)FullEngineCoopClientTalkPanel::anchorAt(at->grid, anchor);"
   "if (Controller.selectingDoor()) Controller.cancelDoorSelection();"
-  "request.actor = conversation.npcSource ? Controller.selectedActor() : conversation.merc;"
+  "request.actor = GetFullEngineCoopClientRuntime().conversationUse(conversation) =="
+  "CoopSession::CoopConversationUse::Answer ? conversation.merc : Controller.selectedActor();"
   "request.payload = CoopSession::ConverseTacticalIntent{conversation.conversation, approach};"
   "bool HandleTalkPanelInput(const InputAtom& event, FullEngineCoopClientControllerView& view) noexcept"
   "case KEY_UP:\n\t\tif (event.usParam == ESC && state.doneEnabled)"
@@ -11183,7 +11234,8 @@ require_ordered_fragments(coop_turn_banner_screen
 # 10.2: a native message box on the dedicated server gets the answer of an
 # explicit table of stock callbacks (set as the box's handled value, as the
 # stock buttons do; ExitMsgBox then runs the callback), or fails the run by
-# name. One-shot story choices are never answered automatically.
+# name. What an NPC asks is declined, except that Sergeant Krott is spared; both
+# give the players a line. The lie to the queen is never answered automatically.
 file(READ "${SOURCE_ROOT}/Ja2/MessageBoxScreen.cpp" coop_native_prompt_box_source)
 require_ordered_fragments(coop_native_prompt_box_source
   "A dedicated co-op message box must be answered from the co-op table or named and failed"
@@ -11197,6 +11249,13 @@ require_ordered_fragments(coop_native_prompt_box_source
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopNativePrompt.cpp" coop_native_prompt_table_source)
 require_ordered_fragments(coop_native_prompt_table_source
   "The co-op native prompt table must answer only the known stock callbacks"
+  "bool DeclinedNpcRequestor(UINT16 type) noexcept"
+  "case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:"
+  "return true;"
+  "void TellPlayersDeclined(const CHAR16* question) noexcept"
+  "ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,"
+  "void TellPlayersKrottIsSpared() noexcept"
+  "ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,"
   "if (callback == nullptr)"
   "if (flags & MSG_BOX_FLAG_OK) answer = MSG_BOX_RETURN_OK;"
   "else if (callback == &MapScreenDefaultOkBoxCallback)"
@@ -11206,21 +11265,20 @@ require_ordered_fragments(coop_native_prompt_table_source
   "else if (callback == &MercDepartEquipmentBoxCallBack)"
   "answer = (flags & (MSG_BOX_FLAG_OK | MSG_BOX_FLAG_OKCONTRACT)) ? MSG_BOX_RETURN_OK : MSG_BOX_RETURN_YES;"
   "else if (callback == &DialogueMessageBoxCallBack)"
-  "RepeatableNpcRequestor(gusDialogueMessageBoxType)"
+  "gusDialogueMessageBoxType == NPC_ACTION_KROTT_REQUESTOR)"
+  "answer = MSG_BOX_RETURN_YES;"
+  "TellPlayersKrottIsSpared();"
+  "DeclinedNpcRequestor(gusDialogueMessageBoxType)"
   "answer = MSG_BOX_RETURN_NO;"
+  "TellPlayersDeclined("
   "[dedicated] native prompt answered %s (%s): %.200ls"
   "has no co-op answer")
-foreach(coop_native_prompt_one_shot IN ITEMS
-    "NPC_ACTION_PROMPT_PLAYER_TO_LIE"
-    "NPC_ACTION_KROTT_REQUESTOR"
-    "NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT")
-  string(FIND "${coop_native_prompt_table_source}" "${coop_native_prompt_one_shot}"
-    coop_native_prompt_one_shot_position)
-  if(NOT coop_native_prompt_one_shot_position EQUAL -1)
-    message(FATAL_ERROR
-      "One-shot story prompt ${coop_native_prompt_one_shot} must not get an automatic co-op answer")
-  endif()
-endforeach()
+string(FIND "${coop_native_prompt_table_source}" "NPC_ACTION_PROMPT_PLAYER_TO_LIE"
+  coop_native_prompt_lie_position)
+if(NOT coop_native_prompt_lie_position EQUAL -1)
+  message(FATAL_ERROR
+    "The lie to the queen must not get an automatic co-op answer")
+endif()
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_native_prompt_runtime_source)
 require_ordered_fragments(coop_native_prompt_runtime_source
   "The dedicated runtime must fail by name on a native prompt without a co-op answer"
@@ -11233,6 +11291,14 @@ require_ordered_fragments(coop_native_prompt_runtime_source
 # fails). In dedicated co-op the box is never raised: the update is reported,
 # stock's interruption of time compression is kept, no lock is taken.
 file(READ "${SOURCE_ROOT}/Strategic/Map Screen Interface.cpp" coop_update_box_source)
+require_ordered_fragments(coop_update_box_source
+  "A head miner's warning must not take dedicated co-op out of a loaded sector"
+  "void HandleMinerEvent( UINT8 ubHeadMinerIndex,"
+  "dedicated.mode == DedicatedServerMode::Coop && IsJa2TacticalWorldLoaded();"
+  "if ( fForceMapscreen && !fCoopSector )"
+  "EnterMapScreen( );"
+  "stay in tactical"
+  "CharacterDialogue(")
 require_ordered_fragments(coop_update_box_source
   "Dedicated co-op must report a finished assignment instead of raising the pause-locking update box"
   "#include \"DedicatedServerOptions.h\""
@@ -11338,7 +11404,8 @@ require_ordered_fragments(dedicated_live_runtime_manifest_capture_slice
   "impl_->fatal"
   "impl_->contentManifestCaptured"
   "getVFS()"
-  "ComputeDedicatedContentManifestFromVfs(*fileSystem, content)"
+  "ComputeDedicatedContentManifestFromVfs("
+  "*fileSystem, content, &folders, &impl_->olderContentManifest)"
   "manifestResult != DedicatedContentManifestError::None"
   "DedicatedContentManifestErrorName(manifestResult)"
   "DedicatedCoopRuntimeError::ContentManifestFailed"
@@ -11358,6 +11425,7 @@ require_ordered_fragments(dedicated_live_runtime_open_slice
   "context.runtime().compatibilityFingerprint()"
   "impl_->boot.openCampaign("
   "CampaignFingerprint(fingerprint), impl_->contentManifest"
+  "impl_->olderContentManifest)"
   "impl_->boot.entry()"
   "impl_->admissionFingerprint = AdmissionFingerprint(fingerprint)"
   "context.packages().activeCampaign()"
@@ -11405,7 +11473,7 @@ require_ordered_fragments(dedicated_live_runtime_pump_slice
   "IneligibleRetryDelay")
 require_ordered_fragments(dedicated_live_runtime_pump_slice
   "Dedicated co-op starter resume/checkpoint/admission/launch ordering changed"
-  "InspectDedicatedCoopStarterCampaign()"
+  "InspectDedicatedCoopStarterCampaign(&starterEvidence)"
   "DedicatedCoopStarterCampaignState::UntouchedInitial"
   "PrepareDedicatedCoopStarterMission()"
   "DedicatedCoopStarterCampaignState::PreparedInitial"
@@ -12244,11 +12312,10 @@ extract_brace_bounded_slice(dedicated_live_client_scratch_code
   dedicated_live_credential_campaign_binding_slice
   "Cannot bound reconnect credential campaign binding")
 require_ordered_fragments(dedicated_live_credential_campaign_binding_slice
-  "Persisted credential compatibility must keep the exact protocol and campaign/content binding (the release may change between sessions)"
+  "Persisted credential compatibility must keep the exact protocol and campaign binding (the release, and how it counts the game files, may change between sessions)"
   "left.protocolVersion == right.protocolVersion &&"
   "left.campaignSeed == right.campaignSeed"
-  "left.campaignIdentitySha256 == right.campaignIdentitySha256"
-  "left.contentManifestSha256 == right.contentManifestSha256")
+  "left.campaignIdentitySha256 == right.campaignIdentitySha256")
 
 # Players of two releases refuse each other: the co-op admission fingerprint on
 # both sides carries the release label (Ja2/CoopAdmissionFingerprint.h).
@@ -12616,7 +12683,7 @@ require_ordered_fragments(dedicated_live_client_manifest_capture_slice
   "impl_->composition"
   "impl_->contentManifestCaptured"
   "getVFS()"
-  "ComputeDedicatedContentManifestFromVfs(*fileSystem, content)"
+  "ComputeDedicatedContentManifestFromVfs(*fileSystem, content, &folders)"
   "manifestResult != DedicatedContentManifestError::None"
   "DedicatedContentManifestErrorName(manifestResult)"
   "FullEngineCoopClientRuntimeError::ContentManifestFailed"

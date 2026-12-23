@@ -146,7 +146,7 @@ struct TalkTacticalIntent
 
 // Answer the open conversation: a stock approach (1 friendly, 2 direct,
 // 3 threaten, 4 recruit, 5 repeat) or 0 to leave it. Bound to the exact
-// replicated conversation identity; only its initiator may answer.
+// replicated conversation identity; CoopConversationUseFor says who may.
 inline constexpr std::uint8_t TacticalConverseLeave = 0;
 inline constexpr std::uint8_t MaximumTacticalConverseApproach = 5;
 struct ConverseTacticalIntent

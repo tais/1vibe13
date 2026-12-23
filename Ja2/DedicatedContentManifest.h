@@ -85,6 +85,20 @@ struct DedicatedContentManifestOccurrence
 	bool writable = false;
 	std::string logicalPath;
 	DedicatedContentManifestReader* reader = nullptr;
+	// A file the operating system put there by itself. No part of the digest;
+	// see the digest older builds made.
+	bool operatingSystemFile = false;
+};
+
+// What the digest covers, per top-level folder. It is only for two people to
+// compare when their digests differ, and no part of the manifest itself.
+struct DedicatedContentManifestFolder
+{
+	// Normalized, so lower case. Empty for the files outside any folder.
+	std::string name;
+	std::uint64_t files = 0;
+	// Over the paths and the bytes of these files.
+	DedicatedContentManifestSha256 digest{};
 };
 
 // Computes a digest from injected occurrences. Exact duplicate normalized
@@ -93,22 +107,43 @@ struct DedicatedContentManifestOccurrence
 // highest-priority read-only reader contributes bytes under the normalized
 // path. Writable-only paths and bytes are excluded, while a normalized
 // writable/read-only collision is rejected because bfVFS would resolve bytes
-// different from the recorded digest.
+// different from the recorded digest. The folders, sorted by name, are filled
+// in when asked for; like the digest they stay as they were on failure.
+//
+// Builds up to alpha5 counted the operating system's files too, and a campaign
+// keeps the digest it was started with. When there are such files and they can
+// be read, `olderDigest` gets the digest those builds made; otherwise zeros.
 DedicatedContentManifestError ComputeDedicatedContentManifest(
 	const std::vector<DedicatedContentManifestOccurrence>& occurrences,
-	DedicatedContentManifestSha256& digest) noexcept;
+	DedicatedContentManifestSha256& digest,
+	std::vector<DedicatedContentManifestFolder>* folders = nullptr,
+	DedicatedContentManifestSha256* olderDigest = nullptr) noexcept;
 
 // Enumerates every bfVFS profile after package mounting. Read-only bytes form
 // the digest; writable paths are traversed only to reject content shadowing.
 // The exact root-level diagnostic logs and files below a virtual directory
 // explicitly marked exclusive are omitted from both sets: bfVFS stops at the
 // private writable profile for those reserved runtime/cache namespaces, so
-// lower installed bytes are not effective content. Excluded occurrences still
-// undergo path validation and count toward resource bounds. The VFS/profile
-// graph must be quiescent for the duration.
+// lower installed bytes are not effective content. Files the operating system
+// drops into folders by itself (.DS_Store, Thumbs.db, desktop.ini, ._*) are
+// omitted in every folder. Excluded occurrences still undergo path validation
+// and count toward resource bounds. The VFS/profile graph must be quiescent for
+// the duration.
 DedicatedContentManifestError ComputeDedicatedContentManifestFromVfs(
 	vfs::CVirtualFileSystem& fileSystem,
-	DedicatedContentManifestSha256& digest) noexcept;
+	DedicatedContentManifestSha256& digest,
+	std::vector<DedicatedContentManifestFolder>* folders = nullptr,
+	DedicatedContentManifestSha256* olderDigest = nullptr) noexcept;
+
+// The first eight hexadecimal digits, short enough to read out over the phone.
+std::array<char, 9> DedicatedContentManifestShortDigest(
+	const DedicatedContentManifestSha256& digest) noexcept;
+
+// The lines the server and a refused client both print, each after the prefix.
+// Empty when there is no memory for them.
+std::string DescribeDedicatedContentManifest(const char* prefix,
+	const DedicatedContentManifestSha256& digest,
+	const std::vector<DedicatedContentManifestFolder>& folders) noexcept;
 
 const char* DedicatedContentManifestErrorName(
 	DedicatedContentManifestError error) noexcept;

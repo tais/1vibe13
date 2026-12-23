@@ -396,7 +396,12 @@ misleadingly-named `INT32[]`, correctly serialized). Exhaustive crash-hunting is
 best continued by **ASan playtesting** across more screens (laptop/email/Bobby
 Ray/sectors), since file-controlled reads are hard to enumerate statically.
 
-### Cross-platform parity (DONE)
+### Cross-platform parity (done, except two texts)
+
+Two texts are still written as raw `CHAR16`, 2 bytes a character on Windows and 4 on macOS and Linux: the e-mail
+subjects (`Ja2/SaveLoadGame.cpp`) and the map-screen messages (`Utils/message.cpp`). Every campaign starts with e-mails,
+so a save made on Windows does not load on macOS or Linux; the other way round each subject is cut to its first letter.
+macOS and Linux share the width.
 
 The remaining save stream was a mix of raw `FileWrite(&s, sizeof(s))` blobs.
 Auditing the candidate structs precisely (reading each definition, not the noisy
@@ -427,7 +432,7 @@ unsafe because pointer-alignment padding differs between 32- and 64-bit:
 | `SAVED_GAME_HEADER` | CHAR16 desc + GAME_OPTIONS | `wstr` desc; scalar GAME_OPTIONS as bytes; read before version gate |
 | `TacticalStatusType` | CHAR16 top-message + runtime-owned turn/creature/interrupt/team-population state | `wstr`; SoldierID via `.i`; each team is reconstructed as the exact historical 20-byte record, including zeroed reserved bytes at offsets 9 and 17–19, with population/activity projected through `TacticalWorldSession`; turn and creature-quote values retain their established positions; its tail remains surgery-target `u16`, pending-interrupt `u8`, then disabled-interrupt boolean `u8` |
 | `MERCPROFILESTRUCT`, `TacticalActor`, `SOLDIERCREATE_STRUCT` | CHAR16 names | (original migration) `wstr` |
-| email subject, map-screen messages | CHAR16 `*2` | `sizeof(CHAR16)` + exact, bounded reads; email list staged before publication |
+| email subject, map-screen messages | CHAR16 `*2` | **not portable yet:** still `sizeof(CHAR16)` on disk; exact, bounded reads; email list staged before publication |
 | `VEHICLETYPE` | ptrs (pMercPath, pPassengers) | skip; passenger profile IDs as fixed `u32` |
 | `PathSt` (vehicle/militia/merc paths) | ptrs (pNext/pPrev) | shared node helper; links rebuilt |
 | `STRATEGICEVENT` | linked-list `next`, runtime ID | EVQ2 queue section: magic/version/count plus six semantic fields per node; links and IDs rebuilt transactionally |

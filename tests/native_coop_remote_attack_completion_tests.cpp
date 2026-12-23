@@ -557,6 +557,66 @@ int main(int argc, char** argv)
         (void)ReduceAttackBusyCount();
         CHECK(target.targeting().lastGridNo() == 44 && selected.targeting().lastGridNo() == 42 &&
             ResolveDedicatedCoopChainStarter() == nullptr, "the end of a throw belongs to the thrower, once");
+        // A prone merc who has to turn raises the weapon in READY_RIFLE_PRONE, the one such
+        // script in which stock never resolves the interrupt it raises. The shot replaces it
+        // only when an enemy still sees the merc; left pending, it holds up both players.
+        {
+            struct Raised { TacticalActor* by; UINT16 pose; bool shotPaid, server, dropped; const char* what; };
+            const Raised cases[] = {
+                {&shooter, AIM_RIFLE_PRONE, true, true, true, "a prone shot nobody sees leaves no interrupt pending"},
+                {&shooter, AIM_RIFLE_PRONE, false, true, true, "nor does a gun that jams before an enemy who still sees the merc"},
+                {&selected, READY_RIFLE_PRONE, true, true, true, "nor does a prone merc the shot hit, who aims again"},
+                {&selected, READY_RIFLE_STAND, true, true, false, "another merc's, standing, is left for their own script to resolve"},
+                {&shooter, READY_RIFLE_CROUCH, true, true, false, "so is the shooter's, hit by their own blast and aiming again"},
+                {&shooter, AIM_RIFLE_PRONE, true, false, false, "single player keeps stock's"}};
+            auto& knows = target.awareness().opponentKnowledge();
+            const UINT16 shooterSlot = shooter.identity().id(), selectedSlot = selected.identity().id();
+            const INT8 knewShooter = knows[shooterSlot], knewSelected = knows[selectedSlot];
+            // This enemy has the points and has seen enough: resolving would grant the interrupt.
+            const INT16 enemyPoints = target.actionPoints().current();
+            const INT16 enemyMaximum = gubMaxActionPoints[REGMALE];
+            target.actionPoints().current() = 100; gubMaxActionPoints[REGMALE] = 100;
+            std::uint64_t order = 30;
+            for (const Raised& raised : cases)
+            {
+                const UINT16 slot = raised.by->identity().id();
+                UINT8& noticed = target.turnState().interruptCounters()[slot];
+                RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+                shooter.actionPoints().current() = selected.actionPoints().current() = 100;
+                SetJa2PendingInterrupt(DISABLED_INTERRUPT);
+                CHECK(BeginDedicatedCoopAttack(order, shooter), "a prone shot starts");
+                knows[slot] = SEEN_CURRENTLY; noticed = 200;
+                DeductPoints(raised.by, 10, 0, BEFORESHOT_INTERRUPT);
+                raised.by->animationPlayback().state() = raised.pose;
+                const UINT8 credit = noticed;
+                CHECK(BeginJa2TacticalCombatAction(), "the shot's native action starts");
+                if (raised.shotPaid)
+                {
+                    knows[shooterSlot] = knows[selectedSlot] = SEEN_THIS_TURN;
+                    DeductPoints(&shooter, 20, 0, AFTERSHOT_INTERRUPT);
+                }
+                CHECK(credit > 200 && GetJa2PendingInterrupt() == BEFORESHOT_INTERRUPT &&
+                    GetJa2PendingInterruptActor() == GetJa2TacticalEntityId(*raised.by),
+                    "what the raised weapon raised is still pending at the end of the attack");
+                gfDedicatedServer = raised.server ? TRUE : FALSE;
+                (void)ReduceAttackBusyCount();
+                gfDedicatedServer = TRUE;
+                CHECK(GetJa2PendingInterrupt() == (raised.dropped ? DISABLED_INTERRUPT : BEFORESHOT_INTERRUPT) &&
+                    CaptureJa2TacticalInterruptProjection().phase == (raised.dropped ?
+                        Ja2TacticalInterruptPhase::None : Ja2TacticalInterruptPhase::Resolving), raised.what);
+                CHECK(noticed == credit && GetJa2TacticalCurrentTeam() == OUR_TEAM,
+                    "nobody is granted an interrupt, and what the enemy saw stays counted");
+                CHECK(!DedicatedCoopAttackPending() && ReleaseDedicatedCoopAttack(order, 1, id) && !state.failure(),
+                    "the attack itself ends as before");
+                raised.by->animationPlayback().state() = STANDING;
+                noticed = 0;
+                ++order;
+            }
+            knows[shooterSlot] = knewShooter; knows[selectedSlot] = knewSelected;
+            gubMaxActionPoints[REGMALE] = enemyMaximum; target.actionPoints().current() = enemyPoints;
+            selected.actionPoints().current() = 100;
+            SetJa2PendingInterrupt(DISABLED_INTERRUPT);
+        }
         // A prone merc gets up to shoot another way, and an enemy who saw enough of it
         // gets the interrupt. Stock forgets the shot there (StartInterrupt); the attack
         // has to end with it, or every later order of both players waits for it.

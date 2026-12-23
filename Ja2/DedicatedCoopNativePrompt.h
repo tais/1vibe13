@@ -9,7 +9,8 @@
 // screens). DoMessageBox asks for the box's answer here, from an explicit
 // table of stock callbacks, and sets it as the box's handled value, exactly
 // as the stock buttons do; the next frame closes the box through ExitMsgBox,
-// which runs the callback and restores the screen.
+// which runs the callback and restores the screen. What an NPC asked and the
+// server answered for the players gives them one line in the message history.
 //
 // Returns MSG_BOX_RETURN_OK/YES/NO, or 0 when no answer is safe (a real player
 // decision or an unknown box): the run then fails by name through

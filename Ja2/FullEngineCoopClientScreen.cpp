@@ -919,7 +919,7 @@ TacticalEntityId NearestTalkTarget(const FullEngineCoopClientControllerView& vie
 // Stock's talk panel (11.27a). While the authority's conversation is open it
 // stands for every player, centred where the NPC stood on this player's
 // screen when it opened (InitTalkingMenu) and kept there while the camera
-// moves; conversationAnswerable decides who may use it (TalkPanelStateFor).
+// moves; conversationUse decides who may use it (TalkPanelStateFor).
 // It takes every key and click, as stock's ScreenRegion and
 // HandleTalkingMenuKeys do.
 FullEngineCoopClientTalkPanel TalkPanel;
@@ -994,8 +994,9 @@ void AnswerTalkPanel(const CoopSession::CoopConversation& conversation, std::uin
 	TalkPanelGiveConversation = give ? conversation.conversation : 0;
 	TalkPanelGiveMerc = give ? conversation.merc : TacticalEntityId{};
 	FullEngineCoopClientIntentRequest request;
-	// An NPC-to-NPC scene is closed with one of this player's own mercs.
-	request.actor = conversation.npcSource ? Controller.selectedActor() : conversation.merc;
+	// A panel this player may only close is closed with one of their own mercs.
+	request.actor = GetFullEngineCoopClientRuntime().conversationUse(conversation) ==
+		CoopSession::CoopConversationUse::Answer ? conversation.merc : Controller.selectedActor();
 	request.payload = CoopSession::ConverseTacticalIntent{conversation.conversation, approach};
 	request.valid = view.outstandingCommandId == 0;
 	(void)Submit(request, view);
@@ -1012,9 +1013,9 @@ bool HandleTalkPanelInput(const InputAtom& event, FullEngineCoopClientController
 {
 	CoopSession::CoopConversation conversation;
 	if (!OpenConversation(conversation)) return false;
-	const TalkPanelState state = TalkPanelStateFor(
-		GetFullEngineCoopClientRuntime().conversationAnswerable(conversation), conversation.speaking,
-		conversation.npcSource);
+	const auto use = GetFullEngineCoopClientRuntime().conversationUse(conversation);
+	const TalkPanelState state = TalkPanelStateFor(use != CoopSession::CoopConversationUse::None,
+		conversation.speaking, use == CoopSession::CoopConversationUse::Leave);
 	const std::int32_t x = static_cast<std::int32_t>(_EvMouseX(&event));
 	const std::int32_t y = static_cast<std::int32_t>(_EvMouseY(&event));
 	switch (event.usEvent)
@@ -6261,8 +6262,9 @@ bool RenderTalkPanel() noexcept
 		TalkPanelQuote[i] = static_cast<wchar_t>(conversation.quote[i]);
 	TalkPanelShown.quote = TalkPanelQuote.data();
 	TalkPanelShown.speaking = conversation.speaking;
-	TalkPanelShown.state = TalkPanelStateFor(runtime.conversationAnswerable(conversation), conversation.speaking,
-		conversation.npcSource);
+	const auto use = runtime.conversationUse(conversation);
+	TalkPanelShown.state = TalkPanelStateFor(use != CoopSession::CoopConversationUse::None,
+		conversation.speaking, use == CoopSession::CoopConversationUse::Leave);
 	// The mouse lights the row or Done under it (TalkPanelMoveCallback).
 	const std::int32_t mouseX = gusMouseXPos, mouseY = gusMouseYPos;
 	TalkPanelShown.litRow = TalkPanel.rowAt(mouseX, mouseY);

@@ -4,6 +4,12 @@
 #include "GameSettings.h"
 #include "Game Clock.h"
 #include "Overhead.h"
+#include "Dialogue Control.h"
+#include "Map Screen Interface.h"
+#include "Soldier Profile.h"
+#include "Strategic Mines.h"
+#include "gameloop.h"
+#include "screenids.h"
 #include "strategicmap.h"
 #include "strategic.h"
 #include "SoldierRepository.h"
@@ -27,14 +33,69 @@ void ShutdownWithErrorBox(const CHAR8* message)
 extern void DeathTimerCallback();
 extern void CaptureTimerCallback();
 extern BOOLEAN gfSurrendered;
+extern BOOLEAN guiTacticalLeaveScreen;
+extern UINT32 guiTacticalLeaveScreenID;
 namespace
 {
 int failures = 0;
 #define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
+
+// A head miner's warning over a loaded sector: his words, and no trip to the map.
+int TestHeadMinerWarning()
+{
+	CHECK(InstallGameSimulationRandom(20260928) == GameSimulationRandomInstallError::None, "native RNG installed");
+	auto& game = GetGameContext();
+	CHECK(game.beginInitialization() && game.advancePackagesTo(PackageBootstrapPhase::StartRuntime) && game.markRunning(),
+		"native head miner fixture starts");
+	if (failures) return 1;
+	GetJa2SoldierRepository().initializeSlots(); ResetJa2TacticalActorRosters();
+	gbPlayerNum = OUR_TEAM; is_networked = is_client = is_server = false;
+	static constexpr INT16 warning = 17;
+	HEAD_MINER_TYPE miner{}; miner.usProfileId = FRED; miner.ubExternalFaceIndex = 0;
+	gHeadMinerData.assign(1, miner);
+	uiExternalStaticNPCFaces.assign(1, 0);
+
+	struct Said { bool toMap; UINT32 items; DialogueQueueSummary first; };
+	const auto warn = [](bool coop, bool loaded, UINT32 screenId)
+	{
+		DedicatedServerOptions options; options.enabled = coop; options.mode = DedicatedServerMode::Coop;
+		InstallDedicatedServerOptions(options);
+		SetJa2TacticalWorldSector(9, 1, 0);
+		if (loaded) NotifyJa2TacticalWorldLoaded(41); else NotifyJa2TacticalWorldUnloaded();
+		EmptyDialogueQueue();
+		guiTacticalLeaveScreen = FALSE;
+		[[maybe_unused]] auto screen = OverrideCurrentScreen(screenId);
+		HandleMinerEvent(0, 13, 4, warning, TRUE);
+		Said said{};
+		said.toMap = guiTacticalLeaveScreen && guiTacticalLeaveScreenID == MAP_SCREEN;
+		if (SummarizeDialogueQueue(&said.first)) said.items = said.first.items;
+		EmptyDialogueQueue();
+		guiTacticalLeaveScreen = FALSE;
+		return said;
+	};
+	// Stock's map form: the flashing sector goes on, his words, and off again.
+	const auto mapForm = [](const Said& said)
+	{ return said.items == 3 && said.first.specialFlags == DIALOGUE_SPECIAL_EVENT_MINESECTOREVENT; };
+
+	const Said coopSector = warn(true, true, GAME_SCREEN);
+	CHECK(!coopSector.toMap && coopSector.items == 1 && !coopSector.first.specialFlags &&
+		coopSector.first.quote == warning && coopSector.first.character == FRED,
+		"co-op in a sector stays there and queues his words alone");
+	const Said coopCampaign = warn(true, false, MAP_SCREEN);
+	CHECK(!coopCampaign.toMap && mapForm(coopCampaign), "co-op on the campaign map speaks there as before");
+	const Said coopWorldless = warn(true, false, GAME_SCREEN);
+	CHECK(coopWorldless.toMap && mapForm(coopWorldless), "co-op without a sector still goes to the map");
+	const Said singlePlayer = warn(false, true, GAME_SCREEN);
+	CHECK(singlePlayer.toMap && mapForm(singlePlayer), "single player keeps stock's switch to the map");
+	NotifyJa2TacticalWorldUnloaded();
+	std::puts(failures ? "native head miner warning: FAIL" : "native head miner warning: PASS");
+	return failures ? 1 : 0;
+}
 }
 
 int main(int argc, char** argv)
 {
+	if (argc == 2 && std::strcmp(argv[1], "--head-miner") == 0) return TestHeadMinerWarning();
 	const bool stale = argc == 2 && std::strcmp(argv[1], "--stale") == 0;
 	const bool staleAfter = argc == 2 && std::strcmp(argv[1], "--stale-after-ack") == 0;
 	const bool capture = argc == 2 && std::strcmp(argv[1], "--capture") == 0;

@@ -1182,6 +1182,14 @@ struct DedicatedCoopRuntime::Impl
 			conversation = ++lastConversation;
 		}
 		if (!open) { conversation = 0; conversationInitiator = {}; }
+		// The initiator left: the panel is for whoever commands its merc, who
+		// is lent out after OfflineLendGrace.
+		if (!CoopSession::IsZero(conversationInitiator))
+		{
+			CoopSession::FullEngineCoopTacticalPeerCommandState state;
+			if (tactical == nullptr || !tactical->server.peerCommandState(conversationInitiator, state) || !state.connected)
+				conversationInitiator = {};
+		}
 		talkPanelWasOpen = open;
 		CoopSession::CoopConversation captured;
 		if (!open || !CaptureDedicatedCoopConversation(conversation, conversationInitiator, captured)) captured = {};
@@ -1190,15 +1198,17 @@ struct DedicatedCoopRuntime::Impl
 		if (opened && captured.conversation)
 			captured.initiator = conversationInitiator =
 				TakeDedicatedCoopConversationRequest(captured.merc, captured.npc);
-		SetDedicatedCoopConversationState(captured.conversation
-			? DedicatedCoopConversationState{captured.conversation, captured.initiator, captured.merc, captured.npcProfile,
-				captured.mercProfile, captured.npcSource}
-			: DedicatedCoopConversationState{});
 		if (!conversationLedger.observe(captured))
 		{
 			fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "conversation", "invalid native conversation observation");
 			return false;
 		}
+		const auto now = Clock::now();
+		conversationWatch.observe(conversationLedger.value(), now);
+		SetDedicatedCoopConversationState(captured.conversation
+			? DedicatedCoopConversationState{captured.conversation, captured.initiator, captured.merc, captured.npcProfile,
+				captured.mercProfile, captured.npcSource, conversationWatch.unanswered(conversationLedger.value(), now)}
+			: DedicatedCoopConversationState{});
 		CoopSession::CoopConversationBytes bytes;
 		if (!CoopSession::EncodeCoopConversation(conversationLedger.value(), bytes))
 		{
@@ -3282,6 +3292,7 @@ struct DedicatedCoopRuntime::Impl
 	CoopSession::CoopCampaignEconomyLedger campaignEconomyLedger;
 	CoopSession::CoopCampaignAimQuotesLedger campaignQuotesLedger;
 	CoopSession::CoopConversationLedger conversationLedger;
+	CoopSession::CoopConversationWatch conversationWatch;
 	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> conversationDeliveries{};
 	CoopSession::CoopMessageLogLedger messageLogLedger;
 	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> messageLogDeliveries{};
@@ -3317,6 +3328,9 @@ struct DedicatedCoopRuntime::Impl
 			CoopSession::FullEngineCoopCampaignSyncServerResult::Success;
 	CoopSession::RuntimeCompatibilityFingerprint admissionFingerprint;
 	CoopSession::ContentManifestSha256 contentManifest{};
+	// What builds up to alpha5 made of the same files; only a campaign started
+	// with it is compared with it, and no client hears of it.
+	DedicatedContentManifestSha256 olderContentManifest{};
 	CoopSession::CoopCampaignIdentitySha256 campaignIdentity{};
 	std::array<CoopSession::PeerIdentity,
 		CoopSession::MaximumCoopTacticalSessionPeers> worldParticipants{};
@@ -3539,8 +3553,10 @@ bool DedicatedCoopRuntime::captureContentManifestAfterPackageMount() noexcept
 	}
 	vfs::CVirtualFileSystem* const fileSystem = getVFS();
 	DedicatedContentManifestSha256 content{};
+	std::vector<DedicatedContentManifestFolder> folders;
 	const DedicatedContentManifestError manifestResult = fileSystem
-		? ComputeDedicatedContentManifestFromVfs(*fileSystem, content)
+		? ComputeDedicatedContentManifestFromVfs(
+			*fileSystem, content, &folders, &impl_->olderContentManifest)
 		: DedicatedContentManifestError::SourceFailure;
 	if (manifestResult != DedicatedContentManifestError::None)
 	{
@@ -3552,6 +3568,11 @@ bool DedicatedCoopRuntime::captureContentManifestAfterPackageMount() noexcept
 			DedicatedContentManifestErrorName(manifestResult));
 		return false;
 	}
+	// A client with other game files refuses by itself, and the server never
+	// hears why. So the list to compare with is written here, once.
+	std::printf("%s", DescribeDedicatedContentManifest(
+		"[dedicated]", content, folders).c_str());
+	std::fflush(stdout);
 	std::copy(content.begin(), content.end(), impl_->contentManifest.begin());
 	impl_->contentManifestCaptured = true;
 	return true;
@@ -3572,7 +3593,8 @@ bool DedicatedCoopRuntime::openCampaignAfterBootstrap(
 	const RuntimeCompatibilityFingerprint fingerprint =
 		context.runtime().compatibilityFingerprint();
 	impl_->campaignResult = impl_->boot.openCampaign(
-		CampaignFingerprint(fingerprint), impl_->contentManifest);
+		CampaignFingerprint(fingerprint), impl_->contentManifest,
+		impl_->olderContentManifest);
 	if (!impl_->campaignResult)
 	{
 		impl_->fail(DedicatedCoopRuntimeError::CampaignOpenFailed,
@@ -3591,6 +3613,16 @@ bool DedicatedCoopRuntime::openCampaignAfterBootstrap(
 			"campaign.open-entry",
 			"opened campaign does not match requested create/resume action");
 		return false;
+	}
+	const DedicatedCampaignStoreState* const openedCampaign =
+		impl_->boot.campaignState();
+	if (openedCampaign && openedCampaign->identity.contentManifestSha256 !=
+		impl_->contentManifest)
+	{
+		std::printf("[dedicated] this campaign was started in an older release that counted the computer's own "
+			"hidden files (.DS_Store, Thumbs.db, desktop.ini, ._*) as game files: leave the ones in Data and "
+			"Data-1.13 as they are\n");
+		std::fflush(stdout);
 	}
 	impl_->admissionFingerprint = AdmissionFingerprint(fingerprint);
 	if (!CoopSession::ComputeCoopCampaignIdentitySha256(
@@ -3728,9 +3760,10 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		// A battle checkpoint is an established campaign by construction (it was
 		// saved from a running co-op battle); the classifier's worldless rule is
 		// the strategic resume's.
+		DedicatedCoopStarterCampaignEvidence starterEvidence;
 		const DedicatedCoopStarterCampaignState starterState = restoredBattle
 			? DedicatedCoopStarterCampaignState::EstablishedCold
-			: InspectDedicatedCoopStarterCampaign();
+			: InspectDedicatedCoopStarterCampaign(&starterEvidence);
 		bool rosterCheckpointRequired = false;
 		if (starterState ==
 			DedicatedCoopStarterCampaignState::UntouchedInitial)
@@ -3753,8 +3786,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 					DedicatedCoopStarterCampaignState::PreparedInitial &&
 				starterState !=
 					DedicatedCoopStarterCampaignState::EstablishedCold &&
-				starterState !=
-					DedicatedCoopStarterCampaignState::EstablishedStrategicCold) ||
+				!DedicatedCoopResumesPausedOnMap(starterState)) ||
 			impl_->entry != DedicatedCoopCampaignEntry::Resume)
 		{
 			std::fprintf(stderr,
@@ -3768,8 +3800,18 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		// Established ownership must not depend on DidGameJustStart,
 		// which can change while the initial helicopter's events are still pending.
 		if (starterState == DedicatedCoopStarterCampaignState::EstablishedCold ||
-			starterState == DedicatedCoopStarterCampaignState::EstablishedStrategicCold)
+			DedicatedCoopResumesPausedOnMap(starterState))
 			impl_->arrivalDecisions.enableEstablishedAimArrivals();
+		if (starterState == DedicatedCoopStarterCampaignState::EstablishedUnprovenCold)
+		{
+			std::printf("[dedicated] resumed paused on the map: mercs=%zu; in a squad=%zu; ready=%zu; travelling=%zu; "
+				"on the way in=%zu; dead=%zu; captured=%zu; other=%zu\n", starterEvidence.activePlayerMercs,
+				starterEvidence.validEstablishedRosterMercs, starterEvidence.validEstablishedMercs,
+				starterEvidence.travelingEstablishedMercs, starterEvidence.observedPendingHireActors,
+				starterEvidence.validCompletedDeadMercs, starterEvidence.observedPrisonerActors,
+				starterEvidence.unexpectedActivePlayerActors);
+			std::fflush(stdout);
+		}
 		// A restored battle keeps its world loaded, which passive preparation
 		// rightly refuses on the host; its view (world kind Tactical) was
 		// captured by the same saver, and every client validates it itself.
@@ -3797,8 +3839,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		{
 			return;
 		}
-		if (starterState ==
-			DedicatedCoopStarterCampaignState::EstablishedStrategicCold)
+		if (DedicatedCoopResumesPausedOnMap(starterState))
 		{
 			// A loaded checkpoint can retain an active compression rate. A
 			// traveling or wounded roster awaits an explicit time-leader request;
@@ -3806,8 +3847,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			StopTimeCompression();
 			PauseGame();
 		}
-		impl_->starterMission = restoredBattle ? StarterMissionState::WaitingForRestoredBattlePeer : starterState ==
-			DedicatedCoopStarterCampaignState::EstablishedStrategicCold
+		impl_->starterMission = restoredBattle ? StarterMissionState::WaitingForRestoredBattlePeer :
+			DedicatedCoopResumesPausedOnMap(starterState)
 			? StarterMissionState::StrategicIdle
 			: (starterState == DedicatedCoopStarterCampaignState::EstablishedCold
 				? StarterMissionState::WaitingForEstablishedCampaignReadyPeer
@@ -4754,6 +4795,7 @@ bool DedicatedCoopRuntime::shutdownAtCommittedBoundary(
 	}
 	impl_->admissionConfigured = false;
 	impl_->contentManifest = {};
+	impl_->olderContentManifest = {};
 	impl_->contentManifestCaptured = false;
 	impl_->sessionEpoch = 0;
 	return impl_->detachTacticalComposition();

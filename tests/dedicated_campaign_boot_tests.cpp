@@ -515,6 +515,47 @@ void TestCorruptNewerFallsBackAndCorruptOnlyFails()
 	}
 }
 
+// A build up to alpha5 counted the operating system's files as game files.
+void TestCampaignFromAnOlderBuildResumes()
+{
+	DedicatedCampaignContentManifestSha256 today{};
+	today.fill(0x71);
+	DedicatedCampaignContentManifestSha256 unrelated{};
+	unrelated.fill(0x72);
+	const DedicatedCampaignIdentity identity = Identity("older");
+	const auto resumedWith = [&](
+		const DedicatedCampaignContentManifestSha256& older)
+	{
+		TemporaryRoot root;
+		PublishFixture(root, identity, {{'o', 'l', 'd'}});
+		DedicatedCampaignBoot boot;
+		if (!boot.prepare(Options(root, "older",
+				DedicatedCampaignAction::Resume)))
+			return DedicatedCampaignStoreError::BackendFailure;
+		const DedicatedCampaignBootResult opened =
+			boot.openCampaign(identity.runtimeFingerprint, today, older);
+		if (!opened) return opened.storeError;
+		return boot.entry() == DedicatedCampaignBootEntry::ResumeCheckpoint &&
+			boot.campaignState()->identity.contentManifestSha256 ==
+				identity.contentManifestSha256
+			? DedicatedCampaignStoreError::None
+			: DedicatedCampaignStoreError::BackendFailure;
+	};
+	Check(resumedWith(identity.contentManifestSha256) ==
+			DedicatedCampaignStoreError::None,
+		"a campaign started with the older digest goes on with it");
+	Check(resumedWith({}) == DedicatedCampaignStoreError::IncompatibleManifest &&
+		resumedWith(unrelated) ==
+			DedicatedCampaignStoreError::IncompatibleManifest,
+		"other game files are still refused");
+	TemporaryRoot root;
+	DedicatedCampaignBoot boot;
+	Check(boot.prepare(Options(root, "fresh", DedicatedCampaignAction::Create)) &&
+		boot.openCampaign(Fingerprint(), today, unrelated) &&
+		boot.campaignState()->identity.contentManifestSha256 == today,
+		"a new campaign never takes the older digest");
+}
+
 void TestProfileAndLinkedScratchRejections()
 {
 	{
@@ -839,6 +880,7 @@ int main()
 	TestResumeMaterializationAndNonEmptyProfile();
 	TestFailedRefreshPreservesCommittedGeneration();
 	TestCorruptNewerFallsBackAndCorruptOnlyFails();
+	TestCampaignFromAnOlderBuildResumes();
 	TestProfileAndLinkedScratchRejections();
 	TestSeedAndIdentityRechecks();
 	TestMaterializationAndBindingFailures();

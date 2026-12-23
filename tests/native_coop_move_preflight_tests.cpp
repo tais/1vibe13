@@ -3,6 +3,7 @@
 #include "TacticalActorRouteExecution.h"
 // Native pathfinding and MoveToGrid execution with inert animation pixels.
 // Reproduce the exhausted standing tile-wait seen in the closed co-op trace.
+#include "DedicatedCoopConversation.h"
 #include "DedicatedCoopTacticalHost.h"
 #include "DedicatedServerOptions.h"
 #include "Animation Control.h"
@@ -27,6 +28,7 @@
 #include "Keys.h"
 #include "TacticalActorVisibility.h"
 #include "Interface.h"
+#include "interface Dialogue.h"
 #include "TacticalActor.h"
 #include "TacticalActorAnimationState.h"
 #include "TacticalActorConditions.h"
@@ -1681,6 +1683,63 @@ int main()
 			CHECK(actor.position().gridNo() == wayTo && actor.animationPlayback().state() == CROUCHING, "and the merc gets there crouched");
 			CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "this walk releases its tile too");
 		}
+	}
+	// The talk panel holds the game for both players, so somebody must always be
+	// able to close it: who may use it, and Done in the enemies' turn.
+	{
+		actor.animationCache().reset(); actor = stopped;
+		actor.renderBindings().faceIndex() = -1;
+		actor.identity().profile() = 0;   // Barry
+		const auto world = GetJa2TacticalWorldAdapter().liveTurnIdentity().worldGeneration;
+		CoopSession::PeerIdentity opener{}, other{};
+		opener[0] = 1; other[0] = 2;
+		DedicatedCoopConversationState panel;
+		panel.conversation = 3; panel.initiator = opener; panel.merc = id; panel.npcProfile = 101; panel.mercProfile = 0;
+		const auto may = [&](const CoopSession::PeerIdentity& peer, std::uint8_t approach) {
+			SetDedicatedCoopConversationState(panel);
+			AuthoritativeConverseCommand command;
+			return live.prepareConverse(peer, id, 3, approach, world, command) && command.soldier == id &&
+				command.npcProfile == 101 && command.sourceProfile == panel.mercProfile && command.approach == approach;
+		};
+		CHECK(may(opener, 1) && may(opener, 0) && !may(other, 1) && !may(other, 0),
+			"Barry's player answers and leaves his talk, and nobody else does");
+		panel.unanswered = true;
+		CHECK(may(opener, 1) && !may(other, 1) && may(other, 0), "a panel left unanswered may only be closed by the other player");
+		panel.unanswered = false; panel.initiator = {};
+		CHECK(may(other, 1) && may(other, 0), "with its initiator offline the panel is for the player who has the merc");
+		panel.initiator = opener; panel.merc = TacticalEntityId{9, 1}; panel.mercProfile = 5;
+		CHECK(!may(opener, 1) && may(opener, 0) && !may(other, 0), "who opened it may leave it when its merc is out of reach");
+		panel.unanswered = true;
+		CHECK(!may(other, 1) && may(other, 0), "and the other player closes another merc's panel with one of their own");
+		panel.mercProfile = NO_PROFILE;
+		CHECK(!may(opener, 0), "no profile at all is still no party");
+		SetDedicatedCoopConversationState({});
+
+		// Stock's Done on the native panel. This one has no window to take down: a
+		// line stock still counts as spoken keeps HandleTalkingMenuEscape from it.
+		gfInTalkPanel = TRUE;
+		gTalkPanel.iFaceIndex = 0; gTalkPanel.ubCharNum = 101; gubSrcSoldierProfile = 0;
+		const auto answered = [&](std::uint8_t approach) {
+			gTalkPanel.fHandled = TRUE; gTalkPanel.fHandledTalkingVal = TRUE;
+			AuthoritativeConverseCommand command;
+			command.soldier = id; command.expectedWorldGeneration = world;
+			command.npcProfile = 101; command.sourceProfile = 0; command.approach = approach;
+			BeginSimulationCommandFrameBudget(++frame, 1);
+			const bool applied = TryDispatchSimulationCommandNow(SimulationCommand{command}).status ==
+				SimulationCommandDispatchStatus::Applied;
+			return applied && gTalkPanel.fHandled == FALSE;
+		};
+		for (const std::uint32_t attacks : {0u, 1u})
+		{
+			RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, ENEMY_TEAM, attacks);
+			CHECK(answered(0) && !answered(1), "Done runs in the enemies' turn, also under fire; an answer does not");
+		}
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+		actor.identity().profile() = 5;
+		CHECK(answered(0) && !answered(1), "another merc closes Barry's panel but never speaks for him");
+		gfInTalkPanel = FALSE;
+		gTalkPanel.fHandled = FALSE; gTalkPanel.fHandledTalkingVal = FALSE;
+		actor.animationCache().reset(); actor = stopped;
 	}
 	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
 

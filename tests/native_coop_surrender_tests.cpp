@@ -1,4 +1,5 @@
 #include "DedicatedCoopSurrender.h"
+#include "DedicatedCoopNativePrompt.h"
 #include "Animation Control.h"
 #include "DedicatedServerOptions.h"
 #include "GameContext.h"
@@ -14,12 +15,21 @@
 #include "Soldier Profile Constants.h"
 #include "ai.h"
 #include "connect.h"
+#include "interface Dialogue.h"
+#include "ScreenMessageObserver.h"
+#include "Font.h"
+#include "Font Control.h"
+#include "MemMan.h"
+#include "message.h"
 #include "sgp.h"
 #include "random.h"
 #include <Engine/Core/SimulationRandom.h>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
@@ -28,14 +38,124 @@ bool g_bUseXML_Structures = false;
 CHAR8 gzCommandLine[100] = {};
 void ShutdownWithErrorBox(const CHAR8* message)
 { std::fprintf(stderr, "%s\n", message ? message : ""); std::exit(1); }
+void MapScreenDefaultOkBoxCallback(UINT8 bExitValue);
+void MineSpottedMessageBoxCallBack(UINT8 ubExitValue);
+void DialogueMessageBoxCallBack(UINT8 ubExitValue);
+extern UINT16 gusDialogueMessageBoxType;
+extern HVOBJECT FontObjs[MAX_FONTS];
 namespace
 {
 int failures = 0;
 #define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
+
+struct HistoryLine { UINT16 color; UINT8 priority; std::wstring text; };
+std::vector<HistoryLine> told;
+void KeepHistoryLine(UINT16 color, UINT8 priority, const CHAR16* text) { told.push_back({color, priority, text}); }
+
+template<std::size_t N> void SetProfileName(CHAR16 (&name)[N], const CHAR16* text)
+{
+	std::size_t i = 0;
+	for (; text[i] && i + 1 < N; ++i) name[i] = text[i];
+	name[i] = 0;
+}
+
+// The co-op server's answers to what an NPC asks, and the line both players read.
+int TestNativePrompts()
+{
+	CHECK(InstallGameSimulationRandom(20260929) == GameSimulationRandomInstallError::None, "native RNG installed");
+	auto& game = GetGameContext();
+	CHECK(game.beginInitialization() && game.advancePackagesTo(PackageBootstrapPhase::StartRuntime) && game.markRunning(),
+		"native prompt fixture starts");
+	CHECK(InitializeMemoryManager(), "native memory starts");
+	if (failures) return 1;
+	auto* table = CreateEnglishTransTable();
+	if (!table || !InitializeFontManager(8, table)) return 1;
+	std::vector<ETRLEObject> glyphs(table->usNumberOfSymbols);
+	MemFree(table);
+	for (auto& glyph : glyphs) { glyph.usWidth = 6; glyph.usHeight = 10; }
+	SGPVObject font{};
+	font.usNumberOfObjects = static_cast<UINT16>(glyphs.size());
+	font.pETRLEObject = glyphs.data();
+	// The lines go through stock's real message history, which wraps them.
+	FontObjs[0] = &font; TINYFONT1 = 0; FONT10ARIAL = 0;
+	SetScreenMessageObserver(&KeepHistoryLine);
+
+	auto& repository = GetJa2SoldierRepository(); repository.initializeSlots(); ResetJa2TacticalActorRosters();
+	auto& npc = *repository.resolve(263);
+	npc.identity().id() = SoldierID{263}; npc.identity().incarnation() = 72;
+	npc.identity().profile() = DARYL; npc.identity().bodyType() = REGMALE;
+	npc.roster().active() = npc.roster().inSector() = TRUE; npc.roster().team() = CIV_TEAM;
+	npc.vitals().health() = npc.vitals().maximumHealth() = 100;
+	npc.position().gridNo() = 120; npc.position().direction() = SOUTH;
+	CHECK(AdoptJa2TacticalEntity(npc) && SetDialogueDestinationSoldier(GetJa2TacticalEntityId(npc)),
+		"the NPC who asks is the native conversation partner");
+	if (failures) return 1;
+	SetProfileName(gMercProfiles[DARYL].zNickname, L"Daryl");
+	SetProfileName(gMercProfiles[DARREN].zNickname, L"Darren");
+	SetProfileName(gMercProfiles[SERGEANT].zNickname, L"Sergeant");
+	SetProfileName(gMercProfiles[SERGEANT].zName, L"Sergeant Krott");
+
+	const auto answerTo = [](MSGBOX_CALLBACK callback, UINT32 flags, const CHAR16* text)
+	{ told.clear(); return AnswerDedicatedCoopNativePrompt(callback, flags, text); };
+	const auto ask = [&answerTo](UINT16 type, const CHAR16* text)
+	{ gusDialogueMessageBoxType = type; return answerTo(&DialogueMessageBoxCallBack, MSG_BOX_FLAG_YESNO, text); };
+	const auto toldOnce = [](const CHAR16* text)
+	{
+		return told.size() == 1 && told[0].text == text && told[0].color == FONT_MCOLOR_LTYELLOW &&
+			told[0].priority == MSG_INTERFACE;
+	};
+
+	CHECK(ask(NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT, L"Agree to marry Daryl?") == MSG_BOX_RETURN_NO &&
+		toldOnce(L"Not possible in co-op yet, so the server said no to Daryl: \"Agree to marry Daryl?\""),
+		"Daryl's proposal is declined and both players read it once");
+	npc.identity().profile() = SERGEANT;
+	CHECK(ask(NPC_ACTION_KROTT_REQUESTOR, L"Spare Sergeant?") == MSG_BOX_RETURN_YES &&
+		toldOnce(L"The server said yes for you: Sergeant Krott is spared, and he promised you a special weapon."),
+		"Krott is spared and both players read what was agreed");
+	npc.identity().profile() = DARREN;
+	const UINT16 declined[] = {
+		NPC_ACTION_ASK_ABOUT_ESCORTING_EPC, NPC_ACTION_ASK_ABOUT_PAYING_RPC,
+		NPC_ACTION_ASK_ABOUT_PAYING_RPC_WITH_DAILY_SALARY, NPC_ACTION_REDUCE_CONRAD_SALARY_CONDITIONS,
+		NPC_ACTION_DARREN_REQUESTOR, NPC_ACTION_FIGHT_AGAIN_REQUESTOR, NPC_ACTION_BUY_LEATHER_KEVLAR_VEST,
+		NPC_ACTION_MEDICAL_REQUESTOR, NPC_ACTION_MEDICAL_REQUESTOR_2, NPC_ACTION_BUY_VEHICLE_REQUESTOR,
+		NPC_ACTION_WALDO_REPAIR_REQUESTOR, JA25_NPC_ACTION_WALDO_REPAIR_REQUESTOR};
+	for (const UINT16 type : declined)
+		CHECK(ask(type, L"You want to fight?") == MSG_BOX_RETURN_NO &&
+			toldOnce(L"Not possible in co-op yet, so the server said no to Darren: \"You want to fight?\""),
+			"every declined request names the person and what they asked, once");
+	SetDialogueDestinationSoldier(TacticalEntityId{});
+	CHECK(ask(NPC_ACTION_DARREN_REQUESTOR, L"You want to fight?") == MSG_BOX_RETURN_NO &&
+		toldOnce(L"Not possible in co-op yet, so the server said no: \"You want to fight?\""),
+		"a request from somebody unknown still gives the line");
+
+	CHECK(answerTo(nullptr, MSG_BOX_FLAG_OK, L"A notice.") == MSG_BOX_RETURN_OK && told.empty() &&
+		answerTo(&MapScreenDefaultOkBoxCallback, MSG_BOX_FLAG_OK, L"A notice.") == MSG_BOX_RETURN_OK && told.empty(),
+		"a notice gives no line");
+	CHECK(answerTo(&MineSpottedMessageBoxCallBack, MSG_BOX_FLAG_YESNO, L"Place a blue flag?") == MSG_BOX_RETURN_YES &&
+		told.empty(), "a box answered yes gives no line");
+	CHECK(!DedicatedCoopNativePromptFailure(), "every box so far had an answer");
+
+	gusDialogueMessageBoxType = NPC_ACTION_PROMPT_PLAYER_TO_LIE;
+	CHECK(answerTo(&DialogueMessageBoxCallBack, MSG_BOX_FLAG_YESNOLIE, L"Yes, no or lie?") == 0 && told.empty(),
+		"the lie to the queen has no answer yet");
+	const char* const failure = DedicatedCoopNativePromptFailure();
+	CHECK(failure && std::strstr(failure, "npc-type=221") && std::strstr(failure, "Yes, no or lie?"),
+		"a box without an answer still stops the server by name");
+
+	SetScreenMessageObserver(nullptr);
+	ReleaseJa2TacticalEntity(npc);
+	ClearTacticalMessageQueue();
+	FreeGlobalMessageList();
+	FontObjs[0] = nullptr;
+	ShutdownFontManager();
+	std::puts(failures ? "native co-op prompts: FAIL" : "native co-op prompts: PASS");
+	return failures ? 1 : 0;
+}
 }
 
 int main(int argc, char** argv)
 {
+	if (argc == 2 && std::strcmp(argv[1], "--native-prompts") == 0) return TestNativePrompts();
 	const bool stale = argc == 2 && std::strcmp(argv[1], "--stale") == 0;
 	if (argc > 2 || (argc == 2 && !stale)) return 2;
 	CHECK(InstallGameSimulationRandom(20260926) == GameSimulationRandomInstallError::None, "native quote RNG installed");

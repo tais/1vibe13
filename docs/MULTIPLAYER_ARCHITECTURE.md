@@ -1203,7 +1203,8 @@ The full-engine process now has an explicit startup contract:
   digest before `legacy content` and `game`; capture failure unwinds the active
   package subsystem. It validates and counts every encountered occurrence,
   omits only exclusive runtime directories and the separately allowlisted exact
-  root-level `Strategic Decisions.txt` and `DebugMessage.txt` logger outputs, and applies the
+  root-level `Strategic Decisions.txt` and `DebugMessage.txt` logger outputs and
+  the files an operating system adds to folders by itself, and applies the
   normalized effective read-only overlay. Case-only spellings across different
   layers are ordinary overlays selected by the smallest layer; a same-layer
   spelling ambiguity, same-layer exact duplicate, or remaining writable shadow
@@ -1450,7 +1451,9 @@ normalized writable collision with selected read-only content is
 occurrence, then omits `CVirtualLocation::getIsExclusive()` directory ancestors
 such as `ShadeTables`, `Temp`, and save sidecars. A separate exact-path rule
 omits only the root-level `Strategic Decisions.txt` and `DebugMessage.txt`
-runtime logs; any remaining writable shadow
+runtime logs, and a rule on the last path part omits the files an operating
+system adds to folders by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`,
+`._*`; any case); any remaining writable shadow
 still fails closed. Native opt-in diagnostic sinks outside
 bfVFS still need an explicit campaign-local log policy.
 

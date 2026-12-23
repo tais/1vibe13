@@ -904,7 +904,7 @@ void ReplyConversation(std::uint64_t request) noexcept
 		const TacticalEntityId selected = GetFullEngineCoopClientSelectedActor();
 		const TacticalEntityId target = GetFullEngineCoopClientTalkTarget();
 		std::printf(",\"answerable\":%s,\"npc_source\":%s,\"selected\":[%u,%u],\"talk_target\":[%u,%u]",
-			GetFullEngineCoopClientRuntime().conversationAnswerable(c) ? "true" : "false",
+			GetFullEngineCoopClientRuntime().conversationUse(c) != CoopSession::CoopConversationUse::None ? "true" : "false",
 			c.npcSource ? "true" : "false",
 			unsigned(selected.slot), unsigned(selected.incarnation), unsigned(target.slot), unsigned(target.incarnation));
 		FullEngineCoopClientPresentationView view;

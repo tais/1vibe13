@@ -71,11 +71,66 @@ void Ledger()
 	auto invalid = Open(); invalid.npcProfile = 0;
 	CHECK(!ledger.observe(invalid) && ledger.value().revision == 4, "invalid captures never replace the observation");
 }
+
+void WhoMayUseIt()
+{
+	using Use = CoopConversationUse;
+	PeerIdentity opener{}, other{};
+	opener[0] = 5; other[0] = 6;
+	const PeerIdentity nobody{};
+	CHECK(CoopConversationUseFor(opener, false, opener, true, false) == Use::Answer &&
+		CoopConversationUseFor(opener, false, other, false, false) == Use::None &&
+		CoopConversationUseFor(opener, false, other, true, false) == Use::None,
+		"only the player who opened the panel answers it");
+	CHECK(CoopConversationUseFor(opener, false, opener, false, false) == Use::Leave,
+		"who opened it may still leave it when its merc is down or handed over");
+	CHECK(CoopConversationUseFor(nobody, false, other, true, false) == Use::Answer &&
+		CoopConversationUseFor(nobody, false, other, false, false) == Use::None,
+		"with the initiator offline, or a panel the game opened, the merc's player answers");
+	CHECK(CoopConversationUseFor(opener, false, other, false, true) == Use::Leave &&
+		CoopConversationUseFor(opener, false, other, true, true) == Use::Leave &&
+		CoopConversationUseFor(nobody, false, other, false, true) == Use::Leave &&
+		CoopConversationUseFor(opener, false, opener, true, true) == Use::Answer,
+		"a panel left unanswered may be closed, not answered, by the other player");
+	CHECK(CoopConversationUseFor(nobody, true, other, false, false) == Use::Leave &&
+		CoopConversationUseFor(opener, true, opener, true, true) == Use::Leave,
+		"an NPC-to-NPC scene is only ever left");
+}
+
+void Watch()
+{
+	const CoopConversationWatch::Clock::time_point start{std::chrono::hours(1)};
+	const auto after = [&](int seconds) { return start + std::chrono::seconds(seconds); };
+	auto panel = Open();
+	panel.speaking = false;
+	CoopConversationWatch watch;
+	CHECK(!watch.unanswered(panel, after(600)), "a panel not yet observed is not unanswered");
+	watch.observe(panel, start);
+	watch.observe(panel, after(59));
+	CHECK(!watch.unanswered(panel, after(59)) && watch.unanswered(panel, after(60)),
+		"sixty seconds without a change leave it unanswered");
+	auto line = panel;
+	line.speaking = true; line.revision = 4;
+	watch.observe(line, after(70));
+	CHECK(!watch.unanswered(line, after(600)), "a line still spoken is waited for");
+	line.speaking = false; line.revision = 5;
+	watch.observe(line, after(600));
+	CHECK(!watch.unanswered(line, after(659)) && watch.unanswered(line, after(660)) && !watch.unanswered(panel, after(660)),
+		"every answer and line starts the time again");
+	auto session = line;
+	session.sessionEpoch = 8;
+	watch.observe(session, after(700));
+	CHECK(!watch.unanswered(session, after(759)) && watch.unanswered(session, after(760)), "so does a new session");
+	CoopConversation none;
+	none.sessionEpoch = 8; none.revision = 6;
+	watch.observe(none, after(800));
+	CHECK(!watch.unanswered(none, after(900)), "no panel is never unanswered");
+}
 }
 
 int main()
 {
-	Codec(); Ledger();
+	Codec(); Ledger(); WhoMayUseIt(); Watch();
 	if (!failures) std::puts("co-op conversation tests passed");
 	return failures ? 1 : 0;
 }

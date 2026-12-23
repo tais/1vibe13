@@ -130,6 +130,9 @@ namespace
 			TacticalScopeModeCount == NUM_SCOPE_MODES,
 		"public weapon-configuration scope bound must match JA2");
 	static_assert(
+		TacticalNoProfile == NO_PROFILE,
+		"public no-profile value must match JA2");
+	static_assert(
 		TacticalTraversalPathCapacity == MAX_PATH_LIST_SIZE,
 		"public traversal path bound must match JA2 route storage");
 
@@ -1226,10 +1229,10 @@ namespace
 			gubSrcSoldierProfile != sourceProfile ||
 			DialogueActive() || !DialogueQueueIsEmpty())
 			return false;
-		// A scripted NPC-to-NPC scene has no player party: a player may only
-		// close it (the stock Done button), never speak for the NPC.
-		if (merc.identity().profile() != sourceProfile &&
-			(approach != 0 || FindSoldierByProfileID(sourceProfile, TRUE)))
+		// Another party's panel (an NPC-to-NPC scene, or a merc whose player does
+		// not answer) may only be closed (the stock Done button): nobody speaks
+		// for that party. The answer's preflight decided who may close it.
+		if (merc.identity().profile() != sourceProfile && approach != 0)
 			return false;
 		if (approach == 0)
 		{
@@ -3063,10 +3066,15 @@ namespace
 			{
 				const Ja2TacticalTurnIdentity identity =
 					GetJa2TacticalWorldAdapter().liveTurnIdentity();
-				TacticalActor* const merc = ResolveCoopAuthorizedLegacyCommandActor(
-					value.soldier, value.source, value.authority);
+				// Leaving is no action of the merc: stock's Done closes the panel at
+				// any time, also in the enemies' turn or an interrupt.
+				TacticalActor* const merc = value.approach == 0
+					? ResolveLiveCommandActor(value.soldier)
+					: ResolveCoopAuthorizedLegacyCommandActor(
+						value.soldier, value.source, value.authority);
 				if (is_networked || is_client || is_server || !identity ||
 					identity.worldGeneration != value.expectedWorldGeneration || !merc ||
+					merc->roster().team() != gbPlayerNum ||
 					!ApplyDedicatedCoopConversationChoice(*merc, value.npcProfile, value.sourceProfile, value.approach))
 					return CommandDisposition::Discard;
 				return CommandDisposition::Applied;

@@ -207,6 +207,103 @@ void TestCanonicalAlgorithmAndGoldenDigest()
 		"normalized logical path changes alter the digest");
 }
 
+void TestTheDigestOlderBuildsMade()
+{
+	MemoryReader finder(Bytes("finder"));
+	MemoryReader unreadable(Bytes("finder"), MemoryReader::Behavior::OpenFailure);
+	MemoryReader hiddenUnderOverlay(Bytes("finder in the lower layer"));
+	MemoryReader options(Bytes("options"));
+	MemoryReader sector(Bytes("sector"));
+	const auto files = [&](bool marked, bool withSystemFiles)
+	{
+		std::vector<DedicatedContentManifestOccurrence> occurrences{
+			Occurrence(1, "Ja2_Options.INI", options),
+			Occurrence(0, "Maps/A9.dat", sector)};
+		if (withSystemFiles)
+		{
+			occurrences.push_back(Occurrence(0, "Maps/.DS_Store", finder));
+			occurrences.push_back(
+				Occurrence(1, "maps/.ds_store", hiddenUnderOverlay));
+			occurrences[2].operatingSystemFile = marked;
+			occurrences[3].operatingSystemFile = marked;
+		}
+		return occurrences;
+	};
+	DedicatedContentManifestSha256 clean{};
+	DedicatedContentManifestSha256 asOlderBuilds{};
+	DedicatedContentManifestSha256 digest{};
+	DedicatedContentManifestSha256 older{};
+	older.fill(0x55);
+	Check(ComputeDedicatedContentManifest(files(true, false), clean, nullptr,
+			&older) == DedicatedContentManifestError::None &&
+		older == DedicatedContentManifestSha256{},
+		"without system files older builds made the same digest");
+	Check(ComputeDedicatedContentManifest(files(false, true), asOlderBuilds) ==
+			DedicatedContentManifestError::None && asOlderBuilds != clean &&
+		ComputeDedicatedContentManifest(files(true, true), digest, nullptr,
+			&older) == DedicatedContentManifestError::None &&
+		digest == clean && older == asOlderBuilds,
+		"with them one pass gives today's digest and the one older builds made");
+	auto broken = files(true, false);
+	broken.push_back(Occurrence(0, "Maps/.DS_Store", unreadable));
+	broken.back().operatingSystemFile = true;
+	Check(ComputeDedicatedContentManifest(broken, digest, nullptr,
+			&older) == DedicatedContentManifestError::None &&
+		digest == clean && older == DedicatedContentManifestSha256{},
+		"a system file that cannot be read stops nothing");
+	auto twoSpellings = files(true, true);
+	twoSpellings.push_back(Occurrence(0, "Maps/.ds_store", finder));
+	twoSpellings.back().operatingSystemFile = true;
+	Check(ComputeDedicatedContentManifest(twoSpellings, digest, nullptr,
+			&older) == DedicatedContentManifestError::None && digest == clean,
+		"nor do two spellings of one in the same folder");
+}
+
+void TestFoldersForTwoPeopleToCompare()
+{
+	MemoryReader options(Bytes("options"));
+	MemoryReader walk(Bytes("walk"));
+	MemoryReader run(Bytes("run"));
+	MemoryReader sector(Bytes("sector"));
+	const std::vector<DedicatedContentManifestOccurrence> occurrences{
+		Occurrence(1, "Ja2_Options.INI", options),
+		Occurrence(1, "Anims/S_MERC/walk.sti", walk),
+		Occurrence(0, "ANIMS/run.sti", run),
+		Occurrence(0, "Maps/A9.dat", sector)};
+
+	DedicatedContentManifestSha256 plain{};
+	DedicatedContentManifestSha256 digest{};
+	std::vector<DedicatedContentManifestFolder> folders;
+	Check(ComputeDedicatedContentManifest(occurrences, plain) ==
+			DedicatedContentManifestError::None &&
+		ComputeDedicatedContentManifest(occurrences, digest, &folders) ==
+			DedicatedContentManifestError::None && digest == plain,
+		"asking for the folders leaves the digest as it is");
+	Check(folders.size() == 3 &&
+		folders[0].name.empty() && folders[0].files == 1 &&
+		folders[1].name == "anims" && folders[1].files == 2 &&
+		folders[2].name == "maps" && folders[2].files == 1,
+		"every file counts once, under its top-level folder");
+	Check(DescribeDedicatedContentManifest("[test]", digest, folders) ==
+			"[test] game files: 4, check " + Hex(digest).substr(0, 8) +
+			"; by folder (check, files, name):\n"
+			"[test]   " + Hex(folders[0].digest).substr(0, 8) +
+			"  1  (in no folder)\n"
+			"[test]   " + Hex(folders[1].digest).substr(0, 8) + "  2  anims\n"
+			"[test]   " + Hex(folders[2].digest).substr(0, 8) + "  1  maps\n",
+		"both sides print the same lines for the same files");
+
+	run.setBytes(Bytes("other run"));
+	std::vector<DedicatedContentManifestFolder> changed;
+	Check(ComputeDedicatedContentManifest(occurrences, digest, &changed) ==
+			DedicatedContentManifestError::None && digest != plain &&
+		changed.size() == 3 &&
+		changed[0].digest == folders[0].digest &&
+		changed[1].digest != folders[1].digest &&
+		changed[2].digest == folders[2].digest,
+		"a changed file shows in its own folder only");
+}
+
 void ExpectFailureUnchanged(DedicatedContentManifestError expected,
 	const std::vector<DedicatedContentManifestOccurrence>& occurrences,
 	const char* message)
@@ -518,16 +615,83 @@ void TestRealVfsExactRuntimeFileExclusionIsNarrow()
 		"a named runtime file does not exclude descendants and an exclusive "
 		"directory marker does not exclude a same-named root file");
 }
+
+DedicatedContentManifestSha256 FreshlyMountedDigest(
+	const std::filesystem::path& base, const std::filesystem::path& writable,
+	const char* message, DedicatedContentManifestSha256* older = nullptr)
+{
+	// A mounted tree does not see files that appear later, so mount anew.
+	vfs::CVirtualFileSystem::shutdownVFS();
+	vfs::CVirtualFileSystem& fileSystem = *getVFS();
+	MountDirectory(fileSystem, "BASE", base, false);
+	MountDirectory(fileSystem, "CAMPAIGN", writable, true);
+	DedicatedContentManifestSha256 digest{};
+	Check(ComputeDedicatedContentManifestFromVfs(
+			fileSystem, digest, nullptr, older) ==
+		DedicatedContentManifestError::None, message);
+	return digest;
+}
+
+void TestRealVfsOperatingSystemFilesAreNotContent()
+{
+	TemporaryRoot temporary;
+	const std::filesystem::path base = temporary.path() / "base";
+	const std::filesystem::path writable = temporary.path() / "campaign";
+	std::filesystem::create_directory(base);
+	std::filesystem::create_directory(writable);
+	WriteNative(base / "Ja2_Options.INI", "options");
+	WriteNative(base / "Maps" / "A9.dat", "sector");
+	WriteNative(base / "Sounds" / ".45 ACP", "shot");
+	const DedicatedContentManifestSha256 clean = FreshlyMountedDigest(
+		base, writable, "an install without system files computes");
+
+	WriteNative(base / ".DS_Store", "finder");
+	WriteNative(base / "Maps" / ".ds_store", "finder in a folder");
+	WriteNative(base / "Maps" / "Thumbs.db", "explorer");
+	WriteNative(base / "Maps" / "._A9.dat", "copied to another disk");
+	WriteNative(base / "Sounds" / "THUMBS.DB", "explorer");
+	WriteNative(base / "Sounds" / "Desktop.ini", "explorer");
+	DedicatedContentManifestSha256 older{};
+	Check(FreshlyMountedDigest(base, writable,
+			"an install with system files computes", &older) == clean,
+		"files the system drops into any folder are not game content");
+	Check(older != clean && older != DedicatedContentManifestSha256{},
+		"a campaign from an older build can still be recognized");
+
+	WriteNative(writable / ".DS_Store", "finder in the campaign's folder");
+	Check(FreshlyMountedDigest(base, writable,
+			"a system file in both places is no writable shadow") == clean,
+		"a system file in the campaign's own folder changes nothing");
+
+	WriteNative(base / "Sounds" / ".45 ACP", "another shot");
+	const DedicatedContentManifestSha256 changedDotFile = FreshlyMountedDigest(
+		base, writable, "an install with a changed sound computes");
+	Check(changedDotFile != clean,
+		"another name with a leading dot is still content");
+	WriteNative(base / "Sounds" / ".45 ACP", "shot");
+	WriteNative(base / "Maps" / "A9.dat", "changed sector");
+	Check(FreshlyMountedDigest(base, writable,
+			"an install with a changed map computes") != clean,
+		"a changed ordinary file still changes the digest");
+	WriteNative(base / "Maps" / "A9.dat", "sector");
+	WriteNative(base / "Thumbs.db.txt", "a player's file");
+	Check(FreshlyMountedDigest(base, writable,
+			"an install with an added file computes") != clean,
+		"only the exact names are left out");
+}
 }
 
 int main()
 {
 	TestCanonicalAlgorithmAndGoldenDigest();
+	TestTheDigestOlderBuildsMade();
+	TestFoldersForTwoPeopleToCompare();
 	TestFailClosedInputsAndStreams();
 	TestRealVfsReadOnlyOverlay();
 	TestRealVfsWritableShadowFailsClosed();
 	TestRealVfsExclusiveRuntimeNamespacesAreNotContent();
 	TestRealVfsExactRuntimeFileExclusionIsNarrow();
+	TestRealVfsOperatingSystemFilesAreNotContent();
 	std::puts("dedicated content manifest tests passed");
 	return 0;
 }

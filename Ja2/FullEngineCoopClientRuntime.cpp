@@ -27,6 +27,7 @@
 #include <new>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -586,6 +587,7 @@ struct FullEngineCoopClientRuntime::Impl
 			CoopSession::FullEngineCoopClientTransportConnectResult::Success;
 	MonotonicClock::time_point reconnectAt{};
 	CoopSession::CoopMessageHistory messageHistory;
+	CoopSession::CoopConversationWatch conversationWatch;
 	FullEngineCoopClientLocalMessages localMessages;
 	FullEngineCoopClientTacticalReadyMarker tacticalReadyMarker;
 	FullEngineCoopClientPresentationMapPlanBinding presentationMap;
@@ -795,8 +797,9 @@ bool FullEngineCoopClientRuntime::captureContentManifestAfterPackageMount()
 	}
 	vfs::CVirtualFileSystem* const fileSystem = getVFS();
 	DedicatedContentManifestSha256 content{};
+	std::vector<DedicatedContentManifestFolder> folders;
 	const DedicatedContentManifestError manifestResult = fileSystem
-		? ComputeDedicatedContentManifestFromVfs(*fileSystem, content)
+		? ComputeDedicatedContentManifestFromVfs(*fileSystem, content, &folders)
 		: DedicatedContentManifestError::SourceFailure;
 	if (manifestResult != DedicatedContentManifestError::None)
 	{
@@ -810,6 +813,13 @@ bool FullEngineCoopClientRuntime::captureContentManifestAfterPackageMount()
 	}
 	if (content != impl_->descriptor.contentManifestSha256)
 	{
+		std::fprintf(stderr,
+			"%s[co-op client] the server has other game files (check %s); compare "
+			"this list with the one its terminal showed when it started\n",
+			DescribeDedicatedContentManifest(
+				"[co-op client]", content, folders).c_str(),
+			DedicatedContentManifestShortDigest(
+				impl_->descriptor.contentManifestSha256).data());
 		impl_->fail(FullEngineCoopClientRuntimeError::CompatibilityMismatch,
 			"content-manifest.compare", "installed content differs from server");
 		return false;
@@ -978,6 +988,8 @@ void FullEngineCoopClientRuntime::pumpAfterCommittedFrame() noexcept
 	live.transport.poll();
 	if (const auto* log = live.client.messageLog())
 		(void)impl_->messageHistory.merge(*log, FullEngineCoopClientMessageClock());
+	if (const auto* conversation = live.client.conversation())
+		impl_->conversationWatch.observe(*conversation, MonotonicClock::now());
 
 	impl_->commitPendingFailure();
 	if (!impl_->lifecycle.failed() && live.client.sessionEpoch() != 0 &&
@@ -1334,16 +1346,17 @@ std::uint64_t FullEngineCoopClientMessageClock() noexcept
 		MonotonicClock::now().time_since_epoch()).count());
 }
 
-bool FullEngineCoopClientRuntime::conversationAnswerable(const CoopSession::CoopConversation& conversation) const noexcept
+CoopSession::CoopConversationUse FullEngineCoopClientRuntime::conversationUse(
+	const CoopSession::CoopConversation& conversation) const noexcept
 {
-	if (!conversation.conversation || !campaignReady() || failed()) return false;
+	// Every answer, also Done, is sent for one of this player's own mercs.
+	if (!conversation.conversation || !campaignReady() || failed() ||
+		impl_->composition->client.assignedActorCount() == 0)
+		return CoopSession::CoopConversationUse::None;
 	const auto& client = impl_->composition->client;
-	// A scripted NPC-to-NPC scene has no player party: any player may close it.
-	if (conversation.npcSource) return client.assignedActorCount() != 0;
-	if (!CoopSession::IsZero(conversation.initiator)) return conversation.initiator == client.peerIdentity();
-	for (std::size_t i = 0; i < client.assignedActorCount(); ++i)
-		if (client.assignedActor(i) == conversation.merc) return true;
-	return false;
+	return CoopSession::CoopConversationUseFor(conversation.initiator, conversation.npcSource, client.peerIdentity(),
+		client.isActorAssigned(conversation.merc),
+		impl_->conversationWatch.unanswered(conversation, MonotonicClock::now()));
 }
 
 bool FullEngineCoopClientRuntime::conversationNpcNickname(const CoopSession::CoopConversation& conversation,

@@ -4951,8 +4951,9 @@ Installed evidence:
     boxing. This is a stopgap until the conversation carries yes/no answers
     (10.9). Until then the hospital cannot be used in co-op, but it no longer
     stalls the campaign.
-- One-shot story choices (the lie prompt, Krott, marrying Daryl) and any
-  unknown box are not answered. The server logs "native dialog requires
+- The lie prompt and any unknown box are not answered (Krott's and Daryl's
+  were not either until 2026-12-22; see "The server stopped when Sergeant
+  Krott or Daryl asked" below). The server logs "native dialog requires
   handling" and the runtime fails by name: `campaign.native-prompt ... has no
   co-op answer`. A box dropped because another is open is also named.
 - Answered boxes log "[dedicated] native prompt answered OK|YES|NO (kind):
@@ -9613,8 +9614,10 @@ server's conversation is open:
   below it, else left, else above, else right, worked out for each line.
 - **Who may use it.** The player who may answer (the initiator, or the
   merc's owner when native gameplay opened the conversation) gets the rows
-  and Done once the line is spoken. The other player sees stock's busy look
-  the whole time, so nothing looks clickable, and no new words were added.
+  and Done once the line is spoken. The other player sees stock's busy look,
+  so nothing looks clickable, and no new words were added; after 60 seconds
+  without an answer Done works for them too (see "A talk panel that nobody
+  could close").
   In an NPC-to-NPC scene the rows stay shaded (the server accepts only
   leaving there) and Done works for every player with mercs.
 - **Input.** While a conversation is open the panel takes every key and
@@ -13403,9 +13406,12 @@ Each merc of the fight fixture's squad carries a locksmith's kit, and the test p
 did not open (stock refuses the pick to a merc without a kit; the player then goes back to the boot). The stock
 door menu's pick is proven on the server by `full_engine_coop_installed_door_actions.py`.
 
-Known small hitch, not fixed: once or twice in a fight a merc readies a weapon at the start of a battle (or after
-a shot) and stock's before-shot interrupt (`BEFORESHOT_INTERRUPT`) or a movement interrupt stays pending; the
-server settles it after 3 seconds ("interrupt left pending"), and in those seconds the players' orders are refused.
+A small hitch of these fights, explained since: once or twice in a fight stock's before-shot interrupt
+(`BEFORESHOT_INTERRUPT`) stayed pending and the players' orders were refused until the server settled it after 3
+seconds ("interrupt left pending"). It came from a prone merc who had to turn to shoot: see "A prone merc who had to
+turn to shoot held up both players" below. A movement interrupt could be left too, by a merc who collapses in mid-step;
+the server now settles that one at once (see "A merc who goes down in mid-step no longer holds up the players for 3
+seconds" below).
 
 ### A merc who bled to death stopped the server
 
@@ -13544,9 +13550,172 @@ smoke starts its first client before the server.
 An action raises an interrupt that stock resolves when the action ends. A merc who collapses or is badly hurt halfway
 never gets there, and the server's safety net only settled it after 3 seconds. It now settles it at once
 (`IsJa2PendingInterruptActorOut`); a merc on their feet still gets the 3 seconds. The log line now also names the
-merc's animation and action points: an interrupt before a shot (kind 5) has been left pending too, cause not known yet.
+merc's animation and action points: an interrupt before a shot (kind 5) has been left pending too. Its
+cause and its fix are in "A prone merc who had to turn to shoot held up both players" below.
 All saved battle logs together hold 5 of the first kind and 11 of the second; the logs read of the second show it just
 after the merc's own shot has hit.
 
 Test: `native_coop_remote_attack_completion`. Two battles fought after the change (D2, H13) were won, but neither
 case came up in them.
+
+### An ordinary save could be refused the next day
+
+The server saved the campaign, stopped cleanly, and refused the same save at the next start: "starter campaign state
+rejected: ineligible", exit 2. It happened with everybody on an assignment, with a doctor, a patient, a trainer or a dead
+merc at home while the squad travelled or a hire was on the way, with everybody dead, with nobody hired, and with prisoners
+of a later capture. The resume let only rosters through that it could prove in full, and the stop never asked. Builds up to
+alpha5 have this; the save itself is intact, and a newer server resumes it.
+
+A running campaign is never refused for its roster now. What the strict checks do not cover
+(`EstablishedUnprovenCold`) resumes like a travelling squad: paused on the map, no sector entered by itself. The server
+prints the counts ("resumed paused on the map: mercs=4; in a squad=3; ..."). Still refused: a brand-new campaign that
+contradicts itself, a save with a sector loaded that is not a battle, and a damaged list of people or events.
+
+Tests: `dedicated_coop_mission_bootstrap` (every one of these states), `ja2_headless_dedicated_coop_resume_classifier`,
+`native_coop_pending_hire_death`. Installed: `full_engine_coop_installed_duty_resume.py`, with one merc training and the
+others on the road, and with `--everybody` training.
+
+### A hidden .DS_Store file kept a player out
+
+Every file under `Data` and `Data-1.13` counted as game content, also the ones the operating system puts there by
+itself: Finder writes `.DS_Store` into a folder somebody opens, Explorer may add `Thumbs.db` and `desktop.ini`, and a
+Mac that copies to some other disks adds a `._` file next to each file. Two players with the same game then had
+different digests, and the client ended with "SGP startup rejected by co-op installed content manifest": the reason it
+recorded ("installed content differs from server") was never printed, nor which file. The
+campaign keeps the digest it was started with, so a server whose `.DS_Store` had changed since then refused to resume
+it. The probes never showed this, because all their processes share one install.
+
+These files (the three names and `._*`, in any folder and any case) are now left out of the digest, on the server and
+on the client alike (`IsOperatingSystemFile` in `Ja2/DedicatedContentManifest.cpp`), and one in the campaign's own
+profile folder is no writable shadow either. Other names with a leading dot count as before: the game has sound
+folders called `.45 ACP`. The manifest's schema number stays, so a campaign from an install without such files goes on.
+
+A refusal for other game files can now be sorted out by two people. The manifest also keeps, for each top-level folder,
+the number of files and a digest of their paths and bytes, from the files it reads anyway. The server prints this list
+once, when it starts: the client compares and refuses by itself, so the server never hears of it. A client prints its
+own list only when it is refused, with the server's total check, which it has from the server's first answer. Nothing
+changes on the wire.
+
+**Campaigns from older builds** that were started with such files have them in their digest. The server makes that older
+digest in the same pass over the files, and a resume that finds neither today's digest nor another campaign tries it
+once (`DedicatedCampaignBoot::openCampaign`). The campaign then keeps its older digest and the server says so; it goes
+on as long as those files stay as they are, which was the rule before. A new campaign never takes the older digest, and
+clients hear only today's. A client's stored seat no longer has to match in this digest, only in the campaign: the
+client has just compared its own game files with the server's, and the seat of an earlier server is discarded anyway.
+
+The same files in a player's own co-op folder refused that player at the next start ("client-state.prepare"), because
+anything unknown there does. They are skipped there too now (`Ja2/OperatingSystemFiles.h` holds the one list).
+
+Files the game writes itself do not get into the digest, so nothing changed there: the game writes through its
+writable profile, whose bytes are never hashed and which both co-op modes replace with a private one, the exclusive
+folders (`Temp`, `ShadeTables`, the saved games) and the two root logs were left out already, and the logs it writes
+without the profile land beside `Data`, not in it. In the test Mac's install, in use since April, the only files under
+`Data` and `Data-1.13` newer than the installation are four `.DS_Store` files.
+
+Tests: `dedicated_content_manifest` (a real folder tree with and without these files has one digest, also with one in
+the campaign's folder; a changed map, a changed `.45 ACP` and a `Thumbs.db.txt` still change it; the list per folder,
+its text, that a changed file shows in its own folder only, and the older digest); `dedicated_campaign_boot` (a campaign
+with the older digest goes on, other game files are refused); `full_engine_coop_client_campaign_scratch`. Installed:
+`full_engine_coop_installed_duty_resume.py --earlier-build DIR` plays the first evening with an older build on an
+install with `.DS_Store` files and goes on with this one. Not tested: two installs that differ, and the lists in two
+real terminals.
+
+### The server stopped when Sergeant Krott or Daryl asked, and said no to everybody else in silence
+
+Two story boxes had no answer in the table of 10.2, so each ended the session for both players with
+`campaign.native-prompt`: "Spare Krott?" in Alma and "Agree to marry ...?" when Daryl meets a woman. All other
+requests (a paid recruit, an escort, the hospital, boxing, Angel's vest, Dave's vehicle, Waldo's repairs) were declined
+and only the server's log said so: the players saw the person react as if they had said no, or, for an escort, saw
+nothing happen.
+
+- Krott's box is answered YES. In the installed `121.NPC` he offers "a proposition" for his life. YES runs his record 7
+  ("It is a deal"): he fetches the rocket rifle from the cabinet and gives it to the merc. NO runs record 6, which sets
+  the fact that makes him keep the rifle and turn hostile (record 11, `NPC_ACTION_BECOME_ENEMY`). YES costs nothing.
+- Daryl's box is answered NO: YES takes the woman off the team. He does not ask her again.
+- For every request it declines the server writes one line in the message history of both players, once per box, with
+  the person's name and stock's own question: `Not possible in co-op yet, so the server said no to Darren: "You want to
+  fight?"`. For Krott the line says what was agreed. Notices and boxes answered YES or OK for other reasons give none.
+- The lie to the queen (asked only in her interrogation, a scene co-op skips) and any unknown box still stop the server
+  by name.
+
+Tests: `native_coop_native_prompts` runs the real table and the real message history: both answers, one line per declined
+request, none for a notice, and the lie prompt still failing by name. Negative control: without
+`case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:` Daryl's check fails. Not tested: neither scene was played on the installed
+game, so Krott's walk to the cabinet and his gift on the co-op server are read from the code and the data only.
+
+### A head miner's warning took the players out of their sector
+
+When a mine is running out or creatures attack it, stock switches to the map to flash the mine while its head miner
+speaks (`HandleMinerEvent`). On the co-op server the sector stayed loaded behind the map, as after a merc's "enter
+the map" line once: the players' return never finished, and stopping the server lost everything since the last
+checkpoint. With a sector loaded the server now takes stock's other branch, "stay in
+tactical": the miner says the same words, which reach both players in the message history, and nobody leaves. On the
+campaign map, on a server without a loaded sector and in single player nothing changed.
+
+Tests: `native_coop_head_miner` calls the stock function in all four cases and looks at the queued words and the screen
+switch. Negative control: with `if ( fForceMapscreen )` as before the first case fails. Not tested: no installed probe
+has a mine run low while a squad is in a sector. The same switch in `InitPreBattleInterface` is not touched here.
+
+### A prone merc who had to turn to shoot held up both players
+
+A merc who lies prone and shoots at something to the side gets up, turns, lies down again and fires. Now and then the
+players' orders were then refused for 3 seconds ("interrupt left pending ... kind=5", 11 times in the saved battle
+logs). Raising a weapon before an enemy's eyes raises stock's before-shot interrupt, and the script that raises it
+resolves it (animation code 498), except one: `READY_RIFLE_PRONE` has no 498. When an enemy still sees the shot, the
+shot's own interrupt takes its place and the end of the attack resolves that. An enemy at the edge of sight loses the
+merc as they lie flat, and then the first one stayed.
+
+Stock leaves it lying in single player too. It grants nobody an interrupt at the end of that attack, and it refuses no
+order for it: the next interrupt overwrites it, a later shot in the same turn uses it up, or the change of turn clears
+it. In co-op a pending interrupt holds every order. So the co-op server drops it at the end of the attack and does not
+resolve it, which would give the enemy an interrupt that stock does not give there. What the enemy saw of the merc
+stays counted towards their next one, as in stock. It is dropped only where its own action can resolve it no more
+(`DropJa2StrandedBeforeShotInterrupt`): when the merc whose attack ended raised it, or when the merc who did is in
+`READY_RIFLE_PRONE`. A merc who raises a weapon standing or crouched, say after a teammate's bullet hit them while they
+aimed, keeps theirs for the 498 to come. Single player is unchanged.
+
+By the code this also covers a gun that jams on such a shot, which leaves the same interrupt with the enemy still
+watching. A shot called off between the raising of the weapon and the first round is still left to the 3 seconds.
+
+Tests: `native_coop_remote_attack_completion --attack-lifecycle` (a prone shot nobody sees, the state a jam leaves
+behind, a prone merc the shot hit; and what has to stay: another merc's and the shooter's own while a 498 is still to
+come, and single player's). Not tested: the installed game, and a real jam. That the enemy loses sight just before the shot is read from the code and the distances
+in the logs (20 to 27 tiles in nine of the ten cases measured; one at 13 is not explained by that alone), and no saved
+log shows the jam.
+
+### A talk panel that nobody could close
+
+An open talk panel holds the whole game, as in stock, so somebody must always be able to close it. Three ways it could
+stay open for good, all found by reading the code:
+- **Barry talks.** The server refused every answer of the merc with profile 0, also Done: the command check took
+  profile 0 for "nobody". Stock's "nobody" is 200 (`NO_PROFILE`), and the check now uses that. The client, the wire
+  format, the published panel and hiring already took profile 0 for a real merc.
+- **The player who opened it is gone or away.** Only that player could use the panel, even after their mercs were lent
+  out. The server now forgets the opener when they go offline, so the panel is for whoever commands its merc: the other
+  player after the usual 45 seconds. An opener who is here but does nothing for 60 seconds after the last line keeps the
+  panel, but the other player's Done now works too (only Done, with one of their own mercs). An opener whose merc went
+  down or was handed over can still leave.
+- **The panel opens or stays open outside the players' turn.** Every answer waited for the players' turn, and an
+  enemy's turn can itself wait for the panel (stock's AI holds some people while it is open). Leaving the published
+  panel is now accepted in the enemies' turn, during an attack and in an interrupt; every other answer is refused there
+  as before, and a shared box still comes first. Stock's Done takes down the panel, frees the NPC and touches neither
+  the turn, the interrupt nor the attack count; `HandleDialogue` gives the screen back to the enemies' turn by itself.
+
+Nothing changed on the wire. The server and the client use one rule (`CoopConversationUseFor`) and each times the 60
+seconds from the panel's last change (`CoopConversationWatch`). The client's time starts when that change arrives, so it
+does not offer a Done the server would still refuse. An answer that changes nothing on the panel does not start the
+time again.
+
+Left as is: a panel whose two parties are the same NPC (stock's `HandleNPCTrigger` when no merc is near) is not
+published, so no player can close it. Closing needs one conscious merc of one's own in the sector. A player alone on the
+server whose own shot waits for the enemy's interrupt that opened the panel cannot close it.
+
+A shot of a player that waits for an enemy's interrupt to end does not hold up Done either (`sharedBoxPending`).
+
+Tests: `coop_conversation` (who may use the panel, the 60 seconds), `dedicated_coop_tactical_host` (leaving in the
+enemies' turn, under fire and in an interrupt, and nothing else there), `native_coop_move_preflight` (Barry, the opener
+offline or idle, stock's Done run in the enemies' turn), `simulation_command_world_object_model` (profile 0 in the
+command and its journal). Installed: `full_engine_coop_installed_talk_abandoned.py`. With the opener idle the other
+player's Done works after 60 seconds (never in the build before); with the opener killed, the other player gets the
+talk after 45 seconds and an answer. Not tested: taking down a real panel in an enemy's turn, and Barry in the
+installed game.
