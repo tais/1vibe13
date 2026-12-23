@@ -446,6 +446,12 @@ void FullEngineCoopClientTransport::HandleExitGrids(
 	QueueFromCallback(message, context, InboundKind::ExitGrids);
 }
 
+void FullEngineCoopClientTransport::HandleRevealedRooms(
+	ja2::mp::net::SdlNetMessage* message, void* context)
+{
+	QueueFromCallback(message, context, InboundKind::RevealedRooms);
+}
+
 void FullEngineCoopClientTransport::HandleTacticalPreviewResult(
 	ja2::mp::net::SdlNetMessage* message, void* context)
 {
@@ -688,6 +694,8 @@ FullEngineCoopClientResult FullEngineCoopClientTransport::deliver(
 			return client_->receiveMessageLog(message.bytes.data(), message.size);
 		case InboundKind::ExitGrids:
 			return client_->receiveExitGrids(message.bytes.data(), message.size);
+		case InboundKind::RevealedRooms:
+			return client_->receiveRevealedRooms(message.bytes.data(), message.size);
 		case InboundKind::TacticalPreviewResult:
 			return client_->receiveTacticalPreviewResult(message.bytes.data(), message.size);
 		case InboundKind::TravelPreviewResult:
@@ -839,6 +847,8 @@ bool FullEngineCoopClientTransport::registerMessages() noexcept
 				&FullEngineCoopClientTransport::HandleMessageLog, this) &&
 			transport_->RegisterMessage(CoopExitGridsMessageName,
 				&FullEngineCoopClientTransport::HandleExitGrids, this) &&
+			transport_->RegisterMessage(CoopRevealedRoomsMessageName,
+				&FullEngineCoopClientTransport::HandleRevealedRooms, this) &&
 			transport_->RegisterMessage(CoopTacticalPreviewResultMessageName,
 				&FullEngineCoopClientTransport::HandleTacticalPreviewResult, this) &&
 			transport_->RegisterMessage(CoopCampaignTravelPreviewResultMessageName,
@@ -906,6 +916,9 @@ bool FullEngineCoopClientTransport::validInbound(
 		case InboundKind::ExitGrids:
 			return size >= CoopExitGridsHeaderWireSize && size <= MaximumCoopExitGridsWireSize &&
 				(size - CoopExitGridsHeaderWireSize) % CoopExitGridsEntryWireSize == 0;
+		case InboundKind::RevealedRooms:
+			return size >= CoopRevealedRoomsHeaderWireSize && size <= MaximumCoopRevealedRoomsWireSize &&
+				(size - CoopRevealedRoomsHeaderWireSize) % CoopRevealedRoomsEntryWireSize == 0;
 		case InboundKind::TacticalPreviewResult:
 			return size == CoopTacticalPreviewResultWireSize;
 		case InboundKind::TravelPreviewResult:

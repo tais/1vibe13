@@ -80,7 +80,6 @@ BOOLEAN InAHiddenRoom( INT32 sGridNo, UINT16 *pusRoomNo )
 }
 
 
-// @@ATECLIP TO WORLD!
 void SetRecalculateWireFrameFlagRadius(INT16 sX, INT16 sY, INT16 sRadius)
 {
 	INT16 sCountX, sCountY;
@@ -91,6 +90,10 @@ void SetRecalculateWireFrameFlagRadius(INT16 sX, INT16 sY, INT16 sRadius)
 		for(sCountX=sX-sRadius; sCountX < (sX+sRadius+2); sCountX++)
 		{
 			uiTile=MAPROWCOLTOPOS(sCountY, sCountX);
+
+			// a room beside the map's edge reaches over it
+			if ( uiTile >= (UINT32)WORLD_MAX )
+				continue;
 
 			gpWorldLevelData[uiTile].uiFlags |= MAPELEMENT_RECALCULATE_WIREFRAMES;
 

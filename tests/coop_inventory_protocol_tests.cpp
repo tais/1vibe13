@@ -238,7 +238,7 @@ void TestGroundItems()
 		else if (mutation == 3) bad[71] = 1;
 		else if (mutation == 4) bad[70] = 0;
 		else if (mutation == 5) for (std::size_t i = 132; i < 136; ++i) bad[i] = 0;
-		else if (mutation == 6) bad[145] = 1;
+		else if (mutation == 6) bad[145] = 5;
 		else bad.push_back(0);
 		decoded = original;
 		CHECK(DecodeCoopOwnerInventorySnapshot(bad.data(), bad.size(), decoded) == CoopInventoryCodecResult::Invalid &&
@@ -256,6 +256,92 @@ void TestGroundItems()
 		else ++changed.groundItems[0].summary.resourceTotal;
 		CHECK(changed != original, "same-revision equality includes ground location, identity and contents");
 	}
+}
+
+// Items beside the merc on a table or in an open container, and markers above
+// the floor: they fit into bytes that were always zero before.
+void TestLootOnFurniture()
+{
+	auto original = Snapshot();
+	original.groundGrid = 20 * 160 + 20;
+	original.groundLevel = 1;
+	original.groundItems = {{{0x08070605, 0x0c0b0a09},
+		{0, 45, 2, 93, CoopInventorySlotSupport::OrdinarySwappable,
+			CoopInventoryStatusKind::MedicalKitPoints, 170}}};
+	std::vector<std::uint8_t> bytes;
+	const std::array<std::int32_t, 5> tiles{{20 * 160 + 20, 19 * 160 + 20, 20 * 160 + 21, 21 * 160 + 20, 20 * 160 + 19}};
+	for (std::uint8_t reach = 0; reach < 5; ++reach)
+	{
+		auto item = original;
+		item.groundItems[0].reach = static_cast<CoopGroundReach>(reach);
+		CoopOwnerInventorySnapshot decoded;
+		CHECK(EncodeCoopOwnerInventorySnapshot(item, bytes) == CoopInventoryCodecResult::Success && bytes.size() == 152 &&
+			bytes[145] == reach && bytes[146] == 0 && bytes[147] == 0 &&
+			DecodeCoopOwnerInventorySnapshot(bytes.data(), bytes.size(), decoded) == CoopInventoryCodecResult::Success &&
+			decoded == item && (decoded == original) == (reach == 0) && IsValidCoopNearbyLootGeometry(decoded, 160, 160) &&
+			CoopGroundReachGrid(item.groundGrid, item.groundItems[0].reach, 160, 160) == tiles[reach],
+			"every side a merc can take an item from travels in the item's own record");
+	}
+	for (const std::size_t offset : {std::size_t(145), std::size_t(146), std::size_t(147)})
+	{
+		auto bad = bytes;
+		bad[offset] = offset == 145 ? 5 : 1;
+		auto decoded = original;
+		CHECK(DecodeCoopOwnerInventorySnapshot(bad.data(), bad.size(), decoded) == CoopInventoryCodecResult::Invalid &&
+			decoded == original, "an unknown side and the bytes still spare are refused");
+	}
+	// The first merc slot's record starts after the header.
+	auto slotBytes = bytes;
+	slotBytes[CoopOwnerInventoryHeaderWireSize + 9] = 1;
+	auto untouched = original;
+	CHECK(DecodeCoopOwnerInventorySnapshot(slotBytes.data(), slotBytes.size(), untouched) ==
+		CoopInventoryCodecResult::Invalid && untouched == original, "what a merc carries lies on no side");
+	auto unknown = original;
+	unknown.groundItems[0].reach = static_cast<CoopGroundReach>(5);
+	CHECK(!IsValidCoopGroundItems(unknown) &&
+		EncodeCoopOwnerInventorySnapshot(unknown, bytes) == CoopInventoryCodecResult::Invalid, "nor is an unknown side sent");
+	CHECK(CoopGroundReachGrid(5, CoopGroundReach::North, 160, 160) == -1 &&
+		CoopGroundReachGrid(319, CoopGroundReach::East, 160, 160) == -1 &&
+		CoopGroundReachGrid(159 * 160 + 3, CoopGroundReach::South, 160, 160) == -1 &&
+		CoopGroundReachGrid(320, CoopGroundReach::West, 160, 160) == -1 &&
+		CoopGroundReachGrid(160 * 160, CoopGroundReach::OwnTile, 160, 160) == -1 &&
+		CoopGroundReachGrid(-1, CoopGroundReach::East, 160, 160) == -1 &&
+		CoopGroundReachGrid(5, static_cast<CoopGroundReach>(5), 160, 160) == -1, "no side reaches over the edge of the map");
+	auto edge = original;
+	edge.groundGrid = 5;
+	edge.groundItems[0].reach = CoopGroundReach::North;
+	CHECK(!IsValidCoopNearbyLootGeometry(edge, 160, 160), "an item beyond the edge is refused");
+
+	auto marked = Snapshot();
+	marked.groundGrid = 20 * 160 + 20;
+	marked.groundLevel = 0;
+	for (std::uint8_t flags = 0; flags < 32; ++flags)
+	{
+		marked.nearbyLoot = {{20 * 160 + 21, 0, (flags & 1) != 0, static_cast<std::uint8_t>(flags >> 1 & 7), (flags & 16) != 0}};
+		const bool valid = (flags >> 1 & 7) <= MaximumCoopLootHeight;
+		CoopOwnerInventorySnapshot decoded;
+		CHECK(EncodeCoopOwnerInventorySnapshot(marked, bytes) ==
+			(valid ? CoopInventoryCodecResult::Success : CoopInventoryCodecResult::Invalid), "a marker has five heights");
+		if (valid)
+			CHECK(bytes.size() == 134 && bytes[133] == flags &&
+				DecodeCoopOwnerInventorySnapshot(bytes.data(), bytes.size(), decoded) == CoopInventoryCodecResult::Success &&
+				decoded == marked, "a marker's medkit, height and container travel in its last byte");
+	}
+	for (const std::uint8_t flags : {std::uint8_t(10), std::uint8_t(15), std::uint8_t(26), std::uint8_t(32), std::uint8_t(255)})
+	{
+		auto bad = bytes;
+		bad[133] = flags;
+		auto decoded = original;
+		CHECK(DecodeCoopOwnerInventorySnapshot(bad.data(), bad.size(), decoded) == CoopInventoryCodecResult::Invalid &&
+			decoded == original, "a sixth height and unknown marker bits are refused");
+	}
+	marked.nearbyLoot = {{20 * 160 + 21, 0, false, 2, true}};
+	auto changed = marked;
+	changed.nearbyLoot[0].height = 1;
+	CHECK(changed != marked, "a marker's height takes part in replacement equality");
+	changed = marked;
+	changed.nearbyLoot[0].inContainer = false;
+	CHECK(changed != marked, "and so does its container");
 }
 
 void TestNearbyLootMarkers()
@@ -299,7 +385,7 @@ void TestNearbyLootMarkers()
 			"nearby scope/floor/order/cap/truncation errors reject transactionally");
 	}
 	for (std::size_t offset : {std::size_t(73), std::size_t(74), std::size_t(75), std::size_t(76),
-		std::size_t(77), std::size_t(78), std::size_t(79), std::size_t(132), std::size_t(133)})
+		std::size_t(77), std::size_t(78), std::size_t(79), std::size_t(132)})
 	{
 		auto bad = bytes;
 		bad[offset] = 2;
@@ -307,6 +393,7 @@ void TestNearbyLootMarkers()
 		CHECK(DecodeCoopOwnerInventorySnapshot(bad.data(), bad.size(), decoded) == CoopInventoryCodecResult::Invalid &&
 			decoded == original, "nearby wire count, flags, reserved bytes and marker floor/medical flag are canonical");
 	}
+	TestLootOnFurniture();
 	auto changed = original;
 	changed.nearbyLoot[0].hasMedicalKit = false;
 	CHECK(changed != original, "medical marker state participates in replacement equality");

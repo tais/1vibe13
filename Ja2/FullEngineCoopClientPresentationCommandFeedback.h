@@ -165,7 +165,8 @@ enum class FullEngineCoopClientReceiptStockLine : std::uint8_t
 {
 	None,
 	NotEnoughPoints,   // TacticalStr[NOT_ENOUGH_APS_STR]
-	NoStanceChange     // TacticalStr[CANNOT_STANCE_CHANGE_STR], the merc's name
+	NoStanceChange,    // TacticalStr[CANNOT_STANCE_CHANGE_STR], the merc's name
+	NoPath             // TacticalStr[NO_PATH]: a walk to loot nobody can get beside
 };
 
 struct FullEngineCoopClientReceiptLaneLine
@@ -189,10 +190,12 @@ struct FullEngineCoopClientReceiptLaneLine
 // Discarded receipts, sync and server-internal reasons, DoorLocked (stock's
 // door menu answers it), an ended session, and a refusal already shown. The
 // words are the strip's (ReasonText); plainer ones come with the i18n tables.
+// `lootWalk` is the command of the last walk to loot (0 for none): refused by
+// the game itself, it means that nobody can stand where it is taken from.
 bool BuildFullEngineCoopClientReceiptLaneLine(
 	const CoopSession::CoopTacticalStateIdentity& current, bool hasReceipt,
 	const CoopSession::CoopTacticalIntentReceipt& receipt,
-	const FullEngineCoopClientReceiptLaneMark& shown,
+	const FullEngineCoopClientReceiptLaneMark& shown, std::uint64_t lootWalk,
 	FullEngineCoopClientReceiptLaneLine& output) noexcept;
 
 #endif

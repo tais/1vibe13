@@ -16,8 +16,10 @@ class FullEngineCoopClientItemHover
 public:
 	static constexpr std::uint64_t RestMs = 1500;
 
-	// The pool under the mouse this frame (-1 for none); true while the hand shows.
-	bool update(std::uint64_t world, std::int32_t grid, std::uint64_t now) noexcept
+	// The pool under the mouse this frame (-1 for none); true while the hand
+	// shows. On furniture and in open containers it shows at once: to stock those
+	// are interactive tiles, not terrain.
+	bool update(std::uint64_t world, std::int32_t grid, std::uint64_t now, bool furniture = false) noexcept
 	{
 		if (grid < 0)
 		{
@@ -29,10 +31,10 @@ public:
 			world_ = world;
 			grid_ = grid;
 			since_ = now;
-			hand_ = false;
-			return false;
+			hand_ = furniture;
+			return hand_;
 		}
-		hand_ = now - since_ > RestMs;
+		hand_ = furniture || now - since_ > RestMs;
 		return hand_;
 	}
 	// The hand shows over this pool (the click there is stock's hand click).
@@ -51,8 +53,9 @@ private:
 // The hand click on that pool (11.23; Handle Items.cpp, SoldierPickupItem):
 // stock walks the merc to the pool with a pending MERC_PICKUPITEM and picks
 // the item up on arrival. Here the click is an ordinary move to the pool's
-// tile. Once that move is applied and the merc who walked has stood still on
-// the tile for a moment with items at his feet, the Screen sends stock's hand
+// tile (the authority walks him beside a table or an open container). Once that
+// move is applied and the merc who walked has stood still for a moment where he
+// can take the items, the Screen sends stock's hand
 // click there (the top item, placed by the authority as stock's
 // AutoPlaceObject does; 11.16), once. Another command, another selection,
 // another world, a refused move or a stop short of the pool (given up after
@@ -74,7 +77,7 @@ public:
 		Answer move = Answer::None;
 		bool mercPresent = false;       // the merc who walked, active in the sector
 		std::int32_t mercGrid = -1;
-		bool goalAtFeet = false;        // the goal at the merc's feet: items in the private view (an exit tile: 11.26)
+		bool goalReached = false;       // items there in the private view he can take; on the exit tile (11.26)
 	};
 
 	void arm(std::uint64_t world, TacticalEntityId merc, std::int32_t grid, std::uint64_t command) noexcept
@@ -124,7 +127,7 @@ public:
 			return false;
 		}
 		if (now - stillSince_ < StillMs) return false;
-		if (seen.mercGrid != grid_ || !seen.goalAtFeet)
+		if (!seen.goalReached)
 		{
 			// He stopped short of the pool (no points left, a halt), or the
 			// items went: the wait ends after a while.

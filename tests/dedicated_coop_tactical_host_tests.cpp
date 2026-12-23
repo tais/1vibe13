@@ -102,7 +102,7 @@ public:
 		lastMoveExitGrid = exitGridPath;
 		if (moveRouteActive || moveSpecialAnimationActive ||
 			!moveFirstStepAffordable ||
-			!movePreparationSucceeds)
+			!movePreparationSucceeds || destinationGrid == blockedMoveGrid)
 			return false;
 		return true;
 	}
@@ -158,6 +158,17 @@ public:
 		command = BeginFirstAidCommand{actor, target, 7, 3, 1000, 1001,
 			0, 2, 1, 1, 99, 17, 10};
 		return true;
+	}
+	DedicatedCoopLootApproach prepareLootApproach(TacticalEntityId actor, std::int32_t lootGrid,
+		std::uint16_t movementMode, MoveToGridCommand& command) const noexcept override
+	{
+		++lootApproachCalls;
+		lastLootApproachGrid = lootGrid;
+		if (lootApproachAnswer == DedicatedCoopLootApproach::Ready)
+			command = MoveToGridCommand{actor, lootActionGrid, movementMode, false, false,
+				SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
+				TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
+		return lootApproachAnswer;
 	}
 	bool prepareFirstAidApproach(TacticalEntityId actor, TacticalEntityId target,
 		MoveToGridCommand& command) const noexcept override
@@ -500,6 +511,11 @@ public:
 	mutable std::size_t reloadPreparationCalls = 0;
 	bool firstAidPreparationSucceeds = true;
 	bool firstAidApproachSucceeds = false;
+	DedicatedCoopLootApproach lootApproachAnswer = DedicatedCoopLootApproach::Refused;
+	std::int32_t lootActionGrid = -1;
+	std::int32_t blockedMoveGrid = -1;
+	mutable std::size_t lootApproachCalls = 0;
+	mutable std::int32_t lastLootApproachGrid = -1;
 	mutable std::size_t firstAidApproachCalls = 0;
 	mutable TacticalEntityId lastFirstAidApproachTarget;
 	bool talkPreparationSucceeds = true;
@@ -1158,6 +1174,52 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 			walking.lastMoveDestination == 1452 && walking.lastMoveMode == 2,
 			"the walk goes to the authority's action tile in its mode, after the ordinary move admission");
 	}
+	// A click on loot nobody can stand on walks the merc beside it.
+	{
+		FakeLiveState looting;
+		looting.blockedMoveGrid = 1500;
+		looting.lootActionGrid = 1499;
+		looting.lootApproachAnswer = DedicatedCoopLootApproach::Ready;
+		FakeCommandService commands;
+		RecordingReceiptSink receipts;
+		DedicatedCoopTacticalHost host(looting, commands, receipts, CampaignPackageId, 4);
+		CHECK(host.execute(Intent(1, MoveTacticalIntent{1500, 2, false})) ==
+			TacticalIntentExecutionDisposition::Retained && commands.submissionCount == 1,
+			"a click on a table with loot enters the inbox as a walk");
+		const auto* move = commands.submissionCount == 1
+			? std::get_if<MoveToGridCommand>(&commands.submissions[0].command) : nullptr;
+		CHECK(move && move->soldier == ActorOne && move->destinationGrid == 1499 && move->movementMode == 2 &&
+			looting.lootApproachCalls == 1 && looting.lastLootApproachGrid == 1500 &&
+			looting.movePreparationCalls == 2 && looting.lastMoveDestination == 1499,
+			"to the authority's tile beside it, after the ordinary move admission");
+	}
+	{
+		FakeLiveState open;
+		open.lootActionGrid = 1499;
+		open.lootApproachAnswer = DedicatedCoopLootApproach::Ready;
+		FakeCommandService commands;
+		RecordingReceiptSink receipts;
+		DedicatedCoopTacticalHost host(open, commands, receipts, CampaignPackageId, 4);
+		CHECK(host.execute(Intent(1, MoveTacticalIntent{1500, 2, false})) ==
+			TacticalIntentExecutionDisposition::Retained && open.lootApproachCalls == 0,
+			"a tile the merc can stand on is an ordinary walk");
+	}
+	FakeLiveState tiredLooter;
+	tiredLooter.blockedMoveGrid = 1500;
+	tiredLooter.lootApproachAnswer = DedicatedCoopLootApproach::TooFewPoints;
+	rejects(tiredLooter, Intent(1, MoveTacticalIntent{1500, 2, false}),
+		CoopTacticalIntentReceiptReason::NotEnoughPoints, "too few points for the walk and the pickup say so");
+	FakeLiveState walledLoot;
+	walledLoot.movePreparationSucceeds = false;
+	walledLoot.lootApproachAnswer = DedicatedCoopLootApproach::Ready;
+	rejects(walledLoot, Intent(1, MoveTacticalIntent{1500, 2, false}),
+		CoopTacticalIntentReceiptReason::GameplayRejected, "a walk beside the loot that is refused too is refused plainly");
+	FakeLiveState backwards;
+	backwards.blockedMoveGrid = 1500;
+	backwards.lootApproachAnswer = DedicatedCoopLootApproach::Ready;
+	rejects(backwards, Intent(1, MoveTacticalIntent{1500, 2, true}),
+		CoopTacticalIntentReceiptReason::GameplayRejected, "nobody walks backwards to loot");
+	CHECK(backwards.lootApproachCalls == 0, "and the loot is not looked at for it");
 	FakeLiveState blockedAidWalk;
 	blockedAidWalk.firstAidPreparationSucceeds = false;
 	blockedAidWalk.firstAidApproachSucceeds = true;

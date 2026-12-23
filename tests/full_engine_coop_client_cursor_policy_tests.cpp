@@ -268,6 +268,8 @@ int main()
 		Check(!hover.update(7, -1, 4200) && !hover.handOver(7, 6452) && !hover.update(7, 6452, 5800),
 			"leaving the pool switches back, and coming back waits again");
 		Check(!hover.update(8, 6452, 9000), "a new world waits again");
+		Check(hover.update(8, 6453, 9001, true) && hover.handOver(8, 6453) && !hover.update(8, 6454, 9002),
+			"over a table or an open container the hand shows at once, over the floor next to it not");
 	}
 	// 11.23: the walk to the pool, then one pickup at the merc's feet.
 	{
@@ -297,7 +299,7 @@ int main()
 		seen = seenAt(6451);
 		Check(!walk.update(seen, 700) && !walk.update(seen, 1300), "on the pool he stands still for a moment first");
 		Check(!walk.update(seen, 1300) && walk.armed(), "no items listed at his feet yet: wait");
-		seen.goalAtFeet = true;
+		seen.goalReached = true;
 		Check(!walk.update(seen, 1199) && walk.update(seen, 1200), "then the pickup at his feet goes, once");
 		walk.sent(false, 1200);
 		Check(walk.armed() && !walk.update(seen, 1699) && walk.update(seen, 1700), "a send the core refused is retried");
@@ -343,10 +345,13 @@ int main()
 		Check(!walk.update(seen, 5100) && !walk.armed(), "a merc gone or down ends it");
 		walk = walking(49);
 		seen = seenAt(6292);
-		seen.goalAtFeet = true;
 		Check(!walk.update(seen, 5100) && !walk.update(seen, 15099) && walk.armed(),
 			"a merc stopped short of the pool waits");
 		Check(!walk.update(seen, 15100) && !walk.armed(), "and gives up after ten seconds");
+		walk = walking(51);
+		seen = seenAt(6450);
+		seen.goalReached = true;
+		Check(!walk.update(seen, 5100) && walk.update(seen, 5600), "beside a table he reaches what lies on it");
 		walk.arm(7, merc, 6451, 0);
 		Check(!walk.armed(), "no command, no walk");
 		walk.arm(7, TacticalEntityId{}, 6451, 50);

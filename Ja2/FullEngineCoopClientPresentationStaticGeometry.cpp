@@ -3,11 +3,15 @@
 #include "Render Fun.h"
 #include "TileDat.h"
 #include "environment.h"
+#include "fov.h"
 #include "lighting.h"
 #include "renderworld.h"
+#include "structure.h"
 #include "tiledef.h"
 #include "worlddef.h"
 #include "worldman.h"
+#include "Isometric Utils.h"
+#include "Interactive Tiles.h"
 
 #include <array>
 #include <cstddef>
@@ -611,4 +615,50 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeLighting(
 		return Result::RendererInitializationFailure;
 	SetRenderFlags(RENDER_FLAG_FULL);
 	return Result::Success;
+}
+
+FullEngineCoopClientPresentationStaticGeometryResult
+FullEngineCoopClientPresentationStaticGeometry::revealRooms(
+	const CoopSession::CoopRevealedRooms& rooms) noexcept
+{
+	if (!loaded_ || !worldPrepared_ ||
+		!IsWorldPreparedForStaticPresentation())
+		return Result::NotLoaded;
+	for (std::size_t index = 0; index < rooms.count; ++index)
+	{
+		const std::uint16_t room = rooms.rooms[index];
+		if (room >= MAX_ROOMS || !gubWorldRoomHidden[room]) continue;
+		// No merc: nobody comments on what lies in the room.
+		RemoveRoomRoof(0, room, nullptr);
+		// Once per room, because stock's list of slanted roofs is short.
+		ExamineSlantRoofFOVSlots();
+	}
+	return Result::Success;
+}
+
+bool FullEngineCoopClientFurniturePictureAt(
+	std::int32_t grid, std::int32_t screenX, std::int32_t screenY) noexcept
+{
+	if (gpWorldLevelData == nullptr || TileIsOutOfBounds(grid) ||
+		screenX < 0 || screenX > INT16_MAX || screenY < 0 || screenY > INT16_MAX) return false;
+	for (STRUCTURE* part = GetMapElement(grid).pStructureHead; part != nullptr; part = part->pNext)
+	{
+		if ((part->fFlags & (STRUCTURE_WALLSTUFF | STRUCTURE_PERSON | STRUCTURE_CORPSE)) != 0) continue;
+		// Only the base tile of a large piece carries its picture.
+		const STRUCTURE* const base = FindBaseStructure(part);
+		if (base == nullptr || TileIsOutOfBounds(base->sGridNo)) continue;
+		INT16 cellX = 0, cellY = 0;
+		ConvertGridNoToCellXY(base->sGridNo, &cellX, &cellY);
+		for (LEVELNODE* node = GetMapElement(base->sGridNo).pStructHead; node != nullptr; node = node->pNext)
+		{
+			if (node->pStructureData != base) continue;
+			SGPRect picture{};
+			GetLevelNodeScreenRect(node, &picture, cellX, cellY, base->sGridNo);
+			if (screenX >= picture.iLeft && screenX <= picture.iRight &&
+				screenY >= picture.iTop && screenY <= picture.iBottom &&
+				RefinePointCollisionOnStruct(base->sGridNo, static_cast<INT16>(screenX), static_cast<INT16>(screenY),
+					static_cast<INT16>(picture.iLeft), static_cast<INT16>(picture.iBottom), node)) return true;
+		}
+	}
+	return false;
 }

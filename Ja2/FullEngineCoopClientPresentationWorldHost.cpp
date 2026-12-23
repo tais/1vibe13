@@ -52,6 +52,7 @@ void FullEngineCoopClientPresentationWorldHost::clearState() noexcept
 	observedRevision_ = 0;
 	observedTurnSerial_ = 0;
 	materializedRevision_ = 0;
+	revealedRoomsRevision_ = 0;
 	mapIdentityVerified_ = false;
 	staticGeometryLoaded_ = false;
 	replicaMaterialized_ = false;
@@ -136,6 +137,13 @@ FullEngineCoopClientPresentationWorldHost::synchronize(
 		if (!adapter.synchronizeInterface(*commit.snapshot))
 			return fail(Result::InterfaceFailure, adapter);
 		interfaceReady_ = true;
+	}
+	if (commit.revealedRooms != nullptr &&
+		commit.revealedRooms->revision != revealedRoomsRevision_)
+	{
+		if (!adapter.revealRooms(*commit.revealedRooms))
+			return fail(Result::StaticGeometryFailure, adapter);
+		revealedRoomsRevision_ = commit.revealedRooms->revision;
 	}
 
 	result_ = Result::Ready;

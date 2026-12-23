@@ -42,6 +42,7 @@
 #include "FullEngineCoopClientPresentationInventory.h"
 #include "FullEngineCoopClientPresentationMapPlan.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
+#include "FullEngineCoopClientPresentationStaticGeometry.h"
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientTacticalPlotRenderer.h"
 #include "FullEngineCoopClientTacticalPresentation.h"
@@ -1484,11 +1485,15 @@ void ScreenFeedback(const wchar_t* format, const wchar_t* name) noexcept
 // The pure line decides which receipts and words; the mark keeps it once.
 FullEngineCoopClientReceiptLaneMark ReceiptLaneShown;
 
+// The command number of the last walk to a pool: a refused one says why in
+// stock's words, and the walk itself forgets the number with the refusal.
+std::uint64_t LootWalkCommand = 0;
+
 void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentation) noexcept
 {
 	FullEngineCoopClientReceiptLaneLine line;
 	if (!BuildFullEngineCoopClientReceiptLaneLine(presentation.state, presentation.hasLastReceipt,
-			presentation.lastReceipt, ReceiptLaneShown, line))
+			presentation.lastReceipt, ReceiptLaneShown, LootWalkCommand, line))
 		return;
 	ReceiptLaneShown = line.mark;
 	if (line.stock == FullEngineCoopClientReceiptStockLine::NotEnoughPoints)
@@ -1502,6 +1507,8 @@ void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentat
 			name[index] = static_cast<wchar_t>(merc->presentation.displayNameUtf16[index]);
 		return ScreenFeedback(TacticalStr[CANNOT_STANCE_CHANGE_STR], name.data());
 	}
+	if (line.stock == FullEngineCoopClientReceiptStockLine::NoPath)
+		return ScreenFeedback(TacticalStr[NO_PATH], nullptr);
 	std::array<wchar_t, FullEngineCoopClientPresentationCommandFeedbackTextCapacity> text{};
 	for (std::size_t index = 0; index < line.length && index + 1 < text.size(); ++index)
 		text[index] = static_cast<wchar_t>(static_cast<unsigned char>(line.text[index]));
@@ -1864,7 +1871,7 @@ void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentat
 		{
 			// Stock's UIHandleMercAttack: a soldier under the cursor is the target,
 			// on the soldier's own level; else the clicked tile on the ground
-			// (the view shows no roofs).
+			// (the client has no view of the upper level yet).
 			TacticalEntityId hovered;
 			const TacticalActorSnapshot* const under = HoveredActor(hovered) && hovered.valid()
 				? view.snapshot->find(hovered) : nullptr;
@@ -2140,26 +2147,62 @@ void RefreshDoorMenu(const FullEngineCoopClientPresentationView& presentation,
 FullEngineCoopClientItemHover ItemHover;
 FullEngineCoopClientItemWalk ItemWalk;
 
-// The pool farther away a click or the mouse means: a drawn loot marker
-// first, else the tile; -1 for none.
-std::int32_t PoolAt(const FullEngineCoopClientControllerView& view,
-	const FullEngineCoopClientPresentationClick& click) noexcept
+// The tile a click at x, y means when it is about loot, for the cursor, the
+// hover and every click alike: a drawn loot marker first, then the table or
+// open container under the mouse with items on or in it, else the ground tile.
+std::int32_t LootTileMeant(const FullEngineCoopClientControllerView& view,
+	const FullEngineCoopClientPresentationClick& click, std::int32_t x, std::int32_t y) noexcept
 {
-	if (click.kind != FullEngineCoopClientPresentationClickKind::WorldGrid) return -1;
-	if (click.hasLoot && Controller.nearbyLootHitCurrent(view, click.loot) &&
-		Controller.itemsNearby(view, click.loot.grid))
-		return click.loot.grid;
-	return Controller.itemsNearby(view, click.grid) ? click.grid : -1;
+	if (click.kind != FullEngineCoopClientPresentationClickKind::WorldGrid || view.snapshot == nullptr) return -1;
+	if (click.hasLoot && Controller.nearbyLootHitCurrent(view, click.loot)) return click.loot.grid;
+	const auto* const owner = view.inventoryFor(Controller.selectedActor());
+	const std::int32_t columns = view.snapshot->dimensions().columns;
+	if (owner == nullptr || columns <= 0 || click.grid < 0) return click.grid;
+	// Furniture reaches over the tiles behind it, three at most.
+	constexpr std::int32_t Reach = 3;
+	std::int32_t meant = click.grid, nearest = (Reach + 1) * (Reach + 1) * 2;
+	for (const auto& marker : owner->nearbyLoot)
+	{
+		const std::int32_t rows = marker.grid / columns - click.grid / columns;
+		const std::int32_t cols = marker.grid % columns - click.grid % columns;
+		const std::int32_t distance = rows * rows + cols * cols;
+		if (marker.level != 0 || (marker.height == 0 && !marker.inContainer) || rows < -Reach || rows > Reach ||
+			cols < -Reach || cols > Reach || distance >= nearest ||
+			!FullEngineCoopClientFurniturePictureAt(marker.grid, x, y)) continue;
+		nearest = distance;
+		meant = marker.grid;
+	}
+	return meant;
 }
 
+// The same for the mouse; -1 off the map view or over a soldier.
+std::int32_t LootTileUnderMouse(const FullEngineCoopClientControllerView& view) noexcept
+{
+	const std::int32_t x = static_cast<std::int32_t>(gusMouseXPos), y = static_cast<std::int32_t>(gusMouseYPos);
+	FullEngineCoopClientPresentationClick under;
+	if (ActorUnderMouse() || !ResolveFullEngineCoopClientPresentationClick(x, y, under)) return -1;
+	return LootTileMeant(view, under, x, y);
+}
+
+// The pool farther away the mouse means; -1 for none.
 std::int32_t PoolUnderMouse(const FullEngineCoopClientControllerView& view) noexcept
 {
-	FullEngineCoopClientPresentationClick under;
-	if (ActorUnderMouse() || !ResolveFullEngineCoopClientPresentationClick(static_cast<std::int32_t>(gusMouseXPos),
-			static_cast<std::int32_t>(gusMouseYPos), under))
-		return -1;
-	return PoolAt(view, under);
+	const std::int32_t grid = LootTileUnderMouse(view);
+	return Controller.itemsNearby(view, grid) ? grid : -1;
 }
+
+// An escorted person takes nothing: stock says so and does nothing else
+// (Turn Based Input.cpp, HandleMoveModeInteractiveClick).
+bool EscortedPersonRefusesLoot() noexcept
+{
+	CoopSession::CoopCampaignTeam team;
+	if (!GetFullEngineCoopClientRuntime().campaignTeam(team) || !team.available) return false;
+	const auto* const member = CoopSession::FindCoopCampaignTeamMember(team, Controller.selectedActor());
+	if (member == nullptr || !member->epc) return false;
+	ScreenFeedback(TacticalStr[EPC_CANNOT_DO_THAT], nullptr);
+	return true;
+}
+
 
 // The hand mode needs the move cursor: nothing open, no other cursor up.
 void RefreshItemHover(const FullEngineCoopClientPresentationView& presentation,
@@ -2169,8 +2212,9 @@ void RefreshItemHover(const FullEngineCoopClientPresentationView& presentation,
 		!Controller.targetingAttack() && !Controller.throwTargeting() && !LookCursorUp() &&
 		!Controller.enteringDestination() && !Controller.selectingDoor() && !Controller.selectingFirstAid() &&
 		!Controller.aidTargeting();
-	(void)ItemHover.update(presentation.state.worldGeneration, moveCursor ? PoolUnderMouse(view) : -1,
-		FullEngineCoopClientMessageClock());
+	const std::int32_t pool = moveCursor ? PoolUnderMouse(view) : -1;
+	(void)ItemHover.update(presentation.state.worldGeneration, pool,
+		FullEngineCoopClientMessageClock(), Controller.itemsOnFurniture(view, pool));
 }
 
 // The hand click on a pool farther away: the walk there, an ordinary move in
@@ -2186,7 +2230,10 @@ void WalkToItems(const FullEngineCoopClientPresentationView& presentation,
 	bool validMode = false;
 	const std::uint16_t movementMode = MovementModeFor(*merc, validMode);
 	if (validMode && Submit(Controller.moveToGrid(view, pool, movementMode), view))
+	{
 		ItemWalk.arm(presentation.state.worldGeneration, walker, pool, view.outstandingCommandId);
+		LootWalkCommand = view.outstandingCommandId;
+	}
 }
 
 // Once the merc who walked has stood still on the pool for a moment, stock's
@@ -2212,7 +2259,7 @@ void RefreshItemWalk(const FullEngineCoopClientPresentationView& presentation,
 		presentation.snapshot != nullptr ? presentation.snapshot->find(seen.selected) : nullptr;
 	seen.mercPresent = merc != nullptr && merc->active && merc->inSector && merc->life > 0;
 	seen.mercGrid = merc != nullptr ? merc->grid : -1;
-	seen.goalAtFeet = seen.mercPresent && Controller.itemsAtFeet(view, ItemWalk.grid());
+	seen.goalReached = seen.mercPresent && Controller.itemsAtFeet(view, ItemWalk.grid());
 	const std::uint64_t now = FullEngineCoopClientMessageClock();
 	if (ItemWalk.update(seen, now))
 		ItemWalk.sent(Submit(Controller.pickUpAtFeet(view, ItemWalk.grid()), view), now);
@@ -2306,7 +2353,7 @@ void RefreshExitWalk(const FullEngineCoopClientPresentationView& presentation) n
 		presentation.snapshot != nullptr ? presentation.snapshot->find(seen.selected) : nullptr;
 	seen.mercPresent = merc != nullptr && merc->active && merc->inSector && merc->life > 0;
 	seen.mercGrid = merc != nullptr ? merc->grid : -1;
-	seen.goalAtFeet = seen.mercPresent && ExitGridAt(presentation, seen.mercGrid);
+	seen.goalReached = seen.mercPresent && seen.mercGrid == ExitWalk.grid() && ExitGridAt(presentation, seen.mercGrid);
 	const std::uint64_t now = FullEngineCoopClientMessageClock();
 	if (ExitWalk.update(seen, now)) ExitWalk.sent(TakeExitForSquad(), now);
 }
@@ -2584,9 +2631,12 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				{
 					FullEngineCoopClientPresentationClick click;
 					if (ResolveFullEngineCoopClientPresentationClick(x, y, click) &&
-						click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
-						Controller.itemsAtFeet(view, click.grid))
-						(void)Submit(Controller.pickUpAtFeet(view, click.grid), view);
+						click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
+					{
+						const std::int32_t loot = LootTileMeant(view, click, x, y);
+						if (Controller.itemsAtFeet(view, loot) && !EscortedPersonRefusesLoot())
+							(void)Submit(Controller.pickUpAtFeet(view, loot), view);
+					}
 				}
 				continue;
 			}
@@ -2677,21 +2727,22 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			// that a click there is an ordinary move, as in stock.
 			// The hand shows over an exit tile too, and wins there, as in stock's
 			// hand mode.
-			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid && !ActorUnderMouse())
+			const std::int32_t loot = click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid && !ActorUnderMouse()
+				? LootTileMeant(view, click, static_cast<std::int32_t>(_EvMouseX(&event)),
+					static_cast<std::int32_t>(_EvMouseY(&event))) : -1;
+			if (Controller.itemsNearby(view, loot) &&
+				(Controller.itemsOnFurniture(view, loot) || ItemHover.handOver(presentation.state.worldGeneration, loot)))
 			{
-				const std::int32_t pool = PoolAt(view, click);
-				if (pool >= 0 && ItemHover.handOver(presentation.state.worldGeneration, pool))
-				{
-					WalkToItems(presentation, view, pool);
-					continue;
-				}
+				if (!EscortedPersonRefusesLoot()) WalkToItems(presentation, view, loot);
+				continue;
 			}
 			// Stock's exit arrows on an exit tile (HandleCheckForExitArrowsInput):
 			// the click opens stock's "Exiting Sector" menu for the squad (11.26).
 			// Where no menu opens (no secured sector, a request in flight) it is
 			// an ordinary move onto the tile.
+			// Furniture with loot in front of the exit tile is meant first.
 			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid && !ActorUnderMouse() &&
-				ExitGridAt(presentation, click.grid))
+				loot == click.grid && ExitGridAt(presentation, click.grid))
 			{
 				using ExitKey = FullEngineCoopClientReturnToMapInput::Key;
 				HandleReturnToMapInput(ExitKey::ArmExit, KEY_DOWN);
@@ -2706,13 +2757,13 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				const TacticalActorSnapshot* const merc = presentation.snapshot->find(Controller.selectedActor());
 				if (merc == nullptr || merc->grid == click.grid) continue;
 			}
-			// Stock's hand over the items at the merc's feet (11.16): the click
-			// picks the top one up, the authority placing it as stock's
-			// AutoPlaceObject does. Stock looks for items before doors.
-			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid && !ActorUnderMouse() &&
-				Controller.itemsAtFeet(view, click.grid))
+			// Stock's hand over the items at the merc's feet, or beside it on a
+			// table or in an open container (11.16): the click picks the top one
+			// up, the authority placing it as stock's AutoPlaceObject does. Stock
+			// looks for items before doors.
+			if (Controller.itemsAtFeet(view, loot))
 			{
-				(void)Submit(Controller.pickUpAtFeet(view, click.grid), view);
+				if (!EscortedPersonRefusesLoot()) (void)Submit(Controller.pickUpAtFeet(view, loot), view);
 				continue;
 			}
 			// Stock's door click: a door the merc stands at opens or closes; a
@@ -6058,9 +6109,11 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		const FullEngineCoopClientControllerView doorView = ControllerView(doorPresentation);
 		input.overUsableDoor = !ActorUnderMouse() && Controller.doorReachable(doorView, GridUnderMouse());
 		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();
-		input.overExitGrid = !ActorUnderMouse() && ExitGridAt(doorPresentation, GridUnderMouse());
-		input.overItemsAtFeet = !ActorUnderMouse() && Controller.itemsAtFeet(doorView, GridUnderMouse());
-		input.handOverItems = ItemHover.handOver(doorPresentation.state.worldGeneration, PoolUnderMouse(doorView));
+		const std::int32_t loot = LootTileUnderMouse(doorView);
+		input.overExitGrid = !ActorUnderMouse() && loot == GridUnderMouse() && ExitGridAt(doorPresentation, loot);
+		input.overItemsAtFeet = Controller.itemsAtFeet(doorView, loot);
+		input.handOverItems = Controller.itemsNearby(doorView, loot) &&
+			ItemHover.handOver(doorPresentation.state.worldGeneration, loot);
 		input.turnBasedCombat = TurnBasedCombat(doorPresentation);
 	}
 	input.selectingFirstAid = Controller.selectingFirstAid() || Controller.aidTargeting();

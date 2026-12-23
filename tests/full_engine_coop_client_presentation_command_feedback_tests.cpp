@@ -418,7 +418,7 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 			const auto receipt = Receipt(12, 40 + value, status, reason);
 			LaneLine line = sentinel;
 			const bool built = BuildFullEngineCoopClientReceiptLaneLine(
-				current, true, receipt, LaneMark{}, line);
+				current, true, receipt, LaneMark{}, 0, line);
 			const char* const expected = ExpectedLane(status, reason);
 			++checked;
 			if (expected == nullptr)
@@ -442,14 +442,26 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 	CHECK(noFormat, "no refusal line holds a format character for ScreenFeedback");
 
 	LaneLine line = sentinel;
+	const auto stockLine = [&](ReceiptReason reason, std::uint64_t lootWalk) {
+		LaneLine answer = sentinel;
+		return BuildFullEngineCoopClientReceiptLaneLine(current, true,
+			Receipt(12, 9, ReceiptStatus::Rejected, reason), LaneMark{}, lootWalk, answer) ? answer.stock
+				: FullEngineCoopClientReceiptStockLine::None;
+	};
+	CHECK(stockLine(ReceiptReason::GameplayRejected, 9) == FullEngineCoopClientReceiptStockLine::NoPath &&
+		stockLine(ReceiptReason::GameplayRejected, 8) == FullEngineCoopClientReceiptStockLine::None &&
+		stockLine(ReceiptReason::GameplayRejected, 0) == FullEngineCoopClientReceiptStockLine::None &&
+		stockLine(ReceiptReason::TurnMismatch, 9) == FullEngineCoopClientReceiptStockLine::None &&
+		stockLine(ReceiptReason::NotEnoughPoints, 9) == FullEngineCoopClientReceiptStockLine::NotEnoughPoints,
+		"only a walk to loot that the game itself refused says that there is no way");
 	CHECK(!BuildFullEngineCoopClientReceiptLaneLine(current, true,
 			Receipt(12, 9, ReceiptStatus::Rejected, ReceiptReason::DoorLocked),
-			LaneMark{}, line) && SameLane(line, sentinel),
+			LaneMark{}, 0, line) && SameLane(line, sentinel),
 		"a locked door gives no line: stock's door menu answers it");
 	line = sentinel;
 	CHECK(!BuildFullEngineCoopClientReceiptLaneLine(current, true,
 			Receipt(12, 9, ReceiptStatus::Cancelled, ReceiptReason::SessionEnded),
-			LaneMark{}, line) && SameLane(line, sentinel),
+			LaneMark{}, 0, line) && SameLane(line, sentinel),
 		"an ended session gives no line");
 }
 
@@ -459,25 +471,25 @@ void TestReceiptLaneShowsARefusalOnce()
 		12, 42, ReceiptStatus::Rejected, ReceiptReason::TurnMismatch);
 	LaneLine first;
 	CHECK(BuildFullEngineCoopClientReceiptLaneLine(
-			Current(71, 12), true, refused, LaneMark{}, first) &&
+			Current(71, 12), true, refused, LaneMark{}, 0, first) &&
 		LaneEquals(first, "Command rejected: turn mismatch"),
 		"a fresh refusal gives its line");
 	LaneLine again = first;
 	again.text[0] = 'y';
 	const LaneLine kept = again;
 	CHECK(!BuildFullEngineCoopClientReceiptLaneLine(
-			Current(71, 12), true, refused, first.mark, again) &&
+			Current(71, 12), true, refused, first.mark, 0, again) &&
 		SameLane(again, kept),
 		"the same refusal again gives no second line");
 	LaneLine next;
 	CHECK(BuildFullEngineCoopClientReceiptLaneLine(Current(71, 12), true,
 			Receipt(12, 43, ReceiptStatus::Rejected, ReceiptReason::TurnMismatch),
-			first.mark, next) && (next.mark == LaneMark{71, 12, 43}),
+			first.mark, 0, next) && (next.mark == LaneMark{71, 12, 43}),
 		"the next command's refusal gives its own line, even in the same words");
 	auto otherSession = refused;
 	otherSession.state.sessionEpoch = 72;
 	CHECK(BuildFullEngineCoopClientReceiptLaneLine(
-			Current(72, 12), true, otherSession, first.mark, next) &&
+			Current(72, 12), true, otherSession, first.mark, 0, next) &&
 		(next.mark == LaneMark{72, 12, 42}),
 		"a new session's command with a reused number is a new refusal");
 }
@@ -491,26 +503,26 @@ void TestReceiptLaneIgnoresOtherWorldsAndBadInput()
 	line.length = 1;
 	const LaneLine kept = line;
 	CHECK(!BuildFullEngineCoopClientReceiptLaneLine(
-			Current(71, 12), false, refused, LaneMark{}, line) &&
+			Current(71, 12), false, refused, LaneMark{}, 0, line) &&
 		SameLane(line, kept), "no receipt gives no line");
 	CHECK(!BuildFullEngineCoopClientReceiptLaneLine(
-			Current(71, 13), true, refused, LaneMark{}, line) &&
+			Current(71, 13), true, refused, LaneMark{}, 0, line) &&
 		SameLane(line, kept), "a refusal from an older world gives no line");
 	CHECK(!BuildFullEngineCoopClientReceiptLaneLine(
-			Current(72, 12), true, refused, LaneMark{}, line) &&
+			Current(72, 12), true, refused, LaneMark{}, 0, line) &&
 		SameLane(line, kept), "a refusal from another session gives no line");
 	CHECK(!BuildFullEngineCoopClientReceiptLaneLine(
-			Current(0, 12), true, refused, LaneMark{}, line) &&
+			Current(0, 12), true, refused, LaneMark{}, 0, line) &&
 		SameLane(line, kept), "a view without a session gives no line");
 	auto sequenced = refused;
 	sequenced.authoritativeSequence = 5;
 	CHECK(!BuildFullEngineCoopClientReceiptLaneLine(
-			Current(71, 12), true, sequenced, LaneMark{}, line) &&
+			Current(71, 12), true, sequenced, LaneMark{}, 0, line) &&
 		SameLane(line, kept), "an invalid receipt gives no line");
 	auto unnumbered = refused;
 	unnumbered.commandId = 0;
 	CHECK(!BuildFullEngineCoopClientReceiptLaneLine(
-			Current(71, 12), true, unnumbered, LaneMark{}, line) &&
+			Current(71, 12), true, unnumbered, LaneMark{}, 0, line) &&
 		SameLane(line, kept), "a receipt without a command gives no line");
 }
 }

@@ -46,6 +46,9 @@ struct FullEngineCoopClientPresentationLootMarker
 	std::int32_t grid = -1, x = 0, y = 0;
 	std::int8_t level = -1;
 	bool hasMedicalKit = false;
+	// The merc can take it without a step: its own tile, or a table or open
+	// container beside it.
+	bool inReach = false;
 };
 
 struct FullEngineCoopClientPresentationLootModel

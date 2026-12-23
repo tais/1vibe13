@@ -385,6 +385,25 @@ void TestProductionStaticGeometryReplay()
 		"an invalid later ambient is rejected without changing the rendered world");
 	Check(gubWorldRoomHidden[300] && gubWorldRoomHidden[400],
 		"replayed rooms begin hidden for ordinary roof rendering");
+	{
+		// The fixture's first tile is room 300 with a roof; the map is so small
+		// that stock's walk around the room's edge reaches over the map's.
+		CoopSession::CoopRevealedRooms seen;
+		Check(geometry.revealRooms(seen) ==
+				FullEngineCoopClientPresentationStaticGeometryResult::Success &&
+			gubWorldRoomHidden[300] && (first.pRoofHead->uiFlags & LEVELNODE_HIDDEN) == 0 &&
+			(first.uiFlags & MAPELEMENT_REVEALED) == 0,
+			"no room seen: every roof stays");
+		seen.count = 2; seen.rooms[0] = 300; seen.rooms[1] = 65533;
+		Check(geometry.revealRooms(seen) ==
+				FullEngineCoopClientPresentationStaticGeometryResult::Success &&
+			!gubWorldRoomHidden[300] && gubWorldRoomHidden[400] &&
+			first.pRoofHead != nullptr && (first.pRoofHead->uiFlags & LEVELNODE_HIDDEN) != 0 &&
+			(first.pLandHead->uiFlags & LEVELNODE_HIDDEN) == 0 &&
+			(first.uiFlags & MAPELEMENT_REVEALED) != 0 &&
+			(GetMapElement(1).uiFlags & MAPELEMENT_REVEALED) == 0,
+			"a seen room loses its roof and no other room does");
+	}
 	Check(gubWorldMovementCosts == movementCostsBefore &&
 		guiPathingData == pathingDataBefore &&
 		gubGridNoMarkers == gridMarkersBefore &&
@@ -403,6 +422,9 @@ void TestProductionStaticGeometryReplay()
 		"an accidental second load cannot replace committed geometry");
 
 	geometry.teardown();
+	Check(geometry.revealRooms({}) ==
+		FullEngineCoopClientPresentationStaticGeometryResult::NotLoaded,
+		"no roof is touched without a loaded presentation world");
 	Check(!geometry.loaded() && !geometry.omittedMapLightSprites() &&
 		!IsWorldPreparedForStaticPresentation() &&
 		GetMapElement(0).pLandHead == nullptr &&

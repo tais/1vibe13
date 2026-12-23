@@ -10,6 +10,12 @@ import full_engine_coop_installed_loot as loot
 from test_full_engine_coop_installed_inventory import held_kit_states
 
 
+def drawn(marker):
+    """The client's own marker for one the server sent."""
+    return {**{field: marker[field] for field in ("grid", "level", "medical")}, "in_reach": False, "floor": marker["grid"],
+            "picture": []}
+
+
 class Harness:
     def __init__(self):
         self.states = held_kit_states()
@@ -21,13 +27,13 @@ class Harness:
             grid, level = actor["grid"], actor["level"]
             inventory["ground"] = {"grid": grid, "level": level, "truncated": False, "items": []}
             inventory["nearby_loot"] = {"truncated": False, "markers": [
-                {"grid": grid + 1, "level": level, "medical": False},
-                {"grid": grid + 160, "level": level, "medical": True}]}
+                {"grid": grid + 1, "level": level, "medical": False, "height": 0, "container": False},
+                {"grid": grid + 160, "level": level, "medical": True, "height": 2, "container": True}]}
             self.ui.append({"ready": True, "actor": inventory["actor"][:], "session": 1, "world": 2,
                             "baseline": 1, "inventory_revision": 1, "origin_grid": grid,
                             "origin_level": level, "viewport": [0, 0, 640, 300], "available": 2,
                             "count": 2, "truncated": False, "hovered": -1,
-                            "markers": [{**marker, "x": 100 + 20 * index, "y": 100 + 10 * index}
+                            "markers": [{**drawn(marker), "x": 100 + 20 * index, "y": 100 + 10 * index}
                                         for index, marker in enumerate(inventory["nearby_loot"]["markers"])]})
         self.clients = [SimpleNamespace(name="A"), SimpleNamespace(name="B")]
         self.probes = [self.Probe(self, sender) for sender in range(2)]
@@ -179,7 +185,7 @@ class LootProbeTests(unittest.TestCase):
     def test_projected_marker_must_be_typed_authorized_ordered_and_inside_viewport(self):
         for field, value in (("grid", 0), ("grid", True), ("level", 1), ("level", False),
                              ("medical", True), ("medical", 1), ("x", -1), ("x", 640),
-                             ("x", True), ("y", 300), ("id", [19, 3])):
+                             ("x", True), ("y", 300), ("id", [19, 3]), ("in_reach", 1), ("floor", None)):
             with self.subTest(field=field, value=value):
                 h = Harness()
                 h.ui[0]["markers"][0][field] = value
@@ -195,7 +201,7 @@ class LootProbeTests(unittest.TestCase):
                 h.certify()
 
     def test_private_marker_schema_radius_order_and_ground_scope_reject_before_ui(self):
-        for problem in ("foreign", "duplicate", "missing", "medical", "id", "floor", "negative", "radius",
+        for problem in ("foreign", "duplicate", "missing", "medical", "height", "container", "id", "floor", "negative", "radius",
                         "row_wrap", "world", "order", "duplicate_marker", "truncated", "absent", "count"):
             with self.subTest(problem=problem):
                 h = Harness()
@@ -205,6 +211,8 @@ class LootProbeTests(unittest.TestCase):
                 elif problem == "duplicate": h.states[0]["assigned"].append([0, 1])
                 elif problem == "missing": del owner["nearby_loot"]
                 elif problem == "medical": markers[0]["medical"] = 1
+                elif problem == "height": markers[0]["height"] = 5
+                elif problem == "container": markers[0]["container"] = 1
                 elif problem == "id": markers[0]["id"] = [19, 3]
                 elif problem == "floor": markers[0]["level"] = 1
                 elif problem == "negative": markers[0]["grid"] = -1
@@ -239,11 +247,11 @@ class LootProbeTests(unittest.TestCase):
             origin = owner["ground"]["grid"]
             rows = range(0, 13)
             columns = range(origin - 12, origin + 13)
-            markers = [{"grid": row * 160 + column, "level": 0, "medical": bool(column % 2)}
+            markers = [{"grid": row * 160 + column, "level": 0, "medical": bool(column % 2), "height": 0, "container": False}
                        for row in rows for column in columns][:128]
             owner["nearby_loot"] = {"truncated": True, "markers": markers}
             ui.update(available=128, count=128, truncated=True, hovered=127,
-                      markers=[{**marker, "x": 100 + (index % 16) * 10, "y": 100 + (index // 16) * 10}
+                      markers=[{**drawn(marker), "x": 100 + (index % 16) * 10, "y": 100 + (index // 16) * 10}
                                for index, marker in enumerate(markers)])
         evidence = h.certify()
         self.assertTrue(all(view["count"] == 128 and view["truncated"] for view in evidence["views"]))

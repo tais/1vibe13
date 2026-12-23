@@ -137,8 +137,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **What people ask you:** you cannot answer yes or no yet. The server declines paid recruits, escorts, hospital
   treatment, boxing, goods and repairs for sale and Daryl's proposal for you, and a line in the messages says so.
   Sergeant Krott is spared for you.
-- **Loot:** crates, lockers and cabinets do not open. Items on tables, money and load-bearing vests stay where they
-  are.
+- **Loot:** closed crates, lockers and cabinets do not open; what lies on tables or in open ones can be taken with a
+  click, as in the normal game. Money and load-bearing vests stay where they are.
 - **Creatures:** attacks on towns by creatures, bloodcats, zombies or bandits are not supported.
 - **Voices:** what mercs say appears as text, without face or voice.
 - **Language:** English only.

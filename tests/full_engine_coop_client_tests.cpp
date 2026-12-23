@@ -2356,6 +2356,50 @@ void TestCampaignMapLifecycle()
 			"regression, the wrong epoch and a same-revision map with other content fail the session");
 	}
 }
+// The rooms the team has seen: only forward, only for this session, and gone
+// with the connection (the next world's roofs must not follow an old list).
+void TestRevealedRoomsLifecycle()
+{
+	const auto deliver = [](Harness& harness, const CoopRevealedRooms& value) {
+		CoopRevealedRoomsBytes bytes; std::size_t size = 0;
+		CHECK(EncodeCoopRevealedRooms(value, bytes, size), "client room fixture encodes");
+		return harness.client.receiveRevealedRooms(bytes.data(), size);
+	};
+	const auto rooms = [] {
+		CoopRevealedRooms value; value.sessionEpoch = 902; value.revision = 10; value.loaded = true;
+		value.worldGeneration = 3; value.sectorX = 9; value.sectorY = 1; value.count = 1; value.rooms[0] = 12;
+		return value;
+	};
+	Harness harness; auto value = rooms();
+	CHECK(deliver(harness, value) == FullEngineCoopClientResult::InvalidState && !harness.client.revealedRooms(),
+		"no rooms before admission");
+	ReachBaseline(harness, Configuration(), 902, Identity(10), Token(30));
+	CHECK(!harness.client.revealedRooms() && deliver(harness, value) == FullEngineCoopClientResult::Success &&
+		harness.client.revealedRooms() && SameCoopRevealedRoomsContent(*harness.client.revealedRooms(), value),
+		"the rooms may come before the baseline");
+	Activate(harness, 902);
+	value.revision = 11; value.count = 2; value.rooms[1] = 30;
+	CHECK(deliver(harness, value) == FullEngineCoopClientResult::Success &&
+		deliver(harness, value) == FullEngineCoopClientResult::Success &&
+		harness.client.revealedRooms()->count == 2, "a longer list replaces the old one and may be repeated");
+	harness.client.transportDisconnected();
+	CHECK(!harness.client.revealedRooms(), "the rooms go with the connection");
+	ReachBaseline(harness, Configuration(), 902, Identity(10), Token(30), false);
+	CHECK(!harness.client.revealedRooms() && deliver(harness, rooms()) == FullEngineCoopClientResult::Success,
+		"a fresh connection starts over");
+	for (unsigned fault = 0; fault < 3; ++fault)
+	{
+		Harness rejected; ReachBaseline(rejected, Configuration(), 902, Identity(10), Token(30));
+		auto wrong = rooms();
+		CHECK(deliver(rejected, wrong) == FullEngineCoopClientResult::Success, "room rejection fixture populated");
+		if (fault == 0) --wrong.revision;
+		if (fault == 1) wrong.rooms[0] = 13;
+		if (fault == 2) ++wrong.sessionEpoch;
+		CHECK(deliver(rejected, wrong) == FullEngineCoopClientResult::InvalidMessage && !rejected.client.revealedRooms() &&
+			rejected.client.state() == FullEngineCoopClientState::Failed,
+			"an older list, other rooms under the same number and another session fail closed");
+	}
+}
 void TestCampaignStatusLifecycle()
 {
 	const auto peer = Identity(10); const auto token = Token(30);
@@ -2838,6 +2882,7 @@ int main()
 	TestCampaignBattleNoticeLifecycle();
 	TestCampaignGroupsLifecycle();
 	TestCampaignMapLifecycle();
+	TestRevealedRoomsLifecycle();
 	TestCampaignEconomyLifecycle();
 	TestCampaignHireControls();
 	TestCampaignHireReceiptRejections();

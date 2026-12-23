@@ -384,7 +384,7 @@ bool ActionableRefusal(
 bool BuildFullEngineCoopClientReceiptLaneLine(
 	const CoopSession::CoopTacticalStateIdentity& current, bool hasReceipt,
 	const CoopSession::CoopTacticalIntentReceipt& receipt,
-	const FullEngineCoopClientReceiptLaneMark& shown,
+	const FullEngineCoopClientReceiptLaneMark& shown, std::uint64_t lootWalk,
 	FullEngineCoopClientReceiptLaneLine& output) noexcept
 {
 	if (!hasReceipt || !ValidReceipt(receipt) || current.sessionEpoch == 0 ||
@@ -405,6 +405,8 @@ bool BuildFullEngineCoopClientReceiptLaneLine(
 	candidate.length = writer.length;
 	candidate.stock = receipt.reason == ReceiptReason::NotEnoughPoints ? FullEngineCoopClientReceiptStockLine::NotEnoughPoints :
 		receipt.reason == ReceiptReason::NoStanceChange ? FullEngineCoopClientReceiptStockLine::NoStanceChange :
+		receipt.reason == ReceiptReason::GameplayRejected && lootWalk != 0 && receipt.commandId == lootWalk ?
+			FullEngineCoopClientReceiptStockLine::NoPath :
 		FullEngineCoopClientReceiptStockLine::None;
 	output = candidate;
 	return true;

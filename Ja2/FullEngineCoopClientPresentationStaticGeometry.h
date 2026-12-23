@@ -4,6 +4,7 @@
 #include "FullEngineCoopClientPresentationMapPlan.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
+#include <Multiplayer/CoopRevealedRooms.h>
 
 #include <array>
 #include <cstdint>
@@ -53,6 +54,11 @@ public:
 	FullEngineCoopClientPresentationStaticGeometryResult synchronizeLighting(
 		const TacticalWorldLightingSnapshot& authorityLighting) noexcept;
 
+	// Takes the roofs off the rooms the team has looked into, with stock's own
+	// RemoveRoomRoof. A roof that is off stays off until the world is replaced.
+	FullEngineCoopClientPresentationStaticGeometryResult revealRooms(
+		const CoopSession::CoopRevealedRooms& rooms) noexcept;
+
 	// Safe after success, after any failed load, and when already empty.
 	void teardown() noexcept;
 
@@ -87,5 +93,11 @@ private:
 	bool omittedMapLightSprites_ = false;
 	std::uint32_t structuresLeftOut_ = 0;
 };
+
+// The picture of the furniture standing on this ground tile lies under the
+// screen point (stock's LogMouseOverInteractiveTile test). A table or crate is
+// drawn over the tiles behind it, so the point's own ground tile says nothing.
+bool FullEngineCoopClientFurniturePictureAt(
+	std::int32_t grid, std::int32_t screenX, std::int32_t screenY) noexcept;
 
 #endif

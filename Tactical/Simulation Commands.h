@@ -307,6 +307,16 @@ bool PrepareDedicatedCoopFirstAidApproach(
 	TacticalEntityId target,
 	MoveToGridCommand& output) noexcept;
 
+// Stock's click on loot a merc cannot stand on (a table, an open crate, a tile
+// with somebody on it): the walk to stock's action tile beside it, when the
+// merc could take something there and can pay for the walk and the pickup
+// together. Only the walk; the client asks for the item once the merc is there.
+DedicatedCoopLootApproach PrepareDedicatedCoopLootApproach(
+	TacticalEntityId actor,
+	std::int32_t lootGrid,
+	std::uint16_t movementMode,
+	MoveToGridCommand& output) noexcept;
+
 enum class SimulationCommandDispatchStatus
 {
 	Applied,

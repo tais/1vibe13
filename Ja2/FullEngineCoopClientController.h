@@ -228,19 +228,25 @@ public:
 	// the held object (the selected source pocket) dropped by a click on the
 	// merc's own tile or one beside him. The authority drops it at his feet.
 	FullEngineCoopClientIntentRequest dropHeldItem(const FullEngineCoopClientControllerView& view) noexcept;
-	// Stock's hand cursor over the items at the selected merc's feet (11.16;
-	// Handle UI.cpp, UIHandleInteractiveTilesAndItemsOnTerrain): a click on his
-	// own tile picks the top item up, the authority placing it as stock's
-	// AutoPlaceObject does (SoldierGetItemFromWorld). Not with an item held.
+	// Stock's hand cursor over items the selected merc can take without a step
+	// (11.16; Handle UI.cpp, UIHandleInteractiveTilesAndItemsOnTerrain): on the
+	// merc's own tile, or on `grid` beside it when they lie on a table or in an
+	// open container. A click picks the top item up, the authority placing it as
+	// stock's AutoPlaceObject does (SoldierGetItemFromWorld). Not with an item
+	// held. An item the authority refused (it does not fit) leaves everything as
+	// it was; the next click then asks for the next item there.
 	bool itemsAtFeet(const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept;
 	FullEngineCoopClientIntentRequest pickUpAtFeet(const FullEngineCoopClientControllerView& view,
 		std::int32_t grid) noexcept;
 	// Stock's hand over items farther away (11.23; Turn Based Input.cpp,
 	// HandleMoveModeInteractiveClick): a pool the selected merc's private view
-	// marks within reach, on his level, not at his feet. One click walks him
-	// there (a move, also in turn-based combat); the Screen picks the top item
-	// up once he stands on the tile (FullEngineCoopClientItemWalk).
+	// marks nearby, on his level, with nothing in it he could take from where he
+	// stands. One click walks him there (a move, also in turn-based combat); the
+	// Screen picks the top item up once he can reach it (FullEngineCoopClientItemWalk).
 	bool itemsNearby(const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept;
+	// The pool there lies on furniture or in an open container: stock shows the
+	// hand over such an interactive tile at once (Interactive Tiles.cpp).
+	bool itemsOnFurniture(const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept;
 	// Stock's item cursor over the merc's body in his panel (11.15;
 	// SMInvClickCamoCallback -> ApplyConsumable): the held item used on him.
 	// The object leaves the cursor; the authority decides whether it applies.
@@ -456,6 +462,15 @@ private:
 	std::size_t inventoryTransferAssignmentCount_ = 0;
 	bool inventoryPickupOpen_ = false;
 	TacticalWorldItemId inventoryGroundItem_{};
+	// The item the last click in reach asked for, and what it was asked under.
+	struct AskedItem
+	{
+		TacticalEntityId actor;
+		std::int32_t grid = -1;
+		std::uint64_t world = 0, revision = 0;
+		TacticalWorldItemId item;
+	};
+	AskedItem askedItem_{};
 	std::uint64_t inventoryPickupRevision_ = 0;
 	CoopSession::PeerIdentity inventoryPickupOwner_{};
 	std::int32_t inventoryPickupGrid_ = -1;
