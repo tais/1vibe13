@@ -111,6 +111,7 @@ std::size_t PayloadSize(TacticalIntentKind kind) noexcept
 		case TacticalIntentKind::UseItem: return 10;
 		case TacticalIntentKind::FireAtTile: return 6;
 		case TacticalIntentKind::UnloadGun: return 10;
+		case TacticalIntentKind::DepositMoney: return 10;
 		case TacticalIntentKind::Stop:
 		case TacticalIntentKind::EndTurn:
 		case TacticalIntentKind::Reload: return 0;
@@ -150,6 +151,7 @@ bool IsKnownTacticalIntentKind(TacticalIntentKind kind) noexcept
 		case TacticalIntentKind::UseItem:
 		case TacticalIntentKind::FireAtTile:
 		case TacticalIntentKind::UnloadGun:
+		case TacticalIntentKind::DepositMoney:
 			return true;
 	}
 	return false;
@@ -227,6 +229,8 @@ TacticalIntentKind KindOf(const TacticalIntentPayload& payload) noexcept
 			return TacticalIntentKind::FireAtTile;
 		if constexpr (std::is_same<Payload, UnloadGunTacticalIntent>::value)
 			return TacticalIntentKind::UnloadGun;
+		if constexpr (std::is_same<Payload, DepositMoneyTacticalIntent>::value)
+			return TacticalIntentKind::DepositMoney;
 		return TacticalIntentKind::PassInterrupt;
 	}, payload);
 }
@@ -295,7 +299,8 @@ bool IsStructurallyValidTacticalIntent(const TacticalIntent& intent) noexcept
 			return payload.sourceSlot < 256 && payload.targetSlot < 256 && payload.sourceSlot != payload.targetSlot &&
 				payload.expectedInventoryRevision != 0;
 		if constexpr (std::is_same<Payload, UseItemTacticalIntent>::value ||
-			std::is_same<Payload, UnloadGunTacticalIntent>::value)
+			std::is_same<Payload, UnloadGunTacticalIntent>::value ||
+			std::is_same<Payload, DepositMoneyTacticalIntent>::value)
 			return payload.slot < 256 && payload.expectedInventoryRevision != 0;
 		if constexpr (std::is_same<Payload, FireAtTileTacticalIntent>::value)
 			return payload.grid >= 0 && (payload.level == 0 || payload.level == 1) &&
@@ -381,7 +386,8 @@ TacticalIntentCodecResult EncodeTacticalIntent(
 				WriteU64(encoded, payload.expectedInventoryRevision);
 			}
 			else if constexpr (std::is_same<Payload, UseItemTacticalIntent>::value ||
-				std::is_same<Payload, UnloadGunTacticalIntent>::value)
+				std::is_same<Payload, UnloadGunTacticalIntent>::value ||
+				std::is_same<Payload, DepositMoneyTacticalIntent>::value)
 			{
 				WriteU16(encoded, payload.slot);
 				WriteU64(encoded, payload.expectedInventoryRevision);
@@ -627,6 +633,15 @@ TacticalIntentCodecResult DecodeTacticalIntent(
 		case TacticalIntentKind::UnloadGun:
 		{
 			UnloadGunTacticalIntent payload;
+			if (!ReadU16(input, end, payload.slot) ||
+				!ReadU64(input, end, payload.expectedInventoryRevision))
+				return TacticalIntentCodecResult::Invalid;
+			decoded.payload = payload;
+			break;
+		}
+		case TacticalIntentKind::DepositMoney:
+		{
+			DepositMoneyTacticalIntent payload;
 			if (!ReadU16(input, end, payload.slot) ||
 				!ReadU64(input, end, payload.expectedInventoryRevision))
 				return TacticalIntentCodecResult::Invalid;

@@ -41,6 +41,9 @@ struct FullEngineCoopClientPresentationInventoryClick
 	// Stock's body picture in the merc panel (gSMInvCamoRegion, 11.15): an
 	// item dropped there is used on the merc.
 	bool body = false;
+	// Stock's money button (gSM_SELMERCMoneyRegion): money dropped there goes to
+	// the players' account.
+	bool money = false;
 };
 
 enum class FullEngineCoopClientInventorySlotKind : std::uint8_t
@@ -58,7 +61,8 @@ enum class FullEngineCoopClientInventoryStatusKind : std::uint8_t
 	Condition,
 	AmmoRounds,
 	MedicalKitPoints,
-	ToolKitPoints
+	ToolKitPoints,
+	Money
 };
 
 struct FullEngineCoopClientInventorySlotModel
@@ -119,6 +123,8 @@ struct FullEngineCoopClientPresentationInventoryLayout
 	FullEngineCoopClientPassiveUiRect detail;
 	// Stock's body region (SM_BODYINV_X/Y, CAMO_REGION_WIDTH/HEIGHT 75).
 	FullEngineCoopClientPassiveUiRect body;
+	// Stock's money button (MONEY_X/Y, 30 by 22).
+	FullEngineCoopClientPassiveUiRect money;
 	std::array<FullEngineCoopClientPassiveUiRect,
 		FullEngineCoopClientInventoryNativeSlots> slots{};
 	std::uint16_t panelWidth = 0;

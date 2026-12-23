@@ -757,6 +757,27 @@ int main()
 	auto unprovenEject = eject; unprovenEject.objectStateFingerprint = 0;
 	Require(!IsStructurallyValidSimulationCommand(SimulationCommand{unprovenEject}),
 		"an unload needs an exact gun state");
+	AuthoritativeDepositMoneyCommand deposit;
+	deposit.soldier = {4, 0x01020304}; deposit.slot = 30; deposit.objectStateFingerprint = 0x2233445566778899ull;
+	deposit.expectedWorldGeneration = 9; deposit.expectedTurnSerial = 11;
+	const std::vector<RecordedSimulationCommand> depositRecords{
+		{26, 30, CommandJournalStatus::Applied, SimulationCommand{deposit}}};
+	std::vector<std::uint8_t> depositWire, depositReencoded;
+	std::vector<RecordedSimulationCommand> decodedDeposit;
+	std::uint64_t depositDropped = 0;
+	Require(IsStructurallyValidSimulationCommand(SimulationCommand{deposit}) &&
+		EncodeSimulationCommandJournal(depositRecords, 0, depositWire) &&
+		DecodeSimulationCommandJournal(depositWire, decodedDeposit, depositDropped) ==
+			SimulationCommandJournalDecodeResult::Success && decodedDeposit.size() == 1 &&
+		std::holds_alternative<AuthoritativeDepositMoneyCommand>(decodedDeposit[0].command) &&
+		std::get<AuthoritativeDepositMoneyCommand>(decodedDeposit[0].command).slot == 30 &&
+		EncodeSimulationCommandJournal(decodedDeposit, depositDropped, depositReencoded) && depositReencoded == depositWire,
+		"a co-op deposit journal round trips its money proof under its append-only tag");
+	auto unprovenDeposit = deposit; unprovenDeposit.objectStateFingerprint = 0;
+	auto localDeposit = deposit; localDeposit.source = SimulationCommandSource::LocalPlayer;
+	Require(!IsStructurallyValidSimulationCommand(SimulationCommand{unprovenDeposit}) &&
+		!IsStructurallyValidSimulationCommand(SimulationCommand{localDeposit}),
+		"a deposit needs exact money and a co-op peer");
 	auto localSneak = sneak; localSneak.source = SimulationCommandSource::LocalPlayer;
 	Require(!IsStructurallyValidSimulationCommand(SimulationCommand{localSneak}),
 		"a co-op stealth toggle comes from a co-op peer");

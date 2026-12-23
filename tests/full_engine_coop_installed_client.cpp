@@ -3964,7 +3964,9 @@ void ReplyPassInput(std::uint64_t request, const std::array<std::uint64_t, 5>& v
 // USE_INPUT actor-slot incarnation source inventory-revision: stock's item
 // cursor over the merc's body in his panel (11.15). With the source held, one
 // click on the centre of the rendered body region; the Screen sends the use.
-void ReplyUseInput(std::uint64_t request, const std::array<std::uint64_t, 4>& values, unsigned& inputs) noexcept
+// MONEY_INPUT with the same values: the click on stock's money button, after
+// which the Screen asks whether the money goes into the account.
+void ReplyUseInput(std::uint64_t request, const std::array<std::uint64_t, 4>& values, unsigned& inputs, bool pay) noexcept
 {
 	InventoryUiObservation observation;
 	const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
@@ -3977,17 +3979,18 @@ void ReplyUseInput(std::uint64_t request, const std::array<std::uint64_t, 4>& va
 		INTERFACE_WIDTH < 0 || INTERFACE_WIDTH > UINT16_MAX ||
 		!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
 			static_cast<std::uint16_t>(INTERFACE_WIDTH), observation.owner->usesNewInventory, layout) ||
-		!layout.body.valid())
+		!(pay ? layout.money : layout.body).valid())
 	{
-		ReplyError(request, "use input requires the held source and the rendered body region; no retry");
+		ReplyError(request, "use input requires the held source and the rendered region; no retry");
 		return;
 	}
-	const auto x = (layout.body.left + layout.body.right) / 2, y = (layout.body.top + layout.body.bottom) / 2;
+	const auto& region = pay ? layout.money : layout.body;
+	const auto x = (region.left + region.right) / 2, y = (region.top + region.bottom) / 2;
 	FullEngineCoopClientPresentationInventoryClick hit;
-	if (!ResolveFullEngineCoopClientPresentationInventoryClick(x, y, hit) || !hit.consumed || !hit.body ||
-		hit.slot != FullEngineCoopClientInventoryNoSlot)
+	if (!ResolveFullEngineCoopClientPresentationInventoryClick(x, y, hit) || !hit.consumed || hit.body == pay ||
+		hit.money != pay || hit.slot != FullEngineCoopClientInventoryNoSlot)
 	{
-		ReplyError(request, "native inventory hit resolver did not return the body region");
+		ReplyError(request, "native inventory hit resolver did not return the body region or the money button");
 		return;
 	}
 	++inputs;
@@ -3995,8 +3998,8 @@ void ReplyUseInput(std::uint64_t request, const std::array<std::uint64_t, 4>& va
 	gusMouseYPos = static_cast<INT16>(y);
 	std::uint64_t accepted = 0;
 	const bool queued = QueueInventoryUiPair(true, (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x), accepted);
-	std::printf("%s{\"request\":%llu,\"kind\":\"use_input\",\"queued\":%s,\"source\":%u,\"at\":[%d,%d]}",
-		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false", unsigned(source),
+	std::printf("%s{\"request\":%llu,\"kind\":\"%s\",\"queued\":%s,\"source\":%u,\"at\":[%d,%d]}",
+		ReplyPrefix, static_cast<unsigned long long>(request), pay ? "money_input" : "use_input", queued ? "true" : "false", unsigned(source),
 		int(x), int(y));
 	FlushReply();
 }
@@ -4665,7 +4668,7 @@ private:
 			else ReplyFeetClick(request, values, inventoryUiInputs_);
 			return;
 		}
-		if (operation == "USE_INPUT")
+		if (operation == "USE_INPUT" || operation == "MONEY_INPUT")
 		{
 			std::array<std::uint64_t, 4> values{}; bool parsed = true;
 			for (auto& value : values)
@@ -4675,8 +4678,8 @@ private:
 			}
 			if (!parsed || !cursor.exhausted() || values[0] > UINT16_MAX || values[1] == 0 || values[1] > UINT32_MAX ||
 				values[2] > UINT16_MAX || values[3] == 0)
-				ReplyError(request, "USE_INPUT needs actor slot, incarnation, source and inventory revision");
-			else ReplyUseInput(request, values, inventoryUiInputs_);
+				ReplyError(request, "USE_INPUT and MONEY_INPUT need actor slot, incarnation, source and inventory revision");
+			else ReplyUseInput(request, values, inventoryUiInputs_, operation == "MONEY_INPUT");
 			return;
 		}
 		if (operation == "ATTACH_INPUT")

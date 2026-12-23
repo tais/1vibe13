@@ -1765,6 +1765,30 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::useHeldItem(
 	return result;
 }
 
+bool FullEngineCoopClientController::heldMoney(
+	const FullEngineCoopClientControllerView& view, std::uint32_t& amount) const noexcept
+{
+	if (transferringInventory() || !inventorySourceCurrent(view)) return false;
+	const auto& held = view.inventoryFor(selectedActor_)->slots[inventorySourceSlot_];
+	if (held.statusKind != CoopSession::CoopInventoryStatusKind::Money) return false;
+	amount = held.resourceTotal;
+	return true;
+}
+
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::depositHeldMoney(
+	const FullEngineCoopClientControllerView& view) noexcept
+{
+	synchronize(view);
+	std::uint32_t amount = 0;
+	if (!heldMoney(view, amount)) return {};
+	const FullEngineCoopClientIntentRequest result{selectedActor_, CoopSession::DepositMoneyTacticalIntent{
+		inventorySourceSlot_, view.inventoryFor(selectedActor_)->inventoryRevision}, true};
+	inventorySourceSlot_ = 0xffff;
+	inventorySourceRevision_ = 0;
+	inventoryNotice_ = "";
+	return result;
+}
+
 bool FullEngineCoopClientController::passTarget(
 	const FullEngineCoopClientControllerView& view, TacticalEntityId teammate) const noexcept
 {

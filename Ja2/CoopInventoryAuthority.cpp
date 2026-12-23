@@ -44,6 +44,10 @@ bool CaptureOrdinarySlotMetrics(const OBJECTTYPE& object,
 		case IC_AMMO: slot.statusKind = Kind::AmmoRounds; break;
 		case IC_MEDKIT: slot.statusKind = Kind::MedicalKitPoints; break;
 		case IC_KIT: slot.statusKind = Kind::ToolKitPoints; break;
+		case IC_MONEY:
+			slot.statusKind = Kind::Money;
+			slot.resourceTotal = object.objectStack.front().data.money.uiMoneyAmount;
+			return slot.count == 1 && slot.firstCondition >= 0 && slot.firstCondition <= 100 && slot.resourceTotal != 0;
 		case IC_MISC: case IC_APPLIABLE:
 			// Plain misc objects can move without using them. Their first-status
 			// union may mean remaining drink, food or something else; keep the

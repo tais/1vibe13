@@ -660,7 +660,7 @@ inline bool IsValidTacticalInterruptEligibility(
 }
 
 // What the team sees in an open container: nothing, something a merc can take,
-// or only what co-op leaves where it is (money, load-bearing gear, a trap).
+// or only what co-op leaves where it is (load-bearing gear, a trap).
 enum class TacticalContainerContents : std::uint8_t { None, Takeable, NotForCoop };
 
 // Public door state deliberately excludes lock, key, trap, perceived-state,

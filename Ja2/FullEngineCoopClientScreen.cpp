@@ -611,9 +611,12 @@ void HandleHandOverKey(UINT32 key, UINT32 eventKind) noexcept
 // their box once what it asks about changes. A click on stock's exit arrow at
 // a map edge or on an exit tile opens stock's "Exiting Sector" menu instead
 // (11.26), which takes only Enter (OK) and Esc (Cancel), as RenderSectorExitMenu does.
-enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver };
+enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit };
 const wchar_t* TacticalNotice = nullptr;  // stock's refusal, in an OK box
 std::uint64_t TacticalNoticeSession = 0, TacticalNoticeSector = 0;
+// Stock's question at the money button: the amount asked about, 0 without one.
+std::uint32_t DepositAsked = 0;
+wchar_t DepositQuestion[512] = {};
 std::int32_t TacticalBoxPressed = -1;
 bool TacticalBoxDrawn = false;
 
@@ -637,6 +640,7 @@ TacticalBox CurrentTacticalBox() noexcept
 	if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;
 	if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;
 	if (HandOverInput.armed()) return TacticalBox::HandOver;
+	if (DepositAsked != 0) return TacticalBox::Deposit;
 	return TacticalBox::None;
 }
 
@@ -651,6 +655,26 @@ void OpenTacticalNotice(const wchar_t* text, const CoopSession::CoopCampaignStat
 	TacticalNoticeSession = status.sessionEpoch;
 	TacticalNoticeSector = status.securedSector;
 	TacticalBoxPressed = -1;
+}
+
+// Stock's money button with money on the item cursor (SMInvMoneyButtonCallback).
+void AskForDeposit(std::uint32_t amount) noexcept
+{
+	try
+	{
+		const std::wstring money = FormatMoney(static_cast<INT32>(amount));
+		swprintf(DepositQuestion, gzMoneyWithdrawMessageText[CONFIRMATION_TO_DEPOSIT_MONEY_TO_ACCOUNT], money.c_str());
+		DepositAsked = amount;
+		TacticalBoxPressed = -1;
+	}
+	catch (...) { DepositAsked = 0; }
+}
+
+// The question stands only while that money is still held.
+void SynchronizeDeposit(const FullEngineCoopClientControllerView& view) noexcept
+{
+	std::uint32_t amount = 0;
+	if (DepositAsked != 0 && (!Controller.heldMoney(view, amount) || amount != DepositAsked)) DepositAsked = 0;
 }
 
 // Closes a box whose question went stale: the inputs disarm themselves
@@ -670,6 +694,7 @@ void SynchronizeTacticalBox() noexcept
 		ReturnToMapInput.synchronize(nullptr, nullptr, false, false);
 	if (talking || !CaptureFullEngineCoopClientHandOverControls(handOverControls))
 		HandOverInput.synchronize(nullptr, {}, false, false, false);
+	if (talking || !Controller.inventoryOpen()) DepositAsked = 0;
 	if (TacticalNotice != nullptr && (talking || !observed || status.phase != CoopSession::CoopCampaignPhase::Tactical ||
 		status.sessionEpoch != TacticalNoticeSession || status.securedSector != TacticalNoticeSector))
 		TacticalNotice = nullptr;
@@ -732,6 +757,7 @@ void RenderTacticalBox() noexcept
 		FullEngineCoopClientMapAssignMessageView message;
 		message.text = box == TacticalBox::Notice ? TacticalNotice :
 			box == TacticalBox::Bandage ? TacticalStr[BEGIN_AUTOBANDAGE_PROMPT_STR] :
+			box == TacticalBox::Deposit ? DepositQuestion :
 			box == TacticalBox::ReturnToMap ? L"Go back to the map? Every player leaves this sector." :
 			L"Give this merc to your teammate?";
 		message.ok = pMessageStrings[question ? MSG_YES : MSG_OK];
@@ -752,6 +778,7 @@ void RenderTacticalBox() noexcept
 		ReturnToMapInput.synchronize(nullptr, nullptr, false, false);
 		HandOverInput.synchronize(nullptr, {}, false, false, false);
 		TacticalNotice = nullptr;
+		DepositAsked = 0;
 	}
 	TacticalBoxPressed = -1;
 	if (!TacticalBoxDrawn) return;
@@ -803,6 +830,16 @@ void AnswerTacticalBox(TacticalBox box, bool yes) noexcept
 void AnswerExitMenu(bool ok, const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view) noexcept;
 
+void AnswerDeposit(bool yes, FullEngineCoopClientControllerView& view) noexcept
+{
+	SynchronizeDeposit(view);
+	const bool asked = DepositAsked != 0;
+	DepositAsked = 0;
+	TacticalBoxPressed = -1;
+	// After a no the money stays on the item cursor, as in stock.
+	if (asked && yes) (void)Submit(Controller.depositHeldMoney(view), view);
+}
+
 // The standing box takes the event (true), as MSG_BOX_SCREEN takes them all.
 bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view) noexcept
@@ -811,6 +848,10 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 	const TacticalBox box = CurrentTacticalBox();
 	if (box == TacticalBox::None) return false;
 	const bool question = box != TacticalBox::Notice;
+	const auto answer = [&](bool yes) noexcept {
+		if (box == TacticalBox::Deposit) AnswerDeposit(yes, view);
+		else AnswerTacticalBox(box, yes);
+	};
 	const UINT32 key = event.usParam;
 	if (event.usEvent == KEY_UP)
 	{
@@ -849,11 +890,12 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 		{
 			if (box == TacticalBox::Notice) TacticalNotice = nullptr;
 			else if (box == TacticalBox::HandOver) HandleHandOverKey(key, KEY_DOWN);
+			else if (box == TacticalBox::Deposit) answer(key == ENTER);
 			else HandleReturnToMapKey(key, KEY_DOWN);
 			TacticalBoxPressed = -1;
 		}
-		else if (question && key == 'y') AnswerTacticalBox(box, true);
-		else if (key == 'n' || (!question && key == 'o')) AnswerTacticalBox(box, !question);
+		else if (question && key == 'y') answer(true);
+		else if (key == 'n' || (!question && key == 'o')) answer(!question);
 		return true;
 	}
 	// A button answers when released where it was pressed, as stock's do.
@@ -865,7 +907,7 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 		TacticalBoxPressed = button;
 		break;
 	case LEFT_BUTTON_UP:
-		if (button >= 0 && button == TacticalBoxPressed) AnswerTacticalBox(box, button == 0);
+		if (button >= 0 && button == TacticalBoxPressed) answer(button == 0);
 		TacticalBoxPressed = -1;
 		break;
 	default:
@@ -2450,6 +2492,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view,
 	bool retirementEligible, bool medicalModal) noexcept
 {
+	SynchronizeDeposit(view);
 	InputAtom event;
 	// This screen is the complete passive input consumer. Drain every queued
 	// atom so an ignored mouse event can never pin keyboard commands behind it.
@@ -2616,6 +2659,12 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot)
 				{
 					(void)Submit(Controller.useHeldItem(view), view);
+				}
+				// Stock's item cursor over the money button: its question comes first.
+				// Anything but money does nothing there, as in stock.
+				else if (std::uint32_t amount = 0; onPanel && inventoryClick.money)
+				{
+					if (Controller.heldMoney(view, amount)) AskForDeposit(amount);
 				}
 				// Stock's item cursor (Interface Items.cpp, HandleItemPointerClick):
 				// with an object held, a click on an NPC gives it to him (11.12) and

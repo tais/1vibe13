@@ -47,7 +47,8 @@ enum class TacticalIntentKind : std::uint8_t
 	MeleeAttack = 24,
 	UseItem = 25,
 	FireAtTile = 26,
-	UnloadGun = 27
+	UnloadGun = 27,
+	DepositMoney = 28
 };
 
 enum class TacticalIntentStance : std::uint8_t
@@ -208,6 +209,13 @@ struct UnloadGunTacticalIntent
 	std::uint16_t slot = 0;
 	std::uint64_t expectedInventoryRevision = 0;
 };
+// The money in `slot` paid into the players' account (stock's money button in
+// the merc's panel, after its question).
+struct DepositMoneyTacticalIntent
+{
+	std::uint16_t slot = 0;
+	std::uint64_t expectedInventoryRevision = 0;
+};
 // The stock shot of the hand gun at a tile (suppression, or where an enemy
 // was heard): aim levels as for an aimed shot.
 struct FireAtTileTacticalIntent
@@ -289,7 +297,8 @@ using TacticalIntentPayload = std::variant<
 	MeleeAttackTacticalIntent,
 	UseItemTacticalIntent,
 	FireAtTileTacticalIntent,
-	UnloadGunTacticalIntent>;
+	UnloadGunTacticalIntent,
+	DepositMoneyTacticalIntent>;
 
 struct TacticalIntent
 {

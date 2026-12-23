@@ -1490,6 +1490,28 @@ constexpr bool IsStructurallyValidAuthoritativeUnloadGunCommand(const Authoritat
 		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
 }
 
+// The exact money in one of an exact settled co-op merc's slots, paid into the
+// players' account (stock's ConfirmationToDepositMoneyToPlayersAccount).
+struct AuthoritativeDepositMoneyCommand
+{
+	TacticalEntityId soldier;
+	std::uint8_t slot = 0;
+	std::uint64_t objectStateFingerprint = 0;
+	std::uint64_t expectedWorldGeneration = 0;
+	std::uint64_t expectedTurnSerial = 0;
+	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
+	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
+};
+static_assert(std::is_trivially_copyable<AuthoritativeDepositMoneyCommand>::value,
+	"deposit commands must remain pointer-free values");
+constexpr bool IsStructurallyValidAuthoritativeDepositMoneyCommand(const AuthoritativeDepositMoneyCommand& command) noexcept
+{
+	return command.soldier.valid() && command.objectStateFingerprint != 0 &&
+		command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
+		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
+		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
+}
+
 // The stock shot of an exact idle co-op merc's hand gun at a tile, with an aim
 // level, through the stock HandleItem fire sequence (no actor target proof:
 // stock fires at the location, hitting whoever the shot meets).
@@ -2000,7 +2022,8 @@ using SimulationCommand = std::variant<
 	AuthoritativeMeleeAttackCommand,
 	AuthoritativeUseItemCommand,
 	AuthoritativeFireAtTileCommand,
-	AuthoritativeUnloadGunCommand>;
+	AuthoritativeUnloadGunCommand,
+	AuthoritativeDepositMoneyCommand>;
 
 // EngineRuntime fixes this policy into its CommandStream type. Playback gets a
 // distinct execution origin for every variant while the stream journals the
@@ -2209,6 +2232,10 @@ inline bool IsStructurallyValidSimulationCommand(
 		else if constexpr (std::is_same<Command, AuthoritativeUnloadGunCommand>::value)
 		{
 			return IsStructurallyValidAuthoritativeUnloadGunCommand(value);
+		}
+		else if constexpr (std::is_same<Command, AuthoritativeDepositMoneyCommand>::value)
+		{
+			return IsStructurallyValidAuthoritativeDepositMoneyCommand(value);
 		}
 		else if constexpr (std::is_same<Command, SwapInventorySlotsCommand>::value)
 		{

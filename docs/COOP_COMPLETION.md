@@ -13801,7 +13801,7 @@ one into the other (`HandleStructChangeFromGridNo`), which also shows or hides w
 - **Too few points:** the server now adds up the walk and the opening before it sends a merc off, for doors as well, and
   says so when they are not there. Stock does that; the server used to let the merc walk and then refuse.
 - **On the wire:** crates are listed with the doors, marked in bits that were zero, with one more mark: nothing in it,
-  something a player can take, or only things co-op cannot hand over yet (money, load-bearing vests). The last one keeps
+  something a player can take, or only things co-op cannot hand over yet (load-bearing vests). The last one keeps
   a click from closing a crate that only looks empty; the player reads why.
 - **Who sees it:** nobody hears of a crate under a roof the team has not looked under, or of one behind a hidden tile.
   Doors go first when a map has more of both than the message holds.
@@ -13864,7 +13864,7 @@ Tests: `authoritative_ground_pickup` (the marker is not offered, the owner sees 
 owner who is not there does not, nothing happens for a pile of nobody's, another waiting check survives). It was seen to
 fail with the check left out. Installed: `full_engine_coop_installed_containers.py --mode owned`.
 
-Left: money and load-bearing vests.
+Left: load-bearing vests.
 
 ### Open doors look open
 
@@ -13876,3 +13876,20 @@ that the team no longer sees stays as it was last seen, as in stock.
 Tests: `static_presentation_world_lifecycle` (open, closed again, out of sight, a map that mixes the two up, a door with
 one picture, one that cannot open), seen to fail without the change of picture. Installed:
 `full_engine_coop_installed_door_actions.py` now compares what both clients draw before, while and after the door is open.
+
+### Money
+
+A merc picks money up like anything else. It joins the money that merc already carries, as in stock, and the panel names
+the amount. To pay it into the account both players share, the player holds it and clicks stock's money button. Stock's
+question names the amount; after NO the money stays on the cursor.
+- **Order:** `DepositMoney` names the slot and the inventory revision the player saw. The server checks the exact amount
+  again, books it with `AddTransactionToPlayersBookChecked` and only then takes the money from the merc. What the books do
+  not take stays with the merc.
+- **Limits:** the whole amount or nothing, no action points, and never more than the account can hold.
+
+Tests: `authoritative_ground_pickup` (picked up, joined, paid in once; refused for another item, a changed amount, a full
+account or books something else has open), `coop_tactical_authority`, `coop_inventory_protocol`,
+`dedicated_coop_tactical_host`, `simulation_command_world_object_model`, `full_engine_coop_client_controller` and
+`full_engine_coop_client_presentation_inventory`. Installed: `full_engine_coop_installed_containers.py --mode money`.
+
+Left: taking money out of the account (stock's button with nothing held).

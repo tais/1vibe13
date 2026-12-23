@@ -6,9 +6,13 @@
 #include "CoopInventoryAuthority.h"
 #include "GameContext.h"
 #include "GameSettings.h"
+#include "Game Clock.h"
+#include "CampaignClockAdapter.h"
+#include "CampaignLedger.h"
 #include "Handle Items.h"
 #include "Interface Items.h"
 #include "Items.h"
+#include "LaptopSave.h"
 #include "Overhead.h"
 #include "PATHAI.H"
 #include "Points.h"
@@ -29,18 +33,26 @@
 #include "World Items.h"
 #include "structure.h"
 #include "MemMan.h"
+#include "FileMan.h"
 #include "World Tile Map.h"
 #include "connect.h"
+#include "finances.h"
 #include "worlddef.h"
+
+#include <vfs/Core/vfs.h>
+#include <vfs/Core/Location/vfs_directory_tree.h>
 
 #include <Engine/Adapters/JA2/MemoryTacticalSimulation.h>
 #include <Engine/Adapters/JA2/SimulationCommandCodec.h>
 #include <Engine/Core/SimulationRandom.h>
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <new>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -1125,6 +1137,116 @@ int main(int argc, char** argv)
 			competitor.identity().profile() = NO_PROFILE;
 			for (const INT32 grid : {competitor.position().gridNo(), beside(NORTH)}) GetMapElement(grid).pLandHead = nullptr;
 			remove(mark);
+		}
+		// Money is picked up like anything else, joins what the merc already has,
+		// and goes from there into the players' account, whole and once.
+		{
+			const std::filesystem::path books = std::filesystem::temp_directory_path() /
+				("ja2-money-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+			std::filesystem::create_directories(books / "TEMP");
+			auto* const profile = new vfs::CVirtualProfile(L"_MONEY_TEST", vfs::Path(books.c_str()), true);
+			getVFS()->getProfileStack()->pushProfile(profile);
+			auto* const tree = new vfs::CDirectoryTree(vfs::Path(""), vfs::Path(books.c_str()));
+			CHECK(tree->init(), "the books have a folder");
+			profile->addLocation(tree);
+			CHECK(getVFS()->addLocation(tree, profile), "the game can write there");
+			InitializeJa2CampaignClock(86400 + 8 * 3600);
+			LaptopSaveInfo.iCurrentBalance = 1000;
+
+			Item[MONEY].usItemClass = IC_MONEY;
+			Item[MONEY].ubPerPocket = 1;
+			const auto cash = [&](INT16 condition, UINT32 amount) {
+				const auto id = lay(MONEY, 25, 0, condition);
+				ResolveJa2TacticalWorldItem(id)->object[0]->data.money.uiMoneyAmount = amount;
+				return id;
+			};
+			const auto wallet = [&] {
+				INT32 found = -1;
+				for (INT32 slot = 0; slot < static_cast<INT32>(actor.inventory().size()); ++slot)
+					if (actor.inventory()[slot].exists() && actor.inventory()[slot].usItem == MONEY)
+						found = found < 0 ? slot : 1000;
+				return found;
+			};
+			const auto pay = [&](const AuthoritativeDepositMoneyCommand& order) {
+				BeginSimulationCommandFrameBudget(++frame, 1);
+				return TryDispatchSimulationCommandNow(SimulationCommand{order}).status;
+			};
+			const UINT8 merc = actor.identity().profile();
+			actor.identity().profile() = 7;
+			CHECK(wallet() < 0, "the merc has no money yet");
+			furnish(Table);
+			stand(beside(NORTH));
+			const auto nothing = cash(100, 0);
+			CHECK(look() && seen.groundItems.empty() && !prepared(nothing), "money without an amount is no money");
+			remove(nothing);
+			const auto first = cash(100, 70300);
+			CHECK(look() && seen.groundItems.size() == 1 && seen.groundItems[0].id == first &&
+				seen.groundItems[0].summary.statusKind == CoopSession::CoopInventoryStatusKind::Money &&
+				seen.groundItems[0].summary.resourceTotal == 70300, "the players read how much lies there");
+			CHECK(prepared(first), "and a merc can take it");
+			ResolveJa2TacticalWorldItem(first)->object[0]->data.money.uiMoneyAmount += 65536;
+			CHECK(dispatch(autoPick).status == SimulationCommandDispatchStatus::Discarded, "not when the amount has changed meanwhile");
+			ResolveJa2TacticalWorldItem(first)->object[0]->data.money.uiMoneyAmount -= 65536;
+			CHECK(prepared(first) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(first),
+				"it goes into a pocket");
+			const auto second = cash(100, 450);
+			stand(beside(NORTH));
+			CHECK(prepared(second) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(second),
+				"and more of it to the rest");
+			const INT32 slot = wallet();
+			CHECK(slot >= 0 && slot < NUM_INV_SLOTS, "in one pocket");
+			if (slot >= 0 && slot < NUM_INV_SLOTS)
+			{
+				OBJECTTYPE& money = actor.inventory()[slot];
+				CHECK(money.ubNumberOfObjects == 1 && money[0]->data.money.uiMoneyAmount == 70750, "all of it");
+				CHECK(look() && seen.slots[slot].support == CoopSession::CoopInventorySlotSupport::OrdinarySwappable &&
+					seen.slots[slot].statusKind == CoopSession::CoopInventoryStatusKind::Money &&
+					seen.slots[slot].resourceTotal == 70750, "which the panel shows");
+				AuthoritativeDepositMoneyCommand order;
+				const auto ready = [&](INT32 from) {
+					return PrepareAuthoritativeDepositMoneyCommand(actorId, static_cast<UINT8>(from), order);
+				};
+				const auto kept = [&](INT32 balance) {
+					return money.exists() && money[0]->data.money.uiMoneyAmount == 70750 &&
+						LaptopSaveInfo.iCurrentBalance == balance && IsJa2TacticalWorldIntegrityValid();
+				};
+				INT32 other = -1;
+				for (INT32 at = BIGPOCK1POS; other < 0 && at < static_cast<INT32>(actor.inventory().size()); ++at)
+					if (!actor.inventory()[at].exists()) other = at;
+				CHECK(other >= 0 && !ready(other), "an empty pocket pays nothing in");
+				MakeObject(actor.inventory()[other], COMBAT_KNIFE, 1, 90);
+				CHECK(!ready(other), "nor does a knife");
+				actor.inventory()[other].initialize();
+				LaptopSaveInfo.iCurrentBalance = INT32_MAX - 70749;
+				CHECK(!ready(slot) && kept(INT32_MAX - 70749), "an account that cannot hold it stays as it is");
+				LaptopSaveInfo.iCurrentBalance = 1000;
+				CHECK(ready(slot), "the money can be paid in");
+				money[0]->data.money.uiMoneyAmount = 70751;
+				CHECK(pay(order) == SimulationCommandDispatchStatus::Discarded && LaptopSaveInfo.iCurrentBalance == 1000,
+					"not after the amount has changed");
+				money[0]->data.money.uiMoneyAmount = 70750;
+				// Something else has the books open: nothing is booked and nothing is lost.
+				CHECK(AddTransactionToPlayersBookChecked(ANONYMOUS_DEPOSIT, 0, GetWorldTotalMin(), 500).succeeded() &&
+					LaptopSaveInfo.iCurrentBalance == 1500, "the books have a page");
+				{
+					const auto held = FileOpen(FINANCES_DATA_FILE, FILE_ACCESS_READ, FALSE);
+					CHECK(held && ready(slot) && pay(order) == SimulationCommandDispatchStatus::Discarded && kept(1500),
+						"money the books do not take stays with the merc");
+					if (held) FileClose(held);
+				}
+				const INT16 points = actor.actionPoints().current();
+				CHECK(ready(slot) && pay(order) == SimulationCommandDispatchStatus::Applied && !money.exists() &&
+					LaptopSaveInfo.iCurrentBalance == 72250 && actor.actionPoints().current() == points &&
+					IsJa2TacticalWorldIntegrityValid(), "the account has it, the merc does not, and it costs no points");
+				CampaignLedgerSnapshot written;
+				CHECK(InspectFinanceLedger(written) == CampaignLedgerError::None && written.balance == 72250, "it stands in the books");
+				CHECK(pay(order) == SimulationCommandDispatchStatus::Discarded && LaptopSaveInfo.iCurrentBalance == 72250,
+					"the same order cannot pay twice");
+			}
+			actor.identity().profile() = merc;
+			vfs::CVirtualFileSystem::shutdownVFS();
+			std::error_code ignored;
+			std::filesystem::remove_all(books, ignored);
 		}
 		// Items on top of a table and under it: stock gives the raised ones first,
 		// at the first raised height in the pile (GetLargestZLevelOfItemPool).

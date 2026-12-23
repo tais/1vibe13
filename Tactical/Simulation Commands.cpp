@@ -44,6 +44,7 @@
 
 #include "Animation Control.h"
 #include "Animation Data.h"
+#include "Game Clock.h"
 #include "GameContext.h"
 #include "GameSettings.h"
 #include "Grid Direction.h"
@@ -62,6 +63,7 @@
 #include "LOS.h"
 #include "Map Information.h"
 #include "Keys.h"
+#include "LaptopSave.h"
 #include "Overhead.h"
 #include "PATHAI.H"
 #include "Points.h"
@@ -77,6 +79,8 @@
 #include "Vehicles.h"
 #include "Weapons.h"
 #include "connect.h"
+#include "CampaignLedger.h"
+#include "finances.h"
 #include "opplist.h"
 #include "soldier tile.h"
 #include "structure.h"
@@ -900,8 +904,10 @@ namespace
 			case IC_ARMOUR: case IC_MEDKIT: case IC_KIT: case IC_FACE: case IC_MISC:
 			// Loot a campaign needs: launchers, thrown items and grenades,
 			// unarmed explosives, appliables and keys. Load-bearing gear (its
-			// contents live in a separate native node table) and money stay out.
+			// contents live in a separate native node table) stays out.
 			case IC_LAUNCHER: case IC_THROWN: case IC_GRENADE: case IC_BOMB: case IC_APPLIABLE: case IC_KEY: break;
+			// Stock keeps all the money of one slot in a single object.
+			case IC_MONEY: if (object.ubNumberOfObjects != 1) return 0; break;
 			default: return 0;
 		}
 		const bool gunLike = itemClass == IC_GUN || itemClass == IC_LAUNCHER;
@@ -920,6 +926,13 @@ namespace
 			{
 				if (data.gun.bGunStatus < 0 || data.gun.bGunStatus > 100 ||
 					data.gun.usGunAmmoItem >= MAXITEMS) return 0;
+			}
+			else if (itemClass == IC_MONEY)
+			{
+				// The amount lies where a gun has its rounds and its magazine.
+				if (data.money.bMoneyStatus < 0 || data.money.bMoneyStatus > 100 || data.money.uiMoneyAmount == 0 ||
+					data.gun.ubGunAmmoType != 0 || data.gun.bGunAmmoStatus != 0 || data.gun.ubGunState != 0) return 0;
+				MixTraversalState(fingerprint, data.money.uiMoneyAmount);
 			}
 			// A key's ID shares the union byte of a gun's ammo type (mixed below).
 			else if ((itemClass != IC_KEY && data.gun.ubGunAmmoType != 0) || data.gun.ubGunShotsLeft != 0 ||
@@ -1130,7 +1143,7 @@ namespace
 
 	// Every slot of the merc's inventory, for stock's AutoPlaceObject (11.16):
 	// the ordinary fingerprint where the slice has one, otherwise the item and
-	// count (load-bearing gear, money and other kept objects stay as they are).
+	// count (load-bearing gear and other kept objects stay as they are).
 	std::uint64_t CaptureAutoPlaceInventoryState(const TacticalActor& actor) noexcept
 	{
 		if (actor.inventory().size() != NUM_INV_SLOTS) return 0;
@@ -2536,6 +2549,37 @@ namespace
 			EnoughPoints(soldier, APBPConstants[AP_RELOAD_GUN], 0, FALSE) == FALSE)
 			return nullptr;
 		return soldier;
+	}
+
+	// Stock's money button: exact money in one of an exact settled co-op merc's
+	// slots, no more than the account can still hold. It costs no points.
+	TacticalActor* ResolveAuthoritativeDepositMoney(const AuthoritativeDepositMoneyCommand& command) noexcept
+	{
+		if (!IsStructurallyValidAuthoritativeDepositMoneyCommand(command) || is_networked || is_client || is_server ||
+			!IsJa2TacticalWorldLoaded() || !IsJa2TacticalWorldIntegrityValid())
+			return nullptr;
+		const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+		if (!identity || identity.worldGeneration != command.expectedWorldGeneration ||
+			identity.serial != command.expectedTurnSerial)
+			return nullptr;
+		if (IsJa2TacticalTurnBasedCombat() &&
+			(GetJa2TacticalCurrentTeam() != gbPlayerNum || GetJa2PendingTacticalCombatActions() != 0 ||
+			 CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Resolving))
+			return nullptr;
+		TacticalActor* const soldier = ResolveCoopAuthorizedLegacyCommandActor(command.soldier, command.source, command.authority);
+		if (!soldier || OK_CONTROLLABLE_MERC(soldier) == FALSE || soldier->roster().team() != gbPlayerNum ||
+			soldier->identity().profile() >= NUM_PROFILES ||
+			soldier->inventory().size() != NUM_INV_SLOTS || !IsSupportedInventorySwapSlot(command.slot) ||
+			(CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active &&
+			 !IsJa2TacticalInterruptActorEligible(command.soldier)) ||
+			!InventorySwapPoseReady(*soldier))
+			return nullptr;
+		const OBJECTTYPE& money = soldier->inventory()[command.slot];
+		if (!money.exists() || money.usItem >= MAXITEMS || Item[money.usItem].usItemClass != IC_MONEY ||
+			CaptureOrdinaryInventoryObject(money) != command.objectStateFingerprint)
+			return nullptr;
+		const std::int64_t balance = std::int64_t{LaptopSaveInfo.iCurrentBalance} + money[0]->data.money.uiMoneyAmount;
+		return balance <= (std::numeric_limits<INT32>::max)() ? soldier : nullptr;
 	}
 
 	// The stock shot of an exact idle co-op merc's hand gun at a tile: the aimed
@@ -3983,6 +4027,35 @@ namespace
 				return CommandDisposition::Applied;
 			}
 			else if constexpr (
+				std::is_same<Command, AuthoritativeDepositMoneyCommand>::value)
+			{
+				TacticalActor* const soldier = ResolveAuthoritativeDepositMoney(value);
+				if (!soldier) return CommandDisposition::Discard;
+				try
+				{
+					OBJECTTYPE& money = soldier->inventory()[value.slot];
+					const UINT16 item = money.usItem;
+					const INT32 amount = static_cast<INT32>(money[0]->data.money.uiMoneyAmount);
+					const INT32 before = LaptopSaveInfo.iCurrentBalance;
+					// Stock's booking. Money the books did not take stays with the merc.
+					if (!AddTransactionToPlayersBookChecked(MERC_DEPOSITED_MONEY_TO_PLAYER_ACCOUNT,
+						static_cast<UINT8>(soldier->identity().profile()), GetWorldTotalMin(), amount).succeeded())
+						return CommandDisposition::Discard;
+					if (LaptopSaveInfo.iCurrentBalance != before + amount)
+						throw std::runtime_error("the account does not show the money that was paid in");
+					DeleteObj(&money);
+					if (value.slot < 14) CompleteCoopHandEquipmentChange(*soldier, value.slot, item, NOTHING);
+					if (money.exists() || ResolveJa2TacticalEntity(value.soldier) != soldier)
+						throw std::runtime_error("money was paid in and is still there");
+					return CommandDisposition::Applied;
+				}
+				catch (...)
+				{
+					MarkJa2TacticalWorldIntegrityFailure();
+					throw;
+				}
+			}
+			else if constexpr (
 				std::is_same<Command, AuthoritativeFireAtTileCommand>::value)
 			{
 				TacticalActor* const soldier = ResolveAuthoritativeFireAtTile(value);
@@ -5329,6 +5402,25 @@ bool PrepareAuthoritativeUnloadGunCommand(TacticalEntityId actor, std::uint8_t s
 	return true;
 }
 
+bool PrepareAuthoritativeDepositMoneyCommand(TacticalEntityId actor, std::uint8_t slot,
+	AuthoritativeDepositMoneyCommand& output) noexcept
+{
+	TacticalActor* const live = ResolveLiveCommandActor(actor);
+	const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+	if (!live || !identity || live->inventory().size() != NUM_INV_SLOTS || !IsSupportedInventorySwapSlot(slot) ||
+		!live->inventory()[slot].exists())
+		return false;
+	AuthoritativeDepositMoneyCommand prepared;
+	prepared.soldier = actor;
+	prepared.slot = slot;
+	prepared.objectStateFingerprint = CaptureOrdinaryInventoryObject(live->inventory()[slot]);
+	prepared.expectedWorldGeneration = identity.worldGeneration;
+	prepared.expectedTurnSerial = identity.serial;
+	if (ResolveAuthoritativeDepositMoney(prepared) != live) return false;
+	output = prepared;
+	return true;
+}
+
 bool PrepareAuthoritativeFireAtTileCommand(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
 	std::uint8_t aimTime, AuthoritativeFireAtTileCommand& output) noexcept
 {
@@ -5712,7 +5804,8 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			std::is_same<Command, AuthoritativeMeleeAttackCommand>::value ||
 			std::is_same<Command, AuthoritativeUseItemCommand>::value ||
 			std::is_same<Command, AuthoritativeFireAtTileCommand>::value ||
-			std::is_same<Command, AuthoritativeUnloadGunCommand>::value)
+			std::is_same<Command, AuthoritativeUnloadGunCommand>::value ||
+			std::is_same<Command, AuthoritativeDepositMoneyCommand>::value)
 		{
 			if (!IsValidTacticalCommandAuthorityPolicyForSource(
 					value.authority, value.source))
@@ -5894,6 +5987,11 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			else if constexpr (std::is_same<Command, AuthoritativeUnloadGunCommand>::value)
 			{
 				return IsStructurallyValidAuthoritativeUnloadGunCommand(value) && value.soldier.slot < TOTAL_SOLDIERS
+					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidActor;
+			}
+			else if constexpr (std::is_same<Command, AuthoritativeDepositMoneyCommand>::value)
+			{
+				return IsStructurallyValidAuthoritativeDepositMoneyCommand(value) && value.soldier.slot < TOTAL_SOLDIERS
 					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidActor;
 			}
 			else if constexpr (std::is_same<Command, AuthoritativeFireAtTileCommand>::value)

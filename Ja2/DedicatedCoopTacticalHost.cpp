@@ -589,6 +589,19 @@ bool DedicatedCoopTacticalHost::translate(
 			command = prepared;
 		}
 		else if constexpr (std::is_same<Payload,
+			CoopSession::DepositMoneyTacticalIntent>::value)
+		{
+			AuthoritativeDepositMoneyCommand prepared{};
+			if (liveState_->legacyNetworkingActive() || payload.slot > UINT8_MAX ||
+				!liveState_->prepareDepositMoney(intent.actor, static_cast<std::uint8_t>(payload.slot), prepared))
+			{
+				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+				translated = false;
+				return;
+			}
+			command = prepared;
+		}
+		else if constexpr (std::is_same<Payload,
 			CoopSession::FireAtTileTacticalIntent>::value)
 		{
 			AuthoritativeFireAtTileCommand prepared{};

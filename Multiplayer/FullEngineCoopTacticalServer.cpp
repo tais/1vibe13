@@ -1106,6 +1106,7 @@ FullEngineCoopTacticalServer::processIntent(
 	const auto* inventoryAttach = std::get_if<AttachItemTacticalIntent>(&intent.payload);
 	const auto* inventoryUse = std::get_if<UseItemTacticalIntent>(&intent.payload);
 	const auto* inventoryUnload = std::get_if<UnloadGunTacticalIntent>(&intent.payload);
+	const auto* moneyDeposit = std::get_if<DepositMoneyTacticalIntent>(&intent.payload);
 	const bool privateInventoryRejected = (inventorySwap &&
 		!replication_.hasInventoryRevision(peer->identity, intent.actor, inventorySwap->expectedInventoryRevision)) ||
 		(inventoryTransfer &&
@@ -1123,7 +1124,9 @@ FullEngineCoopTacticalServer::processIntent(
 		(inventoryUse && !replication_.hasInventoryRevision(peer->identity, intent.actor,
 			inventoryUse->expectedInventoryRevision)) ||
 		(inventoryUnload && !replication_.hasInventoryRevision(peer->identity, intent.actor,
-			inventoryUnload->expectedInventoryRevision));
+			inventoryUnload->expectedInventoryRevision)) ||
+		(moneyDeposit && !replication_.hasInventoryRevision(peer->identity, intent.actor,
+			moneyDeposit->expectedInventoryRevision));
 	const bool policyReject = !caughtUp || nextAuthoritativeSequence_ == 0 ||
 		unacknowledgedEquivalentRevision || privateInventoryRejected;
 	TacticalIntent executionIntent = intent;

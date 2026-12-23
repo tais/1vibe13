@@ -37,6 +37,11 @@ class ContainersProbeTests(unittest.TestCase):
         with self.assertRaises(SmokeFailure):
             containers.inventory_of(state, (3, 8))
 
+    def test_the_money_a_merc_carries(self):
+        slots = [{"slot": 4, "status_kind": 1, "resource_total": 0}, {"slot": 16, "status_kind": 5, "resource_total": 750}]
+        self.assertEqual(containers.purse({"slots": slots}), [(16, 750)])
+        self.assertEqual(containers.purse({"slots": slots[:1]}), [])
+
     def test_points_a_person_covers_are_left_out(self):
         points = [[713, 211], [728, 216], [700, 150]]
         self.assertEqual(containers.clear_points(points, [[690, 170, 712, 230]]), [[728, 216], [700, 150]])
@@ -50,7 +55,7 @@ class ContainersProbeTests(unittest.TestCase):
     def test_arguments(self):
         self.assertEqual(containers.parse_arguments([]).mode, "table")
         self.assertEqual(containers.parse_arguments(["--mode", "open"]).timeout_seconds, 240)
-        for mode in ("locked", "owned"):
+        for mode in ("locked", "owned", "money"):
             self.assertEqual(containers.parse_arguments(["--mode", mode]).mode, mode)
         for wrong in (["--timeout-seconds", "0"], ["--mode", "shut"]):
             with self.assertRaises(SystemExit):

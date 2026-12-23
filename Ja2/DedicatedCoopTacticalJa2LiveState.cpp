@@ -316,6 +316,14 @@ bool DedicatedCoopTacticalJa2LiveState::prepareUnloadGun(
 	return onMainThread() && PrepareAuthoritativeUnloadGunCommand(actor, slot, command);
 }
 
+bool DedicatedCoopTacticalJa2LiveState::prepareDepositMoney(
+	TacticalEntityId actor,
+	std::uint8_t slot,
+	AuthoritativeDepositMoneyCommand& command) const noexcept
+{
+	return onMainThread() && PrepareAuthoritativeDepositMoneyCommand(actor, slot, command);
+}
+
 bool DedicatedCoopTacticalJa2LiveState::prepareFireAtTile(
 	TacticalEntityId actor,
 	std::int32_t grid,

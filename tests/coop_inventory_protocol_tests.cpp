@@ -31,7 +31,7 @@ void TestTypedMetrics()
 {
 	using Kind = CoopInventoryStatusKind;
 	using Support = CoopInventorySlotSupport;
-	const std::array<CoopInventorySlotSummary, 16> valid{{
+	const std::array<CoopInventorySlotSummary, 18> valid{{
 		{0, 1, 3, -32768, Support::OrdinarySwappable},
 		{0, 1, 1, 0, Support::OrdinarySwappable, Kind::Condition, 0},
 		{0, 1, 255, 100, Support::OrdinarySwappable, Kind::Condition, 0},
@@ -47,7 +47,9 @@ void TestTypedMetrics()
 		{0, 1, 3, 37, Support::OrdinarySwappable, Kind::ToolKitPoints, 37},
 		{0, 1, 3, 37, Support::OrdinarySwappable, Kind::ToolKitPoints, 237},
 		{0, 1, 255, 100, Support::OrdinarySwappable, Kind::ToolKitPoints, 25500},
-		{0, 1, 1, 0, Support::OrdinarySwappable, Kind::ToolKitPoints, 0}}};
+		{0, 1, 1, 0, Support::OrdinarySwappable, Kind::ToolKitPoints, 0},
+		{0, 1, 1, 100, Support::OrdinarySwappable, Kind::Money, 1},
+		{0, 1, 1, 0, Support::OrdinarySwappable, Kind::Money, 4294967295u}}};
 	for (const auto& slot : valid)
 	{
 		auto expected = Snapshot();
@@ -85,7 +87,7 @@ void TestTypedMetrics()
 	std::vector<std::uint8_t> preservedBytes;
 	CHECK(EncodeCoopOwnerInventorySnapshot(original, preservedBytes) == CoopInventoryCodecResult::Success,
 		"preserved typed frame available for transactional failure checks");
-	for (unsigned invalid = 0; invalid < 19; ++invalid)
+	for (unsigned invalid = 0; invalid < 22; ++invalid)
 	{
 		auto bad = medical;
 		switch (invalid)
@@ -110,6 +112,9 @@ void TestTypedMetrics()
 			case 17: bad = {0, 1, 255, -1, Support::OrdinarySwappable, Kind::AmmoRounds,
 				std::numeric_limits<std::uint32_t>::max()}; break;
 			case 18: bad = {0, 1, 255, 100, Support::OrdinarySwappable, Kind::ToolKitPoints, 25501}; break;
+			case 19: bad = {0, 1, 1, 100, Support::OrdinarySwappable, Kind::Money, 0}; break;
+			case 20: bad = {0, 1, 2, 100, Support::OrdinarySwappable, Kind::Money, 300}; break;
+			case 21: bad = {0, 1, 1, 101, Support::OrdinarySwappable, Kind::Money, 300}; break;
 		}
 		auto invalidSnapshot = original;
 		invalidSnapshot.slots = {bad};

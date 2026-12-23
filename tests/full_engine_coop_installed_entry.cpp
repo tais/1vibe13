@@ -2783,6 +2783,9 @@ void PollFurnitureLootSeed()
 			int(person->position().gridNo()), int(person->position().level()));
 	}
 	const bool cupboard = std::strcmp(mode, "open") == 0;
+	// "money": two piles of it, which a merc carries as one.
+	const bool money = std::strcmp(mode, "money") == 0;
+	constexpr std::array<UINT32, 2> amounts{450, 300};
 	constexpr INT32 OpenCupboard = 18143;
 	std::vector<std::pair<INT32, INT32>> places;
 	for (INT32 grid = 0; grid < WORLD_MAX; ++grid)
@@ -2799,14 +2802,16 @@ void PollFurnitureLootSeed()
 	for (const auto& place : places)
 	{
 		std::array<INT32, 2> laid{-1, -1};
-		const std::array<UINT16, 2> kinds{FIRSTAIDKIT, COMBAT_KNIFE};
+		const std::array<UINT16, 2> kinds{static_cast<UINT16>(money ? MONEY : FIRSTAIDKIT),
+			static_cast<UINT16>(money ? MONEY : COMBAT_KNIFE)};
 		INT32 tile = place.second, action = NOWHERE;
 		int height = 0;
 		bool usable = true;
 		for (std::size_t index = 0; index < kinds.size() && usable; ++index)
 		{
 			OBJECTTYPE object;
-			usable = CreateItem(kinds[index], 100, &object) && AddItemToPoolAndGetIndex(place.second, &object, VISIBLE, 0,
+			usable = (money ? CreateMoney(amounts[index], &object) : CreateItem(kinds[index], 100, &object)) &&
+				AddItemToPoolAndGetIndex(place.second, &object, VISIBLE, 0,
 				WORLD_ITEM_REACHABLE, 0, NOBODY, &laid[index]) != nullptr && laid[index] >= 0;
 			if (!usable) break;
 			tile = gWorldItems[laid[index]].sGridNo;

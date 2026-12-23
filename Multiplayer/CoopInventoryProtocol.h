@@ -42,7 +42,8 @@ enum class CoopInventoryStatusKind : std::uint8_t
 	Condition = 1,
 	AmmoRounds = 2,
 	MedicalKitPoints = 3,
-	ToolKitPoints = 4
+	ToolKitPoints = 4,
+	Money = 5
 };
 
 // A display summary, not serialized OBJECTTYPE or complete inventory contents.
@@ -56,6 +57,7 @@ struct CoopInventorySlotSummary
 	CoopInventorySlotSupport support = CoopInventorySlotSupport::Empty;
 	// AmmoRounds interprets firstCondition's 16 bits as an unsigned round count.
 	// Resource kinds report the exact whole-stack total, not a first-object estimate.
+	// Money is a single object whose total is its amount.
 	// Unknown/Condition have no resource total; unsupported graphs stay Unknown.
 	CoopInventoryStatusKind statusKind = CoopInventoryStatusKind::Unknown;
 	std::uint32_t resourceTotal = 0;

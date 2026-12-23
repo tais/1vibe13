@@ -113,6 +113,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Climb or jump, through a window | J, Shift+J |
 | Open a door or a crate, talk, pick up | Click it; a locked one brings up the game's lock menu |
 | Inventory | \` or a right-click on the merc's portrait |
+| Pay money into the account | In the inventory, click the money, then the money button |
 | Bandage everyone after a battle | Alt+A |
 | Stop a merc | Esc |
 | End the turn, or let an interrupt pass | D |
@@ -133,11 +134,12 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight), and no
   retreat over the map's edge or down the stairs.
 - **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
+- **Money:** a merc can pay money into your shared account, but nobody can take money out of it.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
 - **What people ask you:** you cannot answer yes or no yet. The server declines paid recruits, escorts, hospital
   treatment, boxing, goods and repairs for sale and Daryl's proposal for you, and a line in the messages says so.
   Sergeant Krott is spared for you.
-- **Loot:** money and load-bearing vests stay where they are. Who stands farther away sees a crate open, but not what is
+- **Loot:** load-bearing vests stay where they are. Who stands farther away sees a crate open, but not what is
   in it.
 - **Creatures:** attacks on towns by creatures, bloodcats, zombies or bandits are not supported.
 - **Voices:** what mercs say appears as text, without face or voice.

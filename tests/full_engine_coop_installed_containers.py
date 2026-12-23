@@ -33,6 +33,11 @@ With --mode owned the things on the table belong to somebody with a name who can
 see the merc there. Nothing says so. The first click takes one, a second later
 the owner reacts as in stock, and the game goes on for both players.
 
+With --mode money two piles of money lie on the table. The merc carries them as
+one. The player then opens the merc's panel, holds the money and clicks stock's
+money button. Stock's question names the amount; NO leaves everything as it was,
+YES puts the money into the account both players share.
+
 Queued mouse input, not physical OS input or painted pixels.
 """
 import argparse
@@ -42,13 +47,15 @@ import re
 import tempfile
 import time
 
-from full_engine_coop_installed_campaign import qualification_guard
+from full_engine_coop_installed_attach import select_merc
+from full_engine_coop_installed_auto_bandage import wait_ui
+from full_engine_coop_installed_campaign import paired_query, qualification_guard
 from full_engine_coop_installed_cursor import click, cursor_of, mouse_at, wait_selected
 from full_engine_coop_installed_door_actions import door_menu, near_door_tiles, owner_of, pick_lock, picture_of
 from full_engine_coop_installed_exit_grid import seed_victory
 from full_engine_coop_installed_hover import actor_screen, inside
 from full_engine_coop_installed_movement import _Probe, _actor, _states
-from full_engine_coop_installed_npc_dialogue import walk_onto
+from full_engine_coop_installed_npc_dialogue import wait_inventory_ui, walk_onto
 from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
@@ -57,12 +64,15 @@ from full_engine_coop_installed_process_smoke import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-SEEDED = re.compile(r"\[co-op entry test\] furniture loot seeded: mode=(table|open|closed|locked|owned); actor=(\d+):(\d+); tile=(\d+); "
+SEEDED = re.compile(r"\[co-op entry test\] furniture loot seeded: mode=(table|open|closed|locked|owned|money); actor=(\d+):(\d+); tile=(\d+); "
                     r"action=(\d+); height=(\d+); items=(\d+),(\d+)(?:; near=(\d+))?")
 HANDS = (12, 13)        # FullEngineCoopClientCursor::Pickup, PickupCombat
 DOOR_HAND = (7,)        # FullEngineCoopClientCursor::Door
 TAKEABLE = 1            # TacticalContainerContents::Takeable
 HAND_WITHIN = 1.0       # seconds; stock's hand over the floor waits 1.5
+MONEY = 5               # CoopInventoryStatusKind::Money
+AMOUNTS = (450, 300)    # what the test host lays down for --mode money
+QUESTION = "Are you sure you want to deposit the %s into your account?"
 MARKER_RADIUS = 8       # tiles: near enough to see, and to walk with one click
 
 
@@ -71,7 +81,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--fixture-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_entry")
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
-    parser.add_argument("--mode", choices=("table", "open", "closed", "locked", "owned"), default="table")
+    parser.add_argument("--mode", choices=("table", "open", "closed", "locked", "owned", "money"), default="table")
     parser.add_argument("--timeout-seconds", type=float, default=240)
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
@@ -287,6 +297,80 @@ def owner_reaction(probes, guard, server, deadline):
     return {"line": line, "states": [seen[0], seen[-1]]}
 
 
+def purse(inventory):
+    """(slot, amount) of all the money the merc carries."""
+    return [(slot["slot"], slot["resource_total"]) for slot in inventory["slots"] if slot["status_kind"] == MONEY]
+
+
+def balances(probes, deadline, guard):
+    return [reply.get("balance") for reply in paired_query(probes, "ECONOMY", "economy", deadline, guard)]
+
+
+def wait_purse(probes, guard, deadline, owner, seed, amount):
+    """Both states once the merc carries `amount` in one place."""
+    until, now = min(deadline, time.monotonic() + 60), None
+    while time.monotonic() < until:
+        states = _states(probes, deadline, guard)
+        now = purse(inventory_of(states[owner], seed["actor"]))
+        if [entry[1] for entry in now] == ([amount] if amount else []) and states[owner]["outstanding"] == 0:
+            return states, now
+        time.sleep(0.1)
+    raise SmokeFailure(f"the merc carries {now}, not {amount} in one place; receipt {states[owner].get('receipt')}")
+
+
+def pay_in(probes, guard, timeout, owner, seed, slot, amount, evidence):
+    """Holds the money, clicks stock's money button and answers NO, then YES."""
+    deadline = time.monotonic() + timeout
+    probe, merc = probes[owner], tuple(seed["actor"])
+    start = balances(probes, deadline, guard)
+    if start[0] != start[1] or not isinstance(start[0], int):
+        raise SmokeFailure(f"the players do not read one account: {start}")
+    select_merc(probe, guard, merc, len(_states(probes, deadline, guard)[owner]["assigned"]), timeout)
+    closed = wait_inventory_ui(probe, guard, lambda ui: not ui["open"] and ui["outstanding"] == 0 and
+                               tuple(ui["actor"]) == merc, timeout, "the merc's closed panel")
+    reply = probe.receive(probe.send("INVENTORY_INPUT", 1, *merc, 0xFFFF, closed["inventory_revision"]),
+                          ("inventory_input", "error"), deadline, guard)
+    if not reply.get("queued"):
+        raise SmokeFailure(f"` was not queued: {reply}")
+    asked = []
+    for answer in ("NO", "YES"):
+        ui = wait_inventory_ui(probe, guard, lambda ui: ui["open"] and ui["outstanding"] == 0 and
+                               tuple(ui["actor"]) == merc, timeout, "the merc's open panel")
+        revision = ui["inventory_revision"]
+        if ui["source"] != slot:
+            reply = probe.receive(probe.send("INVENTORY_INPUT", 2, *merc, slot, revision),
+                                  ("inventory_input", "error"), deadline, guard)
+            if not reply.get("queued"):
+                raise SmokeFailure(f"the click on the money was not queued: {reply}")
+            wait_inventory_ui(probe, guard, lambda ui: ui["open"] and ui["source"] == slot, timeout, "the money held")
+        reply = probe.receive(probe.send("MONEY_INPUT", *merc, slot, revision), ("money_input", "error"), deadline, guard)
+        if reply.get("kind") != "money_input" or not reply.get("queued"):
+            raise SmokeFailure(f"the click on the money button was not queued: {reply}")
+        box = wait_ui(probe, guard, deadline, lambda value: value["box"]["shown"], "stock's question about the money")["box"]
+        if box["text"] != QUESTION % f"${amount}" or box["button_count"] != 2:
+            raise SmokeFailure(f"the money button does not ask stock's question: {box}")
+        x, y, width, height = box["button" if answer == "YES" else "button_no"]
+        time.sleep(0.3)
+        click(probe, guard, deadline, x + width // 2, y + height // 2, "LEFT")
+        wait_ui(probe, guard, deadline, lambda value: not value["box"]["shown"], "the question closed")
+        asked.append({"text": box["text"], "answer": answer})
+        if answer == "NO":
+            time.sleep(2)
+            states = _states(probes, deadline, guard)
+            now = purse(inventory_of(states[owner], merc)), balances(probes, deadline, guard)
+            if now != ([(slot, amount)], start):
+                raise SmokeFailure(f"NO changed something: {now}, {start} in the account before")
+    wait_purse(probes, guard, deadline, owner, seed, 0)
+    until, now = min(deadline, time.monotonic() + 30), None
+    while time.monotonic() < until:
+        now = balances(probes, deadline, guard)
+        if now == [start[0] + amount] * 2:
+            evidence["paid_in"] = {"asked": asked, "before": start, "after": now}
+            return now[0]
+        time.sleep(0.2)
+    raise SmokeFailure(f"the account holds {now} after {amount} on top of {start}")
+
+
 def main(argv=None):
     args = parse_arguments(argv)
     fixture, client_exe = (path.resolve(strict=True) for path in (args.fixture_executable, args.client_executable))
@@ -367,10 +451,35 @@ def main(argv=None):
             raise SmokeFailure(f"the server's marker does not say what the loot lies on: {sent}")
         marker = wait_marker(probe, guard, deadline, seed["tile"], lambda entry: not entry["in_reach"],
                              "the client draws no marker on the furniture")
-        if marker["floor"] == seed["tile"]:
+        # On low furniture the marker can lie over that tile; only the clicks on furniture itself must rule it out.
+        if marker["floor"] == seed["tile"] and args.mode in ("table", "open"):
             raise SmokeFailure(f"the marker lies over its own ground tile, so a click there proves nothing: {marker}")
         evidence["marker"] = {**marker, "height": sent["height"], "container": sent["container"]}
         evidence["hand_after"] = [hand_at(probe, guard, deadline, (marker["x"], marker["y"]))]
+
+        if args.mode == "money":
+            had = sum(entry[1] for entry in purse(inventory_of(states[owner], seed["actor"])))
+            click(probe, guard, deadline, marker["x"], marker["y"], "LEFT")
+            until, now = min(deadline, time.monotonic() + 60), None
+            while now not in [[had + amount] for amount in AMOUNTS] or states[owner]["outstanding"]:
+                if time.monotonic() > until:
+                    raise SmokeFailure(f"the first click took no money: {now}, receipt {states[owner].get('receipt')}")
+                time.sleep(0.1)
+                states = _states(probes, deadline, guard)
+                now = [entry[1] for entry in purse(inventory_of(states[owner], seed["actor"]))]
+            marker = wait_marker(probe, guard, deadline, seed["tile"], lambda entry: entry["in_reach"],
+                                 "the rest of the money is not in reach of the merc beside it")
+            click(probe, guard, deadline, marker["x"], marker["y"], "LEFT")
+            states, found = wait_purse(probes, guard, deadline, owner, seed, had + sum(AMOUNTS))
+            evidence["purse"] = {"before": had, "first": now, "second": found}
+            balance = pay_in(probes, guard, timeout, owner, seed, *found[0], evidence)
+            for client in clients:
+                supervisor.stop(client, expected_exit=0, timeout_seconds=30)
+            evidence["passed"] = True
+            print(f"PASS: two clicks took {AMOUNTS[0]} and {AMOUNTS[1]} dollars from a table on tile {seed['tile']} into one "
+                  f"pocket; stock's money button asked, NO changed nothing and YES brought the shared account from "
+                  f"{evidence['paid_in']['before'][0]} to {balance} for both players.", flush=True)
+            return 0
 
         # 2. One click: the walk and the first item.
         click(probe, guard, deadline, marker["x"], marker["y"], "LEFT")

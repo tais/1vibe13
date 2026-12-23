@@ -251,6 +251,11 @@ public:
 	// SMInvClickCamoCallback -> ApplyConsumable): the held item used on him.
 	// The object leaves the cursor; the authority decides whether it applies.
 	FullEngineCoopClientIntentRequest useHeldItem(const FullEngineCoopClientControllerView& view) noexcept;
+	// Stock's item cursor over the money button in the merc's panel
+	// (SMInvMoneyButtonCallback): the money held, and once the player has said
+	// yes to stock's question, the order that pays it into the account.
+	bool heldMoney(const FullEngineCoopClientControllerView& view, std::uint32_t& amount) const noexcept;
+	FullEngineCoopClientIntentRequest depositHeldMoney(const FullEngineCoopClientControllerView& view) noexcept;
 	// Stock's item cursor over an NPC (11.12; HandleItemPointerClick): the held
 	// hand or pocket object given to him. The authority checks he stands beside
 	// the merc and that he takes it.

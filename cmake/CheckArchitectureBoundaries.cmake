@@ -5605,6 +5605,22 @@ require_ordered_fragments(coop_unload_server_source
   "const auto* inventoryUnload = std::get_if<UnloadGunTacticalIntent>(&intent.payload);"
   "(inventoryUnload && !replication_.hasInventoryRevision(peer->identity, intent.actor,")
 
+# Money: exact money in a slot goes into the shared account with the checked
+# booking, and leaves the merc only once it stands in the books.
+require_ordered_fragments(coop_traverse_command_source
+  "Money must be in the players' account before it leaves the merc"
+  "TacticalActor* ResolveAuthoritativeDepositMoney(const AuthoritativeDepositMoneyCommand& command) noexcept"
+  "Item[money.usItem].usItemClass != IC_MONEY ||"
+  "CaptureOrdinaryInventoryObject(money) != command.objectStateFingerprint)"
+  "TacticalActor* const soldier = ResolveAuthoritativeDepositMoney(value);"
+  "if (!AddTransactionToPlayersBookChecked(MERC_DEPOSITED_MONEY_TO_PLAYER_ACCOUNT,"
+  "return CommandDisposition::Discard;"
+  "DeleteObj(&money);")
+require_ordered_fragments(coop_unload_server_source
+  "Money must be paid in only at the owner's current private inventory revision"
+  "const auto* moneyDeposit = std::get_if<DepositMoneyTacticalIntent>(&intent.payload);"
+  "(moneyDeposit && !replication_.hasInventoryRevision(peer->identity, intent.actor,")
+
 # 4.2 (second slice): the hand gun fired at a tile through the stock fire
 # sequence, with the aimed shot's weapon/ammunition/aim/AP gates and the attack
 # tracker; on the client a tile is chosen only where nobody stands.
@@ -7288,6 +7304,11 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op inventory must use a held item by a click on the merc's body"
   "else if (onPanel && inventoryClick.body &&"
   "(void)Submit(Controller.useHeldItem(view), view);")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "Stock's question must come before money is paid in"
+  "gzMoneyWithdrawMessageText[CONFIRMATION_TO_DEPOSIT_MONEY_TO_ACCOUNT]"
+  "if (asked && yes) (void)Submit(Controller.depositHeldMoney(view), view);"
+  "if (Controller.heldMoney(view, amount)) AskForDeposit(amount);")
 require_ordered_fragments(coop_stock_drop_controller_source
   "A held item used on the merc must leave the cursor"
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::useHeldItem("
@@ -9909,7 +9930,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
 # still confirm with a second click until stock's exit menu replaces them.
 require_ordered_fragments(coop_auto_bandage_screen_source
   "The tactical confirmations must be stock's message boxes centred on the screen, closing when stale (11.24)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit };"
   "if (TacticalNotice != nullptr) return TacticalBox::Notice;"
   "if (ReturnToMapInput.bandageArmed()) return TacticalBox::Bandage;"
   "if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;"
@@ -9941,12 +9962,15 @@ require_ordered_fragments(coop_auto_bandage_screen_source
   "HandleReturnToMapInput(yes ? Key::Confirm : Key::Cancel, KEY_UP);"
   "bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPresentationView& presentation,"
   "SynchronizeTacticalBox();"
+  "if (box == TacticalBox::Deposit) AnswerDeposit(yes, view);"
+  "else AnswerTacticalBox(box, yes);"
   "ReleaseTacticalBoxKey(key);"
   "if (key == ENTER || key == ESC)"
-  "else if (question && key == 'y') AnswerTacticalBox(box, true);"
-  "else if (key == 'n' || (!question && key == 'o')) AnswerTacticalBox(box, !question);"
+  "else if (box == TacticalBox::Deposit) answer(key == ENTER);"
+  "else if (question && key == 'y') answer(true);"
+  "else if (key == 'n' || (!question && key == 'o')) answer(!question);"
   "case LEFT_BUTTON_UP:"
-  "if (button >= 0 && button == TacticalBoxPressed) AnswerTacticalBox(box, button == 0);"
+  "if (button >= 0 && button == TacticalBoxPressed) answer(button == 0);"
   "Controller.selectingDoor() || TacticalBoxShown() ||"
   "if (HandleTacticalBoxInput(event, presentation, view))"
   "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);"
@@ -10139,7 +10163,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_exit_menu_scr
 strip_cxx_comments(coop_exit_menu_screen_raw coop_exit_menu_screen_source)
 require_ordered_fragments(coop_exit_menu_screen_source
   "The client must ask the sector exit in stock's Exiting Sector menu, opened by the exit's click, answered by OK, Cancel, Enter and Esc, with the walk on an exit tile's OK (11.26)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit };"
   "if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;"
   "menu.title = TacticalStr[EXIT_GUI_TITLE_STR];"
   "menu.options = {TacticalStr[EXIT_GUI_SELECTED_MERC_STR], TacticalStr[EXIT_GUI_ALL_MERCS_IN_SQUAD_STR],"
@@ -19177,7 +19201,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "intent = std::move(decoded)")
 
 foreach(dedicated_live_aimed_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 27> payloads"
+    "const std::array<PayloadCase, 28> payloads"
     "AimedFirearmAttackTacticalIntent{"
     "attackBytes[6] == 6"
     "attackBytes[70] == 7"
@@ -19593,7 +19617,7 @@ string(REGEX MATCHALL
   "${dedicated_live_authority_command_write_slice}")
 list(LENGTH dedicated_live_authority_write_calls
   dedicated_live_authority_write_call_count)
-if(NOT dedicated_live_authority_write_call_count EQUAL 25)
+if(NOT dedicated_live_authority_write_call_count EQUAL 26)
   message(FATAL_ERROR
     "Simulation-command journal must encode every reused-command authority field")
 endif()
@@ -19607,7 +19631,7 @@ string(REGEX MATCHALL "ReadAuthorityPolicy[ \t\r\n]*\\("
   "${dedicated_live_authority_command_read_slice}")
 list(LENGTH dedicated_live_authority_read_calls
   dedicated_live_authority_read_call_count)
-if(NOT dedicated_live_authority_read_call_count EQUAL 25)
+if(NOT dedicated_live_authority_read_call_count EQUAL 26)
   message(FATAL_ERROR
     "Simulation-command journal must decode every reused-command authority field")
 endif()
@@ -20946,7 +20970,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "!IsStructurallyValidTacticalIntent(decoded)"
   "intent = std::move(decoded)")
 foreach(dedicated_live_door_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 27> payloads"
+    "const std::array<PayloadCase, 28> payloads"
     "DoorOpenCloseTacticalIntent{0x04030201, 0x0605, true}, 79"
     "doorBytes.size() == 79"
     "doorBytes[6] == 8"
@@ -51265,7 +51289,7 @@ foreach(inventory_wire_contract IN ITEMS
     "PickupWorldItem = 13" "PickupWorldItemTacticalIntent,"
     "DropInventoryItem = 14," "DropInventoryItemTacticalIntent,"
     "Talk = 15," "TalkTacticalIntent," "Converse = 16," "ConverseTacticalIntent,"
-    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27" "UnloadGunTacticalIntent>")
+    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28" "DepositMoneyTacticalIntent>")
   string(FIND "${dedicated_live_intent_header_code}" "${inventory_wire_contract}" inventory_wire_position)
   if(inventory_wire_position EQUAL -1)
     message(FATAL_ERROR "Inventory intent closed vocabulary lost ${inventory_wire_contract}")
@@ -51341,6 +51365,8 @@ require_ordered_fragments(inventory_native_metrics
   "case IC_AMMO: slot.statusKind = Kind::AmmoRounds"
   "case IC_MEDKIT: slot.statusKind = Kind::MedicalKitPoints"
   "case IC_KIT: slot.statusKind = Kind::ToolKitPoints"
+  "slot.statusKind = Kind::Money"
+  "slot.resourceTotal = object.objectStack.front().data.money.uiMoneyAmount"
   "slot.statusKind = Kind::Condition"
   "std::uint64_t total = 0"
   "for (const StackedObjectData& stack : object.objectStack)"

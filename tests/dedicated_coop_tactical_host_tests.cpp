@@ -400,6 +400,15 @@ public:
 		return true;
 	}
 	bool unloadPreparationSucceeds = true;
+	bool prepareDepositMoney(TacticalEntityId actor, std::uint8_t slot, AuthoritativeDepositMoneyCommand& command) const noexcept override
+	{
+		if (!depositPreparationSucceeds) return false;
+		command = AuthoritativeDepositMoneyCommand{};
+		command.soldier = actor; command.slot = slot; command.objectStateFingerprint = 19;
+		command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
+		return true;
+	}
+	bool depositPreparationSucceeds = true;
 	bool prepareWeaponMode(TacticalEntityId actor, std::uint8_t mode,
 		AuthoritativeWeaponModeCommand& command) const noexcept override
 	{
@@ -1363,6 +1372,19 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		FakeLiveState refusedUnload; refusedUnload.unloadPreparationSucceeds = false;
 		rejects(refusedUnload, Intent(1, UnloadGunTacticalIntent{5, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"an empty or changed gun, a busy merc or too few points never enters the inbox");
+		FakeLiveState depositLive; FakeCommandService depositQueue; RecordingReceiptSink depositSink;
+		DedicatedCoopTacticalHost depositHost(depositLive, depositQueue, depositSink, CampaignPackageId, 4);
+		CHECK(depositHost.execute(Intent(1, DepositMoneyTacticalIntent{30, 9})) == TacticalIntentExecutionDisposition::Retained,
+			"paying money in enters the retained command inbox");
+		const auto* deposit = std::get_if<AuthoritativeDepositMoneyCommand>(&depositQueue.submissions[0].command);
+		CHECK(deposit && deposit->slot == 30 && deposit->source == SimulationCommandSource::NetworkPeer,
+			"the prepared deposit keeps the slot the owner chose");
+		FakeLiveState refusedDeposit; refusedDeposit.depositPreparationSucceeds = false;
+		rejects(refusedDeposit, Intent(1, DepositMoneyTacticalIntent{30, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
+			"something that is no money, changed money or a busy merc never enters the inbox");
+		FakeLiveState wideDeposit;
+		rejects(wideDeposit, Intent(1, DepositMoneyTacticalIntent{300, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
+			"money in a slot beyond the native inventory never reaches native preparation");
 		FakeLiveState wideUse;
 		rejects(wideUse, Intent(1, UseItemTacticalIntent{300, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"a slot beyond the native inventory never reaches native preparation");
