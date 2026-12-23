@@ -87,7 +87,7 @@ class InstalledCampaignTests(unittest.TestCase):
                 with self.subTest(action=action, change=change), self.assertRaises(campaign.SmokeFailure):
                     campaign.validate_action_result(dict(answer, **change))
         with self.assertRaises(campaign.SmokeFailure):
-            campaign.validate_action_result(dict(self.receipt(), action=26, decision=9, group=[0, 0], destination=[0, 0]))
+            campaign.validate_action_result(dict(self.receipt(), action=29, decision=9, group=[0, 0], destination=[0, 0]))
 
     def test_receipt_is_available_after_screen_leaves_strategic_phase(self):
         value = {key: item for key, item in self.ui().items() if key in campaign.UI_BASE_FIELDS}

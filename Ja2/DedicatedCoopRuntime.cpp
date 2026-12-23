@@ -547,7 +547,8 @@ DedicatedCheckpointEligibilitySnapshot CollectCheckpointEligibility(
 		? DedicatedCheckpointDrainState::Drained
 		: DedicatedCheckpointDrainState::Pending;
 	snapshot.dialogueQueue =
-		DialogueQueueIsEmpty() && !gfWaitingForTriggerTimer && !arrivalHolds && !DedicatedCoopSurrenderPending() && !DedicatedCoopBattleNoticePending() && !DedicatedCoopMeanwhilePending() && !DedicatedCoopAttackPending()
+		DialogueQueueIsEmpty() && !gfWaitingForTriggerTimer && !arrivalHolds && !DedicatedCoopSurrenderPending() && !DedicatedCoopBattleNoticePending() && !DedicatedCoopMeanwhilePending() && !DedicatedCoopAttackPending() &&
+		!DedicatedCoopNpcQuestionPending()
 		? DedicatedCheckpointDrainState::Drained
 		: DedicatedCheckpointDrainState::Pending;
 
@@ -978,6 +979,7 @@ struct DedicatedCoopRuntime::Impl
 		captured.timeLeaderIdle = timeLeaderWatch.idle(Clock::now());
 		captured.interruptUnanswered = captured.phase == CoopSession::CoopCampaignPhase::Tactical &&
 			interruptWatch.idle(Clock::now());
+		captured.npcQuestion = captured.phase == CoopSession::CoopCampaignPhase::Tactical && DedicatedCoopNpcQuestionPending();
 		const bool arrivalCaptured = sceneFirst || arrivalDecisions.captureObservation(captured.arrival);
 		if (!arrivalCaptured || !campaignStatusLedger.observe(captured, ready.data(), count))
 		{
@@ -1204,6 +1206,8 @@ struct DedicatedCoopRuntime::Impl
 		talkPanelWasOpen = open;
 		CoopSession::CoopConversation captured;
 		if (!open || !CaptureDedicatedCoopConversation(conversation, conversationInitiator, captured)) captured = {};
+		// Stock closes the panel before the person's question opens.
+		if (const auto* question = DedicatedCoopNpcQuestion()) captured = *question;
 		// A panel opened by an accepted Talk intent for exactly this pair belongs
 		// to that player; one opened by native gameplay has no initiator.
 		if (opened && captured.conversation)
@@ -1647,6 +1651,19 @@ struct DedicatedCoopRuntime::Impl
 			return {result == Code::Applied ? Outcome::Applied : result == Code::Failed ? Outcome::Failed : Outcome::NativeRejected,
 				static_cast<std::uint16_t>(result)};
 		}
+		// Stock's YES/NO box about pay, an escort or treatment: either player's
+		// answer is the click, and stock's callback runs in the next native frame.
+		if (request.action == Action::AnswerNpcYes || request.action == Action::AnswerNpcNo)
+		{
+			if (selfRetirementActive || request.decision > UINT32_MAX) return {Outcome::NativeRejected, 0};
+			const bool yes = request.action == Action::AnswerNpcYes;
+			const auto result = AnswerDedicatedCoopNpcQuestion(static_cast<std::uint32_t>(request.decision), yes);
+			std::printf("[dedicated] npc question %u answered %s by a player: result=%u\n", unsigned(request.decision),
+				yes ? "YES" : "NO", unsigned(result));
+			std::fflush(stdout);
+			return {result == DedicatedCoopNpcAnswerResult::Applied ? Outcome::Applied : Outcome::NativeRejected,
+				static_cast<std::uint16_t>(result)};
+		}
 		if (!worldlessStrategicTimeControl() || selfRetirementActive) return {Outcome::NativeRejected, 0};
 		switch (request.action)
 		{
@@ -1848,11 +1865,12 @@ struct DedicatedCoopRuntime::Impl
 	// A stop while a box with a single button is open: a battle's outcome, a lost
 	// sector, or a scene to skip. Such a box holds every save and leaves nothing to
 	// decide, so the server presses its button as a player would. True until the
-	// box and its consequences are gone.
+	// box and its consequences are gone. An open question gets stock's "No".
 	bool answerSingleButtonBoxes() noexcept
 	{
 		const auto* notice = battleNotice.pending();
 		const auto* scene = meanwhile.pending();
+		declineNpcQuestion("the server stops");
 		if (notice && !battleNotice.acknowledged() &&
 			AcknowledgeDedicatedCoopBattleNotice(notice->id) == DedicatedCoopBattleNoticeResult::Applied)
 		{
@@ -1868,6 +1886,17 @@ struct DedicatedCoopRuntime::Impl
 			std::fflush(stdout);
 		}
 		return notice != nullptr || scene != nullptr;
+	}
+
+	// Nobody can answer the open question any more: stock's "No".
+	void declineNpcQuestion(const char* reason) noexcept
+	{
+		const auto* question = DedicatedCoopNpcQuestion();
+		if (!question) return;
+		const auto id = question->question;
+		const auto result = AnswerDedicatedCoopNpcQuestion(id, false);
+		std::printf("[dedicated] npc question %u answered NO: %s; result=%u\n", unsigned(id), reason, unsigned(result));
+		std::fflush(stdout);
 	}
 
 	// Every merc of both players is down while militia fight on: nobody can give
@@ -3798,7 +3827,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	if (!impl_ || impl_->fatal || !impl_->campaignOpen) return;
 	// A shared box raised during this frame keeps the pause the rest of the
 	// frame may have given up (see HoldDedicatedCoopBattleNoticePause).
-	if (HoldDedicatedCoopBattleNoticePause() || HoldDedicatedCoopSurrenderPause())
+	if (HoldDedicatedCoopBattleNoticePause() || HoldDedicatedCoopSurrenderPause() || HoldDedicatedCoopNpcQuestionPause())
 	{
 		std::printf("[dedicated] a shared box takes back the pause given up during its frame\n");
 		std::fflush(stdout);
@@ -4216,6 +4245,12 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	}
 	// A scene to skip keeps the world it began over: nobody leaves the sector first.
 	if (impl_->meanwhile.pending()) return;
+	// Nor while somebody waits for an answer: a "yes" may bring them along.
+	if (DedicatedCoopNpcQuestionPending())
+	{
+		if (impl_->campaignStatusLedger.value().phase == CoopSession::CoopCampaignPhase::Tactical) return;
+		impl_->declineNpcQuestion("no sector is played");
+	}
 	// A won sector runs the campaign clock, so a campaign decision that only the
 	// map can make (an arrival or an attack elsewhere, an ended contract) can
 	// come due while it is loaded. It holds the clock and takes everyone back to
@@ -5078,7 +5113,7 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 	input.deadlinePassed = impl_->stopReturnActive && Clock::now() >= impl_->stopReturnDeadline;
 	input.talking = (DialogueActive() || !DialogueQueueIsEmpty() || gfWaitingForTriggerTimer) &&
 		(!DedicatedCoopArrivalDecisionPending() || DedicatedCoopArrivalsSavable()) && !DedicatedCoopSurrenderPending() &&
-		!DedicatedCoopBattleNoticePending() && !DedicatedCoopMeanwhilePending();
+		!DedicatedCoopBattleNoticePending() && !DedicatedCoopMeanwhilePending() && !DedicatedCoopNpcQuestionPending();
 	input.answering = answering;
 	input.lineDeadlinePassed = impl_->stopLineActive && Clock::now() >= impl_->stopLineDeadline;
 	switch (CoopSession::EvaluateCoopSecuredSectorStop(input))

@@ -79,6 +79,7 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMapTeamPanel.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMapContractPanel.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMapBoxes.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMoneyBoxPanel.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientTalkPanel.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMapAssignPanel.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMapBattlePanel.cpp"

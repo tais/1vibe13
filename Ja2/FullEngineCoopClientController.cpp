@@ -187,6 +187,7 @@ void FullEngineCoopClientController::synchronize(
 				inventorySourceSlot_ = 0xffff;
 				inventorySourceRevision_ = 0;
 			}
+			holdTakenMoney(view, *inventory);
 			if (inventoryInspectedRevision_ != inventory->inventoryRevision ||
 				inventoryInspectedSlot_ >= inventory->slots.size() ||
 				inventory->slots[inventoryInspectedSlot_].item == 0)
@@ -1414,6 +1415,7 @@ void FullEngineCoopClientController::closeInventory() noexcept
 	inventorySourceRevision_ = 0;
 	inventoryInspectedSlot_ = 0xffff;
 	inventoryInspectedRevision_ = 0;
+	moneyTaken_ = 0;
 }
 
 bool FullEngineCoopClientController::inspectInventorySlot(
@@ -1783,6 +1785,60 @@ bool FullEngineCoopClientController::heldMoney(
 	if (held.statusKind != CoopSession::CoopInventoryStatusKind::Money) return false;
 	amount = held.resourceTotal;
 	return true;
+}
+
+bool FullEngineCoopClientController::moneyBoxAllowed(const FullEngineCoopClientControllerView& view) const noexcept
+{
+	const auto* inventory = view.inventoryFor(selectedActor_);
+	return inventoryOpen_ && inventoryActor_ == selectedActor_ && inventory && view.snapshot &&
+		inventoryWorldEpoch_ == view.snapshot->epoch() && inventorySessionEpoch_ == inventory->sessionEpoch &&
+		inventoryBaselineId_ == inventory->baselineId && !transferringInventory() && !pickingUpInventory() &&
+		inventorySourceSlot_ == 0xffff && actionsEnabled(view);
+}
+
+std::uint32_t FullEngineCoopClientController::moneyIn(
+	const FullEngineCoopClientControllerView& view, std::uint16_t slot) const noexcept
+{
+	const auto* inventory = view.inventoryFor(selectedActor_);
+	if (!inventory || slot >= inventory->slots.size()) return 0;
+	const auto& money = inventory->slots[slot];
+	return money.slot == slot && money.item != 0 && SupportedInventorySwapSlot(slot) &&
+		money.support == CoopSession::CoopInventorySlotSupport::OrdinarySwappable &&
+		money.statusKind == CoopSession::CoopInventoryStatusKind::Money ? money.resourceTotal : 0;
+}
+
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::takeMoney(
+	const FullEngineCoopClientControllerView& view, std::uint16_t source, std::uint32_t amount) noexcept
+{
+	synchronize(view);
+	if (!moneyBoxAllowed(view) || amount == 0 || amount % 10 != 0 ||
+		(source == CoopSession::TakeMoneyFromAccount ? amount > CoopSession::MaximumTakenFromAccount
+			: moneyIn(view, source) <= amount)) return {};
+	const auto* inventory = view.inventoryFor(selectedActor_);
+	moneyTaken_ = amount;
+	moneyTakenRevision_ = inventory->inventoryRevision;
+	moneyTakenFree_ = 0;
+	for (std::size_t slot = 0; slot < inventory->slots.size() && slot < 64; ++slot)
+		if (inventory->slots[slot].item == 0) moneyTakenFree_ |= std::uint64_t{1} << slot;
+	inventoryNotice_ = "";
+	return {selectedActor_, CoopSession::TakeMoneyTacticalIntent{source, amount, inventory->inventoryRevision}, true};
+}
+
+// The money that arrived in a pocket that was empty goes onto the item cursor.
+void FullEngineCoopClientController::holdTakenMoney(const FullEngineCoopClientControllerView& view,
+	const CoopSession::CoopOwnerInventorySnapshot& inventory) noexcept
+{
+	if (moneyTaken_ == 0 || inventory.inventoryRevision == moneyTakenRevision_ || !actionsEnabled(view)) return;
+	const std::uint32_t amount = moneyTaken_;
+	moneyTaken_ = 0;
+	if (inventorySourceSlot_ != 0xffff || transferringInventory() || pickingUpInventory()) return;
+	for (std::uint16_t slot = 0; slot < inventory.slots.size() && slot < 64; ++slot)
+		if ((moneyTakenFree_ >> slot & 1) != 0 && moneyIn(view, slot) == amount)
+		{
+			inventorySourceSlot_ = inventoryInspectedSlot_ = slot;
+			inventorySourceRevision_ = inventoryInspectedRevision_ = inventory.inventoryRevision;
+			return;
+		}
 }
 
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::depositHeldMoney(

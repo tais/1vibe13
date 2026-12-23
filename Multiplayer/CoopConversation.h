@@ -12,7 +12,9 @@ namespace CoopSession
 {
 // The native talk panel on the authority, replicated to every campaign-ready
 // peer: who talks with whom and the current subtitle. One conversation exists
-// at a time, exactly like the stock single talk panel.
+// at a time, exactly like the stock single talk panel. When the person asks the
+// squad something (pay, an escort, treatment), stock closes the panel and opens a
+// YES/NO box: the record then carries that question instead.
 inline constexpr const char* CoopConversationMessageName = "coop.conversation";
 inline constexpr std::size_t CoopConversationQuoteUnits = 240;
 inline constexpr std::size_t CoopConversationWireSize = 64 + CoopConversationQuoteUnits * 2;
@@ -35,6 +37,10 @@ struct CoopConversation
 	// The panel's other party is itself an NPC (a scripted NPC-to-NPC scene,
 	// e.g. Fatima handing Miguel the letter): any player may only close it.
 	bool npcSource = false;
+	// Runtime-scoped identity of an open YES/NO question; zero means none. The
+	// quote is the box's text, and only the asking person is named. The players
+	// answer with the AnswerNpcYes and AnswerNpcNo campaign actions.
+	std::uint32_t question = 0;
 	std::uint16_t quoteLength = 0;
 	std::array<std::uint16_t, CoopConversationQuoteUnits> quote{};
 };
@@ -45,6 +51,10 @@ inline bool ValidCoopConversation(const CoopConversation& value) noexcept
 	if (!value.sessionEpoch || !value.revision || value.quoteLength > CoopConversationQuoteUnits) return false;
 	for (std::size_t i = value.quoteLength; i < value.quote.size(); ++i) if (value.quote[i]) return false;
 	for (std::size_t i = 0; i < value.quoteLength; ++i) if (!value.quote[i]) return false;
+	if (value.question)
+		return !value.conversation && value.npcProfile && !value.mercProfile && value.npc.valid() &&
+			value.merc == TacticalEntityId{} && IsZero(value.initiator) && !value.speaking && !value.npcSource &&
+			value.quoteLength;
 	if (!value.conversation)
 		return !value.npcProfile && !value.mercProfile && value.npc == TacticalEntityId{} &&
 			value.merc == TacticalEntityId{} && IsZero(value.initiator) && !value.speaking && !value.npcSource &&
@@ -56,7 +66,7 @@ inline bool SameCoopConversationContent(const CoopConversation& a, const CoopCon
 {
 	return a.conversation == b.conversation && a.npcProfile == b.npcProfile && a.mercProfile == b.mercProfile &&
 		a.npc == b.npc && a.merc == b.merc && a.initiator == b.initiator && a.speaking == b.speaking &&
-		a.npcSource == b.npcSource &&
+		a.npcSource == b.npcSource && a.question == b.question &&
 		a.quoteLength == b.quoteLength && a.quote == b.quote;
 }
 
@@ -70,12 +80,15 @@ inline bool EncodeCoopConversation(const CoopConversation& value, CoopConversati
 	bytes[0] = 'J'; bytes[1] = '2'; bytes[2] = 'C'; bytes[3] = 'V';
 	put(4, CurrentProtocolVersion, 2);
 	bytes[6] = 1; bytes[7] = value.speaking ? 1 : 0;
-	put(8, value.sessionEpoch, 8); put(16, value.revision, 8); put(24, value.conversation, 4);
+	put(8, value.sessionEpoch, 8); put(16, value.revision, 8);
+	// A record holds a panel or a question, never both; byte 61 tells which.
+	put(24, value.question ? value.question : value.conversation, 4);
 	bytes[28] = value.npcProfile; bytes[29] = value.mercProfile; put(30, value.quoteLength, 2);
 	put(32, value.npc.slot, 2); put(34, value.merc.slot, 2);
 	put(36, value.npc.incarnation, 4); put(40, value.merc.incarnation, 4);
 	for (std::size_t i = 0; i < value.initiator.size(); ++i) bytes[44 + i] = value.initiator[i];
 	bytes[60] = value.npcSource ? 1 : 0;
+	bytes[61] = value.question ? 1 : 0;
 	for (std::size_t i = 0; i < value.quoteLength; ++i) put(64 + 2 * i, value.quote[i], 2);
 	output = bytes;
 	return true;
@@ -85,8 +98,8 @@ inline bool DecodeCoopConversation(const std::uint8_t* bytes, std::size_t size, 
 {
 	if (!bytes || size != CoopConversationWireSize || bytes[0] != 'J' || bytes[1] != '2' || bytes[2] != 'C' ||
 		bytes[3] != 'V' || bytes[6] != 1 || bytes[7] > 1) return false;
-	if (bytes[60] > 1) return false;
-	for (std::size_t i = 61; i < 64; ++i) if (bytes[i]) return false;
+	if (bytes[60] > 1 || bytes[61] > 1) return false;
+	for (std::size_t i = 62; i < 64; ++i) if (bytes[i]) return false;
 	const auto get = [&](std::size_t at, unsigned count) {
 		std::uint64_t number = 0;
 		for (unsigned i = 0; i < count; ++i) number |= static_cast<std::uint64_t>(bytes[at + i]) << (8 * i);
@@ -97,7 +110,9 @@ inline bool DecodeCoopConversation(const std::uint8_t* bytes, std::size_t size, 
 	value.speaking = bytes[7] != 0;
 	value.npcSource = bytes[60] != 0;
 	value.sessionEpoch = get(8, 8); value.revision = get(16, 8);
-	value.conversation = static_cast<std::uint32_t>(get(24, 4));
+	const auto id = static_cast<std::uint32_t>(get(24, 4));
+	if (bytes[61] && !id) return false;
+	(bytes[61] ? value.question : value.conversation) = id;
 	value.npcProfile = bytes[28]; value.mercProfile = bytes[29];
 	value.quoteLength = static_cast<std::uint16_t>(get(30, 2));
 	value.npc = {static_cast<std::uint16_t>(get(32, 2)), static_cast<std::uint32_t>(get(36, 4))};

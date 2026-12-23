@@ -106,6 +106,7 @@ struct Ja2TacticalCheckpointContinuationEvidence
 	bool arrivalDecision = false;
 	bool surrenderDecision = false;
 	bool battleNotice = false;
+	bool npcQuestion = false;
 	bool meanwhileDecision = false;
 	bool meanwhile = false;
 	bool autoResolve = false;

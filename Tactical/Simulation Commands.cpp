@@ -2551,12 +2551,11 @@ namespace
 		return soldier;
 	}
 
-	// Stock's money button: exact money in one of an exact settled co-op merc's
-	// slots, no more than the account can still hold. It costs no points.
-	TacticalActor* ResolveAuthoritativeDepositMoney(const AuthoritativeDepositMoneyCommand& command) noexcept
+	// The exact settled co-op merc of a money order, with the panel's gates.
+	template <typename Command>
+	TacticalActor* ResolveMoneyMerc(const Command& command) noexcept
 	{
-		if (!IsStructurallyValidAuthoritativeDepositMoneyCommand(command) || is_networked || is_client || is_server ||
-			!IsJa2TacticalWorldLoaded() || !IsJa2TacticalWorldIntegrityValid())
+		if (is_networked || is_client || is_server || !IsJa2TacticalWorldLoaded() || !IsJa2TacticalWorldIntegrityValid())
 			return nullptr;
 		const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
 		if (!identity || identity.worldGeneration != command.expectedWorldGeneration ||
@@ -2568,18 +2567,62 @@ namespace
 			return nullptr;
 		TacticalActor* const soldier = ResolveCoopAuthorizedLegacyCommandActor(command.soldier, command.source, command.authority);
 		if (!soldier || OK_CONTROLLABLE_MERC(soldier) == FALSE || soldier->roster().team() != gbPlayerNum ||
-			soldier->identity().profile() >= NUM_PROFILES ||
-			soldier->inventory().size() != NUM_INV_SLOTS || !IsSupportedInventorySwapSlot(command.slot) ||
+			soldier->identity().profile() >= NUM_PROFILES || soldier->inventory().size() != NUM_INV_SLOTS ||
 			(CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active &&
 			 !IsJa2TacticalInterruptActorEligible(command.soldier)) ||
 			!InventorySwapPoseReady(*soldier))
 			return nullptr;
+		return soldier;
+	}
+
+	// Stock's money button: exact money in one of an exact settled co-op merc's
+	// slots, no more than the account can still hold. It costs no points.
+	TacticalActor* ResolveAuthoritativeDepositMoney(const AuthoritativeDepositMoneyCommand& command) noexcept
+	{
+		if (!IsStructurallyValidAuthoritativeDepositMoneyCommand(command) || !IsSupportedInventorySwapSlot(command.slot))
+			return nullptr;
+		TacticalActor* const soldier = ResolveMoneyMerc(command);
+		if (!soldier) return nullptr;
 		const OBJECTTYPE& money = soldier->inventory()[command.slot];
 		if (!money.exists() || money.usItem >= MAXITEMS || Item[money.usItem].usItemClass != IC_MONEY ||
 			CaptureOrdinaryInventoryObject(money) != command.objectStateFingerprint)
 			return nullptr;
 		const std::int64_t balance = std::int64_t{LaptopSaveInfo.iCurrentBalance} + money[0]->data.money.uiMoneyAmount;
 		return balance <= (std::numeric_limits<INT32>::max)() ? soldier : nullptr;
+	}
+
+	// Whether a new pile of money may go into this empty pocket or hand.
+	bool MoneyFits(TacticalActor& merc, std::uint8_t slot, OBJECTTYPE& money)
+	{
+		return (IsSupportedAuthoritativePickupPocket(slot) || slot == HANDPOS || slot == SECONDHANDPOS) &&
+			IsCanonicalEmptyInventoryObject(merc.inventory()[slot]) && InventorySwapSlotAccessible(merc, slot, money) &&
+			ItemSlotLimit(&money, slot, &merc, FALSE) != 0 && CanItemFitInPosition(&merc, &money, slot, FALSE) != FALSE;
+	}
+
+	// Stock's money boxes (RemoveMoney): an amount the account can pay, or less
+	// than the exact money in one of the merc's slots, into an exact empty place.
+	// Stock puts it on the item cursor, which the server does not have. It costs
+	// no points.
+	TacticalActor* ResolveAuthoritativeTakeMoney(const AuthoritativeTakeMoneyCommand& command)
+	{
+		if (!IsStructurallyValidAuthoritativeTakeMoneyCommand(command)) return nullptr;
+		TacticalActor* const soldier = ResolveMoneyMerc(command);
+		if (!soldier) return nullptr;
+		if (command.sourceSlot == AuthoritativeMoneyAccount)
+		{
+			if (command.amount > MAX_MONEY_PER_SLOT ||
+				std::int64_t{LaptopSaveInfo.iCurrentBalance} < std::int64_t{command.amount}) return nullptr;
+		}
+		else
+		{
+			if (!IsSupportedInventorySwapSlot(command.sourceSlot)) return nullptr;
+			const OBJECTTYPE& money = soldier->inventory()[command.sourceSlot];
+			if (!money.exists() || money.usItem >= MAXITEMS || Item[money.usItem].usItemClass != IC_MONEY ||
+				CaptureOrdinaryInventoryObject(money) != command.sourceStateFingerprint ||
+				money[0]->data.money.uiMoneyAmount <= command.amount) return nullptr;
+		}
+		OBJECTTYPE taken;
+		return CreateMoney(command.amount, &taken) && MoneyFits(*soldier, command.destinationSlot, taken) ? soldier : nullptr;
 	}
 
 	// The stock shot of an exact idle co-op merc's hand gun at a tile: the aimed
@@ -4056,6 +4099,41 @@ namespace
 				}
 			}
 			else if constexpr (
+				std::is_same<Command, AuthoritativeTakeMoneyCommand>::value)
+			{
+				TacticalActor* const soldier = ResolveAuthoritativeTakeMoney(value);
+				if (!soldier) return CommandDisposition::Discard;
+				try
+				{
+					OBJECTTYPE taken;
+					if (!CreateMoney(value.amount, &taken)) return CommandDisposition::Discard;
+					const std::uint64_t pile = CaptureOrdinaryInventoryObject(taken);
+					if (value.sourceSlot == AuthoritativeMoneyAccount)
+					{
+						const INT32 before = LaptopSaveInfo.iCurrentBalance, amount = static_cast<INT32>(value.amount);
+						// Stock's booking first: what the books do not give out, nobody gets.
+						if (!AddTransactionToPlayersBookChecked(TRANSFER_FUNDS_TO_MERC,
+							static_cast<UINT8>(soldier->identity().profile()), GetWorldTotalMin(), -amount).succeeded())
+							return CommandDisposition::Discard;
+						if (LaptopSaveInfo.iCurrentBalance != before - amount)
+							throw std::runtime_error("the account does not show the money that was taken out");
+					}
+					else soldier->inventory()[value.sourceSlot][0]->data.money.uiMoneyAmount -= value.amount;
+					std::swap(taken, soldier->inventory()[value.destinationSlot]);
+					if (value.destinationSlot < 14)
+						CompleteCoopHandEquipmentChange(*soldier, value.destinationSlot, NOTHING, MONEY);
+					if (pile == 0 || CaptureOrdinaryInventoryObject(soldier->inventory()[value.destinationSlot]) != pile ||
+						ResolveJa2TacticalEntity(value.soldier) != soldier)
+						throw std::runtime_error("money was taken and did not arrive");
+					return CommandDisposition::Applied;
+				}
+				catch (...)
+				{
+					MarkJa2TacticalWorldIntegrityFailure();
+					throw;
+				}
+			}
+			else if constexpr (
 				std::is_same<Command, AuthoritativeFireAtTileCommand>::value)
 			{
 				TacticalActor* const soldier = ResolveAuthoritativeFireAtTile(value);
@@ -5421,6 +5499,46 @@ bool PrepareAuthoritativeDepositMoneyCommand(TacticalEntityId actor, std::uint8_
 	return true;
 }
 
+bool PrepareAuthoritativeTakeMoneyCommand(TacticalEntityId actor, std::uint8_t sourceSlot, std::uint32_t amount,
+	AuthoritativeTakeMoneyCommand& output) noexcept
+{
+	try
+	{
+		TacticalActor* const live = ResolveLiveCommandActor(actor);
+		const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+		const bool account = sourceSlot == AuthoritativeMoneyAccount;
+		if (!live || !identity || live->inventory().size() != NUM_INV_SLOTS ||
+			(!account && (!IsSupportedInventorySwapSlot(sourceSlot) || !live->inventory()[sourceSlot].exists())))
+			return false;
+		AuthoritativeTakeMoneyCommand prepared;
+		prepared.soldier = actor;
+		prepared.sourceSlot = sourceSlot;
+		prepared.amount = amount;
+		prepared.sourceStateFingerprint = account ? 0 : CaptureOrdinaryInventoryObject(live->inventory()[sourceSlot]);
+		prepared.expectedWorldGeneration = identity.worldGeneration;
+		prepared.expectedTurnSerial = identity.serial;
+		// Never onto money the merc already has: on stock's cursor it is apart, too.
+		OBJECTTYPE taken;
+		if (!CreateMoney(amount, &taken)) return false;
+		const auto place = [&](int first, int last) {
+			for (int slot = first; slot <= last; ++slot)
+				if (slot != sourceSlot && MoneyFits(*live, static_cast<std::uint8_t>(slot), taken))
+				{
+					prepared.destinationSlot = static_cast<std::uint8_t>(slot);
+					return true;
+				}
+			return false;
+		};
+		// The small pockets first, a hand last.
+		if (!place(SMALLPOCK1POS, NUM_INV_SLOTS - 1) && !place(BIGPOCK1POS, SMALLPOCK1POS - 1) &&
+			!place(SECONDHANDPOS, SECONDHANDPOS) && !place(HANDPOS, HANDPOS)) return false;
+		if (ResolveAuthoritativeTakeMoney(prepared) != live) return false;
+		output = prepared;
+		return true;
+	}
+	catch (...) { return false; }
+}
+
 bool PrepareAuthoritativeFireAtTileCommand(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
 	std::uint8_t aimTime, AuthoritativeFireAtTileCommand& output) noexcept
 {
@@ -5804,7 +5922,8 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			std::is_same<Command, AuthoritativeUseItemCommand>::value ||
 			std::is_same<Command, AuthoritativeFireAtTileCommand>::value ||
 			std::is_same<Command, AuthoritativeUnloadGunCommand>::value ||
-			std::is_same<Command, AuthoritativeDepositMoneyCommand>::value)
+			std::is_same<Command, AuthoritativeDepositMoneyCommand>::value ||
+			std::is_same<Command, AuthoritativeTakeMoneyCommand>::value)
 		{
 			if (!IsValidTacticalCommandAuthorityPolicyForSource(
 					value.authority, value.source))
@@ -5993,6 +6112,11 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			else if constexpr (std::is_same<Command, AuthoritativeDepositMoneyCommand>::value)
 			{
 				return IsStructurallyValidAuthoritativeDepositMoneyCommand(value) && value.soldier.slot < TOTAL_SOLDIERS
+					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidActor;
+			}
+			else if constexpr (std::is_same<Command, AuthoritativeTakeMoneyCommand>::value)
+			{
+				return IsStructurallyValidAuthoritativeTakeMoneyCommand(value) && value.soldier.slot < TOTAL_SOLDIERS
 					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidActor;
 			}
 			else if constexpr (std::is_same<Command, AuthoritativeFireAtTileCommand>::value)

@@ -240,8 +240,8 @@ void CoordinationQuestion()
 	CHECK(EncodeCoopCampaignActionRequest(together, bytes) && bytes[6] == 24 &&
 		DecodeCoopCampaignActionRequest(bytes.data(), bytes.size(), decoded) && SameCoopCampaignActionRequest(decoded, together) &&
 		EncodeCoopCampaignActionRequest(alone, bytes) && bytes[6] == 25, "the two answers are kinds 24 and 25");
-	bytes[6] = 27;
-	CHECK(!DecodeCoopCampaignActionRequest(bytes.data(), bytes.size(), decoded), "kind 26 is the last one");
+	bytes[6] = 29;
+	CHECK(!DecodeCoopCampaignActionRequest(bytes.data(), bytes.size(), decoded), "kind 28 is the last one");
 	CHECK(allowed(together) == CoopCampaignActionOutcome::Applied && allowed(alone) == CoopCampaignActionOutcome::Applied,
 		"any ready player may give either answer");
 	for (const auto action : {CoopCampaignAction::AcknowledgeArrival, CoopCampaignAction::StopArrival, CoopCampaignAction::EnterArrivalForced,
@@ -604,6 +604,41 @@ void TimeLeadTransfer()
 		"no transfer to the current leader or to nobody");
 }
 
+// Stock's YES/NO box about pay, an escort or treatment: either player answers,
+// and nothing else goes on until then.
+void NpcQuestions()
+{
+	Fixture f;
+	auto asked = f.status.value(); asked.phase = CoopCampaignPhase::Tactical; asked.npcQuestion = true;
+	asked.gamePaused = true; asked.compressionActive = false; asked.securedSector = 5;
+	CHECK(ValidCoopCampaignStatus(asked), "a question in a secured sector");
+	const auto& leader = asked.timeLeader;
+	const auto other = leader == f.identities[0] ? f.identities[1] : f.identities[0];
+	const auto allowed = [&](const CoopCampaignActionRequest& request, const CoopCampaignStatus& status, const PeerIdentity& peer) {
+		return ValidateCoopCampaignActionRequest(request, status, f.groups, peer, true, true, false);
+	};
+	for (const auto action : {CoopCampaignAction::AnswerNpcYes, CoopCampaignAction::AnswerNpcNo})
+	{
+		auto answer = f.arrival(action); answer.decision = 3;
+		CoopCampaignActionRequestBytes bytes{}; CoopCampaignActionRequest decoded;
+		CHECK(EncodeCoopCampaignActionRequest(answer, bytes) && bytes[6] == (action == CoopCampaignAction::AnswerNpcYes ? 27 : 28) &&
+			DecodeCoopCampaignActionRequest(bytes.data(), bytes.size(), decoded) && SameCoopCampaignActionRequest(decoded, answer),
+			"the answers are kinds 27 and 28 and name the question");
+		auto unnamed = answer; unnamed.decision = 0;
+		CHECK(!ValidCoopCampaignActionRequest(unnamed), "an answer without a question is none");
+		CHECK(allowed(answer, asked, leader) == CoopCampaignActionOutcome::Applied &&
+			allowed(answer, asked, other) == CoopCampaignActionOutcome::Applied, "either player may answer");
+		auto over = asked; over.npcQuestion = false;
+		CHECK(allowed(answer, over, other) == CoopCampaignActionOutcome::Stale, "the other player was first");
+		auto surrender = asked; surrender.surrenderOffer = 4;
+		CHECK(allowed(answer, surrender, other) == CoopCampaignActionOutcome::Stale, "a surrender offer comes first");
+	}
+	auto leave = f.arrival(CoopCampaignAction::ReturnToMap); leave.decision = 5;
+	CHECK(allowed(leave, asked, other) == CoopCampaignActionOutcome::Unavailable, "nobody leaves while somebody waits for an answer");
+	asked.npcQuestion = false;
+	CHECK(allowed(leave, asked, other) == CoopCampaignActionOutcome::Applied, "afterwards they may");
+}
+
 void ReceiptsAndSerialization()
 {
 	Fixture f; unsigned executions = 0;
@@ -824,4 +859,4 @@ void TravelRefusal()
 }
 
 }
-int main() { TravelRefusal(); BattleNoticeSerialization(); MilitiaBattleNoticeOnTheMap();  Codec(); SurrenderSerialization(); PolicyAndState(); CoordinationQuestion(); HandOverInALoadedSector(); ReturnToMapFromSecuredSector(); EnterSectorForPeacefulPlay(); TakeExitGridFromSecuredSector(); ExitSectorFromSecuredSector(); AutoBandageInSecuredSector(); SetAssignmentOnTheMap(); ContractDecisions(); TimeLeadTransfer(); ReceiptsAndSerialization(); TransportAndFailure(); return failures ? 1 : 0; }
+int main() { TravelRefusal(); BattleNoticeSerialization(); MilitiaBattleNoticeOnTheMap();  Codec(); SurrenderSerialization(); PolicyAndState(); CoordinationQuestion(); HandOverInALoadedSector(); ReturnToMapFromSecuredSector(); EnterSectorForPeacefulPlay(); TakeExitGridFromSecuredSector(); ExitSectorFromSecuredSector(); AutoBandageInSecuredSector(); SetAssignmentOnTheMap(); ContractDecisions(); TimeLeadTransfer(); NpcQuestions(); ReceiptsAndSerialization(); TransportAndFailure(); return failures ? 1 : 0; }

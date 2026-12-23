@@ -256,6 +256,16 @@ public:
 	// yes to stock's question, the order that pays it into the account.
 	bool heldMoney(const FullEngineCoopClientControllerView& view, std::uint32_t& amount) const noexcept;
 	FullEngineCoopClientIntentRequest depositHeldMoney(const FullEngineCoopClientControllerView& view) noexcept;
+	// Stock's two money boxes (the money button with nothing held, and a
+	// right-click on money): whether one may open for the merc whose panel is up,
+	// and the order for the amount, from the account (0xffff) or off the money in
+	// `source`. Stock puts the money on the item cursor: the pocket the authority
+	// gives it is held as soon as the panel shows it there.
+	bool moneyBoxAllowed(const FullEngineCoopClientControllerView& view) const noexcept;
+	// The amount of money in one of that merc's slots, 0 for anything else.
+	std::uint32_t moneyIn(const FullEngineCoopClientControllerView& view, std::uint16_t slot) const noexcept;
+	FullEngineCoopClientIntentRequest takeMoney(const FullEngineCoopClientControllerView& view, std::uint16_t source,
+		std::uint32_t amount) noexcept;
 	// Stock's item cursor over an NPC (11.12; HandleItemPointerClick): the held
 	// hand or pocket object given to him. The authority checks he stands beside
 	// the merc and that he takes it.
@@ -463,6 +473,13 @@ private:
 	std::uint16_t inventorySourceSlot_ = 0xffff;
 	std::uint64_t inventoryInspectedRevision_ = 0;
 	std::uint16_t inventoryInspectedSlot_ = 0xffff;
+	// The money asked for with takeMoney: its amount, the inventory it was asked
+	// for and the slots that were empty then.
+	std::uint32_t moneyTaken_ = 0;
+	std::uint64_t moneyTakenRevision_ = 0;
+	std::uint64_t moneyTakenFree_ = 0;
+	void holdTakenMoney(const FullEngineCoopClientControllerView& view,
+		const CoopSession::CoopOwnerInventorySnapshot& inventory) noexcept;
 	TacticalEntityId inventoryRecipient_{};
 	std::uint64_t inventoryRecipientRevision_ = 0;
 	CoopSession::PeerIdentity inventoryTransferOwner_{};

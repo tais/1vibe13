@@ -206,6 +206,12 @@ bool SameIntent(const TacticalIntent& left, const TacticalIntent& right)
 		const auto& other = std::get<DepositMoneyTacticalIntent>(right.payload);
 		return deposit->slot == other.slot && deposit->expectedInventoryRevision == other.expectedInventoryRevision;
 	}
+	if (const auto* taken = std::get_if<TakeMoneyTacticalIntent>(&left.payload))
+	{
+		const auto& other = std::get<TakeMoneyTacticalIntent>(right.payload);
+		return taken->slot == other.slot && taken->amount == other.amount &&
+			taken->expectedInventoryRevision == other.expectedInventoryRevision;
+	}
 	if (const auto* tile = std::get_if<FireAtTileTacticalIntent>(&left.payload))
 	{
 		const auto& other = std::get<FireAtTileTacticalIntent>(right.payload);
@@ -414,7 +420,7 @@ void TestIntentCodec()
 		TacticalIntentPayload payload;
 		std::size_t wireSize;
 	};
-	const std::array<PayloadCase, 28> payloads{{
+	const std::array<PayloadCase, 30> payloads{{
 		{MoveTacticalIntent{12, 3, false}, 79},
 		{FaceTacticalIntent{7}, 73},
 		{StanceTacticalIntent{TacticalIntentStance::Prone}, 73},
@@ -445,7 +451,9 @@ void TestIntentCodec()
 		{UseItemTacticalIntent{5, 0x0807060504030201ull}, 82},
 		{FireAtTileTacticalIntent{0x04030201, 1, 3}, 78},
 		{UnloadGunTacticalIntent{5, 0x0807060504030201ull}, 82},
-		{DepositMoneyTacticalIntent{5, 0x0807060504030201ull}, 82}}};
+		{DepositMoneyTacticalIntent{5, 0x0807060504030201ull}, 82},
+		{TakeMoneyTacticalIntent{5, 0x01020304u / 10 * 10, 0x0807060504030201ull}, 86},
+		{TakeMoneyTacticalIntent{TakeMoneyFromAccount, 20000, 0x0807060504030201ull}, 86}}};
 	for (const PayloadCase& payloadCase : payloads)
 	{
 		TacticalIntent candidate = intent;

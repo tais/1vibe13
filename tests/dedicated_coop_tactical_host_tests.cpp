@@ -410,6 +410,17 @@ public:
 		return true;
 	}
 	bool depositPreparationSucceeds = true;
+	bool prepareTakeMoney(TacticalEntityId actor, std::uint8_t sourceSlot, std::uint32_t amount,
+		AuthoritativeTakeMoneyCommand& command) const noexcept override
+	{
+		if (!takePreparationSucceeds) return false;
+		command = AuthoritativeTakeMoneyCommand{};
+		command.soldier = actor; command.sourceSlot = sourceSlot; command.destinationSlot = 31; command.amount = amount;
+		command.sourceStateFingerprint = sourceSlot == AuthoritativeMoneyAccount ? 0 : 19;
+		command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
+		return true;
+	}
+	bool takePreparationSucceeds = true;
 	bool prepareWeaponMode(TacticalEntityId actor, std::uint8_t mode,
 		AuthoritativeWeaponModeCommand& command) const noexcept override
 	{
@@ -1421,6 +1432,23 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		FakeLiveState wideDeposit;
 		rejects(wideDeposit, Intent(1, DepositMoneyTacticalIntent{300, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"money in a slot beyond the native inventory never reaches native preparation");
+		for (const std::uint16_t from : {TakeMoneyFromAccount, std::uint16_t(30)})
+		{
+			FakeLiveState takeLive; FakeCommandService takeQueue; RecordingReceiptSink takeSink;
+			HeapHost takeHostOwner(takeLive, takeQueue, takeSink, CampaignPackageId, 4);
+			CHECK((*takeHostOwner).execute(Intent(1, TakeMoneyTacticalIntent{from, 450, 9})) ==
+				TacticalIntentExecutionDisposition::Retained, "taking money enters the retained command inbox");
+			const auto* take = std::get_if<AuthoritativeTakeMoneyCommand>(&takeQueue.submissions[0].command);
+			CHECK(take && take->sourceSlot == (from == TakeMoneyFromAccount ? AuthoritativeMoneyAccount : 30) &&
+				take->amount == 450 && take->source == SimulationCommandSource::NetworkPeer,
+				"the prepared order keeps the account or the slot, and the amount");
+		}
+		FakeLiveState refusedTake; refusedTake.takePreparationSucceeds = false;
+		rejects(refusedTake, Intent(1, TakeMoneyTacticalIntent{TakeMoneyFromAccount, 450, 9}),
+			CoopTacticalIntentReceiptReason::GameplayRejected, "an account without the money or a merc without room refuses");
+		FakeLiveState wideTake;
+		rejects(wideTake, Intent(1, TakeMoneyTacticalIntent{255, 450, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
+			"a slot never passes for the account");
 		FakeLiveState wideUse;
 		rejects(wideUse, Intent(1, UseItemTacticalIntent{300, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"a slot beyond the native inventory never reaches native preparation");

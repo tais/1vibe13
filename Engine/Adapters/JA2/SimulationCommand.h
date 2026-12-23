@@ -1512,6 +1512,35 @@ constexpr bool IsStructurallyValidAuthoritativeDepositMoneyCommand(const Authori
 		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
 }
 
+// An exact amount taken by an exact settled co-op merc into an exact empty
+// place: out of the players' account, or off the money in one of the merc's own
+// slots (stock's RemoveMoney, from either of its two money boxes).
+inline constexpr std::uint8_t AuthoritativeMoneyAccount = 255;
+struct AuthoritativeTakeMoneyCommand
+{
+	TacticalEntityId soldier;
+	std::uint8_t sourceSlot = AuthoritativeMoneyAccount;
+	std::uint8_t destinationSlot = 0;
+	std::uint32_t amount = 0;
+	// The money taken from; 0 for the account, whose balance is checked anew.
+	std::uint64_t sourceStateFingerprint = 0;
+	std::uint64_t expectedWorldGeneration = 0;
+	std::uint64_t expectedTurnSerial = 0;
+	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
+	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
+};
+static_assert(std::is_trivially_copyable<AuthoritativeTakeMoneyCommand>::value,
+	"money commands must remain pointer-free values");
+constexpr bool IsStructurallyValidAuthoritativeTakeMoneyCommand(const AuthoritativeTakeMoneyCommand& command) noexcept
+{
+	return command.soldier.valid() && command.amount != 0 && command.amount <= 0x7fffffffu &&
+		command.destinationSlot != command.sourceSlot && command.destinationSlot != AuthoritativeMoneyAccount &&
+		(command.sourceSlot == AuthoritativeMoneyAccount) == (command.sourceStateFingerprint == 0) &&
+		command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
+		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
+		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
+}
+
 // The stock shot of an exact idle co-op merc's hand gun at a tile, with an aim
 // level, through the stock HandleItem fire sequence (no actor target proof:
 // stock fires at the location, hitting whoever the shot meets).
@@ -2023,7 +2052,8 @@ using SimulationCommand = std::variant<
 	AuthoritativeUseItemCommand,
 	AuthoritativeFireAtTileCommand,
 	AuthoritativeUnloadGunCommand,
-	AuthoritativeDepositMoneyCommand>;
+	AuthoritativeDepositMoneyCommand,
+	AuthoritativeTakeMoneyCommand>;
 
 // EngineRuntime fixes this policy into its CommandStream type. Playback gets a
 // distinct execution origin for every variant while the stream journals the
@@ -2236,6 +2266,10 @@ inline bool IsStructurallyValidSimulationCommand(
 		else if constexpr (std::is_same<Command, AuthoritativeDepositMoneyCommand>::value)
 		{
 			return IsStructurallyValidAuthoritativeDepositMoneyCommand(value);
+		}
+		else if constexpr (std::is_same<Command, AuthoritativeTakeMoneyCommand>::value)
+		{
+			return IsStructurallyValidAuthoritativeTakeMoneyCommand(value);
 		}
 		else if constexpr (std::is_same<Command, SwapInventorySlotsCommand>::value)
 		{

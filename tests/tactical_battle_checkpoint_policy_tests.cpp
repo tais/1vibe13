@@ -53,6 +53,7 @@ int main()
 	Expect(Reason::AnimationTileActive, [](auto& r) { r.effects.animationTilesPresent = true; }, "a transient tile waits");
 	Expect(Reason::DialogueOrTimerPending, [](auto& r) { r.continuations.dialogueQueued = true; }, "queued dialogue waits");
 	Expect(Reason::DecisionPending, [](auto& r) { r.continuations.surrenderDecision = true; }, "a pending surrender waits");
+	Expect(Reason::DecisionPending, [](auto& r) { r.continuations.npcQuestion = true; }, "so does somebody's question");
 	Expect(Reason::TransitionPending, [](auto& r) { r.continuations.traversal = true; }, "a traversal waits");
 	Expect(Reason::SightPending, [](auto& r) { r.continuations.enemySighting = true; }, "an enemy sighting waits");
 	// Real time: may the turns start now, to save the players' turn they begin?

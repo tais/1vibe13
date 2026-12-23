@@ -13892,7 +13892,24 @@ account or books something else has open), `coop_tactical_authority`, `coop_inve
 `dedicated_coop_tactical_host`, `simulation_command_world_object_model`, `full_engine_coop_client_controller` and
 `full_engine_coop_client_presentation_inventory`. Installed: `full_engine_coop_installed_containers.py --mode money`.
 
-Left: taking money out of the account (stock's button with nothing held).
+**Out of the account:** with nothing held, stock's money button opens stock's money box for the account; a right-click on
+money a merc carries opens the same box to split it. $1000, $100 and $10 count up, and down with the right button. Done
+gives the amount, and a right-click beside the buttons takes nothing. More than 20000 at once out of the account brings
+stock's message.
+- **Order:** `TakeMoney` names the slot (65535 for the account), the amount and the inventory revision. The server picks an
+  empty place of the merc, books `TRANSFER_FUNDS_TO_MERC` first and only then creates the money. Without a free place, or
+  when the account does not have that much, nothing happens.
+- **On the cursor:** stock puts the money on the item cursor. Here it arrives in a pocket, and the panel then holds that
+  pocket, so the next click places it as in stock.
+- **Both players:** when the other one uses the account while the box is open, only the amounts in it change.
+
+**Boxes come last in the frame:** the merc's panel was painted after every message box, so this box was there and nobody
+could see it, and on a small screen the panel covered part of the others. `RenderFullEngineCoopClientBoxes` now paints
+them after the panel. The installed check compares the finished picture with and without the box, and was seen to fail
+before the change.
+
+The same tests cover it, and the installed one takes 1130 out and splits 200 off. Its account holds less than 21000, so
+stock's message about the 20000 is covered by the native tests' count only.
 
 ### A player who walks away with the game open
 
@@ -13914,3 +13931,31 @@ the interrupt of a player who was gone ended only because their mercs were lent 
 Tests: `ja2_headless` (who may pass, seen to fail without the change), `coop_idle_watch`, `coop_campaign_status`, `coop_campaign_action`, `full_engine_coop_client_campaign_action_input`
 and `full_engine_coop_client_controller`. Installed: `full_engine_coop_installed_time_lead.py --idle`, and
 `full_engine_coop_installed_fought_battle.py` with `--idle-player` and with `--player-gone`.
+
+### The players answer what somebody asks the squad
+
+When somebody asks for pay, an escort or treatment, stock closes the talk panel and opens a YES/NO box. Until now the
+server said no for the players (10.2). Now both players see stock's box with stock's words, and the first answer counts.
+- **Asked:** recruits who want to be paid (both kinds), Conrad's lower salary, an escort, the hospital (paid and free),
+  Angel's vest, and whether to spare Sergeant Krott, which the server used to answer with yes.
+- **Still declined by the server, with a line in the messages:** boxing, Dave's vehicle, Waldo's repairs and Daryl's
+  proposal. The lie to the queen still stops the run: her interrogation is a scene that co-op skips.
+- **On the server** the native box stays open. Native frames, orders and saves wait, and the clock is paused, as for a
+  surrender offer. An answer is the value stock's own button gives (`gMsgBox.bHandled`), so stock's callback does the
+  rest in the next frame. The clock runs again only if it ran before.
+- **On the wire** the talk record carries the question: its identity, who asks and the words, instead of a panel. One bit
+  in the campaign status says that a question stands. The two arrive apart, so a client shows the box only with both.
+  `AnswerNpcYes` and `AnswerNpcNo` name the question, so a late answer never reaches the next one.
+- **Nobody leaves** the sector while a question stands, because a yes may bring somebody along. A server that is told to
+  stop answers no, as does one that no longer plays a sector.
+
+The hospital and Angel want their money from a merc's hands after a yes, so a merc needs cash first (see Money). An
+escorted person is on one player's team and takes orders like a merc, with stock's limits. Nobody can talk
+to an escorted person yet.
+
+Tests: `native_coop_native_prompts` (every question that is asked and every one that is declined, one answer, a late one, a
+stale one, the pause before and after), `coop_conversation`, `coop_campaign_status`, `coop_campaign_action`,
+`full_engine_coop_client_campaign_action_input` and `tactical_battle_checkpoint_policy`. Installed:
+`full_engine_coop_installed_question.py`: a villager asks to be escorted, one player says no, the other says yes the
+second time, and the villager then walks where their player sends them. Not tested on the installed game: the real talks
+that lead to these questions.

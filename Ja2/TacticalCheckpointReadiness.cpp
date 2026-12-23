@@ -3,6 +3,7 @@
 #include "DedicatedCoopArrival.h"
 #include "DedicatedCoopBattleNotice.h"
 #include "DedicatedCoopMeanwhile.h"
+#include "DedicatedCoopNativePrompt.h"
 #include "DedicatedCoopSurrender.h"
 #include "SoldierRepository.h"
 #include "TacticalEntityHost.h"
@@ -272,6 +273,7 @@ Ja2TacticalCheckpointReadiness CaptureJa2TacticalCheckpointReadiness() noexcept
 	pending.arrivalDecision = DedicatedCoopArrivalDecisionPending();
 	pending.surrenderDecision = DedicatedCoopSurrenderPending();
 	pending.battleNotice = DedicatedCoopBattleNoticePending();
+	pending.npcQuestion = DedicatedCoopNpcQuestionPending();
 	pending.meanwhileDecision = DedicatedCoopMeanwhilePending();
 	pending.meanwhile = gfInMeanwhile || gfMeanwhileTryingToStart;
 	pending.autoResolve = IsAutoResolveActive() || gfAutomaticallyStartAutoResolve;

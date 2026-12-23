@@ -122,7 +122,7 @@ extern UINT32 guiArrived;
 extern UINT32 guiMilitiaArrived;
 
 extern BOOLEAN gfProgramIsRunning, gfDedicatedServerProcessFailed;
-extern BOOLEAN fInMapMode, gfProcessingGameEvents;
+extern BOOLEAN fInMapMode, gfProcessingGameEvents, gfInMsgBox;
 // NPC.cpp's quote table and loader (not exported by NPC.h); fixture-only reads.
 extern NPCQuoteInfo* gpNPCQuoteInfoArray[NUM_PROFILES];
 BOOLEAN EnsureQuoteFileLoaded(UINT8 ubNPC);
@@ -2853,6 +2853,59 @@ void PollFurnitureLootSeed()
 	Finish(false, "furniture loot fixture found no table or open cupboard a merc can take from");
 }
 
+// Fixture-only (JA2_COOP_ENTRY_QUESTION=1, starter-victory mode): once A9 is
+// secured, the villager with a name who stands nearest asks the squad to be
+// escorted, through stock's own NPC action: twice, the second time once the first
+// box is closed. The lines say what came of each.
+void PollQuestionSeed()
+{
+	static unsigned asked = 0, closed = 0;
+	static UINT8 profile = NO_PROFILE;
+	static std::chrono::steady_clock::time_point calmSince{};
+	if (!std::getenv("JA2_COOP_ENTRY_QUESTION") || !gfProgramIsRunning || closed == 2) return;
+	if (!IsJa2TacticalWorldLoaded() || gWorldSectorX != 9 || gWorldSectorY != 1 || gbWorldSectorZ ||
+		NumEnemiesInAnySector(9, 1, 0) || IsJa2TacticalCombatActive() || gfInMsgBox || DialogueActive() || !DialogueQueueIsEmpty())
+	{ calmSince = {}; return; }
+	const auto now = std::chrono::steady_clock::now();
+	if (calmSince == std::chrono::steady_clock::time_point{}) { calmSince = now; return; }
+	if (now - calmSince < std::chrono::seconds(3)) return;
+	calmSince = {};
+	if (asked > closed)
+	{
+		const auto* const person = FindSoldierByProfileID(profile, FALSE);
+		if (!person) { Finish(false, "question fixture lost the person who asked"); return; }
+		const auto id = GetJa2TacticalEntityId(*person);
+		closed = asked;
+		std::printf("[co-op entry test] question %u closed: escorted=%d; actor=%u:%u; squad=%d\n", closed,
+			int(person->roster().team() == OUR_TEAM && person->employment().mercenaryType() == MERC_TYPE__EPC), unsigned(id.slot),
+			unsigned(id.incarnation), int(person->assignment().current()));
+		std::fflush(stdout);
+		return;
+	}
+	TacticalActor *merc = nullptr, *person = nullptr;
+	for (SoldierID slot = gTacticalStatus.Team[OUR_TEAM].bFirstID; slot <= gTacticalStatus.Team[OUR_TEAM].bLastID && !merc; ++slot)
+	{
+		auto* actor = GetJa2SoldierRepository().resolve(slot);
+		if (actor && actor->roster().active() && actor->roster().inSector() && actor->vitals().health() >= OKLIFE &&
+			!actor->position().level()) merc = actor;
+	}
+	for (SoldierID slot = gTacticalStatus.Team[CIV_TEAM].bFirstID; merc && slot <= gTacticalStatus.Team[CIV_TEAM].bLastID; ++slot)
+	{
+		auto* actor = GetJa2SoldierRepository().resolve(slot);
+		if (!actor || !actor->roster().active() || !actor->roster().inSector() || actor->vitals().health() < OKLIFE ||
+			actor->identity().profile() == NO_PROFILE || !actor->aiBehavior().neutral() || actor->position().level()) continue;
+		if (!person || PythSpacesAway(merc->position().gridNo(), actor->position().gridNo()) <
+			PythSpacesAway(merc->position().gridNo(), person->position().gridNo())) person = actor;
+	}
+	if (!merc || !person || !SetDialogueDestinationSoldier(GetJa2TacticalEntityId(*person)))
+	{ Finish(false, "question fixture found nobody to ask the squad"); return; }
+	profile = person->identity().profile();
+	HandleNPCDoAction(profile, NPC_ACTION_ASK_ABOUT_ESCORTING_EPC, 0);
+	std::printf("[co-op entry test] question %u asked: profile=%u; grid=%d; open=%d; name=%ls\n", ++asked, unsigned(profile),
+		int(person->position().gridNo()), int(gfInMsgBox != FALSE), gMercProfiles[profile].zNickname);
+	std::fflush(stdout);
+}
+
 // Fixture-only (JA2_COOP_ENTRY_REINFORCEMENT_BATTLE=1, starter-victory mode):
 // once the players are back on the worldless map, militia hold A9 and an army
 // garrison holds B9, so the squad's arrival in B9 asks the stock militia
@@ -4207,6 +4260,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollTrainerAttackSeed();
 	PollLockedDoorSeed();
 	PollFurnitureLootSeed();
+	PollQuestionSeed();
 	PollBurstWeaponSeed();
 	PollThrowItemSeed();
 	PollClearRouteSeed();

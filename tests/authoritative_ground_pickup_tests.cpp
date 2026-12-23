@@ -1243,6 +1243,72 @@ int main(int argc, char** argv)
 				CHECK(pay(order) == SimulationCommandDispatchStatus::Discarded && LaptopSaveInfo.iCurrentBalance == 72250,
 					"the same order cannot pay twice");
 			}
+			// Stock's money boxes: out of the account, or a part of what the merc has.
+			{
+				AuthoritativeTakeMoneyCommand order;
+				const auto ready = [&](std::uint8_t from, UINT32 amount) {
+					return PrepareAuthoritativeTakeMoneyCommand(actorId, from, amount, order);
+				};
+				const auto take = [&] {
+					BeginSimulationCommandFrameBudget(++frame, 1);
+					return TryDispatchSimulationCommandNow(SimulationCommand{order}).status;
+				};
+				const auto holds = [&](INT32 slot, UINT32 amount) {
+					const OBJECTTYPE& money = actor.inventory()[slot];
+					return money.exists() && money.usItem == MONEY && money.ubNumberOfObjects == 1 &&
+						money[0]->data.money.uiMoneyAmount == amount;
+				};
+				constexpr std::uint8_t account = AuthoritativeMoneyAccount;
+				LaptopSaveInfo.iCurrentBalance = 400;
+				CHECK(!ready(account, 410) && ready(account, 400), "no more than the account has");
+				LaptopSaveInfo.iCurrentBalance = 72250;
+				CHECK(!ready(account, 20010) && !ready(account, 0) && ready(account, 20000), "stock's most at once");
+				CHECK(wallet() < 0, "nothing is taken yet");
+				LaptopSaveInfo.iCurrentBalance = 19990;
+				CHECK(take() == SimulationCommandDispatchStatus::Discarded && wallet() < 0 &&
+					LaptopSaveInfo.iCurrentBalance == 19990, "not once somebody else has spent it");
+				LaptopSaveInfo.iCurrentBalance = 72250;
+				{
+					const auto held = FileOpen(FINANCES_DATA_FILE, FILE_ACCESS_READ, FALSE);
+					CHECK(held && ready(account, 1230) && take() == SimulationCommandDispatchStatus::Discarded && wallet() < 0 &&
+						LaptopSaveInfo.iCurrentBalance == 72250, "what the books do not give out, nobody gets");
+					if (held) FileClose(held);
+				}
+				const INT16 points = actor.actionPoints().current();
+				CHECK(ready(account, 1230) && take() == SimulationCommandDispatchStatus::Applied &&
+					LaptopSaveInfo.iCurrentBalance == 71020 && actor.actionPoints().current() == points &&
+					IsJa2TacticalWorldIntegrityValid(), "the account pays, and it costs no points");
+				const INT32 purse = order.destinationSlot;
+				CHECK(wallet() == purse && holds(purse, 1230), "the merc has it in the pocket the order names");
+				CampaignLedgerSnapshot written;
+				CHECK(InspectFinanceLedger(written) == CampaignLedgerError::None && written.balance == 71020, "it stands in the books");
+				CHECK(take() == SimulationCommandDispatchStatus::Discarded && LaptopSaveInfo.iCurrentBalance == 71020,
+					"the same order cannot take twice");
+				const auto from = static_cast<std::uint8_t>(purse);
+				CHECK(!ready(from, 1230) && !ready(from, 1240) && ready(from, 230), "a part is less than the whole");
+				actor.inventory()[purse][0]->data.money.uiMoneyAmount = 1240;
+				CHECK(take() == SimulationCommandDispatchStatus::Discarded && holds(purse, 1240), "not after the amount has changed");
+				actor.inventory()[purse][0]->data.money.uiMoneyAmount = 1230;
+				CHECK(ready(from, 230) && take() == SimulationCommandDispatchStatus::Applied && order.destinationSlot != purse &&
+					holds(purse, 1000) && holds(order.destinationSlot, 230) && LaptopSaveInfo.iCurrentBalance == 71020,
+					"two piles, and the account has no part in it");
+				actor.inventory()[order.destinationSlot].initialize();
+				// Every place taken: nothing is booked.
+				std::vector<INT32> filled;
+				for (INT32 slot = HANDPOS; slot < static_cast<INT32>(actor.inventory().size()); ++slot)
+					if (!actor.inventory()[slot].exists())
+					{
+						MakeObject(actor.inventory()[slot], COMBAT_KNIFE, 1, 90);
+						filled.push_back(slot);
+					}
+				CHECK(!filled.empty() && !ready(account, 100) && !ready(from, 100) && LaptopSaveInfo.iCurrentBalance == 71020,
+					"without a free place there is nowhere to put it");
+				for (const INT32 slot : filled) actor.inventory()[slot].initialize();
+				MakeObject(actor.inventory()[BIGPOCK1POS + 1], COMBAT_KNIFE, 1, 90);
+				CHECK(!ready(BIGPOCK1POS + 1, 10), "a knife has no change");
+				actor.inventory()[BIGPOCK1POS + 1].initialize();
+				actor.inventory()[purse].initialize();
+			}
 			actor.identity().profile() = merc;
 			vfs::CVirtualFileSystem::shutdownVFS();
 			std::error_code ignored;

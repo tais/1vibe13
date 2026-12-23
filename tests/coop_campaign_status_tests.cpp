@@ -98,7 +98,7 @@ void TestIdlePlayer()
 	CHECK(!SameCoopCampaignStatus(idle, s) && SameCoopCampaignTimeState(idle, s), "a new status, not a new time state");
 	auto complete = idle; complete.campaignComplete = true;
 	CHECK(EncodeCoopCampaignStatus(complete, bytes) && bytes[126] == 3, "beside the won campaign");
-	bytes[126] = 8;
+	bytes[126] = 16;
 	CHECK(!DecodeCoopCampaignStatus(bytes.data(), bytes.size(), out), "an unknown bit is refused");
 	auto offline = idle; offline.timeLeaderReady = false;
 	auto battle = idle; battle.phase = CoopCampaignPhase::Tactical;
@@ -108,6 +108,22 @@ void TestIdlePlayer()
 		SameCoopCampaignStatus(battle, out) && out.interruptUnanswered, "the unanswered interrupt travels");
 	battle.phase = CoopCampaignPhase::Strategic;
 	CHECK(!ValidCoopCampaignStatus(battle), "only in a sector");
+}
+// Somebody asks the squad something: a third bit there. It holds the game, so it
+// is part of the time state: an order given before the question goes stale.
+void TestNpcQuestion()
+{
+	auto s = Sample();
+	s.phase = CoopCampaignPhase::Tactical; s.gamePaused = true; s.compressionActive = false;
+	auto asked = s; asked.npcQuestion = true;
+	CoopCampaignStatusBytes bytes{};
+	CoopCampaignStatus out;
+	CHECK(EncodeCoopCampaignStatus(asked, bytes) && bytes[126] == 8 && DecodeCoopCampaignStatus(bytes.data(), bytes.size(), out) &&
+		SameCoopCampaignStatus(asked, out) && out.npcQuestion, "the open question travels");
+	CHECK(!SameCoopCampaignTimeState(asked, s), "a new time state");
+	auto running = asked; running.gamePaused = false;
+	auto map = asked; map.phase = CoopCampaignPhase::Strategic;
+	CHECK(!ValidCoopCampaignStatus(running) && !ValidCoopCampaignStatus(map), "only in a sector, with the clock stopped");
 }
 // S5c: the player's pause travels in byte 30's bit 32, only on the paused,
 // stopped strategic map, and is part of the time-control state.
@@ -572,4 +588,4 @@ void TestSurrenderObservation()
 }
 
 }
-int main() { TestBattleNoticeObservation(); TestMilitiaBattleNotice();  TestCodec(); TestPlayerPause(); TestIdlePlayer(); TestSecuredSector(); TestSurrenderObservation(); TestLedger(); TestText(); TestArrivalCodecAndText(); TestArrivalLedger(); return failures ? 1 : 0; }
+int main() { TestBattleNoticeObservation(); TestMilitiaBattleNotice();  TestCodec(); TestPlayerPause(); TestIdlePlayer(); TestNpcQuestion(); TestSecuredSector(); TestSurrenderObservation(); TestLedger(); TestText(); TestArrivalCodecAndText(); TestArrivalLedger(); return failures ? 1 : 0; }

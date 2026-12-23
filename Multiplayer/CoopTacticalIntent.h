@@ -48,7 +48,8 @@ enum class TacticalIntentKind : std::uint8_t
 	UseItem = 25,
 	FireAtTile = 26,
 	UnloadGun = 27,
-	DepositMoney = 28
+	DepositMoney = 28,
+	TakeMoney = 29
 };
 
 enum class TacticalIntentStance : std::uint8_t
@@ -216,6 +217,18 @@ struct DepositMoneyTacticalIntent
 	std::uint16_t slot = 0;
 	std::uint64_t expectedInventoryRevision = 0;
 };
+// An amount taken out of the players' account, or off the money in `slot`, into
+// a free pocket (stock's two money boxes: the money button with nothing held,
+// and a right-click on money). Stock's buttons count in tens, and it gives out
+// at most MaximumTakenFromAccount from the account at once.
+inline constexpr std::uint16_t TakeMoneyFromAccount = 0xffff;
+inline constexpr std::uint32_t MaximumTakenFromAccount = 20000;
+struct TakeMoneyTacticalIntent
+{
+	std::uint16_t slot = TakeMoneyFromAccount;
+	std::uint32_t amount = 0;
+	std::uint64_t expectedInventoryRevision = 0;
+};
 // The stock shot of the hand gun at a tile (suppression, or where an enemy
 // was heard): aim levels as for an aimed shot.
 struct FireAtTileTacticalIntent
@@ -298,7 +311,8 @@ using TacticalIntentPayload = std::variant<
 	UseItemTacticalIntent,
 	FireAtTileTacticalIntent,
 	UnloadGunTacticalIntent,
-	DepositMoneyTacticalIntent>;
+	DepositMoneyTacticalIntent,
+	TakeMoneyTacticalIntent>;
 
 struct TacticalIntent
 {

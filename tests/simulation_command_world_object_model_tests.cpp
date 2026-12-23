@@ -778,6 +778,35 @@ int main()
 	Require(!IsStructurallyValidSimulationCommand(SimulationCommand{unprovenDeposit}) &&
 		!IsStructurallyValidSimulationCommand(SimulationCommand{localDeposit}),
 		"a deposit needs exact money and a co-op peer");
+	AuthoritativeTakeMoneyCommand taken;
+	taken.soldier = {4, 0x01020304}; taken.destinationSlot = 31; taken.amount = 1230;
+	taken.expectedWorldGeneration = 9; taken.expectedTurnSerial = 11;
+	auto change = taken; change.sourceSlot = 30; change.sourceStateFingerprint = 0x2233445566778899ull;
+	const std::vector<RecordedSimulationCommand> takenRecords{
+		{26, 30, CommandJournalStatus::Applied, SimulationCommand{taken}},
+		{27, 31, CommandJournalStatus::Applied, SimulationCommand{change}}};
+	std::vector<std::uint8_t> takenWire, takenReencoded;
+	std::vector<RecordedSimulationCommand> decodedTaken;
+	std::uint64_t takenDropped = 0;
+	Require(EncodeSimulationCommandJournal(takenRecords, 0, takenWire) &&
+		DecodeSimulationCommandJournal(takenWire, decodedTaken, takenDropped) ==
+			SimulationCommandJournalDecodeResult::Success && decodedTaken.size() == 2 &&
+		std::holds_alternative<AuthoritativeTakeMoneyCommand>(decodedTaken[1].command) &&
+		std::get<AuthoritativeTakeMoneyCommand>(decodedTaken[0].command).sourceSlot == AuthoritativeMoneyAccount &&
+		std::get<AuthoritativeTakeMoneyCommand>(decodedTaken[1].command).sourceStateFingerprint == change.sourceStateFingerprint &&
+		std::get<AuthoritativeTakeMoneyCommand>(decodedTaken[1].command).amount == 1230 &&
+		EncodeSimulationCommandJournal(decodedTaken, takenDropped, takenReencoded) && takenReencoded == takenWire,
+		"money taken from the account or from a slot round trips under its append-only tag");
+	auto unprovenChange = change; unprovenChange.sourceStateFingerprint = 0;
+	auto provenAccount = taken; provenAccount.sourceStateFingerprint = 1;
+	auto nothingTaken = taken; nothingTaken.amount = 0;
+	auto tooMuchTaken = taken; tooMuchTaken.amount = 0x80000000u;
+	auto intoItself = change; intoItself.destinationSlot = 30;
+	auto intoTheAccount = change; intoTheAccount.destinationSlot = AuthoritativeMoneyAccount;
+	auto localTake = taken; localTake.source = SimulationCommandSource::LocalPlayer;
+	for (const auto& refused : {unprovenChange, provenAccount, nothingTaken, tooMuchTaken, intoItself, intoTheAccount, localTake})
+		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{refused}),
+			"money moves by an exact amount from an exact place to another, for a co-op peer");
 	auto localSneak = sneak; localSneak.source = SimulationCommandSource::LocalPlayer;
 	Require(!IsStructurallyValidSimulationCommand(SimulationCommand{localSneak}),
 		"a co-op stealth toggle comes from a co-op peer");

@@ -245,6 +245,10 @@ bool PrepareAuthoritativeUnloadGunCommand(TacticalEntityId actor, std::uint8_t s
 // The money in a slot of a settled co-op merc, paid into the players' account.
 bool PrepareAuthoritativeDepositMoneyCommand(TacticalEntityId actor, std::uint8_t slot,
 	AuthoritativeDepositMoneyCommand& output) noexcept;
+// An amount from the players' account (AuthoritativeMoneyAccount), or off the
+// money in a slot of a settled co-op merc, into the first free place it fits.
+bool PrepareAuthoritativeTakeMoneyCommand(TacticalEntityId actor, std::uint8_t sourceSlot, std::uint32_t amount,
+	AuthoritativeTakeMoneyCommand& output) noexcept;
 // The stock shot of an idle co-op merc's hand gun at a tile, with an aim level.
 bool PrepareAuthoritativeFireAtTileCommand(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
 	std::uint8_t aimTime, AuthoritativeFireAtTileCommand& output) noexcept;
