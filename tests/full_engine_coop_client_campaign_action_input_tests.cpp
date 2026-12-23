@@ -1,5 +1,6 @@
 #include <Ja2/FullEngineCoopClientCampaignActionInput.h>
 #include <Ja2/FullEngineCoopClientSurrenderInput.h>
+#include <Ja2/FullEngineCoopClientNpcQuestionInput.h>
 #include <Ja2/FullEngineCoopClientBattleNoticeInput.h>
 #include <Ja2/FullEngineCoopClientReturnToMapInput.h>
 #include <Ja2/FullEngineCoopClientMapPlot.h>
@@ -1235,6 +1236,46 @@ void SurrenderConfirmation()
 	}
 }
 
+// What somebody in the sector asks: the status says that a question stands, the
+// talk record which one. Either may arrive first.
+void NpcQuestionBox()
+{
+	using Input = FullEngineCoopClientNpcQuestionInput;
+	using K = Input::Key;
+	Fixture f;
+	f.status.phase = CoopCampaignPhase::Tactical; f.status.npcQuestion = true;
+	f.status.gamePaused = true; f.status.compressionActive = false;
+	CoopConversation asked;
+	asked.sessionEpoch = f.status.sessionEpoch; asked.revision = 2; asked.question = 6;
+	asked.npcProfile = 60; asked.npc = {40, 9}; asked.quoteLength = 1; asked.quote[0] = u'?';
+	CHECK(Input::standing(&f.status, &asked) == 6, "both records speak of one question");
+	auto early = f.status; early.npcQuestion = false;
+	auto closed = asked; closed = {}; closed.sessionEpoch = asked.sessionEpoch; closed.revision = 3;
+	auto elsewhere = asked; ++elsewhere.sessionEpoch;
+	CHECK(!Input::standing(&early, &asked) && !Input::standing(&f.status, &closed) && !Input::standing(&f.status, &elsewhere) &&
+		!Input::standing(nullptr, &asked) && !Input::standing(&f.status, nullptr), "one of them alone shows no box");
+	for (const auto choice : {K::No, K::Yes})
+	{
+		Input input;
+		const auto key = [&](bool down) { return input.handle(choice, down, !down, &f.status, &f.groups, f.enabled, f.pending); };
+		CHECK(!key(true), "no question, no answer");
+		(void)key(false);
+		input.ask(6);
+		const auto answer = key(true);
+		CHECK(answer && answer->decision == 6 && answer->action == (choice == K::Yes ? CoopCampaignAction::AnswerNpcYes :
+			CoopCampaignAction::AnswerNpcNo) && !answer->sessionEpoch && !answer->requestId,
+			"a press answers exactly the question on the screen");
+		input.ask(7);
+		CHECK(!key(true), "a key held from before does not answer the next one");
+		(void)key(false);
+		CHECK(key(true).value_or(CoopCampaignActionRequest{}).decision == 7, "a fresh press does");
+		(void)key(false);
+		CHECK(!input.handle(choice, true, false, &early, &f.groups, true, false), "a question the server has closed takes no answer");
+		(void)key(false);
+		CHECK(!input.handle(choice, true, false, &f.status, &f.groups, true, true), "nor does one with a request under way");
+	}
+}
+
 }
 
 // The strategic map's route plot (S1): stock's click on the squad's sector,
@@ -2191,4 +2232,4 @@ void MapEta()
 		"the plot's end clears the box");
 }
 
-int main() { MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); return failures ? 1 : 0; }

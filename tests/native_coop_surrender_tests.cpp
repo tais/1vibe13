@@ -42,6 +42,7 @@ void MapScreenDefaultOkBoxCallback(UINT8 bExitValue);
 void MineSpottedMessageBoxCallBack(UINT8 ubExitValue);
 void DialogueMessageBoxCallBack(UINT8 ubExitValue);
 extern UINT16 gusDialogueMessageBoxType;
+extern BOOLEAN gfInMsgBox;
 extern HVOBJECT FontObjs[MAX_FONTS];
 namespace
 {
@@ -108,16 +109,54 @@ int TestNativePrompts()
 	CHECK(ask(NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT, L"Agree to marry Daryl?") == MSG_BOX_RETURN_NO &&
 		toldOnce(L"Not possible in co-op yet, so the server said no to Daryl: \"Agree to marry Daryl?\""),
 		"Daryl's proposal is declined and both players read it once");
+	// What the players answer: the box stays open with the clock stopped, and the
+	// answer is the value stock's own button gives it.
 	npc.identity().profile() = SERGEANT;
-	CHECK(ask(NPC_ACTION_KROTT_REQUESTOR, L"Spare Sergeant?") == MSG_BOX_RETURN_YES &&
-		toldOnce(L"The server said yes for you: Sergeant Krott is spared, and he promised you a special weapon."),
-		"Krott is spared and both players read what was agreed");
-	npc.identity().profile() = DARREN;
-	const UINT16 declined[] = {
+	const UINT16 asked[] = {
 		NPC_ACTION_ASK_ABOUT_ESCORTING_EPC, NPC_ACTION_ASK_ABOUT_PAYING_RPC,
 		NPC_ACTION_ASK_ABOUT_PAYING_RPC_WITH_DAILY_SALARY, NPC_ACTION_REDUCE_CONRAD_SALARY_CONDITIONS,
-		NPC_ACTION_DARREN_REQUESTOR, NPC_ACTION_FIGHT_AGAIN_REQUESTOR, NPC_ACTION_BUY_LEATHER_KEVLAR_VEST,
-		NPC_ACTION_MEDICAL_REQUESTOR, NPC_ACTION_MEDICAL_REQUESTOR_2, NPC_ACTION_BUY_VEHICLE_REQUESTOR,
+		NPC_ACTION_BUY_LEATHER_KEVLAR_VEST, NPC_ACTION_MEDICAL_REQUESTOR, NPC_ACTION_MEDICAL_REQUESTOR_2,
+		NPC_ACTION_KROTT_REQUESTOR};
+	using Answer = DedicatedCoopNpcAnswerResult;
+	std::uint32_t last = 0;
+	for (const UINT16 type : asked)
+	{
+		const bool yes = (last & 1) == 0, paused = (last & 2) != 0;
+		if (paused) PauseGame(); else UnPauseGame();
+		gMsgBox.bHandled = 0;
+		gfInMsgBox = TRUE;
+		CHECK(!DedicatedCoopNpcQuestionPending() && ask(type, L"Spare Sergeant?") == 0 && told.empty() &&
+			!DedicatedCoopNativePromptFailure(), "the box waits for the players and nothing is said for them");
+		const auto* const question = DedicatedCoopNpcQuestion();
+		CHECK(DedicatedCoopNpcQuestionPending() && question && question->question == last + 1 && question->npcProfile == SERGEANT &&
+			question->npc == GetJa2TacticalEntityId(npc) && question->quoteLength == 15 && question->quote[0] == u'S' &&
+			question->quote[14] == u'?' && CoopSession::ValidCoopConversation(*question),
+			"both players get stock's own words and who asks");
+		if (!question) return 1;
+		last = question->question;
+		CHECK(GamePaused() && !HoldDedicatedCoopNpcQuestionPause(), "the clock stands still");
+		UnPauseGame();
+		CHECK(HoldDedicatedCoopNpcQuestionPause() && GamePaused(), "also when the frame gave the pause up");
+		CHECK(AnswerDedicatedCoopNpcQuestion(last + 1, yes) == Answer::StaleQuestion && gMsgBox.bHandled == 0 &&
+			DedicatedCoopNpcQuestionPending(), "an answer to another question changes nothing");
+		CHECK(AnswerDedicatedCoopNpcQuestion(last, yes) == Answer::Applied &&
+			gMsgBox.bHandled == (yes ? MSG_BOX_RETURN_YES : MSG_BOX_RETURN_NO) && !DedicatedCoopNpcQuestionPending() && !GamePaused(),
+			"an answer is the click, and the clock runs again");
+		gMsgBox.bHandled = 0;
+		CHECK(AnswerDedicatedCoopNpcQuestion(last, yes) == Answer::NotPending && gMsgBox.bHandled == 0, "the second player's comes too late");
+	}
+	PauseGame();
+	CHECK(ask(NPC_ACTION_MEDICAL_REQUESTOR, L"Pay $400?") == 0 && !HoldDedicatedCoopNpcQuestionPause() &&
+		AnswerDedicatedCoopNpcQuestion(++last, false) == Answer::Applied && GamePaused(), "a clock that stood still before stays so");
+	UnPauseGame();
+	CHECK(ask(NPC_ACTION_MEDICAL_REQUESTOR, std::wstring(400, L'x').c_str()) == 0 && DedicatedCoopNpcQuestion() &&
+		DedicatedCoopNpcQuestion()->quoteLength == CoopSession::CoopConversationQuoteUnits, "a very long question is cut");
+	gfInMsgBox = FALSE;
+	CHECK(AnswerDedicatedCoopNpcQuestion(++last, true) == Answer::BoxGone && !DedicatedCoopNpcQuestionPending() && !GamePaused(),
+		"a box that is gone holds nobody up");
+	npc.identity().profile() = DARREN;
+	const UINT16 declined[] = {
+		NPC_ACTION_DARREN_REQUESTOR, NPC_ACTION_FIGHT_AGAIN_REQUESTOR, NPC_ACTION_BUY_VEHICLE_REQUESTOR,
 		NPC_ACTION_WALDO_REPAIR_REQUESTOR, JA25_NPC_ACTION_WALDO_REPAIR_REQUESTOR};
 	for (const UINT16 type : declined)
 		CHECK(ask(type, L"You want to fight?") == MSG_BOX_RETURN_NO &&
@@ -127,6 +166,8 @@ int TestNativePrompts()
 	CHECK(ask(NPC_ACTION_DARREN_REQUESTOR, L"You want to fight?") == MSG_BOX_RETURN_NO &&
 		toldOnce(L"Not possible in co-op yet, so the server said no: \"You want to fight?\""),
 		"a request from somebody unknown still gives the line");
+	CHECK(ask(NPC_ACTION_ASK_ABOUT_PAYING_RPC, L"Hire somebody?") == MSG_BOX_RETURN_NO && !DedicatedCoopNpcQuestionPending(),
+		"and nobody can be asked for them");
 
 	CHECK(answerTo(nullptr, MSG_BOX_FLAG_OK, L"A notice.") == MSG_BOX_RETURN_OK && told.empty() &&
 		answerTo(&MapScreenDefaultOkBoxCallback, MSG_BOX_FLAG_OK, L"A notice.") == MSG_BOX_RETURN_OK && told.empty(),

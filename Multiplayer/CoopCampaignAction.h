@@ -48,7 +48,10 @@ enum class CoopCampaignAction : std::uint8_t
 	AcceptCoordination = 24, DeclineCoordination = 25,
 	// Lets an interrupt pass whose only remaining player has sent nothing for a
 	// minute (interruptUnanswered). Decision = the interrupt's serial.
-	PassIdleInterrupt = 26
+	PassIdleInterrupt = 26,
+	// Either player's answer to what somebody in the sector asks the squad in
+	// stock's YES/NO box. Decision = the question's identity.
+	AnswerNpcYes = 27, AnswerNpcNo = 28
 };
 enum class CoopCampaignActionOutcome : std::uint8_t
 {
@@ -81,7 +84,7 @@ using CoopCampaignActionResultBytes = std::array<std::uint8_t, CoopCampaignActio
 
 inline bool ValidCoopCampaignAction(CoopCampaignAction action) noexcept
 {
-	return action >= CoopCampaignAction::Travel && action <= CoopCampaignAction::PassIdleInterrupt;
+	return action >= CoopCampaignAction::Travel && action <= CoopCampaignAction::AnswerNpcNo;
 }
 inline bool ValidCoopCampaignActionRequest(const CoopCampaignActionRequest& request) noexcept
 {
@@ -226,6 +229,13 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 	if (request.action == CoopCampaignAction::SkipMeanwhile)
 		return status.meanwhile.id && request.decision == status.meanwhile.id ? Outcome::Applied : Outcome::Stale;
 	if (status.meanwhile.id) return Outcome::Unavailable;
+	// An open question holds everything but the boxes that come before it. The
+	// server compares the identity: the status only says that one stands.
+	const bool answersNpc = request.action == CoopCampaignAction::AnswerNpcYes || request.action == CoopCampaignAction::AnswerNpcNo;
+	if (answersNpc) return status.npcQuestion && !status.surrenderOffer && !status.battleNotice.id ? Outcome::Applied : Outcome::Stale;
+	if (status.npcQuestion && request.action != CoopCampaignAction::AcknowledgeBattleNotice &&
+		request.action != CoopCampaignAction::DeclineSurrender && request.action != CoopCampaignAction::AcceptSurrender)
+		return Outcome::Unavailable;
 	if (request.action == CoopCampaignAction::PassIdleInterrupt)
 		return status.phase == CoopCampaignPhase::Tactical && status.interruptUnanswered && !status.surrenderOffer &&
 			!status.battleNotice.id ? Outcome::Applied : Outcome::Unavailable;

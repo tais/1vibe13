@@ -201,6 +201,14 @@ struct FullEngineCoopClientSurrenderControls
 };
 bool CaptureFullEngineCoopClientSurrenderControls(FullEngineCoopClientSurrenderControls& output) noexcept;
 
+// What somebody in the sector asks the squad (pay, an escort, treatment).
+struct FullEngineCoopClientNpcQuestionControls
+{
+	std::uint64_t sessionEpoch = 0, controlRevision = 0, groupsRevision = 0, question = 0;
+	bool enabled = false, pending = false;
+};
+bool CaptureFullEngineCoopClientNpcQuestionControls(FullEngineCoopClientNpcQuestionControls& output) noexcept;
+
 struct FullEngineCoopClientBattleNoticeControls
 {
 	std::uint64_t sessionEpoch = 0, controlRevision = 0, groupsRevision = 0, notice = 0;

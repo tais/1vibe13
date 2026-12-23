@@ -5219,7 +5219,7 @@ require_ordered_fragments(coop_battle_runtime_source
   "A shared box raised during a frame must keep its pause before the frame's status is published"
   "void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcept"
   "if (!impl_ || impl_->fatal || !impl_->campaignOpen) return;"
-  "if (HoldDedicatedCoopBattleNoticePause() || HoldDedicatedCoopSurrenderPause())"
+  "if (HoldDedicatedCoopBattleNoticePause() || HoldDedicatedCoopSurrenderPause() || HoldDedicatedCoopNpcQuestionPause())"
   "if (impl_->entryRequested && !impl_->campaignEntered)"
   "if (!impl_->pumpTactical(context, *this)) return;")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBattleNotice.cpp" coop_notice_pause_source)
@@ -9727,7 +9727,7 @@ file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignAction.h" coop_map_edge_action
 require_ordered_fragments(coop_map_edge_action_source
   "ExitSector must name the exact group and the sector across one edge"
   "ExitSector = 21"
-  "action <= CoopCampaignAction::PassIdleInterrupt"
+  "action <= CoopCampaignAction::AnswerNpcNo"
   "if (request.action == CoopCampaignAction::ExitSector)"
   "return request.decision && request.group.valid() && ValidCoopCampaignSector(request.destinationX, request.destinationY);"
   "if (request.action == CoopCampaignAction::ExitSector)"
@@ -9886,7 +9886,7 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTacticalJa2LiveState.cpp" coop_auto_b
 string(FIND "${coop_auto_bandage_adapter_source}"
   "projectedTurn.commandsBlocked = DedicatedCoopAttackPending() || gTacticalStatus.fAutoBandageMode ||"
   coop_auto_bandage_blocked_position)
-string(FIND "${coop_auto_bandage_live_source}" "DedicatedCoopAttackPending() ||\n\t\tgTacticalStatus.fAutoBandageMode;"
+string(FIND "${coop_auto_bandage_live_source}" "DedicatedCoopAttackPending() ||\n\t\tDedicatedCoopNpcQuestionPending() ||\n\t\tgTacticalStatus.fAutoBandageMode;"
   coop_auto_bandage_pending_position)
 if(coop_auto_bandage_blocked_position EQUAL -1 OR coop_auto_bandage_pending_position EQUAL -1)
   message(FATAL_ERROR "Every tactical command must wait while stock auto-bandage moves the team")
@@ -9905,9 +9905,9 @@ file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignStatus.h" coop_auto_bandage_st
 require_ordered_fragments(coop_auto_bandage_status_source
   "Auto-bandage must travel as a strict flag in byte 127 and only in a secured sector"
   "(!value.autoBandage || (value.phase == CoopCampaignPhase::Tactical && value.securedSector));"
-  "a.autoBandage == b.autoBandage;"
+  "a.autoBandage == b.autoBandage &&"
   "bytes[127] = value.autoBandage ? 1 : 0;"
-  "if ((bytes[126] & ~7u) || bytes[127] > 1) return false;"
+  "if ((bytes[126] & ~15u) || bytes[127] > 1) return false;"
   "for (std::size_t i = 128; i < CoopCampaignStatusWireSize; ++i) if (bytes[i]) return false;"
   "value.autoBandage = bytes[127] != 0;")
 require_ordered_fragments(client_return_to_map_input_source
@@ -10029,16 +10029,19 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_campaign_box_
 strip_cxx_comments(coop_campaign_box_raw coop_campaign_box_source)
 require_ordered_fragments(coop_campaign_box_source
   "The campaign's decisions must ask in stock's message box, answered on stock's keys and buttons (11.25)"
-  "enum class CampaignBox : std::uint8_t { None, Meanwhile, Notice, Surrender };"
+  "enum class CampaignBox : std::uint8_t { None, Meanwhile, Notice, Surrender, NpcQuestion };"
   "if (box == CampaignBoxKind && decision == CampaignBoxDecision) return;"
   "if (CaptureFullEngineCoopClientMeanwhileControls(scene))"
   "if (CaptureFullEngineCoopClientBattleNoticeControls(notice))"
   "if (CaptureFullEngineCoopClientSurrenderControls(surrender))"
+  "if (CaptureFullEngineCoopClientNpcQuestionControls(question))"
+  "if (GetFullEngineCoopClientRuntime().conversation(asked) && asked.question)"
   "pMessageStrings[MSG_MEANWHILE], FullEngineCoopClientMeanwhileTitle(status.meanwhile.scene));"
   "Message[STR_SURRENDER]);"
   "if (box != CampaignBox::None && !pending && GetFullEngineCoopClientRuntime().campaignStatus(status, leader) &&"
-  "message.ok = pMessageStrings[box == CampaignBox::Meanwhile ? MSG_SKIP : box == CampaignBox::Surrender ? MSG_YES : MSG_OK];"
-  "message.no = box == CampaignBox::Surrender ? pMessageStrings[MSG_NO] : nullptr;"
+  "const bool question = box == CampaignBox::Surrender || box == CampaignBox::NpcQuestion;"
+  "message.ok = pMessageStrings[box == CampaignBox::Meanwhile ? MSG_SKIP : question ? MSG_YES : MSG_OK];"
+  "message.no = question ? pMessageStrings[MSG_NO] : nullptr;"
   "RenderFullEngineCoopClientCampaignMessage(&message);"
   "RenderFullEngineCoopClientCampaignMessage(nullptr);"
   "if (CampaignBoxWholeScreen) SetRenderFlags(RENDER_FLAG_FULL);"
@@ -10057,7 +10060,9 @@ require_ordered_fragments(coop_campaign_box_source
   "FeedCampaignBox(BattleNoticeInput, FullEngineCoopClientBattleNoticeInput::Key::Continue, read,"
   "KeepCampaignBoxPress(CampaignBox::Surrender, surrender.offer);"
   "const CampaignBoxEvent read = ReadCampaignBoxEvent(event, true);"
-  "FeedCampaignBox(SurrenderInput, read.yes ? Key::Surrender : Key::Fight, read,")
+  "FeedCampaignBox(SurrenderInput, read.yes ? Key::Surrender : Key::Fight, read,"
+  "KeepCampaignBoxPress(CampaignBox::NpcQuestion, question.question);"
+  "FeedCampaignBox(NpcQuestionInput, read.yes ? Key::Yes : Key::No, read,")
 # While a decision stands the tactical panel is still drawn under its box, and
 # it refuses a frame with nobody selected while the player owns a merc. An
 # emptied controller made every frame fail: the view was rebuilt without end,
@@ -10143,7 +10148,7 @@ require_ordered_fragments(coop_tactical_box_driver_source
   "void ReplyBattleNoticeUi(std::uint64_t request) noexcept"
   "if (ready) PrintCampaignBox();"
   "constexpr std::array<UINT32, 4> keys{{ENTER, 'o', ESC, 'n'}};"
-  "void ReplySurrenderUi(std::uint64_t request) noexcept"
+  "void ReplySharedQuestionUi(std::uint64_t request, bool npc) noexcept"
   "if (ready) PrintCampaignBox();"
   "constexpr std::array<UINT32, 4> keys{{'n', 'y', ENTER, ESC}};")
 
@@ -11379,17 +11384,23 @@ require_ordered_fragments(coop_native_prompt_box_source
   "if (IsDedicatedCoopProcess())"
   "const INT8 answer = AnswerDedicatedCoopNativePrompt(ReturnCallback, usFlags, zString);"
   "gMsgBox.bHandled = answer;"
+  "else if (!DedicatedCoopNpcQuestionPending())"
   "[dedicated] native dialog requires handling: screen=%u; flags=%u; text=%.512ls")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopNativePrompt.cpp" coop_native_prompt_table_source)
 require_ordered_fragments(coop_native_prompt_table_source
   "The co-op native prompt table must answer only the known stock callbacks"
+  "bool AskedNpcRequestor(UINT16 type) noexcept"
+  "case NPC_ACTION_KROTT_REQUESTOR:"
+  "return true;"
   "bool DeclinedNpcRequestor(UINT16 type) noexcept"
   "case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:"
   "return true;"
   "void TellPlayersDeclined(const CHAR16* question) noexcept"
   "ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,"
-  "void TellPlayersKrottIsSpared() noexcept"
-  "ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,"
+  "bool AskPlayers(const CHAR16* text) noexcept"
+  "(void)HoldDedicatedCoopNpcQuestionPause();"
+  "if (question != asked.question) return Result::StaleQuestion;"
+  "gMsgBox.bHandled = yes ? MSG_BOX_RETURN_YES : MSG_BOX_RETURN_NO;"
   "if (callback == nullptr)"
   "if (flags & MSG_BOX_FLAG_OK) answer = MSG_BOX_RETURN_OK;"
   "else if (callback == &MapScreenDefaultOkBoxCallback)"
@@ -11399,9 +11410,10 @@ require_ordered_fragments(coop_native_prompt_table_source
   "else if (callback == &MercDepartEquipmentBoxCallBack)"
   "answer = (flags & (MSG_BOX_FLAG_OK | MSG_BOX_FLAG_OKCONTRACT)) ? MSG_BOX_RETURN_OK : MSG_BOX_RETURN_YES;"
   "else if (callback == &DialogueMessageBoxCallBack)"
-  "gusDialogueMessageBoxType == NPC_ACTION_KROTT_REQUESTOR)"
-  "answer = MSG_BOX_RETURN_YES;"
-  "TellPlayersKrottIsSpared();"
+  "AskedNpcRequestor(gusDialogueMessageBoxType)"
+  "if (AskPlayers(text))"
+  "return 0;"
+  "answer = MSG_BOX_RETURN_NO;"
   "DeclinedNpcRequestor(gusDialogueMessageBoxType)"
   "answer = MSG_BOX_RETURN_NO;"
   "TellPlayersDeclined("
@@ -11419,6 +11431,23 @@ require_ordered_fragments(coop_native_prompt_runtime_source
   "#include \"DedicatedCoopNativePrompt.h\""
   "if (const char* failure = DedicatedCoopNativePromptFailure())"
   "impl_->fail(DedicatedCoopRuntimeError::InvalidState, \"campaign.native-prompt\", failure);")
+require_ordered_fragments(coop_native_prompt_runtime_source
+  "Somebody's yes/no question must hold saves, reach both players, take one answer and keep the squad in the sector"
+  "!DedicatedCoopNpcQuestionPending()"
+  "captured.npcQuestion = captured.phase == CoopSession::CoopCampaignPhase::Tactical && DedicatedCoopNpcQuestionPending();"
+  "if (const auto* question = DedicatedCoopNpcQuestion()) captured = *question;"
+  "if (request.action == Action::AnswerNpcYes || request.action == Action::AnswerNpcNo)"
+  "AnswerDedicatedCoopNpcQuestion(static_cast<std::uint32_t>(request.decision), yes);"
+  "declineNpcQuestion(\"the server stops\");"
+  "if (DedicatedCoopNpcQuestionPending())"
+  "if (impl_->campaignStatusLedger.value().phase == CoopSession::CoopCampaignPhase::Tactical) return;"
+  "impl_->declineNpcQuestion(\"no sector is played\");")
+file(READ "${SOURCE_ROOT}/Ja2/gameloop.cpp" coop_native_prompt_loop_source)
+string(FIND "${coop_native_prompt_loop_source}" "DedicatedCoopNpcQuestionPending()) return FramePlan{};"
+  coop_native_prompt_hold_position)
+if(coop_native_prompt_hold_position EQUAL -1)
+  message(FATAL_ERROR "Native frames must wait while somebody's question stands")
+endif()
 
 # 10.1: the stock "assignment finished" update box pause-locks the campaign
 # until a click the dedicated server never gives (every time request then
@@ -13005,9 +13034,9 @@ string(REGEX MATCHALL "while[ \t\r\n]*[(]DequeueEvent[(]&event[)][)]"
   "${dedicated_live_client_screen_code}")
 list(LENGTH dedicated_live_client_screen_fifo_drains
   dedicated_live_client_screen_fifo_drain_count)
-if(NOT dedicated_live_client_screen_fifo_drain_count EQUAL 5)
+if(NOT dedicated_live_client_screen_fifo_drain_count EQUAL 6)
   message(FATAL_ERROR
-    "Passive co-op client must fully drain input in waiting, Meanwhile, surrender, battle-notice and presentation states")
+    "Passive co-op client must fully drain input in waiting, Meanwhile, surrender, question, battle-notice and presentation states")
 endif()
 foreach(dedicated_live_client_retirement_ui_test_contract IN ITEMS
     "TestRetirementConfirmationRequiresReleaseAndSecondPress()"
@@ -52567,7 +52596,7 @@ require_ordered_fragments(dedicated_live_runtime_code "The runtime must give bot
   "result == Code::Failed ? Outcome::Failed")
 foreach(wall2_wire IN ITEMS
     "Multiplayer/CoopCampaignAction.h|AcceptCoordination = 24, DeclineCoordination = 25"
-    "Multiplayer/CoopCampaignAction.h|action <= CoopCampaignAction::PassIdleInterrupt;"
+    "Multiplayer/CoopCampaignAction.h|action <= CoopCampaignAction::AnswerNpcNo;"
     "Multiplayer/CoopCampaignAction.h|return arrival.kind == CoopCampaignArrivalKind::CoordinateAttack && arrival.stage == CoopCampaignArrivalStage::Pending"
     "Multiplayer/CoopCampaignArrival.h|inline constexpr std::uint8_t CoopCampaignBloodcatLairCode = 7;"
     "Multiplayer/CoopCampaignArrival.h|(value.severalSquads && value.kind != CoopCampaignArrivalKind::CoordinateAttack)"

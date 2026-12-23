@@ -13,6 +13,7 @@
 #include "FullEngineCoopClientMessageLogPolicy.h"
 #include "FullEngineCoopClientCampaignActionInput.h"
 #include "FullEngineCoopClientSurrenderInput.h"
+#include "FullEngineCoopClientNpcQuestionInput.h"
 #include "FullEngineCoopClientBattleNoticeInput.h"
 #include "FullEngineCoopClientReturnToMapInput.h"
 #include "FullEngineCoopClientHandOverInput.h"
@@ -188,6 +189,7 @@ std::array<std::array<wchar_t, 64>, CoopSession::CoopCampaignSquads> MapAssignSq
 std::array<wchar_t, 160> MapAssignText{};
 std::int32_t MapAssignX = 0, MapAssignY = 0;
 FullEngineCoopClientSurrenderInput SurrenderInput;
+FullEngineCoopClientNpcQuestionInput NpcQuestionInput;
 FullEngineCoopClientBattleNoticeInput BattleNoticeInput;
 FullEngineCoopClientReturnToMapInput ReturnToMapInput;
 FullEngineCoopClientHandOverInput HandOverInput;
@@ -3209,13 +3211,14 @@ void RenderCampaignHiring(const FullEngineCoopClientRuntime& runtime, const Coop
 // Stock's message box over the campaign's shared decisions (11.25): a
 // Meanwhile scene (stock's BringupMeanwhileBox asks "Meanwhile....." with OK
 // and SKIP; co-op cannot play the scene, so its one button skips it), a
-// battle's notice in an OK box, and the enemy's surrender offer in stock's
-// "Surrender?" YES/NO box. Over the map it stands where DoMapMessageBox puts
+// battle's notice in an OK box, the enemy's surrender offer in stock's
+// "Surrender?" YES/NO box, and what somebody in the sector asks the squad in
+// that same box, with the server's words. Over the map it stands where DoMapMessageBox puts
 // it, over the tactical view where DoMessageBox does. Either player answers;
 // the box closes on the answer, as stock's does, and on the other screen once
 // the authority applies it. It is its own box, apart from the one the map's
 // menus and the tactical confirmations share.
-enum class CampaignBox : std::uint8_t { None, Meanwhile, Notice, Surrender };
+enum class CampaignBox : std::uint8_t { None, Meanwhile, Notice, Surrender, NpcQuestion };
 CampaignBox CampaignBoxKind = CampaignBox::None;
 std::uint64_t CampaignBoxDecision = 0;
 std::int32_t CampaignBoxPressed = -1;
@@ -3231,7 +3234,7 @@ void KeepCampaignBoxPress(CampaignBox box, std::uint64_t decision) noexcept
 }
 
 // The decision that stands, in the order the input takes them: the scene,
-// then a battle's notice, then the surrender offer.
+// then a battle's notice, then the surrender offer, then somebody's question.
 CampaignBox StandingCampaignBox(std::uint64_t& decision, bool& pending) noexcept
 {
 	decision = 0;
@@ -3257,6 +3260,13 @@ CampaignBox StandingCampaignBox(std::uint64_t& decision, bool& pending) noexcept
 		pending = surrender.pending;
 		return CampaignBox::Surrender;
 	}
+	FullEngineCoopClientNpcQuestionControls question;
+	if (CaptureFullEngineCoopClientNpcQuestionControls(question))
+	{
+		decision = question.question;
+		pending = question.pending;
+		return CampaignBox::NpcQuestion;
+	}
 	return CampaignBox::None;
 }
 
@@ -3271,6 +3281,14 @@ const wchar_t* CampaignBoxText(CampaignBox box, const CoopSession::CoopCampaignS
 	const wint_t row = static_cast<wint_t>(L'A' + notice.y - 1);
 	const wchar_t* const lost = notice.sectorControlLost ? L" Enemy forces have taken control of this sector." : L"";
 	int written = 0;
+	if (box == CampaignBox::NpcQuestion)
+	{
+		CoopSession::CoopConversation asked;
+		static_assert(CoopSession::CoopConversationQuoteUnits < text.size(), "the box holds the whole question");
+		if (GetFullEngineCoopClientRuntime().conversation(asked) && asked.question)
+			for (std::size_t i = 0; i < asked.quoteLength; ++i) text[i] = static_cast<wchar_t>(asked.quote[i]);
+		return text.data();
+	}
 	if (box == CampaignBox::Meanwhile)
 		written = (std::swprintf)(text.data(), text.size(), L"%ls..... %ls. Co-op skips the scene; its effects still apply.",
 			pMessageStrings[MSG_MEANWHILE], FullEngineCoopClientMeanwhileTitle(status.meanwhile.scene));
@@ -3320,8 +3338,9 @@ void RenderCampaignBox(bool wholeScreen) noexcept
 	{
 		FullEngineCoopClientMapAssignMessageView message;
 		message.text = CampaignBoxText(box, status);
-		message.ok = pMessageStrings[box == CampaignBox::Meanwhile ? MSG_SKIP : box == CampaignBox::Surrender ? MSG_YES : MSG_OK];
-		message.no = box == CampaignBox::Surrender ? pMessageStrings[MSG_NO] : nullptr;
+		const bool question = box == CampaignBox::Surrender || box == CampaignBox::NpcQuestion;
+		message.ok = pMessageStrings[box == CampaignBox::Meanwhile ? MSG_SKIP : question ? MSG_YES : MSG_OK];
+		message.no = question ? pMessageStrings[MSG_NO] : nullptr;
 		message.pressed = CampaignBoxPressed;
 		message.wholeScreen = wholeScreen;
 		RenderFullEngineCoopClientCampaignMessage(&message);
@@ -6471,7 +6490,7 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 	mprintf(12, 26, L"%ls", text.leader.data());
 	// The hint only describes the replicated state; input revalidates it.
 	if (available && status.phase == CoopSession::CoopCampaignPhase::Tactical && status.securedSector &&
-		!status.surrenderOffer && !status.battleNotice.id && !status.meanwhile.id)
+		!status.surrenderOffer && !status.battleNotice.id && !status.meanwhile.id && !status.npcQuestion)
 	{
 		SetFontForeground(FONT_MCOLOR_LTYELLOW);
 		// Stock's answer when auto-bandage cannot start (BeginAutoBandage's boxes).
@@ -6491,10 +6510,12 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 	FullEngineCoopClientMeanwhileControls medicalScene;
 	FullEngineCoopClientBattleNoticeControls medicalNotice;
 	FullEngineCoopClientSurrenderControls medicalSurrender;
+	FullEngineCoopClientNpcQuestionControls medicalQuestion;
 	FullEngineCoopClientPresentationView presentation;
 	if (!conversationShown && !CaptureFullEngineCoopClientMeanwhileControls(medicalScene) &&
 		!CaptureFullEngineCoopClientBattleNoticeControls(medicalNotice) &&
 		!CaptureFullEngineCoopClientSurrenderControls(medicalSurrender) &&
+		!CaptureFullEngineCoopClientNpcQuestionControls(medicalQuestion) &&
 		CaptureFullEngineCoopClientMedicalControls(medical) &&
 		GetFullEngineCoopClientRuntime().presentationView(presentation) && presentation.snapshot &&
 		!Controller.inventoryOpen() && !Controller.enteringDestination() &&
@@ -6564,7 +6585,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
 	{
-		BattleNoticeInput.reset(); SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+		BattleNoticeInput.reset(); SurrenderInput.reset(); NpcQuestionInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
 		if (medicalFrame) return;
@@ -6591,7 +6612,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientBattleNoticeControls notice;
 	if (CaptureFullEngineCoopClientBattleNoticeControls(notice))
 	{
-		SurrenderInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+		SurrenderInput.reset(); NpcQuestionInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
 		if (medicalFrame) return;
@@ -6618,7 +6639,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientSurrenderControls surrender;
 	if (CaptureFullEngineCoopClientSurrenderControls(surrender))
 	{
-		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+		NpcQuestionInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
 		if (medicalFrame) return;
@@ -6643,6 +6664,34 @@ void HandleFullEngineCoopClientInput() noexcept
 		return;
 	}
 	SurrenderInput.reset();
+	FullEngineCoopClientNpcQuestionControls question;
+	if (CaptureFullEngineCoopClientNpcQuestionControls(question))
+	{
+		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
+		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
+		if (medicalFrame) return;
+		InputAtom event;
+		while (DequeueEvent(&event))
+		{
+			CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups; bool leader = false;
+			const bool observed = runtime.campaignStatus(status, leader) && runtime.campaignGroups(groups);
+			(void)CaptureFullEngineCoopClientNpcQuestionControls(question);
+			KeepCampaignBoxPress(CampaignBox::NpcQuestion, question.question);
+			const CampaignBoxEvent read = ReadCampaignBoxEvent(event, true);
+			using Key = FullEngineCoopClientNpcQuestionInput::Key;
+			const auto answer = FeedCampaignBox(NpcQuestionInput, read.yes ? Key::Yes : Key::No, read,
+				observed ? &status : nullptr, observed ? &groups : nullptr, question.enabled, question.pending);
+			if (answer)
+			{
+				LastSendResult = runtime.requestCampaignAction(*answer);
+				HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
+				LastSendWorldGeneration = 0;
+			}
+		}
+		return;
+	}
+	NpcQuestionInput.reset();
 	if (!presentationReady)
 	{
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
@@ -7116,6 +7165,24 @@ bool CaptureFullEngineCoopClientSurrenderControls(FullEngineCoopClientSurrenderC
 	output.sessionEpoch = status.sessionEpoch; output.controlRevision = status.timeControlRevision;
 	output.groupsRevision = groups.revision; output.offer = status.surrenderOffer;
 	output.enabled = SurrenderInput.enabled();
+	return true;
+}
+
+bool CaptureFullEngineCoopClientNpcQuestionControls(FullEngineCoopClientNpcQuestionControls& output) noexcept
+{
+	output = {};
+	auto& runtime = GetFullEngineCoopClientRuntime();
+	CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups; CoopSession::CoopConversation conversation;
+	bool leader = false;
+	if (!runtime.campaignStatus(status, leader) || !runtime.campaignGroups(groups) || !runtime.conversation(conversation)) return false;
+	const auto question = FullEngineCoopClientNpcQuestionInput::standing(&status, &conversation);
+	if (!question) return false;
+	output.pending = CampaignRequestPending(runtime);
+	NpcQuestionInput.ask(question);
+	NpcQuestionInput.synchronize(&status, &groups, !runtime.selfRetirementPending() && !runtime.retired(), output.pending);
+	output.sessionEpoch = status.sessionEpoch; output.controlRevision = status.timeControlRevision;
+	output.groupsRevision = groups.revision; output.question = question;
+	output.enabled = NpcQuestionInput.enabled();
 	return true;
 }
 

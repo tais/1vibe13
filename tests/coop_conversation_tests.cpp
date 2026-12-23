@@ -54,6 +54,43 @@ void Codec()
 	CHECK(!EncodeCoopConversation(hole, bytes), "no embedded terminator inside the quote length");
 }
 
+// What somebody asks the squad: stock has closed the panel, so the same record
+// carries the box's words and the asking person, and nothing of a panel.
+void Question()
+{
+	CoopConversation asked;
+	asked.sessionEpoch = 7; asked.revision = 4; asked.question = 9; asked.npcProfile = 60; asked.npc = {40, 9};
+	const char16_t text[] = u"Escort John?";
+	for (std::size_t i = 0; text[i]; ++i) asked.quote[asked.quoteLength++] = text[i];
+	CoopConversationBytes bytes{};
+	CoopConversation decoded;
+	CHECK(EncodeCoopConversation(asked, bytes) && bytes[24] == 9 && bytes[61] == 1 &&
+		DecodeCoopConversation(bytes.data(), bytes.size(), decoded) && SameCoopConversationContent(decoded, asked) &&
+		decoded.question == 9 && !decoded.conversation, "a question roundtrips and opens no panel");
+	auto bad = bytes; bad[61] = 0;
+	CHECK(!DecodeCoopConversation(bad.data(), bad.size(), decoded), "a question's record is no panel");
+	bad = bytes; bad[24] = 0;
+	CHECK(!DecodeCoopConversation(bad.data(), bad.size(), decoded), "a question has an identity");
+	bad = bytes; bad[61] = 2;
+	CHECK(!DecodeCoopConversation(bad.data(), bad.size(), decoded), "the question flag is a strict boolean");
+	const auto refused = [&](auto change) { auto value = asked; change(value); return !ValidCoopConversation(value); };
+	CHECK(refused([](auto& v) { v.conversation = 2; }) && refused([](auto& v) { v.npcProfile = 0; }) &&
+		refused([](auto& v) { v.npc = {}; }) && refused([](auto& v) { v.merc = {1, 2}; }) &&
+		refused([](auto& v) { v.speaking = true; }) && refused([](auto& v) { v.quote = {}; v.quoteLength = 0; }) &&
+		refused([](auto& v) { v.initiator[0] = 1; }),
+		"it names who asks and what, and no panel, merc or initiator");
+	CoopConversationLedger ledger;
+	CHECK(ledger.beginSession(7) && ledger.observe(asked) && ledger.value().revision == 2 && ledger.observe(asked) &&
+		ledger.value().revision == 2, "a question is one change");
+	auto next = asked; next.question = 10;
+	CHECK(ledger.observe(next) && ledger.value().revision == 3 && ledger.observe({}) && ledger.value().revision == 4,
+		"the same words asked again are a new question, and its answer closes it");
+	CoopConversationWatch watch;
+	const CoopConversationWatch::Clock::time_point start{std::chrono::hours(1)};
+	watch.observe(asked, start);
+	CHECK(!watch.unanswered(asked, start + std::chrono::hours(1)), "it is no panel to close after a minute");
+}
+
 void Ledger()
 {
 	CoopConversationLedger ledger;
@@ -130,7 +167,7 @@ void Watch()
 
 int main()
 {
-	Codec(); Ledger(); WhoMayUseIt(); Watch();
+	Codec(); Question(); Ledger(); WhoMayUseIt(); Watch();
 	if (!failures) std::puts("co-op conversation tests passed");
 	return failures ? 1 : 0;
 }

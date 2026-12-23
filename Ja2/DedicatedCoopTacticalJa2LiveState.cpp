@@ -7,6 +7,7 @@
 #include "DedicatedCoopSurrender.h"
 #include "DedicatedCoopBattleNotice.h"
 #include "DedicatedCoopMeanwhile.h"
+#include "DedicatedCoopNativePrompt.h"
 
 #include "DedicatedServerOptions.h"
 #include "GameContext.h"
@@ -144,9 +145,11 @@ bool DedicatedCoopTacticalJa2LiveState::captureTurn(
 		captured.interruptPhase == TacticalInterruptPhase::Resolving;
 	captured.interruptSerial = interrupt.serial;
 	// A player's shot can wait for an enemy's interrupt to end, so it must not hold an open talk panel.
-	captured.sharedBoxPending = DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending();
+	captured.sharedBoxPending = DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() ||
+		DedicatedCoopNpcQuestionPending();
 	// Stock auto-bandage (5.6) moves the team itself; stock masks all input meanwhile.
 	captured.sharedDecisionPending = DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() || DedicatedCoopAttackPending() ||
+		DedicatedCoopNpcQuestionPending() ||
 		gTacticalStatus.fAutoBandageMode;
 	state = captured;
 	return true;

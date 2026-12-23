@@ -13914,3 +13914,31 @@ the interrupt of a player who was gone ended only because their mercs were lent 
 Tests: `ja2_headless` (who may pass, seen to fail without the change), `coop_idle_watch`, `coop_campaign_status`, `coop_campaign_action`, `full_engine_coop_client_campaign_action_input`
 and `full_engine_coop_client_controller`. Installed: `full_engine_coop_installed_time_lead.py --idle`, and
 `full_engine_coop_installed_fought_battle.py` with `--idle-player` and with `--player-gone`.
+
+### The players answer what somebody asks the squad
+
+When somebody asks for pay, an escort or treatment, stock closes the talk panel and opens a YES/NO box. Until now the
+server said no for the players (10.2). Now both players see stock's box with stock's words, and the first answer counts.
+- **Asked:** recruits who want to be paid (both kinds), Conrad's lower salary, an escort, the hospital (paid and free),
+  Angel's vest, and whether to spare Sergeant Krott, which the server used to answer with yes.
+- **Still declined by the server, with a line in the messages:** boxing, Dave's vehicle, Waldo's repairs and Daryl's
+  proposal. The lie to the queen still stops the run: her interrogation is a scene that co-op skips.
+- **On the server** the native box stays open. Native frames, orders and saves wait, and the clock is paused, as for a
+  surrender offer. An answer is the value stock's own button gives (`gMsgBox.bHandled`), so stock's callback does the
+  rest in the next frame. The clock runs again only if it ran before.
+- **On the wire** the talk record carries the question: its identity, who asks and the words, instead of a panel. One bit
+  in the campaign status says that a question stands. The two arrive apart, so a client shows the box only with both.
+  `AnswerNpcYes` and `AnswerNpcNo` name the question, so a late answer never reaches the next one.
+- **Nobody leaves** the sector while a question stands, because a yes may bring somebody along. A server that is told to
+  stop answers no, as does one that no longer plays a sector.
+
+The hospital and Angel want their money from a merc's hands after a yes, so both need cash until money can be taken out of
+the account. An escorted person is on one player's team and takes orders like a merc, with stock's limits. Nobody can talk
+to an escorted person yet.
+
+Tests: `native_coop_native_prompts` (every question that is asked and every one that is declined, one answer, a late one, a
+stale one, the pause before and after), `coop_conversation`, `coop_campaign_status`, `coop_campaign_action`,
+`full_engine_coop_client_campaign_action_input` and `tactical_battle_checkpoint_policy`. Installed:
+`full_engine_coop_installed_question.py`: a villager asks to be escorted, one player says no, the other says yes the
+second time, and the villager then walks where their player sends them. Not tested on the installed game: the real talks
+that lead to these questions.

@@ -24,6 +24,7 @@
 	#include "DedicatedCoopSurrender.h"
 #include "DedicatedCoopBattleNotice.h"
 #include "DedicatedCoopMeanwhile.h"
+#include "DedicatedCoopNativePrompt.h"
 	#include "FullEngineCoopClientPresentationRuntime.h"
 	#include "FullEngineCoopClientRuntime.h"
 	#include "FullEngineCoopClientScreen.h"
@@ -412,7 +413,8 @@ static FramePlan PrepareGameFrame()
 	GetGameContext().campaignSimulation().throwIfFailed();
 	// Native gameplay waits for the explicit shared answer. The completed-frame
 	// observer and dedicated transport pump still run, including reconnects.
-	if (DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending()) return FramePlan{};
+	if (DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() ||
+		DedicatedCoopNpcQuestionPending()) return FramePlan{};
 	//	DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"GameLoop");
 
 	InputAtom	InputEvent;

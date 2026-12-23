@@ -25,7 +25,7 @@ public:
 		return status && groups && CoopSession::ValidCoopCampaignStatus(*status) &&
 			CoopSession::ValidCoopCampaignGroups(*groups) && groups->sessionEpoch == status->sessionEpoch &&
 			status->phase == CoopSession::CoopCampaignPhase::Tactical && status->securedSector &&
-			!status->surrenderOffer && !status->battleNotice.id && !status->meanwhile.id;
+			!status->surrenderOffer && !status->battleNotice.id && !status->meanwhile.id && !status->npcQuestion;
 	}
 	void synchronize(const CoopSession::CoopCampaignStatus* status,
 		const CoopSession::CoopCampaignGroups* groups, bool enabled, bool pending) noexcept

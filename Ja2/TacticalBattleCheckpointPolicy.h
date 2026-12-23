@@ -71,7 +71,7 @@ inline Ja2TacticalBattleCheckpointReason EvaluateJa2TacticalBattleCheckpoint(
 	if (pending.dialogueActive || pending.dialogueQueued || pending.triggerTimer || pending.customTimer ||
 		pending.conversation)
 		return Reason::DialogueOrTimerPending;
-	if (pending.arrivalDecision || pending.surrenderDecision || pending.battleNotice || pending.meanwhileDecision ||
+	if (pending.arrivalDecision || pending.surrenderDecision || pending.battleNotice || pending.npcQuestion || pending.meanwhileDecision ||
 		pending.meanwhile || pending.autoResolve)
 		return Reason::DecisionPending;
 	if (pending.traversal || pending.autoBandage || pending.boxing || pending.loading || pending.uiTransition)

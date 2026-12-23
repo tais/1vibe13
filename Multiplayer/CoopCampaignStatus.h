@@ -122,6 +122,10 @@ struct CoopCampaignStatus
 	// The live interrupt waits for one player alone, who is here and has sent
 	// nothing for a minute: the other player may let it pass.
 	bool interruptUnanswered = false;
+	// Somebody in the sector asks the squad something in stock's YES/NO box
+	// (CoopConversation::question holds the words): everything waits for either
+	// player's answer.
+	bool npcQuestion = false;
 };
 using CoopCampaignStatusBytes = std::array<std::uint8_t, CoopCampaignStatusWireSize>;
 
@@ -135,6 +139,7 @@ inline bool ValidCoopCampaignStatus(const CoopCampaignStatus& value) noexcept
 		(!value.timeLeaderReady || (!IsZero(value.timeLeader) && value.readyPeers != 0)) &&
 		(!value.timeLeaderIdle || (value.timeLeaderReady && value.phase == CoopCampaignPhase::Strategic)) &&
 		(!value.interruptUnanswered || value.phase == CoopCampaignPhase::Tactical) &&
+		(!value.npcQuestion || (value.phase == CoopCampaignPhase::Tactical && value.gamePaused && !value.compressionActive)) &&
 		(!value.compressionActive || (!value.gamePaused && value.compressionMode != 0)) &&
 		(!value.playerPaused || (value.gamePaused && !value.compressionActive && value.phase == CoopCampaignPhase::Strategic)) &&
 		ValidCoopCampaignArrival(value.arrival) && (!value.arrival.decision ||
@@ -163,7 +168,8 @@ inline bool SameCoopCampaignTimeState(const CoopCampaignStatus& a, const CoopCam
 		a.timeLeaderReady == b.timeLeaderReady && SameCoopCampaignArrival(a.arrival, b.arrival) &&
 		a.surrenderOffer == b.surrenderOffer && SameCoopCampaignBattleNotice(a.battleNotice, b.battleNotice) &&
 		SameCoopCampaignMeanwhileNotice(a.meanwhile, b.meanwhile) && a.securedSector == b.securedSector &&
-		a.contractsDue == b.contractsDue && a.campaignComplete == b.campaignComplete && a.autoBandage == b.autoBandage;
+		a.contractsDue == b.contractsDue && a.campaignComplete == b.campaignComplete && a.autoBandage == b.autoBandage &&
+		a.npcQuestion == b.npcQuestion;
 }
 
 inline bool SameCoopCampaignStatus(const CoopCampaignStatus& a, const CoopCampaignStatus& b) noexcept
@@ -219,7 +225,8 @@ inline bool EncodeCoopCampaignStatus(const CoopCampaignStatus& value, CoopCampai
 	bytes[120] = static_cast<std::uint8_t>(value.meanwhile.scene);
 	put(121, value.securedSector, 4);
 	bytes[125] = value.contractsDue;
-	bytes[126] = (value.campaignComplete ? 1 : 0) | (value.timeLeaderIdle ? 2 : 0) | (value.interruptUnanswered ? 4 : 0);
+	bytes[126] = (value.campaignComplete ? 1 : 0) | (value.timeLeaderIdle ? 2 : 0) | (value.interruptUnanswered ? 4 : 0) |
+		(value.npcQuestion ? 8 : 0);
 	bytes[127] = value.autoBandage ? 1 : 0;
 	output = bytes;
 	return true;
@@ -231,7 +238,7 @@ inline bool DecodeCoopCampaignStatus(const std::uint8_t* bytes, std::size_t size
 		bytes[2] != 'C' || bytes[3] != 'T' || bytes[6] != 1 || bytes[7] || bytes[29] > 6 || (bytes[30] & ~63u) ||
 		(bytes[74] & ~127u)) return false;
 	if (bytes[108] > 1) return false;
-	if ((bytes[126] & ~7u) || bytes[127] > 1) return false;
+	if ((bytes[126] & ~15u) || bytes[127] > 1) return false;
 	for (std::size_t i = 128; i < CoopCampaignStatusWireSize; ++i) if (bytes[i]) return false;
 	const auto get = [&](std::size_t at, unsigned count) {
 		std::uint64_t number = 0;
@@ -271,6 +278,7 @@ inline bool DecodeCoopCampaignStatus(const std::uint8_t* bytes, std::size_t size
 	value.contractsDue = bytes[125];
 	value.campaignComplete = (bytes[126] & 1) != 0;
 	value.timeLeaderIdle = (bytes[126] & 2) != 0; value.interruptUnanswered = (bytes[126] & 4) != 0;
+	value.npcQuestion = (bytes[126] & 8) != 0;
 	value.autoBandage = bytes[127] != 0;
 	if (!ValidCoopCampaignStatus(value)) return false;
 	output = value;

@@ -1,9 +1,11 @@
 #include "DedicatedCoopNativePrompt.h"
 
 #include "Font Control.h"
+#include "Game Clock.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
 #include "TacticalActor.h"
+#include "TacticalEntityHost.h"
 #include "interface Dialogue.h"
 #include "message.h"
 
@@ -15,11 +17,15 @@ void MineSpottedMessageBoxCallBack(UINT8 ubExitValue);
 void DialogueMessageBoxCallBack(UINT8 ubExitValue);
 void MercDepartEquipmentBoxCallBack(UINT8 bExitValue);
 extern UINT16 gusDialogueMessageBoxType;
+extern BOOLEAN gfInMsgBox;
 
 namespace
 {
 char failure[768] = "";
 bool failed = false;
+CoopSession::CoopConversation asked;
+std::uint32_t lastQuestion = 0;
+bool pausedForQuestion = false;
 
 const char* AnswerName(INT8 answer) noexcept
 {
@@ -32,11 +38,8 @@ const char* AnswerName(INT8 answer) noexcept
 	}
 }
 
-// What an NPC asks and co-op has no yes/no for yet: the server gives the stock
-// "No". Most ask again when somebody talks to them once more; Daryl does not ask
-// the same woman twice, but a "yes" would take her away from her player. The lie
-// to the queen has no answer here: that box still stops the run.
-bool DeclinedNpcRequestor(UINT16 type) noexcept
+// What the players answer themselves, in stock's box on their own screens.
+bool AskedNpcRequestor(UINT16 type) noexcept
 {
 	switch (type)
 	{
@@ -44,11 +47,27 @@ bool DeclinedNpcRequestor(UINT16 type) noexcept
 		case NPC_ACTION_ASK_ABOUT_PAYING_RPC:
 		case NPC_ACTION_ASK_ABOUT_PAYING_RPC_WITH_DAILY_SALARY:
 		case NPC_ACTION_REDUCE_CONRAD_SALARY_CONDITIONS:
-		case NPC_ACTION_DARREN_REQUESTOR:
-		case NPC_ACTION_FIGHT_AGAIN_REQUESTOR:
 		case NPC_ACTION_BUY_LEATHER_KEVLAR_VEST:
 		case NPC_ACTION_MEDICAL_REQUESTOR:
 		case NPC_ACTION_MEDICAL_REQUESTOR_2:
+		case NPC_ACTION_KROTT_REQUESTOR:
+			return true;
+		default:
+			return false;
+	}
+}
+
+// What an NPC asks and co-op cannot do yet (boxing, vehicles, the helicopter's
+// repairs): the server gives the stock "No". Most ask again when somebody talks to
+// them once more; Daryl does not ask the same woman twice, but a "yes" would take
+// her away from her player. The lie to the queen has no answer here: that box still
+// stops the run.
+bool DeclinedNpcRequestor(UINT16 type) noexcept
+{
+	switch (type)
+	{
+		case NPC_ACTION_DARREN_REQUESTOR:
+		case NPC_ACTION_FIGHT_AGAIN_REQUESTOR:
 		case NPC_ACTION_BUY_VEHICLE_REQUESTOR:
 		case NPC_ACTION_WALDO_REPAIR_REQUESTOR:
 		case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:
@@ -77,13 +96,61 @@ void TellPlayersDeclined(const CHAR16* question) noexcept
 			L"Not possible in co-op yet, so the server said no: \"%s\"", question);
 }
 
-void TellPlayersKrottIsSpared() noexcept
+// Leaves stock's box open for the players. False when nobody known asks: stock's
+// own callback does nothing then.
+bool AskPlayers(const CHAR16* text) noexcept
 {
-	const MERCPROFILESTRUCT* const npc = AskingNpc();
-	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,
-		L"The server said yes for you: %s is spared, and he promised you a special weapon.",
-		npc && npc->zName[0] ? npc->zName : L"Sergeant Krott");
+	const TacticalActor* const npc = GetDialogueDestinationSoldier();
+	if (!npc || !text || asked.question || lastQuestion == UINT32_MAX) return false;
+	CoopSession::CoopConversation value;
+	value.sessionEpoch = value.revision = 1; // the runtime's ledger gives the real ones
+	value.question = lastQuestion + 1;
+	value.npcProfile = npc->identity().profile();
+	value.npc = GetJa2TacticalEntityId(*npc);
+	// Wide text; replicate UTF-16 code units as the talk record does.
+	for (; *text && value.quoteLength < value.quote.size(); ++text)
+	{
+		const auto unit = static_cast<std::uint32_t>(*text);
+		value.quote[value.quoteLength++] = unit > 0xFFFF || (unit >= 0xD800 && unit <= 0xDFFF)
+			? std::uint16_t('?') : static_cast<std::uint16_t>(unit);
+	}
+	if (npc->identity().profile() == NO_PROFILE || !CoopSession::ValidCoopConversation(value)) return false;
+	lastQuestion = value.question;
+	asked = value;
+	pausedForQuestion = false;
+	(void)HoldDedicatedCoopNpcQuestionPause();
+	return true;
 }
+}
+
+const CoopSession::CoopConversation* DedicatedCoopNpcQuestion() noexcept
+{
+	return asked.question ? &asked : nullptr;
+}
+
+bool DedicatedCoopNpcQuestionPending() noexcept
+{
+	return asked.question != 0;
+}
+
+bool HoldDedicatedCoopNpcQuestionPause() noexcept
+{
+	if (!asked.question || GamePaused()) return false;
+	PauseGame();
+	return pausedForQuestion = true;
+}
+
+DedicatedCoopNpcAnswerResult AnswerDedicatedCoopNpcQuestion(std::uint32_t question, bool yes) noexcept
+{
+	using Result = DedicatedCoopNpcAnswerResult;
+	if (!asked.question) return Result::NotPending;
+	if (question != asked.question) return Result::StaleQuestion;
+	asked = {};
+	if (pausedForQuestion) UnPauseGame();
+	pausedForQuestion = false;
+	if (!gfInMsgBox) return Result::BoxGone;
+	gMsgBox.bHandled = yes ? MSG_BOX_RETURN_YES : MSG_BOX_RETURN_NO;
+	return Result::Applied;
 }
 
 INT8 AnswerDedicatedCoopNativePrompt(MSGBOX_CALLBACK callback, UINT32 flags, const CHAR16* text) noexcept
@@ -120,12 +187,16 @@ INT8 AnswerDedicatedCoopNativePrompt(MSGBOX_CALLBACK callback, UINT32 flags, con
 	else if (callback == &DialogueMessageBoxCallBack)
 	{
 		name = "NPC requestor";
-		if ((flags & MSG_BOX_FLAG_YESNO) && gusDialogueMessageBoxType == NPC_ACTION_KROTT_REQUESTOR)
+		if ((flags & MSG_BOX_FLAG_YESNO) && AskedNpcRequestor(gusDialogueMessageBoxType))
 		{
-			// "Spare Krott?" comes once. Yes costs nothing and he hands over his rocket
-			// rifle; after a "no" he takes it himself and turns on the mercs.
-			answer = MSG_BOX_RETURN_YES;
-			TellPlayersKrottIsSpared();
+			if (AskPlayers(text))
+			{
+				std::printf("[dedicated] npc question %u waits for the players: type=%u profile=%u: %.200ls\n",
+					unsigned(asked.question), unsigned(gusDialogueMessageBoxType), unsigned(asked.npcProfile), text);
+				std::fflush(stdout);
+				return 0;
+			}
+			answer = MSG_BOX_RETURN_NO;
 		}
 		else if ((flags & MSG_BOX_FLAG_YESNO) && DeclinedNpcRequestor(gusDialogueMessageBoxType))
 		{

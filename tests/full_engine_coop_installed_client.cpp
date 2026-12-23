@@ -1003,28 +1003,47 @@ void ReplyRooms(std::uint64_t request) noexcept
 	std::fputs("}", stdout); FlushReply();
 }
 
-void ReplySurrenderUi(std::uint64_t request) noexcept
+// The two YES/NO questions the players share: the enemy's surrender offer, and
+// what somebody in the sector asks the squad.
+struct SharedQuestion
 {
-	FullEngineCoopClientSurrenderControls c;
-	const bool ready = CaptureFullEngineCoopClientSurrenderControls(c);
-	std::printf("%s{\"request\":%llu,\"kind\":\"surrender_ui\",\"ready\":%s", ReplyPrefix,
-		static_cast<unsigned long long>(request), ready ? "true" : "false");
-	if (ready) std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"offer\":%llu,\"enabled\":%s,\"pending\":%s",
+	std::uint64_t sessionEpoch = 0, controlRevision = 0, groupsRevision = 0, id = 0;
+	bool enabled = false, pending = false;
+};
+bool CaptureSharedQuestion(bool npc, SharedQuestion& output) noexcept
+{
+	FullEngineCoopClientSurrenderControls offer;
+	FullEngineCoopClientNpcQuestionControls question;
+	if (npc ? !CaptureFullEngineCoopClientNpcQuestionControls(question) : !CaptureFullEngineCoopClientSurrenderControls(offer))
+		return false;
+	output = npc ? SharedQuestion{question.sessionEpoch, question.controlRevision, question.groupsRevision, question.question,
+			question.enabled, question.pending}
+		: SharedQuestion{offer.sessionEpoch, offer.controlRevision, offer.groupsRevision, offer.offer, offer.enabled, offer.pending};
+	return true;
+}
+
+void ReplySharedQuestionUi(std::uint64_t request, bool npc) noexcept
+{
+	SharedQuestion c;
+	const bool ready = CaptureSharedQuestion(npc, c);
+	std::printf("%s{\"request\":%llu,\"kind\":\"%s_ui\",\"ready\":%s", ReplyPrefix,
+		static_cast<unsigned long long>(request), npc ? "question" : "surrender", ready ? "true" : "false");
+	if (ready) std::printf(",\"session\":%llu,\"control_revision\":%llu,\"groups_revision\":%llu,\"%s\":%llu,\"enabled\":%s,\"pending\":%s",
 		static_cast<unsigned long long>(c.sessionEpoch), static_cast<unsigned long long>(c.controlRevision),
-		static_cast<unsigned long long>(c.groupsRevision), static_cast<unsigned long long>(c.offer),
+		static_cast<unsigned long long>(c.groupsRevision), npc ? "question" : "offer", static_cast<unsigned long long>(c.id),
 		c.enabled ? "true" : "false", c.pending ? "true" : "false");
 	if (ready) PrintCampaignBox();
 	std::fputs("}", stdout); FlushReply();
 }
 
-void ReplySurrenderInput(std::uint64_t request, const std::array<std::uint64_t, 5>& values, unsigned& count) noexcept
+void ReplySharedQuestionInput(std::uint64_t request, bool npc, const std::array<std::uint64_t, 5>& values, unsigned& count) noexcept
 {
-	FullEngineCoopClientSurrenderControls c;
+	SharedQuestion c;
 	if (count >= MaximumCampaignUiInputs || (GetCurrentScreen() != INIT_SCREEN && GetCurrentScreen() != GAME_SCREEN) ||
-		!CaptureFullEngineCoopClientSurrenderControls(c) || !c.enabled || c.pending || GetInputQueueStatistics().queued ||
+		!CaptureSharedQuestion(npc, c) || !c.enabled || c.pending || GetInputQueueStatistics().queued ||
 		c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
-		c.offer != values[3] || !values[4] || values[4] > 4)
-	{ ReplyError(request, "surrender input requires the exact visible offer and an idle input queue"); return; }
+		c.id != values[3] || !values[4] || values[4] > 4)
+	{ ReplyError(request, "the answer requires the exact visible question and an idle input queue"); return; }
 	// Stock's YES/NO-box keys: N and Esc answer NO (fight on), Y and Enter YES.
 	constexpr std::array<UINT32, 4> keys{{'n', 'y', ENTER, ESC}};
 	++count;
@@ -1032,9 +1051,9 @@ void ReplySurrenderInput(std::uint64_t request, const std::array<std::uint64_t, 
 	QueueEvent(KEY_DOWN, keys[values[4] - 1], 0); QueueEvent(KEY_UP, keys[values[4] - 1], 0);
 	const auto after = GetInputQueueStatistics();
 	if (after.accepted - before.accepted != 2 || after.queued != 2 || after.dropped != before.dropped || after.evictedForRelease != before.evictedForRelease)
-	{ ReplyError(request, "surrender key pair was not queued completely; input budget consumed"); return; }
-	std::printf("%s{\"request\":%llu,\"kind\":\"surrender_input\",\"queued\":true,\"key\":%u,\"queued_events\":2,\"input_count\":%u}",
-		ReplyPrefix, static_cast<unsigned long long>(request), static_cast<unsigned>(values[4]), count);
+	{ ReplyError(request, "the answer's key pair was not queued completely; input budget consumed"); return; }
+	std::printf("%s{\"request\":%llu,\"kind\":\"%s_input\",\"queued\":true,\"key\":%u,\"queued_events\":2,\"input_count\":%u}",
+		ReplyPrefix, static_cast<unsigned long long>(request), npc ? "question" : "surrender", static_cast<unsigned>(values[4]), count);
 	FlushReply();
 }
 
@@ -4705,13 +4724,13 @@ private:
 			else ReplyConversation(request);
 			return;
 		}
-		if (operation == "SURRENDER_UI")
+		if (operation == "SURRENDER_UI" || operation == "QUESTION_UI")
 		{
-			if (!cursor.exhausted()) ReplyError(request, "SURRENDER_UI takes only a request id");
-			else ReplySurrenderUi(request);
+			if (!cursor.exhausted()) ReplyError(request, "SURRENDER_UI and QUESTION_UI take only a request id");
+			else ReplySharedQuestionUi(request, operation == "QUESTION_UI");
 			return;
 		}
-		if (operation == "SURRENDER_INPUT")
+		if (operation == "SURRENDER_INPUT" || operation == "QUESTION_INPUT")
 		{
 			std::array<std::uint64_t, 5> values{}; bool parsed = true;
 			for (auto& value : values)
@@ -4719,8 +4738,8 @@ private:
 				std::string_view token;
 				if (!cursor.next(token) || !ParseInteger(token, value)) { parsed = false; break; }
 			}
-			if (!parsed || !cursor.exhausted()) ReplyError(request, "SURRENDER_INPUT needs session/control/groups/offer/key");
-			else ReplySurrenderInput(request, values, campaignUiInputs_);
+			if (!parsed || !cursor.exhausted()) ReplyError(request, "SURRENDER_INPUT and QUESTION_INPUT need session/control/groups/id/key");
+			else ReplySharedQuestionInput(request, operation == "QUESTION_INPUT", values, campaignUiInputs_);
 			return;
 		}
 		if (operation == "CAMPAIGN_UI")

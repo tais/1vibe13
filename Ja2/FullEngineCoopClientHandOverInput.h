@@ -23,7 +23,7 @@ public:
 	{
 		return status && CoopSession::ValidCoopCampaignStatus(*status) &&
 			status->phase == CoopSession::CoopCampaignPhase::Tactical &&
-			!status->surrenderOffer && !status->battleNotice.id && !status->meanwhile.id;
+			!status->surrenderOffer && !status->battleNotice.id && !status->meanwhile.id && !status->npcQuestion;
 	}
 	void synchronize(const CoopSession::CoopCampaignStatus* status, TacticalEntityId selected,
 		bool selectedControlled, bool enabled, bool pending) noexcept

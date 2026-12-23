@@ -1024,14 +1024,15 @@ INT32 DoMessageBox( UINT8 ubStyle, const STR16 zString, UINT32 uiExitScreen, UIN
 	// A dedicated host cannot click native widgets. Answer from the explicit
 	// co-op table: the handled value is what the stock buttons set, so the
 	// next frame closes the box through ExitMsgBox (callback, then the exit
-	// screen) as a click would. A box without a safe answer stays open, is
+	// screen) as a click would. A question for the players stays open until one
+	// of them answers. Any other box without a safe answer stays open too, is
 	// named here, and fails the run through the runtime.
 	if (IsDedicatedCoopProcess())
 	{
 		const INT8 answer = AnswerDedicatedCoopNativePrompt(ReturnCallback, usFlags, zString);
 		if (answer != 0)
 			gMsgBox.bHandled = answer;
-		else
+		else if (!DedicatedCoopNpcQuestionPending())
 			std::fprintf(stderr, "[dedicated] native dialog requires handling: screen=%u; flags=%u; text=%.512ls\n",
 				static_cast<unsigned>(uiExitScreen), static_cast<unsigned>(usFlags), zString ? zString : L"<none>");
 	}

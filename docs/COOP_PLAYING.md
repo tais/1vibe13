@@ -91,6 +91,8 @@ the game.
   with the talk.
 - **Money is shared,** and so are the big decisions. Either player can answer them: a battle, militia
   reinforcements, a surrender offer.
+- **When somebody asks the squad something,** such as pay, an escort or treatment, the question appears on both
+  screens and the game waits. The first answer counts, so talk it over first.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
   disconnected, or has done nothing for a minute, the other one can take them over with a click on the time controls.
 - **In a battle you share the turn.** Move your mercs at the same time; the turn ends when a player ends it.
@@ -134,11 +136,11 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight), and no
   retreat over the map's edge or down the stairs.
 - **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
-- **Money:** a merc can pay money into your shared account, but nobody can take money out of it.
+- **Money:** a merc can pay money into your shared account, but nobody can take money out of it. The hospital and
+  whoever sells a vest want cash from a merc's hands, so keep some of what you find.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
-- **What people ask you:** you cannot answer yes or no yet. The server declines paid recruits, escorts, hospital
-  treatment, boxing, goods and repairs for sale and Daryl's proposal for you, and a line in the messages says so.
-  Sergeant Krott is spared for you.
+- **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
+  Daryl's proposal, and a line in the messages says so.
 - **Loot:** load-bearing vests stay where they are. Who stands farther away sees a crate open, but not what is
   in it.
 - **Creatures:** attacks on towns by creatures, bloodcats, zombies or bandits are not supported.
