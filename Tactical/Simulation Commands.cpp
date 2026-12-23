@@ -1459,10 +1459,10 @@ namespace
 				pool->sGridNo != selected->sGridNo || pool->ubLevel != selected->ubLevel) return false;
 			const auto poolId = GetJa2TacticalWorldItemDirectory().identity(pool->iItemIndex);
 			const WORLDITEM* const member = ResolveJa2TacticalWorldItem(poolId);
-			if (!member || member->sGridNo != selected->sGridNo || member->ubLevel != selected->ubLevel ||
-				member->object.usItem == OWNERSHIP) return false;
-			// Ownership is a separate (normally hidden) pool marker. Never let
-			// this UI-free slice bypass the stock deferred theft reaction.
+			// A marker (OWNERSHIP, normally hidden) says that the pile belongs to
+			// somebody. Nobody can take the marker; what lies with it can be taken,
+			// and the owner's reaction follows (AwaitOwnerReaction).
+			if (!member || member->sGridNo != selected->sGridNo || member->ubLevel != selected->ubLevel) return false;
 			MixTraversalState(fingerprint, poolId.slot);
 			MixTraversalState(fingerprint, poolId.incarnation);
 			MixTraversalState(fingerprint, member->object.usItem);
@@ -1505,6 +1505,11 @@ namespace
 			!ItemPoolWithinReach(&actor, selected->sGridNo)) return false;
 		ITEM_POOL* selectedPool = nullptr;
 		return CaptureOrdinaryGroundItemPool(itemId, item, selectedPool, objectFingerprint, poolFingerprint);
+	}
+
+	bool BelongsToSomebody(const WORLDITEM& item) noexcept
+	{
+		return ItemTypeExistsAtLocation(item.sGridNo, OWNERSHIP, item.ubLevel, nullptr) != FALSE;
 	}
 
 	// Stock picks up from where this merc stands now, for `cost` points.
@@ -1550,6 +1555,9 @@ namespace
 		std::uint64_t objectState = 0, poolState = 0;
 		if (!CaptureGroundPickupPool(*live, command.item, selected, objectState, poolState) ||
 			objectState != command.sourceStateFingerprint || poolState != command.expectedPoolStateFingerprint) return false;
+		// What belongs to somebody stays while something else waits on the timer the
+		// owner's reaction needs: for a second or so, and the player clicks again.
+		if (BelongsToSomebody(*selected) && !OwnerReactionCanWait()) return false;
 		if (command.destinationSlot == AuthoritativePickupAutoPlaceSlot)
 		{
 			if (CaptureAutoPlaceInventoryState(*live) != command.destinationStateFingerprint) return false;
@@ -1621,6 +1629,7 @@ namespace
 		// crate. Read before the mutation empties the world item.
 		const INT32 itemGrid = item->sGridNo;
 		const UINT8 itemLevel = item->ubLevel;
+		const bool owned = BelongsToSomebody(*item);
 		try
 		{
 			const std::array<UINT16, 2> hands = CoopHandItems(*actor);
@@ -1646,11 +1655,13 @@ namespace
 				if (!IsJa2TacticalWorldIntegrityValid() || ResolveJa2TacticalEntity(value.soldier) != actor ||
 					actor->actionPoints().current() != beforeAP - chargedAP)
 					throw std::runtime_error("authoritative auto-placed pickup accounting failed after mutation");
+				if (owned) AwaitOwnerReaction(*actor, itemGrid);
 				return CommandDisposition::Applied;
 			}
 			if (!IsJa2TacticalWorldIntegrityValid() || ResolveJa2TacticalEntity(value.soldier) != actor ||
 				ResolveJa2TacticalWorldItem(value.item) != item || actor->actionPoints().current() != beforeAP)
 				throw std::runtime_error("authoritative partial pickup failed after mutation");
+			if (owned) AwaitOwnerReaction(*actor, itemGrid);
 			return CommandDisposition::Applied;
 		}
 		catch (...)
@@ -3484,6 +3495,7 @@ namespace
 					return ExecuteAutoPlacedGroundPickup(value, actor, item, beforeAP, chargedAP);
 				const INT32 itemGrid = item->sGridNo;
 				const UINT8 itemLevel = item->ubLevel;
+				const bool owned = BelongsToSomebody(*item);
 				try
 				{
 					// The only object mutation exchanges native list storage with an
@@ -3506,6 +3518,7 @@ namespace
 						actor->actionPoints().current() != beforeAP - chargedAP ||
 						CaptureOrdinaryInventoryObject(actor->inventory()[value.destinationSlot]) != value.sourceStateFingerprint)
 						throw std::runtime_error("authoritative ground pickup accounting failed after mutation");
+					if (owned) AwaitOwnerReaction(*actor, itemGrid);
 					return CommandDisposition::Applied;
 				}
 				catch (...)

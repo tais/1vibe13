@@ -50,7 +50,8 @@ class ContainersProbeTests(unittest.TestCase):
     def test_arguments(self):
         self.assertEqual(containers.parse_arguments([]).mode, "table")
         self.assertEqual(containers.parse_arguments(["--mode", "open"]).timeout_seconds, 240)
-        self.assertEqual(containers.parse_arguments(["--mode", "locked"]).mode, "locked")
+        for mode in ("locked", "owned"):
+            self.assertEqual(containers.parse_arguments(["--mode", mode]).mode, mode)
         for wrong in (["--timeout-seconds", "0"], ["--mode", "shut"]):
             with self.assertRaises(SystemExit):
                 containers.parse_arguments(wrong)

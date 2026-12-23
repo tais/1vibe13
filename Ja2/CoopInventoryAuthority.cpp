@@ -88,11 +88,9 @@ std::uint8_t LootHeight(INT8 pixels) noexcept
 	return nearest;
 }
 
-bool CaptureNeutralGroundPool(std::int32_t grid, std::int8_t level,
-	ITEM_POOL*& head, bool& ownedPool) noexcept
+bool CaptureGroundPool(std::int32_t grid, std::int8_t level, ITEM_POOL*& head) noexcept
 {
 	head = nullptr;
-	ownedPool = false;
 	GetItemPool(grid, &head, static_cast<UINT8>(level));
 	std::size_t visited = 0;
 	ITEM_POOL* previous = nullptr;
@@ -110,7 +108,6 @@ bool CaptureNeutralGroundPool(std::int32_t grid, std::int8_t level,
 		const WORLDITEM* const item = ResolveJa2TacticalWorldItem(id);
 		if (!item || !item->fExists || item->sGridNo != grid || item->ubLevel != level)
 			return false;
-		ownedPool = ownedPool || item->object.usItem == OWNERSHIP;
 	}
 	return true;
 }
@@ -141,11 +138,8 @@ bool CaptureGroundItems(TacticalEntityId actor, const TacticalActor& native,
 				static_cast<std::uint16_t>(WORLD_ROWS));
 			if (tile < 0 || static_cast<UINT32>(tile) >= GetWorldTileMapSize()) continue;
 			ITEM_POOL* head = nullptr;
-			bool ownedPool = false;
-			if (!CaptureNeutralGroundPool(tile, level, head, ownedPool)) return false;
-			// Ownership is a pool-wide exclusion. Detect it once before testing
-			// individual ordinary objects, avoiding quadratic scans of owned piles.
-			if (!head || ownedPool || !ItemPoolWithinReach(const_cast<TacticalActor*>(&native), tile)) continue;
+			if (!CaptureGroundPool(tile, level, head)) return false;
+			if (!head || !ItemPoolWithinReach(const_cast<TacticalActor*>(&native), tile)) continue;
 			// Stock takes from the top of the furniture before what lies under it.
 			const INT8 top = GetLargestZLevelOfItemPool(head);
 			const std::size_t before = selected.size();
@@ -240,9 +234,7 @@ bool CaptureNearbyLoot(TacticalEntityId actor,
 		{
 			const auto grid = tiles[index];
 			ITEM_POOL* head = nullptr;
-			bool ownedPool = false;
-			if (!CaptureNeutralGroundPool(grid, candidate.groundLevel, head, ownedPool)) return false;
-			if (ownedPool) continue;
+			if (!CaptureGroundPool(grid, candidate.groundLevel, head)) return false;
 			bool found = false;
 			bool medical = false;
 			// As in reach: the marker speaks for the top of the furniture, and for

@@ -51833,14 +51833,26 @@ require_ordered_fragments(ground_pickup_native_execute
   "Ground pickup must revalidate, move exact storage, retire native identity, charge AP and contain failure"
   "ResolveAuthoritativeGroundPickup(value, actor, item)"
   "const INT32 itemGrid = item->sGridNo;" "const UINT8 itemLevel = item->ubLevel;"
+  "const bool owned = BelongsToSomebody(*item);"
   "try"
   "std::swap(item->object, actor->inventory()[value.destinationSlot])"
   "RemoveItemFromPool(itemGrid"
   "ResolveJa2TacticalWorldItem(value.item) != nullptr"
   "CaptureOrdinaryInventoryObject(actor->inventory()[value.destinationSlot]) != value.sourceStateFingerprint"
   "DeductPoints(actor, value.expectedActionPointCost, 0)"
+  "if (owned) AwaitOwnerReaction(*actor, itemGrid);"
   "return CommandDisposition::Applied"
   "catch (...)" "MarkJa2TacticalWorldIntegrityFailure()" "throw")
+require_ordered_fragments(dedicated_live_simulation_command_code
+  "What belongs to somebody can be taken, its marker cannot, and the owner's reaction follows or nothing is taken"
+  "selected->object.usItem == OWNERSHIP) return false;"
+  "bool BelongsToSomebody(const WORLDITEM& item) noexcept"
+  "return ItemTypeExistsAtLocation(item.sGridNo, OWNERSHIP, item.ubLevel, nullptr) != FALSE;"
+  "if (BelongsToSomebody(*selected) && !OwnerReactionCanWait()) return false;"
+  "CommandDisposition ExecuteAutoPlacedGroundPickup("
+  "const bool owned = BelongsToSomebody(*item);"
+  "if (owned) AwaitOwnerReaction(*actor, itemGrid);"
+  "if (owned) AwaitOwnerReaction(*actor, itemGrid);")
 require_ordered_fragments(dedicated_live_simulation_command_code
   "A merc must take only what stock lets it take from where it stands, never out of a closed container"
   "ItemTileContainer ContainerOnTile(INT32 grid, INT8 level) noexcept"
@@ -51865,8 +51877,8 @@ require_ordered_fragments(ground_pickup_projection
   "native.position().gridNo()" "native.position().level()"
   "selected.reserve(MaximumCoopGroundItems)"
   "CoopGroundReachGrid(grid, reach,"
-  "CaptureNeutralGroundPool(tile, level, head, ownedPool)"
-  "if (!head || ownedPool || !ItemPoolWithinReach(const_cast<TacticalActor*>(&native), tile)) continue;"
+  "CaptureGroundPool(tile, level, head)"
+  "if (!head || !ItemPoolWithinReach(const_cast<TacticalActor*>(&native), tile)) continue;"
   "GetJa2TacticalWorldItemDirectory().identity(" "ResolveJa2TacticalWorldItem(id)"
   "CaptureCoopPickupGroundItem(actor, id, proof)"
   "candidate.groundItemsTruncated = true"
@@ -51881,13 +51893,17 @@ if(NOT ground_pickup_repair_position EQUAL -1)
 endif()
 
 extract_brace_bounded_slice(inventory_authority_code
-  "bool CaptureNeutralGroundPool(std::int32_t grid, std::int8_t level,\n\tITEM_POOL*& head, bool& ownedPool) noexcept"
-  nearby_loot_pool "Cannot bound read-only native neutral-pool projection")
+  "bool CaptureGroundPool(std::int32_t grid, std::int8_t level, ITEM_POOL*& head) noexcept"
+  nearby_loot_pool "Cannot bound read-only native pool projection")
 require_ordered_fragments(nearby_loot_pool
-  "Loot projection must validate complete bounded pools without repairing identity or revealing hidden ownership"
+  "Loot projection must validate complete bounded pools without repairing identity"
   "GetItemPool(grid, &head" "++visited > gWorldItems.size()" "pool->pPrev != previous"
-  "GetJa2TacticalWorldItemDirectory().identity(" "ResolveJa2TacticalWorldItem(id)"
-  "item->object.usItem == OWNERSHIP")
+  "GetJa2TacticalWorldItemDirectory().identity(" "ResolveJa2TacticalWorldItem(id)")
+# Stock tells nobody that a pile belongs to somebody; neither does the server.
+string(FIND "${inventory_authority_code}" "OWNERSHIP" revealed_ownership_position)
+if(NOT revealed_ownership_position EQUAL -1)
+  message(FATAL_ERROR "The private inventory projection must not tell a player that a pile belongs to somebody")
+endif()
 extract_brace_bounded_slice(inventory_authority_code
   "bool CaptureNearbyLoot(TacticalEntityId actor,\n\tCoopSession::CoopOwnerInventorySnapshot& candidate, std::uint64_t& fingerprint)"
   nearby_loot_projection "Cannot bound private nearby-loot projection")
@@ -51899,8 +51915,7 @@ require_ordered_fragments(nearby_loot_projection
   "originColumn = candidate.groundGrid % WORLD_COLS"
   "std::sort(tiles.begin(), tiles.begin() + tileCount"
   "candidate.nearbyLoot.reserve(MaximumCoopNearbyLootMarkers)"
-  "CaptureNeutralGroundPool(grid, candidate.groundLevel, head, ownedPool)"
-  "if (ownedPool) continue"
+  "CaptureGroundPool(grid, candidate.groundLevel, head)"
   "CaptureCoopNearbyLootItem(actor, id, proof)"
   "medical = summary.resourceTotal != 0"
   "candidate.nearbyLoot.size() == MaximumCoopNearbyLootMarkers"

@@ -72,6 +72,7 @@
 #include "PATHAI.H"
 #include "Render Fun.h"
 #include "Handle Items.h"
+#include "Timer Control.h"
 #include "Action Items.h"
 #include "TacticalActorVisibility.h"
 #include "LOS.h"
@@ -128,6 +129,9 @@ BOOLEAN EnsureQuoteFileLoaded(UINT8 ubNPC);
 void ClearPreviousAIGroupAssignment(GROUP* pGroup); // Strategic AI.cpp, not exported
 // Strategic Movement.cpp's wilderness rule (not exported); fixture-only check.
 BOOLEAN WildernessSectorWithAllProfiledNPCsNotSpokenWith(INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ);
+
+// Who becomes hostile or says something once the dialogue queue is empty (opplist.cpp).
+extern UINT8 gubNumShouldBecomeHostileOrSayQuote;
 
 namespace
 {
@@ -2577,7 +2581,8 @@ UINT16 EquipLocksmith(TacticalActor& merc, UINT8& lock)
 	for (UINT16 id = 0; id < NUM_LOCKS; ++id)
 		if (id != LOCK_UNOPENABLE && (LockTable[id].ubLockType == LOCK_REGULAR || LockTable[id].ubLockType == LOCK_PADLOCK) &&
 			LockTable[id].ubPickDifficulty < difficulty) { lock = static_cast<UINT8>(id); difficulty = LockTable[id].ubPickDifficulty; }
-	merc.statistics().mechanical() = 100;
+	// Stock's roll counts all three; with an ordinary merc ten misses in a row happen.
+	merc.statistics().mechanical() = merc.statistics().wisdom() = merc.statistics().dexterity() = 100;
 	std::printf("[co-op entry test] seeded lock id=%u; pick difficulty=%u\n", unsigned(lock), unsigned(difficulty));
 	return kit;
 }
@@ -2638,6 +2643,30 @@ void PollLockedDoorSeed()
 	std::fflush(stdout);
 }
 
+// JA2_COOP_ENTRY_LOOT=owned: reports the theft check that waits a second, and
+// what the owner does about it.
+void ReportOwner(SoldierID owner)
+{
+	static bool waiting = false, reacted = false;
+	if (reacted) return;
+	const auto* const person = GetJa2SoldierRepository().resolve(owner);
+	if (!person) return;
+	if (!waiting && gpCustomizableTimerCallback != nullptr)
+	{
+		waiting = true;
+		std::printf("[co-op entry test] owner's check waits\n");
+	}
+	if (gubNumShouldBecomeHostileOrSayQuote || !person->aiBehavior().neutral() ||
+		(gMercProfiles[person->identity().profile()].ubMiscFlags3 & PROFILE_MISC_FLAG3_NPC_PISSED_OFF))
+	{
+		reacted = true;
+		std::printf("[co-op entry test] owner reacted: profile=%u; waited=%d; listed=%u; neutral=%d\n",
+			unsigned(person->identity().profile()), int(waiting), unsigned(gubNumShouldBecomeHostileOrSayQuote),
+			int(person->aiBehavior().neutral()));
+	}
+	std::fflush(stdout);
+}
+
 // Fixture-only (JA2_COOP_ENTRY_LOOT=table, open, closed or locked, starter-victory mode): once
 // A9 is secured, a first-aid kit and a knife lie on the nearest table a merc can
 // get beside, or in the cupboard that stands open in A9's room 28. Stock's own
@@ -2647,9 +2676,11 @@ void PollFurnitureLootSeed()
 {
 	static bool seeded = false;
 	static std::int32_t lockedCrate = -1;
+	static SoldierID owner = NOBODY;
 	static std::chrono::steady_clock::time_point calmSince{};
 	const char* const mode = std::getenv("JA2_COOP_ENTRY_LOOT");
 	if (lockedCrate >= 0) ReportSeededLock(lockedCrate);
+	if (owner != NOBODY) ReportOwner(owner);
 	if (seeded || !mode || !gfProgramIsRunning) return;
 	if (!IsJa2TacticalWorldLoaded() || gWorldSectorX != 9 || gWorldSectorY != 1 || gbWorldSectorZ ||
 		NumEnemiesInAnySector(9, 1, 0) || IsJa2TacticalCombatActive())
@@ -2738,6 +2769,19 @@ void PollFurnitureLootSeed()
 		Finish(false, "closed crate fixture found no crate a merc can walk to");
 		return;
 	}
+	// "owned": a table where somebody with a name can see the merc take things,
+	// and stock's marker says that they are theirs.
+	const bool owned = std::strcmp(mode, "owned") == 0;
+	std::vector<SoldierID> people;
+	for (SoldierID slot = gTacticalStatus.Team[CIV_TEAM].bFirstID; owned && slot <= gTacticalStatus.Team[CIV_TEAM].bLastID; ++slot)
+	{
+		const auto* const person = GetJa2SoldierRepository().resolve(slot);
+		if (!person || !person->roster().active() || !person->roster().inSector() || person->vitals().health() < OKLIFE ||
+			person->identity().profile() == NO_PROFILE || !person->aiBehavior().neutral()) continue;
+		people.push_back(slot);
+		std::printf("[co-op entry test] possible owner: profile=%u; grid=%d; level=%d\n", unsigned(person->identity().profile()),
+			int(person->position().gridNo()), int(person->position().level()));
+	}
 	const bool cupboard = std::strcmp(mode, "open") == 0;
 	constexpr INT32 OpenCupboard = 18143;
 	std::vector<std::pair<INT32, INT32>> places;
@@ -2771,6 +2815,23 @@ void PollFurnitureLootSeed()
 			UINT16 cost = 0;
 			usable = height > 0 && FindItemPickupAction(*merc, tile, action, cost) && action != tile &&
 				SpacesAway(action, tile) == 1 && action != merc->position().gridNo();
+		}
+		SoldierID seenBy = NOBODY;
+		for (const SoldierID person : people)
+			if (usable && seenBy == NOBODY && SoldierToVirtualSoldierLineOfSightTest(
+				GetJa2SoldierRepository().resolve(person), action, 0, ANIM_STAND, TRUE)) seenBy = person;
+		if (owned && seenBy == NOBODY) usable = false;
+		if (owned && usable)
+		{
+			OBJECTTYPE mark;
+			INT32 item = -1;
+			if (!CreateItem(OWNERSHIP, 100, &mark))
+			{ Finish(false, "furniture loot fixture could not make the owner's marker"); return; }
+			mark[0]->data.owner.ubOwnerProfile = GetJa2SoldierRepository().resolve(seenBy)->identity().profile();
+			mark[0]->data.owner.ubOwnerCivGroup = NON_CIV_GROUP;
+			if (!AddItemToPoolAndGetIndex(place.second, &mark, HIDDEN_ITEM, 0, WORLD_ITEM_REACHABLE, 0, NOBODY, &item) || item < 0)
+			{ Finish(false, "furniture loot fixture could not lay the owner's marker"); return; }
+			owner = seenBy;
 		}
 		if (!usable)
 		{

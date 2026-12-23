@@ -137,8 +137,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **What people ask you:** you cannot answer yes or no yet. The server declines paid recruits, escorts, hospital
   treatment, boxing, goods and repairs for sale and Daryl's proposal for you, and a line in the messages says so.
   Sergeant Krott is spared for you.
-- **Loot:** things that belong to somebody cannot be taken.
-  Money and load-bearing vests stay where they are. Who stands farther away sees a crate open, but not what is in it.
+- **Loot:** money and load-bearing vests stay where they are. Who stands farther away sees a crate open, but not what is
+  in it.
 - **Creatures:** attacks on towns by creatures, bloodcats, zombies or bandits are not supported.
 - **Voices:** what mercs say appears as text, without face or voice.
 - **Language:** English only.

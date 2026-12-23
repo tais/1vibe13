@@ -13801,8 +13801,8 @@ one into the other (`HandleStructChangeFromGridNo`), which also shows or hides w
 - **Too few points:** the server now adds up the walk and the opening before it sends a merc off, for doors as well, and
   says so when they are not there. Stock does that; the server used to let the merc walk and then refuse.
 - **On the wire:** crates are listed with the doors, marked in bits that were zero, with one more mark: nothing in it,
-  something a player can take, or only things co-op cannot hand over yet (money, load-bearing vests, what belongs to
-  somebody). The last one keeps a click from closing a crate that only looks empty; the player reads why.
+  something a player can take, or only things co-op cannot hand over yet (money, load-bearing vests). The last one keeps
+  a click from closing a crate that only looks empty; the player reads why.
 - **Who sees it:** nobody hears of a crate under a roof the team has not looked under, or of one behind a hidden tile.
   Doors go first when a map has more of both than the message holds.
 - **Client:** it changes the picture as the server says (`synchronizeContainers`) and nothing else: no movement costs, no
@@ -13821,7 +13821,7 @@ looks after an opening, a crate sent the way of a door, no new picture. Installe
 `full_engine_coop_installed_containers.py --mode closed`. In A9 one click walks the merc to the only closed crate and
 opens it on both clients, two more take what lies in it, and the last closes it.
 
-Left: piles that belong to somebody. Locked and trapped containers follow below.
+Locked and trapped containers follow below, and after them what belongs to somebody.
 
 ### Locked and trapped crates
 
@@ -13847,3 +13847,21 @@ and stock opens the crate on both clients.
 
 The check that plays battles let only the first merc lead a search. In the palace's basement that merc stood in a doorway
 with a teammate right behind, so nobody moved again. The mercs now take turns.
+
+### Things that belong to somebody
+
+A pile in which the map has put a marker (`OWNERSHIP`) belongs to a person or a group. The players did not see such a pile at
+all. In stock it looks like any other; whoever owns it and sees a merc take something reacts a second later, with a
+remark or by turning hostile (`CheckForPickedOwnership`).
+- **Server:** such a pile shows and can be taken, except for the marker. After a pickup the server sets stock's check
+  (`AwaitOwnerReaction`, the step stock's own two places now share) for the tile the thing lay on.
+- **One timer:** the game has a single timer for this and for a few other things, like Carmen who leaves or the queen's
+  death. While something else waits on it, a thing that belongs to somebody stays where it is; a second later it can be
+  taken. Stock would forget what was waiting.
+- **Players:** nobody is told that something belongs to somebody, as in stock.
+
+Tests: `authoritative_ground_pickup` (the marker is not offered, the owner sees a thing go by either way of taking it, an
+owner who is not there does not, nothing happens for a pile of nobody's, another waiting check survives). It was seen to
+fail with the check left out. Installed: `full_engine_coop_installed_containers.py --mode owned`.
+
+Left: money and load-bearing vests.

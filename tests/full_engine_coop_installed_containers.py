@@ -29,6 +29,10 @@ With --mode locked the same click brings the merc to the crate and opens stock's
 door menu there. Its Lockpick row picks the lock, in as many tries as stock's
 rolls take, and stock then opens the crate.
 
+With --mode owned the things on the table belong to somebody with a name who can
+see the merc there. Nothing says so. The first click takes one, a second later
+the owner reacts as in stock, and the game goes on for both players.
+
 Queued mouse input, not physical OS input or painted pixels.
 """
 import argparse
@@ -53,7 +57,7 @@ from full_engine_coop_installed_process_smoke import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-SEEDED = re.compile(r"\[co-op entry test\] furniture loot seeded: mode=(table|open|closed|locked); actor=(\d+):(\d+); tile=(\d+); "
+SEEDED = re.compile(r"\[co-op entry test\] furniture loot seeded: mode=(table|open|closed|locked|owned); actor=(\d+):(\d+); tile=(\d+); "
                     r"action=(\d+); height=(\d+); items=(\d+),(\d+)(?:; near=(\d+))?")
 HANDS = (12, 13)        # FullEngineCoopClientCursor::Pickup, PickupCombat
 DOOR_HAND = (7,)        # FullEngineCoopClientCursor::Door
@@ -67,7 +71,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--fixture-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_entry")
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
-    parser.add_argument("--mode", choices=("table", "open", "closed", "locked"), default="table")
+    parser.add_argument("--mode", choices=("table", "open", "closed", "locked", "owned"), default="table")
     parser.add_argument("--timeout-seconds", type=float, default=240)
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
@@ -269,6 +273,24 @@ def wait_taken(probes, guard, deadline, owner, seed, before, taken):
                        f"it stands on {_actor(states[owner], seed['actor'])['grid']}, receipt {states[owner].get('receipt')}")
 
 
+def owner_reaction(probes, guard, server, deadline):
+    """--mode owned: the owner's reaction, and ten more seconds in which both clients keep up with the server."""
+    wait_for_marker(server, "[co-op entry test] owner reacted:", 30)
+    line = re.search(r"\[co-op entry test\] (owner reacted: [^\n]*)", log_text(server)).group(1)
+    if "waited=1" not in line:
+        raise SmokeFailure(f"the owner reacted without the check that waits a second: {line}")
+    seen, until = [], min(deadline, time.monotonic() + 10)
+    while time.monotonic() < until:
+        states = _states(probes, deadline, guard)
+        now = [[state["in_combat"], state["team"], state["revision"]] for state in states]
+        if not seen or seen[-1] != now:
+            seen.append(now)
+        time.sleep(0.2)
+    if seen[-1][0][:2] != seen[-1][1][:2] or seen[-1][0][2] <= seen[0][0][2]:
+        raise SmokeFailure(f"the clients disagree or stand still after the owner's reaction: {seen[0]} {seen[-1]}")
+    return {"line": line, "states": [seen[0], seen[-1]]}
+
+
 def main(argv=None):
     args = parse_arguments(argv)
     fixture, client_exe = (path.resolve(strict=True) for path in (args.fixture_executable, args.client_executable))
@@ -362,6 +384,15 @@ def main(argv=None):
             raise SmokeFailure(f"the merc took the first item from tile {merc['grid']}, not from beside {seed['tile']}")
         beside = merc["grid"]
         evidence["first"] = {"from": start, "beside": beside, "carried": now}
+
+        if args.mode == "owned":
+            evidence["owner_reacted"] = owner_reaction(probes, guard, server, deadline)
+            for client in clients:
+                supervisor.stop(client, expected_exit=0, timeout_seconds=30)
+            evidence["passed"] = True
+            print(f"PASS: one click took a thing that belongs to somebody from a table on tile {seed['tile']}; "
+                  f"{evidence['owner_reacted']['line']}, and the game went on for both players.", flush=True)
+            return 0
 
         # 3. The picture of the furniture, off the marker: the second item, no step.
         marker = wait_marker(probe, guard, deadline, seed["tile"], lambda entry: entry["in_reach"],
