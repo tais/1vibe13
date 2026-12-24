@@ -3697,7 +3697,7 @@ UINT16 GetInvMovementCost(OBJECTTYPE* pObj, INT16 old_pos, INT16 new_pos)
 #ifdef _DEBUG
 	CHAR16 szTemp[255];
 	swprintf(szTemp, L"Moving item from %s to %s (costs: %d/%d/%d/%d)", uiSlotTypeName[src_type], uiSlotTypeName[dst_type], uiAPCostFromSlot[src_type], uiAPCostToSlot[dst_type], weight_modifier, cost);
-	ScreenMsg(FONT_MCOLOR_LTGREEN, MSG_CHAT, szTemp);
+	ScreenMsg(FONT_MCOLOR_LTGREEN, MSG_CHAT, L"%ls", szTemp);
 #endif
 	return cost;
 }

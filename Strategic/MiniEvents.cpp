@@ -508,7 +508,7 @@ namespace MiniEventHelpers
 			if (amount != 0)
 			{
 				BuildStatChangeString(wTempString, merc->GetName(), amount > 0, amount > 0 ? amount : -amount, statId);
-				ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, wTempString );
+				ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", wTempString );
 			}
 		});
 

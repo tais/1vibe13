@@ -4969,7 +4969,7 @@ void SortSectorInventoryAmmo(bool useBoxes)
 	// FINISHED
 	CHAR16 pStr[500];
 	swprintf( pStr, gzMapInventorySortingMessage[ 0 ], 'A' + sSelMapY - 1, sSelMapX );
-	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pStr );
+	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", pStr );
 
 	// Dirty!
 	fMapPanelDirty=TRUE;
@@ -5020,7 +5020,7 @@ void SortSectorInventoryEjectAmmo()
 	// "FINISHED"
 	CHAR16 pStr[500];
 	swprintf( pStr, gzMapInventorySortingMessage[ 2 ], 'A' + sSelMapY - 1, sSelMapX );
-	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pStr );
+	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", pStr );
 
 	// Dirty!
 	fMapPanelDirty=TRUE;
@@ -5089,7 +5089,7 @@ void SortSectorInventoryEmptyLBE() {
 	// "FINISHED"
 	CHAR16 pStr[500];
 	swprintf(pStr, gzMapInventorySortingMessage[4], 'A' + sSelMapY - 1, sSelMapX);
-	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pStr);
+	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", pStr);
 
 	// Dirty!
 	fMapPanelDirty = TRUE;
@@ -5165,7 +5165,7 @@ void SortSectorInventorySeparateAttachments()
 	// "FINISHED"
 	CHAR16 pStr[500];
 	swprintf(pStr, gzMapInventorySortingMessage[1], 'A' + sSelMapY - 1, sSelMapX);
-	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pStr);
+	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", pStr);
 
 	// Dirty!
 	fMapPanelDirty = TRUE;
@@ -5250,7 +5250,7 @@ void SortSectorInventoryStackAndMerge(bool ammoOnly )
 	// "FINISHED"
 	CHAR16 pStr[500];
 	swprintf( pStr, gzMapInventorySortingMessage[ 3 ], 'A' + sSelMapY - 1, sSelMapX );
-	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pStr );
+	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", pStr );
 
 	// Dirty!
 	fMapPanelDirty = TRUE;

@@ -2266,7 +2266,7 @@ BOOLEAN PlayVoiceTaunt(TacticalActor *pCiv, TAUNTTYPE iTauntType, TacticalActor 
 			if (gTauntsSettings.fTauntVoiceShowInfo)
 			{
 				mbstowcs(noise, buf, strlen(buf) + 1);
-				ScreenMsg(FONT_GREEN, MSG_INTERFACE, noise);
+				ScreenMsg(FONT_GREEN, MSG_INTERFACE, L"%ls", noise);
 			}
 
 			break;
@@ -2335,7 +2335,7 @@ BOOLEAN PlayVoiceTaunt(TacticalActor *pCiv, TAUNTTYPE iTauntType, TacticalActor 
 
 		// show some information about taunts	
 		mbstowcs(noise, filename, strlen(filename) + 1);
-		ScreenMsg(FONT_GREEN, MSG_INTERFACE, noise);
+		ScreenMsg(FONT_GREEN, MSG_INTERFACE, L"%ls", noise);
 	}
 
 	// check that taunt file exists
@@ -2344,7 +2344,7 @@ BOOLEAN PlayVoiceTaunt(TacticalActor *pCiv, TAUNTTYPE iTauntType, TacticalActor 
 		if (gTauntsSettings.fTauntVoiceShowInfo)
 		{
 			mbstowcs(noise, filename, strlen(filename) + 1);
-			ScreenMsg(FONT_GREEN, MSG_INTERFACE, noise);
+			ScreenMsg(FONT_GREEN, MSG_INTERFACE, L"%ls", noise);
 			ScreenMsg(FONT_MCOLOR_LTRED, MSG_INTERFACE, L"Taunt: no file %s", noise);
 		}
 

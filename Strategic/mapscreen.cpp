@@ -6792,7 +6792,7 @@ UINT32 HandleMapUI( )
 							swprintf( sMsgString, pBullseyeStrings[ 1 ], sMsgSubString );
 
 							// confirm the change with overlay message
-							MapScreenMessage( FONT_MCOLOR_LTYELLOW, MSG_MAP_UI_POSITION_MIDDLE, sMsgString );
+							MapScreenMessage( FONT_MCOLOR_LTYELLOW, MSG_MAP_UI_POSITION_MIDDLE, L"%ls", sMsgString );
 
 							// update destination column for any mercs in transit
 							fTeamPanelDirty = TRUE;

@@ -1113,7 +1113,7 @@ void StartInterrupt( void )
 							// flush... display string, then clear it (we could have 20 names!)
 							// add comma to end, we know we have another person after this...
 							wcscat( sTemp, L", " );
-							ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,	sTemp );
+							ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,	L"%ls", sTemp );
 							wcscpy( sTemp, L"" );
 							ubInterrupters = 1;
 						}
@@ -1127,7 +1127,7 @@ void StartInterrupt( void )
 				}
 			}
 
-			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,	sTemp );
+			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,	L"%ls", sTemp );
 
 			DebugMsg( TOPIC_JA2INTERRUPT, DBG_LEVEL_3, String("INTERRUPT: starting interrupt for %d", ubFirstInterrupter ) );
 			// gusSelectedSoldier should become the topmost guy on the interrupt list

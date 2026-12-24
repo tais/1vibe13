@@ -6647,7 +6647,7 @@ void TellPlayerAboutNoise( TacticalActor *pSoldier, SoldierID ubNoiseMaker, INT3
 			CHAR8 filename[1024];
 
 			if (gTauntsSettings.fTauntVoiceShowInfo)
-				ScreenMsg(FONT_ORANGE, MSG_INTERFACE, zNoiseMessage);
+				ScreenMsg(FONT_ORANGE, MSG_INTERFACE, L"%ls", zNoiseMessage);
 
 			// convert wchar to char			
 			wcstombs(filename, zNoiseMessage, wcslen(zNoiseMessage) + 1);

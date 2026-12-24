@@ -8138,7 +8138,7 @@ void DoInterrogation( INT16 sMapX, INT16 sMapY, FLOAT aChanceModifier, INT16 aPr
 		}
 	}
 		
-	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, sText );
+	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", sText );
 
 	UINT16 turnedmilitia[PRISONER_MAX] = { 0 };
 	UINT16 volunteers = 0;

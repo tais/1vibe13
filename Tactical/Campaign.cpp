@@ -711,7 +711,7 @@ void ChangeStat( MERCPROFILESTRUCT *pProfile, TacticalActor *pSoldier, UINT8 ubS
 
 				// tell player about it
 				BuildStatChangeString( wTempString, pSoldier->GetName(), fChangeTypeIncrease, sPtsChanged, ubStat );
-				ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, wTempString );
+				ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", wTempString );
 			}
 
 			// update mapscreen soldier info panel

@@ -3643,7 +3643,7 @@ void GetKeyboardInput( UINT32 *puiNewEvent )
 
 						CHAR16	zOutputString[512];
 						swprintf( zOutputString, L"%s: %d", pUpdateMapInfoText[19], usGridNo);
-						ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, zOutputString );
+						ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", zOutputString );
 
 						// Flugente: print out structure tileset
 						if ( gGameExternalOptions.fPrintStructureTileset )
@@ -3674,7 +3674,7 @@ void GetKeyboardInput( UINT32 *puiNewEvent )
 											MultiByteToWideChar( CP_UTF8, 0, tilesestr.c_str( ), -1, whcarthing, nChars );
 
 											swprintf( zOutputString, L"Tileset %d: Tilesetname: %s tileindex: %d", giCurrentTilesetID, whcarthing, pStruct->pDBStructureRef->pDBStructure->usStructureNumber );
-											ScreenMsg( FONT_MCOLOR_LTGREEN, MSG_INTERFACE, zOutputString );
+											ScreenMsg( FONT_MCOLOR_LTGREEN, MSG_INTERFACE, L"%ls", zOutputString );
 										}
 									}
 								}
@@ -3687,12 +3687,12 @@ void GetKeyboardInput( UINT32 *puiNewEvent )
 						if ( InARoom( usGridNo, &usRoom ) )
 						{
 							swprintf( zOutputString, L"Room number: %d", usRoom );
-							ScreenMsg( FONT_MCOLOR_LTGREEN, MSG_INTERFACE, zOutputString );
+							ScreenMsg( FONT_MCOLOR_LTGREEN, MSG_INTERFACE, L"%ls", zOutputString );
 						}
 
 						// display height
 						swprintf( zOutputString, L"Floor height: %d", gpWorldLevelData[usGridNo].sHeight );
-						ScreenMsg( FONT_MCOLOR_LTGREEN, MSG_INTERFACE, zOutputString );
+						ScreenMsg( FONT_MCOLOR_LTGREEN, MSG_INTERFACE, L"%ls", zOutputString );
 					}
 				}
 				break;
@@ -4922,7 +4922,7 @@ BOOLEAN HandleCheckForExitArrowsInput( BOOLEAN fAdjustConfirm )
 					swprintf( str, pExitingSectorHelpText[ EXIT_GUI_MERC_CANT_ISOLATE_EPC_HELPTEXT_FEMALE_PLURAL ], selectedSoldier->GetName() );
 				}
 			}
-			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, str );
+			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, L"%ls", str );
 			gubLoneMercAttemptingToAbandonEPCs = FALSE;
 		}
 		else if( !gGameExternalOptions.fGridExitInTurnBased && IsJa2TacticalTurnBasedCombat() )
@@ -6809,7 +6809,7 @@ void SwapGoggles(TacticalActor *pTeamSoldier)
 			{
 				CHAR16	zTemp[ 100 ];
 				swprintf( zTemp, Message[ STR_CANNOT_ATTACH_ANY_SLOT ], ItemNames[ pTeamSoldier->inventory()[slotToUse].usItem ] );
-				ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, zTemp );
+				ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, L"%ls", zTemp );
 			}
 		} 
 		else 
@@ -9183,7 +9183,7 @@ void HandleTacticalTransformItem(void)
 		if (pTransformation->usAPCost > 0 && IsJa2TacticalTurnBasedCombat())
 			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s (%d AP)", pTransformation->szMenuRowText, pTransformation->usAPCost);
 		else
-			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pTransformation->szMenuRowText);
+			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", pTransformation->szMenuRowText);
 
 		// let's pretend we are calling this from EDB
 		gpItemDescObject = &pSoldier->inventory()[HANDPOS];
@@ -9580,7 +9580,7 @@ void HandleTacticalTransformScope(void)
 				if (pTransformation->usAPCost > 0 && IsJa2TacticalTurnBasedCombat())
 					ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s (%d AP)", pTransformation->szMenuRowText, pTransformation->usAPCost);
 				else
-					ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pTransformation->szMenuRowText);
+					ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", pTransformation->szMenuRowText);
 
 				// let's pretend we are calling this from EDB
 				gpItemDescObject = pObj;
@@ -9644,7 +9644,7 @@ void HandleTacticalTransformLaser(void)
 				if (pTransformation->usAPCost > 0 && IsJa2TacticalTurnBasedCombat())
 					ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s (%d AP)", pTransformation->szMenuRowText, pTransformation->usAPCost);
 				else
-					ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pTransformation->szMenuRowText);
+					ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", pTransformation->szMenuRowText);
 
 				// let's pretend we are calling this from EDB
 				gpItemDescObject = pObj;
@@ -9694,7 +9694,7 @@ void HandleTacticalTransformStock(void)
 		if (pTransformation->usAPCost > 0 && (IsJa2TacticalTurnBasedCombat()))
 			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s (%d AP)", pTransformation->szMenuRowText, pTransformation->usAPCost);
 		else
-			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pTransformation->szMenuRowText);
+			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", pTransformation->szMenuRowText);
 
 		// let's pretend we are calling this from EDB
 		gpItemDescObject = &pSoldier->inventory()[HANDPOS];
@@ -9727,7 +9727,7 @@ void HandleTacticalTransformStock(void)
 				if (pTransformation->usAPCost > 0 && IsJa2TacticalTurnBasedCombat())
 					ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s (%d AP)", pTransformation->szMenuRowText, pTransformation->usAPCost);
 				else
-					ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pTransformation->szMenuRowText);
+					ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", pTransformation->szMenuRowText);
 
 				// let's pretend we are calling this from EDB
 				gpItemDescObject = pObj;
@@ -9777,7 +9777,7 @@ void HandleTacticalTransformFlashlight(void)
 		if (pTransformation->usAPCost > 0 && IsJa2TacticalTurnBasedCombat())
 			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s (%d AP)", pTransformation->szMenuRowText, pTransformation->usAPCost);
 		else
-			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pTransformation->szMenuRowText);
+			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", pTransformation->szMenuRowText);
 
 		// let's pretend we are calling this from EDB
 		gpItemDescObject = &pSoldier->inventory()[HANDPOS];
@@ -9810,7 +9810,7 @@ void HandleTacticalTransformFlashlight(void)
 				if (pTransformation->usAPCost > 0 && IsJa2TacticalTurnBasedCombat())
 					ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s (%d AP)", pTransformation->szMenuRowText, pTransformation->usAPCost);
 				else
-					ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pTransformation->szMenuRowText);
+					ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", pTransformation->szMenuRowText);
 
 				// let's pretend we are calling this from EDB
 				gpItemDescObject = pObj;

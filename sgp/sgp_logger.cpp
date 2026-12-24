@@ -10,7 +10,7 @@ static inline void flush_screen(std::wstringstream& stream)
 	std::wstring str = stream.str();
 	if(!str.empty())
 	{
-		ScreenMsg(MSG_FONT_YELLOW, 255, (STR16)str.c_str());
+		ScreenMsg(MSG_FONT_YELLOW, 255, L"%ls", (STR16)str.c_str());
 	}
 }
 

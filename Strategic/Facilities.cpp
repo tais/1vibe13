@@ -1235,7 +1235,7 @@ void HandleRisksForSoldierFacilityAssignment( TacticalActor *pSoldier, UINT8 ubF
 
 							// Log message
 							BuildStatChangeString( sString, pSoldier->GetName(), FALSE, Result, STRAMT );
-							ScreenMsg( usColor, MSG_INTERFACE, sString );
+							ScreenMsg( usColor, MSG_INTERFACE, L"%ls", sString );
 
 							// Do Screen Message and stop time.
 							GetShortSectorString( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY(), szSectorGrid );
@@ -1287,7 +1287,7 @@ void HandleRisksForSoldierFacilityAssignment( TacticalActor *pSoldier, UINT8 ubF
 
 							// Log message
 							BuildStatChangeString( sString, pSoldier->GetName(), FALSE, Result, AGILAMT );
-							ScreenMsg( usColor, MSG_INTERFACE, sString );
+							ScreenMsg( usColor, MSG_INTERFACE, L"%ls", sString );
 
 							// Do Screen Message and stop time.
 							GetShortSectorString( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY(), szSectorGrid );
@@ -1339,7 +1339,7 @@ void HandleRisksForSoldierFacilityAssignment( TacticalActor *pSoldier, UINT8 ubF
 
 							// Log message
 							BuildStatChangeString( sString, pSoldier->identity().name(), FALSE, Result, DEXTAMT );
-							ScreenMsg( usColor, MSG_INTERFACE, sString );
+							ScreenMsg( usColor, MSG_INTERFACE, L"%ls", sString );
 
 							// Do Screen Message and stop time.
 							GetShortSectorString( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY(), szSectorGrid );
@@ -1391,7 +1391,7 @@ void HandleRisksForSoldierFacilityAssignment( TacticalActor *pSoldier, UINT8 ubF
 
 							// Log message
 							BuildStatChangeString( sString, pSoldier->GetName(), FALSE, Result, WISDOMAMT );
-							ScreenMsg( usColor, MSG_INTERFACE, sString );
+							ScreenMsg( usColor, MSG_INTERFACE, L"%ls", sString );
 
 							// Do Screen Message and stop time.
 							GetShortSectorString( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY(), szSectorGrid );
@@ -1448,7 +1448,7 @@ void HandleRisksForSoldierFacilityAssignment( TacticalActor *pSoldier, UINT8 ubF
 
 							// Log message
 							BuildStatChangeString( sString, pSoldier->GetName(), FALSE, Result, HEALTHAMT );
-							ScreenMsg( usColor, MSG_INTERFACE, sString );
+							ScreenMsg( usColor, MSG_INTERFACE, L"%ls", sString );
 
 							if (pSoldier->vitals().health() >= OKLIFE)
 							{
@@ -1516,7 +1516,7 @@ void HandleRisksForSoldierFacilityAssignment( TacticalActor *pSoldier, UINT8 ubF
 
 							// Log message
 							BuildStatChangeString( sString, pSoldier->GetName(), FALSE, Result, MARKAMT );
-							ScreenMsg( usColor, MSG_INTERFACE, sString );
+							ScreenMsg( usColor, MSG_INTERFACE, L"%ls", sString );
 
 							// Do Screen Message and stop time.
 							GetShortSectorString( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY(), szSectorGrid );
@@ -1568,7 +1568,7 @@ void HandleRisksForSoldierFacilityAssignment( TacticalActor *pSoldier, UINT8 ubF
 
 							// Log message
 							BuildStatChangeString( sString, pSoldier->GetName(), FALSE, Result, LDRAMT );
-							ScreenMsg( usColor, MSG_INTERFACE, sString );
+							ScreenMsg( usColor, MSG_INTERFACE, L"%ls", sString );
 
 							// Do Screen Message and stop time.
 							GetShortSectorString( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY(), szSectorGrid );
@@ -1620,7 +1620,7 @@ void HandleRisksForSoldierFacilityAssignment( TacticalActor *pSoldier, UINT8 ubF
 
 							// Log message
 							BuildStatChangeString( sString, pSoldier->GetName(), FALSE, Result, MECHANAMT );
-							ScreenMsg( usColor, MSG_INTERFACE, sString );
+							ScreenMsg( usColor, MSG_INTERFACE, L"%ls", sString );
 
 							// Do Screen Message and stop time.
 							GetShortSectorString( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY(), szSectorGrid );
@@ -1672,7 +1672,7 @@ void HandleRisksForSoldierFacilityAssignment( TacticalActor *pSoldier, UINT8 ubF
 
 							// Log message
 							BuildStatChangeString( sString, pSoldier->GetName(), FALSE, Result, MEDICALAMT );
-							ScreenMsg( usColor, MSG_INTERFACE, sString );
+							ScreenMsg( usColor, MSG_INTERFACE, L"%ls", sString );
 
 							// Do Screen Message and stop time.
 							GetShortSectorString( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY(), szSectorGrid );
@@ -1724,7 +1724,7 @@ void HandleRisksForSoldierFacilityAssignment( TacticalActor *pSoldier, UINT8 ubF
 
 							// Log message
 							BuildStatChangeString( sString, pSoldier->GetName(), FALSE, Result, EXPLODEAMT );
-							ScreenMsg( usColor, MSG_INTERFACE, sString );
+							ScreenMsg( usColor, MSG_INTERFACE, L"%ls", sString );
 
 							// Do Screen Message and stop time.
 							GetShortSectorString( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY(), szSectorGrid );
@@ -1754,7 +1754,7 @@ void HandleRisksForSoldierFacilityAssignment( TacticalActor *pSoldier, UINT8 ubF
 									// Log message
 									GetShortSectorString( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY(), szSectorGrid );
 									swprintf( sString, gzFacilityErrorMessage[31], pSoldier->GetName(), szSectorGrid );
-									ScreenMsg( usColor, MSG_INTERFACE, sString );
+									ScreenMsg( usColor, MSG_INTERFACE, L"%ls", sString );
 
 									// Do Screen Message, stop time, and take character off duty immediately.
 									GetShortSectorString( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY(), szSectorGrid );
@@ -1771,7 +1771,7 @@ void HandleRisksForSoldierFacilityAssignment( TacticalActor *pSoldier, UINT8 ubF
 									// Log message
 									GetShortSectorString( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY(), szSectorGrid );
 									swprintf( sString, gzFacilityErrorMessage[30], pSoldier->GetName(), szSectorGrid );
-									ScreenMsg( usColor, MSG_INTERFACE, sString );
+									ScreenMsg( usColor, MSG_INTERFACE, L"%ls", sString );
 
 									// Soldier isn't bleeding too bad. Let the player know, but don't take any action.
 									// Do Screen Message and stop time.
@@ -1808,7 +1808,7 @@ void HandleRisksForSoldierFacilityAssignment( TacticalActor *pSoldier, UINT8 ubF
 						{
 							// Log message
 							swprintf( sString, gzFacilityErrorMessage[27], pSoldier->GetName() );
-							ScreenMsg( usColor, MSG_INTERFACE, sString );
+							ScreenMsg( usColor, MSG_INTERFACE, L"%ls", sString );
 						}
 
 						// Add effects
@@ -1957,7 +1957,7 @@ void HandleRisksForSoldierFacilityAssignment( TacticalActor *pSoldier, UINT8 ubF
 								swprintf( sString, gzFacilityErrorMessage[23], pTownNames[ubTownID], pSoldier->GetName() );
 							else
 								swprintf( sString, gzFacilityErrorMessage[24], pTownNames[ubTownID], pSoldier->GetName(), gFacilityTypes[ubFacilityType].szFacilityName );
-							ScreenMsg( usColor, MSG_INTERFACE, sString );
+							ScreenMsg( usColor, MSG_INTERFACE, L"%ls", sString );
 
 							// SANDRO - add to merc records - facility accidents counter
 							if ( Result < 0 )
@@ -1979,7 +1979,7 @@ void HandleRisksForSoldierFacilityAssignment( TacticalActor *pSoldier, UINT8 ubF
 								swprintf( sString, gzFacilityErrorMessage[25], pSoldier->GetName(), szSectorGrid );
 							else
 								swprintf( sString, gzFacilityErrorMessage[26], pSoldier->GetName(), szSectorGrid, gFacilityTypes[ubFacilityType].szFacilityName );
-							ScreenMsg( usColor, MSG_INTERFACE, sString );
+							ScreenMsg( usColor, MSG_INTERFACE, L"%ls", sString );
 
 							// SANDRO - add to merc records - facility accidents counter
 							if ( Result < 0 )

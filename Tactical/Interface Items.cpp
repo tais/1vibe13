@@ -14586,7 +14586,7 @@ void TransformationMenuPopup_SplitCrate( UINT16 usMagazineItem )
 
 	CHAR16 pStr[500];
 	swprintf( pStr, gzTransformationMessage[ 8 ], Item[gpItemDescObject->usItem].szItemName, uiNumMagazinesToCreate, usMagazineSize );
-	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pStr );
+	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", pStr );
 
 	OBJECTTYPE *gTempCrate = gpItemDescObject;
 

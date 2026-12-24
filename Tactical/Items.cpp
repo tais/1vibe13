@@ -2595,7 +2595,7 @@ BOOLEAN ValidItemAttachmentSlot( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN
 			CHAR16	zTemp[ 100 ];
 
 			swprintf( zTemp, Message[ STR_CANNOT_ATTACH_SLOT ], ItemNames[ usAttachment ] );
-			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, zTemp );
+			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, L"%ls", zTemp );
 		}
 	}
 
@@ -2625,7 +2625,7 @@ BOOLEAN ValidItemAttachment( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN fAt
 				CHAR16	zTemp[ 100 ];
 
 				swprintf( zTemp, Message[ STR_CANT_ATTACH ], ItemNames[ usAttachment ], ItemNames[ pObj->usItem ] );
-				ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, zTemp );
+				ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, L"%ls", zTemp );
 			}
 
 			return( FALSE );
@@ -6802,7 +6802,7 @@ BOOLEAN PlaceObject( TacticalActor * pSoldier, INT8 bPos, OBJECTTYPE * pObj )
 			{
 				CHAR16	zTemp[150];
 				swprintf(zTemp, Message[STR_CANT_USE_TWO_ITEMS], ItemNames[pObj->usItem], ItemNames[pSoldier->inventory()[HEAD2POS].usItem]);
-				ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, zTemp);
+				ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, L"%ls", zTemp);
 			}
 			
 			return( FALSE );
@@ -6816,7 +6816,7 @@ BOOLEAN PlaceObject( TacticalActor * pSoldier, INT8 bPos, OBJECTTYPE * pObj )
 			{
 				CHAR16	zTemp[150];
 				swprintf(zTemp, Message[STR_CANT_USE_TWO_ITEMS], ItemNames[pObj->usItem], ItemNames[pSoldier->inventory()[HEAD1POS].usItem]);
-				ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, zTemp);
+				ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, L"%ls", zTemp);
 			}
 			
 			return( FALSE );
@@ -15244,7 +15244,7 @@ BOOLEAN OBJECTTYPE::TransformObject( TacticalActor * pSoldier, UINT8 ubStatusInd
 		// Item was split apart. Since it was in the sector inventory, it's common sense that all results 
 		// are in the sector inventory as well, so no need to report anything extra.
 		swprintf( pStr, gzTransformationMessage[ 1 ], Item[usOrigItem].szItemName, pSoldier->GetName() );
-		ScreenMsg( FONT_ORANGE, MSG_INTERFACE, pStr );
+		ScreenMsg( FONT_ORANGE, MSG_INTERFACE, L"%ls", pStr );
 	}
 	else if (fSplit || fDropped)
 	{
@@ -15253,7 +15253,7 @@ BOOLEAN OBJECTTYPE::TransformObject( TacticalActor * pSoldier, UINT8 ubStatusInd
 		{
 			// Item was split apart, but all subitems remained in the inventory.
 			swprintf( pStr, gzTransformationMessage[ 2 ], Item[usOrigItem].szItemName, pSoldier->GetName() );
-			ScreenMsg( FONT_ORANGE, MSG_INTERFACE, pStr );
+			ScreenMsg( FONT_ORANGE, MSG_INTERFACE, L"%ls", pStr );
 		}
 		else if (fDropped && !fSplit)
 		{
