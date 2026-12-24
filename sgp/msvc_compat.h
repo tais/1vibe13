@@ -486,6 +486,8 @@ inline wchar_t* wcstok_2arg(wchar_t* str, const wchar_t* delim) {
 // characters and needs an explicit size argument.
 #ifdef __cplusplus
 #include <cstdarg>
+#include <cwchar>
+#include <memory>
 namespace sgp_compat {
     template<size_t N>
     constexpr size_t arrsize(const wchar_t (&)[N]) { return N; }
@@ -533,16 +535,35 @@ namespace sgp_compat {
         }
         out[(o < outN) ? o : outN - 1] = 0;
     }
+
+    // JA2 appends to a text by formatting it into itself:
+    //   swprintf(text, L"%s, and more", text);
+    // MSVC writes while it reads, so that works there. glibc up to 2.36
+    // empties the destination first, and the text so far is lost. Format
+    // beside the destination, then copy.
+    inline int vswprintf_beside(wchar_t* buf, size_t n, const wchar_t* fmt, va_list args)
+    {
+        if (n == 0) return -1;
+        wchar_t fixed[1024];
+        msvc_wfmt_to_posix(fmt, fixed, 1024);
+        wchar_t shortText[1024];
+        std::unique_ptr<wchar_t[]> longText;
+        if (n > 1024) longText.reset(new wchar_t[n]);
+        wchar_t* const text = longText ? longText.get() : shortText;
+        text[0] = L'\0';
+        const int r = ::vswprintf(text, n, fixed, args);
+        text[n - 1] = L'\0';
+        wmemcpy(buf, text, wcslen(text) + 1);
+        return r;
+    }
 }
 // Portable swprintf that pre-translates MSVC %s/%S to POSIX-
 // unambiguous %ls/%hs before calling ::swprintf.
 namespace sgp_compat {
     inline int swprintf_msvc(wchar_t* buf, size_t n, const wchar_t* fmt, ...) {
-        wchar_t fixed[1024];
-        msvc_wfmt_to_posix(fmt, fixed, 1024);
         va_list args;
         va_start(args, fmt);
-        int r = ::vswprintf(buf, n, fixed, args);
+        int r = vswprintf_beside(buf, n, fmt, args);
         va_end(args);
         return r;
     }
@@ -557,9 +578,7 @@ namespace sgp_compat {
 // (authored under MSVC) keep their semantics.
 template<size_t N>
 inline int vswprintf(wchar_t (&buf)[N], const wchar_t* fmt, va_list args) {
-    wchar_t fixed[1024];
-    ::sgp_compat::msvc_wfmt_to_posix(fmt, fixed, 1024);
-    return ::vswprintf(buf, N, fixed, args);
+    return ::sgp_compat::vswprintf_beside(buf, N, fmt, args);
 }
 #endif
 
@@ -618,9 +637,7 @@ inline int sgp_vswprintf(wchar_t* buf, size_t count,
     const wchar_t* fmt, va_list args) {
     if (!buf || count == 0 || !fmt) return -1;
 #ifndef _WIN32
-    wchar_t fixed[1024];
-    ::sgp_compat::msvc_wfmt_to_posix(fmt, fixed, 1024);
-    int r = ::vswprintf(buf, count, fixed, args);
+    int r = ::sgp_compat::vswprintf_beside(buf, count, fmt, args);
 #else
     int r = ::vswprintf(buf, count, fmt, args);
 #endif

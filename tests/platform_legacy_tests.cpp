@@ -16,6 +16,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -1265,6 +1266,20 @@ int main()
 	Check((truncatedWideLength < 0 || truncatedWideLength >= 5) &&
 		truncatedWide[4] == L'\0',
 		"bounded variadic wide formatting terminates rejected oversized output");
+	// The soldier tooltip and others append to a text by formatting it into itself.
+	static wchar_t appended[1500];
+	swprintf(appended, L"%s", L"Orders");
+	for (int line = 1; line <= 150; ++line) swprintf(appended, L"%s, line %d", appended, line);
+	const int appendedLength = FormatLegacyWide(appended, std::size(appended), L"%s; end", appended);
+	const std::wstring_view appendedText(appended);
+	Check(appendedLength == 1403 && appendedText.size() == 1403 &&
+		appendedText.substr(0, 22) == L"Orders, line 1, line 2" &&
+		appendedText.substr(1403 - 15) == L", line 150; end",
+		"a text formatted into itself keeps what it held");
+	wchar_t shortAppended[12] = L"0123456";
+	const int shortLength = swprintf(shortAppended, L"%s%s", shortAppended, L"789");
+	Check(shortLength == 10 && std::wstring_view(shortAppended) == L"0123456789",
+		"a short text formatted into itself keeps what it held");
 	Check(SDL_Init(SDL_INIT_EVENTS), "SDL event subsystem initializes");
 
 	RecordingFramePresenter recordedFrames;
