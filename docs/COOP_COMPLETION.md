@@ -14166,15 +14166,21 @@ Test: `native_ai_deadlock` (a cowering civilian interrupts); without the change 
 what happened in `my9m3nd8` follows from its state only: that server did not log who had the interrupt. The one battle
 fought there since (`zc4ndltw`) went on to its end without such an interrupt.
 
-### Creatures in a town (open)
+### Creatures in a town
 
 Holding three of the four mine towns that creatures can infest starts stock's creature quest, and from then on creatures
-may attack a town at night. `full_engine_coop_installed_creatures.py` brings that about in Drassen (D13) with stock's own
-quest and event. What the players then have, with nothing changed for it yet:
-- **Nobody there** (`--who nobody`): the town loses loyalty as in stock and the campaign goes on.
-- **Militia only** (`militia`): stock wants its autoresolve screen. The clock never runs again, and a stop of the server
-  ends without a save ("auto resolve active").
-- **The squad there, the server on the map** (`squad`): stock wants its pre-battle screen. The same, with "native modal open".
+may attack a town at night. Stock settles that in its autoresolve or its pre-battle screen, behind a pause lock. The server
+has neither for creatures, so the campaign stood still for good, and a stop of the server ended without a save. Decided on
+2026-12-24, until such battles exist: whoever is there beats the creatures off (`CoopTownBeatsOffCreatures`, Strategic/Creature
+Spreading.cpp). `full_engine_coop_installed_creatures.py` brings an attack about in Drassen (D13) with stock's own quest and
+event:
+- **Nobody there** (`--who nobody`): the town loses civilians and loyalty as in stock, and both players read it.
+- **Militia only** (`militia`), or **the squad there with the server on the map** (`squad`): they beat the creatures off
+  without a loss, both players read who did, and the clock runs on. Nothing of the attack is left for the next sector that
+  loads.
 - **The squad in the loaded sector** (`loaded`): the fight comes and can be played. Both squads that met creatures at full
   strength (`--strong`) were beaten or nearly so. Against weakened ones the players won by shooting (6 turns, `loaded`). After a
   win and after a defeat alike the server went back to the map and saved, and after the win the clock ran on.
+
+Raids by bloodcats, zombies or bandits (`CreatureAttackTown_OtherCreatures`) still go stock's way. They are off in the
+installed settings.
