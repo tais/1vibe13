@@ -1393,7 +1393,7 @@ void PollRetreatTrigger()
 		std::printf("; %u:%u grid=%d life=%d squad=%u", unsigned(GetJa2TacticalEntityId(*merc).slot),
 			unsigned(GetJa2TacticalEntityId(*merc).incarnation), int(merc->position().gridNo()), int(merc->vitals().health()),
 			unsigned(merc->deployment().groupId()));
-	std::printf("\n");
+	std::printf("; minute=%u\n", unsigned(GetWorldTotalMin()));
 	std::fflush(stdout);
 }
 
