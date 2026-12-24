@@ -43,7 +43,6 @@
 
 #include "GameInitOptionsScreen.h"
 #include "CampaignMercenaryPolicy.h"
-#include "DedicatedServerOptions.h"
 extern WorldItems gAllWorldItems;
 
 // loyalty Omerta drops to and maxes out at if the player betrays the rebels
@@ -1637,10 +1636,6 @@ if( g_lang == i18n::Lang::zh ) {
 }
 	}
 
-	// The co-op server closes this box itself: the players read it in their messages.
-	const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
-	if( dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop )
-		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", str );
 	DoScreenIndependantMessageBox( str, MSG_BOX_FLAG_OK, MapScreenDefaultOkBoxCallback );
 
 	// use same formula as if it were a civilian "murder" in tactical!!!

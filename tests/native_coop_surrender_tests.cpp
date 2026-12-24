@@ -256,9 +256,12 @@ int TestNativePrompts()
 	CHECK(ask(NPC_ACTION_ASK_ABOUT_PAYING_RPC, L"Hire somebody?") == MSG_BOX_RETURN_NO && !DedicatedCoopNpcQuestionPending(),
 		"and nobody can be asked for them");
 
-	CHECK(answerTo(nullptr, MSG_BOX_FLAG_OK, L"A notice.") == MSG_BOX_RETURN_OK && told.empty() &&
-		answerTo(&MapScreenDefaultOkBoxCallback, MSG_BOX_FLAG_OK, L"A notice.") == MSG_BOX_RETURN_OK && told.empty(),
-		"a notice gives no line");
+	CHECK(answerTo(nullptr, MSG_BOX_FLAG_OK, L"137 militia have disbanded, 100% sure.") == MSG_BOX_RETURN_OK &&
+		toldOnce(L"137 militia have disbanded, 100% sure.") &&
+		answerTo(&MapScreenDefaultOkBoxCallback, MSG_BOX_FLAG_OK, L"A notice.") == MSG_BOX_RETURN_OK && toldOnce(L"A notice."),
+		"both players read a notice in its own words, once");
+	CHECK(answerTo(nullptr, MSG_BOX_FLAG_OK, nullptr) == MSG_BOX_RETURN_OK && told.empty() &&
+		answerTo(nullptr, MSG_BOX_FLAG_OK, L"") == MSG_BOX_RETURN_OK && told.empty(), "an empty notice gives no line");
 	CHECK(answerTo(&MineSpottedMessageBoxCallBack, MSG_BOX_FLAG_YESNO, L"Place a blue flag?") == MSG_BOX_RETURN_YES &&
 		told.empty(), "a box answered yes gives no line");
 	CHECK(!DedicatedCoopNativePromptFailure(), "every box so far had an answer");

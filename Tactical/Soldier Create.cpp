@@ -2377,7 +2377,8 @@ BOOLEAN TacticalRemoveSoldierPointer( TacticalActor *pSoldier, BOOLEAN fRemoveVe
 			(void)TacticalActorLifecycle::destroy(*pSoldier);
 		}
 
-		MemFree( pSoldier );
+		// An autoresolve soldier is made with new, and owns what they carry.
+		delete pSoldier;
 	}
 
 	return( TRUE );

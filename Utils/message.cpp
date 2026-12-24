@@ -759,12 +759,13 @@ void ScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...)
 
 		// pass onto tactical message and mapscreen message
 		DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("ScreenMsg start: %s", DestString));
-		TacticalScreenMsg( usColor, ubPriority, DestString );
+		// The text is finished: a percent sign in it is no format any more.
+		TacticalScreenMsg( usColor, ubPriority, L"%ls", DestString );
 		DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("ScreenMsg end: %s", DestString));
 
 		//	if( ( ubPriority != MSG_DEBUG ) && ( ubPriority != MSG_TESTVERSION ) )
 		{
-			MapScreenMessage( usColor, ubPriority, DestString );
+			MapScreenMessage( usColor, ubPriority, L"%ls", DestString );
 		}
 
 
@@ -933,7 +934,7 @@ void TacticalScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 	// HEADROCK HAM 3.6: Allow for longer lines.
 	LINE_WIDTH = (SCREEN_WIDTH - 320);
 
-	pStringWrapperHead=LineWrap(uiFont, LINE_WIDTH, &usLineWidthIfWordIsWiderThenWidth, DestString);
+	pStringWrapperHead=LineWrap(uiFont, LINE_WIDTH, &usLineWidthIfWordIsWiderThenWidth, L"%ls", DestString);
 	pStringWrapper=pStringWrapperHead;
 	if(!pStringWrapper)
 		return;
@@ -1066,7 +1067,7 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 		va_end(argptr);
 		if (!formatted) return;
 
-		BeginUIMessage( DestString );
+		BeginUIMessage( L"%ls", DestString );
 		return;
 	}
 
@@ -1077,7 +1078,7 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 		va_end(argptr);
 		if (!formatted) return;
 
-		InternalBeginUIMessage( TRUE, DestString );
+		InternalBeginUIMessage( TRUE, L"%ls", DestString );
 		return;
 	}
 
@@ -1092,7 +1093,7 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 		TextInfrastructureModel::CopyBounded(DestStringA, L"DEBUG: ");
 		TextInfrastructureModel::AppendBounded(DestStringA, DestString);
 
-		BeginUIMessage( DestStringA );
+		BeginUIMessage( L"%ls", DestStringA );
 		WriteMessageToFile( DestStringA );
 
 		return;
@@ -1109,7 +1110,7 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 		va_end(argptr);
 		if (!formatted) return;
 
-		BeginMapUIMessage( ubPriority, DestString );
+		BeginMapUIMessage( ubPriority, L"%ls", DestString );
 		return;
 	}
 
@@ -1166,7 +1167,7 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 	{
 		MAP_LINE_WIDTH = 685;
 	}
-	pStringWrapperHead=LineWrap(uiFont, MAP_LINE_WIDTH, &usLineWidthIfWordIsWiderThenWidth, DestString);
+	pStringWrapperHead=LineWrap(uiFont, MAP_LINE_WIDTH, &usLineWidthIfWordIsWiderThenWidth, L"%ls", DestString);
 	pStringWrapper=pStringWrapperHead;
 	if(!pStringWrapper)
 	return;
@@ -1306,7 +1307,7 @@ void DisplayStringsInMapScreenMessageList( void )
 		// CHRISL: Change X parameter to dynamically generate from right edge of screen
 		//mprintf_coded( (SCREEN_WIDTH - 506), sY, gMapScreenMessageList[ ubCurrentStringIndex ]->pString16 );
 		// CHRISL: Use this line if we want to display from the left edge
-		mprintf_coded(MessageStartX + 20, sY, gMapScreenMessageList[ ubCurrentStringIndex ]->pString16 );
+		mprintf_coded(MessageStartX + 20, sY, L"%ls", gMapScreenMessageList[ ubCurrentStringIndex ]->pString16 );
 
 		sY = sY + usSpacing;
 

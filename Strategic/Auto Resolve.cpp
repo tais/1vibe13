@@ -5963,6 +5963,13 @@ NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 	SetEnemyEncounterCode( NativeGroupAttackEncounterCode( attacker ) );
 	if( !SetPreBattleGroup( &attacker ) )
 		return Result::InvalidContext;
+	// Stock has its autoresolve screen open from here on, and gives both sides soldiers of their own
+	// because of it. Without it they would need places in the loaded sector, 64 for each side, and the
+	// queen's bigger attacks have more. No loaded sector's soldiers take part: a battle that came out of
+	// one was refused above.
+	[[maybe_unused]] const auto screen = OverrideCurrentScreen( AUTORESOLVE_SCREEN );
+	const BOOLEAN persistant = gfPersistantPBI;
+	gfPersistantPBI = TRUE;
 	gfHeadlessAutoResolve = true;
 	gfHeadlessAutoResolveStalled = false;
 	AllocateAutoResolveState( x, y );
@@ -6005,6 +6012,7 @@ NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 	// The stock Done button: casualties, promotions, loyalty, the enemy's
 	// strategic losses, the battle's game time.
 	RemoveAutoResolveInterface( TRUE );
+	gfPersistantPBI = persistant;
 	gfHeadlessAutoResolve = false;
 	gfHeadlessAutoResolveStalled = false;
 	if( stalled ) return Result::Stalled;

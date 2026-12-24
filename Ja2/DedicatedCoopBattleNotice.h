@@ -86,7 +86,8 @@ bool DeferDedicatedCoopBattleSectorLoss(std::int16_t x, std::int16_t y, std::int
 // The outcome of a battle the server autoresolved with no world loaded (one of
 // the four kinds above).
 // It holds the campaign (paused, no checkpoint) until a player acknowledges it;
-// the acknowledgement just clears it. False latches a failure (overlap, IDs).
+// the acknowledgement just clears it. A pending loss of this very sector becomes
+// part of it. False latches a failure (any other overlap, IDs).
 bool PublishDedicatedCoopMilitiaBattleNotice(std::uint8_t x, std::uint8_t y, DedicatedCoopBattleNoticeKind kind,
 	std::uint16_t militiaLost, std::uint16_t enemiesKilled) noexcept;
 // The stock "enemy has taken <sector>" map box while no world is loaded:

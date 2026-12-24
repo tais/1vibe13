@@ -26,6 +26,13 @@ class MilitiaBattleProbeTests(unittest.TestCase):
                          (militia.MILITIA_DEFEATED, 255, 0, False))
         self.assertTrue(militia.expected_notice(lost, important=True)["sector_control_lost"])
 
+    def test_an_army_comes_whole(self):
+        lost = militia.parse_resolution(LINE.replace("outcome=held", "outcome=defeated").replace("militia=12; militia_lost=0", "militia=1; militia_lost=1")
+                                        .replace("sector_lost=0", "sector_lost=1").replace("enemies=10; enemies_killed=10", "enemies=107; enemies_killed=0"))
+        self.assertEqual(militia.check_resolution(lost, "army")["outcome"], militia.MILITIA_DEFEATED)
+        with self.assertRaisesRegex(militia.SmokeFailure, "not the whole army"):
+            militia.check_resolution(dict(lost, enemies=64), "army")
+
     def test_control_changes(self):
         text = ("[co-op entry test] militia target enemy-controlled=0; message-box=0; clock=1\n"
                 "[co-op entry test] militia target enemy-controlled=1; message-box=0; clock=9\n")
