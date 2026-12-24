@@ -81,7 +81,8 @@ def parse_seeded(text):
     return {"mode": found.group(1), "enemies": int(found.group(2)), "combat": found.group(3) == "1",
             "turns": found.group(4) == "1", "squad": int(found.group(5)),
             "mercs": [{"id": (int(m.group(1)), int(m.group(2))), "grid": int(m.group(3)), "life": int(m.group(4)),
-                       "squad": int(m.group(5))} for m in MERC.finditer(found.group(6))]}
+                       "squad": int(m.group(5))} for m in MERC.finditer(found.group(6))],
+            "minute": int(found.group(6).rpartition("; minute=")[2])}
 
 
 def parse_report(text, what):
@@ -308,7 +309,9 @@ def main(argv=None):
         evidence["on_the_map"] = group
         if len(group["members"]) != leaving:
             raise SmokeFailure(f"another squad left: {group}")
-        if nobody_stays and not on_the_road(group):
+        # Stock lets five minutes pass when the last one leaves a battle, as long as the walk
+        # to A10 takes: they may be there by now, but not before that time.
+        if nobody_stays and not on_the_road(group) and over["minute"] - seeded["minute"] < accepted[0][3]:
             raise SmokeFailure(f"the squad jumped to A10: {group}")
         if standing and not any((g["x"], g["y"]) == (9, 1) and not g["between"] for g in travelling["groups"][0]["groups"]):
             raise SmokeFailure("the ones who fought on are not in A9")

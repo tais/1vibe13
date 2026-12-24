@@ -7,7 +7,7 @@ from full_engine_coop_installed_process_smoke import SmokeFailure
 
 ROOT = Path(__file__).resolve().parents[1]
 LOG = """noise
-[co-op entry test] retreat seeded: mode=split; enemies=4; combat=1; turns=1; squad=1; 0:5 grid=100 life=80 squad=1; 2:7 grid=101 life=70 squad=1; 1:6 grid=102 life=10 squad=1; 3:8 grid=50 life=90 squad=21
+[co-op entry test] retreat seeded: mode=split; enemies=4; combat=1; turns=1; squad=1; 0:5 grid=100 life=80 squad=1; 2:7 grid=101 life=70 squad=1; 1:6 grid=102 life=10 squad=1; 3:8 grid=50 life=90 squad=21; minute=1895
 [dedicated] retreat accepted to (10,1) across edge 2, 5 minute(s), 2 mercs, 1 down
 [dedicated] retreat to (10,1): result=1; mercs=2; stay standing=1 down=1 militia=0
 [co-op entry test] retreat under way: loaded=1; enemies=4; held=1; between=1; retreated=1; minute=1900
@@ -33,6 +33,7 @@ class RetreatProbeTests(unittest.TestCase):
                          ("split", 4, True, True, 1))
         self.assertEqual([merc["id"] for merc in seeded["mercs"]], [(0, 5), (2, 7), (1, 6), (3, 8)])
         self.assertEqual(seeded["mercs"][2], {"id": (1, 6), "grid": 102, "life": 10, "squad": 1})
+        self.assertEqual(seeded["minute"], 1895)
         self.assertIsNone(retreat.parse_seeded("noise"))
         self.assertEqual(retreat.parse_report(LOG, "under way"),
                          {"loaded": True, "enemies": 4, "held": True, "between": True, "retreated": 1, "minute": 1900})
