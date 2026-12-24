@@ -1123,7 +1123,7 @@ void SAIReportError( STR16 wErrorString )
 		}
 		else
 		{
-			ScreenMsg( FONT_LTBLUE, MSG_BETAVERSION, wErrorString );
+			ScreenMsg( FONT_LTBLUE, MSG_BETAVERSION, L"%ls", wErrorString );
 		}
 		if( GetCurrentScreen() == AIVIEWER_SCREEN )
 		{

@@ -56,6 +56,7 @@
 #include "screenids.h"
 #include "Soldier Profile.h"
 #include "Soldier Ani.h"
+#include "Soldier Create.h"
 #include "Queen Command.h"
 #include "Town Militia.h"
 #include "Player Command.h"
@@ -1059,23 +1060,134 @@ void PollMeleeTrigger()
 	std::fflush(stdout);
 }
 
-// Fixture-only: "shot-trigger.txt" ("<slot> <incarnation>"), in the player's
-// turn of a battle: that merc, holding a gun in single-shot mode, is put on a
-// free tile three to five tiles from an enemy it then sees, facing it, where
-// an aimed shot is affordable, so the server's preview gives a real chance
-// for the cursor's chance bar (slice 8). Aiming and the shot are the player's
-// through the shipping client.
+TacticalEntityId attachedLauncherHolder; // until the launcher attached for the shot below is empty
+
+// Puts another weapon in this merc's hand for the shot below: "knife" three
+// throwing knives, "rocket" a launcher of one shot, "loaded" one that takes
+// rockets, with one in it, "attached" a gun with a loaded grenade launcher
+// attached and chosen. Returns null, or what went wrong.
+const char* GiveAimedWeapon(TacticalActor& merc, const char* kind)
+{
+	if (std::strcmp(kind, "attached") == 0)
+	{
+		for (UINT16 gun = 1; gun < gMAXITEMS_READ; ++gun)
+		{
+			if (Item[gun].usItemClass != IC_GUN || Weapon[Item[gun].ubClassIndex].NoSemiAuto || EXPLOSIVE_GUN(gun) ||
+				!DefaultMagazine(gun)) continue;
+			for (UINT16 launcher = 1; launcher < gMAXITEMS_READ; ++launcher)
+			{
+				if (Item[launcher].usItemClass != IC_LAUNCHER || !ItemIsGrenadeLauncher(launcher) ||
+					!ValidAttachment(launcher, gun)) continue;
+				for (UINT16 grenade = 1; grenade < gMAXITEMS_READ; ++grenade)
+				{
+					OBJECTTYPE weapon, tube, round;
+					if (Item[grenade].usItemClass != IC_GRENADE || !ValidLaunchable(grenade, launcher) ||
+						Explosive[Item[grenade].ubClassIndex].ubType != EXPLOSV_NORMAL) continue;
+					if (!CreateItem(gun, 100, &weapon) || !CreateItem(launcher, 100, &tube) ||
+						!CreateItem(grenade, 100, &round) || !weapon.AttachObject(&merc, &tube, FALSE) ||
+						!weapon.AttachObject(&merc, &round, FALSE)) continue;
+					merc.inventory()[HANDPOS] = weapon;
+					DeleteObj(&merc.inventory()[SECONDHANDPOS]);
+					merc.attackSelection().weaponMode() = WM_NORMAL;
+					for (int step = 0; step < NUM_WEAPON_MODES && merc.attackSelection().weaponMode() != WM_ATTACHED_GL; ++step)
+						ChangeWeaponMode(&merc);
+					if (merc.attackSelection().weaponMode() != WM_ATTACHED_GL || !EnoughAmmo(&merc, FALSE, HANDPOS))
+						return "the attached launcher is not ready";
+					attachedLauncherHolder = GetJa2TacticalEntityId(merc);
+					std::printf("[co-op entry test] weapon given: actor=%u:%u; kind=attached; item=%u; count=1; discarded=0\n",
+						unsigned(GetJa2TacticalEntityId(merc).slot), unsigned(GetJa2TacticalEntityId(merc).incarnation), unsigned(gun));
+					return nullptr;
+				}
+			}
+		}
+		return "no gun takes a loaded launcher";
+	}
+	const bool knife = std::strcmp(kind, "knife") == 0, loaded = std::strcmp(kind, "loaded") == 0;
+	if (!knife && !loaded && std::strcmp(kind, "rocket") != 0) return "unknown weapon";
+	OBJECTTYPE weapon;
+	for (UINT16 item = 1; item < gMAXITEMS_READ && !weapon.exists(); ++item)
+	{
+		if (Item[item].ubCursor != TARGETCURS) continue;
+		if (knife)
+		{
+			if (Item[item].usItemClass == IC_THROWING_KNIFE && !CreateItems(item, 100, 3, &weapon)) return "no knives";
+			continue;
+		}
+		if (Item[item].usItemClass != IC_LAUNCHER || !ItemIsRocketLauncher(item) ||
+			(ItemIsSingleShotRocketLauncher(item) != FALSE) == loaded) continue;
+		if (!CreateItem(item, 100, &weapon)) return "no launcher";
+		for (UINT16 rocket = 1; loaded && rocket < gMAXITEMS_READ; ++rocket)
+		{
+			OBJECTTYPE round;
+			if (!ValidLaunchable(rocket, item)) continue;
+			if (!CreateItem(rocket, 100, &round) || !weapon.AttachObject(&merc, &round, FALSE)) return "no rocket in it";
+			break;
+		}
+	}
+	if (!weapon.exists()) return "no such weapon in the game data";
+	merc.inventory()[HANDPOS] = weapon;
+	DeleteObj(&merc.inventory()[SECONDHANDPOS]);
+	if (!EnoughAmmo(&merc, FALSE, HANDPOS)) return "the weapon is not loaded";
+	// Stock takes 25 off the chance with a rocket launcher from anyone who is not
+	// trained with it, which leaves a poor shot none at night.
+	if (!knife && merc.identity().profile() < NUM_PROFILES)
+		gMercProfiles[merc.identity().profile()].bMarksmanship = merc.statistics().marksmanship() = 95;
+	std::printf("[co-op entry test] weapon given: actor=%u:%u; kind=%s; item=%u; count=%u; discarded=%u\n",
+		unsigned(GetJa2TacticalEntityId(merc).slot), unsigned(GetJa2TacticalEntityId(merc).incarnation), kind,
+		unsigned(weapon.usItem), unsigned(weapon.ubNumberOfObjects), unsigned(Item[weapon.usItem].discardedlauncheritem));
+	return nullptr;
+}
+
+// Puts a tank of the queen's eight tiles from this merc, as stock's own cheat for
+// placing an enemy does. South of the merc: the squad lands near the north edge,
+// where the camera cannot go.
+TacticalActor* PlaceTank(const TacticalActor& merc)
+{
+	const INT32 origin = merc.position().gridNo();
+	INT32 site = NOWHERE;
+	for (INT32 grid = WORLD_MAX - 1; grid >= 0 && site == NOWHERE; --grid)
+		if (PythSpacesAway(origin, grid) == 8 && IsLocationSittable(grid, 0)) site = grid;
+	TacticalActor* const tank = site == NOWHERE ? nullptr : TacticalCreateEnemyTank();
+	if (!tank) return nullptr;
+	auto& sector = SectorInfo[SECTOR(gWorldSectorX, gWorldSectorY)];
+	++sector.ubNumTanks; ++sector.ubTanksInBattle;
+	tank->deployment().strategicInsertionCode() = INSERTION_CODE_GRIDNO;
+	tank->deployment().strategicInsertionData() = site;
+	UpdateMercInSector(tank, gWorldSectorX, gWorldSectorY, gbWorldSectorZ);
+	AllTeamsLookForAll(NO_INTERRUPTS);
+	return tank;
+}
+
+// Fixture-only: "shot-trigger.txt" ("<slot> <incarnation> [knife|rocket|
+// loaded|attached [tank]]"), in the player's turn of a battle: that merc, holding a gun in
+// single-shot mode or the weapon named, is put on a free tile three to five tiles
+// from an enemy it then sees (six to nine with a rocket), facing it, where an aimed
+// shot is affordable, so the server's preview gives a real chance for the cursor's
+// chance bar (slice 8). With "tank" that enemy is a tank put there first. Aiming and
+// the shot are the player's through the shipping client.
 void PollShotTrigger()
 {
 	static bool done = false;
+	if (attachedLauncherHolder.valid() && IsJa2TacticalWorldLoaded())
+	{
+		TacticalActor* const holder = ResolveJa2TacticalEntity(attachedLauncherHolder);
+		OBJECTTYPE* const gun = holder ? &holder->inventory()[HANDPOS] : nullptr;
+		if (!gun || !FindLaunchableAttachment(gun, GetAttachedGrenadeLauncher(gun)))
+		{
+			attachedLauncherHolder = {};
+			std::printf("[co-op entry test] the attached launcher is %s\n", holder ? "empty" : "gone");
+			std::fflush(stdout);
+		}
+	}
 	const std::filesystem::path trigger("shot-trigger.txt");
 	if (done || !gfProgramIsRunning || !IsJa2TacticalWorldLoaded() || !std::filesystem::exists(trigger)) return;
 	done = true;
 	unsigned slot = 0, incarnation = 0;
+	char kind[16] = {}, foes[16] = {};
 	bool parsed = false; // slot 0 is a real merc slot
 	if (FILE* file = std::fopen("shot-trigger.txt", "r"))
 	{
-		parsed = std::fscanf(file, "%u %u", &slot, &incarnation) == 2;
+		parsed = std::fscanf(file, "%u %u %15s %15s", &slot, &incarnation, kind, foes) >= 2;
 		std::fclose(file);
 	}
 	std::error_code ignored;
@@ -1087,29 +1199,38 @@ void PollShotTrigger()
 	};
 	if (!merc) { refuse("bad trigger"); return; }
 	if (!IsJa2TacticalCombatActive() || GetJa2TacticalCurrentTeam() != OUR_TEAM) { refuse("not the player's turn"); return; }
+	if (*kind)
+		if (const char* const why = GiveAimedWeapon(*merc, kind)) { refuse(why); return; }
+	const bool attached = std::strcmp(kind, "attached") == 0;
 	const OBJECTTYPE& hand = merc->inventory()[HANDPOS];
-	if (!hand.exists() || hand.usItem >= MAXITEMS || Item[hand.usItem].usItemClass != IC_GUN ||
-		merc->attackSelection().weaponMode() != WM_NORMAL)
+	if (!hand.exists() || hand.usItem >= MAXITEMS || (!*kind && Item[hand.usItem].usItemClass != IC_GUN) ||
+		merc->attackSelection().weaponMode() != (attached ? WM_ATTACHED_GL : WM_NORMAL))
 	{ refuse("no gun in single-shot mode in the hand"); return; }
+	const TacticalActor* const tank = std::strcmp(foes, "tank") == 0 ? PlaceTank(*merc) : nullptr;
+	if (*foes && !tank) { refuse("no tank"); return; }
+	const bool rocket = attached || Item[hand.usItem].usItemClass == IC_LAUNCHER;
+	const INT16 nearest = rocket ? 6 : 3, farthest = rocket ? 9 : 5;
 	const INT32 origin = merc->position().gridNo();
-	// The free tiles three to five tiles from the enemies, those the team sees
-	// now first, then nearest the merc's own tile.
+	// The free tiles at that distance from the enemies, those the team sees now
+	// first, then nearest the merc's own tile.
 	std::vector<std::pair<INT32, std::pair<INT32, TacticalActor*>>> sites;
 	for (SoldierID id = gTacticalStatus.Team[ENEMY_TEAM].bFirstID; id <= gTacticalStatus.Team[ENEMY_TEAM].bLastID; ++id)
 	{
 		auto* candidate = GetJa2SoldierRepository().resolve(id);
-		if (!candidate || OK_ENEMY_MERC(candidate) == FALSE || candidate->position().level() != 0) continue;
+		if (!candidate || OK_ENEMY_MERC(candidate) == FALSE || candidate->position().level() != 0 ||
+			(tank && candidate != tank)) continue;
 		INT16 x = 0, y = 0;
 		ConvertGridNoToXY(candidate->position().gridNo(), &x, &y);
-		for (INT16 dy = -5; dy <= 5; ++dy)
-			for (INT16 dx = -5; dx <= 5; ++dx)
+		for (INT16 dy = -farthest; dy <= farthest; ++dy)
+			for (INT16 dx = -farthest; dx <= farthest; ++dx)
 			{
 				if (x + dx < 0 || y + dy < 0 || x + dx >= WORLD_COLS || y + dy >= WORLD_ROWS) continue;
 				const INT32 grid = MAPROWCOLTOPOS(y + dy, x + dx);
 				const INT32 steps = PythSpacesAway(grid, candidate->position().gridNo());
-				if (steps < 3 || steps > 5 || (grid != origin && !NewOKDestination(merc, grid, TRUE, 0))) continue;
+				if (steps < nearest || steps > farthest || (grid != origin && !NewOKDestination(merc, grid, TRUE, 0))) continue;
 				const bool seenNow = gbPublicOpplist[OUR_TEAM][candidate->identity().id()] == SEEN_CURRENTLY;
-				sites.push_back({(seenNow ? 0 : 1000) + PythSpacesAway(origin, grid), {grid, candidate}});
+				sites.push_back({(seenNow ? 0 : 1000) + (rocket ? 100 * steps : 0) + PythSpacesAway(origin, grid),
+					{grid, candidate}});
 			}
 	}
 	std::stable_sort(sites.begin(), sites.end(),
@@ -1119,7 +1240,8 @@ void PollShotTrigger()
 		const UINT8 facing = GetDirectionFromGridNo(foe.position().gridNo(), merc);
 		(void)TacticalActorOrientation::setDirection(*merc, facing);
 		(void)TacticalActorOrientation::setDesiredDirection(*merc, facing);
-		HandleSight(merc, SIGHT_LOOK);
+		// Reported to the team, as after a step: both players are shown whom the team sees.
+		HandleSight(merc, SIGHT_LOOK | SIGHT_RADIO);
 		return merc->awareness().opponentKnowledge()[foe.identity().id()] == SEEN_CURRENTLY;
 	};
 	TacticalActor* enemy = nullptr;
@@ -1134,7 +1256,7 @@ void PollShotTrigger()
 		cost = CalcTotalAPsToAttack(merc, foe.position().gridNo(), TRUE, 0);
 		if (cost > 0 && cost <= merc->actionPoints().current()) enemy = &foe;
 	}
-	if (!enemy) { refuse("no tile three to five tiles from an enemy it sees"); return; }
+	if (!enemy) { refuse("no tile at that distance from an enemy it sees"); return; }
 	const TacticalEntityId target = GetJa2TacticalEntityId(*enemy);
 	std::printf("[co-op entry test] shot placed: actor=%u:%u; target=%u:%u; grid=%d; target-grid=%d; distance=%d; "
 		"cost=%d; ap=%d; tried=%zu\n", slot, incarnation, unsigned(target.slot), unsigned(target.incarnation),

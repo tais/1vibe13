@@ -66,6 +66,13 @@ else()
   #   structs -- a real crash class); the known-good POD-prefix sites cast the
   #   pointer to (void*) instead.
   add_compile_options(-Wno-invalid-offsetof)
+  # OBJECTTYPE::exists() answers "no" for a null object, and stock asks it of
+  # attachments that were not found (EnoughAmmo with an empty attached launcher).
+  # An optimizer may take `this` for never null and drop that test, and clang
+  # does for Linux and Windows. Apple's clang keeps it by itself.
+  if(NOT APPLE)
+    add_compile_options(-fno-delete-null-pointer-checks)
+  endif()
 endif()
 
 # whether we are using MSBuild as a generator
@@ -866,7 +873,8 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_test(NAME native_coop_suppression_stance_cost COMMAND native_coop_remote_attack_completion_tests --suppression-stance)
   add_test(NAME native_coop_stance_command COMMAND native_coop_remote_attack_completion_tests --stance-command)
   add_test(NAME native_coop_melee_approach COMMAND native_coop_remote_attack_completion_tests --melee-approach)
-  set_tests_properties(native_coop_remote_attack_completion native_coop_remote_attack_completion_points native_coop_attack_lifecycle native_coop_suppression_stance_cost native_coop_stance_command native_coop_melee_approach PROPERTIES TIMEOUT 30)
+  add_test(NAME native_coop_launch COMMAND native_coop_remote_attack_completion_tests --launch)
+  set_tests_properties(native_coop_remote_attack_completion native_coop_remote_attack_completion_points native_coop_attack_lifecycle native_coop_suppression_stance_cost native_coop_stance_command native_coop_melee_approach native_coop_launch PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_coop_remote_attack_completion_tests)
 
   # Queued medical input uses the shipping controller, replica, private cache and input manager.

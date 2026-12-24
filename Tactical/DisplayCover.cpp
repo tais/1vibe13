@@ -900,7 +900,7 @@ void DisplayRangeToTarget(TacticalActor *pSoldier, INT32 sTargetGridNo)
 				ubApplicableProperties++;
 			}
 			if (wcslen(zOutputString) > 0)
-				ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, zOutputString);
+				ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", zOutputString);
 		}
 	}
 	else
@@ -995,7 +995,7 @@ void DisplayRangeToTarget(TacticalActor *pSoldier, INT32 sTargetGridNo)
 	pSoldier->attackSelection().weapon() = usTempAttackingWeapon;
 
 	//Display the msg
-	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, zOutputString);
+	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", zOutputString);
 
 	//increment the display gun range counter ( just seeing how many times people use it )
 	//gJa25SaveStruct.uiDisplayGunRangeCounter++;

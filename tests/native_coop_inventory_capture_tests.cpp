@@ -84,6 +84,7 @@ void CheckHandActionCursor()
 	make(rifle, IC_GUN, TARGETCURS);
 	make(throwingKnife, IC_THROWING_KNIFE, TARGETCURS);
 	make(rocket, IC_LAUNCHER, TARGETCURS);
+	Item[rocket].usItemFlag = ITEM_rocketlauncher;
 	make(launcher, IC_LAUNCHER, TRAJECTORYCURS);
 	make(grenade, IC_GRENADE, TOSSCURS);
 	make(thrown, IC_THROWN, TOSSCURS);
@@ -106,9 +107,9 @@ void CheckHandActionCursor()
 		"an attached launcher or underbarrel gun fires through the gun's cursor");
 	CHECK(FullEngineCoopClientHandActionKind(rifle, WM_ATTACHED_BAYONET) == 0,
 		"a bayonet has no co-op cursor (stock's knife, but co-op stabs only with a blade in hand)");
-	CHECK(FullEngineCoopClientHandActionKind(throwingKnife, WM_NORMAL) == 0 &&
-		FullEngineCoopClientHandActionKind(rocket, WM_NORMAL) == 0,
-		"a throwing knife and a rocket launcher (stock's target cursor) have no co-op action yet");
+	CHECK(FullEngineCoopClientHandActionKind(throwingKnife, WM_NORMAL) == 1 &&
+		FullEngineCoopClientHandActionKind(rocket, WM_NORMAL) == 1,
+		"a throwing knife and a rocket launcher are stock's target cursor, like a gun");
 	CHECK(FullEngineCoopClientHandActionKind(launcher, WM_NORMAL) == 3 &&
 		FullEngineCoopClientHandActionKind(grenade, WM_NORMAL) == 3 &&
 		FullEngineCoopClientHandActionKind(thrown, WM_NORMAL) == 3,

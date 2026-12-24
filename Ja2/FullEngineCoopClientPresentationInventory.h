@@ -236,9 +236,9 @@ bool FullEngineCoopClientItemCursorGraphic(std::uint16_t item, std::uint32_t& vi
 bool FullEngineCoopClientItemIsGun(std::uint16_t item) noexcept;
 // Stock's action cursor for the hand item in the weapon mode
 // (GetActionModeCursor: the mode, then Item[].ubCursor), as far as a co-op
-// action takes it: 1 the gun's target cursor, 2 a blade's or a fist's, 3 a
-// toss or a trajectory launcher, 4 first aid, 0 none (throwing knives, rocket
-// launchers, a bayonet, special items).
+// action takes it: 1 the target cursor of a gun, a throwing knife or a rocket
+// launcher, 2 a blade's or a fist's, 3 a toss or a trajectory launcher, 4 first
+// aid, 0 none (a bayonet, special items).
 std::uint8_t FullEngineCoopClientHandActionKind(std::uint16_t item, std::uint8_t weaponMode) noexcept;
 
 // Implemented by the passive screen, which owns/synchronizes the controller.

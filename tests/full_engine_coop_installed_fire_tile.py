@@ -7,6 +7,11 @@ enemy through the shipping controller (F, a click on the tile, Enter). The
 server runs the stock fire sequence at that location; the attack tracker
 holds the receipt until the shot is fired, and both clients show the rounds
 spent. Controller input, not physical OS input or painted pixels.
+
+--weapon fires a rocket launcher or throws a knife at the tile instead: the host
+puts it in the merc's hand and the merc near an enemy first (as the fire-preview
+probe does); afterwards the weapon is spent as stock spends it. `attached` is a gun
+with a loaded grenade launcher attached and chosen, which is empty afterwards.
 """
 import argparse
 import json
@@ -14,8 +19,10 @@ from pathlib import Path
 import time
 
 from full_engine_coop_installed_battle_resume import prepare_run, start_new_battle, wait_for_player_turn
+from full_engine_coop_installed_fire_preview import drawn_at, given_weapon, place_shot, wait_spent
 from full_engine_coop_installed_movement import _states, _actor
-from full_engine_coop_installed_process_smoke import ProcessSupervisor, SmokeFailure, process_environment
+from full_engine_coop_installed_process_smoke import (ProcessSupervisor, SmokeFailure, log_text, process_environment,
+                                                      wait_for_marker)
 
 ROOT = Path(__file__).resolve().parents[1]
 APPLIED, TERMINAL_REFUSALS = 3, (2, 4, 5)
@@ -28,15 +35,16 @@ def parse_arguments(argv=None):
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
     parser.add_argument("--timeout-seconds", type=float, default=300)
+    parser.add_argument("--weapon", choices=("knife", "rocket", "loaded", "attached"), help="this instead of the gun (seeded)")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
     return args
 
 
-def shooters_and_tiles(state, columns):
+def shooters_and_tiles(state, columns, only=None):
     """(distance, shooter, tile) nearest first: an owned merc with a loaded gun
-    and an empty tile beside a living enemy."""
+    (or the merc `only`) and an empty tile beside a living enemy."""
     occupied = {actor["grid"] for actor in state["actors"] if actor["active"] and actor["in_sector"]}
     enemies = [actor for actor in state["actors"]
                if actor["active"] and actor["in_sector"] and actor["hostile"] and actor["life"] > 0]
@@ -44,7 +52,9 @@ def shooters_and_tiles(state, columns):
     found = []
     for merc in state["actors"]:
         identity = (merc["slot"], merc["inc"])
-        if identity not in assigned or merc["life"] <= 0 or merc["primary"]["ammo_count"] <= 0:
+        if identity not in assigned or merc["life"] <= 0:
+            continue
+        if identity != only if only else merc["primary"]["ammo_count"] <= 0:
             continue
         for enemy in enemies:
             row, column = divmod(enemy["grid"], columns)
@@ -65,7 +75,7 @@ def main(argv=None):
     installed = args.installed_data_root.resolve(strict=True)
     run = prepare_run(installed, "ja2-coop-fire-tile-", ("server", "client-a", "client-b"))
     print(f"Installed fire-at-tile logs: {run}", flush=True)
-    evidence = {"qualification_scope": "starter_battle_shot_at_tile", "seeded_native_fixture": False,
+    evidence = {"qualification_scope": "starter_battle_shot_at_tile", "seeded_native_fixture": args.weapon is not None,
                 "physical_input_verified": False, "paint_verified": False, "passed": False, "attempts": []}
     supervisor = ProcessSupervisor()
     environment = process_environment()
@@ -75,15 +85,24 @@ def main(argv=None):
         server, clients, states = start_new_battle(supervisor, fixture, client_exe, run, environment, timeout)
         probes, guard, states = wait_for_player_turn(clients, server, timeout)
         deadline = time.monotonic() + timeout
-        shot = None
+        shot = merc = None
+        if args.weapon:
+            merc = tuple(states[0]["assigned"][0])
+            placed = evidence["placement"] = place_shot(server, run, merc, [args.weapon], timeout)
+            weapon = evidence["weapon"] = given_weapon(log_text(server), merc)
+            while any(drawn_at(state, merc) != placed["grid"] or drawn_at(state, placed["target"]) is None
+                      for state in _states(probes, deadline, guard)):
+                if time.monotonic() >= deadline:
+                    raise SmokeFailure(f"the clients never showed merc {merc} on grid {placed['grid']}")
+                time.sleep(0.2)
         while time.monotonic() < deadline and len(evidence["attempts"]) < 12 and not shot:
             states = _states(probes, deadline, guard)
             if any(state["outstanding"] for state in states):
                 time.sleep(0.2)
                 continue
             owner = 0
-            options = shooters_and_tiles(states[owner], states[owner]["columns"])
-            if not options:
+            options = shooters_and_tiles(states[owner], states[owner]["columns"], merc)
+            if not options and not merc:
                 owner = 1
                 options = shooters_and_tiles(states[owner], states[owner]["columns"])
             if not options:
@@ -112,7 +131,7 @@ def main(argv=None):
         if not shot:
             raise SmokeFailure(f"no shot at a tile was applied: {evidence['attempts']}")
         shooter = tuple(shot["shooter"])
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and not args.weapon:
             states = _states(probes, deadline, guard)
             after = [_actor(state, shooter)["primary"]["ammo_count"] for state in states]
             if after[0] == after[1] and after[0] < shot["ammo_before"][0]:
@@ -120,13 +139,18 @@ def main(argv=None):
                 break
             time.sleep(0.2)
         else:
-            raise SmokeFailure(f"both clients never showed the rounds spent: {shot['ammo_before']} -> {after}")
+            if not args.weapon:
+                raise SmokeFailure(f"both clients never showed the rounds spent: {shot['ammo_before']} -> {after}")
+            evidence["afterwards"] = wait_spent(weapon, probes, 0, shooter, deadline, guard)
+            if args.weapon == "attached":
+                wait_for_marker(server, "[co-op entry test] the attached launcher is empty", 20)
         evidence["shot"] = shot
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
-        print(f"PASS: merc {shooter[0]}:{shooter[1]} fired at tile {shot['tile']}; rounds "
-              f"{shot['ammo_before'][0]} -> {shot['ammo_after'][0]} on both clients.", flush=True)
+        spent = (f"the weapon ({args.weapon}) is spent as in stock" if args.weapon else
+                 f"rounds {shot['ammo_before'][0]} -> {shot['ammo_after'][0]} on both clients")
+        print(f"PASS: merc {shooter[0]}:{shooter[1]} fired at tile {shot['tile']}; {spent}.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

@@ -6074,13 +6074,13 @@ void recieveCHATMSG(SdlNetMessage* rpcParameters)
 		if (client_teams[cmsg->client_num-1] == TEAM)
 		{
 			// only display on an ally client
-			ChatLogMessage( CHAT_FONT_COLOR, MSG_CHAT, szChat);
+			ChatLogMessage( CHAT_FONT_COLOR, MSG_CHAT, L"%ls", szChat);
 		}
 	}
 	else
 	{
 		// display to all clients
-		ChatLogMessage( CHAT_FONT_COLOR, MSG_CHAT, szChat);
+		ChatLogMessage( CHAT_FONT_COLOR, MSG_CHAT, L"%ls", szChat);
 	}
 }
 
@@ -6634,7 +6634,7 @@ void connect_client ( void )
 		
 		CHAR16 tmpMessage[512];
 		swprintf( tmpMessage, MPClientMessage[1],serverIP );
-		ScreenMsg( FONT_BEIGE, MSG_MPSYSTEM, tmpMessage); // we are connecting
+		ScreenMsg( FONT_BEIGE, MSG_MPSYSTEM, L"%ls", tmpMessage); // we are connecting
 		SetConnectScreenSubMessageW( tmpMessage );
 
 		client->Connect(serverIP, serverPort);
@@ -6688,13 +6688,13 @@ void client_packet ( void )
 					if (auto_retry && giNumTries > 0)
 					{
 						swprintf( msgString, MPClientMessage[49],giNumTries );
-						ScreenMsg( FONT_LTGREEN, MSG_MPSYSTEM, msgString); // we already tried once, let the user know we are retrying
+						ScreenMsg( FONT_LTGREEN, MSG_MPSYSTEM, L"%ls", msgString); // we already tried once, let the user know we are retrying
 						SetConnectScreenSubMessageW( msgString );
 					}
 					else
 					{
 						swprintf( msgString, MPClientMessage[50],giNumTries );
-						ScreenMsg( FONT_LTGREEN, MSG_MPSYSTEM, msgString); // we already tried once, let the user know we are retrying
+						ScreenMsg( FONT_LTGREEN, MSG_MPSYSTEM, L"%ls", msgString); // we already tried once, let the user know we are retrying
 						SetConnectScreenSubMessageW( msgString );
 					}
 					giNextRetryTime = guiBaseJA2NoPauseClock + 5000; // 5 seconds?

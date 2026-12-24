@@ -58,6 +58,28 @@ class FirePreviewProbeTests(unittest.TestCase):
         self.assertEqual(fire_preview.placement(log, (1, 2)), {"target": [41, 9], "grid": 6000, "target_grid": 6003,
                                                              "distance": 3, "cost": 25, "ap": 90})
         self.assertIsNone(fire_preview.placement(log, (5, 6)))
+
+    def test_another_weapon_is_a_close_shot_and_is_spent_as_stock_does(self):
+        self.assertTrue(fire_preview.parse_arguments(["--weapon", "rocket"]).close_shot)
+        self.assertFalse(fire_preview.parse_arguments([]).close_shot)
+        self.assertTrue(fire_preview.parse_arguments(["--weapon", "loaded", "--tank"]).tank)
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            fire_preview.parse_arguments(["--tank"])
+        log = "[co-op entry test] weapon given: actor=1:2; kind=rocket; item=51; count=1; discarded=919\n"
+        rocket = fire_preview.given_weapon(log, (1, 2))
+        self.assertEqual(rocket, {"kind": "rocket", "item": 51, "count": 1, "discarded": 919})
+        self.assertIsNone(fire_preview.given_weapon(log, (1, 3)))
+
+        def inventory(item, count, *ground):
+            slots = [{"item": 0, "count": 0} for _ in range(55)]
+            slots[fire_preview.HAND] = {"item": item, "count": count}
+            return {"slots": slots, "ground": {"items": [{"summary": {"item": entry}} for entry in ground]}}
+        self.assertTrue(fire_preview.weapon_spent(rocket, inventory(0, 0, 919)))
+        self.assertFalse(fire_preview.weapon_spent(rocket, inventory(0, 0)))
+        self.assertFalse(fire_preview.weapon_spent(rocket, inventory(51, 1, 919)))
+        knives = {"kind": "knife", "item": 38, "count": 3, "discarded": 0}
+        self.assertTrue(fire_preview.weapon_spent(knives, inventory(38, 2)))
+        self.assertFalse(fire_preview.weapon_spent(knives, inventory(38, 3)))
         self.assertIsNone(fire_preview.placement(
             "[co-op entry test] shot placement refused: actor=1:2; not the player's turn\n", (1, 2)))
 

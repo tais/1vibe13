@@ -5582,8 +5582,13 @@ require_ordered_fragments(coop_melee_tracker_source
   "melee = Item[NOTHING].usItemClass == IC_PUNCH;"
   "if (Item[item].usItemClass == IC_BLADE || Item[item].usItemClass == IC_PUNCH)"
   "(!melee && !ammunition)) return false;"
+  "bound->launch_ = !melee && Item[item].usItemClass != IC_GUN;"
+  "if (bound->launch_ && bound->roundCommitted_)"
   "void RecordDedicatedCoopAttackStrike(TacticalActor& actor, std::uint16_t item) noexcept"
   "!bound->melee_ || item != bound->handItem_)"
+  "bound->roundCommitted_ = true;"
+  "void RecordDedicatedCoopAttackLaunch(TacticalActor& actor, std::uint16_t item) noexcept"
+  "bound->melee_ || item != bound->handItem_)"
   "bound->roundCommitted_ = true;")
 require_ordered_fragments(coop_melee_tracker_source
   "A walk-up must own no native chain and strike nothing until it arrives, and a halted walk must end interrupted"
@@ -5602,7 +5607,9 @@ require_ordered_fragments(coop_melee_tracker_source
   "{ bound->failure_ = \"native attack struck before its walk-up arrived\"; return; }")
 file(READ "${SOURCE_ROOT}/Tactical/Weapons.cpp" coop_melee_strike_source)
 require_ordered_fragments(coop_melee_strike_source
-  "The native melee dispatch must report each strike to the attack tracker"
+  "The native attack dispatch must report each launch and strike to the attack tracker"
+  "if ( usItemClass == IC_THROWING_KNIFE || usItemClass == IC_LAUNCHER )"
+  "RecordDedicatedCoopAttackLaunch( *pSoldier, pSoldier->attackSelection().weapon() );"
   "case IC_BLADE:"
   "RecordDedicatedCoopAttackStrike( *pSoldier, pSoldier->attackSelection().weapon() );"
   "UseBlade( pSoldier, sTargetGridNo );"
@@ -5670,7 +5677,7 @@ require_ordered_fragments(coop_unload_server_source
 require_ordered_fragments(coop_traverse_command_source
   "A co-op shot at a tile must keep the aimed shot's gates and the attack tracker"
   "TacticalActor* ResolveAuthoritativeFireAtTile(const AuthoritativeFireAtTileCommand& command) noexcept"
-  "Item[command.expectedHandItem].usItemClass != IC_GUN ||"
+  "!IsDedicatedCoopAimedWeapon(static_cast<std::uint16_t>(command.expectedHandItem)) ||"
   "HandItemWorks(soldier, HANDPOS) == FALSE || EnoughAmmo(soldier, FALSE, HANDPOS) == FALSE ||"
   "command.aimTime > AllowedAimingLevels(soldier, command.targetGrid))"
   "const INT16 actionPointCost = CalcTotalAPsToAttack(soldier, command.targetGrid, TRUE,"
@@ -10812,7 +10819,7 @@ require_ordered_fragments(coop_action_cursor_native_source
   "if (HasItemFlag(item, CAMERA) || HasItemFlag(item, EMPTY_BLOOD_BAG) || HasItemFlag(item, MEDICAL_SPLINT) ||"
   "(hand.ubCursor != AIDCURS && ItemCanBeAppliedToOthers(item)))"
   "switch (hand.ubCursor)"
-  "case TARGETCURS: return hand.usItemClass == IC_GUN ? 1 : 0;"
+  "case TARGETCURS: return IsDedicatedCoopAimedWeapon(item) ? 1 : 0;"
   "case KNIFECURS: return hand.usItemClass == IC_BLADE || hand.usItemClass == IC_PUNCH ? 2 : 0;"
   "case TOSSCURS: return hand.usItemClass == IC_GRENADE || hand.usItemClass == IC_THROWN ? 3 : 0;"
   "case TRAJECTORYCURS: return hand.usItemClass == IC_LAUNCHER ? 3 : 0;"
@@ -19669,7 +19676,7 @@ require_ordered_fragments(dedicated_live_aimed_resolve_slice
   "const OBJECTTYPE& hand = resolvedSoldier->inventory()[HANDPOS]"
   "hand.usItem != command.expectedHandItem"
   "command.expectedHandItem >= MAXITEMS"
-  "Item[command.expectedHandItem].usItemClass != IC_GUN"
+  "!IsDedicatedCoopAimedWeapon(static_cast<std::uint16_t>(command.expectedHandItem))"
   "NoSemiAuto"
   "HandItemWorks(resolvedSoldier, HANDPOS) == FALSE"
   "EnoughAmmo(resolvedSoldier, FALSE, HANDPOS) == FALSE"

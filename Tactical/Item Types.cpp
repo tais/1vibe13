@@ -577,7 +577,7 @@ LBENODE* OBJECTTYPE::GetLBEPointer(unsigned int index)
 		{
 			
 			swprintf(msgTemp, L"> Missing LBENODE for %s!", Item[this->usItem].szItemName);
-			ScreenMsg(FONT_MCOLOR_LTRED, MSG_INTERFACE, msgTemp);
+			ScreenMsg(FONT_MCOLOR_LTRED, MSG_INTERFACE, L"%ls", msgTemp);
 			// mark as no longer active LBE
 			(*this)[index]->data.lbe.bLBE = 0;
 		}
@@ -589,7 +589,7 @@ LBENODE* OBJECTTYPE::GetLBEPointer(unsigned int index)
 		//CHRISL: if the LBEArray is empty, we probably need to force the creation of an entry so that future functions don't crash.
 		
 		swprintf(msgTemp, L"Reinit LBEArray!");
-		ScreenMsg(FONT_MCOLOR_LTRED, MSG_INTERFACE, msgTemp);
+		ScreenMsg(FONT_MCOLOR_LTRED, MSG_INTERFACE, L"%ls", msgTemp);
 
 		LBEArray.resize(1);
 		return &(*LBEArray.begin());

@@ -1625,7 +1625,7 @@ void EndLoadScreen( )
 		swprintf( str, L"%c%d_b%d ENTER SECTOR TIME:  %d.%02d seconds.",
 				  'A' + gWorldSectorY - 1, gWorldSectorX, gbWorldSectorZ, uiSeconds, uiHundreths );
 	}
-	ScreenMsg( FONT_YELLOW, MSG_TESTVERSION, str );
+	ScreenMsg( FONT_YELLOW, MSG_TESTVERSION, L"%ls", str );
 	sgp::Logger_ID time_log_id = sgp::Logger::instance( ).createLogger( );
 	sgp::Logger::instance( ).connectFile( time_log_id, L"TimeResults.txt", true, sgp::Logger::FLUSH_ON_ENDL );
 	sgp::Logger::LogInstance timeResults = SGP_LOG( time_log_id );

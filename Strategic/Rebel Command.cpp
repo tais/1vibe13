@@ -4979,7 +4979,7 @@ void HandleStrategicEvent(const UINT32 eventParam)
 
 				swprintf(msgBoxText, szRebelCommandText[RCT_MISSION_SUCCESS], szRebelCommandAgentMissionsText[evt1.missionId * 2]);
 				swprintf(screenMsgText, szRebelCommandText[RCT_MISSION_SUCCESS], szRebelCommandAgentMissionsText[evt1.missionId * 2]);
-				ScreenMsg(FONT_MCOLOR_LTGREEN, MSG_INTERFACE, screenMsgText);
+				ScreenMsg(FONT_MCOLOR_LTGREEN, MSG_INTERFACE, L"%ls", screenMsgText);
 			}
 		}
 		else
@@ -5002,7 +5002,7 @@ void HandleStrategicEvent(const UINT32 eventParam)
 			MissionFailed_MercNoLongerOnTeam:
 			swprintf(msgBoxText, szRebelCommandText[RCT_MISSION_FAILURE], szRebelCommandAgentMissionsText[evt1.missionId * 2]);
 			swprintf(screenMsgText, szRebelCommandText[RCT_MISSION_FAILURE], szRebelCommandAgentMissionsText[evt1.missionId * 2]);
-			ScreenMsg(FONT_MCOLOR_RED, MSG_INTERFACE, screenMsgText);
+			ScreenMsg(FONT_MCOLOR_RED, MSG_INTERFACE, L"%ls", screenMsgText);
 			StopTimeCompression();
 		}
 
@@ -5029,7 +5029,7 @@ void HandleStrategicEvent(const UINT32 eventParam)
 		missionMap.erase(static_cast<RebelCommandAgentMissions>(evt2.missionId));
 		swprintf(msgBoxText, szRebelCommandText[RCT_MISSION_EXPIRED], szRebelCommandAgentMissionsText[evt2.missionId * 2]);
 		swprintf(screenMsgText, szRebelCommandText[RCT_MISSION_EXPIRED], szRebelCommandAgentMissionsText[evt2.missionId * 2]);
-		ScreenMsg(FONT_MCOLOR_RED, MSG_INTERFACE, screenMsgText);
+		ScreenMsg(FONT_MCOLOR_RED, MSG_INTERFACE, L"%ls", screenMsgText);
 		StopTimeCompression();
 	}
 

@@ -11551,7 +11551,7 @@ static int l_SetScreenMsg(lua_State* L)
 		MultiByteToWideChar(CP_UTF8, 0, str, -1, w_str, sizeof(w_str) / sizeof(w_str[0]));
 		w_str[sizeof(w_str) / sizeof(w_str[0]) - 1] = '\0';
 
-		ScreenMsg(usColor, MSG_INTERFACE, w_str);
+		ScreenMsg(usColor, MSG_INTERFACE, L"%ls", w_str);
 	}
 
 	return 0;

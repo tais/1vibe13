@@ -1218,7 +1218,7 @@ void HandleDialogue( )
 				// tell player about stat increase
 				BuildStatChangeString( wTempString,
 					pSoldier->identity().name(), increased, points, stat );
-				ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, wTempString );
+				ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", wTempString );
 			}
 		}
 		else if( uiSpecialEventFlags & DIALOGUE_SPECIAL_EVENT_UNSET_ARRIVES_FLAG )

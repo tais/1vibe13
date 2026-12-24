@@ -1825,12 +1825,12 @@ void HandleEquipmentLeftInOmerta( UINT32 uiSlotIndex )
 		if ( guiLeaveListOwnerProfileId[ uiSlotIndex ] != NO_PROFILE )
 		{
 			swprintf( sString, pLeftEquipmentString[ 0 ], gMercProfiles[ guiLeaveListOwnerProfileId[ uiSlotIndex ] ].zNickname );
-			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, sString);
+			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", sString);
 		}
 		else
 		{
 			swprintf( sString, L"A departing merc has left their equipment in Omerta." );
-			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, sString);
+			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", sString);
 		}
 	}
 
@@ -1868,12 +1868,12 @@ void HandleEquipmentLeftInDrassen( UINT32 uiSlotIndex )
 		if ( guiLeaveListOwnerProfileId[ uiSlotIndex ] != NO_PROFILE )
 		{
 			swprintf( sString, pLeftEquipmentString[ 1 ], gMercProfiles[ guiLeaveListOwnerProfileId[ uiSlotIndex ] ].zNickname );
-			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, sString);
+			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", sString);
 		}
 		else
 		{
 			swprintf( sString, L"A departing merc has left their equipment in Drassen." );
-			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, sString);
+			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", sString);
 		}
 	}
 
@@ -6674,7 +6674,7 @@ void NotifyPlayerOfInvasionByEnemyForces( INT16 sSectorX, INT16 sSectorY, INT8 b
 		GetShortSectorString( sSectorX, sSectorY, sStringA );
 
 		swprintf( sString, pMapErrorString[ 24 ], sStringA );
-		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, sString );
+		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", sString );
 	}
 }
 

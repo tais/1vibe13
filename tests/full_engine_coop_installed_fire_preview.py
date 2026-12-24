@@ -20,6 +20,13 @@ The starter battle's enemies stand beyond the guns' range, so the untouched
 run's chance is 0. With --close-shot the test host first puts the selected
 merc three to five tiles from an enemy it then sees (a seeded placement);
 the run then requires a chance above 0 and a bar with pixels in it.
+
+--weapon does the same with another weapon stock aims like a gun, which the host
+puts in the merc's hand first: `knife` three throwing knives, `rocket` a rocket
+launcher of one shot and `loaded` one with a rocket in it, both six to nine tiles
+away. After the shot one knife is gone, the first launcher lies empty at the
+merc's feet and the second is empty in the hand; then the merc's turn goes on.
+With --tank the enemy is a tank of the queen's, put there first.
 """
 import argparse
 import json
@@ -31,6 +38,7 @@ from full_engine_coop_installed_battle_resume import prepare_run, start_new_batt
 from full_engine_coop_installed_cursor import TARGET, WALK, click, cursor_reply, mouse_at, wait_cursor, wheel
 from full_engine_coop_installed_move_preview import MOVE_NUMBER_POINT, flash_color, shown_number
 from full_engine_coop_installed_hover import actor_screen, centre, hover
+from full_engine_coop_installed_inventory import HAND, _inventories
 from full_engine_coop_installed_movement import _actor, _states
 from full_engine_coop_installed_process_smoke import (
     ProcessSupervisor, SmokeFailure, log_text, process_environment, wait_for_marker,
@@ -44,6 +52,8 @@ APPLIED, TERMINAL_REFUSALS = 3, (2, 4, 5)
 TARGET_BOX, BAR_LEFT, BAR_TOP, BAR_INTERIOR = [17, 17, 35, 35], 0, 0, 33
 PLACED = re.compile(r"\[co-op entry test\] shot placed: actor=(\d+):(\d+); target=(\d+):(\d+); grid=(-?\d+); "
                     r"target-grid=(-?\d+); distance=(\d+); cost=(-?\d+); ap=(-?\d+)")
+GIVEN = re.compile(r"\[co-op entry test\] weapon given: actor=(\d+):(\d+); kind=(\w+); item=(\d+); count=(\d+); "
+                   r"discarded=(\d+)")
 
 
 def parse_arguments(argv=None):
@@ -54,7 +64,13 @@ def parse_arguments(argv=None):
     parser.add_argument("--timeout-seconds", type=float, default=300)
     parser.add_argument("--close-shot", action="store_true",
                         help="put the selected merc three to five tiles from a seen enemy first (seeded)")
+    parser.add_argument("--weapon", choices=("knife", "rocket", "loaded"),
+                        help="a close shot with this weapon instead of the gun (seeded)")
+    parser.add_argument("--tank", action="store_true", help="the enemy is a tank (seeded; with --weapon)")
     args = parser.parse_args(argv)
+    if args.tank and not args.weapon:
+        parser.error("--tank needs --weapon")
+    args.close_shot = args.close_shot or args.weapon is not None
     if not 1 <= args.timeout_seconds <= 900:
         parser.error("timeout must be 1..900 seconds")
     return args
@@ -157,6 +173,52 @@ def placement(log, merc):
     return None
 
 
+def place_shot(server, run, merc, words, timeout):
+    """Has the host put `merc` near an enemy for a shot; returns its placement."""
+    trigger = run / "server" / "shot-trigger.request"
+    trigger.write_text(" ".join(map(str, (*merc, *words))) + "\n", encoding="ascii")
+    trigger.rename(run / "server" / "shot-trigger.txt")
+    wait_for_marker(server, "[co-op entry test] shot pla", timeout)
+    placed = placement(log_text(server), merc)
+    if not placed:
+        raise SmokeFailure(f"the host could not put merc {merc} near an enemy for the shot")
+    return placed
+
+
+def wait_spent(weapon, probes, owner, shooter, deadline, guard, within=20):
+    """Waits until the owner's inventory shows the shot; returns the hand and the ground."""
+    until = min(deadline, time.monotonic() + within)
+    while True:
+        shown = _inventories(_states(probes, deadline, guard))[owner][shooter]
+        after = {"hand": shown["slots"][HAND], "ground": shown["ground"]}
+        if weapon and weapon_spent(weapon, shown):
+            return after
+        if time.monotonic() >= until:
+            raise SmokeFailure(f"the weapon is not as stock leaves it after the shot: {weapon}, {after}")
+        time.sleep(0.2)
+
+
+def given_weapon(log, merc):
+    """The weapon the host put in `merc`'s hand, or None."""
+    for match in GIVEN.finditer(log):
+        if (int(match.group(1)), int(match.group(2))) == tuple(merc):
+            return {"kind": match.group(3), "item": int(match.group(4)), "count": int(match.group(5)),
+                    "discarded": int(match.group(6))}
+    return None
+
+
+def weapon_spent(weapon, inventory):
+    """Whether the owner's inventory shows the weapon as stock leaves it after one shot."""
+    hand = inventory["slots"][HAND]
+    held = (hand["item"], hand["count"])
+    if weapon["kind"] == "knife":
+        return held == (weapon["item"], weapon["count"] - 1)
+    if weapon["kind"] in ("loaded", "attached"):
+        return held == (weapon["item"], 1)
+    on_the_ground = [item["summary"]["item"] for item in inventory["ground"]["items"]]
+    return held == (0, 0) and weapon["discarded"] in on_the_ground
+
+
 def drawn_at(state, identity):
     """The grid an actor is drawn on in a client state, or None while it is
     not drawn."""
@@ -256,14 +318,8 @@ def main(argv=None):
         target = None
         if args.close_shot:
             merc = tuple(cursor_reply(owner, guard, deadline)["selected"])
-            trigger = run / "server" / "shot-trigger.request"
-            trigger.write_text(f"{merc[0]} {merc[1]}\n", encoding="ascii")
-            trigger.rename(run / "server" / "shot-trigger.txt")
-            wait_for_marker(server, "[co-op entry test] shot pla", timeout)
-            placed = placement(log_text(server), merc)
-            evidence["placement"] = placed
-            if not placed:
-                raise SmokeFailure(f"the host could not put merc {merc} near an enemy for the shot")
+            words = [*([args.weapon] if args.weapon else []), *(["tank"] if args.tank else [])]
+            placed = evidence["placement"] = place_shot(server, run, merc, words, timeout)
             target = tuple(placed["target"])
             # Both clients show the merc on its new tile and the enemy it sees.
             while time.monotonic() < deadline:
@@ -319,6 +375,7 @@ def main(argv=None):
         if available != before:
             raise SmokeFailure(f"the preview counts {available} points, the merc has {before}")
         previous = (state[0].get("receipt") or {}).get("command", 0)
+        life = evidence["target_life"] = [_actor(state[0], target)["life"]]
         click(owner, guard, deadline, *point, "LEFT")
         receipt = None
         while time.monotonic() < deadline and receipt is None:
@@ -336,6 +393,11 @@ def main(argv=None):
             raise SmokeFailure(f"the merc's points never settled below {before} on both clients after the shot")
         if after != before - cost:
             raise SmokeFailure(f"the shot cost {before - after} points, the preview said {cost}")
+        if args.weapon:
+            weapon = evidence["weapon"] = given_weapon(log_text(server), shooter)
+            evidence["afterwards"] = wait_spent(weapon, probes, 0, shooter, deadline, guard)
+        life.extend(actor["life"] for actor in _states(probes, deadline, guard)[0]["actors"]
+                    if (actor["slot"], actor["inc"]) == target)
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
@@ -347,7 +409,8 @@ def main(argv=None):
               f"server's preview ({aims}, of {available}); the target cursor carried the cost {cost} "
               f"centred and a chance bar settled at {bar['value']} for {bar['chance']}% ({bar['fill']} of "
               f"{bar['interior']} pixels), none off the enemy; a left-click fired at aim {answered['aim']} and "
-              f"both clients show {before} -> {after} points.", flush=True)
+              f"both clients show {before} -> {after} points. The {'tank' if args.tank else 'enemy'}'s health: "
+              f"{' -> '.join(map(str, life))}.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

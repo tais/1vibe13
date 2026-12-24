@@ -964,7 +964,7 @@ bool TacticalActorEquipment::switchWeapon(
 			ScreenMsg(
 				FONT_MCOLOR_LTYELLOW,
 				MSG_INTERFACE,
-				output);
+				L"%ls", output);
 			return finish(false);
 		}
 

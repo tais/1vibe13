@@ -4673,8 +4673,8 @@ still pass with the relaxed gate.
   stock turning and raise costs) and `FireWeapon` launches the grenade; a
   mortar keeps its stock room check (`ITEM_HANDLE_NOROOM` discards). No wire
   change: the client's H already submits the hand item at a tile.
-- Not yet: rocket launchers (aimed at a target, not a tile), and plain guns
-  fired at a tile (suppression).
+- Rocket launchers are aimed like a gun, at a target or a tile (see "Rocket
+  launchers and throwing knives").
 
 Installed evidence (`full_engine_coop_installed_grenade.py --launcher`): in the
 untouched starter battle the test host loads a game-data grenade launcher with
@@ -9813,10 +9813,11 @@ in `Ja2/FullEngineCoopClientPresentationInventoryNative.cpp`):
   punch cursor for a blade or fist, the toss cursor for a grenade or thrown
   item, the trajectory cursor for a launcher (a grenade launcher or mortar;
   both are the throw command's two kinds), the aid cursor for a medical kit.
+- A throwing knife and a rocket launcher have the gun's target cursor, as in
+  stock (since "Rocket launchers and throwing knives").
 - No cursor where stock's cursor leads to an action co-op does not have yet:
-  a throwing knife and a rocket launcher (stock's target cursor, but a throw
-  or a launch, not gunfire), a camera, a blood bag, a splint, an item stock
-  applies to others (drugs, canteens, gas masks, camouflage, clothes, bombs).
+  a camera, a blood bag, a splint, an item stock applies to others (drugs,
+  canteens, gas masks, camouflage, clothes, bombs).
 - The Shift+right-click unload (11.18) asks its own question, stock's
   `IC_GUN` (`FullEngineCoopClientItemIsGun`).
 
@@ -9884,8 +9885,6 @@ Negative controls:
   ground-only throw each failed their test.
 
 Left:
-- Throwing knives and rocket launchers have no co-op action (an aimed throw,
-  a launch at a target).
 - Stock's red throw cursor (`CURSOR_BAD_THROW`: out of range or no path) and
   the throw's arc need the server's throw preview (10.11).
 - Stock's other action cursors (bomb, wire cutters, handcuffs, camera,
@@ -14212,3 +14211,31 @@ end. The players answer what they are asked. It found three things on its first 
 
 Without that money the campaign stands still on the eighth day, and that is stock: the unpaid militia go home, the
 contracts end, and with nobody on the team stock refuses to run the clock.
+
+### Rocket launchers and throwing knives
+
+The players could aim and fire only guns. A LAW or an RPG did nothing in co-op, so no merc could hurt a tank with one, and
+throwing knives stayed in the pocket. Stock aims both with the gun's cursor and sends them through the same shot, and so does
+co-op now (`IsDedicatedCoopAimedWeapon`): at an enemy or at a tile, with stock's chance, points and aim levels. A grenade
+launcher or a mortar is still thrown.
+
+A gun is still in the hand after the shot. A knife is not, and a launcher of one shot lies on the ground as an empty tube, so
+the server's record of the attack takes the launch itself as the proof that it happened (`RecordDedicatedCoopAttackLaunch`).
+A launch that never came is still an interrupted attack.
+
+Tests: `native_coop_launch`, `native_coop_inventory_capture`. Installed, each through the shipping client:
+- `full_engine_coop_installed_fire_preview.py --weapon knife|rocket|loaded`: the cost and chance at the cursor, the shot,
+  the same points on both clients, and the weapon spent as in stock (one knife fewer; the empty tube on the ground; the
+  launcher in the hand without its rocket).
+- The same with `--tank`: a tank placed before the merc loses 45 of its 100 health to an RPG and 35 to a LAW.
+- `full_engine_coop_installed_fire_tile.py --weapon rocket|knife|attached`: at a tile beside an enemy. `attached` is a gun
+  with a grenade launcher attached and chosen. Such a shot used to end as one that never came, because the gun's own rounds
+  are not used.
+
+Stock asks an attachment it did not find whether it exists (`OBJECTTYPE::exists()` on a null pointer), for instance with an
+empty attached launcher; eleven places rely on it. Clang for Linux and Windows takes that test out, which leaves a read of
+address 2, in single player too. That was found in the compiled code, not in a crash report. The build keeps the test now
+(`-fno-delete-null-pointer-checks`); Apple's compiler always did. Test: `native_coop_launch`.
+
+The merc with the launcher is made a good shot for these runs: stock takes 25 off the chance of anyone untrained with it,
+which left the starter merc none at night.

@@ -38,6 +38,7 @@ private:
 	friend void CompleteDedicatedCoopAttack(TacticalActor&) noexcept;
 	friend void RecordDedicatedCoopAttackAmmunitionUse(TacticalActor&, std::uint16_t) noexcept;
 	friend void RecordDedicatedCoopAttackStrike(TacticalActor&, std::uint16_t) noexcept;
+	friend void RecordDedicatedCoopAttackLaunch(TacticalActor&, std::uint16_t) noexcept;
 	friend bool DedicatedCoopAttackPending() noexcept;
 	friend bool ObserveDedicatedCoopAttackAtRest() noexcept;
 	friend TacticalEntityId SettleDedicatedCoopStalledAttack() noexcept;
@@ -52,6 +53,7 @@ private:
 	std::uint16_t ammunition_ = 0;
 	bool roundCommitted_ = false; // a round fired or, in melee, the strike resolved
 	bool melee_ = false;
+	bool launch_ = false; // a throwing knife or a rocket: it leaves the hand
 	// A stab or punch at a distant target walks first (stock's pending strike):
 	// the attack is the merc's until the walk ends, but no native chain is yet.
 	bool approaching_ = false;
@@ -67,6 +69,9 @@ private:
 	const char* failure_ = nullptr;
 };
 
+// What stock aims at a target with its target cursor: a gun, a throwing knife or
+// a rocket launcher. A grenade launcher or mortar is a throw instead.
+bool IsDedicatedCoopAimedWeapon(std::uint16_t item) noexcept;
 bool BindDedicatedCoopAttackState(DedicatedCoopAttackState&) noexcept;
 void UnbindDedicatedCoopAttackState(DedicatedCoopAttackState&) noexcept;
 bool DedicatedCoopAttackPending() noexcept;
@@ -120,6 +125,9 @@ void RecordDedicatedCoopAttackAmmunitionUse(TacticalActor& actor, std::uint16_t 
 // Called by the native melee dispatch (FireWeapon) as a stab or punch resolves.
 // This observes the strike; it does not claim a hit.
 void RecordDedicatedCoopAttackStrike(TacticalActor& actor, std::uint16_t item) noexcept;
+// Called by the same dispatch as a throwing knife, a rocket or an attached
+// launcher's grenade goes: afterwards the hand can be empty or hold another item.
+void RecordDedicatedCoopAttackLaunch(TacticalActor& actor, std::uint16_t item) noexcept;
 DedicatedCoopAttackOutcome CaptureDedicatedCoopAttackOutcome(
 	std::uint64_t sequence, std::uint64_t world, TacticalEntityId actor) noexcept;
 bool ReleaseDedicatedCoopAttack(

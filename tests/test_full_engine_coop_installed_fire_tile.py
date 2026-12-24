@@ -21,6 +21,11 @@ class FireTileProbeTests(unittest.TestCase):
         options = fire_tile.shooters_and_tiles(state, 10)
         self.assertEqual(options[0][1:], ((2, 1), 204))
 
+    def test_the_merc_who_was_given_a_weapon_shoots_without_ammunition(self):
+        state = {"assigned": [[1, 1], [2, 1]],
+                 "actors": [actor(1, 100, ammo=0), actor(2, 206), actor(9, 205, hostile=True)]}
+        self.assertEqual([option[1:] for option in fire_tile.shooters_and_tiles(state, 10, (1, 1))], [((1, 1), 204)])
+
 
 if __name__ == "__main__":
     unittest.main()

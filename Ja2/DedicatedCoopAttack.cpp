@@ -16,8 +16,9 @@ TacticalEntityId chainStarter;
 // A walk-up that has not arrived after this many committed frames (two
 // minutes at the default 60 frames a second) has stalled.
 constexpr std::uint32_t ApproachFrameLimit = 7200;
-// A gun (with its rounds) or a melee weapon: a blade, a punching item or an
-// empty hand, which punches (item NOTHING is of the punch class).
+// A gun (with its rounds), a melee weapon: a blade, a punching item or an empty
+// hand, which punches (item NOTHING is of the punch class); or throwing knives
+// (with how many) or a rocket launcher.
 bool NativeWeapon(const TacticalActor& actor, std::uint16_t& item,
 	std::uint16_t& ammunition, bool& melee) noexcept
 {
@@ -30,8 +31,14 @@ bool NativeWeapon(const TacticalActor& actor, std::uint16_t& item,
 		melee = Item[NOTHING].usItemClass == IC_PUNCH;
 		return melee;
 	}
-	if (hand.ubNumberOfObjects != 1 || hand.usItem >= MAXITEMS) return false;
+	if (hand.usItem >= MAXITEMS) return false;
 	item = hand.usItem;
+	if (IsDedicatedCoopAimedWeapon(item) && Item[item].usItemClass != IC_GUN)
+	{
+		ammunition = hand.ubNumberOfObjects;
+		return true;
+	}
+	if (hand.ubNumberOfObjects != 1) return false;
 	if (Item[item].usItemClass == IC_BLADE || Item[item].usItemClass == IC_PUNCH)
 		return melee = true;
 	if (Item[item].usItemClass != IC_GUN) return false;
@@ -40,12 +47,20 @@ bool NativeWeapon(const TacticalActor& actor, std::uint16_t& item,
 }
 }
 
+bool IsDedicatedCoopAimedWeapon(std::uint16_t item) noexcept
+{
+	if (item >= MAXITEMS) return false;
+	const UINT32 itemClass = Item[item].usItemClass;
+	return itemClass == IC_GUN || itemClass == IC_THROWING_KNIFE ||
+		(itemClass == IC_LAUNCHER && ItemIsRocketLauncher(item));
+}
+
 DedicatedCoopAttackState::~DedicatedCoopAttackState()
 { UnbindDedicatedCoopAttackState(*this); }
 void DedicatedCoopAttackState::reset() noexcept
 {
 	occupied_ = false; sequence_ = world_ = 0; actor_ = {};
-	handItem_ = ammunition_ = 0; roundCommitted_ = false; melee_ = false;
+	handItem_ = ammunition_ = 0; roundCommitted_ = false; melee_ = launch_ = false;
 	approaching_ = false; approachAction_ = approachDirection_ = 0;
 	approachStrikeGrid_ = 0; approachFrames_ = 0;
 	observedX_ = observedY_ = 0; observedAnimation_ = 0; observedDirection_ = 0;
@@ -82,6 +97,7 @@ bool BeginDedicatedCoopAttack(std::uint64_t sequence, TacticalActor& actor) noex
 	bound->occupied_ = true; bound->sequence_ = sequence;
 	bound->world_ = world.worldGeneration; bound->actor_ = id;
 	bound->handItem_ = item; bound->ammunition_ = ammunition; bound->melee_ = melee;
+	bound->launch_ = !melee && Item[item].usItemClass != IC_GUN;
 	bound->outcome_ = DedicatedCoopAttackOutcome::Pending;
 	return true;
 }
@@ -228,6 +244,12 @@ void CompleteDedicatedCoopAttack(TacticalActor& actor) noexcept
 	if (!ResolveDedicatedCoopAttackOwner(exact) || exact != &actor)
 	{ bound->failure_ = "native attack completed for a different actor"; return; }
 	if (GetJa2PendingTacticalCombatActions() != 0) return;
+	// The knife is gone from the hand, and so is a launcher of one shot.
+	if (bound->launch_ && bound->roundCommitted_)
+	{
+		bound->outcome_ = DedicatedCoopAttackOutcome::Completed;
+		return;
+	}
 	std::uint16_t item = 0, ammunition = 0;
 	bool melee = false;
 	const bool sameWeapon = NativeWeapon(actor, item, ammunition, melee) && melee == bound->melee_ &&
@@ -310,6 +332,16 @@ void RecordDedicatedCoopAttackStrike(TacticalActor& actor, std::uint16_t item) n
 	TacticalActor* exact = nullptr;
 	if (!ResolveDedicatedCoopAttackOwner(exact) || exact != &actor || !bound->melee_ || item != bound->handItem_)
 	{ bound->failure_ = "native attack struck with a different weapon or actor"; return; }
+	bound->roundCommitted_ = true;
+}
+
+void RecordDedicatedCoopAttackLaunch(TacticalActor& actor, std::uint16_t item) noexcept
+{
+	if (!bound || !bound->occupied_ || bound->outcome_ != DedicatedCoopAttackOutcome::Pending ||
+		GetJa2TacticalEntityId(actor) != bound->actor_) return;
+	TacticalActor* exact = nullptr;
+	if (!ResolveDedicatedCoopAttackOwner(exact) || exact != &actor || bound->melee_ || item != bound->handItem_)
+	{ bound->failure_ = "native attack launched a different weapon or actor"; return; }
 	bound->roundCommitted_ = true;
 }
 

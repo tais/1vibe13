@@ -1,4 +1,5 @@
 #include "FullEngineCoopClientPresentationInventory.h"
+#include "DedicatedCoopAttack.h"
 
 #include "Font Control.h"
 #include "Font.h"
@@ -250,9 +251,8 @@ std::uint8_t FullEngineCoopClientHandActionKind(std::uint16_t item, std::uint8_t
 		return 0;
 	switch (hand.ubCursor)
 	{
-		// A gun; a throwing knife or a rocket launcher (an aimed throw or launch)
-		// has no co-op action yet.
-		case TARGETCURS: return hand.usItemClass == IC_GUN ? 1 : 0;
+		// A gun, a throwing knife or a rocket launcher: the aimed shot.
+		case TARGETCURS: return IsDedicatedCoopAimedWeapon(item) ? 1 : 0;
 		case PUNCHCURS:
 		case KNIFECURS: return hand.usItemClass == IC_BLADE || hand.usItemClass == IC_PUNCH ? 2 : 0;
 		// The throw command's two kinds: a tossed grenade or thrown item, and a
