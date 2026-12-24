@@ -83,6 +83,7 @@
 #include "worldman.h"
 #include "soldier tile.h"
 #include "LaptopSave.h"
+#include "finances.h"
 #include "Tactical Save.h"
 #include "mapscreen.h"
 #include "Strategic Town Loyalty.h"
@@ -810,7 +811,7 @@ void PollConversationExperiment()
 	if (last != line) { last = line; std::printf("[co-op talk test] %s\n", line); std::fflush(stdout); }
 }
 
-// Fixture-only (JA2_COOP_ENTRY_MILITIA_ATTACK=held|promoted|defeated, starter-victory
+// Fixture-only (JA2_COOP_ENTRY_MILITIA_ATTACK=held|promoted|defeated|army, starter-victory
 // mode): once the players are back on the worldless map, B9 becomes a player-
 // held wilderness sector that only militia defend and an army group sets out
 // from C9 to attack it. The ordinary clock and arrival rules do the rest.
@@ -3410,7 +3411,7 @@ void PollMilitiaAttackSeed()
 	if (mercsCaptured && GetWorldDay() < STARTDAY_ALLOW_PLAYER_CAPTURE_FOR_RESCUE) return;
 	seeded = true;
 	// promoted: the held battle fought by green militia, whose kills earn the
-	// stock "militia promoted" box on the map.
+	// stock "militia promoted" box on the map. Twelve of them may lose it.
 	const bool promoted = std::strcmp(mode, "promoted") == 0;
 	const bool held = promoted || whileLoaded || mercsHeld || std::strcmp(mode, "held") == 0;
 	// town-defeated: Omerta (A10, a town) instead of wilderness B9, attacked from A11.
@@ -3418,7 +3419,10 @@ void PollMilitiaAttackSeed()
 	// call the strategic AI uses (no militia, no attacker).
 	const bool taken = std::strcmp(mode, "town-taken") == 0;
 	const bool town = taken || std::strcmp(mode, "town-defeated") == 0;
-	if (!held && !town && !mercs && std::strcmp(mode, "defeated") != 0) { Finish(false, "unknown militia attack mode"); return; }
+	// army: more attackers than a loaded sector has places for (64). An army group is
+	// twenty at most, so four more wait where the attackers come from.
+	const bool army = std::strcmp(mode, "army") == 0;
+	if (!held && !town && !mercs && !army && std::strcmp(mode, "defeated") != 0) { Finish(false, "unknown militia attack mode"); return; }
 	const UINT8 targetX = town ? 10 : 9, targetY = town ? 1 : 2, fromX = town ? 11 : 9, fromY = town ? 1 : 3;
 	for (const auto sector : {SECTOR(targetX, targetY), SECTOR(fromX, fromY)})
 	{
@@ -3470,8 +3474,10 @@ void PollMilitiaAttackSeed()
 			return;
 		}
 	}
-	if (held || !mercs) StrategicAddMilitiaToSector(targetX, targetY, held && !promoted ? ELITE_MILITIA : GREEN_MILITIA, held ? 12 : 1);
-	GROUP* attacker = CreateNewEnemyGroupDepartingFromSector(SECTOR(fromX, fromY), 0, held ? 3 : 0, held ? 0 : 8, 0, 0, 0);
+	if (held || !mercs) StrategicAddMilitiaToSector(targetX, targetY, held && !promoted ? ELITE_MILITIA : GREEN_MILITIA, promoted ? 20 : held ? 12 : 1);
+	GROUP* attacker = CreateNewEnemyGroupDepartingFromSector(SECTOR(fromX, fromY), 0, held ? 3 : 0, army ? 20 : held ? 0 : 8, 0, 0, 0);
+	for (int more = 0; army && more < 4; ++more)
+		if (!CreateNewEnemyGroupDepartingFromSector(SECTOR(fromX, fromY), 0, 0, 20, 0, 0, 0)) attacker = nullptr;
 	if (!attacker) { Finish(false, "fixture militia attacker creation failed"); return; }
 	MoveSAIGroupToSector(&attacker, SECTOR(targetX, targetY), DIRECT, ASSAULT);
 	if (!attacker || attacker->ubNextX != targetX || attacker->ubNextY != targetY)
@@ -3518,6 +3524,11 @@ void PollMilitiaAttackSeed()
 //   beset        on the map, a garrison of six and two army groups of five
 //                soldiers and five elites stand in the squad's own sector, as
 //                if they had come while nobody looked.
+//   country N    on the map, every town but Tixa, Orta and Meduna and the SAM sites
+//                D15, I8 and D2 become the players' through stock's own change of
+//                control, with N militia in each sector, and the creature quest
+//                begins; a sector where a patrol stands is left as it is. Five million
+//                dollars pay the militia and the contracts for weeks.
 // Looked at again while the campaign is busy.
 void PollScenarioTrigger()
 {
@@ -3531,9 +3542,9 @@ void PollScenarioTrigger()
 	input.close();
 	const bool doctor = what == "doctor", faint = what == "faint", beset = what == "beset", visit = what == "visit";
 	const bool contracts = what == "contracts", items = what == "items", quits = what == "quits", clock = what == "clock";
-	const bool infest = what == "infest";
+	const bool infest = what == "infest", country = what == "country";
 	// Contracts end and people quit in a loaded quiet sector as well.
-	const bool onMap = doctor || faint || beset || visit || clock || ((contracts || items || quits || infest) && !IsJa2TacticalWorldLoaded());
+	const bool onMap = doctor || faint || beset || visit || clock || country || ((contracts || items || quits || infest) && !IsJa2TacticalWorldLoaded());
 	if (DedicatedCoopArrivalDecisionPending() || DedicatedCoopBattleNoticePending()) return;
 	if (onMap ? IsJa2TacticalWorldLoaded() || GetCurrentScreen() != MAP_SCREEN || IsHeadlessPreBattleActive()
 			: !IsJa2TacticalWorldLoaded() || GetCurrentScreen() != GAME_SCREEN || GetJa2PendingTacticalCombatActions() != 0) return;
@@ -3594,6 +3605,30 @@ void PollScenarioTrigger()
 		WarpGameTime(((late + day - now % day) % day) * NUM_SEC_IN_MIN, WARPTIME_PROCESS_EVENTS_NORMALLY);
 		std::printf("[co-op entry test] scenario %u: clock %u:%02u\n", consumed, unsigned(GetWorldTotalMin() % day / 60),
 			unsigned(GetWorldTotalMin() % 60));
+		std::fflush(stdout);
+		return;
+	}
+	if (country)
+	{
+		unsigned held = 0, refused = 0;
+		for (INT16 y = 1; y <= 16; ++y)
+			for (INT16 x = 1; x <= 16; ++x)
+			{
+				const UINT8 town = GetTownIdForSector(x, y);
+				const bool sam = (x == 15 && y == 4) || (x == 8 && y == 9) || (x == 2 && y == 4);
+				if (!sam && (town < FIRST_TOWN || town >= NUM_TOWNS || town == TIXA || town == ORTA || town == MEDUNA)) continue;
+				auto& sector = SectorInfo[SECTOR(x, y)];
+				sector.ubNumElites = sector.ubNumTroops = sector.ubNumAdmins = sector.ubNumTanks = sector.ubNumJeeps = sector.ubNumRobots = 0;
+				if (StrategicMap[CALCULATE_STRATEGIC_INDEX(x, y)].fEnemyControlled) SetThisSectorAsPlayerControlled(x, y, 0, TRUE);
+				if (StrategicMap[CALCULATE_STRATEGIC_INDEX(x, y)].fEnemyControlled) { ++refused; continue; }
+				if (first > 0) StrategicAddMilitiaToSector(x, y, REGULAR_MILITIA, static_cast<UINT8>(first));
+				++held;
+			}
+		InitCreatureQuest();
+		// The mines pay nothing until somebody talks to their head miners: weeks of wages for so many militia.
+		AddTransactionToPlayersBook(ANONYMOUS_DEPOSIT, 0, GetWorldTotalMin(), 5000000);
+		std::printf("[co-op entry test] scenario %u: country sectors=%u refused=%u militia=%d lair=%d\n", consumed, held, refused, first,
+			int(giLairID));
 		std::fflush(stdout);
 		return;
 	}

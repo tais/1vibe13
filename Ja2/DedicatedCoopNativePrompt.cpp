@@ -96,6 +96,13 @@ void TellPlayersDeclined(const CHAR16* question) noexcept
 			L"Not possible in co-op yet, so the server said no: \"%s\"", question);
 }
 
+// Boxes that only tell something: militia who left for want of pay, a promotion,
+// a town the creatures ate from. The players read the box's own words.
+void TellPlayersNotice(const CHAR16* text) noexcept
+{
+	if (text && *text) ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", text);
+}
+
 // Leaves stock's box open for the players. False when nobody known asks: stock's
 // own callback does nothing then.
 bool AskPlayers(const CHAR16* text) noexcept
@@ -162,13 +169,18 @@ INT8 AnswerDedicatedCoopNativePrompt(MSGBOX_CALLBACK callback, UINT32 flags, con
 		// Informational: nothing runs on close (SAM landing zone, POW notice,
 		// sector lost while a world is loaded).
 		name = "informational";
-		if (flags & MSG_BOX_FLAG_OK) answer = MSG_BOX_RETURN_OK;
+		if (flags & MSG_BOX_FLAG_OK)
+		{
+			answer = MSG_BOX_RETURN_OK;
+			TellPlayersNotice(text);
+		}
 	}
 	else if (callback == &MapScreenDefaultOkBoxCallback)
 	{
 		// Militia promotions and other map notices: the callback only redraws.
 		name = "map notice";
 		answer = MSG_BOX_RETURN_OK;
+		TellPlayersNotice(text);
 	}
 	else if (callback == &MineSpottedMessageBoxCallBack)
 	{

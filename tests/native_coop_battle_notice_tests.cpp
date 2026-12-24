@@ -91,11 +91,54 @@ int TestHeadMinerWarning()
 	std::puts(failures ? "native head miner warning: FAIL" : "native head miner warning: PASS");
 	return failures ? 1 : 0;
 }
+
+// The militia lose a sector while the server is on the map. Whether stock hands it over before the battle's
+// notice or after it, the players get one notice that says both.
+int TestMilitiaLoseSector()
+{
+	using Kind = DedicatedCoopBattleNoticeKind;
+	using Result = DedicatedCoopBattleNoticeResult;
+	DedicatedServerOptions options; options.enabled = true; options.mode = DedicatedServerMode::Coop;
+	InstallDedicatedServerOptions(options);
+	is_networked = is_client = is_server = false;
+	NotifyJa2TacticalWorldUnloaded();
+	const TacticalWorldSession::Sector sector{8, 9, 0};
+	for (const bool lossFirst : {false, true})
+	{
+		DedicatedCoopBattleNoticeState state;
+		CHECK(BindDedicatedCoopBattleNoticeState(state), "the notice state is bound");
+		std::uint64_t first = 0;
+		const auto lose = [&] { CHECK(DeferDedicatedCoopWorldlessSectorLoss(8, 9, 0), "the loss becomes a notice"); };
+		const auto fight = [&] { CHECK(PublishDedicatedCoopMilitiaBattleNotice(8, 9, Kind::MilitiaDefeated, 24, 6), "the battle becomes a notice"); };
+		if (lossFirst) lose(); else fight();
+		if (state.pending()) first = state.pending()->id;
+		if (lossFirst) fight(); else lose();
+		const auto* const notice = state.pending();
+		CHECK(notice && !state.failure() && first && notice->id > first && notice->kind == Kind::MilitiaDefeated &&
+			notice->sector == sector && notice->sectorControlLost && notice->militiaLost == 24 && notice->enemiesKilled == 6,
+			"one notice tells of the battle and of the lost sector");
+		CHECK(AcknowledgeDedicatedCoopBattleNotice(first) == Result::StaleNotice && notice &&
+			AcknowledgeDedicatedCoopBattleNotice(notice->id) == Result::Applied && !state.pending() && !state.failure(),
+			"only the whole notice is acknowledged, once");
+		UnbindDedicatedCoopBattleNoticeState(state);
+	}
+	const auto overlaps = [](std::uint8_t y, Kind kind)
+	{
+		DedicatedCoopBattleNoticeState state;
+		return BindDedicatedCoopBattleNoticeState(state) && DeferDedicatedCoopWorldlessSectorLoss(8, 9, 0) &&
+			!PublishDedicatedCoopMilitiaBattleNotice(8, y, kind, 24, 6) && state.failure();
+	};
+	CHECK(overlaps(8, Kind::MilitiaDefeated), "a battle elsewhere is no part of the loss");
+	CHECK(overlaps(9, Kind::MilitiaHeld), "a sector that was held was not lost");
+	std::puts(failures ? "native militia notice: FAIL" : "native militia notice: PASS");
+	return failures ? 1 : 0;
+}
 }
 
 int main(int argc, char** argv)
 {
 	if (argc == 2 && std::strcmp(argv[1], "--head-miner") == 0) return TestHeadMinerWarning();
+	if (argc == 2 && std::strcmp(argv[1], "--militia") == 0) return TestMilitiaLoseSector();
 	const bool stale = argc == 2 && std::strcmp(argv[1], "--stale") == 0;
 	const bool staleAfter = argc == 2 && std::strcmp(argv[1], "--stale-after-ack") == 0;
 	const bool capture = argc == 2 && std::strcmp(argv[1], "--capture") == 0;

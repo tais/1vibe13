@@ -102,7 +102,12 @@ bool PublishDedicatedCoopMilitiaBattleNotice(std::uint8_t x, std::uint8_t y, Ded
 	if (!bound || !IsDedicatedCoopProcess() || is_networked || is_client || is_server) return false;
 	InterruptTime(); StopTimeCompression(); PauseGame();
 	if (bound->failure_) return false;
-	if (bound->notice_.id || !IsDedicatedCoopMilitiaBattleNotice(kind) || x < 1 || x > 16 || y < 1 || y > 16)
+	// Reinforcements for a sector the queen wants back take it at once when they win, while stock still
+	// clears the battle away. The loss came first then, and one notice says both.
+	const bool lostAlready = bound->notice_.id && !bound->acknowledged_ && kind != DedicatedCoopBattleNoticeKind::MilitiaHeld &&
+		bound->notice_.kind == DedicatedCoopBattleNoticeKind::SectorLost &&
+		bound->notice_.sector == (TacticalWorldSession::Sector{x, y, 0});
+	if ((bound->notice_.id && !lostAlready) || !IsDedicatedCoopMilitiaBattleNotice(kind) || x < 1 || x > 16 || y < 1 || y > 16)
 	{ bound->failure_ = bound->notice_.id ? "overlapping native battle notices" : "invalid militia battle notice"; return false; }
 	if (bound->nextId_ == std::numeric_limits<std::uint64_t>::max())
 	{ bound->failure_ = "native battle notice IDs exhausted"; return false; }
@@ -110,6 +115,7 @@ bool PublishDedicatedCoopMilitiaBattleNotice(std::uint8_t x, std::uint8_t y, Ded
 	notice.id = bound->nextId_++;
 	notice.sector = {x, y, 0};
 	notice.kind = kind;
+	notice.sectorControlLost = lostAlready;
 	notice.militiaLost = static_cast<std::uint8_t>(std::min<std::uint16_t>(militiaLost, 255));
 	notice.enemiesKilled = static_cast<std::uint8_t>(std::min<std::uint16_t>(enemiesKilled, 255));
 	bound->notice_ = notice;

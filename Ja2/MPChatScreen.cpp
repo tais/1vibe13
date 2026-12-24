@@ -1379,9 +1379,9 @@ void ChatLogMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 		return;
 
 	// send message to tactical screen and map screen
-	ScreenMsg( usColor, ubPriority, DestString );
+	ScreenMsg( usColor, ubPriority, L"%ls", DestString );
 	
-	pStringWrapperHead=LineWrap(uiFont, CHAT_LINE_WIDTH, &usLineWidthIfWordIsWiderThenWidth, DestString);
+	pStringWrapperHead=LineWrap(uiFont, CHAT_LINE_WIDTH, &usLineWidthIfWordIsWiderThenWidth, L"%ls", DestString);
 	pStringWrapper=pStringWrapperHead;
 	if(!pStringWrapper)
 	return;
@@ -1505,7 +1505,7 @@ void DisplayStringsInChatLogMessageList( void )
 		SetFontForeground( ( UINT8 )( gChatLogMessageList[ ubCurrentStringIndex ]->usColor ) );
 
 		// print this line
-		mprintf_coded( sX, sY, gChatLogMessageList[ ubCurrentStringIndex ]->pString16 );
+		mprintf_coded( sX, sY, L"%ls", gChatLogMessageList[ ubCurrentStringIndex ]->pString16 );
 
 		sY = sY + usSpacing;
 

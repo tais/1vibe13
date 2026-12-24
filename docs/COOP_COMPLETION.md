@@ -14184,3 +14184,31 @@ event:
 
 Raids by bloodcats, zombies or bandits (`CreatureAttackTown_OtherCreatures`) still go stock's way. They are off in the
 installed settings.
+
+### Weeks with most of the country held
+
+`full_engine_coop_installed_weeks.py --days 21` gives the players every town but Tixa, Orta and Meduna and the three SAM
+sites outside them (31 sectors), twelve militia in each and five million dollars, starts the creature quest and lets the
+clock run. Everything after that is stock's own: the queen comes back for her sectors, creatures come at night, contracts
+end. The players answer what they are asked. It found three things on its first days:
+
+- **A lost sector was announced before its battle.** When reinforcements for a sector the queen wants back win the fight,
+  stock hands it over while it still clears the battle away. The co-op server then had a notice about the loss open when
+  it came to tell about the battle, called that an overlap and stopped. The two become one notice now, as they already
+  did the other way round. Test: `native_coop_militia_notice`.
+- **The 65th attacker crashed the server.** Its autoresolve without a screen made the soldiers of both sides in the places
+  of a loaded sector, 64 for each side. Stock gives them places of their own because its autoresolve screen is open. The
+  server now says that screen is open while it settles the battle, so it follows stock there too. The queen's attacks had
+  66 and 96 soldiers in the first week. Installed: `full_engine_coop_installed_militia_battle.py --outcome army`, a
+  hundred attackers. Those soldiers were also freed without what they carried, in single player as well.
+- **Boxes that only tell something never reached the players.** The server closes them itself, and only its own log had the
+  text: militia who left because nobody paid them, promotions, debts at a facility. The players read the box's own
+  words in their messages now. Test: `native_coop_native_prompts`.
+- **A percent sign in a message could crash the game.** The test of the above tried "100% sure". Stock formats a message,
+  then takes the result for a format again: when it hands it to the tactical and the map screen, when it wraps it into
+  lines and when it draws it. A sign followed by the wrong letter then reads something that is not there. The old
+  multiplayer chat did the same with what a player typed. A finished message is only text from there on. Also single
+  player.
+
+Without that money the campaign stands still on the eighth day, and that is stock: the unpaid militia go home, the
+contracts end, and with nobody on the team stock refuses to run the clock.

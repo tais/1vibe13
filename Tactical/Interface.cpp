@@ -4730,7 +4730,7 @@ void BeginUIMessage( STR16 pFontString, ... )
 	vswprintf(MsgString, pFontString, argptr);	// process gprintf string (get output str)
 	va_end(argptr);
 
-	InternalBeginUIMessage( FALSE, MsgString );
+	InternalBeginUIMessage( FALSE, L"%ls", MsgString );
 }
 
 

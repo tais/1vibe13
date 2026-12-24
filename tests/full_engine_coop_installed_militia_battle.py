@@ -10,6 +10,9 @@ arrives the server runs the stock autoresolve without its screen and publishes
 the result as a shared battle notice that holds the clock. The non-leader
 acknowledges it on the map (C then Enter) and the clock runs again.
 
+With --outcome army a hundred soldiers come: one group attacks, and four next door join
+in. A loaded sector has places for 64 a side, and the server crashed when it looked for
+a 65th.
 With --outcome town-taken --with-scene a cutaway scene comes due in the same minute.
 The players see and skip the scene first, as in stock, and then get the notice. Both
 at once used to stop the server.
@@ -44,6 +47,7 @@ from full_engine_coop_installed_process_smoke import (
     process_environment, selected_configuration, server_command, wait_for_marker, wait_for_markers,
 )
 from full_engine_coop_installed_secured_stop import halt
+from full_engine_coop_installed_use_item import lines, message_log
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINT_MARKER = "[dedicated] post-combat strategic checkpoint committed"
@@ -61,6 +65,7 @@ STOP_FAILED = "[dedicated] final co-op checkpoint failed:"
 FLOWERS_PENDING = re.compile(r"native meanwhile pending: id=\d+; scene=9; time=(\d+)")
 ACKNOWLEDGED_MARKER = "[dedicated] militia battle notice acknowledged"
 PROMOTION_ANSWERED = re.compile(r"\[dedicated\] native prompt answered OK \(map notice\): (.*)")
+ARMY = 100
 HELD_OUTCOMES = ("held", "promoted", "held-loaded", "mercs-held")
 MERC_OUTCOMES = {"mercs-killed": 1, "mercs-captured": 2, "mercs-held": 1, "mercs-arrive": 1}
 KILLED_OUTCOMES = ("mercs-killed", "mercs-arrive")
@@ -75,7 +80,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--fixture-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_entry")
     parser.add_argument("--client-executable", type=Path, default=ROOT / "build/full_engine_coop_installed_client")
     parser.add_argument("--installed-data-root", type=Path, default=ROOT.parent / "JA2")
-    parser.add_argument("--outcome", choices=("held", "promoted", "held-loaded", "defeated", "town-defeated",
+    parser.add_argument("--outcome", choices=("held", "promoted", "held-loaded", "defeated", "army", "town-defeated",
                                               "town-taken", *MERC_OUTCOMES),
                         default="held")
     parser.add_argument("--stop-at-notice", action="store_true",
@@ -156,6 +161,8 @@ def check_resolution(resolution, outcome):
         raise SmokeFailure(f"unexpected autoresolve result: {resolution}")
     if (resolution["x"], resolution["y"]) != target or resolution["held"] != (outcome in HELD_OUTCOMES):
         raise SmokeFailure(f"unexpected autoresolve result: {resolution}")
+    if outcome == "army" and resolution["enemies"] < ARMY:
+        raise SmokeFailure(f"not the whole army came: {resolution}")
     if outcome in HELD_OUTCOMES and resolution["enemies_killed"] != resolution["enemies"]:
         raise SmokeFailure(f"the militia held without killing every attacker: {resolution}")
     if outcome not in HELD_OUTCOMES and resolution["militia_lost"] != resolution["militia"]:
@@ -439,6 +446,11 @@ def main(argv=None):
                 raise SmokeFailure(f"no militia promotion box was opened and answered on the server: {changes}")
             if changes[-1][1]:
                 raise SmokeFailure("a native message box is still open on the server")
+            # Nobody sees that box: each player reads its words, once, in the messages.
+            for probe in probes:
+                read = [text for _, text, _ in lines(message_log(probe, guard, time.monotonic() + 60))]
+                if any(read.count(text) != answered.count(text) for text in answered):
+                    raise SmokeFailure(f"a player did not read {answered} once: {read}")
         elif any(box for _, box in changes):
             raise SmokeFailure("a native message box opened on the server")
         if not changes or changes[-1][0] != (not resolution["held"]):
