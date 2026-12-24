@@ -5,9 +5,13 @@
 #include "TacticalActor.h"
 #include "TacticalActorStateFlags.h"
 #include "Soldier Profile Constants.h"
+#include "Animation Control.h"
 #include "Animation Data.h"
+#include "TacticalActorAnimationState.h"
+#include "TacticalActorPendingActionTypes.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
+#include "TeamTurns.h"
 #include "Overhead.h"
 #include "ai.h"
 #include "AIList.h"
@@ -116,6 +120,37 @@ int main(int argc, char** argv)
         HandleSoldierAI(&stuck);
         check(gtTimeSinceMercAIStart > start && !stuck.turnState().moved(), "paying for an action starts the watchdog again");
     }
+    {
+        // A theft: stock never told the AI that it was over.
+        const INT32 pendingAttacks = GetJa2PendingTacticalCombatActions();
+        RestoreJa2TacticalTurnState(TURNBASED | INCOMBAT, ENEMY_TEAM, 0);
+        gtTimeSinceMercAIStart = std::time(nullptr);
+        const auto look = [&](UINT16 state, UINT8 pending, UINT16 next)
+        {
+            stuck.aiPlanning().action() = AI_ACTION_STEAL_MOVE;
+            stuck.aiPlanning().actionInProgress() = TRUE;
+            stuck.animationPlayback().state() = state;
+            stuck.pendingAction().action() = pending;
+            stuck.animationIntent().pendingAnimation() = next;
+            HandleSoldierAI(&stuck);
+            return stuck.aiPlanning().action() == AI_ACTION_STEAL_MOVE;
+        };
+        check(look(RUNNING, MERC_STEAL, NO_PENDING_ANIMATION), "a thief still on the way goes on");
+        check(look(STANDING, MERC_STEAL, RUNNING), "a thief about to run goes on");
+        check(look(STEAL_ITEM, NO_PENDING_ACTION, NO_PENDING_ANIMATION) &&
+            look(STEAL_ITEM_CROUCHED, NO_PENDING_ACTION, NO_PENDING_ANIMATION), "a thief who reaches out goes on");
+        check(!look(CROUCHING, NO_PENDING_ACTION, NO_PENDING_ANIMATION) &&
+            stuck.aiPlanning().lastAction() == AI_ACTION_STEAL_MOVE && !stuck.aiPlanning().actionInProgress() &&
+            !stuck.turnState().moved() && (stuck.status().flags() & SOLDIER_UNDERAICONTROL),
+            "a thief who is done goes on with their turn");
+        check(!look(STANDING, MERC_STEAL, NO_PENDING_ANIMATION) && stuck.pendingAction().action() == NO_PENDING_ACTION,
+            "a thief who was stopped on the way gives it up");
+        stuck.aiPlanning().action() = AI_ACTION_MOVE_TO_CLIMB;
+        stuck.aiPlanning().actionInProgress() = TRUE;
+        stuck.animationPlayback().state() = 0;
+        stuck.movement().setOutOfActionPoints(true);
+        RestoreJa2TacticalTurnState(TURNBASED | INCOMBAT, ENEMY_TEAM, pendingAttacks);
+    }
     const auto recoveryStartedAt = std::time(nullptr);
     gtTimeSinceMercAIStart = recoveryStartedAt - 29;
     HandleSoldierAI(&stuck);
@@ -149,6 +184,49 @@ int main(int argc, char** argv)
         check((next.status().flags() & SOLDIER_UNDERAICONTROL) && !next.turnState().moved() &&
             GetJa2TacticalCurrentTeam() == ENEMY_TEAM && gtTimeSinceMercAIStart >= recoveryStartedAt,
             "normal native handoff starts the next enemy and resets its watchdog");
+
+        // A theft that cannot begin ends the turn at once: nothing would end it later.
+        stuck.turnState().moved() = FALSE;
+        check(InsertIntoAIList(stuck.identity().id(), STATUS_RED), "the first enemy queues again");
+        next.aiPlanning().action() = AI_ACTION_STEAL_MOVE;
+        next.aiPlanning().actionData() = NOWHERE;
+        check(!ExecuteAction(&next) && next.turnState().moved() && !(next.status().flags() & SOLDIER_UNDERAICONTROL) &&
+            next.aiPlanning().action() == AI_ACTION_NONE && (stuck.status().flags() & SOLDIER_UNDERAICONTROL),
+            "a theft from nobody hands the turn to the next enemy");
+
+        // Civilians see a creature as an enemy and may win an interrupt against it, but the AI has no use for one who
+        // cowers out of sight. Whoever was interrupted goes on then: nobody else would end it.
+        auto& civilian = *repository.resolve(12);
+        civilian.identity().id() = SoldierID{12};
+        civilian.identity().incarnation() = 1;
+        civilian.identity().profile() = NO_PROFILE;
+        civilian.identity().bodyType() = FATCIV;
+        civilian.roster().active() = civilian.roster().inSector() = TRUE;
+        civilian.roster().team() = CIV_TEAM;
+        civilian.roster().side() = 0;
+        civilian.roster().civilianGroup() = NON_CIV_GROUP;
+        civilian.vitals().health() = civilian.vitals().maximumHealth() = 80;
+        civilian.vitals().breath() = 100;
+        civilian.awareness().visibility() = -1;
+        civilian.aiBehavior().neutral() = TRUE;
+        civilian.aiBehavior().alertStatus() = STATUS_BLACK;
+        civilian.status().flags() = SOLDIER_COWERING;
+        check(AdoptJa2TacticalEntity(civilian) && AddJa2ActiveTacticalActor(GetJa2TacticalEntityId(civilian)) >= 0,
+            "a civilian joins the native roster");
+        gTacticalStatus.Team[CIV_TEAM].bFirstID = gTacticalStatus.Team[CIV_TEAM].bLastID = SoldierID{12};
+        gTacticalStatus.Team[LAST_TEAM].bLastID = SoldierID{12};
+        stuck.status().flags() &= ~SOLDIER_UNDERAICONTROL;
+        stuck.turnState().moved() = next.turnState().moved() = FALSE;
+        stuck.actionPoints().current() = next.actionPoints().current() = 20;
+        ClearAIList();
+        ClearIntList();
+        AddToIntList(stuck.identity().id(), FALSE, TRUE);
+        AddToIntList(civilian.identity().id(), TRUE, TRUE);
+        DoneAddingToIntList(&stuck, TRUE, 1);
+        check(!INTERRUPT_QUEUED && GetJa2TacticalCurrentTeam() == ENEMY_TEAM &&
+            (stuck.status().flags() & SOLDIER_UNDERAICONTROL) && !stuck.turnState().moved(),
+            "an interrupt that nobody uses is over, and the interrupted goes on");
+        ReleaseJa2TacticalEntity(civilian);
     }
     check(stuck.vitals().health() == 80 && next.vitals().health() == 80,
         "watchdog recovery does not damage either actor");

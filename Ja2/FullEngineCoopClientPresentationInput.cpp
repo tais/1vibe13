@@ -135,6 +135,19 @@ ResolveFullEngineCoopClientPresentationGrid(
 	if (!ground.height || ground.level < 0 || ground.level > 1 || ground.roofHeight < 0)
 		return Result::InvalidInput;
 	FullEngineCoopClientPresentationViewportTransform drawn = transform;
+	{
+		// The view is drawn for the height people walk at.
+		std::int32_t grid = -1;
+		std::uint16_t own = 0;
+		drawn.renderHeight = 0;
+		if (ResolveFullEngineCoopClientPresentationGrid(drawn, dimensions, screenX, screenY, grid) == Result::Success &&
+			ground.height(grid, own, ground.context) &&
+			own == transform.renderHeight - ground.level * ground.roofHeight)
+		{
+			destinationGrid = grid;
+			return Result::Success;
+		}
+	}
 	for (std::int32_t height = (std::numeric_limits<std::uint8_t>::max)(); height >= 0; --height)
 	{
 		std::int32_t grid = -1;

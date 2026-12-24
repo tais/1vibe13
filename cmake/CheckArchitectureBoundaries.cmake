@@ -53502,9 +53502,10 @@ require_ordered_fragments(coop_view_level_map_source
   "return bytes_[heights.offset + static_cast<std::size_t>(grid) * 2];")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInput.cpp" coop_view_level_input_source)
 require_ordered_fragments(coop_view_level_input_source
-  "A click must mean the highest tile that is drawn there, and stock's flat pick on a cliff"
+  "A click must mean the ground people walk on, else the highest tile that is drawn there, and stock's flat pick on a cliff"
   "actor.level == level && level >= 0 && level <= 1 &&"
   "const FullEngineCoopClientPresentationGround& ground,"
+  "own == transform.renderHeight - ground.level * ground.roofHeight)"
   "drawn.renderHeight = transform.renderHeight - ground.level * ground.roofHeight - height;"
   "!ground.height(grid, own, ground.context) || own != height) continue;"
   "drawn.renderHeight = 0;"

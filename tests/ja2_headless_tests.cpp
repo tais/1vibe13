@@ -8876,7 +8876,8 @@ static int RunInstantInterruptPendingTests()
 	RestoreJa2TacticalTurnState(
 		ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
 
-	// Keep the native AI scheduler empty: this exercises the real grant
+	// The interrupter joins the native AI scheduler just before the grant (an
+	// interrupt nobody can use ends at once): this exercises the real grant
 	// transition and queue mutation without loading renderer or NPC assets.
 	// Player grant eligibility and per-actor passes have separate real-engine
 	// cohort coverage in the ordinary headless suite.
@@ -8925,6 +8926,17 @@ static int RunInstantInterruptPendingTests()
 
 	// IIS registered movement AP; an instant sight interrupt wins before the
 	// movement resolver runs. The completed grant must consume that old marker.
+	interrupter->identity().incarnation() = 1;
+	interrupter->identity().profile() = NO_PROFILE;
+	interrupter->identity().bodyType() = REGMALE;
+	interrupter->roster().side() = 1;
+	interrupter->vitals().breath() = 100;
+	interrupter->actionPoints().current() = 20;
+	interrupter->awareness().visibility() = -1;
+	interrupter->aiBehavior().alertStatus() = STATUS_RED;
+	CHECK(AdoptJa2TacticalEntity(*interrupter) &&
+		AddJa2ActiveTacticalActor(GetJa2TacticalEntityId(*interrupter)) >= 0,
+		"the interrupter is somebody the native AI can let act");
 	gubOutOfTurnOrder[1] = 0;
 	gubOutOfTurnOrder[2] = 1;
 	gubOutOfTurnPersons = 2;
@@ -8938,7 +8950,8 @@ static int RunInstantInterruptPendingTests()
 	CHECK(GetJa2PendingInterrupt() == DISABLED_INTERRUPT &&
 		started.phase == Ja2TacticalInterruptPhase::Active && started.serial == 1 &&
 		gubOutOfTurnPersons == 1 && gubOutOfTurnOrder[1] == 0 &&
-		!interrupter->turnState().moved(),
+		!interrupter->turnState().moved() &&
+		(interrupter->status().flags() & SOLDIER_UNDERAICONTROL),
 		"real native interrupt grant consumes superseded movement pending before publishing Active");
 
 	SetJa2PendingInterrupt(AFTERACTION_INTERRUPT);
@@ -8957,6 +8970,7 @@ static int RunInstantInterruptPendingTests()
 
 	ClearIntList();
 	ResetJa2TacticalInterruptForNewWorld();
+	ReleaseJa2TacticalEntity(*interrupter);
 	ResetJa2TacticalActorRosters();
 	soldiers.initializeSlots();
 	RestoreJa2TacticalWorldSession(previousWorld);
