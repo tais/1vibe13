@@ -34,6 +34,8 @@
 #include "CampaignStrategicContentPolicy.h"
 #include "GameContext.h"
 #include "connect.h"
+#include "DedicatedServerOptions.h"
+#include <cstdio>
 
 #include "GameInitOptionsScreen.h"
 
@@ -1126,6 +1128,29 @@ static void ChooseTownSectorToAttack( UINT8 ubSectorID, BOOLEAN fOverrideTest )
 	gubSectorIDOfCreatureAttack = ubAttackSectorID;
 }
 
+// Stock settles a town attack in its autoresolve or its pre-battle screen. The dedicated co-op server
+// has neither for creatures, and the campaign stood still behind the pause lock. Until there is such a
+// battle, whoever is there beats the creatures off and the players read it in their messages. In the
+// loaded sector they come as in stock.
+static BOOLEAN CoopTownBeatsOffCreatures( UINT8 ubSectorX, UINT8 ubSectorY )
+{
+	const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
+	if( !dedicated.enabled || dedicated.mode != DedicatedServerMode::Coop ||
+		gubCreatureBattleCode == CREATURE_BATTLE_CODE_TACTICALLYADD )
+		return( FALSE );
+
+	CHAR16 sector[ 128 ];
+	GetSectorIDString( ubSectorX, ubSectorY, 0, sector, TRUE );
+	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, gubCreatureBattleCode == CREATURE_BATTLE_CODE_AUTORESOLVE ?
+		L"Creatures attacked %s. The militia beat them off." : L"Creatures attacked %s. Your mercs beat them off.", sector );
+	std::printf( "[dedicated] creatures beaten off: sector=%u,%u; creatures=%u; by=%s\n", unsigned( ubSectorX ), unsigned( ubSectorY ),
+		unsigned( gubNumCreaturesAttackingTown ), gubCreatureBattleCode == CREATURE_BATTLE_CODE_AUTORESOLVE ? "militia" : "mercs" );
+	std::fflush( stdout );
+	// What is left of the attack would otherwise put creatures into the next sector that loads.
+	ResetCreatureAttackVariables();
+	return( TRUE );
+}
+
 void CreatureAttackTown( UINT8 ubSectorID, BOOLEAN fOverrideTest )
 {
 	//This is the launching point of the creature attack.
@@ -1207,6 +1232,9 @@ void CreatureAttackTown( UINT8 ubSectorID, BOOLEAN fOverrideTest )
 	}
 
 	SectorInfo[ ubSectorID ].ubDayOfLastCreatureAttack = (UINT8)GetWorldDay();
+	if( CoopTownBeatsOffCreatures( ubSectorX, ubSectorY ) )
+		return;
+
 	switch( gubCreatureBattleCode )
 	{
 		case CREATURE_BATTLE_CODE_PREBATTLEINTERFACE:

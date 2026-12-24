@@ -11670,6 +11670,19 @@ if(NOT coop_native_prompt_lie_position EQUAL -1)
   message(FATAL_ERROR
     "The lie to the queen must not get an automatic co-op answer")
 endif()
+# Creatures attack a held town while nobody has the sector open: stock's battle
+# screens would lock the co-op campaign for good, so whoever is there beats them off.
+file(READ "${SOURCE_ROOT}/Strategic/Creature Spreading.cpp" coop_creature_attack_source)
+require_ordered_fragments(coop_creature_attack_source
+  "The co-op server must settle a creature attack before stock's battle screens and pause lock"
+  "static BOOLEAN CoopTownBeatsOffCreatures( UINT8 ubSectorX, UINT8 ubSectorY )"
+  "if( !dedicated.enabled || dedicated.mode != DedicatedServerMode::Coop ||"
+  "gubCreatureBattleCode == CREATURE_BATTLE_CODE_TACTICALLYADD )"
+  "ResetCreatureAttackVariables();"
+  "void CreatureAttackTown( UINT8 ubSectorID, BOOLEAN fOverrideTest )"
+  "if( CoopTownBeatsOffCreatures( ubSectorX, ubSectorY ) )"
+  "InitPreBattleInterface( NULL, TRUE );"
+  "LockPauseState( 2 );")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_native_prompt_runtime_source)
 require_ordered_fragments(coop_native_prompt_runtime_source
   "The dedicated runtime must fail by name on a native prompt without a co-op answer"

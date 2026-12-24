@@ -9,10 +9,15 @@
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 #include "Civ Quotes.h"
+#include "CampaignClockAdapter.h"
+#include "Campaign Types.h"
+#include "Creature Spreading.h"
 #include "Overhead.h"
 #include "Game Clock.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
+#include "Strategic Movement.h"
+#include "StrategicGroupHost.h"
 #include "ai.h"
 #include "connect.h"
 #include "interface Dialogue.h"
@@ -21,6 +26,9 @@
 #include "Font Control.h"
 #include "MemMan.h"
 #include "message.h"
+#include "PreBattle Interface.h"
+#include "strategic.h"
+#include "strategicmap.h"
 #include "sgp.h"
 #include "random.h"
 #include <Engine/Core/SimulationRandom.h>
@@ -28,6 +36,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <string>
 #include <vector>
 
@@ -60,26 +69,104 @@ template<std::size_t N> void SetProfileName(CHAR16 (&name)[N], const CHAR16* tex
 	name[i] = 0;
 }
 
+// Stock's real message history, which wraps the lines, with an observer that keeps them.
+class MessageHistory final
+{
+public:
+	bool start()
+	{
+		CHECK(InstallGameSimulationRandom(20260929) == GameSimulationRandomInstallError::None, "native RNG installed");
+		auto& game = GetGameContext();
+		CHECK(game.beginInitialization() && game.advancePackagesTo(PackageBootstrapPhase::StartRuntime) && game.markRunning(),
+			"native message fixture starts");
+		CHECK(InitializeMemoryManager(), "native memory starts");
+		if (failures) return false;
+		auto* table = CreateEnglishTransTable();
+		if (!table || !InitializeFontManager(8, table)) return false;
+		glyphs_.resize(table->usNumberOfSymbols);
+		MemFree(table);
+		for (auto& glyph : glyphs_) { glyph.usWidth = 6; glyph.usHeight = 10; }
+		font_.usNumberOfObjects = static_cast<UINT16>(glyphs_.size());
+		font_.pETRLEObject = glyphs_.data();
+		FontObjs[0] = &font_; TINYFONT1 = 0; FONT10ARIAL = 0;
+		SetScreenMessageObserver(&KeepHistoryLine);
+		return true;
+	}
+	void stop()
+	{
+		SetScreenMessageObserver(nullptr);
+		ClearTacticalMessageQueue();
+		FreeGlobalMessageList();
+		FontObjs[0] = nullptr;
+		ShutdownFontManager();
+	}
+private:
+	std::vector<ETRLEObject> glyphs_;
+	SGPVObject font_{};
+};
+
+// Creatures attack a town the players hold while nobody has the sector open: whoever is there beats them
+// off, the players read who did, and nothing of stock's battle is left to stop the clock or to put
+// creatures into the next sector.
+int TestCreatureAttack()
+{
+	MessageHistory history;
+	if (!history.start()) return 1;
+	DedicatedServerOptions options; options.enabled = true; options.mode = DedicatedServerMode::Coop;
+	InstallDedicatedServerOptions(options);
+	auto& repository = GetJa2SoldierRepository(); repository.initializeSlots(); ResetJa2TacticalActorRosters();
+	RestoreJa2CampaignClock(3 * 86400, 3 * 86400);
+	gTacticalStatus.fEnemyInSector = FALSE;
+	auto& sector = SectorInfo[SEC_D13];
+	StrategicMap[CALCULATE_STRATEGIC_INDEX(13, 4)].fEnemyControlled = FALSE;
+
+	auto& merc = *repository.resolve(0);
+	merc.identity().id() = SoldierID{0}; merc.identity().incarnation() = 101; merc.identity().profile() = 21;
+	merc.roster().active() = TRUE; merc.roster().team() = OUR_TEAM;
+	merc.deployment().setSector(13, 4, 0); merc.deployment().groupId() = 20;
+	merc.vitals().health() = merc.vitals().maximumHealth() = 100;
+	CHECK(AdoptJa2TacticalEntity(merc), "native merc adopted");
+	GROUP squad{}; PLAYERGROUP member{};
+	squad.ubGroupID = 20; squad.usGroupTeam = OUR_TEAM; squad.ubGroupSize = 1; squad.ubTransportationMask = FOOT;
+	squad.ubSectorX = 13; squad.ubSectorY = 4; squad.pPlayerList = &member;
+	member.actor = GetJa2TacticalEntityId(merc);
+	CHECK(gpGroupList == nullptr, "isolated native strategic groups"); gpGroupList = &squad;
+	CHECK(AdoptJa2StrategicGroup(squad), "native squad adopted");
+	if (failures) return 1;
+
+	const auto attack = [&sector](const CHAR16* text)
+	{
+		told.clear(); sector.ubDayOfLastCreatureAttack = 0;
+		UnLockPauseState(); UnPauseGame();
+		CreatureAttackTown(SEC_D13, TRUE);
+		CHECK(told.size() == 1 && told[0].text.rfind(L"Creatures attacked ", 0) == 0 && told[0].priority == MSG_INTERFACE &&
+			told[0].text.size() > std::wcslen(text) && told[0].text.compare(told[0].text.size() - std::wcslen(text), std::wstring::npos, text) == 0,
+			"both players read once who beat the creatures off");
+		CHECK(!GamePaused() && !PauseStateLocked() && !gfPreBattleInterfaceActive && !gfAutomaticallyStartAutoResolve,
+			"the clock is free and no battle waits");
+		CHECK(gubCreatureBattleCode == CREATURE_BATTLE_CODE_NONE && !gubNumCreaturesAttackingTown && !gubSectorIDOfCreatureAttack,
+			"no creatures are left for the next sector that loads");
+		CHECK(sector.ubDayOfLastCreatureAttack == GetWorldDay(), "stock's day of the attack is kept");
+	};
+	attack(L". Your mercs beat them off.");
+	sector.ubNumberOfCivsAtLevel[REGULAR_MILITIA] = 5;
+	attack(L". Your mercs beat them off.");
+	squad.ubSectorX = 9; squad.ubSectorY = 1;
+	attack(L". The militia beat them off.");
+	CHECK(sector.ubNumberOfCivsAtLevel[REGULAR_MILITIA] == 5, "the militia lose nobody");
+
+	gpGroupList = nullptr;
+	ReleaseJa2TacticalEntity(merc);
+	history.stop();
+	std::puts(failures ? "native co-op creature attack: FAIL" : "native co-op creature attack: PASS");
+	return failures ? 1 : 0;
+}
+
 // The co-op server's answers to what an NPC asks, and the line both players read.
 int TestNativePrompts()
 {
-	CHECK(InstallGameSimulationRandom(20260929) == GameSimulationRandomInstallError::None, "native RNG installed");
-	auto& game = GetGameContext();
-	CHECK(game.beginInitialization() && game.advancePackagesTo(PackageBootstrapPhase::StartRuntime) && game.markRunning(),
-		"native prompt fixture starts");
-	CHECK(InitializeMemoryManager(), "native memory starts");
-	if (failures) return 1;
-	auto* table = CreateEnglishTransTable();
-	if (!table || !InitializeFontManager(8, table)) return 1;
-	std::vector<ETRLEObject> glyphs(table->usNumberOfSymbols);
-	MemFree(table);
-	for (auto& glyph : glyphs) { glyph.usWidth = 6; glyph.usHeight = 10; }
-	SGPVObject font{};
-	font.usNumberOfObjects = static_cast<UINT16>(glyphs.size());
-	font.pETRLEObject = glyphs.data();
-	// The lines go through stock's real message history, which wraps them.
-	FontObjs[0] = &font; TINYFONT1 = 0; FONT10ARIAL = 0;
-	SetScreenMessageObserver(&KeepHistoryLine);
+	MessageHistory history;
+	if (!history.start()) return 1;
 
 	auto& repository = GetJa2SoldierRepository(); repository.initializeSlots(); ResetJa2TacticalActorRosters();
 	auto& npc = *repository.resolve(263);
@@ -183,12 +270,8 @@ int TestNativePrompts()
 	CHECK(failure && std::strstr(failure, "npc-type=221") && std::strstr(failure, "Yes, no or lie?"),
 		"a box without an answer still stops the server by name");
 
-	SetScreenMessageObserver(nullptr);
 	ReleaseJa2TacticalEntity(npc);
-	ClearTacticalMessageQueue();
-	FreeGlobalMessageList();
-	FontObjs[0] = nullptr;
-	ShutdownFontManager();
+	history.stop();
 	std::puts(failures ? "native co-op prompts: FAIL" : "native co-op prompts: PASS");
 	return failures ? 1 : 0;
 }
@@ -197,6 +280,7 @@ int TestNativePrompts()
 int main(int argc, char** argv)
 {
 	if (argc == 2 && std::strcmp(argv[1], "--native-prompts") == 0) return TestNativePrompts();
+	if (argc == 2 && std::strcmp(argv[1], "--creatures") == 0) return TestCreatureAttack();
 	const bool stale = argc == 2 && std::strcmp(argv[1], "--stale") == 0;
 	if (argc > 2 || (argc == 2 && !stale)) return 2;
 	CHECK(InstallGameSimulationRandom(20260926) == GameSimulationRandomInstallError::None, "native quote RNG installed");

@@ -148,7 +148,9 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
   Daryl's proposal, and a line in the messages says so.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
-- **Creatures:** attacks on towns by creatures, bloodcats, zombies or bandits are not supported.
+- **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
+  them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the
+  sector open you fight them yourselves. The optional raids by bloodcats, zombies or bandits are not supported.
 - **Voices:** what mercs say appears as text, without face or voice.
 - **Language:** English only.
 

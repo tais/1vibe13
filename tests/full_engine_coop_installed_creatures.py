@@ -6,10 +6,10 @@ creature quest there with stock's own function and has stock's own event send fi
 mine's sector (D13) a few minutes later. --who says who is there: `militia` (twelve in each sector of
 the town), `nobody`, `squad` (the players' squad, with the server on the map) or `loaded` (the squad,
 with the sector loaded: the players shoot the creatures, who are weakened unless --strong). Then the players run
-the clock, and answer what they are asked. The probe passes when the campaign goes on; when it does
-not, it writes down what holds it up and whether the server can still stop and save.
-
-Known on 2026-12-23: `militia` and `squad` do not go on (docs/COOP_COMPLETION.md, "Creatures in a town").
+the clock, and answer what they are asked. The probe passes when the campaign goes on, both players have read
+what happened (unless they fought it themselves) and the squad finds no creatures when it enters the sector
+afterwards; when the campaign does not go on, it writes down what holds it up and whether the server can still
+stop and save (docs/COOP_COMPLETION.md, "Creatures in a town").
 """
 import argparse
 import json
@@ -29,13 +29,18 @@ from full_engine_coop_installed_process_smoke import (
     process_environment, selected_configuration, server_command, wait_for_marker, wait_for_markers,
 )
 from full_engine_coop_installed_secured_stop import halt
-from full_engine_coop_installed_sectors import arrange, on_the_map, visit
+from full_engine_coop_installed_sectors import arrange, enter_quietly, on_the_map, visit
 from full_engine_coop_installed_tour import TourLeg
+from full_engine_coop_installed_use_item import lines, message_log
 
 ROOT = Path(__file__).resolve().parents[1]
 D13 = [13, 4]
 INFESTED = re.compile(r"\[co-op entry test\] scenario (\d+): infest lair=(\d+) militia=(\d+) at=(\d+)")
 AFTER = 45 * 60     # game seconds after the attack that prove the campaign goes on
+# What both players read of an attack they did not fight themselves.
+TOLD = {"militia": re.compile(r"Creatures attacked .*D13.*\. The militia beat them off\."),
+        "squad": re.compile(r"Creatures attacked .*D13.*\. Your mercs beat them off\."),
+        "nobody": re.compile(r"Creatures attack and kill \d+ civilians .*D13")}
 
 
 def parse_arguments(argv=None):
@@ -80,6 +85,31 @@ def clock_runs_on(leg, until, seconds, record):
                                                        leg.guard).items() if key in ("ready", "enabled", "decision", "time_result",
                                                                                      "action_result", "box", "message", "status")}
     return False
+
+
+def read_by_both(leg, wanted):
+    """The line about the attack, once in each player's messages."""
+    found = []
+    for probe in leg.probes:
+        told = [text for _, text, _ in lines(message_log(probe, leg.guard, time.monotonic() + 60)) if wanted.search(text)]
+        if len(told) != 1:
+            raise SmokeFailure(f"a player read {len(told)} lines about the attack instead of one: {told}")
+        found += told
+    return found[0]
+
+
+def nobody_lurks(leg, seconds=6):
+    """The squad enters the sector afterwards: nobody fights there, and they go back to the map."""
+    def look():
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            leg.guard()
+            state = _states(leg.probes, time.monotonic() + 60, leg.guard)[0]
+            if state["in_combat"]:
+                raise SmokeFailure("creatures of the attack that was beaten off still came")
+            time.sleep(0.5)
+    enter_quietly(leg, D13, look)
+    return True
 
 
 def main(argv=None):
@@ -165,6 +195,12 @@ def main(argv=None):
             for client in clients:
                 halt(client)
             raise SmokeFailure(f"the campaign does not go on after the attack; stopping the server: {evidence['stop']}")
+        if args.who in TOLD:
+            evidence["told"] = read_by_both(leg, TOLD[args.who])
+            print(f"Both players read: {evidence['told']}", flush=True)
+        if args.who == "squad":
+            on_the_map(leg, lambda value: True)
+            evidence["nobody_lurks"] = nobody_lurks(leg)
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         supervisor.stop(server, expected_exit=0, timeout_seconds=150)
