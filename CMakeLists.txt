@@ -66,6 +66,13 @@ else()
   #   structs -- a real crash class); the known-good POD-prefix sites cast the
   #   pointer to (void*) instead.
   add_compile_options(-Wno-invalid-offsetof)
+  # OBJECTTYPE::exists() answers "no" for a null object, and stock asks it of
+  # attachments that were not found (EnoughAmmo with an empty attached launcher).
+  # An optimizer may take `this` for never null and drop that test, and clang
+  # does for Linux and Windows. Apple's clang keeps it by itself.
+  if(NOT APPLE)
+    add_compile_options(-fno-delete-null-pointer-checks)
+  endif()
 endif()
 
 # whether we are using MSBuild as a generator

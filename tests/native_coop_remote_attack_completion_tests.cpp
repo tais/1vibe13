@@ -348,6 +348,8 @@ int main(int argc, char** argv)
             "an attached launcher's grenade is a completed attack");
         shooter.attackSelection().weaponMode() = WM_ATTACHED_GL; // stock has gone back to the rifle by now
         CHECK(!EnoughAmmo(&shooter, FALSE, HANDPOS), "an empty attached launcher has nothing to fire");
+        OBJECTTYPE* volatile nothing = nullptr;
+        CHECK(!nothing->exists(), "stock asks a missing object whether it exists");
         shooter.attackSelection().weaponMode() = WM_NORMAL;
         DeleteObj(&hand);
         MemFree(gubWorldMovementCosts); gubWorldMovementCosts = nullptr; ReleaseWorldTileMap();

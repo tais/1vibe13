@@ -14232,5 +14232,10 @@ Tests: `native_coop_launch`, `native_coop_inventory_capture`. Installed, each th
   with a grenade launcher attached and chosen. Such a shot used to end as one that never came, because the gun's own rounds
   are not used.
 
+Stock asks an attachment it did not find whether it exists (`OBJECTTYPE::exists()` on a null pointer), for instance with an
+empty attached launcher; eleven places rely on it. Clang for Linux and Windows takes that test out, which leaves a read of
+address 2, in single player too. That was found in the compiled code, not in a crash report. The build keeps the test now
+(`-fno-delete-null-pointer-checks`); Apple's compiler always did. Test: `native_coop_launch`.
+
 The merc with the launcher is made a good shot for these runs: stock takes 25 off the chance of anyone untrained with it,
 which left the starter merc none at night.
