@@ -345,7 +345,7 @@ namespace
 		const OBJECTTYPE& hand = resolvedSoldier->inventory()[HANDPOS];
 		if (!hand.exists() || hand.usItem != command.expectedHandItem ||
 			command.expectedHandItem >= MAXITEMS ||
-			Item[command.expectedHandItem].usItemClass != IC_GUN ||
+			!IsDedicatedCoopAimedWeapon(static_cast<std::uint16_t>(command.expectedHandItem)) ||
 			(resolvedSoldier->attackSelection().weaponMode() == WM_NORMAL &&
 			 Weapon[Item[command.expectedHandItem].ubClassIndex].NoSemiAuto) ||
 			HandItemWorks(resolvedSoldier, HANDPOS) == FALSE ||
@@ -2881,7 +2881,7 @@ namespace
 		return CreateMoney(command.amount, &taken) && MoneyFits(*soldier, command.destinationSlot, taken) ? soldier : nullptr;
 	}
 
-	// The stock shot of an exact idle co-op merc's hand gun at a tile: the aimed
+	// The stock shot of an exact idle co-op merc's weapon in hand at a tile: the aimed
 	// shot's weapon, ammunition, aim and AP gates without a target actor.
 	TacticalActor* ResolveAuthoritativeFireAtTile(const AuthoritativeFireAtTileCommand& command) noexcept
 	{
@@ -2909,7 +2909,7 @@ namespace
 			return nullptr;
 		const OBJECTTYPE& hand = soldier->inventory()[HANDPOS];
 		if (!hand.exists() || hand.usItem != command.expectedHandItem || command.expectedHandItem >= MAXITEMS ||
-			Item[command.expectedHandItem].usItemClass != IC_GUN ||
+			!IsDedicatedCoopAimedWeapon(static_cast<std::uint16_t>(command.expectedHandItem)) ||
 			(soldier->attackSelection().weaponMode() == WM_NORMAL &&
 			 Weapon[Item[command.expectedHandItem].ubClassIndex].NoSemiAuto) ||
 			HandItemWorks(soldier, HANDPOS) == FALSE || EnoughAmmo(soldier, FALSE, HANDPOS) == FALSE ||
@@ -5344,8 +5344,7 @@ bool PreviewAimedFirearmAttack(
 		shooter->attackSelection().hand() != HANDPOS) return true;
 	const OBJECTTYPE& hand = shooter->inventory()[HANDPOS];
 	const INT32 grid = aimed->position().gridNo();
-	if (!hand.exists() || hand.usItem >= MAXITEMS || Item[hand.usItem].usItemClass != IC_GUN ||
-		TileIsOutOfBounds(grid)) return true;
+	if (!hand.exists() || !IsDedicatedCoopAimedWeapon(hand.usItem) || TileIsOutOfBounds(grid)) return true;
 	AimedFirearmAttackPreview preview;
 	// The cost exactly as the shot's own checks compute it.
 	const INT16 cost = CalcTotalAPsToAttack(shooter, grid, TRUE, static_cast<INT16>(aimTime));
@@ -5359,8 +5358,9 @@ bool PreviewAimedFirearmAttack(
 	OBJECTTYPE* const used = TacticalActorEquipment::usedWeapon(*shooter, &shooter->inventory()[HANDPOS]);
 	shooter->attackSelection().weapon() = used != nullptr ? used->usItem : hand.usItem;
 	shooter->targeting().level() = aimed->position().level();
-	UINT32 chance = CalcChanceToHitGun(shooter, grid, static_cast<INT16>(aimTime),
-		shooter->attackSelection().shotLocation());
+	UINT32 chance = Item[shooter->attackSelection().weapon()].usItemClass == IC_THROWING_KNIFE
+		? CalcThrownChanceToHit(shooter, grid, static_cast<INT16>(aimTime), shooter->attackSelection().shotLocation())
+		: CalcChanceToHitGun(shooter, grid, static_cast<INT16>(aimTime), shooter->attackSelection().shotLocation());
 	if (gGameExternalOptions.fApproximateCTH) chance = ChanceToHitApproximation(shooter, chance);
 	shooter->targeting().level() = previousLevel;
 	shooter->attackSelection().weapon() = previousWeapon;

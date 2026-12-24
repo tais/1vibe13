@@ -1423,6 +1423,9 @@ BOOLEAN FireWeapon( TacticalActor *pSoldier , INT32 sTargetGridNo )
 	if ( pSoldier->attackSelection().weaponMode() == WM_ATTACHED_BAYONET )
 		usItemClass = IC_BLADE;
 
+	if ( usItemClass == IC_THROWING_KNIFE || usItemClass == IC_LAUNCHER )
+		RecordDedicatedCoopAttackLaunch( *pSoldier, pSoldier->attackSelection().weapon() );
+
 	switch( usItemClass )
 	{
 		case IC_THROWING_KNIFE:

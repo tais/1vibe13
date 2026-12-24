@@ -74,8 +74,9 @@ int main(int argc, char** argv)
     const bool suppressionStance = argc == 2 && std::strcmp(argv[1], "--suppression-stance") == 0;
     const bool stanceCommand = argc == 2 && std::strcmp(argv[1], "--stance-command") == 0;
     const bool meleeApproach = argc == 2 && std::strcmp(argv[1], "--melee-approach") == 0;
+    const bool launch = argc == 2 && std::strcmp(argv[1], "--launch") == 0;
     if (argc > 2 || (argc == 2 && !pointsOnly && !attackLifecycle && !suppressionStance && !stanceCommand &&
-        !meleeApproach)) return 2;
+        !meleeApproach && !launch)) return 2;
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     CHECK(InstallGameSimulationRandom(20260922) == GameSimulationRandomInstallError::None,
         "native deterministic RNG installed");
@@ -291,6 +292,66 @@ int main(int argc, char** argv)
         gAnimSurfaceDatabase[0] = retainedSurface;
         MemFree(gubWorldMovementCosts); gubWorldMovementCosts = nullptr; ReleaseWorldTileMap();
         std::printf("Native suppression stance cost: %s\n", failures ? "FAIL" : "PASS");
+        return failures ? 1 : 0;
+    }
+
+    if (launch)
+    {
+        // A throwing knife and a rocket are aimed and fired like a gun, but the
+        // weapon leaves the hand: real stock objects and attack ends, with the
+        // dispatch's report (FireWeapon) made here.
+        using Outcome = DedicatedCoopAttackOutcome;
+        DedicatedServerOptions options; options.enabled = true; options.mode = DedicatedServerMode::Coop;
+        InstallDedicatedServerOptions(options);
+        Item[3].usItemClass = IC_THROWING_KNIFE; Item[3].ubPerPocket = 4;
+        Item[4].usItemClass = IC_LAUNCHER; Item[4].usItemFlag = ITEM_rocketlauncher;
+        Item[7].usItemClass = IC_LAUNCHER;
+        CHECK(IsDedicatedCoopAimedWeapon(3) && IsDedicatedCoopAimedWeapon(4) && IsDedicatedCoopAimedWeapon(5) &&
+            !IsDedicatedCoopAimedWeapon(7) && !IsDedicatedCoopAimedWeapon(6) && !IsDedicatedCoopAimedWeapon(NOTHING) &&
+            !IsDedicatedCoopAimedWeapon(MAXITEMS), "stock aims a gun, a throwing knife and a rocket launcher");
+        const auto id = GetJa2TacticalEntityId(shooter);
+        auto& hand = shooter.inventory()[HANDPOS];
+        std::uint64_t sequence = 20;
+        DedicatedCoopAttackState state;
+        CHECK(BindDedicatedCoopAttackState(state), "the attack tracker binds");
+        const auto fire = [&](UINT16 item, auto&& leave) {
+            CHECK(BeginDedicatedCoopAttack(++sequence, shooter), "the attack starts its record");
+            CHECK(BeginJa2TacticalCombatAction(), "the throw or launch starts");
+            if (item != NOTHING) RecordDedicatedCoopAttackLaunch(shooter, item);
+            leave();
+            (void)ReduceAttackBusyCount();
+            const Outcome outcome = CaptureDedicatedCoopAttackOutcome(sequence, 1, id);
+            CHECK(!state.failure() && ReleaseDedicatedCoopAttack(sequence, 1, id), "the attack ends and retires");
+            return outcome;
+        };
+        CHECK(CreateItems(3, 100, 2, &hand), "the merc holds two throwing knives");
+        CHECK(fire(3, [&] { hand.RemoveObjectsFromStack(1); }) == Outcome::Completed && hand.ubNumberOfObjects == 1,
+            "a thrown knife is a completed attack with one knife left");
+        CHECK(fire(3, [&] { hand.RemoveObjectsFromStack(1); }) == Outcome::Completed && !hand.exists(),
+            "so is the last one, which leaves an empty hand");
+        CHECK(CreateItem(4, 100, &hand), "the merc holds a rocket launcher");
+        CHECK(fire(NOTHING, [] {}) == Outcome::Interrupted && hand.usItem == 4,
+            "a launch that did not come is an interrupted attack");
+        CHECK(fire(4, [&] { DeleteObj(&hand); }) == Outcome::Completed, "a launcher of one shot is gone after it");
+        CHECK(CreateItem(4, 100, &hand) && BeginDedicatedCoopAttack(++sequence, shooter), "another launch starts");
+        RecordDedicatedCoopAttackLaunch(selected, 4);
+        CHECK(!state.failure(), "somebody else's rocket is not this attack's");
+        RecordDedicatedCoopAttackLaunch(shooter, 3);
+        CHECK(state.failure() != nullptr, "a launch of another weapon fails closed");
+        state.reset();
+        CHECK(CreateItem(7, 100, &hand) && !BeginDedicatedCoopAttack(++sequence, shooter),
+            "a grenade launcher is a throw, not an aimed attack");
+        // The rifle stays in the hand when its attached launcher fires; afterwards
+        // nothing is attached to ask whether it exists.
+        shooter.attackSelection().weaponMode() = WM_ATTACHED_GL;
+        CHECK(CreateItem(5, 100, &hand) && fire(5, [] {}) == Outcome::Completed && hand.usItem == 5,
+            "an attached launcher's grenade is a completed attack");
+        shooter.attackSelection().weaponMode() = WM_ATTACHED_GL; // stock has gone back to the rifle by now
+        CHECK(!EnoughAmmo(&shooter, FALSE, HANDPOS), "an empty attached launcher has nothing to fire");
+        shooter.attackSelection().weaponMode() = WM_NORMAL;
+        DeleteObj(&hand);
+        MemFree(gubWorldMovementCosts); gubWorldMovementCosts = nullptr; ReleaseWorldTileMap();
+        std::printf("Native launch and thrown knife: %s\n", failures ? "FAIL" : "PASS");
         return failures ? 1 : 0;
     }
 
