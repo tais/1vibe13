@@ -7036,8 +7036,20 @@ bool ShowBattleCursor(FullEngineCoopClientCursor choice) noexcept
 	CoopClientBattleCursorInput input;
 	input.choice = choice;
 	input.turnBased = turnBased;
-	input.answered = here;
-	input.flags = here ? said->flags : 0;
+	// What is in the way of a shot does not change with its aim: no flicker at each click.
+	static ShotPreviewKey aimedAt;
+	static std::uint8_t aimedFlags = 0;
+	ShotPreviewKey anyAim = asked;
+	anyAim.aim = 0;
+	if (here && asked.kind == CoopSession::CoopTacticalPreviewKind::AimedFire)
+	{
+		aimedAt = anyAim;
+		aimedFlags = static_cast<std::uint8_t>(said->flags & (CoopSession::CoopPointerBlocked |
+			CoopSession::CoopPointerOutOfRange | CoopSession::CoopPointerEmpty | CoopSession::CoopPointerReload));
+	}
+	const bool steady = !here && asked.valid() && aimedAt == anyAim;
+	input.answered = here || steady;
+	input.flags = here ? said->flags : steady ? aimedFlags : 0;
 	input.gait = GaitOf(*merc);
 	// In real time a click walks at once, and stock shows it while the button is down.
 	input.armed = choice == Cursor::ExitGrid ? ReturnToMapInput.exitArmed() && ExitMenuTile >= 0
@@ -7064,8 +7076,8 @@ bool ShowBattleCursor(FullEngineCoopClientCursor choice) noexcept
 		pointer.ring = own && under != merc ? CoopClientRing::Other : CoopClientRing::Chosen;
 	}
 	const bool otherLevel = !ViewOnMercLevel(presentation.snapshot);
-	pointer.noPoints = moves && (otherLevel || (turnBased && priced && answered.computed &&
-		(answered.actionPoints <= 0 || answered.actionPoints > answered.availablePoints)));
+	pointer.noPoints = moves && (otherLevel || (turnBased && priced && (!answered.computed ||
+		answered.actionPoints <= 0 || answered.actionPoints > answered.availablePoints)));
 	pointer.path = here && !otherLevel && pointer.ring == CoopClientRing::None &&
 		(turnBased || (gGameSettings.fOptions[TOPTION_ALWAYS_SHOW_MOVEMENT_PATH] && !MercUnderWay(presentation, *merc)));
 	try { if (here) pointer.answer = *said; }
