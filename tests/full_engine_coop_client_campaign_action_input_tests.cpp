@@ -656,8 +656,10 @@ void MapAssign()
 	CHECK(!menu.release(Box::Epc, Assign::EpcCancel, false, escort).send() && !menu.active(), "the EPC box's Cancel");
 	other = merc; other.life = 0; other.assignMenu = 0; other.trainable = 0;
 	(void)menu.openFor(other);
-	CHECK(menu.first() == Box::Remove && !menu.release(Box::Remove, Assign::RemoveMerc, false, other).send() &&
-		menu.first() == Box::Remove, "Remove Merc waits");
+	CHECK(menu.first() == Box::Remove, "the dead have a box of their own");
+	choice = menu.release(Box::Remove, Assign::RemoveMerc, false, other);
+	CHECK(choice.send() && choice.kind == Assign::Kind::Remove && choice.merc == other.actor, "Remove Merc asks the server");
+	(void)menu.openFor(other);
 	CHECK(!menu.release(Box::Remove, Assign::RemoveCancel, true, other).send() && menu.first() == Box::Remove,
 		"the Remove box takes the left button only");
 
@@ -1307,9 +1309,12 @@ void MapEdgeConfirmation()
 	release(K::Arm); (void)key(K::ArmEdge, squad, 9, 2, 4); release(K::ArmEdge); (void)key(K::Cancel);
 	CHECK(!input.edgeArmed(), "Esc disarms the edge");
 	release(K::Cancel); (void)key(K::ArmEdge, squad, 9, 2, 4);
-	f.groups.groups[0].z = 1; ++f.groups.revision; release(K::ArmEdge);
-	CHECK(!key(K::Confirm) && !input.edgeArmed(), "a new group observation disarms the edge");
+	++f.groups.revision; release(K::ArmEdge);
+	CHECK(input.edgeArmed(), "another squad's arrival leaves the question as it was");
+	f.groups.groups[0].x = 11; ++f.groups.revision;
+	CHECK(!key(K::Confirm) && !input.edgeArmed(), "a squad that is somewhere else disarms the edge");
 	release(K::Confirm);
+	f.groups.groups[0].x = 9; f.groups.groups[0].z = 1; ++f.groups.revision;
 	CHECK(!key(K::ArmEdge, squad, 9, 2, 4) && input.edgeArmed(), "underground the arrow arms the edge too: the way to a lair");
 	const auto below = key(K::Confirm);
 	CHECK(below && below->action == CoopCampaignAction::ExitSector && below->group == squad &&
