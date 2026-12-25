@@ -24,6 +24,7 @@ import argparse
 from collections import Counter
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -1696,7 +1697,7 @@ def production_consumers(symbols: Iterable[str]) -> dict[str, list[str]]:
 
     wanted = set(symbols)
     consumers = {symbol: [] for symbol in wanted}
-    for path in ROOT.rglob("*"):
+    for path in _source_tree_files():
         if not path.is_file() or path.suffix.lower() not in SOURCE_SUFFIXES:
             continue
         relative = path.relative_to(ROOT).as_posix()
@@ -1868,9 +1869,29 @@ def _require_direct_statement(body: str, token: str, context: str) -> None:
         raise ExportSchemaError(f"{context}: {token} is not a direct statement")
 
 
+def _source_tree_files() -> list[Path]:
+    """Every file of this tree, without build output and hidden folders.
+
+    A hidden folder may hold whole other working copies of the project.
+    """
+
+    found = []
+    for folder, folders, names in os.walk(ROOT):
+        folders[:] = sorted(
+            name
+            for name in folders
+            if not name.startswith(".")
+            and not (Path(folder) == ROOT and name.startswith("build"))
+        )
+        found.extend(Path(folder, name) for name in sorted(names))
+    return found
+
+
 def _load_all_external_text_occurrences() -> dict[str, int]:
     occurrences = {}
-    for path in ROOT.rglob("*.cpp"):
+    for path in _source_tree_files():
+        if path.suffix != ".cpp":
+            continue
         relative = path.relative_to(ROOT).as_posix()
         if relative.startswith("tests/"):
             continue
