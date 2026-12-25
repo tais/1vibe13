@@ -348,13 +348,14 @@ struct CoopVehicleSaying
 	std::uint32_t number = 0;
 	std::uint16_t profile = 0, quote = 0;
 	std::uint16_t voice = 0, face = 0;   // the numbers of the sound and the picture
+	std::uint16_t x = 320, y = 40;       // where stock puts the panel, on its 640 by 480 map
 	std::wstring name, text;
 };
 inline bool ValidCoopVehicleSayings(const std::vector<CoopVehicleSaying>& sayings) noexcept
 {
 	if (sayings.size() > MaximumCoopVehicleSayings) return false;
 	for (std::size_t i = 0; i < sayings.size(); ++i)
-		if (!sayings[i].number || (i && sayings[i - 1].number >= sayings[i].number)) return false;
+		if (!sayings[i].number || (i && sayings[i - 1].number >= sayings[i].number) || sayings[i].x > 640 || sayings[i].y > 480) return false;
 	return true;
 }
 inline bool WriteCoopVehicleSayings(const std::vector<CoopVehicleSaying>& sayings, CoopBookWriter& out)
@@ -364,6 +365,7 @@ inline bool WriteCoopVehicleSayings(const std::vector<CoopVehicleSaying>& saying
 	for (const CoopVehicleSaying& one : sayings)
 	{
 		out.u32(one.number); out.u16(one.profile); out.u16(one.quote); out.u16(one.voice); out.u16(one.face);
+		out.u16(one.x); out.u16(one.y);
 		out.text(one.name.c_str(), MaximumCoopSayingName); out.text(one.text.c_str(), MaximumCoopSayingText);
 	}
 	return true;
@@ -372,10 +374,11 @@ inline bool ReadCoopVehicleSayings(const std::vector<std::uint8_t>& bytes, std::
 {
 	CoopBookReader in(bytes);
 	std::vector<CoopVehicleSaying> sayings;
-	for (std::size_t left = in.count(16); left; --left)
+	for (std::size_t left = in.count(20); left; --left)
 	{
 		CoopVehicleSaying one;
 		one.number = in.u32(); one.profile = in.u16(); one.quote = in.u16(); one.voice = in.u16(); one.face = in.u16();
+		one.x = in.u16(); one.y = in.u16();
 		one.name = in.text(MaximumCoopSayingName); one.text = in.text(MaximumCoopSayingText);
 		sayings.push_back(one);
 	}

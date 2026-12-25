@@ -43,6 +43,10 @@ struct CoopClientVehicleWords
 // The vehicles as the server last told, or null: nothing is known. Holds until the next frame.
 const CoopSession::CoopVehiclesPage* CoopClientVehicles() noexcept;
 
+// Skyrider began to point at the SAM sites, the hospital or Estoni: stock turns the airspace
+// on for it. True once each time.
+bool TakeCoopClientAirspaceWish() noexcept;
+
 // Once a frame on every co-op screen: reads what is new, ends a plot that lost its helicopter,
 // and lets the next voice speak.
 void ServeCoopClientVehicles(const CoopClientVehicleWords& words) noexcept;

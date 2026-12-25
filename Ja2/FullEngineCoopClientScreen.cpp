@@ -7219,6 +7219,8 @@ void HandleFullEngineCoopClientInput() noexcept
 	AnnounceSilentServer();
 	ServeCoopClientBook([](const wchar_t* text) { ScreenFeedback(text, nullptr); });
 	ServeCoopClientVehicles(VehicleWords());
+	if (TakeCoopClientAirspaceWish() && MapShown && !MapFilters.on(FullEngineCoopClientMapFilter::Airspace))
+		PressMapFilter(FullEngineCoopClientMapFilter::Airspace);
 	SeatCoopClientRiders(presentationReady && GetFullEngineCoopClientPresentationReadiness().ready() ? presentation.snapshot : nullptr);
 	if (presentationReady) LeaveMapForTactical(presentation.snapshot);
 	FullEngineCoopClientMeanwhileControls sceneControls;

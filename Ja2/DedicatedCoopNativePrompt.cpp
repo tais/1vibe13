@@ -64,8 +64,9 @@ bool AskedNpcRequestor(UINT16 type) noexcept
 }
 
 // What an NPC asks and co-op cannot do yet (boxing): the server gives the stock
-// "No". Most ask again when somebody talks to them once more; Daryl does not ask the same woman twice, but a "yes" would take
-// her away from her player. The queen's prisoner tells her "no" and does not lie.
+// "No". Most ask again when somebody talks to them once more; Daryl does not ask
+// the same woman twice, but a "yes" would take her away from her player. The
+// queen's prisoner tells her "no" and does not lie.
 bool DeclinedNpcRequestor(UINT16 type) noexcept
 {
 	switch (type)

@@ -167,6 +167,11 @@ int OnTheRoad()
 	first.vitals().health() = OKLIFE - 1;
 	CHECK(BoardDedicatedCoopVehicle(one, vehicle) == CoopVehicleRefusal::MercUnavailable, "nobody who can't walk");
 	first.vitals().health() = 100;
+	first.assignment().current() = ASSIGNMENT_REBELCOMMAND;
+	CHECK(BoardDedicatedCoopVehicle(one, vehicle) == CoopVehicleRefusal::MercUnavailable, "nor who works for the rebels");
+	first.assignment().current() = ASSIGNMENT_MINIEVENT; first.assignment().miniEventHoursRemaining() = 3;
+	CHECK(BoardDedicatedCoopVehicle(one, vehicle) == CoopVehicleRefusal::MercUnavailable, "or is off on their own");
+	first.assignment().miniEventHoursRemaining() = 0; first.assignment().current() = FIRST_SQUAD;
 	first.deployment().setSector(10, 1, 0);
 	CHECK(BoardDedicatedCoopVehicle(one, vehicle) == CoopVehicleRefusal::OutOfReach, "nor from the next sector");
 	first.deployment().setSector(9, 1, 0);
@@ -448,6 +453,15 @@ int Flight()
 	gGameExternalOptions.usHelicopterBaseCostPerGreenTile = 0;
 	CHECK(FlyDedicatedCoopHelicopter({{13, 2}}, stale) == CoopVehicleRefusal::None && Page()->helicopter.way.empty() && !group.fBetweenSectors &&
 		group.ubSectorX == 13 && group.ubSectorY == 2 && merc.assignment().current() == VEHICLE, "his own sector alone brings him back, with everybody aboard");
+	// Sent elsewhere when he is well on his way north: he comes back over the airport first.
+	CHECK(FlyDedicatedCoopHelicopter({{13, 2}, {13, 1}}, stale) == CoopVehicleRefusal::None && group.fBetweenSectors, "north again");
+	RestoreJa2CampaignClock((Minute + 4) * 60, (Minute + 4) * 60);
+	CHECK(FlyDedicatedCoopHelicopter({{13, 2}, {14, 2}}, stale) == CoopVehicleRefusal::None && group.fBetweenSectors &&
+		group.ubSectorX == 13 && group.ubSectorY == 1 && group.ubNextX == 13 && group.ubNextY == 2, "he turns round");
+	{
+		const std::vector<CoopVehicleSector> way{{13, 1}, {13, 2}, {14, 2}};
+		CHECK(Page()->helicopter.way == way, "and everybody still sees his whole way");
+	}
 	CHECK(DialogueQueueIsEmpty() && GetPendingNewScreen() == NO_PENDING_SCREEN, "and nothing waits for a click");
 	return 0;
 }
@@ -491,9 +505,12 @@ int ShotDown()
 	auto& merc = Merc(0, FIRST_SQUAD, 13, 2);
 	auto& other = Merc(1, AnotherSquad, 13, 2);
 	auto& home = Merc(2, AnotherSquad, 13, 2);
+	auto& body = Merc(3, FIRST_SQUAD, 13, 2);
 	const auto id = GetJa2TacticalEntityId(merc), otherId = GetJa2TacticalEntityId(other);
 	const INT32 helicopter = Skyrider();
 	const auto vehicle = static_cast<std::uint8_t>(helicopter);
+	// The seat in front holds somebody the last hit killed: that saves nobody behind them.
+	CHECK(BoardDedicatedCoopVehicle(GetJa2TacticalEntityId(body), vehicle) == CoopVehicleRefusal::None, "somebody sits in front");
 	CHECK(BoardDedicatedCoopVehicle(id, vehicle) == CoopVehicleRefusal::None && BoardDedicatedCoopVehicle(otherId, vehicle) == CoopVehicleRefusal::None,
 		"both climb in");
 	bool stale = false;
@@ -511,6 +528,7 @@ int ShotDown()
 	CHECK(getVFS()->addLocation(tree, profile), "and may write there");
 	if (failures) return 1;
 	APBPConstants[AP_MAXIMUM] = 100; APBPConstants[AP_GET_WOUNDED_DIVISOR] = 4; APBPConstants[BP_RATIO_RED_PTS_TO_NORMAL] = 100;
+	body.vitals().health() = 0;
 	SkyriderDestroyed();
 	CHECK(!merc.vitals().health() && !other.vitals().health() && merc.assignment().current() == ASSIGNMENT_DEAD &&
 		other.assignment().current() == ASSIGNMENT_DEAD, "nobody aboard survives");
@@ -562,6 +580,11 @@ int Questions()
 	RestoreJa2CampaignClock((Minute + 5) * 60, (Minute + 5) * 60);
 	ServeDedicatedCoopVehicles();
 	CHECK(!DedicatedCoopVehicleQuestion().number && fHeliReturnStraightToBase, "then he decides himself");
+
+	// Too little fuel in the middle of a way: he can't wait there, so he turns round with everybody aboard.
+	fHeliReturnStraightToBase = FALSE; fHoveringHelicopter = FALSE; pVehicleList[helicopter].fBetweenSectors = FALSE;
+	CHECK(AskDedicatedCoopAboutPassengers() && !DedicatedCoopVehicleQuestion().number && fHeliReturnStraightToBase,
+		"on the way he asks nobody and flies home at once");
 
 	// Waldo's offer. A question that lost its point is taken away without stock's answer.
 	fHelicopterIsAirBorne = FALSE; fHeliReturnStraightToBase = FALSE; gubHelicopterHitsTaken = 1;

@@ -40,6 +40,8 @@
 // Stock's words after a new destination (mapscreen.cpp).
 void HandleNewDestConfirmation(INT16 sMapX, INT16 sMapY);
 extern BOOLEAN fPlotForHelicopter;
+// Where stock's map would put the face of whoever speaks (Dialogue Control.cpp).
+extern INT16 gsExternPanelXPosition, gsExternPanelYPosition;
 
 using CoopSession::CoopBookAnswer;
 using CoopSession::CoopBookOutcome;
@@ -289,6 +291,8 @@ CoopVehicleRefusal BoardDedicatedCoopVehicle(TacticalEntityId identity, std::uin
 	if (!merc || !merc->roster().active() || merc->roster().team() != OUR_TEAM || merc->identity().profile() == NO_PROFILE ||
 		(merc->status().flags() & SOLDIER_VEHICLE) || merc->vitals().health() < OKLIFE || IsCharacterInTransit(merc) ||
 		merc->assignment().current() == ASSIGNMENT_POW || SPY_LOCATION(merc->assignment().current()) ||
+		merc->assignment().current() == ASSIGNMENT_REBELCOMMAND ||
+		(merc->assignment().current() == ASSIGNMENT_MINIEVENT && merc->assignment().miniEventHoursRemaining() > 0) ||
 		merc->deployment().isBetweenSectors() || merc->deployment().sectorZ() != 0) return Refusal::MercUnavailable;
 	const INT8 before = merc->assignment().current();
 	// A merc keeps the number of a vehicle that is gone until somebody gives them other work.
@@ -462,6 +466,14 @@ void ServeDedicatedCoopVehicles() noexcept
 
 bool AskDedicatedCoopAboutPassengers() noexcept
 {
+	// Short of fuel on the way, he would be in the next sector before anybody answers.
+	// He turns round at once, with everybody aboard: stock's "No".
+	if (IsDedicatedCoopProcess() && !fHoveringHelicopter)
+	{
+		try { KickOutPassengersBoxCallBack(MSG_BOX_RETURN_NO); }
+		catch (...) { std::fprintf(stderr, "[dedicated] the helicopter could not turn round\n"); }
+		return true;
+	}
 	return Ask(CoopVehicleQuestionKind::KickOutPassengers, 0, 0);
 }
 
@@ -484,6 +496,8 @@ void NoteDedicatedCoopExternalSpeech(unsigned profile, unsigned quote) noexcept
 		saying.voice = static_cast<std::uint16_t>(gMercProfiles[profile].usVoiceIndex);
 		saying.face = gMercProfiles[profile].ubFaceIndex;
 		saying.name = gMercProfiles[profile].zNickname;
+		saying.x = static_cast<std::uint16_t>((std::clamp)(int(gsExternPanelXPosition), 0, 640));
+		saying.y = static_cast<std::uint16_t>((std::clamp)(int(gsExternPanelYPosition), 0, 480));
 		// A record of the quote file holds two bytes a character, whatever the size of a CHAR16 here.
 		constexpr UINT32 Record = 480;
 		CHAR16 words[Record / 2 + 1] = {};

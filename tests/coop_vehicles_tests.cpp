@@ -155,16 +155,18 @@ void Sayings()
 	said[0].number = 4; said[0].profile = 97; said[0].quote = 12;
 	said[1].number = 5; said[1].profile = 97; said[1].quote = 13;
 	said[2].number = 9; said[2].profile = 185; said[2].quote = 1; said[2].voice = 186; said[2].face = 187;
-	said[2].name = L"Waldo"; said[2].text = L"She's fixed.";
+	said[2].name = L"Waldo"; said[2].text = L"She's fixed."; said[2].x = 335; said[2].y = 117;
 	std::vector<CoopVehicleSaying> read;
 	CoopBookWriter out;
 	CHECK(WriteCoopVehicleSayings(said, out) && ReadCoopVehicleSayings(out.bytes(), read) && read.size() == 3 &&
 		read[2].number == 9 && read[2].profile == 185 && read[1].quote == 13 && read[2].voice == 186 && read[2].face == 187 &&
 		read[2].name == L"Waldo" && read[2].text == L"She's fixed." && read[0].text.empty(), "what was said, by whom and in which voice");
-	auto twice = said, unnumbered = said;
-	twice[2].number = 5; unnumbered[0].number = 0;
+	CHECK(read[0].x == 320 && read[0].y == 40 && read[2].x == 335 && read[2].y == 117, "and where on the map their face appears");
+	auto twice = said, unnumbered = said, outside = said;
+	twice[2].number = 5; unnumbered[0].number = 0; outside[1].x = 641;
 	CoopBookWriter wrong;
 	CHECK(!WriteCoopVehicleSayings(twice, wrong) && !WriteCoopVehicleSayings(unnumbered, wrong), "every line once");
+	CHECK(!WriteCoopVehicleSayings(outside, wrong), "no face beside the map");
 	CHECK(!ReadCoopVehicleSayings({}, read) && !ReadCoopVehicleSayings({9, 0, 1}, read) && read.size() == 3, "wrong bytes say nothing");
 	CoopBookWriter silence;
 	CHECK(WriteCoopVehicleSayings({}, silence) && ReadCoopVehicleSayings(silence.bytes(), read) && read.empty(), "silence");
@@ -234,11 +236,12 @@ void Plot()
 	// Two legs and the confirming click.
 	(void)plot.start(&heli, 1);
 	CHECK(plot.leftClick(heli, {11, 2}, search).say == Say::ClickAgain && plot.confirming() && plot.way().size() == 3, "the first leg");
-	CHECK(plot.leftClick(heli, {9, 2}, search).say == Say::ClickAgain && plot.way().size() == 5, "the next one goes on from its end");
+	CHECK(plot.leftClick(heli, {9, 2}, search).say == Say::EnemyAirspace && plot.way().size() == 5,
+		"the next one goes on from its end, and he warns at once when it crosses the enemy's air");
 	const auto figures = plot.figures(heli, {9, 4}, search);
 	CHECK(figures.sectors == 6 && figures.safe == 5 && figures.unsafe == 1 && figures.cost == 1500 && figures.minutes == 60 &&
 		figures.fuel == 14 && figures.refuel == 6 && figures.way.size() == 7, "the box counts the leg to the mouse too");
-	CHECK(plot.leftClick(heli, {9, 3}, search).say == Say::EnemyAirspace, "he warns when the way crosses the enemy's air");
+	CHECK(plot.leftClick(heli, {9, 3}, search).say == Say::EnemyAirspace, "and as long as the way does");
 	CHECK(plot.leftClick(heli, {3, 9}, search).say == Say::TooFar && plot.way().size() == 6, "he must reach fuel from the end");
 	CHECK(plot.leftClick(heli, {9, 16}, search).say == Say::Nothing && plot.way().size() == 6, "there is no way there");
 	click = plot.leftClick(heli, {9, 3}, search);

@@ -1533,10 +1533,8 @@ BOOLEAN KillAllInVehicle( INT32 iId )
 			ResolveVehiclePassenger( iId, iCounter );
 		if( passenger != NULL )
 		{
-			if( KillPersonInVehicle( iId, passenger ) == FALSE )
-			{
-				return( FALSE );
-			}
+			// somebody who is dead already does not save those behind them
+			(void)KillPersonInVehicle( iId, passenger );
 		}
 	}
 	return ( TRUE );

@@ -63,6 +63,7 @@ CoopClientVehicleWords Words;
 CoopVehiclesPage Page;
 bool PageKnown = false;
 std::uint64_t PageChanges = 0;
+bool AirspaceWish = false;
 
 const CoopHelicopter* Helicopter() noexcept
 {
@@ -455,6 +456,11 @@ const CoopVehiclesPage* CoopClientVehicles() noexcept
 	return PageKnown ? &Page : nullptr;
 }
 
+bool TakeCoopClientAirspaceWish() noexcept
+{
+	return std::exchange(AirspaceWish, false);
+}
+
 void ServeCoopClientVehicles(const CoopClientVehicleWords& words) noexcept
 {
 	try
@@ -465,9 +471,11 @@ void ServeCoopClientVehicles(const CoopClientVehicleWords& words) noexcept
 		if (changes != PageChanges || PageKnown != (page != nullptr))
 		{
 			PageChanges = changes;
+			const bool pointed = !Page.helicopter.pointed.empty();
 			CoopVehiclesPage read;
 			PageKnown = page && ReadCoopVehiclesPage(page->bytes, read);
 			Page = PageKnown ? std::move(read) : CoopVehiclesPage{};
+			AirspaceWish = !Page.helicopter.pointed.empty() && (AirspaceWish || !pointed);
 			if (!page) Answered = 0;
 		}
 		const CoopHelicopter* const heli = Helicopter();
@@ -754,8 +762,8 @@ void RenderCoopClientSpeech(bool shown) noexcept
 		HVOBJECT const panel = SpeechPanel.get();
 		if (!panel) return;
 		// HandleExternNPCSpeechFace and RenderFaceOverlay: the panel, the name and the small face.
-		Talk.x = 320 + xResOffset;
-		Talk.y = 40 + yResOffset;
+		Talk.x = Talk.line.x + xResOffset;
+		Talk.y = Talk.line.y + yResOffset;
 		Talk.width = panel->pETRLEObject[0].usWidth;
 		Talk.height = panel->pETRLEObject[0].usHeight;
 		(void)BltVideoObject(FRAME_BUFFER, panel, 0, Talk.x, Talk.y, VO_BLT_SRCTRANSPARENCY, nullptr);

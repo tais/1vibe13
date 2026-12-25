@@ -122,9 +122,10 @@ public:
 			answer.say = Say::TooFar;
 			return answer;
 		}
-		answer.say = unsafe(heli, way_) ? Say::EnemyAirspace : Say::ClickAgain;
 		way_.insert(way_.end(), leg.begin(), leg.end());
 		added_ = true;
+		// GetNumUnSafeSectorsInPath counts the way he has and the one just clicked.
+		answer.say = unsafe(heli, way_) ? Say::EnemyAirspace : Say::ClickAgain;
 		return answer;
 	}
 
