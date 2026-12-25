@@ -10544,6 +10544,31 @@ require_ordered_fragments(coop_book_server_source
   "mayRun ? row->run(view, order) : MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
   "reader->orders.answer(order, std::move(answer));")
 
+# The players' pause in a loaded sector: native frames stop, the network goes on, and
+# nothing on the server loses patience meanwhile, because its clock stands still too.
+file(READ "${SOURCE_ROOT}/Ja2/gameloop.cpp" coop_player_pause_loop)
+require_ordered_fragments(coop_player_pause_loop
+  "A player's pause must hold the server's native frames"
+  "static FramePlan PrepareGameFrame()"
+  "if (DedicatedCoopPlayersPaused()) return FramePlan{};")
+require_ordered_fragments(coop_book_runtime_code
+  "The server's deadlines must stand still while a player has paused, and somebody who comes back must get in"
+  "static time_point now() noexcept { return DedicatedCoopGameNow(); }"
+  "void servePlayerPause() noexcept"
+  "DedicatedCoopPlayerPauseHoldsUp(pauseKeepsSomebodyOut || (selfRetirementActive && !tacticalCommandsDrained()));"
+  "if (DedicatedCoopPlayersPaused())"
+  "if (impl_->pumpTactical(context, *this)) impl_->servePlayerPause();"
+  "SettleDedicatedCoopArrivalMapWait();"
+  "EndDedicatedCoopPlayerPause("
+  "const bool answering = !forced")
+# A group order gives each merc the command of their own order, with its checks.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSquadOrders.cpp" coop_squad_orders_source)
+require_ordered_fragments(coop_squad_orders_source
+  "Only this player's own mercs may take a group order, each through the tactical host's checks"
+  "view.controls(id) ? ResolveJa2TacticalEntity(id) : nullptr;"
+  "TacticalActor* const merc = OwnMerc(view, id);"
+  "host->orderOneOfMany(view.player, member.id, payload);")
+
 # The lamps that burn light the clients' drawn world. The server only reads
 # stock's light sprites; the client draws exactly the lamps of the list with
 # stock's own light code and never decides which lamp burns or what time it is.

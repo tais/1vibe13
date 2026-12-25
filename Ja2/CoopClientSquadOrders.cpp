@@ -283,6 +283,7 @@ void PickBand(const CoopClientSquadView& view, bool keep)
 // `who` of the last order could not. One line for each reason.
 void TellResult(const CoopSquadResultPage& page)
 {
+	bool told = page.refused.empty();
 	for (int reason = 1; reason <= static_cast<int>(CoopSquadReason::Last); ++reason)
 	{
 		std::wstring names;
@@ -295,6 +296,7 @@ void TellResult(const CoopSquadResultPage& page)
 			names += name;
 		}
 		if (names.empty()) continue;
+		told = true;
 		switch (static_cast<CoopSquadReason>(reason))
 		{
 			case CoopSquadReason::NoPath: Tell(Fill(words.pathBlocked, {names}).c_str()); break;
@@ -304,6 +306,8 @@ void TellResult(const CoopSquadResultPage& page)
 			default: Tell((names + L": not possible right now.").c_str()); break;
 		}
 	}
+	// Whoever it was is gone from this player's picture.
+	if (!told) Tell(L"That is not possible right now.");
 }
 
 void ServeResult()
