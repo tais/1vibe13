@@ -14319,3 +14319,30 @@ but not yet run again.
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
+
+### Scenes, the ending, the helicopter and the ring are shown
+
+**Meanwhile.** The server does not load the palace and does not wait for a screen. It reads the scene from stock's own
+scripts (`NPCData\NNN.npc`) with stock's own rules, `NPCConsiderQuote` included, and writes who stands where and what each
+of them does and says, one step after the other (`Ja2/DedicatedCoopScenes.*`, `Multiplayer/CoopSceneScript.h`). Every
+client draws the room from its own map file, walks the people about and lets them speak with its own voices and words
+(`Ja2/CoopClientScenes.*`, `Ja2/CoopClientSceneStage.*`, `Multiplayer/CoopScenePlayer.h`). The box is stock's: OK plays the
+scene for both, Skip ends it for both. When every player who is there has seen it, the server gives the answer it always
+gave, and the campaign goes on; after fifteen minutes it does so anyway. A player who joins in the middle sees the scene
+from its beginning. In the interrogation either player answers the queen. What cannot be shown falls back to the text.
+
+**The ending** plays once the queen is dead and her last words are over: the square, every merc's goodbye, the film and
+the credits, on each screen by itself. A campaign that was won before the server started does not end again.
+
+**The helicopter.** The mercs are on the ground at once, as before. The clients play stock's script over it: the shadow,
+the noise, three mercs at a time down the ropes and a few steps aside (`Ja2/CoopClientLanding.*`,
+`Multiplayer/CoopLandingShow.h`). An order for a merc, a fight or Esc ends it.
+
+**Boxing and Daryl.** Darren's questions and Daryl's proposal go to the players like every other question; before, the
+server said no. The match runs on the server as in single player, and the bell rings on both screens.
+
+**Not shown.** The guards in the queen's room, the swelling of Elliot's face, moving lips, and the mercs' weapons in the
+last scene. An air raid cannot happen in this version of the game, in single player neither: nothing schedules one.
+
+Tests: `coop_scenes_tests` (pages, scripts, the player of a scene, the helicopter's timetable), `native_coop_surrender_tests`
+(who is asked). Not yet tried on the installed game.

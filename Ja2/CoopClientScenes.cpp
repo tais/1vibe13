@@ -25,6 +25,7 @@
 #include "local.h"
 #include "MercTextBox.h"
 #include "Music Control.h"
+#include "Render Dirty.h"
 #include "renderworld.h"
 #include "screenids.h"
 #include "Sound Control.h"
@@ -67,6 +68,8 @@ constexpr std::uint64_t TellAgain = 5000;
 // What the pages already say when a player comes in has been before their time.
 constexpr std::uint64_t ComingIn = 3000;
 constexpr std::uint64_t BoxWaits = 1500;
+// A helicopter waits so long for the sector to be on the screen.
+constexpr std::uint64_t LandingWaits = 60000;
 // Stock's SexScreenHandle.
 constexpr std::uint64_t SmileStep = 100, SmileEnd = 1000;
 constexpr int SmileSteps = 32, SmileStill = 24, SmilePictures = 8;
@@ -316,6 +319,9 @@ struct Show final : CoopSceneStageHost
 	std::uint64_t connectedAt = 0;
 	std::uint64_t pictures = 0, bells = 0, bellWorld = 0;
 	bool smileDue = false;
+	CoopLanding landing;
+	std::uint64_t landingAt = 0;
+	bool landingDue = false;
 
 	Mode mode = Mode::None;
 	// What plays, as it stood on the page last.
@@ -401,6 +407,12 @@ void ReadPages(Show& show)
 	show.changes = changes;
 	show.havePage = ReadPage(CoopScenePage, show.page, ReadCoopScene);
 	const bool old = !show.connectedAt || show.now - show.connectedAt < ComingIn;
+	CoopLanding landing;
+	if (ReadPage(CoopLandingPage, landing, ReadCoopLanding))
+	{
+		if (landing.number != show.landing.number) { show.landingDue = !old; show.landingAt = show.now; }
+		show.landing = std::move(landing);
+	}
 	CoopPicture picture;
 	if (ReadPage(CoopPicturePage, picture, ReadCoopPicture) && picture.number != show.pictures)
 	{
@@ -814,6 +826,17 @@ bool CoopClientSceneHidesCursor() noexcept
 {
 	const Mode mode = State().mode;
 	return mode == Mode::Film || mode == Mode::Credits || mode == Mode::Smile;
+}
+
+bool TakeCoopClientLanding(std::uint64_t worldGeneration, CoopLanding& landing) noexcept
+{
+	Show& show = State();
+	if (!show.landingDue || show.landing.worldGeneration != worldGeneration) return false;
+	show.landingDue = false;
+	if (Now() - show.landingAt > LandingWaits) return false;
+	try { landing = show.landing; }
+	catch (...) { return false; }
+	return true;
 }
 
 CoopClientSceneBox CoopClientSceneBoxFor(std::uint64_t meanwhile) noexcept

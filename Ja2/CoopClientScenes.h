@@ -1,6 +1,8 @@
 #ifndef COOP_CLIENT_SCENES_H
 #define COOP_CLIENT_SCENES_H
 
+#include <Multiplayer/CoopScenes.h>
+
 #include <array>
 #include <cstdint>
 
@@ -27,6 +29,10 @@ bool CoopClientSceneFrame() noexcept;
 bool CoopClientSceneShown() noexcept;
 // Film and credits have no pointer, as in stock.
 bool CoopClientSceneHidesCursor() noexcept;
+
+// A helicopter that has just brought mercs to this world: once, and never one from
+// before this player came in (Ja2/CoopClientLanding.h shows it).
+bool TakeCoopClientLanding(std::uint64_t worldGeneration, CoopSession::CoopLanding& landing) noexcept;
 
 // What the campaign's Meanwhile box is about.
 enum class CoopClientSceneBox : std::uint8_t

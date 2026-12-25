@@ -1,5 +1,6 @@
 #include "CoopClientSceneStage.h"
 
+#include "CoopClientAnimations.h"
 #include "FullEngineCoopClientPresentationActorProxyBank.h"
 #include "FullEngineCoopClientPresentationMapPlan.h"
 #include "FullEngineCoopClientPresentationStaticGeometry.h"
@@ -25,18 +26,13 @@
 #include <cstdio>
 #include <utility>
 
-// Stock's pictures for people with empty hands or a pistol (Animation Control.cpp).
-extern UINT16 gusNothingBreath[];
-extern UINT16 gubAnimSurfaceItemSubIndex[ TOTALBODYTYPES ][ NUMANIMATIONSTATES ];
-
 namespace
 {
 using namespace CoopSession;
 
 // Any number that no world of the server has at the same time.
 constexpr std::uint64_t SceneWorld = 1;
-// Stock's special codes in gusAnimInst: from here on they are no pictures.
-constexpr UINT16 FirstCode = 399;
+// Stock's order in the slap's script that hits the other one.
 constexpr UINT16 SlapLands = 759;
 
 struct Look
@@ -45,21 +41,8 @@ struct Look
 	UINT16 surface = INVALID_ANIMATION_SURFACE;
 };
 
-UINT16 SurfaceOf(std::uint8_t body, UINT16 state) noexcept
-{
-	if (body >= TOTALBODYTYPES || state >= NUMANIMATIONSTATES) return INVALID_ANIMATION_SURFACE;
-	UINT16 surface = gubAnimSurfaceIndex[body][state];
-	if (body <= REGFEMALE)
-	{
-		const UINT16 empty = state == STANDING ? gusNothingBreath[body] : gubAnimSurfaceItemSubIndex[body][state];
-		if (empty < NUMANIMATIONSURFACETYPES) surface = empty;
-	}
-	if (surface >= NUMANIMATIONSURFACETYPES || !gAnimSurfaceDatabase[surface].uiNumFramesPerDir) return INVALID_ANIMATION_SURFACE;
-	return surface;
-}
-
 // The first of stock's animations for this that the body has.
-Look LookFor(std::uint8_t body, CoopSceneMove move) noexcept
+Look LookFor(CoopClientAnimationLoan& loan, std::uint8_t body, CoopSceneMove move)
 {
 	static constexpr std::array<UINT16, 4> Standing{STANDING, STANDING, STANDING, STANDING},
 		Walking{WALKING, WALKING, WALKING, WALKING}, Slapping{QUEEN_SLAP, QUEEN_SLAP, PUNCH, PUNCH},
@@ -73,22 +56,10 @@ Look LookFor(std::uint8_t body, CoopSceneMove move) noexcept
 		move == CoopSceneMove::Struck ? Struck : Standing;
 	for (const UINT16 state : states)
 	{
-		const Look look{state, SurfaceOf(body, state)};
-		if (look.surface != INVALID_ANIMATION_SURFACE) return look;
+		const Look look{state, CoopClientAnimationSurface(body, state)};
+		if (look.surface != INVALID_ANIMATION_SURFACE && loan.hold(look.surface, state)) return look;
 	}
 	return {};
-}
-
-// Stock's TacticalActorAnimationFrames for people who only know eight directions.
-UINT16 PictureAt(UINT16 surface, UINT16 picture, std::uint8_t direction) noexcept
-{
-	const AnimationSurfaceType& pictures = gAnimSurfaceDatabase[surface];
-	if (pictures.ubFlags & ANIM_DATA_FLAG_NOFRAMES) picture = 0;
-	const UINT32 most = pictures.uiNumFramesPerDir;
-	UINT32 side = gOneCDirection[direction & 7u];
-	if (pictures.uiNumDirections == 4) side /= 2;
-	else if (pictures.uiNumDirections < 8) side = 0;
-	return static_cast<UINT16>((std::min<UINT32>)(picture, most - 1) + most * side);
 }
 
 bool Blocked(INT32 grid) noexcept
@@ -150,6 +121,7 @@ struct CoopClientSceneStage::World
 	TacticalWorldDimensions size;
 	FullEngineCoopClientPresentationMapPlan plan;
 	FullEngineCoopClientPresentationStaticGeometry geometry;
+	CoopClientAnimationLoan pictures;
 	FullEngineCoopClientPresentationActorProxyBank people;
 	std::vector<CoopScenePose> shown;
 	bool drawn = false, reported = false;
@@ -165,6 +137,7 @@ struct CoopClientSceneStage::World
 	{
 		people.teardown();
 		geometry.teardown();
+		pictures.release();
 		if (!changed) return;
 		gGameSettings.fOptions[TOPTION_USE_LOGICAL_BODYTYPES] = logicalBodies;
 		gusSelectedSoldier = selected;
@@ -240,7 +213,7 @@ struct CoopClientSceneStage::World
 		{
 			const CoopScenePose& pose = player.pose(i);
 			const CoopScenePerson& person = scene.people[i];
-			const Look look = LookFor(person.body, pose.move);
+			const Look look = LookFor(pictures, person.body, pose.move);
 			if (pose.gone || pose.grid < 0 || look.surface == INVALID_ANIMATION_SURFACE) continue;
 			TacticalActorSnapshot actor;
 			actor.id = {static_cast<std::uint16_t>(i), 1};
@@ -258,7 +231,7 @@ struct CoopClientSceneStage::World
 			picture.worldXQ8 = static_cast<std::int32_t>(std::lround(pose.x * TacticalWorldCoordinateScale));
 			picture.worldYQ8 = static_cast<std::int32_t>(std::lround(pose.y * TacticalWorldCoordinateScale));
 			picture.animationSurface = look.surface;
-			picture.animationFrame = PictureAt(look.surface, pose.picture, pose.direction);
+			picture.animationFrame = CoopClientAnimationPicture(look.surface, pose.picture, pose.direction);
 			const auto paint = [&](std::size_t palette, std::uint8_t flag, std::uint8_t& index) {
 				if (person.palettes[palette] == 255) return;
 				picture.flags = static_cast<std::uint8_t>(picture.flags | flag);
@@ -311,24 +284,12 @@ CoopSceneMotion CoopClientSceneStage::motion(std::uint8_t person, CoopSceneMove 
 	CoopSceneMotion motion;
 	if (!world_ || person >= world_->scene.people.size()) return motion;
 	const std::uint8_t body = world_->scene.people[person].body;
-	const Look look = LookFor(body, move);
+	const Look look = LookFor(world_->pictures, body, move);
 	if (look.surface == INVALID_ANIMATION_SURFACE) return motion;
-	bool landed = false;
-	for (std::size_t i = 0; i < MAX_FRAMES_PER_ANIM; ++i)
-	{
-		const UINT16 code = gusAnimInst[look.state][i];
-		// Again from the start, or something else after it.
-		if (code == 999 || code == 499 || code == 440) break;
-		if (code == SlapLands && !landed)
-		{
-			motion.lands = motion.pictures.size();
-			landed = true;
-		}
-		if (code == 0 || code >= FirstCode) continue;
-		motion.pictures.push_back(static_cast<std::uint16_t>(code - 1));
-	}
+	CoopClientAnimationScript script = ReadCoopClientAnimation(look.state, SlapLands, false);
+	motion.pictures = std::move(script.pictures);
 	if (motion.pictures.empty()) motion.pictures.push_back(0);
-	if (!landed) motion.lands = move == CoopSceneMove::Shoot ? 0 : motion.pictures.size() / 2;
+	motion.lands = script.found ? script.before : move == CoopSceneMove::Shoot ? 0 : motion.pictures.size() / 2;
 	INT16 speed = gAnimControl[look.state].sSpeed;
 	if (move == CoopSceneMove::Stand) speed = 200;
 	if (move == CoopSceneMove::Walk)

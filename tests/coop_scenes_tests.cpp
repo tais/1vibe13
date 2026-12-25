@@ -1,3 +1,4 @@
+#include "CoopLandingShow.h"
 #include "CoopScenePlayer.h"
 #include "CoopSceneScript.h"
 
@@ -458,6 +459,42 @@ void Playing()
 		CHECK(!player.asking() && player.over() && host.told == "s0.1 s0.2 ", "and hears the answer");
 	}
 }
+
+// Stock's helicopter script, as a function of time.
+void Landings()
+{
+	CHECK(CoopLandingShow().at(0).over, "nobody aboard, no helicopter");
+	const CoopLandingShow two(2, 0, 1000);
+	CoopLandingMoment moment = two.at(0);
+	CHECK(!moment.over && !moment.helicopter && moment.volume == 0, "first it is only heard");
+	moment = two.at(2900);
+	CHECK(!moment.helicopter && moment.volume == 127, "louder and louder");
+	moment = two.at(3000);
+	CHECK(moment.helicopter && moment.x == -20 && moment.y == -100 && moment.height == 0, "it comes from the north");
+	moment = two.at(5999);
+	CHECK(moment.x == -20 && moment.y == 12 && moment.height == 0, "over the place");
+	moment = two.at(8900);
+	CHECK(moment.y == 12 && moment.height == -29, "and down");
+	CHECK(two.drops(0) == 9000 && two.drops(1) == 9000, "both take a rope at once");
+	moment = two.at(9500);
+	CHECK(moment.helicopter && moment.height == -28.75, "it does not hang still");
+	moment = two.at(10300);
+	CHECK(moment.y == 12 && moment.height == -30, "the last one is down, up it goes");
+	moment = two.at(14300);
+	CHECK(moment.y == 72 && moment.height == 0, "and away, faster than it came");
+	moment = two.at(16300);
+	CHECK(!moment.helicopter && moment.volume == 127 && !moment.over, "out of sight");
+	moment = two.at(19400);
+	CHECK(moment.volume == 122, "then out of hearing");
+	CHECK(two.length() == 21900 && two.at(21900).over && !two.at(21899).over, "then it is over");
+	const CoopLandingShow seven(7, 6, 1000);
+	CHECK(seven.drops(2) == 9000 && seven.drops(3) == 10100 && seven.drops(6) == 26400, "three ropes, six seats, then once more");
+	moment = seven.at(18000);
+	CHECK(!moment.helicopter && !moment.over && moment.volume == 127, "it comes back for the seventh");
+	CHECK(seven.at(20400).x == -100 && seven.at(20400).y == -20, "from the west");
+	const CoopLandingShow south(1, 4, 1000), east(1, 2, 1000);
+	CHECK(south.at(3100).y == 96 && east.at(3100).x == 96 && east.at(3100).y == 19, "from every side");
+}
 }
 
 int main()
@@ -465,6 +502,7 @@ int main()
 	Pages();
 	Scripts();
 	Playing();
+	Landings();
 	if (!failures) std::puts("scenes: all checks passed");
 	return failures ? 1 : 0;
 }

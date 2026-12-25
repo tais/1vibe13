@@ -701,7 +701,7 @@ void ReplyMeanwhileInput(std::uint64_t request, const std::array<std::uint64_t, 
 		c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
 		c.notice != values[3] || !values[4] || values[4] > 4)
 	{ ReplyError(request, "meanwhile input requires the exact visible scene and an idle input queue"); return; }
-	// Stock's message-box keys; on the scene's box of one button each answers it.
+	// Stock's message-box keys: the first two are the scene's OK, the others its SKIP.
 	constexpr std::array<UINT32, 4> keys{{ENTER, 'o', ESC, 'n'}};
 	++count;
 	const auto before = GetInputQueueStatistics();

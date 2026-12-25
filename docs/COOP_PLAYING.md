@@ -100,7 +100,9 @@ the game.
   disconnected, or has done nothing for a minute, the other one can take them over with a click on the time controls.
 - **Losing the whole squad does not end the campaign.** Time stands still until you hire somebody: the Laptop button on the map.
 - **In a battle you share the turn.** Move your mercs at the same time; the turn ends when a player ends it.
-- **Cutscenes are skipped,** but what they change in the campaign still happens.
+- **Meanwhile scenes** play on both screens once a player clicks OK; Skip ends the scene for both. While you watch, Space
+  or a click goes to the next line and Esc ends the scene for you alone; the campaign goes on when both are through. The
+  end of the campaign, with its film and credits, plays on each screen by itself.
 
 ## Controls
 
@@ -145,8 +147,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
   retreat down the stairs. A retreat over the map's edge leaves the unconscious behind.
 - **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
-- **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
-  Daryl's proposal, and a line in the messages says so.
+- **What people ask you:** the server says no for you to a vehicle for sale and repairs to the helicopter, and a line in
+  the messages says so.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
 - **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
   them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the

@@ -257,6 +257,9 @@ struct State
 	std::uint64_t refused = 0;
 	std::uint64_t playingSince = 0, askedSince = 0;
 	std::uint64_t wonSince = 0;
+	// This server process has seen the queen alive: a campaign won long ago and opened
+	// again does not end once more.
+	bool queenLived = false;
 	std::vector<Watcher> watchers;
 	CoopLanding landing;
 	CoopPicture picture;
@@ -506,11 +509,11 @@ void Advance(State& state, std::uint64_t now)
 	const DedicatedCoopMeanwhileNotice* const notice = PendingDedicatedCoopMeanwhile();
 	const std::uint64_t meanwhile = notice ? NumberBase() | (notice->id & NoticeMask) : 0;
 	const bool won = CheckFact(FACT_QUEEN_DEAD, 0) != FALSE;
-	if (!won) state.wonSince = 0;
+	if (!won) { state.wonSince = 0; state.queenLived = true; }
 	else if (!state.wonSince) state.wonSince = now;
 	const std::uint64_t ending = NumberBase() | EndingNumber;
 	// The last words over her body come first.
-	const bool endingDue = won && !notice && now - state.wonSince >= 2000 &&
+	const bool endingDue = won && state.queenLived && !notice && now - state.wonSince >= 2000 &&
 		((!DialogueActive() && DialogueQueueIsEmpty()) || now - state.wonSince >= 60000);
 	const std::uint64_t due = meanwhile ? meanwhile : endingDue ? ending : 0;
 	if (state.scene.number && state.scene.number != due) Forget(state);

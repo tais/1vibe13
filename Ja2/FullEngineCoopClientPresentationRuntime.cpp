@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientPresentationRuntime.h"
 
+#include "CoopClientLanding.h"
 #include "FullEngineCoopClientPresentationActorProxyBank.h"
 #include "FullEngineCoopClientPresentationClickResolver.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -300,6 +301,7 @@ public:
 		cameraInitialized_ = false;
 		cameraPolicy_.reset();
 		focusedActor_ = {};
+		EndCoopClientLanding();
 		// The panel/radar VObjects are allowed to reference the same renderer
 		// infrastructure as the proxy/world layers, so revoke them first.
 		passiveUi_.teardown();
@@ -454,6 +456,10 @@ public:
 	{
 		FullEngineCoopClientPresentationLootModel current;
 		(void)prepareLoot(current);
+		FullEngineCoopClientPresentationView view;
+		if (interfaceReady_ && actors_.active() && GetFullEngineCoopClientRuntime().presentationView(view) &&
+			view.snapshot != nullptr && !view.resynchronizing &&
+			DressCoopClientLanding(actors_, *view.snapshot, view.state.worldGeneration)) SetRenderFlags(RENDER_FLAG_FULL);
 		if (lootRedraw_.beforeWorld(current.count != 0)) SetRenderFlags(RENDER_FLAG_FULL);
 	}
 
@@ -612,6 +618,7 @@ public:
 			lastFailureDetail_ = "passive command-feedback refresh failed";
 			return false;
 		}
+		DrawCoopClientLanding();
 		if (!renderLoot())
 		{
 			lastFailureDetail_ = "passive nearby-loot overlay rendering failed";
