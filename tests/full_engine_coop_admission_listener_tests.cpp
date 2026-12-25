@@ -4,6 +4,7 @@
 #include "CoopCampaignMap.h"
 #include "CoopRevealedRooms.h"
 #include "CoopLamps.h"
+#include "CoopSectorPicture.h"
 #include "CoopCampaignTime.h"
 #include "CoopCampaignTravelPreview.h"
 #include "CoopTacticalPreview.h"
@@ -1074,6 +1075,22 @@ void TestAuthenticatedCampaignQueueAndTargetedDelivery()
 		!sendLamps(CoopLampsHeaderWireSize - CoopLampsUnitWireSize) && !sendLamps(CoopLampsHeaderWireSize + 4) &&
 		!sendLamps(MaximumCoopLampsWireSize + CoopLampsUnitWireSize),
 		"so do the lamps, in whole units");
+	const std::vector<std::uint8_t> pageBytes(MaximumCoopSectorPageWireSize + 1, 0x5au);
+	const auto sendPage = [&](std::size_t size) {
+		return listener.sendToPeer(admitted.peerIdentity, CoopSectorPageMessageName, pageBytes.data(), size); };
+	std::size_t waiting = 1;
+	CHECK(PumpManyUntil(listener, {&client}, [&] {
+			return listener.pendingWriteBytes(admitted.peerIdentity, waiting) && waiting == 0; }),
+		"nothing waits on a connection that keeps up");
+	CHECK(sendPage(CoopSectorPageHeaderWireSize) && sendPage(MaximumCoopSectorPageWireSize) &&
+		!sendPage(CoopSectorPageHeaderWireSize - 1) && !sendPage(MaximumCoopSectorPageWireSize + 1),
+		"a page of the sector's picture goes out from the bare header to a full page");
+	waiting = 1;
+	CHECK(!listener.pendingWriteBytes(PeerIdentity{}, waiting) && waiting == 1,
+		"only an admitted player has a connection to wait for");
+	CHECK(PumpManyUntil(listener, {&client}, [&] {
+			return listener.pendingWriteBytes(admitted.peerIdentity, waiting) && waiting == 0; }),
+		"a full page gets through");
 	actionResult.fill(0xcau);
 	CHECK(listener.sendToPeer(admitted.peerIdentity, CoopCampaignActionResultMessageName,
 			actionResult.data(), actionResult.size()) &&

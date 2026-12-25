@@ -7,6 +7,7 @@
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 #include <Multiplayer/CoopLamps.h>
 #include <Multiplayer/CoopRevealedRooms.h>
+#include <Multiplayer/CoopSectorPicture.h>
 
 #include <cstdint>
 
@@ -28,6 +29,8 @@ struct FullEngineCoopClientPresentationWorldCommit
 	const CoopSession::CoopRevealedRooms* revealedRooms = nullptr;
 	// The lamps that burn, likewise.
 	const CoopSession::CoopLamps* lamps = nullptr;
+	// The pages of what the sector looks like now, likewise.
+	const CoopSession::CoopSectorPictureStore* sectorPicture = nullptr;
 };
 
 class FullEngineCoopClientPresentationWorldAdapter
@@ -58,6 +61,11 @@ public:
 	// Lights the drawn world with the lamps that burn, and no others.
 	virtual bool synchronizeLamps(
 		const CoopSession::CoopLamps& lamps) noexcept = 0;
+	// Draws the sector as it is now: what was blown up, clouds, corpses, items.
+	// The snapshot has the doors, which are open or shut on top of that.
+	virtual bool synchronizeSectorPicture(
+		const CoopSession::CoopSectorPictureStore& picture,
+		const TacticalWorldSnapshot& snapshot) noexcept = 0;
 	// Idempotent rollback for complete and partially completed operations.
 	virtual void teardown() noexcept = 0;
 };
@@ -117,6 +125,7 @@ private:
 	std::uint64_t materializedRevision_ = 0;
 	std::uint64_t revealedRoomsRevision_ = 0;
 	std::uint64_t lampsRevision_ = 0;
+	std::uint64_t sectorPictureSerial_ = 0;
 	FullEngineCoopClientPresentationWorldResult result_ =
 		FullEngineCoopClientPresentationWorldResult::Waiting;
 	bool mapIdentityVerified_ = false;

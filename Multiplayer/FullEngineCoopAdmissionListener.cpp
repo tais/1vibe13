@@ -7,6 +7,7 @@
 #include "CoopExitGrids.h"
 #include "CoopRevealedRooms.h"
 #include "CoopLamps.h"
+#include "CoopSectorPicture.h"
 #include "CoopCampaignTeam.h"
 #include "CoopCampaignMap.h"
 
@@ -111,6 +112,8 @@ bool ValidOutboundMessage(
 	if (std::strcmp(name, CoopLampsMessageName) == 0)
 		return size >= CoopLampsHeaderWireSize && size <= MaximumCoopLampsWireSize &&
 			(size - CoopLampsHeaderWireSize) % CoopLampsUnitWireSize == 0;
+	if (std::strcmp(name, CoopSectorPageMessageName) == 0)
+		return size >= CoopSectorPageHeaderWireSize && size <= MaximumCoopSectorPageWireSize;
 	if (std::strcmp(name, CoopTacticalPreviewResultMessageName) == 0)
 		return size == CoopTacticalPreviewResultWireSize;
 	if (std::strcmp(name, CoopCampaignTravelPreviewResultMessageName) == 0)
@@ -550,6 +553,17 @@ bool FullEngineCoopAdmissionListener::sendCommittedSelfRetirementResult(
 	return transport_->SendMessage(
 		CoopAdmissionSelfRetirementResultMessageName,
 		bytes.data(), bytes.size(), request.transport, false);
+}
+
+bool FullEngineCoopAdmissionListener::pendingWriteBytes(
+	const PeerIdentity& peerIdentity, std::size_t& bytes) noexcept
+{
+	TransportPeer recipient;
+	std::size_t pending = 0;
+	if (!running_ || transport_ == nullptr || !authenticatedTransportForPeer(peerIdentity, recipient) ||
+		!transport_->PendingWriteBytes(recipient, pending)) return false;
+	bytes = pending;
+	return true;
 }
 
 bool FullEngineCoopAdmissionListener::sendToPeer(

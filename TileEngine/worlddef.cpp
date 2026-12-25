@@ -21,6 +21,8 @@
 	#include "Tile Surface.h"
 	#include "Tile Cache.h"
 	#include "Rotting Corpses.h"
+	#include "Handle Items.h"
+	#include "Tile Animation.h"
 	#include "Keys.h"
 	#include "Map Information.h"
 	#include "Animated ProgressBar.h"
@@ -2866,6 +2868,13 @@ BOOLEAN EvaluateWorld(STR8 pSector, UINT8 ubLevel)
 
 extern UINT8 GetCurrentSummaryVersion();
 extern void LoadShadeTablesFromTextFile();
+static void ( *gpWorldMapReadObserver )( void ) = NULL;
+
+void SetWorldMapReadObserver( void ( *pObserver )( void ) )
+{
+	gpWorldMapReadObserver = pObserver;
+}
+
 BOOLEAN LoadWorld(const STR8 puiFilename, FLOAT* pMajorMapVersion, UINT8* pMinorMapVersion)//dnl ch44 290909
 {
 	HWFILE					hfile;
@@ -3395,6 +3404,8 @@ BOOLEAN LoadWorld(const STR8 puiFilename, FLOAT* pMajorMapVersion, UINT8* pMinor
 	// LEVELNODE pool instrumentation (perf v3 #10): one line per LoadWorld so the
 	// alloc-count drop is visible (pool-hits should dominate after the first sector).
 	DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String( "LevelNode pool: %d in use, %d pool-hits, %d malloc-fallback", guiLevelNodes, guiLevelNodePoolHits, guiLevelNodePoolMisses ) );
+	if ( gpWorldMapReadObserver != NULL )
+		gpWorldMapReadObserver();
 	return(TRUE);
 }
 
@@ -3542,6 +3553,11 @@ void TrashStaticPresentationWorld(void)
 	{
 		return;
 	}
+
+	// These point into the world's lists and take their nodes away themselves.
+	RemoveItemPicturesForStaticPresentation( );
+	RemoveCorpses( );
+	DeleteAniTiles( );
 
 	const UINT32 storageCount = GetWorldTileMapSize();
 	const UINT32 tileCount = guiStaticPresentationWorldTileCount < storageCount

@@ -1634,6 +1634,13 @@ bool FullEngineCoopClientRuntime::presentationView(
 			client.acceptedState().worldGeneration, committed.sector().x, committed.sector().y,
 			committed.sector().z))
 		output.lamps = lamps;
+	CoopSession::CoopSectorWorld world;
+	world.generation = client.acceptedState().worldGeneration;
+	world.x = committed.sector().x; world.y = committed.sector().y; world.z = committed.sector().z;
+	world.columns = committed.dimensions().columns; world.rows = committed.dimensions().rows;
+	if (output.mapPlan != nullptr && !output.resynchronizing && committed.epoch() == world.generation &&
+		client.sectorPicture().boundTo(client.sessionEpoch(), world))
+		output.sectorPicture = &client.sectorPicture();
 	output.hasLastReceipt = client.hasLastIntentReceipt();
 	if (output.hasLastReceipt)
 		output.lastReceipt = client.lastIntentReceipt();

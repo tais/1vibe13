@@ -278,6 +278,12 @@ void SetItemPoolVisibilityHidden( ITEM_POOL *pItemPool );
 
 INT32 GetItemOfClassTypeInPool( INT32 sGridNo, UINT32 uiItemClass, UINT8 ubLevel );
 void RemoveItemPool( INT32 sGridNo, UINT8 ubLevel );
+
+// Only the picture of an item that lies in sight in a static presentation world:
+// no world item, so nothing can be picked up, explode or be saved. All of them
+// go together, before the world itself does.
+BOOLEAN AddItemPictureForStaticPresentation( INT32 sGridNo, UINT8 ubLevel, UINT16 usItem, INT8 bRenderZHeightAboveLevel );
+void RemoveItemPicturesForStaticPresentation( void );
 void RenderTopmostFlashingItems( );
 
 void RemoveAllUnburiedItems( INT32 sGridNo, UINT8 ubLevel );

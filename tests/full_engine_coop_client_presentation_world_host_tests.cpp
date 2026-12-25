@@ -104,6 +104,12 @@ public:
 		calls.emplace_back("lamps " + std::to_string(lamps.count));
 		return lampsSucceed;
 	}
+	bool synchronizeSectorPicture(const CoopSession::CoopSectorPictureStore& picture,
+		const TacticalWorldSnapshot&) noexcept override
+	{
+		calls.emplace_back("picture " + std::to_string(picture.pages().size()));
+		return pictureSucceeds;
+	}
 	void teardown() noexcept override { calls.emplace_back("teardown"); }
 
 	std::vector<std::string> calls;
@@ -112,6 +118,7 @@ public:
 	bool interfaceSucceeds = true;
 	bool roomsSucceed = true;
 	bool lampsSucceed = true;
+	bool pictureSucceeds = true;
 };
 
 // The rooms the team has seen come in their own message: the roofs must go
@@ -181,6 +188,51 @@ void TestLampsLightTheWorld()
 	adapter.lampsSucceed = false;
 	lamps->revision = 4;
 	CHECK(host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::StaticGeometryFailure &&
+		adapter.calls.back() == "teardown" && !host.readiness().ready(), "a failure takes the world down");
+}
+
+// And what became of the sector: a wall is blown up while nobody walks. The
+// light falls through the hole, so the lamps come after the picture.
+void TestSectorPictureFollowsTheServer()
+{
+	const TacticalWorldSnapshot first = Snapshot(7, 11, "A9.dat");
+	const TacticalWorldSnapshot next = Snapshot(8, 12, "A9_a.dat");
+	const FullEngineCoopClientPresentationMapPlan firstPlan = MapPlan(first);
+	const FullEngineCoopClientPresentationMapPlan nextPlan = MapPlan(next);
+	const auto lamps = std::make_unique<CoopSession::CoopLamps>();
+	lamps->revision = 2; lamps->count = 3;
+	CoopSession::CoopRevealedRooms rooms;
+	rooms.revision = 2; rooms.count = 1; rooms.rooms[0] = 5;
+	CoopSession::CoopSectorPictureStore picture;
+	const auto page = [&](std::uint64_t revision, std::uint8_t block, std::uint8_t cloud) {
+		CoopSession::CoopSectorPage told;
+		told.sessionEpoch = 1; told.revision = revision; told.world.generation = 4;
+		told.world.x = 9; told.world.y = 1; told.world.columns = 160; told.world.rows = 160;
+		told.key = {CoopSession::CoopSectorPageKind::Clouds, block, 0};
+		told.clouds.push_back({static_cast<std::uint16_t>(block * CoopSession::CoopSectorBlockSide), 0, cloud, false, false});
+		return picture.accept(std::move(told)) == CoopSession::CoopSectorPictureStore::Result::Accepted;
+	};
+	CHECK(page(1, 0, 1) && page(2, 1, 1), "two pages of clouds");
+	FullEngineCoopClientPresentationWorldHost host;
+	FakeAdapter adapter;
+	auto commit = Commit(first, &firstPlan, 3);
+	commit.lamps = lamps.get(); commit.revealedRooms = &rooms; commit.sectorPicture = &picture;
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls == std::vector<std::string>({"geometry", "replica", "interface", "rooms 1", "picture 2", "lamps 3"}),
+		"a new world gets its picture between its rooms and its light");
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.size() == 6, "the same pages are not drawn again");
+	CHECK(page(3, 0, 2) && host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.size() == 7 && adapter.calls.back() == "picture 2" && host.readiness().ready(),
+		"a changed page is drawn between two snapshots");
+	auto replaced = Commit(next, &nextPlan, 1);
+	replaced.sectorPicture = &picture;
+	adapter.calls.clear();
+	CHECK(host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.back() == "picture 2", "a world that is loaded again gets the whole picture again");
+	adapter.pictureSucceeds = false;
+	CHECK(page(4, 0, 3) &&
+		host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::StaticGeometryFailure &&
 		adapter.calls.back() == "teardown" && !host.readiness().ready(), "a failure takes the world down");
 }
 
@@ -314,6 +366,7 @@ int main()
 	TestStaleRevisionRevokesReadyState();
 	TestSeenRoomsLoseTheirRoofs();
 	TestLampsLightTheWorld();
+	TestSectorPictureFollowsTheServer();
 	if (failures != 0)
 	{
 		std::printf("%d co-op presentation-world host test(s) failed\n",

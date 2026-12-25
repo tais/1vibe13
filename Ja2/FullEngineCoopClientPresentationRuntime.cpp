@@ -260,6 +260,19 @@ public:
 		return false;
 	}
 
+	bool synchronizeSectorPicture(
+		const CoopSession::CoopSectorPictureStore& picture,
+		const TacticalWorldSnapshot& snapshot) noexcept override
+	{
+		const auto result = geometry_.synchronizeSectorPicture(picture, snapshot.doors());
+		if (result ==
+			FullEngineCoopClientPresentationStaticGeometryResult::Success)
+			return true;
+		lastFailureDetail_ =
+			FullEngineCoopClientPresentationStaticGeometryResultName(result);
+		return false;
+	}
+
 	bool synchronizeInterface(
 		const TacticalWorldSnapshot& snapshot) noexcept override
 	{
@@ -455,6 +468,13 @@ public:
 		FullEngineCoopClientPresentationLootModel current;
 		(void)prepareLoot(current);
 		if (lootRedraw_.beforeWorld(current.count != 0)) SetRenderFlags(RENDER_FLAG_FULL);
+		FullEngineCoopClientPresentationView view;
+		// The player's own choice of how smoke, blood and items look.
+		if (geometry_.sectorPictureOptionsChanged() && GetFullEngineCoopClientRuntime().presentationView(view) &&
+			view.snapshot != nullptr && view.sectorPicture != nullptr &&
+			view.state.worldGeneration == passiveWorldGeneration())
+			(void)geometry_.synchronizeSectorPicture(*view.sectorPicture, view.snapshot->doors());
+		geometry_.animateSectorPicture();
 	}
 
 	bool captureLoot(FullEngineCoopClientPresentationLootModel& output) const noexcept
@@ -1039,7 +1059,8 @@ bool SynchronizeFullEngineCoopClientPresentation() noexcept
 			view.state.turnSerial,
 			view.resynchronizing,
 			view.revealedRooms,
-			view.lamps},
+			view.lamps,
+			view.sectorPicture},
 		composition.adapter);
 	if (composition.result ==
 		FullEngineCoopClientPresentationWorldResult::Ready)

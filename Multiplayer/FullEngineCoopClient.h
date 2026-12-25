@@ -12,6 +12,7 @@
 #include "CoopExitGrids.h"
 #include "CoopRevealedRooms.h"
 #include "CoopLamps.h"
+#include "CoopSectorPicture.h"
 #include "CoopCampaignTeam.h"
 #include "CoopCampaignMap.h"
 #include "CoopTacticalPreview.h"
@@ -182,6 +183,7 @@ public:
 	FullEngineCoopClientResult receiveExitGrids(const std::uint8_t* bytes, std::size_t size) noexcept;
 	FullEngineCoopClientResult receiveRevealedRooms(const std::uint8_t* bytes, std::size_t size) noexcept;
 	FullEngineCoopClientResult receiveLamps(const std::uint8_t* bytes, std::size_t size) noexcept;
+	FullEngineCoopClientResult receiveSectorPage(const std::uint8_t* bytes, std::size_t size) noexcept;
 	FullEngineCoopClientResult receiveTacticalPreviewResult(const std::uint8_t* bytes, std::size_t size) noexcept;
 	// A shot preview (10.8): asks the authority for the numbers stock's
 	// targeting cursor shows. The caller sets world generation, shooter,
@@ -215,6 +217,9 @@ public:
 	const CoopRevealedRooms* revealedRooms() const noexcept;
 	// The lamps that burn in the server's world; check with CoopLampsBoundTo.
 	const CoopLamps* lamps() const noexcept;
+	// What the server's world looks like where that is not what its map file
+	// says; check with boundTo.
+	const CoopSectorPictureStore& sectorPicture() const noexcept;
 	FullEngineCoopClientResult requestCampaignHire(std::uint16_t profile, std::uint8_t days, bool buyGear) noexcept;
 	FullEngineCoopClientResult receiveCampaignHireResult(const std::uint8_t* bytes, std::size_t size) noexcept;
 	bool campaignHirePending() const noexcept { return pendingCampaignHire_.requestId != 0; }
@@ -390,6 +395,7 @@ private:
 	std::unique_ptr<CoopExitGrids> exitGridsScratch_;
 	CoopRevealedRooms revealedRooms_;
 	CoopLamps lamps_;
+	CoopSectorPictureStore sectorPicture_;
 	CoopTacticalPreviewRequest pendingTacticalPreview_{};
 	CoopTacticalPreviewResult tacticalPreview_{};
 	std::uint64_t nextTacticalPreviewRequestId_ = 1;

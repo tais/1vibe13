@@ -1826,6 +1826,40 @@ BOOLEAN RemoveStructFromLevelNode( INT32 iMapIndex, LEVELNODE *pNode )
 }
 
 
+BOOLEAN RemoveLevelNodeForStaticPresentation( INT32 iMapIndex, UINT8 ubLayer, LEVELNODE *pNode )
+{
+	// 0 and 1 are the land list and its start, which is linked both ways.
+	if ( pNode == NULL || ubLayer < 2 || ubLayer > 8 || TileIsOutOfBounds( iMapIndex ) ||
+		!IsWorldPreparedForStaticPresentation() )
+	{
+		return( FALSE );
+	}
+
+	LEVELNODE **ppLink = &GetMapElement( iMapIndex ).pLevelNodes[ ubLayer ];
+	while ( *ppLink != NULL && *ppLink != pNode )
+	{
+		ppLink = &( *ppLink )->pNext;
+	}
+	if ( *ppLink == NULL )
+	{
+		return( FALSE );
+	}
+
+	// Only these three layers can have one; the field is shared in the others.
+	if ( ( ubLayer == 3 || ubLayer == 6 || ubLayer == 7 ) && pNode->pStructureData != NULL &&
+		!DeleteStructureFromWorldForStaticPresentation( pNode->pStructureData ) )
+	{
+		return( FALSE );
+	}
+
+	*ppLink = pNode->pNext;
+	FreeLevelNode( pNode );
+	guiLevelNodes--;
+
+	return( TRUE );
+}
+
+
 BOOLEAN RemoveAllStructsOfTypeRange( INT32 iMapIndex, UINT32 fStartType, UINT32 fEndType )
 {
 	LEVELNODE	*pStruct		= NULL;
