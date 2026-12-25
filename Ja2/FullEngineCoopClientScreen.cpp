@@ -3088,8 +3088,9 @@ bool HandleBattleMenuInput(const InputAtom& event, const FullEngineCoopClientPre
 	if (Controller.selectingDoor())
 	{
 		// The menu acts when the button is let go (HandleDoorMenuClick).
+		if (event.usEvent != LEFT_BUTTON_DOWN && event.usEvent != LEFT_BUTTON_UP) return false;
 		if (event.usEvent == LEFT_BUTTON_DOWN) PressCoopClientDoorMenu(CurrentDoorMenu(), x, y);
-		else if (event.usEvent == LEFT_BUTTON_UP) ReleaseCoopClientDoorMenu();
+		else ReleaseCoopClientDoorMenu();
 		return false;
 	}
 	if (Controller.enteringDestination() || Controller.selectingFirstAid() || Controller.transferringInventory() ||

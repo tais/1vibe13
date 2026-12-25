@@ -162,6 +162,7 @@ int InALoadedSector()
 	using Kind = DedicatedCoopAssignmentKind;
 	std::vector<MAP_ELEMENT> tiles(static_cast<std::size_t>(WORLD_MAX));
 	gpWorldLevelData = tiles.data();
+	SectorInfo[SECTOR(9, 1)].ubTraversability[THROUGH_STRATEGIC_MOVE] = ROAD; // stock gives nobody work where no one can walk
 	auto& merc = OnSquad(0, Nowhere, FIRST_SQUAD);
 	(void)OnSquad(1, Nowhere, FIRST_SQUAD);
 	merc.vitals().health() = 60;
