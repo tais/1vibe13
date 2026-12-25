@@ -473,6 +473,9 @@ bool DedicatedCoopTacticalHost::translate(
 				translated = false;
 				return;
 			}
+			// A sleeping patient is woken like any merc who gets an order: nobody can
+			// bandage them lying asleep.
+			liveState_->wakeForOrder(payload.target);
 			BeginFirstAidCommand prepared{};
 			if (!liveState_->prepareBeginFirstAid(intent.actor, payload.target, prepared))
 			{

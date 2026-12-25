@@ -833,6 +833,7 @@ void SetCurrentScreen( UINT32 uiNewScreen )
 
 void SetPendingNewScreen( UINT32 uiNewScreen )
 {
+	if ( RefuseDedicatedCoopScreen( uiNewScreen ) ) return;
 	RequestScreenTransition(uiNewScreen);
 }
 

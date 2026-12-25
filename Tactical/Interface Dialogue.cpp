@@ -9,6 +9,7 @@
 #include "TacticalActorMedicalTreatment.h"
 #include "TacticalActorRangedActions.h"
 #include "TacticalActorPredicates.h"
+#include "TacticalActorPendingActionTypes.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalWorldAdapter.h"
 	#include "Grid Direction.h"
@@ -195,6 +196,7 @@ extern void EndGameMessageBoxCallBack( UINT8 ubExitValue );
 extern INT32 FindNearestOpenableNonDoor( INT32 sStartGridNo );
 extern void RecalculateOppCntsDueToBecomingNeutral( TacticalActor * pSoldier );
 extern UINT16 NumCapableEnemyInSector( );
+extern BOOLEAN EnsureQuoteFileLoaded( UINT8 ubNPC );
 
 void DelayedMercQuote( UINT16 usProfileID, UINT32 uiQuoteNum, UINT32 uiTimeTillQuoteSaid );
 void DelayedSayingOfMercQuote( UINT32 uiParam );
@@ -5429,6 +5431,22 @@ void ReleaseDedicatedCoopScene() noexcept
 	gTacticalStatus.uiFlags &= ~ENGAGED_IN_CONV;
 	giNPCReferenceCount = 0;
 	giNPCSpecialReferenceCount = 0;
+	// A merc of ours whom the script was walking (a patient on the way to the bed)
+	// takes a player's orders again. Stock clears this on arrival only (HandleNPCGotoGridNo).
+	for ( SoldierID i = gTacticalStatus.Team[OUR_TEAM].bFirstID; i <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++i )
+	{
+		TacticalActor* const actor = GetJa2SoldierRepository().resolve( i );
+		if ( !actor || !actor->roster().active() ||
+			 (actor->status().flags() & (SOLDIER_PCUNDERAICONTROL | SOLDIER_BOXER)) != SOLDIER_PCUNDERAICONTROL ) continue;
+		actor->status().flags() &= ~SOLDIER_PCUNDERAICONTROL;
+		actor->aiBehavior().flags() &= ~AI_HANDLE_EVERY_FRAME;
+		actor->dialogue().quoteRecord() = 0;
+		actor->movement().absoluteDestination() = NOWHERE;
+		actor->aiPlanning().nextAction() = AI_ACTION_NONE;
+		actor->aiPlanning().nextActionData() = 0;
+		if ( actor->roster().inSector() ) CancelAIAction( actor, TRUE );
+		else actor->aiPlanning().action() = AI_ACTION_NONE;
+	}
 }
 
 void	DoneFadeOutActionBasement( )

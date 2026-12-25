@@ -3025,6 +3025,11 @@ void TestDeadlineOnlyPumpDoesNotPublishOrConsume()
 			execution.reentrantDeadlineResult == FullEngineCoopTacticalServerResult::Busy &&
 			WaitUntil(listener, {&client}, [&] { return client.receipt.messages.size() == 1; }),
 			"native request remains pending; reentrant watchdog cannot advance its boundary");
+		server.holdPendingCommandDeadlines(true);
+		for (unsigned frame = 0; frame < 20; ++frame)
+			CHECK(server.pumpPendingCommandDeadlines().result == FullEngineCoopTacticalServerResult::Success,
+				"an order cannot be overdue while the game waits for a person");
+		server.holdPendingCommandDeadlines(false);
 		const std::vector<CoopInventorySlotSummary> slots{
 			{0, 991, 1, 85, CoopInventorySlotSupport::OrdinarySwappable}};
 		CHECK(server.publishDelta(EmptyDelta(), InitialRevision + 1, TurnSerial) == FullEngineCoopTacticalServerResult::Success &&

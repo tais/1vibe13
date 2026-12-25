@@ -107,7 +107,8 @@ def main(argv=None):
             time.sleep(0.5)
         evidence["back_after_seconds"] = round(time.monotonic() - died)
         until = time.monotonic() + timeout
-        while any(not state["in_combat"] or state["team"] != 0 for state in states):
+        # The other player's last step may have caused an interrupt: nobody orders until it is settled.
+        while any(not state["in_combat"] or state["team"] != 0 or state["commands_blocked"] for state in states):
             if time.monotonic() > until:
                 raise SmokeFailure("the players' turn did not come again")
             time.sleep(0.5)

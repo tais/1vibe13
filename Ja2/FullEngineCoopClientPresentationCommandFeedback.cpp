@@ -533,10 +533,16 @@ bool ClassifyFullEngineCoopClientPresentationCommandFeedback(
 		return true;
 	}
 
-	if (input.receipt.status == ReceiptStatus::Queued) return false;
 	if (currentLocalFailure)
 	{
 		SetLocalFailure(input, candidate);
+		output = candidate;
+		return true;
+	}
+	// Under way, but no longer awaited (the connection was lost meanwhile): there is
+	// nothing to say, and nothing wrong with the picture.
+	if (input.receipt.status == ReceiptStatus::Queued)
+	{
 		output = candidate;
 		return true;
 	}

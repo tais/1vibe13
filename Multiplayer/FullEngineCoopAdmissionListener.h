@@ -2,6 +2,7 @@
 #define MULTIPLAYER_FULL_ENGINE_COOP_ADMISSION_LISTENER_H
 
 #include "CoopCampaignBootstrapProtocol.h"
+#include "CoopBook.h"
 #include "CoopCampaignAction.h"
 #include "CoopCampaignHire.h"
 #include "CoopTacticalPreview.h"
@@ -39,7 +40,9 @@ static_assert(CoopTacticalResyncRequestWireSize <=
 	MaximumCoopTacticalInboundWireSize,
 	"the bounded listener inbox must hold a tactical resync request");
 constexpr std::size_t MaximumCoopCampaignInboundWireSize =
-	CoopCampaignSyncAckWireSize;
+	CoopBookOrderHeaderSize + MaximumCoopBookOrderBytes;
+static_assert(CoopCampaignSyncAckWireSize <= MaximumCoopCampaignInboundWireSize,
+	"the bounded campaign inbox must hold a sync acknowledgement");
 static_assert(CoopCampaignSyncResultWireSize <=
 	MaximumCoopCampaignInboundWireSize,
 	"the bounded campaign inbox must hold a sync result");
@@ -98,7 +101,9 @@ enum class FullEngineCoopCampaignInboundKind : std::uint8_t
 	// A read-only question about a shot (10.8); answered to the asking peer only.
 	PreviewRequest = 7,
 	// A read-only question about a squad's route (map E1); answered the same way.
-	TravelPreviewRequest = 8
+	TravelPreviewRequest = 8,
+	// An order of the shared book (CoopBook.h).
+	BookOrder = 9
 };
 
 // Campaign-control callbacks use the same transport-authenticated identity as
@@ -308,6 +313,8 @@ private:
 	static void HandleTacticalPreviewRequestMessage(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleTravelPreviewRequestMessage(
+		ja2::mp::net::SdlNetMessage* message, void* context);
+	static void HandleBookOrderMessage(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleCampaignResyncMessage(
 		ja2::mp::net::SdlNetMessage* message, void* context);

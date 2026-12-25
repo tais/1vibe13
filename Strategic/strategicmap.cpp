@@ -6620,9 +6620,7 @@ static BOOLEAN UnloadCurrentWorldForDedicatedCoopAndReleaseMercs()
 	// A scene somebody was still walking through (a gift, patients on their way to
 	// a bed) ends with the sector: nobody is left to finish it, and its hold on the
 	// clock and the interface would stay for good.
-	gTacticalStatus.uiFlags &= ~ENGAGED_IN_CONV;
-	giNPCReferenceCount = 0;
-	giNPCSpecialReferenceCount = 0;
+	ReleaseDedicatedCoopScene();
 	return TRUE;
 }
 
