@@ -331,16 +331,33 @@ OBJECTTYPE gPendingGift;
 
 // A gift nobody will be asked about goes back to the giver, or to the ground
 // where one of the two stands.
+void ReturnGift( TacticalActor* giver, const TacticalActor* receiver, OBJECTTYPE& gift )
+{
+	// They may have left the sector since; the gift goes with them.
+	if ( giver && giver->vitals().health() > 0 && AutoPlaceObject( giver, &gift, TRUE ) ) return;
+	const TacticalActor* const place = giver && giver->roster().inSector() ? giver : receiver;
+	if ( place && place->roster().inSector() && !TileIsOutOfBounds( place->position().gridNo() ) )
+		AddItemToPool( place->position().gridNo(), &gift, 1, place->position().level(), 0, -1 );
+	DeleteObj( &gift );
+}
+
 void ReturnPendingGift()
 {
 	if ( gPendingConversation.approach != APPROACH_GIVINGITEM || !gPendingGift.exists() ) return;
-	TacticalActor* const giver = gPendingConversation.source.resolve();
-	// They may have left the sector since; the gift goes with them.
-	if ( giver && giver->vitals().health() > 0 && AutoPlaceObject( giver, &gPendingGift, TRUE ) ) return;
-	const TacticalActor* const place = giver && giver->roster().inSector() ? giver : gPendingConversation.destination.resolve();
-	if ( place && place->roster().inSector() && !TileIsOutOfBounds( place->position().gridNo() ) )
-		AddItemToPool( place->position().gridNo(), &gPendingGift, 1, place->position().level(), 0, -1 );
-	DeleteObj( &gPendingGift );
+	ReturnGift( gPendingConversation.source.resolve(), gPendingConversation.destination.resolve(), gPendingGift );
+}
+
+bool IsGift( INT8 approach, uintptr_t approachData )
+{
+	return approach == APPROACH_GIVINGITEM && approachData == (uintptr_t)&gTempObject && gTempObject.exists();
+}
+
+// By the time a waiting talk may open, either of the two can be gone or down. A
+// giver elsewhere could not take back what is refused.
+bool GiftCanBeOffered( const TacticalActor& giver, const TacticalActor& receiver )
+{
+	return giver.roster().inSector() && giver.vitals().health() > 0 &&
+		receiver.roster().inSector() && receiver.vitals().health() >= OKLIFE;
 }
 }
 
@@ -404,7 +421,10 @@ BOOLEAN InitiateConversation( TacticalActor *pDestSoldier, TacticalActor *pSrcSo
 		gPendingConversation.reset();
 
 		// Initiate directly....
-		return( InternalInitiateConversation( pDestSoldier, pSrcSoldier, bApproach, uiApproachData ) );
+		if ( InternalInitiateConversation( pDestSoldier, pSrcSoldier, bApproach, uiApproachData ) ) return( TRUE );
+		// No panel opened, so nobody was asked about the gift.
+		if ( IsGift( bApproach, uiApproachData ) ) ReturnGift( pSrcSoldier, pDestSoldier, gTempObject );
+		return( FALSE );
 	}
 	else
 	{
@@ -415,9 +435,10 @@ BOOLEAN InitiateConversation( TacticalActor *pDestSoldier, TacticalActor *pSrcSo
 				GetJa2TacticalEntityId(*pSrcSoldier),
 				bApproach, uiApproachData))
 		{
+			if ( IsGift( bApproach, uiApproachData ) ) ReturnGift( pSrcSoldier, pDestSoldier, gTempObject );
 			return FALSE;
 		}
-		if ( bApproach == APPROACH_GIVINGITEM && uiApproachData == (uintptr_t)&gTempObject && gTempObject.exists() )
+		if ( IsGift( bApproach, uiApproachData ) )
 		{
 			gTempObject.MoveThisObjectTo( gPendingGift );
 			gPendingConversation.approachData = (uintptr_t)&gPendingGift;
@@ -448,7 +469,8 @@ void HandlePendingInitConv( )
 		INT8 approach = 0;
 		uintptr_t approachData = 0;
 		if (!gPendingConversation.resolve(
-				destination, source, approach, approachData))
+				destination, source, approach, approachData) ||
+			( approach == APPROACH_GIVINGITEM && !GiftCanBeOffered( *source, *destination ) ))
 		{
 			ReturnPendingGift();
 			gPendingConversation.reset();

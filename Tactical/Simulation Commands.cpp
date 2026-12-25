@@ -47,6 +47,7 @@
 
 #include "Animation Control.h"
 #include "Animation Data.h"
+#include "Font Control.h"
 #include "Game Clock.h"
 #include "GameContext.h"
 #include "GameSettings.h"
@@ -60,6 +61,7 @@
 #include "Interface Items.h"
 #include "Isometric Utils.h"
 #include "Items.h"
+#include "message.h"
 #include "random.h"
 #include "TacticalActorEquipment.h"
 #include "UI Cursors.h"
@@ -8117,9 +8119,12 @@ bool TryCompletePendingConversationCommand(TacticalActor& soldier) noexcept
 	TacticalActor* target = ResolveLiveCommandActor(targetId);
 	if (!target || !IsValidConversationPair(soldier, *target)) return false;
 	// Stock holds the interface while somebody talks, so nobody arrives then. In
-	// co-op another player's merc may have walked on; that talk goes on.
+	// co-op another player's merc may have walked on; that talk goes on, and whoever
+	// sent this one reads why nothing happens.
 	if (gfDedicatedServer && !is_networked && (gfInTalkPanel || DedicatedCoopConversationStarting()))
 	{
+		ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,
+			L"%s does not talk now: another talk is still going on.", soldier.GetName());
 		(void)TacticalActorRouteExecution::settleIntoStationaryStance(soldier);
 		return true;
 	}
