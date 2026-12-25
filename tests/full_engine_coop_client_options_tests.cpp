@@ -71,6 +71,16 @@ void TestRequiredConflictAndReservedOptions()
 		"--coop-state-dir", root, "--coop-mystery"}).error ==
 		FullEngineCoopClientOptionError::UnknownCoopOption,
 		"the complete co-op option namespace is fail closed");
+	const auto named = Parse({"ja2", "--coop-client", "--coop-server=host",
+		"--coop-state-dir", root, "--coop-name=Anna de Vries", "--coop-from-menu"});
+	CHECK(named && named.options.playerName == "Anna de Vries" && named.options.fromMenu && !named.options.lobby,
+		"a player's name and the lobby it came from");
+	CHECK(Parse({"ja2", "--coop-client", "--coop-server=host", "--coop-state-dir", root, "--coop-name=a\nb"}).error ==
+		FullEngineCoopClientOptionError::InvalidPlayerName, "a name is one line");
+	const auto lobby = Parse({"ja2", "--coop-menu"});
+	CHECK(lobby && lobby.options.lobby && !lobby.options.enabled, "the lobby alone is no client");
+	CHECK(Parse({"ja2", "--coop-name=Anna"}).error ==
+		FullEngineCoopClientOptionError::CoopOptionWithoutClient, "a name alone is nothing");
 	CHECK(Parse({"ja2", "--coop-client", "--coop-client"}).error ==
 		FullEngineCoopClientOptionError::DuplicateOption,
 		"duplicate client role declarations are rejected");

@@ -1,3 +1,4 @@
+#include "Ja2/CoopSaveArchive.h"
 #include "Ja2/DedicatedCampaignBoot.h"
 #include "Ja2/DedicatedCampaignSaveBridge.h"
 
@@ -433,6 +434,60 @@ void TestResumeMaterializationAndNonEmptyProfile()
 	FileIdentity after;
 	Check(ReadFileIdentity(scratch, after) && after == before,
 		"materialization preserves the pre-scanned scratch entry");
+}
+
+// The players go back to an older game: kept beside the campaign, published as its
+// newest checkpoint, and what the next start of the server resumes.
+void TestOlderSaveComesBack()
+{
+	TemporaryRoot root;
+	std::vector<std::uint8_t> first(70000);
+	for (std::size_t index = 0; index < first.size(); ++index)
+		first[index] = static_cast<std::uint8_t>(index * 13u + 5u);
+	{
+		DedicatedCampaignBoot boot;
+		Check(boot.prepare(Options(root, "older_save", DedicatedCampaignAction::Create)) &&
+			boot.openCampaign(Fingerprint(), ContentDigest()), "a campaign opens");
+		ActiveProfile = boot.profileDirectory();
+		ResetLegacyBridge();
+		LegacySaveBytes = first;
+		Check(boot.checkpoint(700), "the older game is saved");
+
+		CoopSaveArchive archive;
+		Check(archive.open(CampaignDirectory(root, "older_save") / "saves"), "the kept games have their folder");
+		DedicatedCampaignCheckpointReader reader;
+		Check(boot.openActiveCheckpointReader(reader), "the save can be read");
+		CoopKeptGame game;
+		game.shown.slot = 8;
+		game.shown.name = L"Older";
+		game.identity = boot.campaignState()->identity;
+		game.worldMinutes = reader.worldMinutes();
+		game.size = reader.size();
+		game.sha256 = reader.checkpointSha256();
+		Check(archive.keep(game, [&](std::uint64_t offset, std::uint8_t* bytes, std::size_t size) {
+			return reader.readExact(offset, bytes, size); }), "and kept");
+
+		LegacySaveBytes.assign(400, 0x55u);
+		Check(boot.checkpoint(900) && boot.campaignState()->generation == 2, "the game goes on and is saved");
+		const unsigned saves = LegacySaveCalls;
+		DedicatedCampaignCheckpointSha256 wrong = game.sha256;
+		wrong[3] ^= 1u;
+		Check(!boot.publishOlderSave(archive.file(8), game.size, wrong, 700) &&
+			boot.state() == DedicatedCampaignBootState::OpenCreate && boot.campaignState()->generation == 2 &&
+			boot.campaignState()->worldMinutes == 900, "a save that is not the one meant changes nothing");
+		Check(boot.publishOlderSave(archive.file(8), game.size, game.sha256, game.worldMinutes) &&
+			boot.campaignState()->generation == 3 && boot.campaignState()->worldMinutes == 700 &&
+			boot.campaignState()->checkpointSha256 == game.sha256 && LegacySaveCalls == saves,
+			"the older game is the newest checkpoint without the running one being saved");
+	}
+	DedicatedCampaignBoot resumed;
+	Check(resumed.prepare(Options(root, "older_save", DedicatedCampaignAction::Resume, 0)) &&
+		resumed.openCampaign(Fingerprint(), ContentDigest()) && resumed.campaignState()->worldMinutes == 700,
+		"the next start resumes it");
+	ActiveProfile = resumed.profileDirectory();
+	Check(ReadBytes(ActiveProfile / DedicatedCampaignLogicalScratch(resumed.campaignState()->activeSlot)) == first,
+		"with its own bytes");
+	Check(resumed.checkpoint(701) && resumed.campaignState()->generation == 4, "and goes on saving");
 }
 
 // The legacy projection refresh uses this exact existing publication boundary.
@@ -915,6 +970,7 @@ int main()
 	TestCreateAndCheckpointLifecycle();
 	TestActiveCheckpointReaderLifecycle();
 	TestResumeMaterializationAndNonEmptyProfile();
+	TestOlderSaveComesBack();
 	TestFailedRefreshPreservesCommittedGeneration();
 	TestCorruptNewerFallsBackAndCorruptOnlyFails();
 	TestCampaignFromAnOlderBuildResumes();

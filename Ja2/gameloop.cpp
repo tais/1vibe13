@@ -778,12 +778,9 @@ void GameLoop(void)
 				runtime.failureDiagnostic();
 			std::fprintf(stderr,
 				"[co-op client] runtime failed: %s; stage=%s; reason=%s; "
-				"detail=%s; endpoint=%s:%u\n",
+				"detail=%s\n",
 				FullEngineCoopClientRuntimeErrorName(runtime.error()),
-				diagnostic.stage(), diagnostic.reason(), diagnostic.detail(),
-				runtime.serverHost()[0] != '\0' ? runtime.serverHost() :
-					"<unavailable>",
-				static_cast<unsigned>(runtime.serverPort()));
+				diagnostic.stage(), diagnostic.reason(), diagnostic.detail());
 			gfProgramIsRunning = FALSE;
 		}
 		return;
@@ -808,6 +805,7 @@ void GameLoop(void)
 	{
 		DedicatedCoopRuntime& runtime = GetDedicatedCoopRuntime();
 		runtime.pumpAfterCommittedFrame(GetGameContext());
+		runtime.serveSavedGames(GetGameContext());
 		if (runtime.failed())
 		{
 			const CoopRuntimeFailureDiagnostic& diagnostic =

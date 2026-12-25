@@ -41,6 +41,8 @@
 #include "structure.h"
 #include "GameSettings.h"
 #include "GameContext.h"
+#include "CoopProcessFlow.h"
+#include "CoopWaitingWindow.h"
 #include "DedicatedCoopRuntime.h"
 #include "DedicatedServerOptions.h"
 #include "FullEngineCoopClientEndNotice.h"
@@ -48,6 +50,7 @@
 #include "FullEngineCoopClientPresentationRuntime.h"
 #include "FullEngineCoopClientRuntime.h"
 #include "PackageHost.h"
+#include "ProcessRelaunch.h"
 #include "RuntimeReportHost.h"
 #include "video.h"
 #include "sdl_input.h"
@@ -102,9 +105,17 @@ static bool ProcessTerminationRequested() noexcept
 // progress; a second signal stops at once.
 static bool TerminationEndsFrameLoop() noexcept
 {
+	// A server that its host's own game started has no terminal for Ctrl+C.
+	if (IsDedicatedCoopProcess() && CoopHostAsksToStop()) RequestProcessTermination(SIGTERM);
 	if (!ProcessTerminationRequested()) return false;
 	return !IsDedicatedCoopProcess() ||
 		!GetDedicatedCoopRuntime().deferStopForSecuredSectorReturn(s_TerminationRequested > 1);
+}
+
+// A client that waits for its server has no game to show yet.
+static bool ClientStartCancelled() noexcept
+{
+	return ProcessTerminationRequested() || !ServeCoopWaitingWindow();
 }
 
 static int ProcessFailureExitStatus() noexcept
@@ -139,6 +150,9 @@ static void ShowClientNotice(const std::string& text) noexcept
 static void ShowClientEndNotice() noexcept
 {
 	if (!IsFullEngineCoopClientProcess()) return;
+	// The lobby it goes back to says it, and a client that comes back has not ended.
+	if (ProcessRelaunch::Possible() &&
+		(GetFullEngineCoopClientOptions().fromMenu || ComingBackToCoopServer())) return;
 	try
 	{
 		const FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
@@ -1538,7 +1552,10 @@ int main(int argc, char** argv)
 	MakeProcessDpiAware();
 #endif
 
-	g_argc = argc;
+#ifndef GameLoop // the installed tests put theirs in its place and start no other program
+	ProcessRelaunch::Remember(argc, argv);
+#endif
+	g_argc = argc;
 	g_argv = argv;
 
 	const DedicatedServerOptionParseResult dedicated =
@@ -1665,7 +1682,7 @@ int main(int argc, char** argv)
 	}
 	if (IsFullEngineCoopClientProcess() &&
 		!GetFullEngineCoopClientRuntime().prepareEarly(
-			ProcessTerminationRequested))
+			ClientStartCancelled))
 	{
 		FullEngineCoopClientRuntime& runtime =
 			GetFullEngineCoopClientRuntime();
@@ -1673,18 +1690,18 @@ int main(int argc, char** argv)
 			runtime.failureDiagnostic();
 		std::fprintf(stderr,
 			"[co-op client] campaign bootstrap failed: %s; "
-			"stage=%s; reason=%s; detail=%s; endpoint=%s:%u\n",
+			"stage=%s; reason=%s; detail=%s\n",
 			FullEngineCoopClientRuntimeErrorName(
 				GetFullEngineCoopClientRuntime().error()),
-			diagnostic.stage(), diagnostic.reason(), diagnostic.detail(),
-			runtime.serverHost()[0] != '\0' ? runtime.serverHost() :
-				"<unavailable>",
-			static_cast<unsigned>(runtime.serverPort()));
+			diagnostic.stage(), diagnostic.reason(), diagnostic.detail());
 		GetFullEngineCoopClientRuntime().closeAfterVfs();
+		CloseCoopWaitingWindow();
 		SDL_Quit();
 		ShowClientEndNotice();
+		if (GoOnInNewProcess(2)) return 0;
 		return 2;
 	}
+	CloseCoopWaitingWindow();
 
 	FastDebugMsg("Initializing Random");
 	InitializeRandom();
@@ -1705,6 +1722,7 @@ int main(int argc, char** argv)
 		{
 			CloseClientAfterStoppedPlatform();
 			ShowClientEndNotice();
+			if (GoOnInNewProcess(2)) return 0;
 			return ProcessFailureExitStatus();
 		}
 	}
@@ -1832,5 +1850,6 @@ int main(int argc, char** argv)
 	// remains for fatal exit() paths.
 	SGPExit();
 	ShowClientEndNotice();
+	if (GoOnInNewProcess(exitStatus)) return 0;
 	return exitStatus;
 }

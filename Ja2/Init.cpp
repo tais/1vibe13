@@ -1646,13 +1646,10 @@ UINT32 InitializeJA2(void)
 			runtime.failureDiagnostic();
 		std::fprintf(stderr,
 			"[co-op client] runtime composition failed: %s; "
-			"stage=%s; reason=%s; detail=%s; endpoint=%s:%u\n",
+			"stage=%s; reason=%s; detail=%s\n",
 			FullEngineCoopClientRuntimeErrorName(
 				GetFullEngineCoopClientRuntime().error()),
-			diagnostic.stage(), diagnostic.reason(), diagnostic.detail(),
-			runtime.serverHost()[0] != '\0' ? runtime.serverHost() :
-				"<unavailable>",
-			static_cast<unsigned>(runtime.serverPort()));
+			diagnostic.stage(), diagnostic.reason(), diagnostic.detail());
 		gfProgramIsRunning = FALSE;
 		return ERROR_SCREEN;
 	}

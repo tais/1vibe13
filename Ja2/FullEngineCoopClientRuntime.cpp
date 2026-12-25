@@ -761,10 +761,8 @@ bool FullEngineCoopClientRuntime::prepareEarly(
 			waitAnnounced = true;
 			std::fprintf(stderr,
 				bootstrap.result() == CoopSession::FullEngineCoopClientBootstrapTransportResult::ConnectionLost
-					? "[co-op client] the server at %s:%u hung up; trying again for up to %d minutes\n"
-					: "[co-op client] no server at %s:%u yet; trying again for up to %d minutes\n",
-				impl_->options.serverHost.c_str(),
-				static_cast<unsigned>(impl_->options.serverPort),
+					? "[co-op client] the server hung up; trying again for up to %d minutes\n"
+					: "[co-op client] no server there yet; trying again for up to %d minutes\n",
 				static_cast<int>(std::chrono::duration_cast<std::chrono::minutes>(
 					FullEngineCoopClientServerWait).count()));
 			std::fflush(stderr);
@@ -1219,10 +1217,8 @@ void FullEngineCoopClientRuntime::pumpAfterCommittedFrame() noexcept
 	if (impl_->lifecycle.markReconnecting())
 	{
 		std::printf(
-			"[co-op client] reconnecting to server; reason=%s; endpoint=%s:%u\n",
-			TransportFailureName(live.transport.lastFailure()),
-			impl_->options.serverHost.c_str(),
-			static_cast<unsigned>(impl_->options.serverPort));
+			"[co-op client] reconnecting to server; reason=%s\n",
+			TransportFailureName(live.transport.lastFailure()));
 		std::fflush(stdout);
 	}
 	if (!impl_->reconnectScheduled)

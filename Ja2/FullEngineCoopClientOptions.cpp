@@ -10,6 +10,7 @@ namespace
 {
 constexpr std::size_t MaximumServerHostBytes = 253;
 constexpr std::size_t MaximumStateDirectoryBytes = 4096;
+constexpr std::size_t MaximumPlayerNameBytes = 80;
 FullEngineCoopClientOptions ActiveOptions;
 
 std::string LowerAscii(std::string_view value)
@@ -69,6 +70,12 @@ bool ValidStateDirectory(std::string_view value)
 	}
 }
 
+bool ValidPlayerName(std::string_view value)
+{
+	return value.size() <= MaximumPlayerNameBytes && std::none_of(value.begin(), value.end(),
+		[](unsigned char character) { return character < 0x20u || character == 0x7fu; });
+}
+
 bool HasCoopPrefix(std::string_view argument)
 {
 	const std::string lowered = LowerAscii(argument);
@@ -99,6 +106,7 @@ FullEngineCoopClientOptionParseResult ParseFullEngineCoopClientOptions(
 	bool sawServer = false;
 	bool sawPort = false;
 	bool sawStateDirectory = false;
+	bool sawName = false;
 	bool sawCoopOption = false;
 	bool sawDedicated = false;
 
@@ -117,6 +125,18 @@ FullEngineCoopClientOptionParseResult ParseFullEngineCoopClientOptions(
 						argument);
 				sawClient = true;
 				options.enabled = true;
+				continue;
+			}
+
+			if (IsOption(argument, "--coop-menu"))
+			{
+				options.lobby = true;
+				continue;
+			}
+			if (IsOption(argument, "--coop-from-menu"))
+			{
+				sawCoopOption = true;
+				options.fromMenu = true;
 				continue;
 			}
 
@@ -199,6 +219,26 @@ FullEngineCoopClientOptionParseResult ParseFullEngineCoopClientOptions(
 				continue;
 			}
 
+			if (readValue("--coop-name"))
+			{
+				sawCoopOption = true;
+				if (sawName)
+					return Failure(options,
+						FullEngineCoopClientOptionError::DuplicateOption,
+						argument);
+				sawName = true;
+				if (value.empty())
+					return Failure(options,
+						FullEngineCoopClientOptionError::MissingValue,
+						argument);
+				if (!ValidPlayerName(value))
+					return Failure(options,
+						FullEngineCoopClientOptionError::InvalidPlayerName,
+						argument);
+				options.playerName.assign(value);
+				continue;
+			}
+
 			if (HasCoopPrefix(argument))
 				return Failure(options,
 					FullEngineCoopClientOptionError::UnknownCoopOption,
@@ -214,6 +254,7 @@ FullEngineCoopClientOptionParseResult ParseFullEngineCoopClientOptions(
 		if (sawDedicated)
 			return Failure(options,
 				FullEngineCoopClientOptionError::DedicatedConflict, {});
+		options.lobby = false;
 		if (!sawServer)
 			return Failure(options,
 				FullEngineCoopClientOptionError::ServerRequired, {});
@@ -268,6 +309,8 @@ const char* FullEngineCoopClientOptionErrorName(
 			return "invalid co-op server port";
 		case FullEngineCoopClientOptionError::InvalidStateDirectory:
 			return "invalid co-op client state directory (it must be a full path)";
+		case FullEngineCoopClientOptionError::InvalidPlayerName:
+			return "invalid player name (at most 80 bytes, on one line)";
 		case FullEngineCoopClientOptionError::UnknownCoopOption:
 			return "unknown co-op client option";
 		case FullEngineCoopClientOptionError::CoopOptionWithoutClient:

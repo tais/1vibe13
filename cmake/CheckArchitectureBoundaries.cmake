@@ -14420,7 +14420,7 @@ require_ordered_fragments(dedicated_main_slice
   "return exitStatus")
 
 set(dedicated_live_client_early_failure_marker
-  "if (IsFullEngineCoopClientProcess() &&\n\t\t!GetFullEngineCoopClientRuntime().prepareEarly(\n\t\t\tProcessTerminationRequested))")
+  "if (IsFullEngineCoopClientProcess() &&\n\t\t!GetFullEngineCoopClientRuntime().prepareEarly(\n\t\t\tClientStartCancelled))")
 extract_brace_bounded_slice(dedicated_main_slice
   "${dedicated_live_client_early_failure_marker}"
   dedicated_live_client_early_failure_slice
