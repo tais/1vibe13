@@ -6780,29 +6780,40 @@ require_ordered_fragments(coop_message_log_client_runtime_source
   "The client must merge each received window into its history"
   "live.transport.poll();"
   "(void)impl_->messageHistory.merge(*log, FullEngineCoopClientMessageClock());")
+require_ordered_fragments(coop_message_log_client_runtime_source
+  "The lines written before a connection must never be shown or heard as new"
+  "void retireCampaignConnection() noexcept"
+  "messageHistory.disconnected();"
+  "if (!composition) return;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_message_log_presentation_source)
 require_ordered_fragments(coop_message_log_presentation_source
   "The tactical view must show stock's message lines on every render, under the boxes, and start each view with none"
   "CloseCoopClientMessages();"
   "const auto result = passiveUi_.render(CapturePassiveUiProjection());"
-  "RenderCoopClientMessages(talking, overheadMap, newInventory_);"
+  "RenderCoopClientMessages(view.state.worldGeneration, talking, overheadMap, newInventory_);"
   "RenderFullEngineCoopClientBoxes();")
 file(READ "${SOURCE_ROOT}/Ja2/CoopClientMessages.cpp" coop_client_messages_source)
 require_ordered_fragments(coop_client_messages_source
   "The client's tactical lines must go through stock's own queue, by the client's clock"
   "TacticalScreenMsg(line.color, line.priority, const_cast<STR16>(L\"%ls\"), text.data());"
-  "Feed.open(*history, *local, FullEngineCoopClientMessageClock());"
+  "MapBeep.close();"
+  "if (!Feed.open(*history, *local, world, FullEngineCoopClientMessageClock()))"
+  "ClearTacticalMessageQueue();"
   "(void)Feed.feed(*history, *local, talking, Show);"
   "ExecuteVideoOverlays();"
-  "ScrollStringForStaticPresentation(now, newInventory ? TRUE : FALSE);")
+  "ScrollStringForStaticPresentation(now, newInventory ? TRUE : FALSE);"
+  "Feed.close(FullEngineCoopClientMessageClock());")
 
-# Stock colours a person on the radar by side, and shows nobody who is dead.
+# Stock colours a person on the radar by side, and shows nobody who is dead. In
+# the world a hostile person whom the selected merc does not see is a ghost.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationActorProxyBank.cpp" coop_client_radar_people_source)
 require_ordered_fragments(coop_client_radar_people_source
   "The client's copies of people must carry what stock's radar colours them by"
   "destination.roster().side() = source.hostileToPlayerTeam ? 1 : 0;"
   "source.team == CIV_TEAM && !source.hostileToPlayerTeam ? TRUE : FALSE;"
-  "if (source.life <= 0) destination.status().set(SOLDIER_DEAD);")
+  "if (source.life <= 0) destination.status().set(SOLDIER_DEAD);"
+  "auto& known = destination.awareness().opponentKnowledge();"
+  "std::fill(std::begin(known), std::end(known), static_cast<INT8>(SEEN_CURRENTLY));")
 
 # The radar and the overhead map are stock's own code (TileEngine), drawn from
 # the client's copies of the server's people. The client hands over only what
@@ -6828,6 +6839,13 @@ require_ordered_fragments(coop_client_overhead_source
   "ScrollOverheadMap();"
   "RenderOverheadMapForStaticPresentation("
   "TrashOverheadMap();")
+file(READ "${SOURCE_ROOT}/TileEngine/overhead map.cpp" coop_overhead_stock_source)
+require_ordered_fragments(coop_overhead_stock_source
+  "The overhead map must own, and so free, the shade tables it makes itself"
+  "static void MakeOverheadDBShadetables("
+  "hVObject->fFlags &= ~VOBJECT_FLAG_SHADETABLE_SHARED;"
+  "hVObject->pShades[uiLoop2] = Create16BPPPaletteShaded("
+  "void CopyOverheadDBShadetablesFromTileset( )")
 foreach(coop_client_radar_unit coop_client_radar_source coop_client_overhead_source)
   foreach(coop_client_radar_forbidden IN ITEMS
       "RenderRadarScreen(" "HandleOverheadMap(" "GoIntoOverheadMap(" "SetRenderCenter(" "sendIntent(" "NightTime("
@@ -6842,6 +6860,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_client_radar_
 require_ordered_fragments(coop_client_radar_screen_source
   "The radar and the overhead map take their input before the tactical view, the map screen beeps, and the arrow stands over the map"
   "if (HandleCoopClientRadarInput(event, presentation, Controller.selectingDoor()))"
+  "if (CoopClientOverheadMapOpen() && Controller.inventoryOpen()) Controller.closeInventory();"
   "BeepForCoopClientMapMessages(mapShown);"
   "if (CoopClientOverheadMapOpen()) return input;"
   "RefreshCoopClientRadar(presentation, talking || Controller.selectingDoor() || TacticalBoxShown());")
@@ -10834,7 +10853,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_
 require_ordered_fragments(coop_talk_panel_presentation_source
   "While the talk panel is up the message lines hide and no actor is labelled (11.27a)"
   "if (!talking) (void)chooseHover(view, hover);"
-  "RenderCoopClientMessages(talking, overheadMap, newInventory_);")
+  "RenderCoopClientMessages(view.state.worldGeneration, talking, overheadMap, newInventory_);")
 file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_client.cpp" coop_talk_panel_driver_source)
 require_ordered_fragments(coop_talk_panel_driver_source
   "The test client must report stock's talk panel as drawn (11.27a)"

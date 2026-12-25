@@ -203,6 +203,11 @@ bool ProjectActor(const TacticalActorSnapshot& source,
 	destination.aiBehavior().neutral() =
 		source.team == CIV_TEAM && !source.hostileToPlayerTeam ? TRUE : FALSE;
 	if (source.life <= 0) destination.status().set(SOLDIER_DEAD);
+	// The renderer draws a hostile person faint when the selected merc does not
+	// see them. The server sends nobody whom the team does not see now, and does
+	// not say who of the team it is, so to every merc all of them are in sight.
+	auto& known = destination.awareness().opponentKnowledge();
+	std::fill(std::begin(known), std::end(known), static_cast<INT8>(SEEN_CURRENTLY));
 	destination.actionPoints().current() = source.actionPoints;
 	destination.vitals().health() = static_cast<INT8>(source.life);
 	destination.vitals().maximumHealth() =

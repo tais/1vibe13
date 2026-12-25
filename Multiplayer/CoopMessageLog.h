@@ -212,9 +212,13 @@ class CoopMessageHistory
 {
 public:
 	void clear() noexcept { *this = CoopMessageHistory{}; }
+	// The connection is gone: what the next window brings was written without us.
+	void disconnected() noexcept { joined_ = false; }
 	// Appends the window's lines newer than the newest held and returns how
 	// many. A new session epoch starts a new history. Lines a window skipped
-	// count as missed; the first window of a late joiner misses nothing.
+	// count as missed; the first window of a late joiner misses nothing. The
+	// server sends a window, also an empty one, as soon as a peer is ready, so
+	// the first window of a connection holds only old lines.
 	std::size_t merge(const CoopMessageLog& log, std::uint64_t now) noexcept
 	{
 		if (!ValidCoopMessageLog(log)) return 0;
@@ -231,6 +235,7 @@ public:
 			lastSequence_ = sequence;
 			++added;
 		}
+		if (!joined_) { joined_ = true; oldSequence_ = lastSequence_; }
 		return added;
 	}
 	std::size_t size() const noexcept { return size_; }
@@ -242,6 +247,9 @@ public:
 	std::uint64_t sessionEpoch() const noexcept { return epoch_; }
 	std::uint64_t lastSequence() const noexcept { return lastSequence_; }
 	std::uint64_t missed() const noexcept { return missed_; }
+	// The newest line written before this connection. It and all before it stand
+	// in the map screen's list and are never shown or heard as new.
+	std::uint64_t oldSequence() const noexcept { return oldSequence_; }
 private:
 	std::array<CoopMessageHistoryEntry, CoopMessageHistoryLines> entries_{};
 	std::size_t start_ = 0;
@@ -249,6 +257,8 @@ private:
 	std::uint64_t epoch_ = 0;
 	std::uint64_t lastSequence_ = 0;
 	std::uint64_t missed_ = 0;
+	std::uint64_t oldSequence_ = 0;
+	bool joined_ = false;
 };
 }
 #endif

@@ -681,7 +681,7 @@ public:
 		// Stock's message lines, the server's and the client's own, stand over
 		// the world and its panels, and under every box.
 		if (const auto* const owner = view.inventoryFor(focusedActor_)) newInventory_ = owner->usesNewInventory;
-		RenderCoopClientMessages(talking, overheadMap, newInventory_);
+		RenderCoopClientMessages(view.state.worldGeneration, talking, overheadMap, newInventory_);
 		if (!overheadMap) RenderFullEngineCoopClientCampaignStatus();
 		FullEngineCoopClientPresentationInventoryControls controls;
 		FullEngineCoopClientPresentationInventoryModel inventory;

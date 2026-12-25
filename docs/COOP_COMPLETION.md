@@ -14330,10 +14330,16 @@ The client had a radar and six message lines of its own. Stock's code draws them
 - **Message lines.** The window in `coop.message.log` holds 48 lines instead of 8 and says how stock got each of them: into
   the tactical lines, into the map's list with a beep, or into that list in silence. `Ja2/CoopClientMessages.*` hands every
   line once to stock's queue, which does the rows, the gaps, the age and the beep. F12 and Ctrl+F12 work. The server itself
-  no longer keeps a queue of tactical lines: nothing ever took one off.
+  no longer keeps a queue of tactical lines: nothing ever took one off. The first window after a connection holds only old
+  lines: they stand in the map's list, but are neither shown in the battle nor heard. When the client asks for its state
+  anew in the same sector, the lines stand as they stood and none comes twice.
 - **Overhead map.** Insert or a right click on the radar. It shows the people the client has, and the items its own mercs
   know of: by name within reach, else only a dot. Stock's game waits while this map is up and the server's does not, so the
-  map closes by itself when a fight or a talk begins, or the sector goes away. `Ja2/CoopClientOverheadMap.*`.
+  map closes by itself when a fight or a talk begins, or the sector goes away. Opening it closes the merc's inventory, as
+  stock goes back to its team panel. `Ja2/CoopClientOverheadMap.*`.
+- **People in the world.** The client's copies now carry a side, and with a side stock's renderer lights hostile people its
+  own way, and draws as a ghost everyone the selected merc does not see. The server does not say yet who of the team sees
+  whom, so every merc counts as seeing them all.
 
 What a person says still stands among the message lines, because the client has no text box beside the face yet.
 

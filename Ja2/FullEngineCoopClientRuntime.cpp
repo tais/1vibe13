@@ -558,6 +558,7 @@ struct FullEngineCoopClientRuntime::Impl
 
 	void retireCampaignConnection() noexcept
 	{
+		messageHistory.disconnected();
 		if (!composition) return;
 		if (composition->campaign.state() !=
 			CoopSession::FullEngineCoopCampaignSyncClientState::Disconnected)

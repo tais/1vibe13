@@ -2532,6 +2532,21 @@ void CalculateRestrictedMapCoords(INT8 bDirection, INT16 *psX1, INT16 *psY1, INT
 	}
 }
 
+// Tables of the map's own. They are freed with the map, unlike those it only
+// borrowed from the tileset before.
+static void MakeOverheadDBShadetables( UINT32 uiRed, UINT32 uiGreen, UINT32 uiBlue, BOOLEAN fMono )
+{
+	for (UINT32 uiLoop = 0; uiLoop < (UINT32)giNumberOfTileTypes; uiLoop++)
+	{
+		HVOBJECT hVObject = gSmTileSurf[uiLoop].vo;
+		hVObject->fFlags &= ~VOBJECT_FLAG_SHADETABLE_SHARED;
+		for (UINT32 uiLoop2 = 0; uiLoop2 < HVOBJECT_SHADE_TABLES; uiLoop2++)
+		{
+			hVObject->pShades[uiLoop2] = Create16BPPPaletteShaded(hVObject->pPaletteEntry, uiRed, uiGreen, uiBlue, fMono);
+		}
+	}
+}
+
 void CopyOverheadDBShadetablesFromTileset( )
 {
 	UINT32					uiLoop, uiLoop2;
@@ -2559,31 +2574,13 @@ void CopyOverheadDBShadetablesFromTileset( )
 			case 0:
 				break;
 			case 1:
-				for (uiLoop = 0; uiLoop < (UINT32)giNumberOfTileTypes; uiLoop++)
-				{
-					for (uiLoop2 = 0; uiLoop2 < HVOBJECT_SHADE_TABLES; uiLoop2++)
-					{
-						gSmTileSurf[uiLoop].vo->pShades[uiLoop2] = Create16BPPPaletteShaded(gSmTileSurf[uiLoop].vo->pPaletteEntry, 352, 352, 352, TRUE);
-					}
-				}
+				MakeOverheadDBShadetables(352, 352, 352, TRUE);
 				break;
 			case 2:
-				for (uiLoop = 0; uiLoop < (UINT32)giNumberOfTileTypes; uiLoop++)
-				{
-					for (uiLoop2 = 0; uiLoop2 < HVOBJECT_SHADE_TABLES; uiLoop2++)
-					{
-						gSmTileSurf[uiLoop].vo->pShades[uiLoop2] = Create16BPPPaletteShaded(gSmTileSurf[uiLoop].vo->pPaletteEntry, 160, 255, 160, TRUE);
-					}
-				}
+				MakeOverheadDBShadetables(160, 255, 160, TRUE);
 				break;
 			case 3:
-				for (uiLoop = 0; uiLoop < (UINT32)giNumberOfTileTypes; uiLoop++)
-				{
-					for (uiLoop2 = 0; uiLoop2 < HVOBJECT_SHADE_TABLES; uiLoop2++)
-					{
-						gSmTileSurf[uiLoop].vo->pShades[uiLoop2] = Create16BPPPaletteShaded(gSmTileSurf[uiLoop].vo->pPaletteEntry, 100, 100, 100, FALSE);
-					}
-				}
+				MakeOverheadDBShadetables(100, 100, 100, FALSE);
 				break;
 		}
 	}
@@ -2594,22 +2591,10 @@ void CopyOverheadDBShadetablesFromTileset( )
 			case 0:
 				break;
 			case 1:
-				for (uiLoop = 0; uiLoop < (UINT32)giNumberOfTileTypes; uiLoop++)
-				{
-					for (uiLoop2 = 0; uiLoop2 < HVOBJECT_SHADE_TABLES; uiLoop2++)
-					{
-						gSmTileSurf[uiLoop].vo->pShades[uiLoop2] = Create16BPPPaletteShaded(gSmTileSurf[uiLoop].vo->pPaletteEntry, 352, 352, 352, TRUE);
-					}
-				}
+				MakeOverheadDBShadetables(352, 352, 352, TRUE);
 				break;
 			case 2:
-				for (uiLoop = 0; uiLoop < (UINT32)giNumberOfTileTypes; uiLoop++)
-				{
-					for (uiLoop2 = 0; uiLoop2 < HVOBJECT_SHADE_TABLES; uiLoop2++)
-					{
-						gSmTileSurf[uiLoop].vo->pShades[uiLoop2] = Create16BPPPaletteShaded(gSmTileSurf[uiLoop].vo->pPaletteEntry, 160, 255, 160, TRUE);
-					}
-				}
+				MakeOverheadDBShadetables(160, 255, 160, TRUE);
 				break;
 		}
 	}

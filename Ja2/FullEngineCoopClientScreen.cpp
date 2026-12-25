@@ -2924,6 +2924,8 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		// Stock's radar and overhead map, and F12 for its message lines.
 		if (HandleCoopClientRadarInput(event, presentation, Controller.selectingDoor()))
 		{
+			// Stock goes back to the team panel when it opens the map.
+			if (CoopClientOverheadMapOpen() && Controller.inventoryOpen()) Controller.closeInventory();
 			RetirementConfirmation.cancel();
 			continue;
 		}
