@@ -89,6 +89,8 @@ the game.
 - **A talk belongs to the player who started it.** The game waits for both of you until it is closed. If that player
   does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
   with the talk.
+- **Everybody hears everybody.** A click on the face or the text, Backspace or Esc ends a line for you alone; the
+  other player hears it out. In a talk you started, it goes on for both of you.
 - **Money is shared.** The hospital and whoever sells a vest want cash from a merc's hands, so take some out of the
   account first.
 - **The big decisions are shared too:** a battle, militia reinforcements, a surrender offer. Either player can answer them.
@@ -151,7 +153,6 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
   them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the
   sector open you fight them yourselves. The optional raids by bloodcats, zombies or bandits are not supported.
-- **Voices:** what mercs say appears as text, without face or voice.
 - **Language:** English only.
 
 ## When something goes wrong
