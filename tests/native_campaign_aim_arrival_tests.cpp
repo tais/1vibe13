@@ -772,6 +772,19 @@ void TestNativeArrival(bool dispatch)
 			GROUP* following = hidden.next; hidden.next = &hidden;
 			reject(request, Error::InvalidPendingState);
 			hidden.next = following; ReleaseJa2StrategicGroup(hidden); gpGroupList = following;
+			// Stock insures a merc who is still on the way, and that landing once stopped the
+			// server. What stock never writes is still refused; the last terms stay for the landing.
+			auto& terms = actor->employment();
+			const INT32 today = static_cast<INT32>(CaptureJa2CampaignClock().day);
+			terms.insuranceLengthDays() = 6;
+			reject(request, Error::InvalidPendingState);
+			terms.lifeInsurance() = 1;
+			reject(request, Error::InvalidPendingState);
+			terms.insuranceStartDay() = today + 1;
+			reject(request, Error::InvalidPendingState);
+			terms.insuranceStartDay() = today; terms.insuranceLengthDays() = 8;
+			reject(request, Error::InvalidPendingState);
+			terms.insuranceLengthDays() = 6;
 		}
 		if (mode == 2)
 		{

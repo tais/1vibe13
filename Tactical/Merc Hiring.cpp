@@ -1015,6 +1015,17 @@ bool PendingAimArrivalHasNoNativeMembership(const TacticalActor& actor) noexcept
 	return true;
 }
 
+// Stock insures a merc of A.I.M. who is still on the way too (CalcStartDayOfInsurance): from
+// that day on, and never for longer than the contract. Nobody else can be insured.
+bool PendingInsuranceMakesSense(const TacticalActor& actor, bool aim) noexcept
+{
+	const auto& terms = actor.employment();
+	if (!terms.lifeInsurance()) return terms.insuranceStartDay() == 0 && terms.insuranceLengthDays() == 0;
+	return aim && terms.insuranceStartDay() > 0 &&
+		static_cast<std::uint32_t>(terms.insuranceStartDay()) <= GetWorldDay() &&
+		terms.insuranceLengthDays() > 0 && terms.insuranceLengthDays() <= terms.totalLength();
+}
+
 enum class CheckedAimLanding : std::uint8_t { Arrival, Postponement };
 
 CampaignAimArrivalError PrepareCheckedAimArrival(
@@ -1080,7 +1091,7 @@ CampaignAimArrivalError PrepareCheckedAimArrival(
 		(aim && (actor->employment().lastContractType() !=
 			(days == 1 ? CONTRACT_EXTEND_1_DAY : days == 7 ? CONTRACT_EXTEND_1_WEEK : CONTRACT_EXTEND_2_WEEK) ||
 		 actor->employment().medicalDeposit() != profile.sMedicalDepositAmount)) ||
-		actor->employment().insuranceStartDay() != 0 || actor->employment().insuranceLengthDays() != 0 ||
+		!PendingInsuranceMakesSense(*actor, aim) ||
 		!actor->deployment().usesLandingZoneForArrival() ||
 		// M.E.R.C.'s page names no way in; the landing sets it.
 		(!mercMerc && actor->deployment().strategicInsertionCode() != INSERTION_CODE_ARRIVING_GAME) ||
