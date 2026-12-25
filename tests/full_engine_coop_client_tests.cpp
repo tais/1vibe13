@@ -1236,6 +1236,22 @@ void TestExplicitCredentialAbandonRetry()
 	}
 
 	{
+		// The connection breaks while the player's own shot is in the air.
+		Harness harness;
+		ReachBaseline(harness, configuration, 424, oldPeer, oldToken);
+		Activate(harness, 424, 10);
+		CHECK(harness.client.sendIntent(TacticalEntityId{1, 1},
+			AimedFirearmAttackTacticalIntent{TacticalEntityId{7, 3}, 2}) == FullEngineCoopClientResult::Success, "a shot is ordered");
+		const auto queued = ReceiptBytes(harness.client.acceptedState(), oldPeer, 10, 11,
+			CoopTacticalIntentReceiptStatus::Queued, CoopTacticalIntentReceiptReason::None);
+		CHECK(harness.client.receiveIntentReceipt(queued.data(), queued.size()) == FullEngineCoopClientResult::Success &&
+			harness.client.hasLastIntentReceipt(), "and the server says it is under way");
+		harness.client.transportDisconnected();
+		CHECK(!harness.client.hasLastIntentReceipt() && harness.client.outstandingCommandId() == 0,
+			"nothing of it is left to wait for after the connection is lost");
+	}
+
+	{
 		Harness harness;
 		ReachBaseline(harness, configuration, 426, oldPeer, oldToken);
 		harness.client.transportDisconnected();

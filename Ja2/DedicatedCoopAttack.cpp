@@ -15,7 +15,8 @@ DedicatedCoopAttackState* bound = nullptr;
 TacticalEntityId chainStarter;
 // A walk-up that has not arrived after this many committed frames (two
 // minutes at the default 60 frames a second) has stalled.
-constexpr std::uint32_t ApproachFrameLimit = 7200;
+// Below the 3600 boundaries after which an unanswered order ends the session.
+constexpr std::uint32_t ApproachFrameLimit = 3000;
 // A gun (with its rounds), a melee weapon: a blade, a punching item or an empty
 // hand, which punches (item NOTHING is of the punch class); or throwing knives
 // (with how many) or a rocket launcher.

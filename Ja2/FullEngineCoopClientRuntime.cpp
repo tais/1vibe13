@@ -1500,6 +1500,24 @@ CoopSession::FullEngineCoopClientResult FullEngineCoopClientRuntime::requestCamp
 	return impl_->composition->client.requestCampaignAction(request);
 }
 
+const CoopSession::CoopBookStore* FullEngineCoopClientRuntime::book() const noexcept
+{
+	return impl_ && impl_->composition ? &impl_->composition->client.book() : nullptr;
+}
+
+CoopSession::FullEngineCoopClientResult FullEngineCoopClientRuntime::sendBookOrder(std::uint16_t kind,
+	std::uint64_t seen, const std::vector<std::uint8_t>& bytes) noexcept
+{
+	if (!campaignReady() || failed() || selfRetirementPending() || retired())
+		return CoopSession::FullEngineCoopClientResult::InvalidState;
+	return impl_->composition->client.sendBookOrder(kind, seen, bytes);
+}
+
+bool FullEngineCoopClientRuntime::takeBookAnswer(CoopSession::CoopBookAnswer& answer) noexcept
+{
+	return impl_ && impl_->composition && impl_->composition->client.takeBookAnswer(answer);
+}
+
 bool FullEngineCoopClientRuntime::campaignActionFeedback(CoopSession::CoopCampaignActionResult& output,
 	bool& pending) const noexcept
 {

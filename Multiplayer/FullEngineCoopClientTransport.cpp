@@ -472,6 +472,12 @@ void FullEngineCoopClientTransport::HandleLamps(
 	QueueFromCallback(message, context, InboundKind::Lamps);
 }
 
+void FullEngineCoopClientTransport::HandleBookPage(
+	ja2::mp::net::SdlNetMessage* message, void* context)
+{
+	QueueFromCallback(message, context, InboundKind::BookPage);
+}
+
 void FullEngineCoopClientTransport::HandleTacticalPreviewResult(
 	ja2::mp::net::SdlNetMessage* message, void* context)
 {
@@ -720,6 +726,8 @@ FullEngineCoopClientResult FullEngineCoopClientTransport::deliver(
 			return client_->receiveRevealedRooms(message.bytes.data(), message.size);
 		case InboundKind::Lamps:
 			return client_->receiveLamps(message.bytes.data(), message.size);
+		case InboundKind::BookPage:
+			return client_->receiveBookPage(message.bytes.data(), message.size);
 		case InboundKind::TacticalPreviewResult:
 			return client_->receiveTacticalPreviewResult(message.bytes.data(), message.size);
 		case InboundKind::TravelPreviewResult:
@@ -877,6 +885,8 @@ bool FullEngineCoopClientTransport::registerMessages() noexcept
 				&FullEngineCoopClientTransport::HandleRevealedRooms, this) &&
 			transport_->RegisterMessage(CoopLampsMessageName,
 				&FullEngineCoopClientTransport::HandleLamps, this) &&
+			transport_->RegisterMessage(CoopBookPageMessageName,
+				&FullEngineCoopClientTransport::HandleBookPage, this) &&
 			transport_->RegisterMessage(CoopTacticalPreviewResultMessageName,
 				&FullEngineCoopClientTransport::HandleTacticalPreviewResult, this) &&
 			transport_->RegisterMessage(CoopCampaignTravelPreviewResultMessageName,
@@ -952,6 +962,8 @@ bool FullEngineCoopClientTransport::validInbound(
 		case InboundKind::Lamps:
 			return size >= CoopLampsHeaderWireSize && size <= MaximumCoopLampsWireSize &&
 				(size - CoopLampsHeaderWireSize) % CoopLampsUnitWireSize == 0;
+		case InboundKind::BookPage:
+			return ValidCoopBookPageWireSize(size);
 		case InboundKind::TacticalPreviewResult:
 			return size == CoopTacticalPreviewResultWireSize;
 		case InboundKind::TravelPreviewResult:
@@ -1028,6 +1040,8 @@ bool FullEngineCoopClientTransport::validOutbound(
 		return size == CoopTacticalPreviewRequestWireSize;
 	if (SameName(messageName, CoopCampaignTravelPreviewRequestMessageName))
 		return size == CoopCampaignTravelPreviewRequestWireSize;
+	if (SameName(messageName, CoopBookOrderMessageName))
+		return ValidCoopBookOrderWireSize(size);
 	return false;
 }
 }

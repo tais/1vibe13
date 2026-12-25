@@ -11,6 +11,7 @@
 #include "CoopMessageLog.h"
 #include "CoopExitGrids.h"
 #include "CoopRevealedRooms.h"
+#include "CoopBook.h"
 #include "CoopLamps.h"
 #include "CoopCampaignTeam.h"
 #include "CoopCampaignKnowledge.h"
@@ -220,6 +221,14 @@ public:
 	const CoopRevealedRooms* revealedRooms() const noexcept;
 	// The lamps that burn in the server's world; check with CoopLampsBoundTo.
 	const CoopLamps* lamps() const noexcept;
+	// The shared book (CoopBook.h): what the server shows this player, and one
+	// order at a time with its answer.
+	FullEngineCoopClientResult receiveBookPage(const std::uint8_t* bytes, std::size_t size) noexcept;
+	const CoopBookStore& book() const noexcept { return book_; }
+	// `seen` is the revision of the page the player decided on, 0 when none matters.
+	FullEngineCoopClientResult sendBookOrder(std::uint16_t kind, std::uint64_t seen,
+		const std::vector<std::uint8_t>& bytes) noexcept;
+	bool takeBookAnswer(CoopBookAnswer& answer) noexcept;
 	FullEngineCoopClientResult requestCampaignHire(std::uint16_t profile, std::uint8_t days, bool buyGear) noexcept;
 	FullEngineCoopClientResult receiveCampaignHireResult(const std::uint8_t* bytes, std::size_t size) noexcept;
 	bool campaignHirePending() const noexcept { return pendingCampaignHire_.requestId != 0; }
@@ -396,6 +405,7 @@ private:
 	std::unique_ptr<CoopExitGrids> exitGridsScratch_;
 	CoopRevealedRooms revealedRooms_;
 	CoopLamps lamps_;
+	CoopBookStore book_;
 	CoopTacticalPreviewRequest pendingTacticalPreview_{};
 	CoopTacticalPreviewResult tacticalPreview_{};
 	std::uint64_t nextTacticalPreviewRequestId_ = 1;

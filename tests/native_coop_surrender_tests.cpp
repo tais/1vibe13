@@ -31,6 +31,7 @@
 #include "strategicmap.h"
 #include "sgp.h"
 #include "random.h"
+#include "screenids.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <cstddef>
 #include <cstdio>
@@ -267,11 +268,59 @@ int TestNativePrompts()
 	CHECK(!DedicatedCoopNativePromptFailure(), "every box so far had an answer");
 
 	gusDialogueMessageBoxType = NPC_ACTION_PROMPT_PLAYER_TO_LIE;
-	CHECK(answerTo(&DialogueMessageBoxCallBack, MSG_BOX_FLAG_YESNOLIE, L"Yes, no or lie?") == 0 && told.empty(),
-		"the lie to the queen has no answer yet");
+	CHECK(answerTo(&DialogueMessageBoxCallBack, MSG_BOX_FLAG_YESNOLIE, L"Yes, no or lie?") == MSG_BOX_RETURN_NO &&
+		toldOnce(L"Not possible in co-op yet, so the server said no: \"Yes, no or lie?\""), "the queen's prisoner says no and does not lie");
+
+	// Boxes nobody has thought of: the answer that agrees to nothing, and a line.
+	const MSGBOX_CALLBACK unknown = [](UINT8) {};
+	const auto saidNo = L"Not possible in co-op yet, so the server said no: \"Sell it?\"";
+	for (const UINT32 flags : {UINT32(MSG_BOX_FLAG_YESNO), UINT32(MSG_BOX_FLAG_YESNOCONTRACT), UINT32(MSG_BOX_FLAG_YESNOLIE),
+		UINT32(MSG_BOX_FLAG_INPUTBOX), UINT32(MSG_BOX_FLAG_GENERIC_TWO_BUTTONS), UINT32(MSG_BOX_FLAG_GENERICCONTRACT)})
+		CHECK(answerTo(unknown, flags, L"Sell it?") == MSG_BOX_RETURN_NO && toldOnce(saidNo), "an unknown question is declined in words");
+	for (const UINT32 flags : {UINT32(MSG_BOX_FLAG_FOUR_NUMBERED_BUTTONS), UINT32(MSG_BOX_FLAG_GENERIC_FOUR_BUTTONS),
+		UINT32(MSG_BOX_FLAG_GENERIC_EIGHT_BUTTONS), UINT32(MSG_BOX_FLAG_GENERIC_SIXTEEN_BUTTONS)})
+		CHECK(answerTo(unknown, flags, L"Which one?") == 99 &&
+			toldOnce(L"Not possible in co-op yet, so the server chose nothing: \"Which one?\""), "a menu is left as with Escape");
+	CHECK(answerTo(unknown, MSG_BOX_FLAG_OK, L"Bloodcats!") == MSG_BOX_RETURN_OK && toldOnce(L"Bloodcats!") &&
+		answerTo(unknown, MSG_BOX_FLAG_CONTINUESTOP, L"You meet somebody.") == MSG_BOX_RETURN_OK && toldOnce(L"You meet somebody.") &&
+		answerTo(unknown, MSG_BOX_FLAG_OKCONTRACT, L"A notice.") == MSG_BOX_RETURN_OK && toldOnce(L"A notice."),
+		"what only tells something is read and closed");
+	CHECK(answerTo(unknown, MSG_BOX_FLAG_OKSKIP, L"Meanwhile...") == MSG_BOX_RETURN_NO, "a scene nobody can watch is skipped");
+	CHECK(answerTo(unknown, MSG_BOX_FLAG_OK | MSG_BOX_FLAG_DROPDOWN_1, L"What about the 3 prisoners?") == MSG_BOX_RETURN_OK && told.empty(),
+		"a list keeps its first entry and stock says the rest");
+	CHECK(!DedicatedCoopNativePromptFailure(), "none of them stops the server");
+
+	// A box whose answer only opens it again: named, and only when the clock stands still.
+	RestoreJa2CampaignClock(3 * 86400, 3 * 86400);
+	for (unsigned times = 0; times < 150; ++times)
+	{
+		RestoreJa2CampaignClock(3 * 86400 + times, 3 * 86400);
+		(void)answerTo(unknown, MSG_BOX_FLAG_YESNO, L"Again?");
+	}
+	CHECK(!DedicatedCoopNativePromptFailure(), "often in a campaign is no loop");
+	unsigned answered = 0;
+	while (answered < 200 && answerTo(unknown, MSG_BOX_FLAG_YESNO, L"Once more?") == MSG_BOX_RETURN_NO) ++answered;
 	const char* const failure = DedicatedCoopNativePromptFailure();
-	CHECK(failure && std::strstr(failure, "npc-type=221") && std::strstr(failure, "Yes, no or lie?"),
-		"a box without an answer still stops the server by name");
+	CHECK(answered >= 99 && answered <= 100 && failure && std::strstr(failure, "keeps coming back") && std::strstr(failure, "Once more?"),
+		"a box that never goes away stops the server by name");
+
+	// Screens nobody could leave on a server; single player opens them as ever.
+	InstallDedicatedServerOptions(DedicatedServerOptions{});
+	told.clear();
+	CHECK(!RefuseDedicatedCoopScreen(SHOPKEEPER_SCREEN) && !RefuseDedicatedCoopScreen(SEX_SCREEN) && told.empty(),
+		"single player opens every screen");
+	DedicatedServerOptions coop; coop.enabled = true; coop.mode = DedicatedServerMode::Coop;
+	InstallDedicatedServerOptions(coop);
+	CHECK(RefuseDedicatedCoopScreen(SHOPKEEPER_SCREEN) && toldOnce(L"Trading is not possible in co-op yet."),
+		"a dealer's shop stays closed and both players read why");
+	const UINT32 before = GetWorldTotalSeconds();
+	CHECK(RefuseDedicatedCoopScreen(SEX_SCREEN) && GetWorldTotalSeconds() >= before + 5 * 60 && GetWorldTotalSeconds() < before + 25 * 60,
+		"the scene is skipped and its time passes");
+	const UINT32 after = GetWorldTotalSeconds();
+	CHECK(RefuseDedicatedCoopScreen(MINIGAME_SCREEN) && RefuseDedicatedCoopScreen(OPTIONS_SCREEN) &&
+		RefuseDedicatedCoopScreen(SAVE_LOAD_SCREEN) && !RefuseDedicatedCoopScreen(GAME_SCREEN) &&
+		!RefuseDedicatedCoopScreen(MAP_SCREEN) && !RefuseDedicatedCoopScreen(MSG_BOX_SCREEN) && GetWorldTotalSeconds() == after,
+		"the campaign's own screens open as before");
 
 	ReleaseJa2TacticalEntity(npc);
 	history.stop();

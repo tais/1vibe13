@@ -311,10 +311,11 @@ void TestInvalidInputsPreserveOutput()
 
 	const auto orphanedQueued = Receipt(
 		12, 42, ReceiptStatus::Queued, ReceiptReason::None);
-	CHECK(!BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan(
-			FeedbackInput{12, 0, true, orphanedQueued}, retained) &&
-		retained == original,
-		"Queued without its outstanding causal lock fails closed");
+	auto abandoned = original;
+	CHECK(BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan(
+			FeedbackInput{12, 0, true, orphanedQueued}, abandoned) &&
+		abandoned.feedback.state == FeedbackState::None && abandoned.textLength == 0,
+		"an order under way that nobody waits for any more says nothing and breaks nothing");
 
 	CHECK(!BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan(
 			FeedbackInput{12, 0, false, {}, 13,

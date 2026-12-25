@@ -2,12 +2,16 @@
 
 #include "Font Control.h"
 #include "Game Clock.h"
+#include "random.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
 #include "TacticalActor.h"
 #include "TacticalEntityHost.h"
 #include "interface Dialogue.h"
 #include "message.h"
+#include "screenids.h"
+
+#include "DedicatedServerOptions.h"
 
 #include <cstdio>
 
@@ -34,7 +38,7 @@ const char* AnswerName(INT8 answer) noexcept
 		case MSG_BOX_RETURN_OK: return "OK";
 		case MSG_BOX_RETURN_YES: return "YES";
 		case MSG_BOX_RETURN_NO: return "NO";
-		default: return "none";
+		default: return "nothing";
 	}
 }
 
@@ -60,8 +64,7 @@ bool AskedNpcRequestor(UINT16 type) noexcept
 // What an NPC asks and co-op cannot do yet (boxing, vehicles, the helicopter's
 // repairs): the server gives the stock "No". Most ask again when somebody talks to
 // them once more; Daryl does not ask the same woman twice, but a "yes" would take
-// her away from her player. The lie to the queen has no answer here: that box still
-// stops the run.
+// her away from her player. The queen's prisoner tells her "no" and does not lie.
 bool DeclinedNpcRequestor(UINT16 type) noexcept
 {
 	switch (type)
@@ -71,6 +74,7 @@ bool DeclinedNpcRequestor(UINT16 type) noexcept
 		case NPC_ACTION_BUY_VEHICLE_REQUESTOR:
 		case NPC_ACTION_WALDO_REPAIR_REQUESTOR:
 		case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:
+		case NPC_ACTION_PROMPT_PLAYER_TO_LIE:
 			return true;
 		default:
 			return type == JA25_NPC_ACTION_WALDO_REPAIR_REQUESTOR;
@@ -85,9 +89,9 @@ const MERCPROFILESTRUCT* AskingNpc() noexcept
 
 // One line in the message history of both players. The reason comes first: a
 // long line loses its end.
-void TellPlayersDeclined(const CHAR16* question) noexcept
+void TellPlayersDeclined(const CHAR16* question, bool somebodyAsks) noexcept
 {
-	const MERCPROFILESTRUCT* const npc = AskingNpc();
+	const MERCPROFILESTRUCT* const npc = somebodyAsks ? AskingNpc() : nullptr;
 	if (npc && npc->zNickname[0])
 		ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,
 			L"Not possible in co-op yet, so the server said no to %s: \"%s\"", npc->zNickname, question);
@@ -101,6 +105,47 @@ void TellPlayersDeclined(const CHAR16* question) noexcept
 void TellPlayersNotice(const CHAR16* text) noexcept
 {
 	if (text && *text) ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", text);
+}
+
+// The answer that agrees to nothing, for a box this table does not know: what
+// stock's own Escape key gives, or the button that lets things go on as ordered.
+constexpr INT8 ChoseNothing = 99;
+INT8 AnswerUnknownBox(UINT32 flags, const CHAR16* text) noexcept
+{
+	const CHAR16* const words = text ? text : L"";
+	if (flags & (MSG_BOX_FLAG_YESNO | MSG_BOX_FLAG_YESNOCONTRACT | MSG_BOX_FLAG_YESNOLIE | MSG_BOX_FLAG_INPUTBOX |
+		MSG_BOX_FLAG_GENERIC_TWO_BUTTONS | MSG_BOX_FLAG_GENERICCONTRACT))
+	{
+		TellPlayersDeclined(words, false);
+		return MSG_BOX_RETURN_NO;
+	}
+	if (flags & (MSG_BOX_FLAG_FOUR_NUMBERED_BUTTONS | MSG_BOX_FLAG_GENERIC_FOUR_BUTTONS |
+		MSG_BOX_FLAG_GENERIC_EIGHT_BUTTONS | MSG_BOX_FLAG_GENERIC_SIXTEEN_BUTTONS))
+	{
+		ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,
+			L"Not possible in co-op yet, so the server chose nothing: \"%s\"", words);
+		return ChoseNothing;
+	}
+	// A choice from a list keeps its first entry, and stock then says what became of
+	// it: the prisoners go to the first prison.
+	if (!(flags & (MSG_BOX_FLAG_DROPDOWN_1 | MSG_BOX_FLAG_DROPDOWN_2))) TellPlayersNotice(words);
+	return (flags & MSG_BOX_FLAG_OKSKIP) ? MSG_BOX_RETURN_NO : MSG_BOX_RETURN_OK;
+}
+
+// An unknown box whose answer only opens it again would hold the campaign up for
+// good. True once it came back this often while the campaign's clock stood still.
+constexpr unsigned SameBoxLimit = 100;
+bool KeepsComingBack(MSGBOX_CALLBACK callback, UINT32 flags) noexcept
+{
+	static MSGBOX_CALLBACK lastCallback = nullptr;
+	static UINT32 lastFlags = 0, lastSecond = 0;
+	static unsigned times = 0;
+	const UINT32 second = GetWorldTotalSeconds();
+	if (callback != lastCallback || flags != lastFlags || second != lastSecond) times = 0;
+	lastCallback = callback;
+	lastFlags = flags;
+	lastSecond = second;
+	return ++times > SameBoxLimit;
 }
 
 // Leaves stock's box open for the players. False when nobody known asks: stock's
@@ -210,11 +255,20 @@ INT8 AnswerDedicatedCoopNativePrompt(MSGBOX_CALLBACK callback, UINT32 flags, con
 			}
 			answer = MSG_BOX_RETURN_NO;
 		}
-		else if ((flags & MSG_BOX_FLAG_YESNO) && DeclinedNpcRequestor(gusDialogueMessageBoxType))
+		else if ((flags & (MSG_BOX_FLAG_YESNO | MSG_BOX_FLAG_YESNOLIE)) && DeclinedNpcRequestor(gusDialogueMessageBoxType))
 		{
 			answer = MSG_BOX_RETURN_NO;
-			TellPlayersDeclined(text ? text : L"");
+			TellPlayersDeclined(text ? text : L"", true);
 		}
+	}
+	const unsigned npcType = callback == &DialogueMessageBoxCallBack ? static_cast<unsigned>(gusDialogueMessageBoxType) : 0u;
+	if (answer == 0 && !KeepsComingBack(callback, flags))
+	{
+		// Named in the log, so that it can get a proper answer; the installed checks
+		// fail on this line.
+		std::printf("[dedicated] native dialog requires handling: no co-op answer of its own; flags=%u; npc-type=%u; text=%.200ls\n",
+			static_cast<unsigned>(flags), npcType, text ? text : L"<none>");
+		answer = AnswerUnknownBox(flags, text);
 	}
 	if (answer != 0)
 	{
@@ -226,10 +280,8 @@ INT8 AnswerDedicatedCoopNativePrompt(MSGBOX_CALLBACK callback, UINT32 flags, con
 	if (!failed)
 	{
 		failed = true;
-		std::snprintf(failure, sizeof(failure), "native prompt (%s, flags=%u, npc-type=%u) has no co-op answer: %.300ls",
-			name, static_cast<unsigned>(flags),
-			callback == &DialogueMessageBoxCallBack ? static_cast<unsigned>(gusDialogueMessageBoxType) : 0u,
-			text ? text : L"<none>");
+		std::snprintf(failure, sizeof(failure), "native prompt (%s, flags=%u, npc-type=%u) keeps coming back: %.300ls",
+			name, static_cast<unsigned>(flags), npcType, text ? text : L"<none>");
 	}
 	return 0;
 }
@@ -237,4 +289,29 @@ INT8 AnswerDedicatedCoopNativePrompt(MSGBOX_CALLBACK callback, UINT32 flags, con
 const char* DedicatedCoopNativePromptFailure() noexcept
 {
 	return failed ? failure : nullptr;
+}
+
+bool RefuseDedicatedCoopScreen(UINT32 screen) noexcept
+{
+	const DedicatedServerOptions& options = GetDedicatedServerOptions();
+	if (!options.enabled || options.mode != DedicatedServerMode::Coop) return false;
+	switch (screen)
+	{
+		case SHOPKEEPER_SCREEN:
+			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"Trading is not possible in co-op yet.");
+			break;
+		case SEX_SCREEN:
+			// The scene itself is only a picture; its time passes as in stock.
+			WarpGameTime((5 + Random(20)) * NUM_SEC_IN_MIN, WARPTIME_NO_PROCESSING_OF_EVENTS);
+			break;
+		case MINIGAME_SCREEN: // a script's picture or game
+		case OPTIONS_SCREEN:
+		case SAVE_LOAD_SCREEN:
+			break;
+		default:
+			return false;
+	}
+	std::printf("[dedicated] native screen %u not opened: nobody could leave it here\n", static_cast<unsigned>(screen));
+	std::fflush(stdout);
+	return true;
 }

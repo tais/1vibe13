@@ -14,10 +14,10 @@
 // which runs the callback and restores the screen. What an NPC asked and the
 // server answered for the players gives them one line in the message history.
 //
-// Returns MSG_BOX_RETURN_OK/YES/NO, or 0 to leave the box open. Then either the
-// players answer it (DedicatedCoopNpcQuestionPending), or no answer is safe (a
-// decision co-op does not ask, or an unknown box): the run fails by name through
-// DedicatedCoopNativePromptFailure.
+// Returns the box's handled value, or 0 to leave the box open for the players
+// (DedicatedCoopNpcQuestionPending). A box the table does not know gets the answer
+// that agrees to nothing, a line for both players and one in the server's log; only
+// one that keeps coming back fails the run by name (DedicatedCoopNativePromptFailure).
 INT8 AnswerDedicatedCoopNativePrompt(MSGBOX_CALLBACK callback, UINT32 flags, const CHAR16* text) noexcept;
 
 // What somebody in the sector asks the squad, while its box stands open on the
@@ -35,8 +35,13 @@ bool HoldDedicatedCoopNpcQuestionPause() noexcept;
 enum class DedicatedCoopNpcAnswerResult : std::uint8_t { Applied, NotPending, StaleQuestion, BoxGone };
 DedicatedCoopNpcAnswerResult AnswerDedicatedCoopNpcQuestion(std::uint32_t question, bool yes) noexcept;
 
-// The first box without a safe answer, for the runtime to fail on; nullptr
-// while every box was answered.
+// The box that kept coming back whatever the answer, for the runtime to fail on;
+// nullptr while every answer closed its box.
 const char* DedicatedCoopNativePromptFailure() noexcept;
+
+// Stock screens only a person at the server could leave: a dealer's shop, the
+// brothel's scene, a script's picture, the options. True when the co-op server stays
+// where it is instead; the players read why where they would notice.
+bool RefuseDedicatedCoopScreen(UINT32 screen) noexcept;
 
 #endif

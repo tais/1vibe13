@@ -4952,11 +4952,19 @@ Installed evidence:
     boxing. This is a stopgap until the conversation carries yes/no answers
     (10.9). Until then the hospital cannot be used in co-op, but it no longer
     stalls the campaign.
-- The lie prompt and any unknown box are not answered (Krott's and Daryl's
-  were not either until 2026-12-22; see "The server stopped when Sergeant
-  Krott or Daryl asked" below). The server logs "native dialog requires
-  handling" and the runtime fails by name: `campaign.native-prompt ... has no
-  co-op answer`. A box dropped because another is open is also named.
+- Since 2026-12-25 no box stops the server any more. One that is not in the
+  table (and the queen's "yes, no or lie") gets the answer that agrees to
+  nothing: NO, stock's Escape for a menu of buttons, OK for a notice. Both
+  players read its words with "Not possible in co-op yet", and the log says
+  "native dialog requires handling: no co-op answer of its own; flags=...", so
+  that it can get a proper one; the installed checks fail on that line. Only a box that comes back 100 times while the
+  campaign's clock stands still fails the run by name (`campaign.native-prompt
+  ... keeps coming back`). A box dropped because another is open is also named.
+- Stock screens only a person could leave do not open on the server
+  (`RefuseDedicatedCoopScreen`): a dealer's shop ("Trading is not possible in
+  co-op yet."), the brothel's scene (its time passes), a script's picture, the
+  options and the save screen. Before, a talk that ended in the shop left the
+  server there for good.
 - Answered boxes log "[dedicated] native prompt answered OK|YES|NO (kind):
   text", so a playtest log shows every decision the server took.
 
@@ -6368,14 +6376,16 @@ Not like stock (yet):
   classes).
 - A hostile town neighbour is reached by travel and its battle decision;
   stock loads it at once and skips the pre-battle dialog.
-- No crossing at underground edges, and no retreat across an edge during a
-  battle.
+- Underground edges are crossed as well since 2026-12-25 (the only way to a
+  creature lair, and so to an infested mine): the arrow is allowed where the
+  map has an entry point on that side, and the next sector loads at once,
+  creatures or not. A battle underground still cannot be left over an edge.
 - The view scrolls with the arrow keys only; stock also scrolls while the
   mouse rests on a screen edge.
 
 Tests: the action codec (kind 21; a group, a sector token and a valid
 destination are required) and its policy (only the sector across one edge of
-the group's own; underground and vehicle groups are unsupported); the
+the group's own; vehicle groups are unsupported, underground a retreat); the
 client's arming (a sector two edges away, a diagonal one or an unknown group
 does not arm; exit grid, map return and edge replace each other; Esc and a
 new group observation disarm); the cursor policy (an arrow per edge, the
@@ -6579,7 +6589,7 @@ completion".
   (`UpdateDedicatedCoopMeleeApproach`). The attack ends as interrupted when
   the merc is gone or down, when stock's pending strike was replaced
   (cancelled), when the walk halted (stopped: stock's halt for a sighting or
-  an interrupt), or after 7200 frames (stalled). Stock's leftover pending
+  an interrupt), or after 3000 frames (stalled). Stock's leftover pending
   strike is cleared. The receipt is Cancelled with `NativeAttackInterrupted`,
   and the server logs "[dedicated] melee walk-up ended (why)".
 - Client: melee targeting offers every hostile on the merc's level. In
@@ -6600,7 +6610,7 @@ Tests: native `native_coop_melee_approach` (the attack fixture's
   meanwhile is not claimed;
 - stock's sighting halt ends it "stopped" (stock's pending strike cleared);
   a stop ends it "cancelled", as does another pending action, which it leaves
-  untouched; a merc below OKLIFE ends it "merc down"; 7200 frames end it
+  untouched; a merc below OKLIFE ends it "merc down"; 3000 frames end it
   "stalled"; an abandoned walk-up resets;
 - another merc's arrival is ignored; the arrival hands over the native
   chain, which completes the attack at the strike; an arrival whose begin
@@ -14284,6 +14294,20 @@ judged on that alone; paying a contract, dismissing a merc, handing over the tim
 need the current state, because two players could otherwise do them twice. Stopping time is never too late, and a stop
 pressed while the last order is unanswered is kept until it can go. A hire that was refused only because something else
 changed is asked again at the same price.
+
+**An order under way outlives a cut and a question.** An order that never ended stopped the server after 3600 frames, and
+those were counted while the whole game stood still for somebody's yes or no, or while a player thought about an interrupt:
+a shot still in the air then ended the session after a minute. The count now stands still too. And a player whose connection
+broke during their own shot could lose the battle's picture for good after coming back, because the client still had "under
+way" for an order nobody waited for.
+
+**Smaller gaps a second reading found.** While one squad fought, another one that reached bloodcats, or somebody nobody had
+spoken to yet, still opened stock's box and stopped the server; it now waits a few minutes at a time, as a squad that
+reaches the army always did (`DedicatedCoopArrivalsKept`). A robot left behind on its own in an attacked sector made a
+battle nobody could decide; the server settles it, as when all mercs lie unconscious. A merc whose walk to the doctor's bed
+was cut short refused every door until the server was restarted (`ReleaseDedicatedCoopScene` gives them back). The trapdoor
+of A10 shows after a retreat out of that sector too. Not done: the flag behind "an enemy turned up and was gone again before
+any fight" is not saved, so a server stopped in that very moment finds the sector unsecured.
 
 Results on the installed game with the bad line: SLOWLINERESULTS
 

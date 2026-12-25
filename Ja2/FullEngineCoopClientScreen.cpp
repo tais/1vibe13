@@ -1,4 +1,5 @@
 #include "FullEngineCoopClientScreen.h"
+#include "CoopClientBook.h"
 
 #include "FullEngineCoopClientController.h"
 #include "FullEngineCoopClientCursorDecoration.h"
@@ -7282,6 +7283,7 @@ void HandleFullEngineCoopClientInput() noexcept
 		if (runtime.campaignStatus(status, leader)) MapTime.observe(status);
 	}
 	AnnounceSilentServer();
+	ServeCoopClientBook([](const wchar_t* text) { ScreenFeedback(text, nullptr); });
 	if (presentationReady) LeaveMapForTactical(presentation.snapshot);
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))

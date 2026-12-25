@@ -53,6 +53,8 @@ static_assert(MaximumCoopExitGridsWireSize <= MaximumFullEngineCoopClientInbound
 	"the client callback FIFO must retain the largest exit-grid table");
 static_assert(MaximumCoopRevealedRoomsWireSize <= MaximumFullEngineCoopClientInboundWireSize,
 	"the client callback FIFO must retain the longest room list");
+static_assert(CoopBookPageHeaderSize + MaximumCoopBookPageBytes <= MaximumFullEngineCoopClientInboundWireSize,
+	"the client callback FIFO must retain every page of the shared book");
 static_assert(MaximumCoopLampsWireSize <= MaximumFullEngineCoopClientInboundWireSize,
 	"the client callback FIFO must retain the longest lamp list");
 static_assert(CoopTacticalPreviewResultWireSize <= MaximumFullEngineCoopClientInboundWireSize,
@@ -200,6 +202,7 @@ private:
 		ExitGrids,
 		RevealedRooms,
 		Lamps,
+		BookPage,
 		TacticalPreviewResult,
 		TravelPreviewResult,
 		CampaignHireResult,
@@ -256,6 +259,8 @@ private:
 	static void HandleRevealedRooms(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleLamps(
+		ja2::mp::net::SdlNetMessage* message, void* context);
+	static void HandleBookPage(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleTacticalPreviewResult(
 		ja2::mp::net::SdlNetMessage* message, void* context);
