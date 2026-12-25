@@ -587,7 +587,8 @@ int main()
 			input.shotPriced = true;
 			input.shotCost = cost;
 			input.shotPoints = points;
-			input.shotChance = chance;
+			input.shotChanceCount = 1;
+			input.shotChances[0] = chance;
 			return input;
 		};
 
@@ -670,18 +671,82 @@ int main()
 		optionOff.chanceCursorOption = false;
 		Input burst = shot(20, 40, 63);
 		burst.singleShot = false;
+		burst.shotChanceCount = 0;       // stock's plain burst cursor has no bar
 		const auto offShown = hidden.compose(optionOff, 1000);
 		const auto burstShown = hidden.compose(burst, 1000);
 		const auto back = hidden.compose(shot(20, 40, 63), 1000);
 		Check(!offShown.bar && offShown.number && !burstShown.bar && burstShown.number && back.shown == 47,
-			"no bar with the option off or in burst and autofire; the smoothed value waits meanwhile");
+			"no bar with the option off or without a chance; the smoothed value waits meanwhile");
+
+		// Stock's bars of a burst, one a round, and of full auto, the first and
+		// the last round; each slides by itself.
+		Decorator bars;
+		Input three = shot(20, 40, 63);
+		three.singleShot = false;
+		three.shotChanceCount = 3;
+		three.shotChances = {60, 40, 20};
+		const auto firstBars = bars.compose(three, 1000);
+		const auto secondBars = bars.compose(three, 1000);
+		Check(firstBars.bar && firstBars.barCount == 3 && firstBars.bars[0] == 30 && firstBars.bars[1] == 20 &&
+				firstBars.bars[2] == 10 && firstBars.bars[3] == 0 && firstBars.shown == 30 && firstBars.chance == 60 &&
+				secondBars.bars[0] == 45 && secondBars.bars[1] == 30 && secondBars.bars[2] == 15 && !firstBars.rounds,
+			"a burst has a bar for every round and no count");
+
+		Decorator automatic;
+		Input full = shot(24, 40, 63);
+		full.singleShot = false;
+		full.fullAuto = true;
+		full.shotChanceCount = 2;
+		full.shotChances = {63, 20};
+		full.shotRounds = 11;
+		full.shotLoaded = 28;
+		const auto counted = automatic.compose(full, 1000);
+		full.shotLastStep = true;
+		full.shotChanceCount = 0;
+		const auto lastCount = automatic.compose(full, 1000);
+		full.shotChanceCount = 2;
+		full.shotSpread = true;
+		const auto drawn = automatic.compose(full, 1000);
+		full.shotSpread = false;
+		full.turnBasedCombat = false;
+		const auto calm = automatic.compose(full, 1000);
+		Check(counted.rounds && counted.roundsValue == 11 && !counted.roundsLast && !counted.loaded &&
+				counted.barCount == 2 && lastCount.rounds && lastCount.roundsLast && lastCount.loaded &&
+				lastCount.loadedValue == 28 && !lastCount.bar,
+			"full auto counts its rounds beside two bars, or with the loaded ones below, in orange at the last step");
+		Check(drawn.rounds && !drawn.bar && drawn.number && !calm.rounds && calm.bar,
+			"a spread shows its count and no chance; out of combat stock counts nothing");
+
+		Decorator parts;
+		Input head = shot(20, 40, 63);
+		head.bodyPart = true;
+		const auto single = parts.compose(head, 1000);
+		head.singleShot = false;
+		head.shotChanceCount = 0;
+		const auto plainBurst = parts.compose(head, 1000);
+		head.shotChanceCount = 3;
+		const auto barredBurst = parts.compose(head, 1000);
+		head.shotSpread = true;
+		const auto spreadPart = parts.compose(head, 1000);
+		Input blow = shot(9, 40, 0);
+		blow.cursor = Cursor::Knife;
+		blow.shotChanceCount = 0;
+		blow.bodyPart = true;
+		const auto stab = parts.compose(blow, 1000);
+		blow.turnBasedCombat = false;
+		Check(single.bodyPart && !plainBurst.bodyPart && barredBurst.bodyPart && !spreadPart.bodyPart &&
+				!parts.compose(shot(20, 40, 63), 1000).bodyPart,
+			"the aimed body part is named for a single shot, for more rounds only beside their bars");
+		Check(stab.number && stab.value == 9 && stab.centred && stab.bodyPart && !stab.bar &&
+				!parts.compose(blow, 1000).number,
+			"a blow shows its cost and the body part, and no chance");
 
 		bool othersBare = true;
 		for (std::uint8_t value = 0; value <= static_cast<std::uint8_t>(Cursor::AidActive); ++value)
 		{
 			const auto cursor = static_cast<Cursor>(value);
 			if (cursor == Cursor::Walk || cursor == Cursor::Run || cursor == Cursor::Target ||
-				cursor == Cursor::AidActive) continue;
+				cursor == Cursor::Punch || cursor == Cursor::Knife || cursor == Cursor::AidActive) continue;
 			Decorator other;
 			Input both = shot(20, 40, 63);
 			both.cursor = cursor;

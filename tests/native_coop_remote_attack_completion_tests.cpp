@@ -591,6 +591,31 @@ int main(int argc, char** argv)
         CHECK(CaptureDedicatedCoopAttackOutcome(1, 1, id) == Outcome::Completed && !state.failure(),
             "native action drain follows the actual shooter's ammunition use");
         CHECK(ReleaseDedicatedCoopAttack(1, 1, id) && !ReleaseDedicatedCoopAttack(1, 1, id), "a terminal acknowledgement is consumed once");
+        // The launcher or the gun under the barrel fires its own rounds: the rifle that holds
+        // it may be empty. A shot that does not come leaves nothing of its order behind.
+        {
+            const auto loaded = shooter.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft;
+            shooter.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 0;
+            CHECK(!BeginDedicatedCoopAttack(2, shooter) && !DedicatedCoopAttackPending(), "an empty rifle starts no attack of its own");
+            for (const INT8 mode : {INT8(WM_ATTACHED_GL), INT8(WM_ATTACHED_GL_BURST), INT8(WM_ATTACHED_UB), INT8(WM_ATTACHED_UB_BURST), INT8(WM_ATTACHED_UB_AUTO)})
+            {
+                shooter.attackSelection().weaponMode() = mode;
+                CHECK(BeginDedicatedCoopAttack(2, shooter) && DedicatedCoopAttackPending(), "what is under its barrel does");
+                state.reset();
+            }
+            shooter.fireControl().burstCounter() = 1; shooter.fireControl().autofireShots() = 6;
+            shooter.fireControl().spreadIndex() = TRUE; shooter.attackSelection().shotLocation() = AIM_SHOT_HEAD;
+            CHECK(BeginDedicatedCoopAttack(3, shooter), "six rounds from under the barrel are ordered");
+            shooter.animationActivity().turningToShoot() = TRUE;
+            CHECK(TacticalActorRouteExecution::haltForSighting(shooter, true), "and a sighting stops them");
+            CHECK(CaptureDedicatedCoopAttackOutcome(3, 1, id) == Outcome::Interrupted && ReleaseDedicatedCoopAttack(3, 1, id) &&
+                shooter.fireControl().autofireShots() == 1 && shooter.fireControl().spreadIndex() == FALSE &&
+                shooter.attackSelection().shotLocation() == AIM_SHOT_RANDOM,
+                "the rounds, the spread and the body part of the lost order are forgotten");
+            shooter.attackSelection().weaponMode() = WM_NORMAL;
+            shooter.fireControl().burstCounter() = 0; shooter.fireControl().autofireShots() = 0;
+            shooter.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = loaded;
+        }
         // The last bullets of someone else's burst land while the merc still turns to shoot.
         CHECK(BeginDedicatedCoopAttack(4, shooter), "a shot that still has to be turned for starts");
         shooter.animationActivity().turningToShoot() = TRUE;

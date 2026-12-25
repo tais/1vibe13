@@ -69,6 +69,21 @@ bool ReadU64(
 	return true;
 }
 
+// A tile of a spread, in three bytes.
+void WriteSpreadGrid(std::vector<std::uint8_t>& bytes, std::int32_t grid)
+{
+	for (unsigned shift = 0; shift < 24; shift += 8)
+		bytes.push_back(static_cast<std::uint8_t>(static_cast<std::uint32_t>(grid) >> shift));
+}
+
+std::int32_t ReadSpreadGrid(const std::uint8_t*& input) noexcept
+{
+	std::int32_t grid = 0;
+	for (unsigned shift = 0; shift < 24; shift += 8)
+		grid |= static_cast<std::int32_t>(*input++) << shift;
+	return grid;
+}
+
 bool ReadI32(
 	const std::uint8_t*& input,
 	const std::uint8_t* end,
@@ -90,7 +105,7 @@ std::size_t PayloadSize(TacticalIntentKind kind) noexcept
 		case TacticalIntentKind::Move: return 7;
 		case TacticalIntentKind::Face: return 1;
 		case TacticalIntentKind::Stance: return 1;
-		case TacticalIntentKind::AimedFirearmAttack: return 7;
+		case TacticalIntentKind::AimedFirearmAttack: return 9;
 		case TacticalIntentKind::DoorOpenClose: return 7;
 		case TacticalIntentKind::PassInterrupt: return 8;
 		case TacticalIntentKind::BeginFirstAid: return 6;
@@ -107,12 +122,13 @@ std::size_t PayloadSize(TacticalIntentKind kind) noexcept
 		case TacticalIntentKind::AttachItem: return 12;
 		case TacticalIntentKind::ToggleStealth: return 1;
 		case TacticalIntentKind::Traverse: return 1;
-		case TacticalIntentKind::MeleeAttack: return 6;
+		case TacticalIntentKind::MeleeAttack: return 8;
 		case TacticalIntentKind::UseItem: return 10;
-		case TacticalIntentKind::FireAtTile: return 6;
+		case TacticalIntentKind::FireAtTile: return 26;
 		case TacticalIntentKind::UnloadGun: return 10;
 		case TacticalIntentKind::DepositMoney: return 10;
 		case TacticalIntentKind::TakeMoney: return 14;
+		case TacticalIntentKind::CycleScopeMode: return 3;
 		case TacticalIntentKind::Stop:
 		case TacticalIntentKind::EndTurn:
 		case TacticalIntentKind::Reload: return 0;
@@ -154,6 +170,7 @@ bool IsKnownTacticalIntentKind(TacticalIntentKind kind) noexcept
 		case TacticalIntentKind::UnloadGun:
 		case TacticalIntentKind::DepositMoney:
 		case TacticalIntentKind::TakeMoney:
+		case TacticalIntentKind::CycleScopeMode:
 			return true;
 	}
 	return false;
@@ -235,6 +252,8 @@ TacticalIntentKind KindOf(const TacticalIntentPayload& payload) noexcept
 			return TacticalIntentKind::DepositMoney;
 		if constexpr (std::is_same<Payload, TakeMoneyTacticalIntent>::value)
 			return TacticalIntentKind::TakeMoney;
+		if constexpr (std::is_same<Payload, CycleScopeModeTacticalIntent>::value)
+			return TacticalIntentKind::CycleScopeMode;
 		return TacticalIntentKind::PassInterrupt;
 	}, payload);
 }
@@ -259,7 +278,9 @@ bool IsStructurallyValidTacticalIntent(const TacticalIntent& intent) noexcept
 		if constexpr (std::is_same<Payload,
 			AimedFirearmAttackTacticalIntent>::value)
 			return payload.target.valid() &&
-				payload.aimTime <= MaximumTacticalFirearmAimTime;
+				payload.aimTime <= MaximumTacticalFirearmAimTime &&
+				payload.rounds <= MaximumTacticalAutofireRounds &&
+				payload.bodyPart <= MaximumTacticalAimedBodyPart;
 		if constexpr (std::is_same<Payload,
 			DoorOpenCloseTacticalIntent>::value)
 			return payload.baseGrid >= 0 && payload.structureId != 0;
@@ -282,9 +303,11 @@ bool IsStructurallyValidTacticalIntent(const TacticalIntent& intent) noexcept
 				payload.expectedInventoryRevision != 0;
 		if constexpr (std::is_same<Payload, DropInventoryItemTacticalIntent>::value)
 			return payload.sourceSlot < 55 && payload.expectedInventoryRevision != 0;
-		if constexpr (std::is_same<Payload, TalkTacticalIntent>::value ||
-			std::is_same<Payload, MeleeAttackTacticalIntent>::value)
+		if constexpr (std::is_same<Payload, TalkTacticalIntent>::value)
 			return payload.target.valid() && payload.target != intent.actor;
+		if constexpr (std::is_same<Payload, MeleeAttackTacticalIntent>::value)
+			return payload.target.valid() && payload.target != intent.actor &&
+				payload.bodyPart <= MaximumTacticalAimedBodyPart;
 		if constexpr (std::is_same<Payload, ConverseTacticalIntent>::value)
 			return payload.conversation != 0 && payload.approach <= MaximumTacticalConverseApproach;
 		if constexpr (std::is_same<Payload, GiveItemTacticalIntent>::value)
@@ -296,6 +319,8 @@ bool IsStructurallyValidTacticalIntent(const TacticalIntent& intent) noexcept
 			return payload.baseGrid >= 0 && payload.structureId != 0 && IsSupportedTacticalDoorAction(payload.action);
 		if constexpr (std::is_same<Payload, CycleWeaponModeTacticalIntent>::value)
 			return payload.expectedWeaponMode < 10;
+		if constexpr (std::is_same<Payload, CycleScopeModeTacticalIntent>::value)
+			return payload.expectedHandItem != 0 && payload.expectedSight <= MaximumTacticalSight;
 		if constexpr (std::is_same<Payload, ThrowItemTacticalIntent>::value)
 			return payload.targetGrid >= 0 && (payload.targetLevel == 0 || payload.targetLevel == 1);
 		if constexpr (std::is_same<Payload, AttachItemTacticalIntent>::value)
@@ -309,8 +334,17 @@ bool IsStructurallyValidTacticalIntent(const TacticalIntent& intent) noexcept
 			return payload.amount != 0 && payload.amount % 10 == 0 && payload.expectedInventoryRevision != 0 &&
 				(payload.slot == TakeMoneyFromAccount ? payload.amount <= MaximumTakenFromAccount : payload.slot < 256);
 		if constexpr (std::is_same<Payload, FireAtTileTacticalIntent>::value)
+		{
+			// A spread has two tiles or more, and nothing behind its last one.
+			for (std::size_t tile = 0; tile < payload.spread.size(); ++tile)
+				if (tile < payload.spreadCount ? payload.spread[tile] <= 0 || payload.spread[tile] > MaximumTacticalSpreadGrid
+					: payload.spread[tile] != 0)
+					return false;
 			return payload.grid >= 0 && (payload.level == 0 || payload.level == 1) &&
-				payload.aimTime <= MaximumTacticalFirearmAimTime;
+				payload.aimTime <= MaximumTacticalFirearmAimTime &&
+				payload.rounds <= MaximumTacticalAutofireRounds &&
+				payload.spreadCount != 1 && payload.spreadCount <= MaximumTacticalSpreadTiles;
+		}
 		return true;
 	}, intent.payload);
 }
@@ -366,6 +400,8 @@ TacticalIntentCodecResult EncodeTacticalIntent(
 				WriteU16(encoded, payload.target.slot);
 				WriteU32(encoded, payload.target.incarnation);
 				encoded.push_back(payload.aimTime);
+				encoded.push_back(payload.rounds);
+				encoded.push_back(payload.bodyPart);
 			}
 			else if constexpr (std::is_same<Payload,
 				DoorOpenCloseTacticalIntent>::value)
@@ -376,6 +412,11 @@ TacticalIntentCodecResult EncodeTacticalIntent(
 			}
 			else if constexpr (std::is_same<Payload, CycleWeaponModeTacticalIntent>::value)
 				encoded.push_back(payload.expectedWeaponMode);
+			else if constexpr (std::is_same<Payload, CycleScopeModeTacticalIntent>::value)
+			{
+				WriteU16(encoded, payload.expectedHandItem);
+				encoded.push_back(payload.expectedSight);
+			}
 			else if constexpr (std::is_same<Payload, ThrowItemTacticalIntent>::value)
 			{
 				WriteI32(encoded, payload.targetGrid);
@@ -409,6 +450,9 @@ TacticalIntentCodecResult EncodeTacticalIntent(
 				WriteI32(encoded, payload.grid);
 				encoded.push_back(static_cast<std::uint8_t>(payload.level));
 				encoded.push_back(payload.aimTime);
+				encoded.push_back(payload.rounds);
+				encoded.push_back(payload.spreadCount);
+				for (const std::int32_t tile : payload.spread) WriteSpreadGrid(encoded, tile);
 			}
 			else if constexpr (std::is_same<Payload, DoorActionTacticalIntent>::value)
 			{
@@ -420,11 +464,17 @@ TacticalIntentCodecResult EncodeTacticalIntent(
 				PassInterruptTacticalIntent>::value)
 				WriteU64(encoded, payload.interruptSerial);
 			else if constexpr (std::is_same<Payload, BeginFirstAidTacticalIntent>::value ||
-				std::is_same<Payload, TalkTacticalIntent>::value ||
-				std::is_same<Payload, MeleeAttackTacticalIntent>::value)
+				std::is_same<Payload, TalkTacticalIntent>::value)
 			{
 				WriteU16(encoded, payload.target.slot);
 				WriteU32(encoded, payload.target.incarnation);
+			}
+			else if constexpr (std::is_same<Payload, MeleeAttackTacticalIntent>::value)
+			{
+				WriteU16(encoded, payload.target.slot);
+				WriteU32(encoded, payload.target.incarnation);
+				encoded.push_back(payload.aimed ? 1 : 0);
+				encoded.push_back(payload.bodyPart);
 			}
 			else if constexpr (std::is_same<Payload, ConverseTacticalIntent>::value)
 			{
@@ -555,9 +605,11 @@ TacticalIntentCodecResult DecodeTacticalIntent(
 			AimedFirearmAttackTacticalIntent payload;
 			if (!ReadU16(input, end, payload.target.slot) ||
 				!ReadU32(input, end, payload.target.incarnation) ||
-				input == end)
+				end - input < 3)
 				return TacticalIntentCodecResult::Invalid;
 			payload.aimTime = *input++;
+			payload.rounds = *input++;
+			payload.bodyPart = *input++;
 			decoded.payload = payload;
 			break;
 		}
@@ -627,18 +679,24 @@ TacticalIntentCodecResult DecodeTacticalIntent(
 		{
 			MeleeAttackTacticalIntent payload;
 			if (!ReadU16(input, end, payload.target.slot) ||
-				!ReadU32(input, end, payload.target.incarnation))
+				!ReadU32(input, end, payload.target.incarnation) ||
+				end - input < 2 || *input > 1)
 				return TacticalIntentCodecResult::Invalid;
+			payload.aimed = *input++ != 0;
+			payload.bodyPart = *input++;
 			decoded.payload = payload;
 			break;
 		}
 		case TacticalIntentKind::FireAtTile:
 		{
 			FireAtTileTacticalIntent payload;
-			if (!ReadI32(input, end, payload.grid) || end - input < 2)
+			if (!ReadI32(input, end, payload.grid) || end - input < 22)
 				return TacticalIntentCodecResult::Invalid;
 			payload.level = static_cast<std::int8_t>(*input++);
 			payload.aimTime = *input++;
+			payload.rounds = *input++;
+			payload.spreadCount = *input++;
+			for (std::int32_t& tile : payload.spread) tile = ReadSpreadGrid(input);
 			decoded.payload = payload;
 			break;
 		}
@@ -705,6 +763,15 @@ TacticalIntentCodecResult DecodeTacticalIntent(
 			if (input == end) return TacticalIntentCodecResult::Invalid;
 			payload.expectedWeaponMode = *input++;
 			if (payload.expectedWeaponMode >= 10) return TacticalIntentCodecResult::Invalid;
+			decoded.payload = payload;
+			break;
+		}
+		case TacticalIntentKind::CycleScopeMode:
+		{
+			CycleScopeModeTacticalIntent payload;
+			if (!ReadU16(input, end, payload.expectedHandItem) || input == end)
+				return TacticalIntentCodecResult::Invalid;
+			payload.expectedSight = *input++;
 			decoded.payload = payload;
 			break;
 		}

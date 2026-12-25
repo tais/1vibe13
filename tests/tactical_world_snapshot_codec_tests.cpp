@@ -363,6 +363,20 @@ void TestMedicalServiceSnapshots()
 		bytes.back() = static_cast<std::uint8_t>(0x80 | 10);
 		Check(DecodeTacticalWorldSnapshot(bytes, decoded) != TacticalWorldSnapshotDecodeResult::Success,
 			"stealth does not hide an unknown fire mode");
+		for (std::uint8_t sight = 1; sight <= 4; ++sight)
+		{
+			armed.sight = sight;
+			Check(TacticalWorldSnapshot::create(71, {320, 240}, {}, {}, {armed}, snapshot) == TacticalSnapshotCreateError::None &&
+				EncodeTacticalWorldSnapshot(snapshot, bytes) == TacticalWorldSnapshotEncodeResult::Success &&
+				bytes.back() == (mode | (sight << 4) | 0x80) &&
+				DecodeTacticalWorldSnapshot(bytes, decoded) == TacticalWorldSnapshotDecodeResult::Success &&
+				SameSnapshot(snapshot, decoded) && decoded.actors()[0].sight == sight && decoded.actors()[0].stealth &&
+				decoded.actors()[0].weaponMode == mode,
+				"the sight of the gun rides between the fire mode and the stealth bit");
+		}
+		bytes.back() = static_cast<std::uint8_t>(mode | (5 << 4));
+		Check(DecodeTacticalWorldSnapshot(bytes, decoded) != TacticalWorldSnapshotDecodeResult::Success,
+			"a sight the game does not know is rejected");
 	}
 	auto actor = initial;
 	actor.medicalService = {true, {0x1234, 0x12345678}, 3};

@@ -115,6 +115,8 @@ public:
 		TacticalEntityId actor,
 		TacticalEntityId target,
 		std::uint8_t aimTime,
+		std::uint8_t rounds,
+		std::uint8_t bodyPart,
 		AimedFirearmAttackCommand& command) const noexcept override
 	{
 		++attackPreparationCalls;
@@ -124,7 +126,7 @@ public:
 		if (!attackPreparationSucceeds) return false;
 		command = AimedFirearmAttackCommand{
 			actor, target, attackTargetGrid, attackTargetLevel, aimTime,
-			attackHandItem, SimulationCommandSource::NetworkPeer};
+			attackHandItem, SimulationCommandSource::NetworkPeer, rounds, bodyPart};
 		return true;
 	}
 	DedicatedCoopAttackOutcome attackOutcome = DedicatedCoopAttackOutcome::Completed;
@@ -370,13 +372,14 @@ public:
 		return true;
 	}
 	bool traversePreparationSucceeds = true;
-	bool prepareMeleeAttack(TacticalEntityId actor, TacticalEntityId target,
+	bool prepareMeleeAttack(TacticalEntityId actor, TacticalEntityId target, bool aimed, std::uint8_t bodyPart,
 		AuthoritativeMeleeAttackCommand& command) const noexcept override
 	{
 		if (!meleePreparationSucceeds) return false;
 		command = AuthoritativeMeleeAttackCommand{};
 		command.soldier = actor; command.target = target; command.expectedActorGrid = 1234;
 		command.expectedTargetGrid = 1235; command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
+		command.aimed = aimed; command.bodyPart = bodyPart;
 		return true;
 	}
 	bool meleePreparationSucceeds = true;
@@ -390,12 +393,14 @@ public:
 	}
 	bool useItemPreparationSucceeds = true;
 	bool prepareFireAtTile(TacticalEntityId actor, std::int32_t grid, std::int8_t level, std::uint8_t aim,
+		std::uint8_t rounds, const std::array<std::int32_t, TacticalMaximumSpreadTiles>& spread, std::uint8_t spreadCount,
 		AuthoritativeFireAtTileCommand& command) const noexcept override
 	{
 		if (!fireAtTilePreparationSucceeds) return false;
 		command = AuthoritativeFireAtTileCommand{};
 		command.soldier = actor; command.targetGrid = grid; command.targetLevel = level; command.aimTime = aim;
 		command.expectedHandItem = 4; command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
+		command.rounds = rounds; command.spread = spread; command.spreadCount = spreadCount;
 		return true;
 	}
 	bool fireAtTilePreparationSucceeds = true;
@@ -438,6 +443,16 @@ public:
 		command.expectedHandItem = 9; command.expectedWeaponMode = mode;
 		return true;
 	}
+	bool prepareScopeMode(TacticalEntityId actor, std::uint16_t handItem, std::uint8_t sight,
+		AuthoritativeScopeModeCommand& command) const noexcept override
+	{
+		if (!scopeModePreparationSucceeds) return false;
+		command = AuthoritativeScopeModeCommand{};
+		command.soldier = actor; command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
+		command.expectedHandItem = handItem; command.expectedScopeMode = static_cast<std::int8_t>(sight);
+		return true;
+	}
+	bool scopeModePreparationSucceeds = true;
 	bool prepareDoorAction(TacticalEntityId actor, TacticalWorldObjectId object, std::uint8_t action,
 		AuthoritativeDoorActionCommand& command) const noexcept override
 	{
@@ -763,7 +778,7 @@ void TestTranslatesSupportedIntentVocabulary()
 		TacticalIntentExecutionDisposition::Retained && live.wakes == 4,
 		"end turn enters the retained command inbox and wakes nobody");
 	CHECK(host.execute(Intent(6, AimedFirearmAttackTacticalIntent{
-		ActorTwo, 4})) == TacticalIntentExecutionDisposition::Retained,
+		ActorTwo, 4, 12, 3})) == TacticalIntentExecutionDisposition::Retained,
 		"aimed firearm attack enters the retained command inbox");
 	CHECK(host.execute(Intent(7, ReloadTacticalIntent{})) ==
 		TacticalIntentExecutionDisposition::Retained,
@@ -845,13 +860,14 @@ void TestTranslatesSupportedIntentVocabulary()
 	CHECK(attack && attack->soldier == ActorOne &&
 		attack->target == ActorTwo && attack->expectedTargetGrid == 1300 &&
 		attack->expectedTargetLevel == 0 && attack->aimTime == 4 &&
+		attack->rounds == 12 && attack->bodyPart == 3 &&
 		attack->expectedHandItem == 22 &&
 		attack->source == SimulationCommandSource::NetworkPeer &&
 		live.attackPreparationCalls == 1 &&
 		live.lastAttackActor == ActorOne &&
 		live.lastAttackTarget == ActorTwo &&
 		live.lastAttackAimTime == 4,
-		"attack captures the server-resolved target, aim, and live hand item");
+		"attack captures the server-resolved target, aim, rounds, body part, and live hand item");
 	const ReloadWeaponCommand* reload =
 		std::get_if<ReloadWeaponCommand>(&commands.submissions[6].command);
 	CHECK(reload && reload->soldier == ActorOne &&
@@ -1329,6 +1345,17 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		FakeLiveState stale; stale.weaponModePreparationSucceeds = false;
 		rejects(stale, Intent(1, CycleWeaponModeTacticalIntent{1}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"a changed mode, hand item or busy merc never enters the inbox");
+		FakeLiveState scopeLive; FakeCommandService scopeQueue; RecordingReceiptSink scopeSink;
+		HeapHost scopeHostOwner(scopeLive, scopeQueue, scopeSink, CampaignPackageId, 4);
+		CHECK((*scopeHostOwner).execute(Intent(1, CycleScopeModeTacticalIntent{9, 2})) ==
+			TacticalIntentExecutionDisposition::Retained, "the scope key enters the retained command inbox");
+		const auto* scope = std::get_if<AuthoritativeScopeModeCommand>(&scopeQueue.submissions[0].command);
+		CHECK(scope && scope->expectedHandItem == 9 && scope->expectedScopeMode == 2 &&
+			scope->source == SimulationCommandSource::NetworkPeer,
+			"the prepared scope order names the gun and the sight the owner saw");
+		FakeLiveState staleScope; staleScope.scopeModePreparationSucceeds = false;
+		rejects(staleScope, Intent(1, CycleScopeModeTacticalIntent{9, 2}), CoopTacticalIntentReceiptReason::GameplayRejected,
+			"another gun, another sight or a busy merc never enters the inbox");
 	}
 	{
 		FakeLiveState live; FakeCommandService queue; RecordingReceiptSink sink;
@@ -1390,11 +1417,12 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		HeapHost meleeHostOwner(live, queue, sink, CampaignPackageId, 4);
 		DedicatedCoopTacticalHost& meleeHost = *meleeHostOwner;
 		const TacticalEntityId enemy{7, 9};
-		CHECK(meleeHost.execute(Intent(1, MeleeAttackTacticalIntent{enemy})) == TacticalIntentExecutionDisposition::Retained,
+		CHECK(meleeHost.execute(Intent(1, MeleeAttackTacticalIntent{enemy, true, 2})) == TacticalIntentExecutionDisposition::Retained,
 			"a stab or punch enters the retained command inbox");
 		const auto* melee = std::get_if<AuthoritativeMeleeAttackCommand>(&queue.submissions[0].command);
-		CHECK(melee && melee->target == enemy && melee->source == SimulationCommandSource::NetworkPeer,
-			"the prepared stab or punch keeps the target the owner chose");
+		CHECK(melee && melee->target == enemy && melee->aimed && melee->bodyPart == 2 &&
+			melee->source == SimulationCommandSource::NetworkPeer,
+			"the prepared stab or punch keeps the target, the aim and the body part the owner chose");
 		FakeLiveState refusedMelee; refusedMelee.meleePreparationSucceeds = false;
 		FakeLiveState useLive; FakeCommandService useQueue; RecordingReceiptSink useSink;
 		HeapHost useHostOwner(useLive, useQueue, useSink, CampaignPackageId, 4);
@@ -1415,6 +1443,12 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		const auto* tile = std::get_if<AuthoritativeFireAtTileCommand>(&tileQueue.submissions[0].command);
 		CHECK(tile && tile->targetGrid == 6611 && tile->aimTime == 2 && tile->source == SimulationCommandSource::NetworkPeer,
 			"the prepared shot keeps the tile and aim the owner chose");
+		CHECK(tileHost.execute(Intent(2, FireAtTileTacticalIntent{6611, 0, 1, 14, 2, {6600, 6611}})) ==
+			TacticalIntentExecutionDisposition::Retained, "a spread enters the retained command inbox");
+		const auto* spread = std::get_if<AuthoritativeFireAtTileCommand>(&tileQueue.submissions[1].command);
+		CHECK(spread && spread->rounds == 14 && spread->spreadCount == 2 && spread->spread[0] == 6600 &&
+			spread->spread[1] == 6611 && spread->spread[2] == 0,
+			"the prepared spread keeps the rounds and the tiles the owner drew");
 		FakeLiveState refusedTile; refusedTile.fireAtTilePreparationSucceeds = false;
 		rejects(refusedTile, Intent(1, FireAtTileTacticalIntent{6611, 0, 0}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"no gun, no ammunition, too much aim or too few points never enters the inbox");

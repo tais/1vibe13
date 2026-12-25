@@ -233,7 +233,7 @@ bool FindItemPickupAction(TacticalActor& merc, INT32 poolGrid, INT32& actionGrid
 // inside a probe scope: the tile the merc strikes from, the tile and direction
 // it strikes. NOWHERE when there is no such tile or no path to it.
 INT32 FindMeleeActionGrid(TacticalActor& merc, INT32 targetGrid, bool blade, UINT8& direction,
-	INT32& strikeGrid, INT16& apCost) noexcept;
+	INT32& strikeGrid, INT16& apCost, INT16 aimTime = 0) noexcept;
 // Stock's first-aid walk-up (HandleItem's medkit branch): the tile the medic
 // treats from (FindAdjacentGridEx forced to the person: the four straight
 // neighbours), the direction it then faces and the tile it treats, and the

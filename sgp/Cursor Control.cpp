@@ -871,12 +871,23 @@ BOOLEAN DecoratePresentationCursor(
 		box.height > MAX_CURSOR_HEIGHT ||
 		decoration.barCount > std::size(decoration.bars))
 		return FALSE;
-	const PresentationCursorText& text = decoration.text;
-	const CHAR16* const textEnd =
-		std::find(std::begin(text.text), std::end(text.text), CHAR16{0});
-	if (textEnd == std::end(text.text)) return FALSE;
-	const bool printText = textEnd != std::begin(text.text) &&
-		text.font >= 0 && text.font < MAX_FONTS && IsFontLoaded(text.font);
+	const auto terminated = [](const PresentationCursorText& line)
+	{
+		return std::find(std::begin(line.text), std::end(line.text), CHAR16{0}) !=
+			std::end(line.text);
+	};
+	const auto printable = [](const PresentationCursorText& line)
+	{
+		return line.text[0] != 0 && line.font >= 0 && line.font < MAX_FONTS &&
+			IsFontLoaded(line.font);
+	};
+	bool printText = printable(decoration.text);
+	if (!terminated(decoration.text)) return FALSE;
+	for (const PresentationCursorText& note : decoration.notes)
+	{
+		if (!terminated(note)) return FALSE;
+		printText = printText || printable(note);
+	}
 
 	bool fontSaved = false;
 	bool bufferLocked = false;
@@ -890,25 +901,35 @@ BOOLEAN DecoratePresentationCursor(
 			SaveFontSettings();
 			fontSaved = true;
 			SetFontDestBuffer(MOUSE_BUFFER, 0, 0, box.width, box.height, FALSE);
-			// The colours are looked up in the current font's palette.
-			SetFont(text.font);
-			SetFontBackground(text.background);
-			SetFontForeground(text.foreground);
-			SetFontShadow(text.shadow);
-			INT16 x = 0;
-			INT16 y = 0;
-			if (text.centred)
-				FindFontCenterCoordinates(0, 0, static_cast<INT16>(box.width),
-					static_cast<INT16>(box.height), text.text, text.font, &x, &y);
-			else
-				FindFontCenterCoordinates(
-					text.x, text.y, 1, 1, text.text, text.font, &x, &y);
-			mprintf(x, y, L"%ls", text.text);
+			const auto print = [&](const PresentationCursorText& text, INT16& x, INT16& y)
+			{
+				if (!printable(text)) return false;
+				// The colours are looked up in the current font's palette.
+				SetFont(text.font);
+				SetFontBackground(text.background);
+				SetFontForeground(text.foreground);
+				SetFontShadow(text.shadow);
+				if (text.centred)
+					FindFontCenterCoordinates(0, 0, static_cast<INT16>(box.width),
+						static_cast<INT16>(box.height), text.text, text.font, &x, &y);
+				else
+					FindFontCenterCoordinates(
+						text.x, text.y, 1, 1, text.text, text.font, &x, &y);
+				if (text.column >= 0) x = text.column;
+				y = static_cast<INT16>(y + text.shiftY);
+				mprintf(x, y, L"%ls", text.text);
+				return true;
+			};
+			for (std::size_t index = 0; index < std::size(decoration.notes); ++index)
+			{
+				INT16 x = 0;
+				INT16 y = 0;
+				if (print(decoration.notes[index], x, y))
+					result.notes = static_cast<UINT8>(result.notes | (1u << index));
+			}
+			if (print(decoration.text, result.textX, result.textY)) result.text = TRUE;
 			RestoreFontSettings();
 			fontSaved = false;
-			result.text = TRUE;
-			result.textX = x;
-			result.textY = y;
 		}
 		if (decoration.barCount != 0)
 		{
