@@ -794,7 +794,7 @@ void WriteFrames(const std::filesystem::path& path, std::uint8_t frames)
 	header.Indexed.ubRedDepth = header.Indexed.ubGreenDepth = header.Indexed.ubBlueDepth = 8;
 	header.ubDepth = 8; header.uiAppDataSize = images * sizeof(AuxObjectData);
 	std::ofstream file(path, std::ios::binary);
-	file.write(reinterpret_cast<const char*>(&header), sizeof(header));
+	file.write(reinterpret_cast<const char*>(&header), STCI_HEADER_SIZE); // the struct is longer
 	const std::array<STCIPaletteElement, 256> palette{};
 	file.write(reinterpret_cast<const char*>(palette.data()), sizeof(palette));
 	for (unsigned i = 0; i < images; ++i)
