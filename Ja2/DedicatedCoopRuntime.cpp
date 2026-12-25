@@ -6,6 +6,7 @@
 #include "DedicatedCoopArrival.h"
 #include "DedicatedCoopMercOwners.h"
 #include "DedicatedCoopTravel.h"
+#include "DedicatedCoopMapBoxes.h"
 #include "DedicatedCoopTimeRefusal.h"
 #include "DedicatedCoopAimHire.h"
 #include "DedicatedCoopCampaignEconomy.h"
@@ -1467,6 +1468,7 @@ struct DedicatedCoopRuntime::Impl
 		view.strategic = worldlessStrategicTimeControl();
 		view.tactical = !worldDraining && tactical->server.worldActive() &&
 			(starterMission == StarterMissionState::Playable || starterMission == StarterMissionState::PeacefulTactical);
+		view.playerPaused = playerPaused;
 		if (view.strategic)
 		{
 			std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
@@ -2853,6 +2855,7 @@ struct DedicatedCoopRuntime::Impl
 			lampsLedger.clear(); lampsDeliveries = {}; lampsEncodedRevision = 0; lampsSize = 0;
 			lastLampsDiagnostic = nullptr;
 			book.clear();
+			ClearDedicatedCoopMapBoxes();
 			lastCampaignEconomyDiagnostic = lastCampaignQuotesDiagnostic = nullptr;
 			if (!campaignStatusLedger.beginSession(epoch)) return false;
 			if (!campaignGroupsLedger.beginSession(epoch) || !campaignTeamLedger.beginSession(epoch)) return false;

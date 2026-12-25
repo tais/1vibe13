@@ -26,6 +26,8 @@
 #include "DedicatedCoopSpeech.h"
 
 #include "DedicatedCoopBattleMenus.h"
+#include "DedicatedCoopMapBoxes.h"
+#include <Multiplayer/CoopMapBoxes.h>
 
 const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 {
@@ -46,6 +48,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::Routes, 100, &WriteDedicatedCoopTownsMilitia},
 		{CoopSession::CoopBookChapter::Speech, 0, &WriteDedicatedCoopSpeech},
 		{CoopSession::CoopBookChapter::BattleMenus, 200, WriteDedicatedCoopBattleMenus},
+		{CoopSession::CoopBookChapter::MapBoxes, 250, &WriteDedicatedCoopMapBoxes},
 	};
 	return rows;
 }
@@ -77,6 +80,9 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopMuteMercOrder, &RunDedicatedCoopMuteMerc},
 		{CoopSession::CoopPersonLookOrder, RunDedicatedCoopPersonLook},
 		{CoopSession::CoopSectorAssignOrder, RunDedicatedCoopSectorAssign},
+		{CoopSession::CoopMapBoxesAnswerUpdate, &AnswerDedicatedCoopUpdateBox},
+		{CoopSession::CoopMapBoxesAskToDismiss, &AskDedicatedCoopDismissal},
+		{CoopSession::CoopMapBoxesAnswerGear, &AnswerDedicatedCoopLeavingGear},
 	};
 	return rows;
 }

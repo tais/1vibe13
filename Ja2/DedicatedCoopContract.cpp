@@ -10,14 +10,18 @@
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
 #include "Game Clock.h"
+#include "GameSettings.h"
 #include "LaptopSave.h"
 #include "history.h"
 #include "Overhead.h"
 #include "Isometric Utils.h"
 #include "SoldierRepository.h"
+#include "Map Screen Helicopter.h"
 #include "strategic.h"
+#include "strategicmap.h"
 
 extern BOOLEAN fPausedTimeDuringQuote;
+void HandleUniqueEventWhenPlayerLeavesTeam(TacticalActor* pSoldier);
 
 namespace
 {
@@ -30,19 +34,23 @@ bool ContractMercReady(const TacticalActor* merc) noexcept
 }
 }
 
+bool DedicatedCoopContractEnded(const TacticalActor& merc) noexcept
+{
+	return merc.roster().active() && merc.employment().mercenaryType() == MERC_TYPE__AIM_MERC &&
+		merc.assignment().current() != ASSIGNMENT_DEAD && merc.assignment().current() != ASSIGNMENT_POW &&
+		merc.assignment().current() != IN_TRANSIT && merc.employment().endTime() > 0 &&
+		merc.employment().endTime() <= static_cast<INT32>(GetWorldTotalMin());
+}
+
 std::uint8_t CountDedicatedCoopExpiredContracts() noexcept
 {
 	try
 	{
-		const INT32 now = static_cast<INT32>(GetWorldTotalMin());
 		unsigned due = 0;
 		for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
 		{
 			const TacticalActor* const merc = GetJa2SoldierRepository().resolve(id);
-			if (!merc || !merc->roster().active() || merc->employment().mercenaryType() != MERC_TYPE__AIM_MERC ||
-				merc->assignment().current() == ASSIGNMENT_DEAD || merc->assignment().current() == ASSIGNMENT_POW ||
-				merc->assignment().current() == IN_TRANSIT || merc->employment().endTime() <= 0) continue;
-			if (merc->employment().endTime() <= now && due < 255) ++due;
+			if (merc && DedicatedCoopContractEnded(*merc) && due < 255) ++due;
 		}
 		return static_cast<std::uint8_t>(due);
 	}
@@ -99,7 +107,8 @@ DedicatedCoopContractCode ExtendDedicatedCoopContract(TacticalEntityId identity,
 	}
 }
 
-DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId identity) noexcept
+DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId identity, DedicatedCoopLeavingGear gear,
+	bool unasked) noexcept
 {
 	using Code = DedicatedCoopContractCode;
 	try
@@ -124,7 +133,7 @@ DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId identity) no
 		// A merc on the road may go as well, as in stock; the gear stays in the sector
 		// the squad left. An ended contract holds the clock, so a squad that had to
 		// arrive first would never arrive.
-		merc->deployment().leaveHistoryCode() = HISTORY_MERC_FIRED;
+		if (!unasked) merc->deployment().leaveHistoryCode() = HISTORY_MERC_FIRED;
 		// The unloaded-sector item drop needs an exact grid: without one it
 		// picks a random tile from render bounds that only a loaded world sets.
 		// Whoever landed in a quiet sector has not stood on any tile yet: their gear
@@ -137,7 +146,13 @@ DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId identity) no
 			merc->deployment().strategicInsertionData() = TileIsOutOfBounds(last)
 				? WORLD_ROWS / 2 * WORLD_COLS + WORLD_COLS / 2 : last;
 		}
-		HandleLeavingOfEquipmentInCurrentSector(merc->identity().id());
+		// Iggy goes over to the army when he leaves unpaid.
+		HandleUniqueEventWhenPlayerLeavesTeam(merc);
+		if (gear == DedicatedCoopLeavingGear::Here)
+			HandleLeavingOfEquipmentInCurrentSector(merc->identity().id());
+		else if (StrategicMap[CALCULATE_STRATEGIC_INDEX(AIRPORT_X, AIRPORT_Y)].fEnemyControlled == FALSE)
+			HandleMercLeavingEquipmentInDrassen(merc->identity().id());
+		else HandleMercLeavingEquipmentInOmerta(merc->identity().id());
 		if (!StrategicRemoveMerc(merc)) return Code::Failed;
 		fPausedTimeDuringQuote = FALSE;
 		KeepDialogueQueueHead(queued);

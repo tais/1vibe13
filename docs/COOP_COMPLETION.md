@@ -9181,7 +9181,8 @@ once, on a key or a click:
   still apply."
 - A battle's notice: an OK box with the outcome, for example "Your squad was
   defeated at A9 (level 0)." or "Enemy forces attacked the militia at B9. The
-  militia held: 0 militia lost, 10 enemies killed."
+  militia held: 0 militia lost, 10 enemies killed." (Stock's own words since
+  "Stock's boxes on the strategic map" below.)
 - The surrender offer: stock's "Surrender?" YES/NO box (`Message[STR_SURRENDER]`,
   asked after the enemy's demand), as "The enemy offers to take your squad
   prisoner. Surrender?" YES surrenders, NO fights on.
@@ -14774,3 +14775,40 @@ One fault was in the port itself: stock's tooltip about a person was cut after 2
 
 Tests: `coop_battle_menus`, `full_engine_coop_client_cursor_policy`, `native_coop_move_preflight`,
 `native_coop_on_assignment_battle_in-sector`. Not yet seen on the installed game.
+
+## Stock's boxes on the strategic map
+
+The server answered most of stock's message boxes itself, or left a line in the message list. They are now boxes on the
+players' own maps, through the shared book (chapter `MapBoxes`, `Multiplayer/CoopMapBoxes.h`): `Ja2/DedicatedCoopMapBoxes.*`
+writes the pages and carries out the answers, `Ja2/CoopClientMapBoxes.*` draws the boxes and reads the mouse and the keys,
+`Ja2/CoopClientMapBoxState.h` holds the rules a test can run without a screen.
+
+- **Boxes that only tell something** (militia who left for want of pay, a promotion, the museum's "You must leave the museum
+  first!") open for every player, also over a battle, each closing their own. The words stay in the message list too. Whoever
+  joins or comes back is not shown old ones.
+- **The update box** ("Mercs Completed Assignment:" and its four sisters) shows the faces, the bars, Continue and Stop. The
+  first answer counts. Continue lets time run as fast as it did before the box; so does the time leader's own control, and
+  that closes the box too. Space and Esc answer it, and a right click is Stop, as in stock.
+- **A leaving merc's gear.** Dismissing somebody brings up stock's question about the equipment for the player who asked. A
+  merc who goes unasked on the map stays on the team until their owner has answered; when that owner is away, whoever is
+  here is asked. The two places are worked out when the box is shown and checked again with the answer, because the army may
+  take the airfield in between. In a loaded sector the gear stays at their feet, as before.
+- **Contracts.** The contract menu opens by itself, once, for each merc whose time is up.
+- **Refusals on the map:** nobody can sleep just now, and why; a squad under the ground; time that cannot run before the
+  first merc is hired.
+- **Outcomes in stock's words:** a defeat, a capture, a surrender, a lost sector (with the mine's lost income, or the SAM
+  site), an invasion, and the enemy's offer. The sector flashes red on the map, as does the mine of a head miner who warns.
+- **The pre-battle panel** grows out of the battle's sector with stock's sound, its sector blinks, E and R press its buttons,
+  Page Up and Page Down scroll the lists, the buttons have their help text, and the orange arrows show the ways back while
+  the mouse is on Retreat. Stock's box about bloodcats comes before it. The Autoresolve button keeps its place and its key A;
+  it stays grey until something gives `SetCoopClientAutoResolve` its two functions.
+
+Boxes are not in the save. After a restart of the server nothing old opens, and a merc who was about to leave stays until
+stock lets them go again.
+
+Tests: `coop_map_boxes` (the pages, bytes that are none, and what the client remembers), `native_coop_map_boxes` (both
+players answer the update box in the same moment, a box that stands when a player comes back, who is asked about the gear and
+in which words, nobody leaves while a battle waits) and `native_coop_map_boxes_dismiss` (the real departure behind an
+answer). The test client answers the boxes by itself, so that the other probes go on: OK, the gear stays, time stays
+stopped. `MAP_BOXES` tells what stands there, and `MAP_BOXES HOLD` leaves the boxes to the probe. Not run on the installed
+game yet.

@@ -49,6 +49,8 @@ struct FullEngineCoopClientMapLayers
 	// The travelling squads' whole ways from the server; without them (null) the client
 	// draws the likely way to their destination.
 	const CoopSession::CoopRoutesOnMap* routes = nullptr;
+	// A sector whose squad boxes are left out, as stock does under its retreat arrows.
+	FullEngineCoopClientMapPlot::Sector emptied;
 };
 // `selected` is the team list's selected sector (S2a), drawn as stock's yellow
 // box with its labels lit, none while a route is plotted; `selectedYellow`
