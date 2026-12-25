@@ -330,9 +330,9 @@ bool TacticalActorRecovery::collapse(
 		}
 		else
 		{
-			(void)TacticalActorCombatReactions::beginFall(actor);
 			if (is_networked)
 			{
+				(void)TacticalActorCombatReactions::beginFall(actor);
 				TacticalActorAnimationTransitions::changeState(actor,
 					FALLFORWARD_FROMHIT_STAND,
 					0,
@@ -340,18 +340,15 @@ bool TacticalActorRecovery::collapse(
 			}
 			else
 			{
-				TacticalActorAnimationTransitions::initializeAnimation(actor,
-					FALLFORWARD_FROMHIT_STAND,
-					0,
-					FALSE);
+				(void)TacticalActorCombatReactions::fallForward(actor, FALLFORWARD_FROMHIT_STAND);
 			}
 		}
 		break;
 
 	case ANIM_CROUCH:
-		(void)TacticalActorCombatReactions::beginFall(actor);
 		if (is_networked)
 		{
+			(void)TacticalActorCombatReactions::beginFall(actor);
 			TacticalActorAnimationTransitions::changeState(actor,
 				FALLFORWARD_FROMHIT_CROUCH,
 				0,
@@ -359,10 +356,7 @@ bool TacticalActorRecovery::collapse(
 		}
 		else
 		{
-			TacticalActorAnimationTransitions::initializeAnimation(actor,
-				FALLFORWARD_FROMHIT_CROUCH,
-				0,
-				FALSE);
+			(void)TacticalActorCombatReactions::fallForward(actor, FALLFORWARD_FROMHIT_CROUCH);
 		}
 		break;
 

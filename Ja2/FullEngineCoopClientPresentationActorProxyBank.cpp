@@ -1,4 +1,5 @@
 #include "FullEngineCoopClientPresentationActorProxyBank.h"
+#include "FullEngineCoopClientHoverPolicy.h"
 
 #include "Animation Control.h"
 #include "Animation Data.h"
@@ -28,6 +29,11 @@ static_assert(TOTAL_SOLDIERS <=
 	"presentation directory capacity must cover the legacy renderer bank");
 static_assert(TOTALBODYTYPES == TacticalActorBodyTypeCount,
 	"presentation body types must match the renderer ABI");
+static_assert(QUEENMONSTER == static_cast<int>(FullEngineCoopClientBigBody::CreatureQueen) &&
+	HUMVEE == static_cast<int>(FullEngineCoopClientBigBody::Humvee) &&
+	TANK_NW == static_cast<int>(FullEngineCoopClientBigBody::TankNorthWest) &&
+	COMBAT_JEEP == static_cast<int>(FullEngineCoopClientBigBody::CombatJeep),
+	"the bodies with a box of their own under the mouse must be stock's");
 static_assert(NUMANIMATIONSTATES == TacticalAnimationStateCount,
 	"presentation animation states must match the renderer ABI");
 static_assert(NUMANIMATIONSURFACETYPES == TacticalAnimationSurfaceCount,
