@@ -6,6 +6,7 @@
 #include "Buildings.h"
 #include "CoopClientBattleEvents.h"
 #include "FileMan.h"
+#include "GameSettings.h"
 #include "Isometric Utils.h"
 #include "FullEngineCoopClientPresentationStaticGeometry.h"
 #include "MemMan.h"
@@ -466,6 +467,60 @@ void CheckBattleEventsLeaveNoTrace()
 		!TakeCoopClientBattleLife(life), "the number floats once");
 	Check(TakeCoopClientBattleCamera(camera) && camera.to == CoopClientBattleCamera::To::Place && camera.grid == 1 && camera.slide &&
 		!TakeCoopClientBattleCamera(camera), "and the camera goes there once");
+
+	// The player's own setting decides whether they are taken to their misses.
+	const BOOLEAN savedMisses = gGameSettings.fOptions[TOPTION_SHOW_MISSES];
+	const BOOLEAN savedBullets = gGameSettings.fOptions[TOPTION_ALTERNATE_BULLET_GRAPHICS];
+	const auto looks = [&](CoopBattleEventKind kind, std::uint8_t flags) {
+		CoopBattleEvent look;
+		look.kind = kind; look.at = now(); look.grid = 1; look.flags = flags;
+		look.actorSlot = 3; look.actorIncarnation = 8;
+		log.add(look);
+	};
+	for (const BOOLEAN wants : {FALSE, TRUE})
+	{
+		gGameSettings.fOptions[TOPTION_SHOW_MISSES] = wants;
+		looks(CoopBattleEventKind::CameraToPlace, CoopBattleFlag::Own);
+		Check(send(), "a miss arrives");
+		for (int i = 0; i < 40; ++i) frame();
+		Check(TakeCoopClientBattleCamera(camera) == (wants != FALSE), "the camera shows a miss to who wants to see it");
+	}
+	looks(CoopBattleEventKind::CameraToSelected, CoopBattleFlag::Slide);
+	looks(CoopBattleEventKind::CameraToPlace, 0);
+	looks(CoopBattleEventKind::CameraToPerson, 0);
+	Check(send(), "a turn begins");
+	for (int i = 0; i < 40; ++i) frame();
+	Check(TakeCoopClientBattleCamera(camera) && camera.to == CoopClientBattleCamera::To::Selected && TakeCoopClientBattleCamera(camera) &&
+		camera.to == CoopClientBattleCamera::To::Person && !TakeCoopClientBattleCamera(camera),
+		"the merc of the turn is pointed at, and of the rest the last one counts");
+
+	// Stock's other picture of a bullet is a line; the pieces of a burst have none.
+	gGameSettings.fOptions[TOPTION_ALTERNATE_BULLET_GRAPHICS] = TRUE;
+	for (const std::uint8_t flags : {std::uint8_t{0}, CoopBattleFlag::Fragment})
+	{
+		CoopBattleEvent shot;
+		shot.kind = CoopBattleEventKind::MoverStart;
+		shot.at = now(); shot.mover = 50u + flags; shot.look = CoopBattleMoverLook::Bullet; shot.flags = flags;
+		shot.x = 1; shot.y = 5; shot.z = 30;
+		log.add(shot);
+		shot.kind = CoopBattleEventKind::MoverEnd;
+		shot.flags = 0; shot.at += 200; shot.x = 19;
+		log.add(shot);
+		Check(send(), "a bullet arrives");
+		std::size_t longest = 0;
+		for (int i = 0; i < 60; ++i)
+		{
+			frame();
+			std::size_t pieces = 0;
+			for (const INT32 grid : {0, 1})
+				for (const LEVELNODE* node = GetMapElement(grid).pStructHead; node; node = node->pNext) pieces += node->usIndex == BULLETTILE1;
+			longest = (std::max)(longest, pieces);
+		}
+		Check(flags ? longest == 1 : longest > 1, "a bullet draws a line behind it, a piece of a burst does not");
+	}
+	gGameSettings.fOptions[TOPTION_ALTERNATE_BULLET_GRAPHICS] = savedBullets;
+	gGameSettings.fOptions[TOPTION_SHOW_MISSES] = savedMisses;
+	Check(SeenPieces() == before, "the line goes with it");
 
 	Check(happens(), "it goes on");
 	for (int i = 0; i < 100 && SeenPieces().size() <= before.size(); ++i) frame();

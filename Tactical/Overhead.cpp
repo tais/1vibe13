@@ -3502,6 +3502,19 @@ void LocateGridNo( INT32 sGridNo )
     InternalLocateGridNo( sGridNo, FALSE );
 }
 
+void LocateMiss( const TacticalActor& shooter, INT32 sGridNo )
+{
+    // Whoever listens asks the setting of the one player whose merc it is.
+    if ( gpBattleEventObserver != NULL )
+    {
+        gpBattleEventObserver->cameraToMiss( shooter, sGridNo );
+    }
+    else if ( gGameSettings.fOptions[ TOPTION_SHOW_MISSES ] )
+    {
+        LocateGridNo( sGridNo );
+    }
+}
+
 
 
 void SlideTo(SoldierID usSoldierID, BOOLEAN fSetLocator)

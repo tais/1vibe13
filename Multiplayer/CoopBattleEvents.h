@@ -32,13 +32,17 @@ inline constexpr std::uint8_t CoopBattleCountdownPage = 63;
 inline constexpr std::uint64_t CoopBattleEventsPerPage = 64;
 inline constexpr std::size_t MaximumCoopBattleEventName = 63;
 inline constexpr std::size_t MaximumCoopBattleCountdowns = 200;
+// Stock's longest sound with an end: a turret that turns, until the server says it stops.
+inline constexpr std::uint8_t MaximumCoopBattleSoundLoops = 100;
 // How long the server keeps an event for whoever has not got it yet.
 inline constexpr std::uint64_t CoopBattleEventKeptMs = 10000;
 
 enum class CoopBattleEventKind : std::uint8_t
 {
 	None = 0,
-	Sound = 1, SoundEnd = 2,
+	Sound = 1,
+	// Stock cuts one of those short.
+	SoundEnd = 2,
 	// A short animation on one tile: a hit, a burst, a trail, a splash.
 	Tile = 3,
 	// A bullet, a knife or a thrown thing on its way.
@@ -63,11 +67,13 @@ inline constexpr std::uint8_t Voice = 8;
 inline constexpr std::uint8_t Cuts = 16;
 // Tile: its light falls on the roof.
 inline constexpr std::uint8_t OnRoof = 2;
-// MoverStart: a round that lights up.
+// MoverStart: a round that lights up; a piece of a burst, which stock draws without a tail.
 inline constexpr std::uint8_t Tracer = 1;
+inline constexpr std::uint8_t Fragment = 2;
 // PersonMark: three circles, not five.
 inline constexpr std::uint8_t Short = 1;
-// Camera: glide there; to one of the players' mercs, so only who leads them goes along.
+// Camera: glide there; to one of the players' mercs, so only who leads them goes along. To a
+// place: where that merc's shot missed, for whoever wants stock to show them that.
 inline constexpr std::uint8_t Slide = 1;
 inline constexpr std::uint8_t Own = 2;
 // Life: the game settings hide how much.
@@ -106,6 +112,7 @@ struct CoopBattleEvent
 	std::int16_t z = 0;
 	// The number of a sound, a tile picture or an item.
 	std::uint32_t what = 0;
+	// SoundEnd: the event number of the sound, its low half.
 	std::uint32_t mover = 0;
 	CoopBattleMoverLook look = CoopBattleMoverLook::None;
 	CoopBattleLight light = CoopBattleLight::None;
@@ -166,16 +173,16 @@ inline bool ValidCoopBattleEvent(const CoopBattleEvent& e) noexcept
 	switch (e.kind)
 	{
 		case Kind::Sound:
-			return e.flags < 32 && (named ? ValidCoopBattleEventName(e.name) : e.what < 0xFFFFu) && e.loops >= 1 && e.loops <= 10 &&
+			return e.flags < 32 && (named ? ValidCoopBattleEventName(e.name) : e.what < 0xFFFFu) && e.loops >= 1 && e.loops <= MaximumCoopBattleSoundLoops &&
 				e.volume <= 127 && ((e.flags & CoopBattleFlag::Placed) == 0 || place) &&
 				((e.flags & CoopBattleFlag::Voice) == 0 || named);
-		case Kind::SoundEnd: return !e.flags && e.what < 0xFFFFu;
+		case Kind::SoundEnd: return !e.flags && e.mover;
 		case Kind::Tile:
 			return e.flags < 4 && place && e.level >= 1 && e.level <= 7 && !(e.tileFlags & ~CoopBattleTileFlags) &&
 				named == ((e.tileFlags & CoopBattleTileFromFile) != 0) && (named ? ValidCoopBattleEventName(e.name) : e.what < 0xFFFFu) &&
 				(e.tileFlags & (CoopBattleTileBackward | CoopBattleTileForward)) != 0 && e.delay >= 0 && e.frame >= 0 && e.direction < 8 && e.light <= CoopBattleLight::Last;
 		case Kind::MoverStart:
-			return e.flags < 2 && e.mover && e.look > CoopBattleMoverLook::None && e.look <= CoopBattleMoverLook::Last &&
+			return e.flags < 4 && e.mover && e.look > CoopBattleMoverLook::None && e.look <= CoopBattleMoverLook::Last &&
 				e.what < 0xFFFFu && e.direction < 8;
 		case Kind::MoverAt:
 		case Kind::MoverEnd: return !e.flags && e.mover;
@@ -184,7 +191,7 @@ inline bool ValidCoopBattleEvent(const CoopBattleEvent& e) noexcept
 		case Kind::CameraToPerson: return e.flags < 4 && place && person;
 		case Kind::PlaceMark:
 		case Kind::ItemMark: return !e.flags && place && (e.level == 0 || e.level == 1);
-		case Kind::CameraToPlace: return e.flags < 2 && place;
+		case Kind::CameraToPlace: return e.flags < 4 && place && ((e.flags & CoopBattleFlag::Own) == 0 || person);
 		case Kind::CameraToSelected: return e.flags < 2;
 		case Kind::Life: return e.flags < 2 && person && e.amount != 0 && e.amount > -10000 && e.amount < 10000;
 		case Kind::None: break;
@@ -254,7 +261,7 @@ template <class Wire> void Fields(Wire& wire, CoopBattleEvent& e)
 			if (e.flags & CoopBattleFlag::Voice) Person(wire, e);
 			wire.u8(e.volume); wire.u8(e.loops);
 			break;
-		case Kind::SoundEnd: Small(wire, e.what); break;
+		case Kind::SoundEnd: wire.u32(e.mover); break;
 		case Kind::Tile:
 			if (e.flags & CoopBattleFlag::Named) wire.name(e.name); else Small(wire, e.what);
 			wire.i32(e.grid); wire.i8(e.level); Point(wire, e); wire.u32(e.tileFlags);
@@ -268,7 +275,10 @@ template <class Wire> void Fields(Wire& wire, CoopBattleEvent& e)
 		case Kind::CameraToPerson: Person(wire, e); wire.i32(e.grid); break;
 		case Kind::PlaceMark:
 		case Kind::ItemMark: wire.i32(e.grid); wire.i8(e.level); break;
-		case Kind::CameraToPlace: wire.i32(e.grid); break;
+		case Kind::CameraToPlace:
+			wire.i32(e.grid);
+			if (e.flags & CoopBattleFlag::Own) Person(wire, e);
+			break;
 		case Kind::CameraToSelected: break;
 		case Kind::Life: Person(wire, e); wire.i32(e.amount); break;
 		case Kind::None: break;
@@ -428,14 +438,16 @@ public:
 	void begin(std::uint64_t world) { world_ = world; before_ = newest_; events_.clear(); }
 	std::uint64_t world() const noexcept { return world_; }
 
-	void add(CoopBattleEvent event)
+	// The number it got; 0 for one that may not travel.
+	std::uint64_t add(CoopBattleEvent event)
 	{
 		event.number = newest_ + 1;
-		if (!ValidCoopBattleEvent(event)) return;
+		if (!ValidCoopBattleEvent(event)) return 0;
 		++newest_;
 		events_.push_back(std::move(event));
 		// The ring is full: its oldest block makes room for the next one.
 		if (events_.size() > CoopBattleEventsPerPage * (CoopBattleEventPages - 1)) dropBlock();
+		return newest_;
 	}
 	const std::deque<CoopBattleEvent>& events() const noexcept { return events_; }
 

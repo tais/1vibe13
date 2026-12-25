@@ -14333,7 +14333,13 @@ numbers. What an event did to the world travels in the world itself, as before; 
 - **Who gets what**: a merc of the team must see the tile (`SoldierTo3DLocationLineOfSightTest`) for a picture, except for an
   explosion, which stock shows everybody. A sound is always heard, but one from an unseen place comes from the middle of a
   square of twelve tiles: a direction, as stock gives it, never a place. An unseen shooter's bullet appears where it comes
-  into view. Whose voice an unseen one is stays unknown. A camera jump to one player's merc goes to that player only.
+  into view. Whose voice an unseen one is stays unknown. A camera jump to one player's merc goes to that player only, and so
+  does the place where that merc's shot missed (stock's "show misses", each player's own setting). Where a shot that
+  everybody sees ends, and where something bursts, the hit is seen and heard without anybody looking there. When the turn
+  begins every player goes to the merc they lead.
+- **Stock asks whether a sound plays**: only without the sound of a whole burst does it play single shots, and a turret or a
+  fire stops by the number of its sound. The server has no sound, so the listener gives those numbers (`soundStarted`), but
+  only for a file that exists; `StopJA2Sample` ends such a sound on the players' computers too.
 - **The pages** (`Multiplayer/CoopBattleEvents.h`): a ring of 48 blocks of 64 events, kept for ten seconds, and a head that
   tells a computer that comes in where to begin. So nothing old is played after a new connection.
 - **On the client** `Multiplayer/CoopBattleEventPlayer.h` plays each event once, 150 ms late, in the rhythm in which the
@@ -14343,5 +14349,5 @@ numbers. What an event did to the world travels in the world itself, as before; 
 - People walk between two snapshots instead of jumping (`Ja2/FullEngineCoopClientWalkPolicy.h`), and a door swings from one
   picture to the other.
 
-Tests: `coop_battle_events`, `full_engine_coop_client_presentation_interaction`, `static_presentation_world_lifecycle` (the
+Tests: `coop_battle_events`, `native_coop_battle_events`, `full_engine_coop_client_presentation_interaction`, `static_presentation_world_lifecycle` (the
 drawn world is the same before and after the effects).

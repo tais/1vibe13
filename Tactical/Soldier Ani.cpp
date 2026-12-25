@@ -626,7 +626,7 @@ BOOLEAN AdjustToNextAnimationFrame( TacticalActor *pSoldier )
 					if ( pSoldier->animationPlayback().state() == CHARIOTS_OF_FIRE ||
 						pSoldier->animationPlayback().state() == BODYEXPLODING )
 					{
-						SoundStop( pSoldier->pendingAction().primaryData() );
+						StopJA2Sample( pSoldier->pendingAction().primaryData() );
 					}
 
 
@@ -915,7 +915,7 @@ BOOLEAN AdjustToNextAnimationFrame( TacticalActor *pSoldier )
 							// OK, Stop burst sound...
 							if ( pSoldier->audio().hasBurstSound() )
 							{
-								SoundStop( pSoldier->audio().burstSoundId() );
+								StopJA2Sample( pSoldier->audio().burstSoundId() );
 								pSoldier->audio().clearBurstSound();
 							}
 
