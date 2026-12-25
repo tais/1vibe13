@@ -39,6 +39,7 @@
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 #include "Weapons.h"
+#include "opplist.h"
 #include "soldier profile type.h"
 #include "worlddef.h"
 #include "worldman.h"
