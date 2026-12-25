@@ -10588,7 +10588,8 @@ require_ordered_fragments(coop_atmosphere_runtime_code
 # must be started all the same.
 file(READ "${SOURCE_ROOT}/Utils/Music Control.cpp" music_after_fade_source)
 strip_cxx_comments(music_after_fade_source music_after_fade_code)
-extract_brace_bounded_slice(music_after_fade_code "BOOLEAN MusicPoll(BOOLEAN" music_after_fade_poll
+extract_bounded_slice(music_after_fade_code "BOOLEAN MusicPoll(BOOLEAN"
+  "static BOOLEAN SetMusicMode(UINT8 ubMusicMode, BOOLEAN fForce)" music_after_fade_poll
   "Cannot bound the music's service")
 require_ordered_fragments(music_after_fade_poll
   "The new mode's song must start when the old one has faded away"
