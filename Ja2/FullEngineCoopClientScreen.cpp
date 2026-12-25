@@ -34,6 +34,7 @@
 #include "FullEngineCoopClientMapTeamPanel.h"
 #include "FullEngineCoopClientMapTime.h"
 #include "FullEngineCoopClientMapTimeLead.h"
+#include "CoopClientCampaignStart.h"
 #include "FullEngineCoopClientMapTravelRefusal.h"
 #include "FullEngineCoopClientStrategicMap.h"
 #include "FullEngineCoopClientMapMilitiaBoxes.h"
@@ -2925,6 +2926,11 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			if (medical.request) (void)Submit(medical.request, view);
 			continue;
 		}
+		if (HandleCoopClientSettingsKey(event))
+		{
+			RetirementConfirmation.cancel();
+			continue;
+		}
 		const UINT32 key = event.usParam;
 		// Stock Alt+X leaves the game; here it leaves the co-op session.
 		const bool leaveKey = (key == 'x' || key == 'X') &&
@@ -4482,7 +4488,8 @@ void RenderMapAssign(const FullEngineCoopClientRuntime& runtime) noexcept
 		// The reinforcement question (S4b), the coordination question (wall
 		// 2), a squad's notice (S4c) and the boxes on the time controls (S5d)
 		// draw in the same box.
-		if (!MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown && !MapTimeLead.shown() && !MapTravelRefusal.shown())
+		if (!MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown && !MapTimeLead.shown() && !MapTravelRefusal.shown() &&
+			CoopClientMapStart().box() == FullEngineCoopClientMapStart::Box::None)
 			RenderFullEngineCoopClientMapAssignMessage(nullptr);
 	}
 }
@@ -4615,6 +4622,15 @@ bool MapTimeLeadUsable(const FullEngineCoopClientRuntime& runtime) noexcept
 		!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending();
 }
 
+// The same for the box before the first landing (CoopClientCampaignStart), which
+// also leaves every other box and menu on the map alone.
+bool MapStartUsable(const FullEngineCoopClientRuntime& runtime) noexcept
+{
+	return MapTimeLeadUsable(runtime) && !MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown &&
+		!MapTimeLead.shown() && !MapTravelRefusal.shown() && !MapPausedShown && !MapAssign.active() &&
+		MapContract.state() == FullEngineCoopClientMapContract::State::Closed;
+}
+
 // Stock's ETA box (map E1): the plot's route end, stock's 200 ms wait on the
 // client's clock, and the server's travel preview for the plotted squad (any
 // squad: travel orders are shared too). The model decides when to ask.
@@ -4726,6 +4742,7 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	// Stock's "Game Paused" box (S5c) shows to both players while the time
 	// leader's pause stands.
 	MapPausedShown = MapShown && campaign->playerPaused;
+	ServeCoopClientCampaignStart(MapShown && MapStartUsable(runtime));
 	SynchronizeMapTeam(runtime, campaign);
 	// Stock's militia come from the server's map record (M1b), once it is known for the session.
 	MapMilitiaKnown = MapShown && runtime.campaignMap(MapMilitiaReplica) && MapMilitiaReplica.available &&
@@ -5240,6 +5257,8 @@ void HandleMapTime(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 		CancelMapPlot();
 		return;
 	}
+	// Before the first landing letting time run is what lands the team, as in stock.
+	if (PressCoopClientMapStart(control, MapStartUsable(runtime))) return;
 	MapTime.dropStop();
 	if (localLeader && MapOrderPending(runtime))
 	{
@@ -5270,6 +5289,17 @@ void SendKeptMapStop(FullEngineCoopClientRuntime& runtime) noexcept
 	LastSendResult = runtime.requestCampaignTime(*request);
 	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
 	LastSendWorldGeneration = 0;
+}
+
+// Every frame until it has happened: stock begins a campaign at the laptop.
+void OpenMapStartLaptop(FullEngineCoopClientRuntime& runtime) noexcept
+{
+	CoopSession::CoopCampaignStatus campaign;
+	bool localLeader = false;
+	if (!CoopClientMapStart().wantsLaptop() || !MapStartUsable(runtime) || !runtime.campaignStatus(campaign, localLeader))
+		return;
+	HandleMapExit(runtime, FullEngineCoopClientMapPanelHit::Laptop, campaign);
+	if (CampaignHireInput.open()) CoopClientMapStartLaptopOpened();
 }
 
 // Every frame: a hire the server refused only because something else had changed.
@@ -5727,7 +5757,7 @@ const std::vector<MapMessageRow>& MapMessageRows(const CoopSession::CoopMessageH
 {
 	const std::int32_t width = FullEngineCoopClientMapPanelMessageWidth();
 	const std::uint64_t session = history ? history->sessionEpoch() : 0;
-	const std::uint64_t last = history ? history->lastSequence() : 0;
+	const std::uint64_t last = history ? history->changes() : 0;
 	const std::size_t lines = history ? history->size() : 0;
 	if (session == MapMessageRowSession && last == MapMessageRowLast && lines == MapMessageRowLines &&
 		width == MapMessageRowWidth)
@@ -5872,14 +5902,14 @@ FullEngineCoopClientMapPanelView MapPanelView(const FullEngineCoopClientRuntime&
 	view.playerPaused = campaign.playerPaused;
 	view.speedText = FullEngineCoopClientMapTime::speedText(campaign);
 	view.speedWhite = FullEngineCoopClientMapTime::speedTextWhite(campaign, FullEngineCoopClientMessageClock());
-	view.fasterEnabled = FullEngineCoopClientMapTime::fasterEnabled(campaign, allowed);
-	view.slowerEnabled = FullEngineCoopClientMapTime::slowerEnabled(campaign, allowed);
+	view.fasterEnabled = FullEngineCoopClientMapTime::fasterEnabled(campaign, allowed) || CoopClientMapStart().fasterEnabled();
+	view.slowerEnabled = FullEngineCoopClientMapTime::slowerEnabled(campaign, allowed) || CoopClientMapStart().slowerEnabled();
 	view.fasterPressed = MapPanelPressed == FullEngineCoopClientMapPanelHit::Faster;
 	view.slowerPressed = MapPanelPressed == FullEngineCoopClientMapPanelHit::Slower;
 	// The message list (S3d): the history's rows from the list's top row.
 	const CoopSession::CoopMessageHistory* history = runtime.messageHistory();
 	const std::vector<MapMessageRow>& rows = MapMessageRows(history);
-	MapMessages.observe(history ? history->sessionEpoch() : 0, history ? history->lastSequence() : 0, rows.size(),
+	MapMessages.observe(history ? history->sessionEpoch() : 0, history ? history->changes() : 0, rows.size(),
 		FullEngineCoopClientMapPanelMessageShown());
 	view.messageCount = std::min(MapMessages.count(), view.messages.size());
 	for (std::size_t index = 0; index < view.messageCount; ++index)
@@ -6219,6 +6249,8 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	RenderMapNotice(haveCampaign ? &campaign : nullptr);
 	RenderMapTimeLead();
 	RenderMapTravelRefusal();
+	RenderCoopClientMapStart({pMapScreenJustStartedHelpText[0], pMessageStrings[MSG_OK], pMessageStrings[MSG_YES],
+		pMessageStrings[MSG_NO]});
 	// Stock's "Game Paused" box over everything (S5c), except a box on the
 	// time controls (S5d), until it is answered, and a campaign decision's box
 	// (11.25).
@@ -7207,6 +7239,7 @@ void HandleFullEngineCoopClientInput() noexcept
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
 		SendKeptMapStop(runtime);
+		OpenMapStartLaptop(runtime);
 		RepeatRefusedHire(runtime);
 		InputAtom event;
 		while (DequeueEvent(&event))
@@ -7236,6 +7269,7 @@ void HandleFullEngineCoopClientInput() noexcept
 			// Stock's boxes on the time controls (S5d) take every key and click too.
 			if (HandleMapTimeLeadInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;
 			if (HandleMapTravelRefusalInput(event)) continue;
+			if (HandleCoopClientMapStartInput(event)) continue;
 			// Stock's paused game (S5c): the time leader's keys and clicks only unpause.
 			if (HandleMapPausedInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;
 			if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
@@ -7306,7 +7340,10 @@ void HandleFullEngineCoopClientInput() noexcept
 				const bool control = hit == Hit::Faster || hit == Hit::Slower || hit == Hit::Speed || hit == Hit::Clock;
 				// Stock's exit buttons (S3e) press and act the same way.
 				const std::size_t exit = MapExitIndex(hit);
-				if (event.usEvent == LEFT_BUTTON_DOWN && control && haveCampaign && localLeader)
+				// Before the first landing either player says with them when to land.
+				const bool start = control && hit != Hit::Clock && CoopClientMapStart().choosing();
+				if (event.usEvent == LEFT_BUTTON_DOWN && start) MapPanelPressed = hit;
+				else if (event.usEvent == LEFT_BUTTON_DOWN && control && haveCampaign && localLeader)
 				{
 					// While plotting, a press on a compression control only cancels
 					// the plot (stock's CommonTimeCompressionChecks); the clock's
@@ -7393,6 +7430,7 @@ void HandleFullEngineCoopClientInput() noexcept
 				PressMapFilter(filterKey);
 				continue;
 			}
+			if (MapPanelShown && !CampaignHireInput.open() && HandleCoopClientSettingsKey(event)) continue;
 			// The stock strategic map's route plot (S1): left clicks plot and
 			// confirm; a right click or Esc cancels.
 			if (event.usEvent == LEFT_BUTTON_UP || event.usEvent == RIGHT_BUTTON_UP)

@@ -114,6 +114,11 @@ public:
 	// lent merc moves its lend. False (nothing changed) when `from` does not
 	// control it this way or `to` is `from`.
 	bool handOver(const TacticalEntityId& actor, const PeerIdentity& from, const PeerIdentity& to) noexcept;
+	// Whoever hires a merc owns them. The hire also seats that player: they have
+	// mercs of their own, so their first deal takes no share of another player's.
+	// Only somebody who hired nobody still gets one. False when it is no merc or
+	// no player, or there is no room; the merc is then dealt like any other.
+	bool claim(const TacticalEntityId& actor, const PeerIdentity& owner) noexcept;
 	// The recorded owner (not a per-world lend), or nullptr.
 	const PeerIdentity* ownerOf(const TacticalEntityId& actor) const noexcept;
 	std::size_t ownerCount() const noexcept { return ownerCount_; }

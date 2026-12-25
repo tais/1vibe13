@@ -176,6 +176,21 @@ bool CoopActorOwnershipLedger::handOver(const TacticalEntityId& actor, const Pee
 	return false;
 }
 
+bool CoopActorOwnershipLedger::claim(const TacticalEntityId& actor, const PeerIdentity& owner) noexcept
+{
+	if (!actor.valid() || owner == PeerIdentity{}) return false;
+	std::size_t at = 0;
+	while (at < ownerCount_ && owners_[at].actor != actor) ++at;
+	if (at == owners_.size()) return false;
+	const auto seatedEnd = seated_.begin() + seatedCount_;
+	const bool seated = std::find(seated_.begin(), seatedEnd, owner) != seatedEnd;
+	if (!seated && seatedCount_ == seated_.size()) return false;
+	owners_[at] = {actor, owner};
+	if (at == ownerCount_) ++ownerCount_;
+	if (!seated) seated_[seatedCount_++] = owner;
+	return true;
+}
+
 const PeerIdentity* CoopActorOwnershipLedger::ownerOf(const TacticalEntityId& actor) const noexcept
 {
 	for (std::size_t i = 0; i < ownerCount_; ++i)

@@ -209,13 +209,19 @@ public:
 			const std::uint64_t sequence = log.firstSequence + i;
 			if (sequence <= lastSequence_) continue;
 			if (lastSequence_ && sequence > lastSequence_ + 1) missed_ += sequence - lastSequence_ - 1;
-			if (size_ == CoopMessageHistoryLines) { start_ = (start_ + 1) % CoopMessageHistoryLines; --size_; }
-			entries_[(start_ + size_) % CoopMessageHistoryLines] = {sequence, now, log.lines[i]};
-			++size_;
+			keep({sequence, now, log.lines[i]});
 			lastSequence_ = sequence;
 			++added;
 		}
 		return added;
+	}
+	// A line stock prints for one player's own key (V: the campaign's settings). It
+	// stands among the server's lines where it was printed, without a number of theirs.
+	bool addOwn(const CoopMessageLine& line, std::uint64_t now) noexcept
+	{
+		if (!ValidCoopMessageLine(line)) return false;
+		keep({0, now, line});
+		return true;
 	}
 	std::size_t size() const noexcept { return size_; }
 	// 0 is the oldest held line; index must be below size().
@@ -226,13 +232,23 @@ public:
 	std::uint64_t sessionEpoch() const noexcept { return epoch_; }
 	std::uint64_t lastSequence() const noexcept { return lastSequence_; }
 	std::uint64_t missed() const noexcept { return missed_; }
+	// Goes up with every line kept, the player's own included.
+	std::uint64_t changes() const noexcept { return changes_; }
 private:
+	void keep(const CoopMessageHistoryEntry& entry) noexcept
+	{
+		if (size_ == CoopMessageHistoryLines) { start_ = (start_ + 1) % CoopMessageHistoryLines; --size_; }
+		entries_[(start_ + size_) % CoopMessageHistoryLines] = entry;
+		++size_;
+		++changes_;
+	}
 	std::array<CoopMessageHistoryEntry, CoopMessageHistoryLines> entries_{};
 	std::size_t start_ = 0;
 	std::size_t size_ = 0;
 	std::uint64_t epoch_ = 0;
 	std::uint64_t lastSequence_ = 0;
 	std::uint64_t missed_ = 0;
+	std::uint64_t changes_ = 0;
 };
 }
 #endif

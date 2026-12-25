@@ -1339,6 +1339,11 @@ const CoopSession::CoopMessageHistory* FullEngineCoopClientRuntime::messageHisto
 	return impl_ ? &impl_->messageHistory : nullptr;
 }
 
+bool FullEngineCoopClientRuntime::addOwnMessage(const CoopSession::CoopMessageLine& line) noexcept
+{
+	return impl_ && impl_->messageHistory.addOwn(line, FullEngineCoopClientMessageClock());
+}
+
 bool FullEngineCoopClientRuntime::addLocalMessage(const CoopSession::CoopMessageLine& line) noexcept
 {
 	return impl_ && impl_->localMessages.add(line, FullEngineCoopClientMessageClock());

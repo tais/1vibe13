@@ -19,6 +19,7 @@
 	#include "Tactical Save.h"
 	#include "Interface.h"
 	#include "GameSettings.h"
+	#include "CampaignFeatures.h"
 	#include "GameContext.h"
 	#include "DedicatedCoopRuntime.h"
 	#include "DedicatedCoopSurrender.h"
@@ -377,6 +378,7 @@ void ShutdownGame(void)
 	}
 
 	//Save the general save game settings to disk
+	ReturnPlayersOwnFeatures();	// a co-op campaign's zombies are not the player's
 	SaveGameSettings();
 	SaveFeatureFlags();
 

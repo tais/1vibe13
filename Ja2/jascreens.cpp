@@ -37,6 +37,7 @@
 #include "Text.h"
 #include "INIReader.h"
 #include "SoldierRepository.h"
+#include "DedicatedCoopCampaignStart.h"
 #include "DedicatedCoopRuntime.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
 #include "FullEngineCoopClientScreen.h"
@@ -481,7 +482,7 @@ UINT32 InitScreenHandle(void)
 				// explicitly; leaving the zero-initialized difficulty would make
 				// installed strategic/Lua initialization index outside 1..4.
 				InitGameOptions();
-				if (!InitNewGame(FALSE))
+				if (!ChooseDedicatedCoopCampaignOptions() || !InitNewGame(FALSE))
 				{
 					extern BOOLEAN gfDedicatedServerProcessFailed;
 					gfDedicatedServerProcessFailed = TRUE;

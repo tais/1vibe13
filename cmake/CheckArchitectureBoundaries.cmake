@@ -4365,8 +4365,9 @@ require_ordered_fragments(dedicated_live_mission_classification_slice
   "!evidence.noWorldSector || !evidence.tacticalWorldUnloaded"
   "evidence.gameJustStarted || evidence.initialWorldTime"
   "DedicatedCoopStarterCampaignState::UntouchedInitial"
-  "evidence.validPreparedMercs == DedicatedCoopStarterRosterSize"
-  "evidence.matchedPreparedEvents == DedicatedCoopStarterRosterSize"
+  "evidence.validPreparedMercs == evidence.activePlayerMercs"
+  "evidence.delayedHiringEvents == evidence.activePlayerMercs"
+  "evidence.matchedPreparedEvents == evidence.activePlayerMercs"
   "DedicatedCoopStarterCampaignState::PreparedInitial"
   "evidence.activePlayerMercs != 0"
   "evidence.validEstablishedMercs != 0"
@@ -7773,7 +7774,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen must list the message history in the map panel, wrapped at the list's width, from the list's own top row"
   "const std::int32_t width = FullEngineCoopClientMapPanelMessageWidth();"
   "FullEngineCoopClientWrapCount(text.c_str() + begin, text.size() - begin, width, measure)"
-  "MapMessages.observe(history ? history->sessionEpoch() : 0, history ? history->lastSequence() : 0, rows.size(),"
+  "MapMessages.observe(history ? history->sessionEpoch() : 0, history ? history->changes() : 0, rows.size(),"
   "view.messages[index] = {rows[MapMessages.first() + index].text.c_str(), rows[MapMessages.first() + index].color};")
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen must work the map's message list the stock ways: the wheel, the arrows on release and held, the keys"
@@ -8508,7 +8509,7 @@ require_ordered_fragments(coop_map_battle_model_source
   "request.action = yes ? Action::AcceptReinforcements : Action::DeclineReinforcements;")
 require_ordered_fragments(coop_map_battle_screen_source
   "The co-op Screen must ask the reinforcement question in stock's YES/NO box, in stock's text, and send only the box's answer"
-  "if (!MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown && !MapTimeLead.shown() && !MapTravelRefusal.shown())"
+  "if (!MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown && !MapTimeLead.shown() && !MapTravelRefusal.shown() &&" "CoopClientMapStart().box() == FullEngineCoopClientMapStart::Box::None)"
   "RenderFullEngineCoopClientMapAssignMessage(nullptr);"
   "GetSectorIDString(static_cast<INT16>(campaign->arrival.x), static_cast<INT16>(campaign->arrival.y), 0, sector, FALSE);"
   "swprintf(MapReinforcementText, gzCWStrings[0], sector);"
@@ -11992,6 +11993,8 @@ require_ordered_fragments(dedicated_live_runtime_pump_slice
 require_ordered_fragments(dedicated_live_runtime_pump_slice
   "Dedicated co-op starter resume/checkpoint/admission/launch ordering changed"
   "InspectDedicatedCoopStarterCampaign(&starterEvidence)"
+  "const bool starters = impl_->options.campaignOpening == DedicatedCoopCampaignOpening::Starters"
+  "const bool choosesFirstTeam = !starters &&"
   "DedicatedCoopStarterCampaignState::UntouchedInitial"
   "PrepareDedicatedCoopStarterMission()"
   "DedicatedCoopStarterCampaignState::PreparedInitial"
@@ -12007,9 +12010,11 @@ require_ordered_fragments(dedicated_live_runtime_pump_slice
   "StarterMissionState::WaitingForCampaignReadyPeer"
   "impl_->startAdmission()"
   "impl_->startCampaignSync()"
+  "impl_->firstTeamLands(now)"
   "impl_->campaignReadyPeerCount()"
   "impl_->starterPeerGatherDeadline = now + StarterPeerGatherGrace"
   "DedicatedCoopStarterLaunchReady(readyPeers, graceElapsed"
+  "const std::size_t firstTeam = CountDedicatedCoopFirstTeam()"
   "LaunchDedicatedCoopStarterMission()"
   "StarterMissionState::WaitingForControllableActor"
   "WaitingForEstablishedCampaignReadyPeer"
@@ -14245,6 +14250,7 @@ extract_brace_bounded_slice(dedicated_live_init_screen_slice
 require_ordered_fragments(dedicated_live_init_screen_create_slice
   "Dedicated new campaign no longer establishes canonical game options before installed-data initialization"
   "InitGameOptions()"
+  "ChooseDedicatedCoopCampaignOptions()"
   "InitNewGame(FALSE)"
   "SetLaptopExitScreen(MAP_SCREEN)"
   "SetPendingNewScreen(MAP_SCREEN)")
@@ -33247,10 +33253,11 @@ extract_bounded_slice(runtime_campaign_merc_hiring_code
 require_ordered_fragments(checked_aim_arrival
   "Checked AIM common arrival lost worldless/safe-time/output guards"
   "GameLifecycle::Running" "usesUnfinishedBusinessRules()"
-  "DidGameJustStart()" "IsJa2TacticalWorldLoaded()"
+  "IsJa2TacticalWorldLoaded()"
   "is_networked || is_client || is_server"
   "gsMercArriveSectorX < 1" "gsMercArriveSectorY > 16"
-  "clock.day !=" "arrival <= now"
+  "clock.day !=" "if (DidGameJustStart())" "iFirstArrivalDelay" "first <= now"
+  "arrivalOut =" "arrival <= now"
   "std::numeric_limits<std::uint32_t>::max() / NUM_SEC_IN_MIN"
   "arrivalOut =")
 extract_bounded_slice(runtime_campaign_merc_hiring_code

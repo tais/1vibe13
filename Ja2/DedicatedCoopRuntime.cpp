@@ -38,6 +38,7 @@
 #include "DedicatedCoopExitGrids.h"
 #include "DedicatedCoopRevealedRooms.h"
 #include "DedicatedCoopBook.h"
+#include "DedicatedCoopCampaignStart.h"
 #include "DedicatedCoopLamps.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopCampaignTeam.h"
@@ -1556,6 +1557,22 @@ struct DedicatedCoopRuntime::Impl
 			std::find(current.begin(), current.begin() + currentCount, peer) != current.begin() + currentCount;
 	}
 
+	// The first team is still being chosen. True once everybody who is here wants
+	// to land; the launch itself is the one the four starters always had.
+	bool firstTeamLands(Clock::time_point now)
+	{
+		if (starterMission != StarterMissionState::StrategicIdle || !DedicatedCoopChoosesFirstTeam())
+		{
+			EndDedicatedCoopCampaignStart();
+			return false;
+		}
+		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
+		const std::size_t count = tactical->server.campaignReadyPeers(ready);
+		ObserveDedicatedCoopCampaignStart(std::vector<CoopSession::PeerIdentity>(ready.begin(), ready.begin() + count), CountDedicatedCoopFirstTeam(),
+			static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count()));
+		return count != 0 && worldlessStrategicTimeControl() && !selfRetirementActive && DedicatedCoopFirstTeamLands();
+	}
+
 	void pauseStrategicTimeWithoutLeader() noexcept
 	{
 		if (!worldlessStrategicTimeControl()) return;
@@ -2286,6 +2303,9 @@ struct DedicatedCoopRuntime::Impl
 				if (hired.code == DedicatedCoopAimHireCode::Applied)
 				{
 					result.outcome = Outcome::Applied; result.actor = hired.actor; result.chargedTotal = hired.chargedTotal;
+					// Your own hire is your merc, and whoever still hires is not ready to land.
+					(void)actorOwnership.claim(hired.actor, message.peerIdentity);
+					DedicatedCoopFirstTeamHired(message.peerIdentity);
 				}
 				else
 				{
@@ -4249,12 +4269,19 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			? DedicatedCoopStarterCampaignState::EstablishedCold
 			: InspectDedicatedCoopStarterCampaign(&starterEvidence);
 		bool rosterCheckpointRequired = false;
+		// As stock starts: nobody is hired and nobody has landed. The players choose
+		// their first team at the laptop, on the paused map (DedicatedCoopCampaignStart).
+		// The test programs' campaign hires its four mercs by itself and lands.
+		const bool starters = impl_->options.campaignOpening == DedicatedCoopCampaignOpening::Starters;
+		const bool choosesFirstTeam = !starters &&
+			(starterState == DedicatedCoopStarterCampaignState::UntouchedInitial ||
+			 starterState == DedicatedCoopStarterCampaignState::PreparedInitial);
 		if (starterState ==
 			DedicatedCoopStarterCampaignState::UntouchedInitial)
 		{
-			const DedicatedCoopMissionPreparationResult mission =
-				PrepareDedicatedCoopStarterMission();
-			if (!mission)
+			const DedicatedCoopMissionPreparationResult mission = starters ?
+				PrepareDedicatedCoopStarterMission() : DedicatedCoopMissionPreparationResult{};
+			if (starters && !mission)
 			{
 				std::fprintf(stderr,
 					"[dedicated] starter mission preparation failed: %s\n",
@@ -4323,7 +4350,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		{
 			return;
 		}
-		if (DedicatedCoopResumesPausedOnMap(starterState))
+		if (DedicatedCoopResumesPausedOnMap(starterState) || choosesFirstTeam)
 		{
 			// A loaded checkpoint can retain an active compression rate. A
 			// traveling or wounded roster awaits an explicit time-leader request;
@@ -4332,7 +4359,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			PauseGame();
 		}
 		impl_->starterMission = restoredBattle ? StarterMissionState::WaitingForRestoredBattlePeer :
-			DedicatedCoopResumesPausedOnMap(starterState)
+			DedicatedCoopResumesPausedOnMap(starterState) || choosesFirstTeam
 			? StarterMissionState::StrategicIdle
 			: (starterState == DedicatedCoopStarterCampaignState::EstablishedCold
 				? StarterMissionState::WaitingForEstablishedCampaignReadyPeer
@@ -4626,7 +4653,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		!(impl_->starterMission == StarterMissionState::PeacefulTactical && impl_->returnToMapRequested))
 		return;
 	const Clock::time_point now = Clock::now();
-	if (impl_->starterMission ==
+	const bool firstTeamLands = impl_->firstTeamLands(now);
+	if (firstTeamLands || impl_->starterMission ==
 		StarterMissionState::WaitingForCampaignReadyPeer)
 	{
 		const std::size_t readyPeers = impl_->campaignReadyPeerCount();
@@ -4638,7 +4666,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		}
 		if (impl_->starterPeerGatherDeadline == Clock::time_point{})
 			impl_->starterPeerGatherDeadline = now + StarterPeerGatherGrace;
-		const bool graceElapsed =
+		// The players themselves said when, so nobody is waited for.
+		const bool graceElapsed = firstTeamLands ||
 			now >= impl_->starterPeerGatherDeadline;
 		if (DedicatedCoopStarterLaunchReady(readyPeers, graceElapsed,
 				IsDedicatedCoopStarterMissionMapReady()))
@@ -4662,6 +4691,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 				beforeLaunch.inTransitActors,
 				beforeLaunch.queuedHelicopterActors);
 			std::fflush(stdout);
+			const std::size_t firstTeam = CountDedicatedCoopFirstTeam();
 			const DedicatedCoopMissionBootstrapError launched =
 				LaunchDedicatedCoopStarterMission();
 			if (launched != DedicatedCoopMissionBootstrapError::None)
@@ -4699,8 +4729,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			std::fflush(stdout);
 			impl_->starterMission =
 				StarterMissionState::WaitingForControllableActor;
-			impl_->minimumControllableActors =
-				DedicatedCoopStarterRosterSize;
+			EndDedicatedCoopCampaignStart();
+			impl_->minimumControllableActors = firstTeam;
 			impl_->postCombatReturnArmed = true;
 			impl_->starterActorArrivalDeadline =
 				now + StarterActorArrivalTimeout;

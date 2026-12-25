@@ -1,5 +1,6 @@
 #include "CoopClientBook.h"
 
+#include "CoopClientCampaignStart.h"
 #include "FullEngineCoopClientRuntime.h"
 
 #include <algorithm>
@@ -10,6 +11,7 @@ using CoopSession::CoopBookOutcome;
 const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 {
 	static const std::vector<CoopClientBookAnswerRow> rows{
+		{CoopSession::CoopBookChapter::CampaignStart, TakeCoopClientCampaignStartAnswer},
 	};
 	return rows;
 }
