@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientPresentationRuntime.h"
 
+#include "CoopClientPlacement.h"
 #include "FullEngineCoopClientPresentationActorProxyBank.h"
 #include "FullEngineCoopClientPresentationClickResolver.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -172,6 +173,7 @@ public:
 		const TacticalWorldSnapshot& snapshot) noexcept override
 	{
 		lastFailureDetail_ = "none";
+		LeaveCoopClientPlacement(); // it may still have this map loaded for its picture
 		const auto result = geometry_.load(mapPlan, snapshot.lighting());
 		if (result !=
 			FullEngineCoopClientPresentationStaticGeometryResult::Success)

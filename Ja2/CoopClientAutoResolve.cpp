@@ -3,10 +3,11 @@
 #include "Animation Data.h"
 #include "Auto Resolve Internal.h"
 #include "CoopClientBook.h"
+#include "CoopClientWindowParts.h"
 #include "Font Control.h"
-#include "FullEngineCoopClientMapAssignPanel.h"
 #include "FullEngineCoopClientRuntime.h"
 #include "input.h"
+#include "Isometric Utils.h"
 #include "local.h"
 #include "MemMan.h"
 #include "mousesystem.h"
@@ -38,9 +39,8 @@ using namespace CoopAutoResolveWindow;
 namespace
 {
 using Kind = CoopAutoResolveKind;
-using Rect = CoopClientAutoResolveDrawn::Rect;
+using Rect = CoopClientRect;
 
-constexpr std::uint64_t HelpDelayMilliseconds = 600; // gsFastHelpDelay
 // Of the sound sets there are (TacticalActorBattleSounds.cpp).
 constexpr std::uint8_t VoiceSets = 8;
 
@@ -77,8 +77,7 @@ CoopAutoResolveSoundReader sounds;
 // This battle's window was open already: no second opening after a lost connection.
 std::uint64_t lastFight = 0;
 // Stock's OK box over the window.
-std::wstring box;
-std::int32_t boxPressed = -1;
+CoopClientOkBox box;
 CoopClientAutoResolveDrawn drawn;
 
 UINT32 CellFlags(Kind kind) noexcept
@@ -166,8 +165,7 @@ void Close() noexcept
 	gfAutoResolveWatched = false;
 	SetEnemyEncounterCode(window.encounterBefore);
 	window = {};
-	box.clear();
-	boxPressed = -1;
+	box.close();
 	drawn = {};
 }
 
@@ -327,60 +325,28 @@ bool ReadPage(std::uint8_t number, Page& page, bool (*read)(CoopBookReader&, Pag
 	return read(reader, page);
 }
 
-bool Inside(const Rect& rect, std::int32_t x, std::int32_t y) noexcept
-{
-	return rect.width > 0 && x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
-}
-
-// QuickCreateButton's area: from its place, as large as its picture.
 Rect ButtonRect(std::size_t button) noexcept
 {
-	Rect rect;
 	HVOBJECT picture = nullptr;
-	if (!window.haveButtons || !GetVideoObject(&picture, window.buttonPicture) || !picture || !picture->pETRLEObject) return rect;
+	if (!window.haveButtons || !GetVideoObject(&picture, window.buttonPicture)) return {};
 	const ButtonPlace& place = Places[button];
-	rect.x = gpAR->sCenterStartX + place.x;
-	rect.y = iScreenHeightOffset + place.y + gpAR->bVerticalOffset;
-	for (const std::uint16_t frame : {place.up, place.down})
-	{
-		if (frame >= picture->usNumberOfObjects) return {};
-		const ETRLEObject& part = picture->pETRLEObject[frame];
-		rect.width = (std::max)(rect.width, static_cast<std::int32_t>(part.usWidth + part.sOffsetX) + 1);
-		rect.height = (std::max)(rect.height, static_cast<std::int32_t>(part.usHeight + part.sOffsetY) + 1);
-	}
-	return rect;
+	return CoopClientButtonRect(picture, place.up, place.down, gpAR->sCenterStartX + place.x,
+		iScreenHeightOffset + place.y + gpAR->bVerticalOffset);
 }
 
 std::size_t ButtonAt(std::int32_t x, std::int32_t y) noexcept
 {
 	const ButtonStates states = ButtonsOf(window.fight, window.state);
 	for (std::size_t i = 0; i < Buttons; ++i)
-		if (states[i].shown && Inside(ButtonRect(i), x, y)) return i;
+		if (states[i].shown && ButtonRect(i).has(x, y)) return i;
 	return Buttons;
 }
 
 INT32 MercAt(std::int32_t x, std::int32_t y) noexcept
 {
 	for (INT32 i = 0; i < gpAR->ubMercs; ++i)
-		if (Inside({gpMercs[i].xp, gpMercs[i].yp, 51, 45}, x, y)) return i;
+		if (Rect{gpMercs[i].xp, gpMercs[i].yp, 51, 45}.has(x, y)) return i;
 	return -1;
-}
-
-// Stock's shade over a disabled button with a label, and its hatch over one without.
-void Dim(const Rect& rect, bool hatch) noexcept
-{
-	UINT32 pitch = 0;
-	UINT8* const buffer = LockVideoSurface(FRAME_BUFFER, &pitch);
-	if (!buffer) return;
-	SetClippingRegionAndImageWidth(pitch, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
-	SGPRect clip;
-	clip.iLeft = rect.x;
-	clip.iTop = rect.y;
-	clip.iRight = rect.x + rect.width - 2;
-	clip.iBottom = rect.y + rect.height - 2;
-	if (hatch) Blt16BPPBufferHatchRect(reinterpret_cast<PIXEL*>(buffer), pitch, &clip);
-	else Blt16BPPBufferShadowRect(reinterpret_cast<PIXEL*>(buffer), pitch, &clip);
-	UnLockVideoSurface(FRAME_BUFFER);
 }
 
 void DrawButtons() noexcept
@@ -398,20 +364,8 @@ void DrawButtons() noexcept
 		const bool held = states[i].enabled && window.pressed == i;
 		const bool down = held || states[i].down;
 		BltVideoObject(FRAME_BUFFER, picture, down ? Places[i].down : Places[i].up, rect.x, rect.y, VO_BLT_SRCTRANSPARENCY, nullptr);
-		if (STR16 const word = AutoResolveWord(Places[i].word); word && word[0])
-		{
-			// DrawTextOnButton: centred, and one further while the button is down.
-			const std::int32_t width = rect.width - 1, height = rect.height - 1, shift = down ? 1 : 0;
-			SetFontDestBuffer(FRAME_BUFFER, rect.x + 3, rect.y + 2, rect.x + width - 3, rect.y + height - 2, FALSE);
-			SetFont(BLOCKFONT2);
-			SetFontBackground(FONT_MCOLOR_BLACK);
-			SetFontForeground(169);
-			SetFontShadow(FONT_NEARBLACK);
-			mprintf(rect.x + 3 + (width - 6 - StringPixLength(word, BLOCKFONT2)) / 2 + shift,
-				rect.y + 2 + (height - GetFontHeight(BLOCKFONT2)) / 2 - 1 + shift, L"%s", word);
-			SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
-		}
-		if (!states[i].enabled) Dim(rect, Places[i].word == AR_WORD_NONE);
+		DrawCoopClientButtonText(rect, AutoResolveWord(Places[i].word), BLOCKFONT2, 169, FONT_NEARBLACK, down);
+		if (!states[i].enabled) DimCoopClientButton(rect, Places[i].word == AR_WORD_NONE);
 	}
 }
 
@@ -420,7 +374,7 @@ void DrawHelp(std::uint64_t now) noexcept
 {
 	const std::size_t over = ButtonAt(gusMouseXPos, gusMouseYPos);
 	if (over != window.helpButton) { window.helpButton = over; window.helpSince = now; }
-	if (over != static_cast<std::size_t>(Button::Bandage) || now - window.helpSince < HelpDelayMilliseconds) return;
+	if (over != static_cast<std::size_t>(Button::Bandage) || now - window.helpSince < CoopClientHelpDelayMilliseconds) return;
 	AUTORESOLVE_WORD word = AR_WORD_NONE;
 	switch (window.state.bandage)
 	{
@@ -430,21 +384,13 @@ void DrawHelp(std::uint64_t now) noexcept
 		case CoopAutoResolveBandage::NoKit: word = AR_WORD_NO_KIT; break;
 		case CoopAutoResolveBandage::Allowed: word = AR_WORD_BANDAGE; break;
 	}
-	const Rect rect = ButtonRect(over);
-	MOUSE_REGION region{};
-	region.uiFlags = MSYS_FASTHELP | MSYS_GOT_BACKGROUND;
-	region.RegionTopLeftX = static_cast<INT16>(rect.x);
-	region.RegionTopLeftY = static_cast<INT16>(rect.y);
-	region.RegionBottomRightX = static_cast<INT16>(rect.x + rect.width - 1);
-	region.RegionBottomRightY = static_cast<INT16>(rect.y + rect.height - 1);
-	region.FastHelpText = AutoResolveWord(word);
-	if (region.FastHelpText) DisplayFastHelp(&region);
+	DrawCoopClientHelp(ButtonRect(over), AutoResolveWord(word));
 }
 
 void DrawWindow(std::uint64_t now) noexcept
 {
 	const bool fighting = window.state.status == CoopAutoResolveStatus::Fighting && !window.state.surrenderOffered;
-	const INT32 over = fighting && box.empty() ? MercAt(gusMouseXPos, gusMouseYPos) : -1;
+	const INT32 over = fighting && !box.open() ? MercAt(gusMouseXPos, gusMouseYPos) : -1;
 	for (INT32 i = 0; i < gpAR->ubMercs; ++i)
 	{
 		gpMercs[i].uiFlags &= ~CELL_SHOWRETREATTEXT;
@@ -517,19 +463,6 @@ bool Send(CoopAutoResolveOrder order, bool yes = false, const CoopAutoResolveMer
 	}
 	catch (...) { return false; }
 }
-
-void DrawBox() noexcept
-{
-	if (box.empty()) return;
-	FullEngineCoopClientMapAssignMessageView message;
-	message.text = box.c_str();
-	message.ok = AutoResolveWord(AR_WORD_OK);
-	message.pressed = boxPressed;
-	message.wholeScreen = true;
-	RenderFullEngineCoopClientMapAssignMessage(&message);
-	drawn.box = GetFullEngineCoopClientMapAssignDrawn().message;
-	if (!drawn.box) box.clear(); // nor a box nobody can see
-}
 }
 
 bool CoopAutoResolveOffered(const CoopCampaignStatus& battle) noexcept
@@ -593,19 +526,7 @@ void HandleCoopClientAutoResolveInput(const InputAtom& event) noexcept
 	if (!window.open) return;
 	const std::uint16_t kind = event.usEvent;
 	const auto x = static_cast<std::int32_t>(_EvMouseX(&event)), y = static_cast<std::int32_t>(_EvMouseY(&event));
-	if (!box.empty())
-	{
-		bool ok = kind == KEY_DOWN &&
-			(event.usParam == ENTER || event.usParam == ESC || event.usParam == 'n' || event.usParam == 'o');
-		if (kind == LEFT_BUTTON_DOWN) boxPressed = FullEngineCoopClientMapAssignMessageButtonAt(x, y);
-		else if (kind == LEFT_BUTTON_UP)
-		{
-			ok = boxPressed >= 0 && boxPressed == FullEngineCoopClientMapAssignMessageButtonAt(x, y);
-			boxPressed = -1;
-		}
-		if (ok) box.clear();
-		return;
-	}
+	if (box.open()) { box.handle(event); return; }
 	if (window.haveSurfaces) return; // it is still opening
 	const bool fighting = window.state.status == CoopAutoResolveStatus::Fighting && !window.state.surrenderOffered;
 	if (kind == KEY_DOWN && event.usParam == SPACE && fighting)
@@ -616,7 +537,9 @@ void HandleCoopClientAutoResolveInput(const InputAtom& event) noexcept
 	if (kind == LEFT_BUTTON_DOWN)
 	{
 		const std::size_t button = ButtonAt(x, y);
-		window.pressed = button < Buttons && ButtonsOf(window.fight, window.state)[button].enabled ? button : Buttons;
+		const bool works = button < Buttons && ButtonsOf(window.fight, window.state)[button].enabled;
+		if (button < Buttons) PlayCoopClientButtonSound(true, works);
+		window.pressed = works ? button : Buttons;
 		window.pressedMerc = button < Buttons ? -1 : MercAt(x, y);
 		return;
 	}
@@ -625,6 +548,7 @@ void HandleCoopClientAutoResolveInput(const InputAtom& event) noexcept
 	const INT32 merc = window.pressedMerc;
 	window.pressed = Buttons;
 	window.pressedMerc = -1;
+	if (pressed < Buttons) PlayCoopClientButtonSound(false);
 	if (pressed < Buttons && ButtonAt(x, y) == pressed)
 		(void)Send(OrderOf(static_cast<Button>(pressed)), pressed == static_cast<std::size_t>(Button::Yes));
 	else if (merc >= 0 && fighting && MercAt(x, y) == merc)
@@ -647,8 +571,8 @@ void RenderCoopClientAutoResolve() noexcept
 	if (!DrawOpening(now))
 	{
 		DrawWindow(now);
-		if (box.empty()) DrawHelp(now);
-		DrawBox();
+		if (!box.open()) DrawHelp(now);
+		drawn.box = box.draw(AutoResolveWord(AR_WORD_OK));
 	}
 	SetFontShadow(FONT_MCOLOR_BLACK);
 	SetFontBackground(FONT_MCOLOR_BLACK);
@@ -661,12 +585,12 @@ bool TakeCoopClientAutoResolveAnswer(const CoopBookAnswer& answer)
 	{
 		if (answer.kind != CoopAutoResolveOrderKind(CoopAutoResolveOrder::Bandage) || !answer.detail) return true;
 		// AutoBandageMercs' box.
-		if (const STR16 text = AutoResolveWord(answer.detail == 1 ? AR_WORD_ALL_BANDAGED : AR_WORD_SOME_STILL_BLEED)) box = text;
+		if (const STR16 text = AutoResolveWord(answer.detail == 1 ? AR_WORD_ALL_BANDAGED : AR_WORD_SOME_STILL_BLEED)) box.text = text;
 		return true;
 	}
 	// The message list is behind the window. What is only too late shows itself.
 	if (answer.outcome == CoopBookOutcome::Stale && answer.text.empty()) return true;
-	if (const wchar_t* const text = CoopClientBookAnswerText(answer)) box = text;
+	if (const wchar_t* const text = CoopClientBookAnswerText(answer)) box.text = text;
 	return true;
 }
 

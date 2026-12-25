@@ -2,6 +2,7 @@
 #define COOP_CLIENT_AUTO_RESOLVE_H
 
 #include "CoopClientAutoResolveButtons.h"
+#include "CoopClientWindowParts.h"
 
 #include <Multiplayer/CoopCampaignStatus.h>
 
@@ -32,8 +33,7 @@ struct CoopClientAutoResolveDrawn
 {
 	bool shown = false;
 	std::uint64_t fight = 0;
-	struct Rect { std::int32_t x = 0, y = 0, width = 0, height = 0; };
-	std::array<Rect, CoopAutoResolveWindow::Buttons> buttons{};
+	std::array<CoopClientRect, CoopAutoResolveWindow::Buttons> buttons{};
 	CoopAutoResolveWindow::ButtonStates states{};
 	bool box = false;
 };

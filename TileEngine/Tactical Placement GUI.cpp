@@ -1,3 +1,7 @@
+#include <algorithm>
+#include <utility>
+#include <vector>
+
 #include "TacticalActorOrientation.h"
 #include "GameSettings.h"
 #include "Grid Direction.h"
@@ -2399,8 +2403,62 @@ void PickUpMercPiece(INT32 iPlacement)
 	PickUpNativeMercPiece(gMercPlacement[iPlacement]);
 }
 
+const wchar_t* TacticalPlacementWord(NativePlacementWord word) noexcept
+{
+	static_assert(STR_TP_CLEAR + static_cast<int>(NativePlacementWord::InvalidPlace) == STR_TP_INVALID_MESSAGE);
+	return word == NativePlacementWord::Ok ? pMessageStrings[MSG_OK] : gpStrategicString[STR_TP_CLEAR + static_cast<int>(word)];
+}
+
+static std::vector<NativePlacementWish> gHeadlessPlacementWishes;
+
+void WishHeadlessPreBattlePlacements(std::vector<NativePlacementWish> wishes) noexcept
+{
+	gHeadlessPlacementWishes = std::move(wishes);
+}
+
+bool ListHeadlessPreBattlePlacements(std::vector<NativePlacementMerc>& mercs)
+{
+	mercs.clear();
+	const bool ambush = GetEnemyEncounterCode() == ENEMY_AMBUSH_DEPLOYMENT_CODE;
+	for (SoldierID i = gTacticalStatus.Team[OUR_TEAM].bFirstID; i <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++i)
+	{
+		auto* actor = GetJa2SoldierRepository().resolve(i);
+		if (!IsNativePlacementMerc(actor)) continue;
+		// The same sides as InitializeNativePlacement finds.
+		UINT8 side = actor->deployment().strategicInsertionCode();
+		if (side == INSERTION_CODE_PRIMARY_EDGEINDEX || side == INSERTION_CODE_SECONDARY_EDGEINDEX)
+			side = static_cast<UINT8>(actor->deployment().strategicInsertionData());
+		if (ambush) side = INSERTION_CODE_CENTER;
+		else if (side == INSERTION_CODE_CENTER) continue;
+		else if (side > INSERTION_CODE_WEST) return false;
+		mercs.push_back({GetJa2TacticalEntityId(*actor), side});
+	}
+	return true;
+}
+
+// A click on the overhead map for one merc. False: nobody wished it, or there is no place.
+static bool PlaceNativeMercAsWished(NativeTacticalPlacement& placement, const std::vector<NativePlacementWish>& wishes, UINT8& lastValidICode)
+{
+	const auto wish = std::find_if(wishes.begin(), wishes.end(),
+		[&](const NativePlacementWish& candidate) { return candidate.merc == placement.actor(); });
+	if (wish == wishes.end() || TileIsOutOfBounds(wish->tile)) return false;
+	TacticalActor* const soldier = placement.soldier();
+	const UINT8 side = placement.ubStrategicInsertionCode;
+	BeginMapEdgepointSearch();
+	const INT32 tile = SearchForClosestPrimaryMapEdgepoint(wish->tile, placement.ubStrategicInsertionCode, lastValidICode, &placement.ubStrategicInsertionCode);
+	EndMapEdgepointSearch();
+	if (TileIsOutOfBounds(tile)) return false;
+	soldier->deployment().strategicInsertionData() = tile;
+	soldier->deployment().strategicInsertionCode() = INSERTION_CODE_GRIDNO;
+	if (PutDownNativeMercPiece(placement)) { lastValidICode = placement.ubStrategicInsertionCode; return true; }
+	placement.ubStrategicInsertionCode = side;
+	soldier->deployment().strategicInsertionCode() = side;
+	return false;
+}
+
 bool SpreadHeadlessPreBattleMercs()
 {
+	const std::vector<NativePlacementWish> wishes = std::exchange(gHeadlessPlacementWishes, {});
 	if (!IsHeadlessPreBattleEntryInProgress() || !IsHeadlessPreBattleActive() || !IsJa2TacticalWorldLoaded() ||
 		is_networked || gfTacticalPlacementGUIActive || gfEnterTacticalPlacementGUI || gMercPlacement) return false;
 	std::array<NativeTacticalPlacement, MAX_NUM_SOLDIERS> placements{};
@@ -2425,6 +2483,7 @@ bool SpreadHeadlessPreBattleMercs()
 	bool success = true;
 	for (std::size_t i = 0; i < count; ++i)
 	{
+		if (PlaceNativeMercAsWished(placements[i], wishes, lastValidICode)) continue;
 		ChooseNativeRandomEdgepoint(placements[i], lastValidICode);
 		if (!PutDownNativeMercPiece(placements[i])) { success = false; break; }
 	}

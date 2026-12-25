@@ -169,6 +169,13 @@ target_include_directories(coop_auto_resolve_tests PRIVATE
 target_compile_features(coop_auto_resolve_tests PRIVATE cxx_std_20)
 add_test(NAME coop_auto_resolve COMMAND coop_auto_resolve_tests)
 
+add_executable(coop_placement_tests coop_placement_tests.cpp)
+target_include_directories(coop_placement_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_placement_tests PRIVATE cxx_std_20)
+add_test(NAME coop_placement COMMAND coop_placement_tests)
+
 add_executable(coop_tactical_preview_tests coop_tactical_preview_tests.cpp)
 target_include_directories(coop_tactical_preview_tests PRIVATE
   ${CMAKE_SOURCE_DIR}

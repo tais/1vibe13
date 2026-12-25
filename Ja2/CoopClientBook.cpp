@@ -1,6 +1,7 @@
 #include "CoopClientBook.h"
 
 #include "CoopClientAutoResolve.h"
+#include "CoopClientPlacement.h"
 #include "FullEngineCoopClientRuntime.h"
 
 #include <algorithm>
@@ -12,6 +13,7 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 {
 	static const std::vector<CoopClientBookAnswerRow> rows{
 		{CoopSession::CoopBookChapter::AutoResolve, TakeCoopClientAutoResolveAnswer},
+		{CoopSession::CoopBookChapter::Placement, TakeCoopClientPlacementAnswer},
 	};
 	return rows;
 }

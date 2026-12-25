@@ -15,6 +15,9 @@
 #include "StrategicGroupHost.h"
 #include "Campaign Types.h"
 #include "strategicmap.h"
+#include "Map Screen Interface.h"
+#include "Map Screen Interface Map.h"
+#include "Queen Command.h"
 #include "strategic.h"
 #include "Strategic AI.h"
 #include "Animation Data.h"
@@ -34,10 +37,12 @@
 #include <Engine/Core/SimulationRandom.h>
 #include <Multiplayer/CoopAutoResolve.h>
 #include <vfs/Core/vfs_init.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 
 int iWindowedMode = 1;
@@ -84,7 +89,8 @@ TacticalActor& Merc(unsigned slot, INT8 health)
 	actor.assignment().current() = actor.assignment().previous() = NO_ASSIGNMENT;
 	auto& profile = gMercProfiles[actor.identity().profile()];
 	profile.bLife = health; profile.bLifeMax = 100; profile.ubFaceIndex = static_cast<UINT8>(40 + slot); profile.usVoiceIndex = 200 + slot;
-	std::swprintf(actor.identity().name(), SOLDIER_NAME_LENGTH, L"Merc%u", slot);
+	const std::wstring name = L"Merc" + std::to_wstring(slot);
+	std::copy_n(name.c_str(), name.size() + 1, actor.identity().name());
 	CHECK(AdoptJa2TacticalEntity(actor), "merc adopted");
 	CHECK(AddCharacterToSquad(&actor, static_cast<INT8>(FIRST_SQUAD + slot)), "merc joins a real squad");
 	return actor;

@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientScreen.h"
 #include "CoopClientAutoResolve.h"
+#include "CoopClientPlacement.h"
 #include "CoopClientBook.h"
 
 #include "FullEngineCoopClientController.h"
@@ -5126,6 +5127,12 @@ bool HandleMapBattleMouse(FullEngineCoopClientRuntime& runtime, const InputAtom&
 				if (enabled[pressed] && CoopAutoResolveOffered(*campaign)) BeginCoopAutoResolve(*campaign);
 				return true;
 			}
+			// Where stock lets the player place the squad, the sector waits for that.
+			if (static_cast<Battle::Button>(pressed) == Battle::Button::EnterSector && enabled[pressed] && campaign->arrival.nativePlacement)
+			{
+				BeginCoopPlacement(campaign->arrival.decision);
+				return true;
+			}
 			const auto request = Battle::Press(static_cast<Battle::Button>(pressed), campaign, inputs.usable, inputs.pending);
 			if (request)
 			{
@@ -6865,6 +6872,13 @@ bool RefreshFullEngineCoopClientCursor() noexcept
 {
 	try
 	{
+		if (const std::int32_t placing = CoopClientPlacementCursor();
+			placing >= 0 && SetPresentationCursorFromDatabase(static_cast<UINT32>(placing)))
+		{
+			LastCursorChoice = FullEngineCoopClientCursor::Normal;
+			LastCursorDecoration = {};
+			return true;
+		}
 		// The stock cursor for what a click would do; the plain arrow if that
 		// cursor cannot be drawn here.
 		const FullEngineCoopClientCursorInput input = CurrentCursorInput();
@@ -6919,6 +6933,7 @@ void HandleFullEngineCoopClientScreen() noexcept
 	{
 		RenderWaiting(runtime);
 		RenderCoopClientAutoResolve();
+		RenderCoopClientPlacement();
 		(void)RenderCampaignComplete(runtime);
 		RenderCampaignBox(false);
 		InvalidateScreen();
@@ -6926,6 +6941,7 @@ void HandleFullEngineCoopClientScreen() noexcept
 	}
 
 	LeaveMapForTactical(presentation.snapshot);
+	LeaveCoopClientPlacement();
 	FullEngineCoopClientControllerView view = ControllerView(presentation);
 	Controller.synchronize(view);
 	RenderPresentation(presentation, view);
@@ -7218,6 +7234,12 @@ void HandleFullEngineCoopClientInput() noexcept
 		{
 			RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 			for (InputAtom event; DequeueEvent(&event);) HandleCoopClientAutoResolveInput(event);
+			return;
+		}
+		if (ServeCoopClientPlacement())
+		{
+			RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+			for (InputAtom event; DequeueEvent(&event);) HandleCoopClientPlacementInput(event);
 			return;
 		}
 		Controller.synchronize(FullEngineCoopClientControllerView{});
