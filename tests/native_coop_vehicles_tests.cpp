@@ -71,9 +71,10 @@ using CoopSession::CoopVehicleQuestionKind;
 using CoopSession::CoopVehicleRefusal;
 using CoopSession::CoopVehicleSector;
 
-int failures = 0;
+int failures = 0, LastLine = 0;
 void Check(int line, bool passed, const char* what)
 {
+	LastLine = line;
 	if (passed) return;
 	++failures;
 	std::printf("FAIL %d: %s\n", line, what);
@@ -132,7 +133,8 @@ int OnTheRoad()
 	auto& body = Actor(4, HUMMER, 9, 1);
 	body.status().flags() |= SOLDIER_VEHICLE;
 	body.vehicleState().tacticalVehicleId() = static_cast<INT8>(hummer);
-	body.vitals().breath() = 73; body.vitals().health() = 60;
+	// A car keeps its fuel in hundredths of a percent, and shows it as breath.
+	body.vitals().breathReduction() = 7300; body.vitals().breath() = 73; body.vitals().health() = 60;
 	{
 		const auto page = Page();
 		const CoopVehicle* const seen = page->find(vehicle);
@@ -349,8 +351,45 @@ int Questions()
 }
 }
 
+// TEMPORARY: where it crashes on the build machine.
+#ifdef __linux__
+#include <csignal>
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <string>
+#include <unistd.h>
+static void Crashed(int)
+{
+	void* at[48];
+	const int count = backtrace(at, 48);
+	std::string command = "addr2line -f -C -p -e /proc/" + std::to_string(getpid()) + "/exe";
+	for (int frame = 0; frame < count; ++frame)
+	{
+		Dl_info info{};
+		if (!dladdr(at[frame], &info)) continue;
+		char text[32];
+		std::snprintf(text, sizeof(text), " %#zx", std::size_t(static_cast<char*>(at[frame]) - static_cast<char*>(info.dli_fbase)));
+		command += text;
+	}
+	std::printf("CRASH after line %d\n", LastLine);
+	(void)std::system(command.c_str());
+	_exit(3);
+}
+static void WatchCrashes()
+{
+	static char stack[1 << 16];
+	stack_t other{}; other.ss_sp = stack; other.ss_size = sizeof(stack);
+	sigaltstack(&other, nullptr);
+	struct sigaction action{}; action.sa_handler = Crashed; action.sa_flags = SA_ONSTACK;
+	sigaction(SIGSEGV, &action, nullptr);
+}
+#else
+static void WatchCrashes() {}
+#endif
+
 int main(int argc, char** argv)
 {
+	WatchCrashes();
 	const auto option = [=](const char* name) { return argc == 2 && std::strcmp(argv[1], name) == 0; };
 	const bool flight = option("--flight"), debt = option("--debt"), questions = option("--questions");
 	if (argc > 2 || (argc == 2 && !flight && !debt && !questions)) return 2;
