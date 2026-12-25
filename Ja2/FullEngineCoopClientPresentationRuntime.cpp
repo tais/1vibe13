@@ -11,6 +11,7 @@
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientScreen.h"
 #include "FullEngineCoopClientViewLevel.h"
+#include "CoopClientStockScreens.h"
 
 #include "GameSettings.h"
 #include "Interface.h"
@@ -1026,6 +1027,9 @@ bool SynchronizeFullEngineCoopClientPresentation() noexcept
 		return false;
 	composition.failedStateLatched = false;
 	composition.failureReported = false;
+	// Stock's laptop takes its mercs out of the soldier table it knows, before the sector's
+	// own table takes that one's place.
+	CloseCoopClientStockScreen();
 	composition.adapter.configureFocus(
 		view.assignedActors, view.assignedActorCount,
 		view.state.revision != composition.host.materializedRevision());

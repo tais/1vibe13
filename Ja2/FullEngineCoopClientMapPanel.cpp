@@ -28,7 +28,8 @@ namespace
 {
 enum class Load : std::uint8_t { NotTried, Ready, Failed };
 Load PanelLoad = Load::NotTried;
-UINT32 Panel = 0, Arrows = 0, Borders = 0;
+UINT32 Panel = 0, Arrows = 0, Borders = 0, Letter = 0;
+bool LetterLoaded = false;
 FullEngineCoopClientMapPanelDrawn Drawn;
 
 // Stock's time-compression arrow frames (LoadMapScreenInterfaceBottom's
@@ -91,6 +92,7 @@ bool LoadPanel()
 	// the panel's.
 	InitMapScreenInterfaceBottomCoords();
 	InitMapBorderButtonCoordinates();
+	LetterLoaded = LoadObject("INTERFACE\\newemail.sti", Letter);
 	return LoadObject(PanelFile(), Panel) && LoadObject("INTERFACE\\map_screen_bottom_arrows.sti", Arrows) &&
 		LoadObject("INTERFACE\\map_border_buttons.sti", Borders);
 }
@@ -428,6 +430,16 @@ void RenderFullEngineCoopClientMapPanel(const FullEngineCoopClientMapPanelView& 
 			Hatch(region);
 			exitHatched[exit] = true;
 		}
+	}
+	// Stock's letter (CheckForAndRenderNewMailOverlay): it goes down with the button and is
+	// hatched like it.
+	HVOBJECT letter = nullptr;
+	if (view.newMail && LetterLoaded && GetVideoObject(&letter, Letter))
+	{
+		const std::int32_t x = ExitOrigin(0).iX + 7, y = ExitOrigin(0).iY + 6;
+		const UINT16 down = exitFrames[0] == ExitPressed[0] ? 1 : 0;
+		BltVideoObject(FRAME_BUFFER, letter, down, x + 1 + down, y + 1 + down, VO_BLT_SRCTRANSPARENCY, nullptr);
+		if (!view.exitEnabled[0]) Hatch({x + 2, y + 1, 18, 10});
 	}
 
 	// The speed text between them (DisplayCompressMode), in a 33 x 13 box.

@@ -66,6 +66,8 @@ void ServeCoopClientBook(void (*tell)(const wchar_t* text)) noexcept
 	{
 		ServeCoopClientLaptopOrders();
 		CoopBookAnswer answer;
+		if (TakeUnheardCoopClientLaptopAnswer(answer))
+			if (const wchar_t* const text = CoopClientBookAnswerText(answer); text && tell) tell(text);
 		if (!GetFullEngineCoopClientRuntime().takeBookAnswer(answer)) return;
 		const auto& rows = CoopClientBookAnswers();
 		const auto row = std::find_if(rows.begin(), rows.end(), [&](const CoopClientBookAnswerRow& candidate) {

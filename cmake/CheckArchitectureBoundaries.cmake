@@ -14482,6 +14482,7 @@ require_ordered_fragments(dedicated_live_client_presentation_runtime_sync_slice
   "view.resynchronizing"
   "composition.host.reset(composition.adapter)"
   "FullEngineCoopClientPresentationWorldResult::Waiting"
+  "CloseCoopClientStockScreen();"
   "composition.host.synchronize("
   "FullEngineCoopClientPresentationWorldCommit{"
   "composition.adapter"

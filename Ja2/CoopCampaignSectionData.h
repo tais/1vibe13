@@ -15,7 +15,8 @@ bool CaptureCoopCampaignSection(CoopSession::CoopCampaignSection section, std::v
 // Replaces stock's data, all of the section or nothing. Only for a client, whose campaign
 // is a copy: never on the server or in single player.
 bool LoadCoopCampaignSection(CoopSession::CoopCampaignSection section, const std::vector<std::uint8_t>& bytes);
-// Takes the mercs of the section Mercs out of stock's soldier table again.
+// Takes the mercs of the section Mercs out of the soldier table they were put into. Another
+// table that is bound by now, as in a battle's view, stays as it is.
 void UnloadCoopCampaignMercs();
 
 #endif

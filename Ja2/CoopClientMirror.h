@@ -18,6 +18,10 @@
 // after a new connection what is still here.
 void ServeCoopClientMirror() noexcept;
 
+// A mail came that this player has not been told of on the laptop: stock's blinking letter
+// on the map's Laptop button.
+bool CoopClientNewMail() noexcept;
+
 // What this order of the player's changed is here too: its answer comes first.
 bool CoopClientMirrorHas(std::uint64_t order) noexcept;
 

@@ -5934,6 +5934,8 @@ FullEngineCoopClientMapPanelView MapPanelView(const FullEngineCoopClientRuntime&
 	view.exitEnabled = MapExitsEnabled(runtime, campaign);
 	for (std::size_t exit = 0; exit < FullEngineCoopClientMapExitCount; ++exit)
 		view.exitPressed[exit] = view.exitEnabled[exit] && MapExitIndex(MapPanelPressed) == exit;
+	// Two thirds of every second, as stock.
+	view.newMail = CoopClientNewMail() && FullEngineCoopClientMessageClock() % 1000 < 667;
 	// Stock's filter buttons (S6a): each filter's state, the unusable ones hatched.
 	for (std::size_t index = 0; index < FullEngineCoopClientMapFilterCount; ++index)
 	{

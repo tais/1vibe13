@@ -60,6 +60,8 @@ public:
 	LaptopReply reply = nullptr;
 	std::optional<CoopBookAnswer> answer;
 	std::uint64_t answeredAt = 0;
+	// The laptop closed before its page heard this.
+	std::optional<CoopBookAnswer> unheard;
 	// What was seen and is on the server, but not in the records here yet.
 	std::vector<std::pair<Applied, CoopLaptopSeenOrder>> settling;
 	// Which of the two is with the server.
@@ -190,6 +192,7 @@ void CloseCoopClientLaptopOrders() noexcept
 	gLaptopGate.orders = nullptr;
 	// The answer is still taken, but its page is gone.
 	orders.reply = nullptr;
+	if (orders.answer && orders.answer->outcome != CoopBookOutcome::Applied) orders.unheard = std::move(orders.answer);
 	orders.answer.reset();
 	if (!orders.askedSent) orders.asked.reset();
 }
@@ -263,5 +266,14 @@ bool TakeCoopClientLaptopAnswer(const CoopBookAnswer& answer)
 			orders.settling.push_back({{answer.number, Now()}, std::move(*orders.quiet.front().seen)});
 		orders.quiet.pop_front();
 	}
+	return true;
+}
+
+bool TakeUnheardCoopClientLaptopAnswer(CoopBookAnswer& answer)
+{
+	ClientOrders& orders = TheOrders();
+	if (!orders.unheard) return false;
+	answer = std::move(*orders.unheard);
+	orders.unheard.reset();
 	return true;
 }

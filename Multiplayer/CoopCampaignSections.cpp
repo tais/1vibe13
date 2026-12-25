@@ -158,6 +158,9 @@ const std::vector<std::uint8_t>* CoopCampaignSectionSource::packed(std::size_t p
 void CoopCampaignSectionSeat::publish(const CoopCampaignSectionSource& source, std::uint64_t connection,
 	std::uint64_t nowMilliseconds, CoopBookPublisher& book)
 {
+	// While an order runs, the order Have among them, there is no connection to speak of:
+	// that is not a new one, and what it is told now must still stand afterwards.
+	if (!connection) return;
 	if (!started_ || connection != connection_)
 	{
 		// A new connection: nothing goes out before the client said what it has.

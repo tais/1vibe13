@@ -223,6 +223,29 @@ struct MailListDeleter
 	}
 };
 
+// Stock leaves the mails where the player sorted them and puts a new one at the end.
+Email* InTheShownOrder(Email* list) noexcept
+{
+	Email* first = nullptr;
+	Email* last = nullptr;
+	const auto take = [&](Email* mail) {
+		(mail->Prev ? mail->Prev->Next : list) = mail->Next;
+		if (mail->Next) mail->Next->Prev = mail->Prev;
+		mail->Prev = last;
+		mail->Next = nullptr;
+		(last ? last->Next : first) = mail;
+		last = mail;
+	};
+	for (const Email* shown = pEmailList; shown; shown = shown->Next)
+	{
+		Email* mail = list;
+		while (mail && (mail->iId != shown->iId || mail->iDate != shown->iDate)) mail = mail->Next;
+		if (mail) take(mail);
+	}
+	while (list) take(list);
+	return first;
+}
+
 bool LoadMail(const Bytes& bytes)
 {
 	CoopBookReader read(bytes);
@@ -254,6 +277,7 @@ bool LoadMail(const Bytes& bytes)
 		if (!read.ok() || mail->iId < 0 || mail->iId >= EMAIL_VAL) return false;
 	}
 	if (!read.done()) return false;
+	list.reset(InTheShownOrder(list.release()));
 	if (!ReplaceEmailListFromSavedGame(list.get())) return false;
 	(void)list.release();
 	// The table stock keeps beside the list, by the mail's number.
@@ -264,6 +288,18 @@ bool LoadMail(const Bytes& bytes)
 		gEmailT[mail->iId].EmailType = mail->EmailType;
 	}
 	return true;
+}
+
+// The soldier table the mercs of the section were put into. A battle's view binds a table
+// of its own (FullEngineCoopClientPresentationActorProxyBank.cpp), which is not theirs.
+Ja2SoldierRepository* loadedInto = nullptr;
+
+void Clear(Ja2SoldierRepository& soldiers)
+{
+	for (std::size_t slot = 0; slot < soldiers.capacity(); ++slot)
+		if (soldiers.record(slot).roster().active()) soldiers.record(slot).initialize();
+	// Every load adds the contents of the mercs' packs to this list.
+	LBEArray.clear();
 }
 
 // The player's team as stock saves it, one record a slot.
@@ -304,6 +340,8 @@ bool LoadMercs(const Bytes& bytes)
 	}
 	if (!read.done()) return false;
 	UnloadCoopCampaignMercs();
+	Clear(soldiers);
+	loadedInto = &soldiers;
 	for (const auto& [slot, record] : records)
 	{
 		TacticalActor& actor = soldiers.record(slot);
@@ -326,11 +364,7 @@ bool LoadMercs(const Bytes& bytes)
 
 void UnloadCoopCampaignMercs()
 {
-	Ja2SoldierRepository& soldiers = GetJa2SoldierRepository();
-	for (std::size_t slot = 0; slot < soldiers.capacity(); ++slot)
-		if (soldiers.record(slot).roster().active()) soldiers.record(slot).initialize();
-	// Every load adds the contents of the mercs' packs to this list.
-	LBEArray.clear();
+	if (loadedInto) Clear(*std::exchange(loadedInto, nullptr));
 }
 
 bool CaptureCoopCampaignSection(CoopCampaignSection section, std::vector<std::uint8_t>& bytes)

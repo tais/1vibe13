@@ -207,6 +207,88 @@ void Stream()
 	CHECK(line.client.complete() && line.same(CoopCampaignSection::Profiles), "the server does not wait for ever");
 }
 
+// The whole way: the server's book writes an order's own chapter again before it runs the
+// order, and the client's word must count all the same.
+struct Sender
+{
+	CoopCampaignSectionSource source;
+	CoopCampaignSectionSeat seat;
+	std::uint64_t now = 1000;
+};
+Sender* sender = nullptr;
+void WriteCampaign(const CoopBookView& view, CoopBookPublisher& book)
+{
+	sender->seat.publish(sender->source, view.connection, sender->now, book);
+}
+CoopBookAnswer TakeHave(const CoopBookView&, const CoopBookOrder& order)
+{
+	return MakeCoopBookAnswer(sender->seat.have(order.bytes) ? CoopBookOutcome::Applied : CoopBookOutcome::Invalid);
+}
+
+void ThroughTheBook()
+{
+	const auto held = std::make_unique<Sender>();
+	sender = held.get();
+	const auto server = std::make_unique<CoopBookServer>();
+	auto client = std::make_unique<CoopBookStore>();
+	CoopCampaignSectionStore store;
+	const std::vector<CoopBookChapterRow> chapters{{CoopBookChapter::Campaign, 0, &WriteCampaign}};
+	const std::vector<CoopBookOrderRow> orders{{CoopCampaignHaveOrder, &TakeHave}};
+	CoopBookView view;
+	view.player[0] = 1;
+	TransportPeer transport;
+	transport.value = 1;
+	std::set<unsigned> sent;
+	const auto frame = [&] {
+		sender->now += 16;
+		server->publish(view, transport, 9, sender->now, chapters, [&](const std::uint8_t* bytes, std::size_t size) {
+			CHECK(client->receive(bytes, size, 9), "a page arrives");
+			if (bytes[6] == static_cast<std::uint8_t>(CoopBookChapter::Campaign) && size > CoopBookPageHeaderSize) sent.insert(bytes[7]);
+			return true;
+		});
+		(void)store.receive([&](std::uint8_t number) -> const Bytes* {
+			const CoopBookPage* const page = client->page(CoopBookChapter::Campaign, number);
+			return page ? &page->bytes : nullptr;
+		});
+	};
+	const auto tell = [&] {
+		CoopBookWriter have;
+		store.writeHave(have);
+		CoopBookOrder order;
+		order.sessionEpoch = 9;
+		order.kind = CoopCampaignHaveOrder;
+		order.bytes = have.bytes();
+		Bytes wire;
+		CHECK(client->prepare(order) && EncodeCoopBookOrder(order, wire), "the client may speak");
+		client->sent(order);
+		CHECK(server->receive(view, wire.data(), wire.size(), 9, chapters, orders), "it is heard");
+	};
+	const Bytes profiles = Records(CoopCampaignBlockBytes * 5, 21);
+	Bytes mail = Records(700, 22);
+	CHECK(sender->source.put(CoopCampaignSection::Profiles, profiles) && sender->source.put(CoopCampaignSection::Mail, mail),
+		"sections are taken");
+	frame();
+	CHECK(sent.empty(), "nothing before the client's word");
+	tell();
+	for (int i = 0; i < 20; ++i) frame();
+	Bytes bytes;
+	CHECK(store.complete() && store.section(CoopCampaignSection::Profiles, bytes) && bytes == profiles,
+		"after it everything comes at once, not after the server's patience");
+
+	// The connection breaks and comes back; one mail came meanwhile.
+	client->disconnected();
+	transport.value = 2;
+	mail.push_back(7);
+	CHECK(sender->source.put(CoopCampaignSection::Mail, mail), "mail comes");
+	sent.clear();
+	frame();
+	tell();
+	for (int i = 0; i < 20; ++i) frame();
+	CHECK(sent == std::set<unsigned>{104, CoopCampaignIndexPage}, "only what the client does not have is sent");
+	CHECK(store.complete() && store.section(CoopCampaignSection::Mail, bytes) && bytes == mail, "and it is all here");
+	sender = nullptr;
+}
+
 // A client that claims a block it does not have finds out, and asks again.
 void WrongClaim()
 {
@@ -279,6 +361,7 @@ int main()
 	Blocks();
 	Index();
 	Stream();
+	ThroughTheBook();
 	WrongClaim();
 	WrongPage();
 	Connection();

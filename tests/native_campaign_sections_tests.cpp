@@ -33,6 +33,7 @@
 #include <cstdlib>
 #include <cwchar>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,9 @@ void ShutdownWithErrorBox(const CHAR8* message)
 {
 	std::fprintf(stderr, "unexpected shutdown: %s\n", message ? message : ""); std::exit(1);
 }
+
+// What stock's buttons over the list of mails do in the end (email.cpp).
+void SwapMessages(INT32 iIdA, INT32 iIdB);
 
 namespace
 {
@@ -168,7 +172,8 @@ void Forget()
 	ShutDownEmailList();
 	FileDelete(const_cast<STR>(FINANCES_DATA_FILE));
 	WriteLedger(HISTORY_DATA_FILE, Bytes(100, 1));
-	UnloadCoopCampaignMercs();
+	Ja2SoldierRepository& soldiers = GetJa2SoldierRepository();
+	for (std::size_t slot = 0; slot < soldiers.capacity(); ++slot) soldiers.record(slot).initialize();
 }
 
 void OutAndIn()
@@ -230,9 +235,51 @@ void OutAndIn()
 	CHECK(CaptureCoopCampaignSection(CoopCampaignSection::Mail, present) && present != server[6], "another mail is another mail");
 	CHECK(LoadCoopCampaignSection(CoopCampaignSection::Mail, server[6]) &&
 		CaptureCoopCampaignSection(CoopCampaignSection::Mail, present) && present == server[6], "the server's mail comes back");
+	// The player sorted the list; then a mail comes. It is the last one, as in stock.
+	const auto shown = [] {
+		std::vector<INT32> ids;
+		const Email* before = nullptr;
+		for (const Email* mail = pEmailList; mail; before = mail, mail = mail->Next)
+		{
+			CHECK(mail->Prev == before, "the list holds together both ways");
+			ids.push_back(mail->iId);
+		}
+		return ids;
+	};
+	gLaptopGate.mirror = false;
+	std::wstring third = L"Third";
+	AddEmailMessage(20, 1, third.data(), 900, 1, FALSE, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0);
+	gLaptopGate.mirror = true;
+	Bytes three;
+	CHECK(CaptureCoopCampaignSection(CoopCampaignSection::Mail, three) && LoadCoopCampaignSection(CoopCampaignSection::Mail, server[6]) &&
+		(shown() == std::vector<INT32>{0, 1}), "two mails in the order they came");
+	SwapMessages(0, 1);
+	CHECK((shown() == std::vector<INT32>{1, 0}) && LoadCoopCampaignSection(CoopCampaignSection::Mail, three) &&
+		(shown() == std::vector<INT32>{1, 0, 2}), "the order of the player stays");
+	CHECK(LoadCoopCampaignSection(CoopCampaignSection::Mail, server[6]) && (shown() == std::vector<INT32>{1, 0}), "also when a mail goes");
 	ShutDownEmailList();
 	UnloadCoopCampaignMercs();
 	CHECK(!GetJa2SoldierRepository().record(0).roster().active(), "the team is taken out again");
+
+	// A battle starts while the laptop is open: by the time the laptop's mercs go, the
+	// battle's own table is bound. They leave the table they came into, and only that one.
+	Ja2SoldierRepository& stock = GetJa2SoldierRepository();
+	CHECK(LoadCoopCampaignSection(CoopCampaignSection::Mercs, server[10]) && stock.record(3).roster().active(), "the team is in again");
+	constexpr std::size_t BattleSlots = 20;
+	const auto records = std::make_unique<TacticalActor[]>(BattleSlots);
+	std::array<TacticalActor*, BattleSlots> slots{};
+	Ja2SoldierRepository battle(records.get(), slots.data(), BattleSlots);
+	battle.initializeSlots();
+	battle.record(5).roster().active() = TRUE;
+	BindJa2SoldierRepository(battle);
+	UnloadCoopCampaignMercs();
+	CHECK(battle.record(5).roster().active(), "who stands in the battle stays");
+	BindJa2SoldierRepository(stock);
+	CHECK(!stock.record(0).roster().active() && !stock.record(3).roster().active(), "the laptop's mercs are gone");
+	stock.record(1).roster().active() = TRUE;
+	UnloadCoopCampaignMercs();
+	CHECK(stock.record(1).roster().active(), "nothing is taken out twice");
+	stock.record(1).initialize();
 }
 }
 

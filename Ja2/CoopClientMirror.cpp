@@ -73,6 +73,25 @@ void NoticeNewMail(Mirror& mirror)
 	if (unseen) fNewMailFlag = TRUE;
 }
 
+// Puts one section into stock's data if it changed, or if it differs and `all`.
+bool LoadSection(Mirror& mirror, CoopCampaignSection section, bool all)
+{
+	std::uint64_t& loaded = mirror.loaded[static_cast<std::size_t>(section)];
+	const std::uint64_t revision = mirror.store.revision(section);
+	if (!revision || (!all && loaded == revision)) return false;
+	std::vector<std::uint8_t> wanted, present;
+	if (!mirror.store.section(section, wanted)) return false;
+	// What a page already did itself in the copy, as stock does, is not done twice.
+	const bool replace = !CaptureCoopCampaignSection(section, present) || present != wanted;
+	const bool replaced = replace && LoadCoopCampaignSection(section, wanted);
+	if (replace && !replaced && loaded != revision)
+		std::fprintf(stderr, "[co-op] campaign section %u does not fit this game (%u bytes)\n",
+			static_cast<unsigned>(section), static_cast<unsigned>(wanted.size()));
+	loaded = revision;
+	if (replaced && section == CoopCampaignSection::Mail) NoticeNewMail(mirror);
+	return replaced;
+}
+
 // Some sections are put on top of others: the laptop's record knows how far the
 // lists of A.I.M. and M.E.R.C. reach, a merc needs the options and the profile.
 bool Load(Mirror& mirror, CoopClientMirrorHold hold, bool all)
@@ -82,28 +101,37 @@ bool Load(Mirror& mirror, CoopClientMirrorHold hold, bool all)
 	for (std::size_t i = 0; i < CoopCampaignSectionCount; ++i)
 	{
 		const auto section = static_cast<CoopCampaignSection>(i);
-		const std::uint64_t revision = mirror.store.revision(section);
-		if (!revision || (!all && mirror.loaded[i] == revision)) continue;
-		std::vector<std::uint8_t> wanted, present;
-		if (!mirror.store.section(section, wanted)) continue;
-		// What a page already did itself in the copy, as stock does, is not done twice.
-		if (!CaptureCoopCampaignSection(section, present) || present != wanted)
-		{
-			if (hold && hold(section)) continue;
-			if (!LoadCoopCampaignSection(section, wanted))
-			{
-				if (mirror.loaded[i] != revision)
-					std::fprintf(stderr, "[co-op] campaign section %u does not fit this game (%u bytes)\n",
-						static_cast<unsigned>(i), static_cast<unsigned>(wanted.size()));
-				mirror.loaded[i] = revision;
-				continue;
-			}
-			replaced = true;
-			if (section == CoopCampaignSection::Mail) NoticeNewMail(mirror);
-		}
-		mirror.loaded[i] = revision;
+		// Asked in every frame while a page holds it, so before the bytes are copied and compared.
+		if (hold && hold(section)) continue;
+		if (LoadSection(mirror, section, all)) replaced = true;
 	}
 	return replaced;
+}
+
+// Takes in what came for the copy.
+void Receive(Mirror& mirror)
+{
+	// The page of the orders is the first sign of a connection.
+	if (!CoopClientBookPage(CoopBookChapter::Orders))
+	{
+		mirror.told = false;
+		mirror.index = 0;
+		mirror.store.disconnected();
+		return;
+	}
+	if (!mirror.told) Tell(mirror);
+	const CoopBookPage* const index = CoopClientBookPage(CoopBookChapter::Campaign, CoopCampaignIndexPage);
+	if (!index || (index->revision == mirror.index && !mirror.store.incomplete())) return;
+	// The server thought a block was here that is not. Once in a while, not every frame.
+	if (mirror.store.incomplete() && Now() - mirror.toldAt > 2000) Tell(mirror);
+	const std::uint64_t changes = CoopClientBookChanges(CoopBookChapter::Campaign);
+	if (changes == mirror.changes) return;
+	mirror.changes = changes;
+	(void)mirror.store.receive([](std::uint8_t number) {
+		const CoopBookPage* const page = CoopClientBookPage(CoopBookChapter::Campaign, number);
+		return page ? &page->bytes : nullptr;
+	});
+	mirror.index = index->revision;
 }
 }
 
@@ -112,30 +140,18 @@ void ServeCoopClientMirror() noexcept
 	try
 	{
 		Mirror& mirror = TheMirror();
-		// The page of the orders is the first sign of a connection.
-		if (!CoopClientBookPage(CoopBookChapter::Orders))
-		{
-			mirror.told = false;
-			mirror.index = 0;
-			mirror.store.disconnected();
-			return;
-		}
-		if (!mirror.told) Tell(mirror);
-		const CoopBookPage* const index = CoopClientBookPage(CoopBookChapter::Campaign, CoopCampaignIndexPage);
-		if (!index || (index->revision == mirror.index && !mirror.store.incomplete())) return;
-		// The server thought a block was here that is not. Once in a while, not every frame.
-		if (mirror.store.incomplete() && Now() - mirror.toldAt > 2000) Tell(mirror);
-		const std::uint64_t changes = CoopClientBookChanges(CoopBookChapter::Campaign);
-		if (changes == mirror.changes) return;
-		mirror.changes = changes;
-		(void)mirror.store.receive([](std::uint8_t number) {
-			const CoopBookPage* const page = CoopClientBookPage(CoopBookChapter::Campaign, number);
-			return page ? &page->bytes : nullptr;
-		});
-		mirror.index = index->revision;
+		Receive(mirror);
+		// With the laptop closed only the mail is put in its place: stock's map shows a new one.
+		if (gLaptopGate.orders || !LoadSection(mirror, CoopCampaignSection::Mail, false)) return;
+		const Email* mail = pEmailList;
+		while (mail && mail->fRead) mail = mail->Next;
+		// The other player has read them all.
+		if (!mail) fNewMailFlag = FALSE;
 	}
 	catch (...) {}
 }
+
+bool CoopClientNewMail() noexcept { return fNewMailFlag != FALSE; }
 
 bool CoopClientMirrorHas(std::uint64_t order) noexcept
 {

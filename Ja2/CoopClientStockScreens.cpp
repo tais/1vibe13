@@ -41,7 +41,7 @@
 
 extern BOOLEAN gfEnterLapTop, fExitDueToMessageBox, gfInMsgBox, gfGamePaused, gfAtLeastOneMercWasHired;
 extern BOOLEAN gfStartMapScreenToLaptopTransition;
-extern BOOLEAN fDisplayMessageFlag;
+extern BOOLEAN fDisplayMessageFlag, fDeleteMailFlag;
 extern UINT8 gubCheatLevel;
 void PrepareToExitHelpScreen();
 void HandleNewScreenChange(UINT32 uiNewScreen, UINT32 uiOldScreen);
@@ -115,8 +115,8 @@ bool Between(UINT32 first, UINT32 last) noexcept
 // What the page on the screen is in the middle of stays as it is until the player is done.
 bool HoldMail(CoopCampaignSection section)
 {
-	// The page reads the mail itself.
-	return section == CoopCampaignSection::Mail && fDisplayMessageFlag != FALSE;
+	// The page reads the mail itself, or asks whether to throw this one away.
+	return section == CoopCampaignSection::Mail && (fDisplayMessageFlag || fDeleteMailFlag);
 }
 bool HoldPage(CoopCampaignSection section)
 {

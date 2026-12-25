@@ -25,5 +25,7 @@ void LookAtCoopClientLaptop();
 // Once a frame, on every co-op screen, by the shared book.
 void ServeCoopClientLaptopOrders();
 bool TakeCoopClientLaptopAnswer(const CoopSession::CoopBookAnswer& answer);
+// A refusal that came when its page was already on its way out, once.
+bool TakeUnheardCoopClientLaptopAnswer(CoopSession::CoopBookAnswer& answer);
 
 #endif
