@@ -607,7 +607,6 @@ public:
 		}
 		FullEngineCoopClientPresentationLootModel current;
 		(void)prepareLoot(current);
-		FullEngineCoopClientPresentationView view;
 		if (interfaceReady_ && actors_.active() && GetFullEngineCoopClientRuntime().presentationView(view) &&
 			view.snapshot != nullptr && !view.resynchronizing &&
 			DressCoopClientLanding(actors_, *view.snapshot, view.state.worldGeneration)) SetRenderFlags(RENDER_FLAG_FULL);
