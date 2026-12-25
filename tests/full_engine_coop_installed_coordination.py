@@ -44,7 +44,7 @@ import tempfile
 import time
 
 from full_engine_coop_installed_campaign import (
-    apply_time, checkpoint_record, group_with_id, order_travel, press_battle, qualification_guard, query,
+    apply_time, checkpoint_record, group_with_id, may_order, order_travel, press_battle, qualification_guard, query,
     require_applied, validate_ui, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_contracts import skip_scene
@@ -231,9 +231,11 @@ def leader_of(probes, guard, timeout):
     return next(index for index, value in enumerate(snapshot["campaign"]) if value["local_leader"])
 
 
-def send_squad(probe, identity, timeout, guard):
-    """Picks the squad in the team list and orders it from A9 to B9 with stock's mouse plot."""
+def send_squad(probes, player, identity, timeout, guard):
+    """Picks the squad in the team list and orders it from A9 to B9 with stock's mouse plot. The other player does it
+    when all its mercs are theirs."""
     deadline = time.monotonic() + timeout
+    probe = probes[may_order(probes, identity, player, deadline, guard)]
     chosen = choose_squad(probe, identity, deadline, guard)
     ui = wait_ui(probe, deadline, guard, lambda value: value["ready"] and value["enabled"] and value["selected"] == identity and
                  not value["action_pending"] and not value["time_pending"] and not value["decision"])
@@ -385,14 +387,14 @@ def main(argv=None):
         leader = leader_of(probes, guard, timeout)
         follower = 1 - leader
         wait_shared(probes, guard, timeout, lambda snapshot: len(snapshot["groups"][0]["groups"]) >= 2)
-        evidence["first_order"] = send_squad(probes[follower], first, timeout, guard)
+        evidence["first_order"] = send_squad(probes, follower, first, timeout, guard)
         gone = wait_shared(probes, guard, timeout, on_the_road(first))
         left = gone["campaign"][0]["world_seconds"]
         apply_time(probes[leader], TIME_FIVE_MINUTES, time.monotonic() + timeout, guard)
         wait_shared(probes, guard, timeout,
                     lambda snapshot: snapshot["campaign"][0]["world_seconds"] >= left + MINUTES_APART * 60)
         apply_time(probes[leader], TIME_PAUSE, time.monotonic() + timeout, guard)
-        evidence["second_order"] = send_squad(probes[follower], second, timeout, guard)
+        evidence["second_order"] = send_squad(probes, follower, second, timeout, guard)
         both = wait_shared(probes, guard, timeout, lambda snapshot: on_the_road(first)(snapshot) and on_the_road(second)(snapshot))
         minutes = [group_with_id(both, identity)["arrival_minutes"] for identity in (first, second)]
         evidence["arrival_minutes"] = minutes

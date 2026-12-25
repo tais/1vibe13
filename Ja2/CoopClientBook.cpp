@@ -6,6 +6,7 @@
 #include "CoopClientCountry.h"
 #include "CoopClientCampaignStart.h"
 #include "CoopClientAssignments.h"
+#include "FullEngineCoopClientMapRoutes.h"
 #include "FullEngineCoopClientRuntime.h"
 
 #include <algorithm>
@@ -21,6 +22,7 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 		{CoopSession::CoopBookChapter::CampaignStart, TakeCoopClientCampaignStartAnswer},
 		{CoopSession::CoopBookChapter::Assignments, TakeCoopClientAssignmentAnswer},
 		{CoopSession::CoopBookChapter::Skills, &TakeCoopClientSkillAnswer},
+		{CoopSession::CoopBookChapter::Routes, TakeFullEngineCoopClientMapRoutesAnswer},
 	};
 	return rows;
 }

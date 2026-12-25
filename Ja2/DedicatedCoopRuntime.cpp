@@ -43,6 +43,7 @@
 #include "DedicatedCoopPlayerPause.h"
 #include "DedicatedCoopSquadOrders.h"
 #include "DedicatedCoopCampaignStart.h"
+#include "DedicatedCoopRoutes.h"
 #include "DedicatedCoopLamps.h"
 #include "DedicatedCoopSectorPicture.h"
 #include "DedicatedCoopMessageLog.h"
@@ -2241,6 +2242,18 @@ struct DedicatedCoopRuntime::Impl
 		return {Outcome::Applied, 0};
 	}
 
+	// A squad of another player's mercs alone waits for that player.
+	bool squadObeys(const CoopSession::PeerIdentity& player, StrategicGroupId squad) const
+	{
+		const auto& groups = campaignGroupsLedger.value();
+		std::vector<TacticalEntityId> members;
+		for (std::size_t i = 0; i < groups.groupCount; ++i)
+			if (groups.groups[i].id == squad)
+				for (std::size_t j = 0; j < groups.groups[i].memberCount; ++j)
+					members.push_back(groups.members[groups.groups[i].firstMember + j].actor);
+		return DedicatedCoopSquadObeys(bookView(player), members);
+	}
+
 	bool handleCampaignActionRequest(const CoopSession::FullEngineCoopCampaignInboundMessage& message,
 		DedicatedCoopRuntime& runtime) noexcept
 	{
@@ -2260,6 +2273,8 @@ struct DedicatedCoopRuntime::Impl
 					return handOverMerc(message.peerIdentity, accepted.decision);
 				if (accepted.action == CoopSession::CoopCampaignAction::PassIdleInterrupt)
 					return passIdleInterrupt(message.peerIdentity, accepted.decision);
+				if (accepted.action == CoopSession::CoopCampaignAction::Travel && !squadObeys(message.peerIdentity, accepted.group))
+					return CoopSession::CoopCampaignActionNativeResult{CoopSession::CoopCampaignActionOutcome::NativeRejected, 0};
 				return applyCampaignAction(accepted, runtime);
 			});
 		if (fatal) return false;

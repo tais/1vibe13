@@ -229,6 +229,19 @@ target_link_libraries(coop_battle_view_tests PRIVATE bfVFS JA2::RuntimeAdapter)
 target_compile_features(coop_battle_view_tests PRIVATE cxx_std_17)
 add_test(NAME coop_battle_view COMMAND coop_battle_view_tests)
 
+add_executable(coop_routes_tests coop_routes_tests.cpp)
+target_include_directories(coop_routes_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_routes_tests PRIVATE cxx_std_17)
+add_test(NAME coop_routes COMMAND coop_routes_tests)
+add_executable(full_engine_coop_client_map_routes_tests full_engine_coop_client_map_routes_tests.cpp)
+target_include_directories(full_engine_coop_client_map_routes_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(full_engine_coop_client_map_routes_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_map_routes COMMAND full_engine_coop_client_map_routes_tests)
+
 add_executable(coop_tactical_preview_tests coop_tactical_preview_tests.cpp)
 target_include_directories(coop_tactical_preview_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
@@ -2442,6 +2455,11 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
       -s ${CMAKE_CURRENT_SOURCE_DIR}
       -p test_full_engine_coop_installed_map_travel.py)
+  add_test(
+    NAME full_engine_coop_installed_map_routes_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_map_routes.py)
   add_test(
     NAME full_engine_coop_installed_map_time_probe
     COMMAND ${Python3_EXECUTABLE} -m unittest discover

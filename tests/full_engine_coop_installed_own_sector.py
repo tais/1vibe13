@@ -24,7 +24,7 @@ import re
 import tempfile
 import time
 
-from full_engine_coop_installed_campaign import query, send_travel, wait_ui
+from full_engine_coop_installed_campaign import MoveRefused, close_move_box, query, send_travel, wait_ui
 from full_engine_coop_installed_exit_grid import tactical_counts, wait_tactical
 from full_engine_coop_installed_map_time import press_exit
 from full_engine_coop_installed_movement import _Probe
@@ -35,7 +35,6 @@ from full_engine_coop_installed_process_smoke import (
 )
 from full_engine_coop_installed_sectors import arrange
 from full_engine_coop_installed_tour import TourLeg
-from full_engine_coop_installed_travel_refusal import answer_refusal
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME, NEXT = [9, 1], [10, 1]  # A9 and A10
@@ -137,10 +136,11 @@ def main(argv=None):
         evidence["beset"] = hostiles(log_text(server), "beset")
         if evidence["beset"] != (26, 6, 2):
             raise SmokeFailure(f"the test host put {evidence['beset']} in the sector")
-        stuck = evidence["travel_among_enemies"] = order(leg)
-        if stuck["outcome"] != NATIVE_REJECTED:
-            raise SmokeFailure(f"stock lets nobody leave a sector with enemies: {stuck}")
-        evidence["travel_box"] = answer_refusal(leg.probes[0], leg.guard, time.monotonic() + leg.timeout)
+        try:
+            raise SmokeFailure(f"stock lets nobody leave a sector with enemies: {order(leg)}")
+        except MoveRefused as refused:
+            evidence["travel_box"] = refused.text
+        close_move_box(leg.probes[0], HOME, time.monotonic() + leg.timeout, leg.guard)
         counts = tactical_counts(server, clients)
         entered = evidence["entered"] = press_tactical(leg, 0)
         if (entered["action"], entered["outcome"]) != (ENTER_SECTOR, APPLIED):

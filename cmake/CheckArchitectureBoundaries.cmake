@@ -7809,27 +7809,36 @@ require_ordered_fragments(coop_autoplace_cursor_source
 
 # S1, the strategic map: the co-op client draws the stock strategic map (map
 # picture, frame, labels, highlight, squads, route arrows) from the replicated
-# groups and plots travel the stock way: a click on the squad's sector, the
-# route under the mouse, a click on the destination, and a second click there
-# sends the existing Travel action. Never the native map screen or a native
-# route, and never the save buffer the tactical view restores from.
+# groups and plots travel the stock way: the move box or the destination column
+# says who goes, a click adds to the route, a right click cuts it off, and a
+# second click on its end sends it: one squad that stood there with the existing
+# Travel action, every other route with the book's order of routes. Never the
+# native map screen or a native route, and never the save buffer the tactical
+# view restores from.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapPlot.h" coop_map_plot_source)
 require_ordered_fragments(coop_map_plot_source
-  "A squad the map may send must be on the surface, on foot, standing without a route or on the road to a sector"
+  "A squad the map may send must be on the surface, on foot, standing or on the road to a sector"
   "return group.memberCount > 0 && !group.vehicle && group.z == 0 &&"
-  "(group.betweenSectors ? CoopSession::ValidCoopCampaignSector(group.nextX, group.nextY) : group.destinationX == 0) &&"
+  "(!group.betweenSectors || CoopSession::ValidCoopCampaignSector(group.nextX, group.nextY)) &&"
   "CoopSession::ValidCoopCampaignSector(group.x, group.y);")
 require_ordered_fragments(coop_map_plot_source
-  "The map plot must start on a routable squad's own sector and send only on the second click on its destination"
-  "if (!Routable(squad) || Sector{squad.x, squad.y} != sector) continue;"
-  "squad.id == selected"
-  "FullEngineCoopClientSquadOnDuty(*groups, squad)"
-  "!FullEngineCoopClientSquadOnDuty(*groups, *chosen)"
-  "if (sector == from_ && !onTheRoad_) return {};"
-  "if (sector == destination_)"
-  "const Click order{Answer::Send, group_, destination_};"
-  "destination_ = sector;"
+  "The map plot must start for a routable squad with the way it has, and send only on a click on the end of its route"
+  "if (squad == nullptr || !Routable(*squad)) return Answer::None;"
+  "At(present->way[0].sector) == way_[0].sector &&"
+  "if (sector == lastClicked())"
+  "if (!confirms(sector)) return {};"
+  "Click order = click(Answer::Send);"
+  "order.simple = !hadRoute_ && clicks_ == 1;"
+  "if (pending_) queued_ = sector;"
   "return {Answer::Plotted};")
+require_ordered_fragments(coop_map_plot_source
+  "The map plot's right click must end the route on the squad's own sector, cut it off on a sector of it, and else only end the plot"
+  "Click rightClick(Sector sector) noexcept"
+  "if (sector == from())"
+  "const Click answer = click(Answer::Cleared);"
+  "if (way_[index].sector == sector)"
+  "return click(Answer::Shortened);"
+  "return {Answer::Cancelled};")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientStrategicMap.cpp" coop_strategic_map_raw)
 strip_cxx_comments(coop_strategic_map_raw coop_strategic_map_source)
 require_ordered_fragments(coop_strategic_map_source
@@ -7850,15 +7859,17 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "bool MapPlotEnabled(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus& campaign) noexcept"
   "!campaign.meanwhile.id && !campaign.battleNotice.id && !campaign.surrenderOffer && !campaign.campaignComplete &&"
   "!actionPending && !timePending && !hirePending && !CampaignHireInput.open() &&"
-  "const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign),"
-  "CampaignActionInput.selected())"
+  "if (MapPlot.confirms(sector) && FullEngineCoopClientMapRoutesWaiting()) return;"
+  "const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));"
   "if (click.answer != FullEngineCoopClientMapPlot::Answer::Send) return;"
+  "if (!click.simple || MapPlotGroups.size() > 1)"
+  "SendFullEngineCoopClientMapRoute(click, MapPlotGroups)"
   "request.action = CoopSession::CoopCampaignAction::Travel;"
   "LastSendResult = runtime.requestCampaignAction(request);"
   "if (mapShown) SetFontDestBuffer(FRAME_BUFFER, 0, 0, mapLeft - 2, columnBottom, FALSE);"
   "case Cursor::MapFoot: return CURSOR_STRATEGIC_FOOT;"
   "case Cursor::MapConfirm: return CURSOR_CHECKMARK;"
-  "input.overPlotEnd = MapPlot.confirming() && overMap == MapPlot.destination();"
+  "input.overPlotEnd = MapPlot.confirms(overMap);"
   "HandleMapClick(runtime, event, haveCampaign ? &campaign : nullptr, haveGroups ? &groups : nullptr);"
   "if (event.usEvent == KEY_DOWN && event.usParam == ESC) CancelMapPlot();")
 require_ordered_fragments(coop_stock_talk_screen_source
@@ -8055,12 +8066,12 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "MapTeam.synchronize(MapTeamKnown ? &MapTeamReplica : nullptr, MapTeamNames, opened);"
   "MapTeam.enterMap(MapTeamTacticalSector,"
   "{gGameExternalOptions.ubDefaultArrivalSectorX, gGameExternalOptions.ubDefaultArrivalSectorY, 0},"
+  "MapTeamPlotStarted(start.leader);"
   "MapTeam.selectSector({sector.x, sector.y, 0}, false);"
-  "if (click.answer == FullEngineCoopClientMapPlot::Answer::Started)"
-  "MapTeamPlotStarted(sameSession ? groups : nullptr);"
   "MapTeamOpen = MapTeamShown = false;"
   "MapTeam.sortBy(hit.button, (event.usKeyState & ALT_DOWN) != 0, MapTeamKnown ? &MapTeamReplica : nullptr,"
-  "MapPlot.start(squads, group, enabled) == FullEngineCoopClientMapPlot::Answer::Started)"
+  "FullEngineCoopClientMayTravel(group) &&"
+  "StartMapPlot(squads, {group}, enabled))"
   "if (leftRelease) MapTeam.clickName(MapTeamReplica, row, false);"
   "if (MapTeamShown && HandleMapTeamMouse(runtime, event, haveCampaign ? &campaign : nullptr,")
 strip_cxx_comments(coop_stock_talk_screen_source coop_map_team_screen_source)
@@ -8857,7 +8868,7 @@ require_ordered_fragments(coop_map_battle_screen_source
   "SelectMapTeamSquad(groups);")
 require_ordered_fragments(coop_map_battle_screen_source
   "The co-op Screen must give stock's arrows their map jobs: Up and Down the message list, Left and Right the mercs"
-  "L\"To travel, click the squad's sector, then the destination twice.\""
+  "L\"To travel, click the squad's sector twice, say who goes, then click the destination twice.\""
   "event.usParam == SHIFT_PGDN || event.usParam == UPARROW || event.usParam == DNARROW))"
   "else StepMapMessages(event.usParam == SHIFT_PGUP || event.usParam == UPARROW"
   "if (MapTeamShown && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&"
@@ -9571,7 +9582,8 @@ require_ordered_fragments(coop_travel_preview_answer_source
   "The travel preview must answer against the groups record the players were sent, with the order's own planner"
   "if (!groupsRevision) return result;"
   "if (request.groupsRevision != groupsRevision)"
-  "PlanDedicatedCoopTravel(request.group, request.destinationX, request.destinationY, plan);"
+  "PlanDedicatedCoopTravel(request.group, request.destinationX, request.destinationY, plan,"
+  "request.fromX ? &from : nullptr);"
   "plan.sectorCount > CoopSession::MaximumCoopCampaignTravelPreviewSectors)"
   "result.outcome = Outcome::Planned;")
 foreach(coop_travel_preview_forbidden IN ITEMS "StartDedicatedCoopTravel" "AddWaypointToPGroup" "SetGroupSectorValue"
@@ -9622,6 +9634,7 @@ require_ordered_fragments(coop_map_eta_source
   "static constexpr std::uint64_t WaitMs = 200;"
   "static constexpr std::uint64_t OverdueMs = 1000;"
   "const bool frozen = frame.offMap && !frame.end.valid() && plotting_ && session_ == frame.sessionEpoch &&"
+  "way_ = frame.wayMinutes;"
   "if (frozen || frame.nowMs - started_ <= WaitMs) return false;"
   "if (frame.nowMs - askedAt_ < OverdueMs) return false;"
   "(askedGroups_ == frame.groupsRevision && askedTeam_ == frame.teamRevision)))"
@@ -11590,10 +11603,11 @@ require_ordered_fragments(coop_map_filters_screen_source
   "if (!MapFilterEnabled(filter)) return;"
   "const bool endedPlot = MapFilters.press(filter) && MapPlot.plotting()"
   "if (endedPlot) CancelMapPlot()"
+  "else if (MapFilters.on(FullEngineCoopClientMapFilter::Militia)) (void)OpenFullEngineCoopClientMilitiaBox(sector);"
   "if (!MapPlot.plotting() && !MapFilters.mapClickMayPlot()) return;"
-  "const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign),"
-  "CampaignActionInput.selected())"
+  "if (wasSelected && MapPlotEnabled(runtime, *campaign) && OpenFullEngineCoopClientMoveBox(sector,"
   "MapFilters.plotStartedOnMap();"
+  "const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));"
   "MapFilters.plotStartedFromList();"
   "MapTeam.plotStarted(at);"
   "view.filterOn[index] = MapFilters.on(filter);"
@@ -11874,14 +11888,15 @@ require_ordered_fragments(coop_map_filters_screen_source
   "if (MapPlot.confirming() || !FullEngineCoopClientMapNoteShown(FullEngineCoopClientMessageClock())) return false"
   "EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input)"
   "if (overMap && EndMapNote() && !MapLanding.choosing()) return"
-  "if (event.usEvent == RIGHT_BUTTON_UP)"
+  "if (event.usEvent == RIGHT_BUTTON_UP && !overMap)"
   "CancelMapPlot()"
   "SynchronizeMapPlot(sameSession ? groups : nullptr, MapPlotEnabled(runtime, *campaign))"
-  "const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign),"
-  "CampaignActionInput.selected())"
+  "if (MapPlot.plotting()) HandleMapPlotRightClick(sector)"
+  "const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign))"
+  "EndMapPlotWith(pMapPlotStrings[1])"
   "EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Hidden)"
   "SynchronizeMapPlot(squads, enabled)"
-  "MapPlot.start(squads, group, enabled)"
+  "StartMapPlot(squads, {group}, enabled)"
   "UpdateFullEngineCoopClientMapNote(mapShown, MapPausedShown, FullEngineCoopClientMessageClock())"
   "RenderMapBattle(runtime, haveCampaign ? &campaign : nullptr)"
   "RenderMapAssign(runtime)"
@@ -11899,8 +11914,10 @@ require_ordered_fragments(coop_map_filters_screen_source
   "if (event.usEvent == KEY_DOWN && event.usParam == ESC) CancelMapPlot()")
 # Two helpers end a plot: outside them only the tactical view's hand-over
 # cancels the plot directly (it hides the note itself). The plot model's
-# right click and synchronize end a plot without the note, so the Screen
-# never calls the one and calls the other only in SynchronizeMapPlot.
+# synchronize ends a plot without the note, so the Screen calls it only in
+# SynchronizeMapPlot; its right click has a note of its own (stock's "route
+# cancelled", "shortened", "unchanged"), said where it is called: on the map
+# and in the team list's destination column.
 string(REGEX MATCHALL "MapPlot\\.cancel\\(\\)" coop_campaign_map_plot_cancels "${coop_map_filters_screen_source}")
 list(LENGTH coop_campaign_map_plot_cancels coop_campaign_map_plot_cancel_count)
 if(NOT coop_campaign_map_plot_cancel_count EQUAL 2)
@@ -11911,10 +11928,51 @@ list(LENGTH coop_campaign_map_plot_synchronizes coop_campaign_map_plot_synchroni
 if(NOT coop_campaign_map_plot_synchronize_count EQUAL 1)
   message(FATAL_ERROR "A plot that can no longer go must end through SynchronizeMapPlot, which ends the map note as stock's abort does: MapPlot.synchronize( appears ${coop_campaign_map_plot_synchronize_count} times, not 1 (the helper)")
 endif()
-string(FIND "${coop_map_filters_screen_source}" "MapPlot.rightClick(" coop_campaign_map_plot_right_click)
-if(NOT coop_campaign_map_plot_right_click EQUAL -1)
-  message(FATAL_ERROR "The map's right click must cancel through CancelMapPlot, which ends the map note as stock's abort does: the Screen calls MapPlot.rightClick(")
+require_ordered_fragments(coop_map_filters_screen_source
+  "The map's right click must say in stock's words what became of the route"
+  "void EndMapPlotWith(const wchar_t* note) noexcept"
+  "EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input)"
+  "BeginFullEngineCoopClientMapNote(note, FullEngineCoopClientMessageClock())"
+  "void HandleMapPlotRightClick(FullEngineCoopClientMapPlot::Sector sector) noexcept"
+  "const auto click = MapPlot.rightClick(sector)"
+  "EndMapPlotWith(pMapPlotStrings[click.answer == Answer::Cleared ? 3 : click.answer == Answer::Shortened ? 4 : 2])"
+  "const auto click = MapPlot.rightClick(MapPlot.from())"
+  "EndMapPlotWith(pMapPlotStrings[3])")
+string(REGEX MATCHALL "MapPlot\\.rightClick\\(" coop_campaign_map_plot_right_clicks "${coop_map_filters_screen_source}")
+list(LENGTH coop_campaign_map_plot_right_clicks coop_campaign_map_plot_right_click_count)
+if(NOT coop_campaign_map_plot_right_click_count EQUAL 2)
+  message(FATAL_ERROR "Every right click that ends or cuts a route must say so: MapPlot.rightClick( appears ${coop_campaign_map_plot_right_click_count} times, not 2 (the map and the destination column)")
 endif()
+
+# Slice 20 (chapter Routes): stock's move box and militia box on the client's
+# map. They are drawn and worked by the client on the server's pages; what
+# they decide goes to the server as orders of the shared book, and nothing of
+# stock's own map screen, movement or militia runs on the client.
+foreach(coop_map_routes_file IN ITEMS "FullEngineCoopClientMapRoutes.cpp" "FullEngineCoopClientMilitiaBoxPanel.cpp"
+    "FullEngineCoopClientMoveBox.h" "FullEngineCoopClientMilitiaBox.h")
+  file(READ "${SOURCE_ROOT}/Ja2/${coop_map_routes_file}" coop_map_routes_raw)
+  strip_cxx_comments(coop_map_routes_raw coop_map_routes_source)
+  foreach(coop_map_routes_forbidden IN ITEMS "guiSAVEBUFFER" "DoMapMessageBox" "DoScreenIndependantMessageBox"
+      "SetUpMovingListsForSector" "HandleMilitiaRedistributionClick" "StrategicAddMilitiaToSector"
+      "StrategicRemoveMilitiaFromSector" "SectorInfo" "gCharactersList" "PlotPathForCharacter" "AddCharacterToSquad(")
+    string(FIND "${coop_map_routes_source}" "${coop_map_routes_forbidden}" coop_map_routes_position)
+    if(NOT coop_map_routes_position EQUAL -1)
+      message(FATAL_ERROR "The client's move box and militia box must not use ${coop_map_routes_forbidden} (${coop_map_routes_file}): they show the server's pages and send orders")
+    endif()
+  endforeach()
+endforeach()
+require_ordered_fragments(coop_map_filters_screen_source
+  "The co-op Screen must give the map's boxes the records it knows, draw them, and let them take the events before the map does"
+  "SynchronizeFullEngineCoopClientMapRoutes(boxes)"
+  "if (TakeFullEngineCoopClientMapRoutesStart(start) &&"
+  "layers.routes = FullEngineCoopClientRoutesOnMap()"
+  "!MapTravelRefusal.shown() && !FullEngineCoopClientMapRoutesBusy() &&"
+  "SynchronizeFullEngineCoopClientMapRoutes({})"
+  "RenderFullEngineCoopClientMapRoutes()"
+  "RenderMapAssign(runtime)"
+  "RenderFullEngineCoopClientMapRoutes()"
+  "if (HandleMapTravelRefusalInput(event)) continue"
+  "if (HandleFullEngineCoopClientMapRoutesInput(event)) continue")
 # Stock's exit buttons leave the message to EndMapScreen: the Screen's exits
 # end only a plot, and the note goes when the map does (Hidden).
 extract_bounded_slice(coop_map_filters_screen_source
@@ -12053,8 +12111,9 @@ require_ordered_fragments(coop_map_filters_screen_source
   "layers.country.knowledge = MapKnowledge"
   "if (answer.send && !OrderCoopClientLandingZone({answer.from.x, answer.from.y, answer.to.x, answer.to.y}))"
   "if (overMap && event.usEvent == RIGHT_BUTTON_UP && MapLanding.choosing())"
-  "if (!plotting && overMap) OpenMapSectorBox(clicked)"
-  "if (HandleMapLandingClick(sector)) return"
+  "if (event.usEvent != RIGHT_BUTTON_UP && HandleMapLandingClick(sector)) return"
+  "if (MapPlot.plotting()) HandleMapPlotRightClick(sector)"
+  "else OpenMapSectorBox(sector)"
   "if (event.usEvent == KEY_DOWN && event.usParam == ESC && MapLanding.choosing())"
   "if (HandleMapSectorBoxInput(event)) continue")
 foreach(coop_country_define IN ITEMS "SMALL_RED_BOX[ \t]+6" "SMALL_RED_10X_BOX[ \t]+15" "SMALL_QUESTION_MARK[ \t]+8")
@@ -21737,7 +21796,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "Native first-aid failure regressions lost isolated mandatory CTest registration or headless CI build closure"
   [=[foreach(native_dispatch_test IN ITEMS
       native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills
-      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle)]=]
+      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle native_coop_routes)]=]
   [=[add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)]=]
   [=[target_link_libraries(${native_dispatch_test}_tests PRIVATE ${Ja2_Libraries} JA2_ENGLISH_i18n)]=]
   [=[add_test(NAME ${native_dispatch_test} COMMAND ${native_dispatch_test}_tests)]=]
@@ -21747,7 +21806,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "COMMAND authoritative_first_aid_failure_tests --standing-start"
   "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests"
   "authoritative_first_aid_failure_tests authoritative_inventory_swap_tests"
-  "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests)")
+  "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests native_coop_routes_tests)")
 
 extract_brace_bounded_slice(dedicated_live_tactical_command_host_code
   "void commandProcessed(\n\t\tconst SimulationCommand& command,\n\t\tstd::uint64_t tick,\n\t\tstd::uint64_t sequence,\n\t\tCommandDisposition disposition) noexcept override"
@@ -23481,10 +23540,33 @@ require_ordered_fragments(coop_travel_native_test_source
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTravelCommit.cpp" coop_travel_commit_source)
 extract_brace_bounded_slice(coop_travel_commit_source
   "DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId identity,\n\tstd::uint8_t destinationX, std::uint8_t destinationY) noexcept"
-  coop_travel_commit_slice "Cannot bound native single-leg travel commit")
-require_ordered_fragments(coop_travel_commit_slice
-  "Native departure lost current preflight / bounded interaction gates / prepared resources / event-first atomic commit ordering"
+  coop_travel_start_slice "Cannot bound native travel to one destination")
+extract_brace_bounded_slice(coop_travel_commit_source
+  "DedicatedCoopTravelStartResult StartDedicatedCoopRoute(StrategicGroupId identity,\n\tconst DedicatedCoopTravelSector* steps, std::size_t count) noexcept"
+  coop_route_start_slice "Cannot bound native travel along a whole route")
+require_ordered_fragments(coop_travel_start_slice
+  "Native departure must commit only a plan made from current state"
   "PlanDedicatedCoopTravel(identity, destinationX, destinationY, plan)"
+  "if (preflight.code != DedicatedCoopTravelPlanCode::Planned) return"
+  "return CommitDedicatedCoopTravel(identity, plan, preflight)")
+require_ordered_fragments(coop_route_start_slice
+  "A whole route must commit only a plan made from current state, and set out anew only from its own sector"
+  "PlanDedicatedCoopRoute(identity, steps, count, plan)"
+  "if (preflight.code != DedicatedCoopTravelPlanCode::Planned) return"
+  "CommitDedicatedCoopTravel(identity, plan, preflight)"
+  "plan.turnsBack && count && group && !group->fBetweenSectors)")
+extract_brace_bounded_slice(coop_travel_commit_source
+  "DedicatedCoopTravelStartResult CommitDedicatedCoopTravel(StrategicGroupId identity, const DedicatedCoopTravelPlan& plan,\n\tconst DedicatedCoopTravelPlanningResult& preflight) noexcept"
+  coop_travel_commit_slice "Cannot bound native travel commit")
+extract_brace_bounded_slice(coop_travel_commit_source "void TurnBack(GROUP& group) noexcept"
+  coop_travel_turn_slice "Cannot bound a squad's turning back")
+require_ordered_fragments(coop_travel_turn_slice
+  "A squad must turn back with stock's own function, after its old route and warning are gone"
+  "ClearMercPathsAndWaypointsForAllInGroup(&group)"
+  "while (DeleteStrategicEvent(EVENT_GROUP_ABOUT_TO_ARRIVE, group.ubGroupID))"
+  "GroupReversingDirectionsBetweenSectors(&group, group.ubSectorX, group.ubSectorY, FALSE)")
+require_ordered_fragments(coop_travel_commit_slice
+  "Native departure lost bounded interaction gates / prepared resources / event-first atomic commit ordering"
   "plan.sectorCount < 2 || plan.sectorCount > MaximumDedicatedCoopTravelSectors"
   "gfProcessingGameEvents || gfPreBattleInterfaceActive || gfTacticalTraversal || gfRandomizingPatrolGroup"
   "ResolveJa2StrategicGroup(identity)" "ResolveJa2TacticalEntity(plan.members[i])" "members[i]->roster().inSector()"

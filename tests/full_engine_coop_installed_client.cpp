@@ -20,6 +20,8 @@
 #include <Ja2/FullEngineCoopClientMoneyBox.h>
 #include <Ja2/FullEngineCoopClientMapPanel.h>
 #include <Ja2/FullEngineCoopClientMapSectorBox.h>
+#include <Ja2/FullEngineCoopClientMapRoutes.h>
+#include <Ja2/FullEngineCoopClientMilitiaBoxPanel.h>
 #include <Ja2/FullEngineCoopClientMapMessages.h>
 #include <Ja2/FullEngineCoopClientMapContract.h>
 #include <Ja2/FullEngineCoopClientMapContractPanel.h>
@@ -2349,6 +2351,88 @@ void PrintMapAssign() noexcept
 		static_cast<int>(ask.listWidth), static_cast<int>(ask.rows));
 }
 
+// Stock's move box and militia box on the map (slice 20) as last drawn: every line, the
+// squad and the merc behind it, the militia of the open town, and the box over them. With
+// them who the server lets this player send, and the ways of the squads.
+void PrintRouteBoxes() noexcept
+{
+	try
+	{
+		using Kind = FullEngineCoopClientMoveBox::LineKind;
+		const auto drawn = GetFullEngineCoopClientMapRoutesDrawn();
+		const FullEngineCoopClientMoveBox& move = GetFullEngineCoopClientMoveBox();
+		std::printf(",\"route_box\":{\"move\":%s,\"militia\":%s,\"busy\":%s,\"waiting\":%s,\"lines\":[",
+			drawn.move ? "true" : "false", drawn.militia ? "true" : "false", FullEngineCoopClientMapRoutesBusy() ? "true" : "false",
+			FullEngineCoopClientMapRoutesWaiting() ? "true" : "false");
+		for (std::size_t index = 0; index < drawn.lines.size(); ++index)
+		{
+			const auto& line = drawn.lines[index];
+			const char* const kinds[] = {"title", "blank", "all", "squad", "merc", "others", "other", "plot", "cancel"};
+			const FullEngineCoopClientMoveBox::Person* person = nullptr;
+			if ((line.kind == Kind::Merc || line.kind == Kind::OtherMerc) && line.index < move.people().size())
+				person = &move.people()[line.index];
+			for (const auto& candidate : move.people())
+				if (line.kind == Kind::Squad && !person && line.index < move.squads().size() &&
+					candidate.squad == move.squads()[line.index].number) person = &candidate;
+			std::printf("%s{\"kind\":\"%s\",\"at\":[%d,%d],\"marked\":%s,\"group\":[%u,%u],\"actor\":[%u,%u]}", index ? "," : "",
+				kinds[static_cast<std::size_t>(line.kind)], static_cast<int>(line.x), static_cast<int>(line.y),
+				line.marked ? "true" : "false", person ? unsigned(person->group.slot) : 0u,
+				person ? unsigned(person->group.incarnation) : 0u, person ? unsigned(person->actor.slot) : 0u,
+				person ? unsigned(person->actor.incarnation) : 0u);
+		}
+		std::printf("],\"buttons\":[");
+		for (std::size_t index = 0; index < drawn.buttons && index < 2; ++index)
+			std::printf("%s[%d,%d]", index ? "," : "", static_cast<int>(drawn.buttonX[index]), static_cast<int>(drawn.buttonY[index]));
+		std::printf("]");
+		PrintAsciiField("message", drawn.message ? drawn.message : L"");
+		const FullEngineCoopClientMilitiaBox& box = GetFullEngineCoopClientMilitiaBox();
+		if (box.isOpen())
+		{
+			using Part = FullEngineCoopClientMilitiaBoxHit::Part;
+			std::printf(",\"town\":%u,\"selected\":%d,\"cursor\":[%u,%u,%u],\"sectors\":[", unsigned(box.town()),
+				static_cast<int>(box.selected()), box.cursor()[0], box.cursor()[1], box.cursor()[2]);
+			bool first = true;
+			for (std::int32_t region = 0; region < FullEngineCoopClientMilitiaBox::Regions; ++region)
+			{
+				const std::int32_t index = box.indexAt(region);
+				std::int32_t x = -1, y = -1;
+				if (index < 0) continue;
+				const auto& sector = box.sector(static_cast<std::size_t>(index));
+				const auto& count = box.counts(static_cast<std::size_t>(index));
+				(void)FullEngineCoopClientMilitiaBoxPlace(box, {Part::Region, region}, x, y);
+				std::printf("%s{\"sector\":[%u,%u],\"region\":%d,\"at\":[%d,%d],\"count\":[%u,%u,%u]}", first ? "" : ",",
+					unsigned(sector.sector.x), unsigned(sector.sector.y), static_cast<int>(region), static_cast<int>(x),
+					static_cast<int>(y), count[0], count[1], count[2]);
+				first = false;
+			}
+			std::printf("]");
+			const struct { const char* name; FullEngineCoopClientMilitiaBoxHit part; } parts[] = {
+				{"green", {Part::Rank, 0}}, {"regular", {Part::Rank, 1}}, {"elite", {Part::Rank, 2}},
+				{"unassign", {Part::UnassignAll, -1}}, {"auto", {Part::Auto, -1}}, {"done", {Part::Done, -1}}};
+			for (const auto& part : parts)
+			{
+				std::int32_t x = -1, y = -1;
+				(void)FullEngineCoopClientMilitiaBoxPlace(box, part.part, x, y);
+				std::printf(",\"%s\":[%d,%d]", part.name, static_cast<int>(x), static_cast<int>(y));
+			}
+		}
+		std::printf(",\"squads\":[");
+		if (const auto* const routes = FullEngineCoopClientRoutesOnMap())
+			for (std::size_t index = 0; index < routes->squads.size(); ++index)
+			{
+				const auto& squad = routes->squads[index];
+				std::printf("%s{\"group\":[%u,%u],\"may_order\":%s,\"way\":[", index ? "," : "", unsigned(squad.group.slot),
+					unsigned(squad.group.incarnation), squad.mayOrder ? "true" : "false");
+				for (std::size_t leg = 0; leg < squad.way.size(); ++leg)
+					std::printf("%s[%u,%u,%u]", leg ? "," : "", unsigned(squad.way[leg].sector.x), unsigned(squad.way[leg].sector.y),
+						unsigned(squad.way[leg].minutes));
+				std::printf("]}");
+			}
+		std::printf("]}");
+	}
+	catch (...) {}
+}
+
 void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 {
 	using Sector = FullEngineCoopClientMapPlot::Sector;
@@ -2360,8 +2444,14 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	Sector hovered;
 	(void)FullEngineCoopClientMapSectorAt(gusMouseXPos, gusMouseYPos, hovered);
 	const Sector end = plot != nullptr ? plot->routeEnd(hovered) : Sector{};
-	FullEngineCoopClientMapRoute route;
-	if (plot == nullptr || !end.valid() || !FullEngineCoopClientMapRouteBetween(plot->from(), end, route)) route.count = 0;
+	// The whole route: the way the plot has, then the client's estimate to where it ends.
+	FullEngineCoopClientMapRoute route, further;
+	for (std::size_t index = 0; plot != nullptr && index < plot->wayCount(); ++index)
+		route.indices[route.count++] = plot->way()[index].sector.x + 18u * plot->way()[index].sector.y;
+	if (plot != nullptr && end.valid() && FullEngineCoopClientMapRouteBetween(plot->end(), end, further))
+		for (std::size_t index = 1; index < further.count && route.count < route.indices.size(); ++index)
+			route.indices[route.count++] = further.indices[index];
+	if (route.count < 2) route.count = 0;
 	const Sector from = plot != nullptr ? plot->from() : Sector{};
 	const Sector destination = plot != nullptr ? plot->destination() : Sector{};
 	const StrategicGroupId group = plot != nullptr ? plot->group() : StrategicGroupId{};
@@ -2375,6 +2465,11 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 		static_cast<int>(centreX), static_cast<int>(centreY), static_cast<unsigned>(GetFullEngineCoopClientCursorChoice()));
 	for (std::size_t index = 0; index < route.count; ++index)
 		std::printf("%s[%u,%u]", index ? "," : "", unsigned(route.indices[index] % 18), unsigned(route.indices[index] / 18));
+	// The part of it the server has planned, with the minutes of every step.
+	std::printf("],\"way\":[");
+	for (std::size_t index = 0; plot != nullptr && index < plot->wayCount(); ++index)
+		std::printf("%s[%u,%u,%u]", index ? "," : "", unsigned(plot->way()[index].sector.x), unsigned(plot->way()[index].sector.y),
+			unsigned(plot->way()[index].minutes));
 	const FullEngineCoopClientMapDrawn& drawn = GetFullEngineCoopClientMapDrawn();
 	std::printf("],\"drawn_frames\":%llu,\"drawn_route\":[", static_cast<unsigned long long>(drawn.frames));
 	for (std::size_t index = 0; index < drawn.plotRoute.count; ++index)
@@ -2439,6 +2534,7 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	PrintAsciiField("text", drawn.note ? drawn.noteText.data() : L"");
 	std::printf("}}");
 	PrintMapCountry(querySector, inMap);
+	PrintRouteBoxes();
 	// Stock's ETA box (map E1): as last drawn while plotting (the minutes it
 	// read, its picture's frame and rectangle), whose route the map drew, and
 	// the model behind it: the server's answer for the route's end.

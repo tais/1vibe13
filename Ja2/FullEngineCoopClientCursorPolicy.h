@@ -116,6 +116,8 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 {
 	using Cursor = FullEngineCoopClientCursor;
 	if (!input.ready && input.mapLanding) return Cursor::MapBullseye;
+	// An order of the map without an answer: a click there does nothing either.
+	if (!input.ready && input.waiting) return Cursor::Waiting;
 	if (!input.ready)
 		return !input.mapPlotting ? Cursor::Normal : input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;
 	if (input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;

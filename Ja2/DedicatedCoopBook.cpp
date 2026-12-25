@@ -21,6 +21,8 @@
 #include "DedicatedCoopSkills.h"
 #include "DedicatedCoopBattleView.h"
 
+#include "DedicatedCoopRoutes.h"
+
 const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 {
 	static const std::vector<CoopSession::CoopBookChapterRow> rows{
@@ -36,6 +38,8 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::Skills, 0, &WriteDedicatedCoopSkills},
 		{CoopSession::CoopBookChapter::BattleView, 100, &WriteDedicatedCoopBattlePeople},
 		{CoopSession::CoopBookChapter::BattleView, 0, &WriteDedicatedCoopBattlePointer},
+		{CoopSession::CoopBookChapter::Routes, 100, &WriteDedicatedCoopRoutes},
+		{CoopSession::CoopBookChapter::Routes, 100, &WriteDedicatedCoopTownsMilitia},
 	};
 	return rows;
 }
@@ -60,6 +64,9 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopSkillOrder::Plan, &PlanDedicatedCoopFortification},
 		{CoopSession::CoopSkillOrder::Ahead, &ActDedicatedCoopAhead},
 		{CoopSession::CoopSkillOrder::Robot, &EquipDedicatedCoopRobot},
+		{CoopSession::CoopRouteOrderKind, &RunDedicatedCoopRouteOrder},
+		{CoopSession::CoopSquadSplitOrderKind, &RunDedicatedCoopSquadSplitOrder},
+		{CoopSession::CoopTownMilitiaOrderKind, &RunDedicatedCoopTownMilitiaOrder},
 	};
 	return rows;
 }

@@ -17,7 +17,8 @@
 // - over the squad's own sector there is no route: 0;
 // - with the mouse off the map the last route and time stay;
 // - while confirming, the route ends at the plotted destination whatever the
-//   mouse does.
+//   mouse does;
+// - the way the plot has already counts too, and the new part starts at its end.
 // The time depends on the squad's load, traits and backgrounds, which the
 // client has not got. So once the wait is over the client asks the server,
 // which plans the real squad's route with the travel order's own planner, and
@@ -48,6 +49,9 @@ public:
 		std::uint64_t groupsRevision = 0, teamRevision = 0;
 		bool plotting = false;
 		StrategicGroupId group{};
+		// The end of the way the plot has already and its minutes; none: the squad's own place.
+		Sector start{};
+		std::uint32_t wayMinutes = 0;
 		// The plot's route end (FullEngineCoopClientMapPlot::routeEnd): the
 		// destination while confirming, else the sector under the mouse;
 		// invalid over the squad's own sector and with the mouse off the map.
@@ -71,16 +75,19 @@ public:
 		}
 		// Off the map nothing new is plotted: the last route and time stay.
 		const bool frozen = frame.offMap && !frame.end.valid() && plotting_ && session_ == frame.sessionEpoch &&
-			group_ == frame.group;
-		if (!frozen && (!plotting_ || session_ != frame.sessionEpoch || group_ != frame.group || end_ != frame.end))
+			group_ == frame.group && start_ == frame.start;
+		if (!frozen && (!plotting_ || session_ != frame.sessionEpoch || group_ != frame.group || start_ != frame.start ||
+			end_ != frame.end))
 		{
 			*this = FullEngineCoopClientMapEta{};
 			plotting_ = true;
 			session_ = frame.sessionEpoch;
 			group_ = frame.group;
+			start_ = frame.start;
 			end_ = frame.end;
 			started_ = frame.nowMs;
 		}
+		way_ = frame.wayMinutes;
 		take(answer);
 		if (!end_.valid()) return false;
 		if (!waited_)
@@ -99,6 +106,8 @@ public:
 		ask.group = group_;
 		ask.destinationX = end_.x;
 		ask.destinationY = end_.y;
+		ask.fromX = start_.x;
+		ask.fromY = start_.y;
 		return true;
 	}
 
@@ -117,8 +126,8 @@ public:
 	bool plotting() const noexcept { return plotting_; }
 	// Where the shown route ends; it stays while the mouse is off the map.
 	Sector end() const noexcept { return end_; }
-	// What the box reads: the answered route's minutes once the wait is over.
-	std::uint32_t minutes() const noexcept { return routeKnown() ? minutes_ : 0; }
+	// What the box reads: the plot's way and the answered route's minutes once the wait is over.
+	std::uint32_t minutes() const noexcept { return plotting_ ? way_ + (routeKnown() ? minutes_ : 0) : 0; }
 	// The server's route for the shown end is known (drawn instead of the client's estimate).
 	bool routeKnown() const noexcept
 	{
@@ -139,7 +148,8 @@ private:
 	{
 		const auto& request = answer.request;
 		if (!askedId_ || request.requestId != askedId_ || request.sessionEpoch != session_ || request.group != group_ ||
-			request.destinationX != end_.x || request.destinationY != end_.y ||
+			request.destinationX != end_.x || request.destinationY != end_.y || request.fromX != start_.x ||
+			request.fromY != start_.y ||
 			!CoopSession::ValidCoopCampaignTravelPreviewResult(answer))
 			return;
 		askedId_ = 0;
@@ -164,7 +174,8 @@ private:
 	bool plotting_ = false;
 	std::uint64_t session_ = 0;
 	StrategicGroupId group_{};
-	Sector end_{};
+	Sector start_{}, end_{};
+	std::uint32_t way_ = 0;
 	std::uint64_t started_ = 0;
 	bool waited_ = false;
 	std::uint64_t askedId_ = 0, askedAt_ = 0, askedGroups_ = 0, askedTeam_ = 0;
