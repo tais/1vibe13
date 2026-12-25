@@ -3,6 +3,7 @@
 #include "CoopClientBattleView.h"
 #include "DedicatedCoopBattleView.h"
 #include "GameContext.h"
+#include "GameSettings.h"
 #include "Handle UI.h"
 #include "Interface Control.h"
 #include "Interface Cursors.h"
@@ -59,6 +60,7 @@ TacticalActorSnapshot Person(TacticalEntityId id, INT32 grid)
 	actor.breath = actor.maximumBreath = 100;
 	actor.actionPoints = 40;
 	actor.presentation.flags = TacticalActorRenderPosePresent;
+	actor.presentation.animationSurface = 0;
 	actor.presentation.animationDirection = 2;
 	actor.presentation.worldXQ8 = (grid % WORLD_COLS * 10 + 5) * 256;
 	actor.presentation.worldYQ8 = (grid / WORLD_COLS * 10 + 5) * 256;
@@ -239,6 +241,7 @@ void OnlyWhomTheSideSees()
 	NotifyJa2TacticalWorldLoaded(7);
 	gTacticalStatus.Team[gbPlayerNum].bFirstID = SoldierID{0};
 	gTacticalStatus.Team[gbPlayerNum].bLastID = SoldierID{18};
+	gGameExternalOptions.usTurnsToUncover = 5;
 
 	gbPublicOpplist[gbPlayerNum][Enemy.slot] = HEARD_THIS_TURN;
 	CoopBattlePeople page;
@@ -250,6 +253,7 @@ void OnlyWhomTheSideSees()
 	CHECK(ReadCoopBattlePeople(ServerPage(0, false), page) && page.people.size() == 2 && page.people[1].slot == Enemy.slot &&
 		page.people[1].incarnation == Enemy.incarnation && !page.people[1].seenByWatcher(Merc.slot),
 		"one the side sees is, with who of them does not");
+	CHECK(page.people[1].roles.empty(), "nobody knows a role that was not watched for long enough");
 	merc.awareness().opponentKnowledge()[Enemy.slot] = SEEN_CURRENTLY;
 	CHECK(ReadCoopBattlePeople(ServerPage(0, false), page) && page.people.size() == 2 &&
 		page.people[1].seenByWatcher(Merc.slot), "and who does");

@@ -6854,6 +6854,22 @@ foreach(coop_battle_view_forbidden IN ITEMS "HandleTacticalUI" "FindBestPath(" "
   endif()
 endforeach()
 
+# The server's half answers about nobody the side has lost, and never with the campaign's
+# random numbers.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBattleView.cpp" coop_battle_pages_source)
+require_ordered_fragments(coop_battle_pages_source
+  "The battle view pages must keep to what the side sees"
+  "return actor.roster().team() == gbPlayerNum ||"
+  "gbPublicOpplist[gbPlayerNum][slot] == SEEN_CURRENTLY);"
+  "if (!target || !SideSees(*target, request.target.slot) || TileIsOutOfBounds(target->position().gridNo())) return;"
+  "AddAmmunition(pointer, merc);"
+  "!SideSees(*actor, id.slot)) continue;"
+  "pages.back().people.push_back(ReadPerson(*actor, id));"
+  "ScopedReconstructionRandom privateRandom;"
+  "switch (static_cast<CoopPointerAsk>(request.aim))"
+  "ScopedReconstructionRandom privateRandom;"
+  "if (privateRandom.active()) BuildPointer(answered, *merc, pointer);")
+
 # The footprints under a player's mouse come from stock's PlotPath with PLOT, recorded
 # into a list: inside the shared probe scope, never into the server's world or plot.
 file(READ "${SOURCE_ROOT}/Tactical/PATHAI.cpp" coop_footsteps_source)
