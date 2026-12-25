@@ -10,7 +10,7 @@
 // Which of stock's autoresolve buttons stand, work and are down, as its own code shows
 // and hides them (CreateAutoResolveButtons, SetupDoneInterface, SetupSurrenderInterface,
 // DetermineBandageButtonState). Pure: the window draws them, the server decides.
-namespace CoopClientAutoResolve
+namespace CoopAutoResolveWindow
 {
 enum class Button : std::uint8_t { Pause, Play, Fast, Finish, Yes, No, Bandage, Retreat, DoneWin, DoneLose };
 inline constexpr std::size_t Buttons = 10;

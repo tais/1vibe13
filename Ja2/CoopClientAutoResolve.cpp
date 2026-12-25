@@ -33,7 +33,7 @@
 #include <string>
 
 using namespace CoopSession;
-using namespace CoopClientAutoResolve;
+using namespace CoopAutoResolveWindow;
 
 namespace
 {
@@ -532,17 +532,22 @@ void DrawBox() noexcept
 }
 }
 
-bool StartCoopClientAutoResolve(std::uint64_t decision) noexcept
+bool CoopAutoResolveOffered(const CoopCampaignStatus& battle) noexcept
+{
+	return battle.arrival.nativeAutoResolve && !CoopClientBookOrderPending();
+}
+
+void BeginCoopAutoResolve(const CoopCampaignStatus& battle) noexcept
 {
 	try
 	{
 		CoopAutoResolveRequest request;
-		request.fight = decision;
+		request.fight = battle.arrival.decision;
 		CoopBookWriter bytes;
 		WriteCoopAutoResolveRequest(bytes, CoopAutoResolveOrder::Start, request);
-		return SendCoopClientBookOrder(CoopAutoResolveOrderKind(CoopAutoResolveOrder::Start), bytes);
+		(void)SendCoopClientBookOrder(CoopAutoResolveOrderKind(CoopAutoResolveOrder::Start), bytes);
 	}
-	catch (...) { return false; }
+	catch (...) {}
 }
 
 bool ServeCoopClientAutoResolve() noexcept
@@ -632,7 +637,7 @@ void HandleCoopClientAutoResolveInput(const InputAtom& event) noexcept
 
 void RenderCoopClientAutoResolve() noexcept
 {
-	if (!window.open) return;
+	if (!ServeCoopClientAutoResolve()) return; // the pages went with the connection
 	const std::uint64_t now = FullEngineCoopClientMessageClock();
 	drawn = {};
 	drawn.shown = true;

@@ -5092,41 +5092,6 @@ void RenderMapBattle(const FullEngineCoopClientRuntime& runtime, const CoopSessi
 	RenderFullEngineCoopClientMapBattle(&view);
 }
 
-// What a working button of the panel sends, clicked or by its key.
-void PressMapBattleButton(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMapBattle::Button button,
-	const CoopSession::CoopCampaignStatus* campaign) noexcept
-{
-	namespace Battle = FullEngineCoopClientMapBattle;
-	const MapExitInputs inputs = CaptureMapExitInputs(runtime);
-	if (button == Battle::Button::AutoResolve)
-	{
-		// The server fights it; its window opens with the first page.
-		if (Battle::Enabled(campaign, inputs.usable, inputs.pending)[0] && !CoopClientBookOrderPending())
-			(void)StartCoopClientAutoResolve(campaign->arrival.decision);
-		return;
-	}
-	const auto request = Battle::Press(button, campaign, inputs.usable, inputs.pending);
-	if (!request) return;
-	LastSendResult = runtime.requestCampaignAction(*request);
-	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
-	LastSendWorldGeneration = 0;
-}
-
-// Stock's A, E and R keys on the pre-battle panel (GetMapKeyboardInput).
-bool HandleMapBattleKey(FullEngineCoopClientRuntime& runtime, const InputAtom& event,
-	const CoopSession::CoopCampaignStatus* campaign) noexcept
-{
-	using Button = FullEngineCoopClientMapBattle::Button;
-	if (event.usEvent != KEY_DOWN || (event.usKeyState & (ALT_DOWN | CTRL_DOWN)) != 0) return false;
-	switch (event.usParam)
-	{
-		case 'a': PressMapBattleButton(runtime, Button::AutoResolve, campaign); return true;
-		case 'e': PressMapBattleButton(runtime, Button::GoToSector, campaign); return true;
-		case 'r': PressMapBattleButton(runtime, Button::Retreat, campaign); return true;
-		default: return false;
-	}
-}
-
 // The panel's mouse (S4a): a working button presses on button-down and acts
 // on release over it, as stock's buttons; the blanket takes every other
 // click over the panel, and the map takes none while it stands (stock's
@@ -5153,7 +5118,22 @@ bool HandleMapBattleMouse(FullEngineCoopClientRuntime& runtime, const InputAtom&
 	{
 		const std::size_t pressed = MapBattlePressed;
 		MapBattlePressed = Battle::Buttons;
-		if (pressed == button) PressMapBattleButton(runtime, static_cast<Battle::Button>(pressed), campaign);
+		if (pressed == button)
+		{
+			// Autoresolve goes over the shared book; its window opens with the first page.
+			if (static_cast<Battle::Button>(pressed) == Battle::Button::AutoResolve)
+			{
+				if (enabled[pressed] && CoopAutoResolveOffered(*campaign)) BeginCoopAutoResolve(*campaign);
+				return true;
+			}
+			const auto request = Battle::Press(static_cast<Battle::Button>(pressed), campaign, inputs.usable, inputs.pending);
+			if (request)
+			{
+				LastSendResult = runtime.requestCampaignAction(*request);
+				HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
+				LastSendWorldGeneration = 0;
+			}
+		}
 		return true;
 	}
 	if (FullEngineCoopClientMapBattleOver(x, y)) return true;
@@ -7274,7 +7254,6 @@ void HandleFullEngineCoopClientInput() noexcept
 			// Stock's paused game (S5c): the time leader's keys and clicks only unpause.
 			if (HandleMapPausedInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;
 			if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
-			if (MapBattleShown && HandleMapBattleKey(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
 			// Esc ends stock's map message first and does nothing else, unless a
 			// route waits for its confirming click (M1b). Stock's Esc chain takes
 			// the message before it closes the assignment or contract menu; their

@@ -8403,8 +8403,8 @@ endforeach()
 
 # S4a: stock's pre-battle panel on the client's map answers a prepared
 # battle. Go to Sector and Retreat are campaign actions and Autoresolve an
-# order over the shared book; stock's A, E and R keys press them, without
-# hints. The server sends what stock's panel shows
+# order over the shared book, so the E and R keys of the client's own and
+# their hints are gone. The server sends what stock's panel shows
 # from stock's own functions (the enemies only when stock shows their number,
 # the militia, each merc's condition, breath and place in the battle); the
 # client draws stock's panel pictures and buttons from that and never reads a
@@ -8483,8 +8483,8 @@ require_ordered_fragments(coop_map_battle_screen_source
   "view.buttonText = {gpStrategicString[STR_PB_AUTORESOLVE_BTN], gpStrategicString[STR_PB_GOTOSECTOR_BTN],"
   "pConditionStrings[member.condition]"
   "view.enabled = Battle::Enabled(campaign, inputs.usable, inputs.pending);"
-  "(void)StartCoopClientAutoResolve(campaign->arrival.decision);"
-  "const auto request = Battle::Press(button, campaign, inputs.usable, inputs.pending);"
+  "if (enabled[pressed] && CoopAutoResolveOffered(*campaign)) BeginCoopAutoResolve(*campaign);"
+  "const auto request = Battle::Press(static_cast<Battle::Button>(pressed), campaign, inputs.usable, inputs.pending);"
   "LastSendResult = runtime.requestCampaignAction(*request);"
   "RenderMapBattle(runtime, haveCampaign ? &campaign : nullptr);"
   "if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;"
@@ -21235,7 +21235,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "Native first-aid failure regressions lost isolated mandatory CTest registration or headless CI build closure"
   [=[foreach(native_dispatch_test IN ITEMS
       native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap
-      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle)]=]
+      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle native_coop_auto_resolve)]=]
   [=[add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)]=]
   [=[target_link_libraries(${native_dispatch_test}_tests PRIVATE ${Ja2_Libraries} JA2_ENGLISH_i18n)]=]
   [=[add_test(NAME ${native_dispatch_test} COMMAND ${native_dispatch_test}_tests)]=]
@@ -21245,7 +21245,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "COMMAND authoritative_first_aid_failure_tests --standing-start"
   "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_time_controls_tests equipment_change_dispatch_tests"
   "authoritative_first_aid_failure_tests authoritative_inventory_swap_tests"
-  "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests)")
+  "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests native_coop_auto_resolve_tests)")
 
 extract_brace_bounded_slice(dedicated_live_tactical_command_host_code
   "void commandProcessed(\n\t\tconst SimulationCommand& command,\n\t\tstd::uint64_t tick,\n\t\tstd::uint64_t sequence,\n\t\tCommandDisposition disposition) noexcept override"
@@ -23084,7 +23084,11 @@ require_ordered_fragments(coop_arrival_militia_resolver
   "result = RunHeadlessMilitiaAutoResolve(*group, summary);"
   "bound->failure_ = \"militia battle context not supported by headless autoresolve\";"
   "bound->failure_ = \"headless militia autoresolve did not finish\";"
-  "bound->decisions_[--bound->count_] = {};")
+  "bound->consumeFought();")
+require_ordered_fragments(coop_arrival_source
+  "A battle fought by autoresolve leaves the list of decisions once, and those behind it are asked at the present minute"
+  "void DedicatedCoopArrivalState::consumeFought() noexcept" "decisions_[--count_] = {};"
+  "decisions_[i].worldSeconds = GetWorldTotalSeconds();")
 require_ordered_fragments(coop_arrival_source
   "Only an army attack where every merc is unconscious, or on a militia-held sector with no player group, may skip the player decision"
   "if (kind == DedicatedCoopArrivalKind::Battle && !dialogGroup && group->usGroupTeam == ENEMY_TEAM && !group->ubSectorZ &&"
@@ -23190,7 +23194,7 @@ require_ordered_fragments(dedicated_live_runtime_code "Runtime must prepare pend
 extract_brace_bounded_slice(coop_arrival_source "void DedicatedCoopArrivalState::reset() noexcept"
   coop_prebattle_reset "Cannot bound headless arrival owner reset")
 require_ordered_fragments(coop_prebattle_reset "An old unbound runtime cannot reset another runtime's native battle"
-  "bound == this && battlePreparationStarted_" "ResetHeadlessPreBattle()" "battlePrepared_ = false")
+  "bound == this && battlePreparationStarted_" "ResetHeadlessPreBattle()" "battlePrepared_ = fighting_ = false")
 file(READ "${SOURCE_ROOT}/Tactical/Morale.cpp" coop_prebattle_morale_source)
 require_ordered_fragments(coop_prebattle_morale_source "Headless morale must preserve native bookkeeping without queuing a local portrait dialogue"
   "if (!IsHeadlessPreBattleActive())" "DelayedTacticalCharacterDialogue( pSoldier, QUOTE_STARTING_TO_WHINE )"
@@ -53624,8 +53628,8 @@ require_ordered_fragments(coop_forget_target_slice "More than 255 slots can be i
 # 6.5: what the players still have to decide goes into the last save.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopArrival.h" coop_saved_arrival_header)
 require_ordered_fragments(coop_saved_arrival_header
-  "Only a decision a player can still answer may be saved: not a failed, half prepared or unsupported one"
-  "bool savable() const noexcept" "return count_ && !failure_ && battlePreparationStarted_ == battlePrepared_ &&"
+  "Only a decision a player can still answer may be saved: not a failed, half prepared, half fought or unsupported one"
+  "bool savable() const noexcept" "return count_ && !failure_ && !fighting_ && battlePreparationStarted_ == battlePrepared_ &&"
   "battleStage_ == Stage::Prepared || battleStage_ == Stage::ReinforcementsRequired);")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopArrival.cpp" coop_saved_arrival_source)
 require_ordered_fragments(coop_saved_arrival_source

@@ -208,7 +208,7 @@ void Sounds()
 
 void Window()
 {
-	using namespace CoopClientAutoResolve;
+	using namespace CoopAutoResolveWindow;
 	const auto at = [](const ButtonStates& states, Button button) { return states[static_cast<std::size_t>(button)]; };
 	const auto count = [](const ButtonStates& states) { int shown = 0; for (const auto& state : states) shown += state.shown; return shown; };
 	CoopAutoResolveFight fight = Fight();
