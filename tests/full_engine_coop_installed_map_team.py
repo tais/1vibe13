@@ -34,7 +34,7 @@ import tempfile
 import time
 
 from full_engine_coop_installed_assign_menu import NONE as NO_BOX, close_with_escape, open_menu
-from full_engine_coop_installed_campaign import query, wait_shared
+from full_engine_coop_installed_campaign import end_map_note, query, wait_shared
 from full_engine_coop_installed_cursor import click
 from full_engine_coop_installed_drassen_leg import A9, STRATEGIC, Leg
 from full_engine_coop_installed_map_time import map_key, middle
@@ -302,6 +302,8 @@ def main(argv=None):
         # 5. Stock's Left and Right arrows (S5b): a full turn each way from A10.
         if count < 2:
             raise SmokeFailure(f"the arrows need two mercs to step between: {team}")
+        # The ended plot's message ("Destination unchanged.") would take the click.
+        end_map_note(actor, A10, deadline, leg.guard)
         target = wait_map(actor, leg.guard, deadline, A10, lambda value: value["centre"][0] >= 0, "A10 on the screen")
         click(actor, leg.guard, deadline, *target["centre"], "LEFT")
         start = team_of(actor, lambda value: value["team"]["selected_sector"] == A10 + [0] and not value["plotting"],

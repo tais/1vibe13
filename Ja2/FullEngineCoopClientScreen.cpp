@@ -3982,26 +3982,34 @@ void SelectMapTeamSquad(const CoopSession::CoopCampaignGroups* groups) noexcept
 	if (MapTeamSquadOf(groups, MapTeam.selected(), group)) CampaignActionInput.select(group);
 }
 
-// Stock's AbortMovementPlottingMode: the route being plotted ends, and with
-// it the map's note (M1b; EndConfirmMapMoveMode runs CancelMapUIMessage).
-// Without a plot the note stays: leaving the map ends it when the map goes
-// (EndMapScreen; UpdateFullEngineCoopClientMapNote's Hidden).
+// A route plot is over: the map's note says in stock's words what became of the
+// route, in the place of any older one (EndConfirmMapMoveMode, MapScreenMessage).
+void EndMapPlotWith(const wchar_t* note) noexcept
+{
+	EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input);
+	BeginFullEngineCoopClientMapNote(note, FullEngineCoopClientMessageClock());
+}
+
+// Stock's AbortMovementPlottingMode: the route being plotted ends, and the
+// note says that the destination is unchanged. Without a plot an older note
+// stays: leaving the map ends it when the map goes (EndMapScreen;
+// UpdateFullEngineCoopClientMapNote's Hidden).
 void CancelMapPlot() noexcept
 {
 	const bool plotting = MapPlot.plotting();
 	MapPlot.cancel();
-	if (plotting) EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input);
+	if (plotting) EndMapPlotWith(pMapPlotStrings[2]);
 }
 
 // The plot ends when the map may not be used or its squad can no longer be
-// sent (FullEngineCoopClientMapPlot::synchronize). That end is stock's abort
-// too, so it ends the map's note, unless the map itself is gone, which ends
-// the note as hidden.
+// sent (FullEngineCoopClientMapPlot::synchronize): it reached the next sector,
+// say, while the player was still choosing. That end is stock's abort too, with
+// its note, unless the map itself is gone, which ends the note as hidden.
 void SynchronizeMapPlot(const CoopSession::CoopCampaignGroups* groups, bool enabled) noexcept
 {
 	const bool plotting = MapPlot.plotting();
 	MapPlot.synchronize(groups, enabled);
-	if (plotting && !MapPlot.plotting() && MapShown) EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input);
+	if (plotting && !MapPlot.plotting() && MapShown) EndMapPlotWith(pMapPlotStrings[2]);
 }
 
 // Stock's merc keys on the map (S5b): Left, Right, PgUp and PgDn select a
@@ -4775,7 +4783,11 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 		boxes.country = pCountryNames[COUNTRY_NAME];
 		SynchronizeFullEngineCoopClientMapRoutes(boxes);
 		FullEngineCoopClientMapRoutesStart start;
+		// Stock looks once more whether everybody in those squads can travel: the box does
+		// not list who lies unconscious (HandleSettingTheSelectedListOfMercs).
 		if (TakeFullEngineCoopClientMapRoutesStart(start) &&
+			std::all_of(start.groups.begin(), start.groups.end(),
+				[](StrategicGroupId squad) { return FullEngineCoopClientMayTravel(squad); }) &&
 			StartMapPlot(haveGroups ? &groups : nullptr, std::move(start.groups), MapPlotEnabled(runtime, *campaign)))
 		{
 			// Stock's map click turns Teams on as the box opens.
@@ -4830,9 +4842,9 @@ bool MapFilterEnabled(FullEngineCoopClientMapFilter filter) noexcept
 // ends a plot with (airspace on, Items on, Militia on) ends the one being
 // plotted. Militia on puts up stock's note (ToggleShowMilitiaMode) without
 // militia: the training line while someone trains town militia, else the
-// no-militia line. Not after ending a plot: stock's abort ends the note in
-// the same frame (CheckIfPlottingForCharacterWhileAirCraft), so neither the
-// route nor the note shows.
+// no-militia line. Not after ending a plot: stock's abort takes its place in
+// the same frame (CheckIfPlottingForCharacterWhileAirCraft), so the note says
+// that the destination is unchanged.
 void PressMapFilter(FullEngineCoopClientMapFilter filter) noexcept
 {
 	if (!MapFilterEnabled(filter)) return;
@@ -4857,13 +4869,6 @@ bool EndMapNote() noexcept
 	return true;
 }
 
-// Stock's AbortMovementPlottingMode, and the map note that says what became of the route.
-void EndMapPlotWith(const wchar_t* note) noexcept
-{
-	EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input);
-	BeginFullEngineCoopClientMapNote(note, FullEngineCoopClientMessageClock());
-}
-
 // Stock's right click while a route is plotted (CancelOrShortenPlottedPath): on the
 // squad's own sector the route ends, on a sector of it the rest is cut off, and
 // elsewhere the squad keeps the route it had.
@@ -4873,7 +4878,12 @@ void HandleMapPlotRightClick(FullEngineCoopClientMapPlot::Sector sector) noexcep
 	// The end of a route is an order: it waits for the answer to the last one.
 	if (sector == MapPlot.from() && FullEngineCoopClientMapRoutesWaiting()) return;
 	const auto click = MapPlot.rightClick(sector);
-	if (click.answer == Answer::Cleared && click.hadRoute && !SendFullEngineCoopClientMapRoute(click, MapPlotGroups)) return;
+	if (click.answer == Answer::Cleared && click.hadRoute && !SendFullEngineCoopClientMapRoute(click, MapPlotGroups))
+	{
+		// The server never hears of it: the squad keeps its route.
+		EndMapPlotWith(pMapPlotStrings[2]);
+		return;
+	}
 	EndMapPlotWith(pMapPlotStrings[click.answer == Answer::Cleared ? 3 : click.answer == Answer::Shortened ? 4 : 2]);
 }
 
@@ -5698,8 +5708,8 @@ bool HandleMapAssignInput(FullEngineCoopClientRuntime& runtime, const InputAtom&
 // release (stock's TeamList*RegionBtnCallBack): on the name or location it
 // selects the merc and his sector (the right button the merc); on the
 // destination it starts his squad's route plot, and the right button ends
-// the plot (stock also cancels the squad's route, which the server does not
-// offer here); on the sleep column it selects the merc and turns his sleep,
+// the plot and takes away the route the squad has; on the sleep column it
+// selects the merc and turns his sleep,
 // on the contract column it selects him and opens stock's contract menu
 // (S2b), and the right button there only ends a plot; on the assignment
 // column it selects the merc and opens stock's assignment menu (S2c; the
@@ -5772,7 +5782,7 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 			!MapTeamSquadOf(squads, MapTeam.actor(row), group) || !FullEngineCoopClientMayTravel(group, true) ||
 			!StartMapPlot(squads, {group}, true)) return true;
 		const auto click = MapPlot.rightClick(MapPlot.from());
-		if (click.hadRoute && SendFullEngineCoopClientMapRoute(click, MapPlotGroups)) EndMapPlotWith(pMapPlotStrings[3]);
+		if (click.hadRoute) EndMapPlotWith(pMapPlotStrings[SendFullEngineCoopClientMapRoute(click, MapPlotGroups) ? 3 : 2]);
 		return true;
 	}
 	// The sleep and contract columns (S2b): a right click only resets the
