@@ -14334,8 +14334,9 @@ own mercs come along.
 **One order, one answer.** A group order names what, whom, where and how. The server gives each merc the command their own
 order would give, with the same checks (`DedicatedCoopTacticalHost::orderOneOfMany`), so one who cannot holds nobody up; who
 that was and why comes back in one list and is told in stock's words. For a move everybody gets a free tile of their own
-around the one that was clicked, never behind a wall and never on a known mine nobody clicked on; with Shift they keep their
-places. A merc who is only behind the rest of the group is asked again for a few seconds, until the way is clear.
+around the one that was clicked, never behind a wall and never on a mine the squad knows of; with Shift they keep their
+places. A merc who is only behind the rest of the group is asked again for a few seconds, until the way is clear. An order
+that turns overtook on its way is refused.
 
 **The other keys.** X changes places with somebody beside the merc, or lies down when nobody is there. A click on a militia
 opens stock's menu: grey without line of sight or radio, "Move to" in real time only. D begins the turns while an enemy is
@@ -14348,4 +14349,4 @@ share; the server's own clock for deadlines and watchdogs stands still too (`Ded
 holds nobody up, and when a player comes back and their mercs can only be handed over by the running game, it goes on after
 three seconds.
 
-Tests: `coop_squad_orders`, `dedicated_coop_tactical_host`, `full_engine_coop_client_cursor_policy`.
+Tests: `coop_squad_orders`, `native_coop_squad_orders`, `dedicated_coop_tactical_host`, `full_engine_coop_client_cursor_policy`.
