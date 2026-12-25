@@ -10,6 +10,7 @@
 #include "GameInitOptionsScreen.h"
 #include "GameSettings.h"
 #include "local.h"
+#include <Multiplayer/CoopCampaignStart.h>
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/Location/vfs_directory_tree.h>
 
