@@ -14485,3 +14485,43 @@ What a person says still stands among the message lines, because the client has 
 Tests: `coop_message_log`, `coop_client_radar`, `full_engine_coop_client_presentation_passive_ui` and
 `full_engine_coop_client_presentation_actor_proxy_bank`. The installed driver has a `RADAR` verb and the keys `INSERT`, `F12`
 and `CTRL_F12`.
+
+### What became of a sector
+
+A client draws a sector from its own copy of the map file. Until now it got lamps, seen rooms, exits and doors from the
+server on top of that, and nothing else: a blown wall stood on, smoke was not to be seen, and neither were corpses, blood or
+what lies on the ground.
+
+The server now tells every player what the loaded sector looks like where that is not what the map file says
+(`Multiplayer/CoopSectorPicture.h`), in four chapters of the shared book. A page is one kind of thing in one block of 32 by 32
+tiles (larger blocks in the largest maps):
+
+- **Tiles**: every picture on a changed layer (ground, things on the ground, walls and structures, their shadows, roofs,
+  things on roofs). That covers walls, fences, windows, trees, craters, debris, blood, broken crates, and what a script moves,
+  such as the hideout's crate and trapdoor. The server remembers each map file as it reads it (`SetWorldMapReadObserver`, the
+  last line of `LoadWorld`) and compares; nothing is hooked into the explosions. Open doors and crates are told shut, because
+  doors have their own record.
+- **Clouds**: smoke, the gases, burning ground, signal and extinguisher smoke, on the ground and on roofs.
+- **Corpses** the team has seen, with place, clothes and camouflage. Wrecks burn.
+- **Items** in sight, the first three of a pile, as stock draws them.
+
+What is on the ground in a room that nobody has looked into is held back until somebody does. The last page names the world it
+belongs to: a client draws nothing of a new sector before it has all of it. A player who joins late or comes back gets every
+page there is. The pages come after those of all other chapters and after the answers to orders, so nobody waits for a picture.
+A block with more to tell than one page holds (32 KB) is cut off: the rest of it looks like the map file.
+
+The client puts the pages on its own world with stock's pictures and layers
+(`Ja2/FullEngineCoopClientPresentationSectorPicture.cpp`). None of it can do anything. Stock's own step for moving pictures
+(`UpdateAniTiles`) can set off explosions and hurt people, so the client has another one that only turns pages
+(`UpdateAniTilesForStaticPresentation`). The drawn items are no items, the dead do not rot, and none of the game's random numbers
+are used. A picture that this installation does not have is left out. The player's own settings for blood, moving smoke and glowing
+items count.
+
+Shots through smoke needed nothing: the chance to hit that the client shows is the server's, and the server's line of sight
+already goes through its own smoke.
+
+Not in it: the explosion itself and bullets in flight. An item under the cursor is still
+picked up through the markers beside the merc.
+
+Tests: `coop_sector_picture` (the record), `static_presentation_world_lifecycle` (drawn, stepped, taken back, and read back as
+the server reads it), `full_engine_coop_client_presentation_world_host`, `full_engine_coop_admission_listener`.

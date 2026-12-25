@@ -51,6 +51,8 @@ enum class CoopBookChapter : std::uint8_t
 	// reads the answer already has what the order changed.
 	Orders = 39,
 	// From 40 on: large pictures nobody waits for. They must not hold up an answer.
+	// What a sector looks like now (CoopSectorPicture.h).
+	SectorTerrain = 40, SectorClouds = 41, SectorCorpses = 42, SectorItems = 43,
 	Last = 63
 };
 

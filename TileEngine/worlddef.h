@@ -360,6 +360,10 @@ BOOLEAN RunWithMovementCostsForStaticPresentation( void ( *pRun )( void * ), voi
 
 BOOLEAN SaveWorld(const STR8 puiFilename, FLOAT dMajorMapVersion=MAJOR_MAP_VERSION, UINT8 ubMinorMapVersion=MINOR_MAP_VERSION);//dnl ch33 150909
 BOOLEAN LoadWorld(const STR8 puiFilename, FLOAT* pMajorMapVersion=NULL, UINT8* pMinorMapVersion=NULL);//dnl ch44 290909
+// Called at the end of every LoadWorld, when the world is exactly what the map
+// file says and before anything that happened in the sector is put back into it.
+// It must only read. NULL, as in single player, for nobody.
+void SetWorldMapReadObserver( void ( *pObserver )( void ) );
 
 void CompileWorldMovementCosts(void);//dnl ch56 151009
 void RecompileLocalMovementCosts( INT32 sCentreGridNo );

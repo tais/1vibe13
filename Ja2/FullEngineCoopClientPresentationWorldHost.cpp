@@ -55,6 +55,7 @@ void FullEngineCoopClientPresentationWorldHost::clearState() noexcept
 	revealedRoomsRevision_ = 0;
 	lampsRevision_ = 0;
 	mineFlagsRevision_ = 0;
+	sectorPictureSerial_ = 0;
 	mapIdentityVerified_ = false;
 	staticGeometryLoaded_ = false;
 	replicaMaterialized_ = false;
@@ -146,6 +147,13 @@ FullEngineCoopClientPresentationWorldHost::synchronize(
 		if (!adapter.revealRooms(*commit.revealedRooms))
 			return fail(Result::StaticGeometryFailure, adapter);
 		revealedRoomsRevision_ = commit.revealedRooms->revision;
+	}
+	if (commit.sectorPicture != nullptr &&
+		commit.sectorPicture->serial() != sectorPictureSerial_)
+	{
+		if (!adapter.synchronizeSectorPicture(*commit.sectorPicture, *commit.snapshot))
+			return fail(Result::StaticGeometryFailure, adapter);
+		sectorPictureSerial_ = commit.sectorPicture->serial();
 	}
 	if (commit.lamps != nullptr && commit.lamps->revision != lampsRevision_)
 	{

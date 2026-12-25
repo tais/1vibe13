@@ -596,6 +596,44 @@ void DeleteAniTile( ANITILE *pAniTile )
 
 
 
+BOOLEAN UpdateAniTilesForStaticPresentation( )
+{
+	const UINT32 uiClock = GetJA2NoPauseClock( );
+	BOOLEAN fChanged = FALSE;
+
+	for ( ANITILE *pNode = pAniTileHead; pNode != NULL; pNode = pNode->pNext )
+	{
+		constexpr UINT32 LoopingPicture = ANITILE_CACHEDTILE | ANITILE_FORWARD | ANITILE_LOOPING;
+		if ( ( pNode->uiFlags & LoopingPicture ) != LoopingPicture ||
+			( pNode->uiFlags & ( ANITILE_PAUSED | ANITILE_EXPLOSION | ANITILE_EXISTINGTILE ) ) != 0 ||
+			pNode->pLevelNode == NULL || uiClock - pNode->uiTimeLastUpdate <= static_cast<UINT32>( pNode->sDelay ) )
+		{
+			continue;
+		}
+		pNode->uiTimeLastUpdate = uiClock;
+
+		// A direction has its own run of pictures.
+		UINT32 uiFirst = 0;
+		if ( ( pNode->uiFlags & ANITILE_USE_DIRECTION_FOR_START_FRAME ) && pNode->uiUserData3 < NUM_WORLD_DIRECTIONS )
+			uiFirst = pNode->usNumFrames * gOneCDirection[ pNode->uiUserData3 ];
+		else if ( ( pNode->uiFlags & ANITILE_USE_4DIRECTION_FOR_START_FRAME ) && pNode->uiUserData3 < NUM_WORLD_DIRECTIONS )
+			uiFirst = pNode->usNumFrames * gb4DirectionsFrom8[ pNode->uiUserData3 ];
+		const UINT32 uiNext = static_cast<UINT32>( pNode->sCurrentFrame ) + 1;
+		const INT16 sFrame = static_cast<INT16>( uiNext < uiFirst + pNode->usNumFrames ? uiNext :
+			uiFirst != 0 ? uiFirst : static_cast<UINT32>( pNode->sStartFrame ) );
+		if ( sFrame == pNode->sCurrentFrame )
+		{
+			continue;
+		}
+		pNode->sCurrentFrame = sFrame;
+		pNode->pLevelNode->sCurrentFrame = sFrame;
+		ResetAnimationLayerOptimizing( pNode->ubLevelID );
+		fChanged = TRUE;
+	}
+
+	return( fChanged );
+}
+
 void UpdateAniTiles( )
 {
 	ANITILE *pAniNode			= NULL;

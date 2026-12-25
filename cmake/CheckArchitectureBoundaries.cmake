@@ -10866,6 +10866,105 @@ require_ordered_fragments(coop_mine_stock_source
   "ExtendedBoobyTrapMessageBoxCallBack( ubAnswer );"
   "BoobyTrapMessageBoxCallBack( MSG_BOX_RETURN_YES );")
 
+# What a sector looks like now (walls blown away, clouds, corpses, items in
+# sight) reaches the clients as pages. The server only reads its own world; the
+# client only draws. Nothing it draws can go off, hurt, rot or be picked up, and
+# it takes none of the game's random numbers.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSectorPicture.cpp" coop_sector_picture_capture_source)
+strip_cxx_comments(coop_sector_picture_capture_source coop_sector_picture_capture_code)
+require_ordered_fragments(coop_sector_picture_capture_code
+  "The sector capture must keep back what the team cannot see"
+  "if (!InAHiddenRoom(grid, &room)) return false;"
+  "if ((changed & Inside) && OutOfSight(grid)) changed = static_cast<std::uint8_t>(changed & ~Inside);"
+  "(level == 0 && OutOfSight(grid))) continue;"
+  "if (!body.fActivated || def.bVisible != 1 ||"
+  "item.fExists && item.bVisible == VISIBLE && !(item.usFlags & WORLD_ITEM_DONTRENDER)"
+  "SetWorldMapReadObserver(&RememberDedicatedCoopSectorMap);")
+foreach(coop_sector_picture_mutator IN ITEMS
+    "ubExtFlags[level] |=" "uiFlags |=" "uiFlags &=" "AddSmokeEffectToTile" "RemoveSmokeEffectFromTile" "AddRottingCorpse"
+    "RemoveCorpse" "AddItemToPool" "RemoveItemFromPool" "ToTail(" "ToHead(" "Random(" "#include \"Text.h\"")
+  string(FIND "${coop_sector_picture_capture_code}" "${coop_sector_picture_mutator}" coop_sector_picture_mutator_position)
+  if(NOT coop_sector_picture_mutator_position EQUAL -1)
+    message(FATAL_ERROR
+      "Ja2/DedicatedCoopSectorPicture.cpp must only read the loaded world: it names '${coop_sector_picture_mutator}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/TileEngine/worlddef.cpp" coop_sector_picture_world_source)
+require_ordered_fragments(coop_sector_picture_world_source
+  "The map file must be remembered before anything of the campaign changes it, and the drawn world must drop its pictures"
+  "BOOLEAN LoadWorld("
+  "gpWorldMapReadObserver();"
+  "RemoveItemPicturesForStaticPresentation( );"
+  "RemoveCorpses( );"
+  "DeleteAniTiles( );")
+require_ordered_fragments(coop_sector_picture_capture_code
+  "The sector's pages must come from one look at the loaded world for all players, and never stop a campaign"
+  "void WriteDedicatedCoopSectorPicture(const CoopBookView&, CoopBookPublisher& book)"
+  "if (!generation) { CoopSectorPictureBytes::takeAway(book); return; }"
+  "diagnostic = CaptureDedicatedCoopSectorPicture(world, pages);"
+  "if (picture.world().generation == generation) picture.write(book);"
+  "catch (...)")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBook.cpp" coop_sector_picture_book_source)
+require_ordered_fragments(coop_sector_picture_book_source
+  "The shared book must carry what a sector looks like now"
+  "{CoopSession::CoopBookChapter::SectorTerrain, 500, &WriteDedicatedCoopSectorPicture},")
+require_ordered_fragments(coop_book_runtime_code
+  "The runtime must remember each map file from the first sector on"
+  "bool DedicatedCoopRuntime::openCampaignAfterBootstrap("
+  "WatchDedicatedCoopSectorMaps();")
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopSectorPicture.h" coop_sector_picture_record_source)
+require_ordered_fragments(coop_sector_picture_record_source
+  "The client must take only whole pages, and a picture only once all of it is there"
+  "if (!input.done() || !ValidCoopSectorPage(page)) return false;"
+  "book.page(CoopBookChapter::SectorItems, CoopSectorWholePage);"
+  "if (!ReadCoopSectorWorld(whole, told) || !whole.done() || !(told == world)) return false;"
+  "else if (page.world == world) pages.emplace(key, std::move(page));")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientSectorPicture.cpp" coop_sector_picture_client_source)
+require_ordered_fragments(coop_sector_picture_client_source
+  "The client must bind the sector's pages to the committed world"
+  "snapshot.epoch() != worldGeneration) return nullptr;"
+  "world.x = snapshot.sector().x; world.y = snapshot.sector().y; world.z = snapshot.sector().z;"
+  "if (!picture.read(*book, world)) return nullptr;")
+require_ordered_fragments(coop_revealed_rooms_host_source
+  "The sector's pages must be drawn after the rooms and before the lamps, without waiting for the next snapshot"
+  "if (commit.revision != materializedRevision_)"
+  "adapter.revealRooms(*commit.revealedRooms)"
+  "commit.sectorPicture->serial() != sectorPictureSerial_)"
+  "adapter.synchronizeSectorPicture(*commit.sectorPicture, *commit.snapshot)"
+  "if (commit.lamps != nullptr && commit.lamps->revision != lampsRevision_)"
+  "result_ = Result::Ready;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationSectorPicture.cpp" coop_sector_picture_drawing_source)
+strip_cxx_comments(coop_sector_picture_drawing_source coop_sector_picture_drawing_code)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_sector_picture_presentation_source)
+foreach(coop_sector_picture_live IN ITEMS
+    "UpdateAniTiles(" "UpdateAniTiles (" "AddSmokeEffectToTile" "NewSmokeEffect" "AddRottingCorpse(" "AddItemToPool"
+    "Explosion" "Random(" "DecideOnCorpse")
+  foreach(coop_sector_picture_client_code IN ITEMS
+      coop_sector_picture_drawing_code coop_sector_picture_presentation_source)
+    string(FIND "${${coop_sector_picture_client_code}}" "${coop_sector_picture_live}" coop_sector_picture_live_position)
+    if(NOT coop_sector_picture_live_position EQUAL -1)
+      message(FATAL_ERROR
+        "The client must draw a sector with harmless pictures only: it names '${coop_sector_picture_live}'")
+    endif()
+  endforeach()
+endforeach()
+file(READ "${SOURCE_ROOT}/TileEngine/Tile Animation.cpp" coop_sector_picture_animation_source)
+extract_brace_bounded_slice(coop_sector_picture_animation_source
+  "BOOLEAN UpdateAniTilesForStaticPresentation( )" coop_sector_picture_animation_slice
+  "Cannot bound the drawn world's own animation step")
+require_ordered_fragments(coop_sector_picture_animation_slice
+  "The drawn world's animation step must pass over everything that could do more than show a picture"
+  "( pNode->uiFlags & LoopingPicture ) != LoopingPicture"
+  "( ANITILE_PAUSED | ANITILE_EXPLOSION | ANITILE_EXISTINGTILE )")
+foreach(coop_sector_picture_effect IN ITEMS
+    "DeleteAniTile" "Explosion" "Damage" "PlayJA2" "Random(" "UnSetUIBusy" "HandleBloodAndGore")
+  string(REPLACE "ANITILE_EXPLOSION" "" coop_sector_picture_animation_plain "${coop_sector_picture_animation_slice}")
+  string(FIND "${coop_sector_picture_animation_plain}" "${coop_sector_picture_effect}" coop_sector_picture_effect_position)
+  if(NOT coop_sector_picture_effect_position EQUAL -1)
+    message(FATAL_ERROR "The drawn world's animation step must only change pictures: it names '${coop_sector_picture_effect}'")
+  endif()
+endforeach()
+
 # G1: no client words name a retired key. I (inventory, 11.10) and P (pickup,
 # 11.17) are gone, D ends the turn and passes an interrupt, Alt+X leaves.
 foreach(coop_stale_key_file IN ITEMS
@@ -21872,7 +21971,7 @@ require_ordered_fragments(coop_container_picture_source
   "FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors("
   "if (TileIsOutOfBounds(door.baseGrid)) continue;"
   "SwapStructureForPartnerForStaticPresentation(door.baseGrid, piece)"
-  "node->usIndex = DoorPicture(node->usIndex, door.open);")
+  "node->usIndex = CoopSectorDoorPicture(node->usIndex, door.open);")
 
 extract_brace_bounded_slice(dedicated_live_handle_doors_code
   "ImmediateDoorOpenCloseResult TryHandleDoorOpenCloseImmediately(\n\tTacticalActor& actor,\n\tINT32 baseGrid,\n\tstd::uint16_t expectedStructureId,\n\tbool desiredOpen,\n\tSTRUCTURE*& resultingBase) noexcept"

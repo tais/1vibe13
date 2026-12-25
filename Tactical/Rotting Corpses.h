@@ -160,6 +160,11 @@ typedef struct
 
 INT32	AddRottingCorpse( ROTTING_CORPSE_DEFINITION *pCorpseDef );
 
+// Only the picture of a corpse in a static presentation world: it does not rot,
+// blocks nothing, wipes no blood and leaves the sector's own counts alone.
+// Returns its slot for RemoveCorpse, or -1.
+INT32	AddRottingCorpseForStaticPresentation( const ROTTING_CORPSE_DEFINITION &CorpseDef, BOOLEAN fFourDirections );
+
 // Portable savegame (de)serialization of a corpse definition. A single field
 // list drives both directions (so save/load can't drift) and writes the
 // CHAR16 name as 16-bit on disk, so corpse temp files are cross-platform.

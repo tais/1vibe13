@@ -22,6 +22,7 @@
 #include "TacticalActorCovertOps.h"
 #include "TacticalWorldAdapter.h"
 #include "Grid Direction.h"
+#include <deque>
 #include "DedicatedCoopNativePrompt.h"
 #include "screenids.h"
 	#include "Disease.h"
@@ -11771,4 +11772,94 @@ void TakePhoto(TacticalActor* pSoldier, INT32 sGridNo, INT8 bLevel )
 
 	// Play sound
 	PlayJA2SampleFromFile( "Sounds\\camera1.wav", RATE_11025, HIGHVOLUME, 1, MIDDLEPAN );
+}
+
+// Stock's renderer asks the world item of a pool whether it is in sight. These
+// pictures share one that is, and that says itself that it does not exist.
+static std::deque<ITEM_POOL> gStaticPresentationItemPools;
+static INT32 giStaticPresentationWorldItem = -1;
+
+BOOLEAN AddItemPictureForStaticPresentation( INT32 sGridNo, UINT8 ubLevel, UINT16 usItem, INT8 bRenderZHeightAboveLevel )
+{
+	if ( TileIsOutOfBounds( sGridNo ) || ubLevel > 1 || usItem == NOTHING || usItem >= gMAXITEMS_READ ||
+		!IsWorldPreparedForStaticPresentation() )
+	{
+		return( FALSE );
+	}
+	const UINT16 usGraphic = GetTileGraphicForItem( &( Item[ usItem ] ) );
+	if ( usGraphic >= giNumberOfTiles || gTileDatabase[ usGraphic ].pDBStructureRef != NULL )
+	{
+		return( FALSE );
+	}
+
+	if ( giStaticPresentationWorldItem < 0 )
+	{
+		UINT32 uiSlot = 0;
+		while ( uiSlot < gWorldItems.size() && gWorldItems[ uiSlot ].fExists )
+			++uiSlot;
+		if ( uiSlot == gWorldItems.size() )
+		{
+			gWorldItems.resize( uiSlot + 1 );
+			guiNumWorldItems = static_cast<UINT32>( gWorldItems.size() );
+		}
+		gWorldItems[ uiSlot ].bVisible = VISIBLE;
+		giStaticPresentationWorldItem = static_cast<INT32>( uiSlot );
+	}
+
+	ITEM_POOL *pHead = NULL;
+	( void )GetItemPool( sGridNo, &pHead, ubLevel );
+
+	gStaticPresentationItemPools.push_back( ITEM_POOL() );
+	ITEM_POOL &Pool = gStaticPresentationItemPools.back();
+	LEVELNODE *pNode = ubLevel == 0 ? AddStructToTailForStaticPresentation( sGridNo, usGraphic ) :
+		AddOnRoofToHead( sGridNo, usGraphic ) ? GetMapElement( sGridNo ).pOnRoofHead : NULL;
+	if ( pNode == NULL )
+	{
+		gStaticPresentationItemPools.pop_back();
+		return( FALSE );
+	}
+	Pool.iItemIndex = giStaticPresentationWorldItem;
+	Pool.bVisible = VISIBLE;
+	Pool.sGridNo = sGridNo;
+	Pool.ubLevel = ubLevel;
+	Pool.bRenderZHeightAboveLevel = bRenderZHeightAboveLevel;
+	Pool.pLevelNode = pNode;
+	pNode->uiFlags |= LEVELNODE_ITEM;
+
+	// The pile is drawn along the list of its pictures, and each picture knows its head.
+	if ( pHead == NULL )
+	{
+		pHead = &Pool;
+	}
+	else if ( ubLevel == 0 )
+	{
+		ITEM_POOL *pTail = pHead;
+		while ( pTail->pNext != NULL )
+			pTail = pTail->pNext;
+		pTail->pNext = &Pool;
+		Pool.pPrev = pTail;
+	}
+	else
+	{
+		Pool.pNext = pHead;
+		pHead->pPrev = &Pool;
+		pHead = &Pool;
+	}
+	for ( ITEM_POOL *pPool = pHead; pPool != NULL; pPool = pPool->pNext )
+	{
+		pPool->pLevelNode->pItemPool = pHead;
+	}
+	HandleItemObscuredFlag( sGridNo, ubLevel );
+
+	return( TRUE );
+}
+
+void RemoveItemPicturesForStaticPresentation( void )
+{
+	for ( ITEM_POOL &Pool : gStaticPresentationItemPools )
+	{
+		( void )RemoveLevelNodeForStaticPresentation( Pool.sGridNo, Pool.ubLevel == 0 ? 3 : 7, Pool.pLevelNode );
+	}
+	gStaticPresentationItemPools.clear();
+	giStaticPresentationWorldItem = -1;
 }

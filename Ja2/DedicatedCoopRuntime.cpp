@@ -40,6 +40,7 @@
 #include "DedicatedCoopRevealedRooms.h"
 #include "DedicatedCoopBook.h"
 #include "DedicatedCoopLamps.h"
+#include "DedicatedCoopSectorPicture.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopCampaignTeam.h"
 #include "DedicatedCoopCampaignMap.h"
@@ -4117,6 +4118,8 @@ bool DedicatedCoopRuntime::openCampaignAfterBootstrap(
 			"campaign.open", "campaign simulation is disabled");
 		return false;
 	}
+	// Before the first sector of the campaign is loaded.
+	WatchDedicatedCoopSectorMaps();
 	const RuntimeCompatibilityFingerprint fingerprint =
 		context.runtime().compatibilityFingerprint();
 	impl_->campaignResult = impl_->boot.openCampaign(

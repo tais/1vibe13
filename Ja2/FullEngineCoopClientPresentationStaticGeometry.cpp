@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientPresentationStaticGeometry.h"
 
+#include "CoopSectorTiles.h"
 #include "Render Fun.h"
 #include "TileDat.h"
 #include "environment.h"
@@ -18,7 +19,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <iterator>
 #include <limits>
 
 namespace
@@ -500,6 +500,7 @@ void FullEngineCoopClientPresentationStaticGeometry::rollback() noexcept
 	structuresLeftOut_ = 0;
 	lamps_ = {};
 	mineFlags_.clear();
+	sectorPicture_.forget();
 }
 
 void FullEngineCoopClientPresentationStaticGeometry::teardown() noexcept
@@ -692,19 +693,22 @@ bool FullEngineCoopClientPresentationStaticGeometry::drawLamps() const noexcept
 	return LightDrawAllForStaticPresentation(lights.data(), static_cast<UINT32>(count)) != FALSE;
 }
 
-namespace
+FullEngineCoopClientPresentationStaticGeometryResult
+FullEngineCoopClientPresentationStaticGeometry::synchronizeSectorPicture(
+	const CoopSession::CoopSectorPicture& picture,
+	const std::vector<TacticalDoorSnapshot>& doors) noexcept
 {
-// Stock keeps a door's two pictures in two lists. gOpenDoorList has the closed
-// doors, the ones to open, and gClosedDoorList the open ones. A picture that is
-// in neither list has no other.
-UINT16 DoorPicture(UINT16 picture, bool open) noexcept
-{
-	const auto& from = open ? gOpenDoorList : gClosedDoorList;
-	const auto& to = open ? gClosedDoorList : gOpenDoorList;
-	for (std::size_t index = 0; index < std::size(from) && from[index] != -1; ++index)
-		if (picture == static_cast<UINT16>(from[index])) return static_cast<UINT16>(to[index]);
-	return picture;
-}
+	using Changed = FullEngineCoopClientPresentationSectorPicture::Changed;
+	if (!loaded_ || !worldPrepared_ ||
+		!IsWorldPreparedForStaticPresentation())
+		return Result::NotLoaded;
+	if (sectorPicture_.draw(picture) != Changed::Walls) return Result::Success;
+	// Doors and crates that were put back stand shut, and light falls through
+	// where a wall stood.
+	const Result shown = synchronizeDoors(doors);
+	if (shown != Result::Success) return shown;
+	return LightSetBaseLevelForStaticPresentation(ubAmbientLightLevel) && drawLamps() ?
+		Result::Success : Result::RendererInitializationFailure;
 }
 
 FullEngineCoopClientPresentationStaticGeometryResult
@@ -730,8 +734,8 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors(
 		}
 		// The change above gives a crate or switch its other picture, but not a door.
 		LEVELNODE* const node = door.furniture() ? nullptr : FindLevelNodeBasedOnStructure(door.baseGrid, piece);
-		if (node == nullptr || DoorPicture(node->usIndex, door.open) == node->usIndex) continue;
-		node->usIndex = DoorPicture(node->usIndex, door.open);
+		if (node == nullptr || CoopSectorDoorPicture(node->usIndex, door.open) == node->usIndex) continue;
+		node->usIndex = CoopSectorDoorPicture(node->usIndex, door.open);
 		SetRenderFlags(RENDER_FLAG_FULL);
 	}
 	return Result::Success;
