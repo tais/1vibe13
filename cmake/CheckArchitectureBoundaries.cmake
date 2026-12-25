@@ -13439,9 +13439,20 @@ string(REGEX MATCHALL "while[ \t\r\n]*[(]DequeueEvent[(]&event[)][)]"
   "${dedicated_live_client_screen_code}")
 list(LENGTH dedicated_live_client_screen_fifo_drains
   dedicated_live_client_screen_fifo_drain_count)
-if(NOT dedicated_live_client_screen_fifo_drain_count EQUAL 6)
+if(NOT dedicated_live_client_screen_fifo_drain_count EQUAL 5)
   message(FATAL_ERROR
-    "Passive co-op client must fully drain input in waiting, Meanwhile, surrender, question, battle-notice and presentation states")
+    "Passive co-op client must fully drain input in Meanwhile, surrender, question, battle-notice and presentation states")
+endif()
+# The map drains it too, waiting or over a loaded sector. Only the key that goes back
+# to the sector ends that early: what follows it is meant for the sector.
+string(REGEX MATCHALL "while[ \t\r\n]*[(]MapView[.]open[(][)] == overSector && DequeueEvent[(]&event[)][)]"
+  dedicated_live_client_screen_map_drains
+  "${dedicated_live_client_screen_code}")
+list(LENGTH dedicated_live_client_screen_map_drains
+  dedicated_live_client_screen_map_drain_count)
+if(NOT dedicated_live_client_screen_map_drain_count EQUAL 1)
+  message(FATAL_ERROR
+    "Passive co-op client must fully drain input on the map, waiting or over a loaded sector")
 endif()
 foreach(dedicated_live_client_retirement_ui_test_contract IN ITEMS
     "TestRetirementConfirmationRequiresReleaseAndSecondPress()"
