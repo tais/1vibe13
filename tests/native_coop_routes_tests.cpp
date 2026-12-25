@@ -182,6 +182,8 @@ void SquadsAndRoutes()
 	CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty() && barry.assignment().current() == 0, "nobody leaves a squad on the road");
 	for (const StrategicGroupId group : {GroupOf(barry), GroupOf(grizzly)})
 	{
+		// The fixture's script knows a second arrival only in A10.
+		SectorInfo[SECTOR(9, 1)].fSurfaceWasEverPlayerControlled = FALSE;
 		CoopRouteOrder end;
 		end.groups = {group}; end.from = {9, 1}; end.onTheRoad = true;
 		answer = Send(mixed, end);

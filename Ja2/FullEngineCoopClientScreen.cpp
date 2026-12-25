@@ -6888,7 +6888,8 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	const bool shown = GetFullEngineCoopClientRuntime().presentationView(presentation);
 	// On a good line the answer is here before anybody could notice.
 	static std::uint64_t unanswered = 0, unansweredSince = 0;
-	const std::uint64_t order = input.ready && shown ? presentation.outstandingCommandId : 0;
+	const std::uint64_t order = input.ready ? (shown ? presentation.outstandingCommandId : 0) :
+		MapShown && FullEngineCoopClientMapRoutesWaiting() ? 1 : 0;
 	if (order != unanswered)
 	{
 		unanswered = order;

@@ -1513,6 +1513,7 @@ void MapPlot()
 	road.nextX = 10; road.nextY = 1;
 	(void)plot.start(&f.groups, squad, true);
 	road.betweenSectors = false; road.nextX = road.nextY = 0; road.destinationX = road.destinationY = 0;
+	road.arrivalMinutes = road.traverseMinutes = 0;
 	plot.synchronize(&f.groups, true);
 	CHECK(!plot.plotting(), "the plot ends when the squad arrives");
 

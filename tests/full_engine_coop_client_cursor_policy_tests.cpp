@@ -126,7 +126,9 @@ int main()
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::HeldItem, "but a held item stays on the mouse");
 	input = {};
 	input.waiting = true;
-	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "the map screen has no such order");
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Waiting, "so does the map while a route is on its way");
+	input.mapPlotting = input.overPlotEnd = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Waiting, "where a click does nothing either");
 	// 11.16: stock's hand over the items at the merc's feet; the OK hand in
 	// turn-based combat. Stock looks for items before interactive tiles.
 	input = OverTheMap();
