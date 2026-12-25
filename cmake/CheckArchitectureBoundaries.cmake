@@ -3912,7 +3912,7 @@ require_ordered_fragments(dedicated_live_installed_smoke_lifecycle_slice
 require_ordered_fragments(dedicated_live_installed_smoke_lifecycle_slice
   "Installed-data process smoke lost create/reconnect/checkpoint/resume/two-client tactical order"
   "client_command(executable, client_state, first_port)"
-  "wait_for_marker(first_client, \"[co-op client] no server at"
+  "wait_for_marker(first_client, \"[co-op client] no server there yet"
   "server_command(executable, server_state, first_port, \"new\")"
   "co-op campaign created; admission listening"
   "wait_for_marker(first_client, READY_MARKER"
@@ -5323,11 +5323,11 @@ require_ordered_fragments(coop_battle_runtime_source
   "if (battleStep == CoopSession::CoopBattleStopStep::EnterCombat)"
   "EnterCombatMode(gbPlayerNum);")
 require_ordered_fragments(coop_battle_runtime_source
-  "A battle shutdown must end replication only and then save the still loaded battle"
+  "A battle shutdown must end replication only and then save the still loaded battle, unless it goes back to an older save"
   "const bool battle = impl_->battleStopReady && IsJa2TacticalWorldLoaded();"
   "const CoopSession::FullEngineCoopTacticalServerResult ended = impl_->tactical->server.endWorld();"
   "(void)impl_->tactical->server.takeTransportRestartRequired();"
-  "if (!impl_->checkpointNow(context, true, battle)) return false;")
+  "if (!impl_->startsAgain && !impl_->checkpointNow(context, true, battle)) return false;")
 require_ordered_fragments(coop_battle_runtime_source
   "A resumed battle must be validated by the native policy and adopted without sector entry"
   "if (IsJa2TacticalWorldLoaded())"

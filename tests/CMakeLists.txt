@@ -197,6 +197,7 @@ add_test(NAME coop_saves COMMAND coop_saves_tests)
 # starts them with.
 add_executable(coop_lobby_tests
   coop_lobby_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/CoopClientSettings.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/CoopLobby.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/DedicatedServerOptions.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientOptions.cpp)

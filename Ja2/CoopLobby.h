@@ -33,8 +33,9 @@ bool ParseCoopServerAddress(const std::string& typed, std::string& host, std::ui
 // nothing of it can be used.
 std::string CoopCampaignId(const std::string& typed);
 
+// hosting: it is the server this player started.
 std::vector<std::string> CoopJoinArguments(const CoopLobbySettings& settings, const std::string& host,
-	std::uint16_t port, const std::string& playerFolder);
+	std::uint16_t port, const std::string& playerFolder, bool hosting = false);
 // seed counts for a new campaign only.
 std::vector<std::string> CoopHostArguments(const CoopLobbySettings& settings, const std::string& serverFolder,
 	bool resume, std::uint64_t seed);

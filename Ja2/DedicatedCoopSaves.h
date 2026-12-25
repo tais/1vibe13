@@ -2,6 +2,7 @@
 #define JA2_DEDICATED_COOP_SAVES_H
 
 #include "CoopSaveArchive.h"
+#include "DedicatedCampaignFilesystem.h"
 
 #include <Multiplayer/CoopBookServer.h>
 

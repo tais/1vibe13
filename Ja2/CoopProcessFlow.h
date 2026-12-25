@@ -13,6 +13,9 @@ void GoOnWithProcess(std::vector<std::string> arguments) noexcept;
 // Client: the server starts again (an older save); wait for it and join once more.
 void ComeBackToCoopServer() noexcept;
 bool ComingBackToCoopServer() noexcept;
+// Client: the server said that it is about to do so, or that it is not after all. A
+// connection that fails now is no reason to end.
+void ExpectCoopServerAgain(bool expected) noexcept;
 
 // Last thing in main, after everything is closed. True when another process took over
 // and this one just ends; where the system can do it, it does not come back at all.

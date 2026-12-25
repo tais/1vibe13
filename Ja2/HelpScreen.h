@@ -60,6 +60,8 @@ typedef struct
 
 } HELP_SCREEN_STRUCT;
 
+// In uiFlags while the help is on the screen.
+#define HELP_SCREEN_ACTIVE	0x00000001
 extern HELP_SCREEN_STRUCT gHelpScreen;
 
 

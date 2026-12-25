@@ -1,10 +1,13 @@
 #include "CoopLobby.h"
 
+#include "CoopClientSettings.h"
+
 #include "DedicatedServerOptions.h"
 #include "FullEngineCoopClientOptions.h"
 
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -59,6 +62,11 @@ void TestCommands()
 		"the game takes the lobby's command for a client");
 	CHECK(ParseDedicatedServerOptions(static_cast<int>(words.size()), words.data()) &&
 		!ParseDedicatedServerOptions(static_cast<int>(words.size()), words.data()).options.enabled, "which is no server");
+	CHECK(!client.options.hosting, "nor the player who hosts one");
+	const auto own = CoopJoinArguments(settings, "127.0.0.1", 60005, Folder, true);
+	words = Words(own);
+	const auto host = ParseFullEngineCoopClientOptions(static_cast<int>(words.size()), words.data());
+	CHECK(host && host.options.hosting && host.options.fromMenu, "who hosts knows it");
 
 	const auto fresh = CoopHostArguments(settings, Folder, false, 1234567890123u);
 	words = Words(fresh);
@@ -118,6 +126,30 @@ void TestNames()
 	std::filesystem::remove_all(root, error);
 }
 
+void TestOwnSettings()
+{
+	std::error_code error;
+	const std::filesystem::path root = std::filesystem::temp_directory_path() / ("coop-settings-tests-" + std::to_string(
+		static_cast<unsigned long long>(std::filesystem::file_time_type::clock::now().time_since_epoch().count())));
+	const std::filesystem::path first = root / "first", second = root / "second";
+	std::filesystem::create_directories(first, error);
+	std::filesystem::create_directories(second, error);
+	CHECK(!RestoreCoopClientSettings(root, first) && !std::filesystem::exists(first / "Ja2_Settings.ini"),
+		"a player's first evening has stock's own options");
+	CHECK(!KeepCoopClientSettings(root, first), "and nothing to keep");
+	const std::string options = "[JA2 Game Settings]\r\nMUSIC_VOLUME = 40\r\n";
+	// The game's own file system may have written it in small letters.
+	std::ofstream(first / "ja2_settings.INI", std::ios::binary) << options;
+	CHECK(KeepCoopClientSettings(root, first) && RestoreCoopClientSettings(root, second), "the options go along to the next evening");
+	{
+		std::ifstream input(second / "Ja2_Settings.ini", std::ios::binary);
+		CHECK(std::string(std::istreambuf_iterator<char>(input), {}) == options, "as they were");
+	}
+	std::ofstream(first / "ja2_settings.INI", std::ios::binary | std::ios::trunc) << "";
+	CHECK(!KeepCoopClientSettings(root, first) && RestoreCoopClientSettings(root, second), "an empty file does not replace them");
+	std::filesystem::remove_all(root, error);
+}
+
 void TestServerLog()
 {
 	std::string words;
@@ -138,6 +170,7 @@ int main()
 	TestAddress();
 	TestCommands();
 	TestNames();
+	TestOwnSettings();
 	TestServerLog();
 	if (!failures) std::puts("coop_lobby_tests passed");
 	return failures ? 1 : 0;

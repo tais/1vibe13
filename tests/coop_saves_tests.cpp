@@ -1,5 +1,6 @@
 #include "CoopSaveArchive.h"
 
+#include <Multiplayer/CoopOptions.h>
 #include <Multiplayer/CoopPlayers.h>
 #include <Multiplayer/CoopSaves.h>
 #include <Multiplayer/CoopSha256.h>
@@ -104,7 +105,11 @@ void TestQuestion()
 	CoopBookWriter quiet;
 	WriteCoopLoadQuestion(none, quiet);
 	CoopLoadQuestion back;
-	CHECK(ReadCoopLoadQuestion(quiet.bytes(), back) && back.maySave && !back.question, "nobody asks anything");
+	CHECK(ReadCoopLoadQuestion(quiet.bytes(), back) && back.maySave && !back.loading && !back.question, "nobody asks anything");
+	none.loading = true;
+	CoopBookWriter decided;
+	WriteCoopLoadQuestion(none, decided);
+	CHECK(ReadCoopLoadQuestion(decided.bytes(), back) && back.loading && !back.question, "it is decided: the server comes back");
 
 	CoopLoadQuestion asked;
 	asked.question = 4;
@@ -119,6 +124,44 @@ void TestQuestion()
 		CoopLoadQuestion read;
 		return ReadCoopLoadQuestion(bytes, read);
 	});
+}
+
+void TestOptions()
+{
+	CoopSharedOptions options;
+	options.set(CoopSharedOption::Zombies, true);
+	options.set(CoopSharedOption::AlternativePaths, true);
+	options.set(CoopSharedOption::Crows, true);
+	options.set(CoopSharedOption::Crows, false);
+	CoopBookWriter page;
+	WriteCoopSharedOptions(options, page);
+	CoopSharedOptions back;
+	CHECK(ReadCoopSharedOptions(page.bytes(), back) && back.on(CoopSharedOption::Zombies) && back.on(CoopSharedOption::AlternativePaths) &&
+		!back.on(CoopSharedOption::Crows) && back.bits == options.bits, "the shared options come back");
+	Hostile(page.bytes(), [](const std::vector<std::uint8_t>& bytes) {
+		CoopSharedOptions read;
+		return ReadCoopSharedOptions(bytes, read);
+	});
+	CoopBookWriter unknown;
+	unknown.u8(CoopSharedOptionCount);
+	unknown.u32(1u << CoopSharedOptionCount);
+	CHECK(!ReadCoopSharedOptions(unknown.bytes(), back) && back.bits == options.bits, "an option nobody knows is refused");
+
+	CoopBookWriter order;
+	order.u8(static_cast<std::uint8_t>(CoopSharedOption::QuietTraining));
+	order.flag(true);
+	CoopSharedOption wanted{};
+	bool on = false;
+	CHECK(ReadCoopSharedOptionOrder(order.bytes(), wanted, on) && wanted == CoopSharedOption::QuietTraining && on, "the order comes back");
+	Hostile(order.bytes(), [](const std::vector<std::uint8_t>& bytes) {
+		CoopSharedOption option{};
+		bool value = false;
+		return ReadCoopSharedOptionOrder(bytes, option, value);
+	});
+	CoopBookWriter beyond;
+	beyond.u8(CoopSharedOptionCount);
+	beyond.flag(true);
+	CHECK(!ReadCoopSharedOptionOrder(beyond.bytes(), wanted, on), "an order for no option is refused");
 }
 
 void TestVote()
@@ -309,6 +352,7 @@ int main()
 {
 	TestSavedGames();
 	TestQuestion();
+	TestOptions();
 	TestVote();
 	TestPlayers();
 	TestChat();

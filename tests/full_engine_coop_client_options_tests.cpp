@@ -73,8 +73,11 @@ void TestRequiredConflictAndReservedOptions()
 		"the complete co-op option namespace is fail closed");
 	const auto named = Parse({"ja2", "--coop-client", "--coop-server=host",
 		"--coop-state-dir", root, "--coop-name=Anna de Vries", "--coop-from-menu"});
-	CHECK(named && named.options.playerName == "Anna de Vries" && named.options.fromMenu && !named.options.lobby,
-		"a player's name and the lobby it came from");
+	CHECK(named && named.options.playerName == "Anna de Vries" && named.options.fromMenu && !named.options.lobby &&
+		!named.options.hosting, "a player's name and the lobby it came from");
+	const auto host = Parse({"ja2", "--coop-client", "--coop-server=127.0.0.1", "--coop-state-dir", root,
+		"--coop-from-menu", "--coop-hosting"});
+	CHECK(host && host.options.hosting, "whose computer runs the server too");
 	CHECK(Parse({"ja2", "--coop-client", "--coop-server=host", "--coop-state-dir", root, "--coop-name=a\nb"}).error ==
 		FullEngineCoopClientOptionError::InvalidPlayerName, "a name is one line");
 	const auto lobby = Parse({"ja2", "--coop-menu"});

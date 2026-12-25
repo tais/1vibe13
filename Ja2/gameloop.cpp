@@ -25,6 +25,7 @@
 #include "DedicatedCoopBattleNotice.h"
 #include "DedicatedCoopMeanwhile.h"
 #include "DedicatedCoopNativePrompt.h"
+	#include "CoopClientPages.h"
 	#include "FullEngineCoopClientPresentationRuntime.h"
 	#include "FullEngineCoopClientRuntime.h"
 	#include "FullEngineCoopClientScreen.h"
@@ -718,6 +719,8 @@ static FramePlan PrepareFullEngineCoopClientFrame()
 	if (presentationReady && GetCurrentScreen() == GAME_SCREEN)
 	{
 		HandleFullEngineCoopClientInput();
+		// Stock's own page drew this frame; the battle behind it waits.
+		if (CoopClientPageOpen()) return FramePlan{};
 		RefreshFullEngineCoopClientPresentationFocus();
 		const UINT32 requested = HandleRegisteredScreen(GAME_SCREEN);
 		if (requested != GAME_SCREEN)

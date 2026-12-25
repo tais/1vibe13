@@ -1,6 +1,7 @@
 #include "FullEngineCoopClientRuntime.h"
 
 #include "CoopAdmissionFingerprint.h"
+#include "CoopClientSettings.h"
 #include "DedicatedContentManifest.h"
 #include "FullEngineCoopClientCampaignScratch.h"
 #include "FullEngineCoopClientMessageLogPolicy.h"
@@ -808,6 +809,8 @@ bool FullEngineCoopClientRuntime::prepareEarly(
 			"client-state.prepare", ScratchPrepareResultName(scratchPrepared));
 		return false;
 	}
+	// The player's own options of the last evening, before the game reads any.
+	(void)RestoreCoopClientSettings(stateRoot, impl_->scratch.profileDirectory());
 	const GameSimulationRandomInstallError randomInstalled =
 		InstallGameSimulationRandom(descriptor.campaignSeed);
 	if (randomInstalled != GameSimulationRandomInstallError::None)
@@ -1539,6 +1542,19 @@ CoopSession::FullEngineCoopClientResult FullEngineCoopClientRuntime::requestCamp
 	if (!campaignReady() || failed() || selfRetirementPending() || retired())
 		return CoopSession::FullEngineCoopClientResult::InvalidState;
 	return impl_->composition->client.requestCampaignAction(request);
+}
+
+bool FullEngineCoopClientRuntime::keepPlayerSettings() const noexcept
+{
+	try
+	{
+		return impl_ && impl_->scratch.prepared() && KeepCoopClientSettings(
+			std::filesystem::u8path(impl_->options.stateDirectory), impl_->scratch.profileDirectory());
+	}
+	catch (...)
+	{
+		return false;
+	}
 }
 
 const CoopSession::CoopBookStore* FullEngineCoopClientRuntime::book() const noexcept

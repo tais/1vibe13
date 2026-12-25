@@ -27,6 +27,7 @@ struct Next
 {
 	bool wanted = false;
 	bool comesBack = false;
+	bool expected = false;
 	std::vector<std::string> arguments;
 };
 Next& Plan() noexcept
@@ -67,9 +68,11 @@ void ComeBackToCoopServer() noexcept
 	gfProgramIsRunning = FALSE;
 }
 
+void ExpectCoopServerAgain(bool expected) noexcept { Plan().expected = expected; }
+
 bool ComingBackToCoopServer() noexcept
 {
-	if (Plan().comesBack) return true;
+	if (Plan().comesBack || (Plan().expected && GetFullEngineCoopClientRuntime().failed())) return true;
 	// The server was started again behind this client's back. One that has only just begun
 	// does not try once more: it would never end.
 	return IsFullEngineCoopClientProcess() && ProcessRelaunch::Possible() &&

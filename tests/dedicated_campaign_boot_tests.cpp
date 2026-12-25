@@ -451,7 +451,7 @@ void TestOlderSaveComesBack()
 		ActiveProfile = boot.profileDirectory();
 		ResetLegacyBridge();
 		LegacySaveBytes = first;
-		Check(boot.checkpoint(700), "the older game is saved");
+		Check(static_cast<bool>(boot.checkpoint(700)), "the older game is saved");
 
 		CoopSaveArchive archive;
 		Check(archive.open(CampaignDirectory(root, "older_save") / "saves"), "the kept games have their folder");

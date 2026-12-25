@@ -116,11 +116,14 @@ inline bool ReadCoopSavedGames(const std::vector<std::uint8_t>& bytes, std::vect
 	return true;
 }
 
-// Page 1. Without a question `question` is 0 and only maySave counts.
+// Page 1. Without a question `question` is 0 and only the first two count.
 struct CoopLoadQuestion
 {
 	// Stock's own rule (iron man) allows saving now.
 	bool maySave = false;
+	// It is decided: the server ends in a moment and is back with the older game. A client
+	// that loses it now comes back by itself.
+	bool loading = false;
 	std::uint64_t question = 0;
 	// The reader must answer; else they asked it themselves.
 	bool answer = false;
@@ -131,6 +134,7 @@ struct CoopLoadQuestion
 inline void WriteCoopLoadQuestion(const CoopLoadQuestion& question, CoopBookWriter& output)
 {
 	output.flag(question.maySave);
+	output.flag(question.loading);
 	output.u64(question.question);
 	if (!question.question) return;
 	output.flag(question.answer);
@@ -143,6 +147,7 @@ inline bool ReadCoopLoadQuestion(const std::vector<std::uint8_t>& bytes, CoopLoa
 	CoopBookReader input(bytes);
 	CoopLoadQuestion question;
 	question.maySave = input.flag();
+	question.loading = input.flag();
 	question.question = input.u64();
 	if (question.question)
 	{

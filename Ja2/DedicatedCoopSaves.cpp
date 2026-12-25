@@ -63,7 +63,7 @@ bool Keep(DedicatedCampaignCheckpointReader& checkpoint, std::uint8_t slot, cons
 	// The save was made in this very frame: it is now that it shows.
 	game.shown.day = GetWorldDay();
 	game.shown.hour = static_cast<std::uint8_t>(GetWorldHour());
-	game.shown.minute = static_cast<std::uint8_t>(guiMin);
+	game.shown.minute = static_cast<std::uint8_t>(GetWorldMinutes());
 	GetBestPossibleSectorXYZValues(&game.shown.sectorX, &game.shown.sectorY, &game.shown.sectorZ);
 	game.shown.mercs = NumberOfMercsOnPlayerTeam();
 	game.shown.balance = LaptopSaveInfo.iCurrentBalance;
@@ -176,6 +176,7 @@ void WriteDedicatedCoopSaves(const CoopSession::CoopBookView& view, CoopSession:
 
 	CoopSession::CoopLoadQuestion question;
 	question.maySave = state.open && CanGameBeSaved() != FALSE;
+	question.loading = state.vote.state() == CoopLoadVote::State::Agreed;
 	if (const CoopKeptGame* const game = state.archive.find(state.vote.slot()); game && state.vote.question())
 	{
 		question.question = state.vote.question();

@@ -2,6 +2,7 @@
 #include "CoopClientBook.h"
 #include "CoopClientMessages.h"
 #include "CoopClientOverheadMap.h"
+#include "CoopClientPages.h"
 #include "CoopClientRadar.h"
 #include "CoopClientCountry.h"
 
@@ -3834,6 +3835,12 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		if (modal) RetirementConfirmation.cancel();
 		if (modal) ReturnToMapInput.reset();
 		if (modal) HandOverInput.reset();
+		// Stock's keys for its options, help, saves and chat.
+		if (!modal && TakeCoopClientPageKey(event, true))
+		{
+			RetirementConfirmation.cancel();
+			continue;
+		}
 		// Alt+J arms a hand-over; plain J and Shift+J climb or jump (stock keys).
 		// A J release always reaches the hand-over input (a release never submits).
 		const bool handOverKey = (key == 'j' || key == 'J') &&
@@ -6052,9 +6059,9 @@ MapExitInputs CaptureMapExitInputs(const FullEngineCoopClientRuntime& runtime) n
 
 // Whether each exit button works now. Laptop opens the hiring panel and
 // Tactical has the server load the selected squad's sector, for any ready
-// player, as the server allows; Options has no co-op screen behind it and
-// stays disabled. Stock disables an exit the same way when it may not leave
-// the map (AllowedToExitFromMapscreenTo).
+// player, as the server allows; Options opens stock's own screen
+// (CoopClientPages.h). Stock disables an exit the same way when it may not
+// leave the map (AllowedToExitFromMapscreenTo).
 std::array<bool, FullEngineCoopClientMapExitCount> MapExitsEnabled(const FullEngineCoopClientRuntime& runtime,
 	const CoopSession::CoopCampaignStatus& campaign) noexcept
 {
@@ -6065,6 +6072,8 @@ std::array<bool, FullEngineCoopClientMapExitCount> MapExitsEnabled(const FullEng
 		inputs.pending);
 	enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Tactical)] = CampaignActionInput.tacticalAvailable(
 		&campaign, inputs.haveGroups ? &inputs.groups : nullptr, inputs.usable && !CampaignHireInput.open(), inputs.pending);
+	enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Options)] = inputs.usable && !CampaignHireInput.open() &&
+		CoopClientPageAllowed(CoopClientPage::Options);
 	return enabled;
 }
 
@@ -6091,6 +6100,11 @@ void HandleMapExit(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 		CancelMapPlot();
 		CloseMapContract();
 		CloseMapAssign();
+		return;
+	}
+	if (exit == FullEngineCoopClientMapPanelHit::Options)
+	{
+		(void)OpenCoopClientPage(CoopClientPage::Options, false);
 		return;
 	}
 	if (exit != FullEngineCoopClientMapPanelHit::Tactical) return;
@@ -8085,6 +8099,8 @@ bool RefreshFullEngineCoopClientCursor() noexcept
 {
 	try
 	{
+		// Stock's own page has set the cursor for what is under the mouse.
+		if (CoopClientPageOpen()) return true;
 		// The stock cursor for what a click would do; the plain arrow if that
 		// cursor cannot be drawn here.
 		const FullEngineCoopClientCursorInput input = CurrentCursorInput();
@@ -8125,6 +8141,12 @@ bool RefreshFullEngineCoopClientCursor() noexcept
 
 void HandleFullEngineCoopClientScreen() noexcept
 {
+	// Under stock's own page nothing else is drawn: it only draws what changed.
+	if (CoopClientPageOpen())
+	{
+		HandleFullEngineCoopClientInput();
+		if (CoopClientPageOpen()) return;
+	}
 	ColorFillVideoSurfaceArea(
 		FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0);
 	SetFontBackground(FONT_MCOLOR_BLACK);
@@ -8323,6 +8345,15 @@ void HandleFullEngineCoopClientInput() noexcept
 	AnnounceSilentServer();
 	ServeCoopClientBook([](const wchar_t* text) { ScreenFeedback(text, nullptr); });
 	if (presentationReady) LeaveMapForTactical(presentation.snapshot);
+	// Stock's options, help, saves and chat (CoopClientPages.h) have the screen
+	// and the input while one is open.
+	if (ServeCoopClientPages(presentationReady, [](const wchar_t* text) { ScreenFeedback(text, nullptr); }))
+	{
+		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+		(void)ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
+		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
+		return;
+	}
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
 	{
@@ -8604,6 +8635,12 @@ void HandleFullEngineCoopClientInput() noexcept
 				else StepMapMessages(event.usParam == SHIFT_PGUP || event.usParam == UPARROW
 					? FullEngineCoopClientMapPanelHit::MessageUp : FullEngineCoopClientMapPanelHit::MessageDown,
 					event.usParam == SHIFT_PGUP || event.usParam == SHIFT_PGDN);
+				continue;
+			}
+			// Stock's keys for its options, help, saves and chat.
+			if (MapPanelShown && haveCampaign && !CampaignHireInput.open() && TakeCoopClientPageKey(event, false))
+			{
+				RetirementConfirmation.cancel();
 				continue;
 			}
 			// Stock's merc keys (S5b): Left and Right the previous or next merc

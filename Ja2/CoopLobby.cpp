@@ -153,10 +153,11 @@ std::string CoopCampaignId(const std::string& typed)
 }
 
 std::vector<std::string> CoopJoinArguments(const CoopLobbySettings& settings, const std::string& host,
-	std::uint16_t port, const std::string& playerFolder)
+	std::uint16_t port, const std::string& playerFolder, bool hosting)
 {
 	std::vector<std::string> arguments{"--coop-client", "--coop-server=" + host, "--coop-port=" + std::to_string(port),
 		"--coop-state-dir=" + playerFolder, "--coop-from-menu"};
+	if (hosting) arguments.push_back("--coop-hosting");
 	if (!settings.name.empty()) arguments.push_back("--coop-name=" + settings.name);
 	return arguments;
 }

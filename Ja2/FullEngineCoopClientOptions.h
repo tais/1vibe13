@@ -14,6 +14,8 @@ struct FullEngineCoopClientOptions
 	std::string playerName;
 	// The lobby in the main menu started this client: it ends there again.
 	bool fromMenu = false;
+	// The server it joins was started by this player's lobby (--coop-hosting).
+	bool hosting = false;
 	// Not a client yet: the game opens its lobby at once (--coop-menu).
 	bool lobby = false;
 };

@@ -5,9 +5,11 @@
 
 #include "DedicatedCoopCampaignKnowledge.h"
 #include "DedicatedCoopLandingZone.h"
+#include "DedicatedCoopOptions.h"
 #include "DedicatedCoopPlayers.h"
 #include "DedicatedCoopSaves.h"
 
+#include <Multiplayer/CoopOptions.h>
 #include <Multiplayer/CoopPlayers.h>
 #include <Multiplayer/CoopSaves.h>
 
@@ -20,6 +22,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::Saves, 500, &WriteDedicatedCoopSaves},
 		{CoopSession::CoopBookChapter::Chat, 200, &WriteDedicatedCoopChat},
 		{CoopSession::CoopBookChapter::Players, 500, &WriteDedicatedCoopPlayers},
+		{CoopSession::CoopBookChapter::Options, 200, &WriteDedicatedCoopOptions},
 	};
 	return rows;
 }
@@ -33,6 +36,7 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopLoadAnswerOrder, &RunDedicatedCoopLoadAnswer},
 		{CoopSession::CoopChatSayOrder, &RunDedicatedCoopChatSay},
 		{CoopSession::CoopPlayerNameOrder, &RunDedicatedCoopPlayerName},
+		{CoopSession::CoopSharedOptionOrder, &RunDedicatedCoopSharedOption},
 	};
 	return rows;
 }

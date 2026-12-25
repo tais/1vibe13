@@ -139,6 +139,12 @@ FullEngineCoopClientOptionParseResult ParseFullEngineCoopClientOptions(
 				options.fromMenu = true;
 				continue;
 			}
+			if (IsOption(argument, "--coop-hosting"))
+			{
+				sawCoopOption = true;
+				options.hosting = true;
+				continue;
+			}
 
 			std::string_view value;
 			auto readValue = [&](std::string_view name) -> bool {
