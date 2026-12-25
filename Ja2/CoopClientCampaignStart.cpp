@@ -6,6 +6,7 @@
 #include "FullEngineCoopClientRuntime.h"
 
 #include "Font Control.h"
+#include "english.h"
 #include "input.h"
 #include "message.h"
 
