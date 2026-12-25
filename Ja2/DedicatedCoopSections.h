@@ -10,8 +10,8 @@ void WriteDedicatedCoopSections(const CoopSession::CoopBookView& view, CoopSessi
 CoopSession::CoopBookAnswer RunDedicatedCoopSectionsHave(const CoopSession::CoopBookView& view,
 	const CoopSession::CoopBookOrder& order);
 
-// An order just changed the campaign: every section is read again before the answer goes
-// out, so whoever reads the answer already has the changes.
-void TouchDedicatedCoopSections() noexcept;
+// This order just changed the campaign: every section is read again before the player's
+// next pages go out, and their last page says that the order is in them.
+void DedicatedCoopSectionsChanged(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
 
 #endif

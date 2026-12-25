@@ -46,9 +46,9 @@ enum class CoopBookChapter : std::uint8_t
 	Placement = 12, Scenes = 13, Saves = 14, Chat = 15, Shop = 16, Speech = 17,
 	MapInventory = 18, SectorExit = 19, Skills = 20, Players = 21, Options = 22,
 	// The campaign's records for stock's own laptop, shop and map screens
-	// (CoopCampaignSections.h), and what a player orders on the laptop (CoopLaptopOrders.h).
-	// High numbers: a battle's pages go out before these.
-	Campaign = 40, Laptop = 41,
+	// (CoopCampaignSections.h; the last page says which orders are in them), and what a
+	// player orders on the laptop (CoopLaptopOrders.h).
+	Campaign = 44, Laptop = 45,
 	// Page 0: the number of this player's next order and the answer to the last one.
 	// Behind every chapter an order changes, because pages go out by number: whoever
 	// reads the answer already has what the order changed.

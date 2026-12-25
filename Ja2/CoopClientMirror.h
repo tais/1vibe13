@@ -18,6 +18,9 @@
 // after a new connection what is still here.
 void ServeCoopClientMirror() noexcept;
 
+// What this order of the player's changed is here too: its answer comes first.
+bool CoopClientMirrorHas(std::uint64_t order) noexcept;
+
 // Every section the server knows is here, so a screen can be opened.
 bool CoopClientMirrorComplete() noexcept;
 

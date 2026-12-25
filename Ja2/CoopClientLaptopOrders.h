@@ -12,8 +12,8 @@
 void OpenCoopClientLaptopOrders() noexcept;
 void CloseCoopClientLaptopOrders() noexcept;
 
-// The server answered what a page asked for. The records it changed are here already:
-// first they are loaded, then the page hears it.
+// The server answered what a page asked for, and the records it changed are here: first
+// they are loaded, then the page hears it.
 bool CoopClientLaptopAnswered() noexcept;
 void TellCoopClientLaptopAnswer();
 

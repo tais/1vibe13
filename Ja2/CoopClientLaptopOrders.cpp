@@ -2,6 +2,7 @@
 #include "CoopClientLaptopOrders.h"
 
 #include "CoopClientBook.h"
+#include "CoopClientMirror.h"
 #include "CoopImpOrder.h"
 #include "CoopLaptopSeen.h"
 #include "laptop.h"
@@ -12,16 +13,36 @@
 
 #include <Multiplayer/CoopLaptopOrders.h>
 
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <deque>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace CoopSession;
 
 namespace
 {
 constexpr std::size_t MostWaiting = 32;
+// How long the records an order changed may take after its answer: another server may
+// never send them.
+constexpr std::uint64_t RecordsPatienceMilliseconds = 5000;
+
+std::uint64_t Now()
+{
+	return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+// An applied order, until the campaign's records have it.
+struct Applied
+{
+	std::uint64_t order = 0, since = 0;
+	bool settled() const { return CoopClientMirrorHas(order) || Now() - since > RecordsPatienceMilliseconds; }
+};
 
 struct Waiting
 {
@@ -38,6 +59,9 @@ public:
 	std::optional<Waiting> asked;
 	LaptopReply reply = nullptr;
 	std::optional<CoopBookAnswer> answer;
+	std::uint64_t answeredAt = 0;
+	// What was seen and is on the server, but not in the records here yet.
+	std::vector<std::pair<Applied, CoopLaptopSeenOrder>> settling;
 	// Which of the two is with the server.
 	bool quietSent = false, askedSent = false;
 	CoopLaptopMemory memory;
@@ -164,12 +188,17 @@ void CloseCoopClientLaptopOrders() noexcept
 	if (!orders.askedSent) orders.asked.reset();
 }
 
-bool CoopClientLaptopAnswered() noexcept { return TheOrders().answer.has_value(); }
+bool CoopClientLaptopAnswered() noexcept
+{
+	const ClientOrders& orders = TheOrders();
+	return orders.answer && (orders.answer->outcome != CoopBookOutcome::Applied ||
+		Applied{orders.answer->number, orders.answeredAt}.settled());
+}
 
 void TellCoopClientLaptopAnswer()
 {
 	ClientOrders& orders = TheOrders();
-	if (!orders.answer) return;
+	if (!CoopClientLaptopAnswered()) return;
 	orders.last = std::move(*orders.answer);
 	orders.answer.reset();
 	const LaptopReply reply = std::exchange(orders.reply, nullptr);
@@ -179,6 +208,9 @@ void TellCoopClientLaptopAnswer()
 void CoopClientLaptopLoaded()
 {
 	ClientOrders& orders = TheOrders();
+	orders.settling.erase(std::remove_if(orders.settling.begin(), orders.settling.end(),
+		[](const auto& seen) { return seen.first.settled(); }), orders.settling.end());
+	for (const auto& seen : orders.settling) ApplyCoopLaptopSeen(seen.second);
 	for (const Waiting& order : orders.quiet)
 		if (order.seen) ApplyCoopLaptopSeen(*order.seen);
 	orders.memory = RememberCoopLaptop();
@@ -213,13 +245,17 @@ bool TakeCoopClientLaptopAnswer(const CoopBookAnswer& answer)
 		// Nobody waits any more: a refusal is told in the usual line.
 		if (!orders.reply) return false;
 		orders.answer = answer;
+		orders.answeredAt = Now();
 		return true;
 	}
 	if (orders.quietSent)
 	{
 		orders.quietSent = false;
 		// The connection broke before the server saw it: once more.
-		if (answer.outcome != CoopBookOutcome::Lost && !orders.quiet.empty()) orders.quiet.pop_front();
+		if (answer.outcome == CoopBookOutcome::Lost || orders.quiet.empty()) return true;
+		if (answer.outcome == CoopBookOutcome::Applied && orders.quiet.front().seen)
+			orders.settling.push_back({{answer.number, Now()}, std::move(*orders.quiet.front().seen)});
+		orders.quiet.pop_front();
 	}
 	return true;
 }

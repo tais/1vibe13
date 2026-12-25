@@ -116,7 +116,9 @@ CoopBookAnswer RunDedicatedCoopSectionsHave(const CoopBookView& view, const Coop
 	return MakeCoopBookAnswer(seat && seat->have(order.bytes) ? CoopBookOutcome::Applied : CoopBookOutcome::Invalid);
 }
 
-void TouchDedicatedCoopSections() noexcept
+void DedicatedCoopSectionsChanged(const CoopBookView& view, const CoopBookOrder& order)
 {
-	TheStream().touched = true;
+	Stream& stream = TheStream();
+	stream.touched = true;
+	if (CoopCampaignSectionSeat* const seat = SeatFor(stream, view.player)) seat->applied(order.number);
 }

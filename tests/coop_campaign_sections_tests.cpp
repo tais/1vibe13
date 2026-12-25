@@ -168,12 +168,26 @@ void Stream()
 	line.frames(20);
 	CHECK(line.same(CoopCampaignSection::Profiles), "a longer section arrives");
 
+	// An order's answer comes before the pages it changed: the last page says when they are here.
+	profiles[CoopCampaignBlockBytes + 3] ^= 0x0F;
+	CHECK(line.source.put(CoopCampaignSection::Profiles, profiles), "an order changes a merc");
+	line.seat.applied(7);
+	CHECK(!line.client.has(7), "which is not here yet");
+	line.frames(3);
+	CHECK(line.client.has(7) && !line.client.has(8) && line.same(CoopCampaignSection::Profiles), "now it is");
+	line.seat.applied(8);
+	line.frames(3);
+	CHECK(line.client.has(8), "also when the order changed nothing");
+	line.client.disconnected();
+	CHECK(!line.client.has(1) && line.client.complete(), "another server counts anew");
+
 	// The connection breaks; meanwhile one mail comes.
 	line.reconnect();
 	mail.push_back(42);
 	CHECK(line.source.put(CoopCampaignSection::Mail, mail), "mail comes");
 	line.frames(3);
 	CHECK(line.sent == std::set<unsigned>{104, CoopCampaignIndexPage}, "after a reconnect only what differs is sent");
+	CHECK(line.client.has(8), "and what the last order changed is still known");
 	CHECK(line.client.complete() && line.same(CoopCampaignSection::Mail) && line.same(CoopCampaignSection::Profiles),
 		"after a reconnect everything is right");
 	// What was held is sent once it changes.

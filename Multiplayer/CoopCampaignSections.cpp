@@ -8,7 +8,7 @@ namespace CoopSession
 namespace
 {
 constexpr std::uint8_t StoredBlock = 0, ZeroRunBlock = 1;
-constexpr std::uint8_t IndexVersion = 1;
+constexpr std::uint8_t IndexVersion = 2;
 // A shorter run costs more to leave out than to send.
 constexpr std::size_t ShortestZeroRun = 6;
 
@@ -90,6 +90,7 @@ void WriteCoopCampaignIndex(const CoopCampaignIndex& index, CoopBookWriter& page
 {
 	page.u8(IndexVersion);
 	page.u8(static_cast<std::uint8_t>(CoopCampaignSectionCount));
+	page.u64(index.order);
 	for (const CoopCampaignIndex::Section& section : index.sections)
 	{
 		page.flag(section.known);
@@ -104,6 +105,7 @@ bool ReadCoopCampaignIndex(const std::vector<std::uint8_t>& page, CoopCampaignIn
 	CoopBookReader read(page);
 	if (read.u8() != IndexVersion || read.u8() != CoopCampaignSectionCount) return false;
 	CoopCampaignIndex value;
+	value.order = read.u64();
 	for (std::size_t i = 0; i < CoopCampaignSectionCount; ++i)
 	{
 		CoopCampaignIndex::Section& section = value.sections[i];
@@ -169,8 +171,9 @@ void CoopCampaignSectionSeat::publish(const CoopCampaignSectionSource& source, s
 	}
 	if (!told_ && nowMilliseconds - since_ < PatienceMilliseconds) return;
 	told_ = true;
-	if (!source.revision() || written_ == source.revision()) return;
+	if (!source.revision() || (written_ == source.revision() && writtenOrder_ == order_)) return;
 	written_ = source.revision();
+	writtenOrder_ = order_;
 	static const std::vector<std::uint8_t> nothing;
 	for (std::size_t which = 0; which < CoopCampaignSectionCount; ++which)
 	{
@@ -189,9 +192,11 @@ void CoopCampaignSectionSeat::publish(const CoopCampaignSectionSource& source, s
 			(void)book.write(CoopBookChapter::Campaign, static_cast<std::uint8_t>(page), *bytes);
 		}
 	}
-	CoopBookWriter index;
-	WriteCoopCampaignIndex(source.index(), index);
-	(void)book.write(CoopBookChapter::Campaign, CoopCampaignIndexPage, index.bytes());
+	CoopCampaignIndex index = source.index();
+	index.order = order_;
+	CoopBookWriter page;
+	WriteCoopCampaignIndex(index, page);
+	(void)book.write(CoopBookChapter::Campaign, CoopCampaignIndexPage, page.bytes());
 }
 
 bool CoopCampaignSectionSeat::have(const std::vector<std::uint8_t>& order)

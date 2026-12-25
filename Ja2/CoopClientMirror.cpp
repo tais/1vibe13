@@ -117,6 +117,7 @@ void ServeCoopClientMirror() noexcept
 		{
 			mirror.told = false;
 			mirror.index = 0;
+			mirror.store.disconnected();
 			return;
 		}
 		if (!mirror.told) Tell(mirror);
@@ -134,6 +135,11 @@ void ServeCoopClientMirror() noexcept
 		mirror.index = index->revision;
 	}
 	catch (...) {}
+}
+
+bool CoopClientMirrorHas(std::uint64_t order) noexcept
+{
+	return TheMirror().store.has(order);
 }
 
 bool CoopClientMirrorComplete() noexcept

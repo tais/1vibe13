@@ -87,6 +87,9 @@ struct CoopCampaignIndex
 		std::vector<std::uint64_t> blocks;
 	};
 	std::array<Section, CoopCampaignSectionCount> sections;
+	// The last order of this player whose changes are in these sections: its answer comes
+	// before the pages do.
+	std::uint64_t order = 0;
 };
 void WriteCoopCampaignIndex(const CoopCampaignIndex& index, CoopBookWriter& page);
 bool ReadCoopCampaignIndex(const std::vector<std::uint8_t>& page, CoopCampaignIndex& index);
@@ -126,8 +129,12 @@ public:
 		CoopBookPublisher& book);
 	// The order Have. False when it is not one.
 	bool have(const std::vector<std::uint8_t>& order);
+	// This order of the player changed the campaign; the sections are read again before the
+	// next publish.
+	void applied(std::uint64_t order) noexcept { order_ = order; }
 
 private:
+	std::uint64_t order_ = 0, writtenOrder_ = 0;
 	std::uint64_t connection_ = 0, since_ = 0, written_ = 0;
 	bool started_ = false, told_ = false;
 	std::array<std::uint32_t, MaximumCoopCampaignBlocks> held_{};
@@ -150,6 +157,7 @@ public:
 		for (std::size_t i = 0; i < CoopCampaignSectionCount; ++i)
 			changed |= receiveSection(i, index.sections[i], [&](std::uint8_t number) { return page(number); });
 		received_ = true;
+		if (!incomplete_) order_ = index.order;
 		return changed;
 	}
 	// The section's bytes, false while it is not here in full.
@@ -163,6 +171,10 @@ public:
 	bool complete() const noexcept { return received_ && !incomplete_; }
 	// A block is missing that the server thinks this client has: tell it again.
 	bool incomplete() const noexcept { return incomplete_; }
+	// What this order changed is here.
+	bool has(std::uint64_t order) const noexcept { return order_ >= order; }
+	// Another server may count the orders from one again.
+	void disconnected() noexcept { order_ = 0; }
 	void writeHave(CoopBookWriter& order) const;
 	void clear() { *this = {}; }
 
@@ -205,6 +217,7 @@ private:
 	std::array<Block, MaximumCoopCampaignBlocks> blocks_;
 	std::array<Section, CoopCampaignSectionCount> sections_;
 	bool received_ = false, incomplete_ = false;
+	std::uint64_t order_ = 0;
 };
 }
 

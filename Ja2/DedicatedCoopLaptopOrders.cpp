@@ -71,19 +71,19 @@ CoopBookAnswer Refused(CoopLaptopRefusal why = CoopLaptopRefusal::Other, const w
 constexpr const wchar_t* OnlyOnTheMap = L"Hiring and buying has to wait until the squads have left the sector.";
 
 template <class Order>
-CoopBookAnswer Carry(const CoopBookOrder& order, CoopBookAnswer (*run)(const Order& asked))
+CoopBookAnswer Carry(const CoopBookView& view, const CoopBookOrder& order, CoopBookAnswer (*run)(const Order& asked))
 {
 	Order asked;
 	if (!ReadCoopLaptopOrder(order.bytes, asked)) return Invalid();
 	const CoopBookAnswer answer = run(asked);
-	if (answer.outcome == CoopBookOutcome::Applied) TouchDedicatedCoopSections();
+	if (answer.outcome == CoopBookOutcome::Applied) DedicatedCoopSectionsChanged(view, order);
 	return answer;
 }
 template <class Order>
 CoopBookAnswer CarryOnTheMap(const CoopBookView& view, const CoopBookOrder& order, CoopBookAnswer (*run)(const Order& asked))
 {
 	if (!view.strategic) return MakeCoopBookAnswer(CoopBookOutcome::NotNow, OnlyOnTheMap);
-	return Carry(order, run);
+	return Carry(view, order, run);
 }
 
 bool IsProfile(std::uint8_t profile, UINT32 type)
@@ -332,19 +332,19 @@ const std::vector<CoopBookOrderRow>& DedicatedCoopLaptopOrders()
 	using View = const CoopBookView&;
 	using Order = const CoopBookOrder&;
 	static const std::vector<CoopBookOrderRow> rows{
-		{CoopLaptopOrderKind(CoopLaptopOrder::Mail), [](View, Order order) { return Carry(order, &Mail); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::Mail), [](View view, Order order) { return Carry(view, order, &Mail); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::HireAim), [](View view, Order order) { return CarryOnTheMap(view, order, &HireAim); }},
-		{CoopLaptopOrderKind(CoopLaptopOrder::AimTalk), [](View, Order order) { return Carry(order, &AimTalk); }},
-		{CoopLaptopOrderKind(CoopLaptopOrder::Seen), [](View, Order order) { return Carry(order, &SeenPages); }},
-		{CoopLaptopOrderKind(CoopLaptopOrder::OpenMercAccount), [](View, Order order) {
+		{CoopLaptopOrderKind(CoopLaptopOrder::AimTalk), [](View view, Order order) { return Carry(view, order, &AimTalk); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::Seen), [](View view, Order order) { return Carry(view, order, &SeenPages); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::OpenMercAccount), [](View view, Order order) {
 			if (!order.bytes.empty()) return Invalid();
-			TouchDedicatedCoopSections();
+			DedicatedCoopSectionsChanged(view, order);
 			return OpenMercAccount();
 		}},
 		{CoopLaptopOrderKind(CoopLaptopOrder::PayMercs), [](View view, Order order) {
 			if (!order.bytes.empty()) return Invalid();
 			if (!view.strategic) return MakeCoopBookAnswer(CoopBookOutcome::NotNow, OnlyOnTheMap);
-			TouchDedicatedCoopSections();
+			DedicatedCoopSectionsChanged(view, order);
 			return PayMercs();
 		}},
 		{CoopLaptopOrderKind(CoopLaptopOrder::HireMerc), [](View view, Order order) { return CarryOnTheMap(view, order, &HireMercFromMerc); }},
