@@ -6853,6 +6853,27 @@ foreach(coop_battle_view_forbidden IN ITEMS "HandleTacticalUI" "FindBestPath(" "
   endif()
 endforeach()
 
+# The footprints under a player's mouse come from stock's PlotPath with PLOT, recorded
+# into a list: inside the shared probe scope, never into the server's world or plot.
+file(READ "${SOURCE_ROOT}/Tactical/PATHAI.cpp" coop_footsteps_source)
+extract_brace_bounded_slice(coop_footsteps_source
+  "bool PreviewPlotPathSteps(TacticalActor& actor, INT32 destination, UINT16 movementMode,\n\tstd::vector<PlottedFootstep>& steps) noexcept"
+  coop_footsteps_probe "Cannot bound the recorded footprints")
+require_ordered_fragments(coop_footsteps_probe
+  "The recorded footprints must be plotted inside the shared probe scope and the recording"
+  "if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom || gpRecordedFootsteps ||"
+  "~Recording() { gpRecordedFootsteps = nullptr; }"
+  "const PathProbeScope scope(actor, scratch.data(), probeRandom);"
+  "const Recording recording(plotted);"
+  "PlotPath(&actor, destination, NO_COPYROUTE, PLOT, TEMPORARY, movementMode, NOT_STEALTH, FORWARD,")
+require_ordered_fragments(coop_footsteps_source
+  "A recorded plot must leave the world, the shown path and its count alone"
+  "if ( bPlot && gusPathShown && !gpRecordedFootsteps )"
+  "if ( !gpRecordedFootsteps )\n\t\t\t\t\tgiPlotCnt = 0;"
+  "if ( !gpRecordedFootsteps )\n\t\t\t\t\t\tguiPlottedPath[giPlotCnt++] = sTempGrid;"
+  "gpRecordedFootsteps->push_back( step );\n\t\t\t\t\telse\n\t\t\t\t\t\tDrawPlottedFootstep( step, pSold->position().level() );"
+  "if ( bPlot && !gpRecordedFootsteps )")
+
 # 10.6b: life lost floats as stock's damage numbers. The pure tracker learns
 # of damage only as a lower life in the replicated snapshot of the same world,
 # adds a hit to a number still showing and restarts it, shows it for stock's

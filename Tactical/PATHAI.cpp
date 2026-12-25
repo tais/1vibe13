@@ -4107,40 +4107,6 @@ bool PreviewPlotPathCost(TacticalActor& actor, INT32 destination, UINT16 movemen
 	catch (...) { return false; }
 }
 
-// The same search with stock's footprints on the way (PlotPath with PLOT), written
-// to `steps` instead of into the world. False, and no steps, when there is no path.
-bool PreviewPlotPathSteps(TacticalActor& actor, INT32 destination, UINT16 movementMode,
-	std::vector<PlottedFootstep>& steps) noexcept
-{
-	steps.clear();
-	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom || gpRecordedFootsteps ||
-		!guiPathingData || !pathQ || !trailTree)
-		return false;
-	struct Recording
-	{
-		explicit Recording(std::vector<PlottedFootstep>& output) noexcept { gpRecordedFootsteps = &output; }
-		~Recording() { gpRecordedFootsteps = nullptr; }
-	};
-	try
-	{
-		// One more than a route: the last step looks at the one after it.
-		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH + 1);
-		std::vector<PlottedFootstep> plotted;
-		SimulationRandom probeRandom(0);
-		{
-			const PathProbeScope scope(actor, scratch.data(), probeRandom);
-			const Recording recording(plotted);
-			if (PlotPath(&actor, destination, NO_COPYROUTE, PLOT, TEMPORARY, movementMode, NOT_STEALTH, FORWARD,
-					actor.actionPoints().current()) <= 0 || giPathDataSize <= 0)
-				return false;
-		}
-		if (!probeRandom.healthy()) return false;
-		steps.swap(plotted);
-		return true;
-	}
-	catch (...) { return false; }
-}
-
 // Stock's talk walk-up spot (HandleTalkInit in Handle UI.cpp): the NPC's
 // adjacent tile must be reachable, then the sweet spot within `radius` of him,
 // nearest the merc, searched with the circular distance limit. Inside a probe
@@ -4324,6 +4290,40 @@ bool FindBestPathForMoveAdmission(TacticalActor& actor, INT32 destination,
 		return true;
 	}
 	catch (...) { return reject(TacticalMoveFailure::ProbeException); }
+}
+
+// PreviewPlotPathCost's search with stock's footprints on the way (PlotPath with PLOT), written
+// to `steps` instead of into the world. False, and no steps, when there is no path.
+bool PreviewPlotPathSteps(TacticalActor& actor, INT32 destination, UINT16 movementMode,
+	std::vector<PlottedFootstep>& steps) noexcept
+{
+	steps.clear();
+	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom || gpRecordedFootsteps ||
+		!guiPathingData || !pathQ || !trailTree)
+		return false;
+	struct Recording
+	{
+		explicit Recording(std::vector<PlottedFootstep>& output) noexcept { gpRecordedFootsteps = &output; }
+		~Recording() { gpRecordedFootsteps = nullptr; }
+	};
+	try
+	{
+		// One more than a route: the last step looks at the one after it.
+		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH + 1);
+		std::vector<PlottedFootstep> plotted;
+		SimulationRandom probeRandom(0);
+		{
+			const PathProbeScope scope(actor, scratch.data(), probeRandom);
+			const Recording recording(plotted);
+			if (PlotPath(&actor, destination, NO_COPYROUTE, PLOT, TEMPORARY, movementMode, NOT_STEALTH, FORWARD,
+					actor.actionPoints().current()) <= 0 || giPathDataSize <= 0)
+				return false;
+		}
+		if (!probeRandom.healthy()) return false;
+		steps.swap(plotted);
+		return true;
+	}
+	catch (...) { return false; }
 }
 
 void GlobalReachableTest( INT32 sStartGridNo )

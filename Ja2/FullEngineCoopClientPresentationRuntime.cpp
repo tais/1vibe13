@@ -560,6 +560,7 @@ public:
 				!ProjectFullEngineCoopClientActorBody(CapturePresentationViewportTransform(),
 					candidate, height, body))
 				return false;
+			CoopClientBattlePictureBox(candidate, body);
 			name = candidate.presentation.displayNameUtf16;
 			return true;
 		}
