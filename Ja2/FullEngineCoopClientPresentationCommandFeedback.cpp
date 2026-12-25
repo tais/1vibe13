@@ -406,7 +406,9 @@ bool BuildFullEngineCoopClientReceiptLaneLine(
 		receipt.commandId};
 	if (candidate.mark == shown) return false;
 	TextWriter writer{candidate.text};
-	const bool duringShot = receipt.reason == ReceiptReason::GameplayRejected && order.shotRunning;
+	// Somebody who is down can still end the turn.
+	const bool mercDown = receipt.reason == ReceiptReason::GameplayRejected && order.mercDown && !order.endsTurn;
+	const bool duringShot = receipt.reason == ReceiptReason::GameplayRejected && order.shotRunning && !mercDown;
 	const char* const plain =
 		receipt.reason == ReceiptReason::NotBaselineReady && order.endsTurn ?
 			"Somebody is still moving. Press D again when nobody moves." :
@@ -419,6 +421,7 @@ bool BuildFullEngineCoopClientReceiptLaneLine(
 	candidate.length = writer.length;
 	candidate.stock = receipt.reason == ReceiptReason::NotEnoughPoints ? FullEngineCoopClientReceiptStockLine::NotEnoughPoints :
 		receipt.reason == ReceiptReason::NoStanceChange ? FullEngineCoopClientReceiptStockLine::NoStanceChange :
+		mercDown ? FullEngineCoopClientReceiptStockLine::Unavailable :
 		receipt.reason == ReceiptReason::NoPath ||
 			(receipt.reason == ReceiptReason::GameplayRejected && !duringShot && order.lootWalk != 0 &&
 				receipt.commandId == order.lootWalk) ?

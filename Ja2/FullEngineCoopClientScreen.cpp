@@ -501,6 +501,14 @@ bool Submit(FullEngineCoopClientIntentRequest request,
 	return true;
 }
 
+// An order that goes by itself once a merc has arrived somewhere. One that cannot
+// go yet is tried again a little later without a word: nobody clicked just now.
+bool SubmitOnArrival(const FullEngineCoopClientIntentRequest& request,
+	FullEngineCoopClientControllerView& view) noexcept
+{
+	return request && Submit(request, view);
+}
+
 bool RequestSelfRetirement() noexcept
 {
 	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
@@ -1936,6 +1944,9 @@ void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentat
 	order.lootWalk = LootWalkCommand;
 	order.endsTurn = presentation.lastOrderEndsTurn;
 	order.shotRunning = presentation.snapshot != nullptr && presentation.snapshot->turn().commandsBlocked;
+	const TacticalActorSnapshot* const selected = presentation.snapshot != nullptr
+		? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
+	order.mercDown = selected != nullptr && selected->life < OKLIFE;
 	FullEngineCoopClientReceiptLaneLine line;
 	if (!BuildFullEngineCoopClientReceiptLaneLine(presentation.state, presentation.hasLastReceipt,
 			presentation.lastReceipt, ReceiptLaneShown, order, line))
@@ -1952,6 +1963,8 @@ void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentat
 			name[index] = static_cast<wchar_t>(merc->presentation.displayNameUtf16[index]);
 		return ScreenFeedback(TacticalStr[CANNOT_STANCE_CHANGE_STR], name.data());
 	}
+	if (line.stock == FullEngineCoopClientReceiptStockLine::Unavailable && selected != nullptr)
+		return ActorFeedback(TacticalStr[MERC_IS_UNAVAILABLE_STR], *selected);
 	if (line.stock == FullEngineCoopClientReceiptStockLine::NoPath)
 		return ScreenFeedback(TacticalStr[NO_PATH], nullptr);
 	if (line.stock == FullEngineCoopClientReceiptStockLine::NoRoomToFire)
@@ -2420,8 +2433,9 @@ void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentat
 				Controller.cancelActionCursor();
 				(void)Submit(thrown, view);
 			}
-			// The merc's own tile.
-			else if (!SayWhyNoOrder(view)) ScreenFeedback(TacticalStr[CANNOT_THROW_TO_DEST_STR], nullptr);
+			// The merc's own tile, when a throw could go at all.
+			else if (!SayWhyNoOrder(view) && Controller.actionsEnabled(view))
+				ScreenFeedback(TacticalStr[CANNOT_THROW_TO_DEST_STR], nullptr);
 			return;
 		}
 		case ActionCursor::Aid:
@@ -2637,10 +2651,13 @@ void RefreshDoorArrival(const FullEngineCoopClientPresentationView& presentation
 	}
 	// A send the client core refuses for a moment is tried again a little later.
 	const PendingDoorClick arrived = PendingDoor;
-	if (Submit(Controller.clickDoor(view, arrived.grid), view))
+	if (SubmitOnArrival(Controller.clickDoor(view, arrived.grid), view))
 		PendingDoor = {view.outstandingCommandId, arrived.world, arrived.grid, arrived.x, arrived.y};
 	else if (++PendingDoor.sendFailures >= DoorArrivalSendAttempts)
+	{
 		PendingDoor = {};
+		(void)SayWhyNoOrder(view);
+	}
 	else
 		PendingDoor.stillSince = now;
 }
@@ -2816,8 +2833,10 @@ void RefreshItemWalk(const FullEngineCoopClientPresentationView& presentation,
 	seen.mercGrid = merc != nullptr ? merc->grid : -1;
 	seen.goalReached = seen.mercPresent && Controller.itemsAtFeet(view, ItemWalk.grid());
 	const std::uint64_t now = FullEngineCoopClientMessageClock();
-	if (ItemWalk.update(seen, now))
-		ItemWalk.sent(Submit(Controller.pickUpAtFeet(view, ItemWalk.grid()), view), now);
+	if (!ItemWalk.update(seen, now)) return;
+	const bool sent = SubmitOnArrival(Controller.pickUpAtFeet(view, ItemWalk.grid()), view);
+	ItemWalk.sent(sent, now);
+	if (!sent && !ItemWalk.armed()) (void)SayWhyNoOrder(view);
 }
 
 // Once the medic who walked has stood still beside the patient for a moment,
@@ -2853,8 +2872,10 @@ void RefreshAidWalk(const FullEngineCoopClientPresentationView& presentation,
 	seen.besidePatient = seen.medicPresent && Controller.firstAidAdjacent(view, AidWalk.patient());
 	seen.settled = seen.medicPresent && Controller.firstAidPosesSettled(view, AidWalk.patient());
 	const std::uint64_t now = FullEngineCoopClientMessageClock();
-	if (AidWalk.update(seen, now))
-		AidWalk.sent(Submit(Controller.beginFirstAid(view, AidWalk.patient()), view), now);
+	if (!AidWalk.update(seen, now)) return;
+	const bool sent = SubmitOnArrival(Controller.beginFirstAid(view, AidWalk.patient()), view);
+	AidWalk.sent(sent, now);
+	if (!sent && !AidWalk.armed()) (void)SayWhyNoOrder(view);
 }
 
 // Stock's OK on the exit menu for an exit tile the merc does not stand on
@@ -3021,7 +3042,11 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		// Stock Alt+X leaves the game; here it leaves the co-op session.
 		const bool leaveKey = (key == 'x' || key == 'X') &&
 			(event.usEvent == KEY_UP || (event.usKeyState & ALT_DOWN) != 0);
-		const bool modal = Controller.targetingAttack() ||
+		if (event.usEvent == KEY_DOWN && Controller.actionCursor() != ActionCursor::None &&
+			FullEngineCoopClientKeyWorksOverCursor(key, (event.usKeyState & ALT_DOWN) != 0))
+			Controller.cancelActionCursor();
+		// A cursor that came up only because the mouse is over an enemy holds no key back.
+		const bool modal = (Controller.targetingAttack() && !Controller.actionCursorByHover()) ||
 			Controller.enteringDestination() || Controller.selectingDoor() || Controller.inventoryOpen() || Controller.selectingFirstAid();
 		if (modal) RetirementConfirmation.cancel();
 		if (modal) ReturnToMapInput.reset();
@@ -3189,7 +3214,10 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					TalkCursor = !TalkCursorUp();
 					TalkCursorActor = Controller.selectedActor();
 				}
-				else if (!onPanel && TalkCursorUp()) (void)TalkToTargetUnderMouse(view);
+				else if (!onPanel && TalkCursorUp())
+				{
+					if (!SayWhyNoOrder(view)) (void)TalkToTargetUnderMouse(view);
+				}
 				// Stock's item cursor over the merc's body (SMInvClickCamoCallback,
 				// 11.15): the held item is used on him.
 				else if (onPanel && inventoryClick.body &&
