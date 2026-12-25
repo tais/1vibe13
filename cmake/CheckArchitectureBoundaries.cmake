@@ -11030,7 +11030,13 @@ extract_brace_bounded_slice(coop_sector_picture_animation_source
 require_ordered_fragments(coop_sector_picture_animation_slice
   "The drawn world's animation step must pass over everything that could do more than show a picture"
   "( pNode->uiFlags & LoopingPicture ) != LoopingPicture"
-  "( ANITILE_PAUSED | ANITILE_EXPLOSION | ANITILE_EXISTINGTILE )")
+  "( ANITILE_PAUSED | ANITILE_EXPLOSION | ANITILE_EXISTINGTILE )"
+  "pNode->pLevelNode->uiFlags |= LEVELNODE_DYNAMIC;")
+file(READ "${SOURCE_ROOT}/Ja2/CoopSectorTiles.cpp" coop_sector_picture_tiles_source)
+require_ordered_fragments(coop_sector_picture_tiles_source
+  "A crate must be looked up on its tile: a node can still name a structure that stock has thrown away"
+  "const STRUCTURE* const piece = FindStructure(grid, STRUCTURE_OPENABLE);"
+  "return piece == node.pStructureData && IsWorkingContainer(piece) &&")
 foreach(coop_sector_picture_effect IN ITEMS
     "DeleteAniTile" "Explosion" "Damage" "PlayJA2" "Random(" "UnSetUIBusy" "HandleBloodAndGore")
   string(REPLACE "ANITILE_EXPLOSION" "" coop_sector_picture_animation_plain "${coop_sector_picture_animation_slice}")
@@ -22153,6 +22159,7 @@ require_ordered_fragments(coop_container_picture_source
   "FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors("
   "if (TileIsOutOfBounds(door.baseGrid)) continue;"
   "SwapStructureForPartnerForStaticPresentation(door.baseGrid, piece)"
+  "if (!AddStructureToWorld(door.baseGrid, level, was, drawn)) drawn->pStructureData = nullptr;"
   "node->usIndex = CoopSectorDoorPicture(before, door.open);"
   "MoveCoopClientDoor(door.baseGrid, before, node->usIndex, door.open);")
 

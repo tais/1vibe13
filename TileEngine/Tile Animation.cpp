@@ -615,6 +615,15 @@ BOOLEAN UpdateAniTilesForStaticPresentation( )
 		}
 		pNode->uiTimeLastUpdate = uiClock;
 
+		if ( ( pNode->uiFlags & ANITILE_OPTIMIZEFORSLOWMOVING ) && !( pNode->pLevelNode->uiFlags & LEVELNODE_DYNAMIC ) )
+		{
+			// A burning wreck begins as a still picture. As in stock it is drawn every
+			// frame from its first step on, and the still one must go from the screen.
+			pNode->pLevelNode->uiFlags |= LEVELNODE_DYNAMIC;
+			pNode->pLevelNode->uiFlags &= ( ~LEVELNODE_LASTDYNAMIC );
+			SetRenderFlags( RENDER_FLAG_FULL );
+		}
+
 		// A direction has its own run of pictures.
 		UINT32 uiFirst = 0;
 		if ( ( pNode->uiFlags & ANITILE_USE_DIRECTION_FOR_START_FRAME ) && pNode->uiUserData3 < NUM_WORLD_DIRECTIONS )

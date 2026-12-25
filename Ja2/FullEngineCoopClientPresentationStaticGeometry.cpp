@@ -729,8 +729,19 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors(
 		if ((StructureStandsOpen(piece) != FALSE) != door.open)
 		{
 			if (!door.furniture() && piece->pDBStructureRef->pDBStructure->bPartnerDelta == NO_PARTNER_STRUCTURE) continue;
+			DB_STRUCTURE_REF* const was = piece->pDBStructureRef;
+			const INT8 level = static_cast<INT8>(piece->sCubeOffset / PROFILE_Z_SIZE);
+			LEVELNODE* const drawn = FindLevelNodeBasedOnStructure(door.baseGrid, piece);
+			if (drawn == nullptr) continue;
 			piece = SwapStructureForPartnerForStaticPresentation(door.baseGrid, piece);
-			if (piece == nullptr) return Result::LayerInsertionFailure;
+			if (piece == nullptr)
+			{
+				// Something this map still has stands in its way. That is no reason to
+				// lose the whole sector: it stays as it was, and the next snapshot tries
+				// again. The change has thrown its structure away already.
+				if (!AddStructureToWorld(door.baseGrid, level, was, drawn)) drawn->pStructureData = nullptr;
+				continue;
+			}
 			SetRenderFlags(RENDER_FLAG_FULL);
 		}
 		// The change above gives a crate or switch its other picture, but not a door.

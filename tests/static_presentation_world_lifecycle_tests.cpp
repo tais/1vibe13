@@ -1027,6 +1027,7 @@ void WriteSectorPictureFiles(const std::filesystem::path& root)
 	WriteFrames(root / "TILECACHE" / "TEARGAS.STI", 5);
 	WriteFrames(root / "ANIMS" / "CORPSES" / "S_D_JFK.STI", 1);
 	WriteFrames(root / "ANIMS" / "CORPSES" / "M_D_JFK_NB.STI", 1);
+	WriteFrames(root / "ANIMS" / "CORPSES" / "TK_WREK.STI", 2);
 }
 
 // The authority's pages of what became of a sector, drawn over the map file's
@@ -1037,7 +1038,8 @@ void TestSectorPicture()
 	using Kind = CoopSession::CoopSectorPageKind;
 	using Shown = std::vector<std::uint16_t>;
 	using Result = FullEngineCoopClientPresentationStaticGeometryResult;
-	enum : std::uint16_t { Grass, Crater, Shed, ShedShadow, Rubble, Debris, Blood, Roof, BrokenRoof, Sandbags, Rifle, Knife, Known };
+	enum : std::uint16_t { Grass, Crater, Shed, ShedShadow, Rubble, Debris, Blood, Roof, BrokenRoof, Sandbags, Rifle, Knife,
+		Crate, OpenCrate, CrateShadow, OpenCrateShadow, Known };
 
 	TrashStaticPresentationWorld();
 	const std::vector<TILE_ELEMENT> savedTiles(gTileDatabase, gTileDatabase + Known);
@@ -1060,7 +1062,7 @@ void TestSectorPicture()
 	definition.ubHitPoints = 100; definition.ubNumberOfTiles = 1; definition.fFlags = STRUCTURE_OBSTACLE;
 	reference.pDBStructure = &definition; reference.ppTile = pieces;
 	const std::uint16_t types[Known] = {FIRSTTEXTURE, FIRSTTEXTURE, FIRSTOSTRUCT, FIRSTSHADOW, FIRSTOSTRUCT, DEBRISROCKS,
-		HUMANBLOOD, FIRSTROOF, FIRSTROOF, FIRSTOSTRUCT, P1ITEMS, P1ITEMS};
+		HUMANBLOOD, FIRSTROOF, FIRSTROOF, FIRSTOSTRUCT, P1ITEMS, P1ITEMS, FIRSTOSTRUCT, FIRSTOSTRUCT, FIRSTSHADOW, FIRSTSHADOW};
 	for (std::uint16_t tile = 0; tile < Known; ++tile)
 	{
 		gTileDatabase[tile] = {};
@@ -1071,6 +1073,22 @@ void TestSectorPicture()
 	gTileDatabase[Shed].pDBStructureRef = &reference;
 	gTileDatabase[Shed].uiFlags = HAS_SHADOW_BUDDY;
 	gTileDatabase[Shed].sBuddyNum = ShedShadow;
+	// A crate, and its lid that reaches over the next tile when it is open.
+	static DB_STRUCTURE lids[2]{};
+	static DB_STRUCTURE_REF crates[2]{};
+	static DB_STRUCTURE_TILE beside{};
+	static DB_STRUCTURE_TILE* wide[] = {&piece, &beside};
+	beside.sPosRelToBase = beside.bXPosRelToBase = 1;
+	for (int lid = 0; lid < 2; ++lid)
+	{
+		lids[lid].ubHitPoints = 100; lids[lid].ubNumberOfTiles = lid ? 2 : 1;
+		lids[lid].fFlags = STRUCTURE_OPENABLE | STRUCTURE_GENERIC | (lid ? STRUCTURE_OPEN : 0);
+		lids[lid].bPartnerDelta = lid ? -1 : 1;
+		crates[lid].pDBStructure = &lids[lid]; crates[lid].ppTile = lid ? wide : pieces;
+		gTileDatabase[Crate + lid].pDBStructureRef = &crates[lid];
+		gTileDatabase[Crate + lid].uiFlags = HAS_SHADOW_BUDDY;
+		gTileDatabase[Crate + lid].sBuddyNum = static_cast<INT16>(CrateShadow + lid);
+	}
 	gubNumSets = 1; giCurrentTilesetID = 0;
 	giNumberOfTileTypes = 1; giNumberOfTiles = Known; gTileDatabaseSize = Known;
 	gTileTypeStartIndex[0] = 0; gNumTilesPerType[0] = 1; gTileTypeStartIndex[P1ITEMS] = Rifle;
@@ -1314,6 +1332,112 @@ void TestSectorPicture()
 		giNumRottingCorpse == 1 && lies(open) == std::vector<INT32>({Rifle, Knife}),
 		"the next world shows the whole picture at once");
 	Check(tell(pages) && CaptureStaticGeometryCells() == mapFile, "and gives it back");
+
+	// A wreck goes on burning: from its first step on it is drawn every frame.
+	{
+		CoopSession::CoopSectorCorpse wreck = at(CoopSession::CoopSectorCorpse{}, edge);
+		wreck.x = wreck.column * CoopSession::CoopSectorCellUnits; wreck.y = wreck.row * CoopSession::CoopSectorCellUnits;
+		wreck.type = TANK1_DEAD; wreck.body = TANK_NW; wreck.direction = 1; wreck.wreck = true;
+		pages.add(wreck);
+		Check(tell(pages) && giNumRottingCorpse == 1 && gRottingCorpse[0].fActivated && gRottingCorpse[0].pAniTile != nullptr,
+			"a tank was shot to pieces");
+		if (giNumRottingCorpse == 1 && gRottingCorpse[0].fActivated && gRottingCorpse[0].pAniTile != nullptr)
+		{
+			const ANITILE& fire = *gRottingCorpse[0].pAniTile;
+			const INT16 firstFrame = static_cast<INT16>(2 * gOneCDirection[1]);
+			Check(fire.usNumFrames == 2 && fire.sCurrentFrame == firstFrame && firstFrame != 0 &&
+				(fire.pLevelNode->uiFlags & LEVELNODE_DYNAMIC) == 0, "it begins with the first picture of its direction");
+			// The renderer takes this mark away once it has drawn a still picture.
+			fire.pLevelNode->uiFlags &= ~static_cast<UINT32>(LEVELNODE_LASTDYNAMIC);
+			const UINT32 savedClock = guiBaseJA2NoPauseClock;
+			for (int step = 1; step <= 4; ++step)
+			{
+				ClearRenderFlags(RENDER_FLAG_FULL);
+				guiBaseJA2NoPauseClock += 1000;
+				geometry.animateSectorPicture();
+				Check(fire.sCurrentFrame == firstFrame + step % 2 &&
+					(fire.pLevelNode->uiFlags & (LEVELNODE_DYNAMIC | LEVELNODE_LASTDYNAMIC)) == LEVELNODE_DYNAMIC &&
+					((GetRenderFlags() & RENDER_FLAG_FULL) != 0) == (step == 1),
+					"its fire moves, and the still picture is wiped away once");
+			}
+			guiBaseJA2NoPauseClock = savedClock;
+		}
+		Check(tell(pages) && giNumRottingCorpse == 1 && !gRottingCorpse[0].fActivated && CaptureStaticGeometryCells() == mapFile,
+			"and it can be taken away");
+	}
+
+	// What only stands open is no change of the map: that comes with the doors.
+	{
+		Check(CoopSectorDoorPicture(FIRSTDOOR6, true) == FIRSTDOOR10 && CoopSectorDoorPicture(FIRSTDOOR10, false) == FIRSTDOOR6 &&
+			CoopSectorDoorPicture(FIRSTDOOR6, false) == FIRSTDOOR6 && CoopSectorDoorPicture(Rubble, true) == Rubble,
+			"a door has two pictures, rubble has one");
+		LEVELNODE* const box = AddStructToTailForStaticPresentation(edge, Crate);
+		Check(box != nullptr && box->pStructureData != nullptr && shows(edge, Layer::Structures) == Shown{Crate} &&
+			shows(edge, Layer::Shadows) == Shown{CrateShadow}, "a crate in the map file");
+		const std::vector<TacticalDoorSnapshot> lifted{{edge, 7, true, true}};
+		// This map can still have something where the lid would go.
+		LEVELNODE* const barrel = AddLandToHead(edge + 1, Grass) ? AddStructToTailForStaticPresentation(edge + 1, Shed) : nullptr;
+		Check(barrel != nullptr && barrel->pStructureData != nullptr, "something beside the crate");
+		for (int snapshot = 0; snapshot < 2; ++snapshot)
+			Check(geometry.synchronizeDoors(lifted) == Result::Success && box != nullptr && box->usIndex == Crate &&
+				box->pStructureData != nullptr && box->pStructureData == FindStructure(edge, STRUCTURE_OPENABLE) &&
+				(box->pStructureData->fFlags & STRUCTURE_OPEN) == 0,
+				"a crate without room to open stays shut, and the sector stays on the screen");
+		if (barrel != nullptr) (void)RemoveLevelNodeForStaticPresentation(edge + 1, 3, barrel);
+		Check(GetMapElement(edge + 1).pStructureHead == nullptr, "now there is room");
+		RememberDedicatedCoopSectorMap();
+		TacticalWorldSession::Snapshot session = savedSession;
+		session.loaded = true; session.worldGeneration = 93;
+		RestoreJa2TacticalWorldSession(session);
+		CoopSession::CoopSectorWorld loaded;
+		CoopSession::CoopSectorPages captured;
+		const auto told = [&] {
+			return CaptureDedicatedCoopSectorPicture(loaded, captured) == nullptr && captured.size() == 1 &&
+				captured.begin()->second.terrain.size() == 1 ? captured.begin()->second.terrain[0].pictures : decltype(blown.pictures){};
+		};
+		Check(geometry.synchronizeDoors(lifted) == Result::Success && box != nullptr && box->usIndex == OpenCrate &&
+			GetMapElement(edge + 1).pStructureHead != nullptr &&
+			GetMapElement(edge).pShadowHead != nullptr && GetMapElement(edge).pShadowHead->usIndex == OpenCrateShadow &&
+			CaptureDedicatedCoopSectorPicture(loaded, captured) == nullptr && captured.empty(),
+			"an open crate is not told, nor is its shadow");
+		if (box != nullptr && box->usIndex == OpenCrate)
+		{
+			// Stock can fail to put the other half of a crate where the first one was,
+			// and leaves the picture with the name of a structure that is gone.
+			STRUCTURE* const lid = box->pStructureData;
+			DeleteStructureFromWorldForStaticPresentation(lid);
+			const auto pictures = told();
+			Check(pictures[2] == Shown{OpenCrate} && pictures[3] == Shown{OpenCrateShadow}, "a picture without a crate is only a picture");
+			box->pStructureData = nullptr;
+			Check(AddStructureToWorld(edge, 0, &crates[1], box) != FALSE && CaptureDedicatedCoopSectorPicture(loaded, captured) == nullptr &&
+				captured.empty(), "the open crate stands there again");
+			LEVELNODE* const rubble = AddStructToTailForStaticPresentation(edge, Rubble);
+			const auto wrecked = told();
+			Check(rubble != nullptr && wrecked[2] == Shown{Crate, Rubble} && wrecked[3] == Shown{CrateShadow},
+				"with rubble beside it both are told, the crate as if it were shut");
+			if (rubble != nullptr) (void)RemoveLevelNodeForStaticPresentation(edge, 3, rubble);
+			RestoreJa2TacticalWorldSession(savedSession);
+			// A page takes the crate away and another brings it back. That one stands
+			// shut, and the doors of the snapshot open it.
+			CoopSession::CoopSectorTerrain corner = at(CoopSession::CoopSectorTerrain{}, edge);
+			corner.layers = 12; corner.pictures[2] = {Rubble};
+			pages.add(corner);
+			Check(tell(pages) && shows(edge, Layer::Structures) == Shown{Rubble} && shows(edge, Layer::Shadows).empty(),
+				"only rubble where the crate was");
+			corner.pictures[2] = {Crate, Rubble}; corner.pictures[3] = {CrateShadow};
+			pages.add(corner);
+			Check(server.set(world, pages.finish()), "the page of the crate");
+			server.write(book);
+			book.flush(line, 1, [&](const std::uint8_t* bytes, std::size_t size) { return copy.receive(bytes, size, 1); });
+			Check(picture.read(copy, world) && geometry.synchronizeSectorPicture(picture, lifted) == Result::Success &&
+				shows(edge, Layer::Structures) == Shown{Crate, Rubble} && GetMapElement(edge).pStructHead->usIndex == OpenCrate &&
+				GetMapElement(edge).pShadowHead != nullptr && GetMapElement(edge).pShadowHead->usIndex == OpenCrateShadow,
+				"the crate is open in the picture of a player, too");
+			Check(tell(pages) && shows(edge, Layer::Structures) == Shown{Crate} && shows(edge, Layer::Shadows) == Shown{CrateShadow},
+				"and the rubble goes away");
+		}
+		RestoreJa2TacticalWorldSession(savedSession);
+	}
 
 	// The server's items: those in sight, the first ones of a pile.
 	{
