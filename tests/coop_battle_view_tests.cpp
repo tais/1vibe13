@@ -276,7 +276,57 @@ void AimCursors()
 		CHECK(is(punch ? ACTION_PUNCH_RED_AIM2_UICURSOR : KNIFE_HIT_AIM2_UICURSOR), "an aimed blow");
 		input.fullRing = true;
 		CHECK(is(punch ? ACTION_PUNCH_YELLOW_AIM2_UICURSOR : KNIFE_YELLOW_AIM2_UICURSOR), "a blow aimed as far as it goes");
+		input.otherLevel = true;
+		CHECK(is(punch ? ACTION_PUNCH_GRAY : KNIFE_REG_UICURSOR), "nobody strikes from one level to the other");
+		input = Over(punch ? Cursor::Punch : Cursor::Knife);
+		input.overPerson = input.overSelf = true;
+		CHECK(is(punch ? ACTION_PUNCH_GRAY : KNIFE_REG_UICURSOR), "nor themselves");
 	}
+}
+
+void AimClicks()
+{
+	using Click = CoopClientAimClick;
+	CHECK(CoopClientAimClickAt(0, 4, false, false) == Click::More && CoopClientAimClickAt(3, 4, false, false) == Click::More,
+		"each right-click aims a little longer");
+	CHECK(CoopClientAimClickAt(4, 4, false, false) == Click::Ring, "at the gun's limit the ring turns yellow first");
+	CHECK(CoopClientAimClickAt(4, 4, false, true) == Click::Again, "and the next one starts over");
+	CHECK(CoopClientAimClickAt(2, 4, true, false) == Click::Ring && CoopClientAimClickAt(2, 4, true, true) == Click::Again,
+		"so it is at the last aim the merc can pay");
+	CHECK(CoopClientAimClickAt(0, 0, false, false) == Click::Ring && CoopClientAimClickAt(0, 0, false, true) == Click::Again,
+		"a weapon nobody aims has the ring alone");
+}
+
+// The server's last word stands while the same question is asked again.
+void StandingAnswers()
+{
+	CoopClientStandingAnswer<int> standing;
+	CoopTacticalPreviewResult price;
+	price.request.requestId = 5;
+	price.computed = true;
+	price.actionPoints = 12;
+	CoopBattlePointer page;
+	page.requestId = 5;
+	page.flags = CoopPointerBlocked;
+	standing.refresh(1, 0, &price, &page);
+	CHECK(!standing.priced && !standing.said, "a question nobody asked has no answer");
+	standing.refresh(1, 6, &price, &page);
+	CHECK(!standing.priced && !standing.said, "the answer to another request is none");
+	standing.refresh(1, 5, &price, nullptr);
+	CHECK(standing.priced && standing.price.actionPoints == 12 && !standing.said, "the price may come before the rest");
+	standing.refresh(1, 5, &price, &page);
+	CHECK(standing.said && standing.view.has(CoopPointerBlocked), "which follows");
+	standing.refresh(1, 7, &price, &page);
+	CHECK(standing.priced && standing.price.actionPoints == 12 && standing.said && standing.view.requestId == 5,
+		"asked again, the old answer stands");
+	price.request.requestId = page.requestId = 7;
+	price.actionPoints = 9;
+	page.flags = 0;
+	standing.refresh(1, 7, &price, &page);
+	CHECK(standing.price.actionPoints == 9 && standing.view.requestId == 7 && !standing.view.has(CoopPointerBlocked),
+		"until the new one is here");
+	standing.refresh(2, 7, nullptr, nullptr);
+	CHECK(!standing.priced && !standing.said, "another question starts without one");
 }
 
 void OtherCursors()
@@ -346,7 +396,8 @@ void NumberPlaces()
 	CHECK(at(CONFIRM_MOVE_WALK_UICURSOR, false, true, 0, 0) && at(ALL_MOVE_VEHICLE_UICURSOR, false, true, 0, 0),
 		"a confirmed move's number stands on the tile");
 	CHECK(at(OKHANDCURSOR_UICURSOR, false, false, 22, 15) && at(TALK_A_UICURSOR, false, false, 8, 3) &&
-		at(ACTION_TARGETAIM1_UICURSOR, true, false, 0, 0), "hands, talk and aim have theirs");
+		at(LOOK_UICURSOR, false, false, 14, 7) && at(ACTION_TARGETAIM1_UICURSOR, true, false, 0, 0),
+		"hands, talk, the look round and aim have theirs");
 }
 
 void Fading()
@@ -376,13 +427,13 @@ void PointerQuestion()
 	ask.destination = 0x0102a3;
 	CoopTacticalPreviewRequestBytes bytes{};
 	CoopTacticalPreviewRequest read;
-	for (std::uint8_t kind = 1; kind <= 6; ++kind)
+	for (std::uint8_t kind = 1; kind <= 7; ++kind)
 	{
 		ask.aim = kind;
 		CHECK(EncodeCoopTacticalPreviewRequest(ask, bytes) && DecodeCoopTacticalPreviewRequest(bytes.data(), bytes.size(), read) &&
 			SameCoopTacticalPreviewRequest(read, ask) && read.destination == 0x0102a3, "each question about the pointer travels");
 	}
-	for (const std::uint8_t kind : {std::uint8_t(0), std::uint8_t(7)})
+	for (const std::uint8_t kind : {std::uint8_t(0), std::uint8_t(8)})
 	{
 		ask.aim = kind;
 		CHECK(!EncodeCoopTacticalPreviewRequest(ask, bytes), "an unknown question does not");
@@ -403,6 +454,8 @@ int main()
 	PointerPage();
 	MoveCursors();
 	AimCursors();
+	AimClicks();
+	StandingAnswers();
 	OtherCursors();
 	TileMarks();
 	NumberPlaces();

@@ -39,8 +39,10 @@ struct FullEngineCoopClientCursorDecorationInput
 	std::int16_t aidCost = 0;
 	std::int16_t aidPoints = 0;
 	// What the server says another action on the tile costs: a door, a pile, talking, a
-	// blow, or a gun that is not locked on anything or has to be loaded.
+	// blow, a look round, or a gun that is not locked on anything or has to be loaded.
+	// Not possible: the number flashes whatever it is.
 	bool pointerPriced = false;
+	bool pointerPossible = true;
 	std::int16_t pointerCost = 0;
 	std::int16_t pointerPoints = 0;
 	// Where stock puts the number of the cursor shown now (CoopClientBattleCursor.h).
@@ -115,7 +117,7 @@ public:
 			{
 				decoration.number = true;
 				decoration.value = input.pointerCost;
-				decoration.invalid = input.pointerCost > input.pointerPoints;
+				decoration.invalid = !input.pointerPossible || input.pointerCost > input.pointerPoints;
 				decoration.centred = true;
 			}
 			if (decoration.number && input.placed)

@@ -7,6 +7,7 @@
 #include "FullEngineCoopClientCursorPolicy.h"
 
 #include <Multiplayer/CoopBattleView.h>
+#include <Multiplayer/CoopTacticalPreview.h>
 
 #include <cstdint>
 
@@ -30,9 +31,12 @@ struct CoopClientBattleCursorInput
 	// The next click walks, opens or leaves; everybody walks.
 	bool armed = false;
 	bool wholeSquad = false;
-	// Somebody is drawn under the mouse, or an ally or bystander.
+	// Somebody is drawn under the mouse, or an ally or bystander, or the merc themselves.
 	bool overPerson = false;
 	bool overFriend = false;
+	bool overSelf = false;
+	// The roof is in view and the merc is not on it, or the other way round.
+	bool otherLevel = false;
 	// The tile lies at another height than the merc's.
 	bool otherHeight = false;
 	// The attack cursor holds a target, at this aim.
@@ -120,11 +124,13 @@ inline std::uint16_t ChooseCoopClientBattleCursor(const CoopClientBattleCursorIn
 		case Cursor::Punch:
 		case Cursor::Knife:
 		{
-			// HandlePunchCursor, HandleKnifeCursor.
+			// HandlePunchCursor, HandleKnifeCursor: nobody strikes from one level to the
+			// other, nor themselves.
 			const bool punch = input.choice == Cursor::Punch;
-			if (!input.locked)
-				return punch ? (input.overPerson ? ACTION_PUNCH_RED : ACTION_PUNCH_GRAY)
-					: input.overPerson ? KNIFE_HIT_UICURSOR : KNIFE_REG_UICURSOR;
+			const bool somebody = input.overPerson && !input.overSelf && !input.otherLevel;
+			if (!input.locked || input.otherLevel)
+				return punch ? (somebody ? ACTION_PUNCH_RED : ACTION_PUNCH_GRAY)
+					: somebody ? KNIFE_HIT_UICURSOR : KNIFE_REG_UICURSOR;
 			const unsigned aim = input.aim ? 1u : 0u;
 			if (!aim && input.has(CoopSession::CoopPointerTooDear)) return punch ? ACTION_PUNCH_RED : KNIFE_HIT_UICURSOR;
 			if (input.fullRing) return Plus(punch ? ACTION_PUNCH_YELLOW_AIM1_UICURSOR : KNIFE_YELLOW_AIM1_UICURSOR, aim);
@@ -150,6 +156,52 @@ inline std::uint16_t ChooseCoopClientBattleCursor(const CoopClientBattleCursorIn
 		default: return CoopClientOwnCursor;
 	}
 }
+
+// A right-click on a locked shot (HandleRightClickAdjustCursor): one aim more; where the
+// gun has no more or the merc cannot pay it, first stock's yellow ring, then no aim again.
+enum class CoopClientAimClick : std::uint8_t { More, Ring, Again };
+constexpr CoopClientAimClick CoopClientAimClickAt(std::uint8_t aim, std::uint8_t most, bool nextTooDear,
+	bool ringShown) noexcept
+{
+	return aim < most && !nextTooDear ? CoopClientAimClick::More
+		: ringShown ? CoopClientAimClick::Again : CoopClientAimClick::Ring;
+}
+
+// The server's last word about one question. A question without a price (a tile nobody
+// gets to) is asked again every now and then; until the new answer is here the last one
+// stands, so the cursor neither blinks nor turns into the hourglass.
+template <class Question>
+struct CoopClientStandingAnswer
+{
+	Question question{};
+	bool priced = false;
+	CoopSession::CoopTacticalPreviewResult price;
+	bool said = false;
+	CoopSession::CoopBattlePointer view;
+
+	// `askedId`: the request under way or answered for exactly this question, 0 for none.
+	void refresh(const Question& now, std::uint64_t askedId, const CoopSession::CoopTacticalPreviewResult* answered,
+		const CoopSession::CoopBattlePointer* page)
+	{
+		if (!(question == now))
+		{
+			*this = CoopClientStandingAnswer{};
+			question = now;
+		}
+		if (askedId == 0) return;
+		if (answered != nullptr && answered->request.requestId == askedId)
+		{
+			priced = true;
+			price = *answered;
+		}
+		if (page != nullptr && page->requestId == askedId && (!said || view.requestId != askedId))
+		{
+			said = false;
+			view = *page;
+			said = true;
+		}
+	}
+};
 
 // Which of stock's pointer pictures lie on the tile under the mouse: the number in
 // FIRSTPOINTERS<n>, 0 for none (DrawUICursor).
@@ -203,6 +255,7 @@ inline CoopClientNumberPlace CoopClientCursorNumberPlace(std::uint16_t cursor) n
 		case MOVE_SWAT_UICURSOR: return {false, false, 16, 10};
 		case MOVE_PRONE_UICURSOR: return {false, false, 16, 9};
 		case NORMALHANDCURSOR_UICURSOR: case OKHANDCURSOR_UICURSOR: return {false, false, 22, 15};
+		case LOOK_UICURSOR: return {false, false, 14, 7};
 		case TALK_A_UICURSOR: case TALK_NA_UICURSOR:
 		case TALK_OUT_RANGE_A_UICURSOR: case TALK_OUT_RANGE_NA_UICURSOR: return {false, false, 8, 3};
 		default: break;

@@ -6867,6 +6867,8 @@ require_ordered_fragments(coop_battle_pages_source
   "pages.back().people.push_back(ReadPerson(*actor, id));"
   "ScopedReconstructionRandom privateRandom;"
   "switch (static_cast<CoopPointerAsk>(request.aim))"
+  "if (!PileInSight(*merc, grid) || !FindItemPickupAction(*merc, grid, from, points)) return;"
+  "if (!SomebodyInSight(*merc, grid) || TileIsOutOfBounds(StrikeGrid(*merc, grid, points))) return;"
   "ScopedReconstructionRandom privateRandom;"
   "if (privateRandom.active()) BuildPointer(answered, *merc, pointer);")
 
@@ -6940,6 +6942,7 @@ require_ordered_fragments(coop_preview_command_source
   "bool PreviewAimedFirearmAttack("
   "ScopedReconstructionRandom privateRandom;"
   "if (!privateRandom.active()) return false;"
+  "gbPublicOpplist[shooter->roster().team()][aimedId] != SEEN_CURRENTLY) return true;"
   "const INT16 cost = CalcTotalAPsToAttack(shooter, grid, TRUE, static_cast<INT16>(aimTime));"
   "shooter->targeting().level() = aimed->position().level();"
   "if (gGameExternalOptions.fApproximateCTH) chance = ChanceToHitApproximation(shooter, chance);"

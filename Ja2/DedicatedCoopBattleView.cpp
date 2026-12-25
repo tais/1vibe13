@@ -1,7 +1,11 @@
 #include "DedicatedCoopBattleView.h"
 
+#include "Animation Control.h"
 #include "DEBUG.H"
 #include "Drugs And Alcohol.h"
+#include "GameSettings.h"
+#include "Grid Direction.h"
+#include "Handle Items.h"
 #include "Interface.h"
 #include "Isometric Utils.h"
 #include "Item Types.h"
@@ -16,7 +20,9 @@
 #include "soldier profile type.h"
 #include "Structure Wrap.h"
 #include "TacticalActor.h"
+#include "TacticalActorAnimationSelection.h"
 #include "TacticalActorMedicalSession.h"
+#include "TacticalActorRobotics.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalActorWeaponHandling.h"
 #include "TacticalEntityHost.h"
@@ -26,6 +32,7 @@
 #include "random.h"
 #include "structure.h"
 #include "worlddef.h"
+#include "worldman.h"
 
 #include <Multiplayer/CoopBattleView.h>
 
@@ -193,6 +200,45 @@ void AddAmmunition(CoopBattlePointer& pointer, TacticalActor& merc)
 	AddFlag(pointer, FindAmmoToReload(&merc, HANDPOS, NO_SLOT) != NO_SLOT, CoopPointerReload);
 }
 
+// Stock's hand and fist only answer to what the player sees. A price for anything else
+// would tell where somebody hides or something is buried.
+bool PileInSight(const TacticalActor& merc, INT32 grid) noexcept
+{
+	ITEM_POOL* pile = nullptr;
+	if (!GetItemPool(grid, &pile, static_cast<UINT8>(merc.position().level()))) return false;
+	for (; pile; pile = pile->pNext)
+		if (ITEMPOOL_VISIBLE(pile)) return true;
+	return false;
+}
+bool SomebodyInSight(const TacticalActor& merc, INT32 grid) noexcept
+{
+	const SoldierID there = WhoIsThere2(grid, merc.position().level());
+	if (there == NOBODY || there == merc.identity().id()) return false;
+	const TacticalEntityId id = GetJa2TacticalEntityDirectory().identity(there.i);
+	const TacticalActor* const person = id.valid() ? ResolveJa2TacticalEntity(id) : nullptr;
+	return person && SideSees(*person, id.slot);
+}
+
+// UIHandleLCOnTerrain: the turn, or raising the weapon when the merc looks there already,
+// which stock's cursor always flashes. False for a pose nobody turns from.
+bool LookPrice(TacticalActor& merc, INT32 grid, INT32& cost, bool& flashes)
+{
+	if (merc.animationPlayback().state() >= NUMANIMATIONSTATES) return false;
+	const UINT8 height = gAnimControl[merc.animationPlayback().state()].ubEndHeight;
+	if (height != ANIM_STAND && height != ANIM_CROUCH && height != ANIM_PRONE) return false;
+	flashes = GetDirectionFromGridNo(grid, &merc) == merc.position().direction();
+	if (!flashes)
+	{
+		cost = GetAPsToLook(&merc);
+		return true;
+	}
+	const UINT16 ready = TacticalActorAnimationSelection::pickReady(merc, false,
+		merc.attackSelection().scopeMode() == USE_ALT_WEAPON_HOLD &&
+			gGameExternalOptions.ubAllowAlternativeWeaponHolding == 3);
+	cost = ready != INVALID_ANIMATION ? GetAPsToReadyWeapon(&merc, ready) : 0;
+	return true;
+}
+
 INT32 StrikeGrid(TacticalActor& merc, INT32 grid, INT16& cost)
 {
 	UINT8 direction = 0;
@@ -227,12 +273,14 @@ void BuildPointer(const CoopTacticalPreviewResult& answered, TacticalActor& merc
 		}
 		case CoopTacticalPreviewKind::Move:
 		{
-			// UIOKMoveDestination, on the merc's own level: a hidden thing is no secret here.
+			// UIOKMoveDestination, on the merc's own level: what is hidden there stays so.
 			BOOLEAN visible = FALSE;
 			const bool secret = DoesGridNoContainHiddenStruct(request.destination, &visible) && !visible;
-			if (!secret && !NewOKDestination(&merc, request.destination, FALSE, merc.position().level()))
+			if (!secret && (!NewOKDestination(&merc, request.destination, FALSE, merc.position().level()) ||
+					(merc.status().hasAny(SOLDIER_ROBOT) && !TacticalActorRobotics::canBeControlled(merc))))
 				AddFlag(pointer, true, CoopPointerCannotMove);
-			else AddPath(pointer, merc, request.destination, request.aim);
+			// No price means no way: do not look for it a second time.
+			else if (answered.computed) AddPath(pointer, merc, request.destination, request.aim);
 			return;
 		}
 		case CoopTacticalPreviewKind::FirstAid:
@@ -251,6 +299,9 @@ void BuildPointer(const CoopTacticalPreviewResult& answered, TacticalActor& merc
 			return;
 	}
 	const INT32 grid = request.destination;
+	// What has no price is nothing to walk to, nor to be said about.
+	if (!answered.computed) return;
+	const bool tooDear = answered.outcome == CoopTacticalPreviewOutcome::Refused;
 	switch (static_cast<CoopPointerAsk>(request.aim))
 	{
 		case CoopPointerAsk::Pickup:
@@ -281,12 +332,27 @@ void BuildPointer(const CoopTacticalPreviewResult& answered, TacticalActor& merc
 			AddFlag(pointer, SoldierToLocationChanceToGetThrough(&merc, grid, level, merc.targeting().cubeLevel(), NOBODY) <
 				OK_CHANCE_TO_GET_THROUGH, CoopPointerBlocked);
 			AddFlag(pointer, !InRange(&merc, grid), CoopPointerOutOfRange);
+			if (pointer.has(CoopPointerEmpty)) return;
+			// Locked on the tile, still without aim (HandleActivatedTargetCursor).
+			merc.targeting().level() = level;
+			AddFlag(pointer, tooDear, CoopPointerTooDear);
+			AddFlag(pointer, 1 <= AllowedAimingLevels(&merc, grid) &&
+				!EnoughPoints(&merc, CalcTotalAPsToAttack(&merc, grid, TRUE, 1), 0, FALSE), CoopPointerNextAimTooDear);
 			return;
 		}
 		case CoopPointerAsk::Strike:
 		{
 			INT16 cost = 0;
 			AddWalkUp(pointer, merc, StrikeGrid(merc, grid, cost));
+			AddFlag(pointer, tooDear, CoopPointerTooDear);
+			return;
+		}
+		case CoopPointerAsk::Look:
+		{
+			// The tile the merc faces already is marked.
+			INT32 cost = 0;
+			bool facing = false;
+			if (LookPrice(merc, grid, cost, facing) && facing) pointer.actionGrid = grid;
 			return;
 		}
 	}
@@ -328,9 +394,12 @@ void WriteDedicatedCoopBattlePeople(const CoopBookView& view, CoopBookPublisher&
 void WriteDedicatedCoopBattlePointer(const CoopBookView& view, CoopBookPublisher& book)
 {
 	CoopBookWriter bytes;
-	if (view.tactical)
-		for (const PlayerPointer& entry : Pointers)
-			if (entry.player == view.player && entry.pointer.requestId) WriteCoopBattlePointer(bytes, entry.pointer);
+	// Off the battlefield the last question is over; a player who joins again counts from one.
+	if (!view.tactical)
+		Pointers.erase(std::remove_if(Pointers.begin(), Pointers.end(),
+			[&](const PlayerPointer& entry) { return entry.player == view.player; }), Pointers.end());
+	for (const PlayerPointer& entry : Pointers)
+		if (entry.player == view.player && entry.pointer.requestId) WriteCoopBattlePointer(bytes, entry.pointer);
 	(void)book.write(CoopBookChapter::BattleView, CoopBattlePointerPage, bytes.bytes());
 }
 
@@ -346,13 +415,14 @@ void AnswerDedicatedCoopPointer(const CoopTacticalPreviewRequest& request, CoopT
 		if (!privateRandom.active()) return;
 		const TargetingScope targeting(*merc);
 		INT32 cost = 0;
+		bool refused = false;
 		switch (static_cast<CoopPointerAsk>(request.aim))
 		{
 			case CoopPointerAsk::Pickup:
 			{
 				INT32 from = NOWHERE;
 				UINT16 points = 0;
-				if (!FindItemPickupAction(*merc, grid, from, points)) return;
+				if (!PileInSight(*merc, grid) || !FindItemPickupAction(*merc, grid, from, points)) return;
 				cost = points;
 				break;
 			}
@@ -373,6 +443,7 @@ void AnswerDedicatedCoopPointer(const CoopTacticalPreviewRequest& request, CoopT
 			{
 				CoopBattlePointer empty;
 				AddAmmunition(empty, *merc);
+				merc->targeting().level() = static_cast<CoopPointerAsk>(request.aim) == CoopPointerAsk::ShotRoof ? 1 : 0;
 				cost = empty.has(CoopPointerReload) ? GetAPsToAutoReload(merc, false)
 					: empty.has(CoopPointerEmpty) ? 0 : CalcTotalAPsToAttack(merc, grid, TRUE, 0);
 				break;
@@ -380,17 +451,20 @@ void AnswerDedicatedCoopPointer(const CoopTacticalPreviewRequest& request, CoopT
 			case CoopPointerAsk::Strike:
 			{
 				INT16 points = 0;
-				if (TileIsOutOfBounds(StrikeGrid(*merc, grid, points))) return;
+				if (!SomebodyInSight(*merc, grid) || TileIsOutOfBounds(StrikeGrid(*merc, grid, points))) return;
 				cost = points;
 				break;
 			}
+			case CoopPointerAsk::Look:
+				if (!LookPrice(*merc, grid, cost, refused)) return;
+				break;
 		}
 		if (cost < 0 || cost > (std::numeric_limits<std::int16_t>::max)()) return;
 		result.computed = true;
 		result.actionPoints = static_cast<std::int16_t>(cost);
 		result.availablePoints = static_cast<std::int16_t>((std::max)(0, static_cast<int>(merc->actionPoints().current())));
-		result.outcome = EnoughPoints(merc, result.actionPoints, 0, FALSE) ? CoopTacticalPreviewOutcome::Ready
-			: CoopTacticalPreviewOutcome::Refused;
+		result.outcome = !refused && EnoughPoints(merc, result.actionPoints, 0, FALSE)
+			? CoopTacticalPreviewOutcome::Ready : CoopTacticalPreviewOutcome::Refused;
 	}
 	catch (...) {}
 }

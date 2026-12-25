@@ -5426,6 +5426,12 @@ bool PreviewAimedFirearmAttack(
 	TacticalActor* const aimed = ResolveLiveCommandActor(target);
 	if (!shooter || !aimed || shooter->inventory().size() <= HANDPOS ||
 		shooter->attackSelection().hand() != HANDPOS) return true;
+	// Nothing about somebody the side has lost, as the shot itself sees it: even the
+	// price would tell how far away they are.
+	const SoldierID aimedId = aimed->identity().id();
+	if (aimed->roster().team() != shooter->roster().team() &&
+		shooter->awareness().opponentKnowledge()[aimedId] != SEEN_CURRENTLY &&
+		gbPublicOpplist[shooter->roster().team()][aimedId] != SEEN_CURRENTLY) return true;
 	const OBJECTTYPE& hand = shooter->inventory()[HANDPOS];
 	const INT32 grid = aimed->position().gridNo();
 	if (!hand.exists() || !IsDedicatedCoopAimedWeapon(hand.usItem) || TileIsOutOfBounds(grid)) return true;
