@@ -2881,7 +2881,7 @@ void RefreshMouseEdgeScroll(const FullEngineCoopClientPresentationView& presenta
 	CoopSession::CoopConversation conversation;
 	const bool blocked = iDisableMouseScrolling != 0 || _KeyDown(ALT) || _KeyDown(CTRL) ||
 		!GetFullEngineCoopClientPresentationReadiness().ready() || Controller.selectingDoor() || TacticalBoxShown() ||
-		(GetFullEngineCoopClientRuntime().conversation(conversation) && conversation.conversation);
+		CoopClientSkillBoxUp() || (GetFullEngineCoopClientRuntime().conversation(conversation) && conversation.conversation);
 	const unsigned edges = MouseEdgeScroll.update(FullEngineCoopClientMouseEdges(gusMouseXPos, gusMouseYPos,
 		static_cast<std::int32_t>(SCREEN_WIDTH), static_cast<std::int32_t>(SCREEN_HEIGHT)), blocked,
 		FullEngineCoopClientEdgeScroll::Clock::now());
@@ -6745,7 +6745,8 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 {
 	FullEngineCoopClientCursorInput input;
 	// Stock's plain arrow over a message box (11.24, 11.25).
-	if (TacticalBoxShown() || CampaignBoxDrawn || CoopClientSkillBoxUp()) return input;
+	if (TacticalBoxShown() || CampaignBoxDrawn) return input;
+	if (CoopClientSkillBoxUp()) return input;
 	// And everywhere while the talk panel is up (11.27a).
 	CoopSession::CoopConversation conversation;
 	if (OpenConversation(conversation)) return input;

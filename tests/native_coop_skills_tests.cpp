@@ -200,6 +200,7 @@ int main()
 	// A radio operator, with militia who have mortars in the sector south of here.
 	ivan.statistics().skillTrait(0) = RADIO_OPERATOR_NT;
 	Put(ivan.inventory()[BIGPOCK1POS], RadioItem);
+	gSkillTraitValues.fROAllowArtillery = TRUE;
 	gSkillTraitValues.usVOMortarCountDivisor = 4;
 	gSkillTraitValues.usVOMortarShellDivisor = 1;
 	gSkillTraitValues.usVOMortarPointsAdmin = 10;
