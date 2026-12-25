@@ -6376,14 +6376,16 @@ Not like stock (yet):
   classes).
 - A hostile town neighbour is reached by travel and its battle decision;
   stock loads it at once and skips the pre-battle dialog.
-- No crossing at underground edges, and no retreat across an edge during a
-  battle.
+- Underground edges are crossed as well since 2026-12-25 (the only way to a
+  creature lair, and so to an infested mine): the arrow is allowed where the
+  map has an entry point on that side, and the next sector loads at once,
+  creatures or not. A battle underground still cannot be left over an edge.
 - The view scrolls with the arrow keys only; stock also scrolls while the
   mouse rests on a screen edge.
 
 Tests: the action codec (kind 21; a group, a sector token and a valid
 destination are required) and its policy (only the sector across one edge of
-the group's own; underground and vehicle groups are unsupported); the
+the group's own; vehicle groups are unsupported, underground a retreat); the
 client's arming (a sector two edges away, a diagonal one or an unknown group
 does not arm; exit grid, map return and edge replace each other; Esc and a
 new group observation disarm); the cursor policy (an arrow per edge, the
