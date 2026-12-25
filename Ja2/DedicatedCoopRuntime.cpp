@@ -2235,7 +2235,7 @@ struct DedicatedCoopRuntime::Impl
 				if (accepted.action == CoopSession::CoopCampaignAction::PassIdleInterrupt)
 					return passIdleInterrupt(message.peerIdentity, accepted.decision);
 				if (accepted.action == CoopSession::CoopCampaignAction::Travel && !squadObeys(message.peerIdentity, accepted.group))
-					return {CoopSession::CoopCampaignActionOutcome::NativeRejected, 0};
+					return CoopSession::CoopCampaignActionNativeResult{CoopSession::CoopCampaignActionOutcome::NativeRejected, 0};
 				return applyCampaignAction(accepted, runtime);
 			});
 		if (fatal) return false;
