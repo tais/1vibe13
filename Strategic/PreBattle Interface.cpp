@@ -1083,9 +1083,11 @@ NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 	// Unconscious/militia-only battles have their own native autoresolve branch.
 	// A squad nobody can speak for fights beside one that can, as in stock.
 	if (!speakers && !NativeMercCanFightIn(battleGroup.ubSectorX, battleGroup.ubSectorY)) return Result::UnsupportedContext;
-	const auto& sector = SectorInfo[SECTOR(battleGroup.ubSectorX, battleGroup.ubSectorY)];
-	if (sector.ubAdminsInBattle || sector.ubTroopsInBattle || sector.ubElitesInBattle || sector.ubCreaturesInBattle ||
-		sector.ubTanksInBattle || sector.ubJeepsInBattle || sector.ubRobotsInBattle) return Result::InvalidContext;
+	// No sector is loaded, so whoever still counts as in a battle here is left over
+	// from one: a patrol, say, that moved on while its men fought on in the sector.
+	auto& sector = SectorInfo[SECTOR(battleGroup.ubSectorX, battleGroup.ubSectorY)];
+	sector.ubAdminsInBattle = sector.ubTroopsInBattle = sector.ubElitesInBattle = sector.ubCreaturesInBattle = 0;
+	sector.ubTanksInBattle = sector.ubJeepsInBattle = sector.ubRobotsInBattle = 0;
 	if (sector.ubGarrisonID != NO_GARRISON && (!gGarrisonGroup || sector.ubGarrisonID >= giGarrisonArraySize))
 		return Result::InvalidContext;
 	// The caller bounded the list. Validate AI unions before native ambush and
@@ -1094,10 +1096,10 @@ NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 	{
 		if (group->usGroupTeam == OUR_TEAM) continue;
 		if (!group->pEnemyGroup) return Result::InvalidContext;
-		const auto& enemy = *group->pEnemyGroup;
-		if (group->ubSectorX == battleGroup.ubSectorX && group->ubSectorY == battleGroup.ubSectorY &&
-			(enemy.ubAdminsInBattle || enemy.ubTroopsInBattle || enemy.ubElitesInBattle ||
-			 enemy.ubTanksInBattle || enemy.ubJeepsInBattle || enemy.ubRobotsInBattle)) return Result::InvalidContext;
+		if (group->ubSectorX != battleGroup.ubSectorX || group->ubSectorY != battleGroup.ubSectorY) continue;
+		auto& enemy = *group->pEnemyGroup;
+		enemy.ubAdminsInBattle = enemy.ubTroopsInBattle = enemy.ubElitesInBattle = 0;
+		enemy.ubTanksInBattle = enemy.ubJeepsInBattle = enemy.ubRobotsInBattle = 0;
 	}
 	// A new retreat sector can require a native assertion/dialog if isolated.
 	// Refuse that context before waking anyone or consuming an ambush roll.

@@ -5,7 +5,6 @@
 #include "FullEngineCoopClientMapBoxes.h"
 #include "TacticalEntityHost.h"
 
-#include "Animation Data.h"
 #include "Cursors.h"
 #include "GameSettings.h"
 #include "Overhead Types.h"
@@ -25,9 +24,6 @@
 #include <vector>
 
 using namespace CoopSession;
-
-static_assert(HUMVEE == FullEngineCoopClientFirstVehicleBody && TOTALBODYTYPES == TacticalActorBodyTypeCount,
-	"the mouse no longer finds stock's vehicles");
 
 namespace
 {

@@ -923,6 +923,16 @@ void TestHoverLabelPicksTheFrontmostDrawnActor()
 		!label.actor.valid(), "outside the view nothing is labelled");
 	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 470, 200, heights, label) &&
 		!label.actor.valid(), "open ground has no label, and an undrawn actor never gets one");
+	auto tank = Actor(Id(42, 9), 1, 11 * 20 + 11, TacticalStance::Standing, true);
+	tank.presentation.bodyType = static_cast<std::uint8_t>(FullEngineCoopClientBigBody::TankNorthWest);
+	const auto armour = Snapshot({merc, tank});
+	CHECK(ChooseFullEngineCoopClientHoverLabel(armour, transform, 320, 220, heights, label) &&
+		label.actor == Id(42, 9) && label.hostile && label.body.left == 300 && label.body.right == 487,
+		"a tank is under the mouse anywhere on its picture");
+	CHECK(ChooseFullEngineCoopClientHoverLabel(armour, transform, 400, 220, heights, label) &&
+		label.actor == Id(1, 2), "a merc behind it can still be picked");
+	CHECK(ChooseFullEngineCoopClientHoverLabel(armour, transform, 280, 220, heights, label) &&
+		!label.actor.valid(), "the ground beside the tank is the ground");
 	terrain = 6;
 	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 400, 190, heights, label) &&
 		label.actor == Id(1, 2) && label.body.footY == 234, "terrain height raises the body as the renderer does");
@@ -933,10 +943,6 @@ void TestHoverLabelPicksTheFrontmostDrawnActor()
 	CHECK(ProjectFullEngineCoopClientActorBody(transform, roof, 0, body) && body.footY == 182 &&
 		body.right - body.left == 40 && body.bottom - body.top == 22,
 		"a merc on a roof is raised by its height adjustment; prone is low and wide");
-	auto car = merc;
-	car.presentation.bodyType = FullEngineCoopClientFirstVehicleBody;
-	CHECK(ProjectFullEngineCoopClientActorBody(transform, car, 0, body) && body.right - body.left == 90 && body.bottom > body.footY + 4,
-		"a vehicle is found by the mouse on all of its picture, not only where a person would stand");
 	FullEngineCoopClientPresentationViewportTransform invalid;
 	CHECK(!ProjectFullEngineCoopClientActorBody(invalid, merc, 0, body), "no projection without a view");
 }
