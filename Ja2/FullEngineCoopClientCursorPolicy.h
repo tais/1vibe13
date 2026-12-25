@@ -56,7 +56,9 @@ enum class FullEngineCoopClientCursor : std::uint8_t
 	// The talk cursor of the panel's Talk button, over nobody to talk to.
 	TalkNobody,
 	// Stock's wait cursor: the last order is not answered yet, so a click does nothing.
-	Waiting
+	Waiting,
+	// The tile the militia menu's "Move to" goes to (stock's PLACE_REMOTE_GREY_UICURSOR).
+	MilitiaTile
 };
 
 // A map edge under the mouse, in screen terms (stock's gfUIShowExit*).
@@ -76,6 +78,7 @@ struct FullEngineCoopClientCursorInput
 	bool overTalkTarget = false;   // an NPC near enough to talk to (11.4)
 	bool overExitGrid = false;     // an exit tile of the loaded map (11.5)
 	bool lookCursor = false;       // stock's look cursor (L) is up (11.7)
+	bool militiaTile = false;      // the militia menu waits for the tile of its "Move to"
 	bool talkCursor = false;       // stock's talk cursor (the panel's Talk button) is up
 	bool overItemsAtFeet = false;  // items at the selected merc's own tile (11.16)
 	bool handOverItems = false;    // stock's hand over a pool farther away, once the mouse rested there (11.23)
@@ -124,6 +127,7 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	if (input.targetingAttack)
 		return input.meleeTargeting ? (input.emptyHand ? Cursor::Punch : Cursor::Knife) : Cursor::Target;
 	if (input.throwTargeting) return Cursor::Throw;
+	if (input.militiaTile) return Cursor::MilitiaTile;
 	if (input.lookCursor) return Cursor::Look;
 	if (input.selectingDoor) return Cursor::Normal;
 	if (input.selectingFirstAid) return input.aidOverActor ? Cursor::AidActive : Cursor::Aid;

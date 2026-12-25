@@ -14314,3 +14314,33 @@ Results on the installed game with the bad line: SLOWLINERESULTS
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
+
+## Squad orders, turns and the pause in a sector
+
+The chapter `SquadOrders` of the shared book (`Multiplayer/CoopSquadOrders.h`, `Ja2/DedicatedCoopSquadOrders.cpp`,
+`Ja2/CoopClientSquadOrders.cpp`).
+
+**Several mercs at once, in real time.** Stock's rubber band, `=` (everybody this player commands), Shift+click on a face and
+Alt+click on a body pick a group; a plain click on one of the own mercs ends it. The group stays on the player's own screen.
+Then a click on the ground, L or W, S/C/P, PgUp/PgDn, Z and Esc reach everybody picked; a right click while the left button is
+held sends the whole squad, twice quickly at a run. Alt+Z and Shift+R are for the whole squad, as in stock. Only this player's
+own mercs come along.
+
+**One order, one answer.** A group order names what, whom, where and how. The server gives each merc the command their own
+order would give, with the same checks (`DedicatedCoopTacticalHost::orderOneOfMany`), so one who cannot holds nobody up; who
+that was and why comes back in one list and is told in stock's words. For a move everybody gets a free tile of their own
+around the one that was clicked, never behind a wall and never on a known mine nobody clicked on; with Shift they keep their
+places. A merc who is only behind the rest of the group is asked again for a few seconds, until the way is clear.
+
+**The other keys.** X changes places with somebody beside the merc, or lies down when nobody is there. A click on a militia
+opens stock's menu: grey without line of sight or radio, "Move to" in real time only. D begins the turns while an enemy is
+about, Ctrl+X while sneaking up on one, Ctrl+Shift+X and Ctrl+T switch as in stock, and Ctrl+D ends the turn without
+interrupts. That last switch is one for the whole team in stock, so it holds for both players until their next turn.
+
+**The pause.** Stock's Pause key stops a loaded sector for both players, and both see stock's "Game Paused" box with who
+pressed it (their own I.M.P. merc's name). Any key or click of either goes on. Native frames stop as for a box both players
+share; the server's own clock for deadlines and watchdogs stands still too (`DedicatedCoopGameNow`). Whoever leaves meanwhile
+holds nobody up, and when a player comes back and their mercs can only be handed over by the running game, it goes on after
+three seconds.
+
+Tests: `coop_squad_orders`, `dedicated_coop_tactical_host`, `full_engine_coop_client_cursor_policy`.

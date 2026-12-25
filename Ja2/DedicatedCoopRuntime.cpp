@@ -38,6 +38,8 @@
 #include "DedicatedCoopExitGrids.h"
 #include "DedicatedCoopRevealedRooms.h"
 #include "DedicatedCoopBook.h"
+#include "DedicatedCoopPlayerPause.h"
+#include "DedicatedCoopSquadOrders.h"
 #include "DedicatedCoopLamps.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopCampaignTeam.h"
@@ -127,7 +129,14 @@ extern BOOLEAN fShowUpdateBox;
 
 namespace
 {
-using Clock = std::chrono::steady_clock;
+// The time this server measures its deadlines and its patience on: it stands still
+// while a player has paused the game, so nobody runs out of it meanwhile.
+struct Clock
+{
+	using duration = std::chrono::steady_clock::duration;
+	using time_point = std::chrono::steady_clock::time_point;
+	static time_point now() noexcept { return DedicatedCoopGameNow(); }
+};
 
 constexpr auto IneligibleRetryDelay = std::chrono::seconds(5);
 constexpr auto StarterPeerGatherGrace = std::chrono::seconds(10);
@@ -1468,7 +1477,8 @@ struct DedicatedCoopRuntime::Impl
 		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
 		const std::size_t count = tactical->server.campaignReadyPeers(ready);
 		const auto now = static_cast<std::uint64_t>(
-			std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+			std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+		const DedicatedCoopSquadHostLease lease(tactical->host);
 		try
 		{
 			for (std::size_t i = 0; i < count; ++i)
@@ -1496,6 +1506,7 @@ struct DedicatedCoopRuntime::Impl
 		// Answered even when nothing may run now: the player's next order waits for it.
 		const bool mayRun = !selfRetirementActive &&
 			std::find(ready.begin(), ready.begin() + count, message.peerIdentity) != ready.begin() + count;
+		const DedicatedCoopSquadHostLease lease(tactical->host);
 		try
 		{
 			if (!book.receive(bookView(message.peerIdentity), message.bytes.data(), message.size, sessionEpoch,
@@ -3434,7 +3445,18 @@ struct DedicatedCoopRuntime::Impl
 	static bool nativeFramesHeld() noexcept
 	{
 		return DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() ||
-			DedicatedCoopNpcQuestionPending();
+			DedicatedCoopNpcQuestionPending() || DedicatedCoopPlayersPaused();
+	}
+
+	// A player's pause ends with whoever goes on, and by itself with the sector it
+	// was in, or when only the running game can bring somebody back or let them go.
+	bool pauseKeepsSomebodyOut = false;
+	void servePlayerPause() noexcept
+	{
+		if (!DedicatedCoopPlayersPaused()) return;
+		if (worldDraining || !IsJa2TacticalWorldLoaded() || (starterMission != StarterMissionState::Playable &&
+			starterMission != StarterMissionState::PeacefulTactical)) EndDedicatedCoopPlayerPause("the sector is left");
+		else DedicatedCoopPlayerPauseHoldsUp(pauseKeepsSomebodyOut || (selfRetirementActive && !tacticalCommandsDrained()));
 	}
 
 	// Then, and while a player thinks about an interrupt, what an order started
@@ -3530,9 +3552,11 @@ struct DedicatedCoopRuntime::Impl
 		if (publication && tactical->server.worldActive() &&
 			!stageCurrentWorld(*publication.snapshot, assignmentsDeferred))
 			return false;
-		if (tactical->server.worldActive() && !assignmentsDeferred) passInterruptsForOfflineOwners();
-		if (tactical->server.worldActive() && !assignmentsDeferred) watchInterruptPlayer();
-		if (tactical->server.worldActive()) endTurnWhenNobodyCanAct();
+		pauseKeepsSomebodyOut = assignmentsDeferred;
+		const bool played = tactical->server.worldActive() && !DedicatedCoopPlayersPaused();
+		if (played && !assignmentsDeferred) passInterruptsForOfflineOwners();
+		if (played && !assignmentsDeferred) watchInterruptPlayer();
+		if (played) endTurnWhenNobodyCanAct();
 		if (assignmentsDeferred)
 		{
 			// An old assignment may name an actor that has just left the world.
@@ -4380,6 +4404,14 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	}
 
 	if (!impl_->campaignEntered) return;
+	// While a player has paused the game only the network goes on: nothing below is
+	// stuck, it stands still.
+	if (DedicatedCoopPlayersPaused())
+	{
+		impl_->pauseKeepsSomebodyOut = false;
+		if (impl_->pumpTactical(context, *this)) impl_->servePlayerPause();
+		return;
+	}
 	// A postponed arrival or AIM landing (10.7, wall 4) wants the map only until
 	// the map is up. Settle it here every frame, whatever the state: the return
 	// passes states that never ask, and a flag left set would send the players
@@ -5378,6 +5410,7 @@ bool DedicatedCoopRuntime::campaignEntered() const noexcept
 bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 {
 	if (!impl_) return false;
+	EndDedicatedCoopPlayerPause("the server stops");
 	const bool answering = !forced && impl_->campaignEntered && !impl_->fatal && impl_->answerSingleButtonBoxes();
 	// A battle (Phase 8.5): keep playing until the native policy reports a quiet
 	// player turn and every retained command has its receipt, then stop; the

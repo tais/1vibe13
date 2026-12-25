@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientScreen.h"
 #include "CoopClientBook.h"
+#include "CoopClientSquadOrders.h"
 
 #include "FullEngineCoopClientController.h"
 #include "FullEngineCoopClientCursorDecoration.h"
@@ -2896,6 +2897,53 @@ void RefreshMouseEdgeScroll(const FullEngineCoopClientPresentationView& presenta
 			(void)ScrollFullEngineCoopClientPresentationCamera(generation, step.deltaRow, step.deltaColumn);
 }
 
+// What the group orders need to know of this screen (CoopClientSquadOrders.h).
+CoopClientSquadView SquadView(const FullEngineCoopClientPresentationView& presentation,
+	const FullEngineCoopClientControllerView& view) noexcept
+{
+	CoopClientSquadView squad;
+	squad.snapshot = view.resynchronizing ? nullptr : view.snapshot;
+	squad.own = view.assignedActors;
+	squad.ownCount = view.assignedActorCount;
+	squad.world = presentation.state.worldGeneration;
+	squad.selected = Controller.selectedActor();
+	squad.mayAct = Controller.actionsEnabled(view);
+	squad.keys = squad.snapshot != nullptr && !Controller.inventoryOpen() && !Controller.enteringDestination() &&
+		!Controller.selectingDoor() && !Controller.selectingFirstAid() && !TacticalBoxShown() && !AutoBandageRunning();
+	squad.look = LookCursorUp();
+	squad.talk = TalkCursorUp();
+	squad.moveMode = squad.keys && !squad.look && !squad.talk && Controller.actionCursor() == ActionCursor::None;
+	squad.running = Controller.running();
+	squad.turnBased = TurnBasedCombat(presentation);
+	return squad;
+}
+
+void AttachSquadOrders() noexcept
+{
+	CoopClientSquadWords words;
+	words.pathBlocked = TacticalStr[NO_PATH_FOR_MERC];
+	words.tooFewPoints = TacticalStr[NOT_ENOUGH_APS_STR];
+	words.noSuchStance = TacticalStr[CANNOT_STANCE_CHANGE_STR];
+	words.cannotMoveThere = TacticalStr[CANT_MOVE_THERE_STR];
+	words.refusesToMove = gzLateLocalizedString[3];
+	words.personRefuses = TacticalStr[REFUSE_EXCHANGE_PLACES];
+	words.doesNotSee = TacticalStr[NO_LOS_TO_TALK_TARGET];
+	words.squadSneaks = pMessageStrings[MSG_SQUAD_ON_STEALTHMODE];
+	words.squadWalks = pMessageStrings[MSG_SQUAD_OFF_STEALTHMODE];
+	words.noEnemies = New113Message[MSG113_RTM_NO_ENEMIES];
+	words.sneakingOff = New113Message[MSG113_RTM_SNEAKING_OFF];
+	words.militiaLines = pMilitiaControlMenuStrings;
+	CoopClientSquadHands hands;
+	hands.select = [](TacticalEntityId merc) {
+		FullEngineCoopClientPresentationView shown;
+		return GetFullEngineCoopClientRuntime().presentationView(shown) && Controller.selectActor(ControllerView(shown), merc);
+	};
+	hands.toggleRunning = [] { Controller.toggleRunning(); };
+	hands.putCursorAway = [] { LookCursor = TalkCursor = false; };
+	hands.tell = [](const wchar_t* text) { ScreenFeedback(text, nullptr); };
+	AttachCoopClientSquadOrders(words, hands);
+}
+
 void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view,
 	bool retirementEligible, bool medicalModal) noexcept
@@ -2923,6 +2971,11 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		{
 			RetirementConfirmation.cancel();
 			if (medical.request) (void)Submit(medical.request, view);
+			continue;
+		}
+		if (HandleCoopClientSquadInput(event, SquadView(presentation, view)))
+		{
+			RetirementConfirmation.cancel();
 			continue;
 		}
 		const UINT32 key = event.usParam;
@@ -3188,6 +3241,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					presentation.state.worldGeneration, click.grid);
 				continue;
 			}
+			if (HandleCoopClientSquadClick(event, click, SquadView(presentation, view))) continue;
 			// Stock's look cursor: a click turns the merc toward the tile.
 			if (LookCursorUp() && click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
 			{
@@ -3307,6 +3361,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				}
 				continue;
 			}
+			if (HandleCoopClientSquadMove(event, click, SquadView(presentation, view))) continue;
 			const auto interaction =
 				DispatchFullEngineCoopClientPresentationClick(
 					Controller, view, click);
@@ -6670,6 +6725,7 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 		case Cursor::Waiting: return CURSOR_WAIT_NODELAY;
 		case Cursor::ExitGrid: return CURSOR_EXIT_GRID;
 		case Cursor::Look: return CURSOR_LOOK;
+		case Cursor::MilitiaTile: return CURSOR_REMOTE_GRAY;
 		case Cursor::Pickup: return CURSOR_NORMGRAB;
 		case Cursor::PickupCombat: return CURSOR_HANDGRAB;
 		case Cursor::ExitNorth: return CURSOR_EXIT_NORTH;
@@ -6696,7 +6752,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 {
 	FullEngineCoopClientCursorInput input;
 	// Stock's plain arrow over a message box (11.24, 11.25).
-	if (TacticalBoxShown() || CampaignBoxDrawn) return input;
+	if (TacticalBoxShown() || CampaignBoxDrawn || CoopClientGamePaused() || CoopClientMilitiaMenuUp()) return input;
 	// And everywhere while the talk panel is up (11.27a).
 	CoopSession::CoopConversation conversation;
 	if (OpenConversation(conversation)) return input;
@@ -6736,6 +6792,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	input.throwTargeting = Controller.throwTargeting();
 	input.selectingDoor = Controller.selectingDoor();
 	input.lookCursor = LookCursorUp();
+	input.militiaTile = CoopClientMilitiaPicksTile();
 	input.talkCursor = TalkCursorUp();
 	FullEngineCoopClientPresentationView doorPresentation;
 	if (input.overViewport && GetFullEngineCoopClientRuntime().presentationView(doorPresentation) &&
@@ -7056,6 +7113,7 @@ void RenderFullEngineCoopClientBoxes() noexcept
 	(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());
 	RenderCampaignBox(true);
 	RenderTacticalBox();
+	RenderCoopClientSquadOrders();
 }
 
 void HandleFullEngineCoopClientInput() noexcept
@@ -7090,6 +7148,7 @@ void HandleFullEngineCoopClientInput() noexcept
 		if (runtime.campaignStatus(status, leader)) MapTime.observe(status);
 	}
 	AnnounceSilentServer();
+	AttachSquadOrders();
 	ServeCoopClientBook([](const wchar_t* text) { ScreenFeedback(text, nullptr); });
 	if (presentationReady) LeaveMapForTactical(presentation.snapshot);
 	FullEngineCoopClientMeanwhileControls sceneControls;
@@ -7202,10 +7261,23 @@ void HandleFullEngineCoopClientInput() noexcept
 		return;
 	}
 	NpcQuestionInput.reset();
+	// Stock's paused game, for both players: a key or a click of either goes on.
+	if (presentationReady && CoopClientGamePaused())
+	{
+		RetirementConfirmation.cancel(); ReturnToMapInput.reset(); HandOverInput.reset();
+		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
+		const FullEngineCoopClientControllerView held = ControllerView(presentation);
+		Controller.hold(held);
+		if (!medicalFrame) HandleCoopClientPausedInput();
+		const CoopClientSquadView squad = SquadView(presentation, held);
+		ServeCoopClientSquadOrders(&squad);
+		return;
+	}
 	if (!presentationReady)
 	{
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
+		ServeCoopClientSquadOrders(nullptr);
 		SendKeptMapStop(runtime);
 		RepeatRefusedHire(runtime);
 		InputAtom event;
@@ -7462,6 +7534,8 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (!talking) RefreshItemHover(presentation, view);
 	if (!talking) RefreshShotPreview(presentation);
 	RefreshMouseEdgeScroll(presentation);
+	const CoopClientSquadView squad = SquadView(presentation, view);
+	ServeCoopClientSquadOrders(&squad);
 	HandleInput(presentation, view, retirementEligible, medicalAtFrameStart);
 }
 
