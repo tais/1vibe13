@@ -30,7 +30,7 @@ struct FullEngineCoopClientPresentationWorldCommit
 	// The lamps that burn, likewise.
 	const CoopSession::CoopLamps* lamps = nullptr;
 	// The pages of what the sector looks like now, likewise.
-	const CoopSession::CoopSectorPictureStore* sectorPicture = nullptr;
+	const CoopSession::CoopSectorPicture* sectorPicture = nullptr;
 };
 
 class FullEngineCoopClientPresentationWorldAdapter
@@ -64,7 +64,7 @@ public:
 	// Draws the sector as it is now: what was blown up, clouds, corpses, items.
 	// The snapshot has the doors, which are open or shut on top of that.
 	virtual bool synchronizeSectorPicture(
-		const CoopSession::CoopSectorPictureStore& picture,
+		const CoopSession::CoopSectorPicture& picture,
 		const TacticalWorldSnapshot& snapshot) noexcept = 0;
 	// Idempotent rollback for complete and partially completed operations.
 	virtual void teardown() noexcept = 0;

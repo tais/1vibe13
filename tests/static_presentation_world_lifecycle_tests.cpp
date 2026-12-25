@@ -904,19 +904,17 @@ void TestSectorPicture()
 	// From the server's list of pages to the client's, as they come and go.
 	CoopSession::CoopSectorWorld world;
 	world.generation = 4; world.x = 9; world.y = 10; world.columns = world.rows = 160;
-	CoopSession::CoopSectorPictureLedger ledger;
-	CoopSession::CoopSectorPictureStore picture;
-	std::uint64_t sent = 0;
-	Check(ledger.beginSession(1), "one session");
+	CoopSession::CoopSectorPictureBytes server;
+	CoopSession::CoopBookPublisher book;
+	CoopSession::CoopBookStore copy;
+	CoopSession::CoopSectorPicture picture;
+	CoopSession::TransportPeer line;
+	line.value = 3;
 	const auto tell = [&](CoopSession::CoopSectorPageBuilder& pages) {
-		bool done = ledger.observe(world, pages.finish());
-		while (const auto* next = ledger.next(sent))
-		{
-			CoopSession::CoopSectorPage page = next->page;
-			sent = page.revision;
-			done = picture.accept(std::move(page)) == CoopSession::CoopSectorPictureStore::Result::Accepted && done;
-		}
-		return done && geometry.synchronizeSectorPicture(picture, {}) == Result::Success;
+		if (!server.set(world, pages.finish())) return false;
+		server.write(book);
+		book.flush(line, 1, [&](const std::uint8_t* bytes, std::size_t size) { return copy.receive(bytes, size, 1); });
+		return picture.read(copy, world) && geometry.synchronizeSectorPicture(picture, {}) == Result::Success;
 	};
 	const auto at = [](auto entry, INT32 grid) {
 		entry.column = static_cast<std::uint16_t>(grid % WORLD_COLS);
@@ -947,7 +945,7 @@ void TestSectorPicture()
 		return items;
 	};
 
-	CoopSession::CoopSectorPageBuilder pages;
+	CoopSession::CoopSectorPageBuilder pages(world);
 	everything(pages);
 	Check(tell(pages) && geometry.sectorPictureLeftOut() == 0, "a shed is blown up under its roof");
 	const MAP_ELEMENT& ruin = GetMapElement(seen);
@@ -1010,22 +1008,23 @@ void TestSectorPicture()
 		session.loaded = true; session.worldGeneration = 91;
 		RestoreJa2TacticalWorldSession(session);
 		CoopSession::CoopSectorWorld loaded;
-		std::map<CoopSession::CoopSectorPageKey, CoopSession::CoopSectorPage> captured;
+		CoopSession::CoopSectorPages captured;
 		GetMapElement(open).ubExtFlags[0] |= MAPELEMENT_EXT_TEARGAS;
 		const auto read = [&] { return CaptureDedicatedCoopSectorPicture(loaded, captured) == nullptr; };
 		Check(read() && loaded.generation == 91 && loaded.columns == 160 && loaded.rows == 160, "the server reads its world");
 		// Its items are none of this: the drawn ones do not exist.
-		CoopSession::CoopSectorPageBuilder expected;
+		CoopSession::CoopSectorPageBuilder expected(world);
 		expected.add(bloody); expected.add(blown); expected.add(gas); expected.add(fallen);
-		const auto bytes = [&](std::map<CoopSession::CoopSectorPageKey, CoopSession::CoopSectorPage> all) {
-			std::vector<std::vector<std::uint8_t>> encoded;
+		const auto bytes = [&](CoopSession::CoopSectorPages all) {
+			std::vector<std::vector<std::uint8_t>> written;
 			for (auto& [key, page] : all)
 			{
-				page.sessionEpoch = page.revision = 1; page.world = world;
-				encoded.emplace_back();
-				if (!EncodeCoopSectorPage(page, encoded.back())) encoded.back().push_back(0);
+				CoopSession::CoopBookWriter output;
+				page.world = world;
+				if (!WriteCoopSectorPage(page, output)) output.u8(0);
+				written.push_back(output.bytes());
 			}
-			return encoded;
+			return written;
 		};
 		Check(captured.size() == 4 && bytes(captured) == bytes(expected.finish()),
 			"every change since the map file, the cloud and the corpse, as they were told");
@@ -1116,7 +1115,7 @@ void TestSectorPicture()
 		}
 		if (node != nullptr) { node->uiFlags |= LEVELNODE_ITEM; node->pItemPool = &pool[0]; }
 		CoopSession::CoopSectorWorld loaded;
-		std::map<CoopSession::CoopSectorPageKey, CoopSession::CoopSectorPage> captured;
+		CoopSession::CoopSectorPages captured;
 		Check(node != nullptr && CaptureDedicatedCoopSectorPicture(loaded, captured) == nullptr && captured.size() == 1 &&
 			captured.begin()->first.kind == Kind::Items && captured.begin()->second.items.size() == 3,
 			"three items of a pile are told");
@@ -1126,6 +1125,20 @@ void TestSectorPicture()
 			Check(items[0].item == 2 && items[1].item == 3 && items[2].item == 5 && items[2].height == 4,
 				"and none that nobody has found");
 		}
+		// The same through the shared book, as the runtime writes it for each player.
+		CoopSession::CoopBookPublisher written;
+		CoopSession::CoopBookStore received;
+		CoopSession::CoopSectorPicture shown;
+		const auto deliver = [&] {
+			WriteDedicatedCoopSectorPicture({}, written);
+			written.flush(line, 1, [&](const std::uint8_t* bytes, std::size_t size) { return received.receive(bytes, size, 1); });
+			return shown.read(received, loaded);
+		};
+		Check(deliver() && shown.pages().size() == 1 && shown.pages().begin()->second.items.size() == 3 && !shown.leftOut(),
+			"a player's book has them");
+		session.loaded = false;
+		RestoreJa2TacticalWorldSession(session);
+		Check(!deliver(), "and has no sector when none is loaded");
 		if (node != nullptr) (void)RemoveLevelNodeForStaticPresentation(open, 3, node);
 		gWorldItems = savedItems;
 		guiNumWorldItems = savedCount;

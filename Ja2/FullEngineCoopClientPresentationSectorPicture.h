@@ -30,7 +30,7 @@ public:
 	// Makes the drawn world look like exactly these pages. The world must be
 	// the static presentation world the pages speak for, with its rooms already
 	// revealed. Doors are drawn shut where a tile changed.
-	Changed draw(const CoopSession::CoopSectorPictureStore& picture) noexcept;
+	Changed draw(const CoopSession::CoopSectorPicture& picture) noexcept;
 	// The next picture of smoke, fire and burning wrecks.
 	void animate() noexcept;
 	// The player chose another way to draw smoke, blood or items since.
@@ -63,10 +63,10 @@ private:
 	};
 	static Options options() noexcept;
 
-	Changed drawTerrain(const CoopSession::CoopSectorPictureStore& picture);
-	bool drawClouds(const CoopSession::CoopSectorPictureStore& picture);
-	bool drawCorpses(const CoopSession::CoopSectorPictureStore& picture);
-	bool drawItems(const CoopSession::CoopSectorPictureStore& picture);
+	Changed drawTerrain(const CoopSession::CoopSectorPicture& picture);
+	bool drawClouds(const CoopSession::CoopSectorPicture& picture);
+	bool drawCorpses(const CoopSession::CoopSectorPicture& picture);
+	bool drawItems(const CoopSession::CoopSectorPicture& picture);
 
 	// By grid number: what is drawn now, and what the map file had in the
 	// layers that are drawn another way.

@@ -259,7 +259,7 @@ void FullEngineCoopClientPresentationSectorPicture::animate() noexcept
 }
 
 FullEngineCoopClientPresentationSectorPicture::Changed
-FullEngineCoopClientPresentationSectorPicture::draw(const CoopSectorPictureStore& picture) noexcept
+FullEngineCoopClientPresentationSectorPicture::draw(const CoopSectorPicture& picture) noexcept
 {
 	if (!IsWorldPreparedForStaticPresentation() || gpWorldLevelData == nullptr ||
 		picture.world().columns != WORLD_COLS || picture.world().rows != WORLD_ROWS) return Changed::Nothing;
@@ -309,7 +309,7 @@ FullEngineCoopClientPresentationSectorPicture::draw(const CoopSectorPictureStore
 }
 
 FullEngineCoopClientPresentationSectorPicture::Changed
-FullEngineCoopClientPresentationSectorPicture::drawTerrain(const CoopSectorPictureStore& picture)
+FullEngineCoopClientPresentationSectorPicture::drawTerrain(const CoopSectorPicture& picture)
 {
 	std::map<std::int32_t, Tile> wanted;
 	for (const auto& [key, page] : picture.pages())
@@ -421,7 +421,7 @@ FullEngineCoopClientPresentationSectorPicture::drawTerrain(const CoopSectorPictu
 	return walls ? Changed::Walls : Changed::Things;
 }
 
-bool FullEngineCoopClientPresentationSectorPicture::drawClouds(const CoopSectorPictureStore& picture)
+bool FullEngineCoopClientPresentationSectorPicture::drawClouds(const CoopSectorPicture& picture)
 {
 	std::map<std::pair<std::int32_t, bool>, Cloud> wanted;
 	for (const auto& [key, page] : picture.pages())
@@ -461,7 +461,7 @@ bool FullEngineCoopClientPresentationSectorPicture::drawClouds(const CoopSectorP
 	return changed;
 }
 
-bool FullEngineCoopClientPresentationSectorPicture::drawCorpses(const CoopSectorPictureStore& picture)
+bool FullEngineCoopClientPresentationSectorPicture::drawCorpses(const CoopSectorPicture& picture)
 {
 	std::vector<Corpse> drawn;
 	std::vector<const CoopSectorCorpse*> missing;
@@ -488,7 +488,7 @@ bool FullEngineCoopClientPresentationSectorPicture::drawCorpses(const CoopSector
 	return changed;
 }
 
-bool FullEngineCoopClientPresentationSectorPicture::drawItems(const CoopSectorPictureStore& picture)
+bool FullEngineCoopClientPresentationSectorPicture::drawItems(const CoopSectorPicture& picture)
 {
 	std::vector<CoopSectorItem> wanted;
 	for (const auto& [key, page] : picture.pages()) wanted.insert(wanted.end(), page.items.begin(), page.items.end());

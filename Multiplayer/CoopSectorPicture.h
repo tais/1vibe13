@@ -1,7 +1,7 @@
 #ifndef MULTIPLAYER_COOP_SECTOR_PICTURE_H
 #define MULTIPLAYER_COOP_SECTOR_PICTURE_H
 
-#include "CoopSessionProtocol.h"
+#include "CoopBook.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -17,12 +17,10 @@ namespace CoopSession
 // blown away and everything else that changed, clouds, corpses, and the items
 // that lie in sight. Without it a client goes on drawing the untouched map.
 //
-// A page is one kind of thing in one block of tiles, always complete: a changed
-// page replaces the one before it, and an empty page says that nothing is left
-// there. A page has its own revision and is sent again only when it changes; a
-// player who joins late gets every page there is.
-inline constexpr const char* CoopSectorPageMessageName = "coop.sector.page";
-
+// It lies in the shared book (CoopBook.h), one chapter for each kind of thing. A
+// page is one block of tiles, always complete, so a changed page replaces the one
+// before it. The last page of the last chapter only names the world: whoever has it
+// has all the others, because pages go out by number.
 enum class CoopSectorPageKind : std::uint8_t
 {
 	Terrain = 1,	// tiles whose pictures are no longer the map's
@@ -30,24 +28,41 @@ enum class CoopSectorPageKind : std::uint8_t
 	Corpses = 3,
 	Items = 4
 };
-inline constexpr std::size_t CoopSectorPageKinds = 4;
+inline constexpr std::array<CoopSectorPageKind, 4> CoopSectorPageKinds{{CoopSectorPageKind::Terrain,
+	CoopSectorPageKind::Clouds, CoopSectorPageKind::Corpses, CoopSectorPageKind::Items}};
+
+constexpr CoopBookChapter CoopSectorChapter(CoopSectorPageKind kind) noexcept
+{
+	switch (kind)
+	{
+		case CoopSectorPageKind::Terrain: return CoopBookChapter::SectorTerrain;
+		case CoopSectorPageKind::Clouds: return CoopBookChapter::SectorClouds;
+		case CoopSectorPageKind::Corpses: return CoopBookChapter::SectorCorpses;
+		case CoopSectorPageKind::Items: return CoopBookChapter::SectorItems;
+	}
+	return CoopBookChapter::None;
+}
 
 // The layers of a tile as the map file has them.
 enum class CoopSectorLayer : std::uint8_t { Land, Objects, Structures, Shadows, Roof, OnRoof };
 inline constexpr std::size_t CoopSectorLayers = 6;
 
-inline constexpr std::uint16_t CoopSectorBlockSide = 32;
+// A world is cut into at most this many blocks a side, each of at least 32 tiles.
+inline constexpr std::uint16_t CoopSectorBlocksPerSide = 15;
+inline constexpr unsigned CoopSectorBlockPages = CoopSectorBlocksPerSide * CoopSectorBlocksPerSide;
+inline constexpr std::uint8_t CoopSectorWholePage = 255;
 // The largest world the tactical snapshot accepts (columns and rows).
 inline constexpr std::uint16_t MaximumCoopSectorWorldSide = 2000;
-inline constexpr std::size_t CoopSectorPageHeaderWireSize = 48;
-// Below what one message may be. A page with more to tell than this is cut off
-// and says so: the clients then keep the map's own picture of the rest.
-inline constexpr std::size_t MaximumCoopSectorPageWireSize = 48u * 1024u;
+inline constexpr std::size_t CoopSectorWorldWireSize = 17;
+inline constexpr std::size_t CoopSectorPageHeaderWireSize = CoopSectorWorldWireSize + 3;
+// A page with more to tell than the book's pages hold is cut off and says so: the
+// clients then keep the map's own picture of the rest.
+inline constexpr std::size_t MaximumCoopSectorPageWireSize = MaximumCoopBookPageBytes;
 inline constexpr std::size_t MaximumCoopSectorLayerPictures = 32;
 inline constexpr std::size_t MaximumCoopSectorItemsPerTile = 3; // stock draws no more
 inline constexpr std::size_t CoopSectorCloudWireSize = 4;
-inline constexpr std::size_t CoopSectorCorpseWireSize = 144;
-inline constexpr std::size_t CoopSectorItemWireSize = 8;
+inline constexpr std::size_t CoopSectorCorpseWireSize = 137;
+inline constexpr std::size_t CoopSectorItemWireSize = 6;
 inline constexpr std::uint8_t CoopSectorCloudTypes = 8; // stock's own numbers, from 1
 inline constexpr std::size_t CoopSectorPaletteNameSize = 30;
 inline constexpr std::uint32_t CoopSectorCellUnits = 160; // a tile is 10 cells of 16 parts
@@ -106,22 +121,20 @@ struct CoopSectorItem
 struct CoopSectorPageKey
 {
 	CoopSectorPageKind kind = CoopSectorPageKind::Terrain;
-	std::uint8_t blockColumn = 0, blockRow = 0;
+	std::uint8_t number = 0; // of the block, row by row
 };
 
 inline bool operator<(const CoopSectorPageKey& a, const CoopSectorPageKey& b) noexcept
 {
-	return std::make_tuple(a.kind, a.blockRow, a.blockColumn) < std::make_tuple(b.kind, b.blockRow, b.blockColumn);
+	return std::make_tuple(a.kind, a.number) < std::make_tuple(b.kind, b.number);
 }
 inline bool operator==(const CoopSectorPageKey& a, const CoopSectorPageKey& b) noexcept
 {
-	return a.kind == b.kind && a.blockRow == b.blockRow && a.blockColumn == b.blockColumn;
+	return a.kind == b.kind && a.number == b.number;
 }
 
 struct CoopSectorPage
 {
-	std::uint64_t sessionEpoch = 0;
-	std::uint64_t revision = 0;
 	CoopSectorWorld world;
 	CoopSectorPageKey key;
 	bool cutOff = false;
@@ -138,11 +151,7 @@ struct CoopSectorPage
 		return terrain.size() + clouds.size() + corpses.size() + items.size();
 	}
 };
-
-inline CoopSectorPageKey CoopSectorPageKeyOf(CoopSectorPageKind kind, std::uint16_t column, std::uint16_t row) noexcept
-{
-	return {kind, static_cast<std::uint8_t>(column / CoopSectorBlockSide), static_cast<std::uint8_t>(row / CoopSectorBlockSide)};
-}
+using CoopSectorPages = std::map<CoopSectorPageKey, CoopSectorPage>;
 
 inline bool ValidCoopSectorWorld(const CoopSectorWorld& world) noexcept
 {
@@ -150,10 +159,16 @@ inline bool ValidCoopSectorWorld(const CoopSectorWorld& world) noexcept
 		world.rows <= MaximumCoopSectorWorldSide;
 }
 
-inline bool ValidCoopSectorPageKey(const CoopSectorPageKey& key, const CoopSectorWorld& world) noexcept
+inline std::uint16_t CoopSectorBlockSide(const CoopSectorWorld& world) noexcept
 {
-	return key.kind >= CoopSectorPageKind::Terrain && key.kind <= CoopSectorPageKind::Items &&
-		key.blockColumn * CoopSectorBlockSide < world.columns && key.blockRow * CoopSectorBlockSide < world.rows;
+	const unsigned longer = (std::max)(world.columns, world.rows);
+	return static_cast<std::uint16_t>((std::max)(32u, (longer + CoopSectorBlocksPerSide - 1) / CoopSectorBlocksPerSide));
+}
+
+inline std::uint8_t CoopSectorBlockOf(const CoopSectorWorld& world, std::uint16_t column, std::uint16_t row) noexcept
+{
+	const std::uint16_t side = CoopSectorBlockSide(world);
+	return static_cast<std::uint8_t>(row / side * CoopSectorBlocksPerSide + column / side);
 }
 
 inline bool ValidCoopSectorPaletteName(const CoopSectorPaletteName& name) noexcept
@@ -196,17 +211,17 @@ inline bool ValidCoopSectorCorpse(const CoopSectorCorpse& corpse, const CoopSect
 
 inline bool ValidCoopSectorPage(const CoopSectorPage& page) noexcept
 {
-	if (!page.sessionEpoch || !page.revision || !ValidCoopSectorWorld(page.world) ||
-		!ValidCoopSectorPageKey(page.key, page.world)) return false;
 	const CoopSectorPageKind kind = page.key.kind;
-	if ((kind != CoopSectorPageKind::Terrain && !page.terrain.empty()) ||
+	if (!ValidCoopSectorWorld(page.world) || kind < CoopSectorPageKind::Terrain || kind > CoopSectorPageKind::Items ||
+		page.key.number >= CoopSectorBlockPages || !page.count() ||
+		(kind != CoopSectorPageKind::Terrain && !page.terrain.empty()) ||
 		(kind != CoopSectorPageKind::Clouds && !page.clouds.empty()) ||
 		(kind != CoopSectorPageKind::Corpses && !page.corpses.empty()) ||
 		(kind != CoopSectorPageKind::Items && !page.items.empty())) return false;
 	std::size_t size = CoopSectorPageHeaderWireSize;
 	const auto inBlock = [&](const auto& entry) {
 		return entry.column < page.world.columns && entry.row < page.world.rows &&
-			entry.column / CoopSectorBlockSide == page.key.blockColumn && entry.row / CoopSectorBlockSide == page.key.blockRow;
+			CoopSectorBlockOf(page.world, entry.column, entry.row) == page.key.number;
 	};
 	const auto place = [](const auto& entry) { return std::make_tuple(entry.row, entry.column); };
 	const auto placeAndLevel = [](const auto& entry) { return std::make_tuple(entry.row, entry.column, entry.onRoof); };
@@ -241,170 +256,143 @@ inline bool ValidCoopSectorPage(const CoopSectorPage& page) noexcept
 	return size <= MaximumCoopSectorPageWireSize;
 }
 
-// The bytes of a page. False for an invalid one, or without memory.
-inline bool EncodeCoopSectorPage(const CoopSectorPage& page, std::vector<std::uint8_t>& output) noexcept
+inline void WriteCoopSectorWorld(const CoopSectorWorld& world, CoopBookWriter& output)
 {
-	if (!ValidCoopSectorPage(page)) return false;
-	try
-	{
-		std::vector<std::uint8_t> bytes;
-		const auto put = [&](std::uint64_t number, unsigned count) {
-			for (unsigned i = 0; i < count; ++i) bytes.push_back(static_cast<std::uint8_t>(number >> (8 * i)));
-		};
-		const auto side = [](std::uint16_t at) { return static_cast<std::uint8_t>(at % CoopSectorBlockSide); };
-		for (const char at : {'J', '2', 'S', 'P'}) bytes.push_back(static_cast<std::uint8_t>(at));
-		put(CurrentProtocolVersion, 2);
-		put(1, 1); put(static_cast<std::uint8_t>(page.key.kind), 1);
-		put(page.sessionEpoch, 8); put(page.revision, 8); put(page.world.generation, 8);
-		put(static_cast<std::uint16_t>(page.world.x), 2); put(static_cast<std::uint16_t>(page.world.y), 2);
-		put(static_cast<std::uint8_t>(page.world.z), 1); put(page.cutOff ? 1 : 0, 1);
-		put(page.key.blockColumn, 1); put(page.key.blockRow, 1);
-		put(page.count(), 2); put(page.world.columns, 2); put(page.world.rows, 2); put(0, 2);
-		for (const CoopSectorTerrain& tile : page.terrain)
-		{
-			put(side(tile.column), 1); put(side(tile.row), 1); put(tile.layers, 1);
-			for (std::size_t layer = 0; layer < CoopSectorLayers; ++layer)
-			{
-				if (!(tile.layers & (1u << layer))) continue;
-				put(tile.pictures[layer].size(), 1);
-				for (const std::uint16_t picture : tile.pictures[layer]) put(picture, 2);
-			}
-		}
-		for (const CoopSectorCloud& cloud : page.clouds)
-		{
-			put(side(cloud.column), 1); put(side(cloud.row), 1); put(cloud.type, 1);
-			put((cloud.onRoof ? 1u : 0u) | (cloud.thinning ? 2u : 0u), 1);
-		}
-		for (const CoopSectorCorpse& corpse : page.corpses)
-		{
-			put(side(corpse.column), 1); put(side(corpse.row), 1);
-			put((corpse.onRoof ? 1u : 0u) | (corpse.wreck ? 2u : 0u) | (corpse.fourDirections ? 4u : 0u), 1);
-			put(corpse.camouflage, 1); put(corpse.type, 1); put(corpse.body, 1); put(corpse.direction, 1); put(0, 1);
-			put(corpse.x, 4); put(corpse.y, 4); put(static_cast<std::uint16_t>(corpse.height), 2); put(0, 6);
-			for (const auto* name : {&corpse.head, &corpse.trousers, &corpse.vest, &corpse.skin})
-				for (const char at : *name) put(static_cast<std::uint8_t>(at), 1);
-		}
-		for (const CoopSectorItem& item : page.items)
-		{
-			put(side(item.column), 1); put(side(item.row), 1); put(item.item, 2);
-			put(item.height, 1); put(item.onRoof ? 1 : 0, 1); put(0, 2);
-		}
-		output = std::move(bytes);
-		return true;
-	}
-	catch (...)
-	{
-		return false;
-	}
+	output.u64(world.generation); output.i16(world.x); output.i16(world.y); output.i8(world.z);
+	output.u16(world.columns); output.u16(world.rows);
 }
 
-// Leaves output alone when the bytes are not one whole valid page.
-inline bool DecodeCoopSectorPage(const std::uint8_t* bytes, std::size_t size, CoopSectorPage& output) noexcept
+inline bool ReadCoopSectorWorld(CoopBookReader& input, CoopSectorWorld& output) noexcept
 {
-	if (!bytes || size < CoopSectorPageHeaderWireSize || size > MaximumCoopSectorPageWireSize ||
-		bytes[0] != 'J' || bytes[1] != '2' || bytes[2] != 'S' || bytes[3] != 'P') return false;
-	try
+	CoopSectorWorld world;
+	world.generation = input.u64(); world.x = input.i16(); world.y = input.i16(); world.z = input.i8();
+	world.columns = input.u16(); world.rows = input.u16();
+	if (!input.ok() || !ValidCoopSectorWorld(world)) return false;
+	output = world;
+	return true;
+}
+
+// The bytes of a page for the book. False, and nothing written, for an invalid one.
+inline bool WriteCoopSectorPage(const CoopSectorPage& page, CoopBookWriter& output)
+{
+	if (!ValidCoopSectorPage(page)) return false;
+	const std::uint16_t side = CoopSectorBlockSide(page.world);
+	const auto place = [&](const auto& entry) {
+		output.u8(static_cast<std::uint8_t>(entry.column % side)); output.u8(static_cast<std::uint8_t>(entry.row % side));
+	};
+	WriteCoopSectorWorld(page.world, output);
+	output.flag(page.cutOff);
+	output.u16(static_cast<std::uint16_t>(page.count()));
+	for (const CoopSectorTerrain& tile : page.terrain)
 	{
-		std::size_t at = 4;
-		bool whole = true;
-		const auto get = [&](unsigned count) {
-			if (size - at < count) { whole = false; at = size; return std::uint64_t{0}; }
-			std::uint64_t number = 0;
-			for (unsigned i = 0; i < count; ++i) number |= static_cast<std::uint64_t>(bytes[at + i]) << (8 * i);
-			at += count;
-			return number;
-		};
-		CoopSectorPage page;
-		if (get(2) != CurrentProtocolVersion || get(1) != 1) return false;
-		page.key.kind = static_cast<CoopSectorPageKind>(get(1));
-		page.sessionEpoch = get(8); page.revision = get(8); page.world.generation = get(8);
-		page.world.x = static_cast<std::int16_t>(static_cast<std::uint16_t>(get(2)));
-		page.world.y = static_cast<std::int16_t>(static_cast<std::uint16_t>(get(2)));
-		page.world.z = static_cast<std::int8_t>(static_cast<std::uint8_t>(get(1)));
-		const std::uint64_t cutOff = get(1);
-		page.cutOff = cutOff == 1;
-		page.key.blockColumn = static_cast<std::uint8_t>(get(1)); page.key.blockRow = static_cast<std::uint8_t>(get(1));
-		const std::size_t count = static_cast<std::size_t>(get(2));
-		page.world.columns = static_cast<std::uint16_t>(get(2)); page.world.rows = static_cast<std::uint16_t>(get(2));
-		if (cutOff > 1 || get(2) != 0 || !ValidCoopSectorWorld(page.world) ||
-			!ValidCoopSectorPageKey(page.key, page.world)) return false;
-		bool clean = true;
-		const auto place = [&](std::uint16_t& column, std::uint16_t& row) {
-			const std::uint64_t x = get(1), y = get(1);
-			if (x >= CoopSectorBlockSide || y >= CoopSectorBlockSide) clean = false;
-			column = static_cast<std::uint16_t>(page.key.blockColumn * CoopSectorBlockSide + x);
-			row = static_cast<std::uint16_t>(page.key.blockRow * CoopSectorBlockSide + y);
-		};
-		for (std::size_t i = 0; i < count && whole && clean; ++i)
+		place(tile);
+		output.u8(tile.layers);
+		for (std::size_t layer = 0; layer < CoopSectorLayers; ++layer)
 		{
-			switch (page.key.kind)
-			{
-				case CoopSectorPageKind::Terrain:
-				{
-					CoopSectorTerrain tile;
-					place(tile.column, tile.row);
-					tile.layers = static_cast<std::uint8_t>(get(1));
-					for (std::size_t layer = 0; layer < CoopSectorLayers; ++layer)
-					{
-						if (!(tile.layers & (1u << layer))) continue;
-						const std::size_t pictures = static_cast<std::size_t>(get(1));
-						if (pictures > MaximumCoopSectorLayerPictures) return false;
-						for (std::size_t picture = 0; picture < pictures; ++picture)
-							tile.pictures[layer].push_back(static_cast<std::uint16_t>(get(2)));
-					}
-					page.terrain.push_back(std::move(tile));
-					break;
-				}
-				case CoopSectorPageKind::Clouds:
-				{
-					CoopSectorCloud cloud;
-					place(cloud.column, cloud.row);
-					cloud.type = static_cast<std::uint8_t>(get(1));
-					const std::uint64_t flags = get(1);
-					if (flags > 3) clean = false;
-					cloud.onRoof = (flags & 1) != 0; cloud.thinning = (flags & 2) != 0;
-					page.clouds.push_back(cloud);
-					break;
-				}
-				case CoopSectorPageKind::Corpses:
-				{
-					CoopSectorCorpse corpse;
-					place(corpse.column, corpse.row);
-					const std::uint64_t flags = get(1);
-					corpse.onRoof = (flags & 1) != 0; corpse.wreck = (flags & 2) != 0;
-					corpse.fourDirections = (flags & 4) != 0;
-					corpse.camouflage = static_cast<std::uint8_t>(get(1)); corpse.type = static_cast<std::uint8_t>(get(1));
-					corpse.body = static_cast<std::uint8_t>(get(1)); corpse.direction = static_cast<std::uint8_t>(get(1));
-					if (flags > 7 || get(1) != 0) clean = false;
-					corpse.x = static_cast<std::uint32_t>(get(4)); corpse.y = static_cast<std::uint32_t>(get(4));
-					corpse.height = static_cast<std::int16_t>(static_cast<std::uint16_t>(get(2)));
-					if (get(6) != 0) clean = false;
-					for (auto* name : {&corpse.head, &corpse.trousers, &corpse.vest, &corpse.skin})
-						for (char& letter : *name) letter = static_cast<char>(static_cast<std::uint8_t>(get(1)));
-					page.corpses.push_back(corpse);
-					break;
-				}
-				case CoopSectorPageKind::Items:
-				{
-					CoopSectorItem item;
-					place(item.column, item.row);
-					item.item = static_cast<std::uint16_t>(get(2)); item.height = static_cast<std::uint8_t>(get(1));
-					const std::uint64_t level = get(1);
-					if (level > 1 || get(2) != 0) clean = false;
-					item.onRoof = level == 1;
-					page.items.push_back(item);
-					break;
-				}
-			}
+			if (!(tile.layers & (1u << layer))) continue;
+			output.u8(static_cast<std::uint8_t>(tile.pictures[layer].size()));
+			for (const std::uint16_t picture : tile.pictures[layer]) output.u16(picture);
 		}
-		if (!whole || !clean || at != size || !ValidCoopSectorPage(page)) return false;
-		output = std::move(page);
-		return true;
 	}
-	catch (...)
+	for (const CoopSectorCloud& cloud : page.clouds)
 	{
-		return false;
+		place(cloud);
+		output.u8(cloud.type);
+		output.u8(static_cast<std::uint8_t>((cloud.onRoof ? 1u : 0u) | (cloud.thinning ? 2u : 0u)));
 	}
+	for (const CoopSectorCorpse& corpse : page.corpses)
+	{
+		place(corpse);
+		output.u8(static_cast<std::uint8_t>((corpse.onRoof ? 1u : 0u) | (corpse.wreck ? 2u : 0u) | (corpse.fourDirections ? 4u : 0u)));
+		output.u8(corpse.camouflage); output.u8(corpse.type); output.u8(corpse.body); output.u8(corpse.direction);
+		output.u32(corpse.x); output.u32(corpse.y); output.i16(corpse.height);
+		for (const auto* name : {&corpse.head, &corpse.trousers, &corpse.vest, &corpse.skin})
+			for (const char letter : *name) output.u8(static_cast<std::uint8_t>(letter));
+	}
+	for (const CoopSectorItem& item : page.items)
+	{
+		place(item);
+		output.u16(item.item); output.u8(item.height); output.flag(item.onRoof);
+	}
+	return true;
+}
+
+// Leaves output alone when the bytes are not one whole valid page of this kind and number.
+inline bool ReadCoopSectorPage(CoopSectorPageKey key, const std::vector<std::uint8_t>& bytes, CoopSectorPage& output)
+{
+	if (key.number >= CoopSectorBlockPages) return false;
+	CoopBookReader input(bytes);
+	CoopSectorPage page;
+	page.key = key;
+	if (!ReadCoopSectorWorld(input, page.world)) return false;
+	page.cutOff = input.flag();
+	const std::size_t count = input.count(4);
+	const std::uint16_t side = CoopSectorBlockSide(page.world);
+	const auto place = [&](auto& entry) {
+		const std::uint8_t column = input.u8(), row = input.u8();
+		if (column >= side || row >= side) return false;
+		entry.column = static_cast<std::uint16_t>(key.number % CoopSectorBlocksPerSide * side + column);
+		entry.row = static_cast<std::uint16_t>(key.number / CoopSectorBlocksPerSide * side + row);
+		return true;
+	};
+	for (std::size_t i = 0; i < count && input.ok(); ++i)
+	{
+		switch (key.kind)
+		{
+			case CoopSectorPageKind::Terrain:
+			{
+				CoopSectorTerrain tile;
+				if (!place(tile)) return false;
+				tile.layers = input.u8();
+				for (std::size_t layer = 0; layer < CoopSectorLayers; ++layer)
+				{
+					if (!(tile.layers & (1u << layer))) continue;
+					const std::size_t pictures = input.u8();
+					if (pictures > MaximumCoopSectorLayerPictures) return false;
+					for (std::size_t picture = 0; picture < pictures; ++picture) tile.pictures[layer].push_back(input.u16());
+				}
+				page.terrain.push_back(std::move(tile));
+				break;
+			}
+			case CoopSectorPageKind::Clouds:
+			{
+				CoopSectorCloud cloud;
+				if (!place(cloud)) return false;
+				cloud.type = input.u8();
+				const std::uint8_t flags = input.u8();
+				if (flags > 3) return false;
+				cloud.onRoof = (flags & 1) != 0; cloud.thinning = (flags & 2) != 0;
+				page.clouds.push_back(cloud);
+				break;
+			}
+			case CoopSectorPageKind::Corpses:
+			{
+				CoopSectorCorpse corpse;
+				if (!place(corpse)) return false;
+				const std::uint8_t flags = input.u8();
+				if (flags > 7) return false;
+				corpse.onRoof = (flags & 1) != 0; corpse.wreck = (flags & 2) != 0; corpse.fourDirections = (flags & 4) != 0;
+				corpse.camouflage = input.u8(); corpse.type = input.u8(); corpse.body = input.u8(); corpse.direction = input.u8();
+				corpse.x = input.u32(); corpse.y = input.u32(); corpse.height = input.i16();
+				for (auto* name : {&corpse.head, &corpse.trousers, &corpse.vest, &corpse.skin})
+					for (char& letter : *name) letter = static_cast<char>(input.u8());
+				page.corpses.push_back(corpse);
+				break;
+			}
+			case CoopSectorPageKind::Items:
+			{
+				CoopSectorItem item;
+				if (!place(item)) return false;
+				item.item = input.u16(); item.height = input.u8(); item.onRoof = input.flag();
+				page.items.push_back(item);
+				break;
+			}
+			default: return false;
+		}
+	}
+	if (!input.done() || !ValidCoopSectorPage(page)) return false;
+	output = std::move(page);
+	return true;
 }
 
 // Puts things found in the world into pages, in the order of the world's tiles.
@@ -412,6 +400,7 @@ inline bool DecodeCoopSectorPage(const std::uint8_t* bytes, std::size_t size, Co
 class CoopSectorPageBuilder
 {
 public:
+	explicit CoopSectorPageBuilder(const CoopSectorWorld& world) noexcept : world_(world) {}
 	void add(const CoopSectorTerrain& tile)
 	{
 		if (Room* room = roomFor(CoopSectorPageKind::Terrain, tile, CoopSectorTerrainWireSize(tile)))
@@ -430,9 +419,9 @@ public:
 	{
 		if (Room* room = roomFor(CoopSectorPageKind::Items, item, CoopSectorItemWireSize)) room->page.items.push_back(item);
 	}
-	std::map<CoopSectorPageKey, CoopSectorPage> finish()
+	CoopSectorPages finish()
 	{
-		std::map<CoopSectorPageKey, CoopSectorPage> pages;
+		CoopSectorPages pages;
 		for (auto& entry : rooms_) pages.emplace(entry.first, std::move(entry.second.page));
 		rooms_.clear();
 		return pages;
@@ -446,9 +435,9 @@ private:
 	template <typename Entry>
 	Room* roomFor(CoopSectorPageKind kind, const Entry& entry, std::size_t size)
 	{
-		const CoopSectorPageKey key = CoopSectorPageKeyOf(kind, entry.column, entry.row);
+		const CoopSectorPageKey key{kind, CoopSectorBlockOf(world_, entry.column, entry.row)};
 		Room& room = rooms_[key];
-		room.page.key = key;
+		room.page.key = key; room.page.world = world_;
 		// Once one thing did not fit nothing more goes in: what is missing is one
 		// piece of the block, not holes all over it.
 		if (room.page.cutOff || room.size + size > MaximumCoopSectorPageWireSize)
@@ -459,156 +448,102 @@ private:
 		room.size += size;
 		return &room;
 	}
+	const CoopSectorWorld world_;
 	std::map<CoopSectorPageKey, Room> rooms_;
 };
 
-// Authority-side: every page of the loaded world with the revision at which it
-// last changed. The revisions of all pages come from one counter, so a player
-// has everything up to the highest one they were sent.
-class CoopSectorPictureLedger
+// Authority-side: the bytes of every page of a world, the same for every player.
+class CoopSectorPictureBytes
 {
 public:
-	struct Entry
+	const CoopSectorWorld& world() const noexcept { return world_; }
+	// pages is everything there is in this world now. False when one of them cannot
+	// be told; what was told before then stays.
+	bool set(const CoopSectorWorld& world, const CoopSectorPages& pages)
 	{
-		CoopSectorPage page;
-		std::vector<std::uint8_t> bytes;
-	};
-	bool beginSession(std::uint64_t epoch) noexcept
-	{
-		if (!epoch || epoch_) return false;
-		epoch_ = epoch;
+		if (!ValidCoopSectorWorld(world)) return false;
+		std::map<CoopSectorPageKey, std::vector<std::uint8_t>> bytes;
+		for (const auto& [key, page] : pages)
+		{
+			CoopBookWriter written;
+			if (!(page.key == key) || !(page.world == world) || !WriteCoopSectorPage(page, written)) return false;
+			bytes.emplace(key, written.bytes());
+		}
+		pages_ = std::move(bytes);
+		world_ = world;
 		return true;
 	}
-	void clear() noexcept
+	// Into one player's book, which sends what is new to them.
+	void write(CoopBookPublisher& book) const
 	{
-		epoch_ = revision_ = 0;
-		world_ = {};
-		entries_.clear();
-	}
-	const CoopSectorWorld& world() const noexcept { return world_; }
-	std::uint64_t revision() const noexcept { return revision_; }
-	std::size_t pages() const noexcept { return entries_.size(); }
-
-	// captured is everything there is in this world now. False without memory or
-	// with a page that cannot be sent; what was told before then stays.
-	bool observe(const CoopSectorWorld& world, std::map<CoopSectorPageKey, CoopSectorPage>&& captured) noexcept
-	{
-		if (!epoch_ || !ValidCoopSectorWorld(world)) return false;
-		try
-		{
-			// The pages of another world are of no use to anybody.
-			const bool sameWorld = world == world_;
-			std::map<CoopSectorPageKey, Entry> changed;
-			std::uint64_t revision = revision_;
-			const auto change = [&](CoopSectorPage&& page) {
-				if (revision == UINT64_MAX) return false;
-				page.sessionEpoch = epoch_; page.world = world; page.revision = ++revision;
-				Entry entry;
-				if (!EncodeCoopSectorPage(page, entry.bytes)) return false;
-				const CoopSectorPageKey key = page.key;
-				entry.page = std::move(page);
-				changed.emplace(key, std::move(entry));
-				return true;
-			};
-			for (auto& [key, page] : captured)
+		const std::vector<std::uint8_t> nothing;
+		for (const CoopSectorPageKind kind : CoopSectorPageKinds)
+			for (unsigned number = 0; number < CoopSectorBlockPages; ++number)
 			{
-				if (!(page.key == key)) return false;
-				const auto known = sameWorld ? entries_.find(key) : entries_.end();
-				if (known != entries_.end())
-				{
-					std::vector<std::uint8_t> bytes;
-					page.sessionEpoch = epoch_; page.world = world; page.revision = known->second.page.revision;
-					if (!EncodeCoopSectorPage(page, bytes)) return false;
-					if (bytes == known->second.bytes) continue;
-				}
-				if (!change(std::move(page))) return false;
+				const auto page = pages_.find({kind, static_cast<std::uint8_t>(number)});
+				(void)book.write(CoopSectorChapter(kind), static_cast<std::uint8_t>(number),
+					page == pages_.end() ? nothing : page->second);
 			}
-			if (sameWorld)
-				for (const auto& [key, entry] : entries_)
-				{
-					if ((!entry.page.count() && !entry.page.cutOff) || captured.find(key) != captured.end()) continue;
-					CoopSectorPage nothingLeft;
-					nothingLeft.key = key;
-					if (!change(std::move(nothingLeft))) return false;
-				}
-			if (!sameWorld) entries_.clear();
-			world_ = world;
-			for (auto& [key, entry] : changed) entries_[key] = std::move(entry);
-			revision_ = revision;
-			return true;
-		}
-		catch (...)
-		{
-			return false;
-		}
+		CoopBookWriter whole;
+		if (ValidCoopSectorWorld(world_)) WriteCoopSectorWorld(world_, whole);
+		(void)book.write(CoopBookChapter::SectorItems, CoopSectorWholePage, whole.bytes());
 	}
-
-	// The page to send to a player who has everything up to this revision.
-	const Entry* next(std::uint64_t after) const noexcept
+	static void takeAway(CoopBookPublisher& book)
 	{
-		const Entry* found = nullptr;
-		for (const auto& entry : entries_)
-			if (entry.second.page.revision > after &&
-				(!found || entry.second.page.revision < found->page.revision)) found = &entry.second;
-		return found;
+		for (const CoopSectorPageKind kind : CoopSectorPageKinds) book.truncate(CoopSectorChapter(kind), 0);
 	}
 private:
-	std::uint64_t epoch_ = 0, revision_ = 0;
 	CoopSectorWorld world_;
-	std::map<CoopSectorPageKey, Entry> entries_;
+	std::map<CoopSectorPageKey, std::vector<std::uint8_t>> pages_;
 };
 
-// Client-side: the pages of the newest world the server told about. The world
-// itself may still be on its way, so the presentation asks boundTo first.
-class CoopSectorPictureStore
+// Client-side: the picture of one world out of the book.
+class CoopSectorPicture
 {
 public:
-	enum class Result : std::uint8_t { Accepted, Ignored, Invalid };
-	void clear() noexcept
+	// False while the book does not have the whole of this world yet: what is drawn
+	// then stays. A page that makes no sense is left out.
+	bool read(const CoopBookStore& book, const CoopSectorWorld& world)
 	{
-		world_ = {}; epoch_ = 0;
-		pages_.clear();
-		++serial_;
-	}
-	Result accept(CoopSectorPage&& page) noexcept
-	{
-		if (!ValidCoopSectorPage(page) || (epoch_ && page.sessionEpoch != epoch_)) return Result::Invalid;
-		if (page.world.generation < world_.generation) return Result::Ignored;
-		const bool another = !(page.world == world_);
-		try
-		{
-			if (!another)
+		const CoopBookPage* const last = book.page(CoopBookChapter::SectorItems, CoopSectorWholePage);
+		CoopSectorWorld told;
+		if (last == nullptr) return false;
+		CoopBookReader whole(last->bytes);
+		if (!ReadCoopSectorWorld(whole, told) || !whole.done() || !(told == world)) return false;
+		std::array<std::uint64_t, CoopSectorPageKinds.size()> changes{};
+		for (std::size_t i = 0; i < changes.size(); ++i) changes[i] = book.changes(CoopSectorChapter(CoopSectorPageKinds[i]));
+		if (serial_ && world_ == world && changes == changes_) return true;
+
+		CoopSectorPages pages;
+		unsigned leftOut = 0;
+		for (const CoopSectorPageKind kind : CoopSectorPageKinds)
+			for (unsigned number = 0; number < CoopSectorBlockPages; ++number)
 			{
-				// The server begins again with the first page for a player it had
-				// taken off its list. It never goes back to an older page.
-				const auto known = pages_.find(page.key);
-				if (known != pages_.end() && page.revision == known->second.revision) return Result::Ignored;
-				if (known != pages_.end() && page.revision < known->second.revision) return Result::Invalid;
+				const CoopSectorPageKey key{kind, static_cast<std::uint8_t>(number)};
+				const CoopBookPage* const written = book.page(CoopSectorChapter(kind), key.number);
+				if (written == nullptr) continue;
+				CoopSectorPage page;
+				// A page of the sector before is of no use to anybody.
+				if (!ReadCoopSectorPage(key, written->bytes, page)) ++leftOut;
+				else if (page.world == world) pages.emplace(key, std::move(page));
 			}
-			else pages_.clear();
-			epoch_ = page.sessionEpoch; world_ = page.world;
-			++serial_;
-			const CoopSectorPageKey key = page.key;
-			pages_[key] = std::move(page);
-			return Result::Accepted;
-		}
-		catch (...)
-		{
-			return Result::Invalid;
-		}
-	}
-	bool boundTo(std::uint64_t epoch, const CoopSectorWorld& world) const noexcept
-	{
-		return epoch && epoch == epoch_ && world == world_ && ValidCoopSectorWorld(world_);
+		pages_ = std::move(pages);
+		leftOut_ = leftOut;
+		world_ = world; changes_ = changes;
+		++serial_;
+		return true;
 	}
 	const CoopSectorWorld& world() const noexcept { return world_; }
-	// Changes with every accepted page.
+	// Goes up whenever there is something new to draw; 0 = nothing was read yet.
 	std::uint64_t serial() const noexcept { return serial_; }
-	const std::map<CoopSectorPageKey, CoopSectorPage>& pages() const noexcept { return pages_; }
+	const CoopSectorPages& pages() const noexcept { return pages_; }
+	unsigned leftOut() const noexcept { return leftOut_; }
 private:
 	CoopSectorWorld world_;
-	std::uint64_t epoch_ = 0, serial_ = 0;
-	std::map<CoopSectorPageKey, CoopSectorPage> pages_;
+	CoopSectorPages pages_;
+	std::array<std::uint64_t, CoopSectorPageKinds.size()> changes_{};
+	std::uint64_t serial_ = 0;
+	unsigned leftOut_ = 0;
 };
 }
 #endif

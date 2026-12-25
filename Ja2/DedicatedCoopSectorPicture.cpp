@@ -12,7 +12,8 @@
 #include "worlddef.h"
 
 #include <algorithm>
-#include <cmath>
+#include <chrono>
+#include <cstdio>
 #include <iterator>
 #include <tuple>
 #include <vector>
@@ -221,20 +222,23 @@ void WatchDedicatedCoopSectorMaps() noexcept
 	SetWorldMapReadObserver(&RememberDedicatedCoopSectorMap);
 }
 
-const char* CaptureDedicatedCoopSectorPicture(CoopSectorWorld& world,
-	std::map<CoopSectorPageKey, CoopSectorPage>& pages) noexcept
+const char* CaptureDedicatedCoopSectorPicture(CoopSectorWorld& output, CoopSectorPages& pages) noexcept
 {
-	world = {};
+	output = {};
 	pages.clear();
 	if (!IsJa2TacticalWorldLoaded() || gpWorldLevelData == nullptr) return nullptr;
 	const auto& loaded = CaptureJa2TacticalWorld();
 	if (!loaded.loaded || !loaded.worldGeneration) return nullptr;
 	if (WORLD_COLS < 1 || WORLD_ROWS < 1 || WORLD_COLS > MaximumCoopSectorWorldSide || WORLD_ROWS > MaximumCoopSectorWorldSide)
 		return "the loaded world is larger than the record carries";
+	CoopSectorWorld world;
+	world.generation = loaded.worldGeneration;
+	world.x = loaded.sector.x; world.y = loaded.sector.y; world.z = loaded.sector.z;
+	world.columns = static_cast<std::uint16_t>(WORLD_COLS); world.rows = static_cast<std::uint16_t>(WORLD_ROWS);
 	const char* diagnostic = nullptr;
 	try
 	{
-		CoopSectorPageBuilder builder;
+		CoopSectorPageBuilder builder(world);
 		if (mapFileRows == WORLD_ROWS && mapFileColumns == WORLD_COLS &&
 			mapFileTiles.size() == static_cast<std::size_t>(WORLD_MAX) * CoopSectorLayers) CaptureTerrain(builder);
 		else diagnostic = "what the map file says was not remembered";
@@ -247,8 +251,38 @@ const char* CaptureDedicatedCoopSectorPicture(CoopSectorWorld& world,
 	{
 		return "no memory for the sector's picture";
 	}
-	world.generation = loaded.worldGeneration;
-	world.x = loaded.sector.x; world.y = loaded.sector.y; world.z = loaded.sector.z;
-	world.columns = static_cast<std::uint16_t>(WORLD_COLS); world.rows = static_cast<std::uint16_t>(WORLD_ROWS);
+	output = world;
 	return diagnostic;
+}
+
+void WriteDedicatedCoopSectorPicture(const CoopBookView&, CoopBookPublisher& book)
+{
+	using Clock = std::chrono::steady_clock;
+	// Everybody sees the same sector, so one look at it serves all books for a while.
+	constexpr auto LookAgain = std::chrono::milliseconds(400);
+	static CoopSectorPictureBytes picture;
+	static Clock::time_point looked;
+	static const char* said = nullptr;
+	const std::uint64_t generation = IsJa2TacticalWorldLoaded() ? CaptureJa2TacticalWorld().worldGeneration : 0;
+	if (!generation) { CoopSectorPictureBytes::takeAway(book); return; }
+	const char* diagnostic = said;
+	try
+	{
+		if (picture.world().generation != generation || Clock::now() - looked >= LookAgain)
+		{
+			looked = Clock::now();
+			CoopSectorWorld world;
+			CoopSectorPages pages;
+			diagnostic = CaptureDedicatedCoopSectorPicture(world, pages);
+			if (world.generation && !picture.set(world, pages)) diagnostic = "a page that cannot be told";
+		}
+		if (picture.world().generation == generation) picture.write(book);
+	}
+	catch (...)
+	{
+		// The players keep the picture they have. That is no reason to stop a campaign.
+		diagnostic = "no memory for the sector's pages";
+	}
+	if (diagnostic && !said) std::fprintf(stderr, "[dedicated] the sector's picture is not complete: %s\n", diagnostic);
+	said = diagnostic;
 }

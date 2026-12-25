@@ -37,6 +37,7 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopSectorTiles.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopBook.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientBook.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/CoopClientSectorPicture.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopAssignment.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopContract.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopTravel.cpp"

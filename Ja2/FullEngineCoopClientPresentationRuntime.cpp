@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientPresentationRuntime.h"
 
+#include "CoopClientSectorPicture.h"
 #include "FullEngineCoopClientPresentationActorProxyBank.h"
 #include "FullEngineCoopClientPresentationClickResolver.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -261,7 +262,7 @@ public:
 	}
 
 	bool synchronizeSectorPicture(
-		const CoopSession::CoopSectorPictureStore& picture,
+		const CoopSession::CoopSectorPicture& picture,
 		const TacticalWorldSnapshot& snapshot) noexcept override
 	{
 		const auto result = geometry_.synchronizeSectorPicture(picture, snapshot.doors());
@@ -471,9 +472,9 @@ public:
 		FullEngineCoopClientPresentationView view;
 		// The player's own choice of how smoke, blood and items look.
 		if (geometry_.sectorPictureOptionsChanged() && GetFullEngineCoopClientRuntime().presentationView(view) &&
-			view.snapshot != nullptr && view.sectorPicture != nullptr &&
-			view.state.worldGeneration == passiveWorldGeneration())
-			(void)geometry_.synchronizeSectorPicture(*view.sectorPicture, view.snapshot->doors());
+			view.snapshot != nullptr && view.state.worldGeneration == passiveWorldGeneration())
+			if (const auto* const picture = CoopClientSectorPicture(*view.snapshot, view.state.worldGeneration))
+				(void)geometry_.synchronizeSectorPicture(*picture, view.snapshot->doors());
 		geometry_.animateSectorPicture();
 	}
 
@@ -1060,7 +1061,7 @@ bool SynchronizeFullEngineCoopClientPresentation() noexcept
 			view.resynchronizing,
 			view.revealedRooms,
 			view.lamps,
-			view.sectorPicture},
+			CoopClientSectorPicture(*view.snapshot, view.state.worldGeneration)},
 		composition.adapter);
 	if (composition.result ==
 		FullEngineCoopClientPresentationWorldResult::Ready)

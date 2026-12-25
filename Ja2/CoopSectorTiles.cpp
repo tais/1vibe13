@@ -1,5 +1,6 @@
 #include "CoopSectorTiles.h"
 
+#include "types.h"
 #include "TileDat.h"
 #include "structure.h"
 #include "tiledef.h"

@@ -14322,7 +14322,8 @@ server on top of that, and nothing else: a blown wall stood on, smoke was not to
 what lies on the ground.
 
 The server now tells every player what the loaded sector looks like where that is not what the map file says
-(`Multiplayer/CoopSectorPicture.h`, message `coop.sector.page`). A page is one kind of thing in one block of 32 by 32 tiles:
+(`Multiplayer/CoopSectorPicture.h`), in four chapters of the shared book. A page is one kind of thing in one block of 32 by 32
+tiles (larger blocks in the largest maps):
 
 - **Tiles**: every picture on a changed layer (ground, things on the ground, walls and structures, their shadows, roofs,
   things on roofs). That covers walls, fences, windows, trees, craters, debris, blood, broken crates, and what a script moves,
@@ -14333,9 +14334,11 @@ The server now tells every player what the loaded sector looks like where that i
 - **Corpses** the team has seen, with place, clothes and camouflage. Wrecks burn.
 - **Items** in sight, the first three of a pile, as stock draws them.
 
-What is on the ground in a room that nobody has looked into is held back until somebody does. A page is at most 48 KB and is sent
-when it changed, the oldest change first, and only while less than 64 KB waits on that player's connection, so no order
-waits behind a picture. A player who joins late or comes back gets every page there is.
+What is on the ground in a room that nobody has looked into is held back until somebody does. The last page names the world it
+belongs to: a client draws nothing of a new sector before it has all of it. A player who joins late or comes back gets every
+page there is. The pages come after those of all other chapters, and the shared book as a whole now waits while more than 64 KB
+is on its way to a player, so no order waits behind a picture. A block with more to tell than one page holds (32 KB) is cut off:
+the rest of it looks like the map file.
 
 The client puts the pages on its own world with stock's pictures and layers
 (`Ja2/FullEngineCoopClientPresentationSectorPicture.cpp`). None of it can do anything. Stock's own step for moving pictures
@@ -14351,5 +14354,4 @@ Not in it: the explosion itself and bullets in flight. An item under the cursor 
 picked up through the markers beside the merc.
 
 Tests: `coop_sector_picture` (the record), `static_presentation_world_lifecycle` (drawn, stepped, taken back, and read back as
-the server reads it), `full_engine_coop_client`, `full_engine_coop_client_presentation_world_host`,
-`full_engine_coop_admission_listener`.
+the server reads it), `full_engine_coop_client_presentation_world_host`, `full_engine_coop_admission_listener`.

@@ -1,9 +1,8 @@
 #ifndef JA2_DEDICATED_COOP_SECTOR_PICTURE_H
 #define JA2_DEDICATED_COOP_SECTOR_PICTURE_H
 
+#include <Multiplayer/CoopBookServer.h>
 #include <Multiplayer/CoopSectorPicture.h>
-
-#include <map>
 
 // Remembers from now on what every map file says when it is loaded, before
 // anything that happened in the sector is put back into it. Must be called
@@ -21,6 +20,9 @@ void RememberDedicatedCoopSectorMap() noexcept;
 // generation and `pages` is empty. Returns null on success, or a diagnostic;
 // what could not be read is then left out.
 const char* CaptureDedicatedCoopSectorPicture(CoopSession::CoopSectorWorld& world,
-	std::map<CoopSession::CoopSectorPageKey, CoopSession::CoopSectorPage>& pages) noexcept;
+	CoopSession::CoopSectorPages& pages) noexcept;
+
+// The four chapters of the shared book that hold this picture. Never throws.
+void WriteDedicatedCoopSectorPicture(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);
 
 #endif

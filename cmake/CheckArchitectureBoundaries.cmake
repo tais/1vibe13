@@ -10648,31 +10648,36 @@ require_ordered_fragments(coop_sector_picture_world_source
   "RemoveItemPicturesForStaticPresentation( );"
   "RemoveCorpses( );"
   "DeleteAniTiles( );")
-require_ordered_fragments(coop_exit_grids_runtime_source
-  "The runtime must send the sector's pages no faster than a connection takes them, and never stop a campaign for them"
-  "void publishSectorPicture() noexcept"
-  "CaptureDedicatedCoopSectorPicture(world, pages);"
-  "sectorPictureLedger.observe(world, std::move(pages))"
-  "if (!(sent->peer == ready[i]) || !(sent->transport == transport)) *sent = {ready[i], transport, 0};"
-  "waiting > MaximumWaitingBytes ||"
-  "CoopSession::CoopSectorPageMessageName,"
-  "sent->revision = page->page.revision;"
-  "if (!sectorPictureLedger.beginSession(epoch)) return false;"
-  "publishSectorPicture();"
+require_ordered_fragments(coop_sector_picture_capture_code
+  "The sector's pages must come from one look at the loaded world for all players, and never stop a campaign"
+  "void WriteDedicatedCoopSectorPicture(const CoopBookView&, CoopBookPublisher& book)"
+  "if (!generation) { CoopSectorPictureBytes::takeAway(book); return; }"
+  "diagnostic = CaptureDedicatedCoopSectorPicture(world, pages);"
+  "if (picture.world().generation == generation) picture.write(book);"
+  "catch (...)")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBook.cpp" coop_sector_picture_book_source)
+require_ordered_fragments(coop_sector_picture_book_source
+  "The shared book must carry what a sector looks like now"
+  "{CoopSession::CoopBookChapter::SectorTerrain, 500, &WriteDedicatedCoopSectorPicture},")
+require_ordered_fragments(coop_book_runtime_code
+  "The runtime must lay pages no faster than a connection takes them, and remember each map file from the first sector on"
+  "bool publishBook() noexcept"
+  "pendingWriteBytes(ready[i], waiting) && waiting <= MaximumWaitingBytes &&"
+  "tactical->listener.sendToPeer(ready[i], CoopSession::CoopBookPageMessageName, bytes, size);"
   "WatchDedicatedCoopSectorMaps();")
-require_ordered_fragments(coop_exit_grids_listener_source
-  "The listener must send only pages of a page's size"
-  "if (std::strcmp(name, CoopSectorPageMessageName) == 0)"
-  "return size >= CoopSectorPageHeaderWireSize && size <= MaximumCoopSectorPageWireSize;")
-require_ordered_fragments(coop_exit_grids_client_source
-  "The client must accept only whole pages of its own session"
-  "FullEngineCoopClientResult FullEngineCoopClient::receiveSectorPage(const std::uint8_t* bytes, std::size_t size) noexcept"
-  "if (!DecodeCoopSectorPage(bytes, size, page) || page.sessionEpoch != sessionEpoch_ ||"
-  "sectorPicture_.accept(std::move(page)) == CoopSectorPictureStore::Result::Invalid)")
-require_ordered_fragments(coop_exit_grids_view_source
-  "The presentation view must bind the sector's pages to the committed world"
-  "client.sectorPicture().boundTo(client.sessionEpoch(), world))"
-  "output.sectorPicture = &client.sectorPicture();")
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopSectorPicture.h" coop_sector_picture_record_source)
+require_ordered_fragments(coop_sector_picture_record_source
+  "The client must take only whole pages, and a picture only once all of it is there"
+  "if (!input.done() || !ValidCoopSectorPage(page)) return false;"
+  "book.page(CoopBookChapter::SectorItems, CoopSectorWholePage);"
+  "if (!ReadCoopSectorWorld(whole, told) || !whole.done() || !(told == world)) return false;"
+  "else if (page.world == world) pages.emplace(key, std::move(page));")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientSectorPicture.cpp" coop_sector_picture_client_source)
+require_ordered_fragments(coop_sector_picture_client_source
+  "The client must bind the sector's pages to the committed world"
+  "snapshot.epoch() != worldGeneration) return nullptr;"
+  "world.x = snapshot.sector().x; world.y = snapshot.sector().y; world.z = snapshot.sector().z;"
+  "if (!picture.read(*book, world)) return nullptr;")
 require_ordered_fragments(coop_revealed_rooms_host_source
   "The sector's pages must be drawn after the rooms and before the lamps, without waiting for the next snapshot"
   "if (commit.revision != materializedRevision_)"

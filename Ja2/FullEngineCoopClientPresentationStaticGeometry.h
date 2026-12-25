@@ -75,7 +75,7 @@ public:
 	// built, clouds, corpses with their blood, and the items in sight. The doors
 	// come from the same snapshot as in synchronizeDoors.
 	FullEngineCoopClientPresentationStaticGeometryResult synchronizeSectorPicture(
-		const CoopSession::CoopSectorPictureStore& picture,
+		const CoopSession::CoopSectorPicture& picture,
 		const std::vector<TacticalDoorSnapshot>& doors) noexcept;
 	bool sectorPictureOptionsChanged() const noexcept { return loaded_ && sectorPicture_.optionsChanged(); }
 	// Before a frame: smoke and fire move on.

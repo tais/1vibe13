@@ -1729,8 +1729,8 @@ and committed public-visibility-filtered actor proxies; the worldless INIT
 diamond and table remain the waiting/diagnostic fallback. This renderer does
 not calculate local visibility or run live tactical panels; its `I` inventory
 panel is presentation-only. What became of the sector since its map file (blown
-walls, craters, blood, clouds, corpses, items in sight) arrives as pages to look
-at (`Multiplayer/CoopSectorPicture.h`). The five-slot public combat-equipment projection
+walls, craters, blood, clouds, corpses, items in sight) arrives as pages of the
+shared book (`Multiplayer/CoopSectorPicture.h`), only to look at. The five-slot public combat-equipment projection
 and separate owner-only slot summaries are not complete inventory objects.
 A full combat baseline additionally needs bounded remaining equipment-stack objects,
 attachments/LBE, other items, general structures, door lock/key/trap and

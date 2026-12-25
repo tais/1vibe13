@@ -39,6 +39,7 @@
 #include "DedicatedCoopRevealedRooms.h"
 #include "DedicatedCoopBook.h"
 #include "DedicatedCoopLamps.h"
+#include "DedicatedCoopSectorPicture.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopCampaignTeam.h"
 #include "DedicatedCoopCampaignMap.h"
@@ -1465,6 +1466,8 @@ struct DedicatedCoopRuntime::Impl
 	// see them now. A full line keeps the rest for the next frame.
 	bool publishBook() noexcept
 	{
+		// Behind this much on its way no more is laid: orders and the battle share the line.
+		constexpr std::size_t MaximumWaitingBytes = 64u * 1024u;
 		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
 		const std::size_t count = tactical->server.campaignReadyPeers(ready);
 		const auto now = static_cast<std::uint64_t>(
@@ -1477,7 +1480,9 @@ struct DedicatedCoopRuntime::Impl
 				if (!tactical->listener.authenticatedTransportForPeer(ready[i], transport)) continue;
 				book.publish(bookView(ready[i]), transport, sessionEpoch, now, DedicatedCoopBookChapters(),
 					[&](const std::uint8_t* bytes, std::size_t size) {
-						return tactical->listener.sendToPeer(ready[i], CoopSession::CoopBookPageMessageName, bytes, size);
+						std::size_t waiting = 0;
+						return tactical->listener.pendingWriteBytes(ready[i], waiting) && waiting <= MaximumWaitingBytes &&
+							tactical->listener.sendToPeer(ready[i], CoopSession::CoopBookPageMessageName, bytes, size);
 					});
 			}
 			return true;
@@ -4074,6 +4079,8 @@ bool DedicatedCoopRuntime::openCampaignAfterBootstrap(
 			"campaign.open", "campaign simulation is disabled");
 		return false;
 	}
+	// Before the first sector of the campaign is loaded.
+	WatchDedicatedCoopSectorMaps();
 	const RuntimeCompatibilityFingerprint fingerprint =
 		context.runtime().compatibilityFingerprint();
 	impl_->campaignResult = impl_->boot.openCampaign(

@@ -650,7 +650,7 @@ bool FullEngineCoopClientPresentationStaticGeometry::drawLamps() const noexcept
 
 FullEngineCoopClientPresentationStaticGeometryResult
 FullEngineCoopClientPresentationStaticGeometry::synchronizeSectorPicture(
-	const CoopSession::CoopSectorPictureStore& picture,
+	const CoopSession::CoopSectorPicture& picture,
 	const std::vector<TacticalDoorSnapshot>& doors) noexcept
 {
 	using Changed = FullEngineCoopClientPresentationSectorPicture::Changed;

@@ -1,7 +1,8 @@
 #include "CoopSectorPicture.h"
 #include <cstdio>
 #include <cstring>
-#include <string>
+#include <memory>
+#include <vector>
 
 using namespace CoopSession;
 namespace
@@ -10,7 +11,8 @@ int failures = 0;
 #define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
 
 using Kind = CoopSectorPageKind;
-using Pages = std::map<CoopSectorPageKey, CoopSectorPage>;
+using Pages = CoopSectorPages;
+constexpr std::uint64_t Epoch = 7;
 
 CoopSectorWorld Drassen(std::uint64_t generation = 4)
 {
@@ -19,11 +21,16 @@ CoopSectorWorld Drassen(std::uint64_t generation = 4)
 	return world;
 }
 
-CoopSectorPage Page(Kind kind, std::uint8_t blockColumn, std::uint8_t blockRow)
+CoopSectorPageKey Key(Kind kind, unsigned blockColumn, unsigned blockRow)
+{
+	return {kind, static_cast<std::uint8_t>(blockRow * CoopSectorBlocksPerSide + blockColumn)};
+}
+
+CoopSectorPage Page(Kind kind, unsigned blockColumn, unsigned blockRow)
 {
 	CoopSectorPage page;
-	page.sessionEpoch = 7; page.revision = 3; page.world = Drassen();
-	page.key = {kind, blockColumn, blockRow};
+	page.world = Drassen();
+	page.key = Key(kind, blockColumn, blockRow);
 	return page;
 }
 
@@ -47,59 +54,69 @@ CoopSectorCorpse Body(std::uint16_t column, std::uint16_t row)
 	return corpse;
 }
 
-bool Refused(CoopSectorPage page)
+std::vector<std::uint8_t> Written(const CoopSectorPage& page)
 {
-	std::vector<std::uint8_t> bytes;
-	return !EncodeCoopSectorPage(page, bytes) && bytes.empty();
+	CoopBookWriter output;
+	const bool done = WriteCoopSectorPage(page, output);
+	CHECK(done || output.size() == 0, "of a refused page nothing is written");
+	return output.bytes();
 }
+bool Refused(const CoopSectorPage& page) { return Written(page).empty(); }
 
 CoopSectorPage RoundTrip(const CoopSectorPage& page, std::size_t size)
 {
-	std::vector<std::uint8_t> bytes, again;
-	CoopSectorPage decoded;
-	CHECK(EncodeCoopSectorPage(page, bytes) && bytes.size() == size, "a page has the size of its entries");
-	CHECK(DecodeCoopSectorPage(bytes.data(), bytes.size(), decoded) && EncodeCoopSectorPage(decoded, again) && again == bytes,
+	const std::vector<std::uint8_t> bytes = Written(page);
+	CoopSectorPage back;
+	CHECK(bytes.size() == size, "a page has the size of its entries");
+	CHECK(ReadCoopSectorPage(page.key, bytes, back) && back.key == page.key && Written(back) == bytes,
 		"a page comes back as it was");
-	return decoded;
+	return back;
 }
 
 void Codec()
 {
 	CoopSectorPage terrain = Page(Kind::Terrain, 4, 1);
 	terrain.terrain = {BlownWall(128, 32), BlownWall(159, 63)};
-	CoopSectorPage back = RoundTrip(terrain, 48 + 2 * (3 + 1 + 4 + 1 + 1));
+	CoopSectorPage back = RoundTrip(terrain, 20 + 2 * (3 + 1 + 4 + 1 + 1));
 	CHECK(back.terrain.size() == 2 && back.terrain[1].column == 159 && back.terrain[1].row == 63 &&
 		back.terrain[1].layers == 14 && back.terrain[1].pictures[1] == std::vector<std::uint16_t>({0x0123, 600}) &&
-		back.terrain[1].pictures[2].empty() && back.world == terrain.world && back.revision == 3, "changed tiles");
-	std::vector<std::uint8_t> bytes;
-	CHECK(EncodeCoopSectorPage(terrain, bytes) && bytes[0] == 'J' && bytes[1] == '2' && bytes[2] == 'S' && bytes[3] == 'P' &&
-		bytes[4] + bytes[5] * 256 == CurrentProtocolVersion && bytes[6] == 1 && bytes[7] == 1 && bytes[8] == 7 &&
-		bytes[16] == 3 && bytes[24] == 4 && bytes[32] == 13 && bytes[34] == 4 && bytes[36] == 0 && bytes[37] == 0 &&
-		bytes[38] == 4 && bytes[39] == 1 && bytes[40] == 2 && bytes[42] == 160 && bytes[44] == 150 &&
-		bytes[48] == 0 && bytes[49] == 0 && bytes[50] == 14 && bytes[51] == 2 && bytes[52] == 0x23 && bytes[53] == 0x01,
-		"the header and the first tile, low byte first");
+		back.terrain[1].pictures[2].empty() && back.world == terrain.world, "changed tiles");
+	const std::vector<std::uint8_t> bytes = Written(terrain);
+	CHECK(bytes.size() > 26 && bytes[0] == 4 && bytes[8] == 13 && bytes[10] == 4 && bytes[12] == 0 && bytes[13] == 160 &&
+		bytes[15] == 150 && bytes[17] == 0 && bytes[18] == 2 && bytes[19] == 0 && bytes[20] == 0 && bytes[21] == 0 &&
+		bytes[22] == 14 && bytes[23] == 2 && bytes[24] == 0x23 && bytes[25] == 0x01,
+		"the world, the count and the first tile, low byte first");
 
 	CoopSectorPage clouds = Page(Kind::Clouds, 0, 0);
 	clouds.clouds = {{3, 2, 5, false, true}, {3, 2, 1, true, false}, {4, 2, 8, false, false}};
-	back = RoundTrip(clouds, 48 + 3 * 4);
+	back = RoundTrip(clouds, 20 + 3 * 4);
 	CHECK(back.clouds.size() == 3 && back.clouds[0].thinning && !back.clouds[0].onRoof && back.clouds[1].onRoof &&
 		back.clouds[2].type == 8, "clouds, on the ground before the roof");
 
 	CoopSectorPage corpses = Page(Kind::Corpses, 1, 0);
 	corpses.corpses = {Body(40, 3), Body(40, 3)};
-	back = RoundTrip(corpses, 48 + 2 * 144);
+	back = RoundTrip(corpses, 20 + 2 * 137);
 	CHECK(back.corpses.size() == 2 && back.corpses[1].x == 40 * 160 + 80 && back.corpses[1].height == -3 &&
 		back.corpses[1].fourDirections && !back.corpses[1].wreck && std::strcmp(back.corpses[1].head.data(), "BROWNHEAD") == 0 &&
 		back.corpses[1].skin[0] == 0, "two people who fell on one tile");
 
 	CoopSectorPage items = Page(Kind::Items, 0, 0);
 	items.items = {{1, 1, 1100, 0, false}, {1, 1, 1100, 12, false}, {1, 1, 5, 0, false}, {1, 1, 70, 0, true}};
-	back = RoundTrip(items, 48 + 4 * 8);
+	back = RoundTrip(items, 20 + 4 * 6);
 	CHECK(back.items.size() == 4 && back.items[1].item == 1100 && back.items[1].height == 12 && back.items[3].onRoof,
 		"a pile, and something on the roof above it");
 
-	CoopSectorPage empty = Page(Kind::Clouds, 0, 0);
-	CHECK(RoundTrip(empty, 48).count() == 0, "an empty page says that nothing is left");
+	// The largest world there can be still fits into the numbers a chapter has.
+	CoopSectorWorld large = Drassen();
+	large.columns = large.rows = MaximumCoopSectorWorldSide;
+	CHECK(CoopSectorBlockSide(Drassen()) == 32 && CoopSectorBlockSide(large) == 134 && CoopSectorBlockOf(large, 0, 0) == 0 &&
+		CoopSectorBlockOf(large, 1999, 1999) == CoopSectorBlockPages - 1 && CoopSectorBlockPages <= CoopSectorWholePage,
+		"blocks grow with the world");
+	CoopSectorPage corner;
+	corner.world = large; corner.key = {Kind::Clouds, static_cast<std::uint8_t>(CoopSectorBlockPages - 1)};
+	corner.clouds = {{1999, 1999, 1, false, false}};
+	back = RoundTrip(corner, 24);
+	CHECK(back.clouds.size() == 1 && back.clouds[0].column == 1999 && back.clouds[0].row == 1999, "its last tile");
 }
 
 void Validation()
@@ -111,9 +128,10 @@ void Validation()
 		return Refused(page);
 	};
 	CHECK(!wrong([](CoopSectorPage&) {}), "the page itself is good");
-	CHECK(wrong([](CoopSectorPage& p) { p.revision = 0; }) && wrong([](CoopSectorPage& p) { p.sessionEpoch = 0; }) &&
-		wrong([](CoopSectorPage& p) { p.world.generation = 0; }) && wrong([](CoopSectorPage& p) { p.world.columns = 2001; }) &&
-		wrong([](CoopSectorPage& p) { p.key.blockColumn = 5; }), "no session, revision, world, or a block outside it");
+	CHECK(wrong([](CoopSectorPage& p) { p.world.generation = 0; }) && wrong([](CoopSectorPage& p) { p.world.columns = 2001; }) &&
+		wrong([](CoopSectorPage& p) { p.key.number = CoopSectorBlockPages; }) &&
+		wrong([](CoopSectorPage& p) { p.key.kind = static_cast<Kind>(5); }) && wrong([](CoopSectorPage& p) { p.terrain.clear(); }),
+		"no world, no such page, or nothing on it");
 	CHECK(wrong([](CoopSectorPage& p) { std::swap(p.terrain[0], p.terrain[1]); }) &&
 		wrong([](CoopSectorPage& p) { p.terrain[1] = p.terrain[0]; }), "tiles in order, each once");
 	CHECK(wrong([](CoopSectorPage& p) { p.terrain[1].column = 32; }), "a tile of another block");
@@ -143,34 +161,53 @@ void Validation()
 	CHECK(Refused(items), "more items on a tile than stock draws");
 
 	// Every cut, and every byte too many.
-	CoopSectorPage good = Page(Kind::Terrain, 0, 0), decoded;
+	CoopSectorPage good = Page(Kind::Terrain, 0, 0), read;
 	good.terrain = {BlownWall(1, 1), BlownWall(2, 1)};
-	std::vector<std::uint8_t> bytes;
-	CHECK(EncodeCoopSectorPage(good, bytes), "a good page");
+	const std::vector<std::uint8_t> bytes = Written(good);
+	const auto reads = [&](std::vector<std::uint8_t> told) { return ReadCoopSectorPage(good.key, told, read); };
 	bool cut = false;
-	for (std::size_t size = 0; size < bytes.size(); ++size) cut = cut || DecodeCoopSectorPage(bytes.data(), size, decoded);
-	bytes.push_back(0);
-	CHECK(!cut && !DecodeCoopSectorPage(bytes.data(), bytes.size(), decoded) &&
-		!DecodeCoopSectorPage(nullptr, bytes.size(), decoded), "only the whole page, and nothing behind it");
-	bytes.pop_back();
-	for (const std::size_t at : {std::size_t{0}, std::size_t{4}, std::size_t{6}, std::size_t{7}, std::size_t{37}, std::size_t{46}})
+	for (std::size_t size = 0; size < bytes.size(); ++size)
+		cut = cut || reads(std::vector<std::uint8_t>(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(size)));
+	std::vector<std::uint8_t> spoilt = bytes;
+	spoilt.push_back(0);
+	CHECK(!cut && !reads(spoilt), "only the whole page, and nothing behind it");
+	// The number of columns, whether it is cut off, the count, a place past the block,
+	// layers there are not, and more pictures than there are bytes.
+	for (const auto& [at, value] : std::vector<std::pair<std::size_t, std::uint8_t>>{
+			{14, 0xff}, {17, 2}, {18, 0}, {18, 3}, {19, 0xff}, {20, 32}, {22, 0}, {22, 0xff}, {23, 0xff}})
 	{
-		std::vector<std::uint8_t> spoilt = bytes;
-		spoilt[at] ^= 0x40;
-		CHECK(!DecodeCoopSectorPage(spoilt.data(), spoilt.size(), decoded), "a spoilt header");
+		spoilt = bytes;
+		spoilt[at] = value;
+		CHECK(!reads(spoilt), "a spoilt page");
 	}
-	bytes[48] = 32;
-	CHECK(!DecodeCoopSectorPage(bytes.data(), bytes.size(), decoded) && !decoded.count(), "a place past the block");
+	CHECK(!ReadCoopSectorPage(Key(Kind::Terrain, 14, 0), bytes, read) &&
+		!ReadCoopSectorPage({Kind::Terrain, CoopSectorBlockPages}, bytes, read) &&
+		!ReadCoopSectorPage(Key(Kind::Corpses, 0, 0), bytes, read) && !ReadCoopSectorPage({static_cast<Kind>(9), 0}, bytes, read) &&
+		!read.count(), "bytes under a number that is not theirs");
+	// Whatever the bytes are, nothing but a good page comes out.
+	std::uint32_t dice = 12345;
+	for (unsigned round = 0; round < 20000; ++round)
+	{
+		spoilt = bytes;
+		for (unsigned changes = 0; changes < 3; ++changes)
+		{
+			dice = dice * 1664525u + 1013904223u;
+			spoilt[(dice >> 8) % spoilt.size()] = static_cast<std::uint8_t>(dice >> 24);
+		}
+		CoopSectorPage any;
+		for (const Kind kind : CoopSectorPageKinds)
+			if (ReadCoopSectorPage(Key(kind, 0, 0), spoilt, any)) CHECK(ValidCoopSectorPage(any), "a page that makes sense");
+	}
 }
 
 void Builder()
 {
-	CoopSectorPageBuilder builder;
+	CoopSectorPageBuilder builder(Drassen());
 	builder.add(BlownWall(31, 31)); builder.add(BlownWall(32, 31));
 	builder.add(CoopSectorCloud{31, 31, 1, false, false});
 	Pages pages = builder.finish();
-	CHECK(pages.size() == 3 && pages.count({Kind::Terrain, 0, 0}) && pages.count({Kind::Terrain, 1, 0}) &&
-		pages.count({Kind::Clouds, 0, 0}) && builder.finish().empty(), "a page for each kind and block");
+	CHECK(pages.size() == 3 && pages.count(Key(Kind::Terrain, 0, 0)) && pages.count(Key(Kind::Terrain, 1, 0)) &&
+		pages.count(Key(Kind::Clouds, 0, 0)) && builder.finish().empty(), "a page for each kind and block");
 
 	// A block where every picture of every tile changed is more than a page.
 	for (std::uint16_t row = 0; row < 32; ++row)
@@ -182,107 +219,109 @@ void Builder()
 			builder.add(tile);
 		}
 	pages = builder.finish();
-	CoopSectorPage& page = pages.begin()->second;
-	page.sessionEpoch = 1; page.revision = 1; page.world = Drassen();
-	std::vector<std::uint8_t> bytes;
-	CHECK(pages.size() == 1 && page.cutOff && page.count() > 400 && EncodeCoopSectorPage(page, bytes) &&
-		bytes.size() <= MaximumCoopSectorPageWireSize && bytes.size() > MaximumCoopSectorPageWireSize - 200 && bytes[37] == 1,
-		"a full page is cut off, says so, and can still be sent");
+	const std::vector<std::uint8_t> bytes = Written(pages.begin()->second);
+	CHECK(pages.size() == 1 && pages.begin()->second.cutOff && pages.begin()->second.count() > 300 &&
+		bytes.size() <= MaximumCoopSectorPageWireSize && bytes.size() > MaximumCoopSectorPageWireSize - 200 && bytes[17] == 1,
+		"a full page is cut off, says so, and can still be told");
 }
 
-Pages Captured(std::initializer_list<CoopSectorTerrain> tiles, std::initializer_list<CoopSectorCloud> clouds)
+Pages Captured(const CoopSectorWorld& world, std::initializer_list<CoopSectorTerrain> tiles,
+	std::initializer_list<CoopSectorCloud> clouds)
 {
-	CoopSectorPageBuilder builder;
+	CoopSectorPageBuilder builder(world);
 	for (const auto& tile : tiles) builder.add(tile);
 	for (const auto& cloud : clouds) builder.add(cloud);
 	return builder.finish();
 }
 
-// What a player with this connection is sent, one page after the other.
-std::vector<CoopSectorPage> Sent(const CoopSectorPictureLedger& ledger, std::uint64_t& have)
+// One player: the server's book for them, their own copy, and what they draw.
+struct Reader
 {
-	std::vector<CoopSectorPage> pages;
-	while (const auto* next = ledger.next(have))
-	{
-		CoopSectorPage page;
-		CHECK(DecodeCoopSectorPage(next->bytes.data(), next->bytes.size(), page) && page.revision > have,
-			"every page is sendable, and newer than the one before");
-		have = next->page.revision;
-		pages.push_back(std::move(page));
-	}
-	return pages;
-}
+	CoopBookPublisher book;
+	CoopBookStore copy;
+	CoopSectorPicture picture;
+	TransportPeer line;
 
-void LedgerAndStore()
+	explicit Reader(std::uint64_t connection) { line.value = connection; }
+	// Sends up to so many pages and says how many went.
+	unsigned take(const CoopSectorPictureBytes& told, unsigned most = 1000)
+	{
+		unsigned pages = 0;
+		told.write(book);
+		for (unsigned frame = 0; frame < 100; ++frame)
+			book.flush(line, Epoch, [&](const std::uint8_t* bytes, std::size_t size) {
+				if (pages == most) return false;
+				++pages;
+				CHECK(copy.receive(bytes, size, Epoch), "the client takes every page");
+				return true;
+			});
+		return pages;
+	}
+	bool same(const Reader& other) const
+	{
+		if (picture.pages().size() != other.picture.pages().size()) return false;
+		for (const auto& [key, page] : picture.pages())
+		{
+			const auto theirs = other.picture.pages().find(key);
+			if (theirs == other.picture.pages().end() || Written(page) != Written(theirs->second)) return false;
+		}
+		return true;
+	}
+};
+
+void Book()
 {
-	CoopSectorPictureLedger ledger;
-	CoopSectorPictureStore store, late;
-	CHECK(!ledger.observe(Drassen(), {}) && ledger.beginSession(7) && !ledger.beginSession(8), "one session");
-	const auto take = [](CoopSectorPictureStore& to, std::vector<CoopSectorPage> pages) {
-		bool all = true;
-		for (CoopSectorPage& page : pages) all = all && to.accept(std::move(page)) == CoopSectorPictureStore::Result::Accepted;
-		return all;
-	};
-	std::uint64_t have = 0;
-	CHECK(ledger.observe(Drassen(), {}) && !ledger.next(0) && ledger.revision() == 0,
-		"nothing changed since the map file: nothing to send");
-	CHECK(ledger.observe(Drassen(), Captured({BlownWall(1, 1), BlownWall(100, 1)}, {{1, 1, 1, false, false}})) &&
-		ledger.revision() == 3, "three pages");
-	CHECK(take(store, Sent(ledger, have)) && store.pages().size() == 3 && store.boundTo(7, Drassen()) &&
-		!store.boundTo(8, Drassen()) && !store.boundTo(7, Drassen(5)) && !store.boundTo(7, {}), "the pages of this world");
-	const std::uint64_t serial = store.serial();
-	CHECK(ledger.observe(Drassen(), Captured({BlownWall(1, 1), BlownWall(100, 1)}, {{1, 1, 1, false, false}})) &&
-		ledger.revision() == 3 && !ledger.next(have), "the same again is not sent again");
+	const auto told = std::make_unique<CoopSectorPictureBytes>();
+	const auto ann = std::make_unique<Reader>(1), bob = std::make_unique<Reader>(2);
+	CHECK(!told->set({}, {}) && !told->world().generation && ann->take(*told) == 0 && !ann->picture.read(ann->copy, Drassen()),
+		"no world, no page");
+	CHECK(told->set(Drassen(), {}) && ann->take(*told) == 1 && ann->picture.read(ann->copy, Drassen()) &&
+		ann->picture.pages().empty() && ann->picture.serial() == 1,
+		"of a sector that is as its map file says only the world is told");
+	CHECK(told->set(Drassen(), Captured(Drassen(), {BlownWall(1, 1), BlownWall(100, 1)}, {{1, 1, 1, false, false}})) &&
+		ann->take(*told) == 3 && ann->picture.read(ann->copy, Drassen()) && ann->picture.pages().size() == 3 &&
+		ann->picture.serial() == 2 && !ann->picture.leftOut(), "three pages");
+	CHECK(ann->picture.read(ann->copy, Drassen()) && ann->picture.serial() == 2 && ann->take(*told) == 0,
+		"the same again is neither sent nor drawn again");
+	CHECK(!ann->picture.read(ann->copy, Drassen(5)) && ann->picture.serial() == 2, "it is no picture of another world");
 
 	// The cloud is gone, and a second wall fell in the first block.
-	CHECK(ledger.observe(Drassen(), Captured({BlownWall(1, 1), BlownWall(2, 1), BlownWall(100, 1)}, {})) &&
-		ledger.revision() == 5, "two pages changed");
-	std::vector<CoopSectorPage> news = Sent(ledger, have);
-	CHECK(news.size() == 2 && news[0].terrain.size() == 2 && news[1].key.kind == Kind::Clouds && !news[1].count(),
-		"only what changed, and an empty page for what is gone");
-	CHECK(take(store, news) && store.pages().size() == 3 && store.serial() == serial + 2 &&
-		store.pages().at({Kind::Clouds, 0, 0}).clouds.empty() && store.pages().at({Kind::Terrain, 0, 0}).terrain.size() == 2 &&
-		store.pages().at({Kind::Terrain, 3, 0}).revision == 2, "the page that did not change stays");
-	CHECK(ledger.observe(Drassen(), Captured({BlownWall(1, 1), BlownWall(2, 1), BlownWall(100, 1)}, {})) && ledger.revision() == 5,
-		"an empty page is told once");
+	CHECK(told->set(Drassen(), Captured(Drassen(), {BlownWall(1, 1), BlownWall(2, 1), BlownWall(100, 1)}, {})) &&
+		ann->take(*told) == 2 && ann->picture.read(ann->copy, Drassen()) && ann->picture.pages().size() == 2 &&
+		ann->picture.pages().at(Key(Kind::Terrain, 0, 0)).terrain.size() == 2 &&
+		ann->picture.pages().at(Key(Kind::Terrain, 3, 0)).terrain.size() == 1, "only what changed is sent");
 
-	// Somebody who comes late gets the same picture.
-	std::uint64_t nothing = 0;
-	CHECK(take(late, Sent(ledger, nothing)) && late.pages().size() == store.pages().size() && nothing == have,
-		"a player who joins late has every page");
-	bool same = true;
-	for (const auto& [key, page] : store.pages())
-	{
-		std::vector<std::uint8_t> mine, theirs;
-		same = same && EncodeCoopSectorPage(page, mine) && EncodeCoopSectorPage(late.pages().at(key), theirs) && mine == theirs;
-	}
-	CHECK(same, "and sees the same sector");
-	// The server took the player off its list and begins again.
-	nothing = 0;
-	bool ignored = true;
-	for (CoopSectorPage& page : Sent(ledger, nothing))
-		ignored = ignored && store.accept(std::move(page)) == CoopSectorPictureStore::Result::Ignored;
-	CHECK(ignored && store.serial() == serial + 2, "pages a client has already change nothing");
+	// Somebody who comes late gets the same picture, and draws nothing before it is whole.
+	CHECK(bob->take(*told, 2) == 2 && !bob->picture.read(bob->copy, Drassen()), "two pages of three are no picture");
+	CHECK(bob->take(*told) == 1 && bob->picture.read(bob->copy, Drassen()) && bob->same(*ann),
+		"a player who joins late sees the same sector");
+	// The connection breaks and comes back.
+	bob->copy.disconnected();
+	CHECK(!bob->picture.read(bob->copy, Drassen()) && bob->picture.pages().size() == 2, "without a line the old picture stays");
+	bob->line.value = 3;
+	CHECK(bob->take(*told) == 3 && bob->picture.read(bob->copy, Drassen()) && bob->same(*ann) && bob->picture.serial() == 2,
+		"and all of it comes again");
 
-	CoopSectorPage old = store.pages().at({Kind::Terrain, 0, 0});
-	old.revision = 1;
-	CHECK(store.accept(CoopSectorPage(old)) == CoopSectorPictureStore::Result::Invalid, "a page never goes back");
-	old.sessionEpoch = 8; old.revision = 99;
-	CHECK(store.accept(CoopSectorPage(old)) == CoopSectorPictureStore::Result::Invalid, "a page of another session");
+	// A page the client cannot read is left out, and the rest is drawn.
+	CHECK(ann->book.write(CoopBookChapter::SectorCorpses, 0, {1, 2, 3}), "nonsense");
+	ann->book.flush(ann->line, Epoch, [&](const std::uint8_t* bytes, std::size_t size) {
+		return ann->copy.receive(bytes, size, Epoch); });
+	CHECK(ann->picture.read(ann->copy, Drassen()) && ann->picture.leftOut() == 1 && ann->picture.pages().size() == 2,
+		"a page that makes no sense is left out");
 
 	// Another sector: the pages of the first are of no use to anybody.
-	CHECK(ledger.observe(Drassen(5), Captured({}, {{9, 9, 2, false, false}})) && ledger.pages() == 1 && ledger.revision() == 6,
-		"a new world starts with its own pages");
-	CHECK(take(store, Sent(ledger, have)) && store.pages().size() == 1 && store.boundTo(7, Drassen(5)) && have == 6,
-		"and so does the client");
-	old = Page(Kind::Terrain, 0, 0); old.revision = 7;
-	CHECK(store.accept(CoopSectorPage(old)) == CoopSectorPictureStore::Result::Ignored && store.pages().size() == 1,
-		"a page of the sector before");
-	CHECK(ledger.observe(Drassen(6), {}) && !ledger.next(0), "a sector as its map file says needs no page");
-	store.clear();
-	CHECK(store.pages().empty() && !store.boundTo(7, Drassen(5)), "a client that starts again has nothing");
-	ledger.clear();
-	CHECK(!ledger.next(0) && ledger.beginSession(9), "the next session");
+	CHECK(told->set(Drassen(5), Captured(Drassen(5), {}, {{9, 9, 2, false, false}})) && ann->take(*told, 3) == 3 &&
+		!ann->picture.read(ann->copy, Drassen(5)), "a new world is told as a whole");
+	CHECK(ann->take(*told) == 2 && ann->picture.read(ann->copy, Drassen(5)) && ann->picture.pages().size() == 1 &&
+		ann->picture.world() == Drassen(5) && !ann->picture.leftOut(), "and drawn as one");
+	const Pages foreign = Captured(Drassen(4), {}, {{9, 9, 2, false, false}});
+	CHECK(!told->set(Drassen(5), foreign) && told->world() == Drassen(5) && ann->take(*told) == 0,
+		"a page of the sector before is not told, and what was told stays");
+
+	CoopSectorPictureBytes::takeAway(ann->book);
+	ann->book.flush(ann->line, Epoch, [&](const std::uint8_t* bytes, std::size_t size) {
+		return ann->copy.receive(bytes, size, Epoch); });
+	CHECK(!ann->picture.read(ann->copy, Drassen(5)), "on the map there is no sector to look at");
 }
 }
 
@@ -291,7 +330,7 @@ int main()
 	Codec();
 	Validation();
 	Builder();
-	LedgerAndStore();
+	Book();
 	if (failures) return 1;
 	std::printf("co-op sector picture tests passed\n");
 	return 0;

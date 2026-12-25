@@ -104,7 +104,7 @@ public:
 		calls.emplace_back("lamps " + std::to_string(lamps.count));
 		return lampsSucceed;
 	}
-	bool synchronizeSectorPicture(const CoopSession::CoopSectorPictureStore& picture,
+	bool synchronizeSectorPicture(const CoopSession::CoopSectorPicture& picture,
 		const TacticalWorldSnapshot&) noexcept override
 	{
 		calls.emplace_back("picture " + std::to_string(picture.pages().size()));
@@ -203,16 +203,25 @@ void TestSectorPictureFollowsTheServer()
 	lamps->revision = 2; lamps->count = 3;
 	CoopSession::CoopRevealedRooms rooms;
 	rooms.revision = 2; rooms.count = 1; rooms.rooms[0] = 5;
-	CoopSession::CoopSectorPictureStore picture;
-	const auto page = [&](std::uint64_t revision, std::uint8_t block, std::uint8_t cloud) {
-		CoopSession::CoopSectorPage told;
-		told.sessionEpoch = 1; told.revision = revision; told.world.generation = 4;
-		told.world.x = 9; told.world.y = 1; told.world.columns = 160; told.world.rows = 160;
-		told.key = {CoopSession::CoopSectorPageKind::Clouds, block, 0};
-		told.clouds.push_back({static_cast<std::uint16_t>(block * CoopSession::CoopSectorBlockSide), 0, cloud, false, false});
-		return picture.accept(std::move(told)) == CoopSession::CoopSectorPictureStore::Result::Accepted;
+	CoopSession::CoopSectorWorld world;
+	world.generation = 4; world.x = 9; world.y = 1; world.columns = world.rows = 160;
+	CoopSession::CoopSectorPictureBytes server;
+	CoopSession::CoopBookPublisher book;
+	CoopSession::CoopBookStore copy;
+	CoopSession::CoopSectorPicture picture;
+	CoopSession::TransportPeer line;
+	line.value = 3;
+	// Two clouds in two blocks, the first of this kind, as the book brings them.
+	const auto clouds = [&](std::uint8_t first) {
+		CoopSession::CoopSectorPageBuilder pages(world);
+		pages.add(CoopSession::CoopSectorCloud{0, 0, first, false, false});
+		pages.add(CoopSession::CoopSectorCloud{40, 0, 1, false, false});
+		if (!server.set(world, pages.finish())) return false;
+		server.write(book);
+		book.flush(line, 1, [&](const std::uint8_t* bytes, std::size_t size) { return copy.receive(bytes, size, 1); });
+		return picture.read(copy, world);
 	};
-	CHECK(page(1, 0, 1) && page(2, 1, 1), "two pages of clouds");
+	CHECK(clouds(1) && picture.pages().size() == 2, "two pages of clouds");
 	FullEngineCoopClientPresentationWorldHost host;
 	FakeAdapter adapter;
 	auto commit = Commit(first, &firstPlan, 3);
@@ -222,7 +231,7 @@ void TestSectorPictureFollowsTheServer()
 		"a new world gets its picture between its rooms and its light");
 	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
 		adapter.calls.size() == 6, "the same pages are not drawn again");
-	CHECK(page(3, 0, 2) && host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+	CHECK(clouds(2) && host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
 		adapter.calls.size() == 7 && adapter.calls.back() == "picture 2" && host.readiness().ready(),
 		"a changed page is drawn between two snapshots");
 	auto replaced = Commit(next, &nextPlan, 1);
@@ -231,7 +240,7 @@ void TestSectorPictureFollowsTheServer()
 	CHECK(host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
 		adapter.calls.back() == "picture 2", "a world that is loaded again gets the whole picture again");
 	adapter.pictureSucceeds = false;
-	CHECK(page(4, 0, 3) &&
+	CHECK(clouds(3) &&
 		host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::StaticGeometryFailure &&
 		adapter.calls.back() == "teardown" && !host.readiness().ready(), "a failure takes the world down");
 }
