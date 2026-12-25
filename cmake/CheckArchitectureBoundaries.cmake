@@ -10553,6 +10553,55 @@ require_ordered_fragments(coop_book_server_source
   "mayRun ? row->run(view, order) : MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
   "reader->orders.answer(order, std::move(answer));")
 
+# Stock's boxes on the strategic map (Multiplayer/CoopMapBoxes.h). The first answer
+# counts, a late one changes nothing, and nothing on the server waits for a box.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapBoxes.cpp" coop_map_boxes_server_source)
+strip_cxx_comments(coop_map_boxes_server_source coop_map_boxes_server_code)
+require_ordered_fragments(coop_map_boxes_server_code
+  "The server must take one answer to a map box, from whoever may give it, and never let time run under a battle"
+  "return DedicatedCoopArrivalDecisionPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending();"
+  "bool AskDedicatedCoopLeavingGear(TacticalActor* merc) noexcept"
+  "if (!Serving() || IsJa2TacticalWorldLoaded() || !merc) return false;"
+  "CoopBookAnswer AnswerDedicatedCoopUpdateBox("
+  "if (state.updates.empty() || state.updates.front().box.number != number) return MakeCoopBookAnswer(CoopBookOutcome::Applied);"
+  "if (!goOn || !state.updates.empty() || view.playerPaused || Busy()) return MakeCoopBookAnswer(CoopBookOutcome::Applied);"
+  "if (TrySetWorldlessStrategicTimeCompression(resume) == FALSE)"
+  "CoopBookAnswer AnswerDedicatedCoopLeavingGear("
+  "if (Busy()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "if (found == state.gear.end() || !AskedOf(*found, view)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "if (dropOff && place != now.dropOff) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "state.gear.erase(found);"
+  "DismissDedicatedCoopMerc(row.merc,")
+file(READ "${SOURCE_ROOT}/Strategic/Merc Contract.cpp" coop_map_boxes_contract_source)
+require_ordered_fragments(coop_map_boxes_contract_source
+  "A merc who leaves on the map must have their owner asked about the gear, in stock's own words"
+  "if (AskDedicatedCoopLeavingGear(pSoldier))"
+  "if ( TakeDedicatedCoopLeavingGearWords( sString, gzUserDefinedButton1, fInSector ? NULL : gzUserDefinedButton2 ) )")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_map_boxes_screen_source)
+strip_cxx_comments(coop_map_boxes_screen_source coop_map_boxes_screen_code)
+require_ordered_fragments(coop_map_boxes_screen_code
+  "The co-op Screen must give the map's boxes the input before the map and draw them after it, and ask about the gear before a dismissal"
+  "if (HoldCoopClientMapBattle(MapBattleShown ? campaign->arrival.decision : 0,"
+  "RenderCoopClientMapMarks(marks);"
+  "if (CoopClientMapBattleGrowing()) return kind != KEY_UP;"
+  "if (choice.dismiss && CoopClientMapState()) return AskCoopClientDismissal(choice.merc);"
+  "RenderFullEngineCoopClientMapPaused("
+  "RenderMapBoxes(!MapShown ? CoopClientBoxPlace::None"
+  "FollowCoopClientMapBoxes();"
+  "if (HandleCoopClientMapBoxInput(event)) continue;"
+  "if (HandleMapReinforcementInput(")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientMapBoxes.cpp" coop_map_boxes_client_source)
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientMapBoxState.h" coop_map_boxes_state_source)
+foreach(coop_map_boxes_forbidden IN ITEMS
+    "Text.h" "GetJa2SoldierRepository" "TrySetWorldlessStrategicTimeCompression" "StrategicMap[" "gMercProfiles")
+  foreach(coop_map_boxes_client_part IN ITEMS coop_map_boxes_client_source coop_map_boxes_state_source)
+    string(FIND "${${coop_map_boxes_client_part}}" "${coop_map_boxes_forbidden}" coop_map_boxes_position)
+    if(NOT coop_map_boxes_position EQUAL -1)
+      message(FATAL_ERROR "The client's map boxes show the server's pages in the Screen's words; found '${coop_map_boxes_forbidden}'")
+    endif()
+  endforeach()
+endforeach()
+
 # The lamps that burn light the clients' drawn world. The server only reads
 # stock's light sprites; the client draws exactly the lamps of the list with
 # stock's own light code and never decides which lamp burns or what time it is.

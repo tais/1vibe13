@@ -1,3 +1,4 @@
+#include <Ja2/CoopClientMapBoxes.h>
 #include <Ja2/FullEngineCoopClientController.h>
 #include <Ja2/FullEngineCoopClientCursorDecoration.h>
 #include <Ja2/FullEngineCoopClientCursorPolicy.h>
@@ -52,6 +53,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -2141,7 +2143,9 @@ void PrintMapBattle() noexcept
 {
 	namespace Battle = FullEngineCoopClientMapBattle;
 	const FullEngineCoopClientMapBattleDrawn& drawn = GetFullEngineCoopClientMapBattleDrawn();
-	std::printf(",\"battle\":{\"shown\":%s,\"frames\":%llu,\"header_colour\":%u", drawn.shown ? "true" : "false",
+	// While the panel grows out of its sector it takes no input yet.
+	std::printf(",\"battle\":{\"shown\":%s,\"frames\":%llu,\"header_colour\":%u",
+		drawn.shown && !CoopClientMapBattleGrowing() ? "true" : "false",
 		static_cast<unsigned long long>(drawn.frames), unsigned(drawn.headerColour));
 	PrintMapBattleText(",\"header\":", drawn.header.data());
 	PrintMapBattleText(",\"sector\":", drawn.sector.data());
@@ -2167,6 +2171,71 @@ void PrintMapBattle() noexcept
 		std::printf("],\"rect\":[%d,%d,%d,%d]}", static_cast<int>(panel.x), static_cast<int>(panel.y),
 			static_cast<int>(panel.width), static_cast<int>(panel.height));
 	else std::printf("],\"rect\":null}");
+}
+
+// MAP_BOXES [HOLD|ANSWER]: the boxes of the shared book (Ja2/CoopClientMapBoxes.h) as the
+// last frame drew them, and how many this client has answered. A probe that is not about
+// them would stand still behind one, so the test client answers by itself: OK, the gear
+// stays where the merc is, time stays stopped, and a contract menu that opened by itself
+// closes. HOLD leaves them to the probe.
+bool MapBoxesHeld = false;
+std::uint64_t MapBoxesAnswered = 0;
+std::wstring LastMapBoxText;
+TacticalEntityId ClosedContractEnd;
+
+void ReplyMapBoxes(std::uint64_t request) noexcept
+{
+	const CoopClientMapBoxesDrawn& drawn = GetCoopClientMapBoxesDrawn();
+	std::printf("%s{\"request\":%llu,\"kind\":\"map_boxes\",\"held\":%s,\"box\":%u,\"number\":%u,\"mercs\":%u", ReplyPrefix,
+		static_cast<unsigned long long>(request), MapBoxesHeld ? "true" : "false", unsigned(drawn.kind), unsigned(drawn.number),
+		unsigned(drawn.mercs));
+	PrintMapBattleText(",\"text\":", drawn.text.c_str());
+	std::printf(",\"buttons\":[");
+	for (std::size_t index = 0; index < drawn.buttons && index < drawn.button.size(); ++index)
+		std::printf("%s[%d,%d,%d,%d]", index ? "," : "", static_cast<int>(drawn.button[index].x), static_cast<int>(drawn.button[index].y),
+			static_cast<int>(drawn.button[index].width), static_cast<int>(drawn.button[index].height));
+	std::printf("],\"flashing\":[%u,%u],\"retreat\":[%u,%u,%u,%u]", unsigned(drawn.flashing.x), unsigned(drawn.flashing.y),
+		unsigned(drawn.retreat[0]), unsigned(drawn.retreat[1]), unsigned(drawn.retreat[2]), unsigned(drawn.retreat[3]));
+	PrintMapBattleText(",\"help\":", drawn.help.c_str());
+	std::printf(",\"contract_end\":[%u,%u],\"answered\":%llu", unsigned(drawn.contractEnd.slot),
+		unsigned(drawn.contractEnd.incarnation), static_cast<unsigned long long>(MapBoxesAnswered));
+	PrintMapBattleText(",\"last_text\":", LastMapBoxText.c_str());
+	std::printf("}");
+	FlushReply();
+}
+
+// After the frame's commands, and only on an idle input queue: no command's own click or key is disturbed.
+void AnswerMapBoxes() noexcept
+{
+	using Kind = CoopClientMapBoxesDrawn::Kind;
+	if (MapBoxesHeld || GetInputQueueStatistics().queued) return;
+	const CoopClientMapBoxesDrawn& drawn = GetCoopClientMapBoxesDrawn();
+	if (drawn.kind == Kind::None)
+	{
+		const FullEngineCoopClientMapContract* const contract = GetFullEngineCoopClientMapContract();
+		if (contract == nullptr || contract->state() != FullEngineCoopClientMapContract::State::Menu || !drawn.contractEnd.valid() ||
+			contract->merc() != drawn.contractEnd || ClosedContractEnd == drawn.contractEnd) return;
+		ClosedContractEnd = drawn.contractEnd;
+		QueueEvent(KEY_DOWN, ESC, 0);
+		QueueEvent(KEY_UP, ESC, 0);
+		return;
+	}
+	if (drawn.kind == Kind::Gear && drawn.buttons == 2)
+	{
+		const auto& button = drawn.button[0];
+		const UINT32 position = (static_cast<UINT32>(button.y + button.height / 2) << 16) |
+			static_cast<UINT32>(button.x + button.width / 2);
+		QueueEvent(LEFT_BUTTON_DOWN, 0, position);
+		QueueEvent(LEFT_BUTTON_UP, 0, position);
+	}
+	else
+	{
+		const UINT32 key = drawn.kind == Kind::Update ? ESC : ENTER;
+		QueueEvent(KEY_DOWN, key, 0);
+		QueueEvent(KEY_UP, key, 0);
+	}
+	++MapBoxesAnswered;
+	LastMapBoxText = drawn.text;
 }
 
 // The MAP reply's contract menu (S2b): the model's state and merc, and what
@@ -2448,11 +2517,13 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 // route plot), and stock's merc and line keys (S5b): LEFT, RIGHT (the
 // previous and next merc), UP, DOWN (the message list by a line), PGUP and
 // PGDN (the first and last merc), and the filter keys (S6a) T, W, M, Z, A
-// and I (queued lower case, as stock binds them).
+// and I (queued lower case, as stock binds them), and ENTER for a box's OK.
+// Over the pre-battle panel A, E and R are its buttons.
 void ReplyMapKey(std::uint64_t request, std::string_view name) noexcept
 {
 	const std::pair<std::string_view, UINT32> keys[] = {{"SPACE", SPACE}, {"PLUS", '+'}, {"EQUALS", '='},
 		{"MINUS", '-'}, {"UNDERSCORE", '_'}, {"PAUSE", PAUSE}, {"HOME", HOME}, {"END", END}, {"ESC", ESC},
+		{"ENTER", ENTER}, {"E", 'e'}, {"R", 'r'},
 		{"SHIFT_PGUP", SHIFT_PGUP}, {"SHIFT_PGDN", SHIFT_PGDN}, {"LEFT", LEFTARROW}, {"RIGHT", RIGHTARROW},
 		{"UP", UPARROW}, {"DOWN", DNARROW}, {"PGUP", PGUP}, {"PGDN", PGDN}, {"T", 't'}, {"W", 'w'},
 		{"M", 'm'}, {"Z", 'z'}, {"A", 'a'}, {"I", 'i'}};
@@ -4372,9 +4443,12 @@ public:
 
 		unsigned commands = 0;
 		processLines(commands);
-		if (commands >= MaximumCommandsPerFrame || disabled_) return;
-		readInput();
-		processLines(commands);
+		if (commands < MaximumCommandsPerFrame && !disabled_)
+		{
+			readInput();
+			processLines(commands);
+		}
+		if (!disabled_) AnswerMapBoxes();
 	}
 
 private:
@@ -5040,6 +5114,18 @@ private:
 				cursor.next(token) && ParseInteger(token, values[2]) && cursor.exhausted();
 			if (!valid) ReplyError(request, "MAP_HOLD takes x, y, LEFT or RIGHT and a repeat count");
 			else ReplyMapHold(request, values[0], values[1], button == "RIGHT", values[2]);
+			return;
+		}
+		if (operation == "MAP_BOXES")
+		{
+			std::string_view token;
+			const bool word = cursor.next(token);
+			if (word && token != "HOLD" && token != "ANSWER") ReplyError(request, "MAP_BOXES takes HOLD, ANSWER or nothing");
+			else
+			{
+				if (word) MapBoxesHeld = token == "HOLD";
+				ReplyMapBoxes(request);
+			}
 			return;
 		}
 		if (operation == "MAP_KEY")

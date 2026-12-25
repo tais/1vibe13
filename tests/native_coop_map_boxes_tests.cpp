@@ -1,0 +1,469 @@
+// The co-op server's boxes on the strategic map (Ja2/DedicatedCoopMapBoxes.h) with real
+// mercs, groups and the real clock: what each player's pages say, who may answer, and what
+// an answer does. --dismiss sends real mercs home, in its own process.
+#include "DedicatedCoopMapBoxes.h"
+
+#include "Animation Data.h"
+#include "Assignments.h"
+#include "CampaignClockAdapter.h"
+#include "CampaignEventAdapter.h"
+#include "Campaign Types.h"
+#include "DedicatedCoopBattleNotice.h"
+#include "DedicatedCoopContract.h"
+#include "DedicatedServerOptions.h"
+#include "Dialogue Control.h"
+#include "Game Clock.h"
+#include "Game Event Hook.h"
+#include "GameContext.h"
+#include "GameSettings.h"
+#include "Map Screen Helicopter.h"
+#include "Map Screen Interface.h"
+#include "Map Screen Interface Map.h"
+#include "MemMan.h"
+#include "Merc Contract.h"
+#include "Overhead.h"
+#include "Quests.h"
+#include "SoldierRepository.h"
+#include "Soldier Profile.h"
+#include "Soldier Profile Constants.h"
+#include "Squads.h"
+#include "Strategic Movement.h"
+#include "TacticalActor.h"
+#include "TacticalActorEmploymentTypes.h"
+#include "TacticalEntityHost.h"
+#include "TacticalWorldAdapter.h"
+#include "gameloop.h"
+#include "random.h"
+#include "screenids.h"
+#include "strategic.h"
+#include "strategicmap.h"
+#include "connect.h"
+
+#include <Engine/Core/SimulationRandom.h>
+#include <Multiplayer/CoopBookServer.h>
+#include <Multiplayer/CoopMapBoxes.h>
+#include <vfs/Core/vfs_init.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+int iWindowedMode = 1;
+BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
+BOOLEAN gfDedicatedServerProcessFailed = FALSE, gfDontUseDDBlits = FALSE;
+bool g_bUseXML_Structures = false;
+CHAR8 gzCommandLine[100] = {};
+void ShutdownWithErrorBox(const CHAR8* message)
+{ std::fprintf(stderr, "ShutdownWithErrorBox: %s\n", message ? message : ""); std::exit(1); }
+extern BOOLEAN fInMapMode;
+
+using namespace CoopSession;
+namespace
+{
+int failures = 0;
+#define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
+using Outcome = CoopBookOutcome;
+using Bytes = std::vector<std::uint8_t>;
+
+template<std::size_t N> void SetProfileName(CHAR16 (&name)[N], const CHAR16* text)
+{
+	std::size_t i = 0;
+	for (; text[i] && i + 1 < N; ++i) name[i] = text[i];
+	name[i] = 0;
+}
+
+TacticalActor& Merc(unsigned slot, const CHAR16* name, INT8 squad)
+{
+	auto& actor = *GetJa2SoldierRepository().resolve(slot);
+	actor.identity().id() = SoldierID{static_cast<UINT16>(slot)}; actor.identity().incarnation() = 101 + slot;
+	actor.identity().profile() = static_cast<UINT8>(21 + slot); actor.identity().bodyType() = REGMALE;
+	actor.roster().active() = TRUE; actor.roster().team() = OUR_TEAM; actor.roster().inSector() = FALSE;
+	actor.deployment().setSector(5, 3, 0); actor.deployment().groupId() = 0;
+	actor.vitals().health() = 60; actor.vitals().maximumHealth() = 80;
+	actor.vitals().breath() = actor.vitals().maximumBreath() = 100;
+	actor.statistics().experienceLevel() = 6; actor.statistics().strength() = 100;
+	actor.assignment().current() = actor.assignment().previous() = NO_ASSIGNMENT;
+	auto& profile = gMercProfiles[actor.identity().profile()];
+	SetProfileName(profile.zNickname, name);
+	profile.bSex = MALE; profile.Type = PROFILETYPE_AIM; profile.ubFaceIndex = static_cast<UINT8>(21 + slot);
+	profile.bLife = 60; profile.bLifeMax = 80;
+	SetProfileName(actor.identity().name(), name);
+	CHECK(AdoptJa2TacticalEntity(actor), "merc adopted");
+	CHECK(AddCharacterToSquad(&actor, squad) && actor.assignment().current() == squad, "merc joins a real squad");
+	return actor;
+}
+
+// The chapter as one player gets it on a new connection.
+struct Pages
+{
+	std::map<std::uint8_t, Bytes> page;
+	bool has(CoopMapBoxesPage number) const { return page.count(CoopMapBoxesPageNumber(number)) != 0; }
+	const Bytes& of(CoopMapBoxesPage number) const
+	{
+		static const Bytes none;
+		const auto found = page.find(CoopMapBoxesPageNumber(number));
+		return found == page.end() ? none : found->second;
+	}
+	std::vector<CoopMapNotice> notices() const
+	{
+		std::vector<CoopMapNotice> value;
+		CHECK(ReadCoopMapNotices(of(CoopMapBoxesPage::Notices), value), "the notices can be read");
+		return value;
+	}
+	CoopMapUpdateBox update() const
+	{
+		CoopMapUpdateBox value;
+		if (has(CoopMapBoxesPage::Update)) CHECK(ReadCoopMapUpdateBox(of(CoopMapBoxesPage::Update), value), "the update box can be read");
+		return value;
+	}
+	CoopMapGearQuestion gear() const
+	{
+		CoopMapGearQuestion value;
+		if (has(CoopMapBoxesPage::Gear)) CHECK(ReadCoopMapGearQuestion(of(CoopMapBoxesPage::Gear), value), "the gear question can be read");
+		return value;
+	}
+	CoopMapState map() const
+	{
+		CoopMapState value;
+		CHECK(ReadCoopMapState(of(CoopMapBoxesPage::Map), value), "the map's page can be read");
+		return value;
+	}
+};
+Pages PagesFor(const CoopBookView& view)
+{
+	CoopBookPublisher book;
+	WriteDedicatedCoopMapBoxes(view, book);
+	TransportPeer line;
+	line.value = 8;
+	Pages pages;
+	std::size_t before = 0;
+	do
+	{
+		before = pages.page.size();
+		book.flush(line, 7, [&](const std::uint8_t* bytes, std::size_t size) {
+			CoopBookPage page;
+			CHECK(DecodeCoopBookPage(bytes, size, page) && page.chapter == CoopBookChapter::MapBoxes, "a page of this chapter");
+			if (!page.bytes.empty()) pages.page[page.number] = page.bytes;
+			return true;
+		});
+	} while (pages.page.size() != before);
+	return pages;
+}
+
+CoopBookView Player(std::uint8_t number)
+{
+	CoopBookView view;
+	view.player[0] = number;
+	view.timeLeader = number == 1;
+	view.strategic = true;
+	return view;
+}
+
+template <class Write>
+CoopBookOrder Order(std::uint16_t kind, Write write)
+{
+	CoopBookWriter bytes;
+	write(bytes);
+	CoopBookOrder order;
+	order.kind = kind; order.sessionEpoch = 7; order.number = 1; order.bytes = bytes.bytes();
+	return order;
+}
+Outcome AnswerUpdate(const CoopBookView& view, std::uint32_t number, bool goOn)
+{
+	return AnswerDedicatedCoopUpdateBox(view, Order(CoopMapBoxesAnswerUpdate, [&](CoopBookWriter& write) { write.u32(number); write.flag(goOn); })).outcome;
+}
+Outcome Dismiss(const CoopBookView& view, TacticalEntityId merc)
+{
+	return AskDedicatedCoopDismissal(view, Order(CoopMapBoxesAskToDismiss, [&](CoopBookWriter& write) { WriteCoopMapMerc(write, merc); })).outcome;
+}
+Outcome AnswerGear(const CoopBookView& view, std::uint32_t question, const wchar_t* place)
+{
+	return AnswerDedicatedCoopLeavingGear(view, Order(CoopMapBoxesAnswerGear, [&](CoopBookWriter& write) { write.u32(question); write.text(place); })).outcome;
+}
+
+bool Running(UINT32 mode) { return IsTimeBeingCompressed() && giTimeCompressMode == static_cast<INT32>(mode) && !GamePaused(); }
+
+// Stock's update box: time stops, both players see it, and the first answer counts.
+void TestUpdateBox(TacticalActor& ivan, TacticalActor& ice)
+{
+	const CoopBookView leader = Player(1), other = Player(2);
+	const auto news = [&](std::int32_t reason) {
+		AddDedicatedCoopUpdateMerc(ivan);
+		AddDedicatedCoopUpdateMerc(ice);
+		ShowDedicatedCoopUpdateBox(reason);
+		StopTimeCompression();
+	};
+	CHECK(!PagesFor(leader).has(CoopMapBoxesPage::Update), "no box yet");
+	ShowDedicatedCoopUpdateBox(2);
+	CHECK(!PagesFor(leader).has(CoopMapBoxesPage::Update), "a box without mercs is none");
+	CHECK(TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_30MINS), "time runs");
+	news(2);
+	CHECK(!IsTimeBeingCompressed(), "time stands still for the news");
+	const CoopMapUpdateBox box = PagesFor(leader).update();
+	CHECK(box.number && box.reason == 2 && box.mercs.size() == 2 && box.mercs[0].name == L"Ivan" && box.mercs[1].name == L"Ice" &&
+		box.mercs[0].life == 60 && box.mercs[0].lifeMax == 80 && box.mercs[0].face == gMercProfiles[ivan.identity().profile()].ubFaceIndex,
+		"stock's reason, faces, names and bars");
+	CHECK(PagesFor(other).update().number == box.number && PagesFor(other).update().number == box.number,
+		"the other player sees the same box, also after coming back");
+	CoopBookView battlefield = Player(2);
+	battlefield.strategic = false;
+	CHECK(!PagesFor(battlefield).has(CoopMapBoxesPage::Update) && PagesFor(battlefield).has(CoopMapBoxesPage::Notices) &&
+		AnswerUpdate(battlefield, box.number, true) == Outcome::NotNow, "the box belongs to the map");
+	CHECK(AnswerDedicatedCoopUpdateBox(leader, Order(CoopMapBoxesAnswerUpdate, [](CoopBookWriter& write) { write.u8(1); })).outcome ==
+		Outcome::Invalid && AnswerUpdate(leader, box.number + 1, true) == Outcome::Applied && PagesFor(leader).update().number == box.number,
+		"an answer to nothing leaves the box");
+
+	// Both click in the same moment, once each way round.
+	CHECK(AnswerUpdate(other, box.number, true) == Outcome::Applied && Running(TIME_COMPRESS_30MINS), "Continue: time runs on as fast as before");
+	CHECK(AnswerUpdate(leader, box.number, false) == Outcome::Applied && Running(TIME_COMPRESS_30MINS), "the second answer comes too late");
+	CHECK(!PagesFor(leader).has(CoopMapBoxesPage::Update) && !PagesFor(other).has(CoopMapBoxesPage::Update), "and the box is gone for both");
+	news(4);
+	const std::uint32_t second = PagesFor(leader).update().number;
+	CHECK(second > box.number && AnswerUpdate(leader, second, false) == Outcome::Applied && !IsTimeBeingCompressed() &&
+		AnswerUpdate(other, second, true) == Outcome::Applied && !IsTimeBeingCompressed(), "Stop: time stays stopped, whatever comes after it");
+
+	// Two boxes: time waits for the last answer and keeps the first speed.
+	CHECK(TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_60MINS), "time runs again");
+	news(1); news(3);
+	const std::uint32_t first = PagesFor(leader).update().number;
+	CHECK(AnswerUpdate(leader, first, true) == Outcome::Applied && !IsTimeBeingCompressed() && PagesFor(leader).update().number == first + 1 &&
+		PagesFor(leader).update().reason == 3, "one box after the other");
+	CHECK(AnswerUpdate(leader, first + 1, true) == Outcome::Applied && Running(TIME_COMPRESS_60MINS), "then time runs");
+
+	news(2);
+	CoopBookView paused = Player(2);
+	paused.playerPaused = true;
+	CHECK(AnswerUpdate(paused, PagesFor(other).update().number, true) == Outcome::Applied && !IsTimeBeingCompressed(),
+		"Continue does not end the time leader's own pause");
+	news(2);
+	CHECK(TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_5MINS) && !PagesFor(leader).has(CoopMapBoxesPage::Update) &&
+		!PagesFor(other).has(CoopMapBoxesPage::Update), "letting time run answers the box too");
+	CHECK(TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0), "time stops");
+}
+
+void TestNotices()
+{
+	const CoopBookView view = Player(1);
+	CHECK(PagesFor(view).notices().empty() && PagesFor(view).has(CoopMapBoxesPage::Notices), "nothing told yet, and the page says so");
+	TellDedicatedCoopMapBox(L"The militia have left.", 13, 4);
+	TellDedicatedCoopMapBox(L"");
+	PointDedicatedCoopMapAt(13, 4);
+	PointDedicatedCoopMapAt(0, 0);
+	NoteDedicatedCoopSectorLossWords(13, 4, L"Enemy forces have just taken over Drassen.");
+	const auto notices = PagesFor(view).notices();
+	CHECK(notices.size() == 3 && notices[0].kind == CoopMapNoticeKind::Box && notices[0].text == L"The militia have left." && notices[0].x == 13 &&
+		notices[1].kind == CoopMapNoticeKind::Locator && notices[1].y == 4 && notices[2].kind == CoopMapNoticeKind::SectorLost &&
+		notices[0].number < notices[1].number && notices[1].number < notices[2].number, "each told once, in order");
+	CoopBookView battlefield = Player(2);
+	battlefield.strategic = false;
+	CHECK(PagesFor(battlefield).notices().size() == 3, "who fights is told as well");
+	const std::uint32_t newest = notices.back().number;
+	for (int i = 0; i < 20; ++i) TellDedicatedCoopMapBox(L"again");
+	CHECK(PagesFor(view).notices().size() == MaximumCoopMapNotices, "the page holds the last few");
+	ClearDedicatedCoopMapBoxes();
+	CHECK(PagesFor(view).notices().empty(), "another campaign has told nothing");
+	TellDedicatedCoopMapBox(L"new");
+	CHECK(PagesFor(view).notices().size() == 1 && PagesFor(view).notices()[0].number > newest + 19, "and its numbers go on");
+
+	DedicatedServerOptions single;
+	InstallDedicatedServerOptions(single);
+	TellDedicatedCoopMapBox(L"single player");
+	DedicatedServerOptions coop; coop.enabled = true; coop.mode = DedicatedServerMode::Coop;
+	InstallDedicatedServerOptions(coop);
+	CHECK(PagesFor(view).notices().size() == 1, "single player keeps its own boxes");
+	ClearDedicatedCoopMapBoxes();
+}
+
+// What the clicks on the map need, and where the squads came from.
+void TestMapPages(TacticalActor& ivan, TacticalActor& ice)
+{
+	const TacticalEntityId ivanId = GetJa2TacticalEntityId(ivan), iceId = GetJa2TacticalEntityId(ice);
+	CoopBookView view = Player(1);
+	gGameExternalOptions.fSleepDisplayFailNotification = TRUE;
+	CoopMapState map = PagesFor(view).map();
+	CHECK(map.everHired && map.ended.empty() && map.sleeper(ivanId) && map.sleeper(ivanId)->why == CoopMapSleepRefusal::NotTired,
+		"a fresh merc is not tired");
+	ivan.vitals().breath() = ivan.vitals().maximumBreath() = 50;
+	CHECK(!PagesFor(view).map().sleeper(ivanId) && PagesFor(view).map().sleeper(iceId), "a tired one may sleep");
+	ivan.vitals().breath() = ivan.vitals().maximumBreath() = 100;
+	gfAtLeastOneMercWasHired = FALSE;
+	CHECK(!PagesFor(view).map().everHired, "nobody hired yet");
+	gfAtLeastOneMercWasHired = TRUE;
+
+	ivan.employment().mercenaryType() = MERC_TYPE__AIM_MERC;
+	ivan.employment().endTime() = static_cast<INT32>(GetWorldTotalMin());
+	CHECK(PagesFor(view).map().ended == std::vector<TacticalEntityId>{ivanId}, "the contract is over");
+	view.others = {ivanId};
+	CHECK(PagesFor(view).map().ended.empty(), "the other player's merc is theirs to ask");
+	ivan.employment().endTime() = static_cast<INT32>(GetWorldTotalMin()) + 1440;
+	view.others.clear();
+	CHECK(PagesFor(view).map().ended.empty(), "a contract that runs is not over");
+
+	GROUP* const squad = GetGroup(ivan.deployment().groupId());
+	CHECK(squad != nullptr, "the squad has its group");
+	if (!squad) return;
+	const auto ways = [&] {
+		std::vector<CoopMapRetreat> value;
+		CHECK(ReadCoopMapRetreats(PagesFor(view).of(CoopMapBoxesPage::Battle), value), "the ways back can be read");
+		return value;
+	};
+	squad->ubSectorX = 5; squad->ubSectorY = 3; squad->ubSectorZ = 0; squad->ubPrevX = 5; squad->ubPrevY = 4;
+	CHECK(ways() == std::vector<CoopMapRetreat>{CoopMapRetreat{5, 3, 5, 4}}, "the squad would go back the way it came");
+	squad->fBetweenSectors = TRUE;
+	CHECK(ways().empty(), "not a squad on the road");
+	squad->fBetweenSectors = FALSE; squad->ubPrevX = squad->ubPrevY = 0;
+	CHECK(ways().empty(), "whoever landed came from nowhere");
+	squad->ubPrevX = 5; squad->ubPrevY = 4;
+}
+
+// Where the gear of a leaving merc goes: stock's words, asked of the right player.
+void TestGear(TacticalActor& ivan, TacticalActor& ice)
+{
+	const TacticalEntityId ivanId = GetJa2TacticalEntityId(ivan), iceId = GetJa2TacticalEntityId(ice);
+	auto& airport = StrategicMap[CALCULATE_STRATEGIC_INDEX(AIRPORT_X, AIRPORT_Y)];
+	CHAR16 drassen[50] = {}, omerta[50] = {}, here[50] = {};
+	GetShortSectorString(AIRPORT_X, AIRPORT_Y, drassen);
+	GetShortSectorString(OMERTA_LEAVE_EQUIP_SECTOR_X, OMERTA_LEAVE_EQUIP_SECTOR_Y, omerta);
+	GetShortSectorString(5, 3, here);
+	airport.fEnemyControlled = FALSE;
+	// Ivan is the second player's.
+	CoopBookView stranger = Player(1), owner = Player(2);
+	stranger.others = {ivanId};
+
+	LockPauseState(12); PauseGame();
+	CHECK(AskDedicatedCoopLeavingGear(&ivan) && !PauseStateLocked() && !IsTimeBeingCompressed() && ivan.roster().active(),
+		"stock waits for nothing: the merc stays and the clock is free");
+	CHECK(AskDedicatedCoopLeavingGear(&ivan), "asked again, it is one question");
+	const CoopMapGearQuestion asked = PagesFor(owner).gear();
+	CHECK(asked.question && asked.merc == ivanId && asked.choice() && asked.here == here && asked.dropOff == drassen &&
+		asked.text.find(L"Ivan") != std::wstring::npos, "stock's words and its two places");
+	CHECK(!PagesFor(stranger).has(CoopMapBoxesPage::Gear) && AnswerGear(stranger, asked.question, L"") == Outcome::Stale && ivan.roster().active(),
+		"not the other player's business");
+	CHECK(PagesFor(Player(1)).gear().question == asked.question, "unless the owner is away: then whoever is here answers");
+	CHECK(AnswerGear(owner, asked.question + 1, L"") == Outcome::Stale && AnswerGear(owner, asked.question, omerta) == Outcome::Stale &&
+		ivan.roster().active(), "another question, or a place that is not on the button");
+	airport.fEnemyControlled = TRUE;
+	CHECK(PagesFor(owner).gear().dropOff == omerta && AnswerGear(owner, asked.question, drassen) == Outcome::Stale && ivan.roster().active(),
+		"the army took the airfield meanwhile: the button now says Omerta, and the old click does not count");
+	airport.fEnemyControlled = FALSE;
+	CHECK(Dismiss(stranger, ivanId) == Outcome::Refused && Dismiss(owner, ivanId) == Outcome::Applied, "leaving already");
+	CoopBookView battlefield = owner;
+	battlefield.strategic = false;
+	CHECK(AnswerGear(battlefield, asked.question, L"") == Outcome::NotNow && !PagesFor(battlefield).has(CoopMapBoxesPage::Gear), "only on the map");
+
+	// A dismissal: whoever asked last gets the box.
+	const CoopBookView first = Player(1), second = Player(2);
+	CHECK(Dismiss(first, iceId) == Outcome::Applied && PagesFor(first).gear().merc == ivanId, "one box at a time");
+	ClearDedicatedCoopMapBoxes();
+	CHECK(Dismiss(first, iceId) == Outcome::Applied && PagesFor(first).gear().merc == iceId && !PagesFor(second).has(CoopMapBoxesPage::Gear),
+		"who asked is asked");
+	CHECK(Dismiss(second, iceId) == Outcome::Applied && !PagesFor(first).has(CoopMapBoxesPage::Gear) && PagesFor(second).gear().merc == iceId,
+		"the other player asks for the same merc");
+	CHECK(Dismiss(first, TacticalEntityId{40, 3}) == Outcome::Stale, "nobody there");
+
+	// A battle's news stands: nobody goes home in the middle of it.
+	{
+		DedicatedCoopBattleNoticeState notice;
+		CHECK(BindDedicatedCoopBattleNoticeState(notice) &&
+			PublishDedicatedCoopMilitiaBattleNotice(8, 9, DedicatedCoopBattleNoticeKind::MilitiaHeld, 1, 2) && DedicatedCoopBattleNoticePending(),
+			"the militia fought");
+		CHECK(Dismiss(second, ivanId) == Outcome::NotNow && AnswerGear(second, PagesFor(second).gear().question, L"") == Outcome::NotNow &&
+			ice.roster().active(), "wait for it");
+		UnbindDedicatedCoopBattleNoticeState(notice);
+	}
+	// Whoever dies or is captured meanwhile is no question any more.
+	const INT8 squad = ice.assignment().current();
+	ice.assignment().current() = ASSIGNMENT_POW;
+	CHECK(!PagesFor(second).has(CoopMapBoxesPage::Gear) && Dismiss(second, iceId) == Outcome::Stale, "the question goes with the merc");
+	ice.assignment().current() = squad;
+	CHECK(!PagesFor(second).has(CoopMapBoxesPage::Gear), "and does not come back");
+
+	NotifyJa2TacticalWorldLoaded(41);
+	CHECK(!AskDedicatedCoopLeavingGear(&ivan), "in a sector stock's own box is answered as before");
+	NotifyJa2TacticalWorldUnloaded();
+	ClearDedicatedCoopMapBoxes();
+	UnPauseGame();
+}
+
+// The answers with stock's real departure behind them.
+void TestDepartures(TacticalActor& ivan, TacticalActor& ice)
+{
+	const TacticalEntityId ivanId = GetJa2TacticalEntityId(ivan), iceId = GetJa2TacticalEntityId(ice);
+	auto& queue = GetJa2CampaignEventQueue();
+	StrategicMap[CALCULATE_STRATEGIC_INDEX(AIRPORT_X, AIRPORT_Y)].fEnemyControlled = FALSE;
+	CHAR16 drassen[50] = {};
+	GetShortSectorString(AIRPORT_X, AIRPORT_Y, drassen);
+	const CoopBookView first = Player(1), second = Player(2);
+	const auto drops = [&] {
+		unsigned count = 0;
+		for (const auto* event = queue.head(); event; event = event->next)
+			if (event->callbackId == EVENT_MERC_LEAVE_EQUIP_IN_DRASSEN) ++count;
+		return count;
+	};
+	CHECK(Dismiss(first, ivanId) == Outcome::Applied, "the player dismisses Ivan");
+	const std::uint32_t question = PagesFor(first).gear().question;
+	CHECK(question && ivan.roster().active() && AnswerGear(first, question, drassen) == Outcome::Applied, "his gear goes to the airfield");
+	CHECK(!ResolveJa2TacticalEntity(ivanId) && gMercProfiles[21].bMercStatus == MERC_RETURNING_HOME && drops() == 1,
+		"he is gone, and the gear arrives there later");
+	CHECK(AnswerGear(first, question, drassen) == Outcome::Stale && Dismiss(second, ivanId) == Outcome::Stale && drops() == 1, "once");
+	CHECK(!PagesFor(first).has(CoopMapBoxesPage::Gear), "nothing more to ask");
+
+	ice.deployment().leaveHistoryCode() = 0;
+	CHECK(AskDedicatedCoopLeavingGear(&ice) && AnswerGear(second, PagesFor(second).gear().question, L"") == Outcome::Applied &&
+		!ResolveJa2TacticalEntity(iceId) && drops() == 1, "Ice goes unasked, and the gear stays where he was");
+	CHECK(DialogueQueueIsEmpty() && !PauseStateLocked(), "nothing waits for a screen the server does not run");
+}
+}
+
+int main(int argc, char** argv)
+{
+	const bool dismiss = argc == 2 && std::strcmp(argv[1], "--dismiss") == 0;
+	if (argc > 2 || (argc == 2 && !dismiss)) return 2;
+	std::setvbuf(stdout, nullptr, _IONBF, 0);
+	CHECK(InstallGameSimulationRandom(20261225) == GameSimulationRandomInstallError::None, "native RNG installed");
+	auto& game = GetGameContext();
+	CHECK(game.beginInitialization() && game.advancePackagesTo(PackageBootstrapPhase::StartRuntime) && game.markRunning(),
+		"actual native fixture starts");
+	CHECK(InitializeMemoryManager(), "native allocator starts");
+	vfs_init::VfsConfig config;
+	auto* profile = new vfs_init::Profile();
+	profile->m_name = L"native-coop-map-boxes-fixture";
+	profile->m_root = vfs::Path(NATIVE_COOP_TRAVEL_FIXTURE_ROOT); profile->m_writable = false;
+	auto* location = new vfs_init::Location(); location->m_type = L"DIRECTORY";
+	profile->addLocation(location, true); config.addProfile(profile, true);
+	CHECK(vfs_init::initVirtualFileSystem(config, false), "test-owned Lua mounted without installed assets");
+	if (failures) return 1;
+	DedicatedServerOptions options; options.enabled = true; options.mode = DedicatedServerMode::Coop;
+	InstallDedicatedServerOptions(options);
+	GetJa2SoldierRepository().initializeSlots(); ResetJa2TacticalActorRosters();
+	is_networked = is_client = is_server = false;
+	[[maybe_unused]] auto screen = OverrideCurrentScreen(MAP_SCREEN);
+	fInMapMode = TRUE; gTacticalStatus.fDidGameJustStart = FALSE; gTacticalStatus.fEnemyInSector = FALSE;
+	gbPlayerNum = OUR_TEAM; gfAtLeastOneMercWasHired = TRUE;
+	gTacticalStatus.Team[OUR_TEAM].bFirstID = SoldierID{0}; gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{1};
+	gGameOptions.fNewTraitSystem = FALSE; gGameExternalOptions.fDisease = FALSE; gGameOptions.ubSquadSize = 6;
+	gGameExternalOptions.gfAllowReinforcements = FALSE;
+	gModSettings.ubAirportX = 13; gModSettings.ubAirportY = 2;
+	gModSettings.ubOmertaDropOffX = 9; gModSettings.ubOmertaDropOffY = 1; gModSettings.ubOmertaDropOffZ = 0;
+	RestoreJa2TacticalTurnState(0, OUR_TEAM, 0); RestoreJa2CampaignClock(111600, 111600);
+	SetJa2TacticalWorldSector(0, 0, -1); SetPendingNewScreen(NO_PENDING_SCREEN); gusSelectedSoldier = NOBODY;
+	SetSelectedDestChar(-1); UnLockPauseState(); PauseGame();
+	InitSquads();
+	TacticalActor& ivan = Merc(0, L"Ivan", FIRST_SQUAD);
+	TacticalActor& ice = Merc(1, L"Ice", FIRST_SQUAD);
+	if (failures) return 1;
+	if (dismiss) TestDepartures(ivan, ice);
+	else
+	{
+		TestNotices();
+		TestUpdateBox(ivan, ice);
+		TestMapPages(ivan, ice);
+		TestGear(ivan, ice);
+	}
+	RemoveAllGroups(); GetJa2CampaignEventQueue().clear();
+	std::puts(failures ? "native co-op map boxes: FAIL" : "native co-op map boxes: PASS");
+	return failures ? 1 : 0;
+}
