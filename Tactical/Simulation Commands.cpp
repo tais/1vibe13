@@ -5465,6 +5465,30 @@ bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,
 	return true;
 }
 
+bool PreviewTacticalHandItem(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
+	TacticalHandItemPreview& output) noexcept
+{
+	output = {};
+	if (!actor.valid() || grid < 0 || level < FIRST_LEVEL || level > SECOND_LEVEL || !IsJa2TacticalWorldLoaded())
+		return false;
+	// A preview never moves the campaign's random numbers.
+	ScopedReconstructionRandom privateRandom;
+	if (!privateRandom.active()) return false;
+	TacticalActor* const merc = ResolveLiveCommandActor(actor);
+	if (!merc || !gubWorldMovementCosts || !merc->roster().active() || !merc->roster().inSector() ||
+		merc->roster().team() != gbPlayerNum || merc->inventory().size() <= HANDPOS ||
+		TileIsOutOfBounds(merc->position().gridNo()) || TileIsOutOfBounds(grid) ||
+		merc->position().level() < FIRST_LEVEL || merc->position().level() > SECOND_LEVEL)
+		return true;
+	const HandItemUsePlan plan = PlanHandItemUse(*merc, grid, level);
+	output.computed = true;
+	output.useful = plan.result == HandItemUseResult::Ready || plan.result == HandItemUseResult::Walk ||
+		plan.result == HandItemUseResult::TooFewPoints;
+	output.actionPointCost = output.useful ? plan.cost : 0;
+	output.actionPointsAvailable = static_cast<std::int16_t>(std::max<INT32>(0, merc->actionPoints().current()));
+	return true;
+}
+
 bool PreviewAimedFirearmAttack(
 	TacticalEntityId actor,
 	TacticalEntityId target,

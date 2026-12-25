@@ -162,6 +162,18 @@ struct TacticalFirstAidPreview
 bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,
 	TacticalFirstAidPreview& output) noexcept;
 
+// Stock's cursor for the item in hand over a tile (UseHandItem): whether there
+// is anything to use it on, and the points the walk and the use take.
+struct TacticalHandItemPreview
+{
+	bool computed = false;
+	bool useful = false;
+	std::int16_t actionPointCost = 0;
+	std::int16_t actionPointsAvailable = 0;
+};
+bool PreviewTacticalHandItem(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
+	TacticalHandItemPreview& output) noexcept;
+
 struct AimedFirearmAttackPreview
 {
 	bool computed = false;

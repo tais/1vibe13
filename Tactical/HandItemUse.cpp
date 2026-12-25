@@ -115,6 +115,7 @@ void SettleReach(TacticalActor& merc, HandItemUsePlan& plan, HandItemReach reach
 	INT16 walk = 0;
 	plan.actionGrid = FindHandItemActionGrid(merc, grid, reach, vehicle, plan.direction, plan.usedGrid, walk);
 	const INT32 cost = points + walk;
+	if (!TileIsOutOfBounds(plan.actionGrid) && cost >= 0 && cost <= INT16_MAX) plan.cost = static_cast<INT16>(cost);
 	plan.result = TileIsOutOfBounds(plan.actionGrid) ? HandItemUseResult::NoPath
 		: cost < 0 || cost > INT16_MAX || !EnoughPoints(&merc, static_cast<INT16>(cost), 0, FALSE)
 			? HandItemUseResult::TooFewPoints
@@ -183,6 +184,7 @@ HandItemUsePlan PlanHandItemUse(TacticalActor& merc, INT32 grid, INT8 level) noe
 		if (HandItemWornOut(merc, hand)) return Stopped(plan, plan.kind, HandItemUseResult::Broken);
 		plan.actionGrid = merc.position().gridNo();
 		plan.usedGrid = grid;
+		plan.cost = APBPConstants[AP_CAMERA];
 		plan.result = !EnoughPoints(&merc, APBPConstants[AP_CAMERA], 0, FALSE) ? HandItemUseResult::TooFewPoints :
 			SoldierTo3DLocationLineOfSightTest(&merc, grid, level, 0, TRUE, CALC_FROM_WANTED_DIR, TRUE)
 				? HandItemUseResult::Ready : HandItemUseResult::Refused;
@@ -193,6 +195,7 @@ HandItemUsePlan PlanHandItemUse(TacticalActor& merc, INT32 grid, INT8 level) noe
 		plan.kind = HandItemUseKind::Remote;
 		if (HandItemWornOut(merc, hand)) return Stopped(plan, plan.kind, HandItemUseResult::Broken);
 		plan.question = BombBoxQuestion(hand);
+		plan.cost = APBPConstants[AP_USE_REMOTE];
 		plan.actionGrid = plan.usedGrid = merc.position().gridNo();
 		plan.result = plan.question == HandItemQuestion::None && item != REMOTETRIGGER ? HandItemUseResult::NothingThere :
 			!EnoughPoints(&merc, APBPConstants[AP_USE_REMOTE], 0, FALSE) ? HandItemUseResult::TooFewPoints :
@@ -203,7 +206,9 @@ HandItemUsePlan PlanHandItemUse(TacticalActor& merc, INT32 grid, INT8 level) noe
 	if (level != merc.position().level()) return plan;
 
 	TacticalActor* const person = SeenPersonAt(grid, level);
-	ROTTING_CORPSE* const corpse = GetCorpseAtGridNo(grid, level);
+	// A body the team has not come across is not there to them.
+	ROTTING_CORPSE* const lying = GetCorpseAtGridNo(grid, level);
+	ROTTING_CORPSE* const corpse = lying && lying->def.bVisible == 1 ? lying : nullptr;
 	const auto usable = [&](HandItemUseKind kind) noexcept {
 		plan.kind = kind;
 		if (!HandItemWornOut(merc, hand)) return true;
@@ -335,6 +340,7 @@ HandItemUsePlan PlanHandItemUse(TacticalActor& merc, INT32 grid, INT8 level) noe
 		plan.question = HandItemQuestion::CorpseUse;
 		INT16 cost = 0;
 		plan.actionGrid = FindMeleeActionGrid(merc, grid, true, plan.direction, plan.usedGrid, cost);
+		if (!TileIsOutOfBounds(plan.actionGrid)) plan.cost = cost;
 		plan.result = TileIsOutOfBounds(plan.actionGrid) ? HandItemUseResult::NoPath :
 			!EnoughPoints(&merc, cost, 0, FALSE) ? HandItemUseResult::TooFewPoints :
 			plan.actionGrid == merc.position().gridNo() ? HandItemUseResult::Ready : HandItemUseResult::Walk;

@@ -7010,7 +7010,7 @@ require_ordered_fragments(coop_move_preview_protocol_source
   "return value.target.valid() && value.shooter != value.target && value.destination == -1;"
   "case CoopTacticalPreviewKind::Move:"
   "return value.target == TacticalEntityId{} && value.destination >= 0;"
-  "if (value.kind == CoopTacticalPreviewKind::Move || value.kind == CoopTacticalPreviewKind::DoorMenu)"
+  "if (CoopTacticalPreviewNamesTile(value.kind))"
   "else if (!Zero(bytes + 44, 4)) return false;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_move_preview_screen_source)
 require_ordered_fragments(coop_move_preview_screen_source

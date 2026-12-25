@@ -166,7 +166,15 @@ enum class FullEngineCoopClientReceiptStockLine : std::uint8_t
 	None,
 	NotEnoughPoints,   // TacticalStr[NOT_ENOUGH_APS_STR]
 	NoStanceChange,    // TacticalStr[CANNOT_STANCE_CHANGE_STR], the merc's name
-	NoPath             // TacticalStr[NO_PATH], also for a walk to loot nobody can get beside
+	NoPath,            // TacticalStr[NO_PATH], also for a walk to loot nobody can get beside
+	// The item in hand (UseHandItem). Stock has words for the last three; for
+	// the others it only shows a grey cursor, so the Screen says them plainly.
+	HandItemNothingThere,
+	HandItemRefused,
+	HandItemBroken,
+	HandItemNoDetonator,   // TacticalStr[ARM_MESSAGE_NO_DETONATOR], in stock's OK box
+	HandItemAlreadyArmed,  // TacticalStr[ARM_MESSAGE_ALREADY_ARMED], in stock's OK box
+	HandItemNoBuilding     // New113Message[MSG113_CANNOT_BUILD]
 };
 
 struct FullEngineCoopClientReceiptLaneLine
@@ -183,12 +191,14 @@ struct FullEngineCoopClientReceiptLaneLine
 // puts its own refusals (ScreenMsg with MSG_UI_FEEDBACK). True, with the line
 // and its mark, for a receipt from the view's own session and world that is
 //   - Rejected for GameplayRejected, TurnMismatch, WrongTeam, ActorNotOwned,
-//     ActorUnavailable, NotEnoughPoints, NoStanceChange or NoPath, or
+//     ActorUnavailable, NotEnoughPoints, NoStanceChange, NoPath or one of the
+//     item in hand that asks nothing, or
 //   - Cancelled for NativeAttackInterrupted,
 // unless `shown` already marks it. False, with output untouched, for all
 // else: no receipt, an invalid or other-world receipt, Queued, Applied and
 // Discarded receipts, sync and server-internal reasons, DoorLocked (stock's
-// door menu answers it), an ended session, and a refusal already shown. The
+// door menu answers it), the questions about the item in hand (stock's boxes
+// answer them), an ended session, and a refusal already shown. The
 // words are the strip's (ReasonText); plainer ones come with the i18n tables.
 // `lootWalk` is the command of the last walk to loot (0 for none): refused by
 // the game itself, it means that nobody can stand where it is taken from.

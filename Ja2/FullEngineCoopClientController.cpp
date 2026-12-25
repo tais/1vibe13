@@ -225,7 +225,7 @@ void FullEngineCoopClientController::synchronize(
 				// A lost target ends the lock and keeps the cursor, as moving
 				// the cursor off it does in stock.
 				clearAttackLock();
-			if ((throwTargeting_ || aidTargeting_) && view.snapshot->epoch() != actionWorldEpoch_)
+			if ((throwTargeting_ || aidTargeting_ || useTargeting_) && view.snapshot->epoch() != actionWorldEpoch_)
 				cancelActionCursor();
 			if (selectingDoor_ && !exactDoorSelectionCurrent(view))
 				cancelDoorSelection();
@@ -491,6 +491,21 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::throwAt(
 	return request(view, CoopSession::ThrowItemTacticalIntent{grid, level});
 }
 
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::useHandItem(
+	const FullEngineCoopClientControllerView& view, std::int32_t grid, std::int8_t level,
+	HandItemQuestion question, std::uint8_t answer) const noexcept
+{
+	if (!actionsEnabled(view) || view.snapshot == nullptr || !view.snapshot->dimensions().contains(grid) ||
+		level < 0 || level > 1 || !IsHandItemAnswer(question, answer))
+		return {};
+	const TacticalActorSnapshot* const actor = view.snapshot->find(selectedActor_);
+	if (actor == nullptr || !actor->active || !actor->inSector || actor->life <= 0 ||
+		actor->loadout.primaryHand.item == 0)
+		return {};
+	return request(view, CoopSession::UseHandItemTacticalIntent{grid, level, actor->loadout.primaryHand.item,
+		question, answer});
+}
+
 void FullEngineCoopClientController::toggleReverse() noexcept
 {
 	if (enteringDestination_) reverse_ = !reverse_;
@@ -537,6 +552,7 @@ bool FullEngineCoopClientController::beginActionCursor(
 	}
 	throwTargeting_ = kind == ActionCursor::Throw;
 	aidTargeting_ = kind == ActionCursor::Aid;
+	useTargeting_ = kind == ActionCursor::Use;
 	actionWorldEpoch_ = view.snapshot->epoch();
 	return true;
 }
@@ -546,6 +562,7 @@ FullEngineCoopClientController::ActionCursor FullEngineCoopClientController::act
 	if (targetingAttack_) return meleeTargeting_ ? ActionCursor::Melee : ActionCursor::Fire;
 	if (throwTargeting_) return ActionCursor::Throw;
 	if (aidTargeting_) return ActionCursor::Aid;
+	if (useTargeting_) return ActionCursor::Use;
 	return ActionCursor::None;
 }
 
@@ -676,6 +693,7 @@ void FullEngineCoopClientController::cancelAttackTargeting() noexcept
 	// One action cursor at a time: every cancel ends the throw and aid ones too.
 	throwTargeting_ = false;
 	aidTargeting_ = false;
+	useTargeting_ = false;
 	actionWorldEpoch_ = 0;
 	actionByHover_ = false;
 }
@@ -699,7 +717,7 @@ bool FullEngineCoopClientController::doorReachable(
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::clickDoor(
 	const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) noexcept
 {
-	if (inventoryOpen_ || enteringDestination_ || targetingAttack_ || throwTargeting_ || aidTargeting_ ||
+	if (inventoryOpen_ || enteringDestination_ || targetingAttack_ || throwTargeting_ || aidTargeting_ || useTargeting_ ||
 		selectingDoor_ || selectingFirstAid_ || !doorReachable(view, baseGrid))
 		return {};
 	const TacticalDoorSnapshot* const door = view.snapshot->findDoor(baseGrid);
@@ -1081,6 +1099,13 @@ bool FullEngineCoopClientController::firstAidPosesSettled(
 	return medic != nullptr && patient != nullptr &&
 		(FirstAidIdlePose(*medic) || FirstAidKeptStride(*medic, columns)) &&
 		(FirstAidIdlePose(*patient) || FirstAidKeptStride(*patient, columns) || FirstAidFallenPose(*patient));
+}
+
+bool FullEngineCoopClientController::mercSettled(const FullEngineCoopClientControllerView& view) const noexcept
+{
+	if (view.snapshot == nullptr || !view.snapshot->dimensions().valid()) return false;
+	const TacticalActorSnapshot* const merc = view.snapshot->find(selectedActor_);
+	return merc != nullptr && (FirstAidIdlePose(*merc) || FirstAidKeptStride(*merc, view.snapshot->dimensions().columns));
 }
 
 FullEngineCoopClientIntentRequest

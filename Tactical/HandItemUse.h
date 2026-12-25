@@ -56,6 +56,7 @@ struct HandItemUsePlan
 	INT32 usedGrid = -1;    // the tile stock's begin function gets
 	INT8 level = 0;
 	UINT8 direction = 0;
+	INT16 cost = 0;         // the walk and the use, as stock's cursor adds them up
 };
 
 // What the merc's item in hand would do there. Changes nothing: the paths are
