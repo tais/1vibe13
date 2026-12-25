@@ -537,11 +537,12 @@ void EndTacticalBattleForEnemy()
 	//Clear this value so that profiled enemies can be added into battles in the future.
 	gfProfiledEnemyAdded = FALSE;
 
-	//Clear enemies in battle for all mobile groups in the sector.
+	//Clear enemies in battle for all mobile groups, also for one that has moved on
+	//while its men fought in the sector.
 	pGroup = gpGroupList;
 	while( pGroup )
 	{
-		if ( pGroup->usGroupTeam == ENEMY_TEAM && !pGroup->fVehicle && pGroup->ubSectorX == gWorldSectorX && pGroup->ubSectorY == gWorldSectorY )
+		if ( pGroup->usGroupTeam == ENEMY_TEAM && !pGroup->fVehicle && pGroup->pEnemyGroup )
 		{
 			pGroup->pEnemyGroup->ubTroopsInBattle = 0;
 			pGroup->pEnemyGroup->ubElitesInBattle = 0;

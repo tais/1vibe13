@@ -360,7 +360,7 @@ int main(int argc, char** argv)
 		if (fault == 4) attacker.ubGroupSize = 0;
 		if (fault == 5) attacker.ubGroupSize = 6;
 		if (fault == 6) enemies.ubNumTroops = 0;
-		if (fault == 7) enemies.ubTroopsInBattle = 1;
+		if (fault == 7) enemies.ubNumElites = 1;
 		if (fault == 8) attacker.fBetweenSectors = TRUE;
 		if (fault == 9) attacker.ubSectorX = 10;
 		if (fault == 10) defender.assignment().current() = IN_TRANSIT;
@@ -372,8 +372,10 @@ int main(int argc, char** argv)
 		attacker = exactAttacker; enemies = exactEnemies; defender.assignment().current() = 0;
 		members[1].actor = GetJa2TacticalEntityId(*repository.resolve(1));
 	}
+	// A patrol can have moved on during a battle, and keep the numbers of it.
+	enemies.ubTroopsInBattle = 2;
 	CHECK(PrepareDedicatedCoopArrivalBattle(pending.id, report) == Prepared::Prepared && state.preparedBattle() &&
-		IsHeadlessPreBattleActive() && !defender.assignment().isAsleep(), "native defensive battle prepares exactly once and wakes its defenders");
+		!enemies.ubTroopsInBattle && IsHeadlessPreBattleActive() && !defender.assignment().isAsleep(), "native defensive battle prepares exactly once and wakes its defenders");
 	if (!state.preparedBattle()) return 1;
 	CHECK(report.encounterCode == (invasion ? ENEMY_INVASION_CODE : ENEMY_ENCOUNTER_CODE) &&
 		report.involvedMercs == 2 && report.uninvolvedMercs == (pendingHire ? 1u : 0u) &&
