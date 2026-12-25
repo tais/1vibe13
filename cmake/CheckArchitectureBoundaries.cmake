@@ -5442,7 +5442,11 @@ require_ordered_fragments(coop_deep_water_route_source
   "return reject(TacticalMoveFailure::NonIdlePose);")
 require_ordered_fragments(coop_deep_water_readiness_source
   "A battle must be savable while somebody treads deep water"
-  "bool SteadyAnimation(UINT16 state) noexcept" "case DEEP_WATER_TRED:" "return true;")
+  "bool SteadyAnimation(UINT16 state) noexcept" "return TacticalActorConditions::loopsInPlace(state);")
+file(READ "${SOURCE_ROOT}/Tactical/TacticalActorConditions.cpp" coop_deep_water_conditions_source)
+require_ordered_fragments(coop_deep_water_conditions_source
+  "Treading deep water must count as a pose that repeats in place"
+  "bool loopsInPlace(std::uint16_t animation) noexcept" "case DEEP_WATER_TRED:" "return true;")
 require_ordered_fragments(coop_battle_save_pathai_source
   "Reachability marking must never consume the campaign stream"
   "struct PrivatePathSearchRandomScope"
@@ -9501,7 +9505,8 @@ require_ordered_fragments(coop_aid_walk_command_source
   "bool PrepareDedicatedCoopFirstAidApproach("
   "!FirstAidPairAdmissible(*medic, *patient) || CaptureFirstAidKitStateFingerprint(*medic) == 0)"
   "const INT32 actionGrid = FindFirstAidActionGrid(*medic, patient->position().gridNo(), direction, treated, walk);"
-  "WhoIsThere2(treated, patient->position().level()) != patient->identity().id())"
+  "WhoIsThere2(treated, patient->position().level()) != patient->identity().id() ||"
+  "Water(actionGrid, medic->position().level()))"
   "const INT32 cost = TacticalActorMedicalSession::beginActionPointCost(*medic) + walk;"
   "!EnoughPoints(medic, static_cast<INT16>(cost), 0, FALSE)) return false;"
   "output = MoveToGridCommand{actor, actionGrid,")
@@ -53237,7 +53242,7 @@ require_ordered_fragments(wall1_retreat "A group from nowhere moves in the inner
   "CalculateGroupRetreatSector( pGroup );" "RetreatGroupToPreviousSector( pGroup );" "return;" "//Calc time to get to next waypoint")
 file(READ "${SOURCE_ROOT}/CMakeLists.txt" wall1_root_build)
 require_ordered_fragments(wall1_root_build "The wall 1 native cases must stay registered"
-  "foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort)"
+  "foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort escorted robot)"
   "native_coop_on_assignment_battle_tests --\${assignment_case}")
 file(READ "${SOURCE_ROOT}/tests/CMakeLists.txt" wall1_probe_build)
 require_ordered_fragments(wall1_probe_build "The wall 1 installed probe's helper tests must stay registered"

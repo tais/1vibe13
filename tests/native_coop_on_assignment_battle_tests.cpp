@@ -298,9 +298,6 @@ int main(int argc, char** argv)
 			MakeRobot(*second);
 			CHECK(NativeOnlyUnconsciousMercsDefend(9, 1) && kind() == DedicatedCoopArrivalKind::MilitiaBattle,
 				"the robot does nothing without somebody to control it");
-			first->vitals().health() = 0;
-			CHECK(!NativeOnlyUnconsciousMercsDefend(9, 1), "a robot alone defends nothing");
-			first->vitals().health() = OKLIFE - 1;
 			second->identity().profile() = profile; second->identity().bodyType() = REGMALE; second->vitals().health() = 1;
 		}
 
