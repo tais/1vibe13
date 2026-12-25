@@ -650,7 +650,8 @@ CoopBookAnswer EquipDedicatedCoopRobot(const CoopBookView& view, const CoopBookO
 		if (!gGameExternalOptions.fRobotUpgradeable || PythSpacesAway(merc->position().gridNo(), robot->position().gridNo()) >
 				PASSING_ITEM_DISTANCE_OKLIFE || merc->position().level() != robot->position().level()) return Refused();
 		if (!EnoughPoints(merc, APBPConstants[AP_PICKUP_ITEM], 0, TRUE)) return Said(false);
-		for (const INT8 slot : {INT8(ROBOT_TARGETING_SLOT), INT8(ROBOT_CHASSIS_SLOT), INT8(ROBOT_UTILITY_SLOT), INT8(ROBOT_INVENTORY_SLOT)})
+		// Its plain pocket is left out: no player can take anything out of the robot yet.
+		for (const INT8 slot : {INT8(ROBOT_TARGETING_SLOT), INT8(ROBOT_CHASSIS_SLOT), INT8(ROBOT_UTILITY_SLOT)})
 		{
 			// An occupied slot stays: stock would put the old part on the item cursor.
 			if (robot->inventory()[slot].exists() || !CanItemFitInRobot(robot, &held, slot, TRUE)) continue;

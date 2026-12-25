@@ -14350,7 +14350,8 @@ A fault of stock's found on the way: `AddFortificationPlanNode` was meant to ref
 let every one through.
 
 Tests: `coop_skills` (every page and order, cut and wrong bytes, the menu's boxes, the lists, the cover menu's buttons, the
-order of Alt+V).
+order of Alt+V); `native_coop_skills` (the server against stock's rules: whose merc, whose turn, a radio operator with militia
+who have mortars next door, a skill used and refused, a display on and off, the plan, the robot, another sector).
 
 Not done: "Hide" and "Get Intel" (stock takes the merc off the map and leaves the sector at once; the server says so in words);
 the "CTH mode" button of the cover menu; the robot's own inventory panel, so nothing can be taken out of it; the small signs on
