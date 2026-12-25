@@ -164,7 +164,7 @@ def main(argv=None):
         evidence["trained"] = [train_by_menu(probes, guard, timeout, actor, False)["actor"] for actor in chosen]
         if not args.everybody:
             identity = wait_shared_squad(probes, guard, timeout, chosen)
-            evidence["order"] = send_squad(probes[0], identity, timeout, guard)
+            evidence["order"] = send_squad(probes, 0, identity, timeout, guard)
             wait_shared(probes, guard, timeout, on_the_road(identity))
         before = assignments(probes, guard, timeout)
         if sum(value == NATIVE[TRAIN_SELF] for value in before.values()) != len(chosen):

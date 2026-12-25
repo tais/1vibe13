@@ -70,6 +70,16 @@ class MapTravelProbeTests(unittest.TestCase):
             self.assertFalse(check(self.eta_reply(**{field: value})), why)
         self.assertFalse(check(dict(self.eta_reply(), drawn_source="estimate")), "and the server's route drawn")
 
+    def test_a_clicked_sectors_way_reads_as_the_servers_answer(self):
+        clicked = self.eta_reply(answered=False, outcome=0, end=[0, 0], route=[], legs=[])
+        clicked.update(confirming=True, destination=[10, 2], way=[[9, 1, 0], [10, 1, 90], [10, 2, 90]])
+        self.assertTrue(probe.eta_answered([10, 2], [9, 1])(probe.with_way(clicked)))
+        for changes in ({"confirming": False}, {"destination": [13, 4]}, {"way": [[9, 1, 0]]}):
+            value = self.eta_reply(answered=False, route=[], legs=[])
+            value.update(confirming=True, destination=[10, 2], way=[[9, 1, 0], [10, 1, 90], [10, 2, 90]])
+            value.update(changes)
+            self.assertFalse(probe.eta_answered([10, 2], [9, 1])(probe.with_way(value)), changes)
+
     def test_the_eta_box_sits_where_stock_blits_it(self):
         probe.require_eta_box(self.eta_reply(), 8)
         probe.require_eta_box(self.eta_reply(rect=[1, 2, 100, 19], frame=0), 3)

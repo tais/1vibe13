@@ -4,6 +4,7 @@
 #include "Font Control.h"
 #include "Font.h"
 #include "Utilities.h"
+#include "line.h"
 #include "local.h"
 #include "mapscreen.h"
 #include "mousesystem.h"
@@ -202,14 +203,15 @@ void DrawHelp(const Box& box, Hit over, std::uint64_t nowMs) noexcept
 		last = over;
 		since = nowMs;
 	}
-	STR16 text = over.part == Part::Rank ? pMilitiaButtonsHelpText[over.index] : over.part == Part::Auto ? pMilitiaButtonsHelpText[3] : nullptr;
+	const wchar_t* const text = over.part == Part::Rank ? pMilitiaButtonsHelpText[over.index] : over.part == Part::Auto ? pMilitiaButtonsHelpText[3] : nullptr;
 	if (!text || !Enabled(box, over) || nowMs - since < static_cast<std::uint64_t>((std::max)(static_cast<int>(gsFastHelpDelay), 0))) return;
 	const Rect rect = Button(box, over);
 	MOUSE_REGION help{};
 	help.uiFlags = MSYS_FASTHELP | MSYS_GOT_BACKGROUND;
 	help.RegionTopLeftX = static_cast<INT16>(rect.x);
 	help.RegionTopLeftY = static_cast<INT16>(rect.y);
-	help.FastHelpText = text;
+	// Only read while it is drawn.
+	help.FastHelpText = const_cast<CHAR16*>(text);
 	DisplayFastHelp(&help);
 }
 }
