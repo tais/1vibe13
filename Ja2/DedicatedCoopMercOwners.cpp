@@ -1,6 +1,7 @@
 #include "DedicatedCoopMercOwners.h"
 
 #include "Overhead.h"
+#include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
 #include "SoldierRepository.h"
 #include "TacticalActor.h"
