@@ -6376,14 +6376,16 @@ Not like stock (yet):
   classes).
 - A hostile town neighbour is reached by travel and its battle decision;
   stock loads it at once and skips the pre-battle dialog.
-- No crossing at underground edges, and no retreat across an edge during a
-  battle.
+- Underground edges are crossed as well since 2026-12-25 (the only way to a
+  creature lair, and so to an infested mine): the arrow is allowed where the
+  map has an entry point on that side, and the next sector loads at once,
+  creatures or not. A battle underground still cannot be left over an edge.
 - The view scrolls with the arrow keys only; stock also scrolls while the
   mouse rests on a screen edge.
 
 Tests: the action codec (kind 21; a group, a sector token and a valid
 destination are required) and its policy (only the sector across one edge of
-the group's own; underground and vehicle groups are unsupported); the
+the group's own; vehicle groups are unsupported, underground a retreat); the
 client's arming (a sector two edges away, a diagonal one or an unknown group
 does not arm; exit grid, map return and edge replace each other; Esc and a
 new group observation disarm); the cursor policy (an arrow per edge, the
@@ -6587,7 +6589,7 @@ completion".
   (`UpdateDedicatedCoopMeleeApproach`). The attack ends as interrupted when
   the merc is gone or down, when stock's pending strike was replaced
   (cancelled), when the walk halted (stopped: stock's halt for a sighting or
-  an interrupt), or after 7200 frames (stalled). Stock's leftover pending
+  an interrupt), or after 3000 frames (stalled). Stock's leftover pending
   strike is cleared. The receipt is Cancelled with `NativeAttackInterrupted`,
   and the server logs "[dedicated] melee walk-up ended (why)".
 - Client: melee targeting offers every hostile on the merc's level. In
@@ -6608,7 +6610,7 @@ Tests: native `native_coop_melee_approach` (the attack fixture's
   meanwhile is not claimed;
 - stock's sighting halt ends it "stopped" (stock's pending strike cleared);
   a stop ends it "cancelled", as does another pending action, which it leaves
-  untouched; a merc below OKLIFE ends it "merc down"; 7200 frames end it
+  untouched; a merc below OKLIFE ends it "merc down"; 3000 frames end it
   "stalled"; an abandoned walk-up resets;
 - another merc's arrival is ignored; the arrival hands over the native
   chain, which completes the attack at the strike; an arrival whose begin
@@ -14293,7 +14295,26 @@ need the current state, because two players could otherwise do them twice. Stopp
 pressed while the last order is unanswered is kept until it can go. A hire that was refused only because something else
 changed is asked again at the same price.
 
-Results on the installed game with the bad line: SLOWLINERESULTS
+**An order under way outlives a cut and a question.** An order that never ended stopped the server after 3600 frames, and
+those were counted while the whole game stood still for somebody's yes or no, or while a player thought about an interrupt:
+a shot still in the air then ended the session after a minute. The count now stands still too. And a player whose connection
+broke during their own shot could lose the battle's picture for good after coming back, because the client still had "under
+way" for an order nobody waited for.
+
+**Smaller gaps a second reading found.** While one squad fought, another one that reached bloodcats, or somebody nobody had
+spoken to yet, still opened stock's box and stopped the server; it now waits a few minutes at a time, as a squad that
+reaches the army always did (`DedicatedCoopArrivalsKept`). A robot left behind on its own in an attacked sector made a
+battle nobody could decide; the server settles it, as when all mercs lie unconscious. A merc whose walk to the doctor's bed
+was cut short refused every door until the server was restarted (`ReleaseDedicatedCoopScene` gives them back). The trapdoor
+of A10 shows after a retreat out of that sector too. Not done: the flag behind "an enemy turned up and was gone again before
+any fight" is not saved, so a server stopped in that very moment finds the sector unsecured.
+
+Results on the installed game with the bad line: the map's clock and controls pass (`map_time`, twice), and so does the
+question that both players may answer (Pacos). The battle fought by the script takes 190 turns with three whole pictures
+instead of 4444, but it does not end within the script's time, so a complete battle on such a line is still unproven. With
+the good line, a player whose connection died without a word has their mercs back 32 seconds after starting the game again;
+the case where they only wait passed once, and failed once through a mistake in the check itself, which has been corrected
+but not yet run again.
 
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,

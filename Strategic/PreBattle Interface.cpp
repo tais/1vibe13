@@ -954,6 +954,7 @@ std::uint8_t NativeGroupAttackEncounterCode(const GROUP& attacker)
 bool NativeOnlyUnconsciousMercsDefend(std::uint8_t x, std::uint8_t y)
 {
 	unsigned down = 0;
+	bool robot = false;
 	for (SoldierID i = gTacticalStatus.Team[OUR_TEAM].bFirstID; i <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++i)
 	{
 		auto* const actor = GetJa2SoldierRepository().resolve(i);
@@ -962,13 +963,13 @@ bool NativeOnlyUnconsciousMercsDefend(std::uint8_t x, std::uint8_t y)
 			AssignmentStaysOutOfBattle(*actor)) continue;
 		// The robot does nothing without somebody on their feet to control it. A
 		// person the squad escorts never fights, and shares the squad's fate.
-		if (AM_A_ROBOT(actor)) continue;
+		if (AM_A_ROBOT(actor)) { robot = true; continue; }
 		GROUP* const group = GetGroup(actor->deployment().groupId());
 		if ((actor->vitals().health() >= OKLIFE && !AM_AN_EPC(actor)) || (actor->status().flags() & SOLDIER_VEHICLE) ||
 			AssignmentUnsupportedInBattle(*actor) || !group || group->fVehicle || GroupHasInTransitDeadOrPOWMercs(group)) return false;
 		++down;
 	}
-	return down != 0;
+	return down != 0 || robot; // left behind on its own it cannot decide anything either
 }
 
 // Somebody in the sector who can fight, in whichever squad.

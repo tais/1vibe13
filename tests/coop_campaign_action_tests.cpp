@@ -443,7 +443,7 @@ void ExitSectorFromSecuredSector()
 		"a sector two edges away, a diagonal one or the group's own is not across one edge");
 	CHECK(allowed(edgeRequest(4, 10, 1)) == CoopCampaignActionOutcome::Stale, "older secured sector is stale");
 	f.groups.groups[0].z = 1;
-	CHECK(allowed(edgeRequest(5, 10, 1)) == CoopCampaignActionOutcome::Unsupported, "underground edges are not crossed yet");
+	CHECK(allowed(edgeRequest(5, 10, 1)) == CoopCampaignActionOutcome::Applied, "an underground edge leads to the next sector on that level");
 	f.groups.groups[0].z = 0; f.groups.groups[0].vehicle = true;
 	CHECK(allowed(edgeRequest(5, 10, 1)) == CoopCampaignActionOutcome::Unsupported, "vehicle groups cannot cross a map edge");
 	f.groups.groups[0].vehicle = false; f.groups.available = false; f.groups.groupCount = f.groups.memberCount = 0;
@@ -484,7 +484,7 @@ void RetreatFromABattle()
 	leave.destinationX = 10; leave.destinationY = 1;
 	CHECK(allowed(leave) == CoopCampaignActionOutcome::Unavailable, "the peaceful exit is not one from a battle");
 	f.groups.groups[0].z = 1;
-	CHECK(allowed(retreat(77, 10, 1)) == CoopCampaignActionOutcome::Unsupported, "underground edges are not crossed yet");
+	CHECK(allowed(retreat(77, 10, 1)) == CoopCampaignActionOutcome::Unsupported, "a battle underground is not left over an edge yet");
 	f.groups.groups[0].z = 0; f.groups.groups[0].vehicle = true;
 	CHECK(allowed(retreat(77, 10, 1)) == CoopCampaignActionOutcome::Unsupported, "vehicle groups cannot cross a map edge");
 	const auto standing = f.groups.groups[0];

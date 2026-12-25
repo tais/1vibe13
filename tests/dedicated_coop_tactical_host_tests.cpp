@@ -1294,6 +1294,8 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 			std::get_if<BeginFirstAidCommand>(&commands.submissions[0].command) != nullptr &&
 			besidePatient.firstAidApproachCalls == 0,
 			"a medic beside the patient begins at once; no walk is prepared");
+		CHECK(besidePatient.wakes == 2 && besidePatient.lastWoken == ActorTwo,
+			"the medic and then a sleeping patient are woken for it");
 	}
 	FakeLiveState invalidGive;
 	invalidGive.givePreparationSucceeds = false;
