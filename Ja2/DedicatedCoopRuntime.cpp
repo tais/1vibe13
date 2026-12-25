@@ -566,7 +566,7 @@ DedicatedCheckpointEligibilitySnapshot CollectCheckpointEligibility(
 		: DedicatedCheckpointDrainState::Pending;
 	snapshot.dialogueQueue =
 		DialogueQueueIsEmpty() && !gfWaitingForTriggerTimer && !arrivalHolds && !DedicatedCoopSurrenderPending() && !DedicatedCoopBattleNoticePending() && !DedicatedCoopMeanwhilePending() && !DedicatedCoopAttackPending() &&
-		!DedicatedCoopNpcQuestionPending()
+		!DedicatedCoopNpcQuestionPending() && !DedicatedCoopVehicleQuestion().number
 		? DedicatedCheckpointDrainState::Drained
 		: DedicatedCheckpointDrainState::Pending;
 
@@ -2029,6 +2029,7 @@ struct DedicatedCoopRuntime::Impl
 		const auto* notice = battleNotice.pending();
 		const auto* scene = meanwhile.pending();
 		declineNpcQuestion("the server stops");
+		DeclineDedicatedCoopVehicleQuestion("the server stops");
 		if (notice && !battleNotice.acknowledged() &&
 			AcknowledgeDedicatedCoopBattleNotice(notice->id) == DedicatedCoopBattleNoticeResult::Applied)
 		{
@@ -4592,6 +4593,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		(void)impl_->tryFinishWorldDrain(context);
 		return;
 	}
+	ServeDedicatedCoopVehicles();
 	// A scene to skip keeps the world it began over: nobody leaves the sector first.
 	if (impl_->meanwhile.pending()) return;
 	// Nor while somebody waits for an answer: a "yes" may bring them along.

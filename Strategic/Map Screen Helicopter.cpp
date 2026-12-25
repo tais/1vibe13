@@ -1,6 +1,7 @@
 #include <Engine/Adapters/Legacy/LegacyXmlDocument.h>
 
 #include "CampaignMapScreenPolicy.h"
+#include "DedicatedCoopVehicleHooks.h"
 #include "GameContext.h"
 #include "Map Screen Helicopter.h"
 #include "TacticalActor.h"
@@ -745,7 +746,7 @@ BOOLEAN CheckIfHelicopterHasEnoughFuelToReturn( INT16 sX, INT16 sY )
 				MoveAllInHelicopterToFootMovementGroup( );
 				MakeHeliReturnToBase( HELICOPTER_RETURN_REASON_LOW_FUEL );
 			}
-			else
+			else if( !AskDedicatedCoopAboutPassengers() )
 				DoMessageBox( MSG_BOX_BASIC_STYLE, pHelicopterEtaStrings[ STR_HELI_ETA_KICK_OUT_PASSENGERS_PROMPT ], GetCurrentScreen(), ( UINT8 )MSG_BOX_FLAG_YESNO, KickOutPassengersBoxCallBack, NULL );
 		}
 		else
@@ -945,7 +946,7 @@ void OfferHelicopterRepair( void )
 			CharacterDialogue( WALDO, WALDO_REPAIR_PROPOSITION, uiExternalStaticNPCFaces[ WALDO_EXTERNAL_FACE ], DIALOGUE_EXTERNAL_NPC_UI, FALSE, FALSE );
 			// popup will be called from HandleDialogueEnd()
 		}
-		else
+		else if( !AskDedicatedCoopAboutHelicopterRepair() )
 		{
 			// no dialogue, show popup right away
 			swprintf( sHelicopterRepairPromptText, pHelicopterRepairRefuelStrings[ STR_HELI_RR_REPAIR_PROMPT ], gMercProfiles[ WALDO ].zNickname, CalculateHelicopterRepairCost( FALSE ), gHelicopterSettings.ubHelicopterBasicRepairTime );
@@ -958,7 +959,7 @@ void OfferHelicopterRepair( void )
 		{		
 			CharacterDialogue( WALDO, WALDO_SERIOUS_REPAIR_PROPOSITION, uiExternalStaticNPCFaces[ WALDO_EXTERNAL_FACE ], DIALOGUE_EXTERNAL_NPC_UI, FALSE, FALSE );
 		}
-		else
+		else if( !AskDedicatedCoopAboutHelicopterRepair() )
 		{
 			swprintf( sHelicopterRepairPromptText, pHelicopterRepairRefuelStrings[ STR_HELI_RR_REPAIR_PROMPT ], gMercProfiles[ WALDO ].zNickname,  CalculateHelicopterRepairCost( TRUE ), gHelicopterSettings.ubHelicopterSeriousRepairTime );
 			DoMessageBox( MSG_BOX_BASIC_STYLE, sHelicopterRepairPromptText, GetCurrentScreen(), ( UINT8 )MSG_BOX_FLAG_YESNO, OfferHelicopterRepairBoxCallBack, NULL );
@@ -1368,7 +1369,7 @@ void HandleHeliHoverTooLong( void )
 			MoveAllInHelicopterToFootMovementGroup( );
 			MakeHeliReturnToBase( HELICOPTER_RETURN_REASON_LOW_FUEL );
 		}
-		else
+		else if( !AskDedicatedCoopAboutPassengers() )
 			DoMessageBox( MSG_BOX_BASIC_STYLE, pHelicopterEtaStrings[ STR_HELI_ETA_KICK_OUT_PASSENGERS_PROMPT ], GetCurrentScreen(), ( UINT8 )MSG_BOX_FLAG_YESNO, KickOutPassengersBoxCallBack, NULL );
 	}
 	else

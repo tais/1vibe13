@@ -922,7 +922,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   # first-aid fixture injects allocation failures without shipping test hooks.
   foreach(native_dispatch_test IN ITEMS
       native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap
-      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle)
+      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle native_coop_vehicles)
     add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)
     target_compile_definitions(${native_dispatch_test}_tests PRIVATE ${debugFlags})
     target_link_libraries(${native_dispatch_test}_tests PRIVATE SDL3::SDL3)
@@ -951,6 +951,12 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_on_assignment_battle_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
+  target_compile_definitions(native_coop_vehicles_tests PRIVATE
+    NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
+  foreach(vehicle_case IN ITEMS flight debt questions)
+    add_test(NAME native_coop_vehicles_${vehicle_case}
+      COMMAND native_coop_vehicles_tests --${vehicle_case})
+  endforeach()
   foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort)
     add_test(NAME native_coop_on_assignment_battle_${assignment_case}
       COMMAND native_coop_on_assignment_battle_tests --${assignment_case})
@@ -1008,7 +1014,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_dependencies(ja2_headless_tests tactical_actor_service_api_headers_tests)
   add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_time_controls_tests equipment_change_dispatch_tests
     authoritative_first_aid_failure_tests authoritative_inventory_swap_tests
-    authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests)
+    authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests native_coop_vehicles_tests)
 
   # Opt-in installed-data gameplay driver. Only this entry-point object renames
   # its GameLoop call: the test wrapper runs the unchanged game loop, then reads

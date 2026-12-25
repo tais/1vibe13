@@ -40,6 +40,7 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopTravel.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopTravelPreview.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopTravelCommit.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopVehicles.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopCampaignEconomy.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopCampaignAimQuotes.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopAimHire.cpp"

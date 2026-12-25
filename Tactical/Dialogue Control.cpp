@@ -72,6 +72,7 @@
 
 #include "Intro.h"
 #include "DedicatedServerOptions.h"
+#include "DedicatedCoopVehicleHooks.h"
 #include "Ja25 Strategic Ai.h"
 #include "Ja25_Tactical.h"
 #include "Animation Control.h"
@@ -2292,6 +2293,10 @@ BOOLEAN ExecuteCharacterDialogue( UINT8 ubCharacterNum, UINT16 usQuoteNum, INT32
 		SetFastForwardMode(FALSE);
 	}
 
+	// The co-op players hear Skyrider, Waldo and the foremen on their own machines.
+	if ( bUIHandlerID == DIALOGUE_EXTERNAL_NPC_UI )
+		NoteDedicatedCoopExternalSpeech( ubCharacterNum, usQuoteNum );
+
 	// start "talking" system (portrait animation and start wav sample)
 	SetFaceTalking( iFaceIndex, gzSoundString, gzQuoteStr, RATE_11025, 30, 1, MIDDLEPAN );
 
@@ -3270,7 +3275,8 @@ void HandleDialogueEnd( FACETYPE *pFace )
 					{
 						swprintf( sHelicopterRepairPromptText, pHelicopterRepairRefuelStrings[ STR_HELI_RR_REPAIR_PROMPT ], gMercProfiles[ WALDO ].zNickname, CalculateHelicopterRepairCost( TRUE ),  gHelicopterSettings.ubHelicopterSeriousRepairTime );
 					}
-					DoMessageBox( MSG_BOX_BASIC_STYLE, sHelicopterRepairPromptText, GetCurrentScreen(), ( UINT8 )MSG_BOX_FLAG_YESNO, OfferHelicopterRepairBoxCallBack, NULL );
+					if ( !AskDedicatedCoopAboutHelicopterRepair() )
+						DoMessageBox( MSG_BOX_BASIC_STYLE, sHelicopterRepairPromptText, GetCurrentScreen(), ( UINT8 )MSG_BOX_FLAG_YESNO, OfferHelicopterRepairBoxCallBack, NULL );
 				}
 
 				// anv: after merc finishes his quote, we want enemy to answer
