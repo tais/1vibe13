@@ -2441,9 +2441,39 @@ void TestServerEndsATurnNobodyCanActIn()
 	CHECK(!host.endTurnForNobody() && commands.submissionCount == 1, "nor in somebody else's turn");
 }
 
+// One order for a group: each merc is checked as for their own order, and one who
+// cannot holds nobody up.
+void TestOneOfManyIsCheckedAsTheirOwnOrder()
+{
+	FakeLiveState live;
+	FakeCommandService commands;
+	RecordingReceiptSink receipts;
+	HeapHost hostOwner(live, commands, receipts, CampaignPackageId, 8);
+	DedicatedCoopTacticalHost& host = *hostOwner;
+	using Reason = CoopTacticalIntentReceiptReason;
+	live.blockedMoveGrid = 1500;
+	live.moveRefusal = TacticalMoveFailure::NoPath;
+	CHECK(host.orderOneOfMany(Peer(0x20), ActorOne, MoveTacticalIntent{1500, 0, false, false}) == Reason::NoPath &&
+		commands.submissionCount == 0, "the one without a path is told so");
+	CHECK(host.orderOneOfMany(Peer(0x20), ActorTwo, MoveTacticalIntent{1501, 0, false, false}) == Reason::None &&
+		commands.submissionCount == 1, "the other one goes");
+	const MoveToGridCommand* move = std::get_if<MoveToGridCommand>(&commands.submissions[0].command);
+	CHECK(move && move->soldier == ActorTwo && move->destinationGrid == 1501 && move->source == SimulationCommandSource::NetworkPeer,
+		"with the command of their own order");
+	CHECK(receipts.count == 0, "nobody gets a receipt they did not ask for");
+	live.turn.currentTeam = live.turn.playerTeam + 1;
+	CHECK(host.orderOneOfMany(Peer(0x20), ActorOne, StopTacticalIntent{}) != Reason::None && commands.submissionCount == 1,
+		"not in somebody else's turn");
+	live.turn.currentTeam = live.turn.playerTeam;
+	const std::uint32_t before = host.ownOrders(ActorOne);
+	CHECK(host.execute(Intent(1)) == TacticalIntentExecutionDisposition::Retained && host.ownOrders(ActorOne) == before + 1 &&
+		host.ownOrders(ActorTwo) == 0, "an order of the merc's own ends what the group wanted of them");
+}
+
 int main()
 {
 	TestTranslatesSupportedIntentVocabulary();
+	TestOneOfManyIsCheckedAsTheirOwnOrder();
 	TestServerEndsATurnNobodyCanActIn();
 	TestMoveLifecycleRejectsRouteReplacementAndUnaffordableStart();
 	TestExitWalkPlansStockExitRoute();

@@ -495,6 +495,18 @@ public:
 	// it is not a players' turn that could be ended now.
 	bool endTurnForNobody() noexcept;
 
+	// One merc of a group order (Ja2/DedicatedCoopSquadOrders.cpp): the checks and
+	// the command of the merc's own order, without a receipt, because the group's
+	// one answer names whoever does not go. None = the merc does it.
+	CoopSession::CoopTacticalIntentReceiptReason orderOneOfMany(const CoopSession::PeerIdentity& player,
+		TacticalEntityId actor, const CoopSession::TacticalIntentPayload& payload) noexcept;
+
+	// Goes up with every order a player gives that merc alone.
+	std::uint32_t ownOrders(TacticalEntityId actor) const noexcept
+	{
+		return ownOrders_[actor.slot % ownOrders_.size()];
+	}
+
 	// Deterministic assignment input for the server coordinator. Failure leaves
 	// both caller outputs unchanged.
 	bool collectControllableActors(
@@ -587,6 +599,7 @@ private:
 	std::size_t obligationCount_ = 0;
 	std::size_t correlationCount_ = 0;
 	std::size_t immediateReceiptCount_ = 0;
+	std::array<std::uint32_t, MaximumDedicatedCoopTacticalCorrelations> ownOrders_{};
 	bool operationActive_ = false;
 };
 

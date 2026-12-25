@@ -107,6 +107,8 @@ int main()
 	input.lookCursor = true;
 	input.overExitGrid = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Look, "stock's look cursor shows while L is up");
+	input.militiaTile = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::MilitiaTile, "the militia's \"Move to\" waits for its tile");
 	// The Talk button's cursor: over nobody plain, over somebody red, also with
 	// the merc's panel up; over the panel itself the arrow.
 	input = OverTheMap();
