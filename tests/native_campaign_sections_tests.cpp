@@ -121,7 +121,7 @@ void Campaign()
 	for (unsigned i = 0; i < NUM_PROFILES; ++i)
 	{
 		MERCPROFILESTRUCT& profile = gMercProfiles[i];
-		std::swprintf(profile.zNickname, 10, L"Merc%u", i);
+		(void)(std::swprintf)(profile.zNickname, 10, L"Merc%u", i);
 		profile.bLifeMax = static_cast<INT8>(i % 90); profile.bLife = profile.bLifeMax;
 		profile.sSalary = static_cast<INT16>(i * 11); profile.bMercStatus = i % 3 ? 0 : MERC_ANNOYED_BUT_CAN_STILL_CONTACT;
 		profile.Type = i < 40 ? PROFILETYPE_AIM : PROFILETYPE_NPC;
@@ -139,7 +139,7 @@ void Campaign()
 		actor.initialize();
 		actor.identity().id() = SoldierID{slot};
 		actor.identity().profile() = static_cast<UINT8>(7 + slot);
-		std::swprintf(actor.identity().name(), 10, L"Actor%u", static_cast<unsigned>(slot));
+		(void)(std::swprintf)(actor.identity().name(), 10, L"Actor%u", static_cast<unsigned>(slot));
 		actor.roster().active() = TRUE; actor.roster().team() = OUR_TEAM;
 		actor.vitals().health() = static_cast<INT8>(50 + slot); actor.vitals().maximumHealth() = 80;
 		actor.deployment().setSector(9, 1, 0);
