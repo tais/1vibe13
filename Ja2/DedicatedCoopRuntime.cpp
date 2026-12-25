@@ -116,6 +116,7 @@
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
 #include "interface Dialogue.h"
+#include "Handle Items.h"
 
 extern BOOLEAN gfDedicatedServerProcessFailed;
 extern BOOLEAN gfProgramIsRunning;
@@ -2131,6 +2132,7 @@ struct DedicatedCoopRuntime::Impl
 			!SameDedicatedCoopExitGridPlan(fresh, retreat))
 			return drop("the squad moved before leaving", L"Nobody retreated: somebody in the squad moved first.");
 		retreatPending = false;
+		rememberHideoutSurface();
 		const auto left = ObserveDedicatedCoopRetreatRemainder(retreat);
 		// The last ones out take the sector with them: close the connection's
 		// ingress at this boundary first, as every return to the map does.
@@ -3878,6 +3880,16 @@ struct DedicatedCoopRuntime::Impl
 	bool autoBandageStopRequested = false;
 	Clock::time_point autoBandageStarted{};
 
+	// A stopped server forgets the debt; the map itself still shows it.
+	void rememberHideoutSurface() noexcept
+	{
+		if (hideoutSurfaceOwed || !DedicatedCoopHideoutSurfaceUnfinished()) return;
+		hideoutSurfaceOwed = true;
+		std::printf("[dedicated] the way down to the hideout is still covered; it opens when the sector is left\n");
+		std::fflush(stdout);
+		tellHideoutOpen();
+	}
+
 	// Stock's fade-out down to the hideout edits A10 once it is unloaded.
 	void settleHideoutSurface() noexcept
 	{
@@ -4484,6 +4496,11 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 				std::printf("[dedicated] door action ended halfway: merc=%u\n", unsigned(id.i));
 				std::fflush(stdout);
 			}
+	if (IsJa2TacticalWorldLoaded() && EndInterruptedDedicatedCoopGifts())
+	{
+		std::printf("[dedicated] a gift ended halfway\n");
+		std::fflush(stdout);
+	}
 	if (const char* failure = impl_->nativeAttack.failure())
 	{
 		impl_->fail(DedicatedCoopRuntimeError::InvalidState, "tactical.attack", failure);
@@ -4868,6 +4885,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			std::printf("[dedicated] co-op sector secured; peaceful tactical play (%u)\n",
 				impl_->securedSector);
 			std::fflush(stdout);
+			impl_->rememberHideoutSurface();
 			if (const char* const scene = StartDedicatedCoopHideoutScene())
 			{
 				std::printf("[dedicated] hideout scene started: %s\n", scene);

@@ -147,6 +147,12 @@ int main(int argc, char** argv)
 		std::printf("native co-op meanwhile: %d failures\n", failures);
 		return failures ? 1 : 0;
 	}
+	const auto turn = CaptureJa2TacticalTurn();
+	RestoreJa2TacticalTurnState(0, turn.currentTeam, 1);
+	CheckForMeanwhileOKStart();
+	CHECK(!state.pending() && !state.failure() && gfMeanwhileTryingToStart,
+		"a scene waits for the shot that is in the air: its box would hold the frames that end it");
+	RestoreJa2TacticalTurnState(0, turn.currentTeam, 0);
 	CheckForMeanwhileOKStart();
 	CHECK(GamePaused() && PauseStateLocked() && guiLockPauseStateLastReasonId == 6,
 		"a held scene owns the pause lock, also after a merc's line");

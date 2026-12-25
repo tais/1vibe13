@@ -1024,7 +1024,7 @@ namespace
 			(!intent.hasDesiredHeight() || intent.desiredHeight() == gAnimControl[animation].ubEndHeight) &&
 			!activity.nonInterruptible() && !activity.realtimeNonInterruptible() &&
 			!activity.turningUntilDone() && !activity.turningFromProneMode() &&
-			!activity.turningToShoot() && !activity.turningToFall() && !activity.tryingToFall() &&
+			!activity.turningToShoot() && !activity.turningToFall() && // at rest, so no fall is on (tryingToFall may be left over)
 			!activity.paused() && !activity.gettingHit() && !activity.holdAttackerUntilDone() &&
 			!activity.suppressionStanceChange() &&
 			!actor.pendingAction().active() && !actor.runtime().worldObject.active() &&
@@ -2177,7 +2177,7 @@ namespace
 			(!intent.hasDesiredHeight() || intent.desiredHeight() == gAnimControl[animation].ubEndHeight) &&
 			!activity.nonInterruptible() && !activity.realtimeNonInterruptible() &&
 			!activity.turningUntilDone() && !activity.turningFromProneMode() &&
-			!activity.turningToShoot() && !activity.turningToFall() && !activity.tryingToFall() &&
+			!activity.turningToShoot() && !activity.turningToFall() && // at rest, so no fall is on (tryingToFall may be left over)
 			!activity.paused() && !activity.gettingHit() && !activity.holdAttackerUntilDone() &&
 			!activity.suppressionStanceChange() &&
 			!actor.pendingAction().active() && !actor.runtime().worldObject.active() &&

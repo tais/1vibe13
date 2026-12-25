@@ -136,9 +136,11 @@ std::uint32_t ActorHazards(const TacticalActor& actor, std::uint8_t actingTeam) 
 		service.hasAutoBandagingMedic()) add(Hazard::MedicalService);
 	// postHitStance is no work of its own: it is chosen at the hit and read at the
 	// end of the hit animation. A merc who cowers or falls instead keeps the old
-	// choice. The way to fall (tryingToFall) is settled once they lie there.
+	// choice. The way to fall (tryingToFall) is settled once they lie there, and a
+	// merc at rest is not falling: a save from before 25 December may still say so.
+	const bool rests = still || (state < NUMANIMATIONSTATES && SteadyAnimation(state));
 	if (activity.gettingHit() || activity.holdAttackerUntilDone() ||
-		(activity.tryingToFall() && !still) ||
+		(activity.tryingToFall() && !rests) ||
 		activity.suppressionStanceChange() || activity.reactingFromShot() ||
 		activity.externalDeath() || (actor.status().flags() & SOLDIER_TURNINGFROMHIT) != 0)
 		add(Hazard::DamageRecovery);

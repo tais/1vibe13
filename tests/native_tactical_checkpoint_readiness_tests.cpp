@@ -265,8 +265,10 @@ int main()
 		ExpectHazard(Hazard::CoweringOrCollapsed, "a merc who is down but does not lie still is not at rest");
 		ExpectHazard(Hazard::DamageRecovery, "a merc who is falling still looks for the way to fall");
 	}
-	actor.animationActivity().tryingToFall() = FALSE;
 	actor.collapseState().clearTactical();
+	actor.animationPlayback().state() = STANDING;
+	CHECK(CaptureJa2TacticalCheckpointReadiness().actors.hazards == 0, "a merc who stands is not falling, whatever is left of an old fall");
+	actor.animationActivity().tryingToFall() = FALSE;
 	actor.animationPlayback().state() = STAND_FALLFORWARD_STOP;
 	ExpectHazard(Hazard::NonIdleAnimation, "the last pose of a fall without a collapsed merc is unexpected");
 	actor.animationPlayback().state() = COWERING_PRONE;

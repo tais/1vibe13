@@ -9587,9 +9587,9 @@ Tests:
   7888, 7887 down again.
 
 Left:
-- After a crash in the basement, Carlos's welcome is not repeated.
 - A hideout descent the server abandons (a contested sector, or a replan that
-  no longer matches) keeps the exit grid but makes no surface edits.
+  no longer matches) keeps the exit grid; the surface edits are made when A10
+  is left, also after the server was stopped in between.
 - Clients still draw the map file's structures, so the moved crate and the
   trapdoor graphic do not show on them.
 
@@ -14319,3 +14319,18 @@ but not yet run again.
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
+
+**Six walls the campaign review found.** Written and tested by unit tests only; none has been seen on the installed game.
+- A Meanwhile scene that came up while somebody's shot was in the air held the very frames that end the shot, and its Skip
+  waited for that end. The scene now waits for the shot (`DeferDedicatedCoopMeanwhile`).
+- A retreat or a lost battle in the middle of a scripted talk left "in conversation" set, which held the clock and refused
+  orders in every later sector. Every way out of a sector now ends its scene (`UnloadCurrentWorldAndItsScene`).
+- A gift that a shot or a sighting interrupted left giver and taker engaged, and the civilians' turn never ended.
+  `EndInterruptedDedicatedCoopGifts` lets both go on; a scripted gift then lies at the giver's feet and the quest goes on.
+- A server stopped between Fatima's descent and the departure from A10 forgot that the crate had to move. The map itself
+  shows it, so the server sees it again (`DedicatedCoopHideoutSurfaceUnfinished`). A stop just after Miguel read the letter
+  no longer ends his talk before the food quest either: the next entry goes on from there.
+- Of a dead enemy's magazines stock only lowered the number, not the pile, and nobody could pick up a pile that says less
+  than it holds. The pile now matches.
+- The mark of an old fall (`tryingToFall`) in a save made before 25 December refused orders and saves for good. A merc who
+  is at rest no longer counts as falling.

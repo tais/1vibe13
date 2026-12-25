@@ -40,6 +40,7 @@ unsigned injectedFailures = 0;
 #define CHECK(condition, message) do { if (!(condition)) { \
 	std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, message); ++failures; } } while (false)
 
+extern void ReduceAmmoDroppedByNonPlayerSoldiers(TacticalActor* pSoldier, INT32 iInvSlot);
 void MakeObject(OBJECTTYPE& object, UINT16 item, UINT8 quantity, INT16 condition)
 {
 	object.initialize();
@@ -276,6 +277,21 @@ int main()
 		CHECK(CaptureInventorySwapObjectState(id, BIGPOCK3POS) != 0, "a launcher with its grenade attached is ordinary");
 		MakeObject(loot, ADRENALINE_BOOSTER, 1, 100);
 		CHECK(CaptureInventorySwapObjectState(id, BIGPOCK3POS) != 0, "an appliable is ordinary");
+		// What a dead enemy leaves of a stack of magazines can be picked up.
+		const auto team = actor.roster().team();
+		Magazine[Item[CLIP38_6].ubClassIndex].ubMagType = AMMO_MAGAZINE;
+		bool fewer = false;
+		for (int fallen = 0; fallen < 40; ++fallen)
+		{
+			MakeObject(loot, CLIP38_6, 5, 6);
+			actor.roster().team() = ENEMY_TEAM;
+			ReduceAmmoDroppedByNonPlayerSoldiers(&actor, BIGPOCK3POS);
+			actor.roster().team() = team;
+			fewer = fewer || loot.ubNumberOfObjects < 5;
+			CHECK(loot.ubNumberOfObjects >= 1 && loot.objectStack.size() == loot.ubNumberOfObjects &&
+				CaptureInventorySwapObjectState(id, BIGPOCK3POS) != 0, "a dead enemy's magazines are as many as they say");
+		}
+		CHECK(fewer, "some of the magazines are lost, as in stock");
 		MakeObject(loot, DEFAULT_VEST, 1, 100);
 		const auto emptyVest = CaptureInventorySwapObjectState(id, BIGPOCK3POS);
 		CHECK(emptyVest != 0, "an empty vest is ordinary");

@@ -1,5 +1,6 @@
 #include "DedicatedCoopMeanwhile.h"
 #include "DedicatedCoopRuntime.h"
+#include "DedicatedCoopAttack.h"
 #include "TacticalWorldAdapter.h"
 #include "types.h"
 #include "Meanwhile.h"
@@ -55,6 +56,9 @@ bool DeferDedicatedCoopMeanwhile() noexcept
 	if (!bound || !IsDedicatedCoopProcess() || is_networked || is_client || is_server) return false;
 	InterruptTime(); StopTimeCompression(); PauseGame();
 	if (bound->failure_) return true;
+	// Somebody's shot is still in the air. The box holds the frames that would end it,
+	// and its Skip waits for just that end. Stock asks again every frame.
+	if (!bound->notice_.id && (DedicatedCoopAttackPending() || GetJa2PendingTacticalCombatActions() != 0)) return true;
 	// BeginMeanwhile locked the pause (reason 6). A merc's line that was being
 	// said then released that lock when it ended (HandleDialogue), and stock
 	// only asks once nobody talks. Stock's message box would lock the pause

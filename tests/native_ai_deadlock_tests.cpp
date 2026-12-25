@@ -16,6 +16,8 @@
 #include "ai.h"
 #include "AIList.h"
 #include "GameSettings.h"
+#include "DedicatedServerOptions.h"
+#include "Handle Items.h"
 #include "Font.h"
 #include "Font Control.h"
 #include "MemMan.h"
@@ -227,6 +229,33 @@ int main(int argc, char** argv)
             (stuck.status().flags() & SOLDIER_UNDERAICONTROL) && !stuck.turnState().moved(),
             "an interrupt that nobody uses is over, and the interrupted goes on");
         ReleaseJa2TacticalEntity(civilian);
+    }
+    {
+        // A gift that a shot interrupts: the walk is gone, both stayed engaged, and the AI does nothing for them.
+        const DedicatedServerOptions before = GetDedicatedServerOptions();
+        DedicatedServerOptions coop = before;
+        coop.enabled = true; coop.mode = DedicatedServerMode::Coop;
+        const auto engaged = [&] { return (stuck.status().flags() & SOLDIER_ENGAGEDINACTION) != 0 && (next.status().flags() & SOLDIER_ENGAGEDINACTION) != 0; };
+        stuck.status().flags() |= SOLDIER_ENGAGEDINACTION;
+        next.status().flags() |= SOLDIER_ENGAGEDINACTION;
+        stuck.animationPlayback().state() = next.animationPlayback().state() = STANDING;
+        stuck.animationIntent().clearPendingAnimation();
+        next.animationIntent().clearPendingAnimation();
+        next.pendingAction().clearAction();
+        InstallDedicatedServerOptions(coop);
+        stuck.pendingAction().begin(MERC_GIVEITEM);
+        check(!EndInterruptedDedicatedCoopGifts() && engaged(), "a gift on its way goes on");
+        stuck.pendingAction().clearAction();
+        stuck.animationPlayback().state() = GIVE_ITEM;
+        check(!EndInterruptedDedicatedCoopGifts() && engaged(), "a gift being handed over goes on");
+        stuck.animationPlayback().state() = STANDING;
+        coop.enabled = false; InstallDedicatedServerOptions(coop);
+        check(!EndInterruptedDedicatedCoopGifts() && engaged(), "single player keeps stock's rule");
+        coop.enabled = true; InstallDedicatedServerOptions(coop);
+        check(EndInterruptedDedicatedCoopGifts() && !(stuck.status().flags() & SOLDIER_ENGAGEDINACTION) &&
+            !(next.status().flags() & SOLDIER_ENGAGEDINACTION), "a gift cut short lets both of them act again");
+        check(!EndInterruptedDedicatedCoopGifts(), "and that is done once");
+        InstallDedicatedServerOptions(before);
     }
     check(stuck.vitals().health() == 80 && next.vitals().health() == 80,
         "watchdog recovery does not damage either actor");
