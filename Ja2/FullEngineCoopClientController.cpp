@@ -733,9 +733,14 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::submitSpread(
 	CoopSession::FireAtTileTacticalIntent payload;
 	payload.level = spreadLevel_;
 	payload.aimTime = attackAimTime_;
-	payload.rounds = FireControlModel::FullAutoMode(actor->weaponMode) ? (rounds != 0 ? rounds : attackRounds_) : 0;
+	// Without a price yet the rounds are those the drag began with, unless it has
+	// gathered more tiles than that: then the authority counts them, and it picks
+	// the tiles for its count itself.
+	const bool fullAuto = FireControlModel::FullAutoMode(actor->weaponMode);
+	const std::uint8_t counted = rounds != 0 || !fullAuto || attackRounds_ < spreadCount_ ? rounds : attackRounds_;
+	payload.rounds = fullAuto ? counted : 0;
 	payload.spreadCount = static_cast<std::uint8_t>(FireControlModel::PickSpreadTiles(spreadTiles_.data(), spreadCount_,
-		rounds != 0 ? rounds : FireControlModel::MaximumSpreadTiles, payload.spread));
+		counted != 0 ? counted : spreadCount_, payload.spread));
 	// One tile gathered: stock fires every round at it.
 	payload.grid = spreadCount_ == 1 ? spreadTiles_[0] : spreadGrid_;
 	if (payload.grid == actor->grid) payload.grid = spreadTiles_[0];

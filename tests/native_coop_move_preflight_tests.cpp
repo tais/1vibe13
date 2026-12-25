@@ -1274,7 +1274,7 @@ int main()
 			actor.awareness().opponentKnowledge()[enemy.identity().id()] = SEEN_CURRENTLY;
 			// As stock's fire-mode key leaves a merc who has not fired yet.
 			actor.attackSelection().weaponMode() = mode;
-			actor.fireControl().burstCounter() = mode == WM_NORMAL ? 0 : 1;
+			actor.fireControl().burstCounter() = mode == WM_NORMAL || mode == WM_ATTACHED_UB || mode == WM_ATTACHED_GL ? 0 : 1;
 			actor.fireControl().autofireShots() = mode == WM_AUTOFIRE || mode == WM_ATTACHED_UB_AUTO ? 1 : 0;
 			actor.actionPoints().current() = 100;
 		};
@@ -1344,6 +1344,76 @@ int main()
 		actor.attackSelection().weaponMode() = WM_AUTOFIRE;
 		CHECK(!PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 1), "the rifle itself has none");
 
+		// Stock's click fires what is under the barrel, not the rifle that holds it:
+		// its price is taken, its bullets fly, its launch is written down.
+		{
+			const auto itemsRead = gMAXITEMS_READ;
+			const auto launcherRate = gItemSettings.fShotsPer4TurnsModifierLauncher;
+			const auto lowest = gGameExternalOptions.ubMinimumCTH, highest = gGameExternalOptions.ubMaximumCTH;
+			gMAXITEMS_READ = 11; gItemSettings.fShotsPer4TurnsModifierLauncher = 1.0f;
+			gGameExternalOptions.ubMinimumCTH = 1; gGameExternalOptions.ubMaximumCTH = 99;
+			Item[8].usItemClass = IC_GUN; Item[8].uiIndex = 8; Weapon[8] = Weapon[5];
+			Item[9].usItemClass = IC_LAUNCHER; Item[9].uiIndex = 9; Item[9].ubCursor = TRAJECTORYCURS;
+			Item[9].usItemFlag |= ITEM_grenadelauncher;
+			Weapon[9] = Weapon[5]; Weapon[9].usRange = 500;
+			Item[10].usItemClass = IC_GRENADE; Item[10].uiIndex = 10;
+			Launchable[0][0] = 10; Launchable[0][1] = 9;
+			auto carrying = [&](INT8 mode, std::initializer_list<UINT16> parts) {
+				armed(mode, PRONE);
+				actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 0;
+				for (const UINT16 part : parts)
+				{
+					OBJECTTYPE attached;
+					CHECK(CreateItem(part, 100, &attached), "a part goes on the rifle");
+					actor.inventory()[HANDPOS][0]->attachments.push_back(attached);
+				}
+			};
+			carrying(WM_ATTACHED_UB, {8});
+			CHECK(PrepareAimedFirearmAttackCommand(id, enemyId, 0, order) && order.expectedHandItem == 5 &&
+				given(SimulationCommand{order}) && actor.attackSelection().weapon() == 8,
+				"a shot from the gun under the barrel is that gun's");
+			carrying(WM_ATTACHED_UB, {8});
+			AuthoritativeFireAtTileCommand ground;
+			CHECK(PrepareAuthoritativeFireAtTileCommand(id, 16416, 0, 0, ground) && given(SimulationCommand{ground}) &&
+				actor.attackSelection().weapon() == 8, "also at a tile");
+
+			carrying(WM_ATTACHED_GL, {9, 10});
+			actor.statistics().wisdom() = 10;
+			const auto dull = priced(0);
+			actor.statistics().wisdom() = 90;
+			const auto bright = priced(0);
+			CHECK(bright.chanceToHit == CalcThrownChanceToHit(&actor, 16415, 0, AIM_SHOT_TORSO) &&
+				bright.chanceToHit > dull.chanceToHit, "the chance of a grenade is that of a launch, which takes wits");
+			// In real time nobody aims: stock gives such a shot all the aim there is.
+			RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
+			const UINT8 most = AllowedAimingLevels(&actor, 16415);
+			CHECK(most != 0 && priced(0).chanceToHit > bright.chanceToHit &&
+				PrepareAimedFirearmAttackCommand(id, enemyId, 0, order) && given(SimulationCommand{order}) &&
+				actor.aiPlanning().aimTime() == most, "a shot in real time is an aimed one, and its chance says so");
+			carrying(WM_ATTACHED_GL, {9, 10});
+			CHECK(PrepareAuthoritativeFireAtTileCommand(id, 16416, 0, 0, ground) && given(SimulationCommand{ground}) &&
+				actor.aiPlanning().aimTime() == AllowedAimingLevels(&actor, 16416), "also at a tile");
+			RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+			carrying(WM_ATTACHED_GL, {9, 10});
+			CHECK(PrepareAimedFirearmAttackCommand(id, enemyId, 0, order) && order.expectedHandItem == 5 &&
+				given(SimulationCommand{order}) && actor.attackSelection().weapon() == 9 && actor.aiPlanning().aimTime() == 0,
+				"a grenade is the launcher's, so that its launch costs what was shown");
+
+			// A rifle grenade is driven by a round in the rifle.
+			Item[9].attachmentclass |= AC_RIFLEGRENADE;
+			carrying(WM_ATTACHED_GL, {9, 10});
+			CHECK(!PrepareAimedFirearmAttackCommand(id, enemyId, 0, order) &&
+				!PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, ground), "with an empty rifle a rifle grenade stays on it");
+			actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 1;
+			CHECK(PrepareAimedFirearmAttackCommand(id, enemyId, 0, order) &&
+				PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, ground), "with one round in it, it goes");
+			Item[9].attachmentclass &= ~static_cast<UINT32>(AC_RIFLEGRENADE);
+			actor.inventory()[HANDPOS].initialize();
+			Launchable[0][0] = Launchable[0][1] = 0;
+			gMAXITEMS_READ = itemsRead; gItemSettings.fShotsPer4TurnsModifierLauncher = launcherRate;
+			gGameExternalOptions.ubMinimumCTH = lowest; gGameExternalOptions.ubMaximumCTH = highest;
+		}
+
 		// A burst drawn over three tiles.
 		const std::array<std::int32_t, TacticalMaximumSpreadTiles> line{{16415, 16416, 16417}};
 		AuthoritativeFireAtTileCommand sweep;
@@ -1357,6 +1427,16 @@ int main()
 		const auto& tiles = actor.fireControl().spreadLocations();
 		CHECK(actor.fireControl().spreadIndex() != FALSE && tiles[0] == 16415 && tiles[1] == 16416 && tiles[2] == 16417 &&
 			tiles[3] == 0, "one tile for each round, as stock picks them");
+		// A drag that was let go before it had a price names no rounds: every tile gets one.
+		{
+			const std::array<std::int32_t, TacticalMaximumSpreadTiles> wide{{16415, 16416, 16417, 16418, 16419, 16420}};
+			armed(WM_AUTOFIRE, PRONE);
+			Item[5].ubClassIndex = 5;
+			CHECK(PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, sweep) && sweep.rounds == 4 &&
+				PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, sweep, 0, wide, 6) && sweep.rounds == 6 &&
+				sweep.spreadCount == 6, "the first count is raised to the tiles of the drag");
+			Item[5].ubClassIndex = classIndex;
+		}
 
 		// Stock's key for the sights: a rifle with none but its own is fired from the hip next.
 		gGameExternalOptions.fScopeModes = TRUE;

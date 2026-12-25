@@ -346,6 +346,17 @@ int main(int argc, char** argv)
         shooter.attackSelection().weaponMode() = WM_ATTACHED_GL;
         CHECK(CreateItem(5, 100, &hand) && fire(5, [] {}) == Outcome::Completed && hand.usItem == 5,
             "an attached launcher's grenade is a completed attack");
+        shooter.attackSelection().weaponMode() = WM_ATTACHED_GL;
+        CHECK(fire(7, [] {}) == Outcome::Completed && hand.usItem == 5,
+            "also when the launch names the launcher itself, as that of stock's own click does");
+        for (const bool under : {true, false})
+        {
+            shooter.attackSelection().weaponMode() = under ? WM_ATTACHED_GL : WM_NORMAL;
+            CHECK(BeginDedicatedCoopAttack(++sequence, shooter), "another attack with the rifle starts");
+            RecordDedicatedCoopAttackLaunch(shooter, under ? 3 : 7);
+            CHECK(state.failure() != nullptr, "a knife from under the barrel, or a grenade from the rifle itself, still fails closed");
+            state.reset();
+        }
         shooter.attackSelection().weaponMode() = WM_ATTACHED_GL; // stock has gone back to the rifle by now
         CHECK(!EnoughAmmo(&shooter, FALSE, HANDPOS), "an empty attached launcher has nothing to fire");
         OBJECTTYPE* volatile nothing = nullptr;
@@ -523,25 +534,36 @@ int main(int argc, char** argv)
             gpWorldLevelData[body[tile].sGridNo].pStructureHead = &body[tile];
         }
         shooter.status().flags() |= SOLDIER_PC;
-        shooter.position().gridNo() = shooter.pathing().finalDestinationGrid() = strike + WORLD_COLS - 1;
-        shooter.position().direction() = shooter.pathing().desiredDirection() = EAST;
-        shooter.pathing().pathIndex() = shooter.pathing().pathSize() = 0;
-        shooter.animationPlayback().state() = CROUCHING;
-        shooter.animationIntent().clearPendingAnimations(); shooter.animationActivity().clearInterruptibility();
-        shooter.pendingAction().clearAction(); shooter.attackSelection().hand() = HANDPOS;
-        shooter.actionPoints().current() = 100; target.roster().active() = TRUE;
         APBPConstants[AP_PUNCH] = 8; APBPConstants[AP_CROUCH] = 6;
-        AuthoritativeMeleeAttackCommand punch;
-        CHECK(PrepareAuthoritativeMeleeAttackCommand(id, GetJa2TacticalEntityId(target), punch) &&
-            punch.expectedTargetGrid == strike, "a lying enemy can be struck from beside their second tile");
-        BeginSimulationCommandFrameBudget(1, 1);
-        const auto struck = TryDispatchSimulationCommandNow(SimulationCommand{punch});
-        CHECK(struck.status == SimulationCommandDispatchStatus::Applied &&
-            shooter.animationPlayback().state() == PUNCH_LOW &&
-            shooter.targeting().gridNo() == strike + WORLD_COLS &&
-            shooter.targeting().targetId() == target.identity().id() && DedicatedCoopAttackPending(),
-            "the punch starts at the tile beside the attacker and is aimed at whoever lies there");
-        state.reset();
+        // Once plainly, once aimed, and once in real time, where stock's click aims by itself.
+        enum class Blow { Plain, Aimed, RealTime };
+        std::uint64_t blows = 0;
+        for (const Blow blow : {Blow::Plain, Blow::Aimed, Blow::RealTime})
+        {
+            RestoreJa2TacticalTurnState(blow == Blow::RealTime ? ACTIVE | TURNBASED : ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+            shooter.position().gridNo() = shooter.pathing().finalDestinationGrid() = strike + WORLD_COLS - 1;
+            shooter.position().direction() = shooter.pathing().desiredDirection() = EAST;
+            shooter.pathing().pathIndex() = shooter.pathing().pathSize() = 0;
+            shooter.animationPlayback().state() = CROUCHING;
+            shooter.animationIntent().clearPendingAnimations(); shooter.animationActivity().clearInterruptibility();
+            shooter.pendingAction().clearAction(); shooter.attackSelection().hand() = HANDPOS;
+            shooter.actionPoints().current() = 100; target.roster().active() = TRUE;
+            AuthoritativeMeleeAttackCommand punch;
+            CHECK(PrepareAuthoritativeMeleeAttackCommand(id, GetJa2TacticalEntityId(target), punch, blow == Blow::Aimed) &&
+                punch.expectedTargetGrid == strike, "a lying enemy can be struck from beside their second tile");
+            BeginSimulationCommandFrameBudget(++blows, 1);
+            const auto struck = TryDispatchSimulationCommandNow(SimulationCommand{punch});
+            CHECK(struck.status == SimulationCommandDispatchStatus::Applied &&
+                shooter.animationPlayback().state() == PUNCH_LOW &&
+                shooter.targeting().gridNo() == strike + WORLD_COLS &&
+                shooter.targeting().targetId() == target.identity().id() && DedicatedCoopAttackPending(),
+                "the punch starts at the tile beside the attacker and is aimed at whoever lies there");
+            // UseHandToHand takes half of the aim in points and hits with the whole of it.
+            CHECK(shooter.aiPlanning().aimTime() == (blow == Blow::Plain ? 0 : blow == Blow::Aimed ? 6 // REFINE_PUNCH_2
+                : static_cast<int>(AllowedAimingLevels(&shooter, strike))) && (blow == Blow::Plain || shooter.aiPlanning().aimTime() > 0),
+                "an aimed punch has the aim that stock's click gives it");
+            state.reset(); ResetJa2TacticalCombatActions();
+        }
         for (const STRUCTURE& part : body) gpWorldLevelData[part.sGridNo].pStructureHead = nullptr;
         for (TacticalActor* actor : {&selected, &shooter, &target}) actor->animationCache().reset();
         gAnimSurfaceDatabase[0] = retainedSurface; gAnimSurfaceDatabase[RGMNOTHING_STD] = retainedUnarmed;
@@ -770,6 +792,37 @@ int main(int argc, char** argv)
             if (DedicatedCoopAttackPending()) state.reset();
             shooter.animationActivity().turningFromProneMode() = TURNING_FROM_PRONE_OFF;
             shooter.animationActivity().turningToShoot() = FALSE;
+        }
+        // Six tiles of a spread have had their round, and the next round is for the first
+        // one again. Until then the burst script turns to no tile behind the last.
+        {
+            RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+            auto& fire = shooter.fireControl();
+            auto& script = gusAnimInst[READY_RIFLE_CROUCH];
+            const auto first = script[0], second = script[1];
+            script[0] = 448; script[1] = 1;
+            auto& gun = shooter.inventory()[HANDPOS][0]->data.gun;
+            const auto loaded = gun.ubGunShotsLeft;
+            gun.ubGunShotsLeft = 10; gun.ubGunState |= GS_CARTRIDGE_IN_CHAMBER;
+            shooter.attackSelection().weaponMode() = WM_AUTOFIRE;
+            fire.autofireShots() = 10; fire.burstCounter() = 7;
+            const INT32 here = shooter.position().gridNo(), behind = here - 5 * WORLD_COLS;
+            for (INT32& tile : fire.spreadLocations()) tile = here + 5;
+            std::memcpy(&fire.previousMuzzleOffsetX()[0], &behind, sizeof(behind)); // what lies after the tiles
+            for (const UINT8 next : {UINT8(6), UINT8(7)})
+            {
+                shooter.position().direction() = SOUTH; shooter.pathing().desiredDirection() = SOUTH;
+                shooter.animationPlayback().state() = READY_RIFLE_CROUCH; shooter.animationPlayback().code() = 0;
+                fire.spreadIndex() = next;
+                CHECK(AdjustToNextAnimationFrame(&shooter) && fire.spreadIndex() == next, "the burst script runs");
+                CHECK(shooter.position().direction() == (next == 6 ? EAST : SOUTH),
+                    "the merc turns to the tile of the next round, and to nothing past the last tile");
+            }
+            fire.previousMuzzleOffsetX()[0] = 0.0f;
+            fire.clearSpreadTargets(); fire.spreadIndex() = FALSE; fire.autofireShots() = 0; fire.burstCounter() = 0;
+            shooter.attackSelection().weaponMode() = WM_NORMAL;
+            shooter.position().direction() = SOUTH; shooter.pathing().desiredDirection() = SOUTH;
+            gun.ubGunShotsLeft = loaded; script[0] = first; script[1] = second;
         }
         constexpr UINT16 GrenadeItem = 7;
         Item[GrenadeItem].usItemClass = IC_GRENADE; Item[GrenadeItem].ubPerPocket = 4;
