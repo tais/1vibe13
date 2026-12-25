@@ -170,6 +170,7 @@ int InALoadedSector()
 	const auto order = [&](Kind kind, std::uint8_t parameter, bool inSector) {
 		return ApplyDedicatedCoopAssignment(GetJa2TacticalEntityId(merc), static_cast<std::uint8_t>(kind), parameter, inSector);
 	};
+	SetJa2TacticalWorldSector(9, 1, 0); // their sector: stock takes a merc of another one off the map
 	NotifyJa2TacticalWorldLoaded(1);
 	CHECK(order(Kind::Patient, 0, false) == Code::WorldLoaded && merc.assignment().current() == FIRST_SQUAD,
 		"the map's order changes nobody under a loaded sector");
