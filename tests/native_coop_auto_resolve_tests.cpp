@@ -34,15 +34,20 @@
 #include "Overhead.h"
 #include "screenids.h"
 #include "gameloop.h"
+#include "World Tile Map.h"
+#include "worlddef.h"
 #include "MemMan.h"
+#include "FileMan.h"
 #include "random.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <Multiplayer/CoopAutoResolve.h>
 #include <vfs/Core/vfs_init.h>
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -103,6 +108,8 @@ TacticalActor& Merc(unsigned slot, INT8 health)
 	actor.assignment().current() = actor.assignment().previous() = NO_ASSIGNMENT;
 	auto& profile = gMercProfiles[actor.identity().profile()];
 	profile.bLife = health; profile.bLifeMax = 100; profile.ubFaceIndex = static_cast<UINT8>(40 + slot); profile.usVoiceIndex = 200 + slot;
+	profile.bExpLevel = 6; profile.bLeadership = 20; profile.bWisdom = 80; // what they learn is counted from here
+	profile.bStrength = profile.bAgility = profile.bDexterity = profile.bMarksmanship = 95;
 	const std::wstring name = L"Merc" + std::to_wstring(slot);
 	std::copy_n(name.c_str(), name.size() + 1, actor.identity().name());
 	CHECK(AdoptJa2TacticalEntity(actor), "merc adopted");
@@ -329,7 +336,16 @@ int main(int argc, char** argv)
 	profile->m_root = vfs::Path(NATIVE_COOP_TRAVEL_FIXTURE_ROOT); profile->m_writable = false;
 	auto* location = new vfs_init::Location(); location->m_type = L"DIRECTORY";
 	profile->addLocation(location, true); config.addProfile(profile, true);
-	CHECK(vfs_init::initVirtualFileSystem(config, false), "test-owned Lua mounted without installed assets");
+	// The history and the corpses of an unloaded sector go to files.
+	const auto root = std::filesystem::temp_directory_path() /
+		("ja2-coop-auto-resolve-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	std::filesystem::create_directories(root / "TEMP");
+	auto* files = new vfs_init::Profile();
+	files->m_name = L"native-coop-auto-resolve-files";
+	files->m_root = vfs::Path(root.generic_u8string()); files->m_writable = true;
+	config.addProfile(files, true);
+	CHECK(vfs_init::initVirtualFileSystem(config, false) && InitializeFileManager(nullptr), "test-owned Lua mounted without installed assets");
+	CHECK(AllocateWorldTileMap(WORLD_MAX), "world storage without a sector");
 	if (failures) return 1;
 	GetJa2SoldierRepository().initializeSlots(); ResetJa2TacticalActorRosters();
 	[[maybe_unused]] auto screen = OverrideCurrentScreen(MAP_SCREEN);
@@ -361,6 +377,10 @@ int main(int argc, char** argv)
 	}
 	SectorInfo[SECTOR(9, 1)].ubTraversability[EAST_STRATEGIC_MOVE] = SectorInfo[SECTOR(9, 1)].ubTraversability[WEST_STRATEGIC_MOVE] = ROAD;
 	SectorInfo[SECTOR(10, 1)].ubTraversability[WEST_STRATEGIC_MOVE] = SectorInfo[SECTOR(8, 1)].ubTraversability[EAST_STRATEGIC_MOVE] = ROAD;
+	// The morale of a merc counts how far the campaign is: that needs a site that matters, and land to walk on.
+	NUMBER_OF_SAMS = 1; gpSamSectorX[0] = 2; gpSamSectorY[0] = 4;
+	for (const auto sector : {SECTOR(2, 4), SECTOR(8, 1), SECTOR(9, 1), SECTOR(10, 1)})
+		SectorInfo[sector].ubTraversability[THROUGH_STRATEGIC_MOVE] = ROAD;
 	StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].bNameId = BLANK_SECTOR;
 	InitSquads();
 	TacticalActor& ann = Merc(0, militia ? 1 : 100);
@@ -403,6 +423,7 @@ int main(int argc, char** argv)
 	ResetDedicatedCoopAutoResolve();
 	UnbindDedicatedCoopArrivalState(state);
 	RemoveAllGroups(); GetJa2CampaignEventQueue().clear();
+	std::error_code ignored; std::filesystem::remove_all(root, ignored);
 	if (!failures) std::printf("co-op autoresolve (%s) passed\n", argc == 2 ? argv[1] + 2 : "mercs");
 	return failures ? 1 : 0;
 }
