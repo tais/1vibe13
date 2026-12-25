@@ -55,7 +55,7 @@ public:
 		bool settled = false;           // an idle pose, or stock's last stride kept
 		bool fighting = false;          // turn-based combat
 	};
-	enum class Step : std::uint8_t { Nothing, Ask, Send };
+	enum class Step : std::uint8_t { Nothing, Ask, Send, Stopped };
 
 	// `order` by value: a resend hands in order() itself.
 	void arm(std::uint64_t world, TacticalEntityId merc, std::int32_t mercGrid, bool fighting, Order order,
@@ -91,6 +91,7 @@ public:
 	}
 
 	// Ask: the box opens now. Send: the order goes again now, as order().
+	// Stopped: they never got there, and the order ends with a word to the player.
 	Step update(const Seen& seen, std::uint64_t now) noexcept
 	{
 		if (!armed()) return Step::Nothing;
@@ -146,8 +147,9 @@ public:
 		if (sends_ >= MostOrders || !within(seen.mercGrid, order_.grid, seen.columns))
 		{
 			// They stopped short: no points left, or somebody halted them.
-			if (sends_ >= MostOrders || still >= GiveUpMs) disarm();
-			return Step::Nothing;
+			if (sends_ < MostOrders && still < GiveUpMs) return Step::Nothing;
+			disarm();
+			return Step::Stopped;
 		}
 		return Step::Send;
 	}
@@ -160,15 +162,17 @@ public:
 		return true;
 	}
 	// A resend the client core refused for a moment is tried again a little
-	// later, at most three times. One that went out is armed anew.
-	void refused(std::uint64_t now) noexcept
+	// later, at most three times; false when that was the last. One that went
+	// out is armed anew.
+	bool refused(std::uint64_t now) noexcept
 	{
 		if (stage_ != Stage::Walking || ++failures_ >= SendAttempts)
 		{
 			disarm();
-			return;
+			return false;
 		}
 		stillSince_ = now;
+		return true;
 	}
 
 private:

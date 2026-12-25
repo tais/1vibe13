@@ -128,6 +128,11 @@ public:
 	// A player who left the campaign for good: whoever leads one of their mercs
 	// in this world keeps the merc, the next deal gives out the others.
 	void forget(const PeerIdentity& player) noexcept;
+	// Whoever hires a merc owns them. The hire also seats that player: they have
+	// mercs of their own, so their first deal takes no share of another player's.
+	// Only somebody who hired nobody still gets one. False when it is no merc or
+	// no player, or there is no room; the merc is then dealt like any other.
+	bool claim(const TacticalEntityId& actor, const PeerIdentity& owner) noexcept;
 	// The recorded owner (not a per-world lend), or nullptr.
 	const PeerIdentity* ownerOf(const TacticalEntityId& actor) const noexcept;
 	std::size_t ownerCount() const noexcept { return ownerCount_; }

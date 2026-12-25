@@ -1,5 +1,6 @@
 #include "builddefines.h"
 #include "DedicatedServerOptions.h"
+#include "DedicatedCoopAssignments.h"
 #include "SoldierRepository.h"
 #include "TacticalWorldAdapter.h"
 #include "Disease.h"
@@ -1599,7 +1600,8 @@ void HandleContinueOfTownTraining( void )
 	// Dedicated co-op has no map-screen prompt: the players' militia order is
 	// the confirmation and the payment for one session. A finished session
 	// takes the stock "no" answer (its trainers stand down, as
-	// MilitiaTrainingRejected does); ordering training again pays for the next.
+	// MilitiaTrainingRejected does), and the players are asked stock's question
+	// about the next: a YES pays and puts the same trainers back.
 	const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
 	if ( dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop )
 	{
@@ -1610,6 +1612,7 @@ void HandleContinueOfTownTraining( void )
 			{
 				const INT16 sectorX = pSoldier->deployment().sectorX();
 				const INT16 sectorY = pSoldier->deployment().sectorY();
+				AskDedicatedCoopNextMilitiaTraining( sectorX, sectorY );
 				ResetAssignmentOfMercsThatWereTrainingMilitiaInThisSector( sectorX, sectorY, TOWN_MILITIA );
 				printf( "[dedicated] militia training session finished in (%d,%d); its trainers stand down\n", sectorX, sectorY );
 				fflush( stdout );

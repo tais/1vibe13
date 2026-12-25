@@ -35,6 +35,8 @@
 	#include "PATHAI.H"
 #include "Render Palette Bank.h"
 #include "SoldierRepository.h"
+#include <algorithm>
+#include <vector>
 
 #define LVL1_L1_PER			(50)
 #define LVL1_L2_PER			(50)
@@ -1995,6 +1997,86 @@ BOOLEAN LightSetBaseLevel(UINT8 iIntensity)
 }
 
 /****************************************************************************************
+	LightShowFlashesForStaticPresentation
+
+		Drawing a light adds to the shades of its tiles, and taking one away that way does
+		not always give back what was there. So the shades are kept, piece by piece, and
+		put back.
+
+***************************************************************************************/
+struct FlashedPiece { LEVELNODE *pNode; UINT8 ubSum, ubMax, ubFake, ubShade; };
+struct FlashedTile { INT32 sGridNo; BOOLEAN fRedraw; size_t uiFirst, uiPieces; };
+struct FlashLight { char zName[64]; INT16 iX, iY; BOOLEAN fOnRoof; };
+static std::vector<FlashedTile> gFlashedTiles;
+static std::vector<FlashedPiece> gFlashedPieces;
+static std::vector<FlashLight> gFlashLights;
+
+static void KeepShadesUnderFlash( INT32 iTemplate, INT16 iX, INT16 iY )
+{
+	for ( UINT32 uiCount = 0; uiCount < usTemplateSize[iTemplate]; ++uiCount )
+	{
+		const LIGHT_NODE & light = pLightList[iTemplate][uiCount];
+		const INT32 sColumn = iX + light.iDX, sRow = iY + light.iDY;
+		const INT32 sGridNo = MAPROWCOLTOPOS( sRow, sColumn );
+		if ( TileIsOutOfBounds( sGridNo ) || std::any_of( gFlashedTiles.begin(), gFlashedTiles.end(),
+			[&]( const FlashedTile & tile ) { return tile.sGridNo == sGridNo; } ) )
+		{
+			continue;
+		}
+		const MAP_ELEMENT & element = GetMapElement( sGridNo );
+		FlashedTile tile = { sGridNo, ( element.uiFlags & MAPELEMENT_REDRAW ) != 0, gFlashedPieces.size(), 0 };
+		for ( UINT32 uiLayer = 0; uiLayer < 9; ++uiLayer )
+		{
+			// The second one points into the first.
+			if ( uiLayer == 1 ) continue;
+			for ( LEVELNODE *pNode = element.pLevelNodes[uiLayer]; pNode != NULL; pNode = pNode->pNext )
+			{
+				gFlashedPieces.push_back( { pNode, pNode->ubSumLights, pNode->ubMaxLights,
+					pNode->ubFakeShadeLevel, pNode->ubShadeLevel } );
+			}
+		}
+		tile.uiPieces = gFlashedPieces.size() - tile.uiFirst;
+		gFlashedTiles.push_back( tile );
+	}
+}
+
+static void TakeFlashesAway( void )
+{
+	for ( const FlashedTile & tile : gFlashedTiles )
+	{
+		MAP_ELEMENT & element = GetMapElement( tile.sGridNo );
+		if ( !tile.fRedraw )
+		{
+			element.uiFlags &= ~MAPELEMENT_REDRAW;
+		}
+		const FlashedPiece * const pFirst = gFlashedPieces.data() + tile.uiFirst;
+		for ( UINT32 uiLayer = 0; uiLayer < 9; ++uiLayer )
+		{
+			if ( uiLayer == 1 ) continue;
+			for ( LEVELNODE *pNode = element.pLevelNodes[uiLayer]; pNode != NULL; pNode = pNode->pNext )
+			{
+				// What came to the tile since then is not among them.
+				const FlashedPiece * const pKept = std::find_if( pFirst, pFirst + tile.uiPieces,
+					[&]( const FlashedPiece & piece ) { return piece.pNode == pNode; } );
+				if ( pKept == pFirst + tile.uiPieces ) continue;
+				pNode->ubSumLights = pKept->ubSum;
+				pNode->ubMaxLights = pKept->ubMax;
+				pNode->ubFakeShadeLevel = pKept->ubFake;
+				pNode->ubShadeLevel = pKept->ubShade;
+			}
+		}
+	}
+	LightForgetFlashesForStaticPresentation();
+}
+
+void LightForgetFlashesForStaticPresentation( void )
+{
+	gFlashedTiles.clear();
+	gFlashedPieces.clear();
+	gFlashLights.clear();
+}
+
+/****************************************************************************************
 	LightSetBaseLevelForStaticPresentation
 
 		Applies only the replicated renderer ambient to a presentation world.
@@ -2012,6 +2094,7 @@ BOOLEAN LightSetBaseLevelForStaticPresentation(UINT8 iIntensity)
 		return FALSE;
 	}
 
+	TakeFlashesAway();
 	ubAmbientLightLevel = iIntensity;
 	for ( INT16 iCountY = 0; iCountY < WORLD_ROWS; ++iCountY )
 	{
@@ -2035,7 +2118,7 @@ BOOLEAN LightSetBaseLevelForStaticPresentation(UINT8 iIntensity)
 		does for the light sprites of a loaded world.
 
 ***************************************************************************************/
-struct StaticPresentationLights { const STATIC_PRESENTATION_LIGHT *pLights; UINT32 uiLights; };
+struct StaticPresentationLights { const STATIC_PRESENTATION_LIGHT *pLights; UINT32 uiLights; BOOLEAN fFlashes; };
 
 static void DrawStaticPresentationLights( void *pContext )
 {
@@ -2060,6 +2143,10 @@ static void DrawStaticPresentationLights( void *pContext )
 		{
 			LightSprites[iSprite].uiFlags |= LIGHT_SPR_ONROOF;
 		}
+		if ( lights.fFlashes )
+		{
+			KeepShadesUnderFlash( LightSprites[iSprite].iTemplate, light.iX, light.iY );
+		}
 		LightDraw( 0, LightSprites[iSprite].iTemplate, light.iX, light.iY, iSprite );
 		LightSprites[iSprite].uiFlags = 0;
 	}
@@ -2072,10 +2159,47 @@ BOOLEAN LightDrawAllForStaticPresentation( const STATIC_PRESENTATION_LIGHT *pLig
 	{
 		return FALSE;
 	}
+	TakeFlashesAway();
 	LightResetAllTiles();
-	StaticPresentationLights lights = { pLights, uiLights };
+	StaticPresentationLights lights = { pLights, uiLights, FALSE };
 	const BOOLEAN fDrawn = uiLights == 0 ||
 		RunWithMovementCostsForStaticPresentation( DrawStaticPresentationLights, &lights );
+	SetRenderFlags( RENDER_FLAG_FULL );
+	return fDrawn;
+}
+
+BOOLEAN LightShowFlashesForStaticPresentation( const STATIC_PRESENTATION_LIGHT *pLights, UINT32 uiLights )
+{
+	if ( !IsWorldPreparedForStaticPresentation() || gpWorldLevelData == NULL ||
+		( uiLights != 0 && pLights == NULL ) )
+	{
+		return FALSE;
+	}
+	BOOLEAN fSame = uiLights == gFlashLights.size();
+	for ( UINT32 uiLight = 0; fSame && uiLight < uiLights; ++uiLight )
+	{
+		const FlashLight & shown = gFlashLights[uiLight];
+		const STATIC_PRESENTATION_LIGHT & light = pLights[uiLight];
+		fSame = light.pName != NULL && strcmp( shown.zName, light.pName ) == 0 && shown.iX == light.iX &&
+			shown.iY == light.iY && shown.fOnRoof == light.fOnRoof;
+	}
+	if ( fSame )
+	{
+		return TRUE;
+	}
+	TakeFlashesAway();
+	for ( UINT32 uiLight = 0; uiLight < uiLights; ++uiLight )
+	{
+		FlashLight shown = { {}, pLights[uiLight].iX, pLights[uiLight].iY, pLights[uiLight].fOnRoof };
+		if ( pLights[uiLight].pName != NULL )
+		{
+			snprintf( shown.zName, sizeof( shown.zName ), "%s", pLights[uiLight].pName );
+		}
+		gFlashLights.push_back( shown );
+	}
+	StaticPresentationLights lights = { pLights, uiLights, TRUE };
+	const BOOLEAN fDrawn = uiLights == 0 ||
+		RunWithKeptMovementCostsForStaticPresentation( DrawStaticPresentationLights, &lights );
 	SetRenderFlags( RENDER_FLAG_FULL );
 	return fDrawn;
 }

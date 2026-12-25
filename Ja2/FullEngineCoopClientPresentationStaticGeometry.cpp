@@ -1,5 +1,7 @@
 #include "FullEngineCoopClientPresentationStaticGeometry.h"
 
+#include "CoopClientAtmosphere.h"
+#include "CoopClientBattleEvents.h"
 #include "CoopSectorTiles.h"
 #include "Render Fun.h"
 #include "TileDat.h"
@@ -402,6 +404,8 @@ Result ReplayGeometry(const FullEngineCoopClientPresentationMapPlan& plan,
 		}
 		if (cursor != entries.offset + entries.size)
 			return Result::InvalidPlan;
+		// Stock's bar has the tile pictures up to 35 percent.
+		CoopClientSectorLoadStep(35, 44 + 9 * static_cast<unsigned>(layer));
 	}
 
 	const Span& rooms = plan.section(Section::Rooms);
@@ -602,6 +606,7 @@ FullEngineCoopClientPresentationStaticGeometry::load(
 	}
 
 	loaded_ = true;
+	CoopClientSectorLoadStep(35, 100);
 	return Result::Success;
 }
 
@@ -725,17 +730,31 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors(
 		if (door.container ? !IsWorkingContainer(piece) : door.wallSwitch ? !IsWorkingSwitch(piece) :
 			piece == nullptr || FindBaseStructure(piece) != piece || piece->pDBStructureRef == nullptr ||
 			piece->pDBStructureRef->pDBStructure == nullptr) continue;
-		if (((piece->fFlags & STRUCTURE_OPEN) != 0) != door.open)
+		if ((StructureStandsOpen(piece) != FALSE) != door.open)
 		{
 			if (!door.furniture() && piece->pDBStructureRef->pDBStructure->bPartnerDelta == NO_PARTNER_STRUCTURE) continue;
+			DB_STRUCTURE_REF* const was = piece->pDBStructureRef;
+			const INT8 level = static_cast<INT8>(piece->sCubeOffset / PROFILE_Z_SIZE);
+			LEVELNODE* const drawn = FindLevelNodeBasedOnStructure(door.baseGrid, piece);
+			if (drawn == nullptr) continue;
 			piece = SwapStructureForPartnerForStaticPresentation(door.baseGrid, piece);
-			if (piece == nullptr) return Result::LayerInsertionFailure;
+			if (piece == nullptr)
+			{
+				// Something this map still has stands in its way. That is no reason to
+				// lose the whole sector: it stays as it was, and the next snapshot tries
+				// again. The change has thrown its structure away already.
+				if (!AddStructureToWorld(door.baseGrid, level, was, drawn)) drawn->pStructureData = nullptr;
+				continue;
+			}
 			SetRenderFlags(RENDER_FLAG_FULL);
 		}
 		// The change above gives a crate or switch its other picture, but not a door.
 		LEVELNODE* const node = door.furniture() ? nullptr : FindLevelNodeBasedOnStructure(door.baseGrid, piece);
 		if (node == nullptr || CoopSectorDoorPicture(node->usIndex, door.open) == node->usIndex) continue;
-		node->usIndex = CoopSectorDoorPicture(node->usIndex, door.open);
+		const UINT16 before = node->usIndex;
+		node->usIndex = CoopSectorDoorPicture(before, door.open);
+		// Players who look on see it swing.
+		MoveCoopClientDoor(door.baseGrid, before, node->usIndex, door.open);
 		SetRenderFlags(RENDER_FLAG_FULL);
 	}
 	return Result::Success;

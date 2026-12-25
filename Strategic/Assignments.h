@@ -648,4 +648,25 @@ UINT8 CalcSoldierNeedForSleep( TacticalActor *pSoldier );
 // Flugente: administration assignment
 FLOAT GetAdministrationPercentage( INT16 sX, INT16 sY );
 
+// What stock's menu checks for its lines, for the co-op server, which works the same
+// lines out for the players (Ja2/DedicatedCoopAssignments.cpp).
+BOOLEAN BasicCanCharacterAssignment( TacticalActor *pSoldier, BOOLEAN fNotInCombat );
+BOOLEAN BasicCanCharacterFacility( TacticalActor *pSoldier );
+BOOLEAN CanCharacterBeTrainedByOther( TacticalActor *pSoldier );
+BOOLEAN CanCharacterSpreadPropaganda( TacticalActor *pSoldier );
+BOOLEAN CanCharacterGatherInformation( TacticalActor *pSoldier );
+BOOLEAN CanCharacterRepairVehicle( TacticalActor *pSoldier, INT32 iVehicleId );
+BOOLEAN CanCharacterRepairRobot( TacticalActor *pSoldier );
+BOOLEAN CanSoldierRepairSAM( TacticalActor *pSoldier );
+BOOLEAN IsTheSAMSiteInSectorRepairable( INT16 sSectorX, INT16 sSectorY, INT16 sSectorZ );
+BOOLEAN IsRobotInThisSector( INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ );
+UINT16 GetNumberofAdministratableMercs( INT16 sX, INT16 sY );
+UINT8 GetNumberThatCanBeDoctored( TacticalActor *pDoctor, BOOLEAN fThisHour, BOOLEAN fSkipKitCheck, BOOLEAN fSkipSkillCheck, BOOLEAN fCheckForSurgery );
+BOOLEAN MakeSureToolKitIsInHand( TacticalActor *pSoldier );
+void MakeSoldierKnownAsMercInPrison( TacticalActor *pSoldier, INT16 sMapX, INT16 sMapY );
+// Stock's question whether to operate before the merc doctors, or lies down as a patient,
+// and what follows from the button (1 with a blood bag, MSG_BOX_RETURN_YES without).
+void AskAboutSurgery( TacticalActor *pSoldier, BOOLEAN fAsPatient );
+void AnswerAboutSurgery( UINT8 ubExitValue, BOOLEAN fAsPatient );
+
 #endif

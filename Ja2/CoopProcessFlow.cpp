@@ -80,7 +80,7 @@ bool ComingBackToCoopServer() noexcept
 		Clock::now() - Started >= std::chrono::seconds(20);
 }
 
-bool GoOnInNewProcess(int exitStatus) noexcept
+bool GoOnInNewProcess(int exitStatus, const char* otherwise) noexcept
 {
 	try
 	{
@@ -93,7 +93,9 @@ bool GoOnInNewProcess(int exitStatus) noexcept
 			if (ComingBackToCoopServer()) return ProcessRelaunch::Run(ProcessRelaunch::Arguments());
 			if (!GetFullEngineCoopClientOptions().fromMenu) return false;
 			if (!exitStatus) return ProcessRelaunch::Run({});
-			LeaveLastWords(ClientLastWords());
+			std::string words = ClientLastWords();
+			if (words.empty() && otherwise) words = std::string("The game had to end. ") + otherwise;
+			LeaveLastWords(words);
 			return ProcessRelaunch::Run({"--coop-menu"});
 		}
 		return Plan().wanted && ProcessRelaunch::Run(Plan().arguments);

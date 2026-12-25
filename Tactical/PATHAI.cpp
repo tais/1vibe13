@@ -4016,6 +4016,34 @@ ENDOFLOOP:
 	}
 }
 
+// The five colours of stock's footprints: crawl, swat, walk, run, too far.
+static const UINT16 gusFootstepColours[5] = { GREENSTEPSTART, PURPLESTEPSTART, BLUESTEPSTART, ORANGESTEPSTART, REDSTEPSTART };
+// While a preview plots, PlotPath's footprints go here instead of into the world.
+static std::vector<PlottedFootstep>* gpRecordedFootsteps = nullptr;
+
+void DrawPlottedFootstep( const PlottedFootstep& step, INT8 bLevel )
+{
+	if ( step.colour >= 5 || TileIsOutOfBounds( step.grid ) )
+		return;
+	for ( const UINT8 ubPicture : { step.entering, step.leaving } )
+	{
+		UINT16 usTileIndex = 0;
+		GetTileIndexFromTypeSubIndex( FOOTPRINTS, ubPicture, &usTileIndex );
+		usTileIndex = usTileIndex + gusFootstepColours[ step.colour ];
+		LEVELNODE* const pNode = bLevel == 0 ? AddObjectToTail( step.grid, usTileIndex ) : AddOnRoofToTail( step.grid, usTileIndex );
+		if ( !pNode )
+			return;
+		pNode->ubShadeLevel=DEFAULT_SHADE_LEVEL;
+		pNode->ubNaturalShadeLevel=DEFAULT_SHADE_LEVEL;
+	}
+}
+
+void ErasePlottedFootsteps( INT32 sGridNo )
+{
+	RemoveAllObjectsOfTypeRange( sGridNo, FOOTPRINTS, FOOTPRINTS );
+	RemoveAllOnRoofsOfTypeRange( sGridNo, FOOTPRINTS, FOOTPRINTS );
+}
+
 // The path globals a probe borrows (scratch route storage, search limits, the
 // plotted end direction and AP count, the private random source), restored on
 // every exit: a probe changes nothing a later search or the UI reads.
@@ -4280,7 +4308,10 @@ INT32 FindHandItemActionGrid(TacticalActor& merc, INT32 targetGrid, HandItemReac
 					for (const UINT8 side : {NORTH, EAST, SOUTH, WEST})
 					{
 						const INT32 spot = NewGridNo(targetGrid, DirectionInc(side));
-						if (spot == targetGrid || !NewOKDestination(&merc, spot, TRUE, merc.position().level())) continue;
+						// As in stock's search: not from behind a wall.
+						if (spot == targetGrid || DoorTravelCost(&merc, spot,
+							gubWorldMovementCosts[spot][side][merc.position().level()], FALSE, NULL) >= TRAVELCOST_BLOCKED ||
+							!NewOKDestination(&merc, spot, TRUE, merc.position().level())) continue;
 						const INT32 walk = PlotPath(&merc, spot, NO_COPYROUTE, NO_PLOT, TEMPORARY, merc.movement().mode(),
 							NOT_STEALTH, FORWARD, merc.actionPoints().current());
 						if (walk <= 0 || walk >= shortest) continue;
@@ -4336,6 +4367,40 @@ bool FindBestPathForMoveAdmission(TacticalActor& actor, INT32 destination,
 		return true;
 	}
 	catch (...) { return reject(TacticalMoveFailure::ProbeException); }
+}
+
+// PreviewPlotPathCost's search with stock's footprints on the way (PlotPath with PLOT), written
+// to `steps` instead of into the world. False, and no steps, when there is no path.
+bool PreviewPlotPathSteps(TacticalActor& actor, INT32 destination, UINT16 movementMode,
+	std::vector<PlottedFootstep>& steps) noexcept
+{
+	steps.clear();
+	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom || gpRecordedFootsteps ||
+		!guiPathingData || !pathQ || !trailTree)
+		return false;
+	struct Recording
+	{
+		explicit Recording(std::vector<PlottedFootstep>& output) noexcept { gpRecordedFootsteps = &output; }
+		~Recording() { gpRecordedFootsteps = nullptr; }
+	};
+	try
+	{
+		// One more than a route: the last step looks at the one after it.
+		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH + 1);
+		std::vector<PlottedFootstep> plotted;
+		SimulationRandom probeRandom(0);
+		{
+			const PathProbeScope scope(actor, scratch.data(), probeRandom);
+			const Recording recording(plotted);
+			if (PlotPath(&actor, destination, NO_COPYROUTE, PLOT, TEMPORARY, movementMode, NOT_STEALTH, FORWARD,
+					actor.actionPoints().current()) <= 0 || giPathDataSize <= 0)
+				return false;
+		}
+		if (!probeRandom.healthy()) return false;
+		steps.swap(plotted);
+		return true;
+	}
+	catch (...) { return false; }
 }
 
 void GlobalReachableTest( INT32 sStartGridNo )
@@ -4567,15 +4632,12 @@ INT32 PlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 b
 	INT32 sOldGrid=0;
 	INT16 sFootOrderIndex;
 	INT16 sSwitchValue;
-	INT16 sFootOrder[5] = {	GREENSTEPSTART, PURPLESTEPSTART, BLUESTEPSTART, ORANGESTEPSTART, REDSTEPSTART };
-	UINT16 usTileIndex;
 	UINT16 usTileNum;
-	LEVELNODE *pNode;
 	UINT16 usMovementModeToUseForAPs;
 	BOOLEAN	bIgnoreNextCost = FALSE;
 	INT32 sTestGridNo;
 
-	if ( bPlot && gusPathShown )
+	if ( bPlot && gusPathShown && !gpRecordedFootsteps )
 	{
 		ErasePath(FALSE);
 	}
@@ -5034,7 +5096,8 @@ INT32 PlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 b
 			{
 				gusAPtsToMove = sPoints;
 
-				giPlotCnt = 0;
+				if ( !gpRecordedFootsteps )
+					giPlotCnt = 0;
 
 			}
 
@@ -5042,7 +5105,11 @@ INT32 PlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 b
 			{
 				if (bPlot && ((iCnt < (iLastGrid-1)) || (iCnt < iLastGrid && bStayOn)))
 				{
-					guiPlottedPath[giPlotCnt++] = sTempGrid;
+					if ( !gpRecordedFootsteps )
+						guiPlottedPath[giPlotCnt++] = sTempGrid;
+
+					PlottedFootstep step;
+					step.grid = sTempGrid;
 
 					// we need a footstep graphic ENTERING the next tile
 
@@ -5052,6 +5119,7 @@ INT32 PlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 b
 					{
 						usTileNum = 1;
 					}
+					step.entering = (UINT8)usTileNum;
 
 					// Are we a vehicle?
 					//if ( pSold->status().flags() & SOLDIER_VEHICLE )
@@ -5093,48 +5161,8 @@ INT32 PlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 b
 						}
 					}
 
-					GetTileIndexFromTypeSubIndex( FOOTPRINTS, (UINT16)usTileNum, &usTileIndex );
-
-					// Adjust based on what mode we are in...
-					if ( (gTacticalStatus.uiFlags & REALTIME ) || !(IsJa2TacticalCombatActive() ) )
-					{
-						// find out which color we're using
-						usTileIndex = usTileIndex + sFootOrder[ 4 ];
-					}
-					else // turn based
-					{
-						// find out which color we're using
-						usTileIndex = usTileIndex + sFootOrder[sFootOrderIndex];
-					}
-
-
-					/*
-					if ( sPoints <= sAPBudget)
-					{
-						// find out which color we're using
-					usTileIndex += sFootOrder[sFootOrderIndex];
-					}
-					else
-					{
-						// use red footprints ( offset by 16 )
-					usTileIndex += REDSTEPSTART;
-					}
-					*/
-
-					if ( pSold->position().level() == 0 )
-					{
-						pNode = AddObjectToTail(sTempGrid, usTileIndex );
-						pNode->ubShadeLevel=DEFAULT_SHADE_LEVEL;
-						pNode->ubNaturalShadeLevel=DEFAULT_SHADE_LEVEL;
-					}
-					else
-					{
-						pNode = AddOnRoofToTail(sTempGrid, usTileIndex );
-						pNode->ubShadeLevel=DEFAULT_SHADE_LEVEL;
-						pNode->ubNaturalShadeLevel=DEFAULT_SHADE_LEVEL;
-					}
-
-
+					// Adjust based on what mode we are in: red outside a turn
+					step.colour = ( (gTacticalStatus.uiFlags & REALTIME ) || !(IsJa2TacticalCombatActive() ) ) ? 4 : (UINT8)sFootOrderIndex;
 
 					// we need a footstep graphic LEAVING this tile
 
@@ -5147,42 +5175,18 @@ INT32 PlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 b
 
 
 					// this is a LEAVING footstep which is always the second set of 8
-					usTileNum += 8;
+					step.leaving = (UINT8)( usTileNum + 8 );
 
-					GetTileIndexFromTypeSubIndex( FOOTPRINTS, (UINT16)usTileNum, &usTileIndex );
-
-					// Adjust based on what mode we are in...
-					if ( (gTacticalStatus.uiFlags & REALTIME ) || !(IsJa2TacticalCombatActive() ) )
-					{
-						// find out which color we're using
-						usTileIndex = usTileIndex + sFootOrder[ 4 ];
-					}
-					else // turnbased
-					{
-						// find out which color we're using
-						usTileIndex = usTileIndex + sFootOrder[sFootOrderIndex];
-					}
-
-
-
-					if ( pSold->position().level() == 0 )
-					{
-						pNode = AddObjectToTail(sTempGrid, usTileIndex );
-						pNode->ubShadeLevel=DEFAULT_SHADE_LEVEL;
-						pNode->ubNaturalShadeLevel=DEFAULT_SHADE_LEVEL;
-					}
+					if ( gpRecordedFootsteps )
+						gpRecordedFootsteps->push_back( step );
 					else
-					{
-						pNode = AddOnRoofToTail(sTempGrid, usTileIndex );
-						pNode->ubShadeLevel=DEFAULT_SHADE_LEVEL;
-						pNode->ubNaturalShadeLevel=DEFAULT_SHADE_LEVEL;
-					}
+						DrawPlottedFootstep( step, pSold->position().level() );
 				}
 
 			}		// end of if turn based or real-time user option "show paths" on...
 		}
 
-		if ( bPlot )
+		if ( bPlot && !gpRecordedFootsteps )
 		{
 			gusPathShown = TRUE;
 		}

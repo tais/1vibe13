@@ -465,6 +465,11 @@ void TestBusyFilesAreTriedAgain()
 	Check(RetryWhileFileIsBusy([&]() -> unsigned long
 			{ ++calls; return 183; }, pause) == 183 && calls == 1 && waited == 0,
 		"any other failure is reported at once");
+	calls = 0;
+	Check(RetryWhileFileIsBusy([&]() -> unsigned long
+			{ return ++calls == 1 ? 1176 : 2; }, pause) == 2 && calls == 2,
+		"a replacement that stopped halfway ends as a missing file, which the "
+		"caller then moves into place");
 
 #ifdef _WIN32
 	// What a virus scanner does: it opens a file in the profile for a moment.

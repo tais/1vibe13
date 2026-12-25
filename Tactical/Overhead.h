@@ -10,6 +10,7 @@
 #include "Soldier Find.h"
 #include "Campaign Types.h"		// added by Flugente for SECTORINFO and UNDERGROUND_SECTORINFO
 #include "TacticalEntityHost.h"
+#include <vector>
 
 class TacticalActor;
 
@@ -362,6 +363,16 @@ void HandleSurrenderOffer( TacticalActor* pSoldier );
 // Flugente: attempt to convince a soldier to become a turncoat
 void HandleTurncoatAttempt( TacticalActor* pSoldier );
 
+// One way of stock's box to win an enemy soldier over: talk, charm, money or intel.
+struct TURNCOAT_APPROACH
+{
+	INT16 sKey;
+	INT32 iPrice;
+	UINT8 ubChance;
+};
+std::vector<TURNCOAT_APPROACH> GetTurncoatApproaches( TacticalActor* selectedSoldier, SoldierID target );
+void ResolveTurncoatAttempt( TacticalActor* selectedSoldier, TacticalActor* pSoldier, INT16 approachselected );
+
 // Flugente: disguised mercs can distract enemies by talking to them. In order to display that, we sometimes display excerpts of their 'chats'
 void CheckChatPartners();
 
@@ -381,6 +392,7 @@ UINT16 GetNumberOfPrisoners( SECTORINFO *pSectorInfo, INT16 aPrisoners[] );
 UINT16 GetNumberOfPrisoners( UNDERGROUND_SECTORINFO *pSectorInfo, INT16 aPrisoners[] );
 
 void ChangeNumberOfPrisoners( SECTORINFO *pSectorInfo, INT16 aPrisoners[] );
+void SendCapturedEnemies( INT16 sPlace, INT16 sMapX, INT16 sMapY, INT16 sPrisoners[] );
 void ChangeNumberOfPrisoners( UNDERGROUND_SECTORINFO *pSectorInfo, INT16 aPrisoners[] );
 
 void DeleteAllPrisoners( SECTORINFO *pSectorInfo );

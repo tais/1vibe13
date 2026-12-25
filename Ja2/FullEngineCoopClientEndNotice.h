@@ -5,6 +5,13 @@
 
 #include <string>
 
+// Every notice ends with where to read more: a box shows no terminal.
+inline std::string FullEngineCoopClientNoticeText(const std::string& text)
+{
+	return text + "\n\nTo read more, put  > client.log 2>&1  at the end of the command"
+		" that starts the game, and look in the file client.log.";
+}
+
 // Why the client ended, in sentences for a player. The terminal gets the exact
 // stage and reason, but on Windows there is no terminal to read it in. Empty
 // when nothing failed or the player stopped the game themselves.
@@ -15,7 +22,10 @@ inline std::string FullEngineCoopClientEndNotice(
 {
 	using Error = FullEngineCoopClientRuntimeError;
 	const std::string server = serverHost + ":" + std::to_string(serverPort);
-	const std::string reason = std::string(" (") + diagnostic.reason() + ").";
+	// A full server or an unknown player stands in the detail, not in the reason.
+	const std::string detail = diagnostic.detail();
+	const std::string reason = std::string(" (") + diagnostic.reason() +
+		(detail == "none" || detail == diagnostic.reason() ? "" : ": " + detail) + ").";
 	std::string text;
 	switch (error)
 	{
@@ -50,8 +60,7 @@ inline std::string FullEngineCoopClientEndNotice(
 			text = std::string("The co-op game had to end") + reason;
 			break;
 	}
-	return text + "\n\nTo read more, put  > client.log 2>&1  at the end of the command"
-		" that starts the game, and look in the file client.log.";
+	return FullEngineCoopClientNoticeText(text);
 }
 
 #endif

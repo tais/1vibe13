@@ -287,7 +287,7 @@ TacticalWorldCaptureResult Ja2TacticalWorldAdapter::capture(
 					IsContainerVisibleToPlayerTeam(*structure))
 				{
 					TacticalDoorSnapshot container{grid, structure->usStructureID,
-						(structure->fFlags & STRUCTURE_OPEN) != 0, !wallSwitch};
+						StructureStandsOpen(structure) != FALSE, !wallSwitch};
 					container.wallSwitch = wallSwitch;
 					if (container.open && !wallSwitch) container.contents = CaptureCoopContainerContents(grid);
 					containerScratch_.push_back(container);

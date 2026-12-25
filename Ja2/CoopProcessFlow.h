@@ -19,7 +19,8 @@ void ExpectCoopServerAgain(bool expected) noexcept;
 
 // Last thing in main, after everything is closed. True when another process took over
 // and this one just ends; where the system can do it, it does not come back at all.
-bool GoOnInNewProcess(int exitStatus) noexcept;
+// `otherwise` is why it ended when that is not co-op's own reason.
+bool GoOnInNewProcess(int exitStatus, const char* otherwise = nullptr) noexcept;
 
 // Server, every frame: the host's own game asks it to stop (Ja2/CoopLobby.h).
 bool CoopHostAsksToStop() noexcept;

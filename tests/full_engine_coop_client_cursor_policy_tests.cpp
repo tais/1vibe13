@@ -107,6 +107,8 @@ int main()
 	input.lookCursor = true;
 	input.overExitGrid = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Look, "stock's look cursor shows while L is up");
+	input.militiaTile = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::MilitiaTile, "the militia's \"Move to\" waits for its tile");
 	// The Talk button's cursor: over nobody plain, over somebody red, also with
 	// the merc's panel up; over the panel itself the arrow.
 	input = OverTheMap();
@@ -454,8 +456,11 @@ int main()
 		seen = seenAt(6450);
 		Check(use.update(seen, 2000) == Step::Nothing && use.update(seen, 2499) == Step::Nothing &&
 			use.update(seen, 2500) == Step::Send && use.order().answer == 3, "beside the tile, still for a moment: the order again");
-		use.refused(2500);
-		Check(use.update(seen, 2999) == Step::Nothing && use.update(seen, 3000) == Step::Send, "a send the core refused is retried");
+		Use stuck = use;
+		Check(stuck.refused(2500) && stuck.refused(3000) && !stuck.refused(3500) && !stuck.armed(),
+			"three times refused by the core is the end, and the player hears of it");
+		Check(use.refused(2500) && use.update(seen, 2999) == Step::Nothing && use.update(seen, 3000) == Step::Send,
+			"a send the core refused is retried");
 		use.arm(7, merc, 6450, false, use.order(), 43);
 		seen.order = Use::Answer::Applied;
 		(void)use.update(seen, 3010);
@@ -473,7 +478,7 @@ int main()
 		use = walking();
 		seen = seenAt(6440);
 		Check(use.update(seen, 5100) == Step::Nothing && use.update(seen, 15099) == Step::Nothing && use.armed() &&
-			use.update(seen, 15100) == Step::Nothing && !use.armed(), "stopped far from it: no order, and the end after ten seconds");
+			use.update(seen, 15100) == Step::Stopped && !use.armed(), "stopped far from it: no order, and a word after ten seconds");
 		use = walking();
 		seen = seenAt(6449);
 		seen.fighting = true;
@@ -510,6 +515,7 @@ int main()
 			now += 1000;
 		}
 		Check(sent == 2, "the click, the arrival and one short stop more");
+		Check(!use.armed(), "a third stop ends it");
 		use.arm(7, merc, 6448, false, Use::Order{}, 70);
 		Check(!use.armed(), "no tile and no item, no order");
 		use.arm(7, merc, 6448, false, bomb, 0);
@@ -770,6 +776,27 @@ int main()
 		const auto ran = run.compose(move(Cursor::Run, 9, 40), 1000);
 		Check(ran.number && ran.value == 9 && !ran.centred && ran.x == 16 && ran.y == 14,
 			"the run cursor shows its cost on the same point");
+		// Stock's cursor of the moment has its own place for the number.
+		Input placed = move(Cursor::Walk, 16, 40);
+		placed.placed = true;
+		placed.placedCentred = true;
+		const auto centred = walk.compose(placed, 1000);
+		placed.placedCentred = false;
+		placed.placedX = 16;
+		placed.placedY = 9;
+		const auto low = walk.compose(placed, 1000);
+		Check(centred.number && centred.centred && low.number && !low.centred && low.x == 16 && low.y == 9,
+			"the number stands where stock's cursor of the moment has it");
+		// A door, a pile, a talk or a blow: the server's price for it.
+		Input door = move(Cursor::Door, 16, 40);
+		door.movePriced = false;
+		door.pointerPriced = true;
+		door.pointerCost = 21;
+		door.pointerPoints = 20;
+		const auto priced = walk.compose(door, 1000);
+		door.turnBasedCombat = false;
+		Check(priced.number && priced.value == 21 && priced.invalid && !walk.compose(door, 1000).number,
+			"another action shows its own price, in a turn only");
 
 		Decorator realTime;
 		Input realWalk = move(Cursor::Walk, 16, 40);

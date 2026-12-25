@@ -34,11 +34,13 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <cwchar>
 #include <fstream>
 #include <iterator>
 #include <random>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace
@@ -76,6 +78,8 @@ struct Lobby
 	// A box puts back the picture from before it: draw it again once it is gone.
 	bool behindBox = false;
 	int pressed = -1;
+	// Chosen for a new campaign, which now starts.
+	unsigned difficulty = 0;
 
 	bool opened = false;
 	CoopLobbyFolders folders;
@@ -98,7 +102,7 @@ Lobby& TheLobby()
 	return lobby;
 }
 
-void Say(std::wstring text)
+void Say(std::wstring text, UINT32 buttons = MSG_BOX_FLAG_OK, MSGBOX_CALLBACK done = nullptr)
 {
 	// The box breaks its lines at spaces only; the server's words may have a long path.
 	for (std::size_t i = 0, word = 0; i < text.size(); ++i)
@@ -110,7 +114,7 @@ void Say(std::wstring text)
 	}
 	SGPRect whole{0, 0, SCREEN_WIDTH, SCREEN_HEIGHT};
 	(void)DoMessageBox(MSG_BOX_BASIC_STYLE, text.c_str(), COOP_LOBBY_SCREEN,
-		MSG_BOX_FLAG_OK | MSG_BOX_FLAG_USE_CENTERING_RECT, nullptr, &whole);
+		buttons | MSG_BOX_FLAG_USE_CENTERING_RECT, done, &whole);
 	TheLobby().behindBox = true;
 }
 
@@ -194,6 +198,23 @@ SDL_Process* StartServer(Lobby& lobby, const std::vector<std::string>& arguments
 	return process;
 }
 
+void Start(Lobby& lobby, bool resume, unsigned difficulty)
+{
+	std::random_device random;
+	const std::uint64_t seed = (static_cast<std::uint64_t>(random()) << 32 | random()) | 1u;
+	lobby.server = StartServer(lobby, CoopHostArguments(lobby.settings, lobby.folders.server.u8string(), resume, seed, difficulty));
+	if (!lobby.server)
+	{
+		std::fprintf(stderr, "[co-op lobby] the server could not be started: %s\n", SDL_GetError());
+		Say(L"The server could not be started.");
+		return;
+	}
+	lobby.begun = lobby.looked = Clock::now();
+	lobby.status = L"The server is starting. That may take a minute.";
+	lobby.redraw = true;
+	for (const ButtonOf button : {HostButton, JoinButton}) DisableButton(lobby.buttons[button]);
+}
+
 void Host(Lobby& lobby)
 {
 	if (lobby.server || !TakeName(lobby)) return;
@@ -217,20 +238,18 @@ void Host(Lobby& lobby)
 	lobby.settings.hostPort = static_cast<std::uint16_t>(port);
 	KeepSettings(lobby);
 
-	std::random_device random;
-	const std::uint64_t seed = (static_cast<std::uint64_t>(random()) << 32 | random()) | 1u;
-	lobby.server = StartServer(lobby, CoopHostArguments(lobby.settings, lobby.folders.server.u8string(),
-		CoopCampaignExists(lobby.folders.server, campaign), seed));
-	if (!lobby.server)
+	if (CoopCampaignExists(lobby.folders.server, campaign))
 	{
-		std::fprintf(stderr, "[co-op lobby] the server could not be started: %s\n", SDL_GetError());
-		Say(L"The server could not be started.");
+		Start(lobby, true, 0);
 		return;
 	}
-	lobby.begun = lobby.looked = Clock::now();
-	lobby.status = L"The server is starting. That may take a minute.";
-	lobby.redraw = true;
-	for (const ButtonOf button : {HostButton, JoinButton}) DisableButton(lobby.buttons[button]);
+	// Stock's own levels, by the names its new game screen has.
+	constexpr std::array<const wchar_t*, 4> Levels{L"Novice", L"Experienced", L"Expert", L"INSANE"};
+	for (std::size_t i = 0; i < Levels.size(); ++i)
+		std::wcsncpy(gzUserDefinedButton[i], Levels[i], std::size(gzUserDefinedButton[i]) - 1);
+	Say(L"This is a new campaign. How difficult shall it be? For everything else it takes the settings of your last new game.",
+		MSG_BOX_FLAG_GENERIC_FOUR_BUTTONS, [](UINT8 answer) {
+			if (answer >= 1 && answer <= 4) TheLobby().difficulty = answer; });
 }
 
 void NoServer(Lobby& lobby, std::wstring status)
@@ -448,6 +467,7 @@ UINT32 CoopLobbyScreenHandle( void )
 	const int pressed = lobby.pressed;
 	lobby.pressed = -1;
 	if (pressed >= 0) Press(pressed);
+	if (const unsigned difficulty = std::exchange(lobby.difficulty, 0u)) Start(lobby, false, difficulty);
 	WatchServer(lobby);
 	if (lobby.redraw) Render(lobby);
 	lobby.redraw = false;

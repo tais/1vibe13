@@ -21,6 +21,7 @@
 	#include "FeaturesScreen.h"
 	#include "DedicatedCoopRuntime.h"
 	#include "DedicatedCoopNativePrompt.h"
+	#include "DedicatedCoopAssignments.h"
 	#include <cstdio>
 
 #define		MSGBOX_DEFAULT_WIDTH							300
@@ -95,6 +96,10 @@ INT32 DoMessageBox( UINT8 ubStyle, const STR16 zString, UINT32 uiExitScreen, UIN
 	UINT8	ubFontColor, ubFontShadowColor;
 	UINT16	usCursor;
 	INT32 iId = -1;
+
+	// Co-op server: what a stock check says goes to the player whose order it refused.
+	if ( CaptureDedicatedCoopBox( zString, usFlags ) )
+		return( iId );
 
 	GetMousePos( &pOldMousePosition );
 

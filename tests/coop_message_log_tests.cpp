@@ -327,6 +327,41 @@ void LocalLines()
 }
 }
 
+// V prints the campaign's settings for one player only: they stand in that player's
+// own list among the server's lines, on the map as in a sector.
+void OwnLines()
+{
+	const auto held = std::make_unique<CoopMessageLogLedger>();
+	const auto kept = std::make_unique<CoopMessageHistory>();
+	const auto local = std::make_unique<FullEngineCoopClientLocalMessages>();
+	CoopMessageLogLedger& ledger = *held;
+	CoopMessageHistory& history = *kept;
+	ledger.beginSession(8);
+	ledger.append(Line(u"server 1"));
+	history.merge(ledger.value(), 1000);
+	FullEngineCoopClientMessageFeed feed;
+	feed.open(history, *local, 1000);
+	FullEngineCoopClientMapBeep beep;
+	CHECK(Feed(feed, history, *local).size() == 1 && !beep.observe(history), "the map opens in silence");
+	const std::uint64_t before = history.changes();
+	CHECK(!history.addOwn(CoopMessageLine{}, 1500) && history.size() == 1 && history.changes() == before, "an empty line is not kept");
+	CHECK(history.addOwn(Line(u"own"), 2000) && history.size() == 2 && history.changes() == before + 1 &&
+		history.lastSequence() == 1 && history.missed() == 0, "the player's own line is no line of the server's");
+	CHECK(beep.observe(history) && !beep.observe(history), "stock beeps on the map for it too");
+	ledger.append(Line(u"server 2"));
+	CHECK(history.merge(ledger.value(), 3000) == 1 && history.size() == 3 && history.at(1).sequence == 0 &&
+		history.at(1).line.text[0] == u'o' && history.at(2).sequence == 2 && history.missed() == 0 &&
+		history.changes() == before + 2, "the server's next line follows it and nothing is missed");
+	std::vector<std::uint64_t> sequences;
+	CHECK(Feed(feed, history, *local, false, &sequences) == std::vector<std::u16string>({u"own", u"server 2"}) &&
+		sequences == std::vector<std::uint64_t>({FullEngineCoopClientLocalMessageSequence, 2}) &&
+		Feed(feed, history, *local).empty(), "in a sector it shows with the others, once");
+	for (std::size_t i = 0; i < CoopMessageHistoryLines + 2; ++i) history.addOwn(Line(u"more"), 5000);
+	CHECK(history.size() == CoopMessageHistoryLines && history.at(0).receivedAt == 5000 &&
+		history.number(0) == before + 5 && history.number(history.size() - 1) == history.changes(), "the oldest line makes room");
+	CHECK(Feed(feed, history, *local).size() == CoopMessageHistoryLines, "and all that is held is shown");
+}
+
 int main()
 {
 	Codec();
@@ -335,6 +370,7 @@ int main()
 	Burst();
 	FeedRules();
 	MapBeep();
+	OwnLines();
 	LocalLines();
 	if (failures) return 1;
 	std::printf("coop message log tests passed\n");

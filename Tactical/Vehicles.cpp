@@ -11,6 +11,7 @@
 #include <array>
 #include "TacticalActorRobotics.h"
 #include "TacticalActorDamageFeedback.h"
+#include "BattleEventObserver.h"
 #include "TacticalWorldAdapter.h"
 	#include "SaveLoadGame.h"
 	#include "SaveSerializer.h"
@@ -2230,6 +2231,10 @@ void HandleCriticalHitForVehicleInLocation( UINT8 ubID, INT16 sDmg, INT32 sGridN
 
 	//Show damage
 	pSoldier->combatResult().accumulatedDamage() += sDmg;
+	if ( gpBattleEventObserver != NULL )
+	{
+		gpBattleEventObserver->lifeShown( *pSoldier, sDmg );
+	}
 
 	if ( pSoldier->roster().inSector() && pSoldier->awareness().visibility() != -1 )
 	{

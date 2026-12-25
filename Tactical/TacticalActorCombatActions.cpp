@@ -1,4 +1,5 @@
 #include "TacticalActorDamageResolution.h"
+#include "BattleEventObserver.h"
 #include "TacticalActorAnimationTransitions.h"
 #include "TacticalActorCombatActions.h"
 
@@ -488,22 +489,25 @@ void playNinjaAttackSound(TacticalActor& actor)
 		SoundDir(actor.position().gridNo());
 	parameters.uiPriority = GROUP_PLAYER;
 
-	std::uint32_t soundId = SOUND_ERROR;
-	if (actor.animationPlayback().state() ==
+	const char* sound = "BATTLESNDS\\033_CHOP2.WAV";
+	if (actor.animationPlayback().state() !=
 		NINJA_SPINKICK)
 	{
-		soundId = SoundPlay(
-			"BATTLESNDS\\033_CHOP2.WAV",
-			&parameters);
+		sound = Random(2) == 0
+			? "BATTLESNDS\\033_CHOP3.WAV"
+			: "BATTLESNDS\\033_CHOP1.WAV";
 	}
-	else
+	if (gpBattleEventObserver != NULL)
 	{
-		soundId = SoundPlay(
-			Random(2) == 0
-				? "BATTLESNDS\\033_CHOP3.WAV"
-				: "BATTLESNDS\\033_CHOP1.WAV",
-			&parameters);
+		gpBattleEventObserver->voiceStarted(
+			actor,
+			sound,
+			HIGHVOLUME,
+			actor.roster().team() != gbPlayerNum,
+			FALSE);
 	}
+	const std::uint32_t soundId =
+		SoundPlay(sound, &parameters);
 
 	if (soundId == SOUND_ERROR)
 		return;

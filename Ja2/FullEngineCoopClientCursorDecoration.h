@@ -55,6 +55,16 @@ struct FullEngineCoopClientCursorDecorationInput
 	bool handPriced = false;
 	std::int16_t handCost = 0;
 	std::int16_t handPoints = 0;
+	// What the server says another action on the tile costs: a door, a pile, talking, a
+	// blow, or a gun that is not locked on anything or has to be loaded.
+	bool pointerPriced = false;
+	std::int16_t pointerCost = 0;
+	std::int16_t pointerPoints = 0;
+	// Where stock puts the number of the cursor shown now (CoopClientBattleCursor.h).
+	bool placed = false;
+	bool placedCentred = false;
+	std::int16_t placedX = 0;
+	std::int16_t placedY = 0;
 	bool singleShot = true;          // neither a burst nor full auto
 	bool chanceCursorOption = true;  // the player's TOPTION_CTH_CURSOR
 };
@@ -136,6 +146,19 @@ public:
 				decoration.value = input.handCost;
 				decoration.invalid = input.handCost > input.handPoints;
 				decoration.centred = true;
+			}
+			else if (input.pointerPriced)
+			{
+				decoration.number = true;
+				decoration.value = input.pointerCost;
+				decoration.invalid = input.pointerCost > input.pointerPoints;
+				decoration.centred = true;
+			}
+			if (decoration.number && input.placed)
+			{
+				decoration.centred = input.placedCentred;
+				decoration.x = input.placedX;
+				decoration.y = input.placedY;
 			}
 		}
 		if (decoration.number)

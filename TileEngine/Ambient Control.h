@@ -18,6 +18,10 @@ extern INT16								gsNumAmbData;
 
 BOOLEAN SetSteadyStateAmbience( UINT8 ubAmbience );
 void SetSSA(void);
+// The steady sound of a sector, as SetSSA() starts it for the loaded one: a co-op client
+// has the server's sector and hour.
+void StartSSA(INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ, BOOLEAN fNight, UINT32 uiHour);
+void StopSSA(void);
 
 void UpdateFireAmbient(void);
 void StopFireAmbient(void);

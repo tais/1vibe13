@@ -206,6 +206,53 @@ target_include_directories(coop_lobby_tests PRIVATE
   ${CMAKE_SOURCE_DIR}/Ja2)
 target_compile_features(coop_lobby_tests PRIVATE cxx_std_17)
 add_test(NAME coop_lobby COMMAND coop_lobby_tests)
+add_executable(coop_battle_events_tests coop_battle_events_tests.cpp)
+target_include_directories(coop_battle_events_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_battle_events_tests PRIVATE cxx_std_17)
+add_test(NAME coop_battle_events COMMAND coop_battle_events_tests)
+
+add_executable(coop_squad_orders_tests coop_squad_orders_tests.cpp)
+target_include_directories(coop_squad_orders_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_squad_orders_tests PRIVATE cxx_std_17)
+add_test(NAME coop_squad_orders COMMAND coop_squad_orders_tests)
+
+add_executable(coop_campaign_start_tests coop_campaign_start_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_campaign_start_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_start_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_start COMMAND coop_campaign_start_tests)
+
+add_executable(coop_atmosphere_tests coop_atmosphere_tests.cpp)
+target_include_directories(coop_atmosphere_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_atmosphere_tests PRIVATE cxx_std_17)
+add_test(NAME coop_atmosphere COMMAND coop_atmosphere_tests)
+
+add_executable(coop_skills_tests coop_skills_tests.cpp)
+target_include_directories(coop_skills_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_skills_tests PRIVATE cxx_std_17)
+add_test(NAME coop_skills COMMAND coop_skills_tests)
+
+# The battle view's rules are pure; stock's list of cursors only wants the engine's types.
+add_executable(coop_battle_view_tests coop_battle_view_tests.cpp)
+target_include_directories(coop_battle_view_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Ja2
+  ${CMAKE_SOURCE_DIR}/Multiplayer
+  ${CMAKE_SOURCE_DIR}/Tactical
+  ${CMAKE_SOURCE_DIR}/sgp)
+target_link_libraries(coop_battle_view_tests PRIVATE bfVFS JA2::RuntimeAdapter)
+target_compile_features(coop_battle_view_tests PRIVATE cxx_std_17)
+add_test(NAME coop_battle_view COMMAND coop_battle_view_tests)
 
 add_executable(coop_tactical_preview_tests coop_tactical_preview_tests.cpp)
 target_include_directories(coop_tactical_preview_tests PRIVATE
@@ -500,20 +547,6 @@ target_compile_features(full_engine_coop_client_controller_tests PRIVATE
 add_test(NAME full_engine_coop_client_controller
   COMMAND full_engine_coop_client_controller_tests)
 
-# The passive client projects authority-published world dimensions and actor
-# grids into a bounded, worldless tactical view without loading or simulating a
-# local JA2 sector.
-add_executable(full_engine_coop_client_tactical_presentation_tests
-  full_engine_coop_client_tactical_presentation_tests.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientTacticalPresentation.cpp)
-target_include_directories(
-  full_engine_coop_client_tactical_presentation_tests PRIVATE
-  ${CMAKE_SOURCE_DIR})
-target_compile_features(
-  full_engine_coop_client_tactical_presentation_tests PRIVATE cxx_std_17)
-add_test(NAME full_engine_coop_client_tactical_presentation
-  COMMAND full_engine_coop_client_tactical_presentation_tests)
-
 # The normal GAME_SCREEN is reusable by the passive client only through an
 # explicit phase policy: ordinary/legacy multiplayer keeps local simulation,
 # while full-engine co-op may render the tactical UI without becoming a second
@@ -757,23 +790,6 @@ target_compile_features(
   cxx_std_17)
 add_test(NAME full_engine_coop_client_presentation_passive_ui_roster_text_plan
   COMMAND full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests)
-
-# The INIT-screen renderer consumes only the immutable worldless projection.
-# A fake padded video surface pins its bounds and pixel behavior without
-# importing the full JA2 application into this focused test.
-add_executable(full_engine_coop_client_tactical_plot_renderer_tests
-  full_engine_coop_client_tactical_plot_renderer_tests.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientTacticalPlotRenderer.cpp)
-target_include_directories(
-  full_engine_coop_client_tactical_plot_renderer_tests PRIVATE
-  ${CMAKE_SOURCE_DIR}
-  ${CMAKE_SOURCE_DIR}/Ja2
-  ${CMAKE_SOURCE_DIR}/sgp
-  ${CMAKE_SOURCE_DIR}/ext/VFS/include)
-target_compile_features(
-  full_engine_coop_client_tactical_plot_renderer_tests PRIVATE cxx_std_17)
-add_test(NAME full_engine_coop_client_tactical_plot_renderer
-  COMMAND full_engine_coop_client_tactical_plot_renderer_tests)
 
 # The passive client applies the closed tactical delta vocabulary into a
 # transactional shadow snapshot. Previous-value mismatches and generation

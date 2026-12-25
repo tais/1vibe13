@@ -36,9 +36,10 @@ std::string CoopCampaignId(const std::string& typed);
 // hosting: it is the server this player started.
 std::vector<std::string> CoopJoinArguments(const CoopLobbySettings& settings, const std::string& host,
 	std::uint16_t port, const std::string& playerFolder, bool hosting = false);
-// seed counts for a new campaign only.
+// seed and difficulty (stock's levels, from 1; 0 leaves it to the game's own settings)
+// count for a new campaign only.
 std::vector<std::string> CoopHostArguments(const CoopLobbySettings& settings, const std::string& serverFolder,
-	bool resume, std::uint64_t seed);
+	bool resume, std::uint64_t seed, unsigned difficulty = 0);
 // The same server once more, going on from its campaign's newest save.
 std::vector<std::string> CoopServerArgumentsAgain(const std::vector<std::string>& arguments);
 // Whether this campaign was started before in that folder.

@@ -378,7 +378,7 @@ void TestResponseCodec()
 			"reject reason numeric value is stable");
 	}
 	malformed = bytes;
-	malformed[64] = 19;
+	malformed[64] = 20;
 	CHECK(DecodeAdmissionResponse(malformed.data(), malformed.size(), decoded) ==
 		DecodeResult::InvalidRejectReason, "undefined reject reason is rejected");
 	malformed = bytes;
@@ -402,7 +402,7 @@ void TestResponseCodec()
 	CHECK(!EncodeAdmissionResponse(invalidAccepted, malformed),
 		"encoder refuses acceptance without token");
 	AdmissionResponse invalidReason;
-	invalidReason.rejectReason = static_cast<AdmissionRejectReason>(19);
+	invalidReason.rejectReason = static_cast<AdmissionRejectReason>(20);
 	CHECK(!EncodeAdmissionResponse(invalidReason, malformed),
 		"encoder refuses undefined rejection reason");
 	AdmissionResponse invalidVersion;

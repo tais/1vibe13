@@ -14,6 +14,7 @@
 	#include "Text.h"
 	#include "Interface.h"
 	#include "Overhead.h"
+	#include "BattleEventObserver.h"
 	#include "DynamicDialogue.h"// added by Flugente
 
 //forward declarations of common classes to eliminate includes
@@ -226,6 +227,10 @@ void HandleEndTurnDrugAdjustments_New( TacticalActor *pSoldier )
 		// display health change next time we are in tactical
 		pSoldier->damageDisplay().displayFlag() = TRUE;
 		pSoldier->combatResult().accumulatedDamage() -= pSoldier->vitals().health() - oldlife;
+		if ( gpBattleEventObserver != NULL )
+		{
+			gpBattleEventObserver->lifeShown( *pSoldier, oldlife - pSoldier->vitals().health() );
+		}
 	}
 
 	pSoldier->condition().extraStrength() += pSoldier->drugState().magnitude(DRUG_EFFECT_STR);

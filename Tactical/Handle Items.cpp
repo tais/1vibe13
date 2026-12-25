@@ -120,6 +120,7 @@
 #include "MemMan.h"
 #include "DedicatedServerOptions.h"
 #include "HandItemUse.h"
+#include "BattleEventObserver.h"
 
 #include <algorithm>
 #include <cstring>
@@ -5357,6 +5358,10 @@ void SetItemPoolLocator( ITEM_POOL *pItemPool )
 	pItemPool->bFlashColor = 59;
 
 	pItemPool->uiTimerID		= AddFlashItemSlot( pItemPool, NULL, 0 );
+	if ( gpBattleEventObserver != NULL )
+	{
+		gpBattleEventObserver->itemsMarked( pItemPool->sGridNo, pItemPool->ubLevel );
+	}
 
 }
 
@@ -5365,6 +5370,10 @@ void SetItemPoolLocatorWithCallback( ITEM_POOL *pItemPool, ITEM_POOL_LOCATOR_HOO
 	pItemPool->bFlashColor = 59;
 
 	pItemPool->uiTimerID		= AddFlashItemSlot( pItemPool, Callback, 0 );
+	if ( gpBattleEventObserver != NULL )
+	{
+		gpBattleEventObserver->itemsMarked( pItemPool->sGridNo, pItemPool->ubLevel );
+	}
 
 }
 
@@ -6708,6 +6717,8 @@ void BombMessageBoxCallBack( UINT8 ubExitValue )
 			OBJECTTYPE* pObj = &(gpTempSoldier->inventory()[HANDPOS]);
 			if ( HasItemFlag( gpTempSoldier->inventory()[HANDPOS].usItem, TRIPWIREROLL ) && Item[ gpTempSoldier->inventory()[ HANDPOS ].usItem ].usBuddyItem != NOTHING )
 			{
+				// the last piece of wire takes the roll out of the hand
+				const UINT16 usWire = Item[ pObj->usItem ].usBuddyItem;
 				(*pObj)[0]->data.objectStatus--;
 
 				if ( !(*pObj)[0]->data.objectStatus )
@@ -6719,7 +6730,7 @@ void BombMessageBoxCallBack( UINT8 ubExitValue )
 					DirtyMercPanelInterface( gpTempSoldier, DIRTYLEVEL2 );
 				}
 
-				CreateItem( Item[ gpTempSoldier->inventory()[ HANDPOS ].usItem ].usBuddyItem, 100, &gTempObject );
+				CreateItem( usWire, 100, &gTempObject );
 
 				pObj = &gTempObject;
 			}
@@ -7270,9 +7281,14 @@ void BoobyTrapMessageBoxCallBack( UINT8 ubExitValue )
 				gTempObject.fFlags &= ~( OBJECT_ARMED_BOMB );
 				gTempObject[0]->data.ubWireNetworkFlag = 0;
 				gTempObject[0]->data.bDefuseFrequency = 0;
-				gTempObject[0]->data.misc.bDetonatorType = 0;
-				gTempObject[0]->data.misc.bDelay = 0;
-				gTempObject[0]->data.misc.bFrequency = 0;
+				// Only explosives have these. In anything else the same bytes are a gun's
+				// ammunition, a key's number or part of an amount of money.
+				if ( !callbackContext.leftoverToGround || ( Item[ gTempObject.usItem ].usItemClass & IC_EXPLOSV ) )
+				{
+					gTempObject[0]->data.misc.bDetonatorType = 0;
+					gTempObject[0]->data.misc.bDelay = 0;
+					gTempObject[0]->data.misc.bFrequency = 0;
+				}
 			}
 
 			// place it in the guy's inventory/cursor
@@ -9825,6 +9841,8 @@ void AddFortificationPlanNode( INT32 sGridNo, INT8 sLevel, INT16 sFortificationS
 		// check index as well
 		if ( found )
 		{
+			found = FALSE;
+
 			std::vector<std::pair<INT16, STR16> > dropdownvector_2 = GetTileSetIndexVector( sFortificationStructure );
 
 			for ( std::vector<std::pair<INT16, STR16> >::iterator it = dropdownvector_2.begin( ); it != dropdownvector_2.end(); ++it )

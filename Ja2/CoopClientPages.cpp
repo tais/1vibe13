@@ -705,6 +705,8 @@ bool Serve(Pages& pages, bool battle)
 	{
 		CoopSession::CoopCampaignStatus status;
 		if (!CampaignNow(status) || !PlayerAsked(status)) Show(pages, Shown::LoadQuestion, battle);
+		// Its box lies over the picture of this frame, which is still to be drawn.
+		return false;
 	}
 	if (pages.shown == Shown::None) return false;
 	if (!pages.entered) Enter(pages);

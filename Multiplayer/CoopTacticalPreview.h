@@ -54,14 +54,29 @@ enum class CoopTacticalPreviewKind : std::uint8_t
 	// `destination` and the level in view in `aim`; no target. Ready: there is
 	// something to use it on, for the points the walk and the use take. Refused:
 	// there is nothing, so no price.
-	HandItem = 6
+	HandItem = 6,
+	// What stock's cursor shows before another action on a tile: `destination` is the
+	// tile and `aim` a CoopPointerAsk. The answer has the price; the path there and what
+	// is in the way follow on the book's battle view page (CoopBattleView.h). Ready: the
+	// merc can pay it now.
+	Pointer = 8
 };
 // The kinds that name a tile instead of a target.
 constexpr bool CoopTacticalPreviewNamesTile(CoopTacticalPreviewKind kind) noexcept
 {
 	return kind == CoopTacticalPreviewKind::Move || kind == CoopTacticalPreviewKind::DoorMenu ||
-		kind == CoopTacticalPreviewKind::HandItem;
+		kind == CoopTacticalPreviewKind::HandItem || kind == CoopTacticalPreviewKind::Pointer;
 }
+enum class CoopPointerAsk : std::uint8_t
+{
+	Pickup = 1,      // the walk to a pile and the pickup
+	Door = 2,        // the walk to a door or a crate, up straight, and the opening
+	Talk = 3,        // the person standing there: whether they hear the merc
+	ShotGround = 4,  // a shot nobody is locked for: whether it gets there
+	ShotRoof = 5,
+	Strike = 6       // the walk to the person standing there and a blow
+};
+constexpr bool ValidCoopPointerAsk(std::uint8_t ask) noexcept { return ask >= 1 && ask <= 6; }
 inline constexpr std::uint8_t CoopTacticalDoorMenuFirstCode = 2; // HANDLE_DOOR_EXAMINE
 
 // Stock's first-aid click refusals, in stock's order: first the UI's
@@ -197,6 +212,8 @@ inline bool ValidCoopTacticalPreviewRequest(const CoopTacticalPreviewRequest& va
 			return value.target.valid() && value.destination == -1 && value.aim == 0;
 		case CoopTacticalPreviewKind::HandItem:
 			return value.target == TacticalEntityId{} && value.destination >= 0 && value.aim <= 1;
+		case CoopTacticalPreviewKind::Pointer:
+			return value.target == TacticalEntityId{} && value.destination >= 0 && ValidCoopPointerAsk(value.aim);
 	}
 	return false;
 }

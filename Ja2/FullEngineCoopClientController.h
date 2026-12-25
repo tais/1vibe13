@@ -305,6 +305,9 @@ public:
 	FullEngineCoopClientIntentRequest answerTrapQuestion(const FullEngineCoopClientControllerView& view,
 		bool yes) noexcept;
 	void dropTrapQuestion() noexcept { trappedItem_ = {}; }
+	// The server refused an order: nobody reaches for an item any more, and a trap
+	// somebody else finds on it later is no question to this player.
+	void orderRefused() noexcept { reachedItem_ = {}; }
 	// A mine under its blue flag that the selected merc can work on from where they
 	// stand, and stock's answer to it (ExtendedDisarmMessageBox: disarm, inspect,
 	// remove the flag, blow up).

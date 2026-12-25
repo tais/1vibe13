@@ -47,8 +47,11 @@ constexpr CoopBookChapter CoopSectorChapter(CoopSectorPageKind kind) noexcept
 enum class CoopSectorLayer : std::uint8_t { Land, Objects, Structures, Shadows, Roof, OnRoof };
 inline constexpr std::size_t CoopSectorLayers = 6;
 
-// A world is cut into at most this many blocks a side, each of at least 32 tiles.
+// A world is cut into at most this many blocks a side. On maps of stock's size a
+// block is 16 tiles a side: there a page has room for every tile of it, and one
+// changed tile sends little else again.
 inline constexpr std::uint16_t CoopSectorBlocksPerSide = 15;
+inline constexpr unsigned LeastCoopSectorBlockSide = 16;
 inline constexpr unsigned CoopSectorBlockPages = CoopSectorBlocksPerSide * CoopSectorBlocksPerSide;
 inline constexpr std::uint8_t CoopSectorWholePage = 255;
 // The largest world the tactical snapshot accepts (columns and rows).
@@ -162,7 +165,7 @@ inline bool ValidCoopSectorWorld(const CoopSectorWorld& world) noexcept
 inline std::uint16_t CoopSectorBlockSide(const CoopSectorWorld& world) noexcept
 {
 	const unsigned longer = (std::max)(world.columns, world.rows);
-	return static_cast<std::uint16_t>((std::max)(32u, (longer + CoopSectorBlocksPerSide - 1) / CoopSectorBlocksPerSide));
+	return static_cast<std::uint16_t>((std::max)(LeastCoopSectorBlockSide, (longer + CoopSectorBlocksPerSide - 1) / CoopSectorBlocksPerSide));
 }
 
 inline std::uint8_t CoopSectorBlockOf(const CoopSectorWorld& world, std::uint16_t column, std::uint16_t row) noexcept

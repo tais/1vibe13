@@ -1,6 +1,11 @@
 #include "CoopClientBook.h"
+#include "CoopClientBattleEvents.h"
+#include "CoopClientSquadOrders.h"
+#include "CoopClientSkills.h"
 
 #include "CoopClientCountry.h"
+#include "CoopClientCampaignStart.h"
+#include "CoopClientAssignments.h"
 #include "FullEngineCoopClientRuntime.h"
 
 #include <algorithm>
@@ -12,6 +17,10 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 {
 	static const std::vector<CoopClientBookAnswerRow> rows{
 		{CoopSession::CoopBookChapter::Country, TakeCoopClientCountryAnswer},
+		{CoopSession::CoopBookChapter::SquadOrders, &TakeCoopClientSquadAnswer},
+		{CoopSession::CoopBookChapter::CampaignStart, TakeCoopClientCampaignStartAnswer},
+		{CoopSession::CoopBookChapter::Assignments, TakeCoopClientAssignmentAnswer},
+		{CoopSession::CoopBookChapter::Skills, &TakeCoopClientSkillAnswer},
 	};
 	return rows;
 }
@@ -58,6 +67,7 @@ const wchar_t* CoopClientBookAnswerText(const CoopBookAnswer& answer) noexcept
 
 void ServeCoopClientBook(void (*tell)(const wchar_t* text)) noexcept
 {
+	ServeCoopClientBattleEvents(GetFullEngineCoopClientRuntime().book());
 	try
 	{
 		CoopBookAnswer answer;

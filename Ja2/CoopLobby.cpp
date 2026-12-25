@@ -163,13 +163,14 @@ std::vector<std::string> CoopJoinArguments(const CoopLobbySettings& settings, co
 }
 
 std::vector<std::string> CoopHostArguments(const CoopLobbySettings& settings, const std::string& serverFolder,
-	bool resume, std::uint64_t seed)
+	bool resume, std::uint64_t seed, unsigned difficulty)
 {
 	std::vector<std::string> arguments{"--dedicated", "--dedicated-mode=coop", "--campaign=" + settings.campaign,
 		std::string("--campaign-action=") + (resume ? "resume" : "new"), "--dedicated-state-dir=" + serverFolder,
 		// Everybody who has the address can reach it, not this computer alone.
 		"--dedicated-coop-bind=0.0.0.0", "--dedicated-coop-port=" + std::to_string(settings.hostPort)};
 	if (!resume) arguments.push_back("--campaign-seed=" + std::to_string(seed));
+	if (!resume && difficulty) arguments.push_back("--campaign-difficulty=" + std::to_string(difficulty));
 	return arguments;
 }
 

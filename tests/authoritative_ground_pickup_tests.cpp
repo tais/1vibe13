@@ -4,6 +4,7 @@
 #include "Animation Control.h"
 #include "Animation Data.h"
 #include "CoopInventoryAuthority.h"
+#include "Explosion Control.h"
 #include "GameContext.h"
 #include "GameSettings.h"
 #include "Game Clock.h"
@@ -1119,6 +1120,22 @@ int main(int argc, char** argv)
 			CHECK(holds() == Contents::None, "nor of anything in a closed one");
 			furnish(Table);
 			CHECK(holds() == Contents::None, "and a table is no crate");
+			// Neither picture of a few crates has the open flag: the second is the open one.
+			{
+				DB_STRUCTURE pictures[] = {*shapeRef.pDBStructure, *shapeRef.pDBStructure};
+				DB_STRUCTURE_REF pair[] = {shapeRef, shapeRef};
+				for (int open = 0; open < 2; ++open)
+				{
+					pictures[open].fFlags = STRUCTURE_GENERIC | STRUCTURE_OPENABLE;
+					pictures[open].bPartnerDelta = open ? -1 : 1;
+					pair[open].pDBStructure = &pictures[open];
+				}
+				furnish(Crate);
+				furniture.pDBStructureRef = &pair[0];
+				CHECK(!prepared(item) && holds() == Contents::None, "a closed one of those keeps its secret too");
+				furniture.pDBStructureRef = &pair[1];
+				CHECK(prepared(item) && holds() == Contents::Takeable, "and shows it once it stands open");
+			}
 			furnish(Crate | STRUCTURE_OPEN);
 			CHECK(prepared(item) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(item),
 				"and gives it");
@@ -1489,7 +1506,145 @@ int main(int argc, char** argv)
 					FindWorldItemForBombInGridNo(table, FIRST_LEVEL) < 0 && gpItemPointer == nullptr,
 					"a disarmed mine is gone, its flag with it");
 				flat();
+				// The palace basement: a mine in a doorway, on the same tile a device that
+				// only the lever works, and the lever switches the mine off.
+				{
+					const auto off = bury(), device = bury();
+					ResolveJa2TacticalWorldItem(off)->object[0]->data.misc.bDetonatorType = BOMB_PRESSURE;
+					ResolveJa2TacticalWorldItem(device)->object.usItem = ACTION_ITEM;
+					ResolveJa2TacticalWorldItem(device)->object[0]->data.misc.bDetonatorType = BOMB_REMOTE;
+					const auto marked = [&] { return (GetMapElement(table).uiFlags & MAPELEMENT_PLAYER_MINE_PRESENT) != 0; };
+					flag();
+					CheckForBuriedBombsAndRemoveFlags(table, FIRST_LEVEL);
+					CHECK(flagged() && marked(), "a mine that still goes off keeps its flag");
+					TogglePressureActionItemsInGridNo(table);
+					flat();
+					CHECK(!flagged() && !marked() && (ResolveJa2TacticalWorldItem(off)->object.fFlags & OBJECT_DISABLED_BOMB) != 0,
+						"one that is switched off loses it, and its tile is free");
+					flag();
+					TogglePressureActionItemsInGridNo(table);
+					CHECK(flagged() && marked(), "switched on again it keeps the flag it gets");
+					remove(off);
+					CheckForBuriedBombsAndRemoveFlags(table, FIRST_LEVEL);
+					flat();
+					CHECK(!flagged() && !marked(), "and what only the lever works needs none");
+					remove(device);
+				}
 				GetMapElement(table).uiFlags &= ~MAPELEMENT_PLAYER_MINE_PRESENT;
+
+				// A mine that was set off blows up a moment later, once. Until then nobody
+				// takes it away or sets it off again.
+				const auto tactical = gTacticalStatus.uiFlags;
+				const auto calm = [&] {
+					gubElementsOnExplosionQueue = 0; gfExplosionQueueActive = FALSE;
+					gTacticalStatus.uiFlags = tactical;
+				};
+				const auto goesOff = [&](TacticalWorldItemId id) {
+					return gfExplosionQueueActive && gubElementsOnExplosionQueue == 1 && flagged() &&
+						ResolveJa2TacticalWorldItem(id) != nullptr && IsJa2TacticalWorldIntegrityValid();
+				};
+				furnish(Table);
+				const auto doomed = bury();
+				flag();
+				stand(beside(NORTH));
+				CHECK(!gfExplosionQueueActive && ready(table, {}, AuthoritativeTrapBlowUp) == Ready::Ready &&
+					dispatchAnswer() == Status::Applied && goesOff(doomed) && actor.actionPoints().current() == 19,
+					"the merc sets the mine off, for a quarter of the points of a disarm");
+				CHECK(dispatchAnswer() == Status::Discarded && goesOff(doomed), "the same order sets nothing off twice");
+				for (const std::uint8_t answer : {AuthoritativeTrapDisarm, AuthoritativeTrapInspect,
+					AuthoritativeTrapRemoveFlag, AuthoritativeTrapBlowUp})
+					CHECK(ready(table, {}, answer) == Ready::Refused, "nobody touches a mine that is about to blow up");
+				calm();
+				actor.statistics().explosives() = 0;
+				CHECK(ready(table, {}, AuthoritativeTrapDisarm) == Ready::Ready && dispatchAnswer() == Status::Applied &&
+					goesOff(doomed) && gpItemPointer == nullptr && actor.actionPoints().current() == 13,
+					"a merc who knows nothing of explosives sets it off while they try to disarm it");
+				calm();
+				RemoveStructForStaticPresentation(table, BLUEFLAG_GRAPHIC);
+				GetMapElement(table).uiFlags &= ~MAPELEMENT_PLAYER_MINE_PRESENT;
+				remove(doomed);
+				flat();
+				CHECK(!flagged(), "the flag is gone, too");
+
+				// Nor do they see a trap that is too good for them.
+				const auto trapped = [&](TacticalWorldItemId id, INT8 level, bool noticed) {
+					OBJECTTYPE& object = ResolveJa2TacticalWorldItem(id)->object;
+					object[0]->data.bTrap = level;
+					if (noticed) object.fFlags |= OBJECT_KNOWN_TO_BE_TRAPPED;
+					return id;
+				};
+				furnish(Table);
+				actor.statistics().experienceLevel() = 1;
+				const unsigned before = kitsCarried();
+				const auto bait = trapped(lay(FIRSTAIDKIT, 25, 0, 82), 9, false);
+				stand(beside(NORTH));
+				CHECK(ready(-1, bait, AuthoritativeTrapTouch) == Ready::Ready && dispatchAnswer() == Status::Applied &&
+					gone(bait) && kitsCarried() == before && actor.actionPoints().current() == 20,
+					"a trap the merc does not see goes off, and the item with it");
+				actor.statistics().explosives() = 100;
+				actor.statistics().experienceLevel() = 9;
+
+				// A disarm changes nothing else about the thing: the bytes of a bomb's
+				// detonator are part of an amount of money.
+				const auto rigged = trapped(cash(100, 70300), 1, true);
+				stand(beside(NORTH));
+				CHECK(wallet() < 0 && ready(-1, rigged, AuthoritativeTrapDisarm) == Ready::Ready &&
+					dispatchAnswer() == Status::Applied && gone(rigged), "money with a trap can be disarmed");
+				const INT32 found = wallet();
+				CHECK(found >= 0 && found < NUM_INV_SLOTS, "the merc has it");
+				if (found >= 0 && found < NUM_INV_SLOTS)
+				{
+					CHECK(actor.inventory()[found][0]->data.money.uiMoneyAmount == 70300 &&
+						actor.inventory()[found][0]->data.bTrap == 0, "all of it");
+					actor.inventory()[found].initialize();
+				}
+
+				// Hands and pockets full: it lies at the merc's feet, without its trap.
+				std::vector<INT32> stuffed;
+				for (INT32 at = HANDPOS; at < static_cast<INT32>(actor.inventory().size()); ++at)
+					if (!actor.inventory()[at].exists() || actor.inventory()[at].usItem == FIRSTAIDKIT)
+					{
+						MakeObject(actor.inventory()[at], COMBAT_KNIFE, 1, 90);
+						stuffed.push_back(at);
+					}
+				const auto spare = trapped(lay(FIRSTAIDKIT, 25, 0, 83), 1, true);
+				stand(beside(NORTH));
+				CHECK(ready(-1, spare, AuthoritativeTrapDisarm) == Ready::Ready && dispatchAnswer() == Status::Applied &&
+					gone(spare) && kitsCarried() == 0 && gpItemPointer == nullptr, "no room for what was disarmed");
+				ITEM_POOL* feet = nullptr;
+				CHECK(GetItemPool(beside(NORTH), &feet, FIRST_LEVEL) && feet, "it is still there");
+				if (feet)
+				{
+					OBJECTTYPE& object = gWorldItems[feet->iItemIndex].object;
+					CHECK(feet->pNext == nullptr && object.usItem == FIRSTAIDKIT && object[0]->data.objectStatus == 83 &&
+						object[0]->data.bTrap == 0 && (object.fFlags & OBJECT_KNOWN_TO_BE_TRAPPED) == 0,
+						"at the merc's feet, and harmless");
+					CHECK(RemoveItemFromPool(beside(NORTH), feet->iItemIndex, FIRST_LEVEL), "the floor is clear again");
+				}
+				for (const INT32 at : stuffed) actor.inventory()[at].initialize();
+
+				// Whose it is minds, as with any other item: when the merc reaches for it
+				// and when they take it.
+				const auto minded = [&] {
+					if (gpCustomizableTimerCallback == nullptr) return false;
+					std::exchange(gpCustomizableTimerCallback, nullptr)();
+					return true;
+				};
+				const auto mark = lay(OWNERSHIP, 25, 0, 100);
+				ResolveJa2TacticalWorldItem(mark)->bVisible = HIDDEN_ITEM;
+				ResolveJa2TacticalWorldItem(mark)->object[0]->data.owner.ubOwnerProfile = NO_PROFILE;
+				ResolveJa2TacticalWorldItem(mark)->object[0]->data.owner.ubOwnerCivGroup = NON_CIV_GROUP;
+				const auto theirs = trapped(lay(FIRSTAIDKIT, 25, 0, 84), 1, false);
+				const CUSTOMIZABLE_TIMER_CALLBACK other = [] {};
+				gpCustomizableTimerCallback = other;
+				CHECK(ready(-1, theirs, AuthoritativeTrapTouch) == Ready::Refused && gpCustomizableTimerCallback == other,
+					"not while something else waits on the timer");
+				gpCustomizableTimerCallback = nullptr;
+				CHECK(ready(-1, theirs, AuthoritativeTrapTouch) == Ready::Ready && dispatchAnswer() == Status::Applied && minded(),
+					"the owner may see the merc reach for it");
+				CHECK(ready(-1, theirs, AuthoritativeTrapDisarm) == Ready::Ready && dispatchAnswer() == Status::Applied &&
+					gone(theirs) && minded(), "and take it");
+				remove(mark);
 
 				actor.status().flags() = flags;
 				actor.renderBindings().faceIndex() = face;

@@ -632,6 +632,8 @@ def server_command(executable: Path, state_root: Path, port: int,
         "--dedicated-mode=coop",
         f"--campaign={CAMPAIGN_ID}",
         f"--campaign-action={action}",
+        # The checks begin with four mercs who land by themselves, not at the laptop.
+        "--campaign-start=starters",
         f"--dedicated-state-dir={state_root}",
         "--checkpoint-seconds=30",
         "--dedicated-coop-bind=127.0.0.1",

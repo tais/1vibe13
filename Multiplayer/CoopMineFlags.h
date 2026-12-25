@@ -92,6 +92,28 @@ inline bool ReadCoopMineFlags(const std::vector<std::uint8_t>& bytes, CoopMineFl
 	return false;
 }
 
+// What the client shows of the book's page, decoded once for every page that comes in.
+class CoopMineFlagsReader
+{
+public:
+	// Null while the book has no such page.
+	const CoopMineFlags* read(const CoopBookStore& book) noexcept
+	{
+		const CoopBookPage* const page = book.page(CoopBookChapter::MineFlags);
+		if (page == nullptr) return nullptr;
+		const std::uint64_t changes = book.changes(CoopBookChapter::MineFlags);
+		if (flags_.revision != changes)
+		{
+			(void)ReadCoopMineFlags(page->bytes, flags_);
+			flags_.revision = changes;
+		}
+		return flags_.worldGeneration != 0 ? &flags_ : nullptr;
+	}
+
+private:
+	CoopMineFlags flags_;
+};
+
 // The page speaks for this world. Anything else leaves the client's flags.
 inline bool CoopMineFlagsBoundTo(const CoopMineFlags& value, std::uint64_t worldGeneration,
 	std::int16_t sectorX, std::int16_t sectorY, std::int8_t sectorZ) noexcept

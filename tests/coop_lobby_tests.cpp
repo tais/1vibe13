@@ -68,14 +68,19 @@ void TestCommands()
 	const auto host = ParseFullEngineCoopClientOptions(static_cast<int>(words.size()), words.data());
 	CHECK(host && host.options.hosting && host.options.fromMenu, "who hosts knows it");
 
-	const auto fresh = CoopHostArguments(settings, Folder, false, 1234567890123u);
+	const auto fresh = CoopHostArguments(settings, Folder, false, 1234567890123u, 3);
 	words = Words(fresh);
 	const auto server = ParseDedicatedServerOptions(static_cast<int>(words.size()), words.data());
 	CHECK(server && server.options.enabled && server.options.mode == DedicatedServerMode::Coop &&
 		server.options.campaignAction == DedicatedCampaignAction::Create && server.options.campaignSeed == 1234567890123u &&
-		server.options.coopBindAddress == "0.0.0.0" && server.options.coopPort == 60005 && server.options.stateDirectory == Folder,
-		"and the one for a new campaign");
-	words = Words(CoopHostArguments(settings, Folder, true, 0));
+		server.options.coopBindAddress == "0.0.0.0" && server.options.coopPort == 60005 && server.options.stateDirectory == Folder &&
+		server.options.campaignChoices.difficulty == 3, "and the one for a new campaign");
+	const auto plain = CoopHostArguments(settings, Folder, false, 7);
+	words = Words(plain);
+	const auto unchosen = ParseDedicatedServerOptions(static_cast<int>(words.size()), words.data());
+	CHECK(unchosen && !unchosen.options.campaignChoices.difficulty, "also without a choice");
+	const auto older = CoopHostArguments(settings, Folder, true, 0, 3);
+	words = Words(older);
 	const auto resumed = ParseDedicatedServerOptions(static_cast<int>(words.size()), words.data());
 	CHECK(resumed && resumed.options.campaignAction == DedicatedCampaignAction::Resume, "and for one that goes on");
 

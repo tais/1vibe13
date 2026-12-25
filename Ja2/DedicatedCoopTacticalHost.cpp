@@ -879,7 +879,8 @@ bool DedicatedCoopTacticalHost::translate(
 					payload.destinationSlot, payload.expectedInventoryRevision, prepared))
 			{
 				// Something is on it that nobody has noticed: the merc reaches for it
-				// as in stock, and sees the trap or sets it off.
+				// as in stock, and sees the trap or sets it off. When even that cannot be,
+				// the answer is the one for any other item: another would tell of the trap.
 				AuthoritativeTrapAnswerCommand trap{};
 				if (liveState_->prepareTrapAnswer(intent.actor, -1, payload.item,
 						AuthoritativeTrapTouch, trap) == DedicatedCoopApproach::Ready)
@@ -1030,6 +1031,31 @@ bool DedicatedCoopTacticalHost::endTurnForNobody() noexcept
 	return static_cast<bool>(commands_->submit(campaignPackageId_, command));
 }
 
+CoopTacticalIntentReceiptReason DedicatedCoopTacticalHost::orderOneOfMany(const CoopSession::PeerIdentity& player,
+	TacticalEntityId actor, const CoopSession::TacticalIntentPayload& payload) noexcept
+{
+	if (liveState_ == nullptr || commands_ == nullptr || !liveState_->onMainThread() || operationActive_ ||
+		campaignPackageId_.empty() || !liveState_->dedicatedCoopActive() ||
+		!liveState_->campaignPackageActive(campaignPackageId_))
+		return CoopTacticalIntentReceiptReason::UnavailableContext;
+	OperationGuard operation(operationActive_);
+	DedicatedCoopTacticalTurnState turn;
+	if (!liveState_->captureTurn(turn)) return CoopTacticalIntentReceiptReason::UnavailableContext;
+	AuthorizedTacticalIntent intent;
+	intent.peerIdentity = player;
+	intent.context.worldGeneration = turn.worldGeneration;
+	intent.context.turnSerial = turn.turnSerial;
+	intent.actor = actor;
+	intent.payload = payload;
+	CoopTacticalIntentReceiptReason reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+	if (!validateContextAndActor(intent, turn, reason)) return reason;
+	if (!std::holds_alternative<CoopSession::EndTurnTacticalIntent>(payload)) liveState_->wakeForOrder(actor);
+	SimulationCommand command = StopMovementCommand{actor, SimulationCommandSource::NetworkPeer};
+	if (!translate(intent, turn, command, reason)) return reason;
+	const TacticalCommandSubmissionResult submitted = commands_->submit(campaignPackageId_, command);
+	return submitted ? CoopTacticalIntentReceiptReason::None : SubmissionReason(submitted.error);
+}
+
 TacticalIntentExecutionDisposition DedicatedCoopTacticalHost::execute(
 	const AuthorizedTacticalIntent& intent) noexcept
 {
@@ -1049,6 +1075,7 @@ TacticalIntentExecutionDisposition DedicatedCoopTacticalHost::execute(
 		releaseCorrelation(*obligation);
 		return TacticalIntentExecutionDisposition::Rejected;
 	}
+	++ownOrders_[intent.actor.slot % ownOrders_.size()];
 	if (campaignPackageId_.empty() || !liveState_->dedicatedCoopActive() ||
 		!liveState_->campaignPackageActive(campaignPackageId_))
 		return reject(intent,

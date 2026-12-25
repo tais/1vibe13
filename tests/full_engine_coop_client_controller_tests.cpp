@@ -1782,6 +1782,23 @@ void TestSpreadGathersTheTilesOfTheDrag()
 	const auto* alone = std::get_if<CoopSession::FireAtTileTacticalIntent>(&one.payload);
 	CHECK(one && alone && alone->grid == 70 && alone->level == 1 && alone->spreadCount == 0,
 		"one gathered tile takes every round");
+	// Let go before the authority has priced the drag.
+	const auto unpriced = [&](std::uint8_t counted) {
+		CHECK(controller.beginActionCursor(view, Cursor::Fire) && controller.lockAttackTarget(view, TacticalEntityId{3, 1}),
+			"a shot is locked");
+		controller.takeAttackRounds(counted);
+		CHECK(controller.attackRounds() == counted && controller.beginSpread(view, 60, 0), "and a quick drag begins from it");
+		for (const std::int32_t tile : {1201, 1203, 1206}) controller.dragSpread(view, tile);
+		const FullEngineCoopClientIntentRequest sent = controller.submitSpread(view, 0);
+		const auto* shot = std::get_if<CoopSession::FireAtTileTacticalIntent>(&sent.payload);
+		CHECK(sent && shot, "and is ordered");
+		return shot ? *shot : CoopSession::FireAtTileTacticalIntent{};
+	};
+	const CoopSession::FireAtTileTacticalIntent few = unpriced(2);
+	CHECK(few.rounds == 0 && few.spreadCount == 3 && few.spread == (std::array<std::int32_t, 6>{1200, 1203, 1206, 0, 0, 0}),
+		"with fewer rounds counted than tiles the authority counts them, and no tile of the drag is lost");
+	const CoopSession::FireAtTileTacticalIntent enough = unpriced(4);
+	CHECK(enough.rounds == 4 && enough.spreadCount == 4, "with enough of them the count stands");
 }
 
 // Stock's scope key: the gun and the sight the player sees go with the order.
@@ -3054,6 +3071,17 @@ void TestTrappedItemsAskBeforeTheyAreTouched()
 	fixture.first.groundItems.erase(fixture.first.groundItems.begin());
 	fixture.first.groundItems[0].summary.slot = 0;
 	CHECK(!controller.trapQuestion(fixture.view()), "somebody else took the item, or it went off");
+	// A refused order ends the reach: what others find out later is not asked here.
+	fixture.first.groundItems[0].knownTrapped = false;
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	CHECK(controller.pickUpAtFeet(view, feet), "the merc reaches for the other item");
+	controller.orderRefused();
+	fixture.first.groundItems[0].knownTrapped = true;
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	CHECK(!controller.trapQuestion(view) && !controller.pickUpAtFeet(view, feet) && controller.trapQuestion(view),
+		"somebody else notices its trap: only a new click asks");
 }
 
 // A mine under its blue flag: only where the authority says this merc can work on
