@@ -249,6 +249,8 @@ UINT32 AddTransactionToPlayersBook (UINT8 ubCode, UINT8 ubSecondCode, UINT32 uiD
 	// adds a transaction and returns its historical local-list ID (normally zero)
 	// outside of the financial system(the code in this .c file), this is the only function you'll ever need
 
+	// A co-op client's money is the server's.
+	if (gLaptopGate.mirror) return InvalidFinanceRecordId;
 	if (!GetBalanceFromDisk() ||
 		!LaptopRecordPageModel::CanApplyBalanceChange(
 			LaptopSaveInfo.iCurrentBalance, iAmount))

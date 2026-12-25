@@ -22,6 +22,7 @@
 	#include "LaptopPageResourceOwner.h"
 
 #include "Meanwhile.h"
+#include "LaptopGate.h"
 
 #include <utility>
 #include <vector>
@@ -423,7 +424,8 @@ BOOLEAN EnterFloristOrderForm()
 	gFloristOrderResources = std::move(staged);
 	InitFlowerOrderTextInputBoxes();
 
-	LaptopSaveInfo.uiFlowerOrderNumber += Random( 5 ) + 1;
+	if( !gLaptopGate.mirror )
+		LaptopSaveInfo.uiFlowerOrderNumber += Random( 5 ) + 1;
 
 	RenderFloristOrderForm();
 	return(TRUE);
@@ -583,6 +585,17 @@ void BtnFlowerOrderBackButtonCallback(GUI_BUTTON *btn,INT32 reason)
 	}
 }
 
+static void FlowersAnswered( LaptopAnswer answer, INT32 )
+{
+	if( answer != LaptopAnswer::Done )
+		gLaptopGate.orders->explain( answer );
+	else if( guiCurrentLaptopMode == LAPTOP_MODE_FLORIST_ORDERFORM )
+	{
+		guiCurrentLaptopMode = LAPTOP_MODE_FLORIST;
+		InitFloristOrderForm();
+	}
+}
+
 void BtnFlowerOrderSendButtonCallback(GUI_BUTTON *btn,INT32 reason)
 {
 	if(reason & MSYS_CALLBACK_REASON_LBUTTON_DWN )
@@ -599,6 +612,13 @@ void BtnFlowerOrderSendButtonCallback(GUI_BUTTON *btn,INT32 reason)
 				gCurrentlySelectedFlowerLocation >= gDestinationTable.size() ||
 				!gDestinationTable[gCurrentlySelectedFlowerLocation])
 			{
+				return;
+			}
+
+			if( gLaptopGate.mirror )
+			{
+				gLaptopGate.orders->sendFlowers( gCurrentlySelectedFlowerLocation, static_cast<INT32>( guiFlowerPrice ),
+					gfFLoristCheckBox0Down != FALSE, FlowersAnswered );
 				return;
 			}
 

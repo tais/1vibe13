@@ -1,4 +1,5 @@
 #include "DedicatedCoopBook.h"
+#include "DedicatedCoopLaptopOrders.h"
 #include "DedicatedCoopSections.h"
 
 #include <Multiplayer/CoopCampaignSections.h>
@@ -13,8 +14,12 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 
 const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 {
-	static const std::vector<CoopSession::CoopBookOrderRow> rows{
-		{CoopSession::CoopCampaignHaveOrder, &RunDedicatedCoopSectionsHave},
-	};
+	static const std::vector<CoopSession::CoopBookOrderRow> rows = [] {
+		std::vector<CoopSession::CoopBookOrderRow> all{
+			{CoopSession::CoopCampaignHaveOrder, &RunDedicatedCoopSectionsHave},
+		};
+		for (const CoopSession::CoopBookOrderRow& order : DedicatedCoopLaptopOrders()) all.push_back(order);
+		return all;
+	}();
 	return rows;
 }

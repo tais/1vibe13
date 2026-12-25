@@ -41,6 +41,7 @@
 #include <limits>
 #include <utility>
 #include <vector>
+#include "LaptopGate.h"
 
 #define		INS_CTRCT_ORDER_GRID_WIDTH					132
 #define		INS_CTRCT_ORDER_GRID_HEIGHT					216
@@ -1621,6 +1622,28 @@ UINT32	GetTimeRemainingOnSoldiersContract( TacticalActor *pSoldier )
 }
 
 
+static void ShowInsuranceFundsMissing()
+{
+	CHAR16 sText[800];
+	GetInsuranceText(INS_MLTI_NOT_ENOUGH_FUNDS, sText);
+	if (GetCurrentScreen() == LAPTOP_SCREEN)
+		DoLapTopMessageBox(MSG_BOX_RED_ON_WHITE, sText,
+			LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL);
+	else
+		DoMapMessageBox(MSG_BOX_RED_ON_WHITE, sText,
+			MAP_SCREEN, MSG_BOX_FLAG_OK, NULL);
+}
+
+static void InsuranceAnswered(LaptopAnswer answer, INT32)
+{
+	if (answer == LaptopAnswer::NoMoney)
+		ShowInsuranceFundsMissing();
+	else if (answer != LaptopAnswer::Done)
+		gLaptopGate.orders->explain(answer);
+	else if (guiCurrentLaptopMode == LAPTOP_MODE_INSURANCE_CONTRACT)
+		RenderInsuranceContract();
+}
+
 BOOLEAN PurchaseOrExtendInsuranceForSoldier(
 	TacticalActor *pSoldier, UINT32 uiInsuranceLength )
 {
@@ -1648,16 +1671,7 @@ BOOLEAN PurchaseOrExtendInsuranceForSoldier(
 	if (validation != InsurancePurchaseValidation::Ready)
 	{
 		if (validation == InsurancePurchaseValidation::InsufficientFunds)
-		{
-			CHAR16 sText[800];
-			GetInsuranceText(INS_MLTI_NOT_ENOUGH_FUNDS, sText);
-			if (GetCurrentScreen() == LAPTOP_SCREEN)
-				DoLapTopMessageBox(MSG_BOX_RED_ON_WHITE, sText,
-					LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL);
-			else
-				DoMapMessageBox(MSG_BOX_RED_ON_WHITE, sText,
-					MAP_SCREEN, MSG_BOX_FLAG_OK, NULL);
-		}
+			ShowInsuranceFundsMissing();
 		return FALSE;
 	}
 
@@ -1666,6 +1680,9 @@ BOOLEAN PurchaseOrExtendInsuranceForSoldier(
 	if (newCoverage <= 0 ||
 		static_cast<UINT32>(newCoverage) <= currentCoverage)
 		return FALSE;
+	if (gLaptopGate.mirror)
+		return gLaptopGate.orders->insure(pSoldier->identity().profile(),
+			static_cast<INT32>(uiInsuranceLength), cost, InsuranceAnswered) ? TRUE : FALSE;
 
 	const UINT32 now = GetWorldTotalMin();
 	AddTransactionToPlayersBook(hadInsurance

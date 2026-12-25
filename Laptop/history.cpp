@@ -23,6 +23,7 @@
 	#include "TextCatalog.h"
 	#include "message.h"
 	#include "LaptopSave.h"
+	#include "LaptopGate.h"
 
 #include "connect.h"
 
@@ -250,6 +251,7 @@ UINT32 AddPersistedHistoryRecord(UINT8 code, UINT8 secondCode,
 
 UINT32 SetHistoryFact( UINT8 ubCode, UINT8 ubSecondCode, UINT32 uiDate, INT16 sSectorX, INT16 sSectorY )
 {
+	if (gLaptopGate.mirror) return 0;
 	return AddPersistedHistoryRecord(ubCode, ubSecondCode, uiDate,
 		sSectorX, sSectorY, ubCode == HISTORY_QUEST_FINISHED ? 0 : 1);
 }
@@ -257,6 +259,7 @@ UINT32 SetHistoryFact( UINT8 ubCode, UINT8 ubSecondCode, UINT32 uiDate, INT16 sS
 
 UINT32 AddHistoryToPlayersLog(UINT8 ubCode, UINT8 ubSecondCode, UINT32 uiDate, INT16 sSectorX, INT16 sSectorY)
 {
+	if (gLaptopGate.mirror) return 0;
 	return AddPersistedHistoryRecord(ubCode, ubSecondCode, uiDate,
 		sSectorX, sSectorY, 0);
 }

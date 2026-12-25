@@ -36,6 +36,8 @@
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/File/vfs_file.h>
 #include <language.hpp>
+#include "BobbyRayCart.h"
+#include "LaptopGate.h"
 
 namespace
 {
@@ -1947,6 +1949,13 @@ void RemovePurchasedItemsFromBobbyRayInventory()
 {
 	INT16 i;
 
+	// The shop of a co-op client is the server's, which took them out already.
+	if( gLaptopGate.mirror )
+	{
+		gfRemoveItemsFromStock = FALSE;
+		return;
+	}
+
 	for(i=0; i<GetConfiguredBobbyRayPurchaseLimit(); i++)
 	{
 		//if the item was purchased
@@ -2472,26 +2481,9 @@ INT8 CalculateOrderDelay( UINT8 ubSelectedService )
 	return( bDaysAhead );
 }
 
-void PurchaseBobbyOrder()
+static void ShowBobbyOrderAccepted()
 {
-	if (!IsValidLaptopIndex(gDestinationTable.size(), gbSelectedCity) ||
-		!gDestinationTable[gbSelectedCity])
-	{
-		Assert(0);
-		return;
-	}
-
-	if (!AddNewBobbyRShipment(BobbyRayPurchases,
-			gDestinationTable[gbSelectedCity]->usID, gubSelectedLight, TRUE,
-			CalcPackageTotalWeight()))
-	{
-		Assert(0);
-		return;
-	}
 	gfCanAcceptOrder = FALSE;
-
-	//Add the transaction to the finance page
-	AddTransactionToPlayersBook(BOBBYR_PURCHASE, 0, GetWorldTotalMin(), -giGrandTotal);
 
 	//display the confirm order graphic
 	gfDrawConfirmOrderGrpahic = TRUE;
@@ -2503,6 +2495,63 @@ void PurchaseBobbyOrder()
 	gfRemoveItemsFromStock = TRUE;
 
 	gbSelectedCity = -1;
+}
+
+// On a co-op client: the server packed the parcel, was paid and took it out of the shop.
+static void BobbyRayOrderAnswered( LaptopAnswer answer, INT32 )
+{
+	const bool onOrderForm = guiCurrentLaptopMode == LAPTOP_MODE_BOBBY_R_MAILORDER;
+	switch( answer )
+	{
+		case LaptopAnswer::Done:
+			if( onOrderForm )
+				ShowBobbyOrderAccepted();
+			else
+				memset( BobbyRayPurchases, 0, sizeof( BobbyRayPurchases ) );
+			break;
+		case LaptopAnswer::NoMoney:
+			DoLapTopMessageBox( MSG_BOX_LAPTOP_DEFAULT, BobbyROrderFormText[BOBBYR_CANT_AFFORD_PURCHASE], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL );
+			break;
+		case LaptopAnswer::Changed:
+			// Someone else was here: only what is left stays in the cart.
+			KeepWhatBobbyRayHas();
+			SortBobbyRayPurchases();
+			gfReDrawBobbyOrder = TRUE;
+			[[fallthrough]];
+		default:
+			gLaptopGate.orders->explain( answer );
+			break;
+	}
+}
+
+void PurchaseBobbyOrder()
+{
+	if (!IsValidLaptopIndex(gDestinationTable.size(), gbSelectedCity) ||
+		!gDestinationTable[gbSelectedCity])
+	{
+		Assert(0);
+		return;
+	}
+
+	if (gLaptopGate.mirror)
+	{
+		gLaptopGate.orders->orderFromBobbyRay(gDestinationTable[gbSelectedCity]->usID,
+			gubSelectedLight, giGrandTotal, BobbyRayOrderAnswered);
+		return;
+	}
+
+	if (!AddNewBobbyRShipment(BobbyRayPurchases,
+			gDestinationTable[gbSelectedCity]->usID, gubSelectedLight, TRUE,
+			CalcPackageTotalWeight()))
+	{
+		Assert(0);
+		return;
+	}
+
+	//Add the transaction to the finance page
+	AddTransactionToPlayersBook(BOBBYR_PURCHASE, 0, GetWorldTotalMin(), -giGrandTotal);
+
+	ShowBobbyOrderAccepted();
 }
 
 void AddJohnsGunShipment()

@@ -35,6 +35,8 @@
 	#include "CampaignMercSitePolicy.h"
 	#include "GameContext.h"
 	#include "MercFilesLayout.h"
+	#include "LaptopGate.h"
+	#include "MercGearKit.h"
 
 #include "Cheats.h"
 #include "connect.h"
@@ -1048,6 +1050,33 @@ UINT8	GetStatsColor( INT8 bStat )
 		return( LOW_STATS_COLOR );
 }
 
+// Whom a co-op client asked the server to hire.
+static UINT8 gubOrderedMercMerc = NO_PROFILE;
+
+static void MercHireAnswered( LaptopAnswer answer, INT32 arrivalTime )
+{
+	if( answer != LaptopAnswer::Done && answer != LaptopAnswer::TeamFull )
+	{
+		gLaptopGate.orders->explain( answer );
+		return;
+	}
+	if( answer == LaptopAnswer::Done )
+	{
+		LaptopSaveInfo.sLastHiredMerc.iIdOfMerc = gubOrderedMercMerc;
+		LaptopSaveInfo.sLastHiredMerc.uiArrivalTime = arrivalTime;
+		LaptopSaveInfo.sLastHiredMerc.fHaveDisplayedPopUpInLaptop = FALSE;
+	}
+	if( guiCurrentLaptopMode != LAPTOP_MODE_MERC_FILES )
+		return;
+	// The home page says the rest, as in stock.
+	if( answer == LaptopAnswer::Done )
+		gfJustHiredAMercMerc = TRUE;
+	else
+		fMercHireOverPlayerLimitMerc = TRUE;
+	guiCurrentLaptopMode = LAPTOP_MODE_MERC;
+	gubArrivedFromMercSubSite = MERC_CAME_FROM_HIRE_PAGE;
+}
+
 BOOLEAN MercFilesHireMerc(UINT8 ubMercID)
 {
 	const CampaignMercSitePolicy mercSitePolicy(
@@ -1098,6 +1127,15 @@ BOOLEAN MercFilesHireMerc(UINT8 ubMercID)
 		return(FALSE);
 	}
 
+
+	if( gLaptopGate.mirror )
+	{
+		// The page stays until the server answered.
+		guiCurrentLaptopMode = LAPTOP_MODE_MERC_FILES;
+		if( gLaptopGate.orders->hireMerc( ubMercID, fMercBuyEquipment != FALSE, gSelectedMercKit, MercHireAnswered ) )
+			gubOrderedMercMerc = ubMercID;
+		return(FALSE);
+	}
 
 	HireMercStruct.ubProfileID = ubMercID;
 
@@ -1623,110 +1661,8 @@ void CreateMercWeaponBoxBackground()
 void MercWeaponKitSelectionUpdate(UINT8 selectedInventory)
 {
 	UINT8 ubMercID = GetAvailableMercIDFromMERCArray( gubCurMercIndex );
-	UINT32 uiLoop;
-	INT16 usItem;
 	if ( !( gMercProfiles[ ubMercID ].ubMiscFlags & PROFILE_MISC_FLAG_ALREADY_USED_ITEMS ) || gGameExternalOptions.fGearKitsAlwaysAvailable )
-	{
-		if(UsingNewInventorySystem() == true){
-			// Start by resetting all profile inventory values to 0
-			gMercProfiles[ubMercID].clearInventory();
-			gMercProfiles[ubMercID].ubInvUndroppable = 0;
-			// Next, go through and assign everything but lbe gear
-			for(uiLoop=INV_START_POS; uiLoop<NUM_INV_SLOTS; uiLoop++)
-			{
-				if(gMercProfileGear[ubMercID][selectedInventory].inv[uiLoop] != NONE)
-				{
-					gMercProfiles[ubMercID].inv[uiLoop] = gMercProfileGear[ubMercID][selectedInventory].inv[uiLoop];
-					gMercProfiles[ubMercID].bInvStatus[uiLoop] = gMercProfileGear[ubMercID][selectedInventory].iStatus[uiLoop];
-					if(uiLoop > 5)
-						gMercProfiles[ubMercID].bInvNumber[uiLoop] = gMercProfileGear[ubMercID][selectedInventory].iNumber[uiLoop];
-					else
-						gMercProfiles[ubMercID].bInvNumber[uiLoop] = 1;
-				}
-			}
-			// Last, go through and assign LBE items.  Only needed for new inventory system
-			if((UsingNewInventorySystem() == true))
-			{
-				for(uiLoop=0; uiLoop<5; uiLoop++)
-				{
-					UINT32 uiLoop2 = uiLoop + VESTPOCKPOS;
-					if(gMercProfileGear[ubMercID][selectedInventory].lbe[uiLoop] != NONE){
-						gMercProfiles[ubMercID].inv[uiLoop2] = gMercProfileGear[ubMercID][selectedInventory].lbe[uiLoop];
-						gMercProfiles[ubMercID].bInvStatus[uiLoop2] = gMercProfileGear[ubMercID][selectedInventory].lStatus[uiLoop];
-						gMercProfiles[ubMercID].bInvNumber[uiLoop2] = 1;
-					}
-				}
-			}
-		}
-		gMercProfiles[ubMercID].bMainGunAttractiveness		= -1;
-		gMercProfiles[ubMercID].bArmourAttractiveness			= -1;
-
-		UINT32 invsize = gMercProfiles[ ubMercID ].inv.size();
-		for ( uiLoop = 0; uiLoop < invsize; ++uiLoop )
-		{
-			usItem = gMercProfiles[ubMercID].inv[ uiLoop ];
-
-			if ( usItem != NOTHING )
-			{
-				// Check if it's a gun
-				if ( Item[ usItem ].usItemClass & IC_GUN )
-				{
-					gMercProfiles[ubMercID].bMainGunAttractiveness = Weapon[ usItem ].ubDeadliness;
-				}
-
-				// If it's armour
-				if ( Item[ usItem ].usItemClass & IC_ARMOUR )
-				{
-					gMercProfiles[ubMercID].bArmourAttractiveness = std::min<int>(128, Armour[ Item[ usItem ].ubClassIndex ].ubProtection);
-				}
-			}
-		}
-
-		//reset Gear Kit Price
-		gMercProfiles[ ubMercID ].usOptionalGearCost = 0;		
-
-		//tais: new tag in gearkit that sets an absolute price for gearkit that will override item value and price modifier if it's a sensible value between 0 and 32000
-		if(gMercProfileGear[ubMercID][selectedInventory].AbsolutePrice >= 0 && gMercProfileGear[ubMercID][selectedInventory].AbsolutePrice <= 32000)
-		{
-			gMercProfiles[ ubMercID ].usOptionalGearCost = gMercProfileGear[ubMercID][selectedInventory].AbsolutePrice;
-		}
-		else
-		{
-			UINT16 tempGearCost = 0;
-			UINT32 invsize = gMercProfiles[ ubMercID ].inv.size();
-			for ( uiLoop = 0; uiLoop< invsize; ++uiLoop )
-			{
-				if ( gMercProfiles[ ubMercID ].inv[ uiLoop ] != NOTHING )
-				{
-					//get the item
-					usItem = gMercProfiles[ ubMercID ].inv[ uiLoop ];
-
-					// for an item stack, we obviously need to account fot the number of items
-					// for single items, the number is not always set, so just to be sure...
-					int number = 1;
-					if (uiLoop <
-						gMercProfileGear[ubMercID][selectedInventory].iNumber.size())
-						number = max( 1, gMercProfileGear[ubMercID][selectedInventory].iNumber[uiLoop] );
-
-					//add the cost
-					tempGearCost += number * Item[usItem].usPrice;
-				}
-			}
-			//tais: added optional price modifier for gearkits, reads the xml tag mPriceMod from MercStartingGear.xml
-			if(gMercProfileGear[ubMercID][selectedInventory].PriceModifier != 0 &&
-				gMercProfileGear[ubMercID][selectedInventory].PriceModifier <= 200 &&
-				gMercProfileGear[ubMercID][selectedInventory].PriceModifier >= -100)
-			{
-				FLOAT mod;
-				mod = (FLOAT) (gMercProfileGear[ubMercID][selectedInventory].PriceModifier + 100) / 100;
-				gMercProfiles[ ubMercID ].usOptionalGearCost = (UINT16)(tempGearCost * mod);
-			}
-			else
-			{
-				gMercProfiles[ ubMercID ].usOptionalGearCost = tempGearCost;
-			}
-		}
-	}
+		GiveMercGearKit( ubMercID, selectedInventory );
 }
 
 void MercHireButtonGearYesNoCallback (UINT8 bExitValue)

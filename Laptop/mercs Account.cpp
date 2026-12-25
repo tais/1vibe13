@@ -20,6 +20,7 @@
 	#include "Multi Language Graphic Utils.h"
 	#include "CampaignMercSitePolicy.h"
 	#include "GameContext.h"
+	#include "LaptopGate.h"
 
 #include <utility>
 
@@ -761,13 +762,36 @@ void SettleMercAccounts()
 }
 
 
+// A co-op client: the server settled the accounts, `everything` or as far as the money went.
+static void MercPaymentAnswered( LaptopAnswer answer, INT32 everything )
+{
+	if( answer != LaptopAnswer::Done && answer != LaptopAnswer::NoMoney )
+	{
+		gLaptopGate.orders->explain( answer );
+		return;
+	}
+	if( guiCurrentLaptopMode != LAPTOP_MODE_MERC_ACCOUNT )
+		return;
+	if( answer == LaptopAnswer::NoMoney )
+	{
+		gfMercPlayerDoesntHaveEnoughMoney_DisplayWarning = TRUE;
+		return;
+	}
+	if( CampaignMercSitePolicy( GetGameContext().capabilities() ).usesDeferredBilling() )
+		gusMercVideoSpeckSpeech = everything ? SPECK_QUOTE_PLAYER_MAKES_FULL_PAYMENT : SPECK_QUOTE_PLAYER_MAKES_PARTIAL_PAYMENT;
+	guiCurrentLaptopMode = LAPTOP_MODE_MERC;
+	gubArrivedFromMercSubSite = MERC_CAME_FROM_ACCOUNTS_PAGE;
+}
+
 void MercAuthorizePaymentMessageBoxCallBack( UINT8 bExitValue )
 {
 	// yes, clear the form
 	if( bExitValue == MSG_BOX_RETURN_YES )
 	{
 		//if the player owes Speck money, then settle the accounts
-		if( giMercTotalContractCharge )
+		if( giMercTotalContractCharge && gLaptopGate.mirror )
+			gLaptopGate.orders->payMercs( MercPaymentAnswered );
+		else if( giMercTotalContractCharge )
 			SettleMercAccounts();
 	}
 }

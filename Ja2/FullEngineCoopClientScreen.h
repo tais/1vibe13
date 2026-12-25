@@ -34,6 +34,9 @@ struct FullEngineCoopClientCampaignHireControls
 	bool open = false, armed = false, enabled = false, canHire = false;
 };
 bool CaptureFullEngineCoopClientCampaignHireControls(FullEngineCoopClientCampaignHireControls& output) noexcept;
+// The Laptop button opens stock's laptop. The installed probes that hire through the old text
+// panel ask for it; it goes with them.
+void UseFullEngineCoopClientHiringPanel(bool text) noexcept;
 
 struct FullEngineCoopClientPresentationInventoryControls;
 

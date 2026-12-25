@@ -36,6 +36,7 @@
 #include "Ja25_Tactical.h"
 #include "Ja25 Strategic Ai.h"
 #include "ub_config.h"
+#include "LaptopGate.h"
 
 constexpr const char* EMAIL_EDT_FILE_JA25 = "BINARYDATA\\Email25.edt";
 constexpr const char* EMAIL_EDT_FILE_JA2 = "BINARYDATA\\Email.edt";
@@ -1025,6 +1026,7 @@ void AddPreReadEmail(INT32 iMessageOffset, INT32 iMessageLength, UINT8 ubSender,
 
 void AddEmailMessage(INT32 iMessageOffset, INT32 iMessageLength,STR16 pSubject, INT32 iDate, UINT8 ubSender, BOOLEAN fAlreadyRead, INT32 iFirstData, UINT32 uiSecondData, INT32 iThirdData, INT32 iFourthData, UINT32 uiFifthData, UINT32 uiSixData, INT32 iCurrentIMPPosition, INT16 iCurrentShipmentDestinationID, UINT8 EmailType, UINT32 EmailAIM )
 {
+	if (gLaptopGate.mirror) return;
 	std::size_t subjectLength = 0;
 	if (!LaptopEmailListModel::BoundedLength(
 			pSubject, MAIL_STRING_SIZE - 1, subjectLength) ||
@@ -1717,6 +1719,8 @@ INT32 DisplayEmailMessage(EmailPtr pMail)
 	fReDrawMessageFlag = FALSE;
 
 	// we KNOW the player is going to "read" this, so mark it as so
+	if (gLaptopGate.mirror && !pMail->fRead)
+		gLaptopGate.orders->readMail(pMail->iId, pMail->iDate);
 	pMail->fRead=TRUE;
 
 	giCurrentIMPSlot = pMail->iCurrentIMPPosition;
@@ -2479,7 +2483,13 @@ void DeleteEmail()
 	if((iDeleteId==-1)||(!fDeleteMailFlag))
 		return;
 	// remove the message
-	if (!RemoveEmailMessage(iDeleteId)) return;
+	if (gLaptopGate.mirror)
+	{
+		// The list is without it as soon as the server has thrown it away.
+		if (const EmailPtr pMail = GetEmailMessage(iDeleteId))
+			gLaptopGate.orders->deleteMail(pMail->iId, pMail->iDate);
+	}
+	else if (!RemoveEmailMessage(iDeleteId)) return;
 
 	// stop displaying message, if so
 	fDisplayMessageFlag = FALSE;

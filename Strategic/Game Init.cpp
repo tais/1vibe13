@@ -80,6 +80,7 @@
 #include "GameInitOptionsScreen.h"
 
 #include "PostalService.h"
+#include "LaptopGate.h"
 extern CPostalService gPostalService;
 extern void initMapViewAndBorderCoordinates(void);
 
@@ -522,6 +523,10 @@ extern void DebugQuestInfo(STR szOutput);
 BOOLEAN InitNewGame( BOOLEAN fReset )
 {
 	DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"InitNewGame");
+
+	// The campaign of a co-op client is the server's.
+	if( gLaptopGate.mirror )
+		return( FALSE );
 
 	if( fReset )
 	{

@@ -55,7 +55,11 @@
 #include "InterfaceItemImages.h"
 #include "LaptopPageResourceOwner.h"
 #include "AimMemberProfileLayout.h"
+#include "LaptopGate.h"
+#include "MercGearKit.h"
 #include "AimWebsiteLayout.h"
+#include <algorithm>
+#include <iterator>
 #include <sstream>
 #include <vector>
 #include <language.hpp>
@@ -208,6 +212,9 @@ UINT8			gbCurrentSoldierBio = 0;
 
 UINT8			gbCurrentIndex = 0;
 
+// The kit picked for a merc in this visit; -1 = the one they came with.
+static INT8 gChosenAimKit[ NUM_PROFILES ];
+
 UINT8			gubVideoConferencingMode;
 UINT8			gubVideoConferencingPreviousMode;
 BOOLEAN		gfJustSwitchedVideoConferenceMode;
@@ -350,6 +357,7 @@ BOOLEAN DisplayMercsInventory(UINT8 ubMercID, const Layout& layout);
 BOOLEAN DisplayMercsFace(const Layout& layout);
 void		DisplayMercStats(const Layout& layout);
 INT8		AimMemberHireMerc();
+static void ShowAimMercHired();
 BOOLEAN DisplayVideoConferencingDisplay();
 BOOLEAN DisplayMercsVideoFace();
 void		DisplaySelectLights(BOOLEAN fContractDown, BOOLEAN fBuyEquipDown);
@@ -469,6 +477,8 @@ void EnterInitAimMembers()
 	guiLastHandleMercTime = GetJA2NoPauseClock();	// match the no-pause clock used by the snow/black VC opening animation (consistent first-frame delta)
 	gubCurrentCount = 0;
 	gfFirstTimeInContactScreen = TRUE;
+
+	std::fill( std::begin( gChosenAimKit ), std::end( gChosenAimKit ), static_cast<INT8>( -1 ) );
 
 	//reset the variable so a pop up can be displyed this time in laptop
 	LaptopSaveInfo.sLastHiredMerc.fHaveDisplayedPopUpInLaptop = FALSE;
@@ -1841,7 +1851,7 @@ void BtnAuthorizeButtonCallback(GUI_BUTTON *btn,INT32 reason)
 {
 // WDS - make number of mercenaries, etc. be configurable
 // WDS DEBUG
-if (LaptopSaveInfo.iCurrentBalance == 4500001) {
+if (LaptopSaveInfo.iCurrentBalance == 4500001 && !gLaptopGate.mirror) {
 	unsigned hired = 0;
 	while (hired < OUR_TEAM_SIZE_NO_VEHICLE) {
 		if (AimMemberHireMerc()) {
@@ -1881,17 +1891,7 @@ if (LaptopSaveInfo.iCurrentBalance == 4500001) {
 				if( AimMemberHireMerc() )
 				{
 					// if merc was hired
-					InitCreateDeleteAimPopUpBox(AIM_POPUP_CREATE, AimPopUpText[AIM_MEMBER_FUNDS_TRANSFER_SUCCESFUL], NULL, AIM_POPUP_BOX_SUCCESS);
-					DelayMercSpeech( gbCurrentSoldier, QUOTE_CONTRACT_ACCEPTANCE, 750, TRUE, FALSE );
-
-					//Disable the buttons behind the message box
-					EnableDisableCurrentVideoConferenceButtons( TRUE );
-
-					SpecifyDisabledButtonStyle( giBuyEquipmentButton[0], DISABLED_STYLE_NONE );
-					SpecifyDisabledButtonStyle( giBuyEquipmentButton[1], DISABLED_STYLE_NONE );
-
-//					giIdOfLastHiredMerc = AimMercArray[gbCurrentIndex];
-					giIdOfLastHiredMerc = AimMercArray[gbCurrentIndex];
+					ShowAimMercHired();
 				}
 			}
 /*
@@ -1922,6 +1922,76 @@ if (LaptopSaveInfo.iCurrentBalance == 4500001) {
 
 
 
+static void ShowAimMercHired()
+{
+	InitCreateDeleteAimPopUpBox(AIM_POPUP_CREATE, AimPopUpText[AIM_MEMBER_FUNDS_TRANSFER_SUCCESFUL], NULL, AIM_POPUP_BOX_SUCCESS);
+	DelayMercSpeech( gbCurrentSoldier, QUOTE_CONTRACT_ACCEPTANCE, 750, TRUE, FALSE );
+
+	//Disable the buttons behind the message box
+	EnableDisableCurrentVideoConferenceButtons( TRUE );
+
+	SpecifyDisabledButtonStyle( giBuyEquipmentButton[0], DISABLED_STYLE_NONE );
+	SpecifyDisabledButtonStyle( giBuyEquipmentButton[1], DISABLED_STYLE_NONE );
+
+	giIdOfLastHiredMerc = AimMercArray[gbCurrentIndex];
+}
+
+static void ShowAimFundsMissing()
+{
+	InitCreateDeleteAimPopUpBox(AIM_POPUP_CREATE, AimPopUpText[AIM_MEMBER_FUNDS_TRANSFER_FAILED], AimPopUpText[AIM_MEMBER_NOT_ENOUGH_FUNDS], AIM_POPUP_BOX_FAILURE);
+
+	//Disable the buttons behind the message box
+	EnableDisableCurrentVideoConferenceButtons( TRUE );
+
+	SpecifyDisabledButtonStyle( giBuyEquipmentButton[0], DISABLED_STYLE_NONE );
+	SpecifyDisabledButtonStyle( giBuyEquipmentButton[1], DISABLED_STYLE_NONE );
+
+	DelayMercSpeech( gbCurrentSoldier, QUOTE_REFUSAL_TO_JOIN_LACK_OF_FUNDS, 750, TRUE, FALSE );
+}
+
+// Whom a co-op client asked the server to hire.
+static UINT8 gubOrderedAimMerc = NO_PROFILE;
+
+static void AimHireAnswered( LaptopAnswer answer, INT32 arrivalTime )
+{
+	// The player may have hung up in the meantime.
+	const bool stillCalling = guiCurrentLaptopMode == LAPTOP_MODE_AIM_MEMBERS &&
+		gubVideoConferencingMode == AIM_VIDEO_HIRE_MERC_MODE && gbCurrentSoldier == gubOrderedAimMerc;
+	switch( answer )
+	{
+		case LaptopAnswer::Done:
+			LaptopSaveInfo.sLastHiredMerc.iIdOfMerc = gubOrderedAimMerc;
+			LaptopSaveInfo.sLastHiredMerc.uiArrivalTime = arrivalTime;
+			LaptopSaveInfo.sLastHiredMerc.fHaveDisplayedPopUpInLaptop = FALSE;
+			if( stillCalling )
+				ShowAimMercHired();
+			break;
+		case LaptopAnswer::NoMoney:
+			if( stillCalling )
+				ShowAimFundsMissing();
+			break;
+		case LaptopAnswer::TeamFull:
+			DoLapTopMessageBox( MSG_BOX_LAPTOP_DEFAULT, AimPopUpText[ AIM_MEMBER_ALREADY_HAVE_MAX_MERCS ], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL);
+			break;
+		default:
+			gLaptopGate.orders->explain( answer );
+			break;
+	}
+}
+
+static void OrderAimMerc( UINT8 profile )
+{
+	LaptopAimHire hire;
+	hire.profile = profile;
+	hire.days = gubContractLength == AIM_CONTRACT_LENGTH_ONE_DAY ? 1 :
+		gubContractLength == AIM_CONTRACT_LENGTH_ONE_WEEK ? 7 : 14;
+	hire.gear = gfBuyEquipment != FALSE;
+	hire.kit = gChosenAimKit[ profile ];
+	hire.price = giContractAmount;
+	if( gLaptopGate.orders->hireAim( hire, AimHireAnswered ) )
+		gubOrderedAimMerc = profile;
+}
+
 INT8 AimMemberHireMerc()
 {
 	MERC_HIRE_STRUCT HireMercStruct;
@@ -1935,17 +2005,15 @@ INT8 AimMemberHireMerc()
 	if( LaptopSaveInfo.iCurrentBalance < giContractAmount )
 	{
 		//wasnt hired because of lack of funds
-		InitCreateDeleteAimPopUpBox(AIM_POPUP_CREATE, AimPopUpText[AIM_MEMBER_FUNDS_TRANSFER_FAILED], AimPopUpText[AIM_MEMBER_NOT_ENOUGH_FUNDS], AIM_POPUP_BOX_FAILURE);
-
-		//Disable the buttons behind the message box
-		EnableDisableCurrentVideoConferenceButtons( TRUE );
-
-		SpecifyDisabledButtonStyle( giBuyEquipmentButton[0], DISABLED_STYLE_NONE );
-		SpecifyDisabledButtonStyle( giBuyEquipmentButton[1], DISABLED_STYLE_NONE );
-
-		DelayMercSpeech( gbCurrentSoldier, QUOTE_REFUSAL_TO_JOIN_LACK_OF_FUNDS, 750, TRUE, FALSE );
+		ShowAimFundsMissing();
 
 		return(FALSE);
+	}
+
+	if( gLaptopGate.mirror )
+	{
+		OrderAimMerc( ubCurrentSoldier );
+		return( FALSE );
 	}
 
 	memset(&HireMercStruct, 0, sizeof(MERC_HIRE_STRUCT));
@@ -2464,7 +2532,10 @@ void BtnAnsweringMachineButtonCallback(GUI_BUTTON *btn,INT32 reason)
 			if( ubRetValue == 0)
 			{
 				//Set a flag indicating that the merc has a message
-				gMercProfiles[ gbCurrentSoldier ].ubMiscFlags3 |= PROFILE_MISC_FLAG3_PLAYER_LEFT_MSG_FOR_MERC_AT_AIM;
+				if( gLaptopGate.mirror )
+					gLaptopGate.orders->leaveAimMessage( gbCurrentSoldier );
+				else
+					gMercProfiles[ gbCurrentSoldier ].ubMiscFlags3 |= PROFILE_MISC_FLAG3_PLAYER_LEFT_MSG_FOR_MERC_AT_AIM;
 				WaitForMercToFinishTalkingOrUserToClick();
 
 				//Display a message box displaying a messsage that the message was recorded
@@ -3128,15 +3199,20 @@ void HandleMercAttitude()
 
 
 			//increments the merc 'annoyance' at the player
-			if( gMercProfiles[ gbCurrentSoldier ].bMercStatus == 0 )
+			if( gLaptopGate.mirror )
+				gLaptopGate.orders->annoyAimMerc( gbCurrentSoldier );
+			else if( gMercProfiles[ gbCurrentSoldier ].bMercStatus == 0 )
 				gMercProfiles[ gbCurrentSoldier ].bMercStatus = MERC_ANNOYED_BUT_CAN_STILL_CONTACT;
 			else if( gMercProfiles[ gbCurrentSoldier ].bMercStatus == MERC_ANNOYED_BUT_CAN_STILL_CONTACT )
 				gMercProfiles[ gbCurrentSoldier ].bMercStatus = MERC_ANNOYED_WONT_CONTACT;
 
 			// add an event so we can reset the 'annoyance factor'
-			uiResetTime =	( Random( 600 ) );
-			uiResetTime += GetWorldTotalMin() + MERC_ANNOYED_WONT_CONTACT_TIME_MINUTES;
-			AddStrategicEvent( EVENT_AIM_RESET_MERC_ANNOYANCE, uiResetTime, gbCurrentSoldier );
+			if( !gLaptopGate.mirror )
+			{
+				uiResetTime =	( Random( 600 ) );
+				uiResetTime += GetWorldTotalMin() + MERC_ANNOYED_WONT_CONTACT_TIME_MINUTES;
+				AddStrategicEvent( EVENT_AIM_RESET_MERC_ANNOYANCE, uiResetTime, gbCurrentSoldier );
+			}
 
 			gfHangUpMerc = TRUE;
 		}
@@ -4814,103 +4890,7 @@ void EnableWeaponKitSelectionButtons()
 }
 
 void WeaponKitSelectionUpdate(UINT8 selectedInventory = 0)
-{	
-	UINT32 uiLoop;
-	INT16 usItem;
-	if(UsingNewInventorySystem() == true){
-		// Start by resetting all profile inventory values to 0
-		gMercProfiles[gbCurrentSoldier].clearInventory();
-		gMercProfiles[gbCurrentSoldier].ubInvUndroppable = 0;
-		// Next, go through and assign everything but lbe gear
-		for(uiLoop=INV_START_POS; uiLoop<NUM_INV_SLOTS; uiLoop++)
-		{
-			if(gMercProfileGear[gbCurrentSoldier][selectedInventory].inv[uiLoop] != NONE)
-			{
-				gMercProfiles[gbCurrentSoldier].inv[uiLoop] = gMercProfileGear[gbCurrentSoldier][selectedInventory].inv[uiLoop];
-				gMercProfiles[gbCurrentSoldier].bInvStatus[uiLoop] = gMercProfileGear[gbCurrentSoldier][selectedInventory].iStatus[uiLoop];
-				if(uiLoop > 5)
-					gMercProfiles[gbCurrentSoldier].bInvNumber[uiLoop] = gMercProfileGear[gbCurrentSoldier][selectedInventory].iNumber[uiLoop];
-				else
-					gMercProfiles[gbCurrentSoldier].bInvNumber[uiLoop] = 1;
-			}
-		}
-		// Last, go through and assign LBE items.  Only needed for new inventory system
-		if((UsingNewInventorySystem() == true))
-		{
-			for(uiLoop=0; uiLoop<5; uiLoop++)
-			{
-				UINT32 uiLoop2 = uiLoop + VESTPOCKPOS;
-				if(gMercProfileGear[gbCurrentSoldier][selectedInventory].lbe[uiLoop] != NONE){
-					gMercProfiles[gbCurrentSoldier].inv[uiLoop2] = gMercProfileGear[gbCurrentSoldier][selectedInventory].lbe[uiLoop];
-					gMercProfiles[gbCurrentSoldier].bInvStatus[uiLoop2] = gMercProfileGear[gbCurrentSoldier][selectedInventory].lStatus[uiLoop];
-					gMercProfiles[gbCurrentSoldier].bInvNumber[uiLoop2] = 1;
-				}
-			}
-		}
-	}
-	gMercProfiles[gbCurrentSoldier].bMainGunAttractiveness		= -1;
-	gMercProfiles[gbCurrentSoldier].bArmourAttractiveness			= -1;
-
-	UINT32 invsize = gMercProfiles[ gbCurrentSoldier ].inv.size();
-	for ( uiLoop = 0; uiLoop < invsize; ++uiLoop )
-	{
-		usItem = gMercProfiles[gbCurrentSoldier].inv[ uiLoop ];
-
-		if ( usItem != NOTHING )
-		{
-			// Check if it's a gun
-			if ( Item[ usItem ].usItemClass & IC_GUN )
-			{
-				gMercProfiles[gbCurrentSoldier].bMainGunAttractiveness = Weapon[ usItem ].ubDeadliness;
-			}
-
-			// If it's armour
-			if ( Item[ usItem ].usItemClass & IC_ARMOUR )
-			{
-				gMercProfiles[gbCurrentSoldier].bArmourAttractiveness = std::min<int>(128, Armour[ Item[ usItem ].ubClassIndex ].ubProtection);
-			}
-		}
-	}
-
-	gMercProfiles[ gbCurrentSoldier ].usOptionalGearCost = 0;
-	//tais: new tag in gearkit that sets an absolute price for gearkit that will override item value and price modifier if it's a sensible value between 0 and 32000
-	if(gMercProfileGear[gbCurrentSoldier][selectedInventory].AbsolutePrice >= 0 && gMercProfileGear[gbCurrentSoldier][selectedInventory].AbsolutePrice <= 32000)
-	{
-		gMercProfiles[ gbCurrentSoldier ].usOptionalGearCost = gMercProfileGear[gbCurrentSoldier][selectedInventory].AbsolutePrice;
-	}
-	else
-	{
-		UINT16 tempGearCost = 0;
-		UINT32 invsize = gMercProfiles[ gbCurrentSoldier ].inv.size();
-		for ( uiLoop = 0; uiLoop< invsize; ++uiLoop )
-		{
-			if ( gMercProfiles[ gbCurrentSoldier ].inv[ uiLoop ] != NOTHING )
-			{
-				//get the item
-				usItem = gMercProfiles[ gbCurrentSoldier ].inv[ uiLoop ];
-
-				// for an item stack, we obviously need to account fot the number of items
-				// for single items, the number is not always set, so just to be sure...
-				int number = 1;
-				if ( gMercProfileGear[gbCurrentSoldier][selectedInventory].iNumber.size( ) >= uiLoop )
-					number = max( 1, gMercProfileGear[gbCurrentSoldier][selectedInventory].iNumber[uiLoop] );
-
-				//add the cost
-				tempGearCost += number * Item[usItem].usPrice;
-			}
-		}
-		//tais: added optional price modifier for gearkits, reads the xml tag mPriceMod from MercStartingGear.xml
-		if(gMercProfileGear[gbCurrentSoldier][selectedInventory].PriceModifier != 0 &&
-			gMercProfileGear[gbCurrentSoldier][selectedInventory].PriceModifier <= 200 &&
-			gMercProfileGear[gbCurrentSoldier][selectedInventory].PriceModifier >= -100)
-		{
-			FLOAT mod;
-			mod = (FLOAT) (gMercProfileGear[gbCurrentSoldier][selectedInventory].PriceModifier + 100) / 100;
-			gMercProfiles[ gbCurrentSoldier ].usOptionalGearCost = (UINT16)(tempGearCost * mod);
-		}
-		else
-		{
-			gMercProfiles[ gbCurrentSoldier ].usOptionalGearCost = tempGearCost;
-		}
-	}
+{
+	GiveMercGearKit( gbCurrentSoldier, selectedInventory );
+	gChosenAimKit[ gbCurrentSoldier ] = static_cast<INT8>( selectedInventory );
 }

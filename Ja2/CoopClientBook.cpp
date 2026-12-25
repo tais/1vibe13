@@ -1,4 +1,5 @@
 #include "CoopClientBook.h"
+#include "CoopClientLaptopOrders.h"
 #include "CoopClientMirror.h"
 
 #include "FullEngineCoopClientRuntime.h"
@@ -13,6 +14,7 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 	static const std::vector<CoopClientBookAnswerRow> rows{
 		// What the client still has of the campaign: nobody asked, nobody needs to hear.
 		{CoopSession::CoopBookChapter::Campaign, [](const CoopBookAnswer&) { return true; }},
+		{CoopSession::CoopBookChapter::Laptop, &TakeCoopClientLaptopAnswer},
 	};
 	return rows;
 }
@@ -62,6 +64,7 @@ void ServeCoopClientBook(void (*tell)(const wchar_t* text)) noexcept
 	ServeCoopClientMirror();
 	try
 	{
+		ServeCoopClientLaptopOrders();
 		CoopBookAnswer answer;
 		if (!GetFullEngineCoopClientRuntime().takeBookAnswer(answer)) return;
 		const auto& rows = CoopClientBookAnswers();

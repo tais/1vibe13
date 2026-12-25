@@ -8324,7 +8324,7 @@ endforeach()
 
 # S3e: stock's exit buttons under the map. Tactical has the server load the
 # selected squad's sector, so the E key's peaceful entry is gone; Laptop opens
-# the hiring panel, so the H key is gone; the panel draws all three from
+# stock's laptop, so the H key is gone; the panel draws all three from
 # stock's map_border_buttons.sti, hatched while disabled.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCampaignActionInput.h" coop_map_exit_keys_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCampaignHireInput.h" coop_map_exit_hire_source)
@@ -8353,6 +8353,8 @@ foreach(coop_map_exit_pair IN ITEMS
     "coop_map_exit_hire_source|bool laptop("
     "coop_map_exit_screen_source|MapExitsEnabled(runtime, campaign)[exit]"
     "coop_map_exit_screen_source|HandleMapExit(runtime, hit, campaign)"
+    "coop_map_exit_screen_source|if (RunStockLaptop(runtime, presentationReady)) return;"
+    "coop_map_exit_screen_source|OpenCoopClientLaptop()"
     "coop_map_exit_panel_source|map_border_buttons.sti"
     "coop_map_exit_panel_source|Blt16BPPBufferHatchRect(")
   string(FIND "${coop_map_exit_pair}" "|" coop_map_exit_bar)
@@ -8362,6 +8364,37 @@ foreach(coop_map_exit_pair IN ITEMS
   string(FIND "${${coop_map_exit_variable}}" "${coop_map_exit_fragment}" coop_map_exit_position)
   if(coop_map_exit_position EQUAL -1)
     message(FATAL_ERROR "Stock's exit buttons under the map (S3e) must keep '${coop_map_exit_fragment}'")
+  endif()
+endforeach()
+
+# Stock's laptop on a co-op client: its pages run on a copy of the server's
+# campaign (Laptop/LaptopGate.h). Whatever a page tries, these change nothing
+# there, and only CoopClientStockScreens.cpp runs a stock screen on a client.
+foreach(coop_laptop_guard IN ITEMS
+    "Ja2/SaveLoadGame.cpp|if (gLaptopGate.mirror) return FALSE;"
+    "Laptop/finances.cpp|if (gLaptopGate.mirror) return InvalidFinanceRecordId;"
+    "Laptop/history.cpp|if (gLaptopGate.mirror) return 0;"
+    "Laptop/email.cpp|if (gLaptopGate.mirror) return;"
+    "Strategic/Game Events.cpp|if( gLaptopGate.mirror )"
+    "Strategic/Game Init.cpp|if( gLaptopGate.mirror )"
+    "Strategic/Quests.cpp|usFact >= NUM_FACTS || gLaptopGate.mirror"
+    "Tactical/Merc Hiring.cpp|if( gLaptopGate.mirror )")
+  string(FIND "${coop_laptop_guard}" "|" coop_laptop_guard_bar)
+  string(SUBSTRING "${coop_laptop_guard}" 0 ${coop_laptop_guard_bar} coop_laptop_guard_file)
+  math(EXPR coop_laptop_guard_bar "${coop_laptop_guard_bar} + 1")
+  string(SUBSTRING "${coop_laptop_guard}" ${coop_laptop_guard_bar} -1 coop_laptop_guard_fragment)
+  file(READ "${SOURCE_ROOT}/${coop_laptop_guard_file}" coop_laptop_guard_source)
+  string(FIND "${coop_laptop_guard_source}" "${coop_laptop_guard_fragment}" coop_laptop_guard_position)
+  if(coop_laptop_guard_position EQUAL -1)
+    message(FATAL_ERROR "A co-op client's laptop may not change the campaign: ${coop_laptop_guard_file} lost '${coop_laptop_guard_fragment}'")
+  endif()
+endforeach()
+file(GLOB coop_client_screen_files "${SOURCE_ROOT}/Ja2/CoopClient*.cpp" "${SOURCE_ROOT}/Ja2/FullEngineCoopClient*.cpp")
+foreach(coop_client_screen_file IN LISTS coop_client_screen_files)
+  file(READ "${coop_client_screen_file}" coop_client_screen_text)
+  string(FIND "${coop_client_screen_text}" "HandleRegisteredScreen(" coop_client_screen_position)
+  if(NOT coop_client_screen_position EQUAL -1 AND NOT coop_client_screen_file MATCHES "/CoopClientStockScreens.cpp$")
+    message(FATAL_ERROR "Only CoopClientStockScreens.cpp runs stock's screens on a co-op client, not ${coop_client_screen_file}")
   endif()
 endforeach()
 

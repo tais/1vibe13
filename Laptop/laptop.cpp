@@ -100,6 +100,7 @@
 #include "BriefingRoomM.h"
 #include "End Game.h"
 #include "GameContext.h"
+#include "LaptopGate.h"
 
 #include <algorithm>
 #include <iterator>
@@ -2427,7 +2428,7 @@ UINT32 LaptopScreenHandle()
 
 			uiTimeRange = 1000;
 			iRealPercentage = 0;
-			uiStartTime = GetJA2NoPauseClock();	// no-pause: this zoom is a blocking, input-less loop -- the pausable clock freezes it solid when game-time is paused
+			uiStartTime = static_cast<UINT32>(GetJA2MonotonicMilliseconds());	// this zoom is a blocking loop: the engine's own clocks only move once per frame, so they would stand still in it
 
 			BlitBufferToBuffer( FRAME_BUFFER, guiSAVEBUFFER, iScreenWidthOffset, iScreenHeightOffset,
 				640, 480 );
@@ -2440,7 +2441,7 @@ UINT32 LaptopScreenHandle()
 				BlitBufferToBuffer( guiEXTRABUFFER, FRAME_BUFFER, iScreenWidthOffset, iScreenHeightOffset,
 					SCREEN_WIDTH - iScreenWidthOffset, SCREEN_HEIGHT - iScreenHeightOffset );
 
-				uiCurrTime = GetJA2NoPauseClock();
+				uiCurrTime = static_cast<UINT32>(GetJA2MonotonicMilliseconds());
 				iPercentage = (uiCurrTime-uiStartTime) * 100 / uiTimeRange;
 				iPercentage = min( iPercentage, 100 );
 
@@ -2495,7 +2496,8 @@ UINT32 LaptopScreenHandle()
 	// handle animated cursors
 	HandleAnimatedCursors( );
 	// Deque all game events
-	DequeAllGameEvents( TRUE );
+	if( !gLaptopGate.mirror )
+		DequeAllGameEvents( TRUE );
 
 	// handle sub sites..like BR Guns, BR Ammo, Armour, Misc...for WW Wait..since they are not true sub pages
 	// and are not individual sites
@@ -3070,9 +3072,10 @@ BOOLEAN LeaveLapTopScreen( void )
 	{
 		SetLaptopExitScreen( MAP_SCREEN );
 
-		if( gfAtLeastOneMercWasHired == TRUE )
+		if( gfAtLeastOneMercWasHired == TRUE || gLaptopGate.mirror )
 		{
-			if( LaptopSaveInfo.gfNewGameLaptop )
+			// A co-op campaign began on the server.
+			if( LaptopSaveInfo.gfNewGameLaptop && !gLaptopGate.mirror )
 			{
 				LaptopSaveInfo.gfNewGameLaptop = FALSE;
 				fExitingLaptopFlag = TRUE;
@@ -3132,7 +3135,7 @@ BOOLEAN LeaveLapTopScreen( void )
 
 				uiTimeRange = 1000;
 				iRealPercentage = 100;
-				uiStartTime = GetJA2NoPauseClock();	// no-pause: this zoom is a blocking, input-less loop -- the pausable clock freezes it solid when game-time is paused
+				uiStartTime = static_cast<UINT32>(GetJA2MonotonicMilliseconds());	// this zoom is a blocking loop: the engine's own clocks only move once per frame, so they would stand still in it
 
 				BlitBufferToBuffer( FRAME_BUFFER, guiSAVEBUFFER, iScreenWidthOffset, iScreenHeightOffset,
 					640, 480 );
@@ -3144,7 +3147,7 @@ BOOLEAN LeaveLapTopScreen( void )
 					BlitBufferToBuffer( guiEXTRABUFFER, FRAME_BUFFER, iScreenWidthOffset, iScreenHeightOffset,
 						SCREEN_WIDTH - iScreenWidthOffset, SCREEN_HEIGHT - iScreenHeightOffset );
 
-					uiCurrTime = GetJA2NoPauseClock();
+					uiCurrTime = static_cast<UINT32>(GetJA2MonotonicMilliseconds());
 					iPercentage = (uiCurrTime-uiStartTime) * 100 / uiTimeRange;
 					iPercentage = min( iPercentage, 100 );
 					iPercentage = 100 - iPercentage;
@@ -3208,7 +3211,7 @@ BOOLEAN HandleExit( void )
 	//}
 
 	// new game, send email
-	if ( LaptopSaveInfo.gfNewGameLaptop != 0 )
+	if ( LaptopSaveInfo.gfNewGameLaptop != 0 && !gLaptopGate.mirror )
 	{
 		// Set an event to send this email ( day 2 8:00-12:00 )
 		if( ( LaptopSaveInfo.fIMPCompletedFlag == FALSE ) && ( LaptopSaveInfo.fSentImpWarningAlready == FALSE ) )
@@ -3862,6 +3865,11 @@ static std::size_t NormalizeBookmarkList(INT32 (&bookmarks)[MAX_BOOKMARKS])
 void SetBookMark(INT32 iBookId)
 {
 	if (!IsValidBookmarkId(iBookId)) return;
+	// These show records a co-op client does not have.
+	if (gLaptopGate.mirror && (iBookId == CAMPAIGNHISTORY_BOOKMARK || iBookId == WHO_BOOKMARK ||
+		iBookId == PMC_BOOKMARK || iBookId == MILITIAROSTER_BOOKMARK || iBookId == INTELMARKET_BOOKMARK ||
+		iBookId == PRODUCTION_BOOKMARK || iBookId == REBELCOMMAND_BOOKMARK || iBookId == BRIEFING_ROOM_BOOKMARK ||
+		iBookId == ENCYCLOPEDIA_BOOKMARK)) return;
 	NormalizeBookmarkList(LaptopSaveInfo.iBookMarkList);
 	LaptopUiStateModel::AppendUniqueSentinel(
 		LaptopSaveInfo.iBookMarkList, iBookId, INT32{-1});
