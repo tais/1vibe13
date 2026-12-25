@@ -8376,6 +8376,7 @@ foreach(coop_laptop_guard IN ITEMS
     "Laptop/finances.cpp|if (gLaptopGate.mirror) return InvalidFinanceRecordId;"
     "Laptop/history.cpp|if (gLaptopGate.mirror) return 0;"
     "Laptop/email.cpp|if (gLaptopGate.mirror) return;"
+    "Laptop/files.cpp|if (gLaptopGate.mirror) return kInvalidFileRecordId;"
     "Strategic/Game Events.cpp|if( gLaptopGate.mirror )"
     "Strategic/Game Init.cpp|if( gLaptopGate.mirror )"
     "Strategic/Quests.cpp|usFact >= NUM_FACTS || gLaptopGate.mirror"

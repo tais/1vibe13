@@ -9,6 +9,7 @@
 #include "DedicatedCoopCampaignEconomy.h"
 #include "DedicatedCoopSections.h"
 #include "email.h"
+#include "files.h"
 #include "finances.h"
 #include "Game Clock.h"
 #include "Game Event Hook.h"
@@ -119,6 +120,12 @@ CoopBookAnswer Mail(const CoopMailOrder& asked)
 	if (!mail || mail->iId != asked.id || static_cast<std::uint32_t>(mail->iDate) != asked.date) return Applied();
 	if (!asked.remove) mail->fRead = TRUE;
 	else if (!RemoveEmailMessage(asked.id)) return Refused();
+	return Applied();
+}
+
+CoopBookAnswer FileWasRead(const CoopFileOrder& asked)
+{
+	MarkFileRead(asked.code, asked.date);
 	return Applied();
 }
 
@@ -352,6 +359,7 @@ const std::vector<CoopBookOrderRow>& DedicatedCoopLaptopOrders()
 		{CoopLaptopOrderKind(CoopLaptopOrder::Insure), [](View view, Order order) { return CarryOnTheMap(view, order, &Insure); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::BuyFromBobbyRay), [](View view, Order order) { return CarryOnTheMap(view, order, &BuyFromBobbyRay); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::SendFlowers), [](View view, Order order) { return CarryOnTheMap(view, order, &SendFlowers); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::ReadFile), [](View view, Order order) { return Carry(view, order, &FileWasRead); }},
 	};
 	return rows;
 }

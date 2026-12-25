@@ -17,7 +17,8 @@ namespace CoopSession
 enum class CoopLaptopOrder : std::uint8_t
 {
 	Mail = 0, HireAim = 1, AimTalk = 2, Seen = 3, OpenMercAccount = 4, PayMercs = 5,
-	HireMerc = 6, HireImp = 7, Insure = 8, BuyFromBobbyRay = 9, SendFlowers = 10
+	HireMerc = 6, HireImp = 7, Insure = 8, BuyFromBobbyRay = 9, SendFlowers = 10,
+	ReadFile = 11
 };
 constexpr std::uint16_t CoopLaptopOrderKind(CoopLaptopOrder order) noexcept
 {
@@ -98,6 +99,13 @@ struct CoopMailOrder
 	std::int32_t id = 0;
 	std::uint32_t date = 0;
 	template <class Self, class Fields> static void fields(Self& self, Fields& f) { f(self.remove); f(self.id); f(self.date); }
+};
+// A file of the laptop's file viewer was read: which one, and when it came.
+struct CoopFileOrder
+{
+	std::uint8_t code = 0;
+	std::uint32_t date = 0;
+	template <class Self, class Fields> static void fields(Self& self, Fields& f) { f(self.code); f(self.date); }
 };
 // `price` is the most the player agreed to pay, everywhere below.
 struct CoopAimHireOrder

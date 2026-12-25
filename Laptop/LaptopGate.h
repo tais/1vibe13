@@ -39,6 +39,7 @@ public:
 	virtual ~LaptopOrders() = default;
 	virtual void readMail(INT32 id, UINT32 date) = 0;
 	virtual void deleteMail(INT32 id, UINT32 date) = 0;
+	virtual void readFile(UINT8 code, UINT32 date) = 0;
 	// A.I.M.: a word on the answering machine, and a merc who had to wait too long.
 	virtual void leaveAimMessage(UINT8 profile) = 0;
 	virtual void annoyAimMerc(UINT8 profile) = 0;

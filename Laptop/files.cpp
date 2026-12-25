@@ -32,6 +32,7 @@
 	#include "XML.h"
 	#include "expat.h"
 	#include "Debug Control.h"
+	#include "LaptopGate.h"
 #define TOP_X														LAPTOP_SCREEN_UL_X
 #define TOP_Y														LAPTOP_SCREEN_UL_Y
 #define BLOCK_FILE_HEIGHT								10
@@ -571,6 +572,9 @@ UINT32 AddFilesToPlayersLog(UINT8 ubCode, UINT32 uiDate, UINT8 ubFormat, STR8 pF
 	// outside of the Files system(the code in this .c file), this is the only function you'll ever need
 	UINT32 uiId=0;
 
+	// The files of a co-op client come from the server.
+	if (gLaptopGate.mirror) return kInvalidFileRecordId;
+
 	// if not in Files mode, read in from file
 	if(!fInFilesMode)
 	OpenAndReadFilesFile( );
@@ -588,6 +592,29 @@ UINT32 AddFilesToPlayersLog(UINT8 ubCode, UINT32 uiDate, UINT8 ubFormat, STR8 pF
 
 	// return unique id of this transaction
 	return uiId;
+}
+
+// The list as it was saved, without its page: whether something in it is unread.
+void LookForUnreadFiles( void )
+{
+	if( fInFilesMode )
+		return;
+	OpenAndReadFilesFile( );
+	CheckForUnreadFiles( );
+	ClearFilesList( );
+}
+
+void MarkFileRead( UINT8 ubCode, UINT32 uiDate )
+{
+	if( fInFilesMode )
+		return;
+	OpenAndReadFilesFile( );
+	for( FilesUnitPtr pFile = pFilesListHead; pFile; pFile = pFile->Next )
+		if( pFile->ubCode == ubCode && pFile->uiDate == uiDate )
+			pFile->fRead = TRUE;
+	CheckForUnreadFiles( );
+	if( pFilesListHead )
+		OpenAndWriteFilesFile( );
 }
 
 void GameInitFiles( )
@@ -1090,6 +1117,8 @@ BOOLEAN DisplayFormattedText( void )
 	if (!pFilesList) return FALSE;
 
 	// set file as read
+	if (gLaptopGate.mirror && !pFilesList->fRead)
+		gLaptopGate.orders->readFile(pFilesList->ubCode, pFilesList->uiDate);
 	pFilesList->fRead = TRUE;
 
 	// clear the file string structure list

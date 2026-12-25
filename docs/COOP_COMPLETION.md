@@ -14334,7 +14334,7 @@ stock's own code. It replaces the co-op text panel, which only the older install
   single player, once a frame, and nothing more: no campaign time, no events, no saves. The server's clock is shown. One
   player's laptop stops nobody; it closes by itself when a battle, a landing or a question needs that player.
 - **Changing something is an order.** Where a page would change the campaign it asks `gLaptopGate` (`Laptop/LaptopGate.h`):
-  A.I.M. hiring and a merc who hangs up in anger, reading and deleting mail, a M.E.R.C. account, its bill and its mercs, a
+  A.I.M. hiring and a merc who hangs up in anger, reading and deleting mail, reading a file, a M.E.R.C. account, its bill and its mercs, a
   finished I.M.P. character, insurance, Bobby Ray's cart as one order, flowers. The server checks with stock's rules, carries
   it out with stock's functions (`Ja2/DedicatedCoopLaptopOrders.*`) and answers; the page then goes on as stock does, with
   stock's words for too little money or a full team. An order is refused as out of date only when it would now cost more than

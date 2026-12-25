@@ -62,6 +62,10 @@ void Orders()
 	CHECK(ReadCoopLaptopOrder(WriteCoopLaptopOrder(aim).bytes(), readAim) && readAim.profile == 254 && readAim.days == 14 &&
 		readAim.gear && readAim.kit == 4 && readAim.price == 123456, "every field of a hire arrives");
 
+	CoopFileOrder file;
+	file.code = 100; file.date = 1440;
+	CHECK(Trip(file, "a file").size() == 5, "a file is its number and its date");
+
 	CoopAimTalkOrder talk;
 	talk.annoyed = true; talk.profile = 12;
 	(void)Trip(talk, "a word at A.I.M.");
@@ -105,13 +109,13 @@ void Orders()
 void Kinds()
 {
 	std::set<std::uint16_t> kinds;
-	for (unsigned number = 0; number <= static_cast<unsigned>(CoopLaptopOrder::SendFlowers); ++number)
+	for (unsigned number = 0; number <= static_cast<unsigned>(CoopLaptopOrder::ReadFile); ++number)
 	{
 		const std::uint16_t kind = CoopLaptopOrderKind(static_cast<CoopLaptopOrder>(number));
 		CHECK(CoopBookOrderChapter(kind) == CoopBookChapter::Laptop, "an order of the laptop belongs to its chapter");
 		kinds.insert(kind);
 	}
-	CHECK(kinds.size() == 11, "every order has its own number");
+	CHECK(kinds.size() == 12, "every order has its own number");
 }
 
 // Palette names travel as short plain strings.

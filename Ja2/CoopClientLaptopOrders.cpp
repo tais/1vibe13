@@ -69,6 +69,12 @@ public:
 
 	void readMail(INT32 id, UINT32 date) override { mail(false, id, date); }
 	void deleteMail(INT32 id, UINT32 date) override { mail(true, id, date); }
+	void readFile(UINT8 code, UINT32 date) override
+	{
+		CoopFileOrder order;
+		order.code = code; order.date = date;
+		push({CoopLaptopOrderKind(CoopLaptopOrder::ReadFile), WriteCoopLaptopOrder(order), {}});
+	}
 	void leaveAimMessage(UINT8 profile) override { talk(false, profile); }
 	void annoyAimMerc(UINT8 profile) override { talk(true, profile); }
 	bool hireAim(const LaptopAimHire& hire, LaptopReply then) override

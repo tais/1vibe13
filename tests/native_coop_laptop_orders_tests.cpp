@@ -16,6 +16,7 @@
 #include "Dialogue Control.h"
 #include "email.h"
 #include "FileMan.h"
+#include "files.h"
 #include "finances.h"
 #include "Game Clock.h"
 #include "Game Event Hook.h"
@@ -291,6 +292,23 @@ void Mail(Fixture& fixture)
 		"twice is once");
 }
 
+void Files(Fixture& fixture)
+{
+	fixture.campaign();
+	if (FileExists(const_cast<STR>(FILES_DAT_FILE))) (void)FileDelete(const_cast<STR>(FILES_DAT_FILE));
+	(void)AddFilesToPlayersLog(SLAY_BACKGROUND, 3, 0, nullptr, nullptr);
+	(void)AddFilesToPlayersLog(REXALL_BACKGROUND, 9, 0, nullptr, nullptr);
+	CoopFileOrder order;
+	order.code = SLAY_BACKGROUND; order.date = 4;
+	const auto unread = [] { LookForUnreadFiles(); return fNewFilesInFileViewer != FALSE; };
+	CHECK(Send(CoopLaptopOrder::ReadFile, order).outcome == CoopBookOutcome::Applied && unread(), "two files are new");
+	order.date = 3;
+	CHECK(Send(CoopLaptopOrder::ReadFile, order).outcome == CoopBookOutcome::Applied && unread(), "one is read, one is new");
+	order.code = REXALL_BACKGROUND; order.date = 9;
+	CHECK(Send(CoopLaptopOrder::ReadFile, order, false).outcome == CoopBookOutcome::Applied && !unread(),
+		"both are read, in a sector too");
+}
+
 void Aim(Fixture& fixture)
 {
 	fixture.campaign();
@@ -447,6 +465,7 @@ public:
 	LaptopReply reply = nullptr;
 	void readMail(INT32, UINT32) override { orders.push_back("read"); }
 	void deleteMail(INT32, UINT32) override { orders.push_back("delete"); }
+	void readFile(UINT8, UINT32) override { orders.push_back("file"); }
 	void leaveAimMessage(UINT8) override { orders.push_back("message"); }
 	void annoyAimMerc(UINT8) override { orders.push_back("annoy"); }
 	bool hireAim(const LaptopAimHire&, LaptopReply then) override { return ask("aim", then); }
@@ -510,6 +529,7 @@ void NothingHappensOnACopy(Fixture& fixture)
 		SetHistoryFact(HISTORY_QUEST_FINISHED, 1, GetWorldTotalMin(), 9, 1);
 	}, nullptr);
 	quiet("mail", [] { AddEmail(10, 2, 5, GetWorldTotalMin(), -1, -1, TYPE_EMAIL_EMAIL_EDT); }, nullptr);
+	quiet("files", [] { (void)AddFilesToPlayersLog(ELGIN_BACKGROUND, 5, 0, nullptr, nullptr); }, nullptr);
 	quiet("facts", [] { SetFactTrue(117); }, nullptr);
 	quiet("events", [] { AddStrategicEvent(EVENT_DAY3_ADD_EMAIL_FROM_SPECK, GetWorldTotalMin() + 60, 0); }, nullptr);
 	quiet("hiring", [] {
@@ -565,6 +585,7 @@ int main()
 	gsMercArriveSectorX = 9; gsMercArriveSectorY = 1;
 	Nonsense(fixture);
 	Mail(fixture);
+	Files(fixture);
 	Aim(fixture);
 	Merc(fixture);
 	Imp(fixture);

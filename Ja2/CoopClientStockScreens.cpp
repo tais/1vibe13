@@ -2,6 +2,7 @@
 #include "CoopClientStockScreens.h"
 
 #include "aim.h"
+#include "files.h"
 #include "CampaignClockAdapter.h"
 #include "CoopClientLaptopOrders.h"
 #include "CoopClientMirror.h"
@@ -163,6 +164,7 @@ void TakeRecords(StockScreens& screens)
 		: turned ? ReloadCoopClientMirror(HoldPage) : LoadCoopClientMirror(HoldPage);
 	if (!replaced) return;
 	visit.bringBack();
+	LookForUnreadFiles();
 	CoopClientLaptopLoaded();
 	fPausedReDrawScreenFlag = TRUE;
 }
@@ -183,6 +185,7 @@ void Enter(StockScreens& screens)
 	(void)ReloadCoopClientMirror();
 	// Only who hires someone here hears where they land.
 	LaptopSaveInfo.sLastHiredMerc.iIdOfMerc = -1;
+	LookForUnreadFiles();
 	CoopClientLaptopLoaded();
 	OpenCoopClientLaptopOrders();
 	screens.page = guiCurrentLaptopMode;
