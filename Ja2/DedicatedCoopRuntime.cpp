@@ -1,4 +1,5 @@
 #include "DedicatedCoopAttack.h"
+#include "DedicatedCoopAutoResolve.h"
 #include "DedicatedCoopRuntime.h"
 #include "CoopAdmissionFingerprint.h"
 #include "types.h"
@@ -1494,8 +1495,14 @@ struct DedicatedCoopRuntime::Impl
 		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
 		const std::size_t count = tactical->server.campaignReadyPeers(ready);
 		// Answered even when nothing may run now: the player's next order waits for it.
+		// An autoresolved battle holds everything but its own window and the players' talk.
+		const auto chapter = message.size >= 8 ? CoopSession::CoopBookOrderChapter(static_cast<std::uint16_t>(
+			message.bytes[6] | message.bytes[7] << 8)) : CoopSession::CoopBookChapter::None;
+		using Chapter = CoopSession::CoopBookChapter;
 		const bool mayRun = !selfRetirementActive &&
-			std::find(ready.begin(), ready.begin() + count, message.peerIdentity) != ready.begin() + count;
+			std::find(ready.begin(), ready.begin() + count, message.peerIdentity) != ready.begin() + count &&
+			(!DedicatedCoopAutoResolveActive() || chapter == Chapter::AutoResolve || chapter == Chapter::Chat ||
+			 chapter == Chapter::Options);
 		try
 		{
 			if (!book.receive(bookView(message.peerIdentity), message.bytes.data(), message.size, sessionEpoch,
@@ -1823,6 +1830,8 @@ struct DedicatedCoopRuntime::Impl
 				static_cast<std::uint16_t>(result)};
 		}
 		if (!worldlessStrategicTimeControl() || selfRetirementActive) return {Outcome::NativeRejected, 0};
+		// Stock's autoresolve window covers the map: nothing else is ordered there.
+		if (DedicatedCoopAutoResolveActive()) return {Outcome::NativeRejected, 0};
 		switch (request.action)
 		{
 			case Action::ExtendContract:
@@ -2044,6 +2053,75 @@ struct DedicatedCoopRuntime::Impl
 			std::fflush(stdout);
 		}
 		return notice != nullptr || scene != nullptr;
+	}
+
+	// Stock's autoresolve, one step a frame, for the players who are here. Whoever is on
+	// no player's list yet is dealt as at the start of a battle in a sector, and the mercs
+	// of somebody who is away too long are lent for this battle.
+	bool updateAutoResolve(bool sceneFirst) noexcept
+	{
+		if (!tactical || !tactical->server.active()) return true;
+		DedicatedCoopAutoResolveFrame frame;
+		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
+		const std::size_t count = tactical->server.campaignReadyPeers(ready);
+		const char* failure = nullptr;
+		bool fine = false;
+		try
+		{
+			frame.players.assign(ready.begin(), ready.begin() + count);
+			frame.nowMilliseconds = static_cast<std::uint64_t>(
+				std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+			const auto* const front = arrivalDecisions.front();
+			frame.militiaBattle = front && front->kind == DedicatedCoopArrivalKind::MilitiaBattle ? front->id : 0;
+			frame.mayBegin = !sceneFirst && worldlessStrategicTimeControl() && !selfRetirementActive && !DedicatedCoopBattleNoticePending();
+			frame.leaders = [&](const std::vector<TacticalEntityId>& mercs) { return autoResolveLeaders(mercs, frame.players); };
+			fine = UpdateDedicatedCoopAutoResolve(frame, failure);
+		}
+		catch (...) { failure = "autoresolve threw"; }
+		if (!fine) fail(DedicatedCoopRuntimeError::InvalidState, "campaign.autoresolve", failure ? failure : "autoresolve failed");
+		else if (autoResolveDealt && !DedicatedCoopAutoResolveActive())
+		{
+			autoResolveDealt = false;
+			autoResolvePlayers.clear();
+			actorOwnership.beginWorld(); // what was lent goes back
+		}
+		return fine;
+	}
+
+	std::vector<CoopSession::PeerIdentity> autoResolveLeaders(const std::vector<TacticalEntityId>& mercs,
+		const std::vector<CoopSession::PeerIdentity>& here)
+	{
+		std::vector<CoopSession::PeerIdentity> leaders(mercs.size());
+		if (!autoResolveDealt)
+		{
+			actorOwnership.beginWorld();
+			offlineAutoResolve.clear();
+			autoResolvePlayers.clear();
+			autoResolveDealt = true;
+		}
+		for (const auto& player : here)
+			if (std::find(autoResolvePlayers.begin(), autoResolvePlayers.end(), player) == autoResolvePlayers.end() &&
+				autoResolvePlayers.size() < CoopSession::MaximumCoopTacticalSessionPeers)
+				autoResolvePlayers.push_back(player);
+		std::sort(autoResolvePlayers.begin(), autoResolvePlayers.end());
+		std::array<bool, CoopSession::MaximumCoopTacticalSessionPeers> online{};
+		for (std::size_t i = 0; i < autoResolvePlayers.size(); ++i)
+			online[i] = std::find(here.begin(), here.end(), autoResolvePlayers[i]) != here.end();
+		std::array<CoopSession::PeerIdentity, CoopSession::MaximumCoopTacticalSessionPeers> dealt{};
+		const std::size_t dealtCount = offlineAutoResolve.select(autoResolvePlayers.data(), autoResolvePlayers.size(),
+			online.data(), Clock::now(), OfflineLendGrace, dealt);
+		std::vector<TacticalEntityId> sorted = mercs;
+		std::sort(sorted.begin(), sorted.end(), [](const TacticalEntityId& a, const TacticalEntityId& b) {
+			return a.slot != b.slot ? a.slot < b.slot : a.incarnation < b.incarnation;
+		});
+		std::array<CoopSession::CoopTacticalActorAssignment, CoopSession::MaximumCoopTacticalAssignments> assignments{};
+		std::size_t assignmentCount = 0;
+		if (sorted.empty() || actorOwnership.assign(dealt.data(), dealtCount, sorted.data(), sorted.size(), assignments, assignmentCount) !=
+			CoopSession::CoopActorAssignmentPolicyResult::Success) return leaders;
+		for (std::size_t i = 0; i < mercs.size(); ++i)
+			for (std::size_t j = 0; j < assignmentCount; ++j)
+				if (assignments[j].actor == mercs[i]) leaders[i] = assignments[j].peerIdentity;
+		return leaders;
 	}
 
 	// Nobody can answer the open question any more: stock's "No".
@@ -3790,6 +3868,10 @@ struct DedicatedCoopRuntime::Impl
 	CoopSession::CoopActorOwnershipLedger actorOwnership;
 	std::size_t reportedJoinShares = 0;
 	CoopSession::CoopOfflineParticipantFilter offlineParticipants;
+	// The players of the battle that is autoresolved now, whoever is away included.
+	CoopSession::CoopOfflineParticipantFilter offlineAutoResolve;
+	std::vector<CoopSession::PeerIdentity> autoResolvePlayers;
+	bool autoResolveDealt = false;
 	// Names native dialogue left queued with nobody talking (a stock prompt the
 	// server never answers), which would otherwise block every later checkpoint.
 	CoopSession::CoopStallWatch dialogueStall;
@@ -4492,6 +4574,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		return;
 	}
 	const bool sceneFirst = DedicatedCoopMeanwhileComesFirst();
+	if (!impl_->updateAutoResolve(sceneFirst)) return;
 	if (const auto* decision = sceneFirst ? nullptr : impl_->arrivalDecisions.front();
 		decision && decision->kind == DedicatedCoopArrivalKind::MilitiaBattle && !DedicatedCoopBattleNoticePending())
 	{
@@ -5242,6 +5325,12 @@ bool DedicatedCoopRuntime::shutdownAtCommittedBoundary(
 	}
 	if (!impl_ || !impl_->campaignEntered || impl_->fatal) return !failed();
 	if (!impl_->stopAdmissionAndReconcile(100)) return false;
+	// Stock cannot save in the middle of an autoresolved battle: it is fought to its end.
+	if (const char* failure = nullptr; !FinishDedicatedCoopAutoResolve(failure))
+	{
+		impl_->fail(DedicatedCoopRuntimeError::InvalidState, "shutdown.autoresolve", failure ? failure : "autoresolve failed");
+		return false;
+	}
 	const bool battle = impl_->battleStopReady && IsJa2TacticalWorldLoaded();
 	if (impl_->tactical != nullptr && impl_->tactical->server.active())
 	{
@@ -5324,6 +5413,7 @@ void DedicatedCoopRuntime::close() noexcept
 	impl_->surrenderDecision.reset();
 	impl_->battleNotice.reset();
 	impl_->meanwhile.reset();
+	ResetDedicatedCoopAutoResolve();
 	impl_->lastArrivalDecisionLogged = 0;
 	(void)impl_->detachTacticalComposition();
 	impl_->arrivalDecisions.reset();

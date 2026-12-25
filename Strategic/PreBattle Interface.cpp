@@ -1011,6 +1011,19 @@ bool NativePreBattleUsesTacticalPlacement(const GROUP* battleGroup)
 
 bool IsHeadlessPreBattleActive() noexcept { return gHeadlessPreBattleActive; }
 bool IsHeadlessPreBattleEntryInProgress() noexcept { return gHeadlessPreBattleEntering; }
+bool HeadlessPreBattleOffersAutoResolve() noexcept { return gHeadlessPreBattleActive && gHeadlessPreBattleActions.autoResolve; }
+
+bool NativeBattleMercsCanRetreat()
+{
+	for (GROUP* group = gpGroupList; group; group = group->next)
+	{
+		// Empty vehicles stay where they are.
+		if (!PlayerGroupInvolvedInThisCombat(group) || (group->fVehicle && !DoesVehicleGroupHaveAnyPassengers(group))) continue;
+		RetreatWay way;
+		if (!FindRetreatWay(*group, way)) return false;
+	}
+	return true;
+}
 
 void ResetHeadlessPreBattle() noexcept
 {

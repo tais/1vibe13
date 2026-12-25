@@ -5978,22 +5978,11 @@ extract_brace_bounded_slice(coop_headless_autoresolve_source
   coop_headless_autoresolve_driver "Cannot bound the headless militia autoresolve")
 require_ordered_fragments(coop_headless_autoresolve_driver
   "Headless militia autoresolve must run the stock battle steps in stock order"
-  "const bool unconscious = NativeOnlyUnconsciousMercsDefend( x, y );"
-  "const bool arrived = unconscious && attacker.usGroupTeam == OUR_TEAM && attacker.pPlayerList;"
-  "( !arrived && ( attacker.usGroupTeam != ENEMY_TEAM || !attacker.pEnemyGroup ) )"
-  "return Result::UnsupportedContext; // mercs fight their own battles"
+  "if( const Result refused = CheckMilitiaAutoResolve( attacker, unconscious ); refused != Result::Victory )"
   "SetEnemyEncounterCode( NativeGroupAttackEncounterCode( attacker ) );"
   "OverrideCurrentScreen( AUTORESOLVE_SCREEN );"
   "gfPersistantPBI = TRUE;"
-  "gfHeadlessAutoResolve = true;"
-  "AllocateAutoResolveState( x, y );"
-  "WakeUpAllMercsInSectorUnderAttack( );"
-  "CalculateAutoResolveInfo();"
-  "CalculateSoldierCells( FALSE );"
-  "CreateAutoResolveParticipants();"
-  "DetermineTeamLeader( TRUE );"
-  "DetermineTeamLeader( FALSE );"
-  "CalculateAttackValues();"
+  "SetUpHeadlessAutoResolve( x, y, unconscious );"
   "gpAR->fInstantFinish = TRUE;"
   "gpAR->uiTimeSlice = 0xffffffff;"
   "ProcessBattleFrame();"
@@ -6002,6 +5991,53 @@ require_ordered_fragments(coop_headless_autoresolve_driver
   "RemoveAutoResolveInterface( TRUE );"
   "gfPersistantPBI = persistant;"
   "gfHeadlessAutoResolve = false;")
+extract_brace_bounded_slice(coop_headless_autoresolve_source
+  "NativeHeadlessAutoResolveResult CheckMilitiaAutoResolve( GROUP& attacker, bool& unconscious )"
+  coop_headless_autoresolve_check "Cannot bound which battles nobody can fight")
+require_ordered_fragments(coop_headless_autoresolve_check
+  "Only a battle no merc of ours can fight starts autoresolve by itself"
+  "unconscious = NativeOnlyUnconsciousMercsDefend( x, y );"
+  "const bool arrived = unconscious && attacker.usGroupTeam == OUR_TEAM && attacker.pPlayerList;"
+  "( !arrived && ( attacker.usGroupTeam != ENEMY_TEAM || !attacker.pEnemyGroup ) )"
+  "return Result::UnsupportedContext; // mercs fight their own battles")
+extract_brace_bounded_slice(coop_headless_autoresolve_source
+  "void SetUpHeadlessAutoResolve( UINT8 ubSectorX, UINT8 ubSectorY, BOOLEAN fWakeUp )"
+  coop_headless_autoresolve_setup "Cannot bound the headless battle's start")
+require_ordered_fragments(coop_headless_autoresolve_setup
+  "A headless battle must be set up by the stock steps in stock order"
+  "gfHeadlessAutoResolve = true;"
+  "AllocateAutoResolveState( ubSectorX, ubSectorY );"
+  "WakeUpAllMercsInSectorUnderAttack( );"
+  "CalculateAutoResolveInfo();"
+  "CalculateSoldierCells( FALSE );"
+  "CreateAutoResolveParticipants();"
+  "DetermineTeamLeader( TRUE );"
+  "DetermineTeamLeader( FALSE );"
+  "CalculateAttackValues();")
+# The battle the players watch is the same one, step by step: stock's frame, stock's end
+# and stock's Done, under stock's own screen, and never on a co-op client.
+file(READ "${SOURCE_ROOT}/Strategic/Auto Resolve Coop.cpp" coop_paced_battle_source)
+require_ordered_fragments(coop_paced_battle_source
+  "The watched autoresolve must use stock's steps, one start and one end"
+  "PacedBattleScope() : screen( OverrideCurrentScreen( AUTORESOLVE_SCREEN ) )"
+  "SetUpHeadlessAutoResolve( ubSectorX, ubSectorY, fWakeUp );"
+  "HandleAutoResolveBattleEnd();"
+  "if( !HeadlessPreBattleOffersAutoResolve() )"
+  "const Result refused = CheckMilitiaAutoResolve( attacker, unconscious );"
+  "if( gpAR->ubBattleStatus != BATTLE_IN_PROGRESS || gpAR->fPendingSurrender ) return;"
+  "ProcessBattleFrame();"
+  "RemoveAutoResolveInterface( TRUE );"
+  "gfPersistantPBI = FALSE;"
+  "gfHeadlessAutoResolve = false;")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopAutoResolve.cpp" coop_autoresolve_server_source)
+require_ordered_fragments(coop_autoresolve_server_source
+  "Players call back and let surrender only the mercs they lead; the battle waits while nobody sees it"
+  "if (Leads(view.player, LeadingCell(i))) leads = true;"
+  "RetreatFromAutoResolve([](const SOLDIERCELL* cell) -> BOOLEAN { return Leads(asking, LeadingCell(IndexOf(cell))); },"
+  "if (!Leads(view.player, index)) return Answer(CoopBookOutcome::Refused"
+  "if (!Leads(view.player, i) || !Stands(i) || fight.replies[i] != Reply::Open) continue;"
+  "if (frame.players.empty()) return true;"
+  "StepPacedBattle(frame.nowMilliseconds);")
 # Mercs take part only when every one of them is alive and unconscious: anybody
 # who can fight, or whom co-op does not autoresolve, keeps the players' decision.
 file(READ "${SOURCE_ROOT}/Strategic/PreBattle Interface.cpp" coop_unconscious_source)
@@ -6033,7 +6069,7 @@ require_ordered_fragments(coop_headless_autoresolve_source
 # the screen and the headless server alike.
 require_ordered_fragments(coop_headless_autoresolve_source
   "Autoresolve battle-end results must live in one function shared by screen and server"
-  "static void HandleAutoResolveBattleEnd()"
+  "void HandleAutoResolveBattleEnd()"
   "gpAR->uiTotalElapsedBattleTimeInMilliseconds *= 3;"
   "SetFactTrue( FACT_FIRST_BATTLE_FOUGHT );"
   "SetThisSectorAsPlayerControlled( gpAR->ubSectorX, gpAR->ubSectorY, 0, TRUE );"
@@ -6058,14 +6094,14 @@ if(NOT coop_sector_loss_box_count EQUAL 4 OR NOT coop_sector_loss_deferred_count
 endif()
 require_ordered_fragments(coop_headless_autoresolve_source
   "Headless autoresolve must skip only presentation and stay bounded"
-  "static void AllocateAutoResolveState( UINT8 ubSectorX, UINT8 ubSectorY )"
+  "void AllocateAutoResolveState( UINT8 ubSectorX, UINT8 ubSectorY )"
   "CreateAutoResolveParticipants();"
   "CreateAutoResolveButtons();"
   "if( !gfHeadlessAutoResolve )\n\t{\n\t\tMSYS_RemoveRegion( &gpAR->AutoResolveRegion );"
   "AutoResolveCorpseGridNo()"
   "for( i = 0; i < NUM_AR_BUTTONS && !gfHeadlessAutoResolve; ++i )"
   "if( gfHeadlessAutoResolve )\n\t\treturn;"
-  "if( gfHeadlessAutoResolve && gpAR->uiTotalElapsedBattleTimeInMilliseconds >= HEADLESS_AUTORESOLVE_MAX_MS )"
+  "if( gfHeadlessAutoResolve && gpAR->uiTotalElapsedBattleTimeInMilliseconds >= guiHeadlessAutoResolveLimit )"
   "static INT32 AutoResolveCorpseGridNo()"
   "return ( WORLD_ROWS / 2 ) * WORLD_COLS + WORLD_COLS / 2;"
   "return RandomGridNo();")
