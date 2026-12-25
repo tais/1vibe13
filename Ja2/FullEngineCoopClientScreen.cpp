@@ -191,7 +191,7 @@ std::array<wchar_t, 64> MapAssignOnDuty{};
 std::array<std::array<wchar_t, 64>, CoopSession::CoopCampaignSquads> MapAssignSquadTexts{};
 std::array<wchar_t, 160> MapAssignText{};
 std::int32_t MapAssignX = 0, MapAssignY = 0;
-// The same menu stands beside a merc in a won sector (the right button held on them).
+// The same menu stands beside a merc in a loaded sector (the right button held on them).
 bool SectorAssign = false;
 FullEngineCoopClientSurrenderInput SurrenderInput;
 FullEngineCoopClientNpcQuestionInput NpcQuestionInput;
@@ -2935,10 +2935,11 @@ void HandleDoorMenuClick(FullEngineCoopClientControllerView& view, std::int32_t 
 	std::uint8_t action = FullEngineCoopClientDoorMenuCancel;
 	bool inside = false;
 	const FullEngineCoopClientDoorMenuView menu = CurrentDoorMenu();
+	// Beside the buttons stock's menu closes, on its own rim too (DoorMenuBackregionCallback).
 	if (!BuildFullEngineCoopClientDoorMenuGeometry(menu, geometry) ||
 		!HitTestFullEngineCoopClientDoorMenu(geometry, x, y, action, inside))
 	{
-		if (!inside) Controller.cancelDoorSelection();
+		Controller.cancelDoorSelection();
 		return;
 	}
 	// Stock's greyed button does nothing; the menu stays (11.22).
@@ -2956,6 +2957,7 @@ CoopBattleMenu::RightButton RightHold;
 CoopBattleMenu::StanceDrag StanceArrows;
 bool HandleMapAssignInput(FullEngineCoopClientRuntime& runtime, const InputAtom& event) noexcept;
 bool OpenSectorAssign(TacticalEntityId merc) noexcept;
+bool OpenWorkingMercAssign(const FullEngineCoopClientControllerView& view) noexcept;
 void RenderSectorAssign() noexcept;
 void CloseMapAssign() noexcept;
 
@@ -3019,6 +3021,13 @@ void RefreshBattleMenus(const FullEngineCoopClientPresentationView& presentation
 	RightHold.refuse();
 }
 
+// Stock's A_CHANGE_TO_MOVE: whatever cursor was up goes.
+void BackToMoving() noexcept
+{
+	LookCursor = TalkCursor = HandCursor = false;
+	Controller.cancelActionCursor();
+}
+
 // A button of the action menu (Handle UI.cpp, UIHandleMovementMenu): each is an order or
 // a cursor that is there without the menu too.
 void PickBattleMenuEntry(CoopBattleMenu::Entry entry, const FullEngineCoopClientPresentationView& presentation,
@@ -3062,9 +3071,7 @@ void PickBattleMenuEntry(CoopBattleMenu::Entry entry, const FullEngineCoopClient
 			break;
 		case Entry::Count: return;
 	}
-	// Back to moving, as stock's A_CHANGE_TO_MOVE.
-	LookCursor = TalkCursor = HandCursor = false;
-	Controller.cancelActionCursor();
+	BackToMoving();
 }
 
 // What the two buttons mean to stock's menus over the battle; false: somebody else's event.
@@ -3083,6 +3090,7 @@ bool HandleBattleMenuInput(const InputAtom& event, const FullEngineCoopClientPre
 		const CoopClientActionPick pick = HandleCoopClientActionMenuInput(event,
 			merc != nullptr ? CoopClientHandUse(merc->loadout.primaryHand.item) : CoopBattleMenu::HandUse::None);
 		if (pick.picked) PickBattleMenuEntry(pick.entry, presentation, view);
+		else if (pick.moves) BackToMoving();
 		return true;
 	}
 	if (Controller.selectingDoor())
@@ -3103,7 +3111,7 @@ bool HandleBattleMenuInput(const InputAtom& event, const FullEngineCoopClientPre
 		return false;
 	}
 	if (event.usEvent == LEFT_BUTTON_DOWN && OverViewport(x, y) && Controller.actionCursor() == ActionCursor::None &&
-		!Controller.moveArmed(view) && !LookCursorUp() && !TalkCursorUp() && !HandCursorUp())
+		!UiMessageUp() && !Controller.moveArmed(view) && !LookCursorUp() && !TalkCursorUp() && !HandCursorUp())
 	{
 		const TacticalActorSnapshot* const merc = TeamMercUnderMouse(view);
 		if (merc == nullptr || merc->id != Controller.selectedActor() || !Controller.actionsEnabled(view)) return false;
@@ -3123,7 +3131,7 @@ bool HandleBattleMenuInput(const InputAtom& event, const FullEngineCoopClientPre
 			(void)Submit(Controller.stance(view, order.height == CoopBattleMenu::StanceDrag::Prone
 				? CoopSession::TacticalIntentStance::Prone : order.height == CoopBattleMenu::StanceDrag::Crouched
 				? CoopSession::TacticalIntentStance::Crouched : CoopSession::TacticalIntentStance::Standing), view);
-		else return false;
+		// Pulled too little it changes nothing, and is no click on whatever the mouse is over now.
 		return true;
 	}
 	return false;
@@ -3178,7 +3186,14 @@ void RenderBattleMenus() noexcept
 	const bool shown = GetFullEngineCoopClientPresentationReadiness().ready() &&
 		GetFullEngineCoopClientRuntime().presentationView(presentation) && presentation.snapshot != nullptr;
 	const TacticalActorSnapshot* const merc = shown ? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
-	if (merc == nullptr) CloseBattleMenus();
+	if (!shown) CloseBattleMenus();
+	// With all their mercs at work a player commands nobody, and the assignment menu is
+	// the only way to call one back: that one stays.
+	else if (merc == nullptr)
+	{
+		CloseCoopClientActionMenu();
+		StanceArrows.cancel();
+	}
 	if (merc != nullptr)
 	{
 		menus.hand = CoopClientHandUse(merc->loadout.primaryHand.item);
@@ -3203,7 +3218,7 @@ void RenderBattleMenus() noexcept
 			menus.footY = body.footY;
 		}
 		else menus.arrows = 0;
-		if (_KeyDown(ALT) && hovered.valid() && hovered != merc->id &&
+		if (_KeyDown(ALT) && hovered.valid() &&
 			gGameSettings.fOptions[TOPTION_ALLOW_SOLDIER_TOOLTIPS] != FALSE)
 		{
 			menus.looker = merc->id;
@@ -3583,6 +3598,9 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				TacticalEntityId own;
 				if (HoveredActor(own) && own.valid() && own != Controller.selectedActor() &&
 					Controller.selectActor(view, own)) continue;
+				// One who works on something is nobody's to select: stock opens the
+				// assignment menu instead (QueryRTLeftButton, QueryTBLeftButton).
+				if (OpenWorkingMercAssign(view)) continue;
 			}
 			// Stock's hand over items farther away (11.23): once the hand shows
 			// over a pool (the mouse rested there), a click walks the merc to it
@@ -4269,21 +4287,25 @@ void CloseMapAssign() noexcept
 	SectorAssign = false;
 }
 
-// Nobody is given other work while there may be enemies about: the server refuses it.
-bool SectorAssignAllowed(const FullEngineCoopClientRuntime& runtime) noexcept
+// Nobody is given other work while there may be enemies about: the server refuses it. Only
+// a merc who was at work when they came can be called back to a squad then.
+bool SectorAssignAllowed(const FullEngineCoopClientRuntime& runtime, TacticalEntityId merc) noexcept
 {
 	CoopSession::CoopCampaignStatus campaign;
 	bool leader = false;
-	return runtime.campaignStatus(campaign, leader) && campaign.phase == CoopSession::CoopCampaignPhase::Tactical &&
-		campaign.securedSector != 0 && !campaign.arrival.decision && !campaign.meanwhile.id && !campaign.battleNotice.id &&
-		!campaign.surrenderOffer && !campaign.campaignComplete && !runtime.selfRetirementPending() && !runtime.retired();
+	if (!runtime.campaignStatus(campaign, leader) || campaign.phase != CoopSession::CoopCampaignPhase::Tactical ||
+		campaign.autoBandage || campaign.arrival.decision || campaign.meanwhile.id || campaign.battleNotice.id ||
+		campaign.surrenderOffer || campaign.campaignComplete || runtime.selfRetirementPending() || runtime.retired()) return false;
+	if (campaign.securedSector != 0) return true;
+	const auto* const member = MapTeamKnown ? CoopSession::FindCoopCampaignTeamMember(MapTeamReplica, merc) : nullptr;
+	return member != nullptr && member->assignment >= ON_DUTY;
 }
 
 // Stock's assignment menu (S2c) shows where its contract menu does: stock
 // hides both with the same HideAllBoxes.
 bool MapAssignAllowed(const FullEngineCoopClientRuntime& runtime) noexcept
 {
-	if (SectorAssign) return SectorAssignAllowed(runtime);
+	if (SectorAssign) return SectorAssignAllowed(runtime, MapAssign.merc());
 	return MapContractAllowed(runtime);
 }
 
@@ -6018,7 +6040,7 @@ bool ReadSectorTeam() noexcept
 	return MapTeamKnown;
 }
 
-// Stock's assignment menu in a won sector (Assignments.cpp, PopupAssignmentMenuInTactical):
+// Stock's assignment menu in a sector (Turn Based Input.cpp, PopupAssignmentMenuInTactical):
 // for a merc of this player, or one who works on something and so is nobody's to command.
 bool OpenSectorAssign(TacticalEntityId merc) noexcept
 {
@@ -6026,8 +6048,9 @@ bool OpenSectorAssign(TacticalEntityId merc) noexcept
 	FullEngineCoopClientPresentationView presentation;
 	FullEngineCoopClientActorScreenBox body;
 	std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits> name{};
-	if (!SectorAssignAllowed(runtime) || !FullEngineCoopClientMapAssignReady() || !runtime.presentationView(presentation) ||
-		!ProjectFullEngineCoopClientPresentationActor(merc, body, name) || !ReadSectorTeam()) return false;
+	if (!FullEngineCoopClientMapAssignReady() || !runtime.presentationView(presentation) ||
+		!ProjectFullEngineCoopClientPresentationActor(merc, body, name) || !ReadSectorTeam() ||
+		!SectorAssignAllowed(runtime, merc)) return false;
 	const CoopSession::CoopCampaignTeamMember* const member = CoopSession::FindCoopCampaignTeamMember(MapTeamReplica, merc);
 	const FullEngineCoopClientControllerView view = ControllerView(presentation);
 	bool mine = false;
@@ -6039,6 +6062,15 @@ bool OpenSectorAssign(TacticalEntityId merc) noexcept
 	MapAssignX = place.x;
 	MapAssignY = place.y;
 	return SectorAssign;
+}
+
+// The mouse is over one of the team's mercs who works on something in the sector.
+bool OpenWorkingMercAssign(const FullEngineCoopClientControllerView& view) noexcept
+{
+	const TacticalActorSnapshot* const merc = TeamMercUnderMouse(view);
+	if (merc == nullptr || merc->id == Controller.selectedActor() || !ReadSectorTeam()) return false;
+	const CoopSession::CoopCampaignTeamMember* const member = CoopSession::FindCoopCampaignTeamMember(MapTeamReplica, merc->id);
+	return member != nullptr && member->assignment >= ON_DUTY && OpenSectorAssign(merc->id);
 }
 
 void RenderSectorAssign() noexcept
@@ -7158,6 +7190,7 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 		case Cursor::MapFoot: return CURSOR_STRATEGIC_FOOT;
 		case Cursor::MapConfirm: return CURSOR_CHECKMARK;
 		case Cursor::HeldItem: // drawn from the item's picture, not the database
+		case Cursor::Hidden: // no picture at all
 		case Cursor::Normal: break;
 	}
 	return CURSOR_NORMAL;
@@ -7211,6 +7244,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	input.lookCursor = LookCursorUp();
 	input.talkCursor = TalkCursorUp();
 	input.handCursor = HandCursorUp();
+	input.changingStance = StanceArrows.active();
 	FullEngineCoopClientPresentationView doorPresentation;
 	if (input.overViewport && GetFullEngineCoopClientRuntime().presentationView(doorPresentation) &&
 		doorPresentation.snapshot != nullptr)
@@ -7343,6 +7377,15 @@ bool RefreshFullEngineCoopClientCursor() noexcept
 			std::uint16_t frame = 0;
 			if (FullEngineCoopClientItemCursorGraphic(input.heldItem, picture, frame) &&
 				SetPresentationItemCursor(picture, frame))
+			{
+				LastCursorChoice = choice;
+				LastCursorDecoration = {};
+				return true;
+			}
+		}
+		else if (choice == FullEngineCoopClientCursor::Hidden)
+		{
+			if (HidePresentationCursor())
 			{
 				LastCursorChoice = choice;
 				LastCursorDecoration = {};

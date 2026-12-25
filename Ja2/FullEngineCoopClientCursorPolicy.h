@@ -56,7 +56,10 @@ enum class FullEngineCoopClientCursor : std::uint8_t
 	// The talk cursor of the panel's Talk button, over nobody to talk to.
 	TalkNobody,
 	// Stock's wait cursor: the last order is not answered yet, so a click does nothing.
-	Waiting
+	Waiting,
+	// None at all, while the merc is drawn up or down between stock's arrows
+	// (UIHandleMAdjustStanceMode, NO_UICURSOR).
+	Hidden
 };
 
 // A map edge under the mouse, in screen terms (stock's gfUIShowExit*).
@@ -78,6 +81,7 @@ struct FullEngineCoopClientCursorInput
 	bool lookCursor = false;       // stock's look cursor (L) is up (11.7)
 	bool talkCursor = false;       // stock's talk cursor (the panel's Talk button) is up
 	bool handCursor = false;       // stock's hand cursor (the hand of its right-button menu) is up
+	bool changingStance = false;   // the left button holds the selected merc between stock's arrows
 	bool overItemsAtFeet = false;  // items at the selected merc's own tile (11.16)
 	bool handOverItems = false;    // stock's hand over a pool farther away, once the mouse rested there (11.23)
 	std::uint16_t heldItem = 0;    // the item on stock's item cursor (11.19)
@@ -107,6 +111,7 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	if (!input.ready)
 		return !input.mapPlotting ? Cursor::Normal : input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;
 	if (input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;
+	if (input.changingStance) return Cursor::Hidden;
 	if (input.waiting) return Cursor::Waiting;
 	// The Talk button's cursor, also with the panel up: red over somebody to talk to.
 	if (input.talkCursor && input.overViewport) return input.overTalkTarget ? Cursor::Talk : Cursor::TalkNobody;

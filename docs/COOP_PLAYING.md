@@ -119,7 +119,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Climb or jump, through a window | J, Shift+J |
 | The menu of ways to move and act | Hold the right button on the ground for a moment |
 | Change stance or climb with the mouse | Hold the left button on the selected merc and draw up or down |
-| Give a merc other work | Hold the right button on them, in a sector you won |
+| Give a merc other work | Hold the right button on them, in a sector you won. One who is at work already: a click does it too |
 | What a person carries | Alt with the mouse on them |
 | Look at the roofs, or at the ground again | Tab. The view goes along with the selected merc by itself |
 | Open a door or a crate, talk, pick up | Click it; a locked one brings up the game's lock menu |
