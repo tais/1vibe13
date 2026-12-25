@@ -944,7 +944,7 @@ void RenderPickupMenu() noexcept
 		menu.pressed = PickupPressed == button ? static_cast<std::int32_t>(PickupPressed) : -1;
 		// Stock's help: what a button does, or the state the thing is in.
 		const auto* const listed = menu.under >= 0 ? PickupMenu.line(static_cast<std::size_t>(menu.under)) : nullptr;
-		wchar_t condition[8] = {};
+		std::wstring condition;
 		const bool overButton = button != FullEngineCoopClientPickupButton::None;
 		if (PickupHelpDue(overButton ? FullEngineCoopClientPickupLayout::Lines + static_cast<std::int32_t>(button) :
 				listed != nullptr && listed->hasCondition ? menu.under : -1))
@@ -958,8 +958,8 @@ void RenderPickupMenu() noexcept
 			}
 			else
 			{
-				swprintf(condition, 8, L"%d%%", static_cast<int>(listed->condition));
-				menu.help = condition;
+				condition = std::to_wstring(static_cast<int>(listed->condition)) + L"%";
+				menu.help = condition.c_str();
 				menu.helpX = menu.layout.left;
 				menu.helpY = menu.layout.top + menu.layout.PictureY + menu.under * menu.layout.LineHeight;
 			}

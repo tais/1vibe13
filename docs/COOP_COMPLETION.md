@@ -4309,8 +4309,9 @@ dropped, swapped or passed on.
   fingerprint admits but the summary did not would fail the capture), and
   attachments are not summarized. First aid stays strict: a kit with anything
   attached is still refused.
-- Not yet: attaching, detaching, merging, splitting and unloading (5.2), and a
-  view of what is attached (5.1, the rest).
+- At that time not yet: attaching, detaching, merging, splitting and unloading
+  (5.2), and a view of what is attached (5.1, the rest). See "Stacks, piles,
+  attachments and the robot" at the end.
 
 Installed evidence (`full_engine_coop_installed_complex_items.py`): after the
 seeded A9 victory the test host gives a merc a gun from the game data with an
@@ -4337,8 +4338,8 @@ object, and cover keys, grenades, a launcher with its grenade and appliables.
   the AP. Merges (stock `EvaluateValidMerge`) are not admitted yet.
 - Client: in the open inventory, select an item and press A to fit it onto the
   item in hand (native `HANDPOS`, slot 5; slot 0 is the helmet).
-- Not yet: detaching, merging, splitting, unloading, and a view of what is
-  attached.
+- At that time not yet: detaching, merging, splitting, unloading, and a view of
+  what is attached. See "Stacks, piles, attachments and the robot" at the end.
 
 Installed evidence (`full_engine_coop_installed_attach.py`): after the seeded
 A9 victory the test host puts a gun from the game data in a merc's hand and an
@@ -14319,3 +14320,42 @@ but not yet run again.
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
+
+## Stacks, piles, attachments and the robot
+
+Four orders single player gives with the mouse and co-op did not have. In each the server looks again with stock's own
+rules, moves the objects with stock's own functions, and refuses with a reason the player reads.
+
+**A stack.** A click on a pocket takes one thing of a stack, Shift+click the whole stack, as in stock. The swap, transfer,
+pass, drop, give and attach orders now say how many, and which object of the stack. `count` 0 is the old order for the whole
+pocket and keeps its old journal record; anything else becomes `AuthoritativeMoveStackCommand` (tag 84). What does not fit
+stays in the pocket it came from. Another item in the way goes to a free pocket: stock's cursor would hold it, and the server
+has no cursor. Without a free pocket the order is refused. Two single things of a kind of which a pocket holds one change
+places. The pockets show how many are in them, and what is left while the player holds some. A right-click on a pocket opens
+stock's stack popup; there every object can be taken, and one can be put back.
+
+**A pile.** A click on a pile opens stock's pickup menu (`Interface Items.cpp`, `InitItemPickupMenu`) with pictures, names,
+numbers, a page of six lines, All, OK and Cancel. OK sends one order, `PickupPile` (kind 34, tag 85), with a bit for every
+chosen thing. It costs the points of one pickup, as in stock, and what finds no place stays where it lies. The list
+belongs to the inventory revision the player saw; when the pile changes the choice is dropped and the player chooses again.
+A single thing is taken at once, without a menu.
+
+**An attachment.** The popup of a single item shows what is attached. A click takes that attachment off: `DetachItem`
+(kind 35, tag 86), into a free place, from where it hangs on the cursor. The order names the object in the stack, the number
+of the attachment and its item. What cannot come off, the pouches of a vest and the detonator of a set bomb stay on.
+
+**The robot.** With ammunition held, a click on Madlab's robot loads it: `ReloadRobot` (kind 36, tag 87), for a merc who
+stands beside it. One magazine leaves the stack, and the old one comes back to the merc. Stock's own animation end gives the
+robot the whole stack and keeps it on the cursor as well; that is not copied. The wrong calibre and a full gun are told.
+
+The owner's inventory record is version 2: for every pocket with a stack or attachments it now has the condition of each
+object and the list of what is attached, in order. New receipt reasons: `NoRoom` (26) and `WrongAmmunition` (27). Reading an
+attachment's price for something stock does not list as attachable gave an uninitialised number; it is stock's default now.
+
+Not done: the item description box itself, the empty cells of the popup, magazines put into an ammunition box, the walk to
+the robot, and holding the item that a whole-stack swap displaced.
+
+Tests: `authoritative_inventory_transfer` (split, merge, displace, pass, detach), `authoritative_ground_pickup` (pile, part
+of a stack on the ground, magazines, the robot), `dedicated_coop_tactical_host`, `full_engine_coop_tactical_server`,
+`coop_tactical_authority`, `coop_inventory_protocol`, `simulation_command_world_object_model` and the client's controller and
+inventory tests. The installed probes `containers` and `gear` were adapted to the menu and to Shift, and not yet run.

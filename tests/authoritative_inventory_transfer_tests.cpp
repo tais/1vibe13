@@ -429,6 +429,166 @@ int main(int argc, char** argv)
 		if (receiver.inventory()[slot].exists() && receiver.inventory()[slot].usItem == FIRSTAIDKIT)
 			receiver.inventory()[slot].initialize();
 
+	// Stock's item cursor with part of a stack: split, joined, put down one by one
+	// and handed over. Whatever is repeated, stale or refused, no kit is made or lost.
+	{
+		using Answer = DedicatedCoopItemAnswer;
+		using Status = SimulationCommandDispatchStatus;
+		std::vector<OBJECTTYPE> keptSender;
+		keptReceiver.clear();
+		for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+		{
+			keptSender.push_back(sender.inventory()[slot]);
+			keptReceiver.push_back(receiver.inventory()[slot]);
+			sender.inventory()[slot].initialize();
+			receiver.inventory()[slot].initialize();
+		}
+		const auto rested = [&] { sender.actionPoints().current() = receiver.actionPoints().current() = 100; };
+		rested();
+		OBJECTTYPE& first = sender.inventory()[BIGPOCK1POS];
+		OBJECTTYPE& second = sender.inventory()[BIGPOCK2POS];
+		OBJECTTYPE& narrow = sender.inventory()[SMALLPOCK1POS];
+		AuthoritativeMoveStackCommand move;
+		const auto plan = [&](TacticalEntityId target, std::uint8_t sourceSlot, std::uint8_t slot, std::uint8_t count,
+			std::uint8_t object = AnyStackObject) {
+			return PrepareAuthoritativeMoveStackCommand(from, target, sourceSlot, slot, count, object, move);
+		};
+		const auto send = [&](const auto& order) {
+			BeginSimulationCommandFrameBudget(++frame, 1);
+			return TryDispatchSimulationCommandNow(SimulationCommand{order}).status;
+		};
+		const auto kits = [&] { return kitsOf(sender) + kitsOf(receiver); };
+		const auto holds = [](const OBJECTTYPE& object, unsigned count) {
+			return count == 0 ? !object.exists() && object.objectStack.size() <= 1 : object.exists() && object.usItem == FIRSTAIDKIT &&
+				object.ubNumberOfObjects == count && object.objectStack.size() == count;
+		};
+		MakeObject(first, FIRSTAIDKIT, 3, 73);
+		first[1]->data.objectStatus = 40;
+		CHECK(plan(from, BIGPOCK1POS, BIGPOCK2POS, 1, 1) == Answer::Ready && send(move) == Status::Applied &&
+			holds(first, 2) && holds(second, 1) && second[0]->data.objectStatus == 40 &&
+			first[0]->data.objectStatus == 73 && first[1]->data.objectStatus == 73 &&
+			sender.actionPoints().current() == 100 - move.expectedActionPointCost,
+			"the kit the player chose in the stack goes, and the others stay");
+		CHECK(send(move) == Status::Discarded && kits() == 3 && holds(first, 2) && holds(second, 1),
+			"the same order again moves nothing");
+		CHECK(plan(from, BIGPOCK1POS, BIGPOCK2POS, 2) == Answer::Ready && send(move) == Status::Applied &&
+			holds(first, 0) && holds(second, 3) && CaptureInventorySwapObjectState(from, BIGPOCK1POS) == 1,
+			"two onto the same item make one stack, and the pocket is really empty");
+		CHECK(plan(from, BIGPOCK2POS, SMALLPOCK1POS, 3) == Answer::Ready && send(move) == Status::Applied &&
+			holds(second, 1) && holds(narrow, 2), "a small pocket takes what fits, the rest stays where it was");
+		CHECK(plan(from, BIGPOCK2POS, SMALLPOCK1POS, 1) == Answer::NoRoom && kits() == 3, "a full pocket takes none");
+		CHECK(plan(from, BIGPOCK2POS, BIGPOCK1POS, 2) == Answer::NotNow &&
+			plan(from, SMALLPOCK1POS, BIGPOCK1POS, 1, 2) == Answer::NotNow &&
+			plan(from, BIGPOCK3POS, BIGPOCK1POS, 1) == Answer::NotNow, "no more than there is, and nothing from nothing");
+		// What changes between the click and the order.
+		CHECK(plan(from, SMALLPOCK1POS, BIGPOCK1POS, 1) == Answer::Ready, "one of two is ready");
+		narrow[1]->data.objectStatus = 12;
+		CHECK(send(move) == Status::Discarded && holds(narrow, 2) && holds(first, 0), "another stack than the player saw stays whole");
+		CHECK(plan(from, SMALLPOCK1POS, BIGPOCK1POS, 1) == Answer::Ready, "and again");
+		MakeObject(first, COMBAT_KNIFE, 1, 90);
+		CHECK(send(move) == Status::Discarded && holds(narrow, 2) && first.usItem == COMBAT_KNIFE, "so does another pocket");
+		// Something else lies there: stock's cursor takes it, here it goes into a free pocket.
+		rested();
+		CHECK(plan(from, SMALLPOCK1POS, BIGPOCK1POS, 1) == Answer::Ready && move.displacedSlot != NoDisplacedSlot &&
+			send(move) == Status::Applied && holds(first, 1) && holds(narrow, 1) &&
+			sender.inventory()[move.displacedSlot].usItem == COMBAT_KNIFE && kits() == 3,
+			"what lay there makes room and is not lost");
+		sender.inventory()[move.displacedSlot].initialize();
+		MakeObject(second, COMBAT_KNIFE, 1, 91);
+		{
+			std::vector<std::size_t> filled;
+			for (std::size_t slot = HANDPOS; slot < NUM_INV_SLOTS; ++slot)
+				if (!sender.inventory()[slot].exists()) { MakeObject(sender.inventory()[slot], KEY_1, 1, 100); filled.push_back(slot); }
+			CHECK(plan(from, BIGPOCK1POS, BIGPOCK2POS, 1) == Answer::NoRoom && second.usItem == COMBAT_KNIFE,
+				"with no free pocket for it the other item stays, and so does the kit");
+			for (const std::size_t slot : filled) sender.inventory()[slot].initialize();
+		}
+		second.initialize();
+		// Two single things of which a pocket holds one: that is stock's exchange.
+		Item[FIRSTAIDKIT].ubPerPocket = 1;
+		MakeObject(first, FIRSTAIDKIT, 1, 73);
+		MakeObject(second, FIRSTAIDKIT, 1, 50);
+		CHECK(plan(from, BIGPOCK1POS, BIGPOCK2POS, 1) == Answer::Exchange && holds(first, 1) && holds(second, 1),
+			"one of a kind onto another of it changes places");
+		Item[FIRSTAIDKIT].ubPerPocket = 4;
+		second.initialize();
+		narrow.initialize();
+		// To the teammate: into a pocket, onto the same item, and with a click on them.
+		OBJECTTYPE& theirs = receiver.inventory()[BIGPOCK2POS];
+		MakeObject(first, FIRSTAIDKIT, 4, 73);
+		rested();
+		CHECK(plan(to, BIGPOCK1POS, BIGPOCK2POS, 1) == Answer::Ready && send(move) == Status::Applied &&
+			holds(first, 3) && holds(theirs, 1) && sender.actionPoints().current() == 98 && receiver.actionPoints().current() == 98,
+			"one of four goes into a teammate's pocket for stock's points");
+		CHECK(send(move) == Status::Discarded && kits() == 4, "once");
+		CHECK(plan(to, BIGPOCK1POS, BIGPOCK2POS, 1) == Answer::Ready && send(move) == Status::Applied &&
+			holds(first, 2) && holds(theirs, 2), "and one more joins it");
+		MakeObject(receiver.inventory()[BIGPOCK3POS], COMBAT_KNIFE, 1, 90);
+		CHECK(plan(to, BIGPOCK1POS, BIGPOCK3POS, 1) == Answer::NoRoom && kits() == 4, "something else there is not exchanged");
+		rested();
+		CHECK(plan(to, BIGPOCK1POS, AuthoritativeStackFreePlace, 1) == Answer::Ready && send(move) == Status::Applied &&
+			holds(first, 1) && kitsOf(receiver) == 3 && kits() == 4 && sender.actionPoints().current() == 97 &&
+			receiver.actionPoints().current() == 97, "the click on a teammate gives them one of the two");
+		CHECK(send(move) == Status::Discarded && kits() == 4, "and not a second time");
+		for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) MakeObject(receiver.inventory()[slot], COMBAT_KNIFE, 1, 90);
+		CHECK(plan(to, BIGPOCK1POS, AuthoritativeStackFreePlace, 1) == Answer::NoRoom && holds(first, 1), "a full teammate takes none");
+		receiver.actionPoints().current() = 2;
+		receiver.inventory()[BIGPOCK2POS].initialize();
+		CHECK(plan(to, BIGPOCK1POS, BIGPOCK2POS, 1) == Answer::TooFewPoints && holds(first, 1), "nor does one without the points");
+		CHECK(IsJa2TacticalWorldIntegrityValid(), "the game is whole after all of it");
+
+		// An attachment comes off and goes into a pocket.
+		rested();
+		first.initialize();
+		MakeObject(second, COMBAT_KNIFE, 1, 80);
+		second[0]->attachments.resize(3);
+		MakeObject(second[0]->attachments.front(), SILENCER, 1, 66);
+		const auto silencer = Item[SILENCER];
+		Item[SILENCER].usItemClass = IC_MISC;
+		Item[SILENCER].ubPerPocket = 4;
+		const auto attached = [&] {
+			unsigned found = 0;
+			for (const OBJECTTYPE& attachment : second[0]->attachments) found += attachment.exists() ? 1 : 0;
+			return found;
+		};
+		const auto silencers = [&] {
+			unsigned found = 0;
+			for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+				if (sender.inventory()[slot].exists() && sender.inventory()[slot].usItem == SILENCER)
+					found += sender.inventory()[slot].ubNumberOfObjects;
+			return found;
+		};
+		AuthoritativeDetachItemCommand detach;
+		const auto off = [&](std::uint8_t object, std::uint8_t attachment, std::uint16_t item, std::uint8_t slot) {
+			return PrepareAuthoritativeDetachItemCommand(from, BIGPOCK2POS, object, attachment, item, slot, detach);
+		};
+		CHECK(off(0, 0, FIRSTAIDKIT, 255) == Answer::NotNow && off(0, 1, SILENCER, 255) == Answer::NotNow &&
+			off(1, 0, SILENCER, 255) == Answer::NotNow, "only the attachment the player saw, where it was");
+		Item[SILENCER].inseparable = TRUE;
+		CHECK(off(0, 0, SILENCER, 255) == Answer::NotNow, "what cannot come off stays on");
+		Item[SILENCER].inseparable = FALSE;
+		CHECK(off(0, 0, SILENCER, BIGPOCK2POS) != Answer::Ready && off(0, 0, SILENCER, BIGPOCK1POS) == Answer::Ready &&
+			detach.destinationSlot == BIGPOCK1POS, "it goes into the pocket the player clicked");
+		second[0]->data.objectStatus = 79;
+		CHECK(send(detach) == Status::Discarded && attached() == 1 && silencers() == 0, "not from another thing than they saw");
+		CHECK(off(0, 0, SILENCER, BIGPOCK1POS) == Answer::Ready && send(detach) == Status::Applied && attached() == 0 &&
+			first.usItem == SILENCER && first.ubNumberOfObjects == 1 && first[0]->data.objectStatus == 66 &&
+			second.usItem == COMBAT_KNIFE && silencers() == 1, "off it comes, as it was");
+		CHECK(send(detach) == Status::Discarded && silencers() == 1, "and only once");
+		MakeObject(second[0]->attachments.front(), SILENCER, 1, 67);
+		CHECK(off(0, 0, SILENCER, BIGPOCK1POS) == Answer::NoRoom && attached() == 1, "a pocket in use takes no attachment");
+		CHECK(off(0, 0, SILENCER, 255) == Answer::Ready && detach.destinationSlot != BIGPOCK1POS &&
+			send(detach) == Status::Applied && attached() == 0 && silencers() == 2 && IsJa2TacticalWorldIntegrityValid(),
+			"without a pocket named it goes into a free one");
+		Item[SILENCER] = silencer;
+
+		for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+		{
+			sender.inventory()[slot] = keptSender[slot];
+			receiver.inventory()[slot] = keptReceiver[slot];
+		}
+	}
+
 	// Verify real held-equipment consequences on BOTH actors, including palette
 	// updates. These bounded in-memory definitions do not touch installed data.
 	receiver.inventory()[HANDPOS].initialize();
