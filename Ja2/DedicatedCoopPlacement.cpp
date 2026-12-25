@@ -29,8 +29,11 @@ using Order = CoopPlacementOrder;
 using Side = CoopPlacementSide;
 
 static_assert(static_cast<int>(Side::North) == INSERTION_CODE_NORTH && static_cast<int>(Side::East) == INSERTION_CODE_EAST &&
-	static_cast<int>(Side::South) == INSERTION_CODE_SOUTH && static_cast<int>(Side::West) == INSERTION_CODE_WEST &&
-	static_cast<int>(Side::Center) == INSERTION_CODE_CENTER);
+	static_cast<int>(Side::South) == INSERTION_CODE_SOUTH && static_cast<int>(Side::West) == INSERTION_CODE_WEST);
+constexpr Side SideOf(std::uint8_t insertion) noexcept
+{
+	return insertion == INSERTION_CODE_CENTER ? Side::Center : static_cast<Side>(insertion);
+}
 
 // After the first Done. Longer than a player may be away before their mercs are lent, so that
 // whoever comes back in time still places them.
@@ -108,13 +111,13 @@ bool ReadMap()
 	return true;
 }
 
-CoopPlacementMerc MercOf(const TacticalActor& soldier, std::uint8_t side)
+CoopPlacementMerc MercOf(const TacticalActor& soldier, Side side)
 {
 	const auto part = [](int value) { return static_cast<std::uint8_t>((std::clamp)(value, 0, 255)); };
 	const TacticalEntityId id = GetJa2TacticalEntityId(soldier);
 	CoopPlacementMerc merc;
 	merc.slot = id.slot; merc.incarnation = id.incarnation;
-	merc.side = static_cast<Side>(side);
+	merc.side = side;
 	merc.group = soldier.deployment().groupId();
 	const auto& profile = gMercProfiles[soldier.identity().profile()];
 	merc.face = profile.ubFaceIndex;
@@ -147,7 +150,7 @@ CoopBookAnswer Begin(const CoopBookView& view, std::uint64_t battle)
 	{
 		const TacticalActor* const soldier = ResolveJa2TacticalEntity(listed.merc);
 		if (!soldier) continue;
-		placement.squad.mercs.push_back(MercOf(*soldier, listed.side));
+		placement.squad.mercs.push_back(MercOf(*soldier, SideOf(listed.side)));
 		placement.mercs.push_back(listed.merc);
 	}
 	if (!placement.mercs.empty() && !ReadMap())
