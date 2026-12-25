@@ -5299,17 +5299,25 @@ bool HandleMapBattleKey(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 {
 	namespace Battle = FullEngineCoopClientMapBattle;
 	if (event.usEvent != KEY_DOWN || !Battle::Shown(campaign)) return false;
-	const UINT32 key = event.usParam;
-	if (key == PGUP || key == PGDN)
+	if (event.usParam == PGUP || event.usParam == PGDN)
 	{
 		const Battle::Lists lists = Battle::ListsOf(campaign, MapTeamKnown ? &MapTeamReplica : nullptr);
-		CoopClientMapBattleScroll().page(key == PGUP, Battle::WantedListHeight(lists.involvedCount, lists.uninvolvedCount),
+		CoopClientMapBattleScroll().page(event.usParam == PGUP, Battle::WantedListHeight(lists.involvedCount, lists.uninvolvedCount),
 			FullEngineCoopClientMapBattleListRoom());
 		return true;
 	}
-	if ((key != 'a' && key != 'e' && key != 'r') || (key == 'a' && (event.usKeyState & (ALT_DOWN | CTRL_DOWN)) != 0)) return false;
-	PressMapBattle(runtime, static_cast<std::size_t>(key == 'a' ? Battle::Button::AutoResolve
-		: key == 'e' ? Battle::Button::GoToSector : Battle::Button::Retreat), campaign, CaptureMapExitInputs(runtime));
+	Battle::Button button = Battle::Button::Retreat;
+	switch (event.usParam)
+	{
+		case 'a':
+			if ((event.usKeyState & (ALT_DOWN | CTRL_DOWN)) != 0) return false;
+			button = Battle::Button::AutoResolve;
+			break;
+		case 'e': button = Battle::Button::GoToSector; break;
+		case 'r': break;
+		default: return false;
+	}
+	PressMapBattle(runtime, static_cast<std::size_t>(button), campaign, CaptureMapExitInputs(runtime));
 	return true;
 }
 

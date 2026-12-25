@@ -12,6 +12,7 @@
 #include "DedicatedCoopContract.h"
 #include "DedicatedServerOptions.h"
 #include "Dialogue Control.h"
+#include "FileMan.h"
 #include "Game Clock.h"
 #include "Game Event Hook.h"
 #include "GameContext.h"
@@ -42,13 +43,17 @@
 #include <Engine/Core/SimulationRandom.h>
 #include <Multiplayer/CoopBookServer.h>
 #include <Multiplayer/CoopMapBoxes.h>
+#include <vfs/Core/vfs.h>
 #include <vfs/Core/vfs_init.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <string>
+#include <system_error>
 #include <vector>
 
 int iWindowedMode = 1;
@@ -440,7 +445,18 @@ int main(int argc, char** argv)
 	profile->m_root = vfs::Path(NATIVE_COOP_TRAVEL_FIXTURE_ROOT); profile->m_writable = false;
 	auto* location = new vfs_init::Location(); location->m_type = L"DIRECTORY";
 	profile->addLocation(location, true); config.addProfile(profile, true);
-	CHECK(vfs_init::initVirtualFileSystem(config, false), "test-owned Lua mounted without installed assets");
+	// A real departure writes the history page and the books.
+	const std::filesystem::path books = std::filesystem::temp_directory_path() /
+		("ja2-native-coop-map-boxes-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	if (dismiss)
+	{
+		std::filesystem::create_directories(books / "TEMP");
+		auto* own = new vfs_init::Profile();
+		own->m_name = L"native-coop-map-boxes-books";
+		own->m_root = vfs::Path(books.generic_u8string()); own->m_writable = true;
+		config.addProfile(own, true);
+	}
+	CHECK(vfs_init::initVirtualFileSystem(config, false) && InitializeFileManager(nullptr), "test-owned Lua mounted without installed assets");
 	if (failures) return 1;
 	DedicatedServerOptions options; options.enabled = true; options.mode = DedicatedServerMode::Coop;
 	InstallDedicatedServerOptions(options);
@@ -470,6 +486,13 @@ int main(int argc, char** argv)
 		TestGear(ivan, ice);
 	}
 	RemoveAllGroups(); GetJa2CampaignEventQueue().clear();
+	if (dismiss)
+	{
+		CHECK(std::filesystem::exists(books / "TEMP" / "History.dat"), "the history page tells of both");
+		vfs::CVirtualFileSystem::shutdownVFS();
+		std::error_code ignored;
+		std::filesystem::remove_all(books, ignored);
+	}
 	std::puts(failures ? "native co-op map boxes: FAIL" : "native co-op map boxes: PASS");
 	return failures ? 1 : 0;
 }
