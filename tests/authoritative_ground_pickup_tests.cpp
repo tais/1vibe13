@@ -22,7 +22,6 @@
 #include "Soldier Profile Constants.h"
 #include "SoldierRepository.h"
 #include "Squads.h"
-#include "Text.h"
 #include "TacticalActor.h"
 #include "TacticalActorPendingActionTypes.h"
 #include "TacticalActorStateFlags.h"
@@ -53,6 +52,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <new>
 #include <string>
@@ -75,6 +75,9 @@ void ShutdownWithErrorBox(const CHAR8* message)
 // Who becomes hostile or says something once the dialogue queue is empty (opplist.cpp).
 extern SoldierID gubShouldBecomeHostileOrSayQuote[];
 extern UINT8 gubNumShouldBecomeHostileOrSayQuote;
+// Stock's messages; the one line this test needs is no reason to read Text.h.
+extern CHAR16 Message[][255];
+constexpr std::size_t PlayerReloadsLine = 12; // STR_PLAYER_RELOADS
 
 namespace
 {
@@ -1466,10 +1469,11 @@ int main(int argc, char** argv)
 			Magazine[1].ubAmmoType = Magazine[2].ubAmmoType = 0;
 			Magazine[1].ubMagType = Magazine[2].ubMagType = 0;
 			// Stock's line about the reload needs fonts: too long a text is not shown.
-			CHAR16 reloads[STRING_LENGTH];
-			std::copy(Message[STR_PLAYER_RELOADS], Message[STR_PLAYER_RELOADS] + STRING_LENGTH, reloads);
+			CHAR16 reloads[255];
+			CHECK(std::wcsstr(Message[PlayerReloadsLine], L"reloads") != nullptr, "this is stock's line");
+			std::copy(std::begin(Message[PlayerReloadsLine]), std::end(Message[PlayerReloadsLine]), reloads);
 			constexpr CHAR16 tooLong[] = L"%600ls";
-			std::copy(std::begin(tooLong), std::end(tooLong), Message[STR_PLAYER_RELOADS]);
+			std::copy(std::begin(tooLong), std::end(tooLong), Message[PlayerReloadsLine]);
 			OBJECTTYPE& magazines = actor.inventory()[BIGPOCK1POS];
 			OBJECTTYPE& ownGun = actor.inventory()[BIGPOCK3POS];
 			actor.inventory()[BIGPOCK2POS].initialize();
@@ -1547,7 +1551,7 @@ int main(int argc, char** argv)
 
 			competitor.status().flags() &= ~SOLDIER_ROBOT;
 			competitor.position().gridNo() = robotGrid;
-			std::copy(std::begin(reloads), std::end(reloads), Message[STR_PLAYER_RELOADS]);
+			std::copy(std::begin(reloads), std::end(reloads), Message[PlayerReloadsLine]);
 			Item[SW38] = pistol; Item[CLIP38_6] = clip; Item[CLIP9_15] = other;
 			Weapon[SW38] = pistolData;
 			Magazine[1] = smallMagazine; Magazine[2] = otherMagazine;

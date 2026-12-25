@@ -429,7 +429,7 @@ void TestStackObjectsAndAttachments()
 {
 	auto value = Snapshot();
 	value.slots[2] = {2, 66, 1, 90, CoopInventorySlotSupport::OrdinarySwappable,
-		CoopInventoryStatusKind::Condition, 90};
+		CoopInventoryStatusKind::Condition, 0};
 	const auto plain = value;
 	value.stackObjects = {{1, 0, 93}, {1, 1, 77}};
 	value.attachments = {{1, 1, 0, 300, 100}, {2, 0, 2, 207, 88}, {2, 0, 3, 208, 65535}};
@@ -440,6 +440,7 @@ void TestStackObjectsAndAttachments()
 		bytes.size() == without.size() + 2 * CoopStackObjectWireSize + 3 * CoopAttachmentWireSize &&
 		bytes[75] == 2 && bytes[76] == 0 && bytes[77] == 3 && bytes[78] == 0 && bytes[79] == 0,
 		"the header counts the objects and the attachments");
+	if (bytes.size() < CoopOwnerInventoryHeaderWireSize) return;
 	CoopOwnerInventorySnapshot decoded;
 	CHECK(DecodeCoopOwnerInventorySnapshot(bytes.data(), bytes.size(), decoded) == CoopInventoryCodecResult::Success &&
 		decoded == value && decoded != plain && !SameCoopInventoryBesidesNearbyLoot(decoded, plain),
