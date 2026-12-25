@@ -52,6 +52,8 @@
 #include <memory>
 #include <vector>
 
+void PaySkyriderBill();   // Map Screen Helicopter.cpp keeps it to itself
+
 int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
 BOOLEAN gfDedicatedServerProcessFailed = FALSE, gfDontUseDDBlits = FALSE;

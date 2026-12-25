@@ -13,6 +13,7 @@
 #include "Overhead.h"
 #include "Quests.h"
 #include "Queen Command.h"
+#include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
 #include "SoldierRepository.h"
 #include "Strategic Movement.h"

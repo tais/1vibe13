@@ -44,6 +44,7 @@
 #include "DedicatedCoopCampaignMap.h"
 #include "DedicatedCoopTacticalPreview.h"
 #include "DedicatedCoopTravelPreview.h"
+#include "DedicatedCoopVehicles.h"
 #include "DedicatedCoopPostCombatCheckpointPolicy.h"
 #include "DedicatedCoopTacticalHost.h"
 #include "DedicatedCoopInventoryPublication.h"
