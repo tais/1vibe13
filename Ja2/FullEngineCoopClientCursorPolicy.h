@@ -60,7 +60,9 @@ enum class FullEngineCoopClientCursor : std::uint8_t
 	// Stock's cursor of the item in hand (cutters, a tool kit, a bomb...): over
 	// something it can be used on, and over nothing. The Screen knows the item.
 	HandItem,
-	HandItemIdle
+	HandItemIdle,
+	// The landing zone on the cursor over the airspace map (SetUpCursorForStrategicMap).
+	MapBullseye
 };
 
 // A map edge under the mouse, in screen terms (stock's gfUIShowExit*).
@@ -103,12 +105,14 @@ struct FullEngineCoopClientCursorInput
 	bool running = false;
 	bool mapPlotting = false;    // the strategic map plots a route; the mouse is over the map
 	bool overPlotEnd = false;    // ... over the destination a second click confirms
+	bool mapLanding = false;     // the landing zone is on the cursor; the mouse is over the map
 };
 
 inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	const FullEngineCoopClientCursorInput& input) noexcept
 {
 	using Cursor = FullEngineCoopClientCursor;
+	if (!input.ready && input.mapLanding) return Cursor::MapBullseye;
 	if (!input.ready)
 		return !input.mapPlotting ? Cursor::Normal : input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;
 	if (input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;

@@ -216,6 +216,20 @@ target_include_directories(coop_campaign_map_tests PRIVATE
 target_compile_features(coop_campaign_map_tests PRIVATE cxx_std_17)
 add_test(NAME coop_campaign_map COMMAND coop_campaign_map_tests)
 
+add_executable(coop_campaign_knowledge_tests coop_campaign_knowledge_tests.cpp)
+target_include_directories(coop_campaign_knowledge_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_knowledge_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_knowledge COMMAND coop_campaign_knowledge_tests)
+
+add_executable(coop_client_map_knowledge_tests coop_client_map_knowledge_tests.cpp)
+target_include_directories(coop_client_map_knowledge_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_client_map_knowledge_tests PRIVATE cxx_std_17)
+add_test(NAME coop_client_map_knowledge COMMAND coop_client_map_knowledge_tests)
+
 add_executable(coop_offline_interrupt_guard_tests
   coop_offline_interrupt_guard_tests.cpp)
 target_include_directories(coop_offline_interrupt_guard_tests PRIVATE

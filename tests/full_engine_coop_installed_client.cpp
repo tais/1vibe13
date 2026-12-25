@@ -1,5 +1,6 @@
 #include <Ja2/CoopClientOverheadMap.h>
 #include <Ja2/CoopClientRadar.h>
+#include <Ja2/CoopClientCountry.h>
 #include <Ja2/FullEngineCoopClientController.h>
 #include <Ja2/FullEngineCoopClientMessageLogPolicy.h>
 #include <Ja2/FullEngineCoopClientCursorDecoration.h>
@@ -18,6 +19,7 @@
 #include <Ja2/FullEngineCoopClientScreen.h>
 #include <Ja2/FullEngineCoopClientMoneyBox.h>
 #include <Ja2/FullEngineCoopClientMapPanel.h>
+#include <Ja2/FullEngineCoopClientMapSectorBox.h>
 #include <Ja2/FullEngineCoopClientMapMessages.h>
 #include <Ja2/FullEngineCoopClientMapContract.h>
 #include <Ja2/FullEngineCoopClientMapContractPanel.h>
@@ -2018,6 +2020,62 @@ void PrintTeamRect(const FullEngineCoopClientMapTeamRect& rect) noexcept
 		static_cast<int>(rect.height));
 }
 
+// The MAP reply's country (Multiplayer/CoopCampaignKnowledge.h): whether the
+// server's page is here and how much it tells, what it says of sector (x, y),
+// what the map last drew of it, and stock's sector information box, open or
+// not, with its lines (a yellow label and a white value).
+void PrintMapCountry(std::size_t sector, bool inMap) noexcept
+{
+	const CoopSession::CoopCampaignKnowledge* const country = CoopClientCountry();
+	unsigned visited = 0, somebody = 0, counted = 0, towns = 0;
+	if (country != nullptr)
+	{
+		for (const auto& entry : country->sectors)
+		{
+			visited += entry.visited ? 1u : 0u;
+			somebody += entry.enemies == CoopSession::CoopCampaignEnemyKnowledge::Somebody ? 1u : 0u;
+			counted += entry.enemies == CoopSession::CoopCampaignEnemyKnowledge::Counted ? 1u : 0u;
+		}
+		for (const auto& entry : country->towns) towns += entry.known ? 1u : 0u;
+	}
+	const auto yes = [](bool value) { return value ? "true" : "false"; };
+	std::printf(",\"country\":{\"known\":%s,\"landing\":[%u,%u],\"just_started\":%s,\"visited\":%u,\"somebody\":%u,"
+		"\"counted\":%u,\"towns\":%u,\"mines\":%u,\"sams\":%u", yes(country != nullptr),
+		country != nullptr ? unsigned(country->landingX) : 0u, country != nullptr ? unsigned(country->landingY) : 0u,
+		yes(country != nullptr && country->justStarted), visited, somebody, counted, towns,
+		country != nullptr ? unsigned(country->mineCount) : 0u, country != nullptr ? unsigned(country->samCount) : 0u);
+	const CoopSession::CoopCampaignKnowledgeSector here =
+		country != nullptr && inMap ? country->sectors[sector] : CoopSession::CoopCampaignKnowledgeSector{};
+	std::printf(",\"sector\":{\"visited\":%s,\"air_ours\":%s,\"air_theirs\":%s,\"enemies\":%u,\"enemy_count\":%u,"
+		"\"items\":%u,\"landform\":%u}", yes(here.visited), yes(here.airOurs), yes(here.airTheirs),
+		static_cast<unsigned>(here.enemies), unsigned(here.enemyCount), unsigned(here.items), unsigned(here.landform));
+	const FullEngineCoopClientMapKnowledgeDrawn& drawn = GetFullEngineCoopClientMapKnowledgeDrawn();
+	unsigned shaded = 0;
+	for (std::size_t shade = 1; shade < drawn.shades.size(); ++shade) shaded += drawn.shades[shade];
+	std::printf(",\"drawn\":{\"shaded\":%u,\"town_icons\":%u,\"site_names\":%u,\"mine_icons\":%u,\"mine_texts\":%u,"
+		"\"enemy_boxes\":%u,\"enemy_tanks\":%u,\"unknown_enemies\":%u,\"arrows\":%u,\"items\":%u,\"landing\":[%u,%u],"
+		"\"helicopter\":%s}", shaded, unsigned(drawn.townIcons), unsigned(drawn.siteNames), unsigned(drawn.mineIcons),
+		unsigned(drawn.mineTexts), unsigned(drawn.enemyBoxes), unsigned(drawn.enemyTanks), unsigned(drawn.unknownEnemies),
+		unsigned(drawn.arrows), unsigned(drawn.items), drawn.landing ? unsigned(drawn.landingX) : 0u,
+		drawn.landing ? unsigned(drawn.landingY) : 0u, yes(drawn.helicopter));
+	const FullEngineCoopClientMapSectorBoxDrawn& box = GetFullEngineCoopClientMapSectorBoxDrawn();
+	std::printf(",\"box\":{\"shown\":%s,\"sector\":[%u,%u],\"rect\":[%d,%d,%d,%d],\"exit\":[%d,%d,%d,%d],\"lines\":[",
+		yes(box.shown), unsigned(box.sectorX), unsigned(box.sectorY), static_cast<int>(box.x), static_cast<int>(box.y),
+		static_cast<int>(box.width), static_cast<int>(box.height), static_cast<int>(box.exitX), static_cast<int>(box.exitY),
+		static_cast<int>(box.exitWidth), static_cast<int>(box.exitHeight));
+	bool first = true;
+	if (box.shown)
+		for (const auto& line : GetFullEngineCoopClientMapSectorBoxLines())
+		{
+			std::printf("%s{\"kind\":\"line\"", first ? "" : ",");
+			PrintAsciiField("label", line.label.c_str());
+			PrintAsciiField("value", line.value.c_str());
+			std::printf("}");
+			first = false;
+		}
+	std::printf("]}}");
+}
+
 // The MAP reply's team list (S2a): the list's order and selection, the
 // replicated team it lists (in the team's order), the rows the panel drew
 // last, and where its parts are (the sort buttons; the cells of the first two
@@ -2366,6 +2424,7 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 		: drawn.noteEnd == NoteEnd::Hidden ? "hidden" : "none");
 	PrintAsciiField("text", drawn.note ? drawn.noteText.data() : L"");
 	std::printf("}}");
+	PrintMapCountry(querySector, inMap);
 	// Stock's ETA box (map E1): as last drawn while plotting (the minutes it
 	// read, its picture's frame and rectangle), whose route the map drew, and
 	// the model behind it: the server's answer for the route's end.

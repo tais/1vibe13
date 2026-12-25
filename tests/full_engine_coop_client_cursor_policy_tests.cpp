@@ -50,6 +50,12 @@ int main()
 		strategic.overPlotEnd = true;
 		Check(ChooseFullEngineCoopClientCursor(strategic) == Cursor::MapConfirm,
 			"over the plotted destination it is the checkmark");
+		// Stock's bullseye while the landing zone is moved.
+		FullEngineCoopClientCursorInput landing;
+		landing.mapLanding = true;
+		Check(ChooseFullEngineCoopClientCursor(landing) == Cursor::MapBullseye, "the landing zone is on the cursor");
+		landing.ready = landing.overViewport = true;
+		Check(ChooseFullEngineCoopClientCursor(landing) != Cursor::MapBullseye, "but not over the tactical view");
 		strategic.ready = true;
 		strategic.overViewport = true;
 		Check(ChooseFullEngineCoopClientCursor(strategic) != Cursor::MapFoot &&
