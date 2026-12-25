@@ -118,6 +118,8 @@ void Entry(const std::wstring& words, std::int32_t x, std::int32_t y, bool marke
 }
 }
 
+bool CoopClientAskBox::ready() noexcept { return SmallButtons.ready() && MediumButtons.ready(); }
+
 void CoopClientAskBox::release() noexcept
 {
 	if (box_ != -1) RemoveMercPopupBoxFromIndex(static_cast<UINT32>(box_));

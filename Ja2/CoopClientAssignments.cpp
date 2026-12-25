@@ -396,7 +396,7 @@ bool TakeCoopClientAssignmentAnswer(const CoopBookAnswer& answer)
 bool CoopClientAssignmentAsks() noexcept
 {
 	try { Read(); } catch (...) { Menus.clear(); Questions.clear(); }
-	return Own.about != Ask::About::Nothing || Standing() != nullptr;
+	return (Own.about != Ask::About::Nothing || Standing() != nullptr) && CoopClientAskBox::ready();
 }
 
 void RenderCoopClientAssignmentAsk(bool wholeScreen, const wchar_t* ok, const wchar_t* yes, const wchar_t* no) noexcept

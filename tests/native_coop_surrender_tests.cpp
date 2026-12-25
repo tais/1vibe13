@@ -208,6 +208,8 @@ int TestAssignments()
 	gGameOptions.fNewTraitSystem = FALSE; gGameOptions.ubSquadSize = 6;
 	auto& ini = gGameExternalOptions;
 	ini.ubTrainingSkillMin = 1; ini.ubTrainingSkillMax = 100; ini.ubMinSkillToTeach = 50;
+	ini.ubAssignmentUnitsPerDay = 24; ini.ubSelfTrainingDivisor = ini.ubInstructedTrainingDivisor = 1000;
+	ini.ubDoctoringRateDivisor = ini.ubRepairRateDivisor = ini.ubCleaningRateDivisor = 2400; ini.iTrainingSquadSize = 5;
 	ini.iMinLoyaltyToTrain = 20; ini.iMilitiaTrainingCost = 750; ini.iMaxMilitiaPerSector = 20;
 
 	// A town of two sectors, with a hospital and a prison in the first.
@@ -342,8 +344,9 @@ int TestAssignments()
 		return count;
 	};
 	CHECK(works(boxOf(menu, Box::Attribute, 1), Work::TrainTeammate) == NUM_TRAINABLE_STATS &&
-		works(boxOf(menuOf(pupil), Box::Attribute, 1), Work::TrainTeammate) == 0 &&
-		works(boxOf(menuOf(pupil), Box::Attribute, 2), Work::TrainByOther) == NUM_TRAINABLE_STATS, "who knows enough to teach");
+		works(boxOf(menuOf(pupil), Box::Attribute, 1), Work::TrainTeammate) == 1 &&
+		works(boxOf(menuOf(pupil), Box::Attribute, 2), Work::TrainByOther) == NUM_TRAINABLE_STATS,
+		"who knows enough to teach: the pupil is only healthy enough");
 	const auto sectors = boxOf(menu, Box::MoveItems);
 	CHECK(sectors.lines.size() == 6 && works(sectors, Work::MoveItems) == 5 && sectors.lines[1].a == SECTOR(10, 1),
 		"items can come from the town and the sectors beside it");

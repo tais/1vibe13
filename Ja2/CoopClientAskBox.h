@@ -40,6 +40,9 @@ struct CoopClientAskDrawn
 class CoopClientAskBox
 {
 public:
+	// False when stock's buttons are missing from the install: nobody may be asked then,
+	// for the box takes all input until it is answered.
+	static bool ready() noexcept;
 	// Draws the box; null releases it.
 	void render(const CoopClientAskView* view) noexcept;
 	std::int32_t buttonAt(std::int32_t x, std::int32_t y) const noexcept;
