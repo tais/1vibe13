@@ -410,7 +410,9 @@ void ServiceSectorSounds(AtmosphereState& state, bool sector) noexcept
 	if (state.turn.observe(turn.turnBased && turn.inCombat, turn.activeTeam == OUR_TEAM &&
 			turn.interruptPhase == TacticalInterruptPhase::None, turn.serial, interrupt, turn.interruptSerial))
 	{
-		PlayJA2Sample(ENDTURN_1, RATE_11025, MIDVOLUME, 1, MIDDLEPAN);
+		// The server's gong is one of its battle sounds, where it sends those.
+		if (!CoopClientBookPage(CoopSession::CoopBookChapter::BattleEvents))
+			PlayJA2Sample(ENDTURN_1, RATE_11025, MIDVOLUME, 1, MIDDLEPAN);
 		SayAttention(*view.snapshot, selected);
 	}
 	else if (selected.valid() && state.selected.valid() && !(selected == state.selected) &&
