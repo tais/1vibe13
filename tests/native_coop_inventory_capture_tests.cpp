@@ -134,9 +134,34 @@ void CheckHandActionCursor()
 	for (UINT16 index = 0; index < 15; ++index) Item[first + index] = saved[index];
 }
 
+// What the client takes for "this goes onto that" when a player clicks a gun with a
+// magazine on the cursor: the server loads it, or answers why not.
+void CheckMagazineOntoGun()
+{
+	constexpr UINT16 rifle = MAXITEMS - 20, clip = MAXITEMS - 19;
+	const INVTYPE savedRifle = Item[rifle], savedClip = Item[clip];
+	const auto savedWeapon = Weapon[rifle];
+	const auto savedMagazine = Magazine[3];
+	Item[rifle] = INVTYPE{}; Item[rifle].usItemClass = IC_GUN;
+	Item[clip] = INVTYPE{}; Item[clip].usItemClass = IC_AMMO; Item[clip].ubClassIndex = 3;
+	Weapon[rifle].ubCalibre = 7;
+	Magazine[3].ubCalibre = 7; Magazine[3].ubMagType = AMMO_MAGAZINE;
+	CHECK(FullEngineCoopClientItemFitsOnto(clip, rifle), "a magazine goes onto a gun of its calibre");
+	CHECK(!FullEngineCoopClientItemFitsOnto(rifle, clip), "the gun does not go onto the magazine");
+	Magazine[3].ubMagType = AMMO_BOX;
+	CHECK(!FullEngineCoopClientItemFitsOnto(clip, rifle), "a box of ammunition fills magazines, not guns");
+	Magazine[3].ubMagType = AMMO_BULLET; Magazine[3].ubCalibre = 8;
+	CHECK(!FullEngineCoopClientItemFitsOnto(clip, rifle), "another calibre does not fit");
+	Magazine[3].ubCalibre = 7;
+	CHECK(FullEngineCoopClientItemFitsOnto(clip, rifle), "loose rounds of its calibre load the gun too");
+	Item[rifle] = savedRifle; Item[clip] = savedClip;
+	Weapon[rifle] = savedWeapon; Magazine[3] = savedMagazine;
+}
+
 int main()
 {
 	CheckHandActionCursor();
+	CheckMagazineOntoGun();
 	using Status = CoopSession::CoopInventoryStatusKind;
 	using Support = CoopSession::CoopInventorySlotSupport;
 	GameContext& game = GetGameContext();

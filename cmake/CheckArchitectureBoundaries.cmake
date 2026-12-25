@@ -6316,11 +6316,13 @@ require_ordered_fragments(coop_weapon_mode_capture_source
 require_ordered_fragments(coop_weapon_mode_source
   "Co-op throws must go through the stock toss for grenades and thrown items, or a loaded trajectory launcher"
   "if (actor.pendingItem().hasObject()) return false;"
-  "TacticalActor* ResolveAuthoritativeThrow(const AuthoritativeThrowCommand& command) noexcept"
+  "bool RoomForMortar(TacticalActor& soldier, INT32 targetGrid) noexcept"
+  "TacticalActor* ResolveAuthoritativeThrow(const AuthoritativeThrowCommand& command,"
   "const bool tossed = (item.usItemClass == IC_GRENADE || item.usItemClass == IC_THROWN) && item.ubCursor == TOSSCURS;"
   "const bool launched = item.usItemClass == IC_LAUNCHER && item.ubCursor == TRAJECTORYCURS &&"
   "EnoughAmmo(soldier, FALSE, HANDPOS) != FALSE;"
   "if (!tossed && !launched)"
+  "if (!RoomForMortar(*soldier, command.targetGrid)) return refuse(DedicatedCoopThrowRefusal::NoRoom);"
   "MinAPsToAttack(soldier, command.targetGrid, TRUE, 0, 0)"
   "std::is_same<Command, AuthoritativeThrowCommand>::value)"
   "HandleItemFromWeaponConfigurationCommand(")
@@ -7344,10 +7346,23 @@ require_ordered_fragments(coop_stock_drop_controller_source
   "CoopSession::AttachItemTacticalIntent{sourceSlot, targetSlot, inventory->inventoryRevision}, true};")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInventoryNative.cpp" coop_stock_attach_native_source)
 require_ordered_fragments(coop_stock_attach_native_source
-  "The fit preflight must use the native attachment and launcher tables"
+  "The fit preflight must use the native magazine, attachment and launcher tables"
   "bool FullEngineCoopClientItemFitsOnto(std::uint16_t held, std::uint16_t target) noexcept"
   "if (Item[held].usItemClass == IC_AMMO && Item[target].usItemClass == IC_GUN)"
+  "return Magazine[Item[held].ubClassIndex].ubMagType < AMMO_BOX &&"
+  "Magazine[Item[held].ubClassIndex].ubCalibre == Weapon[target].ubCalibre;"
   "return ValidAttachment(held, target) || ValidLaunchable(held, target);")
+# A click or key that gives no order says why, and an attack click on somebody who
+# is no enemy is decided in one tested place.
+require_ordered_fragments(coop_stock_talk_screen_source
+  "An order the co-op client cannot send must tell the player why"
+  "if (!request)"
+  "(void)SayWhyNoOrder(view);"
+  "bool SayWhyNoOrder(const FullEngineCoopClientControllerView& view, bool needsPoints) noexcept"
+  "FullEngineCoopClientWhyNoOrder(view, selected, needsPoints);"
+  "ChooseFullEngineCoopClientAttackClick(OtherPersonUnderMouse(view, hovered, grid),"
+  "if (click.kind == Click::Kind::OwnPeople)"
+  "if (click.kind == Click::Kind::OnlyEnemies)")
 # The letter A is stock's Alt+A auto-bandage (5.6) and nothing else: one
 # named test of it, always paired with Alt, never an attach key.
 foreach(coop_stock_attach_forbidden IN ITEMS "key == 'a'" "key == 'A'")
@@ -8857,7 +8872,7 @@ require_ordered_fragments(coop_time_lead_screen_source
   "const auto request = MapTimeLead.answer(answer == 0, campaign, localLeader, MapTimeLeadUsable(runtime));"
   "LastSendResult = runtime.requestCampaignAction(*request);")
 require_ordered_fragments(coop_time_lead_screen_source
-  "Only the leader's right click on stock's clock and another player's click on the time controls may open them (S5d)"
+  "Only the leader's right click on stock's clock and another player's click or key on the time controls may open them (S5d)"
   "if (HandleMapTimeLeadInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;"
   "if (HandleMapPausedInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;"
   "FullEngineCoopClientMapPanelHit::Clock)"
@@ -8865,6 +8880,8 @@ require_ordered_fragments(coop_time_lead_screen_source
   "if (MapPanelShown && HandleMapMessageMouse(event)) continue;"
   "if (event.usEvent == LEFT_BUTTON_DOWN && control && haveCampaign && localLeader)"
   "else if (event.usEvent == LEFT_BUTTON_UP && control && pressed == Hit::None && haveCampaign && !localLeader)"
+  "OpenedMapTimeLead(MapTimeLead.clickControl(campaign, localLeader, MapTimeLeadUsable(runtime)));"
+  "if (!localLeader && !plotting)"
   "OpenedMapTimeLead(MapTimeLead.clickControl(campaign, localLeader, MapTimeLeadUsable(runtime)));")
 # Stock's TellPlayerWhyHeCantCompressTime: the server names the reason in its
 # answer to the refused setting, and the leader's client shows stock's sentence.
@@ -8983,7 +9000,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op inventory must unload a gun with stock's Shift+right-click"
   "if (event.usEvent == RIGHT_BUTTON_UP && Controller.inventoryOpen() && (event.usKeyState & SHIFT_DOWN) != 0)"
   "Controller.inventorySourceSlot() == FullEngineCoopClientInventoryNoSlot &&"
-  "if (FullEngineCoopClientItemIsGun(item))"
+  "if (FullEngineCoopClientItemIsGun(item) && !SayItemStays(view, gunClick.slot))"
   "(void)Submit(Controller.unloadInventoryGun(view, gunClick.slot), view);")
 foreach(coop_stock_unload_forbidden IN ITEMS "key == 'e'" "key == 'E'"
     "unloadInventoryGun(view, Controller.inventorySourceSlot())")
@@ -9230,7 +9247,7 @@ endforeach()
 # Slice 8, part 5 (E5, D2 c): with the strip gone, a refusal the player can
 # act on reaches stock's UI message and the message lane, once per command,
 # through ScreenFeedback. A pure line decides which receipts and the words:
-# the ten actionable refusals only (every reason listed, no default), from
+# the twelve actionable refusals only (every reason listed, no default), from
 # the view's own session and world, not one already shown. NotBaselineReady is
 # one of them: it only arrives here once the client core stopped retrying.
 extract_brace_bounded_slice(dedicated_live_client_command_feedback_source
@@ -9241,10 +9258,13 @@ require_ordered_fragments(coop_receipt_lane_refusal_slice
   "case ReceiptReason::GameplayRejected:" "case ReceiptReason::TurnMismatch:"
   "case ReceiptReason::WrongTeam:" "case ReceiptReason::ActorNotOwned:"
   "case ReceiptReason::ActorUnavailable:" "case ReceiptReason::NotBaselineReady:"
-  "case ReceiptReason::RevisionMismatch:" "case ReceiptReason::NotEnoughPoints:" "case ReceiptReason::NoStanceChange:" "case ReceiptReason::NoPath:"
+  "case ReceiptReason::RevisionMismatch:"
+  "case ReceiptReason::NotEnoughPoints:" "case ReceiptReason::NoStanceChange:" "case ReceiptReason::NoPath:"
+  "case ReceiptReason::NoRoomToFire:"
   "return receipt.status == ReceiptStatus::Rejected;"
   "case ReceiptReason::NativeAttackInterrupted:" "return receipt.status == ReceiptStatus::Cancelled;"
-  "case ReceiptReason::DoorLocked:" "case ReceiptReason::SessionEnded:" "return false;")
+  "case ReceiptReason::DoorLocked:"
+  "case ReceiptReason::SessionEnded:" "return false;")
 string(FIND "${coop_receipt_lane_refusal_slice}" "default:" coop_receipt_lane_default_position)
 if(NOT coop_receipt_lane_default_position EQUAL -1)
   message(FATAL_ERROR "The actionable refusal list must name every reason, without a default")
@@ -9266,8 +9286,11 @@ extract_brace_bounded_slice(dedicated_live_client_screen_source
   coop_receipt_refusal_screen_slice "Cannot bound the Screen's receipt refusal")
 require_ordered_fragments(coop_receipt_refusal_screen_slice
   "The Screen must show a refusal only through the pure line, once, by ScreenFeedback"
+  "order.lootWalk = LootWalkCommand;"
+  "order.endsTurn = presentation.lastOrderEndsTurn;"
+  "order.shotRunning = presentation.snapshot != nullptr && presentation.snapshot->turn().commandsBlocked;"
   "BuildFullEngineCoopClientReceiptLaneLine(presentation.state, presentation.hasLastReceipt,"
-  "presentation.lastReceipt, ReceiptLaneShown, LootWalkCommand, line)"
+  "presentation.lastReceipt, ReceiptLaneShown, order, line)"
   "ReceiptLaneShown = line.mark;"
   "if (line.stock == FullEngineCoopClientReceiptStockLine::NotEnoughPoints)"
   "return ScreenFeedback(TacticalStr[NOT_ENOUGH_APS_STR], nullptr);"
@@ -9275,9 +9298,11 @@ require_ordered_fragments(coop_receipt_refusal_screen_slice
   "return ScreenFeedback(TacticalStr[CANNOT_STANCE_CHANGE_STR], name.data());"
   "if (line.stock == FullEngineCoopClientReceiptStockLine::NoPath)"
   "return ScreenFeedback(TacticalStr[NO_PATH], nullptr);"
+  "if (line.stock == FullEngineCoopClientReceiptStockLine::NoRoomToFire)"
+  "return ScreenFeedback(pMessageStrings[MSG_CANT_FIRE_HERE], nullptr);"
   "ScreenFeedback(text.data(), nullptr);")
 foreach(coop_receipt_refusal_screen_forbidden IN ITEMS
-    "ReceiptReasonName(" "lastReceipt.status" "BeginUiMessage(" "addLocalMessage(")
+    "ReceiptReasonName(" "lastReceipt.reason" "lastReceipt.status" "BeginUiMessage(" "addLocalMessage(")
   string(FIND "${coop_receipt_refusal_screen_slice}" "${coop_receipt_refusal_screen_forbidden}"
     coop_receipt_refusal_screen_position)
   if(NOT coop_receipt_refusal_screen_position EQUAL -1)
@@ -9292,7 +9317,7 @@ require_ordered_fragments(dedicated_live_client_screen_source
 foreach(coop_receipt_lane_test_contract IN ITEMS
     "TestReceiptLaneShowsOnlyActionableRefusals()" "TestReceiptLaneShowsARefusalOnce()"
     "TestReceiptLaneIgnoresOtherWorldsAndBadInput()"
-    "exactly the ten actionable refusals give a line, in the strip's words, marked by session, world and command"
+    "exactly the twelve actionable refusals give a line, in the strip's words, marked by session, world and command"
     "every other status and reason gives no line and leaves the output untouched"
     "the same refusal again gives no second line")
   string(FIND "${dedicated_live_client_command_feedback_test_source}" "${coop_receipt_lane_test_contract}"
@@ -13704,7 +13729,9 @@ extract_brace_bounded_slice(dedicated_live_client_screen_code
   "Cannot bound passive local send-result capture")
 require_ordered_fragments(dedicated_live_client_local_failure_submit_slice
   "Passive command submission lost generation-stamped local failure and synchronous command lock"
-  "if (!request) return false"
+  "if (!request)"
+  "(void)SayWhyNoOrder(view)"
+  "return false"
   "GetFullEngineCoopClientRuntime().sendIntent("
   "HaveSendResult = LastSendResult !="
   "FullEngineCoopClientResult::Success"

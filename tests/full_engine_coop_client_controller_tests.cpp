@@ -1,6 +1,7 @@
 #include <Ja2/FullEngineCoopClientController.h>
 #include <Ja2/FullEngineCoopClientMoneyBox.h>
 #include <Ja2/FullEngineCoopClientCommandTranslator.h>
+#include <Ja2/FullEngineCoopClientOrderRefusal.h>
 #include <Ja2/FullEngineCoopClientPresentationControlFeedback.h>
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
@@ -1047,6 +1048,196 @@ void TestRemainingTypedActions()
 		"aimed fire emits exact actor/target identities without local mutation");
 	CHECK(snapshot.find(TacticalEntityId{3, 1})->life == 80,
 		"targeting never speculates damage into the passive replica");
+}
+
+// D ends the turn for everybody, so it needs a merc who stands to send it, not
+// the selected one: that merc may be the one who was just shot down.
+void TestEndTurnWithTheSelectedMercDown()
+{
+	const std::array<TacticalEntityId, 3> assigned{
+		TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{3, 1}};
+	// The third is another merc of the players' here, not an enemy.
+	const auto people = [](std::int16_t first, std::int16_t second, bool secondHere, std::int16_t third,
+		std::uint8_t activeTeam = 0, bool blocked = false) {
+		std::vector<TacticalActorSnapshot> actors{Actor(1, 1001), Actor(2, 1002), Actor(3, 1003)};
+		actors[0].life = first;
+		actors[1].life = second;
+		actors[1].inSector = secondHere;
+		actors[2].life = third;
+		actors[2].team = 0;
+		actors[2].hostileToPlayerTeam = false;
+		TacticalWorldSnapshot snapshot;
+		CHECK(TacticalWorldSnapshot::create(11, TacticalWorldDimensions{160, 160},
+			TacticalSectorSnapshot{9, 2, 0, true}, Turn(activeTeam, blocked), std::move(actors), snapshot) ==
+			TacticalSnapshotCreateError::None, "the wounded fixture is canonical");
+		return snapshot;
+	};
+	const auto ends = [&](const TacticalWorldSnapshot& snapshot, std::uint64_t outstanding = 0) {
+		const FullEngineCoopClientControllerView view = View(snapshot, assigned, outstanding);
+		FullEngineCoopClientController controller;
+		controller.synchronize(view);
+		CHECK(controller.selectActor(view, TacticalEntityId{1, 1}), "the wounded merc is selected");
+		const FullEngineCoopClientIntentRequest end = controller.endTurn(view);
+		CHECK(!end || std::holds_alternative<CoopSession::EndTurnTacticalIntent>(end.payload), "it is an end of turn");
+		CHECK(controller.selectedActor() == (TacticalEntityId{1, 1}), "the selection stays");
+		return end ? end.actor : TacticalEntityId{};
+	};
+	const TacticalEntityId first{1, 1}, second{2, 1}, third{3, 1};
+	CHECK(ends(people(80, 80, true, 80)) == first, "a selected merc who stands ends the turn themselves");
+	CHECK(ends(people(15, 80, true, 80)) == first, "just standing is standing");
+	CHECK(ends(people(14, 80, true, 80)) == second && ends(people(0, 80, true, 80)) == second,
+		"with the selected merc down the next one who stands ends it");
+	CHECK(ends(people(14, 14, true, 80)) == third && ends(people(14, 80, false, 80)) == third,
+		"one who is down too, or not here, is passed over");
+	CHECK(ends(people(14, 14, true, 14)) == first, "with nobody standing the selected merc still ends it");
+	CHECK(!ends(people(0, 14, true, 14)).valid(), "a dead merc alone ends nothing");
+	CHECK(!ends(people(14, 80, true, 80, 1)).valid() && !ends(people(14, 80, true, 80, 0, true)).valid() &&
+		!ends(people(14, 80, true, 80), 9).valid(),
+		"not on the enemy's turn, during a shot or with an order under way");
+}
+
+void TestWhyNoOrderGoes()
+{
+	using Refusal = FullEngineCoopClientOrderRefusal;
+	const std::array<TacticalEntityId, 3> assigned{
+		TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{5, 1}};
+	const TacticalEntityId first{1, 1}, second{2, 1};
+	// Every reason belongs to an order the controller drops.
+	const auto why = [&](const FullEngineCoopClientControllerView& view, TacticalEntityId merc, bool needsPoints = false) {
+		const Refusal refusal = FullEngineCoopClientWhyNoOrder(view, merc, needsPoints);
+		FullEngineCoopClientController controller;
+		controller.synchronize(view);
+		CHECK(controller.selectActor(view, merc), "the merc is selected");
+		CHECK(refusal == Refusal::None || !(needsPoints ? controller.moveToGrid(view, 1100, 0) : controller.stop(view)),
+			"an order that goes is not refused in words");
+		return refusal;
+	};
+	const TacticalWorldSnapshot ours = Snapshot(), enemys = Snapshot(true, 1),
+		shot = Snapshot(true, 0, {}, 11, true), enemyShot = Snapshot(true, 1, {}, 11, true),
+		resolving = Snapshot(true, 0, {}, 11, true, TacticalInterruptPhase::Resolving, 44),
+		interrupt = Snapshot(true, 0, {}, 11, false, TacticalInterruptPhase::Active, 44, false, true);
+	CHECK(why(View(ours, assigned), first) == Refusal::None && why(View(ours, assigned), first, true) == Refusal::None,
+		"on the players' turn an order goes");
+	CHECK(why(View(enemys, assigned), first) == Refusal::None && why(View(enemyShot, assigned), first) == Refusal::None &&
+		why(View(ours, assigned, 9), first) == Refusal::None && why(View(shot, assigned, 9), first) == Refusal::None,
+		"the banner and the wait cursor already say it");
+	CHECK(why(View(shot, assigned), first) == Refusal::ShotRunning, "a shot is still under way");
+	CHECK(why(View(resolving, assigned), first) == Refusal::CatchingUp &&
+		why(View(ours, assigned, 0, true), first) == Refusal::CatchingUp &&
+		why(View(ours, assigned, 9, true), first) == Refusal::CatchingUp, "nobody knows yet who may act");
+	CHECK(why(View(interrupt, assigned), first) == Refusal::Unavailable &&
+		why(View(interrupt, assigned), second) == Refusal::None, "only who is in the interrupt may act");
+	auto tired = Actor(1, 1001);
+	tired.actionPoints = 0;
+	const TacticalWorldSnapshot combat = RelativeMoveSnapshot(tired, TacticalWorldDimensions{160, 160});
+	const TacticalWorldSnapshot peace = RelativeMoveSnapshot(tired, TacticalWorldDimensions{160, 160}, 0, true, false, false);
+	CHECK(why(View(combat, assigned), first, true) == Refusal::NoPoints &&
+		why(View(combat, assigned), first) == Refusal::None && why(View(peace, assigned), first, true) == Refusal::None,
+		"a step in combat needs a point; the server counts the rest");
+	tired.life = 0;
+	CHECK(why(View(RelativeMoveSnapshot(tired, TacticalWorldDimensions{160, 160}), assigned), first) == Refusal::Unavailable,
+		"the dead take no orders");
+	CHECK(FullEngineCoopClientWhyNoOrder(View(ours, assigned), {}) == Refusal::None &&
+		FullEngineCoopClientWhyNoOrder({}, first) == Refusal::None, "with nobody selected there is nothing to say");
+	CHECK(FullEngineCoopClientOrderRefusalWords(Refusal::ShotRunning) != nullptr &&
+		FullEngineCoopClientOrderRefusalWords(Refusal::CatchingUp) != nullptr &&
+		FullEngineCoopClientOrderRefusalWords(Refusal::NoPoints) == nullptr &&
+		FullEngineCoopClientOrderRefusalWords(Refusal::Unavailable) == nullptr &&
+		FullEngineCoopClientOrderRefusalWords(Refusal::None) == nullptr, "stock's lines are the Screen's");
+}
+
+// The gun cursor on somebody who is no enemy: the queen is neutral to the game.
+void TestAttackClickOnOtherPeople()
+{
+	using Click = FullEngineCoopClientAttackClick;
+	using Kind = Click::Kind;
+	auto queen = Actor(6, 1300), militia = Actor(7, 1301), roof = Actor(8, 1302);
+	queen.team = roof.team = 4;
+	militia.team = 3;
+	queen.hostileToPlayerTeam = militia.hostileToPlayerTeam = roof.hostileToPlayerTeam = false;
+	roof.level = 1;
+	std::vector<TacticalActorSnapshot> actors{Actor(1, 1001), Actor(2, 1002), queen, militia, roof};
+	TacticalWorldSnapshot snapshot;
+	CHECK(TacticalWorldSnapshot::create(11, TacticalWorldDimensions{160, 160}, TacticalSectorSnapshot{9, 2, 0, true},
+		Turn(0), std::move(actors), snapshot) == TacticalSnapshotCreateError::None, "the crowd is canonical");
+	const TacticalEntityId shooter{1, 1}, nobody{};
+	const auto click = [&](TacticalEntityId hovered, std::int32_t grid, std::int8_t level = 0, bool melee = false) {
+		return ChooseFullEngineCoopClientAttackClick(FullEngineCoopClientPersonMeant(snapshot, hovered, grid, level),
+			shooter, melee, grid, level);
+	};
+	const auto shot = [](const Click& made, std::int32_t grid, std::int8_t level) {
+		return made.kind == Kind::Tile && made.grid == grid && made.level == level;
+	};
+	CHECK(shot(click(queen.id, 1140), 1300, 0), "a shot at a body drawn over another tile goes to where they stand");
+	CHECK(shot(click(nobody, 1300), 1300, 0), "a neutral person on the clicked tile is shot at");
+	CHECK(shot(click(roof.id, 1142), 1302, 1) && shot(click(nobody, 1302), 1302, 0) && shot(click(nobody, 1302, 1), 1302, 1),
+		"somebody on a roof is shot at up there, and is not on the ground below");
+	CHECK(shot(click(nobody, 1400), 1400, 0), "an empty tile is a tile");
+	CHECK(click({2, 1}, 1002).kind == Kind::OwnPeople && click(nobody, 1002).kind == Kind::OwnPeople &&
+		click(militia.id, 1301).kind == Kind::OwnPeople, "not the players' own people, militia included");
+	CHECK(click(shooter, 1001).kind == Kind::Nothing && click(nobody, 1001).kind == Kind::Nothing,
+		"nobody aims at themselves");
+	CHECK(click(queen.id, 1300, 0, true).kind == Kind::OnlyEnemies && click({2, 1}, 1002, 0, true).kind == Kind::OwnPeople &&
+		click(nobody, 1400, 0, true).kind == Kind::Nothing, "a fist or a blade needs an enemy");
+	// What it chooses the controller takes: aim it, then shoot.
+	const std::array<TacticalEntityId, 3> assigned{shooter, TacticalEntityId{2, 1}, TacticalEntityId{9, 1}};
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	const Click atRoof = click(roof.id, 1142);
+	CHECK(controller.beginActionCursor(view, FullEngineCoopClientController::ActionCursor::Fire) &&
+		controller.lockAttackTile(view, atRoof.grid, atRoof.level), "the tile is locked");
+	const FullEngineCoopClientIntentRequest fired = controller.submitFireAtTile(view);
+	const auto* const fire = std::get_if<CoopSession::FireAtTileTacticalIntent>(&fired.payload);
+	CHECK(fired && fire != nullptr && fire->grid == 1302 && fire->level == 1, "and shot at on their level");
+}
+
+void TestWhyNoAidStarts()
+{
+	using Refusal = FullEngineCoopClientAidRefusal;
+	TacticalActorSnapshot medic = Actor(1, 1001), patient = Actor(2, 1002);
+	medic.handMedicalKitPoints = 100;
+	patient.bleeding = 5;
+	CHECK(FullEngineCoopClientWhyNoAid(medic, patient) == Refusal::None &&
+		FullEngineCoopClientWhyNoAid(medic, medic) == Refusal::None, "a free medic with bandages treats");
+	auto other = medic;
+	other.life = 14;
+	CHECK(FullEngineCoopClientWhyNoAid(other, patient) == Refusal::Unavailable, "a medic who is down does not");
+	other = medic;
+	other.handMedicalKitPoints = 0;
+	CHECK(FullEngineCoopClientWhyNoAid(other, patient) == Refusal::NoBandages, "nor one without bandages");
+	other = medic;
+	other.medicalService.providing = true;
+	CHECK(FullEngineCoopClientWhyNoAid(other, patient) == Refusal::MedicBusy, "nor one who treats somebody");
+	other = medic;
+	other.medicalService.receivingCount = 1;
+	CHECK(FullEngineCoopClientWhyNoAid(other, patient) == Refusal::MedicBusy, "or is treated");
+	other = patient;
+	other.medicalService.receivingCount = 1;
+	CHECK(FullEngineCoopClientWhyNoAid(medic, other) == Refusal::PatientBusy, "one medic at a time");
+	other = patient;
+	other.level = 1;
+	CHECK(FullEngineCoopClientWhyNoAid(medic, other) == Refusal::NoWay, "a patient on the roof is out of reach");
+	other = patient;
+	other.team = 3;
+	CHECK(FullEngineCoopClientWhyNoAid(medic, other) == Refusal::NotOurs, "militia is not treated");
+	other = patient;
+	other.hostileToPlayerTeam = true;
+	CHECK(FullEngineCoopClientWhyNoAid(medic, other) == Refusal::NotOurs, "nor an enemy");
+}
+
+void TestItemsThatStay()
+{
+	using Support = CoopSession::CoopInventorySlotSupport;
+	CoopSession::CoopOwnerInventorySnapshot inventory;
+	inventory.slots.resize(3);
+	for (std::uint16_t slot = 0; slot < 3; ++slot) inventory.slots[slot].slot = slot;
+	inventory.slots[1].item = inventory.slots[2].item = 7;
+	inventory.slots[1].support = Support::OrdinarySwappable;
+	inventory.slots[2].support = Support::UnsupportedComplex;
+	CHECK(FullEngineCoopClientItemStays(&inventory, 2) && !FullEngineCoopClientItemStays(&inventory, 0) &&
+		!FullEngineCoopClientItemStays(&inventory, 1) && !FullEngineCoopClientItemStays(&inventory, 3) &&
+		!FullEngineCoopClientItemStays(nullptr, 2), "only an item the server takes no orders for stays");
 }
 
 void TestExactAttackTargetSelectionFailsClosed()
@@ -2839,6 +3030,11 @@ int main()
 	TestAuthoritativeInterruptGatesActionsAndPassesSelectedMerc();
 	TestInterruptSelectsTheMercsOfThisPlayerInTurn();
 	TestRemainingTypedActions();
+	TestEndTurnWithTheSelectedMercDown();
+	TestWhyNoOrderGoes();
+	TestAttackClickOnOtherPeople();
+	TestWhyNoAidStarts();
+	TestItemsThatStay();
 	TestExactAttackTargetSelectionFailsClosed();
 	TestStockActionCursorLocksAimsAndCancels();
 	TestStockDoorClickAndMenu();

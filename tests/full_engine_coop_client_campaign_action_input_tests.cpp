@@ -19,6 +19,7 @@
 #include <Ja2/FullEngineCoopClientTextWrap.h>
 #include <cstring>
 #include <cstdio>
+#include <string>
 
 using namespace CoopSession;
 namespace
@@ -1305,6 +1306,85 @@ void AutoBandageConfirmation()
 		"Esc stops it in exactly that secured sector");
 }
 
+// M and Alt+A do nothing before the sector is won: the player is told so, once
+// per press, and nothing is armed or sent.
+void RefusedBeforeWon()
+{
+	using K = FullEngineCoopClientReturnToMapInput::Key;
+	for (const auto k : {K::Arm, K::ArmBandage})
+		for (const std::uint64_t battle : {std::uint64_t(0), std::uint64_t(77)})
+		{
+			Fixture f; FullEngineCoopClientReturnToMapInput input;
+			f.status.phase = CoopCampaignPhase::Tactical;
+			CHECK(input.refusedBeforeWon(k, f.status), "M and Alt+A in a sector with enemies are answered");
+			CHECK(!input.handle(k, true, false, &f.status, &f.groups, true, false, {}, 0, 0, 0, battle) &&
+				!input.armed() && !input.bandageArmed(), "and arm nothing");
+			CHECK(!input.refusedBeforeWon(k, f.status), "a held key is answered once");
+			(void)input.handle(k, false, true, &f.status, &f.groups, true, false, {}, 0, 0, 0, battle);
+			CHECK(input.refusedBeforeWon(k, f.status), "the next press again");
+			auto won = f.status; won.securedSector = 4;
+			CHECK(!input.refusedBeforeWon(k, won), "a won sector takes the order instead");
+			auto map = f.status; map.phase = CoopCampaignPhase::Strategic;
+			CHECK(!input.refusedBeforeWon(k, map), "the map has its own answers");
+			auto offer = f.status; offer.surrenderOffer = 9;
+			auto notice = f.status; notice.battleNotice = {11, CoopCampaignBattleNoticeKind::Defeated, 9, 1, 0};
+			auto question = f.status; question.npcQuestion = question.gamePaused = true;
+			CHECK(!input.refusedBeforeWon(k, offer) && !input.refusedBeforeWon(k, notice) &&
+				!input.refusedBeforeWon(k, question), "a question that stands takes the key");
+		}
+	Fixture f; const FullEngineCoopClientReturnToMapInput input;
+	f.status.phase = CoopCampaignPhase::Tactical;
+	for (const auto k : {K::None, K::Confirm, K::Cancel, K::ArmExit, K::ArmEdge, K::StopBandage, K::Count})
+		CHECK(!input.refusedBeforeWon(k, f.status), "no other key is answered here");
+}
+
+// What the tactical view says about an order the server turned down.
+void SectorOrderRefusals()
+{
+	using Action = CoopCampaignAction;
+	using Outcome = CoopCampaignActionOutcome;
+	auto text = [](Action action, Outcome outcome, std::uint16_t detail = 0) {
+		CoopCampaignActionResult result;
+		result.request.action = action; result.outcome = outcome; result.nativeDetail = detail;
+		const wchar_t* const words = FullEngineCoopClientSectorOrderRefusalText(result);
+		return words != nullptr ? std::wstring(words) : std::wstring();
+	};
+	for (const auto action : {Action::ReturnToMap, Action::TakeExitGrid, Action::ExitSector, Action::RetreatFromSector,
+			Action::HandOverMerc, Action::AutoBandage})
+	{
+		CHECK(text(action, Outcome::Applied).empty(), "an order that was carried out needs no words");
+		for (const auto outcome : {Outcome::NotReady, Outcome::Unauthorized, Outcome::Stale, Outcome::Unavailable,
+				Outcome::NativeRejected, Outcome::Unsupported, Outcome::Failed})
+			CHECK(!text(action, outcome).empty(), "every refusal has some");
+	}
+	CHECK(text(Action::HandOverMerc, Outcome::NativeRejected, 3) == L"There is no other player in this sector.",
+		"a merc with nobody to take them");
+	CHECK(text(Action::HandOverMerc, Outcome::NativeRejected, 2) == L"That merc cannot be handed over right now.",
+		"or not to be given");
+	CHECK(text(Action::RetreatFromSector, Outcome::NativeRejected, 11) ==
+		L"Bring everyone in the squad who can walk to that edge first." &&
+		text(Action::RetreatFromSector, Outcome::NativeRejected, 5) !=
+		text(Action::RetreatFromSector, Outcome::NativeRejected, 11), "a squad that is not at the edge");
+	for (std::uint16_t detail = 1; detail <= 4; ++detail)
+		CHECK(text(Action::AutoBandage, Outcome::NativeRejected, detail).empty(), "stock's box names those reasons");
+	for (const auto action : {Action::Travel, Action::AcknowledgeBattleNotice, Action::DeclineSurrender,
+			Action::TransferTimeLead, Action::EnterSector})
+		CHECK(text(action, Outcome::NativeRejected).empty(), "other orders are answered in their own place");
+}
+
+void NoSquadWords()
+{
+	CoopCampaignGroups groups;
+	const std::wstring waiting = FullEngineCoopClientNoSquadText(nullptr);
+	CHECK(waiting.find(L"Waiting") == 0 && FullEngineCoopClientNoSquadText(&groups) == waiting,
+		"without the server's list the map waits for it");
+	groups.available = true;
+	CHECK(std::wstring(FullEngineCoopClientNoSquadText(&groups)).find(L"None of your mercs") == 0,
+		"an empty list means nobody is in the country");
+	groups.groupCount = 1;
+	CHECK(FullEngineCoopClientNoSquadText(&groups) == waiting, "with a squad somewhere the map picks one");
+}
+
 void SurrenderConfirmation()
 {
 	using K = FullEngineCoopClientSurrenderInput::Key;
@@ -2345,6 +2425,24 @@ void MapEta()
 	frame.nowMs = 40000;
 	CHECK(!eta.update(frame, none, ask), "and never asks");
 
+	// A squad on the road may be sent back to the sector it left: the server's
+	// route goes through the next sector and home again.
+	const Sector a9{9, 1};
+	frame.end = a9;
+	frame.nowMs = 41000;
+	(void)eta.update(frame, none, ask);
+	frame.nowMs = 41201;
+	CHECK(eta.update(frame, none, ask) && ask.destinationX == 9 && ask.destinationY == 1, "the way back is asked too");
+	eta.asked(13, 5, 5, 41201);
+	auto turned = EtaAnswer(13, a9);
+	turned.request.groupsRevision = 5; turned.groupsRevision = 5;
+	turned.sectors = {}; turned.sectorCount = 3;
+	turned.sectors[0] = {9, 1, 0}; turned.sectors[1] = {10, 1, 25}; turned.sectors[2] = {9, 1, 90};
+	turned.totalMinutes = 115;
+	CHECK(!eta.update(frame, turned, ask) && eta.minutes() == 115 && eta.routeCount() == 3 &&
+		eta.route()[1] == (Sector{10, 1}) && eta.route()[2] == a9,
+		"a squad that turns round has its arrival time and its route");
+
 	// A short visit to a sector before leaving the map: stock's wait does not
 	// run off the map, and finishes at once on the way back.
 	frame.end = b10;
@@ -2381,4 +2479,4 @@ void MapEta()
 		"the plot's end clears the box");
 }
 
-int main() { MapTimeRefused(); MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapTimeRefused(); MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); RefusedBeforeWon(); SectorOrderRefusals(); NoSquadWords(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); return failures ? 1 : 0; }

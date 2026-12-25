@@ -47,6 +47,7 @@
 
 #include "Animation Control.h"
 #include "Animation Data.h"
+#include "Soldier Ani.h"
 #include "Game Clock.h"
 #include "GameContext.h"
 #include "GameSettings.h"
@@ -2720,9 +2721,26 @@ namespace
 		return true;
 	}
 
-	// A stock throw of an exact idle co-op merc's hand grenade or thrown item.
-	TacticalActor* ResolveAuthoritativeThrow(const AuthoritativeThrowCommand& command) noexcept
+	// Stock sets a mortar up on the tile in front of the merc, toward the target
+	// (HandleItem, ITEM_HANDLE_NOROOM).
+	bool RoomForMortar(TacticalActor& soldier, INT32 targetGrid) noexcept
 	{
+		if (!ItemIsMortar(soldier.inventory()[HANDPOS].usItem)) return true;
+		const UINT8 direction = static_cast<UINT8>(GetDirectionFromGridNo(targetGrid, &soldier));
+		const INT32 inFront = NewGridNo(soldier.position().gridNo(), static_cast<UINT16>(DirectionInc(direction)));
+		return OKFallDirection(&soldier, inFront, soldier.position().level(), direction,
+			soldier.animationPlayback().state()) != FALSE;
+	}
+
+	// A stock throw of an exact idle co-op merc's hand grenade or thrown item.
+	TacticalActor* ResolveAuthoritativeThrow(const AuthoritativeThrowCommand& command,
+		DedicatedCoopThrowRefusal* refusal = nullptr) noexcept
+	{
+		const auto refuse = [refusal](DedicatedCoopThrowRefusal why) -> TacticalActor* {
+			if (refusal) *refusal = why;
+			return nullptr;
+		};
+		(void)refuse(DedicatedCoopThrowRefusal::NotNow);
 		if (!IsStructurallyValidAuthoritativeThrowCommand(command) || is_networked || is_client || is_server ||
 			!IsJa2TacticalWorldLoaded() || TileIsOutOfBounds(command.targetGrid))
 			return nullptr;
@@ -2757,8 +2775,12 @@ namespace
 			EnoughAmmo(soldier, FALSE, HANDPOS) != FALSE;
 		if (!tossed && !launched)
 			return nullptr;
+		// Stock looks for the mortar's room before it counts the points.
+		if (!RoomForMortar(*soldier, command.targetGrid)) return refuse(DedicatedCoopThrowRefusal::NoRoom);
 		const INT16 actionPointCost = MinAPsToAttack(soldier, command.targetGrid, TRUE, 0, 0);
-		if (actionPointCost < 0 || EnoughPoints(soldier, actionPointCost, 0, FALSE) == FALSE) return nullptr;
+		if (actionPointCost < 0) return nullptr;
+		if (EnoughPoints(soldier, actionPointCost, 0, FALSE) == FALSE)
+			return refuse(DedicatedCoopThrowRefusal::TooFewPoints);
 		return soldier;
 	}
 
@@ -5767,8 +5789,9 @@ static_assert(HANDLE_DOOR_EXAMINE == 2 && HANDLE_DOOR_LOCKPICK == 3 && HANDLE_DO
 	"the co-op door-action codes are the stock HANDLE_DOOR_* menu codes");
 
 bool PrepareAuthoritativeThrowCommand(TacticalEntityId actor, std::int32_t targetGrid, std::int8_t targetLevel,
-	AuthoritativeThrowCommand& output) noexcept
+	AuthoritativeThrowCommand& output, DedicatedCoopThrowRefusal* refusal) noexcept
 {
+	if (refusal) *refusal = DedicatedCoopThrowRefusal::NotNow;
 	TacticalActor* const live = ResolveLiveCommandActor(actor);
 	const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
 	if (!live || !identity || !live->inventory()[HANDPOS].exists()) return false;
@@ -5779,7 +5802,7 @@ bool PrepareAuthoritativeThrowCommand(TacticalEntityId actor, std::int32_t targe
 	prepared.expectedHandItem = live->inventory()[HANDPOS].usItem;
 	prepared.expectedWorldGeneration = identity.worldGeneration;
 	prepared.expectedTurnSerial = identity.serial;
-	if (ResolveAuthoritativeThrow(prepared) != live) return false;
+	if (ResolveAuthoritativeThrow(prepared, refusal) != live) return false;
 	output = prepared;
 	return true;
 }

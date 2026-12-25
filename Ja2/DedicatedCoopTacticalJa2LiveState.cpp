@@ -300,9 +300,11 @@ bool DedicatedCoopTacticalJa2LiveState::prepareThrow(
 	TacticalEntityId actor,
 	std::int32_t targetGrid,
 	std::int8_t targetLevel,
-	AuthoritativeThrowCommand& command) const noexcept
+	AuthoritativeThrowCommand& command,
+	DedicatedCoopThrowRefusal& refusal) const noexcept
 {
-	return onMainThread() && PrepareAuthoritativeThrowCommand(actor, targetGrid, targetLevel, command);
+	refusal = DedicatedCoopThrowRefusal::NotNow;
+	return onMainThread() && PrepareAuthoritativeThrowCommand(actor, targetGrid, targetLevel, command, &refusal);
 }
 
 bool DedicatedCoopTacticalJa2LiveState::prepareAttachItem(

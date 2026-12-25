@@ -103,6 +103,10 @@ constexpr bool IsValidTacticalEventPolicy(
 // the last two apart (Handle UI.cpp, UIHandleSoldierStanceChange).
 enum class DedicatedCoopStanceAnswer : std::uint8_t { Allowed, NotNow, NotHere, TooFewPoints };
 
+// Why a player's merc may not throw or launch at a tile: stock tells the last two
+// apart (Handle Items.cpp, HandleItem).
+enum class DedicatedCoopThrowRefusal : std::uint8_t { NotNow, TooFewPoints, NoRoom };
+
 // Whether a player's merc may walk to a door, a crate or loot it cannot stand
 // on, and if not, whether only the points are missing.
 enum class DedicatedCoopApproach : std::uint8_t { Ready, TooFewPoints, Refused };
