@@ -11653,9 +11653,10 @@ require_ordered_fragments(coop_turn_banner_screen
 
 # 10.2: a native message box on the dedicated server gets the answer of an
 # explicit table of stock callbacks (set as the box's handled value, as the
-# stock buttons do; ExitMsgBox then runs the callback), or fails the run by
-# name. What an NPC asks is declined, except that Sergeant Krott is spared; both
-# give the players a line. The lie to the queen is never answered automatically.
+# stock buttons do; ExitMsgBox then runs the callback). What an NPC asks goes to
+# the players, or is declined with a line for them. A box the table does not know
+# gets the answer that agrees to nothing, is named in the log and told to the
+# players; only one that keeps coming back fails the run by name.
 file(READ "${SOURCE_ROOT}/Ja2/MessageBoxScreen.cpp" coop_native_prompt_box_source)
 require_ordered_fragments(coop_native_prompt_box_source
   "A dedicated co-op message box must be answered from the co-op table or named and failed"
@@ -11669,16 +11670,22 @@ require_ordered_fragments(coop_native_prompt_box_source
   "[dedicated] native dialog requires handling: screen=%u; flags=%u; text=%.512ls")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopNativePrompt.cpp" coop_native_prompt_table_source)
 require_ordered_fragments(coop_native_prompt_table_source
-  "The co-op native prompt table must answer only the known stock callbacks"
+  "The co-op native prompt table must ask, answer or decline every stock box in words"
   "bool AskedNpcRequestor(UINT16 type) noexcept"
   "case NPC_ACTION_KROTT_REQUESTOR:"
   "return true;"
   "bool DeclinedNpcRequestor(UINT16 type) noexcept"
   "case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:"
+  "case NPC_ACTION_PROMPT_PLAYER_TO_LIE:"
   "return true;"
-  "void TellPlayersDeclined(const CHAR16* question) noexcept"
+  "void TellPlayersDeclined(const CHAR16* question, bool somebodyAsks) noexcept"
   "ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,"
   "void TellPlayersNotice(const CHAR16* text) noexcept"
+  "INT8 AnswerUnknownBox(UINT32 flags, const CHAR16* text) noexcept"
+  "TellPlayersDeclined(words, false);"
+  "return MSG_BOX_RETURN_NO;"
+  "return ChoseNothing;"
+  "bool KeepsComingBack(MSGBOX_CALLBACK callback, UINT32 flags) noexcept"
   "bool AskPlayers(const CHAR16* text) noexcept"
   "(void)HoldDedicatedCoopNpcQuestionPause();"
   "if (question != asked.question) return Result::StaleQuestion;"
@@ -11702,14 +11709,31 @@ require_ordered_fragments(coop_native_prompt_table_source
   "DeclinedNpcRequestor(gusDialogueMessageBoxType)"
   "answer = MSG_BOX_RETURN_NO;"
   "TellPlayersDeclined("
+  "if (answer == 0 && !KeepsComingBack(callback, flags))"
+  "answer = AnswerUnknownBox(flags, text);"
   "[dedicated] native prompt answered %s (%s): %.200ls"
-  "has no co-op answer")
-string(FIND "${coop_native_prompt_table_source}" "NPC_ACTION_PROMPT_PLAYER_TO_LIE"
-  coop_native_prompt_lie_position)
-if(NOT coop_native_prompt_lie_position EQUAL -1)
-  message(FATAL_ERROR
-    "The lie to the queen must not get an automatic co-op answer")
-endif()
+  "keeps coming back"
+  "bool RefuseDedicatedCoopScreen(UINT32 screen) noexcept"
+  "if (!options.enabled || options.mode != DedicatedServerMode::Coop) return false;"
+  "case SHOPKEEPER_SCREEN:"
+  "Trading is not possible in co-op yet."
+  "case SEX_SCREEN:")
+# A stock screen only a person could leave must not open on the co-op server.
+file(READ "${SOURCE_ROOT}/Ja2/gameloop.cpp" coop_refused_screen_loop_source)
+require_ordered_fragments(coop_refused_screen_loop_source
+  "The co-op server must refuse a stock screen nobody can leave before it is requested"
+  "void SetPendingNewScreen( UINT32 uiNewScreen )"
+  "if ( RefuseDedicatedCoopScreen( uiNewScreen ) ) return;"
+  "RequestScreenTransition(uiNewScreen);")
+file(READ "${SOURCE_ROOT}/Ja2/gamescreen.cpp" coop_refused_screen_leave_source)
+require_ordered_fragments(coop_refused_screen_leave_source
+  "The co-op server must refuse a stock screen nobody can leave before the sector is left for it"
+  "void LeaveTacticalScreen( UINT32 uiNewScreen )"
+  "if ( RefuseDedicatedCoopScreen( uiNewScreen ) ) return;"
+  "guiTacticalLeaveScreen = TRUE;"
+  "void InternalLeaveTacticalScreen( UINT32 uiNewScreen )"
+  "if ( RefuseDedicatedCoopScreen( uiNewScreen ) ) return;"
+  "CheckAndHandleUnloadingOfCurrentWorld();")
 # Creatures attack a held town while nobody has the sector open: stock's battle
 # screens would lock the co-op campaign for good, so whoever is there beats them off.
 file(READ "${SOURCE_ROOT}/Strategic/Creature Spreading.cpp" coop_creature_attack_source)
@@ -11725,7 +11749,7 @@ require_ordered_fragments(coop_creature_attack_source
   "LockPauseState( 2 );")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_native_prompt_runtime_source)
 require_ordered_fragments(coop_native_prompt_runtime_source
-  "The dedicated runtime must fail by name on a native prompt without a co-op answer"
+  "The dedicated runtime must fail by name on a native prompt that keeps coming back"
   "#include \"DedicatedCoopNativePrompt.h\""
   "if (const char* failure = DedicatedCoopNativePromptFailure())"
   "impl_->fail(DedicatedCoopRuntimeError::InvalidState, \"campaign.native-prompt\", failure);")

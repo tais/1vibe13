@@ -4952,11 +4952,19 @@ Installed evidence:
     boxing. This is a stopgap until the conversation carries yes/no answers
     (10.9). Until then the hospital cannot be used in co-op, but it no longer
     stalls the campaign.
-- The lie prompt and any unknown box are not answered (Krott's and Daryl's
-  were not either until 2026-12-22; see "The server stopped when Sergeant
-  Krott or Daryl asked" below). The server logs "native dialog requires
-  handling" and the runtime fails by name: `campaign.native-prompt ... has no
-  co-op answer`. A box dropped because another is open is also named.
+- Since 2026-12-25 no box stops the server any more. One that is not in the
+  table (and the queen's "yes, no or lie") gets the answer that agrees to
+  nothing: NO, stock's Escape for a menu of buttons, OK for a notice. Both
+  players read its words with "Not possible in co-op yet", and the log says
+  "native dialog requires handling: no co-op answer of its own; flags=...", so
+  that it can get a proper one; the installed checks fail on that line. Only a box that comes back 100 times while the
+  campaign's clock stands still fails the run by name (`campaign.native-prompt
+  ... keeps coming back`). A box dropped because another is open is also named.
+- Stock screens only a person could leave do not open on the server
+  (`RefuseDedicatedCoopScreen`): a dealer's shop ("Trading is not possible in
+  co-op yet."), the brothel's scene (its time passes), a script's picture, the
+  options and the save screen. Before, a talk that ended in the shop left the
+  server there for good.
 - Answered boxes log "[dedicated] native prompt answered OK|YES|NO (kind):
   text", so a playtest log shows every decision the server took.
 
