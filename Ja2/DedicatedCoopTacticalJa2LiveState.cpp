@@ -27,6 +27,7 @@
 #include "TacticalActor.h"
 #include "TacticalActorAnimationTransitions.h"
 #include "TacticalActorMobility.h"
+#include "TacticalActorRobotics.h"
 #include "TacticalActorRouteExecution.h"
 #include "TacticalActorStateFlags.h"
 
@@ -64,7 +65,9 @@ DedicatedCoopTacticalActorState InspectJa2Actor(
 			actor->assignment().current() < ON_DUTY,
 			(flags & SOLDIER_VEHICLE) != 0,
 			(flags & SOLDIER_DRIVER) != 0,
-			(flags & SOLDIER_PASSENGER) != 0);
+			(flags & SOLDIER_PASSENGER) != 0) &&
+		// The robot does nothing without somebody at its remote control (Handle UI.cpp).
+		((flags & SOLDIER_ROBOT) == 0 || TacticalActorRobotics::canBeControlled(*actor));
 	state.interruptActionEligible =
 		IsJa2TacticalInterruptActorEligible(actorId);
 	return state;

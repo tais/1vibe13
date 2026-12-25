@@ -1,6 +1,9 @@
 #ifndef _DISPLAY_COVER__H_
 #define _DISPLAY_COVER__H_
 
+#include "types.h"
+#include <vector>
+
 void DisplayRangeToTarget( TacticalActor *pSoldier, INT32 sTargetGridNo );
 void DisplayCover( BOOLEAN forceUpdate = FALSE);
 
@@ -99,5 +102,32 @@ void ToggleHostileTrapsView();
 void ToggleTraitRangeView(BOOLEAN fOn = TRUE);
 void SetTraitToDisplay( UINT32 aTrait );
 void SetGridNoForTraitDisplay( INT32 sGridNo );
+
+// ----------------------------- the same for somebody else's screen ----------------------------------------
+// A co-op server has no screen: it finds out what these displays show for a merc, and the
+// player's client puts the colours on its own map.
+
+struct OVERLAY_TILE
+{
+	INT32	sGridNo;
+	BOOLEAN	fRoof;
+	INT8	bOverlayType;
+};
+
+// 1 to 5 for SPECIALTILE_COVER_1 to SPECIALTILE_COVER_5.
+UINT8 OverlayColour( INT8 bOverlayType );
+
+// Traps, tracks and the building plan, on the ground and on the roofs.
+void CollectOverlayTiles( TacticalActor* pSoldier, COVER_DRAW_MODE ubMode, std::vector<OVERLAY_TILE>& tiles );
+// Every tile and roof within sRange of the merc, for the two views of cover, and their cover:
+// from uiFirst on, for as long as fGoOn says. Returns the first one that is not done.
+void CollectCoverTiles( TacticalActor* pSoldier, INT16 sRange, std::vector<OVERLAY_TILE>& tiles );
+size_t CalculateCoverOfTiles( TacticalActor* pSoldier, COVER_DRAW_MODE ubMode, std::vector<OVERLAY_TILE>& tiles, size_t uiFirst, BOOLEAN ( *fGoOn )() );
+
+// One coloured tile on this machine's own map, and off again.
+void PutOverlayTile( INT32 sGridNo, UINT8 ubColour, BOOLEAN fRoof );
+void TakeOverlayTile( INT32 sGridNo, UINT8 ubColour, BOOLEAN fRoof );
+// Whether the player looks at the roof of this tile rather than at its floor.
+BOOLEAN IsTheRoofVisible( const INT32& sGridNo );
 
 #endif

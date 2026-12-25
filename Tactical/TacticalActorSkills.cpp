@@ -770,6 +770,15 @@ const wchar_t* TacticalActorSkills::description(
 	std::int32_t skill,
 	std::int32_t targetGridNo)
 {
+	return explanation(
+		skill,
+		canUse(actor, skill, true, targetGridNo));
+}
+
+const wchar_t* TacticalActorSkills::explanation(
+	std::int32_t skill,
+	bool usable)
+{
 	static thread_local std::wstring descriptionText;
 
 	if (skill < SKILLS_FIRST || skill >= SKILLS_MAX)
@@ -778,7 +787,7 @@ const wchar_t* TacticalActorSkills::description(
 		return descriptionText.c_str();
 	}
 
-	if (canUse(actor, skill, true, targetGridNo))
+	if (usable)
 	{
 		const auto* const description =
 			pTraitSkillsMenuDescStrings[skill];

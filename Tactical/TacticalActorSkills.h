@@ -71,4 +71,9 @@ namespace TacticalActorSkills
 		TacticalActor& actor,
 		std::int32_t skill,
 		std::int32_t targetGridNo = -1);
+	// The same words when somebody else has already found out whether it can be used:
+	// the co-op client shows what its server says.
+	[[nodiscard]] const wchar_t* explanation(
+		std::int32_t skill,
+		bool usable);
 }
