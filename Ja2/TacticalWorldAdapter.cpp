@@ -281,13 +281,15 @@ TacticalWorldCaptureResult Ja2TacticalWorldAdapter::capture(
 					GetMapElement(grid).pStructureHead;
 				 structure != nullptr; structure = structure->pNext)
 			{
+				const bool wallSwitch = IsWorkingSwitch(structure) != FALSE;
 				if (containerScratch_.size() < maximumDoors_ && structure->usStructureID != 0 &&
-					structure->sGridNo == grid && IsWorkingContainer(structure) &&
+					structure->sGridNo == grid && (wallSwitch || IsWorkingContainer(structure)) &&
 					IsContainerVisibleToPlayerTeam(*structure))
 				{
 					TacticalDoorSnapshot container{grid, structure->usStructureID,
-						(structure->fFlags & STRUCTURE_OPEN) != 0, true};
-					if (container.open) container.contents = CaptureCoopContainerContents(grid);
+						(structure->fFlags & STRUCTURE_OPEN) != 0, !wallSwitch};
+					container.wallSwitch = wallSwitch;
+					if (container.open && !wallSwitch) container.contents = CaptureCoopContainerContents(grid);
 					containerScratch_.push_back(container);
 					continue;
 				}
@@ -311,7 +313,7 @@ TacticalWorldCaptureResult Ja2TacticalWorldAdapter::capture(
 					(structure->fFlags & STRUCTURE_OPEN) != 0});
 			}
 		}
-		// The crates take the room the doors leave. A tile names one thing.
+		// The crates and switches take the room the doors leave. A tile names one thing.
 		const auto doorsEnd = static_cast<std::ptrdiff_t>(doorScratch_.size());
 		const auto byGrid = [](const TacticalDoorSnapshot& left, const TacticalDoorSnapshot& right) noexcept {
 			return left.baseGrid < right.baseGrid;

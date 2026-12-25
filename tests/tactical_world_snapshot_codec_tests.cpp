@@ -843,8 +843,9 @@ int main()
 	changed[622] = changed[615];
 	RejectsInvalid(changed, "duplicate door base grid is rejected");
 	changed = encoded;
-	// The state byte: open, a container, and what the team sees in it.
-	for (const std::uint8_t state : {4, 5, 6, 10, 15, 16, 128, 255})
+	// The state byte: open, a container, what the team sees in it, and a switch,
+	// which is no container and holds nothing.
+	for (const std::uint8_t state : {4, 5, 6, 10, 15, 18, 20, 32, 128, 255})
 	{
 		changed[618] = state;
 		RejectsInvalid(changed, "a door state that cannot be is rejected");
@@ -860,6 +861,17 @@ int main()
 			static_cast<unsigned>(crate.doors()[0].contents) == state >> 2 &&
 			EncodeTacticalWorldSnapshot(crate, again) == TacticalWorldSnapshotEncodeResult::Success && again == changed,
 			"a crate, closed or open, empty or not, is carried as it is");
+	}
+	for (const std::uint8_t state : {16, 17})
+	{
+		changed[618] = state;
+		TacticalWorldSnapshot lever;
+		std::vector<std::uint8_t> again;
+		Check(DecodeTacticalWorldSnapshot(changed, lever) ==
+				TacticalWorldSnapshotDecodeResult::Success && lever.doors()[0].wallSwitch &&
+			lever.doors()[0].furniture() && !lever.doors()[0].container && lever.doors()[0].open == (state == 17) &&
+			EncodeTacticalWorldSnapshot(lever, again) == TacticalWorldSnapshotEncodeResult::Success && again == changed,
+			"so is a switch on a wall, up or down");
 	}
 	changed = encoded;
 	changed[450] = changed[451] = 0xff;

@@ -2607,7 +2607,7 @@ namespace
 			 TacticalActorRouteExecution::restsInStride(soldier));
 	}
 
-	// A door, or a crate, locker or cupboard: the same order opens both.
+	// A door, a crate, locker or cupboard, or a switch on a wall: the same order opens all.
 	bool ResolveAuthoritativeDoorOpenClose(
 		const AuthoritativeDoorOpenCloseCommand& command,
 		TacticalActor*& soldier,
@@ -2649,12 +2649,13 @@ namespace
 		STRUCTURE* const resolvedStructure =
 			ResolveLiveWorldObject(command.object);
 		const bool container = IsWorkingContainer(resolvedStructure) != FALSE;
+		const bool wallSwitch = IsWorkingSwitch(resolvedStructure) != FALSE;
 		if (!resolvedStructure ||
 			FindBaseStructure(resolvedStructure) != resolvedStructure ||
 			resolvedStructure->sGridNo != command.object.grid ||
 			(resolvedStructure->fFlags & STRUCTURE_BASE_TILE) == 0 ||
-			(!container && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0) ||
-			(resolvedStructure->fFlags & STRUCTURE_SWITCH) != 0 ||
+			(!container && !wallSwitch && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0) ||
+			(!wallSwitch && (resolvedStructure->fFlags & STRUCTURE_SWITCH) != 0) ||
 			resolvedStructure->sCubeOffset != STRUCTURE_ON_GROUND ||
 			!resolvedStructure->pDBStructureRef ||
 			!resolvedStructure->pDBStructureRef->pDBStructure ||
@@ -2672,7 +2673,7 @@ namespace
 			return false;
 		// Only a door has a door status. Stock springs a trap only while the lock is
 		// locked, so an unlocked door or crate opens like any other.
-		if (const DOOR_STATUS* status = container ? nullptr :
+		if (const DOOR_STATUS* status = container || wallSwitch ? nullptr :
 			GetDoorStatus(command.object.grid))
 		{
 			const bool open =
@@ -2686,7 +2687,7 @@ namespace
 		{
 			if (door->fLocked) return false;
 		}
-		if (container ? !IsContainerVisibleToPlayerTeam(*resolvedStructure) :
+		if (container || wallSwitch ? !IsContainerVisibleToPlayerTeam(*resolvedStructure) :
 			!IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid))
 			return false;
 		// Stock takes what shows in an open container; only an empty one closes.
@@ -4665,7 +4666,7 @@ namespace
 				// committed.
 				const UINT8 doorNoise =
 					DoorOpeningNoise(soldier, value.object.grid);
-				const bool container = IsWorkingContainer(structure) != FALSE;
+				const bool container = IsWorkingContainer(structure) || IsWorkingSwitch(structure);
 				const ImmediateDoorOpenCloseResult changed = container ?
 					TryHandleContainerOpenCloseImmediately(
 						*soldier, value.object.grid,
@@ -6142,7 +6143,8 @@ DedicatedCoopApproach PrepareDedicatedCoopDoorApproach(
 	STRUCTURE* const liveStructure = ResolveLiveWorldObject(object);
 	if (!liveActor || !liveStructure || ((liveStructure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen ||
 		((liveStructure->fFlags & STRUCTURE_ANYDOOR) == 0 &&
-			!(IsWorkingContainer(liveStructure) && IsContainerVisibleToPlayerTeam(*liveStructure))))
+			!((IsWorkingContainer(liveStructure) || IsWorkingSwitch(liveStructure)) &&
+				IsContainerVisibleToPlayerTeam(*liveStructure))))
 		return DedicatedCoopApproach::Refused;
 	UINT8 direction = 0;
 	INT32 walk = 0;

@@ -210,11 +210,35 @@ ImmediateDoorOpenCloseResult TryHandleDoorOpenCloseImmediately(
 	return ImmediateDoorOpenCloseResult::Applied;
 }
 
+namespace
+{
+// Stock's rule for the mouse on a switch (Interactive Tiles.cpp, RefineLogicOnStruct).
+bool RoofHidesSwitch(const STRUCTURE& wallSwitch) noexcept
+{
+	INT32 inFront = NOWHERE;
+	switch (wallSwitch.pDBStructureRef->pDBStructure->ubWallOrientation)
+	{
+		case OUTSIDE_TOP_LEFT:
+		case INSIDE_TOP_LEFT:
+			inFront = NewGridNo(wallSwitch.sGridNo, DirectionInc(SOUTH));
+			break;
+		case OUTSIDE_TOP_RIGHT:
+		case INSIDE_TOP_RIGHT:
+			inFront = NewGridNo(wallSwitch.sGridNo, DirectionInc(EAST));
+			break;
+		default:
+			break;
+	}
+	return !TileIsOutOfBounds(inFront) && IsRoofVisible2(inFront);
+}
+}
+
 bool IsContainerVisibleToPlayerTeam(const STRUCTURE& container) noexcept
 {
 	const LEVELNODE* const node = FindLevelNodeBasedOnStructure(
 		container.sGridNo, const_cast<STRUCTURE*>(&container));
-	return node != nullptr && (gfBasement || !IsRoofVisible(container.sGridNo)) &&
+	return node != nullptr && (gfBasement ||
+		!(IsWorkingSwitch(&container) ? RoofHidesSwitch(container) : IsRoofVisible(container.sGridNo) != FALSE)) &&
 		IsHiddenStructureVisible(container.sGridNo, node->usIndex);
 }
 
@@ -231,7 +255,8 @@ ImmediateDoorOpenCloseResult TryHandleContainerOpenCloseImmediately(
 		return ImmediateDoorOpenCloseResult::Rejected;
 	STRUCTURE* const structure =
 		FindStructureByID(baseGrid, expectedStructureId);
-	if (!IsWorkingContainer(structure) || structure->sGridNo != baseGrid ||
+	const bool wallSwitch = IsWorkingSwitch(structure) != FALSE;
+	if ((!wallSwitch && !IsWorkingContainer(structure)) || structure->sGridNo != baseGrid ||
 		((structure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen)
 		return ImmediateDoorOpenCloseResult::Rejected;
 	const LEVELNODE* const node =
@@ -244,7 +269,7 @@ ImmediateDoorOpenCloseResult TryHandleContainerOpenCloseImmediately(
 	{
 		HandleStructChangeFromGridNo(&actor, baseGrid);
 		STRUCTURE* const base = FindStructure(baseGrid, STRUCTURE_OPENABLE);
-		if (IsWorkingContainer(base) &&
+		if ((wallSwitch ? IsWorkingSwitch(base) : IsWorkingContainer(base)) &&
 			((base->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen)
 		{
 			resultingBase = base;

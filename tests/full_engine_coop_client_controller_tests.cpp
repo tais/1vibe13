@@ -1393,6 +1393,22 @@ void TestWheelStepsAimWithinTheShot()
 void TestStockDoorClickAndMenu()
 {
 	using Cursor = FullEngineCoopClientController::ActionCursor;
+	{
+		// A switch on a wall is clicked like a door, and no door selection names it.
+		TacticalDoorSnapshot lever{1000, 41, true};
+		lever.wallSwitch = true;
+		const TacticalWorldSnapshot world = Snapshot(true, 0, {lever, TacticalDoorSnapshot{1001, 42, true}});
+		const std::array<TacticalEntityId, 3> team{TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{3, 1}};
+		const FullEngineCoopClientControllerView seen = View(world, team);
+		FullEngineCoopClientController hand;
+		hand.synchronize(seen);
+		const FullEngineCoopClientIntentRequest thrown = hand.clickDoor(seen, 1000);
+		const auto* const order = std::get_if<CoopSession::DoorOpenCloseTacticalIntent>(&thrown.payload);
+		CHECK(hand.doorUsable(seen, 1000) && thrown && order && order->baseGrid == 1000 && order->structureId == 41 &&
+			!order->desiredOpen, "a click on a thrown switch asks to throw it back");
+		CHECK(hand.beginDoorSelection(seen) && hand.selectedDoorBaseGrid() == 1001 && hand.selectNextDoor(seen) &&
+			hand.selectedDoorBaseGrid() == 1001, "and no key steps to a switch");
+	}
 	const TacticalWorldSnapshot snapshot = Snapshot(true, 0, {
 		TacticalDoorSnapshot{1000, 41, false},
 		TacticalDoorSnapshot{1001, 42, true},

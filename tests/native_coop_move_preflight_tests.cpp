@@ -29,6 +29,8 @@
 #include "opplist.h"
 #include "Keys.h"
 #include "Interactive Tiles.h"
+#include "Explosion Control.h"
+#include "World Items.h"
 #include "Render Fun.h"
 #include "TacticalActorVisibility.h"
 #include "Interface.h"
@@ -1315,14 +1317,14 @@ int main()
 		DB_STRUCTURE definitions[2]{}; DB_STRUCTURE_REF references[2]{}; DB_STRUCTURE_TILE tile{}, eastOfIt{};
 		eastOfIt.sPosRelToBase = eastOfIt.bXPosRelToBase = 1;
 		DB_STRUCTURE_TILE* tiles[] = {&tile, &eastOfIt}; LEVELNODE node{};
-		const auto build = [&](UINT32 kind, bool partnerOpens, UINT8 wide = 1) {
+		const auto build = [&](UINT32 kind, bool partnerOpens, UINT8 wide = 1, UINT8 wall = NO_ORIENTATION) {
 			if (node.pStructureData) CHECK(DeleteStructureFromWorld(node.pStructureData), "the last crate goes");
 			node = LEVELNODE{};
 			for (int open = 0; open < 2; ++open)
 			{
 				definitions[open] = DB_STRUCTURE{};
 				definitions[open].ubHitPoints = 100; definitions[open].ubNumberOfTiles = wide;
-				definitions[open].fFlags = kind;
+				definitions[open].fFlags = kind; definitions[open].ubWallOrientation = wall;
 				definitions[open].bPartnerDelta = open ? -1 : 1;
 				references[open].pDBStructure = &definitions[open]; references[open].ppTile = tiles;
 			}
@@ -1557,6 +1559,65 @@ int main()
 				found == (TacticalDoorSnapshot{crate, node.pStructureData->usStructureID, true, true}),
 				"the players see it open");
 			GetMapElement(crate).uiFlags &= ~MAPELEMENT_REVEALED;
+
+			// A switch hangs on the far side of its wall: the merc works it from the
+			// tile in front, both ways, and each time all that listens to it goes off.
+			constexpr UINT32 Switch = STRUCTURE_OPENABLE | STRUCTURE_SWITCH | STRUCTURE_TRANSPARENT | STRUCTURE_ON_LEFT_WALL;
+			build(Switch, true, 1, INSIDE_TOP_LEFT);
+			stand(south);
+			STRUCTURE roofInFront{};
+			roofInFront.fFlags = STRUCTURE_NORMAL_ROOF; roofInFront.sGridNo = south; roofInFront.usStructureID = 901;
+			STRUCTURE* const frontBefore = GetMapElement(south).pStructureHead;
+			GetMapElement(south).pStructureHead = &roofInFront;
+			CHECK(!prepared(true) && projected(found) == 0, "a switch in a room nobody has looked into is hidden");
+			GetMapElement(south).uiFlags |= MAPELEMENT_REVEALED;
+			TacticalDoorSnapshot lever{crate, node.pStructureData->usStructureID};
+			lever.wallSwitch = true;
+			CHECK(prepared(true) && projected(found) == 1 && found == lever && lever.valid() && lever.furniture() && !lever.container,
+				"once the room is seen the players see it, and that it is a switch");
+			GetMapElement(south).pStructureHead = frontBefore;
+			GetMapElement(south).uiFlags &= ~MAPELEMENT_REVEALED;
+			stand(crate);
+			CHECK(!prepared(true), "nobody works it from its own tile");
+			stand(NewGridNo(crate, DirectionInc(NORTH)));
+			CHECK(!prepared(true), "nor from behind the wall");
+			stand(south + 3 * WORLD_COLS);
+			CHECK(PrepareDedicatedCoopDoorApproach(id, thing(), true, walk) == DedicatedCoopApproach::Ready &&
+				walk.destinationGrid == south, "a click from afar walks the merc in front of it");
+			stand(south);
+			{
+				const auto itemsRead = gMAXITEMS_READ;
+				gMAXITEMS_READ = ACTION_ITEM + 1;
+				const auto flags = gTacticalStatus.uiFlags;
+				const auto itemsBefore = gWorldItems;
+				WORLDBOMB* const bombsBefore = gWorldBombs; const UINT32 bombCount = guiNumWorldBombs;
+				gWorldItems.clear(); gWorldItems.resize(2);
+				WORLDBOMB bombs[2]{};
+				for (int index = 0; index < 2; ++index)
+				{
+					bombs[index].fExists = TRUE; bombs[index].iItemIndex = index;
+					gWorldItems[index].fExists = TRUE; gWorldItems[index].sGridNo = index ? crate + 5 : crate;
+					CHECK(CreateItem(index ? ACTION_ITEM : SWITCH, 100, &gWorldItems[index].object), "the switch and what listens to it");
+					auto& misc = gWorldItems[index].object[0]->data.misc;
+					misc.bDetonatorType = index ? BOMB_REMOTE : BOMB_SWITCH;
+					misc.bFrequency = FIRST_MAP_PLACED_FREQUENCY + 1;
+				}
+				gWorldBombs = bombs; guiNumWorldBombs = 2;
+				CHECK(!gfExplosionQueueActive && prepared(true) && command.expectedActionPointCost == 3 && applied() && isOpen() &&
+					node.usIndex == 41 && actor.actionPoints().current() == 37 && gfExplosionQueueActive &&
+					gubElementsOnExplosionQueue == 1, "the merc throws the switch, and what listens to it goes off");
+				gubElementsOnExplosionQueue = 0; gfExplosionQueueActive = FALSE; gTacticalStatus.uiFlags = flags;
+				CHECK(prepared(false) && applied() && !isOpen() && node.usIndex == 40 && gubElementsOnExplosionQueue == 1,
+					"thrown back it does so again, as in stock");
+				gubElementsOnExplosionQueue = 0; gfExplosionQueueActive = FALSE; gTacticalStatus.uiFlags = flags;
+				gWorldItems = itemsBefore; gWorldBombs = bombsBefore; guiNumWorldBombs = bombCount;
+				gMAXITEMS_READ = itemsRead;
+				AuthoritativeDoorActionCommand action;
+				DOOR lock{}; lock.sGridNo = crate; lock.fLocked = TRUE;
+				AddDoorInfoToTable(&lock);
+				CHECK(!PrepareAuthoritativeDoorActionCommand(id, thing(), HANDLE_DOOR_FORCE, action), "a switch has no door menu");
+				TrashDoorTable();
+			}
 			std::snprintf(gzLastLoadedFile, sizeof(gzLastLoadedFile), "%s", asset.c_str());
 			blocker.roster().active() = blockerBefore;
 		}

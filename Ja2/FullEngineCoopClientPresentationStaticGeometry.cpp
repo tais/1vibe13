@@ -672,19 +672,19 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors(
 	for (const TacticalDoorSnapshot& door : doors)
 	{
 		if (TileIsOutOfBounds(door.baseGrid)) continue;
-		STRUCTURE* piece = FindStructure(door.baseGrid, door.container ? STRUCTURE_OPENABLE : STRUCTURE_ANYDOOR);
-		if (door.container ? !IsWorkingContainer(piece) :
+		STRUCTURE* piece = FindStructure(door.baseGrid, door.furniture() ? STRUCTURE_OPENABLE : STRUCTURE_ANYDOOR);
+		if (door.container ? !IsWorkingContainer(piece) : door.wallSwitch ? !IsWorkingSwitch(piece) :
 			piece == nullptr || FindBaseStructure(piece) != piece || piece->pDBStructureRef == nullptr ||
 			piece->pDBStructureRef->pDBStructure == nullptr) continue;
 		if (((piece->fFlags & STRUCTURE_OPEN) != 0) != door.open)
 		{
-			if (!door.container && piece->pDBStructureRef->pDBStructure->bPartnerDelta == NO_PARTNER_STRUCTURE) continue;
+			if (!door.furniture() && piece->pDBStructureRef->pDBStructure->bPartnerDelta == NO_PARTNER_STRUCTURE) continue;
 			piece = SwapStructureForPartnerForStaticPresentation(door.baseGrid, piece);
 			if (piece == nullptr) return Result::LayerInsertionFailure;
 			SetRenderFlags(RENDER_FLAG_FULL);
 		}
-		// The change above gives a crate its other picture, but not a door.
-		LEVELNODE* const node = door.container ? nullptr : FindLevelNodeBasedOnStructure(door.baseGrid, piece);
+		// The change above gives a crate or switch its other picture, but not a door.
+		LEVELNODE* const node = door.furniture() ? nullptr : FindLevelNodeBasedOnStructure(door.baseGrid, piece);
 		if (node == nullptr || DoorPicture(node->usIndex, door.open) == node->usIndex) continue;
 		node->usIndex = DoorPicture(node->usIndex, door.open);
 		SetRenderFlags(RENDER_FLAG_FULL);

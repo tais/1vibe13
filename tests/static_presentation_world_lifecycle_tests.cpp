@@ -509,6 +509,17 @@ void TestProductionStaticGeometryReplay()
 				"opened by the authority it shows open, and a crate this map does not have is left out");
 			Check(shows({{grid, 8, false, true}}) == 40 && (box->pStructureData->fFlags & STRUCTURE_OPEN) == 0,
 				"and closed again");
+			// A switch on a wall is thrown the same way.
+			TacticalDoorSnapshot lever{grid, 9, true};
+			lever.wallSwitch = true;
+			Check(shows({lever}) == 40, "a switch is not looked for in a crate");
+			for (DB_STRUCTURE& definition : definitions)
+				definition.fFlags = (definition.fFlags & ~STRUCTURE_GENERIC) | STRUCTURE_SWITCH | STRUCTURE_ON_LEFT_WALL;
+			box->pStructureData->fFlags = (box->pStructureData->fFlags & ~STRUCTURE_GENERIC) | STRUCTURE_SWITCH | STRUCTURE_ON_LEFT_WALL;
+			Check(shows({{grid, 9, true, true}}) == 40 && shows({lever}) == 41 && shows({lever}) == 41 &&
+				(box->pStructureData->fFlags & STRUCTURE_OPEN) != 0, "a switch somebody threw shows thrown");
+			lever.open = false;
+			Check(shows({lever}) == 40 && (box->pStructureData->fFlags & STRUCTURE_OPEN) == 0, "and thrown back");
 			Check(recompileBefore[0] == gsRecompileAreaTop && recompileBefore[1] == gsRecompileAreaLeft &&
 				recompileBefore[2] == gsRecompileAreaRight && recompileBefore[3] == gsRecompileAreaBottom,
 				"without a step into the movement costs");

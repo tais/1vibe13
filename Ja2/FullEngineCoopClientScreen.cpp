@@ -2625,19 +2625,19 @@ std::int32_t LootTileMeant(const FullEngineCoopClientControllerView& view,
 			if (marker.level == 0 && (marker.height != 0 || marker.inContainer)) consider(marker.grid);
 	// Stock's mouse finds doors and furniture on the ground only.
 	for (const TacticalDoorSnapshot& door : view.snapshot->doors())
-		if (door.container && FullEngineCoopClientPresentationViewLevel() == 0) consider(door.baseGrid);
+		if (door.furniture() && FullEngineCoopClientPresentationViewLevel() == 0) consider(door.baseGrid);
 	return meant;
 }
 
-// The door or the crate that click means: a crate by its picture, a door by
-// its own tile; -1 with another level in view.
+// The door, crate or switch that click means: a crate or switch by its picture,
+// a door by its own tile; -1 with another level in view.
 std::int32_t DoorTileMeant(const FullEngineCoopClientControllerView& view,
 	std::int32_t clicked, std::int32_t loot) noexcept
 {
 	if (!ViewOnMercLevel(view.snapshot)) return -1;
 	const TacticalDoorSnapshot* const door =
 		view.snapshot != nullptr && loot >= 0 ? view.snapshot->findDoor(loot) : nullptr;
-	return door != nullptr && door->container ? loot : clicked;
+	return door != nullptr && door->furniture() ? loot : clicked;
 }
 
 // The same for the mouse; -1 off the map view or over a soldier.
@@ -3271,7 +3271,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			// locked one answers with the door menu (RefreshDoorMenu); a far one
 			// walks him there first (RefreshDoorArrival). A soldier under the
 			// mouse comes first, as in stock. A crate, locker or cupboard is one
-			// too, by its picture.
+			// too, by its picture, and so is a switch on a wall.
 			const std::int32_t doorTile = DoorTileMeant(view, click.grid, loot);
 			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
 				!ActorUnderMouse() && Controller.doorReachable(view, doorTile))
@@ -3279,6 +3279,9 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				const bool atDoor = Controller.doorUsable(view, doorTile);
 				const TacticalDoorSnapshot door = *view.snapshot->findDoor(doorTile);
 				const bool desiredOpen = !door.open;
+				// Stock works a switch from one side of its wall only, so the authority
+				// may walk the merc round to it from the next tile as well.
+				const bool walks = !atDoor || door.wallSwitch;
 				const TacticalEntityId merc = Controller.selectedActor();
 				// Stock takes what shows in an open container instead of closing it.
 				if (door.contents == TacticalContainerContents::NotForCoop)
@@ -3289,8 +3292,8 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				if (door.contents == TacticalContainerContents::Takeable && EscortedPersonRefusesLoot()) continue;
 				if (Submit(Controller.clickDoor(view, doorTile), view))
 				{
-					// Only the walk to a crate can fail for want of a way there.
-					if (door.container && !atDoor) LootWalkCommand = view.outstandingCommandId;
+					// Only the walk to a crate or a switch can fail for want of a way there.
+					if (door.furniture() && walks) LootWalkCommand = view.outstandingCommandId;
 					// Too far away to see what is in it: the merc walks there and
 					// takes the top item (RefreshItemWalk).
 					if (door.contents == TacticalContainerContents::Takeable)
@@ -3300,7 +3303,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					}
 					PendingDoor = {view.outstandingCommandId, presentation.state.worldGeneration, doorTile,
 						static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event))};
-					PendingDoor.approach = !atDoor;
+					PendingDoor.approach = walks;
 					PendingDoor.desiredOpen = desiredOpen;
 					PendingDoor.merc = merc;
 				}

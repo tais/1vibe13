@@ -70,6 +70,8 @@ STRUCTURE * SwapStructureForPartnerForStaticPresentation( INT32 sGridNo, STRUCTU
 // openable piece that has a partner, also the few whose partner is just as open
 // or closed; those are none.
 BOOLEAN IsWorkingContainer( const STRUCTURE * pStructure );
+// The same for a switch or lever on a wall.
+BOOLEAN IsWorkingSwitch( const STRUCTURE * pStructure );
 
 STRUCTURE * SwapStructureForPartnerForcingGraphicalChange( INT32 sGridNo, STRUCTURE * pStructure );
 //

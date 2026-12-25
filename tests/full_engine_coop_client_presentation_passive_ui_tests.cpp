@@ -741,10 +741,12 @@ void TestControlFeedbackAndExactTargetMarkerRefresh()
 {
 	using Mode = FullEngineCoopClientPresentationControlMode;
 	const TacticalWorldDimensions dimensions{20, 10};
+	TacticalDoorSnapshot lever{43, 45, false};
+	lever.wallSwitch = true;
 	const auto snapshot = Snapshot(37, "A9.dat",
 		{Actor(1, 4, 21, dimensions),
 		 Actor(7, 9, 42, dimensions, true, 1)},
-		dimensions, {TacticalDoorSnapshot{22, 41, false}, TacticalDoorSnapshot{41, 44, false, true}});
+		dimensions, {TacticalDoorSnapshot{22, 41, false}, TacticalDoorSnapshot{41, 44, false, true}, lever});
 	const TacticalEntityId assigned[]{{1, 4}};
 	FakeServices fake;
 	FullEngineCoopClientPresentationPassiveUi ui(fake.services());
