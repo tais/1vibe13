@@ -20,6 +20,7 @@
 #include "PATHAI.H"
 #include "Soldier Find.h"
 #include "Soldier Profile Constants.h"
+#include "Soldier Profile.h"
 #include "soldier profile type.h"
 #include "SoldierRepository.h"
 #include "Squads.h"

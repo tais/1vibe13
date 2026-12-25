@@ -12,6 +12,7 @@
 #include "PATHAI.H"
 #include "Points.h"
 #include "Soldier Profile Constants.h"
+#include "Soldier Profile.h"
 #include "soldier profile type.h"
 #include "Structure Wrap.h"
 #include "TacticalActor.h"
