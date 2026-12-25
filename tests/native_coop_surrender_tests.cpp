@@ -333,10 +333,10 @@ int TestNativePrompts()
 	merc.identity().bodyType() = REGMALE;
 	merc.roster().active() = merc.roster().inSector() = TRUE; merc.roster().team() = OUR_TEAM;
 	merc.vitals().health() = merc.vitals().maximumHealth() = 100;
-	merc.position().gridNo() = 121;
-	merc.position().direction() = NUM_WORLD_DIRECTIONS; // no pose to settle into: there are no pictures here
+	merc.position().gridNo() = 121; merc.position().direction() = SOUTH;
 	SetProfileName(merc.identity().name(), L"Barry");
 	CHECK(AdoptJa2TacticalEntity(merc), "native merc adopted");
+	merc.position().direction() = NUM_WORLD_DIRECTIONS; // no pose to settle into: there are no pictures here
 	const auto arrives = [&]
 	{
 		merc.pendingAction().action() = MERC_TALK;
