@@ -440,6 +440,7 @@ int main()
 	body.fFlags = STRUCTURE_PERSON | STRUCTURE_TRANSPARENT;
 	body.usStructureID = 41;
 	GetMapElement(target).pStructureHead = &body;
+	GetMapElement(target).ubTerrainID = FLAT_GROUND; // sight asks what they stand on
 	gGameExternalOptions.fAllowTacticalMilitiaCommand = TRUE;
 	// The merc sees far, but a voice does not carry that far.
 	gGameExternalOptions.ubStraightSightRange = 13;
