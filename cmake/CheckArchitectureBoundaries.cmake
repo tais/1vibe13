@@ -10207,8 +10207,9 @@ require_ordered_fragments(coop_tactical_box_driver_source
   "std::string_view(\"RZSCPDWJBLYN\")")
 
 # 11.25: the campaign's shared decisions ask in stock's message box: the
-# Meanwhile scene in its "Meanwhile....." box (one Skip button: co-op cannot
-# play the scene), a battle's notice in an OK box, the enemy's surrender offer
+# Meanwhile scene in its "Meanwhile....." box (OK plays it on every client,
+# Skip ends it for both; one Skip button with the scene's text where it cannot
+# be shown), a battle's notice in an OK box, the enemy's surrender offer
 # in stock's "Surrender?" YES/NO box. The box answers on stock's keys or a
 # click, at once: no more choose-then-Enter text lines. It is its own box, so
 # the tactical frame's release of the shared one cannot take it down.
@@ -10225,10 +10226,14 @@ require_ordered_fragments(coop_campaign_box_source
   "if (GetFullEngineCoopClientRuntime().conversation(asked) && asked.question)"
   "pMessageStrings[MSG_MEANWHILE], FullEngineCoopClientMeanwhileTitle(status.meanwhile.scene));"
   "Message[STR_SURRENDER]);"
-  "if (box != CampaignBox::None && !pending && GetFullEngineCoopClientRuntime().campaignStatus(status, leader) &&"
+  "const CoopClientSceneBox scene = box == CampaignBox::Meanwhile ? CoopClientSceneBoxFor(decision) : CoopClientSceneBox::Text;"
+  "if (box != CampaignBox::None && scene != CoopClientSceneBox::Wait && !pending &&"
+  "GetFullEngineCoopClientRuntime().campaignStatus(status, leader) &&"
   "const bool question = box == CampaignBox::Surrender || box == CampaignBox::NpcQuestion;"
   "message.ok = pMessageStrings[box == CampaignBox::Meanwhile ? MSG_SKIP : question ? MSG_YES : MSG_OK];"
   "message.no = question ? pMessageStrings[MSG_NO] : nullptr;"
+  "message.ok = pMessageStrings[MSG_OK];"
+  "message.no = pMessageStrings[MSG_SKIP];"
   "RenderFullEngineCoopClientCampaignMessage(&message);"
   "RenderFullEngineCoopClientCampaignMessage(nullptr);"
   "if (CampaignBoxWholeScreen) SetRenderFlags(RENDER_FLAG_FULL);"
@@ -10242,6 +10247,9 @@ require_ordered_fragments(coop_campaign_box_source
   "(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());"
   "RenderCampaignBox(true);"
   "KeepCampaignBoxPress(CampaignBox::Meanwhile, sceneControls.notice);"
+  "const CampaignBoxEvent read = ReadCampaignBoxEvent(event, scene == CoopClientSceneBox::Ask);"
+  "if (scene == CoopClientSceneBox::Ask && read.answer && read.yes)"
+  "if (read.down) (void)PlayCoopClientScene();"
   "FeedCampaignBox(MeanwhileInput, FullEngineCoopClientMeanwhileInput::Key::Skip, read,"
   "KeepCampaignBoxPress(CampaignBox::Notice, notice.notice);"
   "FeedCampaignBox(BattleNoticeInput, FullEngineCoopClientBattleNoticeInput::Key::Continue, read,"
@@ -11712,9 +11720,11 @@ require_ordered_fragments(coop_native_prompt_table_source
   "The co-op native prompt table must ask, answer or decline every stock box in words"
   "bool AskedNpcRequestor(UINT16 type) noexcept"
   "case NPC_ACTION_KROTT_REQUESTOR:"
+  "case NPC_ACTION_DARREN_REQUESTOR:"
+  "case NPC_ACTION_FIGHT_AGAIN_REQUESTOR:"
+  "case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:"
   "return true;"
   "bool DeclinedNpcRequestor(UINT16 type) noexcept"
-  "case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:"
   "case NPC_ACTION_PROMPT_PLAYER_TO_LIE:"
   "return true;"
   "void TellPlayersDeclined(const CHAR16* question, bool somebodyAsks) noexcept"
