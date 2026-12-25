@@ -1227,7 +1227,10 @@ void MapEdgeConfirmation()
 	f.groups.groups[0].z = 1; ++f.groups.revision; release(K::ArmEdge);
 	CHECK(!key(K::Confirm) && !input.edgeArmed(), "a new group observation disarms the edge");
 	release(K::Confirm);
-	CHECK(!key(K::ArmEdge, squad, 9, 2, 4) && !input.edgeArmed(), "an underground group cannot arm a map edge");
+	CHECK(!key(K::ArmEdge, squad, 9, 2, 4) && input.edgeArmed(), "underground the arrow arms the edge too: the way to a lair");
+	const auto below = key(K::Confirm);
+	CHECK(below && below->action == CoopCampaignAction::ExitSector && below->group == squad &&
+		below->destinationX == 9 && below->destinationY == 2, "and the confirmation crosses it");
 }
 
 // The same arrow in a battle the squad may walk out of: only the edge arms, and
@@ -1261,6 +1264,8 @@ void RetreatConfirmation()
 	CHECK(peaceful && peaceful->action == CoopCampaignAction::ExitSector && peaceful->decision == 89, "there the squad leaves peacefully");
 	f.status.securedSector = 0; (void)key(K::ArmEdge, squad, 10, 1, 2); (void)key(K::Cancel);
 	CHECK(!input.edgeArmed(), "Esc disarms the retreat");
+	f.groups.groups[0].z = 1; ++f.groups.revision;
+	CHECK(!key(K::ArmEdge, squad, 10, 1, 2) && !input.edgeArmed(), "a battle underground is not left over an edge yet");
 }
 
 // 5.6: stock's Alt+A arms auto-bandage and Enter answers stock's question;

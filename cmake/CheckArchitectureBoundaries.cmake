@@ -9912,11 +9912,11 @@ require_ordered_fragments(client_return_to_map_input_source
   "The exit arrow at a map edge must arm and confirm the exact sector across it"
   "enum class Key : unsigned { None, Arm, Confirm, Cancel, ArmExit, ArmEdge, ArmBandage, StopBandage, Count };"
   "if (key == Key::ArmEdge)"
-  "const bool across = observedEdge(*groups, selectedGroup, edgeX, edgeY);"
+  "const bool across = observedEdge(*groups, selectedGroup, edgeX, edgeY, retreats_);"
   "request.action = retreats_ ? CoopSession::CoopCampaignAction::RetreatFromSector"
   ": CoopSession::CoopCampaignAction::ExitSector;"
   "request.destinationX = edgeX_; request.destinationY = edgeY_;"
-  "return !group.z && (dx == 0) != (dy == 0) && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1;")
+  "return !(retreats && group.z) && (dx == 0) != (dy == 0) && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_map_edge_cursor_source)
 require_ordered_fragments(coop_map_edge_cursor_source
   "The cursor policy must show stock's exit arrows in the move mode, over the panel too"

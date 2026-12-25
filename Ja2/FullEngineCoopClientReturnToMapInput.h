@@ -60,7 +60,7 @@ public:
 		// What the box asks about. A teammate who hands over a merc, or another
 		// squad that arrives somewhere, leaves the question as it was.
 		if (exitGroup_.valid() && !observedGroup(*groups, exitGroup_)) exitGroup_ = {};
-		if (edgeGroup_.valid() && !observedEdge(*groups, edgeGroup_, edgeX_, edgeY_)) edgeGroup_ = {};
+		if (edgeGroup_.valid() && !observedEdge(*groups, edgeGroup_, edgeX_, edgeY_, retreats)) edgeGroup_ = {};
 		session_ = session; sector_ = sector; retreats_ = retreats;
 		enabled_ = enabled && valid && !pending;
 	}
@@ -105,7 +105,7 @@ public:
 		if (key == Key::ArmEdge)
 		{
 			armed_ = false; exitGroup_ = {}; bandageArmed_ = false;
-			const bool across = observedEdge(*groups, selectedGroup, edgeX, edgeY);
+			const bool across = observedEdge(*groups, selectedGroup, edgeX, edgeY, retreats_);
 			edgeGroup_ = across ? selectedGroup : StrategicGroupId{};
 			edgeX_ = across ? edgeX : 0; edgeY_ = across ? edgeY : 0; edge_ = across ? edge : 0;
 			return {};
@@ -120,7 +120,7 @@ public:
 			request.action = CoopSession::CoopCampaignAction::TakeExitGrid;
 			request.group = exitGroup_;
 		}
-		else if (edgeGroup_.valid() && observedEdge(*groups, edgeGroup_, edgeX_, edgeY_))
+		else if (edgeGroup_.valid() && observedEdge(*groups, edgeGroup_, edgeX_, edgeY_, retreats_))
 		{
 			request.action = retreats_ ? CoopSession::CoopCampaignAction::RetreatFromSector
 				: CoopSession::CoopCampaignAction::ExitSector;
@@ -151,9 +151,10 @@ private:
 			if (groups.groups[i].id == id) return !groups.groups[i].betweenSectors && !groups.groups[i].vehicle;
 		return false;
 	}
-	// The group on the surface and (x,y) the sector across one edge of its own.
+	// (x,y) is the sector across one edge of the group's own, on the same level (the
+	// way to a creature lair). Only out of a battle there is no way underground yet.
 	static bool observedEdge(const CoopSession::CoopCampaignGroups& groups, StrategicGroupId id,
-		std::uint8_t x, std::uint8_t y) noexcept
+		std::uint8_t x, std::uint8_t y, bool retreats) noexcept
 	{
 		if (!observedGroup(groups, id) || !CoopSession::ValidCoopCampaignSector(x, y)) return false;
 		for (std::size_t i = 0; i < groups.groupCount; ++i)
@@ -161,7 +162,7 @@ private:
 			const auto& group = groups.groups[i];
 			if (group.id != id) continue;
 			const int dx = static_cast<int>(x) - group.x, dy = static_cast<int>(y) - group.y;
-			return !group.z && (dx == 0) != (dy == 0) && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1;
+			return !(retreats && group.z) && (dx == 0) != (dy == 0) && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1;
 		}
 		return false;
 	}
