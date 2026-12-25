@@ -16,6 +16,7 @@
 #include "GameVersion.h"
 #include "HelpScreen.h"
 #include "input.h"
+#include "Interface Control.h"
 #include "Interface.h"
 #include "message.h"
 #include "MessageBoxScreen.h"

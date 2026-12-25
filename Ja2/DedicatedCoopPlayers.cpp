@@ -31,7 +31,7 @@ void ObserveDedicatedCoopPlayers(const std::vector<CoopSession::PeerIdentity>& r
 	for (const auto& note : state.names.observe(ready, ready.size(), nowMilliseconds))
 	{
 		const std::wstring line = note.name + (note.joined ? L" has joined the game." : L" has left the game.");
-		ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", line.c_str());
+		PrivateScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, line.c_str());
 	}
 }
 
@@ -84,6 +84,6 @@ CoopSession::CoopBookAnswer RunDedicatedCoopChatSay(const CoopSession::CoopBookV
 	}
 	// Stock's line of the old multiplayer: the name, then what they say.
 	const std::wstring line = from + L": " + state.chat.lines().back().text;
-	ScreenMsg(FONT_MCOLOR_WHITE, MSG_INTERFACE, L"%s", line.c_str());
+	PrivateScreenMsg(FONT_MCOLOR_WHITE, MSG_INTERFACE, line.c_str());
 	return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Applied);
 }

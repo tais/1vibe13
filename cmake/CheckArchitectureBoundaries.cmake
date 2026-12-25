@@ -54357,3 +54357,55 @@ extract_brace_bounded_slice(campaign_runtime_help_code
 require_ordered_fragments(campaign_runtime_help
   "Dedicated hosts must reject local help before forced or saved first-visit help"
   "if( gfDedicatedServer )" "return( FALSE );" "if( fForceHelpScreenToComeUp )")
+
+# Stock's own screens on the co-op client, and co-op from the main menu: the client only
+# asks the server, and whoever hosts can only stop the server they started.
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientPages.cpp" coop_pages_source)
+foreach(coop_pages_forbidden IN ITEMS "SaveGame(" "LoadSavedGame(" "HandleRegisteredScreen(" "Text.h" "SDL_GetTicks")
+  string(FIND "${coop_pages_source}" "${coop_pages_forbidden}" coop_pages_at)
+  if(NOT coop_pages_at EQUAL -1)
+    message(FATAL_ERROR "The co-op client's stock screens may not save, load or run the game themselves: ${coop_pages_forbidden}")
+  endif()
+endforeach()
+require_ordered_fragments(coop_pages_source
+  "Saving, loading and the shared options must be orders to the server"
+  "Ask(CoopSession::CoopSaveOrder, std::move(order));"
+  "Ask(CoopSession::CoopLoadOrder, std::move(order));"
+  "constexpr SaveLoadScreenHost SavesHost{&SavedHeader, &CurrentHeader, &AskToSave, &LoadListed};"
+  "Ask(CoopSession::CoopSharedOptionOrder, std::move(order));"
+  "constexpr OptionsScreenHost OptionsHost{&MaySave, &MayToggle, &Quit};"
+  "Ask(CoopSession::CoopLoadAnswerOrder, std::move(order));"
+  "gOptionsScreenHost = &OptionsHost;" "gSaveLoadScreenHost = &SavesHost;"
+  "gOptionsScreenHost = nullptr;" "gSaveLoadScreenHost = nullptr;"
+  "UncoverRegions(pages);")
+file(READ "${SOURCE_ROOT}/Ja2/SaveLoadScreen.cpp" coop_pages_save_screen_source)
+require_ordered_fragments(coop_pages_save_screen_source
+  "The save screen must give the co-op client's games to its host, never to this computer's files"
+  "gSaveLoadScreenHost->load(" "gSaveLoadScreenHost->header(" "gSaveLoadScreenHost->save(")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_older_save_source)
+require_ordered_fragments(coop_older_save_source
+  "The server may go back to an older save only when the players agreed, and starts again only once that save is the campaign's newest"
+  "const CoopKeptGame* const agreed = AgreedDedicatedCoopLoad(now);"
+  "boot.publishOlderSave(file, game.size, game.sha256, game.worldMinutes);"
+  "startsAgain = true;")
+file(READ "${SOURCE_ROOT}/Ja2/CoopLobbyScreen.cpp" coop_lobby_screen_source)
+string(FIND "${coop_lobby_screen_source}" "SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN" coop_lobby_background)
+if(NOT coop_lobby_background EQUAL -1)
+  message(FATAL_ERROR "The lobby's server may not be an SDL background process: on macOS stopping one stops this game's whole process group")
+endif()
+foreach(coop_lobby_private IN ITEMS "printf(\"[co-op lobby] %s" "settings.server.c_str()" "settings.name.c_str()" "host.c_str()")
+  string(FIND "${coop_lobby_screen_source}" "${coop_lobby_private}" coop_lobby_private_at)
+  if(NOT coop_lobby_private_at EQUAL -1)
+    message(FATAL_ERROR "The lobby may not write a name or an address to a log: ${coop_lobby_private}")
+  endif()
+endforeach()
+require_ordered_fragments(coop_lobby_screen_source
+  "The lobby must start the server with a log of its own and join it once it is ready"
+  "SDL_PROP_PROCESS_CREATE_STDOUT_POINTER, output);"
+  "SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);"
+  "const CoopHostState state = ReadCoopServerLog(log, running, words);"
+  "GoOnWithProcess(CoopJoinArguments(lobby.settings, \"127.0.0.1\",")
+file(READ "${SOURCE_ROOT}/Ja2/MainMenuScreen.cpp" coop_lobby_menu_source)
+require_ordered_fragments(coop_lobby_menu_source
+  "The main menu must ask which multiplayer game is meant, and offer co-op only where the program can start itself again"
+  "SetMainMenuExitScreen( COOP_LOBBY_SCREEN );" "if ( !CoopLobbyPossible() )" "MultiplayerGameChosen( MSG_BOX_RETURN_NO );")

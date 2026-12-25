@@ -45,7 +45,8 @@ State& Saves()
 
 void Tell(const std::wstring& line, UINT16 color = FONT_MCOLOR_LTYELLOW)
 {
-	ScreenMsg(color, MSG_INTERFACE, L"%s", line.c_str());
+	// With the players' names and those they gave their saves.
+	PrivateScreenMsg(color, MSG_INTERFACE, line.c_str());
 }
 
 std::wstring Called(const CoopSession::CoopSavedGame& game)

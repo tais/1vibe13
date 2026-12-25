@@ -29,6 +29,6 @@ CoopSession::CoopBookAnswer RunDedicatedCoopSharedOption(const CoopSession::Coop
 	// So that it is still so the next evening.
 	(void)SaveGameSettings();
 	const std::wstring line = DedicatedCoopPlayerName(view.player) + (on ? L" turned on " : L" turned off ") + row.name + L".";
-	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", line.c_str());
+	PrivateScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, line.c_str());
 	return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 }
