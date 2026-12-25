@@ -25,6 +25,7 @@
 #include "Text.h"
 #include "TacticalActor.h"
 #include "TacticalActorPendingActionTypes.h"
+#include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
 #include "TacticalActorVisibility.h"
 #include "TacticalInterruptHost.h"

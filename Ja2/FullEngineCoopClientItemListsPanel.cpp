@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cwchar>
+#include <string>
 
 namespace
 {
@@ -109,7 +110,7 @@ void Line(const FullEngineCoopClientPickupMenuView& view, std::size_t index) noe
 	SetFontBackground(FONT_MCOLOR_BLACK);
 	if (line.count > 1)
 	{
-		swprintf(words, L"%d", static_cast<int>(line.count));
+		Copy(std::to_wstring(static_cast<int>(line.count)).c_str(), words);
 		SetFont(TINYFONT1);
 		SetFontForeground(FONT_GRAY4);
 		SetFontShadow(DEFAULT_SHADOW);
@@ -214,6 +215,7 @@ bool FullEngineCoopClientStackPopupReady(std::int32_t& smallWidth, std::int32_t&
 void RenderFullEngineCoopClientPickupMenu(const FullEngineCoopClientPickupMenuView* view) noexcept
 {
 	const bool before = Drawn.menu;
+	const std::int32_t topOfMenu = Drawn.menuLayout.top, linesBefore = Drawn.menuLayout.lines;
 	const bool helpBefore = HelpShown;
 	const std::int32_t leftBefore = HelpLeft, topBefore = HelpTop;
 	Drawn.menu = false;
@@ -245,13 +247,15 @@ void RenderFullEngineCoopClientPickupMenu(const FullEngineCoopClientPickupMenuVi
 	}
 	catch (...) { Drawn.menu = false; }
 	// The menu stands over the world: what it and its help covered is redrawn.
-	if (before && (!Drawn.menu || (helpBefore && (!HelpShown || HelpLeft != leftBefore || HelpTop != topBefore))))
+	if (before && (!Drawn.menu || Drawn.menuLayout.top != topOfMenu || Drawn.menuLayout.lines != linesBefore ||
+			(helpBefore && (!HelpShown || HelpLeft != leftBefore || HelpTop != topBefore))))
 		SetRenderFlags(RENDER_FLAG_FULL);
 }
 
 void RenderFullEngineCoopClientStackPopup(const FullEngineCoopClientStackPopupView* view) noexcept
 {
 	const bool before = Drawn.popup;
+	const std::size_t cellsBefore = Drawn.cells;
 	Drawn.popup = false;
 	Drawn.cells = 0;
 	try
@@ -267,7 +271,7 @@ void RenderFullEngineCoopClientStackPopup(const FullEngineCoopClientStackPopupVi
 		}
 	}
 	catch (...) { Drawn.popup = false; }
-	if (before && !Drawn.popup) SetRenderFlags(RENDER_FLAG_FULL);
+	if (before && Drawn.cells < cellsBefore) SetRenderFlags(RENDER_FLAG_FULL);
 }
 
 const FullEngineCoopClientItemListsDrawn& GetFullEngineCoopClientItemListsDrawn() noexcept { return Drawn; }
