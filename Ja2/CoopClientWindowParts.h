@@ -1,13 +1,11 @@
 #ifndef COOP_CLIENT_WINDOW_PARTS_H
 #define COOP_CLIENT_WINDOW_PARTS_H
 
-#include "types.h"
-#include "vobject.h"
-
 #include <cstdint>
 #include <string>
 
 struct InputAtom;
+struct TAG_HVOBJECT; // a video object; the headers of the engine stay with whoever draws
 
 // What stock's button system and message box do for the windows a co-op client draws
 // itself, every frame anew: their mouse areas and buttons stay out of the client.
@@ -21,9 +19,9 @@ struct CoopClientRect
 };
 
 // QuickCreateButton's area: from its place, as large as its picture. Empty without one.
-CoopClientRect CoopClientButtonRect(HVOBJECT picture, std::uint16_t up, std::uint16_t down, std::int32_t x, std::int32_t y) noexcept;
+CoopClientRect CoopClientButtonRect(const TAG_HVOBJECT* picture, std::uint16_t up, std::uint16_t down, std::int32_t x, std::int32_t y) noexcept;
 // DrawTextOnButton: centred, and one further while the button is down.
-void DrawCoopClientButtonText(const CoopClientRect& button, const wchar_t* text, INT32 font, UINT8 foreground, UINT8 shadow, bool down) noexcept;
+void DrawCoopClientButtonText(const CoopClientRect& button, const wchar_t* text, std::int32_t font, std::uint8_t foreground, std::uint8_t shadow, bool down) noexcept;
 // Stock's shade over a disabled button with a label, and its hatch over one without.
 void DimCoopClientButton(const CoopClientRect& button, bool hatch) noexcept;
 // The switch stock's buttons make on the map and in battle, or the dull one of a button that

@@ -1,5 +1,6 @@
 #include "DedicatedCoopPlacement.h"
 
+#include "types.h"
 #include "CoopPlacementMap.h"
 #include "environment.h"
 #include "Game Clock.h"

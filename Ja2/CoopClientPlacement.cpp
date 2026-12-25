@@ -1,5 +1,6 @@
 #include "CoopClientPlacement.h"
 
+#include "types.h"
 #include "CoopClientBook.h"
 #include "CoopPlacementMap.h"
 #include "Cursors.h"

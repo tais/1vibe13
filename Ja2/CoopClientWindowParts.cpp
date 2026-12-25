@@ -1,5 +1,6 @@
 #include "CoopClientWindowParts.h"
 
+#include "types.h"
 #include "Font Control.h"
 #include "FullEngineCoopClientMapAssignPanel.h"
 #include "input.h"
@@ -7,6 +8,7 @@
 #include "local.h"
 #include "mousesystem.h"
 #include "Sound Control.h"
+#include "vobject.h"
 #include "vobject_blitters.h"
 #include "vsurface.h"
 #include "video.h"
@@ -14,7 +16,7 @@
 
 #include <algorithm>
 
-CoopClientRect CoopClientButtonRect(HVOBJECT picture, std::uint16_t up, std::uint16_t down, std::int32_t x, std::int32_t y) noexcept
+CoopClientRect CoopClientButtonRect(const TAG_HVOBJECT* picture, std::uint16_t up, std::uint16_t down, std::int32_t x, std::int32_t y) noexcept
 {
 	CoopClientRect rect;
 	if (!picture || !picture->pETRLEObject) return rect;
@@ -30,7 +32,7 @@ CoopClientRect CoopClientButtonRect(HVOBJECT picture, std::uint16_t up, std::uin
 	return rect;
 }
 
-void DrawCoopClientButtonText(const CoopClientRect& button, const wchar_t* text, INT32 font, UINT8 foreground, UINT8 shadow, bool down) noexcept
+void DrawCoopClientButtonText(const CoopClientRect& button, const wchar_t* text, std::int32_t font, std::uint8_t foreground, std::uint8_t shadow, bool down) noexcept
 {
 	if (!text || !text[0] || button.width <= 0) return;
 	const std::int32_t width = button.width - 1, height = button.height - 1, shift = down ? 1 : 0;

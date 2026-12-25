@@ -1,5 +1,6 @@
 #include "CoopClientAutoResolve.h"
 
+#include "types.h"
 #include "Animation Data.h"
 #include "Auto Resolve Internal.h"
 #include "CoopClientBook.h"
