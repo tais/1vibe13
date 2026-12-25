@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <vector>
 
 // The server's side of the shared book (CoopBook.h): every player's pages, order
@@ -24,6 +25,8 @@ struct CoopBookOwner
 };
 
 // Who a page is written for or an order comes from, and what the campaign does now.
+// Neither on the map nor in a sector is possible too: a sector loads, a landing is on
+// its way. An order that needs one of them asks for it.
 struct CoopBookView
 {
 	PeerIdentity player{};
@@ -39,6 +42,8 @@ struct CoopBookView
 	// On the map: whose mercs they are, as far as that player is here. Whoever is not
 	// in it obeys everybody.
 	std::vector<CoopBookOwner> owners;
+	// Only for an order: this player's pages, its own chapter written afresh.
+	const CoopBookPublisher* book = nullptr;
 
 	bool controls(const TacticalEntityId& merc) const noexcept
 	{
@@ -49,6 +54,16 @@ struct CoopBookView
 		const auto found = std::find_if(owners.begin(), owners.end(),
 			[&](const CoopBookOwner& candidate) { return candidate.merc == merc; });
 		return found == owners.end() ? nullptr : &found->player;
+	}
+	bool ownedByOther(const TacticalEntityId& merc) const noexcept
+	{
+		const PeerIdentity* const owner = ownerOf(merc);
+		return owner && *owner != player;
+	}
+	// Whether the page still says what the player saw when they gave the order.
+	bool sawLatest(const CoopBookOrder& order, CoopBookChapter chapter, std::uint8_t number = 0) const
+	{
+		return book && order.seen && book->revision(chapter, number) == order.seen;
 	}
 };
 
@@ -90,12 +105,13 @@ public:
 		Reader* const reader = readerFor(view.player);
 		if (!reader) return;
 		reader->written.resize(chapters.size(), 0);
+		broken_.resize(chapters.size(), 0);
 		for (std::size_t i = 0; i < chapters.size(); ++i)
 		{
 			auto& last = reader->written[i];
 			if (last && chapters[i].everyMilliseconds && nowMilliseconds - last < chapters[i].everyMilliseconds) continue;
 			last = nowMilliseconds ? nowMilliseconds : 1;
-			if (chapters[i].write) chapters[i].write(view, reader->book);
+			if (chapters[i].write) write(chapters[i], broken_[i], view, reader->book);
 		}
 		CoopBookWriter orders;
 		reader->orders.write(orders);
@@ -105,24 +121,45 @@ public:
 
 	// One order as it came in; `mayRun` false answers it with "not now". False when it is
 	// not one of this session: a client of ours never sends that.
-	bool receive(const CoopBookView& view, const std::uint8_t* bytes, std::size_t size, std::uint64_t sessionEpoch,
-		const std::vector<CoopBookOrderRow>& orders, bool mayRun = true)
+	bool receive(const CoopBookView& from, const std::uint8_t* bytes, std::size_t size, std::uint64_t sessionEpoch,
+		const std::vector<CoopBookChapterRow>& chapters, const std::vector<CoopBookOrderRow>& orders, bool mayRun = true)
 	{
 		CoopBookOrder order;
 		if (!DecodeCoopBookOrder(bytes, size, order) || order.sessionEpoch != sessionEpoch) return false;
-		Reader* const reader = readerFor(view.player);
+		Reader* const reader = readerFor(from.player);
 		if (!reader || !reader->orders.take(order)) return true;
 		const auto row = std::find_if(orders.begin(), orders.end(),
 			[&](const CoopBookOrderRow& candidate) { return candidate.kind == order.kind && candidate.run; });
+		CoopBookView view = from;
+		if (mayRun && row != orders.end())
+		{
+			// What the player saw is compared with how things stand now, not with the last
+			// time the pages were written.
+			broken_.resize(chapters.size(), 0);
+			for (std::size_t i = 0; i < chapters.size(); ++i)
+				if (chapters[i].chapter == CoopBookOrderChapter(order.kind) && chapters[i].write)
+					write(chapters[i], broken_[i], view, reader->book);
+			view.book = &reader->book;
+		}
 		CoopBookAnswer answer = row == orders.end() ? MakeCoopBookAnswer(CoopBookOutcome::Invalid) :
 			mayRun ? row->run(view, order) : MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		if (answer.outcome == CoopBookOutcome::None || answer.outcome == CoopBookOutcome::Lost)
 			answer.outcome = CoopBookOutcome::Invalid;
 		reader->orders.answer(order, std::move(answer));
+		// The answer must not reach the player before the pages it changed.
+		std::fill(reader->written.begin(), reader->written.end(), std::uint64_t{0});
 		return true;
 	}
 
-	void clear() { readers_ = {}; }
+	// The listener starts again: every connection from here on is a new one.
+	void linesGone() noexcept { for (Reader& reader : readers_) reader.book.lineGone(); }
+	// This player left for good; the place is free for another.
+	void forget(const PeerIdentity& player)
+	{
+		for (Reader& reader : readers_)
+			if (reader.player == player) reader = {};
+	}
+	void clear() { readers_ = {}; broken_.clear(); }
 
 private:
 	struct Reader
@@ -133,7 +170,19 @@ private:
 		// When each chapter was written last.
 		std::vector<std::uint64_t> written;
 	};
-	// A session never admits more players than there are seats.
+	// A chapter that cannot be written keeps its old pages: looking on must not stop the
+	// campaign. Said once per chapter.
+	static void write(const CoopBookChapterRow& row, std::uint8_t& broken, const CoopBookView& view, CoopBookPublisher& book)
+	{
+		try { row.write(view, book); }
+		catch (...)
+		{
+			if (!broken) std::fprintf(stderr, "[dedicated] chapter %u of the shared book could not be written\n",
+				static_cast<unsigned>(row.chapter));
+			broken = 1;
+		}
+	}
+	// No more players than seats at a time; forget() frees the place of one who left.
 	Reader* readerFor(const PeerIdentity& player)
 	{
 		const PeerIdentity nobody{};
@@ -145,6 +194,7 @@ private:
 		return nullptr;
 	}
 	std::array<Reader, MaximumAuthorityPeers> readers_{};
+	std::vector<std::uint8_t> broken_;
 };
 }
 

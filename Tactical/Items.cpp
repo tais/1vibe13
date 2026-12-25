@@ -7563,6 +7563,9 @@ BOOLEAN AutoPlaceObject( TacticalActor * pSoldier, OBJECTTYPE * pObj, BOOLEAN fN
 					{
 						SwapObjs(pSoldier, LEGPOS, pObj, TRUE);
 						pSoldier->inventory()[LEGPOS].AttachObject(pSoldier, pObj, FALSE);
+						// The leggings are on and the protectors on them: nothing is left to place.
+						if ( pObj->exists() == false )
+							return( TRUE );
 					}
 					if (pSoldier->inventory()[LEGPOS].exists() == false)
 					{
