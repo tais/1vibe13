@@ -10263,6 +10263,7 @@ require_ordered_fragments(coop_campaign_box_handler
   "if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))" "${coop_campaign_box_hold}" "while (DequeueEvent(&event))"
   "if (CaptureFullEngineCoopClientBattleNoticeControls(notice))" "${coop_campaign_box_hold}" "while (DequeueEvent(&event))"
   "if (CaptureFullEngineCoopClientSurrenderControls(surrender))" "${coop_campaign_box_hold}" "while (DequeueEvent(&event))"
+  "if (CoopClientAssignmentAsks())" "${coop_campaign_box_hold}" "while (DequeueEvent(&event)) AnswerCoopClientAssignmentAsk(event);"
   "if (!presentationReady)" "Controller.synchronize(FullEngineCoopClientControllerView{})")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_campaign_box_controller)
 extract_brace_bounded_slice(coop_campaign_box_controller "void FullEngineCoopClientController::hold(\n\tconst FullEngineCoopClientControllerView& view) noexcept"
