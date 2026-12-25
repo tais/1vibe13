@@ -393,16 +393,17 @@ inline constexpr bool DedicatedCoopStarterLaunchReady(
 }
 
 // Direct co-op control is deliberately narrower than the legacy
-// OK_CONTROLLABLE_MERC predicate.  The current wire protocol has no vehicle
-// enter/leave command, so a vehicle body, driver, passenger, or actor assigned
-// to the VEHICLE duty must never become a tactical authority subject.
+// OK_CONTROLLABLE_MERC predicate. Somebody in a vehicle takes orders like a merc
+// on a squad: to drive, to change seats, to get out, to shoot. The vehicle itself
+// never does; its driver drives it.
 inline constexpr bool DedicatedCoopEstablishedActorRoleEligible(
 	bool ordinarySquadAssignment,
 	bool vehicleBody,
 	bool driver,
 	bool passenger) noexcept
 {
-	return ordinarySquadAssignment && !vehicleBody && !driver && !passenger;
+	if (ordinarySquadAssignment) return !vehicleBody && !driver && !passenger;
+	return !vehicleBody && (driver || passenger);
 }
 
 struct DedicatedCoopEstablishedActorEvidence

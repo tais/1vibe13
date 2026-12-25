@@ -910,12 +910,25 @@ bool AssignmentStaysOutOfBattle(const TacticalActor& actor) noexcept
 {
 	const auto assignment = actor.assignment().current();
 	return assignment == IN_TRANSIT || assignment == ASSIGNMENT_POW || assignment == ASSIGNMENT_DEAD ||
-		assignment == ASSIGNMENT_MINIEVENT || assignment == ASSIGNMENT_REBELCOMMAND;
+		assignment == ASSIGNMENT_MINIEVENT || assignment == ASSIGNMENT_REBELCOMMAND ||
+		(assignment == VEHICLE && fHelicopterIsAirBorne && actor.deployment().vehicleId() == iHelicopterVehicleId);
 }
 
-// Vehicles have no co-op path, and stock itself cannot place a spy's group.
+// Stock itself cannot place a spy's group, and somebody in a vehicle that is
+// not there has no group to fight with. Everybody else in a vehicle gets out
+// when the battle is entered, and drives off in it when it is left.
 bool AssignmentUnsupportedInBattle(const TacticalActor& actor) noexcept
-{ return actor.assignment().current() == VEHICLE || SPY_LOCATION(actor.assignment().current()); }
+{
+	return SPY_LOCATION(actor.assignment().current()) ||
+		(actor.assignment().current() == VEHICLE && !VehicleIdIsValid(actor.deployment().vehicleId()));
+}
+
+// On foot, or a real vehicle of the players.
+bool BattleGroupHasKnownTransport(const GROUP& group) noexcept
+{
+	if (!group.fVehicle) return group.ubTransportationMask == FOOT;
+	return group.usGroupTeam == OUR_TEAM && GivenMvtGroupIdFindVehicleId(group.ubGroupID) != -1;
+}
 
 // Where a native retreat sends the group and how long it walks there. (16,16)
 // is stock's "came from nowhere" (a merc who landed here): it then takes the
@@ -960,13 +973,13 @@ bool NativeOnlyUnconsciousMercsDefend(std::uint8_t x, std::uint8_t y)
 		auto* const actor = GetJa2SoldierRepository().resolve(i);
 		if (!actor || !actor->roster().active() || !actor->vitals().health() || actor->deployment().isBetweenSectors() ||
 			actor->deployment().sectorX() != x || actor->deployment().sectorY() != y || actor->deployment().sectorZ() ||
-			AssignmentStaysOutOfBattle(*actor)) continue;
+			(actor->status().flags() & SOLDIER_VEHICLE) || AssignmentStaysOutOfBattle(*actor)) continue;
 		// The robot does nothing without somebody on their feet to control it. A
 		// person the squad escorts never fights, and shares the squad's fate.
 		if (AM_A_ROBOT(actor)) { robot = true; continue; }
 		GROUP* const group = GetGroup(actor->deployment().groupId());
-		if ((actor->vitals().health() >= OKLIFE && !AM_AN_EPC(actor)) || (actor->status().flags() & SOLDIER_VEHICLE) ||
-			AssignmentUnsupportedInBattle(*actor) || !group || group->fVehicle || GroupHasInTransitDeadOrPOWMercs(group)) return false;
+		if ((actor->vitals().health() >= OKLIFE && !AM_AN_EPC(actor)) ||
+			AssignmentUnsupportedInBattle(*actor) || !group || GroupHasInTransitDeadOrPOWMercs(group)) return false;
 		++down;
 	}
 	return down != 0 || robot; // left behind on its own it cannot decide anything either
@@ -1040,8 +1053,8 @@ NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 	const bool playerAttack = battleGroup.usGroupTeam == OUR_TEAM;
 	const bool enemyAttack = battleGroup.usGroupTeam == ENEMY_TEAM;
 	if (is_client || (!playerAttack && !enemyAttack) || dialogGroup.usGroupTeam != OUR_TEAM ||
-		battleGroup.fVehicle || dialogGroup.fVehicle || battleGroup.ubTransportationMask != FOOT ||
-		dialogGroup.ubTransportationMask != FOOT || battleGroup.fBetweenSectors || dialogGroup.fBetweenSectors ||
+		!BattleGroupHasKnownTransport(battleGroup) || !BattleGroupHasKnownTransport(dialogGroup) ||
+		battleGroup.fBetweenSectors || dialogGroup.fBetweenSectors ||
 		(playerAttack ? !battleGroup.pPlayerList : !battleGroup.pEnemyGroup) || !dialogGroup.pPlayerList ||
 		battleGroup.ubSectorZ || dialogGroup.ubSectorZ ||
 		battleGroup.ubSectorX < 1 || battleGroup.ubSectorX > 16 || battleGroup.ubSectorY < 1 || battleGroup.ubSectorY > 16 ||
@@ -1061,10 +1074,11 @@ NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 	{
 		const auto* actor = ResolvePlayerGroupMember(member);
 		if (!actor || actor->deployment().isBetweenSectors() || actor->deployment().sectorX() != battleGroup.ubSectorX ||
-			actor->deployment().sectorY() != battleGroup.ubSectorY || actor->deployment().sectorZ() ||
-			AssignmentStaysOutOfBattle(*actor) || AssignmentUnsupportedInBattle(*actor)) return Result::UnsupportedContext;
-		if (actor->vitals().health() >= OKLIFE && !(actor->status().flags() & SOLDIER_VEHICLE) &&
-			!AM_A_ROBOT(actor) && !AM_AN_EPC(actor)) ++speakers;
+			actor->deployment().sectorY() != battleGroup.ubSectorY || actor->deployment().sectorZ())
+			return Result::UnsupportedContext;
+		if (actor->status().flags() & SOLDIER_VEHICLE) continue; // the vehicle itself rides with its group
+		if (AssignmentStaysOutOfBattle(*actor) || AssignmentUnsupportedInBattle(*actor)) return Result::UnsupportedContext;
+		if (actor->vitals().health() >= OKLIFE && !AM_A_ROBOT(actor) && !AM_AN_EPC(actor)) ++speakers;
 	}
 	// Unconscious/militia-only battles have their own native autoresolve branch.
 	// A squad nobody can speak for fights beside one that can, as in stock.
@@ -1209,9 +1223,9 @@ NativePreBattleEnterResult EnterHeadlessPreBattle(NativePreBattleDeployment depl
 		return Result::DeploymentRequired;
 	if (!gHeadlessPreBattleActions.tacticalPlacement && deployment != NativePreBattleDeployment::Forced)
 		return Result::UnsupportedContext;
-	// Mercs on foot, on a squad or on assignment (stock puts those on squads
-	// below). Vehicles and POW releases need their own native decisions; never
-	// silently exercise those UI-dependent branches.
+	// Mercs on foot, on a squad, on assignment or in a vehicle (stock puts the
+	// last two on squads below). POW releases need their own native decisions;
+	// never silently exercise those UI-dependent branches.
 	unsigned involved = 0;
 	if (gTacticalStatus.Team[OUR_TEAM].bFirstID > gTacticalStatus.Team[OUR_TEAM].bLastID ||
 		static_cast<UINT16>(gTacticalStatus.Team[OUR_TEAM].bLastID) >= GetJa2SoldierRepository().capacity()) return Result::InvalidContext;
@@ -1221,12 +1235,14 @@ NativePreBattleEnterResult EnterHeadlessPreBattle(NativePreBattleDeployment depl
 		if (!actor) return Result::InvalidContext;
 		// Pending hires already carry their landing coordinates and the dead keep
 		// theirs, but native PlayerMercInvolvedInThisCombat excludes both. So it
-		// does a robot nobody controls; people the squad escorts come along.
+		// does a robot nobody controls and the vehicles, which the sector's own
+		// entry places; people the squad escorts come along.
 		if (!actor->roster().active() || actor->deployment().isBetweenSectors() || AssignmentStaysOutOfBattle(*actor) ||
+			(actor->status().flags() & SOLDIER_VEHICLE) ||
 			!CurrentBattleSectorIs(actor->deployment().sectorX(), actor->deployment().sectorY(), actor->deployment().sectorZ()) ||
 			(AM_A_ROBOT(actor) && !PlayerMercInvolvedInThisCombat(actor))) continue;
 		if (!actor->vitals().health() || AssignmentUnsupportedInBattle(*actor) ||
-			(actor->status().flags() & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) ||
+			((actor->status().flags() & (SOLDIER_DRIVER | SOLDIER_PASSENGER)) && actor->assignment().current() != VEHICLE) ||
 			(actor->featureFlags().primaryFlags() & SOLDIER_AIRDROP))
 			return Result::UnsupportedContext;
 		if (gHeadlessPreBattleActions.tacticalPlacement && GetEnemyEncounterCode() != ENEMY_AMBUSH_DEPLOYMENT_CODE &&
@@ -1267,6 +1283,7 @@ NativePreBattleEnterResult EnterHeadlessPreBattle(NativePreBattleDeployment depl
 	{
 		const auto* actor = GetJa2SoldierRepository().resolve(i);
 		if (!actor || !actor->roster().active() || actor->deployment().isBetweenSectors() || AssignmentStaysOutOfBattle(*actor) ||
+			(actor->status().flags() & SOLDIER_VEHICLE) ||
 			actor->deployment().sectorX() != x || actor->deployment().sectorY() != y || actor->deployment().sectorZ() != z) continue;
 		if (!actor->roster().inSector() || TileIsOutOfBounds(actor->position().gridNo())) return Result::Failed;
 	}
@@ -1318,10 +1335,11 @@ NativePreBattleRetreatResult RetreatHeadlessPreBattle()
 		auto* actor = GetJa2SoldierRepository().resolve(i);
 		if (!actor) return Result::InvalidContext;
 		if (!actor->roster().active() || actor->deployment().isBetweenSectors() || AssignmentStaysOutOfBattle(*actor) ||
+			(actor->status().flags() & SOLDIER_VEHICLE) || // goes with its riders, or stays behind empty
 			!CurrentBattleSectorIs(actor->deployment().sectorX(), actor->deployment().sectorY(), actor->deployment().sectorZ()) ||
 			(AM_A_ROBOT(actor) && !PlayerMercInvolvedInThisCombat(actor))) continue;
 		if (!actor->vitals().health() || actor->roster().inSector() || AssignmentUnsupportedInBattle(*actor) ||
-			(actor->status().flags() & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) ||
+			((actor->status().flags() & (SOLDIER_DRIVER | SOLDIER_PASSENGER)) && actor->assignment().current() != VEHICLE) ||
 			(actor->featureFlags().primaryFlags() & SOLDIER_AIRDROP))
 			return Result::UnsupportedContext;
 		auto* group = GetGroup(actor->deployment().groupId());
@@ -1340,9 +1358,10 @@ NativePreBattleRetreatResult RetreatHeadlessPreBattle()
 	// or any merc leaves an assignment.
 	for (GROUP* group = gpGroupList; group; group = group->next)
 	{
-		if (!PlayerGroupInvolvedInThisCombat(group)) continue;
+		// Stock leaves an empty vehicle behind (RetreatAllInvolvedPlayerGroups).
+		if (!PlayerGroupInvolvedInThisCombat(group) || (group->fVehicle && !DoesVehicleGroupHaveAnyPassengers(group))) continue;
 		RetreatWay way;
-		if (count == departures.size() || group->fVehicle || group->ubTransportationMask != FOOT || !group->pPlayerList ||
+		if (count == departures.size() || !BattleGroupHasKnownTransport(*group) || !group->pPlayerList ||
 			!FindRetreatWay(*group, way)) return Result::UnsupportedContext;
 		for (const auto* event = queue.head(); event; event = event->next)
 			if (event->parameter == group->ubGroupID &&
@@ -1362,7 +1381,7 @@ NativePreBattleRetreatResult RetreatHeadlessPreBattle()
 	count = 0;
 	for (GROUP* group = gpGroupList; group; group = group->next)
 	{
-		if (!PlayerGroupInvolvedInThisCombat(group)) continue;
+		if (!PlayerGroupInvolvedInThisCombat(group) || (group->fVehicle && !DoesVehicleGroupHaveAnyPassengers(group))) continue;
 		if (count == departures.size() || !FindRetreatWay(*group, departures[count].way)) return Result::Failed;
 		departures[count++].group = group;
 	}

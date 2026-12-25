@@ -882,10 +882,16 @@ void TestEstablishedActorRolePolicy()
 		"a non-squad duty assignment must be rejected");
 	Check(!DedicatedCoopEstablishedActorRoleEligible(true, true, false, false),
 		"a vehicle body must not be a direct co-op actor");
-	Check(!DedicatedCoopEstablishedActorRoleEligible(true, false, true, false),
-		"a vehicle driver must not be a direct co-op actor");
-	Check(!DedicatedCoopEstablishedActorRoleEligible(true, false, false, true),
-		"a vehicle passenger must not be a direct co-op actor");
+	Check(DedicatedCoopEstablishedActorRoleEligible(false, false, true, false),
+		"the driver of a vehicle takes orders");
+	Check(DedicatedCoopEstablishedActorRoleEligible(false, false, false, true),
+		"somebody else in a vehicle takes orders");
+	Check(!DedicatedCoopEstablishedActorRoleEligible(false, true, true, false) &&
+		!DedicatedCoopEstablishedActorRoleEligible(false, true, false, true),
+		"a vehicle body stays no actor with a seat flag on it");
+	Check(!DedicatedCoopEstablishedActorRoleEligible(true, false, true, false) &&
+		!DedicatedCoopEstablishedActorRoleEligible(true, false, false, true),
+		"a seat on a squad is a broken record");
 }
 
 DedicatedCoopPostCombatReturnEvidence ReadyPostCombatEvidence()

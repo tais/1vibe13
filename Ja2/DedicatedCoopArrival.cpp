@@ -124,7 +124,7 @@ bool ValidBattleEntryPaths(const CoopSession::CoopCampaignGroups& groups) noexce
 		if (group.betweenSectors || group.x != gubPBSectorX || group.y != gubPBSectorY || group.z != gubPBSectorZ) continue;
 		// Their own group may have stayed where the prisoners or the dead were lost.
 		if (GROUP* const native = ResolveJa2StrategicGroup(group.id); native && GroupHasInTransitDeadOrPOWMercs(native)) continue;
-		if (group.vehicle || group.transportationMask != FOOT) return false;
+		if (!group.vehicle && group.transportationMask != FOOT) return false;
 		for (std::size_t j = group.firstMember; j < group.firstMember + group.memberCount; ++j)
 		{
 			const auto* actor = ResolveJa2TacticalEntity(groups.members[j].actor);
@@ -813,9 +813,9 @@ DedicatedCoopArrivalCoordinationResult AnswerDedicatedCoopArrivalCoordination(st
 	GROUP* group = ResolveJa2StrategicGroup(pending.group);
 	if (!group || group->fBetweenSectors || group->ubSectorX != pending.x || group->ubSectorY != pending.y ||
 		group->ubSectorZ != pending.z) return Result::GroupChanged;
-	// Co-op orders no militia or vehicles to another sector: only a squad of
-	// mercs on foot can be the first to arrive.
-	if (group->usGroupTeam != OUR_TEAM || !group->pPlayerList || group->fVehicle) return Result::UnsupportedDecision;
+	// Co-op orders no militia to another sector: only mercs, on foot or in a
+	// vehicle, can be the first to arrive.
+	if (group->usGroupTeam != OUR_TEAM || !group->pPlayerList) return Result::UnsupportedDecision;
 	const auto consume = [&]() {
 		std::move(bound->decisions_.begin() + 1, bound->decisions_.begin() + bound->count_, bound->decisions_.begin());
 		bound->decisions_[--bound->count_] = {};

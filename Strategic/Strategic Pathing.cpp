@@ -307,6 +307,9 @@ static INT32 FindStratPathInternal(INT16 sStart, INT16 sDestination, GROUP *pGro
 				{
 					nextCost = GetSectorMvtTimeForGroupWithoutUiCache(static_cast<UINT8>(SECTOR(curLoc % MAP_WORLD_X, curLoc / MAP_WORLD_X)),
 						static_cast<UINT8>(iCnt / 2), pGroup);
+					// As below: Skyrider's way goes by what the airspace costs, not by time.
+					if (nextCost != 0xffffffff && (pGroup->ubTransportationMask & AIR))
+						nextCost = (StrategicMap[curLoc].usAirType & AIRSPACE_ENEMY_ACTIVE) ? COST_AIRSPACE_UNSAFE : COST_AIRSPACE_SAFE;
 				}
 				else if( iHelicopterVehicleId != -1 )
 				{
@@ -477,7 +480,9 @@ INT32 FindStratPath(INT16 sStart, INT16 sDestination, INT16 sMvtGroupNumber, BOO
 bool QueryStrategicPathWithoutUi(GROUP& group, std::uint8_t destinationX,
 	std::uint8_t destinationY, StrategicPathDirections& output) noexcept
 {
-	if (!group.ubGroupID || group.usGroupTeam != OUR_TEAM || group.fVehicle || group.ubTransportationMask != FOOT ||
+	// A squad on foot, or a vehicle by its own kind of road (Skyrider's by the air).
+	if (!group.ubGroupID || group.usGroupTeam != OUR_TEAM ||
+		(group.fVehicle ? !(group.ubTransportationMask & (CAR | TRUCK | TRACKED | AIR)) : group.ubTransportationMask != FOOT) ||
 		group.ubSectorZ || group.ubSectorX < 1 || group.ubSectorX > 16 || group.ubSectorY < 1 || group.ubSectorY > 16 ||
 		destinationX < 1 || destinationX > 16 || destinationY < 1 || destinationY > 16 ||
 		(group.ubSectorX == destinationX && group.ubSectorY == destinationY)) return false;

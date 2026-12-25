@@ -55,15 +55,16 @@ bool AskedNpcRequestor(UINT16 type) noexcept
 		case NPC_ACTION_MEDICAL_REQUESTOR:
 		case NPC_ACTION_MEDICAL_REQUESTOR_2:
 		case NPC_ACTION_KROTT_REQUESTOR:
+		case NPC_ACTION_BUY_VEHICLE_REQUESTOR:
+		case NPC_ACTION_WALDO_REPAIR_REQUESTOR:
 			return true;
 		default:
-			return false;
+			return type == JA25_NPC_ACTION_WALDO_REPAIR_REQUESTOR;
 	}
 }
 
-// What an NPC asks and co-op cannot do yet (boxing, vehicles, the helicopter's
-// repairs): the server gives the stock "No". Most ask again when somebody talks to
-// them once more; Daryl does not ask the same woman twice, but a "yes" would take
+// What an NPC asks and co-op cannot do yet (boxing): the server gives the stock
+// "No". Most ask again when somebody talks to them once more; Daryl does not ask the same woman twice, but a "yes" would take
 // her away from her player. The queen's prisoner tells her "no" and does not lie.
 bool DeclinedNpcRequestor(UINT16 type) noexcept
 {
@@ -71,13 +72,11 @@ bool DeclinedNpcRequestor(UINT16 type) noexcept
 	{
 		case NPC_ACTION_DARREN_REQUESTOR:
 		case NPC_ACTION_FIGHT_AGAIN_REQUESTOR:
-		case NPC_ACTION_BUY_VEHICLE_REQUESTOR:
-		case NPC_ACTION_WALDO_REPAIR_REQUESTOR:
 		case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:
 		case NPC_ACTION_PROMPT_PLAYER_TO_LIE:
 			return true;
 		default:
-			return type == JA25_NPC_ACTION_WALDO_REPAIR_REQUESTOR;
+			return false;
 	}
 }
 

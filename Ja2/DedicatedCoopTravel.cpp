@@ -7,12 +7,22 @@
 #include "TacticalActorStateFlags.h"
 #include "Strategic Movement.h"
 #include "StrategicPathQuery.h"
+#include "Strategic Pathing.h"
 #include "Map Screen Interface.h"
 #include "Campaign Types.h"
 #include "Assignments.h"
 #include "Game Clock.h"
 #include "Overhead.h"
+#include "Vehicles.h"
+#include "Map Screen Helicopter.h"
 #include <algorithm>
+
+INT32 DedicatedCoopRoadVehicleOf(const GROUP& group) noexcept
+{
+	const INT32 vehicle = group.fVehicle ? GivenMvtGroupIdFindVehicleId(group.ubGroupID) : -1;
+	return VehicleIdIsValid(vehicle) && vehicle != iHelicopterVehicleId && !pVehicleList[vehicle].fDestroyed &&
+		(group.ubTransportationMask & (CAR | TRUCK | TRACKED)) && !(group.ubTransportationMask & AIR) ? vehicle : -1;
+}
 
 DedicatedCoopTravelPlanningResult PlanDedicatedCoopTravel(StrategicGroupId identity,
 	std::uint8_t destinationX, std::uint8_t destinationY, DedicatedCoopTravelPlan& output) noexcept
@@ -28,7 +38,10 @@ DedicatedCoopTravelPlanningResult PlanDedicatedCoopTravel(StrategicGroupId ident
 	if (found == groups.groups.begin() + groups.groupCount) return {Code::GroupUnavailable};
 	GROUP* group = ResolveJa2StrategicGroup(identity);
 	if (!group) return {Code::GroupUnavailable};
-	if (group->fVehicle || group->ubTransportationMask != FOOT || group->ubSectorZ || group->ubMoveType != ONE_WAY)
+	// A squad on foot, or a vehicle on the road with everybody in it; Skyrider takes his
+	// orders apart (DedicatedCoopVehicles.cpp).
+	const INT32 vehicle = DedicatedCoopRoadVehicleOf(*group);
+	if ((vehicle < 0 && (group->fVehicle || group->ubTransportationMask != FOOT)) || group->ubSectorZ || group->ubMoveType != ONE_WAY)
 		return {Code::UnsupportedGroup};
 	const bool onTheRoad = group->fBetweenSectors != FALSE;
 	// Where the new way starts: the squad's sector, or the one it is walking to.
@@ -37,6 +50,8 @@ DedicatedCoopTravelPlanningResult PlanDedicatedCoopTravel(StrategicGroupId ident
 	if (onTheRoad ? !CoopSession::ValidCoopCampaignSector(startX, startY) || group->uiArrivalTime <= GetWorldTotalMin()
 		: group->pWaypoints != nullptr) return {Code::Busy};
 	if (!onTheRoad && startX == destinationX && startY == destinationY) return {Code::InvalidDestination};
+	// The way of a vehicle is kept with the vehicle, not with the mercs in it.
+	if (vehicle >= 0 && !onTheRoad && GetLengthOfPath(pVehicleList[vehicle].pMercPath) > 1) return {Code::Busy};
 	DedicatedCoopTravelPlan plan;
 	plan.onTheRoad = onTheRoad;
 	plan.group = identity; plan.observedWorldSeconds = GetWorldTotalSeconds();
@@ -48,7 +63,10 @@ DedicatedCoopTravelPlanningResult PlanDedicatedCoopTravel(StrategicGroupId ident
 			actor->deployment().sectorX() != group->ubSectorX || actor->deployment().sectorY() != group->ubSectorY ||
 			actor->deployment().sectorZ() != group->ubSectorZ || (actor->deployment().isBetweenSectors() != FALSE) != onTheRoad)
 			return {Code::GroupUnavailable, actorId};
-		if ((actor->status().flags() & SOLDIER_VEHICLE) || actor->assignment().current() == VEHICLE || actor->assignment().current() < 0)
+		const bool itself = (actor->status().flags() & SOLDIER_VEHICLE) != 0;
+		if (vehicle >= 0 ? (itself ? actor->vehicleState().tacticalVehicleId() != vehicle :
+				actor->assignment().current() != VEHICLE || actor->deployment().vehicleId() != vehicle) :
+			itself || actor->assignment().current() == VEHICLE || actor->assignment().current() < 0)
 			return {Code::UnsupportedGroup, actorId};
 		if (!onTheRoad && !actor->strategicPath().empty()) return {Code::Busy, actorId};
 		// Stock names its own message, or none at all (-1); a customized one (-99)

@@ -4393,7 +4393,7 @@ extract_brace_bounded_slice(dedicated_live_mission_policy_code
   dedicated_live_established_actor_role_slice
   "Cannot bound established co-op actor-role policy")
 require_ordered_fragments(dedicated_live_established_actor_role_slice
-  "Established co-op direct control regained a vehicle or non-squad role"
+  "Established co-op direct control regained a vehicle body or a role that is neither squad nor vehicle"
   "ordinarySquadAssignment"
   "!vehicleBody"
   "!driver"
@@ -22932,7 +22932,7 @@ require_ordered_fragments(coop_travel_commit_slice
   "plan.sectorCount < 2 || plan.sectorCount > MaximumDedicatedCoopTravelSectors"
   "gfProcessingGameEvents || gfPreBattleInterfaceActive || gfTacticalTraversal || gfRandomizingPatrolGroup"
   "ResolveJa2StrategicGroup(identity)" "ResolveJa2TacticalEntity(plan.members[i])" "members[i]->roster().inSector()"
-  "queue.validate()" "Code::EventConflict" "prepared.allocate(plan)"
+  "queue.validate()" "Code::EventConflict" "prepared.allocate(plan, ways)"
   "EVENT_GROUP_ARRIVAL" "EVENT_GROUP_ABOUT_TO_ARRIVE" "queue.scheduleBatch("
   "group->pWaypoints = prepared.waypoint" "group->ubNextX = plan.sectors[1].x; group->ubNextY = plan.sectors[1].y;"
   "SetGroupArrivalTime(group, arrival)"
@@ -53014,7 +53014,7 @@ extract_brace_bounded_slice(wall2_owner_code
 require_ordered_fragments(wall2_answer "The coordination answer lost its exact request/context proof, stock's NO without the militia question, stock's YES with its mercs on the road, or the one-arrival proof"
   "decision != pending.id" "pending.kind != DedicatedCoopArrivalKind::CoordinateAttack"
   "gfProcessingGameEvents || GetWorldTotalSeconds() != pending.worldSeconds" "ResolveJa2StrategicGroup(pending.group)"
-  "group->usGroupTeam != OUR_TEAM || !group->pPlayerList || group->fVehicle"
+  "group->usGroupTeam != OUR_TEAM || !group->pPlayerList"
   "if (!together)" "consume();" "DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::Battle, group, group);"
   "battle.reinforcement = NativePreBattleReinforcement::Declined;" "return Result::Applied;"
   "if (!count || minute <= GetWorldTotalMin()" "PlanHeadlessSimultaneousArrival(group)"
@@ -53188,9 +53188,9 @@ extract_brace_bounded_slice(coop_prebattle_source "bool AssignmentUnsupportedInB
   wall1_unsupported "Cannot bound the assignments co-op cannot take into a battle")
 string(REGEX REPLACE "[ \t\r\n]+" " " wall1_unsupported_text "${wall1_unsupported}")
 string(FIND "${wall1_unsupported_text}"
-  "return actor.assignment().current() == VEHICLE || SPY_LOCATION(actor.assignment().current());" wall1_unsupported_at)
+  "return SPY_LOCATION(actor.assignment().current()) || (actor.assignment().current() == VEHICLE && !VehicleIdIsValid(actor.deployment().vehicleId()));" wall1_unsupported_at)
 if(wall1_unsupported_at EQUAL -1)
-  message(FATAL_ERROR "Only vehicles and spies may be refused a battle: a merc on any other assignment defends their sector")
+  message(FATAL_ERROR "Only spies, and riders of a vehicle that is not there, may be refused a battle: a merc on any other assignment defends their sector")
 endif()
 foreach(wall1_gate IN ITEMS coop_prebattle_prepare coop_battle_entry_native coop_battle_retreat_native)
   string(FIND "${${wall1_gate}}" "ON_DUTY" wall1_gate_at)

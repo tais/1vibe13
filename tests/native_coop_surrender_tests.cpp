@@ -244,8 +244,7 @@ int TestNativePrompts()
 		"a box that is gone holds nobody up");
 	npc.identity().profile() = DARREN;
 	const UINT16 declined[] = {
-		NPC_ACTION_DARREN_REQUESTOR, NPC_ACTION_FIGHT_AGAIN_REQUESTOR, NPC_ACTION_BUY_VEHICLE_REQUESTOR,
-		NPC_ACTION_WALDO_REPAIR_REQUESTOR, JA25_NPC_ACTION_WALDO_REPAIR_REQUESTOR};
+		NPC_ACTION_DARREN_REQUESTOR, NPC_ACTION_FIGHT_AGAIN_REQUESTOR};
 	for (const UINT16 type : declined)
 		CHECK(ask(type, L"You want to fight?") == MSG_BOX_RETURN_NO &&
 			toldOnce(L"Not possible in co-op yet, so the server said no to Darren: \"You want to fight?\""),

@@ -1434,9 +1434,19 @@ void MapPlot()
 		CHECK(own.leftClick(&two, a9, true).answer == Answer::Started && own.group() == two.groups[1].id,
 			"a click takes the squad that stands there before one that left it");
 	}
-	f.groups.groups[0].vehicle = true;
-	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None, "nor a vehicle");
-	f.groups.groups[0].vehicle = false; f.groups.groups[0].z = 1;
+	{
+		auto car = f.groups;
+		car.groups[0].vehicle = true; car.groups[0].transportationMask = 2;
+		CHECK(plot.leftClick(&car, a9, true).answer == Answer::None, "nor a vehicle nobody sits in");
+		car.members[car.groups[0].firstMember].assignment = 43;
+		CHECK(plot.leftClick(&car, a9, true).answer == Answer::Started && plot.group() == squad,
+			"a vehicle with somebody in it takes a route as a squad does");
+		plot.cancel();
+		car.groups[0].transportationMask = 0x10;
+		CHECK(plot.leftClick(&car, a9, true).answer == Answer::None && plot.start(&car, squad, true) == Answer::None,
+			"Skyrider's is plotted apart");
+	}
+	f.groups.groups[0].z = 1;
 	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None, "nor a squad underground");
 	f.groups.groups[0].z = 0;
 	// Two in one sector: a patient left behind, and the squad.

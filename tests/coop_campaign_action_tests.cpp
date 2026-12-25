@@ -174,7 +174,7 @@ void PolicyAndState()
 	r.destinationX = f.groups.groups[0].x; r.destinationY = f.groups.groups[0].y;
 	CHECK(allowed(r) == CoopCampaignActionOutcome::Unsupported, "the group's own sector is no destination");
 	f.groups.groups[0].vehicle = true;
-	CHECK(allowed(f.request()) == CoopCampaignActionOutcome::Unsupported, "vehicles await native travel implementation");
+	CHECK(allowed(f.request()) == CoopCampaignActionOutcome::Applied, "a vehicle on the ground travels as a squad does");
 	f.groups.groups[0].vehicle = false; f.groups.groups[0].betweenSectors = true; f.groups.groups[0].nextX = 10; f.groups.groups[0].nextY = 1;
 	auto onward = f.request();
 	CHECK(allowed(onward) == CoopCampaignActionOutcome::Applied, "a squad on the road takes a new way from the next sector");
@@ -366,7 +366,7 @@ void EnterSectorForPeacefulPlay()
 	f.groups.groups[0].z = 1;
 	CHECK(allowed(enter) == CoopCampaignActionOutcome::Applied, "an underground level may be entered peacefully");
 	f.groups.groups[0].z = 0; f.groups.groups[0].vehicle = true;
-	CHECK(allowed(enter) == CoopCampaignActionOutcome::Unsupported, "vehicle groups await native vehicle support");
+	CHECK(allowed(enter) == CoopCampaignActionOutcome::Applied, "the sector a vehicle stands in is entered too");
 	f.groups.groups[0].vehicle = false; f.groups.groups[0].betweenSectors = true;
 	f.groups.groups[0].nextX = 10; f.groups.groups[0].nextY = 1;
 	CHECK(allowed(enter) == CoopCampaignActionOutcome::Unavailable, "a travelling group cannot enter a sector");

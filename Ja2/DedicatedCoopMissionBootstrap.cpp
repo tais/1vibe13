@@ -1,5 +1,6 @@
 #include "DedicatedCoopMissionBootstrap.h"
 #include "DedicatedCoopCampaignGroups.h"
+#include "DedicatedCoopTravel.h"
 #include "Soldier Profile Constants.h"
 
 #include "CampaignApplicationPolicy.h"
@@ -1073,6 +1074,8 @@ static bool AbleSquadMercInSector(INT16 x, INT16 y, INT8 z) noexcept
 		const TacticalActor* const actor = GetJa2SoldierRepository().resolve(id);
 		if (!actor || !actor->roster().active() || actor->vitals().health() < OKLIFE || actor->deployment().isBetweenSectors() ||
 			actor->deployment().sectorX() != x || actor->deployment().sectorY() != y || actor->deployment().sectorZ() != z) continue;
+		// Skyrider's passengers are above the sector, or beside a helicopter that is no vehicle there.
+		if (actor->assignment().current() == VEHICLE && actor->deployment().vehicleId() == iHelicopterVehicleId) continue;
 		const std::uint32_t flags = actor->status().flags();
 		if (DedicatedCoopEstablishedActorRoleEligible(actor->assignment().current() < ON_DUTY, (flags & SOLDIER_VEHICLE) != 0,
 				(flags & SOLDIER_DRIVER) != 0, (flags & SOLDIER_PASSENGER) != 0)) return true;
@@ -1095,7 +1098,8 @@ EnterDedicatedCoopSector(StrategicGroupId identity) noexcept
 		if (found == groups.groups.begin() + groups.groupCount) return Code::GroupUnavailable;
 		GROUP* const group = ResolveJa2StrategicGroup(identity);
 		if (!group || group->usGroupTeam != OUR_TEAM) return Code::GroupUnavailable;
-		if (group->fVehicle || group->ubTransportationMask != FOOT) return Code::UnsupportedGroup;
+		if ((group->fVehicle || group->ubTransportationMask != FOOT) && DedicatedCoopRoadVehicleOf(*group) < 0)
+			return Code::UnsupportedGroup;
 		if (group->fBetweenSectors || group->pWaypoints) return Code::Busy;
 		const INT16 x = group->ubSectorX, y = group->ubSectorY;
 		const INT8 z = static_cast<INT8>(group->ubSectorZ);

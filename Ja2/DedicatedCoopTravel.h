@@ -6,6 +6,8 @@
 #include <array>
 #include <cstdint>
 
+struct GROUP;
+
 enum class DedicatedCoopTravelPlanCode : std::uint8_t
 {
 	Planned, HostUnavailable, InvalidDestination, GroupUnavailable, Busy,
@@ -39,8 +41,13 @@ struct DedicatedCoopTravelPlan
 	bool onTheRoad = false;
 };
 
-// Main-thread, read-only preflight of a surface, on-foot group in an established
-// worldless campaign, idle or on its way to the next sector. Checks actual members, not GUI selections.
+// The vehicle whose group this is, when it drives on the ground; -1 for a squad on foot,
+// Skyrider's helicopter and a wreck.
+std::int32_t DedicatedCoopRoadVehicleOf(const GROUP& group) noexcept;
+
+// Main-thread, read-only preflight of a surface group in an established worldless
+// campaign, on foot or in a vehicle on the ground, idle or on its way to the
+// next sector. Checks actual members, not GUI selections.
 // Native terrain/weight/trait/quest/fatigue rules remain authoritative. Does not
 // grant peer authority, reserve a route, create events or initiate movement.
 // Every failure leaves output unchanged; callers must revalidate before commit.

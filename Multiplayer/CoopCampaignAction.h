@@ -347,7 +347,6 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 			const auto& group = groups.groups[i];
 			if (group.id != request.group) continue;
 			if (group.betweenSectors || group.destinationX) return Outcome::Unavailable;
-			if (group.vehicle) return Outcome::Unsupported;
 			return group.x == request.destinationX && group.y == request.destinationY ? Outcome::Applied : Outcome::Stale;
 		}
 		return Outcome::Stale;
@@ -364,7 +363,8 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 		{
 			const auto& group = groups.groups[i];
 			if (group.id != request.group) continue;
-			if (group.z || group.vehicle) return Outcome::Unsupported;
+			// A vehicle drives as its squad walks; the server leaves the helicopter out.
+			if (group.z) return Outcome::Unsupported;
 			// A squad on the road goes on from the next sector, or stops or turns
 			// round there: for a player who has seen that it left, not for the
 			// second of two orders for a squad that stood still.
