@@ -18,6 +18,7 @@
 #include "Overhead Types.h"
 #include "Render Dirty.h"
 #include "Soldier Profile.h"
+#include "Soldier Profile Constants.h"
 #include "Sound Control.h"
 #include "Timer Control.h"
 #include "WorldDat.h"

@@ -1,5 +1,6 @@
 #include "DedicatedCoopAtmosphere.h"
 
+#include "types.h"
 #include "Game Clock.h"
 #include "Music Control.h"
 #include "Timer Control.h"

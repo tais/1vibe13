@@ -10545,7 +10545,7 @@ require_ordered_fragments(coop_book_runtime_code
   "book.clear();"
   "!pumpCampaignInboundAndOutbound(runtime))"
   "!publishBook())")
-# The songs, sounds and pictures around the co-op game (docs/COOP_COMPLETION.md): the
+# The songs, sounds and pictures around the co-op game: the
 # server says the situation, the client makes the sounds with stock's functions and
 # without a clock of its own, and loads a sector behind stock's loading picture.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBook.cpp" coop_atmosphere_rows_source)
