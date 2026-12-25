@@ -1295,7 +1295,8 @@ struct PassInterruptCommand
 inline constexpr std::uint8_t TacticalNoProfile = 200;
 
 // One answer to the open native talk panel on the co-op authority: a stock
-// approach (1 friendly .. 5 repeat) or 0 to leave. Bound to the conversation's
+// approach (1 friendly .. 5 repeat, 9 who are you), 28 to leave and give the
+// waiting person something, or 0 to leave. Bound to the conversation's
 // exact merc, NPC profile and world; refused while a line is still spoken.
 struct AuthoritativeConverseCommand
 {
@@ -1684,7 +1685,8 @@ constexpr bool IsStructurallyValidAuthoritativeConverseCommand(
 {
 	return command.soldier.valid() && command.expectedWorldGeneration != 0 &&
 		command.npcProfile != 0 && command.sourceProfile != TacticalNoProfile &&
-		command.sourceProfile != command.npcProfile && command.approach <= 5 &&
+		command.sourceProfile != command.npcProfile &&
+		(command.approach <= 5 || command.approach == 9 || command.approach == 28) &&
 		(command.source == SimulationCommandSource::NetworkPeer ||
 		 command.source == SimulationCommandSource::Replay) &&
 		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;

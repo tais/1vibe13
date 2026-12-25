@@ -4766,7 +4766,7 @@ require_ordered_fragments(dedicated_live_strategic_peaceful_return_slice
   "UnloadCurrentWorldForDedicatedCoopAndReleaseMercs()")
 
 # Conversations: capture only observes the single native talk panel; a Talk
-# intent is preflighted to peaceful realtime within the stock radius; the
+# intent is preflighted to the stock radius, for stock's points in a battle; the
 # panel's initiator is only the peer whose accepted Talk asked for exactly that
 # pair; answers bind to the published conversation, its merc and initiator,
 # and execute only the stock talk-panel paths while no line is being spoken.
@@ -4788,17 +4788,26 @@ extract_brace_bounded_slice(coop_conversation_source
   coop_conversation_talk_slice "Cannot bound talk preflight")
 # 11.8: within stock's talk radius a talk now; beyond it stock's walk-up
 # (HandleTalkInit): to the talk spot found inside the path probe scope, with
-# the talk pending until the merc arrives.
+# the talk pending until the merc arrives. Somebody without a name says a line,
+# and whoever stock would answer with a question or a shop is no talk.
+require_ordered_fragments(coop_conversation_source
+  "Somebody without a name may only be talked to for the line they say"
+  "bool SaysALine(TacticalActor& merc, TacticalActor& person) noexcept"
+  "GetCivType(&person) == CIV_TYPE_NA ||"
+  "person.interaction().isNonNpcTrader()) return false;"
+  "TacticalActorConditions::canBeCaptured(person));")
 require_ordered_fragments(coop_conversation_talk_slice
-  "Talk preflight lost its peaceful, idle-panel, exact-pair, stock-radius or walk-up checks"
-  "if (IsJa2TacticalCombatActive()) return Code::CombatActive;"
+  "Talk preflight lost its idle-panel, exact-pair, stock-points, stock-radius or walk-up checks"
   "if (gfInTalkPanel || DedicatedCoopConversationStarting()) return Code::PanelBusy;"
   "merc->roster().team() != OUR_TEAM"
   "(npc->roster().team() == OUR_TEAM && npc->employment().mercenaryType() != MERC_TYPE__EPC) ||"
-  "npc->identity().profile() == NO_PROFILE ||"
+  "(npc->identity().profile() == NO_PROFILE && !SaysALine(*merc, *npc))) return Code::TargetUnavailable;"
   "if (npc->position().level() != merc->position().level()) return Code::OutOfRange;"
-  "if (PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) <= NPC_TALK_RADIUS)"
+  "if (!EnoughPoints(merc, APBPConstants[AP_TALK], 0, FALSE)) return Code::TooFewPoints;"
+  "const INT32 radius = npc->roster().team() == MILITIA_TEAM ? TACTICAL_RANGE : NPC_TALK_RADIUS;"
+  "if (PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) <= radius)"
   "output = StartConversationCommand{actor, target, SimulationCommandSource::NetworkPeer};"
+  "if (IsJa2TacticalTurnBasedCombat()) return Code::OutOfRange;"
   "FindTalkApproachGrid(*merc, npc->position().gridNo(), mode, NPC_TALK_RADIUS - 1);"
   "if (TileIsOutOfBounds(spot)) return Code::NoPath;"
   "output = ApproachConversationCommand{actor, target, spot, mode,")
@@ -4881,6 +4890,7 @@ require_ordered_fragments(coop_conversation_choice_slice
   "if (merc.identity().profile() != sourceProfile && approach != 0)"
   "return false;"
   "(void)HandleTalkingMenuEscape(TRUE, FALSE);"
+  "person->aiPlanning().nextAction() = AI_ACTION_WAIT;"
   "Converse(gTalkPanel.ubCharNum, gubSrcSoldierProfile, static_cast<INT8>(approach), 0);")
 require_ordered_fragments(coop_conversation_command_source
   "Only leaving a conversation may execute outside the players' turn"
@@ -5921,11 +5931,14 @@ require_ordered_fragments(coop_contract_source
   "DedicatedCoopContractCode ExtendDedicatedCoopContract("
   "if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;"
   "LaptopSaveInfo.iCurrentBalance < price"
-  "if (!WillMercRenew(merc, FALSE)) return Code::MercRefuses;"
+  "const UINT32 queued = DialogueQueueLength();"
+  "if (!WillMercRenew(merc, FALSE))"
+  "KeepDialogueQueueWords(queued);"
+  "return Code::MercRefuses;"
   "merc->employment().lifeInsurance() = 0;"
   "const BOOLEAN handled = MercContractHandling(merc, action);"
   "merc->employment().lifeInsurance() = insurance;"
-  "KeepDialogueQueueHead(queued);"
+  "KeepDialogueQueueWords(queued);"
   "DedicatedCoopContractCode DismissDedicatedCoopMerc("
   "if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;"
   "merc->deployment().leaveHistoryCode() = HISTORY_MERC_FIRED;"
@@ -10710,7 +10723,7 @@ require_ordered_fragments(coop_talk_panel_source
   "const char* file = attempt == 0 ? named.data() : \"FACES\\\\placeholder.sti\";"
   "const TalkPanelPoint panel = TalkPanelPlace(view->anchor.x, view->anchor.y, PanelWidth, PanelHeight,"
   "BltVideoObjectFromIndex(FRAME_BUFFER, Panel, 0, panel.x, panel.y, VO_BLT_SRCTRANSPARENCY, nullptr);"
-  "SetFontForeground(static_cast<UINT8>(TalkPanelNameColor));"
+  "SetFontForeground(static_cast<UINT8>(view->nameLit ? FONT_WHITE : TalkPanelNameColor));"
   "Centred(panel.x + TalkPanelNameX, panel.y + TalkPanelNameY, TalkPanelNameWidth, TalkPanelNameHeight, view->name);"
   "BltVideoObjectFromIndex(FRAME_BUFFER, faceObject_, 0, panel.x + TalkPanelFaceX, panel.y + TalkPanelFaceY,"
   "if (view->state.shaded)"
@@ -10721,6 +10734,37 @@ require_ordered_fragments(coop_talk_panel_source
   "SetFontForeground(static_cast<UINT8>(lit ? FONT_WHITE : FONT_BLACK));"
   "SetFontShadow(static_cast<UINT8>(lit ? DEFAULT_SHADOW : MILITARY_SHADOW));"
   "DrawDone(panel.x + TalkPanelButtonX, panel.y + TalkPanelButtonY, view->done, view->state.doneEnabled,")
+
+# The chapter Speech: a line happens once, the server's clock alone says how long it
+# lasts, and a dedicated server plays no voice. A client hears it at its own pace.
+file(READ "${SOURCE_ROOT}/Tactical/Faces.cpp" coop_speech_faces_source)
+require_ordered_fragments(coop_speech_faces_source
+  "A dedicated server must time a line by its voice file instead of playing it"
+  "VoicesPlayElsewhere() ? NoteVoiceElsewhere( zSoundFile, TRUE ) : 0;"
+  "if( gGameSettings.fOptions[ TOPTION_SPEECH ] && !VoicesPlayElsewhere() )"
+  "SpokenLineEnded( iFaceIndex, fForce );"
+  "( pFace->uiFlags & FACE_POTENTIAL_KEYWAIT ) && !VoicesPlayElsewhere() )")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSpeech.cpp" coop_speech_server_source)
+require_ordered_fragments(coop_speech_server_source
+  "Ending a line may stop it on the server only as the speech ledger decides"
+  "CoopSession::CoopConversationUseFor(panel.initiator, panel.npcSource,"
+  "if (state.ledger.skip(number, view.player, usesPanel, CurrentListeners(Clock::now())) && DialogueActive())"
+  "DialogueAdvanceSpeech();"
+  "view.controls(identity) ? ResolveJa2TacticalEntity(identity) : nullptr;")
+foreach(coop_speech_forbidden IN ITEMS "ShutupaYoFace" "EmptyDialogueQueue" "PauseDialogueQueue" "DoMessageBox")
+  string(FIND "${coop_speech_server_source}" "${coop_speech_forbidden}" coop_speech_forbidden_at)
+  if(NOT coop_speech_forbidden_at EQUAL -1)
+    message(FATAL_ERROR "The server's speech only watches stock's lines; found '${coop_speech_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientSpeech.cpp" coop_speech_client_source)
+foreach(coop_speech_forbidden IN ITEMS "TacticalCharacterDialogue" "SetFaceTalking" "InitFace(" "HandleDialogue("
+    "GetJA2Clock" "gMercProfiles")
+  string(FIND "${coop_speech_client_source}" "${coop_speech_forbidden}" coop_speech_forbidden_at)
+  if(NOT coop_speech_forbidden_at EQUAL -1)
+    message(FATAL_ERROR "The client plays the server's lines and starts none of its own; found '${coop_speech_forbidden}'")
+  endif()
+endforeach()
 foreach(coop_talk_panel_file IN ITEMS
     "Ja2/FullEngineCoopClientTalkPanel.cpp" "Ja2/FullEngineCoopClientTalkPanel.h"
     "Ja2/FullEngineCoopClientTalkPanelPolicy.h")

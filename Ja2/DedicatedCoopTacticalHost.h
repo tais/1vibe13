@@ -126,6 +126,12 @@ public:
 	virtual bool prepareTalk(const CoopSession::PeerIdentity& peer,
 		TacticalEntityId actor, TacticalEntityId target,
 		SimulationCommand& command) noexcept = 0;
+	// Why prepareTalk just refused, in the words stock has for it.
+	virtual CoopSession::CoopTacticalIntentReceiptReason refusedTalkReason(
+		TacticalEntityId, TacticalEntityId) const noexcept
+	{
+		return CoopSession::CoopTacticalIntentReceiptReason::GameplayRejected;
+	}
 	// Answer preflight against the exact published conversation.
 	virtual bool prepareConverse(const CoopSession::PeerIdentity& peer,
 		TacticalEntityId actor, std::uint32_t conversation, std::uint8_t approach,
@@ -276,6 +282,8 @@ public:
 	bool prepareTalk(const CoopSession::PeerIdentity& peer,
 		TacticalEntityId actor, TacticalEntityId target,
 		SimulationCommand& command) noexcept override;
+	CoopSession::CoopTacticalIntentReceiptReason refusedTalkReason(
+		TacticalEntityId actor, TacticalEntityId target) const noexcept override;
 	bool prepareConverse(const CoopSession::PeerIdentity& peer,
 		TacticalEntityId actor, std::uint32_t conversation, std::uint8_t approach,
 		std::uint64_t worldGeneration, AuthoritativeConverseCommand& command) const noexcept override;

@@ -66,23 +66,29 @@ DedicatedCoopContractCode ExtendDedicatedCoopContract(TacticalEntityId identity,
 		const INT32 price = length == 1 ? profile.sSalary : length == 2 ? static_cast<INT32>(profile.uiWeeklySalary)
 			: static_cast<INT32>(profile.uiBiWeeklySalary);
 		if (price <= 0 || LaptopSaveInfo.iCurrentBalance < price) return Code::InsufficientFunds;
-		if (!WillMercRenew(merc, FALSE)) return Code::MercRefuses;
+		// Somebody else may be saying that they leave: that line takes them off
+		// the team and lets the time go again.
+		const UINT32 queued = DialogueQueueLength();
+		if (!WillMercRenew(merc, FALSE))
+		{
+			// The merc says why.
+			(void)WillMercRenew(merc, TRUE);
+			KeepDialogueQueueWords(queued);
+			return Code::MercRefuses;
+		}
 		const INT32 before = merc->employment().endTime();
 		const INT32 balance = LaptopSaveInfo.iCurrentBalance;
 		// The stock insurance prompt is a modal box; co-op does not extend life
 		// insurance on renewal, so hide the flag from MercContractHandling.
 		const UINT16 insurance = merc->employment().lifeInsurance();
 		merc->employment().lifeInsurance() = 0;
-		// Somebody else may be saying that they leave: that line takes them off
-		// the team and lets the time go again.
-		const UINT32 queued = DialogueQueueLength();
 		const UINT8 action = length == 1 ? CONTRACT_EXTEND_1_DAY : length == 2 ? CONTRACT_EXTEND_1_WEEK : CONTRACT_EXTEND_2_WEEK;
 		const BOOLEAN handled = MercContractHandling(merc, action);
 		merc->employment().lifeInsurance() = insurance;
-		// The renewal quotes are queued for a talking face the server never
-		// shows; do not let them pause-lock time later.
+		// The merc's answer reaches the players; it must not hold the clock, and
+		// the server has no menu to lock.
 		fPausedTimeDuringQuote = FALSE;
-		KeepDialogueQueueHead(queued);
+		KeepDialogueQueueWords(queued);
 		if (!handled || merc->employment().endTime() <= before || LaptopSaveInfo.iCurrentBalance >= balance)
 			return handled ? Code::Failed : Code::MercRefuses;
 		return Code::Applied;

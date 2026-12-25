@@ -34,6 +34,7 @@
 #include "Interface.h"
 #include "Cursors.h"
 #include "Dialogue Control.h"
+#include "SpokenLineObserver.h"
 #include "Quests.h"
 #include "Strategic Town Loyalty.h"
 #include "NPC.h"
@@ -240,6 +241,7 @@ void ShutDownQuoteBox( BOOLEAN fForce )
 		gCivQuoteData.iDialogueBox = -1;
 
 		gCivQuoteData.bActive = FALSE;
+		SpokenBoxEnded( ( GetJA2Clock( ) - gCivQuoteData.uiTimeOfCreation ) <= gCivQuoteData.uiDelayTime );
 		const CampaignCivilianQuotePolicy campaignPolicy(
 			GetGameContext().capabilities());
 		// do we need to do anything at the end of the civ quote?
@@ -470,6 +472,7 @@ void BeginCivQuote( TacticalActor *pCiv, UINT16 ubCivQuoteID, UINT16 ubEntryID, 
 	gCivQuoteData.uiDelayTime = FindDelayForString( gzCivQuote ) + 500;
 
 	gCivQuoteData.pCiv = pCiv;
+	SpokenBoxShown( pCiv, gzCivQuote, gCivQuoteData.uiDelayTime, 0 );
 }
 
 void BeginChatQuote( TacticalActor *pCiv, INT16 sX, INT16 sY )
@@ -550,6 +553,7 @@ void BeginChatQuote( TacticalActor *pCiv, INT16 sX, INT16 sY )
 	gCivQuoteData.uiDelayTime = FindDelayForString( gzCivQuote ) + 500;
 
 	gCivQuoteData.pCiv = pCiv;
+	SpokenBoxShown( pCiv, gzCivQuote, gCivQuoteData.uiDelayTime, 30 );
 }
 
 UINT16 DetermineCivQuoteEntry( TacticalActor *pCiv, UINT16 *pubCivHintToUse, BOOLEAN fCanUseHints )
@@ -1047,6 +1051,16 @@ void StartCivQuote( TacticalActor *pCiv )
 	{
 		GetSoldierScreenPos( pCiv, &sScreenX, &sScreenY );
 		BeginCivQuote( pCiv, ubCivQuoteID, ubEntryID, sScreenX, sScreenY );
+	}
+	else
+	{
+		// The box that asks opens on the players' machines; the words go there first.
+		CHAR16 zQuote[ 320 ];
+		if ( GetCivQuoteText( ubCivQuoteID, ubEntryID, zQuote ) )
+		{
+			swprintf( gzCivQuote, L"\"%s\"", zQuote );
+			SpokenBoxShown( pCiv, gzCivQuote, FindDelayForString( gzCivQuote ) + 500, 0 );
+		}
 	}
 
 	// Increment use
@@ -2088,6 +2102,7 @@ void ShowTauntPopupBox( TacticalActor *pCiv, STR16 gzTauntQuote )
 	gCivQuoteData.uiDelayTime = min( gTauntsSettings.sMaxDelay , max( gTauntsSettings.sMinDelay, FindDelayForString( gzTauntQuote ) + gTauntsSettings.sModDelay ) );
 
 	gCivQuoteData.pCiv = pCiv;
+	SpokenBoxShown( pCiv, gzTauntQuote, gCivQuoteData.uiDelayTime, 40 );
 }
 
 BOOLEAN CivQuoteActive()

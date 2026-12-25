@@ -661,7 +661,11 @@ bool TacticalActorInteractions::startConversation(
 
 	if (GetCivType(&target) != CIV_TYPE_NA)
 	{
-		if (target.roster().team() == MILITIA_TEAM &&
+		// A dedicated server opens no menu: the militia man says his line, and the
+		// player's own screen has the orders.
+		extern BOOLEAN gfDedicatedServer;
+		if (!gfDedicatedServer &&
+			target.roster().team() == MILITIA_TEAM &&
 			gGameExternalOptions
 				.fAllowTacticalMilitiaCommand &&
 			actor.roster().side() ==

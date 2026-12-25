@@ -1,5 +1,7 @@
 #include "CoopClientBook.h"
 
+#include "CoopClientSpeech.h"
+
 #include "FullEngineCoopClientRuntime.h"
 
 #include <algorithm>
@@ -10,6 +12,7 @@ using CoopSession::CoopBookOutcome;
 const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 {
 	static const std::vector<CoopClientBookAnswerRow> rows{
+		{CoopSession::CoopBookChapter::Speech, &TakeCoopClientSpeechAnswer},
 	};
 	return rows;
 }

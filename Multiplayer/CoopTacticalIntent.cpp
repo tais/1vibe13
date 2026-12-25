@@ -286,7 +286,7 @@ bool IsStructurallyValidTacticalIntent(const TacticalIntent& intent) noexcept
 			std::is_same<Payload, MeleeAttackTacticalIntent>::value)
 			return payload.target.valid() && payload.target != intent.actor;
 		if constexpr (std::is_same<Payload, ConverseTacticalIntent>::value)
-			return payload.conversation != 0 && payload.approach <= MaximumTacticalConverseApproach;
+			return payload.conversation != 0 && ValidTacticalConverseApproach(payload.approach);
 		if constexpr (std::is_same<Payload, GiveItemTacticalIntent>::value)
 			return payload.target.valid() && payload.target != intent.actor &&
 				(payload.sourceSlot == 5 || payload.sourceSlot == 6 ||

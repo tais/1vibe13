@@ -1,16 +1,18 @@
 #ifndef FULL_ENGINE_COOP_CLIENT_TALK_PANEL_H
 #define FULL_ENGINE_COOP_CLIENT_TALK_PANEL_H
 
+#include "CoopClientFaceMoves.h"
 #include "FullEngineCoopClientTalkPanelPolicy.h"
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
+#include <Multiplayer/CoopSpeech.h>
 
 #include <array>
 #include <cstdint>
 #include <string>
 
 // Stock's talk panel (RenderTalkingMenu; 11.27a), drawn only: talkbox1.sti's
-// panel, the NPC's big face (frame 0 of FACES\b<index>.sti, still) and
-// nickname, the six word rows, talkbox2.sti's Done button and, while a line
+// panel, the NPC's big face (FACES\b<index>.sti, with its moving eyes and
+// mouth) and nickname, the six word rows, talkbox2.sti's Done button and, while a line
 // is spoken, the subtitle in a basic merc popup box beside the panel. The
 // Screen builds the view (the words come from Text.h, which this file does
 // not include) and decides what each click does.
@@ -29,6 +31,10 @@ struct FullEngineCoopClientTalkPanelView
 	bool doneLit = false;                               // the mouse on an enabled Done
 	bool donePressed = false;                           // Done held down
 	TacticalPortraitSnapshot face{};                    // the NPC's portrait (absent: the placeholder)
+	std::uint8_t variant = 0;                           // the letter of an NPC who looks different by now
+	CoopSession::CoopFaceSpots spots{};                 // where the eyes and the mouth are painted
+	CoopClientFaceMoves::Frames frames{};               // what they do now
+	bool nameLit = false;                               // the mouse on the name, which asks who they are
 };
 
 struct FullEngineCoopClientTalkPanelDrawn
@@ -56,6 +62,8 @@ public:
 	std::int32_t rowAt(std::int32_t x, std::int32_t y) const noexcept;
 	bool doneAt(std::int32_t x, std::int32_t y) const noexcept;
 	bool nameAt(std::int32_t x, std::int32_t y) const noexcept;
+	// On the panel or on the words beside it.
+	bool over(std::int32_t x, std::int32_t y) const noexcept;
 	// False when stock's panel pictures cannot be loaded (logged once): then
 	// no panel is drawn and nothing may wait on a click in it.
 	static bool picturesReady() noexcept;
@@ -65,13 +73,14 @@ public:
 
 private:
 	void releaseSubtitle() noexcept;
-	bool loadFace(const TacticalPortraitSnapshot& face) noexcept;
+	bool loadFace(const TacticalPortraitSnapshot& face, std::uint8_t variant) noexcept;
 
 	std::int32_t subtitleBox_ = -1;
 	std::wstring subtitleText_;
 	std::uint16_t subtitleWidth_ = 0, subtitleHeight_ = 0;
 	bool faceTried_ = false;
 	TacticalPortraitSnapshot faceKey_{};
+	std::uint8_t faceVariant_ = 0;
 	bool faceLoaded_ = false;
 	std::uint32_t faceObject_ = 0;
 	std::array<char, 32> facePath_{};

@@ -27,10 +27,11 @@ bool CloseDedicatedCoopUnansweredPanel() noexcept;
 // it stock's walk-up (ApproachConversationCommand to the talk spot).
 enum class DedicatedCoopTalkCode : std::uint8_t
 {
-	Prepared = 1, WorldUnavailable, CombatActive, PanelBusy, ActorUnavailable, TargetUnavailable, OutOfRange, NoPath
+	Prepared = 1, WorldUnavailable, TooFewPoints, PanelBusy, ActorUnavailable, TargetUnavailable, OutOfRange, NoPath
 };
-// Stock's talk click (HandleTalkInit): within the talk radius a talk now;
-// beyond it (real time) a walk to stock's talk spot with the talk pending.
+// Stock's talk click (HandleTalkInit): within the talk radius a talk now, in a battle
+// for stock's points; beyond it (real time) a walk to stock's talk spot with the talk
+// pending. Townspeople and militia without a name answer with a line of their own.
 DedicatedCoopTalkCode PrepareDedicatedCoopTalk(TacticalEntityId actor, TacticalEntityId target,
 	SimulationCommand& output) noexcept;
 

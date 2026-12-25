@@ -69,15 +69,16 @@ bool IsPassInterruptIntent(
 		CoopSession::PassInterruptTacticalIntent>(payload);
 }
 
-// Done on the talk panel. It is no action of a merc, and an open panel holds
-// the game: stock takes it in the enemies' turn and in an interrupt too.
+// Done or Give on the talk panel: both close it. That is no action of a merc, and an
+// open panel holds the game: stock takes it in the enemies' turn and in an interrupt too.
 bool IsLeaveConversationIntent(
 	const CoopSession::TacticalIntentPayload& payload) noexcept
 {
 	const auto* converse =
 		std::get_if<CoopSession::ConverseTacticalIntent>(&payload);
 	return converse != nullptr &&
-		converse->approach == CoopSession::TacticalConverseLeave;
+		(converse->approach == CoopSession::TacticalConverseLeave ||
+		 converse->approach == CoopSession::TacticalConverseGive);
 }
 
 CoopTacticalIntentReceiptReason SubmissionReason(
@@ -490,7 +491,7 @@ bool DedicatedCoopTacticalHost::translate(
 				(!std::holds_alternative<StartConversationCommand>(prepared) &&
 					!std::holds_alternative<ApproachConversationCommand>(prepared)))
 			{
-				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+				reason = liveState_->refusedTalkReason(intent.actor, payload.target);
 				translated = false;
 				return;
 			}
