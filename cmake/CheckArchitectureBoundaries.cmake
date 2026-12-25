@@ -7305,7 +7305,8 @@ require_ordered_fragments(coop_stock_drop_controller_source
   "The held object must drop as one command from the selected source pocket"
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::dropHeldItem("
   "if (!inventoryOpen_ || !actionsEnabled(view) || !inventoryDropCandidate(view)) return {};"
-  "CoopSession::DropInventoryItemTacticalIntent{inventorySourceSlot_, inventorySourceRevision_}, true};"
+  "CoopSession::DropInventoryItemTacticalIntent{inventorySourceSlot_, inventorySourceRevision_,"
+  "heldPart(view.inventoryFor(selectedActor_)->slots[inventorySourceSlot_])}, true};"
   "inventorySourceSlot_ = 0xffff;")
 foreach(coop_stock_drop_forbidden IN ITEMS "InventoryDropKeyGate" "beginInventoryDrop" "droppingInventory")
   foreach(coop_stock_drop_source IN ITEMS coop_stock_talk_screen_source coop_stock_drop_controller_source)
@@ -7321,8 +7322,11 @@ endforeach()
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op tactical Screen must give a held object by a click on the NPC"
   "else if (!onPanel && Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot)"
-  "const bool teammate = HoveredActor(hovered) && Controller.passTarget(view, hovered);"
+  "const TacticalActorSnapshot* const under = HoveredActor(hovered) && presentation.snapshot != nullptr"
+  "!under->hostileToPlayerTeam && Controller.heldAmmunition(view);"
+  "const bool teammate = under != nullptr && Controller.passTarget(view, hovered);"
   "const TacticalEntityId npc = teammate ? TacticalEntityId{} : TalkTargetUnderMouse(view);"
+  "(void)Submit(Controller.reloadRobot(view, hovered), view);"
   "(void)Submit(Controller.passHeldItem(view, hovered), view);"
   "(void)Submit(Controller.giveHeldItem(view, npc), view);"
   "(void)Submit(Controller.dropHeldItem(view), view);")
@@ -7330,7 +7334,8 @@ require_ordered_fragments(coop_stock_drop_controller_source
   "The held object must be given as one command to the clicked NPC"
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::giveHeldItem("
   "!inventorySourceCurrent(view) || !(source == 5 || source == 6 || (source >= 14 && source < 55)))"
-  "CoopSession::GiveItemTacticalIntent{target, source, inventorySourceRevision_}, true};"
+  "CoopSession::GiveItemTacticalIntent{target, source, inventorySourceRevision_,"
+  "heldPart(view.inventoryFor(selectedActor_)->slots[source])}, true};"
   "inventorySourceSlot_ = 0xffff;")
 foreach(coop_stock_give_forbidden IN ITEMS "key == 'k'" "key == 'K'")
   string(FIND "${coop_stock_talk_screen_source}" "${coop_stock_give_forbidden}" coop_stock_give_position)
@@ -7344,16 +7349,18 @@ endforeach()
 # native attachment and launcher tables; the client's A key is gone.
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op inventory must fit a held item by a click on the item it fits onto"
-  "FullEngineCoopClientIntentRequest InventorySlotClick(FullEngineCoopClientControllerView& view, std::uint16_t slot) noexcept"
+  "FullEngineCoopClientIntentRequest InventorySlotClick(FullEngineCoopClientControllerView& view, std::uint16_t slot,"
   "if (FullEngineCoopClientItemFitsOnto(heldItem, targetItem))"
   "return Controller.attachInventoryItem(view, held, slot);"
-  "return Controller.clickInventorySlot(view, slot);"
-  "(void)Submit(InventorySlotClick(view, inventoryClick.slot), view);")
+  "return Controller.clickInventorySlot(view, slot, wholeStack);"
+  "(void)Submit(InventorySlotClick(view, inventoryClick.slot, (event.usKeyState & SHIFT_DOWN) != 0), view);")
 require_ordered_fragments(coop_stock_drop_controller_source
   "A held item fitted onto another must leave the cursor"
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::attachInventoryItem("
   "if (sourceSlot == inventorySourceSlot_)"
-  "CoopSession::AttachItemTacticalIntent{sourceSlot, targetSlot, inventory->inventoryRevision}, true};")
+  "letGoOfInventorySource();"
+  "CoopSession::AttachItemTacticalIntent{"
+  "sourceSlot, targetSlot, inventory->inventoryRevision, object}, true};")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInventoryNative.cpp" coop_stock_attach_native_source)
 require_ordered_fragments(coop_stock_attach_native_source
   "The fit preflight must use the native attachment and launcher tables"
@@ -7464,6 +7471,30 @@ foreach(coop_money_box_forbidden "Text.h" "MSYS_DefineRegion" "gpItemPointer" "I
     message(FATAL_ERROR "The co-op money box only draws; it must not use '${coop_money_box_forbidden}'")
   endif()
 endforeach()
+# Stock's pickup menu for a pile and its stack popup: they show and choose, one
+# order takes what was chosen, and they only draw.
+require_ordered_fragments(coop_stock_talk_screen_source
+  "A click on a pile must ask with stock's pickup menu, and one order must take what was chosen"
+  "bool TakeFromPile(FullEngineCoopClientControllerView& view, std::int32_t grid) noexcept"
+  "if (count < 2 || !FullEngineCoopClientPickupMenuReady(frames)) return Submit(Controller.pickUpAtFeet(view, grid), view);"
+  "PickupMenu.open(Controller.selectedActor(), view.snapshot->epoch(),"
+  "PickupMenu.refresh(owner->inventoryRevision, items, count);"
+  "if (!GetFullEngineCoopClientItemListsDrawn().menu) ClosePickupMenu();"
+  "if (!GetFullEngineCoopClientItemListsDrawn().popup) StackPopup.close();"
+  "Controller.pickUpPile(view, PickupMenu.grid(), PickupMenu.revision(), PickupMenu.choice())"
+  "(void)Submit(Controller.detachAttachment(view, StackPopup.slot(), 0, number), view);"
+  "else (void)Controller.selectInventorySource(view, StackPopup.slot(), 1, number);")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientItemListsPanel.cpp" coop_item_lists_panel_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientItemLists.h" coop_item_lists_source)
+foreach(coop_item_lists_forbidden "\"Text.h\"" "MSYS_DefineRegion" "gpItemPointer" "gpItemPopupObject" "gItemPickupMenu"
+    "InitializeItemPickupMenu" "InitItemStackPopup" "GetItemPool")
+  foreach(coop_item_lists_checked IN ITEMS coop_item_lists_panel_source coop_item_lists_source)
+    string(FIND "${${coop_item_lists_checked}}" "${coop_item_lists_forbidden}" coop_item_lists_forbidden_position)
+    if(NOT coop_item_lists_forbidden_position EQUAL -1)
+      message(FATAL_ERROR "The co-op item lists only show what the server told; they must not use '${coop_item_lists_forbidden}'")
+    endif()
+  endforeach()
+endforeach()
 require_ordered_fragments(coop_stock_drop_controller_source
   "A held item used on the merc must leave the cursor"
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::useHeldItem("
@@ -7519,7 +7550,7 @@ require_ordered_fragments(coop_autoplace_intent_source
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen must pick up the items in the merc's reach by a click, before doors"
   "if (Controller.itemsAtFeet(view, loot))"
-  "if (!EscortedPersonRefusesLoot()) (void)Submit(Controller.pickUpAtFeet(view, loot), view);"
+  "if (!EscortedPersonRefusesLoot()) (void)TakeFromPile(view, loot);"
   "// Stock's door click: a door the merc stands at opens or closes; a"
   "const std::int32_t loot = LootTileUnderMouse(doorView);"
   "input.overItemsAtFeet = Controller.itemsAtFeet(doorView, loot);")
@@ -7587,12 +7618,12 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (validMode && Submit(Controller.moveToGrid(view, pool, movementMode), view))"
   "ItemWalk.arm(presentation.state.worldGeneration, walker, pool, view.outstandingCommandId);"
   "if (ItemWalk.update(seen, now))"
-  "ItemWalk.sent(Submit(Controller.pickUpAtFeet(view, ItemWalk.grid()), view), now);"
+  "ItemWalk.sent(TakeFromPile(view, ItemWalk.grid()), now);"
   "if (Controller.itemsNearby(view, loot) &&"
   "(Controller.itemsOnFurniture(view, loot) || ItemHover.handOver(presentation.state.worldGeneration, loot)))"
   "if (!EscortedPersonRefusesLoot()) WalkToItems(presentation, view, loot);"
   "// Stock's exit arrows on an exit tile (HandleCheckForExitArrowsInput):"
-  "(void)Submit(Controller.pickUpAtFeet(view, loot), view);"
+  "(void)TakeFromPile(view, loot);"
   "// Stock's door click: a door the merc stands at opens or closes; a"
   "input.handOverItems = Controller.itemsNearby(doorView, loot) &&"
   "RefreshItemWalk(presentation, view);"
@@ -9821,7 +9852,8 @@ require_ordered_fragments(coop_stock_drop_controller_source
   "The client must pass a held object to its own teammate for stock's placement"
   "bool FullEngineCoopClientController::passTarget("
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::passHeldItem("
-  "CoopSession::TransferInventoryItemAutoPlaceSlot, inventorySourceRevision_, recipient->inventoryRevision}, true};"
+  "CoopSession::TransferInventoryItemAutoPlaceSlot, inventorySourceRevision_, recipient->inventoryRevision,"
+  "heldPart(view.inventoryFor(selectedActor_)->slots[source])}, true};"
   "inventorySourceSlot_ = 0xffff;")
 
 # 11.22: stock's door menu greys what the merc cannot try (InitDoorOpenMenu:
@@ -10150,7 +10182,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
 # still confirm with a second click until stock's exit menu replaces them.
 require_ordered_fragments(coop_auto_bandage_screen_source
   "The tactical confirmations must be stock's message boxes centred on the screen, closing when stale (11.24)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Pickup, Stack };"
   "if (TacticalNotice != nullptr) return TacticalBox::Notice;"
   "if (ReturnToMapInput.bandageArmed()) return TacticalBox::Bandage;"
   "if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;"
@@ -10388,7 +10420,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_exit_menu_scr
 strip_cxx_comments(coop_exit_menu_screen_raw coop_exit_menu_screen_source)
 require_ordered_fragments(coop_exit_menu_screen_source
   "The client must ask the sector exit in stock's Exiting Sector menu, opened by the exit's click, answered by OK, Cancel, Enter and Esc, with the walk on an exit tile's OK (11.26)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Pickup, Stack };"
   "if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;"
   "menu.title = TacticalStr[EXIT_GUI_TITLE_STR];"
   "menu.options = {TacticalStr[EXIT_GUI_SELECTED_MERC_STR], TacticalStr[EXIT_GUI_ALL_MERCS_IN_SQUAD_STR],"

@@ -3064,7 +3064,9 @@ namespace
 		}
 		else if (command.displacedSlot != NoDisplacedSlot) return Answer::NotNow;
 		plan.moved = (std::min)(command.count, RoomInSlot(*giver, command.destinationSlot, held, displaces));
-		if (plan.moved == 0) return Answer::NoRoom;
+		if (plan.moved == 0)
+			return !displaces && there.exists() && source.ubNumberOfObjects == 1 && there.ubNumberOfObjects == 1 &&
+				ItemSlotLimit(&held, command.destinationSlot, giver) == 1 ? Answer::Exchange : Answer::NoRoom;
 		if (cost < 0 || cost > INT16_MAX) return Answer::NotNow;
 		plan.cost = static_cast<std::int16_t>(cost);
 		return giver->actionPoints().current() < cost ? Answer::TooFewPoints : Answer::Ready;
@@ -3209,7 +3211,10 @@ namespace
 			(command.object != AnyStackObject && command.object >= ammunition.ubNumberOfObjects) ||
 			!gun.exists() || Item[gun.usItem].usItemClass != IC_GUN ||
 			CaptureOrdinaryInventoryObject(gun) != command.gunStateFingerprint) return Answer::NotNow;
-		if (!CompatibleAmmoForGun(&ammunition, &gun)) return Answer::WrongAmmunition;
+		// The item cursor's own test (CompatibleAmmoForGun).
+		if ((Item[ammunition.usItem].usItemClass & IC_AMMO) == 0 || Item[ammunition.usItem].ubClassIndex >= MAXITEMS ||
+			Weapon[gun.usItem].ubCalibre != Magazine[Item[ammunition.usItem].ubClassIndex].ubCalibre)
+			return Answer::WrongAmmunition;
 		UINT8 direction = 0;
 		INT32 adjusted = 0;
 		if (FindAdjacentGridEx(live, target->position().gridNo(), &direction, &adjusted, TRUE, FALSE) !=

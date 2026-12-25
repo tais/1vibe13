@@ -1652,6 +1652,16 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 			"item orders fail closed while a legacy network role is active");
 	}
 	{
+		FakeLiveState single; FakeCommandService queue; RecordingReceiptSink sink;
+		single.itemAnswer = DedicatedCoopItemAnswer::Exchange;
+		HeapHost exchangeHostOwner(single, queue, sink, CampaignPackageId, 4);
+		CHECK((*exchangeHostOwner).execute(Intent(1, itemOrders[0])) == TacticalIntentExecutionDisposition::Retained &&
+			queue.submissionCount == 1 && std::holds_alternative<SwapInventorySlotsCommand>(queue.submissions[0].command),
+			"two single things of a kind that do not stack change places");
+		rejects(single, Intent(1, itemOrders[1]), CoopTacticalIntentReceiptReason::GameplayRejected,
+			"nothing changes places across to a teammate");
+	}
+	{
 		FakeLiveState full;
 		full.room = false;
 		rejects(full, Intent(1, PickupWorldItemTacticalIntent{{91, 2}, PickupWorldItemAutoPlaceSlot, 31}),

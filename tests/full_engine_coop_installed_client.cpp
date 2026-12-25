@@ -675,6 +675,30 @@ void PrintMoneyBox() noexcept
 	std::printf("],\"pixels\":\"%llx\"}", static_cast<unsigned long long>(pixels));
 }
 
+// Stock's pickup menu (the things in the pile, a page of lines with item, count,
+// chosen and middle, and the buttons OK, up, all, down and cancel) and its stack
+// popup (the slot, and the middle of the first cells).
+void PrintItemLists() noexcept
+{
+	const FullEngineCoopClientItemListControls lists = CaptureFullEngineCoopClientItemListControls();
+	std::printf(",\"item_lists\":{\"pile\":%u,\"lines\":[", unsigned(lists.pile));
+	bool first = true;
+	for (const auto& line : lists.lines)
+	{
+		if (line.item == 0) continue;
+		std::printf("%s[%u,%u,%s,%d,%d]", first ? "" : ",", unsigned(line.item), unsigned(line.count),
+			line.chosen ? "true" : "false", int(line.at[0]), int(line.at[1]));
+		first = false;
+	}
+	std::fputs("],\"buttons\":[", stdout);
+	for (std::size_t index = 0; lists.pile != 0 && index < lists.buttons.size(); ++index)
+		std::printf("%s[%d,%d]", index ? "," : "", int(lists.buttons[index][0]), int(lists.buttons[index][1]));
+	std::printf("],\"popup\":%d,\"cells\":[", lists.cells != 0 ? int(lists.popupSlot) : -1);
+	for (std::size_t index = 0; index < lists.cells && index < lists.cellAt.size(); ++index)
+		std::printf("%s[%d,%d]", index ? "," : "", int(lists.cellAt[index][0]), int(lists.cellAt[index][1]));
+	std::fputs("]}", stdout);
+}
+
 // One bounded native keyboard pair through the shipping screen input owner.
 // The test cannot nominate a request ID/revision for the wire or invoke native
 // gameplay. Every parameter identifies the exact currently displayed choice.
@@ -815,6 +839,7 @@ void ReplyReturnMapUi(std::uint64_t request, bool battle) noexcept
 		std::printf("\"}");
 		PrintTacticalBox();
 		PrintMoneyBox();
+		PrintItemLists();
 		PrintExitMenu(c);
 	}
 	std::fputs("}", stdout); FlushReply();
@@ -3259,8 +3284,12 @@ bool QueueInventoryUiPair(bool mouseClick, UINT32 value, std::uint64_t& accepted
 	const auto before = GetInputQueueStatistics();
 	if (mouseClick)
 	{
+		// With Shift the click takes the whole stack, as in stock.
+		const UINT16 shift = gfShiftState;
+		gfShiftState = SHIFT_DOWN;
 		QueueEvent(LEFT_BUTTON_DOWN, 0, value);
 		QueueEvent(LEFT_BUTTON_UP, 0, value);
+		gfShiftState = shift;
 	}
 	else
 	{
@@ -3579,8 +3608,12 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 	const auto before = GetInputQueueStatistics();
 	if (click || mapClick || feetClick)
 	{
+		// With Shift a click on a pocket takes the whole stack, as in stock.
+		const UINT16 shift = gfShiftState;
+		if (click) gfShiftState = SHIFT_DOWN;
 		QueueEvent(LEFT_BUTTON_DOWN, 0, position);
 		QueueEvent(LEFT_BUTTON_UP, 0, position);
+		gfShiftState = shift;
 	}
 	else
 	{

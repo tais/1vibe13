@@ -1,4 +1,5 @@
 #include <Ja2/FullEngineCoopClientController.h>
+#include <Ja2/FullEngineCoopClientItemLists.h>
 #include <Ja2/FullEngineCoopClientMoneyBox.h>
 #include <Ja2/FullEngineCoopClientCommandTranslator.h>
 #include <Ja2/FullEngineCoopClientPresentationControlFeedback.h>
@@ -2351,10 +2352,10 @@ void TestInventoryTransferUsesBothPrivateRevisionsWithoutMutation()
 	const auto second = fixture.second;
 	CHECK(!controller.selectInventorySource(view,5) && !controller.inspectInventorySlot(view,5) &&
 		!controller.inventorySwap(view,6), "recipient view cannot select or swap a source merc's slots");
-	for (std::uint16_t slot : {0,5,7,14,15,55,65535})
+	for (std::uint16_t slot : {0,5,7,15,55,65535})
 		CHECK(!controller.clickInventorySlot(view,slot) && controller.transferringInventory() &&
 			controller.inventorySourceSlot() == 14,
-			"occupied, complex and unsupported destinations leave the same whole-stack transfer selected");
+			"other items, complex and unsupported destinations leave the same whole-stack transfer selected");
 	CHECK(controller.selectNextInventoryRecipient(view) && controller.selectNextInventoryRecipient(view,false) &&
 		controller.inventoryRecipient() == (TacticalEntityId{2,1}), "recipient cycling skips source and unavailable actors");
 	const auto result = controller.clickInventorySlot(view,6);
@@ -2495,6 +2496,221 @@ void TestInventoryTransferRecipientsAreOwnedReadyHumans()
 	}
 }
 
+// Stock's item cursor takes one of a stack with a click and all of it with
+// Shift, puts it down as often as there is something left, and joins what lies
+// there of the same kind. What finds no room, and what made room, is held next.
+void TestStackIsSplitMergedAndPutDown()
+{
+	const auto stack = [](std::uint16_t slot, std::uint16_t item, std::uint8_t count) {
+		return CoopSession::CoopInventorySlotSummary{slot,item,count,99,CoopSession::CoopInventorySlotSupport::OrdinarySwappable};
+	};
+	const auto swapOf = [](const FullEngineCoopClientIntentRequest& request) {
+		const auto* swap = std::get_if<CoopSession::SwapInventorySlotsTacticalIntent>(&request.payload);
+		return request && swap ? *swap : CoopSession::SwapInventorySlotsTacticalIntent{};
+	};
+	InventoryFixture fixture;
+	fixture.first.slots[14] = stack(14, 45, 5);
+	fixture.first.slots[16] = stack(16, 45, 3);
+	auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	const auto changed = [&] { ++fixture.first.inventoryRevision; view = fixture.view(); controller.synchronize(view); };
+	CHECK(controller.openInventory(view) && !controller.clickInventorySlot(view, 14) &&
+		controller.inventorySourceSlot() == 14 && controller.inventoryHeldCount() == 1, "a click takes one");
+	CHECK(!controller.clickInventorySlot(view, 14) && controller.inventorySourceSlot() == 65535 &&
+		controller.inventoryHeldCount() == 0, "the same pocket again puts it back");
+	CHECK(!controller.clickInventorySlot(view, 14, true) && controller.inventoryHeldCount() == 5, "with Shift it takes all");
+	CHECK(swapOf(controller.clickInventorySlot(view, 17)).part == CoopSession::HeldStackPart{},
+		"the whole stack goes by the order for whole slots");
+	CHECK(!controller.selectInventorySource(view, 14, 6) && !controller.selectInventorySource(view, 14, 2, 1) &&
+		!controller.selectInventorySource(view, 14, 1, 5) && controller.inventorySourceSlot() == 65535,
+		"nobody holds more than there is, or an object that is not there");
+
+	(void)controller.clickInventorySlot(view, 14);
+	auto swap = swapOf(controller.clickInventorySlot(view, 17));
+	CHECK(swap.sourceSlot == 14 && swap.destinationSlot == 17 &&
+		swap.part == (CoopSession::HeldStackPart{1}) && swap.expectedInventoryRevision == 51,
+		"one goes into an empty pocket");
+	fixture.first.slots[14] = stack(14, 45, 4);
+	fixture.first.slots[17] = stack(17, 45, 1);
+	changed();
+	CHECK(controller.inventorySourceSlot() == 65535, "then nothing is held");
+
+	(void)controller.clickInventorySlot(view, 14, true);
+	swap = swapOf(controller.clickInventorySlot(view, 16));
+	CHECK(swap.part == (CoopSession::HeldStackPart{4}), "onto the same item the held ones join it");
+	fixture.first.slots[14] = stack(14, 45, 2);
+	fixture.first.slots[16] = stack(16, 45, 5);
+	changed();
+	CHECK(controller.inventorySourceSlot() == 14 && controller.inventoryHeldCount() == 2,
+		"those that found no room stay on the cursor");
+	(void)controller.clickInventorySlot(view, 14);
+
+	(void)controller.clickInventorySlot(view, 14);
+	swap = swapOf(controller.clickInventorySlot(view, 5));
+	CHECK(swap.part == (CoopSession::HeldStackPart{1}) && swap.destinationSlot == 5, "one changes places with another item");
+	fixture.first.slots[14] = stack(14, 45, 1);
+	fixture.first.slots[5] = stack(5, 45, 1);
+	fixture.first.slots[18] = stack(18, 24, 1);
+	changed();
+	CHECK(controller.inventorySourceSlot() == 18 && controller.inventoryHeldCount() == 1, "which then hangs on the cursor");
+	(void)controller.clickInventorySlot(view, 18);
+
+	fixture.first.slots[14] = stack(14, 45, 5);
+	changed();
+	(void)controller.clickInventorySlot(view, 14, true);
+	(void)controller.clickInventorySlot(view, 16);
+	view = fixture.view(77);
+	controller.synchronize(view);
+	view = fixture.view();
+	controller.synchronize(view);
+	fixture.first.slots[14] = stack(14, 45, 3);
+	changed();
+	CHECK(controller.inventorySourceSlot() == 65535, "a refused order leaves nothing to wait for");
+
+	CHECK(controller.selectInventorySource(view, 14, 1, 2) && controller.inventoryHeldObject() == 2, "the popup gives the one clicked");
+	const auto off = controller.dropHeldItem(view);
+	const auto* drop = std::get_if<CoopSession::DropInventoryItemTacticalIntent>(&off.payload);
+	CHECK(off && drop && drop->part == (CoopSession::HeldStackPart{1, 2}), "exactly that one drops");
+	(void)controller.clickInventorySlot(view, 14);
+	const auto gift = controller.giveHeldItem(view, {7,700});
+	const auto* give = std::get_if<CoopSession::GiveItemTacticalIntent>(&gift.payload);
+	CHECK(gift && give && give->part == (CoopSession::HeldStackPart{1}), "one is given");
+	(void)controller.clickInventorySlot(view, 14);
+	const auto thrown = controller.passHeldItem(view, {2,1});
+	const auto* pass = std::get_if<CoopSession::TransferInventoryItemTacticalIntent>(&thrown.payload);
+	CHECK(thrown && pass && pass->part == (CoopSession::HeldStackPart{1}), "one is passed");
+	CHECK(!controller.clickInventorySlot(view, 14) && controller.selectInventoryRecipient(view, {2,1}),
+		"one is held over a teammate's panel");
+	const auto across = controller.clickInventorySlot(view, 14);
+	pass = std::get_if<CoopSession::TransferInventoryItemTacticalIntent>(&across.payload);
+	CHECK(across && pass && pass->destinationSlot == 14 && pass->part == (CoopSession::HeldStackPart{1}),
+		"and joins the same item there");
+	(void)controller.clickInventorySlot(view, 14, true);
+	const auto fitted = controller.attachInventoryItem(view, 14, 7);
+	const auto* attach = std::get_if<CoopSession::AttachItemTacticalIntent>(&fitted.payload);
+	CHECK(fitted && attach && attach->object == CoopSession::AnyObjectOfStack, "one of the held ones is fitted");
+	fixture.first.slots[14] = stack(14, 45, 2);
+	changed();
+	CHECK(controller.inventorySourceSlot() == 14 && controller.inventoryHeldCount() == 2, "the others stay on the cursor");
+}
+
+// Stock's click on an attachment, and on the robot with ammunition held.
+void TestAttachmentComesOffAndTheRobotIsReloaded()
+{
+	InventoryFixture fixture;
+	fixture.first.attachments = {{5, 0, 1, 210, 80}, {5, 0, 3, 211, 90}};
+	fixture.first.slots[17] = {17,72,3,30,CoopSession::CoopInventorySlotSupport::OrdinarySwappable,
+		CoopSession::CoopInventoryStatusKind::AmmoRounds,90};
+	auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	CHECK(!controller.detachAttachment(view, 5, 0, 1) && controller.openInventory(view), "not without the merc's panel");
+	CHECK(!controller.detachAttachment(view, 5, 0, 0) && !controller.detachAttachment(view, 5, 1, 1) &&
+		!controller.detachAttachment(view, 14, 0, 1), "only what the server told is there");
+	CHECK(controller.selectInventorySource(view, 14) && !controller.detachAttachment(view, 5, 0, 1) &&
+		controller.selectInventorySource(view, 14), "not with something on the cursor");
+	const auto off = controller.detachAttachment(view, 5, 0, 3);
+	const auto* detach = std::get_if<CoopSession::DetachItemTacticalIntent>(&off.payload);
+	CHECK(off && off.actor == (TacticalEntityId{1,1}) && detach && detach->slot == 5 && detach->object == 0 &&
+		detach->attachment == 3 && detach->item == 211 && detach->destinationSlot == CoopSession::DetachItemFreePlace &&
+		detach->expectedInventoryRevision == 51, "exactly the attachment the player saw comes off");
+	fixture.first.attachments.pop_back();
+	fixture.first.slots[20] = {20,211,1,90,CoopSession::CoopInventorySlotSupport::OrdinarySwappable};
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	controller.synchronize(view);
+	CHECK(controller.inventorySourceSlot() == 20, "and hangs on the cursor");
+	(void)controller.clickInventorySlot(view, 20);
+
+	CHECK(!controller.heldAmmunition(view) && !controller.reloadRobot(view, {2,1}) &&
+		controller.selectInventorySource(view, 14) && !controller.heldAmmunition(view) && !controller.reloadRobot(view, {2,1}) &&
+		controller.selectInventorySource(view, 14), "only with ammunition held");
+	CHECK(!controller.clickInventorySlot(view, 17, true) && controller.heldAmmunition(view) &&
+		!controller.reloadRobot(view, {1,1}) && !controller.reloadRobot(view, {7,700}) && !controller.reloadRobot(view, {}) &&
+		controller.inventorySourceSlot() == 17, "nobody else is a robot of ours");
+	const auto load = controller.reloadRobot(view, {2,1});
+	const auto* robot = std::get_if<CoopSession::ReloadRobotTacticalIntent>(&load.payload);
+	CHECK(load && load.actor == (TacticalEntityId{1,1}) && robot && robot->target == (TacticalEntityId{2,1}) &&
+		robot->sourceSlot == 17 && robot->object == CoopSession::AnyObjectOfStack && robot->expectedInventoryRevision == 52 &&
+		controller.inventorySourceSlot() == 65535, "one magazine for its gun");
+	fixture.first.slots[17] = {17,72,2,30,CoopSession::CoopInventorySlotSupport::OrdinarySwappable,
+		CoopSession::CoopInventoryStatusKind::AmmoRounds,60};
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	controller.synchronize(view);
+	CHECK(controller.inventorySourceSlot() == 17 && controller.inventoryHeldCount() == 2, "the other two stay on the cursor");
+}
+
+// Stock's pickup menu: what is where, what is chosen, and the pile told again.
+void TestPickupMenuChoosesFromThePile()
+{
+	using Menu = FullEngineCoopClientPickupMenu;
+	using Button = FullEngineCoopClientPickupButton;
+	using Layout = FullEngineCoopClientPickupLayout;
+	Menu::Items items{};
+	for (std::uint8_t index = 0; index < 8; ++index)
+	{
+		items[index].item = static_cast<std::uint16_t>(100 + index);
+		items[index].number = static_cast<std::uint8_t>(index * 2);
+		items[index].thing = index + 1;
+	}
+	Menu menu;
+	menu.open({}, 11, 51, 1001, items, 8, 0, 0);
+	CHECK(!menu.isOpen(), "no menu without a merc");
+	menu.open({1,1}, 11, 51, 1001, items, 0, 0, 0);
+	CHECK(!menu.isOpen(), "no menu without a pile");
+	menu.open({1,1}, 11, 51, 1001, items, 8, 300, 200);
+	CHECK(menu.isOpen() && menu.size() == 8 && !menu.canTake() && menu.choice() == 0 && !menu.canPageUp() &&
+		menu.canPageDown() && menu.line(5) && menu.line(5)->item == 105 && !menu.line(6), "six lines, nothing chosen");
+	menu.toggle(1); menu.toggle(2); menu.toggle(2); menu.toggle(9);
+	CHECK(menu.canTake() && menu.chosen(1) && !menu.chosen(2) && menu.choice() == UINT64_C(4),
+		"a click chooses, another one does not; the choice names the things of the pile");
+	menu.page(true);
+	CHECK(menu.canPageUp() && !menu.canPageDown() && menu.line(0)->item == 106 && menu.line(1) && !menu.line(2) &&
+		!menu.chosen(1), "the next page");
+	menu.toggle(1); menu.toggle(2);
+	menu.page(true);
+	CHECK(menu.line(0)->item == 106 && menu.choice() == (UINT64_C(4) | UINT64_C(1) << 14), "chosen on both pages");
+	menu.page(false); menu.page(false);
+	CHECK(menu.line(0)->item == 100 && menu.chosen(1), "back again");
+	menu.refresh(52, items, 8);
+	CHECK(menu.revision() == 52 && menu.chosen(1), "the same pile keeps the choice");
+	auto fewer = items;
+	for (std::uint8_t index = 1; index < 7; ++index) fewer[index] = items[index + 1];
+	menu.refresh(53, fewer, 7);
+	CHECK(menu.isOpen() && menu.size() == 7 && menu.revision() == 53 && !menu.canTake() && menu.mouseX() == 300,
+		"another pile is chosen from again");
+	menu.toggleAll();
+	CHECK(menu.choice() == (UINT64_C(1) | UINT64_C(4) << 2 | UINT64_C(4) << 4 | UINT64_C(4) << 6 | UINT64_C(4) << 8 |
+		UINT64_C(4) << 10 | UINT64_C(4) << 12), "all of them");
+	menu.toggleAll();
+	CHECK(!menu.canTake(), "and none");
+	menu.refresh(54, fewer, 0);
+	CHECK(!menu.isOpen(), "nothing left, no menu");
+
+	FullEngineCoopClientPickupFrames frames{36, 26, 40, 170, {{{29, 23}, {22, 14}, {29, 23}, {22, 14}, {29, 23}}}};
+	auto place = Layout::At(300, 200, 8, frames, 640, 0, 340);
+	CHECK(place.scrolls && place.lines == 6 && place.height == 36 + 5 * 26 + 40 && place.left == 310 && place.top == 97,
+		"beside the mouse");
+	CHECK(place.lineAt(320, place.top + 13) == 0 && place.lineAt(320, place.top + 12) == -1 &&
+		place.lineAt(320, place.top + 12 + 26 * 6 - 1) == 5 && place.lineAt(320, place.top + 12 + 26 * 6) == -1 &&
+		place.lineAt(309, place.top + 20) == -1, "the lines");
+	for (const Button button : {Button::Ok, Button::Up, Button::All, Button::Down, Button::Cancel})
+		CHECK(place.buttonAt(place.button(button).x, place.button(button).y) == button, "every button answers where it stands");
+	CHECK(place.buttonAt(place.left, place.top) == Button::None, "and nowhere else");
+	place = Layout::At(600, 330, 2, frames, 640, 0, 340);
+	CHECK(!place.scrolls && place.lines == 2 && place.left == 640 - 170 - 10 && place.top == 340 - place.height &&
+		place.buttonAt(place.button(Button::Up).x, place.button(Button::Up).y) == Button::None,
+		"whole on the screen; a short pile does not scroll");
+	CHECK(Layout::At(10, 5, 8, frames, 640, 0, 340).top == 0, "nor over the top");
+
+	using Popup = FullEngineCoopClientStackPopupLayout;
+	const auto small = Popup::At(100, 400, true, 30, 40, 30), medium = Popup::At(100, 400, true, 21, 40, 30),
+		big = Popup::At(100, 400, true, 14, 40, 30), old = Popup::At(100, 400, false, 14, 40, 30);
+	CHECK(small.perRow == 7 && medium.perRow == 6 && big.perRow == 5 && old.perRow == 7 && old.left == 313 &&
+		big.at(6).x == 348 + 75 && big.at(6).y == 430 && small.cellAt(348 + 40, 400, 2) == 1 &&
+		small.cellAt(348 + 40, 400, 1) == -1 && small.cellAt(347, 400, 2) == -1, "a cell for every object");
+}
+
 struct PickupFixture : InventoryFixture
 {
 	PickupFixture()
@@ -2535,6 +2751,31 @@ void TestItemsAtFeetArePickedUpByAClickWithStocksAutoPlacement()
 	CHECK(!controller.itemsAtFeet(busy, feet), "an outstanding command shows no hand");
 	fixture.first.groundItems.clear();
 	CHECK(!controller.itemsAtFeet(fixture.view(), feet), "no items, no hand");
+}
+
+// Everything chosen from a pile is one order, and only for the pile the player saw.
+void TestChosenThingsAreTakenAtOnce()
+{
+	PickupFixture fixture;
+	const std::int32_t feet = fixture.snapshot.find({1,1})->grid;
+	auto more = fixture.first.groundItems[1];
+	more.id = {32,9}; more.summary.slot = 2;
+	fixture.first.groundItems.push_back(more);
+	fixture.first.groundItems[1].reach = CoopSession::CoopGroundReach::East;
+	auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	std::array<std::uint8_t, CoopSession::MaximumCoopGroundItems> entries{};
+	CHECK(controller.pileAt(view, feet, entries) == 2 && entries[0] == 0 && entries[1] == 2 &&
+		controller.pileAt(view, feet + 1, entries) == 1 && entries[0] == 1 && controller.pileAt(view, feet + 9, entries) == 0,
+		"each tile is its own pile");
+	const auto both = controller.pickUpPile(view, feet, 51, 5);
+	const auto* pile = std::get_if<CoopSession::PickupPileTacticalIntent>(&both.payload);
+	CHECK(both && both.actor == (TacticalEntityId{1,1}) && pile && pile->chosen == 5 && pile->expectedInventoryRevision == 51,
+		"both go in one order");
+	CHECK(!controller.pickUpPile(view, feet, 51, 0) && !controller.pickUpPile(view, feet, 51, 7) &&
+		!controller.pickUpPile(view, feet, 50, 5) && !controller.pickUpPile(view, feet + 9, 51, 1) &&
+		!controller.pickUpPile(fixture.view(77), feet, 51, 5),
+		"nothing, a thing of another pile, an older pile, and an order under way are refused");
 }
 
 // Loot on a table or in an open container beside the merc: each tile is its
@@ -2862,6 +3103,10 @@ int main()
 	TestHeldMoneyIsPaidIn();
 	TestMoneyIsTakenAndHeld();
 	TestMoneyBoxCounts();
+	TestStackIsSplitMergedAndPutDown();
+	TestAttachmentComesOffAndTheRobotIsReloaded();
+	TestPickupMenuChoosesFromThePile();
+	TestChosenThingsAreTakenAtOnce();
 	TestHeldItemIsPassedByAClickOnATeammate();
 	TestItemsAtFeetArePickedUpByAClickWithStocksAutoPlacement();
 	TestItemsBesideTheMercAreTakenPerTile();

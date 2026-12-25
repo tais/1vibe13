@@ -108,7 +108,9 @@ enum class DedicatedCoopStanceAnswer : std::uint8_t { Allowed, NotNow, NotHere, 
 enum class DedicatedCoopApproach : std::uint8_t { Ready, TooFewPoints, Refused };
 
 // Whether a player's merc can handle an item that way now, and if not, why.
-enum class DedicatedCoopItemAnswer : std::uint8_t { Ready, NotNow, TooFewPoints, NoRoom, WrongAmmunition };
+// Exchange: two single things of a kind that do not stack there; stock then
+// swaps them, as the order for whole slots does.
+enum class DedicatedCoopItemAnswer : std::uint8_t { Ready, NotNow, TooFewPoints, NoRoom, WrongAmmunition, Exchange };
 
 struct ChangeStanceCommand
 {

@@ -564,10 +564,14 @@ bool DedicatedCoopTacticalHost::translate(
 			if (payload.part.count != 0)
 			{
 				AuthoritativeMoveStackCommand moved{};
-				answerItemOrder(liveState_->prepareMoveStack(intent.actor, intent.actor,
+				const DedicatedCoopItemAnswer answer = liveState_->prepareMoveStack(intent.actor, intent.actor,
 					payload.sourceSlot, payload.destinationSlot, payload.part, payload.expectedInventoryRevision,
-					payload.expectedInventoryRevision, moved), moved);
-				return;
+					payload.expectedInventoryRevision, moved);
+				if (answer != DedicatedCoopItemAnswer::Exchange)
+				{
+					answerItemOrder(answer, moved);
+					return;
+				}
 			}
 			SwapInventorySlotsCommand prepared{};
 			if (!liveState_->prepareSwapInventorySlots(intent.actor, payload.sourceSlot,

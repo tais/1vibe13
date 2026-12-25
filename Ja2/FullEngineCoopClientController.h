@@ -189,8 +189,16 @@ public:
 	// This retains no object and never changes an already selected swap source.
 	bool inspectInventorySlot(const FullEngineCoopClientControllerView& view,
 		std::uint16_t slot) noexcept;
+	// `count` of the stack hang on stock's item cursor, 0 for all of them; or one
+	// exact `object` of it, out of stock's stack popup. The same slot again puts
+	// them back.
 	bool selectInventorySource(const FullEngineCoopClientControllerView& view,
-		std::uint16_t slot) noexcept;
+		std::uint16_t slot, std::uint8_t count = 0,
+		std::uint8_t object = CoopSession::AnyObjectOfStack) noexcept;
+	std::uint8_t inventoryHeldCount() const noexcept
+	{ return inventorySourceSlot_ == 0xffff ? std::uint8_t{0} : inventoryHeldCount_; }
+	std::uint8_t inventoryHeldObject() const noexcept
+	{ return inventorySourceSlot_ == 0xffff ? CoopSession::AnyObjectOfStack : inventoryHeldObject_; }
 	FullEngineCoopClientIntentRequest inventorySwap(
 		const FullEngineCoopClientControllerView& view, std::uint16_t destinationSlot) noexcept;
 	bool beginInventoryTransfer(const FullEngineCoopClientControllerView& view) noexcept;
@@ -239,6 +247,14 @@ public:
 	bool itemsAtFeet(const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept;
 	FullEngineCoopClientIntentRequest pickUpAtFeet(const FullEngineCoopClientControllerView& view,
 		std::int32_t grid) noexcept;
+	// Stock's pickup menu (Interface Items.cpp, InitItemPickupMenu): the things
+	// that one click could take there, by their number in the merc's ground list,
+	// and the order for those the player chose from it. The choice only counts for
+	// the list the player saw.
+	std::size_t pileAt(const FullEngineCoopClientControllerView& view, std::int32_t grid,
+		std::array<std::uint8_t, CoopSession::MaximumCoopGroundItems>& entries) const noexcept;
+	FullEngineCoopClientIntentRequest pickUpPile(const FullEngineCoopClientControllerView& view,
+		std::int32_t grid, std::uint64_t revision, std::uint64_t chosen) noexcept;
 	// Stock's hand over items farther away (11.23; Turn Based Input.cpp,
 	// HandleMoveModeInteractiveClick): a pool the selected merc's private view
 	// marks nearby, on his level, with nothing in it he could take from where he
@@ -284,6 +300,17 @@ public:
 	// both slots must hold an ordinary object of the selected owned merc.
 	FullEngineCoopClientIntentRequest attachInventoryItem(const FullEngineCoopClientControllerView& view,
 		std::uint16_t sourceSlot, std::uint16_t targetSlot) noexcept;
+	// Stock's click on an attachment in the item box: it comes off the object of
+	// the selected merc and hangs on the item cursor (the authority gives it a
+	// free place, which is held as soon as the panel shows it there).
+	FullEngineCoopClientIntentRequest detachAttachment(const FullEngineCoopClientControllerView& view,
+		std::uint16_t slot, std::uint8_t object, std::uint8_t attachment) noexcept;
+	// Stock's click with ammunition on the item cursor on the robot (Interface
+	// Items.cpp, HandleItemPointerClick): one magazine for its gun. Whether the
+	// merc stands beside it and the calibre fits is the authority's to say.
+	bool heldAmmunition(const FullEngineCoopClientControllerView& view) const noexcept;
+	FullEngineCoopClientIntentRequest reloadRobot(const FullEngineCoopClientControllerView& view,
+		TacticalEntityId robot) noexcept;
 	// Use the object in `slot` on the selected merc itself (the stock portrait
 	// drop: canteen, camouflage, drug, food). A public preflight only: the slot
 	// must hold an ordinary object of the selected owned merc.
@@ -294,9 +321,11 @@ public:
 	FullEngineCoopClientIntentRequest unloadInventoryGun(const FullEngineCoopClientControllerView& view,
 		std::uint16_t slot) noexcept;
 	// One modal slot click: inspect/select, swap, or exact recipient placement.
-	// A failed placement never becomes movement or changes an authority object.
+	// With nothing held it takes one of the stack there, or all of them (stock:
+	// BeginItemPointer, with Shift). A failed placement never becomes movement or
+	// changes an authority object.
 	FullEngineCoopClientIntentRequest clickInventorySlot(
-		const FullEngineCoopClientControllerView& view, std::uint16_t slot) noexcept;
+		const FullEngineCoopClientControllerView& view, std::uint16_t slot, bool wholeStack = false) noexcept;
 
 	FullEngineCoopClientIntentRequest submitMove(
 		const FullEngineCoopClientControllerView& view,
@@ -410,6 +439,10 @@ private:
 		const CoopSession::TacticalIntentPayload& payload) const noexcept;
 	void cancelModalWorldMismatches(std::uint64_t worldEpoch) noexcept;
 	bool inventorySourceCurrent(const FullEngineCoopClientControllerView& view) const noexcept;
+	// What an order says about the held part of `source`: nothing for the whole
+	// stack, which the orders for whole slots move.
+	CoopSession::HeldStackPart heldPart(const CoopSession::CoopInventorySlotSummary& source) const noexcept;
+	void letGoOfInventorySource() noexcept;
 	bool inventoryRecipientCandidate(const FullEngineCoopClientControllerView& view,
 		TacticalEntityId target) const noexcept;
 	bool inventoryTransferCurrent(const FullEngineCoopClientControllerView& view) const noexcept;
@@ -473,6 +506,8 @@ private:
 	std::uint64_t inventoryWorldEpoch_ = 0;
 	std::uint64_t inventorySourceRevision_ = 0;
 	std::uint16_t inventorySourceSlot_ = 0xffff;
+	std::uint8_t inventoryHeldCount_ = 0;
+	std::uint8_t inventoryHeldObject_ = CoopSession::AnyObjectOfStack;
 	std::uint64_t inventoryInspectedRevision_ = 0;
 	std::uint16_t inventoryInspectedSlot_ = 0xffff;
 	// The money asked for with takeMoney: its amount, the inventory it was asked
@@ -481,6 +516,25 @@ private:
 	std::uint64_t moneyTakenRevision_ = 0;
 	std::uint64_t moneyTakenFree_ = 0;
 	void holdTakenMoney(const FullEngineCoopClientControllerView& view,
+		const CoopSession::CoopOwnerInventorySnapshot& inventory) noexcept;
+	// What hangs on stock's item cursor once an order is done: the rest of the
+	// held stack that found no room, or what came off or made room, which the
+	// authority puts in a slot that was empty.
+	struct HeldAfter
+	{
+		std::uint64_t revision = 0;             // the inventory it was asked for; 0: nothing
+		std::uint64_t free = 0;                 // the slots that were empty then
+		std::uint16_t arrives = 0;
+		std::uint8_t arriving = 0;
+		std::uint16_t slot = 0xffff, item = 0;  // the held stack
+		std::uint8_t held = 0, stack = 0;       // how many were held, of how many
+		bool asked = false;                     // the order is under way
+	};
+	HeldAfter heldAfter_{};
+	void expectHeldRest(const CoopSession::CoopOwnerInventorySnapshot& inventory) noexcept;
+	void expectArrival(const CoopSession::CoopOwnerInventorySnapshot& inventory,
+		std::uint16_t item, std::uint8_t count) noexcept;
+	void holdAfterOrder(const FullEngineCoopClientControllerView& view,
 		const CoopSession::CoopOwnerInventorySnapshot& inventory) noexcept;
 	TacticalEntityId inventoryRecipient_{};
 	std::uint64_t inventoryRecipientRevision_ = 0;
