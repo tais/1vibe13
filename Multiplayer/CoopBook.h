@@ -32,7 +32,7 @@ inline constexpr const char* CoopBookOrderMessageName = "coop.book.order";
 inline constexpr std::size_t CoopBookPageHeaderSize = 32;
 inline constexpr std::size_t MaximumCoopBookPageBytes = 32u * 1024u;
 inline constexpr std::size_t CoopBookOrderHeaderSize = 40;
-inline constexpr std::size_t MaximumCoopBookOrderBytes = 1024;
+inline constexpr std::size_t MaximumCoopBookOrderBytes = 2048;
 inline constexpr std::size_t MaximumCoopBookAnswerText = 400;
 // What one player is sent at most in one frame: a whole book after a reconnect must not
 // flood the line that carries the battle too.
@@ -47,10 +47,11 @@ enum class CoopBookChapter : std::uint8_t
 	MapInventory = 18, SectorExit = 19, Skills = 20, Players = 21, Options = 22,
 	MineFlags = 23,
 	// Page 0: the number of this player's next order and the answer to the last one.
-	// The highest number, because pages go out by number: whoever reads the answer
-	// already has what the order changed.
-	Orders = 63,
-	Last = Orders
+	// Behind every chapter an order changes, because pages go out by number: whoever
+	// reads the answer already has what the order changed.
+	Orders = 39,
+	// From 40 on: large pictures nobody waits for. They must not hold up an answer.
+	Last = 63
 };
 
 constexpr std::uint16_t CoopBookOrderKind(CoopBookChapter chapter, unsigned number) noexcept
@@ -79,13 +80,22 @@ public:
 	void i16(std::int16_t value) { u16(static_cast<std::uint16_t>(value)); }
 	void i32(std::int32_t value) { u32(static_cast<std::uint32_t>(value)); }
 	void raw(const std::uint8_t* bytes, std::size_t size) { bytes_.insert(bytes_.end(), bytes, bytes + size); }
-	// wchar_t has two bytes on Windows and four elsewhere: UTF-16 units on the wire.
+	// wchar_t has two bytes on Windows and four elsewhere: UTF-16 units on the wire. Half
+	// a character, which a client may have typed, goes out as U+FFFD: a reader elsewhere
+	// would refuse the whole page for it.
 	void text(const wchar_t* value, std::size_t maximum = 512)
 	{
 		std::vector<std::uint16_t> units;
 		for (; value && *value; ++value)
 		{
-			const std::uint32_t code = static_cast<std::uint32_t>(*value);
+			std::uint32_t code = static_cast<std::uint32_t>(*value);
+			if (sizeof(wchar_t) == 2 && code >= 0xD800u && code < 0xDC00u &&
+				static_cast<std::uint32_t>(value[1]) >= 0xDC00u && static_cast<std::uint32_t>(value[1]) <= 0xDFFFu)
+			{
+				code = 0x10000u + ((code - 0xD800u) << 10) + (static_cast<std::uint32_t>(value[1]) - 0xDC00u);
+				++value;
+			}
+			else if ((code >= 0xD800u && code <= 0xDFFFu) || code > 0x10FFFFu) code = 0xFFFDu;
 			const std::size_t needed = code > 0xFFFFu ? 2u : 1u;
 			if (units.size() + needed > maximum) break;
 			if (needed == 2u)
@@ -381,6 +391,9 @@ public:
 		const auto found = entries_.find(std::make_pair(static_cast<std::uint8_t>(chapter), number));
 		return found == entries_.end() ? 0 : found->second.revision;
 	}
+	// The server's listener starts again and counts its connections from 1: the next one
+	// may have the number of the last one and is new all the same.
+	void lineGone() noexcept { transport_ = {}; }
 	void clear() { entries_.clear(); transport_ = {}; }
 
 private:
@@ -477,9 +490,11 @@ public:
 		}
 		++changes_[key.first];
 		pages_[key] = std::move(page);
+		gone_.clear();
 		return true;
 	}
-	// A page with contents, or null.
+	// A page with contents, or null. It stays readable until the next page arrives, also
+	// when an order sent meanwhile finds the connection gone.
 	const CoopBookPage* page(CoopBookChapter chapter, std::uint8_t number = 0) const
 	{
 		const auto found = pages_.find(std::make_pair(static_cast<std::uint8_t>(chapter), number));
@@ -518,13 +533,14 @@ public:
 	void disconnected()
 	{
 		for (const auto& [key, page] : pages_) ++changes_[key.first];
+		if (!pages_.empty()) gone_ = std::move(pages_);
 		pages_.clear();
 		next_ = 0;
 		lineBroke_ = pending_ != 0;
 	}
 
 private:
-	std::map<std::pair<std::uint8_t, std::uint8_t>, CoopBookPage> pages_;
+	std::map<std::pair<std::uint8_t, std::uint8_t>, CoopBookPage> pages_, gone_;
 	std::map<std::uint8_t, std::uint64_t> changes_;
 	std::uint64_t next_ = 0, pending_ = 0, pendingEpoch_ = 0;
 	std::uint16_t pendingKind_ = 0;
