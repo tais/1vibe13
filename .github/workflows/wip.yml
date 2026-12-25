@@ -75,12 +75,3 @@ jobs:
           SDL_VIDEODRIVER: dummy
           SDL_AUDIODRIVER: dummy
         run: ctest --test-dir build --output-on-failure -j 4
-
-      # Only for this check: without the fix the new test must fail.
-      - name: The moved landing zone's test without its fix
-        run: |
-          sed -i '/^\tUpdateAnyInTransitMercsWithGlobalArrivalSector();$/d' Ja2/DedicatedCoopArrival.cpp
-          git diff --stat -- Ja2/DedicatedCoopArrival.cpp
-          test -n "$(git diff -- Ja2/DedicatedCoopArrival.cpp)"
-          cmake --build build --target native_campaign_aim_arrival_tests
-          ! ctest --test-dir build --output-on-failure -R '^native_campaign_aim_arrival_dispatch$'
