@@ -1,5 +1,4 @@
 #include "FullEngineCoopClientScreen.h"
-#include "CoopClientBattleView.h"
 #include "CoopClientBook.h"
 
 #include "FullEngineCoopClientController.h"
@@ -51,6 +50,7 @@
 #include "FullEngineCoopClientTacticalPresentation.h"
 #include "FullEngineCoopClientMoneyBoxPanel.h"
 #include "FullEngineCoopClientTalkPanel.h"
+#include "CoopClientBattleView.h"
 
 #include "Cursor Control.h"
 #include "Cursors.h"
