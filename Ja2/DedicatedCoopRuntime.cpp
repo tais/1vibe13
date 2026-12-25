@@ -2064,6 +2064,7 @@ struct DedicatedCoopRuntime::Impl
 					code != DedicatedCoopExitGridCode::Planned ? "the squad could not leave" : "tactical world unload failed");
 				return true;
 			}
+			settleHideoutSurface();
 			holdAdmissionAfterWorldDrain = true;
 			(void)beginWorldDrain();
 			return true;
