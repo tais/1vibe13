@@ -477,6 +477,23 @@ int TestSpeech()
 		one.mute(mercId, false) == CoopSession::CoopBookOutcome::Applied && !(merc.status().flags() & SOLDIER_MUTE), "and lets them speak again");
 	UnbindDedicatedCoopSpeech();
 
+	// A merc's answer about their contract: the words stay, the map screen's lock does not.
+	DialogueQueueSummary queued{};
+	EmptyDialogueQueue();
+	const auto lock = [](UINT32 on) { (void)SpecialCharacterDialogueEvent(DIALOGUE_SPECIAL_EVENT_LOCK_INTERFACE, on, MAP_SCREEN, 0, 0, 0); };
+	lock(0);
+	lock(1);
+	(void)CharacterDialogue(21, QUOTE_ACCEPT_CONTRACT_RENEWAL, 3, DIALOGUE_TACTICAL_UI, TRUE, FALSE);
+	lock(0);
+	CHECK(DialogueQueueLength() == 4, "stock queues the answer between two locks");
+	KeepDialogueQueueWords(1);
+	CHECK(DialogueQueueLength() == 2 && SummarizeDialogueQueue(&queued) &&
+		queued.specialFlags == DIALOGUE_SPECIAL_EVENT_LOCK_INTERFACE, "what somebody else queued before stays as it was");
+	KeepDialogueQueueWords(0);
+	CHECK(DialogueQueueLength() == 1 && SummarizeDialogueQueue(&queued) && !queued.specialFlags &&
+		queued.quote == QUOTE_ACCEPT_CONTRACT_RENEWAL && queued.character == 21, "and the answer is there to be said");
+	EmptyDialogueQueue();
+
 	// Talking to somebody without a name, also in a battle. Stock's screen
 	// options for people who can be captured stay out of it.
 	gSkillTraitValues.fCOTurncoats = FALSE;
