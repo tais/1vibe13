@@ -246,6 +246,11 @@ void AssignMenuBoxes()
 	CHECK(open.open() == 3, "there is never a fifth");
 	order = open.click(menu, 2, 0, false);
 	CHECK(order && order->work == Work::Interrogate, "which prisoners is an order too");
+	CoopAssignMenu chosen = menu;
+	chosen.boxes[7].lines[0].shade = Shade::Gray;
+	order = open.click(chosen, 2, 0, false);
+	CHECK(order && order->work == Work::Interrogate && open.highlight(chosen, 2, 2, 0) == -1,
+		"stock's gray line of the prisoners chosen before still takes the click");
 
 	// The server writes the menu again: boxes are found by what they are, not by number.
 	CoopAssignMenu moved = menu;

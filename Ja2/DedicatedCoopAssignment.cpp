@@ -127,7 +127,9 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 				SetSoldierAssignment(merc, PATIENT, 0, 0, 0);
 				return settle(merc->assignment().current() == PATIENT);
 			case Kind::Repair:
-				if (before == REPAIR) return Code::Unchanged;
+				// A merc who repairs a vehicle, the SAM site or the robot is sent back to the items.
+				if (before == REPAIR && !merc->assignment().fixingSamSiteState() && !merc->assignment().fixingRobotState() &&
+					merc->assignment().repairVehicleId() < 0) return Code::Unchanged;
 				if (!CanCharacterRepair(merc)) return Code::Refused;
 				// Items only, as the stock repair menu's plain entry does.
 				SetSoldierAssignment(merc, REPAIR, FALSE, FALSE, -1);
@@ -136,7 +138,9 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 			{
 				if (parameter == 0 || parameter > NUM_TRAINABLE_STATS) return Code::InvalidParameter;
 				const INT8 stat = static_cast<INT8>(parameter - 1);
-				if (before == TRAIN_SELF && merc->assignment().trainingStat() == stat) return Code::Unchanged;
+				// Practising in a facility is something else: this ends it.
+				if (before == TRAIN_SELF && merc->assignment().trainingStat() == stat && merc->assignment().facilityType() == -1)
+					return Code::Unchanged;
 				if (!CanCharacterTrainStat(merc, stat, TRUE, FALSE)) return Code::Refused;
 				SetSoldierAssignment(merc, TRAIN_SELF, stat, 0, 0);
 				return settle(merc->assignment().current() == TRAIN_SELF && merc->assignment().trainingStat() == stat);
