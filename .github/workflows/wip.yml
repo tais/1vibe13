@@ -68,7 +68,7 @@ jobs:
 
       # Every compile error at once, not only the first.
       - name: Build
-        run: cmake --build build -- -k 0
+        run: cmake --build build --target all full_engine_coop_installed_client full_engine_coop_installed_entry -- -k 0
 
       - name: Run engine tests
         env:
