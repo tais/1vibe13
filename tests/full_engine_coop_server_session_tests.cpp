@@ -1332,15 +1332,14 @@ void TestGroundInventoryIdentityAndRevision()
 		decoded.groundGrid == captured.groundGrid && decoded.groundLevel == captured.groundLevel &&
 		decoded.nearbyLoot == captured.nearbyLoot,
 		"session stamps its own lineage while preserving exact native ground listing");
-	for (unsigned mutation = 0; mutation < 6; ++mutation)
+	// New marks of loot nearby may go out under the same revision (below).
+	for (unsigned mutation = 0; mutation < 4; ++mutation)
 	{
 		auto conflict = captured;
 		if (mutation == 0) ++conflict.groundGrid;
 		else if (mutation == 1) conflict.groundLevel = 1;
 		else if (mutation == 2) ++conflict.groundItems[0].id.incarnation;
-		else if (mutation == 3) --conflict.groundItems[0].summary.resourceTotal;
-		else if (mutation == 4) ++conflict.nearbyLoot[0].grid;
-		else conflict.nearbyLoot[1].hasMedicalKit = false;
+		else --conflict.groundItems[0].summary.resourceTotal;
 		CHECK(session.stageInventory(owner, conflict) == FullEngineCoopServerSessionResult::InvalidContext &&
 			session.hasGroundItemRevision(owner, actor, 1, item),
 			"same-revision ground mutation rejects without changing sent authority");
@@ -1361,6 +1360,12 @@ void TestGroundInventoryIdentityAndRevision()
 	wrongWorld.worldGeneration = 10;
 	CHECK(session.stageInventory(owner, wrongWorld) == FullEngineCoopServerSessionResult::StaleContext,
 		"native capture cannot cross world generation");
+	auto marked = captured;
+	++marked.nearbyLoot[0].grid;
+	marked.nearbyLoot[1].hasMedicalKit = !marked.nearbyLoot[1].hasMedicalKit;
+	CHECK(session.stageInventory(owner, marked) == FullEngineCoopServerSessionResult::Success &&
+		session.hasGroundItemRevision(owner, actor, 1, item),
+		"new marks of loot nearby replace the old ones without revoking what may be picked up");
 	captured.inventoryRevision = 2;
 	captured.groundItems[0].id.incarnation = 4;
 	CHECK(session.stageInventory(owner, captured) == FullEngineCoopServerSessionResult::Success &&
