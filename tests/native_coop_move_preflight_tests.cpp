@@ -2486,6 +2486,28 @@ int main()
 		HandlePendingInitConv();
 		CHECK(!gfConversationPending && (gTacticalStatus.uiFlags & ENGAGED_IN_CONV) == 0 && inHand() == 60,
 			"a gift whose talk cannot open goes back to the giver");
+		// The same without a wait: nobody speaks, so the panel is tried at once.
+		CHECK(CreateItem(5, 45, &gTempObject), "the gift is a native rifle");
+		CHECK(!InitiateConversation(&enemy, &actor, APPROACH_GIVINGITEM, reinterpret_cast<uintptr_t>(&gTempObject)) &&
+			!gfConversationPending && !gTempObject.exists() && inHand() == 45,
+			"a gift whose talk cannot open at once goes back as well");
+		// Opening the panel names its person first, also where it fails.
+		constexpr std::uint8_t untouched = 77;
+		enemy.vitals().health() = OKLIFE - 1;
+		CHECK(give(40), "a gift waits for somebody who goes down");
+		gTalkPanel.ubCharNum = untouched;
+		HandlePendingInitConv();
+		CHECK(gTalkPanel.ubCharNum == untouched && !gfConversationPending &&
+			(gTacticalStatus.uiFlags & ENGAGED_IN_CONV) == 0 && inHand() == 40,
+			"nobody asks a person who is down, and the giver has the gift again");
+		enemy.vitals().health() = 80;
+		CHECK(give(30), "a gift waits while its giver leaves");
+		actor.roster().inSector() = FALSE;
+		gTalkPanel.ubCharNum = untouched;
+		HandlePendingInitConv();
+		CHECK(gTalkPanel.ubCharNum == untouched && !gfConversationPending && inHand() == 30,
+			"a giver elsewhere takes the gift along, and no talk opens without them");
+		actor.roster().inSector() = TRUE;
 		CHECK(give(50), "another gift waits");
 		ReleaseJa2TacticalEntity(enemy); actor.roster().inSector() = FALSE;
 		HandlePendingInitConv();
