@@ -298,6 +298,32 @@ void ClientMenu()
 		RingAt(5, 0, 10) == Ring::None && RingAt(0, 5, 0) == Ring::None, "the rings");
 }
 
+void DropDown()
+{
+	CoopClientSkills::Drop drop;
+	CHECK(!drop.click(0, 0) && !drop.open(), "a list of nothing never opens");
+	std::vector<std::wstring> lines;
+	for (int i = 0; i < 12; ++i) lines.push_back(std::to_wstring(i));
+	drop.set(lines, 10);
+	drop.place(100, 50, 80, 12); // lines of 16 from y 74, the arrows from x 180
+	CHECK(drop.chosen() == 10 && drop.shown() == 8 && drop.first() == 3, "what was chosen shows");
+	CHECK(!drop.click(120, 60) && !drop.open(), "the text does not open it");
+	CHECK(!drop.hover(120, 80) && drop.chosen() == 10, "a closed list takes no mouse");
+	CHECK(drop.click(185, 60) && drop.open(), "the arrow does");
+	CHECK(drop.lineAt(120, 74) == 3 && drop.lineAt(120, 74 + 7 * 16) == 10 && drop.lineAt(120, 74 + 8 * 16) == -1 &&
+		drop.lineAt(120, 60) == -1 && drop.lineAt(99, 80) == -1, "the lines stand where they are drawn");
+	CHECK(drop.hover(120, 74 + 16) && drop.chosen() == 4 && !drop.hover(120, 74 + 16), "the mouse chooses");
+	(void)drop.hover(120, 74);
+	CHECK(drop.chosen() == 3 && drop.click(185, 60) && drop.open() && drop.chosen() == 2 && drop.first() == 2, "the arrow goes up");
+	for (int i = 0; i < 20; ++i) (void)drop.click(185, 50 + 8 * 16 + 5);
+	CHECK(drop.open() && drop.chosen() == 11 && drop.first() == 4, "and down to the end");
+	CHECK(drop.click(120, 74 + 2 * 16) && !drop.open() && drop.chosen() == 6, "a click on a line takes it");
+	(void)drop.click(185, 60);
+	CHECK(drop.click(500, 500) && !drop.open() && drop.chosen() == 6, "a click beside it closes it");
+	drop.set({L"a"}, 7);
+	CHECK(drop.chosen() == 0 && drop.first() == 0, "never past the end");
+}
+
 void Displays()
 {
 	using namespace CoopClientSkills;
@@ -321,6 +347,7 @@ int main()
 	MenuPage();
 	DisplayPage();
 	ClientMenu();
+	DropDown();
 	Displays();
 	if (failures) return 1;
 	std::puts("coop skills tests passed");

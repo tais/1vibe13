@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientScreen.h"
 #include "CoopClientBook.h"
+#include "CoopClientSkills.h"
 
 #include "FullEngineCoopClientController.h"
 #include "FullEngineCoopClientCursorDecoration.h"
@@ -2896,6 +2897,47 @@ void RefreshMouseEdgeScroll(const FullEngineCoopClientPresentationView& presenta
 			(void)ScrollFullEngineCoopClientPresentationCamera(generation, step.deltaRow, step.deltaColumn);
 }
 
+// What the skills menu and the displays need to know of this screen (CoopClientSkills.h).
+CoopClientSkillView SkillView(const FullEngineCoopClientPresentationView& presentation,
+	const FullEngineCoopClientControllerView& view) noexcept
+{
+	CoopClientSkillView skill;
+	skill.snapshot = view.resynchronizing ? nullptr : view.snapshot;
+	skill.world = presentation.state.worldGeneration;
+	skill.selected = Controller.selectedActor();
+	skill.mayAct = Controller.actionsEnabled(view);
+	skill.keys = skill.snapshot != nullptr && !Controller.inventoryOpen() && !Controller.enteringDestination() &&
+		!Controller.selectingDoor() && !Controller.selectingFirstAid() && !TacticalBoxShown() && !AutoBandageRunning();
+	return skill;
+}
+
+// The item in the cursor on a robot: loaded or built in by the server (it has no pockets
+// a player could open).
+bool GiveRobotHeldItem(const FullEngineCoopClientPresentationView& presentation,
+	const FullEngineCoopClientControllerView& view, TacticalEntityId person) noexcept
+{
+	const auto* const owner = view.inventoryFor(Controller.selectedActor());
+	if (owner == nullptr) return false;
+	for (const auto& item : owner->slots)
+		if (item.slot == Controller.inventorySourceSlot())
+			return GiveCoopClientRobot(SkillView(presentation, view), person, item.slot, item.item);
+	return false;
+}
+
+void AttachSkills() noexcept
+{
+	CoopClientSkillHands hands;
+	hands.tell = [](const wchar_t* text) { ScreenFeedback(text, nullptr); };
+	hands.bandage = [] {
+		using ReturnKey = FullEngineCoopClientReturnToMapInput::Key;
+		HandOverInput.reset();
+		HandleReturnToMapInput(ReturnKey::ArmBandage, KEY_DOWN);
+		HandleReturnToMapInput(ReturnKey::ArmBandage, KEY_UP);
+	};
+	hands.ok = pMessageStrings[MSG_OK];
+	AttachCoopClientSkills(hands);
+}
+
 void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view,
 	bool retirementEligible, bool medicalModal) noexcept
@@ -2923,6 +2965,11 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		{
 			RetirementConfirmation.cancel();
 			if (medical.request) (void)Submit(medical.request, view);
+			continue;
+		}
+		if (HandleCoopClientSkillInput(event, SkillView(presentation, view)))
+		{
+			RetirementConfirmation.cancel();
 			continue;
 		}
 		const UINT32 key = event.usParam;
@@ -3119,7 +3166,8 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					const bool teammate = HoveredActor(hovered) && Controller.passTarget(view, hovered);
 					const TacticalEntityId npc = teammate ? TacticalEntityId{} : TalkTargetUnderMouse(view);
 					FullEngineCoopClientPresentationClick click;
-					if (teammate)
+					if (GiveRobotHeldItem(presentation, view, hovered)) Controller.cancelInventoryTransfer();
+					else if (teammate)
 						(void)Submit(Controller.passHeldItem(view, hovered), view);
 					else if (npc.valid())
 						(void)Submit(Controller.giveHeldItem(view, npc), view);
@@ -6696,7 +6744,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 {
 	FullEngineCoopClientCursorInput input;
 	// Stock's plain arrow over a message box (11.24, 11.25).
-	if (TacticalBoxShown() || CampaignBoxDrawn) return input;
+	if (TacticalBoxShown() || CampaignBoxDrawn || CoopClientSkillBoxUp()) return input;
 	// And everywhere while the talk panel is up (11.27a).
 	CoopSession::CoopConversation conversation;
 	if (OpenConversation(conversation)) return input;
@@ -7055,6 +7103,7 @@ void RenderFullEngineCoopClientBoxes() noexcept
 {
 	(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());
 	RenderCampaignBox(true);
+	RenderCoopClientSkills();
 	RenderTacticalBox();
 }
 
@@ -7090,6 +7139,7 @@ void HandleFullEngineCoopClientInput() noexcept
 		if (runtime.campaignStatus(status, leader)) MapTime.observe(status);
 	}
 	AnnounceSilentServer();
+	AttachSkills();
 	ServeCoopClientBook([](const wchar_t* text) { ScreenFeedback(text, nullptr); });
 	if (presentationReady) LeaveMapForTactical(presentation.snapshot);
 	FullEngineCoopClientMeanwhileControls sceneControls;
@@ -7206,6 +7256,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	{
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
+		ServeCoopClientSkills(nullptr);
 		SendKeptMapStop(runtime);
 		RepeatRefusedHire(runtime);
 		InputAtom event;
@@ -7462,6 +7513,8 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (!talking) RefreshItemHover(presentation, view);
 	if (!talking) RefreshShotPreview(presentation);
 	RefreshMouseEdgeScroll(presentation);
+	const CoopClientSkillView skill = SkillView(presentation, view);
+	ServeCoopClientSkills(&skill);
 	HandleInput(presentation, view, retirementEligible, medicalAtFrameStart);
 }
 

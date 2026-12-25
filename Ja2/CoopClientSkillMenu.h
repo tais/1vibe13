@@ -273,6 +273,95 @@ private:
 	CoopSession::CoopSkillUse use_;
 };
 
+// Stock's drop-down list in a message box (Laptop/DropDown.cpp). Closed, its arrow opens it;
+// open, the line under the mouse is the chosen one, a click on it takes it, the two arrows go
+// up and down, and a click anywhere else closes it.
+class Drop
+{
+public:
+	static constexpr std::int32_t Shown = 8, Header = 24, Arrow = 22; // DROPDOWN_REGIONS, DEF_SCROLL_ARROW_HEIGHT, musArrowWidth
+
+	void set(std::vector<std::wstring> lines, std::int32_t chosen)
+	{
+		lines_ = std::move(lines);
+		open_ = false;
+		chosen_ = (std::max)(0, (std::min)(chosen, count() - 1));
+		first_ = 0;
+		follow();
+	}
+	// Where the box stands now; the width is that of its text part.
+	void place(std::int32_t x, std::int32_t y, std::int32_t width, std::int32_t fontHeight) noexcept
+	{
+		x_ = x; y_ = y; width_ = width;
+		step_ = fontHeight + 4;
+	}
+	const std::vector<std::wstring>& lines() const noexcept { return lines_; }
+	std::int32_t count() const noexcept { return static_cast<std::int32_t>(lines_.size()); }
+	std::int32_t chosen() const noexcept { return chosen_; }
+	std::int32_t first() const noexcept { return first_; }
+	std::int32_t shown() const noexcept { return (std::min)(count(), Shown); }
+	bool open() const noexcept { return open_; }
+	void close() noexcept { open_ = false; }
+	std::int32_t x() const noexcept { return x_; }
+	std::int32_t y() const noexcept { return y_; }
+	std::int32_t width() const noexcept { return width_; }
+	std::int32_t step() const noexcept { return step_; }
+	std::int32_t areaHeight() const noexcept { return shown() * step_; }
+
+	// The line of the open list at this point; -1 beside it.
+	std::int32_t lineAt(std::int32_t x, std::int32_t y) const noexcept
+	{
+		if (!open_ || !step_ || x < x_ || x >= x_ + width_ - 6) return -1;
+		const std::int32_t from = y - (y_ + Header) + 3;
+		if (from < 0 || from / step_ >= shown()) return -1;
+		return first_ + from / step_;
+	}
+	// True when another line is the chosen one now.
+	bool hover(std::int32_t x, std::int32_t y) noexcept
+	{
+		const std::int32_t line = lineAt(x, y);
+		if (line < 0 || line == chosen_) return false;
+		chosen_ = line;
+		return true;
+	}
+	// True when the click was the list's, or closed it.
+	bool click(std::int32_t x, std::int32_t y) noexcept
+	{
+		const bool arrows = x >= x_ + width_ && x < x_ + width_ + Arrow;
+		if (!open_)
+		{
+			if (!count() || !arrows || y < y_ || y >= y_ + Header) return false;
+			open_ = true;
+			follow();
+			return true;
+		}
+		if (arrows && y >= y_ && y < y_ + Header) chosen_ = (std::max)(0, chosen_ - 1);
+		else if (arrows && y >= y_ + areaHeight() + 2 && y < y_ + areaHeight() + 2 + Header)
+			chosen_ = (std::min)(count() - 1, chosen_ + 1);
+		else
+		{
+			(void)hover(x, y);
+			open_ = false;
+			return true;
+		}
+		follow();
+		return true;
+	}
+
+private:
+	void follow() noexcept
+	{
+		if (chosen_ < first_) first_ = chosen_;
+		if (chosen_ >= first_ + shown()) first_ = chosen_ - shown() + 1;
+		first_ = (std::max)(0, (std::min)(first_, count() - shown()));
+	}
+
+	std::vector<std::wstring> lines_;
+	std::int32_t chosen_ = 0, first_ = 0;
+	std::int32_t x_ = 0, y_ = 0, width_ = 0, step_ = 0;
+	bool open_ = false;
+};
+
 // The rings stock draws with the menu (DisplayCover.cpp, CalculateTraitRange): the spotter's
 // range and twice that around the merc, and the tiles around the one aimed at.
 enum class Ring : std::uint8_t { None, First, Second };
