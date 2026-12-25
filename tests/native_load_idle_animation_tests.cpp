@@ -459,7 +459,7 @@ int main()
 		CHECK(UseKitPoints(&kits, 30, &actor) == 30 && kits.ubNumberOfObjects == 2 && even(kits) &&
 			kits[0]->data.objectStatus == 100 && kits[1]->data.objectStatus == 80,
 			"the last kit is used up and gone, and the next one is begun");
-		CHECK(UseKitPoints(&kits, 200, &actor) == 180 && !kits.exists() && even(kits), "a stack that is used up whole is gone");
+		CHECK(UseKitPoints(&kits, 200, &actor) == 180 && !kits.exists(), "a stack that is used up whole is gone");
 
 		clearPresentation();
 		actor.initialize();

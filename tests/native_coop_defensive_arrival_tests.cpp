@@ -214,6 +214,7 @@ int main(int argc, char** argv)
 		// While the players fight elsewhere the squad waits for the end of that, the
 		// 3 to 5 minutes stock gives a second battle.
 		const auto waitsForTheBattle = [&](const char* what) {
+			{ [[maybe_unused]] auto map = OverrideCurrentScreen(MAP_SCREEN); SettleDedicatedCoopArrivalMapWait(); }
 			defenders.ubSectorX = 9; defenders.ubSectorY = 1; defenders.ubNextX = 10; defenders.ubNextY = 1;
 			defenders.fBetweenSectors = TRUE; defenders.uiArrivalTime = 1875; defenders.uiTraverseTime = 60;
 			[[maybe_unused]] auto tactical = OverrideCurrentScreen(GAME_SCREEN);

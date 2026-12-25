@@ -425,7 +425,7 @@ int main()
 	below.ubSectorX = 11; gpUndergroundSectorInfoHead = &below;
 	CHECK(NumHostilesInSector(11, 1, 1) == 3 && PlanDedicatedCoopEdgeTraversal(identity, 11, 1, refused) == Code::Planned &&
 		SameDedicatedCoopExitGridPlan(refused, tunnelEdge), "into enemies too: nobody travels down there");
-	gpUndergroundSectorInfoHead = nullptr;
+	below.ubSectorX = 10; gpUndergroundSectorInfoHead = nullptr;
 	second.position().gridNo() = otherGrid;
 	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 11, 1, refused) == Code::NotAtEdge, "but everybody has to stand at that side");
 	first.position().gridNo() = west[0]; second.position().gridNo() = west[1];

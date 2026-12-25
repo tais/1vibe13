@@ -335,6 +335,8 @@ int main(int argc, char** argv)
 			}
 		gpWorldLevelData[medicGrid].pStructureHead = nullptr;
 		// A medic on the bank is not walked into the water to a patient there.
+		APBPConstants[AP_MAXIMUM] = 100; APBPConstants[AP_MOVEMENT_FLAT] = 4; APBPConstants[AP_GET_WOUNDED_DIVISOR] = 4;
+		APBPConstants[BP_RATIO_RED_PTS_TO_NORMAL] = 100;
 		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
 		medic.animationPlayback().state() = STANDING;
 		medic.position().terrainType() = FLAT_GROUND;
