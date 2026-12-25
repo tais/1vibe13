@@ -2881,7 +2881,7 @@ void RefreshMouseEdgeScroll(const FullEngineCoopClientPresentationView& presenta
 	CoopSession::CoopConversation conversation;
 	const bool blocked = iDisableMouseScrolling != 0 || _KeyDown(ALT) || _KeyDown(CTRL) ||
 		!GetFullEngineCoopClientPresentationReadiness().ready() || Controller.selectingDoor() || TacticalBoxShown() ||
-		(GetFullEngineCoopClientRuntime().conversation(conversation) && conversation.conversation);
+		(GetFullEngineCoopClientRuntime().conversation(conversation) && conversation.conversation) || CoopClientBandUp();
 	const unsigned edges = MouseEdgeScroll.update(FullEngineCoopClientMouseEdges(gusMouseXPos, gusMouseYPos,
 		static_cast<std::int32_t>(SCREEN_WIDTH), static_cast<std::int32_t>(SCREEN_HEIGHT)), blocked,
 		FullEngineCoopClientEdgeScroll::Clock::now());
@@ -2915,6 +2915,7 @@ CoopClientSquadView SquadView(const FullEngineCoopClientPresentationView& presen
 	squad.moveMode = squad.keys && !squad.look && !squad.talk && Controller.actionCursor() == ActionCursor::None;
 	squad.running = Controller.running();
 	squad.turnBased = TurnBasedCombat(presentation);
+	squad.formation = gGameSettings.fOptions[TOPTION_MERCENARY_FORMATIONS] != FALSE;
 	return squad;
 }
 
@@ -2927,7 +2928,9 @@ void AttachSquadOrders() noexcept
 	words.cannotMoveThere = TacticalStr[CANT_MOVE_THERE_STR];
 	words.refusesToMove = gzLateLocalizedString[3];
 	words.personRefuses = TacticalStr[REFUSE_EXCHANGE_PLACES];
-	words.doesNotSee = TacticalStr[NO_LOS_TO_TALK_TARGET];
+	words.noPath = TacticalStr[NO_PATH];
+	words.doesNotSee = gzLateLocalizedString[45];
+	words.cannotSpeak = gzLateLocalizedString[21];
 	words.squadSneaks = pMessageStrings[MSG_SQUAD_ON_STEALTHMODE];
 	words.squadWalks = pMessageStrings[MSG_SQUAD_OFF_STEALTHMODE];
 	words.noEnemies = New113Message[MSG113_RTM_NO_ENEMIES];
@@ -3604,7 +3607,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			// Stock D ends the players' turn, or passes this player's interrupt.
 			case 'd':
 			case 'D':
-				EndTurnOrInterrupt(view);
+				if ((event.usKeyState & SHIFT_DOWN) == 0) EndTurnOrInterrupt(view);
 				break;
 			case 'j':
 			case 'J':
@@ -6832,7 +6835,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 			ExitConfirmArrows = false;
 		input.edgeArmed = edge.allowed && ExitConfirmArrows;
 	}
-	input.running = Controller.running();
+	input.running = Controller.running() || CoopClientWholeSquadRuns();
 	FullEngineCoopClientPresentationView presentation;
 	const bool shown = GetFullEngineCoopClientRuntime().presentationView(presentation);
 	// On a good line the answer is here before anybody could notice.
