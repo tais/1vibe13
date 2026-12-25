@@ -9,6 +9,7 @@
 #include "Overhead.h"
 #include "Points.h"
 #include "Soldier Add.h"
+#include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
 #include "Soldier macros.h"
 #include "SoldierTooltips.h"
