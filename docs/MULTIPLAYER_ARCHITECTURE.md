@@ -1454,7 +1454,7 @@ occurrence, then omits `CVirtualLocation::getIsExclusive()` directory ancestors
 such as `ShadeTables`, `Temp`, and save sidecars. A separate exact-path rule
 omits only the root-level `Strategic Decisions.txt` and `DebugMessage.txt`
 runtime logs, and a rule on the last path part omits the files an operating
-system adds to folders by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`,
+system adds to folders by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `.directory`,
 `._*`; any case); any remaining writable shadow
 still fails closed. Native opt-in diagnostic sinks outside
 bfVFS still need an explicit campaign-local log policy.

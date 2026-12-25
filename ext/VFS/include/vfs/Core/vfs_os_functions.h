@@ -55,6 +55,9 @@ namespace vfs
 
 			bool nextFile(vfs::String &fileName, CIterateDirectory::EFileAttribute &attrib);
 		private:
+			CIterateDirectory(CIterateDirectory const&);
+			void operator=(CIterateDirectory const&);
+
 		#ifdef WIN32
 			HANDLE fSearchHandle;
 			union
@@ -65,6 +68,7 @@ namespace vfs
 		#else
 			struct direct **files;
 			int count, current_pos;
+			std::string folder;
 		#endif
 			bool fFirstRequest;
 		};

@@ -240,10 +240,10 @@ void TestFailureDiagnosticIsBoundedAndSingleLine()
 void TestAWindowsPlayerReadsWhyTheGameEnded()
 {
 	const auto notice = [](FullEngineCoopClientRuntimeError error,
-		const char* reason)
+		const char* reason, const char* detail = "none")
 	{
 		CoopRuntimeFailureDiagnostic diagnostic;
-		diagnostic.capture("any.stage", reason);
+		diagnostic.capture("any.stage", reason, detail);
 		return FullEngineCoopClientEndNotice(
 			error, diagnostic, "192.168.1.50", 60005);
 	};
@@ -267,8 +267,16 @@ void TestAWindowsPlayerReadsWhyTheGameEnded()
 	CHECK(says(notice(Error::ScratchPrepareFailed,
 			"private profile lease held"), "--coop-state-dir"),
 		"a folder that cannot be used names the option it came from");
-	CHECK(says(notice(Error::CampaignSyncFailed, "wire failure"), "wire failure"),
-		"any other end still gives its reason");
+	CHECK(says(notice(Error::CampaignSyncFailed, "wire failure"),
+			"(wire failure)"),
+		"any other end still gives its reason, and no empty detail");
+	CHECK(says(notice(Error::TacticalClientFailed, "admission rejected",
+			"server peer capacity reached"),
+			"(admission rejected: server peer capacity reached)"),
+		"a player whom a full server turns away reads that it is full");
+	CHECK(says(FullEngineCoopClientNoticeText("no game files"), "no game files") &&
+		says(FullEngineCoopClientNoticeText("no game files"), "client.log 2>&1"),
+		"an end that is not co-op's own also says where to read more");
 }
 
 void TestTacticalReadyMarkerIsOneShotPerWorld()

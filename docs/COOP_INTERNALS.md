@@ -118,7 +118,7 @@ and before `legacy content` and `game`; capture failure unwinds the active
 package subsystem. Enumeration validates and counts every occurrence before
 omitting exclusive runtime directories plus the separately allowlisted exact
 root-level `Strategic Decisions.txt` and `DebugMessage.txt` diagnostics and, in any folder, the files an
-operating system adds by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`), applies the effective normalized
+operating system adds by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `.directory`, `._*`), applies the effective normalized
 read-only overlay (including case-only spellings across layers), and still
 rejects same-layer ambiguity, duplicates, and remaining writable shadows. The
 later dedicated/client open uses that cached digest without

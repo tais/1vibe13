@@ -29,8 +29,9 @@ mkdir -m 700 ~/ja2-coop-client     # on each player's computer
 ```
 
 Start everything from the folder with the game (where `Ja2.ini` is). On a Mac, write
-`JA2_ENGLISH.app/Contents/MacOS/JA2_ENGLISH` where these commands say `JA2_ENGLISH`. These are commands for a Mac or
-Linux; for a player on Windows they are [further down](#a-player-on-windows). First the server:
+`JA2_ENGLISH.app/Contents/MacOS/JA2_ENGLISH` where these commands say `JA2_ENGLISH`; with the AppImage for Linux, write
+the name of that file. These are commands for a Mac or Linux; for a player on Windows they are
+[further down](#a-player-on-windows). First the server:
 
 ```bash
 ./JA2_ENGLISH --dedicated --dedicated-mode=coop \
@@ -179,11 +180,12 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 
 - **A player cannot join:** compare the release and the game files first, then the address, the port and the
   computer's firewall.
-- **"The server has other game files":** the terminal of the player who was refused lists the game files by folder,
-  with a short check for each. The server's terminal showed such a list when it started. Read them to each other:
-  where the check of a folder differs, a file in it is different, missing or extra. Hidden files that the computer
-  puts into folders by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `.directory`, and names that start with `._`) do
-  not count. In alpha6 and older `.directory`, which KDE's file manager on Linux makes, does count: delete it.
+- **"The server has other game files":** the terminal of the player who was refused (on Windows the file `client.log`,
+  see [above](#a-player-on-windows)) lists the game files by folder, with a short check for each. The server's terminal
+  showed such a list when it started. Read them to each other: where the check of a folder differs, a file in it is
+  different, missing or extra. Hidden files that the computer puts into folders by itself (`.DS_Store`, `Thumbs.db`,
+  `desktop.ini`, `.directory`, and names that start with `._`) do not count. In alpha6 and older `.directory`, which
+  KDE's file manager on Linux makes, does count: delete it before you start a campaign.
 - **The same in alpha5 and older:** there the game only says "SGP startup rejected by co-op installed content
   manifest", and those hidden files do count. Before a new campaign, delete them on every computer. Once a campaign
   has begun, do not touch the server's files: copy its `Data` and `Data-1.13`, hidden files included, to the other
@@ -191,7 +193,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **The server will not go on with a campaign ("incompatible campaign manifest"):** a campaign needs the game files
   it was started with. Compare the server's list with the one from an earlier start, if you still have it. A campaign
   started in alpha5 or older also needs the hidden files that were in `Data` and `Data-1.13` then: do not delete them,
-  and do not open those folders in the Finder. Campaigns started with a newer release do not have this.
+  and do not open those folders in the Finder. A campaign started in alpha6 needs only a `.directory` that was there: keep
+  it, and delete the other hidden files if the server refuses. Campaigns started with a newer release do not have this.
 - **The server says that the campaign already exists** ("create profile not empty" in alpha6 and older): nothing is
   lost. Use `--campaign-action=resume` in place of `--campaign-action=new` and `--campaign-seed`.
 - **The server ends with "listener transport start failed":** the port is taken, perhaps by a server that still runs, or

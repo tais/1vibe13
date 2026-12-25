@@ -136,14 +136,20 @@ static void ShowClientNotice(const std::string& text) noexcept
 #endif
 }
 
-static void ShowClientEndNotice() noexcept
+// `otherwise` is said when the game ended for a reason that is not co-op's own,
+// such as game files that are not there.
+static void ShowClientEndNotice(const char* otherwise = nullptr) noexcept
 {
 	if (!IsFullEngineCoopClientProcess()) return;
 	try
 	{
 		const FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
-		ShowClientNotice(FullEngineCoopClientEndNotice(runtime.error(),
-			runtime.failureDiagnostic(), runtime.serverHost(), runtime.serverPort()));
+		std::string text = FullEngineCoopClientEndNotice(runtime.error(),
+			runtime.failureDiagnostic(), runtime.serverHost(), runtime.serverPort());
+		if (text.empty() && otherwise != nullptr && otherwise[0] != '\0')
+			text = FullEngineCoopClientNoticeText(
+				std::string("The game had to end:\n\n") + otherwise);
+		ShowClientNotice(text);
 	}
 	catch (...) {}
 }
@@ -189,26 +195,31 @@ static void SHOWEXCEPTION(vfs::Exception& ex)
 	catch(sgp::Exception &ex){ \
 		SGP_ERROR(ex.what()); \
 		ShutdownClientForFatalExit(); \
+		ShowClientEndNotice(ex.what()); \
 		FatalError((const STR8)ex.what()); \
 		exit(ProcessFailureExitStatus()); } \
 	catch(vfs::Exception &ex){ \
 		SGP_ERROR(ex.what()); \
 		ShutdownClientForFatalExit(); \
+		ShowClientEndNotice(ex.what()); \
 		FatalError((const STR8)ex.getExceptionString().utf8().c_str()); \
 		exit(ProcessFailureExitStatus()); } \
 	catch(std::exception &ex){ \
 		SGP_ERROR(ex.what()); \
 		ShutdownClientForFatalExit(); \
+		ShowClientEndNotice(ex.what()); \
 		FatalError((const STR8)ex.what()); \
 		exit(ProcessFailureExitStatus()); } \
 	catch(const char* msg){ \
 		SGP_ERROR(msg); \
 		ShutdownClientForFatalExit(); \
+		ShowClientEndNotice(msg); \
 		FatalError((const STR8)msg); \
 		exit(ProcessFailureExitStatus()); } \
 	catch(...){ \
 		SGP_ERROR("Caught undefined exception"); \
 		ShutdownClientForFatalExit(); \
+		ShowClientEndNotice("Caught undefined exception"); \
 		FatalError("Caught undefined exception"); \
 		exit(ProcessFailureExitStatus()); }
 
@@ -998,6 +1009,7 @@ void SGPExit(void)
 		// wiring up for a fatal-error popup; print to stderr and let
 		// stdout/stderr capture do the rest.
 		std::fprintf(stderr, "ERROR: %s\n", gzErrorMsg);
+		ShowClientEndNotice(gzErrorMsg);
 	}
 }
 
@@ -1660,6 +1672,7 @@ int main(int argc, char** argv)
 
 	if (!SDL_Init(SDL_INIT_VIDEO)) {
 		std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+		ShowClientEndNotice(SDL_GetError());
 		if (IsDedicatedCoopProcess()) GetDedicatedCoopRuntime().close();
 		return 1;
 	}
@@ -1704,7 +1717,7 @@ int main(int argc, char** argv)
 		if (!InitializeStandardGamingPlatform())
 		{
 			CloseClientAfterStoppedPlatform();
-			ShowClientEndNotice();
+			ShowClientEndNotice("Its graphics, sound or files could not be started.");
 			return ProcessFailureExitStatus();
 		}
 	}

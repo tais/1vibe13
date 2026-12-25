@@ -13,10 +13,13 @@ inline constexpr unsigned BusyFileAttempts = 20;
 inline constexpr unsigned BusyFilePauseMilliseconds = 50;
 
 // The numbers are Windows' own: access denied, sharing violation, lock
-// violation, and ReplaceFileW's "could not remove the file to be replaced".
+// violation, and ReplaceFileW's "could not remove the file to be replaced" and
+// "could not move the replacement". After the last one the old file is gone
+// already, so the next attempt says that it is missing.
 constexpr bool IsBusyFileError(unsigned long error) noexcept
 {
-	return error == 5 || error == 32 || error == 33 || error == 1175;
+	return error == 5 || error == 32 || error == 33 || error == 1175 ||
+		error == 1176;
 }
 
 // `attempt` returns 0 once it is done, else the system's error; `pause` waits
