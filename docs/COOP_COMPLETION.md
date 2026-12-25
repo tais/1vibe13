@@ -14301,7 +14301,12 @@ was cut short refused every door until the server was restarted (`ReleaseDedicat
 of A10 shows after a retreat out of that sector too. Not done: the flag behind "an enemy turned up and was gone again before
 any fight" is not saved, so a server stopped in that very moment finds the sector unsecured.
 
-Results on the installed game with the bad line: SLOWLINERESULTS
+Results on the installed game with the bad line: the map's clock and controls pass (`map_time`, twice), and so does the
+question that both players may answer (Pacos). The battle fought by the script takes 190 turns with three whole pictures
+instead of 4444, but it does not end within the script's time, so a complete battle on such a line is still unproven. With
+the good line, a player whose connection died without a word has their mercs back 32 seconds after starting the game again;
+the case where they only wait passed once, and failed once through a mistake in the check itself, which has been corrected
+but not yet run again.
 
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,

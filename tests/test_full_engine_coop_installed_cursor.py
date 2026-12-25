@@ -26,7 +26,8 @@ class CursorProbeTests(unittest.TestCase):
                     "NoExitWest": cursor.NO_EXIT_WEST, "ConfirmExitNorth": cursor.CONFIRM_EXIT_NORTH,
                     "ConfirmExitEast": cursor.CONFIRM_EXIT_EAST, "ConfirmExitSouth": cursor.CONFIRM_EXIT_SOUTH,
                     "ConfirmExitWest": cursor.CONFIRM_EXIT_WEST, "MapFoot": cursor.MAP_FOOT,
-                    "MapConfirm": cursor.MAP_CONFIRM, "AidActive": cursor.AID_ACTIVE, "TalkNobody": cursor.TALK_NOBODY}
+                    "MapConfirm": cursor.MAP_CONFIRM, "AidActive": cursor.AID_ACTIVE, "TalkNobody": cursor.TALK_NOBODY,
+                    "Waiting": cursor.WAITING}
         self.assertEqual({name: index for index, name in enumerate(names)}, expected)
 
     def test_a_real_time_cursor_is_bare(self):
