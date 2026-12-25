@@ -14327,8 +14327,8 @@ server on top of that, and nothing else: a blown wall stood on, smoke was not to
 what lies on the ground.
 
 The server now tells every player what the loaded sector looks like where that is not what the map file says
-(`Multiplayer/CoopSectorPicture.h`), in four chapters of the shared book. A page is one kind of thing in one block of 32 by 32
-tiles (larger blocks in the largest maps):
+(`Multiplayer/CoopSectorPicture.h`), in four chapters of the shared book. A page is one kind of thing in one block of 16 by 16
+tiles (larger blocks in maps larger than stock's):
 
 - **Tiles**: every picture on a changed layer (ground, things on the ground, walls and structures, their shadows, roofs,
   things on roofs). That covers walls, fences, windows, trees, craters, debris, blood, broken crates, and what a script moves,
@@ -14342,13 +14342,15 @@ tiles (larger blocks in the largest maps):
 What is on the ground in a room that nobody has looked into is held back until somebody does. The last page names the world it
 belongs to: a client draws nothing of a new sector before it has all of it. A player who joins late or comes back gets every
 page there is. The pages come after those of all other chapters and after the answers to orders, so nobody waits for a picture.
-A block with more to tell than one page holds (32 KB) is cut off: the rest of it looks like the map file.
+A block with more to tell than one page holds (32 KB) is cut off, and the rest of it looks like the map file. On a map of stock's
+size a page has room for a block of which every tile was blown to pieces.
 
 The client puts the pages on its own world with stock's pictures and layers
 (`Ja2/FullEngineCoopClientPresentationSectorPicture.cpp`). None of it can do anything. Stock's own step for moving pictures
 (`UpdateAniTiles`) can set off explosions and hurt people, so the client has another one that only turns pages
 (`UpdateAniTilesForStaticPresentation`). The drawn items are no items, the dead do not rot, and none of the game's random numbers
-are used. A picture that this installation does not have is left out. The player's own settings for blood, moving smoke and glowing
+are used. A picture that this installation does not have is left out. A door or crate that has no room to change stays as it is
+until the next snapshot; it no longer takes the whole sector off the screen. The player's own settings for blood, moving smoke and glowing
 items count.
 
 Shots through smoke needed nothing: the chance to hit that the client shows is the server's, and the server's line of sight

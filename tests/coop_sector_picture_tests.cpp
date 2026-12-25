@@ -76,9 +76,9 @@ CoopSectorPage RoundTrip(const CoopSectorPage& page, std::size_t size)
 void Codec()
 {
 	CoopSectorPage terrain = Page(Kind::Terrain, 4, 1);
-	terrain.terrain = {BlownWall(128, 32), BlownWall(159, 63)};
+	terrain.terrain = {BlownWall(64, 16), BlownWall(79, 31)};
 	CoopSectorPage back = RoundTrip(terrain, 20 + 2 * (3 + 1 + 4 + 1 + 1));
-	CHECK(back.terrain.size() == 2 && back.terrain[1].column == 159 && back.terrain[1].row == 63 &&
+	CHECK(back.terrain.size() == 2 && back.terrain[1].column == 79 && back.terrain[1].row == 31 &&
 		back.terrain[1].layers == 14 && back.terrain[1].pictures[1] == std::vector<std::uint16_t>({0x0123, 600}) &&
 		back.terrain[1].pictures[2].empty() && back.world == terrain.world, "changed tiles");
 	const std::vector<std::uint8_t> bytes = Written(terrain);
@@ -93,7 +93,7 @@ void Codec()
 	CHECK(back.clouds.size() == 3 && back.clouds[0].thinning && !back.clouds[0].onRoof && back.clouds[1].onRoof &&
 		back.clouds[2].type == 8, "clouds, on the ground before the roof");
 
-	CoopSectorPage corpses = Page(Kind::Corpses, 1, 0);
+	CoopSectorPage corpses = Page(Kind::Corpses, 2, 0);
 	corpses.corpses = {Body(40, 3), Body(40, 3)};
 	back = RoundTrip(corpses, 20 + 2 * 137);
 	CHECK(back.corpses.size() == 2 && back.corpses[1].x == 40 * 160 + 80 && back.corpses[1].height == -3 &&
@@ -109,7 +109,7 @@ void Codec()
 	// The largest world there can be still fits into the numbers a chapter has.
 	CoopSectorWorld large = Drassen();
 	large.columns = large.rows = MaximumCoopSectorWorldSide;
-	CHECK(CoopSectorBlockSide(Drassen()) == 32 && CoopSectorBlockSide(large) == 134 && CoopSectorBlockOf(large, 0, 0) == 0 &&
+	CHECK(CoopSectorBlockSide(Drassen()) == 16 && CoopSectorBlockSide(large) == 134 && CoopSectorBlockOf(large, 0, 0) == 0 &&
 		CoopSectorBlockOf(large, 1999, 1999) == CoopSectorBlockPages - 1 && CoopSectorBlockPages <= CoopSectorWholePage,
 		"blocks grow with the world");
 	CoopSectorPage corner;
@@ -134,7 +134,7 @@ void Validation()
 		"no world, no such page, or nothing on it");
 	CHECK(wrong([](CoopSectorPage& p) { std::swap(p.terrain[0], p.terrain[1]); }) &&
 		wrong([](CoopSectorPage& p) { p.terrain[1] = p.terrain[0]; }), "tiles in order, each once");
-	CHECK(wrong([](CoopSectorPage& p) { p.terrain[1].column = 32; }), "a tile of another block");
+	CHECK(wrong([](CoopSectorPage& p) { p.terrain[1].column = 16; }), "a tile of another block");
 	CHECK(wrong([](CoopSectorPage& p) { p.terrain[1].layers = 4; p.terrain[1].pictures = {}; }),
 		"a thing without its shadow");
 	CHECK(wrong([](CoopSectorPage& p) { p.terrain[1].pictures[4] = {7}; }) &&
@@ -174,7 +174,7 @@ void Validation()
 	// The number of columns, whether it is cut off, the count, a place past the block,
 	// layers there are not, and more pictures than there are bytes.
 	for (const auto& [at, value] : std::vector<std::pair<std::size_t, std::uint8_t>>{
-			{14, 0xff}, {17, 2}, {18, 0}, {18, 3}, {19, 0xff}, {20, 32}, {22, 0}, {22, 0xff}, {23, 0xff}})
+			{14, 0xff}, {17, 2}, {18, 0}, {18, 3}, {19, 0xff}, {20, 16}, {22, 0}, {22, 0xff}, {23, 0xff}})
 	{
 		spoilt = bytes;
 		spoilt[at] = value;
@@ -203,24 +203,30 @@ void Validation()
 void Builder()
 {
 	CoopSectorPageBuilder builder(Drassen());
-	builder.add(BlownWall(31, 31)); builder.add(BlownWall(32, 31));
-	builder.add(CoopSectorCloud{31, 31, 1, false, false});
+	builder.add(BlownWall(15, 15)); builder.add(BlownWall(16, 15));
+	builder.add(CoopSectorCloud{15, 15, 1, false, false});
 	Pages pages = builder.finish();
 	CHECK(pages.size() == 3 && pages.count(Key(Kind::Terrain, 0, 0)) && pages.count(Key(Kind::Terrain, 1, 0)) &&
 		pages.count(Key(Kind::Clouds, 0, 0)) && builder.finish().empty(), "a page for each kind and block");
 
-	// A block where every picture of every tile changed is more than a page.
-	for (std::uint16_t row = 0; row < 32; ++row)
-		for (std::uint16_t column = 0; column < 32; ++column)
-		{
-			CoopSectorTerrain tile;
-			tile.column = column; tile.row = row; tile.layers = 63;
-			for (auto& layer : tile.pictures) layer.assign(8, 1);
-			builder.add(tile);
-		}
-	pages = builder.finish();
+	// A block where every tile changed, with so many pictures on each of its layers.
+	const auto everyTile = [&](std::size_t pictures) {
+		for (std::uint16_t row = 0; row < 16; ++row)
+			for (std::uint16_t column = 0; column < 16; ++column)
+			{
+				CoopSectorTerrain tile;
+				tile.column = column; tile.row = row; tile.layers = 63;
+				for (auto& layer : tile.pictures) layer.assign(pictures, 1);
+				builder.add(tile);
+			}
+		return builder.finish();
+	};
+	pages = everyTile(8);
+	CHECK(pages.size() == 1 && !pages.begin()->second.cutOff && pages.begin()->second.count() == 256 &&
+		!Refused(pages.begin()->second), "a block that is blown to pieces fits on its page");
+	pages = everyTile(12);
 	const std::vector<std::uint8_t> bytes = Written(pages.begin()->second);
-	CHECK(pages.size() == 1 && pages.begin()->second.cutOff && pages.begin()->second.count() > 300 &&
+	CHECK(pages.size() == 1 && pages.begin()->second.cutOff && pages.begin()->second.count() > 200 &&
 		bytes.size() <= MaximumCoopSectorPageWireSize && bytes.size() > MaximumCoopSectorPageWireSize - 200 && bytes[17] == 1,
 		"a full page is cut off, says so, and can still be told");
 }
@@ -289,7 +295,7 @@ void Book()
 	CHECK(told->set(Drassen(), Captured(Drassen(), {BlownWall(1, 1), BlownWall(2, 1), BlownWall(100, 1)}, {})) &&
 		ann->take(*told) == 2 && ann->picture.read(ann->copy, Drassen()) && ann->picture.pages().size() == 2 &&
 		ann->picture.pages().at(Key(Kind::Terrain, 0, 0)).terrain.size() == 2 &&
-		ann->picture.pages().at(Key(Kind::Terrain, 3, 0)).terrain.size() == 1, "only what changed is sent");
+		ann->picture.pages().at(Key(Kind::Terrain, 6, 0)).terrain.size() == 1, "only what changed is sent");
 
 	// Somebody who comes late gets the same picture, and draws nothing before it is whole.
 	CHECK(bob->take(*told, 2) == 2 && !bob->picture.read(bob->copy, Drassen()), "two pages of three are no picture");
