@@ -223,7 +223,7 @@ int main()
 	}
 	// What a placement leaves people in until they are needed, and how animals and the robot stand.
 	for (UINT16 state : {UINT16(SLEEPING), UINT16(BEING_DOCTOR), UINT16(BEING_PATIENT), UINT16(CROW_EAT), UINT16(LARVAE_BREATH),
-		UINT16(QUEEN_MONSTER_BREATHING), UINT16(ROBOT_CAMERA_NOT_MOVING)})
+		UINT16(QUEEN_MONSTER_BREATHING), UINT16(QUEEN_READY), UINT16(BEING_REPAIRMAN), UINT16(ROBOT_CAMERA_NOT_MOVING)})
 	{
 		civilian.animationPlayback().state() = state;
 		CHECK(CaptureJa2TacticalCheckpointReadiness().actors.hazards == 0, "who sleeps, is treated or feeds holds no save up");

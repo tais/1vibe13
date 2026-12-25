@@ -139,10 +139,12 @@ bool loopsInPlace(std::uint16_t animation) noexcept
 	case SLEEPING:
 	case BEING_DOCTOR:
 	case BEING_PATIENT:
+	case BEING_REPAIRMAN:
 	case DEEP_WATER_TRED:
 	case CROW_EAT:
 	case LARVAE_BREATH:
 	case QUEEN_MONSTER_BREATHING:
+	case QUEEN_READY:
 	case ROBOT_CAMERA_NOT_MOVING:
 		return true;
 	default:

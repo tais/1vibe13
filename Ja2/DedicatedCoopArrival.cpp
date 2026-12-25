@@ -314,6 +314,8 @@ void UnbindDedicatedCoopArrivalState(DedicatedCoopArrivalState& state) noexcept
 	arrivalWaitsForMap = false;
 }
 
+bool DedicatedCoopArrivalsKept() noexcept { return bound != nullptr; }
+
 bool PostponeDedicatedCoopArrivalForMap(GROUP* group) noexcept
 {
 	if (!bound || !group || IsDedicatedCoopStarterMissionMapReady() || GetCurrentScreen() != GAME_SCREEN ||

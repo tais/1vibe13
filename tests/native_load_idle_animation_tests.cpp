@@ -385,7 +385,7 @@ int main()
 	// at a corpse or a merc in deep water makes a sound picked at random, which a
 	// strict load refuses. The loop goes on after the load, not during it.
 	for (UINT16 pose : {UINT16(SLEEPING), UINT16(BEING_DOCTOR), UINT16(BEING_PATIENT), UINT16(DEEP_WATER_TRED), UINT16(CROW_EAT),
-		UINT16(LARVAE_BREATH), UINT16(QUEEN_MONSTER_BREATHING), UINT16(ROBOT_CAMERA_NOT_MOVING)})
+		UINT16(LARVAE_BREATH), UINT16(QUEEN_MONSTER_BREATHING), UINT16(QUEEN_READY), UINT16(BEING_REPAIRMAN), UINT16(ROBOT_CAMERA_NOT_MOVING)})
 	{
 		std::printf("looping pose %u\n", pose);
 		seedPose(pose);

@@ -353,6 +353,12 @@ int main(int argc, char** argv)
 		CHECK(NativeOnlyUnconsciousMercsDefend(9, 1), "the dead are not asked");
 		first->vitals().health() = 0; first->assignment().current() = ASSIGNMENT_DEAD;
 		CHECK(!NativeOnlyUnconsciousMercsDefend(9, 1), "nobody alive is nobody to defend");
+		first->vitals().health() = 100; first->assignment().current() = FIRST_SQUAD;
+		auto& body = gMercProfiles[first->identity().profile()].ubBodyType;
+		const auto human = body; body = ROBOTNOWEAPON;
+		CHECK(NativeOnlyUnconsciousMercsDefend(9, 1) && kind() == DedicatedCoopArrivalKind::MilitiaBattle,
+			"a robot left behind on its own decides nothing");
+		body = human;
 		first->vitals().health() = OKLIFE - 1; first->assignment().current() = ASSIGNMENT_POW;
 		CHECK(!NativeOnlyUnconsciousMercsDefend(9, 1), "a prisoner does not defend the sector");
 		first->assignment().current() = CONCEALED;

@@ -2048,11 +2048,6 @@ void GroupArrivedAtSector( UINT8 ubGroupID, BOOLEAN fCheckForBattle, BOOLEAN fNe
 	const bool isArulcoMeanwhile =
 		!GetGameContext().capabilities().isUnfinishedBusiness() &&
 		AreInMeanwhile();
-	// Dedicated co-op: the players fight elsewhere and can answer no box about
-	// bloodcats or a stranger until that battle is over, so this waits like one.
-	extern BOOLEAN gfDedicatedServer;
-	const bool mayMeetSomebody = gfDedicatedServer && pGroup->usGroupTeam == OUR_TEAM &&
-		ArrivalMayMeetSomebody(*pGroup);
 	if( fExceptionQueue
 		|| ((fCheckForBattle && (gTacticalStatus.fEnemyInSector || HostileCiviliansPresent() || HostileBloodcatsPresent())) // if there is an active battle
 		&& (pGroup->ubNextX != gWorldSectorX || pGroup->ubNextY != gWorldSectorY || gbWorldSectorZ > 0)) // and the group is arriving at a different sector
@@ -2061,7 +2056,7 @@ void GroupArrivedAtSector( UINT8 ubGroupID, BOOLEAN fCheckForBattle, BOOLEAN fNe
 	{
 		if (((pGroup->usGroupTeam == OUR_TEAM || pGroup->usGroupTeam == MILITIA_TEAM) && NumHostilesInSector(pGroup->ubNextX, pGroup->ubNextY, pGroup->ubSectorZ) > 0) // if a friendly movement group will arrive at an enemy sector
 		|| (pGroup->usGroupTeam == ENEMY_TEAM && (NumPlayerTeamMembersInSector(pGroup->ubNextX, pGroup->ubNextY, pGroup->ubSectorZ) + NumNonPlayerTeamMembersInSector(pGroup->ubNextX, pGroup->ubNextY, MILITIA_TEAM) > 0)) // or an enemy movement group will arrive at a friendly sector
-		|| mayMeetSomebody) // or, in co-op, our squad may meet somebody the players are asked about
+		|| (pGroup->usGroupTeam == OUR_TEAM && DedicatedCoopArrivalsKept() && ArrivalMayMeetSomebody(*pGroup))) // dedicated co-op: or stock would ask about somebody there during this battle
 		{
 			//QUEUE BATTLE!
 			//Delay arrival by a random value ranging from 3-5 minutes, so it doesn't get the player
@@ -5632,6 +5627,7 @@ static bool ArrivalMayMeetSomebody( const GROUP& group )
 		return true;
 	if ( GetGameContext().capabilities().isUnfinishedBusiness() ) return false;
 	const UINT8 sector = SECTOR( group.ubNextX, group.ubNextY );
+	if ( gBloodcatPlacements[ sector ][0].PlacementType == BLOODCAT_PLACEMENT_STATIC ) return false; // never asked about
 	if ( SectorInfo[ sector ].bBloodCats > 0 ) return true;
 	if ( gBloodcatPlacements[ sector ][0].PlacementType != BLOODCAT_PLACEMENT_AMBUSH ) return false;
 	const UINT8 level = gGameOptions.ubDifficultyLevel;

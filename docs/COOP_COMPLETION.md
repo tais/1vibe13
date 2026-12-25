@@ -14301,6 +14301,14 @@ a shot still in the air then ended the session after a minute. The count now sta
 broke during their own shot could lose the battle's picture for good after coming back, because the client still had "under
 way" for an order nobody waited for.
 
+**Smaller gaps a second reading found.** While one squad fought, another one that reached bloodcats, or somebody nobody had
+spoken to yet, still opened stock's box and stopped the server; it now waits a few minutes at a time, as a squad that
+reaches the army always did (`DedicatedCoopArrivalsKept`). A robot left behind on its own in an attacked sector made a
+battle nobody could decide; the server settles it, as when all mercs lie unconscious. A merc whose walk to the doctor's bed
+was cut short refused every door until the server was restarted (`ReleaseDedicatedCoopScene` gives them back). The trapdoor
+of A10 shows after a retreat out of that sector too. Not done: the flag behind "an enemy turned up and was gone again before
+any fight" is not saved, so a server stopped in that very moment finds the sector unsecured.
+
 Results on the installed game with the bad line: SLOWLINERESULTS
 
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
