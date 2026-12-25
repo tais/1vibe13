@@ -4,6 +4,7 @@
 #include "Animation Control.h"
 #include "Animation Data.h"
 #include "CoopInventoryAuthority.h"
+#include "Explosion Control.h"
 #include "GameContext.h"
 #include "GameSettings.h"
 #include "Game Clock.h"
@@ -1505,6 +1506,30 @@ int main(int argc, char** argv)
 					FindWorldItemForBombInGridNo(table, FIRST_LEVEL) < 0 && gpItemPointer == nullptr,
 					"a disarmed mine is gone, its flag with it");
 				flat();
+				// The palace basement: a mine in a doorway, on the same tile a device that
+				// only the lever works, and the lever switches the mine off.
+				{
+					const auto off = bury(), device = bury();
+					ResolveJa2TacticalWorldItem(off)->object[0]->data.misc.bDetonatorType = BOMB_PRESSURE;
+					ResolveJa2TacticalWorldItem(device)->object.usItem = ACTION_ITEM;
+					ResolveJa2TacticalWorldItem(device)->object[0]->data.misc.bDetonatorType = BOMB_REMOTE;
+					const auto marked = [&] { return (GetMapElement(table).uiFlags & MAPELEMENT_PLAYER_MINE_PRESENT) != 0; };
+					flag();
+					CheckForBuriedBombsAndRemoveFlags(table, FIRST_LEVEL);
+					CHECK(flagged() && marked(), "a mine that still goes off keeps its flag");
+					TogglePressureActionItemsInGridNo(table);
+					flat();
+					CHECK(!flagged() && !marked() && (ResolveJa2TacticalWorldItem(off)->object.fFlags & OBJECT_DISABLED_BOMB) != 0,
+						"one that is switched off loses it, and its tile is free");
+					flag();
+					TogglePressureActionItemsInGridNo(table);
+					CHECK(flagged() && marked(), "switched on again it keeps the flag it gets");
+					remove(off);
+					CheckForBuriedBombsAndRemoveFlags(table, FIRST_LEVEL);
+					flat();
+					CHECK(!flagged() && !marked(), "and what only the lever works needs none");
+					remove(device);
+				}
 				GetMapElement(table).uiFlags &= ~MAPELEMENT_PLAYER_MINE_PRESENT;
 
 				actor.status().flags() = flags;

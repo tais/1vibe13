@@ -14387,6 +14387,10 @@ client saw it, and nobody could do anything with it.
   stock's question. "Yes" sends the disarm order, "no" leaves the item where it is. The next click on it asks at once.
 - Reaching costs no points, a disarm costs stock's.
 
+A flag goes with its danger: once a lever has switched the mine off, or when all that is left on the tile only works by
+remote control, the flag comes down and the tile is free again (`StepIsDangerousInGridNo`). In the palace basement such a
+flag stood in the only doorway to the queen.
+
 Not covered: mines on roofs, a mine whose flag was taken away (it cannot be clicked again), and the box for something that
 is armed or a tripwire.
 
