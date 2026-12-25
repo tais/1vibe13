@@ -16,8 +16,9 @@
 // health bars on heads, how much life it has left. Stock picks the soldier
 // whose sprite is under the cursor; the caller gives that box where it has the
 // picture, else a stance-sized body box over the actor's feet stands in. The
-// frontmost one (the lowest on screen) wins. Pure, so it is unit-tested
-// without the renderer.
+// frontmost one (the lowest on screen) wins. Tanks, vehicles and the creature queen
+// have a body box as big as their picture, and people beside one go before it. Pure,
+// so it is unit-tested without the renderer.
 
 struct FullEngineCoopClientActorScreenBox
 {
@@ -56,6 +57,31 @@ inline bool IsFullEngineCoopClientDrawnActor(const TacticalActorSnapshot& actor,
 		(actor.presentation.flags & TacticalActorRenderPosePresent) != 0;
 }
 
+// The bodies whose picture is far wider than a person's, by stock's numbers
+// (SoldierBodyTypes, checked where the bodies are drawn). The boxes are what
+// their pictures (Anims.slf) take up around the foot in most directions.
+enum class FullEngineCoopClientBigBody : std::uint8_t
+{
+	CreatureQueen = 10,
+	Humvee = 22, TankNorthWest, TankNorthEast, Eldorado, IceCreamTruck, Jeep, CombatJeep
+};
+
+inline bool FullEngineCoopClientBigBodyBox(std::uint8_t bodyType, FullEngineCoopClientActorScreenBox& box) noexcept
+{
+	switch (static_cast<FullEngineCoopClientBigBody>(bodyType))
+	{
+		case FullEngineCoopClientBigBody::CreatureQueen: box = {0, 0, -61, -107, 135, 45}; return true;
+		case FullEngineCoopClientBigBody::TankNorthWest:
+		case FullEngineCoopClientBigBody::TankNorthEast: box = {0, 0, -100, -80, 87, 66}; return true;
+		case FullEngineCoopClientBigBody::Humvee:
+		case FullEngineCoopClientBigBody::CombatJeep: box = {0, 0, -69, -50, 60, 45}; return true;
+		case FullEngineCoopClientBigBody::Eldorado: box = {0, 0, -74, -48, 73, 50}; return true;
+		case FullEngineCoopClientBigBody::IceCreamTruck: box = {0, 0, -68, -81, 60, 44}; return true;
+		case FullEngineCoopClientBigBody::Jeep: box = {0, 0, -53, -45, 47, 32}; return true;
+		default: return false;
+	}
+}
+
 // The renderer's placement of a soldier (renderworld.cpp): its world position
 // projected, raised by the terrain height under it and by its own height
 // adjustment (stock sets WALL_HEIGHT there on a roof). The box is sized for
@@ -73,19 +99,23 @@ inline bool ProjectFullEngineCoopClientActorBody(
 	const std::int64_t x = std::int64_t(transform.screenOriginX) + 2 * dx - 2 * dy - transform.renderWorldOffsetX;
 	const std::int64_t y = std::int64_t(transform.screenOriginY) + dx + dy - transform.renderWorldOffsetY -
 		terrainHeight - actor.presentation.heightAdjustment + transform.renderHeight;
-	std::int32_t halfWidth = 12, height = 48;
-	if (actor.stance == TacticalStance::Crouched) height = 32;
-	else if (actor.stance == TacticalStance::Prone) { halfWidth = 20; height = 18; }
+	FullEngineCoopClientActorScreenBox body{0, 0, -12, -48, 12, 4};
+	if (!FullEngineCoopClientBigBodyBox(actor.presentation.bodyType, body))
+	{
+		if (actor.stance == TacticalStance::Crouched) body.top = -32;
+		else if (actor.stance == TacticalStance::Prone) { body.left = -20; body.right = 20; body.top = -18; }
+	}
 	constexpr std::int64_t Limit = (std::numeric_limits<std::int32_t>::max)() / 2;
 	if (x < -Limit || x > Limit || y < -Limit || y > Limit) return false;
 	output = {static_cast<std::int32_t>(x), static_cast<std::int32_t>(y),
-		static_cast<std::int32_t>(x) - halfWidth, static_cast<std::int32_t>(y) - height,
-		static_cast<std::int32_t>(x) + halfWidth, static_cast<std::int32_t>(y) + 4};
+		static_cast<std::int32_t>(x) + body.left, static_cast<std::int32_t>(y) + body.top,
+		static_cast<std::int32_t>(x) + body.right, static_cast<std::int32_t>(y) + body.bottom};
 	return true;
 }
 
 // The label for the drawn actor under (mouseX, mouseY), or none: only over
-// the viewport, the frontmost body box wins (its feet lowest on screen).
+// the viewport, the frontmost body box wins (its feet lowest on screen), and
+// a person's before a tank's.
 // `terrainHeight(grid, height)` reads the static map's height at a grid;
 // `picture(actor, box)` puts the box of the actor's drawn picture in place of
 // the body box, when there is one.
@@ -108,19 +138,23 @@ bool ChooseFullEngineCoopClientHoverLabel(const TacticalWorldSnapshot& snapshot,
 	}
 	const TacticalActorSnapshot* best = nullptr;
 	FullEngineCoopClientActorScreenBox bestBody;
+	bool bestBig = false;
 	for (const TacticalActorSnapshot& actor : snapshot.actors())
 	{
 		std::uint16_t height = 0;
 		FullEngineCoopClientActorScreenBox body;
+		const bool big = FullEngineCoopClientBigBodyBox(actor.presentation.bodyType, body);
 		if (!IsFullEngineCoopClientDrawnActor(actor, snapshot.dimensions()) ||
 			!terrainHeight(actor.grid, height) ||
 			!ProjectFullEngineCoopClientActorBody(transform, actor, height, body))
 			continue;
 		picture(actor, body);
-		if (!body.contains(mouseX, mouseY) || (best && body.footY <= bestBody.footY))
+		if (!body.contains(mouseX, mouseY) ||
+			(best && (big != bestBig ? big : body.footY <= bestBody.footY)))
 			continue;
 		best = &actor;
 		bestBody = body;
+		bestBig = big;
 	}
 	if (best)
 	{
